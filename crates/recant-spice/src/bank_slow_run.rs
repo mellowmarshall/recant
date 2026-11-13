@@ -415,12 +415,12 @@ pub fn run_held(
 }
 
 /// Whether cycle `y` is within #18's margins (`derived`: with the
-/// harmonics' margins of [`crate::bank_margin::DERIVED`]).
+/// harmonics' margins of the pick's device, [`crate::bank_margins::of_design`]).
 pub fn locked(d: &Design, y: &Cycle, derived: bool) -> bool {
     use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
     let margin = |k: usize| {
         if derived {
-            crate::bank_margin::margin_of(k)
+            crate::bank_margins::margin_in(&crate::bank_margins::of_design(d).set, k)
         } else {
             (AMP_MARGIN, PHASE_MARGIN_DEG)
         }

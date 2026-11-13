@@ -236,16 +236,18 @@ mod tests {
         // law (steps 0.1 of the derived margin, p 2) first locks and
         // leaves again; the turned law (0.05, p 1.5, turned and sized at
         // the reading) stays (ngspice: tests/bank_relock_turned.rs)
-        use crate::bank_relock::{PLAIN, READING_ERROR, held};
+        // The claim as made is on #383's LVT margins; issue #506: on the
+        // pick's own margins the turned law leaves them again too.
+        use crate::bank_margins::{self as ms, Device};
+        use crate::bank_relock::{PLAIN, READING_ERROR, tail};
         use crate::bank_slow::SLOW;
-        use crate::bank_slow_run::locked;
         let d = design();
         let c = CASES[2];
-        let lock = |s: &Slow, law: &Law| {
+        let on = |s: &Slow, law: &Law, dev: &Device| {
             let cy = run(&d, 1e-11, &c, (s, law, &Schedule::None), (4096, 0));
-            let ok: Vec<bool> = cy.iter().map(|y| locked(&d, y, true)).collect();
-            held(&ok, s.m)
+            tail(&d, &cy, s.m, dev).lock
         };
+        let lock = |s: &Slow, law: &Law| on(s, law, &ms::LVT_070);
         let old = Law {
             scaled: true,
             ff: Some(READING_ERROR),
@@ -265,6 +267,8 @@ mod tests {
         };
         let (f, out, _) = lock(&s, &new).expect("a first lock");
         assert!(f < 3000 && out == 0, "{f} {out}");
+        let (f, out, _) = on(&s, &new, ms::of_design(&d)).expect("a first lock");
+        assert!(f < 3000 && out > 500, "{f} {out}");
     }
 
     #[test]
@@ -274,10 +278,13 @@ mod tests {
         // of the derived margins, and the last 1024 cycles are within the
         // joint budget for more cycles than with no hold (ngspice:
         // tests/bank_relock_turned.rs)
-        use crate::bank_relock::{JOINT, READING_ERROR, held, joint};
+        // The claim as made is on #383's LVT margins and share; issue #506:
+        // on the pick's own device no cycle of either run is within its
+        // joint budget.
+        use crate::bank_margins::{self as ms, Device};
+        use crate::bank_relock::{READING_ERROR, tail};
         use crate::bank_settle::SETTLE;
         use crate::bank_slow::SLOW;
-        use crate::bank_slow_run::locked;
         let d = design();
         let c = CASES[2];
         let law = Law {
@@ -294,8 +301,8 @@ mod tests {
         let go = |h: &Schedule| run(&d, 1e-11, &c, (&s, &law, h), (6144, 0));
         let free = go(&Schedule::None);
         let hold = go(&Schedule::State(SETTLE));
-        let ok: Vec<bool> = free.iter().map(|y| locked(&d, y, true)).collect();
-        let (first, _, _) = held(&ok, s.m).expect("a first lock");
+        let at = |c: &[Cycle], dev: &Device| tail(&d, c, s.m, dev);
+        let (first, _, _) = at(&free, &ms::LVT_070).lock.expect("a first lock");
         // the hold's first update: where the two runs part
         let part = free
             .iter()
@@ -303,12 +310,10 @@ mod tests {
             .position(|(a, b)| a != b)
             .expect("the hold starts");
         assert!(part > first, "{part} {first}");
-        let n = |c: &[Cycle]| {
-            c[c.len() - 1024..]
-                .iter()
-                .filter(|y| joint(&d, y, JOINT))
-                .count()
-        };
-        assert!(n(&hold) > n(&free) + 200, "{} {}", n(&hold), n(&free));
+        let n = |c: &[Cycle], dev: &Device| at(c, dev).within;
+        let lvt = (n(&hold, &ms::LVT_070), n(&free, &ms::LVT_070));
+        assert!(lvt.0 > lvt.1 + 200, "{lvt:?}");
+        let mine = ms::of_design(&d);
+        assert_eq!((n(&hold, mine), n(&free, mine)), (0, 0));
     }
 }

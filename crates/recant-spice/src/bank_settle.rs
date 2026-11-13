@@ -93,6 +93,10 @@
 //! it keeps 1024/1024 (last out cycle 1990, 9th at 1.06 %). Zero-exit lock at
 //! all times on every seed remains open.
 
+//!
+//! **#506:** the joint-budget counts here are on #383's `LVT` margins and
+//! share; on the pick's own device no guarded run stays within it
+//! ([`crate::bank_margins`]).
 use crate::bank::Cx;
 use crate::bank_relock::Hold;
 use crate::bank_slow::Acc;

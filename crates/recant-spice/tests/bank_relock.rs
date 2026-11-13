@@ -10,7 +10,8 @@
 use recant_spice::asap7;
 use recant_spice::bank_cosim as bc;
 use recant_spice::bank_cosim_jobs::Ctx;
-use recant_spice::bank_relock::{Law, PLAIN, READING_ERROR};
+use recant_spice::bank_margins::LVT_070;
+use recant_spice::bank_relock::{Law, PLAIN, READING_ERROR, joint_on, relock_on};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Looped, Plant};
 use std::sync::Mutex;
@@ -56,7 +57,8 @@ fn groups() -> Vec<(Case, Slow, Law, usize)> {
     g
 }
 
-/// The first cycle from which `m` cycles in a row are within the derived
+/// (The derived margins here are #383's on #269's `LVT` bench, the record's
+/// own; issue #506.) The first cycle from which `m` cycles in a row are within the derived
 /// margins (the first lock), and after it: the cycles out, the last cycle
 /// out, and the 9th's worst |amplitude| (fraction) and |phase| (°).
 fn after_lock(
@@ -64,7 +66,10 @@ fn after_lock(
     cy: &[sr::Cycle],
     m: usize,
 ) -> Option<(usize, usize, Option<usize>, f64, f64)> {
-    let ok: Vec<bool> = cy.iter().map(|y| sr::locked(d, y, true)).collect();
+    let ok: Vec<bool> = cy
+        .iter()
+        .map(|y| joint_on(d, y, &LVT_070.set, [1.0; 4]))
+        .collect();
     let first = (0..cy.len().saturating_sub(m)).find(|&n| ok[n..n + m].iter().all(|x| *x))?;
     let out = (first..cy.len()).filter(|&n| !ok[n]).count();
     let last = (first..cy.len()).rev().find(|&n| !ok[n]);
@@ -136,8 +141,11 @@ fn the_slow_loop_relocks_drift_with_a_scaled_step_and_feed_forward() {
         };
         let cy = &r.cycles;
         let never = |x: Option<usize>| x.map_or("never".into(), |n| n.to_string());
-        let (rd, r18) = (sr::relock(d, cy, true), sr::relock(d, cy, false));
-        let out_d = cy.iter().filter(|y| !sr::locked(d, y, true)).count();
+        let (rd, r18) = (relock_on(d, cy, &LVT_070.set), sr::relock(d, cy, false));
+        let out_d = cy
+            .iter()
+            .filter(|y| !joint_on(d, y, &LVT_070.set, [1.0; 4]))
+            .count();
         let band = cy[cy.len() - 256..]
             .iter()
             .map(|y| y.band)
@@ -149,7 +157,7 @@ fn the_slow_loop_relocks_drift_with_a_scaled_step_and_feed_forward() {
                 (a.0.max(x.1.abs()), a.1.max(x.2.abs()))
             });
         eprintln!(
-            "{} | M {} | {} | ff {} | seed {k} | {} cycles | relock (derived) {} | relock (#18) {} | out (derived) {out_d} | last 256: wave {:.4} %, k=9 {:.2} % / {:.2}°",
+            "{} | M {} | {} | ff {} | seed {k} | {} cycles | relock (derived, LVT #383) {} | relock (#18) {} | out (derived, LVT #383) {out_d} | last 256: wave {:.4} %, k=9 {:.2} % / {:.2}°",
             c.name,
             sl.m,
             if law.scaled { "scaled" } else { "plain" },
@@ -165,7 +173,7 @@ fn the_slow_loop_relocks_drift_with_a_scaled_step_and_feed_forward() {
         if let Some(ff) = law.ff {
             let a = after_lock(d, cy, sl.m);
             eprintln!(
-                "    after the first lock (M cycles in a row within the derived margins), ff {:+.0}% seed {k}: {}",
+                "    after the first lock (M cycles in a row within the derived margins, LVT #383), ff {:+.0}% seed {k}: {}",
                 100.0 * ff,
                 a.map_or("never locked".into(), |(f, o, l, a9, p9)| format!(
                     "first lock at {f}, {o} cycles out after it, last out {}, k=9 worst after it {:.2} % / {:.2}°",

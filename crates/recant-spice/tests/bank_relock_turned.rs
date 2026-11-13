@@ -15,7 +15,8 @@
 use recant_spice::asap7;
 use recant_spice::bank_cosim as bc;
 use recant_spice::bank_cosim_jobs::Ctx;
-use recant_spice::bank_relock::{Hold, JOINT, Law, READING_ERROR, held, joint};
+use recant_spice::bank_margins as ms;
+use recant_spice::bank_relock::{Hold, Law, READING_ERROR, Tail, held, joint, share, tail};
 use recant_spice::bank_settle::{GUARDED, SETTLE, Schedule, WEIGHTS};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Looped, Plant};
@@ -92,15 +93,25 @@ fn line(h: Option<(usize, usize, Option<usize>)>) -> String {
     })
 }
 
-/// The longest run of cycles out of `ok`.
-fn longest_out(ok: &[bool]) -> usize {
-    ok.split(|x| *x).map(<[bool]>::len).max().unwrap_or(0)
+/// Column `q` of `drive`'s counts (0: #383's `LVT` judgment, 1: the
+/// pick's device, 2: reading (c)).
+fn col(w: &[[Tail; 3]], q: usize) -> Vec<usize> {
+    w.iter().map(|x| x[q].within).collect()
 }
+
+/// A failed run's judgment.
+const NONE: Tail = Tail {
+    lock: None,
+    within: 0,
+    longest: 0,
+    by_harmonic: [0; 5],
+};
 
 /// Run `runs` (through the store), print each and return the failures
 /// and, per run, its cycles within the joint budget over the last 1024 (0
-/// for a run that failed).
-fn drive(runs: &[Run]) -> (Vec<String>, Vec<usize>) {
+/// for a run that failed) on #383's `LVT` margins and share (the claims as
+/// made) and on the pick's own device (issue #506).
+fn drive(runs: &[Run]) -> (Vec<String>, Vec<[Tail; 3]>) {
     let cx = Ctx::new(&asap7::tools_dir(), BENCH.as_ref(), 0).unwrap();
     let d = &cx.design;
     let p = Plant {
@@ -134,7 +145,7 @@ fn drive(runs: &[Run]) -> (Vec<String>, Vec<usize>) {
                         let ok: Vec<bool> =
                             r.cycles.iter().map(|y| sr::locked(d, y, true)).collect();
                         eprintln!(
-                            "    done: {} M {} ff {e:+} seed {k}: {}",
+                            "    done: {} M {} ff {e:+} seed {k}: first lock of the pick's margins {}",
                             c.name,
                             sl.m,
                             line(held(&ok, sl.m))
@@ -153,19 +164,16 @@ fn drive(runs: &[Run]) -> (Vec<String>, Vec<usize>) {
             Ok(r) => r,
             Err(x) => {
                 fails.push(format!("{}: {x}", c.name));
-                within.push(0);
+                within.push([NONE; 3]);
                 continue;
             }
         };
         let cy = &r.cycles;
-        let ok: Vec<bool> = cy.iter().map(|y| sr::locked(d, y, true)).collect();
-        let jt: Vec<bool> = cy.iter().map(|y| joint(d, y, JOINT)).collect();
-        within.push(
-            jt[cy.len().saturating_sub(1024)..]
-                .iter()
-                .filter(|x| **x)
-                .count(),
-        );
+        // #383's LVT, the pick's device, and reading (c) (the pick's device
+        // anchored to LVT's 2° rise; issue #506's review)
+        let devs = [&ms::LVT_070, ms::of_design(d), &ms::READING_C[0]];
+        let t = devs.map(|dev| tail(d, cy, sl.m, dev));
+        within.push(t);
         let tail = &cy[cy.len() - 1024..];
         let band = tail.iter().map(|y| y.band).fold(0.0, f64::max);
         let worst: Vec<String> = d
@@ -183,21 +191,26 @@ fn drive(runs: &[Run]) -> (Vec<String>, Vec<usize>) {
             })
             .collect();
         eprintln!(
-            "{} | M {} | ff {:+.0}% | seed {k} | hold {h:?} (first held update ends cycle {:?}) | {} cycles | derived: {} | joint {JOINT}: {}, cycles in it over the last 1024: {}, longest out {} | last 1024: wave {:.3} %, {}",
+            "{} | M {} | ff {:+.0}% | seed {k} | hold {h:?} (first held update ends cycle {:?}) | {} cycles | LVT (#383): derived {}, joint {} in the last 1024 (longest out {}) | the pick's device: derived {}, joint {} in the last 1024 (longest out {}) | reading (c): derived {}, joint {} | last 1024: wave {:.3} %, {}",
             c.name,
             sl.m,
             100.0 * e,
             r.held,
             cy.len(),
-            line(held(&ok, sl.m)),
-            line(held(&jt, sl.m)),
-            jt[cy.len() - 1024..].iter().filter(|x| **x).count(),
-            longest_out(&jt[cy.len() - 1024..]),
+            line(t[0].lock),
+            t[0].within,
+            t[0].longest,
+            line(t[1].lock),
+            t[1].within,
+            t[1].longest,
+            line(t[2].lock),
+            t[2].within,
             100.0 * band,
             worst.join(", ")
         );
-        // #465: per 512 cycles, the cycles within the joint budget and the
-        // 9th's largest amplitude error
+        // #465: per 512 cycles, the cycles within the joint budget (the
+        // pick's device) and the 9th's largest amplitude error
+        let jt: Vec<bool> = cy.iter().map(|y| joint(d, y, share(d))).collect();
         let trace: Vec<String> = cy
             .chunks(512)
             .zip(jt.chunks(512))
@@ -229,7 +242,36 @@ fn drive(runs: &[Run]) -> (Vec<String>, Vec<usize>) {
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn the_turned_law_relocks_drift_and_stays_locked() {
-    let (fails, _) = drive(&runs());
+    let g = runs();
+    let (mut fails, t) = drive(&g);
+    // the claim as made (#383's LVT margins): every drift run locks and
+    // never leaves them again (the trim offset leaves them up to cycle 205)
+    let drift = |r: &Run| r.0.drift_ppm != 0.0;
+    let lvt_ok = g
+        .iter()
+        .zip(&t)
+        .filter(|(r, _)| drift(r))
+        .all(|(_, t)| t[0].lock.is_some_and(|l| l.1 == 0));
+    // issue #506: on the pick's own margins (SRAM 0.70 V) every run locks
+    // first and then leaves them again (446–1563 cycles out)
+    let out: Vec<usize> = t.iter().filter_map(|t| t[1].lock.map(|l| l.1)).collect();
+    let locks_c: Vec<_> = t.iter().map(|t| t[2].lock).collect();
+    eprintln!("    reading (c): the locks {locks_c:?}");
+    // reading (c): as on LVT, every drift run locks and never leaves
+    let c_ok = g
+        .iter()
+        .zip(&locks_c)
+        .filter(|(r, _)| drift(r))
+        .all(|(_, l)| l.is_some_and(|l| l.1 == 0));
+    if !c_ok {
+        fails.push(format!("reading (c): {locks_c:?}"));
+    }
+    eprintln!("    the pick's device: cycles out after the first lock {out:?}");
+    if !lvt_ok || out.len() != g.len() || out.iter().any(|n| *n < 200) {
+        fails.push(format!(
+            "the locks: LVT {lvt_ok}, the pick's device {out:?}"
+        ));
+    }
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
 
@@ -312,9 +354,23 @@ fn a_holding_step_per_harmonic_on_new_seeds() {
         .iter()
         .map(|&(c, s, e, n, k, _)| (c, s, e, n, k, Schedule::State(SETTLE)))
         .collect();
-    let (mut fails, within) = drive(&[pick.clone(), old].concat());
+    let (mut fails, both) = drive(&[pick.clone(), old].concat());
+    let (within, mine) = (col(&both, 0), col(&both, 1));
+    let cc = col(&both, 2);
+    eprintln!(
+        "    the pick's device, cycles within its joint budget over the last 1024: {mine:?}; reading (c): {cc:?}"
+    );
     // the claim: every weighted run within the joint budget for all of the
     // last 1024 cycles (#426's hold on the same seeds: 718–1008)
+    // issue #506: on the pick's own device no weighted run stays within its
+    // joint budget (at most 12 of the last 1024 cycles)
+    // reading (c) (the pick's device anchored to LVT's 2° rise): all 6 hold
+    if cc[..pick.len()] != [1024; 6] {
+        fails.push(format!("reading (c): {cc:?}"));
+    }
+    if mine[..pick.len()] != [0, 0, 0, 1, 12, 0] {
+        fails.push(format!("the pick's device: {mine:?}"));
+    }
     for ((c, _, _, _, k, _), n) in pick.iter().zip(&within) {
         if *n < 1024 {
             fails.push(format!(
@@ -351,7 +407,12 @@ fn the_holding_weights_on_the_other_cases() {
         (c, s, e, n, k, Schedule::State(SETTLE)),
         (c, s, e, n, k, Schedule::None),
     ];
-    let (mut fails, within) = drive(&[pick.clone(), other.to_vec()].concat());
+    let (mut fails, both) = drive(&[pick.clone(), other.to_vec()].concat());
+    let (within, mine) = (col(&both, 0), col(&both, 1));
+    let cc = col(&both, 2);
+    eprintln!(
+        "    the pick's device, cycles within its joint budget over the last 1024: {mine:?}; reading (c): {cc:?}"
+    );
     let out: Vec<String> = pick
         .iter()
         .zip(&within)
@@ -365,6 +426,14 @@ fn the_holding_weights_on_the_other_cases() {
         within[pick.len()],
         within[pick.len() + 1]
     );
+    // issue #506: on the pick's own device, at most 20 of 1024 cycles
+    // reading (c): 8 of 9 hold (as on LVT)
+    if cc != [1024, 95, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 982, 447] {
+        fails.push(format!("reading (c): {cc:?}"));
+    }
+    if mine != [20, 0, 19, 0, 0, 0, 13, 0, 0, 10, 0] {
+        fails.push(format!("the pick's device: {mine:?}"));
+    }
     if out != ["drift -143 ppm ff +0.25 seed 9: 0"] {
         fails.push(format!("the runs out of the joint budget: {out:?}"));
     }
@@ -399,11 +468,22 @@ fn the_guarded_hold_on_seed_9() {
         ),
         (CASES[1], LOOP, READING_ERROR, n, 9, Schedule::State(SETTLE)),
     ];
-    let (mut fails, within) = drive(&g);
+    let (mut fails, both) = drive(&g);
+    let (within, mine) = (col(&both, 0), col(&both, 1));
+    let cc = col(&both, 2);
+    eprintln!(
+        "    the pick's device, cycles within its joint budget over the last 1024: {mine:?}; reading (c): {cc:?}"
+    );
     let (w_guarded, w_graded, w_state) = (within[0], within[1], within[2]);
     eprintln!(
         "    seed 9 (-143 ppm, ff +25%, diagnostic): guarded {w_guarded}/1024 within, #453 weights {w_graded}/1024, #426 hold {w_state}/1024"
     );
+    if cc != [1024, 95, 982] {
+        fails.push(format!("reading (c): {cc:?}"));
+    }
+    if mine != [0, 0, 10] {
+        fails.push(format!("the pick's device: {mine:?}"));
+    }
     if within != [1024, 0, 982] {
         fails.push(format!("seed 9 within counts: {within:?}"));
     }
@@ -432,7 +512,12 @@ fn a_guarded_hold_across_cases_on_new_seeds() {
         })
         .collect();
     assert_eq!(pick.len(), 15);
-    let (mut fails, within) = drive(&pick);
+    let (mut fails, both) = drive(&pick);
+    let (within, mine) = (col(&both, 0), col(&both, 1));
+    let cc = col(&both, 2);
+    eprintln!(
+        "    the pick's device, cycles within its joint budget over the last 1024: {mine:?}; reading (c): {cc:?}"
+    );
     let out: Vec<String> = pick
         .iter()
         .zip(&within)
@@ -455,6 +540,18 @@ fn a_guarded_hold_across_cases_on_new_seeds() {
     ];
     if out != want {
         fails.push(format!("unseen seeds 12–14 out: {out:?}, want {want:?}"));
+    }
+    // issue #506: on the pick's own device (SRAM 0.70 V margins at its
+    // 0.05 share) no run holds; the best is within for 17 of 1024 cycles
+    // reading (c): 12 of 15 hold (LVT: 11 of 15)
+    let c_want = [
+        1024, 1024, 1024, 979, 1024, 1024, 1024, 1024, 988, 1024, 810, 1024, 1024, 1024, 1024,
+    ];
+    if cc != c_want {
+        fails.push(format!("reading (c): {cc:?}"));
+    }
+    if mine != [4, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 17, 0, 0] {
+        fails.push(format!("the pick's device: {mine:?}"));
     }
     assert!(fails.is_empty(), "{joined}", joined = fails.join("\n"));
 }

@@ -18,6 +18,14 @@
 //!   moves when its largest `|Δkept/D|` is at least [`FLOOR`]. A bench
 //!   predicts the block when the block moves, at least one pair is
 //!   resolved, and every resolved pair agrees ([`Verdict::predicts`]).
+//!
+//! **At `10 MHz`** (issue #506, `tests/bank_block_control_ten.rs`: #494's
+//! directional case, `φ2` SPICE and 7 rails from the model): the block
+//! moves (`+0.012 .. +0.424` points on `φ2`'s vector at `×1 .. ×16`,
+//! monotonic); neither bench predicts it (`LVT 0.70 V`: `0` of `6`
+//! resolved pairs agree, `SRAM 0.70 V`: `0` of `5`); #494's `LVT` `G`
+//! kinds are lower bounds of the block `G` on all `8` measured sets, the
+//! `SRAM` kinds are not.
 
 use crate::bank_trap_g::GBase;
 use crate::bank_trap_rails::delivered_share;

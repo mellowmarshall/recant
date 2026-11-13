@@ -480,6 +480,7 @@ fn the_joint_margin_budget() {
     ];
     let pats = |x: f64| if x == 0.0 { 1u8 } else { 16 };
     let joint = |phase: f64, amp: f64, pflip: u8, aflip: u8| Error::Joint {
+        set: bm::DERIVED,
         phase,
         amp,
         pflip,

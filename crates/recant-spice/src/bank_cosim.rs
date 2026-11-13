@@ -65,6 +65,9 @@ pub enum Pattern {
     Alternating,
     /// Random operands (adder-reachable neighbour tuples).
     Random,
+    /// [`Pattern::Random`] from another seed of its generator (issue
+    /// #510: data the target search never saw).
+    Seeded(u64),
 }
 
 impl Pattern {
@@ -83,6 +86,7 @@ impl Pattern {
             Pattern::Ones => "all-1",
             Pattern::Alternating => "alternating",
             Pattern::Random => "random",
+            Pattern::Seeded(_) => "random, seeded",
         }
     }
 
@@ -91,14 +95,17 @@ impl Pattern {
         const ZERO: Combo = [false; 7];
         const ONE: Combo = [true, true, true, false, true, false, true];
         let tuples = px::reachable();
-        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut x: u64 = match self {
+            Pattern::Seeded(seed) => seed,
+            _ => 0x2545_f491_4f6c_dd1d,
+        };
         (0..n)
             .map(|i| match self {
                 Pattern::Zeros => ZERO,
                 Pattern::Ones => ONE,
                 Pattern::Alternating if i % 2 == 0 => ZERO,
                 Pattern::Alternating => ONE,
-                Pattern::Random => {
+                Pattern::Random | Pattern::Seeded(_) => {
                     x = x
                         .wrapping_mul(6_364_136_223_846_793_005)
                         .wrapping_add(1_442_695_040_888_963_407);
@@ -472,6 +479,16 @@ mod tests {
         let r = Pattern::Random.combos(12);
         assert!(r.iter().any(|c| c[0]) && r.iter().any(|c| !c[0]));
         assert!(r.windows(2).any(|x| x[0][2..] != x[1][2..]));
+        // a seeded pattern: random-like, reachable, other waves than Random's
+        // and than another seed's; Random's own seed gives Random
+        for seed in [1, 2, 3] {
+            let s = Pattern::Seeded(seed).combos(12);
+            assert_ne!(s, r, "seed {seed}");
+            assert!(s.iter().any(|c| c[0]) && s.iter().any(|c| !c[0]));
+            px::chain(&Pattern::Seeded(seed).waves(12)).check().unwrap();
+        }
+        assert_ne!(Pattern::Seeded(1).combos(12), Pattern::Seeded(2).combos(12));
+        assert_eq!(Pattern::Seeded(0x2545_f491_4f6c_dd1d).combos(12), r);
     }
 
     #[test]

@@ -94,9 +94,39 @@ fn line(h: Option<(usize, usize, Option<usize>)>) -> String {
 }
 
 /// Column `q` of `drive`'s counts (0: #383's `LVT` judgment, 1: the
-/// pick's device, 2: reading (c)).
-fn col(w: &[[Tail; 3]], q: usize) -> Vec<usize> {
+/// pick's device, 2: reading (c), 3: reading (d), the absolute budget of
+/// issue #510, 4: reading (d) with the 9th's amplitude at [`CEILING_9A`]).
+fn col(w: &[[Tail; 5]], q: usize) -> Vec<usize> {
     w.iter().map(|x| x[q].within).collect()
+}
+
+/// Issue #510's review: reading (d)'s 9th amplitude (`20 %`) is the edge of
+/// the measured error range, not a crossing of `A`; the same device with it
+/// at `15 %` shows how much the hold verdicts rest on that ceiling.
+const CEILING_9A: f64 = 0.15;
+
+/// Reading (d) at `10 MHz` with the 9th's amplitude at [`CEILING_9A`].
+const CEILING: ms::Device = ms::Device {
+    set: [
+        ms::READING_D[0].set[0],
+        ms::READING_D[0].set[1],
+        ms::READING_D[0].set[2],
+        (9, 45.0, CEILING_9A),
+    ],
+    ..ms::READING_D[0]
+};
+
+/// Reading (d)'s counts (issue #510, the absolute budget), printed: they
+/// must be reading (c)'s `cc` on every run (the 9th's amplitude at
+/// `0.15 × 20 %` binds both); returns the [`CEILING`] probe's counts.
+fn reading_d(both: &[[Tail; 5]], cc: &[usize], fails: &mut Vec<String>) -> Vec<usize> {
+    let (cd, ce) = (col(both, 3), col(both, 4));
+    eprintln!("    reading (d), cycles within its joint budget over the last 1024: {cd:?}");
+    eprintln!("    reading (d), 9th amplitude at 15 %: {ce:?}");
+    if cd != cc {
+        fails.push(format!("reading (d): {cd:?}"));
+    }
+    ce
 }
 
 /// A failed run's judgment.
@@ -111,7 +141,7 @@ const NONE: Tail = Tail {
 /// and, per run, its cycles within the joint budget over the last 1024 (0
 /// for a run that failed) on #383's `LVT` margins and share (the claims as
 /// made) and on the pick's own device (issue #506).
-fn drive(runs: &[Run]) -> (Vec<String>, Vec<[Tail; 3]>) {
+fn drive(runs: &[Run]) -> (Vec<String>, Vec<[Tail; 5]>) {
     let cx = Ctx::new(&asap7::tools_dir(), BENCH.as_ref(), 0).unwrap();
     let d = &cx.design;
     let p = Plant {
@@ -164,14 +194,21 @@ fn drive(runs: &[Run]) -> (Vec<String>, Vec<[Tail; 3]>) {
             Ok(r) => r,
             Err(x) => {
                 fails.push(format!("{}: {x}", c.name));
-                within.push([NONE; 3]);
+                within.push([NONE; 5]);
                 continue;
             }
         };
         let cy = &r.cycles;
-        // #383's LVT, the pick's device, and reading (c) (the pick's device
-        // anchored to LVT's 2° rise; issue #506's review)
-        let devs = [&ms::LVT_070, ms::of_design(d), &ms::READING_C[0]];
+        // #383's LVT, the pick's device, reading (c) (the pick's device
+        // anchored to LVT's 2° rise; issue #506's review) and reading (d)
+        // (the absolute budget at the nominal target; issue #510)
+        let devs = [
+            &ms::LVT_070,
+            ms::of_design(d),
+            &ms::READING_C[0],
+            &ms::READING_D[0],
+            &CEILING,
+        ];
         let t = devs.map(|dev| tail(d, cy, sl.m, dev));
         within.push(t);
         let tail = &cy[cy.len() - 1024..];
@@ -191,7 +228,7 @@ fn drive(runs: &[Run]) -> (Vec<String>, Vec<[Tail; 3]>) {
             })
             .collect();
         eprintln!(
-            "{} | M {} | ff {:+.0}% | seed {k} | hold {h:?} (first held update ends cycle {:?}) | {} cycles | LVT (#383): derived {}, joint {} in the last 1024 (longest out {}) | the pick's device: derived {}, joint {} in the last 1024 (longest out {}) | reading (c): derived {}, joint {} | last 1024: wave {:.3} %, {}",
+            "{} | M {} | ff {:+.0}% | seed {k} | hold {h:?} (first held update ends cycle {:?}) | {} cycles | LVT (#383): derived {}, joint {} in the last 1024 (longest out {}) | the pick's device: derived {}, joint {} in the last 1024 (longest out {}) | reading (c): derived {}, joint {} | reading (d): derived {}, joint {} | last 1024: wave {:.3} %, {}",
             c.name,
             sl.m,
             100.0 * e,
@@ -205,6 +242,8 @@ fn drive(runs: &[Run]) -> (Vec<String>, Vec<[Tail; 3]>) {
             t[1].longest,
             line(t[2].lock),
             t[2].within,
+            line(t[3].lock),
+            t[3].within,
             100.0 * band,
             worst.join(", ")
         );
@@ -256,6 +295,8 @@ fn the_turned_law_relocks_drift_and_stays_locked() {
     // first and then leaves them again (446–1563 cycles out)
     let out: Vec<usize> = t.iter().filter_map(|t| t[1].lock.map(|l| l.1)).collect();
     let locks_c: Vec<_> = t.iter().map(|t| t[2].lock).collect();
+    let locks_d: Vec<_> = t.iter().map(|t| t[3].lock).collect();
+    eprintln!("    reading (d): the locks {locks_d:?}");
     eprintln!("    reading (c): the locks {locks_c:?}");
     // reading (c): as on LVT, every drift run locks and never leaves
     let c_ok = g
@@ -265,6 +306,10 @@ fn the_turned_law_relocks_drift_and_stays_locked() {
         .all(|(_, l)| l.is_some_and(|l| l.1 == 0));
     if !c_ok {
         fails.push(format!("reading (c): {locks_c:?}"));
+    }
+    // reading (d) (issue #510): every drift run locks and never leaves
+    if locks_d != locks_c {
+        fails.push(format!("reading (d): {locks_d:?}"));
     }
     eprintln!("    the pick's device: cycles out after the first lock {out:?}");
     if !lvt_ok || out.len() != g.len() || out.iter().any(|n| *n < 200) {
@@ -357,6 +402,11 @@ fn a_holding_step_per_harmonic_on_new_seeds() {
     let (mut fails, both) = drive(&[pick.clone(), old].concat());
     let (within, mine) = (col(&both, 0), col(&both, 1));
     let cc = col(&both, 2);
+    let ce = reading_d(&both, &cc, &mut fails);
+    // the 9th's 20 % ceiling at 15 %: #453's weights still hold 6 of 6
+    if ce[..pick.len()] != [1024; 6] {
+        fails.push(format!("reading (d), 9th amplitude at 15 %: {ce:?}"));
+    }
     eprintln!(
         "    the pick's device, cycles within its joint budget over the last 1024: {mine:?}; reading (c): {cc:?}"
     );
@@ -410,6 +460,13 @@ fn the_holding_weights_on_the_other_cases() {
     let (mut fails, both) = drive(&[pick.clone(), other.to_vec()].concat());
     let (within, mine) = (col(&both, 0), col(&both, 1));
     let cc = col(&both, 2);
+    let ce = reading_d(&both, &cc, &mut fails);
+    // issue #510's review: the verdict rests on the 9th's 20 % ceiling;
+    // at 15 % #465's weights hold 7 of 9 (not 8)
+    let held = ce[..pick.len()].iter().filter(|n| **n == 1024).count();
+    if held != 7 {
+        fails.push(format!("reading (d), 9th amplitude at 15 %: {ce:?}"));
+    }
     eprintln!(
         "    the pick's device, cycles within its joint budget over the last 1024: {mine:?}; reading (c): {cc:?}"
     );
@@ -471,6 +528,11 @@ fn the_guarded_hold_on_seed_9() {
     let (mut fails, both) = drive(&g);
     let (within, mine) = (col(&both, 0), col(&both, 1));
     let cc = col(&both, 2);
+    let ce = reading_d(&both, &cc, &mut fails);
+    // the 9th's 20 % ceiling at 15 %: guarded / #453 / #426
+    if ce != [1024, 73, 931] {
+        fails.push(format!("reading (d), 9th amplitude at 15 %: {ce:?}"));
+    }
     eprintln!(
         "    the pick's device, cycles within its joint budget over the last 1024: {mine:?}; reading (c): {cc:?}"
     );
@@ -515,6 +577,11 @@ fn a_guarded_hold_across_cases_on_new_seeds() {
     let (mut fails, both) = drive(&pick);
     let (within, mine) = (col(&both, 0), col(&both, 1));
     let cc = col(&both, 2);
+    let ce = reading_d(&both, &cc, &mut fails);
+    // the 9th's 20 % ceiling at 15 %: 11 of 15 hold (12 at 20 %)
+    if ce.iter().filter(|n| **n == 1024).count() != 11 {
+        fails.push(format!("reading (d), 9th amplitude at 15 %: {ce:?}"));
+    }
     eprintln!(
         "    the pick's device, cycles within its joint budget over the last 1024: {mine:?}; reading (c): {cc:?}"
     );

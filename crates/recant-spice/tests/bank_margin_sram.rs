@@ -8,8 +8,8 @@
 
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::bank_card_key::{KEPT, model_text};
-use recant_spice::bank_margin::{self as bm, AMP_ERRORS, Error, PHASE_ERRORS, Point, RAMPS};
-use recant_spice::bank_margins::{self as ms, Set};
+use recant_spice::bank_margin::{self as bm, Error, Point, RAMPS};
+use recant_spice::bank_margins::{self as ms, Curves, Set};
 use recant_spice::lal2::Family;
 use recant_spice::lal2_chain_jobs::fingerprint;
 use recant_spice::lal2_sweep::{FLAVOR, VDD};
@@ -73,51 +73,12 @@ fn run(b: &Bench, on: (Flavor, f64), jobs: &[(f64, Option<Error>)]) -> Vec<Point
         .collect()
 }
 
-/// The rise of `e` at `ramp`, fraction of `D`: unbounded if the cell fails.
-fn rise(pts: &[Point], ramp: f64, e: Error) -> f64 {
-    let p = pts
-        .iter()
-        .find(|p| p.ramp == ramp && p.error == Some(e))
-        .unwrap();
-    if p.outcome.functional() {
-        bm::rise(pts, ramp, e).unwrap()
-    } else {
-        f64::INFINITY
-    }
-}
-
-/// The curve of errors `errs` with sign `sign`, by |error|.
-fn curve(errs: &[f64], sign: f64, f: &dyn Fn(f64) -> f64) -> Vec<(f64, f64)> {
-    let mut c: Vec<(f64, f64)> = errs
-        .iter()
-        .filter(|e| **e * sign > 0.0)
-        .map(|&e| (e.abs(), f(e)))
-        .collect();
-    c.sort_by(|a, b| a.0.total_cmp(&b.0));
-    c
-}
-
-/// Per harmonic, its four curves at `ramp`: phase `+`, `−`, amplitude
-/// `+`, `−` (`(|error|, rise)`).
-type Curves = [[Vec<(f64, f64)>; 4]; 4];
-
 /// The cost (the 3rd's `+2°` rise) and the curves at `ramp`.
 fn curves(pts: &[Point], ramp: f64) -> (f64, Curves) {
-    let r = |e: Error| rise(pts, ramp, e);
-    let cs = bm::HARMONICS.map(|k| {
-        let ph = |s: f64| curve(&PHASE_ERRORS, s, &|e| r(Error::Phase(k, e)));
-        let am = |s: f64| curve(&AMP_ERRORS, s, &|e| r(Error::Amp(k, e)));
-        [ph(1.0), ph(-1.0), am(1.0), am(-1.0)]
-    });
-    (r(Error::Phase(3, 2.0)), cs)
-}
-
-/// The margin set of `cs` at `cost`.
-fn set_at(cs: &Curves, cost: f64) -> Set {
-    std::array::from_fn(|i| {
-        let c = &cs[i];
-        ms::derive(bm::HARMONICS[i], [&c[0], &c[1], &c[2], &c[3]], cost)
-    })
+    (
+        ms::rise_of(pts, ramp, Error::Phase(3, 2.0)).unwrap(),
+        ms::curves(pts, ramp).expect("every run"),
+    )
 }
 
 /// The cost and the margin set at `ramp`, the curves printed.
@@ -145,7 +106,7 @@ fn derived(pts: &[Point], ramp: f64) -> (f64, Set) {
             ms::side(&c[3], cost)
         );
     }
-    (cost, set_at(&cs, cost))
+    (cost, ms::set_at(&cs, cost))
 }
 
 /// The resolution probe (declared before its runs): the even set at
@@ -217,7 +178,7 @@ fn the_margins_on_the_picks_own_device() {
             .filter(|p| !p.outcome.functional())
             .map(|p| format!("{:?}", p.error))
             .collect::<Vec<_>>();
-        let probe = tiny().map(|e| rise(&pts, ramp, e));
+        let probe = tiny().map(|e| ms::rise_of(&pts, ramp, e).unwrap());
         eprintln!(
             "  the resolution probe, EVEN ×0.01 .. ×0.05: rise {:?} of D",
             probe.map(|x| format!("{x:+.6}"))
@@ -229,7 +190,7 @@ fn the_margins_on_the_picks_own_device() {
             cost / declared
         );
         let cs = curves(&pts, ramp).1;
-        let (lo, hi) = (set_at(&cs, cost - res), set_at(&cs, cost + res));
+        let (lo, hi) = (ms::set_at(&cs, cost - res), ms::set_at(&cs, cost + res));
         eprintln!(
             "  cost {cost:.5} of D; resolution {res:.6} of D (cost / resolution {:.1}); margins {}; not functional: {n:?}",
             cost / res,
@@ -272,7 +233,7 @@ fn the_joint_and_even_budgets_on_the_picks_own_device() {
     };
     // the worst pattern of each case, × the 2° cost
     let worst = |pts: &[Point], ramp: f64, set: Set, cases: &[(f64, f64)]| -> Vec<f64> {
-        let cost = rise(pts, ramp, Error::Phase(3, 2.0));
+        let cost = ms::rise_of(pts, ramp, Error::Phase(3, 2.0)).unwrap();
         cases
             .iter()
             .map(|&(p, a)| {
@@ -286,7 +247,7 @@ fn the_joint_and_even_budgets_on_the_picks_own_device() {
                             pflip: pf,
                             aflip: af,
                         };
-                        w = w.max(rise(pts, ramp, e) / cost);
+                        w = w.max(ms::rise_of(pts, ramp, e).unwrap() / cost);
                     }
                 }
                 w
@@ -403,12 +364,12 @@ fn the_absolute_reading_and_the_energy_lowering_errors() {
     assert_eq!((cb.amp_pct[1], cb.amp_pct[4]), (5.0, 50.0));
     let mut fails = Vec::new();
     for (i, (label, vdd, ramp)) in PICKS.iter().enumerate() {
-        let anchor = rise(&lvt, *ramp, Error::Phase(3, 2.0));
+        let anchor = ms::rise_of(&lvt, *ramp, Error::Phase(3, 2.0)).unwrap();
         let mut jobs = vec![(*ramp, None)];
         jobs.extend(Error::all().into_iter().map(|e| (*ramp, Some(e))));
         let pts0 = run(&b, (Flavor::Sram, *vdd), &jobs);
         let (cost, cs) = curves(&pts0, *ramp);
-        let set = set_at(&cs, anchor);
+        let set = ms::set_at(&cs, anchor);
         eprintln!(
             "### {label}, reading (c): anchor {anchor:.5} of D (the device's own 2° cost {cost:.5}); margins {}",
             show(&set)
@@ -432,7 +393,7 @@ fn the_absolute_reading_and_the_energy_lowering_errors() {
         let pts = run(&b, (Flavor::Sram, *vdd), &jobs);
         let worst = (0..16u8)
             .flat_map(|pf| (0..16u8).map(move |af| (pf, af)))
-            .map(|(pf, af)| rise(&pts, *ramp, joint(set, pf, af)))
+            .map(|(pf, af)| ms::rise_of(&pts, *ramp, joint(set, pf, af)).unwrap())
             .fold(f64::MIN, f64::max);
         eprintln!(
             "  joint 0.15 of the (c) margins: worst {:.5} of D = {:.3}× the anchor; even budget (c) {:.3}× the anchor",
@@ -453,8 +414,11 @@ fn the_absolute_reading_and_the_energy_lowering_errors() {
                 Error::Phase(5, -5.0),
                 Error::Amp(9, 50.0),
             ];
-            let sum: f64 = singles.iter().map(|&e| rise(&pts0, *ramp, e)).sum();
-            let both = rise(&pts, *ramp, combo);
+            let sum: f64 = singles
+                .iter()
+                .map(|&e| ms::rise_of(&pts0, *ramp, e).unwrap())
+                .sum();
+            let both = ms::rise_of(&pts, *ramp, combo).unwrap();
             eprintln!(
                 "  the 4 energy-lowering errors: singles sum {:+.4} pt, at once {:+.4} pt (ratio {:.3})",
                 100.0 * sum,

@@ -48,6 +48,7 @@
 
 use crate::asap7::Flavor;
 use crate::bank::Design;
+use crate::bank_margin::{Error, Point};
 
 /// One device's margins: per harmonic (the 3rd, 5th, 7th and 9th),
 /// `(k, phase in degrees, amplitude as a fraction)`.
@@ -147,6 +148,46 @@ pub const READING_C: [Device; 2] = [
     },
 ];
 
+/// Reading (d) (issue #510, the owner's default on #1): the absolute
+/// budget. `A` = [`ABSOLUTE_SHARE`] × #269's `LVT` `2°` rise at the pick's
+/// ramp, a fraction of `D`; each harmonic's tolerance is the error whose
+/// rise on the pick's device reaches `A`, the joint share the largest whose
+/// worst pattern costs at most `A`, and the even budget is `A` itself.
+/// `worst` is a fraction of `A`; `even` is `1` (a rail's even cost at most
+/// `A`), so `worst + even` is not `1` here: the two budgets are separate.
+/// `A` is `0.00433` of `D` at `10 MHz` and `0.01712` at `1 MHz`
+/// (`tests/bank_recentre.rs`, at the nominal target the code keeps).
+pub const READING_D: [Device; 2] = [
+    Device {
+        set: [
+            (3, 6.8, 0.05),
+            (5, 12.7, 0.182),
+            (7, 23.6, 0.20),
+            (9, 45.0, 0.20),
+        ],
+        joint: 0.15,
+        worst: 0.545,
+        even: 1.0,
+        ..SRAM_070
+    },
+    Device {
+        set: [
+            (3, 8.9, 0.05),
+            (5, 17.2, 0.20),
+            (7, 43.5, 0.20),
+            (9, 45.0, 0.20),
+        ],
+        joint: 0.15,
+        worst: 0.266,
+        even: 1.0,
+        ..SRAM_060
+    },
+];
+
+/// Reading (d)'s anchor: #383's even budget on `LVT 0.70 V` (`0.34×` its
+/// `2°` rise), taken in absolute terms.
+pub const ABSOLUTE_SHARE: f64 = 0.34;
+
 /// The devices with derived margins.
 pub const DEVICES: [Device; 3] = [LVT_070, SRAM_070, SRAM_060];
 
@@ -210,6 +251,65 @@ pub fn joint_share(cases: &[(f64, f64)]) -> Option<(f64, f64)> {
         .filter(|c| c.1 <= 1.0)
         .copied()
         .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// Per harmonic of [`crate::bank_margin::HARMONICS`], its four curves:
+/// phase `+`, `−`, amplitude `+`, `−` (`(|error|, rise)`, by |error|).
+pub type Curves = [[Vec<(f64, f64)>; 4]; 4];
+
+/// The rise of `e` at `ramp` in `pts` (fraction of `D`), `+∞` where the
+/// cell fails its logic check; `None` where a run is missing.
+pub fn rise_of(pts: &[Point], ramp: f64, e: Error) -> Option<f64> {
+    let p = pts.iter().find(|p| p.ramp == ramp && p.error == Some(e))?;
+    if p.outcome.functional() {
+        crate::bank_margin::rise(pts, ramp, e)
+    } else {
+        Some(f64::INFINITY)
+    }
+}
+
+/// The curve of the errors `errs` of sign `sign` with rises `f`, by |error|.
+pub fn curve(errs: &[f64], sign: f64, f: &dyn Fn(f64) -> f64) -> Vec<(f64, f64)> {
+    let mut c: Vec<(f64, f64)> = errs
+        .iter()
+        .filter(|e| **e * sign > 0.0)
+        .map(|&e| (e.abs(), f(e)))
+        .collect();
+    c.sort_by(|a, b| a.0.total_cmp(&b.0));
+    c
+}
+
+/// Every harmonic's curves at `ramp` from the runs of
+/// [`crate::bank_margin::Error::all`] in `pts`; `None` if a run is missing.
+pub fn curves(pts: &[Point], ramp: f64) -> Option<Curves> {
+    use crate::bank_margin::{AMP_ERRORS, HARMONICS, PHASE_ERRORS};
+    if HARMONICS.iter().any(|&k| {
+        PHASE_ERRORS
+            .iter()
+            .map(|&e| Error::Phase(k, e))
+            .chain(AMP_ERRORS.iter().map(|&e| Error::Amp(k, e)))
+            .any(|e| rise_of(pts, ramp, e).is_none())
+    }) {
+        return None;
+    }
+    let r = |e: Error| rise_of(pts, ramp, e).unwrap_or(f64::NAN);
+    Some(HARMONICS.map(|k| {
+        let ph = |s: f64| curve(&PHASE_ERRORS, s, &|e| r(Error::Phase(k, e)));
+        let am = |s: f64| curve(&AMP_ERRORS, s, &|e| r(Error::Amp(k, e)));
+        [ph(1.0), ph(-1.0), am(1.0), am(-1.0)]
+    }))
+}
+
+/// The margin set of the curves `cs` at `cost` ([`derive`] per harmonic).
+pub fn set_at(cs: &Curves, cost: f64) -> Set {
+    std::array::from_fn(|i| {
+        let c = &cs[i];
+        derive(
+            crate::bank_margin::HARMONICS[i],
+            [&c[0], &c[1], &c[2], &c[3]],
+            cost,
+        )
+    })
 }
 
 /// The largest residual of the rises `y` at scales `x` from their
@@ -287,6 +387,26 @@ mod tests {
     }
 
     #[test]
+    fn a_curve_keeps_one_sign_by_size_and_a_set_takes_each_harmonics_curves() {
+        let c = curve(&[-5.0, -2.0, 2.0, 5.0, 10.0], 1.0, &|e| e * 1e-3);
+        assert_eq!(c, vec![(2.0, 2e-3), (5.0, 5e-3), (10.0, 1e-2)]);
+        let m = curve(&[-5.0, -2.0, 2.0], -1.0, &|e| -e * 1e-3);
+        assert_eq!(m, vec![(2.0, 2e-3), (5.0, 5e-3)]);
+        // harmonic i's phase curves rise 10^-i per degree, its amplitude
+        // curves never reach the cost (their largest error is the margin)
+        let cs: Curves = std::array::from_fn(|i| {
+            let s = 10f64.powi(-(i as i32));
+            let ph = vec![(2.0, 2.0 * s), (10.0, 10.0 * s)];
+            let am = vec![(5.0, 0.0), (20.0, 0.0)];
+            [ph.clone(), ph, am.clone(), am]
+        });
+        let set = set_at(&cs, 0.5);
+        assert_eq!(set[0], (3, 0.5, 0.2));
+        assert_eq!(set[1], (5, 5.0, 0.2));
+        assert_eq!(set[2], (7, 10.0, 0.2));
+    }
+
+    #[test]
     fn the_resolution_is_the_residual_from_the_line() {
         let x = [0.01, 0.02, 0.03, 0.04];
         // on the line: no residual
@@ -317,6 +437,40 @@ mod tests {
             assert!((d.even + d.worst - 1.0).abs() < 1e-12, "{d:?}");
             assert!(d.worst <= 1.0 && d.joint > 0.0, "{d:?}");
         }
+    }
+
+    #[test]
+    fn reading_d_is_looser_than_the_own_unit_and_its_budgets_are_separate() {
+        for (d, own) in READING_D.iter().zip([&SRAM_070, &SRAM_060]) {
+            assert_eq!((d.flavor, d.vdd), (own.flavor, own.vdd));
+            // every tolerance at A is at least the device's own-unit margin
+            for (a, b) in d.set.iter().zip(own.set) {
+                assert!(a.0 == b.0 && a.1 >= b.1 && a.2 >= b.2, "{a:?} {b:?}");
+            }
+            assert!(d.joint == 0.15 && d.worst <= 1.0 && d.even == 1.0, "{d:?}");
+        }
+        // pinned: tests/bank_recentre.rs derives exactly these from the
+        // stored runs (45° and 20 % are the measured range's ceiling)
+        assert_eq!(
+            READING_D[0].set,
+            [
+                (3, 6.8, 0.05),
+                (5, 12.7, 0.182),
+                (7, 23.6, 0.20),
+                (9, 45.0, 0.20)
+            ]
+        );
+        assert_eq!(
+            READING_D[1].set,
+            [
+                (3, 8.9, 0.05),
+                (5, 17.2, 0.20),
+                (7, 43.5, 0.20),
+                (9, 45.0, 0.20)
+            ]
+        );
+        assert_eq!((READING_D[0].worst, READING_D[1].worst), (0.545, 0.266));
+        assert_eq!(ABSOLUTE_SHARE, LVT_070.even);
     }
 
     #[test]

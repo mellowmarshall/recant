@@ -238,6 +238,7 @@ fn the_even_budget_on_every_rail_at_both_picks() {
     assert_eq!(fingerprint(&model_text(sram.tools()).unwrap()), KEPT[0].1);
     let mut worst = Vec::new();
     let mut cs = Vec::new();
+    let mut ds = Vec::new();
     for (pick, sets, vdd) in [
         (0, ten_mhz_sets(&tools), 0.70),
         (1, one_mhz_sets(&tools), 0.60),
@@ -277,6 +278,16 @@ fn the_even_budget_on_every_rail_at_both_picks() {
             c <= cdev.even
         );
         cs.push(c);
+        // reading (d) (issue #510): the absolute budget A = 0.34 × the LVT
+        // anchor, a fraction of D; the largest even cost over A
+        let dd = c / ms::ABSOLUTE_SHARE;
+        eprintln!(
+            "  reading (d): the largest even cost {:.5} of D = {dd:.4}× A ({:.5} of D); within {}",
+            c * anchor,
+            ms::ABSOLUTE_SHARE * anchor,
+            dd <= 1.0
+        );
+        ds.push(dd);
         worst.push([
             max(&l, 0),
             max(&l, 1),
@@ -308,4 +319,7 @@ fn the_even_budget_on_every_rail_at_both_picks() {
     // 1 MHz 0.0152× of 0.854×)
     assert!(near(cs[0], 0.0829) && near(cs[1], 0.0152), "{cs:?}");
     assert!(cs.iter().zip(&ms::READING_C).all(|(c, d)| *c <= d.even));
+    // reading (d): every set within A (10 MHz 0.2437×, 1 MHz 0.0447×)
+    assert!(near(ds[0], 0.2437) && near(ds[1], 0.0447), "{ds:?}");
+    assert!(ds.iter().all(|d| *d <= 1.0));
 }

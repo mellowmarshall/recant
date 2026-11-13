@@ -116,6 +116,8 @@ pub enum Error {
     Evens([Even; crate::clocks::TICKS]),
     /// Several harmonics' phases at once, degrees ([`BOTH`]).
     Phases(&'static [(usize, f64)]),
+    /// A whole waveform target (issue #510: a candidate of the search).
+    Target(Bank),
     /// Every harmonic of the margin set `set` at once (issue #383, item
     /// 4; the set: issue #506): its phase at `phase` times its phase
     /// margin and its amplitude at `amp` times its amplitude margin (0:
@@ -167,6 +169,7 @@ impl Error {
             Error::Amp(k, e) => b.with_amplitude(k, e),
             Error::Even(_) | Error::Evens(_) => b,
             Error::Phases(p) => p.iter().fold(b, |b, &(k, e)| b.with_phase(k, e)),
+            Error::Target(t) => t,
             Error::Joint {
                 set,
                 phase,
@@ -489,6 +492,9 @@ mod tests {
         assert_eq!(b.n, crate::bank::ORDER);
         assert_eq!(b.phase_deg[4], 5.0);
         assert_eq!(Error::Amp(7, -5.0).bank().amp_pct[3], -5.0);
+        let t = Bank::ideal(crate::bank::ORDER).with_phase(7, 3.0);
+        assert_eq!(Error::Target(t).bank(), t);
+        assert!(matches!(Error::Target(t).shape(), Shape::Harmonic(x) if x == t));
     }
 
     #[test]

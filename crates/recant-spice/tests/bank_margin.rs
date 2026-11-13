@@ -9,36 +9,13 @@
 
 use recant_spice::asap7;
 use recant_spice::bank_lock::WAVE_MARGIN;
-use recant_spice::bank_margin::{self as bm, AMP_ERRORS, BOTH, Error, PHASE_ERRORS, Point, RAMPS};
+use recant_spice::bank_margin::{self as bm, AMP_ERRORS, BOTH, Error, PHASE_ERRORS, RAMPS};
+use recant_spice::bank_margins as ms;
 use recant_spice::clocks::Timing;
 use recant_spice::lal2_sweep::VDD;
 
 /// The run store (the cell runs' cache).
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-margin");
-
-/// The rise of `ΔE/D` of `e` at `ramp`: unbounded if the cell fails.
-fn rise(pts: &[Point], ramp: f64, e: Error) -> f64 {
-    let p = pts
-        .iter()
-        .find(|p| p.ramp == ramp && p.error == Some(e))
-        .unwrap();
-    if p.outcome.functional() {
-        bm::rise(pts, ramp, e).unwrap()
-    } else {
-        f64::INFINITY
-    }
-}
-
-/// The curve of errors `errs` with sign `sign` (by |error|, ascending).
-fn curve(errs: &[f64], sign: f64, f: &dyn Fn(f64) -> f64) -> Vec<(f64, f64)> {
-    let mut c: Vec<(f64, f64)> = errs
-        .iter()
-        .filter(|e| **e * sign > 0.0)
-        .map(|&e| (e.abs(), f(e)))
-        .collect();
-    c.sort_by(|a, b| a.0.total_cmp(&b.0));
-    c
-}
 
 fn show(c: &[(f64, f64)]) -> String {
     c.iter()
@@ -78,7 +55,7 @@ fn the_harmonic_margins_from_the_measured_loss() {
             .find(|p| p.ramp == ramp && p.error == Some(Error::None))
             .and_then(|p| bm::loss(&pts, p))
             .unwrap();
-        let r = |e: Error| rise(&pts, ramp, e);
+        let r = |e: Error| ms::rise_of(&pts, ramp, e).unwrap();
         let cost = r(Error::Phase(3, 2.0));
         eprintln!(
             "### {:.0} MHz: ΔE/D of the plain bank {:.4}%; the 3rd harmonic's +2° raises it {:+.4} points (the cost), −2° {:+.4}, +2% {:+.4}, −2% {:+.4} (harness ±0.05)",
@@ -90,8 +67,8 @@ fn the_harmonic_margins_from_the_measured_loss() {
             100.0 * r(Error::Amp(3, -2.0))
         );
         for k in bm::HARMONICS {
-            let ph = |s: f64| curve(&PHASE_ERRORS, s, &|e| r(Error::Phase(k, e)));
-            let am = |s: f64| curve(&AMP_ERRORS, s, &|e| r(Error::Amp(k, e)));
+            let ph = |s: f64| ms::curve(&PHASE_ERRORS, s, &|e| r(Error::Phase(k, e)));
+            let am = |s: f64| ms::curve(&AMP_ERRORS, s, &|e| r(Error::Amp(k, e)));
             let (wp, wa) = bm::wave_bound(k, rc, WAVE_MARGIN);
             eprintln!(
                 "    k={k}: rise (points) phase +° {{{}}}; −° {{{}}}; amplitude +% {{{}}}; −% {{{}}}",
@@ -129,7 +106,7 @@ fn the_harmonic_margins_from_the_measured_loss() {
         }
         // two errors at once against their single costs
         let one = |k: usize, e: f64| {
-            let c = curve(&PHASE_ERRORS, 1.0, &|x| r(Error::Phase(k, x)));
+            let c = ms::curve(&PHASE_ERRORS, 1.0, &|x| r(Error::Phase(k, x)));
             let (lo, hi) = c
                 .windows(2)
                 .find(|w| w[0].0 <= e && e <= w[1].0)

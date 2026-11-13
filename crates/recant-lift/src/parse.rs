@@ -116,6 +116,15 @@ pub(crate) fn read(
     slices: &[(&str, u32)],
     mode: Mode,
 ) -> Result<Function, Error> {
+    // the module's text first (`crate::gate_text`, #509): its bytes, its
+    // strings, its line kinds, one data layout, one definition per name
+    if let Err((n, why)) = crate::gate_text::text(ir) {
+        return Err(Error::Unsupported {
+            func: name.to_string(),
+            line: n,
+            construct: why,
+        });
+    }
     let lines: Vec<&str> = ir.lines().collect();
     let (start, sym) = lines
         .iter()
@@ -123,6 +132,17 @@ pub(crate) fn read(
         .filter(|(_, l)| l.starts_with("define "))
         .find_map(|(i, l)| symbol(l, name).map(|s| (i, s)))
         .ok_or_else(|| Error::NoFunction(name.to_string()))?;
+    // one function of that name (a Rust path may match two symbols)
+    let matches = lines
+        .iter()
+        .filter(|l| l.starts_with("define ") && symbol(l, name).is_some());
+    if matches.count() > 1 {
+        return Err(Error::Unsupported {
+            func: name.to_string(),
+            line: start + 1,
+            construct: format!("{} `{name}`", crate::gate_text::TWICE),
+        });
+    }
     let mut r = Reader {
         func: name.to_string(),
         sym: sym.to_string(),
@@ -138,6 +158,9 @@ pub(crate) fn read(
         .iter()
         .position(|l| l.starts_with('}'))
         .map_or(&lines[start..], |n| &lines[start..=start + n]);
+    // the gate (an allow list, `crate::gate`, #509): every line of the
+    // function, and each module line it depends on, before any reading
+    crate::gate::function(ir, start + 1, body_lines).map_err(|(n, e)| r.unsupported(n, e))?;
     let body = body_lines.join("\n");
     let mut mem = crate::memory::Reading::new(ir, &body, slices);
     let params = r.signature(start + 1, lines[start], &mut mem);

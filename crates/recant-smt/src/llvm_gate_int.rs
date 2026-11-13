@@ -1,0 +1,147 @@
+//! The checker's integer productions (`crate::llvm_gate`), written apart
+//! from the lifter's (`recant_lift::gate_int`). Trusted code. Each value
+//! operand is ONE token of its type (`crate::llvm_gate::value`).
+
+use crate::llvm_gate::{def, lit, local, one, opt, range, value, whole, width};
+
+/// The binary opcodes and the flags each takes, in LLVM's order.
+const BINARY: [(&str, &[&str]); 13] = [
+    ("add", &["nuw", "nsw"]),
+    ("sub", &["nuw", "nsw"]),
+    ("mul", &["nuw", "nsw"]),
+    ("shl", &["nuw", "nsw"]),
+    ("lshr", &["exact"]),
+    ("ashr", &[]),
+    ("udiv", &[]),
+    ("sdiv", &[]),
+    ("urem", &[]),
+    ("srem", &[]),
+    ("and", &[]),
+    ("or", &["disjoint"]),
+    ("xor", &[]),
+];
+
+/// The `icmp` predicates.
+const PREDICATES: [&str; 10] = [
+    "eq", "ne", "ugt", "uge", "ult", "ule", "sgt", "sge", "slt", "sle",
+];
+
+/// The casts and their flags; only `trunc` makes the result narrower.
+const CASTS: [(&str, &[&str]); 3] = [("zext", &["nneg"]), ("sext", &[]), ("trunc", &["nsw"])];
+
+/// `t` after an opcode of `table` and its flags, with the opcode.
+fn opcode<'a, 'b>(
+    t: &'a [&'b str],
+    table: &[(&'static str, &'static [&'static str])],
+) -> Option<(&'static str, &'a [&'b str])> {
+    let (h, rest) = t.split_first()?;
+    let (op, flags) = table.iter().find(|(o, _)| o == h)?;
+    Some((op, flags.iter().fold(rest, |t, f| opt(t, f))))
+}
+
+/// `iK a, b`: two values of one type.
+fn pair<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
+    let (w, t) = width(t)?;
+    value(lit(value(t, w)?, ",")?, w)
+}
+
+/// `%v = OP FLAGS iK a, b`.
+pub(crate) fn binary(t: &[&str]) -> bool {
+    whole(
+        def(t)
+            .and_then(|t| opcode(t, &BINARY))
+            .and_then(|(_, t)| pair(t)),
+    )
+}
+
+/// `%v = icmp [samesign] PRED iK a, b`, or `ptr %a, %b`.
+pub(crate) fn icmp(t: &[&str]) -> bool {
+    let read = || {
+        let t = opt(lit(def(t)?, "icmp")?, "samesign");
+        let t = one(t, |s| PREDICATES.contains(&s))?;
+        match lit(t, "ptr") {
+            Some(t) => one(lit(one(t, local)?, ",")?, local),
+            None => pair(t),
+        }
+    };
+    whole(read())
+}
+
+/// `%v = select i1 %c, iK a, iK b`.
+pub(crate) fn select(t: &[&str]) -> bool {
+    let read = || {
+        let t = lit(one(lit(def(t)?, "select i1")?, local)?, ",")?;
+        let (w, t) = width(t)?;
+        let t = lit(value(t, w)?, ",")?;
+        let (v, t) = width(t)?;
+        (v == w).then_some(())?;
+        value(t, w)
+    };
+    whole(read())
+}
+
+/// `%v = CAST FLAGS iJ %a to iK`: `K` wider (`zext`, `sext`) or narrower
+/// (`trunc`).
+pub(crate) fn cast(t: &[&str]) -> bool {
+    let read = || {
+        let (op, t) = opcode(def(t)?, &CASTS)?;
+        let wider = op != "trunc";
+        let (j, t) = width(t)?;
+        let (k, t) = width(lit(one(t, local)?, "to")?)?;
+        (k != j && (k > j) == wider).then_some(t)
+    };
+    whole(read())
+}
+
+/// The intrinsics of a value call: `llvm.OP.iK`, its count of `iK`
+/// arguments, and whether `i1 true|false` follows them.
+const INTRINSICS: [(&str, usize, bool); 9] = [
+    ("fshl", 3, false),
+    ("fshr", 3, false),
+    ("umin", 2, false),
+    ("umax", 2, false),
+    ("smin", 2, false),
+    ("smax", 2, false),
+    ("abs", 1, true),
+    ("bitreverse", 1, false),
+    ("ctpop", 1, false),
+];
+
+/// `%v = tail call [noundef] [range(iK lo, hi)] iK @llvm.OP.iK(args)`, or
+/// `@llvm.scmp.iK.iK(iK a, iK b)`.
+pub(crate) fn intrinsic(t: &[&str]) -> bool {
+    let read = || {
+        let t = opt(lit(def(t)?, "tail call")?, "noundef");
+        let (k, t) = match range(t) {
+            Some((k, rest)) => (Some(k), rest),
+            None => (None, t),
+        };
+        let (w, t) = width(t)?;
+        (w > 1 && k.is_none_or(|k| k == w)).then_some(())?;
+        let (callee, t) = t.split_first()?;
+        let name = callee.strip_prefix("@llvm.")?;
+        let (op, ty) = name.split_once('.')?;
+        let (n, flag) = match (op, ty) {
+            ("scmp", _) if ty == format!("i{w}.i{w}") => (2, false),
+            _ if ty == format!("i{w}") => INTRINSICS
+                .iter()
+                .find(|(o, _, _)| *o == op)
+                .map(|(_, n, f)| (*n, *f))?,
+            _ => return None,
+        };
+        let mut t = lit(t, "(")?;
+        for j in 0..n {
+            if j > 0 {
+                t = lit(t, ",")?;
+            }
+            let (v, rest) = width(t)?;
+            (v == w).then_some(())?;
+            t = value(rest, w)?;
+        }
+        if flag {
+            t = one(lit(t, ", i1")?, |s| matches!(s, "true" | "false"))?;
+        }
+        lit(t, ")")
+    };
+    whole(read())
+}

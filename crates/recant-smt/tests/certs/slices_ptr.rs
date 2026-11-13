@@ -54,7 +54,8 @@ pub(crate) fn ptr_diamond_ir(pred: &str) -> String {
         "label %nonempty, label %exit"
     };
     format!(
-        "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {{
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {{
 start:
   %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1
   %cmp = icmp {pred} ptr %s.0, %end
@@ -87,7 +88,8 @@ pub(crate) fn ptr_xor_ir(pred: &str) -> String {
         "label %loop, label %exit"
     };
     format!(
-        "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {{
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {{
 start:
   %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1
   %e = icmp eq i64 %s.1, 0
@@ -113,7 +115,8 @@ exit:
 /// stepped pointer-iterator loop (the exact CFG shape of `adler32::update`,
 /// without `urem`).
 pub(crate) fn ptr_prol_step2_ir() -> &'static str {
-    "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
+    "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
 start:
   %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1
   %e = icmp eq i64 %s.1, 0
@@ -212,18 +215,18 @@ fn pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
 
     for pred in ["eq", "ne"] {
         let ir = format!(
-            "define i32 @f({two_sig}) {{\nstart:\n  %c = icmp {pred} ptr %s0.0, %s1.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({two_sig}) {{\nstart:\n  %c = icmp {pred} ptr %s0.0, %s1.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
         );
         refused(&ir, &[("s0.0", 4), ("s1.0", 4)], &["s0.0", "s1.0"]);
     }
 
     let cross_phi = format!(
-        "define i32 @f({two_sig}) {{\nstart:\n  %c = icmp eq i64 %s0.1, 0\n  br i1 %c, label %a, label %b\na:\n  br label %m\nb:\n  br label %m\nm:\n  %p = phi ptr [ %s0.0, %a ], [ %s1.0, %b ]\n  %x = load i8, ptr %p, align 1\n  %r = zext i8 %x to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({two_sig}) {{\nstart:\n  %c = icmp eq i64 %s0.1, 0\n  br i1 %c, label %a, label %b\na:\n  br label %m\nb:\n  br label %m\nm:\n  %p = phi ptr [ %s0.0, %a ], [ %s1.0, %b ]\n  %x = load i8, ptr %p, align 1\n  %r = zext i8 %x to i32\n  ret i32 %r\n}}\n"
     );
     refused(&cross_phi, &[("s0.0", 4), ("s1.0", 4)], &["s0.0", "s1.0"]);
 
     let cross_backedge = format!(
-        "define i32 @f({two_sig}) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s1.0, i64 %s1.1\n  br label %loop\nloop:\n  %p = phi ptr [ %s0.0, %start ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %s1.0, i64 1\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({two_sig}) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s1.0, i64 %s1.1\n  br label %loop\nloop:\n  %p = phi ptr [ %s0.0, %start ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %s1.0, i64 1\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
     );
     refused(
         &cross_backedge,
@@ -232,7 +235,7 @@ fn pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
     );
 
     let arr_backedge = format!(
-        "define i32 @f({ro8} %s.0, {len8} %s.1, ptr noalias noundef nonnull readonly align 1 dereferenceable(4) %arr) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  br label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %ap, %loop ]\n  %b = load i8, ptr %p, align 1\n  %ap = getelementptr inbounds nuw i8, ptr %arr, i64 1\n  %d = icmp eq ptr %p, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro8} %s.0, {len8} %s.1, ptr noalias noundef nonnull readonly align 1 dereferenceable(4) %arr) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  br label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %ap, %loop ]\n  %b = load i8, ptr %p, align 1\n  %ap = getelementptr inbounds nuw i8, ptr %arr, i64 1\n  %d = icmp eq ptr %p, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
     );
     refused(
         &arr_backedge,
@@ -241,14 +244,19 @@ fn pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
     );
 
     let ungrounded = format!(
-        "define i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  br label %loop\nloop:\n  %p = phi ptr [ %p, %loop ]\n  ret i32 0\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  br label %loop\nloop:\n  %p = phi ptr [ %p, %loop ]\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\n}}\n"
     );
     refused(&ungrounded, &[("s.0", 4)], &["no slice base provenance"]);
 
     let phi_null = format!(
-        "define i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  br label %m\nm:\n  %p = phi ptr [ %s.0, %start ], [ null, %start ]\n  ret i32 0\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  br label %m\nm:\n  %p = phi ptr [ %s.0, %start ], [ null, %start ]\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\n}}\n"
     );
-    refused(&phi_null, &[("s.0", 4)], &["non-local"]);
+    // `null` is no value token of a production (#509): the gate refuses it
+    refused(
+        &phi_null,
+        &[("s.0", 4)],
+        &["a line of no allowed shape: `%p = phi ptr [ %s.0, %start ], [ null, %start ]`"],
+    );
 
     for (bad_line, sub) in [
         (
@@ -259,33 +267,35 @@ fn pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
             "  %c = icmp samesign eq ptr %s.0, %end\n  %r = zext i1 %c to i32",
             "flagged",
         ),
+        // `null` is no value token of a production (#509): the gate
+        // refuses the line before the slice pointers' reading sees it
         (
             "  %c = icmp eq ptr %s.0, null\n  %r = zext i1 %c to i32",
-            "non-local",
+            "a line of no allowed shape: `%c = icmp eq ptr %s.0, null`",
         ),
         (
-            "  store i8 1, ptr %end, align 1\n  %r = add i32 0, 0",
+            "  %v = load i8, ptr %s.0, align 1\n  store i8 %v, ptr %end, align 1\n  %r = add i32 0, 0",
             "store into slice `%s.0`",
         ),
     ] {
         let ir = format!(
-            "define i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %keep = icmp eq ptr %s.0, %end\n{bad_line}\n  ret i32 %r\n}}\n"
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %keep = icmp eq ptr %s.0, %end\n{bad_line}\n  ret i32 %r\n}}\n"
         );
         refused(&ir, &[("s.0", 4)], &[sub]);
     }
 
     let misalign = format!(
-        "define i32 @f({ro16} %s.0, {len16} %s.1) {{\nstart:\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 1\n  %c = icmp eq ptr %p, %s.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro16} %s.0, {len16} %s.1) {{\nstart:\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 1\n  %c = icmp eq ptr %p, %s.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
     );
     refused(&misalign, &[("s.0", 4)], &["misaligned"]);
 
     let bad_rt_step = format!(
-        "define i32 @f({ro16} %s.0, {len16} %s.1) {{\nstart:\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %c = icmp eq ptr %p, %s.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro16} %s.0, {len16} %s.1) {{\nstart:\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %c = icmp eq ptr %p, %s.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
     );
     refused(&bad_rt_step, &[("s.0", 4)], &["run-time step"]);
 
     let zext_before = format!(
-        "define i32 @f({ro8} %s.0, {len8} %s.1, i32 noundef %k) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %zk = zext nneg i32 %k to i64\n  br label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 %zk\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro8} %s.0, {len8} %s.1, i32 noundef %k) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %zk = zext nneg i32 %k to i64\n  br label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 %zk\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
     );
     refused(
         &zext_before,
@@ -294,7 +304,7 @@ fn pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
     );
 
     let zext_after_loop = format!(
-        "define i32 @f({ro8} %s.0, {len8} %s.1, i32 noundef %k) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  br label %dom\nloop:\n  %p = phi ptr [ %s.0, %dom ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 %zk\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\ndom:\n  %zk = zext nneg i32 %k to i64\n  br label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro8} %s.0, {len8} %s.1, i32 noundef %k) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  br label %dom\nloop:\n  %p = phi ptr [ %s.0, %dom ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 %zk\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\ndom:\n  %zk = zext nneg i32 %k to i64\n  br label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
     );
     refused(
         &zext_after_loop,
@@ -329,7 +339,8 @@ fn pointer_iterator_slices_and_adler32_are_certified() {
 
     // Looped pointer-iterator forms (`eq`, `ne`, 2-byte `&[u16]`, and odd
     // prologue + 2-byte step): prove `lift-mem`, `lift-sim`, and `lift-struct`.
-    let u16_ir = "define i32 @f(ptr noalias noundef nonnull readonly align 2 %s.0, i64 noundef range(i64 0, 4611686018427387904) %s.1) {
+    let u16_ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 2 %s.0, i64 noundef range(i64 0, 4611686018427387904) %s.1) {
 start:
   %end = getelementptr inbounds nuw [2 x i8], ptr %s.0, i64 %s.1
   %e = icmp eq i64 %s.1, 0

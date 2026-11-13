@@ -94,7 +94,8 @@ fn near_misses_of_pointer_iterator_slices_are_refuted() {
 
     // 3a. Dereferencing `%end = gep %s.0, %s.1` directly (even when
     // `%s.1 == 1 < capacity == 4`, so `at64 < slice_len` refutes it).
-    let deref_end_ir = "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
+    let deref_end_ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
 start:
   %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1
   %keep = icmp eq ptr %s.0, %end
@@ -132,7 +133,8 @@ start:
 
     // 3b. Off-by-one pointer-iterator loop loading `%np` (reaches `%end` on
     // the final iteration).
-    let off_by_one_loop_ir = "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
+    let off_by_one_loop_ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
 start:
   %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1
   %e = icmp eq i64 %s.1, 0
@@ -170,7 +172,8 @@ exit:
 
     // 4. Unguarded pointer-iterator load when `%s.1 == 0`: refuted by
     // `lift-bound`, `lift-sim`, and `lift-rule slice load bound`.
-    let unguarded_ptr_ir = "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
+    let unguarded_ptr_ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
 start:
   %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1
   br label %loop
@@ -261,7 +264,8 @@ exit:
 
     // 6a. Stored-memory poison indexing `%s.0` after a pointer-iterator loop
     // (both uncorrupted and with `0xdead_beef`-corrupted output).
-    let stored_poison_ptr_ir = "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1, ptr noalias noundef nonnull align 1 dereferenceable(1) %arr, i8 noundef %x, i32 noundef %k) {
+    let stored_poison_ptr_ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1, ptr noalias noundef nonnull align 1 dereferenceable(1) %arr, i8 noundef %x, i32 noundef %k) {
 start:
   %k0 = and i32 %k, 0
   %zk = zext nneg i32 %k0 to i64
@@ -313,7 +317,8 @@ exit:
 
     // 6b. Poison pointer offset (`phi i64 [ poison, ... ]` -> `gep` -> `phi ptr` -> `load`):
     // refuted by `lift-sim` and `lift-rule slice load bound`.
-    let poison_off_ir = "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
+    let poison_off_ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {
 start:
   %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1
   %e = icmp eq i64 %s.1, 0

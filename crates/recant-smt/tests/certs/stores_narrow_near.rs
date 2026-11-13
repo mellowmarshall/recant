@@ -334,7 +334,8 @@ fn corrupt_t1_when_t0_zero(l: &Lifted) -> Lifted {
 fn taint_slices_rejects_post_store_and_transitive_written_loads() {
     let z3 = z3();
     let base_void =
-        "define void @f(ptr noalias noundef align 2 dereferenceable(16) %t, i32 noundef %i) {
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define void @f(ptr noalias noundef align 2 dereferenceable(16) %t, i32 noundef %i) {
 start:
   %m = and i32 %i, 0
   %k = zext nneg i32 %m to i64
@@ -358,7 +359,7 @@ start:
 ",
         "  %after = load i16, ptr %p, align 2
   %ok = icmp ne i16 %after, 0
-  call void @llvm.assume(i1 %ok)
+  tail call void @llvm.assume(i1 %ok)
   ret void
 ",
     );
@@ -378,19 +379,20 @@ start:
             "  ret void
 ",
             "  %ok = icmp ne i32 %mid32, 0
-  call void @llvm.assume(i1 %ok)
+  tail call void @llvm.assume(i1 %ok)
   ret void
 ",
         );
     let f_trans_assume = llvm_ir::read(&f_trans_assume_ir, "f").expect("read f_trans_assume");
 
-    // (c) Transitive taint (`%mid -> %retv`) at `slice == 1` escaping via `ret i32 %retv`.
+    // (c) Transitive taint (`%mid -> %retv`) at `slice == 1` escaping via `ret i32 %retv`;
+    // the base returns `%m`, which is 0 (rustc's form: no taken function returns a constant, #509).
     let base_ret = base_void
         .replace("define void @f(", "define i32 @f(")
         .replace(
             "  ret void
 ",
-            "  ret i32 0
+            "  ret i32 %m
 ",
         );
     let (_, l_zero_ret) = both_in(&base_ret, "f");
@@ -404,7 +406,7 @@ start:
 ",
         )
         .replace(
-            "  ret i32 0
+            "  ret i32 %m
 ",
             "  ret i32 %retv
 ",

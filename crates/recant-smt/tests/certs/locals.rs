@@ -9,10 +9,14 @@
 //! swapped, or a move to the wrong data word, is refuted.
 
 use crate::support::edit::edited;
+use crate::support::locals_ir;
 use crate::support::locals_ir::{
-    AT, PATHS, QR, last_copy_wins, line_mutants, names_twice, near_misses, ordinary_misses, root,
+    AT, PATHS, QR, last_copy_wins, names_twice, near_misses, ordinary_misses, root,
 };
+#[path = "../../../recant-lift/tests/support/locals_mutants.rs"]
+mod locals_mutants;
 use crate::support::{demangled, ir, prove, z3};
+use locals_mutants::line_mutants;
 use recant_lift::Lifted;
 use recant_lift::wrap::LOAD;
 use recant_smt::cert::{Certificate, Outcome};
@@ -323,7 +327,7 @@ fn a_second_instruction_after_an_attachment_is_refused_by_the_checker() {
         match llvm_ir::read(&ir, &sym) {
             Ok(_) => panic!("{path}: read"),
             Err(e) => assert!(
-                e.contains("text after a metadata attachment"),
+                e.contains("a module line of no allowed kind"),
                 "{path}: {e}"
             ),
         }

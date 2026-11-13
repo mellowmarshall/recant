@@ -5,7 +5,7 @@
 /// The lookup `t[i & mask]` into 8 words.
 pub fn lookup_ir(mask: u32) -> String {
     format!(
-        "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n"
     )
 }
 
@@ -13,23 +13,30 @@ pub fn lookup_ir(mask: u32) -> String {
 /// whole definition line, from `@G = `).
 pub fn global_ir(def: &str) -> String {
     format!(
-        "{def}define noundef i32 @f(i32 noundef %i) {{\nstart:\n  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n{def}define noundef i32 @f(i32 noundef %i) {{\nstart:\n  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n"
     )
 }
 
 /// The definition of `@G` as 32 bytes of `0x01` with the linkage and
-/// attributes `attrs` before `constant` (none: a plain definition).
+/// attributes `attrs` before `constant` (none: rustc's `private
+/// unnamed_addr`, the one form of a table the gate takes, #509).
 pub fn global_def(attrs: &str) -> String {
-    let sep = if attrs.is_empty() { "" } else { " " };
+    let attrs = if attrs.is_empty() {
+        "private unnamed_addr"
+    } else {
+        attrs
+    };
     format!(
-        "@G = {attrs}{sep}constant [32 x i8] c\"{}\", align 4\n",
+        "@G = {attrs} constant [32 x i8] c\"{}\", align 4\n",
         "\\01".repeat(32)
     )
 }
 
 /// The linkages and attributes neither reader takes: the initializer of
 /// such a global is not the one every run reads (another definition may
-/// replace it, or the program's loader may write it).
+/// replace it, or the program's loader may write it). Since #509 each
+/// reader's gate refuses such a definition line first (no production takes
+/// it); the readers' own rule stays as a second line.
 pub const NOT_DEFINITIVE: [&str; 9] = [
     "weak",
     "weak_odr",
@@ -58,7 +65,7 @@ pub fn stored_ir() -> String {
 /// 32-byte array `u` after it (so an index past `t` stays inside msize).
 pub fn narrow_ir(ty: &str, step: &str, off: u32, mask: u32) -> String {
     format!(
-        "define noundef {ty} @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i) {{\nstart:\n  %y = load {ty}, ptr %u, align 1\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %b = getelementptr inbounds nuw i8, ptr %t, i64 {off}\n  %p = getelementptr inbounds nuw {step}, ptr %b, i64 %k\n  %x = load {ty}, ptr %p, align 1\n  %r = xor {ty} %x, %y\n  ret {ty} %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine noundef {ty} @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i) {{\nstart:\n  %y = load {ty}, ptr %u, align 1\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %b = getelementptr inbounds nuw i8, ptr %t, i64 {off}\n  %p = getelementptr inbounds nuw {step}, ptr %b, i64 %k\n  %x = load {ty}, ptr %p, align 1\n  %r = xor {ty} %x, %y\n  ret {ty} %r\n}}\n"
     )
 }
 

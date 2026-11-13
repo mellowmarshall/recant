@@ -45,7 +45,11 @@ it).
 | `sim_lift_mem` | The data memory of `lift-sim`: one memory with run-time loads, the memory at each cut with run-time stores |
 | `lift_store`, `lift_rmw` | Run-time stores in the structural lift check: the fill, the store template with its store, history and bound lemmas, the copies (#403); the read-modify-write form with no history word and its lemma (#432) |
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
-| `llvm_gate` | The allow list of a function `llvm_alloca` rewrites: LLVM's tokens and the line shapes rustc writes in the real program, each line one allowed shape whole; written apart from the lifter's `gate` (#503) |
+| `llvm_lex` | LLVM's lexer of one line, each token printed and as a shape; names `[-$._A-Za-z0-9]` only; total over any text (#503, #509) |
+| `llvm_gate`, `llvm_gate_define`, `llvm_gate_int`, `llvm_gate_mem`, `llvm_gate_flow` | The allow list of every function the checker reads: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens; written apart from the lifter's `gate` (#503, #509) |
+| `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout, one definition per name (#509) |
+| `llvm_gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and attribute group are one production (#509) |
+| `llvm_gate_touched` | #503's narrower shapes, for a function `llvm_alloca` rewrites |
 | `llvm_tail` | A line's tail as LLVM's grammar reads it: the comment cut outside quoted strings, attachments alone after the instruction, else the line refused (#503) |
 | `llvm_names` | The names a function defines in LLVM's one local namespace (parameters, labels, values; `\XX` escapes decoded): no name twice (#503) |
 | `llvm_alloca` | Local arrays (`alloca`) at constant offsets in one block, and `llvm.memcpy` of whole 32-bit words: the function's lines rewritten before they are read, apart from the lifter's `local` (#503) |
@@ -3922,31 +3926,76 @@ Slice of #51 (#498's follow-up). Three items of #500.
   `", !"`: an attachment then a second instruction (`, !noalias !3 store
   ...`) after a copy or a lifetime marker was dropped unread, and a wrong
   lift proved on all four lift certificates. A line so refused passes
-  the local arrays' rewrite as it is. Left (#509): two instructions on
-  one line with no attachment between them.
-- **The gate (`llvm_gate`, #503's fourth re-check): an allow list.** In
-  a function `llvm_alloca` rewrites, `read_at` passes every line (after
-  the comment cut and the tail parser) through the gate, after the
-  parameters' reading and before the rule of one name and the body: its tokens
-  (LLVM's lexer, total over any text) as a shape, each local name `%`,
-  each global but the named ones `@`, each integer `N`, must equal one of
-  the shapes rustc writes in the three copies of `chacha20::initial_state`
-  (`define` with rustc's three parameter shapes, a label, `alloca`, the two
-  lifetime markers, `memcpy` with two sides `ptr noundef nonnull align N
-  dereferenceable(N) %|@`, `getelementptr`, `store`, `ret void`, `}`),
-  whole; else the reading refuses the function at that line. A name may
-  hold only `[-$._A-Za-z0-9]` (no space, `=` or quote), and a line of an
-  allowed shape must be byte for byte LLVM's printing of its tokens
-  (`llvm_printed`: two spaces before a body line, one between tokens,
-  none before `(` `)` `]` `,` or after `(` `[`, a name unquoted), so
-  each text split after the gate (`" = "`, `' '`, `'@'`, `'('`,
-  `split_top`) cuts the line between the gate's tokens. So no token is
-  skipped, no constant
-  expression is an operand (b01: a copy's side `getelementptr (...)` lost
-  its offset in both readers, and all four lift certificates proved), and
-  a split at `" = "` reads a gate-passed line as its tokens (c02: a quoted
-  name holding `" = "` defined a copy's word a second time). The lifter's
-  `gate` is the same, written apart; the deny rules stay as a second line.
+  the local arrays' rewrite as it is. Two instructions on one line with
+  no attachment between them are refused by the gate (#509, below).
+- **The gate (`llvm_gate`, #503's fourth re-check, #509): an allow list
+  for every function.** `read_at` first checks the module's text
+  (`llvm_gate_text::check` with `llvm_lex_line`, #509's review and
+  re-check). What holds: on every line of a function the checker takes,
+  and on each module line it depends on, the productions match the line
+  token by token to its end, which stops a second instruction or entity
+  there; on every other line these rules refuse a second entity that
+  starts with a separate token. They do not see three shapes (#509's
+  third review; issue #516): a word glued to a number or a numbered
+  name (F1: LLVM ends `!N`, `%N`, `@N`, `#N` and a number at the digits,
+  so `!7define` holds a `define` for LLVM and one token for
+  `llvm_lex_line`; probes h01, h05, h06, g01), a second instruction that
+  has a value (F2: `… align 4 atomicrmw xchg …`, probe i01), and an
+  attribute group number with leading zeros (F3: `#03` after `#3`
+  replaces group 3 in LLVM). None changes a taken function's meaning:
+  the productions refuse F1 and F2 on its lines; LLVM rejects a second
+  definition of a name and a target line after the header, so a hidden
+  entity elsewhere replaces nothing read; F3 changes only attributes
+  (`unreachable` must follow a `noreturn` call). Each rule refuses by
+  name at its line: every byte `\n` or
+  printable ASCII (a bare `\r` ends a comment for LLVM: the review's
+  cr01 and e03r), no string open at a newline (e01, e03), every line
+  lexed to its end into tokens of LLVM's classes (no `/`, so no block
+  comment, which rustc's LLVM 23 reads; a bare `!` only before `{`), every line of an allowed kind (the
+  module-level kinds rustc writes, at column 0, `source_filename` and
+  `target` lines whole, and in a body an indented line, a label, a
+  comment or a blank line: the review's dl01 indented a big-endian
+  layout), one entity per line (after its start no word or `name =` on
+  which LLVM 23.1.1's parser starts an entity, as a separate token; on
+  a body line no instruction word with no result; and balanced brackets:
+  the re-check's dl02 joined a big-endian layout to the triple), the
+  target lines before the first entity, exactly one data layout
+  (rustc's), and no name (attribute groups, by their text, and
+  metadata included) defined twice. Then it passes every line of the function (after the comment
+  cut and the tail parser) through the gate, before any other reading:
+  its tokens (LLVM's lexer, total over any text) must be ONE of the 24
+  productions (`llvm_gate::PRODUCTIONS`, the line shapes rustc writes in
+  the real functions both readers take: #509's scan, 154 functions and
+  5,566 lines, and the kernels fixture with debug info), read as a slice
+  that each production takes from the front and must leave empty. An
+  operand is a type, flags and attributes from its kind's explicit set in
+  LLVM's order, and ONE value token (a local, a global, an integer as LLVM
+  prints it for its type, or the kind's keyword); no constant expression
+  but the panic's `inttoptr (i64 N to ptr)`. A name holds only
+  `[-$._A-Za-z0-9]`, and a line of a production must be byte for byte
+  LLVM's printing of its tokens (`llvm_printed`), so each text split after
+  the gate (`" = "`, `' '`, `'@'`, `'('`, `split_top`) cuts the line
+  between the gate's tokens. Then each module line the function depends
+  on must be a production of `llvm_gate_module::MODULE` (each table a
+  `getelementptr` or a copy reads, each panic's `declare` and its
+  attribute group; the layout line is `llvm_gate_text`'s), else the function is
+  refused naming that line. A function `llvm_alloca` rewrites keeps to
+  #503's nine shapes too (`llvm_gate_touched`). So no token is skipped,
+  no constant expression is an operand (b01), a split at `" = "` reads a
+  gate-passed line as its tokens (c02, d01), two instructions on one line
+  are refused (v07), a comma in a string attribute makes no parameter
+  (a07), and no string hides a definition (e01, e03). The lifter's `gate`
+  is the same, written apart; the deny rules stay as a second line.
+  What these do not check: a name's type against its definition (IR
+  LLVM's parser rejects passes that way), and the lines the checker never
+  reads (another function's body, metadata). `tests/certs/grammar.rs`:
+  the 17 near misses of `recant-lift/tests/support/grammar_ir.rs` and the
+  13 of `text_ir.rs` (the review's three, the forbidden bytes, the line
+  kinds, the layout, a second `define`), each refused by name, and
+  every line of the 31 kernels functions both readers take changed by one
+  token (14,317 line mutants), each refused by both gates or read alike by
+  both readers (a flag or an attribute dropped), or IR LLVM rejects (two
+  values of different types swapped), which the checker never panics on.
 - **Names by LLVM's rule for quotes (`llvm_tail::names`, #503's third
   re-check).** A `"` opens a name only right after `%` or `@`; the name
   closes at the next `"`. In a function `llvm_alloca` rewrites, any other
@@ -3957,9 +4006,9 @@ Slice of #51 (#498's follow-up). Three items of #500.
   and its escape, and a wrong lift proved (a01, a05). The clash set is
   every `%` name of the function and its labels (`function_names`), read
   this way; the rule of one name (`twice`) reads any function and skips
-  such a string rather than refusing it. Left (#509): a `,` inside a
-  string attribute splits a parameter list wrongly in main's splitters;
-  in a function the rewrite touches it is refused by this rule (a07).
+  such a string rather than refusing it. A `,` inside a string
+  attribute split a parameter list wrongly in the splitters (a07); since
+  #509 the gate refuses any string on a function line, in every function.
 - **The real program.** The workload suite's `chacha20::initial_state` (3
   copies: the workloads crate compiled alone as the crate `workloads`, the
   kernels fixture, the arrays fixture). The reading has no instruction: 16

@@ -10,10 +10,10 @@ use recant_smt::llvm_ir::{self, Arg, Term};
 
 /// A function `@f` on the arrays `a` (8 bytes, written) and `b` (8
 /// bytes, read) and the word `y`, with the body `body`, and the
-/// `noreturn` panic function it may call.
+/// `noreturn` panic function it may call, as rustc declares it (#509).
 fn arrays(body: &str) -> String {
     format!(
-        "define void @f(ptr noalias noundef align 4 dereferenceable(8) %a, ptr noalias noundef readonly align 4 dereferenceable(8) %b, i32 noundef %y) {{\n{body}}}\n\ndeclare void @panic() noreturn\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noalias noundef align 4 dereferenceable(8) %a, ptr noalias noundef readonly align 4 dereferenceable(8) %b, i32 noundef %y) {{\n{body}}}\n\ndeclare void @panic() unnamed_addr #0\n\nattributes #0 = {{ cold noinline noreturn nonlazybind uwtable \"probe-stack\"=\"inline-asm\" \"target-cpu\"=\"x86-64\" }}\n"
     )
 }
 
@@ -71,7 +71,7 @@ fn near_misses_of_the_memory_rules_are_refused() {
     // stores a[0]: it must not be read as that return's result
     refused(
         &arrays(&format!(
-            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %bad, label %ok\nbad:\n{}  store i32 7, ptr %p, align 4\n  call void @panic()\n  unreachable\nok:\n  store i32 %y, ptr %a, align 4\n  ret void\n",
+            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %bad, label %ok\nbad:\n{}  store i32 %y, ptr %p, align 4\n  tail call void @panic() #1\n  unreachable\nok:\n  store i32 %y, ptr %a, align 4\n  ret void\n",
             gep("p", "a", 4)
         )),
         "a store into an array in a block that ends with no return (a panic block)",
@@ -86,7 +86,7 @@ fn near_misses_of_the_memory_rules_are_refused() {
     );
     // a pointer that may alias another: no `noalias`
     refused(
-        "define void @f(ptr noundef align 4 dereferenceable(8) %a, ptr noundef align 4 dereferenceable(8) %b) {\nstart:\n  store i32 1, ptr %a, align 4\n  %x = load i32, ptr %b, align 4\n  ret void\n}\n",
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noundef align 4 dereferenceable(8) %a, ptr noundef align 4 dereferenceable(8) %b) {\nstart:\n  %x = load i32, ptr %b, align 4\n  store i32 %x, ptr %a, align 4\n  ret void\n}\n",
         "is not `noalias` with `dereferenceable`",
     );
     // an offset that wraps past 2^32 bytes
@@ -151,6 +151,20 @@ fn slices_are_refused_by_name() {
             .find(|s| demangled(s) == path)
             .unwrap_or_else(|| panic!("no symbol for {path}"));
         let e = llvm_ir::read(text, &sym).expect_err(path);
+        // since #509 the gate refuses `canonical_codes` and `encrypt` first,
+        // at their `define` line (a parameter attribute no taken function's
+        // parameter has, as `captures(address, read_provenance)`)
+        if matches!(
+            path,
+            "arrays::huffman::canonical_codes" | "arrays::chacha20::encrypt"
+        ) {
+            assert!(
+                e.contains("a line of no allowed shape: `define void @"),
+                "{e}"
+            );
+            assert!(e.contains(&format!("%{stem}.0")), "{e}");
+            continue;
+        }
         assert!(e.starts_with(&slice(stem)), "{path}: {e}");
         assert!(e.contains("no layout places the slice"), "{e}");
     }
@@ -158,7 +172,7 @@ fn slices_are_refused_by_name() {
     let ptr = "ptr noalias noundef nonnull align 1";
     let f = |params: &str, p: &str| {
         format!(
-            "define i32 @f({params}) {{\nstart:\n  %b = load i8, ptr %{p}, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({params}) {{\nstart:\n  %b = load i8, ptr %{p}, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
         )
     };
     let read = format!("ptr noalias noundef nonnull readonly align 1 %x.0, {len} %x.1");
@@ -203,16 +217,18 @@ fn unnamed_slices_and_non_slice_pairs_keep_their_distinct_refusals() {
         .into_iter()
         .find(|s| s.contains("9quicksort9quicksort"))
         .expect("quicksort symbol in arrays IR");
+    // since #509 the gate refuses quicksort first, at its `define` line
     let e = llvm_ir::read(text, &qsort).expect_err("quicksort refused");
     assert!(
-        e.starts_with("slice parameter `%0` with the run-time length `%1`"),
+        e.contains("a line of no allowed shape: `define void @"),
         "quicksort: {e}"
     );
 
     let len = "i64 noundef range(i64 0, -9223372036854775808)";
     let f = |params: &str, p: &str| {
         format!(
-            "define i32 @f({params}) {{
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f({params}) {{
 start:
   %b = load i8, ptr %{p}, align 1
   %w = zext i8 %b to i32
@@ -246,12 +262,17 @@ start:
         refused(&f(&params, p), &want);
     }
     // `{*const u8, u64}` by value and `Option<&[u8]>` are NOT slices
+    // `Option<&[u8]>`: since #509 the gate refuses its `define` line first
+    // (`captures(address_is_null)` is no parameter attribute of a taken
+    // function), so the slice rules are not reached
+    let opt = "ptr noalias nofree noundef readonly captures(address_is_null) %x.0, i64 %x.1";
+    let e = llvm_ir::read(&f(opt, "x.0"), "f").expect_err("refused");
+    assert!(
+        e.contains("a line of no allowed shape: `define i32 @f("),
+        "{e}"
+    );
     for (params, p) in [
         ("ptr noundef %s.0, i64 noundef %s.1", "s.0"),
-        (
-            "ptr noalias nofree noundef readonly captures(address_is_null) %x.0, i64 %x.1",
-            "x.0",
-        ),
         // non-consecutive unnamed indices `%0, %2`
         (
             &format!("ptr noalias noundef nonnull align 1 %0, {len} %2"),
@@ -273,7 +294,8 @@ start:
     // and `%t.1` is refused as a non-slice `i64` parameter (kills a mutant
     // that tests slice pairs before `noalias` + `dereferenceable`)
     let tuple_beside_slice = format!(
-        "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, {len} %s.1, ptr noalias noundef nonnull readonly align 1 dereferenceable(1) %t.0, {len} %t.1) {{
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, {len} %s.1, ptr noalias noundef nonnull readonly align 1 dereferenceable(1) %t.0, {len} %t.1) {{
 start:
   %b = load i8, ptr %t.0, align 1
   %w = zext i8 %b to i32

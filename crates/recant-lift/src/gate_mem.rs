@@ -1,0 +1,115 @@
+//! The gate's memory productions (`crate::gate`): loads, stores, address
+//! arithmetic, the local arrays and copies of #503, and the returned pair
+//! rustc builds with `insertvalue`. recant-smt reads the same productions
+//! apart (`llvm_gate_mem`).
+
+use crate::gate::Cur;
+
+/// The widths a load or a store moves.
+fn word(c: &mut Cur) -> bool {
+    matches!(c.ty_int(), Some(8 | 16 | 32))
+}
+
+/// `%v = load iK, ptr %p, align N`.
+pub(crate) fn load(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("load")
+        && word(c)
+        && c.p(',')
+        && c.w("ptr")
+        && c.local()
+        && c.p(',')
+        && c.w("align")
+        && c.pow2()
+}
+
+/// `store iK %v, ptr %p, align N`.
+pub(crate) fn store(c: &mut Cur) -> bool {
+    c.w("store")
+        && word(c)
+        && c.local()
+        && c.p(',')
+        && c.w("ptr")
+        && c.local()
+        && c.p(',')
+        && c.w("align")
+        && c.pow2()
+}
+
+/// `%v = getelementptr inbounds nuw i8|[N x i8], ptr %p|@g, i64 %i|N`.
+pub(crate) fn getelementptr(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("getelementptr inbounds nuw")
+        && (c.w("i8") || c.attempt(|c| c.p('[') && c.nat() && c.w("x i8") && c.p(']')))
+        && c.p(',')
+        && c.w("ptr")
+        && (c.local() || c.global())
+        && c.p(',')
+        && c.w("i64")
+        && (c.local() || c.int_of(64))
+}
+
+/// `%v = alloca [N x i8], align N` (#503).
+pub(crate) fn alloca(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("alloca")
+        && c.p('[')
+        && c.nat()
+        && c.w("x i8")
+        && c.p(']')
+        && c.p(',')
+        && c.w("align")
+        && c.pow2()
+}
+
+/// `%v = insertvalue { i32, i32 } %a|poison, i32 %b, 0|1`.
+pub(crate) fn insertvalue(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("insertvalue")
+        && c.p('{')
+        && c.w("i32")
+        && c.p(',')
+        && c.w("i32")
+        && c.p('}')
+        && (c.local() || c.w("poison"))
+        && c.p(',')
+        && c.w("i32")
+        && c.local()
+        && c.p(',')
+        && c.next(|t| matches!(t, crate::lex::Tok::Int(n) if n == "0" || n == "1"))
+}
+
+/// `call void @llvm.lifetime.start.p0(ptr nonnull %a)`, or `.end.p0` (#503).
+pub(crate) fn lifetime(c: &mut Cur) -> bool {
+    c.w("call void")
+        && (c.global_is("llvm.lifetime.start.p0") || c.global_is("llvm.lifetime.end.p0"))
+        && c.p('(')
+        && c.w("ptr nonnull")
+        && c.local()
+        && c.p(')')
+}
+
+/// A copy's side: `ptr noundef nonnull align N dereferenceable(N) %v|@g`.
+fn side(c: &mut Cur) -> bool {
+    c.w("ptr noundef nonnull align")
+        && c.pow2()
+        && c.wn("dereferenceable")
+        && (c.local() || c.global())
+}
+
+/// `[tail] call void @llvm.memcpy.p0.p0.i64(S, S, i64 N, i1 false)` (#503).
+pub(crate) fn memcpy(c: &mut Cur) -> bool {
+    c.opt("tail")
+        && c.w("call void")
+        && c.global_is("llvm.memcpy.p0.p0.i64")
+        && c.p('(')
+        && side(c)
+        && c.p(',')
+        && side(c)
+        && c.p(',')
+        && c.w("i64")
+        && c.nat()
+        && c.p(',')
+        && c.w("i1 false")
+        && c.p(')')
+}

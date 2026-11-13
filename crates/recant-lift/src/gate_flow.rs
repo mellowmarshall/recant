@@ -1,0 +1,201 @@
+//! The gate's control productions (`crate::gate`): labels, the closing
+//! `}`, blank lines, `phi`, the terminators, and the calls with no result
+//! (`llvm.assume`, a noalias scope, a panic). recant-smt reads the same
+//! productions apart (`llvm_gate_flow`).
+
+use crate::gate::Cur;
+use crate::lex::Tok;
+
+/// `name:` at column 0.
+pub(crate) fn label(c: &mut Cur) -> bool {
+    c.next(|t| matches!(t, Tok::Label(_)))
+}
+
+/// `}` at column 0.
+pub(crate) fn end(c: &mut Cur) -> bool {
+    c.p('}')
+}
+
+/// A line with no token (white space alone, or a comment).
+pub(crate) fn blank(c: &mut Cur) -> bool {
+    c.end()
+}
+
+/// `%v = phi T [ v, %l ] (, [ v, %l ])*`: `T` an integer type (a value is
+/// one token of it, or `poison`) or `ptr` (a value is a local name).
+pub(crate) fn phi(c: &mut Cur) -> bool {
+    if !(c.def() && c.w("phi")) {
+        return false;
+    }
+    let w = match c.w("ptr") {
+        true => None,
+        false => match c.ty_int() {
+            Some(w) => Some(w),
+            None => return false,
+        },
+    };
+    let mut first = true;
+    loop {
+        if !first && !c.p(',') {
+            return true;
+        }
+        first = false;
+        let value = |c: &mut Cur| match w {
+            Some(w) => c.val(w) || c.w("poison"),
+            None => c.local(),
+        };
+        if !(c.p('[') && value(c) && c.p(',') && c.local() && c.p(']')) {
+            return false;
+        }
+    }
+}
+
+/// `tail call void @llvm.assume(i1 %c)`.
+pub(crate) fn assume(c: &mut Cur) -> bool {
+    c.w("tail call void")
+        && c.global_is("llvm.assume")
+        && c.p('(')
+        && c.w("i1")
+        && c.local()
+        && c.p(')')
+}
+
+/// `tail call void @llvm.experimental.noalias.scope.decl(metadata !N)`.
+pub(crate) fn scope(c: &mut Cur) -> bool {
+    c.w("tail call void")
+        && c.global_is("llvm.experimental.noalias.scope.decl")
+        && c.p('(')
+        && c.w("metadata")
+        && c.next(|t| matches!(t, Tok::Meta(n) if crate::gate_define::number(n)))
+        && c.p(')')
+}
+
+/// A panic's argument: `i64 noundef %v|N`; `ptr noundef nonnull @g`;
+/// `ptr noundef nonnull inttoptr (i64 N to ptr)` (the one constant
+/// expression a real line holds); or `ptr noalias nofree noundef
+/// [nonnull] readonly [align N] captures(address, read_provenance)
+/// [dereferenceable(N)] @g`.
+fn panic_arg(c: &mut Cur) -> bool {
+    c.attempt(|c| c.w("i64 noundef") && (c.local() || c.int_of(64)))
+        || c.attempt(|c| {
+            c.w("ptr noundef nonnull")
+                && (c.global()
+                    || c.attempt(|c| {
+                        c.w("inttoptr")
+                            && c.p('(')
+                            && c.w("i64")
+                            && c.nat()
+                            && c.w("to ptr")
+                            && c.p(')')
+                    }))
+        })
+        || c.attempt(|c| {
+            c.w("ptr noalias nofree noundef")
+                && c.opt("nonnull")
+                && c.w("readonly")
+                && {
+                    c.attempt(|c| c.w("align") && c.pow2());
+                    true
+                }
+                && c.w("captures")
+                && c.p('(')
+                && c.w("address")
+                && c.p(',')
+                && c.w("read_provenance")
+                && c.p(')')
+                && {
+                    c.attempt(|c| c.wn("dereferenceable"));
+                    true
+                }
+                && c.global()
+        })
+}
+
+/// `tail call void @f(args) #N`: a call of a function that is no
+/// intrinsic (the readers take it only when `@f` is `noreturn`, and its
+/// `declare` line passes `crate::gate_module`).
+pub(crate) fn panic(c: &mut Cur) -> bool {
+    let callee = c.w("tail call void")
+        && c.next(|t| matches!(t, Tok::Global(n) if !n.starts_with("llvm.") && n != "rust_eh_personality"));
+    let args = callee
+        && c.p('(')
+        && (c.p(')') || {
+            let mut more = panic_arg(c);
+            while more && c.p(',') {
+                more = panic_arg(c);
+            }
+            more && c.p(')')
+        });
+    args && c.next(|t| matches!(t, Tok::Group(_)))
+}
+
+/// A debug record's location: `iK v`, `ptr %v`, or `undef`/`poison` of
+/// either type.
+fn located(c: &mut Cur) -> bool {
+    if c.w("ptr") {
+        return c.local() || c.w("undef") || c.w("poison");
+    }
+    c.ty_int()
+        .is_some_and(|w| c.val(w) || c.w("undef") || c.w("poison"))
+}
+
+/// `#dbg_value(L, !N, !DIExpression(E, ...), !N)`, or `#dbg_declare(...)`
+/// (a debug record, indented
+/// by four spaces): `L` one location or `!DIArgList(L, ...)`, each `E` a
+/// `DW_` word or a count. The readers skip it: it describes the code.
+pub(crate) fn debug(c: &mut Cur) -> bool {
+    let meta = |c: &mut Cur, n: &str| c.next(|t| *t == Tok::Meta(n.into()));
+    let numbered =
+        |c: &mut Cur| c.next(|t| matches!(t, Tok::Meta(n) if crate::gate_define::number(n)));
+    let list = |c: &mut Cur, item: &dyn Fn(&mut Cur) -> bool| {
+        let mut ok = item(c);
+        while ok && c.p(',') {
+            ok = item(c);
+        }
+        ok
+    };
+    let location = (c.w("#dbg_value") || c.w("#dbg_declare"))
+        && c.p('(')
+        && (c.attempt(located)
+            || meta(c, "DIArgList") && c.p('(') && list(c, &located) && c.p(')'));
+    let operation =
+        |c: &mut Cur| c.nat() || c.next(|t| matches!(t, Tok::Word(w) if w.starts_with("DW_")));
+    location
+        && c.p(',')
+        && numbered(c)
+        && c.p(',')
+        && meta(c, "DIExpression")
+        && c.p('(')
+        && (c.p(')') || list(c, &operation) && c.p(')'))
+        && c.p(',')
+        && numbered(c)
+        && c.p(')')
+}
+
+/// `br i1 %c, label %a, label %b`, or `br label %a`.
+pub(crate) fn br(c: &mut Cur) -> bool {
+    c.w("br")
+        && (c.attempt(|c| {
+            c.w("i1")
+                && c.local()
+                && c.p(',')
+                && c.w("label")
+                && c.local()
+                && c.p(',')
+                && c.w("label")
+                && c.local()
+        }) || c.w("label") && c.local())
+}
+
+/// `ret void`, `ret iK %v` (`K` 8, 16 or 32), or `ret { i32, i32 } %v`.
+pub(crate) fn ret(c: &mut Cur) -> bool {
+    c.w("ret")
+        && (c.w("void")
+            || c.attempt(|c| matches!(c.ty_int(), Some(8 | 16 | 32)) && c.local())
+            || c.p('{') && c.w("i32") && c.p(',') && c.w("i32") && c.p('}') && c.local())
+}
+
+/// `unreachable`.
+pub(crate) fn unreachable(c: &mut Cur) -> bool {
+    c.w("unreachable")
+}

@@ -16,6 +16,8 @@ mod edit;
 #[path = "support/locals_ir.rs"]
 #[allow(dead_code)] // the checker's parts serve recant-smt's twin
 mod locals_ir;
+#[path = "support/locals_mutants.rs"]
+mod locals_mutants;
 
 use locals_ir::{PATHS, near_misses};
 use recant_backend::exec::Outcome;
@@ -296,7 +298,7 @@ fn a_second_instruction_after_an_attachment_is_refused() {
         match recant_lift::lift(&ir, path) {
             Ok(_) => panic!("{path}: lifted"),
             Err(e) => assert!(
-                e.to_string().contains("text after a metadata attachment"),
+                e.to_string().contains("a module line of no allowed kind"),
                 "{path}: {e}"
             ),
         }
@@ -305,14 +307,14 @@ fn a_second_instruction_after_an_attachment_is_refused() {
 
 /// #503's fourth re-check, the gate's evidence: every line of each real
 /// copy with a token more, its last token dropped, or its last operand a
-/// constant expression (`locals_ir::line_mutants`) is refused by the
+/// constant expression (`locals_mutants::line_mutants`) is refused by the
 /// lifter, by the gate's names; the twin of recant-smt's test.
 #[test]
 fn every_real_line_changed_by_a_token_is_refused() {
     let mut n = 0;
     for path in PATHS {
         let krate = path.split("::").next().unwrap_or_default();
-        for (what, ir, why) in locals_ir::line_mutants(ir_of(krate)) {
+        for (what, ir, why) in locals_mutants::line_mutants(ir_of(krate)) {
             match recant_lift::lift(&ir, path) {
                 Ok(_) => panic!("{path}, {what}: lifted"),
                 Err(e) => assert!(e.to_string().contains(why), "{path}, {what}: {e}"),

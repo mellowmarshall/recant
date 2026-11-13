@@ -268,6 +268,10 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Lift, 2_000),
         ],
     ),
+    (
+        "every_line_mutant_is_refused_by_both_gates_or_read_alike",
+        &[(Unit::Lift, 26_000)],
+    ),
     // Tier 2
     (
         "tier2_long_calls_and_a_real_far_jump_run_and_match",

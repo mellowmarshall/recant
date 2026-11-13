@@ -146,13 +146,21 @@ pub(crate) fn rewrite(def: &str, body: &[&str], first: usize) -> Rewritten {
     {
         return same();
     }
-    // the gate (`crate::gate`, an allow list), first: every line of the
-    // function (the `define` line is `first - 1`), after the comment cut and
-    // the tail parser, is one allowed production to its end; else the reader
-    // refuses the function at that line
+    // #503's narrower shapes (`crate::gate_touched`), after the gate of
+    // every function (`crate::gate`, #509): every line of the function (the
+    // `define` line is `first - 1`), after the comment cut and the tail
+    // parser, is one of them to its end; else the reader refuses the
+    // function at that line
     let numbered = std::iter::once((first - 1, def)).chain((first..).zip(body.iter().copied()));
     for (n, raw) in numbered {
-        if let Err(e) = crate::line::text(raw).and_then(crate::gate::gate) {
+        let narrow = |t: &str| {
+            let (p, toks) = crate::gate::gate(t)?;
+            match crate::gate_touched::touched(p, &toks) {
+                true => Ok(()),
+                false => Err(crate::gate::no_shape(t, &toks)),
+            }
+        };
+        if let Err(e) = crate::line::text(raw).and_then(narrow) {
             let mut r = same();
             r.refused = Some((n, e));
             return r;

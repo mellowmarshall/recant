@@ -35,7 +35,7 @@ pub(super) fn head_ir(elem_ty: &str, align: u32, hi: i64) -> String {
         format!("  %b = load {elem_ty}, ptr %s.0, align {align}\n  %w = zext {elem_ty} %b to i32\n")
     };
     format!(
-        "define i32 @f(ptr noalias noundef nonnull readonly align {align} %s.0, i64 noundef range(i64 0, {hi}) %s.1) {{\nstart:\n  %empty = icmp eq i64 %s.1, 0\n  br i1 %empty, label %done, label %take\ntake:\n{load_val}  br label %done\ndone:\n  %r = phi i32 [ 0, %start ], [ %w, %take ]\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f(ptr noalias noundef nonnull readonly align {align} %s.0, i64 noundef range(i64 0, {hi}) %s.1) {{\nstart:\n  %empty = icmp eq i64 %s.1, 0\n  br i1 %empty, label %done, label %take\ntake:\n{load_val}  br label %done\ndone:\n  %r = phi i32 [ 0, %start ], [ %w, %take ]\n  ret i32 %r\n}}\n"
     )
 }
 
@@ -44,7 +44,7 @@ pub(super) fn two_slices_ir() -> String {
     let len = "i64 noundef range(i64 0, -9223372036854775808)";
     let ptr = "ptr noalias noundef nonnull readonly align 1";
     format!(
-        "define i32 @f({ptr} %a.0, {len} %a.1, {ptr} %b.0, {len} %b.1) {{\nstart:\n  %ea = icmp eq i64 %a.1, 0\n  br i1 %ea, label %ma, label %la\nla:\n  %ba = load i8, ptr %a.0, align 1\n  %wa = zext i8 %ba to i32\n  br label %ma\nma:\n  %va = phi i32 [ 0, %start ], [ %wa, %la ]\n  %eb = icmp eq i64 %b.1, 0\n  br i1 %eb, label %done, label %lb\nlb:\n  %bb = load i8, ptr %b.0, align 1\n  %wb = zext i8 %bb to i32\n  br label %done\ndone:\n  %vb = phi i32 [ 0, %ma ], [ %wb, %lb ]\n  %r = xor i32 %va, %vb\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ptr} %a.0, {len} %a.1, {ptr} %b.0, {len} %b.1) {{\nstart:\n  %ea = icmp eq i64 %a.1, 0\n  br i1 %ea, label %ma, label %la\nla:\n  %ba = load i8, ptr %a.0, align 1\n  %wa = zext i8 %ba to i32\n  br label %ma\nma:\n  %va = phi i32 [ 0, %start ], [ %wa, %la ]\n  %eb = icmp eq i64 %b.1, 0\n  br i1 %eb, label %done, label %lb\nlb:\n  %bb = load i8, ptr %b.0, align 1\n  %wb = zext i8 %bb to i32\n  br label %done\ndone:\n  %vb = phi i32 [ 0, %ma ], [ %wb, %lb ]\n  %r = xor i32 %va, %vb\n  ret i32 %r\n}}\n"
     )
 }
 
@@ -165,7 +165,9 @@ fn near_misses_of_slice_reading_and_stated_capacities_are_refused() {
     );
 
     // `&mut [u8]` refused by name even when capacity is given
-    let mut_ir = format!("define i32 @f({rw} %s.0, {len} %s.1) {{\nstart:\n  ret i32 0\n}}\n");
+    let mut_ir = format!(
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({rw} %s.0, {len} %s.1) {{\nstart:\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\n}}\n"
+    );
     refused(
         &mut_ir,
         &[("s.0", 4)],
@@ -179,8 +181,9 @@ fn near_misses_of_slice_reading_and_stated_capacities_are_refused() {
         &[("s.0", 4)],
         "element size is not 1, 2 or 4 bytes",
     );
-    let zst_ir =
-        format!("define i32 @f({ro} %s.0, i64 noundef %s.1) {{\nstart:\n  ret i32 0\n}}\n");
+    let zst_ir = format!(
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, i64 noundef %s.1) {{\nstart:\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\n}}\n"
+    );
     refused(
         &zst_ir,
         &[("s.0", 4)],
@@ -196,11 +199,11 @@ fn near_misses_of_slice_reading_and_stated_capacities_are_refused() {
 
     // Static and run-time stores into a slice, and `checksum_table` at cap = 1
     let st_const = format!(
-        "define void @f({ro} %s.0, {len} %s.1) {{\nstart:\n  store i8 1, ptr %s.0, align 1\n  ret void\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f({ro} %s.0, {len} %s.1) {{\nstart:\n  %v = load i8, ptr %s.0, align 1\n  store i8 %v, ptr %s.0, align 1\n  ret void\n}}\n"
     );
     refused(&st_const, &[("s.0", 4)], "a store into slice `%s.0`");
     let st_dyn = format!(
-        "define void @f({ro} %s.0, {len} %s.1, i32 noundef %i) {{\nstart:\n  %z = zext i32 %i to i64\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 %z\n  store i8 1, ptr %p, align 1\n  ret void\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f({ro} %s.0, {len} %s.1, i32 noundef %i) {{\nstart:\n  %z = zext i32 %i to i64\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 %z\n  %v = load i8, ptr %s.0, align 1\n  store i8 %v, ptr %p, align 1\n  ret void\n}}\n"
     );
     refused(&st_dyn, &[("s.0", 4)], "a store into slice `%s.0`");
     let ct_sym = sym_of(arrays_ir(), "arrays::crc32::checksum_table");
@@ -209,10 +212,12 @@ fn near_misses_of_slice_reading_and_stated_capacities_are_refused() {
 
     // Bounded `i64` refusals
     let body = |line: &str| {
-        format!("define i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n{line}\n  ret i32 0\n}}\n")
+        format!(
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n{line}\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\n}}\n"
+        )
     };
     let extra_i64 = format!(
-        "define i32 @f({ro} %s.0, {len} %s.1, i64 noundef %k) {{\nstart:\n  ret i32 0\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, {len} %s.1, i64 noundef %k) {{\nstart:\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\n}}\n"
     );
     refused(&extra_i64, &[("s.0", 4)], "i64");
     refused(
@@ -241,7 +246,7 @@ fn near_misses_of_slice_reading_and_stated_capacities_are_refused() {
         "reaches 2^32",
     );
     let commuted = format!(
-        "define i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n  %m = and i64 -2, %s.1\n  %c = icmp eq i64 %m, 2\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n  %m = and i64 -2, %s.1\n  %c = icmp eq i64 %m, 2\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
     );
     let (cf, cl) = both_with(&commuted, "f", &[("s.0", 4)]);
     assert!(lift_struct::check(&cf, &cl).is_ok());
@@ -263,7 +268,8 @@ fn near_misses_of_slice_reading_and_stated_capacities_are_refused() {
     refused(
         &body("  %t = trunc nuw i64 %s.1 to i1"),
         &[("s.0", 4)],
-        "outside the subset",
+        // `trunc` takes only `nsw` (#509): the gate refuses `nuw`
+        "a line of no allowed shape: `%t = trunc nuw i64 %s.1 to i1`",
     );
     refused(
         &body("  %t = trunc nsw i64 %s.1 to i1"),

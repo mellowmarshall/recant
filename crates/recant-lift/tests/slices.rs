@@ -205,14 +205,19 @@ fn real_slices_and_non_slices_keep_their_distinct_refusals() {
             sym.contains("9quicksort9quicksort").then_some(sym)
         })
         .expect("quicksort symbol");
-    assert!(construct(arrays_ir(), qsort).starts_with(&slice_msg("0", "1")));
-    assert!(construct(forms_ir(), "forms::reassigned_mut").starts_with(&slice_msg("0", "1")));
-
-    // Real `{*const u8, u64}` by value and `Option<&[u8]>` are NOT slices.
-    for name in ["forms::raw_by_value", "forms::opt_slice"] {
-        let c = construct(forms_ir(), name);
-        assert!(c.contains(POINTER) && !c.contains("slice"), "{name}: {c}");
-    }
+    // Since #509 the gate refuses these real functions first, at a line no
+    // production takes (a parameter attribute or an instruction no taken
+    // function has): the line is named, and the slice rules stay behind it.
+    let gated =
+        |c: &str, part: &str| c.starts_with("a line of no allowed shape: `") && c.contains(part);
+    let c = construct(arrays_ir(), qsort);
+    assert!(gated(&c, "define void @"), "quicksort: {c}");
+    let c = construct(forms_ir(), "forms::reassigned_mut");
+    assert!(gated(&c, "readnone captures(none) %0"), "{c}");
+    let c = construct(forms_ir(), "forms::raw_by_value");
+    assert!(gated(&c, "ptrtoint ptr %s.0"), "{c}");
+    let c = construct(forms_ir(), "forms::opt_slice");
+    assert!(gated(&c, "captures(address_is_null) %x.0"), "{c}");
 
     // Real `(&u8, usize)` beside an active slice `("s.0", 4)`: `%t.0` is
     // `noalias` + `dereferenceable(1)`, so it is placed as a 1-byte fixed
@@ -231,7 +236,7 @@ fn hand_written_slice_name_rules_and_capacity_refusals() {
     let ro = "ptr noalias noundef nonnull readonly align 1";
     let hand = |params: &str, p: &str| {
         format!(
-            "define i32 @f({params}) {{\nstart:\n  %b = load i8, ptr %{p}, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({params}) {{\nstart:\n  %b = load i8, ptr %{p}, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
         )
     };
     for (params, p, wp, wl) in [
@@ -271,7 +276,7 @@ fn hand_written_slice_name_rules_and_capacity_refusals() {
 
     // Goal 2 capacity, mutability, element-size, overflow, store, and i64 refusals.
     let ok = format!(
-        "define i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n  %e = icmp eq i64 %s.1, 0\n  br i1 %e, label %d, label %t\nt:\n  %b = load i8, ptr %s.0, align 1\n  %w = zext i8 %b to i32\n  br label %d\nd:\n  %r = phi i32 [ 0, %start ], [ %w, %t ]\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n  %e = icmp eq i64 %s.1, 0\n  br i1 %e, label %d, label %t\nt:\n  %b = load i8, ptr %s.0, align 1\n  %w = zext i8 %b to i32\n  br label %d\nd:\n  %r = phi i32 [ 0, %start ], [ %w, %t ]\n  ret i32 %r\n}}\n"
     );
     assert!(construct_with(&ok, "f", &[("s.0", 0)]).contains("capacity"));
     assert!(construct_with(&ok, "f", &[("s.0", 4), ("s.0", 4)]).contains("duplicate"));
@@ -282,14 +287,22 @@ fn hand_written_slice_name_rules_and_capacity_refusals() {
         construct_with(forms_ir(), "forms::xor_two_slices", &[("a.0", 4)])
             .starts_with(&slice_msg("b.0", "b.1"))
     );
-    assert!(construct_with(forms_ir(), "forms::mut_slice", &[("x.0", 4)]).contains("read-only"));
-    assert!(construct_with(forms_ir(), "forms::slice_u64", &[("x.0", 4)]).contains("element"));
+    // since #509 the gate refuses these two first: `readnone` on the
+    // `define` line, and a load of `i64` (the slice rules stay behind it)
+    assert!(
+        construct_with(forms_ir(), "forms::mut_slice", &[("x.0", 4)])
+            .contains("a line of no allowed shape: `define noundef i32 @")
+    );
+    assert!(
+        construct_with(forms_ir(), "forms::slice_u64", &[("x.0", 4)])
+            .contains("a line of no allowed shape: `%_3 = load i64, ptr %x.0, align 8`")
+    );
     let no_range = format!(
-        "define i32 @f({ro} %s.0, i64 noundef %s.1) {{\nstart:\n  %b = load i8, ptr %s.0, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, i64 noundef %s.1) {{\nstart:\n  %b = load i8, ptr %s.0, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
     );
     assert!(construct_with(&no_range, "f", &[("s.0", 4)]).contains(POINTER));
     let deref_pair = format!(
-        "define i32 @f({ro} %s.0, {len} %s.1, {ro} dereferenceable(1) %t.0, {len} %t.1) {{\nstart:\n  %b = load i8, ptr %t.0, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, {len} %s.1, {ro} dereferenceable(1) %t.0, {len} %t.1) {{\nstart:\n  %b = load i8, ptr %t.0, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
     );
     let dc = construct_with(&deref_pair, "f", &[("s.0", 4)]);
     assert!(
@@ -318,16 +331,18 @@ fn hand_written_slice_name_rules_and_capacity_refusals() {
     );
 
     let st_const = format!(
-        "define void @f({ro} %s.0, {len} %s.1) {{\nstart:\n  store i8 1, ptr %s.0, align 1\n  ret void\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f({ro} %s.0, {len} %s.1) {{\nstart:\n  %v = load i8, ptr %s.0, align 1\n  store i8 %v, ptr %s.0, align 1\n  ret void\n}}\n"
     );
     assert!(construct_with(&st_const, "f", &[("s.0", 4)]).contains("store into slice"));
     let st_dyn = format!(
-        "define void @f({ro} %s.0, {len} %s.1, i32 noundef %i) {{\nstart:\n  %z = zext i32 %i to i64\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 %z\n  store i8 1, ptr %p, align 1\n  ret void\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f({ro} %s.0, {len} %s.1, i32 noundef %i) {{\nstart:\n  %z = zext i32 %i to i64\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 %z\n  %v = load i8, ptr %s.0, align 1\n  store i8 %v, ptr %p, align 1\n  ret void\n}}\n"
     );
     assert!(construct_with(&st_dyn, "f", &[("s.0", 4)]).contains("store into slice"));
 
     let body = |line: &str| {
-        format!("define i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n{line}\n  ret i32 0\n}}\n")
+        format!(
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n{line}\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\n}}\n"
+        )
     };
     for (line, sub) in [
         ("  %a = add i64 %s.1, 4294967296", "2^32"),
@@ -338,14 +353,17 @@ fn hand_written_slice_name_rules_and_capacity_refusals() {
         ("  %a = sub i64 %s.1, 1", "64-bit"),
         ("  %c = icmp ult i64 %s.1, 2", "icmp"),
         ("  %t = trunc i64 %s.1 to i8", "trunc"),
-        ("  %t = trunc nuw i64 %s.1 to i1", "trunc"),
+        (
+            "  %t = trunc nuw i64 %s.1 to i1",
+            "a line of no allowed shape: `%t = trunc nuw i64 %s.1 to i1`",
+        ),
         ("  %t = trunc nsw i64 %s.1 to i1", "trunc"),
     ] {
         let c = construct_with(&body(line), "f", &[("s.0", 4)]);
         assert!(c.contains(sub), "{line}: {c}");
     }
     let mask_rhs = format!(
-        "define i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n  %m = and i64 %s.1, -2\n  %c = icmp eq i64 %m, 2\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, {len} %s.1) {{\nstart:\n  %m = and i64 %s.1, -2\n  %c = icmp eq i64 %m, 2\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
     );
     let mask_lhs = mask_rhs.replace("and i64 %s.1, -2", "and i64 -2, %s.1");
     let lr = lift_with(&mask_rhs, "f", &[("s.0", 4)]).expect("rhs mask");

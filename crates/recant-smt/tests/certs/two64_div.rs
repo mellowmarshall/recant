@@ -105,7 +105,7 @@ fn near_misses_of_the_division_are_refused_by_the_checker() {
     for nm in two64_div_ir::near_misses(q16_ir()) {
         let e = llvm_two64::read(&nm.ir, &s).expect_err(nm.what);
         assert!(
-            e.contains(nm.checker) && e.starts_with(REFUSED),
+            e.contains(nm.checker) && (e.starts_with(REFUSED) || gated(nm.checker)),
             "{}: {:?} not in {e:?}",
             nm.what,
             nm.checker
@@ -318,4 +318,11 @@ fn the_plan_without_a_premise_is_refuted_with_a_wide_counterexample() {
         };
         assert!(wide(input), "{part}: {cex:x?}");
     }
+}
+
+/// Is `want` a refusal of the gate (#509), which comes before the
+/// two-word reading: a line of no production, or a name outside the
+/// alphabet?
+fn gated(want: &str) -> bool {
+    want.starts_with("a line of no allowed shape") || want.starts_with("a name outside")
 }

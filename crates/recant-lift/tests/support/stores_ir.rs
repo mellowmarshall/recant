@@ -6,7 +6,7 @@
 /// written, `u` read.
 pub fn store_fn(body: &str) -> String {
     format!(
-        "define void @f(ptr noalias noundef align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i, i32 noundef %v) {{\nstart:\n{body}}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noalias noundef align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i, i32 noundef %v) {{\nstart:\n{body}}}\n"
     )
 }
 
@@ -50,13 +50,19 @@ pub fn mixed_ir() -> String {
     ))
 }
 
-/// A store at a run-time index into a constant global.
+/// A store at a run-time index into a constant global: the words 0 to 7,
+/// as rustc writes a table (`[32 x i8] c"..."`, the one form the gate
+/// takes, #509), so the store rule is what refuses it.
 pub fn global_store_ir() -> String {
-    "@G = constant [8 x i32] [i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7], align 4\n\n"
-        .to_string()
-        + &store_fn(
-            "  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k\n  store i32 %v, ptr %p, align 4\n  store i32 %v, ptr %t, align 4\n  ret void\n",
-        )
+    let words: String = (0..8).map(|k| format!("\\0{k}\\00\\00\\00")).collect();
+    // the data layout first, then the table, then the function (#509)
+    let f = store_fn(
+        "  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k\n  store i32 %v, ptr %p, align 4\n  store i32 %v, ptr %t, align 4\n  ret void\n",
+    );
+    let (layout, rest) = f.split_once('\n').expect("the layout line");
+    format!(
+        "{layout}\n@G = private unnamed_addr constant [32 x i8] c\"{words}\", align 4\n\n{rest}"
+    )
 }
 
 /// The update of [`update_ir`] behind a declared `noalias` scope (rustc
@@ -66,7 +72,7 @@ pub fn scoped_ir() -> String {
     update_ir()
         .replace(
             "start:\n",
-            "start:\n  call void @llvm.experimental.noalias.scope.decl(metadata !3)\n",
+            "start:\n  tail call void @llvm.experimental.noalias.scope.decl(metadata !3)\n",
         )
         .replace(
             "store i32 %y, ptr %p, align 4",
@@ -102,7 +108,7 @@ pub fn looped_ir(narrow: bool) -> String {
         false => ("i32", 4, "[4 x i8]"),
     };
     format!(
-        "define void @f(ptr noalias noundef align {align} dereferenceable({}) %t, i32 noundef %i, {w} noundef %v) {{\nstart:\n{}  store {w} %v, ptr %p, align {align}\n  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %i\n  br i1 %c, label %done, label %l\ndone:\n  %h = lshr i32 %i, 3\n  %e = and i32 %h, 7\n  %j = zext nneg i32 %e to i64\n  %r = getelementptr inbounds nuw {step}, ptr %t, i64 %j\n  store {w} %v, ptr %r, align {align}\n  ret void\n}}\n",
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noalias noundef align {align} dereferenceable({}) %t, i32 noundef %i, {w} noundef %v) {{\nstart:\n{}  store {w} %v, ptr %p, align {align}\n  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %i\n  br i1 %c, label %done, label %l\ndone:\n  %h = lshr i32 %i, 3\n  %e = and i32 %h, 7\n  %j = zext nneg i32 %e to i64\n  %r = getelementptr inbounds nuw {step}, ptr %t, i64 %j\n  store {w} %v, ptr %r, align {align}\n  ret void\n}}\n",
         8 * align,
         at(7, step)
     )
@@ -127,7 +133,7 @@ pub fn rmw_ir(w: u32, k: Option<i32>, twice: bool) -> String {
         false => String::new(),
     };
     format!(
-        "define void @f(ptr noalias noundef align {b} dereferenceable({}) %t, i32 noundef %i, i{w} noundef %v) {{\nstart:\n{}  %x = load i{w}, ptr %p, align {b}\n  %y = add i{w} %x, {c}\n  store i{w} %y, ptr %p, align {b}\n{second}  ret void\n}}\n",
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noalias noundef align {b} dereferenceable({}) %t, i32 noundef %i, i{w} noundef %v) {{\nstart:\n{}  %x = load i{w}, ptr %p, align {b}\n  %y = add i{w} %x, {c}\n  store i{w} %y, ptr %p, align {b}\n{second}  ret void\n}}\n",
         8 * b,
         at(7, &step)
     )

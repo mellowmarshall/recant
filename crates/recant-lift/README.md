@@ -28,7 +28,11 @@ includes it).
 | `slice` | Read-only slice parameters (`&[T]`) at an external capacity: copy-in placement, the stated `len <= capacity` contract, and bounded `i64` values (#471) |
 | `low64` | Low-word `i64` values (#488): `zext` to `i64`, `shl i64` and `trunc` from `i64` in a function with no slice, no loop and no array, each value's word its low 32 bits |
 | `two64`, `two64_groups` | Two-word `i64` values (#496): each `i64` value as its low and high words, each 64-bit instruction of the form as a fixed group of 32-bit instructions |
-| `gate` | The allow list of a function the local arrays' pass touches: LLVM's tokens and the line shapes rustc writes in the real program, each line one shape whole (#503) |
+| `lex` | LLVM's lexer of one line: names (`[-$._A-Za-z0-9]` only), labels, metadata, attribute groups, debug records, integers, words, strings, punctuation; total over any text (#503, #509) |
+| `gate`, `gate_define`, `gate_int`, `gate_mem`, `gate_flow` | The allow list of every function the reader takes: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens (#503, #509) |
+| `gate_text` | The module's text before any reading: bytes `\n` and ` `–`~` only, no string open at a newline, every line of an allowed kind (module level and body), exactly one rustc data layout, one definition per name (#509) |
+| `gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and its attribute group are one production (#509) |
+| `gate_touched` | #503's narrower shapes, for a function the local arrays' pass rewrites |
 | `line` | One line as LLVM's grammar reads it: the comment cut outside quoted strings, the tail parsed as metadata attachments alone, else the line refused (#503) |
 | `local` | Local arrays (`alloca`) at constant offsets in one block, and `llvm.memcpy` of whole 32-bit words, rewritten before the reader reads the function (#503) |
 | `wrap` | The program with the data memory: the touched words moved in, the scalar program, the stored words moved out (#360) |
@@ -140,33 +144,117 @@ read-only `&[T]` parameters (`Slice`, #471).
   `, !kind !N`; the re-scan changed no row. A line refused so reads as no
   text in the local arrays' pass, so it passes through as it is and the
   reader refuses it. Two instructions on one line with no attachment
-  between them (two stores) are still read as one (#509): each
-  instruction's own reader must refuse its trailing text.
-- **The gate: an allow list (#503's fourth re-check, `src/gate.rs`).**
-  In a function the local arrays' pass touches, every line (the `define`
-  line, each label, each body line, the `}`), after the comment cut and
-  the tail parser, must lex into LLVM's tokens (`gate::lex`: local and
-  global names, labels, metadata, attribute groups, integers, words,
-  strings, punctuation; total over any text) and match ONE production,
-  token by token, to its end; else the reader refuses the function at
-  that line (after the signature's reading, before the body's). The
-  productions are the line
-  shapes rustc writes in the three copies of `chacha20::initial_state`
-  and no more: `define` (rustc's three parameter shapes), `label`,
-  `alloca`, `lifetime`, `memcpy` (each side `ptr noundef nonnull align N
-  dereferenceable(N)` and ONE value token), `getelementptr`, `store`,
-  `ret`, `}`. A name may hold only `[-$._A-Za-z0-9]` (no space, `=` or
-  quote), and a line that matches must be byte for byte LLVM's printing
-  of its tokens (`gate::printed`: a two-space indent, one space between
-  tokens, none before `(` `)` `]` `,` or after `(` `[`, names unquoted).
-  So every text split after the gate (`" = "`, `' '`, `'@'`, `'('`, the
-  commas of `parse::parts`) cuts the line exactly between the gate's
-  tokens. A constant expression (`getelementptr (...)` where a value
-  goes) is no production. The deny rules before it (names, escapes,
-  tails) stay as a second line. recant-smt's `llvm_gate` is the same gate,
-  written apart; a differential fuzz of the two (5,077,040 lines, white
-  space and quoting mutations among them) finds no difference.
-  #509 will grow the list for every function.
+  between them (two stores) are refused by the gate (#509, below).
+- **The gate: an allow list for every function (#503's fourth re-check,
+  #509; `src/gate.rs`).** Every line of every function the reader takes
+  (the `define` line, each label, each body line, each blank line and
+  debug record, the `}`), after the comment cut and the tail parser, must
+  lex into LLVM's tokens (`lex`: total over any text) and match ONE
+  production of `gate::PRODUCTIONS`, token by token, to its end; else the
+  reader refuses the function at that line, before any other reading.
+  The 24 productions are the line shapes rustc writes in the real
+  functions both readers take (#509's scan: 154 functions, 5,566 lines,
+  and the kernels fixture with debug info): `define`, `label`, `end`,
+  `blank`, `binary`, `icmp`, `select`, `cast`, `intrinsic`, `phi`,
+  `load`, `store`, `getelementptr`, `alloca`, `insertvalue`, `lifetime`,
+  `memcpy`, `assume`, `scope`, `panic`, `br`, `ret`, `unreachable`,
+  `debug`. An operand is a type, then flags and attributes from its
+  kind's explicit set in LLVM's order (`nuw nsw` for `add`, `exact` for
+  `lshr`, `disjoint` for `or`, `samesign` for `icmp`, `nneg` for `zext`,
+  `nsw` for `trunc`, a pointer parameter's 13 attributes), then ONE value
+  token: a local name, a global name, an integer as LLVM prints it for its
+  type (signed, in range, no leading zero, never `-0`; `true`/`false` for
+  `i1`), or one of the kind's keywords (`poison` in a `phi`). `align` is a
+  power of two up to `2^32`. No constant expression is an operand, but the
+  one a real panic call passes (`inttoptr (i64 N to ptr)`). A name holds
+  only `[-$._A-Za-z0-9]`, and a line that matches must be byte for byte
+  LLVM's printing of its tokens (`gate::printed`: two spaces before a body
+  line and four before a debug record, one space between tokens, none
+  before `(` `)` `]` `,` or after `(` `[`, a phi's brackets spaced, ` (`
+  after a constant expression's opcode, `c"..."` and `"k"="v"` glued, a
+  name unquoted). So every text split after the gate (`" = "`, `' '`,
+  `'@'`, `'('`, the commas of `parse::parts`) cuts the line exactly
+  between the gate's tokens. A function the local arrays' pass rewrites
+  must also keep to #503's nine shapes (`gate_touched`).
+- **The module's text (#509, its review and its re-check,
+  `src/gate_text.rs`, `src/lex_line.rs`).** Each reader finds a `define`,
+  a global, a `declare`, an attribute group and the data layout by raw
+  text lines and cuts a comment at `;`, where LLVM's lexer reads bytes
+  and tokens. What holds: on every line of a function a reader takes,
+  and on each module line it depends on, the productions (below) match
+  the line token by token to its end, which stops a second instruction
+  or entity there. On every other line the text rules below refuse a
+  second entity that starts with a separate token. They do not see three
+  shapes (#509's third review; issue #516): a word glued to a number or
+  a numbered name (F1: LLVM ends `!N`, `%N`, `@N`, `#N` and a number at
+  the digits, so `!7define` is `!`, `7`, `define` and `4store` is `4`,
+  `store`, while these lexers read one token; probes h01, h05, h06,
+  g01), a second instruction that has a value (F2: `… align 4
+  atomicrmw xchg ptr %_0, i32 7 seq_cst`, probe i01; the instruction
+  words below are those with no result), and an attribute group number
+  written with leading zeros (F3: `attributes #03` after rustc's `#3`
+  replaces group 3 in LLVM). None changes a taken function's meaning:
+  on its lines the productions refuse F1 and F2 (g01, i01); a hidden
+  entity elsewhere cannot replace a table, a `declare`, the function
+  read or the layout, since LLVM rejects a second definition of a name
+  and a target line after the header; and F3 changes only attributes
+  (losing `noreturn` does not matter: the lifter requires `unreachable`
+  after a `noreturn` call). The rules, each refusing by name at its
+  line:
+  - **bytes:** `\n` and the printable ASCII bytes ` ` to `~` only
+    (`a byte outside the module alphabet`). A bare `\r` ends a comment
+    for LLVM but not for the readers (the review's cr01 hid a second
+    store, e03r a string's opening line); a tab, form feed, NUL or a byte
+    past 0x7E is refused too. rustc writes none: strings and names print
+    such bytes as `\XX` (the 8 real modules: 0 such bytes);
+  - **strings:** no string is open at a newline (e01, e03);
+  - **every line lexed to its end** (`a module line that does not
+    lex`): each line, the bodies of functions no reader takes and the
+    metadata included, its `;` comment cut, is read into tokens of
+    LLVM's classes (whose boundaries differ from LLVM's in F1); a
+    character that starts none is refused. `/` starts none, so no block
+    comment opens (rustc's LLVM 23 reads `/* */`), and a bare `!` must
+    open `!{` (LLVM reads `! 0 = !{}` as an entity). No line ends with a
+    space;
+  - **line kinds, one entity per line:** at the module level a blank
+    line, a `;` comment, `source_filename = "s"`, `target datalayout =
+    "s"` and `target triple = "s"` (each whole), `@name = `, `declare …
+    @f(`, `define … @f(… {` (`{` its last token), `attributes #N = {`,
+    `!name = `, each at column 0; in a body (from `define` to the line
+    that is `}` alone) an indented line, a label alone, a `;` comment or
+    a blank line. After a line's own start no token starts another
+    entity (a word of `STARTS`, which with the names followed by `=` is
+    LLVM 23.1.1's `parseTopLevelEntities` list: the list is complete,
+    the rule built on it is not, F1), and on a body line no label and no
+    instruction word with no result outside brackets (F2: an instruction
+    that has a value is not flagged). Every line's brackets
+    balance, but a `define`'s last `{`, the `}` line and a `switch`'s
+    `[` … `  ]`. An indented module line (the review's dl01) or a joined
+    one (the re-check's dl02: a big-endian layout after the `target
+    triple` line) is refused;
+  - **header order:** the target lines before the first global,
+    `declare`, `define`, attribute group or metadata line;
+  - **the data layout:** exactly one line, rustc's x86-64 layout, for any
+    function (not only one with a table);
+  - **one definition per name:** no global, `declare` or `define` name,
+    attribute group or metadata name twice (an attribute group's number
+    compared as text, F3), and no Rust path that two `define`s match.
+- **The module lines (#509, `src/gate_module.rs`).** Then each module
+  line a function depends on must be one production whole and LLVM's
+  printing of its tokens: each table a `getelementptr` or a copy reads
+  (`@g = private unnamed_addr|local_unnamed_addr constant [N x i8]
+  c"...", align N`, its string LLVM's printing of N bytes), the `declare`
+  of each function a panic calls, and the attribute group it names; else
+  the function is refused, naming the module line. So a function line
+  is read as LLVM reads it because of three allow lists together: the
+  bytes, the line kinds, and the productions with the printing rule. What
+  they do not check: a name's type against its definition (only IR that
+  LLVM's parser rejects passes that way), and anything in a line the
+  readers never read (another function's body, metadata). The rules
+  before the gate (names, escapes, tails, the table rules) stay as a
+  second line. recant-smt's `llvm_gate` and `llvm_gate_text` are the same
+  rules, written apart; a differential fuzz of the two finds no
+  difference (the PR of #509).
 - **Names by LLVM's rule for quotes (#503's third re-check,
   `line::names`).** A `"` opens a name only right after `%` or `@`, and
   the name closes at the next `"` (no `\"`). In a function the local
@@ -641,6 +729,21 @@ so a toolchain whose optimizer folds one away fails loudly.
   winning (a second local array, #503's review); and its 58 near misses and its 120 line mutants (every real line with a token more, a token less, or a constant expression operand)
   (rustc's IR with one line changed, `tests/support/locals_ir.rs`, which
   recant-smt's twin reads too), each refused by name in every copy.
+- `tests/grammar.rs` (#509): the module text's 13 near misses
+  (`tests/support/text_ir.rs`: the review's cr01, e03r and dl01, a tab, a
+  NUL, a non-ASCII byte, `\r\n` ends, a form feed, no layout, two
+  layouts, `module asm`, an indented `define`, a second `define`) and the
+  line grammar's 17 near misses (#509's
+  probes v07, a06, a07, e01, e03, d01, their twins on `quarter_round`,
+  and the module lines: a table's linkage, `thread_local`,
+  `addrspace(1)`, an escaped printable byte, `zeroinitializer`, a
+  big-endian layout, a panic's `declare` and attribute group), each
+  refused by name (`tests/support/grammar_ir.rs`, which recant-smt's twin
+  reads too); and the line mutants of the three functions they change
+  (a token appended, a token dropped, a constant expression, the next
+  instruction on the line), each refused by the gate or, a flag or an
+  attribute dropped, read as edited. recant-smt's twin runs both readers
+  on every function of the kernels fixture that both take.
 - `tests/arrays.rs` (#360): the hand-written near misses of each memory
   rule (the twins of recant-smt's `tests/certs/mem_reader.rs`); the
   kernel's program with the data memory on core.bend

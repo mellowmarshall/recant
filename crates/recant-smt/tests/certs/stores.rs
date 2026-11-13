@@ -143,7 +143,8 @@ fn near_misses_of_the_store_rules_are_refused_by_the_checker() {
     refused(&global_store_ir(), "a store into constant global @G");
     refused(
         &scoped_ir().replace("(metadata !3)", "(i32 %i)"),
-        "noalias.scope.decl form",
+        // the scope production takes only `metadata !N` (#509)
+        "a line of no allowed shape: `tail call void @llvm.experimental.noalias.scope.decl(i32 %i)`",
     );
 }
 
@@ -278,7 +279,7 @@ fn near_misses_of_run_time_stores_are_refuted() {
     let (_, put) = both_in(&put_ir(7), "f");
     let past = put_ir(7).replace(
         "  ret void\n",
-        "  %m8 = or disjoint i32 %m, 8\n  %k8 = zext nneg i32 %m8 to i64\n  %p8 = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k8\n  store i32 0, ptr %p8, align 4\n  ret void\n",
+        "  %m8 = or disjoint i32 %m, 8\n  %k8 = zext nneg i32 %m8 to i64\n  %p8 = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k8\n  store i32 %v, ptr %p8, align 4\n  ret void\n",
     );
     let g = llvm_ir::read(&past, "f").expect("reads");
     refuted(&lift(&g, &put, "past"), "a store past its array");

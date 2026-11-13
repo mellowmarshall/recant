@@ -185,24 +185,35 @@ fn near_misses_of_the_index_rules_are_refused() {
         "that the lifter bounds at 4294967295",
     );
     hand_refused(&stored_ir(), "which the function stores");
+    // since #509 a table's definition is one production (rustc's `[N x
+    // i8] c"..."`, `private unnamed_addr` or `local_unnamed_addr`, a
+    // `constant`): each reader's gate refuses any other definition line, and
+    // a store into a global, before the table rules (a second line) see it
+    let gated = "the definition of `@G`: a line of no allowed shape: `@G = ";
     hand_refused(
         &global_ir("@G = constant [32 x i8] zeroinitializer, align 4\n"),
-        "with initializer",
+        &format!("{gated}constant [32 x i8] zeroinitializer"),
     );
     let bytes = global_def("");
     assert!(recant_lift::lift(&global_ir(&bytes), "f").is_ok());
     hand_refused(
         &global_ir(&bytes.replace(" constant ", " global ")),
-        "that is not `constant`",
+        &format!("{gated}private unnamed_addr global"),
     );
     for attr in NOT_DEFINITIVE {
-        hand_refused(&global_ir(&global_def(attr)), &format!("`{attr}`"));
+        hand_refused(
+            &global_ir(&global_def(attr)),
+            &format!("{gated}{attr} constant"),
+        );
     }
     let stores = global_ir(&bytes).replace(
         "  ret i32 %x",
         "  store i32 1, ptr @G, align 4\n  ret i32 %x",
     );
-    hand_refused(&stores, "a store into constant global");
+    hand_refused(
+        &stores,
+        "a line of no allowed shape: `store i32 1, ptr @G, align 4`",
+    );
 }
 
 /// The kernel's program with the data memory on core.bend's `exec`

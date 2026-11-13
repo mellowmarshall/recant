@@ -26,6 +26,19 @@
 //! parts are proved only when each lemma is ([`prove_by_parts_in`]). The
 //! `backend-sim backward` form of `count_lengths` is undecided as one
 //! query, and every part of it proves alone.
+//!
+//! **A part by cases (#500).** [`Parts::by_cases`] splits each part `p`
+//! again by `k` Boolean terms of the script `c1 .. ck`: one part per
+//! assignment, `(=> l1 (=> l2 .. (=> lk p)))`, each `li` `ci` or
+//! `(not ci)`, the `2^k` assignments in order. In every model exactly one
+//! assignment holds, so the conjunction of the `2^k` parts is `p` (the
+//! law of the excluded middle, whatever the terms say). Each term must be
+//! one term (one atom or one balanced list, no text this reading does not
+//! take), so a case cannot add text outside its implication. With no
+//! terms the parts are [`Parts::of`]'s. The whole-run `invert` of the
+//! two-word product is undecided as one query and by its parts; by its
+//! parts in the cases of the guard of each direction's first branch
+//! (`crate::cert::invert_cases`), every part proves.
 
 use crate::cert::{CHECK_CLOSE, CHECK_OPEN, Certificate, First, Outcome, Verdict, prove_first};
 use crate::cert_cache::Cache;
@@ -143,6 +156,12 @@ impl<'c> Parts<'c> {
     /// named) and `(check-sat)`, or its claim holds text this reading does
     /// not take (a quoted symbol, a string, a comment).
     pub fn of(cert: &'c Certificate) -> Option<Parts<'c>> {
+        Parts::by_cases(cert, &[])
+    }
+
+    /// [`Parts::of`], each part split by the cases of `terms` (module
+    /// doc, A part by cases): `None` also when a term is not one term.
+    pub fn by_cases(cert: &'c Certificate, terms: &[String]) -> Option<Parts<'c>> {
         let q = &cert.query;
         let reset = q.find("(reset)\n")?;
         let (premises, second) = (&q[..reset], &q[reset + "(reset)\n".len()..]);
@@ -167,8 +186,27 @@ impl<'c> Parts<'c> {
             ["not", c] => c.to_string(),
             _ => return None,
         };
+        let mut parts = Vec::new();
+        conjuncts(&claim, &mut Vec::new(), &mut parts)?;
+        for t in terms {
+            if items(t)?.as_slice() != [t.as_str()] {
+                return None;
+            }
+        }
         let mut claims = Vec::new();
-        conjuncts(&claim, &mut Vec::new(), &mut claims)?;
+        for p in &parts {
+            for a in 0..1usize << terms.len() {
+                let mut part = p.clone();
+                for (i, t) in terms.iter().enumerate().rev() {
+                    let l = match a >> i & 1 {
+                        1 => t.clone(),
+                        _ => format!("(not {t})"),
+                    };
+                    part = format!("(=> {l} {part})");
+                }
+                claims.push(part);
+            }
+        }
         Some(Parts {
             cert,
             premises,
@@ -323,7 +361,21 @@ pub fn prove_by_parts_in(
     cert: &Certificate,
     rlimit: u64,
 ) -> Result<(Verdict, Vec<Verdict>), String> {
-    let parts = Parts::of(cert).ok_or_else(|| format!("{}: not a claim by parts", cert.name))?;
+    prove_by_cases_in(z3, cache, cert, &[], rlimit)
+}
+
+/// [`prove_by_parts_in`], each part by the cases of `terms`
+/// ([`Parts::by_cases`]); an error when `cert` does not split or a term is
+/// not one term.
+pub fn prove_by_cases_in(
+    z3: &Z3,
+    cache: &Cache,
+    cert: &Certificate,
+    terms: &[String],
+    rlimit: u64,
+) -> Result<(Verdict, Vec<Verdict>), String> {
+    let parts = Parts::by_cases(cert, terms)
+        .ok_or_else(|| format!("{}: not a claim by parts", cert.name))?;
     let (time, spent) = match crate::cert::lemmas(z3, cache, cert, rlimit)? {
         Ok(spent) => spent,
         Err(not_proved) => return Ok((not_proved, Vec::new())),
@@ -370,7 +422,10 @@ pub fn prove_by_parts_in(
                 .enumerate()
                 .find(|(_, v)| v.outcome != Outcome::Proved)
             {
-                verdict(v, Outcome::Unknown(format!("part {j}: {:?}", v.outcome)))
+                verdict(
+                    v,
+                    Outcome::Unknown(format!("{}: {:?}", which(j, terms), v.outcome)),
+                )
             } else {
                 Verdict {
                     outcome: Outcome::Proved,
@@ -385,4 +440,32 @@ pub fn prove_by_parts_in(
         ref other => verdict(&vs[0], Outcome::Unknown(format!("premises: {other:?}"))),
     };
     Ok((out, vs))
+}
+
+/// The name of check `j` of the parts in the cases of `terms`
+/// ([`Parts::by_cases`]: each part's `2^k` cases in order): `part p`, and
+/// with terms `part p case a`, where term `i` holds in case `a` when bit
+/// `i` of `a` is 1.
+fn which(j: usize, terms: &[String]) -> String {
+    match terms.len() {
+        0 => format!("part {j}"),
+        k => format!("part {} case {}", j >> k, j & ((1 << k) - 1)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::which;
+
+    /// An undecided check is named by its part and its case (#500
+    /// review): check `j` of `2^k` cases per part is part `j >> k`, case
+    /// `j mod 2^k`; with no terms, part `j`.
+    #[test]
+    fn a_check_is_named_by_its_part_and_case() {
+        let two = ["g3".to_string(), "g473".to_string()];
+        assert_eq!(which(5, &two), "part 1 case 1");
+        assert_eq!(which(14, &two), "part 3 case 2");
+        assert_eq!(which(5, &two[..1]), "part 2 case 1");
+        assert_eq!(which(5, &[]), "part 5");
+    }
 }

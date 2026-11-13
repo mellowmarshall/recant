@@ -59,7 +59,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 49_000_000),
             (Unit::Compile, 620_000),
-            (Unit::Lift, 7_800),
+            (Unit::Lift, 11_000),
         ],
     ),
     (
@@ -67,7 +67,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 9_100_000),
             (Unit::Compile, 620_000),
-            (Unit::Lift, 7_800),
+            (Unit::Lift, 11_000),
         ],
     ),
     (
@@ -75,7 +75,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 1_500_000),
             (Unit::Compile, 620_000),
-            (Unit::Lift, 7_800),
+            (Unit::Lift, 11_000),
         ],
     ),
     (
@@ -91,7 +91,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 1_100_000),
             (Unit::Compile, 620_000),
-            (Unit::Lift, 7_800),
+            (Unit::Lift, 11_000),
         ],
     ),
     (
@@ -99,7 +99,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 77_000),
             (Unit::Compile, 620_000),
-            (Unit::Lift, 7_800),
+            (Unit::Lift, 11_000),
         ],
     ),
     (
@@ -107,7 +107,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 8_500_000),
             (Unit::Compile, 620_000),
-            (Unit::Lift, 7_800),
+            (Unit::Lift, 11_000),
         ],
     ),
     (
@@ -115,7 +115,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 3_200_000),
             (Unit::Compile, 620_000),
-            (Unit::Lift, 7_800),
+            (Unit::Lift, 11_000),
         ],
     ),
     (
@@ -125,7 +125,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "every_loop_free_lifted_function_passes_the_structural_check",
         &[
-            (Unit::Query, 3_200_000),
+            (Unit::Query, 7_400_000),
             (Unit::Compile, 620_000),
             (Unit::Lift, 5_000),
         ],
@@ -133,7 +133,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "near_misses_of_the_lift_are_refused",
         &[
-            (Unit::Query, 8_600_000),
+            (Unit::Query, 17_000_000),
             (Unit::Compile, 4_900_000),
             (Unit::Lift, 40_000),
         ],
@@ -189,10 +189,10 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "the_pass_on_every_real_program",
         &[
-            (Unit::Interp, 2_200_000),
+            (Unit::Interp, 5_500_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 350_000),
-            (Unit::Lift, 1_100),
+            (Unit::Compile, 11_000_000),
+            (Unit::Lift, 2_000),
         ],
     ),
     (
@@ -262,10 +262,10 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "wrong_or_costlier_operands_are_refused",
         &[
-            (Unit::Interp, 2_500_000),
+            (Unit::Interp, 5_700_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 1_200_000),
-            (Unit::Lift, 1_100),
+            (Unit::Compile, 53_000_000),
+            (Unit::Lift, 2_000),
         ],
     ),
     // Tier 2
@@ -317,32 +317,32 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[
-            (Unit::Interp, 2_300_000),
-            (Unit::Egraph, 55_000),
+            (Unit::Interp, 5_600_000),
+            (Unit::Egraph, 420_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 2_900_000),
-            (Unit::Lift, 1_100),
+            (Unit::Compile, 82_000_000),
+            (Unit::Lift, 2_000),
         ],
     ),
     (
         "tier2_optimized_programs_run_as_the_originals",
         &[
             (Unit::Emu, 150_000_000),
-            (Unit::Interp, 4_800_000),
-            (Unit::Egraph, 110_000),
+            (Unit::Interp, 12_000_000),
+            (Unit::Egraph, 840_000),
             (Unit::Parse, 44_000),
-            (Unit::Compile, 830_000),
-            (Unit::Lift, 3_100),
+            (Unit::Compile, 34_000_000),
+            (Unit::Lift, 6_000),
         ],
     ),
     (
         "tier2_the_egraph_pass_on_every_real_program",
         &[
-            (Unit::Interp, 4_600_000),
-            (Unit::Egraph, 220_000),
+            (Unit::Interp, 12_000_000),
+            (Unit::Egraph, 970_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 980_000),
-            (Unit::Lift, 1_100),
+            (Unit::Compile, 35_000_000),
+            (Unit::Lift, 2_000),
         ],
     ),
     (
@@ -370,7 +370,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Parse, 1_000_000),
             (Unit::Compile, 160_000),
-            (Unit::Lift, 1_100),
+            (Unit::Lift, 2_000),
         ],
     ),
     (
@@ -496,11 +496,11 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
         1,
         &[
             (Unit::Emu, 4_600_000),
-            (Unit::Interp, 6_400_000),
+            (Unit::Interp, 15_000_000),
             (Unit::Query, 730_000_000),
             (Unit::Parse, 4_900_000),
-            (Unit::Compile, 23_000_000),
-            (Unit::Lift, 160_000),
+            (Unit::Compile, 110_000_000),
+            (Unit::Lift, 220_000),
             (Unit::Core, 4_400_000),
             (Unit::Sweep, 28_000_000),
         ],
@@ -509,12 +509,12 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
         2,
         &[
             (Unit::Emu, 460_000_000),
-            (Unit::Interp, 42_000_000),
+            (Unit::Interp, 69_000_000),
             (Unit::Query, 830_000_000),
-            (Unit::Egraph, 410_000),
+            (Unit::Egraph, 2_800_000),
             (Unit::Parse, 13_000_000),
-            (Unit::Compile, 9_700_000),
-            (Unit::Lift, 37_000),
+            (Unit::Compile, 200_000_000),
+            (Unit::Lift, 53_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
             (Unit::Core, 30_000_000),

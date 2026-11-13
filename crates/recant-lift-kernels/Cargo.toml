@@ -9,3 +9,9 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# `q16.rs`'s float conversions (`#[cfg(feature = "std")]`), which the
+# fixture leaves out: never enabled (the lifter compiles this file with
+# `rustc` and no feature)
+std = []

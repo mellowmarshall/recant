@@ -14,6 +14,7 @@ use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Arg, Func, Kind};
 use recant_smt::llvm_two64::{self, Group, REFUSED};
+use recant_smt::model::Val;
 use recant_smt::{lift_struct, lift_two64, lift_two64_div, sim_lift};
 
 /// The crate `workloads` of `q16.rs` alone, compiled once.
@@ -259,4 +260,62 @@ fn wrap_angle_whole_run_lift() {
         &z3,
         &cert_lift::lift(&f, &c, &Io::of(&l), PATH).expect("lift"),
     );
+}
+
+/// The term of `q` that starts with `head`, to its closing parenthesis.
+fn term<'q>(q: &'q str, head: &str) -> &'q str {
+    let at = q.find(head).unwrap_or_else(|| panic!("no `{head}`"));
+    let mut depth = 0;
+    for (i, c) in q[at..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 1 => return &q[at..=at + i],
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    panic!("`{head}` is not closed");
+}
+
+/// With Z3: the plan's **core** without its range premise and its
+/// **stage** without `q2 = 2 q + c` (#498's mutants Z1 and M2, as near
+/// misses of the `sdiv` group's plan) are each refuted, with their
+/// counterexample read (#500): **core**'s `k` is wider than 64 bits (in
+/// range, the claim holds), and so is **stage**'s `q2` in the pinned
+/// solver's model; before #500 each was an error.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_plan_without_a_premise_is_refuted_with_a_wide_counterexample() {
+    let z3 = z3();
+    let (f, _) = both();
+    let sdiv = lift_two64::lemmas(&f)
+        .expect("lemmas")
+        .into_iter()
+        .find(|c| c.name == "lift-rule two-word sdiv by a constant")
+        .expect("the sdiv lemma");
+    let parts = [
+        ("core", "(= ((_ extract 127 64) k) ", "k"),
+        ("stage", "(= q2 ", "q2"),
+    ];
+    for (part, head, input) in parts {
+        let name = format!("lift-rule two-word division plan {part}");
+        let mut c = sdiv
+            .lemmas
+            .iter()
+            .find(|p| p.name == name)
+            .expect(part)
+            .clone();
+        let premise = term(&c.query, head).to_string();
+        assert_eq!(c.query.matches(&premise).count(), 1, "{part}");
+        c.query = c.query.replacen(&premise, "true", 1);
+        let Outcome::Refuted(cex) = prove(&z3, &c).expect("z3").outcome else {
+            panic!("{part} without `{premise}` is not refuted");
+        };
+        eprintln!("{part}: {cex:x?}");
+        let wide = |n: &str| {
+            cex.iter()
+                .any(|(m, v)| m == n && matches!(v, Val::Bv(b) if *b > u128::from(u64::MAX)))
+        };
+        assert!(wide(input), "{part}: {cex:x?}");
+    }
 }

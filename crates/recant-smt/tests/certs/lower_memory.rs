@@ -102,7 +102,7 @@ fn read_states(what: &str, core: &Core, term: &Stmt, fb: (u32, u32), starts: &[S
             };
             assert_eq!(sat, "sat", "{what}");
             let bv = |i: usize| match v[i].1 {
-                Val::Bv(w) => w,
+                Val::Bv(w) => u64::try_from(w).expect("a 64-bit word"),
                 Val::Bool(_) => panic!("{what}: a word"),
             };
             if v[0].1 != Val::Bool(true) {

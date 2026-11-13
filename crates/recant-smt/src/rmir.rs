@@ -22,7 +22,8 @@
 //! #345), a call's replaced by its callee's, for the backend claims' state
 //! at a stop.
 //!
-//! A segment of a procedure (for `lift-sim`) is `crate::rmir_segment`'s.
+//! A segment of a procedure (for `lift-sim`) is `crate::rmir_segment`'s,
+//! and a call's inlining `crate::rmir_call`'s.
 //!
 //! **Not encoded.** A loop, and a recursive call, are refused with
 //! [`EncodeError`]: this slice does not unroll. Fuel is not modelled; a
@@ -122,6 +123,11 @@ pub struct Run {
     pub fuel: u32,
     /// The run must stop (`crate::machine::must_stop`).
     pub must_stop: bool,
+    /// The guard of the first arm of each two-way branch that the run
+    /// reaches on every path (its guard `true`), in run order: the terms
+    /// a claim on the run may be split by, case by case
+    /// (`crate::cert_split::Parts::by_cases`). It adds no text.
+    pub branches: Vec<String>,
     /// Its stop events in an order that keeps each path's run order, a
     /// call's replaced by its callee's (under the call's guard), each with
     /// the state before its statement: where the run stops, it stops at
@@ -230,7 +236,7 @@ pub(crate) struct Arrival {
 
 impl Enc<'_> {
     /// The run of procedure `p` (`i` its index, `None` for `main`).
-    fn proc(
+    pub(crate) fn proc(
         &mut self,
         (p, i): (&Proc, Option<usize>),
         dir: Dir,
@@ -278,7 +284,9 @@ pub(crate) struct Body<'p> {
     /// states ([`Run::sites`]).
     pub(crate) sites: Vec<Site>,
     /// The fuel the callees need, at most.
-    callee_fuel: u32,
+    pub(crate) callee_fuel: u32,
+    /// [`Run::branches`].
+    branches: Vec<String>,
     /// The procedure and direction it runs (`None` for `main`, and in a
     /// segment), for its assertion sites' joins ([`Join`]).
     pub(crate) code: Option<(usize, Dir)>,
@@ -303,6 +311,7 @@ impl<'p> Body<'p> {
             stops: Vec::new(),
             sites: Vec::new(),
             callee_fuel: 0,
+            branches: Vec::new(),
             code: None,
         }
     }
@@ -376,6 +385,7 @@ impl<'p> Body<'p> {
             mem: end.side.mem.map(|m| m.array),
             fuel: 1 + self.callee_fuel,
             must_stop: machine::must_stop(&self.stops),
+            branches: self.branches,
             sites: self.sites,
         })
     }
@@ -423,6 +433,7 @@ impl<'p> Body<'p> {
                 Link::Fork(f) => {
                     let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);
                     let t = e.guard(and(&[guard.clone(), c.clone()]));
+                    self.branches.extend((guard == "true").then(|| t.clone()));
                     let n = e.guard(and(&[guard, not(&c)]));
                     self.reach(f.labels[0], at(t), &mut queue)?;
                     self.reach(f.labels[1], at(n), &mut queue)?;
@@ -435,7 +446,7 @@ impl<'p> Body<'p> {
     /// The stop event `ev` under `guard`, with the state `before` its
     /// statement (`None`: a call, whose callee's sites stand for it) and,
     /// for a join's assertion, the join.
-    fn stop(
+    pub(crate) fn stop(
         &mut self,
         e: &mut Enc,
         guard: &str,
@@ -548,7 +559,11 @@ impl<'p> Body<'p> {
         Ok((guard, env, side))
     }
 
-    fn read(&self, env: &HashMap<Value, String>, v: Value) -> Result<String, EncodeError> {
+    pub(crate) fn read(
+        &self,
+        env: &HashMap<Value, String>,
+        v: Value,
+    ) -> Result<String, EncodeError> {
         self.words(env, &HashMap::new()).read(v)
     }
 
@@ -577,46 +592,7 @@ impl<'p> Body<'p> {
                 proc,
                 args,
                 results,
-            } => {
-                let callee =
-                    e.m.procs
-                        .get(*proc)
-                        .ok_or_else(|| self.malformed(format!("no procedure {proc}")))?;
-                if e.stack.contains(proc) {
-                    return Err(EncodeError::Recursion {
-                        proc: callee.name.clone(),
-                    });
-                }
-                let words = args
-                    .iter()
-                    .map(|v| self.read(env, *v))
-                    .collect::<Result<Vec<_>, _>>()?;
-                args.iter().for_each(|v| drop(env.remove(v)));
-                let at = Arrival {
-                    guard: "true".to_string(),
-                    words,
-                    parks: side.take(args),
-                    side: Side {
-                        parks: HashMap::new(),
-                        ..side.clone()
-                    },
-                };
-                e.stack.push(*proc);
-                let run = e.proc((callee, Some(*proc)), *dir, at);
-                e.stack.pop();
-                let run = run?;
-                self.callee_fuel = self.callee_fuel.max(run.fuel);
-                self.stop(e, guard, (not(&run.ok), run.stop), (None, None));
-                self.sites.extend(run.sites.into_iter().map(|s| Site {
-                    when: and(&[guard.to_string(), s.when]),
-                    ..s
-                }));
-                env.extend(results.iter().copied().zip(run.store));
-                side.put(results, &run.parks);
-                if let (Some(m), Some(a)) = (&mut side.mem, run.mem) {
-                    m.array = a;
-                }
-            }
+            } => self.call(e, guard, (env, side), (*dir, *proc), (args, results))?,
             _ => {
                 for ev in side.instr(e.s, &mut e.known, &self.p.name, env, i)? {
                     self.stop(e, guard, ev, (Some(&before), None));

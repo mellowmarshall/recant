@@ -202,6 +202,20 @@ fn proved_answers(query: &str) -> Vec<&'static str> {
 
 /// The invert certificate of `target` of `c`.
 pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, EncodeError> {
+    invert_cases(c, target, name).map(|(cert, _)| cert)
+}
+
+/// [`invert`] (the same query), and the cases its claim may be split by
+/// ([`crate::cert_split::Parts::by_cases`], #500): the guard of the first
+/// branch of each direction's first run that the run reaches on every
+/// path ([`rmir::Run::branches`]), none for a run with no such branch. A
+/// run from any store takes either arm, and a claim on a whole run that
+/// Z3 does not decide may decide in each case alone.
+pub fn invert_cases(
+    c: &Checked,
+    target: Target,
+    name: &str,
+) -> Result<(Certificate, Vec<String>), EncodeError> {
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt invert certificate: {name}\nclaim: for every store x, if the forward run from x ends, the inverse run from its end ends with x; and the same with the two directions swapped\nthe first check-sat (both runs can end) must be sat, the second unsat"
@@ -211,8 +225,10 @@ pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, En
         .collect();
     let mut claims = Vec::new();
     let mut ends = Vec::new();
+    let mut cases = Vec::new();
     for (first, then) in [(Dir::Forward, Dir::Backward), (Dir::Backward, Dir::Forward)] {
         let one = rmir::encode(&mut s, c, target, first, &x)?;
+        cases.extend(one.branches.first().cloned());
         let two = rmir::encode(&mut s, c, target, then, &one.store)?;
         let mut back = vec![two.ok];
         back.extend(two.store.iter().zip(&x).map(|(a, b)| eq(a, b)));
@@ -222,14 +238,15 @@ pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, En
     let mut premises = s.clone();
     premises.assert_named("both_runs_can_end", &and(&ends));
     s.assert_named("inverse_fails", &not(&and(&claims)));
-    Ok(Certificate {
+    let cert = Certificate {
         lemmas: Vec::new(),
         claim: Claim::Invert,
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: x,
         refine: None,
-    })
+    };
+    Ok((cert, cases))
 }
 
 /// How [`prove_in`] gets a query's `(check-sat)` answers and the solver's

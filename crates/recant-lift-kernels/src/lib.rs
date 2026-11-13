@@ -23,6 +23,8 @@ extern crate alloc;
 pub mod chacha20;
 #[path = "../../recant-workloads/src/crc32.rs"]
 pub mod crc32;
+#[path = "../../recant-workloads/src/q16.rs"]
+pub mod q16;
 #[path = "../../recant-workloads/src/quant.rs"]
 pub mod quant;
 

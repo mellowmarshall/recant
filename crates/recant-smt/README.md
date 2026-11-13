@@ -15,7 +15,7 @@ it).
 | Module | Role |
 |---|---|
 | `smtlib` | SMT-LIB2 text: scripts and bit-vector terms (`QF_BV`) |
-| `rmir`, `rmir_word` | The encoding of loop-free R-MIR, calls inlined; its words and operators |
+| `rmir`, `rmir_word`, `rmir_call` | The encoding of loop-free R-MIR, calls inlined (`rmir_call`); its words and operators; each run's branch guards on every path (`Run::branches`, #500) |
 | `rmir_segment` | A segment of a procedure up to cut labels, for `lift-sim` |
 | `rmir_state` | R-MIR's park flags and data memory: each memory and flag instruction (#323) |
 | `machine` | The names of both sides' claims: stop codes, park flags, memory, `msize` |
@@ -31,7 +31,7 @@ it).
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
 | `cert_cache`, `cert_cache_entry`, `cert_cache_audit`, `sha256` | The certificate cache: the whole output of every solver run (answers and models) kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; the entry's text form; its audit run |
 | `cert_par` | Proving at once (#194): many certificates, or one certificate's lemmas, on helper threads bounded per process; one solver run per query at a time |
-| `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order; and a certificate of two checks, lemmas included, by its claim's parts (#456) |
+| `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order; and a certificate of two checks, lemmas included, by its claim's parts (#456), each part also by cases of Boolean terms (#500) |
 | `backend_cert` | The backend certificates |
 | `backend_machine` | Their claims on the memory, the park flags and the stop codes, for a program that uses them (#332) |
 | `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `backend_consts`, `backend_place`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields, and a general rule's immediate free (#237); each placed pair moved to its canonical placement (#216), and a placed instance's words and path ends (`backend_place::words`, `reach`, #235) |
@@ -57,7 +57,7 @@ it).
 | `rewrite_cert` | The `rewrite` certificate: a rewritten block against the block it replaces |
 | `rule_cert` | The `rule` certificate: a rewrite rule of the e-graph is an identity of words under its conditions |
 | `solver` | The pinned Z3 binary, run with time and memory limits |
-| `model` | Reading the solver's answers and models |
+| `model` | Reading the solver's answers and models (bit-vector values up to 128 bits, #500) |
 
 ## The solver
 
@@ -3672,16 +3672,18 @@ fixture's copy and `kernels::refused_wide`, which inlines it).
   rule table's `select` multiplies by its condition, which the abstract
   form leaves unread: with it `lift` and `lift-sim` were undecided).
   The whole-run `lift` of the product's program proves in its abstract
-  form at rlimit 143,711,709 (47 s), above the attempt limit: it is in the
-  tests' `LONG` list. Its `lift-sim` proves too: its exact form at rlimit
-  930,158 (0.14 s cold), after its abstract form spends the attempt limit
-  (100,003,763, 17 s cold). In the solver suite a loop-free kernel's `lift` is
+  form at rlimit 143,711,709 (47 s), above the attempt limit: it was in
+  the tests' `LONG` list until #500, which proves it by its parts (below,
+  #500). Its `lift-sim` proves too: its exact form at rlimit 930,158
+  (0.14 s cold), after its abstract form spends the attempt limit
+  (100,003,763, 17 s cold; since #500 its exact form is tried first,
+  `EXACT_FIRST`). In the solver suite a loop-free kernel's `lift` is
   the structural check (the whole-run form is the audit run's). The
   whole-run `invert` of the product's program is undecided (`sat,
   unknown` at the attempt limit; its abstract form has no answer after
   1,200 s at the long limit); its `invert-sim` proves (rlimit 3,354), and
-  the tests' `INVERT_BY_SIM` list makes the `invert` test prove it in
-  that form.
+  the tests' `INVERT_BY_SIM` list made the `invert` test prove it in that
+  form until #500, which proves it by its parts in cases (below).
 - **Certified** (`tests/certs/two64.rs`, `tests/certs/two64_mul.rs`):
   both `round_sat` functions prove `lift`, `lift-sim` and every
   `lift-struct` lemma (5 group lemmas each); the product's two fixture
@@ -3770,3 +3772,90 @@ Slice of #51 (#496's follow-up). The real program: `q16::wrap_angle`
   the magnitude without its carry, the quotient's sign without its carry,
   the remainder's high word 0), each refused by the builder check, and
   built as given not proved, the last three with **signs** refuted.
+
+## The product's whole-run certificates by parts and cases, the division in the fixture, wide counterexamples (#500)
+
+Slice of #51 (#498's follow-up). Three items of #500.
+
+- **The whole-run `lift` of the two-word product by its parts.** The
+  product's program (`quant::saturating_rounding_doubling_high_mul`, the
+  fixture's `kernels::quant` copy and `kernels::refused_wide`, which
+  inlines it) has a claim of 57 conjuncts: the run ends, no unrolling is
+  passed, no guarded panic, the result word, and each of the other 53
+  variables back at its start (the ancillas 0). As one query its abstract
+  form proves only at rlimit 143,711,709 and its exact form is undecided
+  at 1,000,000,000 (#496). By its parts (`cert_split::prove_by_parts_in`,
+  #456: the premises' check, then each conjunct under its antecedents
+  alone on the same script, the 7 group lemmas decided first), every part
+  proves in its exact form: the most 65,471, the premises 11. The claim is
+  the same claim (the two laws of #456 are exact), so the certificate is
+  not weaker: the merged query's second check is `unsat` exactly when each
+  part's is.
+- **The whole-run `invert` by its parts in cases (`cert_split::Parts::by_cases`,
+  `cert::invert_cases`).** The `invert` claim of the product's program
+  (both directions, every store from any start: 110 parts) is undecided
+  as one query (also at the long limit after 1,200 s, #496), and by its
+  parts alone 26 parts are undecided in their exact form and 8 of them in
+  their abstract form too (4 distinct claims, each in both directions; at
+  the long limit, 2 of them prove in their abstract form at 484,116,489
+  and 596,277,884, and 2 reach the 1,800 s hang guard). Each run's guards
+  merge both arms of the program's branch with `ite`, and a run from any
+  store takes either arm. So each part is split again by cases: the guard
+  of the first branch that each direction's first run reaches on every
+  path (`rmir::Run::branches`, the guards with the arrival guard `true`;
+  for the product `g3`, the forward run's, and `g473`, the backward
+  run's). Each part `p` gives the 4 parts `(=> l1 (=> l2 p))`, `li` the
+  term or its negation. In every model exactly one of the 4 assignments
+  holds, so their conjunction is `p`, whatever the terms are: the choice
+  of terms decides only the cost, never the claim. A term must be one term
+  (an atom or one balanced list, with no text the reader does not take),
+  so a case cannot add text outside its implication; else the split is
+  refused (`None`). With no term the parts are #456's, byte for byte. All
+  440 parts prove in their exact form: the most 18,922,040, 12.9 s of
+  solver time in all. `invert_cases` builds `invert`'s query byte for
+  byte (the same code; a Tier 1 test compares both on every lifted
+  function).
+- **Tests.** `tests/certs/two64_whole.rs`. Tier 1 (no solver): the parts of
+  both whole runs of both copies are their claims, read by the tests' own
+  clause reader (`tests/certs/clauses.rs`, moved from `backend_split`):
+  each part runs on the merged query's own script with its lemmas, and the
+  parts' clauses are the claim's, each under every one of the `2^k`
+  assignments (57 and 440 parts); the case terms are pinned (`g3`,
+  `g473`); `invert_cases` adds no text; a case that is not one term is
+  refused (7 texts). With Z3: both whole runs of both copies prove within
+  the attempt limit, and the near misses are refuted by their parts: rustc's
+  IR with the saturated result `2147483647` as `2147483646` (`lift`; the
+  counterexample is `a = b = i32::MIN`), the IR's rounding nudge
+  `1073741824` as `1073741825` (`lift`), and the `invert` claim that `x2`
+  comes back as `x3` (by cases). Opt-in: each whole run is undecided as
+  one query. The tests' table `BY_PARTS` (in `tests/certs/support.rs`)
+  lists the four claims proved by parts, each with why; `support::prove`
+  and `support::prove_cases` read it, and the `invert` test proves the
+  listed `invert` claims by their cases. The product's `lift` left
+  `LONG`, and `INVERT_BY_SIM` is gone (empty). `EXACT_FIRST` gains the
+  product's two `lift-sim` claims (exact 930,158, where the abstract form
+  spends the attempt limit).
+- **The division in the fixture.** `recant-lift-kernels` includes the
+  workloads' `q16.rs` (`#[path]`, as `quant.rs`; its float conversions
+  stay out, `#[cfg(feature = "std")]`, a feature the fixture declares and
+  never enables), so `kernels::q16::wrap_angle` lifts (the only q16
+  function that does) and the solver suite proves its whole-run `invert`
+  (abstract form, rlimit 352,998), `invert-sim`, `backend-sim` and
+  `backend-back-sim` (the rlimits are in the PR's table), and its
+  structural lift check. `energy.lock` gains its row, and the pinned
+  rewrite and e-graph counts and the meter budgets move (#500's PR body
+  lists each).
+- **A counterexample of up to 128 bits (`model`).** `Val::Bv` holds a
+  `u128`, so a refuted lemma with a 128-bit input (the division plan's
+  **core** and **stage**, #498) reads as `Refuted` with its
+  counterexample; before, it was an error (`number too large to fit in
+  target type`), which failed safe. A wider value is still an error.
+  Tests: `model`'s unit test (hex, binary and `(_ bvN w)` forms of a
+  128-bit value; a 132-bit value is an error); with Z3
+  (`tests/certs/two64_div.rs`), the `sdiv` group's **core** without its
+  range premise and **stage** without `q2 = 2 q + c` (#498's mutants Z1
+  and M2, as near misses) are refuted, `k` and `q2` wider than 64 bits.
+- **Left** (on #51): the audit run's whole-run forms of the new kernels
+  (the solver suite skips `audit_`), and #500's other items (the other
+  64-bit instructions, the slice, loop, store and `alloca` forms).
+

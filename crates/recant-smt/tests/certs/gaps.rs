@@ -113,7 +113,7 @@ fn llvm_result(sym: &str, args: &[u32]) -> u64 {
     let ans = solved(s.text()).expect("z3");
     match responses(&ans.stdout).expect("answers").as_slice() {
         [Response::Status(sat), Response::Values(v)] if sat == "sat" => match v[0].1 {
-            Val::Bv(b) => b,
+            Val::Bv(b) => u64::try_from(b).expect("a 64-bit word"),
             Val::Bool(_) => panic!("a word"),
         },
         other => panic!("{sym}{args:x?}: {other:?}"),

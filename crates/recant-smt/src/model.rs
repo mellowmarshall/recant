@@ -6,8 +6,9 @@
 pub enum Val {
     /// A Boolean.
     Bool(bool),
-    /// A bit-vector, as a number.
-    Bv(u64),
+    /// A bit-vector, as a number: up to 128 bits (the division plan's
+    /// words, #498, #500); a wider value is an error, never a value.
+    Bv(u128),
 }
 
 /// One response of the solver.
@@ -74,7 +75,7 @@ fn sexprs(text: &str) -> Result<Vec<Sx>, String> {
 
 fn value(x: &Sx) -> Result<Val, String> {
     let num = |digits: &str, radix: u32| {
-        u64::from_str_radix(digits, radix).map_err(|e| format!("{digits}: {e}"))
+        u128::from_str_radix(digits, radix).map_err(|e| format!("{digits}: {e}"))
     };
     match x {
         Sx::Atom(a) if a == "true" => Ok(Val::Bool(true)),
@@ -116,4 +117,29 @@ pub fn responses(text: &str) -> Result<Vec<Response>, String> {
                 .map(Response::Values),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Response, Val, responses};
+
+    /// A 128-bit value of the division plan (#500) is read in each of the
+    /// solver's forms; a wider one is an error, never a value.
+    #[test]
+    fn values_up_to_128_bits_are_read() {
+        let top = 1u128 << 127 | 5;
+        let hex = format!("#x{top:032x}");
+        let bin = format!("#b{top:0128b}");
+        let text = format!("sat\n((k {hex}) (v {bin}) (q (_ bv{top} 128)))\n");
+        let want = ["k", "v", "q"].map(|n| (n.to_string(), Val::Bv(top)));
+        assert_eq!(
+            responses(&text),
+            Ok(vec![
+                Response::Status("sat".into()),
+                Response::Values(want.to_vec())
+            ])
+        );
+        let wide = format!("((k #x1{top:032x}))");
+        assert!(responses(&wide).is_err(), "a 132-bit value is read");
+    }
 }

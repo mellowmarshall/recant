@@ -47,7 +47,7 @@ it).
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
 | `llvm_slice` | Read-only slice parameters (`&[T]`) at an external capacity: the 64-bit length precondition first, the bounded `i64` check, and the slice load bound lemma (#471) |
 | `llvm_low64`, `lift_rules64` | Low-word `i64` values (#488): the form on this crate's own reading (`zext` to `i64`, `shl i64`, `trunc` from `i64`; no loop, no array), each 64-bit value's fact (below a bound, or its low word), and the lift-rule lemma of an instruction with a 64-bit value |
-| `llvm_two64`, `llvm_two64_groups`, `lift_two64`, `lift_two64_mul` | Two-word `i64` values (#496): the form on this crate's own reading (each `i64` value as its low and high words, each 64-bit instruction as a group of 32-bit instructions), the lemma of each group against the 64-bit reading, and the proof plan of the 64-bit product |
+| `llvm_two64`, `llvm_two64_groups`, `llvm_two64_div`, `lift_two64`, `lift_two64_mul`, `lift_two64_div` | Two-word `i64` values (#496; the division by a constant, #498): the form on this crate's own reading (each `i64` value as its low and high words, each 64-bit instruction as a group of 32-bit instructions), the lemma of each group against the 64-bit reading, and the proof plan of the 64-bit product |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
 | `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
@@ -3704,3 +3704,69 @@ fixture's copy and `kernels::refused_wide`, which inlines it).
   program needs yet; a 64-bit `select` with an arm that is a value (no
   real program has one); the product's whole-run `lift` within the
   attempt limit and its whole-run `invert`; and #496's other items.
+
+## The 64-bit division by a constant (#498)
+
+Slice of #51 (#496's follow-up). The real program: `q16::wrap_angle`
+(`a - 2 PI floor((a + PI) / 2 PI)` by `div_euclid`: rustc's `sdiv` and
+`srem` of `i64` by `2 PI = 411,774`, `ashr` by 63, `add`, `trunc`).
+
+- **The groups** (`llvm_two64_div`, stated apart from the lifter's
+  `two64_div`). `sdiv` and `srem i64 a, d`, `d` a constant from 3 to
+  `2^31 - 1` that is no power of two: the magnitude `|a|` (the sign word
+  `0 - (a.hi >> 31)`, a `xor` and an `add` with its carry), then a
+  restoring division of `|a|`, one stage per bit from bit `63 - k0`
+  (`k0 = bits(d) - 1`: the top `k0` bits are below `d`, so they are the
+  first remainder): `y = fshl r, s, 1`, `g = icmp uge y, d`, `m = sext g`,
+  `r' = y - (m & d)`, and for `sdiv` the quotient word `q' = fshl q, m,
+  1`; then the quotient (or the remainder) negated when `a < 0`. 46
+  stages for 411,774. `ashr i64 a, 63`: the sign word in both words. No
+  `udiv`: the lift certificates compare the same operators on both sides.
+  Refused, by name: `srem` by `2^k`, a negative divisor or one of `2^31`
+  or more, a divisor that is a value, `ashr` by 32 to 62.
+- **The 64-bit reading** (`lift_two64_div`). Z3 decides no claim that
+  links `bvsdiv`, `bvudiv` or `bvurem` by such a constant at 64 bits to
+  anything else (#498 measured each as `unknown` at the attempt limit: the
+  group against `bvsdiv`; a long division by 32-bit `bvudiv` steps against
+  `bvudiv`; a bit-by-bit restoring division against `bvudiv`; even
+  `x = (x / d) d + x % d` for `bvudiv` at 32 bits). So the group's lemma
+  reads the 64-bit instruction as Euclid's (as `llvm_bv::euclid`, #158):
+  `u = |a|`, fresh `q`, `r` with `u = q d + r` (128 bits) and `r < d`,
+  then `sdiv` is `q` and `srem` is `r`, negated when `a < 0`. For `d > 0`
+  the pair is unique, so this is LangRef's meaning; `pin(8)` proves it
+  equal to `bvsdiv` and `bvsrem` at 8 bits for every dividend and every
+  divisor from 1 to 127, and its poison (`poison`, which the reading
+  uses) equal to LangRef's: the operand's for `sdiv` and `srem`, and also
+  a remainder that is not 0 for `sdiv exact` (rlimit 1,317,093).
+- **The plan.** Five exact lemmas, then the group's lemma in its abstract
+  form (the products by `d` are `(dmul x)`, which the query defines as
+  `bvmul` by the literal and `smtlib::abstract_products` declares
+  uninterpreted; no query of main has `dmul`):
+  **stage** (general: one stage of the builder keeps `V = Q d + r, r < d`
+  when `V' = 2 V + b` and `Q' = 2 Q + c`; rlimit 18,561);
+  **chain** (this group: the instances of **stage** for the group's 46
+  stages give `|a| = G d + R`, `R < d`; each instance applies the
+  builder's stage to the group's own remainder and bits, and its
+  conclusion is the next instance's premise on the group's next
+  remainder, the same term only when the group's stage is the builder's;
+  4,136,445);
+  **signs** (this group, bit by bit, with **chain**'s claim as a premise:
+  the group's magnitude is `|a|`, its words are `G` or `R` with `a`'s sign,
+  and for `sdiv` the quotient words are `G`; 5,257,102 and 1,007,851);
+  **ring** (general: `(x d + r) - (y d + t) = (x - y) d + (r - t)`; 64);
+  **core** (general: a 65-bit signed `k` in 128 bits with `-d < k d < d`
+  is 0; 890,429; stated on `zext(x) - zext(y)` it is `unknown`). The
+  group's lemma (`sdiv` 21,961,277, `srem` 29,548,573) has **chain**'s and
+  **signs**' claims, the reading's pair and the instances of **ring** and
+  **core** as premises. The lemma builder refuses by name a group that is
+  not the checker's own builder's (`is not the division group the checker
+  builds`); `lemma_as_given` skips that check for the tests' near misses.
+- **Certified** (`tests/certs/two64_div.rs`): each lemma and plan lemma,
+  `lift-sim` claim by claim (262,010), every `lift-struct` lemma, and the
+  whole-run `lift` (529,981). Near misses: 7 IR lines on both readers
+  (`sdiv` by -411,774, by `2^31 + 1` and by a value, `srem` by 4, `srem`
+  of poison, `srem` as `urem`, `ashr` by 62), each refused by name; 4
+  division groups with one instruction changed (a stage's `uge` as `ugt`,
+  the magnitude without its carry, the quotient's sign without its carry,
+  the remainder's high word 0), each refused by the builder check, and
+  built as given not proved, the last three with **signs** refuted.

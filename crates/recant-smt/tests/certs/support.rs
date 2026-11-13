@@ -16,6 +16,9 @@ pub mod suite_vectors;
 #[path = "../../../recant-lift/tests/support/tables_ir.rs"]
 pub mod tables_ir;
 #[allow(dead_code)] // the lifter's refusals serve recant-lift
+#[path = "../../../recant-lift/tests/support/two64_div_ir.rs"]
+pub mod two64_div_ir;
+#[allow(dead_code)] // the lifter's refusals serve recant-lift
 #[path = "../../../recant-lift/tests/support/two64_ir.rs"]
 pub mod two64_ir;
 

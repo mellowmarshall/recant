@@ -3,8 +3,9 @@
 //!
 //! **The form.** An `i64` value is a parameter `i64 noundef %v`, or the
 //! result of `sext i32 a to i64`, `add i64 a, b`, `mul i64 a, b`, `ashr
-//! i64 a, k` (a constant `k` from 1 to 31), `sdiv i64 a, 2^k` (`k` from 1
-//! to 31), `select i1 c, i64 a, i64 b` (`a`, `b` constants), or `call i64 @llvm.smax.i64(a, b)`
+//! i64 a, k` (a constant `k` from 1 to 31, or 63), `sdiv i64 a, 2^k` (`k`
+//! from 1 to 31), `sdiv` or `srem i64 a, d` (#498: a constant `d` from 3
+//! to `2^31 - 1` that is no power of two, `crate::two64_div`), `select i1 c, i64 a, i64 b` (`a`, `b` constants), or `call i64 @llvm.smax.i64(a, b)`
 //! / `@llvm.smin.i64(a, b)`, its operands such values or constants. It is
 //! read only by these, by `icmp sgt i64 a, b` and by `trunc i64 a to iK`
 //! (`K <= 32`). The real programs are `fir::round_sat_q15` and
@@ -39,7 +40,7 @@ use crate::two64_groups::{self as g, Wide};
 use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is.
-const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i32`, `add`, `mul`, `ashr` by 1 to 31, `sdiv` by 2^1 to 2^31, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt` or by `trunc` to 32 bits or fewer";
+const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i32`, `add`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -159,7 +160,7 @@ impl Reader {
         };
         let narrow = |t: &str, w: u32| self.operand(line, t.split_whitespace().last(), w);
         let groups = match op {
-            "add" | "mul" | "ashr" | "sdiv" if ty(rest) == Some("i64") => {
+            "add" | "mul" | "ashr" | "sdiv" | "srem" if ty(rest) == Some("i64") => {
                 let [a, c] = parts(rest)[..] else {
                     return Err(refuse(op));
                 };
@@ -168,6 +169,10 @@ impl Reader {
                     ("add", _) => g::add(name, &a, &c),
                     ("mul", _) => g::mul(name, &a, &c),
                     ("ashr", Wide::Const(k @ 1..=31)) => g::ashr(name, &a, *k as u32),
+                    ("ashr", Wide::Const(63)) => crate::two64_div::sign(name, &a),
+                    ("sdiv" | "srem", Wide::Const(d)) if crate::two64_div::divisor(*d) => {
+                        crate::two64_div::divide(name, &a, *d, op == "srem")
+                    }
                     ("sdiv", Wide::Const(d))
                         if d.is_power_of_two() && (2..=1 << 31).contains(d) =>
                     {

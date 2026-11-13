@@ -79,5 +79,6 @@ mod structural;
 mod support;
 mod tables;
 mod two64;
+mod two64_div;
 mod two64_mul;
 mod words;

@@ -52,7 +52,8 @@ fn floats_are_refused() {
 /// `refused_wide` inlines gemmlowp's doubling high multiply, whose 64-bit
 /// words the lifter refused before #496; it lifts now as two-word `i64`
 /// values (`tests/two64_mul.rs` runs it). Its IR with the `sdiv` by `2^31`
-/// changed to a division by 3 is refused as before: `type i64`.
+/// changed to a division by -3 is refused as before: `type i64` (a
+/// division by 3 is in the form since #498).
 #[test]
 fn wide_words_lift_as_two_words() {
     assert!(lift(ir::ir(), "kernels::refused_wide").is_ok());
@@ -60,7 +61,7 @@ fn wide_words_lift_as_two_words() {
         ir::ir(),
         "refused_wide",
         "%_8.i = sdiv i64 %_9.i, 2147483648",
-        "%_8.i = sdiv i64 %_9.i, 3",
+        "%_8.i = sdiv i64 %_9.i, -3",
     );
     let e = lift(&by3, "kernels::refused_wide").expect_err("refused");
     assert_eq!(construct(&e), "type `i64`");

@@ -63,11 +63,12 @@ pub(crate) fn line_with(text: &str, allow_64: bool) -> Result<Line, String> {
         (None, "unreachable") if tail.is_empty() => Ok(Line::Unreachable),
         (Some(n), "phi") => phi(n, tail, allow_64).map(Line::Phi),
         (Some(n), o) if BINS.contains(&o) => bin(n, o, tail, allow_64),
-        // a 64-bit `sdiv` for the two-word reading's group (#496); no
-        // other reading evaluates it (`crate::llvm_ops::bin` refuses it)
-        (Some(n), "sdiv") if allow_64 => match bin(n, "sdiv", tail, true)? {
+        // a 64-bit `sdiv` (#496) or `srem` (#498) for the two-word
+        // reading's groups; no other reading evaluates them
+        // (`crate::llvm_ops::bin` refuses them)
+        (Some(n), o @ ("sdiv" | "srem")) if allow_64 => match bin(n, o, tail, true)? {
             Line::Ins(i) if i.width == 64 => Ok(Line::Ins(i)),
-            _ => Err("`sdiv` below 64 bits is outside the subset".to_string()),
+            _ => Err(format!("`{o}` below 64 bits is outside the subset")),
         },
         (Some(n), "icmp") => icmp(n, tail, allow_64),
         (Some(n), "select") => {

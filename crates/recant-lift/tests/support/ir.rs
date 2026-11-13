@@ -20,7 +20,11 @@ pub fn compile(debuginfo: u8) -> String {
 /// The IR of the crate whose root is `source`, compiled as the crate
 /// `name` with `-C debuginfo=<debuginfo>`.
 pub fn compile_crate(source: &str, name: &str, debuginfo: u8) -> String {
-    let tag = format!("lift-ir-{name}-{}-{debuginfo}", std::process::id());
+    // a directory of its own per call: two crates of one name may compile
+    // at once in one test binary (recant-smt's `two64` and `two64_div`)
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tag = format!("lift-ir-{name}-{}-{debuginfo}-{n}", std::process::id());
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(tag);
     std::fs::create_dir_all(&dir).expect("temporary directory");
     let out = dir.join(format!("{name}.ll"));

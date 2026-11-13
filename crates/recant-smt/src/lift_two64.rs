@@ -122,7 +122,7 @@ fn renamed(i: &Ins, v: &str, ops: &[Operand]) -> Result<Ins, String> {
 
 /// The name of group `g`'s rule: its 64-bit opcode, `icmp.<pred>`, or
 /// the intrinsic.
-fn rule(g: &Group) -> String {
+pub(crate) fn rule(g: &Group) -> String {
     match &g.wide.kind {
         Kind::Bin { op, .. } | Kind::Cast { op, .. } => op.clone(),
         Kind::Icmp { pred, .. } => format!("icmp.{pred}"),
@@ -132,8 +132,23 @@ fn rule(g: &Group) -> String {
     }
 }
 
-/// The lemma of group `g`.
-pub fn lemma(g: &Group) -> Result<Certificate, String> {
+/// The operands of group `g`'s 64-bit instruction declared in `s`.
+pub(crate) struct Operands {
+    /// The 64-bit reading's operands (`a0`, `a1`, ...).
+    pub(crate) env64: HashMap<String, V>,
+    /// The group's operands (`a0.lo`, `a0.hi`, ... or `a0`), then its
+    /// values (`r.*`, [`read_words`]).
+    pub(crate) env32: HashMap<String, V>,
+    /// The query's inputs.
+    pub(crate) inputs: Vec<String>,
+    /// Each operand's words as terms (a constant's are literals).
+    pub(crate) terms: Vec<(String, String)>,
+    ops: Vec<Operand>,
+    v: String,
+}
+
+/// The value of group `g`, and `g`'s operands as [`Operand`]s.
+fn names(g: &Group) -> Result<(String, Vec<Operand>), String> {
     let v = g.wide.name.clone().unwrap_or_default();
     let ws = widths(&g.wide.kind);
     let mut ops: Vec<Operand> = Vec::new();
@@ -144,17 +159,17 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
             _ => ops.push(None),
         }
     }
-    let mut wide = g.wide.clone();
-    crate::lift_rules::rename_operands(&mut wide.kind);
-    wide.name = Some("r".into());
-    let mut s = Script::new();
-    s.comment(&format!(
-        "recant-smt lift-rule lemma (two-word): {}\nclaim: when the 64-bit instruction is not poison, its group of 32-bit instructions gives its words, not poison",
-        rule(g)
-    ));
+    Ok((v, ops))
+}
+
+/// Declare the operands of group `g` in `s`: each 64-bit operand `%a` is
+/// bits `b{k}` with a poison flag `p{k}`, and its words, not poison and
+/// bits 0 to 31 and 32 to 63 of `b{k}` when `b{k}` is not poison.
+pub(crate) fn declare(s: &mut Script, g: &Group) -> Result<Operands, String> {
+    let (v, ops) = names(g)?;
+    let ws = widths(&g.wide.kind);
     let (mut env64, mut env32): (HashMap<String, V>, HashMap<String, V>) = Default::default();
     let mut inputs = Vec::new();
-    // each operand's words as terms (a constant's are literals)
     let mut terms: Vec<(String, String)> = Vec::new();
     for (k, (a, w)) in operands(&g.wide.kind).into_iter().zip(&ws).enumerate() {
         match (a, *w) {
@@ -190,45 +205,38 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
             _ => terms.push((String::new(), String::new())),
         }
     }
-    let want = match &mut wide.kind {
-        Kind::Bin { op, flags, a, b } if op == "sdiv" => {
-            crate::lift_two64_mul::sdiv(&mut s, &env64, flags, (a, b))?
-        }
-        Kind::Bin { op, flags, .. } => {
-            // `mul nsw` reads a 128-bit product; the claim without the
-            // flags is stronger (no flag adds a word, only poison)
-            if op == "mul" {
-                flags.clear();
-            }
-            llvm_bv::inst(&mut s, &env64, &wide)?
-        }
-        _ => llvm_bv::inst(&mut s, &env64, &wide)?,
-    };
+    Ok(Operands {
+        env64,
+        env32,
+        inputs,
+        terms,
+        ops,
+        v,
+    })
+}
+
+/// Read group `g`'s 32-bit instructions in `s` into `o.env32`, each by
+/// its canonical name (`r`, `r.*`).
+pub(crate) fn read_words(s: &mut Script, g: &Group, o: &mut Operands) -> Result<(), String> {
     for w in &g.words {
-        let w = renamed(w, &v, &ops)?;
+        let w = renamed(w, &o.v, &o.ops)?;
         let name = w.name.clone().ok_or("a group instruction with no name")?;
-        let got = llvm_bv::inst(&mut s, &env32, &w)?;
-        env32.insert(name, got);
+        let got = llvm_bv::inst(s, &o.env32, &w)?;
+        o.env32.insert(name, got);
     }
-    let mut plan = Vec::new();
-    if rule(g) == "mul" {
-        let t = |n: &str| {
-            env32
-                .get(&format!("r.{n}"))
-                .map(|v| v.bits.clone())
-                .ok_or(format!("the product's group gives no `{n}`"))
-        };
-        let (x, y) = (&terms[0], &terms[1]);
-        crate::lift_two64_mul::instances(&mut s, (&x.0, &x.1), (&y.0, &y.1), &t)?;
-        plan = crate::lift_two64_mul::lemmas();
-    }
+    Ok(())
+}
+
+/// The claim's conclusion: group `g`'s result (its words, a 64-bit
+/// result) is `want`'s, not poison.
+pub(crate) fn gives(g: &Group, env32: &HashMap<String, V>, want: &V) -> Result<String, String> {
     let word = |n: &str| {
         env32
             .get(n)
             .cloned()
             .ok_or(format!("the group gives no `{n}`"))
     };
-    let gives = if g.wide.width == 64 {
+    Ok(if g.wide.width == 64 {
         let (lo, hi) = (word("r.lo")?, word("r.hi")?);
         and(&[
             not(&lo.poison),
@@ -239,7 +247,58 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
     } else {
         let r = word("r")?;
         and(&[not(&r.poison), eq(&r.bits, &want.bits)])
+    })
+}
+
+/// The comment line of group `g`'s lemma.
+pub(crate) fn heading(g: &Group) -> String {
+    format!(
+        "recant-smt lift-rule lemma (two-word): {}\nclaim: when the 64-bit instruction is not poison, its group of 32-bit instructions gives its words, not poison",
+        rule(g)
+    )
+}
+
+/// The lemma of group `g` (a division by a constant other than `2^k`:
+/// `crate::lift_two64_div`).
+pub fn lemma(g: &Group) -> Result<Certificate, String> {
+    if crate::lift_two64_div::applies(g) {
+        return crate::lift_two64_div::lemma(g);
+    }
+    let mut wide = g.wide.clone();
+    crate::lift_rules::rename_operands(&mut wide.kind);
+    wide.name = Some("r".into());
+    let mut s = Script::new();
+    s.comment(&heading(g));
+    let mut o = declare(&mut s, g)?;
+    let want = match &mut wide.kind {
+        Kind::Bin { op, flags, a, b } if op == "sdiv" => {
+            crate::lift_two64_mul::sdiv(&mut s, &o.env64, flags, (a, b))?
+        }
+        Kind::Bin { op, flags, .. } => {
+            // `mul nsw` reads a 128-bit product; the claim without the
+            // flags is stronger (no flag adds a word, only poison)
+            if op == "mul" {
+                flags.clear();
+            }
+            llvm_bv::inst(&mut s, &o.env64, &wide)?
+        }
+        _ => llvm_bv::inst(&mut s, &o.env64, &wide)?,
     };
+    read_words(&mut s, g, &mut o)?;
+    let mut plan = Vec::new();
+    if rule(g) == "mul" {
+        let env32 = &o.env32;
+        let t = |n: &str| {
+            env32
+                .get(&format!("r.{n}"))
+                .map(|v| v.bits.clone())
+                .ok_or(format!("the product's group gives no `{n}`"))
+        };
+        let (x, y) = (&o.terms[0], &o.terms[1]);
+        crate::lift_two64_mul::instances(&mut s, (&x.0, &x.1), (&y.0, &y.1), &t)?;
+        plan = crate::lift_two64_mul::lemmas();
+    }
+    let gives = gives(g, &o.env32, &want)?;
     let premises = s.clone();
     let claim = app("=>", &[&not(&want.poison), &gives]);
     s.assert_named("group_differs", &not(&claim));
@@ -247,7 +306,7 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         claim: Claim::LiftRule,
         name: format!("lift-rule two-word {}", rule(g)),
         query: two_checks(&premises, &s),
-        inputs,
+        inputs: o.inputs,
         lemmas: plan,
         refine: None,
     })

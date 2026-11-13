@@ -1,0 +1,421 @@
+//! The checker's reading of local arrays (`alloca`) and constant-length
+//! copies (`llvm.memcpy`), #503, written apart from the lifter's
+//! (`recant_lift::local`). Trusted code, with the rest of
+//! [`crate::llvm_ir`]: it rewrites a function's lines before they are
+//! read.
+//!
+//! **A copy** `call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 L, i1
+//! false)`, `L` a constant multiple of 4, moves `L` bytes: read as `L / 4`
+//! moves of a 32-bit word at byte `4 k` of each side, in order (the sides
+//! do not overlap; a copy within one local array is refused). A local
+//! side reads or sets its word; any other side becomes the lines
+//! `%"memcpy.<line>.<k>.src" = getelementptr inbounds nuw i8, ptr %s, i64
+//! 4k` with `%"memcpy.<line>.<k>" = load i32, ...` (or `...dst` with a
+//! `store i32`), which the reading of memory (`crate::llvm_mem`) and of
+//! the return slot (`crate::llvm_ret`) then take or refuse under their own
+//! rules. A copy refused here stays a call (refused, with the reason).
+//!
+//! **A local array** (LLVM Language Reference, `alloca`) is memory of the
+//! function's own frame: no caller and no other function sees it. This
+//! reading takes `%a = alloca [N x i8], align A` when each use of `%a` is a
+//! `getelementptr` of `i8` at a constant index from it (or from such a
+//! pointer), inside its `N` bytes; `llvm.lifetime.start.p0` or
+//! `llvm.lifetime.end.p0` of `%a` itself; or a side of a copy, at a
+//! multiple of 4 bytes; and all of them in one block. In one block the
+//! lines run in order, so a copy out of the array moves the words that the
+//! copies into it set last, and the array's lines are dropped. Memory from
+//! `alloca` holds `undef` until it is stored, and a lifetime marker makes
+//! it so again: a copy of such a word is refused, so no `undef` word enters
+//! a claim, and nothing is waived for it. The array has no data word: the
+//! program never reads or writes it. A `load` or `store` through it is
+//! refused (no real program has one yet).
+//!
+//! A function with an `alloca` this reading refuses is not rewritten: its
+//! `alloca` lines are refused, each with the reason.
+
+use crate::llvm_names::function_names;
+use crate::llvm_tail::{assigned, last_local, names};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The lines to read: (line number, text), and the reason a line was
+/// left as it was.
+pub(crate) type Lines = (Vec<(usize, String)>, BTreeMap<usize, String>);
+
+/// One local array.
+#[derive(Default)]
+struct Arr {
+    name: String,
+    at: usize,
+    bytes: u32,
+    block: Option<String>,
+    set: BTreeMap<u32, String>,
+}
+
+/// A reason a local array is refused (the array, when the line names one).
+struct No(Option<usize>, String);
+
+/// The line as `crate::llvm_ir` reads it (`crate::llvm_tail`). A line
+/// whose tail it refuses reads as no text here, so it passes through as it
+/// is, never expanded or dropped, and the reading refuses it.
+fn clean(raw: &str) -> &str {
+    crate::llvm_tail::text(raw).unwrap_or_default().trim()
+}
+
+/// A copy moves at most this many bytes (16,384 words), and so do all the
+/// copies of one function together: past either, a copy is refused before
+/// a line of it is written.
+const MOST: u32 = 65_536;
+
+/// The rewriting of a function's `body` (the lines after its `define` line
+/// `def`, to its `}`; the first is line `first`).
+pub(crate) fn rewrite(def: &str, body: &[&str], first: usize) -> Result<Lines, String> {
+    let keep =
+        || -> Vec<(usize, String)> { (first..).zip(body.iter().map(|l| l.to_string())).collect() };
+    if body
+        .iter()
+        .all(|l| !l.contains(" alloca ") && !l.contains("@llvm.memcpy."))
+    {
+        return Ok((keep(), BTreeMap::new()));
+    }
+    // the gate (`crate::llvm_gate`, an allow list), first: each line (the
+    // `define` line is `first - 1`) one allowed shape, whole; else the
+    // reading refuses the function at that line
+    let lines = std::iter::once(def).chain(body.iter().copied());
+    for (n, raw) in (first - 1..).zip(lines) {
+        crate::llvm_tail::text(raw)
+            .and_then(crate::llvm_gate::gate)
+            .map_err(|e| format!("line {n}: {e}"))?;
+    }
+    // every name of the function by LLVM's rule for quotes (a second line
+    // of defence behind the gate): a string that is no name, or a name
+    // with an escape, refuses the rewrite
+    let defs = match function_names(def, body) {
+        Ok(d) => d,
+        Err(why) => {
+            let touched = (first..)
+                .zip(body)
+                .filter(|(_, l)| l.contains(" alloca ") || l.contains("@llvm.memcpy."));
+            return Ok((keep(), touched.map(|(n, _)| (n, why.clone())).collect()));
+        }
+    };
+    let mut st = State {
+        defs,
+        ..State::default()
+    };
+    for (n, raw) in (first..).zip(body) {
+        if let Err(No(a, why)) = st.read(n, raw) {
+            let why = match a {
+                Some(a) => format!("a local array `%{}`: {why}", st.arrs[a].name),
+                None => why,
+            };
+            let at = st.arrs.iter().map(|a| a.at).chain([n]);
+            return Ok((keep(), at.map(|l| (l, why.clone())).collect()));
+        }
+    }
+    Ok((st.out, st.left))
+}
+
+#[derive(Default)]
+struct State {
+    arrs: Vec<Arr>,
+    /// Pointer name to (array, byte offset).
+    into: HashMap<String, (usize, u32)>,
+    defs: HashSet<String>,
+    /// The bytes the function's copies moved so far.
+    moved: u32,
+    label: String,
+    out: Vec<(usize, String)>,
+    left: BTreeMap<usize, String>,
+}
+
+impl State {
+    fn ptr(&self, operand: &str) -> Option<(usize, u32)> {
+        self.into.get(&last_local(operand)?).copied()
+    }
+
+    /// A use of array `a` from the current block.
+    fn touch(&mut self, a: usize) -> Result<(), No> {
+        let here = self.label.clone();
+        let first = self.arrs[a]
+            .block
+            .get_or_insert_with(|| here.clone())
+            .clone();
+        if first != here {
+            return Err(No(
+                Some(a),
+                format!("accessed in two blocks (`%{first}` and `%{here}`)"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// A copy's word at byte `off` of array `a`.
+    fn at(&mut self, a: usize, off: u32) -> Result<(), No> {
+        self.touch(a)?;
+        let bytes = self.arrs[a].bytes;
+        if !off.is_multiple_of(4) || off.checked_add(4).is_none_or(|e| e > bytes) {
+            return Err(No(
+                Some(a),
+                format!("a copy's word at byte {off} of {bytes}"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, n: usize, raw: &str) -> Result<(), No> {
+        let text = clean(raw);
+        if !raw.starts_with(char::is_whitespace) {
+            if let Some(l) = text.strip_suffix(':') {
+                self.label = l.trim_matches('"').to_string();
+            }
+            self.out.push((n, raw.to_string()));
+            return Ok(());
+        }
+        let (def, rhs) = match assigned(text) {
+            Some((d, r)) => (Some(d), r),
+            None => (None, text),
+        };
+        let (op, tail) = rhs.split_once(' ').unwrap_or((rhs, ""));
+        let args = crate::llvm_ir::split_top(tail);
+        if let (Some(d), "alloca") = (&def, op) {
+            let n_bytes = args
+                .first()
+                .and_then(|t| t.strip_prefix('['))
+                .and_then(|t| t.strip_suffix(" x i8]"))
+                .and_then(|t| t.trim().parse::<u32>().ok());
+            let aligned = args.get(1).is_some_and(|t| t.starts_with("align "));
+            let (Some(bytes), 2, true) = (n_bytes, args.len(), aligned) else {
+                return Err(No(
+                    None,
+                    format!("`%{d} = {rhs}` is no local array of bytes"),
+                ));
+            };
+            self.into.insert(d.clone(), (self.arrs.len(), 0));
+            self.arrs.push(Arr {
+                name: d.clone(),
+                at: n,
+                bytes,
+                ..Arr::default()
+            });
+            return Ok(());
+        }
+        let through = args.get(1).and_then(|p| self.ptr(p));
+        match (op, &def, through) {
+            ("getelementptr", Some(d), Some((a, off))) => {
+                self.touch(a)?;
+                let elem = args[0].split_whitespace().last();
+                let k = args
+                    .get(2)
+                    .and_then(|k| k.strip_prefix("i64 ")?.trim().parse::<u32>().ok());
+                match (elem, k, args.len()) {
+                    (Some("i8"), Some(k), 3)
+                        if off.checked_add(k).is_some_and(|e| e <= self.arrs[a].bytes) =>
+                    {
+                        self.into.insert(d.clone(), (a, off + k));
+                        Ok(())
+                    }
+                    _ => Err(No(
+                        Some(a),
+                        format!("a pointer `%{d}` at a run-time or outside offset"),
+                    )),
+                }
+            }
+            _ => self.other(n, raw, rhs),
+        }
+    }
+
+    /// No array of this line's (`Err` when it names one).
+    fn none(&self, raw: &str) -> Result<(), No> {
+        let text = clean(raw);
+        let locals = names(text).unwrap_or_default().into_iter();
+        for x in locals.filter(|(sigil, _)| *sigil == '%').map(|(_, x)| x) {
+            if let Some((a, _)) = self.into.get(&x) {
+                let head: Vec<&str> = text.split_whitespace().take(3).collect();
+                return Err(No(Some(*a), format!("`%{x}` used by `{}`", head.join(" "))));
+            }
+        }
+        Ok(())
+    }
+
+    fn other(&mut self, n: usize, raw: &str, rhs: &str) -> Result<(), No> {
+        let call = rhs.trim_start_matches("tail ");
+        let callee = call
+            .split('@')
+            .nth(1)
+            .and_then(|c| c.split('(').next())
+            .unwrap_or_default();
+        let open = call.find('(');
+        let group = open.and_then(|o| crate::llvm_ir::parens(call, o).ok());
+        let inner = group.map(crate::llvm_ir::split_top).unwrap_or_default();
+        // a second instruction may follow on the line in LLVM: after a
+        // lifetime marker's or a copy's call, only attribute groups `#N`
+        let after = open
+            .zip(group)
+            .map_or("", |(o, g)| &call[o + g.len() + 2..]);
+        let attrs = after.split_whitespace().all(|t| {
+            t.len() > 1 && t.starts_with('#') && t[1..].bytes().all(|c| c.is_ascii_digit())
+        });
+        let mine = callee.starts_with("llvm.lifetime.") || callee == "llvm.memcpy.p0.p0.i64";
+        if mine && !attrs {
+            let why = format!("text after a call to `@{callee}`");
+            let locals = names(call).unwrap_or_default().into_iter();
+            if let Some(&(a, _)) = locals
+                .filter(|(c, _)| *c == '%')
+                .find_map(|(_, x)| self.into.get(&x))
+            {
+                return Err(No(Some(a), why));
+            }
+            self.left.insert(n, why);
+            self.out.push((n, raw.to_string()));
+            return Ok(());
+        }
+        if callee.starts_with("llvm.lifetime.") {
+            let target = inner.last().and_then(|p| last_local(p));
+            if let Some((a, off)) = target.and_then(|p| self.into.get(&p).copied()) {
+                self.touch(a)?;
+                if off != 0
+                    || (callee != "llvm.lifetime.start.p0" && callee != "llvm.lifetime.end.p0")
+                {
+                    return Err(No(Some(a), format!("`@{callee}` at byte {off}")));
+                }
+                self.arrs[a].set.clear();
+                return Ok(());
+            }
+        }
+        if callee == "llvm.memcpy.p0.p0.i64" && call.starts_with("call void ") {
+            return self.memcpy(n, raw, &inner);
+        }
+        self.none(raw)?;
+        self.out.push((n, raw.to_string()));
+        Ok(())
+    }
+
+    fn memcpy(&mut self, n: usize, raw: &str, args: &[&str]) -> Result<(), No> {
+        let side = |k: usize| {
+            let t = args.get(k)?;
+            // the side's name, written back quoted: a reading takes `%"x"` as `x`
+            let (sigil, n) = names(t).ok()?.pop().filter(|_| t.starts_with("ptr "))?;
+            Some(format!("{sigil}\"{n}\""))
+        };
+        let len = args
+            .get(2)
+            .and_then(|t| t.strip_prefix("i64 ")?.trim().parse::<u32>().ok());
+        // bounded before any line is written: each side states at least
+        // `L` bytes (`dereferenceable`), and `L` is at most `MOST`
+        let states = |t: &&str| -> Option<u32> {
+            let at = t.find("dereferenceable(")? + "dereferenceable(".len();
+            t[at..].split(')').next()?.parse().ok()
+        };
+        if let Some(l) = len {
+            let short = args.iter().take(2).any(|t| states(t).is_none_or(|b| b < l));
+            if l > MOST || short {
+                let why = format!(
+                    "a copy of {l} bytes past its sides' `dereferenceable` bytes or {MOST}"
+                );
+                if let Some((a, _)) = args.iter().take(2).find_map(|t| self.ptr(t)) {
+                    return Err(No(Some(a), why));
+                }
+                self.none(raw)?;
+                self.left.insert(n, why);
+                self.out.push((n, raw.to_string()));
+                return Ok(());
+            }
+        }
+        if let Some(l) = len {
+            let all = self.moved.checked_add(l).filter(|m| *m <= MOST);
+            let Some(m) = all else {
+                let why = format!("copies of more than {MOST} bytes in all");
+                if let Some((a, _)) = args.iter().take(2).find_map(|t| self.ptr(t)) {
+                    return Err(No(Some(a), why));
+                }
+                self.none(raw)?;
+                self.left.insert(n, why);
+                self.out.push((n, raw.to_string()));
+                return Ok(());
+            };
+            self.moved = m;
+        }
+        let made = |k: u32| {
+            [
+                format!("memcpy.{n}.{k}"),
+                format!("memcpy.{n}.{k}.src"),
+                format!("memcpy.{n}.{k}.dst"),
+            ]
+        };
+        let clash = (0..len.unwrap_or(0) / 4)
+            .flat_map(made)
+            .any(|x| self.defs.contains(&x));
+        let ok = args.len() == 4 && args.get(3) == Some(&"i1 false") && !clash;
+        let (Some(dst), Some(src), Some(len), true) = (side(0), side(1), len, ok) else {
+            self.none(raw)?;
+            let why = "a copy of no constant length, volatile, or with a name the function defines";
+            self.left.insert(n, why.to_string());
+            self.out.push((n, raw.to_string()));
+            return Ok(());
+        };
+        let (d, s) = (self.ptr(&dst), self.ptr(&src));
+        if let (Some((a, _)), Some((b, _))) = (d, s)
+            && a == b
+        {
+            return Err(No(Some(a), "a copy within it".to_string()));
+        }
+        if !len.is_multiple_of(4) {
+            let why = format!("a copy of {len} bytes, not whole 32-bit words");
+            if let Some((a, _)) = d.or(s) {
+                return Err(No(Some(a), why));
+            }
+            self.left.insert(n, why);
+            self.out.push((n, raw.to_string()));
+            return Ok(());
+        }
+        for k in 0..len / 4 {
+            let v = if let Some((a, off)) = s {
+                let b = word_at(a, off, k)?;
+                self.at(a, b)?;
+                let got = self.arrs[a].set.get(&b).cloned();
+                got.ok_or(No(
+                    Some(a),
+                    format!("a copy of byte {b} before a copy sets it"),
+                ))?
+            } else {
+                let g = format!("%\"memcpy.{n}.{k}.src\"");
+                self.out.push((
+                    n,
+                    format!(
+                        "  {g} = getelementptr inbounds nuw i8, ptr {src}, i64 {}",
+                        4 * k
+                    ),
+                ));
+                self.out.push((
+                    n,
+                    format!("  %\"memcpy.{n}.{k}\" = load i32, ptr {g}, align 1"),
+                ));
+                format!("%\"memcpy.{n}.{k}\"")
+            };
+            if let Some((a, off)) = d {
+                let b = word_at(a, off, k)?;
+                self.at(a, b)?;
+                self.arrs[a].set.insert(b, v);
+            } else {
+                let g = format!("%\"memcpy.{n}.{k}.dst\"");
+                self.out.push((
+                    n,
+                    format!(
+                        "  {g} = getelementptr inbounds nuw i8, ptr {dst}, i64 {}",
+                        4 * k
+                    ),
+                ));
+                self.out
+                    .push((n, format!("  store i32 {v}, ptr {g}, align 1")));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The byte of a copy's word `k` from byte `off` of array `a`.
+fn word_at(a: usize, off: u32, k: u32) -> Result<u32, No> {
+    (4 * k)
+        .checked_add(off)
+        .ok_or(No(Some(a), format!("a copy's word {k} past 2^32 bytes")))
+}

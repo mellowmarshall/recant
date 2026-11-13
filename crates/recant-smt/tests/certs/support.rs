@@ -3,8 +3,13 @@
 //! lifts), the differential suite's table (`suite`), deterministic words,
 //! and the solver.
 
+#[path = "../../../recant-lift/tests/support/edit.rs"]
+pub mod edit;
 #[path = "../../../recant-lift/tests/support/ir.rs"]
 pub mod ir;
+#[allow(dead_code)] // the lifter's refusals serve recant-lift
+#[path = "../../../recant-lift/tests/support/locals_ir.rs"]
+pub mod locals_ir;
 #[path = "../../../recant-lift/tests/support/low64_ir.rs"]
 pub mod low64_ir;
 #[path = "../../../recant-lift/tests/support/stores_ir.rs"]

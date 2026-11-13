@@ -8,7 +8,7 @@
 
 use crate::error::Error;
 use crate::llvm::{Bin, Inst, Op, Operand, Phi, Pred};
-use crate::parse::{FLAGS, Open, Reader, parts, strip_metadata};
+use crate::parse::{FLAGS, Open, Reader, parts};
 use std::collections::{HashMap, HashSet};
 
 /// Slice-pointer provenance state for a function body.
@@ -47,7 +47,8 @@ impl State {
         let mut phis = Vec::new();
         for (k, raw) in body_lines.iter().enumerate().skip(1) {
             let line = def_line + k;
-            let s = strip_metadata(raw.split(';').next().unwrap_or_default().trim());
+            // a line the reader refuses (`crate::line`) is read as no line here
+            let s = crate::line::text(raw).unwrap_or_default().trim();
             let Some((lhs, rhs)) = s.split_once(" = ") else {
                 continue;
             };
@@ -374,7 +375,7 @@ impl State {
 
 fn uses_ptr_ssa(body_lines: &[&str]) -> bool {
     body_lines.iter().skip(1).any(|raw| {
-        let s = strip_metadata(raw.split(';').next().unwrap_or_default().trim());
+        let s = crate::line::text(raw).unwrap_or_default().trim();
         let Some((lhs, rhs)) = s.split_once(" = ") else {
             return false;
         };

@@ -324,9 +324,10 @@ impl State {
     }
 }
 
+/// The line as `crate::llvm_ir` reads it (`crate::llvm_tail`; a line it
+/// refuses reads as nothing here, and the reading refuses it).
 fn clean_line(raw: &str) -> &str {
-    let t = raw.split(';').next().unwrap_or_default();
-    t.split(", !").next().unwrap_or_default().trim()
+    crate::llvm_tail::text(raw).unwrap_or_default().trim()
 }
 
 fn uses_ptr_ssa(body_lines: &[&str]) -> bool {

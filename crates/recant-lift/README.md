@@ -28,6 +28,9 @@ includes it).
 | `slice` | Read-only slice parameters (`&[T]`) at an external capacity: copy-in placement, the stated `len <= capacity` contract, and bounded `i64` values (#471) |
 | `low64` | Low-word `i64` values (#488): `zext` to `i64`, `shl i64` and `trunc` from `i64` in a function with no slice, no loop and no array, each value's word its low 32 bits |
 | `two64`, `two64_groups` | Two-word `i64` values (#496): each `i64` value as its low and high words, each 64-bit instruction of the form as a fixed group of 32-bit instructions |
+| `gate` | The allow list of a function the local arrays' pass touches: LLVM's tokens and the line shapes rustc writes in the real program, each line one shape whole (#503) |
+| `line` | One line as LLVM's grammar reads it: the comment cut outside quoted strings, the tail parsed as metadata attachments alone, else the line refused (#503) |
+| `local` | Local arrays (`alloca`) at constant offsets in one block, and `llvm.memcpy` of whole 32-bit words, rewritten before the reader reads the function (#503) |
 | `wrap` | The program with the data memory: the touched words moved in, the scalar program, the stored words moved out (#360) |
 | `position` | Each statement's LLVM line (its span in the `.ll`) and the Rust line from debug info |
 | `error` | Why a function does not lift |
@@ -123,6 +126,121 @@ read-only `&[T]` parameters (`Slice`, #471).
   functions: 899 rows byte-identical, `wrap_angle` lifts. Since #500 the
   kernels fixture has a copy (`kernels::q16::wrap_angle`, below), so the
   solver suite proves its backend certificates too.
+- **A line's tail (#503's second re-check, `src/line.rs`).** Every
+  line the lifter reads (the reader's, the local arrays', the slice
+  pointers') goes through `line::text`. The comment starts at the first
+  `;` outside a quoted string (`%"a;b"`, `!"a;b"`). The tail starts at
+  the first `,` outside quotes and brackets that `!` follows (white space
+  between, or none), and must be one or more attachments `, !kind !N` or
+  `, !kind !{...}` (balanced braces, quote-aware), then the end of the
+  line; anything else there is a second instruction LLVM reads, and the
+  line is refused: `text after a metadata attachment`. Attribute groups
+  `#N` are the call's own text, before the tail. In the 912 real
+  functions (and the debug-info fixture) every tail is one to five
+  `, !kind !N`; the re-scan changed no row. A line refused so reads as no
+  text in the local arrays' pass, so it passes through as it is and the
+  reader refuses it. Two instructions on one line with no attachment
+  between them (two stores) are still read as one (#509): each
+  instruction's own reader must refuse its trailing text.
+- **The gate: an allow list (#503's fourth re-check, `src/gate.rs`).**
+  In a function the local arrays' pass touches, every line (the `define`
+  line, each label, each body line, the `}`), after the comment cut and
+  the tail parser, must lex into LLVM's tokens (`gate::lex`: local and
+  global names, labels, metadata, attribute groups, integers, words,
+  strings, punctuation; total over any text) and match ONE production,
+  token by token, to its end; else the reader refuses the function at
+  that line (after the signature's reading, before the body's). The
+  productions are the line
+  shapes rustc writes in the three copies of `chacha20::initial_state`
+  and no more: `define` (rustc's three parameter shapes), `label`,
+  `alloca`, `lifetime`, `memcpy` (each side `ptr noundef nonnull align N
+  dereferenceable(N)` and ONE value token), `getelementptr`, `store`,
+  `ret`, `}`. A name may hold only `[-$._A-Za-z0-9]` (no space, `=` or
+  quote), and a line that matches must be byte for byte LLVM's printing
+  of its tokens (`gate::printed`: a two-space indent, one space between
+  tokens, none before `(` `)` `]` `,` or after `(` `[`, names unquoted).
+  So every text split after the gate (`" = "`, `' '`, `'@'`, `'('`, the
+  commas of `parse::parts`) cuts the line exactly between the gate's
+  tokens. A constant expression (`getelementptr (...)` where a value
+  goes) is no production. The deny rules before it (names, escapes,
+  tails) stay as a second line. recant-smt's `llvm_gate` is the same gate,
+  written apart; a differential fuzz of the two (5,077,040 lines, white
+  space and quoting mutations among them) finds no difference.
+  #509 will grow the list for every function.
+- **Names by LLVM's rule for quotes (#503's third re-check,
+  `line::names`).** A `"` opens a name only right after `%` or `@`, and
+  the name closes at the next `"` (no `\"`). In a function the local
+  arrays' pass rewrites, any other `"` on its `define` line or its lines
+  (a string attribute `"x"="y"`, a `c"..."` constant, a quoted label) is
+  refused: `a quoted string that is not a name`. A string could start a
+  false name at a `%` inside it and hide a real name from a scan: a
+  parameter named with an escape, used plainly, lifted wrong and proved
+  (a01). Every scan of the pass reads names this way (the copy-name
+  clash set, the escape refusal, a value's definition, a pointer
+  operand, the uses of a local array), and the clash set is every `%`
+  name of the function and its labels, so `%"memcpy.12.0"` and
+  `%memcpy.12.0` are one name. The 912 real functions have no such
+  string in a function the pass rewrites (the re-scan changed no row).
+- **Local arrays and copies (#503, `src/local.rs`).** Before the reader
+  reads a function, `local::rewrite` rewrites its lines. A copy `call void
+  @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 L, i1 false)` with `L` a
+  constant multiple of 4 is `L / 4` moves of a 32-bit word at byte `4 k`
+  of both sides, in order. A local array is `%a = alloca [N x i8], align
+  A` whose every use is a `getelementptr [inbounds] [nuw] i8` at a
+  constant index from it (inside its `N` bytes), `llvm.lifetime.start.p0`
+  or `end.p0` of the array itself, or a side of a copy at a multiple of 4
+  bytes, all in one block: rustc's buffer that copies fill and empty. No
+  caller sees it, so it is placed nowhere (no data word, no store
+  variable): its lines are dropped, and in its one block, where the lines
+  run in order, a copy out of it moves the words that the copies into it
+  set last. Its words start unset, as LLVM's do (`undef` until stored), and
+  a lifetime marker unsets them again: a copy of an unset word is refused
+  by name, so no claim reads one and the certificates waive nothing for
+  it. A copy's side that is no local array becomes
+  `%"memcpy.<line>.<k>.src" = getelementptr inbounds nuw i8, ptr %s, i64
+  4k` and `%"memcpy.<line>.<k>" = load i32` (or `...dst` and a `store
+  i32`), which the reader then takes under its own rules (an array, a
+  constant table, the return slot) on the copy's line; a word of an array
+  read by a copy is the input `memcpy.<line>.<k>`, so the caller passes
+  such an array as 32-bit words (little-endian, as every array's words are
+  its access width). Refused by name (each `alloca` line of the function
+  names the reason, and no line of it is rewritten): an `alloca` of no
+  byte array (`[12 x i32]`, two arrays, another address space), a pointer at a run-time or
+  outside offset or in steps other than bytes, a use in a second block, a
+  copy's word misaligned or past the array, a copy of a word before a copy
+  sets it, a lifetime marker inside the array, a copy within one array or
+  of bytes that are not whole 32-bit words, a copy longer than a side's
+  stated `dereferenceable(N)` or than 65,536 bytes, or copies of more
+  than 65,536 bytes in all in one function (bounded before any line is
+  written), text after a copy's or a lifetime marker's call (LLVM reads a
+  second instruction there; only attribute groups `#N` may follow), a
+  name written with an escape (`%"a\2Eb"` is `%a.b`) in a function this
+  pass rewrites (#503's re-check: it hid a clash), an offset past `2^32` bytes (checked arithmetic), and any other use of the
+  array's pointer: a `load` or a `store` through it (no real program has
+  one yet), a store of the pointer, a call, an `invoke`, a `phi`,
+  `llvm.memset`. A copy of no constant length, a volatile copy, a copy of
+  other than whole words with no local side, and a copy whose names the
+  function defines (its parameters' and its block labels' names
+  included: #503's review and re-check) stay calls, refused with the
+  reason. recant-smt reads
+  the same form apart (`llvm_alloca`). The real program is the workload
+  suite's `chacha20::initial_state` (3 copies: the workloads crate, the
+  kernels fixture, the arrays fixture): rustc keeps its state in a 48-byte
+  `alloca`, fills it from the constant `expand 32-byte k` and the key by
+  two copies and copies it into the return slot by a third. It lifts as
+  64 IR instructions, no ancilla and no statement (its 16 result words are
+  its inputs: the counter, the key's 8 words, the nonce's 3 and the
+  table's 4, consumed in place), with three arrays in the data memory
+  (`key` 8 words, `nonce` 3, the table 4: `msize` 15), and runs equal to
+  the workload's function on the R-MIR interpreter, the backend and the
+  emulator, forward and backward, at RFC 8439 §2.3.2's inputs and 22 more,
+  and on core.bend at 4 starts (`tests/locals.rs`). The re-scan of the 912
+  real functions: 741 rows byte-identical; 3 lift (main 143, after 146);
+  the 167 other functions refused first for `alloca` name the first use
+  this form does not take (a store into the array 75, a call or `invoke`
+  57, a pointer stored into it 21, a second block 7, a load 4, a `double`
+  stored 3); `PidQ15::new`'s copy is read, and its refusal moves to its
+  `store i64 0`.
 - Types `i1`, `i8`, `i16`, `i32`. A value of width `w` is held in a 32-bit
   word, zero-extended; each operator that can carry past bit `w - 1` is
   masked (`ops` gives every rule). The inputs must be zero-extended too:
@@ -211,8 +329,8 @@ read-only `&[T]` parameters (`Slice`, #471).
   offset of 2^32 bytes or more, or of two widths in one array, a store
   outside the block that returns (a panic block's included), a word
   loaded twice, a load of a word after its store, any other pointer
-  parameter (refused before the body is read), `alloca`, any other
-  call, any float instruction or type, `i64`
+  parameter (refused before the body is read), an `alloca` outside the
+  local-array form (above), any other call, any float instruction or type, `i64`
   and wider, `switch`, `invoke`, `unreachable` but after a `noreturn`
   call.
 
@@ -517,6 +635,12 @@ so a toolchain whose optimizer folds one away fails loudly.
   programs on the three machines, both ways, and the near misses of the
   form, each refused by name (rustc's IR with one line changed,
   `tests/support/two64_ir.rs`, which recant-smt's twins read too).
+- `tests/locals.rs` (#503): `chacha20::initial_state` in its three
+  copies on the R-MIR interpreter, the backend and the emulator, both
+  ways, and on core.bend (opt-in, Bend 2); the last copy into a word
+  winning (a second local array, #503's review); and its 58 near misses and its 120 line mutants (every real line with a token more, a token less, or a constant expression operand)
+  (rustc's IR with one line changed, `tests/support/locals_ir.rs`, which
+  recant-smt's twin reads too), each refused by name in every copy.
 - `tests/arrays.rs` (#360): the hand-written near misses of each memory
   rule (the twins of recant-smt's `tests/certs/mem_reader.rs`); the
   kernel's program with the data memory on core.bend
@@ -602,4 +726,8 @@ The owner did not decide these. The choices below can be reversed.
    them by name. A store at a constant index outside the block that
    returns, a load after such a store, a written array also reached at a
    constant index, a store in any loop, a run-time load in an in-place
-   loop, and `alloca` arrays are refused.
+   loop, and `alloca` arrays at a run-time index, in two blocks or seen
+   by a call are refused (#503 takes them at constant offsets in one
+   block, with no data word: the next form needs a region of the data
+   memory for them, cleared back to 0 at the end, since no caller sees
+   them).

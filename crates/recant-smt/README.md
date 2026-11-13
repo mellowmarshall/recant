@@ -45,6 +45,10 @@ it).
 | `sim_lift_mem` | The data memory of `lift-sim`: one memory with run-time loads, the memory at each cut with run-time stores |
 | `lift_store`, `lift_rmw` | Run-time stores in the structural lift check: the fill, the store template with its store, history and bound lemmas, the copies (#403); the read-modify-write form with no history word and its lemma (#432) |
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
+| `llvm_gate` | The allow list of a function `llvm_alloca` rewrites: LLVM's tokens and the line shapes rustc writes in the real program, each line one allowed shape whole; written apart from the lifter's `gate` (#503) |
+| `llvm_tail` | A line's tail as LLVM's grammar reads it: the comment cut outside quoted strings, attachments alone after the instruction, else the line refused (#503) |
+| `llvm_names` | The names a function defines in LLVM's one local namespace (parameters, labels, values; `\XX` escapes decoded): no name twice (#503) |
+| `llvm_alloca` | Local arrays (`alloca`) at constant offsets in one block, and `llvm.memcpy` of whole 32-bit words: the function's lines rewritten before they are read, apart from the lifter's `local` (#503) |
 | `llvm_slice` | Read-only slice parameters (`&[T]`) at an external capacity: the 64-bit length precondition first, the bounded `i64` check, and the slice load bound lemma (#471) |
 | `llvm_low64`, `lift_rules64` | Low-word `i64` values (#488): the form on this crate's own reading (`zext` to `i64`, `shl i64`, `trunc` from `i64`; no loop, no array), each 64-bit value's fact (below a bound, or its low word), and the lift-rule lemma of an instruction with a 64-bit value |
 | `llvm_two64`, `llvm_two64_groups`, `llvm_two64_div`, `lift_two64`, `lift_two64_mul`, `lift_two64_div` | Two-word `i64` values (#496; the division by a constant, #498): the form on this crate's own reading (each `i64` value as its low and high words, each 64-bit instruction as a group of 32-bit instructions), the lemma of each group against the 64-bit reading, and the proof plan of the 64-bit product |
@@ -3859,3 +3863,141 @@ Slice of #51 (#498's follow-up). Three items of #500.
   (the solver suite skips `audit_`), and #500's other items (the other
   64-bit instructions, the slice, loop, store and `alloca` forms).
 
+## Local arrays and copies (#503)
+
+- **The reading (`llvm_alloca`, trusted, written apart from the lifter's
+  `recant_lift::local`).** `llvm_ir::read_at` rewrites a function's lines
+  before it reads them. **A copy** `call void @llvm.memcpy.p0.p0.i64(ptr
+  %d, ptr %s, i64 L, i1 false)`, `L` a constant multiple of 4, is `L / 4`
+  moves of a 32-bit word at byte `4 k` of both sides, in order
+  (`memcpy`'s sides do not overlap; a copy within one local array is
+  refused). **A local array** is `%a = alloca [N x i8], align A` whose
+  every use is a `getelementptr` of `i8` at a constant index from it (or
+  from such a pointer), inside its `N` bytes; `llvm.lifetime.start.p0` or
+  `end.p0` of the array itself; or a side of a copy at a multiple of 4
+  bytes; all in one block. It is memory of the function's own frame (LLVM
+  Language Reference, `alloca`): no caller sees it. In one block the lines
+  run in order, so a copy out of it moves the words that the copies into
+  it set last; its lines are dropped, and it has no data word and no store
+  variable. **Undef.** `alloca` memory holds `undef` until it is stored,
+  and a lifetime marker makes it so again; a copy of such a word is
+  refused by name, so no `undef` word enters a reading and no claim waives
+  anything for the array. A copy's side that is no local array becomes
+  the lines `%"memcpy.<line>.<k>.src" = getelementptr inbounds nuw i8, ptr
+  %s, i64 4k` and `%"memcpy.<line>.<k>" = load i32` (or `...dst` and a
+  `store i32`), which `llvm_mem` and `llvm_ret` take or refuse under their
+  own rules. The lifter writes the same lines from the same rule, so a
+  word an array gives a copy is the input `memcpy.<line>.<k>` in both
+  readings. A function with an `alloca` this reading refuses is not
+  rewritten: each `alloca` line is refused, with the reason (an `alloca`
+  of no byte array, a pointer at a run-time or outside offset or in steps
+  other than bytes, a second block, a copy's word misaligned or past the
+  array, a copy of a word before a copy sets it, a lifetime marker inside
+  the array, a copy within the array or of bytes that are not whole words, a
+  copy longer than a side's stated `dereferenceable(N)` or than 65,536
+  bytes, or copies of more than 65,536 bytes in all in one function
+  (bounded before any line is written), an offset past `2^32` bytes
+  (checked arithmetic), text after a copy's or a lifetime marker's call
+  but attribute groups `#N`, a name written with an escape in a function
+  this reading rewrites, and any other use of the pointer: a `load` or a `store` through it, no
+  real program having one yet, a call, a store of the pointer). A copy of
+  no constant length, volatile, of other than whole words with no local
+  side, or whose names the function defines (its parameters on the
+  `define` line included) stays a call, refused with the reason. **No
+  name twice.** `llvm_ir::read_at` refuses any function that defines a
+  name twice: parameters, block labels and values together, each name's
+  `\XX` escapes decoded, type names (`byval(%T)`) left out
+  (`llvm_names::twice`; LLVM's verifier refuses such IR too), so no line this reading writes shares a
+  name with a value of the function. #503's review found that the clash
+  set lacked the parameters: a parameter named `memcpy.<line>.0` was
+  read as the copy's word, and the wrong lift proved; both readers now
+  take the parameters' names, and that IR is a near miss.
+- **A line's tail (`llvm_tail`, #503's second re-check).** Every line
+  the checker reads (`llvm_ir::read_at`, `llvm_alloca`, `llvm_names`,
+  `llvm_slice_ptr`) goes through `llvm_tail::text`: the comment from the
+  first `;` outside quotes, the tail from the first `,` outside quotes and
+  brackets that `!` follows, and the tail must be attachments alone (`,
+  !kind !N`, `, !kind !{...}`); else the line is refused (`text after a
+  metadata attachment`). Before, the reading cut each line at its first
+  `", !"`: an attachment then a second instruction (`, !noalias !3 store
+  ...`) after a copy or a lifetime marker was dropped unread, and a wrong
+  lift proved on all four lift certificates. A line so refused passes
+  the local arrays' rewrite as it is. Left (#509): two instructions on
+  one line with no attachment between them.
+- **The gate (`llvm_gate`, #503's fourth re-check): an allow list.** In
+  a function `llvm_alloca` rewrites, `read_at` passes every line (after
+  the comment cut and the tail parser) through the gate, after the
+  parameters' reading and before the rule of one name and the body: its tokens
+  (LLVM's lexer, total over any text) as a shape, each local name `%`,
+  each global but the named ones `@`, each integer `N`, must equal one of
+  the shapes rustc writes in the three copies of `chacha20::initial_state`
+  (`define` with rustc's three parameter shapes, a label, `alloca`, the two
+  lifetime markers, `memcpy` with two sides `ptr noundef nonnull align N
+  dereferenceable(N) %|@`, `getelementptr`, `store`, `ret void`, `}`),
+  whole; else the reading refuses the function at that line. A name may
+  hold only `[-$._A-Za-z0-9]` (no space, `=` or quote), and a line of an
+  allowed shape must be byte for byte LLVM's printing of its tokens
+  (`llvm_printed`: two spaces before a body line, one between tokens,
+  none before `(` `)` `]` `,` or after `(` `[`, a name unquoted), so
+  each text split after the gate (`" = "`, `' '`, `'@'`, `'('`,
+  `split_top`) cuts the line between the gate's tokens. So no token is
+  skipped, no constant
+  expression is an operand (b01: a copy's side `getelementptr (...)` lost
+  its offset in both readers, and all four lift certificates proved), and
+  a split at `" = "` reads a gate-passed line as its tokens (c02: a quoted
+  name holding `" = "` defined a copy's word a second time). The lifter's
+  `gate` is the same, written apart; the deny rules stay as a second line.
+- **Names by LLVM's rule for quotes (`llvm_tail::names`, #503's third
+  re-check).** A `"` opens a name only right after `%` or `@`; the name
+  closes at the next `"`. In a function `llvm_alloca` rewrites, any other
+  `"` on its `define` line or its lines (a string attribute, `c"..."`, a
+  quoted label) refuses the rewrite: `a quoted string that is not a
+  name`. Before, the name scans began a false quoted name at a `%` inside
+  a string attribute (`"x"="%"`), so they missed the parameter after it
+  and its escape, and a wrong lift proved (a01, a05). The clash set is
+  every `%` name of the function and its labels (`function_names`), read
+  this way; the rule of one name (`twice`) reads any function and skips
+  such a string rather than refusing it. Left (#509): a `,` inside a
+  string attribute splits a parameter list wrongly in main's splitters;
+  in a function the rewrite touches it is refused by this rule (a07).
+- **The real program.** The workload suite's `chacha20::initial_state` (3
+  copies: the workloads crate compiled alone as the crate `workloads`, the
+  kernels fixture, the arrays fixture). The reading has no instruction: 16
+  parameters (the counter, `key`'s 8 words, `nonce`'s 3, the constant
+  `expand 32-byte k`'s 4), 16 result words, `msize` 15. Certified in every
+  copy (`tests/certs/locals.rs`, Z3, rlimits from an empty cache): the
+  structural check (3), `lift-sim` (103), the whole-run `lift` (138),
+  `lift-mem` (502), `lower-sim` of the wrapped program's `load_words`,
+  `store_words` and `main` (2,975, 121, 721), and `backend-sim` and
+  `backend-back-sim` of its compiled code at `msize` 15 (2,920, 5,243).
+  Near misses: the lifted program with two result words swapped is refuted
+  by `lift` and `lift-sim`, and a load of the key's first word moved to
+  the nonce's data word by `lift-mem`; rustc's IR with one line changed
+  (58 cases and 120 generated line mutants, `recant-lift/tests/support/locals_ir.rs`) is refused by name
+  by this reading in every copy (Tier 1), the twin of the lifter's test.
+  The last copy into a word wins (#503's review): with a second local
+  array `%t` filled from the state and then from the key's words 0 to 3,
+  the reading's result words 0 to 3 name the key's words, and its 9
+  certificates prove (the most rlimit 14,002).
+- **The audit run's forms of the 64-bit kernels** (#503's second item;
+  the solver suite skips `audit_`), run once from an empty cache, one
+  solver run at a time: `q16::wrap_angle` and
+  `quant::rounding_divide_by_pot` prove every form (`backend-sim` and
+  `backend-back-sim` of every word, the whole-function `backend`,
+  `backend-back` and `lift`, the structural `lift`, `lift-sim`; the most
+  29,548,573 but `lift-sim`'s abstract attempts, which spend the attempt
+  limit before the exact form proves). The product's program
+  (`refused_wide`, `quant::saturating_rounding_doubling_high_mul`) proves
+  its three lift forms (the whole-function `lift` at 143,711,709 in its
+  abstract form, under the long limit) but leaves its four backend forms
+  undecided at the attempt limit, and by parts too (2 of 18, 7 of 469, 2
+  of 69 and 5 of 66 parts undecided): `backend_audit`'s backend test,
+  which asserts them proved, would fail on these two kernels.
+- **Left** (on #51): the product's backend forms in the audit (cases on
+  branch guards, #500); `alloca` arrays that a `load`, a `store` or a call
+  reaches, or that two blocks touch (a region of the data memory, cleared
+  back to 0; and the forwarding of a store to a load, when a real program
+  needs it); the
+  panic-path arrays (rustc's `panic_fmt` and `unwrap_failed` arguments: an
+  `alloca` that only a panic block reads) lift no real function alone
+  (#503's scan); and #503's other items.

@@ -152,9 +152,16 @@ pub(crate) fn read(
     let mut open: Option<Open> = None;
     let mut instructions = 0;
     let mut end = None;
-    for (k, raw) in lines.iter().enumerate().skip(start + 1) {
-        let line = k + 1;
-        let text = raw.split(';').next().unwrap_or_default().trim_end();
+    // the local arrays and copies rewritten first (`crate::local`, #503)
+    let local = crate::local::rewrite(body_lines[0], &body_lines[1..], start + 2);
+    if let Some((line, why)) = &local.refused {
+        return Err(r.unsupported(*line, why.clone()));
+    }
+    for (line, raw) in local.lines.iter() {
+        let line = *line;
+        // the line as LLVM's grammar reads it: a tail of anything but
+        // metadata attachments is refused (`crate::line`, #503)
+        let text = crate::line::text(raw).map_err(|e| r.unsupported(line, e))?;
         if text == "}" {
             end = Some(line);
             break;
@@ -183,7 +190,7 @@ pub(crate) fn read(
         let Some(b) = open.as_mut() else {
             continue;
         };
-        let text = strip_metadata(text.trim());
+        let text = text.trim();
         if let Some(callee) = b.panic.clone() {
             // a call of a `noreturn` function ends its block
             if text != "unreachable" {
@@ -236,7 +243,7 @@ pub(crate) fn read(
             && !mem.line(&r, line, text, (&mut b.stores, &mut b.insts))?
             && !r.write(line, text, b)?
         {
-            r.inst(line, text, b)?;
+            r.inst(line, text, b).map_err(|e| local.explain(line, e))?;
         }
     }
     let end = end.ok_or_else(|| r.syntax(start + 1, "the function has no closing `}`"))?;
@@ -317,21 +324,6 @@ impl Open {
             stores: Vec::new(),
         }
     }
-}
-
-/// `s` without its trailing metadata attachments (`, !dbg !12`): the text
-/// before the first comma outside brackets that `!` follows.
-pub(crate) fn strip_metadata(s: &str) -> &str {
-    let mut depth = 0i32;
-    for (i, ch) in s.char_indices() {
-        match ch {
-            '(' | '[' | '{' | '<' => depth += 1,
-            ')' | ']' | '}' | '>' => depth -= 1,
-            ',' if depth == 0 && s[i + 1..].trim_start().starts_with('!') => return s[..i].trim(),
-            _ => {}
-        }
-    }
-    s
 }
 
 /// The parts of `s` between commas outside brackets and parentheses.

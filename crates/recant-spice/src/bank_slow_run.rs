@@ -215,6 +215,15 @@ fn stored(p: &Plant, c: &Case, text: &str, dir: &Path) -> std::path::PathBuf {
     dir.join(format!("{}.txt", key(c.name, text, STEPS, p.temp)))
 }
 
+/// [`stored`] with the card `card` in the key when it is not a kept card
+/// ([`crate::bank_card_key::keyed`], issue #494).
+pub fn card_stored(p: &Plant, c: &Case, text: &str, card: &str, dir: &Path) -> std::path::PathBuf {
+    match crate::bank_card_key::keyed(card) {
+        None => stored(p, c, text, dir),
+        Some(card) => stored(p, c, &format!("{text}{card}"), dir),
+    }
+}
+
 /// One segment's cycles (absolute cycle `first` on) and end state: run, or
 /// read from the store `dir`.
 fn segment(
@@ -225,7 +234,10 @@ fn segment(
     dir: &Path,
 ) -> Result<Segment, String> {
     let text = segment_deck(p, c, j, state);
-    let path = stored(p, c, &text, dir);
+    // the TT card when it is not a kept card (issue #494)
+    let m = &p.tools.models;
+    let card = std::fs::read_to_string(m).map_err(|e| format!("{}: {e}", m.display()))?;
+    let path = card_stored(p, c, &text, &card, dir);
     let names = states(p.design, p.ph);
     if let Some(hit) = std::fs::read_to_string(&path)
         .ok()

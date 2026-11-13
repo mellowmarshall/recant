@@ -68,6 +68,7 @@
 
 pub mod asap7;
 pub mod bank;
+pub mod bank_card_key;
 pub mod bank_cosim;
 pub mod bank_cosim_deck;
 pub mod bank_cosim_jobs;
@@ -97,6 +98,7 @@ pub mod bank_trap_cap;
 pub mod bank_trap_cap_run;
 pub mod bank_trap_corners;
 pub mod bank_trap_feol;
+pub mod bank_trap_g;
 pub mod bank_trap_rails;
 pub mod bank_trap_run;
 pub mod bank_trap_trim;

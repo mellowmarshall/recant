@@ -20,6 +20,7 @@ use crate::lal2_chain::{Kind, Op};
 use crate::lal2_chain_run as cr;
 use crate::lal2_prefix as px;
 use crate::s2lal_tran::{Run, col, steered};
+use crate::vdd_flavor::Cond;
 use std::path::Path;
 
 /// How a unit draws from a rail.
@@ -85,6 +86,14 @@ fn phase_of(src: &str) -> Option<usize> {
     d.parse().ok()
 }
 
+/// The store key of the taps of deck `body` (pattern `name`) at `cond`
+/// with the library at `models`: the deck and, for a corner or a card that
+/// is not kept, the card ([`crate::bank_cosim_jobs::cond_deck`], issue #494).
+pub fn taps_key(models: &Path, cond: Cond, name: &str, body: &str) -> Result<String, String> {
+    let key_body = crate::bank_cosim_jobs::cond_deck(models, cond, body)?;
+    Ok(wire::key("even-taps", name, &key_body))
+}
+
 /// Every rail tap of the block of pattern `p` on the target wave of `cx`
 /// (its cells as `cx` has them), through the store `dir`.
 pub fn taps(cx: &Ctx, dir: &Path, p: Pattern) -> Result<Vec<Tap>, String> {
@@ -93,7 +102,10 @@ pub fn taps(cx: &Ctx, dir: &Path, p: Pattern) -> Result<Vec<Tap>, String> {
     let pair = &cx.bench.setup.pair;
     let t = &cx.timing;
     let body = cr::deck(&chain, pair, t, Some(&cx.wiring));
-    let path = dir.join(format!("{}.tsv", wire::key("even-taps", p.name(), &body)));
+    let path = dir.join(format!(
+        "{}.tsv",
+        taps_key(&cx.bench.tools().models, cx.cond, p.name(), &body)?
+    ));
     let built = chain.build(pair, Some(&cx.wiring));
     let info = |unit: &str| {
         let s = chain.signals.iter().find(|s| s.name == unit);
@@ -175,6 +187,18 @@ fn parse(text: &str, info: &dyn Fn(&str) -> (Option<Op>, isize)) -> Result<Vec<T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refit_card_moves_the_even_taps_key() {
+        let dir = std::env::temp_dir().join(format!("recant-taps-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.lib"), dir.join("b.lib"));
+        std::fs::write(&a, crate::bank_card_key::sample_card(1.80)).unwrap();
+        std::fs::write(&b, crate::bank_card_key::sample_card(1.81)).unwrap();
+        let k = |m: &Path| taps_key(m, Cond::TYPICAL, "random", "deck\n").unwrap();
+        assert_ne!(k(&a), k(&b));
+        assert_ne!(k(&a), wire::key("even-taps", "random", "deck\n"));
+    }
 
     #[test]
     fn a_rail_relates_to_a_level_by_its_phase_distance() {

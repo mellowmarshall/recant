@@ -6,10 +6,12 @@
 use std::path::{Path, PathBuf};
 
 use recant_spice::bank::{C_REF, Cx, Design, Load, PICKS, QModel};
+use recant_spice::bank_card_key::sample_card;
 use recant_spice::bank_cosim::{Split, timing};
 use recant_spice::bank_cosim_jobs::cond_deck;
 use recant_spice::bank_cosim_wire as wire;
 use recant_spice::bank_even::{EVENS, with_traps};
+use recant_spice::bank_slow_run::{self as sr, CASES, Plant};
 use recant_spice::bank_trap_cap::{
     BEOL_MOM_F_PER_M2, BIAS_12_PCT, CONTACT_OHM_FIN, CapAct, CapBank, CapCode, CapTrim,
     DEFAULT_BANK, PREBIAS_PPM, SwitchUnit, act_series_r, pick_code,
@@ -21,7 +23,7 @@ use recant_spice::bank_trap_corners::{
     CORNER_SAFE_BANK, corner_switch_deck, directional_trim, max_act_series_r,
     measure_corner_switch, portable_spec, size_corner_bank, stack_corner_shift,
 };
-use recant_spice::bank_trap_run::reduced;
+use recant_spice::bank_trap_run::{self as tr, reduced};
 use recant_spice::deck::Tools;
 use recant_spice::devices::Device;
 use recant_spice::lal2_prefix as px;
@@ -250,9 +252,20 @@ fn block_keys_hold_the_corner_card_off_typical() {
     let (ss, ff) = (dir.join("ss.lib"), dir.join("ff.lib"));
     std::fs::write(&ss, "card SS\n").unwrap();
     std::fs::write(&ff, "card FF\n").unwrap();
-    let missing = dir.join("none.lib");
-    // TT 25 °C keeps the deck's own text: #486's stored runs replay
-    assert_eq!(cond_deck(&missing, Cond::TYPICAL, "deck").unwrap(), "deck");
+    let (missing, tt, refit) = (
+        dir.join("none.lib"),
+        dir.join("tt.lib"),
+        dir.join("refit.lib"),
+    );
+    std::fs::write(&tt, sample_card(1.80)).unwrap();
+    std::fs::write(&refit, sample_card(1.81)).unwrap();
+    // TT 25 °C with a card off the kept list (#494): the key holds the
+    // card, so a refit card is another key (a kept card keeps the deck's
+    // own text: `bank_card_key`'s tests and the store replays)
+    let typ = cond_deck(&tt, Cond::TYPICAL, "deck").unwrap();
+    assert!(typ.starts_with("deck\n* temp 25\n") && typ.ends_with(&sample_card(1.80)));
+    assert_ne!(typ, cond_deck(&refit, Cond::TYPICAL, "deck").unwrap());
+    assert!(cond_deck(&missing, Cond::TYPICAL, "deck").is_err());
     let at = |corner, temp, m: &Path| cond_deck(m, Cond { corner, temp }, "deck").unwrap();
     let hot = at("SS", 125.0, &ss);
     assert!(hot.contains("* temp 125\n") && hot.ends_with("card SS\n"));
@@ -311,14 +324,13 @@ fn the_segment_deck_carries_the_bank_sizing() {
 fn an_ss_and_a_tt_run_at_one_temperature_and_code_never_share_a_key() {
     let dir = scratch("card");
     let (tt, ss) = (dir.join("tt.lib"), dir.join("ss.lib"));
-    std::fs::write(&tt, "card TT\n").unwrap();
+    std::fs::write(&tt, sample_card(1.80)).unwrap();
     std::fs::write(&ss, "card SS\n").unwrap();
     let at = |corner, temp| Cond { corner, temp };
-    // TT 25 °C keeps the pre-#491 key (no card read: the file may be gone)
-    assert_eq!(
-        corner_card(&dir.join("none.lib"), Cond::TYPICAL).unwrap(),
-        None
-    );
+    // TT 25 °C reads its card (#494): a card off the kept list is keyed
+    assert!(corner_card(&dir.join("none.lib"), Cond::TYPICAL).is_err());
+    let refit = dir.join("refit.lib");
+    std::fs::write(&refit, sample_card(1.81)).unwrap();
     let deck = "same deck text, same code\n";
     let key_at = |models: &Path, cond: Cond| {
         let card = corner_card(models, cond).unwrap();
@@ -326,6 +338,48 @@ fn an_ss_and_a_tt_run_at_one_temperature_and_code_never_share_a_key() {
     };
     assert_ne!(key_at(&ss, at("SS", 25.0)), key_at(&tt, Cond::TYPICAL));
     assert_ne!(key_at(&ss, at("SS", 125.0)), key_at(&tt, at("TT", 125.0)));
-    assert_eq!(key_at(&tt, Cond::TYPICAL), key(deck, -286.0, 25.0));
+    // a changed TT card changes the key; neither is the kept card's key
+    assert_ne!(key_at(&tt, Cond::TYPICAL), key_at(&refit, Cond::TYPICAL));
+    assert_ne!(key_at(&tt, Cond::TYPICAL), key(deck, -286.0, 25.0));
     assert!(corner_card(&dir.join("none.lib"), at("SS", 25.0)).is_err());
+}
+
+#[test]
+fn the_ideal_trap_key_holds_a_refit_typical_card() {
+    let dir = scratch("ideal-card");
+    let (a, b) = (dir.join("a.lib"), dir.join("b.lib"));
+    std::fs::write(&a, sample_card(1.80)).unwrap();
+    std::fs::write(&b, sample_card(1.81)).unwrap();
+    let k = |m: &Path| tr::card_key("deck\n", m, 0.0, 25.0).unwrap();
+    // a card off the kept list is in the key: two cards, two keys, and
+    // neither is the kept card's key (the deck's alone)
+    assert_ne!(k(&a), k(&b));
+    assert_ne!(k(&a), tr::key("deck\n", 0.0, 25.0));
+    assert_eq!(
+        k(&a),
+        tr::key(&format!("deck\n{}", sample_card(1.80)), 0.0, 25.0)
+    );
+    assert!(tr::card_key("deck\n", &dir.join("none.lib"), 0.0, 25.0).is_err());
+}
+
+#[test]
+fn a_refit_card_moves_the_slow_segment_key() {
+    let (d, t, tl) = (design(), timing(&px::PICKS[0]), tools_with("".into()));
+    let p = Plant {
+        tools: &tl,
+        temp: 25.0,
+        design: &d,
+        timing: &t,
+        ph: 3,
+        tau: 1e-11,
+    };
+    let (dir, c) = (Path::new("store"), &CASES[2]);
+    let at = |card: &str| sr::card_stored(&p, c, "deck\n", card, dir);
+    let old = dir.join(format!(
+        "{}.txt",
+        sr::key(c.name, "deck\n", sr::STEPS, 25.0)
+    ));
+    // a refit changes a number in the card; neither card gives the old key
+    assert_ne!(at(&sample_card(1.80)), at(&sample_card(1.81)));
+    assert_ne!(at(&sample_card(1.80)), old);
 }

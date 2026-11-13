@@ -479,17 +479,13 @@ fn segment(
     Ok((cycles, end))
 }
 
-/// The model card a segment key holds at `cond`: none at [`Cond::TYPICAL`]
-/// (the key of the runs stored before #491, whose card is the `TT` card),
-/// else the converted card at `models`, so a corner run never replays
-/// another corner's run at the same temperature and code.
+/// The model card a segment key holds at `cond` ([`crate::bank_card_key::at`]):
+/// at [`Cond::TYPICAL`] none for a kept card (the key of the runs stored
+/// before #494) and the card for any other (#494: a refit `TT` card never
+/// replays a stale run); off it the corner's card, so a corner run never
+/// replays another corner's run at the same temperature and code.
 pub fn corner_card(models: &Path, cond: Cond) -> Result<Option<String>, String> {
-    if cond == Cond::TYPICAL {
-        return Ok(None);
-    }
-    std::fs::read_to_string(models)
-        .map(Some)
-        .map_err(|e| format!("{}: {e}", models.display()))
+    crate::bank_card_key::at(models, cond)
 }
 
 /// Run `seq` cycles of `r` at `ppm` (traps empty at cycle 0) on corner

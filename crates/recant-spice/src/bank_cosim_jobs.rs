@@ -57,17 +57,11 @@ pub fn cond_deck(tools: &Tools, cond: Cond, deck: &str) -> Result<String, String
 
 /// The block job of pattern `p` at `cond` (`balanced`: the data-balanced
 /// cells, [`crate::lal2_chain::Chain::balanced`]).
-pub(crate) fn block_job<'a>(
-    b: &'a Bench,
-    cond: Cond,
-    t: &'a Timing,
-    w: &'a Wiring,
-    (p, balanced): (Pattern, bool),
-) -> Result<Job<'a>, String> {
-    let mut chain = px::chain(&p.waves(BLOCK_WAVES));
-    chain.balanced = balanced;
-    let body = cr::deck(&chain, &b.setup.pair, t, Some(w));
-    let key_deck = cond_deck(b.tools(), cond, &body)?;
+pub(crate) fn block_job<'a>(cx: &'a Ctx, t: &'a Timing, p: Pattern) -> Result<Job<'a>, String> {
+    let (b, w) = (&cx.bench, &cx.wiring);
+    let chain = block_chain(p, cx.balanced, cx.after_waves);
+    let body = cx.body(&chain, t);
+    let key_deck = cond_deck(b.tools(), cx.cond, &body)?;
     Ok(Job {
         key: wire::key("block", p.name(), &key_deck),
         names: cr::unit_names(&chain),
@@ -86,7 +80,7 @@ pub(crate) fn block_job<'a>(
                 temp: b.setup.temp,
                 vdd: t.vdd,
                 tstop: n as f64 * t.cycle(),
-                tmax: cr::tmax(t),
+                tmax: cx.tmax(t),
                 saved: Some(&[]),
             };
             let tab = steered(b.tools(), &r, &body, ("", ""), &v)?.0;
@@ -146,7 +140,7 @@ pub(crate) fn cosim_job<'a>(
             even: r.even,
         })
         .collect();
-    let body = deck::deck(&cr::deck(&chain, pair, t, Some(w)), d, t, &decked)?;
+    let body = deck::deck(&cx.body(&chain, t), d, t, &decked)?;
     let looped: Vec<(usize, &Drive)> = rails
         .iter()
         .filter(|r| r.control.is_some())
@@ -188,7 +182,7 @@ pub(crate) fn cosim_job<'a>(
                 temp: b.setup.temp,
                 vdd: t.vdd,
                 tstop: n as f64 * t.cycle(),
-                tmax: cr::tmax(t).min(t.cycle() / bc::STEPS as f64),
+                tmax: cx.tmax(t).min(t.cycle() / bc::STEPS as f64),
                 saved: Some(&read),
             };
             let (mut tab, out) = steered(b.tools(), &r, &body, (&steer.0, &steer.1), &v)?;
@@ -225,6 +219,16 @@ pub struct Ctx {
     pub design: Design,
     /// The block's cells data-balanced (issue #370).
     pub balanced: bool,
+    /// The gate drives (helper clamps, driven inputs, extra sources) on
+    /// this wave in place of the clocks' (issue #514); `None`: the clocks'.
+    pub gates: Option<Timing>,
+    /// The largest step `ramp / n` in place of [`cr::tmax`] (issue #514);
+    /// `None`: the code's step.
+    pub steps_per_ramp: Option<f64>,
+    /// Waves run after the measured cycles (issue #514's review: `1` puts
+    /// the run's last cycle, whose helper clamps and inputs lack the next
+    /// cycle's pulse, outside the window); `0`: the code's run.
+    pub after_waves: usize,
 }
 
 impl Ctx {
@@ -253,7 +257,26 @@ impl Ctx {
             stage,
             design,
             balanced: false,
+            gates: None,
+            steps_per_ramp: None,
+            after_waves: 0,
         })
+    }
+
+    /// The deck body of `chain` with the clocks on `t` ([`block_body`] with
+    /// [`Ctx::gates`] and [`Ctx::steps_per_ramp`]).
+    pub fn body(&self, chain: &crate::lal2_chain::Chain, t: &Timing) -> String {
+        let (pair, w) = (&self.bench.setup.pair, Some(&self.wiring));
+        block_body(
+            (chain, pair, w),
+            (t, self.gates.as_ref()),
+            self.steps_per_ramp,
+        )
+    }
+
+    /// The largest step at `t` ([`block_tmax`]).
+    pub fn tmax(&self, t: &Timing) -> f64 {
+        block_tmax(t, self.steps_per_ramp)
     }
 
     /// The same runs with the data-balanced block
@@ -267,10 +290,10 @@ impl Ctx {
 
     /// Selected `patterns` on the target wave, through the run store `dir`.
     pub fn blocks_for(&self, dir: &Path, patterns: &[Pattern]) -> Result<Vec<Block>, String> {
-        let (b, t, w) = (&self.bench, &self.timing, &self.wiring);
+        let t = &self.timing;
         let jobs = patterns
             .iter()
-            .map(|&p| block_job(b, self.cond, t, w, (p, self.balanced)))
+            .map(|&p| block_job(self, t, p))
             .collect::<Result<Vec<_>, _>>()?;
         patterns
             .iter()
@@ -302,10 +325,9 @@ impl Ctx {
         p: Pattern,
         timings: &[Timing],
     ) -> Result<Vec<Block>, String> {
-        let (b, w) = (&self.bench, &self.wiring);
         let jobs = timings
             .iter()
-            .map(|t| block_job(b, self.cond, t, w, (p, self.balanced)))
+            .map(|t| block_job(self, t, p))
             .collect::<Result<Vec<_>, _>>()?;
         timings
             .iter()
@@ -325,6 +347,74 @@ impl Ctx {
     }
 }
 
+/// The deck body of `chain` with `pair` and `wiring`, the clocks on `t`:
+/// the gate drives on `gates` when set (issue #514, [`deck_gates`]); with `steps` a comment line that holds the step, so
+/// its runs never meet the runs at the code's step in the store (the key is
+/// the deck).
+pub fn block_body(
+    (chain, pair, wiring): (
+        &crate::lal2_chain::Chain,
+        &crate::devices::Pair,
+        Option<&Wiring>,
+    ),
+    (t, gates): (&Timing, Option<&Timing>),
+    steps: Option<f64>,
+) -> String {
+    let mut s = match gates {
+        None => cr::deck(chain, pair, t, wiring),
+        Some(g) => deck_gates(chain, pair, (t, g), wiring),
+    };
+    if let Some(n) = steps {
+        s += &format!("* step ramp/{n}\n");
+    }
+    s
+}
+
+/// [`cr::deck`] with the clocks on `t`'s wave and the gate drives (the
+/// helper clamps, the driven inputs and the extra sources) on `gates`'
+/// wave, every source written at the knots of the sampled wave of the two
+/// (a trapezoid is exact on the harmonic knots). Here, not in
+/// [`crate::lal2_chain_run`]: that file's text is in every block's store
+/// key ([`wire::key`]).
+pub fn deck_gates(
+    chain: &crate::lal2_chain::Chain,
+    pair: &crate::devices::Pair,
+    (t, gates): (&Timing, &Timing),
+    wiring: Option<&Wiring>,
+) -> String {
+    let b = chain.build(pair, wiring);
+    let grid = if gates.shape == crate::clocks::Shape::Trapezoid {
+        t
+    } else {
+        gates
+    };
+    let knots = grid.knots(chain.waves());
+    let mut out = crate::clocks::sources(&knots, &|i, x| t.hat_at(i, x));
+    for (name, f) in chain.sources(gates, chain.waves()) {
+        out += &format!("V{name} {name} 0 {}\n", crate::clocks::pwl(&knots, f));
+    }
+    out += &format!("{}{}", b.netlist.text(), b.wires);
+    for chunk in chain.nodeset(t, &b).chunks(16) {
+        let v: Vec<String> = chunk.iter().map(|(n, x)| format!("v({n})={x}")).collect();
+        out += &format!(".nodeset {}\n", v.join(" "));
+    }
+    out
+}
+
+/// The block's chain of pattern `p` (`balanced`: the data-balanced cells),
+/// run `after` waves past the measured cycles (issue #514's review: `0` is
+/// the code's run, whose last cycle is measured).
+pub fn block_chain(p: Pattern, balanced: bool, after: usize) -> crate::lal2_chain::Chain {
+    let mut chain = px::chain(&p.waves(BLOCK_WAVES + after));
+    chain.balanced = balanced;
+    chain
+}
+
+/// The largest step at `t`: [`cr::tmax`], or `ramp / n` with `steps`.
+pub fn block_tmax(t: &Timing, steps: Option<f64>) -> f64 {
+    steps.map_or(cr::tmax(t), |n| t.ramp / n)
+}
+
 /// The block run of pattern `p` in `blocks`.
 pub fn block_of(blocks: &[Block], p: Pattern) -> &Block {
     blocks
@@ -336,6 +426,131 @@ pub fn block_of(blocks: &[Block], p: Pattern) -> &Block {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_body_takes_its_gate_drives_and_its_step_apart() {
+        use crate::clocks::Shape;
+        let pair = sram_pair();
+        let chain = px::chain(&Pattern::Random.waves(2));
+        let bank =
+            Timing::new(0.6, 1e-7).with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
+        let trap = bank.with_shape(Shape::Trapezoid);
+        let at = |g: Option<&Timing>, n| block_body((&chain, &pair, None), (&bank, g), n);
+        // no option: the stored runs' deck, word for word
+        assert_eq!(at(None, None), cr::deck(&chain, &pair, &bank, None));
+        // the gate drives on the clocks' own wave: the same deck
+        assert_eq!(at(Some(&bank), None), at(None, None));
+        // on the trapezoid: the clocks stay, the helper clamps move
+        let (plain, moved) = (at(None, None), at(Some(&trap), None));
+        let lines = |t: &str, p: &str| -> Vec<String> {
+            t.lines()
+                .filter(|l| l.starts_with(p))
+                .map(String::from)
+                .collect()
+        };
+        assert_eq!(lines(&plain, "Vph"), lines(&moved, "Vph"));
+        assert!(!lines(&plain, "Vcl").is_empty());
+        assert_ne!(lines(&plain, "Vcl"), lines(&moved, "Vcl"));
+        // the step: a comment line, and the step itself
+        assert_eq!(at(None, Some(80.0)), format!("{plain}* step ramp/80\n"));
+        assert_eq!(block_tmax(&bank, None), cr::tmax(&bank));
+        assert!((block_tmax(&bank, Some(80.0)) - 1e-7 / 80.0).abs() < 1e-24);
+    }
+
+    #[test]
+    fn a_trapezoid_rail_samples_harmonic_gate_drives_on_their_own_knots() {
+        use crate::clocks::Shape;
+        let pair = sram_pair();
+        let chain = px::chain(&Pattern::Random.waves(2));
+        let bank =
+            Timing::new(0.6, 1e-7).with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
+        let trap = bank.with_shape(Shape::Trapezoid);
+        let points = |t: &str, p: &str| {
+            t.lines()
+                .find(|l| l.starts_with(p))
+                .unwrap()
+                .matches(' ')
+                .count()
+        };
+        // rails on the trapezoid, gate drives on the bank: every source on
+        // the bank's knots (the trapezoid's own corners would miss the wave)
+        let c = deck_gates(&chain, &pair, (&trap, &bank), None);
+        let own = cr::deck(&chain, &pair, &trap, None);
+        let n = bank.knots(chain.waves()).len();
+        assert!(points(&c, "Vcl0 ") > n && points(&c, "Vph0 ") > n);
+        assert!(points(&own, "Vph0 ") < n);
+        // the rails are the trapezoid's on those knots, the clamps the bank's
+        let b = cr::deck(&chain, &pair, &bank, None);
+        let line = |t: &str, p: &str| t.lines().find(|l| l.starts_with(p)).unwrap().to_string();
+        assert_eq!(line(&c, "Vcl0 "), line(&b, "Vcl0 "));
+        assert_ne!(line(&c, "Vph0 "), line(&b, "Vph0 "));
+        // both on one wave: the code's own deck, word for word
+        assert_eq!(deck_gates(&chain, &pair, (&bank, &bank), None), b);
+    }
+
+    #[test]
+    fn the_block_window_ends_steady_because_its_sources_run_one_wave_past_it() {
+        use crate::bank_steady::{pwl_at, pwl_points};
+        use crate::clocks::Shape;
+        let pair = sram_pair();
+        let bank =
+            Timing::new(0.6, 1e-7).with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
+        let c = bank.cycle();
+        let at = |after: usize| {
+            let chain = block_chain(Pattern::Random, false, after);
+            (chain.waves(), cr::deck(&chain, &pair, &bank, None))
+        };
+        assert!(block_chain(Pattern::Random, true, 0).balanced);
+        let ((n0, d0), (n1, d1)) = (at(0), at(1));
+        // the measured cycles are 1 ..= BLOCK_WAVES (bank_cosim::block_cycles):
+        // the code's run ends with them, the longer run one cycle later
+        assert_eq!((n0, n1), (BLOCK_WAVES + 1, BLOCK_WAVES + 2));
+        // over the window's last cycle, the helper clamps and every other
+        // source are the same in both runs (to the PWL's 7-digit times):
+        // `Chain::sources` builds the clamps one pulse past the run; two
+        // driven inputs lack the next wave's pulse and move by 29.2 mV
+        let w = (BLOCK_WAVES as f64 * c, (BLOCK_WAVES + 1) as f64 * c);
+        let lines = |d: &str| -> Vec<(String, Vec<(f64, f64)>)> {
+            d.lines()
+                .filter_map(|l| Some((l.split(' ').next()?.to_string(), pwl_points(l)?)))
+                .collect()
+        };
+        let (l0, l1) = (lines(&d0), lines(&d1));
+        assert_eq!(l0.len(), l1.len());
+        let mut moved = Vec::new();
+        for ((a, p), (b, q)) in l0.iter().zip(&l1) {
+            assert_eq!(a, b);
+            let d = (0..=400)
+                .map(|k| w.0 + (w.1 - w.0) * k as f64 / 400.0)
+                .map(|t| (pwl_at(p, t) - pwl_at(q, t)).abs())
+                .fold(0.0, f64::max);
+            if d > 1e-4 {
+                moved.push((a.clone(), (1e4 * d).round() / 1e4));
+            }
+        }
+        assert_eq!(
+            moved,
+            [("Va_0h".to_string(), 0.0292), ("Vb_1h".to_string(), 0.0292)]
+        );
+        // the data of the measured waves do not change with the longer run
+        let (a, b) = (
+            Pattern::Random.waves(BLOCK_WAVES),
+            Pattern::Random.waves(BLOCK_WAVES + 1),
+        );
+        assert_eq!(a[..], b[..a.len()]);
+    }
+
+    fn sram_pair() -> crate::devices::Pair {
+        let d = |m: &str| crate::devices::Device {
+            model: m.into(),
+            l: 2.1e-8,
+            nfin: 1,
+        };
+        crate::devices::Pair {
+            nmos: d("nmos_sram"),
+            pmos: d("pmos_sram"),
+        }
+    }
 
     #[test]
     fn the_trapped_estimate_covers_the_measured_peak() {

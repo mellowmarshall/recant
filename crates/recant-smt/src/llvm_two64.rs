@@ -6,9 +6,10 @@
 //! `%v` becomes two 32-bit words, `%v.lo` (bits 0 to 31) and `%v.hi` (bits
 //! 32 to 63). The values of the form: an `i64 noundef` parameter (the two
 //! parameters `%v.lo`, `%v.hi`), and `sext i32 a to i64`, `add i64 a, b`,
-//! `mul i64 a, b`, `ashr i64 a, k` (a constant `k` from 1 to 31), `sdiv i64
-//! a, 2^k` (`k` from 1 to 31), `select i1 c, i64 a, i64 b` (both arms
-//! constants),
+//! `mul i64 a, b`, `ashr i64 a, k` (a constant `k` from 1 to 31, or 63),
+//! `sdiv i64 a, 2^k` (`k` from 1 to 31), `sdiv` and `srem i64 a, d` (#498:
+//! a constant `d` from 3 to `2^31 - 1` that is no power of two), `select i1
+//! c, i64 a, i64 b` (both arms constants),
 //! `llvm.smax.i64` and `llvm.smin.i64`, each on such values or constants;
 //! `icmp sgt i64 a, b` and `trunc i64 a to iK` (`K <= 32`) read them. Each
 //! 64-bit instruction becomes its [`Group`] of 32-bit instructions
@@ -30,7 +31,7 @@ use std::collections::BTreeSet;
 pub const REFUSED: &str = "read as two-word `i64` values: ";
 
 /// What the refusals say the form is.
-const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i32`, `add`, `mul`, `ashr` by 1 to 31, `sdiv` by 2^1 to 2^31, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt` or by `trunc` to 32 bits or fewer";
+const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i32`, `add`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt` or by `trunc` to 32 bits or fewer";
 
 /// A 64-bit instruction of the 64-bit reading and the 32-bit instructions
 /// that stand for it.

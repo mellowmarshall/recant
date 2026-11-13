@@ -208,9 +208,9 @@ pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
     let sext = "%_0.i1 = sext i32 %a to i64";
     vec![
         one(
-            "sdiv by 3",
+            "sdiv by -3",
             sdiv,
-            "%_8 = sdiv i64 %_9, 3",
+            "%_8 = sdiv i64 %_9, -3",
             "64-bit `sdiv` `%_8` outside the two-word form",
             "64-bit instruction `%_8` outside the two-word form",
         ),
@@ -225,8 +225,8 @@ pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
             "srem",
             sdiv,
             "%_8 = srem i64 %_9, 2147483648",
-            "instruction `srem`",
-            "`srem` is outside the subset",
+            "64-bit `srem` `%_8` outside the two-word form",
+            "64-bit instruction `%_8` outside the two-word form",
         ),
         one(
             "icmp sge",

@@ -7,7 +7,8 @@
 //! - `add`: the low words' sum, its carry (`icmp ult` of the sum and
 //!   `a.lo`, `zext`), the high words' sum plus the carry.
 //! - `ashr k` (`1..=31`): `lo = (a.lo >> k) | (a.hi << (32 - k))`, `hi =
-//!   a.hi >>s k`.
+//!   a.hi >>s k`; `ashr 63` (#498): the sign word `0 - (a.hi >> 31)` in
+//!   both words.
 //! - `smax` (`smin`): `a` when its high word is greater (less), signed, or
 //!   the high words are equal and its low word is greater (less),
 //!   unsigned; then a `select` per word.
@@ -19,6 +20,9 @@
 //! - `sdiv 2^k` (`1..=31`): the bias `2^k - 1` of a negative `a` (the sign
 //!   word shifted right by `32 - k`), added with its carry, then the
 //!   `ashr k` steps.
+//! - `sdiv` and `srem` by a constant `d` from 3 to `2^31 - 1` that is no
+//!   power of two (#498): a restoring division of the magnitude, one stage
+//!   per bit, then the sign (`crate::llvm_two64_div` states it).
 //! - `select c` of two constants: a mask per word, `b ^ ((0 - zext c) &
 //!   (a ^ b))` (no product: the rule table's `select` multiplies by the
 //!   condition; the mask is poison when an arm is, so an arm that is a
@@ -39,29 +43,42 @@ fn words(a: &Arg) -> Option<(Arg, Arg)> {
 }
 
 /// A group under construction for the value `v`.
-struct Grp {
+pub(crate) struct Grp {
     v: String,
     out: Vec<Ins>,
 }
 
 impl Grp {
-    fn name(&self, s: &str) -> String {
+    /// An empty group for the value `v`.
+    pub(crate) fn new(v: &str) -> Grp {
+        Grp {
+            v: v.to_string(),
+            out: Vec::new(),
+        }
+    }
+
+    /// The group's instructions, in order.
+    pub(crate) fn finish(self) -> Vec<Ins> {
+        self.out
+    }
+
+    pub(crate) fn name(&self, s: &str) -> String {
         match s {
             "" => self.v.clone(),
             s => format!("{}.{s}", self.v),
         }
     }
 
-    fn at(&self, s: &str) -> Arg {
+    pub(crate) fn at(&self, s: &str) -> Arg {
         Arg::Local(self.name(s))
     }
 
-    fn put(&mut self, s: &str, width: u32, kind: Kind) {
+    pub(crate) fn put(&mut self, s: &str, width: u32, kind: Kind) {
         let name = Some(self.name(s));
         self.out.push(Ins { name, width, kind });
     }
 
-    fn bin(&mut self, s: &str, op: &str, a: Arg, b: Arg) {
+    pub(crate) fn bin(&mut self, s: &str, op: &str, a: Arg, b: Arg) {
         self.bin_w(s, 32, op, a, b);
     }
 
@@ -75,7 +92,7 @@ impl Grp {
         self.put(s, w, kind);
     }
 
-    fn icmp(&mut self, s: &str, pred: &str, a: Arg, b: Arg) {
+    pub(crate) fn icmp(&mut self, s: &str, pred: &str, a: Arg, b: Arg) {
         let kind = Kind::Icmp {
             pred: pred.into(),
             samesign: false,
@@ -86,7 +103,7 @@ impl Grp {
         self.put(s, 1, kind);
     }
 
-    fn cast(&mut self, s: &str, op: &str, width: u32, from: u32, a: Arg) {
+    pub(crate) fn cast(&mut self, s: &str, op: &str, width: u32, from: u32, a: Arg) {
         let kind = Kind::Cast {
             op: op.into(),
             flags: Vec::new(),
@@ -140,6 +157,10 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
                     g.bin("hi", "add", g.at("t3"), g.at("t2"));
                 }
                 ("ashr", Arg::Int(k @ 1..=31)) => g.shr(("t1", "t2"), al, ah, *k),
+                ("ashr", Arg::Int(63)) => crate::llvm_two64_div::sign(&mut g, ah),
+                ("sdiv" | "srem", Arg::Int(d)) if crate::llvm_two64_div::divisor(*d) => {
+                    crate::llvm_two64_div::divide(&mut g, op == "srem", (al, ah), *d);
+                }
                 ("mul", _) => {
                     g.bin("t1", "and", al.clone(), half());
                     g.bin("t2", "lshr", al.clone(), sixteen());

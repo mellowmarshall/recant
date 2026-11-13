@@ -164,7 +164,7 @@ pub fn mul(w: u32, a: &str, b: &str) -> String {
 /// `query` with the products uninterpreted (the module documentation),
 /// or `None` when it has no product.
 pub fn abstract_products(query: &str) -> Option<String> {
-    if !query.contains("(mul") {
+    if !query.contains("(mul") && !query.contains(DMUL_HEAD) {
         return None;
     }
     let mut q = query
@@ -174,7 +174,28 @@ pub fn abstract_products(query: &str) -> Option<String> {
         let decl = format!("(declare-fun mul{w} ((_ BitVec {w}) (_ BitVec {w})) (_ BitVec {w}))");
         q = q.replace(&mul_exact(w), &decl);
     }
+    if q.contains(DMUL_HEAD) {
+        let lines: Vec<String> = q
+            .lines()
+            .map(|l| match l.starts_with(DMUL_HEAD) {
+                true => "(declare-fun dmul ((_ BitVec 128)) (_ BitVec 128))".to_string(),
+                false => l.to_string(),
+            })
+            .collect();
+        q = lines.join("\n") + "\n";
+    }
     Some(q)
+}
+
+/// The start of the definition of `dmul`, the product by a constant of a
+/// 128-bit word ([`dmul_exact`]).
+const DMUL_HEAD: &str = "(define-fun dmul ((x (_ BitVec 128))) (_ BitVec 128) ";
+
+/// The definition of `(dmul x)`, `x * d` at 128 bits (#498, the 64-bit
+/// division's plan, `crate::lift_two64_div`): [`abstract_products`] makes
+/// it uninterpreted, as it does the product functions.
+pub fn dmul_exact(d: u64) -> String {
+    format!("{DMUL_HEAD}(bvmul x {}))", lit(128, d))
 }
 
 /// `query` with constant-table equality premises (`:named pre_table_<k>`)

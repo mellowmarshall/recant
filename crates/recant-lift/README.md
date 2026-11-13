@@ -101,6 +101,26 @@ read-only `&[T]` parameters (`Slice`, #471).
   edges, the rounding ties and the carries into the high word among them;
   369 pairs for the product, every pair of 13 edge words among them), and
   on core.bend at 4 starts each.
+- **The 64-bit division by a constant (#498, `src/two64_div.rs`).** In
+  the two-word form, `sdiv` and `srem i64 a, d` for a constant `d` from 3
+  to `2^31 - 1` that is no power of two, and `ashr i64 a, 63` (the sign
+  word in both words). The group: the magnitude `|a|` (with the carry of
+  its low word), a restoring division of `|a|` one bit per stage from bit
+  `63 - k0` (`k0 = bits(d) - 1`; each stage `y = fshl r, s, 1`, `g = icmp
+  uge y, d`, `m = sext g`, `r' = y - (m & d)`, and for `sdiv` `q' = fshl
+  q, m, 1`), then the result negated when `a < 0`. No `udiv`: a 32-bit
+  `udiv` by a constant is a restoring division in the lifted program and
+  `bvudiv` in the reading, which Z3 does not link. The real program is
+  `q16::wrap_angle` (`div_euclid` by `2 PI = 411,774`: 46 stages; 643
+  compute statements, 533 ancillas, 1,287 R-MIR instructions, 19,242
+  PISA-T words): it runs equal to the workload's function on the R-MIR
+  interpreter and the emulator, forward and backward, at 233 inputs (each
+  multiple of `2 PI` that `a + PI` reaches at the ends of `i32` and around
+  0, minus `PI`, with ±1 and ±2; the ends of `i32`; 0 and ±`PI`; 200 other
+  words), and on core.bend at 4 starts (`tests/two64_div.rs`). Refused by
+  name: `srem` by `2^k`, a negative divisor or one of `2^31` or more, a
+  divisor that is a value, `ashr` by 32 to 62. The re-scan of the 900 real
+  functions: 899 rows byte-identical, `wrap_angle` lifts.
 - Types `i1`, `i8`, `i16`, `i32`. A value of width `w` is held in a 32-bit
   word, zero-extended; each operator that can carry past bit `w - 1` is
   masked (`ops` gives every rule). The inputs must be zero-extended too:

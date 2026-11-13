@@ -10,6 +10,8 @@
 //!        v.t3 = add a.hi, b.hi;  v.hi = add v.t3, v.t2
 //! ashr k (1..=31):  v.t1 = lshr a.lo, k;  v.t2 = shl a.hi, 32 - k
 //!        v.lo = or v.t1, v.t2;  v.hi = ashr a.hi, k
+//! ashr 63, sdiv and srem by d (3 to 2^31 - 1, no power of two): #498,
+//!        `crate::two64_div`
 //! smax (smin: slt, ult):  v.t1 = icmp sgt a.hi, b.hi;  v.t2 = icmp eq a.hi, b.hi
 //!        v.t3 = icmp ugt a.lo, b.lo;  v.t4 = and v.t2, v.t3;  v.t5 = or v.t1, v.t4
 //!        v.lo = select v.t5, a.lo, b.lo;  v.hi = select v.t5, a.hi, b.hi
@@ -38,14 +40,14 @@ pub(crate) enum Wide {
 }
 
 impl Wide {
-    fn lo(&self) -> Operand {
+    pub(crate) fn lo(&self) -> Operand {
         match self {
             Wide::Local(n) => Operand::Local(format!("{n}.lo")),
             Wide::Const(k) => Operand::Const(*k as u32),
         }
     }
 
-    fn hi(&self) -> Operand {
+    pub(crate) fn hi(&self) -> Operand {
         match self {
             Wide::Local(n) => Operand::Local(format!("{n}.hi")),
             Wide::Const(k) => Operand::Const((*k >> 32) as u32),
@@ -54,28 +56,28 @@ impl Wide {
 }
 
 /// A group's values: `v.<s>`, and its instructions.
-struct G {
+pub(crate) struct G {
     v: String,
     out: Vec<Inst>,
 }
 
 impl G {
-    fn new(v: &str) -> G {
+    pub(crate) fn new(v: &str) -> G {
         G {
             v: v.to_string(),
             out: Vec::new(),
         }
     }
 
-    fn n(&self, s: &str) -> String {
+    pub(crate) fn n(&self, s: &str) -> String {
         format!("{}.{s}", self.v)
     }
 
-    fn l(&self, s: &str) -> Operand {
+    pub(crate) fn l(&self, s: &str) -> Operand {
         Operand::Local(self.n(s))
     }
 
-    fn push(&mut self, s: &str, width: u32, arg_width: u32, op: Op) {
+    pub(crate) fn push(&mut self, s: &str, width: u32, arg_width: u32, op: Op) {
         let name = match s {
             "" => self.v.clone(),
             s => self.n(s),
@@ -89,11 +91,11 @@ impl G {
         });
     }
 
-    fn bin(&mut self, s: &str, b: Bin, x: Operand, y: Operand) {
+    pub(crate) fn bin(&mut self, s: &str, b: Bin, x: Operand, y: Operand) {
         self.push(s, 32, 32, Op::Bin(b, x, y));
     }
 
-    fn cmp(&mut self, s: &str, p: Pred, x: Operand, y: Operand) {
+    pub(crate) fn cmp(&mut self, s: &str, p: Pred, x: Operand, y: Operand) {
         self.push(s, 1, 32, Op::Icmp(p, x, y));
     }
 
@@ -107,7 +109,7 @@ impl G {
         self.bin("hi", Bin::Ashr, y, Operand::Const(k));
     }
 
-    fn done(self) -> Option<Vec<Inst>> {
+    pub(crate) fn done(self) -> Option<Vec<Inst>> {
         Some(self.out)
     }
 }

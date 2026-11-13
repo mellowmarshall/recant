@@ -401,6 +401,10 @@ pub(crate) fn read_at(
         .position(|l| l.starts_with("define ") && symbol(l) == Some(symbol_name))
         .ok_or_else(|| format!("no function @{symbol_name}"))?;
     let head = lines[at];
+    let end = lines[at + 1..]
+        .iter()
+        .position(|l| l.starts_with('}'))
+        .map_or(lines.len(), |e| at + 2 + e);
     let sym_at = head.find('@').ok_or("no symbol")?;
     let ret_range = range(&head[..sym_at])?;
     let open =
@@ -419,6 +423,13 @@ pub(crate) fn read_at(
     }
     crate::llvm_slice::check_options(slices, mem.slices())?;
     let ptrs = crate::llvm_slice_ptr::State::analyze(at, body, &mem.slice_arrays())?;
+    // after the parameters, as the lifter: a function `llvm_alloca` rewrites
+    // passes its gate (an allow list, `crate::llvm_gate`) before any body
+    // line is read, then every function the rule of one name (#503)
+    let (rewritten, left) = crate::llvm_alloca::rewrite(head, &lines[at + 1..end], at + 2)?;
+    if let Some(x) = crate::llvm_names::twice(head, &lines[at + 1..end]) {
+        return Err(format!("`%{x}` is defined twice"));
+    }
     let (mut writes, mut rets) = (crate::llvm_ret::Writes::default(), None::<Vec<u32>>);
     let mut blocks = Vec::new();
     let mut cur: Option<(String, Vec<Phi>, Vec<Ins>)> = None;
@@ -426,8 +437,12 @@ pub(crate) fn read_at(
     // the panic blocks (label, callee), and the current block's call of a
     // `noreturn` function
     let (mut panics, mut called): (Vec<(String, String)>, Option<String>) = (Vec::new(), None);
-    for (k, raw) in lines[at + 1..].iter().enumerate() {
-        let n = at + k + 2;
+    let why = |n: usize, e: String| match left.get(&n) {
+        Some(w) => format!("{e} ({w})"),
+        None => e,
+    };
+    for (n, raw) in rewritten.iter() {
+        let (n, raw) = (*n, raw.as_str());
         if raw.starts_with('}') {
             if cur.is_some() {
                 return Err(format!("line {n}: a block without a terminator"));
@@ -459,7 +474,12 @@ pub(crate) fn read_at(
             };
             return Ok(func);
         }
-        let text = clean(raw);
+        // the line as LLVM's grammar reads it: a tail of anything but
+        // metadata attachments is refused (`crate::llvm_tail`, #503)
+        let text = crate::llvm_tail::text(raw)
+            .map_err(|e| format!("line {n}: {e}"))?
+            .trim()
+            .to_string();
         if text.is_empty() || text.starts_with("#dbg_") {
             continue;
         }
@@ -525,7 +545,7 @@ pub(crate) fn read_at(
                     "line {n}: {w} in a block that branches, not the block that returns"
                 ));
             }
-            _ => crate::llvm_line::line_with(&text, allow_64).map_err(line_err)?,
+            _ => crate::llvm_line::line_with(&text, allow_64).map_err(|e| why(n, line_err(e)))?,
         };
         if called.is_some() && !matches!(read, crate::llvm_line::Line::Unreachable) {
             return Err(format!(
@@ -535,9 +555,8 @@ pub(crate) fn read_at(
         match read {
             crate::llvm_line::Line::Call(f) if noreturn.contains(&f) => called = Some(f),
             crate::llvm_line::Line::Call(f) => {
-                return Err(format!(
-                    "line {n}: a call of @{f}, not an intrinsic or `noreturn`"
-                ));
+                let e = format!("line {n}: a call of @{f}, not an intrinsic or `noreturn`");
+                return Err(why(n, e));
             }
             crate::llvm_line::Line::Unreachable => {
                 let f = called
@@ -573,13 +592,6 @@ pub(crate) fn read_at(
         }
     }
     Err(format!("@{symbol_name} has no closing brace"))
-}
-
-/// A line without its comment and its metadata attachments.
-fn clean(raw: &str) -> String {
-    let t = raw.split(';').next().unwrap_or_default();
-    let t = t.split(", !").next().unwrap_or_default();
-    t.trim().to_string()
 }
 
 fn param(p: &str, allow_64: bool) -> Result<Param, String> {

@@ -10,16 +10,15 @@ use recant_spice::bank_cosim::Pattern;
 use recant_spice::bank_cosim_jobs::{Ctx, block_of};
 use recant_spice::bank_even::{self as be, EVENS};
 use recant_spice::bank_margin::{self as bm, Error, RAMPS};
+use recant_spice::bank_one_mhz::{self as om, CM, CYCLES, STEADY, cases};
 use recant_spice::bank_phases::{self as ph, Drivers};
-use recant_spice::bank_relock::READING_ERROR;
 use recant_spice::bank_slow_cost as cost;
-use recant_spice::bank_trap_cap::{self as tc, BIAS_12_PCT, CONTACT_OHM_FIN, CapAct, PREBIAS_PPM};
-use recant_spice::bank_trap_cap_run::{self as tcr, CapTrapped, TrapCapCycle};
+use recant_spice::bank_trap_cap::{self as tc, CONTACT_OHM_FIN, CapAct};
+use recant_spice::bank_trap_cap_run::TrapCapCycle;
 use recant_spice::bank_trap_corners::{self as tco, CORNER_SAFE_BANK, TrappedEnv};
 use recant_spice::bank_trap_g::{self as tg, GBase, RailGs};
 use recant_spice::bank_trap_rails::{self as rl, Steady};
-use recant_spice::bank_trap_run::{self as tr, TrapCycle, Trapped};
-use recant_spice::bank_trap_trim::Trim;
+use recant_spice::bank_trap_run::TrapCycle;
 use recant_spice::clocks::{Shape, TICKS};
 use recant_spice::harmonic::Even;
 use recant_spice::s2lal_cache::Cache;
@@ -33,25 +32,10 @@ const RESIDUAL_PCT: f64 = 5.5;
 const RESIDUAL_ABS_V: f64 = 6e-6;
 const LOSS_FRAC: f64 = 0.035;
 
-const CM: f64 = 100e-15;
-const CYCLES: usize = 3072;
-const STEADY: usize = 512;
-const SEED_BASE: u64 = 0x478;
 /// At most 2 ngspice runs at once (this host's memory rule).
 const WORKERS: usize = 2;
 /// Source orders of the ideal-trap base per rail (#486: 3; 1 here, Left).
 const IDEAL_SEEDS: u64 = 1;
-const NEG1: &str = "1MHz -286+25%";
-const POS1: &str = "1MHz +286+25% dir";
-
-/// The two `G` cases of #491 at `1 MHz`: `(tag, drift ppm, trim)`.
-fn cases() -> [(&'static str, f64, tc::CapTrim); 2] {
-    let (b, p) = (BIAS_12_PCT, PREBIAS_PPM);
-    [
-        (NEG1, -286.0, tco::directional_trim(-286.0, 0.25, b, 0.0)),
-        (POS1, 286.0, tco::directional_trim(286.0, 0.25, b, p)),
-    ]
-}
 
 /// One run: a switched-`C_L` run `(case, rail, seed)` or a `0 ppm`
 /// ideal-trap run `(rail, seed)`.
@@ -91,41 +75,8 @@ fn jobs(order: &[usize]) -> Vec<Job> {
 
 fn run_job(e: &TrappedEnv, j: Job) -> Result<Got, String> {
     match j {
-        Job::Cap(ci, ph, seed) => {
-            let (_, ppm, trim) = cases()[ci];
-            let r = CapTrapped {
-                tools: e.ctx.bench.tools(),
-                nmos: &e.ctx.bench.setup.pair.nmos,
-                sw: &e.sw,
-                temp: e.ctx.bench.setup.temp,
-                design: &e.trapped,
-                timing: &e.ctx.timing,
-                ph,
-                split: &e.reduced[ph],
-                source: &e.sources[ph],
-                bank: e.bank,
-                trim,
-            };
-            let seq = tr::order(e.sources[ph].len(), CYCLES, SEED_BASE + seed);
-            tcr::run(&r, e.ctx.cond, ppm, &seq, STORE.as_ref()).map(Got::Cap)
-        }
-        Job::Ideal(ph, seed) => {
-            let r = Trapped {
-                tools: e.ctx.bench.tools(),
-                temp: e.ctx.bench.setup.temp,
-                design: &e.trapped,
-                timing: &e.ctx.timing,
-                ph,
-                split: &e.reduced[ph],
-                source: &e.sources[ph],
-                trim: Some(Trim {
-                    err: READING_ERROR,
-                    rs: 0.0,
-                }),
-            };
-            let seq = tr::order(e.sources[ph].len(), CYCLES, 0x426 + seed);
-            tr::run(&r, 0.0, &seq, STORE.as_ref()).map(Got::Ideal)
-        }
+        Job::Cap(ci, ph, seed) => om::cap_run(e, (ci, ph, seed), STORE.as_ref()).map(Got::Cap),
+        Job::Ideal(ph, seed) => om::ideal_run(e, ph, seed, STORE.as_ref()).map(Got::Ideal),
     }
 }
 
@@ -217,8 +168,7 @@ fn one_mhz_eight_rails_in_spice() {
                 let code = tc::pick_code(&e.trapped, e.bank, &e.sw, ppm, trim);
                 let act = CapAct::new(e.bank, &e.sw, code);
                 let pl = tc::drifted_plant(&e.trapped, ppm, trim.prebias_ppm);
-                let tcy: Vec<_> = cy.iter().map(TrapCapCycle::as_trap_cycle).collect();
-                let sd = rl::steady(&tcy, STEADY);
+                let sd = om::steady_of(cy);
                 let (raw, gm) = e.model_phasors(&pl, act, ph);
                 for (q, (sm, gq)) in sd.mean.iter().zip(&gm).enumerate() {
                     let dp = 100.0 * (sm.abs() / gq.abs() - 1.0);
@@ -327,15 +277,7 @@ fn one_mhz_eight_rails_in_spice() {
 
     // the 8-rail SPICE vectors per case (largest k = 2 over seeds), the
     // 8-rail SPICE loss less the SPICE ideal-trap base
-    let es = |ci: usize, worst: bool| -> [Even; TICKS] {
-        std::array::from_fn(|p| {
-            let v: Vec<[Cx; 3]> = st[ci][p]
-                .iter()
-                .map(|x| if worst { x.worst } else { x.mean })
-                .collect();
-            be::even_of(rl::largest(&v), vdd)
-        })
-    };
+    let es = |ci: usize, worst: bool| -> [Even; TICKS] { om::vectors(&st[ci], worst, vdd) };
     let extra = |ci: usize| -> f64 {
         (0..TICKS)
             .map(|p| loss[ci][p].iter().sum::<f64>() / loss[ci][p].len() as f64)

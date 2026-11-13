@@ -16,6 +16,7 @@ use crate::bank_cosim_run::BLOCK_WAVES;
 use crate::bank_cosim_sched::block_peak;
 use crate::bank_cosim_wire as wire;
 use crate::clocks::TICKS;
+use crate::deck::Tools;
 use crate::lal2_chain::{Kind, Op};
 use crate::lal2_chain_run as cr;
 use crate::lal2_prefix as px;
@@ -89,8 +90,8 @@ fn phase_of(src: &str) -> Option<usize> {
 /// The store key of the taps of deck `body` (pattern `name`) at `cond`
 /// with the library at `models`: the deck and, for a corner or a card that
 /// is not kept, the card ([`crate::bank_cosim_jobs::cond_deck`], issue #494).
-pub fn taps_key(models: &Path, cond: Cond, name: &str, body: &str) -> Result<String, String> {
-    let key_body = crate::bank_cosim_jobs::cond_deck(models, cond, body)?;
+pub fn taps_key(tools: &Tools, cond: Cond, name: &str, body: &str) -> Result<String, String> {
+    let key_body = crate::bank_cosim_jobs::cond_deck(tools, cond, body)?;
     Ok(wire::key("even-taps", name, &key_body))
 }
 
@@ -104,7 +105,7 @@ pub fn taps(cx: &Ctx, dir: &Path, p: Pattern) -> Result<Vec<Tap>, String> {
     let body = cr::deck(&chain, pair, t, Some(&cx.wiring));
     let path = dir.join(format!(
         "{}.tsv",
-        taps_key(&cx.bench.tools().models, cx.cond, p.name(), &body)?
+        taps_key(cx.bench.tools(), cx.cond, p.name(), &body)?
     ));
     let built = chain.build(pair, Some(&cx.wiring));
     let info = |unit: &str| {
@@ -192,12 +193,17 @@ mod tests {
     fn a_refit_card_moves_the_even_taps_key() {
         let dir = std::env::temp_dir().join(format!("recant-taps-key-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (a, b) = (dir.join("a.lib"), dir.join("b.lib"));
-        std::fs::write(&a, crate::bank_card_key::sample_card(1.80)).unwrap();
-        std::fs::write(&b, crate::bank_card_key::sample_card(1.81)).unwrap();
-        let k = |m: &Path| taps_key(m, Cond::TYPICAL, "random", "deck\n").unwrap();
+        use crate::bank_card_key::{sample_card, sample_tools};
+        let a = sample_tools(&dir, "a", &sample_card(1.80), b"osdi");
+        let b = sample_tools(&dir, "b", &sample_card(1.81), b"osdi");
+        let k = |t: &Tools| taps_key(t, Cond::TYPICAL, "random", "deck\n").unwrap();
         assert_ne!(k(&a), k(&b));
         assert_ne!(k(&a), wire::key("even-taps", "random", "deck\n"));
+        // another BSIM-CMG binary with the same card moves the key (#502)
+        assert_ne!(
+            k(&a),
+            k(&sample_tools(&dir, "c", &sample_card(1.80), b"osdi 2"))
+        );
     }
 
     #[test]

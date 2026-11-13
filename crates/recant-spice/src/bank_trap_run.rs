@@ -115,12 +115,24 @@ pub fn key(text: &str, ppm: f64, temp: f64) -> String {
 
 /// [`key`] with the TT card at `models` when it is not a kept card
 /// ([`crate::bank_card_key::keyed`], issue #494): the deck and the card.
-pub fn card_key(text: &str, models: &Path, ppm: f64, temp: f64) -> Result<String, String> {
-    let card = std::fs::read_to_string(models).map_err(|e| format!("{}: {e}", models.display()))?;
-    Ok(match crate::bank_card_key::keyed(&card) {
+pub fn card_key(text: &str, tools: &Tools, ppm: f64, temp: f64) -> Result<String, String> {
+    let card = crate::bank_card_key::model_text(tools)?;
+    Ok(card_key_with(text, &card, ppm, temp))
+}
+
+/// The model text of `r`'s tools that its segments' keys hold, read once
+/// per run ([`card_key_with`]; issues #494, #502).
+pub fn stored_card(r: &Trapped) -> Result<String, String> {
+    crate::bank_card_key::model_text(r.tools)
+}
+
+/// [`card_key`] with the model text `card` read
+/// ([`crate::bank_card_key::model_text`]).
+pub fn card_key_with(text: &str, card: &str, ppm: f64, temp: f64) -> String {
+    match crate::bank_card_key::keyed(card) {
         None => key(text, ppm, temp),
         Some(c) => key(&format!("{text}{c}"), ppm, temp),
-    })
+    }
 }
 
 /// The rail as the reduced deck has it: the block copies' equivalent
@@ -325,14 +337,11 @@ fn segment(
     ppm: f64,
     seq: &[usize],
     state: Option<&[(String, f64)]>,
-    dir: &Path,
+    (card, dir): (&str, &Path),
 ) -> Result<Segment, String> {
     let d = r.design;
     let text = segment_deck(r, ppm, seq, state);
-    let path = dir.join(format!(
-        "{}.txt",
-        card_key(&text, &r.tools.models, ppm, r.temp)?
-    ));
+    let path = dir.join(format!("{}.txt", card_key_with(&text, card, ppm, r.temp)));
     let names = states(d, r.ph);
     let traps = loss_traps(r, ppm);
     if let Some(hit) = std::fs::read_to_string(&path)
@@ -404,10 +413,12 @@ fn segment(
 /// through the store `dir`.
 pub fn run(r: &Trapped, ppm: f64, seq: &[usize], dir: &Path) -> Result<Vec<TrapCycle>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // the model text once per run (the binary is about 1.2 MB)
+    let card = stored_card(r)?;
     let mut state: Option<Vec<(String, f64)>> = None;
     let mut all = Vec::with_capacity(seq.len());
     for s in seq.chunks(SEGMENT) {
-        let (got, end) = segment(r, ppm, s, state.as_deref(), dir)?;
+        let (got, end) = segment(r, ppm, s, state.as_deref(), (&card, dir))?;
         all.extend(got);
         state = Some(end);
     }

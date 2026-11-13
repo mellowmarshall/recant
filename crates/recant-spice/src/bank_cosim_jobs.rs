@@ -16,6 +16,7 @@ use crate::bank_cosim_wire as wire;
 use crate::bank_loop::{self, Gains};
 use crate::bank_trace::Stage;
 use crate::clocks::{TICKS, Timing};
+use crate::deck::Tools;
 use crate::lal2_chain::Wiring;
 use crate::lal2_chain_jobs::wiring;
 use crate::lal2_chain_run::{self as cr, Outcome};
@@ -44,9 +45,10 @@ pub struct Block {
 /// The store-key text of `deck` at `cond`: the deck itself at
 /// [`Cond::TYPICAL`] with a kept card (so the runs stored before #494 still
 /// replay), else the deck with the temperature and the model card appended
-/// (a corner, or a refit `TT` card: [`crate::bank_card_key::at`]).
-pub fn cond_deck(models: &Path, cond: Cond, deck: &str) -> Result<String, String> {
-    Ok(match crate::bank_card_key::at(models, cond)? {
+/// (a corner, or a refit `TT` card or another BSIM-CMG binary:
+/// [`crate::bank_card_key::at`]).
+pub fn cond_deck(tools: &Tools, cond: Cond, deck: &str) -> Result<String, String> {
+    Ok(match crate::bank_card_key::at(tools, cond)? {
         None => deck.to_string(),
         // the corner is in the card's text; the format is the stored runs' key
         Some(card) => format!("{deck}\n* temp {}\n{card}", cond.temp),
@@ -65,7 +67,7 @@ pub(crate) fn block_job<'a>(
     let mut chain = px::chain(&p.waves(BLOCK_WAVES));
     chain.balanced = balanced;
     let body = cr::deck(&chain, &b.setup.pair, t, Some(w));
-    let key_deck = cond_deck(&b.tools().models, cond, &body)?;
+    let key_deck = cond_deck(b.tools(), cond, &body)?;
     Ok(Job {
         key: wire::key("block", p.name(), &key_deck),
         names: cr::unit_names(&chain),
@@ -171,11 +173,7 @@ pub(crate) fn cosim_job<'a>(
         .iter()
         .flat_map(|&ph| bank_loop::columns(d, ph))
         .collect();
-    let all = cond_deck(
-        &b.tools().models,
-        cx.cond,
-        &format!("{body}{}{}", steer.0, steer.1),
-    )?;
+    let all = cond_deck(b.tools(), cx.cond, &format!("{body}{}{}", steer.0, steer.1))?;
     Ok(Job {
         key: wire::key("cosim", &format!("{} {tag} {waves}", p.name()), &all),
         names: cr::unit_names(&chain),

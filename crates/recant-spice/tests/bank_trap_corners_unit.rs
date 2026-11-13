@@ -79,11 +79,21 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
+/// Tools with the card at `models` and, beside a card in a scratch
+/// directory, a stand-in BSIM-CMG binary (`<card>.osdi`; the keys read it
+/// since #502).
 fn tools_with(models: PathBuf) -> Tools {
+    let osdi = models.with_extension("osdi");
+    if models
+        .parent()
+        .is_some_and(|d| d.is_dir() && d.starts_with(env!("CARGO_TARGET_TMPDIR")))
+    {
+        std::fs::write(&osdi, b"stand-in binary").unwrap();
+    }
     Tools {
         ngspice: "/nonexistent/ngspice".into(),
         lib_dir: "".into(),
-        osdi: "".into(),
+        osdi,
         models,
     }
 }
@@ -262,13 +272,15 @@ fn block_keys_hold_the_corner_card_off_typical() {
     // TT 25 °C with a card off the kept list (#494): the key holds the
     // card, so a refit card is another key (a kept card keeps the deck's
     // own text: `bank_card_key`'s tests and the store replays)
+    let (tt, refit, missing) = (tools_with(tt), tools_with(refit), tools_with(missing));
+    let (ss, ff) = (tools_with(ss), tools_with(ff));
     let typ = cond_deck(&tt, Cond::TYPICAL, "deck").unwrap();
-    assert!(typ.starts_with("deck\n* temp 25\n") && typ.ends_with(&sample_card(1.80)));
+    assert!(typ.starts_with("deck\n* temp 25\n") && typ.contains(&sample_card(1.80)));
     assert_ne!(typ, cond_deck(&refit, Cond::TYPICAL, "deck").unwrap());
     assert!(cond_deck(&missing, Cond::TYPICAL, "deck").is_err());
-    let at = |corner, temp, m: &Path| cond_deck(m, Cond { corner, temp }, "deck").unwrap();
+    let at = |corner, temp, m: &Tools| cond_deck(m, Cond { corner, temp }, "deck").unwrap();
     let hot = at("SS", 125.0, &ss);
-    assert!(hot.contains("* temp 125\n") && hot.ends_with("card SS\n"));
+    assert!(hot.contains("* temp 125\n") && hot.contains("card SS\n"));
     assert_ne!(hot, at("SS", -40.0, &ss));
     assert_ne!(hot, at("FF", 125.0, &ff));
     assert!(
@@ -328,11 +340,13 @@ fn an_ss_and_a_tt_run_at_one_temperature_and_code_never_share_a_key() {
     std::fs::write(&ss, "card SS\n").unwrap();
     let at = |corner, temp| Cond { corner, temp };
     // TT 25 °C reads its card (#494): a card off the kept list is keyed
-    assert!(corner_card(&dir.join("none.lib"), Cond::TYPICAL).is_err());
+    let none = tools_with(dir.join("none.lib"));
+    assert!(corner_card(&none, Cond::TYPICAL).is_err());
     let refit = dir.join("refit.lib");
     std::fs::write(&refit, sample_card(1.81)).unwrap();
+    let (tt, ss, refit) = (tools_with(tt), tools_with(ss), tools_with(refit));
     let deck = "same deck text, same code\n";
-    let key_at = |models: &Path, cond: Cond| {
+    let key_at = |models: &Tools, cond: Cond| {
         let card = corner_card(models, cond).unwrap();
         segment_key(deck, card.as_deref(), -286.0, cond.temp)
     };
@@ -341,7 +355,7 @@ fn an_ss_and_a_tt_run_at_one_temperature_and_code_never_share_a_key() {
     // a changed TT card changes the key; neither is the kept card's key
     assert_ne!(key_at(&tt, Cond::TYPICAL), key_at(&refit, Cond::TYPICAL));
     assert_ne!(key_at(&tt, Cond::TYPICAL), key(deck, -286.0, 25.0));
-    assert!(corner_card(&dir.join("none.lib"), at("SS", 25.0)).is_err());
+    assert!(corner_card(&none, at("SS", 25.0)).is_err());
 }
 
 #[test]
@@ -350,16 +364,17 @@ fn the_ideal_trap_key_holds_a_refit_typical_card() {
     let (a, b) = (dir.join("a.lib"), dir.join("b.lib"));
     std::fs::write(&a, sample_card(1.80)).unwrap();
     std::fs::write(&b, sample_card(1.81)).unwrap();
-    let k = |m: &Path| tr::card_key("deck\n", m, 0.0, 25.0).unwrap();
+    let (a, b) = (tools_with(a), tools_with(b));
+    let k = |m: &Tools| tr::card_key("deck\n", m, 0.0, 25.0).unwrap();
     // a card off the kept list is in the key: two cards, two keys, and
     // neither is the kept card's key (the deck's alone)
     assert_ne!(k(&a), k(&b));
     assert_ne!(k(&a), tr::key("deck\n", 0.0, 25.0));
-    assert_eq!(
-        k(&a),
-        tr::key(&format!("deck\n{}", sample_card(1.80)), 0.0, 25.0)
-    );
-    assert!(tr::card_key("deck\n", &dir.join("none.lib"), 0.0, 25.0).is_err());
+    let text = recant_spice::bank_card_key::model_text(&a).unwrap();
+    assert!(text.starts_with(&sample_card(1.80)));
+    assert_eq!(k(&a), tr::key(&format!("deck\n{text}"), 0.0, 25.0));
+    let none = tools_with(dir.join("none.lib"));
+    assert!(tr::card_key("deck\n", &none, 0.0, 25.0).is_err());
 }
 
 #[test]

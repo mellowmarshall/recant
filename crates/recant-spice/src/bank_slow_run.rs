@@ -224,6 +224,12 @@ pub fn card_stored(p: &Plant, c: &Case, text: &str, card: &str, dir: &Path) -> s
     }
 }
 
+/// The model text of `p`'s tools that its segments' keys hold, read once
+/// per run ([`card_stored`]; issues #494, #502).
+pub fn stored_card(p: &Plant) -> Result<String, String> {
+    crate::bank_card_key::model_text(p.tools)
+}
+
 /// One segment's cycles (absolute cycle `first` on) and end state: run, or
 /// read from the store `dir`.
 fn segment(
@@ -231,13 +237,12 @@ fn segment(
     c: &Case,
     j: &Drive,
     (first, state): (usize, Option<&[(String, f64)]>),
-    dir: &Path,
+    (card, dir): (&str, &Path),
 ) -> Result<Segment, String> {
     let text = segment_deck(p, c, j, state);
-    // the TT card when it is not a kept card (issue #494)
-    let m = &p.tools.models;
-    let card = std::fs::read_to_string(m).map_err(|e| format!("{}: {e}", m.display()))?;
-    let path = card_stored(p, c, &text, &card, dir);
+    // the TT card when it is not a kept card (issue #494), and the binary
+    // when it is not the kept one (#502)
+    let path = card_stored(p, c, &text, card, dir);
     let names = states(p.design, p.ph);
     if let Some(hit) = std::fs::read_to_string(&path)
         .ok()
@@ -384,8 +389,9 @@ pub fn run_held(
     let mut sched = Stepper::new(*hold);
     let mut state: Option<Vec<(String, f64)>> = None;
     let mut all = Vec::new();
+    let card = stored_card(p)?;
     for first in (0..cycles).step_by(SEGMENT) {
-        let (got, end) = segment(p, c, &drive, (first, state.as_deref()), dir)?;
+        let (got, end) = segment(p, c, &drive, (first, state.as_deref()), (&card, dir))?;
         for (i, y) in got.iter().enumerate() {
             let n = first + i;
             for (j, v) in y.strobed.iter().enumerate() {

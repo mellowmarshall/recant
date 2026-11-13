@@ -269,6 +269,19 @@ pub fn switch_deck(tools: &Tools, nmos: &Device, rc: f64, vdd: f64, temp: f64) -
     )
 }
 
+/// The store spec of a switch measurement: the device, the contact
+/// resistance, the supply, the temperature, the frequency and, for a card
+/// that is not kept, the card's fingerprint (issue #494).
+pub fn switch_spec(nmos: &Device, rc: f64, vdd: f64, temp: f64, card: &str) -> String {
+    let spec = format!(
+        "{} {:e} {rc:e} {vdd:e} {temp:e} {:e}",
+        nmos.model,
+        nmos.l,
+        tgate_cap::FREQ
+    );
+    spec + &crate::bank_card_key::suffix(card)
+}
+
 /// Measure [`SwitchUnit`] on calibrated ASAP7 BSIM-CMG OSDI cards (cached in `dir`).
 pub fn measure_switch(
     tools: &Tools,
@@ -278,12 +291,9 @@ pub fn measure_switch(
     temp: f64,
     dir: Option<&Path>,
 ) -> Result<SwitchUnit, String> {
-    let spec = format!(
-        "{} {:e} {rc:e} {vdd:e} {temp:e} {:e}",
-        nmos.model,
-        nmos.l,
-        tgate_cap::FREQ
-    );
+    let card = std::fs::read_to_string(&tools.models)
+        .map_err(|e| format!("{}: {e}", tools.models.display()))?;
+    let spec = switch_spec(nmos, rc, vdd, temp, &card);
     let cp = dir.map(|d| {
         d.join(format!(
             "{}.txt",

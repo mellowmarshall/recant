@@ -42,15 +42,15 @@ pub struct Block {
 }
 
 /// The store-key text of `deck` at `cond`: the deck itself at
-/// [`Cond::TYPICAL`] (so the runs stored before #491 still replay), else the
-/// deck with the temperature and the corner's model card appended.
+/// [`Cond::TYPICAL`] with a kept card (so the runs stored before #494 still
+/// replay), else the deck with the temperature and the model card appended
+/// (a corner, or a refit `TT` card: [`crate::bank_card_key::at`]).
 pub fn cond_deck(models: &Path, cond: Cond, deck: &str) -> Result<String, String> {
-    if cond == Cond::TYPICAL {
-        return Ok(deck.to_string());
-    }
-    let card = std::fs::read_to_string(models).map_err(|e| format!("{}: {e}", models.display()))?;
-    // the corner is in the card's text; the format is the stored runs' key
-    Ok(format!("{deck}\n* temp {}\n{card}", cond.temp))
+    Ok(match crate::bank_card_key::at(models, cond)? {
+        None => deck.to_string(),
+        // the corner is in the card's text; the format is the stored runs' key
+        Some(card) => format!("{deck}\n* temp {}\n{card}", cond.temp),
+    })
 }
 
 /// The block job of pattern `p` at `cond` (`balanced`: the data-balanced

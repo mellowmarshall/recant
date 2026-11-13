@@ -218,6 +218,12 @@ fn key(t: &Timing) -> String {
     )
 }
 
+/// The cache key of a run at timing `t` on the bench's card `card`:
+/// [`key`] and, for a card that is not kept, its fingerprint (issue #494).
+pub fn card_key(t: &Timing, card: &str) -> String {
+    key(t) + &crate::bank_card_key::suffix(card)
+}
+
 /// Every run at the ramps `ramps`: the trapezoid and each of
 /// [`Error::all`], through the cache `dir/margin.tsv`; the runs that are
 /// not cached run at once, each admitted by the process's ngspice budget.
@@ -241,16 +247,19 @@ pub fn measure_jobs(
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let cache = Mutex::new(Cache::open(Some(dir.join("margin.tsv")))?);
     let b = Bench::load(tools, FLAVOR)?.of_family(Family::Lal2);
+    // the bench's card when it is not a kept card (issue #494)
+    let models = &b.tools().models;
+    let card = std::fs::read_to_string(models).map_err(|e| format!("{}: {e}", models.display()))?;
     const MISS: &str = "not cached";
     std::thread::scope(|s| {
         let hs: Vec<_> = jobs
             .iter()
             .map(|&(ramp, error)| {
-                let (b, cache) = (&b, &cache);
+                let (b, cache, card) = (&b, &cache, &card);
                 s.spawn(recant_meter::carry(move || {
                     let shape = error.map_or(Shape::Trapezoid, Error::shape);
                     let t = Timing::new(VDD, ramp).with_shape(shape);
-                    let k = key(&t);
+                    let k = card_key(&t, card);
                     let lock = || cache.lock().expect("the cache");
                     let hit = lock().outcome(&k, || Err(MISS.into()));
                     let outcome = match hit {
@@ -349,6 +358,16 @@ pub fn wave_bound(k: usize, rc: f64, wave: f64) -> (Option<f64>, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refit_card_moves_the_cell_bench_key() {
+        use crate::bank_card_key::sample_card;
+        let t = Timing::new(VDD, RAMPS[1]).with_shape(Shape::Trapezoid);
+        let (a, b) = (sample_card(1.80), sample_card(1.81));
+        assert_ne!(card_key(&t, &a), card_key(&t, &b));
+        assert_ne!(card_key(&t, &a), key(&t));
+        assert!(card_key(&t, &a).starts_with(&key(&t)));
+    }
 
     #[test]
     fn the_margin_is_where_the_rise_reaches_the_cost() {

@@ -113,6 +113,16 @@ pub fn key(text: &str, ppm: f64, temp: f64) -> String {
     wire::key("trap", &format!("{ppm}"), &full)
 }
 
+/// [`key`] with the TT card at `models` when it is not a kept card
+/// ([`crate::bank_card_key::keyed`], issue #494): the deck and the card.
+pub fn card_key(text: &str, models: &Path, ppm: f64, temp: f64) -> Result<String, String> {
+    let card = std::fs::read_to_string(models).map_err(|e| format!("{}: {e}", models.display()))?;
+    Ok(match crate::bank_card_key::keyed(&card) {
+        None => key(text, ppm, temp),
+        Some(c) => key(&format!("{text}{c}"), ppm, temp),
+    })
+}
+
 /// The rail as the reduced deck has it: the block copies' equivalent
 /// capacitance folded into the rest, one copy.
 pub fn reduced(s: &Split) -> Split {
@@ -319,7 +329,10 @@ fn segment(
 ) -> Result<Segment, String> {
     let d = r.design;
     let text = segment_deck(r, ppm, seq, state);
-    let path = dir.join(format!("{}.txt", key(&text, ppm, r.temp)));
+    let path = dir.join(format!(
+        "{}.txt",
+        card_key(&text, &r.tools.models, ppm, r.temp)?
+    ));
     let names = states(d, r.ph);
     let traps = loss_traps(r, ppm);
     if let Some(hit) = std::fs::read_to_string(&path)

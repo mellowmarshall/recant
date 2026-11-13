@@ -8,7 +8,7 @@ use recant_spice::bank_even::{EVENS, voltage, with_traps};
 use recant_spice::bank_trap_cap::{
     AREA_PER_FIN_M2, BIAS_12_PCT, CONTACT_OHM_FIN, CapAct, CapCode, CapTrim, DEFAULT_BANK,
     PREBIAS_PPM, SwitchUnit, act_series_r, act_y, drifted_plant, estimate_area, odd_cap_delta,
-    pick_code, rail_y_cap, residual_detune_ppm, trap_cap_loss,
+    pick_code, rail_y_cap, residual_detune_ppm, switch_spec, trap_cap_loss,
 };
 use recant_spice::bank_trap_cap_run::{CapTrapped, parse_segment, segment_deck, stalled, states};
 use recant_spice::bank_trap_feol::{
@@ -397,5 +397,25 @@ fn feol_decks_hybrid_pmos_act_y_and_topology_areas() {
             && areas.vdd_cbase_mom_array_mm2 > areas.stacked_0v_mm2
             && areas.stacked_0v_mm2 > areas.full_vdd_stacked_mm2
             && areas.pmos_hybrid_switch_mm2 > areas.nmos_switch_mm2
+    );
+}
+
+#[test]
+fn a_refit_card_moves_the_switch_spec() {
+    use recant_spice::bank_card_key::sample_card;
+    let nmos = Device {
+        model: "nmos_sram".into(),
+        l: 2e-8,
+        nfin: 1,
+    };
+    let at = |card: &str| switch_spec(&nmos, CONTACT_OHM_FIN, 0.70, 25.0, card);
+    let (a, b) = (sample_card(1.80), sample_card(1.81));
+    assert_ne!(at(&a), at(&b));
+    // the card's fingerprint follows the device, supply and temperature
+    let head = format!("nmos_sram 2e-8 {CONTACT_OHM_FIN:e} 7e-1 2.5e1 ");
+    assert!(
+        at(&a).starts_with(&head) && at(&a).contains(" card "),
+        "{}",
+        at(&a)
     );
 }

@@ -484,8 +484,8 @@ fn segment(
 /// before #494) and the card for any other (#494: a refit `TT` card never
 /// replays a stale run); off it the corner's card, so a corner run never
 /// replays another corner's run at the same temperature and code.
-pub fn corner_card(models: &Path, cond: Cond) -> Result<Option<String>, String> {
-    crate::bank_card_key::at(models, cond)
+pub fn corner_card(tools: &Tools, cond: Cond) -> Result<Option<String>, String> {
+    crate::bank_card_key::at(tools, cond)
 }
 
 /// Run `seq` cycles of `r` at `ppm` (traps empty at cycle 0) on corner
@@ -501,7 +501,7 @@ pub fn run(
     if cond.temp != r.temp {
         return Err(format!("corner {cond:?} at {} °C", r.temp));
     }
-    let card = corner_card(&r.tools.models, cond)?;
+    let card = corner_card(r.tools, cond)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut state: Option<Vec<(String, f64)>> = None;
     let mut all = Vec::with_capacity(seq.len());

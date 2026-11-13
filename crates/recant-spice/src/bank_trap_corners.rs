@@ -57,8 +57,7 @@ pub const CORNER_SAFE_BANK: CapBank = CapBank {
 /// Portable store specification combining [`portable_deck`] with the converted
 /// BSIM-CMG `.model` card text (`tools.models`), independent of host paths.
 pub fn portable_spec(tools: &Tools, deck: &str) -> Result<String, String> {
-    let models = std::fs::read_to_string(&tools.models)
-        .map_err(|e| format!("{}: {e}", tools.models.display()))?;
+    let models = crate::bank_card_key::model_text(tools)?;
     Ok(format!("{}\n{models}", portable_deck(deck)))
 }
 

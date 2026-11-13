@@ -27,8 +27,10 @@
 //! single rises: harmonics at their margins together cost more than the
 //! 3rd's 2°.
 
+use crate::asap7::Flavor;
 use crate::bank::{Cx, Design};
 use crate::clocks::{Shape, Timing};
+use crate::deck::Tools;
 use crate::harmonic::{self, Bank, Even};
 use crate::lal2::Family;
 use crate::lal2_sweep::{CELL, FLAVOR, VDD};
@@ -205,13 +207,13 @@ pub struct Point {
     pub outcome: Outcome,
 }
 
-/// The cache key of a run at timing `t`.
-fn key(t: &Timing) -> String {
+/// The cache key of a run at timing `t` on `flavor`.
+fn key_on(flavor: Flavor, t: &Timing) -> String {
     format!(
         "margin {} {} {} {} {:e} {:?}",
         Family::Lal2.name(),
         CELL.name(),
-        FLAVOR.lib(),
+        flavor.lib(),
         t.vdd,
         t.ramp,
         t.shape
@@ -219,9 +221,15 @@ fn key(t: &Timing) -> String {
 }
 
 /// The cache key of a run at timing `t` on the bench's card `card`:
-/// [`key`] and, for a card that is not kept, its fingerprint (issue #494).
+/// [`key_on`] on [`FLAVOR`] and, for a card that is not kept, its fingerprint (issue #494).
 pub fn card_key(t: &Timing, card: &str) -> String {
-    key(t) + &crate::bank_card_key::suffix(card)
+    card_key_on(FLAVOR, t, card)
+}
+
+/// [`card_key`] on `flavor` (issue #502: the bench on a pick's own flavor
+/// and supply).
+pub fn card_key_on(flavor: Flavor, t: &Timing, card: &str) -> String {
+    key_on(flavor, t) + &crate::bank_card_key::suffix(card)
 }
 
 /// Every run at the ramps `ramps`: the trapezoid and each of
@@ -244,22 +252,58 @@ pub fn measure_jobs(
     dir: &Path,
     jobs: &[(f64, Option<Error>)],
 ) -> Result<Vec<Point>, String> {
+    let b = Bench::load(tools, FLAVOR)?.of_family(Family::Lal2);
+    measure_on(&b, (FLAVOR, VDD), dir, jobs)
+}
+
+/// The store keys of the runs `jobs` on a bench of `flavor` at supply
+/// `vdd` whose tools are `tools`: each run's [`card_key_on`] with the
+/// model text of `tools` (the card and, when it is not the kept one, the
+/// BSIM-CMG binary: [`crate::bank_card_key::model_text`]).
+pub fn bench_keys(
+    tools: &Tools,
+    (flavor, vdd): (Flavor, f64),
+    jobs: &[(f64, Option<Error>)],
+) -> Result<Vec<String>, String> {
+    let card = crate::bank_card_key::model_text(tools)?;
+    Ok(jobs
+        .iter()
+        .map(|&(ramp, error)| {
+            let t = Timing::new(vdd, ramp).with_shape(error.map_or(Shape::Trapezoid, Error::shape));
+            card_key_on(flavor, &t, &card)
+        })
+        .collect())
+}
+
+/// [`measure_jobs`] on the bench `b` (a 2LAL bench: its cell is [`CELL`]
+/// at fan-out [`Fanout::Buffer`]) of `flavor` at supply `vdd`. Issue
+/// #502: the `1 MHz` pick's own bench, `SRAM 0.60 V` on the block's
+/// calibrated devices and card ([`crate::vdd_flavor::bench`]). The even
+/// amplitudes are fractions of the supply, so the same [`Even`] is the
+/// same share of the swing on every supply.
+pub fn measure_on(
+    b: &Bench,
+    (flavor, vdd): (Flavor, f64),
+    dir: &Path,
+    jobs: &[(f64, Option<Error>)],
+) -> Result<Vec<Point>, String> {
+    if b.setup.family != Family::Lal2 {
+        return Err("the margin bench is a 2LAL bench".into());
+    }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let cache = Mutex::new(Cache::open(Some(dir.join("margin.tsv")))?);
-    let b = Bench::load(tools, FLAVOR)?.of_family(Family::Lal2);
-    // the bench's card when it is not a kept card (issue #494)
-    let models = &b.tools().models;
-    let card = std::fs::read_to_string(models).map_err(|e| format!("{}: {e}", models.display()))?;
+    let keys = bench_keys(b.tools(), (flavor, vdd), jobs)?;
     const MISS: &str = "not cached";
     std::thread::scope(|s| {
         let hs: Vec<_> = jobs
             .iter()
-            .map(|&(ramp, error)| {
-                let (b, cache, card) = (&b, &cache, &card);
+            .zip(&keys)
+            .map(|(&(ramp, error), k)| {
+                let cache = &cache;
                 s.spawn(recant_meter::carry(move || {
                     let shape = error.map_or(Shape::Trapezoid, Error::shape);
-                    let t = Timing::new(VDD, ramp).with_shape(shape);
-                    let k = card_key(&t, card);
+                    let t = Timing::new(vdd, ramp).with_shape(shape);
+                    let k = k.clone();
                     let lock = || cache.lock().expect("the cache");
                     let hit = lock().outcome(&k, || Err(MISS.into()));
                     let outcome = match hit {
@@ -365,8 +409,43 @@ mod tests {
         let t = Timing::new(VDD, RAMPS[1]).with_shape(Shape::Trapezoid);
         let (a, b) = (sample_card(1.80), sample_card(1.81));
         assert_ne!(card_key(&t, &a), card_key(&t, &b));
-        assert_ne!(card_key(&t, &a), key(&t));
-        assert!(card_key(&t, &a).starts_with(&key(&t)));
+        assert_ne!(card_key(&t, &a), key_on(FLAVOR, &t));
+        assert!(card_key(&t, &a).starts_with(&key_on(FLAVOR, &t)));
+    }
+
+    #[test]
+    fn the_bench_keys_carry_the_card_and_binary_of_the_tools_given() {
+        use crate::bank_card_key::{fingerprint_bytes, model_text, sample_card, sample_tools};
+        let dir = std::env::temp_dir().join(format!("recant-bench-keys-{}", std::process::id()));
+        let (a, b) = (
+            sample_tools(&dir, "a", &sample_card(1.80), b"osdi 1"),
+            sample_tools(&dir, "b", &sample_card(1.80), b"osdi 2"),
+        );
+        let jobs = [(RAMPS[1], None), (RAMPS[1], Some(Error::None))];
+        let ka = bench_keys(&a, (Flavor::Sram, 0.60), &jobs).unwrap();
+        // the key ends in the fingerprint of the bench's own model text
+        let fp = crate::lal2_chain_jobs::fingerprint(&model_text(&a).unwrap());
+        assert!(
+            ka.iter().all(|k| k.ends_with(&format!(" card {fp:016x}"))),
+            "{ka:?}"
+        );
+        assert_ne!(fingerprint_bytes(b"osdi 1"), fingerprint_bytes(b"osdi 2"));
+        // another binary under the same card: other keys (#502)
+        let kb = bench_keys(&b, (Flavor::Sram, 0.60), &jobs).unwrap();
+        assert!(ka.iter().zip(&kb).all(|(x, y)| x != y));
+        assert!(ka[0].contains(" SRAM 0.6 ") && ka[0] != ka[1]);
+    }
+
+    #[test]
+    fn the_bench_key_holds_the_flavor() {
+        // the pick's SRAM bench never replays an LVT run at one timing (#502)
+        let t = Timing::new(VDD, RAMPS[1]).with_shape(Shape::Trapezoid);
+        let card = crate::bank_card_key::sample_card(1.80);
+        assert_ne!(
+            card_key_on(Flavor::Sram, &t, &card),
+            card_key_on(Flavor::Lvt, &t, &card)
+        );
+        assert_eq!(card_key_on(FLAVOR, &t, &card), card_key(&t, &card));
     }
 
     #[test]

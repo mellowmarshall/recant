@@ -68,6 +68,7 @@
 
 pub mod asap7;
 pub mod bank;
+pub mod bank_block_control;
 pub mod bank_card_key;
 pub mod bank_cosim;
 pub mod bank_cosim_deck;
@@ -82,6 +83,7 @@ pub mod bank_lock;
 pub mod bank_loop;
 pub mod bank_loop_run;
 pub mod bank_margin;
+pub mod bank_one_mhz;
 pub mod bank_phases;
 pub mod bank_relock;
 pub mod bank_relock_model;

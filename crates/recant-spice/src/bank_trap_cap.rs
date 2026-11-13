@@ -282,6 +282,19 @@ pub fn switch_spec(nmos: &Device, rc: f64, vdd: f64, temp: f64, card: &str) -> S
     spec + &crate::bank_card_key::suffix(card)
 }
 
+/// The store spec of a switch measurement with `tools`: [`switch_spec`]
+/// with the model text of `tools` ([`crate::bank_card_key::model_text`]).
+pub fn switch_key(
+    tools: &Tools,
+    nmos: &Device,
+    rc: f64,
+    vdd: f64,
+    temp: f64,
+) -> Result<String, String> {
+    let card = crate::bank_card_key::model_text(tools)?;
+    Ok(switch_spec(nmos, rc, vdd, temp, &card))
+}
+
 /// Measure [`SwitchUnit`] on calibrated ASAP7 BSIM-CMG OSDI cards (cached in `dir`).
 pub fn measure_switch(
     tools: &Tools,
@@ -291,9 +304,7 @@ pub fn measure_switch(
     temp: f64,
     dir: Option<&Path>,
 ) -> Result<SwitchUnit, String> {
-    let card = std::fs::read_to_string(&tools.models)
-        .map_err(|e| format!("{}: {e}", tools.models.display()))?;
-    let spec = switch_spec(nmos, rc, vdd, temp, &card);
+    let spec = switch_key(tools, nmos, rc, vdd, temp)?;
     let cp = dir.map(|d| {
         d.join(format!(
             "{}.txt",

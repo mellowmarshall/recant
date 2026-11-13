@@ -130,7 +130,12 @@ fn drive(core: &Core, term: &Stmt, (fuel, budget): (u32, u32), start: Vec<u32>) 
         }
         let v = values(&s, &names);
         let stopped = |i: usize| match (v[i], v[i + 1]) {
-            (Val::Bool(true), Val::Bv(c)) => Some(Code::of(c).expect("a code").name().to_string()),
+            (Val::Bool(true), Val::Bv(c)) => Some(
+                Code::of(u64::try_from(c).expect("a code"))
+                    .expect("a code")
+                    .name()
+                    .to_string(),
+            ),
             _ => None,
         };
         if let Some(why) = stopped(0) {

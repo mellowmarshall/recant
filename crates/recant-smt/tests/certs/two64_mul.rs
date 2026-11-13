@@ -185,11 +185,11 @@ fn wrong_groups(f: &Func) -> Vec<(&'static str, Group)> {
     ]
 }
 
-/// With Z3: the plan's four lemmas, each group lemma, `lift-sim` and every
-/// `lift-struct` lemma prove for both copies, and
-/// the whole-run `lift` for the `kernels::quant` copy (in the solver
-/// suite's `LONG` list: its abstract form proves above the attempt limit);
-/// each new group with one instruction changed is refuted.
+/// With Z3: the plan's four lemmas, each group lemma, `lift-sim` (its
+/// exact form first, `EXACT_FIRST`), every `lift-struct` lemma and the
+/// whole-run `lift` (by its parts, `BY_PARTS`, #500) prove for both
+/// copies, each within the attempt limit; each new group with one
+/// instruction changed is refuted.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn the_doubling_high_mul_is_certified_and_its_near_misses_refuted() {
@@ -209,11 +209,9 @@ fn the_doubling_high_mul_is_certified_and_its_near_misses_refuted() {
         proved(&sim_lift::lift(&f, &l, path).expect("lift-sim"));
         let st = lift_struct::check(&f, &l).expect("lift-struct");
         st.lemmas.iter().for_each(proved);
+        let c = l.checked().expect("checked");
+        proved(&cert_lift::lift(&f, &c, &Io::of(&l), path).expect("lift"));
     }
-    // the whole-run form once (`LONG`: above the attempt limit)
-    let (f, l) = both(PATHS[0]);
-    let c = l.checked().expect("checked");
-    proved(&cert_lift::lift(&f, &c, &Io::of(&l), PATHS[0]).expect("lift"));
     let (f, _) = both(PATHS[0]);
     for (what, g) in wrong_groups(&f) {
         let q = lift_two64::lemma(&g).expect("built");

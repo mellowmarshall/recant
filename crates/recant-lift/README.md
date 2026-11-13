@@ -120,7 +120,9 @@ read-only `&[T]` parameters (`Slice`, #471).
   words), and on core.bend at 4 starts (`tests/two64_div.rs`). Refused by
   name: `srem` by `2^k`, a negative divisor or one of `2^31` or more, a
   divisor that is a value, `ashr` by 32 to 62. The re-scan of the 900 real
-  functions: 899 rows byte-identical, `wrap_angle` lifts.
+  functions: 899 rows byte-identical, `wrap_angle` lifts. Since #500 the
+  kernels fixture has a copy (`kernels::q16::wrap_angle`, below), so the
+  solver suite proves its backend certificates too.
 - Types `i1`, `i8`, `i16`, `i32`. A value of width `w` is held in a 32-bit
   word, zero-extended; each operator that can carry past bit `w - 1` is
   masked (`ops` gives every rule). The inputs must be zero-extended too:
@@ -452,7 +454,7 @@ R-MIR instructions. The `stats` test prints them for every kernel.
 ## The fixture
 
 `crates/recant-lift-kernels` compiles the workloads' own sources
-(`#[path]` to `recant-workloads/src/{chacha20,crc32,quant}.rs`) and wraps
+(`#[path]` to `recant-workloads/src/{chacha20,crc32,q16,quant}.rs`) and wraps
 them as scalar `pub fn`s: the ChaCha20 quarter round (one wrapper per
 output word, `qr_a` … `qr_d`, since a four-word return is memory in the
 ABI), the CRC-32 bit step and byte step, and `qr_rounds_a`, the quarter
@@ -463,7 +465,13 @@ ancillas hold a word on one arm's path only at its top); the `refused_*` functio
 load, a call, a float, a CRC loop, a
 loop that reads a state word after updating it). `refused_wide`, the `i64`
 doubling high multiply, lifts since #496 (two-word `i64` values); its
-name stays, so its rows (the scan, `energy.lock`) are its own.
+name stays, so its rows (the scan, `energy.lock`) are its own. Since #500
+the fixture includes `q16.rs` (its float conversions stay out: they are
+`#[cfg(feature = "std")]`, a feature the fixture declares and never
+enables), so its copy of `q16::wrap_angle` (the 64-bit division by a
+constant, #498; the only q16 function that lifts) is one of the lifted
+kernels: recant-smt's solver suite proves its `invert`, `invert-sim`,
+`backend-sim` and `backend-back-sim`, and it has its own `energy.lock` row.
 
 A second fixture, `crates/recant-lift-kernels/src/gaps.rs` (issue #156),
 is compiled alone as the crate `gaps`, so the first fixture's functions

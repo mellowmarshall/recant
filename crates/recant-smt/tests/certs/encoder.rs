@@ -75,7 +75,7 @@ fn agree(what: &str, c: &Checked, target: Target, starts: &[Vec<u32>]) -> usize 
                         solver_ok,
                         "{what}{st:x?} {dir:?}: the interpreter ends, the encoding stops"
                     );
-                    let end: Vec<Val> = end.iter().map(|w| Val::Bv(u64::from(*w))).collect();
+                    let end: Vec<Val> = end.iter().map(|w| Val::Bv(u128::from(*w))).collect();
                     assert_eq!(solver_ws, end, "{what}{st:x?} {dir:?}: the end store");
                 }
                 Err(Stop::Assert) => {
@@ -153,7 +153,7 @@ fn llvm_result(sym: &str, args: &[u32]) -> u64 {
     let ans = solved(s.text()).expect("z3");
     match responses(&ans.stdout).expect("answers").as_slice() {
         [Response::Status(sat), Response::Values(v)] if sat == "sat" => match v[0].1 {
-            Val::Bv(b) => b,
+            Val::Bv(b) => u64::try_from(b).expect("a 64-bit word"),
             Val::Bool(_) => panic!("a word"),
         },
         other => panic!("{sym}{args:x?}: {other:?}"),

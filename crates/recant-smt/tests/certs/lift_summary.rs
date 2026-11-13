@@ -138,7 +138,11 @@ fn refuted_only_at(g: &Func, l: &Lifted, n: u64, range: Range) -> Vec<(String, V
     let (Outcome::Refuted(cex), at) = bound(g, l, 4, None) else {
         panic!("the near miss (a shift by {n}) is not refuted");
     };
-    assert_eq!(cex.get(at).map(|(_, v)| v), Some(&Val::Bv(n)), "{cex:?}");
+    assert_eq!(
+        cex.get(at).map(|(_, v)| v),
+        Some(&Val::Bv(u128::from(n))),
+        "{cex:?}"
+    );
     let narrowed = bound(g, l, 4, Some(range)).0;
     assert_eq!(
         narrowed,

@@ -180,7 +180,7 @@ fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../recant-lift-suite/src/lib.rs");
     let suite = ir::compile_crate(root.to_str().expect("utf8"), "suite", 0);
     let div = sym(&suite, "suite::arith::fix16_div");
-    let low = "%3w = zext i32 %bit.sroa.0.031 to i64\n  %3s = shl i64 %3w, 1\n  %3 = trunc i64 %3s to i32";
+    let low = "%w3 = zext i32 %bit.sroa.0.031 to i64\n  %s3 = shl i64 %w3, 1\n  %3 = trunc i64 %s3 to i32";
     let looped = edited(&suite, "fix16_div", "%3 = shl i32 %bit.sroa.0.031, 1", low);
     let e = llvm_ir::read(&looped, &div).expect_err("a loop");
     assert!(

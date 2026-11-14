@@ -65,6 +65,15 @@ pub fn global_store_ir() -> String {
     )
 }
 
+/// [`global_store_ir`] with the store into `@G` at the constant byte 4
+/// (the other store path of each reader, #516).
+pub fn global_fixed_store_ir() -> String {
+    global_store_ir().replace(
+        "%m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k",
+        "%p = getelementptr inbounds nuw i8, ptr @G, i64 4",
+    )
+}
+
 /// The update of [`update_ir`] behind a declared `noalias` scope (rustc
 /// writes the declaration where it inlines a function with `noalias`
 /// parameters), its accesses with scope metadata.

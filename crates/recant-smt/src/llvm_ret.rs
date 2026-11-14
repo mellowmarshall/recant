@@ -128,11 +128,11 @@ impl Writes {
                 };
                 let k: usize = k.trim().parse().map_err(|_| "field index")?;
                 let (ty, v) = v.trim().split_once(' ').ok_or("insertvalue operand")?;
-                let w = width(ty)?;
-                if ws.get(k) != Some(&w) {
-                    return Err(format!("field {k} is not an i{w} of the aggregate"));
-                }
-                if fields[k].replace(arg(v, w)?).is_some() {
+                // the gate's `insertvalue` is field 0 or 1 of `{ i32, i32 }`
+                // and an `i32` (#516 removed the width rule it replaces); an
+                // index past the fields is refused, not indexed
+                let value = arg(v, width(ty)?)?;
+                if fields.get_mut(k).is_none_or(|f| f.replace(value).is_some()) {
                     return Err(format!("field {k} is set twice"));
                 }
                 self.aggs.insert(n.to_string(), fields);

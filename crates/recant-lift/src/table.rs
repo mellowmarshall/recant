@@ -1,92 +1,36 @@
 //! Constant global arrays (#361, part of #51): lookup tables such as
 //! the table of a table-driven CRC-32.
 //!
-//! **Which globals.** A global `@G = ... constant [N x i8] c"..."` (rustc's
-//! form of a `static` or `const` array: its bytes) or `constant [N x iK]
-//! [iK v, ...]` (`K` 8, 16 or 32). `constant` says no store ever changes
-//! it (LLVM Language Reference, Global Variables), so every load of it
-//! reads its initializer, when that initializer is definitive: a global
-//! whose linkage lets another definition replace it (`weak`, `linkonce`,
-//! `common`, `extern_weak`, `available_externally`, ...) or that is
-//! `externally_initialized` is refused by name. A global that is not
-//! `constant`, or whose initializer is any other form, is refused by name.
+//! **Which globals.** A table is a global that a `getelementptr` or a
+//! copy of the function names, so the gate has made its definition line
+//! the module production `global` (`crate::gate_module`): `@G = private
+//! unnamed_addr|local_unnamed_addr constant [N x i8] c"...", align N`,
+//! rustc's form of a `static` or `const` array. `constant` with a
+//! definitive linkage says every load of it reads its initializer (LLVM
+//! Language Reference, Global Variables). #516 removed the older rules for
+//! another linkage, another initializer and a big-endian layout: the
+//! production and the layout rule (`crate::gate_text`) refuse each first.
 //!
-//! **Its bytes**, in the module's byte order: little-endian only (the
-//! `target datalayout` starts with `e`); a big-endian module is refused.
-//! The words of an array accessed at width `w` are its bytes in groups of
-//! `w / 8`, little-endian, each zero-extended to the data word
-//! ([`words`]).
-
-/// The linkages (and `externally_initialized`) whose initializer is not
-/// definitive: another definition may replace it at link time, or the
-/// program's loader may write it (LLVM Language Reference, Linkage Types).
-const NOT_DEFINITIVE: [&str; 9] = [
-    "weak",
-    "weak_odr",
-    "linkonce",
-    "linkonce_odr",
-    "common",
-    "extern_weak",
-    "available_externally",
-    "appending",
-    "externally_initialized",
-];
+//! **Its bytes**, little-endian (rustc's layout, the only one the module
+//! text takes): the words of an array accessed at width `w` are its bytes
+//! in groups of `w / 8`, each zero-extended to the data word ([`words`]).
 
 /// The bytes of constant global `name` (without the `@`) of module `ir`,
-/// or why it is refused.
+/// or why it is refused. The line is cut at its last `, align` (the
+/// production's own), so a string that holds `, align` is read whole, as
+/// recant-smt reads it.
 pub(crate) fn bytes(ir: &str, name: &str) -> Result<Vec<u8>, String> {
-    if ir
-        .lines()
-        .find_map(|l| l.strip_prefix("target datalayout = \""))
-        .is_some_and(|d| !d.starts_with('e'))
-    {
-        return Err("a big-endian module".into());
-    }
     let def = ir
         .lines()
         .find_map(|l| l.strip_prefix(&format!("@{name} = ")))
         .ok_or_else(|| format!("no definition of global `@{name}`"))?;
-    let def = def.split(", align").next().unwrap_or(def);
-    let def = format!(" {def}");
-    let (head, init) = def
-        .split_once(" constant ")
-        .ok_or_else(|| format!("a global `@{name}` that is not `constant`"))?;
-    if let Some(t) = head.split_whitespace().find(|t| NOT_DEFINITIVE.contains(t)) {
-        return Err(format!(
-            "a global `@{name}` with `{t}`: its initializer is not the one every run reads"
-        ));
-    }
-    let refused = || format!("global `@{name}` with initializer `{init}`");
-    let (ty, rest) = init
-        .strip_prefix('[')
-        .and_then(|t| t.split_once(']'))
-        .ok_or_else(refused)?;
-    let (n, elem) = ty.split_once(" x ").ok_or_else(refused)?;
-    let n: usize = n.trim().parse().map_err(|_| refused())?;
-    let rest = rest.trim();
-    let out = match (elem.trim(), rest.strip_prefix("c\"")) {
-        ("i8", Some(s)) => escaped(s.strip_suffix('"').ok_or_else(refused)?).ok_or_else(refused)?,
-        (e @ ("i8" | "i16" | "i32"), None) => {
-            let size = e[1..].parse::<usize>().map_err(|_| refused())? / 8;
-            let body = rest
-                .strip_prefix('[')
-                .and_then(|b| b.strip_suffix(']'))
-                .ok_or_else(refused)?;
-            let mut out = Vec::new();
-            for v in body.split(',') {
-                let v = v.trim().strip_prefix(e).ok_or_else(refused)?.trim();
-                let v: i64 = v.parse().map_err(|_| refused())?;
-                out.extend_from_slice(&(v as u32).to_le_bytes()[..size]);
-            }
-            out.truncate(n * size);
-            (out.len() == n * size).then_some(out).ok_or_else(refused)?
-        }
-        _ => return Err(refused()),
-    };
-    match elem.trim() == "i8" && out.len() != n {
-        true => Err(refused()),
-        false => Ok(out),
-    }
+    let def = def.rsplit_once(", align").map_or(def, |(d, _)| d);
+    let refused = || format!("global `@{name}` with initializer `{def}`");
+    let (_, init) = def.split_once(" constant [").ok_or_else(refused)?;
+    let (n, text) = init.split_once(" x i8] c\"").ok_or_else(refused)?;
+    let n: usize = n.parse().map_err(|_| refused())?;
+    let out = escaped(text.strip_suffix('"').ok_or_else(refused)?).ok_or_else(refused)?;
+    (out.len() == n).then_some(out).ok_or_else(refused)
 }
 
 /// The bytes of an LLVM string constant's text (`\XX` hex escapes, `\\`).

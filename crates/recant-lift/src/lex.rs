@@ -3,8 +3,13 @@
 //! attribute group `#N`, an integer, a word, a string, punctuation. A name
 //! may hold only `[-$._A-Za-z0-9]`, quoted or not; any other name, and any
 //! character LLVM has no token for, is refused by name. Total: it never
-//! panics. recant-smt lexes apart (`llvm_lex`). This module uses `std`
-//! alone (the differential fuzzer of the two gates compiles it as it is).
+//! panics. Each token ends where LLVM 23's lexer ends it (#516): a
+//! numbered name at its digits, which must be LLVM's printing of the id,
+//! a type `iN` at its digits, a keyword at its last letter, digit or `_`;
+//! a word glued after another token then fails the printing rule
+//! (`crate::gate::printed`). recant-smt lexes apart (`llvm_lex`). This
+//! module uses `std` alone (the differential fuzzer of the two gates
+//! compiles it as it is).
 
 /// A token of LLVM's lexer, in the form both gates print it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +54,17 @@ pub(crate) fn name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "-$._".contains(c)
 }
 
+/// `n` (digits) if it is LLVM's printing of an id (a `u32`, no leading
+/// zero: LLVM reads `%03` as `%3`, #516), else `Err` naming it.
+fn id(n: String) -> Result<String, String> {
+    if (n.len() > 1 && n.starts_with('0')) || n.parse::<u32>().is_err() {
+        return Err(format!(
+            "a number of a name or label not as LLVM prints it: `{n}`"
+        ));
+    }
+    Ok(n)
+}
+
 /// The tokens of `text` and whether it is indented; `Err` naming a name
 /// outside the alphabet or a character LLVM has no token for. Total: it
 /// reads characters, never a byte slice before a check.
@@ -68,6 +84,10 @@ pub(crate) fn lex(text: &str) -> Result<(bool, Vec<Tok>), String> {
         let mut j = 0;
         let name = take(&mut j, &name_char);
         if !name.is_empty() && chars.get(j) == Some(&':') {
+            let name = match name.bytes().all(|b| b.is_ascii_digit()) {
+                true => id(name)?,
+                false => name,
+            };
             out.push(Tok::Label(name));
             i = j + 1;
         }
@@ -86,6 +106,9 @@ pub(crate) fn lex(text: &str) -> Result<(bool, Vec<Tok>), String> {
                     }
                     i += 1;
                     n
+                } else if chars.get(i).is_some_and(char::is_ascii_digit) {
+                    // LLVM ends a numbered name at its digits
+                    id(take(&mut i, &|c| c.is_ascii_digit()))?
                 } else {
                     take(&mut i, &name_char)
                 };
@@ -100,7 +123,10 @@ pub(crate) fn lex(text: &str) -> Result<(bool, Vec<Tok>), String> {
             }
             '!' => {
                 i += 1;
-                let n = take(&mut i, &name_char);
+                let n = match chars.get(i) {
+                    Some(d) if d.is_ascii_digit() => id(take(&mut i, &|c| c.is_ascii_digit()))?,
+                    _ => take(&mut i, &name_char),
+                };
                 out.push(if n.is_empty() {
                     Tok::Punct('!')
                 } else {
@@ -111,7 +137,7 @@ pub(crate) fn lex(text: &str) -> Result<(bool, Vec<Tok>), String> {
                 i += 1;
                 let n = take(&mut i, &|c| c.is_ascii_digit());
                 if !n.is_empty() {
-                    out.push(Tok::Group(n));
+                    out.push(Tok::Group(id(n)?));
                 } else {
                     // a debug record (`#dbg_value`): a word with its `#`
                     let w = take(&mut i, &|c| c.is_ascii_alphanumeric() || c == '_');
@@ -138,8 +164,15 @@ pub(crate) fn lex(text: &str) -> Result<(bool, Vec<Tok>), String> {
                 )));
             }
             _ if c.is_ascii_digit() => out.push(Tok::Int(take(&mut i, &|c| c.is_ascii_digit()))),
+            // a type `iN` (`bN`) ends at its digits, a keyword at its last
+            // letter, digit or `_`, as in LLVM's lexer
+            'i' | 'b' if chars.get(i + 1).is_some_and(char::is_ascii_digit) => {
+                i += 1;
+                let n = take(&mut i, &|c| c.is_ascii_digit());
+                out.push(Tok::Word(format!("{c}{n}")));
+            }
             _ if c.is_ascii_alphabetic() || c == '_' => out.push(Tok::Word(take(&mut i, &|c| {
-                c.is_ascii_alphanumeric() || "_.".contains(c)
+                c.is_ascii_alphanumeric() || c == '_'
             }))),
             '(' | ')' | '[' | ']' | '{' | '}' | ',' | '=' | ':' | '*' | '<' | '>' => {
                 out.push(Tok::Punct(c));

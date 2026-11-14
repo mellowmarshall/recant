@@ -3934,34 +3934,35 @@ Slice of #51 (#498's follow-up). Three items of #500.
   re-check). What holds: on every line of a function the checker takes,
   and on each module line it depends on, the productions match the line
   token by token to its end, which stops a second instruction or entity
-  there; on every other line these rules refuse a second entity that
-  starts with a separate token. They do not see three shapes (#509's
-  third review; issue #516): a word glued to a number or a numbered
-  name (F1: LLVM ends `!N`, `%N`, `@N`, `#N` and a number at the digits,
-  so `!7define` holds a `define` for LLVM and one token for
-  `llvm_lex_line`; probes h01, h05, h06, g01), a second instruction that
-  has a value (F2: `… align 4 atomicrmw xchg …`, probe i01), and an
-  attribute group number with leading zeros (F3: `#03` after `#3`
-  replaces group 3 in LLVM). None changes a taken function's meaning:
-  the productions refuse F1 and F2 on its lines; LLVM rejects a second
-  definition of a name and a target line after the header, so a hidden
-  entity elsewhere replaces nothing read; F3 changes only attributes
-  (`unreachable` must follow a `noreturn` call). Each rule refuses by
+  there; on every other line these rules refuse a second entity or
+  instruction, as a separate token or glued to the one before it (#516
+  closed #509's third review's F1, `!7define` and `4store`; F2, a second
+  instruction with a value, `… align 4 atomicrmw xchg …`; F3, an id
+  written another way, `#03` after `#3`). Each rule refuses by
   name at its line: every byte `\n` or
   printable ASCII (a bare `\r` ends a comment for LLVM: the review's
   cr01 and e03r), no string open at a newline (e01, e03), every line
-  lexed to its end into tokens of LLVM's classes (no `/`, so no block
-  comment, which rustc's LLVM 23 reads; a bare `!` only before `{`), every line of an allowed kind (the
+  lexed to its end into tokens of LLVM's classes, each ended where LLVM
+  23.1.1's `LLLexer` ends it (`%N`, `@N`, `!N`, `#N` and an integer at
+  their digits, a type `iN` at its digits, a keyword at its last letter,
+  digit or `_`), no two tokens but `c"..."` glued (`two tokens with no
+  space between them`), every id LLVM's printing of its number (`a
+  number of a name or label not as LLVM prints it`: LLVM reads `%02` as
+  `%2`, wraps `#4294967297` to `#1`), no quoted label, `$`, `+` before
+  no `inf`, or word LLVM cuts after `cc` (no `/`, so no block comment,
+  which rustc's LLVM 23 reads; a bare `!` only before `{`), every line of an allowed kind (the
   module-level kinds rustc writes, at column 0, `source_filename` and
   `target` lines whole, and in a body an indented line, a label, a
   comment or a blank line: the review's dl01 indented a big-endian
   layout), one entity per line (after its start no word or `name =` on
-  which LLVM 23.1.1's parser starts an entity, as a separate token; on
-  a body line no instruction word with no result; and balanced brackets:
+  which LLVM 23.1.1's parser starts an entity; outside brackets no
+  instruction word of its `parseInstruction`, with a result or not, but a
+  constant expression's opcode with its flags and `(`
+  (`llvm_gate_words`); and balanced brackets:
   the re-check's dl02 joined a big-endian layout to the triple), the
   target lines before the first entity, exactly one data layout
-  (rustc's), and no name (attribute groups, by their text, and
-  metadata included) defined twice. Then it passes every line of the function (after the comment
+  (rustc's), and no name (attribute groups and metadata included, each
+  id canonical, so text equality is LLVM's) defined twice. Then it passes every line of the function (after the comment
   cut and the tail parser) through the gate, before any other reading:
   its tokens (LLVM's lexer, total over any text) must be ONE of the 24
   productions (`llvm_gate::PRODUCTIONS`, the line shapes rustc writes in
@@ -3985,7 +3986,18 @@ Slice of #51 (#498's follow-up). Three items of #500.
   gate-passed line as its tokens (c02, d01), two instructions on one line
   are refused (v07), a comma in a string attribute makes no parameter
   (a07), and no string hides a definition (e01, e03). The lifter's `gate`
-  is the same, written apart; the deny rules stay as a second line.
+  is the same, written apart; the deny rules stay as a second line, each
+  reached by a near miss the gate takes, but those #516 removed: the
+  table's linkage, initializer form and byte order (the `global`
+  production and the layout rule refuse first) and the aggregate field
+  width (the `insertvalue` production). A line of no production is
+  refused with its construct's name (`llvm_gate_construct`, #516), the
+  same words as the lifter's, so the scan ranks the real functions by
+  their first refusal again. The opt-in `tests/oracle.rs` (rustc's
+  `llvm-as` and `llvm-dis`) holds 2,000 seeded mutants of the kernels IR
+  and the token near misses to LLVM's meaning and structure; a lift's
+  reading there holds its data memory, so a table byte changed (the
+  review's r7_byte0) is read otherwise by both readers.
   What these do not check: a name's type against its definition (IR
   LLVM's parser rejects passes that way), and the lines the checker never
   reads (another function's body, metadata). `tests/certs/grammar.rs`:

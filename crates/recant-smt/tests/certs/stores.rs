@@ -13,8 +13,8 @@
 //! not filled, a copy out of the array in place of its shadow), refuted.
 
 use crate::support::stores_ir::{
-    RMW_FORMS, at, branch_ir, global_store_ir, mixed_ir, poison_ir, put_ir, rmw_ir, scoped_ir,
-    store_fn, update_ir,
+    RMW_FORMS, at, branch_ir, global_fixed_store_ir, global_store_ir, mixed_ir, poison_ir, put_ir,
+    rmw_ir, scoped_ir, store_fn, update_ir,
 };
 use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
@@ -141,6 +141,7 @@ fn near_misses_of_the_store_rules_are_refused_by_the_checker() {
         "at a constant index and stored at a run-time index",
     );
     refused(&global_store_ir(), "a store into constant global @G");
+    refused(&global_fixed_store_ir(), "a store into constant global @G");
     refused(
         &scoped_ir().replace("(metadata !3)", "(i32 %i)"),
         // the scope production takes only `metadata !N` (#509)

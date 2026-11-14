@@ -12,8 +12,12 @@ mod edit;
 mod grammar_ir;
 #[path = "support/ir.rs"]
 mod ir;
+#[path = "support/rules_ir.rs"]
+mod rules_ir;
 #[path = "support/text_ir.rs"]
 mod text_ir;
+#[path = "support/token_ir.rs"]
+mod token_ir;
 
 use grammar_ir::{Edit, GATE, OPTIONAL, line_mutants, near_misses, small, with_line};
 use recant_lift::{Error, lift};
@@ -28,8 +32,9 @@ fn symbol(ir: &str, at: &str) -> String {
     rest[..rest.find('(').expect("(")].to_string()
 }
 
-/// #509's probes, the module-line near misses and the module text's
-/// (`tests/support/text_ir.rs`, #509's review): each refused by name; the
+/// #509's probes, the module-line near misses, the module text's
+/// (`tests/support/text_ir.rs`, #509's review) and the token boundaries'
+/// (`tests/support/token_ir.rs`, #516): each refused by name; the
 /// functions as rustc wrote them lift.
 #[test]
 fn near_misses_of_the_line_grammar_are_refused() {
@@ -42,7 +47,9 @@ fn near_misses_of_the_line_grammar_are_refused() {
     assert_eq!(misses.len(), 17);
     let text = text_ir::near_misses(ir);
     assert_eq!(text.len(), 26);
-    for nm in misses.into_iter().chain(text) {
+    let tokens = token_ir::near_misses(ir);
+    assert_eq!(tokens.len(), 35);
+    for nm in misses.into_iter().chain(text).chain(tokens) {
         let sym = symbol(ir, nm.at);
         match lift(&nm.ir, &sym) {
             Ok(_) => panic!("{}: lifted", nm.what),
@@ -111,4 +118,45 @@ fn every_line_mutant_of_a_lift_is_refused_or_reads_as_edited() {
         "{} functions, {n} line mutants, {read} read as edited",
         syms.len()
     );
+}
+
+/// A `phi` whose incoming value and block are swapped (`[ %bb, %v ]`, IR
+/// that LLVM rejects): the gate takes it (two local tokens), and the
+/// lifter refuses it by name, with no panic (#516: the in-place walk
+/// indexed the blocks by `%v` and panicked, `inplace.rs:296`).
+#[test]
+fn a_phi_from_a_value_is_refused_by_name() {
+    let ir = ir::ir();
+    let at = "7kernels11qr_rounds_a";
+    let phi = "phi i32 [ %0, %bb5.preheader.new ], [ %_0.i13.i.1, %bb5 ]";
+    let swapped = edit::edited(
+        ir,
+        at,
+        phi,
+        "phi i32 [ %bb5.preheader.new, %0 ], [ %_0.i13.i.1, %bb5 ]",
+    );
+    let sym = symbol(ir, at);
+    assert!(lift(ir, &sym).is_ok(), "{at} as rustc wrote it");
+    let e = lift(&swapped, &sym).expect_err("the swapped phi");
+    assert!(e.to_string().contains("which names no block"), "{e}");
+}
+
+/// The older rules behind the gate that #516 keeps, each reached by a
+/// near miss that the gate takes (`tests/support/rules_ir.rs`): the slice
+/// element-type rule, the slice rule that `forms::raw_by_value` and
+/// `forms::opt_slice` fail (their own lines meet the gate first), and a
+/// table string that holds `, align`, which the lifter now reads whole.
+#[test]
+fn older_rules_behind_the_gate_are_reached() {
+    let ir = ir::ir();
+    let misses = rules_ir::near_misses(ir);
+    assert_eq!(misses.len(), 3);
+    for m in misses {
+        let sym = symbol(ir, m.at);
+        match (m.want, recant_lift::lift_with(&m.ir, &sym, &m.caps)) {
+            (None, Ok(_)) => {}
+            (Some(w), Err(e)) => assert!(e.to_string().contains(w), "{}: {e}", m.what),
+            (_, r) => panic!("{}: {:?}", m.what, r.map(|_| "lifted")),
+        }
+    }
 }

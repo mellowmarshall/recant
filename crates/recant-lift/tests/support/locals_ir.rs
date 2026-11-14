@@ -679,7 +679,7 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         ("a copy's word defined quoted, used plainly", printed),
         (
             "v16: the entry label named as a copy's word (a quoted label)",
-            KIND,
+            "a quoted label (LLVM reads", // #516: the lexer, before the kinds
         ),
         (
             "a line whose first character is not ASCII",

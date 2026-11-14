@@ -1,8 +1,9 @@
 //! An oracle for the module text's rules (#509's re-check), opt-in: rustc's
 //! own LLVM (`llvm-as` of the `llvm-tools` rustup component of the pinned
 //! toolchain, which CI hosts do not install) on the kernels fixture's IR
-//! as rustc wrote it, on every near miss of the line grammar and of the
-//! module text, block comments among them. Each near miss is refused by
+//! as rustc wrote it, on every near miss of the line grammar, of the
+//! module text and of the token boundaries (#516), block comments among
+//! them. Each near miss is refused by
 //! both readers (`tests/grammar.rs`, recant-smt's `certs/grammar.rs`);
 //! here LLVM's verdict on each is pinned: [`LLVM_REJECTS`] lists the near
 //! misses LLVM rejects too; LLVM reads every other one, so for those the
@@ -18,13 +19,15 @@ mod grammar_ir;
 mod ir;
 #[path = "support/text_ir.rs"]
 mod text_ir;
+#[path = "support/token_ir.rs"]
+mod token_ir;
 
 use std::path::PathBuf;
 use std::process::Command;
 
 /// The near misses rustc's `llvm-as` (LLVM 23.1.1, rustc 1.99.1)
 /// rejects, by name.
-const LLVM_REJECTS: [&str; 9] = [
+const LLVM_REJECTS: [&str; 29] = [
     "e03: a string holds a fake `quarter_round` (rotate 16 to 15)",
     "the table in `addrspace(1)`",
     "e03r: a comment's `\\r` hides a string's opening line (a fake `quarter_round`)",
@@ -34,6 +37,26 @@ const LLVM_REJECTS: [&str; 9] = [
     "t_layout_after: the layout line moved after the module's last line",
     "a global defined twice",
     "a `declare` twice",
+    "i02: a second `xor` with no `%N =` after a `xor`",
+    "a second call with a function type (`call void (ptr) @f(`) after a store",
+    "a label `00:` for the entry block",
+    "a type `i32` glued to a word (`i32store`)",
+    "a keyword glued to `.x` (`align.x 1`)",
+    "a word ending in `c` glued to a string (`xc\"...\"`)",
+    "a keyword glued to a number (`align-4`)",
+    "a numbered name glued to a word (`%2x`)",
+    "a named name glued to a string (`%_0.i18\"x\"`)",
+    "a quoted name glued to a word (`@\"alloc...\"x`)",
+    "a string glued to a word (`c\"...\"x`)",
+    "a quoted label `\"zz\":` after a store",
+    "a hex number glued to a word (`0x1Fstore`)",
+    "a `s0x` integer glued to a string (`s0x1F\"x\"`)",
+    "a float glued to a word (`1.5e` then `x`)",
+    "`+inf` glued to a word",
+    "a `+` that starts no number (`+1`)",
+    "`...` glued to a word",
+    "a word LLVM cuts after `cc` (`cc10`)",
+    "`#define`: a `#` with no group before a word",
 ];
 
 /// rustc's `llvm-as`: in its sysroot's `lib/rustlib/<host>/bin`.
@@ -89,8 +112,9 @@ fn opt_in_rustc_llvm_reads_the_real_ir_and_its_verdicts_on_the_near_misses_hold(
     }
     let misses = grammar_ir::near_misses(ir)
         .into_iter()
-        .chain(text_ir::near_misses(ir));
-    let (mut taken, mut rejected) = (0, 0);
+        .chain(text_ir::near_misses(ir))
+        .chain(token_ir::near_misses(ir));
+    let (mut taken, mut rejected, mut wrong) = (0, 0, Vec::new());
     for (k, nm) in misses.enumerate() {
         let verdict = reads(&tool, &nm.ir, &k.to_string());
         let llvm = if verdict.is_ok() { "reads" } else { "rejects" };
@@ -99,11 +123,13 @@ fn opt_in_rustc_llvm_reads_the_real_ir_and_its_verdicts_on_the_near_misses_hold(
             nm.what,
             verdict.clone().err().unwrap_or_default()
         );
-        let listed = LLVM_REJECTS.contains(&nm.what);
-        assert_eq!(verdict.is_err(), listed, "{}: LLVM {llvm} it", nm.what);
+        if verdict.is_err() != LLVM_REJECTS.contains(&nm.what) {
+            wrong.push(format!("{}: LLVM {llvm} it", nm.what));
+        }
         taken += usize::from(verdict.is_ok());
         rejected += usize::from(verdict.is_err());
     }
     println!("{taken} near misses LLVM reads, {rejected} it rejects");
-    assert_eq!((taken, rejected), (34, 9));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!((taken, rejected), (49, 29));
 }

@@ -2,98 +2,32 @@
 //! from the lifter's (`recant_lift::table`). Trusted code, with
 //! [`crate::llvm_mem`].
 //!
-//! A global `@G = <linkage and attributes> constant <init>` is read when
-//! `<init>` is `[N x i8] c"..."` (a string constant: printable bytes, and
-//! `\HH` or `\\` escapes) or `[N x iK] [iK v, ...]`, `K` in 8, 16, 32;
-//! `constant` makes every load of it read its initializer (LLVM Language
-//! Reference, Global Variables) when that initializer is definitive: each
-//! word before `constant` must be `private`, `internal`, `external`, a
-//! preemption specifier, an `unnamed_addr` or a visibility, so a linkage
-//! that lets another definition replace it (`weak`, `linkonce`, `common`,
-//! `extern_weak`, `available_externally`, ...) and `externally_initialized`
-//! are refused. Its bytes are little-endian (the module's
-//! `target datalayout` must begin with `e`). Any other global, or a global
-//! with any other initializer, is refused.
+//! A table is a global that a `getelementptr` or a copy of a function the
+//! checker reads names, so its definition line is the module production
+//! `global` of `crate::llvm_gate_module` whole: `@G = private
+//! unnamed_addr|local_unnamed_addr constant [N x i8] c"...", align N`.
+//! `constant` with a definitive linkage makes every load of it read its
+//! initializer (LLVM Language Reference, Global Variables), and the
+//! module's layout is rustc's little-endian one (`crate::llvm_gate_text`).
+//! So no other linkage, initializer or byte order reaches this reading
+//! (#516 removed its rules for them: the production and the layout rule
+//! refuse each first). Its bytes are the string's (printable bytes, and
+//! `\HH` or `\\` escapes); the line is cut at its last `, align`, so a
+//! string that holds `, align` is read whole.
 
 /// The bytes of constant global `@g` of module `ir`.
 pub(crate) fn read(ir: &str, g: &str) -> Result<Vec<u8>, String> {
-    for l in ir.lines() {
-        if let Some(d) = l.strip_prefix("target datalayout = \"")
-            && !d.starts_with('e')
-        {
-            return Err("the module is not little-endian".to_string());
-        }
-    }
     let line = ir
         .lines()
         .find(|l| l.split(" = ").next() == Some(&format!("@{g}")))
         .ok_or(format!("global @{g} is not defined"))?;
-    let toks: Vec<&str> = line
-        .split_once(" = ")
-        .map(|x| x.1)
-        .unwrap_or_default()
-        .split(' ')
-        .collect();
-    let at = toks
-        .iter()
-        .position(|t| *t == "constant")
-        .ok_or(format!("global @{g} is not `constant`"))?;
-    // only a definitive initializer is what every run reads: the words
-    // before `constant` must each be one of these (no linkage that lets
-    // another definition replace it, no `externally_initialized`)
-    const DEFINITIVE: [&str; 10] = [
-        "private",
-        "internal",
-        "external",
-        "dso_local",
-        "dso_preemptable",
-        "unnamed_addr",
-        "local_unnamed_addr",
-        "hidden",
-        "protected",
-        "default",
-    ];
-    if let Some(t) = toks[..at].iter().find(|t| !DEFINITIVE.contains(t)) {
-        return Err(format!(
-            "global @{g} has `{t}`: its initializer is not definitive"
-        ));
-    }
-    let init = toks[at + 1..].join(" ");
-    let init = init
-        .rsplit_once(", align ")
-        .map_or(init.as_str(), |(i, _)| i);
+    let init = line.rsplit_once(", align ").map_or(line, |(i, _)| i);
     let bad = || format!("global @{g}: initializer `{init}` is not read");
-    let inner = init.strip_prefix('[').ok_or_else(bad)?;
-    let (count, rest) = inner.split_once(" x ").ok_or_else(bad)?;
-    let (elem, value) = rest.split_once("] ").ok_or_else(bad)?;
+    let (_, table) = init.split_once(" constant [").ok_or_else(bad)?;
+    let (count, text) = table.split_once(" x i8] c\"").ok_or_else(bad)?;
     let count: usize = count.parse().map_err(|_| bad())?;
-    let size: usize = match elem {
-        "i8" => 1,
-        "i16" => 2,
-        "i32" => 4,
-        _ => return Err(bad()),
-    };
-    let bytes = if let Some(text) = value.strip_prefix("c\"").and_then(|v| v.strip_suffix('"')) {
-        if size != 1 {
-            return Err(bad());
-        }
-        string(text).ok_or_else(bad)?
-    } else {
-        let list = value
-            .strip_prefix('[')
-            .and_then(|v| v.strip_suffix(']'))
-            .ok_or_else(bad)?;
-        let mut out = Vec::new();
-        for item in list.split(", ") {
-            let n = item.strip_prefix(elem).ok_or_else(bad)?.trim();
-            let v: i64 = n.parse().map_err(|_| bad())?;
-            for k in 0..size {
-                out.push((v >> (8 * k)) as u8);
-            }
-        }
-        out
-    };
-    match bytes.len() == count * size {
+    let bytes = string(text.strip_suffix('"').ok_or_else(bad)?).ok_or_else(bad)?;
+    match bytes.len() == count {
         true => Ok(bytes),
         false => Err(bad()),
     }

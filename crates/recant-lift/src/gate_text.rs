@@ -10,7 +10,10 @@
 //! - **Strings** ([`NEWLINE`]): no string is open at a newline.
 //! - **Every line lexes to its end** ([`LEX`], `crate::lex_line`): its
 //!   comment cut at the first `;` outside a string; no `/` (no block
-//!   comment); no line ends with white space.
+//!   comment); no line ends with white space. Each token ends where LLVM's
+//!   lexer ends it, no two tokens but `c"..."` are glued, and every id is
+//!   LLVM's printing of its number (#516; `crate::lex_line`), so `#03` and
+//!   `#3` cannot both pass as two names.
 //! - **Line kinds** ([`KIND`]): at the module level a blank line, a `;`
 //!   comment, or, at column 0, `source_filename = "s"`, `target triple =
 //!   "s"` and `target datalayout = "s"` (each whole), a global `@g = ...`,
@@ -19,21 +22,24 @@
 //!   that is `}` alone: a blank line, a `;` comment, a label alone, or an
 //!   indented line. After a line's own start, no token begins another
 //!   entity: no word of [`STARTS`], no name followed by `=`, no label
-//!   shape (`x :` outside brackets), no instruction start ([`OPCODES`],
-//!   `#dbg_...`) outside brackets. Every line's brackets balance, but a
-//!   `define` line's last `{`, the `}` line, and a `switch` line's last `[`
-//!   with its `  ]` line (rustc's two multi-line shapes).
+//!   shape (`x :` outside brackets), and outside brackets no instruction
+//!   word of LLVM 23's parser ([`INSTRUCTIONS`], `#dbg_...`; #516: those
+//!   with a result too, as LLVM numbers an instruction written without
+//!   `%N =`), but a constant expression's opcode (its flags, then `(`).
+//!   Every line's brackets balance, but a `define` line's last `{`, the
+//!   `}` line, and a `switch` line's last `[` with its `  ]` line (rustc's
+//!   two multi-line shapes).
 //! - **Header order** ([`KIND`]): the target lines come before the first
 //!   global, `declare`, `define`, attribute group or metadata line.
 //! - **The data layout** ([`LAYOUT`]): exactly one line, rustc's.
 //! - **One definition per name** ([`TWICE`]): no global, `declare` or
 //!   `define` name, attribute group or metadata name twice.
 //!
-//! The words of [`STARTS`] are those that begin a top-level entity in
-//! LLVM's parser (`LLParser::parseTopLevelEntities`): with `@`, `%`, `$`
-//! and `!` names followed by `=`, its full list. recant-smt has the same
-//! rules, written apart (`llvm_gate_text`). This module uses `std` alone.
+//! The word lists are LLVM 23.1.1's (`crate::gate_words`). recant-smt has
+//! the same rules, written apart (`llvm_gate_text`). This module uses
+//! `std` alone.
 
+use crate::gate_words::{EXPRESSION_FLAGS, EXPRESSIONS, INSTRUCTIONS, STARTS};
 use crate::lex_line::{T, line};
 
 /// Why a module with a byte outside the alphabet is refused.
@@ -48,38 +54,6 @@ pub(crate) const KIND: &str = "a module line of no allowed kind";
 pub(crate) const LAYOUT: &str = "not exactly one data layout, rustc's";
 /// Why a module that defines a name twice is refused.
 pub(crate) const TWICE: &str = "a name defined twice in the module";
-
-/// The words that begin a top-level entity.
-pub(crate) const STARTS: [&str; 8] = [
-    "define",
-    "declare",
-    "target",
-    "source_filename",
-    "attributes",
-    "module",
-    "uselistorder",
-    "uselistorder_bb",
-];
-
-/// The words that begin an instruction with no result.
-pub(crate) const OPCODES: [&str; 16] = [
-    "store",
-    "ret",
-    "br",
-    "call",
-    "tail",
-    "musttail",
-    "notail",
-    "switch",
-    "unreachable",
-    "invoke",
-    "resume",
-    "fence",
-    "indirectbr",
-    "callbr",
-    "catchret",
-    "cleanupret",
-];
 
 /// The first line (1-based) of `ir` that ends inside a string, outside a
 /// `;` comment: LLVM's lexer reads a string to its closing `"`.
@@ -128,6 +102,18 @@ fn depth(t: &[T]) -> Option<i32> {
     Some(d)
 }
 
+/// Is the word at `i` a constant expression's opcode: a word of
+/// [`EXPRESSIONS`], its flags, then `(`?
+fn expression(t: &[T], i: usize) -> bool {
+    let is =
+        |k: usize, of: &[&str]| matches!(t.get(k), Some(T::Word(w)) if of.contains(&w.as_str()));
+    let mut k = i + 1;
+    while is(k, &EXPRESSION_FLAGS) {
+        k += 1;
+    }
+    is(i, &EXPRESSIONS) && t.get(k) == Some(&T::Punct('('))
+}
+
 /// Does a token at `k` or later begin another entity or instruction (an
 /// instruction start counts at depth 0 only, after `from`)?
 fn second_start(t: &[T], k: usize, from: usize) -> bool {
@@ -149,7 +135,7 @@ fn second_start(t: &[T], k: usize, from: usize) -> bool {
             _ => false,
         };
         let opcode = match x {
-            T::Word(w) => OPCODES.contains(&w.as_str()),
+            T::Word(w) => INSTRUCTIONS.contains(&w.as_str()) && !expression(t, i),
             T::Group(g) => g.starts_with("#dbg"),
             _ => false,
         };

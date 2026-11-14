@@ -125,11 +125,12 @@ impl Reader {
                     .ok_or_else(|| self.unsupported(line, format!("aggregate `{b0}`")))?,
             };
             let k: usize = k.parse().map_err(|_| self.syntax(line, "field index"))?;
-            let (w, v) = self.typed(line, v)?;
-            if ws.get(k) != Some(&w) || fields[k].replace(v).is_some() {
-                return Err(
-                    self.unsupported(line, format!("field {k} set twice or of another width"))
-                );
+            let (_, v) = self.typed(line, v)?;
+            // the gate's `insertvalue` takes field 0 or 1 of `{ i32, i32 }`
+            // with an `i32` (#516 removed the width rule it replaces);
+            // `get_mut` keeps an index the gate did not bound from panicking
+            if fields.get_mut(k).is_none_or(|f| f.replace(v).is_some()) {
+                return Err(self.unsupported(line, format!("field {k} set twice")));
             }
             b.writes.aggs.insert(name, fields);
             return Ok(true);

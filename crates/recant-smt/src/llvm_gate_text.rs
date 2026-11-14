@@ -12,7 +12,9 @@
 //! 4. every line is of an allowed kind, and no token after its own start
 //!    begins another entity (a word of [`STARTS`], a name followed by `=`,
 //!    a label shape outside brackets) or, outside brackets, an
-//!    instruction ([`OPCODES`], `#dbg_...`); `source_filename`, `target
+//!    instruction (any word of [`OPCODES`], with a result or not, as LLVM
+//!    numbers an instruction with no `%N =`, #516; `#dbg_...`), but a
+//!    constant expression (an opcode, its flags, `(`); `source_filename`, `target
 //!    triple` and `target datalayout` lines are whole (a word or two, `=`,
 //!    one string); a label line is the label alone; brackets balance on
 //!    every line but a `define` line's last `{`, the `}` line, and a
@@ -22,12 +24,16 @@
 //! 7. no global, `declare` or `define` name, attribute group or metadata
 //!    name twice.
 //!
-//! [`STARTS`] holds the words LLVM's top-level parser
-//! (`LLParser::parseTopLevelEntities`) starts an entity with; with the
-//! `@`, `%`, `$` and `!` names followed by `=` it is that parser's list.
+//! The word lists are LLVM 23.1.1's (`crate::llvm_gate_words`); with the
+//! `@`, `%` and `!` names followed by `=` (a `$` is no token), [`STARTS`]
+//! is the list of `LLParser::parseTopLevelEntities`. The lexer ends each
+//! token where LLVM ends it, refuses two tokens glued but `c"..."`, and
+//! refuses an id not as LLVM prints it (#516), so a name compared as text
+//! here is the number LLVM compares.
 //! Each refusal names its rule ([`BYTE`], [`NEWLINE`], [`LEX`], [`KIND`],
 //! [`LAYOUT`], [`TWICE`]) and its line.
 
+use crate::llvm_gate_words::{EXPRESSIONS, FLAGS, OPCODES, STARTS};
 use crate::llvm_lex_line::{Tok, tokens};
 
 /// The refusal of a byte outside the alphabet.
@@ -42,38 +48,6 @@ pub(crate) const KIND: &str = "a module line of no allowed kind";
 pub(crate) const LAYOUT: &str = "not exactly one data layout, rustc's";
 /// The refusal of a name defined twice.
 pub(crate) const TWICE: &str = "a name defined twice in the module";
-
-/// The words that begin a top-level entity in LLVM's parser.
-const STARTS: [&str; 8] = [
-    "define",
-    "declare",
-    "target",
-    "source_filename",
-    "attributes",
-    "module",
-    "uselistorder",
-    "uselistorder_bb",
-];
-
-/// The words that begin an instruction with no result.
-const OPCODES: [&str; 16] = [
-    "store",
-    "ret",
-    "br",
-    "call",
-    "tail",
-    "musttail",
-    "notail",
-    "switch",
-    "unreachable",
-    "invoke",
-    "resume",
-    "fence",
-    "indirectbr",
-    "callbr",
-    "catchret",
-    "cleanupret",
-];
 
 /// The line (1-based) where a string of `ir` is open at a newline: a `"`
 /// opens or closes one, a `;` outside one starts a comment to the line's
@@ -128,6 +102,16 @@ fn depths(t: &[Tok]) -> Option<Vec<i32>> {
     Some(out)
 }
 
+/// Does the word at `i` open a constant expression (one of
+/// [`EXPRESSIONS`], words of [`FLAGS`], then `(`), an operand?
+fn constant(t: &[Tok], i: usize) -> bool {
+    let flags = t[i + 1..]
+        .iter()
+        .take_while(|(c, x)| *c == b'w' && FLAGS.contains(x))
+        .count();
+    EXPRESSIONS.contains(&t[i].1) && t.get(i + 1 + flags) == Some(&(b'p', "("))
+}
+
 /// Does a token from `k` on begin another entity, or (outside brackets,
 /// from `from` on) an instruction?
 fn another(t: &[Tok], k: usize, from: usize) -> bool {
@@ -146,7 +130,8 @@ fn another(t: &[Tok], k: usize, from: usize) -> bool {
         let starts = c == b'w' && STARTS.contains(&x);
         let named = b"%@$!".contains(&c) && eq;
         let label = (c == b'w' || c == b'0') && colon && d == 0;
-        let opcode = ((c == b'w' && OPCODES.contains(&x)) || (c == b'#' && x.starts_with("#dbg")))
+        let opcode = ((c == b'w' && OPCODES.contains(&x) && !constant(t, i))
+            || (c == b'#' && x.starts_with("#dbg")))
             && d == 0
             && i >= from;
         i >= k && (starts || named || label || opcode)

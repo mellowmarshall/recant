@@ -4,7 +4,7 @@
 //! `outputs` (it is no module of the fixture crate, so the fixture's
 //! functions and counts stay as they are), and call the same functions
 //! natively through `#[path]`.
-
+#![cfg_attr(target_os = "none", no_std)]
 /// A bijection of two words in registers (`{ i32, i32 }`): `a` updated
 /// in place by `b`, the words returned swapped (output map `[1, 0]`).
 #[inline(never)]

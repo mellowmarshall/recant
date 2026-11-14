@@ -47,8 +47,9 @@ it).
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
 | `llvm_lex` | LLVM's lexer of one line, each token printed and as a shape; names `[-$._A-Za-z0-9]` only; total over any text (#503, #509) |
 | `llvm_gate`, `llvm_gate_define`, `llvm_gate_int`, `llvm_gate_mem`, `llvm_gate_flow` | The allow list of every function the checker reads: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens; written apart from the lifter's `gate` (#503, #509) |
-| `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout, one definition per name (#509) |
+| `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
 | `llvm_gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and attribute group are one production (#509) |
+| `llvm_target` | The checker's targets (#511), apart from the lifter's: x86-64 and RV32IM, a module's target from its one layout line (a triple, when there is one, the same target's), and from it the `usize` type of a slice length, a panic's index, a `getelementptr` index and a copy's length and intrinsic; both little-endian |
 | `llvm_gate_touched` | #503's narrower shapes, for a function `llvm_alloca` rewrites |
 | `llvm_tail` | A line's tail as LLVM's grammar reads it: the comment cut outside quoted strings, attachments alone after the instruction, else the line refused (#503) |
 | `llvm_names` | The names a function defines in LLVM's one local namespace (parameters, labels, values; `\XX` escapes decoded): no name twice (#503) |
@@ -571,7 +572,11 @@ another checker.
 **At once (`cert_par`, #194).** `prove` decides a certificate's lemmas
 at once, and the tests' `prove_all` its certificates at once, on helper
 threads: a process holds at most its available parallelism of them (the
-cgroup's CPU quota included), and a caller that gets none runs the loop
+cgroup's CPU quota included), or the count in the environment variable
+`RECANT_CERT_HELPERS` when it is set (#511: a host whose thread budget is
+below its CPU count; a cold run then holds at most that many solver
+processes and one for the caller; a value that is not a positive count
+stops the process), and a caller that gets none runs the loop
 itself. A running call takes more as they are given back (#218): each
 worker tries for one before each item, so a test that started while
 every helper was held does not stay one by one to its end. Each lemma
@@ -4062,3 +4067,44 @@ Slice of #51 (#498's follow-up). Three items of #500.
   panic-path arrays (rustc's `panic_fmt` and `unwrap_failed` arguments: an
   `alloca` that only a panic block reads) lift no real function alone
   (#503's scan); and #503's other items.
+
+## A second target: RV32IM (#511)
+
+Slice of #51. The checker reads rustc's output for
+`riscv32im-unknown-none-elf` (the CMOS baseline's target) as a second
+allowed target, beside x86-64, by its own rules, written apart from the
+lifter's (`llvm_target`, `recant_lift::target`).
+
+- **One target per module** (`llvm_gate_text`): the one `target
+  datalayout` line is one target's string (x86-64's, or RV32IM's
+  `e-m:e-p:32:32-i64:64-n32-S128`); a `target triple` line, when there is
+  one (at most one), is that target's (`x86_64-unknown-linux-gnu`,
+  `riscv32`). Both layouts are little-endian (unit test in
+  `llvm_target`): the table words are read the same way on both.
+- **The widths that follow from the pointer**, from the target
+  (`Target::usize_type`, `Target::memcpy`, `Target::sized`): the gate's
+  `getelementptr` and `memcpy` productions and a panic's arguments
+  (`llvm_gate_mem`, `llvm_gate_flow`), a `declare`'s `usize` parameter
+  (`llvm_gate_module`), #503's shapes (`llvm_gate_touched`) and copies
+  (`llvm_alloca`), the memory reading's constant and run-time indexes
+  (`llvm_mem`), a slice's length and its range (`llvm_slice`), the return
+  slot's offsets (`llvm_ret`). In the certificates' encoding one place
+  compared a slice's length as a 64-bit word (`llvm_walk`, the slice load
+  bound: `bvuge` of the 64-bit index and the length's bits); it now widens
+  the length from its parameter's width (an x86-64 query is byte for byte
+  the same: the width there is 64).
+- **RV32IM's production alternatives**, each taken only in an RV32IM
+  module: `define dso_local`, `zeroext`/`signext` on an `i8` or `i16`
+  parameter, an `i32` index, `llvm.memcpy.p0.p0.i32`, a panic's `i32`
+  argument and `inttoptr (i32 N to ptr)`, `declare dso_local void`, a
+  table `dso_local local_unnamed_addr`, its attribute group's words and
+  strings, and #503's `define dso_local void` with no personality. The
+  construct names (`llvm_gate_construct`) skip RV32IM's own words, the
+  same as the lifter's.
+- **A run-time index on RV32IM** (`llvm_mem`): the index of `getelementptr
+  ..., i32 %x` is the word `%x` (width 32); a `zext` to `i32` is an
+  ordinary instruction. On x86-64 a `zext` to `i64` that a `getelementptr`
+  reads is read as the index, as before. The bound is the certificates'
+  (`lift_load`), as on the host.
+- **Refused by name on a 32-bit target**: #477's pointer-iterator form
+  (`llvm_slice_ptr`).

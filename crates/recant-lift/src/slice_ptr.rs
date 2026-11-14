@@ -11,6 +11,10 @@ use crate::llvm::{Bin, Inst, Op, Operand, Phi, Pred};
 use crate::parse::{FLAGS, Open, Reader, parts};
 use std::collections::{HashMap, HashSet};
 
+/// Why the form is refused on a 32-bit target (#511): its element offsets
+/// are 64-bit values read from x86-64's `i64` indexes.
+pub(crate) const POINTERS_32: &str = "pointer-iterator values over a slice on a 32-bit target (the form reads x86-64's 64-bit offsets)";
+
 /// Slice-pointer provenance state for a function body.
 #[derive(Debug, Default)]
 pub(crate) struct State {
@@ -33,6 +37,9 @@ impl State {
     ) -> Result<Self, Error> {
         if slice_arrays.is_empty() || !uses_ptr_ssa(body_lines) {
             return Ok(Self::default());
+        }
+        if r.target.index_bits() != 64 {
+            return Err(r.unsupported(def_line, POINTERS_32.to_string()));
         }
         let mut bases = HashSet::new();
         let mut slice_names = HashMap::new();

@@ -1,0 +1,67 @@
+; ModuleID = 'outputs.956ad2e3e68b9fb5-cgu.0'
+source_filename = "outputs.956ad2e3e68b9fb5-cgu.0"
+target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"
+target triple = "riscv32"
+
+; outputs::three_to_two
+; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
+define dso_local { i32, i32 } @_RNvCscPlmWkL41EL_7outputs12three_to_two(i32 noundef %a, i32 noundef %b, i32 noundef %c) unnamed_addr #0 !guid !2 {
+start:
+  %_0.i = add i32 %c, %a
+  %_5 = xor i32 %c, %b
+  %0 = insertvalue { i32, i32 } poison, i32 %_0.i, 0
+  %1 = insertvalue { i32, i32 } %0, i32 %_5, 1
+  ret { i32, i32 } %1
+}
+
+; outputs::twice
+; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(argmem: write)
+define dso_local void @_RNvCscPlmWkL41EL_7outputs5twice(ptr dead_on_unwind noalias nofree noundef writable writeonly sret([12 x i8]) align 4 captures(none) dereferenceable(12) initializes((0, 12)) %_0, i32 noundef %a, i32 noundef %b, i32 noundef %c) unnamed_addr #1 !guid !3 {
+start:
+  %_0.i = add i32 %b, %a
+  store i32 %_0.i, ptr %_0, align 4
+  %0 = getelementptr inbounds nuw i8, ptr %_0, i32 4
+  store i32 %c, ptr %0, align 4
+  %1 = getelementptr inbounds nuw i8, ptr %_0, i32 8
+  store i32 %c, ptr %1, align 4
+  ret void
+}
+
+; outputs::swap_add
+; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
+define dso_local { i32, i32 } @_RNvCscPlmWkL41EL_7outputs8swap_add(i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !4 {
+start:
+  %_0.i2 = add i32 %b, %a
+  %_0.i3 = tail call noundef i32 @llvm.fshl.i32(i32 %_0.i2, i32 %_0.i2, i32 5)
+  %0 = insertvalue { i32, i32 } poison, i32 %b, 0
+  %1 = insertvalue { i32, i32 } %0, i32 %_0.i3, 1
+  ret { i32, i32 } %1
+}
+
+; outputs::drop_bits
+; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
+define dso_local { i32, i32 } @_RNvCscPlmWkL41EL_7outputs9drop_bits(i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !5 {
+start:
+  %_3 = xor i32 %b, %a
+  %_0.i = and i32 %b, 65535
+  %0 = insertvalue { i32, i32 } poison, i32 %_3, 0
+  %1 = insertvalue { i32, i32 } %0, i32 %_0.i, 1
+  ret { i32, i32 } %1
+}
+
+; Function Attrs: mustprogress nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
+declare i32 @llvm.fshl.i32(i32, i32, i32) #2
+
+attributes #0 = { mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none) "target-cpu"="generic-rv32" "target-features"="+m,+forced-atomics" }
+attributes #1 = { mustprogress nofree noinline norecurse nosync nounwind willreturn memory(argmem: write) "target-cpu"="generic-rv32" "target-features"="+m,+forced-atomics" }
+attributes #2 = { mustprogress nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }
+
+!llvm.ident = !{!0}
+!llvm.module.flags = !{!1}
+
+!0 = !{!"rustc version 1.99.1 (58cf8f9c3 2026-10-13)"}
+!1 = !{i32 1, !"target-abi", !"ilp32"}
+!2 = !{i64 2382823388875628464}
+!3 = !{i64 3022901797985999728}
+!4 = !{i64 7598030206725846857}
+!5 = !{i64 -8319429003158702008}

@@ -2,18 +2,24 @@
 //! to open a function, read token by token. recant-smt reads the same
 //! production apart (`llvm_gate_define`).
 //!
-//! `define` [`internal fastcc`] RESULT `@f(` [P (`, ` P)*] `)`
+//! `define` LINKAGE RESULT `@f(` [P (`, ` P)*] `)`
 //! [`unnamed_addr`] [`#N`] [`personality ptr @rust_eh_personality`]
 //! [`!dbg !N`] [`!guid !N`] `{`, where
+//! - LINKAGE is [`internal fastcc`] on x86-64, and `internal fastcc` or
+//!   `dso_local` on RV32IM (#511: rustc's static relocation model there
+//!   marks every other function `dso_local`);
 //! - RESULT is `void`, `{ i32, i32 }`, or [`noundef`] [`range(iK lo, hi)`]
 //!   `iK` with `K` 8, 16 or 32 (the range's type the result's);
-//! - P is an integer parameter `iK` [`noundef`] [`zeroext`, `K` = 1]
-//!   [`range(iK lo, hi)`] `%v`, `K` 1, 8, 16, 32 or 64, or a pointer
+//! - P is an integer parameter `iK` [`noundef`] [`zeroext`, `K` = 1; on
+//!   RV32IM `zeroext` or `signext`, `K` = 8 or 16 too (its calling
+//!   convention extends a narrow argument)] [`range(iK lo, hi)`] `%v`, `K`
+//!   1, 8, 16, 32 or 64, or a pointer
 //!   parameter `ptr`, then the attributes of [`PTR_ATTRIBUTES`] in that
 //!   order, each at most once, then `%v`.
 
 use crate::gate::Cur;
 use crate::lex::Tok;
+use crate::target::Target;
 
 /// A pointer parameter's attributes, in the order LLVM prints them: a
 /// word, or a word and its operand (`sret([N x i8])`, `align N`,
@@ -71,6 +77,8 @@ fn param(c: &mut Cur) -> bool {
     c.opt("noundef");
     if w == 1 {
         c.opt("zeroext");
+    } else if c.target == Target::Riscv32 && w < 32 && !c.attempt(|c| c.w("zeroext")) {
+        c.opt("signext");
     }
     // a malformed `range` stays, and `%v` is then not next
     c.range().is_none_or(|k| k == w) && c.local()
@@ -87,9 +95,17 @@ fn result(c: &mut Cur) -> bool {
     k.is_none_or(|k| Some(k) == w) && matches!(w, Some(8 | 16 | 32))
 }
 
+/// The function's LINKAGE (module doc).
+fn linkage(c: &mut Cur) -> bool {
+    match c.target {
+        Target::X86_64 => c.opt("internal fastcc"),
+        Target::Riscv32 => c.attempt(|c| c.w("internal fastcc")) || c.w("dso_local"),
+    }
+}
+
 /// `define ... {` (module doc).
 pub(crate) fn define(c: &mut Cur) -> bool {
-    let head = c.w("define") && c.opt("internal fastcc") && result(c) && c.global() && c.p('(');
+    let head = c.w("define") && linkage(c) && result(c) && c.global() && c.p('(');
     let params = head
         && (c.p(')') || {
             let mut more = param(c);

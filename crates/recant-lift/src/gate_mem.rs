@@ -36,7 +36,8 @@ pub(crate) fn store(c: &mut Cur) -> bool {
         && c.pow2()
 }
 
-/// `%v = getelementptr inbounds nuw i8|[N x i8], ptr %p|@g, i64 %i|N`.
+/// `%v = getelementptr inbounds nuw i8|[N x i8], ptr %p|@g, IX %i|N`,
+/// `IX` the target's index type (`i64`, `i32`: `Target::index`).
 pub(crate) fn getelementptr(c: &mut Cur) -> bool {
     c.def()
         && c.w("getelementptr inbounds nuw")
@@ -45,8 +46,8 @@ pub(crate) fn getelementptr(c: &mut Cur) -> bool {
         && c.w("ptr")
         && (c.local() || c.global())
         && c.p(',')
-        && c.w("i64")
-        && (c.local() || c.int_of(64))
+        && c.index()
+        && (c.local() || c.int_of(c.target.index_bits()))
 }
 
 /// `%v = alloca [N x i8], align N` (#503).
@@ -97,17 +98,18 @@ fn side(c: &mut Cur) -> bool {
         && (c.local() || c.global())
 }
 
-/// `[tail] call void @llvm.memcpy.p0.p0.i64(S, S, i64 N, i1 false)` (#503).
+/// `[tail] call void @llvm.memcpy.p0.p0.IX(S, S, IX N, i1 false)` (#503),
+/// `IX` the target's index type (`Target::memcpy`, #511).
 pub(crate) fn memcpy(c: &mut Cur) -> bool {
     c.opt("tail")
         && c.w("call void")
-        && c.global_is("llvm.memcpy.p0.p0.i64")
+        && c.global_is(c.target.memcpy())
         && c.p('(')
         && side(c)
         && c.p(',')
         && side(c)
         && c.p(',')
-        && c.w("i64")
+        && c.index()
         && c.nat()
         && c.p(',')
         && c.w("i1 false")

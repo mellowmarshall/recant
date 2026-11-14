@@ -26,7 +26,8 @@
 //!   memory is in its reading).
 //!
 //! `ORACLE_MUTANTS` (2,000), `ORACLE_SEED` (516) and `ORACLE_WORKERS` (4)
-//! size a run.
+//! size a run. Its twin runs the same on the kernels fixture's RV32IM
+//! module (#511, `recant-lift-kernels/ir32`) with RV32IM's near misses.
 
 #[path = "oracle/canon.rs"]
 mod canon;
@@ -40,6 +41,9 @@ mod grammar_ir;
 mod ir;
 #[path = "oracle/plans.rs"]
 mod plans;
+#[path = "../../recant-lift/tests/support/target32_ir.rs"]
+#[allow(dead_code)] // the other crates' IR serves target32.rs
+mod target32_ir;
 #[path = "../../recant-lift/tests/support/token_ir.rs"]
 mod token_ir;
 
@@ -328,6 +332,25 @@ fn note(tally: &Mutex<Tally>, rows: Vec<(String, Option<String>)>) {
 #[test]
 #[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
 fn opt_in_rustc_llvm_and_both_readers_agree_on_mutated_modules() {
+    let text = ir::ir();
+    let near = token_ir::near_misses(text).into_iter();
+    agree(text, near.map(|nm| (nm.what.to_string(), nm.ir)).collect());
+}
+
+/// The same on the kernels fixture's RV32IM module (#511), with RV32IM's
+/// near misses (`target32_ir`): LLVM reads `riscv32` IR, and both readers
+/// agree with it by the same verdicts.
+#[test]
+#[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
+fn opt_in_rustc_llvm_and_both_readers_agree_on_mutated_rv32im_modules() {
+    let near = target32_ir::near_misses32().into_iter();
+    let near = near.map(|nm| (nm.what.to_string(), nm.ir)).collect();
+    agree(target32_ir::KERNELS32, near);
+}
+
+/// The oracle on module `text` (the kernels fixture, rustc's), its near
+/// misses `near` (what, text) first, then the planned mutants.
+fn agree(text: &str, near: Vec<(String, String)>) {
     let Some(tools) = tools() else {
         println!(
             "skipped: no llvm-as and llvm-dis beside rustc's target-libdir (rustup component add llvm-tools)"
@@ -345,7 +368,6 @@ fn opt_in_rustc_llvm_and_both_readers_agree_on_mutated_modules() {
         env("ORACLE_SEED", 516),
         env("ORACLE_WORKERS", 4) as usize,
     );
-    let text = ir::ir();
     let lines: Vec<&str> = text.split('\n').collect();
     let dis = llvm(&tools, text, "base").expect("LLVM reads rustc's IR");
     let m = canon::parse(&dis);
@@ -382,10 +404,7 @@ fn opt_in_rustc_llvm_and_both_readers_agree_on_mutated_modules() {
         .collect();
     let spans: Vec<(usize, usize)> = base.iter().map(|t| t.lines).collect();
     let mutants = plans::plan(&lines, &spans, &deps, &focus, seed, total);
-    let mut texts: Vec<(String, String)> = token_ir::near_misses(text)
-        .into_iter()
-        .map(|nm| (nm.what.to_string(), nm.ir))
-        .collect();
+    let mut texts = near;
     texts.extend(mutants.iter().enumerate().map(|(k, mu)| {
         (
             format!("#{k} {} at line {}", mu.kind, mu.at + 1),

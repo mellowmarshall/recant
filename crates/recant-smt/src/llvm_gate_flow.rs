@@ -5,25 +5,26 @@
 
 use crate::llvm_gate::{def, global, int_of, lit, local, nat, one, opt, pow2, value, whole, width};
 use crate::llvm_gate_define::numbered;
+use crate::llvm_target::Target;
 
 /// `name:` at column 0 (the lexer's label token).
-pub(crate) fn label(t: &[&str]) -> bool {
+pub(crate) fn label(t: &[&str], _: Target) -> bool {
     matches!(t, [l] if l.len() > 1 && l.ends_with(':'))
 }
 
 /// `}` at column 0.
-pub(crate) fn end(t: &[&str]) -> bool {
+pub(crate) fn end(t: &[&str], _: Target) -> bool {
     t == ["}"]
 }
 
 /// A line with no token (white space alone, or a comment).
-pub(crate) fn blank(t: &[&str]) -> bool {
+pub(crate) fn blank(t: &[&str], _: Target) -> bool {
     t.is_empty()
 }
 
 /// `%v = phi T [ v, %l ] (, [ v, %l ])*`: `T` an integer type (a value is
 /// one token of it, or `poison`) or `ptr` (a local name).
-pub(crate) fn phi(t: &[&str]) -> bool {
+pub(crate) fn phi(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(def(t)?, "phi")?;
         let (w, mut t) = match lit(t, "ptr") {
@@ -51,12 +52,12 @@ pub(crate) fn phi(t: &[&str]) -> bool {
 }
 
 /// `tail call void @llvm.assume(i1 %c)`.
-pub(crate) fn assume(t: &[&str]) -> bool {
+pub(crate) fn assume(t: &[&str], _: Target) -> bool {
     whole(lit(t, "tail call void @llvm.assume ( i1").and_then(|t| lit(one(t, local)?, ")")))
 }
 
 /// `tail call void @llvm.experimental.noalias.scope.decl(metadata !N)`.
-pub(crate) fn scope(t: &[&str]) -> bool {
+pub(crate) fn scope(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(
             t,
@@ -67,16 +68,19 @@ pub(crate) fn scope(t: &[&str]) -> bool {
     whole(read())
 }
 
-/// A panic's argument: `i64 noundef %v|N`; `ptr noundef nonnull @g` or
-/// `... inttoptr (i64 N to ptr)` (the one constant expression of a real
+/// A panic's argument: `iP noundef %v|N` (a `usize`, `iP` the target's:
+/// #511); `ptr noundef nonnull @g` or
+/// `... inttoptr (iP N to ptr)` (the one constant expression of a real
 /// line); `ptr noalias nofree noundef [nonnull] readonly [align N]
 /// captures(address, read_provenance) [dereferenceable(N)] @g`.
-fn argument<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
-    if let Some(t) = lit(t, "i64 noundef") {
-        return one(t, |s| local(s) || int_of(s, 64));
+fn argument<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
+    let ty = target.usize_type();
+    if let Some(t) = lit(t, &format!("{ty} noundef")) {
+        return one(t, |s| local(s) || int_of(s, target.bits()));
     }
     if let Some(t) = lit(t, "ptr noundef nonnull") {
-        return one(t, global).or_else(|| lit(one(lit(t, "inttoptr ( i64")?, nat)?, "to ptr )"));
+        let cast = format!("inttoptr ( {ty}");
+        return one(t, global).or_else(|| lit(one(lit(t, &cast)?, nat)?, "to ptr )"));
     }
     let t = lit(
         opt(lit(t, "ptr noalias nofree noundef")?, "nonnull"),
@@ -93,7 +97,7 @@ fn argument<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
 /// `tail call void @f(args) #N`: `@f` no intrinsic (the reader takes it
 /// only when `@f` is `noreturn`; `crate::llvm_gate_module` gates its
 /// `declare`).
-pub(crate) fn panic(t: &[&str]) -> bool {
+pub(crate) fn panic(t: &[&str], target: Target) -> bool {
     let read = || {
         let callee = |s: &str| {
             s.strip_prefix('@')
@@ -103,9 +107,9 @@ pub(crate) fn panic(t: &[&str]) -> bool {
         if let Some(rest) = lit(t, ")") {
             t = rest;
         } else {
-            t = argument(t)?;
+            t = argument(t, target)?;
             while let Some(rest) = lit(t, ",") {
-                t = argument(rest)?;
+                t = argument(rest, target)?;
             }
             t = lit(t, ")")?;
         }
@@ -140,7 +144,7 @@ fn items<'a, 'b>(
 /// four spaces in: `L` a
 /// location or `!DIArgList(L, ...)`, `E` a `DW_` word or a count. The
 /// reading skips it (it describes the code).
-pub(crate) fn debug(t: &[&str]) -> bool {
+pub(crate) fn debug(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(t, "#dbg_value (").or_else(|| lit(t, "#dbg_declare ("))?;
         let t = located(t).or_else(|| lit(items(lit(t, "!DIArgList (")?, &located)?, ")"))?;
@@ -153,7 +157,7 @@ pub(crate) fn debug(t: &[&str]) -> bool {
 }
 
 /// `br i1 %c, label %a, label %b`, or `br label %a`.
-pub(crate) fn br(t: &[&str]) -> bool {
+pub(crate) fn br(t: &[&str], _: Target) -> bool {
     let two = || {
         let t = one(lit(t, "br i1")?, local)?;
         let t = one(lit(t, ", label")?, local)?;
@@ -163,7 +167,7 @@ pub(crate) fn br(t: &[&str]) -> bool {
 }
 
 /// `ret void`, `ret iK %v` (`K` 8, 16 or 32), or `ret { i32, i32 } %v`.
-pub(crate) fn ret(t: &[&str]) -> bool {
+pub(crate) fn ret(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(t, "ret")?;
         if let Some(rest) = lit(t, "void") {
@@ -180,6 +184,6 @@ pub(crate) fn ret(t: &[&str]) -> bool {
 }
 
 /// `unreachable`.
-pub(crate) fn unreachable(t: &[&str]) -> bool {
+pub(crate) fn unreachable(t: &[&str], _: Target) -> bool {
     t == ["unreachable"]
 }

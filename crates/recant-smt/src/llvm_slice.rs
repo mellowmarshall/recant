@@ -7,6 +7,7 @@
 
 use crate::llvm_ir::{Arg, Func, Ins, Kind};
 use crate::llvm_low64::Fact;
+use crate::llvm_target::Target;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A read-only slice parameter given an external capacity (`len <= capacity`).
@@ -28,7 +29,7 @@ struct SliceParam {
 
 /// Read `(p, after)` (after `noalias` + `dereferenceable` was ruled out) as a
 /// rustc slice parameter pair.
-fn pair(name: &str, p: &str, after: Option<&str>) -> Option<SliceParam> {
+fn pair(name: &str, p: &str, after: Option<&str>, target: Target) -> Option<SliceParam> {
     let pt: Vec<&str> = p.split_whitespace().collect();
     if pt.first() != Some(&"ptr")
         || !["noalias", "noundef", "nonnull"]
@@ -39,7 +40,7 @@ fn pair(name: &str, p: &str, after: Option<&str>) -> Option<SliceParam> {
     }
     let after = after?;
     let nt: Vec<&str> = after.split_whitespace().collect();
-    if nt.first() != Some(&"i64") || !nt.contains(&"noundef") {
+    if nt.first() != Some(&target.usize_type()) || !nt.contains(&"noundef") {
         return None;
     }
     let len = nt.last()?.strip_prefix('%')?.trim_matches('"');
@@ -55,18 +56,22 @@ fn pair(name: &str, p: &str, after: Option<&str>) -> Option<SliceParam> {
     if !paired {
         return None;
     }
-    let (_, rest) = after.split_once("range(i64 0,")?;
+    let (_, rest) = after.split_once(&format!("range({} 0,", target.usize_type()))?;
     let hi_s = rest.split(')').next()?.trim();
+    // the bound as an unsigned word of the target's width: 2^(w - 1) bytes
+    // of 1-byte elements, half of it of 2-byte ones, a quarter of 4-byte
+    let mask = u64::MAX >> (64 - target.bits());
     let hi = hi_s
         .parse::<i64>()
-        .map(|v| v as u64)
+        .map(|v| v as u64 & mask)
         .or_else(|_| hi_s.parse::<u64>())
         .ok()
         .filter(|&h| h != 0)?;
+    let top = 1u64 << (target.bits() - 1);
     let elem_bytes = match hi {
-        0x8000_0000_0000_0000 => Some(1),
-        0x4000_0000_0000_0000 => Some(2),
-        0x2000_0000_0000_0000 => Some(4),
+        h if h == top => Some(1),
+        h if h == top / 2 => Some(2),
+        h if h == top / 4 => Some(4),
         _ => None,
     };
     Some(SliceParam {
@@ -82,9 +87,9 @@ pub(crate) fn read_param(
     name: &str,
     p: &str,
     after: Option<&str>,
-    opts: &[(&str, u32)],
+    (opts, target): (&[(&str, u32)], Target),
 ) -> Result<(Slice, u32, u32), String> {
-    let Some(sp) = pair(name, p, after) else {
+    let Some(sp) = pair(name, p, after, target) else {
         return Err(format!(
             "pointer parameter `%{name}` is not `noalias` with `dereferenceable`"
         ));

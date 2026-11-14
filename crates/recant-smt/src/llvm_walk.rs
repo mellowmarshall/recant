@@ -424,9 +424,20 @@ pub(crate) fn walk(
                             x.bits.clone()
                         };
                         let at64 = crate::smtlib::app("bvadd", &[&x64, &lit(64, u64::from(*off))]);
+                        // the length is a `usize` of the target's width
+                        // (#511): `i32` on RV32IM, widened to compare
+                        let sw = f
+                            .params
+                            .iter()
+                            .find(|p| p.name == *slen_name)
+                            .map_or(64, |p| p.width);
+                        let slen64 = match sw {
+                            64 => slen.bits.clone(),
+                            w => crate::smtlib::zext(64 - w, &slen.bits),
+                        };
                         or(&[
                             crate::smtlib::app("bvuge", &[&x64, &lit(64, u64::from(*len))]),
-                            crate::smtlib::app("bvuge", &[&at64, &slen.bits]),
+                            crate::smtlib::app("bvuge", &[&at64, &slen64]),
                         ])
                     }
                 };

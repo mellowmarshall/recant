@@ -29,6 +29,7 @@
 use crate::gate_define::PTR_ATTRIBUTES;
 use crate::gate_words::INSTRUCTIONS;
 use crate::lex::Tok;
+use crate::target::Target;
 
 /// The opcodes a production starts with (`crate::gate::PRODUCTIONS`).
 const TAKEN: [&str; 27] = [
@@ -110,10 +111,10 @@ fn group(t: &[Tok], at: usize) -> &[Tok] {
 }
 
 /// The construct a line of no production holds (module doc).
-pub(crate) fn construct(t: &[Tok], indented: bool) -> String {
+pub(crate) fn construct(t: &[Tok], indented: bool, target: Target) -> String {
     match t.first() {
         _ if indented => instruction(t),
-        Some(Tok::Word(w)) if w == "define" => define(&t[1..]),
+        Some(Tok::Word(w)) if w == "define" => define(target, &t[1..]),
         Some(Tok::Global(_)) => "a global's line".to_string(),
         Some(Tok::Word(w)) if w == "declare" || w == "attributes" => format!("a `{w}` line"),
         _ => "a column-0 line".to_string(),
@@ -185,7 +186,7 @@ fn suffix(p: &str) -> bool {
 }
 
 /// A `define` line's construct (after `define`).
-fn define(t: &[Tok]) -> String {
+fn define(target: Target, t: &[Tok]) -> String {
     let Some(g) = t.iter().position(|x| matches!(x, Tok::Global(_))) else {
         return "a `define` line with no name".to_string();
     };
@@ -209,6 +210,11 @@ fn define(t: &[Tok]) -> String {
         && head.get(1).map(Tok::show).as_deref() == Some("fastcc")
     {
         k = 2;
+    } else if target == Target::Riscv32
+        && head.first().map(Tok::show).as_deref() == Some("dso_local")
+    {
+        // RV32IM's `dso_local` (#511)
+        k = 1;
     }
     while k < head.len() {
         match head[k].show().as_str() {
@@ -233,7 +239,7 @@ fn define(t: &[Tok]) -> String {
         let len = (0..p.len())
             .find(|&k| p[k] == Tok::Punct(',') && group_depth(p, k) == 0)
             .unwrap_or(p.len());
-        if let Some(name) = parameter(&p[..len]) {
+        if let Some(name) = parameter(&p[..len], target) {
             return name;
         }
         from += len + 1;
@@ -262,7 +268,7 @@ fn group_depth(p: &[Tok], k: usize) -> i32 {
 }
 
 /// The name of a parameter `p` of no production's shape, or `None`.
-fn parameter(p: &[Tok]) -> Option<String> {
+fn parameter(p: &[Tok], target: Target) -> Option<String> {
     let first = p.first()?.show();
     let words = if p.len() > 1 { &p[1..p.len() - 1] } else { &[] };
     if first == "ptr" {
@@ -307,6 +313,11 @@ fn parameter(p: &[Tok]) -> Option<String> {
         match w.as_str() {
             "noundef" => k += 1,
             "zeroext" if first == "i1" => k += 1,
+            "zeroext" | "signext"
+                if target == Target::Riscv32 && ["i8", "i16"].contains(&first.as_str()) =>
+            {
+                k += 1
+            }
             "range" => k += 1 + group(words, k + 1).len(),
             _ => return Some(format!("an `{first}` parameter with `{w}`")),
         }
@@ -316,6 +327,7 @@ fn parameter(p: &[Tok]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::Target;
     use crate::lex::lex;
 
     /// The construct of each line no production takes (#516); recant-smt's
@@ -407,7 +419,44 @@ mod tests {
             ),
         ] {
             let (indented, toks) = lex(line).expect("lexes");
-            assert_eq!(super::construct(&toks, indented), want, "{line}");
+            assert_eq!(
+                super::construct(&toks, indented, crate::target::Target::X86_64),
+                want,
+                "{line}"
+            );
+        }
+    }
+
+    /// The same names on RV32IM (#511): its `dso_local` and a narrow
+    /// parameter's extension are its production's, so the name is of what
+    /// follows; on x86-64 they are the construct.
+    #[test]
+    fn rv32im_lines_name_the_construct_after_its_own_words() {
+        for (line, rv32, x86) in [
+            (
+                "define dso_local void @f(ptr %_0, i128 %a) unnamed_addr #0 {",
+                "a `i128` parameter",
+                "a `define` line with `dso_local`",
+            ),
+            (
+                "define dso_local noundef i32 @f(i8 noundef zeroext %a, double %b) unnamed_addr #0 {",
+                "a `double` parameter",
+                "a `define` line with `dso_local`",
+            ),
+            (
+                "define void @f(i16 noundef signext %a, i32 zeroext %b) unnamed_addr #0 {",
+                "an `i32` parameter with `zeroext`",
+                "an `i16` parameter with `signext`",
+            ),
+        ] {
+            for (target, want) in [(Target::Riscv32, rv32), (Target::X86_64, x86)] {
+                let (indented, toks) = lex(line).expect("lexes");
+                assert_eq!(
+                    super::construct(&toks, indented, target),
+                    want,
+                    "{line} ({target:?})"
+                );
+            }
         }
     }
 }

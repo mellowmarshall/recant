@@ -7,6 +7,7 @@
 
 use crate::gate::Cur;
 use crate::lex::Tok;
+use crate::target::Target;
 
 /// One of rustc's three parameter shapes in such a function.
 fn param(c: &mut Cur) -> bool {
@@ -62,21 +63,33 @@ fn side(c: &mut Cur) -> bool {
         && (c.local() || c.global())
 }
 
-/// Is the gated line `p` (`toks`) one of #503's nine shapes?
-pub(crate) fn touched(p: &str, toks: &[Tok]) -> bool {
-    let mut c = Cur { t: toks, i: 0 };
+/// Is the gated line `p` (`toks`) of a module of `target` one of #503's
+/// nine shapes (the copy's intrinsic and index type the target's, #511)?
+pub(crate) fn touched(p: &str, toks: &[Tok], target: Target) -> bool {
+    let mut c = Cur {
+        t: toks,
+        i: 0,
+        target,
+    };
     let c = &mut c;
     let shape = match p {
         "define" => {
-            let mut ok = c.w("define void") && c.global() && c.p('(') && param(c);
+            // RV32IM (#511): `define dso_local void`, no personality (its
+            // panics abort)
+            let x86 = target == Target::X86_64;
+            let head = if x86 {
+                "define void"
+            } else {
+                "define dso_local void"
+            };
+            let mut ok = c.w(head) && c.global() && c.p('(') && param(c);
             while ok && c.p(',') {
                 ok = param(c);
             }
             ok && c.p(')')
                 && c.w("unnamed_addr")
                 && c.next(|t| matches!(t, Tok::Group(_)))
-                && c.w("personality ptr")
-                && c.global_is("rust_eh_personality")
+                && (!x86 || (c.w("personality ptr") && c.global_is("rust_eh_personality")))
                 && c.next(|t| *t == Tok::Meta("guid".into()))
                 && c.next(|t| matches!(t, Tok::Meta(n) if n.chars().all(|d| d.is_ascii_digit())))
                 && c.p('{')
@@ -106,13 +119,13 @@ pub(crate) fn touched(p: &str, toks: &[Tok]) -> bool {
         "memcpy" => {
             c.opt("tail");
             c.w("call void")
-                && c.global_is("llvm.memcpy.p0.p0.i64")
+                && c.global_is(c.target.memcpy())
                 && c.p('(')
                 && side(c)
                 && c.p(',')
                 && side(c)
                 && c.p(',')
-                && c.w("i64")
+                && c.index()
                 && c.int()
                 && c.p(',')
                 && c.w("i1 false")
@@ -126,7 +139,7 @@ pub(crate) fn touched(p: &str, toks: &[Tok]) -> bool {
                 && c.w("ptr")
                 && c.local()
                 && c.p(',')
-                && c.w("i64")
+                && c.index()
                 && c.int()
         }
         "store" => {

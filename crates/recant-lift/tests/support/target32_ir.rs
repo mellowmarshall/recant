@@ -1,0 +1,272 @@
+//! The second target's near misses (#511), shared by the lifter's
+//! `tests/target32.rs` and recant-smt's `tests/certs/target32.rs`: the
+//! committed RV32IM IR of the kernels fixture (`recant-lift-kernels/ir32`,
+//! rustc's, made by `recant-ir32`) with one line changed, and the host
+//! kernels IR with one line changed to an RV32IM shape. Each is refused by
+//! both readers, by the rule it names: the target lines (a layout of no
+//! target, both targets' layouts, the other target's triple, two triples),
+//! a 64-bit-only line shape in a 32-bit module, a 32-bit-only line shape in
+//! a 64-bit module, and one near miss per production alternative the
+//! 32-bit target added (`dso_local`, a narrow parameter's extension, the
+//! index type of a `getelementptr`, a copy and a panic's `usize`, the
+//! `declare` and the attribute group of a panic's callee, a table's
+//! global). LLVM 23.1.1 reads each of them (`tests/llvm_as.rs` pins it:
+//! a call may state another function type than its callee's `declare`).
+
+use super::edit::edited;
+use super::grammar_ir::{NearMiss, module_edited};
+
+/// The RV32IM IR of the kernels fixture.
+pub const KERNELS32: &str = include_str!("../../../recant-lift-kernels/ir32/kernels.ll");
+/// The RV32IM IR of the other fixture crates: the suite, gaps, outputs.
+pub const OTHERS32: [(&str, &str); 3] = [
+    (
+        "suite",
+        include_str!("../../../recant-lift-kernels/ir32/suite.ll"),
+    ),
+    (
+        "gaps",
+        include_str!("../../../recant-lift-kernels/ir32/gaps.ll"),
+    ),
+    (
+        "outputs",
+        include_str!("../../../recant-lift-kernels/ir32/outputs.ll"),
+    ),
+];
+
+/// The readers' refusals the near misses name.
+pub const TRIPLE: &str = "a target triple not the data layout's target's";
+pub const LAYOUT: &str = "not exactly one data layout, rustc's";
+pub const SHAPE: &str = "a line of no allowed shape";
+pub const EXPRESSION: &str = "a constant expression operand";
+pub const DECLARE: &str = "the declaration of";
+pub const GROUP: &str = "the attribute group";
+pub const TABLE: &str = "the definition of";
+
+/// Functions (a part of their symbol) both readers take on both targets.
+pub const BYTE: &str = "10crc32_byte(";
+pub const STATE: &str = "8chacha2013initial_state(";
+pub const POT: &str = "22rounding_divide_by_pot(";
+pub const BLOCK: &str = "12update_block(";
+/// The checker reads it (the lifter refuses its run-time index).
+pub const LOAD: &str = "12refused_load(";
+
+const X86_LAYOUT: &str =
+    "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
+const RV32_LAYOUT: &str = "e-m:e-p:32:32-i64:64-n32-S128";
+
+/// Each function of `ir` in a module of its own (the scan's): the target
+/// lines, every global, the function, every `declare` and attribute
+/// group, each line rustc's, in LLVM's order.
+pub fn small_modules(ir: &str) -> Vec<(String, String)> {
+    let starts = |l: &str, w: &[&str]| w.iter().any(|x| l.starts_with(x));
+    let pick = |w: &[&str]| -> Vec<&str> { ir.lines().filter(|l| starts(l, w)).collect() };
+    let (head, globals) = (pick(&["source_filename", "target "]), pick(&["@"]));
+    let tail = pick(&["declare ", "attributes "]);
+    let mut out = Vec::new();
+    let mut body: Option<(String, Vec<&str>)> = None;
+    for l in ir.lines() {
+        if l.starts_with("define ") {
+            let rest = &l[l.find(" @").expect("@") + 2..];
+            body = Some((rest[..rest.find('(').expect("(")].to_string(), Vec::new()));
+        }
+        if let Some((sym, lines)) = body.as_mut() {
+            lines.push(l);
+            if l == "}" {
+                let parts = [head.clone(), globals.clone(), lines.clone(), tail.clone()];
+                out.push((sym.clone(), parts.map(|p| p.join("\n")).join("\n\n") + "\n"));
+                body = None;
+            }
+        }
+    }
+    out
+}
+
+fn nm(what: &'static str, at: &'static str, ir: String, want: &'static str) -> NearMiss {
+    NearMiss { what, at, ir, want }
+}
+
+/// The RV32IM module's near misses.
+pub fn near_misses32() -> Vec<NearMiss> {
+    let ir = KERNELS32;
+    let layout = |s: &str| format!("target datalayout = \"{s}\"");
+    let table = ir
+        .lines()
+        .find(|l| l.starts_with("@") && l.contains("5crc325TABLE ="))
+        .expect("the table");
+    let table_head = &table[..table.find(" = ").expect("=") + 3];
+    let copy = edited(
+        ir,
+        STATE,
+        "i32(ptr noundef nonnull align 4 dereferenceable(48) %_0",
+        "i64(ptr noundef nonnull align 4 dereferenceable(48) %_0",
+    );
+    vec![
+        nm(
+            "x86-64's layout in an RV32IM module",
+            BYTE,
+            module_edited(ir, "target datalayout", |_| layout(X86_LAYOUT)),
+            TRIPLE,
+        ),
+        nm(
+            "a layout of no target (big-endian)",
+            BYTE,
+            module_edited(ir, "target datalayout", |_| {
+                layout("E-m:e-p:32:32-i64:64-n32-S128")
+            }),
+            LAYOUT,
+        ),
+        nm(
+            "both targets' layouts",
+            BYTE,
+            module_edited(ir, "target datalayout", |l| {
+                format!("{l}\n{}", layout(X86_LAYOUT))
+            }),
+            LAYOUT,
+        ),
+        nm(
+            "x86-64's triple with RV32IM's layout",
+            BYTE,
+            module_edited(ir, "target triple", |_| {
+                "target triple = \"x86_64-unknown-linux-gnu\"".into()
+            }),
+            TRIPLE,
+        ),
+        nm(
+            "two triples",
+            BYTE,
+            module_edited(ir, "target triple", |l| format!("{l}\n{l}")),
+            TRIPLE,
+        ),
+        nm(
+            "a 64-bit index (x86-64's shape) in an RV32IM module",
+            STATE,
+            edited(ir, STATE, "ptr %_0, i32 48", "ptr %_0, i64 48"),
+            SHAPE,
+        ),
+        nm(
+            "a `define` with no `dso_local` (RV32IM)",
+            BYTE,
+            edited(ir, BYTE, "define dso_local noundef", "define noundef"),
+            SHAPE,
+        ),
+        nm(
+            "a 32-bit parameter with `zeroext` (RV32IM)",
+            BYTE,
+            edited(ir, BYTE, "i32 noundef %crc", "i32 noundef zeroext %crc"),
+            SHAPE,
+        ),
+        nm(
+            "x86-64's copy intrinsic in an RV32IM module",
+            STATE,
+            edited(
+                &copy,
+                STATE,
+                "%s.sroa.0, i32 48, i1",
+                "%s.sroa.0, i64 48, i1",
+            ),
+            SHAPE,
+        ),
+        nm(
+            "a panic's `inttoptr (i64 N to ptr)` in an RV32IM module",
+            POT,
+            edited(
+                ir,
+                POT,
+                "inttoptr (i32 43 to ptr)",
+                "inttoptr (i64 43 to ptr)",
+            ),
+            EXPRESSION,
+        ),
+        nm(
+            "a panic's 64-bit `usize` in an RV32IM module",
+            LOAD,
+            edited(ir, LOAD, "i32 noundef 16", "i64 noundef 16"),
+            SHAPE,
+        ),
+        nm(
+            "a panic callee's `declare` with no `dso_local` (RV32IM)",
+            POT,
+            module_edited(
+                ir,
+                "declare dso_local void @_RNvNtCsavRJUmZixT7_4core9panicking9panic_fmt(",
+                |l| l.replacen("declare dso_local void", "declare void", 1),
+            ),
+            DECLARE,
+        ),
+        nm(
+            "a panic callee's attribute group with x86-64's CPU (RV32IM)",
+            POT,
+            module_edited(ir, "attributes #20 ", |l| {
+                l.replace(
+                    "\"target-cpu\"=\"generic-rv32\"",
+                    "\"target-cpu\"=\"x86-64\"",
+                )
+            }),
+            GROUP,
+        ),
+        nm(
+            "a table with no `dso_local` (RV32IM)",
+            BLOCK,
+            module_edited(ir, table_head, |l| {
+                l.replacen("dso_local local_unnamed_addr", "local_unnamed_addr", 1)
+            }),
+            TABLE,
+        ),
+    ]
+}
+
+/// The host module's near misses: an RV32IM shape on one line of the
+/// kernels fixture's x86-64 IR (`host`).
+pub fn near_misses64(host: &str) -> Vec<NearMiss> {
+    let copy = edited(
+        host,
+        STATE,
+        "i64(ptr noundef nonnull align 4 dereferenceable(48) %_0",
+        "i32(ptr noundef nonnull align 4 dereferenceable(48) %_0",
+    );
+    vec![
+        nm(
+            "RV32IM's layout in an x86-64 module",
+            BYTE,
+            module_edited(host, "target datalayout", |_| {
+                format!("target datalayout = \"{RV32_LAYOUT}\"")
+            }),
+            TRIPLE,
+        ),
+        nm(
+            "a `define` with `dso_local` (x86-64)",
+            BYTE,
+            edited(
+                host,
+                BYTE,
+                "define noundef i32 @",
+                "define dso_local noundef i32 @",
+            ),
+            SHAPE,
+        ),
+        nm(
+            "an 8-bit parameter with `zeroext` (x86-64)",
+            BYTE,
+            edited(host, BYTE, "i8 noundef %byte", "i8 noundef zeroext %byte"),
+            SHAPE,
+        ),
+        nm(
+            "a 32-bit index (RV32IM's shape) in an x86-64 module",
+            STATE,
+            edited(host, STATE, "ptr %_0, i64 48", "ptr %_0, i32 48"),
+            SHAPE,
+        ),
+        nm(
+            "RV32IM's copy intrinsic in an x86-64 module",
+            STATE,
+            edited(
+                &copy,
+                STATE,
+                "%s.sroa.0, i64 48, i1",
+                "%s.sroa.0, i32 48, i1",
+            ),
+            SHAPE,
+        ),
+    ]
+}

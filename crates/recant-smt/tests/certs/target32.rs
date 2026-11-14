@@ -1,0 +1,262 @@
+//! The second target (#511) on the trusted side: the checker reads the
+//! fixture crates' RV32IM IR (`recant-lift-kernels/ir32`, committed) by its
+//! own rules (`llvm_target`, written apart from the lifter's `target`),
+//! takes the same functions as the lifter's reading, and refuses each
+//! near miss of the target lines and of the production alternatives
+//! RV32IM added by name (`tests/support/target32_ir.rs`). No solver.
+
+#[path = "../../../recant-lift/tests/support/target32_ir.rs"]
+pub(super) mod target32_ir;
+
+use crate::grammar::grammar_ir::{self, NearMiss};
+use crate::grammar::symbol;
+use crate::support::{edit, ir};
+use recant_smt::cert::{Certificate, Claim, Outcome};
+use recant_smt::cert_lift::{self, Io};
+use recant_smt::llvm_ir;
+use recant_smt::{lift_mem, lift_struct, sim_lift};
+use target32_ir::{KERNELS32, OTHERS32, near_misses32, near_misses64};
+
+/// The near misses on RV32IM's IR and on the host's: each refused by the
+/// checker by name; the functions as rustc wrote them read.
+#[test]
+fn near_misses_of_the_second_target_are_refused_by_the_checker() {
+    let host = ir::ir();
+    let ats = [
+        target32_ir::BYTE,
+        target32_ir::STATE,
+        target32_ir::POT,
+        target32_ir::LOAD,
+    ];
+    for (ir, at) in ats.iter().flat_map(|at| [(KERNELS32, *at), (host, *at)]) {
+        assert!(
+            llvm_ir::read(ir, &symbol(ir, at)).is_ok(),
+            "{at} as rustc wrote it"
+        );
+    }
+    let misses: Vec<(&str, NearMiss)> = near_misses32()
+        .into_iter()
+        .map(|nm| (KERNELS32, nm))
+        .chain(near_misses64(host).into_iter().map(|nm| (host, nm)))
+        .collect();
+    assert_eq!(misses.len(), 19);
+    for (ir, nm) in misses {
+        match llvm_ir::read(&nm.ir, &symbol(ir, nm.at)) {
+            Ok(_) => panic!("{}: read", nm.what),
+            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+}
+
+/// The slices of `sym` the lifter's reading names, each at capacity 8,
+/// and whether that reading takes it.
+fn lifter_reads(ir: &str, sym: &str) -> (Vec<String>, bool) {
+    let mut slices: Vec<String> = Vec::new();
+    loop {
+        let caps: Vec<(&str, u32)> = slices.iter().map(|s| (s.as_str(), 8)).collect();
+        let e = match recant_lift::parse::function_with(ir, sym, &caps) {
+            Ok(_) => return (slices, true),
+            Err(e) => e.to_string(),
+        };
+        let named = e
+            .split("a slice parameter `%")
+            .nth(1)
+            .and_then(|r| r.split_once("` of run-time length"))
+            .map(|(n, _)| n.to_string());
+        match named {
+            Some(n) if !slices.contains(&n) => slices.push(n),
+            _ => return (slices, false),
+        }
+    }
+}
+
+/// Both readers take the same functions of the RV32IM fixture, each read
+/// in a module of its own (each slice at capacity 8): 115 of the 162; the
+/// checker alone reads
+/// `refused_load`, as on the host (its run-time index the lifter does not
+/// bound, which the checker leaves to the certificates).
+#[test]
+fn both_readers_take_the_same_rv32im_functions() {
+    let (mut both, mut checker_only) = (0, Vec::new());
+    for (_, module) in std::iter::once(("kernels", KERNELS32)).chain(OTHERS32) {
+        for (sym, ir) in target32_ir::small_modules(module) {
+            let (slices, lifter) = lifter_reads(&ir, &sym);
+            let caps: Vec<(&str, u32)> = slices.iter().map(|s| (s.as_str(), 8)).collect();
+            let checker = llvm_ir::read_with(&ir, &sym, &caps).is_ok();
+            match (lifter, checker) {
+                (true, true) => both += 1,
+                (false, true) => checker_only.push(crate::support::demangled(&sym)),
+                (true, false) => panic!("{sym}: the lifter's reading only"),
+                (false, false) => {}
+            }
+        }
+    }
+    assert_eq!(
+        (both, checker_only),
+        (115, vec!["kernels::refused_load".to_string()])
+    );
+    // #477's pointer-iterator form is refused by name on a 32-bit target
+    let suite = OTHERS32[0].1;
+    for at in ["7adler326update(", "7adler328checksum("] {
+        let sym = symbol(suite, at);
+        let (slices, _) = lifter_reads(suite, &sym);
+        let caps: Vec<(&str, u32)> = slices.iter().map(|s| (s.as_str(), 8)).collect();
+        let e = llvm_ir::read_with(suite, &sym, &caps).expect_err(at);
+        assert!(
+            e.contains("pointer-iterator values over a slice on a 32-bit target"),
+            "{e}"
+        );
+    }
+}
+
+/// The certificates the host's solver suite builds for a lifted function:
+/// `lift-struct` with its rule lemmas, `lift-sim` when it has no loop (a
+/// loop's is the audit's, `backend_audit`), `lift-mem` for a program with
+/// the data memory, and the whole-run `lift` where it builds (no loop);
+/// each that does not build, by why.
+fn certificates(
+    f: &llvm_ir::Func,
+    l: &recant_lift::Lifted,
+    what: &str,
+) -> Vec<Result<Certificate, String>> {
+    let c = l.checked().expect("checked");
+    let mut v = vec![lift_struct::certificate(f, l, what)];
+    // `lift-sim` of a function with a loop is the audit's, not the solver
+    // suite's (#180: the structural check proves its lift), as on the host
+    if l.headers.is_empty() && l.unrolled.is_empty() {
+        v.push(sim_lift::lift(f, l, what).map_err(|e| format!("lift-sim: {e}")));
+    }
+    if l.memory.is_some() {
+        v.push(lift_mem::wrapper(f, l, what).map_err(|e| format!("lift-mem: {e}")));
+    }
+    v.push(cert_lift::lift(f, &c, &Io::of(l), what).map_err(|e| format!("lift: {e}")));
+    v
+}
+
+/// The RV32IM claims built but not run (as `support`'s undecided lists):
+/// each undecided at the attempt limit, by name and claim, with why.
+const UNDECIDED32: &[(&str, Claim, &str)] = &[
+    (
+        "kernels::ops_signed",
+        Claim::Lift,
+        "the whole-run form is undecided at rlimit 100,000,000 (sat, unknown); its lift-sim proves",
+    ),
+    (
+        "suite::arith::icbrt",
+        Claim::LiftSim,
+        "undecided at rlimit 100,008,459 (24 min); its lift-struct and whole-run lift prove",
+    ),
+    (
+        "suite::arith::isqrt",
+        Claim::LiftSim,
+        "undecided at rlimit 100,018,879; its lift-struct proves",
+    ),
+    (
+        "suite::arith::isqrt",
+        Claim::Lift,
+        "the whole-run form is undecided at rlimit 100,000,000 (sat, unknown)",
+    ),
+    (
+        "gaps::ops_divide",
+        Claim::LiftSim,
+        "undecided at rlimit 100,075,446; its lift-struct proves (RV32IM's program is not the host's)",
+    ),
+    (
+        "gaps::ops_divide",
+        Claim::Lift,
+        "the whole-run form is undecided at rlimit 100,042,152 (sat, unknown)",
+    ),
+];
+
+/// The fixture's deliberate near miss, as on the host (`gaps.rs`
+/// `WRONG`): `gaps::wrong_bound` states its unrolling bound wrong, so its
+/// structural certificate's bound lemma is refuted (at `(0, 63)` on
+/// RV32IM); any other outcome fails the test.
+const WRONG: (&str, Claim) = ("gaps::wrong_bound", Claim::LiftStruct);
+
+/// The name a certificate of `what` takes so that the host's long,
+/// exact-first and by-parts lists (`support`) apply to its claim: `what`
+/// when a list holds it, else `lifted what` when a list holds that.
+fn listed_name(what: &str, claim: Claim) -> String {
+    use crate::support::{BY_PARTS, EXACT_FIRST, LONG};
+    let held = |n: &str| {
+        [LONG, EXACT_FIRST, BY_PARTS]
+            .iter()
+            .any(|t| t.iter().any(|(m, k, _)| *m == n && *k == claim))
+    };
+    let lifted = format!("lifted {what}");
+    match (held(what), held(&lifted)) {
+        (false, true) => lifted,
+        _ => what.to_string(),
+    }
+}
+
+/// Every function the RV32IM fixture lifts (each slice at capacity 8),
+/// with each certificate the host's tests build (named as the host's, so
+/// the long, exact-first and by-parts lists of `support` apply): each
+/// built certificate proves; the rlimit of each is printed. The cache
+/// entries are the 32-bit target's own (no host query changes).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_rv32im_lifts_are_certified() {
+    let z3 = crate::support::z3();
+    let (mut proved, mut not_built, mut failed) = (0, 0, Vec::new());
+    for (module, text) in std::iter::once(("kernels", KERNELS32)).chain(OTHERS32) {
+        for (sym, ir) in target32_ir::small_modules(text) {
+            let (slices, ok) = lifter_reads(&ir, &sym);
+            let caps: Vec<(&str, u32)> = slices.iter().map(|s| (s.as_str(), 8)).collect();
+            let Ok(l) = recant_lift::lift_with(&ir, &sym, &caps)
+                .map_err(|_| ())
+                .and_then(|l| ok.then_some(l).ok_or(()))
+            else {
+                continue;
+            };
+            let f = llvm_ir::read_with(&ir, &sym, &caps).unwrap_or_else(|e| panic!("{sym}: {e}"));
+            let what = crate::support::demangled(&sym);
+            // `TARGET32_ONLY`: only the functions of these paths, one run
+            // each (a run of all is longer than one sitting)
+            let only = std::env::var("TARGET32_ONLY").unwrap_or_default();
+            if !only.is_empty() && !only.split(',').any(|w| w == what) {
+                continue;
+            }
+            for c in certificates(&f, &l, &what) {
+                let mut c = match c {
+                    Ok(c) => c,
+                    Err(e) => {
+                        println!("rv32 {module}\t{what}\tnot built\t{e}");
+                        not_built += 1;
+                        continue;
+                    }
+                };
+                c.name = listed_name(&what, c.claim);
+                if let Some((_, _, why)) = UNDECIDED32
+                    .iter()
+                    .find(|(n, k, _)| *n == what && *k == c.claim)
+                {
+                    println!(
+                        "rv32 {module}\t{what}\t{:?}\tbuilt, not run: {why}",
+                        c.claim
+                    );
+                    continue;
+                }
+                let v = crate::support::prove(&z3, &c).unwrap_or_else(|e| panic!("{what}: {e}"));
+                let outcome = match &v.outcome {
+                    Outcome::Proved => "proved".to_string(),
+                    o => format!("{o:?}"),
+                };
+                println!(
+                    "rv32 {module}\t{what}\t{:?}\t{outcome}\trlimit {}",
+                    c.claim, v.rlimit
+                );
+                let wrong = (what.as_str(), c.claim) == WRONG;
+                match (&v.outcome, wrong) {
+                    (Outcome::Proved, false) => proved += 1,
+                    (_, true) if outcome.contains("Refuted") => {}
+                    _ => failed.push(format!("{what} {:?}: {outcome}", c.claim)),
+                }
+            }
+        }
+    }
+    println!("rv32 certificates: {proved} proved, {not_built} not built, failed {failed:?}");
+    assert!(failed.is_empty(), "{failed:#?}");
+}

@@ -84,6 +84,7 @@ pub mod llvm_store;
 pub mod llvm_summary;
 pub mod llvm_table;
 mod llvm_tail;
+pub mod llvm_target;
 pub mod llvm_two64;
 pub(crate) mod llvm_two64_div;
 pub(crate) mod llvm_two64_groups;

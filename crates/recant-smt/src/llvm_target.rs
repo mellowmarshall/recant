@@ -1,0 +1,90 @@
+//! The checker's targets (#511), written apart from the lifter's
+//! (`recant_lift::target`). Trusted code. A module is of exactly one
+//! target: the one whose data layout string is its one `target
+//! datalayout` line (`crate::llvm_gate_text`); a `target triple` line,
+//! when there is one, must be that target's. From the target, never from
+//! an assumption, the reading takes the type of a `usize` (a slice's
+//! length, a panic's index), of a `getelementptr` index and of a copy's
+//! length, and the copy intrinsic's name. Both targets are little-endian:
+//! each layout's first spec is `e` (the test below), so a table's bytes
+//! make its words the same way on both (`crate::llvm_table`).
+
+/// The targets whose rustc output the checker reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// rustc's host, `x86_64-unknown-linux-gnu` (64-bit pointers).
+    X86_64,
+    /// `riscv32im-unknown-none-elf`, LLVM triple `riscv32` (32-bit
+    /// pointers).
+    Riscv32,
+}
+
+/// Each target's data layout and triple, as rustc 1.99.1 (LLVM 23.1.1)
+/// writes them.
+const TARGETS: [(Target, &str, &str); 2] = [
+    (
+        Target::X86_64,
+        "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+        "x86_64-unknown-linux-gnu",
+    ),
+    (Target::Riscv32, "e-m:e-p:32:32-i64:64-n32-S128", "riscv32"),
+];
+
+impl Target {
+    /// The target whose layout string is `layout` (no quotes).
+    pub fn of(layout: &str) -> Option<Target> {
+        TARGETS.iter().find(|x| x.1 == layout).map(|x| x.0)
+    }
+
+    /// The layout string.
+    pub fn layout(self) -> &'static str {
+        TARGETS.iter().find(|x| x.0 == self).map_or("", |x| x.1)
+    }
+
+    /// The triple.
+    pub fn triple(self) -> &'static str {
+        TARGETS.iter().find(|x| x.0 == self).map_or("", |x| x.2)
+    }
+
+    /// The pointer's width in bits: the width of a `usize`, a
+    /// `getelementptr` index and a copy's length.
+    pub fn bits(self) -> u32 {
+        match self {
+            Target::X86_64 => 64,
+            Target::Riscv32 => 32,
+        }
+    }
+
+    /// The type of [`Target::bits`]: `i64` or `i32`.
+    pub fn usize_type(self) -> &'static str {
+        if self.bits() == 64 { "i64" } else { "i32" }
+    }
+
+    /// `llvm.memcpy.p0.p0.` and [`Target::usize_type`].
+    pub fn memcpy(self) -> &'static str {
+        if self.bits() == 64 {
+            "llvm.memcpy.p0.p0.i64"
+        } else {
+            "llvm.memcpy.p0.p0.i32"
+        }
+    }
+
+    /// The text of operand `t` after `iN ` with `iN` [`Target::usize_type`].
+    pub(crate) fn sized(self, t: &str) -> Option<&str> {
+        t.trim().strip_prefix(self.usize_type())?.strip_prefix(' ')
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TARGETS, Target};
+
+    #[test]
+    fn both_targets_are_little_endian_and_read_back() {
+        for (t, layout, _) in TARGETS {
+            assert!(layout.starts_with("e-"), "{t:?} is not little-endian");
+            assert_eq!(Target::of(layout), Some(t));
+        }
+        assert_eq!(Target::of("E-m:e-p:32:32-i64:64-n32-S128"), None);
+    }
+}

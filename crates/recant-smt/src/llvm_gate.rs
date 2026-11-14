@@ -25,6 +25,7 @@
 //! gates' differential fuzzer compiles them as they are).
 
 use crate::llvm_lex::{NAMED, Token, tokens};
+use crate::llvm_target::Target;
 
 /// The opcodes of LLVM's constant expressions (they name a refusal, and
 /// LLVM prints ` (` after one).
@@ -51,7 +52,7 @@ pub(crate) const EXPRESSIONS: [&str; 18] = [
 
 /// A production: its name, whether its line is indented, and whether a
 /// line's token texts are it whole.
-pub(crate) type Production = (&'static str, bool, fn(&[&str]) -> bool);
+pub(crate) type Production = (&'static str, bool, fn(&[&str], Target) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
 pub(crate) const PRODUCTIONS: [Production; 24] = [
@@ -233,20 +234,22 @@ pub(crate) fn llvm_printed(indented: bool, record: bool, words: &[&str], spaced:
 /// LLVM's printing of its tokens byte for byte ([`llvm_printed`]): then
 /// the checker's text splits after the gate (`" = "`, `' '`, `'@'`, `'('`,
 /// [`crate::llvm_ir::split_top`]) cut the line between this gate's tokens.
-pub(crate) fn gate(line: &str) -> Result<(&'static str, Vec<Token>), String> {
-    matched(line, &PRODUCTIONS)
+pub(crate) fn gate(line: &str, target: Target) -> Result<(&'static str, Vec<Token>), String> {
+    matched(line, &PRODUCTIONS, target)
 }
 
-/// The production of `table` `line` is whole, printed as LLVM prints it.
+/// The production of `table` `line` of a module of `target` is whole,
+/// printed as LLVM prints it.
 pub(crate) fn matched(
     line: &str,
     table: &[Production],
+    target: Target,
 ) -> Result<(&'static str, Vec<Token>), String> {
     let (indented, toks) = tokens(line)?;
     let words: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
     match table
         .iter()
-        .find(|(_, ind, m)| *ind == indented && m(&words))
+        .find(|(_, ind, m)| *ind == indented && m(&words, target))
     {
         Some((p, _, _)) if llvm_printed(indented, *p == "debug", &words, *p == "phi") != line => {
             Err(format!(
@@ -255,14 +258,14 @@ pub(crate) fn matched(
             ))
         }
         Some((p, _, _)) => Ok((p, toks)),
-        None => Err(shapeless(line, &words)),
+        None => Err(shapeless(line, &words, target)),
     }
 }
 
 /// Why a line of no production is refused: a constant expression (an
 /// opcode, its flag words, then `(`) by name, else its shape and the
 /// name of its construct (`crate::llvm_gate_construct`, #516).
-pub(crate) fn shapeless(line: &str, names: &[&str]) -> String {
+pub(crate) fn shapeless(line: &str, names: &[&str], target: Target) -> String {
     // a word starts with a letter or `_`
     let word = |n: &&str| n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
     let opcode = (0..names.len()).find(|&i| {
@@ -276,28 +279,39 @@ pub(crate) fn shapeless(line: &str, names: &[&str]) -> String {
         Some(w) => format!("a constant expression operand (`{w} (`): `{}`", line.trim()),
         None => {
             let indented = line.starts_with(char::is_whitespace);
-            let what = crate::llvm_gate_construct::construct(names, indented);
+            let what = crate::llvm_gate_construct::construct(names, indented, target);
             format!("a line of no allowed shape: `{}` ({what})", line.trim())
         }
     }
 }
 
 /// The gate of the function whose lines are `lines` (the first is line
-/// `first`, 1-based: the `define` line, up to its `}`) in module `ir`:
-/// each line a production ([`gate`]), then the module lines they depend
-/// on (`crate::llvm_gate_module::check`). `Err`: the line and why.
-pub(crate) fn function(ir: &str, first: usize, lines: &[&str]) -> Result<(), String> {
+/// `first`, 1-based: the `define` line, up to its `}`) in module `ir` of
+/// `target`: each line a production ([`gate`]), then the module lines they
+/// depend on (`crate::llvm_gate_module::check`). `Err`: the line and why.
+pub(crate) fn function(
+    ir: &str,
+    first: usize,
+    lines: &[&str],
+    target: Target,
+) -> Result<(), String> {
     let mut read = Vec::new();
     for (n, raw) in (first..).zip(lines) {
-        let g = crate::llvm_tail::text(raw).and_then(gate);
+        let g = crate::llvm_tail::text(raw).and_then(|t| gate(t, target));
         read.push(g.map_err(|e| format!("line {n}: {e}"))?);
     }
-    crate::llvm_gate_module::check(ir, &read)
+    crate::llvm_gate_module::check(ir, &read, target)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::gate;
+    use super::gate as read;
+    use crate::llvm_target::Target;
+
+    /// The gate on an x86-64 module's line.
+    fn gate(line: &str) -> Result<(&'static str, Vec<super::Token>), String> {
+        read(line, Target::X86_64)
+    }
 
     #[test]
     fn a_line_is_an_allowed_shape_whole() {
@@ -388,6 +402,35 @@ mod tests {
             ("  %p = phi i8 [ 0, %a ],[ %x, %b ]", "not as LLVM prints"),
         ] {
             assert!(gate(line).unwrap_err().contains(why), "{line}");
+        }
+    }
+
+    /// The productions the second target added (#511), each on the line
+    /// alone: taken on its target, refused on the other.
+    #[test]
+    fn each_target_takes_its_own_index_type_and_copy() {
+        let gep = |t: &str| format!("  %p = getelementptr inbounds nuw i8, ptr %_0, {t} 48");
+        let copy = |t: &str, n: &str| {
+            format!(
+                "  call void @llvm.memcpy.p0.p0.{t}(ptr noundef nonnull align 4 dereferenceable(48) %d, ptr noundef nonnull align 4 dereferenceable(48) %s, {n} 48, i1 false)"
+            )
+        };
+        for (line, ours, theirs) in [
+            (gep("i64"), Target::X86_64, Target::Riscv32),
+            (gep("i32"), Target::Riscv32, Target::X86_64),
+            (copy("i64", "i64"), Target::X86_64, Target::Riscv32),
+            (copy("i32", "i32"), Target::Riscv32, Target::X86_64),
+        ] {
+            assert!(read(&line, ours).is_ok(), "{line} ({ours:?})");
+            let e = read(&line, theirs).expect_err(&line);
+            assert!(e.contains("no allowed shape"), "{line} ({theirs:?}): {e}");
+        }
+        // one target's intrinsic with the other's length: refused on both
+        for line in [copy("i64", "i32"), copy("i32", "i64")] {
+            for t in [Target::X86_64, Target::Riscv32] {
+                let e = read(&line, t).expect_err(&line);
+                assert!(e.contains("no allowed shape"), "{line} ({t:?}): {e}");
+            }
         }
     }
 }

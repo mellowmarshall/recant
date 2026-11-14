@@ -6,6 +6,8 @@
 //! (`crate::llvm_gate`) comes first. A shape is a line's tokens in their
 //! shape form (`crate::llvm_lex`), one space apart.
 
+use crate::llvm_target::Target;
+
 const SIDE_L: &str = "ptr noundef nonnull align N dereferenceable ( N ) %";
 const SIDE_G: &str = "ptr noundef nonnull align N dereferenceable ( N ) @";
 
@@ -36,11 +38,18 @@ const SHAPES: [(&str, &str); 7] = [
     ("memcpy", "MEMCPY"),
 ];
 
-/// Does the define line's shape `s` hold rustc's parameters and frame?
-fn define(s: &str) -> bool {
-    let Some(mid) = s.strip_prefix("define void @ ( ").and_then(|m| {
-        m.strip_suffix(" ) unnamed_addr # personality ptr @rust_eh_personality !guid !N {")
-    }) else {
+/// Does the define line's shape `s` hold rustc's parameters and frame? On
+/// RV32IM (#511) the line is `define dso_local void` and has no
+/// personality: its panics abort.
+fn define(s: &str, target: Target) -> bool {
+    let (head, frame) = match target {
+        Target::X86_64 => (
+            "define void @ ( ",
+            " ) unnamed_addr # personality ptr @rust_eh_personality !guid !N {",
+        ),
+        Target::Riscv32 => ("define dso_local void @ ( ", " ) unnamed_addr # !guid !N {"),
+    };
+    let Some(mid) = s.strip_prefix(head).and_then(|m| m.strip_suffix(frame)) else {
         return false;
     };
     let mut left = mid;
@@ -56,11 +65,15 @@ fn define(s: &str) -> bool {
 }
 
 /// Is `s` a copy's shape (`[tail] call ... memcpy (SIDE , SIDE , i64 N , i1 false )`)?
-fn memcpy(s: &str) -> bool {
+fn memcpy(s: &str, target: Target) -> bool {
     let s = s.strip_prefix("tail ").unwrap_or(s);
+    let (call, len) = (
+        format!("call void @{} ( ", target.memcpy()),
+        format!(" , {} N , i1 false )", target.usize_type()),
+    );
     let Some(mid) = s
-        .strip_prefix("call void @llvm.memcpy.p0.p0.i64 ( ")
-        .and_then(|m| m.strip_suffix(" , i64 N , i1 false )"))
+        .strip_prefix(call.as_str())
+        .and_then(|m| m.strip_suffix(len.as_str()))
     else {
         return false;
     };
@@ -73,16 +86,17 @@ fn memcpy(s: &str) -> bool {
 
 /// Is the gated line of production `p`, of shape `shape`, one of #503's
 /// nine shapes?
-pub(crate) fn touched(p: &str, shape: &str) -> bool {
+pub(crate) fn touched(p: &str, shape: &str, target: Target) -> bool {
     match p {
         "label" => shape == "L:",
         "end" => shape == "}",
-        "define" => define(shape),
+        "define" => define(shape, target),
         _ => SHAPES.iter().any(|(q, s)| {
             *q == p
                 && match *s {
-                    "MEMCPY" => memcpy(shape),
-                    _ => shape == *s,
+                    "MEMCPY" => memcpy(shape, target),
+                    // the step's index type is the target's `usize` (#511)
+                    _ => shape == s.replace(" i64 N", &format!(" {} N", target.usize_type())),
                 }
         }),
     }

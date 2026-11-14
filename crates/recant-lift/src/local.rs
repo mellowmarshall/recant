@@ -2,7 +2,8 @@
 //! #503. Before the reader reads a function, this pass rewrites its lines:
 //!
 //! - **A copy** is `call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64
-//!   L, i1 false)` with `L` a constant multiple of 4: `L / 4` moves of a
+//!   L, i1 false)` (`.i32` and `i32 L` on RV32IM: the target's index type,
+//!   #511) with `L` a constant multiple of 4: `L / 4` moves of a
 //!   32-bit word, word `k` at byte `4 k` of both sides, in order. A side
 //!   that is a local array (below) reads or sets its word; any other side
 //!   is the lines `%"memcpy.<line>.<k>.src" = getelementptr inbounds nuw
@@ -30,6 +31,7 @@
 //! reason. recant-smt reads the same form apart (`llvm_alloca`).
 
 use crate::parse::{group, parts};
+use crate::target::Target;
 use std::collections::{HashMap, HashSet};
 
 /// The function's lines as the reader reads them.
@@ -86,6 +88,8 @@ struct Pass {
     block: String,
     out: Vec<(usize, String)>,
     why: HashMap<usize, String>,
+    /// The module's target: its copy intrinsic and index type (#511).
+    target: Target,
 }
 
 /// The `%` names of every line of the function (`def` its `define` line)
@@ -130,7 +134,7 @@ pub(crate) const MAX_COPY: u32 = 65_536;
 
 /// Rewrite `body`, the lines after the `define` line `def` (the first at
 /// line `first`, 1-based), up to its `}`.
-pub(crate) fn rewrite(def: &str, body: &[&str], first: usize) -> Rewritten {
+pub(crate) fn rewrite(def: &str, body: &[&str], first: usize, target: Target) -> Rewritten {
     let same = || Rewritten {
         lines: body
             .iter()
@@ -154,10 +158,10 @@ pub(crate) fn rewrite(def: &str, body: &[&str], first: usize) -> Rewritten {
     let numbered = std::iter::once((first - 1, def)).chain((first..).zip(body.iter().copied()));
     for (n, raw) in numbered {
         let narrow = |t: &str| {
-            let (p, toks) = crate::gate::gate(t)?;
-            match crate::gate_touched::touched(p, &toks) {
+            let (p, toks) = crate::gate::gate(t, target)?;
+            match crate::gate_touched::touched(p, &toks, target) {
                 true => Ok(()),
-                false => Err(crate::gate::no_shape(t, &toks)),
+                false => Err(crate::gate::no_shape(t, &toks, target)),
             }
         };
         if let Err(e) = crate::line::text(raw).and_then(narrow) {
@@ -190,6 +194,7 @@ pub(crate) fn rewrite(def: &str, body: &[&str], first: usize) -> Rewritten {
         block: String::new(),
         out: Vec::new(),
         why: HashMap::new(),
+        target,
     };
     for (k, raw) in body.iter().enumerate() {
         if let Err((local, why)) = p.line(first + k, raw) {
@@ -297,7 +302,7 @@ impl Pass {
                 let ty = ps[0].split_whitespace().last().unwrap_or_default();
                 let k = ps
                     .get(2)
-                    .and_then(|k| k.strip_prefix("i64 "))
+                    .and_then(|k| self.target.after_index(k))
                     .and_then(|k| k.trim().parse::<u32>().ok());
                 match (ty, k, ps.len()) {
                     ("i8", Some(k), 3)
@@ -341,8 +346,7 @@ impl Pass {
                 .is_some_and(|g| g.parse::<u32>().is_ok())
         };
         let tail_ok = rhs[end..].split_whitespace().all(group_only);
-        let ours =
-            callee.filter(|c| c.starts_with("llvm.lifetime.") || *c == "llvm.memcpy.p0.p0.i64");
+        let ours = callee.filter(|c| c.starts_with("llvm.lifetime.") || *c == self.target.memcpy());
         if let (Some(c), false) = (ours, tail_ok) {
             let why = format!("text after a call to `@{c}`");
             if let Some((l, _)) = self.named(rhs) {
@@ -362,7 +366,7 @@ impl Pass {
             self.locals[l].words.clear();
             return Ok(());
         }
-        if callee == Some("llvm.memcpy.p0.p0.i64") && rhs.starts_with("call void ") {
+        if callee == Some(self.target.memcpy()) && rhs.starts_with("call void ") {
             return self.copy(n, raw, &args);
         }
         self.escape(raw)?;
@@ -409,7 +413,7 @@ impl Pass {
         };
         let len = args
             .get(2)
-            .and_then(|t| t.strip_prefix("i64 "))
+            .and_then(|t| self.target.after_index(t))
             .and_then(|t| t.trim().parse::<u32>().ok());
         // the length bound first: each side states `dereferenceable(N)`,
         // `N >= L`, and `L <= MAX_COPY`, before any line is written
@@ -502,7 +506,7 @@ impl Pass {
                     ))?
                 }
                 None => {
-                    self.out.push((n, format!("  %\"memcpy.{n}.{k}.src\" = getelementptr inbounds nuw i8, ptr {s}, i64 {}", 4 * k)));
+                    self.out.push((n, format!("  %\"memcpy.{n}.{k}.src\" = getelementptr inbounds nuw i8, ptr {s}, {} {}", self.target.index(), 4 * k)));
                     self.out.push((
                         n,
                         format!(
@@ -519,7 +523,7 @@ impl Pass {
                     self.locals[l].words.insert(at, word);
                 }
                 None => {
-                    self.out.push((n, format!("  %\"memcpy.{n}.{k}.dst\" = getelementptr inbounds nuw i8, ptr {d}, i64 {}", 4 * k)));
+                    self.out.push((n, format!("  %\"memcpy.{n}.{k}.dst\" = getelementptr inbounds nuw i8, ptr {d}, {} {}", self.target.index(), 4 * k)));
                     self.out.push((
                         n,
                         format!("  store i32 {word}, ptr %\"memcpy.{n}.{k}.dst\", align 1"),

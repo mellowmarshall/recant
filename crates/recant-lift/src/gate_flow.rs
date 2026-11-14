@@ -70,20 +70,21 @@ pub(crate) fn scope(c: &mut Cur) -> bool {
         && c.p(')')
 }
 
-/// A panic's argument: `i64 noundef %v|N`; `ptr noundef nonnull @g`;
-/// `ptr noundef nonnull inttoptr (i64 N to ptr)` (the one constant
+/// A panic's argument: `IX noundef %v|N` (a `usize`, `IX` the target's
+/// index type, #511); `ptr noundef nonnull @g`;
+/// `ptr noundef nonnull inttoptr (IX N to ptr)` (the one constant
 /// expression a real line holds); or `ptr noalias nofree noundef
 /// [nonnull] readonly [align N] captures(address, read_provenance)
 /// [dereferenceable(N)] @g`.
 fn panic_arg(c: &mut Cur) -> bool {
-    c.attempt(|c| c.w("i64 noundef") && (c.local() || c.int_of(64)))
+    c.attempt(|c| c.index() && c.w("noundef") && (c.local() || c.int_of(c.target.index_bits())))
         || c.attempt(|c| {
             c.w("ptr noundef nonnull")
                 && (c.global()
                     || c.attempt(|c| {
                         c.w("inttoptr")
                             && c.p('(')
-                            && c.w("i64")
+                            && c.index()
                             && c.nat()
                             && c.w("to ptr")
                             && c.p(')')

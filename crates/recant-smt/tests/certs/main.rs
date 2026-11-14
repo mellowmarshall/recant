@@ -82,6 +82,7 @@ mod stores_struct;
 mod structural;
 mod support;
 mod tables;
+mod target32;
 mod two64;
 mod two64_div;
 mod two64_mul;

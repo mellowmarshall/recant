@@ -14,7 +14,7 @@
 //! `refused_*` functions are real Rust whose IR is outside the
 //! lifter's subset (memory, a call, a float, a 64-bit word, loops whose
 //! update is not reversible in place).
-
+#![cfg_attr(target_os = "none", no_std)]
 // the workloads' sources name `alloc::vec::Vec` (recant-workloads is
 // `no_std` with `alloc`, #135)
 extern crate alloc;

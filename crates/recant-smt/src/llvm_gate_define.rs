@@ -1,16 +1,19 @@
 //! The checker's `define` production (`crate::llvm_gate`), written apart
 //! from the lifter's (`recant_lift::gate_define`). Trusted code.
 //!
-//! `define` [`internal fastcc`] RESULT `@f(` [P (`, ` P)*] `)`
+//! `define` LINKAGE RESULT `@f(` [P (`, ` P)*] `)`
 //! [`unnamed_addr`] [`#N`] [`personality ptr @rust_eh_personality`]
-//! [`!dbg !N`] [`!guid !N`] `{`. RESULT: `void`, `{ i32, i32 }`, or [`noundef`]
+//! [`!dbg !N`] [`!guid !N`] `{`. LINKAGE: [`internal fastcc`] on x86-64;
+//! `internal fastcc` or `dso_local` on RV32IM (#511). RESULT: `void`, `{ i32, i32 }`, or [`noundef`]
 //! [`range(iK lo, hi)`] `iK`, `K` 8, 16 or 32, the range's type the
-//! result's. P: `iK` [`noundef`] [`zeroext`, only `i1`] [`range(iK lo,
+//! result's. P: `iK` [`noundef`] [`zeroext`, `i1`; `zeroext` or
+//! `signext`, `i8` and `i16` on RV32IM] [`range(iK lo,
 //! hi)`] `%v` (`K` 1 to 64), or `ptr`, then each attribute of
 //! [`POINTER`] at most once in that order (`readonly` and `writeonly` not
 //! both), then `%v`.
 
 use crate::llvm_gate::{lit, local, nat, one, opt, pow2, range, whole, width};
+use crate::llvm_target::Target;
 
 /// A pointer parameter's attributes in LLVM's order, each with the tokens
 /// of its operand (`N` a count, `A` an alignment).
@@ -41,7 +44,7 @@ fn pattern<'a, 'b>(t: &'a [&'b str], p: &str) -> Option<&'a [&'b str]> {
     })
 }
 
-fn param<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
+fn param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
     if let Some(mut t) = lit(t, "ptr") {
         let mut readonly = false;
         for p in POINTER {
@@ -57,7 +60,12 @@ fn param<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
     }
     let (w, t) = width(t)?;
     let t = opt(t, "noundef");
-    let t = if w == 1 { opt(t, "zeroext") } else { t };
+    // RV32IM's calling convention extends a narrow argument (#511)
+    let t = match (w, target) {
+        (1, _) => opt(t, "zeroext"),
+        (8 | 16, Target::Riscv32) => lit(t, "zeroext").or_else(|| lit(t, "signext")).unwrap_or(t),
+        _ => t,
+    };
     let t = match range(t) {
         Some((k, rest)) if k == w => rest,
         Some(_) => return None,
@@ -87,16 +95,20 @@ pub(crate) fn numbered(s: &str) -> bool {
 }
 
 /// `define ... {` (module doc).
-pub(crate) fn define(t: &[&str]) -> bool {
+pub(crate) fn define(t: &[&str], target: Target) -> bool {
     let read = || {
-        let t = opt(lit(t, "define")?, "internal fastcc");
+        let t = lit(t, "define")?;
+        let t = match target {
+            Target::X86_64 => opt(t, "internal fastcc"),
+            Target::Riscv32 => lit(t, "internal fastcc").or_else(|| lit(t, "dso_local"))?,
+        };
         let mut t = lit(one(result(t)?, crate::llvm_gate::global)?, "(")?;
         if let Some(rest) = lit(t, ")") {
             t = rest;
         } else {
-            t = param(t)?;
+            t = param(t, target)?;
             while let Some(rest) = lit(t, ",") {
-                t = param(rest)?;
+                t = param(rest, target)?;
             }
             t = lit(t, ")")?;
         }

@@ -397,7 +397,7 @@ pub(crate) fn read_at(
 ) -> Result<Func, String> {
     // the module's text first (`crate::llvm_gate_text`, #509): its bytes,
     // its strings, its line kinds, one data layout, one definition per name
-    crate::llvm_gate_text::check(ir)?;
+    let target = crate::llvm_gate_text::check(ir)?;
     let lines: Vec<&str> = ir.lines().collect();
     let at = lines
         .iter()
@@ -410,7 +410,7 @@ pub(crate) fn read_at(
         .map_or(lines.len(), |e| at + 2 + e);
     // the gate (an allow list, `crate::llvm_gate`, #509): each line of the
     // function and each module line it depends on, before any reading
-    crate::llvm_gate::function(ir, at + 1, &lines[at..end])?;
+    crate::llvm_gate::function(ir, at + 1, &lines[at..end], target)?;
     let sym_at = head.find('@').ok_or("no symbol")?;
     let ret_range = range(&head[..sym_at])?;
     let open =
@@ -419,7 +419,7 @@ pub(crate) fn read_at(
     let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
     let body = function_text(ir, at);
-    let mut mem = crate::llvm_mem::Reader::new(ir, body, slices);
+    let mut mem = crate::llvm_mem::Reader::new(ir, body, slices, target);
     let mut params = Vec::new();
     let ps = &params_text[usize::from(slot)..];
     for (k, p) in ps.iter().enumerate() {
@@ -428,11 +428,11 @@ pub(crate) fn read_at(
         }
     }
     crate::llvm_slice::check_options(slices, mem.slices())?;
-    let ptrs = crate::llvm_slice_ptr::State::analyze(at, body, &mem.slice_arrays())?;
+    let ptrs = crate::llvm_slice_ptr::State::analyze((at, target), body, &mem.slice_arrays())?;
     // every function passed the gate above (#509); a function
     // `llvm_alloca` rewrites keeps to #503's narrower shapes too, then
     // every function the rule of one name (#503)
-    let (rewritten, left) = crate::llvm_alloca::rewrite(head, &lines[at + 1..end], at + 2)?;
+    let (rewritten, left) = crate::llvm_alloca::rewrite(head, &lines[at + 1..end], at + 2, target)?;
     if let Some(x) = crate::llvm_names::twice(head, &lines[at + 1..end]) {
         return Err(format!("`%{x}` is defined twice"));
     }
@@ -523,7 +523,10 @@ pub(crate) fn read_at(
             insts.extend(mem.access.take());
             continue;
         }
-        if writes.line(&shape, name, op, tail).map_err(line_err)? {
+        if writes
+            .line((&shape, target), name, op, tail)
+            .map_err(line_err)?
+        {
             continue;
         }
         let read = match (name, op) {

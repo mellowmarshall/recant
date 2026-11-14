@@ -104,7 +104,7 @@ impl Writes {
     /// write under `shape`: `true` when it is one.
     pub(crate) fn line(
         &mut self,
-        shape: &Shape,
+        (shape, target): (&Shape, crate::llvm_target::Target),
         name: Option<&str>,
         op: &str,
         tail: &str,
@@ -146,9 +146,8 @@ impl Writes {
                 let [base, k] = ps.as_slice() else {
                     return Err("getelementptr form".to_string());
                 };
-                let k: u64 = k
-                    .trim()
-                    .strip_prefix("i64 ")
+                let k: u64 = target
+                    .sized(k)
                     .and_then(|k| k.parse().ok())
                     .ok_or(format!("offset `{k}`"))?;
                 let at = self.at(base, slot)? + k;

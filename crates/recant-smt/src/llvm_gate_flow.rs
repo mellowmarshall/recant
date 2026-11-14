@@ -1,0 +1,185 @@
+//! The checker's control productions (`crate::llvm_gate`), written apart
+//! from the lifter's (`recant_lift::gate_flow`). Trusted code: labels, the
+//! closing `}`, `phi`, the terminators, and the calls with no result
+//! (`llvm.assume`, a noalias scope, a panic).
+
+use crate::llvm_gate::{def, global, int_of, lit, local, nat, one, opt, pow2, value, whole, width};
+use crate::llvm_gate_define::numbered;
+
+/// `name:` at column 0 (the lexer's label token).
+pub(crate) fn label(t: &[&str]) -> bool {
+    matches!(t, [l] if l.len() > 1 && l.ends_with(':'))
+}
+
+/// `}` at column 0.
+pub(crate) fn end(t: &[&str]) -> bool {
+    t == ["}"]
+}
+
+/// A line with no token (white space alone, or a comment).
+pub(crate) fn blank(t: &[&str]) -> bool {
+    t.is_empty()
+}
+
+/// `%v = phi T [ v, %l ] (, [ v, %l ])*`: `T` an integer type (a value is
+/// one token of it, or `poison`) or `ptr` (a local name).
+pub(crate) fn phi(t: &[&str]) -> bool {
+    let read = || {
+        let t = lit(def(t)?, "phi")?;
+        let (w, mut t) = match lit(t, "ptr") {
+            Some(rest) => (None, rest),
+            None => width(t).map(|(w, rest)| (Some(w), rest))?,
+        };
+        let mut first = true;
+        loop {
+            if !first {
+                match lit(t, ",") {
+                    Some(rest) => t = rest,
+                    None => return Some(t),
+                }
+            }
+            first = false;
+            let rest = lit(t, "[")?;
+            let rest = match w {
+                Some(w) => value(rest, w).or_else(|| lit(rest, "poison"))?,
+                None => one(rest, local)?,
+            };
+            t = lit(one(lit(rest, ",")?, local)?, "]")?;
+        }
+    };
+    whole(read())
+}
+
+/// `tail call void @llvm.assume(i1 %c)`.
+pub(crate) fn assume(t: &[&str]) -> bool {
+    whole(lit(t, "tail call void @llvm.assume ( i1").and_then(|t| lit(one(t, local)?, ")")))
+}
+
+/// `tail call void @llvm.experimental.noalias.scope.decl(metadata !N)`.
+pub(crate) fn scope(t: &[&str]) -> bool {
+    let read = || {
+        let t = lit(
+            t,
+            "tail call void @llvm.experimental.noalias.scope.decl ( metadata",
+        )?;
+        lit(one(t, numbered)?, ")")
+    };
+    whole(read())
+}
+
+/// A panic's argument: `i64 noundef %v|N`; `ptr noundef nonnull @g` or
+/// `... inttoptr (i64 N to ptr)` (the one constant expression of a real
+/// line); `ptr noalias nofree noundef [nonnull] readonly [align N]
+/// captures(address, read_provenance) [dereferenceable(N)] @g`.
+fn argument<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
+    if let Some(t) = lit(t, "i64 noundef") {
+        return one(t, |s| local(s) || int_of(s, 64));
+    }
+    if let Some(t) = lit(t, "ptr noundef nonnull") {
+        return one(t, global).or_else(|| lit(one(lit(t, "inttoptr ( i64")?, nat)?, "to ptr )"));
+    }
+    let t = lit(
+        opt(lit(t, "ptr noalias nofree noundef")?, "nonnull"),
+        "readonly",
+    )?;
+    let t = lit(t, "align").and_then(|r| one(r, pow2)).unwrap_or(t);
+    let t = lit(t, "captures ( address , read_provenance )")?;
+    let t = lit(t, "dereferenceable (")
+        .and_then(|r| lit(one(r, nat)?, ")"))
+        .unwrap_or(t);
+    one(t, global)
+}
+
+/// `tail call void @f(args) #N`: `@f` no intrinsic (the reader takes it
+/// only when `@f` is `noreturn`; `crate::llvm_gate_module` gates its
+/// `declare`).
+pub(crate) fn panic(t: &[&str]) -> bool {
+    let read = || {
+        let callee = |s: &str| {
+            s.strip_prefix('@')
+                .is_some_and(|n| !n.starts_with("llvm.") && n != "rust_eh_personality")
+        };
+        let mut t = lit(one(lit(t, "tail call void")?, callee)?, "(")?;
+        if let Some(rest) = lit(t, ")") {
+            t = rest;
+        } else {
+            t = argument(t)?;
+            while let Some(rest) = lit(t, ",") {
+                t = argument(rest)?;
+            }
+            t = lit(t, ")")?;
+        }
+        one(t, crate::llvm_gate::group)
+    };
+    whole(read())
+}
+
+/// A debug record's location: `iK v`, `ptr %v`, or `undef`/`poison`.
+fn located<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
+    let undefined = |s: &str| matches!(s, "undef" | "poison");
+    if let Some(t) = lit(t, "ptr") {
+        return one(t, |s| local(s) || undefined(s));
+    }
+    let (w, t) = width(t)?;
+    value(t, w).or_else(|| one(t, undefined))
+}
+
+/// Items `item` apart by commas, at least one.
+fn items<'a, 'b>(
+    t: &'a [&'b str],
+    item: &dyn Fn(&'a [&'b str]) -> Option<&'a [&'b str]>,
+) -> Option<&'a [&'b str]> {
+    let mut t = item(t)?;
+    while let Some(rest) = lit(t, ",") {
+        t = item(rest)?;
+    }
+    Some(t)
+}
+
+/// `#dbg_value(L, !N, !DIExpression(E, ...), !N)` or `#dbg_declare(...)`,
+/// four spaces in: `L` a
+/// location or `!DIArgList(L, ...)`, `E` a `DW_` word or a count. The
+/// reading skips it (it describes the code).
+pub(crate) fn debug(t: &[&str]) -> bool {
+    let read = || {
+        let t = lit(t, "#dbg_value (").or_else(|| lit(t, "#dbg_declare ("))?;
+        let t = located(t).or_else(|| lit(items(lit(t, "!DIArgList (")?, &located)?, ")"))?;
+        let t = lit(one(lit(t, ",")?, numbered)?, ", !DIExpression (")?;
+        let operation = |t| one(t, |s: &str| nat(s) || s.starts_with("DW_"));
+        let t = lit(t, ")").or_else(|| lit(items(t, &operation)?, ")"))?;
+        lit(one(lit(t, ",")?, numbered)?, ")")
+    };
+    whole(read())
+}
+
+/// `br i1 %c, label %a, label %b`, or `br label %a`.
+pub(crate) fn br(t: &[&str]) -> bool {
+    let two = || {
+        let t = one(lit(t, "br i1")?, local)?;
+        let t = one(lit(t, ", label")?, local)?;
+        one(lit(t, ", label")?, local)
+    };
+    whole(two()) || whole(lit(t, "br label").and_then(|t| one(t, local)))
+}
+
+/// `ret void`, `ret iK %v` (`K` 8, 16 or 32), or `ret { i32, i32 } %v`.
+pub(crate) fn ret(t: &[&str]) -> bool {
+    let read = || {
+        let t = lit(t, "ret")?;
+        if let Some(rest) = lit(t, "void") {
+            return Some(rest);
+        }
+        let t = match width(t) {
+            Some((8 | 16 | 32, rest)) => rest,
+            Some(_) => return None,
+            None => lit(t, "{ i32 , i32 }")?,
+        };
+        one(t, local)
+    };
+    whole(read())
+}
+
+/// `unreachable`.
+pub(crate) fn unreachable(t: &[&str]) -> bool {
+    t == ["unreachable"]
+}

@@ -506,15 +506,22 @@ fn unguarded_panics_are_refused() {
 
 /// Hand-made IR of `@f` with a panic block nothing guards: in the entry
 /// block, or named by no branch (`body` is the function's blocks). The
-/// panic is no stated precondition, so both are refused (#212).
+/// panic is no stated precondition, so both are refused (#212). The call,
+/// its `declare` and the attribute group that makes it `noreturn` are in
+/// rustc's printed form (#509: the gate takes only that form).
 pub fn unguarded_panic_ir(body: &str) -> String {
-    format!("declare void @p() noreturn\n\ndefine i32 @f(i32 noundef %x) {{\n{body}}}\n")
+    format!(
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f(i32 noundef %x) {{\n{body}}}\n\ndeclare void @p() unnamed_addr #0\n\n{PANIC_GROUP}\n"
+    )
 }
+
+/// rustc's attribute group of a panic function.
+pub const PANIC_GROUP: &str = "attributes #0 = { cold noinline noreturn nonlazybind uwtable \"probe-stack\"=\"inline-asm\" \"target-cpu\"=\"x86-64\" }";
 
 /// The entry block that panics, and a panic block that no branch reaches.
 pub const UNGUARDED_PANICS: [&str; 2] = [
-    "start:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
-    "start:\n  br label %bb1\ndead:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
+    "start:\n  tail call void @p() #1\n  unreachable\nbb1:\n  ret i32 %x\n",
+    "start:\n  br label %bb1\ndead:\n  tail call void @p() #1\n  unreachable\nbb1:\n  ret i32 %x\n",
 ];
 
 /// A panic in the entry block, or in a block no branch reaches, is

@@ -491,12 +491,15 @@ fn a_run_that_would_panic_breaks_its_precondition() {
 #[test]
 fn a_panic_no_branch_guards_is_refused_by_the_reading() {
     let bodies = [
-        "start:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
-        "start:\n  br label %bb1\ndead:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
+        "start:\n  tail call void @p() #1\n  unreachable\nbb1:\n  ret i32 %x\n",
+        "start:\n  br label %bb1\ndead:\n  tail call void @p() #1\n  unreachable\nbb1:\n  ret i32 %x\n",
     ];
+    // rustc's printed form of the call, its `declare` and its group (#509)
+    let group = "attributes #0 = { cold noinline noreturn nonlazybind uwtable \"probe-stack\"=\"inline-asm\" \"target-cpu\"=\"x86-64\" }";
     for (body, why) in bodies.iter().zip(["every run panics", "no branch reaches"]) {
-        let ir =
-            format!("declare void @p() noreturn\n\ndefine i32 @f(i32 noundef %x) {{\n{body}}}\n");
+        let ir = format!(
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f(i32 noundef %x) {{\n{body}}}\n\ndeclare void @p() unnamed_addr #0\n\n{group}\n"
+        );
         let e = llvm_ir::read(&ir, "f").expect_err("refused");
         assert!(e.contains(why), "{body}: {e}");
     }

@@ -43,6 +43,10 @@ const OPT_IN: &[(&str, &str)] = &[
         "an external flow of several hours",
     ),
     (
+        "needs rustc's llvm-tools",
+        "a rustup component (rustc's own `llvm-as`, #509) that CI hosts do not install",
+    ),
+    (
         "one million X25519 calls",
         "more than 5 minutes alone, past every tier",
     ),

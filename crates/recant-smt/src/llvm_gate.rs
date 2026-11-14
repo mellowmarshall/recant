@@ -1,34 +1,34 @@
-//! The checker's gate of a function `crate::llvm_alloca` rewrites (#503's
-//! fourth re-check), written apart from the lifter's (`recant_lift::gate`).
-//! Trusted code, with [`crate::llvm_ir`]. An allow list: each line of such
-//! a function (the `define` line, each label, each body line, the `}`),
+//! The checker's gate (#503's fourth re-check; #509 for every function),
+//! written apart from the lifter's (`recant_lift::gate`). Trusted code,
+//! with [`crate::llvm_ir`]. An allow list: each line of every function the
+//! checker reads (the `define` line, each label, each body line, the `}`),
 //! after the comment cut and the tail parser (`crate::llvm_tail::text`),
-//! lexes into LLVM's tokens ([`tokens`]) and must be one of [`SHAPES`]
-//! whole. A line's shape is its tokens with each local name written `%`,
-//! each global but the named ones `@`, each integer `N` and each numbered
-//! metadata `!N`; the shape must equal an allowed one, so no token is
-//! skipped and an operand is one value token (a `(` where a value goes,
-//! as in a constant expression, is no allowed shape). In such a function a
-//! name holds only `[-$._A-Za-z0-9]`, and a line of an allowed shape must
-//! be LLVM's printing of its tokens byte for byte (one space apart, no
-//! quotes on a name), so every split of the line's text after the gate
-//! cuts it between this gate's tokens.
+//! lexes into LLVM's tokens (`crate::llvm_lex`) and must be ONE production
+//! of [`PRODUCTIONS`] whole: each production reads the line's token texts
+//! as a slice, takes what it allows from the front and must leave nothing.
+//! An operand is a type, attributes and flags from its kind's explicit
+//! set, and ONE value token (a local name, a global name, an integer as
+//! LLVM prints it for its type, or one of the kind's keywords); a `(`
+//! where a value goes (a constant expression) is no production, but the
+//! one shape a real panic call holds. A line of a production must be
+//! LLVM's printing of its tokens byte for byte ([`llvm_printed`]), so
+//! every split of the line's text after the gate cuts it between this
+//! gate's tokens.
 //!
-//! The shapes are the lines rustc writes in the real functions this form
-//! lifts (`chacha20::initial_state`, three copies), and no more; #509 will
-//! grow the list. This module uses `std` alone (the gates' differential
-//! fuzzer compiles it as it is).
+//! The productions are the lines rustc writes in the real functions both
+//! readers take (#509's scan: 154 functions, 5,566 lines), one per
+//! instruction kind (`crate::llvm_gate_define`, `llvm_gate_int`,
+//! `llvm_gate_mem`, `llvm_gate_flow`); the module lines a function depends
+//! on have their own (`crate::llvm_gate_module`); a function
+//! `crate::llvm_alloca` rewrites keeps to #503's narrower shapes too
+//! (`crate::llvm_gate_touched`). These modules use `std` alone (the
+//! gates' differential fuzzer compiles them as they are).
 
-/// The globals a shape names: each is written in full in a shape.
-const NAMED: [&str; 4] = [
-    "llvm.memcpy.p0.p0.i64",
-    "llvm.lifetime.start.p0",
-    "llvm.lifetime.end.p0",
-    "rust_eh_personality",
-];
+use crate::llvm_lex::{NAMED, Token, tokens};
 
-/// The opcodes of LLVM's constant expressions (they name a refusal).
-const EXPRESSIONS: [&str; 18] = [
+/// The opcodes of LLVM's constant expressions (they name a refusal, and
+/// LLVM prints ` (` after one).
+pub(crate) const EXPRESSIONS: [&str; 18] = [
     "getelementptr",
     "bitcast",
     "ptrtoint",
@@ -49,175 +49,178 @@ const EXPRESSIONS: [&str; 18] = [
     "or",
 ];
 
-const SIDE_L: &str = "ptr noundef nonnull align N dereferenceable ( N ) %";
-const SIDE_G: &str = "ptr noundef nonnull align N dereferenceable ( N ) @";
+/// A production: its name, whether its line is indented, and whether a
+/// line's token texts are it whole.
+pub(crate) type Production = (&'static str, bool, fn(&[&str]) -> bool);
 
-/// rustc's three parameter shapes.
-const PARAMS: [&str; 3] = [
-    "ptr dead_on_unwind noalias nofree noundef writable writeonly sret ( [ N x i8 ] ) align N captures ( none ) dereferenceable ( N ) initializes ( ( N , N ) ) %",
-    "ptr noalias nofree noundef readonly captures ( none ) dereferenceable ( N ) %",
-    "i32 noundef %",
+/// The productions of a function's lines, in the order they are tried.
+pub(crate) const PRODUCTIONS: [Production; 24] = [
+    ("define", false, crate::llvm_gate_define::define),
+    ("label", false, crate::llvm_gate_flow::label),
+    ("end", false, crate::llvm_gate_flow::end),
+    ("blank", false, crate::llvm_gate_flow::blank),
+    ("binary", true, crate::llvm_gate_int::binary),
+    ("icmp", true, crate::llvm_gate_int::icmp),
+    ("select", true, crate::llvm_gate_int::select),
+    ("cast", true, crate::llvm_gate_int::cast),
+    ("intrinsic", true, crate::llvm_gate_int::intrinsic),
+    ("phi", true, crate::llvm_gate_flow::phi),
+    ("load", true, crate::llvm_gate_mem::load),
+    ("store", true, crate::llvm_gate_mem::store),
+    ("getelementptr", true, crate::llvm_gate_mem::getelementptr),
+    ("alloca", true, crate::llvm_gate_mem::alloca),
+    ("insertvalue", true, crate::llvm_gate_mem::insertvalue),
+    ("lifetime", true, crate::llvm_gate_mem::lifetime),
+    ("memcpy", true, crate::llvm_gate_mem::memcpy),
+    ("assume", true, crate::llvm_gate_flow::assume),
+    ("scope", true, crate::llvm_gate_flow::scope),
+    ("panic", true, crate::llvm_gate_flow::panic),
+    ("br", true, crate::llvm_gate_flow::br),
+    ("ret", true, crate::llvm_gate_flow::ret),
+    ("unreachable", true, crate::llvm_gate_flow::unreachable),
+    ("debug", true, crate::llvm_gate_flow::debug),
 ];
 
-/// The allowed shapes of an indented line: (production, shape).
-const SHAPES: [(&str, &str); 7] = [
-    ("alloca", "% = alloca [ N x i8 ] , align N"),
-    (
-        "lifetime",
-        "call void @llvm.lifetime.start.p0 ( ptr nonnull % )",
-    ),
-    (
-        "lifetime",
-        "call void @llvm.lifetime.end.p0 ( ptr nonnull % )",
-    ),
-    (
-        "getelementptr",
-        "% = getelementptr inbounds nuw i8 , ptr % , i64 N",
-    ),
-    ("store", "store i32 % , ptr % , align N"),
-    ("ret", "ret void"),
-    ("memcpy", "MEMCPY"),
-];
-
-/// A token: its printed form (as both gates print it) and its shape form.
-type Token = (String, String);
-
-/// The tokens of `line` and whether it is indented, or why LLVM's lexer
-/// would read it otherwise than any shape (a name outside the alphabet, a
-/// character with no token). Total over any text.
-pub(crate) fn tokens(line: &str) -> Result<(bool, Vec<Token>), String> {
-    let alpha = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '$' | '.' | '_');
-    let indented = line.starts_with(char::is_whitespace);
-    let mut rest: &str = line;
-    let mut out: Vec<Token> = Vec::new();
-    if !indented {
-        let n = rest.find(|c: char| !alpha(c)).unwrap_or(rest.len());
-        if n > 0 && rest[n..].starts_with(':') {
-            out.push((format!("{}:", &rest[..n]), "L:".to_string()));
-            rest = &rest[n + 1..];
-        }
-    }
-    loop {
-        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
-        let Some(c) = rest.chars().next() else {
-            return Ok((indented, out));
-        };
-        let span = |ok: &dyn Fn(char) -> bool, from: usize| {
-            from + rest[from..]
-                .find(|c: char| !ok(c))
-                .unwrap_or(rest.len() - from)
-        };
-        let (len, tok): (usize, Token) = match c {
-            '%' | '@' => {
-                let (len, name) = if rest[1..].starts_with('"') {
-                    let close = rest[2..]
-                        .find('"')
-                        .ok_or(format!("an unclosed quoted name `{rest}`"))?;
-                    (close + 3, &rest[2..close + 2])
-                } else {
-                    let e = span(&alpha, 1);
-                    (e, &rest[1..e])
-                };
-                if name.is_empty() || !name.chars().all(alpha) {
-                    return Err(format!("a name outside [-$._A-Za-z0-9]: `{c}\"{name}\"`"));
-                }
-                let shape = match c {
-                    '%' => "%".to_string(),
-                    _ if NAMED.contains(&name) => format!("@{name}"),
-                    _ => "@".to_string(),
-                };
-                (len, (format!("{c}{name}"), shape))
-            }
-            '!' => {
-                let e = span(&alpha, 1);
-                let name = &rest[1..e];
-                let shape = match name {
-                    "" => "!",
-                    _ if name.chars().all(|d| d.is_ascii_digit()) => "!N",
-                    _ => rest[..e].as_ref(),
-                };
-                (e, (rest[..e].to_string(), shape.to_string()))
-            }
-            '#' => {
-                let e = span(&|c| c.is_ascii_digit(), 1);
-                if e == 1 {
-                    return Err("a `#` with no attribute group number".to_string());
-                }
-                (e, (rest[..e].to_string(), "#".to_string()))
-            }
-            '"' => {
-                let close = rest[1..].find('"').ok_or("an unclosed string")?;
-                (
-                    close + 2,
-                    (rest[..close + 2].to_string(), "STRING".to_string()),
-                )
-            }
-            '-' | '0'..='9' if c != '-' || rest[1..].starts_with(|d: char| d.is_ascii_digit()) => {
-                let e = span(&|c| c.is_ascii_digit(), 1);
-                (e, (rest[..e].to_string(), "N".to_string()))
-            }
-            'a'..='z' | 'A'..='Z' | '_' => {
-                let e = span(&|c| c.is_ascii_alphanumeric() || c == '_' || c == '.', 1);
-                (e, (rest[..e].to_string(), rest[..e].to_string()))
-            }
-            '(' | ')' | '[' | ']' | '{' | '}' | ',' | '=' | ':' | '*' | '<' | '>' => {
-                (1, (c.to_string(), c.to_string()))
-            }
-            _ => return Err(format!("a character outside LLVM's tokens: `{c}`")),
-        };
-        out.push(tok);
-        rest = &rest[len..];
-    }
-}
-
-/// Does the define line's shape `s` hold rustc's parameters and frame?
-fn define(s: &str) -> bool {
-    let Some(mid) = s.strip_prefix("define void @ ( ").and_then(|m| {
-        m.strip_suffix(" ) unnamed_addr # personality ptr @rust_eh_personality !guid !N {")
-    }) else {
-        return false;
-    };
-    let mut left = mid;
-    loop {
-        let Some(after) = PARAMS.iter().find_map(|p| left.strip_prefix(p)) else {
-            return false;
-        };
-        match after.strip_prefix(" , ") {
-            Some(more) => left = more,
-            None => return after.is_empty(),
-        }
-    }
-}
-
-/// Is `s` a copy's shape (`[tail] call ... memcpy (SIDE , SIDE , i64 N , i1 false )`)?
-fn memcpy(s: &str) -> bool {
-    let s = s.strip_prefix("tail ").unwrap_or(s);
-    let Some(mid) = s
-        .strip_prefix("call void @llvm.memcpy.p0.p0.i64 ( ")
-        .and_then(|m| m.strip_suffix(" , i64 N , i1 false )"))
-    else {
-        return false;
-    };
-    [SIDE_L, SIDE_G].iter().any(|d| {
-        mid.strip_prefix(d)
-            .and_then(|r| r.strip_prefix(" , "))
-            .is_some_and(|r| r == SIDE_L || r == SIDE_G)
+/// The tokens after `words` (one space apart), when `t` starts with them.
+pub(crate) fn lit<'a, 'b>(t: &'a [&'b str], words: &str) -> Option<&'a [&'b str]> {
+    words.split(' ').try_fold(t, |t, w| match t.split_first() {
+        Some((h, rest)) if *h == w => Some(rest),
+        _ => None,
     })
 }
 
+/// `t` after `words` when it starts with them, else `t`.
+pub(crate) fn opt<'a, 'b>(t: &'a [&'b str], words: &str) -> &'a [&'b str] {
+    lit(t, words).unwrap_or(t)
+}
+
+/// The tokens after one token that `ok` takes.
+pub(crate) fn one<'a, 'b>(t: &'a [&'b str], ok: impl Fn(&str) -> bool) -> Option<&'a [&'b str]> {
+    match t.split_first() {
+        Some((h, rest)) if ok(h) => Some(rest),
+        _ => None,
+    }
+}
+
+pub(crate) fn local(s: &str) -> bool {
+    s.starts_with('%')
+}
+
+/// An attribute group `#N`.
+pub(crate) fn group(s: &str) -> bool {
+    s.strip_prefix('#')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A global other than the named ones.
+pub(crate) fn global(s: &str) -> bool {
+    s.strip_prefix('@').is_some_and(|n| !NAMED.contains(&n))
+}
+
+/// Digits as LLVM prints an integer: `0`, or no leading zero, after at
+/// most one `-` (never `-0`).
+fn printed(s: &str) -> bool {
+    let (neg, d) = match s.strip_prefix('-') {
+        Some(d) => (true, d),
+        None => (false, s),
+    };
+    !d.is_empty()
+        && d.bytes().all(|b| b.is_ascii_digit())
+        && if d.starts_with('0') {
+            d == "0" && !neg
+        } else {
+            true
+        }
+}
+
+/// A count: an unsigned integer as LLVM prints it.
+pub(crate) fn nat(s: &str) -> bool {
+    printed(s) && !s.starts_with('-')
+}
+
+/// An alignment: a power of two up to `2^32`.
+pub(crate) fn pow2(s: &str) -> bool {
+    nat(s)
+        && s.parse::<u64>()
+            .is_ok_and(|v| v.is_power_of_two() && v <= 1 << 32)
+}
+
+/// An integer of width `w` (2 to 64) as LLVM prints it: signed.
+pub(crate) fn int_of(s: &str, w: u32) -> bool {
+    let half = match w {
+        2..=64 => 1i128 << (w - 1),
+        _ => return false,
+    };
+    printed(s) && s.parse::<i128>().is_ok_and(|v| -half <= v && v < half)
+}
+
+/// One value token of `iw`: a local, `true`/`false` (`i1`), an integer.
+pub(crate) fn value<'a, 'b>(t: &'a [&'b str], w: u32) -> Option<&'a [&'b str]> {
+    one(t, |s| {
+        local(s) || (w == 1 && matches!(s, "true" | "false")) || int_of(s, w)
+    })
+}
+
+/// An integer type of the subset: its width, and the rest.
+pub(crate) fn width<'a, 'b>(t: &'a [&'b str]) -> Option<(u32, &'a [&'b str])> {
+    let (h, rest) = t.split_first()?;
+    let w = match *h {
+        "i1" => 1,
+        "i8" => 8,
+        "i16" => 16,
+        "i32" => 32,
+        "i64" => 64,
+        _ => return None,
+    };
+    Some((w, rest))
+}
+
+/// `range(iK lo, hi)`: `K`, and the rest.
+pub(crate) fn range<'a, 'b>(t: &'a [&'b str]) -> Option<(u32, &'a [&'b str])> {
+    let (k, t) = width(lit(t, "range (")?)?;
+    let t = one(t, |s| int_of(s, k))?;
+    let t = one(lit(t, ",")?, |s| int_of(s, k))?;
+    Some((k, lit(t, ")")?))
+}
+
+/// `%v =`.
+pub(crate) fn def<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
+    lit(one(t, local)?, "=")
+}
+
+/// Is `rest` all that is left (nothing)?
+pub(crate) fn whole(rest: Option<&[&str]>) -> bool {
+    rest.is_some_and(<[&str]>::is_empty)
+}
+
 /// The text LLVM's printer writes for printed tokens `words`: a body line
-/// indented by two spaces, the tokens apart by one space, except that
+/// indented by two spaces (a debug record, `record`, by four), the tokens apart by one space, except that
 /// `(`, `)`, `]` and `,` follow the token before them and a token follows
-/// `(` or `[` directly.
-fn llvm_printed(indented: bool, words: &[&str]) -> String {
+/// `(` or `[` directly; a phi's `[ v, %l ]` is spaced inside (`spaced`);
+/// ` (` follows a constant expression's opcode; `c"..."` and a string
+/// attribute's `"k"="v"` are one.
+pub(crate) fn llvm_printed(indented: bool, record: bool, words: &[&str], spaced: bool) -> String {
     let mut text = String::new();
     if indented {
-        text.push_str("  ");
+        text.push_str(if record { "    " } else { "  " });
     }
+    let string = |s: &str| s.starts_with('"');
+    let word = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
     for (k, w) in words.iter().enumerate() {
-        let tight =
-            matches!(*w, "(" | ")" | "]" | ",") || (k > 0 && matches!(words[k - 1], "(" | "["));
-        if k > 0 && !tight {
+        let before = if k > 0 { words[k - 1] } else { "" };
+        let tight = k == 0
+            || match (before, *w) {
+                (b, "(") if word(b) => !EXPRESSIONS.contains(&b),
+                (_, "(" | ")" | ",") => true,
+                (_, "]") => !spaced,
+                ("(", _) => true,
+                ("[", _) => !spaced,
+                (b, s) if word(b) && string(s) => b == "c",
+                (b, "=") if string(b) => true,
+                ("=", s) if string(s) => k >= 2 && string(words[k - 2]),
+                _ => false,
+            };
+        if !tight {
             text.push(' ');
         }
         text.push_str(w);
@@ -226,43 +229,40 @@ fn llvm_printed(indented: bool, words: &[&str]) -> String {
 }
 
 /// The production `line` (after `crate::llvm_tail::text`) is, and its
-/// tokens printed; `Err` naming why it is none. A line of a production
-/// must be LLVM's printing of its tokens byte for byte
-/// ([`llvm_printed`]): then the checker's text splits after the gate
-/// (`" = "`, `' '`, `'@'`, `'('`, [`crate::llvm_ir::split_top`]) cut the
-/// line between the tokens this gate read.
-pub(crate) fn gate(line: &str) -> Result<(&'static str, Vec<String>), String> {
+/// tokens; `Err` naming why it is none. A line of a production must be
+/// LLVM's printing of its tokens byte for byte ([`llvm_printed`]): then
+/// the checker's text splits after the gate (`" = "`, `' '`, `'@'`, `'('`,
+/// [`crate::llvm_ir::split_top`]) cut the line between this gate's tokens.
+pub(crate) fn gate(line: &str) -> Result<(&'static str, Vec<Token>), String> {
+    matched(line, &PRODUCTIONS)
+}
+
+/// The production of `table` `line` is whole, printed as LLVM prints it.
+pub(crate) fn matched(
+    line: &str,
+    table: &[Production],
+) -> Result<(&'static str, Vec<Token>), String> {
     let (indented, toks) = tokens(line)?;
     let words: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
-    let as_printed = llvm_printed(indented, &words) == line;
-    let shape: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
-    let shape = shape.join(" ");
-    let found = match indented {
-        false if shape == "L:" => Some("label"),
-        false if shape == "}" => Some("end"),
-        false if define(&shape) => Some("define"),
-        false => None,
-        true => SHAPES.iter().find_map(|(p, s)| {
-            let hit = match *s {
-                "MEMCPY" => memcpy(&shape),
-                _ => shape == *s,
-            };
-            hit.then_some(*p)
-        }),
-    };
-    match found {
-        Some(_) if !as_printed => {
-            return Err(format!(
+    match table
+        .iter()
+        .find(|(_, ind, m)| *ind == indented && m(&words))
+    {
+        Some((p, _, _)) if llvm_printed(indented, *p == "debug", &words, *p == "phi") != line => {
+            Err(format!(
                 "a line not as LLVM prints its tokens: `{}`",
                 line.trim()
-            ));
+            ))
         }
-        Some(p) => return Ok((p, toks.into_iter().map(|t| t.0).collect())),
-        None => {}
+        Some((p, _, _)) => Ok((p, toks)),
+        None => Err(shapeless(line, &words)),
     }
-    let names: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
-    // an opcode, then its flag words (a word starts with a letter or `_`),
-    // then `(`: a constant expression
+}
+
+/// Why a line of no production is refused: a constant expression (an
+/// opcode, its flag words, then `(`) by name, else its shape.
+pub(crate) fn shapeless(line: &str, names: &[&str]) -> String {
+    // a word starts with a letter or `_`
     let word = |n: &&str| n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
     let opcode = (0..names.len()).find(|&i| {
         EXPRESSIONS.contains(&names[i])
@@ -272,12 +272,22 @@ pub(crate) fn gate(line: &str) -> Result<(&'static str, Vec<String>), String> {
                 .is_some_and(|n| *n == "(")
     });
     match opcode.map(|i| names[i]) {
-        Some(w) => Err(format!(
-            "a constant expression operand (`{w} (`): `{}`",
-            line.trim()
-        )),
-        None => Err(format!("a line of no allowed shape: `{}`", line.trim())),
+        Some(w) => format!("a constant expression operand (`{w} (`): `{}`", line.trim()),
+        None => format!("a line of no allowed shape: `{}`", line.trim()),
     }
+}
+
+/// The gate of the function whose lines are `lines` (the first is line
+/// `first`, 1-based: the `define` line, up to its `}`) in module `ir`:
+/// each line a production ([`gate`]), then the module lines they depend
+/// on (`crate::llvm_gate_module::check`). `Err`: the line and why.
+pub(crate) fn function(ir: &str, first: usize, lines: &[&str]) -> Result<(), String> {
+    let mut read = Vec::new();
+    for (n, raw) in (first..).zip(lines) {
+        let g = crate::llvm_tail::text(raw).and_then(gate);
+        read.push(g.map_err(|e| format!("line {n}: {e}"))?);
+    }
+    crate::llvm_gate_module::check(ir, &read)
 }
 
 #[cfg(test)]
@@ -289,6 +299,7 @@ mod tests {
         for (line, p) in [
             ("start:", "label"),
             ("}", "end"),
+            ("", "blank"),
             ("  %a = alloca [48 x i8], align 4", "alloca"),
             (
                 "  call void @llvm.lifetime.start.p0(ptr nonnull %a)",
@@ -304,6 +315,19 @@ mod tests {
             ),
             ("  store i32 %c, ptr %q, align 4", "store"),
             ("  ret void", "ret"),
+            ("  %x = sub nuw i8 %a, %b", "binary"),
+            ("  %c = icmp eq ptr %a, %b", "icmp"),
+            ("  %s = select i1 %c, i8 -3, i8 %b", "select"),
+            ("  %t = trunc nsw i64 %a to i16", "cast"),
+            (
+                "  %r = tail call noundef range(i32 0, -2147483648) i32 @llvm.abs.i32(i32 %a, i1 false)",
+                "intrinsic",
+            ),
+            ("  %p = phi i1 [ %a, %b ], [ true, %c ]", "phi"),
+            (
+                "    #dbg_declare(ptr poison, !4, !DIExpression(), !5)",
+                "debug",
+            ),
             (
                 "define void @f(ptr noalias nofree noundef readonly captures(none) dereferenceable(32) %key, i32 noundef %c) unnamed_addr #14 personality ptr @rust_eh_personality !guid !328 {",
                 "define",
@@ -314,6 +338,17 @@ mod tests {
         for (line, why) in [
             ("  ret void void", "no allowed shape"),
             ("  store i32 %c, ptr %q", "no allowed shape"),
+            ("  store i32 %c, ptr %q, align 6", "no allowed shape"),
+            ("  %x = mul i16 %a, 32768", "no allowed shape"),
+            ("  %x = xor i32 %a, 00", "no allowed shape"),
+            ("  %x = or i1 %a, 0", "no allowed shape"),
+            ("  %x = ashr exact i32 %a, 1", "no allowed shape"),
+            ("  %z = sext i32 %a to i32", "no allowed shape"),
+            (
+                "    #dbg_value(ptr !DIArgList(ptr %a), !4, !DIExpression(), !5)",
+                "no allowed shape",
+            ),
+            ("  br label %a br label %b", "no allowed shape"),
             (
                 "  call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 4 dereferenceable(16) %a, ptr noundef nonnull align 4 dereferenceable(16) getelementptr inbounds (i8, ptr @g, i64 4), i64 16, i1 false)",
                 "constant expression",
@@ -336,6 +371,7 @@ mod tests {
             ("   ret void", "not as LLVM prints"),
             ("start :", "no allowed shape"),
             ("  store i32 %c , ptr %q, align 4", "not as LLVM prints"),
+            ("  %p = phi i8 [ 0, %a ],[ %x, %b ]", "not as LLVM prints"),
         ] {
             assert!(gate(line).unwrap_err().contains(why), "{line}");
         }

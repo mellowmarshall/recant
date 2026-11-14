@@ -43,9 +43,12 @@ fn lift(f: &Func, l: &Lifted, what: &str) -> Certificate {
 /// index past `t` stays inside the data memory.
 fn two_ir(mask: u32) -> String {
     format!(
-        "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i) {{\nstart:\n  %y = load i32, ptr %u, align 4\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %r = xor i32 %x, %y\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i) {{\nstart:\n  %y = load i32, ptr %u, align 4\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %r = xor i32 %x, %y\n  ret i32 %r\n}}\n"
     )
 }
+
+/// rustc's data layout line (#509: one for every function).
+const LAYOUT: &str = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
 
 /// The two-array lookup with the load on one arm of a branch
 /// (`branch`), or after a phi of the index (`phi`), so the out-of-bounds
@@ -67,7 +70,7 @@ fn shaped_ir(shape: &str, mask: u32) -> String {
             load("q")
         ),
     };
-    format!("{head}{body}}}\n")
+    format!("{LAYOUT}\n{head}{body}}}\n")
 }
 
 /// The checker's own refusals of #361: a run-time index into an array the
@@ -81,9 +84,13 @@ fn the_checker_refuses_stored_and_non_definitive_arrays() {
     let f = llvm_ir::read(&global_ir(&global_def("")), "f").expect("a definitive table");
     let init = f.memory.and_then(|m| m.arrays[0].init.clone());
     assert_eq!(init, Some(vec![0x0101_0101; 8]));
+    // since #509 the gate refuses such a definition line first (#361's
+    // rule stays as a second line behind it)
     for attr in NOT_DEFINITIVE {
         let e = llvm_ir::read(&global_ir(&global_def(attr)), "f").expect_err(attr);
-        assert!(e.contains(&format!("`{attr}`")), "{attr}: {e}");
+        let gated =
+            format!("the definition of `@G`: a line of no allowed shape: `@G = {attr} constant");
+        assert!(e.contains(&gated), "{attr}: {e}");
     }
 }
 
@@ -266,7 +273,7 @@ fn near_misses_of_run_time_loads_are_refuted() {
     assert!(e.to_string().contains("is not the checker's"), "{e}");
     let store = lookup_ir(7).replace("readonly ", "").replace(
         "  %x = load i32, ptr %p, align 4\n  ret i32 %x",
-        "  store i32 %i, ptr %p, align 4\n  ret i32 0",
+        "  store i32 %i, ptr %p, align 4\n  ret i32 %i",
     );
     // a store at a run-time index: both readers read it (#387, `stores`)
     assert!(llvm_ir::read(&store, "f").is_ok());
@@ -437,7 +444,7 @@ fn narrow_and_offset_loads_are_certified() {
 
 /// `t[(i +nuw j) & 7] ^ u[0]`: the index is poison when `i + j` wraps.
 fn poison_ir() -> String {
-    "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i, i32 noundef %j) {\nstart:\n  %y = load i32, ptr %u, align 4\n  %s = add nuw i32 %i, %j\n  %m = and i32 %s, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %r = xor i32 %x, %y\n  ret i32 %r\n}\n".into()
+    "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i, i32 noundef %j) {\nstart:\n  %y = load i32, ptr %u, align 4\n  %s = add nuw i32 %i, %j\n  %m = and i32 %s, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %r = xor i32 %x, %y\n  ret i32 %r\n}\n".into()
 }
 
 /// A load at a poison index (#368 review): the structural lemmas prove it

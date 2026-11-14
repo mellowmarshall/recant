@@ -56,7 +56,7 @@ fn opt_in_every_reciprocal_lemma_proves_well_inside_the_limit() {
                     continue;
                 }
                 let ir = format!(
-                    "define noundef i{w} @f(i{w} noundef %a) unnamed_addr {{\nstart:\n  %q = {op} i{w} %a, {c}\n  ret i{w} %q\n}}\n"
+                    "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine noundef i{w} @f(i{w} noundef %a) unnamed_addr {{\nstart:\n  %q = {op} i{w} %a, {c}\n  ret i{w} %q\n}}\n"
                 );
                 let f = llvm_ir::read(&ir, "f").expect("read");
                 let i = &f.blocks[0].insts[0];

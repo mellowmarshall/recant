@@ -613,14 +613,12 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     // line of no shape rustc writes in the real program); before it, the
     // rule their case names refused them, and it stays as a second line
     // (case, refused by a name outside the alphabet rather than by shape)
-    const GATED: [(&str, bool); 27] = [
+    const GATED: [(&str, bool); 24] = [
         (
             "v05: a store after the nonce copy's call, on its line",
             false,
         ),
         ("v08: two copies on one line", false),
-        ("a copy's word defined plainly, used quoted", false),
-        ("a copy's word defined quoted, used plainly", false),
         (
             "p06 (control): a store after the copy out, no attachment",
             false,
@@ -649,10 +647,6 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             true,
         ),
         (
-            "v16: the entry label named as a copy's word (a quoted label)",
-            false,
-        ),
-        (
             "a07: a comma inside a string attribute (a phantom parameter)",
             false,
         ),
@@ -671,8 +665,59 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         .filter(|nm| GATED.iter().any(|(w, _)| *w == nm.what))
         .count();
     assert_eq!(hits, GATED.len());
+    // an edit that empties a line leaves two spaces, which the module text
+    // refuses first (white space at a line's end): such a line is left empty
+    for nm in all.iter_mut() {
+        nm.ir = nm.ir.replace("\n  \n", "\n\n");
+    }
+    // since #509 these meet another rule first: the printing rule (the gate
+    // takes `add` and every `store` of a value; a quoted name prints
+    // unquoted), and the module text's line kinds and bytes (its review; a
+    // second instruction on a line: its re-check)
+    for (what, why) in [
+        ("a copy's word defined plainly, used quoted", printed),
+        ("a copy's word defined quoted, used plainly", printed),
+        (
+            "v16: the entry label named as a copy's word (a quoted label)",
+            KIND,
+        ),
+        (
+            "a line whose first character is not ASCII",
+            "a byte outside the module alphabet",
+        ),
+        (
+            "v05: a store after the nonce copy's call, on its line",
+            KIND,
+        ),
+        ("v08: two copies on one line", KIND),
+        ("p01: an attachment, then a store, after the copy out", KIND),
+        (
+            "p02: a group and an attachment, then a store, after the copy out",
+            KIND,
+        ),
+        (
+            "p03: an attachment, then a store, after the nonce copy",
+            KIND,
+        ),
+        (
+            "p04: an attachment, then a store, after the lifetime end",
+            KIND,
+        ),
+        ("p05: a `;` in an attachment's string, then a store", KIND),
+        ("p12: an inline node, a store, a comment", KIND),
+        (
+            "p06 (control): a store after the copy out, no attachment",
+            KIND,
+        ),
+    ] {
+        let nm = all.iter_mut().find(|nm| nm.what == what).expect(what);
+        (nm.lifter, nm.checker) = (why.to_string(), why.to_string());
+    }
     all
 }
+
+/// The module's text rule that refuses a line of no allowed kind (#509).
+pub const KIND: &str = "a module line of no allowed kind";
 
 /// The `define` line of `chacha20::quarter_round` (in each crate) holds
 /// this: a function the local arrays' pass does not touch, so the rule of
@@ -683,21 +728,17 @@ pub const QR: &str = "8chacha2013quarter_round";
 /// twice (parameters, labels and values, escapes decoded): v17, the entry
 /// label of `initial_state` named `counter:` beside the parameter
 /// `%counter` (the gate takes both lines, and the lifter lifts it right;
-/// only that rule refuses it); in `quarter_round` (untouched by the pass,
-/// so no gate reads it first), a value spelled `%"_0\2Ei15"`, which is
-/// `%_0.i15` again; and two parameters `ptr noalias byval(%T)
+/// only that rule refuses it); in `quarter_round`, `%_0.i15` defined a
+/// second time, spelled plainly (since #509 the gate refuses the spelling
+/// `%"_0\2Ei15"` by its name rule first, so only a plain spelling reaches
+/// the rule of one name); and two parameters `ptr noalias byval(%T)
 /// dereferenceable(4)` (which the reading takes as arrays, so the rule is
 /// reached), whose `%T` is a type name, not a local one (never refused as
 /// defined twice).
 pub fn names_twice(ir: &str) -> [String; 3] {
     let v17 = edited(ir, AT, "start:", "counter:");
     let xor = "%_7 = xor i32 %d, %_0.i15";
-    let again = edited(
-        ir,
-        QR,
-        xor,
-        &format!("{xor}\n  %\"_0\\2Ei15\" = add i32 %b, %a"),
-    );
+    let again = edited(ir, QR, xor, &format!("{xor}\n  %_0.i15 = add i32 %b, %a"));
     let byval = edited(
         ir,
         QR,
@@ -772,66 +813,4 @@ pub fn ordinary_misses(arrays: &str, kernels: &str) -> Vec<(&'static str, &'stat
             ", !prof !1 store i32 0, ptr null, align 4",
         ),
     ]
-}
-
-/// #503's fourth re-check: for every line of `initial_state` in `ir` (its
-/// `define` line, its label, its body, its `}`), the IR with that line
-/// changed three ways: a token more (` i32`, before any attachment), its
-/// last token dropped, and its last operand (a name after the first, on a
-/// body line) swapped for a constant expression (`getelementptr inbounds
-/// (i8, ptr X, i64 0)`). Each is a line of no shape the gate allows, so
-/// both readers refuse each one: (what, IR, the refusal's text).
-pub fn line_mutants(ir: &str) -> Vec<(String, String, &'static str)> {
-    let lines: Vec<&str> = ir.lines().collect();
-    let start = lines
-        .iter()
-        .position(|l| l.starts_with("define ") && l.contains(AT))
-        .expect("define");
-    let end = start + lines[start..].iter().position(|l| *l == "}").expect("}");
-    let swap = |k: usize, new: String| {
-        let mut out = lines.clone();
-        out[k] = &new;
-        out.join("\n")
-    };
-    let shape = "a line of no allowed shape";
-    let mut all = Vec::new();
-    for (k, &line) in lines.iter().enumerate().take(end + 1).skip(start) {
-        let (inst, tail) = line.find(", !").map_or((line, ""), |at| line.split_at(at));
-        all.push((
-            format!("line {} with a token more", k - start),
-            swap(k, format!("{inst} i32{tail}")),
-            shape,
-        ));
-        let keep = match inst.chars().last() {
-            Some(c) if "()[]{},:".contains(c) => inst.len() - 1,
-            _ => inst
-                .trim_end_matches(|c: char| !c.is_whitespace() && !"()[]{},:".contains(c))
-                .len(),
-        };
-        all.push((
-            format!("line {} with its last token dropped", k - start),
-            swap(k, format!("{}{tail}", &inst[..keep])),
-            shape,
-        ));
-        let names: Vec<usize> = inst.match_indices(['%', '@']).map(|(i, _)| i).collect();
-        if k > start + 1 && names.len() > 1 {
-            let at = *names.last().expect("a name");
-            let len = inst[at + 1..]
-                .find(|c: char| !(c.is_ascii_alphanumeric() || "-$._".contains(c)))
-                .unwrap_or(inst.len() - at - 1)
-                + 1;
-            let x = &inst[at..at + len];
-            let new = format!(
-                "{}getelementptr inbounds (i8, ptr {x}, i64 0){}{tail}",
-                &inst[..at],
-                &inst[at + len..]
-            );
-            all.push((
-                format!("line {} with a constant expression operand", k - start),
-                swap(k, new),
-                "a constant expression operand",
-            ));
-        }
-    }
-    all
 }

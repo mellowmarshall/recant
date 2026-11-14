@@ -108,19 +108,21 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "type `i64`",
             "64-bit instruction `%_4` outside the two-word form",
         ),
+        // `poison` is no value token of `add` (#509): the gate refuses it
         one(
             "a poison operand",
             add,
             "%_4 = add i64 %acc, poison",
-            "64-bit `add` `%_4` outside the two-word form",
-            "64-bit instruction `%_4` outside the two-word form",
+            "a line of no allowed shape: `%_4 = add i64 %acc, poison`",
+            "a line of no allowed shape: `%_4 = add i64 %acc, poison`",
         ),
+        // `%""` is no name of the alphabet: the gate refuses it (#509)
         one(
             "an unnamed add",
             add,
             "%\"\" = add i64 %acc, 16384",
-            "64-bit `add` `%` outside the two-word form",
-            "64-bit instruction `%` outside the two-word form",
+            "a name outside [-$._A-Za-z0-9]: `%\"\"`",
+            "a name outside [-$._A-Za-z0-9]: `%\"\"`",
         ),
         one(
             "ashr by 32",
@@ -180,8 +182,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         NearMiss {
             what: "a 64-bit return word",
             ir: ret,
-            lifter: "type `i64`",
-            checker: "type `i64`",
+            // no `define` production returns `i64` (#509): the gate refuses it
+            lifter: "a line of no allowed shape: `define noundef i64 @",
+            checker: "a line of no allowed shape: `define noundef i64 @",
         },
         NearMiss {
             what: "an array",
@@ -249,12 +252,13 @@ pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
             "64-bit `sext` `%_0.i1` outside the two-word form",
             "64-bit instruction `%_0.i1` outside the two-word form",
         ),
+        // `poison` is no value token of `select` (#509): the gate refuses it
         one(
             "a poison arm",
             "%. = select i1 %_7, i64 1073741824, i64 -1073741823",
             "%. = select i1 %_7, i64 poison, i64 -1073741823",
-            "64-bit `select` `%.` outside the two-word form",
-            "64-bit instruction `%.` outside the two-word form",
+            "a line of no allowed shape: `%. = select i1 %_7, i64 poison, i64 -1073741823`",
+            "a line of no allowed shape: `%. = select i1 %_7, i64 poison, i64 -1073741823`",
         ),
         one(
             "a select arm that is a value",
@@ -267,8 +271,9 @@ pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
             "a poison factor",
             "%ab = mul nsw i64 %_0.i, %_0.i1",
             "%ab = mul nsw i64 %_0.i, poison",
-            "64-bit `mul` `%ab` outside the two-word form",
-            "64-bit instruction `%ab` outside the two-word form",
+            // `poison` is no value token of `mul` (#509): the gate refuses it
+            "a line of no allowed shape: `%ab = mul nsw i64 %_0.i, poison`",
+            "a line of no allowed shape: `%ab = mul nsw i64 %_0.i, poison`",
         ),
     ]
 }

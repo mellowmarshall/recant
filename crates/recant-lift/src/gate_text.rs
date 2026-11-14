@@ -1,0 +1,303 @@
+//! The module's text, before any reading (#509, its review and its
+//! re-check). Each reader finds a `define`, a global's definition, a
+//! `declare`, an attribute group and the data layout by raw text lines,
+//! and cuts a comment at `;`. So the module must be text where every line
+//! holds exactly one top-level entity or one part of one, and where what
+//! LLVM's lexer reads on a line is what these rules classified. In order:
+//!
+//! - **Bytes** ([`BYTE`]): `\n` and the printable ASCII bytes ` ` to `~`
+//!   only (a bare `\r` ends a comment for LLVM, not for the readers).
+//! - **Strings** ([`NEWLINE`]): no string is open at a newline.
+//! - **Every line lexes to its end** ([`LEX`], `crate::lex_line`): its
+//!   comment cut at the first `;` outside a string; no `/` (no block
+//!   comment); no line ends with white space.
+//! - **Line kinds** ([`KIND`]): at the module level a blank line, a `;`
+//!   comment, or, at column 0, `source_filename = "s"`, `target triple =
+//!   "s"` and `target datalayout = "s"` (each whole), a global `@g = ...`,
+//!   `declare ... @f(...`, `define ... @f(... {` (`{` its last token),
+//!   `attributes #N = {...}` or metadata `!m = ...`. In a body, to the line
+//!   that is `}` alone: a blank line, a `;` comment, a label alone, or an
+//!   indented line. After a line's own start, no token begins another
+//!   entity: no word of [`STARTS`], no name followed by `=`, no label
+//!   shape (`x :` outside brackets), no instruction start ([`OPCODES`],
+//!   `#dbg_...`) outside brackets. Every line's brackets balance, but a
+//!   `define` line's last `{`, the `}` line, and a `switch` line's last `[`
+//!   with its `  ]` line (rustc's two multi-line shapes).
+//! - **Header order** ([`KIND`]): the target lines come before the first
+//!   global, `declare`, `define`, attribute group or metadata line.
+//! - **The data layout** ([`LAYOUT`]): exactly one line, rustc's.
+//! - **One definition per name** ([`TWICE`]): no global, `declare` or
+//!   `define` name, attribute group or metadata name twice.
+//!
+//! The words of [`STARTS`] are those that begin a top-level entity in
+//! LLVM's parser (`LLParser::parseTopLevelEntities`): with `@`, `%`, `$`
+//! and `!` names followed by `=`, its full list. recant-smt has the same
+//! rules, written apart (`llvm_gate_text`). This module uses `std` alone.
+
+use crate::lex_line::{T, line};
+
+/// Why a module with a byte outside the alphabet is refused.
+pub(crate) const BYTE: &str = "a byte outside the module alphabet";
+/// Why a module whose string holds a raw newline is refused.
+pub(crate) const NEWLINE: &str = "a string that holds a raw newline (rustc writes `\\0A`)";
+/// Why a module line that does not lex to its end is refused.
+pub(crate) const LEX: &str = "a module line that does not lex";
+/// Why a module with a line of no allowed kind is refused.
+pub(crate) const KIND: &str = "a module line of no allowed kind";
+/// Why a module without exactly one rustc data layout is refused.
+pub(crate) const LAYOUT: &str = "not exactly one data layout, rustc's";
+/// Why a module that defines a name twice is refused.
+pub(crate) const TWICE: &str = "a name defined twice in the module";
+
+/// The words that begin a top-level entity.
+pub(crate) const STARTS: [&str; 8] = [
+    "define",
+    "declare",
+    "target",
+    "source_filename",
+    "attributes",
+    "module",
+    "uselistorder",
+    "uselistorder_bb",
+];
+
+/// The words that begin an instruction with no result.
+pub(crate) const OPCODES: [&str; 16] = [
+    "store",
+    "ret",
+    "br",
+    "call",
+    "tail",
+    "musttail",
+    "notail",
+    "switch",
+    "unreachable",
+    "invoke",
+    "resume",
+    "fence",
+    "indirectbr",
+    "callbr",
+    "catchret",
+    "cleanupret",
+];
+
+/// The first line (1-based) of `ir` that ends inside a string, outside a
+/// `;` comment: LLVM's lexer reads a string to its closing `"`.
+pub(crate) fn newline(ir: &str) -> Option<usize> {
+    let (mut quoted, mut comment, mut line) = (false, false, 1);
+    for b in ir.bytes() {
+        match b {
+            b'\n' if quoted => return Some(line),
+            b'\n' => {
+                comment = false;
+                line += 1;
+            }
+            _ if comment => {}
+            b'"' => quoted = !quoted,
+            b';' if !quoted => comment = true,
+            _ => {}
+        }
+    }
+    quoted.then_some(line)
+}
+
+/// The line's text before its `;` comment (outside a string).
+fn uncommented(l: &str) -> &str {
+    let mut quoted = false;
+    let at = l.char_indices().find(|&(_, c)| {
+        quoted ^= c == '"';
+        c == ';' && !quoted
+    });
+    at.map_or(l, |(i, _)| &l[..i])
+}
+
+/// The net bracket depth of `t`, or `None` when it closes one it did not
+/// open.
+fn depth(t: &[T]) -> Option<i32> {
+    let mut d = 0;
+    for x in t {
+        match x {
+            T::Punct('(' | '[' | '{' | '<') => d += 1,
+            T::Punct(')' | ']' | '}' | '>') => d -= 1,
+            _ => {}
+        }
+        if d < 0 {
+            return None;
+        }
+    }
+    Some(d)
+}
+
+/// Does a token at `k` or later begin another entity or instruction (an
+/// instruction start counts at depth 0 only, after `from`)?
+fn second_start(t: &[T], k: usize, from: usize) -> bool {
+    let mut d = 0;
+    for (i, x) in t.iter().enumerate() {
+        match x {
+            T::Punct('(' | '[' | '{' | '<') => d += 1,
+            T::Punct(')' | ']' | '}' | '>') => d -= 1,
+            _ => {}
+        }
+        if i < k {
+            continue;
+        }
+        let next = t.get(i + 1);
+        let hit = match x {
+            T::Word(w) if STARTS.contains(&w.as_str()) => true,
+            T::Name(_) => next == Some(&T::Punct('=')),
+            T::Word(_) | T::Num => d == 0 && next == Some(&T::Punct(':')),
+            _ => false,
+        };
+        let opcode = match x {
+            T::Word(w) => OPCODES.contains(&w.as_str()),
+            T::Group(g) => g.starts_with("#dbg"),
+            _ => false,
+        };
+        if hit || (opcode && d == 0 && i >= from) {
+            return true;
+        }
+    }
+    false
+}
+
+/// What a module-level line is: its kind and the name it defines.
+fn entity(t: &[T], l: &str) -> Option<(&'static str, Option<String>)> {
+    let word = |k: usize, w: &str| t.get(k) == Some(&T::Word(w.to_string()));
+    let eq = |k: usize| t.get(k) == Some(&T::Punct('='));
+    let string_line =
+        |n: usize| t.len() == n + 2 && eq(n) && matches!(t.get(n + 1), Some(T::Str(_)));
+    if word(0, "source_filename") && string_line(1) {
+        return Some(("source", None));
+    }
+    if word(0, "target") && word(1, "triple") && string_line(2) {
+        return Some(("triple", None));
+    }
+    if word(0, "target") && word(1, "datalayout") && string_line(2) {
+        return Some(("layout", None));
+    }
+    // the name a line defines: its text from the sigil to the next ` `,
+    // `(` or end
+    let named = |sigil: char| {
+        let at = l.find(sigil)?;
+        let end = l[at..].find([' ', '(']).map_or(l.len(), |e| at + e);
+        Some(l[at..end].to_string())
+    };
+    match t.first()? {
+        T::Name('@') if eq(1) => Some(("global", named('@'))),
+        T::Name('!') if eq(1) => Some(("metadata", named('!'))),
+        T::Word(w) if w == "declare" || w == "define" => {
+            let at = t.iter().position(|x| *x == T::Name('@'))?;
+            let call = t.get(at + 1) == Some(&T::Punct('('));
+            let kind = if w == "define" { "define" } else { "declare" };
+            let body = kind == "declare" || t.last() == Some(&T::Punct('{'));
+            let after = &l[l.find(" @")? + 1..];
+            let end = after.find('(')?;
+            (call && body).then(|| (kind, Some(after[..end].to_string())))
+        }
+        T::Word(w) if w == "attributes" && eq(2) => match t.get(1) {
+            Some(T::Group(g)) if g[1..].bytes().all(|b| b.is_ascii_digit()) => {
+                Some(("attributes", Some(g.clone())))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The module text `ir` by the rules of the module doc, in order; `Err`:
+/// the line (1-based; 0 for the whole module) and why.
+pub(crate) fn text(ir: &str) -> Result<(), (usize, String)> {
+    let mut line_no = 1;
+    for b in ir.bytes() {
+        match b {
+            b'\n' => line_no += 1,
+            b' '..=b'~' => {}
+            _ => return Err((line_no, format!("{BYTE}: 0x{b:02X}"))),
+        }
+    }
+    if let Some(n) = newline(ir) {
+        return Err((n, NEWLINE.to_string()));
+    }
+    // 0: module level, 1: a body, 2: a `switch`'s cases
+    let (mut state, mut entities, mut layouts) = (0, false, Vec::new());
+    let mut names = std::collections::HashSet::new();
+    for (k, l) in ir.split('\n').enumerate() {
+        let n = k + 1;
+        let kind = |why: &str| Err((n, format!("{KIND}: {why}: `{l}`")));
+        if l.ends_with(' ') {
+            return kind("white space at its end");
+        }
+        let indented = l.starts_with(' ');
+        let t = line(uncommented(l), indented).map_err(|e| (n, format!("{LEX}: {e}: `{l}`")))?;
+        match state {
+            1 | 2 if l == "}" && state == 1 => state = 0,
+            1 | 2 if l.starts_with('}') => return kind("a body's end that is not `}` alone"),
+            2 if l == "  ]" => state = 1,
+            1 | 2 if t.is_empty() => {}
+            1 | 2 if !indented => {
+                if t != [T::Label] {
+                    return kind("a column-0 body line that is no label alone");
+                }
+            }
+            1 | 2 => {
+                let mut from = usize::from(
+                    matches!(t.first(), Some(T::Name('%'))) && t.get(1) == Some(&T::Punct('=')),
+                ) * 2;
+                while matches!(t.get(from), Some(T::Word(w)) if ["tail", "musttail", "notail"].contains(&w.as_str()))
+                {
+                    from += 1;
+                }
+                if second_start(&t, 1, from + 1) {
+                    return kind("a second entity or instruction on a body line");
+                }
+                let switch = state == 1 && t.get(from) == Some(&T::Word("switch".into()));
+                match depth(&t) {
+                    Some(0) => {}
+                    Some(1) if switch && t.last() == Some(&T::Punct('[')) => state = 2,
+                    _ => return kind("unbalanced brackets"),
+                }
+            }
+            _ if t.is_empty() && !indented => {}
+            _ if indented => return kind("an indented module line"),
+            _ => {
+                let Some((what, name)) = entity(&t, l) else {
+                    return kind("no entity of a listed kind");
+                };
+                let own = if matches!(what, "global" | "metadata") {
+                    2
+                } else {
+                    1
+                };
+                if second_start(&t, own, 1) {
+                    return kind("a second entity on one line");
+                }
+                let open = if what == "define" { Some(1) } else { Some(0) };
+                if depth(&t) != open {
+                    return kind("unbalanced brackets");
+                }
+                if matches!(what, "layout" | "triple") && entities {
+                    return kind("a target line after the module's first entity");
+                }
+                if what == "layout" {
+                    layouts.push((n, t[3].clone()));
+                }
+                if let Some(d) = name
+                    && !names.insert(d.clone())
+                {
+                    return Err((n, format!("{TWICE}: `{d}`")));
+                }
+                entities |= !matches!(what, "source" | "layout" | "triple");
+                state = usize::from(what == "define");
+            }
+        }
+    }
+    if state != 0 {
+        return Err((0, format!("{KIND}: a `define` with no closing `}}`")));
+    }
+    let rustc = T::Str(format!("\"{}\"", crate::gate_module::DATALAYOUT));
+    match layouts.as_slice() {
+        [(_, s)] if *s == rustc => Ok(()),
+        [(n, _)] => Err((*n, format!("{LAYOUT}: another layout string"))),
+        _ => Err((0, format!("{LAYOUT}: {} lines", layouts.len()))),
+    }
+}

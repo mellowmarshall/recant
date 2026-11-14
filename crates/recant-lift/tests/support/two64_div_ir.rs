@@ -101,12 +101,13 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         ),
         one("sdiv by a value", sdiv, "%q.i = sdiv i64 %_8, %_8", q, qc),
         one("srem by 2^2", srem, "%_9.i = srem i64 %_8, 4", r, rc),
+        // `poison` is no value token of `srem` (#509): the gate refuses it
         one(
             "srem of poison",
             srem,
             "%_9.i = srem i64 poison, 411774",
-            r,
-            rc,
+            "a line of no allowed shape: `%_9.i = srem i64 poison, 411774`",
+            "a line of no allowed shape: `%_9.i = srem i64 poison, 411774`",
         ),
         one(
             "srem as urem",

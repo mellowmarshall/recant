@@ -15,7 +15,7 @@ use recant_smt::llvm_ir::{self, Func};
 use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind};
 
 /// A loop-free function with a 32-bit run-time `udiv` and `urem`.
-const DIV32: &str = r#"
+const DIV32: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i32 @div32(i32 noundef %a, i32 noundef %b) unnamed_addr {
 start:
   %q = udiv i32 %a, %b
@@ -236,7 +236,7 @@ fn a_take_of_the_whole_quotient_is_refuted_by_its_step() {
 /// fits in the word, for 255, 10 and 65521, written `-15`), and two that
 /// take the steps: a 32-bit `udiv` by 7, and a 16-bit one by 7, whose
 /// product would pass the word.
-const DIVC: &str = r#"
+const DIVC: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i32 @divc(i32 noundef %a, i16 noundef %h) unnamed_addr {
 start:
   %q8 = udiv i32 %a, 8

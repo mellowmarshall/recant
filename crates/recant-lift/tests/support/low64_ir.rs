@@ -56,9 +56,8 @@ pub fn phi_and_param(ir: &str) -> [(&'static str, String); 3] {
     ]
 }
 
-/// The `zext` with the quoted empty name `%""` (which LLVM does not accept;
-/// the checker's reading keeps it as a name, so its unnamed-instruction
-/// check is reached).
+/// The `zext` with the quoted empty name `%""` (which LLVM does not
+/// accept; since #509 both gates refuse it by their name rule).
 pub fn unnamed(ir: &str) -> String {
     edited(
         ir,

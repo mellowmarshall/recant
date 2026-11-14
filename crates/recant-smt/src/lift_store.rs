@@ -522,7 +522,7 @@ mod tests {
     /// refused: the pairing drops no word (#403's review).
     #[test]
     fn copies_refuse_a_return_longer_than_the_outputs() {
-        let ir = "define i32 @f(i32 noundef %x) {\nstart:\n  ret i32 %x\n}\n";
+        let ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f(i32 noundef %x) {\nstart:\n  ret i32 %x\n}\n";
         let f = crate::llvm_ir::read(ir, "f").expect("reads");
         let ret = [lit(1), lit(2)];
         let e = super::copies(&f, &["o"], &ret).expect_err("refused");

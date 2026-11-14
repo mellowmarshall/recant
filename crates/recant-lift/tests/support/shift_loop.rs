@@ -5,7 +5,7 @@
 //! pure value, as before #367. [`native`] is the function it reads.
 
 /// The fixture's IR.
-pub const SHIFT_LOOP: &str = r#"
+pub const SHIFT_LOOP: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i32 @shift_loop(i32 noundef %0, i32 noundef %1, i32 noundef %n) unnamed_addr {
 start:
   %k0 = and i32 %n, 31

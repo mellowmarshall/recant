@@ -219,10 +219,11 @@ fn unbounded_or_unordered_accesses_are_refused() {
 
 /// A function `@f` on the arrays `a` (8 bytes, written) and `b` (8
 /// bytes, read) and the word `y`, with the body `body` (hand-written, in
-/// rustc's form: the twins of recant-smt's `tests/certs/mem_reader.rs`).
+/// rustc's form: the twins of recant-smt's `tests/certs/mem_reader.rs`),
+/// and the `noreturn` panic function as rustc declares it (#509).
 fn hand(body: &str) -> String {
     format!(
-        "define void @f(ptr noalias noundef align 4 dereferenceable(8) %a, ptr noalias noundef readonly align 4 dereferenceable(8) %b, i32 noundef %y) {{\n{body}}}\n\ndeclare void @panic() noreturn\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noalias noundef align 4 dereferenceable(8) %a, ptr noalias noundef readonly align 4 dereferenceable(8) %b, i32 noundef %y) {{\n{body}}}\n\ndeclare void @panic() unnamed_addr #0\n\nattributes #0 = {{ cold noinline noreturn nonlazybind uwtable \"probe-stack\"=\"inline-asm\" \"target-cpu\"=\"x86-64\" }}\n"
     )
 }
 
@@ -266,7 +267,7 @@ fn near_misses_of_the_memory_rules_are_refused() {
     );
     hand_refused(
         &hand(&format!(
-            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %bad, label %ok\nbad:\n{}  store i32 7, ptr %p, align 4\n  call void @panic()\n  unreachable\nok:\n  store i32 %y, ptr %a, align 4\n  ret void\n",
+            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %bad, label %ok\nbad:\n{}  store i32 %y, ptr %p, align 4\n  tail call void @panic() #1\n  unreachable\nok:\n  store i32 %y, ptr %a, align 4\n  ret void\n",
             gep("p", "a", 4)
         )),
         "a store into an array in a block that ends with no return (a panic block)",
@@ -279,7 +280,7 @@ fn near_misses_of_the_memory_rules_are_refused() {
         "two returns that store different words",
     );
     hand_refused(
-        "define void @f(ptr noundef align 4 dereferenceable(8) %a, ptr noundef align 4 dereferenceable(8) %b) {\nstart:\n  store i32 1, ptr %a, align 4\n  %x = load i32, ptr %b, align 4\n  ret void\n}\n",
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noundef align 4 dereferenceable(8) %a, ptr noundef align 4 dereferenceable(8) %b) {\nstart:\n  %x = load i32, ptr %b, align 4\n  store i32 %x, ptr %a, align 4\n  ret void\n}\n",
         "that is not `noalias` and `dereferenceable`",
     );
     hand_refused(

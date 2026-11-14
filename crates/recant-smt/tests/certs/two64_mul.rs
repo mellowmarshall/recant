@@ -89,7 +89,8 @@ fn near_misses_of_the_product_are_refused_by_the_checker() {
     for nm in two64_ir::mul_near_misses(ir::ir()) {
         let e = llvm_two64::read(&nm.ir, &s).expect_err(nm.what);
         assert!(
-            e.contains(nm.checker) && (e.starts_with(REFUSED) || nm.what == "srem"),
+            e.contains(nm.checker)
+                && (e.starts_with(REFUSED) || nm.what == "srem" || gated(nm.checker)),
             "{}: {:?} not in {e:?}",
             nm.what,
             nm.checker
@@ -218,4 +219,11 @@ fn the_doubling_high_mul_is_certified_and_its_near_misses_refuted() {
         let v = prove(&z3, &q).expect("z3").outcome;
         assert!(matches!(v, Outcome::Refuted(_)), "{what}: {v:?}");
     }
+}
+
+/// Is `want` a refusal of the gate (#509), which comes before the
+/// two-word reading: a line of no production, or a name outside the
+/// alphabet?
+fn gated(want: &str) -> bool {
+    want.starts_with("a line of no allowed shape") || want.starts_with("a name outside")
 }

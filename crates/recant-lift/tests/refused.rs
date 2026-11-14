@@ -33,20 +33,28 @@ fn memory_is_refused() {
     assert!(e.to_string().contains("kernels::refused_load"), "{e}");
 }
 
+/// The gate (#509) names the line of a call of a function that is no
+/// intrinsic and no panic: no production takes it.
 #[test]
 fn calls_are_refused() {
     let e = refusal("kernels::refused_call");
     let c = construct(&e);
     assert!(
-        c.starts_with("call to `@") && c.contains("crc32_step_set"),
+        c.starts_with("a line of no allowed shape: `%_2 = tail call fastcc noundef i32 @")
+            && c.contains("crc32_step_set"),
         "{e}"
     );
 }
 
+/// The gate (#509) names the `define` line of a function of floats: no
+/// parameter production takes `float`.
 #[test]
 fn floats_are_refused() {
     let e = refusal("kernels::refused_float");
-    assert_eq!(construct(&e), "instruction `fmul`");
+    assert!(
+        construct(&e).starts_with("a line of no allowed shape: `define noundef float @"),
+        "{e}"
+    );
 }
 
 /// `refused_wide` inlines gemmlowp's doubling high multiply, whose 64-bit

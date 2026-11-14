@@ -94,7 +94,7 @@ fn near_misses_of_slice_certificates_are_refuted() {
     // 4. Unguarded load of `s[0]` (reads `[len, capacity)` when `len == 0`):
     //    refuted by `lift` (`oob`), `lift-sim` (`oob`), and `lift-struct`'s
     //    `lift-rule slice load bound` (`0 < len` fails at `len == 0`).
-    let unguarded_ir = "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {\nstart:\n  %b = load i8, ptr %s.0, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}\n";
+    let unguarded_ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {\nstart:\n  %b = load i8, ptr %s.0, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}\n";
     let (uf, ul) = both_with(unguarded_ir, "f", &[("s.0", 4)]);
     let uchecked = ul.checked().expect("checked");
     let ulift = cert_lift::lift(&uf, &uchecked, &Io::of(&ul), "unguarded").expect("lift");
@@ -162,7 +162,7 @@ fn near_misses_of_slice_certificates_are_refuted() {
     // 6. 64-bit wraparound near miss on the `lemmas_64` correspondence:
     //    without the slice-derived `< 2^32` sum bound, `add i64`'s `lemmas_64`
     //    is refuted at `a = 2^32 - 1, b = 1`.
-    let add_ir = "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {\nstart:\n  %n = add i64 %s.1, 1\n  %c = icmp eq i64 %n, 2\n  %r = zext i1 %c to i32\n  ret i32 %r\n}\n";
+    let add_ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1) {\nstart:\n  %n = add i64 %s.1, 1\n  %c = icmp eq i64 %n, 2\n  %r = zext i1 %c to i32\n  ret i32 %r\n}\n";
     let (af, al) = both_with(add_ir, "f", &[("s.0", 4)]);
     let ast = lift_struct::check(&af, &al).expect("lift-struct");
     let mut add_lem = ast
@@ -185,7 +185,8 @@ fn near_misses_of_slice_certificates_are_refuted() {
     //    must use `encode_poison` so `not oob` refutes both the uncorrupted
     //    program and a program whose `len != 0` arm is corrupted with
     //    `0xdead_beef` (which `encode` without poison vacuously proved!).
-    let poison_idx_ir = "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1, ptr noalias noundef nonnull align 1 dereferenceable(1) %arr, i8 noundef %x, i32 noundef %k) {
+    let poison_idx_ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1, ptr noalias noundef nonnull align 1 dereferenceable(1) %arr, i8 noundef %x, i32 noundef %k) {
 start:
   %k0 = and i32 %k, 0
   %zk = zext nneg i32 %k0 to i64

@@ -77,13 +77,23 @@ pub(crate) fn rewrite(def: &str, body: &[&str], first: usize) -> Result<Lines, S
     {
         return Ok((keep(), BTreeMap::new()));
     }
-    // the gate (`crate::llvm_gate`, an allow list), first: each line (the
-    // `define` line is `first - 1`) one allowed shape, whole; else the
-    // reading refuses the function at that line
+    // #503's narrower shapes (`crate::llvm_gate_touched`), after the gate
+    // of every function (`crate::llvm_gate`, #509): each line (the `define`
+    // line is `first - 1`) one of them, whole; else the reading refuses the
+    // function at that line
     let lines = std::iter::once(def).chain(body.iter().copied());
     for (n, raw) in (first - 1..).zip(lines) {
+        let narrow = |line: &str| {
+            let (p, toks) = crate::llvm_gate::gate(line)?;
+            let shape: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
+            if crate::llvm_gate_touched::touched(p, &shape.join(" ")) {
+                return Ok(());
+            }
+            let words: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
+            Err(crate::llvm_gate::shapeless(line, &words))
+        };
         crate::llvm_tail::text(raw)
-            .and_then(crate::llvm_gate::gate)
+            .and_then(narrow)
             .map_err(|e| format!("line {n}: {e}"))?;
     }
     // every name of the function by LLVM's rule for quotes (a second line

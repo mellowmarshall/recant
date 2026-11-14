@@ -403,7 +403,7 @@ fn a_wrong_bound_and_a_wrong_update_are_refuted() {
     }
     // an 8-bit add in place (the check takes 32-bit updates only): its
     // 32-bit word passes 2^8
-    let ir = "define noundef i8 @w8(i8 noundef %a, i8 noundef %b) unnamed_addr {\nstart:\n  %r = add i8 %a, %b\n  ret i8 %r\n}\n";
+    let ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine noundef i8 @w8(i8 noundef %a, i8 noundef %b) unnamed_addr {\nstart:\n  %r = add i8 %a, %b\n  ret i8 %r\n}\n";
     let g = llvm_ir::read(ir, "w8").expect("read");
     let i = &g.blocks[0].insts[0];
     let m = lift_rules::matched(i).expect("matched");

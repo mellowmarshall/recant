@@ -6,16 +6,19 @@
 use recant_smt::llvm_ir::{self, Arg, Term};
 
 /// A function `@f` returning through a return slot of `bytes` bytes with
-/// the body `body`, and the `noreturn` panic function it may call.
+/// the body `body`, and the `noreturn` panic function it may call, as
+/// rustc declares it (#509).
 fn slot(bytes: u32, body: &str) -> String {
     format!(
-        "define void @f(ptr noalias noundef writable sret([{bytes} x i8]) align 4 %s, i32 noundef %a, i32 noundef %b) {{\n{body}}}\n\ndeclare void @panic() noreturn\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noalias noundef writable sret([{bytes} x i8]) align 4 %s, i32 noundef %a, i32 noundef %b) {{\n{body}}}\n\ndeclare void @panic() unnamed_addr #0\n\nattributes #0 = {{ cold noinline noreturn nonlazybind uwtable \"probe-stack\"=\"inline-asm\" \"target-cpu\"=\"x86-64\" }}\n"
     )
 }
 
 /// A function `@f` returning `{ i32, i32 }` with the body `body`.
 fn pair(body: &str) -> String {
-    format!("define {{ i32, i32 }} @f(i32 noundef %a, i32 noundef %b) {{\n{body}}}\n")
+    format!(
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine {{ i32, i32 }} @f(i32 noundef %a, i32 noundef %b) {{\n{body}}}\n"
+    )
 }
 
 /// The refusal of `ir`; it must contain `want`.
@@ -68,7 +71,7 @@ fn near_misses_of_the_return_slot_are_refused() {
         &slot(
             8,
             &format!(
-                "start:\n  store i16 0, ptr %s, align 4\n{}  store i32 %b, ptr %p, align 4\n  ret void\n",
+                "start:\n  %h = trunc i32 %a to i16\n  store i16 %h, ptr %s, align 4\n{}  store i32 %b, ptr %p, align 4\n  ret void\n",
                 gep(4)
             ),
         ),
@@ -97,7 +100,7 @@ fn near_misses_of_the_return_slot_are_refused() {
     refused(
         &slot(
             8,
-            "start:\n  %c = icmp eq i32 %a, 0\n  br i1 %c, label %bad, label %done\nbad:\n  store i32 %a, ptr %s, align 4\n  call void @panic()\n  unreachable\ndone:\n  ret void\n",
+            "start:\n  %c = icmp eq i32 %a, 0\n  br i1 %c, label %bad, label %done\nbad:\n  store i32 %a, ptr %s, align 4\n  tail call void @panic() #1\n  unreachable\ndone:\n  ret void\n",
         ),
         "a store into the return slot in a block that ends with no return",
     );
@@ -118,9 +121,11 @@ fn near_misses_of_the_returned_aggregate_are_refused() {
         "field 1 is never set",
     );
     // a field of another width
+    // an `i16` field: no production takes it (#509), so the gate refuses
+    // the line before the aggregate's reader sees it
     refused(
         &pair("start:\n  %0 = insertvalue { i32, i32 } poison, i16 0, 0\n  ret { i32, i32 } %0\n"),
-        "field 0 is not an i16 of the aggregate",
+        "line 4: a line of no allowed shape: `%0 = insertvalue { i32, i32 } poison, i16 0, 0`",
     );
     // an aggregate built before a `br`
     refused(

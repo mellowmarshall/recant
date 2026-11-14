@@ -18,7 +18,7 @@ use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 /// A hand-written loop-free function (rustc's form) for what the real
 /// fixtures lack in loop-free code: phis of the constants 0 and 1 (the
 /// lifter copies no 0), `icmp sge`, and a `udiv` by a run-time divisor.
-const PHIS: &str = r#"
+const PHIS: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i8 @phis(i8 noundef %a, i8 noundef %b) unnamed_addr {
 start:
   %c = icmp sge i8 %a, %b
@@ -349,7 +349,7 @@ fn near_misses_of_the_lift_are_refused() {
 /// after the join. The lifter keeps both in the Bennett form (an `i1`
 /// value, and an `add` whose operands are read again); the near misses
 /// below make them updates in place.
-const JOINS: &str = r#"
+const JOINS: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i32 @cond_arm(i32 noundef %a, i32 noundef %b) unnamed_addr {
 start:
   %c = icmp ult i32 %a, %b

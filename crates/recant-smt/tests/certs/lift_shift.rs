@@ -59,7 +59,7 @@ fn every_lemma_of_the_loop_fixture_proves() {
 /// A loop-free function with each shift by a value at each width the
 /// lifter takes, one by a constant (one expression, no steps), and a
 /// run-time `urem` after them (its steps write two scratch words from 0).
-const SHIFTS: &str = r#"
+const SHIFTS: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i32 @shifts(i32 noundef %a, i32 noundef %n, i16 noundef %h, i16 noundef %k, i8 noundef %b, i8 noundef %j, i1 noundef %c, i1 noundef %d) unnamed_addr {
 start:
   %s0 = shl i32 %a, %n

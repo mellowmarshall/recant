@@ -273,10 +273,11 @@ fn near_misses_of_the_phi_and_parameter_checks_are_refused() {
         "{}: {c}",
         param.0
     );
-    // `%""` is no name the lifter's reading keeps: `%1` is then undefined
+    // `%""` is no name of the alphabet: the gate refuses it by name (#509)
     let e = recant_lift::lift(&low64_ir::unnamed(ir), path).expect_err("unnamed");
     assert!(
-        e.to_string().contains("`%1` is read before it is defined"),
+        e.to_string()
+            .contains("a name outside [-$._A-Za-z0-9]: `%\"\"`"),
         "{e}"
     );
 }

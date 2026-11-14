@@ -68,7 +68,7 @@ fn pair_ir(ld: &str, st: &str) -> String {
         }
     }
     format!(
-        "define void @f(ptr noalias noundef align 4 dereferenceable(32) %t, ptr noalias noundef align 4 dereferenceable(32) %u, i32 noundef %i, i32 noundef %v) {{\nstart:\n  %h = lshr i32 %i, 3\n  %n = and i32 %h, 7\n  %j = zext nneg i32 %n to i64\n  %w = getelementptr inbounds nuw [4 x i8], ptr %u, i64 %j\n{}  %x = load i32, ptr %{ld}, align 4\n  %y = add i32 %x, %v\n  store i32 %y, ptr %{st}, align 4\n  store i32 %v, ptr %w, align 4\n  ret void\n}}\n",
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noalias noundef align 4 dereferenceable(32) %t, ptr noalias noundef align 4 dereferenceable(32) %u, i32 noundef %i, i32 noundef %v) {{\nstart:\n  %h = lshr i32 %i, 3\n  %n = and i32 %h, 7\n  %j = zext nneg i32 %n to i64\n  %w = getelementptr inbounds nuw [4 x i8], ptr %u, i64 %j\n{}  %x = load i32, ptr %{ld}, align 4\n  %y = add i32 %x, %v\n  store i32 %y, ptr %{st}, align 4\n  store i32 %v, ptr %w, align 4\n  ret void\n}}\n",
         lines.concat()
     )
 }
@@ -76,7 +76,7 @@ fn pair_ir(ld: &str, st: &str) -> String {
 /// `t[i & 7] += v`, a loop of `i` passes that touches no memory, then
 /// `t[(i >> 3) & 7] += 1`: a read-modify-write before and after a loop.
 fn looped_rmw_ir() -> String {
-    "define void @f(ptr noalias noundef align 4 dereferenceable(32) %t, i32 noundef %i, i32 noundef %v) {\nstart:\n  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %y = add i32 %x, %v\n  store i32 %y, ptr %p, align 4\n  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %i\n  br i1 %c, label %done, label %l\ndone:\n  %h = lshr i32 %i, 3\n  %e = and i32 %h, 7\n  %j = zext nneg i32 %e to i64\n  %r = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %j\n  %x2 = load i32, ptr %r, align 4\n  %y2 = add i32 %x2, 1\n  store i32 %y2, ptr %r, align 4\n  ret void\n}\n".to_string()
+    "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine void @f(ptr noalias noundef align 4 dereferenceable(32) %t, i32 noundef %i, i32 noundef %v) {\nstart:\n  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %y = add i32 %x, %v\n  store i32 %y, ptr %p, align 4\n  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %i\n  br i1 %c, label %done, label %l\ndone:\n  %h = lshr i32 %i, 3\n  %e = and i32 %h, 7\n  %j = zext nneg i32 %e to i64\n  %r = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %j\n  %x2 = load i32, ptr %r, align 4\n  %y2 = add i32 %x2, 1\n  store i32 %y2, ptr %r, align 4\n  ret void\n}\n".to_string()
 }
 
 /// `t[i & 7] += v`, then `t[i & 7] += 1`: two forms on one `w`-bit word in a row.

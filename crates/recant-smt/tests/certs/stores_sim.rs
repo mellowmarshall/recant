@@ -153,7 +153,7 @@ fn near_misses() -> Vec<(&'static str, Func, Lifted)> {
     let (_, put) = both_in(&put_ir(7), "f");
     let past = put_ir(7).replace(
         "  ret void\n",
-        "  %m8 = or disjoint i32 %m, 8\n  %k8 = zext nneg i32 %m8 to i64\n  %p8 = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k8\n  store i32 0, ptr %p8, align 4\n  ret void\n",
+        "  %m8 = or disjoint i32 %m, 8\n  %k8 = zext nneg i32 %m8 to i64\n  %p8 = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k8\n  store i32 %v, ptr %p8, align 4\n  ret void\n",
     );
     out.push((
         "a store past its array",
@@ -236,12 +236,12 @@ fn near_misses() -> Vec<(&'static str, Func, Lifted)> {
 }
 
 /// `text` (a lifted `main` of `looped_ir(false)`) with its loop changed:
-/// the compute loop exchanges the stored word `t1_store_6` with its word
+/// the compute loop exchanges the stored word `t1_store_7` with its word
 /// on each pass but the last, and the uncompute loop undoes it, so the
 /// program is still reversible. The address keeps `& 7`, so no run goes
 /// past `msize` (which would refute it for another reason).
 fn swap_each_pass(text: &str) -> String {
-    let swap = "    if t2_n == in0_i then\n      skip\n    else\n      t1_store_6 <=> m[8 + (t0_m & 7)]\n    fi t2_n == in0_i";
+    let swap = "    if t2_n == in0_i then\n      skip\n    else\n      t1_store_7 <=> m[8 + (t0_m & 7)]\n    fi t2_n == in0_i";
     let compute = "    t2_n += 1\n  loop";
     let uncompute = "  from t2_n == in0_i do\n";
     assert_eq!(text.matches(compute).count(), 1, "{text}");

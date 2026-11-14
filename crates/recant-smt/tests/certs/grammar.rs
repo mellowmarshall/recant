@@ -1,0 +1,111 @@
+//! The line grammar (#509) on the trusted side: every line of a function
+//! the checker reads is one production of its gate (`llvm_gate`, written
+//! apart from the lifter's), and the module lines it depends on too. The
+//! kernels fixture's IR with one line changed (#509's probes and the
+//! module-line near misses, `tests/support/grammar_ir.rs`) is refused by
+//! name, and every line of every function both readers take, changed by
+//! one token, is refused by both gates or read alike by both readers.
+
+#[path = "../../../recant-lift/tests/support/grammar_ir.rs"]
+pub(super) mod grammar_ir;
+#[path = "../../../recant-lift/tests/support/text_ir.rs"]
+mod text_ir;
+
+use crate::support::{edit, ir};
+use grammar_ir::{AT, Edit, GATE, OPTIONAL, POT, QR, line_mutants, near_misses, small, with_line};
+use recant_smt::llvm_ir;
+
+/// The symbol of the function whose `define` line holds `at`.
+pub(super) fn symbol(ir: &str, at: &str) -> String {
+    let line = ir
+        .lines()
+        .find(|l| l.starts_with("define ") && l.contains(at))
+        .expect("the function");
+    let rest = &line[line.find(" @").expect("@") + 2..];
+    rest[..rest.find('(').expect("(")].to_string()
+}
+
+/// #509's probes, the module-line near misses and the module text's
+/// (#509's review): each refused by the checker by name; the functions as
+/// rustc wrote them read.
+#[test]
+fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
+    let ir = ir::ir();
+    for at in [AT, QR, POT] {
+        let sym = symbol(ir, at);
+        assert!(llvm_ir::read(ir, &sym).is_ok(), "{at} as rustc wrote it");
+    }
+    let misses = near_misses(ir);
+    assert_eq!(misses.len(), 17);
+    let text = text_ir::near_misses(ir);
+    assert_eq!(text.len(), 26);
+    for nm in misses.into_iter().chain(text) {
+        let sym = symbol(ir, nm.at);
+        match llvm_ir::read(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: read", nm.what),
+            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+}
+
+/// Every line of every function of the kernels fixture that both readers
+/// take, changed by one token (`grammar_ir::line_mutants`): with a token
+/// appended, a value swapped for a constant expression, or the next
+/// instruction on its line, both readers refuse it at the gate (or find no
+/// function, its symbol changed); with a token dropped, both refuse it, or
+/// both read it (a flag or an attribute of the production's explicit set,
+/// read by token), or only the lifter does (the entry block's label: LLVM
+/// numbers the block, and the checker refuses a block with no label);
+/// with two values of different types swapped (IR LLVM rejects: a name at
+/// another type than its definition's), the checker reads it or refuses
+/// it, and never panics.
+#[test]
+fn every_line_mutant_is_refused_by_both_gates_or_read_alike() {
+    let _budget = recant_meter::budget!();
+    let ir = ir::ir();
+    let syms: Vec<String> = ir
+        .lines()
+        .filter(|l| l.starts_with("define "))
+        .map(|l| symbol(l, "define"))
+        .filter(|s| recant_lift::lift(ir, s).is_ok() && llvm_ir::read(ir, s).is_ok())
+        .collect();
+    assert!(syms.len() >= 30, "{} taken", syms.len());
+    let (mut n, mut read, mut swapped) = (0, 0, 0);
+    for sym in &syms {
+        let (module, at) = small(ir, sym);
+        for m in line_mutants(&module, at) {
+            n += 1;
+            let text = with_line(&module, m.line, &m.text);
+            let what = format!("{sym} {:?} `{}`", m.edit, m.text);
+            let checker = llvm_ir::read(&text, sym).map(|_| ());
+            if m.edit == Edit::Swap {
+                swapped += usize::from(checker.is_ok());
+                continue;
+            }
+            let lifter = recant_lift::lift(&text, sym).map(|_| ());
+            match (&lifter, &checker) {
+                (Err(_), Err(e)) if m.line == at && e.starts_with("no function") => {}
+                (Err(_), Err(_)) if m.edit == Edit::Drop => {}
+                (Err(l), Err(e)) => {
+                    let gated = |s: &str| GATE.iter().any(|g| s.contains(g));
+                    assert!(gated(&l.to_string()) && gated(e), "{what}: {l} / {e}");
+                }
+                (Ok(()), Err(_)) => {
+                    let entry = m.line == at + 1 && m.dropped.ends_with(':');
+                    assert!(m.edit == Edit::Drop && entry, "{what}: the lifter only");
+                }
+                (Ok(()), Ok(())) => {
+                    read += 1;
+                    let optional = OPTIONAL.contains(&m.dropped.as_str())
+                        || (m.dropped.starts_with('#') && m.dropped[1..].parse::<u32>().is_ok());
+                    assert!(m.edit == Edit::Drop && optional, "{what}: read");
+                }
+                (Err(l), Ok(())) => panic!("{what}: the checker only ({l})"),
+            }
+        }
+    }
+    println!(
+        "{} functions, {n} line mutants, {read} read alike as edited, {swapped} swaps read by the checker",
+        syms.len()
+    );
+}

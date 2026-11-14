@@ -213,11 +213,9 @@ fn near_misses_of_the_phi_and_parameter_checks_are_refused_by_the_checker() {
             "{what}: {want:?} not in {e:?}"
         );
     }
+    // `%""` is no name of the alphabet: the gate refuses it by name (#509)
     let e = llvm_ir::read(&crate::support::low64_ir::unnamed(ir), &s).expect_err("unnamed");
-    assert!(
-        e.contains(&format!("{REFUSED}64-bit instruction `%`")),
-        "{e}"
-    );
+    assert!(e.contains("a name outside [-$._A-Za-z0-9]: `%\"\"`"), "{e}");
 }
 
 /// With Z3: `lift`, `lift-sim` and every `lift-struct` lemma prove; the

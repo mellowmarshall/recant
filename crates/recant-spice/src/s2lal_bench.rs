@@ -199,6 +199,11 @@ pub struct Deck {
     /// a caller sets it for clocks that keep those levels (e.g. half-cosine
     /// ramps; issue #105).
     pub ideal_clocks: bool,
+    /// The cycles the run lasts: two passes of the pattern (the second one
+    /// is measured), plus any cycles after the measured window (issue #514:
+    /// a source built from a finite list of pulses is not steady in the
+    /// run's last cycle, [`deck_with_run`]).
+    pub cycles: usize,
 }
 
 /// The bench deck for `cell` (see the module notes); `null` adds a null
@@ -225,9 +230,24 @@ pub fn deck_with(
     knots: &[f64],
     wave: &dyn Fn(usize, f64) -> f64,
 ) -> Deck {
+    let cycles = 2 * s2lal::pattern(cell, null && s.family.has_null()).len();
+    deck_with_run(s, (cell, t), (meter, null), (knots, wave), cycles)
+}
+
+/// [`deck_with`] over `cycles` cycles (at least the two passes of the
+/// pattern): the data drivers and the helper clamps are built for the
+/// whole run, so with cycles after the measured window that window ends in
+/// a steady cycle (issue #514: [`Timing::data_with`] takes its pulses from
+/// a finite list, and the harmonic wave is not 0 outside a pulse).
+pub fn deck_with_run(
+    s: &Setup,
+    (cell, t): (Cell, &Timing),
+    (meter, null): (bool, bool),
+    (knots, wave): (&[f64], &dyn Fn(usize, f64) -> f64),
+    cycles: usize,
+) -> Deck {
     let fam = s.family;
     let pat = s2lal::pattern(cell, null && fam.has_null());
-    let cycles = 2 * pat.len();
     let mut out = clocks::sources(knots, wave);
     if t.shape == Shape::Trapezoid {
         out += &clocks::settle_source(&t.knots(cycles));
@@ -272,6 +292,7 @@ pub fn deck_with(
         pattern: pat,
         loads,
         ideal_clocks: false,
+        cycles,
     }
 }
 
@@ -364,15 +385,27 @@ pub fn run_deck_with(
     d: &Deck,
     extra: &[String],
 ) -> Result<(Outcome, Table), String> {
+    run_deck_at(tools, s, cell, t, d, extra, tmax(t))
+}
+
+/// [`run_deck_with`] with the largest step `step`, seconds (issue #514: the
+/// step convergence of the harmonic decks).
+pub fn run_deck_at(
+    tools: &Tools,
+    s: &Setup,
+    cell: Cell,
+    t: &Timing,
+    d: &Deck,
+    extra: &[String],
+    step: f64,
+) -> Result<(Outcome, Table), String> {
     let n = &d.netlist;
-    let meter = n.metered();
     let fam = n.family();
     if t.shape == Shape::Trapezoid {
         crate::s2lal_static::check(fam, cell, t, n.devices())?;
     }
     let ops = d.pattern.len();
-    let cycles = 2 * ops;
-    let tstop = cycles as f64 * t.cycle();
+    let tstop = d.cycles as f64 * t.cycle();
     let title = format!("S2LAL {} at {} V, ramp {:e} s", cell.name(), t.vdd, t.ramp);
     let tab = transient(
         tools,
@@ -381,35 +414,50 @@ pub fn run_deck_with(
         t.vdd,
         &d.text,
         tstop,
-        tmax(t),
+        step,
         &[vectors(cell, n), extra.to_vec()].concat(),
     )?;
     if d.ideal_clocks {
-        s2lal_checks::rails(&tab, t, cycles)?;
+        s2lal_checks::rails(&tab, t, d.cycles)?;
     }
-    let (t0, t1) = (ops as f64 * t.cycle(), tstop);
+    let w = (ops as f64 * t.cycle(), 2.0 * ops as f64 * t.cycle());
+    let o = outcome_over(&tab, (cell, t), d, w)?;
+    Ok((o, tab))
+}
+
+/// The outcome of deck `d`'s run `tab` over the window `[t0, t1]` (the
+/// sources' and loads' energy, the devices' when metered; the logic checks
+/// over the whole run). [`run_deck_at`] takes the second pass.
+pub fn outcome_over(
+    tab: &Table,
+    (cell, t): (Cell, &Timing),
+    d: &Deck,
+    (t0, t1): (f64, f64),
+) -> Result<Outcome, String> {
+    let n = &d.netlist;
+    let (meter, fam, ops, cycles) = (n.metered(), n.family(), d.pattern.len(), d.cycles);
     let phases = (0..TICKS)
         .map(|i| {
             let ph = clocks::hat(i);
-            source_flow(&tab, &format!("v{ph}"), &ph, t0, t1)
+            source_flow(tab, &format!("v{ph}"), &ph, t0, t1)
         })
         .collect::<Result<Vec<Flow>, String>>()?;
     let mut data = Flow::default();
     for x in input_wires(fam, cell) {
-        data = data + source_flow(&tab, &format!("v{x}"), &x, t0, t1)?;
+        data = data + source_flow(tab, &format!("v{x}"), &x, t0, t1)?;
     }
     let mut clamps = Flow::default();
     for &a in clamp_stages(fam, cell) {
         let x = lal2::clamp(a);
-        clamps = clamps + source_flow(&tab, &format!("v{x}"), &x, t0, t1)?;
+        clamps = clamps + source_flow(tab, &format!("v{x}"), &x, t0, t1)?;
     }
-    let supply = source_flow(&tab, "vdd", "vdd", t0, t1)?;
-    let time = col(&tab, "time")?;
+    let supply = source_flow(tab, "vdd", "vdd", t0, t1)?;
+    let time = col(tab, "time")?;
     let mut loads = 0.0;
     for (x, c) in &d.loads {
-        let v = col(&tab, &format!("v({x})"))?;
+        let v = col(tab, &format!("v({x})"))?;
         loads += if meter {
-            let i = col(&tab, &format!("i(vml{x})"))?;
+            let i = col(tab, &format!("i(vml{x})"))?;
             energy::integrate(time, v, i, 1.0, t0, t1).net()
         } else {
             let (a, b) = (energy::interp(time, v, t0), energy::interp(time, v, t1));
@@ -423,8 +471,8 @@ pub fn run_deck_with(
                 if node == "0" {
                     continue;
                 }
-                let i = col(&tab, &format!("i(vm{k}{x})"))?;
-                let v = col(&tab, &format!("v({node})"))?;
+                let i = col(tab, &format!("i(vm{k}{x})"))?;
+                let v = col(tab, &format!("v({node})"))?;
                 sum += energy::integrate(time, v, i, 1.0, t0, t1).net();
             }
         }
@@ -432,10 +480,10 @@ pub fn run_deck_with(
     } else {
         None
     };
-    let (swing_error, worst) = s2lal_checks::swing(&tab, fam, cell, t, &d.pattern, cycles)?;
-    let track = s2lal_checks::track(&tab, fam, cell, t, &d.pattern, cycles)?;
+    let (swing_error, worst) = s2lal_checks::swing(tab, fam, cell, t, &d.pattern, cycles)?;
+    let track = s2lal_checks::track(tab, fam, cell, t, &d.pattern, cycles)?;
     let points = time.len();
-    let o = Outcome {
+    Ok(Outcome {
         ops,
         phases,
         data,
@@ -448,8 +496,7 @@ pub fn run_deck_with(
         loads,
         transistors: n.transistors(),
         points,
-    };
-    Ok((o, tab))
+    })
 }
 
 #[cfg(test)]

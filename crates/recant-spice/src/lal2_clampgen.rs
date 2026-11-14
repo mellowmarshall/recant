@@ -96,10 +96,17 @@ fn expected(t: &Timing, j: usize, cycles: usize, x: f64) -> f64 {
 /// (`load` farads on each `Š_j`) and the `.nodeset`.
 pub fn deck(pair: &Pair, t: &Timing, load: f64, cycles: usize) -> String {
     let knots = t.knots(cycles);
-    let mut out = clocks::sources(&knots, &|i, x| t.hat_at(i, x));
-    out += netlist(pair).text();
+    let out = clocks::sources(&knots, &|i, x| t.hat_at(i, x));
+    out + &ring(pair, t, &[load; STAGES], cycles)
+}
+
+/// The generator without its clocks: the ring, the helper loads (`loads[j]`
+/// farads on `Š_j`) and the `.nodeset` (issue #514: the ring inside a
+/// cell bench deck).
+pub fn ring(pair: &Pair, t: &Timing, loads: &[f64; STAGES], cycles: usize) -> String {
+    let mut out = netlist(pair).text().to_string();
     let mut ns = Vec::new();
-    for j in 0..STAGES {
+    for (j, load) in loads.iter().enumerate() {
         out += &format!("Ch{j} {} 0 {load:e}\n", helper(j));
         let s = Rails::of(&sig(j), 1);
         let h = expected(t, j, cycles, 0.0);

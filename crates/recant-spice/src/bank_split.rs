@@ -210,16 +210,25 @@ pub fn measure(
 /// test of step 1: which wave carries the loss). Both are sampled on the
 /// harmonic grid of `gates` (a trapezoid is exact on it).
 pub fn mixed_deck(s: &crate::s2lal_bench::Setup, rail: &Timing, gates: &Timing) -> sb::Deck {
-    let cycles = 2 * crate::s2lal::pattern(CELL, false).len();
+    mixed_deck_run(s, (rail, gates), 0)
+}
+
+/// [`mixed_deck`] with `after` cycles after the measured window (issue
+/// #514: `after = 1` makes the window end in a steady cycle).
+pub fn mixed_deck_run(
+    s: &crate::s2lal_bench::Setup,
+    (rail, gates): (&Timing, &Timing),
+    after: usize,
+) -> sb::Deck {
+    let cycles = 2 * crate::s2lal::pattern(CELL, false).len() + after;
     let grid = if gates.shape == crate::clocks::Shape::Trapezoid {
         rail
     } else {
         gates
     };
     let knots = grid.knots(cycles);
-    let mut d = sb::deck_with(s, CELL, gates, true, false, &knots, &|i, x| {
-        gates.hat_at(i, x)
-    });
+    let wave = |i: usize, x: f64| gates.hat_at(i, x);
+    let mut d = sb::deck_with_run(s, (CELL, gates), (true, false), (&knots, &wave), cycles);
     let clocks = crate::clocks::sources(&knots, &|i, x| rail.hat_at(i, x));
     let rest: String = d
         .text

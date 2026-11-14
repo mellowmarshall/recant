@@ -274,7 +274,9 @@ fn which_wave_carries_the_saving() {
         let dv = |k: usize| pt(s[k].net() - s[0].net());
         // nominal rail, trapezoid gate drives: at least 90 % of the
         // trapezoid's own drop (10 MHz −1.172 of −1.233 pt; 1 MHz −1.056
-        // of −1.149 pt)
+        // of −1.149 pt; tick/400, the old window. Issue #514: on a steady
+        // cycle at tick/3200 the trapezoid gate drives move nominal by
+        // +0.0051 / +0.0446 pt, tests/bank_steady.rs)
         if dv(3) > 0.9 * dv(1) {
             fails.push(format!(
                 "{label}: nominal rail, trapezoid gates {} of {}",
@@ -367,7 +369,12 @@ fn a_cell_bench_search_of_the_target_on_the_picks_device() {
     let b = sram_bench();
     let nom = Some(Error::None);
     let mut fails = Vec::new();
-    // the found points, their and nominal's ΔE/D (pt), the rail alone (pt)
+    // the found points, their and nominal's ΔE/D (pt), the rail alone (pt),
+    // at the code's step tick/400 with the bench's old window. Issue #514:
+    // that window holds the helper clamp's end effect on the bank's wave;
+    // on a steady cycle nominal is 0.0863 / 0.0788 pt and the target rises
+    // +0.0930 / −0.0021 pt over it (tests/bank_end_effect.rs,
+    // bank_end_effect::END)
     let want = [
         (bt::SEARCHED_070, 0.5214, 1.2331, 0.0761),
         (bt::SEARCHED_060, 0.4509, 1.1491, -0.0103),

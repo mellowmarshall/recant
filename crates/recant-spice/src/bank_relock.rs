@@ -410,8 +410,10 @@ mod tests {
             band: 0.0,
             strobed: vec![],
         };
-        let dev = ms::of_design(&d);
-        // the 9th's amplitude just out of the pick's joint budget, inside
+        // the device given: #506's end-effect set (its 9th at 12.6 % and the
+        // 0.05 share, tighter than LVT's 20 % at 0.15)
+        let dev = &ms::END_EFFECT[0];
+        // the 9th's amplitude just out of the device's joint budget, inside
         // its margin
         let mut out = on.clone();
         out.v[9] = out.v[9].scale(1.0 + 1.01 * dev.joint * ms::margin_in(&dev.set, 9).0);
@@ -581,7 +583,7 @@ mod tests {
         assert!(!joint(&d, &at(1, deg(2.1)), j));
         // the 10 MHz pick's device is SRAM 0.70 V, not #269's LVT bench
         assert_eq!(ms::of_design(&d), &ms::SRAM_070);
-        assert_eq!(share(&d), 0.05);
+        assert_eq!(share(&d), 0.15);
     }
 
     #[test]

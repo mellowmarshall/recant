@@ -37,6 +37,10 @@ use recant_spice::bank_slow_run::{CASES, Case};
 
 const BENCH: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 
+/// The model sweep's worker threads (issue #517: a shared host gives a
+/// lane 6 threads; the sums are the same at every count).
+const SWEEP_WORKERS: usize = 6;
+
 fn law(e: f64) -> Law {
     Law {
         scaled: true,
@@ -147,7 +151,7 @@ fn tally(laws: &Laws, cycles: usize, seeds: usize, set: &str, plant: Option<f64>
     ]);
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|s| {
-        for _ in 0..16 {
+        for _ in 0..SWEEP_WORKERS {
             s.spawn(recant_meter::carry(|| {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

@@ -19,6 +19,10 @@
 //! after <n>`); the old rows stay as they were. [`not_periodic`] reads the
 //! generated PWL: a source whose value or slope at the window's end is not
 //! its value or slope at the window's start.
+//!
+//! Issue #517: [`measure_cycles`] stays for #514's rows (its key); new
+//! code measures through [`crate::cell_steady`], whose key holds the cell,
+//! the bench and the metering too.
 
 use crate::asap7::Flavor;
 use crate::bank_margin::card_key_on;

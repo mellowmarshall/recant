@@ -48,6 +48,24 @@ pub fn transient(
     tmax: f64,
     vectors: &[String],
 ) -> Result<Table, String> {
+    transient_on(
+        tools,
+        (title, temp, vdd),
+        body,
+        (tstop, tmax, NGSPICE_THREADS),
+        vectors,
+    )
+}
+
+/// [`transient`] at `threads` OpenMP threads (issue #517: a small cell
+/// bench runs single-threaded; the waveform is the same at every count).
+pub fn transient_on(
+    tools: &Tools,
+    (title, temp, vdd): (&str, f64, f64),
+    body: &str,
+    (tstop, tmax, threads): (f64, f64, usize),
+    vectors: &[String],
+) -> Result<Table, String> {
     let r = Run {
         title,
         temp,
@@ -56,7 +74,7 @@ pub fn transient(
         tmax,
         saved: None,
     };
-    steered(tools, &r, body, ("", ""), vectors).map(|x| x.0)
+    steered_threads(tools, &r, threads, body, ("", ""), vectors).map(|x| x.0)
 }
 
 /// One transient run's settings.

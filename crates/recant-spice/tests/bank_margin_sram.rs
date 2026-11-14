@@ -118,6 +118,15 @@ fn tiny() -> [Error; 5] {
 /// The resolution probe's scales.
 const TINY_SCALES: [f64; 5] = [0.01, 0.02, 0.03, 0.04, 0.05];
 
+/// #506's set of the pick at `vdd` on the old window (issue #517: the
+/// end-effect figures; the code's sets are the steady ones).
+fn end_effect(vdd: f64) -> &'static ms::Device {
+    ms::END_EFFECT
+        .iter()
+        .find(|d| (d.vdd - vdd).abs() < 1e-3)
+        .expect("an end-effect set")
+}
+
 fn show(s: &Set) -> String {
     s.iter()
         .map(|(k, p, a)| format!("{k}: {p:.1}° / {:.1} %", 100.0 * a))
@@ -198,7 +207,7 @@ fn the_margins_on_the_picks_own_device() {
         );
         eprintln!("  margins at cost − resolution: {}", show(&lo));
         eprintln!("  margins at cost + resolution: {}", show(&hi));
-        let d = ms::of(Flavor::Sram, vdd).expect("the pick's margins");
+        let d = end_effect(vdd);
         for (got, want) in set.iter().zip(d.set) {
             assert!(
                 got.0 == want.0 && (got.1 - want.1).abs() < 1e-9 && (got.2 - want.2).abs() < 1e-9,
@@ -298,7 +307,7 @@ fn the_joint_and_even_budgets_on_the_picks_own_device() {
     // the picks' own device, each on its own margins
     let b = sram_bench();
     for (label, vdd, ramp) in PICKS {
-        let set = ms::of(Flavor::Sram, vdd).expect("the pick's margins").set;
+        let set = end_effect(vdd).set;
         let pts = run(&b, (Flavor::Sram, vdd), &jobs(ramp, set, &CASES));
         let w = worst(&pts, ramp, set, &CASES);
         table(label, &CASES, &w);
@@ -308,7 +317,7 @@ fn the_joint_and_even_budgets_on_the_picks_own_device() {
             j.map(|j| (j.0, j.1)),
             j.map(|j| 1.0 - j.1)
         );
-        let d = ms::of(Flavor::Sram, vdd).unwrap();
+        let d = end_effect(vdd);
         let j = j.expect("a joint share holds");
         assert_eq!(j.0, d.joint, "{label}");
         assert!((j.1 - d.worst).abs() < 5e-3, "{label}: {j:?}");

@@ -26,6 +26,13 @@
 //! margin at once ([`BOTH`]), the rise is 1.3–1.4 times the sum of the two
 //! single rises: harmonics at their margins together cost more than the
 //! 3rd's 2°.
+//!
+//! **The old window** (issue #517): [`measure`], [`measure_jobs`] and
+//! [`measure_on`] measure the bench's second pass, which ends with the run
+//! and holds the end effect on the bank's wave ([`crate::bank_steady`]):
+//! their rows are the end-effect record. New code measures a
+//! non-trapezoid wave through [`crate::cell_steady`] only
+//! ([`crate::steady_margins`] for these runs on steady cycles).
 
 use crate::asap7::Flavor;
 use crate::bank::{Cx, Design};
@@ -532,7 +539,7 @@ mod tests {
         assert_eq!((both.phase_deg[0], both.amp_pct[0]), (0.0, 0.0));
         // another device's set: its own margins (issue #506)
         let sram = Error::Joint {
-            set: crate::bank_margins::SRAM_070.set,
+            set: crate::bank_margins::END_EFFECT[0].set,
             phase: 1.0,
             amp: 1.0,
             pflip: 0,

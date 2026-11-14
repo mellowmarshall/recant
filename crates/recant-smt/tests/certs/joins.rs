@@ -6,7 +6,11 @@
 //! `;` comment) in place of A, with B kept and with B's line removed. Both
 //! readers refuse each, by the name of a module text rule; with B kept, at
 //! A's line. Where A or B is a blank line or a comment, the joined line
-//! holds one entity (or none): both readers then agree.
+//! holds one entity (or none): both readers then agree. #516 adds the join
+//! with no space (`A + B`) wherever LLVM's lexer ends a token at the
+//! junction (A's last token is punctuation, a string or digits, or B's
+//! first character starts no name), so LLVM reads B as a second entity;
+//! elsewhere `A + B` is one longer token for LLVM, not a join.
 
 use crate::support::ir;
 use recant_smt::llvm_ir;
@@ -136,6 +140,31 @@ fn join(a: &str, b: &str) -> String {
     }
 }
 
+/// The joined line with no space, A's code then B, where LLVM's lexer
+/// ends a token at the junction; `None` where it would read one token.
+fn join_tight(a: &str, b: &str) -> Option<String> {
+    let name = |c: char| c.is_ascii_alphanumeric() || "-$._".contains(c);
+    let mut quoted = false;
+    let cut = a
+        .char_indices()
+        .find(|&(_, c)| {
+            quoted ^= c == '"';
+            c == ';' && !quoted
+        })
+        .map_or(a.len(), |x| x.0);
+    let (code, comment, b) = (a[..cut].trim_end(), &a[cut..], b.trim_start());
+    let (last, first) = (code.chars().last()?, b.chars().next()?);
+    let run = &code[code.trim_end_matches(name).len()..];
+    let digits = !run.is_empty() && run.bytes().all(|c| c.is_ascii_digit());
+    let ends = !name(first)
+        || !name(last)
+        || (digits && (first.is_ascii_alphabetic() || first == '_' || first == '$'));
+    ends.then(|| match comment {
+        "" => format!("{code}{b}"),
+        _ => format!("{code}{b} {comment}"),
+    })
+}
+
 /// Both readers on `text` reading `sym`: each refusal's text, or `None`.
 fn readers(text: &str, sym: &str) -> (Option<String>, Option<String>) {
     let lifter = recant_lift::lift(text, sym).err().map(|e| e.to_string());
@@ -168,6 +197,7 @@ fn a_line_joined_to_any_other_kind_is_refused_by_both_readers() {
             .collect()
     };
     let (mut refused, mut agreed, mut pairs) = (0, 0, 0);
+    let (mut tight_pairs, mut tight_refused) = (0, 0);
     for ka in KINDS {
         for kb in KINDS {
             for (i, (sym, text)) in bases.iter().enumerate() {
@@ -188,8 +218,15 @@ fn a_line_joined_to_any_other_kind_is_refused_by_both_readers() {
                     ),
                 };
                 pairs += 1;
-                let joined = join(lines[a], &b);
-                for drop_b in [false, true] {
+                let spaced = join(lines[a], &b);
+                let tight = join_tight(lines[a], &b);
+                tight_pairs += usize::from(tight.is_some());
+                for (joined, drop_b) in [false, true].into_iter().flat_map(|d| {
+                    [Some(spaced.clone()), tight.clone()]
+                        .into_iter()
+                        .flatten()
+                        .map(move |j| (j, d))
+                }) {
                     if drop_b && removed.is_none() {
                         continue;
                     }
@@ -218,10 +255,14 @@ fn a_line_joined_to_any_other_kind_is_refused_by_both_readers() {
                         assert!(drop_b || e.contains(&at_a), "{what}: not at A: {e}");
                     }
                     refused += 1;
+                    tight_refused += usize::from(Some(&joined) == tight.as_ref());
                 }
             }
         }
     }
     println!("{pairs} pairs, {refused} joined modules refused by both, {agreed} read alike");
+    println!(
+        "{tight_pairs} pairs joined with no space too, {tight_refused} of those modules refused by both"
+    );
     assert_eq!(pairs, KINDS.len() * KINDS.len() * 10);
 }

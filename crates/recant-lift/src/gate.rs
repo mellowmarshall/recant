@@ -299,18 +299,26 @@ pub(crate) fn matched(text: &str, table: &[Production]) -> Result<Gated, String>
 }
 
 /// The refusal of a line of no production: a constant expression (an
-/// opcode, its flag words, then `(`) by name, else its shape.
+/// opcode, its flag words, then `(`) by name, else its shape with the
+/// name of its construct (`crate::gate_construct`, #516).
 pub(crate) fn no_shape(text: &str, toks: &[Tok]) -> String {
     let expr = toks.iter().enumerate().find_map(|(i, t)| match t {
         Tok::Word(x) if CONSTANT_EXPRESSIONS.contains(&x.as_str()) => {
-            let next = toks[i + 1..].iter().find(|t| !matches!(t, Tok::Word(_)));
+            // its flag words: words that start with a letter or `_` (a
+            // debug record's `#dbg_...` is none, as for recant-smt)
+            let flag = |t: &&Tok| matches!(t, Tok::Word(w) if !w.starts_with('#'));
+            let next = toks[i + 1..].iter().find(|t| !flag(t));
             (next == Some(&Tok::Punct('('))).then(|| x.clone())
         }
         _ => None,
     });
     match expr {
         Some(x) => format!("a constant expression operand (`{x} (`): `{}`", text.trim()),
-        None => format!("a line of no allowed shape: `{}`", text.trim()),
+        None => {
+            let what =
+                crate::gate_construct::construct(toks, text.starts_with(char::is_whitespace));
+            format!("a line of no allowed shape: `{}` ({what})", text.trim())
+        }
     }
 }
 
@@ -395,6 +403,15 @@ mod tests {
             ("  store i32 %c, ptr %p, align 3", "no allowed shape"),
             ("  %x = add i8 %a, 128", "no allowed shape"),
             ("  %x = add i32 %a, 07", "no allowed shape"),
+            // #516: LLVM ends `%7` at its digits and reads `%07` as `%7`
+            ("  %x = add i32 %7x, 1", "no allowed shape"),
+            ("  %x = add i32 %07, 1", "not as LLVM prints it"),
+            ("  %x = add i32x %a, 1", "(`add i32`)"),
+            // a debug record's word is no constant expression's flag
+            (
+                "  sext #dbg_value(ptr %d, !1, !DIExpression(), !2)",
+                "no allowed shape",
+            ),
             ("  %x = add i32 %a, -0", "no allowed shape"),
             ("  %x = and i1 %a, 1", "no allowed shape"),
             ("  %x = add exact i32 %a, %b", "no allowed shape"),

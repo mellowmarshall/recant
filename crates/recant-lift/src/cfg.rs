@@ -55,6 +55,16 @@ impl Cfg {
             }
             succs.push(s);
         }
+        // a phi's every incoming edge comes from a block (#516: a value
+        // name there made the in-place walk index no block and panic)
+        for p in f.blocks.iter().flat_map(|b| &b.phis) {
+            if let Some((_, l)) = p.incoming.iter().find(|(_, l)| !index.contains_key(l)) {
+                return Err(refuse(format!(
+                    "line {}: a `phi` that comes from `%{l}`, which names no block",
+                    p.line
+                )));
+            }
+        }
         let n = f.blocks.len();
         let self_loop: Vec<bool> = (0..n).map(|i| succs[i].contains(&i)).collect();
         // the forward graph: self edges removed

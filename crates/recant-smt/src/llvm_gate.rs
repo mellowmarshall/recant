@@ -260,7 +260,8 @@ pub(crate) fn matched(
 }
 
 /// Why a line of no production is refused: a constant expression (an
-/// opcode, its flag words, then `(`) by name, else its shape.
+/// opcode, its flag words, then `(`) by name, else its shape and the
+/// name of its construct (`crate::llvm_gate_construct`, #516).
 pub(crate) fn shapeless(line: &str, names: &[&str]) -> String {
     // a word starts with a letter or `_`
     let word = |n: &&str| n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
@@ -273,7 +274,11 @@ pub(crate) fn shapeless(line: &str, names: &[&str]) -> String {
     });
     match opcode.map(|i| names[i]) {
         Some(w) => format!("a constant expression operand (`{w} (`): `{}`", line.trim()),
-        None => format!("a line of no allowed shape: `{}`", line.trim()),
+        None => {
+            let indented = line.starts_with(char::is_whitespace);
+            let what = crate::llvm_gate_construct::construct(names, indented);
+            format!("a line of no allowed shape: `{}` ({what})", line.trim())
+        }
     }
 }
 
@@ -341,6 +346,15 @@ mod tests {
             ("  store i32 %c, ptr %q, align 6", "no allowed shape"),
             ("  %x = mul i16 %a, 32768", "no allowed shape"),
             ("  %x = xor i32 %a, 00", "no allowed shape"),
+            // #516: LLVM ends `%7` at its digits and reads `%07` as `%7`
+            ("  %x = xor i32 %7x, 1", "no allowed shape"),
+            ("  %x = xor i32 %07, 1", "not as LLVM prints it"),
+            ("  %x = xor i32x %a, 1", "(`xor i32`)"),
+            // a debug record's word is no constant expression's flag
+            (
+                "  sext #dbg_value(ptr %d, !1, !DIExpression(), !2)",
+                "no allowed shape",
+            ),
             ("  %x = or i1 %a, 0", "no allowed shape"),
             ("  %x = ashr exact i32 %a, 1", "no allowed shape"),
             ("  %z = sext i32 %a to i32", "no allowed shape"),

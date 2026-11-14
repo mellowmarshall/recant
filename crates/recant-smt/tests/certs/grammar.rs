@@ -8,8 +8,12 @@
 
 #[path = "../../../recant-lift/tests/support/grammar_ir.rs"]
 pub(super) mod grammar_ir;
+#[path = "../../../recant-lift/tests/support/rules_ir.rs"]
+mod rules_ir;
 #[path = "../../../recant-lift/tests/support/text_ir.rs"]
 mod text_ir;
+#[path = "../../../recant-lift/tests/support/token_ir.rs"]
+mod token_ir;
 
 use crate::support::{edit, ir};
 use grammar_ir::{AT, Edit, GATE, OPTIONAL, POT, QR, line_mutants, near_misses, small, with_line};
@@ -25,9 +29,9 @@ pub(super) fn symbol(ir: &str, at: &str) -> String {
     rest[..rest.find('(').expect("(")].to_string()
 }
 
-/// #509's probes, the module-line near misses and the module text's
-/// (#509's review): each refused by the checker by name; the functions as
-/// rustc wrote them read.
+/// #509's probes, the module-line near misses, the module text's (#509's
+/// review) and the token boundaries' (#516): each refused by the checker
+/// by name; the functions as rustc wrote them read.
 #[test]
 fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
     let ir = ir::ir();
@@ -39,7 +43,9 @@ fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
     assert_eq!(misses.len(), 17);
     let text = text_ir::near_misses(ir);
     assert_eq!(text.len(), 26);
-    for nm in misses.into_iter().chain(text) {
+    let tokens = token_ir::near_misses(ir);
+    assert_eq!(tokens.len(), 35);
+    for nm in misses.into_iter().chain(text).chain(tokens) {
         let sym = symbol(ir, nm.at);
         match llvm_ir::read(&nm.ir, &sym) {
             Ok(_) => panic!("{}: read", nm.what),
@@ -108,4 +114,24 @@ fn every_line_mutant_is_refused_by_both_gates_or_read_alike() {
         "{} functions, {n} line mutants, {read} read alike as edited, {swapped} swaps read by the checker",
         syms.len()
     );
+}
+
+/// The older rules behind the gate that #516 keeps, on the checker: each
+/// reached by a near miss that the gate takes (`rules_ir`): the slice
+/// element-type rule, the slice rule `forms::raw_by_value` and
+/// `forms::opt_slice` fail, and a table string that holds `, align`, read
+/// whole (the lifter now cuts it at the last `, align` too).
+#[test]
+fn older_rules_behind_the_gate_are_reached_by_the_checker() {
+    let ir = ir::ir();
+    let misses = rules_ir::near_misses(ir);
+    assert_eq!(misses.len(), 3);
+    for m in misses {
+        let sym = symbol(ir, m.at);
+        match (m.want, llvm_ir::read_with(&m.ir, &sym, &m.caps)) {
+            (None, Ok(_)) => {}
+            (Some(w), Err(e)) => assert!(e.contains(w), "{}: {e}", m.what),
+            (_, r) => panic!("{}: {:?}", m.what, r.map(|_| "read")),
+        }
+    }
 }

@@ -18,8 +18,8 @@ use recant_lift::{Error, Lifted};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use stores_ir::{
-    RMW_FORMS, at, branch_ir, global_store_ir, looped_ir, mixed_ir, poison_ir, put_ir, rmw_ir,
-    scoped_ir, store_fn, update_ir,
+    RMW_FORMS, at, branch_ir, global_fixed_store_ir, global_store_ir, looped_ir, mixed_ir,
+    poison_ir, put_ir, rmw_ir, scoped_ir, store_fn, update_ir,
 };
 
 fn lifted(ir: &str) -> Lifted {
@@ -218,6 +218,10 @@ fn near_misses_of_the_store_rules_are_refused() {
         "at a constant index and stored at a run-time index",
     );
     refused(&global_store_ir(), "a store into constant global `@G`");
+    refused(
+        &global_fixed_store_ir(),
+        "a store into constant global `@G`",
+    );
     let looped = store_fn(&format!(
         "  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n{}  store i32 %n, ptr %p, align 4\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %v\n  br i1 %c, label %done, label %l\ndone:\n  ret void\n",
         at(7, "[4 x i8]").replace("%i, 7", "%n, 7")

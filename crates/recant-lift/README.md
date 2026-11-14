@@ -184,22 +184,12 @@ read-only `&[T]` parameters (`Slice`, #471).
   and on each module line it depends on, the productions (below) match
   the line token by token to its end, which stops a second instruction
   or entity there. On every other line the text rules below refuse a
-  second entity that starts with a separate token. They do not see three
-  shapes (#509's third review; issue #516): a word glued to a number or
-  a numbered name (F1: LLVM ends `!N`, `%N`, `@N`, `#N` and a number at
-  the digits, so `!7define` is `!`, `7`, `define` and `4store` is `4`,
-  `store`, while these lexers read one token; probes h01, h05, h06,
-  g01), a second instruction that has a value (F2: `… align 4
-  atomicrmw xchg ptr %_0, i32 7 seq_cst`, probe i01; the instruction
-  words below are those with no result), and an attribute group number
-  written with leading zeros (F3: `attributes #03` after rustc's `#3`
-  replaces group 3 in LLVM). None changes a taken function's meaning:
-  on its lines the productions refuse F1 and F2 (g01, i01); a hidden
-  entity elsewhere cannot replace a table, a `declare`, the function
-  read or the layout, since LLVM rejects a second definition of a name
-  and a target line after the header; and F3 changes only attributes
-  (losing `noreturn` does not matter: the lifter requires `unreachable`
-  after a `noreturn` call). The rules, each refusing by name at its
+  second entity or instruction, whether it starts with a separate token
+  or is glued to the token before it (#516 closed the three shapes of
+  #509's third review: F1, a word glued to a number or a numbered name,
+  `!7define`, `4store`; F2, a second instruction that has a value,
+  `… align 4 atomicrmw xchg …`; F3, an id written another way, `#03`
+  after `#3`). The rules, each refusing by name at its
   line:
   - **bytes:** `\n` and the printable ASCII bytes ` ` to `~` only
     (`a byte outside the module alphabet`). A bare `\r` ends a comment
@@ -211,8 +201,17 @@ read-only `&[T]` parameters (`Slice`, #471).
   - **every line lexed to its end** (`a module line that does not
     lex`): each line, the bodies of functions no reader takes and the
     metadata included, its `;` comment cut, is read into tokens of
-    LLVM's classes (whose boundaries differ from LLVM's in F1); a
-    character that starts none is refused. `/` starts none, so no block
+    LLVM's classes; a character that starts none is refused. Each token
+    ends where LLVM 23.1.1's `LLLexer` ends it (#516): `%N`, `@N`, `!N`,
+    `#N` and an integer at their digits, a type `iN` at its digits, a
+    keyword at its last letter, digit or `_`; two tokens of which neither
+    is punctuation must have a space between them (`two tokens with no
+    space between them`; rustc glues only `c"..."`), and an id (`%N`,
+    `@N`, `!N`, `#N`, a label `N:`) must be LLVM's printing of its number
+    (`a number of a name or label not as LLVM prints it`: LLVM reads
+    `%02` as `%2` and wraps `#4294967297` to `#1`). A quoted label
+    `"x":`, a `$` (a comdat), a `+` before no `inf` and a word LLVM cuts
+    after `cc` are refused by name. `/` starts no token, so no block
     comment opens (rustc's LLVM 23 reads `/* */`), and a bare `!` must
     open `!{` (LLVM reads `! 0 = !{}` as an entity). No line ends with a
     space;
@@ -224,10 +223,13 @@ read-only `&[T]` parameters (`Slice`, #471).
     that is `}` alone) an indented line, a label alone, a `;` comment or
     a blank line. After a line's own start no token starts another
     entity (a word of `STARTS`, which with the names followed by `=` is
-    LLVM 23.1.1's `parseTopLevelEntities` list: the list is complete,
-    the rule built on it is not, F1), and on a body line no label and no
-    instruction word with no result outside brackets (F2: an instruction
-    that has a value is not flagged). Every line's brackets
+    LLVM 23.1.1's `parseTopLevelEntities` list, `src/gate_words.rs`), and
+    outside brackets no label and no instruction word of LLVM 23.1.1's
+    `parseInstruction` (69 words with `tail`, `musttail`, `notail`; with
+    a result or not, since LLVM numbers an instruction written without
+    `%N =`), but a constant expression's opcode followed by its flags and
+    `(` (the real IR's 20 `inttoptr (` and `getelementptr inbounds nuw (`
+    operands). Every line's brackets
     balance, but a `define`'s last `{`, the `}` line and a `switch`'s
     `[` … `  ]`. An indented module line (the review's dl01) or a joined
     one (the re-check's dl02: a big-endian layout after the `target
@@ -237,8 +239,9 @@ read-only `&[T]` parameters (`Slice`, #471).
   - **the data layout:** exactly one line, rustc's x86-64 layout, for any
     function (not only one with a table);
   - **one definition per name:** no global, `declare` or `define` name,
-    attribute group or metadata name twice (an attribute group's number
-    compared as text, F3), and no Rust path that two `define`s match.
+    attribute group or metadata name twice (the lexer has made every id
+    LLVM's printing of its number, so text equality is LLVM's), and no
+    Rust path that two `define`s match.
 - **The module lines (#509, `src/gate_module.rs`).** Then each module
   line a function depends on must be one production whole and LLVM's
   printing of its tokens: each table a `getelementptr` or a copy reads
@@ -251,10 +254,20 @@ read-only `&[T]` parameters (`Slice`, #471).
   they do not check: a name's type against its definition (only IR that
   LLVM's parser rejects passes that way), and anything in a line the
   readers never read (another function's body, metadata). The rules
-  before the gate (names, escapes, tails, the table rules) stay as a
-  second line. recant-smt's `llvm_gate` and `llvm_gate_text` are the same
-  rules, written apart; a differential fuzz of the two finds no
-  difference (the PR of #509).
+  before the gate (names, escapes, tails, the slice and store rules) stay
+  as a second line, each with a near miss the gate takes
+  (`tests/support/rules_ir.rs`); #516 removed the table rules the
+  `global` production and the layout rule replace (another linkage,
+  another initializer, a big-endian layout) and the aggregate field-width
+  rule the `insertvalue` production replaces, and the table reader now
+  cuts a line at its last `, align` (a string may hold that text). A
+  line of no production is refused with the name of its construct
+  (`src/gate_construct.rs`, #516: `a call`, `intrinsic `llvm.NAME``,
+  `instruction `OP``, `` `load i64` ``, `a `ptr` parameter with
+  `dead_on_return``, `a `i64` result`, …), the same words as
+  recant-smt's. recant-smt's `llvm_gate` and `llvm_gate_text` are the
+  same rules, written apart; a differential fuzz of the two finds no
+  difference (the PRs of #509 and #516).
 - **Names by LLVM's rule for quotes (#503's third re-check,
   `line::names`).** A `"` opens a name only right after `%` or `@`, and
   the name closes at the next `"` (no `\"`). In a function the local
@@ -743,7 +756,17 @@ so a toolchain whose optimizer folds one away fails loudly.
   (a token appended, a token dropped, a constant expression, the next
   instruction on the line), each refused by the gate or, a flag or an
   attribute dropped, read as edited. recant-smt's twin runs both readers
-  on every function of the kernels fixture that both take.
+  on every function of the kernels fixture that both take. #516 adds the
+  token boundaries' 35 near misses (`tests/support/token_ir.rs`: the
+  third review's h01, h05, h06, g01, i01, i02 and `#03`, an id written
+  with a leading zero or past `2^32 - 1`, a word glued after each token
+  class of LLVM's lexer, and the review's labels after an instruction,
+  `999:` and `-1:`), the older rules' near misses that the
+  gate takes (`tests/support/rules_ir.rs`), and a `phi` from a value
+  (`[ %bb, %v ]`) refused by name, not a panic.
+- `tests/llvm_as.rs` (opt-in, rustc's `llvm-tools`): LLVM 23.1.1's
+  verdict on the kernels IR and on every near miss of the grammar, the
+  text and the token boundaries, pinned (49 read, 29 rejected).
 - `tests/arrays.rs` (#360): the hand-written near misses of each memory
   rule (the twins of recant-smt's `tests/certs/mem_reader.rs`); the
   kernel's program with the data memory on core.bend

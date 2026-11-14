@@ -20,26 +20,28 @@
 //! again (the 3rd's amplitude: `2.1 %`, #383 kept #18's `2 %`), and
 //! `0.15` / `0.655×` when a share must hold at both ramps (#383's way).
 //!
-//! **Results** (`tests/bank_margin_sram.rs`, `3,051` new cell runs).
-//! - On `SRAM` every harmonic error has a first-order term: the rise is
-//!   about odd in the error (the 3rd's `±2°` at `10 MHz`: `+0.0177` and
-//!   `−0.0420` points of `D`; on `LVT` both signs give `2.0°`). So the
-//!   `2°` cost is small (`0.00018` of `D` at `10 MHz`, `0.00056` at
-//!   `1 MHz`; `LVT`: `0.01275`, `0.05035`), and the margins are tighter
-//!   on one sign ([`SRAM_070`], [`SRAM_060`]). The bench resolves the
-//!   cost `234×` and `395×` over (a choice made after the runs: the
-//!   residual of the resolution probe from its line; the probe as written
-//!   reads the probe's own first-order term, `1.0×` and `3.3×`).
-//! - The joint share is `0.05` at `10 MHz` (even budget `0.392×`) and
-//!   `0.15` at `1 MHz` (even budget `0.098×`).
-//! - Judged on these, the claims made on #383's figures fail
-//!   (`tests/bank_relock_turned.rs`, `tests/bank_margin_rails.rs`): the
-//!   turned law locks and then leaves the margins again (`446–1563`
-//!   cycles out), the guarded hold keeps `0` of `15` runs within the joint
-//!   budget (`LVT`: `11`), and every measured rail set is over the even
-//!   budget (`12/12` at `10 MHz`, up to `+5.96×`; `4/4` at `1 MHz`, up to
-//!   `+1.38×`). In fractions of `D` the `SRAM` even costs (`≤ 0.00106`)
-//!   are below the `LVT` budget's (`0.0043`).
+//! **Results on steady cycles** (issue #517, `tests/steady_margins.rs`;
+//! the steady window of [`crate::cell_steady`] at `tick/3200`, the
+//! figures in [`crate::steady_margins`]). #506 derived [`SRAM_070`] and
+//! [`SRAM_060`] on the old window, which ends with the run and holds the
+//! ideal helper clamp's end jump; those sets are [`END_EFFECT`] now.
+//! - Every phase error is even in sign (the 3rd's `±2°` at `10 MHz`:
+//!   `+0.0389` / `+0.0392` points of `D`; the old window's `+0.0177` /
+//!   `−0.0420` was the end effect). The `2°` cost is `0.0389` / `0.0766`
+//!   points (`10` / `1 MHz`), `497×` / `540×` the resolution.
+//! - Most amplitude errors have a first-order term (`+2 %` and `−2 %` of
+//!   opposite signs): every harmonic at `10 MHz`, the 5th, 7th and 9th at
+//!   `1 MHz`. On those axes the nominal wave is not an energy minimum
+//!   (#383's premise fails there); the margin is the smaller sign's, as the
+//!   rule is written.
+//! - The joint share is `0.15` at `10 MHz` (even budget `0.272×`) and
+//!   `0.2` at `1 MHz` (`0.044×`; `0.2` is the top of #383's ladder).
+//!
+//! **Results on the old window** (#506, `tests/bank_margin_sram.rs`, `3,051`
+//! cell runs; the end-effect figures, [`END_EFFECT`]): a first-order term on
+//! every error; the `2°` cost `0.00018` / `0.00056` of `D`; joint share
+//! `0.05` / `0.15`, even budget `0.392×` / `0.098×`; judged on these, every
+//! loop, hold and `Evens` claim failed.
 //!
 //! **Where `LVT` stays:** prices on #269's bench (its `within`), the loop's
 //! step scale ([`crate::bank_relock::STEPS`]) and the record of the model
@@ -84,36 +86,43 @@ pub const LVT_070: Device = Device {
 };
 
 /// The `10 MHz` pick's device: `SRAM 0.70 V` on the `10 MHz` ramp
-/// ([`crate::vdd_flavor::bench`], the block's card). The `2°` cost is
-/// `0.00018` of `D` (`LVT 0.70 V` at this ramp: `0.01275`).
+/// ([`crate::vdd_flavor::bench`], the block's card), on steady cycles at
+/// `tick/3200` (issue #517). The `2°` cost is `0.000389` of `D` (`LVT
+/// 0.70 V` at this ramp: `0.012905`). The joint share `0.15` (worst
+/// `0.728×`; `0.2`: `1.114×`). The end-effect set: [`END_EFFECT`].
 pub const SRAM_070: Device = Device {
     flavor: Flavor::Sram,
     vdd: 0.70,
     set: [
-        (3, 2.0, 0.003),
-        (5, 2.5, 0.017),
-        (7, 2.1, 0.20),
-        (9, 5.7, 0.126),
+        (3, 2.0, 0.017),
+        (5, 4.2, 0.034),
+        (7, 11.1, 0.077),
+        (9, 35.6, 0.20),
     ],
-    joint: 0.05,
-    worst: 0.608,
-    even: 0.392,
+    joint: 0.15,
+    worst: 0.728,
+    even: 0.272,
 };
 
-/// The `1 MHz` pick's device: `SRAM 0.60 V` on the `1 MHz` ramp. The `2°`
-/// cost is `0.00056` of `D` (`LVT 0.70 V` at this ramp: `0.05035`).
+/// The `1 MHz` pick's device: `SRAM 0.60 V` on the `1 MHz` ramp, on steady
+/// cycles at `tick/3200` (issue #517). The `2°` cost is `0.000766` of `D`
+/// (`LVT 0.70 V` at this ramp: `0.050422`). The joint share `0.2`, the
+/// top of #383's ladder (worst `0.956×`): a floor of the share, and the
+/// even budget `0.044×` is what that ceiling leaves. The 9th's amplitude
+/// `20 %` is the measured range's ceiling. The end-effect set:
+/// [`END_EFFECT`].
 pub const SRAM_060: Device = Device {
     flavor: Flavor::Sram,
     vdd: 0.60,
     set: [
-        (3, 2.0, 0.011),
-        (5, 3.1, 0.044),
-        (7, 5.4, 0.123),
-        (9, 15.4, 0.20),
+        (3, 2.0, 0.026),
+        (5, 3.8, 0.044),
+        (7, 11.6, 0.081),
+        (9, 38.5, 0.20),
     ],
-    joint: 0.15,
-    worst: 0.902,
-    even: 0.098,
+    joint: 0.2,
+    worst: 0.956,
+    even: 0.044,
 };
 
 /// Reading (c) of the `SRAM` picks (issue #506's review; not used by the
@@ -155,9 +164,84 @@ pub const READING_C: [Device; 2] = [
 /// worst pattern costs at most `A`, and the even budget is `A` itself.
 /// `worst` is a fraction of `A`; `even` is `1` (a rail's even cost at most
 /// `A`), so `worst + even` is not `1` here: the two budgets are separate.
-/// `A` is `0.00433` of `D` at `10 MHz` and `0.01712` at `1 MHz`
-/// (`tests/bank_recentre.rs`, at the nominal target the code keeps).
+/// On steady cycles at `tick/3200` (issue #517, `tests/steady_margins.rs`)
+/// `A` is `0.004388` of `D` at `10 MHz` and `0.017143` at `1 MHz`: the
+/// steady `LVT` `2°` rise times [`ABSOLUTE_SHARE`], which is #383's
+/// old-window even budget, not re-derived (#520); so `A`, these sets and
+/// every verdict under (d) mix an old-window share with a steady rise. The
+/// 7th's and 9th's entries at `45°` / `20 %` are the measured range's
+/// ceiling, not a crossing. The end-effect reading: [`END_EFFECT_D`]
+/// (`tests/bank_recentre.rs`).
 pub const READING_D: [Device; 2] = [
+    Device {
+        set: [
+            (3, 6.2, 0.05),
+            (5, 13.4, 0.20),
+            (7, 33.3, 0.20),
+            (9, 45.0, 0.20),
+        ],
+        joint: 0.15,
+        worst: 0.341,
+        even: 1.0,
+        ..SRAM_070
+    },
+    Device {
+        set: [
+            (3, 8.6, 0.05),
+            (5, 17.7, 0.20),
+            (7, 45.0, 0.20),
+            (9, 45.0, 0.20),
+        ],
+        joint: 0.15,
+        worst: 0.201,
+        even: 1.0,
+        ..SRAM_060
+    },
+];
+
+/// Reading (d)'s anchor: #383's even budget on `LVT 0.70 V` (`0.34×` its
+/// `2°` rise), taken in absolute terms.
+pub const ABSOLUTE_SHARE: f64 = 0.34;
+
+/// The end-effect figures (issue #517): #506's own-unit sets
+/// ([`SRAM_070`], [`SRAM_060`] before #517) and #510's reading (d)
+/// ([`READING_D`] before #517), derived on the old window, which ends with
+/// the run and holds the ideal helper clamp's end jump
+/// ([`crate::bank_steady`]). Kept so that the old-window replays
+/// (`tests/bank_margin_sram.rs`, `tests/bank_recentre.rs`,
+/// `tests/bank_margin_rails.rs`) still read their stored runs; never a
+/// steady figure.
+pub const END_EFFECT: [Device; 2] = [
+    Device {
+        flavor: Flavor::Sram,
+        vdd: 0.70,
+        set: [
+            (3, 2.0, 0.003),
+            (5, 2.5, 0.017),
+            (7, 2.1, 0.20),
+            (9, 5.7, 0.126),
+        ],
+        joint: 0.05,
+        worst: 0.608,
+        even: 0.392,
+    },
+    Device {
+        flavor: Flavor::Sram,
+        vdd: 0.60,
+        set: [
+            (3, 2.0, 0.011),
+            (5, 3.1, 0.044),
+            (7, 5.4, 0.123),
+            (9, 15.4, 0.20),
+        ],
+        joint: 0.15,
+        worst: 0.902,
+        even: 0.098,
+    },
+];
+
+/// #510's reading (d) on the old window ([`END_EFFECT`]'s reading (d)).
+pub const END_EFFECT_D: [Device; 2] = [
     Device {
         set: [
             (3, 6.8, 0.05),
@@ -168,7 +252,7 @@ pub const READING_D: [Device; 2] = [
         joint: 0.15,
         worst: 0.545,
         even: 1.0,
-        ..SRAM_070
+        ..END_EFFECT[0]
     },
     Device {
         set: [
@@ -180,13 +264,9 @@ pub const READING_D: [Device; 2] = [
         joint: 0.15,
         worst: 0.266,
         even: 1.0,
-        ..SRAM_060
+        ..END_EFFECT[1]
     },
 ];
-
-/// Reading (d)'s anchor: #383's even budget on `LVT 0.70 V` (`0.34×` its
-/// `2°` rise), taken in absolute terms.
-pub const ABSOLUTE_SHARE: f64 = 0.34;
 
 /// The devices with derived margins.
 pub const DEVICES: [Device; 3] = [LVT_070, SRAM_070, SRAM_060];
@@ -449,28 +529,110 @@ mod tests {
             }
             assert!(d.joint == 0.15 && d.worst <= 1.0 && d.even == 1.0, "{d:?}");
         }
-        // pinned: tests/bank_recentre.rs derives exactly these from the
-        // stored runs (45° and 20 % are the measured range's ceiling)
+        // pinned: tests/steady_margins.rs derives exactly these from the
+        // steady runs (45° and 20 % are the measured range's ceiling)
         assert_eq!(
             READING_D[0].set,
             [
-                (3, 6.8, 0.05),
-                (5, 12.7, 0.182),
-                (7, 23.6, 0.20),
+                (3, 6.2, 0.05),
+                (5, 13.4, 0.20),
+                (7, 33.3, 0.20),
                 (9, 45.0, 0.20)
             ]
         );
         assert_eq!(
             READING_D[1].set,
             [
-                (3, 8.9, 0.05),
-                (5, 17.2, 0.20),
-                (7, 43.5, 0.20),
+                (3, 8.6, 0.05),
+                (5, 17.7, 0.20),
+                (7, 45.0, 0.20),
                 (9, 45.0, 0.20)
             ]
         );
-        assert_eq!((READING_D[0].worst, READING_D[1].worst), (0.545, 0.266));
+        assert_eq!((READING_D[0].worst, READING_D[1].worst), (0.341, 0.201));
         assert_eq!(ABSOLUTE_SHARE, LVT_070.even);
+    }
+
+    #[test]
+    fn the_steady_sets_are_pinned_and_the_end_effect_kept() {
+        // tests/steady_margins.rs derives exactly these (issue #517)
+        let pin = |d: &Device| (d.set, d.joint, d.worst, d.even);
+        assert_eq!(
+            pin(&SRAM_070),
+            (
+                [
+                    (3, 2.0, 0.017),
+                    (5, 4.2, 0.034),
+                    (7, 11.1, 0.077),
+                    (9, 35.6, 0.20)
+                ],
+                0.15,
+                0.728,
+                0.272
+            )
+        );
+        assert_eq!(
+            pin(&SRAM_060),
+            (
+                [
+                    (3, 2.0, 0.026),
+                    (5, 3.8, 0.044),
+                    (7, 11.6, 0.081),
+                    (9, 38.5, 0.20)
+                ],
+                0.2,
+                0.956,
+                0.044
+            )
+        );
+        // #506's and #510's old-window figures, kept for their replays
+        assert_eq!(
+            pin(&END_EFFECT[0]),
+            (
+                [
+                    (3, 2.0, 0.003),
+                    (5, 2.5, 0.017),
+                    (7, 2.1, 0.20),
+                    (9, 5.7, 0.126)
+                ],
+                0.05,
+                0.608,
+                0.392
+            )
+        );
+        assert_eq!(
+            pin(&END_EFFECT[1]),
+            (
+                [
+                    (3, 2.0, 0.011),
+                    (5, 3.1, 0.044),
+                    (7, 5.4, 0.123),
+                    (9, 15.4, 0.20)
+                ],
+                0.15,
+                0.902,
+                0.098
+            )
+        );
+        assert_eq!(
+            (END_EFFECT_D[0].set[2], END_EFFECT_D[1].set[2]),
+            ((7, 23.6, 0.20), (7, 43.5, 0.20))
+        );
+        assert_eq!(
+            (END_EFFECT_D[0].worst, END_EFFECT_D[1].worst),
+            (0.545, 0.266)
+        );
+        assert_eq!(
+            (END_EFFECT_D[0].set[1], END_EFFECT_D[1].set[0]),
+            ((5, 12.7, 0.182), (3, 8.9, 0.05))
+        );
+        assert!(
+            END_EFFECT
+                .iter()
+                .chain(&END_EFFECT_D)
+                .all(|d| d.flavor == Flavor::Sram)
+        );
+        assert_eq!(END_EFFECT.map(|d| d.vdd), [0.70, 0.60]);
     }
 
     #[test]

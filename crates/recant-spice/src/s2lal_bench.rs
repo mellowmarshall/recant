@@ -44,7 +44,7 @@ use crate::s2lal::{self, Cell, Inputs};
 use crate::s2lal_checks;
 use crate::s2lal_gates::{Netlist, TERMINALS};
 use crate::s2lal_load::{self, Fanout};
-use crate::s2lal_tran::{col, source_flow, transient};
+use crate::s2lal_tran::{col, source_flow};
 
 /// Largest deviation of an output rail from its logic level, as a fraction
 /// of `Vdd`, for a functional pass.
@@ -399,6 +399,20 @@ pub fn run_deck_at(
     extra: &[String],
     step: f64,
 ) -> Result<(Outcome, Table), String> {
+    let threads = crate::s2lal_tran::NGSPICE_THREADS;
+    run_deck_on(tools, (s, cell, t), d, extra, (step, threads))
+}
+
+/// [`run_deck_at`] at `threads` OpenMP threads (issue #517: on a loaded
+/// host a 4-thread cell run took 272 s against 18 s single-threaded, the
+/// output file byte for byte the same).
+pub fn run_deck_on(
+    tools: &Tools,
+    (s, cell, t): (&Setup, Cell, &Timing),
+    d: &Deck,
+    extra: &[String],
+    (step, threads): (f64, usize),
+) -> Result<(Outcome, Table), String> {
     let n = &d.netlist;
     let fam = n.family();
     if t.shape == Shape::Trapezoid {
@@ -407,14 +421,11 @@ pub fn run_deck_at(
     let ops = d.pattern.len();
     let tstop = d.cycles as f64 * t.cycle();
     let title = format!("S2LAL {} at {} V, ramp {:e} s", cell.name(), t.vdd, t.ramp);
-    let tab = transient(
+    let tab = crate::s2lal_tran::transient_on(
         tools,
-        &title,
-        s.temp,
-        t.vdd,
+        (&title, s.temp, t.vdd),
         &d.text,
-        tstop,
-        step,
+        (tstop, step, threads),
         &[vectors(cell, n), extra.to_vec()].concat(),
     )?;
     if d.ideal_clocks {

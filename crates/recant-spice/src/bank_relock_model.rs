@@ -267,8 +267,10 @@ mod tests {
         };
         let (f, out, _) = lock(&s, &new).expect("a first lock");
         assert!(f < 3000 && out == 0, "{f} {out}");
+        // issue #517: on the pick's steady margins it locks and stays too
+        // (cycle 1963; #506's end-effect margins: it left again, > 500)
         let (f, out, _) = on(&s, &new, ms::of_design(&d)).expect("a first lock");
-        assert!(f < 3000 && out > 500, "{f} {out}");
+        assert!(f < 3000 && out == 0, "{f} {out}");
     }
 
     #[test]
@@ -278,9 +280,8 @@ mod tests {
         // of the derived margins, and the last 1024 cycles are within the
         // joint budget for more cycles than with no hold (ngspice:
         // tests/bank_relock_turned.rs)
-        // The claim as made is on #383's LVT margins and share; issue #506:
-        // on the pick's own device no cycle of either run is within its
-        // joint budget.
+        // The claim as made is on #383's LVT margins and share; issue #517:
+        // it holds on the pick's steady device too.
         use crate::bank_margins::{self as ms, Device};
         use crate::bank_relock::{READING_ERROR, tail};
         use crate::bank_settle::SETTLE;
@@ -313,7 +314,10 @@ mod tests {
         let n = |c: &[Cycle], dev: &Device| at(c, dev).within;
         let lvt = (n(&hold, &ms::LVT_070), n(&free, &ms::LVT_070));
         assert!(lvt.0 > lvt.1 + 200, "{lvt:?}");
+        // issue #517: on the pick's steady device the hold keeps 817 of
+        // the last 1024 cycles within the joint budget, no hold 141 (#506's
+        // end-effect device: 0 and 0)
         let mine = ms::of_design(&d);
-        assert_eq!((n(&hold, mine), n(&free, mine)), (0, 0));
+        assert_eq!((n(&hold, mine), n(&free, mine)), (817, 141));
     }
 }

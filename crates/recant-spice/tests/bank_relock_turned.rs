@@ -291,8 +291,9 @@ fn the_turned_law_relocks_drift_and_stays_locked() {
         .zip(&t)
         .filter(|(r, _)| drift(r))
         .all(|(_, t)| t[0].lock.is_some_and(|l| l.1 == 0));
-    // issue #506: on the pick's own margins (SRAM 0.70 V) every run locks
-    // first and then leaves them again (446–1563 cycles out)
+    // issue #517: on the pick's steady margins (SRAM 0.70 V) every drift run
+    // locks and stays; the trim offset leaves for 98 / 74 cycles (#506's
+    // end-effect margins: every run left again, 446–1563 cycles out)
     let out: Vec<usize> = t.iter().filter_map(|t| t[1].lock.map(|l| l.1)).collect();
     let locks_c: Vec<_> = t.iter().map(|t| t[2].lock).collect();
     let locks_d: Vec<_> = t.iter().map(|t| t[3].lock).collect();
@@ -312,7 +313,8 @@ fn the_turned_law_relocks_drift_and_stays_locked() {
         fails.push(format!("reading (d): {locks_d:?}"));
     }
     eprintln!("    the pick's device: cycles out after the first lock {out:?}");
-    if !lvt_ok || out.len() != g.len() || out.iter().any(|n| *n < 200) {
+    let steady = g.iter().zip(&out).all(|(r, n)| !drift(r) || *n == 0);
+    if !lvt_ok || out.len() != g.len() || !steady || out.iter().any(|n| *n > 98) {
         fails.push(format!(
             "the locks: LVT {lvt_ok}, the pick's device {out:?}"
         ));
@@ -412,13 +414,17 @@ fn a_holding_step_per_harmonic_on_new_seeds() {
     );
     // the claim: every weighted run within the joint budget for all of the
     // last 1024 cycles (#426's hold on the same seeds: 718–1008)
-    // issue #506: on the pick's own device no weighted run stays within its
-    // joint budget (at most 12 of the last 1024 cycles)
+    // issue #517: on the pick's steady device 5 of 6 weighted runs hold (the
+    // third 974; #506's end-effect device: none, at most 12 cycles)
     // reading (c) (the pick's device anchored to LVT's 2° rise): all 6 hold
     if cc[..pick.len()] != [1024; 6] {
         fails.push(format!("reading (c): {cc:?}"));
     }
-    if mine[..pick.len()] != [0, 0, 0, 1, 12, 0] {
+    if mine
+        != [
+            1024, 1024, 974, 1024, 1024, 1024, 913, 714, 849, 803, 951, 950,
+        ]
+    {
         fails.push(format!("the pick's device: {mine:?}"));
     }
     for ((c, _, _, _, k, _), n) in pick.iter().zip(&within) {
@@ -483,12 +489,13 @@ fn the_holding_weights_on_the_other_cases() {
         within[pick.len()],
         within[pick.len() + 1]
     );
-    // issue #506: on the pick's own device, at most 20 of 1024 cycles
+    // issue #517: on the pick's steady device 6 of 9 hold (#506's end-effect
+    // device: at most 20 of 1024 cycles)
     // reading (c): 8 of 9 hold (as on LVT)
     if cc != [1024, 95, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 982, 447] {
         fails.push(format!("reading (c): {cc:?}"));
     }
-    if mine != [20, 0, 19, 0, 0, 0, 13, 0, 0, 10, 0] {
+    if mine != [1024, 0, 1024, 1024, 1024, 1024, 1024, 978, 1013, 982, 100] {
         fails.push(format!("the pick's device: {mine:?}"));
     }
     if out != ["drift -143 ppm ff +0.25 seed 9: 0"] {
@@ -543,7 +550,7 @@ fn the_guarded_hold_on_seed_9() {
     if cc != [1024, 95, 982] {
         fails.push(format!("reading (c): {cc:?}"));
     }
-    if mine != [0, 0, 10] {
+    if mine != [1024, 0, 982] {
         fails.push(format!("the pick's device: {mine:?}"));
     }
     if within != [1024, 0, 982] {
@@ -608,8 +615,8 @@ fn a_guarded_hold_across_cases_on_new_seeds() {
     if out != want {
         fails.push(format!("unseen seeds 12–14 out: {out:?}, want {want:?}"));
     }
-    // issue #506: on the pick's own device (SRAM 0.70 V margins at its
-    // 0.05 share) no run holds; the best is within for 17 of 1024 cycles
+    // issue #517: on the pick's steady device (share 0.15) 8 of 15 hold, the
+    // lowest 810 (#506's end-effect device, share 0.05: none, at most 17)
     // reading (c): 12 of 15 hold (LVT: 11 of 15)
     let c_want = [
         1024, 1024, 1024, 979, 1024, 1024, 1024, 1024, 988, 1024, 810, 1024, 1024, 1024, 1024,
@@ -617,7 +624,11 @@ fn a_guarded_hold_across_cases_on_new_seeds() {
     if cc != c_want {
         fails.push(format!("reading (c): {cc:?}"));
     }
-    if mine != [4, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 17, 0, 0] {
+    if mine
+        != [
+            1024, 1000, 1009, 976, 1024, 992, 920, 1024, 882, 1024, 810, 1024, 1024, 1024, 1024,
+        ]
+    {
         fails.push(format!("the pick's device: {mine:?}"));
     }
     assert!(fails.is_empty(), "{joined}", joined = fails.join("\n"));

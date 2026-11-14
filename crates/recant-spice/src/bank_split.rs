@@ -25,6 +25,11 @@
 //! **Time step.** A mixed deck runs at the finer of its two waves' largest
 //! steps ([`step_timing`]): a trapezoid's step (`ramp / 40`) under harmonic
 //! gate drives moved the result by `0.34` points of `D`.
+//!
+//! **The old window** (issue #517): [`measure`] and [`measure_mixed`]
+//! measure a window that ends with the run (the end-effect record); new
+//! code uses [`crate::cell_steady`], which builds its decks with
+//! [`mixed_deck_of`].
 
 use crate::bank_margin::card_key_on;
 use crate::clocks::{TICKS, Timing};
@@ -220,7 +225,19 @@ pub fn mixed_deck_run(
     (rail, gates): (&Timing, &Timing),
     after: usize,
 ) -> sb::Deck {
-    let cycles = 2 * crate::s2lal::pattern(CELL, false).len() + after;
+    mixed_deck_of(s, (CELL, true), (rail, gates), after)
+}
+
+/// [`mixed_deck_run`] of any `cell` of the bench's family, metered or not
+/// (issue #517: the steady window of every datapath cell,
+/// [`crate::cell_steady`]).
+pub fn mixed_deck_of(
+    s: &crate::s2lal_bench::Setup,
+    (cell, meter): (crate::s2lal::Cell, bool),
+    (rail, gates): (&Timing, &Timing),
+    after: usize,
+) -> sb::Deck {
+    let cycles = 2 * crate::s2lal::pattern(cell, false).len() + after;
     let grid = if gates.shape == crate::clocks::Shape::Trapezoid {
         rail
     } else {
@@ -228,7 +245,7 @@ pub fn mixed_deck_run(
     };
     let knots = grid.knots(cycles);
     let wave = |i: usize, x: f64| gates.hat_at(i, x);
-    let mut d = sb::deck_with_run(s, (CELL, gates), (true, false), (&knots, &wave), cycles);
+    let mut d = sb::deck_with_run(s, (cell, gates), (meter, false), (&knots, &wave), cycles);
     let clocks = crate::clocks::sources(&knots, &|i, x| rail.hat_at(i, x));
     let rest: String = d
         .text

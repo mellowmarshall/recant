@@ -244,7 +244,7 @@ fn the_even_budget_on_every_rail_at_both_picks() {
         (1, one_mhz_sets(&tools), 0.60),
     ] {
         let ramp = RAMPS[pick];
-        let dev = ms::of(Flavor::Sram, vdd).unwrap();
+        let dev = &ms::END_EFFECT[pick];
         let lp = price(&lvt, (FLAVOR, VDD), ramp, &sets);
         let anchor = bm::rise(&lp, ramp, Error::Phase(3, 2.0)).unwrap();
         let l = budgets(&lp, ramp, &sets);
@@ -322,4 +322,94 @@ fn the_even_budget_on_every_rail_at_both_picks() {
     // reading (d): every set within A (10 MHz 0.2437×, 1 MHz 0.0447×)
     assert!(near(ds[0], 0.2437) && near(ds[1], 0.0447), "{ds:?}");
     assert!(ds.iter().all(|d| *d <= 1.0));
+}
+
+/// Issue #517: the same sets priced on the steady window at `tick/400`
+/// (the worst job and the `2°` cost again at `tick/3200`)
+/// ([`recant_spice::steady_margins`]) on the picks' own device, against
+/// the steady even budget of the pick's device, and reading (d)'s `A` from
+/// the steady `LVT` `2°` rise.
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn the_even_budget_on_every_rail_on_steady_cycles() {
+    use recant_spice::bank_step::Step;
+    use recant_spice::steady_margins::{self as sm, points};
+    let tools = asap7::tools_dir();
+    let store = concat!(env!("CARGO_TARGET_TMPDIR"), "/steady-margins");
+    let fine = Step::trap(3200);
+    let lvt = Bench::load(&tools, FLAVOR).unwrap().of_family(Family::Lal2);
+    let sram = Ctx::new(&tools, COSIM.as_ref(), 0).unwrap().bench;
+    assert_eq!(fingerprint(&model_text(sram.tools()).unwrap()), KEPT[0].1);
+    for (pick, sets, vdd) in [
+        (0, ten_mhz_sets(&tools), 0.70),
+        (1, one_mhz_sets(&tools), 0.60),
+    ] {
+        let ramp = RAMPS[pick];
+        let refs = [
+            (ramp, None),
+            (ramp, Some(Error::None)),
+            (ramp, Some(Error::Phase(3, 2.0))),
+        ];
+        let lp = points(&sm::measure(&lvt, (VDD, true), store.as_ref(), &refs, fine).unwrap());
+        let anchor = bm::rise(&lp, ramp, Error::Phase(3, 2.0)).unwrap();
+        let mut jobs = refs.to_vec();
+        for (_, es) in &sets {
+            for j in tg::bench_jobs(ramp, es) {
+                if !jobs.contains(&j) {
+                    jobs.push(j);
+                }
+            }
+        }
+        // every set at tick/400 (run notes, 00:22), the worst job and the
+        // 2° cost again at tick/3200
+        let code = Step::trap(400);
+        let sp = points(&sm::measure(&sram, (vdd, false), store.as_ref(), &jobs, code).unwrap());
+        let two = bm::rise(&sp, ramp, Error::Phase(3, 2.0)).unwrap();
+        let s = budgets(&sp, ramp, &sets);
+        let rise = |j: &(f64, Option<Error>)| bm::rise(&sp, ramp, j.1.unwrap()).unwrap();
+        let worst = *jobs[3..]
+            .iter()
+            .max_by(|a, b| rise(a).total_cmp(&rise(b)))
+            .unwrap();
+        let mut fj = refs.to_vec();
+        fj.push(worst);
+        let fr = sm::measure(&sram, (vdd, true), store.as_ref(), &fj, fine).unwrap();
+        assert!(
+            fr.iter().all(|(_, s)| s.conserved(1e-6)),
+            "a run does not conserve"
+        );
+        let fp = points(&fr);
+        let fine_two = bm::rise(&fp, ramp, Error::Phase(3, 2.0)).unwrap();
+        let fine_worst = bm::rise(&fp, ramp, worst.1.unwrap()).unwrap() / fine_two;
+        eprintln!(
+            "  the worst job at tick/3200: {fine_worst:+.4}× the 2° cost {:.4} pt (tick/400: {:+.4}×)",
+            100.0 * fine_two,
+            rise(&worst) / two
+        );
+        let dev = ms::of(Flavor::Sram, vdd).unwrap();
+        let max = s.iter().flatten().fold(f64::MIN, |a, b| a.max(*b));
+        let over = s.iter().filter(|x| x.iter().any(|v| *v > dev.even)).count();
+        eprintln!(
+            "### {} MHz pick, SRAM {vdd:.2} V, steady tick/400: 2° cost {:.4} pt; even budget {:.3}×",
+            [10, 1][pick],
+            100.0 * two,
+            dev.even
+        );
+        for ((name, _), x) in sets.iter().zip(&s) {
+            eprintln!("  {name}: single {:+.3}×, Evens {:+.3}×", x[0], x[1]);
+        }
+        eprintln!(
+            "  largest {max:+.4}× the own 2° cost; over the own budget: {over} of {}; reading (d): largest {:.4} pt of D = {:.4}× A (A = 0.34 × {:.4} pt)",
+            sets.len(),
+            100.0 * max * two,
+            max * two / (ms::ABSOLUTE_SHARE * anchor),
+            100.0 * anchor
+        );
+        let want = recant_spice::steady_margins::EVENS[pick];
+        let d = max * two / (ms::ABSOLUTE_SHARE * anchor);
+        assert!(
+            (fine_worst - want.0).abs() < 5e-4 && over == want.1 && (d - want.2).abs() < 5e-4,
+            "{fine_worst} {over} {d}"
+        );
+    }
 }

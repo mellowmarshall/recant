@@ -1,6 +1,7 @@
 //! The waveform target on the picks' own `SRAM` device (issue #510, item
-//! 1): why single harmonic errors lower the cell bench's energy there
-//! (step 1), the target search under the function constraints (step 3)
+//! 1), on the OLD window (it ends with the run and holds the ideal helper
+//! clamp's end jump, issue #514; the steady figures: `tests/steady_recentre.rs`,
+//! issue #517): the end-effect figures of single harmonic errors (step 1), the target search under the function constraints (step 3)
 //! and the tolerances at the target the code keeps (step 5). The bench is
 //! [`vf::bench`]'s calibrated `SRAM` device with the block's kept card
 //! (asserted), `bank_margin`'s 2LAL buffer, at `SRAM 0.70 V` on the
@@ -78,9 +79,12 @@ fn mv(x: f64, vdd: f64) -> f64 {
     1e3 * x * vdd
 }
 
+/// Issue #517: renamed from `why_single_errors_lower_the_sram_bench_energy`.
+/// On the old window the 4 errors lower the energy, by the end effect; on
+/// the steady window 3 of the 4 RAISE it (`tests/steady_recentre.rs`).
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
-fn why_single_errors_lower_the_sram_bench_energy() {
+fn the_old_window_lowers_single_errors_by_its_end_effect() {
     let b = sram_bench();
     let mut fails = Vec::new();
     for (label, vdd, ramp) in PICKS {
@@ -254,9 +258,12 @@ fn mixed(b: &Bench, vdd: f64, ramp: f64, pairs: &[(Option<Error>, Option<Error>)
         .collect()
 }
 
+/// Issue #517: renamed from `which_wave_carries_the_saving`. The saving
+/// in the gate drives is the old window's end effect; on the steady window
+/// see `tests/steady_recentre.rs`.
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
-fn which_wave_carries_the_saving() {
+fn the_old_window_puts_its_end_effect_saving_in_the_gate_drives() {
     let b = sram_bench();
     let mut fails = Vec::new();
     let nom = Some(Error::None);
@@ -520,13 +527,13 @@ fn the_absolute_budget_at_the_kept_target() {
         let pts = run(&b, (Flavor::Sram, vdd), &jobs);
         let cs = ms::curves(&pts, ramp).unwrap();
         let set = ms::set_at(&cs, a);
-        let own = ms::of(Flavor::Sram, vdd).unwrap();
+        let own = &ms::END_EFFECT[i];
         eprintln!(
             "### {label}: A = {a:.5} of D ({} × the LVT 2° rise)",
             ms::ABSOLUTE_SHARE
         );
         eprintln!("  tolerances at A: {}", show(&set));
-        let dev = &ms::READING_D[i];
+        let dev = &ms::END_EFFECT_D[i];
         if set != dev.set || (a - want_a[i]).abs() > 1e-5 {
             fails.push(format!("{label}: A {a}, set {set:?}"));
         }

@@ -480,7 +480,7 @@ fn the_joint_margin_budget() {
     ];
     let pats = |x: f64| if x == 0.0 { 1u8 } else { 16 };
     let joint = |phase: f64, amp: f64, pflip: u8, aflip: u8| Error::Joint {
-        set: bm::DERIVED,
+        set: bm::END_EFFECT,
         phase,
         amp,
         pflip,
@@ -503,17 +503,17 @@ fn the_joint_margin_budget() {
     }
     let pts = bm::measure_jobs(&asap7::tools_dir(), MARGIN.as_ref(), &jobs).unwrap();
     eprintln!(
-        "### every harmonic of DERIVED at once, every sign pattern; the worst pattern's ΔE/D rise × the 3rd's 2° cost (direct runs; {} jobs)",
+        "### every harmonic of END_EFFECT (#383's DERIVED) at once, every sign pattern; the worst pattern's ΔE/D rise × the 3rd's 2° cost (direct runs; {} jobs)",
         jobs.len()
     );
     eprintln!(
         "| phase share | amplitude share | case | patterns | worst, 10 MHz (pattern p/a) | worst, 1 MHz (pattern p/a) |"
     );
     eprintln!("|---|---|---|---|---|---|");
-    let mut budget = None;
+    let mut eq = Vec::new();
     for (p, a, label) in CASES {
         let mut cells = Vec::new();
-        let mut held = true;
+        let mut wmax = f64::MIN;
         for ramp in RAMPS {
             let cost = bm::rise(&pts, ramp, Error::Phase(3, 2.0)).unwrap();
             let mut worst = (f64::MIN, 0, 0);
@@ -534,7 +534,7 @@ fn the_joint_margin_budget() {
                     }
                 }
             }
-            held &= worst.0 <= 1.0;
+            wmax = wmax.max(worst.0);
             cells.push(format!("{:.2}× ({:04b}/{:04b})", worst.0, worst.1, worst.2));
         }
         eprintln!(
@@ -543,12 +543,15 @@ fn the_joint_margin_budget() {
             cells[0],
             cells[1]
         );
-        if p == a && held {
-            budget = Some(budget.map_or(p, |b: f64| b.max(p)));
+        if p == a {
+            eq.push((p, wmax));
         }
     }
     eprintln!(
-        "### combined budget (the same share of every phase and amplitude margin at once, every sign pattern, both picks, measured): {}",
-        budget.map_or("none of the shares measured".into(), |b| format!("{b}"))
+        "### combined budget (the same share of every phase and amplitude margin at once, every sign pattern, both picks, measured; the old window, by #520's band, `bank_margins::joint_share`): {}",
+        recant_spice::bank_margins::joint_share(&eq).map_or(
+            "none of the shares measured".into(),
+            |b| format!("{} at {:.3}×", b.0, b.1)
+        )
     );
 }

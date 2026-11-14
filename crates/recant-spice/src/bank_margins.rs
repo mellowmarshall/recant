@@ -16,9 +16,13 @@
 //! rounded to `0.1` (`°` or `%`). The joint share is the largest equal
 //! share of every margin (of `0.05`, `0.1`, `0.15`, `0.2`) whose worst sign
 //! pattern costs at most the `2°` cost; the even budget is what that worst
-//! pattern leaves of it. On the stored `LVT` runs the rule gives `DERIVED`
-//! again (the 3rd's amplitude: `2.1 %`, #383 kept #18's `2 %`), and
-//! `0.15` / `0.655×` when a share must hold at both ramps (#383's way).
+//! pattern leaves of it. On the stored old-window `LVT` runs the rule gives
+//! #383's `DERIVED` again ([`crate::bank_margin::END_EFFECT`]; the 3rd's
+//! amplitude: `2.1 %`, #383 kept #18's `2 %`), and `0.15` / `0.655×` when a
+//! share must hold at both ramps (#383's way). On steady cycles (issue
+//! #520, [`crate::steady_lvt`]) it gives the 7th's phase `11.0°` and the
+//! 9th's `36.4°`, and the share `0.15` at `0.637×` ([`LVT_070`]; `0.2`
+//! holds at `0.995×`, not firm, recorded).
 //!
 //! **Results on steady cycles** (issue #517, `tests/steady_margins.rs`;
 //! the steady window of [`crate::cell_steady`] at `tick/3200`, the
@@ -34,8 +38,9 @@
 //!   `1 MHz`. On those axes the nominal wave is not an energy minimum
 //!   (#383's premise fails there); the margin is the smaller sign's, as the
 //!   rule is written.
-//! - The joint share is `0.15` at `10 MHz` (even budget `0.272×`) and
-//!   `0.2` at `1 MHz` (`0.044×`; `0.2` is the top of #383's ladder).
+//! - The joint share is `0.15` at `10 MHz` (even budget `0.272×`; `0.2`
+//!   fails at `1.114×`) and `0.15` at `1 MHz` (`0.393×`; issue #520's band
+//!   [`FIRM`]: `0.2` holds at `0.956×`, not firm, recorded).
 //!
 //! **Results on the old window** (#506, `tests/bank_margin_sram.rs`, `3,051`
 //! cell runs; the end-effect figures, [`END_EFFECT`]): a first-order term on
@@ -43,9 +48,10 @@
 //! `0.05` / `0.15`, even budget `0.392×` / `0.098×`; judged on these, every
 //! loop, hold and `Evens` claim failed.
 //!
-//! **Where `LVT` stays:** prices on #269's bench (its `within`), the loop's
-//! step scale ([`crate::bank_relock::STEPS`]) and the record of the model
-//! sweeps that chose the hold law. A [`Design`] takes its pick's device
+//! **Where `LVT` stays:** prices on #269's bench (its `within`, on the old
+//! window's budget), the loop's step scale ([`crate::bank_relock::STEPS`],
+//! the old window's set) and the record of the model sweeps that chose the
+//! hold law. A [`Design`] takes its pick's device
 //! ([`of_design`]).
 
 use crate::asap7::Flavor;
@@ -75,14 +81,20 @@ pub struct Device {
 }
 
 /// #383's device: #269's bench, `LVT 0.70 V`, the smaller of the two
-/// ramps (`DERIVED`, `JOINT = 0.15`, worst `0.66×`, budget `0.34×`).
+/// ramps, on steady cycles (issue #520, [`crate::steady_lvt`]): `DERIVED`,
+/// joint share `0.15` (`0.637×`, the largest firm step of the ladder,
+/// [`FIRM`]), even budget `0.363×`. Recorded, not adopted: `0.2` holds at
+/// `0.995×`, not firm (by the rule as written it would be the share, with
+/// a `0.005×` budget: [`crate::steady_lvt::AS_WRITTEN`]); `0.25` fails at
+/// `1.426×`. The old window's (#383):
+/// [`crate::steady_lvt::END_EFFECT_LVT`] (`0.15`, `0.66×`, `0.34×`).
 pub const LVT_070: Device = Device {
     flavor: Flavor::Lvt,
     vdd: 0.70,
     set: crate::bank_margin::DERIVED,
     joint: 0.15,
-    worst: 0.66,
-    even: 0.34,
+    worst: 0.637,
+    even: 0.363,
 };
 
 /// The `10 MHz` pick's device: `SRAM 0.70 V` on the `10 MHz` ramp
@@ -106,10 +118,12 @@ pub const SRAM_070: Device = Device {
 
 /// The `1 MHz` pick's device: `SRAM 0.60 V` on the `1 MHz` ramp, on steady
 /// cycles at `tick/3200` (issue #517). The `2°` cost is `0.000766` of `D`
-/// (`LVT 0.70 V` at this ramp: `0.050422`). The joint share `0.2`, the
-/// top of #383's ladder (worst `0.956×`): a floor of the share, and the
-/// even budget `0.044×` is what that ceiling leaves. The 9th's amplitude
-/// `20 %` is the measured range's ceiling. The end-effect set:
+/// (`LVT 0.70 V` at this ramp: `0.050422`). The joint share `0.15` (worst
+/// `0.607×`), the largest firm step (issue #520, [`FIRM`]); even budget
+/// `0.393×`. Recorded, not adopted: `0.2` holds at `0.956×`, not firm
+/// (#517 adopted it, with a `0.044×` budget:
+/// [`crate::steady_lvt::AS_WRITTEN`]); `0.25` fails at `1.376×`. The 9th's
+/// amplitude `20 %` is the measured range's ceiling. The end-effect set:
 /// [`END_EFFECT`].
 pub const SRAM_060: Device = Device {
     flavor: Flavor::Sram,
@@ -120,9 +134,9 @@ pub const SRAM_060: Device = Device {
         (7, 11.6, 0.081),
         (9, 38.5, 0.20),
     ],
-    joint: 0.2,
-    worst: 0.956,
-    even: 0.044,
+    joint: 0.15,
+    worst: 0.607,
+    even: 0.393,
 };
 
 /// Reading (c) of the `SRAM` picks (issue #506's review; not used by the
@@ -164,44 +178,51 @@ pub const READING_C: [Device; 2] = [
 /// worst pattern costs at most `A`, and the even budget is `A` itself.
 /// `worst` is a fraction of `A`; `even` is `1` (a rail's even cost at most
 /// `A`), so `worst + even` is not `1` here: the two budgets are separate.
-/// On steady cycles at `tick/3200` (issue #517, `tests/steady_margins.rs`)
-/// `A` is `0.004388` of `D` at `10 MHz` and `0.017143` at `1 MHz`: the
-/// steady `LVT` `2°` rise times [`ABSOLUTE_SHARE`], which is #383's
-/// old-window even budget, not re-derived (#520); so `A`, these sets and
-/// every verdict under (d) mix an old-window share with a steady rise. The
-/// 7th's and 9th's entries at `45°` / `20 %` are the measured range's
-/// ceiling, not a crossing. The end-effect reading: [`END_EFFECT_D`]
-/// (`tests/bank_recentre.rs`).
+/// Issue #520: both factors of `A` are steady (the `LVT` even budget
+/// `0.363×` under the band [`FIRM`], the `LVT` `2°` rise `+1.2905` /
+/// `+5.0422` points, `tick/3200`), so `A` is `0.4685` / `1.8303` points of
+/// `D`: no hybrid. Every tolerance is at least the own unit's; the 3rd's
+/// amplitude `5 %` and the 5th's `20 %` are function edges (the next
+/// measured error breaks the cell; the 5th's `−` sign reaches `20 %`
+/// without crossing) and the other `45°` / `20 %` entries are the measured
+/// range's ceiling ([`crate::steady_lvt::marks`]);
+/// the worst pattern at the `0.15` share costs `0.330×` / `0.195×` `A`
+/// (`tick/3200`), firm.
+/// #517's hybrid (`0.34` × the steady rise):
+/// [`crate::steady_lvt::HYBRID_D`]; under the rule as written (`0.005×`):
+/// [`crate::steady_lvt::AS_WRITTEN_D`]; #510's old window:
+/// [`END_EFFECT_D`].
 pub const READING_D: [Device; 2] = [
     Device {
         set: [
-            (3, 6.2, 0.05),
-            (5, 13.4, 0.20),
-            (7, 33.3, 0.20),
+            (3, 6.4, 0.05),
+            (5, 13.9, 0.20),
+            (7, 34.6, 0.20),
             (9, 45.0, 0.20),
         ],
         joint: 0.15,
-        worst: 0.341,
+        worst: 0.330,
         even: 1.0,
         ..SRAM_070
     },
     Device {
         set: [
-            (3, 8.6, 0.05),
-            (5, 17.7, 0.20),
+            (3, 9.0, 0.05),
+            (5, 18.4, 0.20),
             (7, 45.0, 0.20),
             (9, 45.0, 0.20),
         ],
         joint: 0.15,
-        worst: 0.201,
+        worst: 0.195,
         even: 1.0,
         ..SRAM_060
     },
 ];
 
-/// Reading (d)'s anchor: #383's even budget on `LVT 0.70 V` (`0.34×` its
-/// `2°` rise), taken in absolute terms.
-pub const ABSOLUTE_SHARE: f64 = 0.34;
+/// Reading (d)'s anchor: #383's even budget on `LVT 0.70 V`, taken in
+/// absolute terms: on steady cycles `0.363×` its `2°` rise under the band [`FIRM`] (issue #520; the
+/// old window's `0.34`: [`crate::steady_lvt::END_EFFECT_LVT`]).
+pub const ABSOLUTE_SHARE: f64 = LVT_070.even;
 
 /// The end-effect figures (issue #517): #506's own-unit sets
 /// ([`SRAM_070`], [`SRAM_060`] before #517) and #510's reading (d)
@@ -322,15 +343,34 @@ pub fn smaller(a: &Set, b: &Set) -> Set {
     std::array::from_fn(|i| (a[i].0, a[i].1.min(b[i].1), a[i].2.min(b[i].2)))
 }
 
+/// The band of #383's ladder (issue #520, the coordinator's default for
+/// the owner question, chosen after the results, 2026-11-14; the same `5 %`
+/// as #517's rule R2 (c)): a share counts as holding only when its worst
+/// pattern costs at most `FIRM` of the `2°` cost. A share whose worst lies
+/// in `(FIRM, 1]` holds, not firm: it is recorded ([`not_firm`]), not
+/// adopted. The band (`0.05×`) is `50×` the step error measured at the
+/// edge (`LVT 0.70 V`, share `0.2`: `0.996×` at `tick/100`, `0.995×` at
+/// `tick/3200`): a design margin, not an error bar.
+pub const FIRM: f64 = 0.95;
+
 /// The joint share from `(equal share, worst pattern)` pairs (worst in
-/// units of the `2°` cost): the largest share whose worst is at most 1,
-/// with its worst.
+/// units of the `2°` cost): the largest share whose worst is at most
+/// [`FIRM`] (a firm step), with its worst.
 pub fn joint_share(cases: &[(f64, f64)]) -> Option<(f64, f64)> {
     cases
         .iter()
-        .filter(|c| c.1 <= 1.0)
+        .filter(|c| c.1 <= FIRM)
         .copied()
         .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// The steps of `cases` that hold, not firm: worst in `(FIRM, 1]`.
+pub fn not_firm(cases: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    cases
+        .iter()
+        .filter(|c| c.1 > FIRM && c.1 <= 1.0)
+        .copied()
+        .collect()
 }
 
 /// Per harmonic of [`crate::bank_margin::HARMONICS`], its four curves:
@@ -458,12 +498,21 @@ mod tests {
     }
 
     #[test]
-    fn the_joint_share_is_the_largest_that_holds() {
-        let cases = [(0.05, 0.2), (0.1, 0.5), (0.15, 1.0), (0.2, 1.01)];
-        assert_eq!(joint_share(&cases), Some((0.15, 1.0)));
+    fn the_joint_share_is_the_largest_firm_step() {
+        // issue #520's band: 0.949× is adopted, 0.951× holds but is not firm
+        let cases = [(0.05, 0.2), (0.1, 0.949), (0.15, 0.951), (0.2, 1.01)];
+        assert_eq!(joint_share(&cases), Some((0.1, 0.949)));
+        assert_eq!(not_firm(&cases), vec![(0.15, 0.951)]);
         assert_eq!(joint_share(&[(0.05, 1.2)]), None);
+        // at the band itself: adopted, not "not firm"
+        assert_eq!(joint_share(&[(0.05, FIRM)]), Some((0.05, 0.95)));
+        assert_eq!(FIRM, 0.95);
         // not the first that holds
         assert_eq!(joint_share(&[(0.2, 0.9), (0.1, 0.3)]), Some((0.2, 0.9)));
+        assert!(not_firm(&[(0.2, 0.9), (0.25, 1.0001), (0.3, FIRM)]).is_empty());
+        // the band is 50× the step error measured at the LVT edge (0.996× at
+        // tick/100 against 0.995× at tick/3200)
+        assert!(((1.0 - FIRM) / (0.996 - 0.995) - 50.0).abs() < 1e-6);
     }
 
     #[test]
@@ -521,36 +570,49 @@ mod tests {
 
     #[test]
     fn reading_d_is_looser_than_the_own_unit_and_its_budgets_are_separate() {
-        for (d, own) in READING_D.iter().zip([&SRAM_070, &SRAM_060]) {
+        // issue #520: A (0.363 × the LVT rise) is above each pick's own 2°
+        // cost, so every tolerance at A is at least the own-unit margin and
+        // at least #517's hybrid's (0.34 × the rise); the rule as written
+        // (0.005×) was tighter on every entry
+        for (((d, own), hybrid), edge) in READING_D
+            .iter()
+            .zip([&SRAM_070, &SRAM_060])
+            .zip(crate::steady_lvt::HYBRID_D)
+            .zip(crate::steady_lvt::AS_WRITTEN_D)
+        {
             assert_eq!((d.flavor, d.vdd), (own.flavor, own.vdd));
-            // every tolerance at A is at least the device's own-unit margin
-            for (a, b) in d.set.iter().zip(own.set) {
+            for (((a, b), h), e) in d.set.iter().zip(own.set).zip(hybrid.set).zip(edge.set) {
                 assert!(a.0 == b.0 && a.1 >= b.1 && a.2 >= b.2, "{a:?} {b:?}");
+                assert!(
+                    a.1 >= h.1 && a.2 >= h.2 && e.1 < b.1 && e.2 < b.2,
+                    "{a:?} {h:?}"
+                );
             }
-            assert!(d.joint == 0.15 && d.worst <= 1.0 && d.even == 1.0, "{d:?}");
+            assert!(d.joint == 0.15 && d.worst <= FIRM && d.even == 1.0, "{d:?}");
         }
         // pinned: tests/steady_margins.rs derives exactly these from the
-        // steady runs (45° and 20 % are the measured range's ceiling)
+        // steady runs at the steady A
         assert_eq!(
             READING_D[0].set,
             [
-                (3, 6.2, 0.05),
-                (5, 13.4, 0.20),
-                (7, 33.3, 0.20),
+                (3, 6.4, 0.05),
+                (5, 13.9, 0.20),
+                (7, 34.6, 0.20),
                 (9, 45.0, 0.20)
             ]
         );
         assert_eq!(
             READING_D[1].set,
             [
-                (3, 8.6, 0.05),
-                (5, 17.7, 0.20),
+                (3, 9.0, 0.05),
+                (5, 18.4, 0.20),
                 (7, 45.0, 0.20),
                 (9, 45.0, 0.20)
             ]
         );
-        assert_eq!((READING_D[0].worst, READING_D[1].worst), (0.341, 0.201));
+        assert_eq!((READING_D[0].worst, READING_D[1].worst), (0.330, 0.195));
         assert_eq!(ABSOLUTE_SHARE, LVT_070.even);
+        assert_eq!(crate::steady_lvt::END_EFFECT_LVT.even, 0.34);
     }
 
     #[test]
@@ -580,9 +642,9 @@ mod tests {
                     (7, 11.6, 0.081),
                     (9, 38.5, 0.20)
                 ],
-                0.2,
-                0.956,
-                0.044
+                0.15,
+                0.607,
+                0.393
             )
         );
         // #506's and #510's old-window figures, kept for their replays
@@ -650,10 +712,10 @@ mod tests {
     fn lvt_is_383s_set_and_budget() {
         let d = of(Flavor::Lvt, 0.70).unwrap();
         assert_eq!(d.set, crate::bank_margin::DERIVED);
-        assert_eq!((d.joint, d.even), (0.15, 0.34));
+        assert_eq!((d.joint, d.worst, d.even), (0.15, 0.637, 0.363));
         assert!((d.even + d.worst - 1.0).abs() < 1e-12);
         assert!(of(Flavor::Lvt, 0.60).is_none());
-        assert_eq!(margin_in(&d.set, 7), (0.099, 10.7));
+        assert_eq!(margin_in(&d.set, 7), (0.099, 11.0));
         assert_eq!(margin_in(&d.set, 1), (0.02, 2.0));
     }
 }

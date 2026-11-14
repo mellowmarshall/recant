@@ -49,14 +49,29 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// The margins this rule gives on #269's bench, `LVT 0.70 V`
-/// (`tests/bank_margin.rs`, printed; issue #506: the picks' own devices
-/// are [`crate::bank_margins::DEVICES`]): per
-/// harmonic, phase (degrees) and amplitude (fraction), the smaller of the
-/// two signs and of the two picks. The 3rd's are its own by the rule
-/// (±2.0°; +4.5–4.8% / −2.1–2.2%: #18's 2° and 2%); the 9th's amplitude
-/// never reached the cost, and 20% is the largest measured error below it
-/// either way. The 1st keeps #18's 2° and 2% (not measured).
+/// (`Bench::load`; issue #506: the picks' own devices are
+/// [`crate::bank_margins::DEVICES`]), on steady cycles at `tick/3200` (issue
+/// #520, `tests/steady_lvt.rs`, [`crate::steady_lvt`]): per harmonic, phase
+/// (degrees) and amplitude (fraction), the smaller of the two signs and of
+/// the two picks' ramps (the same at both). The 3rd's phase is its own by
+/// the rule (±2.0°) and its amplitude #18's 2 % (the rule gives 2.2 %, as
+/// #383 kept 2 % against 2.1 %); the 9th's amplitude never reaches the
+/// cost, and 20 % is the largest measured error (a ceiling). The 1st keeps
+/// #18's 2° and 2% (not measured). The old window's: [`END_EFFECT`] (the
+/// 7th's phase 10.7°, the 9th's 34.7°).
 pub const DERIVED: [(usize, f64, f64); 4] = [
+    (3, 2.0, 0.02),
+    (5, 4.2, 0.042),
+    (7, 11.0, 0.099),
+    (9, 36.4, 0.20),
+];
+
+/// #383's [`DERIVED`] on the old window (issue #520): the margins of
+/// #269's bench as merged before #520, whose window ends with the run and
+/// holds the end effect ([`crate::bank_steady`]). The loop's step scale
+/// ([`crate::bank_relock::STEPS`]) keeps them: they are keyed into its
+/// stored runs.
+pub const END_EFFECT: [(usize, f64, f64); 4] = [
     (3, 2.0, 0.02),
     (5, 4.2, 0.042),
     (7, 10.7, 0.099),
@@ -506,10 +521,10 @@ mod tests {
 
     #[test]
     fn a_joint_error_puts_every_harmonic_at_its_share_of_its_margin() {
-        // by hand from DERIVED: 2.0°, 4.2°, 10.7°, 34.7°; 2%, 4.2%, 9.9%,
-        // 20%
+        // by hand from END_EFFECT (#383's DERIVED): 2.0°, 4.2°, 10.7°,
+        // 34.7°; 2%, 4.2%, 9.9%, 20%
         let ph = Error::Joint {
-            set: DERIVED,
+            set: END_EFFECT,
             phase: 0.5,
             amp: 0.0,
             pflip: 0b1010,
@@ -523,7 +538,7 @@ mod tests {
         assert!(ph.amp_pct.iter().all(|x| *x == 0.0));
         // both kinds at once, each with its own signs
         let both = Error::Joint {
-            set: DERIVED,
+            set: END_EFFECT,
             phase: 0.25,
             amp: 0.5,
             pflip: 0b0001,

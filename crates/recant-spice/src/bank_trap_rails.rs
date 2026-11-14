@@ -81,8 +81,11 @@ use crate::harmonic::Even;
 /// #426's even budget [I], fraction of the 3rd's 2° cost on #269's bench
 /// (`LVT 0.70 V`): what #383's joint budget's 0.66× leaves. It judges
 /// prices on that bench only; the picks' own devices have their own
-/// ([`crate::bank_margins::DEVICES`], [`within_on`]; issue #506).
-pub const EVEN_BUDGET: f64 = crate::bank_margins::LVT_070.even;
+/// ([`crate::bank_margins::DEVICES`], [`within_on`]; issue #506). Issue
+/// #520: those prices were measured on the old window, so they are judged
+/// by the old window's budget ([`crate::steady_lvt::END_EFFECT_LVT`]), not
+/// by the steady one ([`crate::bank_margins::LVT_070`]).
+pub const EVEN_BUDGET: f64 = crate::steady_lvt::END_EFFECT_LVT.even;
 
 /// A run's steady window.
 #[derive(Debug, Clone, PartialEq)]
@@ -182,9 +185,9 @@ pub fn delivered_share(rises: &[f64], delivered: &[f64]) -> (f64, f64) {
 }
 
 /// Whether `rise` is within [`EVEN_BUDGET`] of the 3rd's 2° cost `two`
-/// (both on #269's bench).
+/// (both on #269's bench, the old window).
 pub fn within(rise: f64, two: f64) -> bool {
-    within_on(&crate::bank_margins::LVT_070, rise, two)
+    within_on(&crate::steady_lvt::END_EFFECT_LVT, rise, two)
 }
 
 /// Whether `rise` is within device `dev`'s even budget of its 3rd's 2°
@@ -331,7 +334,7 @@ mod tests {
         // another device's budget (issue #506)
         let d = crate::bank_margins::Device {
             even: 0.1,
-            ..crate::bank_margins::LVT_070
+            ..crate::steady_lvt::END_EFFECT_LVT
         };
         assert!(within_on(&d, 0.1, 1.0) && !within_on(&d, 0.11, 1.0));
     }

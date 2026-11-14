@@ -94,13 +94,28 @@ pub fn rails(d: &Design, blocks: &[Block], p: Pattern, tau: f64) -> Result<Vec<B
 }
 
 /// The 8-phase co-simulations of `patterns` over `waves` waves at the
-/// pick of `cx`, through the run store `dir`.
+/// pick of `cx`, through the run store `dir`: the code's window, cycles
+/// `1 … waves`, which ends with the run ([`measure_window`] with `0`).
 pub fn measure(
     cx: &Ctx,
     dir: &Path,
     blocks: &[Block],
     patterns: &[Pattern],
     waves: usize,
+) -> Result<Vec<Eight>, String> {
+    measure_window(cx, dir, blocks, patterns, (waves, 0))
+}
+
+/// [`measure`] on a run `after` waves longer, over the same cycles
+/// `1 … waves` (issue #520: with `1` the window ends one cycle before the
+/// run, whose last cycle lacks two driven inputs' next pulse). The longer
+/// run is the deck of a `waves + after` run, stored under that deck.
+pub fn measure_window(
+    cx: &Ctx,
+    dir: &Path,
+    blocks: &[Block],
+    patterns: &[Pattern],
+    (waves, after): (usize, usize),
 ) -> Result<Vec<Eight>, String> {
     let all: Vec<Vec<Banked>> = patterns
         .iter()
@@ -109,7 +124,7 @@ pub fn measure(
     let jobs = patterns
         .iter()
         .zip(&all)
-        .map(|(&p, r)| cosim_job(cx, r, (p, waves), "eight-phase locked"))
+        .map(|(&p, r)| cosim_job(cx, r, (p, waves + after), "eight-phase locked"))
         .collect::<Result<Vec<_>, _>>()?;
     let runs = through(dir, jobs)?;
     patterns

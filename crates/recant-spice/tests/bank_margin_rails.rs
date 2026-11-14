@@ -209,14 +209,16 @@ fn table(
 ) -> Vec<String> {
     eprintln!(
         "### {label}: worst rail × the bench's own 2° cost; budget LVT {:.3}×, SRAM {:.3}×",
-        ms::LVT_070.even,
+        recant_spice::steady_lvt::END_EFFECT_LVT.even,
         dev.even
     );
     eprintln!("| set | LVT 0.70 V single / Evens | within? | SRAM single / Evens | within? |");
     eprintln!("|---|---|---|---|---|");
     let mut over = Vec::new();
     for (((name, _), l), s) in sets.iter().zip(lvt).zip(sram) {
-        let lin = l.iter().all(|x| *x <= ms::LVT_070.even);
+        let lin = l
+            .iter()
+            .all(|x| *x <= recant_spice::steady_lvt::END_EFFECT_LVT.even);
         let sin = s.iter().all(|x| *x <= dev.even);
         eprintln!(
             "| {name} | {:+.3}× / {:+.3}× | {lin} | {:+.3}× / {:+.3}× | {sin} |",
@@ -280,11 +282,11 @@ fn the_even_budget_on_every_rail_at_both_picks() {
         cs.push(c);
         // reading (d) (issue #510): the absolute budget A = 0.34 × the LVT
         // anchor, a fraction of D; the largest even cost over A
-        let dd = c / ms::ABSOLUTE_SHARE;
+        let dd = c / recant_spice::steady_lvt::END_EFFECT_LVT.even;
         eprintln!(
             "  reading (d): the largest even cost {:.5} of D = {dd:.4}× A ({:.5} of D); within {}",
             c * anchor,
-            ms::ABSOLUTE_SHARE * anchor,
+            recant_spice::steady_lvt::END_EFFECT_LVT.even * anchor,
             dd <= 1.0
         );
         ds.push(dd);
@@ -339,6 +341,7 @@ fn the_even_budget_on_every_rail_on_steady_cycles() {
     let fine = Step::trap(3200);
     let lvt = Bench::load(&tools, FLAVOR).unwrap().of_family(Family::Lal2);
     let sram = Ctx::new(&tools, COSIM.as_ref(), 0).unwrap().bench;
+    let mut fails = Vec::new();
     assert_eq!(fingerprint(&model_text(sram.tools()).unwrap()), KEPT[0].1);
     for (pick, sets, vdd) in [
         (0, ten_mhz_sets(&tools), 0.70),
@@ -398,18 +401,41 @@ fn the_even_budget_on_every_rail_on_steady_cycles() {
         for ((name, _), x) in sets.iter().zip(&s) {
             eprintln!("  {name}: single {:+.3}×, Evens {:+.3}×", x[0], x[1]);
         }
+        let a = ms::ABSOLUTE_SHARE * anchor;
+        let over_d = s.iter().filter(|x| x.iter().any(|v| v * two > a)).count();
         eprintln!(
-            "  largest {max:+.4}× the own 2° cost; over the own budget: {over} of {}; reading (d): largest {:.4} pt of D = {:.4}× A (A = 0.34 × {:.4} pt)",
+            "  largest {max:+.4}× the own 2° cost; over the own budget: {over} of {}; reading (d): largest {:.4} pt of D = {:.4}× A (A = {} × {:.4} pt), over A: {over_d}",
             sets.len(),
             100.0 * max * two,
-            max * two / (ms::ABSOLUTE_SHARE * anchor),
+            max * two / a,
+            ms::ABSOLUTE_SHARE,
             100.0 * anchor
         );
-        let want = recant_spice::steady_margins::EVENS[pick];
-        let d = max * two / (ms::ABSOLUTE_SHARE * anchor);
-        assert!(
-            (fine_worst - want.0).abs() < 5e-4 && over == want.1 && (d - want.2).abs() < 5e-4,
-            "{fine_worst} {over} {d}"
+        // the record under the rule as written (A = 0.005 × the LVT rise)
+        let a_aw = recant_spice::steady_lvt::AS_WRITTEN[0].even * anchor;
+        let aw = (
+            max * two / a_aw,
+            s.iter()
+                .filter(|x| x.iter().any(|v| v * two > a_aw))
+                .count(),
         );
+        let rec = recant_spice::steady_lvt::EVENS_AS_WRITTEN_D[pick];
+        eprintln!(
+            "  reading (d) as written: largest {:.4}× A, over A: {}",
+            aw.0, aw.1
+        );
+        if (aw.0 - rec.0).abs() >= 5e-4 || aw.1 != rec.1 {
+            fails.push(format!("as written {aw:?}"));
+        }
+        let want = recant_spice::steady_margins::EVENS[pick];
+        let d = max * two / a;
+        if !((fine_worst - want.0).abs() < 5e-4
+            && over == want.1
+            && (d - want.2).abs() < 5e-4
+            && over_d == want.3)
+        {
+            fails.push(format!("{fine_worst} {over} {d} {over_d}"));
+        }
     }
+    assert!(fails.is_empty(), "{fails:?}");
 }

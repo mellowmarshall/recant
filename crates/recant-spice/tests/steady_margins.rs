@@ -16,6 +16,7 @@ use recant_spice::cell_steady::Steady;
 use recant_spice::lal2::Family;
 use recant_spice::lal2_sweep::{FLAVOR, VDD};
 use recant_spice::s2lal_sweep::Bench;
+use recant_spice::steady_lvt as sl;
 use recant_spice::steady_margins::{self as sm, points};
 use std::path::Path;
 
@@ -200,7 +201,8 @@ fn the_margins_on_steady_cycles() {
         let cs = ms::curves(&pts, ramp).unwrap();
         let dset = ms::set_at(&cs, a);
         eprintln!(
-            "  reading (d): A = 0.34 × LVT steady 2° rise = {:.4} pt; set {} (end effect {})",
+            "  reading (d): A = {} × LVT steady 2° rise = {:.4} pt; set {} (end effect {})",
+            ms::ABSOLUTE_SHARE,
             100.0 * a,
             show(&dset),
             show(&ms::END_EFFECT_D[i].set)
@@ -306,11 +308,17 @@ fn joint_worst(
 fn the_joint_and_even_budgets_on_steady_cycles() {
     let b = sram();
     let anchor = lvt_anchor(FINE);
+    let mut fails = Vec::new();
     for (i, (label, vdd, ramp)) in PICKS.into_iter().enumerate() {
         let (cost, set, pts, _) = sram_set(&b, vdd, ramp);
         // reading (d): its set at A, its worst pattern at 0.15 in units of A
         let a = ms::ABSOLUTE_SHARE * anchor[i];
-        let dset = ms::set_at(&ms::curves(&pts, ramp).unwrap(), a);
+        let dcs = ms::curves(&pts, ramp).unwrap();
+        let dset = ms::set_at(&dcs, a);
+        eprintln!(
+            "  reading (d) marks: {:?}",
+            recant_spice::steady_lvt::marks(&dcs, a)
+        );
         let (d400, dw, dat) = joint_worst(&b, vdd, ramp, dset, 0.15, a);
         eprintln!(
             "### {label}, reading (d): A {:.4} pt, set {}, 0.15 worst {dw:.3}× A at tick/3200 (pattern {dat:?}); {d400:.3}× the own cost at tick/400 (merged worst {:.3})",
@@ -346,16 +354,51 @@ fn the_joint_and_even_budgets_on_steady_cycles() {
             }
         }
         let j = ms::joint_share(&cases);
+        // issue #520: the ladder is the pinned one, and the rule as written
+        // (no band) gives the recorded device
+        let mut lad = cases.clone();
+        lad.sort_by(|p, q| p.0.total_cmp(&q.0));
+        // SRAM_LADDERS is (1 MHz, 10 MHz); PICKS is (10 MHz, 1 MHz)
+        let pin = &sl::SRAM_LADDERS[1 - i][..lad.len()];
+        if lad
+            .iter()
+            .zip(pin)
+            .any(|(c, p)| c.0 != p.0 || (c.1 - p.1).abs() >= 5e-4)
+        {
+            fails.push(format!("{label}: ladder {lad:?}"));
+        }
+        let aw = sl::as_written(&cases).unwrap();
+        let rec = if i == 1 {
+            (sl::AS_WRITTEN[1].joint, sl::AS_WRITTEN[1].worst)
+        } else {
+            j.unwrap()
+        };
+        if aw.0 != rec.0 || (aw.1 - rec.1).abs() >= 5e-4 {
+            fails.push(format!("{label}: as written {aw:?}"));
+        }
+        // reading (d) under the rule as written (A = 0.005 × the LVT rise):
+        // the recorded sets and worsts, from round D's stored runs
+        let a_aw = sl::AS_WRITTEN[0].even * anchor[i];
+        let aw_set = ms::set_at(&dcs, a_aw);
+        let (_, aw_w, _) = joint_worst(&b, vdd, ramp, aw_set, 0.15, a_aw);
+        let rd = &sl::AS_WRITTEN_D[i];
+        eprintln!(
+            "  reading (d) as written: A {:.4} pt, set {}, 0.15 worst {aw_w:.3}× A",
+            100.0 * a_aw,
+            show(&aw_set)
+        );
+        if !same(&aw_set, &rd.set) || (aw_w - rd.worst).abs() >= 5e-4 {
+            fails.push(format!("{label}: (d) as written {aw_set:?} {aw_w}"));
+        }
         let own = ms::of(Flavor::Sram, vdd).unwrap();
         let held = j.is_some_and(|j| j.0 == own.joint && (j.1 - own.worst).abs() < 5e-4);
         let dd = &ms::READING_D[i];
-        assert!(
-            held && same(&dset, &dd.set) && (dw - dd.worst).abs() < 5e-4,
-            "{label}: {j:?}, (d) {dw}"
-        );
-        // past the ladder's top (issue #517's review): where 0.2 holds, one
-        // step more, so the share is bounded from above by a measurement
-        if j.is_some_and(|j| j.0 == 0.2) {
+        if !(held && same(&dset, &dd.set) && (dw - dd.worst).abs() < 5e-4) {
+            fails.push(format!("{label}: {j:?}, (d) {dw}"));
+        }
+        // past the ladder's top (issue #517's review): where 0.2 holds (firm
+        // or not, issue #520), one step more, bounding the share from above
+        if cases.iter().any(|c| c.0 == 0.2 && c.1 <= 1.0) {
             let (w400, w, at) = joint_worst(&b, vdd, ramp, set, 0.25, cost);
             eprintln!(
                 "  past the ladder, share 0.25: worst {w:.3}× at tick/3200 (pattern {at:?}); {w400:.3}× at tick/400"
@@ -369,4 +412,5 @@ fn the_joint_and_even_budgets_on_steady_cycles() {
             ms::of(Flavor::Sram, vdd).map(|d| (d.joint, d.worst, d.even))
         );
     }
+    assert!(fails.is_empty(), "{}", fails.join("; "));
 }

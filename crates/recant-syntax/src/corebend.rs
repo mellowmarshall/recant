@@ -90,10 +90,11 @@ pub fn source(core: &str, execs: &[Exec]) -> String {
                 format!("({fwd}, {})", run(&back, &fwd)),
             ),
         };
+        let procs = split_term(&x.procs, &format!("ps{i}"), &mut src);
+        let prog = split_term(&x.prog, &format!("c{i}"), &mut src);
         src += &format!(
-            "\ndef ps{i}() -> Procs:\n  {}\n\ndef c{i}() -> Stmt:\n  {}\n\n\
+            "\ndef ps{i}() -> Procs:\n  {procs}\n\ndef c{i}() -> Stmt:\n  {prog}\n\n\
              def t{i}() -> {ty}:\n  {val}\n",
-            x.procs, x.prog
         );
         tys.push(ty.to_string());
         vals.push(format!("t{i}()"));
@@ -212,4 +213,188 @@ pub fn exec_all_flagged(
         return Err(format!("Bend printed other than {want} outcomes:\n{head}"));
     }
     Ok(out)
+}
+
+/// The largest bracket depth of a term kept in one Bend definition (#534).
+/// Bend 2 (bun 1.4.4, an 8 MiB stack) overflows its machine stack in its
+/// checker at depth 4,094 and in its parser at depth 4,705, and a larger
+/// stack limit does not move that; the lifted `gcd_euclid` (depth 6,262)
+/// and `modexp16` (4,763) are past both. The deepest term below the limit
+/// is `wrap_angle`'s (1,289), so no other program's file changes.
+const MAX_TERM_DEPTH: usize = 1500;
+
+/// One node of a core term: a constructor or function with its bracketed
+/// arguments, or a bare word (a number or a name).
+struct TermNode<'a> {
+    /// The word before the bracket, or the bare word.
+    head: &'a str,
+    /// The bracket pair, when the node has arguments.
+    delim: Option<(char, char)>,
+    /// The arguments, as indexes of nodes.
+    args: Vec<usize>,
+}
+
+/// The largest bracket depth of `term`, or `None` when its brackets do not
+/// balance.
+fn max_nesting_depth(term: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut max = 0usize;
+    for b in term.bytes() {
+        match b {
+            b'{' | b'(' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b'}' | b')' => {
+                depth = depth.checked_sub(1)?;
+            }
+            _ => {}
+        }
+    }
+    (depth == 0).then_some(max)
+}
+
+/// The core.bend type of a term whose head is `head` (the constructors of
+/// `Procs`, `Stmt` and `Exp` in spec/core/core.bend, and its derived
+/// `swap`), or `None`: only a term of a known type becomes a definition.
+fn term_type(head: &str) -> Option<&'static str> {
+    match head {
+        "PNil" | "PCon" => Some("Procs"),
+        "SSkip" | "SUpd" | "SSeq" | "SIf" | "SCall" | "SUncall" | "SLoop" | "SExch" | "SMxor"
+        | "SPark" | "SWake" | "SBurn" | "SUnburn" | "swap" => Some("Stmt"),
+        "ELit" | "EVar" | "EAdd" | "ESub" | "EXor" | "EAnd" | "EOr" | "ENot" | "EEq" | "ELt"
+        | "EMul" | "EShl" | "EShr" => Some("Exp"),
+        _ => None,
+    }
+}
+
+/// `term` with each subterm whose height reaches [`MAX_TERM_DEPTH`] written
+/// as its own definition `{prefix}_{k}` (appended to `defs`) and named there
+/// by a call `{prefix}_{k}()`: the same value, with no definition deeper
+/// than the limit. A term within the limit is returned as it is, and so is
+/// a term this reader does not read whole (words, `,` and balanced `{}` and
+/// `()` only): Bend then reports its own limit, as before #534. No
+/// recursion: the term's depth is what overflowed Bend's stack.
+fn split_term(term: &str, prefix: &str, defs: &mut String) -> String {
+    if max_nesting_depth(term).is_none_or(|d| d <= MAX_TERM_DEPTH) {
+        return term.to_string();
+    }
+    let bytes = term.as_bytes();
+    let mut nodes: Vec<TermNode<'_>> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut post: Vec<usize> = Vec::new();
+    let mut root: Option<usize> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let b = bytes[i];
+        if b == b',' {
+            i += 1;
+        } else if b == b'}' || b == b')' {
+            let Some(idx) = stack.pop() else {
+                return term.to_string();
+            };
+            let want = if b == b'}' { ('{', '}') } else { ('(', ')') };
+            if nodes[idx].delim != Some(want) {
+                return term.to_string();
+            }
+            i += 1;
+            post.push(idx);
+            if let Some(&parent) = stack.last() {
+                nodes[parent].args.push(idx);
+            } else if root.replace(idx).is_some() {
+                return term.to_string();
+            }
+        } else if b.is_ascii_alphanumeric() || b == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let head = &term[start..i];
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let idx = nodes.len();
+            if i < bytes.len() && (bytes[i] == b'{' || bytes[i] == b'(') {
+                let delim = if bytes[i] == b'{' {
+                    ('{', '}')
+                } else {
+                    ('(', ')')
+                };
+                i += 1;
+                nodes.push(TermNode {
+                    head,
+                    delim: Some(delim),
+                    args: Vec::new(),
+                });
+                stack.push(idx);
+            } else {
+                nodes.push(TermNode {
+                    head,
+                    delim: None,
+                    args: Vec::new(),
+                });
+                post.push(idx);
+                if let Some(&parent) = stack.last() {
+                    nodes[parent].args.push(idx);
+                } else if root.replace(idx).is_some() {
+                    return term.to_string();
+                }
+            }
+        } else {
+            return term.to_string();
+        }
+    }
+    let Some(root) = root else {
+        return term.to_string();
+    };
+    if !stack.is_empty() {
+        return term.to_string();
+    }
+
+    let mut rendered = vec![(String::new(), 0usize); nodes.len()];
+    let mut count = 0usize;
+    for &idx in &post {
+        let Some((open, close)) = nodes[idx].delim else {
+            rendered[idx] = (nodes[idx].head.to_string(), 0);
+            continue;
+        };
+        let mut max_child = 0usize;
+        let mut cap = nodes[idx].head.len() + 2;
+        for (k, &c) in nodes[idx].args.iter().enumerate() {
+            if k > 0 {
+                cap += 2;
+            }
+            cap += rendered[c].0.len();
+            max_child = max_child.max(rendered[c].1);
+        }
+        let h = 1 + max_child;
+        let mut text = String::with_capacity(cap);
+        text.push_str(nodes[idx].head);
+        text.push(open);
+        for (k, &c) in nodes[idx].args.iter().enumerate() {
+            if k > 0 {
+                text.push_str(", ");
+            }
+            text.push_str(&std::mem::take(&mut rendered[c].0));
+        }
+        text.push(close);
+        if idx != root
+            && h >= MAX_TERM_DEPTH
+            && let Some(ty) = term_type(nodes[idx].head)
+        {
+            let name = format!("{prefix}_{count}");
+            count += 1;
+            defs.push_str(&format!("\ndef {name}() -> {ty}:\n  {text}\n"));
+            rendered[idx] = (format!("{name}()"), 1);
+            continue;
+        }
+        rendered[idx] = (text, h);
+    }
+    std::mem::take(&mut rendered[root].0)
 }

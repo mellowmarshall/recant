@@ -925,3 +925,16 @@ target does not change in this slice.
   crate's root has
   `#![cfg_attr(target_os = "none", no_std)]` on what was a blank line, so
   no line number moves and the host IR is byte-identical.
+- **The three machines** (`tests/target32_machines.rs`, opt-in: it needs
+  Bend 2): all 110 RV32IM lifts run equal on the R-MIR interpreter, the
+  PISA-T emulator and core.bend's `exec`, both ways, from 4 starts each.
+  Since #534 `recant_syntax::corebend::source` writes a core term deeper
+  than 1,500 brackets as several Bend definitions of the same value, so
+  the lifted `gcd_euclid` (1,057,290 bytes of terms, depth 6,262) and
+  `modexp16` (1,509,506 bytes, depth 4,763) run too, on the host's lift
+  as on RV32IM's. Bend 2 (bun 1.4.4) overflows its machine stack in its
+  checker at depth 4,094 and in its parser at 4,705; a larger stack limit
+  for bun does not move that. A term within the limit is written as
+  before. A Tier 1 test reads the two programs' files back: no definition
+  is deeper than 1,500, and with the definitions put back the text is the
+  lowering's own.

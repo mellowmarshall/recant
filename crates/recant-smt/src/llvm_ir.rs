@@ -418,7 +418,26 @@ pub(crate) fn read_at(
     let params_text = split_top(parens(head, open)?);
     let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
-    let body = function_text(ir, at);
+    // the local arrays rewritten (`crate::llvm_alloca`, #503), then a
+    // one-block loop with a constant trip count and a store folded on a
+    // 32-bit target (`crate::llvm_trip_fold`, #540), before any reading;
+    // each refusal is given where the alloca rewrite's was
+    let alloca = crate::llvm_alloca::rewrite(head, &lines[at + 1..end], at + 2, target);
+    let folded = match (&alloca, target.bits()) {
+        (Ok((rw, _)), 32) => crate::llvm_trip_fold::fold(head, rw, allow_64),
+        _ => Ok(None),
+    };
+    let folded_text = match &folded {
+        Ok(Some(f)) => Some(
+            std::iter::once(head)
+                .chain(f.iter().map(|(_, l)| l.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n",
+        ),
+        _ => None,
+    };
+    let body = folded_text.as_deref().unwrap_or(function_text(ir, at));
     let mut mem = crate::llvm_mem::Reader::new(ir, body, slices, target);
     let mut params = Vec::new();
     let ps = &params_text[usize::from(slot)..];
@@ -432,7 +451,8 @@ pub(crate) fn read_at(
     // every function passed the gate above (#509); a function
     // `llvm_alloca` rewrites keeps to #503's narrower shapes too, then
     // every function the rule of one name (#503)
-    let (rewritten, left) = crate::llvm_alloca::rewrite(head, &lines[at + 1..end], at + 2, target)?;
+    let (rewritten, left) = alloca?;
+    let rewritten = folded?.unwrap_or(rewritten);
     if let Some(x) = crate::llvm_names::twice(head, &lines[at + 1..end]) {
         return Err(format!("`%{x}` is defined twice"));
     }

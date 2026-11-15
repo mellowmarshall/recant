@@ -4262,3 +4262,62 @@ proves; this was a gap of RV32IM only.
   `target32_zext::the_rv32im_zext_of_a_mask_is_read_with_its_mask` (no
   solver): the `and` not taken (only `lshr`); the rule on `sext` in
   place of `zext`.
+
+## The checker's trip fold on RV32IM (#540)
+
+Slice of #51 (an item of #525). RV32IM keeps the 16-trip loop of
+`huffman::count_lengths` that x86-64 unrolls. The lifter folds it before
+its memory reading (recant-lift `trip_fold`); the checker folds it by its
+own code before its own (`llvm_trip_fold`, 395 code lines, trusted).
+
+- **Why on the text.** The checker's unrolling (`llvm_unroll`) works on
+  the read function, after `llvm_mem` has made the loads of `%lengths`
+  run-time loads; the host's statement reads them as 16 input words, so
+  the fold must come first, as `llvm_alloca`'s rewrite does.
+- **The shape** (anything else is read as before): on a 32-bit target
+  (RV32IM) only, as the lifter's; exactly three blocks,
+  the entry holding only `br label %L`, a self-loop `L` that holds a
+  `store`, the exit holding only a `ret`; the control (the closure of the
+  exit condition and `L`'s phis) reads only constants. The control is
+  read by the checker's own line reader (`llvm_line`) and evaluated on
+  constants: `add`, `sub` (`nuw`, `nsw`), `icmp` (all predicates,
+  `samesign`), `zext` (`nneg`), each result cut to its width; a flag the
+  constants violate, any other instruction, more than 64 iterations, a
+  phi with other edges than one from the entry and one from `L`, a loop
+  value returned, a quoted name, a copy's name taken: refused by name.
+- **The claim** (the module documentation): for every run of the function
+  as rustc wrote it, the folded function has the same run — the same
+  loads and stores in the same order and the same result. The control
+  reads no input, so every run takes the same `n` iterations, and in
+  iteration `j` each control value is the constant the fold computed.
+  The exit is taken after exactly `n` iterations on every run, so no
+  block past the last iteration is made (no `Beyond`, nothing to prove
+  unreachable). The branches dropped are unconditional, each into a block
+  whose one predecessor it is.
+- **One block.** The fold writes one block (the host's shape). With more
+  blocks — `opt`'s fully unrolled text has two — `lift-struct` and
+  `lift-mem` prove but `lift` and `lift-sim` stay undecided: the stepped
+  store proof (`lift_store_plan`, #482) takes one block only (tested).
+- **Agreement with the lifter**: the Tier 1 test
+  `target32_fold::both_readers_fold_count_lengths_alike` checks the two
+  folds give the same text on both copies, the exit at 15, each near miss
+  and every function of the committed RV32IM fixtures. Over the scan's
+  functions on both targets, both folds change exactly the 2 RV32IM
+  copies and refuse none.
+- **Near misses** (the lifter's `near_misses_fold32`): the checker refuses
+  the exit at 17 (`an i8 access at byte 16 of %lengths`), at 65 (`a
+  constant trip count above 64`), `samesign` on `-16`, and a store into
+  `%lengths` at the counter's index (`an i16 access to %lengths of
+  another width`); it reads the step that reads a load as before.
+- **Mutants**, each killed by `target32_fold` (no solver): the fold stops
+  one iteration early; one late; the counter's constant off by one; the
+  fold on a loop with no store.
+- **Certificates** (`target32_fold::the_rv32im_count_lengths_is_certified`,
+  with Z3, from an empty cache), for both copies: `lift-struct` (3) with
+  its 4 lemmas (store bound 140, read-modify-write 195,628, `and` 914,
+  `zext` 914), `lift-sim` (6,145,558), `lift-mem` (19,932) and the
+  whole-run `lift` (95,023) prove, the kinds the host's lift has.
+- **Which certificates change**: none of an existing lift. Over the scan,
+  every host row and every lifted program of the 149 RV32IM and 146 host
+  lifts of main are byte-identical; only the 2 `count_lengths` rows
+  change (149 → 151 lifts on RV32IM).

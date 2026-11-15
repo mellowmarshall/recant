@@ -40,6 +40,7 @@ pub mod store;
 pub mod straight;
 pub mod table;
 pub mod target;
+pub mod trip_fold;
 pub mod trips;
 pub mod two64;
 pub(crate) mod two64_div;

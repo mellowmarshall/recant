@@ -21,12 +21,14 @@ mod target32_ir;
 
 use recant_backend::exec::Outcome;
 use recant_emu::machine::Dir as EmuDir;
+use recant_lift::Contract;
 use recant_lift::wrap::FUEL;
 use recant_lift::{Error, lift, lift_with};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
+use recant_workloads::huffman;
 use recant_workloads::inflate::LENGTH_BASE;
-use target32_ir::{KERNELS32, LENGTH_INDEX, OTHERS32, near_misses32, near_misses64};
+use target32_ir::{COUNT_LENGTHS, KERNELS32, LENGTH_INDEX, OTHERS32, near_misses32, near_misses64};
 
 /// The symbol of the function whose `define` line holds `at`.
 fn symbol(ir: &str, at: &str) -> String {
@@ -307,4 +309,227 @@ fn near_misses_of_the_phi_of_constants_are_refused() {
             Err(e) => panic!("{}: {e}", nm.what),
         }
     }
+}
+
+/// The arrays fixture's `huffman` module as a crate of its own
+/// (`target32_ir::huffman_crate`), compiled now for RV32IM (#540).
+fn huffman32() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-workloads/src");
+        let src = std::path::Path::new(root)
+            .canonicalize()
+            .expect("the source");
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("target32-huffman-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tmpdir");
+        let lib = dir.join("lib.rs");
+        let text = target32_ir::huffman_crate(src.to_str().expect("utf8"));
+        std::fs::write(&lib, text).expect("write the crate root");
+        let target = "riscv32im-unknown-none-elf";
+        let ir = ir::compile_crate_for(lib.to_str().expect("utf8"), "arrays", 0, target);
+        std::fs::remove_dir_all(&dir).ok();
+        ir
+    })
+}
+
+/// RV32IM's `count_lengths` of `ir`, in a module of its own.
+fn count_lengths32(ir: &str) -> (String, String) {
+    let sym = symbol(ir, COUNT_LENGTHS);
+    let (_, m) = target32_ir::small_modules(ir)
+        .into_iter()
+        .find(|(s, _)| *s == sym)
+        .expect("the function");
+    (sym, m)
+}
+
+/// The inputs: RFC 1951's fixed lengths (all 8), the lengths 0 to 15, all
+/// 15 with counts near the top, and a sweep.
+fn count_inputs() -> Vec<([u8; 16], [u16; 16])> {
+    let mut v = vec![
+        ([8; 16], [0; 16]),
+        (core::array::from_fn(|i| i as u8), [0; 16]),
+        ([15; 16], core::array::from_fn(|i| 0xfff0 + i as u16)),
+    ];
+    let mut x = 540u32;
+    for _ in 0..4 {
+        let mut next = || {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            x
+        };
+        let lengths = core::array::from_fn(|_| (next() >> 24) as u8);
+        let counts = core::array::from_fn(|_| (next() >> 16) as u16);
+        v.push((lengths, counts));
+    }
+    v
+}
+
+/// RV32IM's `count_lengths`, both copies (the workloads', in the crate of
+/// `deflate32`; the arrays fixture's, `huffman32`), lifts by the trip
+/// fold (#540): no loop is left (no unrolled statement, no header), and
+/// the program has the host's shape: `lengths` and `counts` as 32 words
+/// of data memory, `counts` written with its shadow at words 32 to 48,
+/// 16 byte loads and 16 narrow read-modify-writes, no history word. On
+/// each input the program equals the workload's function, forward and
+/// backward, on the R-MIR interpreter and the backend's emulator.
+#[test]
+fn the_rv32im_count_lengths_lifts_by_the_trip_fold() {
+    for ir in [deflate32(), huffman32()] {
+        let (sym, m) = count_lengths32(ir);
+        let l = lift(&m, &sym).unwrap_or_else(|e| panic!("{e}"));
+        assert!(l.unrolled.is_empty() && l.headers.is_empty(), "{sym}");
+        assert_eq!(l.inputs, [[8; 16].as_slice(), &[16; 16]].concat());
+        assert_eq!(l.contract, Contract::Copy);
+        let w = l.memory.as_ref().expect("the data memory");
+        assert_eq!(w.memory.arrays[1].shadow, Some(32));
+        assert_eq!((w.msize(), w.memory.words.len()), (48, 32));
+        let text = recant_syntax::print::print(&l.program);
+        assert_eq!(text.matches("<=> m[").count(), 2 * (16 + 2 * 16));
+        assert_eq!(text.matches("^= m[").count(), 16);
+        let history = recant_lift::walk::Role::History;
+        assert_eq!(l.roles.iter().filter(|r| **r == history).count(), 0);
+        for (lengths, counts) in count_inputs() {
+            let mut want = counts;
+            huffman::count_lengths(&lengths, &mut want);
+            runs_as(&l, &lengths, &counts, &want);
+        }
+    }
+}
+
+/// The lift `l` of a `count_lengths` (copy contract) runs from `lengths`
+/// and `counts` to `want` in `counts`, forward and backward, on the R-MIR
+/// interpreter and on the backend's emulator.
+fn runs_as(l: &recant_lift::Lifted, lengths: &[u8; 16], counts: &[u16; 16], want: &[u16; 16]) {
+    let w = l.memory.as_ref().expect("the data memory");
+    let c = recant_mir::wf::check(&w.module).expect("checked");
+    let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    let vars = w.module.vars.len();
+    let mut mem: Vec<u32> = lengths.iter().map(|x| u32::from(*x)).collect();
+    mem.extend(counts.iter().map(|x| u32::from(*x)));
+    mem.extend((0..16).map(|i| 0x9e37_79b9u32.rotate_left(i)));
+    let mut start = w.store(l, &[]);
+    start.extend_from_slice(&mem[..w.msize() as usize]);
+    let mut end = start.clone();
+    // each stored word, in word order, is the next word of `want`
+    let mut stored = want.iter();
+    for (word, x) in w.memory.words.iter().zip(&w.inputs) {
+        let a = w.memory.address(word) as usize;
+        end[*x] = start[vars + a];
+        if word.stored {
+            end[vars + a] = u32::from(*stored.next().expect("16 stored words"));
+        }
+    }
+    assert!(stored.next().is_none(), "16 stored words");
+    assert_eq!(run(&c, Dir::Forward, FUEL, 64, &start), Ok(end.clone()));
+    assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
+    for (from, to, dir) in [
+        (&start, &end, EmuDir::Forward),
+        (&end, &start, EmuDir::Backward),
+    ] {
+        match b.run(b.load(from, dir), 1_000_000) {
+            Outcome::Done(got) => assert_eq!(&got, to, "{dir:?}"),
+            o => panic!("{dir:?}: {o:?}"),
+        }
+    }
+}
+
+/// The lifter's fold (`recant_lift::trip_fold`) of RV32IM's
+/// `count_lengths`: one block, `start`, with 16 copies of the loop's 8
+/// lines that are not control, the counter a constant in each
+/// (`getelementptr ... %lengths, i32 j`), then the exit block's `ret`. With the exit compared with 15
+/// the fold writes 15 copies, and the lifter reads 15 byte inputs. Each
+/// near miss (`target32_ir::near_misses_fold32`, the checker's test reads
+/// them too) is refused by name.
+#[test]
+fn the_trip_fold_writes_16_copies_and_refuses_its_near_misses() {
+    let ir = deflate32();
+    let folded = {
+        let (h, b) = body_at(ir, COUNT_LENGTHS);
+        recant_lift::trip_fold::fold(&h, &b)
+    }
+    .expect("folds")
+    .expect("a loop");
+    let text: Vec<&str> = folded.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(
+        text.iter()
+            .filter(|l| l.trim_start().starts_with("store "))
+            .count(),
+        16
+    );
+    assert_eq!(text.iter().filter(|l| l.contains(" = phi ")).count(), 0);
+    for j in 0..16 {
+        let gep = format!("ptr %lengths, i32 {j}");
+        assert_eq!(
+            text.iter().filter(|l| l.ends_with(&gep)).count(),
+            1,
+            "{gep}"
+        );
+    }
+    // one block: `start`'s lines, the copies, then `bb6`'s `ret void`
+    assert_eq!(text.iter().filter(|l| l.ends_with(':')).count(), 1);
+    assert!(!text.iter().any(|l| l.trim_start().starts_with("br ")));
+    assert_eq!(text[text.len() - 2..], ["  ret void", "}"]);
+    assert!(text.contains(&"  %u15._0.i = add i16 %u15._14, 1"));
+    let fifteen = target32_ir::exit_at_15(ir);
+    let f15 = {
+        let (h, b) = body_at(&fifteen, COUNT_LENGTHS);
+        recant_lift::trip_fold::fold(&h, &b)
+    }
+    .expect("folds")
+    .expect("a loop");
+    let stores = f15
+        .iter()
+        .filter(|(_, l)| l.trim_start().starts_with("store "))
+        .count();
+    assert_eq!(stores, 15);
+    let (sym, m15) = count_lengths32(&fifteen);
+    let l15 = lift(&m15, &sym).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(l15.inputs, [[8; 15].as_slice(), &[16; 16]].concat());
+    // the index of `counts` the counter: `counts[j] += 1` for each `j`
+    let at_counter = target32_ir::counts_at_counter(ir);
+    let (sym, m) = count_lengths32(&at_counter);
+    let l = lift(&m, &sym).unwrap_or_else(|e| panic!("{e}"));
+    for (lengths, counts) in count_inputs() {
+        let want = core::array::from_fn(|j| counts[j].wrapping_add(1));
+        runs_as(&l, &lengths, &counts, &want);
+    }
+    let misses = target32_ir::near_misses_fold32(ir);
+    assert_eq!(misses.len(), 5);
+    for nm in misses {
+        match lift(&nm.ir, &symbol(&nm.ir, nm.at)) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e @ Error::Unsupported { .. }) => {
+                assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what)
+            }
+            Err(e) => panic!("{}: {e}", nm.what),
+        }
+    }
+    // a loop with a constant trip count and no store is not folded
+    let (h, b) = body_at(&target32_ir::no_store(ir), COUNT_LENGTHS);
+    assert_eq!(recant_lift::trip_fold::fold(&h, &b), Ok(None));
+    // a loop with no store, or one whose exit reads a parameter, is read
+    // as before (`arrays::refused_loop_store`'s refusal is pinned by
+    // tests/arrays.rs)
+    for (_, m) in target32_ir::small_modules(KERNELS32) {
+        let (h, b) = body_at(&m, "");
+        assert_eq!(recant_lift::trip_fold::fold(&h, &b), Ok(None));
+    }
+}
+
+/// The `define` line of the function of `ir` whose `define` line holds
+/// `at`, and its lines after it, to its `}`, numbered as in `ir`.
+fn body_at(ir: &str, at: &str) -> (String, Vec<(usize, String)>) {
+    let lines: Vec<&str> = ir.lines().collect();
+    let d = lines
+        .iter()
+        .position(|l| l.starts_with("define ") && l.contains(at))
+        .expect("the function");
+    let end = d
+        + 2
+        + lines[d + 1..]
+            .iter()
+            .position(|l| l.starts_with('}'))
+            .expect("}");
+    let body = (d + 2..).zip(lines[d + 1..end].iter().map(|l| l.to_string()));
+    (lines[d].to_string(), body.collect())
 }

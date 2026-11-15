@@ -1084,3 +1084,91 @@ different picture:
   gate refuses `load i64` of a `usize` field, a `load i32` on RV32IM).
 - **Left** (#525): `huffman::count_lengths` on RV32IM (a run-time store
   in a loop, #51), the default target, the other items of #525.
+
+## The trip fold: a 16-trip loop with a store on RV32IM (#540)
+
+Slice of #51 (an item of #525). At `-C opt-level=1` LLVM unrolls
+`huffman::count_lengths` (`for i in 0..16`) on x86-64 and keeps the
+loop on RV32IM: one block `bb7`, two counter phis
+(`%spec.select7 = phi [1, %start], ...`, `%iter = phi [0, %start],
+[%spec.select7, %bb7]`), the step `add nuw %spec.select7, zext (icmp
+samesign ult %spec.select7, 16)`, a load of `lengths[%iter]` and a
+read-modify-write of `counts` at a run-time index. The memory reading
+refused the counter's index (bounded by nothing) before any loop rule ran.
+
+- **The fold** (`trip_fold`, 430 code lines). Before `memory` reads the
+  function, a function of exactly three blocks — the entry block holding
+  only `br label %L`, a block `L` that branches to itself and holds a
+  `store`, and the exit block holding only a `ret` — whose loop control
+  (the closure of the exit condition and `L`'s phis) is a function of
+  constants, is run on its constants (rule 1 of `bound`, at most 64
+  iterations) and written out as one block: the copies of `L`'s lines that
+  are not control, each control value its constant in that iteration,
+  each other value `%v` named `%u<j>.v` in copy `j > 0`, then the `ret`.
+  The fold runs on a 32-bit target (RV32IM) only: x86-64's LLVM unrolls
+  such loops itself, and the host's reading stays as it was (the stores
+  tests pin its refusal of a synthetic 4-trip loop with a store).
+  This is the host's shape: each load of `%lengths` is at a constant
+  offset (an input word), the 16 read-modify-writes are straight-line
+  (`rmw`, #387/#482), and no loop, mark or header is left. The folded
+  lines are numbered as a text of their own (`memory` names a store
+  `store@<line>`, so each copy needs a line of its own). Every other
+  function is read as before.
+- **Refused by name** inside that shape: a control instruction other than
+  `add`/`sub` (`nuw`, `nsw`), `icmp` (`samesign`), `zext` (`nneg`); a flag
+  the constants violate (a poison control value); more than 64
+  iterations; a phi with other edges than one from the entry block and one
+  from `L`; a value of `L` returned; a quoted name; a copy's name taken.
+- **The checker** folds by its own code (recant-smt `llvm_trip_fold`, no
+  code shared). A Tier 1 test checks that both give the same text on both
+  copies, on the exit compared with 15, on each near miss, and on every
+  function of the committed fixtures. Over the scan's 912 host and 900
+  RV32IM functions, both folds change exactly the 2 RV32IM
+  `count_lengths` and refuse none.
+- **Near misses** (`target32_ir::near_misses_fold32`, both readers): the
+  exit compared with 17 (copy 16 loads byte 16: `an i8 access at byte 16
+  of %lengths`), with 65 (`a constant trip count above 64`), with `-16`
+  under `samesign` (`samesign that the constants violate`); a store into
+  `%lengths` at the counter's index (`accesses of two widths`); the step
+  a data value (no fold, read as before: the counter bounded by nothing).
+  Agreements: the exit compared with 15 folds 15 copies on both readers
+  (15 byte inputs); the index of `counts` the counter lifts on both (the
+  host's constant-index store: `counts[j] += 1`, run equal on the
+  interpreter and the emulator); the store made a value no line reads is
+  folded by neither.
+- **Mutants**, each killed by Tier 1 tests (`target32`, and recant-smt's
+  `target32_fold`), 4 per reader: the fold stops one iteration early; one
+  late; the counter's constant off by one; the fold on a loop with no
+  store.
+- **Runs**: both copies (the workloads', in the crate of `deflate`; the
+  arrays fixture's, its `huffman` module as a crate) equal the workload's
+  function on 7 inputs, forward and backward, on the interpreter and the
+  emulator (Tier 1, 0.8 s for the test file); on the three machines
+  (`tests/target32_machines.rs`, 119 lifts).
+- **The LLVM oracle**: `opt` (LLVM 23.1.1) `-passes=loop-unroll-full
+  -unroll-threshold=100000 -unroll-full-max-count=64` on the real RV32IM
+  IR gives two blocks (`start` branches to `bb7`, which returns). Both
+  readers lift it; its lifted program is the fold's line for line (275
+  lines) once the LLVM names in the variable names are dropped, and 64
+  random inputs give equal memory and outputs on the interpreter. Against
+  the host's lift (243 lines) the fold's program has one more copy per
+  iteration and direction: RV32IM's `zext` to `i32` is an instruction of
+  its own, the host's `zext` to `i64` part of the access.
+- **Certificates** (recant-smt `tests/certs/target32_fold.rs`, from an
+  empty cache): the 4 `lift-struct` lemmas (store bound 140,
+  read-modify-write 195,628, `and` 914, `zext` 914), `lift-struct` (3),
+  `lift-sim` (6,145,558), `lift-mem` (19,932) and the whole-run `lift`
+  (95,023) prove for both copies: the host's 4 kinds. A shape of more
+  blocks (`opt`'s two; a first version of the fold that kept the three)
+  proves `lift-struct` and `lift-mem` but leaves `lift` and `lift-sim`
+  undecided (tested on both): the stepped store proof (recant-smt
+  `lift_store_plan`, #482) reads one block only.
+- **Pins**: the scan, 149 → 151 lifts on RV32IM (only the 2 rows change),
+  every host row byte-identical; the lifted programs of the other 149
+  RV32IM and 146 host lifts byte-identical. `arrays::refused_loop_store`
+  keeps its refusal (its exit compares with a parameter). The machine
+  test runs 119 lifts (117 before).
+- **One target only**: on the host only, none. On RV32IM only, the 5 of
+  #539 (`deflate::length_index`, `TrustedRandomAccessNoCoerce::size` ×3,
+  `qconv::Conv2dParams::output_size`).
+- **Left** (#525): the default target and the other items of #525.

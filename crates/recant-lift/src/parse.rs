@@ -161,6 +161,12 @@ pub(crate) fn read(
     // function, and each module line it depends on, before any reading
     crate::gate::function(ir, start + 1, body_lines, target)
         .map_err(|(n, e)| r.unsupported(n, e))?;
+    // the local arrays and copies rewritten (`crate::local`, #503) and a
+    // loop folded (`crate::trip_fold`, #540), before any reading
+    let local = crate::local::rewrite(body_lines[0], &body_lines[1..], start + 2, target);
+    let folded = crate::trip_fold::of(&local, body_lines[0], target);
+    let folded_text = crate::trip_fold::text(body_lines[0], &folded);
+    let body_lines = folded_text.as_deref().unwrap_or(body_lines);
     let body = body_lines.join("\n");
     let mut mem = crate::memory::Reading::new(ir, &body, slices);
     let params = r.signature(start + 1, lines[start], &mut mem);
@@ -175,12 +181,12 @@ pub(crate) fn read(
     let mut open: Option<Open> = None;
     let mut instructions = 0;
     let mut end = None;
-    // the local arrays and copies rewritten first (`crate::local`, #503)
-    let local = crate::local::rewrite(body_lines[0], &body_lines[1..], start + 2, target);
     if let Some((line, why)) = &local.refused {
         return Err(r.unsupported(*line, why.clone()));
     }
-    for (line, raw) in local.lines.iter() {
+    let read_lines = folded.map_err(|(n, why)| r.unsupported(n, why))?;
+    let read_lines = read_lines.unwrap_or_else(|| local.lines.clone());
+    for (line, raw) in read_lines.iter() {
         let line = *line;
         // the line as LLVM's grammar reads it: a tail of anything but
         // metadata attachments is refused (`crate::line`, #503)

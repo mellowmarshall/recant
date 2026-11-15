@@ -86,22 +86,38 @@ fn the_rv32im_kernels_lift_with_the_existing_forms() {
     assert!(wrap.is_err_and(|e| e.contains("type `i64`")));
 }
 
-/// The suite's, gaps' and outputs' RV32IM IR: 59, 14 and 4 functions lift
-/// (the host: 61, 14 and 4); the two of the suite that lift on the host
-/// only are refused by name.
+/// The suite's, gaps' and outputs' RV32IM IR: 61, 14 and 4 functions lift,
+/// as on the host. #477's pointer-iterator form lifts on RV32IM (#536):
+/// its offsets are 32-bit words there.
 #[test]
 fn the_rv32im_suite_gaps_and_outputs_lift_with_the_existing_forms() {
     let counts: Vec<(&str, usize)> = OTHERS32.iter().map(|(n, ir)| (*n, lifts(ir))).collect();
-    assert_eq!(counts, [("suite", 59), ("gaps", 14), ("outputs", 4)]);
-    // the pointer-iterator form reads x86-64's 64-bit offsets, refused by
-    // name on a 32-bit target
+    assert_eq!(counts, [("suite", 61), ("gaps", 14), ("outputs", 4)]);
     let suite = OTHERS32[0].1;
-    for at in ["7adler326update(", "7adler328checksum("] {
-        let e = lifted(suite, &symbol(suite, at)).expect_err(at);
-        assert!(
-            e.contains("pointer-iterator values over a slice on a 32-bit target"),
-            "{e}"
-        );
+    for at in [target32_ir::UPDATE, target32_ir::CHECKSUM] {
+        let slices = lifted(suite, &symbol(suite, at));
+        assert_eq!(slices, Ok(vec!["data.0".to_string()]), "{at}");
+    }
+}
+
+/// The near misses of #477's form on RV32IM (#536): each refused by name,
+/// with `%data.0` placed; the function as rustc wrote it lifts.
+#[test]
+fn near_misses_of_the_32_bit_pointer_form_are_refused() {
+    let suite = OTHERS32[0].1;
+    let caps = [("data.0", 8)];
+    let sym = symbol(suite, target32_ir::UPDATE);
+    assert!(lift_with(suite, &sym, &caps).is_ok(), "as rustc wrote it");
+    let misses = target32_ir::near_misses_ptr32();
+    assert_eq!(misses.len(), 3);
+    for nm in misses {
+        match lift_with(&nm.ir, &sym, &caps) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e @ Error::Unsupported { .. }) => {
+                assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what)
+            }
+            Err(e) => panic!("{}: {e}", nm.what),
+        }
     }
 }
 

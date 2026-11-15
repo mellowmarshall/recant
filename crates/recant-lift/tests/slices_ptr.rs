@@ -34,26 +34,38 @@ fn suite_ir() -> &'static str {
 
 fn workloads_adler_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("workloads-adler32-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("tmpdir");
-        let src = dir.join("lib.rs");
-        let adler_path = Path::new(WORKLOADS)
-            .parent()
-            .expect("src")
-            .join("adler32.rs")
-            .canonicalize()
-            .expect("adler32.rs");
-        std::fs::write(
-            &src,
-            format!("#![no_std]\n#[path = {:?}]\npub mod adler32;\n", adler_path),
-        )
-        .expect("write wrapper");
-        let text = ir::compile_crate(src.to_str().expect("utf8"), "workloads", 0);
-        std::fs::remove_dir_all(&dir).ok();
-        text
-    })
+    IR.get_or_init(|| workloads_adler_for(recant_lift::llvm::RUSTC_TARGET))
+}
+
+/// The suite's RV32IM IR (committed, `recant-lift-kernels/ir32`).
+const SUITE32: &str = include_str!("../../recant-lift-kernels/ir32/suite.ll");
+
+/// The workloads' `adler32` module compiled for RV32IM (#536).
+fn workloads_adler_ir32() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| workloads_adler_for("riscv32im-unknown-none-elf"))
+}
+
+/// The workloads' `adler32.rs` as a crate of its own, compiled for `target`.
+fn workloads_adler_for(target: &str) -> String {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("workloads-adler32-{target}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tmpdir");
+    let src = dir.join("lib.rs");
+    let adler_path = Path::new(WORKLOADS)
+        .parent()
+        .expect("src")
+        .join("adler32.rs")
+        .canonicalize()
+        .expect("adler32.rs");
+    std::fs::write(
+        &src,
+        format!("#![no_std]\n#[path = {:?}]\npub mod adler32;\n", adler_path),
+    )
+    .expect("write wrapper");
+    let text = ir::compile_crate_for(src.to_str().expect("utf8"), "workloads", 0, target);
+    std::fs::remove_dir_all(&dir).ok();
+    text
 }
 
 fn construct_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> String {
@@ -160,6 +172,74 @@ fn all_copies_of_adler32_update_and_checksum_lift_and_run() {
                     &mem,
                     adler32::update(seed, &rfc[..len]),
                 );
+            }
+        }
+    }
+}
+
+/// RV32IM's copies of `adler32::update` and `adler32::checksum` (#536):
+/// the form's offsets are 32-bit words there (the module's `i32` indexes),
+/// each copy lifts with `%data.0` placed, and the lifts run equal to the
+/// Rust functions at capacities 1, 8 and 9, every length up to the
+/// capacity, forward and backward on the interpreter and the emulator
+/// (one backend program per lift).
+#[test]
+fn rv32im_copies_of_adler32_lift_and_run() {
+    let rfc = b"Wikipedia";
+    for (ir_text, prefix) in [(workloads_adler_ir32(), "workloads"), (SUITE32, "suite")] {
+        assert!(ir_text.contains("target triple = \"riscv32\""), "{prefix}");
+        for cap in [1u32, 8, 9] {
+            let caps = [("data.0", cap)];
+            let path = |f: &str| format!("{prefix}::adler32::{f}");
+            let lu = lift_with(ir_text, &path("update"), &caps).expect("update");
+            let lc = lift_copy_with(ir_text, &path("checksum"), &caps).expect("checksum");
+            let (mut runs_u, mut runs_c) = (Vec::new(), Vec::new());
+            for len in 0..=cap as usize {
+                let mut mem = vec![0xa5u32; cap as usize];
+                for (m, b) in mem.iter_mut().zip(&rfc[..len]) {
+                    *m = u32::from(*b);
+                }
+                runs_c.push((
+                    vec![len as u32],
+                    mem.clone(),
+                    adler32::checksum(&rfc[..len]),
+                ));
+                for seed in [1u32, 0xfff0_fff0, 0x11e6_0398] {
+                    let want = adler32::update(seed, &rfc[..len]);
+                    runs_u.push((vec![seed, len as u32], mem.clone(), want));
+                }
+            }
+            check_runs(&lu, &runs_u);
+            check_runs(&lc, &runs_c);
+        }
+    }
+}
+
+/// [`check_run`]'s checks of `l` on each `(args, mem, want)` of `runs`,
+/// with one backend program for all of them.
+fn check_runs(l: &Lifted, runs: &[(Vec<u32>, Vec<u32>, u32)]) {
+    let w = l.memory.as_ref().expect("wrapped data memory");
+    let c = recant_mir::wf::check(&w.module).expect("checked");
+    let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    for (args, mem, want) in runs {
+        let mut start = w.store(l, args);
+        start.extend_from_slice(mem);
+        let mut end = start.clone();
+        for (word, x) in w.memory.words.iter().zip(&w.inputs) {
+            if l.contract == Contract::Copy {
+                end[*x] = mem[w.memory.address(word) as usize];
+            }
+        }
+        end[l.outputs[0]] = *want;
+        assert_eq!(run(&c, Dir::Forward, FUEL, 64, &start), Ok(end.clone()));
+        assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
+        for (from, to, dir) in [
+            (&start, &end, EmuDir::Forward),
+            (&end, &start, EmuDir::Backward),
+        ] {
+            match b.run(b.load(from, dir), 2_000_000) {
+                EmuOutcome::Done(m) => assert_eq!(&m, to, "{dir:?}"),
+                o => panic!("{dir:?}: {o:?}"),
             }
         }
     }

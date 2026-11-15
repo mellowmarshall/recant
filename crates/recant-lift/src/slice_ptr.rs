@@ -1,6 +1,13 @@
 //! Pointer-iterator SSA values over placed read-only slices (#477):
 //! `getelementptr`, `phi ptr`, `icmp eq`/`ne ptr`, and `load` lowered to
-//! bounded 64-bit element offsets on a unique slice base provenance.
+//! bounded element offsets on a unique slice base provenance.
+//!
+//! An offset has the width of the target's `getelementptr` index
+//! (`crate::target`, #536): 64 bits on x86-64 (`i64` indexes, `zext ... to
+//! i64`), 32 bits on RV32IM (`i32` indexes, `zext ... to i32`). A pointer
+//! value is its base's address plus its offset; within one slice of at most
+//! `2^(w-1)` bytes (`crate::slice`) the offset does not wrap, so the
+//! comparison `icmp eq ptr` is the comparison of the offsets.
 //!
 //! Activated only when slice capacities are present and the function body
 //! contains a `phi ptr` or pointer `icmp`, leaving every other function's
@@ -9,11 +16,8 @@
 use crate::error::Error;
 use crate::llvm::{Bin, Inst, Op, Operand, Phi, Pred};
 use crate::parse::{FLAGS, Open, Reader, parts};
+use crate::target::Target;
 use std::collections::{HashMap, HashSet};
-
-/// Why the form is refused on a 32-bit target (#511): its element offsets
-/// are 64-bit values read from x86-64's `i64` indexes.
-pub(crate) const POINTERS_32: &str = "pointer-iterator values over a slice on a 32-bit target (the form reads x86-64's 64-bit offsets)";
 
 /// Slice-pointer provenance state for a function body.
 #[derive(Debug, Default)]
@@ -22,7 +26,10 @@ pub(crate) struct State {
     bases: HashSet<String>,
     slice_names: HashMap<usize, String>,
     prov: HashMap<String, (usize, u32)>,
-    zext64: HashSet<String>,
+    /// The `zext` values to the index type: run-time indexes of `crate::memory`.
+    zext: HashSet<String>,
+    /// The width of an offset: the target's index width (64 or 32).
+    width: u32,
 }
 
 impl State {
@@ -38,9 +45,7 @@ impl State {
         if slice_arrays.is_empty() || !uses_ptr_ssa(body_lines) {
             return Ok(Self::default());
         }
-        if r.target.index_bits() != 64 {
-            return Err(r.unsupported(def_line, POINTERS_32.to_string()));
-        }
+        let index = r.target.index();
         let mut bases = HashSet::new();
         let mut slice_names = HashMap::new();
         let mut prov = HashMap::new();
@@ -49,7 +54,7 @@ impl State {
             slice_names.insert(*arr, name.clone());
             prov.insert(name.clone(), (*arr, *eb));
         }
-        let mut zext64 = HashSet::new();
+        let mut zext = HashSet::new();
         let mut geps = Vec::new();
         let mut phis = Vec::new();
         for (k, raw) in body_lines.iter().enumerate().skip(1) {
@@ -65,8 +70,11 @@ impl State {
             let name = lhs[1..].trim_matches('"').to_string();
             let rhs = rhs.trim();
             let (op, rest) = rhs.split_once(' ').unwrap_or((rhs, ""));
-            if op == "zext" && rest.trim_end().ends_with(" to i64") {
-                zext64.insert(name);
+            if op == "zext"
+                && let Some(to) = rest.trim_end().rsplit_once(" to ")
+                && to.1 == index
+            {
+                zext.insert(name);
             } else if op == "getelementptr" {
                 geps.push((line, name, rest.to_string()));
             } else if op == "phi" && is_phi_ptr(rest) {
@@ -80,8 +88,8 @@ impl State {
                 if prov.contains_key(name) {
                     continue;
                 }
-                if let Some((base, idx_loc)) = gep_base_and_idx(rest)
-                    && !(bases.contains(base) && idx_loc.is_some_and(|ix| zext64.contains(ix)))
+                if let Some((base, idx_loc)) = gep_base_and_idx(rest, r.target)
+                    && !(bases.contains(base) && idx_loc.is_some_and(|ix| zext.contains(ix)))
                     && let Some(&info) = prov.get(base)
                 {
                     prov.insert(name.clone(), info);
@@ -158,7 +166,8 @@ impl State {
             bases,
             slice_names,
             prov,
-            zext64,
+            zext,
+            width: r.target.index_bits(),
         })
     }
 
@@ -197,7 +206,7 @@ impl State {
                     .collect();
                 b.phis.push(Phi {
                     name,
-                    width: 64,
+                    width: self.width,
                     incoming,
                     line,
                 });
@@ -223,15 +232,18 @@ impl State {
                 })?;
                 let base_loc = ptr_local(base)
                     .ok_or_else(|| r.syntax(line, "expected `%base` pointer operand"))?;
-                let k_val = k.trim().strip_prefix("i64 ").ok_or_else(|| {
+                let k_val = r.target.after_index(k.trim()).ok_or_else(|| {
                     r.unsupported(
                         line,
-                        format!("`getelementptr` index `{k}` on slice `%{sname}` (expected `i64`)"),
+                        format!(
+                            "`getelementptr` index `{k}` on slice `%{sname}` (expected `{}`)",
+                            r.target.index()
+                        ),
                     )
                 })?;
                 let step = if let Some(loc) = k_val.trim().strip_prefix('%') {
                     let loc = loc.trim_matches('"');
-                    if self.zext64.contains(loc) {
+                    if self.zext.contains(loc) {
                         return Err(r.unsupported(
                             line,
                             format!(
@@ -273,8 +285,8 @@ impl State {
                 };
                 b.insts.push(Inst {
                     name,
-                    width: 64,
-                    arg_width: 64,
+                    width: self.width,
+                    arg_width: self.width,
                     op: Op::Bin(Bin::Add, self.off(base_loc), step),
                     line,
                 });
@@ -322,7 +334,7 @@ impl State {
                         b.insts.push(Inst {
                             name,
                             width: 1,
-                            arg_width: 64,
+                            arg_width: self.width,
                             op: Op::Icmp(p, self.off(n1), self.off(n2)),
                             line,
                         });
@@ -357,7 +369,7 @@ impl State {
                 b.insts.push(Inst {
                     name,
                     width: w,
-                    arg_width: 64,
+                    arg_width: self.width,
                     op: Op::Load(arr, 0, self.off(q)),
                     line,
                 });
@@ -439,13 +451,12 @@ fn ptr_local(s: &str) -> Option<&str> {
         .map(|q| q.trim_matches('"'))
 }
 
-fn gep_base_and_idx(rest: &str) -> Option<(&str, Option<&str>)> {
+fn gep_base_and_idx(rest: &str, target: Target) -> Option<(&str, Option<&str>)> {
     let ps = parts(strip_gep_flags(rest));
     let base = ptr_local(ps.get(1)?)?;
     let idx = if ps.len() == 3 {
-        ps[2]
-            .trim()
-            .strip_prefix("i64")
+        target
+            .after_index(ps[2].trim())
             .and_then(|s| s.trim().strip_prefix('%'))
             .map(|s| s.trim_matches('"'))
     } else {

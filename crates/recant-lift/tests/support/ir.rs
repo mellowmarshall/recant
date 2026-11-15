@@ -21,11 +21,20 @@ pub fn compile(debuginfo: u8) -> String {
 /// The IR of the crate whose root is `source`, compiled as the crate
 /// `name` with `-C debuginfo=<debuginfo>`.
 pub fn compile_crate(source: &str, name: &str, debuginfo: u8) -> String {
+    compile_crate_for(source, name, debuginfo, recant_lift::llvm::RUSTC_TARGET)
+}
+
+/// [`compile_crate`] for the target `target` (#536: RV32IM's
+/// `riscv32im-unknown-none-elf`, which `rust-toolchain.toml` lists).
+pub fn compile_crate_for(source: &str, name: &str, debuginfo: u8, target: &str) -> String {
     // a directory of its own per call: two crates of one name may compile
     // at once in one test binary (recant-smt's `two64` and `two64_div`)
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tag = format!("lift-ir-{name}-{}-{debuginfo}-{n}", std::process::id());
+    let tag = format!(
+        "lift-ir-{name}-{target}-{}-{debuginfo}-{n}",
+        std::process::id()
+    );
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(tag);
     std::fs::create_dir_all(&dir).expect("temporary directory");
     let out = dir.join(format!("{name}.ll"));
@@ -38,7 +47,7 @@ pub fn compile_crate(source: &str, name: &str, debuginfo: u8) -> String {
         .current_dir(root)
         .arg("--crate-type=lib")
         .args(["--crate-name", name, "--emit=llvm-ir"])
-        .args(["--target", recant_lift::llvm::RUSTC_TARGET])
+        .args(["--target", target])
         .args(recant_lift::llvm::RUSTC_FLAGS)
         .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
         .arg(&out)

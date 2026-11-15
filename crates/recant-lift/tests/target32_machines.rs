@@ -6,7 +6,9 @@
 //! the same store on the three machines, each backward run give the start
 //! back, and the results (the result words and the data memory) must be
 //! those of the host lift of the same function on the interpreter, which
-//! the host tests hold equal to the workload's own function. Run it with
+//! the host tests hold equal to the workload's own function. The
+//! workloads' `adler32` module (#536) is compiled now for both targets.
+//! Run it with
 //! `cargo test -p recant-lift --test target32_machines -- --ignored`.
 
 #[path = "support/edit.rs"]
@@ -190,27 +192,55 @@ fn bend_runs(l: &Lifted, starts: &[Vec<u32>], ends: &[Vec<u32>]) -> (Vec<Exec>, 
     (execs, want)
 }
 
+/// The workloads' `adler32.rs` as a crate of its own, compiled now for
+/// `target` (#536: its RV32IM IR is not committed).
+fn workloads_adler(target: &str) -> String {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-workloads/src");
+    let adler = std::path::Path::new(root)
+        .join("adler32.rs")
+        .canonicalize()
+        .expect("adler32.rs");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("machines-adler32-{target}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tmpdir");
+    let src = dir.join("lib.rs");
+    let text = format!("#![no_std]\n#[path = {adler:?}]\npub mod adler32;\n");
+    std::fs::write(&src, text).expect("write wrapper");
+    let ir = ir::compile_crate_for(src.to_str().expect("utf8"), "workloads", 0, target);
+    std::fs::remove_dir_all(&dir).ok();
+    ir
+}
+
 /// The fixture crate `name`'s host IR (compiled now) and RV32IM IR
-/// (committed).
-fn modules() -> Vec<(&'static str, String, &'static str)> {
+/// (committed), and the workloads' `adler32` module on both (compiled now).
+fn modules() -> Vec<(&'static str, String, String)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
     let src = |p: &str| format!("{root}/{p}");
     vec![
-        ("kernels", ir::ir().to_string(), target32_ir::KERNELS32),
+        (
+            "workloads",
+            workloads_adler(recant_lift::llvm::RUSTC_TARGET),
+            workloads_adler("riscv32im-unknown-none-elf"),
+        ),
+        (
+            "kernels",
+            ir::ir().to_string(),
+            target32_ir::KERNELS32.into(),
+        ),
         (
             "suite",
             ir::compile_crate(&src("recant-lift-suite/src/lib.rs"), "suite", 0),
-            target32_ir::OTHERS32[0].1,
+            target32_ir::OTHERS32[0].1.into(),
         ),
         (
             "gaps",
             ir::compile_crate(&src("recant-lift-kernels/src/gaps.rs"), "gaps", 0),
-            target32_ir::OTHERS32[1].1,
+            target32_ir::OTHERS32[1].1.into(),
         ),
         (
             "outputs",
             ir::compile_crate(&src("recant-lift-kernels/src/outputs.rs"), "outputs", 0),
-            target32_ir::OTHERS32[2].1,
+            target32_ir::OTHERS32[2].1.into(),
         ),
     ]
 }
@@ -221,7 +251,7 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
     let core = include_str!("../../../spec/core/core.bend");
     let (mut rows, mut fails) = (Vec::new(), Vec::new());
     for (name, host, rv32) in modules() {
-        for (sym, small) in target32_ir::small_modules(rv32) {
+        for (sym, small) in target32_ir::small_modules(&rv32) {
             // `TARGET32_ONLY`: run only the symbols holding one of its words
             let only = std::env::var("TARGET32_ONLY").unwrap_or_default();
             if !only.is_empty() && !only.split(',').any(|w| sym.contains(w)) {
@@ -283,12 +313,14 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
         "{} lifts; {twins} compared with the host lift; failures {fails:?}",
         rows.len()
     );
-    // every lift ran on core.bend (#534: `gcd_euclid` and `modexp16` too)
+    // every lift ran on core.bend (#534: `gcd_euclid` and `modexp16` too);
+    // #536: the suite's two `adler32` lifts and the workloads' `adler32`
+    // module (two lifts) added to #534's 110
     if std::env::var("TARGET32_ONLY")
         .unwrap_or_default()
         .is_empty()
     {
-        assert_eq!(rows.len(), 110);
+        assert_eq!(rows.len(), 114);
     }
     assert!(fails.is_empty(), "{fails:#?}");
 }

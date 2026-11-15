@@ -71,7 +71,7 @@ fn lifter_reads(ir: &str, sym: &str) -> (Vec<String>, bool) {
 }
 
 /// Both readers take the same functions of the RV32IM fixture, each read
-/// in a module of its own (each slice at capacity 8): 115 of the 162; the
+/// in a module of its own (each slice at capacity 8): 117 of the 162; the
 /// checker alone reads
 /// `refused_load`, as on the host (its run-time index the lifter does not
 /// bound, which the checker leaves to the certificates).
@@ -93,19 +93,80 @@ fn both_readers_take_the_same_rv32im_functions() {
     }
     assert_eq!(
         (both, checker_only),
-        (115, vec!["kernels::refused_load".to_string()])
+        (117, vec!["kernels::refused_load".to_string()])
     );
-    // #477's pointer-iterator form is refused by name on a 32-bit target
+}
+
+/// #477's pointer-iterator form on RV32IM (#536): the checker reads the
+/// suite's `adler32::update` and `adler32::checksum` with its offsets as
+/// 32-bit words (the pointer `phi`, the `getelementptr` sums, the pointer
+/// comparison's operands and the load's index), and the structural
+/// certificate builds against the lifter's lift (no solver).
+#[test]
+fn the_rv32im_pointer_form_reads_32_bit_offsets() {
+    use llvm_ir::Kind;
     let suite = OTHERS32[0].1;
-    for at in ["7adler326update(", "7adler328checksum("] {
+    let caps = [("data.0", 8)];
+    for at in [target32_ir::UPDATE, target32_ir::CHECKSUM] {
         let sym = symbol(suite, at);
-        let (slices, _) = lifter_reads(suite, &sym);
-        let caps: Vec<(&str, u32)> = slices.iter().map(|s| (s.as_str(), 8)).collect();
-        let e = llvm_ir::read_with(suite, &sym, &caps).expect_err(at);
-        assert!(
-            e.contains("pointer-iterator values over a slice on a 32-bit target"),
-            "{e}"
-        );
+        let f = llvm_ir::read_with(suite, &sym, &caps).unwrap_or_else(|e| panic!("{at}: {e}"));
+        let mut seen = (0, 0, 0, 0);
+        for b in &f.blocks {
+            for p in b.phis.iter().filter(|p| p.name.starts_with("iter.")) {
+                assert_eq!(p.width, 32, "{at}: `%{}`", p.name);
+                seen.0 += 1;
+            }
+            for i in &b.insts {
+                // the pointers `getelementptr` makes: `%spec.select*`, `%_6.i*`
+                let pointer = |n: &str| n.starts_with("spec.") || n.starts_with("_6.i");
+                match &i.kind {
+                    Kind::Bin { op, .. }
+                        if op == "add" && i.name.as_deref().is_some_and(pointer) =>
+                    {
+                        assert_eq!(i.width, 32, "{at}: {i:?}");
+                        seen.1 += 1;
+                    }
+                    Kind::Icmp {
+                        w,
+                        a: llvm_ir::Arg::Local(n),
+                        ..
+                    } if pointer(n) => {
+                        assert_eq!(*w, 32, "{at}: {i:?}");
+                        seen.2 += 1;
+                    }
+                    Kind::Load { from, .. } => {
+                        assert_eq!(*from, 32, "{at}: {i:?}");
+                        seen.3 += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(seen, (1, 2, 1, 1), "{at}");
+        let l = recant_lift::lift_with(suite, &sym, &caps).expect("the lift");
+        lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("{at}: lift-struct: {e}"));
+    }
+}
+
+/// The near misses of #477's form on RV32IM (#536), shared with the
+/// lifter's test: each refused by the checker by name, with `%data.0`
+/// placed; the function as rustc wrote it reads.
+#[test]
+fn near_misses_of_the_32_bit_pointer_form_are_refused_by_the_checker() {
+    let suite = OTHERS32[0].1;
+    let caps = [("data.0", 8)];
+    let sym = symbol(suite, target32_ir::UPDATE);
+    assert!(
+        llvm_ir::read_with(suite, &sym, &caps).is_ok(),
+        "as rustc wrote it"
+    );
+    let misses = target32_ir::near_misses_ptr32();
+    assert_eq!(misses.len(), 3);
+    for nm in misses {
+        match llvm_ir::read_with(&nm.ir, &sym, &caps) {
+            Ok(_) => panic!("{}: read", nm.what),
+            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+        }
     }
 }
 
@@ -259,4 +320,86 @@ fn the_rv32im_lifts_are_certified() {
     }
     println!("rv32 certificates: {proved} proved, {not_built} not built, failed {failed:?}");
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The workloads' `adler32.rs` as a crate of its own, compiled for RV32IM
+/// (#536; its functions' lines are the suite's but for their symbols).
+fn workloads_adler_ir32() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-workloads/src");
+        let adler = std::path::Path::new(root)
+            .join("adler32.rs")
+            .canonicalize()
+            .expect("adler32.rs");
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("smt-workloads-adler32-rv32-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tmpdir");
+        let src = dir.join("lib.rs");
+        let text = format!("#![no_std]\n#[path = {adler:?}]\npub mod adler32;\n");
+        std::fs::write(&src, text).expect("write wrapper");
+        let target = "riscv32im-unknown-none-elf";
+        let ir = crate::support::ir::compile_crate_for(
+            src.to_str().expect("utf8"),
+            "workloads_adler",
+            0,
+            target,
+        );
+        std::fs::remove_dir_all(&dir).ok();
+        ir
+    })
+}
+
+/// Why the RV32IM `lift-sim` of `adler32::update` and `adler32::checksum`
+/// at capacity 1 is built, not run (#536): it is undecided. Claim 13 (the
+/// slice load's bound at the loop top) is `sat, unknown` at the attempt
+/// limit (rlimit 100,015,172 and 100,015,178) and, for `update`, at the
+/// long limit (2,000,015,172, 1,021 s). On the host the loop top's 64-bit
+/// offsets carry their bound below the capacity (`llvm_slice::bounds`,
+/// `Fact::Below`, assumed at the top and proved at the back edge); a
+/// 32-bit offset carries none.
+const SIM32: &str = "undecided: claim 13 (the slice load's bound at the loop top) is `sat, unknown` at the attempt limit, and for `update` at the long limit; a 32-bit offset has no loop-top bound (the host's 64-bit ones have `Fact::Below`)";
+
+/// #477's pointer-iterator form on RV32IM (#536), the certificates the
+/// host's `pointer_iterator_slices_and_adler32_are_certified` builds for
+/// `adler32`: of both copies of `update` and `checksum`, `lift-mem` and
+/// each `lift-struct` lemma at capacities 1, 8 and 9, each proved; of the
+/// suite's copies, `lift-sim` at capacity 1, built and not run ([`SIM32`]).
+/// The rlimit of each is printed.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_rv32im_pointer_form_is_certified() {
+    let z3 = crate::support::z3();
+    let proved = |c: &Certificate, tag: &str| {
+        let v = crate::support::prove(&z3, c).unwrap_or_else(|e| panic!("{tag}: {e}"));
+        println!("{tag}\t{:?}\t{:?}\trlimit {}", c.claim, v.outcome, v.rlimit);
+        assert_eq!(v.outcome, Outcome::Proved, "{tag} {:?}", c.claim);
+    };
+    let suite = OTHERS32[0].1;
+    for (text, prefix) in [
+        (suite, "suite"),
+        (workloads_adler_ir32(), "workloads_adler"),
+    ] {
+        for (at, func) in [
+            (target32_ir::UPDATE, "update"),
+            (target32_ir::CHECKSUM, "checksum"),
+        ] {
+            let sym = symbol(text, at);
+            for cap in [1u32, 8, 9] {
+                let tag = format!("rv32 {prefix}::adler32::{func}@{cap}");
+                let caps = [("data.0", cap)];
+                let f = llvm_ir::read_with(text, &sym, &caps).expect("read");
+                let l = recant_lift::lift_with(text, &sym, &caps).expect("lift");
+                let c = lift_mem::wrapper(&f, &l, &tag).expect("lift-mem");
+                proved(&c, &tag);
+                for lem in &lift_struct::check(&f, &l).expect("lift-struct").lemmas {
+                    proved(lem, &format!("{tag}: {}", lem.name));
+                }
+                if cap == 1 && prefix == "suite" {
+                    sim_lift::lift(&f, &l, &tag).expect("lift-sim");
+                    println!("{tag}\tLiftSim\tbuilt, not run: {SIM32}");
+                }
+            }
+        }
+    }
 }

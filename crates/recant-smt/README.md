@@ -4106,5 +4106,44 @@ lifter's (`llvm_target`, `recant_lift::target`).
   ordinary instruction. On x86-64 a `zext` to `i64` that a `getelementptr`
   reads is read as the index, as before. The bound is the certificates'
   (`lift_load`), as on the host.
-- **Refused by name on a 32-bit target**: #477's pointer-iterator form
-  (`llvm_slice_ptr`).
+- **Refused by name on a 32-bit target** until #536: #477's
+  pointer-iterator form (`llvm_slice_ptr`). #536 reads its offsets at the
+  target's width (the section below).
+
+## The pointer-iterator form and `sub i64` on RV32IM (#536)
+
+Slice of #51 (items of #525). The checker's twin of the lifter's slice,
+written apart from it.
+
+- **#477's form at the target's width** (`llvm_slice_ptr`). The offsets
+  are words of `Target::bits` bits: 64 on x86-64, 32 on RV32IM. The
+  pointer `phi`, the `getelementptr` sum (`add`), the pointer `icmp`'s
+  `w` and the load's `from` take that width; a step's index has
+  `Target::usize_type`, read by `Target::sized`; a `zext` to that type is a
+  run-time index of `llvm_mem`. A slice holds fewer than `2^(bits-1)`
+  bytes (`llvm_slice`), so an offset does not wrap. x86-64's reading is
+  byte for byte as before.
+- **Both readers take the same functions**: of the RV32IM fixture 117 of
+  162 (was 115: `suite::adler32::update` and `::checksum`). In the scan of
+  the 6 real crates the functions the checker reads and the lifter
+  refuses are the baseline's (8 on the host, 12 on RV32IM, each refused
+  by a later pass of the lifter or by its run-time index bound); none is
+  new, and the lifter takes none that the checker refuses.
+- **Near misses**: the lifter's 3 (`tests/support/target32_ir.rs`), each
+  refused by the checker by name. **Mutants**, each killed by a Tier 1
+  test: the `phi` width and the load's `from` 64 on every target
+  (`target32::the_rv32im_pointer_form_reads_32_bit_offsets`, which reads
+  the widths and builds the structural check against the lift); the
+  `zext` rule read as `to i64`, and the index type `i64`
+  (`target32::near_misses_of_the_32_bit_pointer_form_are_refused_by_the_checker`).
+- **Certificates** (`target32::the_rv32im_pointer_form_is_certified`,
+  with Z3): of both copies of `update` and `checksum`, `lift-mem` (the
+  most: rlimit 6,535) and every `lift-struct` lemma (the most: 17,154) at
+  capacities 1, 8 and 9 prove. The whole-run `lift` is not built (a loop
+  no cut point breaks), as on the host. `lift-sim` at capacity 1 is built
+  and not run: claim 13 (the slice load's bound at the loop top) is `sat,
+  unknown` at the attempt limit (100,015,172 for `update`, 100,015,178 for
+  `checksum`) and at the long limit (2,000,015,172, 1,021 s, `update`).
+  The host's loop top bounds each 64-bit offset below the capacity
+  (`llvm_slice::bounds`, `Fact::Below`, assumed at the top and proved at
+  the back edge); a 32-bit offset has no such bound.

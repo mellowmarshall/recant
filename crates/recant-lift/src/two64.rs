@@ -2,7 +2,8 @@
 //! hold `i64` values whose high words it reads, each as two 32-bit words.
 //!
 //! **The form.** An `i64` value is a parameter `i64 noundef %v`, or the
-//! result of `sext i32 a to i64`, `add i64 a, b`, `mul i64 a, b`, `ashr
+//! result of `sext i32 a to i64`, `add i64 a, b`, `sub i64 a, b` (#536:
+//! RV32IM's split of `srem i64`), `mul i64 a, b`, `ashr
 //! i64 a, k` (a constant `k` from 1 to 31, or 63), `sdiv i64 a, 2^k` (`k`
 //! from 1 to 31), `sdiv` or `srem i64 a, d` (#498: a constant `d` from 3
 //! to `2^31 - 1` that is no power of two, `crate::two64_div`), `select i1 c, i64 a, i64 b` (`a`, `b` constants), or `call i64 @llvm.smax.i64(a, b)`
@@ -11,7 +12,9 @@
 //! (`K <= 32`). The real programs are `fir::round_sat_q15` and
 //! `iir::round_sat_q14` (`(acc + 2^(s-1)) >> s` clamped to `i16`), and
 //! `quant::saturating_rounding_doubling_high_mul` (the 64-bit product of
-//! two `sext` words, `icmp sgt`, `select`, `sdiv` by `2^31`).
+//! two `sext` words, `icmp sgt`, `select`, `sdiv` by `2^31`), and
+//! `q16::wrap_angle` (`sdiv` and `srem` by 411,774; on RV32IM LLVM writes
+//! the `srem` as `sdiv`, `mul` and `sub`).
 //!
 //! **The reading.** Each `i64` value `%v` is the two words `%v.lo` (bits 0
 //! to 31) and `%v.hi` (bits 32 to 63), and each 64-bit instruction is a
@@ -21,7 +24,7 @@
 //!
 //! An `i64` parameter is the two parameters `%v.lo`, `%v.hi`, in that
 //! order. The flags (`nuw nsw exact samesign`) only add poison; the groups
-//! carry none. Every other construct of `i64` (a `phi`, `sub`, `zext`, an
+//! carry none. Every other construct of `i64` (a `phi`, `zext`, an
 //! `icmp` other than `sgt`, a return word, ...) is refused by the 32-bit
 //! reading itself, or by the group's reader here.
 //!
@@ -40,7 +43,7 @@ use crate::two64_groups::{self as g, Wide};
 use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is.
-const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i32`, `add`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt` or by `trunc` to 32 bits or fewer";
+const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i32`, `add`, `sub`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -160,13 +163,14 @@ impl Reader {
         };
         let narrow = |t: &str, w: u32| self.operand(line, t.split_whitespace().last(), w);
         let groups = match op {
-            "add" | "mul" | "ashr" | "sdiv" | "srem" if ty(rest) == Some("i64") => {
+            "add" | "sub" | "mul" | "ashr" | "sdiv" | "srem" if ty(rest) == Some("i64") => {
                 let [a, c] = parts(rest)[..] else {
                     return Err(refuse(op));
                 };
                 let (a, c) = (wide(a)?, wide(c)?);
                 match (op, &c) {
                     ("add", _) => g::add(name, &a, &c),
+                    ("sub", _) => g::sub(name, &a, &c),
                     ("mul", _) => g::mul(name, &a, &c),
                     ("ashr", Wide::Const(k @ 1..=31)) => g::ashr(name, &a, *k as u32),
                     ("ashr", Wide::Const(63)) => crate::two64_div::sign(name, &a),

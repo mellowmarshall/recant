@@ -889,8 +889,8 @@ target does not change in this slice.
   (a `declare`'s `usize` parameter), `gate_touched` (#503's copy and step
   shapes), `local` (the copy's name and length, the lines it writes),
   `memory` (constant and run-time indexes), `slice` (the length's type and
-  range), `parse_ret` (the return slot's offsets), `slice_ptr` (refused by
-  name on a 32-bit target, below).
+  range), `parse_ret` (the return slot's offsets), `slice_ptr` (the
+  pointer offsets' width and index type, since #536, below).
 - **RV32IM's own line shapes**, each a production alternative taken only
   in an RV32IM module, from its real lines: `define dso_local` (rustc's
   static relocation model marks every function but an `internal fastcc`
@@ -910,9 +910,10 @@ target does not change in this slice.
   its form's: `and %y, C`, `lshr %y, C`, or `zext iK %y to i32` (below
   `2^K`), whose word stays an instruction. With no such form the load is
   refused as unbounded, as on the host.
-- **Refused by name on a 32-bit target**: the pointer-iterator form of
-  #477 (`slice_ptr`), whose element offsets are 64-bit values read from
-  x86-64's `i64` indexes.
+- **Refused by name on a 32-bit target** until #536: the pointer-iterator
+  form of #477 (`slice_ptr`), whose element offsets were 64-bit values
+  read from x86-64's `i64` indexes. #536 reads them at the target's width
+  (the section below).
 - **The fixture**: `recant-lift-kernels/ir32/{kernels,suite,gaps,outputs}.ll`,
   the four fixture crates' RV32IM IR, written by `recant-ir32` (part of
   `scripts/generate/all.sh`, with a `--check` mode; it needs the target,
@@ -938,3 +939,82 @@ target does not change in this slice.
   before. A Tier 1 test reads the two programs' files back: no definition
   is deeper than 1,500, and with the definitions put back the text is the
   lowering's own.
+
+## The pointer-iterator form and `sub i64` on RV32IM (#536)
+
+Slice of #51 (items of #525). On RV32IM 8 functions that lift on the
+host did not lift. This slice takes 6 of them: 4 by #477's
+pointer-iterator form at 32 bits, 2 by `sub i64` in the two-word form.
+
+- **The pointer-iterator form at the target's width** (`slice_ptr`). An
+  element offset has the width of the target's `getelementptr` index
+  (`target`): 64 bits on x86-64, 32 bits on RV32IM. The pointer `phi`, the
+  `getelementptr` sum, the operands of the pointer `icmp` and the load's
+  index take that width; a step's index has the target's index type (`i32
+  1`, `i32 %data.1` on RV32IM); a `zext ... to` the index type is a
+  run-time index of `memory`, not a pointer step. A slice holds fewer than
+  `2^(w-1)` bytes (`slice`), so an offset into it does not wrap, and two
+  pointers into one slice are equal exactly when their offsets are. On
+  x86-64 every line reads as before (the scan's host rows are
+  byte-identical). Now lift on RV32IM: `adler32::update` and
+  `adler32::checksum`, the suite's and the workloads' copies (the
+  workloads' RV32IM lines are the suite's but for the symbols).
+- **Near misses** (`tests/support/target32_ir.rs`, read by both readers'
+  tests): the suite's RV32IM `adler32::update` with one line changed, each
+  refused by name with `%data.0` placed: a pointer step by a `zext ... to
+  i32` value (`` `zext` index `%_0.i` into derived slice pointer ``),
+  x86-64's `i64 1` step in an RV32IM module (the gate), and `icmp ult ptr`.
+- **Mutants**, each killed by a Tier 1 test: the offsets 64 bits wide on
+  every target, and the step's index type `i64` on every target
+  (`slices_ptr::rv32im_copies_of_adler32_lift_and_run`); the `zext` rule
+  read as `to i64` on every target
+  (`target32::near_misses_of_the_32_bit_pointer_form_are_refused`).
+- **Runs**: at capacities 1, 8 and 9, every length up to the capacity,
+  forward and backward on the interpreter and the emulator, equal to the
+  Rust functions (Tier 1, 1.5 s); on the three machines, equal to the host
+  lift (`tests/target32_machines.rs`, which now also compiles the
+  workloads' `adler32` module for both targets).
+- **Certificates** (recant-smt, `tests/certs/target32.rs`): `lift-mem` and
+  every `lift-struct` lemma of the 4 functions at capacities 1, 8 and 9
+  prove (the most: rlimit 17,154). `lift-sim` at capacity 1 is undecided
+  (the host's proves): 39 of its 40 claims prove, and claim 13, the result
+  word after the loop exits, is `sat, unknown` at the attempt limit and,
+  for `update`, at the long limit (rlimit 2,000,015,172). Its terms reach
+  two `urem i32 ..., 65521` of the loop-top words `a` and `b`, which are
+  free there. The host's matching claim cannot occur at capacity 1 (its
+  loop body, unrolled by 2, has two loads that cannot both be in bounds),
+  so it proves with no `urem` work.
+- **`sub i64` in the two-word form** (`two64`, `two64_groups`). On
+  RV32IM LLVM writes `q16::wrap_angle`'s `srem i64 %_8, 411774` as `sdiv`,
+  `mul i64 %q.i, 411774` and `sub i64 %_8, %0`. The group of `sub i64 a,
+  b`: `v.lo = sub a.lo, b.lo`, the borrow `v.t1 = icmp ult a.lo, b.lo`,
+  `v.t2 = zext v.t1`, `v.t3 = sub a.hi, b.hi`, `v.hi = sub v.t3, v.t2` (no
+  flags: a flag only adds poison). Now lift on RV32IM: `q16::wrap_angle`,
+  the kernels' and the workloads' copies. The host's programs do not
+  change (its `wrap_angle` has `srem`, no `sub`).
+- **Near misses** (`target32_ir::near_misses_sub32`, read by both
+  readers' tests): RV32IM's `wrap_angle` with its `sub` line changed, each
+  refused by the two-word reading by name: `sub i64 %_8, undef`, `sub i64
+  %_8, %r` (a value no line defines), `sub i128`. #496's near miss `sub
+  i64 %acc, 16384` (`tests/support/two64_ir.rs`) reads now; it is replaced
+  by `xor i64 %acc, 16384`, still refused.
+- **Mutants**, each killed by a Tier 1 test: the borrow as `icmp ugt`, and
+  the high word plus the borrow
+  (`two64_div::rv32im_wrap_angle_runs_on_the_interpreter_and_the_emulator`:
+  233 inputs on the interpreter, forward and backward, 24 on the emulator,
+  equal to the workload's function; 0.4 s).
+- **Certificates** (recant-smt, `tests/certs/target32.rs`): of both
+  copies, each group lemma with its plan (`sub` at rlimit 244,639; the
+  most, `mul`, 24,981,737), `lift-sim` claim by claim (6,581,701), every
+  `lift-struct` lemma and the whole-run `lift` (938,094) prove.
+- **Pins**: the suite's RV32IM lifts 59 → 61 and the kernels' 33 → 34,
+  as on the host's counts plus `TrustedRandomAccessNoCoerce::size` (which
+  lifts on RV32IM only). The scan of the 6 real crates: 142 → 148 lifts
+  on RV32IM (only the 6 rows change), every host row byte-identical. The
+  machine test runs 116 lifts (110 before; the workloads' `q16` module is
+  compiled for both targets too).
+- **Left** (#525): the run-time index of a loop counter
+  (`huffman::count_lengths` ×2, `deflate::length_index`), the default
+  target, the other items of #525; and the RV32IM `lift-sim` of
+  `adler32` at capacity 1 (claim 13: the `urem` equation on free
+  loop-top words).

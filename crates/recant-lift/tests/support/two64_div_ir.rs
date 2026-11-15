@@ -23,7 +23,11 @@ pub fn root(manifest: &str) -> String {
 /// crate's own `compile_crate(source, name, debuginfo)`), in the temporary
 /// directory `tmp`.
 pub fn compiled(manifest: &str, tmp: &str, compile: fn(&str, &str, u8) -> String) -> String {
-    let dir = Path::new(tmp).join(format!("workloads-q16-{}", std::process::id()));
+    // a directory of its own per call: the host's and RV32IM's (#536)
+    // compiles may run at once in one test binary
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = Path::new(tmp).join(format!("workloads-q16-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("tmpdir");
     let src = dir.join("lib.rs");
     std::fs::write(&src, root(manifest)).expect("the crate root");

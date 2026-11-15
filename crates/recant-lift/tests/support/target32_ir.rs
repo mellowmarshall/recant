@@ -50,6 +50,15 @@ pub const POT: &str = "22rounding_divide_by_pot(";
 pub const BLOCK: &str = "12update_block(";
 /// The checker reads it (the lifter refuses its run-time index).
 pub const LOAD: &str = "12refused_load(";
+/// The suite's functions of #477's pointer-iterator form (#536), read with
+/// `%data.0` placed.
+pub const UPDATE: &str = "7adler326update(";
+pub const CHECKSUM: &str = "7adler328checksum(";
+/// The kernels' `q16::wrap_angle`: on RV32IM its `srem i64` is `sdiv`,
+/// `mul` and `sub` (#536).
+pub const WRAP: &str = "3q1610wrap_angle(";
+/// The refusals of the form's near misses.
+pub const ZEXT_STEP: &str = "`zext` index `%_0.i` into derived slice pointer `%iter.sroa.0.08`";
 
 const X86_LAYOUT: &str =
     "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
@@ -212,6 +221,71 @@ pub fn near_misses32() -> Vec<NearMiss> {
                 l.replacen("dso_local local_unnamed_addr", "local_unnamed_addr", 1)
             }),
             TABLE,
+        ),
+    ]
+}
+
+/// The near misses of #477's pointer-iterator form on RV32IM (#536): the
+/// suite's `adler32::update` with one line changed, read with `%data.0`
+/// placed. Each is refused by both readers by the rule it names: a step
+/// by a `zext ... to i32` value (on RV32IM a run-time index of the memory
+/// reading, not a pointer step), x86-64's `i64` step in an RV32IM module,
+/// and a relational pointer comparison.
+pub fn near_misses_ptr32() -> Vec<NearMiss> {
+    let ir = OTHERS32[0].1;
+    let step = "ptr %iter.sroa.0.08, i32 1";
+    vec![
+        nm(
+            "a pointer step by a `zext ... to i32` value (RV32IM)",
+            UPDATE,
+            edited(ir, UPDATE, step, "ptr %iter.sroa.0.08, i32 %_0.i"),
+            ZEXT_STEP,
+        ),
+        nm(
+            "x86-64's `i64` pointer step in an RV32IM module",
+            UPDATE,
+            edited(ir, UPDATE, step, "ptr %iter.sroa.0.08, i64 1"),
+            SHAPE,
+        ),
+        nm(
+            "a relational comparison of two pointers (RV32IM)",
+            UPDATE,
+            edited(
+                ir,
+                UPDATE,
+                "icmp eq ptr %spec.select, %_6.i",
+                "icmp ult ptr %spec.select, %_6.i",
+            ),
+            "pointer `icmp ult`",
+        ),
+    ]
+}
+
+/// The near misses of `sub i64` in the two-word form on RV32IM (#536):
+/// the kernels' `q16::wrap_angle` with its `sub` line changed, each
+/// refused by both readers by the rule it names.
+pub fn near_misses_sub32() -> Vec<NearMiss> {
+    let ir = KERNELS32;
+    let sub = "%_9.i.decomposed = sub i64 %_8, %0";
+    let to = |new: &str| edited(ir, WRAP, sub, new);
+    vec![
+        nm(
+            "`sub i64` of `undef`",
+            WRAP,
+            to("%_9.i.decomposed = sub i64 %_8, undef"),
+            "undef",
+        ),
+        nm(
+            "`sub i64` of a value no line defines",
+            WRAP,
+            to("%_9.i.decomposed = sub i64 %_8, %r"),
+            "is read but not defined in the two-word reading",
+        ),
+        nm(
+            "`sub i128`",
+            WRAP,
+            to("%_9.i.decomposed = sub i128 %_8, %0"),
+            "i128",
         ),
     ]
 }

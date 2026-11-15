@@ -61,12 +61,12 @@ fn lifts(ir: &str) -> usize {
     smalls.iter().filter(|(s, m)| lifted(m, s).is_ok()).count()
 }
 
-/// The kernels fixture's RV32IM IR: 33 of its 80 functions lift (the
+/// The kernels fixture's RV32IM IR: 34 of its 80 functions lift (the
 /// host: 33 of 76), and each that lifts on one target only, with its
 /// reason.
 #[test]
 fn the_rv32im_kernels_lift_with_the_existing_forms() {
-    assert_eq!(lifts(KERNELS32), 33);
+    assert_eq!(lifts(KERNELS32), 34);
     // the slices are placed, the tables and the local arrays read
     let slices = lifted(KERNELS32, &symbol(KERNELS32, "5crc328checksum("));
     assert_eq!(slices, Ok(vec!["data.0".to_string()]));
@@ -80,28 +80,66 @@ fn the_rv32im_kernels_lift_with_the_existing_forms() {
     // lifts on RV32IM only: its `usize` result is an `i32` there
     let size = "TrustedRandomAccessNoCoerce4size";
     assert_eq!(lifted(KERNELS32, &symbol(KERNELS32, size)), Ok(vec![]));
-    // lifts on the host only: LLVM splits RV32IM's `srem i64` into `sdiv`,
-    // `mul` and `sub`, and the two-word form takes no `sub i64`
+    // lifts on both: LLVM splits RV32IM's `srem i64` into `sdiv`, `mul`
+    // and `sub`, and the two-word form takes `sub i64` (#536)
     let wrap = lifted(KERNELS32, &symbol(KERNELS32, "3q1610wrap_angle("));
-    assert!(wrap.is_err_and(|e| e.contains("type `i64`")));
+    assert_eq!(wrap, Ok(vec![]));
 }
 
-/// The suite's, gaps' and outputs' RV32IM IR: 59, 14 and 4 functions lift
-/// (the host: 61, 14 and 4); the two of the suite that lift on the host
-/// only are refused by name.
+/// The suite's, gaps' and outputs' RV32IM IR: 61, 14 and 4 functions lift,
+/// as on the host. #477's pointer-iterator form lifts on RV32IM (#536):
+/// its offsets are 32-bit words there.
 #[test]
 fn the_rv32im_suite_gaps_and_outputs_lift_with_the_existing_forms() {
     let counts: Vec<(&str, usize)> = OTHERS32.iter().map(|(n, ir)| (*n, lifts(ir))).collect();
-    assert_eq!(counts, [("suite", 59), ("gaps", 14), ("outputs", 4)]);
-    // the pointer-iterator form reads x86-64's 64-bit offsets, refused by
-    // name on a 32-bit target
+    assert_eq!(counts, [("suite", 61), ("gaps", 14), ("outputs", 4)]);
     let suite = OTHERS32[0].1;
-    for at in ["7adler326update(", "7adler328checksum("] {
-        let e = lifted(suite, &symbol(suite, at)).expect_err(at);
-        assert!(
-            e.contains("pointer-iterator values over a slice on a 32-bit target"),
-            "{e}"
-        );
+    for at in [target32_ir::UPDATE, target32_ir::CHECKSUM] {
+        let slices = lifted(suite, &symbol(suite, at));
+        assert_eq!(slices, Ok(vec!["data.0".to_string()]), "{at}");
+    }
+}
+
+/// The near misses of #477's form on RV32IM (#536): each refused by name,
+/// with `%data.0` placed; the function as rustc wrote it lifts.
+#[test]
+fn near_misses_of_the_32_bit_pointer_form_are_refused() {
+    let suite = OTHERS32[0].1;
+    let caps = [("data.0", 8)];
+    let sym = symbol(suite, target32_ir::UPDATE);
+    assert!(lift_with(suite, &sym, &caps).is_ok(), "as rustc wrote it");
+    let misses = target32_ir::near_misses_ptr32();
+    assert_eq!(misses.len(), 3);
+    for nm in misses {
+        match lift_with(&nm.ir, &sym, &caps) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e @ Error::Unsupported { .. }) => {
+                assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what)
+            }
+            Err(e) => panic!("{}: {e}", nm.what),
+        }
+    }
+}
+
+/// The near misses of `sub i64` in the two-word form on RV32IM (#536):
+/// each refused by the two-word reading by name (`lift` then gives the
+/// 32-bit reading's refusal, as for every near miss of the form);
+/// `wrap_angle` as rustc wrote it reads and lifts.
+#[test]
+fn near_misses_of_the_two_word_sub_are_refused() {
+    let sym = symbol(KERNELS32, target32_ir::WRAP);
+    assert!(
+        recant_lift::two64::read(KERNELS32, &sym).is_ok(),
+        "as rustc wrote it"
+    );
+    assert!(lift(KERNELS32, &sym).is_ok(), "as rustc wrote it");
+    let misses = target32_ir::near_misses_sub32();
+    assert_eq!(misses.len(), 3);
+    for nm in misses {
+        match recant_lift::two64::read(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e) => assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what),
+        }
     }
 }
 

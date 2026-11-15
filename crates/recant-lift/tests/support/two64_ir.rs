@@ -101,10 +101,11 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         &format!("%k = load i32, ptr %t, align 4\n  {trunc}"),
     );
     vec![
+        // `sub` is in the form since #536 (RV32IM's split of `srem`)
         one(
-            "sub",
+            "xor",
             add,
-            "%_4 = sub i64 %acc, 16384",
+            "%_4 = xor i64 %acc, 16384",
             "type `i64`",
             "64-bit instruction `%_4` outside the two-word form",
         ),

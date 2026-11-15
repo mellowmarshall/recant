@@ -4106,5 +4106,75 @@ lifter's (`llvm_target`, `recant_lift::target`).
   ordinary instruction. On x86-64 a `zext` to `i64` that a `getelementptr`
   reads is read as the index, as before. The bound is the certificates'
   (`lift_load`), as on the host.
-- **Refused by name on a 32-bit target**: #477's pointer-iterator form
-  (`llvm_slice_ptr`).
+- **Refused by name on a 32-bit target** until #536: #477's
+  pointer-iterator form (`llvm_slice_ptr`). #536 reads its offsets at the
+  target's width (the section below).
+
+## The pointer-iterator form and `sub i64` on RV32IM (#536)
+
+Slice of #51 (items of #525). The checker's twin of the lifter's slice,
+written apart from it.
+
+- **#477's form at the target's width** (`llvm_slice_ptr`). The offsets
+  are words of `Target::bits` bits: 64 on x86-64, 32 on RV32IM. The
+  pointer `phi`, the `getelementptr` sum (`add`), the pointer `icmp`'s
+  `w` and the load's `from` take that width; a step's index has
+  `Target::usize_type`, read by `Target::sized`; a `zext` to that type is a
+  run-time index of `llvm_mem`. A slice holds fewer than `2^(bits-1)`
+  bytes (`llvm_slice`), so an offset does not wrap. x86-64's reading is
+  byte for byte as before.
+- **Both readers take the same functions**: of the RV32IM fixture 117 of
+  162 (was 115: `suite::adler32::update` and `::checksum`). In the scan of
+  the 6 real crates the functions the checker reads and the lifter
+  refuses are the baseline's (8 on the host, 12 on RV32IM, each refused
+  by a later pass of the lifter or by its run-time index bound); none is
+  new, and the lifter takes none that the checker refuses.
+- **Near misses**: the lifter's 3 (`tests/support/target32_ir.rs`), each
+  refused by the checker by name. **Mutants**, each killed by a Tier 1
+  test: the `phi` width and the load's `from` 64 on every target
+  (`target32::the_rv32im_pointer_form_reads_32_bit_offsets`, which reads
+  the widths and builds the structural check against the lift); the
+  `zext` rule read as `to i64`, and the index type `i64`
+  (`target32::near_misses_of_the_32_bit_pointer_form_are_refused_by_the_checker`).
+- **Certificates** (`target32::the_rv32im_pointer_form_is_certified`,
+  with Z3): of both copies of `update` and `checksum`, `lift-mem` (the
+  most: rlimit 6,535) and every `lift-struct` lemma (the most: 17,154) at
+  capacities 1, 8 and 9 prove. The whole-run `lift` is not built (a loop
+  no cut point breaks), as on the host. `lift-sim` at capacity 1 is built
+  and not run. 39 of its 40 claims prove (the most: 40,892). Claim 13, the
+  result word after the loop exits, is `sat, unknown` at the attempt limit
+  (100,015,172 for `update`, 100,015,178 for `checksum`) and at the long
+  limit (2,000,015,172, 1,021 s, `update`): its terms reach two `urem i32
+  ..., 65521` of the loop-top words `a` and `b`, free 32-bit words there.
+  Offset bounds do not decide it: with `h0_v2, h0_v8 <= 1` added by hand
+  it is still `unknown` (100,015,196); with `a, b < 65521` (no fact the
+  checker may assume) it is `unsat` (859,914). The host's matching claim
+  cannot occur at capacity 1: its loop body, unrolled by 2, has two loads
+  that cannot both be in bounds (the claim's case is `unsat`, 8,134).
+- **`sub i64` in the two-word form** (`llvm_two64`,
+  `llvm_two64_groups`): RV32IM's `srem i64` is `sdiv`, `mul` and `sub`.
+  The `sub` group: the low words' difference, the borrow (`icmp ult a.lo,
+  b.lo`, `zext`), the high words' difference less the borrow. Its lemma
+  is `lift_two64`'s own (the 64-bit `sub` read by `llvm_bv`). The kernels'
+  RV32IM `wrap_angle` reads as 8 groups (`sext`, `add`, `sdiv`, `mul`,
+  `sub`, `ashr`, `add`, `trunc`); both readers take it (118 of the
+  fixture's 162 now).
+- **Near misses**: the lifter's 3 (`target32_ir::near_misses_sub32`),
+  each refused by `llvm_two64::read` by name; #496's `sub` near miss is
+  now `xor i64`. **Mutants**, each killed by a Tier 1 test
+  (`target32::the_rv32im_two_word_sub_reads_and_its_near_misses_are_refused`,
+  which builds the group lemmas, `lift`, `lift-sim` and the structural
+  check against the lifter's lift): the borrow as `ugt` (the structural
+  check refuses the lift), and no `sub` group.
+- **Certificates** (`target32::the_rv32im_wrap_angle_is_certified`, with
+  Z3), of the kernels' and the workloads' RV32IM `wrap_angle`: the `sub`
+  group (rlimit 244,639), `mul` with its 4 plan lemmas (24,981,737, the
+  most), the division with its 5 (the host's numbers: 21,961,277 and
+  the plan's), `add` (100,593 and 21,167), `ashr`, `sext`, `trunc`;
+  `lift-sim` claim by claim (6,581,701); every `lift-struct` lemma; the
+  whole-run `lift` (938,094). The fixture's test proves `lift-struct`,
+  `lift-sim` (100,085,341) and `lift` for the kernels' copy.
+- **Left** (#525): the RV32IM `lift-sim` of `adler32` at capacity 1
+  (claim 13: the `urem` equation on free loop-top words); the run-time index of a loop counter
+  (`huffman::count_lengths` ×2, `deflate::length_index`); the default
+  target; the other items of #525.

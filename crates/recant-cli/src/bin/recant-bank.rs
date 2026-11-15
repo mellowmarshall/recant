@@ -4,7 +4,8 @@
 //!
 //! - `recant-bank SUITE.ll OUT.md [OUT.tsv]`: the kernels lifted from
 //!   `SUITE.ll` (the suite crate's IR: `rustc --crate-type=lib --crate-name
-//!   suite --emit=llvm-ir` with `recant_lift::llvm::RUSTC_FLAGS` on
+//!   suite --emit=llvm-ir` with `recant_lift::llvm::RUSTC_FLAGS` and
+//!   `--target recant_lift::llvm::RUSTC_TARGET` on
 //!   crates/recant-lift-suite/src/lib.rs); write the report to `OUT.md`
 //!   and, with `OUT.tsv`, also its η rows (`recant_spice::bank_eta_tsv`).
 //! - `recant-bank --tsv OUT.tsv [--check]`, run from the repository root:

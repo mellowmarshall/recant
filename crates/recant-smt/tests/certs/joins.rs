@@ -95,16 +95,19 @@ fn head(l: &str) -> &str {
     l.find(" = ").map_or(l, |e| &l[..e])
 }
 
-/// Base module `i`: rustc's header (its comment, `source_filename`, the
-/// layout, the triple), the small module of `sym` (its globals,
-/// `declare`s and attribute groups) with one more unread global, `declare`
-/// and group each, the function after its `; Function Attrs` comment, and
-/// three metadata lines; every line rustc's own.
+/// Base module `i`: the module's header (the lines before its first blank
+/// line: rustc's comment, `source_filename`, the layout and the triple,
+/// under the marker comment of a committed fixture, #533), the small
+/// module of `sym` (its globals, `declare`s and attribute groups) with one
+/// more unread global, `declare` and group each, the function after its
+/// `; Function Attrs` comment, and three metadata lines; every line
+/// rustc's own but the marker.
 fn base(ir: &str, sym: &str, i: usize) -> String {
     let all: Vec<&str> = ir.lines().collect();
     let (small, at) = small(ir, sym);
     let small: Vec<&str> = small.lines().collect();
-    let mut out: Vec<&str> = all[..4].to_vec();
+    let header = all.iter().position(|l| l.is_empty()).expect("a blank line");
+    let mut out: Vec<&str> = all[..header].to_vec();
     out.push("");
     out.extend(small[..at].iter().filter(|l| !l.starts_with("target")));
     let heads: Vec<&str> = out.iter().map(|l| head(l)).collect();

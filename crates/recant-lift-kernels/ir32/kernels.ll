@@ -1,3 +1,4 @@
+; GENERATED from crates/recant-lift-kernels/src/lib.rs by crates/recant-lift (recant-ir32); do not edit
 ; ModuleID = 'kernels.cae711976174117a-cgu.0'
 source_filename = "kernels.cae711976174117a-cgu.0"
 target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"

@@ -1,7 +1,7 @@
 //! The second target (#511) on the lifter's side: the fixture crates'
-//! RV32IM IR (`recant-lift-kernels/ir32`, rustc's, committed: the
-//! repository's toolchain does not install the target) lifts with the
-//! existing forms, the readers taking each width that follows from the
+//! RV32IM IR (`recant-lift-kernels/ir32`, rustc's, committed under a
+//! marker line by `recant-ir32`) lifts with the existing forms, the
+//! readers taking each width that follows from the
 //! pointer from the module's target (`recant_lift::target`). The host's
 //! lifts of the same crates are pinned by the other tests; here the RV32IM
 //! lifts are pinned, with each function whose verdict differs from the
@@ -101,6 +101,28 @@ fn the_rv32im_suite_gaps_and_outputs_lift_with_the_existing_forms() {
         assert!(
             e.contains("pointer-iterator values over a slice on a 32-bit target"),
             "{e}"
+        );
+    }
+}
+
+/// Each committed fixture starts with its generated-file marker (PLAYBOOK
+/// §4, #533): an LLVM comment that names the crate's root (a file of the
+/// repository) and the generator, then rustc's own first line.
+#[test]
+fn the_rv32im_fixtures_carry_their_generation_marker() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (name, ir) in [("kernels", KERNELS32)].into_iter().chain(OTHERS32) {
+        let mut lines = ir.lines();
+        let marker = lines.next().expect("a first line");
+        let root = marker
+            .strip_prefix("; GENERATED from ")
+            .and_then(|m| m.strip_suffix(" by crates/recant-lift (recant-ir32); do not edit"))
+            .unwrap_or_else(|| panic!("{name}: no marker: `{marker}`"));
+        assert!(repo.join(root).is_file(), "{name}: `{root}` is not a file");
+        let rustc = lines.next().expect("a second line");
+        assert!(
+            rustc.starts_with(&format!("; ModuleID = '{name}.")),
+            "{name}: `{rustc}`"
         );
     }
 }

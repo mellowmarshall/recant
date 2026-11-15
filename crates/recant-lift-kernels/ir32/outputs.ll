@@ -1,3 +1,4 @@
+; GENERATED from crates/recant-lift-kernels/src/outputs.rs by crates/recant-lift (recant-ir32); do not edit
 ; ModuleID = 'outputs.956ad2e3e68b9fb5-cgu.0'
 source_filename = "outputs.956ad2e3e68b9fb5-cgu.0"
 target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"

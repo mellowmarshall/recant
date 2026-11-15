@@ -1,3 +1,4 @@
+; GENERATED from crates/recant-lift-kernels/src/gaps.rs by crates/recant-lift (recant-ir32); do not edit
 ; ModuleID = 'gaps.c8362fe7704604c7-cgu.0'
 source_filename = "gaps.c8362fe7704604c7-cgu.0"
 target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"

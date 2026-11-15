@@ -916,7 +916,12 @@ target does not change in this slice.
 - **The fixture**: `recant-lift-kernels/ir32/{kernels,suite,gaps,outputs}.ll`,
   the four fixture crates' RV32IM IR, written by `recant-ir32` (part of
   `scripts/generate/all.sh`, with a `--check` mode; it needs the target,
-  which the repository's toolchain file does not install, so Tier 1 reads
-  the committed text). Each fixture crate's root has
+  which the repository's toolchain file lists). Tier 1 reads the committed
+  text. Line 1 of each file is the generated-file marker (PLAYBOOK §4,
+  #533): `; GENERATED from <the crate's root> by crates/recant-lift
+  (recant-ir32); do not edit`, an LLVM comment, so both readers and
+  LLVM 23.1.1's `llvm-as` read the module as rustc wrote it; rustc's text
+  follows it unchanged (`tests/target32.rs` pins the marker). Each fixture
+  crate's root has
   `#![cfg_attr(target_os = "none", no_std)]` on what was a blank line, so
   no line number moves and the host IR is byte-identical.

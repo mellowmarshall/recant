@@ -19,6 +19,16 @@ pub const RUSTC_FLAGS: [&str; 8] = [
     "codegen-units=1",
 ];
 
+/// The target of the IR the lifter reads, passed as `--target` beside
+/// [`RUSTC_FLAGS`] at every place that compiles IR for the readers: both
+/// readers take x86-64's data layout and line shapes only, so the IR must
+/// not depend on the host that runs rustc (an aarch64 host writes its own
+/// layout and triple, #528). It is not in `RUSTC_FLAGS`, because the
+/// measured CMOS count builds the same functions with RV32IM's `--target`
+/// and rustc takes one. `rust-toolchain.toml` lists it, so rustup installs
+/// its `rust-std` on every host.
+pub const RUSTC_TARGET: &str = "x86_64-unknown-linux-gnu";
+
 /// An operand: a local value, an integer constant, or `poison`/`undef`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operand {

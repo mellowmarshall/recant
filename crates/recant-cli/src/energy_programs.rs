@@ -6,7 +6,8 @@
 //!
 //! **A lifted program** is made as the lifter's tests make it
 //! (crates/recant-lift/tests/support/ir.rs): the crate root compiled by
-//! the toolchain's rustc with `recant_lift::llvm::RUSTC_FLAGS` and no
+//! the toolchain's rustc for `recant_lift::llvm::RUSTC_TARGET` with
+//! `recant_lift::llvm::RUSTC_FLAGS` and no
 //! debug info, from the repository root, so no IR is committed. Each
 //! function is a `define` of the IR with a Rust path (rustc's v0
 //! symbol, [`functions`]). The module locked is the one that runs: the
@@ -200,6 +201,7 @@ pub fn ir(root: &Path, source: &str, name: &str) -> Result<String, String> {
         .current_dir(root)
         .arg("--crate-type=lib")
         .args(["--crate-name", name, "--emit=llvm-ir"])
+        .args(["--target", recant_lift::llvm::RUSTC_TARGET])
         .args(recant_lift::llvm::RUSTC_FLAGS)
         .args(["-C", "debuginfo=0", "-o"])
         .arg(&out)

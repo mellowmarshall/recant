@@ -28,18 +28,11 @@ use recant_mir::ir::Dir;
 use recant_syntax::corebend::{Exec, exec_all};
 use recant_syntax::runs::Outcome;
 
-/// Bend 2's refusal of a program too large for its machine stack: the
-/// lifted `gcd_euclid` (1,057,290 bytes of core terms) and `modexp16`
-/// (1,509,506), at every start, on either target's lift.
-const OVERFLOW: &str = "the machine stack overflowed";
-
 /// What core.bend's runs of one function gave.
 enum Bend {
     /// They ran: whether every outcome was the one wanted.
     Ran(bool),
-    /// Bend 2's stack overflowed on the program (its size in bytes).
-    TooLarge(usize),
-    /// Bend 2 failed otherwise.
+    /// Bend 2 failed.
     Error(String),
 }
 
@@ -49,7 +42,6 @@ impl Bend {
         match self {
             Bend::Ran(true) => "every outcome wanted".into(),
             Bend::Ran(false) => "another outcome".into(),
-            Bend::TooLarge(n) => format!("not run: Bend 2's stack overflows on {n} bytes of terms"),
             Bend::Error(e) => format!("error: {e}"),
         }
     }
@@ -266,15 +258,12 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
                 }
                 _ => None,
             };
-            // one Bend file per function: one file of all a module's runs
-            // overflows Bend 2's stack
+            // one Bend file per function; `corebend::source` writes a deep
+            // term as several definitions, each within Bend 2's stack (#534)
             let bend = two.as_ref().ok().map(|ends| {
                 let (e, w) = bend_runs(&l, &starts, ends);
                 match exec_all(core, &e, "recant-lift-target32") {
                     Ok(g) => Bend::Ran(g == w),
-                    // Bend 2's own limit, at every input (the host lift of
-                    // the same program too): named, not a difference
-                    Err(m) if m.contains(OVERFLOW) => Bend::TooLarge(e[0].prog.len()),
                     Err(m) => Bend::Error(m),
                 }
             });
@@ -284,7 +273,7 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
     for (what, two, host_eq, bend) in &rows {
         let b = bend.as_ref().map_or("not run".to_string(), Bend::text);
         println!("{what}\tinterp+emulator {two:?}\thost {host_eq:?}\tcore.bend {b}");
-        let ran = matches!(bend, Some(Bend::Ran(true)) | Some(Bend::TooLarge(_)));
+        let ran = matches!(bend, Some(Bend::Ran(true)));
         if two.is_err() || *host_eq == Some(false) || !ran {
             fails.push(what.clone());
         }
@@ -294,5 +283,147 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
         "{} lifts; {twins} compared with the host lift; failures {fails:?}",
         rows.len()
     );
+    // every lift ran on core.bend (#534: `gcd_euclid` and `modexp16` too)
+    if std::env::var("TARGET32_ONLY")
+        .unwrap_or_default()
+        .is_empty()
+    {
+        assert_eq!(rows.len(), 110);
+    }
     assert!(fails.is_empty(), "{fails:#?}");
+}
+
+/// The host lifts of the two programs whose core terms are past Bend 2's
+/// stack as one definition (#534: `gcd_euclid`, 1,057,290 bytes of terms
+/// at depth 6,262; `modexp16`, 1,509,506 bytes at depth 4,763): each runs
+/// equal on the interpreter, the emulator and core.bend's `exec`, both
+/// ways, from 4 starts.
+#[test]
+#[ignore = "needs Bend 2 (bun); run with --ignored"]
+fn host_gcd_euclid_and_modexp16_run_equal_on_the_three_machines() {
+    let core = include_str!("../../../spec/core/core.bend");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    let suite_host = ir::compile_crate(&format!("{root}/recant-lift-suite/src/lib.rs"), "suite", 0);
+    for (sym, _) in target32_ir::small_modules(target32_ir::OTHERS32[0].1) {
+        if !sym.contains("10gcd_euclid") && !sym.contains("8modexp16") {
+            continue;
+        }
+        let (h, slices) = lifted(&suite_host, &sym).expect("host lifts");
+        let all = words(4 * 64, sym.len() as u64);
+        let small = !h.headers.is_empty() || !h.unrolled.is_empty();
+        let all: Vec<u32> = all
+            .iter()
+            .map(|w| if small { w % 16 } else { *w })
+            .collect();
+        let starts: Vec<Vec<u32>> = all.chunks(64).map(|w| start(&h, w, slices)).collect();
+        let ends = on_two(&h, &starts).expect("host interp+emulator");
+        let (e, w) = bend_runs(&h, &starts, &ends);
+        let got = exec_all(core, &e, "recant-lift-target32-host").expect("core.bend runs");
+        assert_eq!(got, w, "host {sym}");
+    }
+}
+
+/// The term of the definition `entry` of the Bend file `src` with every
+/// call `name()` of a definition of the file replaced by that definition's
+/// term, and the largest bracket depth of any one definition: what
+/// `corebend::source` wrote, read back without Bend 2.
+fn unfold_def(src: &str, entry: &str) -> (String, usize) {
+    let mut defs = std::collections::HashMap::new();
+    let mut max_depth = 0usize;
+    let mut lines = src.lines().peekable();
+    while let Some(line) = lines.next() {
+        if let Some(rest) = line.strip_prefix("def ")
+            && let Some((name, _)) = rest.split_once("() -> ")
+            && let Some(body) = lines.next()
+        {
+            let body = body.trim();
+            let mut d = 0usize;
+            for b in body.bytes() {
+                if b == b'{' || b == b'(' {
+                    d += 1;
+                    max_depth = max_depth.max(d);
+                } else if b == b'}' || b == b')' {
+                    d -= 1;
+                }
+            }
+            defs.insert(name.to_string(), body.to_string());
+        }
+    }
+    let mut out = defs.get(entry).expect("entry def").clone();
+    loop {
+        let mut next = String::with_capacity(out.len());
+        let mut changed = false;
+        let bytes = out.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+                let s = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let word = &out[s..i];
+                if i + 1 < bytes.len()
+                    && bytes[i] == b'('
+                    && bytes[i + 1] == b')'
+                    && let Some(body) = defs.get(word)
+                {
+                    next.push_str(body);
+                    i += 2;
+                    changed = true;
+                    continue;
+                }
+                next.push_str(word);
+            } else {
+                next.push(bytes[i] as char);
+                i += 1;
+            }
+        }
+        out = next;
+        if !changed {
+            break;
+        }
+    }
+    (out, max_depth)
+}
+
+/// The Bend file of the RV32IM lifts of `gcd_euclid` and `modexp16`
+/// (#534): each term is written as several definitions, none deeper than
+/// 1,500, and with the definitions put back the text is the lowering's own,
+/// byte for byte. The small `gcd` is written as one definition, as before.
+#[test]
+fn deep_split_preserves_lifted_core_terms() {
+    let suite_rv32 = target32_ir::OTHERS32[0].1;
+    let mut checked = 0;
+    for (sym, small) in target32_ir::small_modules(suite_rv32) {
+        let is_deep = sym.contains("10gcd_euclid") || sym.contains("8modexp16");
+        let is_small = sym.ends_with("3gcd");
+        if !is_deep && !is_small {
+            continue;
+        }
+        let (l, _) = lifted(&small, &sym).expect("lifts");
+        let t = recant_syntax::lower::lower(&l.program).expect("core terms");
+        let exec = Exec {
+            procs: t.procs.clone(),
+            prog: t.prog.clone(),
+            inverse: false,
+            and_back: false,
+            fuel: FUEL,
+            budget: BUDGET,
+            start: vec![],
+            vars: t.vars,
+        };
+        let src = recant_syntax::corebend::source("", &[exec]);
+        if is_small {
+            assert!(!src.contains("def c0_0()"), "{sym} should not split");
+        } else {
+            assert!(src.contains("def c0_0()"), "{sym} should split");
+        }
+        let (unfolded_prog, max_depth) = unfold_def(&src, "c0");
+        let (unfolded_procs, _) = unfold_def(&src, "ps0");
+        assert!(max_depth <= 1500, "{sym}: max_depth {max_depth} > 1500");
+        assert_eq!(unfolded_prog, t.prog, "{sym}: unfolded prog differs");
+        assert_eq!(unfolded_procs, t.procs, "{sym}: unfolded procs differs");
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
 }

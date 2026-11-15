@@ -211,10 +211,11 @@ impl Hold {
 
 /// The loop's step scale per harmonic ([`Law::scaled`]: each step a
 /// fraction of these amplitudes): #383's margins on #269's `LVT 0.70 V`
-/// bench ([`crate::bank_margin::DERIVED`]). Issue #506: a design constant
-/// of the loop, kept so that its stored runs replay; not the margins the
-/// loop is judged by ([`crate::bank_margins::of_design`]).
-pub const STEPS: Set = crate::bank_margin::DERIVED;
+/// bench on the old window ([`crate::bank_margin::END_EFFECT`], issue
+/// #520). Issue #506: a design constant of the loop, kept so that its
+/// stored runs replay; not the margins the loop is judged by
+/// ([`crate::bank_margins::of_design`]).
+pub const STEPS: Set = crate::bank_margin::END_EFFECT;
 
 /// The joint share of design `d`'s device (issue #506; #383's `0.15` on
 /// #269's bench): of every derived margin at once, at most the 3rd's `2°`

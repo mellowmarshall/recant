@@ -166,10 +166,13 @@ fn the_margins_on_the_picks_own_device() {
         "### LVT 0.70 V, the smaller of the ramps: {}",
         show(&lvt_set)
     );
-    eprintln!("### DERIVED: {}", show(&bm::DERIVED));
+    eprintln!(
+        "### DERIVED (old window, END_EFFECT): {}",
+        show(&bm::END_EFFECT)
+    );
     // the rule gives DERIVED within 0.1, but for the 3rd's amplitude
     // (#18's 2 % by #383's choice)
-    for (n, (got, want)) in lvt_set.iter().zip(bm::DERIVED).enumerate() {
+    for (n, (got, want)) in lvt_set.iter().zip(bm::END_EFFECT).enumerate() {
         assert!((got.1 - want.1).abs() <= 0.1 + 1e-9, "{got:?} {want:?}");
         if n > 0 {
             assert!((got.2 - want.2).abs() <= 1e-3 + 1e-9, "{got:?} {want:?}");
@@ -283,8 +286,12 @@ fn the_joint_and_even_budgets_on_the_picks_own_device() {
     let lvt = lvt_bench();
     let mut both = vec![f64::MIN; 7];
     for ramp in RAMPS {
-        let pts = run(&lvt, (FLAVOR, VDD), &jobs(ramp, bm::DERIVED, &CASES[..7]));
-        let w = worst(&pts, ramp, bm::DERIVED, &CASES[..7]);
+        let pts = run(
+            &lvt,
+            (FLAVOR, VDD),
+            &jobs(ramp, bm::END_EFFECT, &CASES[..7]),
+        );
+        let w = worst(&pts, ramp, bm::END_EFFECT, &CASES[..7]);
         table(&format!("LVT 0.70 V, ramp {ramp:e} s"), &CASES[..7], &w);
         let j = budget(&CASES[..7], &w).unwrap();
         eprintln!(
@@ -302,8 +309,9 @@ fn the_joint_and_even_budgets_on_the_picks_own_device() {
         j.1,
         1.0 - j.1
     );
-    assert_eq!(j.0, ms::LVT_070.joint);
-    assert!((j.1 - ms::LVT_070.worst).abs() < 5e-3, "{j:?}");
+    let old = &recant_spice::steady_lvt::END_EFFECT_LVT;
+    assert_eq!(j.0, old.joint);
+    assert!((j.1 - old.worst).abs() < 5e-3, "{j:?}");
     // the picks' own device, each on its own margins
     let b = sram_bench();
     for (label, vdd, ramp) in PICKS {

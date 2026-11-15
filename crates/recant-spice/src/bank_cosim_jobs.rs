@@ -25,7 +25,7 @@ use crate::lal2_wire::Quantile;
 use crate::s2lal_cache::Cache;
 use crate::s2lal_checks;
 use crate::s2lal_sweep::Bench;
-use crate::s2lal_tran::{Run, steered};
+use crate::s2lal_tran::{NGSPICE_THREADS, Run, steered_threads};
 use crate::vdd_flavor::{self as vf, Cond};
 use std::path::Path;
 
@@ -83,7 +83,7 @@ pub(crate) fn block_job<'a>(cx: &'a Ctx, t: &'a Timing, p: Pattern) -> Result<Jo
                 tmax: cx.tmax(t),
                 saved: Some(&[]),
             };
-            let tab = steered(b.tools(), &r, &body, ("", ""), &v)?.0;
+            let tab = steered_threads(b.tools(), &r, cx.threads, &body, ("", ""), &v)?.0;
             s2lal_checks::rails(&tab, t, n)?;
             Ok((cr::check(&tab, t, &chain, &built)?, tab))
         }),
@@ -128,19 +128,7 @@ pub(crate) fn cosim_job<'a>(
     let mut chain = px::chain(&p.waves(waves));
     chain.balanced = cx.balanced;
     let pair = &b.setup.pair;
-    let decked: Vec<Rail> = rails
-        .iter()
-        .map(|r| Rail {
-            ph: r.ph,
-            split: &r.split,
-            drive: match r.control {
-                Some(_) => bank_loop::lines(d, t, r.ph, &r.drive),
-                None => deck::sines(d, t, r.ph, &r.drive),
-            },
-            even: r.even,
-        })
-        .collect();
-    let body = deck::deck(&cx.body(&chain, t), d, t, &decked)?;
+    let body = coupled_deck(&cx.body(&chain, t), d, t, rails)?;
     let looped: Vec<(usize, &Drive)> = rails
         .iter()
         .filter(|r| r.control.is_some())
@@ -185,13 +173,38 @@ pub(crate) fn cosim_job<'a>(
                 tmax: cx.tmax(t).min(t.cycle() / bc::STEPS as f64),
                 saved: Some(&read),
             };
-            let (mut tab, out) = steered(b.tools(), &r, &body, (&steer.0, &steer.1), &v)?;
+            let (mut tab, out) =
+                steered_threads(b.tools(), &r, cx.threads, &body, (&steer.0, &steer.1), &v)?;
             for ph in phs {
                 bank_loop::record(&out, d, ph, &mut tab)?;
             }
             Ok((cr::check(&tab, t, &chain, &built)?, tab))
         }),
     })
+}
+
+/// The coupled deck's text: the block deck `block` (its chain's clocks on
+/// `t`) with every rail of `rails` banked, each driven by its sustainer's
+/// lines (the controller's, or the steady sines).
+pub fn coupled_deck(
+    block: &str,
+    d: &Design,
+    t: &Timing,
+    rails: &[Banked],
+) -> Result<String, String> {
+    let decked: Vec<Rail> = rails
+        .iter()
+        .map(|r| Rail {
+            ph: r.ph,
+            split: &r.split,
+            drive: match r.control {
+                Some(_) => bank_loop::lines(d, t, r.ph, &r.drive),
+                None => deck::sines(d, t, r.ph, &r.drive),
+            },
+            even: r.even,
+        })
+        .collect();
+    deck::deck(block, d, t, &decked)
 }
 
 /// `v` with the vectors of `more` it does not hold yet.
@@ -229,6 +242,10 @@ pub struct Ctx {
     /// the run's last cycle, whose helper clamps and inputs lack the next
     /// cycle's pulse, outside the window); `0`: the code's run.
     pub after_waves: usize,
+    /// The OpenMP threads of every run (issue #520: `1` on a shared host;
+    /// the waveform is the same at every count, and the count is not in the
+    /// deck text that the store key holds); [`NGSPICE_THREADS`] by default.
+    pub threads: usize,
 }
 
 impl Ctx {
@@ -260,6 +277,7 @@ impl Ctx {
             gates: None,
             steps_per_ramp: None,
             after_waves: 0,
+            threads: NGSPICE_THREADS,
         })
     }
 

@@ -521,7 +521,8 @@ fn the_absolute_budget_at_the_kept_target() {
                 (ramp, Some(Error::Phase(3, 2.0))),
             ],
         );
-        let a = ms::ABSOLUTE_SHARE * bm::rise(&l, ramp, Error::Phase(3, 2.0)).unwrap();
+        let a = recant_spice::steady_lvt::END_EFFECT_LVT.even
+            * bm::rise(&l, ramp, Error::Phase(3, 2.0)).unwrap();
         let mut jobs = vec![(ramp, None)];
         jobs.extend(Error::all().into_iter().map(|e| (ramp, Some(e))));
         let pts = run(&b, (Flavor::Sram, vdd), &jobs);
@@ -530,7 +531,7 @@ fn the_absolute_budget_at_the_kept_target() {
         let own = &ms::END_EFFECT[i];
         eprintln!(
             "### {label}: A = {a:.5} of D ({} × the LVT 2° rise)",
-            ms::ABSOLUTE_SHARE
+            recant_spice::steady_lvt::END_EFFECT_LVT.even
         );
         eprintln!("  tolerances at A: {}", show(&set));
         let dev = &ms::END_EFFECT_D[i];

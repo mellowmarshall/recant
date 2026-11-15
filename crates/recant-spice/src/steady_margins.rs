@@ -148,13 +148,16 @@ pub const SINGLE: [[[f64; 3]; 4]; 2] = [
 /// at `1 MHz`; `tests/bank_margin_rails.rs`, the steady window): per pick,
 /// the largest rise of a set's worst single rail or rotated 3-clock vector
 /// over the pick's own `2°` cost at `tick/3200` (`tick/400`: `0.4986×`,
-/// `0.4440×`), the sets over the own even budget, and the largest over
-/// reading (d)'s `A` (at `tick/400`).
-pub const EVENS: [(f64, usize, f64); 2] = [(0.4977, 12, 0.0442), (0.4436, 4, 0.0198)];
+/// `0.4440×`), the sets over the own even budget, the largest over
+/// reading (d)'s `A` (at `tick/400`) and the sets over `A`. Issue #520: the
+/// `1 MHz` budget is `0.393×` under the band (`0.044×` as written: 4 of 4
+/// over), and `A` has both factors steady (`0.363 ×` the `LVT` rise; under
+/// the rule as written, `0.005 ×`: [`crate::steady_lvt::EVENS_AS_WRITTEN_D`]).
+pub const EVENS: [(f64, usize, f64, usize); 2] = [(0.4977, 12, 0.0414, 0), (0.4436, 2, 0.0186, 0)];
 
 /// The worst sign pattern at the equal share `0.25` on the `1 MHz` pick's
 /// device (one step past #383's ladder, whose top `0.2` holds there at
-/// `0.956×`), × the `2°` cost, `tick/3200` (`tests/steady_margins.rs`).
+/// `0.956×`, not firm: issue #520's band), × the `2°` cost, `tick/3200` (`tests/steady_margins.rs`).
 pub const PAST_LADDER: f64 = 1.376;
 
 /// Whether the premise holds on axis `i` of pick `p` ([`PREMISE`]): both
@@ -190,20 +193,36 @@ mod tests {
         let res = RESOLUTION.map(|x| x * 1e6);
         assert!(near(sums(&res), (2.203, 3.623, 2)), "{:?}", sums(&res));
         assert_eq!(sums(&[1.0, 2.0]), (3.0, 5.0, 2));
-        // Evens: every set over the own budget, every set within A
+        // Evens: the largest set over the own budget (12 of 12, 2 of 4 under
+        // issue #520's band), every set within the steady A
         let sram = [
             crate::bank_margins::SRAM_070.even,
             crate::bank_margins::SRAM_060.even,
         ];
-        assert!(EVENS.iter().zip(sram).all(|(e, b)| e.0 > b && e.2 < 1.0));
-        assert_eq!(
-            EVENS.map(|e| ((e.0 * 1e4).round(), e.1, (e.2 * 1e4).round())),
-            [(4977.0, 12, 442.0), (4436.0, 4, 198.0)]
+        assert!(
+            EVENS
+                .iter()
+                .zip(sram)
+                .all(|(e, b)| e.0 > b && e.2 < 1.0 && e.3 == 0)
         );
-        // past the ladder at 1 MHz: 0.25 fails, so the share is in [0.2, 0.25)
+        assert_eq!(
+            EVENS.map(|e| ((e.0 * 1e4).round(), e.1, (e.2 * 1e4).round(), e.3)),
+            [(4977.0, 12, 414.0, 0), (4436.0, 2, 186.0, 0)]
+        );
+        // at 1 MHz (issue #520's band): the adopted 0.15 is firm, 0.2 holds at
+        // 0.956× but is not firm (recorded), 0.25 fails
         assert_eq!((PAST_LADDER * 1e3).round(), 1376.0);
-        let (past, top) = (PAST_LADDER, crate::bank_margins::SRAM_060.worst);
-        assert!(past > 1.0 && top <= 1.0, "{past} {top}");
+        let (firm, edge) = (
+            crate::bank_margins::SRAM_060,
+            crate::steady_lvt::AS_WRITTEN[1],
+        );
+        assert!(
+            firm.joint == 0.15 && firm.worst <= crate::bank_margins::FIRM,
+            "{firm:?}"
+        );
+        assert!(edge.joint == 0.2 && edge.worst > crate::bank_margins::FIRM && edge.worst <= 1.0);
+        let past = PAST_LADDER;
+        assert!(past > 1.0 && edge.worst < past, "{past}");
         let single: Vec<f64> = SINGLE.iter().flatten().flatten().copied().collect();
         assert!(
             near(sums(&single), (1.3119, 16.0754, 24)),

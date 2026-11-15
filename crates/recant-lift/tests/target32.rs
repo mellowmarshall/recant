@@ -19,8 +19,14 @@ mod ir;
 #[path = "support/target32_ir.rs"]
 mod target32_ir;
 
+use recant_backend::exec::Outcome;
+use recant_emu::machine::Dir as EmuDir;
+use recant_lift::wrap::FUEL;
 use recant_lift::{Error, lift, lift_with};
-use target32_ir::{KERNELS32, OTHERS32, near_misses32, near_misses64};
+use recant_mir::interp::run;
+use recant_mir::ir::Dir;
+use recant_workloads::inflate::LENGTH_BASE;
+use target32_ir::{KERNELS32, LENGTH_INDEX, OTHERS32, near_misses32, near_misses64};
 
 /// The symbol of the function whose `define` line holds `at`.
 fn symbol(ir: &str, at: &str) -> String {
@@ -185,6 +191,115 @@ fn near_misses_of_the_second_target_are_refused() {
         .chain(misses64.iter().map(|nm| (host, nm)))
     {
         match lift(&nm.ir, &symbol(ir, nm.at)) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e @ Error::Unsupported { .. }) => {
+                assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what)
+            }
+            Err(e) => panic!("{}: {e}", nm.what),
+        }
+    }
+}
+
+/// The workloads' modules that `deflate::length_index` needs as a crate
+/// of their own (`target32_ir::deflate_crate`), compiled now for RV32IM
+/// (#539; 0.4 s of rustc).
+fn deflate32() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-workloads/src");
+        let src = std::path::Path::new(root)
+            .canonicalize()
+            .expect("the source");
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("target32-deflate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tmpdir");
+        let lib = dir.join("lib.rs");
+        let text = target32_ir::deflate_crate(src.to_str().expect("utf8"));
+        std::fs::write(&lib, text).expect("write the crate root");
+        let target = "riscv32im-unknown-none-elf";
+        let ir = ir::compile_crate_for(lib.to_str().expect("utf8"), "workloads", 0, target);
+        std::fs::remove_dir_all(&dir).ok();
+        ir
+    })
+}
+
+/// RV32IM's `deflate::length_index` in a module of its own.
+fn length_index32() -> (String, String) {
+    let sym = symbol(deflate32(), LENGTH_INDEX);
+    let (_, m) = target32_ir::small_modules(deflate32())
+        .into_iter()
+        .find(|(s, _)| *s == sym)
+        .expect("the function");
+    (sym, m)
+}
+
+/// The workload's function (`deflate.rs`, private there): the last
+/// length base at most `len`, and the extra value.
+fn length_index(len: u16) -> (u32, u32) {
+    let i = LENGTH_BASE
+        .iter()
+        .rposition(|&b| b <= len)
+        .expect("len >= 3");
+    (i as u32, u32::from(len - LENGTH_BASE[i]))
+}
+
+/// RV32IM's `deflate::length_index` lifts (#539): its index is `%.lcssa =
+/// phi i32` of the 29 constants 0 to 28, which the lifter bounds at 28,
+/// below the 29 `i16` words of the table `LENGTH_BASE`. The program runs
+/// equal to the workload's function for every length 3 to 258, forward
+/// and backward, on the R-MIR interpreter and on the backend's emulator.
+/// (On the host the function returns `{ i64, i32 }`, which the gate
+/// refuses.)
+#[test]
+fn the_rv32im_length_index_lifts_by_its_phi_of_constants() {
+    let (sym, m) = length_index32();
+    let l = lift(&m, &sym).unwrap_or_else(|e| panic!("{e}"));
+    let w = l.memory.as_ref().expect("the data memory");
+    let base: Vec<u32> = LENGTH_BASE.iter().map(|b| u32::from(*b)).collect();
+    assert_eq!(w.memory.tables(), vec![(0, &base[..])]);
+    assert_eq!((w.msize(), l.outputs.len()), (29, 2));
+    let c = recant_mir::wf::check(&w.module).expect("checked");
+    let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    for len in 3..=258u16 {
+        let (i, extra) = length_index(len);
+        let mut start = w.store(&l, &[u32::from(len)]);
+        start.extend_from_slice(&base);
+        let mut end = start.clone();
+        (end[l.outputs[0]], end[l.outputs[1]]) = (i, extra);
+        assert_eq!(
+            run(&c, Dir::Forward, FUEL, 64, &start),
+            Ok(end.clone()),
+            "{len}"
+        );
+        assert_eq!(
+            run(&c, Dir::Backward, FUEL, 64, &end),
+            Ok(start.clone()),
+            "{len}"
+        );
+        for (from, to, dir) in [
+            (&start, &end, EmuDir::Forward),
+            (&end, &start, EmuDir::Backward),
+        ] {
+            match b.run(b.load(from, dir), 10_000_000) {
+                Outcome::Done(m) => assert_eq!(&m, to, "{len} {dir:?}"),
+                o => panic!("{len} {dir:?}: {o:?}"),
+            }
+        }
+    }
+}
+
+/// The near misses of the bound of a `phi` of constants (#539): one
+/// incoming constant of `length_index`'s index changed, each refused by
+/// name (`target32_ir::near_misses_phi32`, which the checker's test reads
+/// too); the function as rustc wrote it lifts.
+#[test]
+fn near_misses_of_the_phi_of_constants_are_refused() {
+    let (sym, m) = length_index32();
+    assert!(lift(&m, &sym).is_ok(), "as rustc wrote it");
+    let misses = target32_ir::near_misses_phi32(&m);
+    assert_eq!(misses.len(), 2);
+    for nm in misses {
+        match lift(&nm.ir, &symbol(&nm.ir, nm.at)) {
             Ok(_) => panic!("{}: lifted", nm.what),
             Err(e @ Error::Unsupported { .. }) => {
                 assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what)

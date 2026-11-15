@@ -333,9 +333,12 @@ impl<'a> Reading<'a> {
     /// The index `%ix` a `getelementptr` reads, before its `zext`, with its
     /// width and bound: a `zext` to `i64` read as one, or on a 32-bit
     /// target (#511) the word itself, bounded by its form (`and`, `lshr`,
-    /// `zext`) or by nothing.
+    /// `zext`, or a `phi` by `crate::index_phi`, #539) or by nothing.
     fn index(&self, ix: &str, target: crate::target::Target) -> Option<(Operand, u32, u32)> {
-        let max = || self.maxes.get(ix).copied().unwrap_or(u32::MAX);
+        let max = || {
+            let phi = || crate::index_phi::bound(self.body, ix);
+            self.maxes.get(ix).copied().or_else(phi).unwrap_or(u32::MAX)
+        };
         match target.index_bits() {
             32 => Some((Operand::Local(ix.into()), 32, max())),
             _ => self.indexes.get(ix).cloned(),

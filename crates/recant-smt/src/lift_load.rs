@@ -29,7 +29,8 @@
 //! **The bound lemma.** The index, unless poison, is below the array's
 //! length: on the reading of the instruction that defines it, its
 //! operands free (or on free bits of its width, for a parameter or a phi;
-//! or on the constant). So the index word of every run that reaches the
+//! a phi of constants as one of them, `crate::lift_load_phi`, #539; or on
+//! the constant). So the index word of every run that reaches the
 //! load and has no undefined behaviour is below the length: the LLVM load
 //! reads inside its array, which the reading's `select` stands for, and
 //! the MXOR's address `base + x0` is below `base + len <= msize` (the
@@ -175,14 +176,17 @@ pub(crate) fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
             format!("its definition `{}`", lift_rules::matched(d)?.rule.name),
             defined(&mut s, d)?,
         ),
-        (Arg::Local(_), None) => {
-            let b = s.declare("b", Sort::Bv(from));
-            let p = s.declare("p", Sort::Bool);
-            (
-                "free bits (a parameter or a phi)".to_string(),
-                llvm_bv::value(&b, &p, from),
-            )
-        }
+        (Arg::Local(n), None) => match crate::lift_load_phi::constants(&mut s, f, n, from) {
+            Some(v) => ("a `phi` of constants".to_string(), v),
+            None => {
+                let b = s.declare("b", Sort::Bv(from));
+                let p = s.declare("p", Sort::Bool);
+                (
+                    "free bits (a parameter or a phi)".to_string(),
+                    llvm_bv::value(&b, &p, from),
+                )
+            }
+        },
         _ => return Err("a load at a poison or undef index".into()),
     };
     s.comment(&format!(

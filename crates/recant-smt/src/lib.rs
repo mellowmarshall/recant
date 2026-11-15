@@ -31,6 +31,7 @@ pub mod core_word;
 pub mod lift_cfg;
 pub mod lift_div;
 pub mod lift_load;
+mod lift_load_phi;
 pub mod lift_loop;
 pub mod lift_marks;
 pub mod lift_mem;

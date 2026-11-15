@@ -4178,3 +4178,55 @@ written apart from it.
   (claim 13: the `urem` equation on free loop-top words); the run-time index of a loop counter
   (`huffman::count_lengths` ×2, `deflate::length_index`); the default
   target; the other items of #525.
+
+## The bound lemma of a `phi` of constants on RV32IM (#539)
+
+Slice of #51 (items of #525). On RV32IM the index of a `getelementptr`
+is the `i32` word itself (`llvm_mem`, #511). In the workloads'
+`deflate::length_index` that word is `%.lcssa = phi i32` of the 29
+constants 0 to 28, into the 29 `i16` words of `LENGTH_BASE`. The
+checker read the function on main, and its certificates had this duty:
+the structural check's bound lemma (`lift_load`) read a `phi` index as
+free bits. With the lifter's rule switched on and the checker as on
+main, that lemma is refuted at `b = 29` (rlimit 451); `lift-sim`,
+`lift-mem` and the whole-run `lift` prove (they read the paths).
+
+- **The reading** (`lift_load_phi`). A `phi` index whose every incoming
+  value is a constant (`Arg::Int`) is read as free bits `b` with the
+  premise that `b` is one of those constants (a disjunction, named
+  `phi_of_constants`); a constant is never poison. The lemma then claims
+  `b` below the array's length, which holds exactly when every constant
+  is below it. A `phi` with any other incoming value keeps the free-bits
+  reading. It is the lifter's statement (recant-lift `index_phi`: the
+  largest constant, below the words left), with no code shared.
+- **Which certificates change**: of the scan's lifts (146 on the host,
+  149 on RV32IM) only RV32IM's `length_index` has a bound lemma with
+  this reading; every other lemma's query is as before. Host
+  `crc32::checksum_table`'s `phi` index is a slice load, which the
+  whole-CFG slice lemma bounds.
+- **Near misses** (`target32_ir::near_misses_phi32`, the lifter's): one
+  incoming constant changed to 29 or to `-1`. The checker reads each (a
+  reading bounds no index); the bound lemma of the reading is refuted
+  (`b = 29`, rlimit 1,805; `b = 4294967295`, 2,711), and the structural
+  check refuses the real lift against it (the `phi`'s copy from that
+  edge is not the lift's).
+- **Mutants**, each killed by a Tier 1 test
+  (`target32_phi::the_rv32im_length_index_bound_lemma_reads_a_phi_of_constants`,
+  no solver): no premise; the premise a conjunction (which no `b` meets,
+  so every claim would hold); the constants not taken (the free-bits
+  reading).
+- **Certificates** (`target32_phi::the_rv32im_length_index_is_certified`,
+  with Z3, from a cold cache): every `lift-struct` lemma (the load's
+  bound: rlimit 1,778; the most, `sub`: 1,958), `lift-sim` (374,827),
+  `lift-mem` (42) and the whole-run `lift` (139,381) prove.
+- **Both readers take the same functions**: in the scan, 0 functions
+  that the lifter takes and the checker refuses, on both targets; the
+  checker-only rows are the baseline's. In the crate of `deflate`,
+  `huffman`, `inflate` and `lz77` compiled for RV32IM the test checks
+  the same.
+- **Left** (#525): `huffman::count_lengths` ×2 on RV32IM. Its index is a
+  loop counter (`phi i32 [ 0, %start ], [ %spec.select7, %bb7 ]`, the
+  back edge taken while `icmp samesign ult i32 %spec.select7, 16`); past
+  that index the lifter refuses its run-time store in a loop, for which
+  no certificate exists yet (#51). The default target; the other items
+  of #525.

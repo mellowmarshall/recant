@@ -83,6 +83,7 @@ mod structural;
 mod support;
 mod tables;
 mod target32;
+mod target32_phi;
 mod two64;
 mod two64_div;
 mod two64_mul;

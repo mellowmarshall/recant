@@ -1018,3 +1018,69 @@ pointer-iterator form at 32 bits, 2 by `sub i64` in the two-word form.
   target, the other items of #525; and the RV32IM `lift-sim` of
   `adler32` at capacity 1 (claim 13: the `urem` equation on free
   loop-top words).
+
+## The bound of a `phi` of constants on RV32IM (#539)
+
+Slice of #51 (items of #525). The issue named 3 functions that lift on
+the host and not on RV32IM. The measurement of the real lines gives a
+different picture:
+
+- **`deflate::length_index`** does not lift on the host (the gate
+  refuses its `{ i64, i32 }` result). On RV32IM its result is `{ i32,
+  i32 }`, and its index is `%.lcssa = phi i32 [ 28, %start ], ..., [ 0,
+  %bb6.i.28 ]`, 29 constants into the 29 `i16` words of `LENGTH_BASE`.
+  This slice takes it.
+- **`huffman::count_lengths`** (the workloads' and the arrays' copies):
+  on the host LLVM unrolls the 16 iterations, so every load of
+  `%lengths` is at a constant offset. On RV32IM the loop stays. The
+  index of `%lengths` is the loop counter `%iter.sroa.0.06 = phi i32 [ 0,
+  %start ], [ %spec.select7, %bb7 ]`, and the back edge is taken only
+  when `icmp samesign ult i32 %spec.select7, 16` is true. A rule for that
+  form (an incoming value bounded by the compare of its edge) was tried
+  in a scratch build: the index is then bounded at 15, and the next
+  refusal is `a store at a run-time index in a loop (no certificate
+  covers it yet, #51)` (`store::in_loop`). That is a missing certificate,
+  not a bound, so the rule is not kept, and both copies stay refused by
+  their index.
+
+- **The rule** (`index_phi`, called by `memory`'s index on a 32-bit
+  target only). The bound of an index that is an `i32` `phi` whose every
+  incoming value is a non-negative decimal constant is its largest
+  constant. Any other incoming value (a local value, `undef`, `poison`,
+  a negative constant) gives no bound, and the access is refused by name
+  as before. The host's index is a `zext` to `i64`; its rules do not
+  change. The checker proves the same statement on its own reading
+  (recant-smt `lift_load_phi`).
+- **Near misses** (`target32_ir::near_misses_phi32`, read by both
+  readers' tests): RV32IM's `length_index` with one incoming constant
+  changed: `[ 28, %start ]` to `[ 29, %start ]` (refused: `that the
+  lifter bounds at 29`, past the 29 words), and `[ 0, %bb6.i.28 ]` to `[
+  -1, %bb6.i.28 ]` (refused: `that the lifter bounds at 4294967295`).
+- **Mutants**, each killed by a Tier 1 test: the smallest constant in
+  place of the largest, and a non-constant incoming value skipped
+  (`target32::near_misses_of_the_phi_of_constants_are_refused`); no
+  `phi` rule (`target32::the_rv32im_length_index_lifts_by_its_phi_of_constants`).
+- **Runs**: for every length 3 to 258, forward and backward on the
+  interpreter and the emulator, equal to the workload's function
+  (`LENGTH_BASE`'s `rposition`, as `deflate.rs` writes it; Tier 1, 0.6
+  s for the test file); on the three machines (`tests/target32_machines.rs`,
+  which compiles the crate of `deflate`, `huffman`, `inflate` and `lz77`
+  for both targets). The function's RV32IM lines in that crate are the
+  whole workloads crate's but for a panic location's constant name.
+- **Certificates** (recant-smt, `tests/certs/target32_phi.rs`): every
+  `lift-struct` lemma (the load's bound: rlimit 1,778; the most, `sub`:
+  1,958), `lift-sim` (374,827), `lift-mem` (42) and the whole-run `lift`
+  (139,381) prove, the same kinds as a host lift with no loop.
+- **Pins**: the scan of the 6 real crates: 148 → 149 lifts on RV32IM
+  (only `length_index`'s row changes), every host row byte-identical.
+  The machine test runs 117 lifts (116 before). The fixture counts do not
+  change (`length_index` is in no fixture).
+- **One target only** (the input of #525's default-target switch), each
+  from the scan: on the host only, `huffman::count_lengths` ×2 (above).
+  On RV32IM only: `deflate::length_index` (the host's `{ i64, i32 }`
+  result); `TrustedRandomAccessNoCoerce::size` ×3 (kernels, arrays,
+  workloads: the host's gate refuses its `i64` result, an `i32` on
+  RV32IM); and `qconv::Conv2dParams::output_size` (workloads: the host's
+  gate refuses `load i64` of a `usize` field, a `load i32` on RV32IM).
+- **Left** (#525): `huffman::count_lengths` on RV32IM (a run-time store
+  in a loop, #51), the default target, the other items of #525.

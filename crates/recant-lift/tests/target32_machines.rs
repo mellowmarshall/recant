@@ -7,8 +7,8 @@
 //! back, and the results (the result words and the data memory) must be
 //! those of the host lift of the same function on the interpreter, which
 //! the host tests hold equal to the workload's own function. The
-//! workloads' `adler32` and `q16` modules (#536) are compiled now for
-//! both targets.
+//! workloads' `adler32` and `q16` modules (#536) and the crate of
+//! `deflate::length_index` (#539) are compiled now for both targets.
 //! Run it with
 //! `cargo test -p recant-lift --test target32_machines -- --ignored`.
 
@@ -212,9 +212,28 @@ fn workloads_module(m: &str, target: &str) -> String {
     ir
 }
 
+/// The workloads' modules that `deflate::length_index` needs, as a crate
+/// of their own (`target32_ir::deflate_crate`, #539), compiled now for
+/// `target`.
+fn deflate_crate(target: &str) -> String {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-workloads/src");
+    let src = std::path::Path::new(root)
+        .canonicalize()
+        .expect("the source");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("machines-deflate-{target}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tmpdir");
+    let lib = dir.join("lib.rs");
+    let text = target32_ir::deflate_crate(src.to_str().expect("utf8"));
+    std::fs::write(&lib, text).expect("write the crate root");
+    let ir = ir::compile_crate_for(lib.to_str().expect("utf8"), "workloads", 0, target);
+    std::fs::remove_dir_all(&dir).ok();
+    ir
+}
+
 /// The fixture crate `name`'s host IR (compiled now) and RV32IM IR
-/// (committed), and the workloads' `adler32` and `q16` modules on both
-/// (compiled now).
+/// (committed), and the workloads' `adler32` and `q16` modules and the
+/// crate of `deflate::length_index` (#539) on both (compiled now).
 fn modules() -> Vec<(&'static str, String, String)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
     let src = |p: &str| format!("{root}/{p}");
@@ -228,6 +247,11 @@ fn modules() -> Vec<(&'static str, String, String)> {
             "workloads",
             workloads_module("q16", recant_lift::llvm::RUSTC_TARGET),
             workloads_module("q16", "riscv32im-unknown-none-elf"),
+        ),
+        (
+            "workloads",
+            deflate_crate(recant_lift::llvm::RUSTC_TARGET),
+            deflate_crate("riscv32im-unknown-none-elf"),
         ),
         (
             "kernels",
@@ -323,12 +347,13 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
     // every lift ran on core.bend (#534: `gcd_euclid` and `modexp16` too);
     // #536: the suite's two `adler32` lifts, the workloads' `adler32`
     // module (two lifts), the kernels' `wrap_angle` and the workloads'
-    // `q16` module (`wrap_angle`) added to #534's 110
+    // `q16` module (`wrap_angle`) added to #534's 110; #539: the
+    // workloads' `deflate::length_index` (its crate's one RV32IM lift)
     if std::env::var("TARGET32_ONLY")
         .unwrap_or_default()
         .is_empty()
     {
-        assert_eq!(rows.len(), 116);
+        assert_eq!(rows.len(), 117);
     }
     assert!(fails.is_empty(), "{fails:#?}");
 }

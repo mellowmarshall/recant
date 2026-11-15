@@ -57,6 +57,9 @@ pub const CHECKSUM: &str = "7adler328checksum(";
 /// The kernels' `q16::wrap_angle`: on RV32IM its `srem i64` is `sdiv`,
 /// `mul` and `sub` (#536).
 pub const WRAP: &str = "3q1610wrap_angle(";
+/// The workloads' `deflate::length_index` (#539): on RV32IM its index is
+/// a `phi` of 29 constants.
+pub const LENGTH_INDEX: &str = "7deflate12length_index(";
 /// The refusals of the form's near misses.
 pub const ZEXT_STEP: &str = "`zext` index `%_0.i` into derived slice pointer `%iter.sroa.0.08`";
 
@@ -341,6 +344,43 @@ pub fn near_misses64(host: &str) -> Vec<NearMiss> {
                 "%s.sroa.0, i32 48, i1",
             ),
             SHAPE,
+        ),
+    ]
+}
+
+/// The root of a crate of the workloads' modules that
+/// `deflate::length_index` needs (`deflate`, `huffman`, `inflate`,
+/// `lz77`), each by its path in `src` (the workloads' source directory),
+/// as `#![no_std]` with `alloc` (#539: the workloads' RV32IM IR is not
+/// committed). The function's lines are the whole crate's but for the
+/// name of a panic location's constant (its file path).
+pub fn deflate_crate(src: &str) -> String {
+    let mut text = "#![no_std]\nextern crate alloc;\n".to_string();
+    for m in ["deflate", "huffman", "inflate", "lz77"] {
+        text += &format!("#[path = {:?}]\npub mod {m};\n", format!("{src}/{m}.rs"));
+    }
+    text
+}
+
+/// The near misses of the bound of a `phi` of constants (#539): RV32IM's
+/// `deflate::length_index` (in `ir`, the crate of [`deflate_crate`]) with
+/// one incoming constant of its index's `phi` changed. The lifter refuses
+/// each by its bound (29 words, so a bound of 29 is past the end; `-1` is
+/// no bound); the checker reads each, and its bound lemma is refuted.
+pub fn near_misses_phi32(ir: &str) -> Vec<NearMiss> {
+    let to = |old: &str, new: &str| edited(ir, LENGTH_INDEX, old, new);
+    vec![
+        nm(
+            "an incoming constant one past the table (29 of 29 words)",
+            LENGTH_INDEX,
+            to("[ 28, %start ]", "[ 29, %start ]"),
+            "that the lifter bounds at 29:",
+        ),
+        nm(
+            "an incoming constant of `-1`",
+            LENGTH_INDEX,
+            to("[ 0, %bb6.i.28 ]", "[ -1, %bb6.i.28 ]"),
+            "that the lifter bounds at 4294967295:",
         ),
     ]
 }

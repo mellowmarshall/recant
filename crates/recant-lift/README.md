@@ -977,10 +977,13 @@ pointer-iterator form at 32 bits, 2 by `sub i64` in the two-word form.
 - **Certificates** (recant-smt, `tests/certs/target32.rs`): `lift-mem` and
   every `lift-struct` lemma of the 4 functions at capacities 1, 8 and 9
   prove (the most: rlimit 17,154). `lift-sim` at capacity 1 is undecided
-  (the host's proves): its claim 13, the slice load's bound at the loop
-  top, is `sat, unknown` at the attempt limit and, for `update`, at the
-  long limit (rlimit 2,000,015,172). The host's loop top bounds each
-  64-bit offset below the capacity; a 32-bit offset has no such bound.
+  (the host's proves): 39 of its 40 claims prove, and claim 13, the result
+  word after the loop exits, is `sat, unknown` at the attempt limit and,
+  for `update`, at the long limit (rlimit 2,000,015,172). Its terms reach
+  two `urem i32 ..., 65521` of the loop-top words `a` and `b`, which are
+  free there. The host's matching claim cannot occur at capacity 1 (its
+  loop body, unrolled by 2, has two loads that cannot both be in bounds),
+  so it proves with no `urem` work.
 - **`sub i64` in the two-word form** (`two64`, `two64_groups`). On
   RV32IM LLVM writes `q16::wrap_angle`'s `srem i64 %_8, 411774` as `sdiv`,
   `mul i64 %q.i, 411774` and `sub i64 %_8, %0`. The group of `sub i64 a,
@@ -1013,4 +1016,5 @@ pointer-iterator form at 32 bits, 2 by `sub i64` in the two-word form.
 - **Left** (#525): the run-time index of a loop counter
   (`huffman::count_lengths` ×2, `deflate::length_index`), the default
   target, the other items of #525; and the RV32IM `lift-sim` of
-  `adler32` at capacity 1 (a loop-top bound for a 32-bit offset).
+  `adler32` at capacity 1 (claim 13: the `urem` equation on free
+  loop-top words).

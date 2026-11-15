@@ -4141,12 +4141,16 @@ written apart from it.
   most: rlimit 6,535) and every `lift-struct` lemma (the most: 17,154) at
   capacities 1, 8 and 9 prove. The whole-run `lift` is not built (a loop
   no cut point breaks), as on the host. `lift-sim` at capacity 1 is built
-  and not run: claim 13 (the slice load's bound at the loop top) is `sat,
-  unknown` at the attempt limit (100,015,172 for `update`, 100,015,178 for
-  `checksum`) and at the long limit (2,000,015,172, 1,021 s, `update`).
-  The host's loop top bounds each 64-bit offset below the capacity
-  (`llvm_slice::bounds`, `Fact::Below`, assumed at the top and proved at
-  the back edge); a 32-bit offset has no such bound.
+  and not run. 39 of its 40 claims prove (the most: 40,892). Claim 13, the
+  result word after the loop exits, is `sat, unknown` at the attempt limit
+  (100,015,172 for `update`, 100,015,178 for `checksum`) and at the long
+  limit (2,000,015,172, 1,021 s, `update`): its terms reach two `urem i32
+  ..., 65521` of the loop-top words `a` and `b`, free 32-bit words there.
+  Offset bounds do not decide it: with `h0_v2, h0_v8 <= 1` added by hand
+  it is still `unknown` (100,015,196); with `a, b < 65521` (no fact the
+  checker may assume) it is `unsat` (859,914). The host's matching claim
+  cannot occur at capacity 1: its loop body, unrolled by 2, has two loads
+  that cannot both be in bounds (the claim's case is `unsat`, 8,134).
 - **`sub i64` in the two-word form** (`llvm_two64`,
   `llvm_two64_groups`): RV32IM's `srem i64` is `sdiv`, `mul` and `sub`.
   The `sub` group: the low words' difference, the borrow (`icmp ult a.lo,
@@ -4170,8 +4174,7 @@ written apart from it.
   `lift-sim` claim by claim (6,581,701); every `lift-struct` lemma; the
   whole-run `lift` (938,094). The fixture's test proves `lift-struct`,
   `lift-sim` (100,085,341) and `lift` for the kernels' copy.
-- **Left** (#525): the RV32IM `lift-sim` of `adler32` at capacity 1 (a
-  loop-top bound for a 32-bit offset, new trusted code in `sim_lift`,
-  which is over 500 lines already); the run-time index of a loop counter
+- **Left** (#525): the RV32IM `lift-sim` of `adler32` at capacity 1
+  (claim 13: the `urem` equation on free loop-top words); the run-time index of a loop counter
   (`huffman::count_lengths` ×2, `deflate::length_index`); the default
   target; the other items of #525.

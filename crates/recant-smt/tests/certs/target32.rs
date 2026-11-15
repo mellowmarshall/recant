@@ -418,14 +418,19 @@ fn the_rv32im_two_word_sub_reads_and_its_near_misses_are_refused() {
 }
 
 /// Why the RV32IM `lift-sim` of `adler32::update` and `adler32::checksum`
-/// at capacity 1 is built, not run (#536): it is undecided. Claim 13 (the
-/// slice load's bound at the loop top) is `sat, unknown` at the attempt
-/// limit (rlimit 100,015,172 and 100,015,178) and, for `update`, at the
-/// long limit (2,000,015,172, 1,021 s). On the host the loop top's 64-bit
-/// offsets carry their bound below the capacity (`llvm_slice::bounds`,
-/// `Fact::Below`, assumed at the top and proved at the back edge); a
-/// 32-bit offset carries none.
-const SIM32: &str = "undecided: claim 13 (the slice load's bound at the loop top) is `sat, unknown` at the attempt limit, and for `update` at the long limit; a 32-bit offset has no loop-top bound (the host's 64-bit ones have `Fact::Below`)";
+/// at capacity 1 is built, not run (#536): it is undecided. 39 of its 40
+/// claims prove (the most: rlimit 40,892). Claim 13, the result word after
+/// the loop exits, is `sat, unknown` at the attempt limit (rlimit
+/// 100,015,172 and 100,015,178) and, for `update`, at the long limit
+/// (2,000,015,172, 1,021 s). Its terms reach two `urem i32 ..., 65521` of
+/// the loop-top words `a` and `b`, free 32-bit words there. Offset bounds
+/// do not decide it: with `h0_v2, h0_v8 <= 1` added by hand it is still
+/// `unknown` (100,015,196); with `a, b < 65521` (not a fact the checker
+/// may assume) it is `unsat` (859,914). The host's matching claim cannot
+/// occur at capacity 1 (its loop body, unrolled by 2, has two loads that
+/// cannot both be in bounds: `unsat`, 8,134), so it proves with no `urem`
+/// work.
+const SIM32: &str = "undecided: claim 13 (the result word after the loop exits: two `urem` of the free loop-top words) is `sat, unknown` at the attempt limit, and for `update` at the long limit; the host's matching claim cannot occur at capacity 1";
 
 /// #477's pointer-iterator form on RV32IM (#536), the certificates the
 /// host's `pointer_iterator_slices_and_adler32_are_certified` builds for

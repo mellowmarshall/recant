@@ -43,7 +43,7 @@ fn stated(l: &Lifted) -> Vec<(String, Result<u64, String>)> {
 /// `%spec.select == 10` (`for _ in 0..10`), at pass 10.
 #[test]
 fn the_lifter_states_ten_passes_for_chacha20_rounds() {
-    let l = lift(ir::ir(), ROUNDS);
+    let l = lift(ir::ir_host(), ROUNDS);
     assert_eq!(l.trips.len(), 1);
     let t = &l.trips[0];
     let count = Count {
@@ -94,16 +94,22 @@ fn the_lifter_states_no_count_for_the_other_lifted_loops_and_says_why() {
     // `for _ in 0..n`, unrolled by 2: the exit compares the counter (by
     // 2) with `n & -2`, which is no remainder bound either
     let qr = "`%niter.ncmp.1`: it compares `%niter.next.1` with `%unroll_iter`, no constant, and no remainder bound: `%niter` is no counter from 0 by 1, `%unroll_iter` is no `and` of a word with 7".to_string();
-    assert_eq!(reasons(ir::ir(), "kernels::qr_rounds_a"), [at("bb5", qr)]);
+    assert_eq!(
+        reasons(ir::ir_host(), "kernels::qr_rounds_a"),
+        [at("bb5", qr)]
+    );
     // the loop goes on while `i < n` and `a < b`
     let ops = [("_15", "ult", "_0.i11", "n"), ("_12", "ult", "_0.i12", "2")];
     let ops = two("and", false, ops);
-    assert_eq!(reasons(ir::ir(), "kernels::ops_loop"), [at("bb1", ops)]);
+    assert_eq!(
+        reasons(ir::ir_host(), "kernels::ops_loop"),
+        [at("bb1", ops)]
+    );
     // the loop leaves at `i >= n` or `x < b`
     let join = [("_24", "uge", "_0.i10", "n"), ("_26", "ult", "_0.i22", "b")];
     let join = two("or", true, join);
     assert_eq!(
-        reasons(ir::ir(), "kernels::ops_join_loop"),
+        reasons(ir::ir_host(), "kernels::ops_join_loop"),
         [at("bb14", join)]
     );
 }
@@ -128,7 +134,7 @@ fn measure(c: &wf::Checked, dir: Dir, start: State, budget: u32) -> (Events, Res
 /// the figure holds under the contract only.
 #[test]
 fn runs_under_the_contract_meet_its_worst_case_and_one_outside_passes_it() {
-    let l = lift(ir::ir(), ROUNDS);
+    let l = lift(ir::ir_host(), ROUNDS);
     let w = l.memory.as_ref().expect("the data memory");
     let costs = infer(&w.module);
     let u = under(&w.module, &costs, &[(l.trips[0].counter, 10)], &[]).expect("bounded");

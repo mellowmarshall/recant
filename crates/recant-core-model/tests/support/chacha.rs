@@ -109,7 +109,7 @@ pub fn rounds() -> &'static (Lifted, Compiled) {
             "/../recant-lift-kernels/src/arrays.rs"
         );
         let name = "arrays::chacha20::rounds";
-        let l = recant_lift::lift(&ir::compile_crate(src, "arrays", 0), name)
+        let l = recant_lift::lift(&ir::compile_crate_default(src, "arrays", 0), name)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let w = l.memory.as_ref().expect("a program with the data memory");
         assert_eq!(w.msize() as usize, STATE_WORDS);

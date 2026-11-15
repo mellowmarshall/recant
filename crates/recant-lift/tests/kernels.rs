@@ -468,7 +468,7 @@ fn whole_quarter_round_lifts_once_in_place() {
         (0, 12, 0)
     );
     assert_eq!(l.module.vars.len(), 4, "the store is the four words");
-    let copy = recant_lift::lift_copy(support::ir::ir(), "kernels::qr").expect("lifts");
+    let copy = recant_lift::lift_copy(support::ir::ir_host(), "kernels::qr").expect("lifts");
     assert_eq!(copy.contract, recant_lift::Contract::Copy);
     assert_eq!(copy.outputs, [4, 5, 6, 7]);
     assert_eq!((copy.stats.compute, copy.stats.uncompute), (12, 12));
@@ -503,7 +503,8 @@ fn whole_quarter_round_lifts_once_in_place() {
 #[test]
 fn in_place_near_misses_keep_their_ancillas() {
     let l = lifted("kernels::ops_inplace");
-    let f = recant_lift::parse::function(support::ir::ir(), "kernels::ops_inplace").expect("reads");
+    let f = recant_lift::parse::function(support::ir::ir_host(), "kernels::ops_inplace")
+        .expect("reads");
     let inputs: Vec<&str> = l.program.vars[..2]
         .iter()
         .map(|v| v.text.as_str())
@@ -717,7 +718,7 @@ fn features(f: &Function) -> BTreeSet<String> {
 fn the_fixture_reaches_every_operator_family() {
     let mut got = BTreeSet::new();
     for name in LIFTED {
-        let f = recant_lift::parse::function(support::ir::ir(), name).expect("parses");
+        let f = recant_lift::parse::function(support::ir::ir_host(), name).expect("parses");
         got.extend(features(&f));
     }
     let missing: Vec<&str> = REQUIRED
@@ -736,7 +737,7 @@ fn the_fixture_reaches_every_operator_family() {
 /// which rustc numbers differently) and the same costs.
 #[test]
 fn debug_info_does_not_change_the_lift() {
-    let ir = support::ir::compile(2);
+    let ir = support::ir::compile_host(2);
     assert!(ir.contains("#dbg_"), "rustc wrote debug records");
     for name in LIFTED {
         let with = recant_lift::lift(&ir, name).unwrap_or_else(|e| panic!("{e}"));
@@ -766,7 +767,7 @@ fn outputs_ir() -> &'static str {
             env!("CARGO_MANIFEST_DIR"),
             "/../recant-lift-kernels/src/outputs.rs"
         );
-        support::ir::compile_crate(src, "outputs", 0)
+        support::ir::compile_crate_host(src, "outputs", 0)
     })
 }
 

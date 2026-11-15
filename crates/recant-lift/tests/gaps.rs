@@ -29,7 +29,7 @@ const SOURCE: &str = concat!(
 /// Its IR, compiled once per test binary as the crate `gaps`.
 fn ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| support::ir::compile_crate(SOURCE, "gaps", 0))
+    IR.get_or_init(|| support::ir::compile_crate_host(SOURCE, "gaps", 0))
 }
 
 fn lifted(name: &str) -> Lifted {

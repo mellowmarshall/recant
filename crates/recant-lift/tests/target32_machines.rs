@@ -260,42 +260,42 @@ fn modules() -> Vec<(&'static str, String, String)> {
     vec![
         (
             "workloads",
-            workloads_module("adler32", recant_lift::llvm::RUSTC_TARGET),
+            workloads_module("adler32", recant_lift::llvm::HOST_TARGET),
             workloads_module("adler32", "riscv32im-unknown-none-elf"),
         ),
         (
             "workloads",
-            workloads_module("q16", recant_lift::llvm::RUSTC_TARGET),
+            workloads_module("q16", recant_lift::llvm::HOST_TARGET),
             workloads_module("q16", "riscv32im-unknown-none-elf"),
         ),
         (
             "workloads",
-            deflate_crate(recant_lift::llvm::RUSTC_TARGET),
+            deflate_crate(recant_lift::llvm::HOST_TARGET),
             deflate_crate("riscv32im-unknown-none-elf"),
         ),
         (
             "arrays",
-            huffman_crate(recant_lift::llvm::RUSTC_TARGET),
+            huffman_crate(recant_lift::llvm::HOST_TARGET),
             huffman_crate("riscv32im-unknown-none-elf"),
         ),
         (
             "kernels",
-            ir::ir().to_string(),
+            ir::ir_host().to_string(),
             target32_ir::KERNELS32.into(),
         ),
         (
             "suite",
-            ir::compile_crate(&src("recant-lift-suite/src/lib.rs"), "suite", 0),
+            ir::compile_crate_host(&src("recant-lift-suite/src/lib.rs"), "suite", 0),
             target32_ir::OTHERS32[0].1.into(),
         ),
         (
             "gaps",
-            ir::compile_crate(&src("recant-lift-kernels/src/gaps.rs"), "gaps", 0),
+            ir::compile_crate_host(&src("recant-lift-kernels/src/gaps.rs"), "gaps", 0),
             target32_ir::OTHERS32[1].1.into(),
         ),
         (
             "outputs",
-            ir::compile_crate(&src("recant-lift-kernels/src/outputs.rs"), "outputs", 0),
+            ir::compile_crate_host(&src("recant-lift-kernels/src/outputs.rs"), "outputs", 0),
             target32_ir::OTHERS32[2].1.into(),
         ),
     ]
@@ -395,7 +395,8 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
 fn host_gcd_euclid_and_modexp16_run_equal_on_the_three_machines() {
     let core = include_str!("../../../spec/core/core.bend");
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-    let suite_host = ir::compile_crate(&format!("{root}/recant-lift-suite/src/lib.rs"), "suite", 0);
+    let suite_host =
+        ir::compile_crate_host(&format!("{root}/recant-lift-suite/src/lib.rs"), "suite", 0);
     for (sym, _) in target32_ir::small_modules(target32_ir::OTHERS32[0].1) {
         if !sym.contains("10gcd_euclid") && !sym.contains("8modexp16") {
             continue;

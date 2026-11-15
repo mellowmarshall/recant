@@ -55,7 +55,7 @@ fn native(path: &str, a: &[u32]) -> Option<u32> {
 fn certificates() -> (Vec<Certificate>, usize) {
     let (mut certs, mut looped) = (Vec::new(), 0);
     for (sym, l) in lifted() {
-        let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+        let f = llvm_ir::read(ir::ir_host(), &sym).expect("read");
         let name = format!("lifted {}", demangled(&sym));
         looped += usize::from(!l.headers.is_empty());
         certs.push(sim_lift::lift(&f, &l, &name).unwrap_or_else(|e| panic!("{name}: {e}")));
@@ -89,7 +89,7 @@ fn function(path: &str) -> (Lifted, llvm_ir::Func) {
         .into_iter()
         .find(|(s, _)| demangled(s) == path)
         .expect(path);
-    (l, llvm_ir::read(ir::ir(), &sym).expect("read"))
+    (l, llvm_ir::read(ir::ir_host(), &sym).expect("read"))
 }
 
 /// `l`'s certificate with its relation changed by `wrong` is refuted.

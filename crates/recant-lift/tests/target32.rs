@@ -178,7 +178,7 @@ fn the_rv32im_fixtures_carry_their_generation_marker() {
 /// by name; the functions as rustc wrote them lift.
 #[test]
 fn near_misses_of_the_second_target_are_refused() {
-    let host = ir::ir();
+    let host = ir::ir_host();
     let ats = [target32_ir::BYTE, target32_ir::STATE, target32_ir::POT];
     for (ir, at) in ats.iter().flat_map(|at| [(KERNELS32, *at), (host, *at)]) {
         assert!(lift(ir, &symbol(ir, at)).is_ok(), "{at} as rustc wrote it");

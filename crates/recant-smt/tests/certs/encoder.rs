@@ -140,7 +140,7 @@ fn rmir_encoding_agrees_with_the_interpreter() {
 
 /// The LLVM reading's result on `args`, from the solver.
 fn llvm_result(sym: &str, args: &[u32]) -> u64 {
-    let f = llvm_ir::read(ir::ir(), sym).expect("read");
+    let f = llvm_ir::read(ir::ir_host(), sym).expect("read");
     let mut s = Script::new();
     let r = llvm_walk::encode(&mut s, &f, "p").expect("encoded");
     for ((p, a), q) in r.params.iter().zip(args).zip(&f.params) {
@@ -161,7 +161,7 @@ fn llvm_result(sym: &str, args: &[u32]) -> u64 {
 }
 
 fn symbol(path: &str) -> String {
-    llvm_ir::defines(ir::ir())
+    llvm_ir::defines(ir::ir_host())
         .into_iter()
         .find(|s| demangled(s) == path)
         .unwrap_or_else(|| panic!("no {path}"))

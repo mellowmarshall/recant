@@ -6,7 +6,6 @@
 //! PISA-T backend emulator, and `spec/core/core.bend`.
 
 #[path = "support/ir.rs"]
-#[allow(dead_code)]
 mod ir;
 
 use recant_backend::exec::Outcome as EmuOutcome;
@@ -29,12 +28,12 @@ const WORKLOADS: &str = concat!(
 
 fn suite_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| ir::compile_crate(SUITE, "suite", 0))
+    IR.get_or_init(|| ir::compile_crate_host(SUITE, "suite", 0))
 }
 
 fn workloads_adler_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| workloads_adler_for(recant_lift::llvm::RUSTC_TARGET))
+    IR.get_or_init(|| workloads_adler_for(recant_lift::llvm::HOST_TARGET))
 }
 
 /// The suite's RV32IM IR (committed, `recant-lift-kernels/ir32`).

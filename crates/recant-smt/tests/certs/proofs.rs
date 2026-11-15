@@ -143,7 +143,7 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
     let mut refused = Vec::new();
     for (sym, l) in lifted() {
         let what = demangled(&sym);
-        let f = llvm_ir::read(ir::ir(), &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let f = llvm_ir::read(ir::ir_host(), &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
         // the loops the lifter unrolled, unrolled by the checker
         let f = llvm_unroll::by(&f, &l.unrolled).unwrap_or_else(|e| panic!("{what}: {e}"));
         let c = l.checked().expect("checked");
@@ -186,9 +186,9 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn lift_preconditions_exclude_no_valid_input() {
     let (mut checked, mut guarded) = (0, Vec::new());
-    for sym in llvm_ir::defines(ir::ir()) {
+    for sym in llvm_ir::defines(ir::ir_host()) {
         // a function on arrays is arrays.rs's
-        let Ok(l) = recant_lift::lift(ir::ir(), &sym)
+        let Ok(l) = recant_lift::lift(ir::ir_host(), &sym)
             .map_err(drop)
             .and_then(|l| match l.memory {
                 None => Ok(l),
@@ -197,7 +197,7 @@ fn lift_preconditions_exclude_no_valid_input() {
         else {
             continue;
         };
-        let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+        let f = llvm_ir::read(ir::ir_host(), &sym).expect("read");
         let f = llvm_unroll::by(&f, &l.unrolled).expect("unrolled");
         let mut s = Script::new();
         let Ok(r) = llvm_walk::encode(&mut s, &f, "p") else {
@@ -253,7 +253,7 @@ fn a_wrong_lift_claim_is_refuted_with_a_real_counterexample() {
     let all = lifted();
     let find = |p: &str| all.iter().find(|(s, _)| demangled(s) == p).expect(p);
     let ((qa, _), (_, lb)) = (find("kernels::qr_a"), find("kernels::qr_b"));
-    let f = llvm_ir::read(ir::ir(), qa).expect("read");
+    let f = llvm_ir::read(ir::ir_host(), qa).expect("read");
     let c = lb.checked().expect("checked");
     let wrong =
         recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(lb), "qr_a as qr_b")

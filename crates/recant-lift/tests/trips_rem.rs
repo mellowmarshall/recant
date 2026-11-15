@@ -13,7 +13,6 @@
 #[path = "support/edit.rs"]
 mod edit;
 #[path = "support/ir.rs"]
-#[allow(dead_code)] // ir.rs serves the kernels' tests too
 mod ir;
 #[path = "support/passes.rs"]
 mod passes;
@@ -31,7 +30,7 @@ const OPS: &str = "kernels::ops_loops";
 const UNDER: Events = Events([86973087873, 0, 38654705765, 0, 0, 9663676491]);
 
 fn lifted() -> Lifted {
-    recant_lift::lift(ir::ir(), OPS).expect("ops_loops lifts")
+    recant_lift::lift(ir::ir_host(), OPS).expect("ops_loops lifts")
 }
 
 /// The loops in the lifter's order: `bb6.epil` on the arm that skips the
@@ -109,7 +108,7 @@ fn without(k: usize, change: impl FnOnce(&mut Vec<Header>)) -> String {
     let l = lifted();
     let mut headers = l.headers.clone();
     change(&mut headers);
-    let t = restate(ir::ir(), OPS, &l, &headers).expect("restated");
+    let t = restate(ir::ir_host(), OPS, &l, &headers).expect("restated");
     t[k].passes
         .clone()
         .expect_err(&format!("loop {k}: a count"))
@@ -206,7 +205,7 @@ fn runs_pass_each_remainder_copy_at_most_7_and_some_7() {
 #[test]
 fn a_bound_past_8_states_no_count() {
     let text = edit::edited(
-        ir::ir(),
+        ir::ir_host(),
         "9ops_loops(",
         "%2 = icmp ult i32 %n, 8",
         "%2 = icmp ult i32 %n, 9",

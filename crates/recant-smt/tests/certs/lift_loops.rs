@@ -33,7 +33,7 @@ pub(crate) fn looped() -> Vec<(String, Func, Lifted)> {
     }
     for (sym, l) in lifted() {
         if keep(&l) {
-            let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+            let f = llvm_ir::read(ir::ir_host(), &sym).expect("read");
             out.push((format!("lifted {}", demangled(&sym)), f, l));
         }
     }

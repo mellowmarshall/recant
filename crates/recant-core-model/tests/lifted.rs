@@ -315,7 +315,7 @@ fn table_driven() -> Baseline {
 /// forward run ends with the inputs unchanged, every ancilla 0 and the
 /// LLVM result in `out`. The verdict.
 fn proved(l: &Lifted, name: &str) -> Verdict {
-    let ir = ir::ir();
+    let ir = ir::ir_default();
     let tail = name.rsplit("::").next().expect("a name");
     let syms: Vec<String> = llvm_ir::defines(ir)
         .into_iter()
@@ -750,7 +750,7 @@ fn table_block() -> (Lifted, Compiled) {
         "/../recant-lift-kernels/src/arrays.rs"
     );
     let name = "arrays::crc32::update_block";
-    let l = recant_lift::lift(&ir::compile_crate(src, "arrays", 0), name)
+    let l = recant_lift::lift(&ir::compile_crate_default(src, "arrays", 0), name)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     let w = l.memory.as_ref().expect("a program with the data memory");
     let checked = recant_mir::wf::check(&w.module).expect("checked");

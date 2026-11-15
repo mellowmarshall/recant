@@ -36,12 +36,12 @@ const PATHS: [&str; 2] = [
 
 /// The checker's reading of `path` in `text` and the lifted program.
 fn both(text: &str, path: &str) -> (Func, Lifted) {
-    let s = llvm_ir::defines(ir::ir())
+    let s = llvm_ir::defines(ir::ir_host())
         .into_iter()
         .find(|s| demangled(s) == path)
         .unwrap_or_else(|| panic!("no {path}"));
     let f = llvm_ir::read(text, &s).unwrap_or_else(|e| panic!("{e}"));
-    let l = recant_lift::lift(ir::ir(), path).unwrap_or_else(|e| panic!("{e}"));
+    let l = recant_lift::lift(ir::ir_host(), path).unwrap_or_else(|e| panic!("{e}"));
     (f, l)
 }
 
@@ -54,7 +54,7 @@ fn lift(text: &str, path: &str) -> Certificate {
 
 /// The whole-run `invert` of `path`'s lifted program, and its cases.
 fn invert(path: &str) -> (Certificate, Vec<String>) {
-    let (_, l) = both(ir::ir(), path);
+    let (_, l) = both(ir::ir_host(), path);
     let c = l.checked().expect("checked");
     cert::invert_cases(&c, Target::Main, &format!("lifted {path}")).expect("invert")
 }
@@ -122,7 +122,7 @@ fn parts_are_the_claim(cert: &Certificate, terms: &[String]) -> usize {
 #[test]
 fn the_parts_of_the_whole_runs_are_their_claims() {
     for path in PATHS {
-        let l = lift(ir::ir(), path);
+        let l = lift(ir::ir_host(), path);
         assert_eq!(parts_are_the_claim(&l, &[]), 57, "{path}: lift");
         let (inv, cases) = invert(path);
         // the first branch guard of each direction's first run: the
@@ -189,7 +189,7 @@ fn the_cases_add_no_text() {
 /// implication. One term (an atom or one list) is taken.
 #[test]
 fn a_case_that_is_not_one_term_is_refused() {
-    let l = lift(ir::ir(), PATHS[0]);
+    let l = lift(ir::ir_host(), PATHS[0]);
     for bad in [
         "g3) (assert false",
         "g3 g4",
@@ -212,7 +212,7 @@ fn a_case_that_is_not_one_term_is_refused() {
 /// `kernels::quant` product that holds it.
 fn edited(old: &str, new: &str) -> String {
     let (mut inside, mut hits, mut out) = (false, 0, String::new());
-    for line in ir::ir().lines() {
+    for line in ir::ir_host().lines() {
         if line.starts_with("define ") {
             inside = line.contains("5quant37saturating_rounding_doubling_high_mul");
         }
@@ -244,7 +244,7 @@ fn input(cex: &[(String, Val)], name: &str) -> Val {
 fn the_whole_runs_prove_by_parts_and_their_near_misses_are_refuted() {
     let z3 = z3();
     for path in PATHS {
-        let v = prove(&z3, &lift(ir::ir(), path)).expect("z3");
+        let v = prove(&z3, &lift(ir::ir_host(), path)).expect("z3");
         eprintln!("rlimit {path} lift by parts {}", v.rlimit);
         assert_eq!(v.outcome, Outcome::Proved, "{path}: lift");
         let (inv, cases) = invert(path);
@@ -299,7 +299,7 @@ fn an_undecided_case_leaves_the_claim_undecided() {
 fn opt_in_the_whole_runs_are_undecided_as_one_query() {
     let z3 = z3();
     let one = |c: &Certificate| cert::prove(&z3, c).expect("z3").outcome;
-    let v = one(&lift(ir::ir(), PATHS[0]));
+    let v = one(&lift(ir::ir_host(), PATHS[0]));
     assert!(matches!(v, Outcome::Unknown(_)), "lift: {v:?}");
     let v = one(&invert(PATHS[0]).0);
     assert!(matches!(v, Outcome::Unknown(_)), "invert: {v:?}");

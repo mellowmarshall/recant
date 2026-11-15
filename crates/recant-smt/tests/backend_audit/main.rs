@@ -137,7 +137,7 @@ fn whole_function_lift_certificates_agree_with_the_structural_check() {
             })
             .collect();
     for (sym, l) in support::lifted() {
-        let f = recant_smt::llvm_ir::read(support::ir::ir(), &sym).expect("read");
+        let f = recant_smt::llvm_ir::read(support::ir::ir_host(), &sym).expect("read");
         all.push((format!("lifted {}", support::demangled(&sym)), f, l));
     }
     let (mut proved, mut undecided) = (0, Vec::new());
@@ -207,7 +207,7 @@ fn lift_sim_certificates_agree_with_the_structural_check() {
             .filter(|(_, _, l)| !l.headers.is_empty() || !l.unrolled.is_empty())
             .collect();
     for (sym, l) in support::lifted() {
-        let f = recant_smt::llvm_ir::read(support::ir::ir(), &sym).expect("read");
+        let f = recant_smt::llvm_ir::read(support::ir::ir_host(), &sym).expect("read");
         all.push((format!("lifted {}", support::demangled(&sym)), f, l));
     }
     // the attempt limit, as the solver suite proved `lift-sim` before

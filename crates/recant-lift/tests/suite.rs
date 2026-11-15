@@ -346,7 +346,7 @@ fn xorshift32_has_the_full_period() {
 fn the_suite_is_apart_from_the_fixture() {
     for a in algos() {
         assert_eq!(
-            lift(ir::ir(), a.path).err(),
+            lift(ir::ir_host(), a.path).err(),
             Some(Error::NoFunction(a.path.to_string()))
         );
     }

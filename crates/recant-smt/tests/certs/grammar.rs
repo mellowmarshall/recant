@@ -34,7 +34,7 @@ pub(super) fn symbol(ir: &str, at: &str) -> String {
 /// by name; the functions as rustc wrote them read.
 #[test]
 fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     for at in [AT, QR, POT] {
         let sym = symbol(ir, at);
         assert!(llvm_ir::read(ir, &sym).is_ok(), "{at} as rustc wrote it");
@@ -68,7 +68,7 @@ fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
 #[test]
 fn every_line_mutant_is_refused_by_both_gates_or_read_alike() {
     let _budget = recant_meter::budget!();
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     let syms: Vec<String> = ir
         .lines()
         .filter(|l| l.starts_with("define "))
@@ -123,7 +123,7 @@ fn every_line_mutant_is_refused_by_both_gates_or_read_alike() {
 /// whole (the lifter now cuts it at the last `, align` too).
 #[test]
 fn older_rules_behind_the_gate_are_reached_by_the_checker() {
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     let misses = rules_ir::near_misses(ir);
     assert_eq!(misses.len(), 3);
     for m in misses {

@@ -28,7 +28,7 @@ pub(crate) fn kernels_ir(debuginfo: u8) -> &'static str {
     static WITH: recant_meter::Once<String> = recant_meter::Once::new();
     static WITHOUT: recant_meter::Once<String> = recant_meter::Once::new();
     let once = if debuginfo == 0 { &WITHOUT } else { &WITH };
-    once.get_or_init(|| lift_ir::compile_crate(KERNELS, "kernels", debuginfo))
+    once.get_or_init(|| lift_ir::compile_crate_default(KERNELS, "kernels", debuginfo))
 }
 
 /// The ChaCha source the kernels include.

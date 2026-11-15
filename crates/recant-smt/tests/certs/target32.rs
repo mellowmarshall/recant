@@ -21,7 +21,7 @@ use target32_ir::{KERNELS32, OTHERS32, near_misses32, near_misses64};
 /// checker by name; the functions as rustc wrote them read.
 #[test]
 fn near_misses_of_the_second_target_are_refused_by_the_checker() {
-    let host = ir::ir();
+    let host = ir::ir_host();
     let ats = [
         target32_ir::BYTE,
         target32_ir::STATE,

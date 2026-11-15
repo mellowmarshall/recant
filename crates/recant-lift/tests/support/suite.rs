@@ -20,10 +20,10 @@ const SOURCE: &str = concat!(
 );
 
 /// The suite's IR without debug info, compiled once per test binary by
-/// the toolchain's rustc, as the crate `suite` (`super::ir::compile_crate`).
+/// the toolchain's rustc for the host, as the crate `suite` (`super::ir::compile_crate_host`).
 pub fn ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| super::ir::compile_crate(SOURCE, "suite", 0))
+    IR.get_or_init(|| super::ir::compile_crate_host(SOURCE, "suite", 0))
 }
 
 /// A native function on its argument words; the variant is its arity.

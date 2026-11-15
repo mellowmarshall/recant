@@ -127,10 +127,10 @@ const ARRAYS: &str = concat!(
 
 /// Its IR, compiled once per test binary as the crate `arrays`: every
 /// test of the binary reads this one copy (two compiles of one crate in
-/// one process would share `ir::compile_crate`'s temporary directory).
+/// one process would share `ir::compile_crate_host`'s temporary directory).
 pub fn arrays_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| ir::compile_crate(ARRAYS, "arrays", 0))
+    IR.get_or_init(|| ir::compile_crate_host(ARRAYS, "arrays", 0))
 }
 
 /// The lifter's second fixture's source (#156,
@@ -143,7 +143,7 @@ const GAPS: &str = concat!(
 /// Its IR, compiled once per test binary as the crate `gaps`.
 pub fn gaps_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| ir::compile_crate(GAPS, "gaps", 0))
+    IR.get_or_init(|| ir::compile_crate_host(GAPS, "gaps", 0))
 }
 
 /// Every function of the fixture that lifts: its symbol, LLVM function
@@ -164,7 +164,7 @@ pub fn gaps_lifted() -> Vec<(String, recant_smt::llvm_ir::Func, Lifted)> {
 /// symbol. A function on arrays (the workloads' `chacha20::rounds`, which
 /// the fixture includes) is `arrays.rs`'s, with its data memory.
 pub fn lifted() -> Vec<(String, Lifted)> {
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     let out: Vec<(String, Lifted)> = recant_smt::llvm_ir::defines(ir)
         .into_iter()
         .filter_map(|sym| recant_lift::lift(ir, &sym).ok().map(|l| (sym, l)))

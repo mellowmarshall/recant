@@ -35,7 +35,7 @@ pub(crate) fn workloads_adler_ir() -> &'static str {
             format!("#![no_std]\n#[path = {:?}]\npub mod adler32;\n", adler_path),
         )
         .expect("write wrapper");
-        let text = ir::compile_crate(src.to_str().expect("utf8"), "workloads_adler", 0);
+        let text = ir::compile_crate_host(src.to_str().expect("utf8"), "workloads_adler", 0);
         std::fs::remove_dir_all(&dir).ok();
         text
     })

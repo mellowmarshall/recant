@@ -30,9 +30,9 @@ fn sym(ir: &str, path: &str) -> String {
 }
 
 fn both() -> (Func, Lifted) {
-    let s = sym(ir::ir(), PATH);
-    let f = llvm_ir::read(ir::ir(), &s).unwrap_or_else(|e| panic!("{e}"));
-    let l = recant_lift::lift(ir::ir(), &s).unwrap_or_else(|e| panic!("{e}"));
+    let s = sym(ir::ir_host(), PATH);
+    let f = llvm_ir::read(ir::ir_host(), &s).unwrap_or_else(|e| panic!("{e}"));
+    let l = recant_lift::lift(ir::ir_host(), &s).unwrap_or_else(|e| panic!("{e}"));
     (f, l)
 }
 
@@ -149,7 +149,7 @@ fn the_checker_reads_low_word_values_and_builds_the_certificates() {
 /// lifter refuses as it reads it).
 #[test]
 fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     let s = sym(ir, PATH);
     let at = "rounding_divide_by_pot";
     let shl = "%notmask = shl nsw i64 -1, %1";
@@ -178,7 +178,7 @@ fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
         );
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../recant-lift-suite/src/lib.rs");
-    let suite = ir::compile_crate(root.to_str().expect("utf8"), "suite", 0);
+    let suite = ir::compile_crate_host(root.to_str().expect("utf8"), "suite", 0);
     let div = sym(&suite, "suite::arith::fix16_div");
     let low = "%w3 = zext i32 %bit.sroa.0.031 to i64\n  %s3 = shl i64 %w3, 1\n  %3 = trunc i64 %s3 to i32";
     let looped = edited(&suite, "fix16_div", "%3 = shl i32 %bit.sroa.0.031, 1", low);
@@ -196,7 +196,7 @@ fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
 /// refuses that one as it reads the signature), and a `zext` named `%""`.
 #[test]
 fn near_misses_of_the_phi_and_parameter_checks_are_refused_by_the_checker() {
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     let s = sym(ir, PATH);
     let wants = [
         "64-bit phi `%notmask`",

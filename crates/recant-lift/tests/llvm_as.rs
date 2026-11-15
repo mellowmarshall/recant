@@ -15,7 +15,6 @@ mod edit;
 #[allow(dead_code)] // the line mutants serve grammar.rs
 mod grammar_ir;
 #[path = "support/ir.rs"]
-#[allow(dead_code)] // `compile_crate` serves the other fixtures
 mod ir;
 #[path = "support/target32_ir.rs"]
 #[allow(dead_code)] // `small_modules` serves target32.rs
@@ -104,8 +103,8 @@ fn reads(tool: &PathBuf, text: &str, tag: &str) -> Result<(), String> {
 #[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
 fn opt_in_rustc_llvm_reads_the_real_ir_and_its_verdicts_on_the_near_misses_hold() {
     let tool = llvm_as();
-    let ir = ir::ir();
-    let dbg = ir::compile(2);
+    let ir = ir::ir_host();
+    let dbg = ir::compile_host(2);
     for (what, text) in [("kernels", ir), ("kernels with debug info", dbg.as_str())] {
         assert_eq!(
             reads(&tool, text, "real"),

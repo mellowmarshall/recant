@@ -28,7 +28,7 @@ fn dsp_ir() -> &'static str {
         std::fs::create_dir_all(&dir).expect("tmpdir");
         let src = dir.join("lib.rs");
         std::fs::write(&src, two64_ir::root(env!("CARGO_MANIFEST_DIR"))).expect("the root");
-        let text = ir::compile_crate(src.to_str().expect("utf8"), "workloads", 0);
+        let text = ir::compile_crate_host(src.to_str().expect("utf8"), "workloads", 0);
         std::fs::remove_dir_all(&dir).ok();
         text
     })

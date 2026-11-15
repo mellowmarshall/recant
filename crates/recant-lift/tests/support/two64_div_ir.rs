@@ -19,9 +19,9 @@ pub fn root(manifest: &str) -> String {
     format!("#![no_std]\nextern crate alloc;\n#[path = {q16:?}]\npub mod q16;\n")
 }
 
-/// The IR of the crate of [`root`], compiled once by `compile` (each test
-/// crate's own `compile_crate(source, name, debuginfo)`), in the temporary
-/// directory `tmp`.
+/// The IR of the crate of [`root`], compiled once by `compile` (a test
+/// crate's compile for one named target: `ir::compile_crate_host`, or
+/// RV32IM's), in the temporary directory `tmp`.
 pub fn compiled(manifest: &str, tmp: &str, compile: fn(&str, &str, u8) -> String) -> String {
     // a directory of its own per call: the host's and RV32IM's (#536)
     // compiles may run at once in one test binary

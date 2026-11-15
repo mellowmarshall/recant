@@ -6,10 +6,11 @@
 //! `recant_lift::llvm::RUSTC_FLAGS`, `--target riscv32im-unknown-none-elf`
 //! and `-C debuginfo=0`, run from the workspace root (so a panic's file
 //! names are the same on every host). The Tier 1 tests read the committed
-//! text: the repository's toolchain file does not install the target.
-//! With `--check` it writes nothing and fails if a file differs from what
-//! it would write. It needs the target (`rustup target add --toolchain
-//! 1.99.1 riscv32im-unknown-none-elf`, as `scripts/baseline/setup.sh`).
+//! text. Line 1 of each file is the generated-file marker (PLAYBOOK §4,
+//! #533), an LLVM comment that names the crate's root; rustc's text
+//! follows it unchanged. With `--check` it writes nothing and fails if a
+//! file differs from what it would write. It needs the target, which the
+//! repository's toolchain file lists.
 
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -25,8 +26,15 @@ const CRATES: [(&str, &str); 4] = [
 /// The target the IR is for.
 const TARGET: &str = "riscv32im-unknown-none-elf";
 
+/// The marker line of a file generated from the crate at `root`: an LLVM
+/// comment (`;` to the end of the line), so both readers and LLVM's own
+/// tools read the module as rustc wrote it.
+fn marker(root: &str) -> String {
+    format!("; GENERATED from {root} by crates/recant-lift (recant-ir32); do not edit\n")
+}
+
 /// The IR of crate `name` at `root`, compiled into the scratch directory
-/// `tmp`.
+/// `tmp`, under its marker line.
 fn compile(name: &str, root: &str, tmp: &Path) -> Result<String, String> {
     let out = tmp.join(format!("{name}.ll"));
     // the toolchain file's rustc (no environment variable: the fleet
@@ -42,7 +50,8 @@ fn compile(name: &str, root: &str, tmp: &Path) -> Result<String, String> {
     if !status.success() {
         return Err(format!("rustc failed on {root} (is {TARGET} installed?)"));
     }
-    std::fs::read_to_string(&out).map_err(|e| format!("{}: {e}", out.display()))
+    let text = std::fs::read_to_string(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(marker(root) + &text)
 }
 
 fn main() -> ExitCode {

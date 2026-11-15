@@ -4230,3 +4230,35 @@ main, that lemma is refuted at `b = 29` (rlimit 451); `lift-sim`,
   that index the lifter refuses its run-time store in a loop, for which
   no certificate exists yet (#51). The default target; the other items
   of #525.
+
+## The bound lemma of an RV32IM `zext` of a mask (#540)
+
+Slice of #51 (an item of #525). On RV32IM the index of a
+`getelementptr` is the `i32` word itself (`llvm_mem`, #511). In the
+workloads' `huffman::count_lengths` the index of `counts` is
+`%_0.i4 = zext nneg i8 %_10 to i32`, with `%_10 = and i8 %_11, 15`. The
+lifter bounds it at 15: its `memory` keeps the mask's bound through the
+`zext`. The structural check's bound lemma (`lift_load`) read only the
+`zext`, on a free `i8`, so it claimed the index below 16 on values up to
+255: Z3 refutes it at `lb0 = 16`. On x86-64 the `zext` to `i64` is part
+of the access and the definition is the `and`, so the host's lemma
+proves; this was a gap of RV32IM only.
+
+- **The reading** (`lift_load::defined_index`). A `zext` index whose
+  operand is an `and` or an `lshr` by a constant is read with that
+  instruction under it: the mask on free operands, then the `zext` on
+  its value, each by LLVM's semantics (`llvm_bv::inst`). These are the
+  two forms the lifter bounds (recant-lift `table::const_mask_bound`).
+  Any other definition reads as before.
+- **Which certificates change**: none of the scan's lifts. The RV32IM
+  lifts with a `zext` index (`crc32::update_block`,
+  `crc32::checksum_table`, `aes128::sub_bytes_table`) have a `zext` of
+  an `xor` or of a load: their bound lemma queries are byte for byte the
+  same before and after, and prove (each below 256).
+- **Near miss**: the mask 15 changed to 16. The lemma reads `b0 & 16`,
+  and Z3 refutes it (`lb2 = 16`, rlimit 281). As rustc wrote it the
+  lemma proves (rlimit 140).
+- **Mutants**, each killed by the Tier 1 test
+  `target32_zext::the_rv32im_zext_of_a_mask_is_read_with_its_mask` (no
+  solver): the `and` not taken (only `lshr`); the rule on `sext` in
+  place of `zext`.

@@ -15,7 +15,7 @@ use recant_smt::{lift_load, lift_mem, lift_struct, llvm_ir, sim_lift};
 
 /// The workloads' modules that `deflate::length_index` needs as a crate
 /// of their own (`target32_ir::deflate_crate`), compiled for RV32IM.
-fn deflate32() -> &'static str {
+pub(crate) fn deflate32() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-workloads/src");

@@ -118,7 +118,8 @@
       ]
     },
     "fleet": {
-      "file": "fleet-shape.json"
+      "file": "fleet-shape.json",
+      "reads": "python3 scripts/fleet/env_reads.py"
     },
     "generations": {
       "command": "bash scripts/generate/all.sh"

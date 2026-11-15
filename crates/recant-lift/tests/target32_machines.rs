@@ -7,8 +7,9 @@
 //! back, and the results (the result words and the data memory) must be
 //! those of the host lift of the same function on the interpreter, which
 //! the host tests hold equal to the workload's own function. The
-//! workloads' `adler32` and `q16` modules (#536) and the crate of
-//! `deflate::length_index` (#539) are compiled now for both targets.
+//! workloads' `adler32` and `q16` modules (#536), the crate of
+//! `deflate::length_index` (#539) and the arrays fixture's `huffman`
+//! module (#540) are compiled now for both targets.
 //! Run it with
 //! `cargo test -p recant-lift --test target32_machines -- --ignored`.
 
@@ -231,9 +232,28 @@ fn deflate_crate(target: &str) -> String {
     ir
 }
 
+/// The arrays fixture's `huffman` module as a crate of its own
+/// (`target32_ir::huffman_crate`, #540), compiled now for `target`.
+fn huffman_crate(target: &str) -> String {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-workloads/src");
+    let src = std::path::Path::new(root)
+        .canonicalize()
+        .expect("the source");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("machines-huffman-{target}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tmpdir");
+    let lib = dir.join("lib.rs");
+    let text = target32_ir::huffman_crate(src.to_str().expect("utf8"));
+    std::fs::write(&lib, text).expect("write the crate root");
+    let ir = ir::compile_crate_for(lib.to_str().expect("utf8"), "arrays", 0, target);
+    std::fs::remove_dir_all(&dir).ok();
+    ir
+}
+
 /// The fixture crate `name`'s host IR (compiled now) and RV32IM IR
-/// (committed), and the workloads' `adler32` and `q16` modules and the
-/// crate of `deflate::length_index` (#539) on both (compiled now).
+/// (committed), and the workloads' `adler32` and `q16` modules, the
+/// crate of `deflate::length_index` (#539) and the arrays fixture's
+/// `huffman` module (#540) on both (compiled now).
 fn modules() -> Vec<(&'static str, String, String)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
     let src = |p: &str| format!("{root}/{p}");
@@ -252,6 +272,11 @@ fn modules() -> Vec<(&'static str, String, String)> {
             "workloads",
             deflate_crate(recant_lift::llvm::RUSTC_TARGET),
             deflate_crate("riscv32im-unknown-none-elf"),
+        ),
+        (
+            "arrays",
+            huffman_crate(recant_lift::llvm::RUSTC_TARGET),
+            huffman_crate("riscv32im-unknown-none-elf"),
         ),
         (
             "kernels",
@@ -348,12 +373,14 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
     // #536: the suite's two `adler32` lifts, the workloads' `adler32`
     // module (two lifts), the kernels' `wrap_angle` and the workloads'
     // `q16` module (`wrap_angle`) added to #534's 110; #539: the
-    // workloads' `deflate::length_index` (its crate's one RV32IM lift)
+    // workloads' `deflate::length_index` (its crate's one RV32IM lift);
+    // #540: `huffman::count_lengths`, the workloads' copy (in the crate of
+    // `length_index`) and the arrays fixture's (its module's one lift)
     if std::env::var("TARGET32_ONLY")
         .unwrap_or_default()
         .is_empty()
     {
-        assert_eq!(rows.len(), 117);
+        assert_eq!(rows.len(), 119);
     }
     assert!(fails.is_empty(), "{fails:#?}");
 }

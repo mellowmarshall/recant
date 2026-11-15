@@ -384,3 +384,107 @@ pub fn near_misses_phi32(ir: &str) -> Vec<NearMiss> {
         ),
     ]
 }
+
+/// `huffman::count_lengths` (#540): on RV32IM a loop of one block with a
+/// constant trip count (16) and a store, which both readers fold.
+pub const COUNT_LENGTHS: &str = "7huffman13count_lengths(";
+
+/// The root of a crate of the workloads' `huffman` module alone, by its
+/// path in `src` (the workloads' source directory), as the arrays fixture
+/// holds it (`#[path]`, `arrays.rs`), compiled under the crate name
+/// `arrays` (#540): its `count_lengths` is the arrays fixture's copy.
+pub fn huffman_crate(src: &str) -> String {
+    format!(
+        "#![no_std]\nextern crate alloc;\n#[path = {:?}]\npub mod huffman;\n",
+        format!("{src}/huffman.rs")
+    )
+}
+
+/// The near misses of the trip fold (#540): RV32IM's `count_lengths` (in
+/// `ir`) with one line changed. The lifter's refusal is `want`; the
+/// checker's test pins its own. The exit compared with 17: 17 copies, and
+/// copy 16 loads byte 16 of the 16 bytes of `%lengths`. The exit compared
+/// with 65: past the 64 iterations of the lifter's rule 1. `samesign` on
+/// `-16`: the first compare's operands have different signs, a poison
+/// control value. A store into `%lengths` at the counter's index: an
+/// `i16` access to the `i8` array. The step a data value: the
+/// control reads a load, so no fold, and the loop is read as before
+/// (the counter's index bounded by nothing).
+pub fn near_misses_fold32(ir: &str) -> Vec<NearMiss> {
+    let to = |old: &str, new: &str| edited(ir, COUNT_LENGTHS, old, new);
+    let exit = "ult i32 %spec.select7, 16";
+    vec![
+        nm(
+            "the exit compared with 17 (a load at byte 16)",
+            COUNT_LENGTHS,
+            to(exit, "ult i32 %spec.select7, 17"),
+            "an `i8` access at byte 16 of `%lengths` (16 bytes)",
+        ),
+        nm(
+            "the exit compared with 65 (past 64 iterations)",
+            COUNT_LENGTHS,
+            to(exit, "ult i32 %spec.select7, 65"),
+            "a constant trip count above 64",
+        ),
+        nm(
+            "`samesign` on operands of different signs",
+            COUNT_LENGTHS,
+            to(exit, "ult i32 %spec.select7, -16"),
+            "`samesign` that the constants violate",
+        ),
+        nm(
+            "a store into `%lengths` at the counter's index",
+            COUNT_LENGTHS,
+            to(
+                "store i16 %_0.i, ptr %1, align 2",
+                "store i16 %_0.i, ptr %0, align 2",
+            ),
+            "accesses of two widths to `%lengths`",
+        ),
+        nm(
+            "the step a data value",
+            COUNT_LENGTHS,
+            to(
+                "add nuw i32 %spec.select7, %_0.i1.i.i",
+                "add nuw i32 %spec.select7, %_0.i4",
+            ),
+            "that the lifter bounds at 4294967295",
+        ),
+    ]
+}
+
+/// RV32IM's `count_lengths` (in `ir`) with the exit compared with 15:
+/// both readers fold 15 iterations (the count each states agrees).
+pub fn exit_at_15(ir: &str) -> String {
+    edited(
+        ir,
+        COUNT_LENGTHS,
+        "ult i32 %spec.select7, 16",
+        "ult i32 %spec.select7, 15",
+    )
+}
+
+/// RV32IM's `count_lengths` (in `ir`) with the index of `counts` the
+/// counter: after the fold copy `j` adds 1 to `counts[j]` at the constant
+/// index `j`, the host's form of a store at a constant index, which both
+/// readers take (it is `counts[j] += 1` for each `j`, not a near miss).
+pub fn counts_at_counter(ir: &str) -> String {
+    edited(
+        ir,
+        COUNT_LENGTHS,
+        "ptr %counts, i32 %_0.i4",
+        "ptr %counts, i32 %iter.sroa.0.06",
+    )
+}
+
+/// RV32IM's `count_lengths` (in `ir`) with its store a value no line
+/// reads: a loop with a constant trip count and no store, which neither
+/// reader folds (it is read as before).
+pub fn no_store(ir: &str) -> String {
+    edited(
+        ir,
+        COUNT_LENGTHS,
+        "store i16 %_0.i, ptr %1, align 2",
+        "%unread = add i16 %_0.i, 0",
+    )
+}

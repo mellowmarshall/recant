@@ -105,6 +105,51 @@ fn wrap_angle_runs_on_the_interpreter_and_the_emulator() {
     assert_eq!(runs, 233);
 }
 
+/// The crate `workloads` of `q16.rs` alone, compiled for RV32IM (#536).
+fn q16_ir32() -> &'static str {
+    fn rv32(source: &str, name: &str, debuginfo: u8) -> String {
+        ir::compile_crate_for(source, name, debuginfo, "riscv32im-unknown-none-elf")
+    }
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        two64_div_ir::compiled(
+            env!("CARGO_MANIFEST_DIR"),
+            env!("CARGO_TARGET_TMPDIR"),
+            rv32,
+        )
+    })
+}
+
+/// RV32IM's `wrap_angle` (#536): LLVM writes its `srem i64` as `sdiv`,
+/// `mul` and `sub`, and the two-word form reads `sub i64` as its group
+/// (the low words' difference, the borrow, the high words' difference
+/// less the borrow). The lift equals the workload's function at every
+/// input of [`inputs`] on the interpreter, forward and backward, and on
+/// the emulator at 24 of them.
+#[test]
+fn rv32im_wrap_angle_runs_on_the_interpreter_and_the_emulator() {
+    let ir32 = q16_ir32();
+    assert!(
+        ir32.contains("%_9.i.decomposed = sub i64 %_8, %0"),
+        "the split"
+    );
+    let l: Lifted = recant_lift::lift(ir32, PATH).unwrap_or_else(|e| panic!("{PATH}: {e}"));
+    let c = recant_backend::compile(&l.checked().expect("checked")).expect("compiles");
+    for (k, a) in inputs().into_iter().enumerate() {
+        let want = q16::wrap_angle(a) as u32;
+        check(&l, PATH, &[a as u32], want, 64);
+        if k % 10 == 0 {
+            let start = l.store(&[a as u32]);
+            let mut end = start.clone();
+            end[l.outputs[0]] = want;
+            let fwd = c.run(c.load(&start, EmuDir::Forward), 1_000_000);
+            assert_eq!(fwd, Outcome::Done(end.clone()), "{PATH}({a})");
+            let back = c.run(c.load(&end, EmuDir::Backward), 1_000_000);
+            assert_eq!(back, Outcome::Done(start), "{PATH}({a}) backward");
+        }
+    }
+}
+
 /// `wrap_angle` on core.bend's `exec` (Bend 2): from each start forward
 /// (then backward from its outcome) and backward from the golden end, the
 /// same stores as the interpreter. Run it with `cargo test -p recant-lift

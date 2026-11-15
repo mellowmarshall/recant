@@ -7,7 +7,8 @@
 //! back, and the results (the result words and the data memory) must be
 //! those of the host lift of the same function on the interpreter, which
 //! the host tests hold equal to the workload's own function. The
-//! workloads' `adler32` module (#536) is compiled now for both targets.
+//! workloads' `adler32` and `q16` modules (#536) are compiled now for
+//! both targets.
 //! Run it with
 //! `cargo test -p recant-lift --test target32_machines -- --ignored`.
 
@@ -192,19 +193,19 @@ fn bend_runs(l: &Lifted, starts: &[Vec<u32>], ends: &[Vec<u32>]) -> (Vec<Exec>, 
     (execs, want)
 }
 
-/// The workloads' `adler32.rs` as a crate of its own, compiled now for
-/// `target` (#536: its RV32IM IR is not committed).
-fn workloads_adler(target: &str) -> String {
+/// The workloads' module `m` (`adler32`, `q16`) as a crate of its own,
+/// compiled now for `target` (#536: its RV32IM IR is not committed).
+fn workloads_module(m: &str, target: &str) -> String {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-workloads/src");
-    let adler = std::path::Path::new(root)
-        .join("adler32.rs")
+    let file = std::path::Path::new(root)
+        .join(format!("{m}.rs"))
         .canonicalize()
-        .expect("adler32.rs");
+        .expect("the module's file");
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("machines-adler32-{target}-{}", std::process::id()));
+        .join(format!("machines-{m}-{target}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("tmpdir");
     let src = dir.join("lib.rs");
-    let text = format!("#![no_std]\n#[path = {adler:?}]\npub mod adler32;\n");
+    let text = format!("#![no_std]\n#[path = {file:?}]\npub mod {m};\n");
     std::fs::write(&src, text).expect("write wrapper");
     let ir = ir::compile_crate_for(src.to_str().expect("utf8"), "workloads", 0, target);
     std::fs::remove_dir_all(&dir).ok();
@@ -212,15 +213,21 @@ fn workloads_adler(target: &str) -> String {
 }
 
 /// The fixture crate `name`'s host IR (compiled now) and RV32IM IR
-/// (committed), and the workloads' `adler32` module on both (compiled now).
+/// (committed), and the workloads' `adler32` and `q16` modules on both
+/// (compiled now).
 fn modules() -> Vec<(&'static str, String, String)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
     let src = |p: &str| format!("{root}/{p}");
     vec![
         (
             "workloads",
-            workloads_adler(recant_lift::llvm::RUSTC_TARGET),
-            workloads_adler("riscv32im-unknown-none-elf"),
+            workloads_module("adler32", recant_lift::llvm::RUSTC_TARGET),
+            workloads_module("adler32", "riscv32im-unknown-none-elf"),
+        ),
+        (
+            "workloads",
+            workloads_module("q16", recant_lift::llvm::RUSTC_TARGET),
+            workloads_module("q16", "riscv32im-unknown-none-elf"),
         ),
         (
             "kernels",
@@ -314,13 +321,14 @@ fn rv32im_lifts_run_equal_on_the_three_machines() {
         rows.len()
     );
     // every lift ran on core.bend (#534: `gcd_euclid` and `modexp16` too);
-    // #536: the suite's two `adler32` lifts and the workloads' `adler32`
-    // module (two lifts) added to #534's 110
+    // #536: the suite's two `adler32` lifts, the workloads' `adler32`
+    // module (two lifts), the kernels' `wrap_angle` and the workloads'
+    // `q16` module (`wrap_angle`) added to #534's 110
     if std::env::var("TARGET32_ONLY")
         .unwrap_or_default()
         .is_empty()
     {
-        assert_eq!(rows.len(), 114);
+        assert_eq!(rows.len(), 116);
     }
     assert!(fails.is_empty(), "{fails:#?}");
 }

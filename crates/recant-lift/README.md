@@ -973,7 +973,7 @@ pointer-iterator form at 32 bits, 2 by `sub i64` in the two-word form.
   forward and backward on the interpreter and the emulator, equal to the
   Rust functions (Tier 1, 1.5 s); on the three machines, equal to the host
   lift (`tests/target32_machines.rs`, which now also compiles the
-  workloads' `adler32` module for both targets: 114 lifts run, was 110).
+  workloads' `adler32` module for both targets).
 - **Certificates** (recant-smt, `tests/certs/target32.rs`): `lift-mem` and
   every `lift-struct` lemma of the 4 functions at capacities 1, 8 and 9
   prove (the most: rlimit 17,154). `lift-sim` at capacity 1 is undecided
@@ -981,4 +981,36 @@ pointer-iterator form at 32 bits, 2 by `sub i64` in the two-word form.
   top, is `sat, unknown` at the attempt limit and, for `update`, at the
   long limit (rlimit 2,000,015,172). The host's loop top bounds each
   64-bit offset below the capacity; a 32-bit offset has no such bound.
-- **Pins**: the suite's RV32IM lifts 59 → 61, as on the host.
+- **`sub i64` in the two-word form** (`two64`, `two64_groups`). On
+  RV32IM LLVM writes `q16::wrap_angle`'s `srem i64 %_8, 411774` as `sdiv`,
+  `mul i64 %q.i, 411774` and `sub i64 %_8, %0`. The group of `sub i64 a,
+  b`: `v.lo = sub a.lo, b.lo`, the borrow `v.t1 = icmp ult a.lo, b.lo`,
+  `v.t2 = zext v.t1`, `v.t3 = sub a.hi, b.hi`, `v.hi = sub v.t3, v.t2` (no
+  flags: a flag only adds poison). Now lift on RV32IM: `q16::wrap_angle`,
+  the kernels' and the workloads' copies. The host's programs do not
+  change (its `wrap_angle` has `srem`, no `sub`).
+- **Near misses** (`target32_ir::near_misses_sub32`, read by both
+  readers' tests): RV32IM's `wrap_angle` with its `sub` line changed, each
+  refused by the two-word reading by name: `sub i64 %_8, undef`, `sub i64
+  %_8, %r` (a value no line defines), `sub i128`. #496's near miss `sub
+  i64 %acc, 16384` (`tests/support/two64_ir.rs`) reads now; it is replaced
+  by `xor i64 %acc, 16384`, still refused.
+- **Mutants**, each killed by a Tier 1 test: the borrow as `icmp ugt`, and
+  the high word plus the borrow
+  (`two64_div::rv32im_wrap_angle_runs_on_the_interpreter_and_the_emulator`:
+  233 inputs on the interpreter, forward and backward, 24 on the emulator,
+  equal to the workload's function; 0.4 s).
+- **Certificates** (recant-smt, `tests/certs/target32.rs`): of both
+  copies, each group lemma with its plan (`sub` at rlimit 244,639; the
+  most, `mul`, 24,981,737), `lift-sim` claim by claim (6,581,701), every
+  `lift-struct` lemma and the whole-run `lift` (938,094) prove.
+- **Pins**: the suite's RV32IM lifts 59 → 61 and the kernels' 33 → 34,
+  as on the host's counts plus `TrustedRandomAccessNoCoerce::size` (which
+  lifts on RV32IM only). The scan of the 6 real crates: 142 → 148 lifts
+  on RV32IM (only the 6 rows change), every host row byte-identical. The
+  machine test runs 116 lifts (110 before; the workloads' `q16` module is
+  compiled for both targets too).
+- **Left** (#525): the run-time index of a loop counter
+  (`huffman::count_lengths` ×2, `deflate::length_index`), the default
+  target, the other items of #525; and the RV32IM `lift-sim` of
+  `adler32` at capacity 1 (a loop-top bound for a 32-bit offset).

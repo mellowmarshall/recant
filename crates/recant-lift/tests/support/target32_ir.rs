@@ -54,6 +54,9 @@ pub const LOAD: &str = "12refused_load(";
 /// `%data.0` placed.
 pub const UPDATE: &str = "7adler326update(";
 pub const CHECKSUM: &str = "7adler328checksum(";
+/// The kernels' `q16::wrap_angle`: on RV32IM its `srem i64` is `sdiv`,
+/// `mul` and `sub` (#536).
+pub const WRAP: &str = "3q1610wrap_angle(";
 /// The refusals of the form's near misses.
 pub const ZEXT_STEP: &str = "`zext` index `%_0.i` into derived slice pointer `%iter.sroa.0.08`";
 
@@ -254,6 +257,35 @@ pub fn near_misses_ptr32() -> Vec<NearMiss> {
                 "icmp ult ptr %spec.select, %_6.i",
             ),
             "pointer `icmp ult`",
+        ),
+    ]
+}
+
+/// The near misses of `sub i64` in the two-word form on RV32IM (#536):
+/// the kernels' `q16::wrap_angle` with its `sub` line changed, each
+/// refused by both readers by the rule it names.
+pub fn near_misses_sub32() -> Vec<NearMiss> {
+    let ir = KERNELS32;
+    let sub = "%_9.i.decomposed = sub i64 %_8, %0";
+    let to = |new: &str| edited(ir, WRAP, sub, new);
+    vec![
+        nm(
+            "`sub i64` of `undef`",
+            WRAP,
+            to("%_9.i.decomposed = sub i64 %_8, undef"),
+            "undef",
+        ),
+        nm(
+            "`sub i64` of a value no line defines",
+            WRAP,
+            to("%_9.i.decomposed = sub i64 %_8, %r"),
+            "is read but not defined in the two-word reading",
+        ),
+        nm(
+            "`sub i128`",
+            WRAP,
+            to("%_9.i.decomposed = sub i128 %_8, %0"),
+            "i128",
         ),
     ]
 }

@@ -4147,3 +4147,31 @@ written apart from it.
   The host's loop top bounds each 64-bit offset below the capacity
   (`llvm_slice::bounds`, `Fact::Below`, assumed at the top and proved at
   the back edge); a 32-bit offset has no such bound.
+- **`sub i64` in the two-word form** (`llvm_two64`,
+  `llvm_two64_groups`): RV32IM's `srem i64` is `sdiv`, `mul` and `sub`.
+  The `sub` group: the low words' difference, the borrow (`icmp ult a.lo,
+  b.lo`, `zext`), the high words' difference less the borrow. Its lemma
+  is `lift_two64`'s own (the 64-bit `sub` read by `llvm_bv`). The kernels'
+  RV32IM `wrap_angle` reads as 8 groups (`sext`, `add`, `sdiv`, `mul`,
+  `sub`, `ashr`, `add`, `trunc`); both readers take it (118 of the
+  fixture's 162 now).
+- **Near misses**: the lifter's 3 (`target32_ir::near_misses_sub32`),
+  each refused by `llvm_two64::read` by name; #496's `sub` near miss is
+  now `xor i64`. **Mutants**, each killed by a Tier 1 test
+  (`target32::the_rv32im_two_word_sub_reads_and_its_near_misses_are_refused`,
+  which builds the group lemmas, `lift`, `lift-sim` and the structural
+  check against the lifter's lift): the borrow as `ugt` (the structural
+  check refuses the lift), and no `sub` group.
+- **Certificates** (`target32::the_rv32im_wrap_angle_is_certified`, with
+  Z3), of the kernels' and the workloads' RV32IM `wrap_angle`: the `sub`
+  group (rlimit 244,639), `mul` with its 4 plan lemmas (24,981,737, the
+  most), the division with its 5 (the host's numbers: 21,961,277 and
+  the plan's), `add` (100,593 and 21,167), `ashr`, `sext`, `trunc`;
+  `lift-sim` claim by claim (6,581,701); every `lift-struct` lemma; the
+  whole-run `lift` (938,094). The fixture's test proves `lift-struct`,
+  `lift-sim` (100,085,341) and `lift` for the kernels' copy.
+- **Left** (#525): the RV32IM `lift-sim` of `adler32` at capacity 1 (a
+  loop-top bound for a 32-bit offset, new trusted code in `sim_lift`,
+  which is over 500 lines already); the run-time index of a loop counter
+  (`huffman::count_lengths` ×2, `deflate::length_index`); the default
+  target; the other items of #525.

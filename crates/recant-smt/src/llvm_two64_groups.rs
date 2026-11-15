@@ -6,6 +6,9 @@
 //!
 //! - `add`: the low words' sum, its carry (`icmp ult` of the sum and
 //!   `a.lo`, `zext`), the high words' sum plus the carry.
+//! - `sub` (#536): the low words' difference, the borrow (`icmp ult` of
+//!   `a.lo` and `b.lo`, `zext`), the high words' difference less the
+//!   borrow.
 //! - `ashr k` (`1..=31`): `lo = (a.lo >> k) | (a.hi << (32 - k))`, `hi =
 //!   a.hi >>s k`; `ashr 63` (#498): the sign word `0 - (a.hi >> 31)` in
 //!   both words.
@@ -155,6 +158,13 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
                     g.cast("t2", "zext", 32, 1, g.at("t1"));
                     g.bin("t3", "add", ah, bh);
                     g.bin("hi", "add", g.at("t3"), g.at("t2"));
+                }
+                ("sub", _) => {
+                    g.bin("lo", "sub", al.clone(), bl.clone());
+                    g.icmp("t1", "ult", al, bl);
+                    g.cast("t2", "zext", 32, 1, g.at("t1"));
+                    g.bin("t3", "sub", ah, bh);
+                    g.bin("hi", "sub", g.at("t3"), g.at("t2"));
                 }
                 ("ashr", Arg::Int(k @ 1..=31)) => g.shr(("t1", "t2"), al, ah, *k),
                 ("ashr", Arg::Int(63)) => crate::llvm_two64_div::sign(&mut g, ah),

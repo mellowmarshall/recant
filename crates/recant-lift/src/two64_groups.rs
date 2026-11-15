@@ -8,6 +8,8 @@
 //! ```text
 //! add:   v.lo = add a.lo, b.lo;  v.t1 = icmp ult v.lo, a.lo;  v.t2 = zext v.t1
 //!        v.t3 = add a.hi, b.hi;  v.hi = add v.t3, v.t2
+//! sub (#536):  v.lo = sub a.lo, b.lo;  v.t1 = icmp ult a.lo, b.lo;  v.t2 = zext v.t1
+//!        v.t3 = sub a.hi, b.hi;  v.hi = sub v.t3, v.t2
 //! ashr k (1..=31):  v.t1 = lshr a.lo, k;  v.t2 = shl a.hi, 32 - k
 //!        v.lo = or v.t1, v.t2;  v.hi = ashr a.hi, k
 //! ashr 63, sdiv and srem by d (3 to 2^31 - 1, no power of two): #498,
@@ -125,6 +127,18 @@ pub(crate) fn add(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
     g.push("t2", 32, 1, Op::Zext(g.l("t1")));
     g.bin("t3", Bin::Add, a.hi(), b.hi());
     g.bin("hi", Bin::Add, g.l("t3"), g.l("t2"));
+    g.done()
+}
+
+/// `sub i64 a, b`: the low words' difference, its borrow (`a.lo < b.lo`,
+/// unsigned), the high words' difference less the borrow.
+pub(crate) fn sub(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("lo", Bin::Sub, a.lo(), b.lo());
+    g.cmp("t1", Pred::Ult, a.lo(), b.lo());
+    g.push("t2", 32, 1, Op::Zext(g.l("t1")));
+    g.bin("t3", Bin::Sub, a.hi(), b.hi());
+    g.bin("hi", Bin::Sub, g.l("t3"), g.l("t2"));
     g.done()
 }
 

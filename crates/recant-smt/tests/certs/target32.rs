@@ -71,7 +71,7 @@ fn lifter_reads(ir: &str, sym: &str) -> (Vec<String>, bool) {
 }
 
 /// Both readers take the same functions of the RV32IM fixture, each read
-/// in a module of its own (each slice at capacity 8): 117 of the 162; the
+/// in a module of its own (each slice at capacity 8): 118 of the 162; the
 /// checker alone reads
 /// `refused_load`, as on the host (its run-time index the lifter does not
 /// bound, which the checker leaves to the certificates).
@@ -93,7 +93,7 @@ fn both_readers_take_the_same_rv32im_functions() {
     }
     assert_eq!(
         (both, checker_only),
-        (117, vec!["kernels::refused_load".to_string()])
+        (118, vec!["kernels::refused_load".to_string()])
     );
 }
 
@@ -350,6 +350,73 @@ fn workloads_adler_ir32() -> &'static str {
     })
 }
 
+/// The group lemmas of RV32IM's `wrap_angle` (#536), one per distinct
+/// query: the host's but `srem`, and `mul` and `sub` in its place.
+const SUB_RULES: [&str; 8] = [
+    "lift-rule two-word add",
+    "lift-rule two-word add",
+    "lift-rule two-word ashr",
+    "lift-rule two-word mul",
+    "lift-rule two-word sdiv by a constant",
+    "lift-rule two-word sext",
+    "lift-rule two-word sub",
+    "lift-rule two-word trunc",
+];
+
+/// `sub i64` in the two-word form on RV32IM (#536): the checker reads the
+/// kernels' `q16::wrap_angle` (its `srem i64` as `sdiv`, `mul`, `sub`)
+/// as two words, with the `sub` group, and refuses each near miss of the
+/// `sub` line by name (`target32_ir::near_misses_sub32`, the lifter's).
+#[test]
+fn the_rv32im_two_word_sub_reads_and_its_near_misses_are_refused() {
+    let sym = symbol(KERNELS32, target32_ir::WRAP);
+    let f = recant_smt::llvm_two64::read(KERNELS32, &sym).expect("two words");
+    let rules: Vec<String> = f
+        .groups
+        .iter()
+        .map(|g| match &g.wide.kind {
+            llvm_ir::Kind::Bin { op, .. } | llvm_ir::Kind::Cast { op, .. } => op.clone(),
+            k => format!("{k:?}"),
+        })
+        .collect();
+    assert_eq!(
+        rules,
+        ["sext", "add", "sdiv", "mul", "sub", "ashr", "add", "trunc"]
+    );
+    let sub = f
+        .groups
+        .iter()
+        .find(|g| matches!(&g.wide.kind, llvm_ir::Kind::Bin { op, .. } if op == "sub"));
+    assert_eq!(sub.map(|g| g.words.len()), Some(5));
+    // the group lemmas (one per distinct query), and the lift
+    // certificates built with them against the lifter's lift
+    let f = llvm_ir::read(KERNELS32, &sym).expect("read");
+    let l = recant_lift::lift(KERNELS32, &sym).expect("lift");
+    let mut names: Vec<String> = recant_smt::lift_two64::lemmas(&f)
+        .expect("lemmas")
+        .iter()
+        .map(|c| c.name.clone())
+        .collect();
+    names.sort();
+    assert_eq!(names, SUB_RULES);
+    let c = l.checked().expect("checked");
+    let lift = cert_lift::lift(&f, &c, &Io::of(&l), "wrap_angle").expect("lift");
+    assert_eq!(lift.lemmas.len(), SUB_RULES.len(), "lift");
+    sim_lift::lift(&f, &l, "wrap_angle").expect("lift-sim");
+    let st = lift_struct::check(&f, &l).expect("lift-struct");
+    for r in SUB_RULES {
+        assert!(st.lemmas.iter().any(|c| c.name == r), "lift-struct: {r}");
+    }
+    let misses = target32_ir::near_misses_sub32();
+    assert_eq!(misses.len(), 3);
+    for nm in misses {
+        match recant_smt::llvm_two64::read(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: read", nm.what),
+            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+}
+
 /// Why the RV32IM `lift-sim` of `adler32::update` and `adler32::checksum`
 /// at capacity 1 is built, not run (#536): it is undecided. Claim 13 (the
 /// slice load's bound at the loop top) is `sat, unknown` at the attempt
@@ -401,5 +468,72 @@ fn the_rv32im_pointer_form_is_certified() {
                 }
             }
         }
+    }
+}
+
+/// The workloads' `q16.rs` as the crate `workloads`, compiled for RV32IM
+/// (#536).
+fn q16_ir32() -> &'static str {
+    fn rv32(source: &str, name: &str, debuginfo: u8) -> String {
+        crate::support::ir::compile_crate_for(source, name, debuginfo, "riscv32im-unknown-none-elf")
+    }
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        crate::support::two64_div_ir::compiled(
+            env!("CARGO_MANIFEST_DIR"),
+            env!("CARGO_TARGET_TMPDIR"),
+            rv32,
+        )
+    })
+}
+
+/// `sub i64` in the two-word form on RV32IM (#536), the certificates the
+/// host's `wrap_angle_is_certified_and_its_near_misses_refuted` and
+/// `wrap_angle_whole_run_lift` build: of the kernels' and the workloads'
+/// RV32IM `wrap_angle`, each group lemma (`sub` among them) with its plan,
+/// `lift-sim` claim by claim, every `lift-struct` lemma and the whole-run
+/// `lift`. Each proves; the rlimit of each is printed.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_rv32im_wrap_angle_is_certified() {
+    let z3 = crate::support::z3();
+    let proved = |c: &Certificate, tag: &str| {
+        let v = crate::support::prove(&z3, c).unwrap_or_else(|e| panic!("{tag}: {e}"));
+        println!(
+            "{tag}\t{}\t{:?}\trlimit {}\t{:.2}s",
+            c.name, v.outcome, v.rlimit, v.secs
+        );
+        assert_eq!(v.outcome, Outcome::Proved, "{tag}: {}", c.name);
+    };
+    let path = "workloads::q16::wrap_angle";
+    let workloads = llvm_ir::defines(q16_ir32())
+        .into_iter()
+        .find(|s| crate::support::demangled(s) == path)
+        .expect("the workloads' wrap_angle");
+    let kernels = symbol(KERNELS32, target32_ir::WRAP);
+    for (tag, text, sym) in [
+        ("rv32 kernels::q16::wrap_angle", KERNELS32, kernels),
+        ("rv32 workloads::q16::wrap_angle", q16_ir32(), workloads),
+    ] {
+        let f = llvm_ir::read(text, &sym).unwrap_or_else(|e| panic!("{tag}: {e}"));
+        let l = recant_lift::lift(text, &sym).unwrap_or_else(|e| panic!("{tag}: {e}"));
+        for c in recant_smt::lift_two64::lemmas(&f).expect("lemmas") {
+            c.lemmas.iter().for_each(|p| proved(p, tag));
+            proved(&c, tag);
+        }
+        let sim = sim_lift::lift(&f, &l, tag).expect("lift-sim");
+        let v = recant_smt::cert_split::prove(&z3, &sim).expect("z3");
+        println!(
+            "{tag}\tlift-sim\t{:?}\trlimit {}\t{:.2}s",
+            v.outcome, v.rlimit, v.secs
+        );
+        assert_eq!(v.outcome, Outcome::Proved, "{tag}: lift-sim");
+        let st = lift_struct::check(&f, &l).expect("lift-struct");
+        st.lemmas.iter().for_each(|c| proved(c, tag));
+        let c = l.checked().expect("checked");
+        proved(
+            &cert_lift::lift(&f, &c, &Io::of(&l), tag).expect("lift"),
+            tag,
+        );
     }
 }

@@ -17,6 +17,9 @@ mod grammar_ir;
 #[path = "support/ir.rs"]
 #[allow(dead_code)] // `compile_crate` serves the other fixtures
 mod ir;
+#[path = "support/target32_ir.rs"]
+#[allow(dead_code)] // `small_modules` serves target32.rs
+mod target32_ir;
 #[path = "support/text_ir.rs"]
 mod text_ir;
 #[path = "support/token_ir.rs"]
@@ -132,4 +135,42 @@ fn opt_in_rustc_llvm_reads_the_real_ir_and_its_verdicts_on_the_near_misses_hold(
     println!("{taken} near misses LLVM reads, {rejected} it rejects");
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!((taken, rejected), (49, 29));
+    second_target(&tool, ir);
+}
+
+/// RV32IM's modules as rustc wrote them, and the second target's near
+/// misses (`target32_ir`), on the RV32IM kernels module and on the host's
+/// (`host`): LLVM reads every one of the 19 (a call may state another
+/// function type than its callee's `declare`), so the readers' refusal
+/// (`tests/target32.rs`) is what stands between each and a wrong reading.
+fn second_target(tool: &PathBuf, host: &str) {
+    let modules = std::iter::once(("kernels", target32_ir::KERNELS32)).chain(target32_ir::OTHERS32);
+    for (what, text) in modules {
+        assert_eq!(
+            reads(tool, text, "rv32"),
+            Ok(()),
+            "RV32IM {what} as rustc wrote it"
+        );
+    }
+    let misses = target32_ir::near_misses32()
+        .into_iter()
+        .chain(target32_ir::near_misses64(host));
+    let (mut taken, mut rejected, mut wrong) = (0, 0, Vec::new());
+    for (k, nm) in misses.enumerate() {
+        let verdict = reads(tool, &nm.ir, &format!("rv32-{k}"));
+        let llvm = if verdict.is_ok() { "reads" } else { "rejects" };
+        println!(
+            "{}\t{llvm}\t{}",
+            nm.what,
+            verdict.clone().err().unwrap_or_default()
+        );
+        if verdict.is_err() {
+            wrong.push(format!("{}: LLVM {llvm} it", nm.what));
+        }
+        taken += usize::from(verdict.is_ok());
+        rejected += usize::from(verdict.is_err());
+    }
+    println!("second target: {taken} near misses LLVM reads, {rejected} it rejects");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!((taken, rejected), (19, 0));
 }

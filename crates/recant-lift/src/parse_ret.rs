@@ -157,7 +157,7 @@ impl Reader {
                 return Err(self.syntax(line, "malformed `getelementptr`"));
             };
             let at = ptr(base)?;
-            let k = after(k, "i64")
+            let k = after(k, self.target.index())
                 .and_then(|k| k.parse::<u32>().ok())
                 .ok_or_else(|| self.unsupported(line, format!("offset `{k}`")))?;
             b.writes.geps.insert(name, at + k);

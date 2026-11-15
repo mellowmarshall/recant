@@ -20,7 +20,9 @@
 //!    every line but a `define` line's last `{`, the `}` line, and a
 //!    `switch` line's last `[` with its `  ]` line;
 //! 5. the target lines come before the first other entity;
-//! 6. exactly one `target datalayout` line, rustc's;
+//! 6. exactly one `target datalayout` line, rustc's string of one target
+//!    of `crate::llvm_target` (the module's target, #511), and at most one
+//!    `target triple` line, that target's;
 //! 7. no global, `declare` or `define` name, attribute group or metadata
 //!    name twice.
 //!
@@ -31,10 +33,11 @@
 //! refuses an id not as LLVM prints it (#516), so a name compared as text
 //! here is the number LLVM compares.
 //! Each refusal names its rule ([`BYTE`], [`NEWLINE`], [`LEX`], [`KIND`],
-//! [`LAYOUT`], [`TWICE`]) and its line.
+//! [`LAYOUT`], [`TRIPLE`], [`TWICE`]) and its line.
 
 use crate::llvm_gate_words::{EXPRESSIONS, FLAGS, OPCODES, STARTS};
 use crate::llvm_lex_line::{Tok, tokens};
+use crate::llvm_target::Target;
 
 /// The refusal of a byte outside the alphabet.
 pub(crate) const BYTE: &str = "a byte outside the module alphabet";
@@ -46,6 +49,8 @@ pub(crate) const LEX: &str = "a module line that does not lex";
 pub(crate) const KIND: &str = "a module line of no allowed kind";
 /// The refusal of a module without exactly one rustc data layout.
 pub(crate) const LAYOUT: &str = "not exactly one data layout, rustc's";
+/// The refusal of a triple that is not the layout's target's.
+pub(crate) const TRIPLE: &str = "a target triple not the data layout's target's";
 /// The refusal of a name defined twice.
 pub(crate) const TWICE: &str = "a name defined twice in the module";
 
@@ -172,9 +177,9 @@ fn entity<'a>(t: &[Tok<'a>], l: &'a str) -> Option<(&'static str, Option<&'a str
     }
 }
 
-/// The checks of the module doc on `ir`; `Err` names the rule and the
-/// line (0: the whole module).
-pub(crate) fn check(ir: &str) -> Result<(), String> {
+/// The checks of the module doc on `ir`: the module's target (#511);
+/// `Err` names the rule and the line (0: the whole module).
+pub(crate) fn check(ir: &str) -> Result<Target, String> {
     if let Some(at) = ir
         .bytes()
         .position(|b| b != b'\n' && !(b' '..=b'~').contains(&b))
@@ -188,6 +193,7 @@ pub(crate) fn check(ir: &str) -> Result<(), String> {
     let mut defined = std::collections::HashSet::new();
     let (mut body, mut cases, mut header_done) = (false, false, false);
     let mut layouts: Vec<(usize, &str)> = Vec::new();
+    let mut triples: Vec<(usize, &str)> = Vec::new();
     for (k, l) in ir.split('\n').enumerate() {
         let n = k + 1;
         let refuse = |why: &str| Err(format!("line {n}: {KIND}: {why}: `{l}`"));
@@ -256,6 +262,8 @@ pub(crate) fn check(ir: &str) -> Result<(), String> {
         }
         if what == "layout" {
             layouts.push((n, t[3].1));
+        } else if what == "triple" {
+            triples.push((n, t[3].1));
         }
         if let Some(d) = name
             && !defined.insert(d)
@@ -268,9 +276,21 @@ pub(crate) fn check(ir: &str) -> Result<(), String> {
     if body {
         return Err(format!("line 0: {KIND}: a `define` with no closing `}}`"));
     }
-    match layouts.as_slice() {
-        [(_, s)] if *s == crate::llvm_gate_module::DATALAYOUT => Ok(()),
-        [(n, _)] => Err(format!("line {n}: {LAYOUT}: another layout string")),
-        _ => Err(format!("line 0: {LAYOUT}: {} lines", layouts.len())),
+    let unquoted = |s: &str| {
+        s.strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .map(String::from)
+    };
+    let target = match layouts.as_slice() {
+        [(n, s)] => unquoted(s)
+            .and_then(|s| Target::of(&s))
+            .ok_or(format!("line {n}: {LAYOUT}: another layout string"))?,
+        _ => return Err(format!("line 0: {LAYOUT}: {} lines", layouts.len())),
+    };
+    match triples.as_slice() {
+        [] => Ok(target),
+        [(_, s)] if unquoted(s).as_deref() == Some(target.triple()) => Ok(target),
+        [(n, _)] => Err(format!("line {n}: {TRIPLE}: not `{}`", target.triple())),
+        _ => Err(format!("line 0: {TRIPLE}: {} lines", triples.len())),
     }
 }

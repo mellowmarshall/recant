@@ -35,6 +35,7 @@
 use crate::error::Error;
 use crate::llvm::{Bin, Function, Inst, Op, Operand, Pred};
 use crate::parse::{FLAGS, Reader};
+use crate::target::Target;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A read-only slice parameter given a capacity from outside the IR: the
@@ -62,8 +63,8 @@ pub(crate) struct SliceParam {
 
 /// Read `(p, next)` (where `p` is pointer parameter `%name`, after
 /// `noalias` + `dereferenceable` was already ruled out) as a rustc slice
-/// parameter pair.
-pub(crate) fn pair(name: &str, p: &str, next: Option<&str>) -> Option<SliceParam> {
+/// parameter pair, its length of the target's index type (#511).
+pub(crate) fn pair(name: &str, p: &str, next: Option<&str>, t: Target) -> Option<SliceParam> {
     let p_toks: Vec<&str> = p.split_whitespace().collect();
     if p_toks.first() != Some(&"ptr")
         || !["noalias", "noundef", "nonnull"]
@@ -74,20 +75,18 @@ pub(crate) fn pair(name: &str, p: &str, next: Option<&str>) -> Option<SliceParam
     }
     let next = next?;
     let n_toks: Vec<&str> = next.split_whitespace().collect();
-    if n_toks.first() != Some(&"i64") || !n_toks.contains(&"noundef") {
+    if n_toks.first() != Some(&t.index()) || !n_toks.contains(&"noundef") {
         return None;
     }
     let len = n_toks.last()?.strip_prefix('%')?.trim_matches('"');
     if !paired_names(name, len) {
         return None;
     }
-    let hi = range_zero_hi(next)?;
-    let elem_bytes = match hi {
-        0x8000_0000_0000_0000 => Some(1),
-        0x4000_0000_0000_0000 => Some(2),
-        0x2000_0000_0000_0000 => Some(4),
-        _ => None,
-    };
+    // the length is below `2^(bits - 1)` bytes: `HI` names the element size
+    let hi = range_zero_hi(next, t)?;
+    let elem_bytes = [1u32, 2, 4]
+        .into_iter()
+        .find(|b| hi == (1u64 << (t.index_bits() - 1)) / u64::from(*b));
     Some(SliceParam {
         len: len.to_string(),
         readonly: p_toks.contains(&"readonly"),
@@ -108,15 +107,17 @@ fn paired_names(ptr: &str, len: &str) -> bool {
         .is_some_and(|next| next.to_string() == len)
 }
 
-/// `HI` (as two's-complement `u64`) from `range(i64 0, HI)` in `s`, with `HI != 0`.
-fn range_zero_hi(s: &str) -> Option<u64> {
-    let (_, after) = s.split_once("range(i64 0,")?;
+/// `HI` (unsigned, of the index type's width) from `range(IX 0, HI)` in
+/// `s`, `IX` the target's index type, with `HI != 0`.
+fn range_zero_hi(s: &str, t: Target) -> Option<u64> {
+    let (_, after) = s.split_once(&format!("range({} 0,", t.index()))?;
     let hi_str = after.split(')').next()?.trim();
     let hi = hi_str
         .parse::<i64>()
         .map(|v| v as u64)
         .or_else(|_| hi_str.parse::<u64>())
-        .ok()?;
+        .ok()?
+        & (u64::MAX >> (64 - t.index_bits()));
     (hi != 0).then_some(hi)
 }
 
@@ -177,7 +178,7 @@ pub(crate) fn read_param(
     next: Option<&str>,
     opts: &[(&str, u32)],
 ) -> Result<(Slice, u32, u32), Error> {
-    if let Some(sp) = pair(name, p, next) {
+    if let Some(sp) = pair(name, p, next, r.target) {
         if let Some(&(_, cap)) = opts.iter().find(|(k, _)| *k == name) {
             return place(r, line, name, sp, cap);
         }

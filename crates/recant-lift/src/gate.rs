@@ -23,6 +23,7 @@
 //! are).
 
 use crate::lex::{Tok, lex};
+use crate::target::Target;
 
 /// LLVM's constant-expression opcodes: one of them before `(` names the
 /// refusal of a line that holds one (no production takes one, but the
@@ -49,9 +50,11 @@ pub(crate) const CONSTANT_EXPRESSIONS: [&str; 18] = [
 ];
 
 /// The globals the productions name: none of them is a function's symbol,
-/// a table, a copy's side or a panic's callee.
-const NAMED: [&str; 4] = [
+/// a table, a copy's side or a panic's callee (each target's copy
+/// intrinsic, `Target::memcpy`, too).
+const NAMED: [&str; 5] = [
     "llvm.memcpy.p0.p0.i64",
+    "llvm.memcpy.p0.p0.i32",
     "llvm.lifetime.start.p0",
     "llvm.lifetime.end.p0",
     "rust_eh_personality",
@@ -88,11 +91,14 @@ pub(crate) const PRODUCTIONS: [Production; 24] = [
     ("debug", true, crate::gate_flow::debug),
 ];
 
-/// A cursor over a line's tokens. Each matcher moves it only past what it
-/// takes; [`Cur::attempt`] puts it back when a branch fails.
+/// A cursor over a line's tokens, in a module of `target` (#511: the
+/// productions read the widths that follow from the pointer from it).
+/// Each matcher moves it only past what it takes; [`Cur::attempt`] puts
+/// it back when a branch fails.
 pub(crate) struct Cur<'t> {
     pub(crate) t: &'t [Tok],
     pub(crate) i: usize,
+    pub(crate) target: Target,
 }
 
 impl Cur<'_> {
@@ -181,6 +187,12 @@ impl Cur<'_> {
         };
         self.i += 1;
         Some(w)
+    }
+    /// The target's index type (`Target::index`): a `usize`, a
+    /// `getelementptr` index, a copy's length.
+    pub(crate) fn index(&mut self) -> bool {
+        let t = self.target.index();
+        self.w(t)
     }
     /// `word(N)` with `N` a count.
     pub(crate) fn wn(&mut self, w: &str) -> bool {
@@ -277,16 +289,20 @@ pub(crate) type Gated = (&'static str, Vec<Tok>);
 /// be byte for byte LLVM's printing of its tokens ([`printed`]), so every
 /// text split after the gate (`" = "`, `' '`, `'@'`, `'('`, the commas)
 /// cuts exactly between the gate's tokens.
-pub(crate) fn gate(text: &str) -> Result<Gated, String> {
-    matched(text, &PRODUCTIONS)
+pub(crate) fn gate(text: &str, target: Target) -> Result<Gated, String> {
+    matched(text, &PRODUCTIONS, target)
 }
 
-/// The production of `table` that `text` matches whole, printed as LLVM
-/// prints it ([`gate`]); `Err` naming why none.
-pub(crate) fn matched(text: &str, table: &[Production]) -> Result<Gated, String> {
+/// The production of `table` that `text` matches whole in a module of
+/// `target`, printed as LLVM prints it ([`gate`]); `Err` naming why none.
+pub(crate) fn matched(text: &str, table: &[Production], target: Target) -> Result<Gated, String> {
     let (indented, toks) = lex(text)?;
     let found = table.iter().find(|(_, ind, m)| {
-        let mut c = Cur { t: &toks, i: 0 };
+        let mut c = Cur {
+            t: &toks,
+            i: 0,
+            target,
+        };
         *ind == indented && m(&mut c) && c.end()
     });
     match found {
@@ -294,14 +310,14 @@ pub(crate) fn matched(text: &str, table: &[Production]) -> Result<Gated, String>
             Err(format!("{NOT_PRINTED}: `{}`", text.trim()))
         }
         Some((p, _, _)) => Ok((p, toks)),
-        None => Err(no_shape(text, &toks)),
+        None => Err(no_shape(text, &toks, target)),
     }
 }
 
 /// The refusal of a line of no production: a constant expression (an
 /// opcode, its flag words, then `(`) by name, else its shape with the
 /// name of its construct (`crate::gate_construct`, #516).
-pub(crate) fn no_shape(text: &str, toks: &[Tok]) -> String {
+pub(crate) fn no_shape(text: &str, toks: &[Tok], target: Target) -> String {
     let expr = toks.iter().enumerate().find_map(|(i, t)| match t {
         Tok::Word(x) if CONSTANT_EXPRESSIONS.contains(&x.as_str()) => {
             // its flag words: words that start with a letter or `_` (a
@@ -315,33 +331,41 @@ pub(crate) fn no_shape(text: &str, toks: &[Tok]) -> String {
     match expr {
         Some(x) => format!("a constant expression operand (`{x} (`): `{}`", text.trim()),
         None => {
-            let what =
-                crate::gate_construct::construct(toks, text.starts_with(char::is_whitespace));
+            let what = crate::gate_construct::construct(
+                toks,
+                text.starts_with(char::is_whitespace),
+                target,
+            );
             format!("a line of no allowed shape: `{}` ({what})", text.trim())
         }
     }
 }
 
 /// The gate of the function whose lines are `lines` (the first is line
-/// `first`, 1-based: its `define` line, up to its `}`) in module `ir`:
-/// each line one production ([`gate`]), then the module lines they depend
-/// on (`crate::gate_module::check`). `Err`: the line and why.
-pub(crate) fn function(ir: &str, first: usize, lines: &[&str]) -> Result<(), (usize, String)> {
+/// `first`, 1-based: its `define` line, up to its `}`) in module `ir` of
+/// `target`: each line one production ([`gate`]), then the module lines
+/// they depend on (`crate::gate_module::check`). `Err`: the line and why.
+pub(crate) fn function(
+    ir: &str,
+    first: usize,
+    lines: &[&str],
+    target: Target,
+) -> Result<(), (usize, String)> {
     let mut gated = Vec::with_capacity(lines.len());
     for (k, raw) in lines.iter().enumerate() {
-        let g = crate::line::text(raw).and_then(gate);
+        let g = crate::line::text(raw).and_then(|t| gate(t, target));
         gated.push(g.map_err(|e| (first + k, e))?);
     }
-    crate::gate_module::check(ir, &gated)
+    crate::gate_module::check(ir, &gated, target)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Tok, gate as read};
+    use super::{Target, Tok, gate as read};
 
-    /// The production and the printed tokens of `text`.
+    /// The production and the printed tokens of `text` (x86-64).
     fn gate(text: &str) -> Result<(&'static str, Vec<String>), String> {
-        read(text).map(|(p, t)| (p, t.iter().map(Tok::show).collect()))
+        read(text, Target::X86_64).map(|(p, t)| (p, t.iter().map(Tok::show).collect()))
     }
 
     #[test]
@@ -442,6 +466,35 @@ mod tests {
             ),
         ] {
             assert!(gate(line).unwrap_err().contains(why), "{line}");
+        }
+    }
+
+    /// The productions the second target added (#511), each on the line
+    /// alone: taken on its target, refused on the other.
+    #[test]
+    fn each_target_takes_its_own_index_type_and_copy() {
+        let gep = |t: &str| format!("  %p = getelementptr inbounds nuw i8, ptr %_0, {t} 48");
+        let copy = |t: &str, n: &str| {
+            format!(
+                "  call void @llvm.memcpy.p0.p0.{t}(ptr noundef nonnull align 4 dereferenceable(48) %d, ptr noundef nonnull align 4 dereferenceable(48) %s, {n} 48, i1 false)"
+            )
+        };
+        for (line, ours, theirs) in [
+            (gep("i64"), Target::X86_64, Target::Riscv32),
+            (gep("i32"), Target::Riscv32, Target::X86_64),
+            (copy("i64", "i64"), Target::X86_64, Target::Riscv32),
+            (copy("i32", "i32"), Target::Riscv32, Target::X86_64),
+        ] {
+            assert!(read(&line, ours).is_ok(), "{line} ({ours:?})");
+            let e = read(&line, theirs).expect_err(&line);
+            assert!(e.contains("no allowed shape"), "{line} ({theirs:?}): {e}");
+        }
+        // one target's intrinsic with the other's length: refused on both
+        for line in [copy("i64", "i32"), copy("i32", "i64")] {
+            for t in [Target::X86_64, Target::Riscv32] {
+                let e = read(&line, t).expect_err(&line);
+                assert!(e.contains("no allowed shape"), "{line} ({t:?}): {e}");
+            }
         }
     }
 }

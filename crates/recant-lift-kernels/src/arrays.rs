@@ -10,7 +10,7 @@
 //! suite's AES SubBytes by S-box lookups, `arrays::aes128::sub_bytes_table`;
 //! the kernel with stores at a run-time index (#387) is the suite's
 //! DEFLATE code-length count, `arrays::huffman::count_lengths`.
-
+#![cfg_attr(target_os = "none", no_std)]
 // the workloads' sources name `alloc::vec::Vec`
 extern crate alloc;
 

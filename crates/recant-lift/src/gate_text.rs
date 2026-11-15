@@ -31,7 +31,9 @@
 //!   two multi-line shapes).
 //! - **Header order** ([`KIND`]): the target lines come before the first
 //!   global, `declare`, `define`, attribute group or metadata line.
-//! - **The data layout** ([`LAYOUT`]): exactly one line, rustc's.
+//! - **The data layout** ([`LAYOUT`]): exactly one line, rustc's layout
+//!   of one target of `crate::target`: the module's target (#511).
+//! - **The triple** ([`TRIPLE`]): at most one line, the same target's.
 //! - **One definition per name** ([`TWICE`]): no global, `declare` or
 //!   `define` name, attribute group or metadata name twice.
 //!
@@ -41,6 +43,7 @@
 
 use crate::gate_words::{EXPRESSION_FLAGS, EXPRESSIONS, INSTRUCTIONS, STARTS};
 use crate::lex_line::{T, line};
+use crate::target::Target;
 
 /// Why a module with a byte outside the alphabet is refused.
 pub(crate) const BYTE: &str = "a byte outside the module alphabet";
@@ -52,6 +55,8 @@ pub(crate) const LEX: &str = "a module line that does not lex";
 pub(crate) const KIND: &str = "a module line of no allowed kind";
 /// Why a module without exactly one rustc data layout is refused.
 pub(crate) const LAYOUT: &str = "not exactly one data layout, rustc's";
+/// Why a module whose triple is not its layout's target's is refused.
+pub(crate) const TRIPLE: &str = "a target triple not the data layout's target's";
 /// Why a module that defines a name twice is refused.
 pub(crate) const TWICE: &str = "a name defined twice in the module";
 
@@ -190,9 +195,9 @@ fn entity(t: &[T], l: &str) -> Option<(&'static str, Option<String>)> {
     }
 }
 
-/// The module text `ir` by the rules of the module doc, in order; `Err`:
-/// the line (1-based; 0 for the whole module) and why.
-pub(crate) fn text(ir: &str) -> Result<(), (usize, String)> {
+/// The module text `ir` by the rules of the module doc, in order: its
+/// target; `Err`: the line (1-based; 0 for the whole module) and why.
+pub(crate) fn text(ir: &str) -> Result<Target, (usize, String)> {
     let mut line_no = 1;
     for b in ir.bytes() {
         match b {
@@ -205,7 +210,7 @@ pub(crate) fn text(ir: &str) -> Result<(), (usize, String)> {
         return Err((n, NEWLINE.to_string()));
     }
     // 0: module level, 1: a body, 2: a `switch`'s cases
-    let (mut state, mut entities, mut layouts) = (0, false, Vec::new());
+    let (mut state, mut entities, mut layouts, mut triples) = (0, false, Vec::new(), Vec::new());
     let mut names = std::collections::HashSet::new();
     for (k, l) in ir.split('\n').enumerate() {
         let n = k + 1;
@@ -264,8 +269,10 @@ pub(crate) fn text(ir: &str) -> Result<(), (usize, String)> {
                 if matches!(what, "layout" | "triple") && entities {
                     return kind("a target line after the module's first entity");
                 }
-                if what == "layout" {
-                    layouts.push((n, t[3].clone()));
+                match what {
+                    "layout" => layouts.push((n, t[3].clone())),
+                    "triple" => triples.push((n, t[3].clone())),
+                    _ => {}
                 }
                 if let Some(d) = name
                     && !names.insert(d.clone())
@@ -280,10 +287,18 @@ pub(crate) fn text(ir: &str) -> Result<(), (usize, String)> {
     if state != 0 {
         return Err((0, format!("{KIND}: a `define` with no closing `}}`")));
     }
-    let rustc = T::Str(format!("\"{}\"", crate::gate_module::DATALAYOUT));
-    match layouts.as_slice() {
-        [(_, s)] if *s == rustc => Ok(()),
-        [(n, _)] => Err((*n, format!("{LAYOUT}: another layout string"))),
-        _ => Err((0, format!("{LAYOUT}: {} lines", layouts.len()))),
+    let quoted = |s: &str| T::Str(format!("\"{s}\""));
+    let target = match layouts.as_slice() {
+        [(n, s)] => Target::ALL
+            .into_iter()
+            .find(|t| *s == quoted(t.layout()))
+            .ok_or_else(|| (*n, format!("{LAYOUT}: another layout string")))?,
+        _ => return Err((0, format!("{LAYOUT}: {} lines", layouts.len()))),
+    };
+    match triples.as_slice() {
+        [] => Ok(target),
+        [(_, s)] if *s == quoted(target.triple()) => Ok(target),
+        [(n, _)] => Err((*n, format!("{TRIPLE}: not `{}`", target.triple()))),
+        _ => Err((0, format!("{TRIPLE}: {} lines", triples.len()))),
     }
 }

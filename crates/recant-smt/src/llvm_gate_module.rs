@@ -9,6 +9,7 @@
 
 use crate::llvm_gate::{Production, lit, matched, nat, one, opt, pow2, whole};
 use crate::llvm_lex::Token;
+use crate::llvm_target::Target;
 
 /// The module productions.
 pub(crate) const MODULE: [Production; 4] = [
@@ -51,11 +52,16 @@ fn string_bytes(s: &str) -> Option<usize> {
 }
 
 /// `@g = private unnamed_addr|local_unnamed_addr constant [N x i8]
-/// c"...", align N`, the string `N` bytes as LLVM prints them.
-fn global(t: &[&str]) -> bool {
+/// c"...", align N`, the string `N` bytes as LLVM prints them (on RV32IM
+/// `dso_local local_unnamed_addr` for the second, #511).
+fn global(t: &[&str], target: Target) -> bool {
+    let exported = match target {
+        Target::X86_64 => "local_unnamed_addr",
+        Target::Riscv32 => "dso_local local_unnamed_addr",
+    };
     let read = || {
         let t = lit(one(t, crate::llvm_gate::global)?, "=")?;
-        let t = lit(t, "private unnamed_addr").or_else(|| lit(t, "local_unnamed_addr"))?;
+        let t = lit(t, "private unnamed_addr").or_else(|| lit(t, exported))?;
         let t = lit(t, "constant [")?;
         let (n, t) = t.split_first()?;
         nat(n).then_some(())?;
@@ -67,9 +73,11 @@ fn global(t: &[&str]) -> bool {
     whole(read())
 }
 
-/// A `declare` parameter (a panic argument with no value).
-fn declared<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
-    if let Some(rest) = lit(t, "i64 noundef").or_else(|| lit(t, "ptr noundef nonnull")) {
+/// A `declare` parameter (a panic argument with no value; a `usize` of
+/// the target's width, #511).
+fn declared<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
+    let usize_arg = format!("{} noundef", target.usize_type());
+    if let Some(rest) = lit(t, &usize_arg).or_else(|| lit(t, "ptr noundef nonnull")) {
         return Some(rest);
     }
     let t = lit(
@@ -85,16 +93,21 @@ fn declared<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
     )
 }
 
-/// `declare void @f(P, ...) unnamed_addr #N`.
-fn declare(t: &[&str]) -> bool {
+/// `declare void @f(P, ...) unnamed_addr #N` (`declare dso_local void`
+/// on RV32IM, #511).
+fn declare(t: &[&str], target: Target) -> bool {
+    let head = match target {
+        Target::X86_64 => "declare void",
+        Target::Riscv32 => "declare dso_local void",
+    };
     let read = || {
-        let mut t = lit(one(lit(t, "declare void")?, crate::llvm_gate::global)?, "(")?;
+        let mut t = lit(one(lit(t, head)?, crate::llvm_gate::global)?, "(")?;
         if let Some(rest) = lit(t, ")") {
             t = rest;
         } else {
-            t = declared(t)?;
+            t = declared(t, target)?;
             while let Some(rest) = lit(t, ",") {
-                t = declared(rest)?;
+                t = declared(rest, target)?;
             }
             t = lit(t, ")")?;
         }
@@ -103,8 +116,9 @@ fn declare(t: &[&str]) -> bool {
     whole(read())
 }
 
-/// An attribute group's words and string attributes, in LLVM's order.
-const GROUP: [&str; 9] = [
+/// An attribute group's words and string attributes on x86-64, in LLVM's
+/// order.
+const GROUP_X86_64: [&str; 9] = [
     "cold",
     "minsize",
     "noinline",
@@ -116,29 +130,48 @@ const GROUP: [&str; 9] = [
     "\"target-cpu\" = \"x86-64\"",
 ];
 
-/// `attributes #N = { words "k"="v" ... }`.
-fn attributes(t: &[&str]) -> bool {
+/// The same on RV32IM (#511): `nounwind` (its panics abort), its own CPU
+/// and features.
+const GROUP_RISCV32: [&str; 8] = [
+    "cold",
+    "minsize",
+    "noinline",
+    "noreturn",
+    "nounwind",
+    "optsize",
+    "\"target-cpu\" = \"generic-rv32\"",
+    "\"target-features\" = \"+m,+forced-atomics\"",
+];
+
+/// `attributes #N = { words "k"="v" ... }`, the module's target's.
+fn attributes(t: &[&str], target: Target) -> bool {
+    let group: &[&str] = match target {
+        Target::X86_64 => &GROUP_X86_64,
+        Target::Riscv32 => &GROUP_RISCV32,
+    };
     let read = || {
         let t = lit(one(lit(t, "attributes")?, crate::llvm_gate::group)?, "= {")?;
-        lit(GROUP.iter().fold(t, |t, g| opt(t, g)), "}")
+        lit(group.iter().fold(t, |t, g| opt(t, g)), "}")
     };
     whole(read())
 }
 
-/// rustc's x86-64 data layout (little-endian), its quotes included.
-pub(crate) const DATALAYOUT: &str =
-    "\"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
-
-/// `target datalayout = "..."`.
-fn datalayout(t: &[&str]) -> bool {
-    t == ["target", "datalayout", "=", DATALAYOUT]
+/// `target datalayout = "..."`, the module's target's layout.
+fn datalayout(t: &[&str], target: Target) -> bool {
+    let quoted = format!("\"{}\"", target.layout());
+    t == ["target", "datalayout", "=", quoted.as_str()]
 }
 
 /// Each module line `pick` takes, as production `want` whole (after the
 /// tail parser); else `line N: what: why`.
-fn each(lines: &[&str], pick: &dyn Fn(&str) -> bool, want: &str, what: &str) -> Result<(), String> {
+fn each(
+    (lines, target): (&[&str], Target),
+    pick: &dyn Fn(&str) -> bool,
+    want: &str,
+    what: &str,
+) -> Result<(), String> {
     for (k, l) in lines.iter().enumerate().filter(|(_, l)| pick(l)) {
-        let found = crate::llvm_tail::text(l).and_then(|t| matched(t, &MODULE));
+        let found = crate::llvm_tail::text(l).and_then(|t| matched(t, &MODULE, target));
         match found {
             Ok((p, _)) if p == want => {}
             Ok((p, _)) => {
@@ -153,9 +186,10 @@ fn each(lines: &[&str], pick: &dyn Fn(&str) -> bool, want: &str, what: &str) -> 
     Ok(())
 }
 
-/// The module lines that the gated function lines `read` depend on, each
-/// a production (module doc); else the first that is not, and why.
-pub(crate) fn check(ir: &str, read: &[(&str, Vec<Token>)]) -> Result<(), String> {
+/// The module lines that the gated function lines `read` of a module of
+/// `target` depend on, each a production (module doc); else the first
+/// that is not, and why.
+pub(crate) fn check(ir: &str, read: &[(&str, Vec<Token>)], target: Target) -> Result<(), String> {
     let named = |n: &&str| {
         n.strip_prefix('@')
             .is_some_and(|g| !g.starts_with("llvm.") && g != "rust_eh_personality")
@@ -173,12 +207,12 @@ pub(crate) fn check(ir: &str, read: &[(&str, Vec<Token>)]) -> Result<(), String>
     for g in &tables {
         let head = format!("@{g} = ");
         let what = format!("the definition of `@{g}`");
-        each(&lines, &|l| l.starts_with(&head), "global", &what)?;
+        each((&lines, target), &|l| l.starts_with(&head), "global", &what)?;
     }
     for f in &callees {
         let pick = |l: &str| l.starts_with("declare ") && l.contains(f);
         each(
-            &lines,
+            (&lines, target),
             &pick,
             "declare",
             &format!("the declaration of `@{f}`"),
@@ -193,7 +227,7 @@ pub(crate) fn check(ir: &str, read: &[(&str, Vec<Token>)]) -> Result<(), String>
                         })
                 };
                 let what = format!("the attribute group `{g}` of `@{f}`");
-                each(&lines, &group, "attributes", &what)?;
+                each((&lines, target), &group, "attributes", &what)?;
             }
         }
     }

@@ -23,11 +23,35 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// The helper threads this process holds now.
 static HELD: AtomicUsize = AtomicUsize::new(0);
 
-/// The most helper threads a process holds at once: its available
-/// parallelism (the CPU quota of its cgroup included).
+/// The environment variable that sets [`helpers`] (#511): a positive
+/// count. Unset, the count is the available parallelism, as before; a host
+/// whose budget is below its CPU count sets it (a cold run takes one
+/// solver process per helper and one for the caller).
+pub const HELPERS_VAR: &str = "RECANT_CERT_HELPERS";
+
+/// The most helper threads a process holds at once: [`HELPERS_VAR`] when
+/// it is set, else the available parallelism (the CPU quota of its cgroup
+/// included). A value that is not a positive count stops the process: a
+/// host that set a budget never runs past it by a typing error.
 pub fn helpers() -> usize {
     // read once per process: every worker asks before each item (#218)
-    *MAX.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+    *MAX.get_or_init(|| {
+        let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+        // the name is written out here (it is `HELPERS_VAR`), so that the repository's
+        // env-read command (`scripts/fleet/env_reads.py`) finds this read
+        helper_count(std::env::var("RECANT_CERT_HELPERS").ok().as_deref(), cpus)
+            .unwrap_or_else(|e| panic!("{e}"))
+    })
+}
+
+/// The helper count from [`HELPERS_VAR`]'s value `var` (`None`: unset), or
+/// `cpus` when unset; `Err` when `var` is no positive count.
+pub fn helper_count(var: Option<&str>, cpus: usize) -> Result<usize, String> {
+    match var.map(|v| v.parse::<usize>()) {
+        None => Ok(cpus),
+        Some(Ok(n)) if n > 0 => Ok(n),
+        Some(_) => Err(format!("{HELPERS_VAR} is not a positive count: {var:?}")),
+    }
 }
 
 /// [`helpers`], read once per process. It holds a number only, no work or
@@ -165,7 +189,24 @@ pub fn one_at_a_time<R>(key: &str, f: impl FnOnce() -> R) -> R {
 
 #[cfg(test)]
 mod tests {
-    use super::{HELD, each, helpers};
+    use super::{HELD, each, helper_count, helpers};
+
+    /// The knob (#511): unset, the CPU count; a positive count, that
+    /// count; anything else refused by name.
+    #[test]
+    fn the_helper_count_is_the_knob_or_the_cpus() {
+        assert_eq!(helper_count(None, 20), Ok(20));
+        assert_eq!(helper_count(Some("3"), 20), Ok(3));
+        assert_eq!(helper_count(Some("64"), 20), Ok(64));
+        for bad in ["0", "", " 3", "3 ", "-1", "three", "2.5"] {
+            let e = helper_count(Some(bad), 20).expect_err(bad);
+            assert!(
+                e.starts_with("RECANT_CERT_HELPERS is not a positive count"),
+                "{e}"
+            );
+        }
+    }
+
     use std::sync::atomic::Ordering;
     use std::sync::{Condvar, Mutex};
     use std::time::Duration;

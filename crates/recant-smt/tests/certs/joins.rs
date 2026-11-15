@@ -177,7 +177,17 @@ fn readers(text: &str, sym: &str) -> (Option<String>, Option<String>) {
 /// next base's), joined with B kept and with B removed.
 #[test]
 fn a_line_joined_to_any_other_kind_is_refused_by_both_readers() {
-    let ir = ir::ir();
+    joined(ir::ir());
+}
+
+/// The same on the RV32IM module of the kernels fixture (#511).
+#[test]
+fn a_line_joined_to_any_other_kind_is_refused_on_rv32im() {
+    joined(super::target32::target32_ir::KERNELS32);
+}
+
+/// The join test of the module text `ir` (rustc's kernels fixture).
+fn joined(ir: &str) {
     let mut bases: Vec<(String, String)> = Vec::new();
     for l in ir.lines().filter(|l| l.starts_with("define ")) {
         let sym = symbol(l, "define");

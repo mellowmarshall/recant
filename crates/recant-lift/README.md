@@ -30,8 +30,9 @@ includes it).
 | `two64`, `two64_groups` | Two-word `i64` values (#496): each `i64` value as its low and high words, each 64-bit instruction of the form as a fixed group of 32-bit instructions |
 | `lex` | LLVM's lexer of one line: names (`[-$._A-Za-z0-9]` only), labels, metadata, attribute groups, debug records, integers, words, strings, punctuation; total over any text (#503, #509) |
 | `gate`, `gate_define`, `gate_int`, `gate_mem`, `gate_flow` | The allow list of every function the reader takes: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens (#503, #509) |
-| `gate_text` | The module's text before any reading: bytes `\n` and ` `–`~` only, no string open at a newline, every line of an allowed kind (module level and body), exactly one rustc data layout, one definition per name (#509) |
+| `gate_text` | The module's text before any reading: bytes `\n` and ` `–`~` only, no string open at a newline, every line of an allowed kind (module level and body), exactly one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
 | `gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and its attribute group are one production (#509) |
+| `target` | The targets the lifter reads (#511): x86-64 and RV32IM; a module's target from its one data layout line (its triple, when it has one, the same target's), and from the target every width that follows from the pointer (a `usize`, a `getelementptr` index, a copy's length and intrinsic name); both little-endian |
 | `gate_touched` | #503's narrower shapes, for a function the local arrays' pass rewrites |
 | `line` | One line as LLVM's grammar reads it: the comment cut outside quoted strings, the tail parsed as metadata attachments alone, else the line refused (#503) |
 | `local` | Local arrays (`alloca`) at constant offsets in one block, and `llvm.memcpy` of whole 32-bit words, rewritten before the reader reads the function (#503) |
@@ -857,3 +858,65 @@ The owner did not decide these. The choices below can be reversed.
    block, with no data word: the next form needs a region of the data
    memory for them, cleared back to 0 at the end, since no caller sees
    them).
+
+## A second target: RV32IM (#511)
+
+Slice of #51. The lifter compiled the real programs for the x86-64 host
+only (`RUSTC_FLAGS` has no `--target`), where every `usize` is an `i64`;
+PISA-T is a 32-bit machine. The readers now also take rustc's output for
+`riscv32im-unknown-none-elf` (the CMOS baseline's target, #22) as a
+second allowed target, beside the host's, not in its place. The default
+target does not change in this slice.
+
+- **One target per module** (`target`, `gate_text`). The module's one
+  `target datalayout` line names its target: x86-64's
+  `e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128`
+  or RV32IM's `e-m:e-p:32:32-i64:64-n32-S128`; any other layout, or two
+  layout lines, refuses the module (`not exactly one data layout,
+  rustc's`). At most one `target triple` line, and it must be the same
+  target's (`x86_64-unknown-linux-gnu`, `riscv32`), else `a target triple
+  not the data layout's target's`. Both layouts are little-endian (Tier 1
+  `every_target_is_little_endian`), so `table` reads a word's bytes the
+  same way on both.
+- **The widths that follow from the pointer are read from the target**:
+  the type of a `getelementptr` index and of a panic's `usize` argument
+  (`i64`, `i32`), the copy intrinsic (`llvm.memcpy.p0.p0.i64`, `.i32`) and
+  its length, a slice's length and the `range` that gives its element
+  size (`2^(w-1)` bytes of 1-byte elements, half of it of 2-byte ones, a
+  quarter of 4-byte ones), the offsets of the return slot's and of #503's
+  copies' `getelementptr` lines. The places: `gate_mem` (`getelementptr`,
+  `memcpy`), `gate_flow` (a panic's arguments, `inttoptr`), `gate_module`
+  (a `declare`'s `usize` parameter), `gate_touched` (#503's copy and step
+  shapes), `local` (the copy's name and length, the lines it writes),
+  `memory` (constant and run-time indexes), `slice` (the length's type and
+  range), `parse_ret` (the return slot's offsets), `slice_ptr` (refused by
+  name on a 32-bit target, below).
+- **RV32IM's own line shapes**, each a production alternative taken only
+  in an RV32IM module, from its real lines: `define dso_local` (rustc's
+  static relocation model marks every function but an `internal fastcc`
+  one), `zeroext` or `signext` on an `i8` or `i16` parameter (its calling
+  convention extends a narrow argument), a `getelementptr` with an `i32`
+  index, `llvm.memcpy.p0.p0.i32` with an `i32` length, a panic's `i32`
+  argument and `inttoptr (i32 N to ptr)`, `declare dso_local void` with
+  `i32 noundef` parameters, a table `@g = dso_local local_unnamed_addr
+  constant`, a panic callee's attribute group (`nounwind`; `"target-cpu"=
+  "generic-rv32" "target-features"="+m,+forced-atomics"`), and #503's
+  `define dso_local void` with no personality (RV32IM's panics abort). The
+  refusal's construct name (`gate_construct`) skips RV32IM's own words.
+- **A run-time index on a 32-bit target** (`memory`). On x86-64 the index
+  of a `getelementptr` is `zext iK %x to i64`, read as `%x` and bounded
+  below `2^K` (the `zext` is no instruction of the program). On RV32IM the
+  index is `i32 %x` itself, an ordinary word of the program; its bound is
+  its form's: `and %y, C`, `lshr %y, C`, or `zext iK %y to i32` (below
+  `2^K`), whose word stays an instruction. With no such form the load is
+  refused as unbounded, as on the host.
+- **Refused by name on a 32-bit target**: the pointer-iterator form of
+  #477 (`slice_ptr`), whose element offsets are 64-bit values read from
+  x86-64's `i64` indexes.
+- **The fixture**: `recant-lift-kernels/ir32/{kernels,suite,gaps,outputs}.ll`,
+  the four fixture crates' RV32IM IR, written by `recant-ir32` (part of
+  `scripts/generate/all.sh`, with a `--check` mode; it needs the target,
+  which the repository's toolchain file does not install, so Tier 1 reads
+  the committed text). Each fixture crate's root has
+  `#![cfg_attr(target_os = "none", no_std)]` on what was a blank line, so
+  no line number moves and the host IR is byte-identical.

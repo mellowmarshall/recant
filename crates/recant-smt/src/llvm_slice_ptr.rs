@@ -9,9 +9,14 @@
 //! reading and certificate queries byte-for-byte unchanged.
 
 use crate::llvm_ir::{Arg, Ins, Kind, Phi, split_top};
+use crate::llvm_target::Target;
 use std::collections::{HashMap, HashSet};
 
 const ALL_FLAGS: [&str; 6] = ["nsw", "nuw", "exact", "disjoint", "samesign", "nneg"];
+
+/// The refusal of the form on a 32-bit target (#511): its offsets are the
+/// 64-bit values of x86-64's `i64` indexes.
+pub(crate) const POINTERS_32: &str = "pointer-iterator values over a slice on a 32-bit target (the form reads x86-64's 64-bit offsets)";
 
 /// Slice-pointer provenance state for [`crate::llvm_ir::read_with`].
 #[derive(Debug, Default)]
@@ -27,13 +32,16 @@ impl State {
     /// Analyze `body` (`define ...` at 0-based `at`) over placed
     /// `slice_arrays` `(param_name, array_idx, elem_bytes)`.
     pub(crate) fn analyze(
-        at: usize,
+        (at, target): (usize, Target),
         body: &str,
         slice_arrays: &[(String, usize, u32)],
     ) -> Result<Self, String> {
         let body_lines: Vec<&str> = body.lines().collect();
         if slice_arrays.is_empty() || !uses_ptr_ssa(&body_lines) {
             return Ok(Self::default());
+        }
+        if target.bits() != 64 {
+            return Err(format!("line {}: {POINTERS_32}", at + 1));
         }
         let mut bases = HashSet::new();
         let mut slice_names = HashMap::new();

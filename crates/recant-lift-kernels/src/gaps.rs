@@ -5,7 +5,7 @@
 //! the crate `gaps` (it is no module of the fixture crate, so the
 //! fixture's functions and counts stay as they are), and call the same
 //! functions natively through `#[path]`.
-
+#![cfg_attr(target_os = "none", no_std)]
 /// Operator coverage, `llvm.abs` with both flags: `checked_abs` (rustc
 /// emits `is_int_min_poison` true and selects 7 at INT_MIN) and an `i8`
 /// `wrapping_abs` (false).

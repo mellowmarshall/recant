@@ -38,6 +38,7 @@ pub(crate) mod slice_ptr;
 pub mod store;
 pub mod straight;
 pub mod table;
+pub mod target;
 pub mod trips;
 pub mod two64;
 pub(crate) mod two64_div;

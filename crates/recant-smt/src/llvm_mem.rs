@@ -66,6 +66,7 @@
 //! (#387).
 
 use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top, width};
+use crate::llvm_target::Target;
 use crate::smtlib::{Script, Sort, app, eq, lit};
 
 /// The data memory a run-time index reads, an SMT array of words.
@@ -228,16 +229,41 @@ pub(crate) struct Reader<'a> {
     slice_opts: &'a [(&'a str, u32)],
     /// Placed read-only slice parameters.
     slices: Vec<crate::llvm_slice::Slice>,
+    /// The module's target (#511): the type of an index.
+    target: Option<Target>,
 }
 
 impl<'a> Reader<'a> {
-    /// The reader of the function `body` (its lines) of module `ir`.
-    pub(crate) fn new(ir: &'a str, body: &'a str, slice_opts: &'a [(&'a str, u32)]) -> Self {
+    /// The reader of the function `body` (its lines) of module `ir` of
+    /// `target`.
+    pub(crate) fn new(
+        ir: &'a str,
+        body: &'a str,
+        slice_opts: &'a [(&'a str, u32)],
+        target: Target,
+    ) -> Self {
         Reader {
             ir,
             body,
             slice_opts,
+            target: Some(target),
             ..Reader::default()
+        }
+    }
+
+    /// The index type's text after it in operand `k` (`i64 4` as `4` on
+    /// x86-64), if `k` is of that type.
+    fn sized<'k>(&self, k: &'k str) -> Option<&'k str> {
+        self.target?.sized(k)
+    }
+
+    /// The run-time index `%k` of a `getelementptr` and its width: on
+    /// x86-64 a `zext` to `i64` read as one; on a 32-bit target (#511) the
+    /// word `%k` itself.
+    fn index_of(&self, k: &str) -> Option<(Arg, u32)> {
+        match self.target.map(Target::bits) {
+            Some(32) => Some((Arg::Local(k.to_string()), 32)),
+            _ => self.index.get(k).cloned(),
         }
     }
 
@@ -290,7 +316,9 @@ impl<'a> Reader<'a> {
                 Ok(true)
             }
             _ => {
-                let (sl, b, w) = crate::llvm_slice::read_param(&name, p, after, self.slice_opts)?;
+                let target = self.target.ok_or("a reader with no target")?;
+                let (sl, b, w) =
+                    crate::llvm_slice::read_param(&name, p, after, (self.slice_opts, target))?;
                 self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
                 self.arrays.push((name, b, Some(w), None));
                 self.slices.push(sl);
@@ -303,7 +331,7 @@ impl<'a> Reader<'a> {
     /// `zext` to `i64` is read here; any other is left to the line reader,
     /// which refuses `i64`.
     fn gep_reads(&self, n: &str) -> bool {
-        let want = format!("i64 %{n}");
+        let want = format!("{} %{n}", self.target.map_or("", Target::usize_type));
         self.body
             .lines()
             .any(|l| l.contains(" getelementptr ") && split_top(l).iter().any(|t| t.trim() == want))
@@ -351,6 +379,7 @@ impl<'a> Reader<'a> {
         match op {
             "zext"
                 if tail.trim_end().ends_with(" to i64")
+                    && self.target.map(Target::bits) == Some(64)
                     && name.is_some_and(|n| self.gep_reads(n)) =>
             {
                 let src = tail.trim_end().trim_end_matches(" to i64");
@@ -382,7 +411,7 @@ impl<'a> Reader<'a> {
                 {
                     let c = ps
                         .get(2)
-                        .and_then(|k| k.trim().strip_prefix("i64 "))
+                        .and_then(|k| self.sized(k))
                         .and_then(|k| k.trim().parse::<u32>().ok());
                     let off = match (ps.len(), stride, c, name) {
                         (3, Some(s), Some(c), Some(_)) => {
@@ -410,11 +439,12 @@ impl<'a> Reader<'a> {
                 };
                 let ix = ps
                     .get(2)
-                    .and_then(|k| k.trim().strip_prefix("i64 %"))
+                    .and_then(|k| self.sized(k)?.strip_prefix('%'))
                     .map(|k| k.trim_matches('"'));
-                let dynamic = ix.and_then(|k| self.index.get(k).cloned()).or_else(|| {
+                let bits = self.target.map_or(64, Target::bits);
+                let dynamic = ix.and_then(|k| self.index_of(k)).or_else(|| {
                     ix.filter(|_| self.is_slice(at.0))
-                        .map(|k| (Arg::Local(k.to_string()), 64))
+                        .map(|k| (Arg::Local(k.to_string()), bits))
                 });
                 // a step of one word of 8, 16 or 32 bits, from any byte
                 if let (Some((x, w)), Some(s @ (1 | 2 | 4)), 3, Some(n)) =
@@ -425,7 +455,7 @@ impl<'a> Reader<'a> {
                 }
                 let k = ps
                     .get(2)
-                    .and_then(|k| k.trim().strip_prefix("i64 "))
+                    .and_then(|k| self.sized(k))
                     .and_then(|k| k.trim().parse::<u32>().ok());
                 match (ps.len(), stride, k, name) {
                     (3, Some(s), Some(k), Some(n)) => {

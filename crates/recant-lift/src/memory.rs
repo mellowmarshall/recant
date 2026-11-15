@@ -319,15 +319,27 @@ impl<'a> Reading<'a> {
         Ok(true)
     }
 
-    /// Does a `getelementptr` of the module take `%name` as its index? A
-    /// `zext` to `i64` is read as an index only then; any other is left to
-    /// the reader, which refuses its type.
-    fn indexes_ptr(&self, name: &str) -> bool {
-        let at = format!("i64 %{name}");
+    /// Does a `getelementptr` of the module take `%name` as its index (of
+    /// the target's index type)? A `zext` to `i64` is read as an index only
+    /// then; any other is left to the reader, which refuses its type.
+    fn indexes_ptr(&self, name: &str, target: crate::target::Target) -> bool {
+        let at = format!("{} %{name}", target.index());
         self.body
             .lines()
             .filter(|l| l.contains("getelementptr"))
             .any(|l| l.split(", ").any(|t| t.trim() == at))
+    }
+
+    /// The index `%ix` a `getelementptr` reads, before its `zext`, with its
+    /// width and bound: a `zext` to `i64` read as one, or on a 32-bit
+    /// target (#511) the word itself, bounded by its form (`and`, `lshr`,
+    /// `zext`) or by nothing.
+    fn index(&self, ix: &str, target: crate::target::Target) -> Option<(Operand, u32, u32)> {
+        let max = || self.maxes.get(ix).copied().unwrap_or(u32::MAX);
+        match target.index_bits() {
+            32 => Some((Operand::Local(ix.into()), 32, max())),
+            _ => self.indexes.get(ix).cloned(),
+        }
     }
 
     /// The refusal of a pointer parameter, if one was refused: the reader
@@ -410,7 +422,7 @@ impl<'a> Reading<'a> {
                         .and_then(|n| n.trim().parse::<u32>().ok()),
                 };
                 if let Some(mut at) = base.strip_prefix("ptr %").and_then(|q| self.dynamic.get(q.trim_matches('"')).cloned()) {
-                    let c = k.strip_prefix("i64 ").and_then(|k| k.trim().parse::<u32>().ok());
+                    let c = r.target.after_index(k).and_then(|k| k.trim().parse::<u32>().ok());
                     at.off = stride.zip(c).and_then(|(s, c)| s.checked_mul(c)).and_then(|d| at.off.checked_add(d)).ok_or_else(|| {
                         r.unsupported(line, format!("a pointer into `%{}` at two run-time indexes or past 2^32 bytes (`{}`)", self.arrays[at.array].0, ps[2]))
                     })?;
@@ -420,20 +432,20 @@ impl<'a> Reading<'a> {
                 let Some((a, off)) = self.ptr(r, line, base)? else {
                     return Ok(false);
                 };
-                if let Some(ix) = k.strip_prefix("i64 %").map(|k| k.trim_matches('"'))
+                if let Some(ix) = r.target.after_index(k).and_then(|k| k.strip_prefix('%')).map(|k| k.trim_matches('"'))
                     && let Some(stride @ (1 | 2 | 4)) = stride
                 {
-                    if let Some((x, from, max)) = self.indexes.get(ix).cloned() {
+                    if let Some((x, from, max)) = self.index(ix, r.target) {
                         self.dynamic.insert(name, Indexed { array: a, off, stride, x, from, max });
                         return Ok(true);
                     }
                     if self.is_slice(a) {
                         let x = Operand::Local(ix.to_string());
-                        self.dynamic.insert(name, Indexed { array: a, off, stride, x, from: 64, max: 0 });
+                        self.dynamic.insert(name, Indexed { array: a, off, stride, x, from: r.target.index_bits(), max: 0 });
                         return Ok(true);
                     }
                 }
-                let k = k.strip_prefix("i64 ").and_then(|k| k.trim().parse::<u32>().ok());
+                let k = r.target.after_index(k).and_then(|k| k.trim().parse::<u32>().ok());
                 let (Some(stride), Some(k)) = (stride, k) else {
                     return Err(r.unsupported(
                         line,
@@ -534,9 +546,10 @@ impl<'a> Reading<'a> {
                 Ok(true)
             }
             // a word widened to an `i64` index, bounded on its form (the
-            // module documentation); its uses must be run-time indexes
-            "zext" if rest.trim_end().ends_with(" to i64") && self.indexes_ptr(&name) => {
-                let src = rest.trim_start_matches("nneg ").trim_end().trim_end_matches(" to i64");
+            // module documentation); its uses must be run-time indexes. On a
+            // 32-bit target a `zext` to `i32` stays a word, its bound kept
+            "zext" if rest.trim_end().strip_suffix(r.target.index()).is_some_and(|x| x.ends_with(" to ")) && (r.target.index_bits() == 32 || self.indexes_ptr(&name, r.target)) => {
+                let src = rest.trim_start_matches("nneg ").trim_end().trim_end_matches(r.target.index()).trim_end().trim_end_matches(" to");
                 let (from, x) = r.typed(line, src)?;
                 let max = match &x {
                     Operand::Local(v) => self.maxes.get(v).copied().unwrap_or(u32::MAX),
@@ -544,6 +557,10 @@ impl<'a> Reading<'a> {
                     Operand::Undef => u32::MAX,
                 }
                 .min(crate::ops::mask(from));
+                if r.target.index_bits() == 32 {
+                    self.maxes.insert(name, max);
+                    return Ok(false);
+                }
                 self.indexes.insert(name, (x, from, max));
                 Ok(true)
             }

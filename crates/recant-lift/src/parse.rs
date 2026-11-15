@@ -118,13 +118,11 @@ pub(crate) fn read(
 ) -> Result<Function, Error> {
     // the module's text first (`crate::gate_text`, #509): its bytes, its
     // strings, its line kinds, one data layout, one definition per name
-    if let Err((n, why)) = crate::gate_text::text(ir) {
-        return Err(Error::Unsupported {
-            func: name.to_string(),
-            line: n,
-            construct: why,
-        });
-    }
+    let target = crate::gate_text::text(ir).map_err(|(n, why)| Error::Unsupported {
+        func: name.to_string(),
+        line: n,
+        construct: why,
+    })?;
     let lines: Vec<&str> = ir.lines().collect();
     let (start, sym) = lines
         .iter()
@@ -151,6 +149,7 @@ pub(crate) fn read(
         allow_i64: mode == Mode::Low || !slices.is_empty(),
         low64: mode == Mode::Low,
         two64: mode == Mode::Two,
+        target,
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
@@ -160,7 +159,8 @@ pub(crate) fn read(
         .map_or(&lines[start..], |n| &lines[start..=start + n]);
     // the gate (an allow list, `crate::gate`, #509): every line of the
     // function, and each module line it depends on, before any reading
-    crate::gate::function(ir, start + 1, body_lines).map_err(|(n, e)| r.unsupported(n, e))?;
+    crate::gate::function(ir, start + 1, body_lines, target)
+        .map_err(|(n, e)| r.unsupported(n, e))?;
     let body = body_lines.join("\n");
     let mut mem = crate::memory::Reading::new(ir, &body, slices);
     let params = r.signature(start + 1, lines[start], &mut mem);
@@ -176,7 +176,7 @@ pub(crate) fn read(
     let mut instructions = 0;
     let mut end = None;
     // the local arrays and copies rewritten first (`crate::local`, #503)
-    let local = crate::local::rewrite(body_lines[0], &body_lines[1..], start + 2);
+    let local = crate::local::rewrite(body_lines[0], &body_lines[1..], start + 2, target);
     if let Some((line, why)) = &local.refused {
         return Err(r.unsupported(*line, why.clone()));
     }
@@ -413,6 +413,8 @@ pub(crate) struct Reader {
     pub(crate) low64: bool,
     /// Whether `i64` values are read as two words (`crate::two64`).
     pub(crate) two64: bool,
+    /// The module's target (`crate::target`, #511).
+    pub(crate) target: crate::target::Target,
 }
 
 impl Reader {

@@ -3,6 +3,7 @@
 //! operand is ONE token of its type (`crate::llvm_gate::value`).
 
 use crate::llvm_gate::{def, lit, local, one, opt, range, value, whole, width};
+use crate::llvm_target::Target;
 
 /// The binary opcodes and the flags each takes, in LLVM's order.
 const BINARY: [(&str, &[&str]); 13] = [
@@ -46,7 +47,7 @@ fn pair<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
 }
 
 /// `%v = OP FLAGS iK a, b`.
-pub(crate) fn binary(t: &[&str]) -> bool {
+pub(crate) fn binary(t: &[&str], _: Target) -> bool {
     whole(
         def(t)
             .and_then(|t| opcode(t, &BINARY))
@@ -55,7 +56,7 @@ pub(crate) fn binary(t: &[&str]) -> bool {
 }
 
 /// `%v = icmp [samesign] PRED iK a, b`, or `ptr %a, %b`.
-pub(crate) fn icmp(t: &[&str]) -> bool {
+pub(crate) fn icmp(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = opt(lit(def(t)?, "icmp")?, "samesign");
         let t = one(t, |s| PREDICATES.contains(&s))?;
@@ -68,7 +69,7 @@ pub(crate) fn icmp(t: &[&str]) -> bool {
 }
 
 /// `%v = select i1 %c, iK a, iK b`.
-pub(crate) fn select(t: &[&str]) -> bool {
+pub(crate) fn select(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = lit(one(lit(def(t)?, "select i1")?, local)?, ",")?;
         let (w, t) = width(t)?;
@@ -82,7 +83,7 @@ pub(crate) fn select(t: &[&str]) -> bool {
 
 /// `%v = CAST FLAGS iJ %a to iK`: `K` wider (`zext`, `sext`) or narrower
 /// (`trunc`).
-pub(crate) fn cast(t: &[&str]) -> bool {
+pub(crate) fn cast(t: &[&str], _: Target) -> bool {
     let read = || {
         let (op, t) = opcode(def(t)?, &CASTS)?;
         let wider = op != "trunc";
@@ -109,7 +110,7 @@ const INTRINSICS: [(&str, usize, bool); 9] = [
 
 /// `%v = tail call [noundef] [range(iK lo, hi)] iK @llvm.OP.iK(args)`, or
 /// `@llvm.scmp.iK.iK(iK a, iK b)`.
-pub(crate) fn intrinsic(t: &[&str]) -> bool {
+pub(crate) fn intrinsic(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = opt(lit(def(t)?, "tail call")?, "noundef");
         let (k, t) = match range(t) {

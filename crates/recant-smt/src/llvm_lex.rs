@@ -12,8 +12,9 @@
 //! differential fuzzer compiles it as it is).
 
 /// The globals a shape names: each is written in full in a shape.
-pub(crate) const NAMED: [&str; 4] = [
+pub(crate) const NAMED: [&str; 5] = [
     "llvm.memcpy.p0.p0.i64",
+    "llvm.memcpy.p0.p0.i32",
     "llvm.lifetime.start.p0",
     "llvm.lifetime.end.p0",
     "rust_eh_personality",

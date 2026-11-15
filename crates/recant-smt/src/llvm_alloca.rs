@@ -35,6 +35,7 @@
 
 use crate::llvm_names::function_names;
 use crate::llvm_tail::{assigned, last_local, names};
+use crate::llvm_target::Target;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The lines to read: (line number, text), and the reason a line was
@@ -68,7 +69,12 @@ const MOST: u32 = 65_536;
 
 /// The rewriting of a function's `body` (the lines after its `define` line
 /// `def`, to its `}`; the first is line `first`).
-pub(crate) fn rewrite(def: &str, body: &[&str], first: usize) -> Result<Lines, String> {
+pub(crate) fn rewrite(
+    def: &str,
+    body: &[&str],
+    first: usize,
+    target: Target,
+) -> Result<Lines, String> {
     let keep =
         || -> Vec<(usize, String)> { (first..).zip(body.iter().map(|l| l.to_string())).collect() };
     if body
@@ -84,13 +90,13 @@ pub(crate) fn rewrite(def: &str, body: &[&str], first: usize) -> Result<Lines, S
     let lines = std::iter::once(def).chain(body.iter().copied());
     for (n, raw) in (first - 1..).zip(lines) {
         let narrow = |line: &str| {
-            let (p, toks) = crate::llvm_gate::gate(line)?;
+            let (p, toks) = crate::llvm_gate::gate(line, target)?;
             let shape: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
-            if crate::llvm_gate_touched::touched(p, &shape.join(" ")) {
+            if crate::llvm_gate_touched::touched(p, &shape.join(" "), target) {
                 return Ok(());
             }
             let words: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
-            Err(crate::llvm_gate::shapeless(line, &words))
+            Err(crate::llvm_gate::shapeless(line, &words, target))
         };
         crate::llvm_tail::text(raw)
             .and_then(narrow)
@@ -110,6 +116,7 @@ pub(crate) fn rewrite(def: &str, body: &[&str], first: usize) -> Result<Lines, S
     };
     let mut st = State {
         defs,
+        target: Some(target),
         ..State::default()
     };
     for (n, raw) in (first..).zip(body) {
@@ -136,6 +143,8 @@ struct State {
     label: String,
     out: Vec<(usize, String)>,
     left: BTreeMap<usize, String>,
+    /// The module's target: its copy intrinsic and `usize` (#511).
+    target: Option<Target>,
 }
 
 impl State {
@@ -216,7 +225,7 @@ impl State {
                 let elem = args[0].split_whitespace().last();
                 let k = args
                     .get(2)
-                    .and_then(|k| k.strip_prefix("i64 ")?.trim().parse::<u32>().ok());
+                    .and_then(|k| self.target?.sized(k)?.trim().parse::<u32>().ok());
                 match (elem, k, args.len()) {
                     (Some("i8"), Some(k), 3)
                         if off.checked_add(k).is_some_and(|e| e <= self.arrs[a].bytes) =>
@@ -265,7 +274,8 @@ impl State {
         let attrs = after.split_whitespace().all(|t| {
             t.len() > 1 && t.starts_with('#') && t[1..].bytes().all(|c| c.is_ascii_digit())
         });
-        let mine = callee.starts_with("llvm.lifetime.") || callee == "llvm.memcpy.p0.p0.i64";
+        let copy = self.target.map(Target::memcpy);
+        let mine = callee.starts_with("llvm.lifetime.") || Some(callee) == copy;
         if mine && !attrs {
             let why = format!("text after a call to `@{callee}`");
             let locals = names(call).unwrap_or_default().into_iter();
@@ -292,7 +302,7 @@ impl State {
                 return Ok(());
             }
         }
-        if callee == "llvm.memcpy.p0.p0.i64" && call.starts_with("call void ") {
+        if Some(callee) == copy && call.starts_with("call void ") {
             return self.memcpy(n, raw, &inner);
         }
         self.none(raw)?;
@@ -301,6 +311,7 @@ impl State {
     }
 
     fn memcpy(&mut self, n: usize, raw: &str, args: &[&str]) -> Result<(), No> {
+        let ix = self.target.map(Target::usize_type).unwrap_or_default();
         let side = |k: usize| {
             let t = args.get(k)?;
             // the side's name, written back quoted: a reading takes `%"x"` as `x`
@@ -309,7 +320,7 @@ impl State {
         };
         let len = args
             .get(2)
-            .and_then(|t| t.strip_prefix("i64 ")?.trim().parse::<u32>().ok());
+            .and_then(|t| self.target?.sized(t)?.trim().parse::<u32>().ok());
         // bounded before any line is written: each side states at least
         // `L` bytes (`dereferenceable`), and `L` is at most `MOST`
         let states = |t: &&str| -> Option<u32> {
@@ -392,7 +403,7 @@ impl State {
                 self.out.push((
                     n,
                     format!(
-                        "  {g} = getelementptr inbounds nuw i8, ptr {src}, i64 {}",
+                        "  {g} = getelementptr inbounds nuw i8, ptr {src}, {ix} {}",
                         4 * k
                     ),
                 ));
@@ -411,7 +422,7 @@ impl State {
                 self.out.push((
                     n,
                     format!(
-                        "  {g} = getelementptr inbounds nuw i8, ptr {dst}, i64 {}",
+                        "  {g} = getelementptr inbounds nuw i8, ptr {dst}, {ix} {}",
                         4 * k
                     ),
                 ));

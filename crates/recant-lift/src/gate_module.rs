@@ -6,12 +6,15 @@
 //! of each global a `getelementptr` or a copy reads (a table), the
 //! `declare` of each function a panic calls, and the attribute group that
 //! `declare` names (its `noreturn`). The data layout line is checked by
-//! `crate::gate_text` for every function.
+//! `crate::gate_text` for every function. A `declare` and an attribute
+//! group take the module's target's own shapes (#511: `dso_local`, its
+//! index type, its `target-cpu` and `target-features`).
 //!
 //! recant-smt has the same rules, written apart (`llvm_gate_module`).
 
 use crate::gate::{Cur, Gated};
 use crate::lex::Tok;
+use crate::target::Target;
 
 /// The module productions, in the order they are tried.
 pub(crate) const MODULE: [crate::gate::Production; 4] = [
@@ -51,11 +54,15 @@ fn printed_bytes(s: &str) -> Option<usize> {
 
 /// `@g = private unnamed_addr|local_unnamed_addr constant [N x i8]
 /// c"...", align N`: rustc's constant table, its `N` bytes as LLVM prints
-/// them.
+/// them (`dso_local local_unnamed_addr` on RV32IM, #511).
 fn global(c: &mut Cur) -> bool {
+    let exported = match c.target {
+        Target::X86_64 => "local_unnamed_addr",
+        Target::Riscv32 => "dso_local local_unnamed_addr",
+    };
     let head = c.global()
         && c.p('=')
-        && (c.w("private unnamed_addr") || c.w("local_unnamed_addr"))
+        && (c.w("private unnamed_addr") || c.w(exported))
         && c.w("constant")
         && c.p('[');
     let t = c.t;
@@ -74,11 +81,12 @@ fn global(c: &mut Cur) -> bool {
     n.is_some() && bytes == n && c.p(',') && c.w("align") && c.pow2()
 }
 
-/// A `declare` parameter: `i64 noundef`, `ptr noundef nonnull`, or `ptr
-/// noalias nofree noundef [nonnull] readonly [align N]
-/// captures(address, read_provenance) [dereferenceable(N)]`.
+/// A `declare` parameter: `IX noundef` (`IX` the target's index type),
+/// `ptr noundef nonnull`, or `ptr noalias nofree noundef [nonnull]
+/// readonly [align N] captures(address, read_provenance)
+/// [dereferenceable(N)]`.
 fn declared(c: &mut Cur) -> bool {
-    c.attempt(|c| c.w("i64 noundef"))
+    c.attempt(|c| c.index() && c.w("noundef"))
         || c.attempt(|c| c.w("ptr noundef nonnull"))
         || c.attempt(|c| {
             c.w("ptr noalias nofree noundef")
@@ -100,9 +108,13 @@ fn declared(c: &mut Cur) -> bool {
         })
 }
 
-/// `declare void @f(P, ...) unnamed_addr #N`.
+/// `declare void @f(P, ...) unnamed_addr #N`; `declare dso_local void`
+/// on RV32IM.
 fn declare(c: &mut Cur) -> bool {
-    let params = c.w("declare void")
+    let local = |c: &mut Cur| c.target != Target::Riscv32 || c.w("dso_local");
+    let params = c.w("declare")
+        && local(c)
+        && c.w("void")
         && c.global()
         && c.p('(')
         && (c.p(')') || {
@@ -115,28 +127,44 @@ fn declare(c: &mut Cur) -> bool {
     params && c.w("unnamed_addr") && c.next(|t| matches!(t, Tok::Group(_)))
 }
 
-/// The words of an attribute group, in the order LLVM prints them.
-const GROUP_WORDS: [&str; 7] = [
-    "cold",
-    "minsize",
-    "noinline",
-    "noreturn",
-    "nonlazybind",
-    "optsize",
-    "uwtable",
-];
+/// The words of an attribute group on `target`, in the order LLVM prints
+/// them.
+fn group_words(target: Target) -> &'static [&'static str] {
+    match target {
+        Target::X86_64 => &[
+            "cold",
+            "minsize",
+            "noinline",
+            "noreturn",
+            "nonlazybind",
+            "optsize",
+            "uwtable",
+        ],
+        Target::Riscv32 => &[
+            "cold", "minsize", "noinline", "noreturn", "nounwind", "optsize",
+        ],
+    }
+}
 
-/// The string attributes of an attribute group, in order.
-const GROUP_STRINGS: [(&str, &str); 2] = [("probe-stack", "inline-asm"), ("target-cpu", "x86-64")];
+/// The string attributes of an attribute group on `target`, in order.
+fn group_strings(target: Target) -> [(&'static str, &'static str); 2] {
+    match target {
+        Target::X86_64 => [("probe-stack", "inline-asm"), ("target-cpu", "x86-64")],
+        Target::Riscv32 => [
+            ("target-cpu", "generic-rv32"),
+            ("target-features", "+m,+forced-atomics"),
+        ],
+    }
+}
 
 /// `attributes #N = { words "k"="v" ... }`.
 fn attributes(c: &mut Cur) -> bool {
     let head = c.w("attributes") && c.next(|t| matches!(t, Tok::Group(_))) && c.p('=') && c.p('{');
     head && {
-        for w in GROUP_WORDS {
+        for w in group_words(c.target) {
             c.opt(w);
         }
-        for (k, v) in GROUP_STRINGS {
+        for (k, v) in group_strings(c.target) {
             c.attempt(|c| {
                 c.next(|t| *t == Tok::Str(k.into()))
                     && c.p('=')
@@ -147,29 +175,27 @@ fn attributes(c: &mut Cur) -> bool {
     }
 }
 
-/// The byte order rustc's x86-64 modules state (little-endian).
-pub(crate) const DATALAYOUT: &str =
-    "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
-
-/// `target datalayout = "..."`, rustc's x86-64 layout.
+/// `target datalayout = "..."`, rustc's layout of the module's target.
 fn datalayout(c: &mut Cur) -> bool {
-    c.w("target datalayout") && c.p('=') && c.next(|t| *t == Tok::Str(DATALAYOUT.into()))
+    let layout = c.target.layout();
+    c.w("target datalayout") && c.p('=') && c.next(|t| *t == Tok::Str(layout.into()))
 }
 
-/// The module line `text` (after `crate::line::text`) as production
-/// `want` of [`MODULE`], printed as LLVM prints it; else why not.
-pub(crate) fn line(text: &str, want: &str) -> Result<(), String> {
-    match crate::gate::matched(text, &MODULE) {
+/// The module line `text` (after `crate::line::text`) of a module of
+/// `target` as production `want` of [`MODULE`], printed as LLVM prints it;
+/// else why not.
+pub(crate) fn line(text: &str, want: &str, target: Target) -> Result<(), String> {
+    match crate::gate::matched(text, &MODULE, target) {
         Ok((p, _)) if p == want => Ok(()),
         Ok((p, _)) => Err(format!("a `{p}` line where a `{want}` line goes: `{text}`")),
         Err(e) => Err(e),
     }
 }
 
-/// The module lines function lines `gated` depend on, each checked
-/// ([`line`]): `Err` (the module line, 1-based, and why) at the first that
-/// is no allowed production.
-pub(crate) fn check(ir: &str, gated: &[Gated]) -> Result<(), (usize, String)> {
+/// The module lines function lines `gated` depend on in module `ir` of
+/// `target`, each checked ([`line`]): `Err` (the module line, 1-based, and
+/// why) at the first that is no allowed production.
+pub(crate) fn check(ir: &str, gated: &[Gated], target: Target) -> Result<(), (usize, String)> {
     let mut tables: Vec<&str> = Vec::new();
     let mut callees: Vec<&str> = Vec::new();
     for (p, toks) in gated {
@@ -189,7 +215,7 @@ pub(crate) fn check(ir: &str, gated: &[Gated]) -> Result<(), (usize, String)> {
     let each = |want: &str, pick: &dyn Fn(&str) -> bool, what: &str| {
         for (k, l) in lines.iter().enumerate().filter(|(_, l)| pick(l)) {
             crate::line::text(l)
-                .and_then(|t| line(t, want))
+                .and_then(|t| line(t, want, target))
                 .map_err(|e| (k + 1, format!("{what}: {e}")))?;
         }
         Ok::<(), (usize, String)>(())

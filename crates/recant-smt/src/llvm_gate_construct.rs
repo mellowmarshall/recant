@@ -25,6 +25,7 @@
 //! module uses `std` alone.
 
 use crate::llvm_gate_words::OPCODES as LLVM_OPCODES;
+use crate::llvm_target::Target;
 
 /// The opcodes with a production (`crate::llvm_gate::PRODUCTIONS`), but
 /// `call` (named by its callee).
@@ -117,12 +118,12 @@ fn span(w: &[&str]) -> usize {
 }
 
 /// The construct of the line of tokens `w` (module doc).
-pub(crate) fn construct(w: &[&str], indented: bool) -> String {
+pub(crate) fn construct(w: &[&str], indented: bool, target: Target) -> String {
     if indented {
         opcode(w)
     } else {
         match w.first() {
-            Some(&"define") => define(&w[1..]),
+            Some(&"define") => define(target, &w[1..]),
             Some(&k @ ("declare" | "attributes")) => format!("a `{k}` line"),
             Some(g) if g.starts_with('@') => "a global's line".to_string(),
             _ => "a column-0 line".to_string(),
@@ -186,7 +187,7 @@ fn opcode(w: &[&str]) -> String {
     }
 }
 
-fn define(w: &[&str]) -> String {
+fn define(target: Target, w: &[&str]) -> String {
     let Some(name) = w.iter().position(|x| x.starts_with('@')) else {
         return "a `define` line with no name".to_string();
     };
@@ -208,6 +209,9 @@ fn define(w: &[&str]) -> String {
     let mut words = &head[..open];
     if words.starts_with(&["internal", "fastcc"]) {
         words = &words[2..];
+    } else if target == Target::Riscv32 && words.first() == Some(&"dso_local") {
+        // RV32IM's `dso_local` (#511)
+        words = &words[1..];
     }
     while let Some((&first, rest)) = words.split_first() {
         words = match first {
@@ -231,7 +235,7 @@ fn define(w: &[&str]) -> String {
             // balanced or not
             let x = inner.get(k).copied().unwrap_or(",");
             if x == "," && (depth == 0 || k == inner.len()) {
-                if let Some(n) = param(&inner[start..k]) {
+                if let Some(n) = param(&inner[start..k], target) {
                     return n;
                 }
                 start = k + 1;
@@ -256,7 +260,7 @@ fn define(w: &[&str]) -> String {
 }
 
 /// The name of a parameter of no production's shape, or `None`.
-fn param(p: &[&str]) -> Option<String> {
+fn param(p: &[&str], target: Target) -> Option<String> {
     let (&ty, rest) = p.split_first()?;
     let attrs = &rest[..rest.len().saturating_sub(1)];
     let mut k = 0;
@@ -292,6 +296,7 @@ fn param(p: &[&str]) -> Option<String> {
         k += match attrs[k] {
             "noundef" => 1,
             "zeroext" if ty == "i1" => 1,
+            "zeroext" | "signext" if target == Target::Riscv32 && matches!(ty, "i8" | "i16") => 1,
             "range" => 1 + span(&attrs[k + 1..]),
             other => return Some(format!("an `{ty}` parameter with `{other}`")),
         };
@@ -301,6 +306,7 @@ fn param(p: &[&str]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::Target;
     /// The construct of each line no production takes (#516), as the
     /// lifter names it.
     #[test]
@@ -391,7 +397,45 @@ mod tests {
         ] {
             let (indented, toks) = crate::llvm_lex::tokens(line).expect("lexes");
             let words: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
-            assert_eq!(super::construct(&words, indented), want, "{line}");
+            assert_eq!(
+                super::construct(&words, indented, crate::llvm_target::Target::X86_64),
+                want,
+                "{line}"
+            );
+        }
+    }
+
+    /// The same names on RV32IM (#511): its `dso_local` and a narrow
+    /// parameter's extension are its production's, so the name is of what
+    /// follows; on x86-64 they are the construct.
+    #[test]
+    fn rv32im_lines_name_the_construct_after_its_own_words() {
+        for (line, rv32, x86) in [
+            (
+                "define dso_local void @f(ptr %_0, i128 %a) unnamed_addr #0 {",
+                "a `i128` parameter",
+                "a `define` line with `dso_local`",
+            ),
+            (
+                "define dso_local noundef i32 @f(i8 noundef zeroext %a, double %b) unnamed_addr #0 {",
+                "a `double` parameter",
+                "a `define` line with `dso_local`",
+            ),
+            (
+                "define void @f(i16 noundef signext %a, i32 zeroext %b) unnamed_addr #0 {",
+                "an `i32` parameter with `zeroext`",
+                "an `i16` parameter with `signext`",
+            ),
+        ] {
+            for (target, want) in [(Target::Riscv32, rv32), (Target::X86_64, x86)] {
+                let (indented, toks) = crate::llvm_lex::tokens(line).expect("lexes");
+                let words: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
+                assert_eq!(
+                    super::construct(&words, indented, target),
+                    want,
+                    "{line} ({target:?})"
+                );
+            }
         }
     }
 }

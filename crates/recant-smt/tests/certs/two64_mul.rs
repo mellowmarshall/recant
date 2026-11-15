@@ -24,12 +24,12 @@ const PATHS: [&str; 2] = [
 ];
 
 fn both(path: &str) -> (Func, Lifted) {
-    let s = llvm_ir::defines(ir::ir())
+    let s = llvm_ir::defines(ir::ir_host())
         .into_iter()
         .find(|s| crate::support::demangled(s) == path)
         .unwrap_or_else(|| panic!("no {path}"));
-    let f = llvm_ir::read(ir::ir(), &s).unwrap_or_else(|e| panic!("{e}"));
-    let l = recant_lift::lift(ir::ir(), path).unwrap_or_else(|e| panic!("{e}"));
+    let f = llvm_ir::read(ir::ir_host(), &s).unwrap_or_else(|e| panic!("{e}"));
+    let l = recant_lift::lift(ir::ir_host(), path).unwrap_or_else(|e| panic!("{e}"));
     (f, l)
 }
 
@@ -81,12 +81,12 @@ fn the_checker_reads_the_product_and_builds_the_certificates() {
 /// the first readings' refusal.
 #[test]
 fn near_misses_of_the_product_are_refused_by_the_checker() {
-    let s = llvm_ir::defines(ir::ir())
+    let s = llvm_ir::defines(ir::ir_host())
         .into_iter()
         .find(|s| crate::support::demangled(s) == PATHS[0])
         .expect("the symbol");
     let mut n = 0;
-    for nm in two64_ir::mul_near_misses(ir::ir()) {
+    for nm in two64_ir::mul_near_misses(ir::ir_host()) {
         let e = llvm_two64::read(&nm.ir, &s).expect_err(nm.what);
         assert!(
             e.contains(nm.checker)

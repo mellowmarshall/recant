@@ -3,9 +3,11 @@
 //! `recant profile --energy --lift` take it as N_CMOS with `--cmos-rv32`.
 //!
 //! **Source.** The same Rust function is built for RV32IM
-//! (`riscv32im-unknown-none-elf`) by the toolchain that made the lifted
-//! IR (the workspace's `rust-toolchain.toml`), with the IR's flags
-//! (`recant_lift::llvm::RUSTC_FLAGS`): its crate is a module of a
+//! (`riscv32im-unknown-none-elf`, the lifted IR's default target,
+//! `recant_lift::llvm::RUSTC_TARGET`, #543) by the toolchain that made the
+//! lifted IR (the workspace's `rust-toolchain.toml`), with the IR's flags
+//! (`recant_lift::llvm::RUSTC_FLAGS`); `--cmos-rv32` refuses IR of
+//! another target: its crate is a module of a
 //! bare-metal harness ([`crate::kernel_harness`]) that calls it once,
 //! through a black-boxed function pointer (so it is never inlined), on
 //! the profile's inputs. The program runs on Baseline A's core, PicoRV32

@@ -41,7 +41,7 @@ fn workloads_ir() -> &'static str {
         let root =
             format!("#![no_std]\nextern crate alloc;\n#[path = {quant:?}]\npub mod quant;\n");
         std::fs::write(&src, root).expect("write the crate root");
-        let text = ir::compile_crate(src.to_str().expect("utf8"), "workloads", 0);
+        let text = ir::compile_crate_host(src.to_str().expect("utf8"), "workloads", 0);
         std::fs::remove_dir_all(&dir).ok();
         text
     })
@@ -50,8 +50,8 @@ fn workloads_ir() -> &'static str {
 /// The three copies of the real program: the IR and the path.
 fn copies() -> [(&'static str, String); 3] {
     [
-        (ir::ir(), format!("kernels::{SRDHM}")),
-        (ir::ir(), "kernels::refused_wide".to_string()),
+        (ir::ir_host(), format!("kernels::{SRDHM}")),
+        (ir::ir_host(), "kernels::refused_wide".to_string()),
         (workloads_ir(), format!("workloads::{SRDHM}")),
     ]
 }
@@ -174,7 +174,7 @@ fn the_doubling_high_mul_runs_on_core_bend() {
 fn near_misses_of_the_product_are_refused() {
     let path = format!("kernels::{SRDHM}");
     let mut n = 0;
-    for nm in two64_ir::mul_near_misses(ir::ir()) {
+    for nm in two64_ir::mul_near_misses(ir::ir_host()) {
         let e = match recant_lift::two64::read(&nm.ir, &path) {
             Err(e) => e.to_string(),
             Ok(_) => panic!("{}: read as two words", nm.what),

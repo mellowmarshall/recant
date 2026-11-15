@@ -61,7 +61,7 @@ pub(crate) fn loop_free() -> Vec<(String, Func, Lifted)> {
     }
     for (sym, l) in lifted() {
         if l.headers.is_empty() && l.unrolled.is_empty() {
-            let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+            let f = llvm_ir::read(ir::ir_host(), &sym).expect("read");
             out.push((format!("lifted {}", demangled(&sym)), f, l));
         }
     }

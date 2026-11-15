@@ -22,7 +22,6 @@ use recant_syntax::render::string;
 use recant_syntax::runs::Outcome;
 
 /// The lift tests' IR compiler (one source: crates/recant-lift/tests).
-#[allow(dead_code)] // only `compile_crate` is used here
 #[path = "../../../recant-lift/tests/support/ir.rs"]
 pub(crate) mod lift_ir;
 
@@ -39,7 +38,7 @@ pub(crate) use recant_cli::profile_trace::LIFT_BUDGET;
 /// The suite's IR, compiled once per test binary.
 pub(crate) fn suite_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| lift_ir::compile_crate(SUITE, "suite", 0))
+    IR.get_or_init(|| lift_ir::compile_crate_default(SUITE, "suite", 0))
 }
 
 /// The options of a forward profile from `store`.

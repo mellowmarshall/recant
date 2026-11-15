@@ -192,17 +192,17 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
 
 /// The kernels' run, pinned: instructions retired, bundles with dual issue,
 /// and cycles single and dual.
-const KERNELS_RUN: (u64, u64, [u64; 2]) = (205_148, 44_580, [314_132, 247_752]);
+const KERNELS_RUN: (u64, u64, [u64; 2]) = (205_028, 45_762, [316_812, 246_552]);
 
 /// The kernels' core energy as run, dual over single, by pick and η (low
 /// and high end), the second lane priced [I].
 const KERNELS_RATIO: [(f64, f64); 6] = [
-    (0.996893, 1.0036),
-    (0.996002, 1.00348),
-    (0.995555, 1.00341),
-    (0.996479, 1.00183),
-    (0.99579, 1.0007),
-    (0.995426, 1.0001),
+    (0.983672, 0.990294),
+    (0.982793, 0.99017),
+    (0.982352, 0.990108),
+    (0.983264, 0.988539),
+    (0.982584, 0.987432),
+    (0.982225, 0.986839),
 ];
 
 /// `x` is `want` within one part in 10^4, at both ends.
@@ -315,7 +315,7 @@ fn table_driven() -> Baseline {
 /// forward run ends with the inputs unchanged, every ancilla 0 and the
 /// LLVM result in `out`. The verdict.
 fn proved(l: &Lifted, name: &str) -> Verdict {
-    let ir = ir::ir();
+    let ir = ir::ir_default();
     let tail = name.rsplit("::").next().expect("a name");
     let syms: Vec<String> = llvm_ir::defines(ir)
         .into_iter()
@@ -750,7 +750,7 @@ fn table_block() -> (Lifted, Compiled) {
         "/../recant-lift-kernels/src/arrays.rs"
     );
     let name = "arrays::crc32::update_block";
-    let l = recant_lift::lift(&ir::compile_crate(src, "arrays", 0), name)
+    let l = recant_lift::lift(&ir::compile_crate_default(src, "arrays", 0), name)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     let w = l.memory.as_ref().expect("a program with the data memory");
     let checked = recant_mir::wf::check(&w.module).expect("checked");
@@ -898,8 +898,9 @@ fn tier2_crc32_table_block_on_core_against_baseline_a() {
 }
 
 /// The table kernel's run on the core: PISA-T retired and bytes fed (6
-/// blocks: 92.1 PISA-T per byte, against the step form's 60).
-const TABLE_BLOCK_RUN: (u64, usize) = (4_422, 48);
+/// blocks: 114.4 PISA-T per byte, against the step form's 60; 92.1 from
+/// the x86-64 lift before #543, whose table index is no instruction).
+const TABLE_BLOCK_RUN: (u64, usize) = (5_490, 48);
 
 /// The table kernel on the core against Baseline A's table-driven crc32
 /// per byte, by pick and η as [`STOPPED`]: M as run (clocked, all held),
@@ -908,39 +909,39 @@ const TABLE_BLOCK_RUN: (u64, usize) = (4_422, 48);
 const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
     // stage2-10MHz, η 0.9468
     (
-        (0.0634793, 0.0687381),
-        (0.156509, 0.1724),
-        (0.264885, 0.286828),
+        (0.0511449, 0.0553818),
+        (0.126127, 0.138937),
+        (0.213355, 0.23103),
     ),
     // stage2-10MHz, η 0.9795
     (
-        (0.147963, 0.159288),
-        (0.363786, 0.399078),
-        (0.617415, 0.664675),
+        (0.119213, 0.128338),
+        (0.293256, 0.321722),
+        (0.497306, 0.535372),
     ),
     // stage2-10MHz, η 0.985
     (
-        (0.190636, 0.204627),
-        (0.468046, 0.512393),
-        (0.795483, 0.853864),
+        (0.153595, 0.164867),
+        (0.377359, 0.41314),
+        (0.640733, 0.687757),
     ),
     // stage2-1MHz, η 0.9636
     (
-        (0.108736, 0.116183),
-        (0.267394, 0.289467),
-        (0.453731, 0.484803),
+        (0.0876079, 0.0936076),
+        (0.215499, 0.233294),
+        (0.365464, 0.390492),
     ),
     // stage2-1MHz, η 0.9793
     (
-        (0.164519, 0.174208),
-        (0.403764, 0.432593),
-        (0.686499, 0.726931),
+        (0.132552, 0.140358),
+        (0.325451, 0.348699),
+        (0.552951, 0.585517),
     ),
     // stage2-1MHz, η 0.984
     (
-        (0.194369, 0.204833),
-        (0.476517, 0.507749),
-        (0.811058, 0.854722),
+        (0.156602, 0.165033),
+        (0.384123, 0.409313),
+        (0.653279, 0.688449),
     ),
 ];
 

@@ -808,6 +808,11 @@ so a toolchain whose optimizer folds one away fails loudly.
   A006577, ...; and two Adler-32 runs against the workloads' Adler-32) and a seeded
   sweep (the edge tuples, then `SWEEP` random tuples); the three give the
   same words. recant-smt certifies them (`tests/certs/algorithms.rs`).
+- Every test above compiles its IR for x86-64 by name
+  (`recant_lift::llvm::HOST_TARGET`, `tests/support/ir.rs`); the RV32IM
+  tests (`tests/target32*.rs`) compile for RV32IM by name or read `ir32`;
+  `tests/default_target.rs` (#543) pins the default target's lifts and the
+  statistics of the functions whose programs differ between the targets.
 
 ## Open design points
 
@@ -1172,3 +1177,84 @@ refused the counter's index (bounded by nothing) before any loop rule ran.
   #539 (`deflate::length_index`, `TrustedRandomAccessNoCoerce::size` ×3,
   `qconv::Conv2dParams::output_size`).
 - **Left** (#525): the default target and the other items of #525.
+
+## The default target: RV32IM (#543)
+
+Slice of #51 (the first item of #525). After #540 every host lift has its
+RV32IM lift, so the default target is now RV32IM
+(`riscv32im-unknown-none-elf`), the target of the CMOS baseline: a lifted
+program and the CMOS count of the same function come from IR of one
+target and one set of flags.
+
+- **One statement of target and flags** (`llvm`): `RUSTC_TARGET` (now
+  RV32IM) and `RUSTC_FLAGS`. They are read by recant-cli's
+  `energy_programs` (the programs of `energy.lock` and of the bank's
+  traces), by `recant-ir32` (the fixtures in `recant-lift-kernels/ir32`),
+  and by recant-baseline's `workload::TARGET`, which the firmware and the
+  kernel harness of the CMOS count build for. `HOST_TARGET` names x86-64,
+  the second target both readers keep. `recant --cmos-rv32` refuses IR
+  whose `target datalayout` is not the default target's (a usage error,
+  before any build).
+- **Which tests follow the default.** The shared test support
+  (`tests/support/ir.rs`) has no default compile: every caller names its
+  target. A test of a reader form, a certificate or a pipeline stage
+  (every test of this crate but `default_target.rs`, every recant-smt
+  suite, the backend audit, the oracle) compiles for `HOST_TARGET`, so
+  its pins, its certificates' queries and its budgets are the host's, as
+  before; the RV32IM tests (`target32*.rs`) compile for RV32IM by name or
+  read `ir32`. A test of the product path (recant-cli's `analyze_lifted`,
+  `profile` and `cost_contract`, recant-core-model's energies and runs)
+  compiles for `RUSTC_TARGET`.
+- **What moved** (the product path only): 7 rows of `energy.lock` (6 up,
+  `kernels::q16::wrap_angle` down), the contract column of `ops_loops`
+  (`cost_contract`), and recant-core-model's pins of the lifted kernels'
+  run and dual-issue energy (`KERNELS_RUN`, `KERNELS_RATIO`,
+  `lane2_pins::KERNELS`, `KERNEL_VERDICTS`) and of the crc32 table kernel
+  (`TABLE_BLOCK_RUN` 4,422 → 5,490 PISA-T for 48 bytes, `TABLE_BLOCK`,
+  `restated_pins_crc32::BLOCKS`). `bank_eta.tsv` (its 3 traced kernels'
+  programs are byte-identical on both targets), the calibration and the
+  `ir32` fixtures do not change. The PR of #543 lists each number.
+- **The programs of both targets** (`tests/default_target.rs`, no solver,
+  each crate compiled at test time). Of the 146 functions that lift on
+  both, 106 programs are byte-identical, 11 differ only in names or in
+  the memory map, and 29 (18 functions, some in several crates) differ in
+  their statistics:
+
+  | Function | x86-64: IR, ancillas, compute, R-MIR | RV32IM | Cause |
+  |---|---|---|---|
+  | `kernels::ops_signed` | 30, 25, 36, 73 | 27, 25, 35, 71 | a branch is a `select` |
+  | `kernels::ops_unsigned` | 21, 14, 18, 37 | 18, 14, 17, 35 | a branch is a `select` |
+  | `kernels::qr_rounds_a` | 57, 17, 63, 127 | 24, 8, 21, 43 | x86-64 unrolls by 2 with a remainder |
+  | `kernels::ops_loops` | 119, 54, 124, 249 | 40, 21, 33, 67 | x86-64 unrolls by 8 with remainders |
+  | `q16::wrap_angle` | 10, 533, 643, 1287 | 11, 319, 386, 773 | `srem i64` is `sdiv`, `mul`, `sub` |
+  | `crc32::update_block` | 72, 32, 32, 81 | 72, 40, 40, 97 | the table's `i32` index is an instruction |
+  | `crc32::checksum_table` | 57, 86, 91, 223 | 21, 84, 92, 217 | an unrolled loop; the `i32` index |
+  | `crc32::checksum` | 67, 484, 484, 985 | 67, 476, 484, 985 | the `i32` index |
+  | `adler32::update` | 47, 85, 2444, 4907 | 22, 91, 2193, 4403 | x86-64 unrolls by 2 |
+  | `adler32::checksum` | 49, 92, 2718, 5457 | 20, 90, 2190, 4397 | x86-64 unrolls by 2 |
+  | `suite::checksum::crc32c_word` | 28, 162, 210, 421 | 13, 258, 354, 709 | x86-64 unrolls by 4; the lifter unrolls 32 |
+  | `gaps::ops_divide` | 18, 13, 473, 947 | 19, 14, 344, 689 | `urem` by a value is `udiv`, `mul`, `sub` |
+  | `gaps::wrong_bound` | 43, 393, 853, 1707 | 13, 234, 331, 663 | x86-64 unrolls the loop |
+  | `gaps::ops_const_loop` | 31, 146, 241, 483 | 11, 282, 401, 803 | x86-64 unrolls the loop |
+  | `aes128::sub_bytes_table` | 96, 16, 0, 48 | 96, 32, 16, 80 | the `i32` index |
+  | `huffman::count_lengths` | 128, 32, 64, 240 | 129, 48, 80, 272 | the trip fold (#540); the `i32` index |
+  | `arrays::store_index` | 5, 2, 2, 30 | 4, 2, 2, 30 | the `i32` index |
+  | `arrays::lookup` | 5, 2, 1, 5 | 4, 2, 1, 5 | the `i32` index |
+
+  The test pins this table on both targets, and the functions that lift
+  per crate: on RV32IM kernels 34, suite 61, gaps 14, outputs 4, arrays
+  17, and the workloads modules as crates adler32 2, q16 1, quant 2, fir 1,
+  iir 1, chacha20 4, deflate (with huffman, inflate, lz77) 2; on x86-64
+  33, 61, 14, 4, 16, 2, 1, 2, 1, 1, 3, 1. A default that is not RV32IM
+  fails it.
+- **Certificates**: none changes. The host's suites read host IR by name,
+  so their queries and the shared cache's entries are main's; the RV32IM
+  suite (recant-smt `tests/certs/target32*.rs`) is as before, with its 3
+  undecided claims of a changed program listed in `UNDECIDED32`
+  (`kernels::ops_signed` `lift`, `gaps::ops_divide` `lift-sim` and
+  `lift`; the host's prove).
+- **Left** (#525): the certificate and pipeline suites on RV32IM (as
+  twins or moved); the host-only forms, which stay host tests: `urem i32`
+  by a value (`gaps`' coverage of `Urem.i32.var`), the remainder copies
+  of `trips_rem.rs` and `lift_trips`, `srem i64` (`two64_div`); the 3
+  undecided RV32IM claims.

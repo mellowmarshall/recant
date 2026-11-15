@@ -43,7 +43,7 @@ fn workloads_ir() -> &'static str {
         let root =
             format!("#![no_std]\nextern crate alloc;\n#[path = {quant:?}]\npub mod quant;\n");
         std::fs::write(&src, root).expect("write the crate root");
-        let text = ir::compile_crate(src.to_str().expect("utf8"), "workloads", 0);
+        let text = ir::compile_crate_host(src.to_str().expect("utf8"), "workloads", 0);
         std::fs::remove_dir_all(&dir).ok();
         text
     })
@@ -54,7 +54,7 @@ const RDP: &str = "quant::rounding_divide_by_pot";
 /// Both copies of the real program: the IR and the path.
 fn copies() -> [(&'static str, String); 2] {
     [
-        (ir::ir(), format!("kernels::{RDP}")),
+        (ir::ir_host(), format!("kernels::{RDP}")),
         (workloads_ir(), format!("workloads::{RDP}")),
     ]
 }
@@ -237,7 +237,7 @@ fn near_misses_of_the_low_word_form_are_refused() {
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../recant-lift-suite/src/lib.rs");
-    let suite = &ir::compile_crate(root.to_str().expect("utf8"), "suite", 0);
+    let suite = &ir::compile_crate_host(root.to_str().expect("utf8"), "suite", 0);
     let low = "%w3 = zext i32 %bit.sroa.0.031 to i64\n  %s3 = shl i64 %w3, 1\n  %3 = trunc i64 %s3 to i32";
     let looped = edited(suite, "fix16_div", "%3 = shl i32 %bit.sroa.0.031, 1", low);
     let c = refusal(&looped, "suite::arith::fix16_div");

@@ -12,7 +12,6 @@
 #[path = "support/edit.rs"]
 mod edit;
 #[path = "support/ir.rs"]
-#[allow(dead_code)] // ir.rs serves the kernels' tests too
 mod ir;
 #[path = "support/passes.rs"]
 mod passes;

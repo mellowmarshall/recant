@@ -24,7 +24,7 @@ const OUTPUTS: &str = concat!(
 /// Its IR, compiled once per test binary as the crate `outputs`.
 fn outputs_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| ir::compile_crate(OUTPUTS, "outputs", 0))
+    IR.get_or_init(|| ir::compile_crate_host(OUTPUTS, "outputs", 0))
 }
 
 /// The symbol of the Rust path `path` in `text`.
@@ -61,7 +61,7 @@ fn certificates(f: &Func, l: &Lifted, what: &str) -> Vec<Certificate> {
 /// contract the lifter must choose.
 fn cases() -> Vec<(&'static str, &'static str, Contract)> {
     vec![
-        ("kernels::qr", ir::ir(), Contract::Consume),
+        ("kernels::qr", ir::ir_host(), Contract::Consume),
         ("outputs::swap_add", outputs_ir(), Contract::Consume),
         ("outputs::drop_bits", outputs_ir(), Contract::Copy),
         ("outputs::three_to_two", outputs_ir(), Contract::Copy),
@@ -96,7 +96,7 @@ fn consuming_lifts_and_their_near_misses_are_certified() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn the_consuming_claim_of_a_copy_program_is_refuted() {
     let z3 = z3();
-    let (f, mut l) = both(ir::ir(), "kernels::qr", true);
+    let (f, mut l) = both(ir::ir_host(), "kernels::qr", true);
     l.contract = Contract::Consume;
     let c = l.checked().expect("checked");
     let whole = cert_lift::lift(&f, &c, &Io::of(&l), "qr copy as consume").expect("built");
@@ -120,7 +120,7 @@ fn near_misses_of_the_consuming_contract_are_refused() {
         assert!(e.contains(want), "{e}");
     };
     // the output map swapped
-    let (f, l) = both(ir::ir(), "kernels::qr", false);
+    let (f, l) = both(ir::ir_host(), "kernels::qr", false);
     lift_struct::check(&f, &l).expect("the round passes");
     let mut swapped = l.clone();
     swapped.outputs.swap(0, 1);
@@ -130,7 +130,7 @@ fn near_misses_of_the_consuming_contract_are_refused() {
     twice.outputs[1] = 0;
     refused(&f, &twice, "is not read from");
     // the copy-lifted round stated consuming: its store has outputs
-    let (f, mut copy) = both(ir::ir(), "kernels::qr", true);
+    let (f, mut copy) = both(ir::ir_host(), "kernels::qr", true);
     copy.contract = Contract::Consume;
     copy.outputs = vec![0, 1, 2, 3];
     assert!(lift_struct::check(&f, &copy).is_err());
@@ -182,7 +182,7 @@ fn near_misses_after_the_walk_are_refused() {
         "`in2_c` holds two result words",
     );
     // the consuming round with one variable more than its inputs
-    let (f, qr) = both(ir::ir(), "kernels::qr", false);
+    let (f, qr) = both(ir::ir_host(), "kernels::qr", false);
     let mut spare = qr.clone();
     let mut extra = spare.program.vars[0].clone();
     extra.text = "spare".to_string();
@@ -204,7 +204,7 @@ fn near_misses_after_the_walk_are_refused() {
 /// the store is refused, not a panic.
 #[test]
 fn output_maps_outside_the_rule_are_refused_by_both_certificates() {
-    let (f, qr) = both(ir::ir(), "kernels::qr", true);
+    let (f, qr) = both(ir::ir_host(), "kernels::qr", true);
     let cases = [
         (
             Contract::Consume,

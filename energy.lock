@@ -11,7 +11,7 @@ crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds load_words 0 0 0
 crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds main 841813590064 0 549755813936 0 32 17179869189 contract 2008 0 1328 0 32 45
 crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds store_words 0 0 0 0 16 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block load_words 0 0 0 0 8 1
-crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block main 65 0 97 0 24 5
+crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block main 81 0 113 0 24 5
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block store_words 0 0 0 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_byte main 109 0 173 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32_byte main 109 0 173 0 0 1
@@ -23,20 +23,20 @@ crates/recant-lift-kernels/src/lib.rs@kernels::ops_funnel main 9 0 203 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_inplace main 15 0 207 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_join_loop main 34359738397 0 8589934627 0 0 17179869190
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_loop main 42949672969 0 25769803787 0 0 17179869186
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops main 121332826185 0 47244640343 0 0 26843545647 contract 86973087873 0 38654705765 0 0 9663676491
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops main 68719476765 0 17179869213 0 0 34359738381 contract 34359738453 0 8589934635 0 0 17179869225
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_minmax main 25 0 71 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_narrow main 37 0 151 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_sext main 9 0 11 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_shift8 main 31 0 37 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_signed main 69 0 119 0 0 5
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_unsigned main 33 0 425 0 0 5
-crates/recant-lift-kernels/src/lib.rs@kernels::q16::wrap_angle main 1287 0 1571 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_signed main 71 0 139 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_unsigned main 35 0 441 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::q16::wrap_angle main 773 0 973 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr main 12 0 8 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_a main 15 0 11 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_b main 25 0 17 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_c main 21 0 15 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_d main 19 0 13 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::qr_rounds_a main 167503724589 0 103079215145 0 0 12884901903
+crates/recant-lift-kernels/src/lib.rs@kernels::qr_rounds_a main 120259084301 0 68719476749 0 0 17179869189
 crates/recant-lift-kernels/src/lib.rs@kernels::quant::rounding_divide_by_pot main 39 0 47 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::quant::saturating_rounding_doubling_high_mul main 131 0 155 0 0 5
 crates/recant-lift-kernels/src/lib.rs@kernels::refused_wide main 131 0 155 0 0 5
@@ -71,7 +71,7 @@ crates/recant-lift-suite/src/lib.rs@suite::bits::shuffle main 41 0 41 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::bits::unshuffle main 41 0 41 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::checksum::adler32_byte main 27 0 41 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::checksum::crc32c_byte main 81 0 81 0 0 1
-crates/recant-lift-suite/src/lib.rs@suite::checksum::crc32c_word main 403 0 371 0 0 65
+crates/recant-lift-suite/src/lib.rs@suite::checksum::crc32c_word main 643 0 515 0 0 257
 crates/recant-lift-suite/src/lib.rs@suite::checksum::fletcher16_byte main 19 0 29 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::abs_diff main 9 0 23 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::add_carries main 15 0 23 0 0 1

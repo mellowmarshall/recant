@@ -34,6 +34,20 @@ impl Target {
         }
     }
 
+    /// The target's name for rustc's `--target` (`crate::llvm::RUSTC_TARGET`
+    /// and `crate::llvm::HOST_TARGET` are two of these).
+    pub fn rustc(self) -> &'static str {
+        match self {
+            Target::X86_64 => "x86_64-unknown-linux-gnu",
+            Target::Riscv32 => "riscv32im-unknown-none-elf",
+        }
+    }
+
+    /// The target rustc names `s` (`--target`), if any.
+    pub fn of_rustc(s: &str) -> Option<Target> {
+        Target::ALL.into_iter().find(|t| t.rustc() == s)
+    }
+
     /// The target triple rustc writes.
     pub fn triple(self) -> &'static str {
         match self {

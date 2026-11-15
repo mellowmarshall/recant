@@ -180,7 +180,7 @@ fn readers(text: &str, sym: &str) -> (Option<String>, Option<String>) {
 /// next base's), joined with B kept and with B removed.
 #[test]
 fn a_line_joined_to_any_other_kind_is_refused_by_both_readers() {
-    joined(ir::ir());
+    joined(ir::ir_host());
 }
 
 /// The same on the RV32IM module of the kernels fixture (#511).

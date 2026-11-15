@@ -10,7 +10,7 @@ mod ir;
 use recant_lift::{Error, lift};
 
 fn refusal(name: &str) -> Error {
-    match lift(ir::ir(), name) {
+    match lift(ir::ir_host(), name) {
         Ok(_) => panic!("{name} lifted"),
         Err(e) => e,
     }
@@ -64,9 +64,9 @@ fn floats_are_refused() {
 /// division by 3 is in the form since #498).
 #[test]
 fn wide_words_lift_as_two_words() {
-    assert!(lift(ir::ir(), "kernels::refused_wide").is_ok());
+    assert!(lift(ir::ir_host(), "kernels::refused_wide").is_ok());
     let by3 = edit::edited(
-        ir::ir(),
+        ir::ir_host(),
         "refused_wide",
         "%_8.i = sdiv i64 %_9.i, 2147483648",
         "%_8.i = sdiv i64 %_9.i, -3",

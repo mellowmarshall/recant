@@ -92,9 +92,10 @@ fn workspace() -> PathBuf {
 }
 
 /// Build `src` (a harness) into the ELF `elf` with the toolchain's rustc
-/// (`rustc`, run in the workspace root) for RV32IM, with the
-/// lifted IR's flags (`recant_lift::llvm::RUSTC_FLAGS`) and the
-/// firmware's link script.
+/// (`rustc`, run in the workspace root) for RV32IM, the lifted IR's
+/// target (`crate::workload::TARGET`, `recant_lift::llvm::RUSTC_TARGET`),
+/// with its flags (`recant_lift::llvm::RUSTC_FLAGS`) and the firmware's
+/// link script.
 pub fn build(src: &Path, elf: &Path) -> Result<(), String> {
     let link = crate::workload::firmware_dir().join("link.x");
     let out = Command::new("rustc")

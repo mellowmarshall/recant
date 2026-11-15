@@ -30,7 +30,7 @@ use std::path::Path;
 fn ir_of(path: &str) -> &'static str {
     static W: recant_meter::Once<String> = recant_meter::Once::new();
     match path.split("::").next().unwrap_or_default() {
-        "kernels" => ir::ir(),
+        "kernels" => ir::ir_host(),
         "arrays" => crate::support::arrays_ir(),
         _ => W.get_or_init(|| {
             let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -38,7 +38,7 @@ fn ir_of(path: &str) -> &'static str {
             std::fs::create_dir_all(&dir).expect("tmpdir");
             let src = dir.join("lib.rs");
             std::fs::write(&src, root(env!("CARGO_MANIFEST_DIR"))).expect("the root");
-            let text = ir::compile_crate(src.to_str().expect("utf8"), "workloads", 0);
+            let text = ir::compile_crate_host(src.to_str().expect("utf8"), "workloads", 0);
             std::fs::remove_dir_all(&dir).ok();
             text
         }),
@@ -309,7 +309,7 @@ fn wrong_moves_are_refuted() {
 #[test]
 fn a_second_instruction_after_an_attachment_is_refused_by_the_checker() {
     let arrays = crate::support::arrays_ir();
-    let kernels = ir::ir();
+    let kernels = ir::ir_host();
     for (path, at, ir) in ordinary_misses(arrays, kernels) {
         let text = if path.starts_with("arrays") {
             arrays

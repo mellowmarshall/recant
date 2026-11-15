@@ -24,8 +24,12 @@ pub fn firmware_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("firmware")
 }
 
-/// The firmware's build target.
-pub const TARGET: &str = "riscv32im-unknown-none-elf";
+/// The firmware's build target, and the kernel harness's
+/// (`crate::kernel_harness`): the lifter's default target
+/// (`recant_lift::llvm::RUSTC_TARGET`, RV32IM, `riscv32im-unknown-none-elf`),
+/// so a lifted program and its CMOS count come from IR of one target and
+/// one set of flags (#543).
+pub const TARGET: &str = recant_lift::llvm::RUSTC_TARGET;
 
 /// Build the firmware (`firmware` profile of the root workspace, for
 /// [`TARGET`]) into `target`, and write its memory image as `$readmemh`

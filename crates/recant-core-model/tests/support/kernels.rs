@@ -52,7 +52,7 @@ pub const KERNELS: [&str; 21] = [
 
 /// `name` lifted and compiled.
 pub fn compiled(name: &str) -> (Lifted, Compiled) {
-    let l = recant_lift::lift(ir::ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let l = recant_lift::lift(ir::ir_default(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
     let c = recant_backend::compile(&l.checked().expect("checked"))
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     (l, c)
@@ -62,7 +62,7 @@ pub fn compiled(name: &str) -> (Lifted, Compiled) {
 /// `Lifted::contract`, when `under`; else as `recant ... --opt` does, from every
 /// entry) and compiled, with what the passes did.
 pub fn optimized(name: &str, under: bool) -> (Lifted, Compiled, Report) {
-    let mut l = recant_lift::lift(ir::ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut l = recant_lift::lift(ir::ir_default(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
     let (m, report) = match under {
         true => optimize_under(&l.module, &l.contract()),
         false => optimize(&l.module),

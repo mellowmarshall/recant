@@ -9,7 +9,7 @@ use recant_mir::ir::Dir;
 
 /// Lift `name` from the fixture's IR.
 pub fn lifted(name: &str) -> Lifted {
-    recant_lift::lift(ir::ir(), name).unwrap_or_else(|e| panic!("{name} does not lift: {e}"))
+    recant_lift::lift(ir::ir_host(), name).unwrap_or_else(|e| panic!("{name} does not lift: {e}"))
 }
 
 /// Run `l` in direction `dir` from `store`, with iteration budget `budget`.

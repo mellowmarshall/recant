@@ -14,6 +14,13 @@
 //! which must be `CRATE.rs` (both made canonical). A mismatch is a usage
 //! error, with no count. Without debug info only the crate's name is
 //! checked.
+//!
+//! **The IR must be of the count's target** (#543): its `target
+//! datalayout` must be the layout of the lifter's default target
+//! (`recant_lift::llvm::RUSTC_TARGET`, RV32IM), the target the harness
+//! builds for (recant-baseline's `workload::TARGET`), else the lifted
+//! program and the count come from IR of two targets. Another layout is a
+//! usage error, with no count.
 
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
@@ -55,6 +62,19 @@ fn same_crate(file: &str, src: &str, func: &str, root: &Path) -> Result<PathBuf,
             .map_err(|e| bad(format!("{}: {e}", p.display())))
     };
     let root = canon(root)?;
+    let want = recant_lift::target::Target::of_rustc(recant_lift::llvm::RUSTC_TARGET)
+        .expect("the default target is a target the lifter reads")
+        .layout();
+    let layout = src
+        .lines()
+        .find_map(|l| l.strip_prefix("target datalayout = \""))
+        .and_then(|l| l.strip_suffix('"'));
+    if layout != Some(want) {
+        return Err(bad(format!(
+            "{file} is not IR for {}, the target the count is measured on: its data layout is {layout:?}, not {want:?}",
+            recant_lift::llvm::RUSTC_TARGET
+        )));
+    }
     let named = src
         .lines()
         .find_map(|l| l.strip_prefix("source_filename = \""))

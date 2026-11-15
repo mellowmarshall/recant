@@ -33,7 +33,7 @@ fn ir() -> &'static str {
             env!("CARGO_MANIFEST_DIR"),
             "/../recant-lift-kernels/src/arrays.rs"
         );
-        support::ir::compile_crate(src, "arrays", 0)
+        support::ir::compile_crate_host(src, "arrays", 0)
     })
 }
 

@@ -37,7 +37,6 @@ mod edit;
 #[allow(dead_code)] // the line mutants and near misses serve grammar.rs
 mod grammar_ir;
 #[path = "../../recant-lift/tests/support/ir.rs"]
-#[allow(dead_code)] // `compile_crate` serves the other fixtures
 mod ir;
 #[path = "oracle/plans.rs"]
 mod plans;
@@ -332,7 +331,7 @@ fn note(tally: &Mutex<Tally>, rows: Vec<(String, Option<String>)>) {
 #[test]
 #[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
 fn opt_in_rustc_llvm_and_both_readers_agree_on_mutated_modules() {
-    let text = ir::ir();
+    let text = ir::ir_host();
     let near = token_ir::near_misses(text).into_iter();
     agree(text, near.map(|nm| (nm.what.to_string(), nm.ir)).collect());
 }

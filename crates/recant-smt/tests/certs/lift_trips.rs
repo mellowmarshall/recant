@@ -35,7 +35,7 @@ use recant_smt::model::Val;
 /// states a pass count: its path, its reading and its lift.
 fn counted() -> Vec<(String, Func, Lifted)> {
     let mut out = Vec::new();
-    for text in [ir::ir(), suite::ir()] {
+    for text in [ir::ir_host(), suite::ir()] {
         for sym in llvm_ir::defines(text) {
             let Ok(l) = recant_lift::lift(text, &sym) else {
                 continue;
@@ -75,7 +75,7 @@ fn body<'a>(text: &'a str, path: &str) -> (&'a str, Vec<&'a str>) {
 /// proves) is the arrays fixture's (which `lift-sim` certifies, in
 /// `arrays.rs`): the same parameters and the same body, line for line.
 fn same_rounds() {
-    let k = body(ir::ir(), "kernels::chacha20::rounds");
+    let k = body(ir::ir_host(), "kernels::chacha20::rounds");
     let a = body(arrays_ir(), "arrays::chacha20::rounds");
     assert!(k.1.len() > 100, "the body: {} lines", k.1.len());
     assert_eq!(k, a, "the two fixtures' rounds");
@@ -103,11 +103,11 @@ const TIGHT: [(&str, &[&str]); 3] = [
 /// `ops_loops` read from its IR with no `llvm.assume` call (the
 /// remainder preheaders assume `%xtraiter58 != 0` and `%xtraiter != 0`).
 fn ops_loops_without_assume() -> Func {
-    let sym = llvm_ir::defines(ir::ir())
+    let sym = llvm_ir::defines(ir::ir_host())
         .into_iter()
         .find(|s| demangled(s) == "kernels::ops_loops")
         .expect("ops_loops is defined");
-    let text: String = ir::ir()
+    let text: String = ir::ir_host()
         .lines()
         .filter(|l| !l.trim_start().starts_with("tail call void @llvm.assume("))
         .flat_map(|l| [l, "\n"])
@@ -116,7 +116,7 @@ fn ops_loops_without_assume() -> Func {
         let (_, lines) = body(t, "kernels::ops_loops");
         lines.iter().filter(|l| l.contains("@llvm.assume(")).count()
     };
-    assert_eq!((calls(ir::ir()), calls(&text)), (2, 0), "the assumes");
+    assert_eq!((calls(ir::ir_host()), calls(&text)), (2, 0), "the assumes");
     llvm_ir::read(&text, &sym).expect("read")
 }
 
@@ -282,7 +282,7 @@ fn each_copy_of_a_counted_block_states_the_count_its_certificate_proves() {
             .unwrap_or_else(|| panic!("{path} is defined"));
         recant_lift::lift(text, &sym).expect("lifts")
     };
-    let ops = lift(ir::ir(), "kernels::ops_loops");
+    let ops = lift(ir::ir_host(), "kernels::ops_loops");
     let gcd = lift(suite::ir(), "suite::arith::gcd");
     let s = |b: &str, at: &[usize]| (b.to_string(), at.to_vec());
     let two = vec![s("bb6.epil", &[0, 2]), s("bb14.epil", &[3, 5])];

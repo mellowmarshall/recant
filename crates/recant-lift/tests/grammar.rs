@@ -38,7 +38,7 @@ fn symbol(ir: &str, at: &str) -> String {
 /// functions as rustc wrote them lift.
 #[test]
 fn near_misses_of_the_line_grammar_are_refused() {
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     let misses = near_misses(ir);
     for at in [grammar_ir::AT, grammar_ir::QR, grammar_ir::POT] {
         let sym = symbol(ir, at);
@@ -72,7 +72,7 @@ fn near_misses_of_the_line_grammar_are_refused() {
 /// the fixture that both take.
 #[test]
 fn every_line_mutant_of_a_lift_is_refused_or_reads_as_edited() {
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     let (mut n, mut read) = (0, 0);
     let syms: Vec<String> = ir
         .lines()
@@ -126,7 +126,7 @@ fn every_line_mutant_of_a_lift_is_refused_or_reads_as_edited() {
 /// indexed the blocks by `%v` and panicked, `inplace.rs:296`).
 #[test]
 fn a_phi_from_a_value_is_refused_by_name() {
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     let at = "7kernels11qr_rounds_a";
     let phi = "phi i32 [ %0, %bb5.preheader.new ], [ %_0.i13.i.1, %bb5 ]";
     let swapped = edit::edited(
@@ -148,7 +148,7 @@ fn a_phi_from_a_value_is_refused_by_name() {
 /// table string that holds `, align`, which the lifter now reads whole.
 #[test]
 fn older_rules_behind_the_gate_are_reached() {
-    let ir = ir::ir();
+    let ir = ir::ir_host();
     let misses = rules_ir::near_misses(ir);
     assert_eq!(misses.len(), 3);
     for m in misses {

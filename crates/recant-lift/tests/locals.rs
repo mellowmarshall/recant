@@ -41,9 +41,9 @@ fn ir_of(name: &str) -> &'static str {
         )
     };
     match name {
-        "kernels" => support::ir::ir(),
+        "kernels" => support::ir::ir_host(),
         "arrays" => {
-            A.get_or_init(|| support::ir::compile_crate(&fixture("arrays.rs"), "arrays", 0))
+            A.get_or_init(|| support::ir::compile_crate_host(&fixture("arrays.rs"), "arrays", 0))
         }
         _ => W.get_or_init(|| {
             let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -51,7 +51,7 @@ fn ir_of(name: &str) -> &'static str {
             std::fs::create_dir_all(&dir).expect("tmpdir");
             let src = dir.join("lib.rs");
             std::fs::write(&src, locals_ir::root(env!("CARGO_MANIFEST_DIR"))).expect("the root");
-            let text = support::ir::compile_crate(src.to_str().expect("utf8"), "workloads", 0);
+            let text = support::ir::compile_crate_host(src.to_str().expect("utf8"), "workloads", 0);
             std::fs::remove_dir_all(&dir).ok();
             text
         }),

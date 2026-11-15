@@ -24,7 +24,7 @@ fn q16_ir() -> &'static str {
         two64_div_ir::compiled(
             env!("CARGO_MANIFEST_DIR"),
             env!("CARGO_TARGET_TMPDIR"),
-            ir::compile_crate,
+            ir::compile_crate_host,
         )
     })
 }

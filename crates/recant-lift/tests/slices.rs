@@ -36,7 +36,7 @@ const WORKLOADS: &str = concat!(
 
 fn arrays_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| ir::compile_crate(ARRAYS, "arrays", 0))
+    IR.get_or_init(|| ir::compile_crate_host(ARRAYS, "arrays", 0))
 }
 
 fn workloads_ir() -> &'static str {
@@ -63,7 +63,7 @@ pub mod crc32;
             ),
         )
         .expect("write wrapper");
-        let text = ir::compile_crate(src.to_str().expect("utf8"), "workloads", 0);
+        let text = ir::compile_crate_host(src.to_str().expect("utf8"), "workloads", 0);
         std::fs::remove_dir_all(&dir).ok();
         text
     })
@@ -115,7 +115,7 @@ pub fn xor_two_slices(a: &[u8], b: &[u8]) -> u32 {
 "#,
         )
         .expect("write forms.rs");
-        let text = ir::compile_crate(src.to_str().expect("utf8"), "forms", 0);
+        let text = ir::compile_crate_host(src.to_str().expect("utf8"), "forms", 0);
         std::fs::remove_dir_all(&dir).ok();
         text
     })
@@ -186,10 +186,10 @@ fn check_run(l: &Lifted, args: &[u32], mem: &[u32], want: u32) -> (Vec<u32>, Vec
 #[test]
 fn real_slices_and_non_slices_keep_their_distinct_refusals() {
     for name in ["kernels::crc32::checksum", "kernels::crc32::checksum_table"] {
-        let c = construct(ir::ir(), name);
+        let c = construct(ir::ir_host(), name);
         assert!(c.starts_with(&slice_msg("data.0", "data.1")), "{name}: {c}");
     }
-    let suite = ir::compile_crate(SUITE, "suite", 0);
+    let suite = ir::compile_crate_host(SUITE, "suite", 0);
     for name in ["suite::adler32::update", "suite::adler32::checksum"] {
         let c = construct(&suite, name);
         assert!(c.starts_with(&slice_msg("data.0", "data.1")), "{name}: {c}");
@@ -435,7 +435,7 @@ fn all_three_copies_of_crc32_checksum_and_checksum_table_lift_and_run() {
     // and `checksum_table` lift with `lift_with` and `lift_copy_with`!
     for (ir_text, prefix) in [
         (workloads_ir(), "workloads"),
-        (ir::ir(), "kernels"),
+        (ir::ir_host(), "kernels"),
         (arrays_ir(), "arrays"),
     ] {
         for func in ["checksum", "checksum_table"] {
@@ -481,7 +481,7 @@ fn all_three_copies_of_crc32_checksum_and_checksum_table_lift_and_run() {
     ];
     for (func, caps, native) in cases {
         for &cap in caps {
-            let l = lift_with(ir::ir(), func, &[("data.0", cap)]).expect(func);
+            let l = lift_with(ir::ir_host(), func, &[("data.0", cap)]).expect(func);
             let msize = l.memory.as_ref().expect("mem").msize() as usize;
             let table_words: Vec<u32> = l
                 .memory

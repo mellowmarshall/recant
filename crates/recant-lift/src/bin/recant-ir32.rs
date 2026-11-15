@@ -1,10 +1,11 @@
 //! `recant-ir32 DIR [--check]` (#511)
 //!
-//! Writes the LLVM IR of the lifter's fixture crates for RV32IM
-//! (`riscv32im-unknown-none-elf`, the CMOS baseline's target) to
+//! Writes the LLVM IR of the lifter's fixture crates for the default
+//! target, RV32IM (`recant_lift::llvm::RUSTC_TARGET`,
+//! `riscv32im-unknown-none-elf`, the CMOS baseline's target, #543), to
 //! `DIR/<crate>.ll`: each crate compiled by the toolchain's own rustc with
-//! `recant_lift::llvm::RUSTC_FLAGS`, `--target riscv32im-unknown-none-elf`
-//! and `-C debuginfo=0`, run from the workspace root (so a panic's file
+//! `recant_lift::llvm::RUSTC_FLAGS`, `--target` that target and
+//! `-C debuginfo=0`, run from the workspace root (so a panic's file
 //! names are the same on every host). The Tier 1 tests read the committed
 //! text. Line 1 of each file is the generated-file marker (PLAYBOOK §4,
 //! #533), an LLVM comment that names the crate's root; rustc's text
@@ -23,8 +24,9 @@ const CRATES: [(&str, &str); 4] = [
     ("outputs", "crates/recant-lift-kernels/src/outputs.rs"),
 ];
 
-/// The target the IR is for.
-const TARGET: &str = "riscv32im-unknown-none-elf";
+/// The target the IR is for: the default, RV32IM (the RV32IM tests read
+/// these files as RV32IM's).
+const TARGET: &str = recant_lift::llvm::RUSTC_TARGET;
 
 /// The marker line of a file generated from the crate at `root`: an LLVM
 /// comment (`;` to the end of the line), so both readers and LLVM's own

@@ -4321,3 +4321,26 @@ own code before its own (`llvm_trip_fold`, 395 code lines, trusted).
   every host row and every lifted program of the 149 RV32IM and 146 host
   lifts of main are byte-identical; only the 2 `count_lengths` rows
   change (149 → 151 lifts on RV32IM).
+
+## The lifter's default target, RV32IM, and the certificates (#543)
+
+Slice of #51 (the first item of #525). `recant_lift::llvm::RUSTC_TARGET`
+is now RV32IM, the CMOS baseline's target: `energy.lock`, the CLI and the
+core model read RV32IM's lifts (recant-lift's README, "The default
+target"). The certificates do not move:
+
+- Every suite of this crate (`tests/certs`, `tests/backend_audit`,
+  `tests/oracle.rs`) compiles its IR for x86-64 by name
+  (`recant_lift::llvm::HOST_TARGET`, through recant-lift's
+  `tests/support/ir.rs`, which has no default compile any more); the
+  RV32IM suites (`tests/certs/target32*.rs`) compile for RV32IM by name
+  or read the committed `ir32` fixtures. No file of this crate reads
+  `RUSTC_TARGET`. So every query, and every key of the shared cache, is
+  main's; the PR of #543 states how that was checked.
+- The 3 claims that are undecided on RV32IM's changed programs stay in
+  `UNDECIDED32` with their solver answers: `kernels::ops_signed` `lift`
+  (rlimit 100,000,000, `sat, unknown`), `gaps::ops_divide` `lift-sim`
+  (100,075,446) and `lift` (100,042,152, `sat, unknown`). The host's
+  suites prove the host's programs of both.
+- **Left** (#525): the certificate suites on RV32IM's programs, as twins
+  or moved.

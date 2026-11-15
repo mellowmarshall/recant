@@ -282,6 +282,45 @@ fn cmos_rv32_refuses_ir_of_another_crate() {
     );
 }
 
+/// The IR must be of the count's target, the default one (#543,
+/// src/profile_cmos.rs): the kernels' x86-64 IR, of the right crate and
+/// root, is refused by its data layout, a usage error before any build;
+/// the same crate's default-target IR passes that check and stops at the
+/// next one, a `--store` of 1 word for 4 arguments (also before any build).
+#[test]
+fn cmos_rv32_refuses_ir_of_another_target() {
+    let host = Temp::with(
+        "qr-host.ll",
+        &lift_ir::compile_crate_host(KERNELS, "kernels", 0),
+    );
+    let p = host.path().to_str().expect("UTF-8 path");
+    let r = recant(&[
+        "analyze",
+        p,
+        "--lift",
+        "kernels::qr",
+        "--cmos-rv32",
+        KERNELS,
+    ]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+    let want = "is not IR for riscv32im-unknown-none-elf, the target the count is measured on";
+    assert!(r.err.contains(want), "{r:?}");
+    let default = Temp::with("qr-default.ll", kernels_ir(0));
+    let p = default.path().to_str().expect("UTF-8 path");
+    let r = recant(&[
+        "analyze",
+        p,
+        "--lift",
+        "kernels::qr",
+        "--store",
+        "1",
+        "--cmos-rv32",
+        KERNELS,
+    ]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+    assert!(r.err.contains("--store has 1 words"), "{r:?}");
+}
+
 /// The whole quarter round (`kernels::qr`, RFC 8439 §2.1.1's vector)
 /// with N_CMOS measured: 25, the count crates/recant-baseline's
 /// `quarter_round_count_is_checked_by_hand` checks by hand, its source

@@ -5,9 +5,11 @@
 
 /// The rustc flags of the IR the lifter reads, after `--emit=llvm-ir`:
 /// the lift tests' IR is made with them
-/// (`crates/recant-lift/tests/support/ir.rs`), and the measured CMOS
-/// count builds the same functions for RV32IM with them
-/// (recant-baseline's `kernel`). The one statement of them.
+/// (`crates/recant-lift/tests/support/ir.rs`), and so are `energy.lock`'s
+/// programs (recant-cli's `energy_programs`), the RV32IM fixtures
+/// (`recant-ir32`) and the measured CMOS count's build of the same
+/// functions (recant-baseline's `kernel_harness`). The one statement of
+/// them; [`RUSTC_TARGET`] is the one statement of their target.
 pub const RUSTC_FLAGS: [&str; 8] = [
     "--edition",
     "2024",
@@ -19,21 +21,26 @@ pub const RUSTC_FLAGS: [&str; 8] = [
     "codegen-units=1",
 ];
 
-/// The default target of the IR the lifter reads, passed as `--target`
-/// beside [`RUSTC_FLAGS`] at every place that compiles IR for the product
-/// path: the lifted programs of `energy.lock` and of the bank's traces
-/// (recant-cli's `energy_programs`), the CLI's and the core model's tests.
+/// The default target of the IR the lifter reads: RV32IM, the target of
+/// the CMOS baseline (#543), so a lifted program and the CMOS count of
+/// the same function come from IR of one target and one set of flags. It
+/// is passed as `--target` beside [`RUSTC_FLAGS`] at every place that
+/// compiles for the product path: the lifted programs of `energy.lock`
+/// and of the bank's traces (recant-cli's `energy_programs`), the CLI's
+/// and the core model's tests, the RV32IM fixtures (`recant-ir32`), and
+/// the baseline's firmware and kernel harness (recant-baseline's
+/// `workload::TARGET`). `recant --cmos-rv32` refuses IR of another target.
 /// The IR must not depend on the host that runs rustc (an aarch64 host
 /// writes its own layout and triple, #528). It is not in `RUSTC_FLAGS`,
 /// because rustc takes one `--target` and the tests also compile for
 /// [`HOST_TARGET`]. `rust-toolchain.toml` lists it, so rustup installs its
 /// `rust-std` on every host.
-pub const RUSTC_TARGET: &str = "x86_64-unknown-linux-gnu";
+pub const RUSTC_TARGET: &str = "riscv32im-unknown-none-elf";
 
-/// The second target both readers take (`crate::target`): x86-64. The
-/// tests of a reader form, a certificate or a pipeline stage that pin the
-/// host's programs compile for it by name (#543); `rust-toolchain.toml`
-/// lists it.
+/// The second target both readers take (`crate::target`): x86-64, the
+/// default until #543. The tests of a reader form, a certificate or a
+/// pipeline stage that pin the host's programs compile for it by name;
+/// `rust-toolchain.toml` lists it.
 pub const HOST_TARGET: &str = "x86_64-unknown-linux-gnu";
 
 /// An operand: a local value, an integer constant, or `poison`/`undef`.

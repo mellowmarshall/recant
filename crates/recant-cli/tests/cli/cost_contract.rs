@@ -3,9 +3,10 @@
 //! `ops_loops` and of `gcd` (the locked programs whose loops have counts
 //! the lifter states), the
 //! ratchet reads the general count only, and `recant cost` shows both. The
-//! counts, their runs and their near misses: crates/recant-lift/tests/
-//! trips.rs, trips_odd.rs and trips_rem.rs; their certificates:
-//! crates/recant-smt/tests/certs/lift_trips.rs (Z3).
+//! lock's programs are the default target's (RV32IM, #543). The counts,
+//! their runs and their near misses, on the host's lifts:
+//! crates/recant-lift/tests/trips.rs, trips_odd.rs and trips_rem.rs; their
+//! certificates: crates/recant-smt/tests/certs/lift_trips.rs (Z3).
 
 use crate::analyze_lifted::kernels_ir;
 use crate::energy_lock::root;
@@ -23,10 +24,13 @@ const UNDER: Events = Events([2008, 0, 1328, 0, 32, 45]);
 
 const OPS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops";
 
-/// `ops_loops`' `main` under the contract: its four remainder copies at 7
-/// passes each, its two main loops at their general bound
-/// (crates/recant-lift/tests/trips_rem.rs runs within it).
-const OPS_UNDER: Events = Events([86973087873, 0, 38654705765, 0, 0, 9663676491]);
+/// `ops_loops`' `main` under the contract, of the default target's lift
+/// (RV32IM, #543): its third loop (`bb22`, whose trip count is a word `& 7`)
+/// at 7 passes, its two other loops at their general bound. (The host's
+/// lift, which crates/recant-lift/tests/trips_rem.rs runs, has four
+/// remainder copies at 7 passes each; it was
+/// `[86973087873, 0, 38654705765, 0, 0, 9663676491]` here.)
+const OPS_UNDER: Events = Events([34359738453, 0, 8589934635, 0, 0, 17179869225]);
 
 const GCD: &str = "crates/recant-lift-suite/src/lib.rs@suite::arith::gcd";
 

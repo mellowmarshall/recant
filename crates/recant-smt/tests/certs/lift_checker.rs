@@ -4,9 +4,9 @@
 //! cited, wrong operands, a wrong precondition, the halves out of order);
 //! and, with Z3, the rule lemmas prove and wrong rules are refuted.
 
+use crate::lift_checker_cases::{checked, rebuild, renamed};
 use crate::proofs::prove_all;
 use crate::support::{accepted, demangled, ir, lifted};
-use crate::tier1::{checked, rebuild, renamed};
 use recant_lift::Lifted;
 use recant_lift::rules::{Form, RULES, Rule, rule};
 use recant_smt::cert::{self, Outcome};
@@ -75,7 +75,7 @@ fn tier2_every_loop_free_lifted_function_passes_the_structural_check() {
     let _budget = recant_meter::budget!();
     let all = loop_free();
     assert!(all.len() >= 30, "{} loop-free functions", all.len());
-    crate::tier1::check_loop_free_structural(&all);
+    crate::lift_checker_cases::check_loop_free_structural(&all);
 }
 
 #[test]
@@ -87,7 +87,8 @@ fn every_rule_the_lifter_names_is_in_the_table() {
     assert_eq!(names.len(), RULES.len(), "one rule per name");
 }
 
-/// A lifted function's modified copy refused by the check when `change` returns true.
+/// [`refuse_with`] on the functions `all`, where `change` may change the
+/// reading of the function too.
 pub(super) fn refuse_in(
     all: &[(String, Func, Lifted)],
     what: &str,
@@ -114,7 +115,7 @@ pub(super) fn refuse_in(
 #[ignore = "tier2"]
 fn tier2_near_misses_of_the_lift_are_refused() {
     let _budget = recant_meter::budget!();
-    crate::tier1::check_lift_near_misses(&crate::lift_checker::loop_free);
+    crate::lift_checker_cases::check_lift_near_misses(&crate::lift_checker::loop_free);
 }
 
 /// Hand-written functions in rustc's form for the join rules of the
@@ -246,7 +247,7 @@ fn near_misses_of_joins_after_updates_in_place_are_refused() {
 #[ignore = "tier2"]
 fn tier2_a_rule_with_the_wrong_precondition_is_refused() {
     let _budget = recant_meter::budget!();
-    crate::tier1::check_wrong_precondition(&loop_free());
+    crate::lift_checker_cases::check_wrong_precondition(&loop_free());
 }
 
 /// With Z3: every lemma of the loop-free functions proves.

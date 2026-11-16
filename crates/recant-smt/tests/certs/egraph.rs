@@ -242,7 +242,7 @@ fn tier2_wrong_or_costlier_operands_are_refused() {
 /// Tier 1 representative: every 10th non-variable operand on a sample of real programs.
 #[test]
 fn wrong_or_costlier_operands_sample_is_refused() {
-    let checked = check_wrong_operands(&crate::tier1::sample_real_programs(), 10);
+    let checked = check_wrong_operands(&crate::lift_checker_cases::sample_real_programs(), 10);
     assert!(checked > 0);
 }
 

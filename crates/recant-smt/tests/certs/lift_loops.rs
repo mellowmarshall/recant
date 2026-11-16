@@ -167,7 +167,7 @@ pub(super) fn by_two(st: &mut Stmt) {
 fn tier2_near_misses_of_in_place_loops_are_refused() {
     let _budget = recant_meter::budget!();
     let (f, l) = one(&looped(), "lifted kernels::ops_loop");
-    crate::tier1_loops::check_in_place_near_misses(&f, &l);
+    crate::lift_loops_cases::check_in_place_near_misses(&f, &l);
 }
 
 /// The relation's near misses: M4 of #146 (the counter stated `Any`), a
@@ -180,7 +180,7 @@ fn tier2_near_misses_of_the_stated_relation_are_refused() {
     let all = looped();
     for name in ["lifted kernels::ops_loops", "gaps gaps::ops_branch_loop"] {
         let (f, l) = one(&all, name);
-        crate::tier1_loops::check_stated_relation_near_misses(name, &f, &l);
+        crate::lift_loops_cases::check_stated_relation_near_misses(name, &f, &l);
     }
 }
 
@@ -193,7 +193,7 @@ fn tier2_near_misses_of_the_stated_relation_are_refused() {
 fn tier2_near_misses_of_unrolled_loops_are_refused() {
     let _budget = recant_meter::budget!();
     let (f, l) = one(&looped(), "gaps gaps::ops_const_loop");
-    crate::tier1_loops::check_unrolled_near_misses(&f, &l);
+    crate::lift_loops_cases::check_unrolled_near_misses(&f, &l);
 }
 
 /// With Z3: every lemma of the loops proves: the rule and update lemmas,
@@ -304,7 +304,7 @@ pub(super) fn operands(k: &mut llvm_ir::Kind) -> Vec<&mut Arg> {
 fn tier2_near_misses_of_reads_and_back_edges_are_refused() {
     let _budget = recant_meter::budget!();
     let all = looped();
-    crate::tier1_loops::check_reads_and_back_edges(&all);
+    crate::lift_loops_cases::check_reads_and_back_edges(&all);
 }
 
 /// `l`'s loop with counter `old` counting with `new` instead: the
@@ -385,7 +385,7 @@ pub(super) fn changed_with(
 fn tier2_near_misses_of_freshness_joins_and_stops_are_refused() {
     let _budget = recant_meter::budget!();
     let all = looped();
-    crate::tier1_loops::check_freshness_joins_and_stops(&all);
+    crate::lift_loops_cases::check_freshness_joins_and_stops(&all);
 }
 
 /// Near misses of a loop inside a loop (#198, `gaps::nested`): the
@@ -403,7 +403,7 @@ fn tier2_near_misses_of_freshness_joins_and_stops_are_refused() {
 fn tier2_near_misses_of_nested_loops_are_refused() {
     let _budget = recant_meter::budget!();
     let (f, l) = one(&looped(), "gaps gaps::nested");
-    crate::tier1_rotations::check_nested_near_misses(&f, &l);
+    crate::lift_rotations_cases::check_nested_near_misses(&f, &l);
 }
 
 /// Is `st` an in-place loop with a guarded rotation (its `r`, #198)?
@@ -459,5 +459,5 @@ pub(super) fn first(change: impl Fn(&mut Stmt)) -> impl FnMut(&mut Stmt) {
 fn tier2_near_misses_of_guarded_rotations_are_refused() {
     let _budget = recant_meter::budget!();
     let (f, l) = one(&looped(), "suite suite::arith::gcd");
-    crate::tier1_rotations::check_guarded_rotations_near_misses(&f, &l);
+    crate::lift_rotations_cases::check_guarded_rotations_near_misses(&f, &l);
 }

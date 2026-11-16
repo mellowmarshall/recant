@@ -144,6 +144,9 @@ fn check_backend_sim_queries(all: &[Built]) -> (usize, usize) {
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
     }
+    // the backward undo of a span rests on the forward lemmas (#231,
+    // `sim_back`): each backward certificate carries exactly the forward
+    // certificate's rule and flow lemmas
     let texts = |c: &Certificate| c.lemmas.iter().map(|l| l.query.clone()).collect::<Vec<_>>();
     for (x, y) in forward.iter().zip(&a) {
         assert_eq!(texts(x), texts(y), "{}: the backward lemmas", x.name);

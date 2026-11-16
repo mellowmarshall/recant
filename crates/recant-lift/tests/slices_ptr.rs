@@ -146,6 +146,8 @@ fn check_adler32_copies(caps: &[u32], all_lengths: bool, seeds: &[u32]) {
         }
     }
 
+    // Differential runs across capacities 1, 2, 3, 8, 9 and all lengths 0..=cap
+    // with non-zero padding in `data[len..cap)`.
     for &cap in caps {
         let lu = lift_with(
             workloads_adler_ir(),

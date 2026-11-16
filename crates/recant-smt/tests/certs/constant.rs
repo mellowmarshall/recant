@@ -120,6 +120,8 @@ fn runs_of(b: &Built, seen: &mut Seen) -> usize {
 }
 
 fn check_constant_runs(all: &[Built], require_all_stops: bool) {
+    // the programs on every core, one at a time from a shared index (the
+    // runs of one program are independent of another's)
     let next = std::sync::atomic::AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (seen, runs) = std::thread::scope(|s| {

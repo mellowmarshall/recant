@@ -91,7 +91,8 @@ fn tier2_the_pass_on_every_real_program() {
 /// Tier 1 representative: linear-region pass on a sample of real programs.
 #[test]
 fn the_pass_on_real_programs_sample() {
-    let (regions, candidates, ..) = check_pass_on(&crate::tier1::sample_real_programs());
+    let (regions, candidates, ..) =
+        check_pass_on(&crate::lift_checker_cases::sample_real_programs());
     assert!(regions > 0 && candidates > 0);
 }
 

@@ -21,86 +21,47 @@
 //! each test that reads it, so the tier sums count it once per reader:
 //! more than the tier's real work, never less.
 
-mod tier2_a;
-mod tier2_b;
+mod backend;
+mod cli;
+mod core_model;
+mod layout;
+mod lift;
+mod mir;
+mod smt;
+mod spice;
+mod syntax;
+mod workloads;
 
 use crate::Unit::{self, *};
 
 type Entry = (&'static str, &'static [(Unit, u64)]);
 
-const TIER1: &[Entry] = &[
-    (
-        "its_certificates_build",
-        &[(Query, 53_000_000), (Parse, 6_900), (Compile, 110)],
-    ),
-    (
-        "every_shift_as_one_expression_agrees_with_the_reference",
-        &[(Sweep, 25_000)],
-    ),
-    (
-        "every_algorithm_lifts_or_is_refused_as_the_table_states",
-        &[(Compile, 620_000), (Lift, 3_500)],
-    ),
-    (
-        "scmp_and_ctpop_agree_on_the_three_engines_on_edge_words",
-        &[
-            (Emu, 25_000),
-            (Interp, 580),
-            (Compile, 620_000),
-            (Lift, 3_800),
-        ],
-    ),
-    (
-        "gcd_agrees_on_the_three_engines_on_edge_pairs",
-        &[
-            (Emu, 210_000),
-            (Interp, 12_000),
-            (Compile, 620_000),
-            (Lift, 3_500),
-        ],
-    ),
-    (
-        "isqrt_newton_states_its_levels_and_its_facts_are_built",
-        &[(Query, 270_000), (Compile, 620_000), (Lift, 4_200)],
-    ),
-    (
-        "gcd_euclid_states_its_levels_and_its_facts_are_built",
-        &[(Query, 130_000), (Compile, 620_000), (Lift, 4_200)],
-    ),
-    (
-        "the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces",
-        &[(Query, 1_100_000), (Compile, 620_000), (Lift, 3_900)],
-    ),
-    (
-        "a_shift_loop_inside_an_unrolled_loop_matches_native",
-        &[
-            (Emu, 240_000),
-            (Interp, 24_000),
-            (Compile, 3_200),
-            (Lift, 100),
-        ],
-    ),
-    (
-        "the_bound_reads_each_shift_loop_as_its_summary",
-        &[(Query, 210_000), (Lift, 4_300)],
-    ),
-    (
-        "vectors_on_the_three_engines",
-        &[
-            (Emu, 2_400_000),
-            (Interp, 150_000),
-            (Compile, 620_000),
-            (Lift, 3_800),
-        ],
-    ),
-];
-
-const TOTAL: usize = TIER1.len() + tier2_a::ENTRIES.len() + tier2_b::ENTRIES.len();
+const TOTAL: usize = backend::ENTRIES.len()
+    + cli::ENTRIES.len()
+    + core_model::ENTRIES.len()
+    + layout::ENTRIES.len()
+    + lift::ENTRIES.len()
+    + mir::ENTRIES.len()
+    + smt::ENTRIES.len()
+    + spice::ENTRIES.len()
+    + syntax::ENTRIES.len()
+    + workloads::ENTRIES.len();
 
 const ALL: [Entry; TOTAL] = {
     let mut out: [Entry; TOTAL] = [("", &[]); TOTAL];
     let mut n = 0;
-    let parts: [&[Entry]; 3] = [TIER1, tier2_a::ENTRIES, tier2_b::ENTRIES];
+    let parts: [&[Entry]; 10] = [
+        backend::ENTRIES,
+        cli::ENTRIES,
+        core_model::ENTRIES,
+        layout::ENTRIES,
+        lift::ENTRIES,
+        mir::ENTRIES,
+        smt::ENTRIES,
+        spice::ENTRIES,
+        syntax::ENTRIES,
+        workloads::ENTRIES,
+    ];
     let mut p = 0;
     while p < parts.len() {
         let mut i = 0;

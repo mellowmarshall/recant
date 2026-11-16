@@ -266,6 +266,7 @@ fn check_change_with_far_labels(make_fill: fn(usize) -> String) {
     let b = branch(&make_fill(33_001), "skip");
     let (local, work) = recount_in(&a, &b, None);
     assert_eq!(local.map(Ok), Ok(whole(&b)), "the local path");
+    // the changed block once: its emission holds in the second pass too
     assert!(work < 33_100, "{work} instructions emitted again");
 }
 
@@ -564,10 +565,13 @@ fn check_pairs_ends_in_grown_block(make_fill: fn(usize) -> String) {
                 .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
         })
     };
-    let base = max_bnz(&module(
-        "v0 v1\nprocedure main\n  v1 += 2;\n  if v0 == 0 then\n  skip\n  else v1 += 7 fi v0 == 0\n",
-    ));
-    let lo = usize::try_from(i64::from(i16::MAX) - base).expect("a count");
+    // the near branch's offset grows by one fill statement's code per
+    // statement: the edge count follows from two small compiles, and two
+    // compiles at the edge confirm it (a search took about 12 compiles)
+    let off = |n: usize| max_bnz(&src("v1 += 2", n));
+    let (o1, o2) = (off(1), off(2));
+    // near while the offset fits the BNZ's signed 16-bit field
+    let lo = usize::try_from(1 + (i64::from(i16::MAX) - o1) / (o2 - o1)).expect("a count");
     assert!(
         !far(&src("v1 += 2", lo)) && far(&src("v1 += 2", lo + 1)),
         "the edge"

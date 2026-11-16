@@ -1,18 +1,27 @@
-use crate::Unit::{self, *};
+//! Work budgets for `recant-smt` tests.
 
-pub(super) const ENTRIES: &[(&str, &[(Unit, u64)])] = &[
+use super::Entry;
+use crate::Unit::*;
+
+pub(super) const ENTRIES: &[Entry] = &[
+    // Tier 1
     (
-        "tier2_every_division_by_a_constant_agrees_with_the_reference",
-        &[(Sweep, 6_600_000)],
+        "isqrt_newton_states_its_levels_and_its_facts_are_built",
+        &[(Query, 270_000), (Compile, 620_000), (Lift, 4_200)],
     ),
     (
-        "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
-        &[(Parse, 27_000), (Compile, 3_100), (Core, 3_500_000)],
+        "gcd_euclid_states_its_levels_and_its_facts_are_built",
+        &[(Query, 130_000), (Compile, 620_000), (Lift, 4_200)],
     ),
     (
-        "tier2_every_restoring_division_agrees_with_the_reference_and_undoes",
-        &[(Sweep, 15_000_000)],
+        "the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces",
+        &[(Query, 1_100_000), (Compile, 620_000), (Lift, 3_900)],
     ),
+    (
+        "the_bound_reads_each_shift_loop_as_its_summary",
+        &[(Query, 210_000), (Lift, 4_300)],
+    ),
+    // Tier 2
     (
         "tier2_every_lifted_loop_passes_the_structural_check",
         &[(Query, 49_000_000), (Compile, 620_000), (Lift, 11_000)],
@@ -58,40 +67,8 @@ pub(super) const ENTRIES: &[(&str, &[(Unit, u64)])] = &[
         &[(Query, 17_000_000), (Compile, 4_900_000), (Lift, 40_000)],
     ),
     (
-        "tier2_a_false_assertion_in_a_far_form_stops_on_the_condition_register",
-        &[
-            (Emu, 82_000),
-            (Interp, 82_000),
-            (Parse, 820_000),
-            (Compile, 83_000),
-        ],
-    ),
-    (
-        "tier2_a_far_label_can_push_another_pair_out_of_reach",
-        &[
-            (Emu, 83_000),
-            (Interp, 41_000),
-            (Parse, 820_000),
-            (Compile, 83_000),
-        ],
-    ),
-    (
-        "tier2_generated_programs_agree_with_r_mir",
-        &[
-            (Emu, 410_000),
-            (Interp, 34_000),
-            (Parse, 300_000),
-            (Compile, 510_000),
-        ],
-    ),
-    ("tier2_long_flat_body", &[(Parse, 1_100_000)]),
-    (
         "tier2_suite_certificate_queries_are_built_and_the_same_on_every_build",
         &[(Query, 440_000_000), (Compile, 620_000), (Lift, 3_800)],
-    ),
-    (
-        "tier2_the_link_offset_field_is_used_to_its_exact_limit",
-        &[(Emu, 170_000), (Parse, 820_000), (Compile, 82_000)],
     ),
     (
         "tier2_the_pass_on_every_real_program",
@@ -128,38 +105,6 @@ pub(super) const ENTRIES: &[(&str, &[(Unit, u64)])] = &[
         "tier2_near_misses_of_long_calls_are_refused",
         &[(Parse, 260_000), (Compile, 51_000)],
     ),
-    (
-        "tier2_a_wrong_far_branch_offset_is_caught",
-        &[
-            (Emu, 14_000_000),
-            (Interp, 330_000),
-            (Parse, 2_100_000),
-            (Compile, 210_000),
-        ],
-    ),
-    (
-        "tier2_each_conditional_pair_is_near_at_its_limit_and_far_past_it",
-        &[
-            (Emu, 1_200_000),
-            (Interp, 580_000),
-            (Parse, 3_300_000),
-            (Compile, 330_000),
-        ],
-    ),
-    (
-        "tier2_every_accepted_algorithm_agrees_on_the_sweep",
-        &[
-            (Emu, 200_000_000),
-            (Interp, 17_000_000),
-            (Compile, 620_000),
-            (Lift, 3_800),
-        ],
-    ),
-    (
-        "tier2_gnu_gzip_decodes_deflater_output",
-        &[(Deflate, 1_100_000), (Extern, 1_700_000)],
-    ),
-    ("tier2_mutated_examples", &[(Parse, 1_300_000)]),
     (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[
@@ -208,62 +153,59 @@ pub(super) const ENTRIES: &[(&str, &[(Unit, u64)])] = &[
         &[(Parse, 1_000_000), (Compile, 160_000), (Lift, 2_000)],
     ),
     (
-        "tier2_nested_loops_match_native",
+        "tier2_a_link_that_moves_out_is_refused",
+        &[(Interp, 2_100), (Lift, 8_100)],
+    ),
+    (
+        "tier2_a_module_that_is_not_well_formed_is_refused",
+        &[(Lift, 8_100)],
+    ),
+    (
+        "tier2_every_program_slice_1_accepts_is_compiled_and_encoded",
         &[
-            (Emu, 88_000),
-            (Interp, 93_000),
-            (Compile, 14_000),
-            (Lift, 450),
+            (Query, 9_000_000),
+            (Parse, 15_000),
+            (Compile, 55_000),
+            (Lift, 2_100),
         ],
     ),
     (
-        "tier2_unrolled_loops_match_native",
-        &[(Interp, 340_000), (Lift, 3_800)],
+        "tier2_every_real_line_changed_by_a_token_is_refused_by_the_checker",
+        &[],
     ),
     (
-        "tier2_lifted_kernels_run_equal_there_and_back",
+        "tier2_lift_simulation_queries_are_built_and_the_same_on_every_build",
+        &[(Query, 6_100_000), (Lift, 2_100)],
+    ),
+    (
+        "tier2_near_misses_of_local_arrays_and_copies_are_refused_by_the_checker",
+        &[],
+    ),
+    (
+        "tier2_pisa_encoding_agrees_with_the_emulator_from_constant_machines",
         &[
-            (Emu, 520_000),
-            (Compile, 30_000),
-            (Lift, 610),
-            (Core, 710_000),
+            (Emu, 6_900_000),
+            (Query, 2_600_000),
+            (Parse, 15_000),
+            (Compile, 61_000),
+            (Lift, 2_100),
         ],
     ),
     (
-        "tier2_crc32_optimized_on_core_against_baseline_a",
+        "tier2_pointer_iterator_slices_read_and_refuse_near_misses_by_name",
+        &[(Query, 130_000_000), (Lift, 3_300)],
+    ),
+    (
+        "tier2_simulation_queries_are_built_and_the_same_on_every_build",
         &[
-            (Emu, 95_000),
-            (Interp, 3_200_000),
-            (Egraph, 260),
-            (Compile, 89_000),
-            (Lift, 210),
-            (Core, 400_000),
+            (Query, 41_000_000),
+            (Parse, 44_000),
+            (Compile, 61_000),
+            (Lift, 6_100),
         ],
     ),
     (
-        "tier2_chacha20_on_core_against_baseline_a",
-        &[
-            (Emu, 140_000),
-            (Parse, 4_400),
-            (Compile, 20_000),
-            (Lift, 1_100),
-            (Core, 340_000),
-        ],
-    ),
-    (
-        "tier2_dual_issue_energy_against_baseline_a",
-        &[
-            (Emu, 310_000),
-            (Interp, 2_800_000),
-            (Egraph, 130),
-            (Parse, 12_000),
-            (Compile, 50_000),
-            (Lift, 1_600),
-            (Core, 770_000),
-        ],
-    ),
-    (
-        "tier2_crc32_table_block_on_core_against_baseline_a",
-        &[(Emu, 6_100), (Compile, 1_200), (Lift, 52), (Core, 26_000)],
+        "tier2_lift_queries_are_the_same_on_every_build",
+        &[(Query, 5_500_000), (Lift, 2_000)],
     ),
 ];

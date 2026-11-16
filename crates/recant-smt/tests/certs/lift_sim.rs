@@ -68,6 +68,8 @@ fn check_lift_sim_queries(items: &[(String, Lifted)]) -> usize {
     let (b, _) = certificates_of(items);
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
+        // one query per claim (#196): each the premises' check and its
+        // claim's, the claims in order
         let parts = cert_split::split(x).expect("one check per claim");
         let checks = x.query.matches("(check-sat)").count();
         assert_eq!(parts.len() + 1, checks, "{}", x.name);

@@ -359,6 +359,10 @@ fn real_line_changed_by_a_token_sample_is_refused() {
     check_real_line_mutants(&PATHS[..1], 10, 5);
 }
 
+/// #503's fourth re-check, the gate's evidence: every line of each real
+/// copy with a token more, its last token dropped, or its last operand a
+/// constant expression (`locals_mutants::line_mutants`) is refused by the
+/// lifter, by the gate's names; the twin of recant-smt's test.
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_real_line_changed_by_a_token_is_refused() {

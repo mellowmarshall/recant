@@ -1,10 +1,10 @@
 //! Shared helpers and fast Tier 1 checks for nested loops and guarded rotations (#526).
 
+use crate::lift_checker_cases::lift_sym;
 use crate::lift_loops::{
     by_two, changed, counter_of, cycles, each, first, recount_stmt, rotates, two_for_one,
 };
 use crate::support::{gaps_ir, suite};
-use crate::tier1::lift_sym;
 use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_smt::lift_rules;
@@ -44,6 +44,9 @@ pub(super) fn check_nested_near_misses(f: &Func, l: &Lifted) {
     moved.headers[i0].holds = b.holds;
     moved.headers[i1].holds = a.holds;
     assert!(check(f, &moved).is_err(), "two copies' relations swapped");
+    // the mark of inner copy 1's iteration 0 on the counter of inner copy
+    // 0's iteration 0 (with its header moved there): at that mark the
+    // counter is 1, not 0
     let at = |b: &str, j: usize| {
         let h = l
             .headers
@@ -106,6 +109,8 @@ pub(super) fn check_guarded_rotations_near_misses(f: &Func, l: &Lifted) {
             }
         }),
     );
+    // every inner loop's counter (inside the unrolled iterations; the
+    // first rotating loop is `bb8`'s, before them) steps by 2
     let mut n = 0;
     refused("the inner loops' counter steps by 2", &mut |st| {
         if rotates(st) {
@@ -115,6 +120,7 @@ pub(super) fn check_guarded_rotations_near_misses(f: &Func, l: &Lifted) {
             }
         }
     });
+    // the inner loop of the outer loop's iteration 1 in iteration 0's place
     let mut loops = Vec::new();
     let mut c = l.program.procs[0].body.clone();
     each(&mut c, &mut |st| {
@@ -132,6 +138,8 @@ pub(super) fn check_guarded_rotations_near_misses(f: &Func, l: &Lifted) {
             }
         }
     });
+    // a stale value across the inner loop: after it, a read of the outer
+    // phi's ancilla (the value before the loop) for the loop's state
     let state = |n: &str| l.values.get(n).cloned().expect("an ancilla");
     let (now, before) = (state("v.sroa.0.1~0"), state("v.sroa.0.1.ph~0"));
     let mut after = false;
@@ -146,6 +154,9 @@ pub(super) fn check_guarded_rotations_near_misses(f: &Func, l: &Lifted) {
             after = false;
         }
     });
+    // `bb8`'s guard in the reading is `u & 2`: no rotation is under it (refused by
+    // the walk, before the bound), and the bound reads the loop with any
+    // value at its exit (no `.in` phi: not as a shift loop)
     let mut g = f.clone();
     for blk in g.blocks.iter_mut().filter(|b| b.label == "bb8") {
         for i in &mut blk.insts {
@@ -176,6 +187,8 @@ pub(super) fn check_guarded_rotations_near_misses(f: &Func, l: &Lifted) {
         !bb8(&g),
         "bb8 under a wrong guard is summarized as a shift loop"
     );
+    // `bb8` going on while `u` is odd (`icmp ne`, the arms kept): not a
+    // shift loop either
     let mut odd = f.clone();
     for blk in odd.blocks.iter_mut().filter(|b| b.label == "bb8") {
         for i in &mut blk.insts {
@@ -189,6 +202,7 @@ pub(super) fn check_guarded_rotations_near_misses(f: &Func, l: &Lifted) {
         "bb8 going on while odd is summarized as a shift loop"
     );
     assert!(check(&odd, l).is_err(), "bb8 going on while odd");
+    // a summary's name already the function's: the loop is left (a cycle)
     let mut clash = f.clone();
     let un = recant_smt::llvm_unroll::by(&clash, &l.unrolled).expect("unrolled");
     assert!(cycles(&recant_smt::llvm_summary::summarized(&un)).is_empty());
@@ -196,6 +210,8 @@ pub(super) fn check_guarded_rotations_near_misses(f: &Func, l: &Lifted) {
     let un = recant_smt::llvm_unroll::by(&clash, &l.unrolled).expect("unrolled");
     let left = cycles(&recant_smt::llvm_summary::summarized(&un));
     assert_eq!(left, ["bb8"], "a summary over a name the function has");
+    // `bb8` shifting twice (`%11b = lshr %u, 1` by the back edge), lifted
+    // as two rotations: the second is of a rotated variable
     let mut twice = f.clone();
     let blk = twice
         .blocks
@@ -228,6 +244,8 @@ pub(super) fn check_guarded_rotations_near_misses(f: &Func, l: &Lifted) {
     )
     .expect_err("two rotations of one value");
     println!("near miss: bb8 shifts twice: refused: {e}");
+    // `bb6`'s back edge going on while `(u | v) & 2 == 0` (and the lifted
+    // exit test so too): its phis are not even at the top
     let mut back = f.clone();
     for blk in back.blocks.iter_mut().filter(|b| b.label == "bb6") {
         for i in &mut blk.insts {

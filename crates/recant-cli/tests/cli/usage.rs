@@ -145,6 +145,8 @@ fn a_program_that_does_not_compile_build() {
     assert_eq!(r.err, msg, "{r:?}");
 }
 
+/// A program with one variable more than fit in registers and the frame
+/// checks, prints its R-MIR and runs on R-MIR, but does not compile.
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_program_that_does_not_compile() {

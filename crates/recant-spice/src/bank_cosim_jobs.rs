@@ -519,7 +519,13 @@ mod tests {
         };
         assert!(block_chain(Pattern::Random, true, 0).balanced);
         let ((n0, d0), (n1, d1)) = (at(0), at(1));
+        // the measured cycles are 1 ..= BLOCK_WAVES (bank_cosim::block_cycles):
+        // the code's run ends with them, the longer run one cycle later
         assert_eq!((n0, n1), (waves + 1, waves + 2));
+        // over the window's last cycle, the helper clamps and every other
+        // source are the same in both runs (to the PWL's 7-digit times):
+        // `Chain::sources` builds the clamps one pulse past the run; two
+        // driven inputs lack the next wave's pulse and move by 29.2 mV
         let w = (waves as f64 * c, (waves + 1) as f64 * c);
         let lines = |d: &str| -> Vec<(String, Vec<(f64, f64)>)> {
             d.lines()
@@ -546,6 +552,7 @@ mod tests {
                 [("Va_0h".to_string(), 0.0292), ("Vb_1h".to_string(), 0.0292)]
             );
         }
+        // the data of the measured waves do not change with the longer run
         let (a, b) = (
             Pattern::Random.waves(waves),
             Pattern::Random.waves(waves + 1),

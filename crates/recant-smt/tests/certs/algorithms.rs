@@ -225,7 +225,7 @@ pub(super) fn digest(fs: &[Forms]) -> Vec<u64> {
 fn tier2_suite_certificate_queries_are_built_and_the_same_on_every_build() {
     let _budget = recant_meter::budget!();
     let all: Vec<&Accepted> = accepted().iter().collect();
-    crate::tier1::check_suite_queries(&all, true);
+    crate::lift_checker_cases::check_suite_queries(&all, true);
 }
 
 /// The `backend` queries of each [`LARGE`] algorithm have the same text

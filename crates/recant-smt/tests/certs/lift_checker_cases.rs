@@ -58,6 +58,7 @@ pub(super) fn sample_real_programs() -> Vec<Real> {
 }
 
 pub(super) fn check_suite_queries(all: &[&Accepted], full: bool) {
+    // one algorithm at a time: the unrolled ones' queries are tens of MB
     let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
     let (mut free_claims, mut large, mut structural) = (0, Vec::new(), 0);
     for &x in all {
@@ -68,7 +69,10 @@ pub(super) fn check_suite_queries(all: &[&Accepted], full: bool) {
         let (a, l, g) = claims(&[x], which);
         (n, looped, big) = (n + a.len(), looped + l, big + g);
         if x.lifted.headers.is_empty() {
+            // the backend claim has no whole-run form here (the audit run's)
             free_claims += a.len() - usize::from(which == Which::All);
+            // the lift claim of a program with no loop at all: the
+            // structural form only (#178; the whole run is the audit's)
             structural += usize::from(x.lifted.unrolled.is_empty());
         }
         wholes += a.iter().filter(|c| c.whole.is_some()).count();
@@ -148,6 +152,7 @@ fn loop_free_sample_passes_the_structural_check() {
     check_loop_free_structural(&sample);
 }
 
+/// The uncompute half rebuilt from the (changed) compute half.
 pub(super) fn rebuild(l: &mut Lifted) {
     let body = &mut l.program.procs[0].body;
     let n = body.len() / 2;
@@ -156,6 +161,7 @@ pub(super) fn rebuild(l: &mut Lifted) {
     body.extend(tail);
 }
 
+/// `body` with every read of variable `from` reading `to`.
 pub(super) fn renamed(body: &mut [Stmt], from: &str, to: &str) {
     let sub = |e: &Expr| lift_rules::subst(e, &|v| (v == from).then(|| recant_lift::ops::var(to)));
     for s in body {
@@ -177,6 +183,7 @@ pub(super) fn renamed(body: &mut [Stmt], from: &str, to: &str) {
     }
 }
 
+/// Does a statement of `body` read variable `x`?
 fn reads(body: &[Stmt], x: &str) -> bool {
     let r = |e: &Expr| recant_lift::ops::reads(e, x);
     body.iter().any(|s| match &s.kind {
@@ -186,6 +193,7 @@ fn reads(body: &[Stmt], x: &str) -> bool {
     })
 }
 
+/// The expression of the first top-level `x ^= e` whose `e` `pick` changes.
 fn first_update(l: &mut Lifted, pick: &dyn Fn(&mut Expr) -> bool) -> bool {
     let n = l.program.procs[0].body.len();
     let half = &mut l.program.procs[0].body[..n / 2];
@@ -193,6 +201,7 @@ fn first_update(l: &mut Lifted, pick: &dyn Fn(&mut Expr) -> bool) -> bool {
         if let StmtKind::Update { e, .. } = &mut s.kind
             && pick(e)
         {
+            // the uncompute half follows it (both halves changed)
             let c: Vec<_> = l.program.procs[0].body[..n / 2].to_vec();
             let body = &mut l.program.procs[0].body;
             let tail = inv(&c).expect("no burn");
@@ -204,18 +213,35 @@ fn first_update(l: &mut Lifted, pick: &dyn Fn(&mut Expr) -> bool) -> bool {
     false
 }
 
+/// The first function whose program has a statement `pick` changes, the
+/// changed copy refused by the check.
+fn refuse(all: &[(String, Func, Lifted)], what: &str, change: &dyn Fn(&mut Lifted) -> bool) {
+    refuse_with(all, what, "", change);
+}
+
+/// [`refuse`], each refusal's message holding `why`.
+fn refuse_with(
+    all: &[(String, Func, Lifted)],
+    what: &str,
+    why: &str,
+    change: &dyn Fn(&mut Lifted) -> bool,
+) {
+    refuse_in(all, what, why, &|_, l| change(l));
+}
+
 pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, Lifted)>) {
-    let refuse = |what: &str, change: &dyn Fn(&mut Lifted) -> bool| {
-        refuse_in(&make_all(), what, "", &|_, l| change(l));
-    };
-    refuse("rule cited", &|l| {
+    let all = make_all();
+    // a wrong rule cited
+    refuse(&all, "rule cited", &|l| {
         let Some((k, _)) = l.rules.iter().find(|(_, r)| **r == "add") else {
             return false;
         };
         l.rules.insert(k.clone(), "sub");
         true
     });
-    refuse("operands swapped", &|l| {
+    // wrong operands: the two operands of a binary expression swapped
+    // where they differ (`a - b` as `b - a`)
+    refuse(&all, "operands swapped", &|l| {
         first_update(l, &|e| match &mut e.kind {
             ExprKind::Bin(BinOp::And, a, _) => match &mut a.kind {
                 ExprKind::Bin(BinOp::Sub, x, y) if x != y => {
@@ -227,7 +253,8 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
             _ => false,
         })
     });
-    refuse("literal + 1", &|l| {
+    // a literal off by one
+    refuse(&all, "literal + 1", &|l| {
         first_update(l, &|e| match &mut e.kind {
             ExprKind::Bin(_, _, b) => match &mut b.kind {
                 ExprKind::Lit(k) if *k > 1 && *k < 0xffff => {
@@ -239,11 +266,13 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
             _ => false,
         })
     });
-    refuse("uncompute short", &|l| {
+    // the uncompute half dropped a statement
+    refuse(&all, "uncompute short", &|l| {
         let b = &mut l.program.procs[0].body;
         b.len() > 3 && b.pop().is_some()
     });
-    refuse("out reads 0", &|l| {
+    // the copy of the result reads another word
+    refuse(&all, "out reads 0", &|l| {
         let b = &mut l.program.procs[0].body;
         let n = b.len() / 2;
         match &mut b[n].kind {
@@ -254,7 +283,9 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
             _ => false,
         }
     });
-    refuse("shared ancilla", &|l| {
+    // a value's ancilla the same as another's (the first two values in
+    // distinct variables: values updated in place share one)
+    refuse(&all, "shared ancilla", &|l| {
         let vs: Vec<(String, String)> = l.values.clone().into_iter().collect();
         let Some((a, vb)) = vs
             .iter()
@@ -265,7 +296,9 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
         l.values.insert(a.clone(), vb.clone());
         true
     });
-    refuse("in-place operator", &|l| {
+    // an update in place with another operator (#258): `+=` as `-=`,
+    // `rotl=` as `rotr=` (a Bennett write is always `^=`)
+    refuse(&all, "in-place operator", &|l| {
         let n = l.program.procs[0].body.len() / 2;
         let c = &mut l.program.procs[0].body[..n];
         let Some(op) = c.iter_mut().find_map(|s| match &mut s.kind {
@@ -284,7 +317,10 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
         rebuild(l);
         true
     });
-    refuse_in(&make_all(), "live predecessor", "was updated", &|_, l| {
+    // a live predecessor overwritten (#258): the first Bennett `t ^= x +
+    // e` whose operand's variable `x` is read again later, made the update
+    // `x += e`, the value's later reads renamed to `x`
+    refuse_in(&all, "live predecessor", "was updated", &|_, l| {
         let n = l.program.procs[0].body.len() / 2;
         let program = l.program.clone();
         let body = &mut l.program.procs[0].body;
@@ -310,6 +346,8 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
             let mut c = body[..n].to_vec();
             c[i] = recant_lift::walk::update(UpdateOp::Add, &x, b);
             renamed(&mut c[i + 1..], &t, &x);
+            // a later update of `x` that reads `x` would be no update
+            // (R-MIR's lowering refuses it): not this one
             if recant_mir::lower::lower(&recant_syntax::ast::Program {
                 procs: vec![recant_syntax::ast::Procedure {
                     body: c.clone(),

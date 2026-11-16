@@ -1,8 +1,8 @@
 //! Shared helpers and fast Tier 1 representative checks for `lift_loops` (#526).
 
+use crate::lift_checker_cases::lift_sym;
 use crate::lift_loops::{by_two, changed, changed_with, counter_of, each, operands, recount};
 use crate::support::{gaps_ir, ir, suite};
-use crate::tier1::lift_sym;
 use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_smt::lift_rules;
@@ -28,6 +28,7 @@ pub(super) fn check_in_place_near_misses(f: &Func, l: &Lifted) {
         let e = changed(f, l, change).expect_err(what);
         println!("near miss: {what}: refused: {e}");
     };
+    // M1b: the counter steps by 2, or by 1 but second
     refused("the counter steps by 2", &mut by_two);
     refused("the counter steps after an update", &mut |st| {
         if let StmtKind::Loop { b, .. } = &mut st.kind {
@@ -51,6 +52,7 @@ pub(super) fn check_in_place_near_misses(f: &Func, l: &Lifted) {
             *c = recant_lift::ops::not(c.clone());
         }
     });
+    // the counter not fresh: a value's ancilla, written before the loop
     let taken = l.values.values().next().cloned().expect("a value");
     refused("the counter is not fresh", &mut |st| {
         if let StmtKind::Loop { a, b, .. } = &mut st.kind {
@@ -164,6 +166,8 @@ pub(super) fn check_unrolled_near_misses(f: &Func, l: &Lifted) {
             *d = recant_lift::ops::lit(1);
         }
     });
+    // a wrong exit mapping: an exit phi takes iteration 0's value for
+    // iteration 1's edge (the reading changed, the lift kept)
     let mut g = recant_smt::llvm_unroll::by(f, &l.unrolled).expect("unrolls");
     let mut moved = false;
     for b in &mut g.blocks {
@@ -207,7 +211,10 @@ pub(super) fn check_reads_and_back_edges(all: &[(String, Func, Lifted)]) {
             if !looping {
                 continue;
             }
+            // each instruction `v = op(u, ..)` and a later reader of `v`:
+            // the reader reads `u`, the old version, instead
             for (i, def) in blk.insts.iter().enumerate() {
+                // an update's kind: never the identity on `u`
                 let kind = lift_rules::matched(def).map(|m| m.rule.name);
                 if !matches!(kind, Ok("add" | "sub" | "xor" | "fshl" | "fshr")) {
                     continue;
@@ -237,6 +244,7 @@ pub(super) fn check_reads_and_back_edges(all: &[(String, Func, Lifted)]) {
                     stale.1 += usize::from(e.contains("is read after"));
                 }
             }
+            // a phi's back-edge value moved to another value of the body
             let mut g = f.clone();
             let label = blk.label.clone();
             let other = blk.insts.iter().rev().find_map(|i| i.name.clone());
@@ -296,6 +304,9 @@ pub(super) fn check_freshness_joins_and_stops(all: &[(String, Func, Lifted)]) {
             assert!(e.contains("fresh counter"), "{n}: {e}");
         }
     }
+    // a branch's condition copied into an ancilla written before (the
+    // lifter's form for a branch on a loop value, `cond`): a top-level
+    // `if t` on a value's ancilla `t` made `w ^= t; if w`
     let mut conds = 0;
     for (n, f, l) in all {
         let is_if = |c: &[Stmt], i: usize| {
@@ -317,6 +328,7 @@ pub(super) fn check_freshness_joins_and_stops(all: &[(String, Func, Lifted)]) {
                     written.push(x.text.clone());
                 }
             });
+            // (else an input: no ancilla either)
             let w = written
                 .into_iter()
                 .chain(l.program.vars.iter().map(|v| v.text.clone()))
@@ -333,6 +345,7 @@ pub(super) fn check_freshness_joins_and_stops(all: &[(String, Func, Lifted)]) {
         conds += 1;
     }
     assert!(conds > 0, "no branch on a value");
+    // a value of one arm stated as held after the join
     if let Some((_, f, l)) = all
         .iter()
         .find(|(n, _, _)| n == "lifted kernels::ops_join_loop")
@@ -354,6 +367,7 @@ pub(super) fn check_freshness_joins_and_stops(all: &[(String, Func, Lifted)]) {
         bad.headers[0].holds[0] = Holds::Zero;
         assert!(check(f, &bad).is_err(), "an input stated 0: accepted");
     }
+    // a stop on an input
     if let Some((_, f, l)) = all
         .iter()
         .find(|(n, _, _)| n == "gaps gaps::ops_const_loop")
@@ -385,6 +399,7 @@ pub(super) fn check_freshness_joins_and_stops(all: &[(String, Func, Lifted)]) {
         let e = changed_with(f, l, &is_stop, &on_input).expect_err("a stop on an input");
         assert!(e.contains("not the stop"), "{e}");
     }
+    // a self-update `x op= x` in a loop body
     if let Some((_, f, l)) = all.iter().find(|(n, _, _)| n == "lifted kernels::ops_loop") {
         let r = changed(f, l, &mut |st| {
             if let StmtKind::Loop { b, .. } = &mut st.kind

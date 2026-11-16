@@ -47,12 +47,20 @@ fn every_run_line_sample_holds_on_both_engines_forward_and_backward() {
     run_lines(&[], Some(3));
 }
 
+/// Every run line, as written and with `--opt` (optimized by
+/// `recant_opt::pipeline`).
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward() {
     let _budget = recant_meter::budget!();
-    run_lines(&[], None);
-    run_lines(&["--opt"], None);
+    for opt in [&[][..], &["--opt"]] {
+        run_all_lines(opt);
+    }
+}
+
+/// Every run line with the extra flags `opt`.
+fn run_all_lines(opt: &[&str]) {
+    run_lines(opt, None);
 }
 
 /// Run lines (all or every `step`-th) with the extra flags `opt`.

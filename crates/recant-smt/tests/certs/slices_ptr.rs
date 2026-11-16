@@ -325,7 +325,7 @@ fn tier2_pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
     );
 }
 
-/// Tier 1 representative: all named near-miss refusals plus `suite::adler32` caps `[1, 8]`.
+/// Tier 1 representative: all named near-miss refusals plus `suite::adler32` caps `[1, 2]`.
 #[test]
 fn pointer_iterator_slices_sample_reads_and_refuses_near_misses() {
     check_slice_near_misses();

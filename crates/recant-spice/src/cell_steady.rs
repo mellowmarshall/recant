@@ -341,6 +341,7 @@ mod tests {
     }
 
     fn check_error_waves_periodic(points: &[(f64, f64)], sample_only: bool) {
+        // the waves the margins, the joint budget and the Evens prices run
         use crate::bank_margin::{EVEN, Error};
         let s = setup();
         let rot = [
@@ -374,6 +375,8 @@ mod tests {
             {
                 let _ = i;
                 let w = Timing::new(vdd, ramp).with_shape(e.shape());
+                // the buffer on every wave; the CSWAP (17 cycles) on the Evens
+                // and the joint wave at 10 MHz
                 let long = !sample_only
                     && vdd > 0.65
                     && matches!(e, Error::Evens(_) | Error::Joint { .. });

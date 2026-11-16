@@ -294,8 +294,13 @@ fn lifts(ir: &str) -> usize {
     })
 }
 
+/// The counts of every crate of [`CRATES`] on one target, a thread each.
+fn counts(default: bool) -> Vec<(&'static str, usize)> {
+    counts_in(default, false)
+}
+
 /// The counts of the selected crates of [`CRATES`] on one target, a thread each.
-fn counts(default: bool, skip_arrays: bool) -> Vec<(&'static str, usize)> {
+fn counts_in(default: bool, skip_arrays: bool) -> Vec<(&'static str, usize)> {
     let indices: Vec<usize> = (0..CRATES.len())
         .filter(|&i| !skip_arrays || CRATES[i] != "arrays")
         .collect();
@@ -330,7 +335,7 @@ fn the_default_target_lifts_sample_crates() {
         .copied()
         .filter(|(n, _)| *n != "arrays")
         .collect();
-    assert_eq!(counts(true, true), want);
+    assert_eq!(counts_in(true, true), want);
 }
 
 /// The functions that lift on the host across the sample crates;
@@ -342,7 +347,7 @@ fn the_host_lifts_sample_crates() {
         .copied()
         .filter(|(n, _)| *n != "arrays")
         .collect();
-    assert_eq!(counts(false, true), want);
+    assert_eq!(counts_in(false, true), want);
 }
 
 /// The functions that lift on the default target, per crate.
@@ -350,7 +355,7 @@ fn the_host_lifts_sample_crates() {
 #[ignore = "tier2"]
 fn tier2_the_default_target_lifts_per_crate() {
     let _budget = recant_meter::budget!();
-    assert_eq!(counts(true, false), DEFAULT_LIFTS);
+    assert_eq!(counts(true), DEFAULT_LIFTS);
 }
 
 /// The functions that lift on the host, per crate: x86-64 keeps its
@@ -359,7 +364,7 @@ fn tier2_the_default_target_lifts_per_crate() {
 #[ignore = "tier2"]
 fn tier2_the_host_lifts_per_crate() {
     let _budget = recant_meter::budget!();
-    assert_eq!(counts(false, false), HOST_LIFTS);
+    assert_eq!(counts(false), HOST_LIFTS);
 }
 
 /// The 16 functions whose statistics differ, on both targets side by side.

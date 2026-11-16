@@ -277,6 +277,7 @@ fn check_false_assertion_far(dense: bool) {
     let (m, c) = build(active_cbnz, n);
     assert!(!far_labels(&c).is_empty(), "cbnz far");
     let checked = wf::check(&m).expect("checked");
+    // then (far, y stays 5: `y == 0` false); else (y wraps to 0: true)
     for s in [vec![0, 5], vec![1, (delta as u32).wrapping_neg()]] {
         let want = run(&checked, Dir::Forward, 64, 64, &s);
         assert_eq!(want, Err(Stop::Assert), "R-MIR from {s:x?}");
@@ -338,6 +339,7 @@ fn check_false_assertion_far(dense: bool) {
     }
     let (m, c) = build(&bnz_kind, n);
     let checked = wf::check(&m).expect("checked");
+    // back by else (far: `x == 0` true but the else arm); back by then
     for s in [vec![0, 0], vec![1, n as u32]] {
         let want = run(&checked, Dir::Backward, 64, 64, &s);
         assert_eq!(want, Err(Stop::Assert), "R-MIR back from {s:x?}");
@@ -397,6 +399,15 @@ fn overlapping(e: usize, make_fill: fn(usize) -> String) -> (Module, Compiled) {
     (m, c)
 }
 
+/// A far label can push another pair out of reach, and the fixpoint takes
+/// it far in a second round. The entry's `BNZ` offset grows by one per
+/// `else` statement; at `e` statements it is 32766 while every pair is
+/// near, and the join's `CBNZ` is then already far. The join's far form
+/// is 2 instructions longer and lies inside the entry's span: at `e` - 1
+/// the entry reaches 32767 and stays near (one far label); at `e` it
+/// would be 32768, so the second round makes it far too (two far labels;
+/// with one round the assembler would refuse it). Both arms run as R-MIR
+/// both ways.
 fn check_far_label_cascade(make_fill: fn(usize) -> String) {
     let entry = |c: &Compiled| max(offsets(c, false));
     let (_, one) = overlapping(1, make_fill);

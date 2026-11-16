@@ -60,14 +60,13 @@
 //! lift and lift-sim certificates claim `%x` below the words left from
 //! that element (and not poison) wherever the load runs
 //! (`crate::llvm_walk`'s `oob`), and the structural check proves it by a
-//! lemma on the index's definition (`crate::lift_load`). Any other
-//! run-time index, a step that is not the load's width and a `sext` index
-//! are refused. On a 32-bit target the index type is `i32`, and a `zext`
-//! to `i32` whose every use is an index is read the same way
-//! ([`crate::llvm_index_zext`], #545). A store at a run-time index is [`crate::llvm_store`]'s
+//! lemma on the index's definition (`crate::lift_load`).
+//! [`crate::llvm_mem_index`] reads `getelementptr` steps and `zext`
+//! indexes (including 32-bit targets, [`crate::llvm_index_zext`], #545);
+//! any other run-time index, a step that is not the load's width and a
+//! `sext` index are refused. A store at a run-time index is [`crate::llvm_store`]'s
 //! (#387).
 
-use crate::llvm_index_zext::part_of_access;
 use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top, width};
 use crate::llvm_target::Target;
 use crate::smtlib::{Script, Sort, app, eq, lit};
@@ -202,13 +201,13 @@ pub(crate) struct Reader<'a> {
     /// The module (its constant globals).
     ir: &'a str,
     /// The function's own lines (its `getelementptr`s).
-    body: &'a str,
+    pub(super) body: &'a str,
     /// Each `zext` read as an index (to `i64`, or to `i32`, #545): its
     /// operand and that operand's width.
-    index: HashMap<String, (Arg, u32)>,
+    pub(super) index: HashMap<String, (Arg, u32)>,
     /// Each pointer at a run-time index: array, the byte offset it steps
     /// from, its step in bytes, index, index width.
-    at_index: HashMap<String, (usize, u32, u32, Arg, u32)>,
+    pub(super) at_index: HashMap<String, (usize, u32, u32, Arg, u32)>,
     /// The arrays a run-time index reads.
     indexed: Vec<usize>,
     /// The run-time load or store the last line read, for the reader to
@@ -222,7 +221,7 @@ pub(crate) struct Reader<'a> {
     /// array.
     arrays: Vec<ArrayRead>,
     /// Each pointer: array and byte offset.
-    ptrs: HashMap<String, (usize, u32)>,
+    pub(super) ptrs: HashMap<String, (usize, u32)>,
     /// Each load: the word (array, offset), its width and its name.
     loads: Vec<((usize, u32), u32, String)>,
     /// The current block's stores: word, width, value.
@@ -234,7 +233,7 @@ pub(crate) struct Reader<'a> {
     /// Placed read-only slice parameters.
     slices: Vec<crate::llvm_slice::Slice>,
     /// The module's target (#511): the type of an index.
-    target: Option<Target>,
+    pub(super) target: Option<Target>,
 }
 
 impl<'a> Reader<'a> {
@@ -252,23 +251,6 @@ impl<'a> Reader<'a> {
             slice_opts,
             target: Some(target),
             ..Reader::default()
-        }
-    }
-
-    /// The index type's text after it in operand `k` (`i64 4` as `4` on
-    /// x86-64), if `k` is of that type.
-    fn sized<'k>(&self, k: &'k str) -> Option<&'k str> {
-        self.target?.sized(k)
-    }
-
-    /// The run-time index `%k` of a `getelementptr` and its width: on
-    /// x86-64 a `zext` to `i64` read as one; on a 32-bit target a `zext`
-    /// to `i32` read as one ([`crate::llvm_index_zext`], #545), else (#511)
-    /// the word `%k` itself.
-    fn index_of(&self, k: &str) -> Option<(Arg, u32)> {
-        match (self.index.get(k), self.target.map(Target::bits)) {
-            (None, Some(32)) => Some((Arg::Local(k.to_string()), 32)),
-            (at, _) => at.cloned(),
         }
     }
 
@@ -292,7 +274,7 @@ impl<'a> Reader<'a> {
         Ok(w)
     }
 
-    fn is_slice(&self, a: usize) -> bool {
+    pub(super) fn is_slice(&self, a: usize) -> bool {
         self.slices.iter().any(|s| s.ptr == self.arrays[a].0)
     }
 
@@ -332,17 +314,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Is `%n` the index of a `getelementptr` of the module? Only such a
-    /// `zext` to `i64` is read here; any other is left to the line reader,
-    /// which refuses `i64`.
-    fn gep_reads(&self, n: &str) -> bool {
-        let want = format!("{} %{n}", self.target.map_or("", Target::usize_type));
-        self.body
-            .lines()
-            .any(|l| l.contains(" getelementptr ") && split_top(l).iter().any(|t| t.trim() == want))
-    }
-
-    fn pointer(&mut self, t: &str) -> Result<Option<(usize, u32)>, String> {
+    pub(super) fn pointer(&mut self, t: &str) -> Result<Option<(usize, u32)>, String> {
         let Some(n) = t.trim().strip_prefix("ptr ").map(str::trim) else {
             return Ok(None);
         };
@@ -382,105 +354,8 @@ impl<'a> Reader<'a> {
         tail: &str,
     ) -> Result<bool, String> {
         match op {
-            "zext"
-                if (tail.trim_end().ends_with(" to i64")
-                    && self.target.map(Target::bits) == Some(64)
-                    && name.is_some_and(|n| self.gep_reads(n)))
-                    || part_of_access(self.body, name, tail, self.target) =>
-            {
-                let (src, _) = tail.trim_end().rsplit_once(" to ").ok_or("zext type")?;
-                let src = src.strip_prefix("nneg ").unwrap_or(src).trim();
-                let (ty, v) = src.split_once(' ').ok_or("zext operand")?;
-                let w = width(ty)?;
-                let n = name.ok_or("a zext of no value")?;
-                self.index.insert(n.to_string(), (arg(v.trim(), w)?, w));
-                Ok(true)
-            }
-            "getelementptr" => {
-                let ps = split_top(tail);
-                let ty = ps
-                    .first()
-                    .and_then(|s| s.split_whitespace().last())
-                    .unwrap_or_default();
-                let stride = match ty {
-                    "i8" => Some(1),
-                    _ => ps
-                        .first()
-                        .and_then(|s| s.rsplit_once('['))
-                        .and_then(|(_, t)| t.strip_suffix(" x i8]"))
-                        .and_then(|s| s.trim().parse::<u32>().ok()),
-                };
-                if let Some((a, off, step, idx, from)) = ps
-                    .get(1)
-                    .and_then(|p| p.trim().strip_prefix("ptr %"))
-                    .and_then(|q| self.at_index.get(q.trim_matches('"')).cloned())
-                {
-                    let c = ps
-                        .get(2)
-                        .and_then(|k| self.sized(k))
-                        .and_then(|k| k.trim().parse::<u32>().ok());
-                    let off = match (ps.len(), stride, c, name) {
-                        (3, Some(s), Some(c), Some(_)) => {
-                            s.checked_mul(c).and_then(|d| off.checked_add(d))
-                        }
-                        _ => None,
-                    }
-                    .ok_or_else(|| {
-                        format!(
-                            "a pointer into array `{}` at two run-time indexes or 2^32 bytes",
-                            ps[1]
-                        )
-                    })?;
-                    self.at_index.insert(
-                        name.unwrap_or_default().to_string(),
-                        (a, off, step, idx, from),
-                    );
-                    return Ok(true);
-                }
-                let Some(at) = (match ps.get(1) {
-                    Some(p) => self.pointer(p)?,
-                    None => None,
-                }) else {
-                    return Ok(false);
-                };
-                let ix = ps
-                    .get(2)
-                    .and_then(|k| self.sized(k)?.strip_prefix('%'))
-                    .map(|k| k.trim_matches('"'));
-                let bits = self.target.map_or(64, Target::bits);
-                let dynamic = ix.and_then(|k| self.index_of(k)).or_else(|| {
-                    ix.filter(|_| self.is_slice(at.0))
-                        .map(|k| (Arg::Local(k.to_string()), bits))
-                });
-                // a step of one word of 8, 16 or 32 bits, from any byte
-                if let (Some((x, w)), Some(s @ (1 | 2 | 4)), 3, Some(n)) =
-                    (dynamic, stride, ps.len(), name)
-                {
-                    self.at_index.insert(n.to_string(), (at.0, at.1, s, x, w));
-                    return Ok(true);
-                }
-                let k = ps
-                    .get(2)
-                    .and_then(|k| self.sized(k))
-                    .and_then(|k| k.trim().parse::<u32>().ok());
-                match (ps.len(), stride, k, name) {
-                    (3, Some(s), Some(k), Some(n)) => {
-                        let off =
-                            s.checked_mul(k)
-                                .and_then(|d| at.1.checked_add(d))
-                                .ok_or(format!(
-                                    "a pointer into array `{}` at 2^32 bytes or more",
-                                    ps[1]
-                                ))?;
-                        self.ptrs.insert(n.to_string(), (at.0, off));
-                        Ok(true)
-                    }
-                    _ => Err(format!(
-                        "a pointer into array `{}` this reading does not take (a run-time index?)",
-                        ps[1]
-                    )),
-                }
-            }
+            "zext" => self.zext(name, tail),
+            "getelementptr" => self.gep(name, tail),
             "load" => {
                 let ps = split_top(tail);
                 let indexed = ps

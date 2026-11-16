@@ -76,6 +76,7 @@ mod llvm_lex_line;
 mod llvm_line;
 pub mod llvm_low64;
 pub mod llvm_mem;
+mod llvm_mem_index;
 mod llvm_names;
 mod llvm_ops;
 mod llvm_panic;

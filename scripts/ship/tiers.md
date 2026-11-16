@@ -97,13 +97,15 @@ place of §15's seconds:
   size` on the base commit divided by CI job 10318's 26.17 s in the same
   hour) or per-binary scaling against CI job 10318 (`tier1-20261114T183153Z`
   = 293.36 s sum / 297 s wall; `tier2-20261114T183651Z` = 206.61 s).
-- **Reference seconds and wall time, for information only** (2026-11-15,
+- **Reference seconds and wall time, for information only** (2026-11-16,
   host msigaming-wsl, `--test-threads=6`, after the build step). Reference
-  seconds normalize local wall time against CI job 10318 because host
-  speed varies 2x–3x across days (`tier1-20261114T183153Z.log`: 297 s;
-  `tier2-20261114T183651Z.log`: 206.61 s). Tier 1 times are divided by the
-  same-hour speed factor `f = size_today / 26.17` (`recant-backend --test
-  size` against CI's 26.17 s), and Tier 2 times are scaled by job
-  10318's Tier 2 / local-main ratio (`206.61 / wall_main`): on
-  `origin/main` (`31d9130`, `f = 5.10 / 26.17 = 0.1949`) Tier 1 94.32 s
-  (308.24 CI-10318 ref s) / Tier 2 80.80 s (206.61 CI-10318 ref s).
+  seconds normalize local wall time on msigaming-wsl against CI job
+  10318 (`tier1-20261114T183153Z.log`: 293.36 s binary sum / 297 s wall;
+  `tier2-20261114T183651Z.log`: 206.61 s) because host speed varies
+  2x–3x across days. Each Tier 1 binary is scaled by CI job 10318's
+  ratio `ci_b / main_b` (or divided by the same-hour `f = size_today /
+  26.17` for binaries added after job 10318), and Tier 2 is scaled by
+  `206.61 / wall_main` (`2.5571`): on `origin/main` (`31d9130`, `f = 5.10 /
+  26.17 = 0.1949`) Tier 1 94.32 s (308.24 ref s) / Tier 2 80.80 s (206.61
+  ref s); after `#526` Tier 1 39.07 s (107.29 ref s) / Tier 2 128.47 s
+  (328.50 ref s).

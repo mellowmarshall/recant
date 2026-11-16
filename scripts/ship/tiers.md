@@ -109,3 +109,43 @@ place of §15's seconds:
   26.17 = 0.1949`) Tier 1 94.32 s (308.24 ref s) / Tier 2 80.80 s (206.61
   ref s); after `#526` Tier 1 39.07 s (107.29 ref s) / Tier 2 128.47 s
   (328.50 ref s).
+
+## The audit tier (#551)
+
+A named opt-in tier: the cross-check of the two lift certificates, which
+CI does not run (it needs Z3, and CI hosts are not required to have it).
+It ran in no tier before #551, and a disagreement stayed unseen on main
+from #202 to #551 (`gcd` and `gaps::shift_in_loop`: `lift-struct` proved,
+`lift-sim` refuted; crates/recant-smt/README.md, The loop-top relation's
+two gaps).
+
+- **Command:**
+
+      cargo test -p recant-smt --test backend_audit -- --ignored --nocapture lift_sim_certificates_agree_with_the_structural_check
+
+- **Its rule:** no function is proved by one certificate and refuted by
+  the other; the disagreements must be 0. A function leaves the
+  comparison (`SLOW_LIFT_SIM`) only with a written reason and its solver
+  answers.
+- **When it runs:** a PR that changes
+  `crates/recant-smt/src/{sim_lift,lift_struct*,lift_loop,lift_marks,llvm_summary,rmir*}.rs`
+  or `crates/recant-lift/src/{inplace,relation,unroll}.rs` runs it and
+  records its tally in the PR body; the last run is recorded here.
+- **Its time** (host logan-MS-7C56, 6 threads, `RECANT_CERT_HELPERS=3`,
+  after the build step): 16.4 s on a warm cache; 508.8 s on a cold one
+  (an empty cache, `RECANT_TOOLS` at a directory with the pinned Z3 only).
+- **Last run:** 2026-11-16, the #551 branch at 430026e (warm and cold):
+  41 functions compared; 37 proved/proved, 3 proved/undecided
+  (`gcd_euclid`, `isqrt_newton`, `kernels::ops_signed`: `lift-sim`
+  undecided at the attempt limit), 1 undecided/refuted
+  (`gaps::wrong_bound`, refuted by `lift-sim`'s bound claim);
+  **0 disagreements**. Left out: `fix16_div` (`SLOW_LIFT_SIM`).
+- The other tests of `backend_audit` (the whole-function backend and lift
+  certificates, the gaps fixture's whole-run forms) are the audit run of
+  the structural backend check (above); together the binary takes about
+  37 minutes on a warm cache. Their last run (#551):
+  `whole_function_backend_certificates_agree_with_the_structural_check`
+  fails: the whole-function `backend` certificate of `lifted
+  kernels::ops_signed` is undecided (`sat, unknown`) where the test asks
+  for proved; the other 3 pass. The run was on the #551 branch, which
+  changes no backend code; main was not run (#525).

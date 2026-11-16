@@ -26,6 +26,8 @@ pub mod llvm;
 pub(crate) mod local;
 pub mod low64;
 pub mod memory;
+mod memory_index;
+mod memory_layout;
 pub mod ops;
 pub mod panic;
 pub mod parse;

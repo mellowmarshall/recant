@@ -1,0 +1,114 @@
+//! The lifter's table of arrays, touched words, and data-memory layout
+//! (#360, #361, #387), called by [`crate::parse`] and [`crate::parse_ret`]
+//! through [`Reading::ret`] and [`Reading::finish`].
+//!
+//! Each returning block stores the same words, each once (`Reading::ret`).
+//! `Reading::finish` assigns each array's base word in the data memory,
+//! places shadows (`crate::store`), checks that no run-time-indexed array
+//! is stored without a shadow and no word is loaded twice, and orders the
+//! touched words by array and byte offset.
+
+use crate::error::Error;
+use crate::llvm::Operand;
+use crate::memory::{Array, Memory, Read, Reading, Store, Word};
+use crate::parse::Reader;
+
+impl<'a> Reading<'a> {
+    /// The stores of a block that returns, as result words in word order
+    /// (their widths and values); every block that returns must store the
+    /// same words, each once.
+    pub(crate) fn ret(
+        &mut self,
+        r: &Reader,
+        line: usize,
+        stores: &[Store],
+    ) -> Result<(Vec<u32>, Vec<Operand>), Error> {
+        let mut st = stores.to_vec();
+        st.sort_by_key(|(a, off, ..)| (*a, *off));
+        let words: Vec<(usize, u32)> = st.iter().map(|(a, off, ..)| (*a, *off)).collect();
+        if words.windows(2).any(|p| p[0] == p[1]) {
+            return Err(r.unsupported(line, "a word stored twice".into()));
+        }
+        if self.stored.get_or_insert_with(|| words.clone()) != &words {
+            return Err(r.unsupported(line, "two returns that store different words".into()));
+        }
+        Ok(st.into_iter().map(|(_, _, w, v, _)| (w, v)).unzip())
+    }
+
+    /// The memory the function reads and writes, and its input parameters
+    /// for the touched words (appended to the integer ones); `None` when it
+    /// has no array.
+    pub(crate) fn finish(self, r: &Reader) -> Result<Option<Read>, Error> {
+        if self.arrays.is_empty() {
+            return Ok(None);
+        }
+        let mut arrays = Vec::new();
+        let mut base = 0u32;
+        for (param, bytes, width, init) in &self.arrays {
+            let width = width.unwrap_or(32);
+            let a = Array {
+                param: param.clone(),
+                bytes: *bytes,
+                width,
+                base,
+                init: init.as_ref().map(|b| crate::table::words(b, width)),
+                shadow: None,
+            };
+            base = base
+                .checked_add(a.len())
+                .ok_or_else(|| r.unsupported(0, "data memory reaches 2^32 words".into()))?;
+            arrays.push(a);
+        }
+        crate::store::shadows(r, &mut arrays, &self.written, &self.fixed, base)?;
+        arrays
+            .iter()
+            .filter(|a| a.shadow.is_some())
+            .try_fold(base, |acc, a| acc.checked_add(a.len()))
+            .ok_or_else(|| r.unsupported(0, "data memory reaches 2^32 words".into()))?;
+        let mut stored = self.stored.unwrap_or_default();
+        crate::store::words(&arrays, &mut stored);
+        for (a, _) in stored.iter().filter(|(a, _)| arrays[*a].shadow.is_none()) {
+            let read_at = self.read_at.iter().find(|(b, _)| b == a);
+            if let Some((_, line)) = read_at {
+                return Err(r.unsupported(
+                    *line,
+                    format!(
+                        "a run-time index into `%{}`, which the function stores",
+                        arrays[*a].param
+                    ),
+                ));
+            }
+        }
+        let mut touched: Vec<(usize, u32, u32, String, bool)> = Vec::new();
+        for (a, off, w, name, line) in &self.loads {
+            if touched.iter().any(|t| (t.0, t.1) == (*a, *off)) {
+                return Err(r.unsupported(
+                    *line,
+                    format!(
+                        "a word loaded twice (byte {off} of `%{}`)",
+                        arrays[*a].param
+                    ),
+                ));
+            }
+            touched.push((*a, *off, *w, name.clone(), stored.contains(&(*a, *off))));
+        }
+        for (a, off) in &stored {
+            if !touched.iter().any(|t| (t.0, t.1) == (*a, *off)) {
+                let w = arrays[*a].width;
+                touched.push((*a, *off, w, format!("{}@{off}", arrays[*a].param), true));
+            }
+        }
+        touched.sort_by_key(|t| (t.0, t.1));
+        let params = touched.iter().map(|t| (t.3.clone(), t.2)).collect();
+        let words = touched
+            .into_iter()
+            .map(|(array, off, w, name, stored)| Word {
+                array,
+                index: off / (w / 8),
+                name,
+                stored,
+            })
+            .collect();
+        Ok(Some((Memory { arrays, words }, params)))
+    }
+}

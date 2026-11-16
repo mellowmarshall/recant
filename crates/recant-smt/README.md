@@ -4667,8 +4667,11 @@ product never takes an answer from the lock.
 **The tool** (`recant-certs-lock`, in this crate). A refusal prints at
 most 10 lines and names its full log, under `certs-lock/` beside the
 binary (`target/debug/certs-lock/`). Each suite run of `write` and
-`verify` has a hang guard of 7,200 s (`timeout`) and writes its whole
-output to a log there.
+`verify` goes through `runlog` (PLAYBOOK §1.1, #568) under a hang guard
+of 7,200 s (`timeout`): its whole output is in the host's runs directory
+(`<host root>/runs/recant/certs-lock-<mode>-<suite>-<time>.log`), and
+`runlog` prints the log's path. With no `runlog` on PATH the tool refuses
+and writes nothing.
 
 - `write` (needs Z3): runs the recorded suites with a recording handle
   (the cache answers what it holds, the solver the rest) and writes the

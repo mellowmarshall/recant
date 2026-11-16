@@ -4470,8 +4470,8 @@ lemmas; the run encoders now use what those lemmas prove.
   targets), RV32IM `qconv::Conv2dParams::output_size`, `lift-sim` of
   `suite::arith::gcd_euclid`, `isqrt_newton`, `modexp16` and of the 4
   `adler32` copies. No `lift-struct` or `lift-mem` query changes, and no
-  certificate of a function without a chain. 58 prove; `gcd_euclid` and
-  `isqrt_newton` `lift-sim` stay undecided at their claim 0, the
+  certificate of a function without a chain. 56 prove; `gcd_euclid` and
+  `isqrt_newton` `lift-sim` (both targets) stay undecided at claim 0, the
   LLVM-only bound (`not beyond`), as on main (the PR's table).
 - **New proved claims**: RV32IM `ops_divide` `lift-sim` (rlimit 1,355,213)
   and `lift` (3,585,869); RV32IM `adler32::update` and `::checksum`

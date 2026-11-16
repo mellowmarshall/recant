@@ -73,7 +73,8 @@ fn check_lift_sim_queries(items: &[(String, Lifted)]) -> usize {
         let parts = cert_split::split(x).expect("one check per claim");
         let checks = x.query.matches("(check-sat)").count();
         assert_eq!(parts.len() + 1, checks, "{}", x.name);
-        for p in &parts {
+        for i in 0..parts.len() {
+            let p = parts.part(i);
             assert_eq!(p.query.matches("(check-sat)").count(), 2, "{}", x.name);
             assert!(!p.query.contains("(push)"), "{}", x.name);
         }
@@ -106,6 +107,49 @@ fn lift_simulation_queries_sample_builds_and_repeats() {
         .collect();
     assert!(!items.is_empty());
     check_lift_sim_queries(&items);
+}
+
+/// A part is formed when it is asked for (#552), and its text is byte for
+/// byte the merged query with every other claim's `(push)` .. `(pop)`
+/// taken out, and its own `(push)` and `(pop)`: the premises, its claim
+/// negated, `(check-sat)`. So its cache key is that text's. On the real
+/// `lift-sim` certificate of `ops_loops` (no solver).
+#[test]
+fn a_part_is_the_merged_query_with_its_claim_alone() {
+    let ir_text = ir::ir_host();
+    let sym = llvm_ir::defines(ir_text)
+        .into_iter()
+        .find(|s| demangled(s) == "kernels::ops_loops")
+        .expect("ops_loops");
+    let l = recant_lift::lift(ir_text, &sym).expect("lifted");
+    let f = llvm_ir::read(ir_text, &sym).expect("read");
+    let cert = sim_lift::lift(&f, &l, "ops_loops").expect("built");
+    let parts = cert_split::split(&cert).expect("one check per claim");
+    // the claims' blocks, read apart from `cert_split`
+    let reset = cert.query.find("(reset)\n").expect("a reset");
+    let at = reset + cert.query[reset..].find("(push)\n").expect("a claim");
+    let blocks: Vec<&str> = cert.query[at..].split_inclusive("(pop)\n").collect();
+    assert!(blocks.len() >= 2, "{} claims", blocks.len());
+    assert_eq!(parts.len(), blocks.len());
+    let cache = Cache::at(
+        &std::env::temp_dir().join("recant-552-never-made"),
+        &recant_smt::solver::pin(),
+    );
+    for (i, b) in blocks.iter().enumerate() {
+        let alone = b
+            .strip_prefix("(push)\n")
+            .and_then(|b| b.strip_suffix("(pop)\n"));
+        let plain = format!("{}{}", &cert.query[..at], alone.expect("one block"));
+        let part = parts.part(i);
+        assert_eq!(part.query, plain, "part {i}");
+        let key = |q: &str| cache.key(q, ATTEMPT_RLIMIT);
+        assert_eq!(key(&part.query), key(&plain), "part {i}");
+        assert_eq!(
+            (part.name, part.inputs),
+            (cert.name.clone(), cert.inputs.clone())
+        );
+        assert!(part.lemmas.is_empty() && part.refine.is_none());
+    }
 }
 
 /// The lifted function `path` and its LLVM function.
@@ -148,7 +192,7 @@ fn same_as_merged(what: &str, cert: &Certificate) -> Outcome {
         // the first refuted claim: the split part's index, and the merged
         // query's first `sat` after its premises
         let parts = cert_split::split(cert).expect("split");
-        let at = parts.iter().position(|p| p.query == split.query);
+        let at = (0..parts.len()).position(|i| parts.part(i).query == split.query);
         let kept = cache.lookup(&cert.query, ATTEMPT_RLIMIT).expect("kept");
         let answers = cert_cache_entry::statuses(&kept).expect("answers");
         let first = answers.iter().skip(1).position(|a| a == "sat");

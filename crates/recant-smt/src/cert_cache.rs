@@ -224,12 +224,17 @@ impl Cache {
     /// query in this cache ([`cert_par::one_at_a_time`]); a thread that
     /// waited for it reads the output it kept. A replay handle
     /// (`Z3::replay`) answers from the certificates lock and never reads
-    /// the cache; a handle that records writes the query's row
+    /// the cache (a recording replay, `Z3::replay_recording`, also writes
+    /// the row it read); a handle that records writes the query's row
     /// (`crate::cert_lock_record`), and in the verify run asks the solver
     /// again, with no kept output.
     pub fn output(&self, z3: &Z3, query: &str, rlimit: u64) -> Result<Answer, String> {
         if let Some(lock) = z3.replaying() {
-            return lock.output(query, rlimit).map(kept);
+            let out = lock.output(query, rlimit)?;
+            if let Some(rec) = z3.recorder() {
+                rec.asked(query, rlimit, &out);
+            }
+            return Ok(kept(out));
         }
         let ans = self.solved(z3, query, rlimit)?;
         if let Some(rec) = z3.recorder() {

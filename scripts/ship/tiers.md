@@ -138,10 +138,32 @@ two gaps).
   `UNDECIDED_BACKEND` and `SLOW_LIFT_SIM`) are checked on the recorded
   answers on every ship, and `scripts/generate/all.sh --check` checks the
   lock's rules (the audit's rule among them) with no solver.
+- **The reproduction (#562), in `scripts/generate/all.sh --check`** (the
+  `generations` gate), not in a tier: the recorded suites run again
+  against `certs.lock` with a replay that records
+  (`recant-certs-lock certs.lock --check`), and the lock they write must
+  be the committed one, byte for byte. Everything but the solver's
+  outputs is made again from the source: a stale row, a missing row, a
+  changed key, status, lemma, part or order fails it, also when the
+  rules hold. It takes about 20 s with the test binaries built (32 s on
+  logan-MS-7C56 with a 14 s test compile). It is not a test, so it has
+  no `recant_meter` budget; the Tier 2 budgets and limits are unchanged.
+  It is not in Tier 2 because a whole-file comparison needs every
+  recorded test to finish first, and the test harness has no step after
+  its last test (the 8 bodies run in 2 test binaries, in parallel).
+  Without `--check`, `all.sh` writes the lock when the pinned Z3 is
+  present; with no Z3 it writes nothing, says so, and runs the
+  reproduction (exit 0 only when the lock is reproduced).
 - **What CI does not prove.** That a recorded answer is Z3's: CI proves
-  that the texts it builds are the texts that were answered, and that the
-  tests accept the recorded answers. `recant-certs-lock verify`, with
-  Z3, asks the solver again for every row.
+  that the texts it builds are the texts that were answered, that the
+  tests accept the recorded answers, and that the lock is what the suites
+  record now. `recant-certs-lock verify`, with Z3, asks the solver again
+  for every row (2,526 s). If Z3 were a required tool on every CI host
+  (the owner's open choice on #1), `all.sh --check` would run the record
+  run of `write` with the cache there and compare, instead of the
+  reproduction (21 s on a warm cache, about 2,526 s on a cold one); a
+  bounded part of `verify` needs each row's time or spent
+  rlimit in the lock first (open, #562).
 - **The writer** (needs Z3; the cache answers what it holds):
 
       cargo run --locked -p recant-smt --bin recant-certs-lock -- write

@@ -1,7 +1,8 @@
 //! The certificates lock (#556; crate README, The certificates lock),
 //! with no solver: its format, the rules on its rows, the replay handle
-//! (a miss is an error; it runs no solver), the ratchet, and that only
-//! test support and the lock tool make a replay or a recording handle.
+//! (a miss is an error; it runs no solver), the recording replay of the
+//! reproduction (#562), the ratchet, and that only test support and the
+//! lock tool make a replay or a recording handle.
 
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::cert_cache::Cache;
@@ -9,6 +10,7 @@ use recant_smt::cert_lock::{
     self, CertRow, Lock, MAX_VALUES, Replay, Status, cut, hash, parse, render, solver_line,
 };
 use recant_smt::cert_lock_ratchet::{drops, judge};
+use recant_smt::cert_lock_record::{Recorder, differences, merge};
 use recant_smt::cert_lock_rules::{check, disagreements};
 use recant_smt::solver::{ATTEMPT_RLIMIT, LONG_RLIMIT, Z3};
 use std::sync::Arc;
@@ -140,6 +142,86 @@ fn the_replay_answers_from_the_lock_and_a_changed_text_fails() {
     assert!(Replay::of(&stale).is_err(), "a lock of another solver");
 }
 
+/// The lock a recording replay of `text` writes (the reproduction of
+/// #562, on one certificate): the rows of a run of `cert_of(QUERY)`.
+fn reproduced(text: &str, dir: &str) -> Result<String, String> {
+    let dir = std::env::temp_dir().join(format!("recant-repro-{dir}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a temporary dir");
+    let rec = Recorder::new(&dir, "t", "x86_64", false).expect("a recorder");
+    let z3 = Z3::replay_recording(Arc::new(Replay::of(text)?), Arc::new(rec));
+    let cache = Cache::at(
+        std::path::Path::new("/nonexistent/recant-cert-cache"),
+        "none",
+    );
+    let out = cert::prove_in(&z3, &cache, &cert_of(QUERY), ATTEMPT_RLIMIT)
+        .and_then(|v| {
+            assert_eq!(v.outcome, Outcome::Proved);
+            assert!(
+                z3.run_for(QUERY, ATTEMPT_RLIMIT).is_err(),
+                "it runs no solver"
+            );
+            merge(&dir)
+        })
+        .map(|l| render(&l));
+    std::fs::remove_dir_all(&dir).ok();
+    out
+}
+
+/// The recording replay (#562): it answers from the lock, records the
+/// rows of the run, and writes again the lock it replays, byte for byte;
+/// a stale query row, a removed certificate row and two rows swapped are
+/// each a difference; a query with no row is an error, never an answer.
+#[test]
+fn a_recording_replay_writes_again_the_lock_it_replays() {
+    // the committed lock of this run: the rows the record writes
+    let seed = render(&lock_of("sat\nunsat\n", Status::Proved));
+    let kept = reproduced(&seed, "seed").expect("recorded");
+    assert_eq!(reproduced(&kept, "again").expect("replayed"), kept);
+    assert_eq!(differences(&kept, &kept), Vec::<String>::new());
+    let lines: Vec<&str> = kept.lines().collect();
+    let q = lines
+        .iter()
+        .position(|l| l.starts_with("Q\t"))
+        .expect("a query row");
+    let c = lines
+        .iter()
+        .position(|l| l.starts_with("C\t"))
+        .expect("a certificate row");
+    let join = |ls: &[&str]| ls.iter().map(|l| format!("{l}\n")).collect::<String>();
+    // a stale query row: a copy of the row under another hash
+    let stale = lines[q].replacen(&hash(QUERY), &hash("stale"), 1);
+    let mut more = lines.clone();
+    more.insert(q + 1, &stale);
+    // a certificate row removed; two rows swapped
+    let mut less = lines.clone();
+    less.remove(c);
+    let mut swapped = lines.clone();
+    swapped.swap(q, c);
+    for (what, text) in [
+        ("stale", join(&more)),
+        ("removed", join(&less)),
+        ("swapped", join(&swapped)),
+    ] {
+        assert_ne!(text, kept, "{what}");
+        let now = reproduced(&text, what).expect("replayed");
+        assert_eq!(now, kept, "{what}: the run records what the source asks");
+        assert!(!differences(&text, &now).is_empty(), "{what}: a difference");
+    }
+    // a changed certificate row alone is a difference too (not only queries)
+    let status = lines[c].replacen("\tproved\t", "\tundecided\t", 1);
+    assert_ne!(status, lines[c], "{}", lines[c]);
+    let mut edited = lines.clone();
+    edited[c] = &status;
+    assert!(!differences(&join(&edited), &kept).is_empty());
+    // a query with no row: an error naming the writer, never an answer
+    let empty = render(&Lock {
+        solver: solver_line(),
+        ..Lock::default()
+    });
+    let e = reproduced(&empty, "miss").expect_err("a miss");
+    assert!(e.contains("no row") && e.contains(cert_lock::WRITE), "{e}");
+}
+
 #[test]
 fn a_proved_row_that_drops_needs_a_declared_line() {
     let base = lock_of("sat\nunsat\n", Status::Proved);
@@ -170,6 +252,7 @@ fn only_test_support_and_the_lock_tool_make_a_replay_or_recording_handle() {
     ];
     let names = [
         "Z3::replay",
+        "replay_recording",
         ".recording(",
         "Recorder::new",
         "RECANT_CERT_LOCK",

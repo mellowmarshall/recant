@@ -129,6 +129,10 @@ pub(crate) struct Known {
     /// `(op, h, k)` to `w` when [`Known::update_in`] defined `w` as `h op
     /// k`: the same definition again is `w` (#449).
     made: HashMap<(char, String, String), String>,
+    /// The guard and the word of a division chain's effect
+    /// ([`crate::rmir_div`]) for the next word [`Known::define`] makes: it
+    /// is `ite(guard, word, h op k)`.
+    pub(crate) wrap: Option<(String, String)>,
 }
 
 impl Known {
@@ -170,7 +174,11 @@ impl Known {
     /// A new word `h op k` defined in `s`, kept so that the update undoing
     /// it folds back.
     fn define(&mut self, s: &mut Script, op: UpdateOp, h: &str, k: &str) -> String {
-        let w = s.define("w", Sort::Bv(32), &update(op, h, k));
+        let term = match self.wrap.take() {
+            Some((g, effect)) => crate::smtlib::ite(&g, &effect, &update(op, h, k)),
+            None => update(op, h, k),
+        };
+        let w = s.define("w", Sort::Bv(32), &term);
         self.undo
             .insert((tag(undoing(op)), w.clone(), k.to_string()), h.to_string());
         w

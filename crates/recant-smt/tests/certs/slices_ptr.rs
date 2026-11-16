@@ -417,8 +417,12 @@ exit:
             }
         }
     }
-    for func in ["suite::adler32::update", "suite::adler32::checksum"] {
-        let cap = 1u32;
+    // at capacity 2 and 3 the claim's case can occur (#548): its two `urem`
+    // chains run as their effect (`rmir_div`); main left it undecided
+    for (func, cap) in ["suite::adler32::update", "suite::adler32::checksum"]
+        .into_iter()
+        .flat_map(|f| [1u32, 2, 3].map(|c| (f, c)))
+    {
         let tag = format!("{func}@{cap}");
         let (f, l) = both_with(suite::ir(), func, &[("data.0", cap)]);
         let c_sim = sim_lift::lift(&f, &l, &tag).expect("lift-sim");

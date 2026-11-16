@@ -88,6 +88,7 @@ impl St<'_> {
             }
             _ => m,
         };
+        let mut chain: Option<(Vec<Stmt>, Expr)> = None;
         match &m.template {
             Template::Expr(e) => {
                 let e = lift_rules::subst(e, &|x| map.get(x).cloned());
@@ -149,6 +150,11 @@ impl St<'_> {
                     ));
                 }
                 *at += want.len();
+                if !fwd.is_empty() {
+                    // the chain and its divisor, as this instance states them
+                    let b = lift_rules::placeholders(&m.args).remove(1).e;
+                    chain = Some((fwd, lift_rules::subst(&b, &to)));
+                }
             }
             Template::Load(base) => {
                 let eff_len = match &i.kind {
@@ -183,7 +189,18 @@ impl St<'_> {
             }
             _ => lift_rules::lemmas(i, &m),
         };
-        for c in lemmas.map_err(|e| format!("`%{name}`: {e}"))? {
+        let lemmas = lemmas.map_err(|e| format!("`%{name}`: {e}"))?;
+        if let Some((steps, divisor)) = chain {
+            // the lemmas of the same `Matched` value whose template the
+            // steps are (`lift_div::lemmas`, through `lift_rules::lemmas`)
+            self.chains.push(crate::rmir_div::Chain {
+                steps,
+                divisor,
+                width: i.width,
+                lemmas: lemmas.clone(),
+            });
+        }
+        for c in lemmas {
             self.lemmas.entry(c.query.clone()).or_insert(c);
         }
         p.written.insert(t.clone());

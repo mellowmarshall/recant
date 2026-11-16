@@ -51,7 +51,7 @@ use crate::llvm_bv::LlvmError;
 use crate::llvm_ir::Func;
 use crate::llvm_walk;
 use crate::machine::Mem;
-use crate::rmir::{self, EncodeError, Run, Start, Target};
+use crate::rmir::{EncodeError, Run, Start, Target};
 use crate::smtlib::{Script, and, app, eq, lit, not, zext};
 use recant_lift::{Contract, Lifted};
 use recant_mir::ir::Dir;
@@ -68,6 +68,9 @@ pub struct Io<'a> {
     pub contract: Contract,
     /// The stated read-only slice capacities.
     pub slices: &'a [recant_lift::Slice],
+    /// The lift, whose division chains run as their effect
+    /// ([`crate::rmir_div`]); none: every chain runs as its code.
+    pub lifted: Option<&'a Lifted>,
 }
 
 impl<'a> Io<'a> {
@@ -78,6 +81,7 @@ impl<'a> Io<'a> {
             outputs: &l.outputs,
             contract: l.contract,
             slices: &l.slices,
+            lifted: Some(l),
         }
     }
 }
@@ -135,12 +139,31 @@ pub(crate) fn io_rule(f: &Func, io: &Io, vars: usize) -> Result<(), String> {
 /// The lift certificate of lifted `main` of `c` with the store and
 /// contract `io` against the LLVM function `f`.
 pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, LiftError> {
-    let cert = lift_words(f, c, io, name)?;
+    let div = io.lifted.and_then(|l| crate::rmir_div::Chains::of(f, l));
+    lift_with(f, c, io, name, div.as_ref())
+}
+
+/// [`lift`], the chains of `div` run as their effect (none: every chain
+/// runs as its code).
+pub fn lift_with(
+    f: &Func,
+    c: &Checked,
+    io: &Io,
+    name: &str,
+    div: Option<&crate::rmir_div::Chains>,
+) -> Result<Certificate, LiftError> {
+    let cert = lift_words(f, c, io, name, div)?;
     // a two-word reading's group lemmas (`crate::lift_two64`)
     crate::lift_two64::attach(f, cert).map_err(|m| LiftError::Refused(format!("{name}: {m}")))
 }
 
-fn lift_words(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, LiftError> {
+fn lift_words(
+    f: &Func,
+    c: &Checked,
+    io: &Io,
+    name: &str,
+    div: Option<&crate::rmir_div::Chains>,
+) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
     let vars = c.module().vars.len();
     io_rule(f, io, vars).map_err(refused)?;
@@ -191,9 +214,9 @@ fn lift_words(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate,
                         size: lit(32, u64::from(msize)),
                     },
                 };
-                rmir::encode_machine(s, c, Target::Main, dir, &start)
+                crate::rmir_div::encode_machine(s, c, (Target::Main, dir), &start, div)
             }
-            _ => rmir::encode(s, c, Target::Main, dir, words),
+            _ => crate::rmir_div::encode(s, c, (Target::Main, dir), words, div),
         }
         .map_err(encoded)
     };
@@ -206,6 +229,7 @@ fn lift_words(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate,
     for (n, t) in llvm.pre.iter().chain(tables.iter().flatten()) {
         s.assert_named(n, t);
     }
+    let lemmas = crate::rmir_div::used(&mut s, div);
     let premises = s.clone();
     // a run past a stated unrolling has no LLVM result here: it fails
     let mut goal = vec![run.ok.clone(), not(&llvm.beyond), not(&llvm.panic)];
@@ -236,9 +260,10 @@ fn lift_words(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate,
         goal.push(b.ok);
         goal.extend(b.store.iter().zip(&start).map(|(a, x)| eq(a, x)));
     }
-    if let Some(stepped) =
+    if let Some(mut stepped) =
         crate::lift_store_steps::cert(f, c, io, name, (&premises, &s, &goal, &llvm.params))
     {
+        stepped.lemmas.extend(lemmas);
         return Ok(stepped);
     }
     // with a run-time store, each goal is checked alone (#423): the
@@ -252,7 +277,7 @@ fn lift_words(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate,
         }
     };
     Ok(Certificate {
-        lemmas: Vec::new(),
+        lemmas,
         claim: Claim::Lift,
         name: name.to_string(),
         query,

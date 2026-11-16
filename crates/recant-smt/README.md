@@ -4345,7 +4345,8 @@ target"). The certificates do not move:
   `UNDECIDED32` with their solver answers: `kernels::ops_signed` `lift`
   (rlimit 100,000,000, `sat, unknown`), `gaps::ops_divide` `lift-sim`
   (100,075,446) and `lift` (100,042,152, `sat, unknown`). The host's
-  suites prove the host's programs of both.
+  suites prove the host's programs of both. (#548 proves `ops_divide`'s
+  two: its division chains run as their effect, the section below.)
 - **Left** (#525): the certificate suites on RV32IM's programs, as twins
   or moved.
 
@@ -4411,3 +4412,84 @@ its index as part of the access: the index is `%b` of `K` bits, and the
 - **Mutants**, each killed by a Tier 1 test (no solver): the uses check
   dropped; the 32-bit check dropped (the host's `zext` to `i32` is then
   read); the index width one too high.
+
+## A division chain run as its effect (#548)
+
+Slice of #51 (an item of #525). On RV32IM, `lift-sim` of `adler32` at
+capacity 1 (claim 13, `sat, unknown` at rlimit 100,015,172 and at the
+long limit), `lift-sim` and `lift` of `gaps::ops_divide` were undecided,
+and on x86-64 `lift-sim` of `adler32` at capacity 2 and 3 (where its
+claim's case can occur) too: each result word passes a restoring
+division chain (`lift_div`) at 32 bits, and Z3 links no such chain to
+`bvudiv`/`bvurem`. The structural check proves each chain by its
+lemmas; the run encoders now use what those lemmas prove.
+
+- **The rule** (`rmir_div`, trusted, its module documentation). The
+  structural check keeps each division chain it matched with its
+  instance's lemmas, both from one `Matched` value
+  (`lift_rules::matched` builds the chain with `lift_div::chain`;
+  `lift_rules::lemmas` / `lift_div::lemmas` build the lemmas).
+  `Chains::of` lowers each chain with the lifter's lowering
+  (`recant_mir::lower`) and reads it by store variable. The run encoder
+  (`rmir`'s `Body`: every `lift-sim` segment, both halves of the
+  whole-run `lift`) takes a run of a block's instructions as a chain
+  only when it is equal to one lowered chain, instruction for
+  instruction. There, the last carry's word is
+  `ite(g, zext(udiv_w(a, b)), chainQ)` and the last take's
+  `ite(g, zext(urem_w(a, b)), chainR)`, with
+  `g = (b != 0) and (a, b < 2^w) and (R0 = Q0 = 0)`, at every occurrence
+  (the uncompute half's too). Outside `g` the chain's terms stay: the
+  encoding is exact. The mirror claims of `lift-sim` (`sim_invert`,
+  R-MIR against R-MIR) keep the code; they proved before.
+- **The trusted argument.** Under `g`: (1) the instance's step and floor
+  lemmas (Z3); (2) the induction over the steps that `lift_div` makes
+  for `lift-struct` (trusted reasoning); (3) for `b != 0` the Euclid
+  quotient and remainder are SMT-LIB's `bvudiv` and `bvurem` (unsigned
+  division is unique; trusted reasoning, pinned by
+  `the_euclid_reading_is_smtlib_division_at_8_bits`). A certificate
+  whose encoding defined a word as an effect carries that chain's
+  lemmas (`Certificate::lemmas`): it is proved only when each is proved
+  in the same run. `cert_split::prove_in` now decides the lemmas first
+  (it refused a certificate with lemmas), and tries the abstract form
+  first for a query with an effect.
+- **The abstract form** (`smtlib::abstract_products`). Only in a query
+  that holds an effect (its mark comment, `rmir_div::MARK`), each
+  `bvudiv`/`bvurem` whose operands are not both literals is an
+  uninterpreted function of its width. Every exact model is an abstract
+  one, so an abstract `unsat` proves, as for the products. `adler32`
+  needs it: its loaded byte is a memory word in R-MIR and `zext(extract)`
+  in LLVM, and only congruence links the two `urem`s.
+- **Trusted lines** (`scripts/lint/size.py`): `rmir_div.rs` +343 (new),
+  `smtlib.rs` +117, `cert_lift.rs` +20, `lift_struct_match.rs` +14,
+  `sim_lift.rs` +12, `cert_split.rs` +12, `rmir_word.rs` +5,
+  `lift_struct.rs` +3, `rmir.rs`, `rmir_segment.rs`, `lift_struct_path.rs`,
+  `lib.rs` +1 each: +530.
+- **Which certificates change**: 60 of 1,169 (the 6 scanned crates, both
+  targets, slices at 8 and `adler32` at 1, 2, 3, 8 and 9): `lift-sim` and
+  `lift` of `gaps::ops_divide`, `ops_divide8`, `panic_divide` (both
+  targets), RV32IM `qconv::Conv2dParams::output_size`, `lift-sim` of
+  `suite::arith::gcd_euclid`, `isqrt_newton`, `modexp16` and of the 4
+  `adler32` copies. No `lift-struct` or `lift-mem` query changes, and no
+  certificate of a function without a chain. 56 prove; `gcd_euclid` and
+  `isqrt_newton` `lift-sim` (both targets) stay undecided at claim 0, the
+  LLVM-only bound (`not beyond`), as on main (the PR's table).
+- **New proved claims**: RV32IM `ops_divide` `lift-sim` (rlimit 1,355,213)
+  and `lift` (3,585,869); RV32IM `adler32::update` and `::checksum`
+  `lift-sim` at capacity 1 (`SIM32` is gone); the host's `adler32`
+  `lift-sim` at capacity 2 and 3 (new cases of
+  `pointer_iterator_slices_and_adler32_are_certified`).
+- **`isqrt` and `icbrt`**: no division chain; their queries do not
+  change, and they stay in `UNDECIDED32`.
+- **Tests** (`tests/certs/lift_div_effect.rs`): Tier 1, main's hashes of
+  6 lifts with no chain on both targets; the effect once per chain
+  occurrence (`ops_divide` both targets, `gcd_euclid`, `adler32`); the
+  5 `lift_div` near misses on the real `panic_divide` not matched (the
+  queries equal those with the matcher off); the guard's premises; the
+  uninterpreted division only with an effect. With Z3: a false step
+  lemma leaves the whole-run `lift` of `ops_divide` `Unknown("lemma …")`.
+- **Left**: `kernels::ops_signed` `lift` on RV32IM (no division: its
+  0/1 selects and its shift are products, uninterpreted in the abstract
+  form; with instances of two `bvmul` lemmas, `t <= 1 -> t*x =
+  ite(t = 1, x, 0)` (rlimit 59,539 alone) and `a * rotl(1, n & 31) =
+  a << (n & 31)` (1,614,626), part 3 proves at 33,831,476; #525).
+

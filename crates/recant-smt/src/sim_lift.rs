@@ -86,6 +86,17 @@ macro_rules! lift_sim_claim {
 /// segment and every block can run. Each claim of a segment or a block is
 /// checked alone ([`crate::cert`]'s `each_check`).
 pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> {
+    lift_with(f, l, name, crate::rmir_div::Chains::of(f, l).as_ref())
+}
+
+/// [`lift`], the chains of `div` run as their effect (none: every chain
+/// runs as its code).
+pub fn lift_with(
+    f: &Func,
+    l: &Lifted,
+    name: &str,
+    div: Option<&crate::rmir_div::Chains>,
+) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
     if f.memory.as_ref().is_some_and(|m| m.written()) && l.contract == Contract::Consume {
         // with no uncompute half, nothing gives the memory back
@@ -139,6 +150,7 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
         mem,
         runs: Vec::new(),
         claims: Vec::new(),
+        div,
     };
     for h in &l.headers {
         let counts: Vec<usize> = (0..h.holds.len())
@@ -206,15 +218,17 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     for (n, t) in &q.pre {
         s.assert_named(n, t);
     }
+    let lemmas = crate::rmir_div::used(&mut s, div);
     let mut premises = s.clone();
     premises.assert_named("every_segment_can_run", &and(&q.runs));
-    if let Some(stepped) =
+    if let Some(mut stepped) =
         crate::lift_store_steps::sim(f, l, name, (&premises, &s, &q.claims, &q.inputs))
     {
+        stepped.lemmas.extend(lemmas);
         return Ok(stepped);
     }
     Ok(Certificate {
-        lemmas: Vec::new(),
+        lemmas,
         claim: Claim::LiftSim,
         name: name.to_string(),
         query: each_check(&premises, &s, &q.claims),
@@ -266,6 +280,8 @@ struct Query<'q> {
     mem: Option<Data>,
     runs: Vec<String>,
     claims: Vec<String>,
+    /// The division chains run as their effect.
+    div: Option<&'q crate::rmir_div::Chains>,
 }
 
 impl Query<'_> {
@@ -452,7 +468,7 @@ impl Query<'_> {
             self.compute,
             (start, &first),
             (&words, rmem.as_ref()),
-            &self.cuts,
+            (&self.cuts, self.div),
         )
         .map_err(|e| refused(e.to_string()))?;
         let llvm = walk(s, self.f, &tag, (block, env, lmem), &self.heads)

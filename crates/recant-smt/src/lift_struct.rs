@@ -72,6 +72,9 @@ pub struct Found {
     pub lemmas: Vec<Certificate>,
     /// Rule instances matched (each emission, with tail duplication).
     pub instances: usize,
+    /// The division chains matched, each with its instance's lemmas
+    /// ([`crate::rmir_div`]).
+    pub chains: Vec<crate::rmir_div::Chain>,
 }
 
 /// Check the lifted `l` against `f` (the reading of the same function):
@@ -124,6 +127,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
             .collect(),
         lemmas: BTreeMap::new(),
         instances: 0,
+        chains: Vec::new(),
         vars: vars.clone(),
         met: Vec::new(),
         bounds,
@@ -202,6 +206,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
     Ok(Found {
         lemmas: st.lemmas.into_values().collect(),
         instances: st.instances,
+        chains: st.chains,
     })
 }
 

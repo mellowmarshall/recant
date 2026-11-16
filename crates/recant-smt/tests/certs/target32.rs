@@ -217,16 +217,6 @@ const UNDECIDED32: &[(&str, Claim, &str)] = &[
         Claim::Lift,
         "the whole-run form is undecided at rlimit 100,000,000 (sat, unknown)",
     ),
-    (
-        "gaps::ops_divide",
-        Claim::LiftSim,
-        "undecided at rlimit 100,075,446; its lift-struct proves (RV32IM's program is not the host's)",
-    ),
-    (
-        "gaps::ops_divide",
-        Claim::Lift,
-        "the whole-run form is undecided at rlimit 100,042,152 (sat, unknown)",
-    ),
 ];
 
 /// The fixture's deliberate near miss, as on the host (`gaps.rs`
@@ -417,27 +407,14 @@ fn the_rv32im_two_word_sub_reads_and_its_near_misses_are_refused() {
     }
 }
 
-/// Why the RV32IM `lift-sim` of `adler32::update` and `adler32::checksum`
-/// at capacity 1 is built, not run (#536): it is undecided. 39 of its 40
-/// claims prove (the most: rlimit 40,892). Claim 13, the result word after
-/// the loop exits, is `sat, unknown` at the attempt limit (rlimit
-/// 100,015,172 and 100,015,178) and, for `update`, at the long limit
-/// (2,000,015,172, 1,021 s). Its terms reach two `urem i32 ..., 65521` of
-/// the loop-top words `a` and `b`, free 32-bit words there. Offset bounds
-/// do not decide it: with `h0_v2, h0_v8 <= 1` added by hand it is still
-/// `unknown` (100,015,196); with `a, b < 65521` (not a fact the checker
-/// may assume) it is `unsat` (859,914). The host's matching claim cannot
-/// occur at capacity 1 (its loop body, unrolled by 2, has two loads that
-/// cannot both be in bounds: `unsat`, 8,134), so it proves with no `urem`
-/// work.
-const SIM32: &str = "undecided: claim 13 (the result word after the loop exits: two `urem` of the free loop-top words) is `sat, unknown` at the attempt limit, and for `update` at the long limit; the host's matching claim cannot occur at capacity 1";
-
 /// #477's pointer-iterator form on RV32IM (#536), the certificates the
 /// host's `pointer_iterator_slices_and_adler32_are_certified` builds for
 /// `adler32`: of both copies of `update` and `checksum`, `lift-mem` and
 /// each `lift-struct` lemma at capacities 1, 8 and 9, each proved; of the
-/// suite's copies, `lift-sim` at capacity 1, built and not run ([`SIM32`]).
-/// The rlimit of each is printed.
+/// suite's copies, `lift-sim` at capacity 1, proved since its two `urem`
+/// chains run as their effect (#548, `rmir_div`; claim 13, the result
+/// word after the loop, was `sat, unknown` at rlimit 100,015,172, and at
+/// the long limit). The rlimit of each is printed.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn the_rv32im_pointer_form_is_certified() {
@@ -468,8 +445,10 @@ fn the_rv32im_pointer_form_is_certified() {
                     proved(lem, &format!("{tag}: {}", lem.name));
                 }
                 if cap == 1 && prefix == "suite" {
-                    sim_lift::lift(&f, &l, &tag).expect("lift-sim");
-                    println!("{tag}\tLiftSim\tbuilt, not run: {SIM32}");
+                    let c = sim_lift::lift(&f, &l, &tag).expect("lift-sim");
+                    let v = recant_smt::cert_split::prove(&z3, &c).expect("z3");
+                    println!("{tag}\tLiftSim\t{:?}\trlimit {}", v.outcome, v.rlimit);
+                    assert_eq!(v.outcome, Outcome::Proved, "{tag} LiftSim");
                 }
             }
         }

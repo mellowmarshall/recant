@@ -45,13 +45,14 @@ pub fn segment(
     p: &Proc,
     (start, first): (usize, &str),
     (words, mem): (&[String], Option<&Mem>),
-    cuts: &HashSet<Label>,
+    (cuts, div): (&HashSet<Label>, Option<&crate::rmir_div::Chains>),
 ) -> Result<Segment, EncodeError> {
     let mut e = Enc {
         m,
         s,
         stack: vec![],
         known: Known::default(),
+        div,
     };
     let mut b = Body::new(p);
     b.cuts.clone_from(cuts);

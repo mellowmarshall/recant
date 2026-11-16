@@ -89,8 +89,24 @@ pub fn prove_in(
     cert: &Certificate,
     rlimit: u64,
 ) -> Result<Verdict, String> {
-    let parts = split(cert).ok_or_else(|| format!("{}: not one check per claim", cert.name))?;
-    let got = crate::cert_par::each(&parts, |p| prove_first(z3, cache, p, rlimit, First::Exact));
+    // the lemmas first, all of them (`crate::cert::lemmas`): one not
+    // proved leaves the claim undecided; then each claim without them
+    let (time, spent) = match crate::cert::lemmas(z3, cache, cert, rlimit)? {
+        Ok(spent) => spent,
+        Err(not_proved) => return Ok(not_proved),
+    };
+    let bare = Certificate {
+        lemmas: Vec::new(),
+        ..cert.clone()
+    };
+    let parts = split(&bare).ok_or_else(|| format!("{}: not one check per claim", cert.name))?;
+    // a division chain's effect proves in the abstract form (its
+    // divisions uninterpreted, `crate::rmir_div`): that form first there
+    let first = match cert.query.contains(crate::rmir_div::MARK) {
+        true => First::Abstract,
+        false => First::Exact,
+    };
+    let got = crate::cert_par::each(&parts, |p| prove_first(z3, cache, p, rlimit, first));
     let mut vs = Vec::new();
     for v in got {
         vs.push(v?);
@@ -104,8 +120,8 @@ pub fn prove_in(
             vs.len()
         ));
     }
-    let secs = vs.iter().map(|v| v.secs).sum();
-    let spent = vs.iter().map(|v| v.rlimit).max().unwrap_or(0);
+    let secs = time + vs.iter().map(|v| v.secs).sum::<f64>();
+    let spent = vs.iter().map(|v| v.rlimit).max().unwrap_or(0).max(spent);
     let verdict = |v: &Verdict, outcome: Outcome| Verdict {
         outcome,
         secs,

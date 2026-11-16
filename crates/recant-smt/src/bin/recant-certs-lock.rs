@@ -33,8 +33,10 @@
 //! A refusal prints at most 10 lines (PLAYBOOK §1.1,
 //! recant_smt::cert_lock_compare::refusal) and names its full log, a file
 //! under `certs-lock/` beside this binary (`target/debug/certs-lock/`).
-//! Each suite run of `write` and `verify` has the hang guard
-//! [`SUITE_TIMEOUT_SECS`] and writes its whole output to a log there.
+//! Each suite run of `write` and `verify` goes through `runlog` (#568,
+//! PLAYBOOK §1.1) under the hang guard [`SUITE_TIMEOUT_SECS`]: its whole
+//! output is in the host's runs directory, in the log `runlog` names;
+//! with no `runlog` on PATH the tool refuses and writes nothing.
 
 use recant_smt::cert_lock::{self, PATH, WRITE, parse, render};
 use recant_smt::cert_lock_compare::{differences, refusal, write_log};
@@ -108,25 +110,23 @@ fn problems(text: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Run the recorded suites with `RECANT_CERT_LOCK=mode:dir`, each under
-/// [`SUITE_TIMEOUT_SECS`] with its output in a log; the rows' lock, or a
-/// refusal when a suite fails or the rows break a rule.
+/// Run the recorded suites with `RECANT_CERT_LOCK=mode:dir`, each through
+/// `runlog` under [`SUITE_TIMEOUT_SECS`]; the rows' lock, or a refusal
+/// when a suite fails, `runlog` is not found, or the rows break a rule.
 fn record(mode: &str) -> Result<String, String> {
     let dir = std::env::temp_dir().join(format!("recant-certs-lock-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    std::fs::create_dir_all(logs()).map_err(|e| format!("{}: {e}", logs().display()))?;
     let run = || -> Result<String, String> {
         for (test, args) in SUITES {
-            let log = logs().join(format!("{mode}-{test}.log"));
+            // a long suite runs through `runlog` (PLAYBOOK §1.1): its whole
+            // output goes to the host's runs directory, and `runlog` prints
+            // a summary of at most 15 lines with the log's path
+            let name = format!("certs-lock-{mode}-{test}");
             println!(
-                "recant-certs-lock: {mode} --test {test} (hang guard {SUITE_TIMEOUT_SECS} s; its log: {})",
-                log.display()
+                "recant-certs-lock: {mode} --test {test} through runlog --name {name} (hang guard {SUITE_TIMEOUT_SECS} s)"
             );
-            let out = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
-            let err = out
-                .try_clone()
-                .map_err(|e| format!("{}: {e}", log.display()))?;
-            let status = Command::new("timeout")
+            let status = Command::new("runlog")
+                .args(["--name", &name, "--", "timeout"])
                 .arg(SUITE_TIMEOUT_SECS.to_string())
                 .args([
                     "cargo",
@@ -140,18 +140,18 @@ fn record(mode: &str) -> Result<String, String> {
                 ])
                 .args(*args)
                 .env("RECANT_CERT_LOCK", format!("{mode}:{}", dir.display()))
-                .stdout(out)
-                .stderr(err)
                 .status()
-                .map_err(|e| format!("timeout cargo: {e}"))?;
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => "runlog is not on PATH: the long solver suites run through it (PLAYBOOK §1.1); nothing is written".to_string(),
+                    _ => format!("runlog: {e}"),
+                })?;
             if !status.success() {
                 let why = match status.code() {
                     Some(124) => format!("reached its hang guard of {SUITE_TIMEOUT_SECS} s"),
                     c => format!("fails (exit {c:?})"),
                 };
                 return Err(format!(
-                    "the suite --test {test} {why}: nothing is written; its log: {}",
-                    log.display()
+                    "the suite --test {test} {why}: nothing is written; its log is the one runlog --name {name} names above"
                 ));
             }
         }

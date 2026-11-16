@@ -413,6 +413,16 @@ each split verdict against the merged query's, exact first: the same
 first refuted claim and the same counterexample inputs (the values are
 the solver's own model of each query).
 
+The premises are held once (#552): `cert_split::split` borrows them and
+the claims from the certificate's query, and a part's query is formed
+only while its check runs (`Split::part`), so a run holds one part's text
+per check at once, not one per claim. Each part's text, and so its cache
+key, is byte for byte what it was before. Of the parts' verdicts, only the
+one the claim's verdict is read from keeps its query text. Before, the
+`lift-sim` of `suite::arith::gcd` (22,083,268 bytes, 1,082 claims) and of
+`gcd_euclid` (20,026,748 bytes, 894 claims) passed a 10 GB cap in
+`split` (about 18 GB and 14 GB of copies).
+
 - **`invert`**, for each procedure (the table and `main`), with the store
   `x` free: if the forward run from `x` ends, the inverse run from its end
   ends with `x`; and if the inverse run from `x` ends, the forward run

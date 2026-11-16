@@ -9,7 +9,12 @@
 //! may decide a claim the other leaves undecided (a part is smaller, and
 //! solved without `(push)`). Each
 //! refuted part fetches its own counterexample (one more solver run each);
-//! an error there is the verdict's error, never a proof.
+//! an error there is the verdict's error, never a proof. The premises are
+//! held once (#552): [`split`] borrows them and the claims from the
+//! certificate's query, and a part's text is formed only while its check
+//! runs ([`Split::part`]), byte for byte the text each part had before.
+//! Of the parts' verdicts only the one the claim's verdict is read from
+//! keeps its query text.
 //!
 //! **A claim by its parts (#456).** A certificate of two checks
 //! ([`crate::cert`]'s `two_checks`: the premises and `(check-sat)`,
@@ -44,29 +49,101 @@ use crate::cert::{CHECK_CLOSE, CHECK_OPEN, Certificate, First, Outcome, Verdict,
 use crate::cert_cache::Cache;
 use crate::solver::{self, Z3};
 
-/// One certificate per claim of `cert`, in order, or `None` when its query
-/// is not of `each_check`'s form (no claim after its `(reset)`) or it has
-/// lemmas (those are a claim's own, decided by [`crate::cert::prove_in`]).
-pub fn split(cert: &Certificate) -> Option<Vec<Certificate>> {
-    let reset = cert.query.find("(reset)\n")?;
-    let at = reset + cert.query[reset..].find(CHECK_OPEN)?;
-    if !cert.lemmas.is_empty() {
-        return None;
+/// The claims of a certificate of `each_check`'s form, one check each
+/// ([`split`]). The premises are held once, in the certificate's own query
+/// (#552): a part's query is formed only when [`Split::part`] is asked for
+/// it, so a caller holds one part's text per check it runs, not one per
+/// claim (the `lift-sim` of `suite::arith::gcd`, 22 MB with 1,082 claims,
+/// was about 18 GB of copies).
+pub struct Split<'c> {
+    cert: &'c Certificate,
+    /// The premises and `(check-sat)`, `(reset)`, the script: the head of
+    /// every part.
+    head: &'c str,
+    /// Each claim's text, in order.
+    claims: Vec<&'c str>,
+}
+
+impl Split<'_> {
+    /// The number of claims, one part each.
+    pub fn len(&self) -> usize {
+        self.claims.len()
     }
-    let head = &cert.query[..at];
-    let mut out = Vec::new();
-    for part in cert.query[at..].split(CHECK_OPEN).skip(1) {
-        let claim = part.strip_suffix(CHECK_CLOSE)?;
-        out.push(Certificate {
-            claim: cert.claim,
-            name: cert.name.clone(),
-            query: format!("{head}(assert (not {claim}))\n(check-sat)\n"),
-            inputs: cert.inputs.clone(),
+
+    /// Whether there is no claim.
+    pub fn is_empty(&self) -> bool {
+        self.claims.is_empty()
+    }
+
+    /// Claim `i`'s certificate alone: the head and that claim negated,
+    /// `(check-sat)`. No lemma: those are the claim's own.
+    pub fn part(&self, i: usize) -> Certificate {
+        Certificate {
+            claim: self.cert.claim,
+            name: self.cert.name.clone(),
+            query: format!(
+                "{}(assert (not {}))\n(check-sat)\n",
+                self.head, self.claims[i]
+            ),
+            inputs: self.cert.inputs.clone(),
             lemmas: Vec::new(),
             refine: None,
-        });
+        }
     }
-    Some(out)
+}
+
+/// The claims of `cert` one check each, in order, or `None` when its query
+/// is not of `each_check`'s form (no claim after its `(reset)`) or it has
+/// lemmas (those are a claim's own, decided by [`crate::cert::prove_in`]).
+pub fn split(cert: &Certificate) -> Option<Split<'_>> {
+    match cert.lemmas.is_empty() {
+        true => each_claim(cert),
+        false => None,
+    }
+}
+
+/// [`split`], the lemmas not looked at: where they are decided already
+/// ([`prove_in`]).
+fn each_claim(cert: &Certificate) -> Option<Split<'_>> {
+    let reset = cert.query.find("(reset)\n")?;
+    let at = reset + cert.query[reset..].find(CHECK_OPEN)?;
+    let mut claims = Vec::new();
+    for part in cert.query[at..].split(CHECK_OPEN).skip(1) {
+        claims.push(part.strip_suffix(CHECK_CLOSE)?);
+    }
+    Some(Split {
+        cert,
+        head: &cert.query[..at],
+        claims,
+    })
+}
+
+/// The order in which the parts' answers give the claim's verdict, as
+/// [`prove_in`] reads them: a vacuous part first, then a refuted one, then
+/// an undecided one, each the first in order; `None` for a proved part,
+/// which gives no verdict.
+fn rank(o: &Outcome) -> Option<u8> {
+    match o {
+        Outcome::Proved => None,
+        Outcome::Vacuous => Some(0),
+        Outcome::Refuted(_) => Some(1),
+        Outcome::Unknown(_) => Some(2),
+    }
+}
+
+/// The query text of the one part a verdict may be read from: the least
+/// by [`rank`], then by claim order, of the parts not proved so far.
+type Kept = std::sync::Mutex<Option<(u8, usize, String)>>;
+
+/// Keep `query`, the text of part `i` whose outcome has rank `r`, when it
+/// comes before the part kept so far ([`Kept`]); else drop it.
+fn keep(kept: &Kept, r: u8, i: usize, query: String) {
+    let mut k = kept
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if k.as_ref().is_none_or(|(kr, ki, _)| (r, i) < (*kr, *ki)) {
+        *k = Some((r, i, query));
+    }
 }
 
 /// Decide `cert` one check each ([`split`]) with the standard cache and
@@ -95,22 +172,35 @@ pub fn prove_in(
         Ok(spent) => spent,
         Err(not_proved) => return Ok(not_proved),
     };
-    let bare = Certificate {
-        lemmas: Vec::new(),
-        ..cert.clone()
-    };
-    let parts = split(&bare).ok_or_else(|| format!("{}: not one check per claim", cert.name))?;
+    let parts =
+        each_claim(cert).ok_or_else(|| format!("{}: not one check per claim", cert.name))?;
     // a division chain's effect proves in the abstract form (its
     // divisions uninterpreted, `crate::rmir_div`): that form first there
     let first = match cert.query.contains(crate::rmir_div::MARK) {
         true => First::Abstract,
         false => First::Exact,
     };
-    let got = crate::cert_par::each(&parts, |p| prove_first(z3, cache, p, rlimit, first));
+    // each part's text lives while its check runs (#552); a verdict keeps
+    // none, and only the part the claim's verdict may be read from keeps
+    // its query text ([`keep`])
+    let kept = Kept::default();
+    let checks: Vec<usize> = (0..parts.len()).collect();
+    let got = crate::cert_par::each(&checks, |&i| {
+        prove_first(z3, cache, &parts.part(i), rlimit, first).map(|mut v| {
+            let query = std::mem::take(&mut v.query);
+            if let Some(r) = rank(&v.outcome) {
+                keep(&kept, r, i, query);
+            }
+            v
+        })
+    });
     let mut vs = Vec::new();
     for v in got {
         vs.push(v?);
     }
+    let kept = kept
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // every claim of the merged query decided, none left out
     let claims = cert.query.matches(CHECK_OPEN).count();
     if vs.len() != claims {
@@ -122,18 +212,25 @@ pub fn prove_in(
     }
     let secs = time + vs.iter().map(|v| v.secs).sum::<f64>();
     let spent = vs.iter().map(|v| v.rlimit).max().unwrap_or(0).max(spent);
-    let verdict = |v: &Verdict, outcome: Outcome| Verdict {
-        outcome,
-        secs,
-        rlimit: spent,
-        query: v.query.clone(),
-        abstracted: v.abstracted,
+    // part `j`'s verdict, with its query text: the kept one ([`keep`])
+    let verdict = |j: usize, outcome: Outcome| match &kept {
+        Some((_, k, query)) if *k == j => Ok(Verdict {
+            outcome,
+            secs,
+            rlimit: spent,
+            query: query.clone(),
+            abstracted: vs[j].abstracted,
+        }),
+        _ => Err(format!("{}: claim {j}'s query is not kept", cert.name)),
     };
-    if let Some(v) = vs.iter().find(|v| v.outcome == Outcome::Vacuous) {
-        return Ok(verdict(v, Outcome::Vacuous));
+    if let Some(j) = vs.iter().position(|v| v.outcome == Outcome::Vacuous) {
+        return verdict(j, Outcome::Vacuous);
     }
-    if let Some(v) = vs.iter().find(|v| matches!(v.outcome, Outcome::Refuted(_))) {
-        return Ok(verdict(v, v.outcome.clone()));
+    if let Some(j) = vs
+        .iter()
+        .position(|v| matches!(v.outcome, Outcome::Refuted(_)))
+    {
+        return verdict(j, vs[j].outcome.clone());
     }
     match vs
         .iter()
@@ -142,7 +239,7 @@ pub fn prove_in(
     {
         Some((j, v)) => {
             let why = format!("claim {j}: {:?}", v.outcome);
-            Ok(verdict(v, Outcome::Unknown(why)))
+            verdict(j, Outcome::Unknown(why))
         }
         None => Ok(Verdict {
             outcome: Outcome::Proved,
@@ -471,7 +568,33 @@ fn which(j: usize, terms: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::which;
+    use super::{Kept, keep, rank, which};
+    use crate::cert::Outcome;
+
+    /// Only the part a verdict is read from keeps its query text (#552):
+    /// of the parts not proved, a vacuous one first, then a refuted one,
+    /// then an undecided one, each the first in claim order, whatever
+    /// order the checks end in; a proved part keeps none.
+    #[test]
+    fn only_the_part_a_verdict_is_read_from_keeps_its_text() {
+        let unknown = Outcome::Unknown("unknown".into());
+        let refuted = Outcome::Refuted(Vec::new());
+        assert_eq!(rank(&Outcome::Proved), None);
+        assert_eq!(rank(&Outcome::Vacuous), Some(0));
+        assert_eq!((rank(&refuted), rank(&unknown)), (Some(1), Some(2)));
+        let kept = Kept::default();
+        let ended = [(7, &unknown), (9, &refuted), (3, &unknown), (4, &refuted)];
+        let mut after = Vec::new();
+        for (i, o) in ended {
+            keep(&kept, rank(o).expect("not proved"), i, format!("q{i}"));
+            after.push(kept.lock().expect("lock").clone().map(|(_, k, q)| (k, q)));
+        }
+        let want = |k: usize| Some((k, format!("q{k}")));
+        assert_eq!(after, [want(7), want(9), want(9), want(4)]);
+        keep(&kept, 0, 8, "q8".into());
+        keep(&kept, 2, 0, "q0".into());
+        assert_eq!(kept.into_inner().expect("lock"), Some((0, 8, "q8".into())));
+    }
 
     /// An undecided check is named by its part and its case (#500
     /// review): check `j` of `2^k` cases per part is part `j >> k`, case

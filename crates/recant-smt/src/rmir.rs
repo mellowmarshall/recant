@@ -173,7 +173,14 @@ pub fn encode_machine(
 ) -> Result<Run, EncodeError> {
     let side = Side::machine(&[], &[], Some(start.mem.clone()));
     let words = &start.words;
-    run(s, c, (target, dir), words, (side, start.parks.clone()), None)
+    run(
+        s,
+        c,
+        (target, dir),
+        words,
+        (side, start.parks.clone()),
+        None,
+    )
 }
 
 pub(crate) fn run(

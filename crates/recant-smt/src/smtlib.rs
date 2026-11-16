@@ -256,7 +256,12 @@ fn declared(line: &str) -> Option<(&str, u32)> {
         .find_map(|h| line.strip_prefix(h))?;
     let (name, rest) = rest.split_once(' ')?;
     let rest = rest.strip_prefix("() ").unwrap_or(rest);
-    let w = rest.strip_prefix("(_ BitVec ")?.split(')').next()?.parse().ok()?;
+    let w = rest
+        .strip_prefix("(_ BitVec ")?
+        .split(')')
+        .next()?
+        .parse()
+        .ok()?;
     Some((name, w))
 }
 

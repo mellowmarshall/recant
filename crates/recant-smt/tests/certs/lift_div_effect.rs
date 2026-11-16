@@ -58,7 +58,12 @@ const PINS: [(bool, &str, &str, u64); 12] = [
     (false, "10crc32_byte(", "lift", 0x6b24_e601_a43b_3afc),
     (false, "10ops_signed(", "lift-sim", 0xa382_dfb0_f18c_83b9),
     (false, "10ops_signed(", "lift", 0x7699_f136_6383_84e9),
-    (false, "3q1610wrap_angle(", "lift-sim", 0x9ac0_9641_fe54_fe3b),
+    (
+        false,
+        "3q1610wrap_angle(",
+        "lift-sim",
+        0x9ac0_9641_fe54_fe3b,
+    ),
     (false, "3q1610wrap_angle(", "lift", 0x1944_0d89_fb17_b3bd),
     (true, "10crc32_byte(", "lift-sim", 0x8220_fd1a_0a7a_8427),
     (true, "10crc32_byte(", "lift", 0x6b24_e601_a43b_3afc),
@@ -95,12 +100,28 @@ fn queries_of_lifts_with_no_chain_are_mains() {
     }
 }
 
-/// How many times the steps of a chain of `chains` occur in `body`, as
-/// statements.
+/// Does `st` start at `j` of `body` (statements compared without their
+/// positions, as the structural check compares them)?
+fn at(body: &[Stmt], j: usize, st: &[Stmt]) -> bool {
+    body.get(j..j + st.len())
+        .is_some_and(|got| got.iter().zip(st).all(|(a, b)| a.kind == b.kind))
+}
+
+/// How many times the steps of a chain of `steps` occur in `body` and the
+/// arms and loop bodies under it.
 fn occurrences(body: &[Stmt], steps: &[Vec<Stmt>]) -> usize {
-    (0..body.len())
-        .filter(|&j| steps.iter().any(|s| body.get(j..j + s.len()) == Some(&s[..])))
-        .count()
+    let here = (0..body.len())
+        .filter(|&j| steps.iter().any(|s| at(body, j, s)))
+        .count();
+    let under: usize = body
+        .iter()
+        .map(|x| match &x.kind {
+            StmtKind::If { t, f, .. } => occurrences(t, steps) + occurrences(f, steps),
+            StmtKind::Loop { b, r, .. } => occurrences(b, steps) + occurrences(r, steps),
+            _ => 0,
+        })
+        .sum();
+    here + under
 }
 
 /// The steps of each chain the structural check matched.
@@ -113,18 +134,28 @@ fn steps(f: &Func, l: &Lifted) -> Vec<Vec<Stmt>> {
         .collect()
 }
 
-/// The words a query defines as a chain's effect.
+/// The words a query defines as a chain's effect (after its `(reset)`:
+/// the premises' check has the same definitions).
 fn wrapped(q: &str) -> usize {
-    q.lines()
-        .filter(|l| l.starts_with("(define-fun w") && l.contains("(_ BitVec 32) (ite g"))
+    q[q.find("(reset)").unwrap_or(0)..]
+        .lines()
+        .filter(|l| l.starts_with("(define-fun w"))
+        .filter_map(|l| l.split_once("(_ BitVec 32) (ite g")?.1.split_once(' '))
+        .filter(|(_, rest)| {
+            let rest = rest
+                .strip_prefix("((_ zero_extend ")
+                .map_or(*rest, |r| r.split_once(") ").map_or(r, |(_, x)| x));
+            rest.starts_with("(bvudiv ") || rest.starts_with("(bvurem ")
+        })
         .count()
 }
 
 /// On the real `ops_divide` (both targets), `gcd_euclid` and `adler32`:
 /// the whole-run `lift` runs each chain occurrence of the program (the
-/// compute half's and the uncompute half's) as its effect once; in every
-/// query each effect is one counted run, two wrapped words; `lift-sim`
-/// runs at least the compute half's occurrences.
+/// compute half's and the uncompute half's) as its effect once, two
+/// wrapped words each; in every query each wrapped word is a counted one
+/// (whose chain's lemmas the certificate carries); `lift-sim` runs at
+/// least the compute half's occurrences.
 #[test]
 fn the_effect_runs_once_per_chain_occurrence() {
     let gaps32 = OTHERS32[1].1;
@@ -141,17 +172,25 @@ fn the_effect_runs_once_per_chain_occurrence() {
         let n = (body.len() - l.outputs.len()) / 2;
         let chains = Chains::of(&f, &l).expect("chains");
         let sim = sim_lift::lift_with(&f, &l, &sym, Some(&chains)).expect("lift-sim");
-        assert_eq!(wrapped(&sim.query), 2 * chains.runs(), "{at} lift-sim");
-        assert!(chains.runs() >= occurrences(&body[..n], &st), "{at} lift-sim");
+        assert_eq!(wrapped(&sim.query), chains.words(), "{at} lift-sim");
+        assert!(
+            chains.runs() >= occurrences(&body[..n], &st),
+            "{at} lift-sim"
+        );
         assert!(sim.query.contains(MARK) && !sim.lemmas.is_empty(), "{at}");
-        println!("{at}: lift-sim ran {} effects", chains.runs());
+        println!(
+            "{at}: lift-sim ran {} effects, {} words",
+            chains.runs(),
+            chains.words()
+        );
         if whole {
             let chains = Chains::of(&f, &l).expect("chains");
             let c = l.checked().expect("checked");
-            let lift = cert_lift::lift_with(&f, &c, &Io::of(&l), &sym, Some(&chains))
-                .expect("lift");
+            let lift =
+                cert_lift::lift_with(&f, &c, &Io::of(&l), &sym, Some(&chains)).expect("lift");
             assert_eq!(chains.runs(), occurrences(body, &st), "{at} lift");
             assert_eq!(wrapped(&lift.query), 2 * chains.runs(), "{at} lift");
+            assert_eq!(chains.words(), 2 * chains.runs(), "{at} lift");
             println!("{at}: lift ran {} effects", chains.runs());
         }
     }
@@ -161,7 +200,7 @@ fn the_effect_runs_once_per_chain_occurrence() {
     let l = recant_lift::lift_with(suite32, &sym, &caps).expect("lift");
     let chains = Chains::of(&f, &l).expect("chains");
     let sim = sim_lift::lift_with(&f, &l, &sym, Some(&chains)).expect("lift-sim");
-    assert_eq!(wrapped(&sim.query), 2 * chains.runs(), "adler32 lift-sim");
+    assert_eq!(wrapped(&sim.query), chains.words(), "adler32 lift-sim");
     assert!(chains.runs() >= 2, "adler32: both chains");
 }
 
@@ -191,12 +230,31 @@ const MISSES: [&str; 5] = [
     "two steps swapped",
 ];
 
+/// The statement list, in `c` or in an arm or a loop body under it, that
+/// holds the chain `st`, and where.
+fn holding<'c>(c: &'c mut Vec<Stmt>, st: &[Stmt]) -> Option<(&'c mut Vec<Stmt>, usize)> {
+    if let Some(j) = (0..c.len()).find(|&j| at(c, j, st)) {
+        return Some((c, j));
+    }
+    for x in c.iter_mut() {
+        let lists: Vec<&mut Vec<Stmt>> = match &mut x.kind {
+            StmtKind::If { t, f, .. } => vec![t, f],
+            StmtKind::Loop { b, r, .. } => vec![b, r],
+            _ => continue,
+        };
+        for l in lists {
+            if let Some(found) = holding(l, st) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 /// Near miss `k` ([`MISSES`]) made at the carry of bit 3 of the chain `st`
 /// in `c`, and alike at its twin in the undo (`lift_div`'s tests).
 fn miss(k: usize, c: &mut Vec<Stmt>, st: &[Stmt]) {
-    let at = (0..c.len())
-        .find(|&j| c.get(j..j + st.len()) == Some(st))
-        .expect("the chain in the compute half");
+    let (c, at) = holding(c, st).expect("the chain in the compute half");
     let w = (st.len() - 1) / 2;
     let j = at + 1 + 2 * (w - 1 - 3);
     let copy = at + st.len();
@@ -284,7 +342,10 @@ fn the_effects_guard_states_its_premises() {
         assert!(g.contains(part), "{part} in {g}");
     }
     let g = guard(32, ("a", "b"), ("r", "q"));
-    assert!(g.contains("(not (= b (_ bv0 32)))") && !g.contains("bvult"), "{g}");
+    assert!(
+        g.contains("(not (= b (_ bv0 32)))") && !g.contains("bvult"),
+        "{g}"
+    );
 }
 
 /// Only a query with an effect has its divisions uninterpreted in its
@@ -299,11 +360,17 @@ fn only_a_query_with_an_effect_abstracts_its_divisions() {
     let plain = cert_lift::lift_with(&f, &c, &Io::of(&l), &sym, None).expect("lift");
     assert!(!plain.query.contains(MARK) && plain.query.contains("(bvudiv "));
     let abs = abstract_products(&plain.query).expect("products");
-    assert!(!abs.contains("div_q") && !abs.contains("div_r"), "no effect");
+    assert!(
+        !abs.contains("div_q") && !abs.contains("div_r"),
+        "no effect"
+    );
     let d = Chains::of(&f, &l).expect("chains");
     let marked = cert_lift::lift_with(&f, &c, &Io::of(&l), &sym, Some(&d)).expect("lift");
     let abs = abstract_products(&marked.query).expect("products");
-    assert!(abs.contains("(declare-fun div_q32 ") && abs.contains("(div_q16 "), "effect");
+    assert!(
+        abs.contains("(declare-fun div_q32 ") && abs.contains("(div_q16 "),
+        "effect"
+    );
 }
 
 /// With Z3: the RV32IM `ops_divide`'s whole-run `lift` with one attached

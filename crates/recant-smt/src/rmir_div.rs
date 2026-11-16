@@ -68,10 +68,10 @@ use crate::lift_struct::check;
 use crate::llvm_ir::{Func, Kind};
 use crate::rmir::{Enc, EncodeError, Run, Start, Target};
 use crate::rmir_block::advance;
+use crate::rmir_state::Side;
 use crate::rmir_word::Words;
 use crate::smtlib::{Script, Sort, and, app, eq, extract, lit, not, zext};
 use recant_lift::Lifted;
-use crate::rmir_state::Side;
 use recant_mir::ir::{Dir, Expr as IExpr, Instr, Value};
 use recant_mir::wf::Checked;
 use recant_syntax::ast::{Expr, Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
@@ -115,6 +115,7 @@ pub struct Chains {
     list: Vec<Lowered>,
     used: RefCell<BTreeSet<usize>>,
     runs: Cell<usize>,
+    words: Cell<usize>,
 }
 
 impl Chains {
@@ -122,9 +123,11 @@ impl Chains {
     /// `urem`, when the structural check refuses the lift, or when it
     /// matched no chain.
     pub fn of(f: &Func, l: &Lifted) -> Option<Chains> {
-        let divides = f.blocks.iter().flat_map(|b| &b.insts).any(|i| {
-            matches!(&i.kind, Kind::Bin { op, .. } if op == "udiv" || op == "urem")
-        });
+        let divides = f
+            .blocks
+            .iter()
+            .flat_map(|b| &b.insts)
+            .any(|i| matches!(&i.kind, Kind::Bin { op, .. } if op == "udiv" || op == "urem"));
         if !divides {
             return None;
         }
@@ -140,6 +143,7 @@ impl Chains {
             list,
             used: RefCell::default(),
             runs: Cell::new(0),
+            words: Cell::new(0),
         })
     }
 
@@ -169,12 +173,13 @@ impl Chains {
                 msg: "a division chain's load is not an update".into(),
             });
         };
-        let divisor = mapped(&c.divisor, &|v| slots.get(v.0 as usize).copied()).ok_or_else(|| {
-            EncodeError::Malformed {
-                proc: words.proc.to_string(),
-                msg: "a division chain's divisor reads no live value".into(),
-            }
-        })?;
+        let divisor =
+            mapped(&c.divisor, &|v| slots.get(v.0 as usize).copied()).ok_or_else(|| {
+                EncodeError::Malformed {
+                    proc: words.proc.to_string(),
+                    msg: "a division chain's divisor reads no live value".into(),
+                }
+            })?;
         let a = words.expr(e)?;
         let b = words.expr(&divisor)?;
         let r0 = words.read(slots[c.r])?;
@@ -191,21 +196,30 @@ impl Chains {
         let end = j + c.code.len();
         Ok(Effect {
             k,
-            wraps: [(end - 2, (g.clone(), of("bvudiv"))), (end - 1, (g, of("bvurem")))],
+            wraps: [
+                (end - 2, (g.clone(), of("bvudiv"))),
+                (end - 1, (g, of("bvurem"))),
+            ],
             end,
             made: 0,
         })
     }
 
-    /// Chain `k` ran as its effect.
+    /// A word of chain `k` was defined as its effect: the chain's lemmas
+    /// are the certificate's.
     pub(crate) fn mark(&self, k: usize) {
         self.used.borrow_mut().insert(k);
-        self.runs.set(self.runs.get() + 1);
+        self.words.set(self.words.get() + 1);
     }
 
-    /// How many chains, all occurrences counted, ran as their effect.
+    /// How many chain occurrences ran as their effect, both words wrapped.
     pub fn runs(&self) -> usize {
         self.runs.get()
+    }
+
+    /// How many words were defined as a chain's effect.
+    pub fn words(&self) -> usize {
+        self.words.get()
     }
 
     /// How many chains the structural check matched (distinct code).
@@ -264,19 +278,26 @@ pub(crate) struct Effect {
 impl Effect {
     /// The wrap of instruction `j`'s word: the guard and the effect's word.
     pub(crate) fn wrap(&self, j: usize) -> Option<(String, String)> {
-        self.wraps.iter().find(|(at, _)| *at == j).map(|(_, w)| w.clone())
+        self.wraps
+            .iter()
+            .find(|(at, _)| *at == j)
+            .map(|(_, w)| w.clone())
     }
 
-    /// Instruction `j` ran; `made` whether it defined its word wrapped.
-    /// At the chain's end, the chain counts as run as its effect when
-    /// both words were.
+    /// Instruction `j` ran; `made` whether it defined its word wrapped
+    /// (each such word puts the chain's lemmas in the certificate). At the
+    /// chain's end, the occurrence counts as run as its effect when both
+    /// words were.
     pub(crate) fn ran(&mut self, chains: &Chains, j: usize, made: bool) -> bool {
-        self.made += usize::from(made);
+        if made {
+            chains.mark(self.k);
+            self.made += 1;
+        }
         if j + 1 < self.end {
             return false;
         }
         if self.made == 2 {
-            chains.mark(self.k);
+            chains.runs.set(chains.runs.get() + 1);
         }
         true
     }
@@ -289,12 +310,7 @@ pub(crate) fn var_level(slots: &[Value], i: &Instr) -> Option<Instr> {
     let Instr::Update { op, src, e, .. } = i else {
         return None;
     };
-    let at = |v: Value| {
-        slots
-            .iter()
-            .position(|s| *s == v)
-            .map(|k| Value(k as u32))
-    };
+    let at = |v: Value| slots.iter().position(|s| *s == v).map(|k| Value(k as u32));
     let x = at(*src)?;
     Some(Instr::Update {
         op: *op,
@@ -328,7 +344,11 @@ fn lowered(p: &Program, c: Chain) -> Option<Lowered> {
     }
     let mut body = c.steps.clone();
     // one more statement: the divisor's read, lowered the same way
-    body.push(recant_lift::walk::update(UpdateOp::Xor, &r, c.divisor.clone()));
+    body.push(recant_lift::walk::update(
+        UpdateOp::Xor,
+        &r,
+        c.divisor.clone(),
+    ));
     let main = Procedure {
         name: Name {
             text: recant_syntax::check::MAIN.to_string(),

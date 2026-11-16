@@ -207,3 +207,37 @@ two gaps).
   `UNDECIDED_BACKEND` undecided (phase 1 of #556 saw only `ops_signed`'s
   `backend`, because the test stopped at its first failure; it now
   collects every failure before it fails).
+
+## The opt-in solver suite: its last whole run (#557, #574)
+
+A record of a manual run, not a CI check: no tier runs these tests, and
+how they come under CI is open on #557 (the owner's choice, #1).
+
+- **When and where:** 2026-11-16, main `22ba3bf`, host logan-MS-7C56,
+  the pinned Z3 and the shared certificate cache, `RECANT_CERT_HELPERS=3`,
+  `--test-threads=2`, through `runlog` under a hang guard.
+- **What ran:** every `needs Z3` test of `recant-smt`'s `certs` binary
+  (the opt-in command above, one module at a time), the 7 `opt_in_` tests
+  of `certs`, the 4 CLI solver tests (`lifted_opt`, `opt`) and the 2
+  `recant-core-model` tests (`lifted`, `table_crc`).
+- **Result:** 238 passed, 3 failed; no certificate was refuted.
+  - `lower::a_call_given_the_wrong_words_is_refuted` and
+    `lower::shifts_of_32_and_more_agree_with_bend_and_are_certified` need
+    a real `bun` (Bend 2) and the host has none. The first is refuted as
+    it must be before its Bend run; the second runs Bend first, so on a
+    host with no `bun` its `lower` and `lower-sim` certificates are not
+    decided.
+  - `lift_div_sweep::opt_in_every_reciprocal_lemma_proves_well_inside_the_limit`
+    was stale since `cf191ac` (the reader's gate refuses `udiv i8 %a, 129`:
+    LLVM prints `-127`). Since #574 it writes each divisor as LLVM prints
+    it: 1,224 lemmas proved, the worst at rlimit 14,750,832 (14.8 % of
+    `ATTEMPT_RLIMIT`), 100 s.
+- **Time and memory:** cold 1,641 s (7,153 queries asked anew, 9,077 from
+  the cache), warm 363 s (0 asked anew); peak memory 2.2 GB for the whole
+  run. The slowest cold: `lift_trips` 582 s, `opt_in` `lift_euclid` 218 s,
+  `slices` 152 s, the CLI tests 116 s.
+- **Tests that ask the shared cache nothing** (each run alone, #574): the
+  6 `cache` tests, `two64_whole::an_undecided_case_leaves_the_claim_undecided`
+  and `backend_split::undecided_premises_leave_the_claim_undecided` use a
+  cache of their own, as meant; `gaps::opt_in_gaps_undecided_claims_stay_undecided`
+  checks no claim, because its list `UNDECIDED` is empty.

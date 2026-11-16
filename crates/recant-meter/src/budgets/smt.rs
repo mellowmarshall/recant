@@ -357,8 +357,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 15_000),
             (Compile, 1_900_000),
             (Lift, 28_000),
-            (LiftIr, 230_000_000),
-            (SmtIr, 46_000_000),
+            (LiftIr, 1_600_000),
+            (SmtIr, 24_000_000),
         ],
     ),
     (
@@ -366,8 +366,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Query, 43_000_000),
             (Lift, 9_900),
-            (LiftIr, 1_200_000),
-            (SmtIr, 1_100_000),
+            (LiftIr, 240_000),
+            (SmtIr, 240_000),
         ],
     ),
 ];

@@ -394,14 +394,27 @@ fn json_schema() {
     );
     assert_eq!(r.out, want);
     assert!(want.starts_with(&format!("{{\"schema\":{}", string(SCHEMA))));
+    for ex in examples().into_iter().step_by(6) {
+        check_json_example(&ex);
+    }
+}
+
+fn check_json_example(ex: &crate::support::Example) {
+    let s = &ex.runs[0];
+    let (fl, b) = (s.fuel.to_string(), s.budget.to_string());
+    let file = ex.path.to_str().expect("UTF-8 path");
+    let args = ["profile", file, "--store", &csv(&s.start), "--fuel", &fl];
+    let r = recant(&[&args[..], &["--budget", &b, "--json"]].concat());
+    let (p, exit) = profile(file, None, &opts(&s.start, s.fuel, s.budget), false).expect(file);
+    assert_eq!((r.out, r.code), (json(&p), exit), "{}", ex.file);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_json_schema_every_example() {
+    let _budget = recant_meter::budget!();
     for ex in examples() {
-        let s = &ex.runs[0];
-        let (fl, b) = (s.fuel.to_string(), s.budget.to_string());
-        let file = ex.path.to_str().expect("UTF-8 path");
-        let args = ["profile", file, "--store", &csv(&s.start), "--fuel", &fl];
-        let r = recant(&[&args[..], &["--budget", &b, "--json"]].concat());
-        let (p, exit) = profile(file, None, &opts(&s.start, s.fuel, s.budget), false).expect(file);
-        assert_eq!((r.out, r.code), (json(&p), exit), "{}", ex.file);
+        check_json_example(&ex);
     }
 }
 

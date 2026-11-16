@@ -208,6 +208,10 @@ pub(super) const ENTRIES: &[(&str, &[(Unit, u64)])] = &[
     ),
     ("tier2_usage_errors_say_one_line", &[]),
     (
+        "tier2_json_schema_every_example",
+        &[(Emu, 1_400), (Interp, 280), (Parse, 15_000), (Compile, 920)],
+    ),
+    (
         "tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward",
         &[],
     ),

@@ -1,0 +1,81 @@
+//! Work budgets for `recant-core-model` tests.
+
+use super::Entry;
+use crate::Unit::*;
+
+pub(super) const ENTRIES: &[Entry] = &[
+    // Tier 1
+    (
+        "its_certificates_build",
+        &[(Query, 53_000_000), (Parse, 6_900), (Compile, 110)],
+    ),
+    // Tier 2
+    (
+        "tier2_lifted_kernels_run_equal_there_and_back",
+        &[
+            (Emu, 520_000),
+            (Compile, 30_000),
+            (Lift, 610),
+            (Core, 710_000),
+        ],
+    ),
+    (
+        "tier2_crc32_optimized_on_core_against_baseline_a",
+        &[
+            (Emu, 95_000),
+            (Interp, 3_200_000),
+            (Egraph, 260),
+            (Compile, 89_000),
+            (Lift, 210),
+            (Core, 400_000),
+        ],
+    ),
+    (
+        "tier2_chacha20_on_core_against_baseline_a",
+        &[
+            (Emu, 140_000),
+            (Parse, 4_400),
+            (Compile, 20_000),
+            (Lift, 1_100),
+            (Core, 340_000),
+        ],
+    ),
+    (
+        "tier2_dual_issue_energy_against_baseline_a",
+        &[
+            (Emu, 310_000),
+            (Interp, 2_800_000),
+            (Egraph, 130),
+            (Parse, 12_000),
+            (Compile, 50_000),
+            (Lift, 1_600),
+            (Core, 770_000),
+        ],
+    ),
+    (
+        "tier2_crc32_table_block_on_core_against_baseline_a",
+        &[(Emu, 6_100), (Compile, 1_200), (Lift, 52), (Core, 26_000)],
+    ),
+    (
+        "tier2_crc32_table_on_core_against_baseline_a",
+        &[(Emu, 8_100), (Parse, 2_300), (Compile, 110), (Core, 33_000)],
+    ),
+    (
+        "tier2_crc32_table_rom_on_core_against_baseline_a",
+        &[
+            (Emu, 17_000),
+            (Parse, 2_300),
+            (Compile, 110),
+            (Core, 66_000),
+        ],
+    ),
+    (
+        "tier2_crc32_workload_energy_against_baseline_a",
+        &[
+            (Emu, 310_000),
+            (Compile, 1_500),
+            (Lift, 70),
+            (Core, 1_100_000),
+        ],
+    ),
+];

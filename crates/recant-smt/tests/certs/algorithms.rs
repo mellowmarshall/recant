@@ -40,8 +40,8 @@ fn name(a: &Algo) -> String {
 /// simulation form when it has none or Z3 does not decide it (the claims
 /// of [`SIM_FIRST`]: the other way round).
 #[derive(Clone)]
-struct Forms {
-    whole: Option<Certificate>,
+pub(super) struct Forms {
+    pub(super) whole: Option<Certificate>,
     sim: Certificate,
 }
 
@@ -57,16 +57,16 @@ const TOO_MANY_PATHS: &str = "PISA-T: the run is too long to encode";
 /// (scripts/ship/tiers.md), not by the Tier 1 test: two builds take
 /// minutes. Their lift queries stay in the Tier 1 test. Each listed one
 /// must be accepted.
-const LARGE: &[&str] = &["suite::arith::modexp16", "suite::arith::fix16_div"];
+pub(super) const LARGE: &[&str] = &["suite::arith::modexp16", "suite::arith::fix16_div"];
 
 /// Are `x`'s backend queries built in the Tier 1 test (not [`LARGE`])?
-fn routine(x: &Accepted) -> bool {
+pub(super) fn routine(x: &Accepted) -> bool {
     !LARGE.contains(&x.algo.path)
 }
 
 /// Which claims [`claims`] builds of each algorithm.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Which {
+pub(super) enum Which {
     /// The lift claim only.
     Lift,
     /// The lift claim and both backend claims.
@@ -104,7 +104,7 @@ impl Which {
 /// and how many loop-free claims have no whole-run form
 /// ([`TOO_MANY_PATHS`]). An algorithm's claims are built at once (#222),
 /// and kept in their order.
-fn claims(all: &[&Accepted], which: Which) -> (Vec<Forms>, usize, usize) {
+pub(super) fn claims(all: &[&Accepted], which: Which) -> (Vec<Forms>, usize, usize) {
     let (mut out, mut looped, mut big) = (Vec::new(), 0, 0);
     for &x in all {
         let c = x.lifted.checked().expect("checked");
@@ -204,7 +204,7 @@ fn proved(z3: &Z3, c: &Certificate, all: &[Accepted]) -> bool {
 }
 
 /// The texts' hashes of certificates, so one build at a time is held.
-fn digest(fs: &[Forms]) -> Vec<u64> {
+pub(super) fn digest(fs: &[Forms]) -> Vec<u64> {
     use std::hash::{Hash, Hasher};
     fs.iter()
         .map(|c| {
@@ -221,49 +221,11 @@ fn digest(fs: &[Forms]) -> Vec<u64> {
 /// and in the whole-run form when it has no loop (but the backend claims
 /// of [`LARGE`]). The refusals are printed for the record.
 #[test]
-fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
+#[ignore = "tier2"]
+fn tier2_suite_certificate_queries_are_built_and_the_same_on_every_build() {
     let _budget = recant_meter::budget!();
-    let all = accepted();
-    // one algorithm at a time: the unrolled ones' queries are tens of MB
-    let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
-    let (mut free_claims, mut large, mut structural) = (0, Vec::new(), 0);
-    for x in all {
-        let which = if routine(x) { Which::All } else { Which::Lift };
-        if which == Which::Lift {
-            large.push(x.algo.path);
-        }
-        let (a, l, g) = claims(&[x], which);
-        (n, looped, big) = (n + a.len(), looped + l, big + g);
-        if x.lifted.headers.is_empty() {
-            // the backend claim has no whole-run form here (the audit run's)
-            free_claims += a.len() - usize::from(which == Which::All);
-            // the lift claim of a program with no loop at all: the
-            // structural form only (#178; the whole run is the audit's)
-            structural += usize::from(x.lifted.unrolled.is_empty());
-        }
-        wholes += a.iter().filter(|c| c.whole.is_some()).count();
-        let first = digest(&a);
-        drop(a);
-        assert_eq!(first, digest(&claims(&[x], which).0), "{}", x.algo.path);
-    }
-    large.sort_unstable();
-    let mut listed = LARGE.to_vec();
-    listed.sort_unstable();
-    assert_eq!(large, listed, "every LARGE algorithm is accepted");
-    assert_eq!(n, 3 * all.len() - 2 * large.len());
-    assert_eq!(wholes, free_claims - big - structural);
-    println!(
-        "suite: {} accepted, {looped} with a loop, {big} loop-free claims in the simulation form only, {structural} lift claims in the structural form",
-        all.len()
-    );
-    for r in algos() {
-        match r.expect {
-            Expect::Lifts => {}
-            Expect::NotInPlace(w) => {
-                println!("suite: refused: {}: {w}", r.path)
-            }
-        }
-    }
+    let all: Vec<&Accepted> = accepted().iter().collect();
+    crate::lift_checker_cases::check_suite_queries(&all, true);
 }
 
 /// The `backend` queries of each [`LARGE`] algorithm have the same text

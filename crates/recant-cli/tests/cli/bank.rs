@@ -22,8 +22,7 @@ const STEPS: usize = 160;
 /// The controller's interval here: the runs pass three updates.
 const UPDATE: usize = 512;
 
-#[test]
-fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
+fn check_bank_lock(cycles: usize, steps_per: usize, update_cycles: usize) {
     let ir = Temp::with("suite.ll", suite_ir());
     let file = ir.path().to_str().expect("UTF-8 path");
     let func = "suite::arith::gcd";
@@ -35,7 +34,7 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
     let memory = steps.iter().filter(|s| **s == "memory").count() as u64;
     assert_eq!(memory, p.pisa.get(Class::Memory));
     let stage = Stage::of_data().expect("stage");
-    let data = loads(&steps, CYCLES, End::Lo, &stage).expect("loads");
+    let data = loads(&steps, cycles, End::Lo, &stage).expect("loads");
     let mut distinct: Vec<u64> = data.iter().map(|c| c.to_bits()).collect();
     distinct.sort_unstable();
     distinct.dedup();
@@ -44,7 +43,7 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
     let pick = PICKS[0];
     let end = End::Lo;
     let sus = Sustainer {
-        update_cycles: UPDATE,
+        update_cycles,
         ..SUSTAINER
     };
     let with = case(
@@ -52,12 +51,12 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
         &data,
         &stage,
         &sus,
-        STEPS,
+        steps_per,
     );
-    let without = case(Case::main(pick, end, None), &data, &stage, &sus, STEPS);
+    let without = case(Case::main(pick, end, None), &data, &stage, &sus, steps_per);
     // with the ballast: every cycle locked, the energy balances, η near
     // #142's budget
-    assert_eq!(with.locked, CYCLES, "{with:?}");
+    assert_eq!(with.locked, cycles, "{with:?}");
     let a = &with.account.0;
     assert!(
         a.residual(with.enable).abs() < 1e-6 * a.clock_loss(),
@@ -88,4 +87,16 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
         100.0 * with.wave,
         without.first_unlock
     );
+}
+
+#[test]
+fn bank_holds_lock_over_the_gcd_trace_only_with_ballast_sample() {
+    check_bank_lock(512, 40, 128);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
+    let _budget = recant_meter::budget!();
+    check_bank_lock(CYCLES, STEPS, UPDATE);
 }

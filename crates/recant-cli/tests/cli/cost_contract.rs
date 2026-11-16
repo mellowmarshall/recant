@@ -156,12 +156,28 @@ fn an_unbounded_contract_figure_shows_its_reason() {
 /// On `gcd`, `Plan::capped_joint` matches `GCD_UNDER`, and for every event
 /// class `0..6`, both `Plan::heaviest` step events and `Plan::passes`
 /// weighted by block events sum to `Plan::worst` (#470).
+fn check_gcd_under_contract(c: &recant_cli::energy_programs::Costed) {
+    assert_eq!(c.under_contract(None), Some(Ok(GCD_UNDER)));
+}
+
 #[test]
-fn gcd_joint_plan_heaviest_and_passes_match_worst() {
+fn gcd_joint_plan_heaviest_and_passes_match_worst_single() {
+    let text =
+        recant_cli::energy_programs::ir(root(), "crates/recant-lift-suite/src/lib.rs", "suite")
+            .expect("rustc emits suite IR");
+    let l = recant_lift::lift(&text, "suite::arith::gcd").expect("gcd lifts");
+    let gcd = recant_cli::energy_programs::Costed::lifted(GCD.to_string(), l);
+    check_gcd_under_contract(&gcd);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_gcd_joint_plan_heaviest_and_passes_match_worst() {
+    let _budget = recant_meter::budget!();
     let entries = recant_cli::energy_programs::all(root()).expect("all energy programs");
     let gcd = entries
         .iter()
         .find(|p| p.id == GCD)
         .expect("suite::arith::gcd is in energy_programs::all");
-    assert_eq!(gcd.under_contract(None), Some(Ok(GCD_UNDER)));
+    check_gcd_under_contract(gcd);
 }

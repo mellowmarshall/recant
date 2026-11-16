@@ -39,21 +39,42 @@ fn run(file: &Path, start: &[u32], flags: &[&str]) -> Outcome {
     got
 }
 
+/// A representative sample of run lines as written;
+/// `tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward`
+/// runs every run line as written and with `--opt` (`recant_opt::pipeline`).
+#[test]
+fn every_run_line_sample_holds_on_both_engines_forward_and_backward() {
+    run_lines(&[], Some(3));
+}
+
 /// Every run line, as written and with `--opt` (optimized by
 /// `recant_opt::pipeline`).
 #[test]
-fn every_run_line_holds_on_both_engines_forward_and_backward() {
+#[ignore = "tier2"]
+fn tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward() {
+    let _budget = recant_meter::budget!();
     for opt in [&[][..], &["--opt"]] {
-        run_lines(opt);
+        run_all_lines(opt);
     }
 }
 
 /// Every run line with the extra flags `opt`.
-fn run_lines(opt: &[&str]) {
+fn run_all_lines(opt: &[&str]) {
+    run_lines(opt, None);
+}
+
+/// Run lines (all or every `step`-th) with the extra flags `opt`.
+fn run_lines(opt: &[&str], step: Option<usize>) {
     let (mut lines, mut finished, mut fuel, mut stops) = (0, 0, 0, 0);
     let emu = [&["--engine", "emu"][..], opt].concat();
+    let mut idx = 0usize;
     for ex in examples() {
         for r in &ex.runs {
+            let take = step.is_none_or(|s| idx.is_multiple_of(s));
+            idx += 1;
+            if !take {
+                continue;
+            }
             let name = format!("{} {:?} {opt:?}", ex.file, r.start);
             let (f, b) = (r.fuel.to_string(), r.budget.to_string());
             let mir = [&["--fuel", f.as_str(), "--budget", b.as_str()][..], opt].concat();

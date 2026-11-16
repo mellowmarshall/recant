@@ -4,16 +4,17 @@
 //! cited, wrong operands, a wrong precondition, the halves out of order);
 //! and, with Z3, the rule lemmas prove and wrong rules are refuted.
 
+use crate::lift_checker_cases::{checked, rebuild, renamed};
 use crate::proofs::prove_all;
 use crate::support::{accepted, demangled, ir, lifted};
 use recant_lift::Lifted;
-use recant_lift::rules::{Form, Pre, RULES, Rule, rule};
+use recant_lift::rules::{Form, RULES, Rule, rule};
 use recant_smt::cert::{self, Outcome};
 use recant_smt::lift_cfg::inv;
 use recant_smt::lift_rules::{self, matched_in};
-use recant_smt::lift_struct::{Found, check};
+use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Func};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
+use recant_syntax::ast::{Expr, ExprKind, StmtKind, UpdateOp};
 
 /// A hand-written loop-free function (rustc's form) for what the real
 /// fixtures lack in loop-free code: phis of the constants 0 and 1 (the
@@ -68,31 +69,13 @@ pub(crate) fn loop_free() -> Vec<(String, Func, Lifted)> {
     out
 }
 
-fn checked(all: &[(String, Func, Lifted)]) -> Vec<Found> {
-    all.iter()
-        .map(|(n, f, l)| check(f, l).unwrap_or_else(|e| panic!("{n}: {e}")))
-        .collect()
-}
-
 #[test]
-fn every_loop_free_lifted_function_passes_the_structural_check() {
+#[ignore = "tier2"]
+fn tier2_every_loop_free_lifted_function_passes_the_structural_check() {
     let _budget = recant_meter::budget!();
     let all = loop_free();
-    let found = checked(&all);
-    let instances: usize = found.iter().map(|f| f.instances).sum();
-    let mut queries: Vec<&str> = found
-        .iter()
-        .flat_map(|f| f.lemmas.iter().map(|c| c.query.as_str()))
-        .collect();
-    queries.sort_unstable();
-    queries.dedup();
-    println!(
-        "lift-struct: {} functions, {instances} rule instances, {} distinct lemmas, {} rules",
-        all.len(),
-        queries.len(),
-        RULES.len()
-    );
     assert!(all.len() >= 30, "{} loop-free functions", all.len());
+    crate::lift_checker_cases::check_loop_free_structural(&all);
 }
 
 #[test]
@@ -104,27 +87,16 @@ fn every_rule_the_lifter_names_is_in_the_table() {
     assert_eq!(names.len(), RULES.len(), "one rule per name");
 }
 
-/// The first function whose program has a statement `pick` changes, the
-/// changed copy refused by the check.
-fn refuse(what: &str, change: &dyn Fn(&mut Lifted) -> bool) {
-    refuse_with(what, "", change);
-}
-
-/// [`refuse`], each refusal's message holding `why`.
-fn refuse_with(what: &str, why: &str, change: &dyn Fn(&mut Lifted) -> bool) {
-    refuse_in(loop_free(), what, why, &|_, l| change(l));
-}
-
 /// [`refuse_with`] on the functions `all`, where `change` may change the
 /// reading of the function too.
-fn refuse_in(
-    all: Vec<(String, Func, Lifted)>,
+pub(super) fn refuse_in(
+    all: &[(String, Func, Lifted)],
     what: &str,
     why: &str,
     change: &dyn Fn(&mut Func, &mut Lifted) -> bool,
 ) {
     let mut tried = 0;
-    for (n, f, l) in &all {
+    for (n, f, l) in all {
         let (mut f, mut bad) = (f.clone(), l.clone());
         if !change(&mut f, &mut bad) {
             continue;
@@ -139,207 +111,11 @@ fn refuse_in(
     assert!(tried > 0, "{what}: no function to change");
 }
 
-/// The uncompute half rebuilt from the (changed) compute half.
-fn rebuild(l: &mut Lifted) {
-    let body = &mut l.program.procs[0].body;
-    let n = body.len() / 2;
-    let tail = inv(&body[..n]).expect("no burn");
-    body.truncate(n + 1);
-    body.extend(tail);
-}
-
-/// `body` with every read of variable `from` reading `to`.
-fn renamed(body: &mut [Stmt], from: &str, to: &str) {
-    let sub = |e: &Expr| lift_rules::subst(e, &|v| (v == from).then(|| recant_lift::ops::var(to)));
-    for s in body {
-        match &mut s.kind {
-            StmtKind::Update { x, e, .. } => {
-                if x.text == from {
-                    x.text = to.to_string();
-                }
-                *e = sub(e);
-            }
-            StmtKind::If { c, t, f, d } => {
-                *c = sub(c);
-                *d = sub(d);
-                renamed(t, from, to);
-                renamed(f, from, to);
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Does a statement of `body` read variable `x`?
-fn reads(body: &[Stmt], x: &str) -> bool {
-    let r = |e: &Expr| recant_lift::ops::reads(e, x);
-    body.iter().any(|s| match &s.kind {
-        StmtKind::Update { e, .. } => r(e),
-        StmtKind::If { c, t, f, d } => r(c) || r(d) || reads(t, x) || reads(f, x),
-        _ => false,
-    })
-}
-
-/// The expression of the first top-level `x ^= e` whose `e` `pick` changes.
-fn first_update(l: &mut Lifted, pick: &dyn Fn(&mut Expr) -> bool) -> bool {
-    let n = l.program.procs[0].body.len();
-    let half = &mut l.program.procs[0].body[..n / 2];
-    for s in half.iter_mut() {
-        if let StmtKind::Update { e, .. } = &mut s.kind
-            && pick(e)
-        {
-            // the uncompute half follows it (both halves changed)
-            let c: Vec<_> = l.program.procs[0].body[..n / 2].to_vec();
-            let body = &mut l.program.procs[0].body;
-            let tail = inv(&c).expect("no burn");
-            body.truncate(n / 2 + 1);
-            body.extend(tail);
-            return true;
-        }
-    }
-    false
-}
-
 #[test]
-fn near_misses_of_the_lift_are_refused() {
+#[ignore = "tier2"]
+fn tier2_near_misses_of_the_lift_are_refused() {
     let _budget = recant_meter::budget!();
-    // a wrong rule cited
-    refuse("rule cited", &|l| {
-        let Some((k, _)) = l.rules.iter().find(|(_, r)| **r == "add") else {
-            return false;
-        };
-        l.rules.insert(k.clone(), "sub");
-        true
-    });
-    // wrong operands: the two operands of a binary expression swapped
-    // where they differ (`a - b` as `b - a`)
-    refuse("operands swapped", &|l| {
-        first_update(l, &|e| match &mut e.kind {
-            ExprKind::Bin(recant_syntax::ast::BinOp::And, a, _) => match &mut a.kind {
-                ExprKind::Bin(recant_syntax::ast::BinOp::Sub, x, y) if x != y => {
-                    std::mem::swap(x, y);
-                    true
-                }
-                _ => false,
-            },
-            _ => false,
-        })
-    });
-    // a literal off by one
-    refuse("literal + 1", &|l| {
-        first_update(l, &|e| match &mut e.kind {
-            ExprKind::Bin(_, _, b) => match &mut b.kind {
-                ExprKind::Lit(k) if *k > 1 && *k < 0xffff => {
-                    *k += 1;
-                    true
-                }
-                _ => false,
-            },
-            _ => false,
-        })
-    });
-    // the uncompute half dropped a statement
-    refuse("uncompute short", &|l| {
-        let b = &mut l.program.procs[0].body;
-        b.len() > 3 && b.pop().is_some()
-    });
-    // the copy of the result reads another word
-    refuse("out reads 0", &|l| {
-        let b = &mut l.program.procs[0].body;
-        let n = b.len() / 2;
-        match &mut b[n].kind {
-            StmtKind::Update { e, .. } if !matches!(e.kind, ExprKind::Lit(0)) => {
-                *e = recant_lift::ops::lit(0);
-                true
-            }
-            _ => false,
-        }
-    });
-    // a value's ancilla the same as another's (the first two values in
-    // distinct variables: values updated in place share one)
-    refuse("shared ancilla", &|l| {
-        let vs: Vec<(String, String)> = l.values.clone().into_iter().collect();
-        let Some((a, vb)) = vs
-            .iter()
-            .find_map(|(a, va)| vs.iter().find(|(_, vb)| vb != va).map(|(_, vb)| (a, vb)))
-        else {
-            return false;
-        };
-        l.values.insert(a.clone(), vb.clone());
-        true
-    });
-    // an update in place with another operator (#258): `+=` as `-=`,
-    // `rotl=` as `rotr=` (a Bennett write is always `^=`)
-    refuse("in-place operator", &|l| {
-        let n = l.program.procs[0].body.len() / 2;
-        let c = &mut l.program.procs[0].body[..n];
-        let Some(op) = c.iter_mut().find_map(|s| match &mut s.kind {
-            StmtKind::Update { op, .. } if *op != UpdateOp::Xor => Some(op),
-            _ => None,
-        }) else {
-            return false;
-        };
-        *op = match *op {
-            UpdateOp::Add => UpdateOp::Sub,
-            UpdateOp::Sub => UpdateOp::Add,
-            UpdateOp::Rotl => UpdateOp::Rotr,
-            UpdateOp::Rotr => UpdateOp::Rotl,
-            UpdateOp::Xor => UpdateOp::Xor,
-        };
-        rebuild(l);
-        true
-    });
-    // a live predecessor overwritten (#258): the first Bennett `t ^= x +
-    // e` whose operand's variable `x` is read again later, made the update
-    // `x += e`, the value's later reads renamed to `x`
-    refuse_with("live predecessor", "was updated", &|l| {
-        let n = l.program.procs[0].body.len() / 2;
-        let program = l.program.clone();
-        let body = &mut l.program.procs[0].body;
-        for i in 0..n {
-            let StmtKind::Update {
-                op: UpdateOp::Xor,
-                x: t,
-                e,
-            } = &body[i].kind
-            else {
-                continue;
-            };
-            let ExprKind::Bin(BinOp::Add, a, b) = &e.kind else {
-                continue;
-            };
-            let (ExprKind::Var(x), t) = (&a.kind, t.text.clone()) else {
-                continue;
-            };
-            let (x, b) = (x.text.clone(), (**b).clone());
-            if recant_lift::ops::reads(&b, &x) || !reads(&body[i + 1..n], &x) {
-                continue;
-            }
-            let mut c = body[..n].to_vec();
-            c[i] = recant_lift::walk::update(UpdateOp::Add, &x, b);
-            renamed(&mut c[i + 1..], &t, &x);
-            // a later update of `x` that reads `x` would be no update
-            // (R-MIR's lowering refuses it): not this one
-            if recant_mir::lower::lower(&recant_syntax::ast::Program {
-                procs: vec![recant_syntax::ast::Procedure {
-                    body: c.clone(),
-                    ..program.procs[0].clone()
-                }],
-                ..program.clone()
-            })
-            .is_err()
-            {
-                continue;
-            }
-            body.splice(..n, c);
-            for v in l.values.values_mut().filter(|v| **v == t) {
-                *v = x.clone();
-            }
-            rebuild(l);
-            return true;
-        }
-        false
-    });
+    crate::lift_checker_cases::check_lift_near_misses(&crate::lift_checker::loop_free);
 }
 
 /// Hand-written functions in rustc's form for the join rules of the
@@ -433,7 +209,7 @@ fn near_misses_of_joins_after_updates_in_place_are_refused() {
     // and a branch's condition is an `i1` value, so no real reading gets
     // here: the reading's width of `%n` is changed to 32 to reach the rule.
     refuse_in(
-        join_fixture("cond_arm"),
+        &join_fixture("cond_arm"),
         "an arm updates the condition",
         "the branch's condition reads",
         &|f, l| {
@@ -452,7 +228,7 @@ fn near_misses_of_joins_after_updates_in_place_are_refused() {
     // the `no` arm does not, and `%a` is read after the join: the variable
     // holds `%s` or `%a` there, so it holds no value one can read
     refuse_in(
-        join_fixture("arms"),
+        &join_fixture("arms"),
         "a pre-branch value read after one arm updated it",
         "was updated",
         &|_, l| {
@@ -468,23 +244,10 @@ fn near_misses_of_joins_after_updates_in_place_are_refused() {
 }
 
 #[test]
-fn a_rule_with_the_wrong_precondition_is_refused() {
+#[ignore = "tier2"]
+fn tier2_a_rule_with_the_wrong_precondition_is_refused() {
     let _budget = recant_meter::budget!();
-    let all = loop_free();
-    let ins = all
-        .iter()
-        .flat_map(|(_, f, _)| f.blocks.iter().flat_map(|b| b.insts.iter()))
-        .find(|i| matches!(&i.kind, llvm_ir::Kind::Bin { op, .. } if op == "add"))
-        .expect("an add");
-    const WRONG: Rule = Rule {
-        name: "add",
-        form: Form::Divide(recant_lift::llvm::Div::Udiv),
-        pre: &[Pre::DivisorNonzero],
-    };
-    let table = |n: &str| if n == "add" { Some(&WRONG) } else { rule(n) };
-    let e = matched_in(&table, ins).expect_err("refused");
-    assert!(e.contains("preconditions"), "{e}");
-    assert!(lift_rules::matched(ins).is_ok());
+    crate::lift_checker_cases::check_wrong_precondition(&loop_free());
 }
 
 /// With Z3: every lemma of the loop-free functions proves.

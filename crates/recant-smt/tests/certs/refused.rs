@@ -138,10 +138,12 @@ fn lifted_loops_are_refused_where_the_llvm_control_flow_has_a_cycle() {
 
 /// A certificate's text does not depend on hash order: building each lift
 /// query twice gives the same text (every map has its own random seed).
-#[test]
-fn lift_queries_are_the_same_on_every_build() {
+fn check_lift_queries_repeat(step: usize, expect_all: bool) {
     let mut built = 0;
-    for (sym, l) in lifted() {
+    for (i, (sym, l)) in lifted().into_iter().enumerate() {
+        if i % step != 0 {
+            continue;
+        }
         let f = llvm_ir::read(ir::ir_host(), &sym).expect("read");
         let c = l.checked().expect("checked");
         let make = || recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(&l), &sym);
@@ -150,9 +152,25 @@ fn lift_queries_are_the_same_on_every_build() {
             built += 1;
         }
     }
-    assert_eq!(
-        built,
-        LIFTED_FUNCTIONS - LIFTED_LOOPS,
-        "loop-free lifted functions"
-    );
+    if expect_all {
+        assert_eq!(
+            built,
+            LIFTED_FUNCTIONS - LIFTED_LOOPS,
+            "loop-free lifted functions"
+        );
+    } else {
+        assert!(built >= 4, "sample loop-free lifted functions: {built}");
+    }
+}
+
+#[test]
+fn lift_queries_sample_are_the_same_on_every_build() {
+    check_lift_queries_repeat(5, false);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_lift_queries_are_the_same_on_every_build() {
+    let _budget = recant_meter::budget!();
+    check_lift_queries_repeat(1, true);
 }

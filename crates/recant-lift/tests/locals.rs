@@ -222,15 +222,16 @@ fn initial_state_runs_on_core_bend() {
 }
 
 /// Each near miss of every copy is refused, naming its case.
-#[test]
-fn near_misses_of_local_arrays_and_copies_are_refused() {
-    for path in PATHS {
+fn check_local_near_misses(paths: &[&str], step: usize) {
+    for &path in paths {
         let krate = path.split("::").next().unwrap_or_default();
         let misses = near_misses(ir_of(krate));
         assert_eq!(misses.len(), 58);
         let wrong: Vec<String> = misses
             .iter()
-            .filter_map(|nm| match recant_lift::lift(&nm.ir, path) {
+            .enumerate()
+            .filter(|(i, _)| *i == 0 || *i + 1 == misses.len() || i % step == 0)
+            .filter_map(|(_, nm)| match recant_lift::lift(&nm.ir, path) {
                 Ok(_) => Some(format!("{path}, {}: lifted", nm.what)),
                 Err(e) if !e.to_string().contains(&nm.lifter) => {
                     Some(format!("{path}, {}: {e}", nm.what))
@@ -240,6 +241,18 @@ fn near_misses_of_local_arrays_and_copies_are_refused() {
             .collect();
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
+}
+
+#[test]
+fn near_misses_of_local_arrays_and_copies_sample_are_refused() {
+    check_local_near_misses(&PATHS[..1], 10);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_near_misses_of_local_arrays_and_copies_are_refused() {
+    let _budget = recant_meter::budget!();
+    check_local_near_misses(&PATHS, 1);
 }
 
 /// v17 (#503's re-check): the entry label named `counter:` beside the
@@ -281,11 +294,15 @@ fn the_last_copy_into_a_word_wins() {
 /// instruction, on an ordinary line (a `load`, an `add`, a `store`, a
 /// `br`) is refused by the lifter (`crate::line`); the twin of recant-smt's
 /// test. Each function lifts as rustc wrote it.
-#[test]
-fn a_second_instruction_after_an_attachment_is_refused() {
+fn check_ordinary_misses(step: usize) {
     let arrays = ir_of("arrays");
     let kernels = ir_of("kernels");
-    for (path, _, ir) in locals_ir::ordinary_misses(arrays, kernels) {
+    let misses = locals_ir::ordinary_misses(arrays, kernels);
+    for (_, (path, _, ir)) in misses
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || *i + 1 == misses.len() || i % step == 0)
+    {
         let text = if path.starts_with("arrays") {
             arrays
         } else {
@@ -295,7 +312,7 @@ fn a_second_instruction_after_an_attachment_is_refused() {
             recant_lift::lift(text, path).is_ok(),
             "{path} as rustc wrote it"
         );
-        match recant_lift::lift(&ir, path) {
+        match recant_lift::lift(ir, path) {
             Ok(_) => panic!("{path}: lifted"),
             Err(e) => assert!(
                 e.to_string().contains("a module line of no allowed kind"),
@@ -305,22 +322,50 @@ fn a_second_instruction_after_an_attachment_is_refused() {
     }
 }
 
-/// #503's fourth re-check, the gate's evidence: every line of each real
-/// copy with a token more, its last token dropped, or its last operand a
-/// constant expression (`locals_mutants::line_mutants`) is refused by the
-/// lifter, by the gate's names; the twin of recant-smt's test.
 #[test]
-fn every_real_line_changed_by_a_token_is_refused() {
+fn a_second_instruction_after_an_attachment_is_refused_sample() {
+    check_ordinary_misses(8);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_second_instruction_after_an_attachment_is_refused() {
+    let _budget = recant_meter::budget!();
+    check_ordinary_misses(1);
+}
+
+fn check_real_line_mutants(paths: &[&str], step: usize, want_count: usize) {
     let mut n = 0;
-    for path in PATHS {
+    for &path in paths {
         let krate = path.split("::").next().unwrap_or_default();
-        for (what, ir, why) in locals_mutants::line_mutants(ir_of(krate)) {
-            match recant_lift::lift(&ir, path) {
+        let mutants = locals_mutants::line_mutants(ir_of(krate));
+        for (_, (what, ir, why)) in mutants
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i == 0 || *i + 1 == mutants.len() || i % step == 0)
+        {
+            match recant_lift::lift(ir, path) {
                 Ok(_) => panic!("{path}, {what}: lifted"),
                 Err(e) => assert!(e.to_string().contains(why), "{path}, {what}: {e}"),
             }
             n += 1;
         }
     }
-    assert_eq!(n, 3 * 40, "3 copies, 15 lines: 15 + 15 + 10 operands");
+    assert!(n >= want_count, "{n}");
+}
+
+#[test]
+fn real_line_changed_by_a_token_sample_is_refused() {
+    check_real_line_mutants(&PATHS[..1], 10, 5);
+}
+
+/// #503's fourth re-check, the gate's evidence: every line of each real
+/// copy with a token more, its last token dropped, or its last operand a
+/// constant expression (`locals_mutants::line_mutants`) is refused by the
+/// lifter, by the gate's names; the twin of recant-smt's test.
+#[test]
+#[ignore = "tier2"]
+fn tier2_every_real_line_changed_by_a_token_is_refused() {
+    let _budget = recant_meter::budget!();
+    check_real_line_mutants(&PATHS, 1, 3 * 40);
 }

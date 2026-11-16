@@ -24,14 +24,12 @@ const FUEL: u32 = 64;
 
 /// The table of the pass on every real program: regions found, rewrites
 /// kept, R-MIR word operations and PISA-T instructions before and after.
-#[test]
-fn the_pass_on_every_real_program() {
-    let _budget = recant_meter::budget!();
+fn check_pass_on(programs: &[Real]) -> (usize, usize, usize, usize) {
     let (mut regions, mut candidates, mut kept, mut changed) = (0, 0, 0, 0);
     let mut sums = [0usize; 4];
     println!("| program | regions | kept | R-MIR ops | PISA-T instructions |");
     println!("|---|---|---|---|---|");
-    for p in real_programs() {
+    for p in programs {
         let mut seen = 0;
         let (o, log) = optimize_with(&p.module, &mut |_, _| seen += 1);
         let before = cost::of(&p.module).unwrap_or_else(|| panic!("{}: not well formed", p.name));
@@ -77,10 +75,25 @@ fn the_pass_on_every_real_program() {
         "| all | {regions} | {kept} | {} → {} | {} → {} |",
         sums[0], sums[1], sums[2], sums[3]
     );
+    (regions, candidates, kept, changed)
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_the_pass_on_every_real_program() {
+    let _budget = recant_meter::budget!();
     assert_eq!(
-        (regions, candidates, kept, changed),
+        check_pass_on(&real_programs()),
         (LINEAR_REGIONS, CANDIDATES, KEPT, CHANGED_PROGRAMS)
     );
+}
+
+/// Tier 1 representative: linear-region pass on a sample of real programs.
+#[test]
+fn the_pass_on_real_programs_sample() {
+    let (regions, candidates, ..) =
+        check_pass_on(&crate::lift_checker_cases::sample_real_programs());
+    assert!(regions > 0 && candidates > 0);
 }
 
 /// A pass over a module.

@@ -296,14 +296,23 @@ fn lifts(ir: &str) -> usize {
 
 /// The counts of every crate of [`CRATES`] on one target, a thread each.
 fn counts(default: bool) -> Vec<(&'static str, usize)> {
+    counts_in(default, false)
+}
+
+/// The counts of the selected crates of [`CRATES`] on one target, a thread each.
+fn counts_in(default: bool, skip_arrays: bool) -> Vec<(&'static str, usize)> {
+    let indices: Vec<usize> = (0..CRATES.len())
+        .filter(|&i| !skip_arrays || CRATES[i] != "arrays")
+        .collect();
     std::thread::scope(|s| {
-        let workers: Vec<_> = (0..CRATES.len())
-            .map(|i| s.spawn(recant_meter::carry(move || lifts(crate_ir(i, default)))))
-            .collect();
-        CRATES
+        let workers: Vec<_> = indices
             .iter()
+            .map(|&i| s.spawn(recant_meter::carry(move || lifts(crate_ir(i, default)))))
+            .collect();
+        indices
+            .into_iter()
             .zip(workers)
-            .map(|(n, w)| (*n, w.join().expect("a crate's count")))
+            .map(|(i, w)| (CRATES[i], w.join().expect("a crate's count")))
             .collect()
     })
 }
@@ -316,16 +325,45 @@ fn the_default_target_is_rv32im_and_the_host_is_x86_64() {
     assert_eq!(Target::of_rustc(HOST_TARGET), Some(Target::X86_64));
 }
 
+/// The functions that lift on the default target across the sample crates
+/// (all except `arrays`, whose `aes128` functions run in
+/// `tier2_the_default_target_lifts_per_crate`).
+#[test]
+fn the_default_target_lifts_sample_crates() {
+    let want: Vec<(&'static str, usize)> = DEFAULT_LIFTS
+        .iter()
+        .copied()
+        .filter(|(n, _)| *n != "arrays")
+        .collect();
+    assert_eq!(counts_in(true, true), want);
+}
+
+/// The functions that lift on the host across the sample crates;
+/// `tier2_the_host_lifts_per_crate` includes `arrays`.
+#[test]
+fn the_host_lifts_sample_crates() {
+    let want: Vec<(&'static str, usize)> = HOST_LIFTS
+        .iter()
+        .copied()
+        .filter(|(n, _)| *n != "arrays")
+        .collect();
+    assert_eq!(counts_in(false, true), want);
+}
+
 /// The functions that lift on the default target, per crate.
 #[test]
-fn the_default_target_lifts_per_crate() {
+#[ignore = "tier2"]
+fn tier2_the_default_target_lifts_per_crate() {
+    let _budget = recant_meter::budget!();
     assert_eq!(counts(true), DEFAULT_LIFTS);
 }
 
 /// The functions that lift on the host, per crate: x86-64 keeps its
 /// whole-fixture count.
 #[test]
-fn the_host_lifts_per_crate() {
+#[ignore = "tier2"]
+fn tier2_the_host_lifts_per_crate() {
+    let _budget = recant_meter::budget!();
     assert_eq!(counts(false), HOST_LIFTS);
 }
 

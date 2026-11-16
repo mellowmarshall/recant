@@ -38,23 +38,47 @@ fn certificates(all: &[Built]) -> Vec<Certificate> {
 
 /// Every program slice 1 accepts compiles and encodes on both sides,
 /// without the solver; each query has the same text when built twice.
+fn check_backend_encoded(all: &[Built]) {
+    let (a, b) = (certificates(all), certificates(all));
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x.query, y.query, "{} {:?}", x.name, x.claim);
+    }
+}
+
 #[test]
-fn every_program_slice_1_accepts_is_compiled_and_encoded() {
+#[ignore = "tier2"]
+fn tier2_every_program_slice_1_accepts_is_compiled_and_encoded() {
+    let _budget = recant_meter::budget!();
     let (all, refused) = built();
     for (name, e) in &refused {
         println!("backend: not compiled: {name}: {e}");
     }
     assert!(refused.is_empty(), "the backend spills: nothing is refused");
-    let (a, b) = (certificates(&all), certificates(&all));
-    for (x, y) in a.iter().zip(&b) {
-        assert_eq!(x.query, y.query, "{} {:?}", x.name, x.claim);
-    }
+    check_backend_encoded(&all);
     println!(
         "backend: {} programs compiled and encoded, {} refused by the backend",
         all.len(),
         refused.len()
     );
     assert!(all.len() >= 20, "{} programs", all.len());
+}
+
+/// Tier 1 representative: first, last, and every 5th compiled example encoded twice.
+#[test]
+fn program_slice_1_sample_is_compiled_and_encoded() {
+    let exs: Vec<Built> = crate::support::compiled_examples()
+        .into_iter()
+        .filter(|b| crate::support::encodes(&wf::check(&b.module).expect("checked")))
+        .collect();
+    let last = exs.len().saturating_sub(1);
+    let sample: Vec<Built> = exs
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || *i == last || *i % 5 == 0)
+        .map(|(_, b)| b)
+        .collect();
+    assert!(!sample.is_empty());
+    check_backend_encoded(&sample);
 }
 
 /// Every lifted function, loops included, on recant-emu against the

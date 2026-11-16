@@ -244,28 +244,43 @@ fn tally(cases: &[Case]) -> Tally {
     t
 }
 
-#[test]
-fn accepted_generated_programs_never_stop_parked() {
-    let paired = tally(&park_programs(0x350_0001, 3000));
-    let random = tally(&memory_programs(0x350_0002, 1500));
-    let plain = tally(&programs(0x350_0003, 400));
+fn check_accepted_generated_programs(
+    scale: usize,
+    min_paired: usize,
+    min_random: usize,
+    min_parked: usize,
+) {
+    let paired = tally(&park_programs(0x350_0001, 3000 / scale));
+    let random = tally(&memory_programs(0x350_0002, 1500 / scale));
+    let plain = tally(&programs(0x350_0003, 400 / scale));
     eprintln!("paired parks: {paired:?}\nrandom parks: {random:?}\nno parks: {plain:?}");
     assert_eq!(
         plain.accepted, plain.generated,
         "no park, nothing to reject"
     );
-    assert!(paired.accepted >= 600, "{paired:?}");
-    assert!(random.accepted >= 100, "{random:?}");
+    assert!(paired.accepted >= min_paired, "{paired:?}");
+    assert!(random.accepted >= min_random, "{random:?}");
     // the check rejects programs that do stop with SParked
-    assert!(paired.rejected_parked >= 100 && random.rejected_parked >= 100);
+    assert!(paired.rejected_parked >= min_parked && random.rejected_parked >= min_parked);
+}
+
+#[test]
+fn accepted_generated_programs_sample_never_stops_parked() {
+    check_accepted_generated_programs(10, 40, 8, 8);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_accepted_generated_programs_never_stop_parked() {
+    let _budget = recant_meter::budget!();
+    check_accepted_generated_programs(1, 600, 100, 100);
 }
 
 /// Summaries that do not settle are refused: generated recursive programs
 /// reach the round bound, and each such procedure gets `call-flags`.
-#[test]
-fn unsettled_summaries_are_refused() {
+fn check_unsettled_summaries(count: usize) {
     let mut unsettled = 0;
-    for (i, k) in memory_programs(0x350_0002, 1500).iter().enumerate() {
+    for (i, k) in memory_programs(0x350_0002, count).iter().enumerate() {
         let p = recant_syntax::parse(&k.src).unwrap_or_else(|d| panic!("{i}: {d:?}"));
         let (m, _) = lower_mapped(&p).unwrap_or_else(|d| panic!("{i}: {d:?}"));
         let c = wf::check(&m).unwrap_or_else(|e| panic!("{i}: {e:?}"));
@@ -285,6 +300,18 @@ fn unsettled_summaries_are_refused() {
         }
     }
     assert!(unsettled >= 1, "a generated program reaches the bound");
+}
+
+#[test]
+fn unsettled_summaries_sample_are_refused() {
+    check_unsettled_summaries(200);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_unsettled_summaries_are_refused() {
+    let _budget = recant_meter::budget!();
+    check_unsettled_summaries(1500);
 }
 
 /// The mutual uncall of tests/park/uncall_mutual.rc, called from `main`:

@@ -127,38 +127,20 @@ fn confirm(all: &[Built], name: &str) -> String {
 /// Every simulation certificate is built, for every procedure and every
 /// compiled program, and each query has the same text when built twice
 /// (no solver).
-#[test]
-fn simulation_queries_are_built_and_the_same_on_every_build() {
-    let (a, looped) = invert_certificates();
-    let (b, _) = invert_certificates();
-    assert_eq!(a.len(), EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS, "invert-sim");
-    assert_eq!(looped, EXAMPLE_LOOPS + LIFTED_LOOPS, "refused by slice 1");
-    for (x, y) in a.iter().zip(&b) {
-        assert_eq!(x.query, y.query, "{}", x.name);
-    }
-    let all = compiled();
-    let (a, looped) = backend_certificates(&all);
-    let (b, _) = backend_certificates(&all);
-    assert_eq!(
-        a.len(),
-        EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS,
-        "backend-sim"
-    );
-    assert_eq!(looped, EXAMPLE_LOOPS + LIFTED_LOOPS, "refused by slice 1");
+fn check_backend_sim_queries(all: &[Built]) -> (usize, usize) {
+    let (a, l1) = backend_certificates(all);
+    let (b, _) = backend_certificates(all);
+    assert_eq!(a.len(), all.len(), "backend-sim");
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
     }
     let forward = a;
-    let ((a, looped), (b, _)) = (
-        backend_back_certificates(&all),
-        backend_back_certificates(&all),
+    let ((a, l2), (b, _)) = (
+        backend_back_certificates(all),
+        backend_back_certificates(all),
     );
-    assert_eq!(
-        a.len(),
-        EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS,
-        "backend-back-sim"
-    );
-    assert_eq!(looped, EXAMPLE_LOOPS + LIFTED_LOOPS, "refused by slice 1");
+    assert_eq!(a.len(), all.len(), "backend-back-sim");
+    assert_eq!(l1, l2, "refused by slice 1");
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
     }
@@ -170,6 +152,45 @@ fn simulation_queries_are_built_and_the_same_on_every_build() {
         assert_eq!(texts(x), texts(y), "{}: the backward lemmas", x.name);
     }
     assert!(forward.iter().any(|x| !x.lemmas.is_empty()), "no lemma");
+    (forward.len(), l1)
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_simulation_queries_are_built_and_the_same_on_every_build() {
+    let _budget = recant_meter::budget!();
+    let (a, looped) = invert_certificates();
+    let (b, _) = invert_certificates();
+    assert_eq!(a.len(), EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS, "invert-sim");
+    assert_eq!(looped, EXAMPLE_LOOPS + LIFTED_LOOPS, "refused by slice 1");
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x.query, y.query, "{}", x.name);
+    }
+    let all = compiled();
+    let (count, looped) = check_backend_sim_queries(&all);
+    assert_eq!(count, EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS);
+    assert_eq!(looped, EXAMPLE_LOOPS + LIFTED_LOOPS, "refused by slice 1");
+}
+
+/// Tier 1 representative: `invert-sim`, `backend-sim`, and `backend-back-sim` built twice on a sample.
+#[test]
+fn simulation_queries_sample_builds_and_repeats() {
+    let exs = compiled_examples();
+    let last = exs.len().saturating_sub(1);
+    let sample: Vec<Built> = exs
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || *i == last || *i % 8 == 0)
+        .map(|(_, b)| b)
+        .collect();
+    for b in &sample {
+        let c = wf::check(&b.module).expect("checked");
+        let q1 = sim_invert::invert(&c, Target::Main, &b.name).expect("invert-sim");
+        let q2 = sim_invert::invert(&c, Target::Main, &b.name).expect("invert-sim");
+        assert_eq!(q1.query, q2.query, "{}", b.name);
+    }
+    let (count, _) = check_backend_sim_queries(&sample);
+    assert_eq!(count, sample.len());
 }
 
 #[test]

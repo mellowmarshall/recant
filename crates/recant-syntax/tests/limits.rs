@@ -66,7 +66,13 @@ fn long_operator_chain() {
 }
 
 #[test]
-fn long_flat_body() {
+fn flat_body_inside_limit() {
+    passes(&vec!["x += y"; 2_000].join(";\n  "));
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_long_flat_body() {
     let _budget = recant_meter::budget!();
     passes(&vec!["x += y"; 40_000].join(";\n  "));
 }

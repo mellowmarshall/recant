@@ -412,14 +412,13 @@ mod tests {
         })
     }
 
-    #[test]
-    fn constant_load_holds_lock_and_balances() {
+    fn check_constant_load(cycles: usize, steps: usize, update_cycles: usize) {
         let (s, d) = bank(0);
         let sus = Sustainer {
-            update_cycles: 64,
+            update_cycles,
             ..SUSTAINER
         };
-        let r = constant(&d, &s, &sus, 300, 320, 0.0);
+        let r = constant(&d, &s, &sus, cycles, steps, 0.0);
         let a = Account::of(
             &d,
             &r,
@@ -445,7 +444,22 @@ mod tests {
         let res = a.res / (a.ct_v2 * a.cycles as f64);
         assert!(res > 0.004 && res < 0.0055, "{res}");
         assert!(r.iter().all(|c| locked(&d, c)));
-        assert_eq!(r.iter().filter(|c| c.updated).count(), 300 / 64);
+        assert_eq!(
+            r.iter().filter(|c| c.updated).count(),
+            cycles / update_cycles
+        );
+    }
+
+    #[test]
+    fn constant_load_holds_lock_and_balances_sample() {
+        check_constant_load(64, 40, 32);
+    }
+
+    #[test]
+    #[ignore = "tier2"]
+    fn tier2_constant_load_holds_lock_and_balances() {
+        let _budget = recant_meter::budget!();
+        check_constant_load(300, 320, 64);
     }
 
     #[test]

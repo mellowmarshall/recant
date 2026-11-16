@@ -256,15 +256,17 @@ impl Tally {
     }
 }
 
-#[test]
-fn pisa_worst_cases_cover_the_core_on_every_example_run() {
-    let _budget = recant_meter::budget!();
+fn check_example_core_runs(step: usize) {
     let (mut t, mut programs) = (Tally::default(), 0);
     let mut seed = seeds(1).into_iter().flatten().cycle();
     let mut ids = examples(root()).expect("the examples");
     ids.extend(FIXTURES.map(String::from));
-    for id in ids {
-        let Some(c) = native(&id, &root().join(&id)).expect("readable") else {
+    for (_, id) in ids
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| step <= 1 || *i == 0 || *i + 1 == ids.len() || i % step == 0)
+    {
+        let Some(c) = native(id, &root().join(id)).expect("readable") else {
             continue;
         };
         let src = &c.source.as_ref().expect("native").0;
@@ -285,16 +287,32 @@ fn pisa_worst_cases_cover_the_core_on_every_example_run() {
         "examples on the core: {programs} programs, {} runs, {} exact, {} truncated",
         t.runs, t.exact, t.truncated
     );
-    t.no_price(true, 4.0);
-    assert!(
-        // truncated: the loops of step_even and step_moving (and the
-        // fixtures' runs from a seeded store), which PISA-T, with no
-        // iteration budget, never ends, and the backward runs of rec_down,
-        // base_heavy and rec_back_heavy from a seeded k, which PISA-T,
-        // with no fuel, nests k deep
-        programs >= 33 && t.runs >= 153 && t.exact >= 12 && t.truncated <= 9,
-        "{programs} {t:?}"
-    );
+    if step <= 1 {
+        t.no_price(true, 4.0);
+        assert!(
+            // truncated: the loops of step_even and step_moving (and the
+            // fixtures' runs from a seeded store), which PISA-T, with no
+            // iteration budget, never ends, and the backward runs of rec_down,
+            // base_heavy and rec_back_heavy from a seeded k, which PISA-T,
+            // with no fuel, nests k deep
+            programs >= 33 && t.runs >= 153 && t.exact >= 12 && t.truncated <= 9,
+            "{programs} {t:?}"
+        );
+    } else {
+        assert!(programs >= 5 && t.runs >= 10, "{programs} {t:?}");
+    }
+}
+
+#[test]
+fn pisa_worst_cases_cover_the_core_on_example_run_sample() {
+    check_example_core_runs(6);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_pisa_worst_cases_cover_the_core_on_every_example_run() {
+    let _budget = recant_meter::budget!();
+    check_example_core_runs(1);
 }
 
 #[test]

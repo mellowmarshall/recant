@@ -65,19 +65,9 @@ fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
 /// with two values of different types swapped (IR LLVM rejects: a name at
 /// another type than its definition's), the checker reads it or refuses
 /// it, and never panics.
-#[test]
-fn every_line_mutant_is_refused_by_both_gates_or_read_alike() {
-    let _budget = recant_meter::budget!();
-    let ir = ir::ir_host();
-    let syms: Vec<String> = ir
-        .lines()
-        .filter(|l| l.starts_with("define "))
-        .map(|l| symbol(l, "define"))
-        .filter(|s| recant_lift::lift(ir, s).is_ok() && llvm_ir::read(ir, s).is_ok())
-        .collect();
-    assert!(syms.len() >= 30, "{} taken", syms.len());
+fn check_line_mutants(ir: &str, syms: &[String]) {
     let (mut n, mut read, mut swapped) = (0, 0, 0);
-    for sym in &syms {
+    for sym in syms {
         let (module, at) = small(ir, sym);
         for m in line_mutants(&module, at) {
             n += 1;
@@ -114,6 +104,42 @@ fn every_line_mutant_is_refused_by_both_gates_or_read_alike() {
         "{} functions, {n} line mutants, {read} read alike as edited, {swapped} swaps read by the checker",
         syms.len()
     );
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_every_line_mutant_is_refused_by_both_gates_or_read_alike() {
+    let _budget = recant_meter::budget!();
+    let ir = ir::ir_host();
+    let syms: Vec<String> = ir
+        .lines()
+        .filter(|l| l.starts_with("define "))
+        .map(|l| symbol(l, "define"))
+        .filter(|s| recant_lift::lift(ir, s).is_ok() && llvm_ir::read(ir, s).is_ok())
+        .collect();
+    assert!(syms.len() >= 30, "{} taken", syms.len());
+    check_line_mutants(ir, &syms);
+}
+
+/// Tier 1 representative: first, last, and every 10th `define` symbol that lifts and reads.
+#[test]
+fn line_mutants_sample_is_refused_by_both_gates_or_read_alike() {
+    let ir = ir::ir_host();
+    let all_syms: Vec<String> = ir
+        .lines()
+        .filter(|l| l.starts_with("define "))
+        .map(|l| symbol(l, "define"))
+        .collect();
+    let last = all_syms.len().saturating_sub(1);
+    let syms: Vec<String> = all_syms
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || *i == last || *i % 10 == 0)
+        .map(|(_, s)| s)
+        .filter(|s| recant_lift::lift(ir, s).is_ok() && llvm_ir::read(ir, s).is_ok())
+        .collect();
+    assert!(!syms.is_empty());
+    check_line_mutants(ir, &syms);
 }
 
 /// The older rules behind the gate that #516 keeps, on the checker: each

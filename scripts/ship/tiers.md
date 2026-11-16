@@ -87,4 +87,25 @@ place of §15's seconds:
   runs in no Tier 1 or Tier 2 test; its work is bounded by its `rlimit`
   in the opt-in solver suite. Tier 1 tests that are not heavy have no
   budget.
-- **Wall time, for information only** (2026-11-05, host logan-MS-7C56, `CPUQuota=400%`, after the build step): Tier 1 52.6 s, Tier 2 69.2 s.
+- **Tier 1 growth rule (#526).** Any new Tier 1 test that takes more than
+  2.5 reference seconds needs a `recant_meter` budget (in
+  [budgets.rs](../../crates/recant-meter/src/budgets.rs)) and a stated
+  reason in its PR to stay in Tier 1 rather than moving to `tier2_` with
+  a cheaper Tier 1 representative. Because host speed varies by 2x to 3x
+  across days, turn a local wall measurement into CI-10318 reference
+  seconds using `f = size_today / 26.17` (today's `recant-backend --test
+  size` on the base commit divided by CI job 10318's 26.17 s in the same
+  hour) or per-binary scaling against CI job 10318 (`tier1-20261114T183153Z`
+  = 293.36 s sum / 297 s wall; `tier2-20261114T183651Z` = 206.61 s).
+- **Reference seconds and wall time, for information only** (2026-11-16,
+  host msigaming-wsl, `--test-threads=6`, after the build step). Reference
+  seconds normalize local wall time on msigaming-wsl against CI job
+  10318 (`tier1-20261114T183153Z.log`: 293.36 s binary sum / 297 s wall;
+  `tier2-20261114T183651Z.log`: 206.61 s) because host speed varies
+  2x–3x across days. Each Tier 1 binary is scaled by CI job 10318's
+  ratio `ci_b / main_b` (or divided by the same-hour `f = size_today /
+  26.17` for binaries added after job 10318), and Tier 2 is scaled by
+  `206.61 / wall_main` (`2.5571`): on `origin/main` (`31d9130`, `f = 5.10 /
+  26.17 = 0.1949`) Tier 1 94.32 s (308.24 ref s) / Tier 2 80.80 s (206.61
+  ref s); after `#526` Tier 1 39.07 s (107.29 ref s) / Tier 2 128.47 s
+  (328.50 ref s).

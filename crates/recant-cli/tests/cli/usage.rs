@@ -10,11 +10,44 @@ fn sum_loop() -> String {
     examples_dir().join("sum_loop.rc").display().to_string()
 }
 
+fn check_usage_errors(cases: &[&[&str]]) {
+    for args in cases {
+        let r = recant(args);
+        assert_eq!(
+            (r.code, r.out.as_str()),
+            (Exit::Usage, ""),
+            "{args:?}: {r:?}"
+        );
+        assert!(r.err.starts_with("recant: "), "{args:?}: {r:?}");
+        assert!(
+            r.err.ends_with("(`recant --help` prints the usage)\n"),
+            "{r:?}"
+        );
+        assert_eq!(r.err.lines().count(), 1, "{args:?}: {r:?}");
+    }
+}
+
 #[test]
-fn usage_errors_say_one_line() {
+fn usage_errors_sample_say_one_line() {
     let f = sum_loop();
     let f = f.as_str();
-    let wrong: [&[&str]; 24] = [
+    check_usage_errors(&[
+        &[],
+        &["frobnicate", f],
+        &["check", f, "--nope"],
+        &["run", f, "--engine", "jit"],
+        &["run", f, "--steps", "-1"],
+        &["check", "--", f, "--json"],
+    ]);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_usage_errors_say_one_line() {
+    let _budget = recant_meter::budget!();
+    let f = sum_loop();
+    let f = f.as_str();
+    check_usage_errors(&[
         &[],
         &["frobnicate", f],
         &["check"],
@@ -39,21 +72,7 @@ fn usage_errors_say_one_line() {
         &["run", f, "--engine", "emu", "--steps", "0x100000000"],
         &["check", f, "--opt"],
         &["mir", f, "--opt", "--opt"],
-    ];
-    for args in wrong {
-        let r = recant(args);
-        assert_eq!(
-            (r.code, r.out.as_str()),
-            (Exit::Usage, ""),
-            "{args:?}: {r:?}"
-        );
-        assert!(r.err.starts_with("recant: "), "{args:?}: {r:?}");
-        assert!(
-            r.err.ends_with("(`recant --help` prints the usage)\n"),
-            "{r:?}"
-        );
-        assert_eq!(r.err.lines().count(), 1, "{args:?}: {r:?}");
-    }
+    ]);
 }
 
 /// The help lists the commands and the exit-code table.
@@ -104,10 +123,34 @@ fn traps_and_the_step_limit() {
     }
 }
 
+/// A program with data memory past `MAX_BASE` checks, prints its R-MIR and
+/// runs on R-MIR, but does not compile; `tier2_a_program_that_does_not_compile`
+/// checks the `MAX_VARS + 1` case on all five commands.
+#[test]
+fn a_program_that_does_not_compile_build() {
+    use recant_backend::regs::MAX_BASE;
+    let msize = MAX_BASE + 1;
+    let f = Temp::with("bigmem.rc", "i t\nprocedure main\n  t <=> m[i]\n");
+    let p = f.path().to_str().expect("UTF-8");
+    assert_eq!(recant(&["check", p]).code, Exit::Ok);
+    assert_eq!(recant(&["mir", p]).code, Exit::Ok);
+    assert_eq!(
+        recant(&["run", p, "--store", "0,1 m 2", "--budget", "8"]).code,
+        Exit::Ok
+    );
+    let m = msize.to_string();
+    let r = recant(&["build", p, "--msize", &m]);
+    let msg = format!("recant: {}\n", Error::TooMuchMemory { msize, frame: 0 });
+    assert_eq!((r.code, r.out.as_str()), (Exit::Compile, ""), "{r:?}");
+    assert_eq!(r.err, msg, "{r:?}");
+}
+
 /// A program with one variable more than fit in registers and the frame
 /// checks, prints its R-MIR and runs on R-MIR, but does not compile.
 #[test]
-fn a_program_that_does_not_compile() {
+#[ignore = "tier2"]
+fn tier2_a_program_that_does_not_compile() {
+    let _budget = recant_meter::budget!();
     let vars = MAX_VARS + 1;
     let names: Vec<String> = (0..vars).map(|i| format!("v{i}")).collect();
     let src = format!("{}\nprocedure main\n  v0 += 1\n", names.join(" "));

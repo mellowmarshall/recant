@@ -253,7 +253,9 @@ mod tests {
     }
 
     #[test]
-    fn the_code_window_holds_two_driven_inputs_off_at_10_mhz() {
+    #[ignore = "tier2"]
+    fn tier2_the_code_window_holds_two_driven_inputs_off_at_10_mhz() {
+        let _budget = recant_meter::budget!();
         code_window(0, 0.034);
     }
 
@@ -271,7 +273,9 @@ mod tests {
     }
 
     #[test]
-    fn one_wave_more_ends_the_window_steady_at_10_mhz() {
+    #[ignore = "tier2"]
+    fn tier2_one_wave_more_ends_the_window_steady_at_10_mhz() {
+        let _budget = recant_meter::budget!();
         steady_window(0);
     }
 

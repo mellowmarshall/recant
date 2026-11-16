@@ -27,7 +27,7 @@ fn pair(f: Flavor) -> Result<Pair, String> {
 
 /// Each recorded fingerprint is the current deck's; `all`: every deck of
 /// the table is recorded (its writer needs every planned run).
-fn fresh(table: Table, text: &str, all: bool) {
+fn fresh_sampled(table: Table, text: &str, all: bool, step: usize) {
     let record = parse(text).expect("the record parses");
     let now = runs(table);
     if record.is_empty() {
@@ -35,11 +35,17 @@ fn fresh(table: Table, text: &str, all: bool) {
         let current = lines(table, &every, &mut pair).unwrap();
         panic!("{table:?}: no deck record; the current decks:\n{current}");
     }
-    let labels: Vec<String> = record.iter().map(|r| r.0.clone()).collect();
+    let picked: Vec<_> = record
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| step <= 1 || *i == 0 || *i + 1 == record.len() || i % step == 0)
+        .map(|(_, r)| r.clone())
+        .collect();
+    let labels: Vec<String> = picked.iter().map(|r| r.0.clone()).collect();
     let current = lines(table, &labels, &mut pair).unwrap_or_else(|e| panic!("{table:?}: {e}"));
     assert_eq!(
         parse(&current).unwrap(),
-        record,
+        picked,
         "{table:?}: a deck changed since its runs, so the table is a stale \
          measurement: measure it again. The current decks:\n{current}"
     );
@@ -49,8 +55,19 @@ fn fresh(table: Table, text: &str, all: bool) {
     }
 }
 
+fn fresh(table: Table, text: &str, all: bool) {
+    fresh_sampled(table, text, all, 1);
+}
+
 #[test]
-fn front_decks_are_the_measured_ones() {
+fn front_decks_sample_are_the_measured_ones() {
+    fresh_sampled(Table::Front, recant_energy::FRONT_TSV, false, 20);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_front_decks_are_the_measured_ones() {
+    let _budget = recant_meter::budget!();
     fresh(Table::Front, recant_energy::FRONT_TSV, false);
 }
 

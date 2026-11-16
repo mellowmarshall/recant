@@ -105,9 +105,10 @@ is about 1.8 times that. The long claims spent at most 969,701,676
 Z3 does not check the rlimit in every phase: one query of the suite's
 `modexp16` claims ran past 12 minutes at rlimits of 300,000,000 and
 100,000,000. It was its `lift-sim`, which only the audit's cross-check
-would build, and the audit leaves it out; its lift claim is the
-structural check, and its `urem i32` lemmas are the division chain's
-(#158, below). The `UNDECIDED` lists are empty now; with an undecided
+builds; its lift claim is the structural check, and its `urem i32`
+lemmas are the division chain's (#158, below). Since #548 (the chain run
+as its effect) that `lift-sim` proves at rlimit 2,962,231, and the audit
+runs it again (#551). The `UNDECIDED` lists are empty now; with an undecided
 claim left out, the solver suite still finishes. So the solver
 suite runs no claim of an `UNDECIDED` list: it checks only that each
 listed claim is built. The claims themselves, and their "stays undecided,
@@ -757,7 +758,9 @@ ends, is outside it. This agrees with the interpreter:
     it and finds the loop's top by its counter: the block whose entry
     assertion is `k == 0` for that variable (the lifter gives each loop
     it emits its own counter, so the counter names the loop, even when
-    tail duplication emits one LLVM loop twice).
+    tail duplication emits one LLVM loop twice). The checker adds one
+    fact of its own, proved where it is assumed: a phi even at the
+    loop's top (#551, below).
   - **`C` against LLVM.** The cut points are `C`'s `begin` and the loops'
     tops; LLVM's are the entry and the loop blocks. From each, with the
     store the lifter states there (its LLVM values free, their poison
@@ -1701,7 +1704,12 @@ functions run in the audit tier
 (`backend_audit::whole_function_lift_certificates_agree_with_the_structural_check`),
 and so do the `lift-sim` certificates of the functions with a loop
 (`backend_audit::lift_sim_certificates_agree_with_the_structural_check`:
-none proved in one form and refuted in the other).
+none proved in one form and refuted in the other). The audit tier, its
+rule and its last run are in `scripts/ship/tiers.md` (#551). Where an
+in-place loop is inside an unrolled one (`gcd`, `gaps::shift_in_loop`),
+the two certificates share one bound lemma (The loop-top relation's two
+gaps, #551, below): there the cross-check is two arguments on the
+values, one on the bound.
 
 ## The rewrite certificate (`rewrite_cert`, issue #150)
 
@@ -4493,3 +4501,93 @@ lemmas; the run encoders now use what those lemmas prove.
   ite(t = 1, x, 0)` (rlimit 59,539 alone) and `a * rotl(1, n & 31) =
   a << (n & 31)` (1,614,626), part 3 proves at 33,831,476; #525).
 
+
+## The loop-top relation's two gaps in `lift-sim` (#551)
+
+**The finding.** The audit's cross-check
+(`backend_audit::lift_sim_certificates_agree_with_the_structural_check`)
+failed on main: `suite::arith::gcd` and `gaps::shift_in_loop` were proved
+by `lift-struct` and refuted by `lift-sim`. Both were so since they first
+lifted (#202, #204); the audit tier did not run. The lift is true: on
+5,048,736 inputs no run reaches either refuted state (a mirror of `gcd`'s
+LLVM blocks; the R-MIR interpreter agrees on 100,976 of them). The
+relation at a loop's top was too weak in two places:
+
+- **A phi even at the top.** `gcd`'s first loop (`bb6`) shifts `u` and
+  `v` right while both are even; the lifter lifts each shift as the
+  rotation `x rotr= 1`, which is the shift only on an even word.
+  `lift-struct` accepts it where `llvm_summary::even_at_top` reads every
+  edge's branch. `lift-sim`'s relation did not say it: Z3's model of the
+  refuted claims (2 of 1,149) has `u = 1` at `bb6`'s top. The fact
+  `(u | v) & 1 == 0` is inductive on the LLVM loop (both edges `unsat`);
+  added by hand, both claims prove (rlimit 9,688 and 9,707).
+- **The bound inside an unrolled loop.** From the top of the inner loop of
+  the last unrolled iteration (`gcd`'s `bb11~32`, `shift_in_loop`'s
+  `bb3~4`), a free state goes past the unrolling, so the per-segment
+  claim "no run goes past it" is refuted (3 claims in each function).
+  `sim_lift` made the bound one whole-function claim only when every loop
+  is unrolled. On every input `gcd`'s outer loop runs at most 32 times
+  (33 stated); in the bounded form, by hand, the claims prove.
+
+**The two rules** (`sim_lift_even`, `sim_lift_bound`):
+
+1. For each loop top whose LLVM block has phis in `even_at_top`, each such
+   phi the lifter states there has its low bit 0: an assumption of the
+   segment from the top, and a claim at every arrival there (the entry
+   edge and every back edge). The fact is assumed only where it is also
+   claimed, so it adds no trust: `lift-sim` proves by its own induction the
+   fact that `lift-struct` takes from `even_at_top`'s reading of the
+   branches. `even_at_top` only chooses where the fact is stated. No near
+   miss of a real program refutes the arrival claim alone, because the
+   fact is chosen exactly where each edge's own branch shows it; the Tier 1
+   test reads the query for one claim per arrival, so a checker that only
+   assumed the fact fails it.
+2. When an in-place loop is inside an unrolled one, the bound is one
+   claim: `lift-struct`'s bound lemma (`lift_marks::bound` on
+   `llvm_summary::summarized`, the steps form where stated), the same
+   query text, attached as a lemma of `lift-sim`. Each segment then claims
+   only that the R-MIR run stops nowhere but where the LLVM run goes past
+   the unrolling. The composition: a real run follows the segments; a stop
+   would need a real LLVM run past the unrolling; the lemma excludes it.
+   The trusted statement is the summary's (each run of `f` is a run of its
+   summary, `llvm_summary`), on which `lift-struct` already rests
+   (`lift_struct::check_unrolled`). **The cost:** for such a function the
+   bound is ONE lemma that both certificates use, so on the bound the
+   audit's cross-check is no longer two independent arguments; on the
+   values at each cut point it still is.
+
+**Trusted lines** (`scripts/lint/size.py`): `sim_lift.rs` 494 to 466
+(the relation functions moved to `sim_lift_relation.rs`, 49, unchanged);
+`sim_lift_bound.rs` 44 (new; the whole-function form moved from
+`sim_lift.rs`), `sim_lift_even.rs` 21 (new), `lib.rs` +3: +89 in all, 49 of
+them moved.
+
+**Which certificates change** (the 6 scanned crates, both targets, 1,169
+certificates, query and lemma texts hashed): 4. `lift-sim` of `gcd` and
+of `shift_in_loop`, on x86-64 and RV32IM (one text per function on both
+targets). Rule 1 changes `gcd`'s only (the one even-at-top header); rule 2
+both. Every other certificate is byte-identical, and so are the lifts.
+
+| Certificate | Main | #551 |
+|---|---|---|
+| `gcd` `lift-sim` | refuted (rlimit 56,072,184, 11.9 s) | proved (53,227,208, 15.5 s), with the bound lemma |
+| `shift_in_loop` `lift-sim` | refuted (37,555) | proved (37,764), with the bound lemma |
+
+**Tests** (`tests/certs/lift_sim_tops.rs`). Tier 1, no solver: one
+evenness claim per arrival at `gcd`'s `bb6` (2: the entry edge on the
+parameters, the back edge) and the assumption in the segment from it;
+none in `shift_in_loop`; each certificate's bound lemma is
+`lift-struct`'s, from the summarized function. With Z3: both certificates
+prove; `gcd` read with `%_723 = or i32 %0, %0` (so `v` is not shown even
+on its entry edge) is refused by `lift-struct` and refuted by `lift-sim`
+(at the entry arrival, and in the segment from `bb6` where only `u` is
+stated even); `shift_in_loop` stated one iteration too short has its bound
+lemma refuted and both certificates refused. Mutants, each killed by the
+Tier 1 tests: the fact assumed but not claimed at the arrivals; the bound
+set but the lemma not attached; the bound from the unrolled function
+itself (a cycle: refused) or from the reading not unrolled.
+
+**The audit's last run** is recorded in `scripts/ship/tiers.md`. `modexp16`
+is back in the cross-check (it proves since #548); `fix16_div` stays out
+with its measured answer (1,400 of 1,405 claims proved, 5 unknown, none
+refuted, at the attempt limit).

@@ -113,10 +113,11 @@ fn lift_simulation_queries_sample_builds_and_repeats() {
 /// byte the merged query with every other claim's `(push)` .. `(pop)`
 /// taken out, and its own `(push)` and `(pop)`: the premises, its claim
 /// negated, `(check-sat)`. So its cache key is that text's. On the real
-/// `lift-sim` certificate of `ops_loops` (no solver).
+/// `lift-sim` certificate of `ops_loops`, from the committed RV32IM IR (no
+/// solver, no compile).
 #[test]
 fn a_part_is_the_merged_query_with_its_claim_alone() {
-    let ir_text = ir::ir_host();
+    let ir_text = include_str!("../../../recant-lift-kernels/ir32/kernels.ll");
     let sym = llvm_ir::defines(ir_text)
         .into_iter()
         .find(|s| demangled(s) == "kernels::ops_loops")

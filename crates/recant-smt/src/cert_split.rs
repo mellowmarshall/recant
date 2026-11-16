@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn only_the_part_a_verdict_is_read_from_keeps_its_text() {
         let unknown = Outcome::Unknown("unknown".into());
-        let refuted = Outcome::Refuted(Vec::new());
+        let refuted = Outcome::Refuted(crate::cert::Cex::new(Vec::new()));
         assert_eq!(rank(&Outcome::Proved), None);
         assert_eq!(rank(&Outcome::Vacuous), Some(0));
         assert_eq!((rank(&refuted), rank(&unknown)), (Some(1), Some(2)));

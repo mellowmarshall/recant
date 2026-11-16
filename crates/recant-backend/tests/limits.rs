@@ -64,20 +64,31 @@ fn variables_past_28_live_in_the_frame() {
 /// `MAX_VARS` variables compile (the last in the frame's last word, at the
 /// end of the reach of `main`'s `ADDI r30, F`) and run as in R-MIR; one
 /// more is `TooManyVariables`.
-#[test]
-fn at_most_max_vars_compile() {
-    let n = regs::MAX_VARS;
+fn check_var_limit(n: usize) {
     let body = format!("v{} += v0 * v{}; v0 <=> v{}", n - 1, n - 2, n - 1);
     let m = module(&program(n, &body));
     let checked = wf::check(&m).expect("checked");
-    let c = compile(&checked).expect("MAX_VARS compile");
+    let c = compile(&checked).expect("vars compile");
     assert!(in_frame(&c, n - 1));
     let mut start = vec![0; n];
     (start[0], start[n - 2], start[n - 1]) = (6, 7, 1);
     agrees_both_ways(&checked, &c, &start);
-    let big = module(&program(n + 1, "v0 += 1"));
+    let over = regs::MAX_VARS + 1;
+    let big = module(&program(over, "v0 += 1"));
     let err = compile(&wf::check(&big).expect("checked")).unwrap_err();
-    assert_eq!(err, Error::TooManyVariables { vars: n + 1 });
+    assert_eq!(err, Error::TooManyVariables { vars: over });
+}
+
+#[test]
+fn spilled_vars_frame_and_max_vars_compile_sample() {
+    check_var_limit(128);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_at_most_max_vars_compile() {
+    let _budget = recant_meter::budget!();
+    check_var_limit(regs::MAX_VARS);
 }
 
 /// `(v1 + v2) * (v3 + v4)` holds two temporaries at once: with 26

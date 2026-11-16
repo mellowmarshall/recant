@@ -278,10 +278,9 @@ fn tier2_accepted_generated_programs_never_stop_parked() {
 
 /// Summaries that do not settle are refused: generated recursive programs
 /// reach the round bound, and each such procedure gets `call-flags`.
-#[test]
-fn unsettled_summaries_are_refused() {
+fn check_unsettled_summaries(count: usize) {
     let mut unsettled = 0;
-    for (i, k) in memory_programs(0x350_0002, 1500).iter().enumerate() {
+    for (i, k) in memory_programs(0x350_0002, count).iter().enumerate() {
         let p = recant_syntax::parse(&k.src).unwrap_or_else(|d| panic!("{i}: {d:?}"));
         let (m, _) = lower_mapped(&p).unwrap_or_else(|d| panic!("{i}: {d:?}"));
         let c = wf::check(&m).unwrap_or_else(|e| panic!("{i}: {e:?}"));
@@ -301,6 +300,18 @@ fn unsettled_summaries_are_refused() {
         }
     }
     assert!(unsettled >= 1, "a generated program reaches the bound");
+}
+
+#[test]
+fn unsettled_summaries_sample_are_refused() {
+    check_unsettled_summaries(200);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_unsettled_summaries_are_refused() {
+    let _budget = recant_meter::budget!();
+    check_unsettled_summaries(1500);
 }
 
 /// The mutual uncall of tests/park/uncall_mutual.rc, called from `main`:

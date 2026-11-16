@@ -329,7 +329,7 @@ fn tier2_pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
 #[test]
 fn pointer_iterator_slices_sample_reads_and_refuses_near_misses() {
     check_slice_near_misses();
-    check_adler_slices(&[(suite::ir(), "suite")], &[1, 8]);
+    check_adler_slices(&[(suite::ir(), "suite")], &[1, 2]);
 }
 
 #[test]

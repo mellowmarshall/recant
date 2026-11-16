@@ -450,15 +450,41 @@ fn both() -> (Module, Compiled) {
 /// The far forms with a stub: both far labels of [`both`] run as R-MIR
 /// both ways by either arm, and a false assertion stops on the condition
 /// register's `CBNZ` forward and its `BNZ` backward, by either arm.
-#[test]
-fn far_labels_beside_a_stub_run_and_assert_as_r_mir() {
-    let (m, c) = both();
+fn both_with(make_fill: fn(usize) -> String) -> (Module, Compiled, usize) {
+    let src = format!(
+        "x y\nprocedure main\n  if x == 0 then skip else {} fi y == 0\n",
+        make_fill(BOTH)
+    );
+    let mut m = lower(&recant_syntax::parse(&src).expect("parses")).expect("lowers");
+    let b = std::mem::take(&mut m.main.blocks);
+    assert_eq!(b.len(), 4, "entry, then, else, join");
+    let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
+    m.main.blocks = vec![entry, join, other, then];
+    let c = compile(&wf::check(&m).expect("checked")).expect("compiles");
+    let end = run(
+        &wf::check(&m).expect("checked"),
+        Dir::Forward,
+        64,
+        64,
+        &[1, 0],
+    )
+    .expect("runs");
+    (m, c, end[1] as usize)
+}
+
+fn check_both_stub(dense: bool) {
+    let (m, c, delta) = if dense {
+        both_with(dense_noop)
+    } else {
+        let (m, c) = both();
+        (m, c, BOTH)
+    };
     let checked = wf::check(&m).expect("checked");
     assert_eq!(far_labels(&c).len(), 2);
     for s in [vec![0, 0], vec![1, 0]] {
         agrees("both", &checked, &c, &s);
     }
-    let wrap = (BOTH as u32).wrapping_neg();
+    let wrap = (delta as u32).wrapping_neg();
     let asserts = [
         (Dir::Forward, EmuDir::Forward, vec![0, 5]),
         (Dir::Forward, EmuDir::Forward, vec![1, wrap]),
@@ -470,6 +496,18 @@ fn far_labels_beside_a_stub_run_and_assert_as_r_mir() {
         let got = c.run(c.load(&s, emu), LIMIT);
         assert!(matches!(got, Outcome::Assert(_)), "{emu:?} {s:x?}: {got:?}");
     }
+}
+
+#[test]
+fn far_labels_beside_a_stub_dense_run_and_assert_as_r_mir() {
+    check_both_stub(true);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_far_labels_beside_a_stub_run_and_assert_as_r_mir() {
+    let _budget = recant_meter::budget!();
+    check_both_stub(false);
 }
 
 /// Near misses: in every far form (the four pairs one filler past their

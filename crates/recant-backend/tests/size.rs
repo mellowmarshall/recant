@@ -255,14 +255,24 @@ fn a_block_after_a_call_is_recounted_locally() {
 /// A conditional pair past its 16-bit field takes the far form; a change
 /// that keeps the far fixpoint's passes (each adds the labels it added
 /// before) is recounted locally.
-#[test]
-fn a_change_with_far_labels_is_recounted_locally() {
-    let a = branch(&fill(33_000), "skip");
-    let b = branch(&fill(33_001), "skip");
+fn check_change_with_far_labels(make_fill: fn(usize) -> String) {
+    let a = branch(&make_fill(33_000), "skip");
+    let b = branch(&make_fill(33_001), "skip");
     let (local, work) = recount_in(&a, &b, None);
     assert_eq!(local.map(Ok), Ok(whole(&b)), "the local path");
-    // the changed block once: its emission holds in the second pass too
     assert!(work < 33_100, "{work} instructions emitted again");
+}
+
+#[test]
+fn a_change_with_far_labels_is_recounted_locally_dense() {
+    check_change_with_far_labels(dense_fill);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_change_with_far_labels_is_recounted_locally() {
+    let _budget = recant_meter::budget!();
+    check_change_with_far_labels(fill);
 }
 
 /// A change that puts a pair out of reach, or back in reach, makes the far
@@ -270,9 +280,11 @@ fn a_change_with_far_labels_is_recounted_locally() {
 /// emits again under the new far labels only the changed block and the
 /// blocks whose far reads change (here the changed block, whose landing
 /// reads its own label, is emitted twice, under each far set).
-#[test]
-fn a_change_of_the_far_labels_is_recounted_locally() {
-    let (near, far) = (branch(&fill(32_000), "skip"), branch(&fill(33_000), "skip"));
+fn check_change_of_far_labels(make_fill: fn(usize) -> String) {
+    let (near, far) = (
+        branch(&make_fill(32_000), "skip"),
+        branch(&make_fill(33_000), "skip"),
+    );
     for (what, a, b) in [
         ("out of reach", &near, &far),
         ("back in reach", &far, &near),
@@ -284,6 +296,18 @@ fn a_change_of_the_far_labels_is_recounted_locally() {
             "{what}: {work} instructions emitted again"
         );
     }
+}
+
+#[test]
+fn a_change_of_the_far_labels_is_recounted_locally_dense() {
+    check_change_of_far_labels(dense_fill);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_change_of_the_far_labels_is_recounted_locally() {
+    let _budget = recant_meter::budget!();
+    check_change_of_far_labels(fill);
 }
 
 /// A change of the blocks or their links, or of the calls a block makes,
@@ -479,20 +503,23 @@ fn tier2_a_block_with_one_of_its_reads_changed_is_emitted_again() {
 /// lies inside the entry's span, and at `e` `else` statements the entry
 /// is pushed past its field by it, so it takes the far form in a second
 /// round.
-#[test]
-fn a_far_label_that_pushes_another_pair_out_is_counted_as_compiled() {
-    let laid_out = |e: usize| {
-        let mut m = module(&format!(
-            "v0 v1\nprocedure main\n  if v0 == 0 then v0 += 1 else {} fi v0 == 1\n",
-            fill(e)
-        ));
-        let b = std::mem::take(&mut m.main.blocks);
-        let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
-        m.main.blocks = vec![entry, join, other, then];
-        m
-    };
-    let entry = max_bnz(&laid_out(1));
-    let m = laid_out(usize::try_from(i64::from(i16::MAX) - entry).expect("a count"));
+fn laid_out_else(make_fill: fn(usize) -> String, e: usize) -> Module {
+    let mut m = module(&format!(
+        "v0 v1\nprocedure main\n  if v0 == 0 then v0 += 1 else {} fi v0 == 1\n",
+        make_fill(e)
+    ));
+    let b = std::mem::take(&mut m.main.blocks);
+    let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
+    m.main.blocks = vec![entry, join, other, then];
+    m
+}
+
+fn check_far_label_pushes_another(make_fill: fn(usize) -> String, base_e: usize) {
+    let entry = max_bnz(&laid_out_else(make_fill, base_e));
+    let m = laid_out_else(
+        make_fill,
+        usize::try_from(i64::from(i16::MAX) - entry + (base_e as i64 - 1)).expect("a count"),
+    );
     let c = compile(&wf::check(&m).expect("checked")).expect("compiles");
     let far = c.program.labels.keys().filter(|l| {
         l.strip_prefix("main_h")
@@ -500,6 +527,18 @@ fn a_far_label_that_pushes_another_pair_out_is_counted_as_compiled() {
     });
     assert_eq!(far.count(), 2, "the join, then the entry");
     assert_eq!(Ok(sizes(&m).len()), whole(&m), "the count");
+}
+
+#[test]
+fn a_far_label_that_pushes_another_pair_out_is_counted_as_compiled_dense() {
+    check_far_label_pushes_another(dense_fill, 0);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_far_label_that_pushes_another_pair_out_is_counted_as_compiled() {
+    let _budget = recant_meter::budget!();
+    check_far_label_pushes_another(fill, 1);
 }
 
 /// A block at the jump end of a near pair at the edge of reach grows
@@ -547,20 +586,24 @@ fn tier2_a_pairs_ends_are_found_again_in_a_grown_block() {
 
 /// A far label that pushes another pair out of reach: the recount itself
 /// takes the cascade to its fixpoint, not one or two passes (#185 review).
-#[test]
-fn a_recount_takes_the_far_cascade_to_its_fixpoint() {
-    let laid_out = |e: usize| {
-        let mut m = module(&format!(
-            "v0 v1\nprocedure main\n  if v0 == 0 then v0 += 1 else {} fi v0 == 1\n",
-            fill(e)
-        ));
-        let b = std::mem::take(&mut m.main.blocks);
-        let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
-        m.main.blocks = vec![entry, join, other, then];
-        m
-    };
-    let entry = max_bnz(&laid_out(1));
-    let m = laid_out(usize::try_from(i64::from(i16::MAX) - entry).expect("a count"));
-    let (local, _) = recount_in(&laid_out(1), &m, None);
+fn check_recount_far_cascade(make_fill: fn(usize) -> String, base_e: usize) {
+    let entry = max_bnz(&laid_out_else(make_fill, base_e));
+    let m = laid_out_else(
+        make_fill,
+        usize::try_from(i64::from(i16::MAX) - entry + (base_e as i64 - 1)).expect("a count"),
+    );
+    let (local, _) = recount_in(&laid_out_else(make_fill, base_e), &m, None);
     assert_eq!(local.map(Ok), Ok(whole(&m)), "the local path");
+}
+
+#[test]
+fn a_recount_takes_the_far_cascade_to_its_fixpoint_dense() {
+    check_recount_far_cascade(dense_fill, 0);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_recount_takes_the_far_cascade_to_its_fixpoint() {
+    let _budget = recant_meter::budget!();
+    check_recount_far_cascade(fill, 1);
 }

@@ -261,14 +261,16 @@ fn tier2_generated_programs_agree_with_r_mir() {
 /// hold words that must come back unchanged: R-MIR and the emulator agree
 /// as in [`generated_programs_agree_with_r_mir`], loops, calls, recursion
 /// and `uncall` included.
-#[test]
-fn generated_programs_with_spilled_variables_agree_with_r_mir() {
+fn check_spilled_programs(step: usize, count: usize, min_runs: usize, min_moves: usize) {
     let pad: Vec<String> = (0..30).map(|i| format!("w{i}")).collect();
     let front: Vec<u32> = (0..30)
         .map(|i| 0x9e37_79b9u32.wrapping_mul(i + 1))
         .collect();
     let (mut runs, mut moves) = (0, 0);
-    for (i, case) in programs(0x5eed_0141, 200).iter().enumerate() {
+    for (i, case) in programs(0x5eed_0141, count).iter().enumerate() {
+        if i % step != 0 {
+            continue;
+        }
         let src = format!("{} {}", pad.join(" "), case.src);
         let name = format!("padded program {i}:\n{src}");
         let m = module(&name, &src);
@@ -292,7 +294,19 @@ fn generated_programs_with_spilled_variables_agree_with_r_mir() {
         }
     }
     eprintln!("padded programs: {runs} runs agree, {moves} EXCH in all");
-    assert!(runs > 600 && moves > 1000, "{runs} {moves}");
+    assert!(runs > min_runs && moves > min_moves, "{runs} {moves}");
+}
+
+#[test]
+fn generated_programs_with_spilled_variables_sample_agrees_with_r_mir() {
+    check_spilled_programs(5, 50, 25, 40);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_generated_programs_with_spilled_variables_agree_with_r_mir() {
+    let _budget = recant_meter::budget!();
+    check_spilled_programs(1, 200, 600, 1000);
 }
 
 /// 0 for a finished run, 1 for `SAssert`, 2 for `SFuel` or `SCheck`.

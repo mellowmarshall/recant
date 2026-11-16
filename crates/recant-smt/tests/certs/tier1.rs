@@ -98,15 +98,15 @@ pub(super) fn check_suite_queries(all: &[&Accepted], full: bool) {
 
 #[test]
 fn suite_certificate_queries_sample_builds_and_repeats() {
-    let all: Vec<&Accepted> = accepted().iter().filter(|x| routine(x)).collect();
-    let last = all.len().saturating_sub(1);
-    let sample: Vec<&Accepted> = all
+    let sample: Vec<&Accepted> = ["suite::bits::pop", "suite::arith::gcd"]
         .into_iter()
-        .enumerate()
-        .filter(|(i, _)| *i == 0 || *i == last || *i % 10 == 0)
-        .map(|(_, x)| x)
+        .map(|p| {
+            accepted()
+                .iter()
+                .find(|x| x.algo.path == p)
+                .unwrap_or_else(|| panic!("{p} accepted"))
+        })
         .collect();
-    assert!(!sample.is_empty());
     check_suite_queries(&sample, false);
 }
 

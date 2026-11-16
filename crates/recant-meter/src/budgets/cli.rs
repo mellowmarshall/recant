@@ -11,13 +11,21 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program",
-        &[(Compile, 640_000), (Lift, 5_200), (Core, 20_000_000)],
+        &[
+            (Compile, 640_000),
+            (Lift, 5_200),
+            (Core, 20_000_000),
+            (LiftIr, 48_000_000),
+        ],
     ),
     (
         "tier2_worst_cases_cover_seeded_runs_of_every_lifted_program",
-        &[(Interp, 410_000), (Lift, 5_200)],
+        &[(Interp, 410_000), (Lift, 5_200), (LiftIr, 48_000_000)],
     ),
-    ("tier2_a_program_that_does_not_compile", &[]),
+    (
+        "tier2_a_program_that_does_not_compile",
+        &[(Interp, 3), (Parse, 2_000_000), (Child, 7)],
+    ),
     (
         "tier2_bank_holds_lock_over_the_gcd_trace_only_with_ballast",
         &[
@@ -25,19 +33,37 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Interp, 360),
             (Compile, 51_000),
             (Lift, 1_200),
+            (LiftIr, 170_000),
+            (Bank, 820_000),
         ],
     ),
     (
         "tier2_gcd_joint_plan_heaviest_and_passes_match_worst",
-        &[(Parse, 20_000), (Lift, 5_800)],
+        &[(Parse, 20_000), (Lift, 5_800), (LiftIr, 48_000_000)],
     ),
-    ("tier2_usage_errors_say_one_line", &[]),
+    (
+        "tier2_usage_errors_say_one_line",
+        &[(Parse, 1_200), (Child, 30)],
+    ),
     (
         "tier2_json_schema_every_example",
-        &[(Emu, 1_400), (Interp, 280), (Parse, 15_000), (Compile, 920)],
+        &[
+            (Emu, 2_800),
+            (Interp, 550),
+            (Parse, 30_000),
+            (Compile, 1_900),
+            (Child, 19),
+        ],
     ),
     (
         "tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward",
-        &[],
+        &[
+            (Emu, 11_000),
+            (Interp, 680_000),
+            (Egraph, 2_600),
+            (Parse, 260_000),
+            (Compile, 28_000),
+            (Child, 310),
+        ],
     ),
 ];

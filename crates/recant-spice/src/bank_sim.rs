@@ -258,6 +258,7 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
     let mut ctl = p.sustainer.start(d);
     let mut loads = (d.trim.0.c, d.trim.1.c);
     let mut out = Vec::with_capacity(p.cycles.len());
+    let mut steps = 0u64;
     // the powers at a sample: motional, cell, ballast, into the data load,
     // from the sustainer
     let powers = |x: &[f64], l: Loads, i_s: f64| -> [f64; 5] {
@@ -316,6 +317,7 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
             if s == p.steps {
                 break;
             }
+            steps += 1;
             // the cycle's samples (s = 0 .. steps − 1)
             if let Some(j) = ctl.sample_at(ci, s, p.steps) {
                 ctl.record(j, x[0]);
@@ -353,6 +355,7 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
         c.stored = stored(&plant, &x, loads);
         out.push(c);
     }
+    recant_meter::charge(recant_meter::Unit::Bank, steps);
     out
 }
 

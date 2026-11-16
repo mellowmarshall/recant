@@ -73,10 +73,31 @@ pub enum Unit {
     /// (`tests/divisions.rs`, #377). Kept apart from `Interp` so the sweeps do
     /// not widen the interpreter's tier limit.
     Sweep,
+    /// A byte of LLVM IR text given to the lifter's reader
+    /// (`recant_lift::parse::read`, including `two64::read`), each attempt.
+    LiftIr,
+    /// A byte of LLVM IR text given to the checker's reader
+    /// (`recant_smt::llvm_ir::read_at`, including `llvm_two64::read`),
+    /// each attempt.
+    SmtIr,
+    /// A time step of the bank circuit model (`recant_spice::bank_sim::run`),
+    /// counted locally and charged once at return.
+    Bank,
+    /// A byte of PWL source text built by `recant_spice::clocks::pwl`,
+    /// charged once a call.
+    Deck,
+    /// An item of SPICE deck text scanned: a netlist line scanned by
+    /// `recant_spice::s2lal_gates::Netlist::retap`, or a `(t, v)` point parsed
+    /// by `recant_spice::bank_steady::pwl_points`, charged once a call.
+    DeckScan,
+    /// A child `recant` process started by the CLI test helper
+    /// (`recant-cli/tests/cli/support.rs::ran`), charged once a run when the
+    /// calling test has an account.
+    Child,
 }
 
 /// Every unit, in the order of a [`Work`].
-pub const UNITS: [Unit; 12] = [
+pub const UNITS: [Unit; 18] = [
     Unit::Emu,
     Unit::Interp,
     Unit::Query,
@@ -89,11 +110,45 @@ pub const UNITS: [Unit; 12] = [
     Unit::Core,
     Unit::Route,
     Unit::Sweep,
+    Unit::LiftIr,
+    Unit::SmtIr,
+    Unit::Bank,
+    Unit::Deck,
+    Unit::DeckScan,
+    Unit::Child,
 ];
 
 impl Unit {
     fn index(self) -> usize {
         self as usize
+    }
+
+    /// The unit's name (matches `Debug`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Unit::Emu => "Emu",
+            Unit::Interp => "Interp",
+            Unit::Query => "Query",
+            Unit::Egraph => "Egraph",
+            Unit::Parse => "Parse",
+            Unit::Compile => "Compile",
+            Unit::Lift => "Lift",
+            Unit::Deflate => "Deflate",
+            Unit::Extern => "Extern",
+            Unit::Core => "Core",
+            Unit::Route => "Route",
+            Unit::Sweep => "Sweep",
+            Unit::LiftIr => "LiftIr",
+            Unit::SmtIr => "SmtIr",
+            Unit::Bank => "Bank",
+            Unit::Deck => "Deck",
+            Unit::DeckScan => "DeckScan",
+            Unit::Child => "Child",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Unit> {
+        UNITS.iter().copied().find(|u| u.name() == name)
     }
 }
 
@@ -159,6 +214,48 @@ pub fn charge(u: Unit, n: u64) {
             a[u.index()].fetch_add(n, Ordering::Relaxed);
         }
     });
+}
+
+/// Whether this thread currently has an account (`Budget` or `measure`).
+pub fn active() -> bool {
+    ACCOUNT.with(|a| a.borrow().is_some())
+}
+
+/// Format each non-zero unit of `w` as `<Unit> <count>\n`.
+pub fn write_work(w: &Work) -> String {
+    let mut out = String::new();
+    for u in UNITS {
+        let n = w.get(u);
+        if n > 0 {
+            out += &format!("{} {n}\n", u.name());
+        }
+    }
+    out
+}
+
+/// Parse an account written by [`write_work`]; any malformed line is an error.
+pub fn read_work(text: &str) -> Result<Work, String> {
+    let mut w = Work::default();
+    for (idx, line) in text.lines().enumerate() {
+        let (name, count) = line
+            .split_once(' ')
+            .ok_or_else(|| format!("line {}: expected `<unit> <count>`, got {line:?}", idx + 1))?;
+        let u = Unit::from_name(name)
+            .ok_or_else(|| format!("line {}: unknown unit {name:?}", idx + 1))?;
+        let n: u64 = count
+            .parse()
+            .map_err(|e| format!("line {}: bad count {count:?}: {e}", idx + 1))?;
+        let slot = &mut w.0[u.index()];
+        *slot = slot
+            .checked_add(n)
+            .ok_or_else(|| format!("line {}: overflow for {name}", idx + 1))?;
+    }
+    Ok(w)
+}
+
+/// Charge all non-zero counts in `w` to this thread's account.
+pub fn charge_work(w: &Work) {
+    charge_all(w);
 }
 
 fn charge_all(w: &Work) {
@@ -394,5 +491,37 @@ mod tests {
         assert_eq!(Budget::misses(&w(11), &w(10)).len(), 1);
         assert_eq!(Budget::misses(&w(4), &w(10)).len(), 1);
         assert_eq!(Budget::misses(&w(1), &w(0)).len(), 1);
+    }
+
+    #[test]
+    fn unit_names_and_work_serialization_roundtrip() {
+        for u in UNITS {
+            assert_eq!(format!("{u:?}"), u.name());
+            assert_eq!(Unit::from_name(u.name()), Some(u));
+        }
+        let mut w = Work::default();
+        assert_eq!(write_work(&w), "");
+        assert_eq!(read_work("").expect("empty"), w);
+        w.0[Unit::Parse.index()] = 881;
+        w.0[Unit::LiftIr.index()] = 123_456;
+        w.0[Unit::DeckScan.index()] = 42;
+        let text = write_work(&w);
+        assert_eq!(text, "Parse 881\nLiftIr 123456\nDeckScan 42\n");
+        assert_eq!(read_work(&text).expect("roundtrip"), w);
+        for bad in ["Parse", "Nope 1", "Parse abc", "Parse -1", "Parse 1\n\n"] {
+            assert!(read_work(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn active_reports_whether_thread_has_an_account() {
+        assert!(!active());
+        let (inside, w) = measure(|| {
+            charge(Unit::Child, 1);
+            active()
+        });
+        assert!(inside);
+        assert_eq!(w.get(Unit::Child), 1);
+        assert!(!active());
     }
 }

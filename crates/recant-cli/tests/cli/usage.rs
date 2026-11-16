@@ -204,3 +204,46 @@ fn files_after_the_terminator() {
     let r = recant(&["check", "--", &sum_loop()]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
 }
+
+/// With `RECANT_METER_OUT` unset, the binary writes no file and its output
+/// is byte-identical to when set; when set inside a budgeted helper call,
+/// `support::ran` charges `Child` and forwards the child's own work.
+#[test]
+fn recant_meter_out_reports_child_work_only_when_set() {
+    let file = sum_loop();
+    let dir = Temp::new("meter-unset-dir");
+    std::fs::create_dir_all(dir.path()).expect("dir");
+    let bin = env!("CARGO_BIN_EXE_recant");
+    let plain = std::process::Command::new(bin)
+        .current_dir(dir.path())
+        .env_remove("RECANT_METER_OUT")
+        .args(["check", &file])
+        .output()
+        .expect("runs plain");
+    assert_eq!(
+        std::fs::read_dir(dir.path()).expect("read_dir").count(),
+        0,
+        "unset RECANT_METER_OUT must create no file"
+    );
+    let _ = std::fs::remove_dir_all(dir.path());
+
+    let out_file = Temp::new("meter-direct.txt");
+    let metered = std::process::Command::new(bin)
+        .env("RECANT_METER_OUT", out_file.path())
+        .args(["check", &file])
+        .output()
+        .expect("runs metered");
+    assert_eq!(plain.status.code(), metered.status.code());
+    assert_eq!(plain.stdout, metered.stdout);
+    assert_eq!(plain.stderr, metered.stderr);
+    let content = std::fs::read_to_string(out_file.path()).expect("meter file");
+    let direct = recant_meter::read_work(&content).expect("valid account");
+    let expected_bytes = std::fs::read(&file).expect("src").len() as u64;
+    assert_eq!(content, format!("Parse {expected_bytes}\n"));
+    assert_eq!(direct.get(recant_meter::Unit::Parse), expected_bytes);
+
+    let (r, helper_work) = recant_meter::measure(|| recant(&["check", &file]));
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    assert_eq!(helper_work.get(recant_meter::Unit::Child), 1);
+    assert_eq!(helper_work.get(recant_meter::Unit::Parse), expected_bytes);
+}

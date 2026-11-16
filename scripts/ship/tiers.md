@@ -62,10 +62,14 @@ place of §15's seconds:
   bytes parsed (`Parse`), PISA-T instructions compiled (`Compile`), LLVM
   instructions lifted (`Lift`), bytes deflated (`Deflate`), bytes piped
   to an external tool (`Extern`), Recant-Core model cycles (`Core`), layout
-  router attempts (`Route`) and steps of a test's own exhaustive runner
-  (`Sweep`, charged by that test's code). An engine counts in a local integer and
-  charges its thread's account once a run. What each unit bounds: the
-  crate's docs.
+  router attempts (`Route`), steps of a test's own exhaustive runner
+  (`Sweep`, charged by that test's code), LLVM IR bytes given to the
+  lifter's reader (`LiftIr`), LLVM IR bytes given to the checker's reader
+  (`SmtIr`), SPICE bank-model time steps (`Bank`), PWL source bytes built
+  (`Deck`), SPICE deck lines or PWL points scanned (`DeckScan`), and
+  child `recant` processes started by a budgeted CLI test (`Child`). An
+  engine counts in a local integer and charges its thread's account once
+  a run. What each unit bounds: the crate's docs.
 - **Budgets.** Every Tier 2 test, and each heavy Tier 1 test, starts its
   budget with `let _budget = recant_meter::budget!();` as the first line
   of its body. The budgets are stated once, in `BUDGETS` of
@@ -80,13 +84,16 @@ place of §15's seconds:
   [budgets.rs](../../crates/recant-cli/tests/cli/budgets.rs) sums the
   budgets of each tier (a test's tier is read from its ignore reason, as
   above) and fails when a sum passes its tier's limit, when a Tier 2 test
-  has no budget, or when a thread spawn without `carry` or a `OnceLock`
+  has no budget or no positive unit value, or when a thread spawn without `carry` or a `OnceLock`
   lets work escape its test's account.
-- **Not metered.** Work in another process: the `recant` binary of the
-  CLI tests, rustc, Z3, and GNU gzip but for the bytes piped to it. Z3
-  runs in no Tier 1 or Tier 2 test; its work is bounded by its `rlimit`
-  in the opt-in solver suite. Tier 1 tests that are not heavy have no
-  budget.
+- **Not metered.** Work in another process other than `recant`: rustc, Z3,
+  and GNU gzip (but for the bytes piped to it). The `recant` binary of a
+  budgeted CLI test is metered through the test helper (`Child`, plus
+  the child's own work forwarded through `RECANT_METER_OUT`); the other
+  CLI binaries (`recant-energy-lock`) are not in a budgeted test today.
+  Z3 runs in no Tier 1 or Tier 2 test; its work is bounded by its
+  `rlimit` in the opt-in solver suite. Tier 1 tests that are not heavy
+  have no budget.
 - **Tier 1 growth rule (#526).** Any new Tier 1 test that takes more than
   2.5 reference seconds needs a `recant_meter` budget (in
   [budgets.rs](../../crates/recant-meter/src/budgets.rs)) and a stated

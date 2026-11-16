@@ -43,6 +43,7 @@ mod invert_memory;
 mod joins;
 mod lift_checker;
 mod lift_div;
+mod lift_div_effect;
 mod lift_div_sweep;
 mod lift_euclid;
 mod lift_loops;

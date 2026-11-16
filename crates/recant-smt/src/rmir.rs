@@ -159,7 +159,7 @@ pub fn encode(
     start: &[String],
 ) -> Result<Run, EncodeError> {
     let parks = vec![machine::live(); start.len()];
-    run(s, c, (target, dir), start, (Side::words(), parks))
+    run(s, c, (target, dir), start, (Side::words(), parks), None)
 }
 
 /// Encode a run of `target` of `c` in direction `dir` from `start`, with
@@ -172,21 +172,17 @@ pub fn encode_machine(
     start: &Start,
 ) -> Result<Run, EncodeError> {
     let side = Side::machine(&[], &[], Some(start.mem.clone()));
-    run(
-        s,
-        c,
-        (target, dir),
-        &start.words,
-        (side, start.parks.clone()),
-    )
+    let words = &start.words;
+    run(s, c, (target, dir), words, (side, start.parks.clone()), None)
 }
 
-fn run(
+pub(crate) fn run(
     s: &mut Script,
     c: &Checked,
     (target, dir): (Target, Dir),
     start: &[String],
     (side, parks): (Side, Vec<String>),
+    div: Option<&crate::rmir_div::Chains>,
 ) -> Result<Run, EncodeError> {
     let m = c.module();
     let (p, stack, code) = match target {
@@ -204,6 +200,7 @@ fn run(
         s,
         stack,
         known: Known::default(),
+        div,
     };
     let at = Arrival {
         guard: "true".to_string(),
@@ -222,6 +219,8 @@ pub(crate) struct Enc<'a> {
     pub(crate) stack: Vec<usize>,
     /// What is known of the words.
     pub(crate) known: Known,
+    /// The division chains run as their effect ([`crate::rmir_div`]).
+    pub(crate) div: Option<&'a crate::rmir_div::Chains>,
 }
 
 /// What reaches a label: the guard, the words and flags passed, and the
@@ -405,9 +404,12 @@ impl<'p> Body<'p> {
             let block = &self.p.blocks[b];
             let (guard, mut env, mut side) = self.enter(e, &block.head, args)?;
             let mut slots = block.head.values().to_vec();
-            for i in &block.body {
+            let mut chains = crate::rmir_div::Block::new(e.div, &slots, &block.body);
+            for (j, i) in block.body.iter().enumerate() {
+                chains.before(e, (&self.p.name, &env, &slots), (j, i))?;
                 let before = snap(&env, &side, &slots, &touched(i));
                 self.instr(e, &guard, (&mut env, &mut side), (i, before))?;
+                chains.after(e, j);
                 advance(&mut slots, i);
             }
             let vals = block.tail.values();

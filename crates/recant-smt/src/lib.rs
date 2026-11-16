@@ -109,6 +109,7 @@ mod pisa_step;
 pub mod pisa_word;
 pub mod rewrite_cert;
 pub mod rmir;
+pub mod rmir_div;
 mod rmir_block;
 mod rmir_call;
 pub mod rmir_segment;

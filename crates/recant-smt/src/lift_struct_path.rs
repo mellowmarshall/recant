@@ -22,6 +22,9 @@ pub(crate) struct St<'a> {
     pub(crate) value_vars: HashSet<String>,
     pub(crate) lemmas: BTreeMap<String, Certificate>,
     pub(crate) instances: usize,
+    /// Each division chain matched, with its instance's lemmas
+    /// ([`crate::rmir_div`]).
+    pub(crate) chains: Vec<crate::rmir_div::Chain>,
     /// The store's variables, in order, and the inputs' count.
     pub(crate) vars: Vec<&'a str>,
     /// The headers (`Lifted::headers`) matched to a loop the walk met.

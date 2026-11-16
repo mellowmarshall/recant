@@ -43,9 +43,14 @@ fn run(file: &Path, start: &[u32], flags: &[&str]) -> Outcome {
 /// `recant_opt::pipeline`).
 #[test]
 fn every_run_line_holds_on_both_engines_forward_and_backward() {
-    for opt in [&[][..], &["--opt"]] {
-        run_lines(opt);
-    }
+    run_lines(&[]);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward() {
+    let _budget = recant_meter::budget!();
+    run_lines(&["--opt"]);
 }
 
 /// Every run line with the extra flags `opt`.

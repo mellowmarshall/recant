@@ -10,11 +10,44 @@ fn sum_loop() -> String {
     examples_dir().join("sum_loop.rc").display().to_string()
 }
 
+fn check_usage_errors(cases: &[&[&str]]) {
+    for args in cases {
+        let r = recant(args);
+        assert_eq!(
+            (r.code, r.out.as_str()),
+            (Exit::Usage, ""),
+            "{args:?}: {r:?}"
+        );
+        assert!(r.err.starts_with("recant: "), "{args:?}: {r:?}");
+        assert!(
+            r.err.ends_with("(`recant --help` prints the usage)\n"),
+            "{r:?}"
+        );
+        assert_eq!(r.err.lines().count(), 1, "{args:?}: {r:?}");
+    }
+}
+
 #[test]
-fn usage_errors_say_one_line() {
+fn usage_errors_sample_say_one_line() {
     let f = sum_loop();
     let f = f.as_str();
-    let wrong: [&[&str]; 24] = [
+    check_usage_errors(&[
+        &[],
+        &["frobnicate", f],
+        &["check", f, "--nope"],
+        &["run", f, "--engine", "jit"],
+        &["run", f, "--steps", "-1"],
+        &["check", "--", f, "--json"],
+    ]);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_usage_errors_say_one_line() {
+    let _budget = recant_meter::budget!();
+    let f = sum_loop();
+    let f = f.as_str();
+    check_usage_errors(&[
         &[],
         &["frobnicate", f],
         &["check"],
@@ -39,21 +72,7 @@ fn usage_errors_say_one_line() {
         &["run", f, "--engine", "emu", "--steps", "0x100000000"],
         &["check", f, "--opt"],
         &["mir", f, "--opt", "--opt"],
-    ];
-    for args in wrong {
-        let r = recant(args);
-        assert_eq!(
-            (r.code, r.out.as_str()),
-            (Exit::Usage, ""),
-            "{args:?}: {r:?}"
-        );
-        assert!(r.err.starts_with("recant: "), "{args:?}: {r:?}");
-        assert!(
-            r.err.ends_with("(`recant --help` prints the usage)\n"),
-            "{r:?}"
-        );
-        assert_eq!(r.err.lines().count(), 1, "{args:?}: {r:?}");
-    }
+    ]);
 }
 
 /// The help lists the commands and the exit-code table.

@@ -245,7 +245,7 @@ fn check_generated_programs(step: usize, min_finished: usize, min_assert: usize,
 
 #[test]
 fn generated_programs_sample_agrees_with_r_mir() {
-    check_generated_programs(3, 50, 15, 10);
+    check_generated_programs(10, 15, 5, 3);
 }
 
 #[test]

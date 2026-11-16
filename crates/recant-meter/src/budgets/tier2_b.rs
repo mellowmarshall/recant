@@ -206,4 +206,13 @@ pub(super) const ENTRIES: &[(&str, &[(Unit, u64)])] = &[
         "tier2_each_case_that_may_change_the_rest_takes_the_whole_compile",
         &[(Parse, 460_000), (Compile, 250_000)],
     ),
+    ("tier2_usage_errors_say_one_line", &[]),
+    (
+        "tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward",
+        &[],
+    ),
+    (
+        "tier2_lift_queries_are_the_same_on_every_build",
+        &[(Query, 5_500_000), (Lift, 2_000)],
+    ),
 ];

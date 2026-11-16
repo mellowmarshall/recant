@@ -164,14 +164,18 @@ pub fn gaps_lifted() -> Vec<(String, recant_smt::llvm_ir::Func, Lifted)> {
 /// symbol. A function on arrays (the workloads' `chacha20::rounds`, which
 /// the fixture includes) is `arrays.rs`'s, with its data memory.
 pub fn lifted() -> Vec<(String, Lifted)> {
-    let ir = ir::ir_host();
-    let out: Vec<(String, Lifted)> = recant_smt::llvm_ir::defines(ir)
-        .into_iter()
-        .filter_map(|sym| recant_lift::lift(ir, &sym).ok().map(|l| (sym, l)))
-        .filter(|(_, l)| l.memory.is_none())
-        .collect();
-    assert!(out.len() >= 10, "the fixture lifts: {}", out.len());
-    out
+    static OUT: recant_meter::Once<Vec<(String, Lifted)>> = recant_meter::Once::new();
+    OUT.get_or_init(|| {
+        let ir = ir::ir_host();
+        let out: Vec<(String, Lifted)> = recant_smt::llvm_ir::defines(ir)
+            .into_iter()
+            .filter_map(|sym| recant_lift::lift(ir, &sym).ok().map(|l| (sym, l)))
+            .filter(|(_, l)| l.memory.is_none())
+            .collect();
+        assert!(out.len() >= 10, "the fixture lifts: {}", out.len());
+        out
+    })
+    .clone()
 }
 
 /// The Rust path of a fixture symbol (legacy `_ZN...17h<hash>E` or v0
@@ -378,6 +382,7 @@ pub fn words(n: usize, seed: u64) -> Vec<u32> {
 
 /// A program slice 1's R-MIR encoder takes, compiled by the backend: an
 /// example procedure as `main`, or a lifted function.
+#[derive(Clone)]
 pub struct Built {
     /// What it is.
     pub name: String,
@@ -406,36 +411,40 @@ pub const LIMIT: u64 = 2_000_000;
 /// backend compiles, as `main`, loops and recursion included; with the run
 /// lines' starts (for `main`) and deterministic words.
 pub fn compiled_examples() -> Vec<Built> {
-    let mut out = Vec::new();
-    for ex in examples() {
-        let c = recant_mir::wf::check(&ex.module).expect("checked");
-        let n = ex.module.vars.len();
-        for (name, target) in targets(&c) {
-            let module = as_main(&ex.module, target);
-            let Ok(compiled) =
-                recant_backend::compile(&recant_mir::wf::check(&module).expect("checked"))
-            else {
-                continue;
-            };
-            let mut starts: Vec<Vec<u32>> = match target {
-                Target::Main => ex.runs.iter().map(|r| r.start.clone()).collect(),
-                Target::Proc(_) => Vec::new(),
-            };
-            starts.extend(
-                words(8 * n + 1, 23)
-                    .chunks_exact(n)
-                    .take(8)
-                    .map(<[u32]>::to_vec),
-            );
-            out.push(Built {
-                name: format!("{} {name}", ex.file),
-                module: module.clone(),
-                compiled,
-                starts,
-            });
+    static OUT: recant_meter::Once<Vec<Built>> = recant_meter::Once::new();
+    OUT.get_or_init(|| {
+        let mut out = Vec::new();
+        for ex in examples() {
+            let c = recant_mir::wf::check(&ex.module).expect("checked");
+            let n = ex.module.vars.len();
+            for (name, target) in targets(&c) {
+                let module = as_main(&ex.module, target);
+                let Ok(compiled) =
+                    recant_backend::compile(&recant_mir::wf::check(&module).expect("checked"))
+                else {
+                    continue;
+                };
+                let mut starts: Vec<Vec<u32>> = match target {
+                    Target::Main => ex.runs.iter().map(|r| r.start.clone()).collect(),
+                    Target::Proc(_) => Vec::new(),
+                };
+                starts.extend(
+                    words(8 * n + 1, 23)
+                        .chunks_exact(n)
+                        .take(8)
+                        .map(<[u32]>::to_vec),
+                );
+                out.push(Built {
+                    name: format!("{} {name}", ex.file),
+                    module: module.clone(),
+                    compiled,
+                    starts,
+                });
+            }
         }
-    }
-    out
+        out
+    })
+    .clone()
 }
 
 /// Every procedure of the examples (the tables and `main`s).
@@ -478,24 +487,29 @@ pub const SPILLED_LIFTED: usize = 11;
 /// (loops included), with deterministic start words, then two starts of
 /// small words (so a loop counted by an input runs a few times).
 pub fn compiled_lifted() -> Vec<Built> {
-    lifted()
-        .into_iter()
-        .map(|(sym, l)| {
-            let name = format!("lifted {}", demangled(&sym));
-            let c = l.checked().unwrap_or_else(|e| panic!("{name}: {e:?}"));
-            let compiled = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
-            let n = l.inputs.len() as u32;
-            let mut starts = lifted_starts(&l);
-            starts.push(l.store(&vec![1; n as usize]));
-            starts.push(l.store(&(2..n + 2).collect::<Vec<u32>>()));
-            Built {
-                starts,
-                name,
-                module: l.module.clone(),
-                compiled,
-            }
-        })
-        .collect()
+    static OUT: recant_meter::Once<Vec<Built>> = recant_meter::Once::new();
+    OUT.get_or_init(|| {
+        lifted()
+            .into_iter()
+            .map(|(sym, l)| {
+                let name = format!("lifted {}", demangled(&sym));
+                let c = l.checked().unwrap_or_else(|e| panic!("{name}: {e:?}"));
+                let compiled =
+                    recant_backend::compile(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
+                let n = l.inputs.len() as u32;
+                let mut starts = lifted_starts(&l);
+                starts.push(l.store(&vec![1; n as usize]));
+                starts.push(l.store(&(2..n + 2).collect::<Vec<u32>>()));
+                Built {
+                    starts,
+                    name,
+                    module: l.module.clone(),
+                    compiled,
+                }
+            })
+            .collect()
+    })
+    .clone()
 }
 
 /// Deterministic start stores of a lifted function.
@@ -512,58 +526,64 @@ fn lifted_starts(l: &Lifted) -> Vec<Vec<u32>> {
 /// examples (the table, then `main`) and every lifted function; and the
 /// ones the backend refuses, with its error.
 pub fn built() -> (Vec<Built>, Vec<(String, recant_backend::Error)>) {
-    let (mut out, mut refused) = (Vec::new(), Vec::new());
-    let mut add = |name: String, module: Module, starts: Vec<Vec<u32>>| {
-        let c = recant_mir::wf::check(&module).expect("checked");
-        if !encodes(&c) {
-            return;
+    static OUT: recant_meter::Once<(Vec<Built>, Vec<(String, recant_backend::Error)>)> =
+        recant_meter::Once::new();
+    OUT.get_or_init(|| {
+        let (mut out, mut refused) = (Vec::new(), Vec::new());
+        let mut add = |name: String, module: Module, starts: Vec<Vec<u32>>| {
+            let c = recant_mir::wf::check(&module).expect("checked");
+            if !encodes(&c) {
+                return;
+            }
+            match recant_backend::compile(&c) {
+                Ok(compiled) => out.push(Built {
+                    name,
+                    module: module.clone(),
+                    compiled,
+                    starts,
+                }),
+                Err(e) => refused.push((name, e)),
+            }
+        };
+        for ex in examples() {
+            let c = recant_mir::wf::check(&ex.module).expect("checked");
+            let n = ex.module.vars.len();
+            for (name, target) in targets(&c) {
+                let mut starts: Vec<Vec<u32>> = match target {
+                    Target::Main => ex.runs.iter().map(|r| r.start.clone()).collect(),
+                    Target::Proc(_) => Vec::new(),
+                };
+                starts.extend(
+                    words(8 * n + 1, 5)
+                        .chunks_exact(n)
+                        .take(8)
+                        .map(<[u32]>::to_vec),
+                );
+                add(
+                    format!("{} {name}", ex.file),
+                    as_main(&ex.module, target),
+                    starts,
+                );
+            }
         }
-        match recant_backend::compile(&c) {
-            Ok(compiled) => out.push(Built {
-                name,
-                module: module.clone(),
-                compiled,
-                starts,
-            }),
-            Err(e) => refused.push((name, e)),
-        }
-    };
-    for ex in examples() {
-        let c = recant_mir::wf::check(&ex.module).expect("checked");
-        let n = ex.module.vars.len();
-        for (name, target) in targets(&c) {
-            let mut starts: Vec<Vec<u32>> = match target {
-                Target::Main => ex.runs.iter().map(|r| r.start.clone()).collect(),
-                Target::Proc(_) => Vec::new(),
-            };
-            starts.extend(
-                words(8 * n + 1, 5)
-                    .chunks_exact(n)
-                    .take(8)
-                    .map(<[u32]>::to_vec),
-            );
+        for (sym, l) in lifted() {
+            let starts = lifted_starts(&l);
             add(
-                format!("{} {name}", ex.file),
-                as_main(&ex.module, target),
+                format!("lifted {}", demangled(&sym)),
+                l.module.clone(),
                 starts,
             );
         }
-    }
-    for (sym, l) in lifted() {
-        let starts = lifted_starts(&l);
-        add(
-            format!("lifted {}", demangled(&sym)),
-            l.module.clone(),
-            starts,
-        );
-    }
-    (out, refused)
+        (out, refused)
+    })
+    .clone()
 }
 
 /// A real program for the linear-region pass (`recant-opt`): an example's
 /// module (its `main` and table), or a lifted function; with start
 /// stores (the run lines', then deterministic words, then for a lifted
 /// function two of small words, so a loop counted by an input runs).
+#[derive(Clone)]
 pub struct Real {
     /// What it is.
     pub name: String,
@@ -575,34 +595,38 @@ pub struct Real {
 
 /// Every real program: the examples, then the lifted functions.
 pub fn real_programs() -> Vec<Real> {
-    let mut out = Vec::new();
-    for ex in examples() {
-        let n = ex.module.vars.len();
-        let mut starts: Vec<Vec<u32>> = ex.runs.iter().map(|r| r.start.clone()).collect();
-        starts.extend(
-            words(8 * n + 1, 31)
-                .chunks_exact(n)
-                .take(8)
-                .map(<[u32]>::to_vec),
-        );
-        out.push(Real {
-            name: ex.file,
-            module: ex.module,
-            starts,
-        });
-    }
-    for (sym, l) in lifted() {
-        let n = l.inputs.len() as u32;
-        let mut starts = lifted_starts(&l);
-        starts.push(l.store(&vec![1; n as usize]));
-        starts.push(l.store(&(2..n + 2).collect::<Vec<u32>>()));
-        out.push(Real {
-            name: format!("lifted {}", demangled(&sym)),
-            module: l.module.clone(),
-            starts,
-        });
-    }
-    out
+    static OUT: recant_meter::Once<Vec<Real>> = recant_meter::Once::new();
+    OUT.get_or_init(|| {
+        let mut out = Vec::new();
+        for ex in examples() {
+            let n = ex.module.vars.len();
+            let mut starts: Vec<Vec<u32>> = ex.runs.iter().map(|r| r.start.clone()).collect();
+            starts.extend(
+                words(8 * n + 1, 31)
+                    .chunks_exact(n)
+                    .take(8)
+                    .map(<[u32]>::to_vec),
+            );
+            out.push(Real {
+                name: ex.file,
+                module: ex.module,
+                starts,
+            });
+        }
+        for (sym, l) in lifted() {
+            let n = l.inputs.len() as u32;
+            let mut starts = lifted_starts(&l);
+            starts.push(l.store(&vec![1; n as usize]));
+            starts.push(l.store(&(2..n + 2).collect::<Vec<u32>>()));
+            out.push(Real {
+                name: format!("lifted {}", demangled(&sym)),
+                module: l.module.clone(),
+                starts,
+            });
+        }
+        out
+    })
+    .clone()
 }
 
 /// The linear regions the pass finds in the real programs.

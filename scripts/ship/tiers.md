@@ -147,11 +147,16 @@ two gaps).
   threads; the 8 replays they replace took 19.0 s and 1.3 s). The bodies
   run once on a ship.
 - **What `scripts/generate/all.sh --check` checks** (the `generations`
-  gate): the lock's rules with no solver, no certificate built and no
-  test run (about a second): its form and order, the audit's rule, every
-  query row named, and every certificate row's test one of the 8
-  recorded tests, each with a row (#564). It does not reproduce the
-  rows: the 2 Tier 2 tests above do. Without `--check`, `all.sh` writes
+  gate): first the lock's rules with no solver and no certificate built
+  (about a second): its form and order, the audit's rule, every query
+  row named, and every certificate row's test one of the 8 recorded
+  tests, each with a row (#564). Then the reproduction of its rows
+  (#571, PLAYBOOK §4): the 2 budgeted Tier 2 tests above, run again
+  through `runlog --name certs-lock-reproduce` under a hang guard of
+  600 s, so `--check` fails on a lock that is not what the bodies record
+  now. The bodies run under their work budgets in the gate as in Tier 2;
+  on a ship they run twice (about 15 s of test time more with the
+  binaries built). Without `--check`, `all.sh` writes
   the lock when the pinned Z3 is present; with no Z3 it writes nothing,
   says so in one line that names the 2 Tier 2 tests, runs no test body,
   and checks the rules (its exit).

@@ -20,8 +20,9 @@ cargo run --quiet --locked -p recant-engine --bin recant-engine-report -- spec/e
 cargo run --quiet --release --locked -p recant-cli --bin recant-bank -- --tsv crates/recant-energy/model/bank_eta.tsv "$@" || status=1
 cargo run --quiet --locked -p recant-energy --bin recant-calibrate -- crates/recant-energy "$@" || status=1
 cargo run --quiet --locked -p recant-cli --bin recant-energy-lock -- energy.lock "$@" || status=1
-# the certificates lock (#556, #564). --check: its rules, with no solver, no certificate built and no
-# test run; Tier 2 reproduces its rows (tier2_audit_reproduces_certs_lock, tier2_lift_sim_tops_reproduces_certs_lock).
+# the certificates lock (#556, #564, #571). --check, with no solver: its rules, then the reproduction of
+# its rows by the 2 budgeted Tier 2 tests (tier2_audit_reproduces_certs_lock,
+# tier2_lift_sim_tops_reproduces_certs_lock), run through runlog under a hang guard of 600 s.
 # Without --check: with the pinned Z3 it writes the lock; with no Z3 it writes nothing, says so in one
 # line, and checks the rules (its exit). Only Z3 checks the outputs: recant-certs-lock verify
 cargo run --quiet --locked -p recant-smt --bin recant-certs-lock -- certs.lock "$@" || status=1

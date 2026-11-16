@@ -99,6 +99,7 @@ place of §15's seconds:
   = 293.36 s sum / 297 s wall; `tier2-20261114T183651Z` = 206.61 s).
 - **Wall time, for information only** (2026-11-15, host logan-MS-7C56,
   `--test-threads=6`, after the build step, `f = 5.23 / 26.17 = 0.200`):
-  on `origin/main` (`48a2687`) Tier 1 97.56 s / Tier 2 82.88 s; after
-  #526 Tier 1 47.77 s (109.32 CI-10318 ref s) / Tier 2 132.32 s
-  (329.87 CI-10318 ref s scaled by Tier 2's 2.493x CI/main factor).
+  on `origin/main` (`48a2687`) Tier 1 97.56 s (308.77 CI-10318 ref s) /
+  Tier 2 82.88 s (206.61 CI-10318 ref s); after #526 Tier 1 40.46 s
+  (106.01 CI-10318 ref s) / Tier 2 125.13 s (311.93 CI-10318 ref s
+  scaled by Tier 2's 2.493x CI/main factor).

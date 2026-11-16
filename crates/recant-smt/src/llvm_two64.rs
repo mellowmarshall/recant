@@ -180,3 +180,14 @@ pub(crate) fn operands(k: &Kind) -> Vec<&Arg> {
         Kind::Store { idx, val, .. } => vec![idx, val],
     }
 }
+
+#[cfg(test)]
+mod meter_tests {
+    #[test]
+    fn llvm_two64_read_charges_each_attempt_once() {
+        let ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-unknown-linux-gnu\"\n";
+        let (r, w) = recant_meter::measure(|| super::read(ir, "missing"));
+        assert!(r.is_err());
+        assert_eq!(w.get(recant_meter::Unit::SmtIr), ir.len() as u64);
+    }
+}

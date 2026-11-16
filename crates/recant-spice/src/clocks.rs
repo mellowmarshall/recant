@@ -294,7 +294,9 @@ pub fn pwl(knots: &[f64], f: impl Fn(f64) -> f64) -> String {
         .iter()
         .map(|&t| format!("{t:.6e} {:.9e}", f(t)))
         .collect();
-    format!("PWL({})", pts.join(" "))
+    let out = format!("PWL({})", pts.join(" "));
+    recant_meter::charge(recant_meter::Unit::Deck, out.len() as u64);
+    out
 }
 
 /// The times `corners` (sorted) and, after each, points every

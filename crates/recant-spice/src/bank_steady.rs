@@ -168,12 +168,13 @@ pub fn pwl_points(line: &str) -> Option<Vec<(f64, f64)>> {
         .split_whitespace()
         .filter_map(|w| w.parse().ok())
         .collect();
-    Some(
-        x.chunks(2)
-            .filter(|p| p.len() == 2)
-            .map(|p| (p[0], p[1]))
-            .collect(),
-    )
+    let pts: Vec<(f64, f64)> = x
+        .chunks(2)
+        .filter(|p| p.len() == 2)
+        .map(|p| (p[0], p[1]))
+        .collect();
+    recant_meter::charge(recant_meter::Unit::DeckScan, pts.len() as u64);
+    Some(pts)
 }
 
 /// The value of the PWL `p` at `t` (held at the ends).

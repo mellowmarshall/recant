@@ -167,6 +167,7 @@ impl Netlist {
             }
         }
         self.text = lines.iter().map(|l| format!("{l}\n")).collect();
+        recant_meter::charge(recant_meter::Unit::DeckScan, lines.len() as u64);
     }
 
     /// An NMOS between `x` and `y`, gate `g`.

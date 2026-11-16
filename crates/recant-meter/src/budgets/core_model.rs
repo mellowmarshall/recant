@@ -17,6 +17,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Compile, 30_000),
             (Lift, 610),
             (Core, 710_000),
+            (LiftIr, 8_600_000),
         ],
     ),
     (
@@ -28,6 +29,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Compile, 89_000),
             (Lift, 210),
             (Core, 400_000),
+            (LiftIr, 1_300_000),
         ],
     ),
     (
@@ -38,6 +40,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Compile, 20_000),
             (Lift, 1_100),
             (Core, 340_000),
+            (LiftIr, 9_800_000),
         ],
     ),
     (
@@ -50,11 +53,18 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Compile, 50_000),
             (Lift, 1_600),
             (Core, 770_000),
+            (LiftIr, 15_000_000),
         ],
     ),
     (
         "tier2_crc32_table_block_on_core_against_baseline_a",
-        &[(Emu, 6_100), (Compile, 1_200), (Lift, 52), (Core, 26_000)],
+        &[
+            (Emu, 6_100),
+            (Compile, 1_200),
+            (Lift, 52),
+            (Core, 26_000),
+            (LiftIr, 1_400_000),
+        ],
     ),
     (
         "tier2_crc32_table_on_core_against_baseline_a",
@@ -76,6 +86,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Compile, 1_500),
             (Lift, 70),
             (Core, 1_100_000),
+            (LiftIr, 410_000),
         ],
     ),
 ];

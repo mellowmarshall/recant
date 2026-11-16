@@ -395,6 +395,7 @@ pub(crate) fn read_at(
     slices: &[(&str, u32)],
     allow_64: bool,
 ) -> Result<Func, String> {
+    recant_meter::charge(recant_meter::Unit::SmtIr, ir.len() as u64);
     // the module's text first (`crate::llvm_gate_text`, #509): its bytes,
     // its strings, its line kinds, one data layout, one definition per name
     let target = crate::llvm_gate_text::check(ir)?;

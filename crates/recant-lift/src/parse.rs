@@ -116,6 +116,7 @@ pub(crate) fn read(
     slices: &[(&str, u32)],
     mode: Mode,
 ) -> Result<Function, Error> {
+    recant_meter::charge(recant_meter::Unit::LiftIr, ir.len() as u64);
     // the module's text first (`crate::gate_text`, #509): its bytes, its
     // strings, its line kinds, one data layout, one definition per name
     let target = crate::gate_text::text(ir).map_err(|(n, why)| Error::Unsupported {

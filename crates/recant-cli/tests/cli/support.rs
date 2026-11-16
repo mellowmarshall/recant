@@ -55,9 +55,24 @@ pub fn recant_in<S: AsRef<std::ffi::OsStr>>(dir: &Path, args: &[S]) -> Ran {
         .current_dir(dir))
 }
 
-/// What the command gave.
+/// What the command gave; when the calling test has a budget account,
+/// charges one `Child` and forwards the child's own work via
+/// `RECANT_METER_OUT`.
 fn ran(c: &mut Command) -> Ran {
+    let metered = recant_meter::active();
+    let meter = metered.then(|| Temp::new("meter.txt"));
+    if let Some(m) = &meter {
+        recant_meter::charge(recant_meter::Unit::Child, 1);
+        c.env("RECANT_METER_OUT", m.path());
+    }
     let o = c.output().expect("the binary runs");
+    if let Some(m) = &meter {
+        let raw = std::fs::read_to_string(m.path())
+            .unwrap_or_else(|e| panic!("reading RECANT_METER_OUT {:?}: {e}", m.path()));
+        let w = recant_meter::read_work(&raw)
+            .unwrap_or_else(|e| panic!("parsing RECANT_METER_OUT {:?}: {e}", m.path()));
+        recant_meter::charge_work(&w);
+    }
     let text = |b: Vec<u8>| String::from_utf8(b).expect("UTF-8");
     Ran {
         code: exit(o.status.code()),

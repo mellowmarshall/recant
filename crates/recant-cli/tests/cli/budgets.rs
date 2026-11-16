@@ -12,6 +12,15 @@ use recant_meter::{UNITS, Unit};
 /// The line that starts a test's budget: the first of its body.
 const START: &str = "let _budget = recant_meter::budget!();";
 
+/// Tier 2 entries with no positive unit value (an empty budget bounds nothing).
+fn empty_tier2<'a>(budgets: &[(u8, &'a str, &[(Unit, u64)])]) -> Vec<&'a str> {
+    budgets
+        .iter()
+        .filter(|(t, _, b)| *t == 2 && !b.iter().any(|(_, n)| *n > 0))
+        .map(|(_, name, _)| *name)
+        .collect()
+}
+
 /// The tier sums past their limits: (tier, unit, sum, limit) for each
 /// unit of each tier whose budgets (`(tier, budget)`) sum past it.
 fn over(budgets: &[(u8, &[(Unit, u64)])], limits: &[(u8, &[(Unit, u64)])]) -> Vec<String> {
@@ -78,8 +87,15 @@ fn every_heavy_test_has_its_budget_within_its_tier() {
             "{}: the budget starts its body",
             t.at
         );
-        tiered.push((k, *b));
+        tiered.push((k, *name, *b));
     }
+    let empty = empty_tier2(&tiered);
+    assert!(
+        empty.is_empty(),
+        "Tier 2 test(s) with no positive budget: {empty:?}"
+    );
+    let tiered_limits: Vec<(u8, &[(Unit, u64)])> =
+        tiered.iter().map(|(k, _, b)| (*k, *b)).collect();
     for t in all.iter().filter(|t| tier(t, &filter) == Some(2)) {
         assert!(
             BUDGETS.iter().any(|(n, _)| *n == t.name),
@@ -92,7 +108,7 @@ fn every_heavy_test_has_its_budget_within_its_tier() {
         .map(|(_, text)| text.matches("recant_meter::budget!()").count())
         .sum();
     assert_eq!(starts, BUDGETS.len(), "a budget started outside BUDGETS");
-    let over = over(&tiered, TIER_LIMITS);
+    let over = over(&tiered_limits, TIER_LIMITS);
     assert!(over.is_empty(), "tier limits passed: {over:?}");
 }
 
@@ -232,4 +248,11 @@ fn each_kind_of_escape_and_overrun_is_caught() {
     assert_eq!(over(past, limits).len(), 1);
     let unlimited: &[(u8, &[(Unit, u64)])] = &[(1, &[(Unit::Query, 1)])];
     assert_eq!(over(unlimited, limits).len(), 1);
+    let entries: &[(u8, &str, &[(Unit, u64)])] = &[
+        (1, "tier1_empty_ok", &[]),
+        (2, "tier2_positive_ok", &[(Unit::Emu, 1)]),
+        (2, "tier2_empty", &[]),
+        (2, "tier2_all_zero", &[(Unit::Emu, 0)]),
+    ];
+    assert_eq!(empty_tier2(entries), vec!["tier2_empty", "tier2_all_zero"]);
 }

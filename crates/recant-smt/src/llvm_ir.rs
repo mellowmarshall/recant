@@ -359,6 +359,8 @@ fn function_text(ir: &str, at: usize) -> &str {
     &ir[start..off]
 }
 
+pub use crate::llvm_gate_text::{Gated, gate};
+
 /// Read function `@symbol` of `ir`.
 pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
     read_with(ir, symbol_name, &[])
@@ -373,32 +375,43 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
 /// after it when that reading read the function (the two-word reading
 /// adds nothing).
 pub fn read_with(ir: &str, symbol_name: &str, slices: &[(&str, u32)]) -> Result<Func, String> {
+    read_with_gated(&gate(ir)?, symbol_name, slices)
+}
+
+/// Read function `@symbol` of the gated IR `gated` ([`gate`]).
+pub fn read_gated(gated: &Gated<'_>, symbol_name: &str) -> Result<Func, String> {
+    read_with_gated(gated, symbol_name, &[])
+}
+
+/// [`read_gated`] with external slice capacities `slices`.
+pub fn read_with_gated(
+    gated: &Gated<'_>,
+    symbol_name: &str,
+    slices: &[(&str, u32)],
+) -> Result<Func, String> {
     let checked = |f: Func| crate::llvm_slice::check_read(&f).map(|()| f);
-    match read_at(ir, symbol_name, slices, !slices.is_empty()).and_then(checked) {
+    match read_at_gated(gated, symbol_name, slices, !slices.is_empty()).and_then(checked) {
         Err(e) if slices.is_empty() => {
-            let refusal = match read_at(ir, symbol_name, slices, true).and_then(checked) {
+            let refusal = match read_at_gated(gated, symbol_name, slices, true).and_then(checked) {
                 Err(low) if low.starts_with(crate::llvm_low64::REFUSED) => format!("{e}; {low}"),
                 Err(_) => e,
                 read => return read,
             };
-            crate::llvm_two64::read(ir, symbol_name).map_err(|_| refusal)
+            crate::llvm_two64::read_gated(gated, symbol_name).map_err(|_| refusal)
         }
         read => read,
     }
 }
 
-/// The reading of `@symbol`, `i64` read when `allow_64`, before the
-/// checks of its 64-bit values (`crate::llvm_slice::check_read`).
-pub(crate) fn read_at(
-    ir: &str,
+/// The reading of `@symbol` in `gated`, `i64` read when `allow_64`, before
+/// the checks of its 64-bit values (`crate::llvm_slice::check_read`).
+pub(crate) fn read_at_gated(
+    gated: &Gated<'_>,
     symbol_name: &str,
     slices: &[(&str, u32)],
     allow_64: bool,
 ) -> Result<Func, String> {
-    recant_meter::charge(recant_meter::Unit::SmtIr, ir.len() as u64);
-    // the module's text first (`crate::llvm_gate_text`, #509): its bytes,
-    // its strings, its line kinds, one data layout, one definition per name
-    let target = crate::llvm_gate_text::check(ir)?;
+    let (ir, target) = (gated.ir(), gated.target());
     let lines: Vec<&str> = ir.lines().collect();
     let at = lines
         .iter()

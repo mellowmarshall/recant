@@ -29,6 +29,29 @@ use crate::error::Error;
 use crate::llvm::{Bin, Function, Op, Operand, Term};
 use std::collections::{BTreeSet, HashMap};
 
+/// Refusal `e` with the low-word check's refusal `low` after it.
+pub(crate) fn both(e: Error, low: &Error) -> Error {
+    match (e, low) {
+        (
+            Error::Unsupported {
+                func,
+                line,
+                construct,
+            },
+            Error::Unsupported {
+                line: at,
+                construct: why,
+                ..
+            },
+        ) => Error::Unsupported {
+            func,
+            line,
+            construct: format!("{construct}; read as low-word `i64` values, line {at}: {why}"),
+        },
+        (e, _) => e,
+    }
+}
+
 /// Whether the low-word form holds on `f`: [`Ok`] when `f` has no `i64`
 /// value at all.
 pub fn check(f: &Function) -> Result<(), Error> {

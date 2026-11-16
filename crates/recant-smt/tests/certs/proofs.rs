@@ -139,11 +139,12 @@ fn invert_certificates_on_the_real_programs() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn lift_certificates_on_every_loop_free_lifted_function() {
+    let smt_gated = llvm_ir::gate(ir::ir_host()).expect("gate");
     let mut certs = Vec::new();
     let mut refused = Vec::new();
     for (sym, l) in lifted() {
         let what = demangled(&sym);
-        let f = llvm_ir::read(ir::ir_host(), &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let f = llvm_ir::read_gated(&smt_gated, &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
         // the loops the lifter unrolled, unrolled by the checker
         let f = llvm_unroll::by(&f, &l.unrolled).unwrap_or_else(|e| panic!("{what}: {e}"));
         let c = l.checked().expect("checked");
@@ -185,10 +186,12 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn lift_preconditions_exclude_no_valid_input() {
+    let lift_gated = recant_lift::gate(ir::ir_host()).expect("gate");
+    let smt_gated = llvm_ir::gate(ir::ir_host()).expect("gate");
     let (mut checked, mut guarded) = (0, Vec::new());
     for sym in llvm_ir::defines(ir::ir_host()) {
         // a function on arrays is arrays.rs's
-        let Ok(l) = recant_lift::lift(ir::ir_host(), &sym)
+        let Ok(l) = recant_lift::lift_gated(&lift_gated, &sym)
             .map_err(drop)
             .and_then(|l| match l.memory {
                 None => Ok(l),
@@ -197,7 +200,7 @@ fn lift_preconditions_exclude_no_valid_input() {
         else {
             continue;
         };
-        let f = llvm_ir::read(ir::ir_host(), &sym).expect("read");
+        let f = llvm_ir::read_gated(&smt_gated, &sym).expect("read");
         let f = llvm_unroll::by(&f, &l.unrolled).expect("unrolled");
         let mut s = Script::new();
         let Ok(r) = llvm_walk::encode(&mut s, &f, "p") else {

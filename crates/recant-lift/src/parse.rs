@@ -62,18 +62,34 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
 /// first refusal stands, with the low-word check's reason after it when
 /// that reading read the function (the two-word reading adds nothing).
 pub fn function_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Function, Error> {
-    let e = match read(ir, name, slices, Mode::Plain) {
+    let g = crate::gate_text::gate(ir).map_err(|e| crate::gate_text::error(name, e))?;
+    function_with_gated(&g, name, slices)
+}
+
+/// Read function `name` of the gated IR `gated`: [`function`] without
+/// repeating the module-text gate.
+pub fn function_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Function, Error> {
+    function_with_gated(gated, name, &[])
+}
+
+/// [`function_gated`], with external slice capacities `slices` (`crate::slice`).
+pub fn function_with_gated(
+    gated: &crate::Gated<'_>,
+    name: &str,
+    slices: &[(&str, u32)],
+) -> Result<Function, Error> {
+    let e = match read_gated(gated, name, slices, Mode::Plain) {
         Err(e) if slices.is_empty() => e,
         read => return read,
     };
-    let refusal = match read(ir, name, slices, Mode::Low) {
+    let refusal = match read_gated(gated, name, slices, Mode::Low) {
         Ok(f) => match crate::low64::check(&f) {
             Ok(()) => return Ok(f),
-            Err(low) => both(e, &low),
+            Err(low) => crate::low64::both(e, &low),
         },
         Err(_) => e,
     };
-    crate::two64::read(ir, name).map_err(|_| refusal)
+    crate::two64::read_gated(gated, name).map_err(|_| refusal)
 }
 
 /// How a reading reads `i64`.
@@ -87,43 +103,13 @@ pub(crate) enum Mode {
     Two,
 }
 
-/// Refusal `e` with the low-word check's refusal `low` after it.
-fn both(e: Error, low: &Error) -> Error {
-    match (e, low) {
-        (
-            Error::Unsupported {
-                func,
-                line,
-                construct,
-            },
-            Error::Unsupported {
-                line: at,
-                construct: why,
-                ..
-            },
-        ) => Error::Unsupported {
-            func,
-            line,
-            construct: format!("{construct}; read as low-word `i64` values, line {at}: {why}"),
-        },
-        (e, _) => e,
-    }
-}
-
-pub(crate) fn read(
-    ir: &str,
+pub(crate) fn read_gated(
+    gated: &crate::Gated<'_>,
     name: &str,
     slices: &[(&str, u32)],
     mode: Mode,
 ) -> Result<Function, Error> {
-    recant_meter::charge(recant_meter::Unit::LiftIr, ir.len() as u64);
-    // the module's text first (`crate::gate_text`, #509): its bytes, its
-    // strings, its line kinds, one data layout, one definition per name
-    let target = crate::gate_text::text(ir).map_err(|(n, why)| Error::Unsupported {
-        func: name.to_string(),
-        line: n,
-        construct: why,
-    })?;
+    let (ir, target) = (gated.ir(), gated.target());
     let lines: Vec<&str> = ir.lines().collect();
     let (start, sym) = lines
         .iter()

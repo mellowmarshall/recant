@@ -177,9 +177,40 @@ fn entity<'a>(t: &[Tok<'a>], l: &'a str) -> Option<(&'static str, Option<&'a str
     }
 }
 
+/// LLVM IR text that has passed the checker's module-text gate ([`gate`]):
+/// its bytes, strings, line kinds, target data layout, optional matching
+/// triple and unique top-level names are checked.
+#[derive(Debug)]
+pub struct Gated<'a> {
+    ir: &'a str,
+    target: Target,
+}
+
+impl<'a> Gated<'a> {
+    /// The gated LLVM IR text.
+    pub(crate) fn ir(&self) -> &'a str {
+        self.ir
+    }
+
+    /// The target named by the module's data layout.
+    pub(crate) fn target(&self) -> Target {
+        self.target
+    }
+}
+
+/// Run the module-text gate on `ir` once, charging `SmtIr` for the gated
+/// bytes.
+pub fn gate(ir: &str) -> Result<Gated<'_>, String> {
+    recant_meter::charge(recant_meter::Unit::SmtIr, ir.len() as u64);
+    Ok(Gated {
+        ir,
+        target: check(ir)?,
+    })
+}
+
 /// The checks of the module doc on `ir`: the module's target (#511);
 /// `Err` names the rule and the line (0: the whole module).
-pub(crate) fn check(ir: &str) -> Result<Target, String> {
+fn check(ir: &str) -> Result<Target, String> {
     if let Some(at) = ir
         .bytes()
         .position(|b| b != b'\n' && !(b' '..=b'~').contains(&b))

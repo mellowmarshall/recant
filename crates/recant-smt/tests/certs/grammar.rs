@@ -111,11 +111,16 @@ fn check_line_mutants(ir: &str, syms: &[String]) {
 fn tier2_every_line_mutant_is_refused_by_both_gates_or_read_alike() {
     let _budget = recant_meter::budget!();
     let ir = ir::ir_host();
+    let lift_gated = recant_lift::gate(ir).expect("gate");
+    let smt_gated = llvm_ir::gate(ir).expect("gate");
     let syms: Vec<String> = ir
         .lines()
         .filter(|l| l.starts_with("define "))
         .map(|l| symbol(l, "define"))
-        .filter(|s| recant_lift::lift(ir, s).is_ok() && llvm_ir::read(ir, s).is_ok())
+        .filter(|s| {
+            recant_lift::lift_gated(&lift_gated, s).is_ok()
+                && llvm_ir::read_gated(&smt_gated, s).is_ok()
+        })
         .collect();
     assert!(syms.len() >= 30, "{} taken", syms.len());
     check_line_mutants(ir, &syms);
@@ -125,6 +130,8 @@ fn tier2_every_line_mutant_is_refused_by_both_gates_or_read_alike() {
 #[test]
 fn line_mutants_sample_is_refused_by_both_gates_or_read_alike() {
     let ir = ir::ir_host();
+    let lift_gated = recant_lift::gate(ir).expect("gate");
+    let smt_gated = llvm_ir::gate(ir).expect("gate");
     let all_syms: Vec<String> = ir
         .lines()
         .filter(|l| l.starts_with("define "))
@@ -136,7 +143,10 @@ fn line_mutants_sample_is_refused_by_both_gates_or_read_alike() {
         .enumerate()
         .filter(|(i, _)| *i == 0 || *i == last || *i % 10 == 0)
         .map(|(_, s)| s)
-        .filter(|s| recant_lift::lift(ir, s).is_ok() && llvm_ir::read(ir, s).is_ok())
+        .filter(|s| {
+            recant_lift::lift_gated(&lift_gated, s).is_ok()
+                && llvm_ir::read_gated(&smt_gated, s).is_ok()
+        })
         .collect();
     assert!(!syms.is_empty());
     check_line_mutants(ir, &syms);

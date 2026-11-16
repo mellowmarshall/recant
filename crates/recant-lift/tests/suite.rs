@@ -56,11 +56,13 @@ fn refused_as(e: &Error, want: Expect) -> bool {
 fn built() -> &'static BTreeMap<&'static str, Built> {
     static BUILT: recant_meter::Once<BTreeMap<&'static str, Built>> = recant_meter::Once::new();
     BUILT.get_or_init(|| {
+        let gated = recant_lift::gate(suite::ir()).unwrap_or_else(|(l, e)| panic!("{l}: {e}"));
         algos()
             .iter()
             .filter(|a| matches!(a.expect, Expect::Lifts))
             .map(|a| {
-                let lifted = lift(suite::ir(), a.path).unwrap_or_else(|e| panic!("{e}"));
+                let lifted =
+                    recant_lift::lift_gated(&gated, a.path).unwrap_or_else(|e| panic!("{e}"));
                 // leaked so that the checked module, which borrows it, is
                 // shared too
                 let lifted: &'static Lifted = Box::leak(Box::new(lifted));
@@ -344,9 +346,10 @@ fn xorshift32_has_the_full_period() {
 /// is in the other, so the fixture's counts do not change.
 #[test]
 fn the_suite_is_apart_from_the_fixture() {
+    let gated = recant_lift::gate(ir::ir_host()).expect("fixture IR passes the gate");
     for a in algos() {
         assert_eq!(
-            lift(ir::ir_host(), a.path).err(),
+            recant_lift::lift_gated(&gated, a.path).err(),
             Some(Error::NoFunction(a.path.to_string()))
         );
     }
@@ -362,8 +365,17 @@ fn the_suite_is_apart_from_the_fixture() {
 #[test]
 fn every_algorithm_lifts_or_is_refused_as_the_table_states() {
     let _budget = recant_meter::budget!();
+    let gated = recant_lift::gate(suite::ir());
     for a in algos() {
-        match (lift(suite::ir(), a.path), a.expect) {
+        let got = match &gated {
+            Ok(g) => recant_lift::lift_gated(g, a.path),
+            Err((line, construct)) => Err(Error::Unsupported {
+                func: a.path.to_string(),
+                line: *line,
+                construct: construct.clone(),
+            }),
+        };
+        match (got, a.expect) {
             (Ok(l), Expect::Lifts) => {
                 let c = l.checked().expect("checked");
                 recant_backend::compile(&c).unwrap_or_else(|e| panic!("{}: {e}", a.path));

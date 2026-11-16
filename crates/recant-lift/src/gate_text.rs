@@ -38,8 +38,7 @@
 //!   `define` name, attribute group or metadata name twice.
 //!
 //! The word lists are LLVM 23.1.1's (`crate::gate_words`). recant-smt has
-//! the same rules, written apart (`llvm_gate_text`). This module uses
-//! `std` alone.
+//! the same rules, written apart (`llvm_gate_text`).
 
 use crate::gate_words::{EXPRESSION_FLAGS, EXPRESSIONS, INSTRUCTIONS, STARTS};
 use crate::lex_line::{T, line};
@@ -195,9 +194,49 @@ fn entity(t: &[T], l: &str) -> Option<(&'static str, Option<String>)> {
     }
 }
 
+/// LLVM IR text that has passed the module-text gate ([`gate`]): its
+/// bytes, strings, line kinds, target data layout, optional matching triple
+/// and unique top-level names are checked.
+#[derive(Debug)]
+pub struct Gated<'a> {
+    ir: &'a str,
+    target: Target,
+}
+
+impl<'a> Gated<'a> {
+    /// The gated LLVM IR text.
+    pub(crate) fn ir(&self) -> &'a str {
+        self.ir
+    }
+
+    /// The target named by the module's data layout.
+    pub(crate) fn target(&self) -> Target {
+        self.target
+    }
+}
+
+/// Run the module-text gate on `ir` once, charging `LiftIr` for the gated
+/// bytes.
+pub fn gate(ir: &str) -> Result<Gated<'_>, (usize, String)> {
+    recant_meter::charge(recant_meter::Unit::LiftIr, ir.len() as u64);
+    Ok(Gated {
+        ir,
+        target: text(ir)?,
+    })
+}
+
+/// Map a module-text gate refusal to `Error::Unsupported` for `name`.
+pub(crate) fn error(name: &str, (line, construct): (usize, String)) -> crate::error::Error {
+    crate::error::Error::Unsupported {
+        func: name.to_string(),
+        line,
+        construct,
+    }
+}
+
 /// The module text `ir` by the rules of the module doc, in order: its
 /// target; `Err`: the line (1-based; 0 for the whole module) and why.
-pub(crate) fn text(ir: &str) -> Result<Target, (usize, String)> {
+fn text(ir: &str) -> Result<Target, (usize, String)> {
     let mut line_no = 1;
     for b in ir.bytes() {
         match b {

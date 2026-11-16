@@ -21,7 +21,7 @@ use recant_lift_kernels as k;
 use recant_mir::interp::Stop;
 use recant_mir::ir::Dir;
 use std::collections::BTreeSet;
-use support::{check, check_words, exec, lifted, words};
+use support::{check, check_words, exec, lifted, lifted_gated, words};
 
 /// Every function of the fixture that lifts.
 const LIFTED: &[&str] = &[
@@ -59,9 +59,10 @@ fn quarter_round_words_match_native() {
         ("kernels::qr_c", k::qr_c),
         ("kernels::qr_d", k::qr_d),
     ];
+    let gated = recant_lift::gate(support::ir::ir_host()).expect("fixture IR passes the gate");
     let w = words(400, 1);
     for (name, native) in fs {
-        let l = lifted(name);
+        let l = lifted_gated(&gated, name);
         for i in 0..w.len() {
             let a = [
                 w[i],
@@ -80,6 +81,7 @@ fn quarter_round_words_match_native() {
 /// RFC 8439 §2.1.1: the quarter round's test vector.
 #[test]
 fn quarter_round_rfc_vector() {
+    let gated = recant_lift::gate(support::ir::ir_host()).expect("fixture IR passes the gate");
     let input = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
     let want = [0xea2a_92f4, 0xcb1c_f8ce, 0x4581_472e, 0x5881_c4bb];
     for (name, w) in [
@@ -91,7 +93,7 @@ fn quarter_round_rfc_vector() {
     .iter()
     .zip(want)
     {
-        check(&lifted(name), name, &input, w, 1);
+        check(&lifted_gated(&gated, name), name, &input, w, 1);
     }
 }
 
@@ -210,8 +212,9 @@ fn quarter_round_loop_needs_its_budget() {
 /// contract).
 #[test]
 fn stats() {
+    let gated = recant_lift::gate(support::ir::ir_host()).expect("fixture IR passes the gate");
     for name in LIFTED {
-        let l = lifted(name);
+        let l = lifted_gated(&gated, name);
         let s = &l.stats;
         let (unc, outs) = match l.contract {
             recant_lift::Contract::Copy => (s.compute, l.outputs.len()),
@@ -399,13 +402,14 @@ fn quarter_round_lifts_to_the_native_updates() {
     };
     let abcd: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
     let want: Vec<_> = native.iter().map(|s| shape(s, &abcd)).collect();
+    let gated = recant_lift::gate(support::ir::ir_host()).expect("fixture IR passes the gate");
     for (name, n) in [
         ("kernels::qr_a", 7),
         ("kernels::qr_b", 12),
         ("kernels::qr_c", 10),
         ("kernels::qr_d", 9),
     ] {
-        let l = lifted(name);
+        let l = lifted_gated(&gated, name);
         let vars: Vec<String> = l.program.vars.iter().map(|v| v.text.clone()).collect();
         let body = &l.program.procs[0].body;
         let got: Vec<_> = body[..n].iter().map(|s| shape(s, &vars)).collect();
@@ -716,9 +720,10 @@ fn features(f: &Function) -> BTreeSet<String> {
 /// README lists, so the tests cover what they claim on this toolchain.
 #[test]
 fn the_fixture_reaches_every_operator_family() {
+    let gated = recant_lift::gate(support::ir::ir_host()).expect("fixture IR passes the gate");
     let mut got = BTreeSet::new();
     for name in LIFTED {
-        let f = recant_lift::parse::function(support::ir::ir_host(), name).expect("parses");
+        let f = recant_lift::parse::function_gated(&gated, name).expect("parses");
         got.extend(features(&f));
     }
     let missing: Vec<&str> = REQUIRED
@@ -739,9 +744,12 @@ fn the_fixture_reaches_every_operator_family() {
 fn debug_info_does_not_change_the_lift() {
     let ir = support::ir::compile_host(2);
     assert!(ir.contains("#dbg_"), "rustc wrote debug records");
+    let gated_with = recant_lift::gate(&ir).expect("debug IR passes the gate");
+    let gated_without =
+        recant_lift::gate(support::ir::ir_host()).expect("fixture IR passes the gate");
     for name in LIFTED {
-        let with = recant_lift::lift(&ir, name).unwrap_or_else(|e| panic!("{e}"));
-        let without = lifted(name);
+        let with = recant_lift::lift_gated(&gated_with, name).unwrap_or_else(|e| panic!("{e}"));
+        let without = lifted_gated(&gated_without, name);
         assert_eq!(with.module.main, without.module.main, "{name}");
         assert_eq!(with.stats, without.stats, "{name}");
     }

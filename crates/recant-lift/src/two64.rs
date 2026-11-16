@@ -48,7 +48,14 @@ const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
 pub fn read(ir: &str, name: &str) -> Result<Function, Error> {
-    let f = crate::parse::read(ir, name, &[], crate::parse::Mode::Two)?;
+    let g = crate::gate_text::gate(ir).map_err(|e| crate::gate_text::error(name, e))?;
+    read_gated(&g, name)
+}
+
+/// Read function `name` of the gated IR `gated` as two-word `i64` values:
+/// the reading, or why the form does not hold on it.
+pub fn read_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Function, Error> {
+    let f = crate::parse::read_gated(gated, name, &[], crate::parse::Mode::Two)?;
     check(&f)?;
     Ok(f)
 }

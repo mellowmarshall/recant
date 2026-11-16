@@ -151,7 +151,30 @@ struct Taken {
 }
 
 /// The functions both readers take in `text`, with what they read.
+fn read_gated(
+    lift_gated: &recant_lift::Gated<'_>,
+    smt_gated: &recant_smt::llvm_ir::Gated<'_>,
+    sym: &str,
+    caps: &[(&str, u32)],
+) -> (String, String) {
+    let lift = reading(std::panic::catch_unwind(|| {
+        recant_lift::lift_with_gated(lift_gated, sym, caps)
+            .map(|l| format!("{:?}", l.module.main))
+            .map_err(|e| e.to_string())
+    }));
+    let checker = reading(std::panic::catch_unwind(|| {
+        recant_smt::llvm_ir::read_with_gated(smt_gated, sym, caps).map(|f| format!("{f:?}"))
+    }));
+    (lift, checker)
+}
+
 fn taken(text: &str, lines: &[&str], dis: &canon::Module) -> Vec<Taken> {
+    let Ok(lift_gated) = recant_lift::gate(text) else {
+        return Vec::new();
+    };
+    let Ok(smt_gated) = recant_smt::llvm_ir::gate(text) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for (k, l) in lines
         .iter()
@@ -162,7 +185,7 @@ fn taken(text: &str, lines: &[&str], dis: &canon::Module) -> Vec<Taken> {
         let sym = &l[l.find(" @").expect("@") + 2..];
         let sym = sym[..sym.find('(').expect("(")].to_string();
         let mut caps: Vec<(String, u32)> = Vec::new();
-        if let Err(e) = recant_lift::lift(text, &sym) {
+        if let Err(e) = recant_lift::lift_gated(&lift_gated, &sym) {
             let e = e.to_string();
             if let Some(n) = e
                 .split("a slice parameter `%")
@@ -173,7 +196,7 @@ fn taken(text: &str, lines: &[&str], dis: &canon::Module) -> Vec<Taken> {
             }
         }
         let c: Vec<(&str, u32)> = caps.iter().map(|(n, k)| (n.as_str(), *k)).collect();
-        let r = read(text, &sym, &c);
+        let r = read_gated(&lift_gated, &smt_gated, &sym, &c);
         if r.0.len() > 1 && r.1.len() > 1 {
             let at = format!("@{sym}");
             let proj = (0..=canon::NORMS.len())

@@ -322,8 +322,11 @@ fn tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program() {
     let (mut t, mut programs, mut bounded) = (Tally::default(), 0, 0);
     for (source, name) in LIFTED {
         let text = ir(root(), source, name).expect("rustc emits the IR");
+        let Ok(gated) = recant_lift::gate(&text) else {
+            continue;
+        };
         for f in functions(&text, name) {
-            let Ok(l) = recant_lift::lift(&text, &f) else {
+            let Ok(l) = recant_lift::lift_gated(&gated, &f) else {
                 continue;
             };
             let wrapped = l.memory.clone();

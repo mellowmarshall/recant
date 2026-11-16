@@ -36,15 +36,19 @@ use recant_smt::model::Val;
 fn counted() -> Vec<(String, Func, Lifted)> {
     let mut out = Vec::new();
     for text in [ir::ir_host(), suite::ir()] {
+        let Ok(lift_gated) = recant_lift::gate(text) else {
+            continue;
+        };
+        let smt_gated = llvm_ir::gate(text).expect("gate");
         for sym in llvm_ir::defines(text) {
-            let Ok(l) = recant_lift::lift(text, &sym) else {
+            let Ok(l) = recant_lift::lift_gated(&lift_gated, &sym) else {
                 continue;
             };
             let counts = stated(&l).unwrap_or_else(|e| panic!("{sym}: {e}"));
             if counts.is_empty() && l.whole.is_none() {
                 continue;
             }
-            let f = llvm_ir::read(text, &sym).expect("read");
+            let f = llvm_ir::read_gated(&smt_gated, &sym).expect("read");
             out.push((demangled(&sym), f, l));
         }
     }

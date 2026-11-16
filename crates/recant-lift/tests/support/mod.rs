@@ -12,6 +12,11 @@ pub fn lifted(name: &str) -> Lifted {
     recant_lift::lift(ir::ir_host(), name).unwrap_or_else(|e| panic!("{name} does not lift: {e}"))
 }
 
+/// Lift `name` from the gated fixture IR.
+pub fn lifted_gated(gated: &recant_lift::Gated<'_>, name: &str) -> Lifted {
+    recant_lift::lift_gated(gated, name).unwrap_or_else(|e| panic!("{name} does not lift: {e}"))
+}
+
 /// Run `l` in direction `dir` from `store`, with iteration budget `budget`.
 /// Every lifted program it runs passes the park-flag check
 /// (`recant_mir::park`, #350): the lifter writes no park, wake or burn.

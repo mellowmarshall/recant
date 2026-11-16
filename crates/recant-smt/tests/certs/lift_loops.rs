@@ -31,9 +31,10 @@ pub(crate) fn looped() -> Vec<(String, Func, Lifted)> {
             ));
         }
     }
+    let smt_gated = llvm_ir::gate(ir::ir_host()).expect("gate");
     for (sym, l) in lifted() {
         if keep(&l) {
-            let f = llvm_ir::read(ir::ir_host(), &sym).expect("read");
+            let f = llvm_ir::read_gated(&smt_gated, &sym).expect("read");
             out.push((format!("lifted {}", demangled(&sym)), f, l));
         }
     }

@@ -52,27 +52,22 @@ fn native(path: &str, a: &[u32]) -> Option<u32> {
 
 /// The `lift-sim` certificate of every lifted function, and how many of
 /// them hold a loop.
-fn certificates() -> (Vec<Certificate>, usize) {
+fn certificates_of(items: &[(String, recant_lift::Lifted)]) -> (Vec<Certificate>, usize) {
     let (mut certs, mut looped) = (Vec::new(), 0);
-    for (sym, l) in lifted() {
-        let f = llvm_ir::read(ir::ir_host(), &sym).expect("read");
-        let name = format!("lifted {}", demangled(&sym));
+    for (sym, l) in items {
+        let f = llvm_ir::read(ir::ir_host(), sym).expect("read");
+        let name = format!("lifted {}", demangled(sym));
         looped += usize::from(!l.headers.is_empty());
-        certs.push(sim_lift::lift(&f, &l, &name).unwrap_or_else(|e| panic!("{name}: {e}")));
+        certs.push(sim_lift::lift(&f, l, &name).unwrap_or_else(|e| panic!("{name}: {e}")));
     }
     (certs, looped)
 }
 
-#[test]
-fn lift_simulation_queries_are_built_and_the_same_on_every_build() {
-    let (a, looped) = certificates();
-    let (b, _) = certificates();
-    assert_eq!(a.len(), LIFTED_FUNCTIONS, "lift-sim");
-    assert_eq!(looped, LIFTED_LOOPS, "lifted loops");
+fn check_lift_sim_queries(items: &[(String, Lifted)]) -> usize {
+    let (a, looped) = certificates_of(items);
+    let (b, _) = certificates_of(items);
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
-        // one query per claim (#196): each the premises' check and its
-        // claim's, the claims in order
         let parts = cert_split::split(x).expect("one check per claim");
         let checks = x.query.matches("(check-sat)").count();
         assert_eq!(parts.len() + 1, checks, "{}", x.name);
@@ -81,6 +76,34 @@ fn lift_simulation_queries_are_built_and_the_same_on_every_build() {
             assert!(!p.query.contains("(push)"), "{}", x.name);
         }
     }
+    looped
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_lift_simulation_queries_are_built_and_the_same_on_every_build() {
+    let _budget = recant_meter::budget!();
+    let all = lifted();
+    assert_eq!(all.len(), LIFTED_FUNCTIONS, "lift-sim");
+    let looped = check_lift_sim_queries(&all);
+    assert_eq!(looped, LIFTED_LOOPS, "lifted loops");
+}
+
+/// Tier 1 representative: first, last, and every 10th lifted function's `lift-sim` queries.
+#[test]
+fn lift_simulation_queries_sample_builds_and_repeats() {
+    let ir_text = ir::ir_host();
+    let syms = llvm_ir::defines(ir_text);
+    let last = syms.len().saturating_sub(1);
+    let items: Vec<(String, Lifted)> = syms
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || *i == last || *i % 10 == 0)
+        .filter_map(|(_, sym)| recant_lift::lift(ir_text, &sym).ok().map(|l| (sym, l)))
+        .filter(|(_, l)| l.memory.is_none())
+        .collect();
+    assert!(!items.is_empty());
+    check_lift_sim_queries(&items);
 }
 
 /// The lifted function `path` and its LLVM function.
@@ -210,9 +233,8 @@ fn swap_words(link: &mut Link, i: usize, j: usize) {
 /// checks that a tail passes each variable's word in its own place), and
 /// the interpreter shows it wrong: the result ends in the ancilla, `out`
 /// is 0.
-#[test]
-fn a_link_that_moves_out_is_refused() {
-    for path in LOOP_KERNELS {
+fn check_link_moves_out(paths: &[&str]) {
+    for path in paths {
         let (l, f) = function(path);
         let o = l.out();
         let a = ((o + 1)..l.module.vars.len())
@@ -245,14 +267,26 @@ fn a_link_that_moves_out_is_refused() {
     }
 }
 
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_link_that_moves_out_is_refused() {
+    let _budget = recant_meter::budget!();
+    check_link_moves_out(&LOOP_KERNELS);
+}
+
+/// Tier 1 representative: first loop kernel (`kernels::qr_rounds_a`).
+#[test]
+fn a_link_that_moves_out_sample_is_refused() {
+    check_link_moves_out(&LOOP_KERNELS[..1]);
+}
+
 /// A lifted module that R-MIR's checks refuse is refused (re-review
 /// mutant W1): the first update of each loop kernel's `begin` block reads
 /// its own source (`x ^= e ^ (x & 0)`, the same word), so the interpreter
 /// cannot run it, and the claim, which excludes `SAssert` only, would rest
 /// on core law L3 for a module it does not hold for.
-#[test]
-fn a_module_that_is_not_well_formed_is_refused() {
-    for path in LOOP_KERNELS {
+fn check_not_well_formed(paths: &[&str]) {
+    for path in paths {
         let (l, f) = function(path);
         let mut bad = l.clone();
         let main = &mut bad.module.main;
@@ -277,6 +311,19 @@ fn a_module_that_is_not_well_formed_is_refused() {
         println!("refused: {path}, an update that reads its own source: {err}");
         assert!(err.to_string().contains("not well-formed"), "{path}: {err}");
     }
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_module_that_is_not_well_formed_is_refused() {
+    let _budget = recant_meter::budget!();
+    check_not_well_formed(&LOOP_KERNELS);
+}
+
+/// Tier 1 representative: first loop kernel (`kernels::qr_rounds_a`).
+#[test]
+fn a_module_that_is_not_well_formed_sample_is_refused() {
+    check_not_well_formed(&LOOP_KERNELS[..1]);
 }
 
 /// `l` with every loop's counter step `k += 1` (and its inverse in the

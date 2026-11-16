@@ -155,31 +155,11 @@ exit:
 "
 }
 
-#[test]
-fn pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
-    for (ir_text, sym, slices) in [
-        (head_ir("i8", 1, i64::MIN), "f", vec![("s.0", 4)]),
-        (two_slices_ir(), "f", vec![("a.0", 4), ("b.0", 4)]),
-        (
-            arrays_ir().to_string(),
-            "arrays::crc32::checksum",
-            vec![("data.0", 8)],
-        ),
-    ] {
-        let (f, l) = both_with(&ir_text, sym, &slices);
-        llvm_slice::all_stated(&f, &l.slices).expect("all_stated");
-        let q1 = sim_lift::lift(&f, &l, sym).expect("sim").query;
-        let q2 = sim_lift::lift(&f, &l, sym).expect("sim").query;
-        assert_eq!(q1, q2);
-    }
-
-    for (ir_text, prefix) in [
-        (suite::ir(), "suite"),
-        (workloads_adler_ir(), "workloads_adler"),
-    ] {
+fn check_adler_slices(sources: &[(&str, &str)], caps: &[u32]) {
+    for (ir_text, prefix) in sources {
         for func in ["update", "checksum"] {
             let path = format!("{prefix}::adler32::{func}");
-            for cap in [1u32, 2, 8, 9] {
+            for &cap in caps {
                 let (f, l) = both_with(ir_text, &path, &[("data.0", cap)]);
                 llvm_slice::all_stated(&f, &l.slices).expect("all_stated");
                 assert_eq!(f.memory.as_ref().expect("mem").msize, cap);
@@ -198,6 +178,24 @@ fn pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
                 );
             }
         }
+    }
+}
+
+fn check_slice_near_misses() {
+    for (ir_text, sym, slices) in [
+        (head_ir("i8", 1, i64::MIN), "f", vec![("s.0", 4)]),
+        (two_slices_ir(), "f", vec![("a.0", 4), ("b.0", 4)]),
+        (
+            arrays_ir().to_string(),
+            "arrays::crc32::checksum",
+            vec![("data.0", 8)],
+        ),
+    ] {
+        let (f, l) = both_with(&ir_text, sym, &slices);
+        llvm_slice::all_stated(&f, &l.slices).expect("all_stated");
+        let q1 = sim_lift::lift(&f, &l, sym).expect("sim").query;
+        let q2 = sim_lift::lift(&f, &l, sym).expect("sim").query;
+        assert_eq!(q1, q2);
     }
 
     let len8 = "i64 noundef range(i64 0, -9223372036854775808)";
@@ -311,6 +309,27 @@ fn pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
         &[("s.0", 4)],
         &["`zext` index `%zk` into derived slice pointer `%p`"],
     );
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
+    let _budget = recant_meter::budget!();
+    check_slice_near_misses();
+    check_adler_slices(
+        &[
+            (suite::ir(), "suite"),
+            (workloads_adler_ir(), "workloads_adler"),
+        ],
+        &[1, 2, 8, 9],
+    );
+}
+
+/// Tier 1 representative: all named near-miss refusals plus `suite::adler32` caps `[1, 8]`.
+#[test]
+fn pointer_iterator_slices_sample_reads_and_refuses_near_misses() {
+    check_slice_near_misses();
+    check_adler_slices(&[(suite::ir(), "suite")], &[1, 8]);
 }
 
 #[test]

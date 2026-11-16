@@ -22,29 +22,26 @@ const STEPS: usize = 160;
 /// The controller's interval here: the runs pass three updates.
 const UPDATE: usize = 512;
 
-#[test]
-fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
+fn check_bank_lock(cycles: usize, steps_per: usize, update_cycles: usize) {
     let ir = Temp::with("suite.ll", suite_ir());
     let file = ir.path().to_str().expect("UTF-8 path");
     let func = "suite::arith::gcd";
     let o = opts(&[12, 18], recant_syntax::runs::DEFAULT_FUEL, LIFT_BUDGET);
     let steps = record(file, Some(func), &o).expect("the trace");
-    // the trace is the profile's PISA-T run, step by step
     let (p, _) = profile(file, Some(func), &o, false).expect("profile");
     assert_eq!(steps.len() as u64, p.pisa.steps);
     let memory = steps.iter().filter(|s| **s == "memory").count() as u64;
     assert_eq!(memory, p.pisa.get(Class::Memory));
     let stage = Stage::of_data().expect("stage");
-    let data = loads(&steps, CYCLES, End::Lo, &stage).expect("loads");
+    let data = loads(&steps, cycles, End::Lo, &stage).expect("loads");
     let mut distinct: Vec<u64> = data.iter().map(|c| c.to_bits()).collect();
     distinct.sort_unstable();
     distinct.dedup();
-    // forward and uncompute, memory and control: three loads at the low end
     assert_eq!(distinct.len(), 3, "the load follows the classes");
     let pick = PICKS[0];
     let end = End::Lo;
     let sus = Sustainer {
-        update_cycles: UPDATE,
+        update_cycles,
         ..SUSTAINER
     };
     let with = case(
@@ -52,19 +49,15 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
         &data,
         &stage,
         &sus,
-        STEPS,
+        steps_per,
     );
-    let without = case(Case::main(pick, end, None), &data, &stage, &sus, STEPS);
-    // with the ballast: every cycle locked, the energy balances, η near
-    // #142's budget
-    assert_eq!(with.locked, CYCLES, "{with:?}");
+    let without = case(Case::main(pick, end, None), &data, &stage, &sus, steps_per);
+    assert_eq!(with.locked, cycles, "{with:?}");
     let a = &with.account.0;
     assert!(
         a.residual(with.enable).abs() < 1e-6 * a.clock_loss(),
         "{a:?}"
     );
-    // η without the controller's share: the test updates 8× as often as the
-    // report, so its controller costs 8× as much
     let ctl = a.controller / (a.ct_v2 * a.cycles as f64);
     assert!(
         a.eta() + ctl > 0.97 && a.eta() + ctl < 0.995,
@@ -73,12 +66,9 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
     );
     assert!(a.ballast > 0.0 && with.enable > 0.0, "the ballast switches");
     assert!(a.recovered < a.delivered && a.delivered - a.recovered > a.cell * 0.99);
-    // without: lock is lost at once, and the fundamental's amplitude follows
-    // the trace's load changes (a larger load, a smaller swing)
     assert!(without.first_unlock.is_some_and(|c| c < 8), "{without:?}");
     let follows = without.follows.expect("a varying load");
     assert!(follows < -0.5, "{follows}");
-    // its energy balances too, charge sharing at the load changes included
     let b = &without.account.0;
     assert!(b.shared > 0.0);
     assert!(b.residual(0.0).abs() < 1e-4 * b.clock_loss(), "{b:?}");
@@ -88,4 +78,16 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
         100.0 * with.wave,
         without.first_unlock
     );
+}
+
+#[test]
+fn bank_holds_lock_over_the_gcd_trace_only_with_ballast_sample() {
+    check_bank_lock(512, 40, 128);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
+    let _budget = recant_meter::budget!();
+    check_bank_lock(CYCLES, STEPS, UPDATE);
 }

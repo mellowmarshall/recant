@@ -153,9 +153,7 @@ fn every_division_by_a_constant_agrees_with_the_reference() {
 /// A division by a run-time divisor is the in-place steps on two scratch
 /// words: run forward they give `/` or `%`, and run undone after it they
 /// leave both scratch words 0 again.
-#[test]
-fn every_restoring_division_agrees_with_the_reference_and_undoes() {
-    let _budget = recant_meter::budget!();
+fn check_restoring_divisions(widths: &[u32], rand_c: usize, rand_a: usize, c_step: usize) {
     let mut g = Words(0x2545_f491);
     let (x, b) = (
         Arg {
@@ -168,14 +166,20 @@ fn every_restoring_division_agrees_with_the_reference_and_undoes() {
         },
     );
     let (mut n, mut work) = (0, 0u64);
-    for w in WIDTHS {
+    for &w in widths {
         for d in DIVS {
             let names = ["r", "q"];
             let (steps, e) = divide(d, w, &x, &b, |i| names[i].to_string());
             assert_eq!(steps.len(), 1 + 2 * w as usize, "{d:?} at {w}: steps");
             let undo = invert(&steps).expect("no burn");
-            for c in divisors(w, 12, &mut g) {
-                for a in dividends(w, c, 6, &mut g) {
+            let cs = divisors(w, rand_c, &mut g);
+            for c in cs
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i == 0 || *i + 1 == cs.len() || i % c_step == 0)
+                .map(|(_, c)| *c)
+            {
+                for a in dividends(w, c, rand_a, &mut g) {
                     let mut env = HashMap::from([
                         ("a".to_string(), a),
                         ("b".to_string(), c),
@@ -199,6 +203,18 @@ fn every_restoring_division_agrees_with_the_reference_and_undoes() {
     }
     recant_meter::charge(recant_meter::Unit::Sweep, work);
     println!("divisions: {n} restoring divisions agree and undo ({work} steps)");
+}
+
+#[test]
+fn restoring_divisions_sample_agrees_with_the_reference_and_undoes() {
+    check_restoring_divisions(&[1, 8, 16, 32], 2, 2, 20);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_every_restoring_division_agrees_with_the_reference_and_undoes() {
+    let _budget = recant_meter::budget!();
+    check_restoring_divisions(&WIDTHS, 12, 6, 1);
 }
 
 /// `x op= e` on the words in `env` (R-MIR's wrapping `+=`, `-=`, `^=`),

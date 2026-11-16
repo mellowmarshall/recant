@@ -23,18 +23,29 @@ fn module(src: &str) -> Module {
 
 /// The language examples, and a branch around a long block (its pairs
 /// out of reach: far forms) with a product that spills temporaries.
-fn programs() -> Vec<(String, Module)> {
+fn programs_with(step: usize, dense: bool) -> Vec<(String, Module)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples");
-    let mut out: Vec<(String, Module)> = std::fs::read_dir(&dir)
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
         .expect("spec/lang/examples exists")
         .map(|e| e.expect("entry").path())
         .filter(|p| p.extension().is_some_and(|x| x == "rc"))
-        .map(|p| {
-            let src = std::fs::read_to_string(&p).expect("readable");
+        .collect();
+    paths.sort();
+    let mut out: Vec<(String, Module)> = paths
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || *i + 1 == paths.len() || i % step == 0)
+        .map(|(_, p)| {
+            let src = std::fs::read_to_string(p).expect("readable");
             (p.display().to_string(), module(&src))
         })
         .collect();
-    let fill = vec!["v1 += 1"; 33_000].join(";\n  ");
+    let fill = if dense {
+        let line = "v1 ^= ((v0 ^ 1) + (v0 ^ 2) + (v0 ^ 3) + (v0 ^ 4) + (v0 ^ 5) + (v0 ^ 6) + (v0 ^ 7) + (v0 ^ 8)) * 0";
+        vec![line; 1_100].join(";\n  ")
+    } else {
+        vec!["v1 += 1"; 33_000].join(";\n  ")
+    };
     let vars: Vec<String> = (0..27).map(|i| format!("v{i}")).collect();
     out.push((
         "far and spilled".into(),
@@ -84,10 +95,9 @@ fn agrees(what: &str, e: &Emitted, c: &Emitted, t: Target) {
     assert_eq!(c.reads, e.reads, "{what}: reads");
 }
 
-#[test]
-fn a_block_count_is_its_texts_extent() {
+fn check_block_counts(progs: Vec<(String, Module)>, min_blocks: usize) {
     let mut blocks = 0;
-    for (name, m) in programs() {
+    for (name, m) in progs {
         let n = m.vars.len();
         let layouts = [Layout::registers(n), Layout::spilled(n, 8)];
         for t in targets(&m) {
@@ -121,5 +131,17 @@ fn a_block_count_is_its_texts_extent() {
             }
         }
     }
-    assert!(blocks > 100, "{blocks} blocks");
+    assert!(blocks > min_blocks, "{blocks} blocks");
+}
+
+#[test]
+fn a_block_count_is_its_texts_extent_sample() {
+    check_block_counts(programs_with(6, true), 20);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_block_count_is_its_texts_extent() {
+    let _budget = recant_meter::budget!();
+    check_block_counts(programs_with(1, false), 100);
 }

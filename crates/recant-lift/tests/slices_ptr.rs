@@ -111,8 +111,7 @@ fn check_run(l: &Lifted, args: &[u32], mem: &[u32], want: u32) -> (Vec<u32>, Vec
     (start, end)
 }
 
-#[test]
-fn all_copies_of_adler32_update_and_checksum_lift_and_run() {
+fn check_adler32_copies(caps: &[u32], all_lengths: bool, seeds: &[u32]) {
     let rfc = b"Wikipedia";
     assert_eq!(adler32::checksum(b""), 1);
     assert_eq!(adler32::checksum(rfc), 0x11e6_0398);
@@ -147,9 +146,7 @@ fn all_copies_of_adler32_update_and_checksum_lift_and_run() {
         }
     }
 
-    // Differential runs across capacities 1, 2, 3, 8, 9 and all lengths 0..=cap
-    // with non-zero padding in `data[len..cap)`.
-    for &cap in &[1u32, 2, 3, 8, 9] {
+    for &cap in caps {
         let lu = lift_with(
             workloads_adler_ir(),
             "workloads::adler32::update",
@@ -158,13 +155,18 @@ fn all_copies_of_adler32_update_and_checksum_lift_and_run() {
         .expect("update");
         let lc = lift_copy_with(suite_ir(), "suite::adler32::checksum", &[("data.0", cap)])
             .expect("checksum");
-        for len in 0..=cap as usize {
+        let lens: Vec<usize> = if all_lengths {
+            (0..=cap as usize).collect()
+        } else {
+            vec![0, cap as usize / 2, cap as usize]
+        };
+        for len in lens {
             let mut mem = vec![0xa5u32; cap as usize];
             for i in 0..len {
                 mem[i] = u32::from(rfc[i]);
             }
             check_run(&lc, &[len as u32], &mem, adler32::checksum(&rfc[..len]));
-            for seed in [1u32, 0xfff0_fff0, 0x11e6_0398] {
+            for &seed in seeds {
                 check_run(
                     &lu,
                     &[seed, len as u32],
@@ -242,6 +244,18 @@ fn check_runs(l: &Lifted, runs: &[(Vec<u32>, Vec<u32>, u32)]) {
             }
         }
     }
+}
+
+#[test]
+fn all_copies_of_adler32_update_and_checksum_lift_and_run_sample() {
+    check_adler32_copies(&[2, 9], false, &[1]);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_all_copies_of_adler32_update_and_checksum_lift_and_run() {
+    let _budget = recant_meter::budget!();
+    check_adler32_copies(&[1, 2, 3, 8, 9], true, &[1, 0xfff0_fff0, 0x11e6_0398]);
 }
 
 #[test]

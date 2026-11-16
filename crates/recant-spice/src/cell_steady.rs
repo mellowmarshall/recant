@@ -340,9 +340,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_error_wave_of_the_margins_and_the_evens_is_periodic_too() {
-        // the waves the margins, the joint budget and the Evens prices run
+    fn check_error_waves_periodic(points: &[(f64, f64)], sample_only: bool) {
         use crate::bank_margin::{EVEN, Error};
         let s = setup();
         let rot = [
@@ -368,12 +366,17 @@ mod tests {
                 aflip: 9,
             },
         ];
-        for (vdd, ramp) in [(0.7, 1e-8), (0.6, 1e-7)] {
-            for e in errors {
+        for &(vdd, ramp) in points {
+            for (i, e) in errors
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !sample_only || *i == 0 || *i + 1 == errors.len())
+            {
+                let _ = i;
                 let w = Timing::new(vdd, ramp).with_shape(e.shape());
-                // the buffer on every wave; the CSWAP (17 cycles) on the Evens
-                // and the joint wave at 10 MHz
-                let long = vdd > 0.65 && matches!(e, Error::Evens(_) | Error::Joint { .. });
+                let long = !sample_only
+                    && vdd > 0.65
+                    && matches!(e, Error::Evens(_) | Error::Joint { .. });
                 let cells: &[Cell] = if long {
                     &[Cell::Buffer, Cell::Cswap]
                 } else {
@@ -385,6 +388,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn error_waves_sample_is_periodic() {
+        check_error_waves_periodic(&[(0.7, 1e-8)], true);
+    }
+
+    #[test]
+    #[ignore = "tier2"]
+    fn tier2_every_error_wave_of_the_margins_and_the_evens_is_periodic_too() {
+        let _budget = recant_meter::budget!();
+        check_error_waves_periodic(&[(0.7, 1e-8), (0.6, 1e-7)], false);
     }
 
     #[test]

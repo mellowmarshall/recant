@@ -244,20 +244,36 @@ fn tally(cases: &[Case]) -> Tally {
     t
 }
 
-#[test]
-fn accepted_generated_programs_never_stop_parked() {
-    let paired = tally(&park_programs(0x350_0001, 3000));
-    let random = tally(&memory_programs(0x350_0002, 1500));
-    let plain = tally(&programs(0x350_0003, 400));
+fn check_accepted_generated_programs(
+    scale: usize,
+    min_paired: usize,
+    min_random: usize,
+    min_parked: usize,
+) {
+    let paired = tally(&park_programs(0x350_0001, 3000 / scale));
+    let random = tally(&memory_programs(0x350_0002, 1500 / scale));
+    let plain = tally(&programs(0x350_0003, 400 / scale));
     eprintln!("paired parks: {paired:?}\nrandom parks: {random:?}\nno parks: {plain:?}");
     assert_eq!(
         plain.accepted, plain.generated,
         "no park, nothing to reject"
     );
-    assert!(paired.accepted >= 600, "{paired:?}");
-    assert!(random.accepted >= 100, "{random:?}");
+    assert!(paired.accepted >= min_paired, "{paired:?}");
+    assert!(random.accepted >= min_random, "{random:?}");
     // the check rejects programs that do stop with SParked
-    assert!(paired.rejected_parked >= 100 && random.rejected_parked >= 100);
+    assert!(paired.rejected_parked >= min_parked && random.rejected_parked >= min_parked);
+}
+
+#[test]
+fn accepted_generated_programs_sample_never_stops_parked() {
+    check_accepted_generated_programs(10, 40, 8, 8);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_accepted_generated_programs_never_stop_parked() {
+    let _budget = recant_meter::budget!();
+    check_accepted_generated_programs(1, 600, 100, 100);
 }
 
 /// Summaries that do not settle are refused: generated recursive programs

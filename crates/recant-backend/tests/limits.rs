@@ -206,6 +206,24 @@ fn fill(n: usize, s: &str) -> String {
     vec![s; n].join(";\n  ")
 }
 
+/// Exactly `n` instructions using dense no-op increments (`x ^= 0`) plus
+/// trailing `x += 1` units, assuming `one_ins` statements take 1
+/// instruction each and measuring `big` dynamically.
+fn dense_fill(n: usize) -> String {
+    let big =
+        "x ^= ((y ^ 1) + (y ^ 2) + (y ^ 3) + (y ^ 4) + (y ^ 5) + (y ^ 6) + (y ^ 7) + (y ^ 8)) * 0";
+    let base = compiled("x y\nprocedure main\n  skip\n", |_| {}).expect("base");
+    let one = compiled(&format!("x y\nprocedure main\n  {big}\n"), |_| {}).expect("big");
+    let stride = one.program.machine.prog.len() - base.program.machine.prog.len();
+    let mut parts = vec![big; n / stride];
+    parts.extend(std::iter::repeat_n("x += 1", n % stride));
+    if parts.is_empty() {
+        "skip".to_string()
+    } else {
+        parts.join(";\n  ")
+    }
+}
+
 /// Compile `src`, with `edit` applied to the lowered module first.
 fn compiled(src: &str, edit: fn(&mut Module)) -> Result<Compiled, Error> {
     let mut m = module(src);
@@ -254,38 +272,96 @@ fn exact_limit(
 /// (The assembler takes an `ADDI` immediate up to 65535 and sign-extends
 /// it, so `compile` checks the link offsets itself.) The branch offsets
 /// take the far form past their limits (`tests/far.rs`).
-#[test]
-fn the_link_offset_field_is_used_to_its_exact_limit() {
-    let _budget = recant_meter::budget!();
-    exact_limit(
-        "link",
-        |n| {
-            format!(
-                "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {}\n",
-                fill(n, "x += 1")
-            )
-        },
-        |_| {},
-        |c| {
-            let at = |l: &str| i64::from(c.program.labels[l]);
-            let callee = recant_backend::Target::Proc(0, recant_mir::ir::Dir::Forward);
-            at(&callee.exit()) - at(&recant_backend::Target::Main.site(0))
-        },
-        32767,
-        &[0, 0],
-        |n| vec![n as u32, 1],
-    );
+fn link_offset(c: &Compiled) -> i64 {
+    let at = |l: &str| i64::from(c.program.labels[l]);
+    let callee = recant_backend::Target::Proc(0, recant_mir::ir::Dir::Forward);
+    at(&callee.exit()) - at(&recant_backend::Target::Main.site(0))
 }
 
-/// A procedure's own exit offset (`ADDI r31, e - c`, its length) has no
-/// long form: a callee of 32767 instructions from its entry to its exit
-/// compiles, one more is `TooFar`.
+fn check_link_offset_limit(dense: bool) {
+    let base = compiled(
+        "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  skip\n",
+        |_| {},
+    )
+    .expect("compiles");
+    let target = if dense {
+        let k = (32767 - link_offset(&base)) as usize;
+        let pre = format!(
+            "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {}\n",
+            dense_fill(k)
+        );
+        let c = compiled(&pre, |_| {}).expect("compiles");
+        assert_eq!(link_offset(&c), 32767, "dense link exact limit");
+        let rem = (32767 - link_offset(&base))
+            % {
+                let b = compiled("x y\nprocedure main\n  skip\n", |_| {}).unwrap();
+                let o = compiled("x y\nprocedure main\n  x ^= ((y ^ 1) + (y ^ 2) + (y ^ 3) + (y ^ 4) + (y ^ 5) + (y ^ 6) + (y ^ 7) + (y ^ 8)) * 0\n", |_| {}).unwrap();
+                (o.program.machine.prog.len() - b.program.machine.prog.len()) as i64
+            };
+        let post = compiled(
+            &format!(
+                "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {};\n  x += 1\n",
+                dense_fill(k)
+            ),
+            |_| {},
+        )
+        .expect("past");
+        assert_eq!(
+            post.flows
+                .iter()
+                .filter(|f| f.inst.flow == "call-up")
+                .count(),
+            1
+        );
+        for prog in [&c, &post] {
+            let is_post = std::ptr::eq(prog, &post);
+            let want = vec![(rem as u32) + u32::from(is_post), 1];
+            assert_eq!(
+                prog.run(prog.load(&[0, 0], EmuDir::Forward), 1_000_000),
+                Outcome::Done(want.clone())
+            );
+            assert_eq!(
+                prog.run(prog.load(&want, EmuDir::Backward), 1_000_000),
+                Outcome::Done(vec![0, 0])
+            );
+        }
+        return;
+    } else {
+        exact_limit(
+            "link",
+            |n| {
+                format!(
+                    "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {}\n",
+                    fill(n, "x += 1")
+                )
+            },
+            |_| {},
+            link_offset,
+            32767,
+            &[0, 0],
+            |n| vec![n as u32, 1],
+        );
+    };
+    let _ = target;
+}
+
 #[test]
-fn a_procedure_longer_than_the_link_field_is_too_far() {
+fn the_link_offset_field_is_used_to_its_exact_limit_dense() {
+    check_link_offset_limit(true);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_the_link_offset_field_is_used_to_its_exact_limit() {
+    let _budget = recant_meter::budget!();
+    check_link_offset_limit(false);
+}
+
+fn check_procedure_too_far(make_fill: fn(usize) -> String) {
     let src = |n| {
         format!(
             "x y\nprocedure p\n  {}\nprocedure main\n  call p\n",
-            fill(n, "x += 1")
+            make_fill(n)
         )
     };
     let len = |c: &Compiled| {
@@ -293,12 +369,31 @@ fn a_procedure_longer_than_the_link_field_is_too_far() {
         let at = |l: String| i64::from(c.program.labels[&l]);
         at(callee.exit()) - at(callee.entry())
     };
-    let one = compiled(&src(1), |_| {}).expect("compiles");
-    let n = (32767 - len(&one) + 1) as usize;
+    let base = compiled(
+        "x y\nprocedure p\n  skip\nprocedure main\n  call p\n",
+        |_| {},
+    )
+    .expect("compiles");
+    let n = (32767 - len(&base)) as usize;
     let c = compiled(&src(n), |_| {}).expect("compiles at the limit");
     assert_eq!(len(&c), 32767);
     let err = compiled(&src(n + 1), |_| {}).unwrap_err();
     assert!(matches!(err, Error::TooFar { .. }), "{err}");
+}
+
+#[test]
+fn a_procedure_longer_than_the_link_field_is_too_far_dense() {
+    check_procedure_too_far(dense_fill);
+}
+
+/// A procedure's own exit offset (`ADDI r31, e - c`, its length) has no
+/// long form: a callee of 32767 instructions from its entry to its exit
+/// compiles, one more is `TooFar`.
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_procedure_longer_than_the_link_field_is_too_far() {
+    let _budget = recant_meter::budget!();
+    check_procedure_too_far(|n| fill(n, "x += 1"));
 }
 
 /// The stack holds 4095 active calls of procedures that call (data words

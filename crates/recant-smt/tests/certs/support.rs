@@ -391,7 +391,7 @@ pub struct Built {
 }
 
 /// Does slice 1's encoder take `main` of `c` (no loop, no recursion)?
-fn encodes(c: &Checked) -> bool {
+pub fn encodes(c: &Checked) -> bool {
     let mut s = recant_smt::smtlib::Script::new();
     let x: Vec<String> = (0..c.module().vars.len())
         .map(|i| s.declare(&format!("x{i}"), recant_smt::smtlib::Sort::Bv(32)))

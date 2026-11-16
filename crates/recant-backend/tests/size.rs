@@ -160,6 +160,21 @@ fn fill(n: usize) -> String {
     vec!["v1 += 1"; n].join(";\n  ")
 }
 
+fn dense_fill(n_ins: usize) -> String {
+    let big = "v1 ^= ((v0 ^ 1) + (v0 ^ 2) + (v0 ^ 3) + (v0 ^ 4) + (v0 ^ 5) + (v0 ^ 6) + (v0 ^ 7) + (v0 ^ 8)) * 0";
+    let base = compile(&wf::check(&module("v0 v1\nprocedure main\n  skip\n")).unwrap()).unwrap();
+    let one = compile(&wf::check(&module(&format!("v0 v1\nprocedure main\n  {big}\n"))).unwrap())
+        .unwrap();
+    let stride = one.program.machine.prog.len() - base.program.machine.prog.len();
+    let mut parts = vec![big; n_ins / stride];
+    parts.extend(std::iter::repeat_n("v1 += 1", n_ins % stride));
+    if parts.is_empty() {
+        "skip".to_string()
+    } else {
+        parts.join(";\n  ")
+    }
+}
+
 /// The largest forward BNZ offset in `m`'s compiled code: the near
 /// branch over the long arm in the edge-of-reach tests. A branch is near
 /// while its offset fits the BNZ's signed 16-bit field (`i16::MAX`).
@@ -351,16 +366,26 @@ fn a_spilled_target_finds_its_first_spilling_block_again() {
 /// its first emission does not hold under the second pass's far labels
 /// (`Reads::hold`), so the recount emits it again there and gives the
 /// whole compile's count (a stale reuse keeps its near pair: not local).
-#[test]
-fn a_block_whose_own_label_becomes_far_is_emitted_again() {
+fn check_own_label_becomes_far(arm: &str) {
     let src = |k: u32| {
         module(&format!(
-            "v0 v1\nprocedure main\n  v1 += {k};\n  if v0 == 0 then\n  {}\n  else skip fi v0 == 0\n",
-            fill(33_000)
+            "v0 v1\nprocedure main\n  v1 += {k};\n  if v0 == 0 then\n  {arm}\n  else skip fi v0 == 0\n",
         ))
     };
     let (local, _) = recount_in(&src(3), &src(5), None);
     assert_eq!(local.map(Ok), Ok(whole(&src(5))), "the local path");
+}
+
+#[test]
+fn a_block_whose_own_label_becomes_far_is_emitted_again_dense() {
+    check_own_label_becomes_far(&dense_fill(33_000));
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_block_whose_own_label_becomes_far_is_emitted_again() {
+    let _budget = recant_meter::budget!();
+    check_own_label_becomes_far(&fill(33_000));
 }
 
 /// Each block's emission depends on the far labels and long calls only
@@ -425,16 +450,26 @@ fn a_recount_of_a_recount_is_the_whole_compiles() {
 /// second pass makes the first far,
 /// so its first emission does not hold there, and the recount emits it
 /// again and stays local.
-#[test]
-fn a_block_with_one_of_its_reads_changed_is_emitted_again() {
+fn check_read_changed_emitted_again(arm: &str) {
     let src = |k: u32| {
         module(&format!(
-            "v0 v1\nprocedure main\n  if v0 == 0 then\n  skip\n  else {} fi v0 == 0;\n  v1 += {k};\n  if v0 == 1 then\n  v1 += 1\n  else skip fi v0 == 1\n",
-            fill(33_000)
+            "v0 v1\nprocedure main\n  if v0 == 0 then\n  skip\n  else {arm} fi v0 == 0;\n  v1 += {k};\n  if v0 == 1 then\n  v1 += 1\n  else skip fi v0 == 1\n",
         ))
     };
     let (local, _) = recount_in(&src(3), &src(5), None);
     assert_eq!(local.map(Ok), Ok(whole(&src(5))), "the local path");
+}
+
+#[test]
+fn a_block_with_one_of_its_reads_changed_is_emitted_again_dense() {
+    check_read_changed_emitted_again(&dense_fill(33_000));
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_block_with_one_of_its_reads_changed_is_emitted_again() {
+    let _budget = recant_meter::budget!();
+    check_read_changed_emitted_again(&fill(33_000));
 }
 
 /// The count's own far fixpoint takes as many rounds as the whole
@@ -470,12 +505,11 @@ fn a_far_label_that_pushes_another_pair_out_is_counted_as_compiled() {
 /// A block at the jump end of a near pair at the edge of reach grows
 /// before its branch: the recount finds the pair's ends again in the
 /// re-emitted block, so the pair's distance is unchanged (#185 review).
-#[test]
-fn a_pairs_ends_are_found_again_in_a_grown_block() {
+fn check_pairs_ends_in_grown_block(make_fill: fn(usize) -> String) {
     let src = |pre: &str, n: usize| {
         module(&format!(
             "v0 v1\nprocedure main\n  {pre};\n  if v0 == 0 then\n  {}\n  else v1 += 7 fi v0 == 0\n",
-            fill(n)
+            make_fill(n)
         ))
     };
     let far = |m: &Module| {
@@ -485,13 +519,10 @@ fn a_pairs_ends_are_found_again_in_a_grown_block() {
                 .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
         })
     };
-    // the near branch's offset grows by one fill statement's code per
-    // statement: the edge count follows from two small compiles, and two
-    // compiles at the edge confirm it (a search took about 12 compiles)
-    let off = |n: usize| max_bnz(&src("v1 += 2", n));
-    let (o1, o2) = (off(1), off(2));
-    // near while the offset fits the BNZ's signed 16-bit field
-    let lo = usize::try_from(1 + (i64::from(i16::MAX) - o1) / (o2 - o1)).expect("a count");
+    let base = max_bnz(&module(
+        "v0 v1\nprocedure main\n  v1 += 2;\n  if v0 == 0 then\n  skip\n  else v1 += 7 fi v0 == 0\n",
+    ));
+    let lo = usize::try_from(i64::from(i16::MAX) - base).expect("a count");
     assert!(
         !far(&src("v1 += 2", lo)) && far(&src("v1 += 2", lo + 1)),
         "the edge"
@@ -500,6 +531,18 @@ fn a_pairs_ends_are_found_again_in_a_grown_block() {
     let b = src("v1 += 2;\n  v1 += 3;\n  v1 += 5 ^ v0", lo);
     let (local, _) = recount_in(&a, &b, None);
     assert_eq!(local.map(Ok), Ok(whole(&b)), "the local path");
+}
+
+#[test]
+fn a_pairs_ends_are_found_again_in_a_grown_block_dense() {
+    check_pairs_ends_in_grown_block(dense_fill);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_pairs_ends_are_found_again_in_a_grown_block() {
+    let _budget = recant_meter::budget!();
+    check_pairs_ends_in_grown_block(fill);
 }
 
 /// A far label that pushes another pair out of reach: the recount itself

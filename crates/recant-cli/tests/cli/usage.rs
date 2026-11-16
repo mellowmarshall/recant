@@ -106,23 +106,41 @@ fn traps_and_the_step_limit() {
 
 /// A program with one variable more than fit in registers and the frame
 /// checks, prints its R-MIR and runs on R-MIR, but does not compile.
-#[test]
-fn a_program_that_does_not_compile() {
+fn check_does_not_compile(full: bool) {
     let vars = MAX_VARS + 1;
     let names: Vec<String> = (0..vars).map(|i| format!("v{i}")).collect();
     let src = format!("{}\nprocedure main\n  v0 += 1\n", names.join(" "));
     let f = Temp::with("wide.rc", &src);
     let p = f.path().to_str().expect("UTF-8");
-    assert_eq!(recant(&["check", p]).code, Exit::Ok);
-    assert_eq!(recant(&["mir", p]).code, Exit::Ok);
-    let r = recant(&["run", p]);
-    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    if full {
+        assert_eq!(recant(&["check", p]).code, Exit::Ok);
+        assert_eq!(recant(&["mir", p]).code, Exit::Ok);
+        let r = recant(&["run", p]);
+        assert_eq!(r.code, Exit::Ok, "{r:?}");
+    }
     let msg = format!("recant: {}\n", Error::TooManyVariables { vars });
-    for args in [&["build", p][..], &["run", p, "--engine", "emu"]] {
+    let cmds: &[&[&str]] = if full {
+        &[&["build", p], &["run", p, "--engine", "emu"]]
+    } else {
+        &[&["build", p]]
+    };
+    for args in cmds {
         let r = recant(args);
         assert_eq!((r.code, r.out.as_str()), (Exit::Compile, ""), "{args:?}");
         assert_eq!(r.err, msg, "{args:?}");
     }
+}
+
+#[test]
+fn a_program_that_does_not_compile_build() {
+    check_does_not_compile(false);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_a_program_that_does_not_compile() {
+    let _budget = recant_meter::budget!();
+    check_does_not_compile(true);
 }
 
 #[test]

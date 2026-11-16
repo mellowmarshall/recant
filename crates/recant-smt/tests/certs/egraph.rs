@@ -200,12 +200,10 @@ fn agrees(name: &str, e: &Expr, vars: usize) -> usize {
 /// program: the operand with its words changed (`e ^ 1`) is refused by
 /// the sampled check, and the operand at a higher cost (`(e ^ 1) ^ 1`,
 /// the same words) by the cost rule.
-#[test]
-fn wrong_or_costlier_operands_are_refused() {
-    let _budget = recant_meter::budget!();
-    let mut operands = 0;
+fn check_wrong_operands(programs: &[crate::support::Real], step: usize) -> usize {
+    let (mut idx, mut checked) = (0usize, 0usize);
     let flip = |e: Expr| Expr::Bin(BinOp::Xor, Box::new(e), Box::new(Expr::Lit(1)));
-    for p in real_programs() {
+    for p in programs {
         let before = cost::costed(&p.module).expect("well formed");
         for place in Place::all(&p.module) {
             for (k, b) in place.of(&p.module).blocks.iter().enumerate() {
@@ -214,20 +212,38 @@ fn wrong_or_costlier_operands_are_refused() {
                     if matches!(e, Expr::Val(_)) {
                         continue;
                     }
-                    for (t, want) in [
-                        (flip(e.clone()), Refused::Differs),
-                        (flip(flip(e.clone())), Refused::Costs),
-                    ] {
-                        let c = rewrite(&p.module, place, k, at, &Choice::Operand(t))
-                            .expect("an update");
-                        assert_eq!(admit(&before, &c).1, Err(want), "{} {i:?}", p.name);
+                    if idx == 0 || idx % step == 0 {
+                        for (t, want) in [
+                            (flip(e.clone()), Refused::Differs),
+                            (flip(flip(e.clone())), Refused::Costs),
+                        ] {
+                            let c = rewrite(&p.module, place, k, at, &Choice::Operand(t))
+                                .expect("an update");
+                            assert_eq!(admit(&before, &c).1, Err(want), "{} {i:?}", p.name);
+                        }
+                        checked += 1;
                     }
-                    operands += 1;
+                    idx += 1;
                 }
             }
         }
     }
+    checked
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_wrong_or_costlier_operands_are_refused() {
+    let _budget = recant_meter::budget!();
+    let operands = check_wrong_operands(&real_programs(), 1);
     assert_eq!(operands, OPERANDS);
+}
+
+/// Tier 1 representative: every 10th non-variable operand on a sample of real programs.
+#[test]
+fn wrong_or_costlier_operands_sample_is_refused() {
+    let checked = check_wrong_operands(&crate::tier1::sample_real_programs(), 10);
+    assert!(checked > 0);
 }
 
 /// A wrong rule (`x * 2^k` as `x << (k + 1)`) next to the real ones gives

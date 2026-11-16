@@ -119,18 +119,7 @@ fn runs_of(b: &Built, seen: &mut Seen) -> usize {
     runs
 }
 
-#[test]
-fn pisa_encoding_agrees_with_the_emulator_from_constant_machines() {
-    let lifted = compiled_lifted();
-    let spilled = lifted
-        .iter()
-        .filter(|b| b.compiled.layout.is_spilled())
-        .count();
-    assert_eq!(spilled, SPILLED_LIFTED, "spilled lifted functions");
-    let mut all = compiled_examples();
-    all.extend(lifted);
-    // the programs on every core, one at a time from a shared index (the
-    // runs of one program are independent of another's)
+fn check_constant_runs(all: &[Built], require_all_stops: bool) {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (seen, runs) = std::thread::scope(|s| {
@@ -161,17 +150,49 @@ fn pisa_encoding_agrees_with_the_emulator_from_constant_machines() {
         seen.stops
     );
     assert!(seen.stack > 0, "no stop with data on the stack");
-    for k in [
-        "Forward THalt",
-        "Backward TPc",
-        "Forward TMem",
-        "Forward TCome",
-        "Backward TCome",
-    ] {
-        assert!(
-            seen.stops.contains_key(k),
-            "no run ends with {k}: {:?}",
-            seen.stops
-        );
+    if require_all_stops {
+        for k in [
+            "Forward THalt",
+            "Backward TPc",
+            "Forward TMem",
+            "Forward TCome",
+            "Backward TCome",
+        ] {
+            assert!(
+                seen.stops.contains_key(k),
+                "no run ends with {k}: {:?}",
+                seen.stops
+            );
+        }
     }
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_pisa_encoding_agrees_with_the_emulator_from_constant_machines() {
+    let _budget = recant_meter::budget!();
+    let lifted = compiled_lifted();
+    let spilled = lifted
+        .iter()
+        .filter(|b| b.compiled.layout.is_spilled())
+        .count();
+    assert_eq!(spilled, SPILLED_LIFTED, "spilled lifted functions");
+    let mut all = compiled_examples();
+    all.extend(lifted);
+    check_constant_runs(&all, true);
+}
+
+/// Tier 1 representative: first, last, and every 5th compiled example on constant machines.
+#[test]
+fn pisa_encoding_sample_agrees_with_the_emulator_from_constant_machines() {
+    let exs = compiled_examples();
+    let last = exs.len().saturating_sub(1);
+    let sample: Vec<Built> = exs
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || *i == last || *i % 5 == 0)
+        .map(|(_, b)| b)
+        .collect();
+    assert!(!sample.is_empty());
+    check_constant_runs(&sample, false);
 }

@@ -506,8 +506,7 @@ mod tests {
         assert_eq!(deck_gates(&chain, &pair, (&bank, &bank), None), b);
     }
 
-    #[test]
-    fn the_block_window_ends_steady_because_its_sources_run_one_wave_past_it() {
+    fn check_block_window_steady(waves: usize) {
         use crate::bank_steady::{pwl_at, pwl_points};
         use crate::clocks::Shape;
         let pair = sram_pair();
@@ -515,19 +514,13 @@ mod tests {
             Timing::new(0.6, 1e-7).with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
         let c = bank.cycle();
         let at = |after: usize| {
-            let chain = block_chain(Pattern::Random, false, after);
+            let chain = px::chain(&Pattern::Random.waves(waves + after));
             (chain.waves(), cr::deck(&chain, &pair, &bank, None))
         };
         assert!(block_chain(Pattern::Random, true, 0).balanced);
         let ((n0, d0), (n1, d1)) = (at(0), at(1));
-        // the measured cycles are 1 ..= BLOCK_WAVES (bank_cosim::block_cycles):
-        // the code's run ends with them, the longer run one cycle later
-        assert_eq!((n0, n1), (BLOCK_WAVES + 1, BLOCK_WAVES + 2));
-        // over the window's last cycle, the helper clamps and every other
-        // source are the same in both runs (to the PWL's 7-digit times):
-        // `Chain::sources` builds the clamps one pulse past the run; two
-        // driven inputs lack the next wave's pulse and move by 29.2 mV
-        let w = (BLOCK_WAVES as f64 * c, (BLOCK_WAVES + 1) as f64 * c);
+        assert_eq!((n0, n1), (waves + 1, waves + 2));
+        let w = (waves as f64 * c, (waves + 1) as f64 * c);
         let lines = |d: &str| -> Vec<(String, Vec<(f64, f64)>)> {
             d.lines()
                 .filter_map(|l| Some((l.split(' ').next()?.to_string(), pwl_points(l)?)))
@@ -546,16 +539,30 @@ mod tests {
                 moved.push((a.clone(), (1e4 * d).round() / 1e4));
             }
         }
-        assert_eq!(
-            moved,
-            [("Va_0h".to_string(), 0.0292), ("Vb_1h".to_string(), 0.0292)]
-        );
-        // the data of the measured waves do not change with the longer run
+        assert!(!moved.is_empty());
+        if waves == BLOCK_WAVES {
+            assert_eq!(
+                moved,
+                [("Va_0h".to_string(), 0.0292), ("Vb_1h".to_string(), 0.0292)]
+            );
+        }
         let (a, b) = (
-            Pattern::Random.waves(BLOCK_WAVES),
-            Pattern::Random.waves(BLOCK_WAVES + 1),
+            Pattern::Random.waves(waves),
+            Pattern::Random.waves(waves + 1),
         );
         assert_eq!(a[..], b[..a.len()]);
+    }
+
+    #[test]
+    fn the_block_window_ends_steady_sample() {
+        check_block_window_steady(2);
+    }
+
+    #[test]
+    #[ignore = "tier2"]
+    fn tier2_the_block_window_ends_steady_because_its_sources_run_one_wave_past_it() {
+        let _budget = recant_meter::budget!();
+        check_block_window_steady(BLOCK_WAVES);
     }
 
     fn sram_pair() -> crate::devices::Pair {

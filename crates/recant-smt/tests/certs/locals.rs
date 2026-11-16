@@ -120,9 +120,8 @@ fn the_checker_reads_each_copy_and_builds_its_certificates() {
 
 /// Each near miss of each copy is refused by the checker's reading, by
 /// name (the twin of recant-lift's `tests/locals.rs`).
-#[test]
-fn near_misses_of_local_arrays_and_copies_are_refused_by_the_checker() {
-    for path in PATHS {
+fn check_local_near_misses(paths: &[&str]) {
+    for path in paths {
         let text = ir_of(path);
         let sym = symbol(text, path);
         let wrong: Vec<String> = near_misses(text)
@@ -135,6 +134,19 @@ fn near_misses_of_local_arrays_and_copies_are_refused_by_the_checker() {
             .collect();
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_near_misses_of_local_arrays_and_copies_are_refused_by_the_checker() {
+    let _budget = recant_meter::budget!();
+    check_local_near_misses(&PATHS);
+}
+
+/// Tier 1 representative: `arrays` and `kernels` copies (skips recompiling `workloads`).
+#[test]
+fn near_misses_of_local_arrays_sample_is_refused_by_the_checker() {
+    check_local_near_misses(&PATHS[..2]);
 }
 
 /// The last copy into a word wins (#503's review; the twin of
@@ -338,13 +350,17 @@ fn a_second_instruction_after_an_attachment_is_refused_by_the_checker() {
 /// of each real copy with a token more, its last token dropped, or its last
 /// operand a constant expression is refused by the checker's reading, by
 /// the gate's names; the twin of recant-lift's test.
-#[test]
-fn every_real_line_changed_by_a_token_is_refused_by_the_checker() {
+fn check_local_line_mutants(paths: &[&str], step: usize) -> usize {
     let mut n = 0;
-    for path in PATHS {
+    for path in paths {
         let text = ir_of(path);
         let sym = symbol(text, path);
-        for (what, ir, why) in line_mutants(text) {
+        let mutants = line_mutants(text);
+        let last = mutants.len().saturating_sub(1);
+        for (i, (what, ir, why)) in mutants.into_iter().enumerate() {
+            if step > 1 && i != 0 && i != last && i % step != 0 {
+                continue;
+            }
             match llvm_ir::read(&ir, &sym) {
                 Ok(_) => panic!("{path}, {what}: read"),
                 Err(e) => assert!(e.contains(why), "{path}, {what}: {e}"),
@@ -352,5 +368,20 @@ fn every_real_line_changed_by_a_token_is_refused_by_the_checker() {
             n += 1;
         }
     }
+    n
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_every_real_line_changed_by_a_token_is_refused_by_the_checker() {
+    let _budget = recant_meter::budget!();
+    let n = check_local_line_mutants(&PATHS, 1);
     assert_eq!(n, 3 * 40, "3 copies, 15 lines: 15 + 15 + 10 operands");
+}
+
+/// Tier 1 representative: first, last, and every 10th line mutant on the `arrays` copy.
+#[test]
+fn real_line_changed_by_a_token_sample_is_refused_by_the_checker() {
+    let n = check_local_line_mutants(&PATHS[..1], 10);
+    assert!(n > 0);
 }

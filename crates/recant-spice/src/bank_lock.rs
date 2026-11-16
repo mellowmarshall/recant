@@ -412,14 +412,13 @@ mod tests {
         })
     }
 
-    #[test]
-    fn constant_load_holds_lock_and_balances() {
+    fn check_constant_load(cycles: usize, steps: usize, update_cycles: usize) {
         let (s, d) = bank(0);
         let sus = Sustainer {
-            update_cycles: 64,
+            update_cycles,
             ..SUSTAINER
         };
-        let r = constant(&d, &s, &sus, 300, 320, 0.0);
+        let r = constant(&d, &s, &sus, cycles, steps, 0.0);
         let a = Account::of(
             &d,
             &r,
@@ -428,24 +427,34 @@ mod tests {
             0.8,
             &vec![0.0; r.len()],
         );
-        // supplied = every loss + the stored change; the sustainer's own
-        // energy (driver and controller) is a clock loss
         assert!(a.residual(0.0).abs() < 1e-6 * a.clock_loss(), "{a:?}");
         let ctl = sus.controller_per_cycle(d.res.len()) * a.cycles as f64;
         assert!((a.controller - ctl).abs() < 1e-24 && a.controller > 0.0);
         assert!((a.drive_loss - 0.25 * a.sustained).abs() < 1e-6 * a.drive_loss);
         let parts = a.res + a.drive_loss + a.controller + a.ballast + a.shared;
         assert!((a.clock_loss() - parts).abs() < 1e-24);
-        // the controller of the parts: 20 conversions of 5 fJ × 2^10 and 200
-        // multiply-accumulates of 1 pJ
         assert!(
             (SUSTAINER.controller.per_update(5) - (20.0 * 5e-15 * 1024.0 + 200e-12)).abs() < 1e-18
         );
-        // the bank alone loses about 0.5% of C_T V² per cycle here
         let res = a.res / (a.ct_v2 * a.cycles as f64);
         assert!(res > 0.004 && res < 0.0055, "{res}");
         assert!(r.iter().all(|c| locked(&d, c)));
-        assert_eq!(r.iter().filter(|c| c.updated).count(), 300 / 64);
+        assert_eq!(
+            r.iter().filter(|c| c.updated).count(),
+            cycles / update_cycles
+        );
+    }
+
+    #[test]
+    fn constant_load_holds_lock_and_balances_sample() {
+        check_constant_load(64, 40, 32);
+    }
+
+    #[test]
+    #[ignore = "tier2"]
+    fn tier2_constant_load_holds_lock_and_balances() {
+        let _budget = recant_meter::budget!();
+        check_constant_load(300, 320, 64);
     }
 
     #[test]

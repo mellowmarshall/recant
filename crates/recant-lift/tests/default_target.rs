@@ -23,7 +23,7 @@ mod ir;
 #[allow(dead_code)] // the near misses serve target32.rs
 mod target32_ir;
 
-use recant_lift::lift_with;
+use recant_lift::lift_with_gated;
 use recant_lift::llvm::{HOST_TARGET, RUSTC_TARGET};
 use recant_lift::target::Target;
 use std::path::Path;
@@ -252,9 +252,17 @@ fn crate_ir(i: usize, default: bool) -> &'static str {
 /// capacity 8 (as the scan and `target32.rs` do), or the refusal.
 fn lifted(ir: &str, sym: &str) -> Result<recant_lift::Lifted, String> {
     let mut slices: Vec<String> = Vec::new();
+    let gated = recant_lift::gate(ir).map_err(|(line, construct)| {
+        recant_lift::Error::Unsupported {
+            func: sym.to_string(),
+            line,
+            construct,
+        }
+        .to_string()
+    })?;
     loop {
         let caps: Vec<(&str, u32)> = slices.iter().map(|s| (s.as_str(), 8)).collect();
-        let e = match lift_with(ir, sym, &caps) {
+        let e = match lift_with_gated(&gated, sym, &caps) {
             Ok(l) => return Ok(l),
             Err(e) => e.to_string(),
         };

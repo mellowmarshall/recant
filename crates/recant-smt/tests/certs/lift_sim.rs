@@ -53,9 +53,10 @@ fn native(path: &str, a: &[u32]) -> Option<u32> {
 /// The `lift-sim` certificate of every lifted function, and how many of
 /// them hold a loop.
 fn certificates_of(items: &[(String, recant_lift::Lifted)]) -> (Vec<Certificate>, usize) {
+    let smt_gated = llvm_ir::gate(ir::ir_host()).expect("gate");
     let (mut certs, mut looped) = (Vec::new(), 0);
     for (sym, l) in items {
-        let f = llvm_ir::read(ir::ir_host(), sym).expect("read");
+        let f = llvm_ir::read_gated(&smt_gated, sym).expect("read");
         let name = format!("lifted {}", demangled(sym));
         looped += usize::from(!l.headers.is_empty());
         certs.push(sim_lift::lift(&f, l, &name).unwrap_or_else(|e| panic!("{name}: {e}")));
@@ -96,13 +97,18 @@ fn tier2_lift_simulation_queries_are_built_and_the_same_on_every_build() {
 #[test]
 fn lift_simulation_queries_sample_builds_and_repeats() {
     let ir_text = ir::ir_host();
+    let lift_gated = recant_lift::gate(ir_text).expect("gate");
     let syms = llvm_ir::defines(ir_text);
     let last = syms.len().saturating_sub(1);
     let items: Vec<(String, Lifted)> = syms
         .into_iter()
         .enumerate()
         .filter(|(i, _)| *i == 0 || *i == last || *i % 10 == 0)
-        .filter_map(|(_, sym)| recant_lift::lift(ir_text, &sym).ok().map(|l| (sym, l)))
+        .filter_map(|(_, sym)| {
+            recant_lift::lift_gated(&lift_gated, &sym)
+                .ok()
+                .map(|l| (sym, l))
+        })
         .filter(|(_, l)| l.memory.is_none())
         .collect();
     assert!(!items.is_empty());

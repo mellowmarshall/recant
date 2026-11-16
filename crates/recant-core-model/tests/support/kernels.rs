@@ -52,7 +52,13 @@ pub const KERNELS: [&str; 21] = [
 
 /// `name` lifted and compiled.
 pub fn compiled(name: &str) -> (Lifted, Compiled) {
-    let l = recant_lift::lift(ir::ir_default(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let g = recant_lift::gate(ir::ir_default()).expect("default IR passes the gate");
+    compiled_gated(&g, name)
+}
+
+/// `name` lifted from `gated` and compiled.
+pub fn compiled_gated(gated: &recant_lift::Gated<'_>, name: &str) -> (Lifted, Compiled) {
+    let l = recant_lift::lift_gated(gated, name).unwrap_or_else(|e| panic!("{name}: {e}"));
     let c = recant_backend::compile(&l.checked().expect("checked"))
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     (l, c)
@@ -95,9 +101,10 @@ pub fn words(n: usize, seed: u64, small: bool) -> Vec<u32> {
 /// Every kernel of [`KERNELS`] on four sets of its inputs ([`words`]):
 /// names and start machines.
 pub fn kernel_runs() -> Vec<(String, Machine)> {
+    let gated = recant_lift::gate(ir::ir_default()).expect("default IR passes the gate");
     let mut named = Vec::new();
     for (k, name) in KERNELS.iter().enumerate() {
-        let (l, c) = compiled(name);
+        let (l, c) = compiled_gated(&gated, name);
         let small = name.contains("loop") || name.contains("rounds");
         let n = l.inputs.len();
         let w = words(4 * n, k as u64, small);

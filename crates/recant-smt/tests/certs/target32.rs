@@ -52,9 +52,12 @@ fn near_misses_of_the_second_target_are_refused_by_the_checker() {
 /// and whether that reading takes it.
 fn lifter_reads(ir: &str, sym: &str) -> (Vec<String>, bool) {
     let mut slices: Vec<String> = Vec::new();
+    let Ok(gated) = recant_lift::gate(ir) else {
+        return (slices, false);
+    };
     loop {
         let caps: Vec<(&str, u32)> = slices.iter().map(|s| (s.as_str(), 8)).collect();
-        let e = match recant_lift::parse::function_with(ir, sym, &caps) {
+        let e = match recant_lift::parse::function_with_gated(&gated, sym, &caps) {
             Ok(_) => return (slices, true),
             Err(e) => e.to_string(),
         };
@@ -106,10 +109,13 @@ fn both_readers_take_the_same_rv32im_functions() {
 fn the_rv32im_pointer_form_reads_32_bit_offsets() {
     use llvm_ir::Kind;
     let suite = OTHERS32[0].1;
+    let smt_gated = llvm_ir::gate(suite).expect("gate");
+    let lift_gated = recant_lift::gate(suite).expect("gate");
     let caps = [("data.0", 8)];
     for at in [target32_ir::UPDATE, target32_ir::CHECKSUM] {
         let sym = symbol(suite, at);
-        let f = llvm_ir::read_with(suite, &sym, &caps).unwrap_or_else(|e| panic!("{at}: {e}"));
+        let f = llvm_ir::read_with_gated(&smt_gated, &sym, &caps)
+            .unwrap_or_else(|e| panic!("{at}: {e}"));
         let mut seen = (0, 0, 0, 0);
         for b in &f.blocks {
             for p in b.phis.iter().filter(|p| p.name.starts_with("iter.")) {
@@ -143,7 +149,7 @@ fn the_rv32im_pointer_form_reads_32_bit_offsets() {
             }
         }
         assert_eq!(seen, (1, 2, 1, 1), "{at}");
-        let l = recant_lift::lift_with(suite, &sym, &caps).expect("the lift");
+        let l = recant_lift::lift_with_gated(&lift_gated, &sym, &caps).expect("the lift");
         lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("{at}: lift-struct: {e}"));
     }
 }
@@ -429,6 +435,8 @@ fn the_rv32im_pointer_form_is_certified() {
         (suite, "suite"),
         (workloads_adler_ir32(), "workloads_adler"),
     ] {
+        let smt_gated = llvm_ir::gate(text).expect("gate");
+        let lift_gated = recant_lift::gate(text).expect("gate");
         for (at, func) in [
             (target32_ir::UPDATE, "update"),
             (target32_ir::CHECKSUM, "checksum"),
@@ -437,8 +445,8 @@ fn the_rv32im_pointer_form_is_certified() {
             for cap in [1u32, 8, 9] {
                 let tag = format!("rv32 {prefix}::adler32::{func}@{cap}");
                 let caps = [("data.0", cap)];
-                let f = llvm_ir::read_with(text, &sym, &caps).expect("read");
-                let l = recant_lift::lift_with(text, &sym, &caps).expect("lift");
+                let f = llvm_ir::read_with_gated(&smt_gated, &sym, &caps).expect("read");
+                let l = recant_lift::lift_with_gated(&lift_gated, &sym, &caps).expect("lift");
                 let c = lift_mem::wrapper(&f, &l, &tag).expect("lift-mem");
                 proved(&c, &tag);
                 for lem in &lift_struct::check(&f, &l).expect("lift-struct").lemmas {

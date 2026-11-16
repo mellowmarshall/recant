@@ -109,10 +109,11 @@ fn examples_with_loops_or_recursion_are_refused_and_the_rest_encode() {
 
 #[test]
 fn lifted_loops_are_refused_where_the_llvm_control_flow_has_a_cycle() {
+    let smt_gated = llvm_ir::gate(ir::ir_host()).expect("gate");
     let (mut looped, mut straight) = (0, 0);
     for (sym, l) in lifted() {
         let what = demangled(&sym);
-        let f = llvm_ir::read(ir::ir_host(), &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let f = llvm_ir::read_gated(&smt_gated, &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
         let cyclic = match llvm_walk::encode(&mut Script::new(), &f, "p") {
             Ok(_) => false,
             Err(LlvmError::Loop(_)) => true,
@@ -139,12 +140,13 @@ fn lifted_loops_are_refused_where_the_llvm_control_flow_has_a_cycle() {
 /// A certificate's text does not depend on hash order: building each lift
 /// query twice gives the same text (every map has its own random seed).
 fn check_lift_queries_repeat(step: usize, expect_all: bool) {
+    let smt_gated = llvm_ir::gate(ir::ir_host()).expect("gate");
     let mut built = 0;
     for (i, (sym, l)) in lifted().into_iter().enumerate() {
         if i % step != 0 {
             continue;
         }
-        let f = llvm_ir::read(ir::ir_host(), &sym).expect("read");
+        let f = llvm_ir::read_gated(&smt_gated, &sym).expect("read");
         let c = l.checked().expect("checked");
         let make = || recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(&l), &sym);
         if let (Ok(a), Ok(b)) = (make(), make()) {

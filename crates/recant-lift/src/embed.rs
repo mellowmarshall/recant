@@ -171,31 +171,68 @@ const RULES: &str = "a constant trip count, a word shifted to zero, a Newton ste
 /// block are unrolled; a loop of one block is lifted in place, or unrolled
 /// when it is not in place (`crate::unroll`).
 pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
-    lift_as(ir, name, &[], Contract::Consume)
+    lift_with(ir, name, &[])
 }
 
 /// [`lift`] under the copy contract always (`crate::consume`).
 pub fn lift_copy(ir: &str, name: &str) -> Result<Lifted, Error> {
-    lift_as(ir, name, &[], Contract::Copy)
+    lift_copy_with(ir, name, &[])
 }
 
 /// [`lift`], placing each named read-only slice parameter at its given
 /// capacity (`crate::slice`).
 pub fn lift_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Lifted, Error> {
-    lift_as(ir, name, slices, Contract::Consume)
+    let g = crate::gate_text::gate(ir).map_err(|e| crate::gate_text::error(name, e))?;
+    lift_as(&g, name, slices, Contract::Consume)
 }
 
 /// [`lift_copy`], placing each named read-only slice parameter at its
 /// given capacity (`crate::slice`).
 pub fn lift_copy_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Lifted, Error> {
-    lift_as(ir, name, slices, Contract::Copy)
+    let g = crate::gate_text::gate(ir).map_err(|e| crate::gate_text::error(name, e))?;
+    lift_as(&g, name, slices, Contract::Copy)
 }
 
-/// [`lift`], consuming the inputs when `most` is [`Contract::Consume`] and
-/// the function qualifies (`crate::consume`).
-fn lift_as(ir: &str, name: &str, slices: &[(&str, u32)], most: Contract) -> Result<Lifted, Error> {
-    let f = parse::function_with(ir, name, slices)?;
-    let pos = Positions::of(ir);
+/// Lift function `@name` of the gated IR `gated` ([`crate::gate`]).
+pub fn lift_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Lifted, Error> {
+    lift_as(gated, name, &[], Contract::Consume)
+}
+
+/// [`lift_gated`] under the copy contract always (`crate::consume`).
+pub fn lift_copy_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Lifted, Error> {
+    lift_as(gated, name, &[], Contract::Copy)
+}
+
+/// [`lift_gated`], placing each named read-only slice parameter at its given
+/// capacity (`crate::slice`).
+pub fn lift_with_gated(
+    gated: &crate::Gated<'_>,
+    name: &str,
+    slices: &[(&str, u32)],
+) -> Result<Lifted, Error> {
+    lift_as(gated, name, slices, Contract::Consume)
+}
+
+/// [`lift_copy_gated`], placing each named read-only slice parameter at its
+/// given capacity (`crate::slice`).
+pub fn lift_copy_with_gated(
+    gated: &crate::Gated<'_>,
+    name: &str,
+    slices: &[(&str, u32)],
+) -> Result<Lifted, Error> {
+    lift_as(gated, name, slices, Contract::Copy)
+}
+
+/// [`lift_gated`], consuming the inputs when `most` is [`Contract::Consume`]
+/// and the function qualifies (`crate::consume`).
+fn lift_as(
+    gated: &crate::Gated<'_>,
+    name: &str,
+    slices: &[(&str, u32)],
+    most: Contract,
+) -> Result<Lifted, Error> {
+    let f = parse::function_with_gated(gated, name, slices)?;
+    let pos = Positions::of(gated.ir());
     let mut plan = Vec::new();
     // the loops of more than one block, the outermost first: unrolling a
     // loop makes copies of the loops inside it loops of the result

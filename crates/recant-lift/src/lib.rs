@@ -54,7 +54,11 @@ pub mod wrap;
 
 pub use bound::Steps;
 pub use consume::Contract;
-pub use embed::{FUEL, Lifted, Stats, lift, lift_copy, lift_copy_with, lift_with};
+pub use embed::{
+    FUEL, Lifted, Stats, lift, lift_copy, lift_copy_gated, lift_copy_with, lift_copy_with_gated,
+    lift_gated, lift_with, lift_with_gated,
+};
 pub use error::Error;
+pub use gate_text::{Gated, gate};
 pub use slice::Slice;
 pub use unroll::Unrolled;

@@ -152,11 +152,16 @@ pub fn gaps_ir() -> &'static str {
 /// and lifted program.
 pub fn gaps_lifted() -> Vec<(String, recant_smt::llvm_ir::Func, Lifted)> {
     use recant_smt::llvm_ir;
-    llvm_ir::defines(gaps_ir())
+    let ir = gaps_ir();
+    let Ok(lift_gated) = recant_lift::gate(ir) else {
+        return Vec::new();
+    };
+    let smt_gated = llvm_ir::gate(ir).unwrap_or_else(|e| panic!("{e}"));
+    llvm_ir::defines(ir)
         .into_iter()
         .filter_map(|sym| {
-            let l = recant_lift::lift(gaps_ir(), &sym).ok()?;
-            let f = llvm_ir::read(gaps_ir(), &sym).unwrap_or_else(|e| panic!("{sym}: {e}"));
+            let l = recant_lift::lift_gated(&lift_gated, &sym).ok()?;
+            let f = llvm_ir::read_gated(&smt_gated, &sym).unwrap_or_else(|e| panic!("{sym}: {e}"));
             Some((sym, f, l))
         })
         .collect()
@@ -169,11 +174,18 @@ pub fn lifted() -> Vec<(String, Lifted)> {
     static OUT: recant_meter::Once<Vec<(String, Lifted)>> = recant_meter::Once::new();
     OUT.get_or_init(|| {
         let ir = ir::ir_host();
-        let out: Vec<(String, Lifted)> = recant_smt::llvm_ir::defines(ir)
-            .into_iter()
-            .filter_map(|sym| recant_lift::lift(ir, &sym).ok().map(|l| (sym, l)))
-            .filter(|(_, l)| l.memory.is_none())
-            .collect();
+        let out: Vec<(String, Lifted)> = match recant_lift::gate(ir) {
+            Ok(lift_gated) => recant_smt::llvm_ir::defines(ir)
+                .into_iter()
+                .filter_map(|sym| {
+                    recant_lift::lift_gated(&lift_gated, &sym)
+                        .ok()
+                        .map(|l| (sym, l))
+                })
+                .filter(|(_, l)| l.memory.is_none())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
         assert!(out.len() >= 10, "the fixture lifts: {}", out.len());
         out
     })
@@ -735,6 +747,8 @@ pub fn accepted() -> &'static [Accepted] {
 /// [`accepted`], built.
 fn build_accepted() -> Vec<Accepted> {
     let ir = suite::ir();
+    let lift_gated = recant_lift::gate(ir).unwrap_or_else(|(l, e)| panic!("{l}: {e}"));
+    let smt_gated = recant_smt::llvm_ir::gate(ir).unwrap_or_else(|e| panic!("{e}"));
     use suite::{Expect, algos};
     let out: Vec<Accepted> = recant_smt::llvm_ir::defines(ir)
         .into_iter()
@@ -743,11 +757,12 @@ fn build_accepted() -> Vec<Accepted> {
             (a.expect == Expect::Lifts).then_some((sym, a))
         })
         .map(|(sym, a)| {
-            let lifted = recant_lift::lift(ir, &sym).unwrap_or_else(|e| panic!("{e}"));
+            let lifted =
+                recant_lift::lift_gated(&lift_gated, &sym).unwrap_or_else(|e| panic!("{e}"));
             let c = lifted.checked().expect("checked");
             Accepted {
                 algo: a,
-                func: recant_smt::llvm_ir::read(ir, &sym)
+                func: recant_smt::llvm_ir::read_gated(&smt_gated, &sym)
                     .unwrap_or_else(|e| panic!("{}: {e}", a.path)),
                 compiled: recant_backend::compile(&c).unwrap_or_else(|e| panic!("{e}")),
                 lifted,

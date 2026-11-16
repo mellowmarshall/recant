@@ -270,8 +270,11 @@ pub fn lifted(root: &Path) -> Result<Vec<Costed>, String> {
     let mut out = Vec::new();
     for (source, name) in LIFTED {
         let ir = ir(root, source, name)?;
+        let Ok(gated) = recant_lift::gate(&ir) else {
+            continue;
+        };
         for f in functions(&ir, name) {
-            let Ok(l) = recant_lift::lift(&ir, &f) else {
+            let Ok(l) = recant_lift::lift_gated(&gated, &f) else {
                 continue;
             };
             out.push(Costed::lifted(format!("{source}@{f}"), l));

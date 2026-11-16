@@ -47,7 +47,14 @@ pub struct Group {
 /// Read function `@symbol` of `ir` as two-word `i64` values: the 32-bit
 /// function, its groups in [`Func::groups`], or why the form does not hold.
 pub fn read(ir: &str, symbol: &str) -> Result<Func, String> {
-    expand(&crate::llvm_ir::read_at(ir, symbol, &[], true)?)
+    read_gated(&crate::llvm_ir::gate(ir)?, symbol)
+}
+
+/// Read function `@symbol` of the gated IR `gated` as two-word `i64`
+/// values: the 32-bit function, its groups in [`Func::groups`], or why the
+/// form does not hold.
+pub fn read_gated(gated: &crate::llvm_ir::Gated<'_>, symbol: &str) -> Result<Func, String> {
+    expand(&crate::llvm_ir::read_at_gated(gated, symbol, &[], true)?)
 }
 
 fn wide(i: &Ins) -> bool {

@@ -24,6 +24,17 @@ fn divisors(w: u32) -> Vec<u32> {
     cs
 }
 
+/// The divisor `c` of `i{w}` as LLVM prints it: signed, in the type's
+/// range (`129` at `i8` is `-127`); the reader's gate refuses any other
+/// form (#574).
+fn printed(c: u32, w: u32) -> i64 {
+    let c = i64::from(c);
+    match c >= 1 << (w - 1) {
+        true => c - (1 << w),
+        false => c,
+    }
+}
+
 /// The worst share of the attempt limit any reciprocal lemma may take.
 const WORST_SHARE: f64 = 0.25;
 
@@ -55,12 +66,17 @@ fn opt_in_every_reciprocal_lemma_proves_well_inside_the_limit() {
                 if one.is_none() {
                     continue;
                 }
+                let k = printed(c, w);
                 let ir = format!(
-                    "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine noundef i{w} @f(i{w} noundef %a) unnamed_addr {{\nstart:\n  %q = {op} i{w} %a, {c}\n  ret i{w} %q\n}}\n"
+                    "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine noundef i{w} @f(i{w} noundef %a) unnamed_addr {{\nstart:\n  %q = {op} i{w} %a, {k}\n  ret i{w} %q\n}}\n"
                 );
                 let f = llvm_ir::read(&ir, "f").expect("read");
                 let i = &f.blocks[0].insts[0];
                 let m = lift_rules::matched(i).expect("matched");
+                // the reader takes the printed constant as the divisor `c`
+                let read = lift_rules::placeholders(&m.args)[1].k;
+                let mask = ((1u64 << w) - 1) as u32;
+                assert_eq!(read.map(|k| k & mask), Some(c), "i{w} {op} by {k}");
                 for l in lift_rules::lemmas(i, &m).expect("built") {
                     assert!(l.name.contains("by a constant"), "{}", l.name);
                     let what = l.name.trim_start_matches("lift-div ").to_string();

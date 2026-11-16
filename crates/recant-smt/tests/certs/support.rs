@@ -217,33 +217,45 @@ pub fn z3() -> Z3 {
 /// The solver handle of the suite test `test`, which reads IR of
 /// `target`: [`z3`], recording its queries and certificates when the
 /// lock tool's record run sets `RECANT_CERT_LOCK` (`record:DIR`, or
-/// `fresh:DIR` for its verify run; recant_smt::cert_lock_record).
+/// `fresh:DIR` for its verify run; recant_smt::cert_lock_record). With
+/// `replay:DIR` (the lock tool's reproduction, #562) it is no solver: a
+/// replay of `certs.lock` that records, so the run writes the lock again
+/// with the lock's answers.
 pub fn solver(test: &str, target: &str) -> Z3 {
-    let z3 = z3();
     let Ok(v) = std::env::var("RECANT_CERT_LOCK") else {
-        return z3;
+        return z3();
     };
-    let fresh = match v.split_once(':') {
-        Some(("record", _)) => false,
-        Some(("fresh", _)) => true,
-        _ => panic!("RECANT_CERT_LOCK={v}: not record:DIR or fresh:DIR"),
+    let (mode, dir) = v
+        .split_once(':')
+        .unwrap_or_else(|| panic!("RECANT_CERT_LOCK={v}: not record:DIR, fresh:DIR or replay:DIR"));
+    let rec = |fresh| {
+        let rec = Recorder::new(std::path::Path::new(dir), test, target, fresh);
+        std::sync::Arc::new(rec.unwrap_or_else(|e| panic!("{e}")))
     };
-    let dir = std::path::Path::new(v.split_once(':').map_or("", |(_, d)| d));
-    let rec = Recorder::new(dir, test, target, fresh).unwrap_or_else(|e| panic!("{e}"));
-    z3.recording(std::sync::Arc::new(rec))
+    match mode {
+        "record" => z3().recording(rec(false)),
+        "fresh" => z3().recording(rec(true)),
+        "replay" => Z3::replay_recording(lock(), rec(false)),
+        _ => panic!("RECANT_CERT_LOCK={v}: not record:DIR, fresh:DIR or replay:DIR"),
+    }
+}
+
+/// The committed certificates lock (`certs.lock`), read once.
+fn lock() -> std::sync::Arc<Replay> {
+    static LOCK: recant_meter::Once<std::sync::Arc<Replay>> = recant_meter::Once::new();
+    LOCK.get_or_init(|| {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../certs.lock");
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        std::sync::Arc::new(Replay::of(&text).unwrap_or_else(|e| panic!("{e}")))
+    })
+    .clone()
 }
 
 /// The replay of the certificates lock (`certs.lock`): the handle Tier 2
 /// runs the recorded solver tests with, answering from the lock and
 /// running no solver (recant_smt::cert_lock).
 pub fn replay() -> Z3 {
-    static LOCK: recant_meter::Once<std::sync::Arc<Replay>> = recant_meter::Once::new();
-    let lock = LOCK.get_or_init(|| {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../certs.lock");
-        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        std::sync::Arc::new(Replay::of(&text).unwrap_or_else(|e| panic!("{e}")))
-    });
-    Z3::replay(lock.clone())
+    Z3::replay(lock())
 }
 
 /// The whole output of `query` (its answers and the values it prints) at

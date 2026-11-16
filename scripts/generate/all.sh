@@ -20,8 +20,11 @@ cargo run --quiet --locked -p recant-engine --bin recant-engine-report -- spec/e
 cargo run --quiet --release --locked -p recant-cli --bin recant-bank -- --tsv crates/recant-energy/model/bank_eta.tsv "$@" || status=1
 cargo run --quiet --locked -p recant-energy --bin recant-calibrate -- crates/recant-energy "$@" || status=1
 cargo run --quiet --locked -p recant-cli --bin recant-energy-lock -- energy.lock "$@" || status=1
-# the solver's answers need Z3, so this writes nothing: --check checks the lock with no solver (#556);
-# write it with `cargo run --locked -p recant-smt --bin recant-certs-lock -- write`
+# the certificates lock (#556, #562). --check, with no solver: the lock's rules, then its reproduction
+# (the recorded suites run against the lock with a replay that records; the lock they write must be
+# the committed one, byte for byte). Without --check: with the pinned Z3 it writes the lock; with no Z3
+# it writes nothing, says so, and runs the reproduction (exit 0 only when the lock is reproduced).
+# The outputs themselves only Z3 checks: `cargo run --locked -p recant-smt --bin recant-certs-lock -- verify`
 cargo run --quiet --locked -p recant-smt --bin recant-certs-lock -- certs.lock "$@" || status=1
 # the lifter's fixture crates' RV32IM IR (#511), read by Tier 1 (needs the target)
 cargo run --quiet --locked -p recant-lift --bin recant-ir32 -- crates/recant-lift-kernels/ir32 "$@" || status=1

@@ -13,10 +13,19 @@
 //!   every query asked of the solver anew with no cache; fails unless the
 //!   rows are LOCK's, byte for byte. The one check of the recorded
 //!   outputs themselves.
-//! - `recant-certs-lock LOCK --check` (no solver, no certificate built):
-//!   LOCK parses, is in its order and form, is of this checker and solver
-//!   pin, and its rows keep the rules. `recant-certs-lock LOCK` writes
-//!   nothing: the lock needs Z3. scripts/generate/all.sh runs both forms.
+//! - `recant-certs-lock LOCK --check` (no solver): LOCK parses, is in
+//!   its order and form, is of this checker and solver pin, and its rows
+//!   keep the rules; then the reproduction (#562): the recorded suites
+//!   run with a replay of LOCK that records
+//!   (`solver::Z3::replay_recording`), and the lock written from that run
+//!   must be LOCK, byte for byte. Every part of a row is made again from
+//!   the source but the solver's outputs, which are LOCK's: a stale row, a
+//!   missing row, a changed key, status, lemma, part or order fails it.
+//! - `recant-certs-lock LOCK` (the umbrella's write form): with the pinned
+//!   Z3, `write LOCK`; with no Z3 it writes nothing, says so, and runs the
+//!   reproduction, which proves LOCK with no solver: its exit is the
+//!   reproduction's (0 when LOCK is reproduced). scripts/generate/all.sh
+//!   runs both forms.
 //! - `recant-certs-lock ratchet [--base REF] [--pr-body FILE]`: the
 //!   ratchet (recant_smt::cert_lock_ratchet) from the lock of the base
 //!   (REF, default `$PLAYBOOK_BASE`, from where the branch left it) to
@@ -26,6 +35,7 @@
 
 use recant_smt::cert_lock::{self, PATH, WRITE, parse, render};
 use recant_smt::cert_lock_ratchet::{SECTION, drops, judge};
+use recant_smt::solver::Z3;
 use recant_smt::{cert_lock_record, cert_lock_rules};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -87,7 +97,9 @@ fn record(mode: &str) -> Result<String, String> {
                 .map_err(|e| format!("cargo: {e}"))?
                 .success();
             if !ok {
-                return Err(format!("the suite --test {test} fails: nothing is written"));
+                return Err(format!(
+                    "the suite --test {test} fails (RECANT_CERT_LOCK={mode}): nothing is written"
+                ));
             }
         }
         let lock = cert_lock_record::merge(&dir)?;
@@ -119,40 +131,82 @@ fn write(out: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Print how `kept` differs from `now`; true when they are the same.
+fn same(kept: &str, now: &str) -> bool {
+    let diff = cert_lock_record::differences(kept, now);
+    for d in &diff {
+        eprintln!("recant-certs-lock: {d}");
+    }
+    diff.is_empty()
+}
+
 fn verify(lock: &Path) -> Result<bool, String> {
     let kept = std::fs::read_to_string(lock).map_err(|e| format!("{}: {e}", lock.display()))?;
     let now = record("fresh")?;
-    if now == kept {
+    if same(&kept, &now) {
         println!(
             "recant-certs-lock: every row of {} is the solver's again",
             lock.display()
         );
         return Ok(true);
     }
-    let (a, b): (Vec<&str>, Vec<&str>) = (kept.lines().collect(), now.lines().collect());
-    for l in a.iter().filter(|l| !b.contains(l)).take(20) {
-        eprintln!("recant-certs-lock: kept, not given again: {l:.200}");
+    Ok(false)
+}
+
+/// The reproduction with no solver (module doc): the recorded suites run
+/// against the committed lock, which must be the lock they write again.
+/// The suites read the lock at its path in the repository (`PATH`), so
+/// `lock` is that file.
+fn reproduce(lock: &Path) -> Result<bool, String> {
+    let real = |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
+    if real(lock)? != real(Path::new(PATH))? {
+        return Err(format!(
+            "the suites replay {PATH}, so only {PATH} can be reproduced, not {}",
+            lock.display()
+        ));
     }
-    for l in b.iter().filter(|l| !a.contains(l)).take(20) {
-        eprintln!("recant-certs-lock: given now, not kept: {l:.200}");
+    let kept = std::fs::read_to_string(lock).map_err(|e| format!("{}: {e}", lock.display()))?;
+    let now = record("replay").map_err(|e| {
+        format!(
+            "{e}; {} is not reproduced: a query with no row, or a test that fails on the recorded answers; write it again with Z3: {WRITE}",
+            lock.display()
+        )
+    })?;
+    if same(&kept, &now) {
+        println!(
+            "recant-certs-lock: {} is reproduced with no solver: the suites record its every row again, byte for byte (its outputs are its own; only `verify` asks Z3)",
+            lock.display()
+        );
+        return Ok(true);
     }
+    eprintln!(
+        "recant-certs-lock: {} is not what the suites record now: write it again with Z3: {WRITE}",
+        lock.display()
+    );
     Ok(false)
 }
 
 fn check(lock: &Path, only: bool) -> Result<bool, String> {
     if !only {
-        println!(
-            "recant-certs-lock: {} is not written here: it needs Z3 ({WRITE})",
-            lock.display()
-        );
-        return Ok(true);
+        return match Z3::from_env() {
+            Ok(_) => write(lock),
+            Err(why) => {
+                println!(
+                    "recant-certs-lock: {} is not written here: it needs the pinned Z3 ({why}; {WRITE}); the reproduction with no solver proves the committed file:",
+                    lock.display()
+                );
+                reproduce(lock)
+            }
+        };
     }
     let text = std::fs::read_to_string(lock).map_err(|e| format!("{}: {e}", lock.display()))?;
     let bad = problems(&text)?;
     for b in &bad {
         eprintln!("recant-certs-lock: {b}");
     }
-    Ok(bad.is_empty())
+    // the reproduction runs even when a rule is broken, so both are told
+    let same = reproduce(lock)?;
+    Ok(bad.is_empty() && same)
 }
 
 fn git(args: &[&str]) -> Result<(bool, String), String> {

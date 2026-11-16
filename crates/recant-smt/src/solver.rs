@@ -96,7 +96,10 @@ pub struct Answer {
 /// which has no binary, so it runs no solver: every answer is the lock's,
 /// and a query with no row is an error. A handle that records
 /// ([`Z3::recording`]) writes every query it asks and every certificate
-/// it decides to the record run of the lock.
+/// it decides to the record run of the lock. The third form, a replay that
+/// records ([`Z3::replay_recording`], #562), is the lock's reproduction
+/// with no solver: the answers are the lock's, every other part of each
+/// row is made again from the source.
 #[derive(Clone, Debug)]
 pub struct Z3 {
     bin: Option<PathBuf>,
@@ -170,11 +173,26 @@ impl Z3 {
     }
 
     /// This handle, recording every query and certificate to `rec` (the
-    /// record run of the lock); a replay handle does not record.
+    /// record run of the lock); a replay handle does not record (its
+    /// recording form is [`Z3::replay_recording`]).
     pub fn recording(self, rec: Arc<Recorder>) -> Z3 {
         Z3 {
             record: self.bin.is_some().then_some(rec),
             ..self
+        }
+    }
+
+    /// The replay handle of `lock` that also records every query and
+    /// certificate to `rec`: the reproduction run of the lock with no
+    /// solver (`recant-certs-lock`, #562). It has no binary, so it runs
+    /// no solver, and a query with no row is an error, as in
+    /// [`Z3::replay`]. Only test support and the lock tool make one (the
+    /// same Tier 1 source scan).
+    pub fn replay_recording(lock: Arc<Replay>, rec: Arc<Recorder>) -> Z3 {
+        Z3 {
+            bin: None,
+            lock: Some(lock),
+            record: Some(rec),
         }
     }
 

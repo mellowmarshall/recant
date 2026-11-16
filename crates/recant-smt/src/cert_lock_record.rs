@@ -233,3 +233,28 @@ pub fn merge(dir: &Path) -> Result<Lock, String> {
     }
     Ok(lock)
 }
+
+/// How the lock `kept` differs from the lock `now` that a record run wrote
+/// (the tool's `verify` and its reproduction, #562): empty when the two
+/// texts are the same, byte for byte; else every row of one not in the
+/// other (20 of each at most), or that the rows are the same in another
+/// order. Every row counts: query rows, certificate rows and the header.
+pub fn differences(kept: &str, now: &str) -> Vec<String> {
+    if kept == now {
+        return Vec::new();
+    }
+    let (a, b): (Vec<&str>, Vec<&str>) = (kept.lines().collect(), now.lines().collect());
+    let only = |x: &[&str], y: &[&str], what: &str| -> Vec<String> {
+        x.iter()
+            .filter(|l| !y.contains(l))
+            .take(20)
+            .map(|l| format!("{what}: {l:.200}"))
+            .collect()
+    };
+    let mut out = only(&a, &b, "kept, not given again");
+    out.extend(only(&b, &a, "given now, not kept"));
+    if out.is_empty() {
+        out.push("the same rows, in another order or another line form".to_string());
+    }
+    out
+}

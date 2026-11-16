@@ -184,3 +184,24 @@ pub fn disagreements(lock: &Lock) -> Vec<String> {
         })
         .collect()
 }
+
+/// The rule of the recorded tests (#564): every certificate row's test is
+/// one of [`crate::cert_lock::RECORDED`], and each of those has a row; so
+/// a row of a test that no longer exists, or that no Tier 2 test
+/// reproduces, is refused with no solver.
+pub fn listed(lock: &Lock) -> Vec<String> {
+    let names: std::collections::BTreeSet<&str> =
+        crate::cert_lock::RECORDED.iter().map(|(_, t)| *t).collect();
+    let tests: std::collections::BTreeSet<&str> =
+        lock.certs.iter().map(|r| r.test.as_str()).collect();
+    let mut out: Vec<String> = tests
+        .difference(&names)
+        .map(|t| format!("the rows of the test {t}: not a recorded test (cert_lock::RECORDED)"))
+        .collect();
+    out.extend(
+        names
+            .difference(&tests)
+            .map(|t| format!("the recorded test {t} has no row")),
+    );
+    out
+}

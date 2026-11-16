@@ -347,83 +347,27 @@ pub(super) const ENTRIES: &[Entry] = &[
             (SmtIr, 420_000),
         ],
     ),
-    // the replays of the audit tier and of #551's solver tests against
-    // certs.lock, with no solver (#556)
+    // the reproductions of certs.lock with no solver (#564): the 5 bodies
+    // of the audit tier, and #551's 3 solver tests, each on a replay that
+    // records, compared with the lock's rows of those tests
     (
-        "tier2_audit_whole_function_backend_replays",
+        "tier2_audit_reproduces_certs_lock",
         &[
-            (Query, 15_000_000),
+            (Query, 300_000_000),
             (Parse, 15_000),
-            (Compile, 61_000),
-            (Lift, 2_100),
-            (LiftIr, 420_000),
+            (Compile, 1_900_000),
+            (Lift, 28_000),
+            (LiftIr, 230_000_000),
+            (SmtIr, 46_000_000),
         ],
     ),
     (
-        "tier2_audit_suite_whole_function_backend_replays",
+        "tier2_lift_sim_tops_reproduces_certs_lock",
         &[
-            (Query, 950_000),
-            (Compile, 600_000),
-            (Lift, 4_200),
-            (LiftIr, 89_000),
-            (SmtIr, 89_000),
-        ],
-    ),
-    (
-        "tier2_audit_whole_function_lift_replays",
-        &[
-            (Query, 11_000_000),
-            (Compile, 600_000),
-            (Lift, 6_200),
-            (LiftIr, 510_000),
-            (SmtIr, 12_000_000),
-        ],
-    ),
-    (
-        "tier2_audit_lift_sim_cross_check_replays",
-        &[
-            (Query, 270_000_000),
-            (Compile, 600_000),
-            (Lift, 11_000),
-            (LiftIr, 540_000),
-            (SmtIr, 12_000_000),
-        ],
-    ),
-    (
-        "tier2_audit_gaps_whole_run_backend_replays",
-        &[
-            (Query, 3_300_000),
-            (Compile, 29_000),
-            (Lift, 4_400),
-            (LiftIr, 32_000),
-            (SmtIr, 32_000),
-        ],
-    ),
-    (
-        "tier2_lift_sim_tops_in_place_loops_replay",
-        &[
-            (Query, 22_000_000),
-            (Lift, 5_000),
-            (LiftIr, 120_000),
-            (SmtIr, 120_000),
-        ],
-    ),
-    (
-        "tier2_lift_sim_tops_gcd_near_miss_replays",
-        &[
-            (Query, 21_000_000),
-            (Lift, 580),
-            (LiftIr, 89_000),
-            (SmtIr, 89_000),
-        ],
-    ),
-    (
-        "tier2_lift_sim_tops_shift_near_miss_replays",
-        &[
-            (Query, 110_000),
-            (Lift, 4_400),
-            (LiftIr, 32_000),
-            (SmtIr, 32_000),
+            (Query, 43_000_000),
+            (Lift, 9_900),
+            (LiftIr, 1_200_000),
+            (SmtIr, 1_100_000),
         ],
     ),
 ];

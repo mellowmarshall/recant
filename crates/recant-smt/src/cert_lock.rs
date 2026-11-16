@@ -40,6 +40,49 @@ pub const PATH: &str = "certs.lock";
 /// The command that writes the lock (with Z3).
 pub const WRITE: &str = "cargo run --locked -p recant-smt --bin recant-certs-lock -- write";
 
+/// The recorded tests (#564): each solver test whose rows the lock
+/// holds, by the `recant-smt` test binary that runs it and the name its
+/// rows carry (a certificate row's `test`). The tool's no-solver check
+/// refuses a row of a test not listed here and a listed test with no
+/// row (`crate::cert_lock_rules::listed`); in Tier 2 one test of each
+/// binary runs that binary's listed bodies with a replay that records and
+/// compares their rows with the lock's (a Tier 1 test of each binary holds
+/// its list of bodies to this one).
+pub const RECORDED: &[(&str, &str)] = &[
+    (
+        "backend_audit",
+        "whole_function_backend_certificates_agree_with_the_structural_check",
+    ),
+    (
+        "backend_audit",
+        "suite_whole_function_backend_certificates_agree",
+    ),
+    (
+        "backend_audit",
+        "whole_function_lift_certificates_agree_with_the_structural_check",
+    ),
+    (
+        "backend_audit",
+        "lift_sim_certificates_agree_with_the_structural_check",
+    ),
+    (
+        "backend_audit",
+        "gaps_whole_run_backend_certificates_agree_with_the_simulation_forms",
+    ),
+    (
+        "certs",
+        "lift_sim_tops::in_place_loops_inside_unrolled_ones_prove_in_lift_sim",
+    ),
+    (
+        "certs",
+        "lift_sim_tops::gcd_with_v_not_even_on_its_entry_edge_is_not_proved",
+    ),
+    (
+        "certs",
+        "lift_sim_tops::shift_in_loop_one_iteration_too_short_is_not_proved",
+    ),
+];
+
 /// The first line: the GENERATED marker (the playbook's generations gate).
 pub const MARKER: &str = "# GENERATED from crates/recant-smt/src/cert_lock.rs by crates/recant-smt (recant-certs-lock write, with Z3); do not edit";
 

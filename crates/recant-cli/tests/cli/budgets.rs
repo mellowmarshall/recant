@@ -13,7 +13,9 @@ use recant_meter::{UNITS, Unit};
 const START: &str = "let _budget = recant_meter::budget!();";
 
 /// Tier 2 entries with no positive unit value (an empty budget bounds nothing).
-fn empty_tier2<'a>(budgets: &[(u8, &'a str, &[(Unit, u64)])]) -> Vec<&'a str> {
+type TieredEntry<'a> = (u8, &'a str, &'a [(Unit, u64)]);
+
+fn empty_tier2<'a>(budgets: &[TieredEntry<'a>]) -> Vec<&'a str> {
     budgets
         .iter()
         .filter(|(t, _, b)| *t == 2 && !b.iter().any(|(_, n)| *n > 0))
@@ -248,7 +250,7 @@ fn each_kind_of_escape_and_overrun_is_caught() {
     assert_eq!(over(past, limits).len(), 1);
     let unlimited: &[(u8, &[(Unit, u64)])] = &[(1, &[(Unit::Query, 1)])];
     assert_eq!(over(unlimited, limits).len(), 1);
-    let entries: &[(u8, &str, &[(Unit, u64)])] = &[
+    let entries: &[TieredEntry<'_>] = &[
         (1, "tier1_empty_ok", &[]),
         (2, "tier2_positive_ok", &[(Unit::Emu, 1)]),
         (2, "tier2_empty", &[]),

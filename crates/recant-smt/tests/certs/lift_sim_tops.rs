@@ -305,7 +305,7 @@ fn shift_in_loop_one_iteration_too_short_is_not_proved_body(z3: &Z3) {
 
 /// The recorded bodies of this file, as recant_smt::cert_lock::RECORDED
 /// lists them for the `certs` binary (#564).
-const BODIES: &[support::Body] = &[
+const BODIES: &[support::lock_reproduction::Body] = &[
     (
         "lift_sim_tops::in_place_loops_inside_unrolled_ones_prove_in_lift_sim",
         HOST,
@@ -331,7 +331,7 @@ const BODIES: &[support::Body] = &[
 #[ignore = "tier2"]
 fn tier2_lift_sim_tops_reproduces_certs_lock() {
     let _budget = recant_meter::budget!();
-    support::reproduce("certs", BODIES);
+    support::lock_reproduction::reproduce("certs", BODIES);
 }
 
 /// The bodies the Tier 2 reproduction runs are the lock tool's list of

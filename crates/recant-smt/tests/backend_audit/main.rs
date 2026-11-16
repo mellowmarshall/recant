@@ -428,7 +428,7 @@ fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(z3: 
 
 /// The recorded bodies of this binary, as recant_smt::cert_lock::RECORDED
 /// lists them (#564).
-const BODIES: &[support::Body] = &[
+const BODIES: &[support::lock_reproduction::Body] = &[
     (
         "whole_function_backend_certificates_agree_with_the_structural_check",
         HOST,
@@ -464,7 +464,7 @@ const BODIES: &[support::Body] = &[
 #[ignore = "tier2"]
 fn tier2_audit_reproduces_certs_lock() {
     let _budget = recant_meter::budget!();
-    support::reproduce("backend_audit", BODIES);
+    support::lock_reproduction::reproduce("backend_audit", BODIES);
 }
 
 /// The bodies the Tier 2 reproduction runs are the lock tool's list of

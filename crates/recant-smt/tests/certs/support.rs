@@ -10,8 +10,12 @@ pub mod ir;
 #[allow(dead_code)] // the lifter's refusals serve recant-lift
 #[path = "../../../recant-lift/tests/support/locals_ir.rs"]
 pub mod locals_ir;
+#[path = "lock_reproduction.rs"]
+pub mod lock_reproduction;
 #[path = "../../../recant-lift/tests/support/low64_ir.rs"]
 pub mod low64_ir;
+#[path = "opt_programs.rs"]
+pub mod opt_programs;
 #[path = "../../../recant-lift/tests/support/stores_ir.rs"]
 pub mod stores_ir;
 #[path = "../../../recant-lift/tests/support/suite.rs"]
@@ -33,7 +37,6 @@ use recant_mir::lower::lower;
 use recant_mir::wf::Checked;
 use recant_smt::cert::{self, Certificate, Claim, Verdict};
 use recant_smt::cert_cache::Cache;
-use recant_smt::cert_lock::Replay;
 use recant_smt::cert_lock_record::Recorder;
 use recant_smt::cert_split;
 use recant_smt::rmir::Target;
@@ -243,112 +246,6 @@ pub fn solver(test: &str, target: &str) -> Z3 {
     let dir = std::path::Path::new(v.split_once(':').map_or("", |(_, d)| d));
     let rec = Recorder::new(dir, test, target, fresh).unwrap_or_else(|e| panic!("{e}"));
     z3.recording(std::sync::Arc::new(rec))
-}
-
-/// The committed certificates lock (`certs.lock`): its text.
-fn lock_text() -> &'static str {
-    static TEXT: recant_meter::Once<String> = recant_meter::Once::new();
-    TEXT.get_or_init(|| {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../certs.lock");
-        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"))
-    })
-}
-
-/// A recorded test's body (#564): the name its rows carry in the lock
-/// (recant_smt::cert_lock::RECORDED), the target of the IR it reads, and
-/// the body, which takes a solver handle.
-pub type Body = (&'static str, &'static str, fn(&Z3));
-
-/// The full log of the reproduction of the test binary `binary`: a file
-/// under the target directory (`CARGO_TARGET_TMPDIR`), kept after the run.
-pub fn reproduction_log(binary: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("certs-lock-{binary}.log"))
-}
-
-/// The reproduction of the lock's rows of the test binary `binary` (#564),
-/// with no solver: every body of `bodies` runs on a thread of its own with
-/// a replay of `certs.lock` that records (`Z3::replay_recording`) to a
-/// directory of this run, so the suites' own assertions are checked on
-/// the recorded answers; then the rows they recorded must be the lock's
-/// rows of those tests, byte for byte (recant_smt::cert_lock_compare). A
-/// failing body is named; a refusal is at most 10 lines and names its
-/// full log ([`reproduction_log`]) and the writer's command.
-pub fn reproduce(binary: &str, bodies: &[Body]) {
-    use recant_smt::cert_lock_compare::of_tests_differences;
-    let names: Vec<&str> = bodies.iter().map(|(n, _, _)| *n).collect();
-    let listed: Vec<&str> = recant_smt::cert_lock::RECORDED
-        .iter()
-        .filter(|(b, _)| *b == binary)
-        .map(|(_, t)| *t)
-        .collect();
-    assert_eq!(
-        names, listed,
-        "the bodies of {binary} are cert_lock::RECORDED's"
-    );
-    let replay = std::sync::Arc::new(Replay::of(lock_text()).unwrap_or_else(|e| panic!("{e}")));
-    let dir =
-        std::env::temp_dir().join(format!("recant-lock-rows-{binary}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    let failed: Vec<String> = std::thread::scope(|s| {
-        let runs: Vec<_> = bodies
-            .iter()
-            .map(|(name, target, body)| {
-                let rec =
-                    Recorder::new(&dir, name, target, false).unwrap_or_else(|e| panic!("{e}"));
-                let z3 = Z3::replay_recording(replay.clone(), std::sync::Arc::new(rec));
-                let run = recant_meter::carry(move || body(&z3));
-                let t = std::thread::Builder::new().name(name.to_string());
-                (*name, t.spawn_scoped(s, run).expect("a thread"))
-            })
-            .collect();
-        runs.into_iter()
-            .filter_map(|(name, h)| {
-                let e = h.join().err()?;
-                let why = e
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .unwrap_or_default();
-                Some(format!("{name}: {}", why.replace('\n', " ")))
-            })
-            .collect()
-    });
-    let now = recant_smt::cert_lock_record::merge(&dir);
-    std::fs::remove_dir_all(&dir).ok();
-    let log = reproduction_log(binary);
-    fn refuse(log: &std::path::Path, head: String, rows: &[String]) -> ! {
-        recant_smt::cert_lock_compare::write_log(log, &head, rows)
-            .unwrap_or_else(|e| panic!("{e}"));
-        let fix = format!(
-            "write the lock again with Z3: {}",
-            recant_smt::cert_lock::WRITE
-        );
-        panic!(
-            "{}",
-            recant_smt::cert_lock_compare::refusal(&head, rows, log, &fix)
-        )
-    }
-    if !failed.is_empty() {
-        refuse(
-            &log,
-            format!("{binary}: a recorded body fails on the answers of certs.lock"),
-            &failed,
-        );
-    }
-    let now = now.unwrap_or_else(|e| panic!("{binary}: the recorded rows: {e}"));
-    let kept = recant_smt::cert_lock::parse(lock_text()).unwrap_or_else(|e| panic!("{e}"));
-    let diff = of_tests_differences(&kept, &now, &names);
-    if !diff.is_empty() {
-        refuse(
-            &log,
-            format!("{binary}: certs.lock is not what its recorded bodies record now"),
-            &diff,
-        );
-    }
-    println!(
-        "{binary}: the rows of {} recorded tests are certs.lock's, byte for byte",
-        names.len()
-    );
 }
 
 /// The whole output of `query` (its answers and the values it prints) at
@@ -719,91 +616,6 @@ pub fn built() -> BuiltSet {
     })
     .clone()
 }
-
-/// A real program for the linear-region pass (`recant-opt`): an example's
-/// module (its `main` and table), or a lifted function; with start
-/// stores (the run lines', then deterministic words, then for a lifted
-/// function two of small words, so a loop counted by an input runs).
-#[derive(Clone)]
-pub struct Real {
-    /// What it is.
-    pub name: String,
-    /// The module.
-    pub module: Module,
-    /// The start stores.
-    pub starts: Vec<Vec<u32>>,
-}
-
-/// Every real program: the examples, then the lifted functions.
-pub fn real_programs() -> Vec<Real> {
-    static OUT: recant_meter::Once<Vec<Real>> = recant_meter::Once::new();
-    OUT.get_or_init(|| {
-        let mut out = Vec::new();
-        for ex in examples() {
-            let n = ex.module.vars.len();
-            let mut starts: Vec<Vec<u32>> = ex.runs.iter().map(|r| r.start.clone()).collect();
-            starts.extend(
-                words(8 * n + 1, 31)
-                    .chunks_exact(n)
-                    .take(8)
-                    .map(<[u32]>::to_vec),
-            );
-            out.push(Real {
-                name: ex.file,
-                module: ex.module,
-                starts,
-            });
-        }
-        for (sym, l) in lifted() {
-            let n = l.inputs.len() as u32;
-            let mut starts = lifted_starts(&l);
-            starts.push(l.store(&vec![1; n as usize]));
-            starts.push(l.store(&(2..n + 2).collect::<Vec<u32>>()));
-            out.push(Real {
-                name: format!("lifted {}", demangled(&sym)),
-                module: l.module.clone(),
-                starts,
-            });
-        }
-        out
-    })
-    .clone()
-}
-
-/// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 849;
-/// The candidate rewrites it makes of them (by slots, and PMH for the
-/// word-aligned ones).
-pub const CANDIDATES: usize = 1071;
-/// The rewrites it keeps (the module's cost drops).
-pub const KEPT: usize = 219;
-/// The real programs it changes.
-pub const CHANGED_PROGRAMS: usize = 18;
-
-/// The rewrite rules of the e-graph (`recant_opt::rules`).
-pub const RULES: usize = 84;
-/// Their side conditions, each with a near miss.
-pub const CONDITIONS: usize = 13;
-/// The update operands of the real programs that the e-graph pass
-/// saturates (every update whose operand is not a value alone).
-pub const OPERANDS: usize = 2025;
-/// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 377;
-/// The rewrites it keeps (the module's cost drops).
-pub const EGRAPH_KEPT: usize = 377;
-/// The real programs it changes.
-pub const EGRAPH_CHANGED: usize = 15;
-/// How often saturation stops on the real programs' operands: saturated,
-/// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
-pub const STOPS: [usize; 4] = [2009, 12, 0, 4];
-/// The real programs both passes of `--opt` change.
-pub const PIPELINE_CHANGED: usize = 23;
-/// Summed over the real programs: R-MIR word operations before and after
-/// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [2769, 2760, 47_711, 46_174];
-/// Summed over the real programs after both passes: R-MIR word
-/// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [2720, 46_115];
 
 /// An accepted algorithm: its row, its LLVM function, lifted, compiled.
 pub struct Accepted {

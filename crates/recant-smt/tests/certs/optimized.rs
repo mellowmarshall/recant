@@ -4,8 +4,9 @@
 //! originals on the R-MIR interpreter and on recant-emu. The certificates
 //! are in `rewrite.rs`.
 
-use crate::support::{
-    CANDIDATES, CHANGED_PROGRAMS, KEPT, LIMIT, LINEAR_REGIONS, Real, real_programs,
+use crate::support::LIMIT;
+use crate::support::opt_programs::{
+    CANDIDATES, CHANGED_PROGRAMS, KEPT, LINEAR_REGIONS, Real, real_programs,
 };
 use recant_backend::exec::Outcome as Emu;
 use recant_emu::machine::Dir as EmuDir;

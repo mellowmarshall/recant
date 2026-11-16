@@ -4629,53 +4629,68 @@ takes it for a counterexample with no inputs. A follow-up suite that
 reads a large counterexample needs its row kept in full (a per-row
 choice in the writer, not built yet).
 
-**The replay.** Each recorded test is one body that takes a solver
-handle. With Z3 (`support::solver`), the opt-in test runs it as before;
-in Tier 2, a `tier2_` test runs the same body with `support::replay()`, a
-handle (`solver::Z3::replay`) that answers every query from the lock and
-has no solver binary, so it cannot run one. A query with no row (a
-certificate whose text is new or changed by one byte) is an error that
+**The replay and the reproduction (#556, #564).** Each recorded test is
+one body that takes a solver handle; the 8 are listed once, in
+`cert_lock::RECORDED`. With Z3 (`support::solver`), the opt-in test runs
+it as before. In Tier 2, one test of each test binary
+(`tier2_audit_reproduces_certs_lock` for the 5 bodies of
+`backend_audit`, `tier2_lift_sim_tops_reproduces_certs_lock` for the 3 of
+`lift_sim_tops`) runs that binary's bodies, each on a thread of its own
+(`recant_meter::carry`), with a replay that records
+(`solver::Z3::replay_recording`): it answers every query from the lock,
+has no solver binary, so it cannot run one, and records every row as
+`write` does, to a temporary directory of the test. A query with no row
+(a certificate whose text is new or changed by one byte) is an error that
 names the writer's command, never an answer. So the suites' own
 assertions (proved; the named near misses refuted; `UNDECIDED_BACKEND`,
-`SLOW_LIFT_SIM`) are checked on every ship, on the recorded answers. Only
-test support and the lock tool make a replay or a recording handle: a
-Tier 1 test (`tests/certs/cert_lock.rs`) reads every crate's `src` for
-them, so the product never takes an answer from the lock.
+`SLOW_LIFT_SIM`) are checked on every ship, on the recorded answers; a
+body that fails is named. Then the rows the bodies recorded must be the
+lock's rows of those tests, byte for byte
+(`cert_lock_compare::of_tests`: their certificate rows and the query
+rows these name). So everything in the lock but the solver's outputs is
+made again from the source: which queries are asked (their hashes and
+rlimits), which certificates are decided, their keys, ordinals,
+statuses, lemmas and parts. A stale row of a recorded test, a missing
+row, or a changed key or status fails it. The rest of the file is held
+by the no-solver rules of `--check`: the order of the rows, a query row
+no certificate row names, and a row of a test that is not recorded. A
+Tier 1 test of each binary holds its list of bodies to `RECORDED`. The 2
+tests take 13.6 s and 1.3 s (logan-MS-7C56, 6 threads; the 8 replays
+they replace took 19.0 s and 1.3 s), under their work budgets. A refusal
+is at most 10 lines (the count of differing rows, the first 5, cut to 160
+characters, the full log and the writer's command); the full log is
+`target/tmp/certs-lock-<binary>.log`. Only test support and the lock tool
+make a replay or a recording handle: a Tier 1 test
+(`tests/certs/cert_lock.rs`) reads every crate's `src` for them, so the
+product never takes an answer from the lock.
 
-**The tool** (`recant-certs-lock`, in this crate):
+**The tool** (`recant-certs-lock`, in this crate). A refusal prints at
+most 10 lines and names its full log, under `certs-lock/` beside the
+binary (`target/debug/certs-lock/`). Each suite run of `write` and
+`verify` has a hang guard of 7,200 s (`timeout`) and writes its whole
+output to a log there.
 
 - `write` (needs Z3): runs the recorded suites with a recording handle
   (the cache answers what it holds, the solver the rest) and writes the
   lock. It refuses to write when a recorded test fails, when the rows
   break a rule (below), or when a query's answer is an error.
-- `certs.lock --check` (no solver; `scripts/generate/all.sh --check`
-  runs it). First the rules, in about a second: the lock parses, is sorted
-  and in its form, is of this checker version and solver pin, and keeps
-  the rules (`cert_lock_rules`): every named row exists and every query
-  row is named; each certificate's status follows from the outputs of the
-  queries its decision read, and from its lemmas' and parts' statuses;
-  one query at one rlimit has one status; and the audit's rule, no
-  function of a test with `lift-struct` proved and `lift-sim` refuted, or
-  the reverse. Then the reproduction (#562): the recorded suites run as
-  in `write`, but each handle is a replay that records
-  (`solver::Z3::replay_recording`): it answers from the lock, runs no
-  solver, and records every row, as `write` does. The lock written from
-  that run must be the committed one, byte for byte; the failure gives
-  the rows that differ and the writer's command. So everything in the
-  lock but the solver's outputs is made again from the source: which
-  queries are asked (their hashes and rlimits), which certificates are
-  decided, their keys, ordinals, statuses, lemmas and parts, and the
-  order of the rows. A stale row (a query or a certificate that no suite
-  asks now), a missing row, or a changed key, status or order fails it,
-  also when every rule holds. It takes about 20 s with the test binaries
-  built (32 s here with a 14 s test compile; host logan-MS-7C56, 6
-  threads, #562).
+- `certs.lock --check` (no solver, no certificate built, no test run,
+  about a second; `scripts/generate/all.sh --check` runs it): the lock
+  parses, is sorted and in its form, is of this checker version and
+  solver pin, and keeps the rules (`cert_lock_rules`): every named row
+  exists and every query row is named; each certificate's status follows
+  from the outputs of the queries its decision read, and from its lemmas'
+  and parts' statuses; one query at one rlimit has one status; the
+  audit's rule, no function of a test with `lift-struct` proved and
+  `lift-sim` refuted, or the reverse; and every certificate row's test is
+  one of `RECORDED`, each with a row (#564). It does not reproduce the
+  rows: Tier 2 does (above).
 - `certs.lock` (the umbrella's write form, `scripts/generate/all.sh`
   with no `--check`): with the pinned Z3 (`solver::Z3::from_env`), the
   same as `write` (21 s on a warm cache). With no Z3 it writes nothing,
-  says so, and runs the reproduction: it exits 0 only when the committed
-  lock is reproduced, so a host with no Z3 still proves the file and does
-  not fail for want of a solver.
+  says so in one line that names the 2 Tier 2 tests, runs no test body,
+  and checks the lock as `--check` does: its exit is that check's, so a
+  host with no Z3 does not fail for want of a solver.
 - `verify` (needs Z3): the record run again, every query asked of the
   solver anew with no cache; it fails unless the result is the committed
   lock, byte for byte.
@@ -4686,23 +4701,22 @@ them, so the product never takes an answer from the lock.
 
 **What CI proves, and what it does not.** CI proves that the certificate
 texts it builds are the texts whose answers were recorded, that the
-suites accept the recorded answers, and (the reproduction, #562) that the
-lock is exactly what the suites record now, given those answers. It does
-not prove that a recorded answer is Z3's: the rows are written on a host
-with Z3, and CI does not run it. A status edited by hand alone is refused
-by `--check`; an output edited by hand is caught by a suite's own
-expectation in the replay when that expectation sees it, and otherwise
-only by `verify`, with Z3.
+suites accept the recorded answers, and (Tier 2's reproduction with the
+rules of `--check`, #564) that the lock is exactly what the suites record
+now, given those answers. It does not prove that a recorded answer is
+Z3's: the rows are written on a host with Z3, and CI does not run it. A
+status edited by hand alone is refused by `--check`; an output edited by
+hand is caught by a suite's own expectation in the replay when that
+expectation sees it, and otherwise only by `verify`, with Z3.
 
 **If Z3 were a required tool on every CI host** (the owner's open choice
-on #1): `--check` would run the record run of `write` with the cache and
-compare its lock with the committed one, instead of the reproduction, so
-every output would be the pinned Z3's (or its cache's, keyed by the
-solver's pin) on every ship; the Tier 2 replays and the reproduction would
-stay as the check of a host with no Z3, or go. The cost is the cache: on a
-host whose cache is warm, the run takes 21 s; a cold host asks every
-query, about 2,526 s for the 1,317 queries of today (the time of `verify`,
-which asks every query anew with no cache). A
-bounded part of `verify` in `--check` (a rotating sample, or the rows
+on #1): a Tier 3 step would run the record run of `write` with the cache
+and compare its lock with the committed one, so every output would be the
+pinned Z3's (or its cache's, keyed by the solver's pin) on every ship;
+the Tier 2 reproduction would stay as the check of a host with no Z3, or
+go. The cost is the cache: on a host whose cache is warm, the run takes
+21 s; a cold host asks every query, about 2,526 s for the 1,317 queries
+of today (the time of `verify`, which asks every query anew with no
+cache). A bounded part of `verify` (a rotating sample, or the rows
 changed against the base) is not built (#562): the lock holds no row's
 time or spent rlimit, so its time cannot be bounded yet.

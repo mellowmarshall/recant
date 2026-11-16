@@ -109,14 +109,6 @@ fn whole_function_backend_certificates_agree_with_the_structural_check() {
     ));
 }
 
-/// [`whole_function_backend_certificates_agree_with_the_structural_check`] on the recorded answers of `certs.lock`, with no solver.
-#[test]
-#[ignore = "tier2"]
-fn tier2_audit_whole_function_backend_replays() {
-    let _budget = recant_meter::budget!();
-    whole_function_backend_certificates_agree_with_the_structural_check_body(&support::replay());
-}
-
 /// The body of [`whole_function_backend_certificates_agree_with_the_structural_check`], with the solver handle `z3`.
 fn whole_function_backend_certificates_agree_with_the_structural_check_body(z3: &Z3) {
     let mut all = compiled_examples();
@@ -196,14 +188,6 @@ fn suite_whole_function_backend_certificates_agree() {
     ));
 }
 
-/// [`suite_whole_function_backend_certificates_agree`] on the recorded answers of `certs.lock`, with no solver.
-#[test]
-#[ignore = "tier2"]
-fn tier2_audit_suite_whole_function_backend_replays() {
-    let _budget = recant_meter::budget!();
-    suite_whole_function_backend_certificates_agree_body(&support::replay());
-}
-
 /// The body of [`suite_whole_function_backend_certificates_agree`], with the solver handle `z3`.
 fn suite_whole_function_backend_certificates_agree_body(z3: &Z3) {
     let (mut proved, mut undecided, mut long) = (0, Vec::new(), 0);
@@ -251,14 +235,6 @@ fn whole_function_lift_certificates_agree_with_the_structural_check() {
         "whole_function_lift_certificates_agree_with_the_structural_check",
         HOST,
     ));
-}
-
-/// [`whole_function_lift_certificates_agree_with_the_structural_check`] on the recorded answers of `certs.lock`, with no solver.
-#[test]
-#[ignore = "tier2"]
-fn tier2_audit_whole_function_lift_replays() {
-    let _budget = recant_meter::budget!();
-    whole_function_lift_certificates_agree_with_the_structural_check_body(&support::replay());
 }
 
 /// The body of [`whole_function_lift_certificates_agree_with_the_structural_check`], with the solver handle `z3`.
@@ -331,14 +307,6 @@ fn lift_sim_certificates_agree_with_the_structural_check() {
     ));
 }
 
-/// [`lift_sim_certificates_agree_with_the_structural_check`] on the recorded answers of `certs.lock`, with no solver.
-#[test]
-#[ignore = "tier2"]
-fn tier2_audit_lift_sim_cross_check_replays() {
-    let _budget = recant_meter::budget!();
-    lift_sim_certificates_agree_with_the_structural_check_body(&support::replay());
-}
-
 /// The body of [`lift_sim_certificates_agree_with_the_structural_check`], with the solver handle `z3`.
 fn lift_sim_certificates_agree_with_the_structural_check_body(z3: &Z3) {
     let mut all: Vec<(String, recant_smt::llvm_ir::Func, recant_lift::Lifted)> =
@@ -407,14 +375,6 @@ fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms() {
     ));
 }
 
-/// [`gaps_whole_run_backend_certificates_agree_with_the_simulation_forms`] on the recorded answers of `certs.lock`, with no solver.
-#[test]
-#[ignore = "tier2"]
-fn tier2_audit_gaps_whole_run_backend_replays() {
-    let _budget = recant_meter::budget!();
-    gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(&support::replay());
-}
-
 /// The body of [`gaps_whole_run_backend_certificates_agree_with_the_simulation_forms`], with the solver handle `z3`.
 fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(z3: &Z3) {
     use recant_smt::sim_backend;
@@ -464,4 +424,58 @@ fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(z3: 
         "audit: gaps whole-run backend: {both} agree in both forms; decided in one form only: {one:?}"
     );
     assert!(both > 0);
+}
+
+/// The recorded bodies of this binary, as recant_smt::cert_lock::RECORDED
+/// lists them (#564).
+const BODIES: &[support::lock_reproduction::Body] = &[
+    (
+        "whole_function_backend_certificates_agree_with_the_structural_check",
+        HOST,
+        whole_function_backend_certificates_agree_with_the_structural_check_body,
+    ),
+    (
+        "suite_whole_function_backend_certificates_agree",
+        HOST,
+        suite_whole_function_backend_certificates_agree_body,
+    ),
+    (
+        "whole_function_lift_certificates_agree_with_the_structural_check",
+        HOST,
+        whole_function_lift_certificates_agree_with_the_structural_check_body,
+    ),
+    (
+        "lift_sim_certificates_agree_with_the_structural_check",
+        HOST,
+        lift_sim_certificates_agree_with_the_structural_check_body,
+    ),
+    (
+        "gaps_whole_run_backend_certificates_agree_with_the_simulation_forms",
+        HOST,
+        gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body,
+    ),
+];
+
+/// The audit tier's reproduction (#564), with no solver: the 5 bodies run
+/// on the answers of `certs.lock` with a replay that records, their own
+/// assertions hold, and the rows they record are the lock's rows of these
+/// 5 tests, byte for byte.
+#[test]
+#[ignore = "tier2"]
+fn tier2_audit_reproduces_certs_lock() {
+    let _budget = recant_meter::budget!();
+    support::lock_reproduction::reproduce("backend_audit", BODIES);
+}
+
+/// The bodies the Tier 2 reproduction runs are the lock tool's list of
+/// this binary (recant_smt::cert_lock::RECORDED), in its order.
+#[test]
+fn the_reproduced_bodies_are_the_recorded_tests() {
+    let names: Vec<&str> = BODIES.iter().map(|(n, _, _)| *n).collect();
+    let listed: Vec<&str> = recant_smt::cert_lock::RECORDED
+        .iter()
+        .filter(|(b, _)| *b == "backend_audit")
+        .map(|(_, t)| *t)
+        .collect();
+    assert_eq!(names, listed);
 }

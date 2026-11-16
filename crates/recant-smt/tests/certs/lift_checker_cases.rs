@@ -3,8 +3,9 @@
 
 use crate::algorithms::{LARGE, Which, claims, digest, routine};
 use crate::lift_checker::{phis, refuse_in};
+use crate::support::opt_programs::Real;
 use crate::support::suite::{Expect, algos};
-use crate::support::{Accepted, Real, accepted, demangled, examples, ir, words};
+use crate::support::{Accepted, accepted, demangled, examples, ir, words};
 use recant_lift::Lifted;
 use recant_lift::rules::{Form, Pre, RULES, Rule, rule};
 use recant_smt::lift_cfg::inv;

@@ -5,10 +5,11 @@
 //! as the originals in `optimized.rs`; the certificates are in
 //! `egraph_certs.rs`.
 
-use crate::support::{
+use crate::support::opt_programs::{
     EGRAPH_CANDIDATES, EGRAPH_CHANGED, EGRAPH_COUNTS, EGRAPH_KEPT, OPERANDS, PIPELINE_CHANGED,
-    PIPELINE_COUNTS, STOPS, real_programs, words,
+    PIPELINE_COUNTS, STOPS, real_programs,
 };
+use crate::support::words;
 use recant_mir::eval::eval;
 use recant_mir::ir::{BinOp, Expr, Instr, ShiftOp, Value};
 use recant_mir::wf;
@@ -200,7 +201,7 @@ fn agrees(name: &str, e: &Expr, vars: usize) -> usize {
 /// program: the operand with its words changed (`e ^ 1`) is refused by
 /// the sampled check, and the operand at a higher cost (`(e ^ 1) ^ 1`,
 /// the same words) by the cost rule.
-fn check_wrong_operands(programs: &[crate::support::Real], step: usize) -> usize {
+fn check_wrong_operands(programs: &[crate::support::opt_programs::Real], step: usize) -> usize {
     let (mut idx, mut checked) = (0usize, 0usize);
     let flip = |e: Expr| Expr::Bin(BinOp::Xor, Box::new(e), Box::new(Expr::Lit(1)));
     for p in programs {
@@ -361,7 +362,9 @@ fn near_misses_only_small_words_catch_are_refused() {
 
 /// `expressions.rc` with the operand of its first update (`t0 ^= ...`)
 /// replaced by `e`, built from the block's head values `x`, `y` and `t1`.
-fn with_operand(e: &dyn Fn(Expr, Expr, Expr) -> Expr) -> (crate::support::Real, Expr) {
+fn with_operand(
+    e: &dyn Fn(Expr, Expr, Expr) -> Expr,
+) -> (crate::support::opt_programs::Real, Expr) {
     let mut p = real_programs()
         .into_iter()
         .find(|p| p.name == "expressions.rc")

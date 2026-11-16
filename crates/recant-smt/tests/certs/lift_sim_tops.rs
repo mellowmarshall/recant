@@ -13,7 +13,7 @@
 //! entry edge, `shift_in_loop` stated one iteration too short) are not
 //! proved by either certificate.
 
-use crate::support::{demangled, gaps_lifted, replay, solver, suite};
+use crate::support::{self, demangled, gaps_lifted, solver, suite};
 use recant_smt::solver::Z3;
 
 /// The target of the IR these tests read: the host's, x86-64.
@@ -210,14 +210,6 @@ fn in_place_loops_inside_unrolled_ones_prove_in_lift_sim() {
     ));
 }
 
-/// [`in_place_loops_inside_unrolled_ones_prove_in_lift_sim`] on the recorded answers of `certs.lock`, with no solver.
-#[test]
-#[ignore = "tier2"]
-fn tier2_lift_sim_tops_in_place_loops_replay() {
-    let _budget = recant_meter::budget!();
-    in_place_loops_inside_unrolled_ones_prove_in_lift_sim_body(&replay());
-}
-
 /// The body of [`in_place_loops_inside_unrolled_ones_prove_in_lift_sim`], with the solver handle `z3`.
 fn in_place_loops_inside_unrolled_ones_prove_in_lift_sim_body(z3: &Z3) {
     for (name, (f, l)) in [("gcd", gcd()), ("shift_in_loop", shift_in_loop())] {
@@ -246,14 +238,6 @@ fn gcd_with_v_not_even_on_its_entry_edge_is_not_proved() {
         "lift_sim_tops::gcd_with_v_not_even_on_its_entry_edge_is_not_proved",
         HOST,
     ));
-}
-
-/// [`gcd_with_v_not_even_on_its_entry_edge_is_not_proved`] on the recorded answers of `certs.lock`, with no solver.
-#[test]
-#[ignore = "tier2"]
-fn tier2_lift_sim_tops_gcd_near_miss_replays() {
-    let _budget = recant_meter::budget!();
-    gcd_with_v_not_even_on_its_entry_edge_is_not_proved_body(&replay());
 }
 
 /// The body of [`gcd_with_v_not_even_on_its_entry_edge_is_not_proved`], with the solver handle `z3`.
@@ -292,14 +276,6 @@ fn shift_in_loop_one_iteration_too_short_is_not_proved() {
     ));
 }
 
-/// [`shift_in_loop_one_iteration_too_short_is_not_proved`] on the recorded answers of `certs.lock`, with no solver.
-#[test]
-#[ignore = "tier2"]
-fn tier2_lift_sim_tops_shift_near_miss_replays() {
-    let _budget = recant_meter::budget!();
-    shift_in_loop_one_iteration_too_short_is_not_proved_body(&replay());
-}
-
 /// The body of [`shift_in_loop_one_iteration_too_short_is_not_proved`], with the solver handle `z3`.
 fn shift_in_loop_one_iteration_too_short_is_not_proved_body(z3: &Z3) {
     let (f, mut l) = shift_in_loop();
@@ -325,4 +301,58 @@ fn shift_in_loop_one_iteration_too_short_is_not_proved_body(z3: &Z3) {
             Ok(c) => assert_ne!(proved(z3, &c).0, Outcome::Proved, "{what}"),
         }
     }
+}
+
+/// The recorded bodies of this file, as recant_smt::cert_lock::RECORDED
+/// lists them for the `certs` binary (#564).
+const BODIES: &[support::lock_reproduction::Body] = &[
+    (
+        "lift_sim_tops::in_place_loops_inside_unrolled_ones_prove_in_lift_sim",
+        HOST,
+        in_place_loops_inside_unrolled_ones_prove_in_lift_sim_body,
+    ),
+    (
+        "lift_sim_tops::gcd_with_v_not_even_on_its_entry_edge_is_not_proved",
+        HOST,
+        gcd_with_v_not_even_on_its_entry_edge_is_not_proved_body,
+    ),
+    (
+        "lift_sim_tops::shift_in_loop_one_iteration_too_short_is_not_proved",
+        HOST,
+        shift_in_loop_one_iteration_too_short_is_not_proved_body,
+    ),
+];
+
+/// The reproduction of #551's solver tests (#564), with no solver: the 3
+/// bodies run on the answers of `certs.lock` with a replay that records,
+/// their own assertions hold, and the rows they record are the lock's
+/// rows of these 3 tests, byte for byte.
+#[test]
+#[ignore = "tier2"]
+fn tier2_lift_sim_tops_reproduces_certs_lock() {
+    let _budget = recant_meter::budget!();
+    support::lock_reproduction::reproduce("certs", BODIES);
+}
+
+/// The bodies the Tier 2 reproduction runs are the lock tool's list of
+/// the `certs` binary (recant_smt::cert_lock::RECORDED), in its order;
+/// and the list names no other test binary.
+#[test]
+fn the_reproduced_bodies_are_the_recorded_tests() {
+    let names: Vec<&str> = BODIES.iter().map(|(n, _, _)| *n).collect();
+    let listed: Vec<&str> = recant_smt::cert_lock::RECORDED
+        .iter()
+        .filter(|(b, _)| *b == "certs")
+        .map(|(_, t)| *t)
+        .collect();
+    assert_eq!(names, listed);
+    let binaries: std::collections::BTreeSet<&str> = recant_smt::cert_lock::RECORDED
+        .iter()
+        .map(|(b, _)| *b)
+        .collect();
+    assert_eq!(
+        binaries,
+        ["backend_audit", "certs"].into(),
+        "the binaries that reproduce the lock"
+    );
 }

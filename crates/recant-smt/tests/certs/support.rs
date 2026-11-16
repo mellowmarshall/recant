@@ -10,8 +10,12 @@ pub mod ir;
 #[allow(dead_code)] // the lifter's refusals serve recant-lift
 #[path = "../../../recant-lift/tests/support/locals_ir.rs"]
 pub mod locals_ir;
+#[path = "lock_reproduction.rs"]
+pub mod lock_reproduction;
 #[path = "../../../recant-lift/tests/support/low64_ir.rs"]
 pub mod low64_ir;
+#[path = "opt_programs.rs"]
+pub mod opt_programs;
 #[path = "../../../recant-lift/tests/support/stores_ir.rs"]
 pub mod stores_ir;
 #[path = "../../../recant-lift/tests/support/suite.rs"]
@@ -33,7 +37,6 @@ use recant_mir::lower::lower;
 use recant_mir::wf::Checked;
 use recant_smt::cert::{self, Certificate, Claim, Verdict};
 use recant_smt::cert_cache::Cache;
-use recant_smt::cert_lock::Replay;
 use recant_smt::cert_lock_record::Recorder;
 use recant_smt::cert_split;
 use recant_smt::rmir::Target;
@@ -229,45 +232,20 @@ pub fn z3() -> Z3 {
 /// The solver handle of the suite test `test`, which reads IR of
 /// `target`: [`z3`], recording its queries and certificates when the
 /// lock tool's record run sets `RECANT_CERT_LOCK` (`record:DIR`, or
-/// `fresh:DIR` for its verify run; recant_smt::cert_lock_record). With
-/// `replay:DIR` (the lock tool's reproduction, #562) it is no solver: a
-/// replay of `certs.lock` that records, so the run writes the lock again
-/// with the lock's answers.
+/// `fresh:DIR` for its verify run; recant_smt::cert_lock_record).
 pub fn solver(test: &str, target: &str) -> Z3 {
+    let z3 = z3();
     let Ok(v) = std::env::var("RECANT_CERT_LOCK") else {
-        return z3();
+        return z3;
     };
-    let (mode, dir) = v
-        .split_once(':')
-        .unwrap_or_else(|| panic!("RECANT_CERT_LOCK={v}: not record:DIR, fresh:DIR or replay:DIR"));
-    let rec = |fresh| {
-        let rec = Recorder::new(std::path::Path::new(dir), test, target, fresh);
-        std::sync::Arc::new(rec.unwrap_or_else(|e| panic!("{e}")))
+    let fresh = match v.split_once(':') {
+        Some(("record", _)) => false,
+        Some(("fresh", _)) => true,
+        _ => panic!("RECANT_CERT_LOCK={v}: not record:DIR or fresh:DIR"),
     };
-    match mode {
-        "record" => z3().recording(rec(false)),
-        "fresh" => z3().recording(rec(true)),
-        "replay" => Z3::replay_recording(lock(), rec(false)),
-        _ => panic!("RECANT_CERT_LOCK={v}: not record:DIR, fresh:DIR or replay:DIR"),
-    }
-}
-
-/// The committed certificates lock (`certs.lock`), read once.
-fn lock() -> std::sync::Arc<Replay> {
-    static LOCK: recant_meter::Once<std::sync::Arc<Replay>> = recant_meter::Once::new();
-    LOCK.get_or_init(|| {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../certs.lock");
-        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        std::sync::Arc::new(Replay::of(&text).unwrap_or_else(|e| panic!("{e}")))
-    })
-    .clone()
-}
-
-/// The replay of the certificates lock (`certs.lock`): the handle Tier 2
-/// runs the recorded solver tests with, answering from the lock and
-/// running no solver (recant_smt::cert_lock).
-pub fn replay() -> Z3 {
-    Z3::replay(lock())
+    let dir = std::path::Path::new(v.split_once(':').map_or("", |(_, d)| d));
+    let rec = Recorder::new(dir, test, target, fresh).unwrap_or_else(|e| panic!("{e}"));
+    z3.recording(std::sync::Arc::new(rec))
 }
 
 /// The whole output of `query` (its answers and the values it prints) at
@@ -638,91 +616,6 @@ pub fn built() -> BuiltSet {
     })
     .clone()
 }
-
-/// A real program for the linear-region pass (`recant-opt`): an example's
-/// module (its `main` and table), or a lifted function; with start
-/// stores (the run lines', then deterministic words, then for a lifted
-/// function two of small words, so a loop counted by an input runs).
-#[derive(Clone)]
-pub struct Real {
-    /// What it is.
-    pub name: String,
-    /// The module.
-    pub module: Module,
-    /// The start stores.
-    pub starts: Vec<Vec<u32>>,
-}
-
-/// Every real program: the examples, then the lifted functions.
-pub fn real_programs() -> Vec<Real> {
-    static OUT: recant_meter::Once<Vec<Real>> = recant_meter::Once::new();
-    OUT.get_or_init(|| {
-        let mut out = Vec::new();
-        for ex in examples() {
-            let n = ex.module.vars.len();
-            let mut starts: Vec<Vec<u32>> = ex.runs.iter().map(|r| r.start.clone()).collect();
-            starts.extend(
-                words(8 * n + 1, 31)
-                    .chunks_exact(n)
-                    .take(8)
-                    .map(<[u32]>::to_vec),
-            );
-            out.push(Real {
-                name: ex.file,
-                module: ex.module,
-                starts,
-            });
-        }
-        for (sym, l) in lifted() {
-            let n = l.inputs.len() as u32;
-            let mut starts = lifted_starts(&l);
-            starts.push(l.store(&vec![1; n as usize]));
-            starts.push(l.store(&(2..n + 2).collect::<Vec<u32>>()));
-            out.push(Real {
-                name: format!("lifted {}", demangled(&sym)),
-                module: l.module.clone(),
-                starts,
-            });
-        }
-        out
-    })
-    .clone()
-}
-
-/// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 849;
-/// The candidate rewrites it makes of them (by slots, and PMH for the
-/// word-aligned ones).
-pub const CANDIDATES: usize = 1071;
-/// The rewrites it keeps (the module's cost drops).
-pub const KEPT: usize = 219;
-/// The real programs it changes.
-pub const CHANGED_PROGRAMS: usize = 18;
-
-/// The rewrite rules of the e-graph (`recant_opt::rules`).
-pub const RULES: usize = 84;
-/// Their side conditions, each with a near miss.
-pub const CONDITIONS: usize = 13;
-/// The update operands of the real programs that the e-graph pass
-/// saturates (every update whose operand is not a value alone).
-pub const OPERANDS: usize = 2025;
-/// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 377;
-/// The rewrites it keeps (the module's cost drops).
-pub const EGRAPH_KEPT: usize = 377;
-/// The real programs it changes.
-pub const EGRAPH_CHANGED: usize = 15;
-/// How often saturation stops on the real programs' operands: saturated,
-/// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
-pub const STOPS: [usize; 4] = [2009, 12, 0, 4];
-/// The real programs both passes of `--opt` change.
-pub const PIPELINE_CHANGED: usize = 23;
-/// Summed over the real programs: R-MIR word operations before and after
-/// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [2769, 2760, 47_711, 46_174];
-/// Summed over the real programs after both passes: R-MIR word
-/// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [2720, 46_115];
 
 /// An accepted algorithm: its row, its LLVM function, lifted, compiled.
 pub struct Accepted {

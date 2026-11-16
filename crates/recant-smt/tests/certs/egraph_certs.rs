@@ -7,7 +7,7 @@
 
 use crate::proofs::prove_all;
 use crate::rewrite::{certs, changed_by, keep_their_certificates};
-use crate::support::{EGRAPH_CANDIDATES, PIPELINE_CHANGED, real_programs};
+use crate::support::opt_programs::{EGRAPH_CANDIDATES, PIPELINE_CHANGED, real_programs};
 use recant_opt::{pipeline, updates};
 use recant_smt::cert::Certificate;
 

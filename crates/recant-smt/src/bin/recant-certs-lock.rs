@@ -13,18 +13,15 @@
 //!   every query asked of the solver anew with no cache; fails unless the
 //!   rows are LOCK's, byte for byte. The one check of the recorded
 //!   outputs themselves.
-//! - `recant-certs-lock LOCK --check` (no solver): LOCK parses, is in
-//!   its order and form, is of this checker and solver pin, and its rows
-//!   keep the rules; then the reproduction (#562): the recorded suites
-//!   run with a replay of LOCK that records
-//!   (`solver::Z3::replay_recording`), and the lock written from that run
-//!   must be LOCK, byte for byte. Every part of a row is made again from
-//!   the source but the solver's outputs, which are LOCK's: a stale row, a
-//!   missing row, a changed key, status, lemma, part or order fails it.
+//! - `recant-certs-lock LOCK --check` (no solver, no certificate built, no
+//!   test run): LOCK parses, is in its order and form, is of this checker
+//!   and solver pin, its rows keep the rules, and its tests are the
+//!   recorded tests (`cert_lock::RECORDED`, #564). Its reproduction from
+//!   the source is Tier 2's: `tier2_audit_reproduces_certs_lock` and
+//!   `tier2_lift_sim_tops_reproduces_certs_lock`.
 //! - `recant-certs-lock LOCK` (the umbrella's write form): with the pinned
-//!   Z3, `write LOCK`; with no Z3 it writes nothing, says so, and runs the
-//!   reproduction, which proves LOCK with no solver: its exit is the
-//!   reproduction's (0 when LOCK is reproduced). scripts/generate/all.sh
+//!   Z3, `write LOCK`; with no Z3 it writes nothing, says so in one line,
+//!   and checks LOCK as `--check` does (its exit). scripts/generate/all.sh
 //!   runs both forms.
 //! - `recant-certs-lock ratchet [--base REF] [--pr-body FILE]`: the
 //!   ratchet (recant_smt::cert_lock_ratchet) from the lock of the base
@@ -32,8 +29,15 @@
 //!   the lock in the working tree, judged against the PR body (FILE,
 //!   default `$SHIP_QUEUE_BODYFILE`). The playbook's `tools` steps run it
 //!   (playbook.json).
+//!
+//! A refusal prints at most 10 lines (PLAYBOOK §1.1,
+//! recant_smt::cert_lock_compare::refusal) and names its full log, a file
+//! under `certs-lock/` beside this binary (`target/debug/certs-lock/`).
+//! Each suite run of `write` and `verify` has the hang guard
+//! [`SUITE_TIMEOUT_SECS`] and writes its whole output to a log there.
 
 use recant_smt::cert_lock::{self, PATH, WRITE, parse, render};
+use recant_smt::cert_lock_compare::{differences, refusal, write_log};
 use recant_smt::cert_lock_ratchet::{SECTION, drops, judge};
 use recant_smt::solver::Z3;
 use recant_smt::{cert_lock_record, cert_lock_rules};
@@ -43,10 +47,11 @@ use std::process::{Command, ExitCode};
 const USAGE: &str = "usage: recant-certs-lock write [LOCK] | verify [LOCK] | LOCK [--check] | ratchet [--base REF] [--pr-body FILE]";
 
 /// The recorded suites: each `recant-smt` test binary and the arguments
-/// that pick its solver tests (their Tier 2 replays left out). The test
-/// support of each makes its tests' solver handles record when
+/// that pick its solver tests (its Tier 2 reproduction left out). The
+/// test support of each makes its tests' solver handles record when
 /// `RECANT_CERT_LOCK` is set (`record:DIR` or `fresh:DIR`). To add a
-/// suite is to add it here and give its tests a replay in Tier 2.
+/// suite is to add it here, its tests to `cert_lock::RECORDED`, and its
+/// bodies to a Tier 2 reproduction.
 const SUITES: &[(&str, &[&str])] = &[
     ("backend_audit", &["--ignored", "--skip", "tier2_"]),
     (
@@ -54,6 +59,30 @@ const SUITES: &[(&str, &[&str])] = &[
         &["--ignored", "lift_sim_tops::", "--skip", "tier2_"],
     ),
 ];
+
+/// The hang guard of one suite run of `write` or `verify`, in seconds: a
+/// cold `verify` asks every query anew, 2,526 s for both suites (#556),
+/// so 7,200 s is far past it; its expiry is a refusal, never a lock.
+const SUITE_TIMEOUT_SECS: u32 = 7200;
+
+/// The directory of the tool's full logs: `certs-lock/` beside its binary
+/// (`target/debug/certs-lock/`), kept after the run.
+fn logs() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| Some(e.parent()?.join("certs-lock")))
+        .unwrap_or_else(|| PathBuf::from("target/certs-lock"))
+}
+
+/// Print the refusal of `rows` (at most 10 lines), their full log
+/// `logs()/name`, and the repair `fix`.
+fn refuse(name: &str, head: &str, rows: &[String], fix: &str) {
+    let log = logs().join(name);
+    if let Err(e) = write_log(&log, head, rows) {
+        eprintln!("recant-certs-lock: {e}");
+    }
+    eprintln!("recant-certs-lock: {}", refusal(head, rows, &log, fix));
+}
 
 /// The problems of the lock `text`, with no solver (module doc, `--check`).
 fn problems(text: &str) -> Result<Vec<String>, String> {
@@ -75,42 +104,71 @@ fn problems(text: &str) -> Result<Vec<String>, String> {
         out.push(format!("{PATH} is not in its order and form (sorted rows, one per line, as the tool writes them)"));
     }
     out.extend(cert_lock_rules::check(&lock));
+    out.extend(cert_lock_rules::listed(&lock));
     Ok(out)
 }
 
-/// Run the recorded suites with `RECANT_CERT_LOCK=mode:dir`; the rows'
-/// lock, or an error when a suite fails.
+/// Run the recorded suites with `RECANT_CERT_LOCK=mode:dir`, each under
+/// [`SUITE_TIMEOUT_SECS`] with its output in a log; the rows' lock, or a
+/// refusal when a suite fails or the rows break a rule.
 fn record(mode: &str) -> Result<String, String> {
     let dir = std::env::temp_dir().join(format!("recant-certs-lock-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::create_dir_all(logs()).map_err(|e| format!("{}: {e}", logs().display()))?;
     let run = || -> Result<String, String> {
         for (test, args) in SUITES {
+            let log = logs().join(format!("{mode}-{test}.log"));
             println!(
-                "recant-certs-lock: recording --test {test} {}",
-                args.join(" ")
+                "recant-certs-lock: {mode} --test {test} (hang guard {SUITE_TIMEOUT_SECS} s; its log: {})",
+                log.display()
             );
-            let ok = Command::new("cargo")
-                .args(["test", "--locked", "-p", "recant-smt", "--test", test, "--"])
+            let out = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+            let err = out
+                .try_clone()
+                .map_err(|e| format!("{}: {e}", log.display()))?;
+            let status = Command::new("timeout")
+                .arg(SUITE_TIMEOUT_SECS.to_string())
+                .args([
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "-p",
+                    "recant-smt",
+                    "--test",
+                    test,
+                    "--",
+                ])
                 .args(*args)
                 .env("RECANT_CERT_LOCK", format!("{mode}:{}", dir.display()))
+                .stdout(out)
+                .stderr(err)
                 .status()
-                .map_err(|e| format!("cargo: {e}"))?
-                .success();
-            if !ok {
+                .map_err(|e| format!("timeout cargo: {e}"))?;
+            if !status.success() {
+                let why = match status.code() {
+                    Some(124) => format!("reached its hang guard of {SUITE_TIMEOUT_SECS} s"),
+                    c => format!("fails (exit {c:?})"),
+                };
                 return Err(format!(
-                    "the suite --test {test} fails (RECANT_CERT_LOCK={mode}): nothing is written"
+                    "the suite --test {test} {why}: nothing is written; its log: {}",
+                    log.display()
                 ));
             }
         }
         let lock = cert_lock_record::merge(&dir)?;
-        let bad = cert_lock_rules::check(&lock);
-        for b in &bad {
-            eprintln!("recant-certs-lock: {b}");
+        let mut bad = cert_lock_rules::check(&lock);
+        bad.extend(cert_lock_rules::listed(&lock));
+        if bad.is_empty() {
+            return Ok(render(&lock));
         }
-        match bad.is_empty() {
-            true => Ok(render(&lock)),
-            false => Err(format!("{} rule(s) broken: nothing is written", bad.len())),
-        }
+        let head = format!("{mode}: the recorded rows break a rule; nothing is written");
+        refuse(
+            &format!("{mode}-rules.log"),
+            &head,
+            &bad,
+            "fix the rule's cause, then write again",
+        );
+        Err(format!("{} rule(s) broken", bad.len()))
     };
     let out = run();
     std::fs::remove_dir_all(&dir).ok();
@@ -131,82 +189,49 @@ fn write(out: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Print how `kept` differs from `now`; true when they are the same.
-fn same(kept: &str, now: &str) -> bool {
-    let diff = cert_lock_record::differences(kept, now);
-    for d in &diff {
-        eprintln!("recant-certs-lock: {d}");
-    }
-    diff.is_empty()
-}
-
 fn verify(lock: &Path) -> Result<bool, String> {
     let kept = std::fs::read_to_string(lock).map_err(|e| format!("{}: {e}", lock.display()))?;
     let now = record("fresh")?;
-    if same(&kept, &now) {
+    let diff = differences(&kept, &now);
+    if diff.is_empty() {
         println!(
             "recant-certs-lock: every row of {} is the solver's again",
             lock.display()
         );
         return Ok(true);
     }
-    Ok(false)
-}
-
-/// The reproduction with no solver (module doc): the recorded suites run
-/// against the committed lock, which must be the lock they write again.
-/// The suites read the lock at its path in the repository (`PATH`), so
-/// `lock` is that file.
-fn reproduce(lock: &Path) -> Result<bool, String> {
-    let real = |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
-    if real(lock)? != real(Path::new(PATH))? {
-        return Err(format!(
-            "the suites replay {PATH}, so only {PATH} can be reproduced, not {}",
-            lock.display()
-        ));
-    }
-    let kept = std::fs::read_to_string(lock).map_err(|e| format!("{}: {e}", lock.display()))?;
-    let now = record("replay").map_err(|e| {
-        format!(
-            "{e}; {} is not reproduced: a query with no row, or a test that fails on the recorded answers; write it again with Z3: {WRITE}",
-            lock.display()
-        )
-    })?;
-    if same(&kept, &now) {
-        println!(
-            "recant-certs-lock: {} is reproduced with no solver: the suites record its every row again, byte for byte (its outputs are its own; only `verify` asks Z3)",
-            lock.display()
-        );
-        return Ok(true);
-    }
-    eprintln!(
-        "recant-certs-lock: {} is not what the suites record now: write it again with Z3: {WRITE}",
-        lock.display()
+    let head = format!("{}: the solver's answers now differ", lock.display());
+    refuse(
+        "verify.log",
+        &head,
+        &diff,
+        &format!("write the lock again with Z3: {WRITE}"),
     );
     Ok(false)
 }
 
 fn check(lock: &Path, only: bool) -> Result<bool, String> {
     if !only {
-        return match Z3::from_env() {
-            Ok(_) => write(lock),
-            Err(why) => {
-                println!(
-                    "recant-certs-lock: {} is not written here: it needs the pinned Z3 ({why}; {WRITE}); the reproduction with no solver proves the committed file:",
-                    lock.display()
-                );
-                reproduce(lock)
-            }
-        };
+        match Z3::from_env() {
+            Ok(_) => return write(lock),
+            Err(why) => println!(
+                "recant-certs-lock: {} is not written: no pinned Z3 ({why}); Tier 2 reproduces it with no solver (tier2_audit_reproduces_certs_lock, tier2_lift_sim_tops_reproduces_certs_lock); write it with Z3: {WRITE}",
+                lock.display()
+            ),
+        }
     }
     let text = std::fs::read_to_string(lock).map_err(|e| format!("{}: {e}", lock.display()))?;
     let bad = problems(&text)?;
-    for b in &bad {
-        eprintln!("recant-certs-lock: {b}");
+    if !bad.is_empty() {
+        let head = format!("{}: the rules of the lock", lock.display());
+        refuse(
+            "check.log",
+            &head,
+            &bad,
+            &format!("write the lock again with Z3: {WRITE}"),
+        );
     }
-    // the reproduction runs even when a rule is broken, so both are told
-    let same = reproduce(lock)?;
-    Ok(bad.is_empty() && same)
+    Ok(bad.is_empty())
 }
 
 fn git(args: &[&str]) -> Result<(bool, String), String> {
@@ -259,20 +284,29 @@ fn ratchet(base: Option<&str>, body: Option<&str>) -> Result<bool, String> {
         Some(f) => std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?,
         None if down.is_empty() => String::new(),
         None => {
-            for d in &down {
-                eprintln!("recant-certs-lock: {:?}: {}", d.group, d.what);
-            }
-            return Err(format!(
-                "{} drop(s) and no PR body (--pr-body FILE or SHIP_QUEUE_BODYFILE): a drop is declared under {SECTION}",
-                down.len()
-            ));
+            let rows: Vec<String> = down
+                .iter()
+                .map(|d| format!("{:?}: {}", d.group, d.what))
+                .collect();
+            let fix = format!(
+                "give the PR body (--pr-body FILE or SHIP_QUEUE_BODYFILE), each drop declared under {SECTION}"
+            );
+            refuse(
+                "ratchet.log",
+                "proved rows that drop, and no PR body",
+                &rows,
+                &fix,
+            );
+            return Ok(false);
         }
     };
     let refusals = judge(&down, &text);
-    for r in &refusals {
-        eprintln!("recant-certs-lock: {r}");
-    }
-    if refusals.is_empty() {
+    if !refusals.is_empty() {
+        let fix = format!(
+            "declare each drop under {SECTION} in the PR body (crates/recant-smt/README.md, The certificates lock)"
+        );
+        refuse("ratchet.log", "the certificate ratchet", &refusals, &fix);
+    } else {
         println!("recant-certs-lock: {} drop(s), each declared", down.len());
     }
     Ok(refusals.is_empty())

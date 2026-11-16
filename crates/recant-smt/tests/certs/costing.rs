@@ -7,7 +7,8 @@
 //! blocks (`Costed::check`, issue #189) gives the whole check's verdict
 //! and result (`wf::check`).
 
-use crate::support::{accepted, real_programs};
+use crate::support::accepted;
+use crate::support::opt_programs::real_programs;
 use recant_backend::size::{Sizes, Whole};
 use recant_mir::ir::Module;
 use recant_mir::wf;

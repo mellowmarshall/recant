@@ -8,7 +8,8 @@
 //! a block's head is refused. Needs Z3 (scripts/smt/setup.sh).
 
 use crate::proofs::prove_all;
-use crate::support::{CANDIDATES, CHANGED_PROGRAMS, Real, real_programs, z3};
+use crate::support::opt_programs::{CANDIDATES, CHANGED_PROGRAMS, Real, real_programs};
+use crate::support::z3;
 use recant_mir::interp::run;
 use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, Module, ShiftOp, UpdateOp, Value};
 use recant_mir::wf;

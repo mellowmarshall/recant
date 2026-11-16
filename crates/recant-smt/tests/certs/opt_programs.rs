@@ -1,0 +1,91 @@
+//! The real programs of the optimisation passes (`recant-opt`: the
+//! linear-region pass and the e-graph pass), and what the passes find and
+//! keep in them.
+
+use super::{demangled, examples, lifted, lifted_starts, words};
+use recant_mir::ir::Module;
+
+/// A real program for the linear-region pass (`recant-opt`): an example's
+/// module (its `main` and table), or a lifted function; with start
+/// stores (the run lines', then deterministic words, then for a lifted
+/// function two of small words, so a loop counted by an input runs).
+#[derive(Clone)]
+pub struct Real {
+    /// What it is.
+    pub name: String,
+    /// The module.
+    pub module: Module,
+    /// The start stores.
+    pub starts: Vec<Vec<u32>>,
+}
+
+/// Every real program: the examples, then the lifted functions.
+pub fn real_programs() -> Vec<Real> {
+    static OUT: recant_meter::Once<Vec<Real>> = recant_meter::Once::new();
+    OUT.get_or_init(|| {
+        let mut out = Vec::new();
+        for ex in examples() {
+            let n = ex.module.vars.len();
+            let mut starts: Vec<Vec<u32>> = ex.runs.iter().map(|r| r.start.clone()).collect();
+            starts.extend(
+                words(8 * n + 1, 31)
+                    .chunks_exact(n)
+                    .take(8)
+                    .map(<[u32]>::to_vec),
+            );
+            out.push(Real {
+                name: ex.file,
+                module: ex.module,
+                starts,
+            });
+        }
+        for (sym, l) in lifted() {
+            let n = l.inputs.len() as u32;
+            let mut starts = lifted_starts(&l);
+            starts.push(l.store(&vec![1; n as usize]));
+            starts.push(l.store(&(2..n + 2).collect::<Vec<u32>>()));
+            out.push(Real {
+                name: format!("lifted {}", demangled(&sym)),
+                module: l.module.clone(),
+                starts,
+            });
+        }
+        out
+    })
+    .clone()
+}
+
+/// The linear regions the pass finds in the real programs.
+pub const LINEAR_REGIONS: usize = 849;
+/// The candidate rewrites it makes of them (by slots, and PMH for the
+/// word-aligned ones).
+pub const CANDIDATES: usize = 1071;
+/// The rewrites it keeps (the module's cost drops).
+pub const KEPT: usize = 219;
+/// The real programs it changes.
+pub const CHANGED_PROGRAMS: usize = 18;
+
+/// The rewrite rules of the e-graph (`recant_opt::rules`).
+pub const RULES: usize = 84;
+/// Their side conditions, each with a near miss.
+pub const CONDITIONS: usize = 13;
+/// The update operands of the real programs that the e-graph pass
+/// saturates (every update whose operand is not a value alone).
+pub const OPERANDS: usize = 2025;
+/// The well-formed candidates it makes of them.
+pub const EGRAPH_CANDIDATES: usize = 377;
+/// The rewrites it keeps (the module's cost drops).
+pub const EGRAPH_KEPT: usize = 377;
+/// The real programs it changes.
+pub const EGRAPH_CHANGED: usize = 15;
+/// How often saturation stops on the real programs' operands: saturated,
+/// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
+pub const STOPS: [usize; 4] = [2009, 12, 0, 4];
+/// The real programs both passes of `--opt` change.
+pub const PIPELINE_CHANGED: usize = 23;
+/// Summed over the real programs: R-MIR word operations before and after
+/// the e-graph pass, then PISA-T instructions before and after.
+pub const EGRAPH_COUNTS: [usize; 4] = [2769, 2760, 47_711, 46_174];
+/// Summed over the real programs after both passes: R-MIR word
+/// operations, PISA-T instructions.
+pub const PIPELINE_COUNTS: [usize; 2] = [2720, 46_115];

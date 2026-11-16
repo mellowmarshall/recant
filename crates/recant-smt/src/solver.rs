@@ -183,8 +183,9 @@ impl Z3 {
     }
 
     /// The replay handle of `lock` that also records every query and
-    /// certificate to `rec`: the reproduction run of the lock with no
-    /// solver (`recant-certs-lock`, #562). It has no binary, so it runs
+    /// certificate to `rec`: the reproduction of the lock with no solver,
+    /// in Tier 2 (#562, #564; test support's `reproduce`). It has no
+    /// binary, so it runs
     /// no solver, and a query with no row is an error, as in
     /// [`Z3::replay`]. Only test support and the lock tool make one (the
     /// same Tier 1 source scan).

@@ -9,9 +9,12 @@ use recant_smt::cert_cache::Cache;
 use recant_smt::cert_lock::{
     self, CertRow, Lock, MAX_VALUES, Replay, Status, cut, hash, parse, render, solver_line,
 };
+use recant_smt::cert_lock_compare::{
+    REFUSAL_LINES, ROW_WIDTH, differences, of_tests_differences, refusal,
+};
 use recant_smt::cert_lock_ratchet::{drops, judge};
-use recant_smt::cert_lock_record::{Recorder, differences, merge};
-use recant_smt::cert_lock_rules::{check, disagreements};
+use recant_smt::cert_lock_record::{Recorder, merge};
+use recant_smt::cert_lock_rules::{check, disagreements, listed};
 use recant_smt::solver::{ATTEMPT_RLIMIT, LONG_RLIMIT, Z3};
 use std::sync::Arc;
 
@@ -220,6 +223,102 @@ fn a_recording_replay_writes_again_the_lock_it_replays() {
     });
     let e = reproduced(&empty, "miss").expect_err("a miss");
     assert!(e.contains("no row") && e.contains(cert_lock::WRITE), "{e}");
+}
+
+/// A refusal (#564, PLAYBOOK §1.1) is at most 10 lines whatever the
+/// count of rows: the count, the first rows cut to their width, the full
+/// log and the repair.
+#[test]
+fn a_refusal_is_at_most_ten_lines_and_names_its_log() {
+    let rows: Vec<String> = (0..50)
+        .map(|i| format!("+ now: C\t{}", "x".repeat(300 + i)))
+        .collect();
+    let log = std::path::Path::new("/target/debug/certs-lock/check.log");
+    for n in [0, 1, 5, 6, 50] {
+        let text = refusal("certs.lock: the rules", &rows[..n], log, "the fix");
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines.len() <= REFUSAL_LINES,
+            "{n} rows: {} lines",
+            lines.len()
+        );
+        assert!(lines[0].contains(&format!("{n} row(s)")), "{text}");
+        assert!(
+            text.contains("/target/debug/certs-lock/check.log"),
+            "{text}"
+        );
+        assert_eq!(lines.last(), Some(&"the fix"));
+        assert!(
+            lines.iter().all(|l| l.chars().count() <= ROW_WIDTH + 60),
+            "{text}"
+        );
+    }
+}
+
+/// The comparison of some tests' rows (#564) sees every row of each of
+/// those tests, certificate and query rows, and no row of another test.
+#[test]
+fn the_comparison_of_some_tests_sees_each_of_their_rows() {
+    let mut kept = lock_of("sat\nunsat\n", Status::Proved);
+    let mut b = row("y", "Rule", Status::Proved, &[(QUERY, ATTEMPT_RLIMIT)]);
+    b.test = "u".into();
+    kept.certs.push(b);
+    let mut other = row("z", "Rule", Status::Proved, &[]);
+    other.test = "w".into();
+    kept.certs.push(other);
+    let tests = ["t", "u"];
+    let parsed = parse(&render(&kept)).expect("a lock");
+    assert_eq!(
+        of_tests_differences(&parsed, &parsed, &tests),
+        Vec::<String>::new()
+    );
+    // a row of another test is not these tests' difference
+    let mut now = parsed.clone();
+    now.certs.retain(|r| r.test != "w");
+    assert_eq!(
+        of_tests_differences(&parsed, &now, &tests),
+        Vec::<String>::new()
+    );
+    // each test's certificate row, and the query row, counts
+    for test in tests {
+        let mut now = parsed.clone();
+        for r in now.certs.iter_mut().filter(|r| r.test == test) {
+            r.status = Status::Undecided;
+        }
+        assert!(
+            !of_tests_differences(&parsed, &now, &tests).is_empty(),
+            "{test}"
+        );
+    }
+    let mut now = parsed.clone();
+    now.queries
+        .values_mut()
+        .for_each(|o| *o = "sat\nunknown\n".into());
+    assert!(
+        !of_tests_differences(&parsed, &now, &tests).is_empty(),
+        "a query row"
+    );
+}
+
+/// The rule of the recorded tests (#564): a row of a test that is not in
+/// `cert_lock::RECORDED` is refused, and so is a listed test with no row.
+#[test]
+fn a_row_of_a_test_not_recorded_is_refused() {
+    let mut lock = Lock::default();
+    for (_, t) in cert_lock::RECORDED {
+        let mut r = row(t, "Rule", Status::Proved, &[]);
+        r.test = t.to_string();
+        lock.certs.push(r);
+    }
+    assert_eq!(listed(&lock), Vec::<String>::new());
+    let mut stale = lock.clone();
+    stale.certs.push(row("gone", "Rule", Status::Proved, &[]));
+    let bad = listed(&stale);
+    assert!(bad.len() == 1 && bad[0].contains("the test t:"), "{bad:?}");
+    let mut fewer = lock.clone();
+    fewer.certs.pop();
+    let bad = listed(&fewer);
+    assert!(bad.len() == 1 && bad[0].contains("has no row"), "{bad:?}");
 }
 
 #[test]

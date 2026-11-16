@@ -6,7 +6,8 @@
 //! meet its conditions.
 
 use crate::proofs::prove_all;
-use crate::support::{CONDITIONS, RULES, solved, words, z3};
+use crate::support::opt_programs::{CONDITIONS, RULES};
+use crate::support::{solved, words, z3};
 use recant_mir::eval::eval;
 use recant_mir::ir::Expr;
 use recant_opt::pattern::{Cond, Exprs, Pat, Rule, build, konst};

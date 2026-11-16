@@ -293,7 +293,8 @@ read-only `&[T]` parameters (`Slice`, #471).
   `i32`)`. LLVM's parser rejects each such text, and before #566 the
   readers read it: a `select` whose condition is an `i32` was lifted
   (the condition a whole word) and passed the structural check (#566's
-  finding on main). Every swap of two values of different types in a
+  finding on main; since #572 that check refuses such a reading on its
+  own, recant-smt's `lift_struct_widths`). Every swap of two values of different types in a
   line of a real function both readers take is now refused by both
   readers, and `llvm-as` rejects each (the opt-in oracle
   `opt_in_rustc_llvm_rejects_every_swap_and_both_readers_refuse_it`:

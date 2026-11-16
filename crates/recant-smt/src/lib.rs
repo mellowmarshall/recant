@@ -56,6 +56,7 @@ mod lift_struct_match;
 mod lift_struct_path;
 mod lift_struct_region;
 pub mod lift_struct_update;
+pub mod lift_struct_widths;
 pub mod lift_trips;
 pub mod lift_two64;
 pub mod lift_two64_div;

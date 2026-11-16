@@ -208,11 +208,14 @@ fn near_misses_of_joins_after_updates_in_place_are_refused() {
     // (a) an arm updates the variable its branch's condition reads: `%n =
     // xor i1 %c, true` as `t_c ^= 1`. An update in place is 32 bits wide,
     // and a branch's condition is an `i1` value, so no real reading gets
-    // here: the reading's width of `%n` is changed to 32 to reach the rule.
+    // here: the reading's width of `%n` is changed to 32 to reach the rule,
+    // and since #572 the width pass (`lift_struct_widths`) refuses that
+    // reading first (its `i1` `%c` used at width 32). The rule of the
+    // merged arms stays behind it.
     refuse_in(
         &join_fixture("cond_arm"),
         "an arm updates the condition",
-        "the branch's condition reads",
+        "`%c` has width 1, used at width 32 (an operand)",
         &|f, l| {
             let Some(c) = l.values.get("c").cloned() else {
                 return false;

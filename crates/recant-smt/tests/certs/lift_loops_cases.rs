@@ -244,10 +244,17 @@ pub(super) fn check_reads_and_back_edges(all: &[(String, Func, Lifted)]) {
                     stale.1 += usize::from(e.contains("is read after"));
                 }
             }
-            // a phi's back-edge value moved to another value of the body
+            // a phi's back-edge value moved to another value of the body,
+            // of the phi's width (another width is the width pass's, #572)
             let mut g = f.clone();
             let label = blk.label.clone();
-            let other = blk.insts.iter().rev().find_map(|i| i.name.clone());
+            let pw = blk.phis[0].width;
+            let other = blk
+                .insts
+                .iter()
+                .rev()
+                .filter(|i| i.width == pw)
+                .find_map(|i| i.name.clone());
             let p = &mut g.blocks[b].phis[0];
             let back = p
                 .incoming

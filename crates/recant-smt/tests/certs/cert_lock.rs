@@ -156,7 +156,10 @@ fn reproduced(text: &str, dir: &str) -> Result<String, String> {
     let out = cert::prove_in(&z3, &cache, &cert_of(QUERY), ATTEMPT_RLIMIT)
         .and_then(|v| {
             assert_eq!(v.outcome, Outcome::Proved);
-            assert!(z3.run_for(QUERY, ATTEMPT_RLIMIT).is_err(), "it runs no solver");
+            assert!(
+                z3.run_for(QUERY, ATTEMPT_RLIMIT).is_err(),
+                "it runs no solver"
+            );
             merge(&dir)
         })
         .map(|l| render(&l));
@@ -176,8 +179,14 @@ fn a_recording_replay_writes_again_the_lock_it_replays() {
     assert_eq!(reproduced(&kept, "again").expect("replayed"), kept);
     assert_eq!(differences(&kept, &kept), Vec::<String>::new());
     let lines: Vec<&str> = kept.lines().collect();
-    let q = lines.iter().position(|l| l.starts_with("Q\t")).expect("a query row");
-    let c = lines.iter().position(|l| l.starts_with("C\t")).expect("a certificate row");
+    let q = lines
+        .iter()
+        .position(|l| l.starts_with("Q\t"))
+        .expect("a query row");
+    let c = lines
+        .iter()
+        .position(|l| l.starts_with("C\t"))
+        .expect("a certificate row");
     let join = |ls: &[&str]| ls.iter().map(|l| format!("{l}\n")).collect::<String>();
     // a stale query row: a copy of the row under another hash
     let stale = lines[q].replacen(&hash(QUERY), &hash("stale"), 1);
@@ -188,7 +197,11 @@ fn a_recording_replay_writes_again_the_lock_it_replays() {
     less.remove(c);
     let mut swapped = lines.clone();
     swapped.swap(q, c);
-    for (what, text) in [("stale", join(&more)), ("removed", join(&less)), ("swapped", join(&swapped))] {
+    for (what, text) in [
+        ("stale", join(&more)),
+        ("removed", join(&less)),
+        ("swapped", join(&swapped)),
+    ] {
         assert_ne!(text, kept, "{what}");
         let now = reproduced(&text, what).expect("replayed");
         assert_eq!(now, kept, "{what}: the run records what the source asks");

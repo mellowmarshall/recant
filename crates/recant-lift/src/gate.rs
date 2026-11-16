@@ -343,8 +343,10 @@ pub(crate) fn no_shape(text: &str, toks: &[Tok], target: Target) -> String {
 
 /// The gate of the function whose lines are `lines` (the first is line
 /// `first`, 1-based: its `define` line, up to its `}`) in module `ir` of
-/// `target`: each line one production ([`gate`]), then the module lines
-/// they depend on (`crate::gate_module::check`). `Err`: the line and why.
+/// `target`: each line one production ([`gate`]), each local name at the
+/// type of its one definition (`crate::gate_names`, #566), then the module
+/// lines they depend on (`crate::gate_module::check`). `Err`: the line and
+/// why.
 pub(crate) fn function(
     ir: &str,
     first: usize,
@@ -356,6 +358,7 @@ pub(crate) fn function(
         let g = crate::line::text(raw).and_then(|t| gate(t, target));
         gated.push(g.map_err(|e| (first + k, e))?);
     }
+    crate::gate_names::check(first, &gated)?;
     crate::gate_module::check(ir, &gated, target)
 }
 

@@ -174,8 +174,9 @@ fn the_last_copy_into_a_word_wins_in_the_checkers_reading() {
 }
 
 /// A name defined twice (here a parameter's, `%key`, given to the return
-/// slot's pointer too) is refused by the checker's reading, whatever the
-/// function holds (LLVM's verifier refuses such IR too).
+/// slot's pointer too) is refused by the checker, whatever the function
+/// holds (LLVM's parser refuses such IR too): since #566 by the gate's
+/// name table, before the reading's own rule.
 #[test]
 fn a_name_defined_twice_is_refused_by_the_checker() {
     for path in PATHS {
@@ -185,16 +186,21 @@ fn a_name_defined_twice_is_refused_by_the_checker() {
         let ir = edited(&named, AT, counter, "store i32 %counter, ptr %key");
         match llvm_ir::read(&ir, &symbol(&ir, path)) {
             Ok(_) => panic!("{path}: read"),
-            Err(e) => assert!(e.contains("`%key` is defined twice"), "{path}: {e}"),
+            Err(e) => assert!(
+                e.contains("a local name defined twice in the function: `%key`"),
+                "{path}: {e}"
+            ),
         }
     }
 }
 
 /// LLVM's one local namespace (#503's re-check): v17's entry label
-/// `counter:` beside the parameter `%counter` is refused as defined twice
-/// (only this rule refuses it), and so is a value spelled with escapes
-/// that decodes to the nonce pointer's name; two `byval(%T)` parameters
-/// are not (`%T` is a type name), whatever else refuses them.
+/// `counter:` beside the parameter `%counter`, and `%_0.i15` defined a
+/// second time, are refused as defined twice (since #566 by the gate's
+/// name table, before the reading's own rule of one name, which stays for
+/// the names the reading makes itself: a two-word group's); two
+/// `byval(%T)` parameters are not (`%T` is a type name), whatever else
+/// refuses them.
 #[test]
 fn one_name_is_defined_once_in_the_checkers_reading() {
     for path in PATHS {
@@ -213,9 +219,12 @@ fn one_name_is_defined_once_in_the_checkers_reading() {
         };
         refused(
             read(&v17, &symbol(&v17, path)),
-            "`%counter` is defined twice",
+            "a local name defined twice in the function: `%counter`",
         );
-        refused(read(&again, &qr_sym), "`%_0.i15` is defined twice");
+        refused(
+            read(&again, &qr_sym),
+            "a local name defined twice in the function: `%_0.i15`",
+        );
         assert!(read(text, &qr_sym).is_ok(), "{qr} as rustc wrote it");
         if let Err(e) = read(&byval, &qr_sym) {
             assert!(!e.contains("defined twice"), "{path}: {e}");

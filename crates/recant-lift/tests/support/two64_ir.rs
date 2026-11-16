@@ -146,12 +146,14 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "type `i64`",
             "64-bit instruction `%0` outside the two-word form",
         ),
+        // a 64-bit value read by a 16-bit `xor` is IR that LLVM rejects:
+        // since #566 the gates' name tables refuse it first
         one(
             "a 64-bit value read by a 16-bit xor",
             trunc,
             "%_0 = xor i16 %_0.sroa.0.0.i, -1",
-            "`%_0.sroa.0.0.i` is read but not defined in the two-word reading",
-            "`%_0.sroa.0.0.i` is read but not defined in the two-word reading",
+            "a local name used at another type than its definition's: `%_0.sroa.0.0.i` is `i64`, used as `i16`",
+            "a local name used at another type than its definition's: `%_0.sroa.0.0.i` is `i64`, used as `i16`",
         ),
         one(
             "a parameter without noundef",
@@ -170,7 +172,7 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         one(
             "a group's name taken",
             trunc,
-            "%_4.lo = trunc nsw i64 %_0.sroa.0.0.i to i16",
+            "%_4.lo = trunc nsw i64 %_0.sroa.0.0.i to i16\n  %_0 = trunc nsw i64 %_0.sroa.0.0.i to i16",
             "the two-word name `%_4.lo` is taken",
             "the two-word name `%_4.lo` is taken",
         ),
@@ -249,7 +251,7 @@ pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
         one(
             "sext from i16",
             sext,
-            "%_0.i1 = sext i16 %a to i64",
+            "%a16 = trunc i32 %a to i16\n  %_0.i1 = sext i16 %a16 to i64",
             "64-bit `sext` `%_0.i1` outside the two-word form",
             "64-bit instruction `%_0.i1` outside the two-word form",
         ),

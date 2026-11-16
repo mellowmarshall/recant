@@ -724,11 +724,11 @@ pub const KIND: &str = "a module line of no allowed kind";
 /// one name reads it first.
 pub const QR: &str = "8chacha2013quarter_round";
 
-/// #503's re-checks, for the checker's own rule that no name is defined
-/// twice (parameters, labels and values, escapes decoded): v17, the entry
-/// label of `initial_state` named `counter:` beside the parameter
-/// `%counter` (the gate takes both lines, and the lifter lifts it right;
-/// only that rule refuses it); in `quarter_round`, `%_0.i15` defined a
+/// #503's re-checks, for the rule that no name is defined twice
+/// (parameters, labels and values): v17, the entry label of
+/// `initial_state` named `counter:` beside the parameter `%counter` (each
+/// line a production; since #566 the gates' name tables refuse it, in
+/// both readers); in `quarter_round`, `%_0.i15` defined a
 /// second time, spelled plainly (since #509 the gate refuses the spelling
 /// `%"_0\2Ei15"` by its name rule first, so only a plain spelling reaches
 /// the rule of one name); and two parameters `ptr noalias byval(%T)

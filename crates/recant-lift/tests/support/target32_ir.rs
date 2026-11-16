@@ -278,11 +278,13 @@ pub fn near_misses_sub32() -> Vec<NearMiss> {
             to("%_9.i.decomposed = sub i64 %_8, undef"),
             "undef",
         ),
+        // a use of a name no line defines is IR that LLVM rejects: since
+        // #566 the gates' name tables refuse it first
         nm(
             "`sub i64` of a value no line defines",
             WRAP,
             to("%_9.i.decomposed = sub i64 %_8, %r"),
-            "is read but not defined in the two-word reading",
+            "a local name with no definition in the function: `%r` (used as `i64`)",
         ),
         nm(
             "`sub i128`",
@@ -546,8 +548,9 @@ pub fn sext_index32() -> NearMiss {
 
 /// The near miss of the host (#545): the kernels' x86-64
 /// `crc32::update_block` with its first index widened to `i32`, an RV32IM
-/// shape the `getelementptr` reads as `i64`. The rule is a 32-bit
-/// target's: both readers refuse it as before.
+/// shape the `getelementptr` reads as `i64`: IR that LLVM rejects, which
+/// since #566 both gates' name tables refuse (`%_5.i` is `i32`, used as
+/// `i64`).
 pub fn host_zext_i32(host: &str) -> String {
     edited(
         host,

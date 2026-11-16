@@ -21,9 +21,9 @@ pub struct NearMiss {
     pub want: &'static str,
 }
 
-/// The gate's refusals of a function line, the tail parser's, and the
-/// module text's (#509's review).
-pub const GATE: [&str; 13] = [
+/// The gate's refusals of a function line, the tail parser's, the module
+/// text's (#509's review), and the name table's (#566).
+pub const GATE: [&str; 14] = [
     "a line of no allowed shape",
     "a constant expression operand",
     "a name outside [-$._A-Za-z0-9]",
@@ -37,6 +37,7 @@ pub const GATE: [&str; 13] = [
     "a module line of no allowed kind",
     "not exactly one data layout, rustc's",
     "a name defined twice in the module",
+    "a local name ",
 ];
 
 /// The lines of the function whose `define` line holds `at`.

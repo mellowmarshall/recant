@@ -32,6 +32,7 @@ includes it).
 | `gate`, `gate_define`, `gate_int`, `gate_mem`, `gate_flow` | The allow list of every function the reader takes: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens (#503, #509) |
 | `gate_text` | The module's text before any reading: bytes `\n` and ` `–`~` only, no string open at a newline, every line of an allowed kind (module level and body), exactly one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
 | `gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and its attribute group are one production (#509) |
+| `gate_names` | The type of each local name (#566): defined once in its function, used only at the type of its definition (a label where a block goes) |
 | `target` | The targets the lifter reads (#511): x86-64 and RV32IM; a module's target from its one data layout line (its triple, when it has one, the same target's), and from the target every width that follows from the pointer (a `usize`, a `getelementptr` index, a copy's length and intrinsic name); both little-endian |
 | `gate_touched` | #503's narrower shapes, for a function the local arrays' pass rewrites |
 | `line` | One line as LLVM's grammar reads it: the comment cut outside quoted strings, the tail parsed as metadata attachments alone, else the line refused (#503) |
@@ -251,10 +252,10 @@ read-only `&[T]` parameters (`Slice`, #471).
   of each function a panic calls, and the attribute group it names; else
   the function is refused, naming the module line. So a function line
   is read as LLVM reads it because of three allow lists together: the
-  bytes, the line kinds, and the productions with the printing rule. What
-  they do not check: a name's type against its definition (only IR that
-  LLVM's parser rejects passes that way), and anything in a line the
-  readers never read (another function's body, metadata). The rules
+  bytes, the line kinds, and the productions with the printing rule, and
+  the name table (below) checks each name against its definition. What
+  they do not check: anything in a line the readers never read (another
+  function's body, metadata). The rules
   before the gate (names, escapes, tails, the slice and store rules) stay
   as a second line, each with a near miss the gate takes
   (`tests/support/rules_ir.rs`); #516 removed the table rules the
@@ -269,6 +270,40 @@ read-only `&[T]` parameters (`Slice`, #471).
   recant-smt's. recant-smt's `llvm_gate` and `llvm_gate_text` are the
   same rules, written apart; a differential fuzz of the two finds no
   difference (the PRs of #509 and #516).
+- **The type of each name (#566, `src/gate_names.rs`).** After every
+  line of a function is a production, and before its module lines, each
+  local name must be defined once in the function, and each use of it
+  must be at the type of its definition. Two passes over the gated lines
+  (a loop's `phi` uses a value defined later): (1) the definitions, each
+  parameter at its first token (`sret([N x i8])` and `range(iK …)` in
+  its attributes name other types), each label as `label`, each `%v =`
+  at its production's result type (`icmp` `i1`; `getelementptr`,
+  `alloca` `ptr`; `insertvalue` `{ i32, i32 }`; a cast the type after
+  `to`; `select` its second type word; an intrinsic call the type before
+  the callee; `binary`, `load`, `phi` the first type word); (2) the uses,
+  each local name at the type word nearest before it on its line (a
+  `phi`'s block slot `, %b ]` a `label`; the operand with no type word
+  of its own has the type of the one before it). Globals (each a `ptr`,
+  taken only where a `ptr` goes) and constants (typed by the
+  productions) need no entry. The refusals, at the line:
+  `a local name used at another type than its definition's: `%x` is
+  `i1`, used as `i32``; `a local name defined twice in the function:
+  `%x`` (a label and a value of one name too: LLVM has one namespace for
+  both); `a local name with no definition in the function: `%x` (used as
+  `i32`)`. LLVM's parser rejects each such text, and before #566 the
+  readers read it: a `select` whose condition is an `i32` was lifted
+  (the condition a whole word) and passed the structural check (#566's
+  finding on main). Every swap of two values of different types in a
+  line of a real function both readers take is now refused by both
+  readers, and `llvm-as` rejects each (the opt-in oracle
+  `opt_in_rustc_llvm_rejects_every_swap_and_both_readers_refuse_it`:
+  2,180 swaps on x86-64, 2,695 on RV32IM); no real function is refused
+  and every reading and lifted program is unchanged. Not covered (no
+  name is used at another type): two names of one type swapped (another
+  program, which LLVM accepts), and the `ret` type against the
+  function's result type (the reader's own signature rule refuses `ret
+  i8` in an `i32` function). recant-smt's `llvm_gate_names` is the same
+  rule, written apart. Near misses: `tests/support/names_ir.rs`.
 - **Names by LLVM's rule for quotes (#503's third re-check,
   `line::names`).** A `"` opens a name only right after `%` or `@`, and
   the name closes at the next `"` (no `\"`). In a function the local

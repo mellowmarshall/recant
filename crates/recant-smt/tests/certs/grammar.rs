@@ -63,8 +63,8 @@ fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
 /// read by token), or only the lifter does (the entry block's label: LLVM
 /// numbers the block, and the checker refuses a block with no label);
 /// with two values of different types swapped (IR LLVM rejects: a name at
-/// another type than its definition's), the checker reads it or refuses
-/// it, and never panics.
+/// another type than its definition's), both refuse it at the gate's name
+/// table (#566).
 fn check_line_mutants(ir: &str, syms: &[String]) {
     let (mut n, mut read, mut swapped) = (0, 0, 0);
     for sym in syms {
@@ -74,10 +74,7 @@ fn check_line_mutants(ir: &str, syms: &[String]) {
             let text = with_line(&module, m.line, &m.text);
             let what = format!("{sym} {:?} `{}`", m.edit, m.text);
             let checker = llvm_ir::read(&text, sym).map(|_| ());
-            if m.edit == Edit::Swap {
-                swapped += usize::from(checker.is_ok());
-                continue;
-            }
+            swapped += usize::from(m.edit == Edit::Swap);
             let lifter = recant_lift::lift(&text, sym).map(|_| ());
             match (&lifter, &checker) {
                 (Err(_), Err(e)) if m.line == at && e.starts_with("no function") => {}
@@ -101,7 +98,7 @@ fn check_line_mutants(ir: &str, syms: &[String]) {
         }
     }
     println!(
-        "{} functions, {n} line mutants, {read} read alike as edited, {swapped} swaps read by the checker",
+        "{} functions, {n} line mutants ({swapped} swaps), {read} read alike as edited",
         syms.len()
     );
 }

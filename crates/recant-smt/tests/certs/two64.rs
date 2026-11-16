@@ -316,9 +316,11 @@ fn poison_group(f: &Func) -> Group {
     g
 }
 
-/// Is `want` a refusal of the gate (#509), which comes before the
-/// two-word reading: a line of no production, or a name outside the
-/// alphabet?
+/// Is `want` a refusal of the gate (#509, #566), which comes before the
+/// two-word reading: a line of no production, a name outside the
+/// alphabet, or a local name used at another type than its definition's?
 fn gated(want: &str) -> bool {
-    want.starts_with("a line of no allowed shape") || want.starts_with("a name outside")
+    want.starts_with("a line of no allowed shape")
+        || want.starts_with("a name outside")
+        || want.starts_with("a local name used at another type")
 }

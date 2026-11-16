@@ -356,7 +356,7 @@ mod tests {
     fn a_piece_is_proved_only_when_both_halves_and_their_coverage_are() {
         use Outcome::{Proved, Refuted, Unknown};
         let u = || Unknown("u".into());
-        let r = || Refuted(vec![]);
+        let r = || Refuted(crate::cert::Cex::new(vec![]));
         assert_eq!(combined([Proved, Proved, Proved]), Proved);
         assert!(
             matches!(combined([u(), Proved, Proved]), Unknown(_)),
@@ -408,7 +408,7 @@ mod tests {
         };
         assert_eq!(got(Proved, Unknown("u".into())), Proved);
         assert!(matches!(
-            got(Unknown("u".into()), Refuted(vec![])),
+            got(Unknown("u".into()), Refuted(crate::cert::Cex::new(vec![]))),
             Refuted(_)
         ));
         assert!(matches!(

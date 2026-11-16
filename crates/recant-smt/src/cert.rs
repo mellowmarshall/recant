@@ -111,11 +111,49 @@ pub enum Outcome {
     /// `sat`, then `unsat`: the claim holds.
     Proved,
     /// `sat` twice: the inputs of a counterexample.
-    Refuted(Vec<(String, Val)>),
+    Refuted(Cex),
     /// The premises alone are `unsat`: the claim would hold vacuously.
     Vacuous,
     /// Anything else (`unknown`, `timeout`, a memory limit).
     Unknown(String),
+}
+
+/// A counterexample: each input's value, as the solver printed it. Read
+/// as a slice of `(name, value)`. A refutation replayed from a row of the
+/// certificates lock whose values were cut (`crate::cert_lock::cut`)
+/// has none: reading them panics, naming the row and the writer's
+/// command, so no reader takes it for a counterexample with no inputs;
+/// matching `Outcome::Refuted(_)` and printing it read nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cex {
+    values: Vec<(String, Val)>,
+    cut: Option<String>,
+}
+
+impl Cex {
+    /// The counterexample of `values`.
+    pub fn new(values: Vec<(String, Val)>) -> Cex {
+        Cex { values, cut: None }
+    }
+
+    /// A counterexample whose values the lock does not keep, and why.
+    pub(crate) fn cut(why: String) -> Cex {
+        Cex {
+            values: Vec::new(),
+            cut: Some(why),
+        }
+    }
+}
+
+impl std::ops::Deref for Cex {
+    type Target = [(String, Val)];
+
+    fn deref(&self) -> &[(String, Val)] {
+        if let Some(why) = &self.cut {
+            panic!("{why}");
+        }
+        &self.values
+    }
 }
 
 /// A decided or undecided certificate, with the solver's time.
@@ -309,8 +347,12 @@ pub fn prove_first(
     first: First,
 ) -> Result<Verdict, String> {
     let tried = crate::lift_pieces::limit(cert, rlimit);
+    let frame = crate::cert_lock_record::Frame::open(z3);
     let v = prove_once(z3, cache, cert, tried, first)?;
-    crate::lift_pieces::by_halves(cert, v, |p| prove_first(z3, cache, p, rlimit, first))
+    let (asked, own) = (frame.close(), v.outcome.clone());
+    let w = crate::lift_pieces::by_halves(cert, v, |p| prove_first(z3, cache, p, rlimit, first))?;
+    crate::cert_lock_record::row(z3, cert, rlimit, asked, &own, &w.outcome);
+    Ok(w)
 }
 
 /// [`prove_first`] on `cert`'s own query, with no split.
@@ -367,8 +409,17 @@ fn prove_once(
                 cert.inputs.join(" ")
             );
             let model = cache.output(z3, &get, solver::LONG_RLIMIT)?;
+            if let Some(why) = crate::cert_lock::cut_of(&get, &model.stdout) {
+                return Ok(Verdict {
+                    outcome: Outcome::Refuted(Cex::cut(why)),
+                    secs: time,
+                    rlimit: spent,
+                    query: cert.query.clone(),
+                    abstracted: false,
+                });
+            }
             match responses(&model.stdout)?.get(j + 2) {
-                Some(Response::Values(v)) => Outcome::Refuted(v.clone()),
+                Some(Response::Values(v)) => Outcome::Refuted(Cex::new(v.clone())),
                 other => return Err(format!("no counterexample: {other:?}")),
             }
         }

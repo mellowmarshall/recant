@@ -21,7 +21,11 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Instant;
+
+use crate::cert_lock::Replay;
+use crate::cert_lock_record::Recorder;
 
 /// The pin file: `version`, `glibc`, `sha256` and `binary_sha256` lines.
 const PIN: &str = include_str!("../../../scripts/smt/z3.pin");
@@ -87,10 +91,17 @@ pub struct Answer {
     pub rlimit: u64,
 }
 
-/// The pinned Z3 binary, checked.
+/// A solver handle: the pinned Z3 binary, checked ([`Z3::from_env`]); or
+/// a replay of the certificates lock ([`Z3::replay`], `crate::cert_lock`),
+/// which has no binary, so it runs no solver: every answer is the lock's,
+/// and a query with no row is an error. A handle that records
+/// ([`Z3::recording`]) writes every query it asks and every certificate
+/// it decides to the record run of the lock.
 #[derive(Clone, Debug)]
 pub struct Z3 {
-    bin: PathBuf,
+    bin: Option<PathBuf>,
+    lock: Option<Arc<Replay>>,
+    record: Option<Arc<Recorder>>,
 }
 
 /// Check that `bin` is the pinned binary: its SHA-256 and its version line.
@@ -137,20 +148,62 @@ impl Z3 {
         CHECKED
             .get_or_init(|| {
                 let bin = tools_dir().join(format!("z3-{}", version())).join("bin/z3");
-                verify(&bin).map(|()| Z3 { bin })
+                verify(&bin).map(|()| Z3 {
+                    bin: Some(bin),
+                    lock: None,
+                    record: None,
+                })
             })
             .clone()
+    }
+
+    /// The replay handle of the certificates lock `lock`: it answers
+    /// every query from the lock's rows, and runs no solver. Only test
+    /// support and the lock tool make one (a Tier 1 test reads the sources
+    /// for it): the product never takes an answer from the lock.
+    pub fn replay(lock: Arc<Replay>) -> Z3 {
+        Z3 {
+            bin: None,
+            lock: Some(lock),
+            record: None,
+        }
+    }
+
+    /// This handle, recording every query and certificate to `rec` (the
+    /// record run of the lock); a replay handle does not record.
+    pub fn recording(self, rec: Arc<Recorder>) -> Z3 {
+        Z3 {
+            record: self.bin.is_some().then_some(rec),
+            ..self
+        }
+    }
+
+    /// The lock this handle replays, if it is a replay handle.
+    pub(crate) fn replaying(&self) -> Option<&Replay> {
+        self.lock.as_deref()
+    }
+
+    /// The recorder this handle writes to, if it records.
+    pub(crate) fn recorder(&self) -> Option<&Recorder> {
+        self.record.as_deref()
     }
 
     /// Run `script` with the resource limit `rlimit` (the only way the
     /// crate runs the solver: every run has an rlimit, so a run is the same
     /// on every host, `crate::cert_cache`); an error when Z3 reports one,
-    /// reaches the hang guard or does not exit cleanly.
+    /// reaches the hang guard or does not exit cleanly, and on a replay
+    /// handle, which has no solver.
     pub fn run_for(&self, script: &str, rlimit: u64) -> Result<Answer, String> {
+        let Some(bin) = &self.bin else {
+            return Err(format!(
+                "a replay of {} runs no solver",
+                crate::cert_lock::PATH
+            ));
+        };
         let start = Instant::now();
         let mut child = Command::new("nice")
             .args(["-n", "19"])
-            .arg(&self.bin)
+            .arg(bin)
             .args(["-smt2", "-in"])
             .arg(format!("rlimit={rlimit}"))
             .arg(format!("-T:{HANG_SECS}"))
@@ -159,7 +212,7 @@ impl Z3 {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("{}: {e}", self.bin.display()))?;
+            .map_err(|e| format!("{}: {e}", bin.display()))?;
         let mut stdin = child.stdin.take().ok_or("no stdin")?;
         // the rlimit each check spent, after its answer
         let query = script.replace("(check-sat)\n", "(check-sat)\n(get-info :rlimit)\n");
@@ -217,7 +270,11 @@ mod tests {
         let script = format!("#!/bin/sh\ncat > /dev/null\nprintf '{out}'\nexit {code}\n");
         std::fs::write(&bin, script).expect("the script");
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        Z3 { bin }
+        Z3 {
+            bin: Some(bin),
+            lock: None,
+            record: None,
+        }
     }
 
     /// A run that does not end well is an error, so no cache keeps it

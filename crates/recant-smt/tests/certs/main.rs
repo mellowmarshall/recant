@@ -27,6 +27,7 @@ mod backend_memory_sim_near;
 mod backend_memory_stop;
 mod backend_split;
 mod cache;
+mod cert_lock;
 mod checker;
 mod clauses;
 mod constant;

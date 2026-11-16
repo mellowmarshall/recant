@@ -13,7 +13,11 @@
 //! entry edge, `shift_in_loop` stated one iteration too short) are not
 //! proved by either certificate.
 
-use crate::support::{demangled, gaps_lifted, suite, z3};
+use crate::support::{demangled, gaps_lifted, replay, solver, suite};
+use recant_smt::solver::Z3;
+
+/// The target of the IR these tests read: the host's, x86-64.
+const HOST: &str = "x86_64";
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Claim, Outcome};
 use recant_smt::llvm_ir::{self, Arg, Func, Kind, Term};
@@ -190,8 +194,8 @@ fn the_bound_inside_an_unrolled_loop_is_the_structural_checks_summary_lemma() {
 }
 
 /// Is `c` proved (its lemmas included)?
-fn proved(c: &cert::Certificate) -> (Outcome, u64, f64) {
-    let v = cert::prove(&z3(), c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
+fn proved(z3: &Z3, c: &cert::Certificate) -> (Outcome, u64, f64) {
+    let v = cert::prove(z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
     (v.outcome, v.rlimit, v.secs)
 }
 
@@ -200,9 +204,25 @@ fn proved(c: &cert::Certificate) -> (Outcome, u64, f64) {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn in_place_loops_inside_unrolled_ones_prove_in_lift_sim() {
+    in_place_loops_inside_unrolled_ones_prove_in_lift_sim_body(&solver(
+        "lift_sim_tops::in_place_loops_inside_unrolled_ones_prove_in_lift_sim",
+        HOST,
+    ));
+}
+
+/// [`in_place_loops_inside_unrolled_ones_prove_in_lift_sim`] on the recorded answers of `certs.lock`, with no solver.
+#[test]
+#[ignore = "tier2"]
+fn tier2_lift_sim_tops_in_place_loops_replay() {
+    let _budget = recant_meter::budget!();
+    in_place_loops_inside_unrolled_ones_prove_in_lift_sim_body(&replay());
+}
+
+/// The body of [`in_place_loops_inside_unrolled_ones_prove_in_lift_sim`], with the solver handle `z3`.
+fn in_place_loops_inside_unrolled_ones_prove_in_lift_sim_body(z3: &Z3) {
     for (name, (f, l)) in [("gcd", gcd()), ("shift_in_loop", shift_in_loop())] {
         let c = sim_lift::lift(&f, &l, name).expect("built");
-        let (o, rlimit, secs) = proved(&c);
+        let (o, rlimit, secs) = proved(z3, &c);
         assert_eq!(o, Outcome::Proved, "{name}");
         println!("lift-sim {name}: proved, rlimit {rlimit}, {secs:.1} s");
     }
@@ -222,6 +242,22 @@ fn in_place_loops_inside_unrolled_ones_prove_in_lift_sim() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn gcd_with_v_not_even_on_its_entry_edge_is_not_proved() {
+    gcd_with_v_not_even_on_its_entry_edge_is_not_proved_body(&solver(
+        "lift_sim_tops::gcd_with_v_not_even_on_its_entry_edge_is_not_proved",
+        HOST,
+    ));
+}
+
+/// [`gcd_with_v_not_even_on_its_entry_edge_is_not_proved`] on the recorded answers of `certs.lock`, with no solver.
+#[test]
+#[ignore = "tier2"]
+fn tier2_lift_sim_tops_gcd_near_miss_replays() {
+    let _budget = recant_meter::budget!();
+    gcd_with_v_not_even_on_its_entry_edge_is_not_proved_body(&replay());
+}
+
+/// The body of [`gcd_with_v_not_even_on_its_entry_edge_is_not_proved`], with the solver handle `z3`.
+fn gcd_with_v_not_even_on_its_entry_edge_is_not_proved_body(z3: &Z3) {
     let (mut f, l) = gcd();
     let ins = f
         .blocks
@@ -236,10 +272,10 @@ fn gcd_with_v_not_even_on_its_entry_edge_is_not_proved() {
     *b = a.clone();
     match lift_struct::certificate(&f, &l, "near gcd") {
         Err(e) => println!("lift-struct: refused: {e}"),
-        Ok(c) => assert_ne!(proved(&c).0, Outcome::Proved, "lift-struct"),
+        Ok(c) => assert_ne!(proved(z3, &c).0, Outcome::Proved, "lift-struct"),
     }
     let c = sim_lift::lift(&f, &l, "near gcd").expect("built");
-    let (o, rlimit, _) = proved(&c);
+    let (o, rlimit, _) = proved(z3, &c);
     assert!(matches!(o, Outcome::Refuted(_)), "lift-sim: {o:?}");
     println!("lift-sim: refuted, rlimit {rlimit}");
 }
@@ -250,12 +286,28 @@ fn gcd_with_v_not_even_on_its_entry_edge_is_not_proved() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn shift_in_loop_one_iteration_too_short_is_not_proved() {
+    shift_in_loop_one_iteration_too_short_is_not_proved_body(&solver(
+        "lift_sim_tops::shift_in_loop_one_iteration_too_short_is_not_proved",
+        HOST,
+    ));
+}
+
+/// [`shift_in_loop_one_iteration_too_short_is_not_proved`] on the recorded answers of `certs.lock`, with no solver.
+#[test]
+#[ignore = "tier2"]
+fn tier2_lift_sim_tops_shift_near_miss_replays() {
+    let _budget = recant_meter::budget!();
+    shift_in_loop_one_iteration_too_short_is_not_proved_body(&replay());
+}
+
+/// The body of [`shift_in_loop_one_iteration_too_short_is_not_proved`], with the solver handle `z3`.
+fn shift_in_loop_one_iteration_too_short_is_not_proved_body(z3: &Z3) {
     let (f, mut l) = shift_in_loop();
     l.unrolled[0].times = 3;
     let un = llvm_unroll::by(&f, &l.unrolled).expect("unrolls");
     let b = lift_marks::bound(&llvm_summary::summarized(&un), &un.name).expect("built");
     assert!(
-        matches!(proved(&b).0, Outcome::Refuted(_)),
+        matches!(proved(z3, &b).0, Outcome::Refuted(_)),
         "the bound lemma"
     );
     for (what, c) in [
@@ -270,7 +322,7 @@ fn shift_in_loop_one_iteration_too_short_is_not_proved() {
     ] {
         match c {
             Err(e) => println!("{what}: refused: {e}"),
-            Ok(c) => assert_ne!(proved(&c).0, Outcome::Proved, "{what}"),
+            Ok(c) => assert_ne!(proved(z3, &c).0, Outcome::Proved, "{what}"),
         }
     }
 }

@@ -84,8 +84,10 @@ fn lines_of(ir: &str, at: &str) -> String {
     body.map(|l| format!("{l}\n")).collect()
 }
 
-/// The checker's refusal of `target32_ir::host_zext_i32`.
-const HOST_ZEXT_I32: &str = "this reading does not take (a run-time index?)";
+/// The checker's refusal of `target32_ir::host_zext_i32` (#566: the
+/// gate's name table).
+const HOST_ZEXT_I32: &str =
+    "a local name used at another type than its definition's: `%_5.i` is `i32`, used as `i64`";
 
 /// `count_lengths` reads its index as the `and` (#545): each of the 16
 /// loads of `counts` is at the `i8` value `and i8 %_11, 15`, and the

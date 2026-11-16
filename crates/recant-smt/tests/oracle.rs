@@ -28,6 +28,9 @@
 //! `ORACLE_MUTANTS` (2,000), `ORACLE_SEED` (516) and `ORACLE_WORKERS` (4)
 //! size a run. Its twin runs the same on the kernels fixture's RV32IM
 //! module (#511, `recant-lift-kernels/ir32`) with RV32IM's near misses.
+//! A third test (#566, `oracle/swaps.rs`) holds the name table to LLVM on
+//! every real function both readers take: each swap of two values of
+//! different types is rejected by `llvm-as` and refused by both readers.
 
 #[path = "oracle/canon.rs"]
 mod canon;
@@ -40,6 +43,8 @@ mod grammar_ir;
 mod ir;
 #[path = "oracle/plans.rs"]
 mod plans;
+#[path = "oracle/swaps.rs"]
+mod swaps;
 #[path = "../../recant-lift/tests/support/target32_ir.rs"]
 #[allow(dead_code)] // the other crates' IR serves target32.rs
 mod target32_ir;
@@ -120,18 +125,24 @@ fn reading(r: std::thread::Result<Result<String, String>>) -> String {
     }
 }
 
+/// A lift as the oracle compares it: its program, module, data memory
+/// (the table bytes a lift reads: #516's review, without it a table byte
+/// changed hashed alike), inputs, outputs and panics. The base reading
+/// and every mutant's are this one text (#566: since #565 the base held
+/// the module's `main` alone, so every mutant both readers read was
+/// "another reading").
+fn lifted(l: &recant_lift::Lifted) -> String {
+    format!(
+        "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+        l.program, l.module, l.memory, l.inputs, l.outputs, l.panics
+    )
+}
+
 /// Both readers' readings of `sym` in `text`.
 fn read(text: &str, sym: &str, caps: &[(&str, u32)]) -> (String, String) {
     let lift = std::panic::catch_unwind(|| {
         recant_lift::lift_with(text, sym, caps)
-            .map(|l| {
-                // the data memory too: the table bytes a lift reads (#516's
-                // review: without it a table byte changed hashed alike)
-                format!(
-                    "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
-                    l.program, l.module, l.memory, l.inputs, l.outputs, l.panics
-                )
-            })
+            .map(|l| lifted(&l))
             .map_err(|e| e.to_string())
     });
     let check = std::panic::catch_unwind(|| {
@@ -159,7 +170,7 @@ fn read_gated(
 ) -> (String, String) {
     let lift = reading(std::panic::catch_unwind(|| {
         recant_lift::lift_with_gated(lift_gated, sym, caps)
-            .map(|l| format!("{:?}", l.module.main))
+            .map(|l| lifted(&l))
             .map_err(|e| e.to_string())
     }));
     let checker = reading(std::panic::catch_unwind(|| {
@@ -368,6 +379,41 @@ fn opt_in_rustc_llvm_and_both_readers_agree_on_mutated_rv32im_modules() {
     let near = target32_ir::near_misses32().into_iter();
     let near = near.map(|nm| (nm.what.to_string(), nm.ir)).collect();
     agree(target32_ir::KERNELS32, near);
+}
+
+/// The name table against LLVM (#566, `oracle/swaps.rs`): on both
+/// targets, `llvm-as` accepts every real module as rustc wrote it, and
+/// rejects every swap of two values of different types in each line of
+/// every real function both readers take (2,180 swaps of 136 functions on
+/// x86-64, 2,695 of 141 on RV32IM); both readers refuse each at the gate.
+/// `ORACLE_WORKERS` (4) threads.
+#[test]
+#[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
+fn opt_in_rustc_llvm_rejects_every_swap_and_both_readers_refuse_it() {
+    let Some(tools) = tools() else {
+        println!(
+            "skipped: no llvm-as and llvm-dis beside rustc's target-libdir (rustup component add llvm-tools)"
+        );
+        return;
+    };
+    let workers = std::env::var("ORACLE_WORKERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4);
+    for target in [
+        recant_lift::llvm::HOST_TARGET,
+        recant_lift::llvm::RUSTC_TARGET,
+    ] {
+        let irs = swaps::real_ir(target);
+        let (functions, n, failures) = swaps::check(&tools.0, &irs, workers);
+        println!("{target}: {functions} functions both readers take, {n} swaps");
+        // at most 10 lines of a refusal (PLAYBOOK §1.1)
+        for f in failures.iter().take(10) {
+            println!("FAIL {f}");
+        }
+        assert!(failures.is_empty(), "{target}: {} failures", failures.len());
+        assert!(functions >= 130 && n >= 2_000, "{target}: {functions}, {n}");
+    }
 }
 
 /// The oracle on module `text` (the kernels fixture, rustc's), its near

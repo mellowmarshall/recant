@@ -186,7 +186,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_every_line_mutant_is_refused_by_both_gates_or_read_alike",
-        &[(Lift, 26_000), (LiftIr, 88_000_000), (SmtIr, 93_000_000)],
+        &[(Lift, 25_000), (LiftIr, 93_000_000), (SmtIr, 93_000_000)],
     ),
     (
         "tier2_long_calls_and_a_real_far_jump_run_and_match",

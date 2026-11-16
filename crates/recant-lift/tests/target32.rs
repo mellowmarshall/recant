@@ -600,8 +600,10 @@ fn the_rv32im_table_index_zext_is_part_of_the_access() {
     assert!(!part_of_access(&host_body, "_5.i", Target::X86_64));
 }
 
-/// The lifter's refusal of `target32_ir::host_zext_i32`.
-const HOST_ZEXT_I32: &str = "at a run-time index or of type `[4 x i8]` (`i64 %_5.i`)";
+/// The lifter's refusal of `target32_ir::host_zext_i32` (#566: the gate's
+/// name table).
+const HOST_ZEXT_I32: &str =
+    "a local name used at another type than its definition's: `%_5.i` is `i32`, used as `i64`";
 
 /// The near misses of the `zext` that is part of an access (#545), each
 /// a real line changed in one place (`target32_ir`): `update_block`'s

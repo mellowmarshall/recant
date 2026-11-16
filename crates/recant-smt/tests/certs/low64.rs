@@ -146,7 +146,10 @@ fn the_checker_reads_low_word_values_and_builds_the_certificates() {
 /// The near misses on the checker's reading, rustc's IR with one line
 /// changed: each keeps the first reading's refusal, and the low-word
 /// form's reason follows (this reader reads a 64-bit `lshr`, which the
-/// lifter refuses as it reads it).
+/// lifter refuses as it reads it). A 64-bit value read by a 32-bit `xor`
+/// is IR that LLVM rejects: since #566 the gate's name table refuses it
+/// first (the low-word form's own rule, a value read outside `shl i64` or
+/// `trunc`, stays behind it as that reading's condition).
 #[test]
 fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
     let ir = ir::ir_host();
@@ -164,11 +167,6 @@ fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
             "%notmask = add i64 -1, %1",
             "64-bit instruction `%notmask`",
         ),
-        (
-            "%mask = xor i32 %2, -1",
-            "%mask = xor i32 %notmask, -1",
-            "64-bit value `%notmask` read outside",
-        ),
     ] {
         let e = llvm_ir::read(&edited(ir, at, old, new), &s).expect_err(new);
         assert!(e.contains("i64"), "{new}: {e}");
@@ -177,6 +175,14 @@ fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
             "{why:?} not in {e:?}"
         );
     }
+    let xor = edited(
+        ir,
+        at,
+        "%mask = xor i32 %2, -1",
+        "%mask = xor i32 %notmask, -1",
+    );
+    let e = llvm_ir::read(&xor, &s).expect_err("a 64-bit value read by an `i32` `xor`");
+    assert!(e.contains("a local name used at another type than its definition's: `%notmask` is `i64`, used as `i32`"), "{e}");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../recant-lift-suite/src/lib.rs");
     let suite = ir::compile_crate_host(root.to_str().expect("utf8"), "suite", 0);
     let div = sym(&suite, "suite::arith::fix16_div");
@@ -192,26 +198,25 @@ fn near_misses_of_the_low_word_form_are_refused_by_the_checker() {
 
 /// The near misses that reach the phi and parameter checks on the
 /// checker's reading, each refused by name: a 64-bit phi, a 64-bit value
-/// into an `i32` phi, an `i64` parameter as the shift amount (the lifter
-/// refuses that one as it reads the signature), and a `zext` named `%""`.
+/// into an `i32` phi (IR that LLVM rejects: since #566 the gate's name
+/// table refuses it first), an `i64` parameter as the shift amount (the
+/// lifter refuses that one as it reads the signature), and a `zext` named
+/// `%""`.
 #[test]
 fn near_misses_of_the_phi_and_parameter_checks_are_refused_by_the_checker() {
     let ir = ir::ir_host();
     let s = sym(ir, PATH);
     let wants = [
-        "64-bit phi `%notmask`",
-        "64-bit value `%notmask` read outside",
-        "64-bit parameter `%n`",
+        format!("{REFUSED}64-bit phi `%notmask`"),
+        "a local name used at another type than its definition's: `%notmask` is `i64`, used as `i32`".to_string(),
+        format!("{REFUSED}64-bit parameter `%n`"),
     ];
     for ((what, text), want) in crate::support::low64_ir::phi_and_param(ir)
         .into_iter()
         .zip(wants)
     {
         let e = llvm_ir::read(&text, &s).expect_err(what);
-        assert!(
-            e.contains(&format!("{REFUSED}{want}")),
-            "{what}: {want:?} not in {e:?}"
-        );
+        assert!(e.contains(&want), "{what}: {want:?} not in {e:?}");
     }
     // `%""` is no name of the alphabet: the gate refuses it by name (#509)
     let e = llvm_ir::read(&crate::support::low64_ir::unnamed(ir), &s).expect_err("unnamed");

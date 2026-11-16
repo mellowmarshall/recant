@@ -1,0 +1,84 @@
+//! The name table (#566) on the trusted side (`llvm_gate_names`, written
+//! apart from the lifter's): a local name is defined once in its function
+//! and used only at the type of its definition. The kernels fixture's IR
+//! with one line changed (`tests/support/names_ir.rs`) is refused by name
+//! by the checker; real lines that use a name before its definition, and
+//! real `define` lines whose attributes hold other type words, are read.
+
+#[path = "../../../recant-lift/tests/support/names_ir.rs"]
+mod names_ir;
+
+// `names_ir` reads `edit` and `grammar_ir` through `super::`
+use crate::grammar::{grammar_ir, symbol};
+use crate::support::{edit, ir};
+use recant_smt::lift_struct;
+use recant_smt::llvm_ir;
+
+/// Each near miss: the checker reads the function as rustc wrote it, and
+/// refuses it changed, at the gate, by the rule, the name and both types.
+#[test]
+fn a_name_at_another_type_twice_or_undefined_is_refused_by_the_checker() {
+    let ir = ir::ir_host();
+    let misses = names_ir::near_misses(ir);
+    assert_eq!(misses.len(), 9);
+    for nm in misses {
+        let sym = symbol(ir, nm.at);
+        assert!(
+            llvm_ir::read(ir, &sym).is_ok(),
+            "{}: as rustc wrote it",
+            nm.what
+        );
+        match llvm_ir::read(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: read", nm.what),
+            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+}
+
+/// #566's finding on main: `crc32_step` with its `select`'s condition
+/// swapped for the `i32` `%0` was read by both readers and lifted (the
+/// condition a whole word), and the structural check passed the lift with
+/// a certificate byte for byte the original's (`lift-sim` and `lift`
+/// refused to build). Now both gates refuse that text, so no lift of it
+/// and no certificate exist; the text as rustc wrote it still reads,
+/// lifts and passes the structural check.
+#[test]
+fn the_ill_typed_select_of_crc32_step_has_no_lift_and_no_certificate() {
+    let ir = ir::ir_host();
+    let nm = names_ir::near_misses(ir).remove(0);
+    assert!(nm.what.contains("finding"), "{}", nm.what);
+    let sym = symbol(ir, nm.at);
+    let f = llvm_ir::read(ir, &sym).expect("rustc's text reads");
+    let l = recant_lift::lift(ir, &sym).expect("rustc's text lifts");
+    assert!(lift_struct::check(&f, &l).is_ok(), "rustc's text passes");
+    let e = llvm_ir::read(&nm.ir, &sym).expect_err("the checker refuses");
+    assert!(e.contains(nm.want), "{e}");
+    let e = recant_lift::lift(&nm.ir, &sym).expect_err("the lifter refuses");
+    assert!(e.to_string().contains(nm.want), "{e}");
+}
+
+/// A name used on a line before the line that defines it: the checker
+/// reads the function.
+#[test]
+fn a_use_before_its_definition_in_line_order_is_read_by_the_checker() {
+    let ir = ir::ir_host();
+    for (what, at, used, defined) in names_ir::LATER {
+        let lines = names_ir::lines(ir, at);
+        let find = |part: &str| lines.iter().position(|l| l.contains(part));
+        let (u, d) = (find(used).expect(used), find(defined).expect(defined));
+        assert!(u < d, "{what}: the use comes first");
+        let got = llvm_ir::read(ir, &symbol(ir, at));
+        assert!(got.is_ok(), "{what}: {:?}", got.err());
+    }
+}
+
+/// `define` lines whose attributes hold other type words: the checker
+/// reads each function.
+#[test]
+fn a_parameter_has_the_type_of_its_first_word() {
+    let ir = ir::ir_host();
+    for (what, at, caps) in names_ir::DEFINES {
+        let got = llvm_ir::read_with(ir, &symbol(ir, at), caps);
+        assert!(got.is_ok(), "{what}: {:?}", got.err());
+    }
+}

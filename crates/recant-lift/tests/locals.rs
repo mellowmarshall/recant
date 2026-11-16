@@ -256,17 +256,17 @@ fn tier2_near_misses_of_local_arrays_and_copies_are_refused() {
 }
 
 /// v17 (#503's re-check): the entry label named `counter:` beside the
-/// parameter `%counter` lifts, and right (labels and values are apart in
-/// the lifter's reading); only the checker's rule of one name refuses it
-/// (recant-smt `one_name_is_defined_once_in_the_checkers_reading`).
+/// parameter `%counter`. LLVM has one namespace for labels and values, so
+/// it rejects the text; the lifter lifted it (labels and values apart in
+/// its reading) until #566, whose name table refuses it by name, as the
+/// checker's does (recant-smt `one_name_is_defined_once_in_the_checkers_reading`).
 #[test]
-fn a_label_named_as_a_parameter_lifts_right() {
+fn a_label_named_as_a_parameter_is_refused_by_name() {
     let path = PATHS[1];
     let [v17, ..] = locals_ir::names_twice(ir_of("kernels"));
-    let l = recant_lift::lift(&v17, path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    for (key, counter, nonce) in inputs().into_iter().take(3) {
-        check(&l, &key, counter, &nonce);
-    }
+    let e = recant_lift::lift(&v17, path).expect_err("v17");
+    let want = "a local name defined twice in the function: `%counter`";
+    assert!(e.to_string().contains(want), "{path}: {e}");
 }
 
 /// The last copy into a word is the one a copy out moves (#503's review):

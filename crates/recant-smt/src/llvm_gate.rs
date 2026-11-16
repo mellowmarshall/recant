@@ -287,8 +287,10 @@ pub(crate) fn shapeless(line: &str, names: &[&str], target: Target) -> String {
 
 /// The gate of the function whose lines are `lines` (the first is line
 /// `first`, 1-based: the `define` line, up to its `}`) in module `ir` of
-/// `target`: each line a production ([`gate`]), then the module lines they
-/// depend on (`crate::llvm_gate_module::check`). `Err`: the line and why.
+/// `target`: each line a production ([`gate`]), each local name at the
+/// type of its one definition (`crate::llvm_gate_names`, #566), then the
+/// module lines they depend on (`crate::llvm_gate_module::check`). `Err`:
+/// the line and why.
 pub(crate) fn function(
     ir: &str,
     first: usize,
@@ -300,6 +302,7 @@ pub(crate) fn function(
         let g = crate::llvm_tail::text(raw).and_then(|t| gate(t, target));
         read.push(g.map_err(|e| format!("line {n}: {e}"))?);
     }
+    crate::llvm_gate_names::check(first, &read)?;
     crate::llvm_gate_module::check(ir, &read, target)
 }
 

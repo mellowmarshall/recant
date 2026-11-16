@@ -49,6 +49,7 @@ it).
 | `llvm_gate`, `llvm_gate_define`, `llvm_gate_int`, `llvm_gate_mem`, `llvm_gate_flow` | The allow list of every function the checker reads: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens; written apart from the lifter's `gate` (#503, #509) |
 | `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
 | `llvm_gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and attribute group are one production (#509) |
+| `llvm_gate_names` | The type of each local name (#566): defined once in its function, used only at the type of its definition (a label where a block goes); written apart from the lifter's `gate_names` |
 | `llvm_target` | The checker's targets (#511), apart from the lifter's: x86-64 and RV32IM, a module's target from its one layout line (a triple, when there is one, the same target's), and from it the `usize` type of a slice length, a panic's index, a `getelementptr` index and a copy's length and intrinsic; both little-endian |
 | `llvm_gate_touched` | #503's narrower shapes, for a function `llvm_alloca` rewrites |
 | `llvm_tail` | A line's tail as LLVM's grammar reads it: the comment cut outside quoted strings, attachments alone after the instruction, else the line refused (#503) |
@@ -4021,16 +4022,63 @@ Slice of #51 (#498's follow-up). Three items of #500.
   and the token near misses to LLVM's meaning and structure; a lift's
   reading there holds its data memory, so a table byte changed (the
   review's r7_byte0) is read otherwise by both readers.
-  What these do not check: a name's type against its definition (IR
-  LLVM's parser rejects passes that way), and the lines the checker never
-  reads (another function's body, metadata). `tests/certs/grammar.rs`:
-  the 17 near misses of `recant-lift/tests/support/grammar_ir.rs` and the
-  13 of `text_ir.rs` (the review's three, the forbidden bytes, the line
-  kinds, the layout, a second `define`), each refused by name, and
-  every line of the 31 kernels functions both readers take changed by one
-  token (14,317 line mutants), each refused by both gates or read alike by
-  both readers (a flag or an attribute dropped), or IR LLVM rejects (two
-  values of different types swapped), which the checker never panics on.
+  What these do not check: the lines the checker never reads (another
+  function's body, metadata); each name's type is the name table's
+  (below). `tests/certs/grammar.rs`: the 17 near misses of
+  `recant-lift/tests/support/grammar_ir.rs` and the 13 of `text_ir.rs`
+  (the review's three, the forbidden bytes, the line kinds, the layout, a
+  second `define`), each refused by name, and every line of the 31
+  kernels functions both readers take changed by one token (14,317 line
+  mutants, 606 of them two values of different types swapped), each
+  refused by both gates or read alike by both readers (a flag or an
+  attribute dropped).
+- **The type of each name (`llvm_gate_names`, #566, trusted).** After
+  every line of a function is a production, and before its module lines,
+  each local name must be defined once in the function and used only at
+  the type of its definition. LLVM's parser rejects every other text;
+  before #566 the checker read it, and #566 found on main that the lifter
+  then lifted it and the structural check passed the lift: `crc32_step`
+  with its `select`'s condition swapped for the `i32` `%0` was lifted
+  with the condition a whole word, and its `lift-struct` certificate was
+  byte for byte the original's (the `lift-sim` and `lift` encoders
+  refused to build, by width). Of the swaps of two values of different
+  types in a line of a real function both readers take, the lifter
+  lifted 223 of 2,180 on x86-64 (177 passed the structural check) and
+  227 of 2,695 on RV32IM (181 passed); the checker read 1,334 and 1,179.
+  The table, in two passes over the gated lines (a loop's `phi` uses a
+  value defined later): (1) the definitions: each parameter at its first
+  word (its attributes may name other types: `sret([N x i8])`, `range(iK
+  …)`), each label as `label`, each `%v =` at its production's result
+  type (`icmp` `i1`; `getelementptr`, `alloca` `ptr`; `insertvalue` `{
+  i32, i32 }`; a cast the type after `to`; `select` its second type
+  word; an intrinsic call the type before the callee; `binary`, `load`,
+  `phi` the first type word); (2) the uses: each local name at the type
+  word nearest before it on its line, a `phi`'s block slot (`, %b ]`) a
+  `label`; an operand with no type word of its own has, by its
+  production, the type of the one before it. Globals (each a `ptr`, which
+  no production takes where another type goes) and constants (typed by
+  the productions) need no entry. Refusals, each naming the line and the
+  name: `a local name used at another type than its definition's: `%x`
+  is `i1`, used as `i32``; `a local name defined twice in the function:
+  `%x`` (a label and a value of one name too: one namespace); `a local
+  name with no definition in the function: `%x` (used as `i32`)`. The
+  reading's own rule of one name (`llvm_names`) stays behind it, for the
+  names a reading makes (a two-word group's). What the rule guarantees
+  to every later part of the checker: each local operand the reader
+  reads has the type its definition states. Not covered (no name is used
+  at another type): two names of one type swapped (another program, which
+  LLVM accepts), and the `ret` type against the result type (the
+  reader's signature rule refuses `ret i8` in an `i32` function).
+  Evidence: no real function of the 912 x86-64 and 900 RV32IM is refused
+  (with and without debug info), and each reading, the lifter's reading
+  and each lifted program are byte for byte main's; the opt-in
+  `tests/oracle.rs` test `opt_in_rustc_llvm_rejects_every_swap_and_both_readers_refuse_it`
+  has `llvm-as` reject each of the 2,180 and 2,695 swaps, and both readers
+  refuse each at the gate. Trusted lines (`scripts/lint/size.py`):
+  `llvm_gate_names.rs` 0 to 110 (new), `llvm_gate.rs` 336 to 337: 111 trusted lines added.
+  Tests: `tests/certs/names.rs` (the near misses of
+  `recant-lift/tests/support/names_ir.rs`, the agreements, and the
+  ill-typed `crc32_step` with no lift and no certificate).
 - **Names by LLVM's rule for quotes (`llvm_tail::names`, #503's third
   re-check).** A `"` opens a name only right after `%` or `@`; the name
   closes at the next `"`. In a function `llvm_alloca` rewrites, any other

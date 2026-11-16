@@ -61,15 +61,15 @@ fn near_misses_of_the_line_grammar_are_refused() {
 /// Every line of the three functions the near misses change
 /// (`initial_state`, `quarter_round`, `rounding_divide_by_pot`), with a
 /// token appended, a token dropped, a value swapped for a constant
-/// expression, or the next instruction on its line: refused by the gate,
-/// or (a token dropped) a line of an allowed shape that reads as edited:
-/// a flag or an attribute of the production's explicit set, which the
-/// reader reads by token, or the entry block's label (LLVM then numbers
-/// the block, and so does the lifter). A `define` line whose symbol is
-/// changed names no function. Values of two types swapped give IR that
-/// LLVM rejects (a name used at another type than its definition's); the
-/// checker's twin reads those, and runs both readers on every function of
-/// the fixture that both take.
+/// expression, two values of different types swapped, or the next
+/// instruction on its line: refused by the gate, or (a token dropped) a
+/// line of an allowed shape that reads as edited: a flag or an attribute
+/// of the production's explicit set, which the reader reads by token, or
+/// the entry block's label (LLVM then numbers the block, and so does the
+/// lifter). A `define` line whose symbol is changed names no function.
+/// Two values of different types swapped (IR that LLVM rejects) are
+/// refused by the gate's name table (#566). The checker's twin runs both
+/// readers on every function of the fixture that both take.
 #[test]
 fn every_line_mutant_of_a_lift_is_refused_or_reads_as_edited() {
     let ir = ir::ir_host();
@@ -88,10 +88,7 @@ fn every_line_mutant_of_a_lift_is_refused_or_reads_as_edited() {
     for sym in &syms {
         let (module, at) = small(ir, sym);
         assert!(lift(&module, sym).is_ok(), "{sym} alone");
-        for m in line_mutants(&module, at)
-            .into_iter()
-            .filter(|m| m.edit != Edit::Swap)
-        {
+        for m in line_mutants(&module, at) {
             n += 1;
             let what = format!("{sym} {:?} `{}`", m.edit, m.text);
             match lift(&with_line(&module, m.line, &m.text), sym) {
@@ -121,9 +118,12 @@ fn every_line_mutant_of_a_lift_is_refused_or_reads_as_edited() {
 }
 
 /// A `phi` whose incoming value and block are swapped (`[ %bb, %v ]`, IR
-/// that LLVM rejects): the gate takes it (two local tokens), and the
-/// lifter refuses it by name, with no panic (#516: the in-place walk
-/// indexed the blocks by `%v` and panicked, `inplace.rs:296`).
+/// that LLVM rejects): the lifter refuses it by name, with no panic
+/// (#516: the in-place walk indexed the blocks by `%v` and panicked,
+/// `inplace.rs:296`). Since #566 the gate's name table refuses it first
+/// (a label used as an `i32`); the walk's own refusal (`which names no
+/// block`) stays behind it so that the walk never indexes by a name that
+/// is no block.
 #[test]
 fn a_phi_from_a_value_is_refused_by_name() {
     let ir = ir::ir_host();
@@ -138,7 +138,8 @@ fn a_phi_from_a_value_is_refused_by_name() {
     let sym = symbol(ir, at);
     assert!(lift(ir, &sym).is_ok(), "{at} as rustc wrote it");
     let e = lift(&swapped, &sym).expect_err("the swapped phi");
-    assert!(e.to_string().contains("which names no block"), "{e}");
+    let want = "a local name used at another type than its definition's: `%bb5.preheader.new` is `label`, used as `i32`";
+    assert!(e.to_string().contains(want), "{e}");
 }
 
 /// The older rules behind the gate that #516 keeps, each reached by a

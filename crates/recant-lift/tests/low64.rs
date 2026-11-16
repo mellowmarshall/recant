@@ -208,9 +208,12 @@ fn the_64_bit_shl_steps_give_the_low_word_of_the_shift() {
 
 /// The near misses, rustc's IR with one line changed (each refusal keeps
 /// the first reading's `type `i64``, then the low-word check's reason):
-/// the high word read (`lshr`), an `i64` `add`, a 64-bit value read by a
-/// 32-bit `xor`, and `fix16_div`'s loop shift `%3 = shl i32 %bit, 1` as
-/// its low-word `i64` steps in the loop. The real program lifts.
+/// the high word read (`lshr`), an `i64` `add`, and `fix16_div`'s loop
+/// shift `%3 = shl i32 %bit, 1` as its low-word `i64` steps in the loop.
+/// A 64-bit value read by a 32-bit `xor` is IR that LLVM rejects: since
+/// #566 the gate's name table refuses it first (the low-word check's rule
+/// of a value read outside `shl i64` or `trunc` stays behind it as that
+/// reading's own condition). The real program lifts.
 #[test]
 fn near_misses_of_the_low_word_form_are_refused() {
     let (ir, path) = &copies()[1];
@@ -223,11 +226,6 @@ fn near_misses_of_the_low_word_form_are_refused() {
             "%notmask = add i64 -1, %1",
             Some("64-bit instruction `%notmask`"),
         ),
-        (
-            "%mask = xor i32 %2, -1",
-            "%mask = xor i32 %notmask, -1",
-            Some("64-bit value `%notmask` read outside"),
-        ),
     ] {
         let c = refusal(&edited(ir, at, old, new), path);
         assert!(c.starts_with("type `i64`"), "{new}: {c}");
@@ -236,6 +234,14 @@ fn near_misses_of_the_low_word_form_are_refused() {
             None => assert!(!c.contains("low-word"), "{new}: {c}"),
         }
     }
+    let xor = edited(
+        ir,
+        at,
+        "%mask = xor i32 %2, -1",
+        "%mask = xor i32 %notmask, -1",
+    );
+    let c = refusal(&xor, path);
+    assert!(c.contains("a local name used at another type than its definition's: `%notmask` is `i64`, used as `i32`"), "{c}");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../recant-lift-suite/src/lib.rs");
     let suite = &ir::compile_crate_host(root.to_str().expect("utf8"), "suite", 0);
     let low = "%w3 = zext i32 %bit.sroa.0.031 to i64\n  %s3 = shl i64 %w3, 1\n  %3 = trunc i64 %s3 to i32";
@@ -250,8 +256,9 @@ fn near_misses_of_the_low_word_form_are_refused() {
 }
 
 /// The near misses that reach the phi checks, which both readers name: a
-/// 64-bit phi (a diamond on the guard), and a 64-bit value into an `i32`
-/// phi. An `i64` parameter (the shift amount) is refused as the lifter
+/// 64-bit phi (a diamond on the guard); a 64-bit value into an `i32` phi
+/// is IR that LLVM rejects, which since #566 the gate's name table
+/// refuses first. An `i64` parameter (the shift amount) is refused as the lifter
 /// reads the signature (`type i64`), so its low-word check of a parameter,
 /// and of a return word, is not reached; the checker's is
 /// (`tests/certs/low64.rs`).
@@ -262,11 +269,7 @@ fn near_misses_of_the_phi_and_parameter_checks_are_refused() {
     let c = refusal(&phi64.1, path);
     assert!(c.contains("64-bit `phi` `%notmask`"), "{}: {c}", phi64.0);
     let c = refusal(&phi32.1, path);
-    assert!(
-        c.contains("64-bit value `%notmask` read outside"),
-        "{}: {c}",
-        phi32.0
-    );
+    assert!(c.contains("a local name used at another type than its definition's: `%notmask` is `i64`, used as `i32`"), "{}: {c}", phi32.0);
     let c = refusal(&param.1, path);
     assert!(
         c.starts_with("type `i64`") && !c.contains("low-word"),

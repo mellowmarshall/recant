@@ -65,6 +65,7 @@ mod low64;
 mod lower;
 mod lower_memory;
 mod mem_reader;
+mod names;
 mod optimized;
 mod pisa;
 mod proofs;

@@ -193,7 +193,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_pointer_iterator_slices_read_and_refuse_near_misses_by_name",
-        &[(Query, 130_000_000), (Lift, 3_300)],
+        &[(Query, 180_000_000), (Lift, 3_300)],
     ),
     (
         "tier2_simulation_queries_are_built_and_the_same_on_every_build",

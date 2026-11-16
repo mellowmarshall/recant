@@ -230,9 +230,8 @@ fn refuse_with(
 }
 
 pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, Lifted)>) {
-    let all = make_all();
     // a wrong rule cited
-    refuse(&all, "rule cited", &|l| {
+    refuse(&make_all(), "rule cited", &|l| {
         let Some((k, _)) = l.rules.iter().find(|(_, r)| **r == "add") else {
             return false;
         };
@@ -241,7 +240,7 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
     });
     // wrong operands: the two operands of a binary expression swapped
     // where they differ (`a - b` as `b - a`)
-    refuse(&all, "operands swapped", &|l| {
+    refuse(&make_all(), "operands swapped", &|l| {
         first_update(l, &|e| match &mut e.kind {
             ExprKind::Bin(BinOp::And, a, _) => match &mut a.kind {
                 ExprKind::Bin(BinOp::Sub, x, y) if x != y => {
@@ -254,7 +253,7 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
         })
     });
     // a literal off by one
-    refuse(&all, "literal + 1", &|l| {
+    refuse(&make_all(), "literal + 1", &|l| {
         first_update(l, &|e| match &mut e.kind {
             ExprKind::Bin(_, _, b) => match &mut b.kind {
                 ExprKind::Lit(k) if *k > 1 && *k < 0xffff => {
@@ -267,12 +266,12 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
         })
     });
     // the uncompute half dropped a statement
-    refuse(&all, "uncompute short", &|l| {
+    refuse(&make_all(), "uncompute short", &|l| {
         let b = &mut l.program.procs[0].body;
         b.len() > 3 && b.pop().is_some()
     });
     // the copy of the result reads another word
-    refuse(&all, "out reads 0", &|l| {
+    refuse(&make_all(), "out reads 0", &|l| {
         let b = &mut l.program.procs[0].body;
         let n = b.len() / 2;
         match &mut b[n].kind {
@@ -285,7 +284,7 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
     });
     // a value's ancilla the same as another's (the first two values in
     // distinct variables: values updated in place share one)
-    refuse(&all, "shared ancilla", &|l| {
+    refuse(&make_all(), "shared ancilla", &|l| {
         let vs: Vec<(String, String)> = l.values.clone().into_iter().collect();
         let Some((a, vb)) = vs
             .iter()
@@ -298,7 +297,7 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
     });
     // an update in place with another operator (#258): `+=` as `-=`,
     // `rotl=` as `rotr=` (a Bennett write is always `^=`)
-    refuse(&all, "in-place operator", &|l| {
+    refuse(&make_all(), "in-place operator", &|l| {
         let n = l.program.procs[0].body.len() / 2;
         let c = &mut l.program.procs[0].body[..n];
         let Some(op) = c.iter_mut().find_map(|s| match &mut s.kind {
@@ -320,7 +319,7 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
     // a live predecessor overwritten (#258): the first Bennett `t ^= x +
     // e` whose operand's variable `x` is read again later, made the update
     // `x += e`, the value's later reads renamed to `x`
-    refuse_in(&all, "live predecessor", "was updated", &|_, l| {
+    refuse_in(&make_all(), "live predecessor", "was updated", &|_, l| {
         let n = l.program.procs[0].body.len() / 2;
         let program = l.program.clone();
         let body = &mut l.program.procs[0].body;

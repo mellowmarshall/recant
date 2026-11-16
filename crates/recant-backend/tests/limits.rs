@@ -290,12 +290,12 @@ fn link_offset(c: &Compiled) -> i64 {
 }
 
 fn check_link_offset_limit(dense: bool) {
-    let base = compiled(
-        "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  skip\n",
-        |_| {},
-    )
-    .expect("compiles");
     if dense {
+        let base = compiled(
+            "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  skip\n",
+            |_| {},
+        )
+        .expect("compiles");
         let k = (32767 - link_offset(&base)) as usize;
         let pre = format!(
             "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {}\n",
@@ -378,12 +378,8 @@ fn check_procedure_too_far(make_fill: fn(usize) -> String) {
         let at = |l: String| i64::from(c.program.labels[&l]);
         at(callee.exit()) - at(callee.entry())
     };
-    let base = compiled(
-        "x y\nprocedure p\n  skip\nprocedure main\n  call p\n",
-        |_| {},
-    )
-    .expect("compiles");
-    let n = (32767 - len(&base)) as usize;
+    let one = compiled(&src(1), |_| {}).expect("compiles");
+    let n = (32767 - len(&one) + 1) as usize;
     let c = compiled(&src(n), |_| {}).expect("compiles at the limit");
     assert_eq!(len(&c), 32767);
     let err = compiled(&src(n + 1), |_| {}).unwrap_err();

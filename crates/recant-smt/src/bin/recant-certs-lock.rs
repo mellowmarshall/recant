@@ -13,12 +13,13 @@
 //!   every query asked of the solver anew with no cache; fails unless the
 //!   rows are LOCK's, byte for byte. The one check of the recorded
 //!   outputs themselves.
-//! - `recant-certs-lock LOCK --check` (no solver, no certificate built, no
-//!   test run): LOCK parses, is in its order and form, is of this checker
-//!   and solver pin, its rows keep the rules, and its tests are the
-//!   recorded tests (`cert_lock::RECORDED`, #564). Its reproduction from
-//!   the source is Tier 2's: `tier2_audit_reproduces_certs_lock` and
-//!   `tier2_lift_sim_tops_reproduces_certs_lock`.
+//! - `recant-certs-lock LOCK --check` (no solver): LOCK parses, is in its
+//!   order and form, is of this checker and solver pin, its rows keep the
+//!   rules, and its tests are the recorded tests (`cert_lock::RECORDED`,
+//!   #564); then its reproduction from the source (#571, PLAYBOOK §4):
+//!   the two budgeted Tier 2 tests `tier2_audit_reproduces_certs_lock`
+//!   and `tier2_lift_sim_tops_reproduces_certs_lock`, run through
+//!   `runlog` under a hang guard ([`reproduce`]).
 //! - `recant-certs-lock LOCK` (the umbrella's write form): with the pinned
 //!   Z3, `write LOCK`; with no Z3 it writes nothing, says so in one line,
 //!   and checks LOCK as `--check` does (its exit). scripts/generate/all.sh
@@ -66,6 +67,9 @@ const SUITES: &[(&str, &[&str])] = &[
 /// cold `verify` asks every query anew, 2,526 s for both suites (#556),
 /// so 7,200 s is far past it; its expiry is a refusal, never a lock.
 const SUITE_TIMEOUT_SECS: u32 = 7200;
+
+/// The hang guard of the reproduction that `--check` runs, in seconds.
+const REPRODUCE_TIMEOUT_SECS: u32 = 600;
 
 /// The directory of the tool's full logs: `certs-lock/` beside its binary
 /// (`target/debug/certs-lock/`), kept after the run.
@@ -230,8 +234,55 @@ fn check(lock: &Path, only: bool) -> Result<bool, String> {
             &bad,
             &format!("write the lock again with Z3: {WRITE}"),
         );
+        return Ok(false);
     }
-    Ok(bad.is_empty())
+    // `--check` proves the rows current too (#571, PLAYBOOK §4)
+    if only { reproduce(lock) } else { Ok(true) }
+}
+
+/// The reproduction of the lock's rows with no solver, as `--check` runs
+/// it (#571, PLAYBOOK §4): the two budgeted Tier 2 tests that record the
+/// rows again from a replay and compare them with the lock
+/// (`tier2_audit_reproduces_certs_lock`,
+/// `tier2_lift_sim_tops_reproduces_certs_lock`), through `runlog` under
+/// the hang guard [`REPRODUCE_TIMEOUT_SECS`]. So the bodies run under
+/// their `recant_meter` budgets here as in Tier 2 (PLAYBOOK §15). Those
+/// tests read the repository's lock ([`PATH`]), so only that file is
+/// reproduced.
+fn reproduce(lock: &Path) -> Result<bool, String> {
+    let real = |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
+    if real(lock)? != real(Path::new(PATH))? {
+        return Err(format!(
+            "the reproduction reads {PATH}, so only {PATH} can be checked, not {}",
+            lock.display()
+        ));
+    }
+    println!(
+        "recant-certs-lock: the reproduction of {PATH} with no solver: 2 budgeted Tier 2 tests through runlog --name certs-lock-reproduce (hang guard {REPRODUCE_TIMEOUT_SECS} s)"
+    );
+    let status = Command::new("runlog")
+        .args(["--name", "certs-lock-reproduce", "--", "timeout"])
+        .arg(REPRODUCE_TIMEOUT_SECS.to_string())
+        .args(["cargo", "test", "--locked", "-p", "recant-smt"])
+        .args(["--test", "backend_audit", "--test", "certs", "--"])
+        .args(["--ignored", "tier2_audit_reproduces_certs_lock"])
+        .arg("tier2_lift_sim_tops_reproduces_certs_lock")
+        .env_remove("RECANT_CERT_LOCK")
+        .status()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                "runlog is not on PATH: the reproduction runs through it (PLAYBOOK §1.1)"
+                    .to_string()
+            }
+            _ => format!("runlog: {e}"),
+        })?;
+    if !status.success() {
+        eprintln!(
+            "recant-certs-lock: {PATH} is not reproduced (exit {:?}): its rows are not what the recorded bodies record now, or a body fails on its answers; the log is the one runlog names above; write the lock again with Z3: {WRITE}",
+            status.code()
+        );
+    }
+    Ok(status.success())
 }
 
 fn git(args: &[&str]) -> Result<(bool, String), String> {

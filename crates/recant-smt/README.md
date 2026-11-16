@@ -4677,17 +4677,22 @@ and writes nothing.
   (the cache answers what it holds, the solver the rest) and writes the
   lock. It refuses to write when a recorded test fails, when the rows
   break a rule (below), or when a query's answer is an error.
-- `certs.lock --check` (no solver, no certificate built, no test run,
-  about a second; `scripts/generate/all.sh --check` runs it): the lock
-  parses, is sorted and in its form, is of this checker version and
+- `certs.lock --check` (no solver; `scripts/generate/all.sh --check`
+  runs it): first the rules, with no certificate built (about a second):
+  the lock parses, is sorted and in its form, is of this checker version and
   solver pin, and keeps the rules (`cert_lock_rules`): every named row
   exists and every query row is named; each certificate's status follows
   from the outputs of the queries its decision read, and from its lemmas'
   and parts' statuses; one query at one rlimit has one status; the
   audit's rule, no function of a test with `lift-struct` proved and
   `lift-sim` refuted, or the reverse; and every certificate row's test is
-  one of `RECORDED`, each with a row (#564). It does not reproduce the
-  rows: Tier 2 does (above).
+  one of `RECORDED`, each with a row (#564). Then the reproduction of
+  the rows (#571, PLAYBOOK §4): it runs the 2 budgeted Tier 2 tests
+  above through `runlog` (`--name certs-lock-reproduce`, a hang guard of
+  600 s), so the bodies run under their work budgets there too; a lock
+  that is not what the bodies record now fails `--check`. On a ship the
+  2 tests so run twice, in Tier 2 and in the `generations` gate (about
+  15 s of test time more, with the binaries built).
 - `certs.lock` (the umbrella's write form, `scripts/generate/all.sh`
   with no `--check`): with the pinned Z3 (`solver::Z3::from_env`), the
   same as `write` (21 s on a warm cache). With no Z3 it writes nothing,

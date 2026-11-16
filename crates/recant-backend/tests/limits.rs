@@ -295,7 +295,7 @@ fn check_link_offset_limit(dense: bool) {
         |_| {},
     )
     .expect("compiles");
-    let target = if dense {
+    if dense {
         let k = (32767 - link_offset(&base)) as usize;
         let pre = format!(
             "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {}\n",
@@ -336,7 +336,6 @@ fn check_link_offset_limit(dense: bool) {
                 Outcome::Done(vec![0, 0])
             );
         }
-        return;
     } else {
         exact_limit(
             "link",
@@ -352,8 +351,7 @@ fn check_link_offset_limit(dense: bool) {
             &[0, 0],
             |n| vec![n as u32, 1],
         );
-    };
-    let _ = target;
+    }
 }
 
 #[test]

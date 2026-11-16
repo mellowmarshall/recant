@@ -87,13 +87,7 @@ fn every_rule_the_lifter_names_is_in_the_table() {
     assert_eq!(names.len(), RULES.len(), "one rule per name");
 }
 
-/// The first function whose program has a statement `pick` changes, the
-/// changed copy refused by the check.
-
-/// [`refuse`], each refusal's message holding `why`.
-
-/// [`refuse_with`] on the functions `all`, where `change` may change the
-/// reading of the function too.
+/// A lifted function's modified copy refused by the check when `change` returns true.
 pub(super) fn refuse_in(
     all: &[(String, Func, Lifted)],
     what: &str,
@@ -115,14 +109,6 @@ pub(super) fn refuse_in(
     }
     assert!(tried > 0, "{what}: no function to change");
 }
-
-/// The uncompute half rebuilt from the (changed) compute half.
-
-/// `body` with every read of variable `from` reading `to`.
-
-/// Does a statement of `body` read variable `x`?
-
-/// The expression of the first top-level `x ^= e` whose `e` `pick` changes.
 
 #[test]
 #[ignore = "tier2"]

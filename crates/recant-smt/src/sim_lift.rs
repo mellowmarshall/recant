@@ -65,8 +65,11 @@ use crate::llvm_low64::Fact;
 use crate::llvm_walk::walk;
 use crate::rmir_segment;
 use crate::sim_invert::{Mirror, mirrored};
+use crate::sim_lift_bound::Bound;
+use crate::sim_lift_even::{EVEN_CLAIM, even, evens};
 use crate::sim_lift_mem::{Data, LOADS_CLAIM, STORES_CLAIM};
-use crate::smtlib::{Script, Sort, and, app, eq, extract, lit, not, or, zext};
+use crate::sim_lift_relation::{facts, related, word32};
+use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or, zext};
 use recant_lift::relation::{Header, Holds};
 use recant_lift::{Contract, Lifted};
 use recant_mir::ir::{BinOp, Expr, Label, Link, Proc};
@@ -105,7 +108,7 @@ pub fn lift_with(
         ));
     }
     // the loops the lifter states it unrolled, unrolled by the checker
-    let unrolled = crate::llvm_unroll::by(f, &l.unrolled).map_err(refused)?;
+    let (read, unrolled) = (f, crate::llvm_unroll::by(f, &l.unrolled).map_err(refused)?);
     let f = &unrolled;
     crate::cert_lift::io_rule(f, &crate::cert_lift::Io::of(l), l.module.vars.len())
         .map_err(refused)?;
@@ -144,6 +147,8 @@ pub fn lift_with(
         cuts: HashSet::new(),
         heads: BTreeSet::new(),
         bounded: false,
+        whole_oob: false,
+        bound_lemma: None,
         bounds,
         inputs: Vec::new(),
         pre: mem.as_ref().map(|d| d.pre.clone()).unwrap_or_default(),
@@ -185,7 +190,10 @@ pub fn lift_with(
         q.heads.insert(block);
         q.tops.push((top, block, h));
     }
-    q.bound(&mut s)?;
+    if q.tops.iter().any(|(_, b, h)| !evens(f, *b, h).is_empty()) {
+        s.comment(EVEN_CLAIM);
+    }
+    q.bound(&mut s, read)?;
     q.segment(&mut s, None)?;
     for j in 0..q.tops.len() {
         q.segment(&mut s, Some(j))?;
@@ -218,7 +226,8 @@ pub fn lift_with(
     for (n, t) in &q.pre {
         s.assert_named(n, t);
     }
-    let lemmas = crate::rmir_div::used(&mut s, div);
+    let mut lemmas = crate::rmir_div::used(&mut s, div);
+    lemmas.extend(q.bound_lemma.take());
     let mut premises = s.clone();
     premises.assert_named("every_segment_can_run", &and(&q.runs));
     if let Some(mut stepped) =
@@ -272,6 +281,10 @@ struct Query<'q> {
     /// The bound of the unrolled loops is one claim on the whole LLVM
     /// function (`bound`), not a claim of each segment.
     bounded: bool,
+    /// That claim says no run reaches an access out of its array.
+    whole_oob: bool,
+    /// The bound as the summarized function's lemma (`crate::sim_lift_bound`).
+    bound_lemma: Option<Certificate>,
     bounds: HashMap<String, Fact>,
     inputs: Vec<String>,
     pre: Vec<(String, String)>,
@@ -335,27 +348,24 @@ impl Query<'_> {
         Ok(value(&x, "false", p.width))
     }
 
-    /// The bound of the unrolled loops as one claim: the whole LLVM
-    /// function, from its entry with its own free parameters and its own
-    /// preconditions, never goes past an unrolling the lifter states. A
-    /// segment from an iteration's top knows nothing of the iterations
-    /// before it, so it could not show this; with it, a segment need only
-    /// show that the R-MIR run stops nowhere but where the LLVM run goes
-    /// past the unrolling. Only for a function whose loops are all
-    /// unrolled (the whole function is then acyclic); otherwise each
-    /// segment claims the bound.
-    fn bound(&mut self, s: &mut Script) -> Result<(), LiftError> {
-        if self.l.unrolled.is_empty() || !self.l.headers.iter().all(|h| h.iteration.is_some()) {
-            return Ok(());
-        }
-        let r = crate::llvm_walk::encode_poison(s, self.f, "b")
-            .map_err(|e| LiftError::Refused(format!("the bound: {e}")))?;
-        self.inputs.extend(r.params.iter().cloned());
-        self.pre.extend(r.pre);
-        self.claims.push(not(&r.beyond));
-        self.claims.push(not(&r.panic));
-        if !self.f.slices.is_empty() && self.mem.is_some() {
-            self.claims.push(not(&r.oob));
+    /// The bound of the unrolled loops as one claim
+    /// ([`crate::sim_lift_bound`]): in the query on the whole function when
+    /// it is acyclic, or the summarized function's lemma; with it, a
+    /// segment need only show that the R-MIR run stops nowhere but where
+    /// the LLVM run goes past the unrolling. Otherwise each segment claims
+    /// the bound.
+    fn bound(&mut self, s: &mut Script, read: &Func) -> Result<(), LiftError> {
+        let b = crate::sim_lift_bound::of(s, read, self.f, self.l, self.mem.is_some())
+            .map_err(LiftError::Refused)?;
+        match b {
+            Bound::Segments => return Ok(()),
+            Bound::Whole(w) => {
+                self.inputs.extend(w.inputs);
+                self.pre.extend(w.pre);
+                self.claims.extend(w.claims);
+                self.whole_oob = w.oob;
+            }
+            Bound::Summary(c) => self.bound_lemma = Some(c),
         }
         self.bounded = true;
         Ok(())
@@ -439,6 +449,8 @@ impl Query<'_> {
                 assumed.push(app("=>", &[&first, &zero]));
                 assumed.push(app("=>", &[&not(&first), &not(&zero)]));
                 assumed.extend(facts(h, &env));
+                // a phi even at the top: claimed at every arrival below
+                assumed.extend(even(&evens(self.f, block, h), &env));
                 // the iteration this segment runs is at most the
                 // (2^32 - 1)-th: its count after it is not 0 again
                 self.pre.push((
@@ -478,7 +490,7 @@ impl Query<'_> {
         // claim on the whole function (then the R-MIR run may stop only
         // where the LLVM run goes past it), or by each segment
         let beyond = or(&llvm.beyond);
-        let slice_bounded = self.bounded && !self.f.slices.is_empty() && self.mem.is_some();
+        let slice_bounded = self.whole_oob;
         let seg_oob = or(&llvm.oob);
         let mut claims = match (self.bounded, slice_bounded) {
             (true, true) => vec![or(&[beyond, seg_oob.clone(), not(&seg.stops)])],
@@ -530,6 +542,10 @@ impl Query<'_> {
                         &related(h, ws, &a.env, count.as_deref(), &self.bounds),
                     ],
                 ));
+                let ev = even(&evens(self.f, *block, h), &a.env);
+                if !ev.is_empty() {
+                    claims.push(app("=>", &[&both, &and(&ev)]));
+                }
                 // the memory there is one the loop's segment starts from
                 if let Some(m) = self
                     .mem
@@ -587,54 +603,4 @@ impl Query<'_> {
         self.runs.push(assumed);
         Ok(())
     }
-}
-
-/// The facts of `h` on the LLVM values `env`: each branch the path took.
-fn facts(h: &Header, env: &HashMap<String, V>) -> Vec<String> {
-    h.facts
-        .iter()
-        .map(|(n, b)| match env.get(n) {
-            Some(v) => eq(&v.bits, &lit(v.w, u64::from(*b))),
-            None => "false".to_string(),
-        })
-        .collect()
-}
-
-/// A `Bool`: the R-MIR `words` are the store `h` states on the LLVM values
-/// `env`, the loop's counter `count` (none: no count is right there).
-fn word32(v: &V) -> String {
-    if v.w > 32 {
-        extract(31, 0, &v.bits)
-    } else {
-        zext(32 - v.w, &v.bits)
-    }
-}
-
-fn related(
-    h: &Header,
-    words: &[String],
-    env: &HashMap<String, V>,
-    count: Option<&str>,
-    bounds: &HashMap<String, Fact>,
-) -> String {
-    let mut out = facts(h, env);
-    for (x, w) in h.holds.iter().zip(words) {
-        out.push(match x {
-            Holds::Value(n) => match env.get(n) {
-                Some(v) if v.w > 32 => match bounds.get(n) {
-                    Some(&Fact::Below(m)) => and(&[
-                        eq(&zext(32, w), &v.bits),
-                        app("bvule", &[&v.bits, &lit(v.w, u64::from(m))]),
-                    ]),
-                    Some(Fact::Low) | None => "false".to_string(),
-                },
-                Some(v) => eq(w, &zext(32 - v.w, &v.bits)),
-                None => "false".to_string(),
-            },
-            Holds::Zero => eq(w, &lit(32, 0)),
-            Holds::Count => count.map_or_else(|| "false".to_string(), |c| eq(w, c)),
-            Holds::Any => "true".to_string(),
-        });
-    }
-    and(&out)
 }

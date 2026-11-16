@@ -59,9 +59,9 @@ pub fn reproduce(binary: &str, bodies: &[Body]) {
                 let rec =
                     Recorder::new(&dir, name, target, false).unwrap_or_else(|e| panic!("{e}"));
                 let z3 = Z3::replay_recording(replay.clone(), std::sync::Arc::new(rec));
-                let run = recant_meter::carry(move || body(&z3));
                 let t = std::thread::Builder::new().name(name.to_string());
-                (*name, t.spawn_scoped(s, run).expect("a thread"))
+                let h = t.spawn_scoped(s, recant_meter::carry(move || body(&z3)));
+                (*name, h.expect("a thread"))
             })
             .collect();
         runs.into_iter()

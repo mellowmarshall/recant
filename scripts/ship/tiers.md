@@ -87,4 +87,18 @@ place of §15's seconds:
   runs in no Tier 1 or Tier 2 test; its work is bounded by its `rlimit`
   in the opt-in solver suite. Tier 1 tests that are not heavy have no
   budget.
-- **Wall time, for information only** (2026-11-05, host logan-MS-7C56, `CPUQuota=400%`, after the build step): Tier 1 52.6 s, Tier 2 69.2 s.
+- **Tier 1 growth rule (#526).** Any new Tier 1 test that takes more than
+  2.5 reference seconds needs a `recant_meter` budget (in
+  [budgets.rs](../../crates/recant-meter/src/budgets.rs)) and a stated
+  reason in its PR to stay in Tier 1 rather than moving to `tier2_` with
+  a cheaper Tier 1 representative. Because host speed varies by 2x to 3x
+  across days, turn a local wall measurement into CI-10318 reference
+  seconds using `f = size_today / 26.17` (today's `recant-backend --test
+  size` on the base commit divided by CI job 10318's 26.17 s in the same
+  hour) or per-binary scaling against CI job 10318 (`tier1-20261114T183153Z`
+  = 293.36 s sum / 297 s wall; `tier2-20261114T183651Z` = 206.61 s).
+- **Wall time, for information only** (2026-11-15, host logan-MS-7C56,
+  `--test-threads=6`, after the build step, `f = 5.23 / 26.17 = 0.200`):
+  on `origin/main` (`48a2687`) Tier 1 97.56 s / Tier 2 82.88 s; after
+  #526 Tier 1 47.77 s (109.32 CI-10318 ref s) / Tier 2 132.32 s
+  (329.87 CI-10318 ref s scaled by Tier 2's 2.493x CI/main factor).

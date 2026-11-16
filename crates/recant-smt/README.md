@@ -4262,6 +4262,10 @@ proves; this was a gap of RV32IM only.
   `target32_zext::the_rv32im_zext_of_a_mask_is_read_with_its_mask` (no
   solver): the `and` not taken (only `lshr`); the rule on `sext` in
   place of `zext`.
+- **Removed in #545.** After #545 an RV32IM `zext` whose every use is an
+  access index is part of the access, so `count_lengths`' index is the
+  `and` itself and no lifted line reads a `zext` of a mask: the special
+  reading is gone (the section of #545 below).
 
 ## The checker's trip fold on RV32IM (#540)
 
@@ -4344,3 +4348,66 @@ target"). The certificates do not move:
   suites prove the host's programs of both.
 - **Left** (#525): the certificate suites on RV32IM's programs, as twins
   or moved.
+
+## The `zext` that is part of an access on RV32IM (#545)
+
+Slice of #51 (an item of #525, found in #543). On x86-64 the memory
+reading reads `%i = zext iK %b to i64` that a `getelementptr` takes as
+its index as part of the access: the index is `%b` of `K` bits, and the
+`zext` is no instruction of the reading. On RV32IM the same access is
+`%i = zext iK %b to i32`, then `getelementptr ..., i32 %i`, and the
+`zext` was an instruction (#511), matched by `lift-rule zext`.
+
+- **The rule** (`llvm_index_zext`, trusted, called by `llvm_mem`). On a
+  32-bit target a `zext ... to i32` is read as part of the access when
+  every use of it is an access index: each line of the function that
+  names the value, but its definition, is a `getelementptr` whose
+  operands name it only as an index operand of the index type (`i32
+  %i`), never in the type or the base, and at least one line does. Any
+  other use (a `phi`, a call such as a panic's argument, a store, an
+  `icmp`, arithmetic) keeps it an instruction. A name in quotes is never
+  read so; a `sext` is read as before. Why it is sound: each access the
+  `zext` feeds reads `base + zext(%b)`, LLVM's own address, and no other
+  line reads `%i`. The lifter reads the same rule apart (recant-lift
+  `index_zext`), with no code shared.
+- **The bound lemma** (`lift_load`): the index is `%b`, read on its own
+  definition, as on x86-64. The special reading of a `zext` of a mask
+  (#540, `defined_index`) is removed: `count_lengths`' index is now the
+  `and` itself, and the lemma reads `b0 & 15`, below the 16 words of
+  `counts`. A `zext` with another use is the definition, read on a free
+  operand: below `2^K`, as the lifter bounds it.
+- **Trusted lines** (by `scripts/lint/size.py`): `llvm_index_zext.rs` +46
+  (new), `llvm_mem.rs` +2 (500 → 502), `lift_load.rs` −22 (221 → 199):
+  +26 in all.
+- **Which certificates change**: those of the 10 changed RV32IM lifts
+  (`crc32::update_block` and `crc32::checksum_table` in workloads,
+  kernels and arrays; `aes128::sub_bytes_table` and
+  `huffman::count_lengths` in workloads and arrays): 34 queries
+  (`lift-struct`, `lift-sim`, `lift-mem`, `lift`). Each `lift-struct`
+  has one lemma fewer (`lift-rule zext`). No x86-64 query changes, and
+  the queries of the other 141 RV32IM lifts are byte-identical. The
+  RV32IM queries of `update_block`, `sub_bytes_table` and
+  `count_lengths` are now byte-equal to their x86-64 queries.
+- **Proofs** (Z3, the shared cache; rlimit 0 is a kept answer): every
+  certificate of the 10 that is built proves, with all 173 of its
+  lemmas. `lift-struct` is a kept answer for all 10.
+  `update_block`: `lift-sim` 61,158, `lift-mem` 5,638, `lift` 12,044.
+  `checksum_table`: lemmas `lift-bound` 25,427 and `slice load bound`
+  25,395, `lift-mem` 5,908 (its `lift` is not built, a loop with no cut
+  point, as on main). `sub_bytes_table`: `lift-sim` 518,407, `lift-mem`
+  11,254, `lift` 544,517. `count_lengths`: `lift-sim` 511,523 (in the
+  suite's form with its store cases, 6,145,538), `lift-mem` 19,932,
+  `lift` 94,799; the arrays copy is a kept answer in the suite.
+- **Near misses** (`tests/certs/target32_zext.rs`, the lifter's
+  `target32_ir`): `count_lengths`' index with a second use stays a
+  `zext`, read on a free byte, and its bound lemma is refuted
+  (`lb0 = 16`, rlimit 429); the mask 16 is refuted (`lb0 = 16`, rlimit
+  265); as rustc wrote it the lemma proves (rlimit 124). `update_block`
+  with a second use of its first `zext` (an `icmp`; a panic's argument)
+  keeps that `zext`, and the structural certificate builds against the
+  lifter's lift; a `sext` index is read as before, and its bound lemma
+  is refuted (`lb0 = 4294967168`, rlimit 460); the host's `zext` to
+  `i32` is refused as before.
+- **Mutants**, each killed by a Tier 1 test (no solver): the uses check
+  dropped; the 32-bit check dropped (the host's `zext` to `i32` is then
+  read); the index width one too high.

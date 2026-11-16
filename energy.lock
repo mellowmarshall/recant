@@ -11,7 +11,7 @@ crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds load_words 0 0 0
 crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds main 841813590064 0 549755813936 0 32 17179869189 contract 2008 0 1328 0 32 45
 crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds store_words 0 0 0 0 16 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block load_words 0 0 0 0 8 1
-crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block main 81 0 113 0 24 5
+crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block main 65 0 97 0 24 5
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block store_words 0 0 0 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_byte main 109 0 173 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32_byte main 109 0 173 0 0 1

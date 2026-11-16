@@ -67,6 +67,7 @@ mod llvm_gate_module;
 mod llvm_gate_text;
 mod llvm_gate_touched;
 mod llvm_gate_words;
+pub mod llvm_index_zext;
 pub mod llvm_int;
 mod llvm_int_walk;
 pub mod llvm_ir;

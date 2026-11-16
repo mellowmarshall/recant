@@ -30,8 +30,10 @@
 //! length: on the reading of the instruction that defines it, its
 //! operands free (or on free bits of its width, for a parameter or a phi;
 //! a phi of constants as one of them, `crate::lift_load_phi`, #539; or on
-//! the constant). On RV32IM a `zext` of an `and` or `lshr` by a constant
-//! is read with that instruction under it (#540), as the lifter bounds it. So the index word of every run that reaches the
+//! the constant). On RV32IM a `zext` to `i32` whose every use is an access
+//! index is part of the access (#545), so the index is its operand, as on
+//! x86-64; a `zext` with another use is read on a free operand. So the
+//! index word of every run that reaches the
 //! load and has no undefined behaviour is below the length: the LLVM load
 //! reads inside its array, which the reading's `select` stands for, and
 //! the MXOR's address `base + x0` is below `base + len <= msize` (the
@@ -173,7 +175,7 @@ pub(crate) fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
             "a constant".to_string(),
             llvm_bv::value(&lit(from, *k), "false", from),
         ),
-        (Arg::Local(_), Some(d)) => defined_index(&mut s, f, d)?,
+        (Arg::Local(_), Some(d)) => defined_index(&mut s, d)?,
         (Arg::Local(n), None) => match crate::lift_load_phi::constants(&mut s, f, n, from) {
             Some(v) => ("a `phi` of constants".to_string(), v),
             None => {
@@ -207,41 +209,17 @@ pub(crate) fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
 }
 
 /// The reading of index definition `d` for the bound lemma, with what it
-/// reads: `d` on free operands ([`defined`]), except a `zext` whose
-/// operand is an `and` or an `lshr` by a constant (#540). On RV32IM the
-/// index is the `i32` word itself, so a `zext i8 (and x, 15) to i32`
-/// is the definition, and on free operands it is only below `2^8`. The
-/// lifter keeps the mask's bound through the `zext` (recant-lift
-/// `memory`, its `maxes`): here the masking instruction is read too, on
-/// free operands, and the `zext` on its value. Each is LLVM's own
-/// semantics ([`llvm_bv::inst`]), so the reading adds only true premises.
-/// On x86-64 the `zext` to `i64` is part of the access, and the
-/// definition is the `and` itself: nothing changes there.
-fn defined_index(s: &mut Script, f: &Func, d: &Ins) -> Result<(String, V), String> {
-    let mask = match &d.kind {
-        Kind::Cast {
-            op, a: Arg::Local(x), ..
-        } if op == "zext" => f
-            .blocks
-            .iter()
-            .flat_map(|b| &b.insts)
-            .find(|e| e.name.as_deref() == Some(x.as_str()))
-            .filter(|e| {
-                matches!(&e.kind, Kind::Bin { op, b: Arg::Int(_), .. } if op == "and" || op == "lshr")
-            }),
-        _ => None,
-    };
+/// reads: `d` on free operands ([`defined`]). On RV32IM a `zext` to `i32`
+/// whose every use is an access index is part of the access (#545,
+/// [`crate::llvm_index_zext`]), so the definition read is its operand's,
+/// as on x86-64: `count_lengths`' `and i8 %_11, 15` is bounded at 15 by
+/// its own reading. A `zext` with another use is the definition, read on
+/// a free operand: below `2^K`, as the lifter bounds it (recant-lift
+/// `memory`). The special reading of a `zext` of a mask (#540) is gone:
+/// no lifted line needs it.
+fn defined_index(s: &mut Script, d: &Ins) -> Result<(String, V), String> {
     let rule = lift_rules::matched(d)?.rule.name;
-    let Some(e) = mask else {
-        return Ok((format!("its definition `{rule}`"), defined(s, d)?));
-    };
-    let masked = defined(s, e)?;
-    let mut z = d.clone();
-    rename_operands(&mut z.kind);
-    z.name = Some("z".into());
-    let v = llvm_bv::inst(s, &HashMap::from([("a0".to_string(), masked)]), &z)?;
-    let inner = lift_rules::matched(e)?.rule.name;
-    Ok((format!("its definition `{rule}` of `{inner}`"), v))
+    Ok((format!("its definition `{rule}`"), defined(s, d)?))
 }
 
 /// The reading of instruction `d` on free operands (bits and poison).

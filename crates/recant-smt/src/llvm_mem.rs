@@ -62,9 +62,12 @@
 //! (`crate::llvm_walk`'s `oob`), and the structural check proves it by a
 //! lemma on the index's definition (`crate::lift_load`). Any other
 //! run-time index, a step that is not the load's width and a `sext` index
-//! are refused. A store at a run-time index is [`crate::llvm_store`]'s
+//! are refused. On a 32-bit target the index type is `i32`, and a `zext`
+//! to `i32` whose every use is an index is read the same way
+//! ([`crate::llvm_index_zext`], #545). A store at a run-time index is [`crate::llvm_store`]'s
 //! (#387).
 
+use crate::llvm_index_zext::part_of_access;
 use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top, width};
 use crate::llvm_target::Target;
 use crate::smtlib::{Script, Sort, app, eq, lit};
@@ -200,7 +203,8 @@ pub(crate) struct Reader<'a> {
     ir: &'a str,
     /// The function's own lines (its `getelementptr`s).
     body: &'a str,
-    /// Each `zext` to `i64`: its operand and that operand's width.
+    /// Each `zext` read as an index (to `i64`, or to `i32`, #545): its
+    /// operand and that operand's width.
     index: HashMap<String, (Arg, u32)>,
     /// Each pointer at a run-time index: array, the byte offset it steps
     /// from, its step in bytes, index, index width.
@@ -258,12 +262,13 @@ impl<'a> Reader<'a> {
     }
 
     /// The run-time index `%k` of a `getelementptr` and its width: on
-    /// x86-64 a `zext` to `i64` read as one; on a 32-bit target (#511) the
-    /// word `%k` itself.
+    /// x86-64 a `zext` to `i64` read as one; on a 32-bit target a `zext`
+    /// to `i32` read as one ([`crate::llvm_index_zext`], #545), else (#511)
+    /// the word `%k` itself.
     fn index_of(&self, k: &str) -> Option<(Arg, u32)> {
-        match self.target.map(Target::bits) {
-            Some(32) => Some((Arg::Local(k.to_string()), 32)),
-            _ => self.index.get(k).cloned(),
+        match (self.index.get(k), self.target.map(Target::bits)) {
+            (None, Some(32)) => Some((Arg::Local(k.to_string()), 32)),
+            (at, _) => at.cloned(),
         }
     }
 
@@ -378,11 +383,12 @@ impl<'a> Reader<'a> {
     ) -> Result<bool, String> {
         match op {
             "zext"
-                if tail.trim_end().ends_with(" to i64")
+                if (tail.trim_end().ends_with(" to i64")
                     && self.target.map(Target::bits) == Some(64)
-                    && name.is_some_and(|n| self.gep_reads(n)) =>
+                    && name.is_some_and(|n| self.gep_reads(n)))
+                    || part_of_access(self.body, name, tail, self.target) =>
             {
-                let src = tail.trim_end().trim_end_matches(" to i64");
+                let (src, _) = tail.trim_end().rsplit_once(" to ").ok_or("zext type")?;
                 let src = src.strip_prefix("nneg ").unwrap_or(src).trim();
                 let (ty, v) = src.split_once(' ').ok_or("zext operand")?;
                 let w = width(ty)?;

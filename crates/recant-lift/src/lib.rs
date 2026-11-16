@@ -17,6 +17,7 @@ pub(crate) mod gate_text;
 pub(crate) mod gate_touched;
 pub(crate) mod gate_words;
 pub(crate) mod index_phi;
+pub mod index_zext;
 pub mod inplace;
 pub(crate) mod lex;
 pub(crate) mod lex_line;

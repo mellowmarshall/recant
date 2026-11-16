@@ -5,9 +5,9 @@
 //! reader form, a certificate or a pipeline stage name. Both readers take
 //! both. Pinned here, with no solver: the functions that lift on each
 //! target, per fixture crate and per workloads module the tests compile as
-//! a crate; and the statistics on both targets of the 18 functions whose
+//! a crate; and the statistics on both targets of the 16 functions whose
 //! programs differ between them in their statistics (of the 146 that lift
-//! on both, 106 are byte-identical and 11 differ in names or in the memory
+//! on both, 106 are byte-identical and 13 differ in names or in the memory
 //! map only). Each crate is compiled at test time by the toolchain's
 //! rustc, so a default that is not RV32IM fails here.
 
@@ -74,18 +74,22 @@ const HOST_LIFTS: [(&str, usize); 12] = [
 /// ancillas, compute steps, R-MIR instructions.
 type Stats = [usize; 4];
 
-/// The 18 functions whose statistics differ between the targets: crate,
+/// The 16 functions whose statistics differ between the targets: crate,
 /// a part of the `define` line, the statistics on the host and on the
 /// default target. The causes, from the lines: x86-64's LLVM unrolls a
 /// loop (by 2 in `adler32`, by 4 in `crc32c_word`, by 8 with remainder
-/// loops in `ops_loops`, wholly in `qr_rounds_a`, `wrong_bound` and
-/// `count_lengths`) where RV32IM keeps it and the lifter unrolls or folds
-/// it; on RV32IM a table's `i32` index is an instruction (`update_block`,
-/// `sub_bytes_table`, `checksum_table`, `checksum`, `store_index`,
-/// `lookup`); `srem i64` is `sdiv`, `mul` and `sub` (`wrap_angle`), and
+/// loops in `ops_loops`, with 3 table lookups in `checksum_table`, wholly
+/// in `qr_rounds_a`, `wrong_bound` and `count_lengths`) where RV32IM keeps
+/// it and the lifter unrolls or folds it; on RV32IM a table's `i32` index
+/// is an instruction (`checksum`, `store_index`, `lookup`); since #545 a `zext` to `i32` whose only use
+/// is an access index is part of the access, as the host's `zext` to
+/// `i64` (`update_block` and `sub_bytes_table` left this table: their
+/// statistics are now the host's, and `checksum_table`'s and
+/// `count_lengths`' fell: 84, 92, 217 to 76, 84, 201 and 48, 80, 272 to
+/// the host's 32, 64, 240, one LLVM instruction more); `srem i64` is `sdiv`, `mul` and `sub` (`wrap_angle`), and
 /// `urem i32` by a value is `udiv`, `mul` and `sub` (`ops_divide`); a
 /// branch is a `select` (`ops_signed`, `ops_unsigned`).
-const DIFFER: [(&str, &str, Stats, Stats); 18] = [
+const DIFFER: [(&str, &str, Stats, Stats); 16] = [
     (
         "kernels",
         "7kernels10ops_signed(",
@@ -118,15 +122,9 @@ const DIFFER: [(&str, &str, Stats, Stats); 18] = [
     ),
     (
         "kernels",
-        "7kernels5crc3212update_block(",
-        [72, 32, 32, 81],
-        [72, 40, 40, 97],
-    ),
-    (
-        "kernels",
         "7kernels5crc3214checksum_table(",
         [57, 86, 91, 223],
-        [21, 84, 92, 217],
+        [21, 76, 84, 201],
     ),
     (
         "kernels",
@@ -172,15 +170,9 @@ const DIFFER: [(&str, &str, Stats, Stats); 18] = [
     ),
     (
         "arrays",
-        "6arrays6aes12815sub_bytes_table(",
-        [96, 16, 0, 48],
-        [96, 32, 16, 80],
-    ),
-    (
-        "arrays",
         "6arrays7huffman13count_lengths(",
         [128, 32, 64, 240],
-        [129, 48, 80, 272],
+        [129, 32, 64, 240],
     ),
     (
         "arrays",
@@ -337,7 +329,7 @@ fn the_host_lifts_per_crate() {
     assert_eq!(counts(false), HOST_LIFTS);
 }
 
-/// The 18 functions whose statistics differ, on both targets side by side.
+/// The 16 functions whose statistics differ, on both targets side by side.
 #[test]
 fn the_functions_that_differ_have_their_statistics_on_both_targets() {
     let stats = |default: bool, krate: &str, at: &str| -> Stats {

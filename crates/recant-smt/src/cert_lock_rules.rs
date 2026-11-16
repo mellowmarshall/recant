@@ -158,12 +158,14 @@ pub fn check(lock: &Lock) -> Vec<String> {
     out
 }
 
+/// The statuses of a function's `lift-struct` and `lift-sim` rows.
+type Pair = (BTreeSet<Status>, BTreeSet<Status>);
+
 /// The audit's rule (#551): each function of a test whose `lift-struct`
 /// certificate is proved and whose `lift-sim` one is refuted, or the
 /// reverse.
 pub fn disagreements(lock: &Lock) -> Vec<String> {
-    let mut by: BTreeMap<(&str, &str, &str), (BTreeSet<Status>, BTreeSet<Status>)> =
-        BTreeMap::new();
+    let mut by: BTreeMap<(&str, &str, &str), Pair> = BTreeMap::new();
     for r in &lock.certs {
         let e = by.entry((&r.test, &r.target, &r.name)).or_default();
         match r.claim.as_str() {

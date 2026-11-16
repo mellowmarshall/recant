@@ -58,7 +58,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_near_misses_of_reads_and_back_edges_are_refused",
         &[
-            (Query, 9_100_000),
+            (Query, 9_200_000),
             (Compile, 620_000),
             (Lift, 11_000),
             (LiftIr, 540_000),

@@ -409,7 +409,12 @@ fn prove_once(
                 cert.inputs.join(" ")
             );
             let model = cache.output(z3, &get, solver::LONG_RLIMIT)?;
-            if let Some(why) = crate::cert_lock::cut_of(&get, &model.stdout) {
+            // a cut row is a replay's only (`crate::cert_lock`): the solver's
+            // own output and the cache's are read whole, as before
+            let cut = z3
+                .replaying()
+                .and_then(|_| crate::cert_lock::cut_of(&get, &model.stdout));
+            if let Some(why) = cut {
                 return Ok(Verdict {
                     outcome: Outcome::Refuted(Cex::cut(why)),
                     secs: time,

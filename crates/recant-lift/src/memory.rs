@@ -66,7 +66,9 @@
 //! the certificates prove it again on the checker's own reading
 //! (recant-smt `llvm_mem`, `lift_load`), and the backend keeps its bounds
 //! guard on the access (its rule omits the guard only on a literal
-//! address). A `zext` or `sext` to `i64` used any other way, a `sext`, a
+//! address). On a 32-bit target the index type is `i32`, and a `zext` to
+//! `i32` whose every use is an index is read the same way
+//! (`crate::index_zext`, #545). A `zext` or `sext` to `i64` used any other way, a `sext`, a
 //! step that is not the load's width, and a run-time index into an array
 //! the function stores at a constant index are refused by name. A store
 //! at a run-time index is `crate::store`'s (#387): its array is written,
@@ -331,17 +333,19 @@ impl<'a> Reading<'a> {
     }
 
     /// The index `%ix` a `getelementptr` reads, before its `zext`, with its
-    /// width and bound: a `zext` to `i64` read as one, or on a 32-bit
-    /// target (#511) the word itself, bounded by its form (`and`, `lshr`,
-    /// `zext`, or a `phi` by `crate::index_phi`, #539) or by nothing.
+    /// width and bound: a `zext` to `i64` read as one; on a 32-bit target
+    /// a `zext` to `i32` read as one (`crate::index_zext`, #545), else
+    /// (#511) the word itself, bounded by its form (`and`, `lshr`, a
+    /// `zext` below `2^K`, or a `phi` by `crate::index_phi`, #539) or by
+    /// nothing.
     fn index(&self, ix: &str, target: crate::target::Target) -> Option<(Operand, u32, u32)> {
         let max = || {
             let phi = || crate::index_phi::bound(self.body, ix);
             self.maxes.get(ix).copied().or_else(phi).unwrap_or(u32::MAX)
         };
-        match target.index_bits() {
-            32 => Some((Operand::Local(ix.into()), 32, max())),
-            _ => self.indexes.get(ix).cloned(),
+        match (self.indexes.get(ix), target.index_bits()) {
+            (None, 32) => Some((Operand::Local(ix.into()), 32, max())),
+            (at, _) => at.cloned(),
         }
     }
 
@@ -550,7 +554,8 @@ impl<'a> Reading<'a> {
             }
             // a word widened to an `i64` index, bounded on its form (the
             // module documentation); its uses must be run-time indexes. On a
-            // 32-bit target a `zext` to `i32` stays a word, its bound kept
+            // 32-bit target the same when every use is one (#545,
+            // `crate::index_zext`); else a word, bounded below `2^K`
             "zext" if rest.trim_end().strip_suffix(r.target.index()).is_some_and(|x| x.ends_with(" to ")) && (r.target.index_bits() == 32 || self.indexes_ptr(&name, r.target)) => {
                 let src = rest.trim_start_matches("nneg ").trim_end().trim_end_matches(r.target.index()).trim_end().trim_end_matches(" to");
                 let (from, x) = r.typed(line, src)?;
@@ -560,8 +565,8 @@ impl<'a> Reading<'a> {
                     Operand::Undef => u32::MAX,
                 }
                 .min(crate::ops::mask(from));
-                if r.target.index_bits() == 32 {
-                    self.maxes.insert(name, max);
+                if r.target.index_bits() == 32 && !crate::index_zext::part_of_access(self.body, &name, r.target) {
+                    self.maxes.insert(name, crate::ops::mask(from));
                     return Ok(false);
                 }
                 self.indexes.insert(name, (x, from, max));

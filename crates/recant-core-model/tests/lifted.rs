@@ -898,9 +898,10 @@ fn tier2_crc32_table_block_on_core_against_baseline_a() {
 }
 
 /// The table kernel's run on the core: PISA-T retired and bytes fed (6
-/// blocks: 114.4 PISA-T per byte, against the step form's 60; 92.1 from
-/// the x86-64 lift before #543, whose table index is no instruction).
-const TABLE_BLOCK_RUN: (u64, usize) = (5_490, 48);
+/// blocks: 92.1 PISA-T per byte, against the step form's 60; the x86-64
+/// lift's count: since #545 the RV32IM table index is part of the access,
+/// as the host's, and no instruction; 114.4 from #543 to #545).
+const TABLE_BLOCK_RUN: (u64, usize) = (4_422, 48);
 
 /// The table kernel on the core against Baseline A's table-driven crc32
 /// per byte, by pick and η as [`STOPPED`]: M as run (clocked, all held),
@@ -909,39 +910,39 @@ const TABLE_BLOCK_RUN: (u64, usize) = (5_490, 48);
 const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
     // stage2-10MHz, η 0.9468
     (
-        (0.0511449, 0.0553818),
-        (0.126127, 0.138937),
-        (0.213355, 0.23103),
+        (0.0634793, 0.0687381),
+        (0.156509, 0.1724),
+        (0.264885, 0.286828),
     ),
     // stage2-10MHz, η 0.9795
     (
-        (0.119213, 0.128338),
-        (0.293256, 0.321722),
-        (0.497306, 0.535372),
+        (0.147963, 0.159288),
+        (0.363786, 0.399078),
+        (0.617415, 0.664675),
     ),
     // stage2-10MHz, η 0.985
     (
-        (0.153595, 0.164867),
-        (0.377359, 0.41314),
-        (0.640733, 0.687757),
+        (0.190636, 0.204627),
+        (0.468046, 0.512393),
+        (0.795483, 0.853864),
     ),
     // stage2-1MHz, η 0.9636
     (
-        (0.0876079, 0.0936076),
-        (0.215499, 0.233294),
-        (0.365464, 0.390492),
+        (0.108736, 0.116183),
+        (0.267394, 0.289467),
+        (0.453731, 0.484803),
     ),
     // stage2-1MHz, η 0.9793
     (
-        (0.132552, 0.140358),
-        (0.325451, 0.348699),
-        (0.552951, 0.585517),
+        (0.164519, 0.174208),
+        (0.403764, 0.432593),
+        (0.686499, 0.726931),
     ),
     // stage2-1MHz, η 0.984
     (
-        (0.156602, 0.165033),
-        (0.384123, 0.409313),
-        (0.653279, 0.688449),
+        (0.194369, 0.204833),
+        (0.476517, 0.507749),
+        (0.811058, 0.854722),
     ),
 ];
 

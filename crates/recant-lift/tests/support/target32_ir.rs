@@ -488,3 +488,91 @@ pub fn no_store(ir: &str) -> String {
         "%unread = add i16 %_0.i, 0",
     )
 }
+
+/// RV32IM's `crc32::update_block` (#545): its first table index, a `zext`
+/// whose only use is the index of the table's `getelementptr`, so both
+/// readers read it as part of the access.
+pub const BLOCK_ZEXT: &str = "%_6.i = zext i8 %_7.narrow.i to i32";
+
+/// The near misses of the `zext` that is part of an access (#545): the
+/// committed RV32IM `crc32::update_block` with its first `zext` given a
+/// second use, each in one place. A second use in an `icmp` (whose value
+/// no line reads), and a second use as the argument of a panic (rustc's
+/// `panic_bounds_check` call of the kernels' `refused_load`, its arguments
+/// changed) behind a guard on `%0`. Both readers keep that `zext` an
+/// instruction, as before #545; the other 7 stay part of their accesses.
+pub fn second_uses32() -> Vec<(&'static str, String)> {
+    let ir = KERNELS32;
+    let call = ir
+        .lines()
+        .find(|l| l.contains("panic_bounds_check(i32 noundef %_6, i32 noundef 16,"))
+        .expect("refused_load's panic")
+        .trim()
+        .replace(
+            "(i32 noundef %_6, i32 noundef 16,",
+            "(i32 noundef %_6.i, i32 noundef 256,",
+        );
+    let lt = format!("{BLOCK_ZEXT}\n  %_6.lt = icmp ult i32 %_6.i, 256");
+    let guard = format!(
+        "%_10.i = lshr i32 %0, 8\n  %_6.ok = icmp sgt i32 %0, -1\n  \
+         br i1 %_6.ok, label %bb1, label %panic\n\npanic:\n  {call}\n  unreachable\n\nbb1:"
+    );
+    vec![
+        (
+            "a second use in an `icmp`",
+            edited(ir, BLOCK, BLOCK_ZEXT, &lt),
+        ),
+        (
+            "a second use as a panic's argument",
+            edited(ir, BLOCK, "%_10.i = lshr i32 %0, 8", &guard),
+        ),
+    ]
+}
+
+/// The near miss of a `sext` index (#545): `crc32::update_block`'s first
+/// `zext` a `sext`. Both readers read it as before: an instruction, the
+/// index bounded by nothing, so the lifter refuses the access and the
+/// checker's bound lemma is refuted.
+pub fn sext_index32() -> NearMiss {
+    let ir = KERNELS32;
+    let sext = BLOCK_ZEXT.replace("zext", "sext");
+    nm(
+        "a `sext` index",
+        BLOCK,
+        edited(ir, BLOCK, BLOCK_ZEXT, &sext),
+        "that the lifter bounds at 4294967295:",
+    )
+}
+
+/// The near miss of the host (#545): the kernels' x86-64
+/// `crc32::update_block` with its first index widened to `i32`, an RV32IM
+/// shape the `getelementptr` reads as `i64`. The rule is a 32-bit
+/// target's: both readers refuse it as before.
+pub fn host_zext_i32(host: &str) -> String {
+    edited(
+        host,
+        BLOCK,
+        "%_5.i = zext i8 %_7.narrow.i to i64",
+        "%_5.i = zext i8 %_7.narrow.i to i32",
+    )
+}
+
+/// The near miss of the bound of a `zext` with another use (#545):
+/// RV32IM's `count_lengths` (in `ir`) with its index `%_0.i4 = zext nneg
+/// i8 %_10 to i32` (of `and i8 %_11, 15`) given a second use in an `icmp`.
+/// It stays an instruction on both readers, bounded below `2^8` on its
+/// form alone, so the access into the 16 words of `counts` is refused by
+/// the lifter by its bound, and the checker's bound lemma is refuted.
+pub fn count_lengths_second_use(ir: &str) -> NearMiss {
+    nm(
+        "the index of `counts` with a second use",
+        COUNT_LENGTHS,
+        edited(
+            ir,
+            COUNT_LENGTHS,
+            "%_0.i4 = zext nneg i8 %_10 to i32",
+            "%_0.i4 = zext nneg i8 %_10 to i32\n  %_0.i4.lt = icmp ult i32 %_0.i4, 16",
+        ),
+        "that the lifter bounds at 255:",
+    )
+}

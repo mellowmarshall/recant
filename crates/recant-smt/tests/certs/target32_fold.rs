@@ -71,7 +71,9 @@ fn folds((head, lines): (String, Vec<(usize, String)>)) -> (Folded, Folded) {
 /// and on every function of the committed RV32IM fixtures, of which they
 /// fold none. The checker reads each copy with the host's signature (16
 /// byte inputs, then the 16 words of `counts`), and builds the structural
-/// certificate against the lifter's lift; it refuses the near misses by
+/// certificate against the lifter's lift (since #545 the index of
+/// `counts` is the `and`, as on the host: no `lift-rule zext` lemma is
+/// left); it refuses the near misses by
 /// name but the step that reads a load, which it reads as before (the
 /// lifter refuses that one by the counter's bound).
 #[test]
@@ -103,14 +105,14 @@ fn both_readers_fold_count_lengths_alike() {
             [
                 "lift-rule store bound",
                 "lift-rule read-modify-write",
-                "lift-rule and",
-                "lift-rule zext"
+                "lift-rule and"
             ]
         );
+        // the index of `counts` is the `and` (#545): no `zext` is left
         assert!(
             st.lemmas[0]
                 .query
-                .contains("store bound below 16 on its definition `zext` of `and`")
+                .contains("store bound below 16 on its definition `and`\n")
         );
     }
     let ir = deflate32();

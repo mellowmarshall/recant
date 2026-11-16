@@ -53,6 +53,7 @@ mod lift_newton;
 mod lift_rotations_cases;
 mod lift_shift;
 mod lift_sim;
+mod lift_sim_tops;
 mod lift_steps;
 mod lift_summary;
 mod lift_trips;

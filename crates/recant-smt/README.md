@@ -4616,8 +4616,18 @@ tests of `tests/certs/lift_sim_tops.rs` (`SUITES` in
 `src/bin/recant-certs-lock.rs`). The format (`cert_lock`'s doc): a `Q` row
 per query (the first 32 hex digits of the SHA-256 of its text, the rlimit
 asked, the output) and a `C` row per certificate (keyed by suite test,
-claim, target, name and ordinal; its query, its status, and the rows its
-status follows from). No query text is in the lock.
+claim, target, name and ordinal; the hash of its query and its lemmas'
+keys, its status, and the rows its status follows from: a `lift-struct`
+certificate's query is one short text for every function, its claim is
+in its lemmas). No query text is in the lock. A counterexample whose
+values pass 4 KB (`cert_lock::MAX_VALUES`) is cut: its row keeps its
+answers and `values sha256:HASH COUNT` (2 rows today, 9.9 MB and 4.9 MB of
+memory words, would make the lock 15.3 MB; it is 459,728 bytes). Replayed,
+such a row is `Outcome::Refuted`, and a read of its values
+(`cert::Cex`) panics with the row and the writer's command, so no reader
+takes it for a counterexample with no inputs. A follow-up suite that
+reads a large counterexample needs its row kept in full (a per-row
+choice in the writer, not built yet).
 
 **The replay.** Each recorded test is one body that takes a solver
 handle. With Z3 (`support::solver`), the opt-in test runs it as before;

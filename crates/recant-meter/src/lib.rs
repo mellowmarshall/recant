@@ -73,12 +73,11 @@ pub enum Unit {
     /// (`tests/divisions.rs`, #377). Kept apart from `Interp` so the sweeps do
     /// not widen the interpreter's tier limit.
     Sweep,
-    /// A byte of LLVM IR text given to the lifter's reader
-    /// (`recant_lift::parse::read`, including `two64::read`), each attempt.
+    /// A byte of LLVM IR text given to the lifter's reader gate
+    /// (`recant_lift::gate`), each text gated.
     LiftIr,
-    /// A byte of LLVM IR text given to the checker's reader
-    /// (`recant_smt::llvm_ir::read_at`, including `llvm_two64::read`),
-    /// each attempt.
+    /// A byte of LLVM IR text given to the checker's reader gate
+    /// (`recant_smt::llvm_ir::gate`), each text gated.
     SmtIr,
     /// A time step of the bank circuit model (`recant_spice::bank_sim::run`),
     /// counted locally and charged once at return.

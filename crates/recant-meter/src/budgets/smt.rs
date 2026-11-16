@@ -11,8 +11,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 270_000),
             (Compile, 620_000),
             (Lift, 4_200),
-            (LiftIr, 5_300_000),
-            (SmtIr, 5_300_000),
+            (LiftIr, 89_000),
+            (SmtIr, 89_000),
         ],
     ),
     (
@@ -21,8 +21,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 130_000),
             (Compile, 620_000),
             (Lift, 4_200),
-            (LiftIr, 5_300_000),
-            (SmtIr, 5_300_000),
+            (LiftIr, 89_000),
+            (SmtIr, 89_000),
         ],
     ),
     (
@@ -31,8 +31,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 1_100_000),
             (Compile, 620_000),
             (Lift, 3_900),
-            (LiftIr, 5_300_000),
-            (SmtIr, 5_300_000),
+            (LiftIr, 89_000),
+            (SmtIr, 89_000),
         ],
     ),
     (
@@ -40,8 +40,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Query, 210_000),
             (Lift, 4_300),
-            (LiftIr, 510_000),
-            (SmtIr, 440_000),
+            (LiftIr, 32_000),
+            (SmtIr, 32_000),
         ],
     ),
     // Tier 2
@@ -51,8 +51,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 49_000_000),
             (Compile, 620_000),
             (Lift, 11_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 7_400_000),
+            (LiftIr, 540_000),
+            (SmtIr, 540_000),
         ],
     ),
     (
@@ -61,8 +61,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 9_100_000),
             (Compile, 620_000),
             (Lift, 11_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 7_400_000),
+            (LiftIr, 540_000),
+            (SmtIr, 540_000),
         ],
     ),
     (
@@ -71,8 +71,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 1_500_000),
             (Compile, 620_000),
             (Lift, 11_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 7_400_000),
+            (LiftIr, 540_000),
+            (SmtIr, 540_000),
         ],
     ),
     (
@@ -81,8 +81,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 1_200_000),
             (Compile, 620_000),
             (Lift, 8_400),
-            (LiftIr, 77_000_000),
-            (SmtIr, 7_400_000),
+            (LiftIr, 540_000),
+            (SmtIr, 540_000),
         ],
     ),
     (
@@ -91,8 +91,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 1_100_000),
             (Compile, 620_000),
             (Lift, 11_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 7_400_000),
+            (LiftIr, 540_000),
+            (SmtIr, 540_000),
         ],
     ),
     (
@@ -101,8 +101,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 77_000),
             (Compile, 620_000),
             (Lift, 11_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 7_400_000),
+            (LiftIr, 540_000),
+            (SmtIr, 540_000),
         ],
     ),
     (
@@ -111,8 +111,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 8_500_000),
             (Compile, 620_000),
             (Lift, 11_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 7_400_000),
+            (LiftIr, 540_000),
+            (SmtIr, 540_000),
         ],
     ),
     (
@@ -121,8 +121,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 3_200_000),
             (Compile, 620_000),
             (Lift, 11_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 7_400_000),
+            (LiftIr, 540_000),
+            (SmtIr, 540_000),
         ],
     ),
     (
@@ -130,8 +130,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Compile, 620_000),
             (Lift, 5_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 19_000_000),
+            (LiftIr, 510_000),
+            (SmtIr, 510_000),
         ],
     ),
     (
@@ -140,8 +140,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 7_400_000),
             (Compile, 620_000),
             (Lift, 5_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 19_000_000),
+            (LiftIr, 510_000),
+            (SmtIr, 510_000),
         ],
     ),
     (
@@ -150,8 +150,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 17_000_000),
             (Compile, 4_900_000),
             (Lift, 40_000),
-            (LiftIr, 610_000_000),
-            (SmtIr, 150_000_000),
+            (LiftIr, 4_100_000),
+            (SmtIr, 4_100_000),
         ],
     ),
     (
@@ -160,8 +160,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 440_000_000),
             (Compile, 620_000),
             (Lift, 3_800),
-            (LiftIr, 5_300_000),
-            (SmtIr, 5_300_000),
+            (LiftIr, 89_000),
+            (SmtIr, 89_000),
         ],
     ),
     (
@@ -171,7 +171,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 15_000),
             (Compile, 11_000_000),
             (Lift, 2_000),
-            (LiftIr, 71_000_000),
+            (LiftIr, 420_000),
         ],
     ),
     (
@@ -181,12 +181,12 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 15_000),
             (Compile, 53_000_000),
             (Lift, 2_000),
-            (LiftIr, 71_000_000),
+            (LiftIr, 420_000),
         ],
     ),
     (
         "tier2_every_line_mutant_is_refused_by_both_gates_or_read_alike",
-        &[(Lift, 26_000), (LiftIr, 330_000_000), (SmtIr, 290_000_000)],
+        &[(Lift, 26_000), (LiftIr, 88_000_000), (SmtIr, 93_000_000)],
     ),
     (
         "tier2_long_calls_and_a_real_far_jump_run_and_match",
@@ -209,7 +209,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 15_000),
             (Compile, 82_000_000),
             (Lift, 2_000),
-            (LiftIr, 71_000_000),
+            (LiftIr, 420_000),
         ],
     ),
     (
@@ -221,7 +221,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 44_000),
             (Compile, 34_000_000),
             (Lift, 6_000),
-            (LiftIr, 220_000_000),
+            (LiftIr, 1_300_000),
         ],
     ),
     (
@@ -232,7 +232,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 15_000),
             (Compile, 35_000_000),
             (Lift, 2_000),
-            (LiftIr, 71_000_000),
+            (LiftIr, 420_000),
         ],
     ),
     (
@@ -241,8 +241,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 390_000_000),
             (Compile, 620_000),
             (Lift, 3_800),
-            (LiftIr, 5_300_000),
-            (SmtIr, 5_300_000),
+            (LiftIr, 89_000),
+            (SmtIr, 89_000),
         ],
     ),
     (
@@ -251,8 +251,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 360_000_000),
             (Compile, 620_000),
             (Lift, 3_800),
-            (LiftIr, 5_300_000),
-            (SmtIr, 5_300_000),
+            (LiftIr, 89_000),
+            (SmtIr, 89_000),
         ],
     ),
     (
@@ -265,7 +265,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 1_000_000),
             (Compile, 160_000),
             (Lift, 2_000),
-            (LiftIr, 71_000_000),
+            (LiftIr, 420_000),
         ],
     ),
     (
@@ -273,13 +273,13 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Interp, 2_100),
             (Lift, 8_100),
-            (LiftIr, 290_000_000),
+            (LiftIr, 1_700_000),
             (SmtIr, 1_700_000),
         ],
     ),
     (
         "tier2_a_module_that_is_not_well_formed_is_refused",
-        &[(Lift, 8_100), (LiftIr, 290_000_000), (SmtIr, 1_700_000)],
+        &[(Lift, 8_100), (LiftIr, 1_700_000), (SmtIr, 1_700_000)],
     ),
     (
         "tier2_every_program_slice_1_accepts_is_compiled_and_encoded",
@@ -288,25 +288,25 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 15_000),
             (Compile, 55_000),
             (Lift, 2_100),
-            (LiftIr, 71_000_000),
+            (LiftIr, 420_000),
         ],
     ),
     (
         "tier2_every_real_line_changed_by_a_token_is_refused_by_the_checker",
-        &[(SmtIr, 250_000_000)],
+        &[(SmtIr, 82_000_000)],
     ),
     (
         "tier2_lift_simulation_queries_are_built_and_the_same_on_every_build",
         &[
             (Query, 6_100_000),
             (Lift, 2_100),
-            (LiftIr, 71_000_000),
-            (SmtIr, 30_000_000),
+            (LiftIr, 420_000),
+            (SmtIr, 840_000),
         ],
     ),
     (
         "tier2_near_misses_of_local_arrays_and_copies_are_refused_by_the_checker",
-        &[(SmtIr, 360_000_000)],
+        &[(SmtIr, 120_000_000)],
     ),
     (
         "tier2_pisa_encoding_agrees_with_the_emulator_from_constant_machines",
@@ -316,7 +316,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 15_000),
             (Compile, 61_000),
             (Lift, 2_100),
-            (LiftIr, 71_000_000),
+            (LiftIr, 420_000),
         ],
     ),
     (
@@ -335,7 +335,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 44_000),
             (Compile, 61_000),
             (Lift, 6_100),
-            (LiftIr, 220_000_000),
+            (LiftIr, 1_300_000),
         ],
     ),
     (
@@ -343,8 +343,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Query, 5_500_000),
             (Lift, 2_000),
-            (LiftIr, 71_000_000),
-            (SmtIr, 15_000_000),
+            (LiftIr, 420_000),
+            (SmtIr, 420_000),
         ],
     ),
     // the replays of the audit tier and of #551's solver tests against
@@ -356,7 +356,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 15_000),
             (Compile, 61_000),
             (Lift, 2_100),
-            (LiftIr, 71_000_000),
+            (LiftIr, 420_000),
         ],
     ),
     (
@@ -365,8 +365,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 950_000),
             (Compile, 600_000),
             (Lift, 4_200),
-            (LiftIr, 5_300_000),
-            (SmtIr, 5_300_000),
+            (LiftIr, 89_000),
+            (SmtIr, 89_000),
         ],
     ),
     (
@@ -375,8 +375,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 11_000_000),
             (Compile, 600_000),
             (Lift, 6_200),
-            (LiftIr, 77_000_000),
-            (SmtIr, 20_000_000),
+            (LiftIr, 510_000),
+            (SmtIr, 12_000_000),
         ],
     ),
     (
@@ -385,8 +385,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 270_000_000),
             (Compile, 600_000),
             (Lift, 11_000),
-            (LiftIr, 77_000_000),
-            (SmtIr, 21_000_000),
+            (LiftIr, 540_000),
+            (SmtIr, 12_000_000),
         ],
     ),
     (
@@ -395,8 +395,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Query, 3_300_000),
             (Compile, 29_000),
             (Lift, 4_400),
-            (LiftIr, 510_000),
-            (SmtIr, 440_000),
+            (LiftIr, 32_000),
+            (SmtIr, 32_000),
         ],
     ),
     (
@@ -404,8 +404,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Query, 22_000_000),
             (Lift, 5_000),
-            (LiftIr, 600_000),
-            (SmtIr, 530_000),
+            (LiftIr, 120_000),
+            (SmtIr, 120_000),
         ],
     ),
     (
@@ -422,8 +422,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Query, 110_000),
             (Lift, 4_400),
-            (LiftIr, 510_000),
-            (SmtIr, 440_000),
+            (LiftIr, 32_000),
+            (SmtIr, 32_000),
         ],
     ),
 ];

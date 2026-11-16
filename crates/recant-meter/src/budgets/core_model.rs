@@ -17,7 +17,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Compile, 30_000),
             (Lift, 610),
             (Core, 710_000),
-            (LiftIr, 8_600_000),
+            (LiftIr, 410_000),
         ],
     ),
     (

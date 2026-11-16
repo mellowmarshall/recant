@@ -11,7 +11,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "every_algorithm_lifts_or_is_refused_as_the_table_states",
-        &[(Compile, 620_000), (Lift, 3_500), (LiftIr, 5_300_000)],
+        &[(Compile, 620_000), (Lift, 3_500), (LiftIr, 89_000)],
     ),
     (
         "scmp_and_ctpop_agree_on_the_three_engines_on_edge_words",
@@ -20,7 +20,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Interp, 580),
             (Compile, 620_000),
             (Lift, 3_800),
-            (LiftIr, 5_300_000),
+            (LiftIr, 89_000),
         ],
     ),
     (
@@ -30,7 +30,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Interp, 12_000),
             (Compile, 620_000),
             (Lift, 3_500),
-            (LiftIr, 5_300_000),
+            (LiftIr, 89_000),
         ],
     ),
     (
@@ -50,7 +50,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Interp, 150_000),
             (Compile, 620_000),
             (Lift, 3_800),
-            (LiftIr, 5_300_000),
+            (LiftIr, 89_000),
         ],
     ),
     // Tier 2
@@ -69,7 +69,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Interp, 17_000_000),
             (Compile, 620_000),
             (Lift, 3_800),
-            (LiftIr, 5_300_000),
+            (LiftIr, 89_000),
         ],
     ),
     (
@@ -88,7 +88,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_a_second_instruction_after_an_attachment_is_refused",
-        &[(Lift, 34), (LiftIr, 18_000_000)],
+        &[(Lift, 34), (LiftIr, 9_000_000)],
     ),
     (
         "tier2_all_copies_of_adler32_update_and_checksum_lift_and_run",
@@ -102,18 +102,18 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_every_real_line_changed_by_a_token_is_refused",
-        &[(LiftIr, 250_000_000)],
+        &[(LiftIr, 82_000_000)],
     ),
     (
         "tier2_near_misses_of_local_arrays_and_copies_are_refused",
-        &[(LiftIr, 360_000_000)],
+        &[(LiftIr, 120_000_000)],
     ),
     (
         "tier2_the_default_target_lifts_per_crate",
-        &[(Lift, 24_000), (LiftIr, 34_000_000)],
+        &[(Lift, 24_000), (LiftIr, 13_000_000)],
     ),
     (
         "tier2_the_host_lifts_per_crate",
-        &[(Lift, 26_000), (LiftIr, 38_000_000)],
+        &[(Lift, 26_000), (LiftIr, 14_000_000)],
     ),
 ];

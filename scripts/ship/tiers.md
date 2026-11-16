@@ -64,8 +64,8 @@ place of §15's seconds:
   to an external tool (`Extern`), Recant-Core model cycles (`Core`), layout
   router attempts (`Route`), steps of a test's own exhaustive runner
   (`Sweep`, charged by that test's code), LLVM IR bytes given to the
-  lifter's reader (`LiftIr`), LLVM IR bytes given to the checker's reader
-  (`SmtIr`), SPICE bank-model time steps (`Bank`), PWL source bytes built
+  lifter's reader gate (`LiftIr`, each text gated), LLVM IR bytes given to
+  the checker's reader gate (`SmtIr`, each text gated), SPICE bank-model time steps (`Bank`), PWL source bytes built
   (`Deck`), SPICE deck lines or PWL points scanned (`DeckScan`), and
   child `recant` processes started by a budgeted CLI test (`Child`). An
   engine counts in a local integer and charges its thread's account once

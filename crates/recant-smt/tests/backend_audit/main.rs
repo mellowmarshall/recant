@@ -176,14 +176,13 @@ fn whole_function_lift_certificates_agree_with_the_structural_check() {
 /// other (`gaps::wrong_bound` is refuted in both: its bound lemma, and
 /// lift-sim's bound claim); each is proved, refuted or undecided within
 /// the attempt limit.
-/// The functions whose `lift-sim` the audit leaves out: Z3 runs past its
-/// rlimit on `modexp16`'s for more than 12 minutes (crate README, The
-/// solver), and `fix16_div`'s timed out before #158. Their lift claims
-/// are proved in the structural form (the division chain, #158).
-const SLOW_LIFT_SIM: &[&str] = &[
-    "suite suite::arith::modexp16",
-    "suite suite::arith::fix16_div",
-];
+/// The functions whose `lift-sim` the audit leaves out, with their
+/// measured answer (#551): `fix16_div`'s (64,536,724 bytes, 1,405 claims)
+/// is undecided at the attempt limit, 1,400 claims proved, 5 unknown, none
+/// refuted, and its first run takes minutes. Its lift claim is proved in
+/// the structural form (the division chain, #158). `modexp16` left the
+/// list in #551: its `lift-sim` proves since #548 (rlimit 2,962,231).
+const SLOW_LIFT_SIM: &[&str] = &["suite suite::arith::fix16_div"];
 
 #[test]
 #[ignore = "audit: the lift-sim certificates, the structural lift check's cross-check"]

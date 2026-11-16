@@ -1258,3 +1258,67 @@ target and one set of flags.
   by a value (`gaps`' coverage of `Urem.i32.var`), the remainder copies
   of `trips_rem.rs` and `lift_trips`, `srem i64` (`two64_div`); the 3
   undecided RV32IM claims.
+
+## A `zext` that is part of an access on RV32IM (#545)
+
+Slice of #51 (an item of #525, found in #543). On x86-64 a table access
+is `%i = zext i8 %b to i64`, then `getelementptr ..., i64 %i`: `memory`
+reads the `zext` to `i64` as part of the access, the index is `%b`
+(bounded below `2^8`, or by `%b`'s own bound), and the `zext` is no
+instruction. On RV32IM the same access is `%i = zext i8 %b to i32`, then
+`getelementptr ..., i32 %i`. Since #511 the index was the `i32` word, so
+the `zext` stayed an instruction: one more word, one more ancilla, and
+its uncompute.
+
+- **The rule** (`index_zext`, called by `memory`). On a 32-bit target a
+  `zext iK %b to i32` is read as part of the access when every use of it
+  is an access index: each line of the function that names the value,
+  but its definition, is a `getelementptr` that names it only as an
+  index operand of the index type (`i32 %i`), never as the type or the
+  base, and at least one line does. The index is then `%b`, of `K` bits,
+  bounded below `2^K` or by `%b`'s own bound (`and`, `lshr` by a
+  constant), as on x86-64. Any other use (a `phi`, a call such as a
+  panic's argument, a store, an `icmp`, arithmetic) keeps the `zext` an
+  instruction, bounded below `2^K` on its form alone. A value named in
+  quotes is never read so. A `sext` is read as before. The checker reads
+  the same rule apart (recant-smt `llvm_index_zext`).
+- **The #540 special reading is gone.** `memory` kept the bound of a mask
+  through a 32-bit `zext` (`zext i8 (and x, 15) to i32` at most 15), and
+  the checker read the mask under the `zext`. After the rule no lifted
+  line needs it: `count_lengths`' index is now the `and` itself, bounded
+  at 15 by its mask on both readers, as on x86-64. A `zext` of a mask with
+  another use stays an instruction bounded below `2^8` on both readers:
+  an access into fewer than 256 words is refused by name
+  (`target32_ir::count_lengths_second_use`).
+- **The lifts that change** (10, of 151 on RV32IM; LLVM instructions,
+  ancillas, compute statements, R-MIR instructions):
+
+  | Function (crates) | Before | After | x86-64 |
+  |---|---|---|---|
+  | `crc32::update_block` (workloads, kernels, arrays) | 72, 40, 40, 97 | 72, 32, 32, 81 | 72, 32, 32, 81 |
+  | `crc32::checksum_table` (workloads, kernels, arrays) | 21, 84, 92, 217 | 21, 76, 84, 201 | 57, 86, 91, 223 |
+  | `aes128::sub_bytes_table` (workloads, arrays) | 96, 32, 16, 80 | 96, 16, 0, 48 | 96, 16, 0, 48 |
+  | `huffman::count_lengths` (workloads, arrays) | 129, 48, 80, 272 | 129, 32, 64, 240 | 128, 32, 64, 240 |
+
+  The R-MIR of `update_block`, `sub_bytes_table` and `count_lengths` is
+  now the x86-64 lift's but for names and source spans. The other 141
+  RV32IM lifts and all 146 x86-64 lifts are byte-identical; the lift
+  counts stay 151 and 146.
+- **What moved**: the crc32 table kernel on the core model
+  (`TABLE_BLOCK_RUN` 5,490 → 4,422 PISA-T for 48 bytes, 92.1 per byte;
+  `TABLE_BLOCK` and `restated_pins_crc32::BLOCKS`), each back to the
+  x86-64 lift's value; one `energy.lock` row,
+  `kernels::crc32::update_block` data 81 → 65 and fanouts 113 → 97 (the
+  x86-64 lift's); `tests/default_target.rs`' table of differing
+  functions, 18 → 16 rows (`update_block` and `sub_bytes_table` left it;
+  `checksum_table` and `count_lengths` fell).
+- **Tests** (`tests/target32.rs`, no solver): the 8 indexes of
+  `update_block` are the `i8` values and no `zext` is left; the near
+  misses, each a real line changed in one place (`target32_ir`): a second
+  use of the first `zext` in an `icmp`, and as a panic's argument, keep it
+  an instruction (its load at the `i32` word, the other 7 as before); a
+  `sext` index is refused by its bound as before; the host's `zext` to
+  `i32` is refused as before; `count_lengths`' index is its mask, and with
+  a second use it is refused (bounded at 255). Mutants killed: the uses
+  check dropped, the 32-bit check dropped, each bound `2^K - 1` one too
+  high.

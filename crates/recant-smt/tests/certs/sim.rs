@@ -235,7 +235,7 @@ fn program<'a>(all: &'a [Built], name: &str) -> &'a Built {
 /// `cert` is refuted.
 fn refuted(cert: &Certificate) -> Vec<(String, Val)> {
     match cert::prove(&z3(), cert).expect("decided").outcome {
-        Outcome::Refuted(cex) => cex,
+        Outcome::Refuted(cex) => cex.to_vec(),
         other => panic!("{}: a wrong relation is not refuted: {other:?}", cert.name),
     }
 }

@@ -149,7 +149,7 @@ fn refuted_only_at(g: &Func, l: &Lifted, n: u64, range: Range) -> Vec<(String, V
         Outcome::Proved,
         "the summary narrowed to {range:?}"
     );
-    cex
+    cex.to_vec()
 }
 
 /// With Z3: the fixture's bound proves through the summary, at the

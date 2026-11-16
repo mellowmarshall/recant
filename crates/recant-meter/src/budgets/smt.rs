@@ -347,4 +347,83 @@ pub(super) const ENTRIES: &[Entry] = &[
             (SmtIr, 15_000_000),
         ],
     ),
+    // the replays of the audit tier and of #551's solver tests against
+    // certs.lock, with no solver (#556)
+    (
+        "tier2_audit_whole_function_backend_replays",
+        &[
+            (Query, 15_000_000),
+            (Parse, 15_000),
+            (Compile, 61_000),
+            (Lift, 2_100),
+            (LiftIr, 71_000_000),
+        ],
+    ),
+    (
+        "tier2_audit_suite_whole_function_backend_replays",
+        &[
+            (Query, 950_000),
+            (Compile, 600_000),
+            (Lift, 4_200),
+            (LiftIr, 5_300_000),
+            (SmtIr, 5_300_000),
+        ],
+    ),
+    (
+        "tier2_audit_whole_function_lift_replays",
+        &[
+            (Query, 11_000_000),
+            (Compile, 600_000),
+            (Lift, 6_200),
+            (LiftIr, 77_000_000),
+            (SmtIr, 20_000_000),
+        ],
+    ),
+    (
+        "tier2_audit_lift_sim_cross_check_replays",
+        &[
+            (Query, 270_000_000),
+            (Compile, 600_000),
+            (Lift, 11_000),
+            (LiftIr, 77_000_000),
+            (SmtIr, 21_000_000),
+        ],
+    ),
+    (
+        "tier2_audit_gaps_whole_run_backend_replays",
+        &[
+            (Query, 3_300_000),
+            (Compile, 29_000),
+            (Lift, 4_400),
+            (LiftIr, 510_000),
+            (SmtIr, 440_000),
+        ],
+    ),
+    (
+        "tier2_lift_sim_tops_in_place_loops_replay",
+        &[
+            (Query, 22_000_000),
+            (Lift, 5_000),
+            (LiftIr, 600_000),
+            (SmtIr, 530_000),
+        ],
+    ),
+    (
+        "tier2_lift_sim_tops_gcd_near_miss_replays",
+        &[
+            (Query, 21_000_000),
+            (Lift, 580),
+            (LiftIr, 89_000),
+            (SmtIr, 89_000),
+        ],
+    ),
+    (
+        "tier2_lift_sim_tops_shift_near_miss_replays",
+        &[
+            (Query, 110_000),
+            (Lift, 4_400),
+            (LiftIr, 510_000),
+            (SmtIr, 440_000),
+        ],
+    ),
 ];

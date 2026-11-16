@@ -16,7 +16,7 @@
       "tooling": true
     },
     "PLAYBOOK_BASE": {
-      "why": "read in crates/recant-cli/src/bin/recant-energy-lock.rs (ratchet, #390): the base commit the energy ratchet compares energy.lock against when no --base is given; set by playbook for its tools steps (the energy-ratchet step in playbook.json), not by the fleet",
+      "why": "read in crates/recant-cli/src/bin/recant-energy-lock.rs (ratchet, #390) and crates/recant-smt/src/bin/recant-certs-lock.rs (ratchet, #556): the base commit each ratchet compares its lock (energy.lock, certs.lock) against when no --base is given; set by playbook for its tools steps (the energy-ratchet and certs-ratchet steps in playbook.json), not by the fleet",
       "apps": [],
       "tooling": true
     },
@@ -36,7 +36,7 @@
       "tooling": true
     },
     "SHIP_QUEUE_BODYFILE": {
-      "why": "read in crates/recant-cli/src/bin/recant-energy-lock.rs (ratchet, #390): the PR body file whose '## Energy Intent' lines declare energy.lock raises, when no --pr-body is given; set by ship-queue before CI, not by the fleet",
+      "why": "read in crates/recant-cli/src/bin/recant-energy-lock.rs (ratchet, #390) and crates/recant-smt/src/bin/recant-certs-lock.rs (ratchet, #556): the PR body file whose '## Energy Intent' lines declare energy.lock raises and whose '## Certificate Intent' lines declare certs.lock drops, when no --pr-body is given; set by ship-queue before CI, not by the fleet",
       "apps": [],
       "tooling": true
     }

@@ -21,12 +21,17 @@ use recant_mir::ir::Dir;
 use recant_mir::wf;
 use recant_smt::backend_cert;
 use recant_smt::backend_struct::check;
-use recant_smt::cert::{Certificate, Outcome, prove};
+use recant_smt::cert::{Certificate, Claim, Outcome, prove};
 use recant_smt::lift_struct;
 use recant_smt::rmir::{self, Target};
 use recant_smt::sim_backend::{backend_back_words, backend_words};
 use recant_smt::smtlib::{Script, Sort};
-use support::{compiled_examples, compiled_lifted, z3};
+use recant_smt::solver::Z3;
+use support::{compiled_examples, compiled_lifted};
+
+/// The target of the IR every audit test reads: the host's, x86-64
+/// (`recant_lift::llvm::HOST_TARGET`).
+const HOST: &str = "x86_64";
 
 /// Does slice 1's encoder take `main` of `c` (no loop, no recursion)?
 fn loop_free(c: &recant_mir::wf::Checked) -> bool {
@@ -37,13 +42,86 @@ fn loop_free(c: &recant_mir::wf::Checked) -> bool {
     rmir::encode(&mut s, c, Target::Main, Dir::Forward, &x).is_ok()
 }
 
+/// The whole-function certificates of the structural backend check's
+/// cross-check that are undecided at the attempt limit, with their
+/// measured answer (#556): each must stay undecided (an entry that is
+/// proved or refuted, or whose certificate is not built, is an error),
+/// and every other certificate must prove.
+const UNDECIDED_BACKEND: &[(&str, Claim, &str)] = &[
+    (
+        "lifted kernels::ops_signed",
+        Claim::Backend,
+        "its exact form answers [\"sat\", \"unknown\"] at the whole attempt limit (rlimit 100,000,000 spent, 40.8 s on logan-MS-7C56; 88,889 bytes, no lemmas; main e096f27); its products' abstract form does not prove it either. The repair: #525's lemmas of ops_signed's products",
+    ),
+    (
+        "lifted kernels::ops_signed",
+        Claim::BackendBack,
+        "[\"sat\", \"unknown\"] at the attempt limit (the cache's answer on main e096f27, #556); the products of ops_signed, as its Backend. The repair: #525's product lemmas",
+    ),
+    (
+        "lifted kernels::refused_wide",
+        Claim::BackendSim,
+        "[\"sat\", \"unknown\"] at the attempt limit, 128.3 s (cold, main e096f27, #556): the two-word product (#496), which the lift and invert claims prove only by their parts (support::BY_PARTS)",
+    ),
+    (
+        "lifted kernels::refused_wide",
+        Claim::BackendBackSim,
+        "[\"sat\", \"unknown\"] at the attempt limit, 171.6 s (cold, #556): the two-word product (#496), as its BackendSim",
+    ),
+    (
+        "lifted kernels::refused_wide",
+        Claim::Backend,
+        "[\"sat\", \"unknown\"] at the attempt limit, 150.7 s (cold, #556): the two-word product (#496), as its BackendSim",
+    ),
+    (
+        "lifted kernels::refused_wide",
+        Claim::BackendBack,
+        "[\"sat\", \"unknown\"] at the attempt limit, 30.8 s (cold, #556): the two-word product (#496), as its BackendSim",
+    ),
+    (
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        Claim::BackendSim,
+        "[\"sat\", \"unknown\"] at the attempt limit, 122.6 s (cold, #556): the two-word product (#496), the same function as refused_wide not inlined",
+    ),
+    (
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        Claim::BackendBackSim,
+        "[\"sat\", \"unknown\"] at the attempt limit, 185.5 s (cold, #556): the two-word product (#496), as its BackendSim",
+    ),
+    (
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        Claim::Backend,
+        "[\"sat\", \"unknown\"] at the attempt limit, 162.6 s (cold, #556): the two-word product (#496), as its BackendSim",
+    ),
+    (
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        Claim::BackendBack,
+        "[\"sat\", \"unknown\"] at the attempt limit, 46.0 s (cold, #556): the two-word product (#496), as its Backend",
+    ),
+];
+
 #[test]
 #[ignore = "audit: the whole-function backend certificates, the structural check's cross-check"]
 fn whole_function_backend_certificates_agree_with_the_structural_check() {
-    let z3 = z3();
+    whole_function_backend_certificates_agree_with_the_structural_check_body(&support::solver(
+        "whole_function_backend_certificates_agree_with_the_structural_check",
+        HOST,
+    ));
+}
+
+/// [`whole_function_backend_certificates_agree_with_the_structural_check`] on the recorded answers of `certs.lock`, with no solver.
+#[test]
+#[ignore = "tier2"]
+fn tier2_audit_whole_function_backend_replays() {
+    let _budget = recant_meter::budget!();
+    whole_function_backend_certificates_agree_with_the_structural_check_body(&support::replay());
+}
+
+/// The body of [`whole_function_backend_certificates_agree_with_the_structural_check`], with the solver handle `z3`.
+fn whole_function_backend_certificates_agree_with_the_structural_check_body(z3: &Z3) {
     let mut all = compiled_examples();
     all.extend(compiled_lifted());
-    let (mut words, mut whole) = (0, 0);
+    let (mut words, mut whole, mut seen, mut failed) = (0, 0, Vec::new(), Vec::new());
     for b in &all {
         let c = wf::check(&b.module).expect("checked");
         let p = &b.compiled;
@@ -59,17 +137,47 @@ fn whole_function_backend_certificates_agree_with_the_structural_check() {
             whole += 2;
         }
         for cert in certs {
-            let v = prove(&z3, &cert).unwrap_or_else(|e| panic!("{}: {e}", b.name));
-            assert_eq!(v.outcome, Outcome::Proved, "{} {:?}", b.name, cert.claim);
+            let v = prove(z3, &cert).unwrap_or_else(|e| panic!("{}: {e}", b.name));
+            let listed = UNDECIDED_BACKEND
+                .iter()
+                .any(|(n, k, _)| *n == b.name && *k == cert.claim);
+            // every failure is collected, so one run shows them all
+            match (listed, &v.outcome) {
+                (true, Outcome::Unknown(_)) => seen.push((b.name.clone(), cert.claim)),
+                (true, o) => failed.push(format!(
+                    "{} {:?} is in UNDECIDED_BACKEND, but is {o:?}: remove its entry",
+                    b.name, cert.claim
+                )),
+                (false, Outcome::Proved) => {}
+                (false, o) => {
+                    failed.push(format!("{} {:?}: {o:?}, not proved", b.name, cert.claim))
+                }
+            }
             println!(
-                "audit: {:<44} {:?} proved in {:.3} s",
-                b.name, cert.claim, v.secs
+                "audit: {:<44} {:?} {:?} in {:.3} s",
+                b.name, cert.claim, v.outcome, v.secs
             );
         }
     }
+    for (n, k, _) in UNDECIDED_BACKEND {
+        if !seen.iter().any(|(m, j)| m == n && j == k)
+            && !failed.iter().any(|f| f.starts_with(&format!("{n} {k:?} ")))
+        {
+            failed.push(format!(
+                "{n} {k:?} is in UNDECIDED_BACKEND, but no such certificate is built: remove its entry"
+            ));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} failure(s):\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
     println!(
-        "audit: {} programs pass the structural check; {words} backend-sim and backend-back-sim (every word) and {whole} whole-function certificates agree",
-        all.len()
+        "audit: {} programs pass the structural check; {words} backend-sim and backend-back-sim (every word) and {whole} whole-function certificates agree, {} undecided as listed",
+        all.len(),
+        seen.len()
     );
 }
 
@@ -82,7 +190,22 @@ fn whole_function_backend_certificates_agree_with_the_structural_check() {
 #[test]
 #[ignore = "audit: the suite's whole-function backend certificates, the structural check's cross-check"]
 fn suite_whole_function_backend_certificates_agree() {
-    let z3 = z3();
+    suite_whole_function_backend_certificates_agree_body(&support::solver(
+        "suite_whole_function_backend_certificates_agree",
+        HOST,
+    ));
+}
+
+/// [`suite_whole_function_backend_certificates_agree`] on the recorded answers of `certs.lock`, with no solver.
+#[test]
+#[ignore = "tier2"]
+fn tier2_audit_suite_whole_function_backend_replays() {
+    let _budget = recant_meter::budget!();
+    suite_whole_function_backend_certificates_agree_body(&support::replay());
+}
+
+/// The body of [`suite_whole_function_backend_certificates_agree`], with the solver handle `z3`.
+fn suite_whole_function_backend_certificates_agree_body(z3: &Z3) {
     let (mut proved, mut undecided, mut long) = (0, Vec::new(), 0);
     for x in support::accepted() {
         let (l, p) = (&x.lifted, &x.compiled);
@@ -101,7 +224,7 @@ fn suite_whole_function_backend_certificates_agree() {
                 continue;
             }
         };
-        let v = support::prove(&z3, &cert).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let v = support::prove(z3, &cert).unwrap_or_else(|e| panic!("{name}: {e}"));
         match v.outcome {
             Outcome::Proved => proved += 1,
             Outcome::Unknown(why) => undecided.push(format!("{name} ({why})")),
@@ -124,7 +247,22 @@ fn suite_whole_function_backend_certificates_agree() {
 #[test]
 #[ignore = "audit: the whole-function lift certificates, the structural lift check's cross-check"]
 fn whole_function_lift_certificates_agree_with_the_structural_check() {
-    let z3 = z3();
+    whole_function_lift_certificates_agree_with_the_structural_check_body(&support::solver(
+        "whole_function_lift_certificates_agree_with_the_structural_check",
+        HOST,
+    ));
+}
+
+/// [`whole_function_lift_certificates_agree_with_the_structural_check`] on the recorded answers of `certs.lock`, with no solver.
+#[test]
+#[ignore = "tier2"]
+fn tier2_audit_whole_function_lift_replays() {
+    let _budget = recant_meter::budget!();
+    whole_function_lift_certificates_agree_with_the_structural_check_body(&support::replay());
+}
+
+/// The body of [`whole_function_lift_certificates_agree_with_the_structural_check`], with the solver handle `z3`.
+fn whole_function_lift_certificates_agree_with_the_structural_check_body(z3: &Z3) {
     let mut all: Vec<(String, recant_smt::llvm_ir::Func, recant_lift::Lifted)> =
         support::accepted()
             .iter()
@@ -152,7 +290,7 @@ fn whole_function_lift_certificates_agree_with_the_structural_check() {
         // the long limit for every one: the audit tier runs under the hang
         // guard (isqrt's exact form takes about 58 s)
         let cache = recant_smt::cert_cache::Cache::standard();
-        let v = recant_smt::cert::prove_in(&z3, &cache, &cert, recant_smt::solver::LONG_RLIMIT)
+        let v = recant_smt::cert::prove_in(z3, &cache, &cert, recant_smt::solver::LONG_RLIMIT)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         match v.outcome {
             Outcome::Proved => proved += 1,
@@ -187,7 +325,22 @@ const SLOW_LIFT_SIM: &[&str] = &["suite suite::arith::fix16_div"];
 #[test]
 #[ignore = "audit: the lift-sim certificates, the structural lift check's cross-check"]
 fn lift_sim_certificates_agree_with_the_structural_check() {
-    let z3 = z3();
+    lift_sim_certificates_agree_with_the_structural_check_body(&support::solver(
+        "lift_sim_certificates_agree_with_the_structural_check",
+        HOST,
+    ));
+}
+
+/// [`lift_sim_certificates_agree_with_the_structural_check`] on the recorded answers of `certs.lock`, with no solver.
+#[test]
+#[ignore = "tier2"]
+fn tier2_audit_lift_sim_cross_check_replays() {
+    let _budget = recant_meter::budget!();
+    lift_sim_certificates_agree_with_the_structural_check_body(&support::replay());
+}
+
+/// The body of [`lift_sim_certificates_agree_with_the_structural_check`], with the solver handle `z3`.
+fn lift_sim_certificates_agree_with_the_structural_check_body(z3: &Z3) {
     let mut all: Vec<(String, recant_smt::llvm_ir::Func, recant_lift::Lifted)> =
         support::accepted()
             .iter()
@@ -210,7 +363,7 @@ fn lift_sim_certificates_agree_with_the_structural_check() {
         all.push((format!("lifted {}", support::demangled(&sym)), f, l));
     }
     // the attempt limit, as the solver suite proved `lift-sim` before
-    let prove = |c: &Certificate| prove(&z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
+    let prove = |c: &Certificate| prove(z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
     let mut tally = std::collections::BTreeMap::new();
     for (name, f, l) in &all {
         if SLOW_LIFT_SIM.contains(&name.as_str()) {
@@ -248,10 +401,25 @@ fn lift_sim_certificates_agree_with_the_structural_check() {
 #[test]
 #[ignore = "audit: the gaps fixture's whole-run backend certificates, the simulation forms' cross-check"]
 fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms() {
+    gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(&support::solver(
+        "gaps_whole_run_backend_certificates_agree_with_the_simulation_forms",
+        HOST,
+    ));
+}
+
+/// [`gaps_whole_run_backend_certificates_agree_with_the_simulation_forms`] on the recorded answers of `certs.lock`, with no solver.
+#[test]
+#[ignore = "tier2"]
+fn tier2_audit_gaps_whole_run_backend_replays() {
+    let _budget = recant_meter::budget!();
+    gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(&support::replay());
+}
+
+/// The body of [`gaps_whole_run_backend_certificates_agree_with_the_simulation_forms`], with the solver handle `z3`.
+fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(z3: &Z3) {
     use recant_smt::sim_backend;
-    let z3 = z3();
     let decide = |c: &Certificate| -> Option<bool> {
-        let v = support::prove(&z3, c).unwrap_or_else(|e| panic!("{} {:?}: {e}", c.name, c.claim));
+        let v = support::prove(z3, c).unwrap_or_else(|e| panic!("{} {:?}: {e}", c.name, c.claim));
         println!(
             "audit: {:<44} {:?} {:?} in {:.3} s",
             c.name, c.claim, v.outcome, v.secs

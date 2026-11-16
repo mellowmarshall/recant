@@ -107,6 +107,17 @@
           ]
         },
         {
+          "name": "certs-ratchet",
+          "class": "lint",
+          "run": "cargo run --quiet --locked -p recant-smt --bin recant-certs-lock -- ratchet",
+          "languages": [
+            "rust"
+          ],
+          "config": [
+            "certs.lock"
+          ]
+        },
+        {
           "name": "cargo-audit",
           "class": "deps",
           "run": "cargo audit --deny warnings",

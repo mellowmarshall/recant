@@ -557,7 +557,7 @@ of the entry's header (the checker version
 SHA-256 from `scripts/smt/z3.pin`, and the limit) and the exact query
 text. An entry is used only when its header and its query are exactly
 the ones asked for. The cache is bounded by `cert_cache::MAX_BYTES`
-(4 GiB, #170, #218): the first `Cache::standard` of a process removes the least
+(4 GiB, #170, #218): the first `Cache::store` of a process removes the least
 recently used entries (a use touches an entry) down to 3/4 of it when it
 is past it; a removed entry costs a solver run, never an answer. The
 bound counts entries only, not the temporary files a writer leaves for an
@@ -4601,3 +4601,74 @@ itself (a cycle: refused) or from the reading not unrolled.
 is back in the cross-check (it proves since #548); `fix16_div` stays out
 with its measured answer (1,400 of 1,405 claims proved, 5 unknown, none
 refuted, at the attempt limit).
+
+## The certificates lock (`cert_lock`, #556)
+
+**Why.** No CI host has Z3, so before #556 no CI tier checked a solver
+answer: the audit tier and the opt-in solver tests ran only by hand, and
+two lift certificates disagreed on main from #202 to #551 unseen.
+
+**What it is.** `certs.lock` (generated, at the repository root) holds
+every query that the recorded suites ask the solver, with the solver's
+whole output, and every certificate they decide, with its verdict. The
+recorded suites: the 5 tests of `tests/backend_audit` and the 3 solver
+tests of `tests/certs/lift_sim_tops.rs` (`SUITES` in
+`src/bin/recant-certs-lock.rs`). The format (`cert_lock`'s doc): a `Q` row
+per query (the first 32 hex digits of the SHA-256 of its text, the rlimit
+asked, the output) and a `C` row per certificate (keyed by suite test,
+claim, target, name and ordinal; the hash of its query and its lemmas'
+keys, its status, and the rows its status follows from: a `lift-struct`
+certificate's query is one short text for every function, its claim is
+in its lemmas). No query text is in the lock. A counterexample whose
+values pass 4 KB (`cert_lock::MAX_VALUES`) is cut: its row keeps its
+answers and `values sha256:HASH COUNT` (2 rows today, 9.9 MB and 4.9 MB of
+memory words, would make the lock 15.3 MB; it is 459,728 bytes). Replayed,
+such a row is `Outcome::Refuted`, and a read of its values
+(`cert::Cex`) panics with the row and the writer's command, so no reader
+takes it for a counterexample with no inputs. A follow-up suite that
+reads a large counterexample needs its row kept in full (a per-row
+choice in the writer, not built yet).
+
+**The replay.** Each recorded test is one body that takes a solver
+handle. With Z3 (`support::solver`), the opt-in test runs it as before;
+in Tier 2, a `tier2_` test runs the same body with `support::replay()`, a
+handle (`solver::Z3::replay`) that answers every query from the lock and
+has no solver binary, so it cannot run one. A query with no row (a
+certificate whose text is new or changed by one byte) is an error that
+names the writer's command, never an answer. So the suites' own
+assertions (proved; the named near misses refuted; `UNDECIDED_BACKEND`,
+`SLOW_LIFT_SIM`) are checked on every ship, on the recorded answers. Only
+test support and the lock tool make a replay or a recording handle: a
+Tier 1 test (`tests/certs/cert_lock.rs`) reads every crate's `src` for
+them, so the product never takes an answer from the lock.
+
+**The tool** (`recant-certs-lock`, in this crate):
+
+- `write` (needs Z3): runs the recorded suites with a recording handle
+  (the cache answers what it holds, the solver the rest) and writes the
+  lock. It refuses to write when a recorded test fails, when the rows
+  break a rule (below), or when a query's answer is an error.
+- `certs.lock --check` (no solver, no certificate built, about a second;
+  `scripts/generate/all.sh --check` runs it): the lock parses, is sorted
+  and in its form, is of this checker version and solver pin, and keeps
+  the rules (`cert_lock_rules`): every named row exists and every query
+  row is named; each certificate's status follows from the outputs of the
+  queries its decision read, and from its lemmas' and parts' statuses;
+  one query at one rlimit has one status; and the audit's rule, no
+  function of a test with `lift-struct` proved and `lift-sim` refuted, or
+  the reverse. `all.sh` without `--check` writes nothing: it says so.
+- `verify` (needs Z3): the record run again, every query asked of the
+  solver anew with no cache; it fails unless the result is the committed
+  lock, byte for byte.
+- `ratchet` (a `tools` step of `playbook.json`, `certs-ratchet`): a
+  certificate row that was proved in the base's lock and is now another
+  status, or is gone, needs a line under `## Certificate Intent` in the
+  PR body (`cert_lock_ratchet`'s doc).
+
+**What CI proves, and what it does not.** CI proves that the certificate
+texts it builds are the texts whose answers were recorded, and that the
+suites accept the recorded answers. It does not prove that a recorded
+answer is Z3's: the rows are written on a host with Z3, and CI does not
+run it. A status edited by hand alone is refused by `--check`; an output
+edited by hand is caught by a suite's own expectation in the replay when
+that expectation sees it, and otherwise only by `verify`, with Z3.

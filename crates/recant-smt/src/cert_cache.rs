@@ -39,7 +39,7 @@
 //!   not one of the four, is corrupt and ignored, and its query runs again
 //!   ([`crate::cert_cache_entry`]).
 //! - The cache is bounded ([`MAX_BYTES`], #170): the first
-//!   [`Cache::standard`] of a process trims it to 3/4 of the bound when it
+//!   [`Cache::store`] of a process trims it to 3/4 of the bound when it
 //!   is past it, removing the least recently used entries first (an entry
 //!   used is touched). A removed entry costs a solver run, not an output.
 //!   The bound counts entries only, not a writer's temporary file, which
@@ -86,6 +86,15 @@ pub fn solve(z3: &Z3, query: &str, rlimit: u64) -> Result<(Vec<String>, f64, u64
     Ok((statuses(&ans.stdout)?, ans.secs, ans.rlimit))
 }
 
+/// A kept output: no solver time, no rlimit spent.
+fn kept(stdout: String) -> Answer {
+    Answer {
+        stdout,
+        secs: 0.0,
+        rlimit: 0,
+    }
+}
+
 /// A count of the temporary files this process has written, for their
 /// names.
 static TEMP: AtomicU64 = AtomicU64::new(0);
@@ -94,10 +103,7 @@ impl Cache {
     /// The cache of the pinned solver: `cert-cache` under the tools
     /// directory.
     pub fn standard() -> Cache {
-        static TRIM: std::sync::Once = std::sync::Once::new();
-        let c = Cache::at(&solver::tools_dir().join("cert-cache"), &solver::pin());
-        TRIM.call_once(|| _ = c.trim(MAX_BYTES));
-        c
+        Cache::at(&solver::tools_dir().join("cert-cache"), &solver::pin())
     }
 
     /// Keep at most `max` bytes of entries: when they are more, remove
@@ -193,6 +199,9 @@ impl Cache {
     /// resource limit `rlimit`: written to a temporary file, then renamed
     /// over the entry.
     pub fn store(&self, query: &str, rlimit: u64, output: &str) -> Result<(), String> {
+        // the first store of a process trims the cache to its bound
+        static TRIM: std::sync::Once = std::sync::Once::new();
+        TRIM.call_once(|| _ = self.trim(MAX_BYTES));
         let key = self.key(query, rlimit);
         let err = |e: std::io::Error| format!("{}: {e}", self.dir.display());
         std::fs::create_dir_all(&self.dir).map_err(err)?;
@@ -213,19 +222,32 @@ impl Cache {
     /// time, not output. The time and the rlimit spent are 0 for a kept
     /// output. One thread of the process at a time runs the solver for a
     /// query in this cache ([`cert_par::one_at_a_time`]); a thread that
-    /// waited for it reads the output it kept.
+    /// waited for it reads the output it kept. A replay handle
+    /// (`Z3::replay`) answers from the certificates lock and never reads
+    /// the cache; a handle that records writes the query's row
+    /// (`crate::cert_lock_record`), and in the verify run asks the solver
+    /// again, with no kept output.
     pub fn output(&self, z3: &Z3, query: &str, rlimit: u64) -> Result<Answer, String> {
-        let kept = |stdout| Answer {
-            stdout,
-            secs: 0.0,
-            rlimit: 0,
-        };
-        if let Some(o) = self.lookup(query, rlimit) {
+        if let Some(lock) = z3.replaying() {
+            return lock.output(query, rlimit).map(kept);
+        }
+        let ans = self.solved(z3, query, rlimit)?;
+        if let Some(rec) = z3.recorder() {
+            rec.asked(query, rlimit, &ans.stdout);
+        }
+        Ok(ans)
+    }
+
+    /// [`Cache::output`] from the cache or the solver.
+    fn solved(&self, z3: &Z3, query: &str, rlimit: u64) -> Result<Answer, String> {
+        let fresh = z3.recorder().is_some_and(|r| r.fresh());
+        let look = || (!fresh).then(|| self.lookup(query, rlimit)).flatten();
+        if let Some(o) = look() {
             return Ok(kept(o));
         }
         let running = format!("{}\n{}", self.dir.display(), self.key(query, rlimit));
         cert_par::one_at_a_time(&running, || {
-            if let Some(o) = self.lookup(query, rlimit) {
+            if let Some(o) = look() {
                 return Ok(kept(o));
             }
             let ans = z3.run_for(query, rlimit)?;

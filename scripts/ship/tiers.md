@@ -117,42 +117,66 @@ place of §15's seconds:
   ref s); after `#526` Tier 1 39.07 s (107.29 ref s) / Tier 2 128.47 s
   (328.50 ref s).
 
-## The audit tier (#551)
+## The audit tier (#551) and its replay in CI (#556)
 
-A named opt-in tier: the cross-check of the two lift certificates, which
-CI does not run (it needs Z3, and CI hosts are not required to have it).
-It ran in no tier before #551, and a disagreement stayed unseen on main
-from #202 to #551 (`gcd` and `gaps::shift_in_loop`: `lift-struct` proved,
+A named opt-in tier: the cross-checks of the structural backend and lift
+checks (`--test backend_audit`) and the solver tests of #551
+(`tests/certs/lift_sim_tops.rs`). They need Z3, and CI hosts are not
+required to have it. The cross-check of the two lift certificates ran in
+no tier before #551, and a disagreement stayed unseen on main from #202
+to #551 (`gcd` and `gaps::shift_in_loop`: `lift-struct` proved,
 `lift-sim` refuted; crates/recant-smt/README.md, The loop-top relation's
 two gaps).
 
-- **Command:**
+- **What CI runs (#556).** Each of these 8 tests is one body that takes a
+  solver handle. Tier 2 runs every body against `certs.lock`, the
+  committed record of the solver's answers, with no solver
+  (`tier2_audit_*`, `tier2_lift_sim_tops_*`; crates/recant-smt/README.md,
+  The certificates lock). A certificate whose text is new or changed has
+  no row, and its test fails with the writer's command. The tests' own
+  expectations (proved; the named near misses refuted; the lists
+  `UNDECIDED_BACKEND` and `SLOW_LIFT_SIM`) are checked on the recorded
+  answers on every ship, and `scripts/generate/all.sh --check` checks the
+  lock's rules (the audit's rule among them) with no solver.
+- **What CI does not prove.** That a recorded answer is Z3's: CI proves
+  that the texts it builds are the texts that were answered, and that the
+  tests accept the recorded answers. `recant-certs-lock verify`, with
+  Z3, asks the solver again for every row.
+- **The writer** (needs Z3; the cache answers what it holds):
+
+      cargo run --locked -p recant-smt --bin recant-certs-lock -- write
+
+  A PR that changes a certificate these tests build writes the lock again
+  (Tier 2 fails until it does). A row that was proved and is not any
+  more needs a line under `## Certificate Intent` (the `certs-ratchet`
+  step of playbook.json).
+- **The cross-check by hand:**
 
       cargo test -p recant-smt --test backend_audit -- --ignored --nocapture lift_sim_certificates_agree_with_the_structural_check
 
 - **Its rule:** no function is proved by one certificate and refuted by
   the other; the disagreements must be 0. A function leaves the
   comparison (`SLOW_LIFT_SIM`) only with a written reason and its solver
-  answers.
-- **When it runs:** a PR that changes
-  `crates/recant-smt/src/{sim_lift,lift_struct*,lift_loop,lift_marks,llvm_summary,rmir*}.rs`
-  or `crates/recant-lift/src/{inplace,relation,unroll}.rs` runs it and
-  records its tally in the PR body; the last run is recorded here.
+  answers. The whole-function backend certificates that are undecided
+  are listed in `UNDECIDED_BACKEND` with their measured answers (10,
+  #556: `ops_signed`'s two by its products, #525; the four of
+  `refused_wide` and of `saturating_rounding_doubling_high_mul` by the
+  two-word product, #496); a listed certificate that proves, or is refuted, fails the test
+  until its entry is removed.
 - **Its time** (host logan-MS-7C56, 6 threads, `RECANT_CERT_HELPERS=3`,
-  after the build step): 16.4 s on a warm cache; 508.8 s on a cold one
-  (an empty cache, `RECANT_TOOLS` at a directory with the pinned Z3 only).
-- **Last run:** 2026-11-16, the #551 branch at 430026e (warm and cold):
-  41 functions compared; 37 proved/proved, 3 proved/undecided
-  (`gcd_euclid`, `isqrt_newton`, `kernels::ops_signed`: `lift-sim`
-  undecided at the attempt limit), 1 undecided/refuted
-  (`gaps::wrong_bound`, refuted by `lift-sim`'s bound claim);
-  **0 disagreements**. Left out: `fix16_div` (`SLOW_LIFT_SIM`).
-- The other tests of `backend_audit` (the whole-function backend and lift
-  certificates, the gaps fixture's whole-run forms) are the audit run of
-  the structural backend check (above); together the binary takes about
-  37 minutes on a warm cache. Their last run (#551):
-  `whole_function_backend_certificates_agree_with_the_structural_check`
-  fails: the whole-function `backend` certificate of `lifted
-  kernels::ops_signed` is undecided (`sat, unknown`) where the test asks
-  for proved; the other 3 pass. The run was on the #551 branch, which
-  changes no backend code; main was not run (#525).
+  after the build step): the whole `backend_audit` binary takes 17 s on a
+  warm cache; the cross-check alone took 508.8 s on a cold one (#551),
+  and the whole binary asked anew with no cache (`recant-certs-lock
+  verify`, with `lift_sim_tops`) 2,526 s (#556). The 8 Tier 2 replays
+  take about 16 s.
+- **Last run:** 2026-11-16, the #556 branch (on main 00e2c13), with Z3:
+  the 5 `backend_audit` tests and the 3 `lift_sim_tops` tests pass. The
+  cross-check: 41 functions compared; 37 proved/proved, 3
+  proved/undecided (`gcd_euclid`, `isqrt_newton`, `kernels::ops_signed`:
+  `lift-sim` undecided at the attempt limit), 1 undecided/refuted
+  (`gaps::wrong_bound`, refuted by `lift-sim`'s bound claim); **0
+  disagreements**. Left out: `fix16_div` (`SLOW_LIFT_SIM`). The
+  whole-function backend certificates: 86 built, 76 proved, the 10 of
+  `UNDECIDED_BACKEND` undecided (phase 1 of #556 saw only `ops_signed`'s
+  `backend`, because the test stopped at its first failure; it now
+  collects every failure before it fails).

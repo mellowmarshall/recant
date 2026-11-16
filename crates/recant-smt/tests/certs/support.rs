@@ -33,6 +33,8 @@ use recant_mir::lower::lower;
 use recant_mir::wf::Checked;
 use recant_smt::cert::{self, Certificate, Claim, Verdict};
 use recant_smt::cert_cache::Cache;
+use recant_smt::cert_lock::Replay;
+use recant_smt::cert_lock_record::Recorder;
 use recant_smt::cert_split;
 use recant_smt::rmir::Target;
 use recant_smt::solver::{self, Answer, Z3};
@@ -210,6 +212,38 @@ pub fn demangled(sym: &str) -> String {
 /// The solver; a clear failure when it is not installed.
 pub fn z3() -> Z3 {
     Z3::from_env().unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The solver handle of the suite test `test`, which reads IR of
+/// `target`: [`z3`], recording its queries and certificates when the
+/// lock tool's record run sets `RECANT_CERT_LOCK` (`record:DIR`, or
+/// `fresh:DIR` for its verify run; recant_smt::cert_lock_record).
+pub fn solver(test: &str, target: &str) -> Z3 {
+    let z3 = z3();
+    let Ok(v) = std::env::var("RECANT_CERT_LOCK") else {
+        return z3;
+    };
+    let fresh = match v.split_once(':') {
+        Some(("record", _)) => false,
+        Some(("fresh", _)) => true,
+        _ => panic!("RECANT_CERT_LOCK={v}: not record:DIR or fresh:DIR"),
+    };
+    let dir = std::path::Path::new(v.split_once(':').map_or("", |(_, d)| d));
+    let rec = Recorder::new(dir, test, target, fresh).unwrap_or_else(|e| panic!("{e}"));
+    z3.recording(std::sync::Arc::new(rec))
+}
+
+/// The replay of the certificates lock (`certs.lock`): the handle Tier 2
+/// runs the recorded solver tests with, answering from the lock and
+/// running no solver (recant_smt::cert_lock).
+pub fn replay() -> Z3 {
+    static LOCK: recant_meter::Once<std::sync::Arc<Replay>> = recant_meter::Once::new();
+    let lock = LOCK.get_or_init(|| {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../certs.lock");
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        std::sync::Arc::new(Replay::of(&text).unwrap_or_else(|e| panic!("{e}")))
+    });
+    Z3::replay(lock.clone())
 }
 
 /// The whole output of `query` (its answers and the values it prints) at

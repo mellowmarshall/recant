@@ -202,4 +202,8 @@ pub(super) const ENTRIES: &[(&str, &[(Unit, u64)])] = &[
         &[],
     ),
     ("tier2_unsettled_summaries_are_refused", &[(Parse, 560_000)]),
+    (
+        "tier2_each_case_that_may_change_the_rest_takes_the_whole_compile",
+        &[(Parse, 460_000), (Compile, 250_000)],
+    ),
 ];

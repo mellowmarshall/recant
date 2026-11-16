@@ -98,7 +98,7 @@ pub(super) fn check_suite_queries(all: &[&Accepted], full: bool) {
 
 #[test]
 fn suite_certificate_queries_sample_builds_and_repeats() {
-    let sample: Vec<&Accepted> = ["suite::bits::pop", "suite::arith::gcd"]
+    let sample: Vec<&Accepted> = ["suite::bits::pop", "suite::arith::isqrt"]
         .into_iter()
         .map(|p| {
             accepted()

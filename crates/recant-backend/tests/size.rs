@@ -87,8 +87,7 @@ fn a_change_that_fits_the_registers_is_recounted_locally() {
 
 /// Each case where the counts kept may not be the whole compile's takes
 /// the whole compile.
-#[test]
-fn each_case_that_may_change_the_rest_takes_the_whole_compile() {
+fn check_whole_compile_cases(links_body: String) {
     let spill = "call p;\n  v0 += (v1 + v2) * (v3 + v4)";
     let deep = (0..12).fold("v1".to_string(), |e, k| {
         format!("(({e} + v2) * (v3 + {k}))")
@@ -128,12 +127,7 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile() {
         (
             Whole::Links,
             program(2, "v1 += 1", "skip", "call p;\n  v0 += 1"),
-            program(
-                2,
-                &vec!["v1 += 1"; 33_000].join(";\n  "),
-                "skip",
-                "call p;\n  v0 += 1",
-            ),
+            program(2, &links_body, "skip", "call p;\n  v0 += 1"),
         ),
         // the variables differ
         (
@@ -147,6 +141,18 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile() {
     }
     let offset = whole(&cases[4].2);
     assert!(matches!(offset, Err(Error::TooFar { .. })), "{offset:?}");
+}
+
+#[test]
+fn each_case_that_may_change_the_rest_takes_the_whole_compile_dense() {
+    check_whole_compile_cases(dense_fill(33_000));
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_each_case_that_may_change_the_rest_takes_the_whole_compile() {
+    let _budget = recant_meter::budget!();
+    check_whole_compile_cases(fill(33_000));
 }
 
 /// `main` of two variables: `if v0 == 0` with `then` and `else` code.

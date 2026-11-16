@@ -39,6 +39,7 @@ it).
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back`, `sim_jumps` | A backend segment's forward claim, and its backward claim; the branch pairs' paths, stops included, run by their flow lemmas both ways |
 | `lift_rules`, `lift_struct`, `lift_struct_path`, `lift_struct_match`, `lift_struct_region`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading (its parts: `lift_struct`'s module doc), its own post-dominators and `inv` |
+| `lift_struct_widths` | The structural check's first pass (#572): each use at its definition's width, each phi's entries its block's edges |
 | `lift_shift` | A shift by a value's step form (#367): the rule table's steps, the word of the value after them for its lift-rule lemma, and its structural match |
 | `lift_div` | The division chain (#158, #366): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading; a division by a constant's one lemma |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
@@ -1467,6 +1468,43 @@ here) gives back the inputs and every ancilla 0. The module must be
 `recant_mir::lower` of the program: the lowering is trusted here and
 proved by the `lower` certificates.
 
+**Widths and phi entries** (#572, `lift_struct_widths`, trusted). Before
+the walk, `check_unrolled` checks the reading itself, and refuses with
+the function, the value and both widths:
+- each use of a local value is at the width of its one definition (its
+  parameter, phi or instruction): a binary operation's and a `freeze`'s
+  operands and an intrinsic's arguments at the instruction's width
+  (`abs`'s flag at 1), a compare's at its operands' width, a cast's at
+  `from`, a `select`'s condition, a branch's, an `assume`'s and a guarded
+  panic's at 1 and its values at the instruction's width, a run-time
+  load's or store's index at `from` and a store's value at the
+  instruction's width, a phi's incoming values at the phi's width, each
+  returned word at its width in `Func::rets` (no more words than it);
+  a use with no definition is refused;
+- each phi has one entry for each edge into its block and none for
+  another block, and two entries for one block (a block of two edges to
+  it) hold one value, as LLVM's verifier requires.
+
+Why: each lemma takes operand `k` as a word below `2^w_k` that is its
+bits' zero extension, `w_k` the width the instruction states for that
+use, and the walk discharges that premise from the operand's definition;
+the two widths must be one. A width alone discharges it, so before #572
+the certificate rested on the readers' gates for every width:
+#566 found that `lift_struct::check` passed `crc32_step` with its
+`select`'s `i1` condition swapped for the `i32` `%0` (the lemma's
+premise `x0 < 2` was given by nothing) with a certificate byte for byte
+the original's. With the gates bypassed (an edited reading, and the
+lifter's name rule off), the structural check passed 177 of the 2,180
+swap mutants of the real functions on x86-64 and 181 of 2,695 on RV32IM,
+each with its original's certificate text, and the pass refuses all 358.
+The phi entries: a phi with an entry for a block that is no predecessor,
+or a predecessor named twice (with one value or two), passed with the
+original's certificate (the walk copies the entry of the block it comes
+from); `llvm-as` rejects each, and both readers read each today. The
+pass only refuses: no certificate text changes. The `lift-sim` and
+`lift` encoders check the same widths on their own (`llvm_bv::operand`,
+`llvm_walk`), with no code shared, so one fault does not weaken both.
+
 **In-place loops** (#180, `lift_loop`). A block that jumps to itself is
 `from k == 0 do k += 1; U loop skip until c`. The entry edge's copies
 write the phis' ancillas (the loop's state); the counter `k` is a fresh
@@ -1674,7 +1712,7 @@ swapped. A `udiv` whose end reads the remainder, a take of the whole
 quotient word (refuted by its step lemma, the only proof of the
 remainder) and a magic number off by one are refuted by their lemmas.
 
-**`lift_struct` (with `lift_struct_path`, `lift_struct_match` and `lift_struct_region`), `lift_loop`, `llvm_summary` and `lift_cfg` are trusted code.** The tests pin them:
+**`lift_struct` (with `lift_struct_path`, `lift_struct_match`, `lift_struct_region` and `lift_struct_widths`), `lift_loop`, `llvm_summary` and `lift_cfg` are trusted code.** The certificate no longer rests on the readers' gates alone for the widths of its operands, nor for a phi's entries (`lift_struct_widths`, #572: `tests/certs/struct_widths.rs`, a near miss for each kind of use and each phi rule on an edited real reading). The tests pin them:
 `lift_checker::near_misses_of_the_lift_are_refused` (a wrong rule cited,
 operands swapped, a literal + 1, the uncompute half short, `out` copying
 0, two values with one ancilla), `copies_of_constant_phi_inputs_are_checked`,

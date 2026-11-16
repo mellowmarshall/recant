@@ -86,6 +86,7 @@ mod stores_rmw;
 mod stores_sim;
 mod stores_sim_poison;
 mod stores_struct;
+mod struct_widths;
 mod structural;
 mod support;
 mod tables;

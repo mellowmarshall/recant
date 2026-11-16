@@ -205,10 +205,14 @@ pub fn project(m: &Module, f: &str, level: usize) -> Option<String> {
     let mut node = |n: &str| meta_text(m, n, &mut memo, 0);
     let mut line = |s: &str| {
         let s = drop_words(s, align, meta);
-        let s = subst(&s, '#', &mut |n| match attrs {
-            true => "#".to_string(),
-            false => format!("#{{{}}}", m.groups.get(n).map_or("?", String::as_str)),
-        });
+        // the function attributes dropped: each `#N` reference whole, as
+        // LLVM prints no reference to a group of no attribute (#572)
+        let s = match attrs {
+            true => drop_groups(&s),
+            false => subst(&s, '#', &mut |n| {
+                format!("#{{{}}}", m.groups.get(n).map_or("?", String::as_str))
+            }),
+        };
         match meta {
             true => subst(&s, '!', &mut |_| "!".to_string()),
             false => subst(&s, '!', &mut node),
@@ -371,10 +375,61 @@ fn attribute_set(s: &str) -> BTreeSet<String> {
     if !cur.is_empty() {
         out.insert(cur);
     }
-    // LLVM prints `f(x, y)`: no space after `(` or before `)`
+    // LLVM prints `f(x, y)`: no space after `(` or before `)`, and
+    // `memory(...)` in one form of its meaning (#572)
     out.into_iter()
         .map(|w| w.replace("( ", "(").replace(" )", ")"))
+        .map(|w| memory(&w).unwrap_or(w))
         .collect()
+}
+
+/// The memory locations in LLVM's order (`IRMemLocation`), `other` being
+/// the default's.
+const LOCATIONS: [&str; 5] = [
+    "argmem",
+    "inaccessiblemem",
+    "errnomem",
+    "other",
+    "target_mem",
+];
+
+/// A `memory(...)` word as LLVM prints its meaning: the default access
+/// (that of `other`) first, unless it is `none` while another location's
+/// is not, then each location whose access is not the default's.
+fn memory(w: &str) -> Option<String> {
+    let inner = w.strip_prefix("memory(")?.strip_suffix(')')?;
+    let mut access: BTreeMap<&str, &str> = LOCATIONS.iter().map(|l| (*l, "none")).collect();
+    for part in inner.split(',').map(str::trim) {
+        match part.split_once(':') {
+            Some((loc, a)) => {
+                access.insert(loc.trim(), a.trim());
+            }
+            None => access.values_mut().for_each(|v| *v = part),
+        }
+    }
+    let other = access["other"];
+    let mut out: Vec<String> = Vec::new();
+    if other != "none" || access.values().all(|a| *a == other) {
+        out.push(other.to_string());
+    }
+    let mut order: Vec<&str> = LOCATIONS.to_vec();
+    order.extend(access.keys().filter(|k| !LOCATIONS.contains(k)));
+    for loc in order.into_iter().filter(|l| *l != "other") {
+        if access[loc] != other {
+            out.push(format!("{loc}: {}", access[loc]));
+        }
+    }
+    Some(format!("memory({})", out.join(", ")))
+}
+
+/// `s` without its `#N` attribute group references (whole tokens).
+fn drop_groups(s: &str) -> String {
+    let group =
+        |t: &str| t.len() > 1 && t.starts_with('#') && t[1..].bytes().all(|b| b.is_ascii_digit());
+    s.split(' ')
+        .filter(|t| !group(t))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The module's structure as the readers' module text rules claim it:
@@ -400,7 +455,8 @@ pub fn structure(m: &Module) -> BTreeMap<String, String> {
         let mut words = BTreeSet::new();
         let tail = line.rsplit_once(')').map_or(line, |x| x.1);
         subst(tail, '#', &mut |n| {
-            words.extend(attribute_set(m.groups.get(n).map_or("{?}", String::as_str)));
+            // a group no line defines gives no words: LLVM reads it so (#572)
+            words.extend(attribute_set(m.groups.get(n).map_or("{}", String::as_str)));
             String::new()
         });
         words.into_iter().collect::<Vec<_>>().join(" ")

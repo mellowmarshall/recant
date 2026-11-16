@@ -91,6 +91,8 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
 
 /// [`check`] on `f` already unrolled as `l` states.
 pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
+    // each use at its definition's width (`crate::lift_struct_widths`)
+    crate::lift_struct_widths::check(f)?;
     let widths: Vec<u32> = f.params.iter().map(|p| p.width.min(32)).collect();
     if widths != l.inputs || f.rets != l.out_widths || f.params.iter().any(|p| !p.noundef) {
         return Err("the signature is not the function's".into());

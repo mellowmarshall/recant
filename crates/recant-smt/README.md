@@ -4648,15 +4648,34 @@ them, so the product never takes an answer from the lock.
   (the cache answers what it holds, the solver the rest) and writes the
   lock. It refuses to write when a recorded test fails, when the rows
   break a rule (below), or when a query's answer is an error.
-- `certs.lock --check` (no solver, no certificate built, about a second;
-  `scripts/generate/all.sh --check` runs it): the lock parses, is sorted
+- `certs.lock --check` (no solver; `scripts/generate/all.sh --check`
+  runs it). First the rules, in about a second: the lock parses, is sorted
   and in its form, is of this checker version and solver pin, and keeps
   the rules (`cert_lock_rules`): every named row exists and every query
   row is named; each certificate's status follows from the outputs of the
   queries its decision read, and from its lemmas' and parts' statuses;
   one query at one rlimit has one status; and the audit's rule, no
   function of a test with `lift-struct` proved and `lift-sim` refuted, or
-  the reverse. `all.sh` without `--check` writes nothing: it says so.
+  the reverse. Then the reproduction (#562): the recorded suites run as
+  in `write`, but each handle is a replay that records
+  (`solver::Z3::replay_recording`): it answers from the lock, runs no
+  solver, and records every row, as `write` does. The lock written from
+  that run must be the committed one, byte for byte; the failure gives
+  the rows that differ and the writer's command. So everything in the
+  lock but the solver's outputs is made again from the source: which
+  queries are asked (their hashes and rlimits), which certificates are
+  decided, their keys, ordinals, statuses, lemmas and parts, and the
+  order of the rows. A stale row (a query or a certificate that no suite
+  asks now), a missing row, or a changed key, status or order fails it,
+  also when every rule holds. It takes about 20 s with the test binaries
+  built (32 s here with a 14 s test compile; host logan-MS-7C56, 6
+  threads, #562).
+- `certs.lock` (the umbrella's write form, `scripts/generate/all.sh`
+  with no `--check`): with the pinned Z3 (`solver::Z3::from_env`), the
+  same as `write` (21 s on a warm cache). With no Z3 it writes nothing,
+  says so, and runs the reproduction: it exits 0 only when the committed
+  lock is reproduced, so a host with no Z3 still proves the file and does
+  not fail for want of a solver.
 - `verify` (needs Z3): the record run again, every query asked of the
   solver anew with no cache; it fails unless the result is the committed
   lock, byte for byte.
@@ -4666,9 +4685,24 @@ them, so the product never takes an answer from the lock.
   PR body (`cert_lock_ratchet`'s doc).
 
 **What CI proves, and what it does not.** CI proves that the certificate
-texts it builds are the texts whose answers were recorded, and that the
-suites accept the recorded answers. It does not prove that a recorded
-answer is Z3's: the rows are written on a host with Z3, and CI does not
-run it. A status edited by hand alone is refused by `--check`; an output
-edited by hand is caught by a suite's own expectation in the replay when
-that expectation sees it, and otherwise only by `verify`, with Z3.
+texts it builds are the texts whose answers were recorded, that the
+suites accept the recorded answers, and (the reproduction, #562) that the
+lock is exactly what the suites record now, given those answers. It does
+not prove that a recorded answer is Z3's: the rows are written on a host
+with Z3, and CI does not run it. A status edited by hand alone is refused
+by `--check`; an output edited by hand is caught by a suite's own
+expectation in the replay when that expectation sees it, and otherwise
+only by `verify`, with Z3.
+
+**If Z3 were a required tool on every CI host** (the owner's open choice
+on #1): `--check` would run the record run of `write` with the cache and
+compare its lock with the committed one, instead of the reproduction, so
+every output would be the pinned Z3's (or its cache's, keyed by the
+solver's pin) on every ship; the Tier 2 replays and the reproduction would
+stay as the check of a host with no Z3, or go. The cost is the cache: on a
+host whose cache is warm, the run takes 21 s; a cold host asks every
+query, about 2,526 s for the 1,317 queries of today (the time of `verify`,
+which asks every query anew with no cache). A
+bounded part of `verify` in `--check` (a rotating sample, or the rows
+changed against the base) is not built (#562): the lock holds no row's
+time or spent rlimit, so its time cannot be bounded yet.

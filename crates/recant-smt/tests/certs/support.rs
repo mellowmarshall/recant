@@ -525,9 +525,11 @@ fn lifted_starts(l: &Lifted) -> Vec<Vec<u32>> {
 /// Every program slice 1's encoder takes, compiled: every procedure of the
 /// examples (the table, then `main`) and every lifted function; and the
 /// ones the backend refuses, with its error.
-pub fn built() -> (Vec<Built>, Vec<(String, recant_backend::Error)>) {
-    static OUT: recant_meter::Once<(Vec<Built>, Vec<(String, recant_backend::Error)>)> =
-        recant_meter::Once::new();
+/// Compiled programs and those the backend refuses.
+pub type BuiltSet = (Vec<Built>, Vec<(String, recant_backend::Error)>);
+
+pub fn built() -> BuiltSet {
+    static OUT: recant_meter::Once<BuiltSet> = recant_meter::Once::new();
     OUT.get_or_init(|| {
         let (mut out, mut refused) = (Vec::new(), Vec::new());
         let mut add = |name: String, module: Module, starts: Vec<Vec<u32>>| {

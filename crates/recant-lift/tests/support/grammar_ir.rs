@@ -23,7 +23,7 @@ pub struct NearMiss {
 
 /// The gate's refusals of a function line, the tail parser's, the module
 /// text's (#509's review), and the name table's (#566).
-pub const GATE: [&str; 14] = [
+pub const GATE: [&str; 15] = [
     "a line of no allowed shape",
     "a constant expression operand",
     "a name outside [-$._A-Za-z0-9]",
@@ -38,15 +38,16 @@ pub const GATE: [&str; 14] = [
     "not exactly one data layout, rustc's",
     "a name defined twice in the module",
     "a local name ",
+    "a block's ",
 ];
 
 /// The lines of the function whose `define` line holds `at`.
 fn function<'t>(ir: &'t str, at: &str) -> Vec<&'t str> {
-    let mut lines = ir
+    let mut out = Vec::new();
+    for l in ir
         .lines()
-        .skip_while(|l| !(l.starts_with("define ") && l.contains(at)));
-    let mut out: Vec<&str> = Vec::new();
-    for l in lines.by_ref() {
+        .skip_while(|l| !(l.starts_with("define ") && l.contains(at)))
+    {
         out.push(l);
         if l.starts_with('}') {
             break;
@@ -76,18 +77,16 @@ pub fn panic_callee(ir: &str) -> String {
 
 /// `ir` with its one module line that starts with `head` changed by `f`.
 pub fn module_edited(ir: &str, head: &str, f: impl Fn(&str) -> String) -> String {
-    let hits = ir.lines().filter(|l| l.starts_with(head)).count();
-    assert_eq!(hits, 1, "{head}");
-    let mut out = String::with_capacity(ir.len() + 256);
-    for l in ir.lines() {
-        out.push_str(&if l.starts_with(head) {
-            f(l)
-        } else {
-            l.to_string()
-        });
-        out.push('\n');
-    }
-    out
+    assert_eq!(
+        ir.lines().filter(|l| l.starts_with(head)).count(),
+        1,
+        "{head}"
+    );
+    let lines: Vec<String> = ir
+        .lines()
+        .map(|l| if l.starts_with(head) { f(l) } else { l.into() })
+        .collect();
+    lines.join("\n") + "\n"
 }
 
 /// `ir` with `lines` put before its one line that starts with `head`.

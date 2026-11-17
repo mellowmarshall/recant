@@ -50,7 +50,8 @@ it).
 | `llvm_gate`, `llvm_gate_define`, `llvm_gate_int`, `llvm_gate_mem`, `llvm_gate_flow` | The allow list of every function the checker reads: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens; written apart from the lifter's `gate` (#503, #509) |
 | `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
 | `llvm_gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and attribute group are one production (#509) |
-| `llvm_gate_names` | The type of each local name (#566): defined once in its function, used only at the type of its definition (a label where a block goes); written apart from the lifter's `gate_names` |
+| `llvm_gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes); written apart from the lifter's `gate_names` |
+| `llvm_gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block; written apart from the lifter's `gate_phi` |
 | `llvm_target` | The checker's targets (#511), apart from the lifter's: x86-64 and RV32IM, a module's target from its one layout line (a triple, when there is one, the same target's), and from it the `usize` type of a slice length, a panic's index, a `getelementptr` index and a copy's length and intrinsic; both little-endian |
 | `llvm_gate_touched` | #503's narrower shapes, for a function `llvm_alloca` rewrites |
 | `llvm_tail` | A line's tail as LLVM's grammar reads it: the comment cut outside quoted strings, attachments alone after the instruction, else the line refused (#503) |
@@ -4117,6 +4118,24 @@ Slice of #51 (#498's follow-up). Three items of #500.
   Tests: `tests/certs/names.rs` (the near misses of
   `recant-lift/tests/support/names_ir.rs`, the agreements, and the
   ill-typed `crc32_step` with no lift and no certificate).
+- **Phi entries and numbered value order (`llvm_gate_phi`, `llvm_gate_names`,
+  #578, trusted).** Each `phi` sits at the top of its block and has one entry
+  for each incoming branch edge of its block, none in the entry block, no
+  branch targeting the entry block, and two entries for one predecessor hold the
+  same value (`a block's phi entries are not its edges`, `a block's phi has two
+  entries for one block and other values`, `a block's phi appears after another
+  instruction`, `a block's entry is targeted by a branch`); unnamed numeric
+  parameters, labels, implicit blocks (consuming a slot without adding a
+  targetable label; debug records skipped) and local definitions stay in LLVM's
+  monotonic slot order (`a local name numbered out of order`). Evidence: across
+  1,208 x86-64 and 1,176 RV32IM real definitions at `debuginfo=0` and
+  `debuginfo=2` (4,768 rows total), 0 rows change and every accepted reading and
+  lifted program is hash-identical; `tests/oracle.rs`
+  (`opt_in_rustc_llvm_rejects_phi_and_order_near_misses_and_both_readers_refuse_each`)
+  verifies `llvm-as` rejects every near miss and accepts every agreement with
+  both readers matching. Trusted lines (`scripts/lint/size.py`): `llvm_gate_phi.rs`
+  135 (new), `llvm_gate_names.rs` 110 to 138 (+28), `llvm_gate.rs` 337 to 338
+  (+1). Tests: `tests/certs/names.rs` (`phi_order_ir.rs`).
 - **Names by LLVM's rule for quotes (`llvm_tail::names`, #503's third
   re-check).** A `"` opens a name only right after `%` or `@`; the name
   closes at the next `"`. In a function `llvm_alloca` rewrites, any other

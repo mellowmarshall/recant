@@ -14,6 +14,8 @@ mod grammar_ir;
 mod ir;
 #[path = "support/names_ir.rs"]
 mod names_ir;
+#[path = "support/phi_order_ir.rs"]
+mod phi_order_ir;
 
 use recant_lift::{lift, lift_with};
 
@@ -71,5 +73,40 @@ fn a_parameter_has_the_type_of_its_first_token() {
         let sym = symbol(ir, at);
         let got = lift_with(ir, &sym, caps);
         assert!(got.is_ok(), "{what}: {:?}", got.err());
+    }
+}
+
+/// Each phi-entry and numbered-value-order near miss (#578) is refused by the
+/// lifter at the gate, and each valid gap / duplicate-edge agreement lifts.
+#[test]
+fn phi_entries_and_numbered_order_rules_hold() {
+    let (ir, ir_dbg) = (ir::ir_host(), ir::ir_host_dbg());
+    let misses = phi_order_ir::near_misses(ir);
+    assert_eq!(misses.len(), 16);
+    for (base, nm) in misses.into_iter().map(|m| (ir, m)).chain(
+        phi_order_ir::near_misses_dbg(ir_dbg)
+            .into_iter()
+            .map(|m| (ir_dbg, m)),
+    ) {
+        let sym = symbol(base, nm.at);
+        assert!(lift(base, &sym).is_ok(), "{}: as rustc wrote it", nm.what);
+        match lift(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e) => assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    let (at, imp_ir, want) = phi_order_ir::implicit_block_ref(ir);
+    let imp_err = lift(&imp_ir, &symbol(ir, at)).unwrap_err().to_string();
+    assert!(imp_err.contains(want), "implicit block ref: {imp_err}");
+    let oks = phi_order_ir::agreements(ir);
+    assert_eq!(oks.len(), 3);
+    for ok in oks {
+        let sym = symbol(ir, ok.at);
+        assert!(
+            lift(&ok.ir, &sym).is_ok(),
+            "{}: {:?}",
+            ok.what,
+            lift(&ok.ir, &sym).err()
+        );
     }
 }

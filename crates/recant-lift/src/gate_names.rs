@@ -40,6 +40,15 @@ pub(crate) const OTHER_TYPE: &str = "a local name used at another type than its 
 pub(crate) const TWICE: &str = "a local name defined twice in the function";
 /// Why a use of a name no line of the function defines is refused.
 pub(crate) const UNDEFINED: &str = "a local name with no definition in the function";
+/// Why a numbered local value or label out of LLVM's slot order is refused.
+pub(crate) const OUT_OF_ORDER: &str = "a local name numbered out of order";
+
+/// The slot number if `name` is an unnamed numeric local or label.
+fn slot(name: &str) -> Option<u64> {
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| name.parse::<u32>().ok().map(u64::from))
+        .flatten()
+}
 
 /// The type a word names, if it is one of the gate's value types.
 fn ty(t: &Tok) -> Option<&str> {
@@ -130,11 +139,38 @@ fn used(p: &str, t: &[Tok]) -> Vec<(String, String)> {
 /// at another type or of an undefined name, in line order.
 pub(crate) fn check(first: usize, gated: &[Gated]) -> Result<(), (usize, String)> {
     let mut table: HashMap<String, String> = HashMap::new();
+    let (mut next, mut in_block) = (0u64, false);
     for (k, (p, t)) in gated.iter().enumerate() {
+        if matches!(*p, "blank" | "end" | "debug") {
+            continue;
+        }
+        if *p == "label" {
+            in_block = true;
+        } else if *p != "define" && !in_block {
+            // LLVM assigns the next slot to an unnamed basic block; neither
+            // reader targets an unnamed block, so do not add it to `table`.
+            next += 1;
+            in_block = true;
+        }
         for (n, ty) in defined(p, t) {
+            if let Some(id) = slot(&n) {
+                if id == u64::from(u32::MAX) {
+                    return Err((first + k, format!("{OUT_OF_ORDER}: `%{n}` (reserved slot)")));
+                }
+                if id < next {
+                    return Err((
+                        first + k,
+                        format!("{OUT_OF_ORDER}: `%{n}` (expected `%{next}` or greater)"),
+                    ));
+                }
+                next = id + 1;
+            }
             if table.insert(n.clone(), ty).is_some() {
                 return Err((first + k, format!("{TWICE}: `%{n}`")));
             }
+        }
+        if matches!(*p, "br" | "ret" | "unreachable") {
+            in_block = false;
         }
     }
     for (k, (p, t)) in gated.iter().enumerate() {

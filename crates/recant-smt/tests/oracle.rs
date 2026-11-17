@@ -41,6 +41,13 @@ mod edit;
 mod grammar_ir;
 #[path = "../../recant-lift/tests/support/ir.rs"]
 mod ir;
+#[path = "../../recant-lift/tests/support/names_ir.rs"]
+#[allow(dead_code)]
+mod names_ir;
+#[path = "oracle/phi_order.rs"]
+mod phi_order;
+#[path = "../../recant-lift/tests/support/phi_order_ir.rs"]
+mod phi_order_ir;
 #[path = "oracle/plans.rs"]
 mod plans;
 #[path = "oracle/swaps.rs"]
@@ -563,4 +570,19 @@ fn table_byte(tools: &(PathBuf, PathBuf), base: &[Taken], text: &str) {
         "r7_byte0: {changed} functions of another meaning, each read otherwise by both readers"
     );
     assert!(changed > 0, "r7_byte0 changes a function's meaning");
+}
+
+/// #578's phi-entry and numbered-value-order oracle: `llvm-as` rejects every
+/// near miss and both readers refuse each at the gate; `llvm-as` accepts
+/// every agreement and both readers accept each.
+#[test]
+#[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
+fn opt_in_rustc_llvm_rejects_phi_and_order_near_misses_and_both_readers_refuse_each() {
+    let Some(tools) = tools() else {
+        println!(
+            "skipped: no llvm-as and llvm-dis beside rustc's target-libdir (rustup component add llvm-tools)"
+        );
+        return;
+    };
+    phi_order::check(&tools, ir::ir_host(), ir::ir_host_dbg(), llvm);
 }

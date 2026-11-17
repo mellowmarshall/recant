@@ -39,6 +39,16 @@ const OTHER_TYPE: &str = "a local name used at another type than its definition'
 const TWICE: &str = "a local name defined twice in the function";
 /// Why a use of a name the function does not define is refused.
 const UNDEFINED: &str = "a local name with no definition in the function";
+/// Why a numbered local value or label out of LLVM's slot order is refused.
+const OUT_OF_ORDER: &str = "a local name numbered out of order";
+
+/// The slot number if `name` is `%N` for an all-digit `N`.
+fn slot_number(name: &str) -> Option<u64> {
+    let digits = name.strip_prefix('%')?;
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| digits.parse::<u32>().ok().map(u64::from))
+        .flatten()
+}
 
 /// The value type word `w` names, if any (`}` ends `{ i32, i32 }`).
 fn type_of(w: &str) -> Option<&str> {
@@ -134,12 +144,40 @@ pub(crate) fn check(first: usize, read: &[(&'static str, Vec<Token>)]) -> Result
         .map(|(n, (p, toks))| (n, *p, toks.iter().map(|t| t.0.as_str()).collect()))
         .collect();
     let mut table: HashMap<String, String> = HashMap::new();
+    let (mut expected, mut open_block) = (0u64, false);
     for (n, p, w) in &lines {
+        if matches!(*p, "blank" | "end" | "debug") {
+            continue;
+        }
+        if *p == "label" {
+            open_block = true;
+        } else if *p != "define" && !open_block {
+            // An unnamed basic block consumes the next slot without adding a
+            // targetable label to `table`.
+            expected += 1;
+            open_block = true;
+        }
         for (name, ty) in definitions(p, w) {
+            if let Some(num) = slot_number(&name) {
+                if num == u64::from(u32::MAX) {
+                    return Err(format!(
+                        "line {n}: {OUT_OF_ORDER}: `{name}` (reserved slot)"
+                    ));
+                }
+                if num < expected {
+                    return Err(format!(
+                        "line {n}: {OUT_OF_ORDER}: `{name}` (expected `%{expected}` or greater)"
+                    ));
+                }
+                expected = num + 1;
+            }
             if table.contains_key(&name) {
                 return Err(format!("line {n}: {TWICE}: `{name}`"));
             }
             table.insert(name, ty);
+        }
+        if matches!(*p, "br" | "ret" | "unreachable") {
+            open_block = false;
         }
     }
     for (n, p, w) in &lines {

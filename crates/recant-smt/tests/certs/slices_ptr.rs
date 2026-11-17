@@ -242,7 +242,7 @@ fn check_slice_near_misses() {
     );
 
     let ungrounded = format!(
-        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  br label %loop\nloop:\n  %p = phi ptr [ %p, %loop ]\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\n}}\n"
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\ndead:\n  %p = phi ptr [ %p, %dead ]\n  br label %dead\n}}\n"
     );
     refused(&ungrounded, &[("s.0", 4)], &["no slice base provenance"]);
 

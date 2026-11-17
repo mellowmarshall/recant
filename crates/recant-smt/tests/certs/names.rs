@@ -7,6 +7,8 @@
 
 #[path = "../../../recant-lift/tests/support/names_ir.rs"]
 mod names_ir;
+#[path = "../../../recant-lift/tests/support/phi_order_ir.rs"]
+mod phi_order_ir;
 
 // `names_ir` reads `edit` and `grammar_ir` through `super::`
 use crate::grammar::{grammar_ir, symbol};
@@ -80,5 +82,42 @@ fn a_parameter_has_the_type_of_its_first_word() {
     for (what, at, caps) in names_ir::DEFINES {
         let got = llvm_ir::read_with(ir, &symbol(ir, at), caps);
         assert!(got.is_ok(), "{what}: {:?}", got.err());
+    }
+}
+
+/// Each phi-entry and numbered-value-order near miss (#578) is refused by the
+/// checker at the gate, and each valid gap / duplicate-edge agreement reads and
+/// passes the structural check.
+#[test]
+fn phi_entries_and_numbered_order_rules_hold_on_the_checker() {
+    let (ir, ir_dbg) = (ir::ir_host(), ir::ir_host_dbg());
+    let misses = phi_order_ir::near_misses(ir);
+    assert_eq!(misses.len(), 16);
+    for (base, nm) in misses.into_iter().map(|m| (ir, m)).chain(
+        phi_order_ir::near_misses_dbg(ir_dbg)
+            .into_iter()
+            .map(|m| (ir_dbg, m)),
+    ) {
+        let sym = symbol(base, nm.at);
+        assert!(
+            llvm_ir::read(base, &sym).is_ok(),
+            "{}: as rustc wrote it",
+            nm.what
+        );
+        match llvm_ir::read(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: read", nm.what),
+            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    let (at, imp_ir, want) = phi_order_ir::implicit_block_ref(ir);
+    let imp_err = llvm_ir::read(&imp_ir, &symbol(ir, at)).unwrap_err();
+    assert!(imp_err.contains(want), "implicit block ref: {imp_err}");
+    let oks = phi_order_ir::agreements(ir);
+    assert_eq!(oks.len(), 3);
+    for ok in oks {
+        let sym = symbol(ir, ok.at);
+        let f = llvm_ir::read(&ok.ir, &sym).unwrap_or_else(|e| panic!("{}: {e}", ok.what));
+        let l = recant_lift::lift(&ok.ir, &sym).unwrap_or_else(|e| panic!("{}: {e}", ok.what));
+        assert!(lift_struct::check(&f, &l).is_ok(), "{}", ok.what);
     }
 }

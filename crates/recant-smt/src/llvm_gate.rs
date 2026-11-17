@@ -303,6 +303,7 @@ pub(crate) fn function(
         read.push(g.map_err(|e| format!("line {n}: {e}"))?);
     }
     crate::llvm_gate_names::check(first, &read)?;
+    crate::llvm_gate_phi::check(first, &read)?;
     crate::llvm_gate_module::check(ir, &read, target)
 }
 

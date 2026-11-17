@@ -32,7 +32,8 @@ includes it).
 | `gate`, `gate_define`, `gate_int`, `gate_mem`, `gate_flow` | The allow list of every function the reader takes: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens (#503, #509) |
 | `gate_text` | The module's text before any reading: bytes `\n` and ` `–`~` only, no string open at a newline, every line of an allowed kind (module level and body), exactly one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
 | `gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and its attribute group are one production (#509) |
-| `gate_names` | The type of each local name (#566): defined once in its function, used only at the type of its definition (a label where a block goes) |
+| `gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes) |
+| `gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block |
 | `target` | The targets the lifter reads (#511): x86-64 and RV32IM; a module's target from its one data layout line (its triple, when it has one, the same target's), and from the target every width that follows from the pointer (a `usize`, a `getelementptr` index, a copy's length and intrinsic name); both little-endian |
 | `gate_touched` | #503's narrower shapes, for a function the local arrays' pass rewrites |
 | `line` | One line as LLVM's grammar reads it: the comment cut outside quoted strings, the tail parsed as metadata attachments alone, else the line refused (#503) |
@@ -305,6 +306,19 @@ read-only `&[T]` parameters (`Slice`, #471).
   function's result type (the reader's own signature rule refuses `ret
   i8` in an `i32` function). recant-smt's `llvm_gate_names` is the same
   rule, written apart. Near misses: `tests/support/names_ir.rs`.
+- **Phi entries and numbered value order (#578, `src/gate_phi.rs`,
+  `src/gate_names.rs`).** Each `phi` sits at the top of its block and has one
+  entry for each incoming branch edge of its block and none for another block,
+  no `phi` sits in the entry block and no branch targets the entry block, and
+  two entries for the same predecessor hold the same value; unnamed numeric
+  parameters, labels, implicit blocks (consuming a slot without adding a
+  targetable label; debug records skipped) and local definitions stay in LLVM's
+  monotonic slot order (`id >= next; next = id + 1`). Across 1,208 x86-64 and
+  1,176 RV32IM real definitions at `debuginfo=0` and `debuginfo=2` (4,768 rows
+  total), 0 rows change and every accepted reading and lifted program is
+  hash-identical. recant-smt's `llvm_gate_phi` and `llvm_gate_names` enforce
+  the same rules, written apart. Near misses and agreements:
+  `tests/support/phi_order_ir.rs`.
 - **Names by LLVM's rule for quotes (#503's third re-check,
   `line::names`).** A `"` opens a name only right after `%` or `@`, and
   the name closes at the next `"` (no `\"`). In a function the local

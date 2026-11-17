@@ -95,3 +95,10 @@ pub fn ir_default() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| compile_default(0))
 }
+
+/// The fixture's IR for the host with debug info (`-C debuginfo=2`), compiled
+/// once per test binary.
+pub fn ir_host_dbg() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| compile_host(2))
+}

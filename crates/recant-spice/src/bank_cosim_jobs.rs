@@ -116,6 +116,16 @@ pub fn trapped_peak(rails: usize, cycles: usize, traps: usize) -> u64 {
     sched::cosim_peak(rails, cycles) + (cycles * rails * traps) as u64 * TRAP_CYCLE
 }
 
+fn cosim_key_deck(body: &str, steer: (&str, &str), cosim_steps: Option<usize>) -> String {
+    let note = cosim_steps.map_or(String::new(), |n| format!("* cosim_steps {n}\n"));
+    format!("{body}{}{}{note}", steer.0, steer.1)
+}
+
+fn cosim_bytes(rails: usize, cycles: usize, traps: usize, cosim_steps: Option<usize>) -> u64 {
+    let scale = cosim_steps.map_or(1, |s| (s as u64).div_ceil(bc::STEPS as u64).max(1));
+    trapped_peak(rails, cycles, traps) * scale
+}
+
 /// The co-simulation job of pattern `p` over `waves` waves with the rails
 /// `rails` banked (store label `tag`).
 pub(crate) fn cosim_job<'a>(
@@ -155,12 +165,18 @@ pub(crate) fn cosim_job<'a>(
         .iter()
         .flat_map(|&ph| bank_loop::columns(d, ph))
         .collect();
-    let all = cond_deck(b.tools(), cx.cond, &format!("{body}{}{}", steer.0, steer.1))?;
+    let steps = cx.cosim_steps.unwrap_or(bc::STEPS);
+    let all = cond_deck(
+        b.tools(),
+        cx.cond,
+        &cosim_key_deck(&body, (&steer.0, &steer.1), cx.cosim_steps),
+    )?;
+    let traps = d.res.len() - d.bank.harmonics().count();
     Ok(Job {
         key: wire::key("cosim", &format!("{} {tag} {waves}", p.name()), &all),
         names: cr::unit_names(&chain),
         cols: cols.iter().chain(&est).cloned().collect(),
-        bytes: trapped_peak(rails.len(), n, d.res.len() - d.bank.harmonics().count()),
+        bytes: cosim_bytes(rails.len(), n, traps, cx.cosim_steps),
         run: Box::new(move || {
             let built = chain.build(pair, Some(w));
             let mut v = cr::vectors(&chain, t, &built.taps);
@@ -170,7 +186,7 @@ pub(crate) fn cosim_job<'a>(
                 temp: b.setup.temp,
                 vdd: t.vdd,
                 tstop: n as f64 * t.cycle(),
-                tmax: cx.tmax(t).min(t.cycle() / bc::STEPS as f64),
+                tmax: cx.tmax(t).min(t.cycle() / steps as f64),
                 saved: Some(&read),
             };
             let (mut tab, out) =
@@ -242,6 +258,9 @@ pub struct Ctx {
     /// the run's last cycle, whose helper clamps and inputs lack the next
     /// cycle's pulse, outside the window); `0`: the code's run.
     pub after_waves: usize,
+    /// Coupled co-simulation steps per cycle in place of [`bc::STEPS`]
+    /// (issue #524: `None` keeps the stored keys and `bc::STEPS`).
+    pub cosim_steps: Option<usize>,
     /// The OpenMP threads of every run (issue #520: `1` on a shared host;
     /// the waveform is the same at every count, and the count is not in the
     /// deck text that the store key holds); [`NGSPICE_THREADS`] by default.
@@ -277,6 +296,7 @@ impl Ctx {
             gates: None,
             steps_per_ramp: None,
             after_waves: 0,
+            cosim_steps: None,
             threads: NGSPICE_THREADS,
         })
     }
@@ -593,5 +613,16 @@ mod tests {
         let est = trapped_peak(8, 7, 3);
         assert!(est >= 621 * mib && est / 2 <= 621 * mib, "{}", est / mib);
         assert_eq!(trapped_peak(8, 7, 0), sched::cosim_peak(8, 7));
+    }
+
+    #[test]
+    fn cosim_steps_moves_the_store_key_and_scales_the_memory_estimate() {
+        let k0 = cosim_key_deck("deck", ("", ""), None);
+        let k1 = cosim_key_deck("deck", ("", ""), Some(16384));
+        assert_eq!(k0, "deck");
+        assert_eq!(k1, "deck* cosim_steps 16384\n");
+        assert_ne!(k0, k1);
+        assert_eq!(cosim_bytes(8, 7, 3, None), trapped_peak(8, 7, 3));
+        assert_eq!(cosim_bytes(8, 7, 3, Some(16384)), 2 * trapped_peak(8, 7, 3));
     }
 }

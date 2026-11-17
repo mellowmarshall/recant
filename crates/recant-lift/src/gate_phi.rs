@@ -1,11 +1,13 @@
-//! Each `phi`'s incoming entries against its block's predecessors (#578):
-//! after every line of a function has passed the gate (`crate::gate`),
-//! each `phi` sits at the top of its block and has one entry for each
-//! incoming branch edge of its block and none for another block, no `phi`
-//! sits in the entry block and no branch targets the entry block, and two
-//! entries for the same predecessor (a conditional branch with both targets
-//! to the block) carry the same value. recant-smt has the same rule, written
-//! apart (`llvm_gate_phi`). This module uses `std` alone.
+//! Block structure, `#dbg_*` placement (#581), and each `phi`'s incoming
+//! entries against its block's predecessors (#578): after every line of a
+//! function has passed the gate (`crate::gate`), the function has at least one
+//! block, every block ends in a terminator (`br`, `ret`, `unreachable`), every
+//! `#dbg_*` record is followed by an instruction in its block, each `phi` sits
+//! at the top of its block and has one entry for each incoming branch edge of
+//! its block and none for another block, no `phi` sits in the entry block and
+//! no branch targets the entry block, and two entries for the same predecessor
+//! carry the same value. recant-smt has the same rule, written apart
+//! (`llvm_gate_phi`). This module uses `std` alone.
 
 use crate::gate::Gated;
 use crate::lex::Tok;
@@ -20,6 +22,12 @@ pub(crate) const PHI_CONFLICT: &str =
 pub(crate) const PHI_ORDER: &str = "a block's phi appears after another instruction";
 /// Why a branch targeting the function's entry block is refused.
 pub(crate) const ENTRY_EDGE: &str = "a block's entry is targeted by a branch";
+/// Why an empty or unterminated block is refused.
+pub(crate) const NO_TERM: &str = "a block ends without a terminator";
+/// Why a function with no blocks is refused.
+pub(crate) const NO_BLOCKS: &str = "a function has no blocks";
+/// Why a `#dbg_*` record with no following instruction in its block is refused.
+pub(crate) const DANGLING_DBG: &str = "a debug record has no instruction after it";
 
 /// The `(value, predecessor)` entries of a gated `phi` line.
 fn incoming(t: &[Tok]) -> Vec<(Tok, &str)> {
@@ -40,21 +48,53 @@ fn incoming(t: &[Tok]) -> Vec<(Tok, &str)> {
     out
 }
 
+/// Open an unnamed block at line offset `k`, recording `entry` if first.
+fn open_unnamed(entry: &mut Option<String>, k: usize) -> String {
+    match entry {
+        None => {
+            let e = "<entry>".to_string();
+            *entry = Some(e.clone());
+            e
+        }
+        Some(_) => format!("<implicit@{k}>"),
+    }
+}
+
 /// The rule of the module doc on the gated lines `gated` of one function
 /// (the first is module line `first`, 1-based).
 pub(crate) fn check(first: usize, gated: &[Gated]) -> Result<(), (usize, String)> {
     let mut entry: Option<String> = None;
     let mut cur: Option<String> = None;
     let mut in_phis = false;
+    let mut pending_dbg: Option<usize> = None;
     let mut entry_br: Option<usize> = None;
     let mut edges: HashMap<String, Vec<String>> = HashMap::new();
     type PhiRow<'a> = (usize, String, String, Vec<(Tok, &'a str)>);
     let mut phis: Vec<PhiRow<'_>> = Vec::new();
 
     for (k, (p, t)) in gated.iter().enumerate() {
+        let line = first + k;
         match *p {
-            "blank" | "end" | "debug" | "define" => continue,
+            "blank" | "define" => continue,
+            "end" => {
+                if let Some(dl) = pending_dbg {
+                    return Err((dl, DANGLING_DBG.to_string()));
+                }
+                if cur.is_some() {
+                    return Err((line, NO_TERM.to_string()));
+                }
+                if entry.is_none() {
+                    return Err((line, NO_BLOCKS.to_string()));
+                }
+                continue;
+            }
             "label" => {
+                if let Some(dl) = pending_dbg {
+                    return Err((dl, DANGLING_DBG.to_string()));
+                }
+                if cur.is_some() {
+                    return Err((line, NO_TERM.to_string()));
+                }
                 if let [Tok::Label(lbl)] = t.as_slice() {
                     if entry.is_none() {
                         entry = Some(lbl.clone());
@@ -64,18 +104,15 @@ pub(crate) fn check(first: usize, gated: &[Gated]) -> Result<(), (usize, String)
                 }
                 continue;
             }
+            "debug" => {
+                pending_dbg.get_or_insert(line);
+                continue;
+            }
             _ => {}
         }
+        pending_dbg = None;
         if cur.is_none() {
-            let implicit = if entry.is_none() {
-                "<entry>".to_string()
-            } else {
-                format!("<implicit@{k}>")
-            };
-            if entry.is_none() {
-                entry = Some(implicit.clone());
-            }
-            cur = Some(implicit);
+            cur = Some(open_unnamed(&mut entry, k));
             in_phis = true;
         }
         if *p != "phi" {
@@ -89,7 +126,7 @@ pub(crate) fn check(first: usize, gated: &[Gated]) -> Result<(), (usize, String)
                         && kw == "label"
                     {
                         if entry.as_deref() == Some(tgt.as_str()) && entry_br.is_none() {
-                            entry_br = Some(first + k);
+                            entry_br = Some(line);
                         }
                         edges.entry(tgt.clone()).or_default().push(from.clone());
                     }
@@ -105,9 +142,9 @@ pub(crate) fn check(first: usize, gated: &[Gated]) -> Result<(), (usize, String)
                     _ => String::new(),
                 };
                 if !in_phis {
-                    return Err((first + k, format!("{PHI_ORDER}: `%{name}` in `%{block}`")));
+                    return Err((line, format!("{PHI_ORDER}: `%{name}` in `%{block}`")));
                 }
-                phis.push((first + k, block, name, incoming(t)));
+                phis.push((line, block, name, incoming(t)));
             }
             _ => {}
         }

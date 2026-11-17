@@ -4118,6 +4118,18 @@ Slice of #51 (#498's follow-up). Three items of #500.
   Tests: `tests/certs/names.rs` (the near misses of
   `recant-lift/tests/support/names_ir.rs`, the agreements, and the
   ill-typed `crc32_step` with no lift and no certificate).
+- **Block terminators, `#dbg_*` placement, and implicit entry parity
+  (`llvm_gate_phi`, `llvm_ir`, #581, trusted).** Each function holds at least
+  one basic block (`a function has no blocks`), every block closes with a
+  terminator (`a block ends without a terminator`), and every `#dbg_*` record
+  precedes an instruction in its block (`a debug record has no instruction
+  after it`); an unlabelled entry block opens with LLVM's numeric slot
+  (`max(param_slot + 1)` over unnamed numeric parameters, `0` when none), while
+  non-entry instructions after a terminator remain refused (`an instruction
+  after a terminator`), closing the `certs/grammar.rs` implicit-entry
+  carve-out. Trusted lines (`scripts/lint/size.py`): `llvm_gate_phi.rs` 135 to
+  162 (+27), `llvm_ir.rs` 477 to 489 (+12): 39 trusted lines added. Tests:
+  `tests/certs/names.rs`, `tests/certs/grammar.rs`, `tests/oracle/phi_order.rs`.
 - **Phi entries and numbered value order (`llvm_gate_phi`, `llvm_gate_names`,
   #578, trusted).** Each `phi` sits at the top of its block and has one entry
   for each incoming branch edge of its block, none in the entry block, no

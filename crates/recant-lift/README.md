@@ -306,6 +306,15 @@ read-only `&[T]` parameters (`Slice`, #471).
   function's result type (the reader's own signature rule refuses `ret
   i8` in an `i32` function). recant-smt's `llvm_gate_names` is the same
   rule, written apart. Near misses: `tests/support/names_ir.rs`.
+- **Block terminators, `#dbg_*` placement, and implicit entry parity (#581,
+  `src/gate_phi.rs`, `src/parse.rs`).** Every function has at least one block,
+  every block ends in a terminator (`br`, `ret`, `unreachable`), and every
+  `#dbg_*` record precedes an instruction in its block (refusing `#dbg_*`
+  before the first label, after the last terminator, or between a terminator
+  and a label at the gate); an implicit entry block computes its numeric slot
+  as `max(param_slot + 1)` across unnamed numeric parameters (handling gaps as
+  LLVM does), matching `recant-smt`'s `llvm_ir` reader (`tests/support/phi_order_ir.rs`,
+  `tests/names.rs`).
 - **Phi entries and numbered value order (#578, `src/gate_phi.rs`,
   `src/gate_names.rs`).** Each `phi` sits at the top of its block and has one
   entry for each incoming branch edge of its block and none for another block,

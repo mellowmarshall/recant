@@ -6,6 +6,8 @@
 //! refused by name, and every line of every function the lifter lifts,
 //! changed by one token, is refused by the gate or reads as edited.
 
+#[path = "support/aimed_ir.rs"]
+mod aimed_ir;
 #[path = "support/edit.rs"]
 mod edit;
 #[path = "support/grammar_ir.rs"]
@@ -159,5 +161,35 @@ fn older_rules_behind_the_gate_are_reached() {
             (Some(w), Err(e)) => assert!(e.to_string().contains(w), "{}: {e}", m.what),
             (_, r) => panic!("{}: {:?}", m.what, r.map(|_| "lifted")),
         }
+    }
+}
+
+/// #577's gate additions (non-empty `range`, defined panic-argument globals,
+/// defined `#dbg_*` metadata, `DW_` allowlist): each near miss is refused by
+/// name, and each agreement lifts.
+#[test]
+fn aimed_near_misses_of_the_gates_are_refused() {
+    let ir = ir::ir_host();
+    let dbg = ir::ir_host_dbg();
+    let misses = aimed_ir::near_misses(ir);
+    assert_eq!(misses.len(), 7);
+    let misses_dbg = aimed_ir::near_misses_dbg(dbg);
+    assert_eq!(misses_dbg.len(), 3);
+    for (src, nm) in misses
+        .into_iter()
+        .map(|m| (ir, m))
+        .chain(misses_dbg.into_iter().map(|m| (dbg, m)))
+    {
+        let sym = symbol(src, nm.at);
+        match lift(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e) => assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    let oks = aimed_ir::agreements(ir, dbg);
+    assert_eq!(oks.len(), 3);
+    for (src, ok) in [(ir, &oks[0]), (dbg, &oks[1]), (dbg, &oks[2])] {
+        let sym = symbol(src, ok.at);
+        assert!(lift(&ok.ir, &sym).is_ok(), "{}", ok.what);
     }
 }

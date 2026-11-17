@@ -140,6 +140,32 @@ fn items<'a, 'b>(
     Some(t)
 }
 
+/// The DWARF expression/type words rustc emits in `DIExpression(...)`.
+const DW_WORDS: [&str; 22] = [
+    "DW_ATE_signed",
+    "DW_ATE_unsigned",
+    "DW_OP_LLVM_arg",
+    "DW_OP_LLVM_convert",
+    "DW_OP_LLVM_fragment",
+    "DW_OP_and",
+    "DW_OP_consts",
+    "DW_OP_constu",
+    "DW_OP_deref",
+    "DW_OP_gt",
+    "DW_OP_lt",
+    "DW_OP_minus",
+    "DW_OP_mul",
+    "DW_OP_not",
+    "DW_OP_or",
+    "DW_OP_plus",
+    "DW_OP_plus_uconst",
+    "DW_OP_shl",
+    "DW_OP_shr",
+    "DW_OP_shra",
+    "DW_OP_stack_value",
+    "DW_OP_xor",
+];
+
 /// `#dbg_value(L, !N, !DIExpression(E, ...), !N)` or `#dbg_declare(...)`,
 /// four spaces in: `L` a
 /// location or `!DIArgList(L, ...)`, `E` a `DW_` word or a count. The
@@ -149,7 +175,7 @@ pub(crate) fn debug(t: &[&str], _: Target) -> bool {
         let t = lit(t, "#dbg_value (").or_else(|| lit(t, "#dbg_declare ("))?;
         let t = located(t).or_else(|| lit(items(lit(t, "!DIArgList (")?, &located)?, ")"))?;
         let t = lit(one(lit(t, ",")?, numbered)?, ", !DIExpression (")?;
-        let operation = |t| one(t, |s: &str| nat(s) || s.starts_with("DW_"));
+        let operation = |t| one(t, |s: &str| nat(s) || DW_WORDS.contains(&s));
         let t = lit(t, ")").or_else(|| lit(items(t, &operation)?, ")"))?;
         lit(one(lit(t, ",")?, numbered)?, ")")
     };

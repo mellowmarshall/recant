@@ -189,21 +189,57 @@ fn each(
 /// The module lines that the gated function lines `read` of a module of
 /// `target` depend on, each a production (module doc); else the first
 /// that is not, and why.
-pub(crate) fn check(ir: &str, read: &[(&str, Vec<Token>)], target: Target) -> Result<(), String> {
-    let named = |n: &&str| {
-        n.strip_prefix('@')
-            .is_some_and(|g| !g.starts_with("llvm.") && g != "rust_eh_personality")
-    };
+pub(crate) fn check(
+    ir: &str,
+    first: usize,
+    read: &[(&str, Vec<Token>)],
+    target: Target,
+) -> Result<(), String> {
+    let named = |g: &str| !g.starts_with("llvm.") && g != "rust_eh_personality";
     let (mut tables, mut callees) = (Vec::new(), Vec::new());
-    for (p, toks) in read {
-        let mut globals = toks.iter().map(|t| t.0.as_str()).filter(named);
+    let (mut panic_globals, mut debug_metas) = (Vec::new(), Vec::new());
+    for (k, (p, toks)) in read.iter().enumerate() {
+        let mut globals = toks.iter().filter_map(|t| t.0.strip_prefix('@'));
         match *p {
-            "getelementptr" | "memcpy" => tables.extend(globals.map(|g| &g[1..])),
-            "panic" => callees.extend(globals.next().map(|g| &g[1..])),
+            "getelementptr" | "memcpy" => tables.extend(globals.filter(|g| named(g))),
+            "panic" => {
+                if let Some(c) = globals.next() {
+                    if named(c) {
+                        callees.push(c);
+                    }
+                    panic_globals.extend(globals.map(|g| (first + k, g)));
+                }
+            }
+            "debug" => {
+                for t in toks {
+                    if crate::llvm_gate_define::numbered(&t.0) {
+                        debug_metas.push((first + k, t.0.as_str()));
+                    }
+                }
+            }
             _ => {}
         }
     }
     let lines: Vec<&str> = ir.lines().collect();
+    let defs: std::collections::HashSet<&str> = lines
+        .iter()
+        .filter_map(|l| l.split_once(" = ").map(|(h, _)| h))
+        .filter(|h| h.starts_with('@') || h.starts_with('!'))
+        .collect();
+    for (line_no, g) in panic_globals {
+        if g.starts_with("llvm.") || !defs.contains(format!("@{g}").as_str()) {
+            return Err(format!(
+                "line {line_no}: the panic argument `@{g}` has no definition in the module"
+            ));
+        }
+    }
+    for (line_no, m) in debug_metas {
+        if !defs.contains(m) {
+            return Err(format!(
+                "line {line_no}: the debug record metadata `{m}` has no definition in the module"
+            ));
+        }
+    }
     for g in &tables {
         let head = format!("@{g} = ");
         let what = format!("the definition of `@{g}`");

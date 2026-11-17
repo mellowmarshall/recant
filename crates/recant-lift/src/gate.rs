@@ -198,13 +198,20 @@ impl Cur<'_> {
     pub(crate) fn wn(&mut self, w: &str) -> bool {
         self.w(w) && self.p('(') && self.nat() && self.p(')')
     }
-    /// `range(iK lo, hi)`: `K`, or `None` (the cursor back) when it is not.
+    /// `range(iK lo, hi)`: `K` (`lo != hi`, non-empty), or `None` (the
+    /// cursor back) when it is not.
     pub(crate) fn range(&mut self) -> Option<u32> {
         let at = self.i;
         let k = (self.w("range") && self.p('('))
             .then(|| self.ty_int())
             .flatten()
-            .filter(|&k| self.int_of(k) && self.p(',') && self.int_of(k) && self.p(')'));
+            .filter(|&k| {
+                self.int_of(k)
+                    && self.p(',')
+                    && self.int_of(k)
+                    && self.t[self.i - 3] != self.t[self.i - 1]
+                    && self.p(')')
+            });
         if k.is_none() {
             self.i = at;
         }
@@ -360,7 +367,7 @@ pub(crate) fn function(
     }
     crate::gate_names::check(first, &gated)?;
     crate::gate_phi::check(first, &gated)?;
-    crate::gate_module::check(ir, &gated, target)
+    crate::gate_module::check(ir, first, &gated, target)
 }
 
 #[cfg(test)]

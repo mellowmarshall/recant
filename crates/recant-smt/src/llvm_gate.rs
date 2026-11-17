@@ -176,11 +176,12 @@ pub(crate) fn width<'a, 'b>(t: &'a [&'b str]) -> Option<(u32, &'a [&'b str])> {
     Some((w, rest))
 }
 
-/// `range(iK lo, hi)`: `K`, and the rest.
+/// `range(iK lo, hi)`: `K` (`lo != hi`, non-empty), and the rest.
 pub(crate) fn range<'a, 'b>(t: &'a [&'b str]) -> Option<(u32, &'a [&'b str])> {
     let (k, t) = width(lit(t, "range (")?)?;
-    let t = one(t, |s| int_of(s, k))?;
-    let t = one(lit(t, ",")?, |s| int_of(s, k))?;
+    let (lo, t) = t.split_first().filter(|(s, _)| int_of(s, k))?;
+    let (hi, t) = lit(t, ",")?.split_first().filter(|(s, _)| int_of(s, k))?;
+    (lo != hi).then_some(())?;
     Some((k, lit(t, ")")?))
 }
 
@@ -304,7 +305,7 @@ pub(crate) fn function(
     }
     crate::llvm_gate_names::check(first, &read)?;
     crate::llvm_gate_phi::check(first, &read)?;
-    crate::llvm_gate_module::check(ir, &read, target)
+    crate::llvm_gate_module::check(ir, first, &read, target)
 }
 
 #[cfg(test)]

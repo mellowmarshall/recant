@@ -71,6 +71,7 @@ mod llvm_gate_int;
 mod llvm_gate_mem;
 mod llvm_gate_module;
 mod llvm_gate_names;
+mod llvm_gate_phi;
 mod llvm_gate_text;
 mod llvm_gate_touched;
 mod llvm_gate_words;

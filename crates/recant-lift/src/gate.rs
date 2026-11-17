@@ -359,6 +359,7 @@ pub(crate) fn function(
         gated.push(g.map_err(|e| (first + k, e))?);
     }
     crate::gate_names::check(first, &gated)?;
+    crate::gate_phi::check(first, &gated)?;
     crate::gate_module::check(ir, &gated, target)
 }
 

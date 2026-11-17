@@ -14,6 +14,7 @@ pub(crate) mod gate_int;
 pub(crate) mod gate_mem;
 pub(crate) mod gate_module;
 pub(crate) mod gate_names;
+pub(crate) mod gate_phi;
 pub(crate) mod gate_text;
 pub(crate) mod gate_touched;
 pub(crate) mod gate_words;

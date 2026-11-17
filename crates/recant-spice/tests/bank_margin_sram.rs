@@ -391,7 +391,7 @@ fn the_absolute_reading_and_the_energy_lowering_errors() {
             "### {label}, reading (c): anchor {anchor:.5} of D (the device's own 2° cost {cost:.5}); margins {}",
             show(&set)
         );
-        let d = &ms::READING_C[i];
+        let d = &recant_spice::steady_margins::END_EFFECT_C[i];
         if set
             .iter()
             .zip(d.set)

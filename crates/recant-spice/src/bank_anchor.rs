@@ -32,6 +32,7 @@ use crate::bank::Design;
 use crate::bank_cosim as bc;
 use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
 use crate::bank_margins::{self as ms, Device, Set};
+use crate::bank_settle::Settle;
 use crate::bank_slow_run::Cycle;
 
 /// Frozen Goal 1 even-user budget allocation (× own 2° cost): `[10 MHz, 1 MHz]`.
@@ -42,6 +43,30 @@ pub const PRIMARY_JOINT_SHARE: f64 = 0.15;
 
 /// Strict `1.0×` own-2° continuous joint share leaving `FROZEN_EVEN_BUDGET` (`[10 MHz, 1 MHz]`).
 pub const STRICT_OWN_SHARE: [f64; 2] = [0.114, 0.141];
+
+/// Frozen #524 Goal 4 guarded hold for `10 MHz SRAM 0.70 V`, tuned ONLY on the 150 disjoint model runs
+/// (`model426`, `model453`, `holdout3`, `holdout465`, `holdout474`: `145/150` within `0.15`, `longest = 96 <= 100`,
+/// `STRICT_OWN_SHARE[0] = 0.114`: `115/150`). Pre-registered before running unseen ngspice `seeds 15..17` [model].
+pub const GUARDED_070: Settle = Settle {
+    window: 16,
+    on: 0.375,
+    off: 0.625,
+    scale: 0.1875,
+};
+/// Per-harmonic holding weights for [`GUARDED_070`] (`10 MHz SRAM 0.70 V`, `[1st, 3rd, 5th, 7th, 9th]`).
+pub const WEIGHTS_070: [f64; 5] = [2.0, 0.5, 0.5, 0.625, 0.5];
+
+/// Frozen #524 Goal 4 guarded hold for `1 MHz SRAM 0.60 V`, tuned ONLY on the 150 disjoint model runs
+/// (`model426`, `model453`, `holdout3`, `holdout465`, `holdout474`: `145/150` within `0.15`, `longest = 100 <= 100`,
+/// `STRICT_OWN_SHARE[1] = 0.141`: `142/150`). Pre-registered before running unseen ngspice `seeds 15..17` [model].
+pub const GUARDED_060: Settle = Settle {
+    window: 16,
+    on: 0.25,
+    off: 0.625,
+    scale: 0.1875,
+};
+/// Per-harmonic holding weights for [`GUARDED_060`] (`1 MHz SRAM 0.60 V`, `[1st, 3rd, 5th, 7th, 9th]`).
+pub const WEIGHTS_060: [f64; 5] = [1.5, 0.4, 0.4, 0.5, 0.5];
 
 /// Nominal 8-phase block kept/D0 (points, `Random`, `after_waves = 1`, `ramp/40`): `[10 MHz, 1 MHz]`.
 pub const BLOCK_KEPT_PT: [f64; 2] = [1.3961, 4.4777];

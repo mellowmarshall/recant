@@ -32,7 +32,16 @@
 //! block's delivered energy `×1.102` / `×1.085`). So the code keeps the
 //! nominal target (`Bank::ideal(9)`) at both picks; the two points are a
 //! record of the search, used by no design. Whether a better target exists
-//! on the rail alone or on the block was not tested.
+//! on the block was not tested.
+//!
+//! **Steady cycles (`tick/3200`, #524):** the split of `SEARCHED_070` /
+//! `SEARCHED_060` vs nominal is `(t, nom)=+0.0763` / `−0.0140` pt,
+//! `(nom, t)=+0.0188` / `+0.0572` pt, `(t, t)=+0.0912` / `−0.0055` pt.
+//! Searching on the rail alone (`RAIL_SEARCHED_070` / `RAIL_SEARCHED_060`,
+//! gates kept nominal) gains `−0.0302` pt (`+0.0315 → +0.0013` pt) at
+//! `10 MHz` and `−0.0593` pt (`+0.0100 → −0.0493` pt) at `1 MHz`; on the
+//! 8-phase steady block (`Random`, `after_waves = 1`) kept falls by
+//! `−0.0427` / `−0.0423` pt (`del ×0.9989` / `×0.9948`).
 
 use crate::harmonic::Bank;
 use crate::harmonic_shape::Shape;
@@ -76,6 +85,14 @@ pub const SEARCHED_070: Params = [2.0, 0.0, -8.0, 0.0, 9.0, 10.0, -16.0, 192.0];
 /// The search's result on the `1 MHz` pick's bench (`SRAM 0.60 V`):
 /// `0.4509` points, nominal's `1.1491`.
 pub const SEARCHED_060: Params = [2.0, 0.0, 0.0, 8.0, 16.0, 0.0, -7.0, 136.0];
+
+/// Rail-alone search (`tick/3200`, gates kept nominal) on `10 MHz SRAM 0.70 V`
+/// (`tests/steady_benches.rs`): `ΔE/D = +0.0013` pt (nominal `+0.0315` pt).
+pub const RAIL_SEARCHED_070: Params = [0.0, 0.0, 0.0, -8.0, 0.0, 0.0, 0.0, 0.0];
+
+/// Rail-alone search (`tick/3200`, gates kept nominal) on `1 MHz SRAM 0.60 V`
+/// (`tests/steady_benches.rs`): `ΔE/D = −0.0493` pt (nominal `+0.0100` pt).
+pub const RAIL_SEARCHED_060: Params = [0.0, -1.0, 0.0, -8.0, 0.0, 4.0, 0.0, 0.0];
 
 /// The bank of the offsets `p`.
 pub fn bank_of(p: &Params) -> Bank {
@@ -253,7 +270,17 @@ mod tests {
         // returns exactly these
         assert_eq!(SEARCHED_070, [2.0, 0.0, -8.0, 0.0, 9.0, 10.0, -16.0, 192.0]);
         assert_eq!(SEARCHED_060, [2.0, 0.0, 0.0, 8.0, 16.0, 0.0, -7.0, 136.0]);
-        for (p, vdd) in [(SEARCHED_070, 0.70), (SEARCHED_060, 0.60)] {
+        assert_eq!(RAIL_SEARCHED_070, [0.0, 0.0, 0.0, -8.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(
+            RAIL_SEARCHED_060,
+            [0.0, -1.0, 0.0, -8.0, 0.0, 4.0, 0.0, 0.0]
+        );
+        for (p, vdd) in [
+            (SEARCHED_070, 0.70),
+            (SEARCHED_060, 0.60),
+            (RAIL_SEARCHED_070, 0.70),
+            (RAIL_SEARCHED_060, 0.60),
+        ] {
             assert_eq!(meets(&bank_of(&p), 0.1, vdd), Ok(()), "{p:?}");
             // every value is on the search's 1-step grid
             assert!(p.iter().all(|x| x.fract() == 0.0));

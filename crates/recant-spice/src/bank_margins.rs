@@ -139,34 +139,33 @@ pub const SRAM_060: Device = Device {
     even: 0.393,
 };
 
-/// Reading (c) of the `SRAM` picks (issue #506's review; not used by the
-/// code): #383's rule on the pick's device with the cost anchored to #269's
-/// `LVT` `2°` rise at the same ramp (`0.01275` of `D` at `10 MHz`, `0.05035`
-/// at `1 MHz`), so `worst` and `even` are fractions of that anchor. Most
-/// sides never reach the anchor: their margin is the largest measured error.
+/// Reading (c) of the `SRAM` picks on steady cycles (issue #524; old
+/// window [`crate::steady_margins::END_EFFECT_C`]; not used by the code):
+/// #383's rule on the pick's device anchored to steady `LVT` `2°` rise
+/// (`0.012905` / `0.050422` of `D`, `tick/3200`).
 pub const READING_C: [Device; 2] = [
     Device {
         set: [
-            (3, 11.1, 0.05),
-            (5, 21.2, 0.20),
+            (3, 10.8, 0.05),
+            (5, 21.8, 0.20),
             (7, 45.0, 0.20),
             (9, 45.0, 0.20),
         ],
         joint: 0.15,
-        worst: 0.332,
-        even: 0.668,
+        worst: 0.193,
+        even: 0.807,
         ..SRAM_070
     },
     Device {
         set: [
-            (3, 13.9, 0.05),
-            (5, 25.3, 0.20),
+            (3, 13.8, 0.05),
+            (5, 25.6, 0.20),
             (7, 45.0, 0.20),
             (9, 45.0, 0.20),
         ],
         joint: 0.15,
-        worst: 0.146,
-        even: 0.854,
+        worst: 0.108,
+        even: 0.892,
         ..SRAM_060
     },
 ];

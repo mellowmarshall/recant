@@ -91,6 +91,35 @@ pub const COST: [f64; 2] = [0.0389, 0.0766];
 /// window's: `+1.2746` / `+5.0354`.
 pub const LVT_ANCHOR: [f64; 2] = [1.2905, 5.0422];
 
+/// Reading (c) on the old window (issue #506; replaced by steady
+/// [`crate::bank_margins::READING_C`] in issue #524).
+pub const END_EFFECT_C: [crate::bank_margins::Device; 2] = [
+    crate::bank_margins::Device {
+        set: [
+            (3, 11.1, 0.05),
+            (5, 21.2, 0.20),
+            (7, 45.0, 0.20),
+            (9, 45.0, 0.20),
+        ],
+        joint: 0.15,
+        worst: 0.332,
+        even: 0.668,
+        ..crate::bank_margins::SRAM_070
+    },
+    crate::bank_margins::Device {
+        set: [
+            (3, 13.9, 0.05),
+            (5, 25.3, 0.20),
+            (7, 45.0, 0.20),
+            (9, 45.0, 0.20),
+        ],
+        joint: 0.15,
+        worst: 0.146,
+        even: 0.854,
+        ..crate::bank_margins::SRAM_060
+    },
+];
+
 /// The rises at the smallest measured error of each sign (`+2`, `−2`) per
 /// harmonic (3rd, 5th, 7th, 9th) and kind (phase in degrees, amplitude in
 /// percent), on the picks' own device, steady window, `tick/3200`, points
@@ -256,5 +285,16 @@ mod tests {
         assert_eq!([PREMISE[0][0][0], PREMISE[1][0][0]], COST);
         // the resolution is under 1/400 of the cost (#506's: 1/234, 1/395)
         assert!((0..2).all(|p| COST[p] / 100.0 > 400.0 * RESOLUTION[p]));
+        assert_eq!(
+            (
+                crate::bank_margins::READING_C[0].worst,
+                crate::bank_margins::READING_C[1].worst
+            ),
+            (0.193, 0.108)
+        );
+        assert_eq!(
+            (END_EFFECT_C[0].worst, END_EFFECT_C[1].worst),
+            (0.332, 0.146)
+        );
     }
 }

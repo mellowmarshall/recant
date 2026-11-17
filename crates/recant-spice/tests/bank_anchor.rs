@@ -153,8 +153,8 @@ fn summarize(label: &str, runs: &[Run], st: &[ShareStats]) {
     meds.sort_by(f64::total_cmp);
     let mut ph_max = [0.0f64; 4];
     for s in st {
-        for i in 0..4 {
-            ph_max[i] = ph_max[i].max(s.per_h_max[i]);
+        for (pm, &v) in ph_max.iter_mut().zip(&s.per_h_max) {
+            *pm = pm.max(v);
         }
     }
     eprintln!(
@@ -190,7 +190,7 @@ fn summarize(label: &str, runs: &[Run], st: &[ShareStats]) {
 }
 
 #[test]
-#[ignore = "reads stored 10 MHz bank-slow runs + runs envelope model"]
+#[ignore = "needs the ASAP7 SPICE tools (reads stored 10 MHz bank-slow runs + envelope model)"]
 fn goal1_odd_user_needs() {
     for (name, runs) in [
         ("10 MHz unheld (seeds 0..2, SRAM_070)", unheld_runs()),
@@ -242,8 +242,8 @@ fn goal1_odd_user_needs() {
                     let s = share_stats(&cx.design, &cy, &dev, 1024);
                     maxs.push(s.max_share);
                     p99s.push(s.p99_share);
-                    for i in 0..4 {
-                        ph[i] = ph[i].max(s.per_h_max[i]);
+                    for (pm, &v) in ph.iter_mut().zip(&s.per_h_max) {
+                        *pm = pm.max(v);
                     }
                 }
             }

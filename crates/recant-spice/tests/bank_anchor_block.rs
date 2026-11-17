@@ -23,6 +23,7 @@ use std::path::Path;
 
 const COSIM: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 const MARGIN_STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/steady-margins");
+const TRAP: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-trap");
 
 fn etas(pick: usize) -> (GBase, Timing) {
     let plain = Ctx::new(&asap7::tools_dir(), COSIM.as_ref(), pick).unwrap();
@@ -34,7 +35,7 @@ fn etas(pick: usize) -> (GBase, Timing) {
         CONTACT_OHM_FIN,
         vdd,
         25.0,
-        None,
+        Some(TRAP.as_ref()),
     )
     .unwrap()
     .sw;

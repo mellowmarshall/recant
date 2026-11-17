@@ -22,6 +22,7 @@ mod energy;
 mod energy_budgets;
 mod energy_lock;
 mod examples;
+mod fleet_reads;
 mod lifted_opt;
 mod opt;
 mod profile;

@@ -304,16 +304,14 @@ fn implicit_entry(def: &str, sym: &str) -> String {
         .find(&format!("@{sym}("))
         .and_then(|i| group(def, i + sym.len() + 1))
         .map_or("", |(a, _)| a);
-    let unnamed = parts(args)
+    parts(args)
         .iter()
-        .filter(|p| {
-            last_two(p)
-                .1
-                .and_then(|t| t.strip_prefix('%'))
-                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-        })
-        .count();
-    unnamed.to_string()
+        .filter_map(|p| last_two(p).1?.strip_prefix('%'))
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .filter_map(|n| n.parse::<u32>().ok().map(|v| u64::from(v) + 1))
+        .max()
+        .unwrap_or(0)
+        .to_string()
 }
 
 /// A block being read.

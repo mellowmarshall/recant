@@ -1,11 +1,13 @@
-//! Each `phi`'s incoming entries against its block's predecessors (#578):
-//! after every line of a function has passed the gate
-//! ([`crate::llvm_gate`]), each `phi` sits at the top of its block and has
-//! one entry for each incoming branch edge of its block and none for another
-//! block, no `phi` sits in the entry block and no branch targets the entry
-//! block, and two entries for the same predecessor hold the same value. The
-//! lifter has the same rule, written apart (`recant_lift`'s `gate_phi`). This
-//! module uses `std` alone.
+//! Basic-block terminators, debug-record placement (#581), and each `phi`'s
+//! incoming entries against its block's predecessors (#578): after every line
+//! of a function has passed the gate ([`crate::llvm_gate`]), the function
+//! holds at least one basic block, every block closes with a terminator (`br`,
+//! `ret`, `unreachable`), every `#dbg_*` record precedes an instruction in the
+//! same block, each `phi` sits at the top of its block and matches its block's
+//! incoming branch edges, no `phi` sits in the entry block and no branch
+//! targets the entry block, and duplicate predecessor entries agree in value.
+//! The lifter has the same rule, written apart (`recant_lift`'s `gate_phi`).
+//! This module uses `std` alone.
 
 use crate::llvm_lex::Token;
 use std::collections::HashMap;
@@ -18,6 +20,12 @@ const PHI_CONFLICT: &str = "a block's phi has two entries for one block and othe
 const PHI_ORDER: &str = "a block's phi appears after another instruction";
 /// Why a branch targeting the function's entry block is refused.
 const ENTRY_EDGE: &str = "a block's entry is targeted by a branch";
+/// Why a block that ends without a terminator (or is empty) is refused.
+const NO_TERM: &str = "a block ends without a terminator";
+/// Why a function body with zero basic blocks is refused.
+const NO_BLOCKS: &str = "a function has no blocks";
+/// Why a `#dbg_*` record with no instruction after it in its block is refused.
+const DANGLING_DBG: &str = "a debug record has no instruction after it";
 
 /// Parse `[ val, %pred ]` groups from the tokens of a gated `phi` line.
 fn parse_incoming(toks: &[Token]) -> Vec<(&str, &str)> {
@@ -46,14 +54,34 @@ pub(crate) fn check(first: usize, read: &[(&'static str, Vec<Token>)]) -> Result
     let mut entry: Option<String> = None;
     let mut current: Option<String> = None;
     let mut at_block_top = false;
+    let mut dbg_waiting: Option<usize> = None;
     let mut entry_target_line: Option<usize> = None;
     let mut preds: HashMap<String, Vec<String>> = HashMap::new();
     let mut phis: Vec<(usize, String, &[Token])> = Vec::new();
 
     for (k, (p, toks)) in read.iter().enumerate() {
+        let line_no = first + k;
         match *p {
-            "blank" | "end" | "debug" | "define" => continue,
+            "blank" | "define" => continue,
+            "end" => {
+                if let Some(dline) = dbg_waiting {
+                    return Err(format!("line {dline}: {DANGLING_DBG}"));
+                }
+                if current.is_some() {
+                    return Err(format!("line {line_no}: {NO_TERM}"));
+                }
+                if entry.is_none() {
+                    return Err(format!("line {line_no}: {NO_BLOCKS}"));
+                }
+                continue;
+            }
             "label" => {
+                if let Some(dline) = dbg_waiting {
+                    return Err(format!("line {dline}: {DANGLING_DBG}"));
+                }
+                if current.is_some() {
+                    return Err(format!("line {line_no}: {NO_TERM}"));
+                }
                 if let Some(lbl) = toks.first().and_then(|(s, _)| s.strip_suffix(':')) {
                     if entry.is_none() {
                         entry = Some(lbl.to_string());
@@ -63,8 +91,13 @@ pub(crate) fn check(first: usize, read: &[(&'static str, Vec<Token>)]) -> Result
                 }
                 continue;
             }
+            "debug" => {
+                dbg_waiting.get_or_insert(line_no);
+                continue;
+            }
             _ => {}
         }
+        dbg_waiting = None;
         if current.is_none() {
             let implicit = if entry.is_none() {
                 "<entry>".to_string()
@@ -89,7 +122,7 @@ pub(crate) fn check(first: usize, read: &[(&'static str, Vec<Token>)]) -> Result
                         && let Some(tgt) = toks[i + 1].0.strip_prefix('%')
                     {
                         if entry.as_deref() == Some(tgt) && entry_target_line.is_none() {
-                            entry_target_line = Some(first + k);
+                            entry_target_line = Some(line_no);
                         }
                         preds
                             .entry(tgt.to_string())
@@ -106,12 +139,11 @@ pub(crate) fn check(first: usize, read: &[(&'static str, Vec<Token>)]) -> Result
                 let block = current.clone().unwrap_or_default();
                 if !at_block_top {
                     let phi_name = toks.first().map_or("", |(s, _)| s.as_str());
-                    let line = first + k;
                     return Err(format!(
-                        "line {line}: {PHI_ORDER}: `{phi_name}` in `%{block}`"
+                        "line {line_no}: {PHI_ORDER}: `{phi_name}` in `%{block}`"
                     ));
                 }
-                phis.push((first + k, block, toks.as_slice()));
+                phis.push((line_no, block, toks.as_slice()));
             }
             _ => {}
         }

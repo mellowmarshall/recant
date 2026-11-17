@@ -540,7 +540,11 @@ pub(crate) fn read_at_gated(
             cur = Some((label.trim_matches('"').to_string(), Vec::new(), Vec::new()));
             continue;
         }
-        let (label, phis, insts) = cur.as_mut().ok_or(format!("line {n}: no block label"))?;
+        if cur.is_none() && !blocks.is_empty() {
+            return Err(format!("line {n}: an instruction after a terminator"));
+        }
+        let (label, phis, insts) =
+            cur.get_or_insert_with(|| (entry_slot(&params_text), Vec::new(), Vec::new()));
         let line_err = |e: String| format!("line {n}: {e}: `{text}`");
         let (name, rest) = match text.split_once(" = ") {
             Some((v, r)) if v.starts_with('%') => (Some(v[1..].trim_matches('"')), r),
@@ -635,6 +639,15 @@ pub(crate) fn read_at_gated(
         }
     }
     Err(format!("@{symbol_name} has no closing brace"))
+}
+
+fn entry_slot(ps: &[&str]) -> String {
+    ps.iter()
+        .filter_map(|p| p.split_whitespace().last()?.strip_prefix('%'))
+        .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+        .filter_map(|d| d.parse::<u32>().ok())
+        .fold(0u64, |acc, v| acc.max(u64::from(v) + 1))
+        .to_string()
 }
 
 fn param(p: &str, allow_64: bool) -> Result<Param, String> {

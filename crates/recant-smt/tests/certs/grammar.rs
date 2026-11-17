@@ -62,8 +62,8 @@ fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
 /// instruction on its line, both readers refuse it at the gate (or find no
 /// function, its symbol changed); with a token dropped, both refuse it, or
 /// both read it (a flag or an attribute of the production's explicit set,
-/// read by token), or only the lifter does (the entry block's label: LLVM
-/// numbers the block, and the checker refuses a block with no label);
+/// read by token, or the entry block's label: LLVM numbers the block, and
+/// so do both readers, #581);
 /// with two values of different types swapped (IR LLVM rejects: a name at
 /// another type than its definition's), both refuse it at the gate's name
 /// table (#566).
@@ -85,16 +85,14 @@ fn check_line_mutants(ir: &str, syms: &[String]) {
                     let gated = |s: &str| GATE.iter().any(|g| s.contains(g));
                     assert!(gated(&l.to_string()) && gated(e), "{what}: {l} / {e}");
                 }
-                (Ok(()), Err(_)) => {
-                    let entry = m.line == at + 1 && m.dropped.ends_with(':');
-                    assert!(m.edit == Edit::Drop && entry, "{what}: the lifter only");
-                }
                 (Ok(()), Ok(())) => {
                     read += 1;
+                    let entry = m.line == at + 1 && m.dropped.ends_with(':');
                     let optional = OPTIONAL.contains(&m.dropped.as_str())
                         || (m.dropped.starts_with('#') && m.dropped[1..].parse::<u32>().is_ok());
-                    assert!(m.edit == Edit::Drop && optional, "{what}: read");
+                    assert!(m.edit == Edit::Drop && (optional || entry), "{what}: read");
                 }
+                (Ok(()), Err(e)) => panic!("{what}: the lifter only ({e})"),
                 (Err(l), Ok(())) => panic!("{what}: the checker only ({l})"),
             }
         }

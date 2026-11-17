@@ -41,7 +41,14 @@ fn a_name_at_another_type_twice_or_undefined_is_refused_by_name() {
         assert!(lift(ir, &sym).is_ok(), "{}: as rustc wrote it", nm.what);
         match lift(&nm.ir, &sym) {
             Ok(_) => panic!("{}: lifted", nm.what),
-            Err(e) => assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what),
+            Err(e) => {
+                assert!(
+                    matches!(e, recant_lift::Error::Unsupported { .. }),
+                    "{}: expected gate refusal, got {e:?}",
+                    nm.what
+                );
+                assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what);
+            }
         }
     }
 }
@@ -82,31 +89,56 @@ fn a_parameter_has_the_type_of_its_first_token() {
 fn phi_entries_and_numbered_order_rules_hold() {
     let (ir, ir_dbg) = (ir::ir_host(), ir::ir_host_dbg());
     let misses = phi_order_ir::near_misses(ir);
-    assert_eq!(misses.len(), 16);
-    for (base, nm) in misses.into_iter().map(|m| (ir, m)).chain(
-        phi_order_ir::near_misses_dbg(ir_dbg)
-            .into_iter()
-            .map(|m| (ir_dbg, m)),
-    ) {
+    assert_eq!(misses.len(), 21);
+    let dbg_misses = phi_order_ir::near_misses_dbg(ir_dbg);
+    assert_eq!(dbg_misses.len(), 4);
+    for (base, nm) in misses
+        .into_iter()
+        .map(|m| (ir, m))
+        .chain(dbg_misses.into_iter().map(|m| (ir_dbg, m)))
+    {
         let sym = symbol(base, nm.at);
         assert!(lift(base, &sym).is_ok(), "{}: as rustc wrote it", nm.what);
         match lift(&nm.ir, &sym) {
             Ok(_) => panic!("{}: lifted", nm.what),
-            Err(e) => assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what),
+            Err(e) => {
+                assert!(
+                    matches!(e, recant_lift::Error::Unsupported { .. }),
+                    "{}: expected gate refusal, got {e:?}",
+                    nm.what
+                );
+                let msg = e.to_string();
+                assert!(msg.contains(nm.want), "{}: {msg}", nm.what);
+                if nm.what.contains("first line") {
+                    let ln = phi_order_ir::first_trailing_dbg_line(&nm.ir, nm.at);
+                    assert!(msg.contains(&format!("line {ln}:")), "{}: {msg}", nm.what);
+                }
+            }
         }
     }
-    let (at, imp_ir, want) = phi_order_ir::implicit_block_ref(ir);
-    let imp_err = lift(&imp_ir, &symbol(ir, at)).unwrap_err().to_string();
-    assert!(imp_err.contains(want), "implicit block ref: {imp_err}");
+    for (label, (at, bad_ir, want)) in [
+        ("implicit block ref", phi_order_ir::implicit_block_ref(ir)),
+        (
+            "after terminator",
+            phi_order_ir::non_entry_after_terminator(ir),
+        ),
+    ] {
+        let err = lift(&bad_ir, &symbol(ir, at)).unwrap_err().to_string();
+        assert!(err.contains(want), "{label}: {err}");
+    }
     let oks = phi_order_ir::agreements(ir);
-    assert_eq!(oks.len(), 3);
-    for ok in oks {
-        let sym = symbol(ir, ok.at);
-        assert!(
-            lift(&ok.ir, &sym).is_ok(),
-            "{}: {:?}",
-            ok.what,
-            lift(&ok.ir, &sym).err()
-        );
+    assert_eq!(oks.len(), 5);
+    let dbg_oks = phi_order_ir::agreements_dbg(ir_dbg);
+    assert_eq!(dbg_oks.len(), 1);
+    for (base, ok) in oks
+        .into_iter()
+        .map(|m| (ir, m))
+        .chain(dbg_oks.into_iter().map(|m| (ir_dbg, m)))
+    {
+        let sym = symbol(base, ok.at);
+        let lifted = lift(&ok.ir, &sym).unwrap_or_else(|e| panic!("{}: {e:?}", ok.what));
+        if ok.what.contains("slot 3") {
+            assert_eq!(lifted.panics[0].block, "3", "{}", ok.what);
+        }
     }
 }

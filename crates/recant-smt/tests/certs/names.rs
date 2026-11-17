@@ -92,12 +92,14 @@ fn a_parameter_has_the_type_of_its_first_word() {
 fn phi_entries_and_numbered_order_rules_hold_on_the_checker() {
     let (ir, ir_dbg) = (ir::ir_host(), ir::ir_host_dbg());
     let misses = phi_order_ir::near_misses(ir);
-    assert_eq!(misses.len(), 16);
-    for (base, nm) in misses.into_iter().map(|m| (ir, m)).chain(
-        phi_order_ir::near_misses_dbg(ir_dbg)
-            .into_iter()
-            .map(|m| (ir_dbg, m)),
-    ) {
+    assert_eq!(misses.len(), 21);
+    let dbg_misses = phi_order_ir::near_misses_dbg(ir_dbg);
+    assert_eq!(dbg_misses.len(), 4);
+    for (base, nm) in misses
+        .into_iter()
+        .map(|m| (ir, m))
+        .chain(dbg_misses.into_iter().map(|m| (ir_dbg, m)))
+    {
         let sym = symbol(base, nm.at);
         assert!(
             llvm_ir::read(base, &sym).is_ok(),
@@ -106,16 +108,35 @@ fn phi_entries_and_numbered_order_rules_hold_on_the_checker() {
         );
         match llvm_ir::read(&nm.ir, &sym) {
             Ok(_) => panic!("{}: read", nm.what),
-            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+            Err(e) => {
+                assert!(e.contains(nm.want), "{}: {e}", nm.what);
+                if nm.what.contains("first line") {
+                    let ln = phi_order_ir::first_trailing_dbg_line(&nm.ir, nm.at);
+                    assert!(e.contains(&format!("line {ln}:")), "{}: {e}", nm.what);
+                }
+            }
         }
     }
-    let (at, imp_ir, want) = phi_order_ir::implicit_block_ref(ir);
-    let imp_err = llvm_ir::read(&imp_ir, &symbol(ir, at)).unwrap_err();
-    assert!(imp_err.contains(want), "implicit block ref: {imp_err}");
+    for (label, (at, bad_ir, want)) in [
+        ("implicit block ref", phi_order_ir::implicit_block_ref(ir)),
+        (
+            "after terminator",
+            phi_order_ir::non_entry_after_terminator(ir),
+        ),
+    ] {
+        let err = llvm_ir::read(&bad_ir, &symbol(ir, at)).unwrap_err();
+        assert!(err.contains(want), "{label}: {err}");
+    }
     let oks = phi_order_ir::agreements(ir);
-    assert_eq!(oks.len(), 3);
-    for ok in oks {
-        let sym = symbol(ir, ok.at);
+    assert_eq!(oks.len(), 5);
+    let dbg_oks = phi_order_ir::agreements_dbg(ir_dbg);
+    assert_eq!(dbg_oks.len(), 1);
+    for (base, ok) in oks
+        .into_iter()
+        .map(|m| (ir, m))
+        .chain(dbg_oks.into_iter().map(|m| (ir_dbg, m)))
+    {
+        let sym = symbol(base, ok.at);
         let f = llvm_ir::read(&ok.ir, &sym).unwrap_or_else(|e| panic!("{}: {e}", ok.what));
         let l = recant_lift::lift(&ok.ir, &sym).unwrap_or_else(|e| panic!("{}: {e}", ok.what));
         assert!(lift_struct::check(&f, &l).is_ok(), "{}", ok.what);

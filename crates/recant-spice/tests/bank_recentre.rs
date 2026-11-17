@@ -372,7 +372,7 @@ impl Pick<'_> {
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
-fn a_cell_bench_search_of_the_target_on_the_picks_device() {
+fn a_cell_bench_search_of_the_target_on_the_picks_device_old_window() {
     let b = sram_bench();
     let nom = Some(Error::None);
     let mut fails = Vec::new();

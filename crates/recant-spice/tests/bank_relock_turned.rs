@@ -199,8 +199,8 @@ fn drive(runs: &[Run]) -> (Vec<String>, Vec<[Tail; 5]>) {
             }
         };
         let cy = &r.cycles;
-        // #383's LVT, the pick's device, reading (c) (the pick's device
-        // anchored to LVT's 2° rise; issue #506's review) and reading (d)
+        // #383's LVT, the pick's device, reading (c) (steady tick/3200
+        // READING_C as of #524; verdicts match old-window END_EFFECT_C) and reading (d)
         // (the absolute budget at the nominal target; issue #510)
         let devs = [
             &ms::LVT_070,

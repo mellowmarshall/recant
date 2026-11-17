@@ -217,7 +217,11 @@ pub fn measure_after(
         (step.tmax(rail), THREADS),
     ) {
         Err(e) if e.contains("Timestep too small") => {
-            cache.put_error(&k, &e)?;
+            let reason = e
+                .lines()
+                .find(|l| l.contains("Timestep too small"))
+                .unwrap_or(&e);
+            cache.put_error(&k, reason.trim())?;
             return Err(e);
         }
         r => r?,

@@ -273,7 +273,7 @@ fn the_even_budget_on_every_rail_at_both_picks() {
         // reading (c): the same cost in units of #269's LVT 2° rise, against
         // the (c) even budget (issue #506's review)
         let c = max(&s, 0).max(max(&s, 1)) * two / anchor;
-        let cdev = &ms::READING_C[pick];
+        let cdev = &recant_spice::steady_margins::END_EFFECT_C[pick];
         eprintln!(
             "  reading (c): the largest even cost {c:.4}× the LVT anchor; budget (c) {:.3}×; within {}",
             cdev.even,
@@ -320,7 +320,11 @@ fn the_even_budget_on_every_rail_at_both_picks() {
     // reading (c): every set within its budget (10 MHz 0.0829× of 0.668×,
     // 1 MHz 0.0152× of 0.854×)
     assert!(near(cs[0], 0.0829) && near(cs[1], 0.0152), "{cs:?}");
-    assert!(cs.iter().zip(&ms::READING_C).all(|(c, d)| *c <= d.even));
+    assert!(
+        cs.iter()
+            .zip(&recant_spice::steady_margins::END_EFFECT_C)
+            .all(|(c, d)| *c <= d.even)
+    );
     // reading (d): every set within A (10 MHz 0.2437×, 1 MHz 0.0447×)
     assert!(near(ds[0], 0.2437) && near(ds[1], 0.0447), "{ds:?}");
     assert!(ds.iter().all(|d| *d <= 1.0));

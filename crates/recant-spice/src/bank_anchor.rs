@@ -1,32 +1,43 @@
 //! Goal 1 of issue #524: measuring both budget users' needs on the
 //! picks' devices (`SRAM 0.70 V` at `10 MHz`, `SRAM 0.60 V` at `1 MHz`)
 //! and 8-phase block `G` per harmonic error (`px::chain`, steady window
-//! `after_waves = 1`) before freezing the odd/even split and anchor rule.
+//! `after_waves = 1`, one pattern `Random`, `ramp/40`, `< 3` seeds; block
+//! step not yet resolved, see Goal 5) before freezing the proposed
+//! split (`SPLIT_ANCHOR`).
 //!
-//! **Frozen Goal 1 Split & Anchor Rule (`SPLIT_ANCHOR`, pre-registered
-//! before Goal 4 tuning):**
+//! **Proposed Split & Anchor (`SPLIT_ANCHOR`, frozen in commit `6fb328f`
+//! after Goal 1 results and before Goal 4 tuning; owner decision stays
+//! open on `#1`/`#295` while code devices `SRAM_070.even = 0.272` and
+//! `SRAM_060.even = 0.393` remain unchanged):**
 //! 1. **Anchor & margin unit:** Anchor on the pick's own steady `SRAM`
 //!    device (`SRAM_070` 2° cost = `0.0389 pt`, `SRAM_060` 2° cost =
 //!    `0.0766 pt`, `tick/3200`) paired with `#142`'s 8-phase block `G`
 //!    admissibility (`outcome.functional() == true` and block-`G` drop
-//!    `<= 5.0%`). Reject `LVT`-anchored `READING_D`: at `1 MHz`, `k=3 +9.0°`
-//!    breaks 8-phase block logic (`ok = false`, `-43.5%` `G`), and even
-//!    `D 0.15 pat(3,9)` drops `G` by `16.6%` (`10 MHz`: `-8.4%`).
+//!    `<= 5.0%` on `Random`, `ramp/40`). Reject `LVT`-anchored `READING_D`:
+//!    at `1 MHz`, `k=3 +9.0°` breaks 8-phase block logic (`ok = false`,
+//!    `-43.7%` low / `-43.5%` high `G`), and `D 0.15 pat(3,9)` drops `G`
+//!    by `16.6%` (`10 MHz`: `-8.2%` Each, `-8.4%` Shared).
 //! 2. **Demand-driven even allocation:** With `copies 0,2,4,6` phase
 //!    rotation (`<= 0` pt: `-0.2543×` at `10 MHz`, `-0.2355×` at `1 MHz`),
 //!    data balance spends `0` even budget; trap trim (`#486` 12 sets at
 //!    `10 MHz`, `#494` 4 sets at `1 MHz`) sets the even demand:
-//!    `EVEN_BUDGET = [0.50, 0.45]`× own 2° cost (covers `#486`'s
-//!    `0.4977×` and `#494`'s `0.4436×`, `< 1%` of block `G`).
+//!    `FROZEN_EVEN_BUDGET = [0.50, 0.45]`× own 2° cost (covers `#486`'s
+//!    `0.4977×` and `#494`'s `0.4436×`; `< 1%` block `G` `[I]` inferred
+//!    from control rows, no direct `[0.50, 0.45]×` block run).
 //! 3. **Odd joint share & Goal 4 pre-registered pass criteria:**
-//!    - Under block-`G` admissibility (`<= 5%` combined drop), the primary
-//!      odd share target is `PRIMARY_JOINT_SHARE = 0.15` on `SRAM_070` /
-//!      `SRAM_060` (`-1.4%` block `G` at `10 MHz`, `-2.7%` at `1 MHz`), with
-//!      pass criterion `>= 12/15` unseen ngspice runs (`seeds >= 15`)
-//!      keeping `1024/1024` within `0.15` and `longest_out <= 100` cycles.
+//!    - Under block-`G` admissibility (`<= 5%` combined drop on 2 of 256
+//!      joint patterns, `pat(0,0)` and bench-worst `pat(3,9)`, `Random`,
+//!      `ramp/40`; note `1 MHz k=3 ±2°` own unit error alone drops block
+//!      `G_rel` by `-6.2%..-7.4%`), `PRIMARY_JOINT_SHARE = 0.15` on
+//!      `SRAM_070` / `SRAM_060` (`-1.4%` / `-2.7%` block `G`) spends
+//!      `0.7279 + 0.50 = 1.228×` (`10 MHz`) and `0.6072 + 0.45 = 1.057×`
+//!      (`1 MHz`) of the own `2°` unit, with pass criterion `>= 12/15`
+//!      unseen ngspice runs (`seeds >= 15`) keeping `1024/1024` within
+//!      `0.15` and `longest_out <= 100` cycles.
 //!    - Under the strict `1.0×` own 2° sum (`worst(s) + even_need <= 1.0`),
-//!      the continuous split shares are `STRICT_OWN_SHARE = [0.114, 0.141]`
-//!      (audited alongside `0.15` on the same unseen verification runs).
+//!      the continuous split shares are `STRICT_OWN_SHARE = [0.114, 0.140]`
+//!      (linearly interpolated from [`JOINT_CURVE_WORST`], audited
+//!      alongside `0.15` on the same unseen verification runs).
 
 use crate::bank::Design;
 use crate::bank_cosim as bc;
@@ -38,11 +49,13 @@ use crate::bank_slow_run::Cycle;
 /// Frozen Goal 1 even-user budget allocation (× own 2° cost): `[10 MHz, 1 MHz]`.
 pub const FROZEN_EVEN_BUDGET: [f64; 2] = [0.50, 0.45];
 
-/// Frozen Goal 1 primary odd joint share on `SRAM_070` / `SRAM_060` (block-`G` admissible: `-1.4%` / `-2.7%` block `G`).
+/// Frozen Goal 1 primary odd joint share on `SRAM_070` / `SRAM_060`
+/// (block-`G` admissible on `Random` `pat(3,9)`, `ramp/40`: `-1.4%` / `-2.7%` block `G`;
+/// combined own-`2°` total `1.228×` / `1.057×`).
 pub const PRIMARY_JOINT_SHARE: f64 = 0.15;
 
 /// Strict `1.0×` own-2° continuous joint share leaving `FROZEN_EVEN_BUDGET` (`[10 MHz, 1 MHz]`).
-pub const STRICT_OWN_SHARE: [f64; 2] = [0.114, 0.141];
+pub const STRICT_OWN_SHARE: [f64; 2] = [0.114, 0.140];
 
 /// Frozen #524 Goal 4 guarded hold for `10 MHz SRAM 0.70 V`, tuned ONLY on the 150 disjoint model runs
 /// (`model426`, `model453`, `holdout3`, `holdout465`, `holdout474`: `145/150` within `0.15`, `longest = 96 <= 100`,
@@ -58,7 +71,7 @@ pub const WEIGHTS_070: [f64; 5] = [2.0, 0.5, 0.5, 0.625, 0.5];
 
 /// Frozen #524 Goal 4 guarded hold for `1 MHz SRAM 0.60 V`, tuned ONLY on the 150 disjoint model runs
 /// (`model426`, `model453`, `holdout3`, `holdout465`, `holdout474`: `145/150` within `0.15`, `longest = 100 <= 100`,
-/// `STRICT_OWN_SHARE[1] = 0.141`: `142/150`). Pre-registered before running unseen ngspice `seeds 15..17` [model].
+/// `STRICT_OWN_SHARE[1] = 0.140`: `142/150`). Pre-registered before running unseen ngspice `seeds 15..17` [model].
 pub const GUARDED_060: Settle = Settle {
     window: 16,
     on: 0.25,
@@ -93,6 +106,20 @@ pub const JOINT_CURVE_WORST: [[f64; 7]; 2] = [
     [0.4120, 0.7279, 0.8742, 0.9516, 1.0316, 1.1143, 1.2881],
     [0.3318, 0.6072, 0.7380, 0.8080, 0.8803, 0.9556, 1.1150],
 ];
+
+/// Strict `1.0×` own-`2°` continuous share interpolated linearly from [`JOINT_CURVE_WORST`]
+/// at remaining budget `1.0 - FROZEN_EVEN_BUDGET[pick]`, rounded to `1e-3`.
+pub fn strict_share(pick: usize) -> f64 {
+    let target = 1.0 - FROZEN_EVEN_BUDGET[pick];
+    let w = &JOINT_CURVE_WORST[pick];
+    let idx = w
+        .windows(2)
+        .position(|p| p[0] <= target && target <= p[1])
+        .expect("in range");
+    let t = (target - w[idx]) / (w[idx + 1] - w[idx]);
+    let s = JOINT_CURVE_SHARES[idx] + t * (JOINT_CURVE_SHARES[idx + 1] - JOINT_CURVE_SHARES[idx]);
+    (1000.0 * s).round() / 1000.0
+}
 
 /// Exact continuous share needed on cycle `y` against `set`:
 /// `(band_and_1st_ok, max_share_k3_to_9, [k=3, 5, 7, 9 shares])`.
@@ -222,7 +249,48 @@ mod tests {
                 (JOINT_CURVE_WORST[i][1] - [ms::SRAM_070.worst, ms::SRAM_060.worst][i]).abs()
                     < 5e-4
             );
+            assert!((STRICT_OWN_SHARE[i] - strict_share(i)).abs() < 1e-9);
         }
-        assert!((BLOCK_KEPT_PT.iter().sum::<f64>() - 5.8738).abs() < 1e-9);
+    }
+
+    #[test]
+    fn share_stats_tracks_band_failures_max_and_quantiles() {
+        let d = test_design();
+        let dev = ms::SRAM_070;
+        let m7 = ms::margin_in(&dev.set, 7);
+        let mk = |s7: f64, band: f64| {
+            let mut v: Vec<Cx> = (0..=ORDER)
+                .map(|k| {
+                    if k % 2 == 1 {
+                        d.target(k)
+                    } else {
+                        Cx::default()
+                    }
+                })
+                .collect();
+            v[7] = v[7] * Cx::polar(1.0, (s7 * m7.1).to_radians());
+            Cycle {
+                v,
+                band,
+                strobed: vec![],
+            }
+        };
+        // Prepend an out-of-tail cycle with s=0.90; tail holds unsorted [0.05, 0.25, 0.0(band fail), 0.10]
+        let cy = [
+            mk(0.90, 0.0),
+            mk(0.05, 0.0),
+            mk(0.25, 0.0),
+            mk(0.00, WAVE_MARGIN + 0.01),
+            mk(0.10, 0.0),
+        ];
+        let st = share_stats(&d, &cy, &dev, 4);
+        assert_eq!(st.tail_len, 4);
+        assert_eq!(st.band_1st_fails, 1);
+        assert_eq!(st.within_dev, 2);
+        assert!((st.max_share - 0.25).abs() < 1e-6);
+        assert!((st.p99_share - 0.25).abs() < 1e-6);
+        assert!((st.p95_share - 0.25).abs() < 1e-6);
+        assert!((st.median_share - 0.10).abs() < 1e-6);
+        assert!((st.per_h_max[2] - 0.25).abs() < 1e-6);
     }
 }

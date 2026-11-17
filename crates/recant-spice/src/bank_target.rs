@@ -39,9 +39,11 @@
 //! `(nom, t)=+0.0188` / `+0.0572` pt, `(t, t)=+0.0912` / `−0.0055` pt.
 //! Searching on the rail alone (`RAIL_SEARCHED_070` / `RAIL_SEARCHED_060`,
 //! gates kept nominal) gains `−0.0302` pt (`+0.0315 → +0.0013` pt) at
-//! `10 MHz` and `−0.0593` pt (`+0.0100 → −0.0493` pt) at `1 MHz`; on the
-//! 8-phase steady block (`Random`, `after_waves = 1`) kept falls by
-//! `−0.0427` / `−0.0423` pt (`del ×0.9989` / `×0.9948`).
+//! `10 MHz` and `−0.0593` pt (`+0.0100 → −0.0493` pt) at `1 MHz`. On one
+//! 8-phase steady block pattern (`Random`, `after_waves = 1`, `ramp/40`,
+//! `< 3` seeds, block step not yet resolved), kept changes by
+//! `−0.0427` / `−0.0423` pt (`del ×0.9989` / `×0.9948`, the same size as
+//! the `ramp/40 → ramp/80` step difference of a shape change, `0.039–0.046 pt`).
 
 use crate::harmonic::Bank;
 use crate::harmonic_shape::Shape;

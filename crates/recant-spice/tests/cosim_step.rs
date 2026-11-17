@@ -192,6 +192,10 @@ fn cosim_step_report() {
             max_d(et0, et1),
             max_d(g0, g1)
         );
+        assert!(
+            max_d(ep0, ep1) > 0.0 && max_d(et0, et1) > 0.0 && max_d(g0, g1) > 0.0,
+            "half-step run equal to 8192"
+        );
         assert!(max_d(ep0, ep1) < 5e-6, "eta_plain moved too much");
         assert!(max_d(et0, et1) < 5e-6, "eta_trap moved too much");
         assert!(max_d(g0, g1) < 1e-4, "G moved too much");
@@ -249,4 +253,32 @@ fn cosim_step_coupled_decks_are_periodic() {
             (true, TICKS * 5)
         );
     }
+}
+
+#[test]
+fn cosim_steps_moves_the_store_key_and_scales_the_memory_estimate() {
+    use recant_spice::bank_card_key::{sample_card, sample_tools};
+    use recant_spice::bank_cosim::STEPS;
+    use recant_spice::bank_cosim_jobs::{cosim_meta, cosim_tmax, trapped_peak};
+    use recant_spice::vdd_flavor::Cond;
+
+    let dir = std::env::temp_dir().join("recant-cosim-step-test");
+    let tools = sample_tools(&dir, "s", &sample_card(1.0), b"osdi");
+    let m = |s| {
+        cosim_meta(
+            (&tools, Cond::TYPICAL, s),
+            ("deck", "", ""),
+            ("lbl", 8, 7, 3),
+        )
+        .unwrap()
+    };
+    let (m0, m8, m1) = (m(None), m(Some(STEPS)), m(Some(16384)));
+    assert_eq!(m0, m8);
+    assert_ne!(m0.0, m1.0);
+    assert_eq!(
+        (m0.1, m1.1),
+        (trapped_peak(8, 7, 3), 2 * trapped_peak(8, 7, 3))
+    );
+    assert!((cosim_tmax(100e-9, 2.5e-10, None) - 100e-9 / STEPS as f64).abs() < 1e-24);
+    assert!((cosim_tmax(100e-9, 2.5e-10, Some(16384)) - 100e-9 / 16384.0).abs() < 1e-24);
 }

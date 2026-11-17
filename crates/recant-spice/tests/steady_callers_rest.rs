@@ -9,6 +9,7 @@ use recant_spice::bank::Design;
 use recant_spice::bank_anchor::{
     GUARDED_060, GUARDED_070, STRICT_OWN_SHARE, WEIGHTS_060, WEIGHTS_070, share_stats,
 };
+use recant_spice::bank_card_key::model_text;
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_margins as ms;
 use recant_spice::bank_relock::{Law, READING_ERROR, tail};
@@ -148,7 +149,8 @@ fn goal3_relock_sweep_on_sram_picks() {
         let cx = Ctx::new(&asap7::tools_dir(), COSIM.as_ref(), pick).unwrap();
         let (d, tau) = (&cx.design, cx.stage.tau);
         eprintln!("### {label} [model] 150-run record (model426..holdout474):");
-        for (tag, sched, cy) in [
+        let want = [[0, 0, 13, 109, 100, 145], [0, 0, 32, 101, 107, 145]][pick];
+        for (i, (tag, sched, cy)) in [
             ("none 4096", Schedule::None, 4096),
             ("none 6144", Schedule::None, 6144),
             ("#426 State(SETTLE)", Schedule::State(SETTLE), 6144),
@@ -167,13 +169,17 @@ fn goal3_relock_sweep_on_sram_picks() {
                 Schedule::Guarded(g_pick, w_pick),
                 6144,
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let (ok, l, mi, so, ms) = eval_model_150(d, tau, dev, strict, sched, cy);
             eprintln!(
                 "  | {tag:28} | hold_0.15={ok:3}/150 | longest={l:4} | min_in={mi:4} | strict({strict:.3})={so:3}/150 | max_s={ms:.4} |"
             );
+            assert_eq!(ok, want[i], "{label} {tag}");
             if tag == "#524 Guarded(pick)" {
-                assert!(ok >= 145 && l <= 100);
+                assert!(l <= 100);
             }
         }
     }
@@ -320,7 +326,18 @@ fn goal3_clampgen_track_and_picks_table() {
     let tools = asap7::tools_dir();
     let b = vf::bench(&tools, &mut cache, Flavor::Sram, Cond::TYPICAL).unwrap();
     let (pair, cap) = (&b.setup.pair, b.setup.gate_cap);
-    eprintln!("### #274 lal2_clampgen track & per_gate at SRAM picks (TT 25 °C):");
+    let card = model_text(b.tools()).unwrap();
+    let fnv = |x: &str| {
+        x.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
+            (h ^ u64::from(c)).wrapping_mul(0x100_0000_01b3)
+        })
+    };
+    let c_gates = clampgen::clamp_gates(pair);
+    let load = (SHARE * c_gates) as f64 * cap;
+    eprintln!(
+        "### #274 lal2_clampgen track & per_gate at SRAM picks (TT 25 °C, window [T, 5T], step tmax=1/{:.0} ramp):",
+        recant_spice::s2lal_bench::STEPS_PER_RAMP
+    );
     for (label, vdd, ramp) in [
         ("10 MHz 0.70 V", 0.70, 10e-9),
         ("1 MHz 0.60 V", 0.60, 100e-9),
@@ -328,7 +345,13 @@ fn goal3_clampgen_track_and_picks_table() {
     ] {
         let t = Timing::new(vdd, ramp);
         for fins in FINS {
-            let ck = format!("goal3 clampgen SRAM 25 C {vdd} {ramp:e} {fins}-fin share {SHARE}");
+            let dk = clampgen::deck(&pair.with_nfin(fins), &t, load, 1 + clampgen::HOLD);
+            let ck = format!(
+                "goal3 clampgen SRAM 25 C {vdd} {ramp:e} {fins}-fin share {SHARE} step {:.0} {:016x} {:016x}",
+                recant_spice::s2lal_bench::STEPS_PER_RAMP,
+                fnv(&dk),
+                fnv(&card)
+            );
             let vals = cache
                 .numbers(&ck, || {
                     let g = clampgen::run(b.tools(), pair, 25.0, cap, &t, fins, SHARE)?;
@@ -404,8 +427,7 @@ fn goal3_clampgen_track_and_picks_table() {
                 }
                 Err(e) => {
                     assert!(
-                        cell == Cell::Cswap
-                            && (e.contains("Timestep too small") || e.contains("exit status: 1")),
+                        cell == Cell::Cswap && e.contains("Timestep too small"),
                         "{label} {cell:?}: {e}"
                     );
                     let c400 = Step::trap(400);

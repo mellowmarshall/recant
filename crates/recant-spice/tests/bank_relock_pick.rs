@@ -6,7 +6,7 @@
 //! 2. Frozen unseen ngspice verification on `seeds 15..17` (`k + 5 * SEEDS`)
 //!    never touched during tuning, judged against Goal 1's pre-registered rule
 //!    (`>= 12/15` at `PRIMARY_JOINT_SHARE = 0.15`, `longest_out <= 100` cycles,
-//!    plus `STRICT_OWN_SHARE` `[0.114, 0.141]` audit).
+//!    plus `STRICT_OWN_SHARE` `[0.114, 0.140]` audit).
 
 use recant_spice::asap7;
 use recant_spice::bank::Design;
@@ -199,7 +199,8 @@ fn goal4_model_tune_and_audit() {
             "  unheld 4096                     : hold_0.15={:3}/150 longest={:4} relock_ok={:3}/150 max_s={:.4}",
             u4.0, u4.1, u4.4, u4.5
         );
-        for (tag, sched) in [
+        let want_old = [[0, 13, 109, 100], [0, 32, 101, 107]][pick];
+        for (i, (tag, sched)) in [
             ("none 6144", Schedule::None),
             ("#426 State(SETTLE)", Schedule::State(SETTLE)),
             (
@@ -210,14 +211,19 @@ fn goal4_model_tune_and_audit() {
                 "#474 Guarded(GUARDED, WEIGHTS)",
                 Schedule::Guarded(GUARDED, WEIGHTS),
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let r = eval_model_par(d, tau, dev, strict, sched, 6144, &all_jobs, 12);
             eprintln!(
                 "  {tag:32}: hold_0.15={:3}/150 longest={:4} min_in={:4} strict({strict:.3})={:3}/150 max_s={:.4}",
                 r.0, r.1, r.2, r.3, r.5
             );
+            assert_eq!(r.0, want_old[i], "{label} {tag}");
         }
         eprintln!("  -- Top 8 Stage-1 candidates evaluated on all 150 runs --");
+        let mut s2 = Vec::new();
         for (r1, s, w) in s1.iter().take(8) {
             let r = eval_model_par(
                 d,
@@ -233,7 +239,34 @@ fn goal4_model_tune_and_audit() {
                 "  150: hold_0.15={:3}/150 longest={:4} strict={:3}/150 min_in={:4} max_s={:.4} (s1={}/60 l={}) | sc={} on={} off={} w={w:?}",
                 r.0, r.1, r.3, r.2, r.5, r1.0, r1.1, s.scale, s.on, s.off
             );
+            s2.push((r, *s, *w));
         }
+        // Selection rule: best hold_0.15 among top-8 Stage-1 candidates with Stage-2 longest <= 100
+        let picked = s2
+            .iter()
+            .filter(|(r, _, _)| r.1 <= 100)
+            .max_by(|a, b| {
+                a.0.0
+                    .cmp(&b.0.0)
+                    .then(b.0.1.cmp(&a.0.1))
+                    .then(a.0.3.cmp(&b.0.3))
+                    .then(b.0.5.total_cmp(&a.0.5))
+            })
+            .expect("a candidate with longest <= 100");
+        let want_g = if pick == 0 {
+            (GUARDED_070, WEIGHTS_070)
+        } else {
+            (GUARDED_060, WEIGHTS_060)
+        };
+        assert_eq!(
+            (picked.1, picked.2),
+            want_g,
+            "{label}: selection rule mismatch"
+        );
+        assert_eq!(picked.0.0, 145, "{label}: model score");
+        assert_eq!(picked.0.1, [96, 100][pick], "{label}: model longest");
+        assert_eq!(picked.0.3, [115, 142][pick], "{label}: model strict");
+        assert!((picked.0.5 - [0.1800, 0.1659][pick]).abs() < 1e-4);
     }
 }
 

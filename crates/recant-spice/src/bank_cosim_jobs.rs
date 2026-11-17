@@ -116,14 +116,26 @@ pub fn trapped_peak(rails: usize, cycles: usize, traps: usize) -> u64 {
     sched::cosim_peak(rails, cycles) + (cycles * rails * traps) as u64 * TRAP_CYCLE
 }
 
-fn cosim_key_deck(body: &str, steer: (&str, &str), cosim_steps: Option<usize>) -> String {
-    let note = cosim_steps.map_or(String::new(), |n| format!("* cosim_steps {n}\n"));
-    format!("{body}{}{}{note}", steer.0, steer.1)
+/// Co-simulation maximum timestep at `cycle` with optional `cosim_steps`.
+pub fn cosim_tmax(cycle: f64, ctx_tmax: f64, cosim_steps: Option<usize>) -> f64 {
+    let steps = cosim_steps.filter(|&n| n != bc::STEPS).unwrap_or(bc::STEPS);
+    ctx_tmax.min(cycle / steps as f64)
 }
 
-fn cosim_bytes(rails: usize, cycles: usize, traps: usize, cosim_steps: Option<usize>) -> u64 {
-    let scale = cosim_steps.map_or(1, |s| (s as u64).div_ceil(bc::STEPS as u64).max(1));
-    trapped_peak(rails, cycles, traps) * scale
+/// Store key and memory estimate for a co-simulation run.
+pub fn cosim_meta(
+    (tools, cond, cosim_steps): (&crate::deck::Tools, Cond, Option<usize>),
+    (body, s0, s1): (&str, &str, &str),
+    (label, rails, cycles, traps): (&str, usize, usize, usize),
+) -> Result<(String, u64), String> {
+    let ns = cosim_steps.filter(|&n| n != bc::STEPS);
+    let note = ns.map_or(String::new(), |n| format!("* cosim_steps {n}\n"));
+    let all = cond_deck(tools, cond, &format!("{body}{s0}{s1}{note}"))?;
+    let scale = ns.map_or(1, |s| (s as u64).div_ceil(bc::STEPS as u64).max(1));
+    Ok((
+        wire::key("cosim", label, &all),
+        trapped_peak(rails, cycles, traps) * scale,
+    ))
 }
 
 /// The co-simulation job of pattern `p` over `waves` waves with the rails
@@ -165,18 +177,19 @@ pub(crate) fn cosim_job<'a>(
         .iter()
         .flat_map(|&ph| bank_loop::columns(d, ph))
         .collect();
-    let steps = cx.cosim_steps.unwrap_or(bc::STEPS);
-    let all = cond_deck(
-        b.tools(),
-        cx.cond,
-        &cosim_key_deck(&body, (&steer.0, &steer.1), cx.cosim_steps),
-    )?;
     let traps = d.res.len() - d.bank.harmonics().count();
+    let label = format!("{} {tag} {waves}", p.name());
+    let (key, bytes) = cosim_meta(
+        (b.tools(), cx.cond, cx.cosim_steps),
+        (&body, &steer.0, &steer.1),
+        (&label, rails.len(), n, traps),
+    )?;
+    let tmax_step = cosim_tmax(t.cycle(), cx.tmax(t), cx.cosim_steps);
     Ok(Job {
-        key: wire::key("cosim", &format!("{} {tag} {waves}", p.name()), &all),
+        key,
         names: cr::unit_names(&chain),
         cols: cols.iter().chain(&est).cloned().collect(),
-        bytes: cosim_bytes(rails.len(), n, traps, cx.cosim_steps),
+        bytes,
         run: Box::new(move || {
             let built = chain.build(pair, Some(w));
             let mut v = cr::vectors(&chain, t, &built.taps);
@@ -186,7 +199,7 @@ pub(crate) fn cosim_job<'a>(
                 temp: b.setup.temp,
                 vdd: t.vdd,
                 tstop: n as f64 * t.cycle(),
-                tmax: cx.tmax(t).min(t.cycle() / steps as f64),
+                tmax: tmax_step,
                 saved: Some(&read),
             };
             let (mut tab, out) =
@@ -326,19 +339,21 @@ impl Ctx {
         }
     }
 
-    /// Selected `patterns` on the target wave, through the run store `dir`.
-    pub fn blocks_for(&self, dir: &Path, patterns: &[Pattern]) -> Result<Vec<Block>, String> {
-        let t = &self.timing;
-        let jobs = patterns
+    fn read_blocks(
+        &self,
+        dir: &Path,
+        specs: Vec<(Pattern, &Timing)>,
+    ) -> Result<Vec<Block>, String> {
+        let jobs = specs
             .iter()
-            .map(|&p| block_job(self, t, p))
+            .map(|&(p, t)| block_job(self, t, p))
             .collect::<Result<Vec<_>, _>>()?;
-        patterns
-            .iter()
+        specs
+            .into_iter()
             .zip(through(dir, jobs)?)
-            .map(|(&pattern, (outcome, tab))| {
+            .map(|((pattern, t), (outcome, tab))| {
                 let rails = (0..TICKS)
-                    .map(|p| bc::block_cycles(&tab, t, p, BLOCK_WAVES + 1))
+                    .map(|ph| bc::block_cycles(&tab, t, ph, BLOCK_WAVES + 1))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(Block {
                     pattern,
@@ -348,6 +363,11 @@ impl Ctx {
                 })
             })
             .collect()
+    }
+
+    /// Selected `patterns` on the target wave, through the run store `dir`.
+    pub fn blocks_for(&self, dir: &Path, patterns: &[Pattern]) -> Result<Vec<Block>, String> {
+        self.read_blocks(dir, patterns.iter().map(|&p| (p, &self.timing)).collect())
     }
 
     /// Every pattern on the target wave, through the run store `dir`.
@@ -363,25 +383,7 @@ impl Ctx {
         p: Pattern,
         timings: &[Timing],
     ) -> Result<Vec<Block>, String> {
-        let jobs = timings
-            .iter()
-            .map(|t| block_job(self, t, p))
-            .collect::<Result<Vec<_>, _>>()?;
-        timings
-            .iter()
-            .zip(through(dir, jobs)?)
-            .map(|(t, (outcome, tab))| {
-                let rails = (0..TICKS)
-                    .map(|ph| bc::block_cycles(&tab, t, ph, BLOCK_WAVES + 1))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(Block {
-                    pattern: p,
-                    outcome,
-                    cycles: rails[bc::PHASE].clone(),
-                    rails,
-                })
-            })
-            .collect()
+        self.read_blocks(dir, timings.iter().map(|t| (p, t)).collect())
     }
 }
 
@@ -613,16 +615,5 @@ mod tests {
         let est = trapped_peak(8, 7, 3);
         assert!(est >= 621 * mib && est / 2 <= 621 * mib, "{}", est / mib);
         assert_eq!(trapped_peak(8, 7, 0), sched::cosim_peak(8, 7));
-    }
-
-    #[test]
-    fn cosim_steps_moves_the_store_key_and_scales_the_memory_estimate() {
-        let k0 = cosim_key_deck("deck", ("", ""), None);
-        let k1 = cosim_key_deck("deck", ("", ""), Some(16384));
-        assert_eq!(k0, "deck");
-        assert_eq!(k1, "deck* cosim_steps 16384\n");
-        assert_ne!(k0, k1);
-        assert_eq!(cosim_bytes(8, 7, 3, None), trapped_peak(8, 7, 3));
-        assert_eq!(cosim_bytes(8, 7, 3, Some(16384)), 2 * trapped_peak(8, 7, 3));
     }
 }

@@ -168,7 +168,7 @@ fn eval_g_table(
     delivered: &[f64; TICKS],
     sets: &[(&str, [Even; TICKS], f64, f64, f64)], // name, set, db, kb, extra
 ) {
-    eprintln!("### {label} steady (tick/3200) #142 G bounds:");
+    eprintln!("### {label} steady cell (tick/3200) vs block (e.ctx after_waves=0) #142 G bounds:");
     let mut holds = [true; 8];
     for &(name, x, db, kb, extra) in sets {
         let gblk = gb.g(kb, db, extra);
@@ -203,7 +203,7 @@ fn eval_g_table(
     }
     eprintln!("  steady #142 bounds (LVT*4, SRAM*4): holds={holds:?}");
     let want = if label.starts_with("10") {
-        [true; 8]
+        [true, true, true, true, true, false, true, true]
     } else {
         [true, true, true, true, false, false, false, false]
     };
@@ -314,7 +314,7 @@ fn g_rows_for<'a>(
         .ctx
         .blocks_at(COSIM.as_ref(), Pattern::Random, &timings)
         .unwrap();
-    let rows = sets
+    let rows: Vec<GRow<'a>> = sets
         .iter()
         .zip(&cblks)
         .filter(|(_, b)| b.outcome.functional())
@@ -323,6 +323,7 @@ fn g_rows_for<'a>(
             (n.as_str(), *x, db, kb, *ex)
         })
         .collect();
+    assert_eq!(rows.len(), sets.len(), "a block run failed logic");
     (gb, rows)
 }
 
@@ -407,7 +408,7 @@ fn goal3_steady_prices_ten_mhz() {
         steady_bench(sram_b, 0.70, ramp, &bj),
     );
     print_prices("10 MHz", ramp, &lvt_pts, &sram_pts, &delivered, &sets);
-    let check_sets: Vec<_> = sets[..7].to_vec();
+    let check_sets: Vec<_> = sets[..8].to_vec();
     let (gb, g_rows) = g_rows_for(&tools, 0, &e, &blks, &check_sets);
     eval_g_table(
         "10 MHz", ramp, &lvt_pts, &sram_pts, &gb, &delivered, &g_rows,

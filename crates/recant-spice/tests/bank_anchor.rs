@@ -3,7 +3,10 @@
 //! on both picks (`10 MHz SRAM 0.70 V` and `1 MHz SRAM 0.60 V`).
 
 use recant_spice::asap7;
-use recant_spice::bank_anchor::{ShareStats, share_stats};
+use recant_spice::bank_anchor::{
+    GUARDED_060, GUARDED_070, JOINT_CURVE_SHARES, JOINT_CURVE_WORST, ShareStats, WEIGHTS_060,
+    WEIGHTS_070, share_stats,
+};
 use recant_spice::bank_cosim::{self as bc};
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_margin::{Error, RAMPS};
@@ -206,6 +209,9 @@ fn goal1_odd_user_needs() {
         let st = eval_stored(&runs, &ms::SRAM_070);
         summarize(name, &runs, &st);
     }
+    let st_g = eval_stored(&guarded_runs(), &ms::SRAM_070);
+    assert_eq!(st_g.len(), 15);
+    assert!(st_g.iter().filter(|s| s.within_dev == 1024).count() >= 8);
     let st_d = eval_stored(&guarded_runs(), &ms::READING_D[0]);
     summarize(
         "10 MHz guarded #474 (seeds 12..14, READING_D[0])",
@@ -289,13 +295,16 @@ fn goal1_joint_curve_sparse() {
         (0, 9),
         (15, 9),
     ];
-    for (label, vdd, ramp) in [
+    for (pick, (label, vdd, ramp)) in [
         ("10 MHz SRAM 0.70 V", 0.70, RAMPS[0]),
         ("1 MHz SRAM 0.60 V", 0.60, RAMPS[1]),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let dev = ms::of(asap7::Flavor::Sram, vdd).unwrap();
         eprintln!("### {label} continuous worst(share) over 16 sign patterns at tick/3200:");
-        for share in [0.10, 0.15, 0.17, 0.18, 0.19, 0.20, 0.22] {
+        for (si, &share) in JOINT_CURVE_SHARES.iter().enumerate() {
             let mut jobs = vec![
                 (ramp, None),
                 (ramp, Some(Error::None)),
@@ -336,6 +345,121 @@ fn goal1_joint_curve_sparse() {
                 100.0 * w * two,
                 1.0 - w
             );
+            assert!(
+                (w - JOINT_CURVE_WORST[pick][si]).abs() < 5e-4,
+                "{label} share {share}: {w:.4} vs {}",
+                JOINT_CURVE_WORST[pick][si]
+            );
         }
     }
+}
+
+fn batch_err(pick: usize, name: &str, dev: ms::Device, runs: &[Run]) -> Vec<f64> {
+    let cx = Ctx::new(&asap7::tools_dir(), COSIM.as_ref(), pick).unwrap();
+    let d = &cx.design;
+    let p = Plant {
+        tools: cx.bench.tools(),
+        temp: cx.bench.setup.temp,
+        design: d,
+        timing: &cx.timing,
+        ph: bc::PHASE,
+        tau: cx.stage.tau,
+    };
+    let (mut sp_ok, mut md_ok, mut diffs) = (0usize, 0usize, Vec::with_capacity(runs.len()));
+    for (c, sl, e, n, k, h) in runs {
+        let l = law(*e);
+        let sd = seed(c, sl, &l, *k);
+        let lo =
+            sr::run_held(&p, c, (sl, &l, h), (*n, sd), SLOW_STORE.as_ref()).expect("stored run");
+        let cy_m = model::run(d, cx.stage.tau, c, (sl, &l, h), (*n, sd));
+        let (s_sp, s_md) = (
+            share_stats(d, &lo.cycles, &dev, 1024),
+            share_stats(d, &cy_m, &dev, 1024),
+        );
+        sp_ok += usize::from(s_sp.within_dev == 1024);
+        md_ok += usize::from(s_md.within_dev == 1024);
+        diffs.push(s_md.max_share - s_sp.max_share);
+    }
+    let mut sd = diffs.clone();
+    sd.sort_by(f64::total_cmp);
+    let mean = sd.iter().sum::<f64>() / sd.len() as f64;
+    eprintln!(
+        "  [{name:34}] n={:2}: SPICE={:2}/{} model={:2}/{} | Δmax_share (model-SPICE) min={:+.4} med={:+.4} mean={:+.4} max={:+.4}",
+        sd.len(),
+        sp_ok,
+        sd.len(),
+        md_ok,
+        sd.len(),
+        sd[0],
+        sd[sd.len() / 2],
+        mean,
+        *sd.last().unwrap()
+    );
+    diffs
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (envelope model error bar vs stored bank-slow SPICE runs, 0 ngspice)"]
+fn goal4_model_vs_spice_error_bar() {
+    let shift = |k0: usize, n: usize, h: Schedule| -> Vec<Run> {
+        unheld_runs()
+            .into_iter()
+            .map(move |(c, s, e, _, k, _)| (c, s, e, n, k + k0, h))
+            .collect()
+    };
+    let state_runs: Vec<Run> = shift(SEEDS, 3 * CYCLES / 2, Schedule::State(SETTLE))
+        .into_iter()
+        .filter(|r| r.0.drift_ppm == 0.0 || (r.0.drift_ppm < -200.0 && r.2 < 0.0))
+        .collect();
+    let mut all = Vec::new();
+    for (pick, name, dev, runs) in [
+        (0, "10M unheld (seeds 0..2)", ms::SRAM_070, unheld_runs()),
+        (0, "10M #426 State (seeds 3..5)", ms::SRAM_070, state_runs),
+        (
+            0,
+            "10M #453/#465 Graded (6..11)",
+            ms::SRAM_070,
+            weighted_runs(),
+        ),
+        (0, "10M #474 Guarded (12..14)", ms::SRAM_070, guarded_runs()),
+        (
+            0,
+            "10M #524 GUARDED_070 (15..17)",
+            ms::SRAM_070,
+            shift(
+                5 * SEEDS,
+                3 * CYCLES / 2,
+                Schedule::Guarded(GUARDED_070, WEIGHTS_070),
+            ),
+        ),
+        (
+            1,
+            "1M #524 unheld (15..17)",
+            ms::SRAM_060,
+            shift(5 * SEEDS, CYCLES, Schedule::None),
+        ),
+        (
+            1,
+            "1M #524 GUARDED_060 (15..17)",
+            ms::SRAM_060,
+            shift(
+                5 * SEEDS,
+                3 * CYCLES / 2,
+                Schedule::Guarded(GUARDED_060, WEIGHTS_060),
+            ),
+        ),
+    ] {
+        all.extend(batch_err(pick, name, dev, &runs));
+    }
+    all.sort_by(f64::total_cmp);
+    let mean = all.iter().sum::<f64>() / all.len() as f64;
+    eprintln!(
+        "=== Overall model-SPICE Δmax_share (n={}): min={:+.4} med={:+.4} mean={:+.4} max={:+.4} ===",
+        all.len(),
+        all[0],
+        all[all.len() / 2],
+        mean,
+        *all.last().unwrap()
+    );
+    assert!(all.len() >= 96);
 }

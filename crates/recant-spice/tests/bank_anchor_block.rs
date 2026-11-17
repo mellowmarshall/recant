@@ -3,6 +3,7 @@
 
 use recant_spice::asap7;
 use recant_spice::bank::C_REF;
+use recant_spice::bank_anchor::{BALANCE_STEADY_COSTS, BLOCK_K3_G_REL, BLOCK_KEPT_PT};
 use recant_spice::bank_card_key::model_text;
 use recant_spice::bank_cosim::{self as bc, BlockCycle, Pattern, Split};
 use recant_spice::bank_cosim_jobs::{Block, Ctx, block_of};
@@ -89,6 +90,12 @@ fn run_block_pick(pick: usize, label: &str, d3_deg: f64) {
         .blocks_at(COSIM.as_ref(), Pattern::Random, &timings)
         .unwrap();
     let (d0, k0) = rl::block_energy(&blocks[0]);
+    assert!(
+        (100.0 * k0 / d0 - BLOCK_KEPT_PT[pick]).abs() < 5e-4,
+        "{label} kept0={:.4} vs {}",
+        100.0 * k0 / d0,
+        BLOCK_KEPT_PT[pick]
+    );
     let gb_steady = GBase {
         base: [0, 1].map(|d| [0, 1].map(|s| k0 + (1.0 - gb.eta[d][s]) * d0)),
         kept0: k0,
@@ -119,6 +126,17 @@ fn run_block_pick(pick: usize, label: &str, d3_deg: f64) {
             gabs[0][0],
             gabs[0][1],
         );
+        if let Some(j) = ["k=3 +2 deg", "k=3 -2 deg", "k=3 +2 pct", "k=3 -2 pct"]
+            .iter()
+            .position(|x| x == lbl)
+        {
+            let mid = 0.5 * (grel[0][0] + grel[0][1]);
+            assert!(
+                (mid - BLOCK_K3_G_REL[pick][j]).abs() < 5e-4,
+                "{label} {lbl} mid={mid:.4} vs {}",
+                BLOCK_K3_G_REL[pick][j]
+            );
+        }
         if !lbl.contains("9 deg") {
             assert!(blk.outcome.functional(), "{label} {lbl} broke logic!");
         }
@@ -228,7 +246,7 @@ fn goal1_balance_knobs_both_picks() {
             "### {label} balance knobs (steady block after_waves=1 -> cell_steady tick/3200; 2° cost = {:.4} pt):",
             100.0 * two
         );
-        for (name, es) in &sets {
+        for (j, (name, es)) in sets.iter().enumerate() {
             let r = tg::rises(&pts, ramp, es).unwrap();
             let ws = tg::worst_budget(&r[0], two);
             let we = tg::worst_budget(&r[1], two);
@@ -240,6 +258,12 @@ fn goal1_balance_knobs_both_picks() {
                 we.0,
                 we.1,
                 100.0 * we.1 * two
+            );
+            assert!(
+                (we.1 - BALANCE_STEADY_COSTS[pick][j]).abs() < 5e-4,
+                "{label} {name}: {:.4} vs {}",
+                we.1,
+                BALANCE_STEADY_COSTS[pick][j]
             );
         }
     }
@@ -338,6 +362,7 @@ fn goal1_block_joint_probe() {
                 grel[1][0],
                 grel[1][1],
             );
+            assert!(blk.outcome.functional(), "{label} {lbl} failed");
         }
     }
 }

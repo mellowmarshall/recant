@@ -96,7 +96,7 @@ fn goal5_block_step_and_one_mhz_coupled() {
         let base = ctx(pick, None, 1, None);
         let (bank, trap) = (base.timing, base.timing.with_shape(Shape::Trapezoid));
         let mut d0 = 0.0;
-        eprintln!("### {label} block step convergence (Random, after_waves=1):");
+        eprintln!("### {label} block step study, NOT yet converged (Random, after_waves=1):");
         for st in [40.0, 80.0, 160.0] {
             let cx = ctx(pick, None, 1, if st == 40.0 { None } else { Some(st) });
             let blks = cx
@@ -271,8 +271,11 @@ fn goal5_tgate_pmos_mechanism() {
             (h ^ u64::from(x)).wrapping_mul(0x100_0000_01b3)
         })
     };
+    let card = model_text(b.tools()).unwrap();
     let key = format!(
-        "goal5 tgate pmos mechanism 1M 0.60V {:016x} {:016x}",
+        "goal5 tgate pmos mechanism 1M 0.60V step{} after{AFTER} {:016x} {:016x} {:016x}",
+        st.per_tick,
+        deck_hash(&card),
         deck_hash(&d_c.text),
         deck_hash(&d_d.text)
     );
@@ -388,6 +391,25 @@ fn goal5_tgate_pmos_mechanism() {
         gate_ticks.iter().sum::<f64>(),
         chan_ticks.iter().sum::<f64>()
     );
+    let sc = cell_steady::measure_after(
+        &b,
+        (CELL, true),
+        MARGIN_STORE.as_ref(),
+        (&bank, &bank),
+        (st, AFTER),
+    )
+    .unwrap();
+    let sd = cell_steady::measure_after(
+        &b,
+        (CELL, true),
+        MARGIN_STORE.as_ref(),
+        (&bank, &trap),
+        (st, AFTER),
+    )
+    .unwrap();
+    assert!(sc.conserved(1e-6) && sd.conserved(1e-6));
+    let role1 = |x: &cell_steady::Steady| x.split().unwrap().roles[1];
+    assert!((100.0 * (role1(&sc) - role1(&sd)) / d_norm - diff_sum).abs() < 5e-4);
     assert!((diff_sum - STEADY_GATE_PARTS[1][2]).abs() < 5e-4);
 }
 

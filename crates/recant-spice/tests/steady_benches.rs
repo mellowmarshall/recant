@@ -167,9 +167,9 @@ fn goal3_joint_nonequal_and_reading_c() {
         let cw_lvt = cw_own * (COST[i] / LVT_ANCHOR[i]);
         eprintln!(
             "### {label} steady READING_C check: max_diff={c_diff:.4} (old={:?}, steady={rc_set:?}, worst={cw_lvt:.3} pat={cpat:?} even={:.3}; old_worst={:.3})",
-            ms::READING_C[i].set,
+            sm::END_EFFECT_C[i].set,
             1.0 - cw_lvt,
-            ms::READING_C[i].worst
+            sm::END_EFFECT_C[i].worst
         );
         assert!(
             c_diff < 1e-9,
@@ -309,6 +309,8 @@ fn goal3_rail_alone_target_search_and_block() {
             &|p| bt::meets(&bt::bank_of(p), rc, vdd).is_ok(),
             &mut eval,
         );
+        let want_best = [bt::RAIL_SEARCHED_070, bt::RAIL_SEARCHED_060][pick];
+        assert_eq!(found.best, want_best, "{label}: rail search moved");
         eprintln!(
             "### {label} rail-alone target search (tick/3200): nominal ΔE/D={:+.4} pt -> best={:?} ΔE/D={:+.4} pt (gain {:+.4} pt, runs={}, capped={})",
             100.0 * v0,

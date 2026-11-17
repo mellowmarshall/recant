@@ -14,6 +14,8 @@ Rules:
    COMP_CWORD, SHELLOPTS: bash(1), Shell Variables), which are no deployment's.
 2. In shell scripts, a variable assigned in the script or in a sourced script
    is a local variable unless it is environment-backed (VAR="${VAR:-default}").
+   Only local (without -p or -I) and declare/typeset (without -x/+x, -r, -g, -p,
+   -f, -F or -I) make a bare name local; a bare export or readonly hides no read.
 3. Only uppercase names ([A-Z][A-Z0-9_]+) count as external environment reads.
 4. Single-quoted strings in shell do not expand variables and are ignored.
 5. In systemd unit files, Exec* variable interpolations are environment reads;
@@ -214,8 +216,17 @@ def parse_shell(rel: str, text: str, root: str | None = None) -> tuple[set[str],
 
             first = tokens[idx]
             if first in ("local", "export", "readonly", "declare", "typeset"):
+                opts = [t for t in tokens[idx + 1:] if t.startswith(("-", "+"))]
+                # A bare `export NAME` or `readonly NAME` (or `declare`/`typeset` with `-x`/`+x`/`-r`/`-g`/`-p`/`-f`/`-F`/`-I`,
+                # or `local` with `-p`/`-I`) gives no value: NAME still comes from the environment (`: "${NAME:=default}"; export NAME`, #569).
+                bare_is_local = (
+                    first == "local" and not any(any(c in o[1:] for c in "pI") for o in opts)
+                ) or (
+                    first in ("declare", "typeset")
+                    and not any(any(c in o[1:] for c in "xrgpfFI") for o in opts)
+                )
                 for t in tokens[idx + 1:]:
-                    if t.startswith("-"):
+                    if t.startswith(("-", "+")):
                         continue
                     m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$", t)
                     if m:
@@ -226,7 +237,7 @@ def parse_shell(rel: str, text: str, root: str | None = None) -> tuple[set[str],
                                 env_backed.add(varname)
                             else:
                                 assigned.add(varname)
-                    elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", t):
+                    elif bare_is_local and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", t):
                         assigned.add(t)
             elif "=" in first:
                 for t in tokens[idx:]:

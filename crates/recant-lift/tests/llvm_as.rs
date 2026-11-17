@@ -9,6 +9,8 @@
 //! misses LLVM rejects too; LLVM reads every other one, so for those the
 //! readers' refusal is what stands between the text and a wrong reading.
 
+#[path = "support/aimed_ir.rs"]
+mod aimed_ir;
 #[path = "support/edit.rs"]
 mod edit;
 #[path = "support/grammar_ir.rs"]
@@ -135,6 +137,7 @@ fn opt_in_rustc_llvm_reads_the_real_ir_and_its_verdicts_on_the_near_misses_hold(
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!((taken, rejected), (49, 29));
     second_target(&tool, ir);
+    aimed(&tool, ir, &dbg);
 }
 
 /// RV32IM's modules as rustc wrote them, and the second target's near
@@ -172,4 +175,39 @@ fn second_target(tool: &PathBuf, host: &str) {
     println!("second target: {taken} near misses LLVM reads, {rejected} it rejects");
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!((taken, rejected), (19, 0));
+}
+
+/// LLVM's verdicts on #577's aimed near misses and agreements: `llvm-as`
+/// rejects the 7 non-vacuous near misses and reads the 3 vacuous
+/// `range(iK 0, 0)` cases (which both gates refuse intentionally) plus the
+/// 3 agreements.
+fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
+    const AIMED_READS: [&str; 3] = [
+        "range: result range(i32 0, 0) (vacuous empty)",
+        "range: parameter range(i8 0, 0) (vacuous empty)",
+        "range: intrinsic range(i8 0, 0) (vacuous empty)",
+    ];
+    let misses = aimed_ir::near_misses(ir)
+        .into_iter()
+        .chain(aimed_ir::near_misses_dbg(dbg));
+    let (mut taken, mut rejected, mut wrong) = (0, 0, Vec::new());
+    for (k, nm) in misses.enumerate() {
+        let verdict = reads(tool, &nm.ir, &format!("aimed-{k}"));
+        let expect_read = AIMED_READS.contains(&nm.what);
+        if verdict.is_ok() != expect_read {
+            wrong.push(format!("{}: LLVM {:?} it", nm.what, verdict));
+        }
+        taken += usize::from(verdict.is_ok());
+        rejected += usize::from(verdict.is_err());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!((taken, rejected), (3, 7));
+    for (k, ok) in aimed_ir::agreements(ir, dbg).into_iter().enumerate() {
+        assert_eq!(
+            reads(tool, &ok.ir, &format!("aimed-ok-{k}")),
+            Ok(()),
+            "{}",
+            ok.what
+        );
+    }
 }

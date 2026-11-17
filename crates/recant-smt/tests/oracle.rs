@@ -32,6 +32,8 @@
 //! every real function both readers take: each swap of two values of
 //! different types is rejected by `llvm-as` and refused by both readers.
 
+#[path = "oracle/aimed.rs"]
+mod aimed;
 #[path = "oracle/canon.rs"]
 mod canon;
 #[path = "../../recant-lift/tests/support/edit.rs"]
@@ -397,41 +399,35 @@ fn opt_in_rustc_llvm_and_both_readers_agree_on_mutated_rv32im_modules() {
 #[test]
 #[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
 fn opt_in_rustc_llvm_rejects_every_swap_and_both_readers_refuse_it() {
-    let Some(tools) = tools() else {
-        println!(
-            "skipped: no llvm-as and llvm-dis beside rustc's target-libdir (rustup component add llvm-tools)"
-        );
-        return;
-    };
-    let workers = std::env::var("ORACLE_WORKERS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(4);
-    for target in [
-        recant_lift::llvm::HOST_TARGET,
-        recant_lift::llvm::RUSTC_TARGET,
-    ] {
-        let irs = swaps::real_ir(target);
-        let (functions, n, failures) = swaps::check(&tools.0, &irs, workers);
-        println!("{target}: {functions} functions both readers take, {n} swaps");
-        // at most 10 lines of a refusal (PLAYBOOK §1.1)
-        for f in failures.iter().take(10) {
-            println!("FAIL {f}");
+    with_tools(|tools| {
+        let workers = std::env::var("ORACLE_WORKERS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        for target in [
+            recant_lift::llvm::HOST_TARGET,
+            recant_lift::llvm::RUSTC_TARGET,
+        ] {
+            let irs = swaps::real_ir(target);
+            let (functions, n, failures) = swaps::check(&tools.0, &irs, workers);
+            println!("{target}: {functions} functions both readers take, {n} swaps");
+            // at most 10 lines of a refusal (PLAYBOOK §1.1)
+            for f in failures.iter().take(10) {
+                println!("FAIL {f}");
+            }
+            assert!(failures.is_empty(), "{target}: {} failures", failures.len());
+            assert!(functions >= 130 && n >= 2_000, "{target}: {functions}, {n}");
         }
-        assert!(failures.is_empty(), "{target}: {} failures", failures.len());
-        assert!(functions >= 130 && n >= 2_000, "{target}: {functions}, {n}");
-    }
+    });
 }
 
 /// The oracle on module `text` (the kernels fixture, rustc's), its near
 /// misses `near` (what, text) first, then the planned mutants.
 fn agree(text: &str, near: Vec<(String, String)>) {
-    let Some(tools) = tools() else {
-        println!(
-            "skipped: no llvm-as and llvm-dis beside rustc's target-libdir (rustup component add llvm-tools)"
-        );
-        return;
-    };
+    with_tools(|tools| agree_with(tools, text, near));
+}
+
+fn agree_with(tools: &(PathBuf, PathBuf), text: &str, near: Vec<(String, String)>) {
     let env = |k: &str, d: u64| {
         std::env::var(k)
             .ok()
@@ -444,7 +440,7 @@ fn agree(text: &str, near: Vec<(String, String)>) {
         env("ORACLE_WORKERS", 4) as usize,
     );
     let lines: Vec<&str> = text.split('\n').collect();
-    let dis = llvm(&tools, text, "base").expect("LLVM reads rustc's IR");
+    let dis = llvm(tools, text, "base").expect("LLVM reads rustc's IR");
     let m = canon::parse(&dis);
     let (want, got) = (canon::structure(&canon::parse(text)), canon::structure(&m));
     let differ: Vec<_> = got
@@ -492,7 +488,7 @@ fn agree(text: &str, near: Vec<(String, String)>) {
     let next = Mutex::new(0usize);
     std::thread::scope(|s| {
         for w in 0..workers.clamp(1, 6) {
-            let (tools, base, texts, tally, next) = (&tools, &base, &texts, &tally, &next);
+            let (tools, base, texts, tally, next) = (tools, &base, &texts, &tally, &next);
             s.spawn(recant_meter::carry(move || {
                 loop {
                     let k = {
@@ -532,7 +528,7 @@ fn agree(text: &str, near: Vec<(String, String)>) {
         "{} failures (the first above)",
         t.failures.len()
     );
-    table_byte(&tools, &base, text);
+    table_byte(tools, &base, text);
 }
 
 /// The review's r7_byte0: byte 0 of `crc32::TABLE` changed from 0 to 1.
@@ -575,14 +571,25 @@ fn table_byte(tools: &(PathBuf, PathBuf), base: &[Taken], text: &str) {
 /// #578's phi-entry and numbered-value-order oracle: `llvm-as` rejects every
 /// near miss and both readers refuse each at the gate; `llvm-as` accepts
 /// every agreement and both readers accept each.
+fn with_tools(f: impl FnOnce(&(PathBuf, PathBuf))) {
+    match tools() {
+        Some(t) => f(&t),
+        None => println!(
+            "skipped: no llvm-as and llvm-dis beside rustc's target-libdir (rustup component add llvm-tools)"
+        ),
+    }
+}
+
 #[test]
 #[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
 fn opt_in_rustc_llvm_rejects_phi_and_order_near_misses_and_both_readers_refuse_each() {
-    let Some(tools) = tools() else {
-        println!(
-            "skipped: no llvm-as and llvm-dis beside rustc's target-libdir (rustup component add llvm-tools)"
-        );
-        return;
-    };
-    phi_order::check(&tools, ir::ir_host(), ir::ir_host_dbg(), llvm);
+    with_tools(|t| phi_order::check(t, ir::ir_host(), ir::ir_host_dbg(), llvm));
+}
+
+/// #577's aimed-edit oracle: semantic edits per production of real
+/// functions both readers take across x86-64 and RV32IM.
+#[test]
+#[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
+fn opt_in_rustc_llvm_judges_aimed_edits_of_each_production() {
+    with_tools(aimed::check);
 }

@@ -195,23 +195,66 @@ pub(crate) fn line(text: &str, want: &str, target: Target) -> Result<(), String>
 /// The module lines function lines `gated` depend on in module `ir` of
 /// `target`, each checked ([`line`]): `Err` (the module line, 1-based, and
 /// why) at the first that is no allowed production.
-pub(crate) fn check(ir: &str, gated: &[Gated], target: Target) -> Result<(), (usize, String)> {
+pub(crate) fn check(
+    ir: &str,
+    first: usize,
+    gated: &[Gated],
+    target: Target,
+) -> Result<(), (usize, String)> {
     let mut tables: Vec<&str> = Vec::new();
     let mut callees: Vec<&str> = Vec::new();
-    for (p, toks) in gated {
-        let globals = toks.iter().filter_map(|t| match t {
-            Tok::Global(n) if !n.starts_with("llvm.") && n != "rust_eh_personality" => {
-                Some(n.as_str())
-            }
+    let mut panic_globals: Vec<(usize, &str)> = Vec::new();
+    let mut debug_metas: Vec<(usize, &str)> = Vec::new();
+    for (k, (p, toks)) in gated.iter().enumerate() {
+        let mut globals = toks.iter().filter_map(|t| match t {
+            Tok::Global(n) => Some(n.as_str()),
             _ => None,
         });
+        let named = |n: &&str| !n.starts_with("llvm.") && *n != "rust_eh_personality";
         match *p {
-            "getelementptr" | "memcpy" => tables.extend(globals),
-            "panic" => callees.extend(globals.take(1)),
+            "getelementptr" | "memcpy" => tables.extend(globals.filter(named)),
+            "panic" => {
+                if let Some(c) = globals.next() {
+                    if named(&c) {
+                        callees.push(c);
+                    }
+                    panic_globals.extend(globals.map(|g| (first + k, g)));
+                }
+            }
+            "debug" => {
+                for t in toks {
+                    if let Tok::Meta(n) = t
+                        && crate::gate_define::number(n)
+                    {
+                        debug_metas.push((first + k, n.as_str()));
+                    }
+                }
+            }
             _ => {}
         }
     }
     let lines: Vec<&str> = ir.lines().collect();
+    let defs: std::collections::HashSet<&str> = lines
+        .iter()
+        .filter_map(|l| l.split_once(" = ").map(|(h, _)| h))
+        .filter(|h| h.starts_with('@') || h.starts_with('!'))
+        .collect();
+    for (line_no, g) in panic_globals {
+        if g.starts_with("llvm.") || !defs.contains(format!("@{g}").as_str()) {
+            return Err((
+                line_no,
+                format!("the panic argument `@{g}` has no definition in the module"),
+            ));
+        }
+    }
+    for (line_no, m) in debug_metas {
+        if !defs.contains(format!("!{m}").as_str()) {
+            return Err((
+                line_no,
+                format!("the debug record metadata `!{m}` has no definition in the module"),
+            ));
+        }
+    }
     let each = |want: &str, pick: &dyn Fn(&str) -> bool, what: &str| {
         for (k, l) in lines.iter().enumerate().filter(|(_, l)| pick(l)) {
             crate::line::text(l)

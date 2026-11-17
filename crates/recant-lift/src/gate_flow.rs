@@ -140,6 +140,32 @@ fn located(c: &mut Cur) -> bool {
         .is_some_and(|w| c.val(w) || c.w("undef") || c.w("poison"))
 }
 
+/// The DWARF expression/type words rustc emits in `DIExpression(...)`.
+const DW_WORDS: [&str; 22] = [
+    "DW_ATE_signed",
+    "DW_ATE_unsigned",
+    "DW_OP_LLVM_arg",
+    "DW_OP_LLVM_convert",
+    "DW_OP_LLVM_fragment",
+    "DW_OP_and",
+    "DW_OP_consts",
+    "DW_OP_constu",
+    "DW_OP_deref",
+    "DW_OP_gt",
+    "DW_OP_lt",
+    "DW_OP_minus",
+    "DW_OP_mul",
+    "DW_OP_not",
+    "DW_OP_or",
+    "DW_OP_plus",
+    "DW_OP_plus_uconst",
+    "DW_OP_shl",
+    "DW_OP_shr",
+    "DW_OP_shra",
+    "DW_OP_stack_value",
+    "DW_OP_xor",
+];
+
 /// `#dbg_value(L, !N, !DIExpression(E, ...), !N)`, or `#dbg_declare(...)`
 /// (a debug record, indented
 /// by four spaces): `L` one location or `!DIArgList(L, ...)`, each `E` a
@@ -159,8 +185,9 @@ pub(crate) fn debug(c: &mut Cur) -> bool {
         && c.p('(')
         && (c.attempt(located)
             || meta(c, "DIArgList") && c.p('(') && list(c, &located) && c.p(')'));
-    let operation =
-        |c: &mut Cur| c.nat() || c.next(|t| matches!(t, Tok::Word(w) if w.starts_with("DW_")));
+    let operation = |c: &mut Cur| {
+        c.nat() || c.next(|t| matches!(t, Tok::Word(w) if DW_WORDS.contains(&w.as_str())))
+    };
     location
         && c.p(',')
         && numbered(c)

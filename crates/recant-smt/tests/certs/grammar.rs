@@ -6,6 +6,8 @@
 //! name, and every line of every function both readers take, changed by
 //! one token, is refused by both gates or read alike by both readers.
 
+#[path = "../../../recant-lift/tests/support/aimed_ir.rs"]
+mod aimed_ir;
 #[path = "../../../recant-lift/tests/support/grammar_ir.rs"]
 pub(super) mod grammar_ir;
 #[path = "../../../recant-lift/tests/support/rules_ir.rs"]
@@ -166,5 +168,34 @@ fn older_rules_behind_the_gate_are_reached_by_the_checker() {
             (Some(w), Err(e)) => assert!(e.contains(w), "{}: {e}", m.what),
             (_, r) => panic!("{}: {:?}", m.what, r.map(|_| "read")),
         }
+    }
+}
+
+/// #577's gate additions on the checker side: each near miss is refused by
+/// name, and each agreement reads.
+#[test]
+fn aimed_near_misses_of_the_gates_are_refused_by_the_checker() {
+    let ir = ir::ir_host();
+    let dbg = ir::ir_host_dbg();
+    let misses = aimed_ir::near_misses(ir);
+    assert_eq!(misses.len(), 7);
+    let misses_dbg = aimed_ir::near_misses_dbg(dbg);
+    assert_eq!(misses_dbg.len(), 3);
+    for (src, nm) in misses
+        .into_iter()
+        .map(|m| (ir, m))
+        .chain(misses_dbg.into_iter().map(|m| (dbg, m)))
+    {
+        let sym = symbol(src, nm.at);
+        match llvm_ir::read(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: read", nm.what),
+            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    let oks = aimed_ir::agreements(ir, dbg);
+    assert_eq!(oks.len(), 3);
+    for (src, ok) in [(ir, &oks[0]), (dbg, &oks[1]), (dbg, &oks[2])] {
+        let sym = symbol(src, ok.at);
+        assert!(llvm_ir::read(&ok.ir, &sym).is_ok(), "{}", ok.what);
     }
 }

@@ -17,6 +17,7 @@
 
 use crate::cert_cache::Cache;
 use crate::model::{Response, Val, responses};
+use crate::mul_lemmas::abstract_product_lemmas;
 use crate::rmir::{self, EncodeError, Target};
 use crate::smtlib::{Script, Sort, abstract_products, abstract_tables, and, app, eq, not};
 use crate::solver::{self, Z3};
@@ -490,14 +491,12 @@ fn abstracted(
     (secs, spent): (&mut f64, &mut u64),
 ) -> Result<Option<Verdict>, String> {
     let mut proved_q = None;
-    for candidate in [
-        abstract_tables(&cert.query),
-        abstract_products(&cert.query),
-        crate::mul_lemmas::abstract_product_lemmas(&cert.query),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    let candidates: [fn(&str) -> Option<String>; 3] =
+        [abstract_tables, abstract_products, abstract_product_lemmas];
+    for mk in candidates {
+        let Some(candidate) = mk(&cert.query) else {
+            continue;
+        };
         let (got, t, r) = answers(&candidate)?;
         *secs += t;
         *spent = (*spent).max(r);
@@ -524,4 +523,86 @@ fn abstracted(
         query: q,
         abstracted: true,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abstracted_builds_lemma_candidate_lazily_after_plain_abstract_fails() {
+        let mut prem = Script::new();
+        let a = prem.declare("a", Sort::Bv(32));
+        prem.assert_named("pre_table_0", &eq(&a, &a));
+        let mut s = prem.clone();
+        s.assert_named(
+            "bad",
+            &not(&eq(&crate::smtlib::mul(32, "(_ bv1 32)", &a), &a)),
+        );
+        let cert = Certificate {
+            lemmas: Vec::new(),
+            claim: Claim::Lift,
+            name: "lazy".to_string(),
+            query: two_checks(&prem, &s),
+            inputs: vec![a],
+            refine: None,
+        };
+        let tables = abstract_tables(&cert.query).expect("tables");
+        let plain = abstract_products(&cert.query).expect("plain");
+        let lemmas_q = abstract_product_lemmas(&cert.query).expect("lemmas");
+        let prem_q = premises(&cert.query);
+
+        crate::mul_lemmas::reset_test_calls();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let (mut secs, mut spent) = (0.0, 0);
+        let v = abstracted(
+            &|q| {
+                seen.borrow_mut().push(q.to_string());
+                let ans = if q == plain {
+                    vec!["sat".into(), "unsat".into()]
+                } else if q == prem_q {
+                    vec!["sat".into()]
+                } else {
+                    vec!["sat".into(), "unknown".into()]
+                };
+                Ok((ans, 0.0, 1))
+            },
+            &cert,
+            (&mut secs, &mut spent),
+        )
+        .expect("ok")
+        .expect("proved");
+        assert_eq!(v.outcome, Outcome::Proved);
+        assert_eq!(crate::mul_lemmas::test_calls(), 0);
+        assert_eq!(
+            seen.into_inner(),
+            vec![tables.clone(), plain.clone(), prem_q.to_string()]
+        );
+
+        crate::mul_lemmas::reset_test_calls();
+        let seen2 = std::cell::RefCell::new(Vec::new());
+        let v2 = abstracted(
+            &|q| {
+                seen2.borrow_mut().push(q.to_string());
+                let ans = if q == lemmas_q {
+                    vec!["sat".into(), "unsat".into(), "unsat".into()]
+                } else if q == prem_q {
+                    vec!["sat".into()]
+                } else {
+                    vec!["sat".into(), "unknown".into()]
+                };
+                Ok((ans, 0.0, 1))
+            },
+            &cert,
+            (&mut secs, &mut spent),
+        )
+        .expect("ok")
+        .expect("proved by lemmas");
+        assert_eq!(v2.outcome, Outcome::Proved);
+        assert_eq!(crate::mul_lemmas::test_calls(), 1);
+        assert_eq!(
+            seen2.into_inner(),
+            vec![tables, plain, lemmas_q, prem_q.to_string()]
+        );
+    }
 }

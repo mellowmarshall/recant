@@ -151,10 +151,15 @@ const ARRAY_LOGIC: &str = "(set-logic QF_ABV)";
 pub const MUL_WIDTHS: [u32; 6] = [1, 2, 8, 16, 32, 64];
 
 /// The product function of width `w` defined as `bvmul`.
-fn mul_exact(w: u32) -> String {
+pub(crate) fn mul_exact(w: u32) -> String {
     format!(
         "(define-fun mul{w} ((a (_ BitVec {w})) (b (_ BitVec {w}))) (_ BitVec {w}) (bvmul a b))"
     )
+}
+
+/// The uninterpreted product function declaration of width `w`.
+pub(crate) fn mul_decl(w: u32) -> String {
+    format!("(declare-fun mul{w} ((_ BitVec {w}) (_ BitVec {w})) (_ BitVec {w}))")
 }
 
 /// The product of two `w`-bit terms (`w` one of [`MUL_WIDTHS`]).
@@ -174,8 +179,7 @@ pub fn abstract_products(query: &str) -> Option<String> {
         .replace(EXACT_LOGIC, "(set-logic QF_UFBV)")
         .replace(ARRAY_LOGIC, "(set-logic QF_AUFBV)");
     for w in MUL_WIDTHS {
-        let decl = format!("(declare-fun mul{w} ((_ BitVec {w}) (_ BitVec {w})) (_ BitVec {w}))");
-        q = q.replace(&mul_exact(w), &decl);
+        q = q.replace(&mul_exact(w), &mul_decl(w));
     }
     if q.contains(DMUL_HEAD) {
         let lines: Vec<String> = q

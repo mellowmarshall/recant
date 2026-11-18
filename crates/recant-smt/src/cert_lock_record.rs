@@ -137,6 +137,18 @@ pub(crate) fn row(
     own: &Outcome,
     last: &Outcome,
 ) {
+    row_parts(z3, cert, rlimit, asked, parts(cert, own, rlimit), last);
+}
+
+/// Record `cert` with explicit `parts` (`crate::cert_split::prove_by_cases_in`).
+pub(crate) fn row_parts(
+    z3: &Z3,
+    cert: &Certificate,
+    rlimit: u64,
+    asked: Vec<Ref>,
+    parts: Vec<(char, Ref)>,
+    last: &Outcome,
+) {
     let Some(rec) = z3.recorder() else {
         return;
     };
@@ -151,7 +163,7 @@ pub(crate) fn row(
         status: Status::of(last),
         asked,
         lemmas,
-        parts: parts(cert, own, rlimit),
+        parts,
     };
     let one = crate::cert_lock::render(&Lock {
         certs: vec![row],

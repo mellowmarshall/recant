@@ -15,6 +15,7 @@ it).
 | Module | Role |
 |---|---|
 | `smtlib` | SMT-LIB2 text: scripts and bit-vector terms (`QF_BV`) |
+| `mul_lemmas` | Ground 32-bit product lemmas (`0` and powers of two `2^k` as `bvshl`, #596) proved in `QF_BV` in the same solver run when plain `abstract_products` leaves a `mul32` claim undecided |
 | `rmir`, `rmir_word`, `rmir_call` | The encoding of loop-free R-MIR, calls inlined (`rmir_call`); its words and operators; each run's branch guards on every path (`Run::branches`, #500) |
 | `rmir_segment` | A segment of a procedure up to cut labels, for `lift-sim` |
 | `rmir_state` | R-MIR's park flags and data memory: each memory and flag instruction (#323) |
@@ -4684,7 +4685,7 @@ lemmas; the run encoders now use what those lemmas prove.
   0/1 selects and its shift are products, uninterpreted in the abstract
   form; with instances of two `bvmul` lemmas, `t <= 1 -> t*x =
   ite(t = 1, x, 0)` (rlimit 59,539 alone) and `a * rotl(1, n & 31) =
-  a << (n & 31)` (1,614,626), part 3 proves at 33,831,476; #525).
+  a << (n & 31)` (1,614,626), part 3 proves at 33,831,476; #525); closed in #596, the section at the end).
 
 
 ## The loop-top relation's two gaps in `lift-sim` (#551)
@@ -4903,3 +4904,56 @@ of today (the time of `verify`, which asks every query anew with no
 cache). A bounded part of `verify` (a rotating sample, or the rows
 changed against the base) is not built (#562): the lock holds no row's
 time or spent rlimit, so its time cannot be bounded yet.
+
+## Ground 32-bit product lemmas and `ops_signed` certificates (#596)
+
+Slice of #525 (closes the `kernels::ops_signed` entries of
+`UNDECIDED32`, `UNDECIDED_BACKEND`, and `support_lists::LONG`).
+`kernels::ops_signed` combines a general 32-bit product
+(`a.wrapping_sub(b).wrapping_mul(b | 1)`) with two lowered R-MIR/PISA-T
+idioms encoded as `mul32`: `0/1` branchless selects (`t * x` with
+`t <= 1`) and variable left shifts (`a * rotl(1, s)`). Plain
+`smtlib::abstract_products` leaves `mul32` uninterpreted without those
+identities, while falling through to the exact `QF_BV` query bit-blasts
+the general 32-bit multiplier.
+
+- **The candidate (`mul_lemmas::abstract_product_lemmas`).** Tried in
+  `cert::abstracted` after `abstract_tables` and plain
+  `abstract_products`. One list (`mul_lemmas::mul32_laws`) builds both
+  the universal `QF_BV` check (`universal_mul32_check`, rlimit
+  7,522,928, ~2.6 s cold; cached across warm runs) and the 66 ground
+  implications (`x = 0 -> mul32(x, y) = 0`, `y = 0 -> mul32(x, y) = 0`,
+  and for `k` in `0..32`, `x = 2^k -> mul32(x, y) = bvshl(y, k)` and
+  `y = 2^k -> mul32(x, y) = bvshl(x, k)`) asserted once per unique
+  `(mul32 a b)` in the claim script (`1..=MAX_MUL32_PAIRS` (`32`), no
+  binders, `!` annotations, quotes, inline comments, or declarations
+  after `cut`, within `MAX_QUERY_BYTES`).
+- **Effect on existing lock rows and cold runs.** Of the 1,027 base
+  lock rows (1,004 proved, 4 refuted, 19 undecided), 887 are untouched
+  (876 proved without falling past plain `abstract_products`, 4
+  refuted, 7 undecided). Another 119 already-proved rows (96
+  `LiftRule`, 15 `Lift`, 8 `LiftSim`) that previously fell back from
+  plain `abstract_products` to exact `bvmul` now prove on the
+  `abstract_product_lemmas` candidate (`[abstract; lemma; exact
+  premises]`) without exact `bvmul` on the claim script. On cold runs,
+  9 proved rows (2 `LiftRule`, 2 `Lift`, 5 `LiftSim`) try the lemma
+  candidate before falling through to exact `bvmul`, and 8
+  still-undecided `Backend`/`BackendBack`/`BackendSim`/`BackendBackSim`
+  rows (`refused_wide` and `saturating_rounding_doubling_high_mul`)
+  spend one extra run of up to `ATTEMPT_RLIMIT` (`sat, unsat,
+  unknown`).
+- **Whole-function `lift`, `lift-sim`, `Backend`, and `BackendBack` of
+  `ops_signed`.** RV32IM whole-run `lift` proves at rlimit 83,166,318
+  (`UNDECIDED32` 4 -> 3), x86-64 whole-run `lift` at 70,854,052, and
+  x86-64 `lift-sim` at 94,871,493 (`support_lists::LONG` kept for 95%
+  headroom and RV32IM's 6-claim `rlimit 116,622,166`). For x86-64
+  `Backend` and `BackendBack`, `cert_split::prove_by_cases_in`
+  (`BY_PARTS`) proves all 44 parts of `Backend` (most 63,596,858) and
+  all 41 parts of `BackendBack` (most 99,412,507) within
+  `ATTEMPT_RLIMIT`, removing both from `UNDECIDED_BACKEND` (10 -> 8) and
+  adding 85 proved bare-part rows (1,112 rows total: 1,093 proved, 4
+  refuted, 15 undecided).
+- **Trusted size** (`scripts/lint/size.py`): +220 lines
+  (`mul_lemmas.rs` 182, `cert_split.rs` 432 -> 456 (+24),
+  `cert_lock_record.rs` 188 -> 198 (+10), `cert.rs` 337 -> 340 (+3),
+  `lib.rs` 152 -> 153 (+1)).

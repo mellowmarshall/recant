@@ -204,11 +204,6 @@ fn certificates(
 /// each undecided at the attempt limit, by name and claim, with why.
 const UNDECIDED32: &[(&str, Claim, &str)] = &[
     (
-        "kernels::ops_signed",
-        Claim::Lift,
-        "the whole-run form is undecided at rlimit 100,000,000 (sat, unknown); its lift-sim proves",
-    ),
-    (
         "suite::arith::icbrt",
         Claim::LiftSim,
         "undecided at rlimit 100,008,459 (24 min); its lift-struct and whole-run lift prove",

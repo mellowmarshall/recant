@@ -49,16 +49,6 @@ fn loop_free(c: &recant_mir::wf::Checked) -> bool {
 /// and every other certificate must prove.
 const UNDECIDED_BACKEND: &[(&str, Claim, &str)] = &[
     (
-        "lifted kernels::ops_signed",
-        Claim::Backend,
-        "its exact form answers [\"sat\", \"unknown\"] at the whole attempt limit (rlimit 100,000,000 spent, 40.8 s on logan-MS-7C56; 88,889 bytes, no lemmas; main e096f27); its products' abstract form does not prove it either. The repair: #525's lemmas of ops_signed's products",
-    ),
-    (
-        "lifted kernels::ops_signed",
-        Claim::BackendBack,
-        "[\"sat\", \"unknown\"] at the attempt limit (the cache's answer on main e096f27, #556); the products of ops_signed, as its Backend. The repair: #525's product lemmas",
-    ),
-    (
         "lifted kernels::refused_wide",
         Claim::BackendSim,
         "[\"sat\", \"unknown\"] at the attempt limit, 128.3 s (cold, main e096f27, #556): the two-word product (#496), which the lift and invert claims prove only by their parts (support::BY_PARTS)",
@@ -129,7 +119,7 @@ fn whole_function_backend_certificates_agree_with_the_structural_check_body(z3: 
             whole += 2;
         }
         for cert in certs {
-            let v = prove(z3, &cert).unwrap_or_else(|e| panic!("{}: {e}", b.name));
+            let v = support::prove(z3, &cert).unwrap_or_else(|e| panic!("{}: {e}", b.name));
             let listed = UNDECIDED_BACKEND
                 .iter()
                 .any(|(n, k, _)| *n == b.name && *k == cert.claim);

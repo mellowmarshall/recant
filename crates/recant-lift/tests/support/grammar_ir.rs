@@ -23,7 +23,7 @@ pub struct NearMiss {
 
 /// The gate's refusals of a function line, the tail parser's, the module
 /// text's (#509's review), and the name table's (#566).
-pub const GATE: [&str; 18] = [
+pub const GATE: [&str; 19] = [
     "a line of no allowed shape",
     "a constant expression operand",
     "a name outside [-$._A-Za-z0-9]",
@@ -42,6 +42,7 @@ pub const GATE: [&str; 18] = [
     "a block ends without a terminator",
     "a function has no blocks",
     "a debug record has no instruction after it",
+    "the debug record metadata ",
 ];
 
 /// The lines of the function whose `define` line holds `at`.

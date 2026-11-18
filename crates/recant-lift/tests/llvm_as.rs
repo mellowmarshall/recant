@@ -182,10 +182,11 @@ fn second_target(tool: &PathBuf, host: &str) {
 /// `range(iK 0, 0)` cases (which both gates refuse intentionally) plus the
 /// 3 agreements.
 fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
-    const AIMED_READS: [&str; 3] = [
+    const AIMED_READS: [&str; 4] = [
         "range: result range(i32 0, 0) (vacuous empty)",
         "range: parameter range(i8 0, 0) (vacuous empty)",
         "range: intrinsic range(i8 0, 0) (vacuous empty)",
+        "debug: variable metadata is a !DILocation (#582)",
     ];
     let misses = aimed_ir::near_misses(ir)
         .into_iter()
@@ -201,7 +202,7 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
         rejected += usize::from(verdict.is_err());
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!((taken, rejected), (3, 7));
+    assert_eq!((taken, rejected), (4, 12));
     for (k, ok) in aimed_ir::agreements(ir, dbg).into_iter().enumerate() {
         assert_eq!(
             reads(tool, &ok.ir, &format!("aimed-ok-{k}")),

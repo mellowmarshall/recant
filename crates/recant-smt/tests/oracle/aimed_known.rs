@@ -1,4 +1,4 @@
-//! Module-line aimed-edit generator plus known deferred-issue (`B3`–`B6`)
+//! Module-line aimed-edit generator plus known deferred-issue (`B4`–`B6`)
 //! and no-op `D` tables for #577's kept oracle (`oracle/aimed.rs`).
 
 use super::aimed_edits::{Ed, aligns, close_of, ed, split_top};
@@ -167,10 +167,9 @@ pub fn module_line(l: &str, groups: &[String]) -> Vec<Ed> {
     out
 }
 
-/// Deferred `B` cases tracked in their own follow-up issues (`B3`, `B4`, `B5`, `B6`).
+/// Deferred `B` cases tracked in their own follow-up issues (`B4`, `B5`, `B6`).
 pub(super) fn known_deferred_b(prod: &str, kind: &str) -> bool {
     match prod {
-        "debug" => kind == "debug:variable<->location",
         "m:declare:intrinsic" => {
             kind == "declare:drop parameter"
                 || kind == "declare:extra parameter"

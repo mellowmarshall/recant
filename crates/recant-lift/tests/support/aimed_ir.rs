@@ -37,11 +37,19 @@ fn missing_panic_global(ir: &str, nth: usize, replacement: &str) -> String {
     out
 }
 
-/// Replace the first `#dbg_value(...)` line inside `QR` in `ir_dbg` by
+/// Replace the `nth` `#dbg_value(...)` line inside `QR` in `ir_dbg` by
 /// transforming its four arguments `[loc, var, expr, dbg_loc]`.
-fn edit_first_dbg_value(ir_dbg: &str, f: impl FnOnce([&str; 4]) -> [String; 4]) -> String {
+fn edit_nth_dbg_value(
+    ir_dbg: &str,
+    nth: usize,
+    head: &str,
+    f: impl FnOnce([&str; 4]) -> [String; 4],
+) -> String {
     let start = ir_dbg.find(QR).expect("QR");
-    let rel = ir_dbg[start..].find("    #dbg_value(").expect("dbg_value");
+    let (rel, _) = ir_dbg[start..]
+        .match_indices("    #dbg_")
+        .nth(nth)
+        .expect("dbg_value");
     let line_start = start + rel;
     let line_end = line_start + ir_dbg[line_start..].find('\n').expect("eol");
     let line = &ir_dbg[line_start..line_end];
@@ -59,12 +67,60 @@ fn edit_first_dbg_value(ir_dbg: &str, f: impl FnOnce([&str; 4]) -> [String; 4]) 
         .trim_start_matches(',')
         .trim();
     let new_args = f([loc.trim(), var, expr, dbg_loc]);
-    let new_line = format!("    #dbg_value({})", new_args.join(", "));
+    let new_line = format!("    {head}({})", new_args.join(", "));
     let mut out = String::with_capacity(ir_dbg.len() + 64);
     out.push_str(&ir_dbg[..line_start]);
     out.push_str(&new_line);
     out.push_str(&ir_dbg[line_end..]);
     out
+}
+
+fn edit_first_dbg_value(ir_dbg: &str, f: impl FnOnce([&str; 4]) -> [String; 4]) -> String {
+    edit_nth_dbg_value(ir_dbg, 0, "#dbg_value", f)
+}
+
+/// 1-based line number of the `nth` `#dbg_` record inside `QR` in `ir_dbg`.
+pub fn qr_dbg_line(ir_dbg: &str, nth: usize) -> usize {
+    let start = ir_dbg.find(QR).expect("QR");
+    let (rel, _) = ir_dbg[start..]
+        .match_indices("    #dbg_")
+        .nth(nth)
+        .expect("dbg line");
+    1 + ir_dbg[..start + rel]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count()
+}
+
+/// Return `(var_tok, loc_tok)` of the first `#dbg_value(...)` in `QR`.
+fn qr_first_dbg_metas(ir_dbg: &str) -> (String, String) {
+    let mut v = String::new();
+    let mut d = String::new();
+    let _ = edit_first_dbg_value(ir_dbg, |[l, var, e, loc]| {
+        v = var.to_string();
+        d = loc.to_string();
+        [l.into(), var.into(), e.into(), loc.into()]
+    });
+    (v, d)
+}
+
+/// Rewrite the module-level `tok = ...` metadata line in `ir_dbg`.
+fn edit_meta_def(ir_dbg: &str, tok: &str, f: impl Fn(&str) -> String) -> String {
+    let head = format!("{tok} = ");
+    let mut found = false;
+    let lines: Vec<String> = ir_dbg
+        .lines()
+        .map(|l| {
+            if l.starts_with(&head) {
+                found = true;
+                f(&l[head.len()..])
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    assert!(found, "metadata {tok}");
+    lines.join("\n") + "\n"
 }
 
 /// `dbg=0` near misses for empty `range` and missing panic-argument `@global`.
@@ -122,9 +178,19 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     ]
 }
 
-/// `dbg=2` near misses for `DW_` allowlist and undefined debug-record `!N` metadata.
+/// `dbg=2` near misses for `DW_` allowlist, undefined `!N` metadata, and
+/// `#dbg_*` variable (`!DILocalVariable`) vs location (`!DILocation`) kinds (#582).
 pub fn near_misses_dbg(ir_dbg: &str) -> Vec<NearMiss> {
     let nm = |what, at, ir, want| NearMiss { what, at, ir, want };
+    let (vtok, ltok) = qr_first_dbg_metas(ir_dbg);
+    let swap_declare = edit_nth_dbg_value(ir_dbg, 1, "#dbg_declare", |[_, v, _, d]| {
+        [
+            "ptr undef".into(),
+            d.into(),
+            "!DIExpression()".into(),
+            v.into(),
+        ]
+    });
     vec![
         nm(
             "debug: DIExpression holds disallowed DW_OP_bogus",
@@ -154,6 +220,48 @@ pub fn near_misses_dbg(ir_dbg: &str) -> Vec<NearMiss> {
                 [l.into(), v.into(), e.into(), "!999999".into()]
             }),
             "the debug record metadata `!999999` has no definition in the module",
+        ),
+        nm(
+            "debug: variable and location metadata swapped (#582)",
+            QR,
+            edit_first_dbg_value(ir_dbg, |[l, v, e, d]| {
+                [l.into(), d.into(), e.into(), v.into()]
+            }),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "debug: location metadata is a !DILocalVariable (#582)",
+            QR,
+            edit_first_dbg_value(ir_dbg, |[l, v, e, _]| {
+                [l.into(), v.into(), e.into(), v.into()]
+            }),
+            "is not a `!DILocation`",
+        ),
+        nm(
+            "debug: variable metadata is a !DILocation (#582)",
+            QR,
+            edit_first_dbg_value(ir_dbg, |[l, _, e, d]| {
+                [l.into(), d.into(), e.into(), d.into()]
+            }),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "debug: #dbg_declare with swapped variable and location metadata (#582)",
+            QR,
+            swap_declare,
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "debug: variable metadata has whitespace-only parens !DILocalVariable( ) (#582)",
+            QR,
+            edit_meta_def(ir_dbg, &vtok, |_| format!("{vtok} = !DILocalVariable( )")),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "debug: location metadata has trailing token after ) (#582)",
+            QR,
+            edit_meta_def(ir_dbg, &ltok, |rhs| format!("{ltok} = {rhs} !0")),
+            "is not a `!DILocation`",
         ),
     ]
 }
@@ -201,5 +309,34 @@ pub fn agreements(ir: &str, ir_dbg: &str) -> Vec<NearMiss> {
             QR,
             valid_dw_signed,
         ),
+        {
+            let (vtok, ltok) = qr_first_dbg_metas(ir_dbg);
+            let with_var = edit_meta_def(ir_dbg, &vtok, |rhs| {
+                let q = rhs.find("name: \"").expect("name");
+                let q_end = q + 7 + rhs[q + 7..].find('"').expect("end quote");
+                let renamed = format!("{}name: \"a)b(;c\"{}", &rhs[..q], &rhs[q_end + 1..]);
+                let ty = renamed.find("type: !").expect("type");
+                let ty_end = ty
+                    + 7
+                    + renamed[ty + 7..]
+                        .bytes()
+                        .take_while(u8::is_ascii_digit)
+                        .count();
+                let inlined = format!(
+                    "{}type: !DIBasicType(name: \"u32\", size: 32, encoding: DW_ATE_unsigned){}",
+                    &renamed[..ty],
+                    &renamed[ty_end..]
+                );
+                format!("{vtok}=distinct  {inlined} ; var note")
+            });
+            let with_both = edit_meta_def(&with_var, &ltok, |rhs| {
+                format!("{ltok} = distinct {rhs} ; loc note")
+            });
+            ok(
+                "debug: distinct !DILocalVariable with quoted )(; and inline !DIBasicType, plus distinct !DILocation (#582)",
+                QR,
+                with_both,
+            )
+        },
     ]
 }

@@ -75,7 +75,7 @@ pub(crate) fn newline(ir: &str) -> Option<usize> {
 }
 
 /// `l` without its comment: from the first `;` outside a string.
-fn code(l: &str) -> &str {
+pub(crate) fn code(l: &str) -> &str {
     let mut open = false;
     for (i, c) in l.bytes().enumerate() {
         match c {

@@ -278,7 +278,6 @@ pub fn check(tools: &(PathBuf, PathBuf)) {
                 let p = aimed_edits::production(ml);
                 let keep = if *with_meta {
                     p == "m:meta"
-                        && (ml.contains("!DILocalVariable(") || ml.contains("!DILocation("))
                 } else {
                     p.starts_with("m:") && p != "m:datalayout"
                 };

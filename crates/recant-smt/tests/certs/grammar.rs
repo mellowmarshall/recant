@@ -14,6 +14,8 @@ mod aimed_ir;
 mod aimed_meta_di_ir;
 #[path = "../../../recant-lift/tests/support/aimed_meta_ir.rs"]
 mod aimed_meta_ir;
+#[path = "../../../recant-lift/tests/support/aimed_meta_nodes_ir.rs"]
+mod aimed_meta_nodes_ir;
 #[path = "../../../recant-lift/tests/support/grammar_ir.rs"]
 pub(super) mod grammar_ir;
 #[path = "../../../recant-lift/tests/support/rules_ir.rs"]
@@ -290,7 +292,28 @@ fn aimed_meta_near_misses_are_refused_by_the_checker() {
         let sym = symbol(ir, ok.at);
         assert!(llvm_ir::read(&ok.ir, &sym).is_ok(), "{}", ok.what);
     }
-    for ok in aimed_meta_di_ir::agreements_dbg(dbg) {
+    let misses_nodes = aimed_meta_nodes_ir::near_misses(ir);
+    assert_eq!(misses_nodes.len(), 17);
+    for nm in misses_nodes {
+        let sym = symbol(ir, nm.at);
+        match llvm_ir::read(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: read", nm.what),
+            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    let misses_nodes_dbg = aimed_meta_nodes_ir::near_misses_dbg(dbg);
+    assert_eq!(misses_nodes_dbg.len(), 28);
+    for nm in misses_nodes_dbg {
+        let sym = symbol(dbg, nm.at);
+        match llvm_ir::read(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: read", nm.what),
+            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    for ok in aimed_meta_di_ir::agreements_dbg(dbg)
+        .into_iter()
+        .chain(aimed_meta_nodes_ir::agreements_dbg(dbg))
+    {
         let sym = symbol(dbg, ok.at);
         assert!(llvm_ir::read(&ok.ir, &sym).is_ok(), "{}", ok.what);
     }

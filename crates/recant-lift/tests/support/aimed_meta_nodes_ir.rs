@@ -1,0 +1,445 @@
+//! Near misses and agreements for #594 re-check (`F1`, `F2`, `F3`):
+//! field-label colon adjacency (`key:` vs `key :`), plain `!{...}` tuples,
+//! all reachable `!DI*` schemas, and mutant-killing boundary probes. Every
+//! near miss in [`near_misses`] and [`near_misses_dbg`] is rejected by
+//! `llvm-as` 23.1.1 with exit code 1.
+#![allow(dead_code)]
+
+use super::aimed_meta_ir::{BLOCK, LOOPS, edit_line, edit_meta};
+use super::grammar_ir::{NearMiss, QR};
+
+fn qr_dbg_ids(dbg: &str) -> (String, String, String, String, String, String) {
+    let s = dbg.find(QR).expect("QR");
+    let body = &dbg[s..s + dbg[s..].find("\n}").expect("}")];
+    let rec = body.lines().find(|l| l.contains("#dbg_value(")).unwrap();
+    let inner = &rec[rec.find('(').unwrap() + 1..rec.rfind(')').unwrap()];
+    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+    let (vtok, ltok) = (parts[1].to_string(), parts[parts.len() - 1].to_string());
+    let rhs_of = |tok: &str| {
+        dbg.lines()
+            .find(|l| l.starts_with(&format!("{tok} = ")))
+            .unwrap()
+            .split_once(" = ")
+            .unwrap()
+            .1
+    };
+    let field = |rhs: &str, k: &str| {
+        let pat = format!("{k}: !");
+        let p = rhs.find(&pat).expect(k) + pat.len() - 1;
+        let n = 1 + rhs[p + 1..].bytes().take_while(u8::is_ascii_digit).count();
+        rhs[p..p + n].to_string()
+    };
+    let vr = rhs_of(&vtok);
+    let sc = field(vr, "scope");
+    let fi = field(vr, "file");
+    let bt = field(vr, "type");
+    let spr = rhs_of(&sc);
+    let cu = field(spr, "unit");
+    (vtok, ltok, sc, fi, bt, cu)
+}
+
+pub fn near_misses(ir: &str) -> Vec<NearMiss> {
+    let nm = |what, at, ir, want| NearMiss { what, at, ir, want };
+    let child_tok = {
+        let br = ir[ir.find(LOOPS).unwrap()..]
+            .lines()
+            .find(|l| l.contains("!llvm.loop !"))
+            .unwrap();
+        let p = br.find("!llvm.loop !").unwrap() + 11;
+        let ltok = &br[p..p + 1 + br[p + 1..].bytes().take_while(u8::is_ascii_digit).count()];
+        let lrhs = ir
+            .lines()
+            .find(|l| l.starts_with(&format!("{ltok} = ")))
+            .unwrap();
+        let ac = lrhs.split_once(", !").unwrap().1;
+        format!(
+            "!{}",
+            &ac[..ac.bytes().take_while(u8::is_ascii_digit).count()]
+        )
+    };
+    let table_head = "@_RNvNtCshq2QdMHpX5K_7kernels5crc325TABLE = ";
+    let mut out = Vec::new();
+    for (what, rhs) in [
+        (
+            "f2_tuple: missing comma between metadata strings (#594)",
+            "!{!\"llvm.loop.unroll.disable\" !\"x\"}",
+        ),
+        (
+            "f2_tuple: bare identifier in tuple (#594)",
+            "!{!\"llvm.loop.unroll.disable\", garbage}",
+        ),
+        ("f2_tuple: bare identifier RHS on !N (#594)", "garbage"),
+        (
+            "f2_tuple: trailing tuple after closing brace (#594)",
+            "!{} !{}",
+        ),
+        (
+            "f2_tuple: local %x in metadata tuple (#594)",
+            "!{!\"llvm.loop.unroll.disable\", %x}",
+        ),
+        (
+            "f2_tuple: named metadata !llvm.ident in tuple (#594)",
+            "!{!\"llvm.loop.unroll.disable\", !llvm.ident}",
+        ),
+        (
+            "f2_tuple: ptr @undefined_g in tuple (#594)",
+            "!{!\"llvm.loop.unroll.disable\", ptr @undefined_g}",
+        ),
+        ("f2_tuple: trailing comma in tuple (#594)", "!{null,}"),
+        (
+            "f2_tuple: non-integer after i32 in tuple (#594)",
+            "!{i32 x}",
+        ),
+    ] {
+        out.push(nm(
+            what,
+            LOOPS,
+            edit_meta(ir, &child_tok, |_| format!("{child_tok} = {rhs}")),
+            "invalid",
+        ));
+    }
+    out.push(nm(
+        "f2_tuple: empty RHS on !N (#594)",
+        LOOPS,
+        edit_meta(ir, &child_tok, |_| format!("{child_tok} =")),
+        "invalid",
+    ));
+    out.push(nm(
+        "f3_global: global !dbg -> !DIGlobalVariable undefined file !9999999 (#594)",
+        BLOCK,
+        format!(
+            "{}!900061 = distinct !DIGlobalVariable(name: \"T\", scope: null, file: !9999999, isLocal: true, isDefinition: true)\n!900062 = !DIGlobalVariableExpression(var: !900061, expr: !DIExpression())\n",
+            edit_line(
+                ir,
+                |l| l.starts_with(table_head),
+                |l| format!("{}, !dbg !900062", l.split(", !").next().unwrap())
+            )
+        ),
+        "has no definition in the module",
+    ));
+    for (what, gve) in [
+        (
+            "f1_global: space before colon in !DIGlobalVariableExpression (#594)",
+            "!DIGlobalVariableExpression(var : !900061, expr: !DIExpression())",
+        ),
+        (
+            "f2_global: unknown field in !DIGlobalVariableExpression (#594)",
+            "!DIGlobalVariableExpression(garbage: 1, var: !900061, expr: !DIExpression())",
+        ),
+        (
+            "f2_global: invalid DW_OP_bogus in !DIExpression (#594)",
+            "!DIGlobalVariableExpression(var: !900061, expr: !DIExpression(DW_OP_bogus))",
+        ),
+        (
+            "f2_global: >u64::MAX element in !DIExpression (#594)",
+            "!DIGlobalVariableExpression(var: !900061, expr: !DIExpression(18446744073709551616))",
+        ),
+        (
+            "f2_global: !DIGlobalVariableExpression var pointing to tuple (#594)",
+            "!DIGlobalVariableExpression(var: !900063, expr: !DIExpression())",
+        ),
+    ] {
+        out.push(nm(
+            what,
+            BLOCK,
+            format!(
+                "{}!900061 = distinct !DIGlobalVariable(name: \"T\", scope: null, isLocal: true, isDefinition: true)\n!900063 = !{{}}\n!900062 = {gve}\n",
+                edit_line(
+                    ir,
+                    |l| l.starts_with(table_head),
+                    |l| format!("{}, !dbg !900062", l.split(", !").next().unwrap())
+                )
+            ),
+            "invalid `!DIGlobalVariableExpression` metadata",
+        ));
+    }
+    out.push(nm(
+        "f2_global: unknown field in !DIGlobalVariable (#594)",
+        BLOCK,
+        format!(
+            "{}!900061 = distinct !DIGlobalVariable(garbage: 1, name: \"T\")\n!900062 = !DIGlobalVariableExpression(var: !900061, expr: !DIExpression())\n",
+            edit_line(
+                ir,
+                |l| l.starts_with(table_head),
+                |l| format!("{}, !dbg !900062", l.split(", !").next().unwrap())
+            )
+        ),
+        "invalid `!DIGlobalVariable` metadata",
+    ));
+    out
+}
+
+pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
+    let nm = |what, ir, want| NearMiss {
+        what,
+        at: QR,
+        ir,
+        want,
+    };
+    let (vtok, ltok, sc, fi, bt, cu) = qr_dbg_ids(dbg);
+    let spr = dbg
+        .lines()
+        .find(|l| l.starts_with(&format!("{sc} = ")))
+        .unwrap()
+        .split_once(" = ")
+        .unwrap()
+        .1;
+    let rn = {
+        let p = spr.find("retainedNodes: !").unwrap() + 15;
+        let n = 1 + spr[p + 1..].bytes().take_while(u8::is_ascii_digit).count();
+        spr[p..p + n].to_string()
+    };
+    let sr_ty = {
+        let p = spr.find("type: !").unwrap() + 6;
+        let n = 1 + spr[p + 1..].bytes().take_while(u8::is_ascii_digit).count();
+        spr[p..p + n].to_string()
+    };
+    let add_rn = |extra_defs: &str| {
+        format!(
+            "{}{extra_defs}\n",
+            edit_meta(dbg, &rn, |rhs| format!(
+                "{rn} = {}, !900070}}",
+                rhs.trim_end_matches('}')
+            ))
+        )
+    };
+    let mut out = vec![
+        nm(
+            "f1: space before colon in !DILocation (line : 35) (#594)",
+            edit_meta(dbg, &ltok, |_| {
+                format!("{ltok} = distinct !DILocation(line : 35, column: 5, scope: {sc})")
+            }),
+            "is not a `!DILocation`",
+        ),
+        nm(
+            "f1: space before colon in !DILocalVariable (name : \"a\") (#594)",
+            edit_meta(dbg, &vtok, |_| {
+                format!(
+                    "{vtok} = !DILocalVariable(name : \"a\", arg: 1, scope: {sc}, file: {fi}, line: 34, type: {bt})"
+                )
+            }),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "f1: space before colon in numbered !DIBasicType (size : 32) (#594)",
+            edit_meta(dbg, &bt, |_| {
+                format!("{bt} = !DIBasicType(name: \"u32\", size : 32, encoding: DW_ATE_unsigned)")
+            }),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "f1: space before colon in inline !DIBasicType (size : 32) (#594)",
+            edit_meta(dbg, &vtok, |_| {
+                format!(
+                    "{vtok} = !DILocalVariable(name: \"a\", scope: {sc}, file: {fi}, line: 1, type: !DIBasicType(name: \"u32\", size : 32, encoding: DW_ATE_unsigned))"
+                )
+            }),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "f1: space before colon in !DIFile (filename : \"a.rs\") (#594)",
+            edit_meta(dbg, &fi, |_| {
+                format!("{fi} = !DIFile(filename : \"a.rs\", directory: \"/d\")")
+            }),
+            "invalid `!DIFile` metadata",
+        ),
+        nm(
+            "f3: unquoted name: a on !DILocalVariable (#594)",
+            edit_meta(dbg, &vtok, |_| {
+                format!(
+                    "{vtok} = !DILocalVariable(name: a, scope: {sc}, file: {fi}, line: 1, type: {bt})"
+                )
+            }),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "f3: unquoted name: u32 on !DIBasicType (#594)",
+            edit_meta(dbg, &bt, |_| {
+                format!("{bt} = !DIBasicType(name: u32, size: 32, encoding: DW_ATE_unsigned)")
+            }),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "f3: negative size: -1 on !DIBasicType (#594)",
+            edit_meta(dbg, &bt, |_| {
+                format!("{bt} = !DIBasicType(name: \"u32\", size: -1, encoding: DW_ATE_unsigned)")
+            }),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "f3: overflow size > u64::MAX on !DIBasicType (#594)",
+            edit_meta(dbg, &bt, |_| {
+                format!(
+                    "{bt} = !DIBasicType(name: \"u32\", size: 18446744073709551616, encoding: DW_ATE_unsigned)"
+                )
+            }),
+            "is not a `!DILocalVariable`",
+        ),
+        nm(
+            "f3: trailing garbage after inlinedAt !N on !DILocation (#594)",
+            format!(
+                "{}!900069 = !DILocation(line: 9, column: 2, scope: {sc})\n",
+                edit_meta(dbg, &ltok, |_| {
+                    format!(
+                        "{ltok} = !DILocation(line: 3, scope: {sc}, inlinedAt: !900069 garbage)"
+                    )
+                })
+            ),
+            "is not a `!DILocation`",
+        ),
+        nm(
+            "f2_retained: missing comma in retainedNodes list (#594)",
+            edit_meta(dbg, &rn, |_| format!("{rn} = !{{{vtok} {vtok}}}")),
+            "invalid metadata node",
+        ),
+        nm(
+            "f2_di: !DISubprogram unknown field garbage: 7 (#594)",
+            edit_meta(dbg, &sc, |rhs| {
+                format!(
+                    "{sc} = {}",
+                    rhs.replacen("!DISubprogram(", "!DISubprogram(garbage: 7, ", 1)
+                )
+            }),
+            "invalid `!DISubprogram` metadata",
+        ),
+        nm(
+            "f2_di: !DISubprogram invalid flag DIFlagBogus (#594)",
+            edit_meta(dbg, &sc, |rhs| {
+                format!(
+                    "{sc} = {}",
+                    rhs.replacen("DIFlagPrototyped", "DIFlagBogus", 1)
+                )
+            }),
+            "invalid `!DISubprogram` metadata",
+        ),
+        nm(
+            "f2_di: !DIFile unknown field garbage: 7 (#594)",
+            edit_meta(dbg, &fi, |_| {
+                format!("{fi} = !DIFile(garbage: 7, filename: \"a.rs\", directory: \".\")")
+            }),
+            "invalid `!DIFile` metadata",
+        ),
+        nm(
+            "f2_di: !DIFile checksumkind without checksum (#594)",
+            edit_meta(dbg, &fi, |_| {
+                format!(
+                    "{fi} = !DIFile(filename: \"a.rs\", directory: \".\", checksumkind: CSK_MD5)"
+                )
+            }),
+            "invalid `!DIFile` metadata",
+        ),
+        nm(
+            "f2_di: !DISubroutineType unknown field garbage: 7 (#594)",
+            edit_meta(dbg, &sr_ty, |rhs| {
+                format!(
+                    "{sr_ty} = {}",
+                    rhs.replacen("!DISubroutineType(", "!DISubroutineType(garbage: 7, ", 1)
+                )
+            }),
+            "invalid `!DISubroutineType` metadata",
+        ),
+        nm(
+            "f2_di: !DICompileUnit unknown field garbage: 7 (#594)",
+            edit_meta(dbg, &cu, |rhs| {
+                format!(
+                    "{cu} = {}",
+                    rhs.replacen("!DICompileUnit(", "!DICompileUnit(garbage: 7, ", 1)
+                )
+            }),
+            "invalid `!DICompileUnit` metadata",
+        ),
+        nm(
+            "f2_di: !DICompileUnit missing distinct (#594)",
+            edit_meta(dbg, &cu, |rhs| {
+                format!("{cu} = {}", rhs.trim_start_matches("distinct "))
+            }),
+            "invalid `!DICompileUnit` metadata",
+        ),
+    ];
+    for (what, def, want) in [
+        (
+            "f2_di: !DILexicalBlock unknown field garbage: 7 (#594)",
+            format!("!900070 = distinct !DILexicalBlock(garbage: 7, scope: {sc})"),
+            "invalid `!DILexicalBlock` metadata",
+        ),
+        (
+            "f2_di: !DILexicalBlock column: 70000 (> u16::MAX) (#594)",
+            format!("!900070 = distinct !DILexicalBlock(scope: {sc}, file: {fi}, line: 1, column: 70000)"),
+            "invalid `!DILexicalBlock` metadata",
+        ),
+        (
+            "f2_di: !DILexicalBlockFile missing discriminator (#594)",
+            format!("!900070 = !DILexicalBlockFile(scope: {sc}, file: {fi})"),
+            "invalid `!DILexicalBlockFile` metadata",
+        ),
+        (
+            "f2_di: !DIDerivedType missing baseType (#594)",
+            "!900070 = !DIDerivedType(tag: DW_TAG_pointer_type, size: 64)".into(),
+            "invalid `!DIDerivedType` metadata",
+        ),
+        (
+            "f2_di: !DICompositeType unknown field garbage: 7 (#594)",
+            "!900070 = !DICompositeType(garbage: 7, tag: DW_TAG_structure_type)".into(),
+            "invalid `!DICompositeType` metadata",
+        ),
+        (
+            "f2_di: !DIEnumerator missing value (#594)",
+            "!900070 = !DICompositeType(tag: DW_TAG_enumeration_type, elements: !900071)\n!900071 = !{!900072}\n!900072 = !DIEnumerator(name: \"A\")".into(),
+            "invalid `!DIEnumerator` metadata",
+        ),
+        (
+            "f2_di: !DISubrange count: -2 (< -1) (#594)",
+            format!("!900070 = !DICompositeType(tag: DW_TAG_array_type, baseType: {bt}, elements: !900071)\n!900071 = !{{!900072}}\n!900072 = !DISubrange(count: -2)"),
+            "invalid `!DISubrange` metadata",
+        ),
+        (
+            "f2_di: !DINamespace missing scope (#594)",
+            "!900070 = !DICompositeType(tag: DW_TAG_structure_type, scope: !900071)\n!900071 = !DINamespace(name: \"ns\")".into(),
+            "invalid `!DINamespace` metadata",
+        ),
+        (
+            "f2_di: !DITemplateTypeParameter missing type (#594)",
+            "!900070 = !DICompositeType(tag: DW_TAG_structure_type, templateParams: !900071)\n!900071 = !{!900072}\n!900072 = !DITemplateTypeParameter(name: \"T\")".into(),
+            "invalid `!DITemplateTypeParameter` metadata",
+        ),
+        (
+            "f2_di: !DISubprogram DISPFlagDefinition without distinct (#594)",
+            format!("!900070 = !DISubprogram(name: \"bad\", file: {fi}, line: 1, type: {sr_ty}, scopeLine: 1, spFlags: DISPFlagDefinition, unit: {cu})"),
+            "invalid `!DISubprogram` metadata",
+        ),
+    ] {
+        out.push(nm(what, add_rn(&def), want));
+    }
+    out
+}
+
+pub fn agreements_dbg(dbg: &str) -> Vec<NearMiss> {
+    let (_, ltok, sc, fi, bt, _) = qr_dbg_ids(dbg);
+    let spr = dbg
+        .lines()
+        .find(|l| l.starts_with(&format!("{sc} = ")))
+        .unwrap()
+        .split_once(" = ")
+        .unwrap()
+        .1;
+    let rn = {
+        let p = spr.find("retainedNodes: !").unwrap() + 15;
+        let n = 1 + spr[p + 1..].bytes().take_while(u8::is_ascii_digit).count();
+        spr[p..p + n].to_string()
+    };
+    let s1 = edit_meta(dbg, &ltok, |_| {
+        format!("{ltok} = !DILocation(line: 4, column: 2, scope: !900080)")
+    });
+    let s2 = edit_meta(&s1, &rn, |rhs| {
+        format!("{rn} = {}, !900082, !900086}}", rhs.trim_end_matches('}'))
+    });
+    let extra = format!(
+        "!900080 = !DILexicalBlockFile(scope: !900081, file: {fi}, discriminator: 2)\n!900081 = distinct !DILexicalBlock(scope: {sc}, file: {fi}, line: 3, column: 1)\n!900082 = !DICompositeType(tag: DW_TAG_enumeration_type, name: \"E\", scope: !900085, file: {fi}, size: 32, align: 32, elements: !900083, templateParams: !900088)\n!900083 = !{{!900084}}\n!900084 = !DIEnumerator(name: \"Neg\", value: -1, isUnsigned: false)\n!900085 = !DINamespace(name: \"m\", scope: null)\n!900086 = !DICompositeType(tag: DW_TAG_array_type, baseType: !900087, size: 64, align: 32, elements: !900090)\n!900087 = !DIDerivedType(tag: DW_TAG_member, name: \"f\", baseType: {bt}, size: 32, align: 32, extraData: i128 -5)\n!900088 = !{{!900089}}\n!900089 = !DITemplateTypeParameter(name: \"T\", type: {bt})\n!900090 = !{{!900091}}\n!900091 = !DISubrange(count: -1, lowerBound: 0)\n"
+    );
+    vec![NearMiss {
+        what: "meta_nodes: full DI graph (LexicalBlock/File, Composite/Derived, Enumerator, Subrange, Namespace, TemplateParam) (#594)",
+        at: QR,
+        ir: format!("{s2}{extra}"),
+        want: "",
+    }]
+}

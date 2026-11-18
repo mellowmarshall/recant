@@ -73,6 +73,25 @@ impl<'a> Sc<'a> {
         self.i += n;
         Some(out)
     }
+    pub(crate) fn field_key(&mut self) -> Option<&'a str> {
+        self.ws();
+        let b = self.s.as_bytes();
+        let first = *b.get(self.i)?;
+        if !(first.is_ascii_alphabetic() || first == b'_') {
+            return None;
+        }
+        let n = b[self.i..]
+            .iter()
+            .take_while(|x| x.is_ascii_alphanumeric() || **x == b'_')
+            .count();
+        let out = &self.s[self.i..self.i + n];
+        self.i += n;
+        if b.get(self.i) != Some(&b':') {
+            return None;
+        }
+        self.i += 1;
+        Some(out)
+    }
     pub(crate) fn word_is(&mut self, want: &str) -> bool {
         self.attempt(|c| c.word() == Some(want))
     }
@@ -122,7 +141,7 @@ impl<'a> Sc<'a> {
         self.i += 3 + end;
         Some(inner)
     }
-    fn num_tok(&mut self) -> Option<&'a str> {
+    pub(crate) fn num_tok(&mut self) -> Option<&'a str> {
         self.ws();
         let b = self.s.as_bytes();
         let first = *b.get(self.i)?;
@@ -194,7 +213,7 @@ pub(crate) fn di_outer<'a>(rhs: &'a str, req_distinct: bool, heads: &[&str]) -> 
     None
 }
 
-fn di_fields(inner: &str) -> Option<Vec<(&str, &str)>> {
+pub(crate) fn di_fields(inner: &str) -> Option<Vec<(&str, &str)>> {
     let mut items = Vec::new();
     let (mut start, mut q, mut d) = (0usize, false, 0i32);
     for (i, b) in inner.bytes().enumerate() {
@@ -202,8 +221,8 @@ fn di_fields(inner: &str) -> Option<Vec<(&str, &str)>> {
             q = !q;
         } else if !q {
             match b {
-                b'(' | b'{' | b'[' => d += 1,
-                b')' | b'}' | b']' => d -= 1,
+                b'(' => d += 1,
+                b')' => d -= 1,
                 b',' if d == 0 => {
                     items.push(&inner[start..i]);
                     start = i + 1;
@@ -212,17 +231,11 @@ fn di_fields(inner: &str) -> Option<Vec<(&str, &str)>> {
             }
         }
     }
-    if q || d != 0 {
-        return None;
-    }
     items.push(&inner[start..]);
     let mut out = Vec::with_capacity(items.len());
     for raw in items {
         let mut c = Sc::new(raw);
-        let key = c.word()?;
-        if !c.ch(b':') {
-            return None;
-        }
+        let key = c.field_key()?;
         c.ws();
         let val = raw[c.i..].trim();
         if val.is_empty() {
@@ -233,7 +246,7 @@ fn di_fields(inner: &str) -> Option<Vec<(&str, &str)>> {
     Some(out)
 }
 
-fn di_basic_type(rhs: &str, allow_distinct: bool) -> bool {
+pub(crate) fn di_basic_type(rhs: &str, allow_distinct: bool) -> bool {
     let Some(inner) = di_outer(rhs, false, &["!DIBasicType"]) else {
         return false;
     };

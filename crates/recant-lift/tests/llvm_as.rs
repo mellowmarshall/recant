@@ -17,6 +17,8 @@ mod aimed_ir;
 mod aimed_meta_di_ir;
 #[path = "support/aimed_meta_ir.rs"]
 mod aimed_meta_ir;
+#[path = "support/aimed_meta_nodes_ir.rs"]
+mod aimed_meta_nodes_ir;
 #[path = "support/edit.rs"]
 mod edit;
 #[path = "support/grammar_ir.rs"]
@@ -290,7 +292,7 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
     }
     assert!(dwrong.is_empty(), "{dwrong:#?}");
     assert_eq!((dtaken, drejected), (19, 20));
-    const META_READS: [&str; 29] = [
+    const META_READS: [&str; 30] = [
         "global: private local_unnamed_addr table global (#598)",
         "define: disallowed !range !42 on define (#594)",
         "define: duplicate !guid on define (#594)",
@@ -320,11 +322,14 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
         "di_loc: missing required field line (#594)",
         "di_loc: scope points to !DIFile (#594)",
         "di_loc: inlinedAt points to !DISubprogram (#594)",
+        "f2_global: !DIGlobalVariableExpression var pointing to tuple (#594)",
     ];
     let (mut mtaken, mut mrejected, mut mwrong) = (0, 0, Vec::new());
     for (k, nm) in aimed_meta_ir::near_misses(ir)
         .into_iter()
         .chain(aimed_meta_di_ir::near_misses_dbg(dbg))
+        .chain(aimed_meta_nodes_ir::near_misses(ir))
+        .chain(aimed_meta_nodes_ir::near_misses_dbg(dbg))
         .enumerate()
     {
         // `llvm-as` 23.1.1 loops without terminating on a cyclic `inlinedAt` chain.
@@ -341,5 +346,18 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
         mrejected += usize::from(verdict.is_err());
     }
     assert!(mwrong.is_empty(), "{mwrong:#?}");
-    assert_eq!((mtaken, mrejected), (29, 43));
+    assert_eq!((mtaken, mrejected), (30, 87));
+    for (k, ok) in aimed_meta_ir::agreements(ir)
+        .into_iter()
+        .chain(aimed_meta_di_ir::agreements_dbg(dbg))
+        .chain(aimed_meta_nodes_ir::agreements_dbg(dbg))
+        .enumerate()
+    {
+        assert_eq!(
+            reads(tool, &ok.ir, &format!("aimed-meta-ok-{k}")),
+            Ok(()),
+            "{}",
+            ok.what
+        );
+    }
 }

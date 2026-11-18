@@ -221,6 +221,33 @@ pub fn module_line(l: &str, groups: &[String]) -> Vec<Ed> {
                 "meta:loc col overflow",
                 format!("{id} = !DILocation(line: 1, column: 65536, scope: !0)"),
             ));
+        } else if rhs.starts_with("!{") || rhs.starts_with("distinct !{") {
+            out.push(ed("meta:tuple bare word", format!("{id} = !{{garbage}}")));
+            out.push(ed(
+                "meta:tuple missing comma",
+                format!("{id} = !{{!\"a\" !\"b\"}}"),
+            ));
+            out.push(ed("meta:empty rhs", format!("{id} =")));
+        } else if let Some(open) = rhs
+            .find("!DI")
+            .and_then(|p| rhs[p..].find('(').map(|o| p + o))
+        {
+            out.push(ed(
+                "meta:di garbage field",
+                format!("{id} = {}garbage: 7, {}", &rhs[..=open], &rhs[open + 1..]),
+            ));
+            if rhs.contains(": ") {
+                out.push(ed(
+                    "meta:di space before colon",
+                    format!("{id} = {}", rhs.replacen(": ", " : ", 1)),
+                ));
+            }
+        }
+        if rhs.contains("!DILocalVariable(") || rhs.contains("!DILocation(") {
+            out.push(ed(
+                "meta:di space before colon",
+                format!("{id} = {}", rhs.replacen(": ", " : ", 1)),
+            ));
         }
         return out;
     }

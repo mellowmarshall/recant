@@ -141,7 +141,7 @@ fn located(c: &mut Cur) -> bool {
 }
 
 /// The DWARF expression/type words rustc emits in `DIExpression(...)`.
-const DW_WORDS: [&str; 22] = [
+pub(crate) const DW_WORDS: [&str; 22] = [
     "DW_ATE_signed",
     "DW_ATE_unsigned",
     "DW_OP_LLVM_arg",

@@ -4,9 +4,10 @@
 use crate::gate::Gated;
 use crate::gate_define::number;
 use crate::gate_meta_di::{Sc, di_local_var, di_location, di_outer, name_byte};
+use crate::gate_meta_nodes::check_node;
 use crate::gate_text::uncommented;
 use crate::lex::Tok;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const BODY_KINDS: [&str; 6] = [
     "dbg",
@@ -41,6 +42,59 @@ pub(crate) fn tail_of(raw: &str) -> Option<&str> {
 
 pub(crate) fn has_tail(raw: &str) -> bool {
     tail_of(raw).is_some()
+}
+
+pub(crate) fn int_width(s: &str, bits: u32) -> bool {
+    if let Some(d) = s.strip_prefix('-') {
+        !d.is_empty()
+            && !d.starts_with('0')
+            && d.bytes().all(|b| b.is_ascii_digit())
+            && d.parse::<u128>().is_ok_and(|v| v <= (1u128 << (bits - 1)))
+    } else {
+        !s.is_empty()
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && (s == "0" || !s.starts_with('0'))
+            && s.parse::<u128>()
+                .is_ok_and(|v| bits == 128 || v < (1u128 << bits))
+    }
+}
+
+pub(crate) fn typed_int(c: &mut Sc<'_>) -> bool {
+    c.attempt(|c| {
+        let bits = match c.word() {
+            Some("i8") => 8,
+            Some("i16") => 16,
+            Some("i32") => 32,
+            Some("i64") => 64,
+            Some("i128") => 128,
+            _ => return false,
+        };
+        c.num_tok().is_some_and(|n| int_width(n, bits))
+    })
+}
+
+pub(crate) fn tuple_rhs(rhs: &str) -> bool {
+    let mut c = Sc::new(rhs);
+    let _ = c.word_is("distinct");
+    if !c.eat("!{") {
+        return false;
+    }
+    if c.ch(b'}') {
+        return c.done();
+    }
+    loop {
+        let elem = c.meta_num().is_some()
+            || c.meta_str().is_some()
+            || c.word_is("null")
+            || typed_int(&mut c);
+        if !elem {
+            return false;
+        }
+        if !c.ch(b',') {
+            break;
+        }
+    }
+    c.ch(b'}') && c.done()
 }
 
 fn guid_node(rhs: &str) -> bool {
@@ -342,38 +396,25 @@ pub(crate) fn check(
             }
         }
     }
-    let mut queue: Vec<(usize, &str)> = Vec::new();
+    let mut queue: VecDeque<(usize, &str)> = VecDeque::new();
     for k in 0..gated.len() {
         let ln = first + k;
         for id in refs_in_code(uncommented(lines[first - 1 + k])) {
-            queue.push((ln, id));
+            queue.push_back((ln, id));
         }
     }
     for &gk in global_lines {
         for id in refs_in_code(uncommented(lines[gk])) {
-            queue.push((gk + 1, id));
+            queue.push_back((gk + 1, id));
         }
     }
     let mut visited = HashSet::new();
-    while let Some((origin, id)) = queue.pop() {
+    while let Some((origin, id)) = queue.pop_front() {
         if visited.insert(id) {
             let rhs = lookup(origin, id)?;
-            let mut hc = Sc::new(rhs);
-            let _ = hc.word_is("distinct");
-            match hc.bang_ident() {
-                Some("DILocalVariable") if !di_local_var(rhs, &metas) => {
-                    return Err((
-                        origin,
-                        format!("invalid `!DILocalVariable` metadata `!{id}`"),
-                    ));
-                }
-                Some("DILocation") if !di_location(id, &metas) => {
-                    return Err((origin, format!("invalid `!DILocation` metadata `!{id}`")));
-                }
-                _ => {}
-            }
+            check_node(id, rhs, &metas).map_err(|msg| (origin, msg))?;
             for child in refs_in_code(rhs) {
-                queue.push((origin, child));
+                queue.push_back((origin, child));
             }
         }
     }

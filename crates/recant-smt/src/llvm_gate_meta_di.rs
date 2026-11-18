@@ -6,6 +6,7 @@ use crate::llvm_lex_line::Tok;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) type MetaIndex<'a> = BTreeMap<&'a str, Vec<Tok<'a>>>;
+pub(crate) type KvSet<'t, 'a> = (u32, Vec<(usize, &'t [Tok<'a>])>);
 
 const SCOPE_HEADS: [&str; 3] = ["!DISubprogram", "!DILexicalBlock", "!DILexicalBlockFile"];
 const TYPE_HEADS: [&str; 3] = ["!DIDerivedType", "!DICompositeType", "!DISubroutineType"];
@@ -16,6 +17,10 @@ const DWARF_ATES: [&str; 5] = [
     "DW_ATE_float",
     "DW_ATE_UTF",
 ];
+
+fn touches(left: &str, right: &str) -> bool {
+    left.as_ptr() as usize + left.len() == right.as_ptr() as usize
+}
 
 pub(crate) fn uint_le(s: &str, max: u64) -> bool {
     !s.is_empty()
@@ -104,13 +109,13 @@ fn kv_list<'t, 'a>(body: &'t [Tok<'a>], order: &[&str]) -> Option<Vec<(&'a str, 
     let parts = comma_parts(body)?;
     let (mut out, mut last_idx) = (Vec::with_capacity(parts.len()), None);
     for seg in parts {
-        let [(b'w', key), (b'p', ":"), val @ ..] = seg else {
+        let [(b'w', key), (b'p', colon), val @ ..] = seg else {
             return None;
         };
-        let key = *key;
-        if val.is_empty() {
+        if *colon != ":" || !touches(key, colon) || val.is_empty() {
             return None;
         }
+        let key = *key;
         let pos = order.iter().position(|k| *k == key)?;
         if last_idx.is_some_and(|p| pos <= p) {
             return None;
@@ -121,7 +126,29 @@ fn kv_list<'t, 'a>(body: &'t [Tok<'a>], order: &[&str]) -> Option<Vec<(&'a str, 
     Some(out)
 }
 
-fn check_basic_type(toks: &[Tok<'_>], allow_distinct: bool) -> bool {
+/// Unordered non-duplicate `key: val` field parser returning `(seen_mask, pairs)`.
+pub(crate) fn kv_set<'t, 'a>(body: &'t [Tok<'a>], keys: &[&str]) -> Option<KvSet<'t, 'a>> {
+    let parts = comma_parts(body)?;
+    let (mut out, mut seen) = (Vec::with_capacity(parts.len()), 0u32);
+    for seg in parts {
+        let [(b'w', key), (b'p', colon), val @ ..] = seg else {
+            return None;
+        };
+        if *colon != ":" || !touches(key, colon) || val.is_empty() {
+            return None;
+        }
+        let idx = keys.iter().position(|k| *k == *key)?;
+        let bit = 1u32 << idx;
+        if (seen & bit) != 0 {
+            return None;
+        }
+        seen |= bit;
+        out.push((idx, val));
+    }
+    Some((seen, out))
+}
+
+pub(crate) fn check_basic_type(toks: &[Tok<'_>], allow_distinct: bool) -> bool {
     if !allow_distinct && matches!(toks.first(), Some(&(b'w', "distinct"))) {
         return false;
     }

@@ -72,6 +72,7 @@ mod llvm_gate_int;
 mod llvm_gate_mem;
 mod llvm_gate_meta;
 mod llvm_gate_meta_di;
+mod llvm_gate_meta_nodes;
 mod llvm_gate_module;
 mod llvm_gate_names;
 mod llvm_gate_phi;

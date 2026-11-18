@@ -312,8 +312,8 @@ read-only `&[T]` parameters (`Slice`, #471).
   `lex` reads `...` and glues `:` after `memory(...)` location words;
   `gate_decl` checks exact rustc `declare` shapes for every `@llvm.*`
   intrinsic a gated function calls (`assume`, `noalias` scope,
-  `lifetime.{start,end}.p0` with `captures(address)`, target `memcpy`,
-  matching-width `scmp.iK.iK` returning `i8`, and the 9 value
+  `lifetime.{start,end}.p0` with `captures(none)`, target `memcpy`,
+  matching-width `scmp.iK.iK` returning `range(iK -1, 2) iK`, and 9
   intrinsics at `i8`/`i16`/`i32`/`i64`), `@rust_eh_personality` on
   x86-64 when `define` names it, and panic callees, matched by
   canonical `@name` (`#591`). Every `attributes #N` group named by

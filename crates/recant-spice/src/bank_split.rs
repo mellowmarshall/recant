@@ -31,7 +31,7 @@
 //! code uses [`crate::cell_steady`], which builds its decks with
 //! [`mixed_deck_of`].
 
-use crate::bank_margin::card_key_on;
+use crate::bank_margin::{card_key_at, card_key_on};
 use crate::clocks::{TICKS, Timing};
 use crate::energy::{Table, integrate};
 use crate::lal2_sweep::CELL;
@@ -181,22 +181,50 @@ pub fn step_timing<'a>(rail: &'a Timing, gates: &'a Timing) -> &'a Timing {
     }
 }
 
+/// Store key of a single-wave [`measure_at`] run on `b` at largest step
+/// `tmax` (s): checks `b` against `flavor` and keeps key version 1 on
+/// [`crate::bank_card_key::KEPT_BENCHES`] at [`sb::stored_tmax`] (#586).
+pub fn split_key(
+    b: &Bench,
+    flavor: crate::asap7::Flavor,
+    t: &Timing,
+    tmax: f64,
+) -> Result<String, String> {
+    crate::bank_card_key::check_lal2_bench(b, flavor)?;
+    let bsfx = crate::bank_card_key::bench_suffix(b);
+    let card = crate::bank_card_key::model_text(b.tools())?;
+    Ok(format!(
+        "split {}",
+        card_key_at(flavor, t, tmax, &bsfx, &card)
+    ))
+}
+
 /// The split of one metered run of the bench `b` at `t`, through the store
-/// `dir/split.tsv` (keyed as the margin runs, with the bench's card).
+/// `dir/split.tsv` (keyed as the margin runs, with the bench's card and step).
 pub fn measure(
     b: &Bench,
     flavor: crate::asap7::Flavor,
     dir: &Path,
     t: &Timing,
 ) -> Result<Split, String> {
+    measure_at(b, flavor, dir, t, sb::tmax(t))
+}
+
+/// [`measure`] at largest step `tmax` (s) shared between key and transient.
+pub fn measure_at(
+    b: &Bench,
+    flavor: crate::asap7::Flavor,
+    dir: &Path,
+    t: &Timing,
+    tmax: f64,
+) -> Result<Split, String> {
+    let key = split_key(b, flavor, t, tmax)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut cache = Cache::open(Some(dir.join("split.tsv")))?;
-    let card = crate::bank_card_key::model_text(b.tools())?;
-    let key = format!("split {}", card_key_on(flavor, t, &card));
     let v = cache.numbers(&key, || {
         let s = b.setup.with_fanout(Fanout::Buffer);
         let d = sb::deck(&s, CELL, t, true, false);
-        let (o, tab) = sb::run_deck_with(b.tools(), &s, CELL, t, &d, &[])?;
+        let (o, tab) = sb::run_deck_at(b.tools(), &s, CELL, t, &d, &[], tmax)?;
         let ops = d.pattern.len();
         let sp = split_of(
             &tab,
@@ -262,6 +290,25 @@ pub fn is_clock_line(l: &str) -> bool {
     (0..TICKS).any(|i| l.starts_with(&format!("V{0} {0} 0 ", crate::clocks::hat(i))))
 }
 
+/// Store key of [`measure_mixed_at`] on `b` at largest step `tmax` (s).
+pub fn mixed_key(
+    b: &Bench,
+    flavor: crate::asap7::Flavor,
+    (rail, gates): (&Timing, &Timing),
+    tmax: f64,
+) -> Result<String, String> {
+    crate::bank_card_key::check_lal2_bench(b, flavor)?;
+    let bsfx = crate::bank_card_key::bench_suffix(b);
+    let card = crate::bank_card_key::model_text(b.tools())?;
+    let stored = sb::stored_tmax(rail).min(sb::stored_tmax(gates));
+    let tsfx = sb::tmax_suffix(stored, tmax);
+    Ok(format!(
+        "split rail {} gates {}{tsfx}{bsfx}",
+        card_key_on(flavor, rail, &card),
+        card_key_on(flavor, gates, &card)
+    ))
+}
+
 /// [`measure`] of [`mixed_deck`]: the rails on `rail`, the gate drives on
 /// `gates`.
 pub fn measure_mixed(
@@ -270,19 +317,26 @@ pub fn measure_mixed(
     dir: &Path,
     (rail, gates): (&Timing, &Timing),
 ) -> Result<Split, String> {
+    let at = step_timing(rail, gates);
+    measure_mixed_at(b, flavor, dir, (rail, gates), sb::tmax(at))
+}
+
+/// [`measure_mixed`] at largest step `tmax` (s) shared between key and run.
+pub fn measure_mixed_at(
+    b: &Bench,
+    flavor: crate::asap7::Flavor,
+    dir: &Path,
+    (rail, gates): (&Timing, &Timing),
+    tmax: f64,
+) -> Result<Split, String> {
+    let key = mixed_key(b, flavor, (rail, gates), tmax)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut cache = Cache::open(Some(dir.join("split.tsv")))?;
-    let card = crate::bank_card_key::model_text(b.tools())?;
-    let key = format!(
-        "split rail {} gates {}",
-        card_key_on(flavor, rail, &card),
-        card_key_on(flavor, gates, &card)
-    );
     let v = cache.numbers(&key, || {
         let s = b.setup.with_fanout(Fanout::Buffer);
         let d = mixed_deck(&s, rail, gates);
         let at = step_timing(rail, gates);
-        let (o, tab) = sb::run_deck_with(b.tools(), &s, CELL, at, &d, &[])?;
+        let (o, tab) = sb::run_deck_at(b.tools(), &s, CELL, at, &d, &[], tmax)?;
         let ops = d.pattern.len();
         let sp = split_of(
             &tab,

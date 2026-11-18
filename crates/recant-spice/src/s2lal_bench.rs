@@ -171,6 +171,42 @@ impl Outcome {
     }
 }
 
+/// The largest step of all pre-#586 rows in `margin.tsv`, `split.tsv`, and
+/// the `vf` cache: `ramp / 40`, `min(tick / 40, 2 ps)` on `FlatTopSine`, and
+/// `tick / 400` on the harmonic waves.
+pub fn stored_tmax(t: &Timing) -> f64 {
+    match t.shape {
+        Shape::Trapezoid => t.ramp / 40.0,
+        Shape::FlatTopSine => (t.tick() / 40.0).min(2e-12),
+        Shape::Harmonic(_) | Shape::Even(..) | Shape::Evens(..) => t.tick() / 400.0,
+    }
+}
+
+/// A store-key suffix for `tmax` against `stored` (seconds): empty when both
+/// are finite, positive, and within `1e-15` relative (key version 1), else
+/// `" tmax {:e}"`.
+pub fn tmax_suffix(stored: f64, tmax: f64) -> String {
+    if stored.is_finite()
+        && tmax > 0.0
+        && (tmax - stored).abs() <= 1e-15 * stored.abs().max(f64::MIN_POSITIVE)
+    {
+        String::new()
+    } else {
+        format!(" tmax {tmax:e}")
+    }
+}
+
+/// A store-key suffix for `t.flat` when it differs from
+/// [`clocks::FLAT_FRACTION`] of `t.ramp` (empty at [`Timing::new`]'s default).
+pub fn flat_suffix(t: &Timing) -> String {
+    if (t.flat - clocks::FLAT_FRACTION * t.ramp).abs() <= 1e-9 * t.ramp.abs().max(f64::MIN_POSITIVE)
+    {
+        String::new()
+    } else {
+        format!(" flat {:e}", t.flat)
+    }
+}
+
 /// The transient's largest step for the clocks `t`, seconds.
 pub fn tmax(t: &Timing) -> f64 {
     match t.shape {
@@ -555,5 +591,21 @@ mod tests {
         assert!((tmax(&t) - 2.5e-12).abs() < 1e-24);
         let sine = t.with_shape(Shape::FlatTopSine);
         assert!((tmax(&sine) - SINE_TMAX).abs() < 1e-24);
+        let harm = t.with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
+        for w in [&t, &sine, &harm] {
+            assert_eq!(tmax_suffix(stored_tmax(w), tmax(w)), "");
+            assert_ne!(tmax_suffix(stored_tmax(w), 0.5 * tmax(w)), "");
+        }
+        assert_ne!(tmax_suffix(0.0, 0.0), "");
+        assert_ne!(tmax_suffix(f64::INFINITY, 1e-12), "");
+        assert_ne!(tmax_suffix(stored_tmax(&t), f64::NAN), "");
+        assert_eq!(flat_suffix(&t), "");
+        assert_eq!(
+            flat_suffix(&Timing {
+                flat: 0.5 * t.ramp,
+                ..t
+            }),
+            " flat 5e-11"
+        );
     }
 }

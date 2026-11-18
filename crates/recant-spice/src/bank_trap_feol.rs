@@ -93,6 +93,22 @@ pub fn portable_deck(deck: &str) -> String {
         .join("\n")
 }
 
+/// [`portable_deck`] alone on `kept` model text, else followed by `model`.
+pub fn feol_spec_with(deck: &str, model: &str, kept: &[(&str, u64)]) -> String {
+    let p = portable_deck(deck);
+    if crate::bank_card_key::kept(model, kept) {
+        p
+    } else {
+        format!("{p}\n{model}")
+    }
+}
+
+/// [`portable_deck`] plus `tools`'s model text when off kept card/OSDI (#586).
+pub fn feol_spec(tools: &Tools, deck: &str) -> Result<String, String> {
+    let m = crate::bank_card_key::model_text(tools)?;
+    Ok(feol_spec_with(deck, &m, &crate::bank_card_key::KEPT))
+}
+
 /// Reject `ngspice` outputs where DC `.op` fell back to `Transient op` or failed.
 pub fn check_dc_op(out: &str) -> Result<(), String> {
     if out.contains("Transient op") || out.contains("op failed") {
@@ -210,7 +226,7 @@ pub fn measure_mos_cap(
         dir,
         "mos-cap",
         &s.dev.model,
-        &portable_deck(&deck),
+        &feol_spec(tools, &deck)?,
         |xs| xs[..6].iter().all(|&x| x > 0.0) && xs[6] >= 0.0,
         || run_mos_point(tools, &deck),
     )
@@ -251,7 +267,7 @@ pub fn measure_decap_pex(
         dir,
         "decap-pex",
         DECAP_CELL,
-        &portable_deck(&deck),
+        &feol_spec(tools, &deck)?,
         |xs| xs[..6].iter().all(|&x| x > 0.0) && xs[6] >= 0.0,
         || run_mos_point(tools, &deck),
     )
@@ -293,7 +309,7 @@ pub fn measure_pmos_switch(
         dir,
         "cap-psw",
         &pmos.model,
-        &portable_deck(&deck),
+        &feol_spec(tools, &deck)?,
         |a| a[0] > 0.0 && a[1] > 0.0 && a[2] > 0.0 && a[3] >= 0.0,
         || {
             let out = run_checked(tools, &deck)?;
@@ -468,7 +484,7 @@ pub fn measure_vdd_branch(
         dir,
         "vdd-br",
         &b.pmos.model,
-        &portable_deck(&deck),
+        &feol_spec(tools, &deck)?,
         |a| a[3] > 0.0 && a[4] > 0.0 && a[5] >= 0.0,
         || {
             let out = run_checked(tools, &deck)?;

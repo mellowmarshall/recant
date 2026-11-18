@@ -230,13 +230,14 @@ pub struct Point {
 /// The cache key of a run at timing `t` on `flavor`.
 fn key_on(flavor: Flavor, t: &Timing) -> String {
     format!(
-        "margin {} {} {} {} {:e} {:?}",
+        "margin {} {} {} {} {:e} {:?}{}",
         Family::Lal2.name(),
         CELL.name(),
         flavor.lib(),
         t.vdd,
         t.ramp,
-        t.shape
+        t.shape,
+        crate::s2lal_bench::flat_suffix(t)
     )
 }
 
@@ -250,6 +251,18 @@ pub fn card_key(t: &Timing, card: &str) -> String {
 /// and supply).
 pub fn card_key_on(flavor: Flavor, t: &Timing, card: &str) -> String {
     key_on(flavor, t) + &crate::bank_card_key::suffix(card)
+}
+
+/// [`card_key_on`] with largest simulator step `tmax` (s) and bench suffix
+/// `bench_sfx` (empty on [`crate::bank_card_key::KEPT_BENCHES`] and stored
+/// steps, preserving key version 1; issue #586).
+pub fn card_key_at(flavor: Flavor, t: &Timing, tmax: f64, bench_sfx: &str, card: &str) -> String {
+    let tsfx = crate::s2lal_bench::tmax_suffix(crate::s2lal_bench::stored_tmax(t), tmax);
+    format!(
+        "{}{tsfx}{bench_sfx}{}",
+        key_on(flavor, t),
+        crate::bank_card_key::suffix(card)
+    )
 }
 
 /// Every run at the ramps `ramps`: the trapezoid and each of
@@ -285,12 +298,42 @@ pub fn bench_keys(
     (flavor, vdd): (Flavor, f64),
     jobs: &[(f64, Option<Error>)],
 ) -> Result<Vec<String>, String> {
+    bench_keys_at(tools, (flavor, vdd), jobs, crate::s2lal_bench::tmax)
+}
+
+/// [`bench_keys`] with step rule `tmax_of`.
+pub fn bench_keys_at(
+    tools: &Tools,
+    (flavor, vdd): (Flavor, f64),
+    jobs: &[(f64, Option<Error>)],
+    tmax_of: fn(&Timing) -> f64,
+) -> Result<Vec<String>, String> {
     let card = crate::bank_card_key::model_text(tools)?;
     Ok(jobs
         .iter()
         .map(|&(ramp, error)| {
             let t = Timing::new(vdd, ramp).with_shape(error.map_or(Shape::Trapezoid, Error::shape));
-            card_key_on(flavor, &t, &card)
+            card_key_at(flavor, &t, tmax_of(&t), "", &card)
+        })
+        .collect())
+}
+
+/// Store keys of `jobs` on `b` (checked for 2LAL family and `flavor`),
+/// including step `tmax_of` and [`crate::bank_card_key::bench_suffix`] (#586).
+pub fn bench_keys_on_at(
+    b: &Bench,
+    (flavor, vdd): (Flavor, f64),
+    jobs: &[(f64, Option<Error>)],
+    tmax_of: fn(&Timing) -> f64,
+) -> Result<Vec<String>, String> {
+    crate::bank_card_key::check_lal2_bench(b, flavor)?;
+    let bsfx = crate::bank_card_key::bench_suffix(b);
+    let card = crate::bank_card_key::model_text(b.tools())?;
+    Ok(jobs
+        .iter()
+        .map(|&(ramp, error)| {
+            let t = Timing::new(vdd, ramp).with_shape(error.map_or(Shape::Trapezoid, Error::shape));
+            card_key_at(flavor, &t, tmax_of(&t), &bsfx, &card)
         })
         .collect())
 }
@@ -307,12 +350,21 @@ pub fn measure_on(
     dir: &Path,
     jobs: &[(f64, Option<Error>)],
 ) -> Result<Vec<Point>, String> {
-    if b.setup.family != Family::Lal2 {
-        return Err("the margin bench is a 2LAL bench".into());
-    }
+    measure_on_at(b, (flavor, vdd), dir, jobs, crate::s2lal_bench::tmax)
+}
+
+/// [`measure_on`] with step rule `tmax_of` shared between the store key and
+/// the transient run (#586).
+pub fn measure_on_at(
+    b: &Bench,
+    (flavor, vdd): (Flavor, f64),
+    dir: &Path,
+    jobs: &[(f64, Option<Error>)],
+    tmax_of: fn(&Timing) -> f64,
+) -> Result<Vec<Point>, String> {
+    let keys = bench_keys_on_at(b, (flavor, vdd), jobs, tmax_of)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let cache = Mutex::new(Cache::open(Some(dir.join("margin.tsv")))?);
-    let keys = bench_keys(b.tools(), (flavor, vdd), jobs)?;
     const MISS: &str = "not cached";
     std::thread::scope(|s| {
         let hs: Vec<_> = jobs
@@ -323,13 +375,25 @@ pub fn measure_on(
                 s.spawn(recant_meter::carry(move || {
                     let shape = error.map_or(Shape::Trapezoid, Error::shape);
                     let t = Timing::new(vdd, ramp).with_shape(shape);
+                    let step = tmax_of(&t);
                     let k = k.clone();
                     let lock = || cache.lock().expect("the cache");
                     let hit = lock().outcome(&k, || Err(MISS.into()));
                     let outcome = match hit {
                         Ok(o) => o,
                         Err(e) if e == MISS => {
-                            let o = b.run(CELL, &t, Fanout::Buffer, false, false)?;
+                            let su = b.setup.with_fanout(Fanout::Buffer);
+                            let d = crate::s2lal_bench::deck(&su, CELL, &t, false, false);
+                            let o = crate::s2lal_bench::run_deck_at(
+                                b.tools(),
+                                &su,
+                                CELL,
+                                &t,
+                                &d,
+                                &[],
+                                step,
+                            )?
+                            .0;
                             lock().outcome(&k, || Ok(o))?
                         }
                         Err(e) => return Err(e),

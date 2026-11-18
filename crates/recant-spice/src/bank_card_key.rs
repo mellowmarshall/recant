@@ -22,10 +22,16 @@
 //! version 2 and holds the binary's line, and every corner key holds it
 //! with the card.
 
+use crate::asap7::Flavor;
 use crate::deck::Tools;
+use crate::lal2::Family;
 use crate::lal2_chain_jobs::fingerprint;
+use crate::s2lal_bench::Setup;
+use crate::s2lal_load::Fanout;
+use crate::s2lal_sweep::Bench;
 use crate::vdd_flavor::Cond;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The calibrated `TT 25 °C` cards of the runs stored before #494 (the
 /// FNV-1a fingerprint of the library text, [`fingerprint`]): their runs
@@ -44,6 +50,16 @@ pub const KEPT: [(&str, u64); 2] = [
 /// ([`fingerprint_bytes`]). A store replay test checks that the tools'
 /// binary is this one.
 pub const KEPT_OSDI: [(&str, u64); 1] = [("bsimcmg.osdi (1,172,752 bytes)", 0x0b36_f79a_21b5_fe8d)];
+
+/// The two 2LAL cell benches of the pre-#586 `margin.tsv` and `split.tsv`
+/// stores ([`bench_fingerprint`] of `(setup.with_fanout(Buffer), shift)`):
+/// `vf::bench` `SRAM TT 25 °C` and `Bench::load` `LVT TT 25 °C`. Any other
+/// bench (including `Bench::load(SRAM)` or `vf::bench(LVT)`, even on a kept
+/// card) adds `" bench <fp>"` to its key.
+pub const KEPT_BENCHES: [(Flavor, u64); 2] = [
+    (Flavor::Sram, 0x544f_1a9f_b577_62ec),
+    (Flavor::Lvt, 0x1592_7d74_e3f1_baa0),
+];
 
 /// FNV-1a over `bytes` ([`fingerprint`] of a text is this of its bytes).
 pub fn fingerprint_bytes(bytes: &[u8]) -> u64 {
@@ -133,6 +149,102 @@ pub fn sample_tools(dir: &Path, tag: &str, card: &str, osdi: &[u8]) -> Tools {
     }
 }
 
+/// Fingerprint of a cell bench's buffer-fanout [`Setup`] and `dvtshift` pair
+/// (matching [`crate::steady_key::bench_key_of`]).
+pub fn bench_fingerprint(s: &Setup, shift: (f64, f64)) -> u64 {
+    let buf = s.with_fanout(Fanout::Buffer);
+    fingerprint(&format!("{buf:?} {shift:?}"))
+}
+
+/// Store-key suffix for `(flavor, s, shift)`: empty on [`KEPT_BENCHES`]
+/// (key version 1), else `" bench {:016x}"`.
+pub fn bench_suffix_of(flavor: Flavor, s: &Setup, shift: (f64, f64)) -> String {
+    let fp = bench_fingerprint(s, shift);
+    if KEPT_BENCHES.contains(&(flavor, fp)) {
+        String::new()
+    } else {
+        format!(" bench {fp:016x}")
+    }
+}
+
+/// [`bench_suffix_of`] of `b`.
+pub fn bench_suffix(b: &Bench) -> String {
+    bench_suffix_of(b.tg.flavor, &b.setup, b.tg.shift)
+}
+
+/// Check that `b` is a 2LAL bench whose flavor and transistor models match
+/// `flavor` (preventing an unchecked caller flavor from poisoning store keys).
+pub fn check_lal2_bench(b: &Bench, flavor: Flavor) -> Result<(), String> {
+    if b.setup.family != Family::Lal2 {
+        return Err("the margin bench is a 2LAL bench".into());
+    }
+    let (nm, pm) = flavor.models();
+    if b.tg.flavor != flavor || b.setup.pair.nmos.model != nm || b.setup.pair.pmos.model != pm {
+        return Err(format!(
+            "bench flavor {:?} ({}/{}) does not match key flavor {:?}",
+            b.tg.flavor, b.setup.pair.nmos.model, b.setup.pair.pmos.model, flavor
+        ));
+    }
+    Ok(())
+}
+
+static BENCH_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+/// A stand-in 2LAL [`Bench`] for key and call-site tests (no SPICE tools):
+/// copies `tools.models` to a private file so dropping [`Bench`] does not
+/// delete a shared card, and sets `ngspice` to `/nonexistent-ngspice`.
+pub fn sample_bench(
+    dir: &Path,
+    tag: &str,
+    flavor: Flavor,
+    (corner, temp): (&str, f64),
+    shift: (f64, f64),
+    tools: &Tools,
+) -> Bench {
+    std::fs::create_dir_all(dir).expect("a scratch dir");
+    let seq = BENCH_SEQ.fetch_add(1, Ordering::Relaxed);
+    let copy = dir.join(format!("{tag}-bench-{}-{seq}.lib", std::process::id()));
+    std::fs::copy(&tools.models, &copy).expect("the bench card");
+    let (nm, pm) = flavor.models();
+    let pair = crate::devices::Pair {
+        nmos: crate::devices::Device {
+            model: nm,
+            l: 2.1e-8,
+            nfin: 1,
+        },
+        pmos: crate::devices::Device {
+            model: pm,
+            l: 2.1e-8,
+            nfin: 1,
+        },
+    };
+    let tg = crate::tgate_sweep::Bench {
+        flavor,
+        corner: corner.into(),
+        case: crate::asap7::Case::sample(flavor, corner),
+        shift,
+        tools: crate::asap7::CalibratedTools {
+            tools: Tools {
+                ngspice: "/nonexistent-ngspice".into(),
+                models: copy,
+                ..tools.clone()
+            },
+        },
+        cell: pair.with_nfin(3),
+        tg: crate::devices::Tg::bare(&pair),
+    };
+    Bench {
+        tg,
+        setup: Setup {
+            pair,
+            temp,
+            gate_cap: 1e-16,
+            fanout: Fanout::Buffer,
+            family: Family::Lal2,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +325,72 @@ mod tests {
         gone.models = dir.join("none.lib");
         assert!(model_text(&gone).is_err());
         assert!(at(&gone, Cond::TYPICAL).is_err());
+    }
+
+    #[test]
+    fn check_lal2_bench_and_bench_suffix_separate_devices_and_reject_mismatches() {
+        let dir = std::env::temp_dir().join(format!("recant-bck-bench-{}", std::process::id()));
+        let tl = sample_tools(&dir, "t", &sample_card(1.80), b"osdi");
+        let sram_vf = sample_bench(
+            &dir,
+            "sv",
+            Flavor::Sram,
+            ("TT", 25.0),
+            (0.0003, -0.0081),
+            &tl,
+        );
+        let sram_load = sample_bench(
+            &dir,
+            "sl",
+            Flavor::Sram,
+            ("TT", 25.0),
+            (-0.0161, -0.0062),
+            &tl,
+        );
+        assert!(check_lal2_bench(&sram_vf, Flavor::Sram).is_ok());
+        assert!(check_lal2_bench(&sram_vf, Flavor::Lvt).is_err());
+        assert_ne!(bench_suffix(&sram_vf), bench_suffix(&sram_load));
+        assert!(bench_suffix(&sram_vf).starts_with(" bench "));
+        let mk_setup = |f: Flavor, gate_cap: f64, fo: Fanout| {
+            let (nm, pm) = f.models();
+            Setup {
+                pair: crate::devices::Pair {
+                    nmos: crate::devices::Device {
+                        model: nm,
+                        l: 2e-8,
+                        nfin: 1,
+                    },
+                    pmos: crate::devices::Device {
+                        model: pm,
+                        l: 2e-8,
+                        nfin: 1,
+                    },
+                },
+                temp: 25.0,
+                gate_cap,
+                fanout: fo,
+                family: Family::Lal2,
+            }
+        };
+        let s_sram = mk_setup(Flavor::Sram, 9.665516666666668e-17, Fanout::Own);
+        let sh_sram = (0.0002797209910631645, -0.008128221593569771);
+        let s_lvt = mk_setup(Flavor::Lvt, 1.0719633333333335e-16, Fanout::Own);
+        let sh_lvt = (-0.0161, -0.0062);
+        assert_eq!(bench_suffix_of(Flavor::Sram, &s_sram, sh_sram), "");
+        assert_eq!(bench_suffix_of(Flavor::Lvt, &s_lvt, sh_lvt), "");
+        assert_ne!(bench_suffix_of(Flavor::Lvt, &s_sram, sh_sram), "");
+        assert_ne!(bench_suffix_of(Flavor::Sram, &s_lvt, sh_lvt), "");
+        let mut bad_tg = sample_bench(&dir, "bt", Flavor::Sram, ("TT", 25.0), (0.0, 0.0), &tl);
+        bad_tg.tg.flavor = Flavor::Lvt;
+        assert!(check_lal2_bench(&bad_tg, Flavor::Sram).is_err());
+        let mut bad = sample_bench(&dir, "bn", Flavor::Sram, ("TT", 25.0), (0.0, 0.0), &tl);
+        bad.setup.pair.nmos.model = "nmos_lvt".into();
+        assert!(check_lal2_bench(&bad, Flavor::Sram).is_err());
+        let mut bad_p = sample_bench(&dir, "bp", Flavor::Sram, ("TT", 25.0), (0.0, 0.0), &tl);
+        bad_p.setup.pair.pmos.model = "pmos_lvt".into();
+        assert!(check_lal2_bench(&bad_p, Flavor::Sram).is_err());
+        let s2 = sample_bench(&dir, "s2", Flavor::Sram, ("TT", 25.0), (0.0, 0.0), &tl)
+            .of_family(Family::S2lal);
+        assert!(check_lal2_bench(&s2, Flavor::Sram).is_err());
     }
 }

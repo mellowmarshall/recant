@@ -241,6 +241,7 @@ fn abstract_product_lemmas_refuses_unsound_or_unsupported_forms() {
         "(mul32 (! a :named na) b)",
         "(mul32 a (! b :named nb))",
         "(mul32 (bvadd (! a :named na) b) a)",
+        "(mul32 ((! f :named nf) a) b)",
         "(let ((z (_ bv1 32))) (mul32 z a))",
         "(let((z (_ bv1 32))) (mul32 z a))",
         "(forall ((z (_ BitVec 32))) (= (mul32 z a) a))",
@@ -250,10 +251,14 @@ fn abstract_product_lemmas_refuses_unsound_or_unsupported_forms() {
         "(par (T) (= (mul32 a b) a))",
         "(mul32 a)",
         "(mul32 a b a)",
+        "(mul32 a b (bvnot a))",
         "(mul32)",
         "mul32",
+        "(bvadd mul32 a)",
         "|a|",
         "\"str\"",
+        "(mul32 a;b b)",
+        "(mul32 a ;)",
     ] {
         let q = base.replace("(mul32 (_ bv1 32) a)", bad_expr);
         assert!(
@@ -273,7 +278,12 @@ fn abstract_product_lemmas_refuses_unsound_or_unsupported_forms() {
         rep("(push)\n", "(push)\n(declare-const z (_ BitVec 32))\n"),
         rep("(push)\n", "(push)\n(define-fun z () (_ BitVec 32) a)\n"),
         rep(decl_a, "  (declare-const a (_ BitVec 32))"),
+        rep(decl_a, "xdeclare-const a (_ BitVec 32))"),
         rep(decl_a, "(declare-const a (_ BitVec 32)) ; inline"),
+        rep(decl_a, "(declare-const a (_ BitVec 32))\n(pop)"),
+        rep(decl_a, "(declare-const z (_ BitVec;32 32))"),
+        base.replace("(push)\n", "(push 1)\n"),
+        base.replace("(check-sat)\n(pop)\n", "(check-sat a)\n(pop)\n"),
         rep(decl_a, "(declare-const a\n(_ BitVec 32))"),
         base.replace("(mul32 ", "(bvadd ")
             .replace("; synthetic", "; (mul32 a b)"),
@@ -384,4 +394,129 @@ fn abstract_product_lemmas_runs_only_after_plain_abstract_and_checks_all_answers
         ],
     );
     assert_eq!((v5.outcome, s5), (Outcome::Proved, Status::Proved));
+}
+
+#[test]
+fn depth_and_exact_output_byte_boundaries_are_enforced() {
+    use recant_smt::mul_lemmas::MAX_SEXP_DEPTH;
+    let base = build_mul32_query(true);
+    let mk_nested = |depth: usize| {
+        let k = depth - 2;
+        let open = "(bvnot ".repeat(k);
+        let close = ")".repeat(k);
+        base.replace(
+            "(mul32 (_ bv1 32) a)",
+            &format!("(mul32 (_ bv1 32) {open}a{close})"),
+        )
+    };
+    assert!(abstract_product_lemmas(&mk_nested(MAX_SEXP_DEPTH)).is_some());
+    assert!(abstract_product_lemmas(&mk_nested(MAX_SEXP_DEPTH + 1)).is_none());
+    let deep = mk_nested(20_000);
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(recant_meter::carry(move || {
+            assert!(abstract_product_lemmas(&deep).is_none())
+        }))
+        .expect("spawn small-stack thread")
+        .join()
+        .expect("no stack overflow");
+
+    // Nested mul32 preserves inner-first pair order: `(a, b)` before `((mul32 a b), a)`.
+    let nested_mul = base.replace(
+        "(mul32 (_ bv1 32) a)",
+        "(bvadd (mul32 (mul32 a b) a) (mul32 b a))",
+    );
+    let nested_out = abstract_product_lemmas(&nested_mul).expect("nested mul32");
+    let first_inner = nested_out
+        .find("(= (mul32 a b) (_ bv0 32))))\n")
+        .expect("inner");
+    let first_outer = nested_out
+        .find("(= (mul32 (mul32 a b) a) (_ bv0 32))))\n")
+        .expect("outer");
+    let first_sib = nested_out
+        .find("(= (mul32 b a) (_ bv0 32))))\n")
+        .expect("sibling");
+    assert!(first_inner < first_outer && first_outer < first_sib);
+
+    // Malformed S-expressions refused cleanly.
+    for bad in [
+        base.replace("(declare-const a (_ BitVec 32))", "()"),
+        base.replace(
+            "(declare-const a (_ BitVec 32))",
+            "((declare-const) a (_ BitVec 32))",
+        ),
+        base.replace(
+            "(declare-const a (_ BitVec 32))",
+            "(declare-const (a) (_ BitVec 32))",
+        ),
+        base.replace(
+            "(declare-const a (_ BitVec 32))",
+            "(declare-const a (_ BitVec 32)) ",
+        ),
+        base.replace("(declare-const a (_ BitVec 32))", "(push)(pop)"),
+        base.replace("(declare-const a (_ BitVec 32))", "(declare-const a)"),
+        base.replace(
+            "(declare-const a (_ BitVec 32))",
+            "(declare-const z ((_ BitVec 32)",
+        ),
+        base.replace("(mul32 (_ bv1 32) a)", "(mul32 () a)"),
+        base.replace("(push)\n", "(push)\n(assert)\n"),
+        base.replace("(push)\n", "(push)\n(assert (bvnot a)\n"),
+    ] {
+        assert!(abstract_product_lemmas(&bad).is_none());
+    }
+    let mk_sort_depth = |d: usize| {
+        let k = d - 1;
+        base.replace(
+            "(declare-const a (_ BitVec 32))",
+            &format!(
+                "(declare-const a (_ BitVec 32))\n(declare-const z {}BitVec{})",
+                "(".repeat(k),
+                ")".repeat(k)
+            ),
+        )
+    };
+    assert!(abstract_product_lemmas(&mk_sort_depth(MAX_SEXP_DEPTH)).is_some());
+    assert!(abstract_product_lemmas(&mk_sort_depth(MAX_SEXP_DEPTH + 1)).is_none());
+    let mut wide_pairs = String::from("(assert (and");
+    for i in 0..33 {
+        let _ = std::fmt::Write::write_fmt(
+            &mut wide_pairs,
+            format_args!(" (= (mul32 a (_ bv{i} 32)) a)"),
+        );
+    }
+    wide_pairs.push_str("))");
+    assert!(
+        abstract_product_lemmas(&base.replace(
+            "(define-fun p0 () (_ BitVec 32) (mul32 (_ bv1 32) a))",
+            &wide_pairs
+        ))
+        .is_none()
+    );
+
+    // Exact MAX_QUERY_BYTES vs MAX_QUERY_BYTES + 1 boundary via comment padding in premises.
+    let sample = abstract_product_lemmas(&base).expect("sample");
+    let slack = MAX_QUERY_BYTES - sample.len();
+    let pad_exact = format!("; {}\n", "p".repeat(slack - 3));
+    let q_exact = format!("{pad_exact}{base}");
+    let out_exact = abstract_product_lemmas(&q_exact).expect("exact MAX_QUERY_BYTES");
+    assert_eq!(out_exact.len(), MAX_QUERY_BYTES);
+    let q_over = format!("; {}\n{base}", "p".repeat(slack - 2));
+    assert!(q_over.len() < MAX_QUERY_BYTES);
+    assert!(abstract_product_lemmas(&q_over).is_none());
+
+    // Exact input-byte guard (`query.len() == MAX_QUERY_BYTES` accepted when dmul shrinks,
+    // `MAX_QUERY_BYTES + 1` refused before abstract_products runs).
+    let dmul_long = format!(
+        "(define-fun dmul ((x (_ BitVec 128))) (_ BitVec 128) (bvadd {} x))\n",
+        "x ".repeat(10_000)
+    );
+    let with_dmul = format!("{dmul_long}{base}");
+    let fill = MAX_QUERY_BYTES - with_dmul.len();
+    let in_exact = format!("; {}\n{with_dmul}", "q".repeat(fill - 3));
+    assert_eq!(in_exact.len(), MAX_QUERY_BYTES);
+    assert!(abstract_product_lemmas(&in_exact).is_some());
+    let in_over = format!("; {}\n{with_dmul}", "q".repeat(fill - 2));
+    assert_eq!(in_over.len(), MAX_QUERY_BYTES + 1);
+    assert!(abstract_product_lemmas(&in_over).is_none());
 }

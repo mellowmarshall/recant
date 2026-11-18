@@ -4957,3 +4957,20 @@ the general 32-bit multiplier.
   (`mul_lemmas.rs` 182, `cert_split.rs` 432 -> 456 (+24),
   `cert_lock_record.rs` 188 -> 198 (+10), `cert.rs` 337 -> 340 (+3),
   `lib.rs` 152 -> 153 (+1)).
+
+- **Single-source declarations, lazy construction, and early bounds
+  (#600).** `smtlib::{mul_exact, mul_decl}` is the single declaration
+  source shared by `Script::new`, `abstract_products`, and
+  `mul_lemmas::abstract_product_lemmas`. `cert::abstracted` evaluates
+  `abstract_tables`, `abstract_products`, and
+  `abstract_product_lemmas` lazily in fixed order so queries proved by
+  earlier candidates do not build the lemma candidate. `mul_lemmas`
+  scans each line with a zero-tree streaming `O(MAX_SEXP_DEPTH)`
+  (`256`) cursor (no per-atom or per-list heap allocation), tracks
+  unique pairs in a `BTreeSet` stopping immediately at pair `33`
+  (`MAX_MUL32_PAIRS + 1`) even mid-line, and checks exact output bytes
+  against `MAX_QUERY_BYTES` per newly discovered pair before writing
+  any ground law (`certs.lock` is byte-identical).
+  `scripts/lint/size.py` (incl. unit tests): `smtlib.rs` 314 -> 316
+  (+2), `cert.rs` 340 -> 417 (+77), `mul_lemmas.rs` 182 -> 462 (+280):
+  +359 lines.

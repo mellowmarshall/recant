@@ -217,6 +217,7 @@ pub(crate) fn llvm_printed(indented: bool, record: bool, words: &[&str], spaced:
                 (_, "]") => !spaced,
                 ("(", _) => true,
                 ("[", _) => !spaced,
+                ("<", "{") | ("}", ">") => true,
                 (b, s) if word(b) && string(s) => b == "c",
                 (b, "=") if string(b) => true,
                 ("=", s) if string(s) => k >= 2 && string(words[k - 2]),

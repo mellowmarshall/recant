@@ -182,11 +182,17 @@ fn second_target(tool: &PathBuf, host: &str) {
 /// `range(iK 0, 0)` cases (which both gates refuse intentionally) plus the
 /// 3 agreements.
 fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
-    const AIMED_READS: [&str; 4] = [
+    const AIMED_READS: [&str; 10] = [
         "range: result range(i32 0, 0) (vacuous empty)",
         "range: parameter range(i8 0, 0) (vacuous empty)",
         "range: intrinsic range(i8 0, 0) (vacuous empty)",
         "debug: variable metadata is a !DILocation (#582)",
+        "panic: location global leading-zero count (#584)",
+        "panic: location global local_unnamed_addr linkage (#584)",
+        "panic: location global spaced < { (#584)",
+        "panic: location global spaced } > (#584)",
+        "panic: location global inner @rust_eh_personality (#584)",
+        "table: memcpy global cannot use panic_location shape (#584)",
     ];
     let misses = aimed_ir::near_misses(ir)
         .into_iter()
@@ -202,7 +208,7 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
         rejected += usize::from(verdict.is_err());
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!((taken, rejected), (4, 12));
+    assert_eq!((taken, rejected), (10, 24));
     for (k, ok) in aimed_ir::agreements(ir, dbg).into_iter().enumerate() {
         assert_eq!(
             reads(tool, &ok.ir, &format!("aimed-ok-{k}")),

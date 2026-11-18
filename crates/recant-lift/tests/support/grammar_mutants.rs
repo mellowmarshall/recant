@@ -135,11 +135,18 @@ pub fn small(ir: &str, sym: &str) -> (String, usize) {
         .copied()
         .filter(|l| l.starts_with("target datalayout"))
         .collect();
-    let named: std::collections::BTreeSet<String> = body
+    let mut named: std::collections::BTreeSet<String> = body
         .iter()
         .flat_map(|l| tokens(l))
         .filter_map(|t| t.strip_prefix('@').map(str::to_string))
         .collect();
+    let inner: Vec<String> = lines
+        .iter()
+        .filter(|l| named.iter().any(|n| l.starts_with(&format!("@{n} = "))))
+        .flat_map(|l| tokens(l))
+        .filter_map(|t| t.strip_prefix('@').map(str::to_string))
+        .collect();
+    named.extend(inner);
     for n in &named {
         for l in &lines {
             let declared = l.starts_with("declare ") && l.contains(&format!("@{n}("));

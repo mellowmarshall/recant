@@ -315,6 +315,15 @@ read-only `&[T]` parameters (`Slice`, #471).
   record metadata `!N` is not a `!DILocalVariable`` / ``!DILocation``).
   `recant-smt`'s `llvm_gate_module` enforces the same rule, written apart
   (`tests/support/aimed_ir.rs`, `tests/grammar.rs`, `tests/llvm_as.rs`).
+- **Panic-argument global shapes and alignments (#584, `src/gate_module.rs`,
+  `src/gate.rs`).** Each `@g` passed as a panic argument must match either
+  `MODULE`'s byte-array `global` production (`[N x i8] c"...", align P`) or
+  `panic_location` (`@g = private unnamed_addr constant <{ ptr, [N x i8] }>
+  <{ ptr @f, [N x i8] c"..." }>, align P`, with matching byte counts, power-of-two
+  alignment, tight `<{` / `}>` token printing, and `@f` itself defined in the
+  module as a byte-array `global`), while `memcpy` / `getelementptr` tables still
+  require `global` alone. `recant-smt`'s `llvm_gate_module` enforces the same
+  rule, written apart.
 - **Block terminators, `#dbg_*` placement, and implicit entry parity (#581,
   `src/gate_phi.rs`, `src/parse.rs`).** Every function has at least one block,
   every block ends in a terminator (`br`, `ret`, `unreachable`), and every

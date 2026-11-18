@@ -144,9 +144,10 @@ pub fn measure(
     crate::bank_card_key::check_lal2_bench(b, flavor)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut cache = Cache::open(Some(dir.join("split.tsv")))?;
+    let bsfx = crate::bank_card_key::bench_suffix(b);
     let card = crate::bank_card_key::model_text(b.tools())?;
     let key = format!(
-        "split {} rail {} gates {}",
+        "split {} rail {} gates {}{bsfx}",
         step.key(),
         card_key_on(flavor, rail, &card),
         card_key_on(flavor, gates, &card)

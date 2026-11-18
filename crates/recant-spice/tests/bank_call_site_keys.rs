@@ -172,50 +172,47 @@ fn cell_bench_call_sites_replay_matching_keys_and_refuse_moved_step_bench_card_o
             "c"
         )
     );
+    let (lvt_card, vf_card) = (
+        model_text(b_lvt.tools()).unwrap(),
+        model_text(b_vf.tools()).unwrap(),
+    );
+    let (lvt_bsfx, vf_bsfx) = (bench_suffix(&b_lvt), bench_suffix(&b_vf));
     let sk = bsp::split_key(&b_vf, Flavor::Sram, &hm_w, sb::tmax(&hm_w)).unwrap();
     let mxk = bsp::mixed_key(&b_vf, Flavor::Sram, (&tr_w, &hm_w), sb::tmax(&hm_w)).unwrap();
-    let lvt_card = model_text(b_lvt.tools()).unwrap();
-    let vf_card = model_text(b_vf.tools()).unwrap();
+    let (tr_ck, hm_ck) = (
+        bm::card_key_on(Flavor::Sram, &tr_w, &vf_card),
+        bm::card_key_on(Flavor::Sram, &hm_w, &vf_card),
+    );
+    assert_eq!(mxk, format!("split rail {tr_ck} gates {hm_ck}{vf_bsfx}"));
+    assert_eq!(
+        bsp::mixed_key(&b_vf, Flavor::Sram, (&hm_w, &tr_w), sb::tmax(&hm_w)).unwrap(),
+        format!("split rail {hm_ck} gates {tr_ck}{vf_bsfx}")
+    );
     let fake_sk = format!(
         "split {}",
-        bm::card_key_at(
-            Flavor::Sram,
-            &hm_w,
-            sb::tmax(&hm_w),
-            &bench_suffix(&b_lvt),
-            &lvt_card
-        )
+        bm::card_key_at(Flavor::Sram, &hm_w, sb::tmax(&hm_w), &lvt_bsfx, &lvt_card)
     );
-    let fake_mxk = format!(
-        "split rail {} gates {}{}",
+    let (lvt_tr_ck, lvt_hm_ck) = (
         bm::card_key_on(Flavor::Sram, &tr_w, &lvt_card),
         bm::card_key_on(Flavor::Sram, &hm_w, &lvt_card),
-        bench_suffix(&b_lvt)
     );
+    let fake_mxk = format!("split rail {lvt_tr_ck} gates {lvt_hm_ck}{lvt_bsfx}");
     let step400 = Step::trap(400);
     let step_ok_k = format!(
-        "split {} rail {} gates {}",
-        step400.key(),
-        bm::card_key_on(Flavor::Sram, &hm_w, &vf_card),
-        bm::card_key_on(Flavor::Sram, &hm_w, &vf_card)
+        "split {} rail {hm_ck} gates {hm_ck}{vf_bsfx}",
+        step400.key()
     );
     let fake_step_k = format!(
-        "split {} rail {} gates {}",
-        step400.key(),
-        bm::card_key_on(Flavor::Sram, &hm_w, &lvt_card),
-        bm::card_key_on(Flavor::Sram, &hm_w, &lvt_card)
+        "split {} rail {lvt_hm_ck} gates {lvt_hm_ck}{lvt_bsfx}",
+        step400.key()
     );
     let steady_ok_k = format!(
-        "cycles after 1 {} rail {} gates {}",
-        step400.key(),
-        bm::card_key_on(Flavor::Sram, &hm_w, &vf_card),
-        bm::card_key_on(Flavor::Sram, &hm_w, &vf_card)
+        "cycles after 1 {} rail {hm_ck} gates {hm_ck}{vf_bsfx}",
+        step400.key()
     );
     let fake_steady_k = format!(
-        "cycles after 1 {} rail {} gates {}",
-        step400.key(),
-        bm::card_key_on(Flavor::Sram, &hm_w, &lvt_card),
-        bm::card_key_on(Flavor::Sram, &hm_w, &lvt_card)
+        "cycles after 1 {} rail {lvt_hm_ck} gates {lvt_hm_ck}{lvt_bsfx}",
+        step400.key()
     );
     let sp_val = sample_cell_split();
     let mut step_vec = sp_val.to_vec();
@@ -256,11 +253,31 @@ fn cell_bench_call_sites_replay_matching_keys_and_refuse_moved_step_bench_card_o
         bsp::measure_mixed(&b_same, Flavor::Sram, &store, (&tr_w, &hm_w)).unwrap(),
         sp_val
     );
+    assert!(bank_step::measure(&b_same, Flavor::Sram, &store, (&hm_w, &hm_w), step400).is_ok());
+    assert!(
+        bank_steady::measure_cycles(&b_same, Flavor::Sram, &store, (&hm_w, &hm_w), (step400, 1))
+            .is_ok()
+    );
     for wrong in [&b_load, &b_hot, &b_osdi, &b_card, &b_lvt, &b_s2] {
         assert!(bsp::measure(wrong, Flavor::Sram, &store, &hm_w).is_err());
         assert!(bsp::measure_mixed(wrong, Flavor::Sram, &store, (&tr_w, &hm_w)).is_err());
+        assert!(bank_step::measure(wrong, Flavor::Sram, &store, (&hm_w, &hm_w), step400).is_err());
+        assert!(
+            bank_steady::measure_cycles(wrong, Flavor::Sram, &store, (&hm_w, &hm_w), (step400, 1))
+                .is_err()
+        );
     }
-    assert!(bsp::measure_at(&b_vf, Flavor::Sram, &store, &hm_w, 0.5 * sb::tmax(&hm_w)).is_err());
+    assert_ne!(sb::tmax_suffix(1e-12, 1e-12 * (1.0 + 1e-6)), "");
+    assert_ne!(
+        sb::flat_suffix(&Timing {
+            flat: (0.25 + 1e-6) * tr_w.ramp,
+            ..tr_w
+        }),
+        ""
+    );
+    for m in [0.5, 1.0 + 1e-6] {
+        assert!(bsp::measure_at(&b_vf, Flavor::Sram, &store, &hm_w, m * sb::tmax(&hm_w)).is_err());
+    }
     assert!(
         bsp::measure_mixed_at(
             &b_vf,
@@ -268,26 +285,6 @@ fn cell_bench_call_sites_replay_matching_keys_and_refuse_moved_step_bench_card_o
             &store,
             (&tr_w, &hm_w),
             0.5 * sb::tmax(&hm_w)
-        )
-        .is_err()
-    );
-    assert!(
-        bank_step::measure(
-            &b_lvt,
-            Flavor::Sram,
-            &store,
-            (&hm_w, &hm_w),
-            Step::trap(400)
-        )
-        .is_err()
-    );
-    assert!(
-        bank_steady::measure_cycles(
-            &b_lvt,
-            Flavor::Sram,
-            &store,
-            (&hm_w, &hm_w),
-            (Step::trap(400), 1)
         )
         .is_err()
     );
@@ -303,6 +300,24 @@ fn cell_bench_call_sites_replay_matching_keys_and_refuse_moved_step_bench_card_o
     };
     let vk = job_ok.key();
     assert_eq!(vk, "vf buffer SRAM TT 25 0.6 1e-7 N=9");
+    assert_eq!(
+        vfr::key(
+            Cell::Buffer,
+            Flavor::Sram,
+            Cond::TYPICAL,
+            &tr_w.with_shape(Shape::FlatTopSine)
+        ),
+        "vf buffer SRAM TT 25 0.6 1e-7 sine"
+    );
+    assert_eq!(
+        vfr::key(
+            Cell::Buffer,
+            Flavor::Sram,
+            Cond::TYPICAL,
+            &tr_w.with_shape(Shape::Harmonic(Bank::lanczos(9)))
+        ),
+        "vf buffer SRAM TT 25 0.6 1e-7 N=9 Lanczos"
+    );
     vfc.outcome(&vk, || Ok(sample_outcome())).unwrap();
     vfc.numbers(&format!("window {vk}"), || Ok(vec![0.01]))
         .unwrap();

@@ -49,7 +49,8 @@ it).
 | `llvm_lex` | LLVM's lexer of one line, each token printed and as a shape; names `[-$._A-Za-z0-9]` only; total over any text (#503, #509) |
 | `llvm_gate`, `llvm_gate_define`, `llvm_gate_int`, `llvm_gate_mem`, `llvm_gate_flow` | The allow list of every function the checker reads: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens; written apart from the lifter's `gate` (#503, #509) |
 | `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
-| `llvm_gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and attribute group (#509, #577), and each `#dbg_*` record's `!DILocalVariable` and `!DILocation` metadata nodes (#577, #582) |
+| `llvm_gate_module` | The module lines a function depends on: each table's and panic-argument's global definition (#509, #584) and each `#dbg_*` record's `!DILocalVariable` and `!DILocation` metadata nodes (#577, #582) |
+| `llvm_gate_decl` | Each `@llvm.*` intrinsic, `@rust_eh_personality`, and panic `declare` a function depends on, and each `attributes #N` group and owner rule (#509, #577, #583); written apart from the lifter's `gate_decl` |
 | `llvm_gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes); written apart from the lifter's `gate_names` |
 | `llvm_gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block; written apart from the lifter's `gate_phi` |
 | `llvm_target` | The checker's targets (#511), apart from the lifter's: x86-64 and RV32IM, a module's target from its one layout line (a triple, when there is one, the same target's), and from it the `usize` type of a slice length, a panic's index, a `getelementptr` index and a copy's length and intrinsic; both little-endian |
@@ -4118,6 +4119,28 @@ Slice of #51 (#498's follow-up). Three items of #500.
   Tests: `tests/certs/names.rs` (the near misses of
   `recant-lift/tests/support/names_ir.rs`, the agreements, and the
   ill-typed `crc32_step` with no lift and no certificate).
+- **Intrinsic and personality `declare`s and `attributes #N` groups
+  (`llvm_gate_decl`, `llvm_gate_module`, `llvm_gate_text`, `llvm_lex`,
+  #583, trusted).** `llvm_lex` reads `...` and glues `:` after
+  `memory(...)` location words; `llvm_gate_decl` indexes module lines
+  once by canonical key (`#591`) and checks exact rustc `declare`
+  shapes for every `@llvm.*` intrinsic a gated function calls,
+  x86-64 `@rust_eh_personality` when `define` names it, and panic
+  callees, plus every `attributes #N` group named by those `declare`s,
+  `define`, or panic call sites: non-empty ordered group body
+  (refusing `memory(none, ...)`), effective `argmem`
+  `write`/`readwrite` when `define` has a `writable` parameter, and
+  only the target's narrow panic attribute set on panic callees and
+  panic call sites (refusing `willreturn`, `speculatable`, and
+  `memory(...)`), closing `B4` and `B5` and leaving `0` deferred Class
+  B causes in `tests/oracle/aimed_known.rs`. Trusted lines
+  (`scripts/lint/size.py`): `llvm_gate_decl.rs` 397 (new),
+  `llvm_gate_module.rs` 328 to 234 (-94), `llvm_gate_text.rs` 285 to
+  290 (+5), `llvm_lex.rs` 134 to 135 (+1), `lib.rs` 151 to 152 (+1):
+  310 net trusted lines added. Tests: `tests/certs/grammar.rs`,
+  `tests/oracle/aimed.rs`, `tests/oracle/aimed_known.rs`,
+  `tests/oracle/aimed_small.rs`,
+  `recant-lift/tests/support/aimed_decl_ir.rs`.
 - **Canonical top-level entity names for `TWICE` (`llvm_gate_text`,
   `llvm_lex_line`, #591, trusted).** `llvm_lex_line` refuses empty quoted `@""`
   names and `\00` NUL escapes inside quoted `@`/`%` names; `entity`

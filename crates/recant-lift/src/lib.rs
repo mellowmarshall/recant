@@ -8,6 +8,7 @@ pub mod embed;
 pub mod error;
 pub(crate) mod gate;
 pub(crate) mod gate_construct;
+pub(crate) mod gate_decl;
 pub(crate) mod gate_define;
 pub(crate) mod gate_flow;
 pub(crate) mod gate_int;

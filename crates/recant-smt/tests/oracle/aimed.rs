@@ -137,6 +137,25 @@ fn owner(lines: &[&str], l: &str, funs: &[Fun], fs: &BTreeSet<usize>) -> String 
                 k.insert(callee(d));
             }
         }
+        let has_g = |x: &str| {
+            x.rsplit(')')
+                .next()
+                .unwrap_or("")
+                .split(' ')
+                .any(|w| w == g)
+        };
+        for &fi in fs {
+            let (start, end) = funs[fi].span;
+            if has_g(lines[start]) {
+                k.insert("define");
+            }
+            if lines[start + 1..=end]
+                .iter()
+                .any(|x| aimed_edits::production(x) == "panic" && has_g(x))
+            {
+                k.insert("panic-call");
+            }
+        }
         return format!("of {}", k.into_iter().collect::<Vec<_>>().join("+"));
     }
     if l.starts_with('@') {

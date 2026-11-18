@@ -31,7 +31,8 @@ includes it).
 | `lex` | LLVM's lexer of one line: names (`[-$._A-Za-z0-9]` only), labels, metadata, attribute groups, debug records, integers, words, strings, punctuation; total over any text (#503, #509) |
 | `gate`, `gate_define`, `gate_int`, `gate_mem`, `gate_flow` | The allow list of every function the reader takes: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens (#503, #509) |
 | `gate_text` | The module's text before any reading: bytes `\n` and ` `–`~` only, no string open at a newline, every line of an allowed kind (module level and body), exactly one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
-| `gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and its attribute group (#509, #577), and each `#dbg_*` record's `!DILocalVariable` and `!DILocation` metadata nodes (#577, #582) |
+| `gate_module` | The module lines a function depends on: each table's and panic-argument's global definition (#509, #584) and each `#dbg_*` record's `!DILocalVariable` and `!DILocation` metadata nodes (#577, #582) |
+| `gate_decl` | Each `@llvm.*` intrinsic, `@rust_eh_personality`, and panic `declare` a function depends on, and each `attributes #N` group and owner rule (#509, #577, #583) |
 | `gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes) |
 | `gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block |
 | `target` | The targets the lifter reads (#511): x86-64 and RV32IM; a module's target from its one data layout line (its triple, when it has one, the same target's), and from the target every width that follows from the pointer (a `usize`, a `getelementptr` index, a copy's length and intrinsic name); both little-endian |
@@ -306,6 +307,25 @@ read-only `&[T]` parameters (`Slice`, #471).
   function's result type (the reader's own signature rule refuses `ret
   i8` in an `i32` function). recant-smt's `llvm_gate_names` is the same
   rule, written apart. Near misses: `tests/support/names_ir.rs`.
+- **Intrinsic and personality `declare`s and `attributes #N` groups
+  (#583, `src/gate_decl.rs`, `src/gate_text.rs`, `src/lex.rs`).**
+  `lex` reads `...` and glues `:` after `memory(...)` location words;
+  `gate_decl` checks exact rustc `declare` shapes for every `@llvm.*`
+  intrinsic a gated function calls (`assume`, `noalias` scope,
+  `lifetime.{start,end}.p0` with `captures(none)`, target `memcpy`,
+  matching-width `scmp.iK.iK` returning `range(iK -1, 2) iK`, and 9
+  intrinsics at `i8`/`i16`/`i32`/`i64`), `@rust_eh_personality` on
+  x86-64 when `define` names it, and panic callees, matched by
+  canonical `@name` (`#591`). Every `attributes #N` group named by
+  those `declare`s, `define`, or panic call sites must have a
+  non-empty ordered attribute body (refusing `memory(none, ...)`),
+  effective `argmem` `write`/`readwrite` when `define` has a
+  `writable` parameter, and only the target's narrow panic attribute
+  words on panic callees and panic call sites (refusing `willreturn`,
+  `speculatable`, and `memory(...)`). `recant-smt`'s `llvm_gate_decl`
+  enforces the same rules, written apart
+  (`tests/support/aimed_decl_ir.rs`, `tests/grammar.rs`,
+  `tests/llvm_as.rs`).
 - **Canonical top-level entity names for `TWICE` (#591, `src/gate_text.rs`,
   `src/lex_line.rs`).** `lex_line` refuses empty quoted `@""` names
   (which LLVM numbers as `@0`) and `\00` NUL escapes inside quoted `@`/`%`

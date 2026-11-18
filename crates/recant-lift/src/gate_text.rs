@@ -245,6 +245,17 @@ fn entity(t: &[T], l: &str) -> Option<(&'static str, Option<String>)> {
     }
 }
 
+/// Whether module line `l` defines entity `want_raw` of kind `want_kind` (`#583`, `#591`).
+pub(crate) fn module_def_is(l: &str, want_kind: &str, want_raw: &str) -> bool {
+    let Some(t) = (!l.starts_with(' '))
+        .then(|| line(uncommented(l), false).ok())
+        .flatten()
+    else {
+        return false;
+    };
+    matches!(entity(&t, l), Some((k, Some(n))) if k == want_kind && canon_entity(&n) == canon_entity(want_raw))
+}
+
 /// LLVM IR text that has passed the module-text gate ([`gate`]): its
 /// bytes, strings, line kinds, target data layout, optional matching triple
 /// and unique top-level names are checked.

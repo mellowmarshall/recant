@@ -5,9 +5,9 @@
 //! whole, and LLVM's printing of its tokens ([`check`]): the definition
 //! of each global a `getelementptr` or a copy reads (a table), the
 //! definition of each panic-argument global (`global` or `panic_location`
-//! plus its referenced `@f` file global, #584), the `declare` of each
-//! function a panic calls and the attribute group that `declare` names
-//! (its `noreturn`), and each `#dbg_*` record's `!DILocalVariable` and
+//! plus its referenced `@f` file global, #584), each `declare` and
+//! `attributes #N` group a function or call depends on (`crate::gate_decl`,
+//! #583), and each `#dbg_*` record's `!DILocalVariable` and
 //! `!DILocation` metadata nodes (#577, #582). The data layout line is checked by
 //! `crate::gate_text` for every function. A `declare` and an attribute
 //! group take the module's target's own shapes (#511: `dso_local`, its
@@ -23,8 +23,8 @@ use crate::target::Target;
 pub(crate) const MODULE: [crate::gate::Production; 5] = [
     ("global", false, global),
     ("panic_location", false, panic_location),
-    ("declare", false, declare),
-    ("attributes", false, attributes),
+    ("declare", false, crate::gate_decl::declare),
+    ("attributes", false, crate::gate_decl::attributes),
     ("datalayout", false, datalayout),
 ];
 
@@ -126,100 +126,6 @@ fn panic_location(c: &mut Cur) -> bool {
     bytes.is_some() && bytes == n1 && c.p('}') && c.p('>') && c.p(',') && c.w("align") && c.pow2()
 }
 
-/// A `declare` parameter: `IX noundef` (`IX` the target's index type),
-/// `ptr noundef nonnull`, or `ptr noalias nofree noundef [nonnull]
-/// readonly [align N] captures(address, read_provenance)
-/// [dereferenceable(N)]`.
-fn declared(c: &mut Cur) -> bool {
-    c.attempt(|c| c.index() && c.w("noundef"))
-        || c.attempt(|c| c.w("ptr noundef nonnull"))
-        || c.attempt(|c| {
-            c.w("ptr noalias nofree noundef")
-                && c.opt("nonnull")
-                && c.w("readonly")
-                && {
-                    c.attempt(|c| c.w("align") && c.pow2());
-                    c.w("captures")
-                }
-                && c.p('(')
-                && c.w("address")
-                && c.p(',')
-                && c.w("read_provenance")
-                && c.p(')')
-                && {
-                    c.attempt(|c| c.wn("dereferenceable"));
-                    true
-                }
-        })
-}
-
-/// `declare void @f(P, ...) unnamed_addr #N`; `declare dso_local void`
-/// on RV32IM.
-fn declare(c: &mut Cur) -> bool {
-    let local = |c: &mut Cur| c.target != Target::Riscv32 || c.w("dso_local");
-    let params = c.w("declare")
-        && local(c)
-        && c.w("void")
-        && c.global()
-        && c.p('(')
-        && (c.p(')') || {
-            let mut more = declared(c);
-            while more && c.p(',') {
-                more = declared(c);
-            }
-            more && c.p(')')
-        });
-    params && c.w("unnamed_addr") && c.next(|t| matches!(t, Tok::Group(_)))
-}
-
-/// The words of an attribute group on `target`, in the order LLVM prints
-/// them.
-fn group_words(target: Target) -> &'static [&'static str] {
-    match target {
-        Target::X86_64 => &[
-            "cold",
-            "minsize",
-            "noinline",
-            "noreturn",
-            "nonlazybind",
-            "optsize",
-            "uwtable",
-        ],
-        Target::Riscv32 => &[
-            "cold", "minsize", "noinline", "noreturn", "nounwind", "optsize",
-        ],
-    }
-}
-
-/// The string attributes of an attribute group on `target`, in order.
-fn group_strings(target: Target) -> [(&'static str, &'static str); 2] {
-    match target {
-        Target::X86_64 => [("probe-stack", "inline-asm"), ("target-cpu", "x86-64")],
-        Target::Riscv32 => [
-            ("target-cpu", "generic-rv32"),
-            ("target-features", "+m,+forced-atomics"),
-        ],
-    }
-}
-
-/// `attributes #N = { words "k"="v" ... }`.
-fn attributes(c: &mut Cur) -> bool {
-    let head = c.w("attributes") && c.next(|t| matches!(t, Tok::Group(_))) && c.p('=') && c.p('{');
-    head && {
-        for w in group_words(c.target) {
-            c.opt(w);
-        }
-        for (k, v) in group_strings(c.target) {
-            c.attempt(|c| {
-                c.next(|t| *t == Tok::Str(k.into()))
-                    && c.p('=')
-                    && c.next(|t| *t == Tok::Str(v.into()))
-            });
-        }
-        c.p('}')
-    }
-}
-
 /// `target datalayout = "..."`, rustc's layout of the module's target.
 fn datalayout(c: &mut Cur) -> bool {
     let layout = c.target.layout();
@@ -267,7 +173,6 @@ pub(crate) fn check(
     target: Target,
 ) -> Result<(), (usize, String)> {
     let mut tables: Vec<&str> = Vec::new();
-    let mut callees: Vec<&str> = Vec::new();
     let mut panic_globals: Vec<(usize, &str)> = Vec::new();
     let mut debug_metas: Vec<(usize, &str, &str)> = Vec::new();
     for (k, (p, toks)) in gated.iter().enumerate() {
@@ -279,10 +184,7 @@ pub(crate) fn check(
         match *p {
             "getelementptr" | "memcpy" => tables.extend(globals.filter(named)),
             "panic" => {
-                if let Some(c) = globals.next() {
-                    if named(&c) {
-                        callees.push(c);
-                    }
+                if globals.next().is_some() {
                     panic_globals.extend(globals.map(|g| (first + k, g)));
                 }
             }
@@ -391,25 +293,5 @@ pub(crate) fn check(
             }
         }
     }
-    for f in &callees {
-        let pick = |l: &str| l.starts_with("declare ") && l.contains(f);
-        each("declare", &pick, &format!("the declaration of `@{f}`"))?;
-        for (_, l) in lines.iter().enumerate().filter(|(_, l)| pick(l)) {
-            let groups = l.rsplit(')').next().unwrap_or_default().split_whitespace();
-            for g in groups.filter(|g| g.starts_with('#')) {
-                let named = |a: &str| {
-                    a.starts_with("attributes ")
-                        && a.match_indices(g).any(|(i, _)| {
-                            !a[i + g.len()..].starts_with(|d: char| d.is_ascii_digit())
-                        })
-                };
-                each(
-                    "attributes",
-                    &named,
-                    &format!("the attribute group `{g}` of `@{f}`"),
-                )?;
-            }
-        }
-    }
-    Ok(())
+    crate::gate_decl::check(&lines, first, gated, target, &MODULE)
 }

@@ -6,11 +6,11 @@
 //! [`MODULE`] whole, printed as LLVM prints it ([`check`]): the definition
 //! of each global a `getelementptr` or a copy reads, the definition of each
 //! panic-argument global (`global` or `panic_location` plus its `@f` file
-//! global, #584), the `declare` of each function a panic calls, each attribute
-//! group that `declare` names, and each `#dbg_*` record's `!DILocalVariable`
+//! global, #584), each `declare` and `attributes #N` group a function or call
+//! depends on (`crate::llvm_gate_decl`, #583), and each `#dbg_*` record's `!DILocalVariable`
 //! and `!DILocation` metadata nodes (#577, #582).
 
-use crate::llvm_gate::{Production, lit, matched, nat, one, opt, pow2, whole};
+use crate::llvm_gate::{Production, lit, matched, nat, one, pow2, whole};
 use crate::llvm_lex::Token;
 use crate::llvm_target::Target;
 
@@ -18,8 +18,8 @@ use crate::llvm_target::Target;
 pub(crate) const MODULE: [Production; 5] = [
     ("global", false, global),
     ("panic_location", false, panic_location),
-    ("declare", false, declare),
-    ("attributes", false, attributes),
+    ("declare", false, crate::llvm_gate_decl::declare),
+    ("attributes", false, crate::llvm_gate_decl::attributes),
     ("datalayout", false, datalayout),
 ];
 
@@ -105,89 +105,6 @@ fn panic_location(t: &[&str], _target: Target) -> bool {
     whole(read())
 }
 
-/// A `declare` parameter (a panic argument with no value; a `usize` of
-/// the target's width, #511).
-fn declared<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
-    let usize_arg = format!("{} noundef", target.usize_type());
-    if let Some(rest) = lit(t, &usize_arg).or_else(|| lit(t, "ptr noundef nonnull")) {
-        return Some(rest);
-    }
-    let t = lit(
-        opt(lit(t, "ptr noalias nofree noundef")?, "nonnull"),
-        "readonly",
-    )?;
-    let t = lit(t, "align").and_then(|r| one(r, pow2)).unwrap_or(t);
-    let t = lit(t, "captures ( address , read_provenance )")?;
-    Some(
-        lit(t, "dereferenceable (")
-            .and_then(|r| lit(one(r, nat)?, ")"))
-            .unwrap_or(t),
-    )
-}
-
-/// `declare void @f(P, ...) unnamed_addr #N` (`declare dso_local void`
-/// on RV32IM, #511).
-fn declare(t: &[&str], target: Target) -> bool {
-    let head = match target {
-        Target::X86_64 => "declare void",
-        Target::Riscv32 => "declare dso_local void",
-    };
-    let read = || {
-        let mut t = lit(one(lit(t, head)?, crate::llvm_gate::global)?, "(")?;
-        if let Some(rest) = lit(t, ")") {
-            t = rest;
-        } else {
-            t = declared(t, target)?;
-            while let Some(rest) = lit(t, ",") {
-                t = declared(rest, target)?;
-            }
-            t = lit(t, ")")?;
-        }
-        one(lit(t, "unnamed_addr")?, crate::llvm_gate::group)
-    };
-    whole(read())
-}
-
-/// An attribute group's words and string attributes on x86-64, in LLVM's
-/// order.
-const GROUP_X86_64: [&str; 9] = [
-    "cold",
-    "minsize",
-    "noinline",
-    "noreturn",
-    "nonlazybind",
-    "optsize",
-    "uwtable",
-    "\"probe-stack\" = \"inline-asm\"",
-    "\"target-cpu\" = \"x86-64\"",
-];
-
-/// The same on RV32IM (#511): `nounwind` (its panics abort), its own CPU
-/// and features.
-const GROUP_RISCV32: [&str; 8] = [
-    "cold",
-    "minsize",
-    "noinline",
-    "noreturn",
-    "nounwind",
-    "optsize",
-    "\"target-cpu\" = \"generic-rv32\"",
-    "\"target-features\" = \"+m,+forced-atomics\"",
-];
-
-/// `attributes #N = { words "k"="v" ... }`, the module's target's.
-fn attributes(t: &[&str], target: Target) -> bool {
-    let group: &[&str] = match target {
-        Target::X86_64 => &GROUP_X86_64,
-        Target::Riscv32 => &GROUP_RISCV32,
-    };
-    let read = || {
-        let t = lit(one(lit(t, "attributes")?, crate::llvm_gate::group)?, "= {")?;
-        lit(group.iter().fold(t, |t, g| opt(t, g)), "}")
-    };
-    whole(read())
-}
-
 /// `target datalayout = "..."`, the module's target's layout.
 fn datalayout(t: &[&str], target: Target) -> bool {
     let quoted = format!("\"{}\"", target.layout());
@@ -250,17 +167,14 @@ pub(crate) fn check(
     target: Target,
 ) -> Result<(), String> {
     let named = |g: &str| !g.starts_with("llvm.") && g != "rust_eh_personality";
-    let (mut tables, mut callees) = (Vec::new(), Vec::new());
+    let mut tables = Vec::new();
     let (mut panic_globals, mut debug_metas) = (Vec::new(), Vec::new());
     for (k, (p, toks)) in read.iter().enumerate() {
         let mut globals = toks.iter().filter_map(|t| t.0.strip_prefix('@'));
         match *p {
             "getelementptr" | "memcpy" => tables.extend(globals.filter(|g| named(g))),
             "panic" => {
-                if let Some(c) = globals.next() {
-                    if named(c) {
-                        callees.push(c);
-                    }
+                if globals.next().is_some() {
                     panic_globals.extend(globals.map(|g| (first + k, g)));
                 }
             }
@@ -352,27 +266,5 @@ pub(crate) fn check(
             }
         }
     }
-    for f in &callees {
-        let pick = |l: &str| l.starts_with("declare ") && l.contains(f);
-        each(
-            (&lines, target),
-            &pick,
-            "declare",
-            &format!("the declaration of `@{f}`"),
-        )?;
-        for l in lines.iter().filter(|l| pick(l)) {
-            let after = l.rsplit(')').next().unwrap_or_default();
-            for g in after.split_whitespace().filter(|g| g.starts_with('#')) {
-                let group = |a: &str| {
-                    a.starts_with("attributes ")
-                        && a.match_indices(g).any(|(i, _)| {
-                            !a[i + g.len()..].starts_with(|d: char| d.is_ascii_digit())
-                        })
-                };
-                let what = format!("the attribute group `{g}` of `@{f}`");
-                each((&lines, target), &group, "attributes", &what)?;
-            }
-        }
-    }
-    Ok(())
+    crate::llvm_gate_decl::check(&lines, first, read, target, &MODULE)
 }

@@ -147,7 +147,7 @@ fn another(t: &[Tok], k: usize, from: usize) -> bool {
 /// LLVM's symbol key for a top-level name token `tok` (#591): numbered `@N`
 /// carries tag `b'N'` (distinct from named `@"N"`), while quoted `@"..."`
 /// unescapes `\\` and `\HH` hex pairs to match unquoted `@...`.
-fn symbol_key(tok: &str) -> Vec<u8> {
+pub(crate) fn symbol_key(tok: &str) -> Vec<u8> {
     let kind = tok.as_bytes()[0];
     let rest = &tok[1..];
     let Some(quoted) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
@@ -213,6 +213,13 @@ fn entity<'a>(t: &[Tok<'a>]) -> Option<(&'static str, Option<&'a str>)> {
         },
         _ => None,
     }
+}
+
+/// `(kind, symbol_key)` of a named module-level line (`#583`, `#591`).
+pub(crate) fn module_key(l: &str) -> Option<(&'static str, Vec<u8>)> {
+    let t = (!l.starts_with(' ')).then(|| tokens(code(l), false).ok())??;
+    let (kind, name) = entity(&t)?;
+    Some((kind, symbol_key(name?)))
 }
 
 /// LLVM IR text that has passed the checker's module-text gate ([`gate`]):

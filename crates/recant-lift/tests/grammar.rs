@@ -10,6 +10,10 @@
 mod aimed_decl_ir;
 #[path = "support/aimed_ir.rs"]
 mod aimed_ir;
+#[path = "support/aimed_meta_di_ir.rs"]
+mod aimed_meta_di_ir;
+#[path = "support/aimed_meta_ir.rs"]
+mod aimed_meta_ir;
 #[path = "support/edit.rs"]
 mod edit;
 #[path = "support/grammar_ir.rs"]
@@ -253,6 +257,38 @@ fn aimed_decl_and_attr_near_misses_are_refused() {
     assert_eq!(oks.len(), 4);
     for ok in oks {
         let sym = symbol(ir, ok.at);
+        assert!(lift(&ok.ir, &sym).is_ok(), "{}", ok.what);
+    }
+}
+
+#[test]
+fn aimed_meta_near_misses_are_refused() {
+    let ir = ir::ir_host();
+    let dbg = ir::ir_host_dbg();
+    let misses = aimed_meta_ir::near_misses(ir);
+    assert_eq!(misses.len(), 44);
+    for nm in misses {
+        let sym = symbol(ir, nm.at);
+        match lift(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e) => assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    let misses_dbg = aimed_meta_di_ir::near_misses_dbg(dbg);
+    assert_eq!(misses_dbg.len(), 29);
+    for nm in misses_dbg {
+        let sym = symbol(dbg, nm.at);
+        match lift(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e) => assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    for ok in aimed_meta_ir::agreements(ir) {
+        let sym = symbol(ir, ok.at);
+        assert!(lift(&ok.ir, &sym).is_ok(), "{}", ok.what);
+    }
+    for ok in aimed_meta_di_ir::agreements_dbg(dbg) {
+        let sym = symbol(dbg, ok.at);
         assert!(lift(&ok.ir, &sym).is_ok(), "{}", ok.what);
     }
 }

@@ -31,8 +31,9 @@ includes it).
 | `lex` | LLVM's lexer of one line: names (`[-$._A-Za-z0-9]` only), labels, metadata, attribute groups, debug records, integers, words, strings, punctuation; total over any text (#503, #509) |
 | `gate`, `gate_define`, `gate_int`, `gate_mem`, `gate_flow` | The allow list of every function the reader takes: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens (#503, #509) |
 | `gate_text` | The module's text before any reading: bytes `\n` and ` `–`~` only, no string open at a newline, every line of an allowed kind (module level and body), exactly one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
-| `gate_module` | The module lines a function depends on: each table's and panic-argument's global definition (#509, #584) and each `#dbg_*` record's `!DILocalVariable` and `!DILocation` metadata nodes (#577, #582) |
+| `gate_module` | The module lines a function depends on: each table's and panic-argument's global definition (#509, #584) |
 | `gate_decl` | Each `@llvm.*` intrinsic, `@rust_eh_personality`, and panic `declare` a function depends on, and each `attributes #N` group and owner rule (#509, #577, #583) |
+| `gate_meta`, `gate_meta_di` | Metadata attachments on `define`, globals, and body lines, tuple and `!DILocalVariable`/`!DILocation` node schemas, and transitive `!N` definitions (#582, #594) |
 | `gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes) |
 | `gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block |
 | `target` | The targets the lifter reads (#511): x86-64 and RV32IM; a module's target from its one data layout line (its triple, when it has one, the same target's), and from the target every width that follows from the pointer (a `usize`, a `getelementptr` index, a copy's length and intrinsic name); both little-endian |
@@ -307,6 +308,33 @@ read-only `&[T]` parameters (`Slice`, #471).
   function's result type (the reader's own signature rule refuses `ret
   i8` in an `i32` function). recant-smt's `llvm_gate_names` is the same
   rule, written apart. Near misses: `tests/support/names_ir.rs`.
+- **Metadata attachments, node schemas, and transitive `!N` definitions
+  (#594, `src/gate_meta.rs`, `src/gate_meta_di.rs`, `src/gate_decl.rs`,
+  `src/gate_module.rs`, `src/lex_line.rs`).** `lex_line` refuses empty
+  quoted `%""` module-wide (`a `%` with no name`); `gate_decl` and
+  `gate_module` wrap multi-token `||` alternatives in `c.attempt(...)`
+  (#598) and refuse trailing `, !...` on `declare` and `attributes`
+  lines (`gate_meta` refuses trailing `, !...` on `#dbg_*` lines).
+  `gate_meta` checks ordered non-duplicate attachments on `define`
+  (`!dbg` -> `distinct !DISubprogram`, `!guid` -> `!{i64 <sint64>}`),
+  module globals (`!dbg` -> `!DIGlobalVariableExpression`, `!guid` ->
+  `!{i64 <sint64>}`), and body lines (`!dbg` -> `!DILocation`, `!prof`
+  -> `branch_weights` tuple with optional `!"expected"` on `select` and
+  conditional `br i1`, `!llvm.loop` -> self-referential `distinct !{!N,
+  ...}` on `br`, `!alias.scope` and `!noalias` -> scope lists over
+  `distinct` scope/domain tuples on memory/call/intrinsic ops, and
+  `!noundef` -> `!{}` on `load`, plus single-scope lists on
+  `noalias.scope.decl`). `gate_meta_di` checks ordered non-duplicate
+  field schemas and integer bounds on `!DILocalVariable` (and inline or
+  numbered `!DIBasicType`) and `!DILocation` (walking `inlinedAt` chains
+  with cycle rejection), both at `#dbg_*` / `!dbg` sites and across all
+  transitively reached metadata definitions, and requires every reached
+  numbered `!N` to have a module definition. `recant-smt`'s
+  `llvm_gate_meta` and `llvm_gate_meta_di` enforce the same rules,
+  written apart (`tests/support/aimed_meta_ir.rs`,
+  `tests/support/aimed_meta_body_ir.rs`,
+  `tests/support/aimed_meta_di_ir.rs`, `tests/grammar.rs`,
+  `tests/llvm_as.rs`).
 - **Intrinsic and personality `declare`s and `attributes #N` groups
   (#583, `src/gate_decl.rs`, `src/gate_text.rs`, `src/lex.rs`).**
   `lex` reads `...` and glues `:` after `memory(...)` location words;
@@ -340,7 +368,8 @@ read-only `&[T]` parameters (`Slice`, #471).
   record's variable metadata token (`arg 1`) must resolve to a module
   `!DILocalVariable(...)` node (optional `distinct`), and its location metadata
   token (`arg 3`) must resolve to a `!DILocation(...)` node (optional
-  `distinct`), each with a non-empty balanced `(...)` body (its inner fields are not checked) and nothing outside
+  `distinct`), each with a non-empty balanced `(...)` body (its inner
+  fields are checked by #594) and nothing outside
   comments after `)`, refusing swapped or wrong metadata kinds (`the debug
   record metadata `!N` is not a `!DILocalVariable`` / ``!DILocation``).
   `recant-smt`'s `llvm_gate_module` enforces the same rule, written apart

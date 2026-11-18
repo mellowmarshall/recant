@@ -154,31 +154,32 @@ pub(crate) fn declare(c: &mut Cur) -> bool {
         && (c.attempt(intrinsic_declare)
             || c.attempt(|c| {
                 c.target == Target::X86_64
-                    && ((c.w("i32")
-                        && c.global_is("rust_eh_personality")
-                        && c.p('(')
-                        && c.w("...")
-                        && c.p(')'))
-                        || (c.w("noundef range")
-                            && c.p('(')
-                            && c.w("i32")
-                            && c.next(|t| *t == Tok::Int("0".into()))
-                            && c.p(',')
-                            && c.next(|t| *t == Tok::Int("10".into()))
-                            && c.p(')')
-                            && c.w("i32")
+                    && (c.attempt(|c| {
+                        c.w("i32")
                             && c.global_is("rust_eh_personality")
                             && c.p('(')
-                            && c.w("i32 noundef")
-                            && c.p(',')
-                            && c.w("i32 noundef")
-                            && c.p(',')
-                            && c.w("i64 noundef")
-                            && c.p(',')
-                            && c.w("ptr noundef")
-                            && c.p(',')
-                            && c.w("ptr noundef")
-                            && c.p(')')))
+                            && c.w("...")
+                            && c.p(')')
+                    }) || (c.w("noundef range")
+                        && c.p('(')
+                        && c.w("i32")
+                        && c.next(|t| *t == Tok::Int("0".into()))
+                        && c.p(',')
+                        && c.next(|t| *t == Tok::Int("10".into()))
+                        && c.p(')')
+                        && c.w("i32")
+                        && c.global_is("rust_eh_personality")
+                        && c.p('(')
+                        && c.w("i32 noundef")
+                        && c.p(',')
+                        && c.w("i32 noundef")
+                        && c.p(',')
+                        && c.w("i64 noundef")
+                        && c.p(',')
+                        && c.w("ptr noundef")
+                        && c.p(',')
+                        && c.w("ptr noundef")
+                        && c.p(')')))
                     && c.w("unnamed_addr")
                     && group(c)
             })
@@ -295,6 +296,12 @@ pub(crate) fn check(
 ) -> Result<(), (usize, String)> {
     let gate_line =
         |k: usize, raw: &str, want: &str, what: &str| -> Result<Vec<Tok>, (usize, String)> {
+            if crate::gate_meta::has_tail(raw) {
+                return Err((
+                    k + 1,
+                    format!("{what}: a metadata attachment on a `{want}` line"),
+                ));
+            }
             let t = crate::line::text(raw).map_err(|e| (k + 1, format!("{what}: {e}")))?;
             match matched(t, table, target) {
                 Ok((p, toks)) if p == want => Ok(toks),

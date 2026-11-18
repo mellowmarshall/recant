@@ -143,8 +143,8 @@ pub(crate) fn line(text: &str, indented: bool) -> Result<Vec<T>, String> {
                 if i == c.len() {
                     return Err("an unclosed quoted name".to_string());
                 }
-                if x == '@' && i == open {
-                    return Err("a `@` with no name".to_string());
+                if x != '!' && i == open {
+                    return Err(format!("a `{x}` with no name"));
                 }
                 if x != '!' {
                     let mut k = open;

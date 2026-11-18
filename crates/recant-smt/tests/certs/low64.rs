@@ -220,7 +220,7 @@ fn near_misses_of_the_phi_and_parameter_checks_are_refused_by_the_checker() {
     }
     // `%""` is no name of the alphabet: the gate refuses it by name (#509)
     let e = llvm_ir::read(&crate::support::low64_ir::unnamed(ir), &s).expect_err("unnamed");
-    assert!(e.contains("a name outside [-$._A-Za-z0-9]: `%\"\"`"), "{e}");
+    assert!(e.contains("a `%` with no name"), "{e}");
 }
 
 /// With Z3: `lift`, `lift-sim` and every `lift-struct` lemma prove; the

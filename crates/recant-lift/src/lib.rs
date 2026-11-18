@@ -13,6 +13,8 @@ pub(crate) mod gate_define;
 pub(crate) mod gate_flow;
 pub(crate) mod gate_int;
 pub(crate) mod gate_mem;
+pub(crate) mod gate_meta;
+pub(crate) mod gate_meta_di;
 pub(crate) mod gate_module;
 pub(crate) mod gate_names;
 pub(crate) mod gate_phi;

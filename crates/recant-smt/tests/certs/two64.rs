@@ -322,5 +322,6 @@ fn poison_group(f: &Func) -> Group {
 fn gated(want: &str) -> bool {
     want.starts_with("a line of no allowed shape")
         || want.starts_with("a name outside")
+        || want.starts_with("a `%` with no name")
         || want.starts_with("a local name used at another type")
 }

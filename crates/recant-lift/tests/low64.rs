@@ -278,9 +278,5 @@ fn near_misses_of_the_phi_and_parameter_checks_are_refused() {
     );
     // `%""` is no name of the alphabet: the gate refuses it by name (#509)
     let e = recant_lift::lift(&low64_ir::unnamed(ir), path).expect_err("unnamed");
-    assert!(
-        e.to_string()
-            .contains("a name outside [-$._A-Za-z0-9]: `%\"\"`"),
-        "{e}"
-    );
+    assert!(e.to_string().contains("a `%` with no name"), "{e}");
 }

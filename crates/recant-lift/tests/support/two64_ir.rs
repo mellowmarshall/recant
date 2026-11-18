@@ -122,8 +122,8 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "an unnamed add",
             add,
             "%\"\" = add i64 %acc, 16384",
-            "a name outside [-$._A-Za-z0-9]: `%\"\"`",
-            "a name outside [-$._A-Za-z0-9]: `%\"\"`",
+            "a `%` with no name",
+            "a `%` with no name",
         ),
         one(
             "ashr by 32",

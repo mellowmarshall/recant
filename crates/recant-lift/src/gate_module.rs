@@ -66,7 +66,7 @@ fn global(c: &mut Cur) -> bool {
     };
     let head = c.global()
         && c.p('=')
-        && (c.w("private unnamed_addr") || c.w(exported))
+        && (c.attempt(|c| c.w("private unnamed_addr")) || c.w(exported))
         && c.w("constant")
         && c.p('[');
     let t = c.t;
@@ -143,26 +143,6 @@ pub(crate) fn line(text: &str, want: &str, target: Target) -> Result<(), String>
     }
 }
 
-/// Is metadata definition `rhs` (uncommented, trimmed) `[distinct ]<head>(non-empty)`?
-fn di_node(rhs: &str, head: &str) -> bool {
-    let s = rhs.strip_prefix("distinct ").map_or(rhs, str::trim_start);
-    let Some(rest) = s.strip_prefix(head).and_then(|r| r.strip_prefix('(')) else {
-        return false;
-    };
-    let (mut q, mut d) = (false, 1usize);
-    rest.bytes()
-        .position(|b| {
-            match b {
-                b'"' => q = !q,
-                b'(' if !q => d += 1,
-                b')' if !q => d -= 1,
-                _ => {}
-            }
-            d == 0
-        })
-        .is_some_and(|i| !rest[..i].trim().is_empty() && i + 1 == rest.len())
-}
-
 /// The module lines function lines `gated` depend on in module `ir` of
 /// `target`, each checked ([`line`]): `Err` (the module line, 1-based, and
 /// why) at the first that is no allowed production.
@@ -174,7 +154,6 @@ pub(crate) fn check(
 ) -> Result<(), (usize, String)> {
     let mut tables: Vec<&str> = Vec::new();
     let mut panic_globals: Vec<(usize, &str)> = Vec::new();
-    let mut debug_metas: Vec<(usize, &str, &str)> = Vec::new();
     for (k, (p, toks)) in gated.iter().enumerate() {
         let mut globals = toks.iter().filter_map(|t| match t {
             Tok::Global(n) => Some(n.as_str()),
@@ -183,21 +162,8 @@ pub(crate) fn check(
         let named = |n: &&str| !n.starts_with("llvm.") && *n != "rust_eh_personality";
         match *p {
             "getelementptr" | "memcpy" => tables.extend(globals.filter(named)),
-            "panic" => {
-                if globals.next().is_some() {
-                    panic_globals.extend(globals.map(|g| (first + k, g)));
-                }
-            }
-            "debug" => {
-                let mut metas = toks.iter().filter_map(|t| match t {
-                    Tok::Meta(n) if crate::gate_define::number(n) => Some(n.as_str()),
-                    _ => None,
-                });
-                for kind in ["!DILocalVariable", "!DILocation"] {
-                    if let Some(m) = metas.next() {
-                        debug_metas.push((first + k, m, kind));
-                    }
-                }
+            "panic" if globals.next().is_some() => {
+                panic_globals.extend(globals.map(|g| (first + k, g)));
             }
             _ => {}
         }
@@ -208,12 +174,6 @@ pub(crate) fn check(
         .filter_map(|l| l.split_once(" = ").map(|(h, _)| h))
         .filter(|h| h.starts_with('@'))
         .collect();
-    let meta_defs: std::collections::HashMap<&str, &str> = lines
-        .iter()
-        .filter(|l| l.starts_with('!'))
-        .filter_map(|l| crate::gate_text::uncommented(l).split_once('='))
-        .map(|(h, r)| (h.trim_end(), r.trim()))
-        .collect();
     for &(line_no, g) in &panic_globals {
         if g.starts_with("llvm.") || !defs.contains(format!("@{g}").as_str()) {
             return Err((
@@ -222,28 +182,13 @@ pub(crate) fn check(
             ));
         }
     }
-    for (line_no, m, kind) in debug_metas {
-        match meta_defs.get(format!("!{m}").as_str()) {
-            None => {
-                return Err((
-                    line_no,
-                    format!("the debug record metadata `!{m}` has no definition in the module"),
-                ));
-            }
-            Some(rhs) if !di_node(rhs, kind) => {
-                return Err((
-                    line_no,
-                    format!("the debug record metadata `!{m}` is not a `{kind}`"),
-                ));
-            }
-            Some(_) => {}
-        }
-    }
-    let each = |want: &str, pick: &dyn Fn(&str) -> bool, what: &str| {
+    let mut global_lines: Vec<usize> = Vec::new();
+    let each = |want: &str, pick: &dyn Fn(&str) -> bool, what: &str, gl: &mut Vec<usize>| {
         for (k, l) in lines.iter().enumerate().filter(|(_, l)| pick(l)) {
             crate::line::text(l)
                 .and_then(|t| line(t, want, target))
                 .map_err(|e| (k + 1, format!("{what}: {e}")))?;
+            gl.push(k);
         }
         Ok::<(), (usize, String)>(())
     };
@@ -253,6 +198,7 @@ pub(crate) fn check(
             "global",
             &|l| l.starts_with(&head),
             &format!("the definition of `@{g}`"),
+            &mut global_lines,
         )?;
     }
     for &(_, g) in &panic_globals {
@@ -285,13 +231,16 @@ pub(crate) fn check(
                         "global",
                         &|fl| fl.starts_with(&fhead),
                         &format!("the definition of `@{f}`"),
+                        &mut global_lines,
                     )?;
                 }
                 Ok(("global", _)) => {}
                 Ok((p, _)) => return Err((k + 1, format!("{what}: unexpected `{p}`"))),
                 Err(e) => return Err((k + 1, format!("{what}: {e}"))),
             }
+            global_lines.push(k);
         }
     }
-    crate::gate_decl::check(&lines, first, gated, target, &MODULE)
+    crate::gate_decl::check(&lines, first, gated, target, &MODULE)?;
+    crate::gate_meta::check(&lines, first, gated, &global_lines)
 }

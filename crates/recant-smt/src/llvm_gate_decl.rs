@@ -364,6 +364,12 @@ pub(crate) fn check(
                     what: &str,
                     tbl: &[Production]|
      -> Result<Vec<Token>, String> {
+        if crate::llvm_gate_meta::has_tail(raw) {
+            return Err(format!(
+                "line {}: {what}: a metadata attachment on a `{want}` line",
+                idx + 1
+            ));
+        }
         match crate::llvm_tail::text(raw).and_then(|t| matched(t, tbl, target)) {
             Ok((p, toks)) if p == want => Ok(toks),
             Ok((p, _)) => Err(format!(

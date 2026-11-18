@@ -73,8 +73,8 @@ pub(crate) fn tokens(s: &str, indented: bool) -> Result<Vec<Tok<'_>>, String> {
             b'%' | b'@' | b'!' if next == Some(b'"') => {
                 let inner = &s[at + 2..];
                 let close = inner.find('"').ok_or("an unclosed quoted name")?;
-                if c == b'@' && close == 0 {
-                    return Err("a `@` with no name".to_string());
+                if c != b'!' && close == 0 {
+                    return Err(format!("a `{}` with no name", c as char));
                 }
                 if c != b'!' {
                     let mut rem = &inner.as_bytes()[..close];

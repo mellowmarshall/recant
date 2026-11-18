@@ -178,21 +178,33 @@ fn aimed_near_misses_of_the_gates_are_refused_by_the_checker() {
     let misses = aimed_ir::near_misses(ir);
     assert_eq!(misses.len(), 7);
     let misses_dbg = aimed_ir::near_misses_dbg(dbg);
-    assert_eq!(misses_dbg.len(), 3);
-    for (src, nm) in misses
+    assert_eq!(misses_dbg.len(), 9);
+    for (src, is_dbg, nm) in misses
         .into_iter()
-        .map(|m| (ir, m))
-        .chain(misses_dbg.into_iter().map(|m| (dbg, m)))
+        .map(|m| (ir, false, m))
+        .chain(misses_dbg.into_iter().map(|m| (dbg, true, m)))
     {
         let sym = symbol(src, nm.at);
         match llvm_ir::read(&nm.ir, &sym) {
             Ok(_) => panic!("{}: read", nm.what),
-            Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
+            Err(e) => {
+                assert!(e.contains(nm.want), "{}: {e}", nm.what);
+                if is_dbg {
+                    let nth = usize::from(nm.what.contains("#dbg_declare"));
+                    let line = aimed_ir::qr_dbg_line(&nm.ir, nth);
+                    assert!(e.contains(&format!("line {line}:")), "{}: {e}", nm.what);
+                }
+            }
         }
     }
     let oks = aimed_ir::agreements(ir, dbg);
-    assert_eq!(oks.len(), 3);
-    for (src, ok) in [(ir, &oks[0]), (dbg, &oks[1]), (dbg, &oks[2])] {
+    assert_eq!(oks.len(), 4);
+    for (src, ok) in [
+        (ir, &oks[0]),
+        (dbg, &oks[1]),
+        (dbg, &oks[2]),
+        (dbg, &oks[3]),
+    ] {
         let sym = symbol(src, ok.at);
         assert!(llvm_ir::read(&ok.ir, &sym).is_ok(), "{}", ok.what);
     }

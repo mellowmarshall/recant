@@ -80,7 +80,7 @@ pub(crate) fn newline(ir: &str) -> Option<usize> {
 }
 
 /// The line's text before its `;` comment (outside a string).
-fn uncommented(l: &str) -> &str {
+pub(crate) fn uncommented(l: &str) -> &str {
     let mut quoted = false;
     let at = l.char_indices().find(|&(_, c)| {
         quoted ^= c == '"';

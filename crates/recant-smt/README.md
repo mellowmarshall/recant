@@ -49,7 +49,7 @@ it).
 | `llvm_lex` | LLVM's lexer of one line, each token printed and as a shape; names `[-$._A-Za-z0-9]` only; total over any text (#503, #509) |
 | `llvm_gate`, `llvm_gate_define`, `llvm_gate_int`, `llvm_gate_mem`, `llvm_gate_flow` | The allow list of every function the checker reads: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens; written apart from the lifter's `gate` (#503, #509) |
 | `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
-| `llvm_gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and attribute group are one production (#509) |
+| `llvm_gate_module` | The module lines a function depends on: each table's definition, each panic's `declare` and attribute group (#509, #577), and each `#dbg_*` record's `!DILocalVariable` and `!DILocation` metadata nodes (#577, #582) |
 | `llvm_gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes); written apart from the lifter's `gate_names` |
 | `llvm_gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block; written apart from the lifter's `gate_phi` |
 | `llvm_target` | The checker's targets (#511), apart from the lifter's: x86-64 and RV32IM, a module's target from its one layout line (a triple, when there is one, the same target's), and from it the `usize` type of a slice length, a panic's index, a `getelementptr` index and a copy's length and intrinsic; both little-endian |
@@ -4118,6 +4118,17 @@ Slice of #51 (#498's follow-up). Three items of #500.
   Tests: `tests/certs/names.rs` (the near misses of
   `recant-lift/tests/support/names_ir.rs`, the agreements, and the
   ill-typed `crc32_step` with no lift and no certificate).
+- **Debug-record metadata kinds (`llvm_gate_module`, #582, trusted).** Each
+  `#dbg_*` record's variable metadata token (`arg 1`) must resolve to a module
+  `!DILocalVariable(...)` node (optional `distinct`) and its location metadata
+  token (`arg 3`) to a `!DILocation(...)` node (optional `distinct`), each with
+  a non-empty balanced `(...)` body (its inner fields are not checked) and no trailing tokens after `)` once
+  comments outside quotes are cut (`the debug record metadata `!N` is not a
+  `!DILocalVariable`` / ``!DILocation``), closing `B3` (`debug:variable<->location`)
+  in `tests/oracle/aimed_known.rs`. Trusted lines (`scripts/lint/size.py`):
+  `llvm_gate_module.rs` 229 to 266 (+37): 37 trusted lines added. Tests:
+  `tests/certs/grammar.rs`, `tests/oracle/aimed_known.rs`,
+  `recant-lift/tests/support/aimed_ir.rs`.
 - **Block terminators, `#dbg_*` placement, and implicit entry parity
   (`llvm_gate_phi`, `llvm_ir`, #581, trusted).** Each function holds at least
   one basic block (`a function has no blocks`), every block closes with a

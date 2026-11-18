@@ -5,7 +5,8 @@
 //! each module line a gated function depends on must be a production of
 //! [`MODULE`] whole, printed as LLVM prints it ([`check`]): the definition
 //! of each global a `getelementptr` or a copy reads, the `declare` of each
-//! function a panic calls, and each attribute group that `declare` names.
+//! function a panic calls, each attribute group that `declare` names, and each
+//! `#dbg_*` record's `!DILocalVariable` and `!DILocation` metadata nodes (#577, #582).
 
 use crate::llvm_gate::{Production, lit, matched, nat, one, opt, pow2, whole};
 use crate::llvm_lex::Token;
@@ -186,6 +187,28 @@ fn each(
     Ok(())
 }
 
+/// Whether metadata right-hand side `def` is `[distinct ]<want>(non-empty)`.
+fn meta_kind(def: &str, want: &str) -> bool {
+    let body = def.strip_prefix("distinct ").map_or(def, str::trim_start);
+    let Some(inner) = body.strip_prefix(want).and_then(|r| r.strip_prefix('(')) else {
+        return false;
+    };
+    let (mut open_q, mut depth) = (false, 1usize);
+    inner
+        .bytes()
+        .position(|ch| {
+            if ch == b'"' {
+                open_q = !open_q;
+            } else if !open_q && ch == b'(' {
+                depth += 1;
+            } else if !open_q && ch == b')' {
+                depth -= 1;
+            }
+            depth == 0
+        })
+        .is_some_and(|idx| !inner[..idx].trim().is_empty() && idx + 1 == inner.len())
+}
+
 /// The module lines that the gated function lines `read` of a module of
 /// `target` depend on, each a production (module doc); else the first
 /// that is not, and why.
@@ -211,10 +234,13 @@ pub(crate) fn check(
                 }
             }
             "debug" => {
-                for t in toks {
-                    if crate::llvm_gate_define::numbered(&t.0) {
-                        debug_metas.push((first + k, t.0.as_str()));
-                    }
+                let mut nr = toks
+                    .iter()
+                    .map(|t| t.0.as_str())
+                    .filter(|s| crate::llvm_gate_define::numbered(s));
+                if let (Some(v), Some(d)) = (nr.next(), nr.next()) {
+                    debug_metas.push((first + k, v, "!DILocalVariable"));
+                    debug_metas.push((first + k, d, "!DILocation"));
                 }
             }
             _ => {}
@@ -224,7 +250,13 @@ pub(crate) fn check(
     let defs: std::collections::HashSet<&str> = lines
         .iter()
         .filter_map(|l| l.split_once(" = ").map(|(h, _)| h))
-        .filter(|h| h.starts_with('@') || h.starts_with('!'))
+        .filter(|h| h.starts_with('@'))
+        .collect();
+    let metas: std::collections::HashMap<&str, &str> = lines
+        .iter()
+        .filter(|l| l.starts_with('!'))
+        .filter_map(|l| crate::llvm_gate_text::code(l).split_once('='))
+        .map(|(lhs, rhs)| (lhs.trim_end(), rhs.trim()))
         .collect();
     for (line_no, g) in panic_globals {
         if g.starts_with("llvm.") || !defs.contains(format!("@{g}").as_str()) {
@@ -233,11 +265,19 @@ pub(crate) fn check(
             ));
         }
     }
-    for (line_no, m) in debug_metas {
-        if !defs.contains(m) {
-            return Err(format!(
-                "line {line_no}: the debug record metadata `{m}` has no definition in the module"
-            ));
+    for (line_no, m, want) in debug_metas {
+        match metas.get(m) {
+            None => {
+                return Err(format!(
+                    "line {line_no}: the debug record metadata `{m}` has no definition in the module"
+                ));
+            }
+            Some(def) if !meta_kind(def, want) => {
+                return Err(format!(
+                    "line {line_no}: the debug record metadata `{m}` is not a `{want}`"
+                ));
+            }
+            Some(_) => {}
         }
     }
     for g in &tables {

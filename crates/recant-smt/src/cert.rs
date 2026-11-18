@@ -356,7 +356,7 @@ pub fn prove_first(
 }
 
 /// [`prove_first`] on `cert`'s own query, with no split.
-fn prove_once(
+pub(crate) fn prove_once(
     z3: &Z3,
     cache: &Cache,
     cert: &Certificate,
@@ -383,7 +383,7 @@ fn prove_once(
     let want = proved_answers(&cert.query);
     let answers = |q: &str| cache.answers(z3, q, rlimit);
     if first == First::Abstract
-        && let Some(v) = abstracted(&answers, cert, &want, (&mut time, &mut spent))?
+        && let Some(v) = abstracted(&answers, cert, (&mut time, &mut spent))?
     {
         return Ok(v);
     }
@@ -430,7 +430,7 @@ fn prove_once(
         }
         // undecided: the abstract form, when it was not tried first
         _ if first == First::Exact => {
-            if let Some(v) = abstracted(&answers, cert, &want, (&mut time, &mut spent))? {
+            if let Some(v) = abstracted(&answers, cert, (&mut time, &mut spent))? {
                 return Ok(v);
             }
             Outcome::Unknown(strs.join(", "))
@@ -480,24 +480,28 @@ pub(crate) fn lemmas(
     Ok(Ok((time, spent)))
 }
 
-/// The verdict of `cert`'s abstract form ([`abstract_products`]), when it
-/// has products and gets the answers `want`: proved once the exact
-/// premises alone are `sat` too (the abstract ones are weaker).
+/// The verdict of `cert`'s abstract form ([`abstract_products`], then
+/// [`crate::mul_lemmas::abstract_product_lemmas`]), when it has products and
+/// gets [`proved_answers`]: proved once the exact premises alone are `sat`
+/// too (the abstract ones are weaker).
 fn abstracted(
     answers: &Answers,
     cert: &Certificate,
-    want: &[&str],
     (secs, spent): (&mut f64, &mut u64),
 ) -> Result<Option<Verdict>, String> {
     let mut proved_q = None;
-    for candidate in [abstract_tables(&cert.query), abstract_products(&cert.query)]
-        .into_iter()
-        .flatten()
+    for candidate in [
+        abstract_tables(&cert.query),
+        abstract_products(&cert.query),
+        crate::mul_lemmas::abstract_product_lemmas(&cert.query),
+    ]
+    .into_iter()
+    .flatten()
     {
         let (got, t, r) = answers(&candidate)?;
         *secs += t;
         *spent = (*spent).max(r);
-        if got == want {
+        if got == proved_answers(&candidate) {
             proved_q = Some(candidate);
             break;
         }

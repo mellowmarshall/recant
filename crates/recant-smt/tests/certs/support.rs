@@ -22,6 +22,8 @@ pub mod stores_ir;
 pub mod suite;
 #[path = "../../../recant-lift/tests/support/suite_vectors.rs"]
 pub mod suite_vectors;
+#[path = "support_lists.rs"]
+mod support_lists;
 #[path = "../../../recant-lift/tests/support/tables_ir.rs"]
 pub mod tables_ir;
 #[allow(dead_code)] // the lifter's refusals serve recant-lift
@@ -30,15 +32,14 @@ pub mod two64_div_ir;
 #[allow(dead_code)] // the lifter's refusals serve recant-lift
 #[path = "../../../recant-lift/tests/support/two64_ir.rs"]
 pub mod two64_ir;
+pub use support_lists::*;
 
 use recant_lift::Lifted;
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
 use recant_mir::wf::Checked;
-use recant_smt::cert::{self, Certificate, Claim, Verdict};
 use recant_smt::cert_cache::Cache;
 use recant_smt::cert_lock_record::Recorder;
-use recant_smt::cert_split;
 use recant_smt::rmir::Target;
 use recant_smt::solver::{self, Answer, Z3};
 use recant_syntax::ast::Program;
@@ -253,153 +254,6 @@ pub fn solver(test: &str, target: &str) -> Z3 {
 /// (`recant_smt::cert_cache`, #223): a kept output is the run's output.
 pub fn solved(query: &str) -> Result<Answer, String> {
     Cache::standard().output(&z3(), query, solver::LONG_RLIMIT)
-}
-
-/// The claims that keep the long limit [`solver::LONG_RLIMIT`] in place
-/// of the fail-fast [`solver::ATTEMPT_RLIMIT`] (#160): each one proves, but
-/// in neither form within the short limit, so that limit alone would make
-/// it undecided, a weaker claim. One entry is there for headroom instead:
-/// `arrays::huffman::count_lengths`'s `lift` proves within the short limit
-/// (rlimit 87,200,751 from an empty cache), but at 87 % of it, so a small
-/// change of its query could pass the limit (#403 looks for a cheaper
-/// encoding). By certificate name and claim, with why. With the
-/// cache warm they cost nothing.
-pub const LONG: &[(&str, Claim, &str)] = &[
-    (
-        "lifted kernels::ops_signed",
-        Claim::LiftSim,
-        "its abstract form proves in about 23 s, its exact form in 31 to 42 s",
-    ),
-    (
-        "suite suite::arith::isqrt",
-        Claim::BackendSim,
-        "its abstract form proves in about 56 s (its whole-run backend claim is undecided even at the long limit)",
-    ),
-    (
-        "suite suite::checksum::crc32c_word",
-        Claim::BackendSim,
-        "eight unrolled CRC rounds by bits: about 41 s",
-    ),
-];
-
-/// The claims proved by their parts (`cert_split::prove_by_cases_in`,
-/// #500): the same claim, each conjunct under its antecedents checked
-/// alone; an `invert` claim's parts also each by the cases of its first
-/// branches (`cert::invert_cases`, `proofs::invert_certificates_on_the_real_programs`).
-/// Each one is undecided as one query at the attempt limit, and every
-/// part proves within it. By certificate name and claim, with why
-/// (measured cold, #500).
-pub const BY_PARTS: &[(&str, Claim, &str)] = &[
-    (
-        "kernels::quant::saturating_rounding_doubling_high_mul",
-        Claim::Lift,
-        "the two-word product (#496): as one query its abstract form proves only at rlimit 143,711,709 and its exact form is undecided at 1,000,000,000; each of its 57 parts proves in its exact form (the most 65,471)",
-    ),
-    (
-        "kernels::refused_wide",
-        Claim::Lift,
-        "the same function inlined (#496): as above",
-    ),
-    (
-        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
-        Claim::Invert,
-        "the two-word product (#496): undecided as one query (also after 20 min at the long limit) and by its 110 parts (8 undecided in both forms); each of its 440 parts in the 4 cases of the two first branches proves in its exact form (the most 18,922,040)",
-    ),
-    (
-        "lifted kernels::refused_wide",
-        Claim::Invert,
-        "the same function inlined (#496): as above",
-    ),
-];
-
-/// The claims whose exact form is tried first ([`cert::First::Exact`],
-/// #196): each has products, and its abstract form costs far more than
-/// its exact one. By certificate name and claim, with why.
-pub const EXACT_FIRST: &[(&str, Claim, &str)] = &[
-    (
-        "suite suite::arith::isqrt",
-        Claim::BackendBack,
-        "its exact form proves in 0.04 s (rlimit 35,982), its abstract form in about 119 s at the long limit",
-    ),
-    (
-        "kernels::quant::saturating_rounding_doubling_high_mul",
-        Claim::LiftSim,
-        "the two-word product (#496) as one query: its exact form proves in 0.14 s (rlimit 930,158), its abstract form spends the attempt limit (17 s)",
-    ),
-    (
-        "kernels::refused_wide",
-        Claim::LiftSim,
-        "the same function inlined (#496): as above",
-    ),
-];
-
-/// The suite's claims whose simulation form is tried before their
-/// whole-run form (#220): the whole-run form is undecided at the rlimit,
-/// and the simulation form proves. Either form, proved, proves the claim,
-/// and the whole-run form is still tried where the simulation form is
-/// not proved, so only the order, so the cost, changes. By the whole-run
-/// certificate's name and claim, with why (measured cold, #220).
-pub const SIM_FIRST: &[(&str, Claim, &str)] = &[
-    (
-        "suite suite::bits::nlz",
-        Claim::BackendBack,
-        "its whole-run form is undecided (sat, unknown) after 33.7 s; its simulation form proves in 0.36 s (rlimit 987)",
-    ),
-    (
-        "suite suite::bits::ilog2",
-        Claim::BackendBack,
-        "its whole-run form is undecided (sat, unknown) after 36.1 s; its simulation form proves in 0.13 s (rlimit 1,011)",
-    ),
-    (
-        "suite suite::arith::fix16_mul",
-        Claim::BackendBack,
-        "its whole-run form is undecided (sat, unknown) after 102 s since its straight-line updates are in place (#258; 0.94 s before); its simulation form proves in 0.04 s (rlimit 2,099)",
-    ),
-    (
-        "suite suite::bits::ntz",
-        Claim::BackendBack,
-        "its whole-run form is undecided (sat, unknown) after 29.1 s since its straight-line updates are in place (#258; 12.3 s before); its simulation form proves in 0.04 s (rlimit 1,055)",
-    ),
-];
-
-/// The name a table lists `c` by: a bound lemma's by its function's Rust
-/// path.
-fn listed_as(c: &Certificate) -> String {
-    match c.name.strip_prefix("lift-bound ") {
-        Some(sym) => format!("lift-bound {}", demangled(sym)),
-        None => c.name.clone(),
-    }
-}
-
-/// Decide `c` as [`cert::prove`] does, but with the long limit when it or
-/// one of its lemmas is in [`LONG`], its exact form first when it is in
-/// [`EXACT_FIRST`], and by its parts when it is in [`BY_PARTS`].
-pub fn prove(z3: &Z3, c: &Certificate) -> Result<Verdict, String> {
-    prove_cases(z3, c, &[])
-}
-
-/// [`prove`], a claim in [`BY_PARTS`] by its parts, each by the cases of
-/// `terms`.
-pub fn prove_cases(z3: &Z3, c: &Certificate, terms: &[String]) -> Result<Verdict, String> {
-    let is = |c: &Certificate, t: &[(&str, Claim, &str)]| {
-        t.iter()
-            .any(|(n, k, _)| *n == listed_as(c) && *k == c.claim)
-    };
-    let listed = |t: &[(&str, Claim, &str)]| is(c, t);
-    let secs = if listed(LONG) || c.lemmas.iter().any(|l| is(l, LONG)) {
-        solver::LONG_RLIMIT
-    } else {
-        solver::ATTEMPT_RLIMIT
-    };
-    if listed(BY_PARTS) {
-        let by = cert_split::prove_by_cases_in(z3, &Cache::standard(), c, terms, secs);
-        return by.map(|(v, _)| v);
-    }
-    let first = match listed(EXACT_FIRST) {
-        true => cert::First::Exact,
-        false => cert::First::Abstract,
-    };
-    cert::prove_first(z3, &Cache::standard(), c, secs, first)
 }
 
 /// `n` deterministic words (splitmix64 from `seed`) after edge words.

@@ -428,6 +428,7 @@ fn items(s: &str) -> Option<Vec<&str>> {
 fn conjuncts<'a>(f: &'a str, ants: &mut Vec<&'a str>, out: &mut Vec<String>) -> Option<()> {
     if let Some(inner) = list(f) {
         match items(inner)?.as_slice() {
+            ["and"] => return None,
             ["and", cs @ ..] => {
                 for c in cs {
                     conjuncts(c, ants, out)?;
@@ -491,25 +492,40 @@ pub fn prove_by_cases_in(
         .ok_or_else(|| format!("{}: not a claim by parts", cert.name))?;
     let (time, spent) = match crate::cert::lemmas(z3, cache, cert, rlimit)? {
         Ok(spent) => spent,
-        Err(not_proved) => return Ok((not_proved, Vec::new())),
+        Err(not_proved) => {
+            crate::cert_lock_record::row_parts(
+                z3,
+                cert,
+                rlimit,
+                Vec::new(),
+                Vec::new(),
+                &not_proved.outcome,
+            );
+            return Ok((not_proved, Vec::new()));
+        }
     };
-    // the lemmas are decided: each part runs without them
-    let checks: Vec<usize> = (0..=parts.claims.len()).collect();
-    let got = crate::cert_par::each(&checks, |&i| {
-        let c = match i {
-            0 => parts.premises(),
-            _ => parts.bare(i - 1),
-        };
-        // a proved check keeps no query text: the kernel's 938 would hold
-        // about 437 MB (#456)
-        prove_first(z3, cache, &c, rlimit, First::Exact).map(|mut v| {
-            if v.outcome == Outcome::Proved {
-                v.query = String::new();
-            }
-            v
-        })
+    // the lemmas are decided: the premises run in the claim's frame, then
+    // each part runs without lemmas
+    let trim = |mut v: Verdict| {
+        if v.outcome == Outcome::Proved {
+            v.query = String::new();
+        }
+        v
+    };
+    let frame = crate::cert_lock_record::Frame::open(z3);
+    let v0 = trim(crate::cert::prove_once(
+        z3,
+        cache,
+        &parts.premises(),
+        rlimit,
+        First::Exact,
+    )?);
+    let asked = frame.close();
+    let indices: Vec<usize> = (0..parts.claims.len()).collect();
+    let got = crate::cert_par::each(&indices, |&i| {
+        prove_first(z3, cache, &parts.bare(i), rlimit, First::Exact).map(trim)
     });
-    let mut vs = Vec::new();
+    let mut vs = vec![v0];
     for v in got {
         vs.push(v?);
     }
@@ -552,6 +568,13 @@ pub fn prove_by_cases_in(
         Outcome::Vacuous => verdict(&vs[0], Outcome::Vacuous),
         ref other => verdict(&vs[0], Outcome::Unknown(format!("premises: {other:?}"))),
     };
+    let part_refs = match vs[0].outcome {
+        Outcome::Proved => (0..parts.claims.len())
+            .map(|i| ('r', (crate::cert_lock::cert_hash(&parts.bare(i)), rlimit)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    crate::cert_lock_record::row_parts(z3, cert, rlimit, asked, part_refs, &out.outcome);
     Ok((out, vs))
 }
 

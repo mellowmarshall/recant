@@ -67,6 +67,7 @@ mod lower_memory;
 mod mem_reader;
 mod names;
 mod ops_signed_lemmas;
+mod ops_signed_split;
 mod optimized;
 mod pisa;
 mod proofs;

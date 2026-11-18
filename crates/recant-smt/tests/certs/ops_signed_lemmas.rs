@@ -1,9 +1,7 @@
-//! Product lemmas (`recant_smt::mul_lemmas`, #596) and `prove_by_cases_in`
-//! lock recording (`recant_smt::cert_split`, `recant_smt::cert_lock_record`).
+//! Product lemmas (`recant_smt::mul_lemmas`, #596) Tier 1 tests.
 
-use crate::backend_memory_near::changed;
 use crate::grammar::symbol;
-use crate::support::{demangled, edit::edited, ir, prove as sprove};
+use crate::support::ir;
 use crate::target32::target32_ir::KERNELS32;
 use recant_smt::cert::{self, Certificate, Claim, First, Outcome};
 use recant_smt::cert_cache::Cache;
@@ -11,14 +9,15 @@ use recant_smt::cert_lift::{self, Io};
 use recant_smt::cert_lock::{Lock, Replay, Status, hash, render, solver_line};
 use recant_smt::cert_lock_record::{Recorder, merge};
 use recant_smt::cert_lock_rules::check;
-use recant_smt::cert_split::{self, Parts};
-use recant_smt::mul_lemmas::{MAX_MUL32_PAIRS, abstract_product_lemmas, universal_mul32_check};
-use recant_smt::smtlib::{Script, Sort, abstract_products, mul};
-use recant_smt::solver::{ATTEMPT_RLIMIT as RLIM, LONG_RLIMIT, Z3};
-use recant_smt::{backend_cert, llvm_ir, sim_lift};
+use recant_smt::llvm_ir;
+use recant_smt::mul_lemmas::{
+    MAX_MUL32_PAIRS, abstract_product_lemmas, mul32_laws, universal_mul32_check,
+};
+use recant_smt::smtlib::{MAX_QUERY_BYTES, Script, Sort, abstract_products, mul};
+use recant_smt::solver::{ATTEMPT_RLIMIT as RLIM, Z3};
 use std::sync::Arc;
 
-fn build_mul32_query(with_push: bool) -> String {
+pub(crate) fn build_mul32_query(with_push: bool) -> String {
     let mut pre = Script::new();
     let x = pre.declare("x", Sort::Bv(32));
     pre.assert(&format!("(= {x} {x})"));
@@ -40,7 +39,7 @@ fn build_mul32_query(with_push: bool) -> String {
     format!("{}{}", pre.text(), cl.text())
 }
 
-fn mk_cert(
+pub(crate) fn mk_cert(
     claim: Claim,
     name: &str,
     query: &str,
@@ -57,7 +56,7 @@ fn mk_cert(
     }
 }
 
-fn ops_signed_lift(ir_text: &str, name: &str) -> Certificate {
+pub(crate) fn ops_signed_lift(ir_text: &str, name: &str) -> Certificate {
     let sym = symbol(ir_text, "10ops_signed(");
     let f = llvm_ir::read(ir_text, &sym).expect("read");
     let l = recant_lift::lift(ir_text, &sym).expect("lift");
@@ -65,24 +64,106 @@ fn ops_signed_lift(ir_text: &str, name: &str) -> Certificate {
     cert_lift::lift(&f, &c, &Io::of(&l), name).expect("cert")
 }
 
+pub(crate) fn replay_with<Q: AsRef<str>>(
+    entries: &[(Q, u64, &str)],
+    tag: &str,
+) -> (Z3, std::path::PathBuf, Cache) {
+    let mut lock = Lock {
+        solver: solver_line(),
+        ..Lock::default()
+    };
+    for (q, rlim, out) in entries {
+        lock.queries
+            .insert((hash(q.as_ref()), *rlim), (*out).into());
+    }
+    let dir = std::env::temp_dir().join(format!("recant-596-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let rec = Recorder::new(
+        &dir,
+        "whole_function_lift_certificates_agree_with_the_structural_check",
+        "x86_64",
+        false,
+    )
+    .expect("recorder");
+    let z3 = Z3::replay_recording(
+        Arc::new(Replay::of(&render(&lock)).expect("replay")),
+        Arc::new(rec),
+    );
+    let cache = Cache::at(
+        std::path::Path::new("/nonexistent/recant-596-cache"),
+        "none",
+    );
+    (z3, dir, cache)
+}
+
+#[test]
+fn universal_and_ground_laws_match_exact_66_law_substitution() {
+    let mut expected = vec![
+        "(=> (= x (_ bv0 32)) (= (bvmul x y) (_ bv0 32)))".to_string(),
+        "(=> (= y (_ bv0 32)) (= (bvmul x y) (_ bv0 32)))".to_string(),
+    ];
+    for k in 0..32u32 {
+        let p = 1u32 << k;
+        expected.push(format!(
+            "(=> (= x (_ bv{p} 32)) (= (bvmul x y) (bvshl y (_ bv{k} 32))))"
+        ));
+        expected.push(format!(
+            "(=> (= y (_ bv{p} 32)) (= (bvmul x y) (bvshl x (_ bv{k} 32))))"
+        ));
+    }
+    assert_eq!(mul32_laws("x", "y", "(bvmul x y)"), expected);
+    let want_univ = format!(
+        "(set-logic QF_BV)\n(declare-const x (_ BitVec 32))\n(declare-const y (_ BitVec 32))\n(assert (not (and {})))\n(check-sat)\n(reset)\n",
+        expected.join(" ")
+    );
+    assert_eq!(universal_mul32_check(), want_univ);
+
+    let single_q = build_mul32_query(true)
+        .replace(
+            "(define-fun p0 () (_ BitVec 32) (mul32 (_ bv1 32) a))\n(define-fun q1 () (_ BitVec 32) (mul32 (_ bv1 32) a))\n(define-fun z2 () (_ BitVec 32) (mul32 b (_ bv0 32)))\n",
+            "(define-fun p0 () (_ BitVec 32) (mul32 a b))\n",
+        )
+        .replace("(= p0 a) (= q1 a) (= z2 (_ bv0 32))", "(= p0 a)");
+    let out = abstract_product_lemmas(&single_q).expect("single pair");
+    let ground: Vec<&str> = out
+        .lines()
+        .filter(|l| l.starts_with("(assert (=> "))
+        .collect();
+    let want_ground: Vec<String> = expected
+        .iter()
+        .map(|law| {
+            let sub = law
+                .replace("(bvmul x y)", "__PROD__")
+                .replace(" x ", " a ")
+                .replace("(= x ", "(= a ")
+                .replace(" y ", " b ")
+                .replace("(= y ", "(= b ")
+                .replace("__PROD__", "(mul32 a b)");
+            format!("(assert {sub})")
+        })
+        .collect();
+    assert_eq!(
+        ground,
+        want_ground.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn ops_signed_certificates_keep_exact_and_plain_abstract_queries_unchanged() {
     for (tag, ir_text) in [("x86_64", ir::ir_host()), ("rv32im", KERNELS32)] {
         let cert = ops_signed_lift(ir_text, "kernels::ops_signed");
-        assert!(
-            !cert.query.contains("declare-fun mul32"),
-            "{tag}: exact query keeps mul32 defined as bvmul"
-        );
+        assert!(!cert.query.contains("declare-fun mul32"), "{tag}");
         let plain = abstract_products(&cert.query).expect("has products");
         assert!(
             plain.contains("(declare-fun mul32 ((_ BitVec 32) (_ BitVec 32)) (_ BitVec 32))")
                 && !plain.contains("(declare-const x (_ BitVec 32))\n(declare-const y"),
-            "{tag}: plain abstract_products has no universal lemma check"
+            "{tag}"
         );
         let with_lemmas = abstract_product_lemmas(&cert.query).expect("has mul32 lemmas");
         assert_eq!(with_lemmas.matches("(reset)\n").count(), 2, "{tag}");
         assert!(with_lemmas.contains(&universal_mul32_check()), "{tag}");
-        assert!(cert.lemmas.is_empty(), "{tag}: no Certificate.lemmas added");
+        assert!(cert.lemmas.is_empty(), "{tag}");
     }
     for n in [MAX_MUL32_PAIRS, MAX_MUL32_PAIRS + 1] {
         let mut many = String::new();
@@ -91,20 +172,25 @@ fn ops_signed_certificates_keep_exact_and_plain_abstract_queries_unchanged() {
                 "(define-fun m{i} () (_ BitVec 32) (mul32 (_ bv{i} 32) a))\n"
             ));
         }
-        let q = build_mul32_query(true).replace(
-            "(define-fun p0 () (_ BitVec 32) (mul32 (_ bv1 32) a))\n(define-fun q1 () (_ BitVec 32) (mul32 (_ bv1 32) a))\n(define-fun z2 () (_ BitVec 32) (mul32 b (_ bv0 32)))\n",
-            &many,
-        ).replace("(= p0 a) (= q1 a) (= z2 (_ bv0 32))", "(= m0 a)");
-        assert_eq!(
-            abstract_product_lemmas(&q).is_some(),
-            n <= MAX_MUL32_PAIRS,
-            "n={n}"
-        );
+        let q = build_mul32_query(true)
+            .replace(
+                "(define-fun p0 () (_ BitVec 32) (mul32 (_ bv1 32) a))\n(define-fun q1 () (_ BitVec 32) (mul32 (_ bv1 32) a))\n(define-fun z2 () (_ BitVec 32) (mul32 b (_ bv0 32)))\n",
+                &many,
+            )
+            .replace("(= p0 a) (= q1 a) (= z2 (_ bv0 32))", "(= m0 a)");
+        assert_eq!(abstract_product_lemmas(&q).is_some(), n <= MAX_MUL32_PAIRS);
     }
-    let u = universal_mul32_check();
-    assert_eq!(u.matches("(=> ").count(), 66);
-    assert!(u.contains("(= x (_ bv1 32)) (= (bvmul x y) (bvshl y (_ bv0 32)))"));
-    assert!(u.contains("(= y (_ bv2147483648 32)) (= (bvmul x y) (bvshl x (_ bv31 32)))"));
+    // Same first operand `a` with two distinct second operands must keep both pairs (2 * 66).
+    let same_lhs_q =
+        build_mul32_query(false).replace("(mul32 b (_ bv0 32))", "(mul32 (_ bv1 32) b)");
+    let same_lhs_out = abstract_product_lemmas(&same_lhs_q).expect("same lhs");
+    assert_eq!(
+        same_lhs_out
+            .lines()
+            .filter(|l| l.starts_with("(assert (=> "))
+            .count(),
+        2 * 66
+    );
     for with_push in [true, false] {
         let out = abstract_product_lemmas(&build_mul32_query(with_push)).expect("built");
         assert_eq!(out.matches("(reset)\n").count(), 2);
@@ -114,13 +200,23 @@ fn ops_signed_certificates_keep_exact_and_plain_abstract_queries_unchanged() {
                 .count(),
             2 * 66
         );
-        assert!(out.contains(
-            "(=> (= a (_ bv1 32)) (= (mul32 (_ bv1 32) a) (bvshl (_ bv1 32) (_ bv0 32))))"
-        ));
-        assert!(out.contains(
-            "(=> (= a (_ bv2147483648 32)) (= (mul32 (_ bv1 32) a) (bvshl (_ bv1 32) (_ bv31 32))))"
+    }
+    // Oversized expanded output (> MAX_QUERY_BYTES) while input < MAX_QUERY_BYTES is refused.
+    let long_sym = format!("a{}", "x".repeat(40_000));
+    let mut fixed_defs = format!("(declare-const {long_sym} (_ BitVec 32))\n");
+    for i in 0..MAX_MUL32_PAIRS {
+        fixed_defs.push_str(&format!(
+            "(define-fun m{i} () (_ BitVec 32) (mul32 (_ bv{i} 32) {long_sym}))\n"
         ));
     }
+    let over_q = build_mul32_query(true)
+        .replace(
+            "(define-fun p0 () (_ BitVec 32) (mul32 (_ bv1 32) a))\n(define-fun q1 () (_ BitVec 32) (mul32 (_ bv1 32) a))\n(define-fun z2 () (_ BitVec 32) (mul32 b (_ bv0 32)))\n",
+            &fixed_defs,
+        )
+        .replace("(= p0 a) (= q1 a) (= z2 (_ bv0 32))", "(= m0 a)");
+    assert!(over_q.len() < MAX_QUERY_BYTES);
+    assert!(abstract_product_lemmas(&over_q).is_none());
 }
 
 #[test]
@@ -129,7 +225,11 @@ fn abstract_product_lemmas_refuses_unsound_or_unsupported_forms() {
     let rep = |o: &str, n: &str| base.replace(o, n);
     let decl_a = "(declare-const a (_ BitVec 32))";
     assert!(abstract_product_lemmas(&abstract_products(&base).expect("ab")).is_none());
-    assert!(abstract_product_lemmas(&rep(decl_a, "(declare-const a (_ BitVec 32))\n(declare-fun mul32 ((_ BitVec 32) (_ BitVec 32)) (_ BitVec 32))")).is_none());
+    assert!(abstract_product_lemmas(&rep(
+        decl_a,
+        "(declare-const a (_ BitVec 32))\n(declare-fun mul32 ((_ BitVec 32) (_ BitVec 32)) (_ BitVec 32))"
+    ))
+    .is_none());
     assert!(
         abstract_product_lemmas(&rep(
             decl_a,
@@ -138,6 +238,9 @@ fn abstract_product_lemmas_refuses_unsound_or_unsupported_forms() {
         .is_none()
     );
     for bad_expr in [
+        "(mul32 (! a :named na) b)",
+        "(mul32 a (! b :named nb))",
+        "(mul32 (bvadd (! a :named na) b) a)",
         "(let ((z (_ bv1 32))) (mul32 z a))",
         "(let((z (_ bv1 32))) (mul32 z a))",
         "(forall ((z (_ BitVec 32))) (= (mul32 z a) a))",
@@ -204,39 +307,6 @@ fn abstract_product_lemmas_refuses_unsound_or_unsupported_forms() {
     ] {
         assert!(abstract_product_lemmas(&bad_q).is_none());
     }
-}
-
-fn replay_with<Q: AsRef<str>>(
-    entries: &[(Q, u64, &str)],
-    tag: &str,
-) -> (Z3, std::path::PathBuf, Cache) {
-    let mut lock = Lock {
-        solver: solver_line(),
-        ..Lock::default()
-    };
-    for (q, rlim, out) in entries {
-        lock.queries
-            .insert((hash(q.as_ref()), *rlim), (*out).into());
-    }
-    let dir = std::env::temp_dir().join(format!("recant-596-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let rec = Recorder::new(
-        &dir,
-        "whole_function_lift_certificates_agree_with_the_structural_check",
-        "x86_64",
-        false,
-    )
-    .expect("recorder");
-    let z3 = Z3::replay_recording(
-        Arc::new(Replay::of(&render(&lock)).expect("replay")),
-        Arc::new(rec),
-    );
-    let cache = Cache::at(
-        std::path::Path::new("/nonexistent/recant-596-cache"),
-        "none",
-    );
-    (z3, dir, cache)
 }
 
 #[test]
@@ -314,197 +384,4 @@ fn abstract_product_lemmas_runs_only_after_plain_abstract_and_checks_all_answers
         ],
     );
     assert_eq!((v5.outcome, s5), (Outcome::Proved, Status::Proved));
-}
-
-#[test]
-fn prove_by_cases_records_valid_lock_rows_across_verdicts() {
-    let empty_and = mk_cert(
-        Claim::Backend,
-        "empty-and",
-        "(set-logic QF_BV)\n(declare-const x (_ BitVec 8))\n(check-sat)\n(reset)\n(set-logic QF_BV)\n(declare-const x (_ BitVec 8))\n(assert (not (and)))\n(check-sat)\n",
-        &["x"],
-        Vec::new(),
-    );
-    assert!(
-        Parts::of(&empty_and).is_none(),
-        "empty (and) must be refused"
-    );
-
-    let lemma = mk_cert(
-        Claim::Rule,
-        "lemma",
-        "(set-logic QF_BV)\n(declare-const x (_ BitVec 8))\n(check-sat)\n(reset)\n(set-logic QF_BV)\n(declare-const x (_ BitVec 8))\n(assert (not (= x x)))\n(check-sat)\n",
-        &["x"],
-        Vec::new(),
-    );
-    let parent = mk_cert(
-        Claim::Backend,
-        "split-parent",
-        "(set-logic QF_BV)\n(declare-const x (_ BitVec 8))\n(check-sat)\n(reset)\n(set-logic QF_BV)\n(declare-const x (_ BitVec 8))\n(assert (not (and (= x x) (= (bvadd x (_ bv0 8)) x))))\n(check-sat)\n",
-        &["x"],
-        vec![lemma.clone()],
-    );
-    let parts = Parts::of(&parent).expect("two parts");
-    let p_prem = parts.premises();
-    let mut p0 = parts.part(0);
-    p0.lemmas.clear();
-    let mut p1 = parts.part(1);
-    p1.lemmas.clear();
-    let p1_with_val = format!("{}(get-value (x))\n", p1.query);
-
-    for (tag, entries, want_status) in [
-        (
-            "split-proved",
-            vec![
-                (&lemma.query, RLIM, "sat\nunsat\n"),
-                (&p_prem.query, RLIM, "sat\n"),
-                (&p0.query, RLIM, "sat\nunsat\n"),
-                (&p1.query, RLIM, "sat\nunsat\n"),
-            ],
-            Status::Proved,
-        ),
-        (
-            "split-refuted",
-            vec![
-                (&lemma.query, RLIM, "sat\nunsat\n"),
-                (&p_prem.query, RLIM, "sat\n"),
-                (&p0.query, RLIM, "sat\nunsat\n"),
-                (&p1.query, RLIM, "sat\nsat\n"),
-                (&p1_with_val, LONG_RLIMIT, "sat\nsat\n((x #x01))\n"),
-            ],
-            Status::Refuted,
-        ),
-        (
-            "split-undecided",
-            vec![
-                (&lemma.query, RLIM, "sat\nunsat\n"),
-                (&p_prem.query, RLIM, "sat\n"),
-                (&p0.query, RLIM, "sat\nunsat\n"),
-                (&p1.query, RLIM, "sat\nunknown\n"),
-            ],
-            Status::Undecided,
-        ),
-        (
-            "split-vacuous",
-            vec![
-                (&lemma.query, RLIM, "sat\nunsat\n"),
-                (&p_prem.query, RLIM, "unsat\n"),
-                (&p0.query, RLIM, "sat\nunsat\n"),
-                (&p1.query, RLIM, "sat\nunsat\n"),
-            ],
-            Status::Vacuous,
-        ),
-        (
-            "split-lemma-unknown",
-            vec![(&lemma.query, RLIM, "sat\nunknown\n")],
-            Status::Undecided,
-        ),
-    ] {
-        let (z3, dir, cache) = replay_with(&entries, tag);
-        let (v, _) = cert_split::prove_by_cases_in(&z3, &cache, &parent, &[], RLIM).expect(tag);
-        assert_eq!(Status::of(&v.outcome), want_status, "{tag}");
-        let merged = merge(&dir).expect("merged");
-        assert_eq!(check(&merged), Vec::<String>::new(), "{tag}: lock rules");
-        assert_eq!(
-            merged
-                .certs
-                .iter()
-                .find(|r| r.name == "split-parent")
-                .expect("parent row")
-                .status,
-            want_status,
-            "{tag}"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn ops_signed_proves_and_refutes_near_misses_with_z3() {
-    let z3 = crate::support::z3();
-    let univ = z3.run_for(&universal_mul32_check(), RLIM).expect("z3 ran");
-    assert_eq!(univ.stdout.trim(), "unsat", "universal QF_BV mul32 lemmas");
-
-    // 1. RV32IM whole-run lift proves within RLIM via product lemmas.
-    let rv_lift = ops_signed_lift(KERNELS32, "kernels::ops_signed");
-    let v_rv = cert::prove(&z3, &rv_lift).expect("rv32 lift");
-    assert_eq!(v_rv.outcome, Outcome::Proved, "rv32 lift: {v_rv:?}");
-    assert!(v_rv.abstracted && v_rv.rlimit < RLIM);
-
-    // 2. Host x86-64 whole-run lift, lift-sim, Backend, and BackendBack prove.
-    let host_ir = ir::ir_host();
-    let host_sym = symbol(host_ir, "10ops_signed(");
-    let host_f = llvm_ir::read(host_ir, &host_sym).expect("read");
-    let host_l = recant_lift::lift(host_ir, &host_sym).expect("lift");
-    let host_c = host_l.checked().expect("checked");
-    let host_lift = cert_lift::lift(
-        &host_f,
-        &host_c,
-        &Io::of(&host_l),
-        "lifted kernels::ops_signed",
-    )
-    .expect("lift");
-    let v_hl = cert::prove(&z3, &host_lift).expect("host lift");
-    assert_eq!(v_hl.outcome, Outcome::Proved, "host lift: {v_hl:?}");
-    assert!(v_hl.abstracted && v_hl.rlimit < RLIM);
-
-    let host_sim = sim_lift::lift(&host_f, &host_l, "lifted kernels::ops_signed").expect("sim");
-    let v_hs = cert::prove(&z3, &host_sim).expect("host lift-sim");
-    assert_eq!(v_hs.outcome, Outcome::Proved, "host lift-sim: {v_hs:?}");
-    assert!(v_hs.rlimit < RLIM);
-
-    let (_, built_l) = crate::support::lifted()
-        .into_iter()
-        .find(|(s, _)| demangled(s) == "kernels::ops_signed")
-        .expect("ops_signed lifted");
-    let checked = built_l.checked().expect("checked");
-    let compiled = recant_backend::compile(&checked).expect("compiled");
-    let b_fwd =
-        backend_cert::backend(&checked, &compiled, "lifted kernels::ops_signed").expect("backend");
-    let b_bwd =
-        backend_cert::backend_back(&compiled, "lifted kernels::ops_signed").expect("backend_back");
-    assert_eq!(
-        sprove(&z3, &b_fwd).expect("backend").outcome,
-        Outcome::Proved
-    );
-    assert_eq!(
-        sprove(&z3, &b_bwd).expect("backend_back").outcome,
-        Outcome::Proved
-    );
-
-    // 3. Mutated near misses on ops_signed are refuted (soundness / non-vacuity).
-    let rv_l = recant_lift::lift(KERNELS32, &symbol(KERNELS32, "10ops_signed(")).expect("lift");
-    let (rv_c, no_cache) = (
-        rv_l.checked().expect("checked"),
-        Cache::at(std::path::Path::new("/nonexistent/near"), "none"),
-    );
-    for (what, old, new) in [
-        ("shl->lshr", "shl i32 %a, %s1", "lshr i32 %a, %s1"),
-        ("b|1->b|3", "or i32 %b, 1", "or i32 %b, 3"),
-        (
-            "select-swap",
-            "select i1 %_26, i32 2, i32 0",
-            "select i1 %_26, i32 0, i32 2",
-        ),
-    ] {
-        let m_ir = edited(KERNELS32, "10ops_signed(", old, new);
-        let bad_f = llvm_ir::read(&m_ir, &symbol(&m_ir, "10ops_signed(")).expect("read");
-        let bad_c =
-            cert_lift::lift(&bad_f, &rv_c, &Io::of(&rv_l), "kernels::ops_signed").expect("built");
-        let v = cert::prove_in(&z3, &no_cache, &bad_c, RLIM).expect(what);
-        assert!(
-            matches!(v.outcome, Outcome::Refuted(_)),
-            "{what}: {:?}",
-            v.outcome
-        );
-    }
-    let bad_p = changed(&compiled, &|a| a.replacen(", 31\n", ", 15\n", 1));
-    assert_ne!(bad_p.asm, compiled.asm);
-    let bad_b =
-        backend_cert::backend(&checked, &bad_p, "lifted kernels::ops_signed").expect("built");
-    assert!(matches!(
-        sprove(&z3, &bad_b).expect("decided").outcome,
-        Outcome::Refuted(_)
-    ));
 }

@@ -196,9 +196,9 @@ two gaps).
   and the whole binary asked anew with no cache (`recant-certs-lock
   verify`, with `lift_sim_tops`) 2,526 s (#556). The 8 Tier 2 replays
   take about 16 s.
-- **Last run:** 2026-11-16, the #556 branch (on main 00e2c13), with Z3:
-  the 5 `backend_audit` tests and the 3 `lift_sim_tops` tests pass. The
-  cross-check (updated in #596): 41 functions compared; 38 proved/proved,
+- **Last run:** 2026-11-18, #596 (on main bd5e101; over #556's 2026-11-16
+  baseline), with Z3: the 5 `backend_audit` tests and the 3
+  `lift_sim_tops` tests pass. The cross-check: 41 functions compared; 38 proved/proved,
   2 proved/undecided (`gcd_euclid`, `isqrt_newton`: `lift-sim` undecided at
   the attempt limit; `kernels::ops_signed` now proved/proved in #596), 1
   undecided/refuted (`gaps::wrong_bound`, refuted by `lift-sim`'s bound

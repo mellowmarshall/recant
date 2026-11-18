@@ -35,8 +35,8 @@ pub const MAX_MUL32_PAIRS: usize = 32;
 /// `None` when the query does not define `mul32` as exact `bvmul`, has zero or
 /// more than [`MAX_MUL32_PAIRS`] unique `(mul32 a b)` calls in its claim
 /// script, or holds syntax this reader refuses (quoted symbols, strings,
-/// multi-line forms, binders, non-script commands, local declarations after
-/// `cut`, or an oversized result).
+/// multi-line forms, binders, `!` annotations, non-script commands, local
+/// declarations after `cut`, or an oversized result).
 pub fn abstract_product_lemmas(query: &str) -> Option<String> {
     let (_, q_rest) = query.split_once("(reset)\n")?;
     if !q_rest.lines().any(|l| l == MUL32_EXACT) {
@@ -89,10 +89,10 @@ pub fn abstract_product_lemmas(query: &str) -> Option<String> {
             (false, "define-fun", [name, "()", sort, body])
                 if *name != "mul32" && !sort.contains("mul32") =>
             {
-                walk_sexp(body, &mut pairs)?;
+                walk_sexp(body, &mut pairs, false)?;
             }
             (true, "push" | "pop" | "check-sat", []) => {}
-            (_, "assert", [term]) => walk_sexp(term, &mut pairs)?,
+            (_, "assert", [term]) => walk_sexp(term, &mut pairs, false)?,
             _ => return None,
         }
     }
@@ -107,8 +107,8 @@ pub fn abstract_product_lemmas(query: &str) -> Option<String> {
     (out.len() <= crate::smtlib::MAX_QUERY_BYTES).then_some(out)
 }
 
-/// Inspect `s` for binder heads, bare `mul32` atoms, and `(mul32 a b)` calls.
-fn walk_sexp<'a>(s: &'a str, pairs: &mut Vec<(&'a str, &'a str)>) -> Option<()> {
+/// Inspect `s` for binder heads, `!` inside `mul32`, bare `mul32`, and `(mul32 a b)` calls.
+fn walk_sexp<'a>(s: &'a str, pairs: &mut Vec<(&'a str, &'a str)>, in_mul: bool) -> Option<()> {
     if !s.starts_with('(') {
         return (s != "mul32").then_some(());
     }
@@ -117,23 +117,23 @@ fn walk_sexp<'a>(s: &'a str, pairs: &mut Vec<(&'a str, &'a str)>) -> Option<()> 
     let [head, args @ ..] = list.as_slice() else {
         return None;
     };
-    if matches!(*head, "let" | "forall" | "exists" | "match" | "par") {
+    if matches!(*head, "let" | "forall" | "exists" | "match" | "par") || (in_mul && *head == "!") {
         return None;
     }
     if *head == "mul32" {
         let [a, b] = args else {
             return None;
         };
-        walk_sexp(a, pairs)?;
-        walk_sexp(b, pairs)?;
+        walk_sexp(a, pairs, true)?;
+        walk_sexp(b, pairs, true)?;
         if !pairs.contains(&(*a, *b)) {
             pairs.push((*a, *b));
         }
         return Some(());
     }
-    walk_sexp(head, pairs)?;
+    walk_sexp(head, pairs, in_mul)?;
     for arg in args {
-        walk_sexp(arg, pairs)?;
+        walk_sexp(arg, pairs, in_mul)?;
     }
     Some(())
 }
@@ -191,21 +191,27 @@ fn items(s: &str) -> Option<Vec<&str>> {
     Some(out)
 }
 
+/// The 66 32-bit product laws instantiated at `(a, b)` with product term `prod`.
+pub fn mul32_laws(a: &str, b: &str, prod: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(66);
+    out.push(format!("(=> (= {a} (_ bv0 32)) (= {prod} (_ bv0 32)))"));
+    out.push(format!("(=> (= {b} (_ bv0 32)) (= {prod} (_ bv0 32)))"));
+    for k in 0..32u32 {
+        let p = 1u32 << k;
+        out.push(format!(
+            "(=> (= {a} (_ bv{p} 32)) (= {prod} (bvshl {b} (_ bv{k} 32))))"
+        ));
+        out.push(format!(
+            "(=> (= {b} (_ bv{p} 32)) (= {prod} (bvshl {a} (_ bv{k} 32))))"
+        ));
+    }
+    out
+}
+
 /// The universal `QF_BV` proof obligation for the 66 32-bit `bvmul` laws
 /// (`unsat` proves them for every `x, y : (_ BitVec 32)`).
 pub fn universal_mul32_check() -> String {
-    let mut laws = String::from(
-        "(=> (= x (_ bv0 32)) (= (bvmul x y) (_ bv0 32))) \
-         (=> (= y (_ bv0 32)) (= (bvmul x y) (_ bv0 32)))",
-    );
-    for k in 0..32u32 {
-        let p = 1u32 << k;
-        let _ = write!(
-            laws,
-            " (=> (= x (_ bv{p} 32)) (= (bvmul x y) (bvshl y (_ bv{k} 32)))) \
-              (=> (= y (_ bv{p} 32)) (= (bvmul x y) (bvshl x (_ bv{k} 32))))"
-        );
-    }
+    let laws = mul32_laws("x", "y", "(bvmul x y)").join(" ");
     format!(
         "(set-logic QF_BV)\n\
          (declare-const x (_ BitVec 32))\n\
@@ -216,28 +222,12 @@ pub fn universal_mul32_check() -> String {
     )
 }
 
-/// The ground `mul32` instances of [`universal_mul32_check`] on `pairs`.
+/// The ground `mul32` instances of [`mul32_laws`] on `pairs`.
 fn ground_mul32_instances(pairs: &[(&str, &str)]) -> String {
     let mut out = String::new();
     for (a, b) in pairs {
-        let _ = writeln!(
-            out,
-            "(assert (=> (= {a} (_ bv0 32)) (= (mul32 {a} {b}) (_ bv0 32))))"
-        );
-        let _ = writeln!(
-            out,
-            "(assert (=> (= {b} (_ bv0 32)) (= (mul32 {a} {b}) (_ bv0 32))))"
-        );
-        for k in 0..32u32 {
-            let p = 1u32 << k;
-            let _ = writeln!(
-                out,
-                "(assert (=> (= {a} (_ bv{p} 32)) (= (mul32 {a} {b}) (bvshl {b} (_ bv{k} 32)))))"
-            );
-            let _ = writeln!(
-                out,
-                "(assert (=> (= {b} (_ bv{p} 32)) (= (mul32 {a} {b}) (bvshl {a} (_ bv{k} 32)))))"
-            );
+        for law in mul32_laws(a, b, &format!("(mul32 {a} {b})")) {
+            let _ = writeln!(out, "(assert {law})");
         }
     }
     out

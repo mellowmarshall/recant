@@ -52,7 +52,7 @@ it).
 | `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
 | `llvm_gate_module` | The module lines a function depends on: each table's and panic-argument's global definition (#509, #584); written apart from the lifter's `gate_module` |
 | `llvm_gate_decl` | Each `@llvm.*` intrinsic, `@rust_eh_personality`, and panic `declare` a function depends on, and each `attributes #N` group and owner rule (#509, #577, #583); written apart from the lifter's `gate_decl` |
-| `llvm_gate_meta`, `llvm_gate_meta_di`, `llvm_gate_meta_nodes` | Metadata attachments on `define`, globals, and body lines, `[distinct ]!{...}` tuples, all 16 `!DI*` node schemas, and transitive `!N` definitions (#582, #594); written apart from the lifter's `gate_meta`, `gate_meta_di`, and `gate_meta_nodes` |
+| `llvm_gate_meta`, `llvm_gate_meta_di`, `llvm_gate_meta_nodes` | Metadata attachments on `define`, globals, and body lines, `[distinct ]!{...}` tuples, all 17 `!DI*` node schemas, and transitive `!N` definitions (#582, #594); written apart from the lifter's `gate_meta`, `gate_meta_di`, and `gate_meta_nodes` |
 | `llvm_gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes); written apart from the lifter's `gate_names` |
 | `llvm_gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block; written apart from the lifter's `gate_phi` |
 | `llvm_target` | The checker's targets (#511), apart from the lifter's: x86-64 and RV32IM, a module's target from its one layout line (a triple, when there is one, the same target's), and from it the `usize` type of a slice length, a panic's index, a `getelementptr` index and a copy's length and intrinsic; both little-endian |
@@ -4154,7 +4154,7 @@ Slice of #51 (#498's follow-up). Three items of #500.
   wave-frontier walk over the function and its referenced globals parses
   every transitively reached `!N` via `llvm_gate_meta_nodes`
   (`[distinct ]!{...}` tuples and declarative `HeadSpec` schemas for the
-  remaining 13 `!DI*` heads). Trusted lines (`scripts/lint/size.py`):
+  remaining 14 `!DI*` heads). Trusted lines (`scripts/lint/size.py`):
   `llvm_gate_meta.rs` 405 (new), `llvm_gate_meta_di.rs` 263 (new),
   `llvm_gate_meta_nodes.rs` 449 (new), `llvm_gate_module.rs` 234 to 192
   (-42), `llvm_gate_decl.rs` 397 to 403 (+6), `llvm_gate_flow.rs` 170

@@ -290,7 +290,7 @@ fn aimed_meta_near_misses_are_refused() {
         assert!(lift(&ok.ir, &sym).is_ok(), "{}", ok.what);
     }
     let misses_nodes = aimed_meta_nodes_ir::near_misses(ir);
-    assert_eq!(misses_nodes.len(), 17);
+    assert_eq!(misses_nodes.len(), 20);
     for nm in misses_nodes {
         let sym = symbol(ir, nm.at);
         match lift(&nm.ir, &sym) {
@@ -299,7 +299,7 @@ fn aimed_meta_near_misses_are_refused() {
         }
     }
     let misses_nodes_dbg = aimed_meta_nodes_ir::near_misses_dbg(dbg);
-    assert_eq!(misses_nodes_dbg.len(), 28);
+    assert_eq!(misses_nodes_dbg.len(), 45);
     for nm in misses_nodes_dbg {
         let sym = symbol(dbg, nm.at);
         match lift(&nm.ir, &sym) {

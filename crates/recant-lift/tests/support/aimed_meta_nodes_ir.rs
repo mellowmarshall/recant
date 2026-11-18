@@ -1,8 +1,8 @@
 //! Near misses and agreements for #594 re-check (`F1`, `F2`, `F3`):
 //! field-label colon adjacency (`key:` vs `key :`), plain `!{...}` tuples,
-//! all reachable `!DI*` schemas, and mutant-killing boundary probes. Every
-//! near miss in [`near_misses`] and [`near_misses_dbg`] is rejected by
-//! `llvm-as` 23.1.1 with exit code 1.
+//! all reachable `!DI*` schemas, and mutant-killing boundary probes. All
+//! but one near miss (`f2_global: !DIGlobalVariableExpression var pointing
+//! to tuple (#594)`, listed in `META_READS`) are rejected by `llvm-as` 23.1.1.
 #![allow(dead_code)]
 
 use super::aimed_meta_ir::{BLOCK, LOOPS, edit_line, edit_meta};
@@ -138,6 +138,10 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "f2_global: !DIGlobalVariableExpression var pointing to tuple (#594)",
             "!DIGlobalVariableExpression(var: !900063, expr: !DIExpression())",
         ),
+        (
+            "f3_global: !DIGlobalVariableExpression missing expr (#594)",
+            "!DIGlobalVariableExpression(var: !900061)",
+        ),
     ] {
         out.push(nm(
             what,
@@ -153,19 +157,34 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "invalid `!DIGlobalVariableExpression` metadata",
         ));
     }
-    out.push(nm(
-        "f2_global: unknown field in !DIGlobalVariable (#594)",
-        BLOCK,
-        format!(
-            "{}!900061 = distinct !DIGlobalVariable(garbage: 1, name: \"T\")\n!900062 = !DIGlobalVariableExpression(var: !900061, expr: !DIExpression())\n",
-            edit_line(
-                ir,
-                |l| l.starts_with(table_head),
-                |l| format!("{}, !dbg !900062", l.split(", !").next().unwrap())
-            )
+    for (what, gv) in [
+        (
+            "f2_global: unknown field in !DIGlobalVariable (#594)",
+            "distinct !DIGlobalVariable(garbage: 1, name: \"T\")",
         ),
-        "invalid `!DIGlobalVariable` metadata",
-    ));
+        (
+            "f3_global: !DIGlobalVariable line > u32::MAX (#594)",
+            "distinct !DIGlobalVariable(name: \"T\", line: 4294967296)",
+        ),
+        (
+            "f3_global: !DIGlobalVariable duplicate name (#594)",
+            "distinct !DIGlobalVariable(name: \"T\", name: \"U\")",
+        ),
+    ] {
+        out.push(nm(
+            what,
+            BLOCK,
+            format!(
+                "{}!900061 = {gv}\n!900062 = !DIGlobalVariableExpression(var: !900061, expr: !DIExpression())\n",
+                edit_line(
+                    ir,
+                    |l| l.starts_with(table_head),
+                    |l| format!("{}, !dbg !900062", l.split(", !").next().unwrap())
+                )
+            ),
+            "invalid `!DIGlobalVariable` metadata",
+        ));
+    }
     out
 }
 
@@ -204,77 +223,6 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
         )
     };
     let mut out = vec![
-        nm(
-            "f1: space before colon in !DILocation (line : 35) (#594)",
-            edit_meta(dbg, &ltok, |_| {
-                format!("{ltok} = distinct !DILocation(line : 35, column: 5, scope: {sc})")
-            }),
-            "is not a `!DILocation`",
-        ),
-        nm(
-            "f1: space before colon in !DILocalVariable (name : \"a\") (#594)",
-            edit_meta(dbg, &vtok, |_| {
-                format!(
-                    "{vtok} = !DILocalVariable(name : \"a\", arg: 1, scope: {sc}, file: {fi}, line: 34, type: {bt})"
-                )
-            }),
-            "is not a `!DILocalVariable`",
-        ),
-        nm(
-            "f1: space before colon in numbered !DIBasicType (size : 32) (#594)",
-            edit_meta(dbg, &bt, |_| {
-                format!("{bt} = !DIBasicType(name: \"u32\", size : 32, encoding: DW_ATE_unsigned)")
-            }),
-            "is not a `!DILocalVariable`",
-        ),
-        nm(
-            "f1: space before colon in inline !DIBasicType (size : 32) (#594)",
-            edit_meta(dbg, &vtok, |_| {
-                format!(
-                    "{vtok} = !DILocalVariable(name: \"a\", scope: {sc}, file: {fi}, line: 1, type: !DIBasicType(name: \"u32\", size : 32, encoding: DW_ATE_unsigned))"
-                )
-            }),
-            "is not a `!DILocalVariable`",
-        ),
-        nm(
-            "f1: space before colon in !DIFile (filename : \"a.rs\") (#594)",
-            edit_meta(dbg, &fi, |_| {
-                format!("{fi} = !DIFile(filename : \"a.rs\", directory: \"/d\")")
-            }),
-            "invalid `!DIFile` metadata",
-        ),
-        nm(
-            "f3: unquoted name: a on !DILocalVariable (#594)",
-            edit_meta(dbg, &vtok, |_| {
-                format!(
-                    "{vtok} = !DILocalVariable(name: a, scope: {sc}, file: {fi}, line: 1, type: {bt})"
-                )
-            }),
-            "is not a `!DILocalVariable`",
-        ),
-        nm(
-            "f3: unquoted name: u32 on !DIBasicType (#594)",
-            edit_meta(dbg, &bt, |_| {
-                format!("{bt} = !DIBasicType(name: u32, size: 32, encoding: DW_ATE_unsigned)")
-            }),
-            "is not a `!DILocalVariable`",
-        ),
-        nm(
-            "f3: negative size: -1 on !DIBasicType (#594)",
-            edit_meta(dbg, &bt, |_| {
-                format!("{bt} = !DIBasicType(name: \"u32\", size: -1, encoding: DW_ATE_unsigned)")
-            }),
-            "is not a `!DILocalVariable`",
-        ),
-        nm(
-            "f3: overflow size > u64::MAX on !DIBasicType (#594)",
-            edit_meta(dbg, &bt, |_| {
-                format!(
-                    "{bt} = !DIBasicType(name: \"u32\", size: 18446744073709551616, encoding: DW_ATE_unsigned)"
-                )
-            }),
-            "is not a `!DILocalVariable`",
-        ),
         nm(
             "f3: trailing garbage after inlinedAt !N on !DILocation (#594)",
             format!(
@@ -407,8 +355,70 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
             format!("!900070 = !DISubprogram(name: \"bad\", file: {fi}, line: 1, type: {sr_ty}, scopeLine: 1, spFlags: DISPFlagDefinition, unit: {cu})"),
             "invalid `!DISubprogram` metadata",
         ),
+        (
+            "f3_di: !DISubprogram missing type (#594)",
+            "!900070 = !DISubprogram(name: \"bad\", spFlags: DISPFlagLocalToUnit)".into(),
+            "invalid `!DISubprogram` metadata",
+        ),
+        (
+            "f3_di: !DISubprogram line > u32::MAX (#594)",
+            format!("!900070 = !DISubprogram(name: \"bad\", line: 4294967296, type: {sr_ty}, spFlags: DISPFlagLocalToUnit)"),
+            "invalid `!DISubprogram` metadata",
+        ),
+        (
+            "f3_di: !DISubprogram invalid spFlags DISPFlagBogus (#594)",
+            format!("!900070 = !DISubprogram(name: \"bad\", type: {sr_ty}, spFlags: DISPFlagBogus)"),
+            "invalid `!DISubprogram` metadata",
+        ),
+        (
+            "f3_di: !DILexicalBlock line > u32::MAX (#594)",
+            format!("!900070 = distinct !DILexicalBlock(scope: {sc}, file: {fi}, line: 4294967296)"),
+            "invalid `!DILexicalBlock` metadata",
+        ),
+        (
+            "f3_di: !DIDerivedType invalid tag DW_TAG_bogus (#594)",
+            format!("!900070 = !DIDerivedType(tag: DW_TAG_bogus, baseType: {bt}, size: 32)"),
+            "invalid `!DIDerivedType` metadata",
+        ),
+        (
+            "f3_di: !DIDerivedType line > u32::MAX (#594)",
+            format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, line: 4294967296, size: 32)"),
+            "invalid `!DIDerivedType` metadata",
+        ),
+        (
+            "f3_di: !DIDerivedType invalid extraData foo 5 (#594)",
+            format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, size: 32, extraData: foo 5)"),
+            "invalid `!DIDerivedType` metadata",
+        ),
+        (
+            "f3_di: !DISubrange lowerBound > i64::MAX (#594)",
+            format!("!900070 = !DICompositeType(tag: DW_TAG_array_type, baseType: {bt}, elements: !900071)\n!900071 = !{{!900072}}\n!900072 = !DISubrange(count: 1, lowerBound: 9223372036854775808)"),
+            "invalid `!DISubrange` metadata",
+        ),
     ] {
         out.push(nm(what, add_rn(&def), want));
+    }
+    for (what, tok, rhs, want) in [
+        ("f1: space before colon in !DILocation (line : 35) (#594)", &ltok, format!("distinct !DILocation(line : 35, column: 5, scope: {sc})"), "is not a `!DILocation`"),
+        ("f1: space before colon in !DILocalVariable (name : \"a\") (#594)", &vtok, format!("!DILocalVariable(name : \"a\", arg: 1, scope: {sc}, file: {fi}, line: 34, type: {bt})"), "is not a `!DILocalVariable`"),
+        ("f1: space before colon in numbered !DIBasicType (size : 32) (#594)", &bt, "!DIBasicType(name: \"u32\", size : 32, encoding: DW_ATE_unsigned)".into(), "is not a `!DILocalVariable`"),
+        ("f1: space before colon in inline !DIBasicType (size : 32) (#594)", &vtok, format!("!DILocalVariable(name: \"a\", scope: {sc}, file: {fi}, line: 1, type: !DIBasicType(name: \"u32\", size : 32, encoding: DW_ATE_unsigned))"), "is not a `!DILocalVariable`"),
+        ("f1: space before colon in !DIFile (filename : \"a.rs\") (#594)", &fi, "!DIFile(filename : \"a.rs\", directory: \"/d\")".into(), "invalid `!DIFile` metadata"),
+        ("f3: unquoted name: a on !DILocalVariable (#594)", &vtok, format!("!DILocalVariable(name: a, scope: {sc}, file: {fi}, line: 1, type: {bt})"), "is not a `!DILocalVariable`"),
+        ("f3: unquoted name: u32 on !DIBasicType (#594)", &bt, "!DIBasicType(name: u32, size: 32, encoding: DW_ATE_unsigned)".into(), "is not a `!DILocalVariable`"),
+        ("f3: negative size: -1 on !DIBasicType (#594)", &bt, "!DIBasicType(name: \"u32\", size: -1, encoding: DW_ATE_unsigned)".into(), "is not a `!DILocalVariable`"),
+        ("f3: overflow size > u64::MAX on !DIBasicType (#594)", &bt, "!DIBasicType(name: \"u32\", size: 18446744073709551616, encoding: DW_ATE_unsigned)".into(), "is not a `!DILocalVariable`"),
+        ("f3_di: !DICompileUnit missing file (#594)", &cu, "distinct !DICompileUnit(language: DW_LANG_Rust)".into(), "invalid `!DICompileUnit` metadata"),
+        ("f3_di: !DICompileUnit missing language (#594)", &cu, format!("distinct !DICompileUnit(file: {fi})"), "invalid `!DICompileUnit` metadata"),
+        ("f3_di: !DICompileUnit invalid language DW_LANG_bogus (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_bogus, file: {fi})"), "invalid `!DICompileUnit` metadata"),
+        ("f3_di: !DICompileUnit runtimeVersion > u32::MAX (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, runtimeVersion: 4294967296)"), "invalid `!DICompileUnit` metadata"),
+        ("f3_di: !DICompileUnit invalid emissionKind (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, emissionKind: BogusEmission)"), "invalid `!DICompileUnit` metadata"),
+        ("f3_di: !DICompileUnit invalid nameTableKind (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, nameTableKind: BogusTable)"), "invalid `!DICompileUnit` metadata"),
+        ("f3_di: !DIFile invalid checksumkind CSK_BOGUS (#594)", &fi, "!DIFile(filename: \"a.rs\", directory: \".\", checksumkind: CSK_BOGUS, checksum: \"00\")".into(), "invalid `!DIFile` metadata"),
+        ("f3_di: !DIFile duplicate filename (#594)", &fi, "!DIFile(filename: \"a.rs\", filename: \"b.rs\", directory: \".\")".into(), "invalid `!DIFile` metadata"),
+        ("f3_di: !DISubroutineType invalid cc DW_CC_bogus (#594)", &sr_ty, format!("!DISubroutineType(types: {rn}, cc: DW_CC_bogus)"), "invalid `!DISubroutineType` metadata"),
+    ] {
+        out.push(nm(what, edit_meta(dbg, tok, |_| format!("{tok} = {rhs}")), want));
     }
     out
 }

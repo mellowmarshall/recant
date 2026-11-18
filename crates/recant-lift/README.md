@@ -33,7 +33,7 @@ includes it).
 | `gate_text` | The module's text before any reading: bytes `\n` and ` `–`~` only, no string open at a newline, every line of an allowed kind (module level and body), exactly one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
 | `gate_module` | The module lines a function depends on: each table's and panic-argument's global definition (#509, #584) |
 | `gate_decl` | Each `@llvm.*` intrinsic, `@rust_eh_personality`, and panic `declare` a function depends on, and each `attributes #N` group and owner rule (#509, #577, #583) |
-| `gate_meta`, `gate_meta_di`, `gate_meta_nodes` | Metadata attachments on `define`, globals, and body lines, `[distinct ]!{...}` tuples, all 16 `!DI*` node schemas, and transitive `!N` definitions (#582, #594) |
+| `gate_meta`, `gate_meta_di`, `gate_meta_nodes` | Metadata attachments on `define`, globals, and body lines, `[distinct ]!{...}` tuples, all 17 `!DI*` node schemas, and transitive `!N` definitions (#582, #594) |
 | `gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes) |
 | `gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block |
 | `target` | The targets the lifter reads (#511): x86-64 and RV32IM; a module's target from its one data layout line (its triple, when it has one, the same target's), and from the target every width that follows from the pointer (a `usize`, a `getelementptr` index, a copy's length and intrinsic name); both little-endian |
@@ -332,7 +332,7 @@ read-only `&[T]` parameters (`Slice`, #471).
   rejection). `gate_meta` and `gate_meta_nodes` parse every transitively
   reached `!N` definition seeded from the function and its referenced
   globals: `[distinct ]!{...}` tuples (`!N`, `!"..."`, `null`, typed
-  `i8`/`i16`/`i32`/`i64`/`i128` integers) and all 16 `!DI*` heads
+  `i8`/`i16`/`i32`/`i64`/`i128` integers) and all 17 `!DI*` heads
   (`!DILocalVariable`, `!DILocation`, `!DIBasicType`,
   `distinct !DICompileUnit`, `!DIFile` with paired checksum fields,
   `!DISubprogram` requiring `distinct` iff `DISPFlagDefinition`,

@@ -71,7 +71,26 @@ pub(crate) fn tokens(s: &str, indented: bool) -> Result<Vec<Tok<'_>>, String> {
                 continue;
             }
             b'%' | b'@' | b'!' if next == Some(b'"') => {
-                let close = s[at + 2..].find('"').ok_or("an unclosed quoted name")?;
+                let inner = &s[at + 2..];
+                let close = inner.find('"').ok_or("an unclosed quoted name")?;
+                if c == b'@' && close == 0 {
+                    return Err("a `@` with no name".to_string());
+                }
+                if c != b'!' {
+                    let mut rem = &inner.as_bytes()[..close];
+                    while let Some((&first, tail)) = rem.split_first() {
+                        if first == b'\\' {
+                            if let Some(after) = tail.strip_prefix(b"\\") {
+                                rem = after;
+                                continue;
+                            }
+                            if tail.starts_with(b"00") {
+                                return Err("a NUL byte in a quoted name".to_string());
+                            }
+                        }
+                        rem = tail;
+                    }
+                }
                 at + 3 + close
             }
             b'%' | b'@' | b'!' | b'#' if digit_at(at + 1) => {

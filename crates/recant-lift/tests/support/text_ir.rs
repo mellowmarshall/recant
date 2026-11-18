@@ -141,7 +141,131 @@ fn recheck(ir: &str) -> Vec<NearMiss> {
             twice(ir, "attributes #1 ="),
             TWICE,
         ),
+        nm(
+            "a global defined twice without space before `=` (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!("{l}\n{}", l.replacen(" = ", "=", 1))
+            }),
+            TWICE,
+        ),
+        nm(
+            "a numbered metadata node defined twice without space before `=` (#591)",
+            module_edited(ir, "!llvm.ident", |l| {
+                format!("{l}\n!999999 = !{{}}\n!999999=!{{}}")
+            }),
+            TWICE,
+        ),
+        nm(
+            "a named metadata node defined twice without space before `=` (#591)",
+            module_edited(ir, "!llvm.ident", |l| {
+                format!("{l}\n!dup.meta = !{{}}\n!dup.meta=!{{}}")
+            }),
+            TWICE,
+        ),
+        nm(
+            "a global defined once unquoted and once quoted (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!("{l}\n{}", l.replacen("@vtable.1", "@\"vtable.1\"", 1))
+            }),
+            TWICE,
+        ),
+        nm(
+            "a global defined once unquoted and once hex-escaped (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!("{l}\n{}", l.replacen("@vtable.1", "@\"\\76table.1\"", 1))
+            }),
+            TWICE,
+        ),
+        nm(
+            "a global defined once with `\\\\` and once with `\\5C` (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!("{l}\n@\"a\\\\b\" = constant i8 0\n@\"a\\5Cb\" = constant i8 0")
+            }),
+            TWICE,
+        ),
+        nm(
+            "a `declare` twice with space before `(` (#591)",
+            module_edited(ir, "declare double @llvm.fabs.f64(", |l| {
+                format!("{l}\n{}", l.replacen("(", " (", 1))
+            }),
+            TWICE,
+        ),
+        nm(
+            "a `declare` twice behind string attributes holding ` @` (#591)",
+            module_edited(ir, "declare double @llvm.fabs.f64(", |l| {
+                format!(
+                    "{l}\ndeclare \"k\"=\" @f1(\" void @dup591()\ndeclare \"k\"=\" @f2(\" void @dup591()"
+                )
+            }),
+            TWICE,
+        ),
+        nm(
+            "a metadata string `!\"...\" = !{}` at module level (#591)",
+            module_edited(ir, "!llvm.ident", |l| format!("{l}\n!\"foo\" = !{{}}")),
+            KIND,
+        ),
+        nm(
+            "an empty quoted global `@\"\"` alongside `@0` (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!("{l}\n@\"\" = constant i8 0\n@0 = constant i8 0")
+            }),
+            LEX,
+        ),
+        nm(
+            "a quoted global `@\"a\\00b\"` holding a NUL escape (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!("{l}\n@\"a\\00b\" = constant i8 0")
+            }),
+            LEX,
+        ),
+        nm(
+            "a quoted local `%\"a\\00b\"` holding a NUL escape in an untouched body (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!(
+                    "{l}\ndefine i32 @nul591() {{\nentry:\n  %\"a\\00b\" = add i32 1, 2\n  ret i32 0\n}}"
+                )
+            }),
+            LEX,
+        ),
+        nm(
+            "a global defined once with `\\7g` and once with `\\\\7g` (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!("{l}\n@\"\\7g\" = constant i8 0\n@\"\\\\7g\" = constant i8 0")
+            }),
+            TWICE,
+        ),
+        nm(
+            "a symbol defined once as a global and once as a `declare` (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!("{l}\n@cross591 = constant i8 0\ndeclare void @cross591()")
+            }),
+            TWICE,
+        ),
+        nm(
+            "a hyphenated global defined unquoted and quoted (#591)",
+            module_edited(ir, "@vtable.1 =", |l| {
+                format!("{l}\n@a-b = constant i8 0\n@\"a-b\" = constant i8 0")
+            }),
+            TWICE,
+        ),
     ]
+}
+
+/// Valid untouched module entities (#591) that `llvm-as` and both readers accept:
+/// distinct quoted global names containing `=`, `(`, `;`, `\\+5` vs `\\05`,
+/// and `\\\\00` (escaped backslash, not NUL), numbered `@0` alongside `@"0"`,
+/// and an empty metadata string `!""` inside `!{!""}`.
+pub fn agreements(ir: &str) -> Vec<NearMiss> {
+    vec![NearMiss {
+        what: "distinct quoted `=`/`(`/`;`/`\\+5`/`\\\\00` globals, `@0` vs `@\"0\"`, and `!{!\"\"}` (#591)",
+        at: QR,
+        ir: module_edited(ir, "@vtable.1 =", |l| {
+            format!(
+                "{l}\n@\"eq=1(a);x\"=constant i8 0\n@\"eq=2(a);x\"=constant i8 0\n@\"\\+5\"=constant i8 0\n@\"\\05\"=constant i8 0\n@\"\\\\00\"=constant i8 0\n@0 = constant i8 0\n@\"0\" = constant i8 0\n!999998 = !{{!\"\", !\"a\\00b\"}}"
+            )
+        }),
+        want: "",
+    }]
 }
 
 /// The review's near misses: bytes, line kinds, the layout, a `define`

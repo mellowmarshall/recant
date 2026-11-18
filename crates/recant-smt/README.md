@@ -4118,6 +4118,17 @@ Slice of #51 (#498's follow-up). Three items of #500.
   Tests: `tests/certs/names.rs` (the near misses of
   `recant-lift/tests/support/names_ir.rs`, the agreements, and the
   ill-typed `crc32_step` with no lift and no certificate).
+- **Canonical top-level entity names for `TWICE` (`llvm_gate_text`,
+  `llvm_lex_line`, #591, trusted).** `llvm_lex_line` refuses empty quoted `@""`
+  names and `\00` NUL escapes inside quoted `@`/`%` names; `entity`
+  reads the lexed `@`/`!` token slice directly from `llvm_lex_line::Tok`
+  (closing no-space `=`, pre-`(` space, and string-attribute `" @..."` bypasses
+  and refusing `!"..." = ...`), and `symbol_key` decodes quoted `@"..."` (`\\`
+  and `\HH` hex escapes) while keeping numbered `@N` distinct from named `@"N"`.
+  Trusted lines (`scripts/lint/size.py`): `llvm_gate_text.rs` 252 to 285 (+33),
+  `llvm_lex_line.rs` 141 to 160 (+19): 52 trusted lines added. Tests:
+  `tests/certs/grammar.rs`, `recant-lift/tests/support/text_ir.rs`,
+  `recant-lift/tests/llvm_as.rs`.
 - **Debug-record metadata kinds (`llvm_gate_module`, #582, trusted).** Each
   `#dbg_*` record's variable metadata token (`arg 1`) must resolve to a module
   `!DILocalVariable(...)` node (optional `distinct`) and its location metadata

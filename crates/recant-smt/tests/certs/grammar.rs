@@ -176,9 +176,11 @@ fn aimed_near_misses_of_the_gates_are_refused_by_the_checker() {
     let ir = ir::ir_host();
     let dbg = ir::ir_host_dbg();
     let misses = aimed_ir::near_misses(ir);
-    assert_eq!(misses.len(), 7);
+    assert_eq!(misses.len(), 25);
     let misses_dbg = aimed_ir::near_misses_dbg(dbg);
     assert_eq!(misses_dbg.len(), 9);
+    let (p_msg, p_loc, p_file) = aimed_ir::pot_panic_globals(ir);
+    let tab = format!("@{}", grammar_ir::sigma(ir));
     for (src, is_dbg, nm) in misses
         .into_iter()
         .map(|m| (ir, false, m))
@@ -193,17 +195,30 @@ fn aimed_near_misses_of_the_gates_are_refused_by_the_checker() {
                     let nth = usize::from(nm.what.contains("#dbg_declare"));
                     let line = aimed_ir::qr_dbg_line(&nm.ir, nth);
                     assert!(e.contains(&format!("line {line}:")), "{}: {e}", nm.what);
+                } else if nm.what.ends_with("(#584)") {
+                    let g = if nm.what.contains("message global") {
+                        &p_msg
+                    } else if nm.what.contains("inner file global") {
+                        &p_file
+                    } else if nm.what.starts_with("table:") {
+                        &tab
+                    } else {
+                        &p_loc
+                    };
+                    let line = aimed_ir::global_def_line(&nm.ir, g);
+                    assert!(e.contains(&format!("line {line}:")), "{}: {e}", nm.what);
                 }
             }
         }
     }
     let oks = aimed_ir::agreements(ir, dbg);
-    assert_eq!(oks.len(), 4);
+    assert_eq!(oks.len(), 5);
     for (src, ok) in [
         (ir, &oks[0]),
         (dbg, &oks[1]),
         (dbg, &oks[2]),
         (dbg, &oks[3]),
+        (ir, &oks[4]),
     ] {
         let sym = symbol(src, ok.at);
         assert!(llvm_ir::read(&ok.ir, &sym).is_ok(), "{}", ok.what);

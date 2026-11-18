@@ -4,9 +4,11 @@
 //! line a taken function depends on must be one production of [`MODULE`]
 //! whole, and LLVM's printing of its tokens ([`check`]): the definition
 //! of each global a `getelementptr` or a copy reads (a table), the
-//! `declare` of each function a panic calls, and the attribute group that
-//! `declare` names (its `noreturn`), and each `#dbg_*` record's
-//! `!DILocalVariable` and `!DILocation` metadata nodes (#577, #582). The data layout line is checked by
+//! definition of each panic-argument global (`global` or `panic_location`
+//! plus its referenced `@f` file global, #584), the `declare` of each
+//! function a panic calls and the attribute group that `declare` names
+//! (its `noreturn`), and each `#dbg_*` record's `!DILocalVariable` and
+//! `!DILocation` metadata nodes (#577, #582). The data layout line is checked by
 //! `crate::gate_text` for every function. A `declare` and an attribute
 //! group take the module's target's own shapes (#511: `dso_local`, its
 //! index type, its `target-cpu` and `target-features`).
@@ -18,8 +20,9 @@ use crate::lex::Tok;
 use crate::target::Target;
 
 /// The module productions, in the order they are tried.
-pub(crate) const MODULE: [crate::gate::Production; 4] = [
+pub(crate) const MODULE: [crate::gate::Production; 5] = [
     ("global", false, global),
+    ("panic_location", false, panic_location),
     ("declare", false, declare),
     ("attributes", false, attributes),
     ("datalayout", false, datalayout),
@@ -80,6 +83,47 @@ fn global(c: &mut Cur) -> bool {
         _ => None,
     };
     n.is_some() && bytes == n && c.p(',') && c.w("align") && c.pow2()
+}
+
+/// `@g = private unnamed_addr constant <{ ptr, [N x i8] }> <{ ptr @f,
+/// [N x i8] c"..." }>, align P`: rustc's `core::panic::Location` global (#584).
+fn panic_location(c: &mut Cur) -> bool {
+    let count = |c: &mut Cur| match c.t.get(c.i).cloned() {
+        Some(Tok::Int(s)) if c.nat() => s.parse::<usize>().ok(),
+        _ => None,
+    };
+    let head = c.global()
+        && c.p('=')
+        && c.w("private unnamed_addr constant")
+        && c.p('<')
+        && c.p('{')
+        && c.w("ptr")
+        && c.p(',')
+        && c.p('[');
+    let n1 = head.then(|| count(c)).flatten();
+    let mid = n1.is_some()
+        && c.w("x i8")
+        && c.p(']')
+        && c.p('}')
+        && c.p('>')
+        && c.p('<')
+        && c.p('{')
+        && c.w("ptr")
+        && c.next(|t| {
+            matches!(t, Tok::Global(f) if !f.starts_with("llvm.") && f != "rust_eh_personality")
+        })
+        && c.p(',')
+        && c.p('[');
+    let n2 = mid.then(|| count(c)).flatten();
+    let tail = n2.is_some() && n1 == n2 && c.w("x i8") && c.p(']') && c.w("c");
+    let bytes = match (tail, c.t.get(c.i).cloned()) {
+        (true, Some(Tok::Str(s))) => {
+            c.i += 1;
+            printed_bytes(&s)
+        }
+        _ => None,
+    };
+    bytes.is_some() && bytes == n1 && c.p('}') && c.p('>') && c.p(',') && c.w("align") && c.pow2()
 }
 
 /// A `declare` parameter: `IX noundef` (`IX` the target's index type),
@@ -268,7 +312,7 @@ pub(crate) fn check(
         .filter_map(|l| crate::gate_text::uncommented(l).split_once('='))
         .map(|(h, r)| (h.trim_end(), r.trim()))
         .collect();
-    for (line_no, g) in panic_globals {
+    for &(line_no, g) in &panic_globals {
         if g.starts_with("llvm.") || !defs.contains(format!("@{g}").as_str()) {
             return Err((
                 line_no,
@@ -308,6 +352,44 @@ pub(crate) fn check(
             &|l| l.starts_with(&head),
             &format!("the definition of `@{g}`"),
         )?;
+    }
+    for &(_, g) in &panic_globals {
+        let head = format!("@{g} = ");
+        let what = format!("the definition of `@{g}`");
+        for (k, l) in lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.starts_with(&head))
+        {
+            let t = crate::line::text(l).map_err(|e| (k + 1, format!("{what}: {e}")))?;
+            match crate::gate::matched(t, &MODULE, target) {
+                Ok(("panic_location", toks)) => {
+                    let f = toks
+                        .iter()
+                        .filter_map(|tk| match tk {
+                            Tok::Global(n) => Some(n.as_str()),
+                            _ => None,
+                        })
+                        .nth(1)
+                        .unwrap_or_default();
+                    if !defs.contains(format!("@{f}").as_str()) {
+                        return Err((
+                            k + 1,
+                            format!("{what}: `@{f}` has no definition in the module"),
+                        ));
+                    }
+                    let fhead = format!("@{f} = ");
+                    each(
+                        "global",
+                        &|fl| fl.starts_with(&fhead),
+                        &format!("the definition of `@{f}`"),
+                    )?;
+                }
+                Ok(("global", _)) => {}
+                Ok((p, _)) => return Err((k + 1, format!("{what}: unexpected `{p}`"))),
+                Err(e) => return Err((k + 1, format!("{what}: {e}"))),
+            }
+        }
     }
     for f in &callees {
         let pick = |l: &str| l.starts_with("declare ") && l.contains(f);

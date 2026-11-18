@@ -4129,6 +4129,19 @@ Slice of #51 (#498's follow-up). Three items of #500.
   `llvm_gate_module.rs` 229 to 266 (+37): 37 trusted lines added. Tests:
   `tests/certs/grammar.rs`, `tests/oracle/aimed_known.rs`,
   `recant-lift/tests/support/aimed_ir.rs`.
+- **Panic-argument global shapes and alignments (`llvm_gate_module`,
+  `llvm_gate`, #584, trusted).** Each panic-argument global `@g` must resolve
+  to a module definition matching either `global` (`[N x i8] c"...", align P`)
+  or `panic_location` (`@g = private unnamed_addr constant <{ ptr, [N x i8] }>
+  <{ ptr @f, [N x i8] c"..." }>, align P`, with both array lengths equal to
+  `string_bytes`, `P` a power of two, `<{` / `}>` tight in `llvm_printed`, and
+  `@f` defined in the module as `global`, while tables keep requiring `global`
+  alone), closing `B6` (`m:global:panic-argument`) in
+  `tests/oracle/aimed_known.rs`. Trusted lines (`scripts/lint/size.py`):
+  `llvm_gate.rs` 339 to 340 (+1), `llvm_gate_module.rs` 266 to 328 (+62): 63
+  trusted lines added. Tests: `tests/certs/grammar.rs`,
+  `tests/oracle/aimed_known.rs`, `tests/oracle/aimed_small.rs`,
+  `recant-lift/tests/support/aimed_ir.rs`.
 - **Block terminators, `#dbg_*` placement, and implicit entry parity
   (`llvm_gate_phi`, `llvm_ir`, #581, trusted).** Each function holds at least
   one basic block (`a function has no blocks`), every block closes with a

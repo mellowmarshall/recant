@@ -265,6 +265,9 @@ pub(crate) fn printed(indent: &str, toks: &[Tok], spaced: bool) -> String {
             (_, Tok::Punct(']')) => !spaced,
             (Some(Tok::Punct('(')), _) => true,
             (Some(Tok::Punct('[')), _) => !spaced,
+            (Some(Tok::Punct('<')), Tok::Punct('{')) | (Some(Tok::Punct('}')), Tok::Punct('>')) => {
+                true
+            }
             (Some(Tok::Word(w)), Tok::Str(_)) => w == "c",
             (Some(Tok::Str(_)), Tok::Punct('=')) => true,
             (Some(Tok::Punct('=')), Tok::Str(_)) => k >= 2 && matches!(toks[k - 2], Tok::Str(_)),

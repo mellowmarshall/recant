@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use super::edit::edited;
-use super::grammar_ir::{NearMiss, POT, QR};
+use super::grammar_ir::{AT, NearMiss, POT, QR, module_edited, sigma};
 
 /// `ops_minmax`: has `define noundef range(i32 0, 16777216) i32` and `@llvm.smin.i8`.
 pub const MINMAX: &str = "7kernels10ops_minmax(";
@@ -104,6 +104,39 @@ fn qr_first_dbg_metas(ir_dbg: &str) -> (String, String) {
     (v, d)
 }
 
+/// `(msg_global, loc_global, file_global)` (each with leading `@`) of `POT`'s panic.
+pub fn pot_panic_globals(ir: &str) -> (String, String, String) {
+    let start = ir.find(POT).expect("POT");
+    let end = start + ir[start..].find("\n}").expect("POT end");
+    let body = &ir[start..end];
+    let take_at = |s: &str, off: usize| {
+        let end = off
+            + 1
+            + s[off + 1..]
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .expect("global end");
+        s[off..end].to_string()
+    };
+    let mut hits = body.match_indices("@alloc_").map(|(i, _)| take_at(body, i));
+    let msg = hits.next().expect("msg @alloc_");
+    let loc = hits.next().expect("loc @alloc_");
+    let head = format!("{loc} = ");
+    let loc_line = ir.lines().find(|l| l.starts_with(&head)).expect("loc def");
+    let rhs = &loc_line[head.len()..];
+    let rel = rhs.find("@alloc_").expect("file @alloc_");
+    let file = take_at(rhs, rel);
+    (msg, loc, file)
+}
+
+/// 1-based line number of `"{global} = "` in `ir`.
+pub fn global_def_line(ir: &str, global: &str) -> usize {
+    let head = format!("{global} = ");
+    1 + ir
+        .lines()
+        .position(|l| l.starts_with(&head))
+        .expect("global def line")
+}
+
 /// Rewrite the module-level `tok = ...` metadata line in `ir_dbg`.
 fn edit_meta_def(ir_dbg: &str, tok: &str, f: impl Fn(&str) -> String) -> String {
     let head = format!("{tok} = ");
@@ -123,10 +156,14 @@ fn edit_meta_def(ir_dbg: &str, tok: &str, f: impl Fn(&str) -> String) -> String 
     lines.join("\n") + "\n"
 }
 
-/// `dbg=0` near misses for empty `range` and missing panic-argument `@global`.
+/// `dbg=0` near misses for empty `range`, panic-argument `@global` existence,
+/// and `#584` panic-argument global shapes, counts, and alignments.
 pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     let nm = |what, at, ir, want| NearMiss { what, at, ir, want };
     let shape = "a line of no allowed shape";
+    let (msg, loc, file) = pot_panic_globals(ir);
+    let tab = format!("@{}", sigma(ir));
+    let ed_g = |g: &str, f: &dyn Fn(&str) -> String| module_edited(ir, &format!("{g} = "), f);
     vec![
         nm(
             "range: result range(i32 1, 1) (non-zero empty)",
@@ -153,6 +190,17 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             shape,
         ),
         nm(
+            "range: intrinsic range(i8 -3, -3) (non-zero empty)",
+            MINMAX,
+            edited(
+                ir,
+                MINMAX,
+                SMIN_RET,
+                "tail call noundef range(i8 -3, -3) i8 @llvm.smin.i8",
+            ),
+            shape,
+        ),
+        nm(
             "range: intrinsic range(i8 0, 0) (vacuous empty)",
             MINMAX,
             edited(
@@ -174,6 +222,117 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             POT,
             missing_panic_global(ir, 1, "@llvm.missing"),
             "the panic argument `@llvm.missing` has no definition in the module",
+        ),
+        nm(
+            "panic: message global align 3 (#584)",
+            POT,
+            ed_g(&msg, &|l| l.replacen(", align 1", ", align 3", 1)),
+            shape,
+        ),
+        nm(
+            "panic: message global count+1 (#584)",
+            POT,
+            ed_g(&msg, &|l| l.replacen("[21 x i8]", "[22 x i8]", 1)),
+            shape,
+        ),
+        nm(
+            "panic: message global elem i16 (#584)",
+            POT,
+            ed_g(&msg, &|l| l.replacen(" x i8]", " x i16]", 1)),
+            shape,
+        ),
+        nm(
+            "panic: location global type count mismatch (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replacen("[16 x i8]", "[15 x i8]", 1)),
+            shape,
+        ),
+        nm(
+            "panic: location global value count mismatch (#584)",
+            POT,
+            ed_g(&loc, &|l| {
+                let i = l.rfind("[16 x i8]").expect("second [16 x i8]");
+                format!("{}[15 x i8]{}", &l[..i], &l[i + 9..])
+            }),
+            shape,
+        ),
+        nm(
+            "panic: location global string length mismatch (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replacen("c\"", "c\"X", 1)),
+            shape,
+        ),
+        nm(
+            "panic: location global both counts +1 (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replace("[16 x i8]", "[17 x i8]")),
+            shape,
+        ),
+        nm(
+            "panic: location global leading-zero count (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replace("[16 x i8]", "[016 x i8]")),
+            shape,
+        ),
+        nm(
+            "panic: location global local_unnamed_addr linkage (#584)",
+            POT,
+            ed_g(&loc, &|l| {
+                l.replacen("private unnamed_addr", "local_unnamed_addr", 1)
+            }),
+            shape,
+        ),
+        nm(
+            "panic: location global align 3 (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replacen(", align 8", ", align 3", 1)),
+            shape,
+        ),
+        nm(
+            "panic: location global spaced < { (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replacen("<{", "< {", 1)),
+            "a line not as LLVM prints its tokens",
+        ),
+        nm(
+            "panic: location global spaced } > (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replacen("}>", "} >", 1)),
+            "a line not as LLVM prints its tokens",
+        ),
+        nm(
+            "panic: location global inner @alloc_missing undefined (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replacen(&file, "@alloc_missing", 1)),
+            "`@alloc_missing` has no definition in the module",
+        ),
+        nm(
+            "panic: location global inner @llvm.smin.i8 intrinsic (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replacen(&file, "@llvm.smin.i8", 1)),
+            shape,
+        ),
+        nm(
+            "panic: location global inner @rust_eh_personality (#584)",
+            POT,
+            ed_g(&loc, &|l| l.replacen(&file, "@rust_eh_personality", 1)),
+            shape,
+        ),
+        nm(
+            "panic: location global inner file global align 3 (#584)",
+            POT,
+            ed_g(&file, &|l| l.replacen(", align 1", ", align 3", 1)),
+            shape,
+        ),
+        nm(
+            "table: memcpy global cannot use panic_location shape (#584)",
+            AT,
+            ed_g(&tab, &|_| {
+                format!(
+                    "{tab} = private unnamed_addr constant <{{ ptr, [8 x i8] }}> <{{ ptr {file}, [8 x i8] c\"12345678\" }}>, align 8"
+                )
+            }),
+            "a `panic_location` line where a `global` line goes",
         ),
     ]
 }
@@ -336,6 +495,30 @@ pub fn agreements(ir: &str, ir_dbg: &str) -> Vec<NearMiss> {
                 "debug: distinct !DILocalVariable with quoted )(; and inline !DIBasicType, plus distinct !DILocation (#582)",
                 QR,
                 with_both,
+            )
+        },
+        {
+            let (msg, loc, file) = pot_panic_globals(ir);
+            let mhead = format!("{msg} = ");
+            let lhead = format!("{loc} = ");
+            let fhead = format!("{file} = ");
+            let s1 = module_edited(ir, &mhead, |_| {
+                format!("{msg} = private unnamed_addr constant [7 x i8] c\"bad pot\", align 1")
+            });
+            let s2 = module_edited(&s1, &fhead, |_| {
+                format!(
+                    "{file} = private unnamed_addr constant [9 x i8] c\"quant.rs\\00\", align 1"
+                )
+            });
+            let s3 = module_edited(&s2, &lhead, |_| {
+                format!(
+                    "{loc} = private unnamed_addr constant <{{ ptr, [16 x i8] }}> <{{ ptr {file}, [16 x i8] c\"\\08\\00\\00\\00\\00\\00\\00\\00p\\00\\00\\00\\05\\00\\00\\00\" }}>, align 8"
+                )
+            });
+            ok(
+                "panic: valid message and packed-struct location globals (#584)",
+                POT,
+                s3,
             )
         },
     ]

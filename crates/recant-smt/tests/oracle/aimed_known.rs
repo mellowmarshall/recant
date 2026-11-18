@@ -1,4 +1,4 @@
-//! Module-line aimed-edit generator plus known deferred-issue (`B4`–`B6`)
+//! Module-line aimed-edit generator plus known deferred-issue (`B4`, `B5`)
 //! and no-op `D` tables for #577's kept oracle (`oracle/aimed.rs`).
 
 use super::aimed_edits::{Ed, aligns, close_of, ed, split_top};
@@ -167,7 +167,7 @@ pub fn module_line(l: &str, groups: &[String]) -> Vec<Ed> {
     out
 }
 
-/// Deferred `B` cases tracked in their own follow-up issues (`B4`, `B5`, `B6`).
+/// Deferred `B` cases tracked in their own follow-up issues (`B4`, `B5`).
 pub(super) fn known_deferred_b(prod: &str, kind: &str) -> bool {
     match prod {
         "m:declare:intrinsic" => {
@@ -178,17 +178,6 @@ pub(super) fn known_deferred_b(prod: &str, kind: &str) -> bool {
         }
         "m:declare:personality" => kind == "declare:extra parameter",
         "define" => kind == "tail:group->another existing",
-        "m:global:panic-argument" => {
-            kind.starts_with("align:3")
-                || matches!(
-                    kind,
-                    "global:count+1"
-                        | "global:count-1"
-                        | "global:elem i16"
-                        | "global:one byte fewer (consistent)"
-                        | "global:first byte changed"
-                )
-        }
         _ if prod.starts_with("m:attributes:")
             && (prod.contains("intrinsic") || prod.contains("personality")) =>
         {

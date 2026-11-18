@@ -4,17 +4,20 @@
 //! bytes, strings, line kinds, one data layout, one definition per name),
 //! each module line a gated function depends on must be a production of
 //! [`MODULE`] whole, printed as LLVM prints it ([`check`]): the definition
-//! of each global a `getelementptr` or a copy reads, the `declare` of each
-//! function a panic calls, each attribute group that `declare` names, and each
-//! `#dbg_*` record's `!DILocalVariable` and `!DILocation` metadata nodes (#577, #582).
+//! of each global a `getelementptr` or a copy reads, the definition of each
+//! panic-argument global (`global` or `panic_location` plus its `@f` file
+//! global, #584), the `declare` of each function a panic calls, each attribute
+//! group that `declare` names, and each `#dbg_*` record's `!DILocalVariable`
+//! and `!DILocation` metadata nodes (#577, #582).
 
 use crate::llvm_gate::{Production, lit, matched, nat, one, opt, pow2, whole};
 use crate::llvm_lex::Token;
 use crate::llvm_target::Target;
 
 /// The module productions.
-pub(crate) const MODULE: [Production; 4] = [
+pub(crate) const MODULE: [Production; 5] = [
     ("global", false, global),
+    ("panic_location", false, panic_location),
     ("declare", false, declare),
     ("attributes", false, attributes),
     ("datalayout", false, datalayout),
@@ -70,6 +73,34 @@ fn global(t: &[&str], target: Target) -> bool {
         let text = s.strip_prefix('"')?.strip_suffix('"')?;
         (string_bytes(text)? == n.parse::<usize>().ok()?).then_some(())?;
         one(lit(t, ", align")?, pow2)
+    };
+    whole(read())
+}
+
+/// `@g = private unnamed_addr constant <{ ptr, [N x i8] }> <{ ptr @f,
+/// [N x i8] c"..." }>, align N`, rustc's panic-location global (#584).
+fn panic_location(t: &[&str], _target: Target) -> bool {
+    fn byte_array<'a, 'b>(s: &'a [&'b str]) -> Option<(usize, &'a [&'b str])> {
+        let (len, rest) = lit(s, "[")?.split_first()?;
+        nat(len).then_some(())?;
+        Some((len.parse().ok()?, lit(rest, "x i8 ]")?))
+    }
+    let read = || {
+        let t = lit(
+            one(t, crate::llvm_gate::global)?,
+            "= private unnamed_addr constant < { ptr ,",
+        )?;
+        let (ty_len, t) = byte_array(t)?;
+        let (file_sym, t) = lit(t, "} > < { ptr")?.split_first()?;
+        file_sym
+            .strip_prefix('@')
+            .is_some_and(|n| !n.starts_with("llvm.") && n != "rust_eh_personality")
+            .then_some(())?;
+        let (val_len, t) = byte_array(lit(t, ",")?)?;
+        let (raw, t) = lit(t, "c")?.split_first()?;
+        let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+        (ty_len == val_len && string_bytes(inner) == Some(ty_len)).then_some(())?;
+        one(lit(t, "} > , align")?, pow2)
     };
     whole(read())
 }
@@ -258,7 +289,7 @@ pub(crate) fn check(
         .filter_map(|l| crate::llvm_gate_text::code(l).split_once('='))
         .map(|(lhs, rhs)| (lhs.trim_end(), rhs.trim()))
         .collect();
-    for (line_no, g) in panic_globals {
+    for &(line_no, g) in &panic_globals {
         if g.starts_with("llvm.") || !defs.contains(format!("@{g}").as_str()) {
             return Err(format!(
                 "line {line_no}: the panic argument `@{g}` has no definition in the module"
@@ -284,6 +315,42 @@ pub(crate) fn check(
         let head = format!("@{g} = ");
         let what = format!("the definition of `@{g}`");
         each((&lines, target), &|l| l.starts_with(&head), "global", &what)?;
+    }
+    for &(_, g) in &panic_globals {
+        let head = format!("@{g} = ");
+        let what = format!("the definition of `@{g}`");
+        for (k, l) in lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.starts_with(&head))
+        {
+            match crate::llvm_tail::text(l).and_then(|t| matched(t, &MODULE, target)) {
+                Ok(("panic_location", toks)) => {
+                    let f = toks
+                        .iter()
+                        .filter_map(|tk| tk.0.strip_prefix('@'))
+                        .nth(1)
+                        .unwrap_or_default();
+                    if !defs.contains(format!("@{f}").as_str()) {
+                        return Err(format!(
+                            "line {}: {what}: `@{f}` has no definition in the module",
+                            k + 1
+                        ));
+                    }
+                    let fhead = format!("@{f} = ");
+                    let fwhat = format!("the definition of `@{f}`");
+                    each(
+                        (&lines, target),
+                        &|fl| fl.starts_with(&fhead),
+                        "global",
+                        &fwhat,
+                    )?;
+                }
+                Ok(("global", _)) => {}
+                Ok((p, _)) => return Err(format!("line {}: {what}: unexpected `{p}`", k + 1)),
+                Err(e) => return Err(format!("line {}: {what}: {e}", k + 1)),
+            }
+        }
     }
     for f in &callees {
         let pick = |l: &str| l.starts_with("declare ") && l.contains(f);

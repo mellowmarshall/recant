@@ -249,7 +249,17 @@ pub(super) fn small_from(
             for &k in ks {
                 let l = line_at(k);
                 header_idx.push(k);
-                if l.starts_with("declare ") {
+                if l.starts_with('@') {
+                    for f in grammar_ir::tokens(l)
+                        .into_iter()
+                        .skip(1)
+                        .filter_map(|t| t.strip_prefix('@').map(str::to_string))
+                    {
+                        if let Some(fs) = idx.by_at.get(&f) {
+                            header_idx.extend(fs.iter().copied());
+                        }
+                    }
+                } else if l.starts_with("declare ") {
                     for g in l.rsplit(')').next().unwrap_or_default().split(' ') {
                         if g.starts_with('#')
                             && let Some(gs) = idx.by_group.get(g)

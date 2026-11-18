@@ -57,8 +57,7 @@ pub fn real_ir(target: &str) -> Vec<(String, String)> {
             file.to_str().expect("utf8")
         ));
     }
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("oracle-swaps-{target}-{}", std::process::id()));
+    let dir = super::harness::temp_dir("oracle-swaps", target);
     std::fs::create_dir_all(&dir).expect("tmpdir");
     let lib = dir.join("lib.rs");
     std::fs::write(&lib, text).expect("the crate root");
@@ -70,7 +69,7 @@ pub fn real_ir(target: &str) -> Vec<(String, String)> {
 
 /// Does `llvm-as` (at `bin`) accept `text`? (`tag` names its file.)
 fn accepts(bin: &Path, text: &str, tag: &str) -> bool {
-    let f = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("oracle-swap-{tag}.ll"));
+    let f = super::harness::temp_file("oracle-swap", tag, "ll");
     std::fs::write(&f, text).expect("the module file");
     let ok = Command::new(bin)
         .arg(&f)

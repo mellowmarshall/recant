@@ -137,10 +137,26 @@ pub(crate) fn line(text: &str, indented: bool) -> Result<Vec<T>, String> {
         let tok = match x {
             ' ' => continue,
             '%' | '@' | '!' if c.get(i) == Some(&'"') => {
-                i += 1;
+                let open = i + 1;
+                i = open;
                 span(&mut i, &|ch| ch != '"');
                 if i == c.len() {
                     return Err("an unclosed quoted name".to_string());
+                }
+                if x == '@' && i == open {
+                    return Err("a `@` with no name".to_string());
+                }
+                if x != '!' {
+                    let mut k = open;
+                    while k < i {
+                        if c[k] == '\\' && c.get(k + 1) == Some(&'\\') {
+                            k += 2;
+                        } else if c[k] == '\\' && c.get(k + 1..k + 3) == Some(&['0', '0']) {
+                            return Err("a NUL byte in a quoted name".to_string());
+                        } else {
+                            k += 1;
+                        }
+                    }
                 }
                 i += 1;
                 T::Name(x)

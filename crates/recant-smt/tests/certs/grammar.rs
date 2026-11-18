@@ -44,7 +44,7 @@ fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
     let misses = near_misses(ir);
     assert_eq!(misses.len(), 17);
     let text = text_ir::near_misses(ir);
-    assert_eq!(text.len(), 26);
+    assert_eq!(text.len(), 41);
     let tokens = token_ir::near_misses(ir);
     assert_eq!(tokens.len(), 35);
     for nm in misses.into_iter().chain(text).chain(tokens) {
@@ -53,6 +53,10 @@ fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
             Ok(_) => panic!("{}: read", nm.what),
             Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
         }
+    }
+    for ok in text_ir::agreements(ir) {
+        let sym = symbol(ir, ok.at);
+        assert!(llvm_ir::read(&ok.ir, &sym).is_ok(), "{}", ok.what);
     }
 }
 

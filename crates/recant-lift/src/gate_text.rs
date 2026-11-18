@@ -35,7 +35,9 @@
 //!   of one target of `crate::target`: the module's target (#511).
 //! - **The triple** ([`TRIPLE`]): at most one line, the same target's.
 //! - **One definition per name** ([`TWICE`]): no global, `declare` or
-//!   `define` name, attribute group or metadata name twice.
+//!   `define` name, attribute group or metadata name twice, after
+//!   canonicalizing quoted and hex-escaped `@` names as LLVM unescapes them
+//!   (#591; `@N` stays distinct from `@"N"`).
 //!
 //! The word lists are LLVM 23.1.1's (`crate::gate_words`). recant-smt has
 //! the same rules, written apart (`llvm_gate_text`).
@@ -150,6 +152,40 @@ fn second_start(t: &[T], k: usize, from: usize) -> bool {
     false
 }
 
+/// Canonical symbol identity of an entity's sigil-prefixed token `raw` (#591):
+/// numbered `@N` stays distinct from named `@"N"`, while `@"x"` and hex-escaped
+/// `@"\78"` match `@x` as in `LLLexer::UnEscapeLexed`.
+fn canon_entity(raw: &str) -> (u8, Vec<u8>) {
+    let sigil = raw.as_bytes()[0];
+    let body = &raw[1..];
+    if let Some(inner) = body.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let bytes = inner.as_bytes();
+        let (mut i, mut out) = (0, Vec::with_capacity(bytes.len()));
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'\\') {
+                out.push(b'\\');
+                i += 2;
+            } else if bytes[i] == b'\\'
+                && let Some(hx) = bytes.get(i + 1..i + 3)
+                && hx.iter().all(u8::is_ascii_hexdigit)
+                && let Ok(s) = std::str::from_utf8(hx)
+                && let Ok(v) = u8::from_str_radix(s, 16)
+            {
+                out.push(v);
+                i += 3;
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+        (sigil, out)
+    } else if sigil == b'@' && !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit()) {
+        (b'0', body.as_bytes().to_vec())
+    } else {
+        (sigil, body.as_bytes().to_vec())
+    }
+}
+
 /// What a module-level line is: its kind and the name it defines.
 fn entity(t: &[T], l: &str) -> Option<(&'static str, Option<String>)> {
     let word = |k: usize, w: &str| t.get(k) == Some(&T::Word(w.to_string()));
@@ -165,24 +201,39 @@ fn entity(t: &[T], l: &str) -> Option<(&'static str, Option<String>)> {
     if word(0, "target") && word(1, "datalayout") && string_line(2) {
         return Some(("layout", None));
     }
-    // the name a line defines: its text from the sigil to the next ` `,
-    // `(` or end
+    // the first `sigil` token outside string literals, cut at its closing
+    // quote or at the first character outside `[-$._A-Za-z0-9]` (` `, `(`, `=`)
     let named = |sigil: char| {
-        let at = l.find(sigil)?;
-        let end = l[at..].find([' ', '(']).map_or(l.len(), |e| at + e);
-        Some(l[at..end].to_string())
+        let s = uncommented(l);
+        let mut q = false;
+        let at = s.char_indices().find_map(|(i, c)| {
+            let hit = !q && c == sigil;
+            q ^= c == '"';
+            hit.then_some(i)
+        })?;
+        let rest = &s[at..];
+        let end = if rest[1..].starts_with('"') {
+            2 + rest[2..].find('"')? + 1
+        } else {
+            1 + rest[1..]
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || b"-$._".contains(b))
+                .count()
+        };
+        Some(rest[..end].to_string())
     };
     match t.first()? {
         T::Name('@') if eq(1) => Some(("global", named('@'))),
-        T::Name('!') if eq(1) => Some(("metadata", named('!'))),
+        T::Name('!') if eq(1) => {
+            let n = named('!')?;
+            (!n.starts_with("!\"")).then_some(("metadata", Some(n)))
+        }
         T::Word(w) if w == "declare" || w == "define" => {
             let at = t.iter().position(|x| *x == T::Name('@'))?;
             let call = t.get(at + 1) == Some(&T::Punct('('));
             let kind = if w == "define" { "define" } else { "declare" };
             let body = kind == "declare" || t.last() == Some(&T::Punct('{'));
-            let after = &l[l.find(" @")? + 1..];
-            let end = after.find('(')?;
-            (call && body).then(|| (kind, Some(after[..end].to_string())))
+            (call && body).then(|| (kind, named('@')))
         }
         T::Word(w) if w == "attributes" && eq(2) => match t.get(1) {
             Some(T::Group(g)) if g[1..].bytes().all(|b| b.is_ascii_digit()) => {
@@ -314,7 +365,7 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
                     _ => {}
                 }
                 if let Some(d) = name
-                    && !names.insert(d.clone())
+                    && !names.insert(canon_entity(&d))
                 {
                     return Err((n, format!("{TWICE}: `{d}`")));
                 }

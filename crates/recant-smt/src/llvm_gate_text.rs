@@ -24,7 +24,8 @@
 //!    of `crate::llvm_target` (the module's target, #511), and at most one
 //!    `target triple` line, that target's;
 //! 7. no global, `declare` or `define` name, attribute group or metadata
-//!    name twice.
+//!    name twice, after canonicalizing quoted and `\HH`/`\\`-escaped `@`
+//!    names as LLVM unescapes them (#591; `@N` stays distinct from `@"N"`).
 //!
 //! The word lists are LLVM 23.1.1's (`crate::llvm_gate_words`); with the
 //! `@`, `%` and `!` names followed by `=` (a `$` is no token), [`STARTS`]
@@ -143,8 +144,48 @@ fn another(t: &[Tok], k: usize, from: usize) -> bool {
     })
 }
 
-/// What a module-level line `l` (tokens `t`) is, and the name it defines.
-fn entity<'a>(t: &[Tok<'a>], l: &'a str) -> Option<(&'static str, Option<&'a str>)> {
+/// LLVM's symbol key for a top-level name token `tok` (#591): numbered `@N`
+/// carries tag `b'N'` (distinct from named `@"N"`), while quoted `@"..."`
+/// unescapes `\\` and `\HH` hex pairs to match unquoted `@...`.
+fn symbol_key(tok: &str) -> Vec<u8> {
+    let kind = tok.as_bytes()[0];
+    let rest = &tok[1..];
+    let Some(quoted) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        let tag = if kind == b'@' && rest.bytes().all(|b| b.is_ascii_digit()) {
+            b'N'
+        } else {
+            kind
+        };
+        let mut key = vec![tag];
+        key.extend_from_slice(rest.as_bytes());
+        return key;
+    };
+    let mut key = vec![kind];
+    let mut it = quoted.bytes();
+    while let Some(c) = it.next() {
+        if c == b'\\' {
+            let mut look = it.clone();
+            if look.next() == Some(b'\\') {
+                it = look;
+                key.push(b'\\');
+                continue;
+            }
+            let mut hex = it.clone();
+            if let (Some(h), Some(l)) = (hex.next(), hex.next())
+                && let (Some(hi), Some(lo)) = ((h as char).to_digit(16), (l as char).to_digit(16))
+            {
+                it = hex;
+                key.push((hi * 16 + lo) as u8);
+                continue;
+            }
+        }
+        key.push(c);
+    }
+    key
+}
+
+/// What a module-level line (tokens `t`) is, and the name token it defines.
+fn entity<'a>(t: &[Tok<'a>]) -> Option<(&'static str, Option<&'a str>)> {
     let ws: Vec<&str> = t.iter().take(2).map(|x| x.1).collect();
     let one_string = |n: usize| t.len() == n + 2 && t[n] == (b'p', "=") && t[n + 1].0 == b'"';
     match ws.as_slice() {
@@ -153,19 +194,16 @@ fn entity<'a>(t: &[Tok<'a>], l: &'a str) -> Option<(&'static str, Option<&'a str
         ["target", "datalayout"] if one_string(2) => return Some(("layout", None)),
         _ => {}
     }
-    let upto = |s: &'a str| &s[..s.find([' ', '(']).unwrap_or(s.len())];
     let eq = t.get(1) == Some(&(b'p', "="));
     match t.first()? {
-        (b'@', _) if eq => Some(("global", Some(upto(&l[l.find('@')?..])))),
-        (b'!', _) if eq => Some(("metadata", Some(upto(&l[l.find('!')?..])))),
+        (b'@', n) if eq => Some(("global", Some(*n))),
+        (b'!', n) if eq && !n.starts_with("!\"") => Some(("metadata", Some(*n))),
         (b'w', w @ ("declare" | "define")) => {
             let at = t.iter().position(|x| x.0 == b'@')?;
             let called = t.get(at + 1) == Some(&(b'p', "("));
             let opened = *w == "declare" || t.last() == Some(&(b'p', "{"));
-            let name = &l[l.find(" @")? + 1..];
-            let name = &name[..name.find('(')?];
             let kind = if *w == "define" { "define" } else { "declare" };
-            (called && opened).then_some((kind, Some(name)))
+            (called && opened).then_some((kind, Some(t[at].1)))
         }
         (b'w', "attributes") if t.get(2) == Some(&(b'p', "=")) => match t.get(1) {
             Some((b'#', g)) if g[1..].bytes().all(|b| b.is_ascii_digit()) => {
@@ -273,7 +311,7 @@ fn check(ir: &str) -> Result<Target, String> {
         if indented {
             return refuse("an indented module line");
         }
-        let Some((what, name)) = entity(&t, l) else {
+        let Some((what, name)) = entity(&t) else {
             return refuse("no entity of a listed kind");
         };
         let own = if what == "global" || what == "metadata" {
@@ -297,7 +335,7 @@ fn check(ir: &str) -> Result<Target, String> {
             triples.push((n, t[3].1));
         }
         if let Some(d) = name
-            && !defined.insert(d)
+            && !defined.insert(symbol_key(d))
         {
             return Err(format!("line {n}: {TWICE}: `{d}`"));
         }

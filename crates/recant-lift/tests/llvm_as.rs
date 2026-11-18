@@ -31,7 +31,7 @@ use std::process::Command;
 
 /// The near misses rustc's `llvm-as` (LLVM 23.1.1, rustc 1.99.1)
 /// rejects, by name.
-const LLVM_REJECTS: [&str; 29] = [
+const LLVM_REJECTS: [&str; 43] = [
     "e03: a string holds a fake `quarter_round` (rotate 16 to 15)",
     "the table in `addrspace(1)`",
     "e03r: a comment's `\\r` hides a string's opening line (a fake `quarter_round`)",
@@ -41,6 +41,20 @@ const LLVM_REJECTS: [&str; 29] = [
     "t_layout_after: the layout line moved after the module's last line",
     "a global defined twice",
     "a `declare` twice",
+    "a global defined twice without space before `=` (#591)",
+    "a numbered metadata node defined twice without space before `=` (#591)",
+    "a global defined once unquoted and once quoted (#591)",
+    "a global defined once unquoted and once hex-escaped (#591)",
+    "a global defined once with `\\\\` and once with `\\5C` (#591)",
+    "a `declare` twice with space before `(` (#591)",
+    "a `declare` twice behind string attributes holding ` @` (#591)",
+    "a metadata string `!\"...\" = !{}` at module level (#591)",
+    "an empty quoted global `@\"\"` alongside `@0` (#591)",
+    "a quoted global `@\"a\\00b\"` holding a NUL escape (#591)",
+    "a quoted local `%\"a\\00b\"` holding a NUL escape in an untouched body (#591)",
+    "a global defined once with `\\7g` and once with `\\\\7g` (#591)",
+    "a symbol defined once as a global and once as a `declare` (#591)",
+    "a hyphenated global defined unquoted and quoted (#591)",
     "i02: a second `xor` with no `%N =` after a `xor`",
     "a second call with a function type (`call void (ptr) @f(`) after a store",
     "a label `00:` for the entry block",
@@ -135,7 +149,15 @@ fn opt_in_rustc_llvm_reads_the_real_ir_and_its_verdicts_on_the_near_misses_hold(
     }
     println!("{taken} near misses LLVM reads, {rejected} it rejects");
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!((taken, rejected), (49, 29));
+    assert_eq!((taken, rejected), (50, 43));
+    for (k, ok) in text_ir::agreements(ir).into_iter().enumerate() {
+        assert_eq!(
+            reads(&tool, &ok.ir, &format!("text-ok-{k}")),
+            Ok(()),
+            "{}",
+            ok.what
+        );
+    }
     second_target(&tool, ir);
     aimed(&tool, ir, &dbg);
 }

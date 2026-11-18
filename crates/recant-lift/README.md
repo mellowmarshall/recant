@@ -306,6 +306,16 @@ read-only `&[T]` parameters (`Slice`, #471).
   function's result type (the reader's own signature rule refuses `ret
   i8` in an `i32` function). recant-smt's `llvm_gate_names` is the same
   rule, written apart. Near misses: `tests/support/names_ir.rs`.
+- **Canonical top-level entity names for `TWICE` (#591, `src/gate_text.rs`,
+  `src/lex_line.rs`).** `lex_line` refuses empty quoted `@""` names
+  (which LLVM numbers as `@0`) and `\00` NUL escapes inside quoted `@`/`%`
+  names; `entity` extracts the first `@` or `!` token outside string literals up
+  to its closing quote or first non-identifier byte (` `, `(`, `=`, ...), refuses
+  module-level `!"..." = ...`, and canonicalizes quoted and `\HH`/`\\`-escaped
+  `@` names to match unquoted `@` names while keeping numbered `@N` distinct from
+  named `@"N"`. `recant-smt`'s `llvm_gate_text` and `llvm_lex_line` enforce the
+  same rules, written apart (`tests/support/text_ir.rs`, `tests/grammar.rs`,
+  `tests/llvm_as.rs`).
 - **Debug-record metadata kinds (#582, `src/gate_module.rs`).** Each `#dbg_*`
   record's variable metadata token (`arg 1`) must resolve to a module
   `!DILocalVariable(...)` node (optional `distinct`), and its location metadata

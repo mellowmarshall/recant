@@ -1,7 +1,7 @@
 //! Module indexing, small-module slicing, and zero-allocation streaming
 //! scrubbing hash for #577's kept aimed-edit oracle (`oracle/aimed.rs`).
 
-use super::super::grammar_ir;
+use super::super::{grammar_ir, harness};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -154,7 +154,7 @@ pub(super) fn read_hashed(text: &str, sym: &str, caps: &[(&str, u32)]) -> (ReadH
             Ok(Ok(d)) => ReadHash::Ok(d),
         }
     }
-    let lift = std::panic::catch_unwind(|| {
+    let lift = harness::catch_quiet(|| {
         recant_lift::lift_with(text, sym, caps).map(|l| {
             let mut h = ScrubHash::new();
             let _ = write!(
@@ -165,7 +165,7 @@ pub(super) fn read_hashed(text: &str, sym: &str, caps: &[(&str, u32)]) -> (ReadH
             h.finish()
         })
     });
-    let check = std::panic::catch_unwind(|| {
+    let check = harness::catch_quiet(|| {
         recant_smt::llvm_ir::read_with(text, sym, caps).map(|f| {
             let mut h = ScrubHash::new();
             let _ = write!(h, "{f:?}");

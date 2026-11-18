@@ -41,6 +41,8 @@ mod edit;
 #[path = "../../recant-lift/tests/support/grammar_ir.rs"]
 #[allow(dead_code)] // the line mutants and near misses serve grammar.rs
 mod grammar_ir;
+#[path = "oracle/harness.rs"]
+mod harness;
 #[path = "../../recant-lift/tests/support/ir.rs"]
 mod ir;
 #[path = "../../recant-lift/tests/support/names_ir.rs"]
@@ -60,48 +62,10 @@ mod target32_ir;
 #[path = "../../recant-lift/tests/support/token_ir.rs"]
 mod token_ir;
 
+use harness::{catch_quiet, llvm, with_tools};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Mutex;
-
-/// rustc's `llvm-as` and `llvm-dis`, if the toolchain has them.
-fn tools() -> Option<(PathBuf, PathBuf)> {
-    let out = Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .ok()?;
-    let lib = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
-    let bin = lib.with_file_name("bin");
-    let (a, d) = (bin.join("llvm-as"), bin.join("llvm-dis"));
-    (a.exists() && d.exists()).then_some((a, d))
-}
-
-/// LLVM's printing of `text` (`llvm-as`, then `llvm-dis`), or `None` when
-/// LLVM rejects it.
-fn llvm(tools: &(PathBuf, PathBuf), text: &str, tag: &str) -> Option<String> {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let (ll, bc) = (
-        dir.join(format!("oracle-{tag}.ll")),
-        dir.join(format!("oracle-{tag}.bc")),
-    );
-    std::fs::write(&ll, text).expect("the module file");
-    let ok = Command::new(&tools.0)
-        .arg(&ll)
-        .arg("-o")
-        .arg(&bc)
-        .output()
-        .expect("llvm-as runs");
-    if !ok.status.success() {
-        return None;
-    }
-    let dis = Command::new(&tools.1)
-        .arg(&bc)
-        .args(["-o", "-"])
-        .output()
-        .expect("llvm-dis runs");
-    Some(String::from_utf8_lossy(&dis.stdout).into_owned())
-}
 
 /// A reading with its byte spans and line-derived copy names dropped (an
 /// edit above a function moves them), or `R` (refused) or `P` (panic).
@@ -149,14 +113,13 @@ fn lifted(l: &recant_lift::Lifted) -> String {
 
 /// Both readers' readings of `sym` in `text`.
 fn read(text: &str, sym: &str, caps: &[(&str, u32)]) -> (String, String) {
-    let lift = std::panic::catch_unwind(|| {
+    let lift = catch_quiet(|| {
         recant_lift::lift_with(text, sym, caps)
             .map(|l| lifted(&l))
             .map_err(|e| e.to_string())
     });
-    let check = std::panic::catch_unwind(|| {
-        recant_smt::llvm_ir::read_with(text, sym, caps).map(|f| format!("{f:?}"))
-    });
+    let check =
+        catch_quiet(|| recant_smt::llvm_ir::read_with(text, sym, caps).map(|f| format!("{f:?}")));
     (reading(lift), reading(check))
 }
 
@@ -177,12 +140,12 @@ fn read_gated(
     sym: &str,
     caps: &[(&str, u32)],
 ) -> (String, String) {
-    let lift = reading(std::panic::catch_unwind(|| {
+    let lift = reading(catch_quiet(|| {
         recant_lift::lift_with_gated(lift_gated, sym, caps)
             .map(|l| lifted(&l))
             .map_err(|e| e.to_string())
     }));
-    let checker = reading(std::panic::catch_unwind(|| {
+    let checker = reading(catch_quiet(|| {
         recant_smt::llvm_ir::read_with_gated(smt_gated, sym, caps).map(|f| format!("{f:?}"))
     }));
     (lift, checker)
@@ -482,8 +445,7 @@ fn agree_with(tools: &(PathBuf, PathBuf), text: &str, near: Vec<(String, String)
             mu.apply(&lines),
         )
     }));
-    // the readers' panics are counted, not printed
-    std::panic::set_hook(Box::new(|_| {}));
+    // the readers' panics are counted via catch_quiet, not printed
     let tally = Mutex::new(Tally::default());
     let next = Mutex::new(0usize);
     std::thread::scope(|s| {
@@ -509,7 +471,6 @@ fn agree_with(tools: &(PathBuf, PathBuf), text: &str, near: Vec<(String, String)
             }));
         }
     });
-    drop(std::panic::take_hook());
     let t = tally.into_inner().expect("the tally");
     println!(
         "{} functions taken, {} module lines they depend on, {} mutants",
@@ -571,15 +532,6 @@ fn table_byte(tools: &(PathBuf, PathBuf), base: &[Taken], text: &str) {
 /// #578's phi-entry and numbered-value-order oracle: `llvm-as` rejects every
 /// near miss and both readers refuse each at the gate; `llvm-as` accepts
 /// every agreement and both readers accept each.
-fn with_tools(f: impl FnOnce(&(PathBuf, PathBuf))) {
-    match tools() {
-        Some(t) => f(&t),
-        None => println!(
-            "skipped: no llvm-as and llvm-dis beside rustc's target-libdir (rustup component add llvm-tools)"
-        ),
-    }
-}
-
 #[test]
 #[ignore = "needs rustc's llvm-tools (rustup component add llvm-tools)"]
 fn opt_in_rustc_llvm_rejects_phi_and_order_near_misses_and_both_readers_refuse_each() {

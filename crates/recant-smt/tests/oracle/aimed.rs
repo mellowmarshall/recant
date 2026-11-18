@@ -12,7 +12,7 @@ mod aimed_known;
 #[path = "aimed_small.rs"]
 mod aimed_small;
 
-use super::{canon, ir, swaps};
+use super::{canon, harness, ir, swaps};
 use aimed_small::{Digest, ModIndex, ReadHash, hash_opt, index_module, read_hashed, small_from};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufWriter, Write};
@@ -171,9 +171,7 @@ fn llvm_as(
     edit: Option<(usize, &str, bool)>,
     tag: &str,
 ) -> Option<PathBuf> {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let ll = dir.join(format!("aimed-{tag}.ll"));
-    let bc = dir.join(format!("aimed-{tag}.bc"));
+    let (ll, bc) = harness::temp_pair("aimed", tag);
     {
         let mut w = BufWriter::new(std::fs::File::create(&ll).expect("write"));
         for (k, &l) in lines.iter().enumerate() {
@@ -357,7 +355,6 @@ pub fn check(tools: &(PathBuf, PathBuf)) {
     }
     let tally = Mutex::new(Tally::default());
     let next = Mutex::new(0usize);
-    std::panic::set_hook(Box::new(|_| {}));
     std::thread::scope(|s| {
         for w in 0..workers.clamp(1, 6) {
             let (modules, indices, funs, jobs, tally, next) =
@@ -461,7 +458,6 @@ pub fn check(tools: &(PathBuf, PathBuf)) {
             }));
         }
     });
-    drop(std::panic::take_hook());
     let t = tally.into_inner().expect("tally");
     println!(
         "aimed oracle: {} functions, {} jobs (dbg stride {dbg_stride}), {:.1}s",

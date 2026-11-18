@@ -37,7 +37,6 @@
 use crate::asap7::Flavor;
 use crate::bank::{Cx, Design};
 use crate::clocks::{Shape, Timing};
-use crate::deck::Tools;
 use crate::harmonic::{self, Bank, Even};
 use crate::lal2::Family;
 use crate::lal2_sweep::{CELL, FLAVOR, VDD};
@@ -248,9 +247,9 @@ pub fn card_key(t: &Timing, card: &str) -> String {
 }
 
 /// [`card_key`] on `flavor` (issue #502: the bench on a pick's own flavor
-/// and supply).
+/// and supply, matched to `flavor`'s kept card; issue #606).
 pub fn card_key_on(flavor: Flavor, t: &Timing, card: &str) -> String {
-    key_on(flavor, t) + &crate::bank_card_key::suffix(card)
+    key_on(flavor, t) + &crate::bank_card_key::suffix_for(flavor, card)
 }
 
 /// [`card_key_on`] with largest simulator step `tmax` (s) and bench suffix
@@ -261,7 +260,7 @@ pub fn card_key_at(flavor: Flavor, t: &Timing, tmax: f64, bench_sfx: &str, card:
     format!(
         "{}{tsfx}{bench_sfx}{}",
         key_on(flavor, t),
-        crate::bank_card_key::suffix(card)
+        crate::bank_card_key::suffix_for(flavor, card)
     )
 }
 
@@ -289,33 +288,37 @@ pub fn measure_jobs(
     measure_on(&b, (FLAVOR, VDD), dir, jobs)
 }
 
-/// The store keys of the runs `jobs` on a bench of `flavor` at supply
-/// `vdd` whose tools are `tools`: each run's [`card_key_on`] with the
-/// model text of `tools` (the card and, when it is not the kept one, the
-/// BSIM-CMG binary: [`crate::bank_card_key::model_text`]).
-pub fn bench_keys(
-    tools: &Tools,
-    (flavor, vdd): (Flavor, f64),
-    jobs: &[(f64, Option<Error>)],
-) -> Result<Vec<String>, String> {
-    bench_keys_at(tools, (flavor, vdd), jobs, crate::s2lal_bench::tmax)
-}
+type PlannedJob = (f64, Option<Error>, Timing, f64, String);
 
-/// [`bench_keys`] with step rule `tmax_of`.
-pub fn bench_keys_at(
-    tools: &Tools,
+fn plan_jobs_on_at(
+    b: &Bench,
     (flavor, vdd): (Flavor, f64),
     jobs: &[(f64, Option<Error>)],
-    tmax_of: fn(&Timing) -> f64,
-) -> Result<Vec<String>, String> {
-    let card = crate::bank_card_key::model_text(tools)?;
-    Ok(jobs
-        .iter()
+    mut tmax_of: impl FnMut(&Timing) -> f64,
+) -> Result<Vec<PlannedJob>, String> {
+    crate::bank_card_key::check_lal2_bench(b, flavor)?;
+    let bsfx = crate::bank_card_key::bench_suffix(b);
+    let card = crate::bank_card_key::model_text(b.tools())?;
+    jobs.iter()
         .map(|&(ramp, error)| {
             let t = Timing::new(vdd, ramp).with_shape(error.map_or(Shape::Trapezoid, Error::shape));
-            card_key_at(flavor, &t, tmax_of(&t), "", &card)
+            let step = tmax_of(&t);
+            if !(step.is_finite() && step > 0.0) {
+                return Err(format!("invalid simulator step {step}"));
+            }
+            let k = card_key_at(flavor, &t, step, &bsfx, &card);
+            Ok((ramp, error, t, step, k))
         })
-        .collect())
+        .collect()
+}
+
+/// Store keys of `jobs` on `b` at default [`crate::s2lal_bench::tmax`].
+pub fn bench_keys_on(
+    b: &Bench,
+    (flavor, vdd): (Flavor, f64),
+    jobs: &[(f64, Option<Error>)],
+) -> Result<Vec<String>, String> {
+    bench_keys_on_at(b, (flavor, vdd), jobs, crate::s2lal_bench::tmax)
 }
 
 /// Store keys of `jobs` on `b` (checked for 2LAL family and `flavor`),
@@ -324,17 +327,11 @@ pub fn bench_keys_on_at(
     b: &Bench,
     (flavor, vdd): (Flavor, f64),
     jobs: &[(f64, Option<Error>)],
-    tmax_of: fn(&Timing) -> f64,
+    tmax_of: impl FnMut(&Timing) -> f64,
 ) -> Result<Vec<String>, String> {
-    crate::bank_card_key::check_lal2_bench(b, flavor)?;
-    let bsfx = crate::bank_card_key::bench_suffix(b);
-    let card = crate::bank_card_key::model_text(b.tools())?;
-    Ok(jobs
-        .iter()
-        .map(|&(ramp, error)| {
-            let t = Timing::new(vdd, ramp).with_shape(error.map_or(Shape::Trapezoid, Error::shape));
-            card_key_at(flavor, &t, tmax_of(&t), &bsfx, &card)
-        })
+    Ok(plan_jobs_on_at(b, (flavor, vdd), jobs, tmax_of)?
+        .into_iter()
+        .map(|(.., k)| k)
         .collect())
 }
 
@@ -353,30 +350,25 @@ pub fn measure_on(
     measure_on_at(b, (flavor, vdd), dir, jobs, crate::s2lal_bench::tmax)
 }
 
-/// [`measure_on`] with step rule `tmax_of` shared between the store key and
-/// the transient run (#586).
+/// [`measure_on`] with step rule `tmax_of` evaluated once per job and shared
+/// between the store key and the transient run (#586, #606).
 pub fn measure_on_at(
     b: &Bench,
     (flavor, vdd): (Flavor, f64),
     dir: &Path,
     jobs: &[(f64, Option<Error>)],
-    tmax_of: fn(&Timing) -> f64,
+    tmax_of: impl FnMut(&Timing) -> f64,
 ) -> Result<Vec<Point>, String> {
-    let keys = bench_keys_on_at(b, (flavor, vdd), jobs, tmax_of)?;
+    let planned = plan_jobs_on_at(b, (flavor, vdd), jobs, tmax_of)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let cache = Mutex::new(Cache::open(Some(dir.join("margin.tsv")))?);
     const MISS: &str = "not cached";
     std::thread::scope(|s| {
-        let hs: Vec<_> = jobs
-            .iter()
-            .zip(&keys)
-            .map(|(&(ramp, error), k)| {
+        let hs: Vec<_> = planned
+            .into_iter()
+            .map(|(ramp, error, t, step, k)| {
                 let cache = &cache;
                 s.spawn(recant_meter::carry(move || {
-                    let shape = error.map_or(Shape::Trapezoid, Error::shape);
-                    let t = Timing::new(vdd, ramp).with_shape(shape);
-                    let step = tmax_of(&t);
-                    let k = k.clone();
                     let lock = || cache.lock().expect("the cache");
                     let hit = lock().outcome(&k, || Err(MISS.into()));
                     let outcome = match hit {
@@ -499,23 +491,29 @@ mod tests {
 
     #[test]
     fn the_bench_keys_carry_the_card_and_binary_of_the_tools_given() {
-        use crate::bank_card_key::{fingerprint_bytes, model_text, sample_card, sample_tools};
+        use crate::bank_card_key::{
+            fingerprint_bytes, model_text, sample_bench, sample_card, sample_tools,
+        };
         let dir = std::env::temp_dir().join(format!("recant-bench-keys-{}", std::process::id()));
         let (a, b) = (
             sample_tools(&dir, "a", &sample_card(1.80), b"osdi 1"),
             sample_tools(&dir, "b", &sample_card(1.80), b"osdi 2"),
         );
+        let ba = sample_bench(&dir, "ba", Flavor::Sram, ("TT", 25.0), (0.0, 0.0), &a);
+        let bb = sample_bench(&dir, "bb", Flavor::Sram, ("TT", 25.0), (0.0, 0.0), &b);
         let jobs = [(RAMPS[1], None), (RAMPS[1], Some(Error::None))];
-        let ka = bench_keys(&a, (Flavor::Sram, 0.60), &jobs).unwrap();
+        let ka = bench_keys_on(&ba, (Flavor::Sram, 0.60), &jobs).unwrap();
         // the key ends in the fingerprint of the bench's own model text
         let fp = crate::lal2_chain_jobs::fingerprint(&model_text(&a).unwrap());
+        let bsfx = crate::bank_card_key::bench_suffix(&ba);
         assert!(
-            ka.iter().all(|k| k.ends_with(&format!(" card {fp:016x}"))),
+            ka.iter()
+                .all(|k| k.ends_with(&format!("{bsfx} card {fp:016x}"))),
             "{ka:?}"
         );
         assert_ne!(fingerprint_bytes(b"osdi 1"), fingerprint_bytes(b"osdi 2"));
         // another binary under the same card: other keys (#502)
-        let kb = bench_keys(&b, (Flavor::Sram, 0.60), &jobs).unwrap();
+        let kb = bench_keys_on(&bb, (Flavor::Sram, 0.60), &jobs).unwrap();
         assert!(ka.iter().zip(&kb).all(|(x, y)| x != y));
         assert!(ka[0].contains(" SRAM 0.6 ") && ka[0] != ka[1]);
     }

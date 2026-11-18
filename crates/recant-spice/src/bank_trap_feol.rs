@@ -103,10 +103,10 @@ pub fn feol_spec_with(deck: &str, model: &str, kept: &[(&str, u64)]) -> String {
     }
 }
 
-/// [`portable_deck`] plus `tools`'s model text when off kept card/OSDI (#586).
+/// [`portable_deck`] plus `tools`'s model text when off `KEPT[0]` (`SRAM TT 25 °C`) or `KEPT_OSDI` (#586, #606).
 pub fn feol_spec(tools: &Tools, deck: &str) -> Result<String, String> {
     let m = crate::bank_card_key::model_text(tools)?;
-    Ok(feol_spec_with(deck, &m, &crate::bank_card_key::KEPT))
+    Ok(feol_spec_with(deck, &m, &crate::bank_card_key::KEPT[..1]))
 }
 
 /// Reject `ngspice` outputs where DC `.op` fell back to `Transient op` or failed.

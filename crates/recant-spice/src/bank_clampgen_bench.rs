@@ -33,7 +33,7 @@ use crate::bank_split::{Split, split_of};
 use crate::bank_step::Step;
 use crate::clocks::{self, TICKS, Timing};
 use crate::energy::{integrate, interp};
-use crate::lal2::{self, Family};
+use crate::lal2;
 use crate::lal2_clampgen::{self as clampgen, SHARE, STAGES};
 use crate::lal2_sweep::CELL;
 use crate::s2lal_bench as sb;
@@ -192,6 +192,28 @@ impl Real {
     }
 }
 
+/// Checked `clampgen.tsv` store key of [`measure`] (#606).
+pub fn real_c_key(
+    b: &Bench,
+    flavor: Flavor,
+    t: &Timing,
+    (step, after): (Step, usize),
+) -> Result<String, String> {
+    crate::bank_card_key::check_lal2_bench(b, flavor)?;
+    let bsfx = crate::bank_card_key::bench_suffix(b);
+    let card = crate::bank_card_key::model_text(b.tools())?;
+    let after_sfx = if after > 0 {
+        format!(" after {after}")
+    } else {
+        String::new()
+    };
+    Ok(format!(
+        "real-c {}{after_sfx} fins {FINS} share {SHARE} {}{bsfx}",
+        step.key(),
+        card_key_on(flavor, t, &card)
+    ))
+}
+
 /// The run of the bench `b` of `flavor` at `t` and `step` with the real
 /// `č`, through the store `dir/clampgen.tsv`.
 pub fn measure(
@@ -201,22 +223,9 @@ pub fn measure(
     t: &Timing,
     (step, after): (Step, usize),
 ) -> Result<Real, String> {
-    if b.setup.family != Family::Lal2 {
-        return Err("the real-č bench is a 2LAL bench".into());
-    }
+    let key = real_c_key(b, flavor, t, (step, after))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut cache = Cache::open(Some(dir.join("clampgen.tsv")))?;
-    let card = crate::bank_card_key::model_text(b.tools())?;
-    let key = format!(
-        "real-c {}{} fins {FINS} share {SHARE} {}",
-        step.key(),
-        if after > 0 {
-            format!(" after {after}")
-        } else {
-            String::new()
-        },
-        card_key_on(flavor, t, &card)
-    );
     let v = cache.numbers(&key, || {
         let s = b.setup.with_fanout(Fanout::Buffer);
         let (d, _) = deck(&s, t, (step, after));
@@ -300,7 +309,7 @@ mod tests {
             temp: 25.0,
             gate_cap: 1e-16,
             fanout: Fanout::Buffer,
-            family: Family::Lal2,
+            family: lal2::Family::Lal2,
         }
     }
 

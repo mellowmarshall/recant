@@ -196,10 +196,16 @@ pub fn tmax_suffix(stored: f64, tmax: f64) -> String {
     }
 }
 
+/// The pre-#586 `Timing::new` flat fraction (`0.25 * ramp`) of version-1 keys.
+pub const STORED_FLAT_FRACTION: f64 = 0.25;
+
 /// A store-key suffix for `t.flat` when it differs from
-/// [`clocks::FLAT_FRACTION`] of `t.ramp` (empty at [`Timing::new`]'s default).
+/// [`STORED_FLAT_FRACTION`] of `t.ramp` (empty at [`Timing::new`]'s default,
+/// rejecting non-finite `flat` or `ramp`; issues #586, #606).
 pub fn flat_suffix(t: &Timing) -> String {
-    if (t.flat - clocks::FLAT_FRACTION * t.ramp).abs() <= 1e-9 * t.ramp.abs().max(f64::MIN_POSITIVE)
+    if t.ramp.is_finite()
+        && (t.flat - STORED_FLAT_FRACTION * t.ramp).abs()
+            <= 1e-9 * t.ramp.abs().max(f64::MIN_POSITIVE)
     {
         String::new()
     } else {

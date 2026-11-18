@@ -353,7 +353,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_audit_reproduces_certs_lock",
         &[
-            (Query, 300_000_000),
+            (Query, 440_000_000),
             (Parse, 15_000),
             (Compile, 1_900_000),
             (Lift, 28_000),
@@ -364,7 +364,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_lift_sim_tops_reproduces_certs_lock",
         &[
-            (Query, 43_000_000),
+            (Query, 100_000_000),
             (Lift, 9_900),
             (LiftIr, 240_000),
             (SmtIr, 240_000),

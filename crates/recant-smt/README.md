@@ -4974,3 +4974,15 @@ the general 32-bit multiplier.
   `scripts/lint/size.py` (incl. unit tests): `smtlib.rs` 314 -> 316
   (+2), `cert.rs` 340 -> 417 (+77), `mul_lemmas.rs` 182 -> 462 (+280):
   +359 lines.
+
+- **Derived law-byte shape and metered limits (#602).** `mul_lemmas`
+  derives `(base, per_a, per_b)` in `laws_byte_shape` from the same
+  `append_laws_with` emitter used by `write_pair_laws` (removing the
+  hardcoded `131` operand-occurrence literal), exposes
+  `abstract_product_lemmas_within` so Tier 1 exercises exact input and
+  expanded byte boundaries without `128 MiB` allocations, and charges
+  `recant_meter::Unit::Query` once per call (`0` when `query` already
+  exceeds `max_bytes`; `certs.lock` Tier 2 `Query` budgets `300M ->
+  440M` and `43M -> 100M`, Tier 2 `Query` limit `1.9B -> 2.6B`;
+  `certs.lock` is byte-identical). `scripts/lint/size.py` (incl. unit
+  tests): `mul_lemmas.rs` 462 -> 497 (+35).

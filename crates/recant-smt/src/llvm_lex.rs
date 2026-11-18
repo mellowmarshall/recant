@@ -150,6 +150,7 @@ pub(crate) fn tokens(line: &str) -> Result<(bool, Vec<Token>), String> {
                 let e = span(&|c| c.is_ascii_alphanumeric() || c == '_', 1);
                 (e, (rest[..e].to_string(), rest[..e].to_string()))
             }
+            '.' if rest.starts_with("...") => (3, ("...".to_string(), "...".to_string())),
             '(' | ')' | '[' | ']' | '{' | '}' | ',' | '=' | ':' | '*' | '<' | '>' => {
                 (1, (c.to_string(), c.to_string()))
             }

@@ -164,7 +164,15 @@ pub fn small(ir: &str, sym: &str) -> (String, usize) {
             }
         }
     }
-    // each line once (two `declare`s may name one attribute group)
+    for g in body
+        .iter()
+        .flat_map(|l| tokens(l))
+        .filter(|t| t.len() > 1 && t.starts_with('#') && t[1..].bytes().all(|b| b.is_ascii_digit()))
+    {
+        let head = format!("attributes {g} = ");
+        module.extend(lines.iter().filter(|a| a.starts_with(&head)).copied());
+    }
+    // each line once (two `declare`s or `define` may name one attribute group)
     let mut seen = std::collections::HashSet::new();
     module.retain(|l| seen.insert(*l));
     module.push("");

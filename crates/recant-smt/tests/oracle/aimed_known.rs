@@ -167,24 +167,10 @@ pub fn module_line(l: &str, groups: &[String]) -> Vec<Ed> {
     out
 }
 
-/// Deferred `B` cases tracked in their own follow-up issues (`B4`, `B5`).
+/// Deferred `B` cases: all `B1`..`B6` follow-up slices under #521 are closed.
 pub(super) fn known_deferred_b(prod: &str, kind: &str) -> bool {
-    match prod {
-        "m:declare:intrinsic" => {
-            kind == "declare:drop parameter"
-                || kind == "declare:extra parameter"
-                || kind == "declare:void->i32"
-                || kind.starts_with("declare:param type ")
-        }
-        "m:declare:personality" => kind == "declare:extra parameter",
-        "define" => kind == "tail:group->another existing",
-        _ if prod.starts_with("m:attributes:")
-            && (prod.contains("intrinsic") || prod.contains("personality")) =>
-        {
-            matches!(kind, "group:add align 4" | "group:empty")
-        }
-        _ => false,
-    }
+    let _ = (prod, kind);
+    false
 }
 
 /// Known `D` ("another meaning, same reading") on no-op attributes/metadata/alloca tails.

@@ -213,7 +213,7 @@ pub(crate) fn llvm_printed(indented: bool, record: bool, words: &[&str], spaced:
         let tight = k == 0
             || match (before, *w) {
                 (b, "(") if word(b) => !EXPRESSIONS.contains(&b),
-                (_, "(" | ")" | ",") => true,
+                (_, "(" | ")" | "," | ":") => true,
                 (_, "]") => !spaced,
                 ("(", _) => true,
                 ("[", _) => !spaced,

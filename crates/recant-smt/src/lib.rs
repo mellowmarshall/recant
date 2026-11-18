@@ -65,6 +65,7 @@ mod llvm_alloca;
 pub mod llvm_bv;
 mod llvm_gate;
 mod llvm_gate_construct;
+mod llvm_gate_decl;
 mod llvm_gate_define;
 mod llvm_gate_flow;
 mod llvm_gate_int;

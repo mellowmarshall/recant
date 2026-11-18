@@ -174,6 +174,10 @@ pub(crate) fn lex(text: &str) -> Result<(bool, Vec<Tok>), String> {
             _ if c.is_ascii_alphabetic() || c == '_' => out.push(Tok::Word(take(&mut i, &|c| {
                 c.is_ascii_alphanumeric() || c == '_'
             }))),
+            '.' if chars.get(i..i + 3) == Some(&['.', '.', '.']) => {
+                out.push(Tok::Word("...".to_string()));
+                i += 3;
+            }
             '(' | ')' | '[' | ']' | '{' | '}' | ',' | '=' | ':' | '*' | '<' | '>' => {
                 out.push(Tok::Punct(c));
                 i += 1;

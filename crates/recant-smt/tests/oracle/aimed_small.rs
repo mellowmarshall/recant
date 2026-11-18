@@ -271,6 +271,17 @@ pub(super) fn small_from(
             }
         }
     }
+    for k in span.0..=span.1 {
+        for t in grammar_ir::tokens(line_at(k)) {
+            if t.len() > 1
+                && t.starts_with('#')
+                && t[1..].bytes().all(|b| b.is_ascii_digit())
+                && let Some(gs) = idx.by_group.get(&t)
+            {
+                header_idx.extend(gs.iter().copied());
+            }
+        }
+    }
     let mut seen: HashSet<&str> = HashSet::new();
     let mut out = String::new();
     for k in header_idx {

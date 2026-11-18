@@ -9,6 +9,8 @@
 //! misses LLVM rejects too; LLVM reads every other one, so for those the
 //! readers' refusal is what stands between the text and a wrong reading.
 
+#[path = "support/aimed_decl_ir.rs"]
+mod aimed_decl_ir;
 #[path = "support/aimed_ir.rs"]
 mod aimed_ir;
 #[path = "support/edit.rs"]
@@ -231,7 +233,11 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!((taken, rejected), (10, 24));
-    for (k, ok) in aimed_ir::agreements(ir, dbg).into_iter().enumerate() {
+    for (k, ok) in aimed_ir::agreements(ir, dbg)
+        .into_iter()
+        .chain(aimed_decl_ir::agreements(ir))
+        .enumerate()
+    {
         assert_eq!(
             reads(tool, &ok.ir, &format!("aimed-ok-{k}")),
             Ok(()),
@@ -239,4 +245,43 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
             ok.what
         );
     }
+    const DECL_READS: [&str; 19] = [
+        "attributes: no space before = on personality attribute group (#583)",
+        "panic: nounwind alone on panic callee attribute group (#583)",
+        "declare: @llvm.fshl.i32 non-canonical quoted name with string attr before @ (#583)",
+        "declare: @llvm.fshl.i32 hex-escaped quoted name (#583)",
+        "declare: @llvm.memcpy.p0.p0.i64 missing immarg (#583)",
+        "declare: @llvm.lifetime.start.p0 extra parameter (#583)",
+        "declare: @llvm.lifetime.start.p0 captures(address) instead of none (#583)",
+        "declare: @llvm.scmp.i32.i32 wrong range bounds (#583)",
+        "declare: @rust_eh_personality 4-parameter narrowing (#583)",
+        "attributes: out-of-order words in personality attribute group (#583)",
+        "attributes: redundant none default in memory(none, argmem: none) (#583)",
+        "panic: willreturn on panic callee attribute group (#583)",
+        "panic: nounwind willreturn on panic callee attribute group (#583)",
+        "panic: memory(none) on panic callee attribute group (#583)",
+        "panic: willreturn nounwind on panic call-site attribute group (#583)",
+        "rv32 attributes: nonlazybind in define attribute group (#583)",
+        "rv32 panic: willreturn in panic callee attribute group (#583)",
+        "rv32 panic: willreturn in panic call-site attribute group (#583)",
+        "rv32 declare: @rust_eh_personality rejected on RV32IM (#583)",
+    ];
+    let (_, misses32) = aimed_decl_ir::near_misses32();
+    let (mut dtaken, mut drejected, mut dwrong) = (0, 0, Vec::new());
+    for (k, nm) in aimed_decl_ir::near_misses(ir)
+        .into_iter()
+        .chain(misses32)
+        .enumerate()
+    {
+        let verdict = reads(tool, &nm.ir, &format!("aimed-decl-{k}"));
+        let expect_read = DECL_READS.contains(&nm.what);
+        println!("decl: {}\t{:?}", nm.what, verdict);
+        if verdict.is_ok() != expect_read {
+            dwrong.push(format!("{}: LLVM {:?} it", nm.what, verdict));
+        }
+        dtaken += usize::from(verdict.is_ok());
+        drejected += usize::from(verdict.is_err());
+    }
+    assert!(dwrong.is_empty(), "{dwrong:#?}");
+    assert_eq!((dtaken, drejected), (19, 20));
 }

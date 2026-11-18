@@ -6,6 +6,8 @@
 //! refused by name, and every line of every function the lifter lifts,
 //! changed by one token, is refused by the gate or reads as edited.
 
+#[path = "support/aimed_decl_ir.rs"]
+mod aimed_decl_ir;
 #[path = "support/aimed_ir.rs"]
 mod aimed_ir;
 #[path = "support/edit.rs"]
@@ -222,6 +224,35 @@ fn aimed_near_misses_of_the_gates_are_refused() {
         (ir, &oks[4]),
     ] {
         let sym = symbol(src, ok.at);
+        assert!(lift(&ok.ir, &sym).is_ok(), "{}", ok.what);
+    }
+}
+
+#[test]
+fn aimed_decl_and_attr_near_misses_are_refused() {
+    let ir = ir::ir_host();
+    let misses = aimed_decl_ir::near_misses(ir);
+    assert_eq!(misses.len(), 35);
+    for nm in misses {
+        let sym = symbol(ir, nm.at);
+        match lift(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e) => assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    let (ir32, misses32) = aimed_decl_ir::near_misses32();
+    assert_eq!(misses32.len(), 4);
+    for nm in misses32 {
+        let sym = symbol(ir32, nm.at);
+        match lift(&nm.ir, &sym) {
+            Ok(_) => panic!("{}: lifted", nm.what),
+            Err(e) => assert!(e.to_string().contains(nm.want), "{}: {e}", nm.what),
+        }
+    }
+    let oks = aimed_decl_ir::agreements(ir);
+    assert_eq!(oks.len(), 4);
+    for ok in oks {
+        let sym = symbol(ir, ok.at);
         assert!(lift(&ok.ir, &sym).is_ok(), "{}", ok.what);
     }
 }

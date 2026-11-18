@@ -53,15 +53,33 @@ pub fn key(cell: Cell, f: Flavor, c: Cond, t: &Timing) -> String {
 }
 
 /// The cache key of a cell run, with the tag of its stage wires (issue
-/// #20) if any.
+/// #20) if any, at [`s2lal_bench::tmax`].
 pub fn key_with(cell: Cell, f: Flavor, c: Cond, t: &Timing, wire: Option<&str>) -> String {
+    key_with_step(cell, f, c, t, s2lal_bench::tmax(t), wire)
+}
+
+/// [`key_with`] at largest simulator step `tmax` (s): keeps key version 1 on
+/// [`s2lal_bench::stored_tmax`] and default `flat`, while separating non-default
+/// steps, flat times, and errored/even harmonic waves (#586).
+pub fn key_with_step(
+    cell: Cell,
+    f: Flavor,
+    c: Cond,
+    t: &Timing,
+    tmax: f64,
+    wire: Option<&str>,
+) -> String {
     let wire = wire.map(|w| format!(" {w}")).unwrap_or_default();
-    let shape = match t.shape {
+    let flat = s2lal_bench::flat_suffix(t);
+    let shape = match &t.shape {
         Shape::Trapezoid => String::new(),
-        _ => format!(" {}", t.shape.label()),
+        Shape::FlatTopSine => " sine".into(),
+        Shape::Harmonic(b) if b.is_ideal() || b.is_lanczos() => format!(" {}", t.shape.label()),
+        s => format!(" {s:?}"),
     };
+    let step = s2lal_bench::tmax_suffix(s2lal_bench::stored_tmax(t), tmax);
     format!(
-        "vf {} {} {} {} {} {:e}{shape}{wire}",
+        "vf {} {} {} {} {} {:e}{flat}{shape}{step}{wire}",
         cell.name(),
         f.lib(),
         c.corner,
@@ -103,13 +121,24 @@ pub fn simulate(
     t: &Timing,
     load: Option<&StageLoad>,
 ) -> Result<(Outcome, f64, f64), String> {
+    simulate_at(b, cell, t, load, s2lal_bench::tmax(t))
+}
+
+/// [`simulate`] at largest simulator step `step` (s).
+pub fn simulate_at(
+    b: &Bench,
+    cell: Cell,
+    t: &Timing,
+    load: Option<&StageLoad>,
+    step: f64,
+) -> Result<(Outcome, f64, f64), String> {
     let s = b.setup.with_fanout(Fanout::Buffer);
     let d = s2lal_bench::deck(&s, cell, t, false, false);
     let d = match load {
         Some(l) => lal2_wire_deck::wired(&d, l)?,
         None => d,
     };
-    let (o, tab) = s2lal_bench::run_deck_with(b.tools(), &s, cell, t, &d, &[])?;
+    let (o, tab) = s2lal_bench::run_deck_at(b.tools(), &s, cell, t, &d, &[], step)?;
     let w = window_of(&tab, s.family, cell, t, &d.pattern)?;
     let ops = d.pattern.len();
     let from = window_from(ops, t);
@@ -181,18 +210,57 @@ fn absent<T>() -> Result<T, String> {
     Err(String::new())
 }
 
+/// Validate that `j.bench` matches `j.flavor` and `j.cond` on a 2LAL bench.
+pub fn check_job(j: &Job) -> Result<(), String> {
+    crate::bank_card_key::check_lal2_bench(j.bench, j.flavor)?;
+    if j.bench.tg.corner != j.cond.corner || (j.bench.setup.temp - j.cond.temp).abs() > 1e-9 {
+        return Err(format!(
+            "bench cond {} {} C does not match job cond {} {} C",
+            j.bench.tg.corner, j.bench.setup.temp, j.cond.corner, j.cond.temp
+        ));
+    }
+    Ok(())
+}
+
 /// Run `jobs` through the cache, [`WORKERS`] simulations at a time.
 pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, String> {
+    run_jobs_at(cache, jobs, s2lal_bench::tmax, log)
+}
+
+/// [`run_jobs`] with step rule `tmax_of` shared between key and transient.
+pub fn run_jobs_at(
+    cache: &mut Cache,
+    jobs: &[Job],
+    tmax_of: fn(&Timing) -> f64,
+    log: Log,
+) -> Result<Vec<Run>, String> {
+    for j in jobs {
+        check_job(j)?;
+    }
+    let keys: Vec<(f64, String)> = jobs
+        .iter()
+        .map(|j| {
+            let step = tmax_of(&j.timing);
+            let k = key_with_step(
+                j.cell,
+                j.flavor,
+                j.cond,
+                &j.timing,
+                step,
+                j.wire.map(|w| w.0),
+            );
+            (step, k)
+        })
+        .collect();
     let mut out: Vec<Option<Run>> = vec![None; jobs.len()];
     let mut todo = Vec::new();
-    for (i, j) in jobs.iter().enumerate() {
-        let k = j.key();
+    for ((i, j), (_, k)) in jobs.iter().enumerate().zip(&keys) {
         let wk = format!("window {k}");
-        if let Some(e) = cache.error(&k) {
+        if let Some(e) = cache.error(k) {
             out[i] = Some(run_of(j, None, (None, None), Some(e)));
             continue;
         }
-        let o = cache.outcome(&k, absent).ok();
+        let o = cache.outcome(k, absent).ok();
         let w = cache.numbers(&wk, absent).ok().map(|v| v[0]);
         let w = match (&o, w) {
             (Some(o), None) => window_known(o, &j.timing),
@@ -221,13 +289,13 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
     std::thread::scope(|s| -> Result<(), String> {
         for _ in 0..WORKERS {
             let tx = tx.clone();
-            let (next, todo) = (&next, &todo);
+            let (next, todo, keys) = (&next, &todo, &keys);
             s.spawn(recant_meter::carry(move || {
                 loop {
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&i) = todo.get(n) else { break };
                     let j = &jobs[i];
-                    let r = simulate(j.bench, j.cell, &j.timing, j.wire.map(|w| w.1));
+                    let r = simulate_at(j.bench, j.cell, &j.timing, j.wire.map(|w| w.1), keys[i].0);
                     if tx.send((i, r)).is_err() {
                         break;
                     }
@@ -236,7 +304,7 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
         }
         drop(tx);
         for (i, r) in rx {
-            let k = jobs[i].key();
+            let k = &keys[i].1;
             let j = &jobs[i];
             out[i] = Some(match r {
                 Ok((o, w, rule)) => {
@@ -246,15 +314,15 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
                         o.swing_error,
                         o.track.as_ref().map(|x| x.0)
                     ));
-                    let o = cache.outcome(&k, || Ok(o))?;
+                    let o = cache.outcome(k, || Ok(o))?;
                     cache.numbers(&format!("window {k}"), || Ok(vec![w]))?;
                     cache.numbers(&format!("rule {k}"), || Ok(vec![rule]))?;
                     run_of(j, Some(o), (Some(w), Some(rule)), None)
                 }
                 Err(e) => {
                     log(&format!("{k}: ERROR {}", e.lines().next().unwrap_or("")));
-                    cache.put_error(&k, &e)?;
-                    run_of(j, None, (None, None), cache.error(&k))
+                    cache.put_error(k, &e)?;
+                    run_of(j, None, (None, None), cache.error(k))
                 }
             });
         }

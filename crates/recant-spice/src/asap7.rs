@@ -120,6 +120,33 @@ pub fn cards(t: &Path, corner: &str) -> Result<String, String> {
 }
 
 impl Case {
+    /// A stand-in [`Case`] from the committed LVT TT fixtures (no tools dir).
+    pub fn sample(flavor: Flavor, corner: &str) -> Case {
+        let lib = include_str!("../tests/data/invx1_lvt_tt.lib");
+        let sp = include_str!("../tests/data/invx1_lvt_pex.sp");
+        let name = "INVx1_ASAP7_75t_L";
+        let cell = liberty::cell(lib, name).expect("fixture INVx1 cell");
+        let wf = |n: &Option<String>| {
+            liberty::driver_waveform(lib, n.as_deref().expect("driver")).expect("fixture waveform")
+        };
+        let (rise, fall) = (wf(&cell.driver_rise), wf(&cell.driver_fall));
+        Case {
+            tools_dir: PathBuf::new(),
+            flavor,
+            corner: corner.to_string(),
+            cards: String::new(),
+            conditions: compare::conditions(lib).expect("fixture conditions"),
+            dut: Dut {
+                netlist: pex::extract(sp, name).expect("fixture PEX"),
+                name: name.to_string(),
+                ports: ["0", "vdd", "a", "y"].map(String::from).to_vec(),
+            },
+            cell,
+            rise,
+            fall,
+        }
+    }
+
     /// Load `flavor` at `corner` (`TT`, `FF` or `SS`) from tools directory `t`.
     pub fn load(t: &Path, flavor: Flavor, corner: &str) -> Result<Case, String> {
         Case::load_with(t, flavor, corner, corner)

@@ -141,6 +141,7 @@ pub fn measure(
     (rail, gates): (&Timing, &Timing),
     step: Step,
 ) -> Result<Split, String> {
+    crate::bank_card_key::check_lal2_bench(b, flavor)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut cache = Cache::open(Some(dir.join("split.tsv")))?;
     let card = crate::bank_card_key::model_text(b.tools())?;

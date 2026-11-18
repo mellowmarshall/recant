@@ -44,7 +44,8 @@ pub enum Unit {
     Emu,
     /// An activation step of the R-MIR interpreter (`recant_mir::interp::run`).
     Interp,
-    /// A byte of SMT-LIB query text built by recant-smt (`smtlib::query`).
+    /// A byte of SMT-LIB query text built or scanned by recant-smt (`smtlib::Script`,
+    /// `lift_pieces::query`, `mul_lemmas::abstract_product_lemmas_within`).
     Query,
     /// An e-graph node added or a rule match found (recant-opt saturation).
     Egraph,

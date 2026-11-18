@@ -1,5 +1,5 @@
 //! Ground 32-bit product lemmas for [`crate::smtlib::abstract_products`] (#596,
-//! #600). Trusted code.
+//! #600, #602). Trusted code.
 //!
 //! When plain [`crate::smtlib::abstract_products`] leaves `mul32` wholly
 //! uninterpreted, Z3 can choose a witness that violates basic `bvmul`
@@ -50,11 +50,27 @@ pub(crate) fn test_calls() -> usize {
 /// unique `(mul32 a b)` calls in its claim script, exceeds [`MAX_SEXP_DEPTH`],
 /// or holds syntax this reader refuses.
 pub fn abstract_product_lemmas(query: &str) -> Option<String> {
+    abstract_product_lemmas_within(query, crate::smtlib::MAX_QUERY_BYTES)
+}
+
+/// [`abstract_product_lemmas`] bounded by `max_bytes` on both `query` and the
+/// expanded output, charging [`recant_meter::Unit::Query`] once for the bytes
+/// scanned or emitted (`0` when `query` already exceeds `max_bytes`).
+pub fn abstract_product_lemmas_within(query: &str, max_bytes: usize) -> Option<String> {
     #[cfg(test)]
     TEST_CALLS.with(|c| c.set(c.get() + 1));
-    if query.len() > crate::smtlib::MAX_QUERY_BYTES {
+    if query.len() > max_bytes {
         return None;
     }
+    let out = build_product_lemmas(query, max_bytes);
+    let bytes = out
+        .as_ref()
+        .map_or(query.len(), |s| s.len().max(query.len()));
+    recant_meter::charge(recant_meter::Unit::Query, bytes as u64);
+    out
+}
+
+fn build_product_lemmas(query: &str, max_bytes: usize) -> Option<String> {
     let mul32_exact = crate::smtlib::mul_exact(32);
     let (_, q_rest) = query.split_once("(reset)\n")?;
     if !q_rest.lines().any(|l| l == mul32_exact) {
@@ -88,7 +104,7 @@ pub fn abstract_product_lemmas(query: &str) -> Option<String> {
         .checked_add(1)?
         .checked_add(after.len())?;
     let mut visited = 0usize;
-    let (pairs, total_len) = scan_claim(before, after, base_len, &mut visited)?;
+    let (pairs, total_len) = scan_claim(before, after, base_len, max_bytes, &mut visited)?;
     let mut out = String::with_capacity(total_len);
     out.push_str(premises);
     out.push_str("(reset)\n");
@@ -123,17 +139,27 @@ struct Acc<'a> {
     pairs: Vec<(&'a str, &'a str)>,
     seen: BTreeSet<(&'a str, &'a str)>,
     total_len: usize,
+    max_bytes: usize,
     stack: Vec<Frame>,
 }
 
 impl<'a> Acc<'a> {
+    fn new(total_len: usize, max_bytes: usize) -> Self {
+        Self {
+            pairs: Vec::new(),
+            seen: BTreeSet::new(),
+            total_len,
+            max_bytes,
+            stack: Vec::new(),
+        }
+    }
     fn record(&mut self, a: &'a str, b: &'a str) -> Option<()> {
         if self.seen.insert((a, b)) {
             if self.pairs.len() == MAX_MUL32_PAIRS {
                 return None;
             }
             self.total_len = self.total_len.checked_add(pair_ground_bytes(a, b)?)?;
-            if self.total_len > crate::smtlib::MAX_QUERY_BYTES {
+            if self.total_len > self.max_bytes {
                 return None;
             }
             self.pairs.push((a, b));
@@ -326,19 +352,15 @@ fn scan_claim<'a>(
     before: &'a str,
     after: &'a str,
     total_len: usize,
+    max_bytes: usize,
     visited: &mut usize,
 ) -> Option<(Vec<(&'a str, &'a str)>, usize)> {
-    if total_len > crate::smtlib::MAX_QUERY_BYTES {
+    if total_len > max_bytes {
         return None;
     }
     let mul32_decl = crate::smtlib::mul_decl(32);
     let mut mul32_decls = 0usize;
-    let mut acc = Acc {
-        pairs: Vec::new(),
-        seen: BTreeSet::new(),
-        total_len,
-        stack: Vec::new(),
-    };
+    let mut acc = Acc::new(total_len, max_bytes);
     for (in_after, line) in before
         .lines()
         .map(|l| (false, l))
@@ -400,20 +422,42 @@ fn scan_claim<'a>(
     (mul32_decls == 1 && !acc.pairs.is_empty()).then_some((acc.pairs, acc.total_len))
 }
 
+fn append_laws_with(
+    out: &mut String,
+    a: &str,
+    b: &str,
+    laws: impl Fn(&str, &str, &str) -> Vec<String>,
+) {
+    for law in laws(a, b, &format!("(mul32 {a} {b})")) {
+        let _ = writeln!(out, "(assert {law})");
+    }
+}
+
+fn laws_byte_shape(laws: impl Fn(&str, &str, &str) -> Vec<String>) -> (usize, usize, usize) {
+    let len = |a: &str, b: &str| {
+        let mut s = String::new();
+        append_laws_with(&mut s, a, b, &laws);
+        s.len()
+    };
+    let base = len("", "");
+    (base, len("x", "") - base, len("", "x") - base)
+}
+
+fn pair_bytes_from_shape(
+    (base, per_a, per_b): (usize, usize, usize),
+    a: &str,
+    b: &str,
+) -> Option<usize> {
+    a.len()
+        .checked_mul(per_a)?
+        .checked_add(b.len().checked_mul(per_b)?)?
+        .checked_add(base)
+}
+
 /// Exact byte length of the 66 `(assert ...)\n` lines written for `(a, b)`.
 fn pair_ground_bytes(a: &str, b: &str) -> Option<usize> {
-    static BASE: recant_meter::Once<usize> = recant_meter::Once::new();
-    let base = *BASE.get_or_init(|| {
-        let mut s = String::new();
-        for law in mul32_laws("", "", "(mul32  )") {
-            let _ = writeln!(s, "(assert {law})");
-        }
-        s.len()
-    });
-    a.len()
-        .checked_add(b.len())?
-        .checked_mul(131)?
-        .checked_add(base)
+    static SHAPE: recant_meter::Once<(usize, usize, usize)> = recant_meter::Once::new();
+    pair_bytes_from_shape(*SHAPE.get_or_init(|| laws_byte_shape(mul32_laws)), a, b)
 }
 
 /// The 66 32-bit product laws instantiated at `(a, b)` with product term `prod`.
@@ -451,9 +495,7 @@ pub fn universal_mul32_check() -> String {
 fn write_pair_laws(out: &mut String, a: &str, b: &str) {
     #[cfg(test)]
     TEST_WRITES.with(|c| c.set(c.get() + 1));
-    for law in mul32_laws(a, b, &format!("(mul32 {a} {b})")) {
-        let _ = writeln!(out, "(assert {law})");
-    }
+    append_laws_with(out, a, b, mul32_laws);
 }
 
 #[cfg(test)]
@@ -472,32 +514,22 @@ mod tests {
                 "(define-fun m{i} () (_ BitVec 32) (mul32 (_ bv{i} 32) a))"
             );
         }
+        let max = crate::smtlib::MAX_QUERY_BYTES;
         let mut visited = 0;
-        assert!(scan_claim(&before, "(check-sat)\n", 100, &mut visited).is_none());
+        assert!(scan_claim(&before, "(check-sat)\n", 100, max, &mut visited).is_none());
         assert_eq!(visited, 3 + MAX_MUL32_PAIRS + 1);
-        let mut vis0 = 0;
-        assert!(
-            scan_claim(
-                &before,
-                "(check-sat)\n",
-                crate::smtlib::MAX_QUERY_BYTES,
-                &mut vis0
-            )
-            .is_none()
-        );
-        let mut vis_over = 0;
-        assert!(
-            scan_claim(
-                &before,
-                "(check-sat)\n",
-                crate::smtlib::MAX_QUERY_BYTES + 1,
-                &mut vis_over
-            )
-            .is_none()
-        );
-        assert_eq!(vis_over, 0);
+        let (mut vis_eq, mut vis_over) = (0, 0);
+        assert!(scan_claim(&before, "(check-sat)\n", max, max, &mut vis_eq).is_none());
+        assert!(scan_claim(&before, "(check-sat)\n", max + 1, max, &mut vis_over).is_none());
+        assert_eq!((vis_eq, vis_over), (4, 0));
         let bad_decl = "(set-logic QF_UFBV)\n(declare-const a (_ BitVec 32))\n(declare-fun mul32 ((_ BitVec 32)) (_ BitVec 32))\n(define-fun m0 () (_ BitVec 32) (mul32 a a))";
-        assert!(scan_claim(bad_decl, "(check-sat)\n", 100, &mut 0).is_none());
+        assert!(scan_claim(bad_decl, "(check-sat)\n", 100, max, &mut 0).is_none());
+
+        let asym = |a: &str, b: &str, p: &str| vec![format!("(= {p} (bvadd {a} {a} {b}))")];
+        let shape = laws_byte_shape(asym);
+        let mut want = String::new();
+        append_laws_with(&mut want, "aaaa", "b", asym);
+        assert_eq!(pair_bytes_from_shape(shape, "aaaa", "b"), Some(want.len()));
 
         // Single wide line with 500 distinct pairs stops streaming at the 33rd pair
         // with bounded stack capacity (no per-atom / per-list tree allocation).
@@ -506,26 +538,37 @@ mod tests {
             let _ = write!(wide, " (= (mul32 a (_ bv{i} 32)) a)");
         }
         wide.push_str("))");
-        let mut acc = Acc {
-            pairs: Vec::new(),
-            seen: BTreeSet::new(),
-            total_len: 100,
-            stack: Vec::new(),
-        };
+        let mut acc = Acc::new(100, max);
         assert!(scan_term(&wide, 8, &mut acc).is_none());
         assert_eq!(acc.pairs.len(), MAX_MUL32_PAIRS);
         assert!(acc.stack.capacity() <= 16);
 
-        reset_test_calls();
-        let big = format!("a{}", "x".repeat(1_100_000));
-        let q = format!(
-            "(set-logic QF_BV)\n(check-sat)\n(reset)\n(set-logic QF_BV)\n{}\n\
-             (declare-const {big} (_ BitVec 32))\n\
-             (assert (= (mul32 (_ bv1 32) {big}) {big}))\n(check-sat)\n",
+        // Compact 32-pair query (~1.5 MB input, 0 law bytes allocated) hitting MAX_QUERY_BYTES + 1.
+        let sym = format!("a{}", "x".repeat(31_600));
+        let mut defs = format!("(declare-const {sym} (_ BitVec 32))\n");
+        for i in 0..MAX_MUL32_PAIRS {
+            let _ = writeln!(
+                defs,
+                "(define-fun m{i} () (_ BitVec 32) (mul32 (_ bv{i} 32) {sym}))"
+            );
+        }
+        let stem = format!(
+            "(set-logic QF_BV)\n(check-sat)\n(reset)\n(set-logic QF_BV)\n{}\n{defs}(assert (= m0 {sym}))\n(check-sat)\n",
             crate::smtlib::mul_exact(32)
         );
-        assert!(q.len() < crate::smtlib::MAX_QUERY_BYTES);
-        assert!(abstract_product_lemmas(&q).is_none());
+        let ab = crate::smtlib::abstract_products(&stem).unwrap();
+        let (pre, rest) = ab.split_once("(reset)\n").unwrap();
+        let cut = rest.find("\n(check-sat)\n").unwrap();
+        let init = pre.len() + 8 + universal_mul32_check().len() + cut + 1 + rest[cut + 1..].len();
+        let (bef, aft) = (&rest[..cut], &rest[cut + 1..]);
+        let slack = max - scan_claim(bef, aft, init, usize::MAX, &mut 0).unwrap().1;
+        assert_eq!(
+            scan_claim(bef, aft, init + slack, max, &mut 0).unwrap().1,
+            max
+        );
+        reset_test_calls();
+        let q_over = format!("; {}\n{stem}", "p".repeat(slack - 2));
+        assert!(q_over.len() < 1_600_000 && abstract_product_lemmas(&q_over).is_none());
         assert_eq!(TEST_WRITES.with(std::cell::Cell::get), 0);
     }
 }

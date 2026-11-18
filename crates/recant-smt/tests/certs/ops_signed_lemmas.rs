@@ -11,7 +11,8 @@ use recant_smt::cert_lock_record::{Recorder, merge};
 use recant_smt::cert_lock_rules::check;
 use recant_smt::llvm_ir;
 use recant_smt::mul_lemmas::{
-    MAX_MUL32_PAIRS, abstract_product_lemmas, mul32_laws, universal_mul32_check,
+    MAX_MUL32_PAIRS, abstract_product_lemmas, abstract_product_lemmas_within, mul32_laws,
+    universal_mul32_check,
 };
 use recant_smt::smtlib::{MAX_QUERY_BYTES, Script, Sort, abstract_products, mul};
 use recant_smt::solver::{ATTEMPT_RLIMIT as RLIM, Z3};
@@ -439,26 +440,15 @@ fn depth_and_exact_output_byte_boundaries_are_enforced() {
     assert!(first_inner < first_outer && first_outer < first_sib);
 
     // Malformed S-expressions refused cleanly.
+    let decl = "(declare-const a (_ BitVec 32))";
     for bad in [
-        base.replace("(declare-const a (_ BitVec 32))", "()"),
-        base.replace(
-            "(declare-const a (_ BitVec 32))",
-            "((declare-const) a (_ BitVec 32))",
-        ),
-        base.replace(
-            "(declare-const a (_ BitVec 32))",
-            "(declare-const (a) (_ BitVec 32))",
-        ),
-        base.replace(
-            "(declare-const a (_ BitVec 32))",
-            "(declare-const a (_ BitVec 32)) ",
-        ),
-        base.replace("(declare-const a (_ BitVec 32))", "(push)(pop)"),
-        base.replace("(declare-const a (_ BitVec 32))", "(declare-const a)"),
-        base.replace(
-            "(declare-const a (_ BitVec 32))",
-            "(declare-const z ((_ BitVec 32)",
-        ),
+        base.replace(decl, "()"),
+        base.replace(decl, "((declare-const) a (_ BitVec 32))"),
+        base.replace(decl, "(declare-const (a) (_ BitVec 32))"),
+        base.replace(decl, "(declare-const a (_ BitVec 32)) "),
+        base.replace(decl, "(push)(pop)"),
+        base.replace(decl, "(declare-const a)"),
+        base.replace(decl, "(declare-const z ((_ BitVec 32)"),
         base.replace("(mul32 (_ bv1 32) a)", "(mul32 () a)"),
         base.replace("(push)\n", "(push)\n(assert)\n"),
         base.replace("(push)\n", "(push)\n(assert (bvnot a)\n"),
@@ -494,29 +484,41 @@ fn depth_and_exact_output_byte_boundaries_are_enforced() {
         .is_none()
     );
 
-    // Exact MAX_QUERY_BYTES vs MAX_QUERY_BYTES + 1 boundary via comment padding in premises.
-    let sample = abstract_product_lemmas(&base).expect("sample");
-    let slack = MAX_QUERY_BYTES - sample.len();
-    let pad_exact = format!("; {}\n", "p".repeat(slack - 3));
-    let q_exact = format!("{pad_exact}{base}");
-    let out_exact = abstract_product_lemmas(&q_exact).expect("exact MAX_QUERY_BYTES");
-    assert_eq!(out_exact.len(), MAX_QUERY_BYTES);
-    let q_over = format!("; {}\n{base}", "p".repeat(slack - 2));
-    assert!(q_over.len() < MAX_QUERY_BYTES);
-    assert!(abstract_product_lemmas(&q_over).is_none());
+    // Indented comment lines in the claim script are accepted.
+    assert!(
+        abstract_product_lemmas(&base.replace(
+            decl,
+            "  ; indented comment\n(declare-const a (_ BitVec 32))"
+        ))
+        .is_some()
+    );
 
-    // Exact input-byte guard (`query.len() == MAX_QUERY_BYTES` accepted when dmul shrinks,
-    // `MAX_QUERY_BYTES + 1` refused before abstract_products runs).
+    // Exact output-byte and input-byte limits via `abstract_product_lemmas_within`,
+    // plus `recant_meter::Unit::Query` accounting.
+    let (sample, w_out) = recant_meter::measure(|| abstract_product_lemmas(&base));
+    let sample = sample.expect("within MAX_QUERY_BYTES");
+    let n = sample.len();
+    assert_eq!(w_out.get(recant_meter::Unit::Query), n as u64);
+    assert_eq!(
+        abstract_product_lemmas_within(&base, n).as_deref(),
+        Some(sample.as_str())
+    );
+    let (refused_out, w_ref) =
+        recant_meter::measure(|| abstract_product_lemmas_within(&base, n - 1));
+    assert!(refused_out.is_none());
+    assert_eq!(w_ref.get(recant_meter::Unit::Query), base.len() as u64);
+
     let dmul_long = format!(
         "(define-fun dmul ((x (_ BitVec 128))) (_ BitVec 128) (bvadd {} x))\n",
         "x ".repeat(10_000)
     );
     let with_dmul = format!("{dmul_long}{base}");
-    let fill = MAX_QUERY_BYTES - with_dmul.len();
-    let in_exact = format!("; {}\n{with_dmul}", "q".repeat(fill - 3));
-    assert_eq!(in_exact.len(), MAX_QUERY_BYTES);
-    assert!(abstract_product_lemmas(&in_exact).is_some());
-    let in_over = format!("; {}\n{with_dmul}", "q".repeat(fill - 2));
-    assert_eq!(in_over.len(), MAX_QUERY_BYTES + 1);
-    assert!(abstract_product_lemmas(&in_over).is_none());
+    let m = with_dmul.len();
+    let (ok_in, w_in) = recant_meter::measure(|| abstract_product_lemmas_within(&with_dmul, m));
+    assert!(ok_in.expect("dmul shrinks below input").len() < m);
+    assert_eq!(w_in.get(recant_meter::Unit::Query), m as u64);
+    let (over_in, w_over) =
+        recant_meter::measure(|| abstract_product_lemmas_within(&with_dmul, m - 1));
+    assert!(over_in.is_none());
+    assert_eq!(w_over.get(recant_meter::Unit::Query), 0);
 }

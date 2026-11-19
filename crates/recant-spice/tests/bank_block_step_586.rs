@@ -1,9 +1,18 @@
-//! Issue #586: 8-phase harmonic-bank block-step convergence past `ramp/160`
-//! (`ramp/40, 80, 160, 320, 640`, `Pattern::Random`, `after_waves = 1`) and
-//! 3-seed confirmation (`Pattern::Seeded(1..=3)` at `ramp/320`, `after_waves = 1`)
+//! Issue #586 (slice #618): 8-phase harmonic-bank block-step convergence past
+//! `ramp/160` (`ramp/40, 80, 160, 320, 640`, `Pattern::Random`, `after_waves = 1`)
+//! and 3-seed confirmation (`Pattern::Seeded(1..=3)` at `ramp/320`, `after_waves = 1`)
 //! on both picks (`10 MHz SRAM 0.70 V` and `1 MHz SRAM 0.60 V`).
 //!
-//! Run replay tests with:
+//! **Provenance & zero-env-var store staging:**
+//! Stages A–D generated the 20 new runs (`4` at `ramp/320`, `4` at `ramp/640`,
+//! `12` seeded at `ramp/320`) with a temporary scratch harness writing to
+//! `bank-store-586` while reading the 12 cached `ramp/40..160` baselines via
+//! `Ctx::ro_store` from read-only `bank-store-524/bank-cosim`. This file is
+//! the committed pin and zero-env-var replay test. To replay with `0` new
+//! simulations, stage the cached stores into `CARGO_TARGET_TMPDIR/bank-cosim`
+//! (e.g., symlink or copy `bank-store-524/bank-cosim/*.bin`,
+//! `bank-store-586/*.bin`, and `bench.tsv` into `<target>/tmp/bank-cosim`),
+//! then run:
 //! `cargo test --release -p recant-spice --test bank_block_step_586 -- --ignored --nocapture`
 
 use recant_spice::asap7;
@@ -190,9 +199,30 @@ fn block_step_586_pinned_convergence_and_seed_invariants() {
     }
 
     let mib = 1u64 << 20;
-    assert_eq!(block_bytes(18, None), 189 * mib);
-    assert_eq!(block_bytes(18, Some(320.0)), 441 * mib);
-    assert_eq!(block_bytes(18, Some(640.0)), 729 * mib);
+    let bank_shape = recant_spice::bank_cosim::timing(&px::PICKS[0]).shape;
+    let trap_shape = Shape::Trapezoid;
+    // Pin actual MSIGaming #586 live VmHWM across ramp/40..640 (bank & trap)
+    // inside `ngspice_budget::check`'s [measured, 2 * measured] window.
+    let vmhwm_pins: [(&Shape, Option<f64>, u64, u64); 10] = [
+        (&trap_shape, None, 72 * mib, 60_628_992),
+        (&bank_shape, None, 189 * mib, 172_986_368),
+        (&trap_shape, Some(80.0), 108 * mib, 91_156_480),
+        (&bank_shape, Some(80.0), 225 * mib, 204_427_264),
+        (&trap_shape, Some(160.0), 180 * mib, 153_653_248),
+        (&bank_shape, Some(160.0), 297 * mib, 262_737_920),
+        (&trap_shape, Some(320.0), 324 * mib, 279_576_576),
+        (&bank_shape, Some(320.0), 441 * mib, 387_014_656),
+        (&trap_shape, Some(640.0), 612 * mib, 527_958_016),
+        (&bank_shape, Some(640.0), 729 * mib, 635_412_480),
+    ];
+    for (shape, steps, exp_est, measured) in vmhwm_pins {
+        let est = block_bytes(18, shape, steps);
+        assert_eq!(est, exp_est, "shape={shape:?} steps={steps:?}");
+        assert!(
+            measured <= est && est <= 2 * measured,
+            "shape={shape:?} steps={steps:?}: measured={measured}, est={est}"
+        );
+    }
 
     let dev = |m: &str| Device {
         model: m.into(),

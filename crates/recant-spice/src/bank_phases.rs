@@ -39,7 +39,7 @@
 
 use crate::bank::{C_REF, Design};
 use crate::bank_cosim::{self as bc, CoCycle, Drive, Pattern, Split};
-use crate::bank_cosim_jobs::{Banked, Block, Ctx, block_of, cosim_job, through};
+use crate::bank_cosim_jobs::{Banked, Block, Ctx, block_of, cosim_job, through_with};
 use crate::bank_cosim_run::Eta;
 use crate::bank_even::{self as be, EVENS};
 use crate::bank_lock::SUSTAINER;
@@ -126,7 +126,7 @@ pub fn measure_window(
         .zip(&all)
         .map(|(&p, r)| cosim_job(cx, r, (p, waves + after), "eight-phase locked"))
         .collect::<Result<Vec<_>, _>>()?;
-    let runs = through(dir, jobs)?;
+    let runs = through_with(dir, cx.ro_store.as_deref(), jobs)?;
     patterns
         .iter()
         .zip(all)

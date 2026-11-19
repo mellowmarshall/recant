@@ -11,7 +11,7 @@ use crate::bank_cosim::{self as bc, BlockCycle, Drive, Pattern, Split};
 use crate::bank_cosim_deck::{self as deck, Rail};
 use crate::bank_cosim_run::{BLOCK_WAVES, design};
 use crate::bank_cosim_sched as sched;
-pub(crate) use crate::bank_cosim_sched::{Job, through};
+pub(crate) use crate::bank_cosim_sched::{Job, through, through_with};
 use crate::bank_cosim_wire as wire;
 use crate::bank_loop::{self, Gains};
 use crate::bank_trace::Stage;
@@ -27,7 +27,7 @@ use crate::s2lal_checks;
 use crate::s2lal_sweep::Bench;
 use crate::s2lal_tran::{NGSPICE_THREADS, Run, steered_threads};
 use crate::vdd_flavor::{self as vf, Cond};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The block on the target wave.
 #[derive(Debug, Clone)]
@@ -55,6 +55,23 @@ pub fn cond_deck(tools: &Tools, cond: Cond, deck: &str) -> Result<String, String
     })
 }
 
+/// Extra peak memory per simulated cycle per additional `ramp/40` step
+/// multiple (`320` extra `tmax` steps/cycle at ~`6.4 KiB/step`; calibrated
+/// from MSIGaming #586 `VmHWM` at `ramp/320`, 18 cycles: `256.7–267.0 MiB`
+/// trapezoid and `330.2–369.1 MiB` harmonic bank -> `441.0 MiB` estimate,
+/// `+19.5%` headroom and within `[measured, 2 * measured]` for all 16 runs).
+pub const BLOCK_STEP_CYCLE: u64 = 2 << 20;
+
+/// Estimated peak memory for a block run over `cycles` simulated cycles at
+/// `steps_per_ramp` (`None` uses the default `ramp/40`).
+pub fn block_bytes(cycles: usize, steps_per_ramp: Option<f64>) -> u64 {
+    let extra = steps_per_ramp
+        .filter(|s| s.is_finite())
+        .map_or(0.0, |s| (s / 40.0 - 1.0).max(0.0));
+    let add = (cycles as f64 * extra * BLOCK_STEP_CYCLE as f64).ceil() as u64;
+    sched::block_peak(cycles).saturating_add(add)
+}
+
 /// The block job of pattern `p` at `cond` (`balanced`: the data-balanced
 /// cells, [`crate::lal2_chain::Chain::balanced`]).
 pub(crate) fn block_job<'a>(cx: &'a Ctx, t: &'a Timing, p: Pattern) -> Result<Job<'a>, String> {
@@ -65,7 +82,8 @@ pub(crate) fn block_job<'a>(cx: &'a Ctx, t: &'a Timing, p: Pattern) -> Result<Jo
     Ok(Job {
         key: wire::key("block", p.name(), &key_deck),
         names: cr::unit_names(&chain),
-        bytes: sched::block_peak(chain.waves()),
+        bytes: block_bytes(chain.waves(), cx.steps_per_ramp),
+        threads: cx.threads,
         cols: std::iter::once("time".to_string())
             .chain((0..TICKS).flat_map(|p| [format!("v(ph{p})"), format!("i(vph{p})")]))
             .collect(),
@@ -190,6 +208,7 @@ pub(crate) fn cosim_job<'a>(
         names: cr::unit_names(&chain),
         cols: cols.iter().chain(&est).cloned().collect(),
         bytes,
+        threads: cx.threads,
         run: Box::new(move || {
             let built = chain.build(pair, Some(w));
             let mut v = cr::vectors(&chain, t, &built.taps);
@@ -278,6 +297,10 @@ pub struct Ctx {
     /// the waveform is the same at every count, and the count is not in the
     /// deck text that the store key holds); [`NGSPICE_THREADS`] by default.
     pub threads: usize,
+    /// Optional read-only fallback store checked after the writable store dir
+    /// before simulating; new `.bin` files are written only to the writable
+    /// store dir (issue #586).
+    pub ro_store: Option<PathBuf>,
 }
 
 impl Ctx {
@@ -311,6 +334,7 @@ impl Ctx {
             after_waves: 0,
             cosim_steps: None,
             threads: NGSPICE_THREADS,
+            ro_store: None,
         })
     }
 
@@ -350,7 +374,7 @@ impl Ctx {
             .collect::<Result<Vec<_>, _>>()?;
         specs
             .into_iter()
-            .zip(through(dir, jobs)?)
+            .zip(through_with(dir, self.ro_store.as_deref(), jobs)?)
             .map(|((pattern, t), (outcome, tab))| {
                 let rails = (0..TICKS)
                     .map(|ph| bc::block_cycles(&tab, t, ph, BLOCK_WAVES + 1))
@@ -615,5 +639,41 @@ mod tests {
         let est = trapped_peak(8, 7, 3);
         assert!(est >= 621 * mib && est / 2 <= 621 * mib, "{}", est / mib);
         assert_eq!(trapped_peak(8, 7, 0), sched::cosim_peak(8, 7));
+    }
+
+    #[test]
+    fn block_bytes_scales_with_steps_per_ramp() {
+        let base = sched::block_peak(18);
+        let mib = 1u64 << 20;
+        assert_eq!(base, 189 * mib);
+        assert_eq!(block_bytes(18, None), base);
+        assert_eq!(block_bytes(18, Some(40.0)), base);
+        assert_eq!(block_bytes(18, Some(20.0)), base);
+        assert_eq!(block_bytes(18, Some(0.0)), base);
+        assert_eq!(block_bytes(18, Some(-10.0)), base);
+        assert_eq!(block_bytes(18, Some(f64::NAN)), base);
+        assert_eq!(block_bytes(18, Some(f64::INFINITY)), base);
+        assert_eq!(block_bytes(18, Some(60.0)), 207 * mib);
+        assert_eq!(block_bytes(18, Some(80.0)), 225 * mib);
+        assert_eq!(block_bytes(18, Some(160.0)), 297 * mib);
+        assert_eq!(block_bytes(18, Some(320.0)), 441 * mib);
+        assert_eq!(block_bytes(18, Some(640.0)), 729 * mib);
+        // Measured #586 VmHWM across all 16 ramp/320 runs (18 cycles):
+        // trapezoid 256.7–267.0 MiB, harmonic bank 330.2–369.1 MiB.
+        // ngspice_budget::check requires measured <= est <= 2 * measured.
+        let est320 = block_bytes(18, Some(320.0));
+        let (min320, max320) = (256 * mib + 7 * mib / 10, 369 * mib + mib / 10);
+        assert!(
+            est320 >= max320 && est320 <= 2 * min320,
+            "est320={}",
+            est320 / mib
+        );
+        // Projected ramp/640 peaks (~505 MiB trap, ~607 MiB bank) stay inside [est/2, est].
+        let est640 = block_bytes(18, Some(640.0));
+        assert!(
+            est640 >= 607 * mib && est640 <= 2 * 505 * mib,
+            "est640={}",
+            est640 / mib
+        );
     }
 }

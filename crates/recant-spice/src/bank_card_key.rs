@@ -120,24 +120,9 @@ pub const KEPT_VF: [(Flavor, &str, u64, u64); 12] = [
         0xf8c9_2249_9bf6_c216,
         0xb29a_467b_bdd9_373b,
     ),
-    (
-        Flavor::Sram,
-        "TT",
-        0x8c03_1d85_37cc_83ca,
-        0x544f_1a9f_b577_62ec,
-    ),
-    (
-        Flavor::Sram,
-        "FF",
-        0x4521_98bf_d2d7_a6f5,
-        0x544f_1a9f_b577_62ec,
-    ),
-    (
-        Flavor::Sram,
-        "SS",
-        0x9be9_80cb_632b_b979,
-        0x544f_1a9f_b577_62ec,
-    ),
+    (Flavor::Sram, "TT", KEPT[0].1, KEPT_BENCHES[0].1),
+    (Flavor::Sram, "FF", 0x4521_98bf_d2d7_a6f5, KEPT_BENCHES[0].1),
+    (Flavor::Sram, "SS", 0x9be9_80cb_632b_b979, KEPT_BENCHES[0].1),
 ];
 
 /// FNV-1a over `bytes` ([`fingerprint`] of a text is this of its bytes).

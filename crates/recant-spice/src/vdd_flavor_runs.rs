@@ -176,15 +176,10 @@ pub struct Job<'a> {
 }
 
 impl Job<'_> {
-    /// The cache key.
-    pub fn key(&self) -> String {
-        key_with(
-            self.cell,
-            self.flavor,
-            self.cond,
-            &self.timing,
-            self.wire.map(|w| w.0),
-        )
+    /// The checked cache key at the default simulator step (`job_key_at` with
+    /// [`s2lal_bench::tmax`], including bench and card suffixes; #612).
+    pub fn key(&self) -> Result<String, String> {
+        job_key_at(self, s2lal_bench::tmax(&self.timing))
     }
 }
 

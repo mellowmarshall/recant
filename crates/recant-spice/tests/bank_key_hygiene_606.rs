@@ -124,20 +124,18 @@ Vdd vdd 0 0.7";
 #[test]
 fn stateful_tmax_callback_runs_once_per_job_and_matches_between_key_and_deck() {
     use std::os::unix::fs::PermissionsExt as _;
-    const MARKER: &str = "single-eval-spy-606";
-    if std::env::var_os("RECANT_606_SPY").is_none() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("spy-606");
+    if std::env::var_os("RECANT_TOOLS").as_deref() != Some(dir.as_os_str()) {
         let exe = std::env::current_exe().unwrap();
-        let tdir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("spy-606");
-        let _ = std::fs::remove_dir_all(&tdir);
-        std::fs::create_dir_all(&tdir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
         let out = std::process::Command::new(exe)
             .args([
                 "--exact",
                 "stateful_tmax_callback_runs_once_per_job_and_matches_between_key_and_deck",
                 "--nocapture",
             ])
-            .env("RECANT_606_SPY", MARKER)
-            .env("RECANT_TOOLS", &tdir)
+            .env("RECANT_TOOLS", &dir)
             .output()
             .unwrap();
         assert!(
@@ -148,8 +146,6 @@ fn stateful_tmax_callback_runs_once_per_job_and_matches_between_key_and_deck() {
         );
         return;
     }
-
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("spy-606");
     let tlog = dir.join("tran.log");
     let spy = dir.join("spy.sh");
     std::fs::write(

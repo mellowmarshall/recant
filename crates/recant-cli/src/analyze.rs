@@ -339,6 +339,46 @@ pub fn sites(
     Ok(out)
 }
 
+/// A source line where `burn`/`unburn` (R-MIR) or `BURN` (PISA-T) ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ErasureSite {
+    /// The source line (0: no line).
+    pub line: u32,
+    /// Burn steps at R-MIR on this line.
+    pub rmir: u64,
+    /// Burn steps at PISA-T on this line.
+    pub pisa: u64,
+}
+
+/// Every source line where an erasure (`Class::Burn`) ran, across `main`
+/// and all callees, sorted by highest step count first (line number on a tie).
+pub fn erasure_sites(a: &Analysis) -> Vec<ErasureSite> {
+    let mut by_line: BTreeMap<u32, (u64, u64)> = BTreeMap::new();
+    for ((_, line), cs) in a.rmir.lines.range((None, 0)..=(None, u32::MAX)) {
+        let b = cs[Class::Burn as usize];
+        if b > 0 {
+            by_line.entry(*line).or_default().0 += b;
+        }
+    }
+    for ((_, line), cs) in a.pisa.lines.range((None, 0)..=(None, u32::MAX)) {
+        let b = cs[Class::Burn as usize];
+        if b > 0 {
+            by_line.entry(*line).or_default().1 += b;
+        }
+    }
+    let mut out: Vec<ErasureSite> = by_line
+        .into_iter()
+        .map(|(line, (rmir, pisa))| ErasureSite { line, rmir, pisa })
+        .collect();
+    out.sort_by(|x, y| {
+        y.pisa
+            .max(y.rmir)
+            .cmp(&x.pisa.max(x.rmir))
+            .then_with(|| x.line.cmp(&y.line))
+    });
+    out
+}
+
 /// `recant analyze`: print the analysis as a table, or as JSON.
 pub fn command(
     file: &str,

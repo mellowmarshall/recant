@@ -38,8 +38,7 @@
 //! nothing is uncomputed: it says that the run's whole data count is the
 //! cost of the function, with no split. A refused or unchanged program
 //! is the lifted one and keeps the lifted measures (its halves and u).
-//! The burn fraction is as for any run (0: no program can burn yet,
-//! `crate::profile::BURN_REASON`). The shipped parameter sets
+//! The burn fraction is as for any run (`burn / (forward + uncompute + burn)`). The shipped parameter sets
 //! (crates/recant-energy/params) price forward and uncompute data
 //! operations alike (`data rev 1`), so with them the split never changes a
 //! figure; a `--params` set that prices them apart gives an optimized run

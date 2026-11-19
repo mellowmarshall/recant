@@ -74,7 +74,9 @@ the synopsis, the flags with their defaults and the exit codes
   (issue #265, slice 1 of #52): `profile`'s two runs, each step given to
   the procedure it runs in; per procedure, its own and inclusive counts,
   the energy figure of its inclusive steps, its tier (A, B or depends on
-  η) and, for B and depends, the source lines that carry its cost.
+  η), its closed-form breakeven η* band (`recant_energy::eta_breakeven_of`),
+  its erasure sites (`burn` steps by source line) and, for B and depends,
+  the source lines that carry its cost.
   `src/analyze.rs` states the attribution, tier and site rules,
   `src/analyze_sites.rs` how a step finds its line, and
   `src/analyze_json.rs` the `--json` schema. Every figure carries its
@@ -99,6 +101,11 @@ the synopsis, the flags with their defaults and the exit codes
   ratchet` is the lock's ratchet: a raise needs a `- RAISE energy PROGRAM
   PROCEDURE (why)` line under `## Energy Intent` in the PR body; the
   playbook's `tools` step `energy-ratchet` runs it.
+- `recant-scorecard [--ir FILE.ll] [--params FILE] [--json] [--out FILE]`
+  (issue #52): reproducible Beachhead Crypto & DSP profitability scorecard
+  covering all 12 beachhead workloads (`src/scorecard.rs`, `src/scorecard_md.rs`),
+  pairing measured Baseline A CMOS rows with live RV32IM lift status,
+  R-MIR/PISA-T counts, erasure sites, tiers and closed-form `eta*`.
 
 With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass

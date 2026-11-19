@@ -22,6 +22,10 @@ path = "src/bin/recant-bank.rs"
 name = "recant-energy-lock"
 path = "src/bin/recant-energy-lock.rs"
 
+[[bin]]
+name = "recant-scorecard"
+path = "src/bin/recant-scorecard.rs"
+
 [dependencies]
 recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }

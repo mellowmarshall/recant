@@ -27,6 +27,8 @@ pub mod profile_opt;
 pub mod profile_pisa;
 pub mod profile_trace;
 pub mod profile_watch;
+pub mod scorecard;
+pub mod scorecard_md;
 pub mod stages;
 
 use args::{Cmd, HINT};

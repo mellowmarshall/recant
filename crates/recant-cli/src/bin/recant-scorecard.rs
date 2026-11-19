@@ -1,0 +1,83 @@
+//! `recant-scorecard` (#52): reproducible Beachhead Crypto & DSP
+//! profitability scorecard covering all 12 beachhead workloads.
+//!
+//! Usage:
+//!   recant-scorecard [--ir FILE.ll] [--params FILE] [--json] [--out FILE]
+
+use recant_cli::scorecard;
+use recant_cli::scorecard_md;
+use recant_energy::{DEFAULT_PATH, default_set, parse};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: recant-scorecard [--ir FILE.ll] [--params FILE] [--json] [--out FILE]";
+
+fn run(args: &[String]) -> Result<(), String> {
+    let mut ir: Option<PathBuf> = None;
+    let mut params_path: Option<String> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            "--json" => {
+                as_json = true;
+                i += 1;
+            }
+            "--ir" => {
+                let v = args.get(i + 1).ok_or("--ir takes a file path")?;
+                ir = Some(PathBuf::from(v));
+                i += 2;
+            }
+            "--params" => {
+                let v = args.get(i + 1).ok_or("--params takes a file path")?;
+                params_path = Some(v.clone());
+                i += 2;
+            }
+            "--out" => {
+                let v = args.get(i + 1).ok_or("--out takes a file path")?;
+                out_path = Some(PathBuf::from(v));
+                i += 2;
+            }
+            other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
+        }
+    }
+
+    let (params, params_label) = match params_path {
+        Some(f) => {
+            let txt = std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?;
+            (parse(&txt).map_err(|e| format!("{f}: {e}"))?, f)
+        }
+        None => (default_set(), DEFAULT_PATH.to_string()),
+    };
+
+    let sc = scorecard::build(Path::new("."), ir.as_deref(), &params, &params_label)?;
+    let rendered = if as_json {
+        scorecard_md::json(&sc)
+    } else {
+        scorecard_md::markdown(&sc)
+    };
+    match out_path {
+        Some(p) => std::fs::write(&p, rendered).map_err(|e| format!("{}: {e}", p.display())),
+        None => {
+            print!("{rendered}");
+            Ok(())
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("recant-scorecard: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

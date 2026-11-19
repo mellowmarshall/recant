@@ -26,6 +26,7 @@ mod fleet_reads;
 mod lifted_opt;
 mod opt;
 mod profile;
+mod scorecard;
 mod support;
 mod tiers;
 mod usage;

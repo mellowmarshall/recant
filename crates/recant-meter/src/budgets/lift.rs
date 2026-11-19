@@ -53,6 +53,16 @@ pub(super) const ENTRIES: &[Entry] = &[
             (LiftIr, 89_000),
         ],
     ),
+    (
+        "fft_quarter_cos_q15_lifts_and_matches_native_forward_and_backward",
+        &[
+            (Emu, 1_300),
+            (Interp, 280),
+            (Compile, 68),
+            (Lift, 5),
+            (LiftIr, 130_000),
+        ],
+    ),
     // Tier 2
     (
         "tier2_every_division_by_a_constant_agrees_with_the_reference",
@@ -115,5 +125,15 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_the_host_lifts_per_crate",
         &[(Lift, 26_000), (LiftIr, 14_000_000)],
+    ),
+    (
+        "tier2_pid_round_sat_and_fft_quarter_cos_q15_full_sweep",
+        &[
+            (Emu, 28_000),
+            (Interp, 55_000),
+            (Compile, 650),
+            (Lift, 50),
+            (LiftIr, 1_200_000),
+        ],
     ),
 ];

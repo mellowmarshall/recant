@@ -9,12 +9,13 @@ use crate::gate_text::uncommented;
 use crate::lex::Tok;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-const BODY_KINDS: [&str; 6] = [
+const BODY_KINDS: [&str; 7] = [
     "dbg",
     "prof",
     "llvm.loop",
     "alias.scope",
     "noalias",
+    "range",
     "noundef",
 ];
 const GLOBAL_KINDS: [&str; 2] = ["dbg", "guid"];
@@ -100,6 +101,42 @@ pub(crate) fn tuple_rhs(rhs: &str) -> bool {
 fn guid_node(rhs: &str) -> bool {
     let mut c = Sc::new(rhs);
     c.eat("!{") && c.word_is("i64") && c.sint_bits(64) && c.ch(b'}') && c.done()
+}
+
+fn range_node(rhs: &str) -> bool {
+    let mut c = Sc::new(rhs);
+    if !c.eat("!{") {
+        return false;
+    }
+    let mut ty: Option<&str> = None;
+    let mut count = 0usize;
+    loop {
+        let Some(w) = c.word() else {
+            return false;
+        };
+        let bits = match w {
+            "i8" => 8,
+            "i16" => 16,
+            "i32" => 32,
+            "i64" => 64,
+            _ => return false,
+        };
+        if let Some(prev) = ty {
+            if prev != w {
+                return false;
+            }
+        } else {
+            ty = Some(w);
+        }
+        if !c.sint_bits(bits) {
+            return false;
+        }
+        count += 1;
+        if !c.ch(b',') {
+            break;
+        }
+    }
+    count >= 2 && count.is_multiple_of(2) && c.ch(b'}') && c.done()
 }
 
 fn noundef_node(rhs: &str) -> bool {
@@ -358,6 +395,7 @@ pub(crate) fn check(
                                         | "assume"
                                 ) && scope_list(rhs, false, &metas)
                             }
+                            "range" => *p == "load" && range_node(rhs),
                             "noundef" => *p == "load" && noundef_node(rhs),
                             _ => false,
                         };

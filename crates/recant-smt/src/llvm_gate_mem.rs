@@ -3,14 +3,12 @@
 //! stores, address arithmetic, #503's local arrays and copies, and the
 //! returned pair (`insertvalue`).
 
-use crate::llvm_gate::{def, global, int_of, lit, local, nat, one, opt, pow2, whole, width};
+use crate::llvm_gate::{def, global, int_of, lit, local, nat, one, opt, pow2, value, whole, width};
 use crate::llvm_target::Target;
 
-/// A word a load or store moves: `i8`, `i16` or `i32`.
-fn word<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
-    width(t)
-        .filter(|(w, _)| matches!(w, 8 | 16 | 32))
-        .map(|(_, t)| t)
+/// A word a load or store moves: `i8`, `i16`, `i32` or `i64`.
+fn word<'a, 'b>(t: &'a [&'b str]) -> Option<(u32, &'a [&'b str])> {
+    width(t).filter(|(w, _)| matches!(w, 8 | 16 | 32 | 64))
 }
 
 /// `, align N`.
@@ -20,17 +18,18 @@ fn aligned<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
 
 /// `%v = load iK, ptr %p, align N`.
 pub(crate) fn load(t: &[&str], _: Target) -> bool {
-    let read = || aligned(one(lit(word(lit(def(t)?, "load")?)?, ", ptr")?, local)?);
+    let read = || {
+        let (_, t) = word(lit(def(t)?, "load")?)?;
+        aligned(one(lit(t, ", ptr")?, local)?)
+    };
     whole(read())
 }
 
-/// `store iK %v, ptr %p, align N`.
+/// `store iK v, ptr %p, align N`.
 pub(crate) fn store(t: &[&str], _: Target) -> bool {
     let read = || {
-        aligned(one(
-            lit(one(word(lit(t, "store")?)?, local)?, ", ptr")?,
-            local,
-        )?)
+        let (w, t) = word(lit(t, "store")?)?;
+        aligned(one(lit(value(t, w)?, ", ptr")?, local)?)
     };
     whole(read())
 }

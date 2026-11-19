@@ -67,7 +67,7 @@
 //! `sext` index are refused. A store at a run-time index is [`crate::llvm_store`]'s
 //! (#387).
 
-use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top, width};
+use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top, width, width_with};
 use crate::llvm_target::Target;
 use crate::smtlib::{Script, Sort, app, eq, lit};
 
@@ -101,6 +101,8 @@ pub struct Word {
     pub array: usize,
     /// Its element.
     pub index: u32,
+    /// Its field width in bits (8, 16, or 32; 64 before two-word expansion).
+    pub width: u32,
     /// The function stores it.
     pub stored: bool,
 }
@@ -226,8 +228,12 @@ pub(crate) struct Reader<'a> {
     loads: Vec<((usize, u32), u32, String)>,
     /// The current block's stores: word, width, value.
     stores: Vec<((usize, u32), u32, Arg)>,
-    /// The words the returning blocks store.
-    stored: Option<Vec<(usize, u32)>>,
+    /// The words the returning blocks store: (array, offset, width).
+    stored: Option<Vec<(usize, u32, u32)>>,
+    /// Accessed constant-offset field spans `(offset, width)` per array.
+    spans: HashMap<usize, Vec<(u32, u32)>>,
+    /// Whether 64-bit constant-offset struct fields are read (for `llvm_two64`).
+    allow_64: bool,
     /// External slice capacities `(ptr, capacity)`.
     slice_opts: &'a [(&'a str, u32)],
     /// Placed read-only slice parameters.
@@ -244,10 +250,12 @@ impl<'a> Reader<'a> {
         body: &'a str,
         slice_opts: &'a [(&'a str, u32)],
         target: Target,
+        allow_64: bool,
     ) -> Self {
         Reader {
             ir,
             body,
+            allow_64,
             slice_opts,
             target: Some(target),
             ..Reader::default()
@@ -328,13 +336,20 @@ impl<'a> Reader<'a> {
         Ok(self.ptrs.get(n.trim_matches('"')).copied())
     }
 
-    /// The width of an access to word `at` of `iN`: one per array, aligned,
-    /// inside it.
+    /// The width of a uniform-width access to word `at` of `iN` (run-time
+    /// indexed arrays, slices, and constant global tables): one per array,
+    /// aligned, inside it.
     fn access(&mut self, at: (usize, u32), ty: &str) -> Result<u32, String> {
         let w = width(ty)?;
         let (name, bytes, had, _) = &mut self.arrays[at.0];
         let size = w / 8;
-        if w < 8 || *had.get_or_insert(w) != w {
+        if w < 8
+            || self
+                .spans
+                .get(&at.0)
+                .is_some_and(|ss| ss.iter().any(|&(_, pw)| pw != w))
+            || *had.get_or_insert(w) != w
+        {
             return Err(format!("an `{ty}` access to `%{name}` of another width"));
         }
         if !at.1.is_multiple_of(size) || at.1.checked_add(size).is_none_or(|e| e > *bytes) {
@@ -343,6 +358,48 @@ impl<'a> Reader<'a> {
                 at.1
             ));
         }
+        Ok(w)
+    }
+
+    /// Check a constant-offset access of `ty` at `at` on a non-slice array:
+    /// allows mixed-width non-overlapping aligned fields (and `i64` when
+    /// `allow_64`) on fixed-offset pointer parameters, while keeping
+    /// single-width uniformity on constant globals and run-time indexed arrays.
+    fn fixed_access(&mut self, at: (usize, u32), ty: &str) -> Result<u32, String> {
+        let uniform = self.arrays[at.0].3.is_some()
+            || self.indexed.contains(&at.0)
+            || self.written.contains(&at.0);
+        if uniform {
+            return self.access(at, ty);
+        }
+        let w = width_with(ty, self.allow_64)?;
+        let (name, bytes, had, _) = &mut self.arrays[at.0];
+        if w < 8 {
+            return Err(format!("an `{ty}` access to `%{name}` of another width"));
+        }
+        let size = w / 8;
+        if !at.1.is_multiple_of(size) || at.1.checked_add(size).is_none_or(|e| e > *bytes) {
+            return Err(format!(
+                "an `{ty}` access at byte {} of `%{name}` ({bytes} bytes)",
+                at.1
+            ));
+        }
+        let spans = self.spans.entry(at.0).or_default();
+        for &(poff, pw) in spans.iter() {
+            if (poff, pw) == (at.1, w) {
+                return Ok(w);
+            }
+            let psize = pw / 8;
+            if at.1 < poff + psize && poff < at.1 + size {
+                return Err(format!(
+                    "overlapping accesses at byte {} (`{ty}`) and byte {poff} (`i{pw}`) of `%{name}`",
+                    at.1
+                ));
+            }
+        }
+        spans.push((at.1, w));
+        let unit = w.min(32);
+        *had = Some(had.map_or(unit, |prev| prev.min(unit)));
         Ok(w)
     }
 
@@ -392,13 +449,14 @@ impl<'a> Reader<'a> {
                 }) else {
                     return Ok(false);
                 };
-                let w = self.access(at, ps[0].trim())?;
                 let n = name.ok_or("a load of no value")?;
                 if self.is_slice(at.0) {
+                    let w = self.access(at, ps[0].trim())?;
                     self.indexed.push(at.0);
                     self.access = Some(crate::llvm_slice::const_load(n, w, at.0, at.1));
                     return Ok(true);
                 }
+                let w = self.fixed_access(at, ps[0].trim())?;
                 self.fixed.push(at.0);
                 if self.stores.iter().any(|(s, ..)| *s == at) {
                     return Err("a load of a word after its store".to_string());
@@ -434,7 +492,7 @@ impl<'a> Reader<'a> {
                     ));
                 }
                 let (ty, v) = ps[0].trim().split_once(' ').ok_or("store operand")?;
-                let w = self.access(at, ty)?;
+                let w = self.fixed_access(at, ty)?;
                 self.fixed.push(at.0);
                 self.stores.push((at, w, arg(v.trim(), w)?));
                 Ok(true)
@@ -474,8 +532,11 @@ impl<'a> Reader<'a> {
     pub(crate) fn ret(&mut self) -> Result<(Vec<Arg>, Vec<u32>), String> {
         let mut st = std::mem::take(&mut self.stores);
         st.sort_by_key(|(at, ..)| *at);
-        let words: Vec<(usize, u32)> = st.iter().map(|(at, ..)| *at).collect();
-        if words.windows(2).any(|p| p[0] == p[1]) {
+        let words: Vec<(usize, u32, u32)> = st.iter().map(|(at, w, _)| (at.0, at.1, *w)).collect();
+        if words
+            .windows(2)
+            .any(|p| (p[0].0, p[0].1) == (p[1].0, p[1].1))
+        {
             return Err("a word stored twice".to_string());
         }
         if *self.stored.get_or_insert_with(|| words.clone()) != words {
@@ -511,17 +572,17 @@ impl<'a> Reader<'a> {
         let mut stored = self.stored.unwrap_or_default();
         crate::llvm_store::words(&arrays, &mut stored);
         let scalar = |a: &usize| self.indexed.contains(a) && arrays[*a].shadow.is_none();
-        if let Some((a, _)) = stored.iter().find(|(a, _)| scalar(a)) {
+        if let Some((a, _, _)) = stored.iter().find(|(a, _, _)| scalar(a)) {
             return Err(format!(
                 "a run-time index into `{}`, which the function stores",
                 arrays[*a].name
             ));
         }
         let mut touched: Vec<((usize, u32), u32, String)> = self.loads;
-        for at in &stored {
-            if !touched.iter().any(|(l, ..)| l == at) {
-                let a = &arrays[at.0];
-                touched.push((*at, a.width, format!("{}@{}", a.name, at.1)));
+        for &(a, off, w) in &stored {
+            if !touched.iter().any(|(l, ..)| *l == (a, off)) {
+                let ar = &arrays[a];
+                touched.push(((a, off), w, format!("{}@{off}", ar.name)));
             }
         }
         touched.sort_by_key(|(at, ..)| *at);
@@ -538,8 +599,9 @@ impl<'a> Reader<'a> {
             .iter()
             .map(|(at, w, _)| Word {
                 array: at.0,
-                index: at.1 / (w / 8),
-                stored: stored.contains(at),
+                index: at.1 / (arrays[at.0].width / 8),
+                width: *w,
+                stored: stored.iter().any(|&(sa, soff, _)| (sa, soff) == *at),
             })
             .collect();
         Ok(Some((

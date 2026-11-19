@@ -235,7 +235,7 @@ impl<'a> Reading<'a> {
                 self.indexes.insert(name, (x, from, max));
                 Ok(true)
             }
-            "zext" | "sext" if !self.arrays.is_empty() && rest.trim_end().ends_with(" to i64") => {
+            "zext" | "sext" if !r.two64 && !self.arrays.is_empty() && rest.trim_end().ends_with(" to i64") => {
                 Err(r.unsupported(
                     line,
                     format!(

@@ -268,8 +268,7 @@ fn near_misses_of_slice_reading_and_stated_capacities_are_refused() {
     refused(
         &body("  %t = trunc nuw i64 %s.1 to i1"),
         &[("s.0", 4)],
-        // `trunc` takes only `nsw` (#509): the gate refuses `nuw`
-        "a line of no allowed shape: `%t = trunc nuw i64 %s.1 to i1`",
+        "outside the subset",
     );
     refused(
         &body("  %t = trunc nsw i64 %s.1 to i1"),

@@ -145,16 +145,16 @@ fn rules(f: &Func, l: &Lifted) -> Result<(), String> {
             (a.name.as_str(), a.bytes, a.width, a.base, init, a.shadow)
         })
         .collect();
-    let their_words: Vec<(usize, u32, bool)> = w
+    let their_words: Vec<(usize, u32, u32, bool)> = w
         .memory
         .words
         .iter()
-        .map(|x| (x.array, x.index, x.stored))
+        .map(|x| (x.array, x.index, x.width, x.stored))
         .collect();
-    let our_words: Vec<(usize, u32, bool)> = m
+    let our_words: Vec<(usize, u32, u32, bool)> = m
         .words
         .iter()
-        .map(|x| (x.array, x.index, x.stored))
+        .map(|x| (x.array, x.index, x.width, x.stored))
         .collect();
     if theirs != ours || their_words != our_words || w.msize() != m.msize {
         return Err(format!(
@@ -255,7 +255,7 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
     }
     let mut pre = Vec::new();
     for (k, x) in m.words.iter().enumerate() {
-        let wd = m.arrays[x.array].width;
+        let wd = x.width;
         if wd < 32 {
             let lim = lit(32, 1u64 << wd);
             pre.push((

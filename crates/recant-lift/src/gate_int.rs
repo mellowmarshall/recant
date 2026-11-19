@@ -32,7 +32,7 @@ pub(crate) const PREDICATES: [&str; 10] = [
 pub(crate) const CASTS: [(&str, &[&str], bool); 3] = [
     ("zext", &["nneg"], true),
     ("sext", &[], true),
-    ("trunc", &["nsw"], false),
+    ("trunc", &["nuw", "nsw"], false),
 ];
 
 /// Each flag of `flags`, in order, at most once.

@@ -465,7 +465,8 @@ pub(crate) fn read_at_gated(
         _ => panic_clean.as_ref().map(|ls| ls.join("\n") + "\n"),
     };
     let body = folded_text.as_deref().unwrap_or(function_text(ir, at));
-    let mut mem = crate::llvm_mem::Reader::new(ir, body, slices, target);
+    let mut mem =
+        crate::llvm_mem::Reader::new(ir, body, slices, target, allow_64 && slices.is_empty());
     let mut params = Vec::new();
     let ps = &params_text[usize::from(slot)..];
     for (k, p) in ps.iter().enumerate() {

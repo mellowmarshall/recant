@@ -142,6 +142,16 @@ pub(crate) fn sub(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
     g.done()
 }
 
+/// `shl i64 a, k` for `1 <= k <= 31`.
+pub(crate) fn shl(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("lo", Bin::Shl, a.lo(), Operand::Const(k));
+    g.bin("t1", Bin::Shl, a.hi(), Operand::Const(k));
+    g.bin("t2", Bin::Lshr, a.lo(), Operand::Const(32 - k));
+    g.bin("hi", Bin::Or, g.l("t1"), g.l("t2"));
+    g.done()
+}
+
 /// `ashr i64 a, k` for `1 <= k <= 31`.
 pub(crate) fn ashr(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
     let mut g = G::new(v);
@@ -163,6 +173,14 @@ pub(crate) fn minmax(v: &str, f: Intrinsic, a: &Wide, b: &Wide) -> Option<Vec<In
     g.push("t5", 1, 1, Op::Bin(Bin::Or, g.l("t1"), g.l("t4")));
     g.push("lo", 32, 32, Op::Select(g.l("t5"), a.lo(), b.lo()));
     g.push("hi", 32, 32, Op::Select(g.l("t5"), a.hi(), b.hi()));
+    g.done()
+}
+
+/// `zext i16 a to i64`: `lo = zext i16 a to i32`, `hi = 0`.
+pub(crate) fn zext16(v: &str, a: Operand) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.push("lo", 32, 16, Op::Zext(a));
+    g.push("hi", 32, 32, Op::Freeze(Operand::Const(0)));
     g.done()
 }
 
@@ -257,6 +275,15 @@ pub(crate) fn select(v: &str, c: Operand, a: &Wide, b: &Wide) -> Option<Vec<Inst
         g.bin(u, Bin::And, g.l("t2"), g.l(t));
         g.bin(w, Bin::Xor, g.l(u), y);
     }
+    g.done()
+}
+
+/// `select i1 c, i64 a, i64 b` with non-constant arms: `Op::Select` per word
+/// so an unchosen arm's poison is ignored, matching LLVM `select`.
+pub(crate) fn select_val(v: &str, c: Operand, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.push("lo", 32, 32, Op::Select(c.clone(), a.lo(), b.lo()));
+    g.push("hi", 32, 32, Op::Select(c, a.hi(), b.hi()));
     g.done()
 }
 

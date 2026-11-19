@@ -11,12 +11,13 @@ use crate::llvm_lex::Token;
 use crate::llvm_lex_line::{Tok, tokens as lex_tokens};
 use std::collections::BTreeSet;
 
-const INST_ORDER: [&str; 6] = [
+const INST_ORDER: [&str; 7] = [
     "!dbg",
     "!prof",
     "!llvm.loop",
     "!alias.scope",
     "!noalias",
+    "!range",
     "!noundef",
 ];
 const GLOB_ORDER: [&str; 2] = ["!dbg", "!guid"];
@@ -44,6 +45,42 @@ fn check_guid(toks: &[Tok<'_>]) -> bool {
         toks,
         [(b'p', "!"), (b'p', "{"), (b'w', "i64"), (b'0', v), (b'p', "}")] if sint_bits(v, 64)
     )
+}
+
+fn check_range(toks: &[Tok<'_>]) -> bool {
+    let [(b'p', "!"), (b'p', "{"), inner @ .., (b'p', "}")] = toks else {
+        return false;
+    };
+    let Some(parts) = comma_parts(inner) else {
+        return false;
+    };
+    if parts.len() < 2 || !parts.len().is_multiple_of(2) {
+        return false;
+    }
+    let mut ty: Option<&str> = None;
+    for part in parts {
+        let [(b'w', w), (b'0', v)] = part else {
+            return false;
+        };
+        let bits = match *w {
+            "i8" => 8,
+            "i16" => 16,
+            "i32" => 32,
+            "i64" => 64,
+            _ => return false,
+        };
+        if let Some(prev) = ty {
+            if prev != *w {
+                return false;
+            }
+        } else {
+            ty = Some(*w);
+        }
+        if !sint_bits(v, bits) {
+            return false;
+        }
+    }
+    true
 }
 
 fn check_noundef(toks: &[Tok<'_>]) -> bool {
@@ -270,6 +307,7 @@ fn discharge<'a>(
                 "!alias.scope" | "!noalias" => {
                     ALIAS_PRODS.contains(&p) && check_scope_list(def, false, index)
                 }
+                "!range" => p == "load" && check_range(def),
                 "!noundef" => p == "load" && check_noundef(def),
                 _ => false,
             };

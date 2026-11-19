@@ -295,7 +295,7 @@ fn hand_written_slice_name_rules_and_capacity_refusals() {
     );
     assert!(
         construct_with(forms_ir(), "forms::slice_u64", &[("x.0", 4)])
-            .contains("a line of no allowed shape: `%_3 = load i64, ptr %x.0, align 8`")
+            .contains("element size is not 1, 2 or 4 bytes")
     );
     let no_range = format!(
         "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro} %s.0, i64 noundef %s.1) {{\nstart:\n  %b = load i8, ptr %s.0, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
@@ -353,10 +353,7 @@ fn hand_written_slice_name_rules_and_capacity_refusals() {
         ("  %a = sub i64 %s.1, 1", "64-bit"),
         ("  %c = icmp ult i64 %s.1, 2", "icmp"),
         ("  %t = trunc i64 %s.1 to i8", "trunc"),
-        (
-            "  %t = trunc nuw i64 %s.1 to i1",
-            "a line of no allowed shape: `%t = trunc nuw i64 %s.1 to i1`",
-        ),
+        ("  %t = trunc nuw i64 %s.1 to i1", "trunc"),
         ("  %t = trunc nsw i64 %s.1 to i1", "trunc"),
     ] {
         let c = construct_with(&body(line), "f", &[("s.0", 4)]);

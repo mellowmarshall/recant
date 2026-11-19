@@ -140,7 +140,7 @@ impl Sizes {
         }
         // the first emission only counts the slots, which the far forms do
         // not change (they add no temporaries)
-        let zero = Layout::spilled(n, 0)?;
+        let zero = Layout::spilled_for(m, 0)?;
         let none = Far::new();
         let mut slots = Vec::new();
         for (t, code) in &targets {
@@ -152,7 +152,7 @@ impl Sizes {
             slots.push(s?);
         }
         let most = slots.iter().flatten().copied().max().unwrap_or(0);
-        let l = Layout::spilled(n, most)?;
+        let l = Layout::spilled_for(m, most)?;
         let parts = parts(&targets, l, Some(slots)).map_err(|(e, _)| e)?;
         Sizes::checked(l, parts, first_spill, c)
     }
@@ -212,6 +212,11 @@ impl Sizes {
         if m.vars.len() != self.layout.vars() {
             return Err(Whole::Vars);
         }
+        if self.layout.is_spilled()
+            && Layout::spilled_for(m, self.layout.temp_slots()).ok() != Some(self.layout)
+        {
+            return Err(Whole::Spill);
+        }
         let mut parts = self.parts.clone();
         let mut first_spill = self.first_spill;
         for (i, p) in parts.iter_mut().enumerate() {
@@ -236,7 +241,7 @@ impl Sizes {
         }
         if self.layout.is_spilled() {
             let slots = parts.iter().flat_map(|p| &p.slots).copied().max();
-            if Layout::spilled(m.vars.len(), slots.unwrap_or(0)).ok() != Some(self.layout) {
+            if Layout::spilled_for(m, slots.unwrap_or(0)).ok() != Some(self.layout) {
                 return Err(Whole::Slots);
             }
         }

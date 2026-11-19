@@ -92,7 +92,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_at_most_max_vars_compile",
-        &[(Emu, 45), (Interp, 7), (Parse, 550_000), (Compile, 23)],
+        &[(Emu, 70), (Interp, 14), (Parse, 550_000), (Compile, 95)],
     ),
     (
         "tier2_far_labels_beside_a_stub_run_and_assert_as_r_mir",

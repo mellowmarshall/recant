@@ -15,13 +15,15 @@
 //! | r30 | the stack pointer (PISA-T calling convention) |
 //! | r31 | the link register (PISA-T calling convention) |
 //!
-//! **Spilled** ([`Layout::spilled`]), when they do not: the first k =
-//! min(n, [`MAX_RESIDENT`]) variables stay in r1 ..= rk, the condition
-//! register is r(k + 1), r(k + 2) ..= r28 are the pool that
-//! [`crate::spill::assign`] gives temporaries and loaded variables, and
-//! r29 is the address register of the spill moves (and nothing else). The rest of the store
-//! lives in the frame, data words B + 1 ..= B + n − k (variable i in word
-//! B + i − k + 1); the temporary slots follow it. `main` moves the stack
+//! **Spilled** ([`Layout::spilled_for`], or index-order [`Layout::spilled`]),
+//! when they do not: up to k = min(n, [`MAX_RESIDENT`]) resident variables
+//! (chosen by loop-weighted activity in [`Layout::spilled_for`], or the first
+//! k by index in [`Layout::spilled`], stored in ascending index order) stay in
+//! r1 ..= rk, the condition register is r(k + 1), r(k + 2) ..= r28 are the
+//! pool that [`crate::spill::assign`] gives temporaries and loaded variables,
+//! and r29 is the address register of the spill moves (and nothing else). The
+//! remaining n − k variables live in the frame, data words B + 1 ..= B + n − k
+//! in ascending index order; the temporary slots follow them. `main` moves the stack
 //! pointer past the frame at its start (`ADDI r30, B + F`) and back before
 //! its `HALT`, so the stack is above the frame and as deep as without one.
 //!
@@ -40,9 +42,14 @@
 //! condition register is cleared right after the come-from that reads it,
 //! and r30, r31 and the stack return to 0 after each call.
 
+mod weight;
+
 use crate::Error;
 use recant_emu::isa::Reg;
+use recant_mir::ir::Module;
 use std::fmt;
+
+pub use weight::weights;
 
 /// The stack pointer, r30.
 pub fn stack() -> Reg {
@@ -94,6 +101,10 @@ pub struct Layout {
     vars: usize,
     /// The variables in registers, r1 ..= r`resident`.
     resident: usize,
+    /// For a spilled layout (`spilled == true`), the sorted variable indices
+    /// kept in `r1..=r{resident}` (entries `resident..MAX_RESIDENT` are 0).
+    /// Unused (all 0) when `!spilled`.
+    res: [u16; MAX_RESIDENT],
     /// A spilled layout (it has a pool, r29 is the address register).
     spilled: bool,
     /// The temporary slots after the frame's variable words.
@@ -114,6 +125,7 @@ impl Layout {
             true => Ok(Layout {
                 vars,
                 resident: vars,
+                res: [0; MAX_RESIDENT],
                 spilled: false,
                 slots: 0,
                 msize: 0,
@@ -123,15 +135,54 @@ impl Layout {
         }
     }
 
-    /// The spilled layout for `vars` variables with `slots` temporary
-    /// slots; at most [`MAX_VARS`] variables and [`MAX_FRAME`] frame words.
+    /// The identity spilled layout for `vars` variables with `slots` temporary
+    /// slots (variables `0..min(vars, MAX_RESIDENT)` resident); at most
+    /// [`MAX_VARS`] variables and [`MAX_FRAME`] frame words.
     pub fn spilled(vars: usize, slots: u32) -> Result<Layout, Error> {
+        let resident = vars.min(MAX_RESIDENT);
+        let mut res = [0u16; MAX_RESIDENT];
+        for (p, slot) in res.iter_mut().take(resident).enumerate() {
+            *slot = p as u16;
+        }
+        Layout::spilled_raw(vars, slots, resident, res)
+    }
+
+    /// The loop-weighted spilled layout for module `m` with `slots` temporary
+    /// slots (#624): when `m.vars.len() <= MAX_RESIDENT`, preserves the exact
+    /// identity mapping; otherwise keeps the [`MAX_RESIDENT`] hottest
+    /// variables (prioritizing `park`/`wake` targets, then loop-depth-weighted
+    /// access score, then index) in `r1..=r{MAX_RESIDENT}` in ascending
+    /// variable-index order and spills the rest to the frame.
+    pub fn spilled_for(m: &Module, slots: u32) -> Result<Layout, Error> {
+        let vars = m.vars.len();
+        if vars > MAX_VARS {
+            return Err(Error::TooManyVariables { vars });
+        }
+        if vars <= MAX_RESIDENT {
+            return Layout::spilled(vars, slots);
+        }
+        let chosen = weight::choose_resident(m, MAX_RESIDENT);
+        let resident = chosen.len();
+        let mut res = [0u16; MAX_RESIDENT];
+        for (p, &v) in chosen.iter().enumerate() {
+            res[p] = v as u16;
+        }
+        Layout::spilled_raw(vars, slots, resident, res)
+    }
+
+    fn spilled_raw(
+        vars: usize,
+        slots: u32,
+        resident: usize,
+        res: [u16; MAX_RESIDENT],
+    ) -> Result<Layout, Error> {
         if vars > MAX_VARS {
             return Err(Error::TooManyVariables { vars });
         }
         let l = Layout {
             vars,
-            resident: vars.min(MAX_RESIDENT),
+            resident,
+            res,
             spilled: true,
             slots,
             msize: 0,
@@ -181,11 +232,23 @@ impl Layout {
         self.spilled
     }
 
+    /// The number of temporary slots in the frame.
+    pub fn temp_slots(self) -> u32 {
+        self.slots
+    }
+
     /// Where variable `i` (0-based) lives.
     pub fn home(self, i: usize) -> Home {
-        match i < self.resident {
-            true => Home::Reg(Reg::from_bits(i as u32 + 1)),
-            false => Home::Word(self.msize + (i - self.resident) as u32 + 1),
+        if !self.spilled {
+            return Home::Reg(Reg::from_bits(i as u32 + 1));
+        }
+        match u16::try_from(i)
+            .ok()
+            .map(|idx| self.res[..self.resident].binary_search(&idx))
+        {
+            Some(Ok(pos)) => Home::Reg(Reg::from_bits(pos as u32 + 1)),
+            Some(Err(before)) => Home::Word(self.msize + (i - before) as u32 + 1),
+            None => Home::Word(self.msize + (i - self.resident) as u32 + 1),
         }
     }
 
@@ -262,15 +325,36 @@ impl fmt::Display for Layout {
             );
         }
         let (n, words) = (self.vars, (self.vars - k) as u32);
-        let mut parts = vec![format!("variables 0..{k} in r1..r{k}")];
-        if words > 0 {
-            let b = self.msize;
-            parts.push(format!(
-                "variables {k}..{n} in data words {}..={}",
-                b + 1,
-                b + words
-            ));
-        }
+        let identity = self.res[..k]
+            .iter()
+            .enumerate()
+            .all(|(p, &v)| v as usize == p);
+        let mut parts = if identity {
+            let mut p = vec![format!("variables 0..{k} in r1..r{k}")];
+            if words > 0 {
+                let b = self.msize;
+                p.push(format!(
+                    "variables {k}..{n} in data words {}..={}",
+                    b + 1,
+                    b + words
+                ));
+            }
+            p
+        } else {
+            let mut p = vec![format!(
+                "resident variables {} in r1..r{k}",
+                format_ranges(&self.res[..k])
+            )];
+            if words > 0 {
+                let b = self.msize;
+                p.push(format!(
+                    "{words} spilled variables in data words {}..={}",
+                    b + 1,
+                    b + words
+                ));
+            }
+            p
+        };
         if self.slots > 0 {
             parts.push(format!(
                 "temporary slots in data words {}..={}",
@@ -285,4 +369,26 @@ impl fmt::Display for Layout {
         ));
         f.write_str(&parts.join(", "))
     }
+}
+
+/// Format a sorted slice of variable indices as compact half-open ranges
+/// (e.g. `0..3, 17..35`).
+fn format_ranges(vars: &[u16]) -> String {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < vars.len() {
+        let start = vars[i];
+        let mut end = start;
+        while i + 1 < vars.len() && vars[i + 1] == end + 1 {
+            i += 1;
+            end = vars[i];
+        }
+        if start == end {
+            out.push(format!("{start}"));
+        } else {
+            out.push(format!("{start}..{}", u32::from(end) + 1));
+        }
+        i += 1;
+    }
+    out.join(", ")
 }

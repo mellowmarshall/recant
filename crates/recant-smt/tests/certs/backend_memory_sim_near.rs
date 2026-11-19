@@ -102,7 +102,7 @@ fn the_near_misses_of_332_are_refuted_by_the_simulation() {
     near(&c, &p, &changed(&p, &z), false, "parkz without zero check");
     let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
     let src = format!(
-        "{}\n\nprocedure main\n  v29 ^= m[1];\n  v0 += v29;\n  v29 ^= m[1]\n",
+        "{}\n\nprocedure main\n  v29 ^= m[1];\n  v0 += v29;\n  v29 ^= m[1];\n  v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1; v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1\n",
         vars.join(" ")
     );
     let m = parsed(&src);
@@ -191,8 +191,9 @@ fn code_moved_above_a_stop_is_refuted_by_the_simulation() {
     }
     // a frame variable (v29, data word 9) updated above a stopping wake
     let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let pin = "v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1; v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1";
     let m = parsed(&format!(
-        "{}\n\nprocedure main\n  wake v0;\n  v29 += 1\n",
+        "{}\n\nprocedure main\n  wake v0;\n  v29 += 1;\n  {pin}\n",
         vars.join(" ")
     ));
     let c = wf::check(&m).expect("checked");
@@ -258,7 +259,7 @@ fn a_horizon_no_burn_made_is_refuted_by_the_simulation() {
 fn an_update_moved_above_a_stop_that_swaps_its_word_out_is_refuted() {
     let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
     let src = format!(
-        "{}\n\nprocedure main\n  v29 += v0;\n  v29 += 1;\n  wake v1\n",
+        "{}\n\nprocedure main\n  v29 += v0;\n  v29 += 1;\n  wake v1;\n  v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1; v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1\n",
         vars.join(" ")
     );
     let m = parsed(&src);

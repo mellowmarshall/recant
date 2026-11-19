@@ -365,3 +365,127 @@ fn whole_quarter_round_uses_the_measured_count() {
         e.out
     );
 }
+
+/// The arrays fixture (`recant-lift-kernels/src/arrays.rs`), compiled once
+/// for the default RV32IM target.
+const ARRAYS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../recant-lift-kernels/src/arrays.rs"
+);
+
+fn arrays_ir() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| lift_ir::compile_crate_default(ARRAYS, "arrays", 0))
+}
+
+/// Memory-backed lifted beachhead kernels (`arrays::chacha20::rounds`,
+/// `arrays::crc32::update_block`, `arrays::aes128::sub_bytes_table`):
+/// `recant profile --lift` and `recant analyze --lift` run the wrapped
+/// module with its data memory (`msize` words, constant tables populated),
+/// produce matching human and `--json` outputs, count `Class::Memory > 0`
+/// and `Class::Burn == 0`, and report `"erasure_sites":[]`.
+#[test]
+fn lifted_array_kernels_profile_and_analyze_with_data_memory() {
+    let ir = Temp::with("arrays-mem.ll", arrays_ir());
+    let f = ir.path().to_str().expect("UTF-8 path");
+
+    for (func, cmos_ops) in [
+        ("arrays::chacha20::rounds", "250"),
+        ("arrays::crc32::update_block", "60"),
+        ("arrays::aes128::sub_bytes_table", "50"),
+        ("arrays::store_index", "10"),
+    ] {
+        // Profile CLI check (including run-time index stores like arrays::store_index)
+        let pr = recant(&["profile", f, "--lift", func, "--budget", "64", "--json"]);
+        assert_eq!(pr.code, Exit::Ok, "{func} profile: {pr:?}");
+        assert!(
+            pr.out.contains(r#""schema":"recant-profile/4""#),
+            "{func}: {}",
+            pr.out
+        );
+
+        // Human table output
+        let tbl = recant(&[
+            "analyze",
+            f,
+            "--lift",
+            func,
+            "--budget",
+            "64",
+            "--cmos-ops",
+            cmos_ops,
+        ]);
+        assert_eq!(tbl.code, Exit::Ok, "{func} table: {tbl:?}");
+        assert!(tbl.out.contains(func), "{func}: {}", tbl.out);
+        assert!(
+            tbl.out.contains("erasure sites: none (0 burn steps)"),
+            "{func}: {}",
+            tbl.out
+        );
+        assert!(
+            tbl.out.contains("memory "),
+            "{func}: expected memory steps in:\n{}",
+            tbl.out
+        );
+
+        // JSON output
+        let js = recant(&[
+            "analyze",
+            f,
+            "--lift",
+            func,
+            "--budget",
+            "64",
+            "--cmos-ops",
+            cmos_ops,
+            "--json",
+        ]);
+        assert_eq!(js.code, Exit::Ok, "{func} json: {js:?}");
+        assert!(
+            js.out.contains(&format!("\"lift\":\"{func}\"")),
+            "{func}: {}",
+            js.out
+        );
+        assert!(
+            js.out.contains("\"erasure_sites\":[]"),
+            "{func}: {}",
+            js.out
+        );
+        assert!(js.out.contains("\"eta_breakeven\":"), "{func}: {}", js.out);
+
+        // Profile API check: both levels finish, memory > 0, burn == 0
+        let o = recant_cli::args::RunOpts {
+            store: None,
+            backward: false,
+            engine: recant_cli::args::Engine::Mir,
+            fuel: DEFAULT_FUEL,
+            budget: LIFT_BUDGET,
+            steps: recant_emu::step::DEFAULT_STEPS,
+        };
+        let (a, exit) = analyze(f, Some(func), false, &o).expect(func);
+        assert_eq!(exit, Exit::Ok, "{func}");
+        assert!(
+            a.profile.rmir.finished() && a.profile.pisa.finished(),
+            "{func}"
+        );
+        assert!(
+            a.profile.rmir.get(recant_cli::profile::Class::Memory) > 0,
+            "{func}"
+        );
+        assert!(
+            a.profile.pisa.get(recant_cli::profile::Class::Memory) > 0,
+            "{func}"
+        );
+        assert_eq!(
+            a.profile.rmir.get(recant_cli::profile::Class::Burn),
+            0,
+            "{func}"
+        );
+        assert_eq!(
+            a.profile.pisa.get(recant_cli::profile::Class::Burn),
+            0,
+            "{func}"
+        );
+        assert!(recant_cli::analyze::erasure_sites(&a).is_empty(), "{func}");
+    }
+}

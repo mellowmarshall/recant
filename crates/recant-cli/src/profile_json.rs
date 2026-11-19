@@ -1,11 +1,12 @@
 //! The two forms of a [`Profile`]: a table for people, and JSON
 //! (`--json`). [`crate::profile`] defines every measure; this is the one
-//! statement of the JSON schema, `recant-profile/3` (3: `"opt"`, #344).
+//! statement of the JSON schema, `recant-profile/4` (3: `"opt"`, #344;
+//! 4: measured R-MIR `burn`/`park`/`memory` classes, removed stale `"burn_reason"`, #52).
 //! One object:
 //!
 //! ```text
 //! {
-//!   "schema": "recant-profile/3",
+//!   "schema": "recant-profile/4",
 //!   "file": STRING,
 //!   "lift": STRING | null,               the lifted function (--lift)
 //!   "opt": OPT | null,                   --lift with --opt (crate::profile_opt::json)
@@ -14,7 +15,6 @@
 //!     "pisa": LEVEL                       the emulator's run of the PISA-T program
 //!   },
 //!   "model_level": "rmir",                the level whose u #142's model uses (profile::MODEL_LEVEL)
-//!   "burn_reason": STRING,                why every burn fraction is 0 (profile::BURN_REASON)
 //!   "ancillas": {
 //!     "vars": N, "spilled_vars": N, "temp_slots": N,
 //!     "registers": N,                     the most temporary registers named at once
@@ -41,11 +41,11 @@
 //!             "memory": N, "control": N }  (the names of profile::CLASSES)
 //! ```
 
-use crate::profile::{BURN_REASON, CLASSES, Level, MODEL_LEVEL, Profile};
+use crate::profile::{CLASSES, Class, Level, MODEL_LEVEL, Profile};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-profile/3";
+pub const SCHEMA: &str = "recant-profile/4";
 
 /// The classes in `cs` as a JSON object; with `all`, the zero ones too.
 fn classes(cs: &[u64; 6], all: bool) -> String {
@@ -86,7 +86,7 @@ fn level(l: &Level) -> String {
 pub fn json(p: &Profile) -> String {
     let a = &p.ancillas;
     format!(
-        "{{\"schema\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"levels\":{{\n\"rmir\":{},\n\"pisa\":{}}},\n\"model_level\":{},\n\"burn_reason\":{},\n\"ancillas\":{{\"vars\":{},\"spilled_vars\":{},\"temp_slots\":{},\"registers\":{},\"store\":{}}}}}\n",
+        "{{\"schema\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"levels\":{{\n\"rmir\":{},\n\"pisa\":{}}},\n\"model_level\":{},\n\"ancillas\":{{\"vars\":{},\"spilled_vars\":{},\"temp_slots\":{},\"registers\":{},\"store\":{}}}}}\n",
         string(SCHEMA),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
@@ -94,7 +94,6 @@ pub fn json(p: &Profile) -> String {
         level(&p.rmir),
         level(&p.pisa),
         string(MODEL_LEVEL),
-        string(BURN_REASON),
         a.vars,
         a.spilled_vars,
         a.temp_slots,
@@ -125,9 +124,13 @@ pub fn table(p: &Profile) -> String {
         for n in l.classes {
             o += &format!("{n:>10}");
         }
-        let burn = l
-            .burn_fraction()
-            .map_or("stop".to_string(), |b| b.to_string());
+        let burn = l.burn_fraction().map_or("stop".to_string(), |b| {
+            if b == 0.0 {
+                "0".to_string()
+            } else {
+                format!("{b:.3}")
+            }
+        });
         o += &format!("{:>8}{burn:>6}\n", u_text(l));
     }
     for (name, l) in [("R-MIR", &p.rmir), ("PISA-T", &p.pisa)] {
@@ -154,9 +157,14 @@ pub fn table(p: &Profile) -> String {
             None => u_text(&p.rmir),
         }
     );
+    let (rb, pb) = (p.rmir.get(Class::Burn), p.pisa.get(Class::Burn));
+    let burn_line = match (rb, pb) {
+        (0, 0) => "0 steps (cleanly reversible)".to_string(),
+        _ => format!("R-MIR {rb} steps, PISA-T {pb} steps"),
+    };
     let a = &p.ancillas;
     o += &format!(
-        "burn: {BURN_REASON}\nlayout: {} variables, {} in the frame; {} temporary slots; the run named at most {} temporary registers at once",
+        "burn: {burn_line}\nlayout: {} variables, {} in the frame; {} temporary slots; the run named at most {} temporary registers at once",
         a.vars, a.spilled_vars, a.temp_slots, a.registers
     );
     if let Some(s) = a.store {

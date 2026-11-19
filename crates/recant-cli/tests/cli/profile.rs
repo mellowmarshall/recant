@@ -10,7 +10,7 @@ use crate::support::{Temp, csv, examples, examples_dir, recant};
 use recant_backend::compile;
 use recant_cli::args::{Engine, RunOpts};
 use recant_cli::exit::Exit;
-use recant_cli::profile::{BURN_REASON, CLASSES, Class, Level, Profile, Stopped, profile};
+use recant_cli::profile::{CLASSES, Class, Level, Profile, Stopped, profile};
 use recant_cli::profile_json::{SCHEMA, json};
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::step::DEFAULT_STEPS;
@@ -73,12 +73,15 @@ fn adds_up(p: &Profile, (interp, emu): (u64, u64), what: &str) {
             let by_op: u64 = l.ops.values().map(|cs| cs[k]).sum();
             assert_eq!(by_op, l.get(*c), "{what}: {name} {c:?} by operation");
         }
-        assert_eq!(l.get(Class::Burn), 0, "{what}: {name}: no burn yet");
-        let burn = l.finished().then_some(0.0);
+        let b = l.get(Class::Burn);
+        let data = l.get(Class::Forward) + l.get(Class::Uncompute) + b;
+        let expected = if data == 0 {
+            0.0
+        } else {
+            b as f64 / data as f64
+        };
+        let burn = l.finished().then_some(expected);
         assert_eq!(l.burn_fraction(), burn, "{what}: {name}");
-    }
-    for c in [Class::Burn, Class::Park, Class::Memory] {
-        assert_eq!(p.rmir.get(c), 0, "{what}: R-MIR has no {c:?}");
     }
 }
 
@@ -381,16 +384,14 @@ fn json_schema() {
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     let out = "\"outcome\":\"[1, 2, 3, 4, 5, 6, 0, 32]\",\"finished\":true,\"stopped\":null";
     let want = format!(
-        "{{\"schema\":\"recant-profile/3\",\"file\":{},\"lift\":null,\"opt\":null,
+        "{{\"schema\":\"recant-profile/4\",\"file\":{},\"lift\":null,\"opt\":null,
 \"levels\":{{
 \"rmir\":{{{out},\"steps\":12,\"classes\":{{\"forward\":4,\"uncompute\":3,\"burn\":0,\"park\":0,\"memory\":0,\"control\":5}},\"ops\":{{\"+=\":{{\"forward\":3}},\"-=\":{{\"uncompute\":3}},\"^=\":{{\"forward\":1}},\"call\":{{\"control\":1}},\"end\":{{\"control\":3}},\"uncall\":{{\"control\":1}}}},\"u\":0.75,\"burn_fraction\":0}},
 \"pisa\":{{{out},\"steps\":30,\"classes\":{{\"forward\":4,\"uncompute\":9,\"burn\":0,\"park\":0,\"memory\":0,\"control\":17}},\"ops\":{{\"ADDI\":{{\"control\":6}},\"HALT\":{{\"control\":1}},\"MAC\":{{\"forward\":3,\"uncompute\":3}},\"NEG\":{{\"uncompute\":6,\"control\":2}},\"SWAPBR\":{{\"control\":8}},\"XOR\":{{\"forward\":1}}}},\"u\":2.25,\"burn_fraction\":0}}}},
 \"model_level\":\"rmir\",
-\"burn_reason\":{},
 \"ancillas\":{{\"vars\":8,\"spilled_vars\":0,\"temp_slots\":0,\"registers\":0,\"store\":null}}}}
 ",
-        string(f),
-        string(BURN_REASON)
+        string(f)
     );
     assert_eq!(r.out, want);
     assert!(want.starts_with(&format!("{{\"schema\":{}", string(SCHEMA))));
@@ -434,7 +435,10 @@ fn the_table_has_both_levels() {
         r.out.contains("\nR-MIR ") && r.out.contains("\nPISA-T "),
         "{r:?}"
     );
-    assert!(r.out.contains(BURN_REASON), "{r:?}");
+    assert!(
+        r.out.contains("burn: 0 steps (cleanly reversible)"),
+        "{r:?}"
+    );
 }
 
 /// `profile` takes no engine or direction; `--lift` needs one word per
@@ -456,4 +460,56 @@ fn profile_usage_errors() {
     assert_eq!(r.code, Exit::Compile, "{r:?}");
     let r = recant(&["profile", i, "--lift", "suite::no_such", "--opt"]);
     assert_eq!(r.code, Exit::Compile, "{r:?}");
+}
+
+/// Memory, park and burn examples (`spec/lang/examples/memory`): R-MIR and
+/// PISA-T both classify `burn` as `Class::Burn`, `park`/`wake` as
+/// `Class::Park`, and `<=> m[e]`/`^= m[e]` as `Class::Memory`.
+#[test]
+fn memory_park_and_burn_examples_are_classified_at_both_levels() {
+    let mem = examples_dir().join("memory");
+
+    // burn.rc with [3, 0]: executes `b += a; burn a` -> 1 forward, 1 burn, burn_fraction = 0.5
+    let burn_path = mem.join("burn.rc");
+    let burn_f = burn_path.to_str().expect("UTF-8 path");
+    let (p_burn, exit) = profile(burn_f, None, &opts(&[3, 0], 4, 0), false).expect("burn [3,0]");
+    assert_eq!(exit, Exit::Ok);
+    assert_eq!(p_burn.rmir.get(Class::Burn), 1);
+    // recant-backend lowers one R-MIR `burn` to two PISA-T `BURN` ops (`BURN d; BURN w`)
+    assert_eq!(p_burn.pisa.get(Class::Burn), 2);
+    assert_eq!(p_burn.rmir.burn_fraction(), Some(0.5));
+    assert_eq!(p_burn.pisa.burn_fraction(), Some(2.0 / 3.0));
+    let tbl = recant(&["profile", burn_f, "--store", "3,0"]);
+    assert_eq!(tbl.code, Exit::Ok, "{tbl:?}");
+    assert!(
+        tbl.out.contains("burn: R-MIR 1 steps, PISA-T 2 steps"),
+        "{tbl:?}"
+    );
+
+    // burn.rc with [0, 0]: takes `skip` branch -> 0 burn
+    let (p_clean, exit) = profile(burn_f, None, &opts(&[0, 0], 4, 0), false).expect("burn [0,0]");
+    assert_eq!(exit, Exit::Ok);
+    assert_eq!(p_clean.rmir.get(Class::Burn), 0);
+    assert_eq!(p_clean.pisa.get(Class::Burn), 0);
+    assert_eq!(p_clean.rmir.burn_fraction(), Some(0.0));
+    assert_eq!(p_clean.pisa.burn_fraction(), Some(0.0));
+
+    // park_wake.rc: park/parkz/wake/wakez -> 4 park steps at both levels
+    let park_path = mem.join("park_wake.rc");
+    let park_f = park_path.to_str().expect("UTF-8 path");
+    let (p_park, exit) = profile(park_f, None, &opts(&[1, 2, 0], 4, 0), false).expect("park_wake");
+    assert_eq!(exit, Exit::Ok);
+    assert_eq!(p_park.rmir.get(Class::Park), 4);
+    assert_eq!(p_park.pisa.get(Class::Park), 4);
+
+    // memory_xor.rc: 4 MXOR accesses with 3-word data memory
+    let mxor_path = mem.join("memory_xor.rc");
+    let mxor_f = mxor_path.to_str().expect("UTF-8 path");
+    let (p_mem, exit) =
+        profile(mxor_f, None, &opts(&[0, 0, 0, 5, 6, 7], 4, 0), false).expect("memory_xor");
+    assert_eq!(exit, Exit::Ok);
+    assert_eq!(p_mem.rmir.get(Class::Memory), 4);
+    assert!(p_mem.pisa.get(Class::Memory) >= 4);
+    assert_eq!(p_mem.rmir.outcome, "[12, 0, 0, 5, 6, 7]");
+    assert_eq!(p_mem.pisa.outcome, "[12, 0, 0, 5, 6, 7]");
 }

@@ -2,13 +2,14 @@
 //! rules): a table for people, and JSON (`--json`). Every figure is
 //! labelled by its parameter set (`recant_energy::label`) with the tags
 //! that carry it, as `recant profile --energy` does. This is the one
-//! statement of the JSON schema, `recant-analyze/4` (2: each site's `rust`
+//! statement of the JSON schema, `recant-analyze/5` (2: each site's `rust`
 //! line and `cmos`, #266; 3: the set's own calibration, `"set"`, `"gate"`
-//! and `"omitted"`, #23; 4: `"opt"`, #344):
+//! and `"omitted"`, #23; 4: `"opt"`, #344; 5: real `"erasure_sites"` array
+//! and per-procedure `"eta_breakeven"`, #52):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-analyze/4",
+//!   "schema": "recant-analyze/5",
 //!   "calibration": "CALIBRATED" | "UNCALIBRATED", "set": STRING,   the set's calibration line
 //!   "gate": "open" | "closed", "omitted": STRING | null,             as in profile_energy's schema
 //!   "file": STRING, "lift": STRING | null,
@@ -16,7 +17,7 @@
 //!   "params": STRING,                      the parameter set's file
 //!   "cmos": "measured" | "given" | "forward",   main's N_CMOS: --cmos-rv32, --cmos-ops, or none
 //!   "lines_of": STRING,                    the file whose lines the sites name
-//!   "erasure_sites": STRING,               why there are none (profile::BURN_REASON)
+//!   "erasure_sites": [ERASURE, ...],       source lines with burn steps ([] when 0 burn)
 //!   "levels": { "rmir": LEVEL, "pisa": LEVEL }
 //! }
 //! LEVEL = { "totals": CLASSES, "stopped": STRING | null, "procs": [PROC, ...] }
@@ -27,6 +28,7 @@
 //!   "figure": FIGURE | null, "why_none": STRING | null,
 //!   "tier": "A" | "B" | "depends" | null,
 //!   "m_low": NUMBER | null, "m_high": NUMBER | null,   lowest and highest M over every eta
+//!   "eta_breakeven": BREAKEVEN | null,     closed-form breakeven eta* band
 //!   "sites": [SITE, ...]                   Tier B and depends only; the most costly first
 //! }
 //! FIGURE = profile_energy's FIGURE (its schema, profile_energy::SCHEMA) of the inclusive counts
@@ -36,18 +38,24 @@
 //!          "cost": [ { "eta": NUMBER, "ratio": RANGE }, ... ],
 //!          "share": NUMBER }               of the procedure's figure, high ends, lowest eta
 //! CLASSES = { "forward": N, ... }          every class (profile::CLASSES)
+//! ERASURE = { "line": N, "text": STRING, "rust": STRING | null, "rmir": N, "pisa": N }
+//! BREAKEVEN = { "lo": ETA_STAR, "hi": ETA_STAR, "data_only_lo": ETA_STAR, "data_only_hi": ETA_STAR }
+//! ETA_STAR = "always" | NUMBER | "never"
 //! RANGE = [LOW, HIGH]
 //! ```
 
-use crate::analyze::{Analysis, Attribution, CostSite, Counts, Tier, estimate, sites, tier};
+use crate::analyze::{
+    Analysis, Attribution, CostSite, Counts, ErasureSite, Tier, erasure_sites, estimate, sites,
+    tier,
+};
 use crate::args::EnergyOpts;
-use crate::profile::{BURN_REASON, CLASSES, Level};
+use crate::profile::{CLASSES, Level};
 use crate::profile_energy::{figure_json, gate, word};
-use recant_energy::{Estimate, Params};
+use recant_energy::{Breakeven, Estimate, EtaBreakeven, Params, eta_breakeven_of};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-analyze/4";
+pub const SCHEMA: &str = "recant-analyze/5";
 
 /// How many cost sites the table shows per procedure.
 const SHOWN: usize = 5;
@@ -144,8 +152,9 @@ fn cmos(e: &EnergyOpts) -> (&'static str, &'static str) {
 pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
     let p = &a.profile;
     let what = crate::profile::heading(p);
+    let erasures = erasure_sites(a);
     let mut o = format!(
-        "analysis of {what}: {} ({}; {}; every figure; #23, #24)\nomitted from every figure: {}\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nN_CMOS of main: {}\nerasure sites: none ({BURN_REASON})\n",
+        "analysis of {what}: {} ({}; {}; every figure; #23, #24)\nomitted from every figure: {}\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nN_CMOS of main: {}\n",
         word(ps),
         ps.calibration.name,
         gate(ps),
@@ -153,6 +162,14 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         a.lines_of,
         cmos(e).1
     );
+    if erasures.is_empty() {
+        o += "erasure sites: none (0 burn steps)\n";
+    } else {
+        o += "erasure sites:\n";
+        for es in &erasures {
+            o += &format!("  {}\n", erasure_text(a, es));
+        }
+    }
     for (label, _, at, l) in levels(a) {
         o += &format!("{label}: totals {}\n", counts_text(&l.classes));
         for pf in procs(a, at, l, ps, e) {
@@ -187,8 +204,10 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
                 .iter()
                 .map(|c| format!("{} [{}]", c.name, c.tag.name()))
                 .collect();
+            let eta_star =
+                eta_breakeven_of(ps, f).map_or_else(|_| "-".to_string(), EtaBreakeven::range_text);
             o += &format!(
-                "    {t}, N_CMOS {}: {}  {}; carried by {}\n",
+                "    {t}, eta* {eta_star}, N_CMOS {}: {}  {}; carried by {}\n",
                 f.n_cmos,
                 ms.join("; "),
                 recant_energy::label(ps, f),
@@ -264,8 +283,14 @@ fn proc_json(a: &Analysis, pf: &ProcFigure, ps: &Params) -> String {
             .collect(),
         Err(_) => Vec::new(),
     };
+    let eb = pf
+        .figure
+        .as_ref()
+        .ok()
+        .and_then(|f| eta_breakeven_of(ps, f).ok())
+        .map_or_else(|| "null".to_string(), breakeven_json);
     format!(
-        "{{\"name\":{},\"own\":{},\"inclusive\":{},\"figure\":{fig},\"why_none\":{why},\"tier\":{},\"m_low\":{},\"m_high\":{},\"sites\":[{}]}}",
+        "{{\"name\":{},\"own\":{},\"inclusive\":{},\"figure\":{fig},\"why_none\":{why},\"tier\":{},\"m_low\":{},\"m_high\":{},\"eta_breakeven\":{eb},\"sites\":[{}]}}",
         string(&pf.name),
         counts_json(&pf.own),
         counts_json(&pf.inclusive),
@@ -274,6 +299,62 @@ fn proc_json(a: &Analysis, pf: &ProcFigure, ps: &Params) -> String {
         num(t.map(|t| t.2)),
         sites.join(",")
     )
+}
+
+/// Format one erasure site for people.
+fn erasure_text(a: &Analysis, es: &ErasureSite) -> String {
+    let l = a.texts.get(&es.line);
+    let text = l.map_or("", |l| l.text.as_str());
+    let rust = l
+        .and_then(|l| l.rust.as_deref())
+        .map_or(String::new(), |r| format!(" ({r})"));
+    let at = match es.line {
+        0 => "line (no line)".to_string(),
+        n => format!("line {n}{rust} `{text}`"),
+    };
+    format!("{at}: rmir {}, pisa {}", es.rmir, es.pisa)
+}
+
+/// One breakeven bound as JSON (`"always"`, number, or `"never"`).
+fn eta_star_json(b: Breakeven) -> String {
+    match b {
+        Breakeven::Always => string("always"),
+        Breakeven::At(e) => e.to_string(),
+        Breakeven::Never => string("never"),
+    }
+}
+
+/// An [`EtaBreakeven`] band as JSON.
+fn breakeven_json(b: EtaBreakeven) -> String {
+    format!(
+        "{{\"lo\":{},\"hi\":{},\"data_only_lo\":{},\"data_only_hi\":{}}}",
+        eta_star_json(b.lo),
+        eta_star_json(b.hi),
+        eta_star_json(b.data_only_lo),
+        eta_star_json(b.data_only_hi),
+    )
+}
+
+/// The erasure sites array as JSON.
+fn erasures_json(a: &Analysis) -> String {
+    let items: Vec<String> = erasure_sites(a)
+        .iter()
+        .map(|es| {
+            let l = a.texts.get(&es.line);
+            let text = l.map_or("", |l| l.text.as_str());
+            let rust = l
+                .and_then(|l| l.rust.as_deref())
+                .map_or("null".into(), string);
+            format!(
+                "{{\"line\":{},\"text\":{},\"rust\":{rust},\"rmir\":{},\"pisa\":{}}}",
+                es.line,
+                string(text),
+                es.rmir,
+                es.pisa
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(","))
 }
 
 /// The analysis as one JSON object (the module doc's schema).
@@ -308,7 +389,7 @@ pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         string(file),
         string(cmos(e).0),
         string(&a.lines_of),
-        string(BURN_REASON),
+        erasures_json(a),
         lv.join(",\n")
     )
 }

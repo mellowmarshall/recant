@@ -20,13 +20,16 @@
 //! - `forward`: a data operation of the computation. R-MIR: an update or a
 //!   swap. PISA-T: an arithmetic, logic or register-exchange instruction.
 //! - `uncompute`: a data operation that runs in inverted code (below).
-//! - `burn`: PISA-T `BURN`. R-MIR has no burn.
-//! - `park`: `PARK`, `WAKE`, `PARKZ`, `WAKEZ`. R-MIR has no park.
-//! - `memory`: PISA-T `EXCH` and `MXOR` (spill moves and the saved links
-//!   of calls), `IN_EXCH` and `OUT_COMMIT`, and a write to the spill
-//!   address register of a spilled layout (`Layout::addr`), condition
-//!   code included: the spill moves are memory wherever they are. R-MIR
-//!   has no memory.
+//! - `burn`: R-MIR `burn` and `unburn` (`FlagOp::Burn`, `FlagOp::Unburn`);
+//!   PISA-T `BURN`.
+//! - `park`: R-MIR `park`, `parkz`, `wake`, `wakez` (`FlagOp::Park`,
+//!   `FlagOp::Wake`); PISA-T `PARK`, `WAKE`, `PARKZ`, `WAKEZ`.
+//! - `memory`: R-MIR `<=> m[e]` and `^= m[e]` (`Instr::Mem`); PISA-T
+//!   `EXCH` and `MXOR` (data-memory accesses, spill moves and the saved
+//!   links of calls), `IN_EXCH` and `OUT_COMMIT`, and a write to the
+//!   spill address register of a spilled layout (`Layout::addr`),
+//!   condition code included: the spill moves are memory wherever they
+//!   are.
 //! - `control`: R-MIR: a `call` or `uncall`, and each block end (`end`,
 //!   `jump`, and the conditional jumps `if` and `loop`). PISA-T: a branch,
 //!   a come-from, `SWAPBR` and `HALT`; a write to the stack pointer or the
@@ -78,8 +81,8 @@
 //! (the per-operation counts).
 //!
 //! **Burn fraction** is burn / (forward + uncompute + burn) at each level.
-//! It is 0 for every program now, for the reason [`BURN_REASON`] states:
-//! the count is real, but no program can burn yet.
+//! Both R-MIR (`FlagOp::Burn`/`Unburn`) and PISA-T (`BURN`) are counted,
+//! so 0 means the run executed no erasure steps.
 //!
 //! **Stopped runs** (issue #259). A level whose run does not reach its end
 //! is stopped, for one [`Stopped`] reason. Its counts are of the steps it
@@ -101,9 +104,14 @@
 //!
 //! **Lifted programs** (`--lift FUNC`): FILE is LLVM IR text
 //! (`rustc --emit=llvm-ir`) and FUNC a function in it, lifted by
-//! `recant_lift::lift`, the lifter's entry. `--store` then gives the
-//! function's arguments, one word each (`Lifted::store` cuts each to its
-//! width and adds the zero output and ancillas). With `--opt`, the
+//! `recant_lift::lift`, the lifter's entry. For a scalar function,
+//! `--store` gives the function's arguments, one word each
+//! (`Lifted::store` cuts each to its width and adds the zero output and
+//! ancillas). For a function that touches arrays (`Lifted::memory`),
+//! the wrapped module (`recant_lift::wrap::Wrapped`) runs with its data
+//! memory (`msize` words, constant global tables populated from
+//! `Memory::tables`); `--store` gives the integer arguments, or the
+//! integer arguments followed by the non-table parameter array words. With `--opt`, the
 //! lifted program is optimized under the lifter's entry contract and
 //! proved by the `lift` certificate (`crate::profile_opt` states the
 //! pair); every output names the verdict after the function
@@ -117,15 +125,12 @@ use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
 use recant_mir::interp::{Ran, Seen, State, Stop, run_seen};
 use recant_mir::invert::Oriented;
-use recant_mir::ir::{Dir, Instr, Link, Module, Region, Value};
+use recant_mir::ir::{Dir, FlagOp, Instr, Link, Module, Region, Value};
 use recant_syntax::ast::{Program, Spelled};
 use std::collections::BTreeMap;
 
 /// The level whose u #142's model uses (module doc), its JSON name.
 pub const MODEL_LEVEL: &str = "rmir";
-
-/// Why the burn fraction is 0.
-pub const BURN_REASON: &str = "`burn` is not in the language until #93 part B (spec/lang/README.md), and the backend emits no BURN: no program can burn yet, so 0 is not a measurement";
 
 /// A class of step (module doc, Classes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,7 +313,9 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
             if !consumes(Oriented::of(i, Dir::Forward), cur) {
                 continue;
             }
-            found.push((k, j, cur));
+            if !matches!(i, Instr::Call { .. }) {
+                found.push((k, j, cur));
+            }
             cur = match i {
                 Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => {
                     *dst
@@ -347,8 +354,14 @@ fn rmir_class(s: &Seen<'_>, after: bool) -> (&'static str, Class) {
     match s.ran {
         Ran::Instr(Oriented::Update { op, .. }) => (op.text(), data),
         Ran::Instr(Oriented::Swap { .. }) => ("swap", data),
-        Ran::Instr(Oriented::Mem { op, .. }) => (recant_mir::print::mem_op(op), data),
-        Ran::Instr(Oriented::Flag { op, .. }) => (recant_mir::print::flag_op(op), data),
+        Ran::Instr(Oriented::Mem { op, .. }) => (recant_mir::print::mem_op(op), Class::Memory),
+        Ran::Instr(Oriented::Flag { op, .. }) => {
+            let class = match op {
+                FlagOp::Burn | FlagOp::Unburn => Class::Burn,
+                FlagOp::Park { .. } | FlagOp::Wake { .. } => Class::Park,
+            };
+            (recant_mir::print::flag_op(op), class)
+        }
         Ran::Instr(Oriented::Call {
             dir: Dir::Forward, ..
         }) => ("call", Class::Control),
@@ -388,31 +401,29 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
     };
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
-    let args = o.store.clone().unwrap_or_else(|| vec![0; l.inputs.len()]);
-    if args.len() != l.inputs.len() {
-        return Err(fail(
-            Exit::Usage,
-            format!(
-                "--store has {} words; {func} takes {} arguments {HINT}",
-                args.len(),
-                l.inputs.len()
-            ),
-        ));
-    }
-    stages::lifted_flags(file, func, &l.module)?;
-    let (module, proof) = match opt {
-        true => {
+    let store = lifted_store(&l, func, o.store.as_deref())?;
+    let (base_module, base_program) = match &l.memory {
+        Some(w) => (&w.module, &w.program),
+        None => (&l.module, &l.program),
+    };
+    stages::lifted_flags(file, func, base_module)?;
+    let (module, proof) = match (opt, l.memory.is_some()) {
+        (true, true) => {
+            let why = "lifted programs with data memory have no --opt path yet".to_string();
+            warn!("recant: --opt: {func}: {why}; running as lifted");
+            (base_module.clone(), Some(Proof::Refused(why)))
+        }
+        (true, false) => {
             let (m, p) = profile_opt::optimized(&src, func, &l);
             (m, Some(p))
         }
-        false => (l.module.clone(), None),
+        (false, _) => (base_module.clone(), None),
     };
     // an optimized program has no halves (crate::profile_opt) and its
     // statements name no LLVM line
     let optimized = proof.as_ref().is_some_and(Proof::optimized);
-    let last = l.outputs.last().copied().unwrap_or_default();
-    let copy = match l.contract {
-        recant_lift::Contract::Copy if !optimized => Some(
+    let copy = match (l.contract, l.outputs.last().copied()) {
+        (recant_lift::Contract::Copy, Some(last)) if !optimized => Some(
             copy_of(&module, last)
                 .map_err(|e| fail(Exit::Internal, format!("{func}: the lifted program: {e}")))?,
         ),
@@ -420,12 +431,75 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
     };
     Ok(Input {
         module,
-        store: l.store(&args),
+        store,
         copy,
         store_ancillas: Some(l.stats.ancillas),
-        lifted: (!optimized).then_some(l.program),
+        lifted: (!optimized).then(|| base_program.clone()),
         opt: proof,
     })
+}
+
+/// Build the initial flat store (variables, plus data memory for wrapped
+/// functions) for lifted function `func`.
+fn lifted_store(
+    l: &recant_lift::Lifted,
+    func: &str,
+    given: Option<&[u32]>,
+) -> Result<Vec<u32>, Exit> {
+    let Some(w) = &l.memory else {
+        let args = given.map_or_else(|| vec![0; l.inputs.len()], <[u32]>::to_vec);
+        if args.len() != l.inputs.len() {
+            return Err(fail(
+                Exit::Usage,
+                format!(
+                    "--store has {} words; {func} takes {} arguments {HINT}",
+                    args.len(),
+                    l.inputs.len()
+                ),
+            ));
+        }
+        return Ok(l.store(&args));
+    };
+    let n_int = l.inputs.len() - w.inputs.len();
+    let param_words: usize = w
+        .memory
+        .arrays
+        .iter()
+        .filter(|a| a.init.is_none())
+        .map(|a| a.len() as usize)
+        .sum();
+    let (int_args, arr_words) = match given {
+        None => (vec![0; n_int], None),
+        Some(s) if s.len() == n_int => (s.to_vec(), None),
+        Some(s) if s.len() == n_int + param_words => (s[..n_int].to_vec(), Some(&s[n_int..])),
+        Some(s) => {
+            return Err(fail(
+                Exit::Usage,
+                format!(
+                    "--store has {} words; {func} takes {n_int} integer arguments (or {} with {param_words} array words) {HINT}",
+                    s.len(),
+                    n_int + param_words
+                ),
+            ));
+        }
+    };
+    let mut store = w.store(l, &int_args);
+    let mut mem = vec![0u32; w.msize() as usize];
+    if let Some(ws) = arr_words {
+        let mut cursor = 0usize;
+        for a in w.memory.arrays.iter().filter(|a| a.init.is_none()) {
+            let mask = recant_lift::ops::mask(a.width);
+            for k in 0..a.len() {
+                mem[(a.base + k) as usize] = ws[cursor] & mask;
+                cursor += 1;
+            }
+        }
+    }
+    for (base, ws) in w.memory.tables() {
+        mem[base as usize..][..ws.len()].copy_from_slice(ws);
+    }
+    store.extend(mem);
+    Ok(store)
 }
 
 /// A level whose classes do not add up to its engine's count is a bug.
@@ -484,7 +558,11 @@ pub fn watched(
         let (outcome, exit) = stages::result(r);
         rmir.outcome = outcome;
         rmir.steps = work.get(recant_meter::Unit::Interp);
-        let b = stages::build(c)?;
+        let msize = (i.store.len().saturating_sub(c.module().vars.len())) as u32;
+        let b = match msize {
+            0 => stages::build(c)?,
+            n => stages::build_mem(c, n)?,
+        };
         w.compiled(c.module(), &b);
         let at = i.copy.map(|(k, j, _)| (k, j));
         let (pisa, emu_exit, registers) =

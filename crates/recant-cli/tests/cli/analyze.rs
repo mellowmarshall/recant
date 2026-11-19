@@ -295,7 +295,7 @@ fn json_schema() {
         "\"lift\":null",
         "\"params\":",
         "\"lines_of\":",
-        "\"erasure_sites\":",
+        "\"erasure_sites\":[],",
         "\"levels\":{",
         "\"rmir\":{\"totals\":{\"forward\":10,",
         "\"stopped\":null,\"procs\":[",
@@ -305,6 +305,7 @@ fn json_schema() {
         "\"n_cmos\":10,",
         "\"why_none\":null,\"tier\":\"B\",\"m_low\":",
         "\"m_high\":",
+        "\"eta_breakeven\":",
         "\"sites\":[{\"line\":",
         "{\"name\":\"unused\"",
         "\"figure\":null,\"why_none\":\"N_CMOS is 0",
@@ -328,4 +329,86 @@ fn json_schema() {
     let u = recant(&["analyze", "--lift", "f", p]);
     assert_eq!(u.code, Exit::Usage, "{u:?}");
     assert!(u.err.contains("--cmos-ops"), "{u:?}");
+}
+
+/// Erasure-site reporting (`recant analyze` and `erasure_sites`):
+/// 0-burn runs report an empty `erasure_sites` array; non-zero-burn runs
+/// report the exact source line, text, and R-MIR/PISA-T burn counts, both
+/// in `main` (`spec/lang/examples/memory/burn.rc`) and inside a callee.
+#[test]
+fn erasure_sites_report_exact_burn_lines_and_zero_when_clean() {
+    let burn_path = examples_dir().join("memory/burn.rc");
+    let burn_f = burn_path.to_str().expect("UTF-8 path");
+    let burn_src = std::fs::read_to_string(&burn_path).expect("burn.rc");
+    let burn_line = line_of(&burn_src, "burn a");
+
+    // Non-zero burn: [3, 0]
+    let (a_burn, exit) =
+        analyze(burn_f, None, false, &opts(&[3, 0], DEFAULT_FUEL, 0)).expect("burn");
+    assert_eq!(exit, Exit::Ok);
+    let sites_burn = recant_cli::analyze::erasure_sites(&a_burn);
+    assert_eq!(
+        sites_burn,
+        vec![recant_cli::analyze::ErasureSite {
+            line: burn_line,
+            rmir: 1,
+            pisa: 2,
+        }]
+    );
+    let j = recant(&["analyze", burn_f, "--store", "3,0", "--json"]);
+    assert_eq!(j.code, Exit::Ok, "{j:?}");
+    let want_erasure = format!(
+        "\"erasure_sites\":[{{\"line\":{burn_line},\"text\":\"burn a\",\"rust\":null,\"rmir\":1,\"pisa\":2}}]"
+    );
+    assert!(
+        j.out.contains(&want_erasure),
+        "missing {want_erasure} in:\n{}",
+        j.out
+    );
+    assert!(j.out.contains("\"kind\":\"erasure\""), "{}", j.out);
+    let tbl = recant(&["analyze", burn_f, "--store", "3,0"]);
+    assert_eq!(tbl.code, Exit::Ok, "{tbl:?}");
+    assert!(
+        tbl.out
+            .contains(&format!("line {burn_line} `burn a`: rmir 1, pisa 2")),
+        "{}",
+        tbl.out
+    );
+
+    // Zero burn (cleanly reversible branch): [0, 0]
+    let (a_clean, exit) =
+        analyze(burn_f, None, false, &opts(&[0, 0], DEFAULT_FUEL, 0)).expect("clean");
+    assert_eq!(exit, Exit::Ok);
+    assert!(recant_cli::analyze::erasure_sites(&a_clean).is_empty());
+    let j_clean = recant(&["analyze", burn_f, "--store", "0,0", "--json"]);
+    assert_eq!(j_clean.code, Exit::Ok, "{j_clean:?}");
+    assert!(
+        j_clean.out.contains("\"erasure_sites\":[]"),
+        "{}",
+        j_clean.out
+    );
+    let tbl_clean = recant(&["analyze", burn_f, "--store", "0,0"]);
+    assert_eq!(tbl_clean.code, Exit::Ok, "{tbl_clean:?}");
+    assert!(
+        tbl_clean.out.contains("erasure sites: none (0 burn steps)"),
+        "{}",
+        tbl_clean.out
+    );
+
+    // Callee burn: helper burns twice via two calls
+    let callee_src = "a b c\n\nprocedure wipe\n  b += a;\n  burn a\n\nprocedure main\n  call wipe;\n  a ^= c;\n  call wipe\n";
+    let t = Temp::with("callee_burn.rc", callee_src);
+    let tf = t.path().to_str().expect("UTF-8 path");
+    let (a_callee, exit) =
+        analyze(tf, None, false, &opts(&[5, 0, 7], DEFAULT_FUEL, 0)).expect("callee");
+    assert_eq!(exit, Exit::Ok);
+    let wipe_line = line_of(callee_src, "burn a");
+    assert_eq!(
+        recant_cli::analyze::erasure_sites(&a_callee),
+        vec![recant_cli::analyze::ErasureSite {
+            line: wipe_line,
+            rmir: 2,
+            pisa: 4,
+        }]
+    );
 }

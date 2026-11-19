@@ -57,11 +57,15 @@
 //! input's only source is our own simulation ([`Tag::Sim`]); the output
 //! names each such input.
 
+pub mod breakeven;
 pub mod calibrate;
 pub mod headline;
 pub mod measured;
 pub mod params;
 
+pub use breakeven::{
+    Breakeven, EtaBreakeven, eta_breakeven, eta_breakeven_of, eta_breakeven_point,
+};
 pub use params::{Base, CALIBRATED, Calibration, Cost, Params, Tag, UNCALIBRATED, Value, parse};
 
 /// The default parameter set: the stage-2 set at the 10 MHz pick (UNCALIBRATED, gate open).

@@ -124,7 +124,12 @@ impl<'a> Pisa<'a> {
             let i = recant_emu::encoding::decode(*w);
             matches!(
                 i,
-                Instr::Bnz { .. } | Instr::Bra { .. } | Instr::Cbnz { .. } | Instr::Cbra { .. }
+                Instr::Bnz { .. }
+                    | Instr::Bgtz { .. }
+                    | Instr::Bra { .. }
+                    | Instr::Cbnz { .. }
+                    | Instr::Cbgtz { .. }
+                    | Instr::Cbra { .. }
             )
         };
         let one_block = !p.program.machine.prog.iter().any(branch)

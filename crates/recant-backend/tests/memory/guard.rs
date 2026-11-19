@@ -271,3 +271,22 @@ fn what_the_slice_does_not_cover_is_refused() {
     assert!(matches!(big, Err(Error::TooMuchMemory { .. })), "{big:?}");
     assert!(refused("x a\nprocedure main\n  x <=> m[a]", MAX_BASE).is_ok());
 }
+
+/// `CSWAP` select and 1-temp `rotl=` respect parked operands (forward and
+/// backward) and agree with R-MIR when live.
+#[test]
+fn cswap_select_and_rotv_respect_parked_operands() {
+    let src = "a b d\nprocedure main\n  park a;\n  d ^= b ^ ((a < b) * (a ^ b))";
+    let m = module("cswap park a", src);
+    let b = build("cswap park a", &m, 0);
+    assert!(b.p.asm.contains("CSWAP "), "expected CSWAP:\n{}", b.p.asm);
+    let s = State::flat(3, &[3, 9, 5]).expect("a store");
+    assert_eq!(b.agrees(&s, Dir::Forward), Err(Stop::Parked));
+
+    let src2 = "a b d\nprocedure main\n  park d;\n  d rotl= a";
+    let m2 = module("rotv park d", src2);
+    let b2 = build("rotv park d", &m2, 0);
+    assert!(b2.p.asm.contains("BGTZ "), "expected BGTZ:\n{}", b2.p.asm);
+    let s2 = State::flat(3, &[0, 9, 5]).expect("a store");
+    assert_eq!(b2.agrees(&s2, Dir::Forward), Err(Stop::Parked));
+}

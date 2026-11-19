@@ -24,6 +24,11 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         "its product-lemma form (#596) proves on x86-64 at rlimit 94,871,493 (95% of the attempt limit) and on RV32IM at rlimit 116,622,166 across its 6 claims",
     ),
     (
+        "lifted kernels::ops_signed",
+        Claim::Backend,
+        "part 4 (CSWAP on signed min/max with five variable shifts) proves in its product-lemma form at rlimit 218,670,337 (40.7 s cold)",
+    ),
+    (
         "suite suite::arith::isqrt",
         Claim::BackendSim,
         "its abstract form proves in about 56 s (its whole-run backend claim is undecided even at the long limit)",
@@ -76,7 +81,7 @@ pub const BY_PARTS: &[(&str, Claim, &str)] = &[
     (
         "lifted kernels::ops_signed",
         Claim::Backend,
-        "six 5-stage barrel shifters and lowered products (#596): undecided as one query at 100,000,000; every part proves within it",
+        "six 5-stage barrel shifters and lowered products (#596): undecided as one query; every part proves (part 4 in LONG at rlimit 218,670,337)",
     ),
     (
         "lifted kernels::ops_signed",
@@ -185,7 +190,11 @@ pub fn prove_cases(z3: &Z3, c: &Certificate, terms: &[String]) -> Result<Verdict
         return cert_split::prove_in(z3, &Cache::standard(), c, secs);
     }
     if listed(BY_PARTS) {
-        let by = cert_split::prove_by_cases_in(z3, &Cache::standard(), c, terms, secs);
+        let first = match listed(LONG) && !listed(EXACT_FIRST) {
+            true => cert::First::Abstract,
+            false => cert::First::Exact,
+        };
+        let by = cert_split::prove_by_cases_first_in(z3, &Cache::standard(), c, terms, secs, first);
         return by.map(|(v, _)| v);
     }
     let first = match listed(EXACT_FIRST) {

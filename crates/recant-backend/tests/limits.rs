@@ -486,20 +486,19 @@ fn every_operation_is_undone_by_its_inverse() {
             sh: 7,
         },
         Op::Swap(d, a),
+        Op::Cswap(d, a, r(3)),
         Op::XorHi(d, 0xbeef),
         Op::Not(d, r(4), r(5)),
         Op::RotV {
             d,
             a,
-            m: r(4),
-            c: r(5),
+            c: r(4),
             left: true,
         },
         Op::RotV {
             d,
             a,
-            m: r(4),
-            c: r(5),
+            c: r(4),
             left: false,
         },
     ];
@@ -516,8 +515,7 @@ fn every_operation_is_undone_by_its_inverse() {
     let skip = Op::RotV {
         d,
         a: r(3),
-        m: r(4),
-        c: r(5),
+        c: r(4),
         left: true,
     };
     let none = [0x1234_5678, 0x0f0f_0003, 0x20, 0, 0];

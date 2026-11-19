@@ -588,6 +588,16 @@ impl<'a> Check<'a> {
                 }
                 st.regs.swap(d, n[1]);
             }
+            Meaning::Cswap => {
+                if n[1] == 0 || d == n[1] || n[2] == d || n[2] == n[1] {
+                    return Err("cswap: invalid operands".into());
+                }
+                let diff = crate::backend_terms::xor(&st.regs[d], &st.regs[n[1]]);
+                let flag = crate::backend_terms::not(&crate::backend_terms::not(&st.regs[n[2]]));
+                let delta = crate::backend_terms::bin(recant_mir::ir::BinOp::Mul, &flag, &diff);
+                st.regs[d] = crate::backend_terms::xor(&st.regs[d], &delta);
+                st.regs[n[1]] = crate::backend_terms::xor(&st.regs[n[1]], &delta);
+            }
             Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_) => {
                 return self.mem_inst(r, i, &n, st, pc + want.len() as u32);
             }

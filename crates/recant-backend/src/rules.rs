@@ -39,6 +39,8 @@ pub enum Meaning {
     Negate,
     /// `d, a := a, d`.
     Swap,
+    /// `a, b := b, a` when `c != 0` (`CSWAP c, a, b`).
+    Cswap,
     /// `d, [a] := [a], d`: a spill move with the data word at the address
     /// in `a`, or the program's `d <=> m[a]` with `a` proven below
     /// `msize` (crate README, The data memory). Its lemma (recant-smt
@@ -146,21 +148,41 @@ fn bin(op: BinOp) -> Expr {
     Expr::Bin(op, val(0), val(1))
 }
 
-/// One mark, conditional rotation and unmark of the rotation by a register
-/// (`x rotl= e`, spec/core/README.md): `c` is 0 exactly when bit i of `a`
-/// is set, and then `d` turns by 2^i.
-macro_rules! rot_bit {
-    ($rot:literal, $bit:literal) => {
-        concat!(
-            "XORI {m}, ",
-            $bit,
-            "\nANDX {c}, {a}, {m}\nXOR {c}, {m}\nBNZ {c}, 2\n",
-            $rot,
-            " {d}, ",
-            $bit,
-            "\nCBNZ {c}, 2\nXOR {c}, {m}\nANDX {c}, {a}, {m}\nXORI {m}, ",
-            $bit
-        )
+/// Conditional rotation of `d` by the low 5 bits of `a` using one zero
+/// temporary `c`: `SLLX c, a, 27; XORI c, 1; ROTL c, 4` puts `a[0]` in the
+/// sign bit `c[31]` and sets `c[4]` so `c` stays nonzero across all 5 steps
+/// and `c > 0` (signed) iff its sign bit is 0; `BGTZ`/`CBGTZ` skip the
+/// rotation when that bit is clear. Four `ROTR c, 1`s bring `a[1..=4]` to
+/// the sign bit in LSB-first order (1, 2, 4, 8, 16) and restore `c` to
+/// `(a << 27) ^ 1`, then `XORI c, 1; SLLX c, a, 27` uncomputes `c` to 0.
+macro_rules! rot_var {
+    ($rot:literal) => {
+        &[
+            "SLLX {c}, {a}, 27",
+            "XORI {c}, 1",
+            "ROTL {c}, 4",
+            "BGTZ {c}, 2",
+            concat!($rot, " {d}, 1"),
+            "CBGTZ {c}, 2",
+            "ROTR {c}, 1",
+            "BGTZ {c}, 2",
+            concat!($rot, " {d}, 2"),
+            "CBGTZ {c}, 2",
+            "ROTR {c}, 1",
+            "BGTZ {c}, 2",
+            concat!($rot, " {d}, 4"),
+            "CBGTZ {c}, 2",
+            "ROTR {c}, 1",
+            "BGTZ {c}, 2",
+            concat!($rot, " {d}, 8"),
+            "CBGTZ {c}, 2",
+            "ROTR {c}, 1",
+            "BGTZ {c}, 2",
+            concat!($rot, " {d}, 16"),
+            "CBGTZ {c}, 2",
+            "XORI {c}, 1",
+            "SLLX {c}, {a}, 27",
+        ]
     };
 }
 
@@ -296,33 +318,27 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "rotlv",
-        roles: &["d", "a", "m", "c"],
+        roles: &["d", "a", "c"],
         meaning: Meaning::Update(UpdateOp::Rotl, |_| Expr::Val(Value(0))),
-        code: &[
-            rot_bit!("ROTL", "1"),
-            rot_bit!("ROTL", "2"),
-            rot_bit!("ROTL", "4"),
-            rot_bit!("ROTL", "8"),
-            rot_bit!("ROTL", "16"),
-        ],
+        code: rot_var!("ROTL"),
     },
     Rule {
         name: "rotrv",
-        roles: &["d", "a", "m", "c"],
+        roles: &["d", "a", "c"],
         meaning: Meaning::Update(UpdateOp::Rotr, |_| Expr::Val(Value(0))),
-        code: &[
-            rot_bit!("ROTR", "1"),
-            rot_bit!("ROTR", "2"),
-            rot_bit!("ROTR", "4"),
-            rot_bit!("ROTR", "8"),
-            rot_bit!("ROTR", "16"),
-        ],
+        code: rot_var!("ROTR"),
     },
     Rule {
         name: "swap",
         roles: &["d", "a"],
         meaning: Meaning::Swap,
         code: &["SWAP {d}, {a}"],
+    },
+    Rule {
+        name: "cswap",
+        roles: &["a", "b", "p"],
+        meaning: Meaning::Cswap,
+        code: &["CSWAP {p}, {a}, {b}"],
     },
     Rule {
         name: "exch",

@@ -92,6 +92,9 @@ fn near_misses_of_the_steps_are_refused() {
     edit("rotlv cited as rotrv", "rotlv", &|i| {
         i.rule = "rotrv".into()
     });
+    edit("cswap operands a and p swapped", "cswap", &|i| {
+        i.regs.swap(0, 2)
+    });
     edit("a rule not in the table", "xor", &|i| {
         i.rule = "xor2".into()
     });
@@ -176,9 +179,10 @@ fn wrong_backend_rules_are_refuted() {
         ("add", vec![r(1), r(2)], Meaning::Update(UpdateOp::Sub, sub)),
         (
             "rotlv",
-            vec![r(1), r(2), r(3), r(4)],
+            vec![r(1), r(2), r(3)],
             Meaning::Update(UpdateOp::Rotr, sub),
         ),
+        ("cswap", vec![r(1), r(2), r(3)], Meaning::Swap),
     ];
     let z3 = crate::support::z3();
     let mut wrongs: Vec<(&str, Vec<_>, Rule)> = Vec::new();
@@ -311,18 +315,18 @@ fn the_renaming_check_passes_real_instances_and_refuses_near_misses() {
         &inst("xor", &[5, 7], 0),
         &[(0, 3), (1, 5), (2, 7)],
     );
-    let cr = inst("rotlv", &[1, 2, 3, 4], 0);
+    let cr = inst("exch-guarded", &[1, 2, 3, 4], 16);
     refused(
         "more words",
         &cx,
-        &inst("rotlv", &[5, 7, 9, 11], 0),
+        &inst("rotlv", &[5, 7, 9], 0),
         &[(0, 0), (1, 5), (2, 7)],
     );
     // r4 has no image under `pi`: the instance keeps r4 there, so only the
     // missing image refuses it
     let (cw, gw) = (
         words(&cr).expect("words"),
-        words(&inst("rotlv", &[5, 7, 9, 4], 0)).expect("words"),
+        words(&inst("exch-guarded", &[5, 7, 9, 4], 16)).expect("words"),
     );
     let e = renamed(&cw, &gw, &map).expect_err("a register not renamed: passed");
     assert!(

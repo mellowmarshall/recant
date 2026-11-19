@@ -286,7 +286,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Query, 9_000_000),
             (Parse, 15_000),
-            (Compile, 55_000),
+            (Compile, 38_000),
             (Lift, 2_100),
             (LiftIr, 420_000),
         ],

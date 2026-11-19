@@ -253,6 +253,53 @@ fn each_check_split_records_valid_lock_rows_and_preserves_disagreement_rules() {
         ),
         Ok(Status::Proved)
     );
+    // #616: a Vacuous `'r'` part with empty `asked` must still validate every
+    // remaining child reference before returning `Ok(Status::Vacuous)`.
+    let p_missing = (hash("p-missing"), RLIM);
+    let p_vac2 = (hash("p-vac"), RLIM);
+    let p_ref2 = (hash("p-ref"), RLIM);
+    assert!(
+        derive(
+            &mk_row(Vec::new(), vec![('r', p_vac2.clone()), ('r', p_missing)]),
+            &lock,
+            &statuses,
+        )
+        .is_err(),
+        "missing child after Vacuous must be refused"
+    );
+    assert_eq!(
+        derive(
+            &mk_row(
+                Vec::new(),
+                vec![('r', p_vac2.clone()), ('r', p_ref2.clone())]
+            ),
+            &lock,
+            &statuses,
+        ),
+        Ok(Status::Vacuous)
+    );
+    assert_eq!(
+        derive(
+            &mk_row(Vec::new(), vec![('r', p_ref2), ('r', p_vac2)]),
+            &lock,
+            &statuses,
+        ),
+        Ok(Status::Vacuous)
+    );
+    let p_prv2 = (hash("p-prv"), RLIM);
+    let p_missing2 = (hash("p-missing-after-s"), RLIM);
+    assert!(
+        derive(
+            &mk_row(
+                vec![(hash("q-unk"), RLIM)],
+                vec![('s', p_prv2), ('r', p_missing2)],
+            ),
+            &lock,
+            &statuses,
+        )
+        .is_err(),
+        "extra child after fallback 's' part must be refused"
+    );
 }
 
 fn assert_routes_proved(

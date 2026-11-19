@@ -146,9 +146,6 @@ fn check_scope_list(toks: &[Tok<'_>], single: bool, index: &MetaIndex<'_>) -> bo
     let [(b'p', "!"), (b'p', "{"), inner @ .., (b'p', "}")] = toks else {
         return false;
     };
-    if inner.is_empty() {
-        return !single;
-    }
     let Some(parts) = comma_parts(inner) else {
         return false;
     };
@@ -198,6 +195,7 @@ fn discharge<'a>(
     duty: Duty<'a>,
     index: &MetaIndex<'a>,
     tainted: &BTreeSet<&'a str>,
+    ok_locs: &mut BTreeSet<&'a str>,
 ) -> Result<(), String> {
     let fetch = |id: &str| -> Result<&[Tok<'a>], String> {
         if tainted.contains(id) {
@@ -226,7 +224,7 @@ fn discharge<'a>(
                     "line {ln}: the debug record metadata `{d}` has no definition in the module"
                 ));
             }
-            if tainted.contains(d) || !check_location(d, index) {
+            if tainted.contains(d) || !check_location(d, index, ok_locs) {
                 return Err(format!(
                     "line {ln}: the debug record metadata `{d}` is not a `!DILocation`"
                 ));
@@ -266,7 +264,7 @@ fn discharge<'a>(
         Duty::Body(p, cond_br, kind, id) => {
             let def = fetch(id)?;
             let ok = match kind {
-                "!dbg" => check_location(id, index),
+                "!dbg" => check_location(id, index, ok_locs),
                 "!prof" => (p == "select" || cond_br) && check_prof(def),
                 "!llvm.loop" => p == "br" && check_loop(id, def),
                 "!alias.scope" | "!noalias" => {
@@ -374,8 +372,9 @@ pub(crate) fn check(
             }
         }
     }
+    let mut ok_locs = BTreeSet::new();
     for (ln, duty) in duties {
-        discharge(ln, duty, &index, &tainted)?;
+        discharge(ln, duty, &index, &tainted, &mut ok_locs)?;
     }
     let mut frontier: Vec<(usize, &str)> = Vec::new();
     for k in 0..read.len() {
@@ -411,7 +410,7 @@ pub(crate) fn check(
                     "line {origin}: the metadata `{id}` has no definition in the module"
                 ));
             };
-            check_node(id, def, &index).map_err(|m| format!("line {origin}: {m}"))?;
+            check_node(id, def, &index, &mut ok_locs).map_err(|m| format!("line {origin}: {m}"))?;
             for &(c, txt) in def {
                 if c == b'!' && numbered(txt) && !seen.contains(txt) {
                     next_wave.push((origin, txt));

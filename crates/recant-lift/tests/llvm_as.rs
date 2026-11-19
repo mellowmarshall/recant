@@ -292,7 +292,7 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
     }
     assert!(dwrong.is_empty(), "{dwrong:#?}");
     assert_eq!((dtaken, drejected), (19, 20));
-    const META_READS: [&str; 30] = [
+    const META_READS: [&str; 33] = [
         "global: private local_unnamed_addr table global (#598)",
         "define: disallowed !range !42 on define (#594)",
         "define: duplicate !guid on define (#594)",
@@ -323,6 +323,9 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
         "di_loc: scope points to !DIFile (#594)",
         "di_loc: inlinedAt points to !DISubprogram (#594)",
         "f2_global: !DIGlobalVariableExpression var pointing to tuple (#594)",
+        "body: !alias.scope with empty scope list !{} (#616)",
+        "body: !noalias with empty scope list !{} (#616)",
+        "gv: missing required field name (#616)",
     ];
     let (mut mtaken, mut mrejected, mut mwrong) = (0, 0, Vec::new());
     for (k, nm) in aimed_meta_ir::near_misses(ir)
@@ -346,7 +349,7 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
         mrejected += usize::from(verdict.is_err());
     }
     assert!(mwrong.is_empty(), "{mwrong:#?}");
-    assert_eq!((mtaken, mrejected), (30, 203));
+    assert_eq!((mtaken, mrejected), (33, 203));
     for (k, ok) in aimed_meta_ir::agreements(ir)
         .into_iter()
         .chain(aimed_meta_di_ir::agreements_dbg(dbg))

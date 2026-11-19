@@ -271,7 +271,7 @@ fn aimed_meta_near_misses_are_refused_by_the_checker() {
     let ir = ir::ir_host();
     let dbg = ir::ir_host_dbg();
     let misses = aimed_meta_ir::near_misses(ir);
-    assert_eq!(misses.len(), 44);
+    assert_eq!(misses.len(), 46);
     for nm in misses {
         let sym = symbol(ir, nm.at);
         match llvm_ir::read(&nm.ir, &sym) {
@@ -299,7 +299,7 @@ fn aimed_meta_near_misses_are_refused_nodes_by_the_checker() {
     let ir = ir::ir_host();
     let dbg = ir::ir_host_dbg();
     let misses_nodes = aimed_meta_nodes_ir::near_misses(ir);
-    assert_eq!(misses_nodes.len(), 32);
+    assert_eq!(misses_nodes.len(), 33);
     for nm in misses_nodes {
         let sym = symbol(ir, nm.at);
         match llvm_ir::read(&nm.ir, &sym) {

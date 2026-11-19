@@ -346,10 +346,21 @@ pub(crate) fn di_local_var(rhs: &str, metas: &HashMap<&str, &str>) -> bool {
     req == 0b1111
 }
 
-pub(crate) fn di_location<'a>(start_id: &'a str, metas: &HashMap<&'a str, &'a str>) -> bool {
+pub(crate) fn di_location<'a>(
+    start_id: &'a str,
+    metas: &HashMap<&'a str, &'a str>,
+    ok_locs: &mut HashSet<&'a str>,
+) -> bool {
+    if ok_locs.contains(start_id) {
+        return true;
+    }
     let mut seen = HashSet::new();
     let mut cur = start_id;
     loop {
+        if ok_locs.contains(cur) {
+            ok_locs.extend(seen);
+            return true;
+        }
         if !seen.insert(cur) {
             return false;
         }
@@ -401,7 +412,10 @@ pub(crate) fn di_location<'a>(start_id: &'a str, metas: &HashMap<&'a str, &'a st
         }
         match next_loc {
             Some(n) => cur = n,
-            None => return true,
+            None => {
+                ok_locs.extend(seen);
+                return true;
+            }
         }
     }
 }

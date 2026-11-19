@@ -230,10 +230,21 @@ pub(crate) fn check_local_var(toks: &[Tok<'_>], index: &MetaIndex<'_>) -> bool {
     mask == 0b1111
 }
 
-pub(crate) fn check_location<'a>(start: &'a str, index: &MetaIndex<'a>) -> bool {
+pub(crate) fn check_location<'a>(
+    start: &'a str,
+    index: &MetaIndex<'a>,
+    ok_locs: &mut BTreeSet<&'a str>,
+) -> bool {
+    if ok_locs.contains(start) {
+        return true;
+    }
     let mut trail = BTreeSet::new();
     let mut id = start;
     loop {
+        if ok_locs.contains(id) {
+            ok_locs.extend(trail);
+            return true;
+        }
         if !trail.insert(id) {
             return false;
         }
@@ -275,7 +286,10 @@ pub(crate) fn check_location<'a>(start: &'a str, index: &MetaIndex<'a>) -> bool 
         }
         match inlined {
             Some(next) => id = next,
-            None => return true,
+            None => {
+                ok_locs.extend(trail);
+                return true;
+            }
         }
     }
 }

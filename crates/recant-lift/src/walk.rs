@@ -76,8 +76,12 @@ pub struct Walk<'f> {
     pub(crate) cfg: Cfg,
     /// The ancillas in order of creation, with their roles.
     pub ancillas: Vec<(String, Role)>,
-    /// The ancilla of each value (phi, instruction, loop counter).
+    /// The ancilla of each LLVM value (phi, instruction, store history, carrier).
     pub(crate) var_of: HashMap<String, String>,
+    /// Internal non-LLVM ancillas (shift/funnel powers, division scratch,
+    /// loop counters, branch conditions, unroll stop), kept disjoint from
+    /// `var_of` so an LLVM value like `%shift.r` cannot collide with them.
+    pub(crate) aux_of: HashMap<String, String>,
     /// The rule each instruction outside loops is emitted by
     /// (`crate::rules`), by value.
     pub(crate) rules: std::collections::BTreeMap<String, &'static str>,
@@ -150,6 +154,7 @@ impl<'f> Walk<'f> {
             cfg,
             ancillas: Vec::new(),
             var_of: HashMap::new(),
+            aux_of: HashMap::new(),
             rules: std::collections::BTreeMap::new(),
             env,
             loops: Vec::new(),
@@ -172,7 +177,7 @@ impl<'f> Walk<'f> {
         }
     }
 
-    /// The ancilla of `key`, created on first use.
+    /// The ancilla of LLVM value `key`, created on first use.
     pub(crate) fn var_for(&mut self, key: &str, role: Role) -> String {
         if let Some(v) = self.var_of.get(key) {
             return v.clone();
@@ -180,6 +185,18 @@ impl<'f> Walk<'f> {
         let v = format!("t{}_{}", self.ancillas.len(), ident(key));
         self.ancillas.push((v.clone(), role));
         self.var_of.insert(key.to_string(), v.clone());
+        v
+    }
+
+    /// An internal (non-LLVM-value) ancilla keyed by `key`, created on first
+    /// use in its own namespace so it cannot collide with LLVM value names.
+    pub(crate) fn aux_for(&mut self, key: &str, role: Role) -> String {
+        if let Some(v) = self.aux_of.get(key) {
+            return v.clone();
+        }
+        let v = format!("t{}_{}", self.ancillas.len(), ident(key));
+        self.ancillas.push((v.clone(), role));
+        self.aux_of.insert(key.to_string(), v.clone());
         v
     }
 
@@ -398,7 +415,7 @@ impl<'f> Walk<'f> {
             }
             match &blk.term {
                 Term::Stop => {
-                    let s = self.var_for("stop", Role::Stop);
+                    let s = self.aux_for("stop", Role::Stop);
                     out.push(self.at.place(crate::rules::stop(&s), blk.term_line));
                     self.path.dead();
                     return Ok(out);
@@ -464,7 +481,7 @@ impl<'f> Walk<'f> {
     /// top where the lifter states the relation; `inv(C)` counts it back
     /// to 0.
     fn mark(&mut self, head: String, j: usize) -> Stmt {
-        let k = self.var_for(&format!("k.{head}~{j}.{}", self.tops.len()), Role::Counter);
+        let k = self.aux_for(&format!("k.{head}~{j}.{}", self.tops.len()), Role::Counter);
         self.tops.push(Top {
             block: head,
             iteration: Some(j),
@@ -486,7 +503,7 @@ impl<'f> Walk<'f> {
         v: &str,
     ) -> Result<Vec<Stmt>, Error> {
         let (a, b) = (self.read(a, None)?, self.read(b, None)?);
-        let scratch = |i: usize| self.var_for(&format!("div.{i}"), Role::Scratch);
+        let scratch = |i: usize| self.aux_for(&format!("div.{i}"), Role::Scratch);
         let (mut steps, result) = crate::divide::divide(d, w, &a, &b, scratch);
         let undo = crate::embed::invert(&steps).map_err(Error::Internal)?;
         steps.push(update(UpdateOp::Xor, v, result));
@@ -508,7 +525,7 @@ impl<'f> Walk<'f> {
             self.read(b, None)?,
             self.read(n, None)?,
         );
-        let m = self.var_for(&format!("shift.{name}"), Role::Power);
+        let m = self.aux_for(&format!("shift.{name}"), Role::Power);
         self.path.lost(&m);
         Ok(crate::rules::funnel_steps(f, w, &a, &b, &n, &m, v))
     }
@@ -523,7 +540,7 @@ impl<'f> Walk<'f> {
         v: &str,
     ) -> Result<Vec<Stmt>, Error> {
         let (a, n) = (self.read(a, None)?, self.read(n, None)?);
-        let m = self.var_for(&format!("shift.{name}"), Role::Power);
+        let m = self.aux_for(&format!("shift.{name}"), Role::Power);
         // `m` holds `2^n`, no LLVM value, at every loop top after here
         self.path.lost(&m);
         Ok(crate::rules::shift_steps(op, w, &a, &n, &m, v))
@@ -539,7 +556,7 @@ impl<'f> Walk<'f> {
             _ => {}
         }
         let key = format!("cond.{}", self.ancillas.len());
-        let v = self.var_for(&key, Role::Cond);
+        let v = self.aux_for(&key, Role::Cond);
         out.push(update(UpdateOp::Xor, &v, e));
         if let Operand::Local(n) = c {
             self.path.wrote(&v, n);

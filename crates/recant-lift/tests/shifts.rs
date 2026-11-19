@@ -440,3 +440,54 @@ bb9:
         assert_eq!(end[l.out()], want);
     }
 }
+
+/// Regression for #616 (PR #615 review): an LLVM value named `%shift.r`
+/// (or `%shift.s`) must not collide with the internal `Role::Power` ancilla
+/// of `%r = fshl.i32(...)` or `%s = shl i32 ...`.
+#[test]
+fn funnel_and_shift_power_ancillas_do_not_collide_with_llvm_value_names() {
+    let ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @collide_funnel_shift(i32 noundef %n) unnamed_addr {
+start:
+  %shift.r = icmp eq i32 %n, 0
+  %r = tail call i32 @llvm.fshl.i32(i32 1, i32 0, i32 %n)
+  %shift.s = icmp eq i32 %n, 0
+  %s = shl i32 1, %n
+  %c = zext i1 %shift.r to i32
+  %d = zext i1 %shift.s to i32
+  %t1 = add i32 %r, %s
+  %t2 = xor i32 %t1, %c
+  %out = xor i32 %t2, %d
+  ret i32 %out
+}
+"#;
+    let l = recant_lift::lift(ir, "collide_funnel_shift").expect("lifts");
+    let c = l.checked().expect("checked");
+    assert_eq!(
+        l.roles.iter().filter(|r| **r == Role::Power).count(),
+        2,
+        "two distinct Power ancillas"
+    );
+    for n in [0u32, 1, 5, 31] {
+        let init = l.store(&[n]);
+        let end = recant_mir::interp::run(
+            &c,
+            recant_mir::ir::Dir::Forward,
+            recant_lift::FUEL,
+            64,
+            &init,
+        )
+        .expect("forward");
+        let want = ref_funnel(Intrinsic::Fshl, 32, 1, 0, n).wrapping_add(1u32 << n);
+        assert_eq!(end[l.out()], want, "n={n}");
+        let back = recant_mir::interp::run(
+            &c,
+            recant_mir::ir::Dir::Backward,
+            recant_lift::FUEL,
+            64,
+            &end,
+        )
+        .expect("backward");
+        assert_eq!(back, init, "backward n={n}");
+    }
+}

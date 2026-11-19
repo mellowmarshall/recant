@@ -1,9 +1,11 @@
 //! End-to-end checks of `recant-scorecard` (#52): covers all 12 beachhead
 //! Crypto & DSP workloads, pairs them with measured Baseline A CMOS rows,
 //! preserves `UNCALIBRATED / gate open` and `[I]` tags, refuses to fabricate
-//! kernel `N_CMOS` when unmeasured, and (opt-in with Icarus Verilog) measures
-//! real PicoRV32 RV32IM `N_CMOS` via `--cmos-rv32`.
+//! kernel `N_CMOS` when unmeasured, refuses `--ir` combined with `--cmos-rv32`,
+//! and (opt-in with Icarus Verilog) measures real PicoRV32 RV32IM `N_CMOS` via
+//! `--cmos-rv32`.
 
+use crate::support::{Temp, recant_scorecard_in};
 use crate::tiers::root;
 use recant_cli::scorecard::emit_workloads_ir;
 use std::path::PathBuf;
@@ -17,19 +19,62 @@ fn shared_ir(tag: &str) -> PathBuf {
     ir_path
 }
 
+/// Fast Tier 1 CLI contract check: `--help` succeeds, `--ir FILE --cmos-rv32`
+/// is refused without reading the IR or running the RTL harness, and
+/// `RECANT_METER_OUT` writes a meter account only when set.
 #[test]
-fn beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
-    let bin = env!("CARGO_BIN_EXE_recant-scorecard");
+fn scorecard_cli_usage_refuses_ir_with_cmos_rv32_and_meters_when_set() {
     let repo = root();
-    let ir_path = shared_ir("scorecard-tier1");
+
+    // 1. `--help` succeeds and prints usage
+    let help = recant_scorecard_in(&repo, &["--help"]);
+    assert!(help.status.success(), "{help:?}");
+    let out = String::from_utf8(help.stdout).expect("utf-8 help");
+    assert!(out.contains("usage: recant-scorecard"), "{out}");
+
+    // 2. `--ir FILE --cmos-rv32` is refused before opening FILE or building IR
+    let refused = recant_scorecard_in(&repo, &["--ir", "external.ll", "--cmos-rv32"]);
+    assert!(
+        !refused.status.success(),
+        "expected --ir + --cmos-rv32 to fail"
+    );
+    let err = String::from_utf8(refused.stderr).expect("utf-8 stderr");
+    assert!(err.contains("--cmos-rv32"), "{err}");
+    assert!(err.contains("--ir"), "{err}");
+
+    // 3. `RECANT_METER_OUT` is honored when set and writes nothing when unset
+    let dir = Temp::new("scorecard-meter-unset");
+    std::fs::create_dir_all(dir.path()).expect("dir");
+    let bin = env!("CARGO_BIN_EXE_recant-scorecard");
+    let plain = Command::new(bin)
+        .current_dir(dir.path())
+        .env_remove("RECANT_METER_OUT")
+        .arg("--help")
+        .output()
+        .expect("runs plain");
+    assert!(plain.status.success());
+    assert_eq!(
+        std::fs::read_dir(dir.path()).expect("read_dir").count(),
+        0,
+        "unset RECANT_METER_OUT must create no file"
+    );
+    let _ = std::fs::remove_dir_all(dir.path());
+
+    let (r, work) = recant_meter::measure(|| recant_scorecard_in(&repo, &["--help"]));
+    assert!(r.status.success());
+    assert_eq!(work.get(recant_meter::Unit::Child), 1);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
+    let _budget = recant_meter::budget!();
+    let repo = root();
+    let ir_path = shared_ir("scorecard-tier2");
+    let ir_arg = ir_path.to_str().expect("UTF-8 IR path");
 
     // 1. Default Markdown output (no --cmos-rv32: works on every host without Icarus Verilog)
-    let md_out = Command::new(bin)
-        .current_dir(&repo)
-        .arg("--ir")
-        .arg(&ir_path)
-        .output()
-        .expect("run recant-scorecard");
+    let md_out = recant_scorecard_in(&repo, &["--ir", ir_arg]);
     assert!(
         md_out.status.success(),
         "recant-scorecard failed:\n{}",
@@ -78,12 +123,7 @@ fn beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(md.contains("never / <=0"), "{md}");
 
     // 2. JSON output
-    let json_out = Command::new(bin)
-        .current_dir(&repo)
-        .args(["--json", "--ir"])
-        .arg(&ir_path)
-        .output()
-        .expect("run recant-scorecard --json");
+    let json_out = recant_scorecard_in(&repo, &["--json", "--ir", ir_arg]);
     assert!(
         json_out.status.success(),
         "recant-scorecard --json failed:\n{}",
@@ -118,16 +158,9 @@ fn beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
 #[test]
 #[ignore = "needs Icarus Verilog: measures kernel N_CMOS on PicoRV32 RTL"]
 fn beachhead_scorecard_measures_kernel_cmos_on_picorv32() {
-    let bin = env!("CARGO_BIN_EXE_recant-scorecard");
     let repo = root();
-    let ir_path = shared_ir("scorecard-rv32");
 
-    let out = Command::new(bin)
-        .current_dir(&repo)
-        .args(["--cmos-rv32", "--json", "--ir"])
-        .arg(&ir_path)
-        .output()
-        .expect("run recant-scorecard --cmos-rv32");
+    let out = recant_scorecard_in(&repo, &["--cmos-rv32", "--json"]);
     assert!(
         out.status.success(),
         "recant-scorecard --cmos-rv32 failed:\n{}",

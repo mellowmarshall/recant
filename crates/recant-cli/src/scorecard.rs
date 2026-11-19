@@ -62,11 +62,16 @@ struct KernelSpec {
     func: &'static str,
     /// Relative path to the standalone workload module file (for `--cmos-rv32`).
     source_file: &'static str,
-    /// Function name inside `source_file`.
-    fn_name: &'static str,
     /// Optional Baseline A whole-workload row for an upper-bound `N_CMOS`
     /// sanity check (valid when the kernel is a strict subset of that workload).
     whole_baseline_row: Option<&'static str>,
+}
+
+impl KernelSpec {
+    /// Function name inside `source_file`, derived from the final segment of `func`.
+    fn fn_name(&self) -> &'static str {
+        self.func.rsplit("::").next().unwrap_or(self.func)
+    }
 }
 
 /// Static specification of one beachhead workload.
@@ -91,19 +96,16 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
             KernelSpec {
                 func: "recant_workloads::aes128::sub_bytes_table",
                 source_file: "crates/recant-workloads/src/aes128.rs",
-                fn_name: "sub_bytes_table",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 func: "recant_workloads::aes128::sbox",
                 source_file: "crates/recant-workloads/src/aes128.rs",
-                fn_name: "sbox",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 func: "recant_workloads::aes128::gmul",
                 source_file: "crates/recant-workloads/src/aes128.rs",
-                fn_name: "gmul",
                 whole_baseline_row: None,
             },
         ],
@@ -117,13 +119,11 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
             KernelSpec {
                 func: "recant_workloads::chacha20::rounds",
                 source_file: "crates/recant-workloads/src/chacha20.rs",
-                fn_name: "rounds",
                 whole_baseline_row: Some("chacha20"),
             },
             KernelSpec {
                 func: "recant_workloads::chacha20::quarter_round",
                 source_file: "crates/recant-workloads/src/chacha20.rs",
-                fn_name: "quarter_round",
                 whole_baseline_row: None,
             },
         ],
@@ -151,25 +151,21 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
             KernelSpec {
                 func: "recant_workloads::crc32::update_block",
                 source_file: "crates/recant-workloads/src/crc32.rs",
-                fn_name: "update_block",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 func: "recant_workloads::crc32::update_byte_table",
                 source_file: "crates/recant-workloads/src/crc32.rs",
-                fn_name: "update_byte_table",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 func: "recant_workloads::crc32::update_byte",
                 source_file: "crates/recant-workloads/src/crc32.rs",
-                fn_name: "update_byte",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 func: "recant_workloads::crc32::step",
                 source_file: "crates/recant-workloads/src/crc32.rs",
-                fn_name: "step",
                 whole_baseline_row: None,
             },
         ],
@@ -182,7 +178,6 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         kernels: &[KernelSpec {
             func: "recant_workloads::fir::round_sat_q15",
             source_file: "crates/recant-workloads/src/fir.rs",
-            fn_name: "round_sat_q15",
             whole_baseline_row: None,
         }],
     },
@@ -194,7 +189,6 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         kernels: &[KernelSpec {
             func: "recant_workloads::iir::round_sat_q14",
             source_file: "crates/recant-workloads/src/iir.rs",
-            fn_name: "round_sat_q14",
             whole_baseline_row: None,
         }],
     },
@@ -232,7 +226,6 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         kernels: &[KernelSpec {
             func: "recant_workloads::q16::wrap_angle",
             source_file: "crates/recant-workloads/src/q16.rs",
-            fn_name: "wrap_angle",
             whole_baseline_row: None,
         }],
     },
@@ -383,18 +376,65 @@ pub struct Scorecard {
     pub workloads: Vec<WorkloadReport>,
 }
 
-/// Temporary directory owning a freshly emitted `recant_workloads` RV32IM IR file.
-struct TempIr {
-    dir: Option<PathBuf>,
-    path: PathBuf,
+/// Exclusively created temporary directory removed automatically on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn path(&self) -> &Path {
+        &self.0
+    }
 }
 
-impl Drop for TempIr {
+impl Drop for TempDir {
     fn drop(&mut self) {
-        if let Some(d) = &self.dir {
-            std::fs::remove_dir_all(d).ok();
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+/// Atomically create the first non-existent directory returned by `next_path`.
+///
+/// Retries only on [`std::io::ErrorKind::AlreadyExists`] so a pre-existing
+/// directory, file, or symlink is never accepted, written into, or removed.
+fn create_exclusive_dir_with(
+    mut next_path: impl FnMut(usize) -> PathBuf,
+) -> Result<TempDir, String> {
+    for attempt in 0..1024 {
+        let dir = next_path(attempt);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(TempDir(dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
         }
     }
+    Err("exhausted exclusive temporary directory attempts".to_string())
+}
+
+/// Per-call random salt combining OS entropy (`RandomState`) and timestamp.
+fn random_salt() -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::BuildHasher;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0u128, |d| d.as_nanos());
+    RandomState::new().hash_one(nanos)
+}
+
+/// Create a fresh, exclusively owned temporary directory under `std::env::temp_dir()`.
+fn create_exclusive_temp_dir(prefix: &str) -> Result<TempDir, String> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    let salt = random_salt();
+    create_exclusive_dir_with(|_| {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        base.join(format!("{prefix}-{pid}-{salt:016x}-{n}"))
+    })
+}
+
+/// Temporary directory owning a freshly emitted `recant_workloads` RV32IM IR file.
+struct TempIr {
+    _dir: Option<TempDir>,
+    path: PathBuf,
 }
 
 /// Emit `recant-workloads` RV32IM LLVM IR to `ir_path` using `target_dir`
@@ -440,19 +480,14 @@ pub fn emit_workloads_ir(root: &Path, ir_path: &Path, target_dir: &Path) -> Resu
     Ok(())
 }
 
-/// Emit `recant-workloads` RV32IM LLVM IR into an isolated temp directory.
+/// Emit `recant-workloads` RV32IM LLVM IR into an exclusively created temp directory.
 fn temp_workloads_ir(root: &Path) -> Result<TempIr, String> {
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-    let n = CALLS.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("recant-scorecard-{}-{n}", std::process::id()));
-    let target_dir = dir.join("target");
-    let ir_path = dir.join("recant_workloads.ll");
-    if let Err(e) = emit_workloads_ir(root, &ir_path, &target_dir) {
-        std::fs::remove_dir_all(&dir).ok();
-        return Err(e);
-    }
+    let dir = create_exclusive_temp_dir("recant-scorecard")?;
+    let target_dir = dir.path().join("target");
+    let ir_path = dir.path().join("recant_workloads.ll");
+    emit_workloads_ir(root, &ir_path, &target_dir)?;
     Ok(TempIr {
-        dir: Some(dir),
+        _dir: Some(dir),
         path: ir_path,
     })
 }
@@ -529,7 +564,7 @@ fn concise_cmos_reason(err: &str) -> String {
             .to_string();
     }
     if let Some(idx) = first.find(" calls ") {
-        return format!("helper call{}", &first[idx..])
+        return format!("helper{}", &first[idx..])
             .chars()
             .take(90)
             .collect();
@@ -558,23 +593,19 @@ fn measure_kernel_rv32(
         Ok(p) => p,
         Err(e) => return CmosStatus::Unavailable(format!("{}: {e}", spec.source_file)),
     };
-    static RUNS: AtomicUsize = AtomicUsize::new(0);
-    let n = RUNS.fetch_add(1, Ordering::Relaxed);
-    let dir =
-        std::env::temp_dir().join(format!("recant-scorecard-rv32-{}-{n}", std::process::id()));
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return CmosStatus::Unavailable(format!("{}: {e}", dir.display()));
-    }
-    let wrapper = dir.join("root.rs");
+    let dir = match create_exclusive_temp_dir("recant-scorecard-rv32") {
+        Ok(d) => d,
+        Err(e) => return CmosStatus::Unavailable(e),
+    };
+    let wrapper = dir.path().join("root.rs");
     let wrapper_src = format!(
         "#![no_std]\nextern crate alloc;\n#[path = {:?}]\npub mod m;\n",
         src_abs.display()
     );
     if let Err(e) = std::fs::write(&wrapper, wrapper_src) {
-        std::fs::remove_dir_all(&dir).ok();
         return CmosStatus::Unavailable(format!("{}: {e}", wrapper.display()));
     }
-    let path = format!("k::m::{}", spec.fn_name);
+    let path = format!("k::m::{}", spec.fn_name());
     let args = vec![0u32; lifted.inputs.len()];
     let call = Call {
         root: &wrapper,
@@ -582,9 +613,8 @@ fn measure_kernel_rv32(
         args: &args,
         results: lifted.out_widths.len(),
     };
-    let work_dir = dir.join("work");
+    let work_dir = dir.path().join("work");
     let res = kernel::count(tools, &call, &work_dir);
-    std::fs::remove_dir_all(&dir).ok();
     match res {
         Ok(c) => CmosStatus::Measured(c.retired),
         Err(why) => CmosStatus::Unavailable(concise_cmos_reason(&why)),
@@ -634,7 +664,9 @@ fn level_report(
 /// Build the complete Beachhead Crypto & DSP Scorecard.
 ///
 /// If `ir_override` is `Some`, uses that RV32IM LLVM IR file directly;
-/// otherwise compiles `crates/recant-workloads` on the fly into a temp dir.
+/// otherwise compiles `crates/recant-workloads` on the fly into an exclusively
+/// created temp dir. Refuses `ir_override.is_some() && opts.measure_rv32` so
+/// `--cmos-rv32` measurements always match the exact checkout whose IR is profiled.
 pub fn build(
     root: &Path,
     ir_override: Option<&Path>,
@@ -642,11 +674,17 @@ pub fn build(
     params_file: &str,
     opts: &ScorecardOpts,
 ) -> Result<Scorecard, String> {
+    if ir_override.is_some() && opts.measure_rv32 {
+        return Err(
+            "--cmos-rv32 measures the current checkout's recant-workloads Rust source and cannot be combined with --ir FILE"
+                .to_string(),
+        );
+    }
     let base_a = Table::parse(BASELINE_A_TSV, "workload")?;
     let base_crc = Table::parse(BASELINE_A_CRC32_TABLE_TSV, "workload")?;
     let temp = match ir_override {
         Some(p) => TempIr {
-            dir: None,
+            _dir: None,
             path: p.to_path_buf(),
         },
         None => temp_workloads_ir(root)?,
@@ -708,8 +746,9 @@ pub fn build(
             let lifted = recant_lift::lift_gated(&gated, kspec.func)
                 .map_err(|e| format!("expected beachhead kernel `{}` to lift: {e}", kspec.func))?;
             let memory_backed = lifted.memory.is_some();
-            let (an, _) = analyze::analyze(&ir_str, Some(kspec.func), false, &run_opts)
-                .map_err(|_| format!("analyze failed on beachhead kernel `{}`", kspec.func))?;
+            let (an, _) =
+                analyze::analyze_lifted(&ir_str, &ir_text, kspec.func, &lifted, false, &run_opts)
+                    .map_err(|_| format!("analyze failed on beachhead kernel `{}`", kspec.func))?;
             let rmir_lvl = &an.profile.rmir;
             let pisa_lvl = &an.profile.pisa;
             if !rmir_lvl.finished() || !pisa_lvl.finished() {
@@ -771,4 +810,105 @@ pub fn build(
         measured_rv32: opts.measure_rv32,
         workloads,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recant_energy::{DEFAULT_PATH, default_set};
+
+    #[test]
+    fn kernel_spec_fn_name_matches_last_path_segment() {
+        let got: Vec<&str> = BEACHHEAD
+            .iter()
+            .flat_map(|w| w.kernels.iter())
+            .map(KernelSpec::fn_name)
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                "sub_bytes_table",
+                "sbox",
+                "gmul",
+                "rounds",
+                "quarter_round",
+                "update_block",
+                "update_byte_table",
+                "update_byte",
+                "step",
+                "round_sat_q15",
+                "round_sat_q14",
+                "wrap_angle",
+            ]
+        );
+    }
+
+    #[test]
+    fn concise_cmos_reason_avoids_doubled_call_word() {
+        assert_eq!(
+            concise_cmos_reason("`k::m::foo` calls `k::m::bar` (at 0x100)"),
+            "helper calls `k::m::bar` (at 0x100)"
+        );
+        assert!(concise_cmos_reason("error[E0308]: mismatched types").contains("scalar set"));
+    }
+
+    #[test]
+    fn build_refuses_ir_override_with_measure_rv32() {
+        let err = build(
+            Path::new("."),
+            Some(Path::new("external.ll")),
+            &default_set(),
+            DEFAULT_PATH,
+            &ScorecardOpts { measure_rv32: true },
+        )
+        .expect_err("--ir combined with --cmos-rv32 must be refused");
+        assert!(err.contains("--cmos-rv32"), "{err}");
+        assert!(err.contains("--ir"), "{err}");
+    }
+
+    #[test]
+    fn exclusive_temp_dir_skips_existing_paths_and_preserves_files() {
+        let sandbox = create_exclusive_temp_dir("recant-scorecard-unit").expect("sandbox dir");
+        let existing_dir = sandbox.path().join("slot-0");
+        std::fs::create_dir(&existing_dir).expect("pre-existing dir");
+        let sentinel = existing_dir.join("keep.txt");
+        std::fs::write(&sentinel, "do not delete").expect("sentinel file");
+
+        let occupied = sandbox.path().join("slot-1");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&existing_dir, &occupied).expect("pre-existing symlink");
+        #[cfg(not(unix))]
+        std::fs::write(&occupied, "occupied").expect("pre-existing file");
+
+        let created = create_exclusive_dir_with(|i| sandbox.path().join(format!("slot-{i}")))
+            .expect("creates slot-2");
+        assert_eq!(created.path(), sandbox.path().join("slot-2"));
+        assert!(created.path().is_dir());
+        assert_eq!(
+            std::fs::read_to_string(&sentinel).expect("sentinel preserved"),
+            "do not delete"
+        );
+
+        // Dropping `created` removes only slot-2, never slot-0 or its contents.
+        let created_path = created.path().to_path_buf();
+        drop(created);
+        assert!(!created_path.exists());
+        assert_eq!(
+            std::fs::read_to_string(&sentinel).expect("sentinel still preserved after drop"),
+            "do not delete"
+        );
+
+        // Non-AlreadyExists errors (missing parent) fail immediately on attempt 0.
+        let mut attempts = 0usize;
+        let err = create_exclusive_dir_with(|i| {
+            attempts += 1;
+            sandbox
+                .path()
+                .join("missing-parent")
+                .join(format!("slot-{i}"))
+        })
+        .err()
+        .expect("missing parent must fail");
+        assert_eq!(attempts, 1, "must not retry non-AlreadyExists error: {err}");
+    }
 }

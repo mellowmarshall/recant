@@ -41,7 +41,6 @@ const C_TAGS: &[&str] = &[
     "DW_TAG_variant_part",
 ];
 const DI_FLAGS: &[&str] = &[
-    "DIFlagZero",
     "DIFlagPrivate",
     "DIFlagProtected",
     "DIFlagPublic",
@@ -58,7 +57,6 @@ const DI_FLAGS: &[&str] = &[
     "DIFlagNonTrivial",
 ];
 const DISP_FLAGS: &[&str] = &[
-    "DISPFlagZero",
     "DISPFlagLocalToUnit",
     "DISPFlagDefinition",
     "DISPFlagOptimized",
@@ -68,6 +66,7 @@ const DISP_FLAGS: &[&str] = &[
 #[derive(Clone, Copy)]
 enum ValRule {
     Str,
+    StrNonEmpty,
     Bool,
     U16,
     U32,
@@ -276,7 +275,7 @@ const SCHEMAS: &[HeadSpec] = &[
         req_mask: 0,
         pair_2_3: false,
         fields: &[
-            ("name", ValRule::Str),
+            ("name", ValRule::StrNonEmpty),
             ("linkageName", ValRule::Str),
             ("scope", ValRule::MetaNull),
             ("file", ValRule::Meta),
@@ -332,6 +331,7 @@ fn typed_int_slice(v: &[Tok<'_>]) -> bool {
 fn eval_rule(rule: ValRule, v: &[Tok<'_>], index: &MetaIndex<'_>) -> bool {
     match (rule, v) {
         (ValRule::Str, [(b'"', _)]) => true,
+        (ValRule::StrNonEmpty, [(b'"', t)]) => *t != "\"\"",
         (ValRule::Bool, [(b'w', "true" | "false")]) => true,
         (ValRule::U16, [(b'0', n)]) => uint_le(n, u64::from(u16::MAX)),
         (ValRule::U32, [(b'0', n)]) => uint_le(n, u64::from(u32::MAX)),
@@ -417,6 +417,16 @@ fn eval_schema(spec: &HeadSpec, toks: &[Tok<'_>], index: &MetaIndex<'_>) -> bool
         return false;
     }
     if spec.pair_2_3 && ((seen >> 2) & 0b11) != 0 && ((seen >> 2) & 0b11) != 0b11 {
+        return false;
+    }
+    if spec.head == "!DIEnumerator"
+        && pairs
+            .iter()
+            .any(|&(i, v)| keys[i] == "isUnsigned" && v == [(b'w', "true")])
+        && pairs
+            .iter()
+            .any(|&(i, v)| keys[i] == "value" && matches!(v, [(b'0', n)] if n.starts_with('-')))
+    {
         return false;
     }
     if matches!(spec.distinct, DistinctRule::BySpDef) {

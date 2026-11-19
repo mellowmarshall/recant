@@ -10,8 +10,7 @@ use std::collections::HashMap;
 fn is_di_flag(w: &str) -> bool {
     matches!(
         w,
-        "DIFlagZero"
-            | "DIFlagPrivate"
+        "DIFlagPrivate"
             | "DIFlagProtected"
             | "DIFlagPublic"
             | "DIFlagFwdDecl"
@@ -31,8 +30,7 @@ fn is_di_flag(w: &str) -> bool {
 fn is_disp_flag(w: &str) -> bool {
     matches!(
         w,
-        "DISPFlagZero"
-            | "DISPFlagLocalToUnit"
+        "DISPFlagLocalToUnit"
             | "DISPFlagDefinition"
             | "DISPFlagOptimized"
             | "DISPFlagMainSubprogram"
@@ -71,6 +69,10 @@ fn is_composite_tag(w: &str) -> bool {
 fn val_str(v: &str) -> bool {
     let mut c = Sc::new(v);
     c.quoted() && c.done()
+}
+
+fn val_str_nonempty(v: &str) -> bool {
+    val_str(v) && v.trim_matches([' ', '\t']) != "\"\""
 }
 
 fn val_bool(v: &str) -> bool {
@@ -359,7 +361,14 @@ fn di_misc(head: &str, rhs: &str, metas: &HashMap<&str, &str>) -> bool {
             &["name", "value", "isUnsigned"],
         )
         .is_some_and(|(s, fs)| {
+            let neg = fs
+                .iter()
+                .any(|&(k, v)| k == "value" && v.trim_start_matches([' ', '\t']).starts_with('-'));
+            let uns = fs
+                .iter()
+                .any(|&(k, v)| k == "isUnsigned" && v.trim_matches([' ', '\t']) == "true");
             (s & 0b11) == 0b11
+                && !(uns && neg)
                 && fs.into_iter().all(|(k, v)| match k {
                     "name" => val_str(v),
                     "value" => {
@@ -429,7 +438,8 @@ fn di_misc(head: &str, rhs: &str, metas: &HashMap<&str, &str>) -> bool {
         )
         .is_some_and(|(_, fs)| {
             fs.into_iter().all(|(k, v)| match k {
-                "name" | "linkageName" => val_str(v),
+                "name" => val_str_nonempty(v),
+                "linkageName" => val_str(v),
                 "scope" => val_meta_or_null(v),
                 "file" | "type" => val_meta(v),
                 "line" | "align" => val_uint(v, u64::from(u32::MAX)),

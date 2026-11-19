@@ -203,6 +203,10 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "distinct !DIGlobalVariable(name: 123)",
         ),
         (
+            "gv: empty name (#594)",
+            "distinct !DIGlobalVariable(name: \"\")",
+        ),
+        (
             "gv: linkageName: 123 (#594)",
             "distinct !DIGlobalVariable(linkageName: 123)",
         ),
@@ -358,6 +362,8 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
         ("f3_di: !DISubroutineType invalid cc DW_CC_bogus (#594)", &sr_ty, format!("!DISubroutineType(types: {rn}, cc: DW_CC_bogus)"), "invalid `!DISubroutineType` metadata"),
         ("f3_di: !DISubroutineType types: 123 (#594)", &sr_ty, "!DISubroutineType(types: 123)".into(), "invalid `!DISubroutineType` metadata"),
         ("sp: type: null (#594)", &sc, spr.replacen(&format!("type: {sr_ty}"), "type: null", 1), "invalid `!DISubprogram` metadata"),
+        ("sp: spFlags: DISPFlagZero (#594)", &sc, spr.replacen("DISPFlagDefinition", "DISPFlagZero | DISPFlagDefinition", 1), "invalid `!DISubprogram` metadata"),
+        ("f3_di: !DISubroutineType flags: DIFlagZero (#594)", &sr_ty, "!DISubroutineType(flags: DIFlagZero, types: !{})".into(), "invalid `!DISubroutineType` metadata"),
         ("f3_di: !DIFile filename: 123 (#594)", &fi, "!DIFile(filename: 123, directory: \".\")".into(), "invalid `!DIFile` metadata"),
         ("f3_di: !DIFile directory: 123 (#594)", &fi, "!DIFile(filename: \"a.rs\", directory: 123)".into(), "invalid `!DIFile` metadata"),
         ("f3_di: !DIFile checksum: 123 (#594)", &fi, "!DIFile(filename: \"a.rs\", directory: \".\", checksumkind: CSK_MD5, checksum: 123)".into(), "invalid `!DIFile` metadata"),
@@ -393,6 +399,7 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
         ("sp: templateParams: 123 (#594)", "templateParams: 123"),
         ("sp: declaration: 123 (#594)", "declaration: 123"),
         ("sp: retainedNodes: 123 (#594)", "retainedNodes: 123"),
+        ("sp: flags: DIFlagZero (#594)", "flags: DIFlagZero"),
     ] {
         let def =
             format!("!900070 = !DISubprogram({kv}, type: {sr_ty}, spFlags: DISPFlagLocalToUnit)");
@@ -410,6 +417,7 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
             "dt: offset > u64::MAX (#594)",
             "offset: 18446744073709551616",
         ),
+        ("dt: flags: DIFlagZero (#594)", "flags: DIFlagZero"),
     ] {
         let def = if kv.starts_with("baseType:") {
             format!("!900070 = !DIDerivedType(tag: DW_TAG_member, {kv})")
@@ -433,6 +441,7 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
         ("ct: templateParams: 123 (#594)", "templateParams: 123"),
         ("ct: identifier: 123 (#594)", "identifier: 123"),
         ("ct: discriminator: 123 (#594)", "discriminator: 123"),
+        ("ct: flags: DIFlagZero (#594)", "flags: DIFlagZero"),
     ] {
         let def = format!("!900070 = !DICompositeType(tag: DW_TAG_structure_type, {kv})");
         out.push(nm(
@@ -447,6 +456,7 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
         ("f3_di: !DILexicalBlockFile file: 123 (#594)", format!("!900070 = !DILexicalBlockFile(scope: {sc}, discriminator: 1, file: 123)"), "invalid `!DILexicalBlockFile` metadata"),
         ("f3_di: !DIEnumerator name: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_enumeration_type, elements: !900071)\n!900071 = !{!900072}\n!900072 = !DIEnumerator(name: 123, value: 0)".into(), "invalid `!DIEnumerator` metadata"),
         ("f3_di: !DIEnumerator value: \"bad\" (#594)", "!900070 = !DICompositeType(tag: DW_TAG_enumeration_type, elements: !900071)\n!900071 = !{!900072}\n!900072 = !DIEnumerator(name: \"A\", value: \"bad\")".into(), "invalid `!DIEnumerator` metadata"),
+        ("f3_di: !DIEnumerator unsigned negative (#594)", "!900070 = !DICompositeType(tag: DW_TAG_enumeration_type, elements: !900071)\n!900071 = !{!900072}\n!900072 = !DIEnumerator(name: \"A\", value: -1, isUnsigned: true)".into(), "invalid `!DIEnumerator` metadata"),
         ("f3_di: !DINamespace name: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, scope: !900071)\n!900071 = !DINamespace(scope: null, name: 123)".into(), "invalid `!DINamespace` metadata"),
         ("f3_di: !DINamespace exportSymbols: maybe (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, scope: !900071)\n!900071 = !DINamespace(scope: null, exportSymbols: maybe)".into(), "invalid `!DINamespace` metadata"),
         ("f3_di: !DITemplateTypeParameter type: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, templateParams: !900071)\n!900071 = !{!900072}\n!900072 = !DITemplateTypeParameter(type: 123)".into(), "invalid `!DITemplateTypeParameter` metadata"),

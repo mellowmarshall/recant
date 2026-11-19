@@ -337,9 +337,12 @@ read-only `&[T]` parameters (`Slice`, #471).
   `distinct !DICompileUnit`, `!DIFile` with paired checksum fields,
   `!DISubprogram` requiring `distinct` iff `DISPFlagDefinition`,
   `!DILexicalBlock`, `!DILexicalBlockFile`, `!DISubroutineType`,
-  `!DIDerivedType`, `!DICompositeType`, `!DIEnumerator`, `!DISubrange`,
-  `!DINamespace`, `!DITemplateTypeParameter`, `!DIGlobalVariable`, and
-  `!DIGlobalVariableExpression`). `recant-smt`'s `llvm_gate_meta`,
+  `!DIDerivedType`, `!DICompositeType`, `!DIEnumerator` with
+  non-negative unsigned values, `!DISubrange`, `!DINamespace`,
+  `!DITemplateTypeParameter`, `!DIGlobalVariable` with non-empty `name`,
+  and `!DIGlobalVariableExpression`; LLVM `Verifier` rules (single-node
+  or cross-node) beyond attachment, `#dbg_*`, `inlinedAt`, and `var`
+  target checks are out of scope). `recant-smt`'s `llvm_gate_meta`,
   `llvm_gate_meta_di`, and `llvm_gate_meta_nodes` enforce the same
   rules, written apart (`tests/support/aimed_meta_ir.rs`,
   `tests/support/aimed_meta_body_ir.rs`,

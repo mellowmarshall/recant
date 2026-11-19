@@ -4153,13 +4153,16 @@ Slice of #51 (#498's follow-up). Three items of #500.
   `!DIBasicType`, and `!DILocation` (`inlinedAt` chain walk); a
   wave-frontier walk over the function and its referenced globals parses
   every transitively reached `!N` via `llvm_gate_meta_nodes`
-  (`[distinct ]!{...}` tuples and declarative `HeadSpec` schemas for the
-  remaining 14 `!DI*` heads). Trusted lines (`scripts/lint/size.py`):
+  (`[distinct ]!{...}` tuples and `LLParser`-level `HeadSpec` schemas
+  for the remaining 14 `!DI*` heads; LLVM `Verifier` rules (single-node
+  or cross-node) beyond attachment, `#dbg_*`, `inlinedAt`, and `var`
+  target checks are out of scope). Trusted lines
+  (`scripts/lint/size.py`):
   `llvm_gate_meta.rs` 405 (new), `llvm_gate_meta_di.rs` 263 (new),
-  `llvm_gate_meta_nodes.rs` 449 (new), `llvm_gate_module.rs` 234 to 192
+  `llvm_gate_meta_nodes.rs` 459 (new), `llvm_gate_module.rs` 234 to 192
   (-42), `llvm_gate_decl.rs` 397 to 403 (+6), `llvm_gate_flow.rs` 170
   to 170 (+0), `llvm_lex_line.rs` 160 to 160 (+0), `lib.rs` 153 to 156
-  (+3): 1,084 net trusted lines added. Tests: `tests/certs/grammar.rs`,
+  (+3): 1,094 net trusted lines added. Tests: `tests/certs/grammar.rs`,
   `tests/oracle/aimed.rs`, `tests/oracle/aimed_edits.rs`,
   `tests/oracle/aimed_known.rs`, `tests/oracle/aimed_small.rs`,
   `recant-lift/tests/support/aimed_meta_ir.rs`,

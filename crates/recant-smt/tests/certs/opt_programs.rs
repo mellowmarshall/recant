@@ -61,7 +61,7 @@ pub const LINEAR_REGIONS: usize = 861;
 /// word-aligned ones).
 pub const CANDIDATES: usize = 1095;
 /// The rewrites it keeps (the module's cost drops).
-pub const KEPT: usize = 219;
+pub const KEPT: usize = 225;
 /// The real programs it changes.
 pub const CHANGED_PROGRAMS: usize = 18;
 
@@ -85,7 +85,7 @@ pub const STOPS: [usize; 4] = [2021, 12, 0, 4];
 pub const PIPELINE_CHANGED: usize = 23;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [2803, 2790, 30_568, 29_300];
+pub const EGRAPH_COUNTS: [usize; 4] = [2803, 2790, 22_372, 21_074];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [2750, 29_262];
+pub const PIPELINE_COUNTS: [usize; 2] = [2750, 21_012];

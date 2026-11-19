@@ -22,7 +22,7 @@ pub const LIMIT: u64 = 2_000_000;
 /// run (J) at stage2-10MHz, η 0.9844, clocked, all held (`lifted.rs` and
 /// `dual.rs`).
 pub const STEP_RETIRED: u64 = 3_120;
-pub const STEP_RUN: (f64, f64) = (31.6660e-9, 33.6249e-9);
+pub const STEP_RUN: (f64, f64) = (32.6416e-9, 34.4582e-9);
 
 /// The kernels of the lifter's fixture that lift (recant-lift's
 /// `tests/kernels.rs`).

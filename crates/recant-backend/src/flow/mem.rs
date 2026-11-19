@@ -8,6 +8,7 @@
 //! never stop. Any other address is guarded.
 
 use super::ProcCode;
+use crate::op::Op;
 use crate::regs::Home;
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
@@ -85,6 +86,35 @@ pub fn proven(e: &Expr, msize: u32) -> bool {
 }
 
 impl ProcCode<'_> {
+    /// Pre-spill operations of a proven-in-bounds `dst := src <=> m[addr]`
+    /// (or `^=`) for a spilled straight-line stretch (#632).
+    pub(super) fn mem_vops(&self, op: MemOp, d: usize, addr: &Expr) -> Result<Vec<Op<V>>, Error> {
+        let slots = self.slots.clone();
+        let reg = move |v: Value| V::Var(slots.iter().position(|w| *w == v).unwrap_or(0));
+        let layout = self.layout;
+        let build = |s: &mut Sel| {
+            s.names(layout, Some(V::Var(d)), addr);
+            s.mem(op, V::Var(d), addr, None);
+        };
+        let mut keep = Sel::new(&reg, Mode::Keep);
+        build(&mut keep);
+        let kept = keep.finish().ok().and_then(|c| {
+            let a = assign(&c, layout).ok()?;
+            (a.slots == 0).then_some((c, a.ops.len()))
+        });
+        let uncomp = self.select_vops(&reg, build);
+        match (kept, uncomp) {
+            (Some((kc, klen)), Ok(uc))
+                if assign(&uc, layout)
+                    .ok()
+                    .is_some_and(|ua| klen <= ua.ops.len()) =>
+            {
+                Ok(kc)
+            }
+            (_, res) => res,
+        }
+    }
+
     /// The code of `dst := src <=> m[addr]` (or `^=`) at statement `j` of
     /// the block being emitted.
     pub(super) fn mem(

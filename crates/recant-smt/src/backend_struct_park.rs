@@ -39,7 +39,7 @@
 //!   it misses would let PISA-T run where the core stops; one too many
 //!   would stop where the core runs.
 
-use super::{Check, MemInst, Moved, State, Stops};
+use super::{Cache, Check, MemInst, Moved, State, Stops};
 use crate::backend_rules::words;
 use crate::backend_rules_park::{lines, prefix};
 use crate::backend_terms::T;
@@ -52,7 +52,7 @@ impl Check<'_> {
     /// The stops of the step just run (module doc), whose statement reads
     /// or writes the variables at the positions `touched`; empty in a
     /// module of words alone.
-    pub(super) fn stops(&mut self, touched: &[usize]) -> Result<Stops, String> {
+    pub(super) fn stops(&mut self, touched: &[usize], in_cache: Cache) -> Result<Stops, String> {
         if !self.memory {
             return Ok(Stops::default());
         }
@@ -63,7 +63,7 @@ impl Check<'_> {
                 Home::Word(_) => None,
             })
             .collect();
-        let start = self.start(T::Const(0));
+        let start = self.start_cached(T::Const(0), &in_cache);
         let msize = l.msize();
         let mut out = Stops::default();
         let mut passed: BTreeSet<u32> = BTreeSet::new();

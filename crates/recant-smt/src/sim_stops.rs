@@ -197,6 +197,8 @@ mod tests {
                 back: Some(vec![Back::Park(3, vec![1], Vec::new())]),
                 ..Stops::default()
             },
+            in_cache: Default::default(),
+            out_cache: Default::default(),
         };
         let back = [Back::Park(3, vec![1], Vec::new())];
         let ok = "g".to_string();

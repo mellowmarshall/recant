@@ -70,7 +70,7 @@ fn inputs() -> Vec<i32> {
 }
 
 /// The PISA-T static words of the lifted `wrap_angle`.
-const WORDS: usize = 18_979;
+const WORDS: usize = 12_157;
 
 /// `wrap_angle` lifts, and on the interpreter and the emulator it equals
 /// the workload's function at every input of [`inputs`], forward, and

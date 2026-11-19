@@ -129,9 +129,13 @@ impl Sizes {
     pub fn of(c: &Checked) -> Result<Sizes, Error> {
         let m = c.module();
         let n = m.vars.len();
+        let parks = crate::parks(m);
+        let stops = crate::has_mem_or_flag(m);
+        let mem = |l: Layout| Ok(l.with_memory(0, parks)?.with_stops(stops));
         let targets = targets(m);
         let mut first_spill = None;
         if let Ok(l) = Layout::registers(n) {
+            let l = mem(l)?;
             match parts(&targets, l, None) {
                 Ok(parts) => return Sizes::checked(l, parts, None, c),
                 Err((Error::TooManyTemporaries { .. }, at)) => first_spill = Some(at),
@@ -140,7 +144,7 @@ impl Sizes {
         }
         // the first emission only counts the slots, which the far forms do
         // not change (they add no temporaries)
-        let zero = Layout::spilled_for(m, 0)?;
+        let zero = mem(Layout::spilled_for(m, 0)?)?;
         let none = Far::new();
         let mut slots = Vec::new();
         for (t, code) in &targets {
@@ -152,7 +156,7 @@ impl Sizes {
             slots.push(s?);
         }
         let most = slots.iter().flatten().copied().max().unwrap_or(0);
-        let l = Layout::spilled_for(m, most)?;
+        let l = mem(Layout::spilled_for(m, most)?)?;
         let parts = parts(&targets, l, Some(slots)).map_err(|(e, _)| e)?;
         Sizes::checked(l, parts, first_spill, c)
     }
@@ -212,8 +216,22 @@ impl Sizes {
         if m.vars.len() != self.layout.vars() {
             return Err(Whole::Vars);
         }
+        let parks = crate::parks(m);
+        let stops = crate::has_mem_or_flag(m);
+        if parks != self.layout.parks() || stops != self.layout.stops() {
+            return Err(Whole::Spill);
+        }
+        let mem = |l: Layout| {
+            l.with_memory(0, parks)
+                .map(|l| l.with_stops(stops))
+                .map_err(|_| Whole::Spill)
+        };
         if self.layout.is_spilled()
-            && Layout::spilled_for(m, self.layout.temp_slots()).ok() != Some(self.layout)
+            && Layout::spilled_for(m, self.layout.temp_slots())
+                .map_err(|_| Whole::Spill)
+                .and_then(mem)
+                .ok()
+                != Some(self.layout)
         {
             return Err(Whole::Spill);
         }
@@ -227,7 +245,7 @@ impl Sizes {
             // that does not fit the registers finds it again
             let fit = match first_spill {
                 Some((f, k)) if self.layout.is_spilled() && i <= f => Some(Fit {
-                    regs: Layout::registers(m.vars.len()).map_err(|_| Whole::Spill)?,
+                    regs: mem(Layout::registers(m.vars.len()).map_err(|_| Whole::Spill)?)?,
                     first: (i == f).then_some(k),
                 }),
                 _ => None,
@@ -241,7 +259,12 @@ impl Sizes {
         }
         if self.layout.is_spilled() {
             let slots = parts.iter().flat_map(|p| &p.slots).copied().max();
-            if Layout::spilled_for(m, slots.unwrap_or(0)).ok() != Some(self.layout) {
+            if Layout::spilled_for(m, slots.unwrap_or(0))
+                .map_err(|_| Whole::Slots)
+                .and_then(|l| mem(l).map_err(|_| Whole::Slots))
+                .ok()
+                != Some(self.layout)
+            {
                 return Err(Whole::Slots);
             }
         }

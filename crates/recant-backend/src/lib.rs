@@ -296,7 +296,7 @@ pub fn compile(c: &Checked) -> Result<Compiled, Error> {
 }
 
 /// Does the module park or wake a variable ([`regs::Layout::parks`])?
-fn parks(m: &Module) -> bool {
+pub(crate) fn parks(m: &Module) -> bool {
     std::iter::once(&m.main)
         .chain(&m.procs)
         .flat_map(|p| &p.blocks)
@@ -312,6 +312,16 @@ fn parks(m: &Module) -> bool {
         })
 }
 
+/// Does the module contain any memory or flag instruction (so
+/// [`Compiled::uses_memory`] will be true even with `msize == 0`)?
+pub(crate) fn has_mem_or_flag(m: &Module) -> bool {
+    std::iter::once(&m.main)
+        .chain(&m.procs)
+        .flat_map(|p| &p.blocks)
+        .flat_map(|b| &b.body)
+        .any(|i| matches!(i, Instr::Mem { .. } | Instr::Flag { .. }))
+}
+
 /// Compile a checked module whose data memory is `msize` words (core
 /// R-MEM; crate README, The data memory): `main` first (it starts at
 /// program index 0 and ends at the `HALT` labelled `main_halt`), then
@@ -324,7 +334,8 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();
     let parks = parks(m);
-    let mem = |l: Layout| l.with_memory(msize, parks);
+    let stops = msize > 0 || has_mem_or_flag(m);
+    let mem = |l: Layout| Ok(l.with_memory(msize, parks)?.with_stops(stops));
     if let Ok(l) = Layout::registers(n) {
         let l = mem(l)?;
         match emit(m, l) {
@@ -354,7 +365,9 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
 /// form does not fit.
 pub fn compile_far(c: &Checked, msize: u32, far: &far::Far) -> Result<Compiled, Error> {
     let m = c.module();
-    let l = Layout::registers(m.vars.len())?.with_memory(msize, parks(m))?;
+    let l = Layout::registers(m.vars.len())?
+        .with_memory(msize, parks(m))?
+        .with_stops(msize > 0 || has_mem_or_flag(m));
     let e = emit_with(m, l, (far, long::NONE))?;
     finish(l, (e, long::Long::new()))
 }

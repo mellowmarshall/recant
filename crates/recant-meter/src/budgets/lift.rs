@@ -46,7 +46,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "vectors_on_the_three_engines",
         &[
-            (Emu, 2_400_000),
+            (Emu, 1_400_000),
             (Interp, 150_000),
             (Compile, 620_000),
             (Lift, 3_800),

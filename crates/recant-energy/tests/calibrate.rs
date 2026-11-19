@@ -157,13 +157,13 @@ fn the_10mhz_row_by_literal_values() {
         p.e_cell
     );
     assert!(
-        close(p.d.0, 22.51e-12) && close(p.d.1, 43.23e-12),
+        close(p.d.0, 22.80e-12) && close(p.d.1, 43.45e-12),
         "D {:?}",
         p.d
     );
     let set = parse(&text("params/stage2_10mhz.params")).expect("set");
     assert!(
-        close(set.d.lo, 0.57434) && close(set.d.hi, 2.8555),
+        close(set.d.lo, 0.58171) && close(set.d.hi, 2.8697),
         "D/E_CMOS {:?}",
         set.d
     );
@@ -172,5 +172,5 @@ fn the_10mhz_row_by_literal_values() {
         "{:?}",
         set.e_cell
     );
-    assert_eq!(set.eta.0, [0.9464, 0.9783, 0.9849]);
+    assert_eq!(set.eta.0, [0.9458, 0.9779, 0.9845]);
 }

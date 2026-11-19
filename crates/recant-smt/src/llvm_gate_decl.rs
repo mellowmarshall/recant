@@ -71,7 +71,7 @@ const PANIC_RV32: [&str; 8] = [
 
 const PANIC_TABLE: [Production; 1] = [("attributes", false, panic_attributes)];
 
-const VALUE_INTRINSICS: [(&str, usize, bool); 9] = [
+const VALUE_INTRINSICS: [(&str, usize, bool); 11] = [
     ("fshl", 3, false),
     ("fshr", 3, false),
     ("umin", 2, false),
@@ -81,6 +81,8 @@ const VALUE_INTRINSICS: [(&str, usize, bool); 9] = [
     ("abs", 1, true),
     ("bitreverse", 1, false),
     ("ctpop", 1, false),
+    ("usub.sat", 2, false),
+    ("ctlz", 1, true),
 ];
 
 fn panic_param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
@@ -129,7 +131,9 @@ fn intrinsic_after_declare<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&
     let (sym, mut t) = t.split_first()?;
     let suffix = format!(".i{w}");
     let op = sym.strip_prefix("@llvm.")?.strip_suffix(&suffix)?;
-    let &(_, arity, has_immarg) = VALUE_INTRINSICS.iter().find(|(k, _, _)| *k == op)?;
+    let &(_, arity, has_immarg) = VALUE_INTRINSICS
+        .iter()
+        .find(|(k, _, _)| *k == op && (!matches!(*k, "usub.sat" | "ctlz") || w == 32))?;
     t = lit(t, "(")?;
     let ty = format!("i{w}");
     for idx in 0..arity {

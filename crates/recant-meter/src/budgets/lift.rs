@@ -136,4 +136,14 @@ pub(super) const ENTRIES: &[Entry] = &[
             (LiftIr, 1_200_000),
         ],
     ),
+    (
+        "tier2_xcorr_fft_len_full_sweep",
+        &[
+            (Emu, 320_000),
+            (Interp, 38_000),
+            (Compile, 1_000),
+            (Lift, 30),
+            (LiftIr, 2_200_000),
+        ],
+    ),
 ];

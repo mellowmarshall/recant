@@ -95,7 +95,11 @@ fn shape(i: &Ins) -> Result<Shape, String> {
         Kind::Cast { op, from, a, .. } => (op.clone(), vec![(a.clone(), *from)], *from),
         Kind::Freeze(a) => ("freeze".into(), vec![(a.clone(), w)], w),
         Kind::Intrinsic(name, args) => {
-            let n = if name == "abs" { 1 } else { args.len() };
+            let n = if matches!(name.as_str(), "abs" | "ctlz") {
+                1
+            } else {
+                args.len()
+            };
             let vs = args.iter().take(n).map(|(a, _)| (a.clone(), w)).collect();
             (name.clone(), vs, w)
         }
@@ -138,6 +142,7 @@ pub fn matched_in(
         Form::Expr(f) => Template::Expr(f(i.width, aw, &xs)),
         Form::Shift(op) => Template::Expr(ops::shifted(op, i.width, &xs[0], &xs[1])),
         Form::Funnel(f) => Template::Expr(ops::funnel(f, i.width, &xs[0], &xs[1], &xs[2])),
+        Form::Ctlz => Template::Expr(ops::ctlz(&xs[0])),
         Form::Divide(d) => {
             let (steps, result) = crate::lift_div::chain(d, i.width, &xs[0], &xs[1]);
             Template::Divide(steps, result)

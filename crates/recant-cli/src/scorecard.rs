@@ -208,7 +208,11 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("xcorr", false)],
         entry: EntryTarget::Path("recant_workloads::xcorr::direct"),
-        kernels: &[],
+        kernels: &[KernelSpec {
+            func: "recant_workloads::xcorr::fft_len",
+            source_file: "crates/recant-workloads/src/xcorr.rs",
+            whole_baseline_row: None,
+        }],
     },
     WorkloadSpec {
         name: "wavelet",

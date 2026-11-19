@@ -127,14 +127,18 @@ pub enum Intrinsic {
     Scmp,
     /// `llvm.ctpop`: the number of set bits.
     Ctpop,
+    /// `llvm.usub.sat.i32`: unsigned saturating subtraction (`max(a - b, 0)`).
+    UsubSat,
+    /// `llvm.ctlz.i32(..., i1 false)`: count leading zero bits (`ctlz(0) = 32`).
+    Ctlz,
 }
 
 impl Intrinsic {
-    /// The number of value operands (`llvm.abs`'s flag left out).
+    /// The number of value operands (`llvm.abs`'s and `llvm.ctlz`'s flag left out).
     pub fn arity(self) -> usize {
         match self {
             Intrinsic::Fshl | Intrinsic::Fshr => 3,
-            Intrinsic::Abs | Intrinsic::Bitreverse | Intrinsic::Ctpop => 1,
+            Intrinsic::Abs | Intrinsic::Bitreverse | Intrinsic::Ctpop | Intrinsic::Ctlz => 1,
             _ => 2,
         }
     }

@@ -46,6 +46,11 @@ pub enum Form {
     /// value is [`funnel_steps`] into the value's ancilla and an ancilla
     /// of its own (`straight` takes 32-bit rotations `a == b` in place).
     Funnel(Intrinsic),
+    /// `llvm.ctlz.i32(..., i1 false)` (#640): one expression (`ops::ctlz`),
+    /// the form of a loop lifted in place or a constant operand; outside
+    /// those loops a non-constant `ctlz` is [`ctlz_steps`] (5-stage binary
+    /// search into 4 stage ancillas and the value's ancilla).
+    Ctlz,
     /// A load at a run-time index (`crate::memory`): `v ^= m[base + x]`
     /// (MXOR) into the value's fresh ancilla, `base` the array's first
     /// data word.
@@ -149,6 +154,12 @@ pub const RULES: &[Rule] = &[
     }),
     ex("scmp", |w, aw, x| call(Intrinsic::Scmp)(w, aw, x)),
     ex("ctpop", |w, aw, x| call(Intrinsic::Ctpop)(w, aw, x)),
+    ex("usub.sat", |w, aw, x| call(Intrinsic::UsubSat)(w, aw, x)),
+    Rule {
+        name: "ctlz",
+        form: Form::Ctlz,
+        pre: &[],
+    },
     Rule {
         name: "udiv",
         form: Form::Divide(Div::Udiv),
@@ -218,6 +229,8 @@ pub fn name(op: &Op) -> &'static str {
             Intrinsic::Bitreverse => "bitreverse",
             Intrinsic::Scmp => "scmp",
             Intrinsic::Ctpop => "ctpop",
+            Intrinsic::UsubSat => "usub.sat",
+            Intrinsic::Ctlz => "ctlz",
         },
         Op::Div(Div::Udiv, _, _) => "udiv",
         Op::Div(Div::Urem, _, _) => "urem",
@@ -499,6 +512,61 @@ pub fn funnel_steps(
         }
     }
     steps
+}
+
+/// The steps of `llvm.ctlz.i32(a, false)` (#640), on five words that are 0
+/// before: `y = [y0, y1, y2, y3]` (the four stage ancillas) and `t` (the
+/// value's ancilla, holding the leading-zero count in `0..=32` after them).
+///
+/// Branchless 5-stage binary-search shift/compare tree (16, 8, 4, 2, 1 +
+/// `x == 0 => 32`), with zero multiplications (`select` on `Eq` lowers to
+/// `CSWAP` in PISA-T and `ite` in QF_BV):
+///
+/// ```text
+/// c16 = (x  >> 16) == 0;  y0 ^= select(c16, x  << 16, x)
+/// c8  = (y0 >> 24) == 0;  y1 ^= select(c8,  y0 <<  8, y0)
+/// c4  = (y1 >> 28) == 0;  y2 ^= select(c4,  y1 <<  4, y1)
+/// c2  = (y2 >> 30) == 0;  y3 ^= select(c2,  y2 <<  2, y2)
+/// c1  = (y3 >> 31) == 0
+/// t ^= c16 << 4;  t ^= c8 << 3;  t ^= c4 << 2;  t ^= c2 << 1;  t ^= c1
+/// t += (x == 0)
+/// ```
+pub fn ctlz_steps(a: &Arg, y: [&str; 4], t: &str) -> Vec<Stmt> {
+    let stage = |src: &Expr, shift_amt: u32| {
+        let zero_hi = ops::bin(
+            BinOp::Eq,
+            shift_right(src.clone(), 32 - shift_amt),
+            ops::lit(0),
+        );
+        let shifted = ops::select(
+            zero_hi.clone(),
+            shift_left(src.clone(), shift_amt),
+            src.clone(),
+        );
+        (zero_hi, shifted)
+    };
+    let (c16, next16) = stage(&a.e, 16);
+    let y0 = ops::var(y[0]);
+    let (c8, next8) = stage(&y0, 8);
+    let y1 = ops::var(y[1]);
+    let (c4, next4) = stage(&y1, 4);
+    let y2 = ops::var(y[2]);
+    let (c2, next2) = stage(&y2, 2);
+    let y3 = ops::var(y[3]);
+    let c1 = ops::bin(BinOp::Eq, shift_right(y3, 31), ops::lit(0));
+    let is_zero = ops::bin(BinOp::Eq, a.e.clone(), ops::lit(0));
+    vec![
+        update(UpdateOp::Xor, y[0], next16),
+        update(UpdateOp::Xor, y[1], next8),
+        update(UpdateOp::Xor, y[2], next4),
+        update(UpdateOp::Xor, y[3], next2),
+        update(UpdateOp::Xor, t, shift_left(c16, 4)),
+        update(UpdateOp::Xor, t, shift_left(c8, 3)),
+        update(UpdateOp::Xor, t, shift_left(c4, 2)),
+        update(UpdateOp::Xor, t, shift_left(c2, 1)),
+        update(UpdateOp::Xor, t, c1),
+        update(UpdateOp::Add, t, is_zero),
+    ]
 }
 
 /// The mark of an unrolled iteration's start (`crate::unroll`), on its

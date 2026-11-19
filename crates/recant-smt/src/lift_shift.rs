@@ -32,7 +32,7 @@ use crate::rmir_word::update;
 use crate::smtlib::{Script, Sort, lit};
 use recant_lift::llvm::{Bin, Intrinsic};
 use recant_lift::ops::{self, Arg};
-use recant_lift::rules::{Form, funnel_steps, shift_steps};
+use recant_lift::rules::{Form, ctlz_steps, funnel_steps, shift_steps};
 use recant_mir::ir::Value;
 use recant_syntax::ast::{Expr, Stmt, StmtKind};
 use std::collections::HashMap;
@@ -49,13 +49,19 @@ pub fn funnel_template(f: Intrinsic, w: u32, a: &Arg, b: &Arg, n: &Arg) -> Vec<S
     funnel_steps(f, w, a, b, n, &scratch(0), &scratch(1))
 }
 
-/// `m` with its step form as its template ([`template`] or
-/// [`funnel_template`]) when its rule is a shift or funnel shift and its
-/// amount is a value, and `next` is not `expr`, the statement of its one
-/// expression: else `m` as it is. The lifter emits the sum only in loops
-/// lifted in place (which `lift_loop` checks), so outside them the sum is a
-/// defensive case: either form is checked with its own lemma
-/// (`the_sum_in_straight_code_is_its_rule_instance`).
+/// The steps of `llvm.ctlz.i32(a, false)` on placeholders `s0, s2, s3, s4`
+/// (the four stage ancillas) and `s1` (`t`, the result).
+pub fn ctlz_template(a: &Arg) -> Vec<Stmt> {
+    let s = [scratch(0), scratch(2), scratch(3), scratch(4)];
+    ctlz_steps(a, [&s[0], &s[1], &s[2], &s[3]], &scratch(1))
+}
+
+/// `m` with its step form as its template ([`template`], [`funnel_template`],
+/// or [`ctlz_template`]) when its rule has a step form for a non-constant
+/// operand, and `next` is not `expr`, the statement of its one expression:
+/// else `m` as it is. The lifter emits the one-expression form only in loops
+/// lifted in place (which `lift_loop` checks) or for constant operands;
+/// outside them either form is checked with its own lemma.
 pub(crate) fn chosen(mut m: Matched, w: u32, next: Option<&Stmt>, expr: &Stmt) -> Matched {
     if next == Some(expr) {
         return m;
@@ -67,6 +73,9 @@ pub(crate) fn chosen(mut m: Matched, w: u32, next: Option<&Stmt>, expr: &Stmt) -
         }
         Form::Funnel(f) if matches!(m.args.get(2), Some((LArg::Local(_), _))) => {
             m.template = Template::Shift(funnel_template(f, w, &xs[0], &xs[1], &xs[2]));
+        }
+        Form::Ctlz if matches!(m.args.first(), Some((LArg::Local(_), _))) => {
+            m.template = Template::Shift(ctlz_template(&xs[0]));
         }
         _ => {}
     }
@@ -109,37 +118,60 @@ impl St<'_> {
         (t, mut map): (&str, HashMap<String, Expr>),
         (stmts, at): (&[Stmt], &mut usize),
     ) -> Result<(), String> {
-        let Some(StmtKind::Update { x, .. }) = stmts.get(*at).map(|s| &s.kind) else {
-            return Err(format!("`%{name}`: no step of its shift"));
+        let Some(got) = stmts.get(*at..*at + steps.len()) else {
+            return Err(format!("`%{name}`: too few steps for rule {}", m.rule.name));
         };
-        let w = &x.text;
-        // an ancilla of no value, read by no operand, written on no path
-        // before (so 0 here), and never written again
-        let bad = !self.ancillas.contains(w)
-            || p.written.contains(w)
-            || self.scratch.contains(w)
-            || self.value_vars.contains(w)
-            || map.values().any(|v| ops::reads(v, w));
-        if bad {
-            return Err(format!(
-                "`%{name}`: `{w}` is not a fresh ancilla of no value"
-            ));
-        }
-        map.insert(scratch(0), ops::var(w));
         map.insert(scratch(1), ops::var(t));
+        let mut aux = Vec::new();
+        for (st, tm) in got.iter().zip(steps) {
+            let (StmtKind::Update { x, .. }, StmtKind::Update { x: px, .. }) = (&st.kind, &tm.kind)
+            else {
+                return Err(format!(
+                    "`%{name}`: a step of {} is not an update",
+                    m.rule.name
+                ));
+            };
+            let w = &x.text;
+            if let Some(v) = map.get(&px.text) {
+                if *v != ops::var(w) {
+                    return Err(format!(
+                        "`%{name}`: `{w}` does not match step target `{}`",
+                        px.text
+                    ));
+                }
+                continue;
+            }
+            // an ancilla of no value, read by no operand, written on no path
+            // before (so 0 here), distinct from `t` and earlier aux ancillas,
+            // and never written again before uncompute
+            let bad = !self.ancillas.contains(w)
+                || p.written.contains(w)
+                || self.scratch.contains(w)
+                || self.value_vars.contains(w)
+                || map.values().any(|v| ops::reads(v, w));
+            if bad {
+                return Err(format!(
+                    "`%{name}`: `{w}` is not a fresh ancilla of no value"
+                ));
+            }
+            map.insert(px.text.clone(), ops::var(w));
+            aux.push(w.clone());
+        }
         let to = |x: &str| map.get(x).cloned();
         let want: Vec<Stmt> = steps
             .iter()
             .map(|s| crate::lift_struct_match::renamed(s, &to))
             .collect::<Result<_, _>>()?;
-        if stmts.get(*at..*at + want.len()) != Some(&want[..]) {
+        if got != want.as_slice() {
             return Err(format!(
                 "`%{name}`: not its rule {}'s instance",
                 m.rule.name
             ));
         }
         *at += want.len();
-        p.written.insert(w.clone());
+        for w in aux {
+            p.written.insert(w);
+        }
         Ok(())
     }
 }

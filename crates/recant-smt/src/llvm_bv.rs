@@ -161,12 +161,12 @@ pub(crate) fn parts(env: &HashMap<String, V>, i: &Ins) -> Result<(String, String
         }
         Kind::Freeze(a) => (operand(env, a, w)?.bits, "false".to_string()),
         Kind::Intrinsic(name, args) => {
-            // `llvm.abs`'s flag is an `i1`; every other argument is `iw`
+            // `llvm.abs`'s and `llvm.ctlz`'s flag is an `i1`; every other argument is `iw`
             let vs = args
                 .iter()
                 .enumerate()
                 .map(|(k, (a, _))| match (name.as_str(), k) {
-                    ("abs", 1) => operand(env, a, 1),
+                    ("abs" | "ctlz", 1) => operand(env, a, 1),
                     _ => operand(env, a, w),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -182,6 +182,13 @@ pub(crate) fn parts(env: &HashMap<String, V>, i: &Ins) -> Result<(String, String
                 // is_int_min_poison: the result at INT_MIN is poison
                 let int_min = eq(&a.bits, &lit(w, 1 << (w - 1)));
                 p.push(and(&[eq(&flag.bits, &lit(1, 1)), int_min]));
+            }
+            if let [a, flag] = vs.as_slice()
+                && name == "ctlz"
+            {
+                // is_zero_poison: the result at 0 is poison
+                let is_zero = eq(&a.bits, &lit(w, 0));
+                p.push(and(&[eq(&flag.bits, &lit(1, 1)), is_zero]));
             }
             let bits: Vec<&str> = vs.iter().map(|v| v.bits.as_str()).collect();
             (crate::llvm_ops::intrinsic(name, &bits, w)?, or(&p))

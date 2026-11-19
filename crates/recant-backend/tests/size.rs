@@ -63,7 +63,7 @@ fn recount(a: &Module, b: &Module) -> Result<usize, Whole> {
 fn a_change_after_the_first_spilling_target_is_recounted_locally() {
     let main = "call p;\n  v0 += (v1 + v2) * (v3 + v4)";
     let a = program(27, "v25 += v26", "skip", main);
-    let b = program(27, "v25 += v26 ^ v24;\n  v23 -= v26", "skip", main);
+    let b = program(27, "v25 += v26 ^ v0;\n  v1 -= v26", "skip", main);
     assert!(
         compile(&wf::check(&a).expect("checked"))
             .expect("compiles")
@@ -114,8 +114,14 @@ fn check_whole_compile_cases(links_body: String) {
         // more temporary slots than any target had: the frame changes
         (
             Whole::Slots,
-            program(27, "v25 += v26", "skip", spill),
+            program(27, "v0 += v1", "skip", spill),
             program(27, &format!("v0 += {deep}"), "skip", spill),
+        ),
+        // a change that shifts which variables are resident takes the whole compile (#624)
+        (
+            Whole::Spill,
+            program(27, "v25 += v26", "skip", spill),
+            program(27, "v25 += v26 ^ v24;\n  v23 -= v26", "skip", spill),
         ),
         // the new target calls another target
         (
@@ -139,7 +145,7 @@ fn check_whole_compile_cases(links_body: String) {
     for (why, a, b) in &cases {
         assert_eq!(recount(a, b), Err(*why), "the whole compile");
     }
-    let offset = whole(&cases[4].2);
+    let offset = whole(&cases[5].2);
     assert!(matches!(offset, Err(Error::TooFar { .. })), "{offset:?}");
 }
 

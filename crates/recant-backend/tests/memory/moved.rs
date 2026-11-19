@@ -101,8 +101,9 @@ fn r4_r5_a_spilled_and_a_register_update_above_a_wake() {
     let names: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
     let words: Vec<u32> = (0..30).map(|i| 100 + i).collect();
     let s = State::flat(30, &words).expect("a store");
+    let pin = "if 1 == 2 then from 1 == 1 do v0 += v1; v2 += v3; v4 += v5; v6 += v7; v8 += v9; v10 += v11; v12 += v13; v14 += v15; v16 += v17; v18 += v19; v20 += 1 loop skip until 1 == 1 else skip fi 1 == 2";
     let src = format!(
-        "{}\nprocedure main\n  wake v0;\n  v29 += 1",
+        "{}\nprocedure main\n  wake v0;\n  v29 += 1;\n  {pin}",
         names.join(" ")
     );
     let m = module("r4", &src);

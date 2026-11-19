@@ -189,8 +189,9 @@ fn the_frame_and_the_stack_lie_above_msize() {
 #[test]
 fn an_access_at_a_frame_word_stops_before_it() {
     let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let pin = "if 1 == 2 then from 1 == 1 do v0 += v1; v2 += v3; v4 += v5; v6 += v7; v8 += v9; v10 += v11; v12 += v13; v14 += v15; v16 += v17; v18 += v19; v20 += 1 loop skip until 1 == 1 else skip fi 1 == 2";
     for st in ["v25 <=> m[v0]", "v25 ^= m[v0]", "v25 <=> m[v0 + 0]"] {
-        let src = format!("{}\nprocedure main\n  {st}", vars.join(" "));
+        let src = format!("{}\nprocedure main\n  {st};\n  {pin}", vars.join(" "));
         let m = module(st, &src);
         let b = build(st, &m, 2);
         let home = |i| match b.p.layout.home(i) {
@@ -233,8 +234,9 @@ fn an_access_at_all_ones_stops_on_a_stub() {
 #[test]
 fn a_burn_in_the_frame_runs_as_r_mir() {
     let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let pin = "if 1 == 2 then from 1 == 1 do v0 += v1; v2 += v3; v4 += v5; v6 += v7; v8 += v9; v10 += v11; v12 += v13; v14 += v15; v16 += v17; v18 += v19; v20 += 1 loop skip until 1 == 1 else skip fi 1 == 2";
     let src = format!(
-        "{}\nprocedure main\n  v28 += v29;\n  burn v29",
+        "{}\nprocedure main\n  {pin};\n  v28 += v29;\n  burn v29",
         vars.join(" ")
     );
     let m = module("burn frame", &src);
@@ -262,8 +264,19 @@ fn what_the_slice_does_not_cover_is_refused() {
         "{unburn:?}"
     );
     let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    // With park/wake priority (#624), a single parked variable is promoted to
+    // a register even with 30 variables; parking > MAX_RESIDENT (21) distinct
+    // variables forces one into the frame and is still refused.
+    assert!(
+        refused(
+            &format!("{}\nprocedure main\n  park v29", vars.join(" ")),
+            0,
+        )
+        .is_ok()
+    );
+    let parks: Vec<String> = (0..22).map(|i| format!("park v{i}")).collect();
     let frame = refused(
-        &format!("{}\nprocedure main\n  park v29", vars.join(" ")),
+        &format!("{}\nprocedure main\n  {}", vars.join(" "), parks.join("; ")),
         0,
     );
     assert!(matches!(frame, Err(Error::Unsupported { .. })), "{frame:?}");

@@ -289,7 +289,7 @@ fn an_exch_past_the_frame_is_refused() {
         }
         let words = Layout::spilled(l.vars(), 0).expect("fits").frame();
         assert_eq!(l.frame(), words, "{}: unexpected temporary slots", b.name);
-        let at = (|| {
+        let Some(at) = (|| {
             let p = &b.compiled;
             for (s, st) in p.steps.iter().enumerate() {
                 let label = st.target.step(st.block, st.at);
@@ -302,8 +302,12 @@ fn an_exch_past_the_frame_is_refused() {
                 }
             }
             None
-        })()
-        .unwrap_or_else(|| panic!("{}: spilled without xori into r29", b.name));
+        })() else {
+            // A spilled layout whose used variables all fit in the 21
+            // resident registers (e.g. `spill_call.rc`, #624) emits no spill
+            // moves into r29.
+            continue;
+        };
         let past = both(b, at, &|i| i.k = l.msize() + l.frame() + 1);
         let e = refused(b, &past);
         assert!(e.contains("exch: address"), "{}: {e}", b.name);
@@ -314,7 +318,10 @@ fn an_exch_past_the_frame_is_refused() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 10, "every spilled real program checked");
+    assert_eq!(
+        seen, 7,
+        "every spilled real program with spill moves checked"
+    );
 }
 
 /// Multi-wrap constant folding in `T::Sum` (`+2^32` and `-2 * 2^32`) and the

@@ -53,7 +53,11 @@ fn variables_past_28_live_in_the_frame() {
     end[27] = 12;
     let m = c.load(&start, EmuDir::Forward);
     assert_eq!(c.run(m, 1000), Outcome::Done(end));
-    let big = module(&program(29, "v28 += v0; v27 ^= v28 + v1; v28 <=> v0"));
+    let pin = "if 1 == 2 then from 1 == 1 do v0 += v1; v2 += v3; v4 += v5; v6 += v7; v8 += v9; v10 += v11; v12 += v13; v14 += v15; v16 += v17; v18 += v19; v20 += 1 loop skip until 1 == 1 else skip fi 1 == 2";
+    let big = module(&program(
+        29,
+        &format!("{pin}; v28 += v0; v27 ^= v28 + v1; v28 <=> v0"),
+    ));
     let checked = wf::check(&big).expect("checked");
     let c = compile(&checked).expect("29 compile");
     assert!(c.layout.is_spilled() && in_frame(&c, 28) && !in_frame(&c, 0));
@@ -65,7 +69,8 @@ fn variables_past_28_live_in_the_frame() {
 /// end of the reach of `main`'s `ADDI r30, F`) and run as in R-MIR; one
 /// more is `TooManyVariables`.
 fn check_var_limit(n: usize) {
-    let body = format!("v{} += v0 * v{}; v0 <=> v{}", n - 1, n - 2, n - 1);
+    let pin = "if 0 then from 1 do v1+=v2+v3+v4+v5+v6+v7+v8+v9+v10+v11+v12+v13+v14+v15+v16+v17+v18+v19+v20 loop skip until 1 else skip fi 0";
+    let body = format!("{pin}; v{} += v0 * v{}; v0 <=> v{}", n - 1, n - 2, n - 1);
     let m = module(&program(n, &body));
     let checked = wf::check(&m).expect("checked");
     let c = compile(&checked).expect("vars compile");
@@ -138,12 +143,14 @@ fn deep_expressions_spill_their_temporaries() {
         };
     }
     let pad: Vec<String> = (0..24).map(|i| format!("w{i}")).collect();
+    let pin = "if 1 == 2 then from 1 == 1 do from 1 == 1 do from 1 == 1 do w0 += w1; w2 += w3; w4 += w5; w6 += w7; w8 += w9; w10 += w11; w12 += w13; w14 += w15; w16 += w17; w18 += w19; w20 += 1 loop skip until 1 == 1 loop skip until 1 == 1 loop skip until 1 == 1 else skip fi 1 == 2";
     let src = format!(
         "{} n x y z acc
 procedure p
   acc ^= {e};
   if n == 0 then acc += 1 else n -= 1; call p; n += 1 fi n == 0
 procedure main
+  {pin};
   call p;
   if ({e} & 1) == 0 then acc += 1 else acc -= 1 fi ({e} & 1) == 0;
   y rotl= acc;

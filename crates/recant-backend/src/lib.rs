@@ -337,10 +337,10 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
     // or long calls do not change (they add no temporaries)
     let first = emit_with(
         m,
-        mem(Layout::spilled(n, 0)?)?,
+        mem(Layout::spilled_for(m, 0)?)?,
         (&far::Far::new(), long::NONE),
     )?;
-    let l = mem(Layout::spilled(n, first.slots)?)?;
+    let l = mem(Layout::spilled_for(m, first.slots)?)?;
     let second = emit(m, l)?;
     // the slots' addresses do not change the code, so neither its slots
     assert_eq!(second.0.slots, first.slots, "the frame changed the code");

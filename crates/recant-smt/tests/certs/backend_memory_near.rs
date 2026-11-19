@@ -146,8 +146,9 @@ fn a_parkz_without_its_zero_check_is_refuted() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_frame_below_msize_is_refuted() {
     let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let pin = "v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1; v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1";
     let src = format!(
-        "{}\n\nprocedure main\n  v29 ^= m[1];\n  v0 += v29;\n  v29 ^= m[1]\n",
+        "{}\n\nprocedure main\n  v29 ^= m[1];\n  v0 += v29;\n  v29 ^= m[1];\n  {pin}\n",
         vars.join(" ")
     );
     let prog = recant_syntax::parse(&src).expect("parses");

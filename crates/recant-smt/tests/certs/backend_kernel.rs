@@ -90,7 +90,7 @@ fn the_kernel_builds_its_backend_certificates() {
     let f = backward_fallbacks(&c, &p).expect("built");
     let n = [f.spans, f.paths, f.links, f.transfers, f.exchs];
     assert_eq!(n, [0; 5]);
-    assert_eq!((f.taken, f.guarded, f.stopped), (237, 0, 63));
+    assert_eq!((f.taken, f.guarded, f.stopped), (130, 44, 126));
 }
 
 /// `backend-sim`, `backend-back-sim` and the backward form prove the
@@ -116,8 +116,9 @@ fn the_kernel_simulation_certificates_prove() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_backward_stop_with_a_word_in_a_pool_register_proves() {
     let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let pin = "v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1; v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1";
     let src = format!(
-        "{}\n\nprocedure main\n  v29 += v0;\n  v2 <=> m[0]\n",
+        "{}\n\nprocedure main\n  v29 += v0;\n  v2 <=> m[0];\n  {pin}\n",
         vars.join(" ")
     );
     let m = parsed(&src);

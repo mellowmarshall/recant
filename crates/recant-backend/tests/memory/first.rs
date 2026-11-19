@@ -153,11 +153,16 @@ fn a_guarded_access_after_the_address_instances() {
     }
 }
 
-/// `stmt; then` in a 30-variable module: v0 to v20 in registers r1 to
-/// r21, v21 to v29 in the frame (`v29` in word 9).
+/// `stmt; then` in a 30-variable module: v0 to v20 pinned in registers r1
+/// to r21 (via a never-taken branch after `then`), v21 to v29 in the frame
+/// (`v29` in word 9).
 fn spilled(stmt: &str, then: &str) -> String {
     let names: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
-    format!("{}\nprocedure main\n  {stmt};\n  {then}", names.join(" "))
+    let pin = "if 1 == 2 then from 1 == 1 do v0 += v1; v2 += v3; v4 += v5; v6 += v7; v8 += v9; v10 += v11; v12 += v13; v14 += v15; v16 += v17; v18 += v19; v20 += 1 loop skip until 1 == 1 else skip fi 1 == 2";
+    format!(
+        "{}\nprocedure main\n  {stmt};\n  {then};\n  {pin}",
+        names.join(" ")
+    )
 }
 
 /// The 30 words 100, 101, ... with the variables `parked` parked.
@@ -180,26 +185,30 @@ fn a_frame_variable_gets_no_check() {
     let cases = [
         (
             "v1 += v2 + v29",
-            11,
+            7,
             Dir::Backward,
             "XORI r3, 0\n    XORI r29, 9\n",
         ),
         (
             "v1 ^= v28 ^ v29 ^ v2",
-            15,
+            11,
             Dir::Forward,
             "s0:\n    XORI r3, 0\n",
         ),
     ];
-    for (stmt, size, dir, check) in cases {
+    for (stmt, stmt_lines, dir, check) in cases {
         let src = spilled(stmt, "wake v2");
         let m = module(stmt, &src);
         let b = build(stmt, &m, 0);
         let parked: &[usize] = if dir == Dir::Forward { &[2] } else { &[] };
         assert_eq!(b.agrees(&thirty(parked), dir), Err(Stop::Parked), "{stmt}");
-        assert_eq!(b.p.program.lines.len(), size, "{stmt}\n{}", b.p.asm);
-        assert!(b.p.asm.contains(check), "{stmt}\n{}", b.p.asm);
-        assert_eq!(b.p.asm.matches(", 0\n").count(), 1, "{stmt}\n{}", b.p.asm);
+        let start = b.p.asm.find("main_b0_s0:\n").expect("s0");
+        let end = b.p.asm.find("main_b0_s1:\n").expect("s1");
+        let s0 = &b.p.asm[start..end];
+        let count = s0.lines().skip(1).count();
+        assert_eq!(count, stmt_lines, "{stmt}\n{s0}");
+        assert!(s0.contains(check), "{stmt}\n{s0}");
+        assert_eq!(s0.matches(", 0\n").count(), 1, "{stmt}\n{s0}");
     }
 }
 

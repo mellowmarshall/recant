@@ -120,7 +120,10 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // Whole-workload Baseline A upper-bound check on chacha20::rounds
     assert!(md.contains("Whole-Workload Baseline A Upper-Bound"), "{md}");
     assert!(md.contains("`chacha20::rounds`"), "{md}");
-    assert!(md.contains("never / <=0"), "{md}");
+    assert!(
+        md.contains("| `chacha20::rounds` | `chacha20` | 6688 | Tier A |"),
+        "{md}"
+    );
 
     // 2. JSON output
     let json_out = recant_scorecard_in(&repo, &["--json", "--ir", ir_arg]);

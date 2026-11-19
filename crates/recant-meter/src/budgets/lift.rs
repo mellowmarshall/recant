@@ -16,7 +16,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "scmp_and_ctpop_agree_on_the_three_engines_on_edge_words",
         &[
-            (Emu, 25_000),
+            (Emu, 5_000),
             (Interp, 580),
             (Compile, 620_000),
             (Lift, 3_800),

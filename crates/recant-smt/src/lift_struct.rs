@@ -56,6 +56,7 @@
 
 use crate::cert::{Certificate, Claim};
 use crate::lift_cfg::{defined, inv, ipdoms};
+pub use crate::lift_struct_match::{CtpopPair, ctpop_lemma, ctpop_pair};
 use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::Func;
 use crate::llvm_unroll::label;

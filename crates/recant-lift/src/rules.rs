@@ -40,6 +40,12 @@ pub enum Form {
     /// place; outside those loops a shift by a value is [`shift_steps`]
     /// into the value's ancilla and an ancilla of its own.
     Shift(Bin),
+    /// A funnel shift (`llvm.fshl` or `llvm.fshr`, #608): one expression
+    /// (`ops::funnel`: by a value, the sum over every amount), the form of
+    /// a loop lifted in place; outside those loops a funnel shift by a
+    /// value is [`funnel_steps`] into the value's ancilla and an ancilla
+    /// of its own (`straight` takes 32-bit rotations `a == b` in place).
+    Funnel(Intrinsic),
     /// A load at a run-time index (`crate::memory`): `v ^= m[base + x]`
     /// (MXOR) into the value's fresh ancilla, `base` the array's first
     /// data word.
@@ -123,8 +129,16 @@ pub const RULES: &[Rule] = &[
     ex("freeze", |_, _, x| a(x, 0).e),
     ex("sext", |w, aw, x| ops::sext(a(x, 0).e, aw, w)),
     ex("trunc", |w, _, x| ops::trunc(a(x, 0).e, w)),
-    ex("fshl", |w, aw, x| call(Intrinsic::Fshl)(w, aw, x)),
-    ex("fshr", |w, aw, x| call(Intrinsic::Fshr)(w, aw, x)),
+    Rule {
+        name: "fshl",
+        form: Form::Funnel(Intrinsic::Fshl),
+        pre: &[],
+    },
+    Rule {
+        name: "fshr",
+        form: Form::Funnel(Intrinsic::Fshr),
+        pre: &[],
+    },
     ex("umin", |w, aw, x| call(Intrinsic::Umin)(w, aw, x)),
     ex("umax", |w, aw, x| call(Intrinsic::Umax)(w, aw, x)),
     ex("smin", |w, aw, x| call(Intrinsic::Smin)(w, aw, x)),
@@ -412,6 +426,78 @@ pub fn shift_steps(op: Bin, w: u32, a: &Arg, n: &Arg, m: &str, t: &str) -> Vec<S
     steps.push(update(UpdateOp::Xor, t, ops::bin(BinOp::And, x, high)));
     steps.push(update(UpdateOp::Rotr, t, n.e.clone()));
     steps.extend(sign.map(|s| update(UpdateOp::Xor, t, s)));
+    steps
+}
+
+/// The steps of a funnel shift `f` (`llvm.fshl` or `llvm.fshr`) of `a` and
+/// `b` by the value `n` at width `w` (#608), on two words that are 0
+/// before: `m`, its own ancilla (`2^k`, `k = n & (w - 1)`), and `t`, the
+/// value's, which holds the result after them.
+///
+/// ```text
+/// amt = n (w = 32), else n & (w - 1)
+/// m ^= 1; m rotl= amt                        m = 2^k, 0 <= k < w
+/// w = 32, fshl: t ^= b; t rotl= n; t ^= (a ^ b) * m
+/// w = 32, fshr: t ^= a ^ ((a ^ b) & (0 - m)); t rotr= n
+/// w < 32, fshl: t ^= (((a << w) | b) * m) >> w & (2^w - 1)
+/// w < 32, fshr: t ^= ((a << w) | b) & ((2^w - 1) * m); t rotr= amt
+/// ```
+///
+/// At `w = 32`, `(a ^ b) * 2^k` cancels `b << k` and puts `a << k` in bits
+/// `k..31` while leaving `b >> (32 - k)` in `0..k - 1` (at `k = 0`, `b ^
+/// (a ^ b) = a`). For `fshr`, `0 - m` masks bits `k..31` (`0..31` at `k =
+/// 0`) from `b` and `0..k - 1` from `a` before turning right by `k`. Below
+/// 32 bits (`w` in `{1, 8, 16}`), `(a << w) | b` fits in one 32-bit word.
+pub fn funnel_steps(
+    f: Intrinsic,
+    w: u32,
+    a: &Arg,
+    b: &Arg,
+    n: &Arg,
+    m: &str,
+    t: &str,
+) -> Vec<Stmt> {
+    let amt = match w >= 32 {
+        true => n.e.clone(),
+        false => ops::bin(BinOp::And, n.e.clone(), ops::lit(w - 1)),
+    };
+    let mut steps = vec![
+        update(UpdateOp::Xor, m, ops::lit(1)),
+        update(UpdateOp::Rotl, m, amt.clone()),
+    ];
+    if w >= 32 {
+        let diff = ops::bin(BinOp::Xor, a.e.clone(), b.e.clone());
+        match f {
+            Intrinsic::Fshl => {
+                steps.push(update(UpdateOp::Xor, t, b.e.clone()));
+                steps.push(update(UpdateOp::Rotl, t, amt));
+                steps.push(update(
+                    UpdateOp::Xor,
+                    t,
+                    ops::bin(BinOp::Mul, diff, ops::var(m)),
+                ));
+            }
+            _ => {
+                let high = ops::bin(BinOp::Sub, ops::lit(0), ops::var(m));
+                let sel = ops::bin(BinOp::Xor, a.e.clone(), ops::bin(BinOp::And, diff, high));
+                steps.push(update(UpdateOp::Xor, t, sel));
+                steps.push(update(UpdateOp::Rotr, t, amt));
+            }
+        }
+        return steps;
+    }
+    let ab = ops::bin(BinOp::Or, shift_left(a.e.clone(), w), b.e.clone());
+    match f {
+        Intrinsic::Fshl => {
+            let word = ops::fit(shift_right(ops::bin(BinOp::Mul, ab, ops::var(m)), w), w);
+            steps.push(update(UpdateOp::Xor, t, word));
+        }
+        _ => {
+            let mask = ops::bin(BinOp::Mul, ops::lit(ops::mask(w)), ops::var(m));
+            steps.push(update(UpdateOp::Xor, t, ops::bin(BinOp::And, ab, mask)));
+            steps.push(update(UpdateOp::Rotr, t, amt));
+        }
+    }
     steps
 }
 

@@ -435,26 +435,26 @@ fn terms_with_one_guard_key_are_not_disjoint() {
     assert_eq!(admit(&before, &cand).1, Err(Refused::Differs));
 }
 
-/// Each bound stops saturation, on the largest operand of the real
-/// programs: one round gives `Iterations`; a small node bound gives
-/// `Nodes`, with no more than twice that many nodes; a small match bound
-/// gives `Matches`. (Since #367 that operand is ops_unsigned's, which
-/// saturates at 874 nodes under the pass's bounds, so the small bounds
-/// are 300 nodes and 100 matches; the shifts by a value's 32-term sums
-/// were larger. On the real programs with the pass's bounds, neither the
-/// node nor the match bound stops an operand since then:
-/// `support::STOPS`.)
+/// Each bound stops saturation, on the real-program operand whose e-graph
+/// grows largest in two rounds: one round gives `Iterations`; a small node
+/// bound gives `Nodes`, with no more than twice that many nodes; a small
+/// match bound gives `Matches`. (Since #608 stepped variable funnel shifts,
+/// no straight-line operand is a 32-term shift sum; the small bounds are
+/// 300 nodes and 100 matches, and under `BOUNDS` no real operand stops on
+/// `Nodes`: `support::STOPS`.)
 #[test]
 fn each_bound_stops_saturation() {
-    let (name, e) = operands()
-        .into_iter()
-        .max_by_key(|(_, e)| recant_opt::extract::size(e))
-        .expect("operands");
-    let run = |b: Bounds| {
+    let run_on = |e: &Expr, b: Bounds| {
         let mut g = EGraph::new();
-        g.add_expr(&e);
+        g.add_expr(e);
         (saturate_within(&mut g, rules(), &b), g.size())
     };
+    let (name, e) = operands()
+        .into_iter()
+        .filter(|(n, _)| n == "lifted kernels::ops_unsigned")
+        .max_by_key(|(_, e)| run_on(e, BOUNDS).1)
+        .expect("ops_unsigned operand");
+    let run = |b: Bounds| run_on(&e, b);
     let iters = run(Bounds { iters: 1, ..BOUNDS });
     assert_eq!(iters.0, Stop::Iterations, "{name}");
     let nodes = run(Bounds {

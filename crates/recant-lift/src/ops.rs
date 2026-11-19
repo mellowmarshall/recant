@@ -284,32 +284,56 @@ fn ctpop(a: &Expr, w: u32) -> Expr {
         .unwrap_or_else(|| lit(0))
 }
 
+/// The funnel shift `f` (`fshl` or `fshr`) of `a` and `b` by `n` at width
+/// `w` as one expression: by a constant, the shift; by a value, the sum of
+/// [`by_amount`]. Outside loops lifted in place the walk steps a funnel
+/// shift by a value instead (`crate::rules::funnel_steps`, #608).
+pub fn funnel(f: Intrinsic, w: u32, a: &Arg, b: &Arg, n: &Arg) -> Expr {
+    by_amount(w, n, true, |k| match (f, k) {
+        (Intrinsic::Fshl, 0) => a.e.clone(),
+        (Intrinsic::Fshr, 0) => b.e.clone(),
+        (Intrinsic::Fshl, k) => fit(
+            bin(
+                BinOp::Or,
+                shift(ShiftOp::Left, a.e.clone(), k),
+                shift(ShiftOp::Right, b.e.clone(), w - k),
+            ),
+            w,
+        ),
+        (_, k) => fit(
+            bin(
+                BinOp::Or,
+                shift(ShiftOp::Left, a.e.clone(), w - k),
+                shift(ShiftOp::Right, b.e.clone(), k),
+            ),
+            w,
+        ),
+    })
+}
+
+/// `ctpop(x) == 1` (`eq1` true: `(0 < x) & ((x & (x - 1)) == 0)`) or
+/// `ctpop(x) <u 2` (`eq1` false: `(x & (x - 1)) == 0`) on a word `x` below
+/// `2^w` (#608). At `x = 0`, `0 & (0 - 1)` is 0 in 32-bit arithmetic; for
+/// `1 <= x < 2^w`, `x - 1` has no borrow and `x & (x - 1)` clears the
+/// lowest set bit, so no width mask is needed.
+pub fn ctpop_cmp(eq1: bool, x: &Arg) -> Expr {
+    let low = bin(
+        BinOp::And,
+        x.e.clone(),
+        bin(BinOp::Sub, x.e.clone(), lit(1)),
+    );
+    let le1 = bin(BinOp::Eq, low, lit(0));
+    match eq1 {
+        true => bin(BinOp::And, bin(BinOp::Lt, lit(0), x.e.clone()), le1),
+        false => le1,
+    }
+}
+
 /// The funnel shifts, the min/max intrinsics and `llvm.scmp`.
 fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Expr {
     let pick = |p: Pred| select(icmp(p, w, a, b), a.e.clone(), b.e.clone());
     match (f, rest) {
-        (Intrinsic::Fshl, [n]) => by_amount(w, n, true, |k| match k {
-            0 => a.e.clone(),
-            k => fit(
-                bin(
-                    BinOp::Or,
-                    shift(ShiftOp::Left, a.e.clone(), k),
-                    shift(ShiftOp::Right, b.e.clone(), w - k),
-                ),
-                w,
-            ),
-        }),
-        (Intrinsic::Fshr, [n]) => by_amount(w, n, true, |k| match k {
-            0 => b.e.clone(),
-            k => fit(
-                bin(
-                    BinOp::Or,
-                    shift(ShiftOp::Left, a.e.clone(), w - k),
-                    shift(ShiftOp::Right, b.e.clone(), k),
-                ),
-                w,
-            ),
-        }),
+        (Intrinsic::Fshl | Intrinsic::Fshr, [n]) => funnel(f, w, a, b, n),
         (Intrinsic::Umin, _) => pick(Pred::Ult),
         (Intrinsic::Umax, _) => pick(Pred::Ugt),
         (Intrinsic::Smin, _) => pick(Pred::Slt),
@@ -331,6 +355,13 @@ pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
     match crate::rules::of(inst)?.form {
         crate::rules::Form::Expr(f) => Some(f(inst.width, inst.arg_width, args)),
         crate::rules::Form::Shift(op) => Some(shifted(op, inst.width, args.first()?, args.get(1)?)),
+        crate::rules::Form::Funnel(f) => Some(funnel(
+            f,
+            inst.width,
+            args.first()?,
+            args.get(1)?,
+            args.get(2)?,
+        )),
         crate::rules::Form::Divide(_) | crate::rules::Form::Load | crate::rules::Form::Store => {
             None
         }

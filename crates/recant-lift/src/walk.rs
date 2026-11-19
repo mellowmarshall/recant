@@ -16,7 +16,7 @@
 
 use crate::cfg::Cfg;
 use crate::error::Error;
-use crate::llvm::{Bin, Function, Inst, Op, Operand, Term};
+use crate::llvm::{Bin, Function, Inst, Intrinsic, Op, Operand, Term};
 use crate::ops::{self, Arg};
 use crate::position::Positions;
 use crate::relation::{Path, Top};
@@ -322,6 +322,18 @@ impl<'f> Walk<'f> {
                 }
                 self.rules
                     .insert(inst.name.clone(), crate::rules::name(&inst.op));
+                if let Some(cc) = crate::rmw::ctpop_cmp(self.f, cur, i) {
+                    for m in [cc.pop, &cc.cmp.name] {
+                        self.rules.insert(m.to_string(), cc.rule);
+                    }
+                    let v = self.var_for(&cc.cmp.name, Role::Value);
+                    let e = ops::ctpop_cmp(cc.eq1, &self.read(cc.x, None)?);
+                    out.push(self.at.place(update(UpdateOp::Xor, &v, e), cc.cmp.line));
+                    self.path.wrote(&v, &cc.cmp.name);
+                    self.env.insert(cc.cmp.name.clone(), Bind::Var(v));
+                    taken = 1;
+                    continue;
+                }
                 if let Some(r) = crate::rmw::triple(self.f, cur, i) {
                     if self.iterations.contains_key(&blk.label) {
                         return Err(crate::store::in_loop(&self.f.name, inst.line));
@@ -356,6 +368,15 @@ impl<'f> Walk<'f> {
                     Op::Div(d, a, b) => out.extend(self.divide(*d, inst.width, (a, b), &v)?),
                     Op::Bin(op @ (Bin::Shl | Bin::Lshr | Bin::Ashr), a, n @ Operand::Local(_)) => {
                         out.extend(self.shift((*op, inst.width, &inst.name), (a, n), &v)?)
+                    }
+                    Op::Intrinsic(f @ (Intrinsic::Fshl | Intrinsic::Fshr), args)
+                        if matches!(args.get(2), Some(Operand::Local(_))) =>
+                    {
+                        out.extend(self.funnel(
+                            (*f, inst.width, &inst.name),
+                            (&args[0], &args[1], &args[2]),
+                            &v,
+                        )?)
                     }
                     Op::Load(a, k, x) => {
                         let m = self.f.memory.as_ref().ok_or_else(|| {
@@ -471,6 +492,25 @@ impl<'f> Walk<'f> {
         steps.push(update(UpdateOp::Xor, v, result));
         steps.extend(undo);
         Ok(steps)
+    }
+
+    /// The steps of the funnel shift `f` of `a` and `b` by the value `n`
+    /// at width `w` into `v`, with an ancilla of its own for `2^(n & (w - 1))`
+    /// (`m`, `crate::rules::funnel_steps`, #608).
+    fn funnel(
+        &mut self,
+        (f, w, name): (Intrinsic, u32, &str),
+        (a, b, n): (&Operand, &Operand, &Operand),
+        v: &str,
+    ) -> Result<Vec<Stmt>, Error> {
+        let (a, b, n) = (
+            self.read(a, None)?,
+            self.read(b, None)?,
+            self.read(n, None)?,
+        );
+        let m = self.var_for(&format!("shift.{name}"), Role::Power);
+        self.path.lost(&m);
+        Ok(crate::rules::funnel_steps(f, w, &a, &b, &n, &m, v))
     }
 
     /// The steps of the shift `op` of `a` by the value `n` at width `w` into

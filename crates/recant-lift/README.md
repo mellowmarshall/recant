@@ -644,8 +644,18 @@ pcg_rxs_m_xs from 2,294 to 230. In a loop lifted in place the shift is
 still its one expression (`ops::shifted`): the `|` over every `k < w` of
 `(n == k) * shift_k`, the loop's pure value, exactly as before #367, so no
 loop that lifted in place is refused (`tests/shifts.rs`'s fixture,
-`tests/support/shift_loop.rs`). Funnel shifts by a value keep that sum
-everywhere.
+`tests/support/shift_loop.rs`). Funnel shifts by a value (`llvm.fshl`,
+`llvm.fshr`, #608) step outside in-place loops as `rules::funnel_steps`
+(`amt = n` at 32 bits, `n & (w - 1)` below; `m ^= 1; m rotl= amt`, then
+`(a ^ b) * m` or `(0 - m)` at 32 bits and `(a << w) | b` below, 32-bit
+`a == b` still `straight`'s rotation in place) and keep `ops::funnel`
+inside in-place loops.
+
+**Power-of-two population compares** (#608, `rmw::ctpop_cmp`,
+`ops::ctpop_cmp`). Outside in-place loops, a single-use `llvm.ctpop(x)`
+immediately followed by `icmp eq 1` (`ctpop.eq1`) or `icmp ult 2`
+(`ctpop.ult2`) fuses into one expression on `x` (`(0 < x) & ((x & (x -
+1)) == 0)` or `(x & (x - 1)) == 0`), giving `ctpop` no ancilla.
 
 **Loops (in place).** A block that jumps to itself is a loop:
 

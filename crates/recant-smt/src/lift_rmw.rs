@@ -67,7 +67,7 @@ fn args(k: &Kind) -> Vec<&Arg> {
 
 /// How many times `%n` is an operand in `f` (instructions, phis and
 /// terminators).
-fn uses(f: &Func, n: &str) -> usize {
+pub(crate) fn uses(f: &Func, n: &str) -> usize {
     let is = |a: &&Arg| matches!(a, Arg::Local(m) if m == n);
     let mut count = 0;
     for b in &f.blocks {

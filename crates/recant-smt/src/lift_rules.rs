@@ -137,6 +137,7 @@ pub fn matched_in(
     let template = match r.form {
         Form::Expr(f) => Template::Expr(f(i.width, aw, &xs)),
         Form::Shift(op) => Template::Expr(ops::shifted(op, i.width, &xs[0], &xs[1])),
+        Form::Funnel(f) => Template::Expr(ops::funnel(f, i.width, &xs[0], &xs[1], &xs[2])),
         Form::Divide(d) => {
             let (steps, result) = crate::lift_div::chain(d, i.width, &xs[0], &xs[1]);
             Template::Divide(steps, result)

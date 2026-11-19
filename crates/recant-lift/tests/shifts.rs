@@ -19,10 +19,10 @@
 //! at its end, as `Unit::Sweep`. The other tests here are light.
 
 use recant_lift::embed::invert;
-use recant_lift::llvm::Bin;
+use recant_lift::llvm::{Bin, Inst, Intrinsic, Op, Operand};
 use recant_lift::ops::{self, Arg};
 use recant_lift::relation::Holds;
-use recant_lift::rules::{Form, rule, shift_steps};
+use recant_lift::rules::{Form, funnel_steps, rule, shift_steps};
 use recant_lift::walk::Role;
 use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use std::collections::HashMap;
@@ -281,5 +281,162 @@ fn a_shift_by_a_value_in_a_loop_lifted_in_place_is_its_sum() {
             shift_loop::native(a, b, n),
             "{a:#x} {b:#x} {n}"
         );
+    }
+}
+
+const FUNNELS: [(Intrinsic, &str); 2] = [(Intrinsic::Fshl, "fshl"), (Intrinsic::Fshr, "fshr")];
+
+/// LLVM's funnel shift `f` of `w`-bit `a` and `b` by `n` (`n % w`).
+fn ref_funnel(f: Intrinsic, w: u32, a: u32, b: u32, n: u32) -> u32 {
+    let k = n % w;
+    let ab = (u64::from(a) << w) | u64::from(b);
+    let out = match f {
+        Intrinsic::Fshl => ab >> (w - k),
+        _ => ab >> k,
+    };
+    (out as u32) & mask(w)
+}
+
+/// Each funnel shift by a value (`funnel_steps`) and as one expression
+/// (`ops::funnel`, `ops::of`) agrees with LLVM's `a:b` shift modulo `w`
+/// on every amount (including `n >= w`, never poison), and undoes to 0.
+#[test]
+fn every_funnel_shift_agrees_with_the_reference() {
+    for (f, name) in FUNNELS {
+        let r = rule(name).expect("a funnel rule");
+        assert!(
+            matches!(r.form, Form::Funnel(o) if o == f) && r.pre.is_empty(),
+            "{name}"
+        );
+    }
+    let mut g = Words(0x517c_c1b7);
+    let mut n_runs = 0usize;
+    for w in WIDTHS {
+        let xs = operands(w, 10, &mut g);
+        for (f, _) in FUNNELS {
+            let steps = funnel_steps(f, w, &var("a"), &var("b"), &var("n"), "m", "t");
+            let undo = invert(&steps).expect("funnel steps invert");
+            let want_len = match (w == 32, f) {
+                (true, Intrinsic::Fshl) => 5,
+                (true, _) => 4,
+                (false, Intrinsic::Fshl) => 3,
+                (false, _) => 4,
+            };
+            assert_eq!(steps.len(), want_len, "{f:?} at i{w}");
+            let sum_e = ops::funnel(f, w, &var("a"), &var("b"), &var("n"));
+            assert_eq!(ops::intrinsic(f, w, &[var("a"), var("b"), var("n")]), sum_e);
+            let inst = Inst {
+                name: "r".into(),
+                width: w,
+                arg_width: w,
+                op: Op::Intrinsic(
+                    f,
+                    vec![
+                        Operand::Local("a".into()),
+                        Operand::Local("b".into()),
+                        Operand::Local("n".into()),
+                    ],
+                ),
+                line: 1,
+            };
+            let of_e = ops::of(&inst, &[var("a"), var("b"), var("n")]).expect("ops::of funnel");
+            assert_eq!(of_e, sum_e);
+            for n in amounts(w) {
+                let amt_k = Arg {
+                    e: ops::lit(n),
+                    k: Some(n),
+                };
+                let const_e = ops::funnel(f, w, &var("a"), &var("b"), &amt_k);
+                for &a in &xs {
+                    for &b in &xs {
+                        let mut env = HashMap::from([
+                            ("a".to_string(), a),
+                            ("b".to_string(), b),
+                            ("n".to_string(), n),
+                            ("m".to_string(), 0),
+                            ("t".to_string(), 0),
+                        ]);
+                        let want = ref_funnel(f, w, a, b, n);
+                        assert_eq!(
+                            eval(&const_e, &env),
+                            want,
+                            "const {f:?} ({a:#x},{b:#x}) by {n} at {w}"
+                        );
+                        assert_eq!(
+                            eval(&sum_e, &env),
+                            want,
+                            "sum {f:?} ({a:#x},{b:#x}) by {n} at {w}"
+                        );
+                        steps.iter().for_each(|s| run(s, &mut env));
+                        assert_eq!(env["t"], want, "steps {f:?} ({a:#x},{b:#x}) by {n} at {w}");
+                        undo.iter().for_each(|s| run(s, &mut env));
+                        assert_eq!(
+                            (env["m"], env["t"], env["a"], env["b"], env["n"]),
+                            (0, 0, a, b, n)
+                        );
+                        n_runs += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(n_runs > 10_000, "{n_runs}");
+}
+
+/// Stepped funnel before an in-place loop (`Role::Power` lost at loop top)
+/// and pure sum funnel inside the loop lift and run on `recant_mir::interp`.
+#[test]
+fn a_funnel_shift_by_a_value_before_and_in_an_in_place_loop_runs() {
+    let ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @funnel_loop(i32 noundef %0, i32 noundef %1, i32 noundef %n) unnamed_addr {
+start:
+  %p = tail call i32 @llvm.fshr.i32(i32 %0, i32 %1, i32 %n)
+  br label %bb1
+bb1:
+  %i = phi i32 [ 0, %start ], [ %i1, %bb1 ]
+  %b = phi i32 [ %1, %start ], [ %b1, %bb1 ]
+  %a = phi i32 [ %p, %start ], [ %a1, %bb1 ]
+  %s = tail call i32 @llvm.fshl.i32(i32 %b, i32 %n, i32 %b)
+  %a1 = add i32 %a, %s
+  %b1 = xor i32 %b, -1640531527
+  %i1 = add nuw i32 %i, 1
+  %c1 = icmp ult i32 %a1, %b1
+  %c2 = icmp ult i32 %i1, %n
+  %c = and i1 %c2, %c1
+  br i1 %c, label %bb1, label %bb9
+bb9:
+  %r = xor i32 %a1, %b1
+  %r1 = xor i32 %r, %i1
+  ret i32 %r1
+}
+"#;
+    let l = recant_lift::lift(ir, "funnel_loop").expect("lifts");
+    assert!(l.unrolled.is_empty() && l.headers.len() == 1);
+    let power = l
+        .roles
+        .iter()
+        .position(|r| *r == Role::Power)
+        .expect("2^k word");
+    assert_ne!(l.headers[0].holds[l.inputs.len() + 1 + power], Holds::Zero);
+    let c = l.checked().expect("checked");
+    for (a0, b0, n) in [(0x1234_5678, 0x9abc_def0, 5), (0, u32::MAX, 0), (9, 3, 37)] {
+        let end = recant_mir::interp::run(
+            &c,
+            recant_mir::ir::Dir::Forward,
+            recant_lift::FUEL,
+            64,
+            &l.store(&[a0, b0, n]),
+        )
+        .expect("runs");
+        let (mut a, mut b, mut i) = (ref_funnel(Intrinsic::Fshr, 32, a0, b0, n), b0, 0u32);
+        let want = loop {
+            a = a.wrapping_add(ref_funnel(Intrinsic::Fshl, 32, b, n, b));
+            b ^= 0x9e37_79b9;
+            i = i.wrapping_add(1);
+            if !(a < b && i < n) {
+                break a ^ b ^ i;
+            }
+        };
+        assert_eq!(end[l.out()], want);
     }
 }

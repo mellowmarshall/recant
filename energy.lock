@@ -19,17 +19,17 @@ crates/recant-lift-kernels/src/lib.rs@kernels::crc32_step main 11 0 19 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32_step_set main 9 0 15 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_branches main 19 0 31 0 0 9
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_compare main 31 0 71 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_funnel main 9 0 203 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_inplace main 15 0 207 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_funnel main 17 0 25 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_inplace main 23 0 29 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_join_loop main 34359738397 0 8589934627 0 0 17179869190
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_loop main 42949672969 0 25769803787 0 0 17179869186
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops main 68719476765 0 17179869213 0 0 34359738381 contract 34359738453 0 8589934635 0 0 17179869225
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_minmax main 25 0 71 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_narrow main 37 0 151 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_narrow main 41 0 65 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_sext main 9 0 11 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_shift8 main 31 0 37 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_signed main 71 0 139 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_unsigned main 35 0 441 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_unsigned main 49 0 85 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::q16::wrap_angle main 773 0 973 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr main 12 0 8 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_a main 15 0 11 0 0 1
@@ -80,7 +80,7 @@ crates/recant-lift-suite/src/lib.rs@suite::compare::cmp3 main 3 0 17 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::doz main 7 0 17 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::in_bounds main 9 0 11 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::in_bounds_direct main 9 0 23 0 0 1
-crates/recant-lift-suite/src/lib.rs@suite::compare::is_pow2 main 7 0 69 0 0 1
+crates/recant-lift-suite/src/lib.rs@suite::compare::is_pow2 main 5 0 9 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::le_signed main 17 0 23 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::max_doz main 3 0 15 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::sign main 9 0 13 0 0 1

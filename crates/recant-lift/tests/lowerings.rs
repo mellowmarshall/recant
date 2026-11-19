@@ -224,3 +224,121 @@ fn bit_and_minmax_lowerings_agree_with_the_reference_at_narrow_widths() {
         }
     }
 }
+
+/// `ops::ctpop_cmp` agrees with `count_ones() == 1` and `< 2` at every
+/// width in [`WIDTHS`], and `recant_lift::lift` fuses single-use adjacent
+/// `ctpop` + `icmp eq 1` / `icmp ult 2` while leaving every non-matching
+/// shape unfused.
+#[test]
+fn ctpop_cmp_lowerings_and_fusions_agree_with_the_reference() {
+    for w in WIDTHS {
+        for &x in &words(w) {
+            for (eq1, want) in [(true, x.count_ones() == 1), (false, x.count_ones() < 2)] {
+                for a in [var(0), konst(x)] {
+                    let got = eval(&mir(&ops::ctpop_cmp(eq1, &a)), x, 0);
+                    assert_eq!(got, u32::from(want), "ctpop_cmp({eq1}) at i{w}: {x:#x}");
+                }
+            }
+        }
+    }
+    let dl = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#;
+    for w in [8u32, 16, 32] {
+        for (pred, rhs, rule) in [("eq", 1, "ctpop.eq1"), ("ult", 2, "ctpop.ult2")] {
+            let ir = format!(
+                "{dl}\ndefine noundef i32 @f(i{w} noundef %x) {{\nstart:\n  %p = tail call i{w} @llvm.ctpop.i{w}(i{w} %x)\n  %q = icmp {pred} i{w} %p, {rhs}\n  %out = zext i1 %q to i32\n  ret i32 %out\n}}\n"
+            );
+            let l = recant_lift::lift(&ir, "f").expect("lifts");
+            assert_eq!((l.rules["p"], l.rules["q"]), (rule, rule));
+            assert!(!l.values.contains_key("p") && l.values.contains_key("q"));
+            assert_eq!(l.roles[0], recant_lift::walk::Role::Value);
+            assert_eq!(l.stats.compute, 2);
+            assert_eq!(
+                l.program.procs[0].body[0].span,
+                recant_lift::position::Positions::of(&ir).line(5),
+            );
+            let c = l.checked().expect("checked");
+            for x in [0u32, 1, 2, 3, 4, (1u32 << (w - 1)), mask(w)] {
+                let x = x & mask(w);
+                let end = recant_mir::interp::run(
+                    &c,
+                    recant_mir::ir::Dir::Forward,
+                    recant_lift::FUEL,
+                    16,
+                    &l.store(&[x]),
+                )
+                .expect("runs");
+                let want = if pred == "eq" {
+                    x.count_ones() == 1
+                } else {
+                    x.count_ones() < 2
+                };
+                assert_eq!(end[l.out()], u32::from(want), "{rule} i{w} {x:#x}");
+            }
+        }
+    }
+    // Constant operand to ctpop still fuses cleanly.
+    let ir_const = format!(
+        "{dl}\ndefine noundef i32 @f() {{\nstart:\n  %p = tail call i8 @llvm.ctpop.i8(i8 4)\n  %q = icmp eq i8 %p, 1\n  %out = zext i1 %q to i32\n  ret i32 %out\n}}\n"
+    );
+    let lc = recant_lift::lift(&ir_const, "f").expect("lifts const");
+    assert_eq!((lc.rules["p"], lc.rules["q"]), ("ctpop.eq1", "ctpop.eq1"));
+    // Non-fusing near misses: wrong constant, wrong predicate, non-const RHS,
+    // commuted constant, separated pair, other intrinsic, second use, and width mismatch.
+    let unfused = [
+        (
+            "eq 0",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp eq i8 %p, 0\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "eq 2",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp eq i8 %p, 2\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "ult 1",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp ult i8 %p, 1\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "ult 3",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp ult i8 %p, 3\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "ule 1",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp ule i8 %p, 1\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "var rhs",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp eq i8 %p, %x\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "commuted",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp eq i8 1, %p\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "other lhs",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp eq i8 %x, 1\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "other lhs 1 use",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp eq i8 %x, 1\n  %u = zext i1 %q to i8\n  %r = xor i8 %p, %u\n  %o = icmp eq i8 %r, 0\n  %out = zext i1 %o to i32\n  ret i32 %out\n",
+        ),
+        (
+            "separated",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %m = xor i8 %x, 1\n  %q = icmp eq i8 %p, 1\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "bitreverse",
+            "  %p = tail call i8 @llvm.bitreverse.i8(i8 %x)\n  %q = icmp eq i8 %p, 1\n  %out = zext i1 %q to i32\n  ret i32 %out\n",
+        ),
+        (
+            "used twice",
+            "  %p = tail call i8 @llvm.ctpop.i8(i8 %x)\n  %q = icmp eq i8 %p, 1\n  %u = zext i1 %q to i8\n  %r = xor i8 %p, %u\n  %o = icmp eq i8 %r, 0\n  %out = zext i1 %o to i32\n  ret i32 %out\n",
+        ),
+    ];
+    for (tag, body) in unfused {
+        let ir = format!("{dl}\ndefine noundef i32 @f(i8 noundef %x) {{\nstart:\n{body}}}\n");
+        let l = recant_lift::lift(&ir, "f").unwrap_or_else(|e| panic!("{tag}: {e}"));
+        assert_ne!(l.rules["p"], "ctpop.eq1", "{tag}");
+        assert_ne!(l.rules["p"], "ctpop.ult2", "{tag}");
+        assert!(l.values.contains_key("p"), "{tag}");
+    }
+}

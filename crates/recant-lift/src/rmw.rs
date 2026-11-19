@@ -30,7 +30,7 @@
 //! recant-smt's `lift_rmw` reads the form apart and proves each instance.
 
 use crate::error::Error;
-use crate::llvm::{Bin, Function, Op, Operand, Term};
+use crate::llvm::{Bin, Function, Inst, Intrinsic, Op, Operand, Pred, Term};
 use crate::walk::{Role, Walk};
 use recant_syntax::ast::Stmt;
 
@@ -125,4 +125,45 @@ impl Walk<'_> {
         }
         Ok(crate::rules::rmw(r.w, &h, a, &c))
     }
+}
+
+/// A single-use `llvm.ctpop` immediately compared by `icmp eq 1`
+/// (`ctpop.eq1`) or `icmp ult 2` (`ctpop.ult2`, #608).
+pub(crate) struct CtpopCmp<'f> {
+    pub(crate) eq1: bool,
+    pub(crate) rule: &'static str,
+    pub(crate) x: &'f Operand,
+    pub(crate) pop: &'f str,
+    pub(crate) cmp: &'f Inst,
+}
+
+/// The `ctpop` + `icmp` pair starting at instruction `i` of block `b` of
+/// `f`, when `%p = llvm.ctpop(x)` has no other use in `f` and `i + 1` is
+/// `icmp eq %p, 1` or `icmp ult %p, 2`.
+pub(crate) fn ctpop_cmp(f: &Function, b: usize, i: usize) -> Option<CtpopCmp<'_>> {
+    let [pop, cmp] = f.blocks[b].insts.get(i..i + 2)? else {
+        return None;
+    };
+    let Op::Intrinsic(Intrinsic::Ctpop, args) = &pop.op else {
+        return None;
+    };
+    let [x] = args.as_slice() else {
+        return None;
+    };
+    let Op::Icmp(pred, a, Operand::Const(k)) = &cmp.op else {
+        return None;
+    };
+    let (eq1, rule) = match (*pred, *k) {
+        (Pred::Eq, 1) => (true, "ctpop.eq1"),
+        (Pred::Ult, 2) => (false, "ctpop.ult2"),
+        _ => return None,
+    };
+    let same = *a == Operand::Local(pop.name.clone());
+    (same && uses(f, &pop.name) == 1).then_some(CtpopCmp {
+        eq1,
+        rule,
+        x,
+        pop: &pop.name,
+        cmp,
+    })
 }

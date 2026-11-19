@@ -21,7 +21,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::Instant;
 
-const PRODS_DBG0: [&str; 8] = [
+const PRODS_DBG0: [&str; 9] = [
     "define",
     "memcpy",
     "alloca",
@@ -30,6 +30,7 @@ const PRODS_DBG0: [&str; 8] = [
     "m:attributes",
     "m:declare",
     "m:global",
+    "m:meta",
 ];
 
 struct Fun {
@@ -113,75 +114,6 @@ fn taken(ir: &str) -> Vec<(String, Vec<(String, u32)>)> {
         }
     }
     out
-}
-
-fn owner(lines: &[&str], l: &str, funs: &[Fun], fs: &BTreeSet<usize>) -> String {
-    let callee = |d: &str| {
-        if d.contains("@llvm.") {
-            "intrinsic"
-        } else if d.contains("@rust_eh_personality(") {
-            "personality"
-        } else {
-            "panic-callee"
-        }
-    };
-    if l.starts_with("declare ") {
-        return callee(l).to_string();
-    }
-    if let Some(r) = l.strip_prefix("attributes ") {
-        let g = r.split(' ').next().unwrap_or("");
-        let mut k: BTreeSet<&str> = BTreeSet::new();
-        for d in lines.iter().filter(|d| d.starts_with("declare ")) {
-            let tail = d.rsplit(')').next().unwrap_or("");
-            if tail.split(' ').any(|w| w == g) {
-                k.insert(callee(d));
-            }
-        }
-        let has_g = |x: &str| {
-            x.rsplit(')')
-                .next()
-                .unwrap_or("")
-                .split(' ')
-                .any(|w| w == g)
-        };
-        for &fi in fs {
-            let (start, end) = funs[fi].span;
-            if has_g(lines[start]) {
-                k.insert("define");
-            }
-            if lines[start + 1..=end]
-                .iter()
-                .any(|x| aimed_edits::production(x) == "panic" && has_g(x))
-            {
-                k.insert("panic-call");
-            }
-        }
-        return format!("of {}", k.into_iter().collect::<Vec<_>>().join("+"));
-    }
-    if l.starts_with('@') {
-        let name = l.split(' ').next().unwrap_or("");
-        let mut k: BTreeSet<&str> = BTreeSet::new();
-        for &fi in fs {
-            let (start, end) = funs[fi].span;
-            for x in &lines[start..=end] {
-                if x.contains(&format!("{name},"))
-                    || x.contains(&format!("{name})"))
-                    || x.ends_with(name)
-                {
-                    k.insert(match aimed_edits::production(x) {
-                        "getelementptr" | "memcpy" => "table",
-                        "panic" => "panic-argument",
-                        _ => "other",
-                    });
-                }
-            }
-        }
-        if k.is_empty() {
-            k.insert("via another global");
-        }
-        return k.into_iter().collect::<Vec<_>>().join("+");
-    }
-    String::new()
 }
 
 fn llvm_as(
@@ -342,24 +274,28 @@ pub fn check(tools: &(PathBuf, PathBuf)) {
                     with_meta: *with_meta,
                 }));
             }
-            if !*with_meta {
-                for ml in small.lines() {
-                    let p = aimed_edits::production(ml);
-                    if !p.starts_with("m:") || p == "m:datalayout" {
-                        continue;
-                    }
-                    if let Some(k) = lines.iter().position(|x| *x == ml) {
-                        dep_lines.entry(k).or_default().insert(fi);
-                    }
+            for ml in small.lines() {
+                let p = aimed_edits::production(ml);
+                let keep = if *with_meta {
+                    p == "m:meta"
+                } else {
+                    p.starts_with("m:") && p != "m:datalayout"
+                };
+                if keep && let Some(k) = lines.iter().position(|x| *x == ml) {
+                    dep_lines.entry(k).or_default().insert(fi);
                 }
             }
         }
-        for (k, fs) in dep_lines {
+        let spans: Vec<(usize, usize)> = funs.iter().map(|f| f.span).collect();
+        for (di, (k, fs)) in dep_lines.into_iter().enumerate() {
+            if *with_meta && !di.is_multiple_of(dbg_stride) {
+                continue;
+            }
             let p = aimed_edits::production(lines[k]);
             if !PRODS_DBG0.contains(&p) {
                 continue;
             }
-            let sub = owner(lines, lines[k], &funs, &fs);
+            let sub = aimed_known::owner(lines, lines[k], &spans, &fs);
             for ed in aimed_known::module_line(lines[k], &groups) {
                 jobs.push(Job {
                     module: mi,
@@ -367,7 +303,7 @@ pub fn check(tools: &(PathBuf, PathBuf)) {
                     prod: format!("{p}:{sub}"),
                     ed,
                     syms: fs.iter().copied().collect(),
-                    with_meta: false,
+                    with_meta: *with_meta,
                 });
             }
         }

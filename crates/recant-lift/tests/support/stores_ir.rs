@@ -87,6 +87,7 @@ pub fn scoped_ir() -> String {
             "store i32 %y, ptr %p, align 4",
             "store i32 %y, ptr %p, align 4, !alias.scope !3",
         )
+        + "!1 = distinct !{!1}\n!2 = distinct !{!2, !1}\n!3 = !{!2}\n"
 }
 
 /// `t[i & 7] = v + u[0]` (`add nuw` with `nuw`, so poison when it wraps),

@@ -13,6 +13,12 @@
 mod aimed_decl_ir;
 #[path = "support/aimed_ir.rs"]
 mod aimed_ir;
+#[path = "support/aimed_meta_di_ir.rs"]
+mod aimed_meta_di_ir;
+#[path = "support/aimed_meta_ir.rs"]
+mod aimed_meta_ir;
+#[path = "support/aimed_meta_nodes_ir.rs"]
+mod aimed_meta_nodes_ir;
 #[path = "support/edit.rs"]
 mod edit;
 #[path = "support/grammar_ir.rs"]
@@ -236,6 +242,8 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
     for (k, ok) in aimed_ir::agreements(ir, dbg)
         .into_iter()
         .chain(aimed_decl_ir::agreements(ir))
+        .chain(aimed_meta_ir::agreements(ir))
+        .chain(aimed_meta_di_ir::agreements_dbg(dbg))
         .enumerate()
     {
         assert_eq!(
@@ -284,4 +292,72 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
     }
     assert!(dwrong.is_empty(), "{dwrong:#?}");
     assert_eq!((dtaken, drejected), (19, 20));
+    const META_READS: [&str; 30] = [
+        "global: private local_unnamed_addr table global (#598)",
+        "define: disallowed !range !42 on define (#594)",
+        "define: duplicate !guid on define (#594)",
+        "define: out-of-order !guid before !dbg on define (#594)",
+        "global: disallowed !range !42 on panic message global (#594)",
+        "global: duplicate !guid on table global (#594)",
+        "global: out-of-order !guid before !dbg on table global (#594)",
+        "body: disallowed , !range on load (#594)",
+        "body: duplicate , !noundef on load (#594)",
+        "body: out-of-order , !noundef before !alias.scope on load (#594)",
+        "define: !guid points to i32 instead of i64 (#594)",
+        "define: !dbg points to non-distinct !DISubprogram (#594)",
+        "global: !dbg points to !DIFile instead of !DIGlobalVariableExpression (#594)",
+        "body: !llvm.loop on load (#594)",
+        "body: !llvm.loop non-distinct tuple (#594)",
+        "body: !llvm.loop wrong self reference (#594)",
+        "body: !alias.scope on binary add (#594)",
+        "body: alias scope missing distinct (#594)",
+        "body: alias domain missing distinct (#594)",
+        "di_var: out-of-order file before scope (#594)",
+        "di_var: missing required field file (#594)",
+        "di_var: missing required field line (#594)",
+        "di_var: missing required field type (#594)",
+        "di_var: scope points to !DIFile (#594)",
+        "di_var: file points to !DISubprogram (#594)",
+        "di_var: type points to !DIFile (#594)",
+        "di_loc: missing required field line (#594)",
+        "di_loc: scope points to !DIFile (#594)",
+        "di_loc: inlinedAt points to !DISubprogram (#594)",
+        "f2_global: !DIGlobalVariableExpression var pointing to tuple (#594)",
+    ];
+    let (mut mtaken, mut mrejected, mut mwrong) = (0, 0, Vec::new());
+    for (k, nm) in aimed_meta_ir::near_misses(ir)
+        .into_iter()
+        .chain(aimed_meta_di_ir::near_misses_dbg(dbg))
+        .chain(aimed_meta_nodes_ir::near_misses(ir))
+        .chain(aimed_meta_nodes_ir::near_misses_dbg(dbg))
+        .enumerate()
+    {
+        // `llvm-as` 23.1.1 loops without terminating on a cyclic `inlinedAt` chain.
+        if nm.what == aimed_meta_di_ir::CYCLIC_LOC_WHAT {
+            continue;
+        }
+        let verdict = reads(tool, &nm.ir, &format!("aimed-meta-{k}"));
+        let expect_read = META_READS.contains(&nm.what);
+        println!("meta: {}\t{:?}", nm.what, verdict);
+        if verdict.is_ok() != expect_read {
+            mwrong.push(format!("{}: LLVM {:?} it", nm.what, verdict));
+        }
+        mtaken += usize::from(verdict.is_ok());
+        mrejected += usize::from(verdict.is_err());
+    }
+    assert!(mwrong.is_empty(), "{mwrong:#?}");
+    assert_eq!((mtaken, mrejected), (30, 203));
+    for (k, ok) in aimed_meta_ir::agreements(ir)
+        .into_iter()
+        .chain(aimed_meta_di_ir::agreements_dbg(dbg))
+        .chain(aimed_meta_nodes_ir::agreements_dbg(dbg))
+        .enumerate()
+    {
+        assert_eq!(
+            reads(tool, &ok.ir, &format!("aimed-meta-ok-{k}")),
+            Ok(()),
+            "{}",
+            ok.what
+        );
+    }
 }

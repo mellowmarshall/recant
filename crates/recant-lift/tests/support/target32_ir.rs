@@ -70,11 +70,38 @@ const RV32_LAYOUT: &str = "e-m:e-p:32:32-i64:64-n32-S128";
 /// Each function of `ir` in a module of its own (the scan's): the target
 /// lines, every global, the function, every `declare` and attribute
 /// group, each line rustc's, in LLVM's order.
+fn bang_nums(s: &str) -> Vec<&str> {
+    let (b, mut q, mut i, mut out) = (s.as_bytes(), false, 0, Vec::new());
+    while i < b.len() {
+        if b[i] == b'"' {
+            q = !q;
+        } else if !q && b[i] == b';' {
+            break;
+        } else if !q && b[i] == b'!' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            let n = b[i + 1..].iter().take_while(|x| x.is_ascii_digit()).count();
+            out.push(&s[i + 1..i + 1 + n]);
+            i += n;
+        }
+        i += 1;
+    }
+    out
+}
+
 pub fn small_modules(ir: &str) -> Vec<(String, String)> {
     let starts = |l: &str, w: &[&str]| w.iter().any(|x| l.starts_with(x));
     let pick = |w: &[&str]| -> Vec<&str> { ir.lines().filter(|l| starts(l, w)).collect() };
     let (head, globals) = (pick(&["source_filename", "target "]), pick(&["@"]));
     let tail = pick(&["declare ", "attributes "]);
+    let defs: std::collections::BTreeMap<&str, (usize, &str)> = ir
+        .lines()
+        .filter(|l| l.starts_with('!'))
+        .enumerate()
+        .filter_map(|(i, l)| {
+            l.split_once('=')
+                .and_then(|(h, _)| Some((h.trim().strip_prefix('!')?, (i, l))))
+        })
+        .filter(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .collect();
     let mut out = Vec::new();
     let mut body: Option<(String, Vec<&str>)> = None;
     for l in ir.lines() {
@@ -85,7 +112,26 @@ pub fn small_modules(ir: &str) -> Vec<(String, String)> {
         if let Some((sym, lines)) = body.as_mut() {
             lines.push(l);
             if l == "}" {
-                let parts = [head.clone(), globals.clone(), lines.clone(), tail.clone()];
+                let mut stack: Vec<&str> = globals
+                    .iter()
+                    .chain(lines.iter())
+                    .flat_map(|x| bang_nums(x))
+                    .collect();
+                let (mut seen, mut keep) = (
+                    std::collections::BTreeSet::new(),
+                    std::collections::BTreeMap::new(),
+                );
+                while let Some(id) = stack.pop() {
+                    if seen.insert(id)
+                        && let Some(&(ord, ml)) = defs.get(id)
+                    {
+                        keep.insert(ord, ml);
+                        stack.extend(bang_nums(ml));
+                    }
+                }
+                let mut mtail = tail.clone();
+                mtail.extend(keep.into_values());
+                let parts = [head.clone(), globals.clone(), lines.clone(), mtail];
                 out.push((sym.clone(), parts.map(|p| p.join("\n")).join("\n\n") + "\n"));
                 body = None;
             }

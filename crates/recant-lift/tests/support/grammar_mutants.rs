@@ -175,10 +175,71 @@ pub fn small(ir: &str, sym: &str) -> (String, usize) {
     // each line once (two `declare`s or `define` may name one attribute group)
     let mut seen = std::collections::HashSet::new();
     module.retain(|l| seen.insert(*l));
+    let meta_defs: std::collections::BTreeMap<&str, (usize, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with('!'))
+        .filter_map(|(k, l)| {
+            let (h, _) = meta_uncommented(l).split_once('=')?;
+            let id = h.trim_end().strip_prefix('!')?;
+            (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some((id, (k, *l)))
+        })
+        .collect();
+    let mut work: Vec<&str> = module
+        .iter()
+        .chain(body.iter())
+        .flat_map(|l| meta_refs(meta_uncommented(l)))
+        .collect();
+    let mut reached = std::collections::BTreeSet::new();
+    let mut visited = std::collections::HashSet::new();
+    while let Some(id) = work.pop() {
+        if visited.insert(id)
+            && let Some(&(k, def)) = meta_defs.get(id)
+        {
+            reached.insert(k);
+            work.extend(meta_refs(meta_uncommented(def)));
+        }
+    }
     module.push("");
     let at = module.len();
     module.extend(body);
+    for k in reached {
+        module.push(lines[k]);
+    }
     (module.join("\n") + "\n", at)
+}
+
+fn meta_uncommented(raw: &str) -> &str {
+    let mut q = false;
+    for (i, b) in raw.bytes().enumerate() {
+        if b == b'"' {
+            q = !q;
+        } else if !q && b == b';' {
+            return &raw[..i];
+        }
+    }
+    raw
+}
+
+fn meta_refs(code: &str) -> Vec<&str> {
+    let b = code.as_bytes();
+    let (mut out, mut q, mut i) = (Vec::new(), false, 0usize);
+    while i < b.len() {
+        if b[i] == b'"' {
+            q = !q;
+            i += 1;
+        } else if !q && b[i] == b'!' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            let n = b[i + 1..].iter().take_while(|x| x.is_ascii_digit()).count();
+            let after = b.get(i + 1 + n).copied();
+            if !after.is_some_and(|x| x.is_ascii_alphanumeric() || b"-$._\"".contains(&x)) {
+                out.push(&code[i + 1..i + 1 + n]);
+            }
+            i += 1 + n;
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 /// The line mutants of the function at module line `at` of `module` (to

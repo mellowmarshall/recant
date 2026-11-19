@@ -49,6 +49,9 @@ pub fn production(l: &str) -> &'static str {
         if l.starts_with("target datalayout") {
             return "m:datalayout";
         }
+        if l.starts_with('!') {
+            return "m:meta";
+        }
         return "?top";
     }
     if t.starts_with("#dbg_") {
@@ -444,6 +447,20 @@ pub fn define(l: &str, groups: &[String]) -> Vec<Ed> {
                 head,
                 &ps,
                 &tail.replacen(g.as_str(), &format!("noreturn {g}"), 1),
+            ),
+        ));
+    }
+    if let Some(p) = tail.find("!guid !") {
+        out.push(ed(
+            "tail:guid->missing",
+            rebuild(head, &ps, &format!("{}!guid !99999999 {{", &tail[..p])),
+        ));
+        out.push(ed(
+            "tail:dbg->missing",
+            rebuild(
+                head,
+                &ps,
+                &format!("{}!dbg !99999999 {}", &tail[..p], &tail[p..]),
             ),
         ));
     }

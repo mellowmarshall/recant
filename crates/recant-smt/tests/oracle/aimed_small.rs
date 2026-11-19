@@ -181,6 +181,7 @@ pub(super) struct ModIndex<'a> {
     pub by_at: BTreeMap<String, Vec<usize>>,
     pub by_group: BTreeMap<String, Vec<usize>>,
     pub by_meta: BTreeMap<String, usize>,
+    pub meta_children: BTreeMap<usize, Vec<usize>>,
 }
 
 pub(super) fn index_module(ir: &str) -> ModIndex<'_> {
@@ -209,20 +210,33 @@ pub(super) fn index_module(ir: &str) -> ModIndex<'_> {
             if let Some(g) = rest.split(' ').next().filter(|g| g.starts_with('#')) {
                 by_group.entry(g.to_string()).or_default().push(k);
             }
-        } else if let Some(rest) = l.strip_prefix('!')
-            && let Some((n, _)) = rest.split_once(" = ")
+        } else if l.starts_with('!')
+            && let Some((h, rhs)) = meta_code(l).split_once('=')
+            && let Some(n) = h.trim_end().strip_prefix('!')
             && !n.is_empty()
             && n.bytes().all(|b| b.is_ascii_digit())
         {
             by_meta.insert(n.to_string(), k);
+            let _ = rhs;
         }
     }
+    let meta_children: BTreeMap<usize, Vec<usize>> = by_meta
+        .values()
+        .map(|&mk| {
+            let refs = meta_refs(meta_code(lines[mk]))
+                .into_iter()
+                .filter_map(|r| by_meta.get(r).copied())
+                .collect();
+            (mk, refs)
+        })
+        .collect();
     ModIndex {
         lines,
         datalayout,
         by_at,
         by_group,
         by_meta,
+        meta_children,
     }
 }
 
@@ -282,11 +296,14 @@ pub(super) fn small_from(
             }
         }
     }
+    let _ = with_meta;
     let mut seen: HashSet<&str> = HashSet::new();
+    let mut kept_headers: Vec<&str> = Vec::new();
     let mut out = String::new();
     for k in header_idx {
         let l = line_at(k);
         if seen.insert(l) {
+            kept_headers.push(l);
             out.push_str(l);
             out.push('\n');
         }
@@ -296,23 +313,63 @@ pub(super) fn small_from(
         out.push_str(line_at(k));
         out.push('\n');
     }
-    if with_meta {
-        let mut meta_idx: BTreeSet<usize> = BTreeSet::new();
-        for k in span.0..=span.1 {
-            let l = line_at(k);
-            if l.trim_start().starts_with("#dbg_") {
-                for t in l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '!')) {
-                    if let Some(n) = t.strip_prefix('!')
-                        && let Some(&mk) = idx.by_meta.get(n)
-                    {
-                        meta_idx.insert(mk);
-                    }
-                }
+    let edited_line = edit.map(|(ek, _, _)| ek);
+    let mut work: Vec<usize> = kept_headers
+        .iter()
+        .copied()
+        .chain((span.0..=span.1).map(&line_at))
+        .flat_map(|l| meta_refs(meta_code(l)))
+        .filter_map(|r| idx.by_meta.get(r).copied())
+        .collect();
+    let mut meta_idx: BTreeSet<usize> = BTreeSet::new();
+    while let Some(mk) = work.pop() {
+        if meta_idx.insert(mk) {
+            if edited_line == Some(mk) {
+                work.extend(
+                    meta_refs(meta_code(line_at(mk)))
+                        .into_iter()
+                        .filter_map(|r| idx.by_meta.get(r).copied()),
+                );
+            } else if let Some(ch) = idx.meta_children.get(&mk) {
+                work.extend(ch.iter().copied());
             }
         }
-        for mk in meta_idx {
-            out.push_str(line_at(mk));
-            out.push('\n');
+    }
+    for mk in meta_idx {
+        out.push_str(line_at(mk));
+        out.push('\n');
+    }
+    out
+}
+
+fn meta_code(raw: &str) -> &str {
+    let mut q = false;
+    for (i, b) in raw.bytes().enumerate() {
+        if b == b'"' {
+            q = !q;
+        } else if !q && b == b';' {
+            return &raw[..i];
+        }
+    }
+    raw
+}
+
+fn meta_refs(code: &str) -> Vec<&str> {
+    let b = code.as_bytes();
+    let (mut out, mut q, mut i) = (Vec::new(), false, 0usize);
+    while i < b.len() {
+        if b[i] == b'"' {
+            q = !q;
+            i += 1;
+        } else if !q && b[i] == b'!' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            let n = b[i + 1..].iter().take_while(|x| x.is_ascii_digit()).count();
+            let after = b.get(i + 1 + n).copied();
+            if !after.is_some_and(|x| x.is_ascii_alphanumeric() || b"-$._\"".contains(&x)) {
+                out.push(&code[i + 1..i + 1 + n]);
+            }
+            i += 1 + n;
+        } else {
+            i += 1;
         }
     }
     out

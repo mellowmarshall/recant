@@ -448,11 +448,11 @@ fn listed_name_and_prove_cases_route_rv32im_claims_to_their_plans() {
         &ops_back,
         &terms,
         &[
-            (&pm.query, RLIM, "sat\n"),
-            (&p0.query, RLIM, "sat\nunsat\n"),
-            (&p1.query, RLIM, "sat\nunsat\n"),
-            (&p2.query, RLIM, "sat\nunsat\n"),
-            (&p3.query, RLIM, "sat\nunsat\n"),
+            (&pm.query, LONG_RLIMIT, "sat\n"),
+            (&p0.query, LONG_RLIMIT, "sat\nunsat\n"),
+            (&p1.query, LONG_RLIMIT, "sat\nunsat\n"),
+            (&p2.query, LONG_RLIMIT, "sat\nunsat\n"),
+            (&p3.query, LONG_RLIMIT, "sat\nunsat\n"),
         ],
         "route-by-parts",
     );

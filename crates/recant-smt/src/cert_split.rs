@@ -501,6 +501,18 @@ pub fn prove_by_cases_in(
     terms: &[String],
     rlimit: u64,
 ) -> Result<(Verdict, Vec<Verdict>), String> {
+    prove_by_cases_first_in(z3, cache, cert, terms, rlimit, First::Exact)
+}
+
+/// [`prove_by_cases_in`], each part tried with `first` first.
+pub fn prove_by_cases_first_in(
+    z3: &Z3,
+    cache: &Cache,
+    cert: &Certificate,
+    terms: &[String],
+    rlimit: u64,
+    first: First,
+) -> Result<(Verdict, Vec<Verdict>), String> {
     let parts = Parts::by_cases(cert, terms)
         .ok_or_else(|| format!("{}: not a claim by parts", cert.name))?;
     let (time, spent) = match crate::cert::lemmas(z3, cache, cert, rlimit)? {
@@ -536,7 +548,7 @@ pub fn prove_by_cases_in(
     let asked = frame.close();
     let indices: Vec<usize> = (0..parts.claims.len()).collect();
     let got = crate::cert_par::each(&indices, |&i| {
-        prove_first(z3, cache, &parts.bare(i), rlimit, First::Exact).map(trim)
+        prove_first(z3, cache, &parts.bare(i), rlimit, first).map(trim)
     });
     let mut vs = vec![v0];
     for v in got {

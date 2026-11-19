@@ -269,6 +269,11 @@ fn build(r: &Rule, i: &Inst, kind: Kind) -> Result<Certificate, String> {
             want[at(0)] = start[at(1)].term();
             want[at(1)] = start[at(0)].term();
         }
+        Meaning::Cswap => {
+            let nz = not(&eq(&start[at(2)].term(), &Val::C(0).term()));
+            want[at(0)] = crate::smtlib::ite(&nz, &start[at(1)].term(), &start[at(0)].term());
+            want[at(1)] = crate::smtlib::ite(&nz, &start[at(0)].term(), &start[at(1)].term());
+        }
         Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_) => {
             return Err(format!("rule {}: a memory or flag rule", r.name));
         }

@@ -71,7 +71,18 @@ fn check_bank_lock(cycles: usize, steps_per: usize, update_cycles: usize) {
         a.eta()
     );
     assert!(a.ballast > 0.0 && with.enable > 0.0, "the ballast switches");
-    assert!(a.recovered < a.delivered && a.delivered - a.recovered > a.cell * 0.99);
+    // First-order boundary stored-energy approximation for the data load
+    // capacitor between its initial mean-trim value and the final cycle's
+    // class (assuming the data capacitor starts at `vdd` at `θ = 0`, yielding
+    // `net/cell = 0.9995` at 512 cycles and `0.99976` at 2048 cycles, within ±1%).
+    let mean_data = data.iter().sum::<f64>() / data.len() as f64;
+    let boundary = 0.5 * (data[cycles - 1] - mean_data) * pick.vdd.powi(2);
+    let net = a.delivered - a.recovered - boundary;
+    assert!(
+        a.recovered < a.delivered && net > a.cell * 0.99 && net < a.cell * 1.01,
+        "net/cell={} {a:?}",
+        net / a.cell
+    );
     // without: lock is lost at once, and the fundamental's amplitude follows
     // the trace's load changes (a larger load, a smaller swing)
     assert!(without.first_unlock.is_some_and(|c| c < 8), "{without:?}");

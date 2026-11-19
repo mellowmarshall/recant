@@ -313,7 +313,7 @@ fn json_schema() {
         "\"tier\":\"B\"",
         "\"sites\":[{\"line\":",
         "\"text\":\"until x0 == x2\",\"rust\":null,\"kind\":\"loop control\",\"counts\":{",
-        "\"cost\":[{\"eta\":0.9468,\"ratio\":[",
+        "\"cost\":[{\"eta\":0.9464,\"ratio\":[",
         "\"share\":",
     ];
     let mut at = 0;

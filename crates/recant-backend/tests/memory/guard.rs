@@ -271,3 +271,36 @@ fn what_the_slice_does_not_cover_is_refused() {
     assert!(matches!(big, Err(Error::TooMuchMemory { .. })), "{big:?}");
     assert!(refused("x a\nprocedure main\n  x <=> m[a]", MAX_BASE).is_ok());
 }
+
+/// `CSWAP` select and 1-temp `rotl=` stop with `Stop::Parked` on parked
+/// operands in both `Dir::Forward` and `Dir::Backward`.
+#[test]
+fn cswap_select_and_rotv_respect_parked_operands() {
+    for (name, src) in [
+        (
+            "cswap park a",
+            "a b d\nprocedure main\n  park a;\n  d ^= b ^ ((a < b) * (a ^ b));\n  wake a",
+        ),
+        (
+            "cswap park d",
+            "a b d\nprocedure main\n  park d;\n  d ^= b ^ ((a < b) * (a ^ b));\n  wake d",
+        ),
+    ] {
+        let m = module(name, src);
+        let b = build(name, &m, 0);
+        assert!(b.p.asm.contains("CSWAP "), "expected CSWAP:\n{}", b.p.asm);
+        let s = State::flat(3, &[3, 9, 5]).expect("a store");
+        for dir in [Dir::Forward, Dir::Backward] {
+            assert_eq!(b.agrees(&s, dir), Err(Stop::Parked), "{name} {dir:?}");
+        }
+    }
+
+    let src2 = "a b d\nprocedure main\n  park d;\n  d rotl= a;\n  wake d";
+    let m2 = module("rotv park d", src2);
+    let b2 = build("rotv park d", &m2, 0);
+    assert!(b2.p.asm.contains("BGTZ "), "expected BGTZ:\n{}", b2.p.asm);
+    let s2 = State::flat(3, &[0, 9, 5]).expect("a store");
+    for dir in [Dir::Forward, Dir::Backward] {
+        assert_eq!(b2.agrees(&s2, dir), Err(Stop::Parked), "rotv {dir:?}");
+    }
+}

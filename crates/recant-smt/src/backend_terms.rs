@@ -128,10 +128,12 @@ pub fn xor(a: &T, b: &T) -> T {
     }
 }
 
-/// `!a`: 1 when `a` is 0, else 0.
+/// `!a`: 1 when `a` is 0, else 0. Double negation `!!x` reduces to `x`
+/// when `term_max(x) <= 1` (`x` is 0 or 1).
 pub fn not(a: &T) -> T {
     match a {
         T::Const(k) => T::Const(u32::from(*k == 0)),
+        T::Not(inner) if term_max(inner) <= 1 => (**inner).clone(),
         _ => T::Not(Box::new(a.clone())),
     }
 }
@@ -155,6 +157,20 @@ pub fn bin(op: BinOp, a: &T, b: &T) -> T {
         BinOp::Lt => (a, b),
         _ => (a.min(b), a.max(b)),
     };
+    if op == BinOp::And {
+        let neg_bool = |t: &T| match t {
+            T::Sum(..) => {
+                let c = scale(t, u32::MAX);
+                (term_max(&c) <= 1).then_some(c)
+            }
+            _ => None,
+        };
+        match (neg_bool(a), neg_bool(b)) {
+            (Some(c), None) => return bin(BinOp::Mul, &c, b),
+            (None, Some(c)) => return bin(BinOp::Mul, &c, a),
+            _ => {}
+        }
+    }
     T::Bin(op_code(op), Box::new(a.clone()), Box::new(b.clone()))
 }
 

@@ -26,7 +26,9 @@
 //! | `x ^= a == b` | `u := a ^ b`, then as `!u` |
 //! | `x ^= !!a`, `x ^= !(a == b)` | `sltux` with r0 as `a` (0 <ᵤ u) |
 //! | `x rotl= k`, `x rotr= k` | `rotl`, `rotr` by k mod 32 (nothing for k mod 32 = 0) |
-//! | `x rotl= e`, `x rotr= e` | `rotlv`, `rotrv` (temporaries m and c) |
+//! | `x rotl= e`, `x rotr= e` | `rotlv`, `rotrv` (temporary c) |
+//! | `x ^= b ^ (c * (a ^ b))` (`c` boolean) | `cswap`, `xor`, `cswap` |
+//! | `x ^= c * y` (`c` boolean) | `m := c; neg m; andx x, m, y` |
 //!
 //! | `x <=> m[e]`, `x ^= m[e]` | `exch`, `mxor` when `e` is proven below `msize` (`flow::mem::proven`); else `exch-guarded`, `mxor-guarded` (the bounds guard, temporaries t and m) |
 //! | `park x`, `parkz x`, `wake x`, `wakez x` | `park`, `parkz`, `wake`, `wakez` |
@@ -93,6 +95,65 @@ pub enum Mode {
     Keep,
 }
 
+/// Strip `0 ^` / `^ 0` wrappers (no variables dropped, exact 32-bit identity).
+fn strip_xor_zero(mut e: &Expr) -> &Expr {
+    while let Expr::Bin(BinOp::Xor, a, b) = e {
+        if matches!(a.as_ref(), Expr::Lit(0)) {
+            e = b;
+        } else if matches!(b.as_ref(), Expr::Lit(0)) {
+            e = a;
+        } else {
+            break;
+        }
+    }
+    e
+}
+
+/// Does `e` always evaluate to 0 or 1 for every value of every variable
+/// (the same bound `recant_smt::backend_terms::term_max(t) <= 1` proves)?
+fn is_bool(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(0 | 1) | Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => true,
+        Expr::Shift(ShiftOp::Right, _, k) => *k >= 31,
+        Expr::Bin(BinOp::And, a, b) => is_bool(a) || is_bool(b),
+        Expr::Bin(BinOp::Or | BinOp::Xor | BinOp::Mul, a, b) => is_bool(a) && is_bool(b),
+        _ => false,
+    }
+}
+
+/// Is `e` the negation `0 - b` of a boolean expression?
+fn is_neg_bool(e: &Expr) -> bool {
+    matches!(e, Expr::Bin(BinOp::Sub, a, b) if matches!(a.as_ref(), Expr::Lit(0)) && is_bool(b))
+}
+
+/// Match `b ^ (c * (a ^ b))` (in any commutative order) with `is_bool(c)`:
+/// returns `(c, a, b)`.
+fn match_select(e: &Expr) -> Option<(&Expr, &Expr, &Expr)> {
+    let Expr::Bin(BinOp::Xor, lhs, rhs) = e else {
+        return None;
+    };
+    for (b, mul) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
+        let Expr::Bin(BinOp::Mul, m1, m2) = mul else {
+            continue;
+        };
+        for (c, diff) in [(m1.as_ref(), m2.as_ref()), (m2.as_ref(), m1.as_ref())] {
+            if !is_bool(c) {
+                continue;
+            }
+            let Expr::Bin(BinOp::Xor, d1, d2) = diff else {
+                continue;
+            };
+            if d2.as_ref() == b {
+                return Some((c, d1.as_ref(), b));
+            }
+            if d1.as_ref() == b {
+                return Some((c, d2.as_ref(), b));
+            }
+        }
+    }
+    None
+}
+
 /// The selector: emits operations for one statement or condition.
 pub struct Sel<'a> {
     mode: Mode,
@@ -102,6 +163,10 @@ pub struct Sel<'a> {
     over: bool,
     reg: &'a dyn Fn(Value) -> V,
     out: Vec<Op<V>>,
+    /// Nesting inside `with_temp` compute blocks in [`Mode::Keep`].
+    in_compute: u32,
+    /// Operations to undo at the end in [`Mode::Keep`].
+    undo: Vec<Op<V>>,
     /// The variables the code must name ([`Sel::names`]).
     named: Vec<V>,
 }
@@ -115,6 +180,8 @@ impl<'a> Sel<'a> {
             over: false,
             reg,
             out: Vec::new(),
+            in_compute: 0,
+            undo: Vec::new(),
             named: Vec::new(),
         }
     }
@@ -145,13 +212,7 @@ impl<'a> Sel<'a> {
             return Err(cap + 1);
         }
         if self.mode == Mode::Keep {
-            let temps: Vec<Op<V>> = self
-                .out
-                .iter()
-                .filter(|o| matches!(o.dst(), V::Temp(_)))
-                .copied()
-                .collect();
-            self.out.extend(inverse(&temps));
+            self.out.extend(inverse(&self.undo));
         }
         let (first, last) = self.checks();
         self.out.extend(last);
@@ -171,7 +232,11 @@ impl<'a> Sel<'a> {
         let (mut first, mut last): (Vec<Op<V>>, Vec<Op<V>>) = (Vec::new(), Vec::new());
         for v in std::mem::take(&mut self.named) {
             let named = |o: &Op<V>| o.named().contains(&v);
-            let other = |o: &Op<V>| matches!(o.dst(), V::Var(_)) && o.dst() != v;
+            let other = |o: &Op<V>| {
+                o.writes()
+                    .into_iter()
+                    .any(|w| matches!(w, V::Var(_)) && w != v)
+            };
             let upto = self
                 .out
                 .iter()
@@ -191,6 +256,9 @@ impl<'a> Sel<'a> {
 
     fn push(&mut self, o: Op<V>) {
         self.out.push(o);
+        if self.mode == Mode::Keep && self.in_compute > 0 {
+            self.undo.push(o);
+        }
     }
 
     /// The next free temporary (it holds 0).
@@ -226,7 +294,9 @@ impl<'a> Sel<'a> {
         }
         let t = self.alloc();
         if self.mode == Mode::Keep {
+            self.in_compute += 1;
             compute(self, t);
+            self.in_compute -= 1;
             then(self, t);
             return;
         }
@@ -241,16 +311,28 @@ impl<'a> Sel<'a> {
     /// Run `then` on a register holding the value of `e`: the variable's
     /// own register, or a temporary.
     fn with1(&mut self, e: &Expr, then: impl FnOnce(&mut Self, V)) {
-        match e {
+        match strip_xor_zero(e) {
             Expr::Val(v) => then(self, (self.reg)(*v)),
-            _ => self.with_temp(|s, t| s.fresh(t, e), then),
+            e => self.with_temp(|s, t| s.fresh(t, e), then),
         }
     }
 
     /// `t := e` for a register `t` that holds 0: a sum, difference or
-    /// product is added into it, anything else exclusive-ored.
+    /// product is added into it, anything else exclusive-ored. A negation
+    /// `0 - b` (for non-trivial `b`) is computed into `t` and negated in
+    /// place, saving a temporary and its uncompute.
     fn fresh(&mut self, t: V, e: &Expr) {
         match e {
+            Expr::Bin(BinOp::Sub, a, b)
+                if matches!(a.as_ref(), Expr::Lit(0))
+                    && !matches!(
+                        b.as_ref(),
+                        Expr::Lit(_) | Expr::Val(_) | Expr::Bin(BinOp::Add | BinOp::Sub, ..)
+                    ) =>
+            {
+                self.fresh(t, b);
+                self.push(Op::Neg(t));
+            }
             Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, ..) => self.add_into(t, e, false),
             _ => self.xor_into(t, e),
         }
@@ -284,6 +366,35 @@ impl<'a> Sel<'a> {
             Expr::Lit(k) => self.xor_lit(d, *k),
             Expr::Val(v) => self.push(Op::Xor(d, (self.reg)(*v))),
             Expr::Bin(BinOp::Xor, a, b) => {
+                if let Some((c, x, y)) = match_select(e)
+                    && !matches!(c, Expr::Lit(_))
+                    && !matches!(strip_xor_zero(y), Expr::Lit(0))
+                {
+                    let (sx, sy) = (strip_xor_zero(x), strip_xor_zero(y));
+                    let same_var = matches!((sx, sy), (Expr::Val(u), Expr::Val(v)) if (self.reg)(*u) == (self.reg)(*v));
+                    if !same_var {
+                        if matches!(sx, Expr::Lit(0)) {
+                            self.with1(c, |s, rc| {
+                                s.with1(sy, |s, rb| {
+                                    let z = s.alloc();
+                                    s.push(Op::Cswap(z, rb, rc));
+                                    s.push(Op::Xor(d, rb));
+                                    s.push(Op::Cswap(z, rb, rc));
+                                    s.free();
+                                });
+                            });
+                            return;
+                        }
+                        self.with1(c, |s, rc| {
+                            s.with2(sx, sy, |s, ra, rb| {
+                                s.push(Op::Cswap(ra, rb, rc));
+                                s.push(Op::Xor(d, rb));
+                                s.push(Op::Cswap(ra, rb, rc));
+                            });
+                        });
+                        return;
+                    }
+                }
                 self.xor_into(d, a);
                 self.xor_into(d, b);
             }
@@ -300,7 +411,36 @@ impl<'a> Sel<'a> {
             Expr::Bin(BinOp::Eq, a, b) => {
                 self.with_temp(|s, u| s.xor_diff(u, a, b), |s, u| s.not_into(d, u));
             }
-            Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, ..) => {
+            Expr::Bin(BinOp::Mul, a, b) => {
+                let bool_mul = if is_bool(a) && !matches!(a.as_ref(), Expr::Lit(_)) {
+                    Some((a.as_ref(), strip_xor_zero(b)))
+                } else if is_bool(b) && !matches!(b.as_ref(), Expr::Lit(_)) {
+                    Some((b.as_ref(), strip_xor_zero(a)))
+                } else {
+                    None
+                };
+                if let Some((c, x)) = bool_mul
+                    && !is_neg_bool(x)
+                {
+                    self.with_temp(
+                        |s, m| {
+                            s.fresh(m, c);
+                            s.push(Op::Neg(m));
+                        },
+                        |s, m| {
+                            s.with1(x, |s, rx| s.push(Op::Andx(d, m, rx)));
+                        },
+                    );
+                    return;
+                }
+                self.with_temp(
+                    |s, t| s.fresh(t, e),
+                    |s, t| {
+                        s.push(Op::Xor(d, t));
+                    },
+                );
+            }
+            Expr::Bin(BinOp::Add | BinOp::Sub, ..) => {
                 self.with_temp(
                     |s, t| s.fresh(t, e),
                     |s, t| {
@@ -430,10 +570,8 @@ impl<'a> Sel<'a> {
             return;
         }
         self.with1(e, |s, a| {
-            let m = s.alloc();
             let c = s.alloc();
-            s.push(Op::RotV { d, a, m, c, left });
-            s.free();
+            s.push(Op::RotV { d, a, c, left });
             s.free();
         })
     }

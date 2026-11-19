@@ -58,6 +58,8 @@ pub enum Op<R = Reg> {
     },
     /// `SWAP a, b`.
     Swap(R, R),
+    /// `CSWAP c, a, b` (roles `a`, `b`, `c`).
+    Cswap(R, R, R),
     /// `EXCH d, [a]`: exchange `d` and the data word at the address in
     /// `a` (a spill or reload, [`crate::spill`]).
     Exch(R, R),
@@ -88,15 +90,13 @@ pub enum Op<R = Reg> {
     XorHi(R, u16),
     /// `d ^= !a`, with the temporary `w` (0 before and after).
     Not(R, R, R),
-    /// Rotate `d` by the low 5 bits of `a`, with the temporaries `m` and
-    /// `c` (0 before and after): rules `rotlv`, `rotrv`.
+    /// Rotate `d` by the low 5 bits of `a`, with the temporary `c`
+    /// (0 before and after): rules `rotlv`, `rotrv`.
     RotV {
         /// The register rotated.
         d: R,
         /// The amount.
         a: R,
-        /// The mark temporary.
-        m: R,
         /// The condition temporary.
         c: R,
         /// Left or right.
@@ -116,10 +116,9 @@ impl<R: Copy> Op<R> {
             Op::Mac(d, a, b) => vec![Op::Neg(d), Op::Mac(d, a, b), Op::Neg(d)],
             Op::Rot { d, left, sh } => vec![Op::Rot { d, left: !left, sh }],
             Op::Flag(op, d, w) => vec![Op::Flag(recant_mir::invert::flag(op), d, w)],
-            Op::RotV { d, a, m, c, left } => vec![Op::RotV {
+            Op::RotV { d, a, c, left } => vec![Op::RotV {
                 d,
                 a,
-                m,
                 c,
                 left: !left,
             }],
@@ -131,6 +130,7 @@ impl<R: Copy> Op<R> {
             | Op::Sltux(..)
             | Op::Shift { .. }
             | Op::Swap(..)
+            | Op::Cswap(..)
             | Op::Exch(..)
             | Op::Mxor(..)
             | Op::Guarded { .. }
@@ -157,7 +157,8 @@ impl<R: Copy> Op<R> {
             Op::Flag(FlagOp::Burn, d, w) => vec![d, w],
             Op::Flag(_, d, _) => vec![d],
             Op::Shift { d, a, .. } => vec![d, a],
-            Op::RotV { d, a, m, c, .. } => vec![d, a, m, c],
+            Op::RotV { d, a, c, .. } => vec![d, a, c],
+            Op::Cswap(a, b, c) => vec![a, b, c],
             Op::Andx(d, a, b)
             | Op::Orx(d, a, b)
             | Op::Mac(d, a, b)
@@ -170,20 +171,29 @@ impl<R: Copy> Op<R> {
 
     /// The registers an instruction of the operation names on every path
     /// through its code: [`Op::regs`], but for the rotation by a variable,
-    /// whose `ROTL`/`ROTR` of `d` each `BNZ` skips when its bit is clear
-    /// (rules `rotlv`, `rotrv`), so only `a`, `m` and `c` are named on every
+    /// whose `ROTL`/`ROTR` of `d` each `BGTZ` skips when its bit is clear
+    /// (rules `rotlv`, `rotrv`), so only `a` and `c` are named on every
     /// path. A guarded access names `d` on both (the access, or the trap
     /// stub's `EXCH`). PISA-T's `TPark` comes only from an instruction
     /// that names the parked register ([`crate::select`], Parked variables).
     pub fn named(self) -> Vec<R> {
         match self {
-            Op::RotV { a, m, c, .. } => vec![a, m, c],
+            Op::RotV { a, c, .. } => vec![a, c],
             _ => self.regs(),
         }
     }
 
-    /// The register the operation writes (`SWAP` and `EXCH` write both;
-    /// this is the first).
+    /// The registers the operation writes (`SWAP` and `CSWAP` write both
+    /// `a` and `b`; every other operation writes [`Op::dst`]).
+    pub fn writes(self) -> Vec<R> {
+        match self {
+            Op::Swap(a, b) | Op::Cswap(a, b, _) => vec![a, b],
+            _ => vec![self.dst()],
+        }
+    }
+
+    /// The register the operation writes (`SWAP`, `CSWAP` and `EXCH` write
+    /// both; this is the first).
     pub fn dst(self) -> R {
         self.regs()[0]
     }
@@ -209,6 +219,7 @@ impl<R: Copy> Op<R> {
             },
             Op::Rot { d, left, sh } => Op::Rot { d: f(d), left, sh },
             Op::Swap(a, b) => Op::Swap(f(a), f(b)),
+            Op::Cswap(a, b, c) => Op::Cswap(f(a), f(b), f(c)),
             Op::Exch(d, a) => Op::Exch(f(d), f(a)),
             Op::Mxor(d, a) => Op::Mxor(f(d), f(a)),
             Op::Guarded { op, d, a, t, m, k } => Op::Guarded {
@@ -222,10 +233,9 @@ impl<R: Copy> Op<R> {
             Op::Flag(op, d, w) => Op::Flag(op, f(d), f(w)),
             Op::XorHi(d, k) => Op::XorHi(f(d), k),
             Op::Not(d, a, w) => Op::Not(f(d), f(a), f(w)),
-            Op::RotV { d, a, m, c, left } => Op::RotV {
+            Op::RotV { d, a, c, left } => Op::RotV {
                 d: f(d),
                 a: f(a),
-                m: f(m),
                 c: f(c),
                 left,
             },
@@ -254,6 +264,7 @@ impl Op {
             Op::Rot { left: true, sh, .. } => ("rotl", sh),
             Op::Rot { sh, .. } => ("rotr", sh),
             Op::Swap(..) => ("swap", 0),
+            Op::Cswap(..) => ("cswap", 0),
             Op::Exch(..) => ("exch", 0),
             Op::Mxor(..) => ("mxor", 0),
             Op::Guarded {

@@ -157,6 +157,20 @@ fn normal_form_laws() {
         let z = bin(BinOp::Eq, &a, &T::Const(0));
         bin(BinOp::Eq, &z, &T::Const(0))
     });
+    // Boolean normal-form laws (#355): !!c == c and (0 - c) & x == c * x iff c <= 1
+    let flag = bin(BinOp::Lt, &a, &b);
+    assert_eq!(
+        recant_smt::backend_terms::not(&recant_smt::backend_terms::not(&flag)),
+        flag
+    );
+    assert_ne!(
+        recant_smt::backend_terms::not(&recant_smt::backend_terms::not(&a)),
+        a
+    );
+    let neg_flag = bin(BinOp::Sub, &T::Const(0), &flag);
+    assert_eq!(bin(BinOp::And, &neg_flag, &b), bin(BinOp::Mul, &flag, &b));
+    let neg_a = bin(BinOp::Sub, &T::Const(0), &a);
+    assert_ne!(bin(BinOp::And, &neg_a, &b), bin(BinOp::Mul, &a, &b));
 }
 
 /// Every compiled program.

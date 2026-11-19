@@ -349,8 +349,8 @@ procedure main
     }
 }
 
-/// A rotation by a variable amount (nine instructions per amount bit, a
-/// `BNZ`/`CBNZ` pair around each `ROTL x, 2^i`), for amounts that set no
+/// A rotation by a variable amount (24 instructions, 1 temporary, a
+/// `BGTZ`/`CBGTZ` pair around each `ROTL x, 2^i`), for amounts that set no
 /// bit, each bit, every bit, and bits above the low five.
 #[test]
 fn rotation_by_a_variable_agrees_with_r_mir() {
@@ -358,7 +358,7 @@ fn rotation_by_a_variable_agrees_with_r_mir() {
     let m = module("rotation", src);
     let b = build("rotation", &m);
     for (i, sh) in [1u32, 2, 4, 8, 16].iter().enumerate() {
-        let skip = format!("BNZ r6, 2\n    ROTL r1, {sh}\n    CBNZ r6, 2");
+        let skip = format!("BGTZ r5, 2\n    ROTL r1, {sh}\n    CBGTZ r5, 2");
         assert!(b.asm.contains(&skip), "bit {i}:\n{}", b.asm);
     }
     let c = wf::check(&m).expect("checked");
@@ -368,6 +368,102 @@ fn rotation_by_a_variable_agrees_with_r_mir() {
             let end = run(&c, dir, 4, 0, &s);
             assert!(end.is_ok(), "rotation: {end:?}");
             b.agrees("rotation", &s, dir, &end);
+        }
+    }
+}
+
+/// `0 - e` lowers via `NEG`, boolean select `b ^ (c * (a ^ b))` lowers via
+/// `CSWAP` (including `a == 0` and nested `Mode::Keep`), non-boolean `c`
+/// falls back to `MAC`, and boolean product `c * x` lowers via `NEG` + `ANDX`.
+#[test]
+fn negation_and_boolean_peepholes_agree_with_r_mir() {
+    // 1. 0 - complex_expr uses NEG
+    let neg_src = "a b d\nprocedure main\n  d ^= (0 - (a & b)) ^ 5\n";
+    let m = module("neg_temp", neg_src);
+    let b = build("neg_temp", &m);
+    assert!(b.asm.contains("NEG "), "expected NEG:\n{}", b.asm);
+    let c = wf::check(&m).expect("checked");
+    for s in [[0, 0, 0], [0x1234_5678, 0x8765_4321, 9], [u32::MAX, 1, 7]] {
+        for dir in [Dir::Forward, Dir::Backward] {
+            let end = run(&c, dir, 4, 0, &s);
+            assert!(end.is_ok(), "neg_temp: {end:?}");
+            b.agrees("neg_temp", &s, dir, &end);
+        }
+    }
+
+    // 2. Boolean select (distinct vars, a == 0, nested inside temp) uses CSWAP;
+    //    standalone boolean product uses NEG + ANDX without MAC.
+    let sel_src = "a b x y z w\nprocedure main\n  x ^= b ^ ((a < b) * (a ^ b));\n  y ^= b ^ ((a == b) * (0 ^ b));\n  z ^= (a < b) * (a + 3);\n  w += (b ^ ((a >> 31) * (a ^ b))) + 1\n";
+    let m = module("bool_sel", sel_src);
+    let b = build("bool_sel", &m);
+    assert!(b.asm.contains("CSWAP "), "expected CSWAP:\n{}", b.asm);
+    assert!(b.asm.contains("ANDX "), "expected ANDX:\n{}", b.asm);
+    assert!(!b.asm.contains("MAC "), "unexpected MAC:\n{}", b.asm);
+    let c = wf::check(&m).expect("checked");
+    for (a, bv) in [
+        (0u32, 0u32),
+        (3, 9),
+        (9, 3),
+        (0x8000_0001, 5),
+        (u32::MAX, u32::MAX),
+    ] {
+        let s = [a, bv, 11, 22, 33, 44];
+        for dir in [Dir::Forward, Dir::Backward] {
+            let end = run(&c, dir, 4, 0, &s);
+            assert!(end.is_ok(), "bool_sel: {end:?}");
+            b.agrees("bool_sel", &s, dir, &end);
+        }
+    }
+
+    // 3. Non-boolean variable c must NOT emit CSWAP or ANDX (stays sound with MAC).
+    let non_bool = "a b c d\nprocedure main\n  d ^= b ^ (c * (a ^ b))\n";
+    let m = module("non_bool", non_bool);
+    let b = build("non_bool", &m);
+    assert!(!b.asm.contains("CSWAP "), "must not emit CSWAP:\n{}", b.asm);
+    assert!(b.asm.contains("MAC "), "expected MAC:\n{}", b.asm);
+    let c = wf::check(&m).expect("checked");
+    for s in [[3, 9, 0, 1], [3, 9, 1, 1], [3, 9, 2, 1], [3, 9, 7, 1]] {
+        for dir in [Dir::Forward, Dir::Backward] {
+            let end = run(&c, dir, 4, 0, &s);
+            assert!(end.is_ok(), "non_bool: {end:?}");
+            b.agrees("non_bool", &s, dir, &end);
+        }
+    }
+
+    // 4. Spilled Mode::Keep (> 6 live temps in a spilled layout) exercising
+    //    CSWAP (general, a == 0, nested and top-level), ANDX, and NEG.
+    let pad: Vec<String> = (0..30).map(|i| format!("w{i}")).collect();
+    let keep_cond = "((0 - (a & b)) & ((b ^ ((a < b) * (a ^ b))) & ((b ^ ((a == b) * (0 ^ b))) & ((((a < b) * (a + 3)) ^ 1) & ((a + 1) & ((b + 2) & ((a ^ 3) & (b ^ 4))))))))";
+    let keep_src = format!(
+        "{} a b d\nprocedure main\n  d ^= {keep_cond};\n  d ^= b ^ (({keep_cond} == 0) * (a ^ b))\n",
+        pad.join(" ")
+    );
+    let m = module("keep_peepholes", &keep_src);
+    let b = build("keep_peepholes", &m);
+    assert!(b.layout.is_spilled(), "expected spilled layout:\n{}", b.asm);
+    assert!(
+        b.asm.contains("temporary slots"),
+        "expected Mode::Keep temporary slots:\n{}",
+        b.asm
+    );
+    assert!(b.asm.contains("CSWAP "), "expected CSWAP:\n{}", b.asm);
+    assert!(b.asm.contains("ANDX "), "expected ANDX:\n{}", b.asm);
+    assert!(b.asm.contains("NEG "), "expected NEG:\n{}", b.asm);
+    assert!(!b.asm.contains("MAC "), "unexpected MAC:\n{}", b.asm);
+    let c = wf::check(&m).expect("checked");
+    for (a, bv, dv) in [
+        (0u32, 0u32, 0u32),
+        (3, 9, 17),
+        (9, 3, 42),
+        (0x8000_0001, 5, 0x1234_5678),
+        (u32::MAX, u32::MAX, 1),
+    ] {
+        let mut s: Vec<u32> = (0..30).map(|i| 100 + i).collect();
+        s.extend_from_slice(&[a, bv, dv]);
+        for dir in [Dir::Forward, Dir::Backward] {
+            let end = run(&c, dir, 4, 0, &s);
+            assert!(end.is_ok(), "keep_peepholes: {end:?}");
+            b.agrees("keep_peepholes", &s, dir, &end);
         }
     }
 }

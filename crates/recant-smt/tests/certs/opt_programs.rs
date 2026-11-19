@@ -73,7 +73,7 @@ pub const CONDITIONS: usize = 13;
 /// saturates (every update whose operand is not a value alone).
 pub const OPERANDS: usize = 2037;
 /// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 383;
+pub const EGRAPH_CANDIDATES: usize = 381;
 /// The rewrites it keeps (the module's cost drops).
 pub const EGRAPH_KEPT: usize = 381;
 /// The real programs it changes.
@@ -85,7 +85,7 @@ pub const STOPS: [usize; 4] = [2021, 12, 0, 4];
 pub const PIPELINE_CHANGED: usize = 23;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [2803, 2790, 33_017, 31_660];
+pub const EGRAPH_COUNTS: [usize; 4] = [2803, 2790, 31_702, 30_438];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [2750, 31_609];
+pub const PIPELINE_COUNTS: [usize; 2] = [2750, 30_387];

@@ -123,6 +123,10 @@ pub struct Words<'s> {
     undo: HashMap<(char, String, String), Val>,
     /// The operands of each word defined as an exclusive-or.
     xors: HashMap<String, (Val, Val)>,
+    /// Constant left-rotation chains: `t = rotl(base, r)` with `0 < r < 32`.
+    rots: HashMap<String, (Val, u32)>,
+    /// Conditional choices: `t = ite(g, then, else)`.
+    ites: HashMap<String, (String, Val, Val)>,
 }
 
 impl<'s> Words<'s> {
@@ -134,6 +138,8 @@ impl<'s> Words<'s> {
             named: Default::default(),
             undo: Default::default(),
             xors: Default::default(),
+            rots: Default::default(),
+            ites: Default::default(),
         }
     }
 
@@ -253,6 +259,15 @@ impl<'s> Words<'s> {
                 (_, Some(f)) => self.def(&ite(&f, &x.term(), &lit(32, 0))),
                 _ => self.def(&mul(32, &x.term(), &y.term())),
             },
+            (Bin::And, x, y) => {
+                let neg_flag =
+                    |v: &Val| self.undone('n', v, &Val::C(0)).and_then(|u| self.flag(&u));
+                match (neg_flag(x), neg_flag(y)) {
+                    (Some(f), _) => self.def(&ite(&f, &y.term(), &lit(32, 0))),
+                    (_, Some(f)) => self.def(&ite(&f, &x.term(), &lit(32, 0))),
+                    _ => self.def(&app("bvand", &[&x.term(), &y.term()])),
+                }
+            }
             (Bin::Ltu, x, y) => {
                 let c = match y {
                     C(1) => self.below_one(x),
@@ -281,12 +296,30 @@ impl<'s> Words<'s> {
     /// `g`; the join of two flags is a flag. (`d ^= v` into a zero register
     /// folds to `v` itself, so it keeps `v`'s flag with no work.)
     pub fn merge(&mut self, g: &str, a: &Val, b: &Val) -> Val {
+        let a = match a {
+            Val::T(t) => match self.ites.get(t) {
+                Some((ga, ta, _)) if ga == g => ta.clone(),
+                _ => a.clone(),
+            },
+            _ => a.clone(),
+        };
+        let b = match b {
+            Val::T(t) => match self.ites.get(t) {
+                Some((gb, _, fb)) if gb == g => fb.clone(),
+                _ => b.clone(),
+            },
+            _ => b.clone(),
+        };
         if a == b {
-            return a.clone();
+            return a;
         }
         let w = self.def(&ite(g, &a.term(), &b.term()));
-        if let (Some(fa), Some(fb), Val::T(n)) = (self.flag(a), self.flag(b), &w) {
-            self.flags.insert(n.clone(), ite(g, &fa, &fb));
+        if let Val::T(n) = &w {
+            self.ites
+                .insert(n.clone(), (g.to_string(), a.clone(), b.clone()));
+            if let (Some(fa), Some(fb)) = (self.flag(&a), self.flag(&b)) {
+                self.flags.insert(n.clone(), ite(g, &fa, &fb));
+            }
         }
         w
     }
@@ -331,6 +364,26 @@ impl<'s> Words<'s> {
         if let Some(x) = self.undone(this, v, k) {
             return x;
         }
+        if let Val::C(n) = *k {
+            let step = if left { n & 31 } else { (32 - (n & 31)) & 31 };
+            if step == 0 {
+                return v.clone();
+            }
+            let (base, r0) = match v {
+                Val::T(t) => self.rots.get(t).cloned().unwrap_or_else(|| (v.clone(), 0)),
+                _ => (v.clone(), 0),
+            };
+            let r = (r0 + step) & 31;
+            if r == 0 {
+                return base;
+            }
+            let w = self.rotated(&base, true, &Val::C(r));
+            if let Val::T(t) = &w {
+                self.rots.insert(t.clone(), (base, r));
+            }
+            self.remember(back, &w, k, v);
+            return w;
+        }
         let w = self.rotated(v, left, k);
         self.remember(back, &w, k, v);
         w
@@ -365,7 +418,10 @@ impl<'s> Words<'s> {
     pub fn nonzero(&self, v: &Val) -> Cond {
         match v {
             Val::C(x) => Cond::K(*x != 0),
-            Val::T(t) => Cond::S(not(&eq(t, &lit(32, 0)))),
+            Val::T(t) => match self.flags.get(t) {
+                Some(f) => Cond::S(f.clone()),
+                None => Cond::S(not(&eq(t, &lit(32, 0)))),
+            },
         }
     }
 

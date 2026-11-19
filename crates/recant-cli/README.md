@@ -101,7 +101,7 @@ the synopsis, the flags with their defaults and the exit codes
   ratchet` is the lock's ratchet: a raise needs a `- RAISE energy PROGRAM
   PROCEDURE (why)` line under `## Energy Intent` in the PR body; the
   playbook's `tools` step `energy-ratchet` runs it.
-- `recant-scorecard [--ir FILE.ll] [--params FILE] [--json] [--out FILE]`
+- `recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--json] [--out FILE]`
   (issue #52): reproducible Beachhead Crypto & DSP profitability scorecard
   covering all 12 beachhead workloads (`src/scorecard.rs`, `src/scorecard_md.rs`),
   pairing measured Baseline A CMOS rows with live RV32IM lift status,

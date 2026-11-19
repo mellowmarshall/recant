@@ -2,21 +2,23 @@
 //! profitability scorecard covering all 12 beachhead workloads.
 //!
 //! Usage:
-//!   recant-scorecard [--ir FILE.ll] [--params FILE] [--json] [--out FILE]
+//!   recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--json] [--out FILE]
 
-use recant_cli::scorecard;
+use recant_cli::scorecard::{self, ScorecardOpts};
 use recant_cli::scorecard_md;
 use recant_energy::{DEFAULT_PATH, default_set, parse};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: recant-scorecard [--ir FILE.ll] [--params FILE] [--json] [--out FILE]";
+const USAGE: &str =
+    "usage: recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--json] [--out FILE]";
 
 fn run(args: &[String]) -> Result<(), String> {
     let mut ir: Option<PathBuf> = None;
     let mut params_path: Option<String> = None;
     let mut out_path: Option<PathBuf> = None;
     let mut as_json = false;
+    let mut measure_rv32 = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -27,6 +29,10 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             "--json" => {
                 as_json = true;
+                i += 1;
+            }
+            "--cmos-rv32" => {
+                measure_rv32 = true;
                 i += 1;
             }
             "--ir" => {
@@ -56,7 +62,8 @@ fn run(args: &[String]) -> Result<(), String> {
         None => (default_set(), DEFAULT_PATH.to_string()),
     };
 
-    let sc = scorecard::build(Path::new("."), ir.as_deref(), &params, &params_label)?;
+    let opts = ScorecardOpts { measure_rv32 };
+    let sc = scorecard::build(Path::new("."), ir.as_deref(), &params, &params_label, &opts)?;
     let rendered = if as_json {
         scorecard_md::json(&sc)
     } else {

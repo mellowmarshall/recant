@@ -1,25 +1,44 @@
 //! Markdown and JSON renderers for [`crate::scorecard::Scorecard`] (#52).
 //!
 //! Every energy figure preserves the active parameter set's calibration
-//! word (`UNCALIBRATED` while the #23 simulation gate is open), `omitted`
-//! line, and `[I]` / `[SIM on I]` evidence tags.
+//! word (`UNCALIBRATED` while the #23 simulation gate is open), dynamic
+//! input source label (`sim inputs` vs `assumed inputs`), `omitted` line,
+//! and `[I]` / `[SIM on I]` evidence tags. All diagnostic statements are
+//! computed dynamically from the [`Scorecard`] data.
 
 use crate::analyze::Tier;
 use crate::profile::{CLASSES, Class};
 use crate::profile_energy::{gate, word};
-use crate::scorecard::{KernelReport, LevelReport, Scorecard};
-use recant_energy::{Breakeven, EtaBreakeven, Range};
+use crate::scorecard::{CmosStatus, LevelReport, Profitability, Scorecard};
+use recant_energy::{Breakeven, EtaBreakeven, Params, Range, Tag, Value};
 use recant_syntax::render::string;
+use std::collections::BTreeSet;
 
 /// The JSON schema name and version.
 pub const SCHEMA: &str = "recant-scorecard/1";
+
+/// Whether `p`'s model inputs (`E_cell`, `D`, `eta`) all come from simulation
+/// (matching `recant_energy::label`).
+fn inputs_label(p: &Params) -> &'static str {
+    let sim = |v: &Value| matches!(v.tag, Tag::Sim | Tag::SimOnI);
+    if [&p.e_cell, &p.d, &p.eta.1].into_iter().all(sim) {
+        "sim inputs"
+    } else {
+        "assumed inputs"
+    }
+}
+
+/// Highest η point in `p.eta.0` (does not assume `p.eta.0` is sorted).
+fn highest_eta(p: &Params) -> Option<f64> {
+    p.eta.0.iter().copied().max_by(|a, b| a.total_cmp(b))
+}
 
 fn tier_text(t: Option<(Tier, f64, f64)>) -> &'static str {
     match t {
         Some((Tier::A, _, _)) => "Tier A",
         Some((Tier::B, _, _)) => "Tier B",
         Some((Tier::Depends, _, _)) => "depends",
-        None => "-",
+        None => "—",
     }
 }
 
@@ -32,11 +51,17 @@ fn tier_json(t: Option<(Tier, f64, f64)>) -> &'static str {
     }
 }
 
-fn mult_at_highest_eta(lr: &LevelReport) -> String {
-    let Some(last) = lr.estimate.at.last() else {
-        return "-".to_string();
+fn mult_at_eta(prof: &Profitability, target_eta: f64) -> String {
+    let Some(at) = prof
+        .estimate
+        .at
+        .iter()
+        .find(|a| (a.eta - target_eta).abs() < 1e-12)
+        .or_else(|| prof.estimate.at.last())
+    else {
+        return "—".to_string();
     };
-    match last.ratio.inverse() {
+    match at.ratio.inverse() {
         Some(Range { lo, hi }) => format!("{lo:.2}-{hi:.2}x"),
         None => "inf".to_string(),
     }
@@ -64,12 +89,8 @@ fn breakeven_json(b: EtaBreakeven) -> String {
     )
 }
 
-fn level_json(lr: &LevelReport) -> String {
-    let counts: Vec<String> = CLASSES
-        .iter()
-        .map(|(c, n)| format!("{}:{}", string(n), lr.count(*c)))
-        .collect();
-    let by_eta: Vec<String> = lr
+fn profitability_json(prof: &Profitability) -> String {
+    let by_eta: Vec<String> = prof
         .estimate
         .at
         .iter()
@@ -85,37 +106,72 @@ fn level_json(lr: &LevelReport) -> String {
         })
         .collect();
     format!(
-        "{{\"steps\":{},\"finished\":{},\"classes\":{{{}}},\"tier\":{},\"eta_breakeven\":{},\"by_eta\":[{}]}}",
+        "{{\"n_cmos\":{},\"tier\":{},\"eta_breakeven\":{},\"by_eta\":[{}]}}",
+        prof.estimate.n_cmos,
+        tier_json(prof.tier),
+        breakeven_json(prof.breakeven),
+        by_eta.join(",")
+    )
+}
+
+fn level_json(lr: &LevelReport) -> String {
+    let counts: Vec<String> = CLASSES
+        .iter()
+        .map(|(c, n)| format!("{}:{}", string(n), lr.count(*c)))
+        .collect();
+    let prof = lr
+        .profitability
+        .as_ref()
+        .map_or("null".to_string(), profitability_json);
+    format!(
+        "{{\"steps\":{},\"finished\":{},\"classes\":{{{}}},\"profitability\":{prof}}}",
         lr.steps,
         lr.finished,
         counts.join(","),
-        tier_json(lr.tier),
-        breakeven_json(lr.breakeven),
-        by_eta.join(",")
     )
+}
+
+fn cmos_json(c: &CmosStatus) -> String {
+    match c {
+        CmosStatus::Measured(n) => {
+            format!("{{\"status\":\"measured\",\"retired\":{n},\"reason\":null}}")
+        }
+        CmosStatus::Unavailable(why) => {
+            format!(
+                "{{\"status\":\"unavailable\",\"retired\":null,\"reason\":{}}}",
+                string(why)
+            )
+        }
+        CmosStatus::NotRequested => {
+            "{\"status\":\"not_requested\",\"retired\":null,\"reason\":null}".to_string()
+        }
+    }
 }
 
 /// Render `sc` as a reproducible Markdown scorecard.
 pub fn markdown(sc: &Scorecard) -> String {
     let p = &sc.params;
-    let hi_eta = p.eta.0.last().copied().unwrap_or(0.985);
+    let inputs = inputs_label(p);
+    let hi_eta = highest_eta(p).unwrap_or(0.985);
+    let all_kernels: Vec<_> = sc.workloads.iter().flat_map(|w| &w.kernels).collect();
     let lifted_workloads = sc
         .workloads
         .iter()
         .filter(|w| !w.kernels.is_empty())
         .count();
-    let total_kernels: usize = sc.workloads.iter().map(|w| w.kernels.len()).sum();
-    let total_erasures: usize = sc
-        .workloads
+    let total_kernels = all_kernels.len();
+    let measured_kernels = all_kernels
         .iter()
-        .flat_map(|w| &w.kernels)
-        .map(|k| k.erasure_sites)
-        .sum();
+        .filter(|k| matches!(k.cmos, CmosStatus::Measured(_)))
+        .count();
+    let total_erasures: usize = all_kernels.iter().map(|k| k.erasure_sites).sum();
+    let total_rmir_burn: u64 = all_kernels.iter().map(|k| k.rmir.count(Class::Burn)).sum();
+    let total_pisa_burn: u64 = all_kernels.iter().map(|k| k.pisa.count(Class::Burn)).sum();
 
     let mut o = String::new();
     o += "# Beachhead Crypto & DSP Profitability Scorecard (#52)\n\n";
     o += &format!(
-        "- **Calibration**: `{} ({}, sim inputs; {})` — parameters `{}`\n",
+        "- **Calibration**: `{} ({}, {inputs}; {})` — parameters `{}`\n",
         word(p),
         p.calibration.name,
         gate(p),
@@ -126,9 +182,14 @@ pub fn markdown(sc: &Scorecard) -> String {
     }
     o += "- **Evidence tags**:\n";
     o += "  - `[Baseline A]`: timed gate-level measurements on gated PicoRV32 (ASAP7 TT 500 MHz, `crates/recant-energy/data/baseline_a.tsv` and `baseline_a_crc32_table.tsv`; `sampled` rows marked explicitly).\n";
-    o += "  - `[SIM on I]`: SPICE-simulated adiabatic parameters (`E_cell/E_CMOS`, `D/E_CMOS`, `eta`).\n";
-    o += "  - `[I]`: assumed per-class costs (`forward`, `uncompute`, `memory`, `control`, `burn`, `park`), architectural assumptions, and kernel-level `N_CMOS_proxy = R-MIR forward`.\n";
-    o += "- **Scope honesty**: Baseline A reports *whole-workload* RV32IM retired instructions and energy. Where the LLVM-IR lifter (`recant-lift`) refuses a top-level workload driver, its exact refusal reason is reported verbatim below; where leaf/core kernels lift, their profitability is evaluated at both R-MIR and PISA-T using `N_CMOS_proxy = R-MIR forward` (`1:1` forward-op proxy `[I]`, NOT a measured RV32IM count).\n\n";
+    o += "  - `[RV32IM kernel]`: retired RV32IM instruction count measured on PicoRV32 RTL via `recant_baseline::kernel::count` (`--cmos-rv32`, `Reference::Measured`).\n";
+    o += &format!(
+        "  - `[{}]`: model inputs (`E_cell/E_CMOS`, `D/E_CMOS`, `eta`) from `{}`.\n",
+        p.e_cell.tag.name(),
+        sc.params_file
+    );
+    o += "  - `[I]`: assumed per-class costs (`forward`, `uncompute`, `memory`, `control`, `burn`, `park`) and architectural assumptions.\n";
+    o += "- **Scope honesty**: Baseline A reports *whole-workload* RV32IM retired instructions and energy. Kernel-level profitability (`tier`, `M`, `eta*`) is computed **only** when a real measured kernel `N_CMOS` is available (`--cmos-rv32`); kernels without a measured CMOS count report `—` rather than using R-MIR forward counts as a proxy.\n\n";
 
     // Section 1: All 12 beachhead workloads + Baseline A CMOS
     o += "## 1. Beachhead Coverage & Measured CMOS Baselines (12 Workloads)\n\n";
@@ -165,123 +226,191 @@ pub fn markdown(sc: &Scorecard) -> String {
         }
     }
 
-    // Section 2: Lifted kernel step counts, erasure sites, and spill overhead
-    o += "\n## 2. Lifted Kernel Step Counts, Erasure Sites & Spill Overhead\n\n";
+    // Section 2: Lifted kernel step counts, erasure sites, and memory/spill overhead
+    o += "\n## 2. Lifted Kernel Step Counts, Erasure Sites & Memory Traffic\n\n";
+    o += "Note: R-MIR `memory` counts architectural data-memory accesses; PISA-T `memory` counts both data-memory accesses and register-allocator spill moves.\n\n";
     o += "| Workload | Kernel | Kind | R-MIR Total (fwd/unc/mem/ctrl/burn) | PISA-T Total (fwd/unc/mem/ctrl/burn) | Erasure Sites | PISA-T Mem Share |\n";
     o += "| --- | --- | --- | --- | --- | ---: | ---: |\n";
-    for w in &sc.workloads {
-        for k in &w.kernels {
-            let kind = if k.memory_backed { "memory" } else { "scalar" };
-            let rm = &k.rmir;
-            let pi = &k.pisa;
-            let mem_pct = if pi.steps > 0 {
-                100.0 * pi.count(Class::Memory) as f64 / pi.steps as f64
-            } else {
-                0.0
-            };
-            o += &format!(
-                "| {} | `{}` | {} | {} ({}/{}/{}/{}/{}) | {} ({}/{}/{}/{}/{}) | {} | {:.1}% |\n",
-                k.workload,
-                short_func(&k.func),
-                kind,
-                rm.steps,
-                rm.count(Class::Forward),
-                rm.count(Class::Uncompute),
-                rm.count(Class::Memory),
-                rm.count(Class::Control),
-                rm.count(Class::Burn),
-                pi.steps,
-                pi.count(Class::Forward),
-                pi.count(Class::Uncompute),
-                pi.count(Class::Memory),
-                pi.count(Class::Control),
-                pi.count(Class::Burn),
-                k.erasure_sites,
-                mem_pct
-            );
-        }
+    for k in &all_kernels {
+        let kind = if k.memory_backed { "memory" } else { "scalar" };
+        let rm = &k.rmir;
+        let pi = &k.pisa;
+        let mem_pct = if pi.steps > 0 {
+            100.0 * pi.count(Class::Memory) as f64 / pi.steps as f64
+        } else {
+            0.0
+        };
+        o += &format!(
+            "| {} | `{}` | {} | {} ({}/{}/{}/{}/{}) | {} ({}/{}/{}/{}/{}) | {} | {:.1}% |\n",
+            k.workload,
+            short_func(&k.func),
+            kind,
+            rm.steps,
+            rm.count(Class::Forward),
+            rm.count(Class::Uncompute),
+            rm.count(Class::Memory),
+            rm.count(Class::Control),
+            rm.count(Class::Burn),
+            pi.steps,
+            pi.count(Class::Forward),
+            pi.count(Class::Uncompute),
+            pi.count(Class::Memory),
+            pi.count(Class::Control),
+            pi.count(Class::Burn),
+            k.erasure_sites,
+            mem_pct
+        );
     }
 
-    // Section 3: Profitability & closed-form eta_breakeven
+    // Section 3: Kernel-level profitability (ONLY where measured RV32IM N_CMOS exists)
     o += &format!(
-        "\n## 3. Profitability (`M = E_CMOS / E_sys`) & Closed-Form `eta*` (`{}`, `[I]` proxy)\n\n",
+        "\n## 3. Measured Kernel Profitability (`M = E_CMOS / E_sys`) & Closed-Form `eta*` (`{}`)\n\n",
         word(p)
     );
     o += &format!(
-        "All figures below are `{} ({}, sim inputs; {})` using `N_CMOS_proxy = R-MIR forward` (`[I]`, 1:1 forward-op parity, NOT measured RV32IM `N_CMOS`). `M` is shown at `eta = {hi_eta}` (highest point in the parameter set); `eta*` is the closed-form breakeven band (`low..high`, all classes / data-only).\n\n",
+        "Calibration: `{} ({}, {inputs}; {})`. `M` is shown at `eta = {hi_eta}` (highest η in the set); `eta*` is the closed-form breakeven band (`low..high`, all classes / data-only). Kernels without a measured PicoRV32 `N_CMOS` show `—`.\n\n",
         word(p),
         p.calibration.name,
         gate(p)
     );
     o += &format!(
-        "| Kernel | `N_CMOS_proxy` `[I]` | R-MIR Tier | R-MIR `M` (@{hi_eta}) | R-MIR `eta*` (all / data) | PISA-T Tier | PISA-T `M` (@{hi_eta}) | PISA-T `eta*` (all / data) |\n"
+        "| Kernel | Measured `N_CMOS` (RV32IM) | R-MIR Tier | R-MIR `M` (@{hi_eta}) | R-MIR `eta*` (all / data) | PISA-T Tier | PISA-T `M` (@{hi_eta}) | PISA-T `eta*` (all / data) |\n"
     );
-    o += "| --- | ---: | --- | --- | --- | --- | --- | --- |\n";
-    for w in &sc.workloads {
-        for k in &w.kernels {
+    o += "| --- | --- | --- | --- | --- | --- | --- | --- |\n";
+    for k in &all_kernels {
+        let cmos_col = match &k.cmos {
+            CmosStatus::Measured(n) => format!("{n}"),
+            CmosStatus::Unavailable(why) => format!("— ({why})"),
+            CmosStatus::NotRequested => "— (run with `--cmos-rv32`)".to_string(),
+        };
+        let (rm_tier, rm_m, rm_eta) = match &k.rmir.profitability {
+            Some(pr) => (
+                tier_text(pr.tier).to_string(),
+                mult_at_eta(pr, hi_eta),
+                format!(
+                    "{} / {}",
+                    pr.breakeven.range_text(),
+                    pr.breakeven.data_only_text()
+                ),
+            ),
+            None => ("—".to_string(), "—".to_string(), "—".to_string()),
+        };
+        let (pi_tier, pi_m, pi_eta) = match &k.pisa.profitability {
+            Some(pr) => (
+                tier_text(pr.tier).to_string(),
+                mult_at_eta(pr, hi_eta),
+                format!(
+                    "{} / {}",
+                    pr.breakeven.range_text(),
+                    pr.breakeven.data_only_text()
+                ),
+            ),
+            None => ("—".to_string(), "—".to_string(), "—".to_string()),
+        };
+        o += &format!(
+            "| `{}` | {} | {} | {} | {} | {} | {} | {} |\n",
+            short_func(&k.func),
+            cmos_col,
+            rm_tier,
+            rm_m,
+            rm_eta,
+            pi_tier,
+            pi_m,
+            pi_eta,
+        );
+    }
+
+    // Section 3b: Data-driven Whole-Workload Baseline A Upper-Bound Check
+    let whole_checks: Vec<_> = all_kernels
+        .iter()
+        .filter_map(|k| k.whole_baseline_check.as_ref().map(|c| (k, c)))
+        .collect();
+    if !whole_checks.is_empty() {
+        o += "\n### Whole-Workload Baseline A Upper-Bound `N_CMOS` Check\n\n";
+        o += "When a lifted kernel is a strict subset of a Baseline A workload (`N_CMOS_whole >= N_CMOS_kernel`), evaluating PISA-T against the whole-workload retired count yields a conservative upper bound on `M` (and lower bound on `eta*`): a `Tier B` / `eta* never` result here implies `never` at the true kernel `N_CMOS` as well.\n\n";
+        o += &format!(
+            "| Kernel | Baseline A Row | Whole-Workload `N_CMOS` | PISA-T Tier (vs whole) | PISA-T `M` (@{hi_eta}) | PISA-T `eta*` (all / data) |\n"
+        );
+        o += "| --- | --- | ---: | --- | --- | --- |\n";
+        for (k, chk) in &whole_checks {
             o += &format!(
-                "| `{}` | {} | {} | {} | {} / {} | {} | {} | {} / {} |\n",
+                "| `{}` | `{}` | {} | {} | {} | {} / {} |\n",
                 short_func(&k.func),
-                k.n_cmos_proxy,
-                tier_text(k.rmir.tier),
-                mult_at_highest_eta(&k.rmir),
-                k.rmir.breakeven.range_text(),
-                k.rmir.breakeven.data_only_text(),
-                tier_text(k.pisa.tier),
-                mult_at_highest_eta(&k.pisa),
-                k.pisa.breakeven.range_text(),
-                k.pisa.breakeven.data_only_text(),
+                chk.baseline_label,
+                chk.n_cmos_whole,
+                tier_text(chk.pisa.tier),
+                mult_at_eta(&chk.pisa, hi_eta),
+                chk.pisa.breakeven.range_text(),
+                chk.pisa.breakeven.data_only_text(),
             );
         }
     }
 
-    // Section 4: Quantitative diagnostics summary
-    o += "\n## 4. Key Diagnostics & Bottlenecks\n\n";
+    // Section 4: Dynamically computed diagnostics summary
+    o += "\n## 4. Key Diagnostics & Observed Bottlenecks\n\n";
+    let refusal_reasons: BTreeSet<&str> = sc
+        .workloads
+        .iter()
+        .filter(|w| !w.entry.lifted)
+        .filter_map(|w| w.entry.reason.as_deref())
+        .collect();
+    let refusal_list: Vec<&str> = refusal_reasons.into_iter().collect();
     o += &format!(
-        "- **Coverage**: {lifted_workloads}/{} beachhead workloads currently have lifted RV32IM kernels ({total_kernels} kernels total); {}/{} remain blocked at the lifter boundary (`&[T]` slices / `Vec` allocation, `llvm.memset`, `i64`/`i128` memory ops, non-inlined helper calls).\n",
+        "- **Coverage**: {lifted_workloads}/{} beachhead workloads have lifted RV32IM kernels ({total_kernels} kernels total; {measured_kernels}/{total_kernels} with measured PicoRV32 `N_CMOS`). Distinct top-level lifter refusals observed: {}.\n",
         sc.workloads.len(),
-        sc.workloads.len() - lifted_workloads,
-        sc.workloads.len()
+        if refusal_list.is_empty() {
+            "none".to_string()
+        } else {
+            refusal_list.join("; ")
+        }
     );
     o += &format!(
-        "- **Erasure overhead**: {total_erasures} erasure sites across all {total_kernels} lifted kernels (0 `burn` steps at both R-MIR and PISA-T — every lifted kernel is structurally reversible via Bennett uncompute or in-place updates).\n"
+        "- **Erasure overhead**: {total_erasures} erasure sites across all {total_kernels} lifted kernels (R-MIR `burn` steps: {total_rmir_burn}, PISA-T `burn` steps: {total_pisa_burn}).\n"
     );
-    if let Some(rounds) = find_kernel(sc, "recant_workloads::chacha20::rounds") {
-        let mem = rounds.pisa.count(Class::Memory);
-        let pct = 100.0 * mem as f64 / rounds.pisa.steps as f64;
-        o += &format!(
-            "- **Register-file spills dominate PISA-T**: `chacha20::quarter_round` fits in registers (0 memory steps, Tier A, `eta* {}` at both R-MIR and PISA-T), whereas full 20-round `chacha20::rounds` expands from {} R-MIR steps to {} PISA-T steps with {} CMOS-priced memory/spill steps ({:.1}%), flipping Tier A (`eta* {}`) to {} (`eta* {}`).",
-            find_kernel(sc, "recant_workloads::chacha20::quarter_round")
-                .map(|q| q.pisa.breakeven.range_text())
-                .unwrap_or_else(|| "-".to_string()),
-            rounds.rmir.steps,
-            rounds.pisa.steps,
-            mem,
-            pct,
-            rounds.rmir.breakeven.range_text(),
-            tier_text(rounds.pisa.tier),
-            rounds.pisa.breakeven.range_text(),
-        );
-        if let Some(chk) = &rounds.pisa_vs_baseline {
-            o += &format!(
-                " Even if evaluated against the entire multi-block Baseline A `chacha20` retired count (`N_CMOS = {}`), PISA-T `chacha20::rounds` remains {} (`eta* {}`, data-only `{}`) purely due to spill moves.\n",
-                chk.n_cmos,
-                tier_text(chk.tier),
-                chk.breakeven.range_text(),
-                chk.breakeven.data_only_text(),
-            );
+    if let Some(top_mem) = all_kernels
+        .iter()
+        .max_by_key(|k| k.pisa.count(Class::Memory))
+    {
+        let rmir_mem = top_mem.rmir.count(Class::Memory);
+        let pisa_mem = top_mem.pisa.count(Class::Memory);
+        let extra_mem = pisa_mem.saturating_sub(rmir_mem);
+        let pct = if top_mem.pisa.steps > 0 {
+            100.0 * pisa_mem as f64 / top_mem.pisa.steps as f64
         } else {
-            o += "\n";
-        }
+            0.0
+        };
+        o += &format!(
+            "- **Highest PISA-T memory traffic**: `{}` executes {} PISA-T `memory` steps ({:.1}% of {} total PISA-T steps), versus {} architectural R-MIR `memory` steps (+{} memory steps introduced during PISA-T lowering/spilling).\n",
+            short_func(&top_mem.func),
+            pisa_mem,
+            pct,
+            top_mem.pisa.steps,
+            rmir_mem,
+            extra_mem,
+        );
+    }
+    let pisa_tier_a: Vec<&str> = all_kernels
+        .iter()
+        .filter(|k| {
+            matches!(
+                k.pisa.profitability.as_ref().and_then(|p| p.tier),
+                Some((Tier::A, _, _))
+            )
+        })
+        .map(|k| short_func(&k.func))
+        .collect();
+    if measured_kernels > 0 {
+        o += &format!(
+            "- **Measured PISA-T Tier A kernels**: {} of {measured_kernels} measured kernels reach Tier A at PISA-T ({}).\n",
+            pisa_tier_a.len(),
+            if pisa_tier_a.is_empty() {
+                "none".to_string()
+            } else {
+                pisa_tier_a.join(", ")
+            }
+        );
     }
     o
-}
-
-fn find_kernel<'a>(sc: &'a Scorecard, func: &str) -> Option<&'a KernelReport> {
-    sc.workloads
-        .iter()
-        .flat_map(|w| &w.kernels)
-        .find(|k| k.func == func)
 }
 
 /// Render `sc` as a single JSON object (`recant-scorecard/1`).
@@ -311,11 +440,22 @@ pub fn json(sc: &Scorecard) -> String {
                 .kernels
                 .iter()
                 .map(|k| {
+                    let whole_chk = k.whole_baseline_check.as_ref().map_or(
+                        "null".to_string(),
+                        |c| {
+                            format!(
+                                "{{\"baseline_label\":{},\"n_cmos_whole\":{},\"pisa\":{}}}",
+                                string(&c.baseline_label),
+                                c.n_cmos_whole,
+                                profitability_json(&c.pisa)
+                            )
+                        },
+                    );
                     format!(
-                        "{{\"func\":{},\"memory_backed\":{},\"n_cmos_proxy\":{},\"erasure_sites\":{},\"rmir\":{},\"pisa\":{}}}",
+                        "{{\"func\":{},\"memory_backed\":{},\"cmos\":{},\"erasure_sites\":{},\"rmir\":{},\"pisa\":{},\"whole_baseline_check\":{whole_chk}}}",
                         string(&k.func),
                         k.memory_backed,
-                        k.n_cmos_proxy,
+                        cmos_json(&k.cmos),
                         k.erasure_sites,
                         level_json(&k.rmir),
                         level_json(&k.pisa)
@@ -340,13 +480,15 @@ pub fn json(sc: &Scorecard) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"gate\":{},\"omitted\":{},\"params\":{},\"workloads\":[{}]}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"inputs\":{},\"gate\":{},\"omitted\":{},\"params\":{},\"measured_rv32\":{},\"workloads\":[{}]}}\n",
         string(SCHEMA),
         string(word(p)),
         string(&p.calibration.name),
+        string(inputs_label(p)),
         string(&gate(p)[5..]),
         p.omitted.as_deref().map_or("null".to_string(), string),
         string(&sc.params_file),
+        sc.measured_rv32,
         wls.join(",")
     )
 }

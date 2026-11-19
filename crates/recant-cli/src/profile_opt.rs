@@ -64,8 +64,10 @@ pub enum Proof {
     },
     /// No Z3: it runs with the sampled check only; why there is no Z3.
     Unproved(String),
-    /// With Z3, the certificate does not prove it (or cannot be stated):
-    /// the lifted program runs; why.
+    /// The optimization or its `lift` certificate cannot be applied
+    /// (for example, Z3 does not prove it, a loop has no `lift`
+    /// certificate, or the lifted function uses data memory): the
+    /// lifted program runs as-is; why.
     Refused(String),
     /// The passes changed nothing: the lifted program runs.
     Unchanged,

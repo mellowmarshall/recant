@@ -46,9 +46,9 @@
 //! cost is the same estimate of its steps against the procedure's N_CMOS,
 //! so the lines' costs add up to the procedure's figure. The lines are
 //! ranked by the high end of their cost at the set's lowest η, and each
-//! is named by the class with the largest part ([`kind`]). Erasure sites
-//! are not available: no program can burn until #93 part B
-//! ([`crate::profile::BURN_REASON`]). A lifted program's lines are the
+//! is named by the class with the largest part ([`kind`]). **Erasure
+//! sites** ([`erasure_sites`]) report every source line that executes a
+//! dynamic `burn` step at R-MIR or PISA-T level. A lifted program's lines are the
 //! `.ll` lines of the LLVM instructions its statements come from, each
 //! with its text and, when the IR has debug info, its Rust file and
 //! line (`recant_lift::position` states which statement carries which

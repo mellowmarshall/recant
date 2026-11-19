@@ -393,7 +393,17 @@ fn lifted_array_kernels_profile_and_analyze_with_data_memory() {
         ("arrays::chacha20::rounds", "250"),
         ("arrays::crc32::update_block", "60"),
         ("arrays::aes128::sub_bytes_table", "50"),
+        ("arrays::store_index", "10"),
     ] {
+        // Profile CLI check (including run-time index stores like arrays::store_index)
+        let pr = recant(&["profile", f, "--lift", func, "--budget", "64", "--json"]);
+        assert_eq!(pr.code, Exit::Ok, "{func} profile: {pr:?}");
+        assert!(
+            pr.out.contains(r#""schema":"recant-profile/4""#),
+            "{func}: {}",
+            pr.out
+        );
+
         // Human table output
         let tbl = recant(&[
             "analyze",

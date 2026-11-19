@@ -1,56 +1,29 @@
-//! End-to-end Tier 1 check of `recant-scorecard` (#52): covers all 12
-//! beachhead Crypto & DSP workloads, pairs them with measured Baseline A
-//! CMOS rows, preserves `UNCALIBRATED / gate open` and `[I]` tags, and
-//! produces consistent Markdown and `recant-scorecard/1` JSON output.
+//! End-to-end checks of `recant-scorecard` (#52): covers all 12 beachhead
+//! Crypto & DSP workloads, pairs them with measured Baseline A CMOS rows,
+//! preserves `UNCALIBRATED / gate open` and `[I]` tags, refuses to fabricate
+//! kernel `N_CMOS` when unmeasured, and (opt-in with Icarus Verilog) measures
+//! real PicoRV32 RV32IM `N_CMOS` via `--cmos-rv32`.
 
 use crate::tiers::root;
+use recant_cli::scorecard::emit_workloads_ir;
+use std::path::PathBuf;
 use std::process::Command;
 
+fn shared_ir(tag: &str) -> PathBuf {
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(tag);
+    let ir_path = tmp.join("recant_workloads.ll");
+    let target_dir = tmp.join("target");
+    emit_workloads_ir(&root(), &ir_path, &target_dir).expect("emit recant_workloads RV32IM IR");
+    ir_path
+}
+
 #[test]
-fn beachhead_scorecard_covers_all_12_workloads_and_preserves_calibration_labels() {
+fn beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     let bin = env!("CARGO_BIN_EXE_recant-scorecard");
     let repo = root();
+    let ir_path = shared_ir("scorecard-tier1");
 
-    // Emit RV32IM IR once into CARGO_TARGET_TMPDIR so Markdown and JSON
-    // invocations share it cleanly.
-    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("scorecard-test");
-    let target_dir = tmp.join("target");
-    std::fs::create_dir_all(&tmp).expect("create scorecard test tmpdir");
-    let ir_path = tmp.join("recant_workloads.ll");
-    let emit_arg = format!("--emit=llvm-ir={}", ir_path.display());
-    let emit = Command::new("cargo")
-        .current_dir(&repo)
-        .args([
-            "rustc",
-            "--locked",
-            "--quiet",
-            "-p",
-            "recant-workloads",
-            "--lib",
-            "--no-default-features",
-            "--target",
-            recant_lift::llvm::RUSTC_TARGET,
-            "--target-dir",
-        ])
-        .arg(&target_dir)
-        .arg("--")
-        .arg(&emit_arg)
-        .args(
-            recant_lift::llvm::RUSTC_FLAGS
-                .iter()
-                .copied()
-                .filter(|f| *f != "--edition" && *f != "2024"),
-        )
-        .args(["-C", "debuginfo=0"])
-        .output()
-        .expect("run cargo rustc");
-    assert!(
-        emit.status.success(),
-        "cargo rustc failed:\n{}",
-        String::from_utf8_lossy(&emit.stderr)
-    );
-
-    // 1. Markdown output
+    // 1. Default Markdown output (no --cmos-rv32: works on every host without Icarus Verilog)
     let md_out = Command::new(bin)
         .current_dir(&repo)
         .arg("--ir")
@@ -71,6 +44,9 @@ fn beachhead_scorecard_covers_all_12_workloads_and_preserves_calibration_labels(
     assert!(md.contains("[SIM on I]"), "{md}");
     assert!(md.contains("Omitted from every figure"), "{md}");
     assert!(md.contains("0 erasure sites"), "{md}");
+    // Never fabricate N_CMOS_proxy when --cmos-rv32 is not run
+    assert!(!md.contains("N_CMOS_proxy"), "{md}");
+    assert!(md.contains("run with `--cmos-rv32`"), "{md}");
 
     // All 12 beachhead workloads + secondary Baseline A rows
     for wl in [
@@ -96,13 +72,10 @@ fn beachhead_scorecard_covers_all_12_workloads_and_preserves_calibration_labels(
         );
     }
 
-    // Key quantitative findings
+    // Whole-workload Baseline A upper-bound check on chacha20::rounds
+    assert!(md.contains("Whole-Workload Baseline A Upper-Bound"), "{md}");
     assert!(md.contains("`chacha20::rounds`"), "{md}");
-    assert!(md.contains("`chacha20::quarter_round`"), "{md}");
-    assert!(md.contains("`aes128::sub_bytes_table`"), "{md}");
-    assert!(md.contains("`crc32::update_block`"), "{md}");
-    assert!(md.contains("`q16::wrap_angle`"), "{md}");
-    assert!(md.contains("eta* never"), "{md}");
+    assert!(md.contains("never / <=0"), "{md}");
 
     // 2. JSON output
     let json_out = Command::new(bin)
@@ -120,8 +93,10 @@ fn beachhead_scorecard_covers_all_12_workloads_and_preserves_calibration_labels(
     assert!(json.contains("\"schema\":\"recant-scorecard/1\""), "{json}");
     assert!(json.contains("\"calibration\":\"UNCALIBRATED\""), "{json}");
     assert!(json.contains("\"gate\":\"open\""), "{json}");
-    assert!(json.contains("\"eta_breakeven\":"), "{json}");
-    assert!(json.contains("\"erasure_sites\":0"), "{json}");
+    assert!(json.contains("\"measured_rv32\":false"), "{json}");
+    assert!(json.contains("\"status\":\"not_requested\""), "{json}");
+    assert!(json.contains("\"profitability\":null"), "{json}");
+    assert!(json.contains("\"whole_baseline_check\":{"), "{json}");
     for wl in [
         "\"name\":\"aes128\"",
         "\"name\":\"chacha20\"",
@@ -138,4 +113,30 @@ fn beachhead_scorecard_covers_all_12_workloads_and_preserves_calibration_labels(
     ] {
         assert!(json.contains(wl), "missing {wl} in json");
     }
+}
+
+#[test]
+#[ignore = "needs Icarus Verilog: measures kernel N_CMOS on PicoRV32 RTL"]
+fn beachhead_scorecard_measures_kernel_cmos_on_picorv32() {
+    let bin = env!("CARGO_BIN_EXE_recant-scorecard");
+    let repo = root();
+    let ir_path = shared_ir("scorecard-rv32");
+
+    let out = Command::new(bin)
+        .current_dir(&repo)
+        .args(["--cmos-rv32", "--json", "--ir"])
+        .arg(&ir_path)
+        .output()
+        .expect("run recant-scorecard --cmos-rv32");
+    assert!(
+        out.status.success(),
+        "recant-scorecard --cmos-rv32 failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json = String::from_utf8(out.stdout).expect("utf-8 json");
+    assert!(json.contains("\"measured_rv32\":true"), "{json}");
+    assert!(json.contains("\"status\":\"measured\""), "{json}");
+    assert!(json.contains("\"eta_breakeven\":{"), "{json}");
+    // Unmeasurable array-pointer kernels honestly report unavailable + null profitability
+    assert!(json.contains("\"status\":\"unavailable\""), "{json}");
 }

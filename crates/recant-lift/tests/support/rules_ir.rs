@@ -29,7 +29,11 @@ pub struct RuleMiss {
 /// The near misses, each with its rule.
 pub fn near_misses(ir: &str) -> Vec<RuleMiss> {
     let len = "i64 noundef range(i64 0, -9223372036854775808) %data.1";
-    let table = "@_RNvNtCshq2QdMHpX5K_7kernels5crc325TABLE = ";
+    let table_line = ir
+        .lines()
+        .find(|l| l.starts_with("@") && l.contains("5crc325TABLE ="))
+        .expect("crc32::TABLE");
+    let table = &table_line[..table_line.find(" = ").expect("=") + 3];
     vec![
         RuleMiss {
             what: "the slice element-type rule: `%data.1`'s range of 8-byte elements",

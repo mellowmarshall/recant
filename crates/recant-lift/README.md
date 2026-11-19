@@ -1012,9 +1012,10 @@ target does not change in this slice.
   argument and `inttoptr (i32 N to ptr)`, `declare dso_local void` with
   `i32 noundef` parameters, a table `@g = dso_local local_unnamed_addr
   constant`, a panic callee's attribute group (`nounwind`; `"target-cpu"=
-  "generic-rv32" "target-features"="+m,+forced-atomics"`), and #503's
-  `define dso_local void` with no personality (RV32IM's panics abort). The
-  refusal's construct name (`gate_construct`) skips RV32IM's own words.
+  "generic-rv32" "target-features"="+m,+zmmul,+forced-atomics"`), and
+  #503's `define dso_local void` with no personality (RV32IM's panics
+  abort). The refusal's construct name (`gate_construct`) skips RV32IM's
+  own words.
 - **A run-time index on a 32-bit target** (`memory`). On x86-64 the index
   of a `getelementptr` is `zext iK %x to i64`, read as `%x` and bounded
   below `2^K` (the `zext` is no instruction of the program). On RV32IM the

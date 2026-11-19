@@ -497,7 +497,11 @@ fn agree_with(tools: &(PathBuf, PathBuf), text: &str, near: Vec<(String, String)
 /// readers ("another meaning, another reading"): the lifter's reading holds
 /// its data memory, the checker's its table words.
 fn table_byte(tools: &(PathBuf, PathBuf), base: &[Taken], text: &str) {
-    let head = "@_RNvNtCshq2QdMHpX5K_7kernels5crc325TABLE = ";
+    let table_line = text
+        .lines()
+        .find(|l| l.starts_with("@") && l.contains("5crc325TABLE ="))
+        .expect("crc32::TABLE");
+    let head = &table_line[..table_line.find(" = ").expect("=") + 3];
     let r7: String = text
         .split('\n')
         .map(|l| match l.starts_with(head) {

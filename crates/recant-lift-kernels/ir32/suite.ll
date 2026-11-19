@@ -1,6 +1,6 @@
 ; GENERATED from crates/recant-lift-suite/src/lib.rs by crates/recant-lift (recant-ir32); do not edit
-; ModuleID = 'suite.c4a85db70626a6c5-cgu.0'
-source_filename = "suite.c4a85db70626a6c5-cgu.0"
+; ModuleID = 'suite.e5480089d88879b-cgu.0'
+source_filename = "suite.e5480089d88879b-cgu.0"
 target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"
 target triple = "riscv32"
 
@@ -9,7 +9,7 @@ target triple = "riscv32"
 
 ; suite::bits::gray_decode
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits11gray_decode(i32 noundef %g) unnamed_addr #0 !guid !4 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits11gray_decode(i32 noundef %g) unnamed_addr #0 !guid !4 {
 start:
   %_3 = lshr i32 %g, 1
   %b = xor i32 %_3, %g
@@ -26,7 +26,7 @@ start:
 
 ; suite::bits::gray_encode
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits11gray_encode(i32 noundef %b) unnamed_addr #0 !guid !5 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits11gray_encode(i32 noundef %b) unnamed_addr #0 !guid !5 {
 start:
   %_2 = lshr i32 %b, 1
   %_0 = xor i32 %_2, %b
@@ -35,10 +35,10 @@ start:
 
 ; suite::bits::nlz
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 33) i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits3nlz(i32 noundef %x) unnamed_addr #0 !guid !6 {
+define dso_local noundef range(i32 0, 33) i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits3nlz(i32 noundef %x) unnamed_addr #0 !guid !6 {
 start:
   %0 = icmp eq i32 %x, 0
-  br i1 %0, label %_RNvNtCsgSNRpaXqKf9_5suite4bits10nlz_search.exit, label %bb2.i
+  br i1 %0, label %_RNvNtCs1ehhdq5GgEF_5suite4bits10nlz_search.exit, label %bb2.i
 
 bb2.i:                                            ; preds = %start
   %1 = icmp ult i32 %x, 65536
@@ -62,16 +62,16 @@ bb2.i:                                            ; preds = %start
   %x.sroa.0.3.i = select i1 %9, i32 %11, i32 %x.sroa.0.2.i
   %_12.neg.i = ashr i32 %x.sroa.0.3.i, 31
   %12 = add nsw i32 %_12.neg.i, %n.sroa.0.3.i
-  br label %_RNvNtCsgSNRpaXqKf9_5suite4bits10nlz_search.exit
+  br label %_RNvNtCs1ehhdq5GgEF_5suite4bits10nlz_search.exit
 
-_RNvNtCsgSNRpaXqKf9_5suite4bits10nlz_search.exit: ; preds = %start, %bb2.i
+_RNvNtCs1ehhdq5GgEF_5suite4bits10nlz_search.exit: ; preds = %start, %bb2.i
   %_0.sroa.0.0.i = phi i32 [ %12, %bb2.i ], [ 32, %start ]
   ret i32 %_0.sroa.0.0.i
 }
 
 ; suite::bits::ntz
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 33) i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits3ntz(i32 noundef %0) unnamed_addr #0 !guid !7 {
+define dso_local noundef range(i32 0, 33) i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits3ntz(i32 noundef %0) unnamed_addr #0 !guid !7 {
 start:
   %1 = icmp eq i32 %0, 0
   br i1 %1, label %bb15, label %bb2
@@ -111,7 +111,7 @@ bb15:                                             ; preds = %start, %bb2
 
 ; suite::bits::pop
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 64) i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits3pop(i32 noundef %x) unnamed_addr #0 !guid !8 {
+define dso_local noundef range(i32 0, 64) i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits3pop(i32 noundef %x) unnamed_addr #0 !guid !8 {
 start:
   %_4 = lshr i32 %x, 1
   %_3 = and i32 %_4, 1431655765
@@ -133,7 +133,7 @@ start:
 
 ; suite::bits::rev
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits3rev(i32 noundef %x) unnamed_addr #0 !guid !9 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits3rev(i32 noundef %x) unnamed_addr #0 !guid !9 {
 start:
   %_0 = tail call i32 @llvm.bitreverse.i32(i32 %x)
   ret i32 %_0
@@ -141,7 +141,7 @@ start:
 
 ; suite::bits::clp2
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits4clp2(i32 noundef %x) unnamed_addr #0 !guid !10 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits4clp2(i32 noundef %x) unnamed_addr #0 !guid !10 {
 start:
   %_0.i7 = add i32 %x, -1
   %_4 = lshr i32 %_0.i7, 1
@@ -160,7 +160,7 @@ start:
 
 ; suite::bits::flp2
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits4flp2(i32 noundef %x) unnamed_addr #0 !guid !11 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits4flp2(i32 noundef %x) unnamed_addr #0 !guid !11 {
 start:
   %_3 = lshr i32 %x, 1
   %x1 = or i32 %_3, %x
@@ -179,10 +179,10 @@ start:
 
 ; suite::bits::ilog2
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 -1, 32) i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits5ilog2(i32 noundef %x) unnamed_addr #0 !guid !12 {
+define dso_local noundef range(i32 -1, 32) i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits5ilog2(i32 noundef %x) unnamed_addr #0 !guid !12 {
 start:
   %0 = icmp eq i32 %x, 0
-  br i1 %0, label %_RNvNtCsgSNRpaXqKf9_5suite4bits10nlz_search.exit, label %bb2.i
+  br i1 %0, label %_RNvNtCs1ehhdq5GgEF_5suite4bits10nlz_search.exit, label %bb2.i
 
 bb2.i:                                            ; preds = %start
   %1 = icmp ult i32 %x, 65536
@@ -207,16 +207,16 @@ bb2.i:                                            ; preds = %start
   %_12.neg.i.neg2 = lshr i32 %x.sroa.0.3.i, 31
   %reass.sub = sub nsw i32 %_12.neg.i.neg2, %n.sroa.0.3.i
   %12 = add nsw i32 %reass.sub, 31
-  br label %_RNvNtCsgSNRpaXqKf9_5suite4bits10nlz_search.exit
+  br label %_RNvNtCs1ehhdq5GgEF_5suite4bits10nlz_search.exit
 
-_RNvNtCsgSNRpaXqKf9_5suite4bits10nlz_search.exit: ; preds = %start, %bb2.i
+_RNvNtCs1ehhdq5GgEF_5suite4bits10nlz_search.exit: ; preds = %start, %bb2.i
   %_0.sroa.0.0.i = phi i32 [ %12, %bb2.i ], [ -1, %start ]
   ret i32 %_0.sroa.0.0.i
 }
 
 ; suite::bits::morton
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits6morton(i16 noundef zeroext %x, i16 noundef zeroext %y) unnamed_addr #0 !guid !13 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits6morton(i16 noundef zeroext %x, i16 noundef zeroext %y) unnamed_addr #0 !guid !13 {
 start:
   %_0.i.i = zext i16 %x to i32
   %_5.i = shl nuw nsw i32 %_0.i.i, 8
@@ -251,7 +251,7 @@ start:
 
 ; suite::bits::parity
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits6parity(i32 noundef %x) unnamed_addr #0 !guid !14 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits6parity(i32 noundef %x) unnamed_addr #0 !guid !14 {
 start:
   %_3 = lshr i32 %x, 1
   %y = xor i32 %_3, %x
@@ -269,7 +269,7 @@ start:
 
 ; suite::bits::hasless
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits7hasless(i32 noundef %x, i8 noundef zeroext %n) unnamed_addr #0 !guid !15 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits7hasless(i32 noundef %x, i8 noundef zeroext %n) unnamed_addr #0 !guid !15 {
 start:
   %_0.i2 = zext i8 %n to i32
   %_7.neg = mul i32 %_0.i2, -16843009
@@ -284,7 +284,7 @@ start:
 
 ; suite::bits::haszero
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, -2139062143) i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits7haszero(i32 noundef %v) unnamed_addr #0 !guid !16 {
+define dso_local noundef range(i32 0, -2139062143) i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits7haszero(i32 noundef %v) unnamed_addr #0 !guid !16 {
 start:
   %_0.i = add i32 %v, -16843009
   %_4 = and i32 %v, -2139062144
@@ -295,7 +295,7 @@ start:
 
 ; suite::bits::shuffle
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits7shuffle(i32 noundef %0) unnamed_addr #0 !guid !17 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits7shuffle(i32 noundef %0) unnamed_addr #0 !guid !17 {
 start:
   %_5 = lshr i32 %0, 8
   %_3 = xor i32 %_5, %0
@@ -322,7 +322,7 @@ start:
 
 ; suite::bits::hasvalue
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits8hasvalue(i32 noundef %x, i8 noundef zeroext %n) unnamed_addr #0 !guid !18 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits8hasvalue(i32 noundef %x, i8 noundef zeroext %n) unnamed_addr #0 !guid !18 {
 start:
   %_0.i2 = zext i8 %n to i32
   %_4 = mul nuw i32 %_0.i2, 16843009
@@ -337,7 +337,7 @@ start:
 
 ; suite::bits::unshuffle
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4bits9unshuffle(i32 noundef %0) unnamed_addr #0 !guid !19 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4bits9unshuffle(i32 noundef %0) unnamed_addr #0 !guid !19 {
 start:
   %_5 = lshr i32 %0, 1
   %_3 = xor i32 %_5, %0
@@ -364,7 +364,7 @@ start:
 
 ; suite::hash::fnv1a_byte
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash10fnv1a_byte(i32 noundef %h, i8 noundef zeroext %byte) unnamed_addr #0 !guid !20 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash10fnv1a_byte(i32 noundef %h, i8 noundef zeroext %byte) unnamed_addr #0 !guid !20 {
 start:
   %_0.i1 = zext i8 %byte to i32
   %_3 = xor i32 %h, %_0.i1
@@ -374,7 +374,7 @@ start:
 
 ; suite::hash::oaat_final
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash10oaat_final(i32 noundef %h) unnamed_addr #0 !guid !21 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash10oaat_final(i32 noundef %h) unnamed_addr #0 !guid !21 {
 start:
   %_0.i3 = mul i32 %h, 9
   %_5 = lshr i32 %_0.i3, 11
@@ -385,7 +385,7 @@ start:
 
 ; suite::hash::triple32_r
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash10triple32_r(i32 noundef %x) unnamed_addr #0 !guid !22 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash10triple32_r(i32 noundef %x) unnamed_addr #0 !guid !22 {
 start:
   %_4 = lshr i32 %x, 14
   %_5 = lshr i32 %x, 28
@@ -409,7 +409,7 @@ start:
 
 ; suite::hash::xorshift32
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash10xorshift32(i32 noundef %y) unnamed_addr #0 !guid !23 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash10xorshift32(i32 noundef %y) unnamed_addr #0 !guid !23 {
 start:
   %_3 = shl i32 %y, 13
   %y1 = xor i32 %_3, %y
@@ -422,7 +422,7 @@ start:
 
 ; suite::hash::lowbias32_r
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash11lowbias32_r(i32 noundef %x) unnamed_addr #0 !guid !24 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash11lowbias32_r(i32 noundef %x) unnamed_addr #0 !guid !24 {
 start:
   %_3 = lshr i32 %x, 16
   %x1 = xor i32 %_3, %x
@@ -439,7 +439,7 @@ start:
 
 ; suite::hash::murmur3_word
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash12murmur3_word(i32 noundef %key, i32 noundef %seed) unnamed_addr #0 !guid !25 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash12murmur3_word(i32 noundef %key, i32 noundef %seed) unnamed_addr #0 !guid !25 {
 start:
   %_0.i7 = mul i32 %key, -862048943
   %_0.i8 = tail call noundef i32 @llvm.fshl.i32(i32 %_0.i7, i32 %_0.i7, i32 15)
@@ -462,7 +462,7 @@ start:
 
 ; suite::hash::pcg_rxs_m_xs
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash12pcg_rxs_m_xs(i32 noundef %state) unnamed_addr #0 !guid !26 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash12pcg_rxs_m_xs(i32 noundef %state) unnamed_addr #0 !guid !26 {
 start:
   %_6.i = lshr i32 %state, 28
   %_5.i = add nuw nsw i32 %_6.i, 4
@@ -476,7 +476,7 @@ start:
 
 ; suite::hash::fmix32
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash6fmix32(i32 noundef %h) unnamed_addr #0 !guid !27 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash6fmix32(i32 noundef %h) unnamed_addr #0 !guid !27 {
 start:
   %_3.i = lshr i32 %h, 16
   %h1.i = xor i32 %_3.i, %h
@@ -491,7 +491,7 @@ start:
 
 ; suite::hash::pcg_hash
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash8pcg_hash(i32 noundef %v) unnamed_addr #0 !guid !28 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash8pcg_hash(i32 noundef %v) unnamed_addr #0 !guid !28 {
 start:
   %_0.i1.i = mul i32 %v, 747796405
   %_0.i.i = add i32 %_0.i1.i, -1403630843
@@ -507,7 +507,7 @@ start:
 
 ; suite::hash::pcg_step
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash8pcg_step(i32 noundef %state) unnamed_addr #0 !guid !29 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash8pcg_step(i32 noundef %state) unnamed_addr #0 !guid !29 {
 start:
   %_0.i1.i = mul i32 %state, 747796405
   %_0.i.i = add i32 %_0.i1.i, -1403630843
@@ -516,7 +516,7 @@ start:
 
 ; suite::hash::triple32
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash8triple32(i32 noundef %x) unnamed_addr #0 !guid !30 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash8triple32(i32 noundef %x) unnamed_addr #0 !guid !30 {
 start:
   %_3 = lshr i32 %x, 17
   %x1 = xor i32 %_3, %x
@@ -534,7 +534,7 @@ start:
 
 ; suite::hash::lowbias32
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash9lowbias32(i32 noundef %x) unnamed_addr #0 !guid !31 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash9lowbias32(i32 noundef %x) unnamed_addr #0 !guid !31 {
 start:
   %_3 = lshr i32 %x, 16
   %x1 = xor i32 %_3, %x
@@ -549,7 +549,7 @@ start:
 
 ; suite::hash::oaat_byte
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite4hash9oaat_byte(i32 noundef %h, i8 noundef zeroext %byte) unnamed_addr #0 !guid !32 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite4hash9oaat_byte(i32 noundef %h, i8 noundef zeroext %byte) unnamed_addr #0 !guid !32 {
 start:
   %_0.i4 = zext i8 %byte to i32
   %_0.i3 = add i32 %h, %_0.i4
@@ -561,7 +561,7 @@ start:
 
 ; suite::arith::fix16_sadd
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith10fix16_sadd(i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !33 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith10fix16_sadd(i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !33 {
 start:
   %_0.i = add i32 %b, %a
   %_7 = xor i32 %b, %a
@@ -579,7 +579,7 @@ start:
 
 ; suite::arith::gcd_euclid
 ; Function Attrs: nofree noinline norecurse nosync nounwind memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith10gcd_euclid(i32 noundef %0, i32 noundef %1) unnamed_addr #1 !guid !34 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith10gcd_euclid(i32 noundef %0, i32 noundef %1) unnamed_addr #1 !guid !34 {
 start:
   %2 = icmp eq i32 %1, 0
   br i1 %2, label %bb4, label %bb3
@@ -598,7 +598,7 @@ bb3:                                              ; preds = %start, %bb3
 
 ; suite::arith::isqrt_newton
 ; Function Attrs: noinline nounwind
-define dso_local noundef range(i32 0, 65537) i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith12isqrt_newton(i32 noundef %x) unnamed_addr #2 !guid !35 {
+define dso_local noundef range(i32 0, 65537) i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith12isqrt_newton(i32 noundef %x) unnamed_addr #2 !guid !35 {
 start:
   %_2 = icmp ult i32 %x, 2
   br i1 %_2, label %bb19, label %bb2
@@ -647,13 +647,13 @@ bb17:                                             ; preds = %bb16
 
 panic:                                            ; preds = %bb16
 ; call core::panicking::panic_const::panic_const_div_by_zero
-  tail call void @_RNvNtNtCsavRJUmZixT7_4core9panicking11panic_const23panic_const_div_by_zero(ptr noalias nofree noundef readonly align 4 captures(address, read_provenance) dereferenceable(16) @alloc_f30b196a48923d2572cfbe7b31f89498) #8
+  tail call void @_RNvNtNtCsfdHVUBLYipf_4core9panicking11panic_const23panic_const_div_by_zero(ptr noalias nofree noundef readonly align 4 captures(address, read_provenance) dereferenceable(16) @alloc_f30b196a48923d2572cfbe7b31f89498) #8
   unreachable
 }
 
 ; suite::arith::collatz_steps
 ; Function Attrs: nofree noinline norecurse nosync nounwind memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith13collatz_steps(i32 noundef %0, i32 noundef %bound) unnamed_addr #1 !guid !36 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith13collatz_steps(i32 noundef %0, i32 noundef %bound) unnamed_addr #1 !guid !36 {
 start:
   %_37 = icmp ugt i32 %0, 1
   %_58 = icmp ne i32 %bound, 0
@@ -682,7 +682,7 @@ bb3:                                              ; preds = %start, %bb3
 
 ; suite::arith::abs
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, -2147483647) i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith3abs(i32 noundef %x) unnamed_addr #0 !guid !37 {
+define dso_local noundef range(i32 0, -2147483647) i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith3abs(i32 noundef %x) unnamed_addr #0 !guid !37 {
 start:
   %_0.i = tail call i32 @llvm.abs.i32(i32 %x, i1 false)
   ret i32 %_0.i
@@ -690,7 +690,7 @@ start:
 
 ; suite::arith::gcd
 ; Function Attrs: nofree noinline norecurse nosync nounwind memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith3gcd(i32 noundef %0, i32 noundef %1) unnamed_addr #1 !guid !38 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith3gcd(i32 noundef %0, i32 noundef %1) unnamed_addr #1 !guid !38 {
 start:
   %2 = icmp eq i32 %0, 0
   br i1 %2, label %bb19, label %bb2
@@ -764,7 +764,7 @@ bb17:                                             ; preds = %bb13
 
 ; suite::arith::icbrt
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2048) i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith5icbrt(i32 noundef %0) unnamed_addr #0 !guid !39 {
+define dso_local noundef range(i32 0, 2048) i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith5icbrt(i32 noundef %0) unnamed_addr #0 !guid !39 {
 start:
   %_13.not = icmp ugt i32 %0, 1073741823
   %.neg = select i1 %_13.not, i32 -1073741824, i32 0
@@ -870,7 +870,7 @@ start:
 
 ; suite::arith::isqrt
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 65536) i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith5isqrt(i32 noundef %0) unnamed_addr #0 !guid !40 {
+define dso_local noundef range(i32 0, 65536) i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith5isqrt(i32 noundef %0) unnamed_addr #0 !guid !40 {
 start:
   %_7.not = icmp ult i32 %0, 1073741824
   %1 = select i1 %_7.not, i32 0, i32 1073741824
@@ -984,7 +984,7 @@ start:
 
 ; suite::arith::divu10
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 429496730) i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith6divu10(i32 noundef %n) unnamed_addr #0 !guid !41 {
+define dso_local noundef range(i32 0, 429496730) i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith6divu10(i32 noundef %n) unnamed_addr #0 !guid !41 {
 start:
   %_3 = lshr i32 %n, 1
   %_4 = lshr i32 %n, 2
@@ -1006,7 +1006,7 @@ start:
 
 ; suite::arith::ilog10
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 -1, 10) i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith6ilog10(i32 noundef %x) unnamed_addr #0 !guid !42 {
+define dso_local noundef range(i32 -1, 10) i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith6ilog10(i32 noundef %x) unnamed_addr #0 !guid !42 {
 start:
   %_11 = icmp ugt i32 %x, 9
   %_0.i10 = zext i1 %_11 to i32
@@ -1042,7 +1042,7 @@ start:
 
 ; suite::arith::modexp16
 ; Function Attrs: nofree noinline norecurse nosync nounwind memory(none)
-define dso_local noundef range(i32 0, 65535) i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith8modexp16(i16 noundef zeroext %b, i32 noundef %0, i16 noundef zeroext %m) unnamed_addr #1 !guid !43 {
+define dso_local noundef range(i32 0, 65535) i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith8modexp16(i16 noundef zeroext %b, i32 noundef %0, i16 noundef zeroext %m) unnamed_addr #1 !guid !43 {
 start:
   %_4 = icmp ult i16 %m, 2
   br i1 %_4, label %bb14, label %bb2
@@ -1085,7 +1085,7 @@ bb12:                                             ; preds = %bb9, %bb7
 
 ; suite::arith::avg_floor
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith9avg_floor(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !44 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith9avg_floor(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !44 {
 start:
   %_3 = and i32 %y, %x
   %_5 = xor i32 %y, %x
@@ -1096,7 +1096,7 @@ start:
 
 ; suite::arith::fix16_div
 ; Function Attrs: nofree noinline norecurse nosync nounwind memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith9fix16_div(i32 noundef %a, i32 noundef %b) unnamed_addr #1 !guid !45 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith9fix16_div(i32 noundef %a, i32 noundef %b) unnamed_addr #1 !guid !45 {
 start:
   %0 = icmp eq i32 %b, 0
   br i1 %0, label %bb34, label %bb2
@@ -1177,7 +1177,7 @@ bb18:                                             ; preds = %bb15, %bb18
 
 ; suite::arith::fix16_mul
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite5arith9fix16_mul(i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !46 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite5arith9fix16_mul(i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !46 {
 start:
   %hi_a = ashr i32 %a, 16
   %hi_b = ashr i32 %b, 16
@@ -1218,7 +1218,7 @@ bb21:                                             ; preds = %start, %bb13
 
 ; suite::adler32::update
 ; Function Attrs: nofree norecurse nosync nounwind memory(argmem: read)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite7adler326update(i32 noundef %adler, ptr noalias nofree noundef nonnull readonly captures(address) %data.0, i32 noundef range(i32 0, -2147483648) %data.1) unnamed_addr #3 !guid !47 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite7adler326update(i32 noundef %adler, ptr noalias nofree noundef nonnull readonly captures(address) %data.0, i32 noundef range(i32 0, -2147483648) %data.1) unnamed_addr #3 !guid !47 {
 start:
   %0 = and i32 %adler, 65535
   %1 = lshr i32 %adler, 16
@@ -1250,11 +1250,11 @@ bb6:                                              ; preds = %bb5, %start
 
 ; suite::adler32::checksum
 ; Function Attrs: nofree norecurse nosync nounwind memory(argmem: read)
-define dso_local noundef range(i32 0, -983040) i32 @_RNvNtCsgSNRpaXqKf9_5suite7adler328checksum(ptr noalias nofree noundef nonnull readonly captures(address) %data.0, i32 noundef range(i32 0, -2147483648) %data.1) unnamed_addr #3 !guid !49 {
+define dso_local noundef range(i32 0, -983040) i32 @_RNvNtCs1ehhdq5GgEF_5suite7adler328checksum(ptr noalias nofree noundef nonnull readonly captures(address) %data.0, i32 noundef range(i32 0, -2147483648) %data.1) unnamed_addr #3 !guid !49 {
 start:
   %_6.i.i = getelementptr inbounds nuw i8, ptr %data.0, i32 %data.1
   %_6.i4.not7.i = icmp samesign eq i32 %data.1, 0
-  br i1 %_6.i4.not7.i, label %_RNvNtCsgSNRpaXqKf9_5suite7adler326update.exit, label %bb5.i
+  br i1 %_6.i4.not7.i, label %_RNvNtCs1ehhdq5GgEF_5suite7adler326update.exit, label %bb5.i
 
 bb5.i:                                            ; preds = %start, %bb5.i
   %a.sroa.0.010.i = phi i32 [ %0, %bb5.i ], [ 1, %start ]
@@ -1268,21 +1268,21 @@ bb5.i:                                            ; preds = %start, %bb5.i
   %_13.i = add nuw nsw i32 %0, %b.sroa.0.09.i
   %1 = urem i32 %_13.i, 65521
   %_6.i4.not.i = icmp eq ptr %spec.select.i, %_6.i.i
-  br i1 %_6.i4.not.i, label %_RNvNtCsgSNRpaXqKf9_5suite7adler326update.exit.loopexit, label %bb5.i
+  br i1 %_6.i4.not.i, label %_RNvNtCs1ehhdq5GgEF_5suite7adler326update.exit.loopexit, label %bb5.i
 
-_RNvNtCsgSNRpaXqKf9_5suite7adler326update.exit.loopexit: ; preds = %bb5.i
+_RNvNtCs1ehhdq5GgEF_5suite7adler326update.exit.loopexit: ; preds = %bb5.i
   %2 = shl nuw i32 %1, 16
   %3 = or disjoint i32 %2, %0
-  br label %_RNvNtCsgSNRpaXqKf9_5suite7adler326update.exit
+  br label %_RNvNtCs1ehhdq5GgEF_5suite7adler326update.exit
 
-_RNvNtCsgSNRpaXqKf9_5suite7adler326update.exit:   ; preds = %_RNvNtCsgSNRpaXqKf9_5suite7adler326update.exit.loopexit, %start
-  %_0.i = phi i32 [ 1, %start ], [ %3, %_RNvNtCsgSNRpaXqKf9_5suite7adler326update.exit.loopexit ]
+_RNvNtCs1ehhdq5GgEF_5suite7adler326update.exit:   ; preds = %_RNvNtCs1ehhdq5GgEF_5suite7adler326update.exit.loopexit, %start
+  %_0.i = phi i32 [ 1, %start ], [ %3, %_RNvNtCs1ehhdq5GgEF_5suite7adler326update.exit.loopexit ]
   ret i32 %_0.i
 }
 
 ; suite::compare::add_carries
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare11add_carries(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !53 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare11add_carries(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !53 {
 start:
   %_0.i = add i32 %y, %x
   %_5 = and i32 %y, %x
@@ -1296,7 +1296,7 @@ start:
 
 ; suite::compare::add_overflows
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare13add_overflows(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !54 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare13add_overflows(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !54 {
 start:
   %_0.i = add i32 %y, %x
   %_5 = xor i32 %_0.i, %x
@@ -1308,7 +1308,7 @@ start:
 
 ; suite::compare::sub_overflows
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare13sub_overflows(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !55 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare13sub_overflows(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !55 {
 start:
   %_0.i = sub i32 %x, %y
   %_5 = xor i32 %y, %x
@@ -1320,7 +1320,7 @@ start:
 
 ; suite::compare::in_bounds_direct
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare16in_bounds_direct(i32 noundef %x, i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !56 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare16in_bounds_direct(i32 noundef %x, i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !56 {
 start:
   %_5.not = icmp sge i32 %x, %a
   %0 = icmp sle i32 %x, %b
@@ -1331,7 +1331,7 @@ start:
 
 ; suite::compare::doz
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare3doz(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !57 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare3doz(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !57 {
 start:
   %_3.not = icmp slt i32 %x, %y
   %_0.i = sub i32 %x, %y
@@ -1341,7 +1341,7 @@ start:
 
 ; suite::compare::cmp3
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 -1, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare4cmp3(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !58 {
+define dso_local noundef range(i32 -1, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare4cmp3(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !58 {
 start:
   %_0 = tail call i32 @llvm.scmp.i32.i32(i32 %x, i32 %y)
   ret i32 %_0
@@ -1349,7 +1349,7 @@ start:
 
 ; suite::compare::sign
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare4sign(i32 noundef %x) unnamed_addr #0 !guid !59 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare4sign(i32 noundef %x) unnamed_addr #0 !guid !59 {
 start:
   %_2 = ashr i32 %x, 31
   %_0.i = sub i32 0, %x
@@ -1360,7 +1360,7 @@ start:
 
 ; suite::compare::is_pow2
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare7is_pow2(i32 noundef %v) unnamed_addr #0 !guid !60 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare7is_pow2(i32 noundef %v) unnamed_addr #0 !guid !60 {
 start:
   %0 = tail call range(i32 0, 33) i32 @llvm.ctpop.i32(i32 %v)
   %_2.sroa.0.0.off0 = icmp eq i32 %0, 1
@@ -1370,7 +1370,7 @@ start:
 
 ; suite::compare::max_doz
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare7max_doz(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !61 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare7max_doz(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !61 {
 start:
   %_0.i = tail call i32 @llvm.smax.i32(i32 %x, i32 %y)
   ret i32 %_0.i
@@ -1378,7 +1378,7 @@ start:
 
 ; suite::compare::abs_diff
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare8abs_diff(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !62 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare8abs_diff(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !62 {
 start:
   %_3.not = icmp sgt i32 %x, %y
   %_0.i = sub i32 %y, %x
@@ -1389,7 +1389,7 @@ start:
 
 ; suite::compare::sign_bth
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare8sign_bth(i32 noundef %v) unnamed_addr #0 !guid !63 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare8sign_bth(i32 noundef %v) unnamed_addr #0 !guid !63 {
 start:
   %_0 = tail call i32 @llvm.scmp.i32.i32(i32 %v, i32 0)
   ret i32 %_0
@@ -1397,7 +1397,7 @@ start:
 
 ; suite::compare::in_bounds
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare9in_bounds(i32 noundef %x, i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !64 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare9in_bounds(i32 noundef %x, i32 noundef %a, i32 noundef %b) unnamed_addr #0 !guid !64 {
 start:
   %_0.i1 = sub i32 %x, %a
   %_0.i = sub i32 %b, %a
@@ -1408,7 +1408,7 @@ start:
 
 ; suite::compare::le_signed
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i32 0, 2) i32 @_RNvNtCsgSNRpaXqKf9_5suite7compare9le_signed(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !65 {
+define dso_local noundef range(i32 0, 2) i32 @_RNvNtCs1ehhdq5GgEF_5suite7compare9le_signed(i32 noundef %x, i32 noundef %y) unnamed_addr #0 !guid !65 {
 start:
   %_5 = xor i32 %y, -1
   %_4 = or i32 %x, %_5
@@ -1423,7 +1423,7 @@ start:
 
 ; suite::checksum::crc32c_byte
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite8checksum11crc32c_byte(i32 noundef %crc1, i8 noundef zeroext %byte) unnamed_addr #0 !guid !66 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite8checksum11crc32c_byte(i32 noundef %crc1, i8 noundef zeroext %byte) unnamed_addr #0 !guid !66 {
 start:
   %_0.i4 = zext i8 %byte to i32
   %0 = xor i32 %crc1, %_0.i4
@@ -1470,7 +1470,7 @@ start:
 
 ; suite::checksum::crc32c_word
 ; Function Attrs: nofree noinline norecurse nosync nounwind memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite8checksum11crc32c_word(i32 noundef %crc1, i32 noundef %word) unnamed_addr #1 !guid !67 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite8checksum11crc32c_word(i32 noundef %crc1, i32 noundef %word) unnamed_addr #1 !guid !67 {
 start:
   %0 = xor i32 %word, %crc1
   br label %bb5
@@ -1493,7 +1493,7 @@ bb6:                                              ; preds = %bb5
 
 ; suite::checksum::adler32_byte
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef i32 @_RNvNtCsgSNRpaXqKf9_5suite8checksum12adler32_byte(i32 noundef %adler, i8 noundef zeroext %byte) unnamed_addr #0 !guid !68 {
+define dso_local noundef i32 @_RNvNtCs1ehhdq5GgEF_5suite8checksum12adler32_byte(i32 noundef %adler, i8 noundef zeroext %byte) unnamed_addr #0 !guid !68 {
 start:
   %_4 = lshr i32 %adler, 16
   %0 = and i32 %adler, 65535
@@ -1513,7 +1513,7 @@ start:
 
 ; suite::checksum::fletcher16_byte
 ; Function Attrs: mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none)
-define dso_local noundef range(i16 0, -256) i16 @_RNvNtCsgSNRpaXqKf9_5suite8checksum15fletcher16_byte(i16 noundef zeroext %sums, i8 noundef zeroext %byte) unnamed_addr #0 !guid !69 {
+define dso_local noundef range(i16 0, -256) i16 @_RNvNtCs1ehhdq5GgEF_5suite8checksum15fletcher16_byte(i16 noundef zeroext %sums, i8 noundef zeroext %byte) unnamed_addr #0 !guid !69 {
 start:
   %sum1 = and i16 %sums, 255
   %sum2 = lshr i16 %sums, 8
@@ -1532,7 +1532,7 @@ declare i32 @llvm.fshl.i32(i32, i32, i32) #4
 
 ; core::panicking::panic_const::panic_const_div_by_zero
 ; Function Attrs: cold noinline noreturn nounwind
-declare dso_local void @_RNvNtNtCsavRJUmZixT7_4core9panicking11panic_const23panic_const_div_by_zero(ptr noalias nofree noundef readonly align 4 captures(address, read_provenance) dereferenceable(16)) unnamed_addr #5
+declare dso_local void @_RNvNtNtCsfdHVUBLYipf_4core9panicking11panic_const23panic_const_div_by_zero(ptr noalias nofree noundef readonly align 4 captures(address, read_provenance) dereferenceable(16)) unnamed_addr #5
 
 ; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
 declare i32 @llvm.bitreverse.i32(i32) #6
@@ -1555,86 +1555,86 @@ declare i32 @llvm.ctpop.i32(i32) #6
 ; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
 declare i32 @llvm.smax.i32(i32, i32) #6
 
-attributes #0 = { mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none) "target-cpu"="generic-rv32" "target-features"="+m,+forced-atomics" }
-attributes #1 = { nofree noinline norecurse nosync nounwind memory(none) "target-cpu"="generic-rv32" "target-features"="+m,+forced-atomics" }
-attributes #2 = { noinline nounwind "target-cpu"="generic-rv32" "target-features"="+m,+forced-atomics" }
-attributes #3 = { nofree norecurse nosync nounwind memory(argmem: read) "target-cpu"="generic-rv32" "target-features"="+m,+forced-atomics" }
+attributes #0 = { mustprogress nofree noinline norecurse nosync nounwind willreturn memory(none) "target-cpu"="generic-rv32" "target-features"="+m,+zmmul,+forced-atomics" }
+attributes #1 = { nofree noinline norecurse nosync nounwind memory(none) "target-cpu"="generic-rv32" "target-features"="+m,+zmmul,+forced-atomics" }
+attributes #2 = { noinline nounwind "target-cpu"="generic-rv32" "target-features"="+m,+zmmul,+forced-atomics" }
+attributes #3 = { nofree norecurse nosync nounwind memory(argmem: read) "target-cpu"="generic-rv32" "target-features"="+m,+zmmul,+forced-atomics" }
 attributes #4 = { mustprogress nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }
-attributes #5 = { cold noinline noreturn nounwind "target-cpu"="generic-rv32" "target-features"="+m,+forced-atomics" }
+attributes #5 = { cold noinline noreturn nounwind "target-cpu"="generic-rv32" "target-features"="+m,+zmmul,+forced-atomics" }
 attributes #6 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }
 attributes #7 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
-attributes #8 = { noinline noreturn nounwind }
+attributes #8 = { noreturn nounwind }
 
 !llvm.ident = !{!2}
 !llvm.module.flags = !{!3}
 
-!0 = !{i64 -2028486229059178267}
-!1 = !{i64 6596034696986132718}
-!2 = !{!"rustc version 1.99.1 (58cf8f9c3 2026-10-13)"}
+!0 = !{i64 2772514042978438359}
+!1 = !{i64 -387286505274779527}
+!2 = !{!"rustc version 1.100.0 (0ef1bc386 2026-11-09)"}
 !3 = !{i32 1, !"target-abi", !"ilp32"}
-!4 = !{i64 3751271297360018211}
-!5 = !{i64 5132005380991851380}
-!6 = !{i64 2121450567661338324}
-!7 = !{i64 -8917935530793861493}
-!8 = !{i64 7308980378383757825}
-!9 = !{i64 -8644497617868874704}
-!10 = !{i64 22086043337697376}
-!11 = !{i64 -2506801527545174407}
-!12 = !{i64 -1349222993174346481}
-!13 = !{i64 -1729726552881336599}
-!14 = !{i64 -625282057940432788}
-!15 = !{i64 -7359122705282979783}
-!16 = !{i64 -9203909378726258677}
-!17 = !{i64 -6093142607015553055}
-!18 = !{i64 1931464732713291849}
-!19 = !{i64 -8688114968842668857}
-!20 = !{i64 5315564036116916702}
-!21 = !{i64 1863630740271084760}
-!22 = !{i64 -6765758659240736682}
-!23 = !{i64 -6275861831198099830}
-!24 = !{i64 -1856237762105401338}
-!25 = !{i64 -5988465492228168234}
-!26 = !{i64 -8315979131309915147}
-!27 = !{i64 -8963166175430523993}
-!28 = !{i64 1767457325455923474}
-!29 = !{i64 -3437969178556701859}
-!30 = !{i64 1690429764326939462}
-!31 = !{i64 3641247216597075074}
-!32 = !{i64 -3327257563438840277}
-!33 = !{i64 -2053025144784561027}
-!34 = !{i64 5032763130106952753}
-!35 = !{i64 8930679195732565503}
-!36 = !{i64 -8721097665374063788}
-!37 = !{i64 -3638116065469060286}
-!38 = !{i64 -4199076056697025155}
-!39 = !{i64 8169943273151404554}
-!40 = !{i64 726733357730230584}
-!41 = !{i64 2515940298218490244}
-!42 = !{i64 -6900117416478173040}
-!43 = !{i64 -357796517572304297}
-!44 = !{i64 -6295725396960650984}
-!45 = !{i64 2013863938782882764}
-!46 = !{i64 7607828541862716025}
-!47 = !{i64 4140292198864826414}
+!4 = !{i64 2052994767003293771}
+!5 = !{i64 734399422323081042}
+!6 = !{i64 -1592263865975490007}
+!7 = !{i64 -3106849697168354469}
+!8 = !{i64 8996279652527948765}
+!9 = !{i64 8941694965692407650}
+!10 = !{i64 7362208885062870500}
+!11 = !{i64 6915364611528404874}
+!12 = !{i64 -5794014502044510968}
+!13 = !{i64 -2137426894276824302}
+!14 = !{i64 -9125656155425879729}
+!15 = !{i64 -1056776547542065629}
+!16 = !{i64 3125304531802231714}
+!17 = !{i64 5968439588104920825}
+!18 = !{i64 -3662239041881029529}
+!19 = !{i64 -1942247460640569972}
+!20 = !{i64 3773634626899438150}
+!21 = !{i64 -8969226321609241124}
+!22 = !{i64 -6152282907030313997}
+!23 = !{i64 -8221529448877333410}
+!24 = !{i64 -7818247292187408757}
+!25 = !{i64 -6088945642538815361}
+!26 = !{i64 -2234769372524277762}
+!27 = !{i64 8462514951757380402}
+!28 = !{i64 6352921196148822590}
+!29 = !{i64 -4046713352280062134}
+!30 = !{i64 1655250563462386710}
+!31 = !{i64 -4564598317077890184}
+!32 = !{i64 -4478995396486804170}
+!33 = !{i64 -3676929963484531729}
+!34 = !{i64 8341992445717572634}
+!35 = !{i64 -2884892530006800031}
+!36 = !{i64 -2671057301659057908}
+!37 = !{i64 1084479571786150021}
+!38 = !{i64 -8329514135918298316}
+!39 = !{i64 -5512709442848562108}
+!40 = !{i64 -6999542768773803156}
+!41 = !{i64 -6143640674377223242}
+!42 = !{i64 -6185642598419790776}
+!43 = !{i64 1741711859060356464}
+!44 = !{i64 -3304632047629719266}
+!45 = !{i64 6883891621122776191}
+!46 = !{i64 3132373395095271579}
+!47 = !{i64 2458946948135736240}
 !48 = !{}
-!49 = !{i64 -6925454153762538027}
+!49 = !{i64 -4006931125818319648}
 !50 = !{!51}
-!51 = distinct !{!51, !52, !"_RNvNtCsgSNRpaXqKf9_5suite7adler326update: %data.0"}
-!52 = distinct !{!52, !"_RNvNtCsgSNRpaXqKf9_5suite7adler326update"}
-!53 = !{i64 -6237853100878268613}
-!54 = !{i64 2276776732681880362}
-!55 = !{i64 7229761959309111524}
-!56 = !{i64 8221828900064303025}
-!57 = !{i64 -2057482979071349750}
-!58 = !{i64 5014571490398473799}
-!59 = !{i64 4117035857204600043}
-!60 = !{i64 31436819655840708}
-!61 = !{i64 -1687263048317956814}
-!62 = !{i64 -7220490639157881305}
-!63 = !{i64 5828265347687459681}
-!64 = !{i64 -2838322693250799842}
-!65 = !{i64 6507771210522409944}
-!66 = !{i64 3577801724106806993}
-!67 = !{i64 -7251531763025792904}
-!68 = !{i64 331275078233612171}
-!69 = !{i64 -2589797559780873111}
+!51 = distinct !{!51, !52, !"_RNvNtCs1ehhdq5GgEF_5suite7adler326update: %data.0"}
+!52 = distinct !{!52, !"_RNvNtCs1ehhdq5GgEF_5suite7adler326update"}
+!53 = !{i64 3525119144932753101}
+!54 = !{i64 -8110420174974780419}
+!55 = !{i64 -3303928759648889330}
+!56 = !{i64 3468663504298897057}
+!57 = !{i64 5071230601811377380}
+!58 = !{i64 8120041175189425703}
+!59 = !{i64 -1649951102227299947}
+!60 = !{i64 -5267974615556496377}
+!61 = !{i64 -4107568045424739677}
+!62 = !{i64 3474194243845969584}
+!63 = !{i64 -3203993651488360262}
+!64 = !{i64 1572361036624134733}
+!65 = !{i64 -4830634367882021931}
+!66 = !{i64 -7433880491114492352}
+!67 = !{i64 -2362989678957719890}
+!68 = !{i64 4412462026491496856}
+!69 = !{i64 -376043785179812576}

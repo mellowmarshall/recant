@@ -66,7 +66,7 @@ const PANIC_RV32: [&str; 8] = [
     "nounwind",
     "optsize",
     "\"target-cpu\" = \"generic-rv32\"",
-    "\"target-features\" = \"+m,+forced-atomics\"",
+    "\"target-features\" = \"+m,+zmmul,+forced-atomics\"",
 ];
 
 const PANIC_TABLE: [Production; 1] = [("attributes", false, panic_attributes)];
@@ -233,7 +233,7 @@ pub(crate) fn attributes(t: &[&str], target: Target) -> bool {
             &PRE_MEMORY_RV32,
             &[
                 "\"target-cpu\" = \"generic-rv32\"",
-                "\"target-features\" = \"+m,+forced-atomics\"",
+                "\"target-features\" = \"+m,+zmmul,+forced-atomics\"",
             ],
         ),
     };

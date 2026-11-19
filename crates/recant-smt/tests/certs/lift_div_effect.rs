@@ -54,23 +54,23 @@ fn both(text: &str, at: &str) -> (String, Func, Lifted) {
 /// Main's hashes (the #548 table, before the effect) of lifts with no
 /// division chain: (on RV32IM, the function, `lift-sim` or `lift`).
 const PINS: [(bool, &str, &str, u64); 12] = [
-    (false, "10crc32_byte(", "lift-sim", 0x8220_fd1a_0a7a_8427),
-    (false, "10crc32_byte(", "lift", 0x6b24_e601_a43b_3afc),
-    (false, "10ops_signed(", "lift-sim", 0xa382_dfb0_f18c_83b9),
-    (false, "10ops_signed(", "lift", 0x7699_f136_6383_84e9),
+    (false, "10crc32_byte(", "lift-sim", 0xe177_96b5_08b3_4c7b),
+    (false, "10crc32_byte(", "lift", 0xac70_a34c_cca5_bfba),
+    (false, "10ops_signed(", "lift-sim", 0xd2a5_5cde_77af_8c15),
+    (false, "10ops_signed(", "lift", 0x4c6b_aa6a_2111_f849),
     (
         false,
         "3q1610wrap_angle(",
         "lift-sim",
-        0x9ac0_9641_fe54_fe3b,
+        0xd449_4c8b_e212_f2b3,
     ),
-    (false, "3q1610wrap_angle(", "lift", 0x1944_0d89_fb17_b3bd),
-    (true, "10crc32_byte(", "lift-sim", 0x8220_fd1a_0a7a_8427),
-    (true, "10crc32_byte(", "lift", 0x6b24_e601_a43b_3afc),
-    (true, "10ops_signed(", "lift-sim", 0xc66c_6541_0381_d448),
-    (true, "10ops_signed(", "lift", 0x20aa_f09b_0876_c192),
-    (true, "3q1610wrap_angle(", "lift-sim", 0x07d3_14d4_4c85_521f),
-    (true, "3q1610wrap_angle(", "lift", 0xe41a_3a44_a739_53a8),
+    (false, "3q1610wrap_angle(", "lift", 0x1b40_07ea_3fa1_ed23),
+    (true, "10crc32_byte(", "lift-sim", 0xe177_96b5_08b3_4c7b),
+    (true, "10crc32_byte(", "lift", 0xac70_a34c_cca5_bfba),
+    (true, "10ops_signed(", "lift-sim", 0x4165_0c19_1a75_a50c),
+    (true, "10ops_signed(", "lift", 0xe91e_2c8d_0672_1b08),
+    (true, "3q1610wrap_angle(", "lift-sim", 0x5b2e_1d23_651e_4ed9),
+    (true, "3q1610wrap_angle(", "lift", 0x0d8a_3c93_c7d4_14cc),
 ];
 
 /// The certificate `kind` of `(f, l)`, named `sym` (as the table's).

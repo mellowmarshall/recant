@@ -1,7 +1,7 @@
 # The Rust release every check runs: pinned to the CI host manifest's `rust` tool (devtools#810), so clippy's
 # lints are the same on every host. 1.95.0's cargo has CVE-2026-5222/5223, so the pin is the patched 1.99.1.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.0"
 profile = "minimal"
 components = ["clippy", "rustfmt"]
 # The lifter's IR targets, both listed so that rustup installs their `rust-std` on every host:

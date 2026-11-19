@@ -64,7 +64,7 @@ pub fn lemmas(f: &Func, i: &Ins) -> Result<Vec<Certificate>, String> {
         false => value(i, is_slice)?,
     };
     let bnd = match is_slice {
-        true => slice_bound(f)?,
+        true => cfg_bound(f, true)?,
         false => bound(f, i)?,
     };
     Ok(vec![val, bnd])
@@ -179,6 +179,15 @@ pub(crate) fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
         (Arg::Local(n), None) => match crate::lift_load_phi::constants(&mut s, f, n, from) {
             Some(v) => ("a `phi` of constants".to_string(), v),
             None => {
+                let wider_than_len = from >= 32 || (1u64 << from) > u64::from(len);
+                let has_panic = f.blocks.iter().any(|b| {
+                    b.insts
+                        .iter()
+                        .any(|ins| matches!(ins.kind, Kind::NoPanic { .. }))
+                });
+                if access == "load" && wider_than_len && has_panic {
+                    return cfg_bound(f, false);
+                }
                 let b = s.declare("b", Sort::Bv(from));
                 let p = s.declare("p", Sort::Bool);
                 (
@@ -239,28 +248,42 @@ fn defined(s: &mut Script, d: &Ins) -> Result<V, String> {
     llvm_bv::inst(s, &env, &renamed)
 }
 
-/// Whole-CFG bound lemma for loads on a placed slice: proves on the
-/// summarized unrolled function that no reachable load index is poison, at or
-/// past the slice's run-time length, or at or past the placed capacity.
-fn slice_bound(f: &Func) -> Result<Certificate, String> {
+/// Whole-CFG bound lemma for loads whose bound is established by CFG guards
+/// rather than a local index definition (placed slices, or a guarded-panic
+/// constant-table load). Proves on the summarized unrolled function that no
+/// reachable load index is poison or out of bounds.
+fn cfg_bound(f: &Func, is_slice: bool) -> Result<Certificate, String> {
     let g = crate::llvm_summary::summarized(f);
     let mut s = Script::new();
+    let (label, claim_tail, fail_name) = if is_slice {
+        (
+            "slice load bound",
+            "at or past the slice length, or at or past the placed capacity",
+            "slice_bound_fails",
+        )
+    } else {
+        (
+            "cfg load bound",
+            "or at or past the array length",
+            "cfg_bound_fails",
+        )
+    };
     s.comment(&format!(
-        "recant-smt lift-rule lemma: slice load bound of {}
-claim: on every input meeting the preconditions no run reaches a load whose index is poison, at or past the slice length, or at or past the placed capacity",
+        "recant-smt lift-rule lemma: {label} of {}
+claim: on every input meeting the preconditions no run reaches a load whose index is poison, {claim_tail}",
         f.name
     ));
     let tables = crate::llvm_mem::declare(&mut s, &g);
-    let r = crate::llvm_walk::encode_poison(&mut s, &g, "b")
-        .map_err(|e| format!("slice load bound: {e}"))?;
+    let r =
+        crate::llvm_walk::encode_poison(&mut s, &g, "b").map_err(|e| format!("{label}: {e}"))?;
     for (n, t) in r.pre.iter().chain(tables.iter().flatten()) {
         s.assert_named(n, t);
     }
     let premises = s.clone();
-    s.assert_named("slice_bound_fails", &r.oob);
+    s.assert_named(fail_name, &r.oob);
     Ok(Certificate {
         claim: Claim::LiftRule,
-        name: "lift-rule slice load bound".into(),
+        name: format!("lift-rule {label}"),
         query: two_checks(&premises, &s),
         inputs: r.params,
         lemmas: Vec::new(),

@@ -71,6 +71,7 @@ mod names;
 mod ops_signed_lemmas;
 mod ops_signed_split;
 mod optimized;
+mod pid_fft;
 mod pisa;
 mod proofs;
 mod refused;

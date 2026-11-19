@@ -135,9 +135,14 @@ pub(crate) fn intrinsic(c: &mut Cur) -> bool {
         };
         (n, flag)
     };
+    let range_arg = name.starts_with("llvm.smin.") || name.starts_with("llvm.smax.");
     let mut ok = k.is_none_or(|k| k == w) && w > 1 && c.p('(');
     for j in 0..n {
-        ok = ok && (j == 0 || c.p(',')) && c.ty_int() == Some(w) && c.val(w);
+        ok = ok
+            && (j == 0 || c.p(','))
+            && c.ty_int() == Some(w)
+            && (!range_arg || c.range().is_none_or(|rk| rk == w))
+            && c.val(w);
     }
     if flag {
         ok = ok && c.p(',') && c.w("i1") && (c.w("true") || c.w("false"));

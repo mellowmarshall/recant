@@ -422,9 +422,22 @@ pub(crate) fn read_at_gated(
         .iter()
         .position(|l| l.starts_with('}'))
         .map_or(lines.len(), |e| at + 2 + e);
+    let noreturn = crate::llvm_panic::noreturn(ir);
+    // drop panic-only entry allocas and verified panic-block setup before the
+    // gate (`crate::llvm_panic_alloca`, #631); line numbers are preserved
+    let panic_clean = crate::llvm_panic_alloca::rewrite(&lines[at..end], &noreturn, target);
+    let panic_refs: Vec<&str> = panic_clean
+        .as_deref()
+        .map(|ls| ls.iter().map(String::as_str).collect())
+        .unwrap_or_default();
+    let fn_lines = if panic_clean.is_some() {
+        panic_refs.as_slice()
+    } else {
+        &lines[at..end]
+    };
     // the gate (an allow list, `crate::llvm_gate`, #509): each line of the
     // function and each module line it depends on, before any reading
-    crate::llvm_gate::function(ir, at + 1, &lines[at..end], target)?;
+    crate::llvm_gate::function(ir, at + 1, fn_lines, target)?;
     let sym_at = head.find('@').ok_or("no symbol")?;
     let ret_range = range(&head[..sym_at])?;
     let open =
@@ -436,7 +449,7 @@ pub(crate) fn read_at_gated(
     // one-block loop with a constant trip count and a store folded on a
     // 32-bit target (`crate::llvm_trip_fold`, #540), before any reading;
     // each refusal is given where the alloca rewrite's was
-    let alloca = crate::llvm_alloca::rewrite(head, &lines[at + 1..end], at + 2, target);
+    let alloca = crate::llvm_alloca::rewrite(head, &fn_lines[1..], at + 2, target);
     let folded = match (&alloca, target.bits()) {
         (Ok((rw, _)), 32) => crate::llvm_trip_fold::fold(head, rw, allow_64),
         _ => Ok(None),
@@ -449,7 +462,7 @@ pub(crate) fn read_at_gated(
                 .join("\n")
                 + "\n",
         ),
-        _ => None,
+        _ => panic_clean.as_ref().map(|ls| ls.join("\n") + "\n"),
     };
     let body = folded_text.as_deref().unwrap_or(function_text(ir, at));
     let mut mem = crate::llvm_mem::Reader::new(ir, body, slices, target);
@@ -467,13 +480,12 @@ pub(crate) fn read_at_gated(
     // every function the rule of one name (#503)
     let (rewritten, left) = alloca?;
     let rewritten = folded?.unwrap_or(rewritten);
-    if let Some(x) = crate::llvm_names::twice(head, &lines[at + 1..end]) {
+    if let Some(x) = crate::llvm_names::twice(head, &fn_lines[1..]) {
         return Err(format!("`%{x}` is defined twice"));
     }
     let (mut writes, mut rets) = (crate::llvm_ret::Writes::default(), None::<Vec<u32>>);
     let mut blocks = Vec::new();
     let mut cur: Option<(String, Vec<Phi>, Vec<Ins>)> = None;
-    let noreturn = crate::llvm_panic::noreturn(ir);
     // the panic blocks (label, callee), and the current block's call of a
     // `noreturn` function
     let (mut panics, mut called): (Vec<(String, String)>, Option<String>) = (Vec::new(), None);

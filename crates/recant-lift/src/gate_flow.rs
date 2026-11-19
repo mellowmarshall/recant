@@ -112,11 +112,12 @@ fn panic_arg(c: &mut Cur) -> bool {
         })
 }
 
-/// `tail call void @f(args) #N`: a call of a function that is no
+/// `[tail] call void @f(args) #N`: a call of a function that is no
 /// intrinsic (the readers take it only when `@f` is `noreturn`, and its
 /// `declare` line passes `crate::gate_module`).
 pub(crate) fn panic(c: &mut Cur) -> bool {
-    let callee = c.w("tail call void")
+    let callee = c.opt("tail")
+        && c.w("call void")
         && c.next(|t| matches!(t, Tok::Global(n) if !n.starts_with("llvm.") && n != "rust_eh_personality"));
     let args = callee
         && c.p('(')

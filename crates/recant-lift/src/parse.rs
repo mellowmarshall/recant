@@ -144,6 +144,18 @@ pub(crate) fn read_gated(
         .iter()
         .position(|l| l.starts_with('}'))
         .map_or(&lines[start..], |n| &lines[start..=start + n]);
+    // drop panic-only entry allocas and verified panic-block setup before
+    // the gate (`crate::panic_alloca`, #631); line numbers are preserved
+    let panic_clean = crate::panic_alloca::rewrite(body_lines, &r.noreturn, target);
+    let panic_refs: Vec<&str> = panic_clean
+        .as_deref()
+        .map(|ls| ls.iter().map(String::as_str).collect())
+        .unwrap_or_default();
+    let body_lines = if panic_clean.is_some() {
+        panic_refs.as_slice()
+    } else {
+        body_lines
+    };
     // the gate (an allow list, `crate::gate`, #509): every line of the
     // function, and each module line it depends on, before any reading
     crate::gate::function(ir, start + 1, body_lines, target)
@@ -256,7 +268,13 @@ pub(crate) fn read_gated(
                 term_line: line,
             });
         } else if !ptrs.line(&r, &mut mem, line, text, b)?
-            && !mem.line(&r, line, text, (&mut b.stores, &mut b.insts))?
+            && !mem.line(
+                &r,
+                line,
+                text,
+                !blocks.is_empty(),
+                (&mut b.stores, &mut b.insts),
+            )?
             && !r.write(line, text, b)?
         {
             r.inst(line, text, b).map_err(|e| local.explain(line, e))?;

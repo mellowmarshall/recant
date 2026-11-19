@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 pub const REFUSED: &str = "read as two-word `i64` values: ";
 
 /// What the refusals say the form is.
-const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i32`, `add`, `sub`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt` or by `trunc` to 32 bits or fewer";
+const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// A 64-bit instruction of the 64-bit reading and the 32-bit instructions
 /// that stand for it.

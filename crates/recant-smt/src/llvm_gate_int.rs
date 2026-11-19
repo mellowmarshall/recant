@@ -130,13 +130,18 @@ pub(crate) fn intrinsic(t: &[&str], _: Target) -> bool {
                 .map(|(_, n, f)| (*n, *f))?,
             _ => return None,
         };
+        let range_arg = matches!(op, "smin" | "smax");
         let mut t = lit(t, "(")?;
         for j in 0..n {
             if j > 0 {
                 t = lit(t, ",")?;
             }
-            let (v, rest) = width(t)?;
+            let (v, mut rest) = width(t)?;
             (v == w).then_some(())?;
+            if range_arg && let Some((rk, after)) = range(rest) {
+                (rk == w).then_some(())?;
+                rest = after;
+            }
             t = value(rest, w)?;
         }
         if flag {

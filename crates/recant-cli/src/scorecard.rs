@@ -197,7 +197,11 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("fft", false)],
         entry: EntryTarget::Path("recant_workloads::fft::fft_q15"),
-        kernels: &[],
+        kernels: &[KernelSpec {
+            func: "recant_workloads::fft::quarter_cos_q15",
+            source_file: "crates/recant-workloads/src/fft.rs",
+            whole_baseline_row: None,
+        }],
     },
     WorkloadSpec {
         name: "xcorr",
@@ -239,7 +243,11 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
             "6PidQ15",
             "4step",
         ),
-        kernels: &[],
+        kernels: &[KernelSpec {
+            func: "recant_workloads::pid::round_sat",
+            source_file: "crates/recant-workloads/src/pid.rs",
+            whole_baseline_row: None,
+        }],
     },
 ];
 

@@ -90,7 +90,7 @@ fn the_kernel_builds_its_backend_certificates() {
     let f = backward_fallbacks(&c, &p).expect("built");
     let n = [f.spans, f.paths, f.links, f.transfers, f.exchs];
     assert_eq!(n, [0; 5]);
-    assert_eq!((f.taken, f.guarded, f.stopped), (130, 44, 126));
+    assert_eq!((f.taken, f.guarded, f.stopped), (130, 32, 138));
 }
 
 /// `backend-sim`, `backend-back-sim` and the backward form prove the

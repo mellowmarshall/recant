@@ -87,10 +87,47 @@ pub struct Report {
     pub parked: BTreeSet<Inst>,
 }
 
+/// The spill cache carried between adjacent statements in a straight-line
+/// block stretch (#632): which spilled variable (if any) sits in each pool
+/// register `first_temp + p` (with its frame word holding 0), and the frame
+/// address currently held in `r29` (0 when cleared).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cache {
+    /// For each pool slot `p < POOL`: `Some(var_idx)` if spilled variable
+    /// `var_idx` currently resides in pool register `first_temp + p`.
+    pub held: [Option<usize>; recant_backend::regs::POOL as usize],
+    /// The frame address currently in `r29` (0 when cleared).
+    pub at: u32,
+}
+
+impl Cache {
+    /// Whether no spilled variables are cached and `r29` is 0.
+    pub fn is_empty(&self) -> bool {
+        self.at == 0 && self.held.iter().all(Option::is_none)
+    }
+
+    /// The pool register holding spilled variable `var`, if cached.
+    pub fn reg_of(&self, var: usize, first_temp: u32) -> Option<u32> {
+        self.held
+            .iter()
+            .position(|h| *h == Some(var))
+            .map(|p| first_temp + p as u32)
+    }
+
+    /// Where variable `var` currently resides: its cached pool register if
+    /// held, else `homes[var]`.
+    pub fn place(&self, homes: &[Home], var: usize, first_temp: u32) -> Home {
+        match self.reg_of(var, first_temp) {
+            Some(r) => Home::Reg(recant_emu::isa::Reg::from_bits(r)),
+            None => homes[var],
+        }
+    }
+}
+
 /// The code of one statement, checked: from its first word, with BR 0,
-/// every register and data word but the variables' homes, r30, r31 and the
-/// stack 0, it reaches `end` with `effect` done on the homes and every
-/// other register and data word as it was (given the lemmas); in a module
+/// every register and data word matching `in_cache` (and r30, r31 and the
+/// stack preserved), it reaches `end` with `effect` done on the homes and
+/// the spill cache transformed to `out_cache` (given the lemmas); in a module
 /// with memory or park flags, or stops as `stops` says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
@@ -100,6 +137,10 @@ pub struct Span {
     pub effect: Effect,
     /// Where it may stop ([`Stops`]).
     pub stops: Stops,
+    /// Spill cache at the span's start (empty at every block cut point).
+    pub in_cache: Cache,
+    /// Spill cache at the span's end (empty at every block cut point).
+    pub out_cache: Cache,
 }
 
 /// Where a statement's code may stop, in a module with memory or park
@@ -353,11 +394,15 @@ impl<'a> Check<'a> {
         }
         let mut pc = self.label(&t.body(k))?;
         let mut slots: Vec<Value> = b.head.values().to_vec();
+        let mut cache = Cache::default();
         for (j, i) in b.body.iter().enumerate() {
             match i {
                 Instr::Call {
                     dir, proc, results, ..
                 } => {
+                    if !cache.is_empty() {
+                        return Err(format!("statement {j}: non-empty spill cache before call"));
+                    }
                     facts.calls.push((pc, Target::Proc(*proc, *dir)));
                     pc = *self.calls.get(&pc).ok_or("no call code at the call")?;
                     slots.clone_from(results);
@@ -374,7 +419,10 @@ impl<'a> Check<'a> {
                     "statement {j} is not where the code before it ends"
                 ));
             }
-            pc = self.stmt(s, pc, i, &mut slots)?;
+            pc = self.stmt(s, pc, i, &mut slots, &mut cache)?;
+        }
+        if !cache.is_empty() {
+            return Err("non-empty spill cache at block body end".into());
         }
         if let Some(f) = fork_of(code, k, At::Tail) {
             let s = self.step(t, k, At::Tail)?;
@@ -391,35 +439,116 @@ impl<'a> Check<'a> {
 
     /// The machine at a step's start: variable i's own word in its home.
     fn start(&self, cond: T) -> State {
+        self.start_cached(cond, &Cache::default())
+    }
+
+    /// The machine at a step's start under spill cache `cache`: each cached
+    /// variable sits in its pool register with its frame word 0, and `r29`
+    /// holds `cache.at`.
+    pub(super) fn start_cached(&self, cond: T, cache: &Cache) -> State {
         let l = self.p.layout;
         let mut st = State {
             regs: vec![T::Const(0); 32],
             mem: BTreeMap::new(),
         };
+        let first = l.first_temp();
         for i in 0..l.vars() {
-            match l.home(i) {
-                Home::Reg(r) => st.regs[r.index()] = T::Atom(i as u32),
-                Home::Word(a) => _ = st.mem.insert(a, T::Atom(i as u32)),
+            if let Some(r) = cache.reg_of(i, first) {
+                st.regs[r as usize] = T::Atom(i as u32);
+            } else {
+                match l.home(i) {
+                    Home::Reg(r) => st.regs[r.index()] = T::Atom(i as u32),
+                    Home::Word(a) => _ = st.mem.insert(a, T::Atom(i as u32)),
+                }
             }
         }
         st.regs[30] = T::Atom(SP);
         st.regs[31] = T::Atom(LINK);
         st.regs[l.cond().index()] = cond;
+        if cache.at != 0 {
+            st.regs[l.addr().index()] = T::Const(cache.at);
+        }
         st
     }
 
-    /// Put `v` in variable `i`'s home.
-    fn set_home(&self, st: &mut State, i: usize, v: T) {
-        match self.p.layout.home(i) {
-            Home::Reg(r) => st.regs[r.index()] = v,
-            Home::Word(a) => _ = st.mem.insert(a, v),
+    /// Discover the outgoing spill cache from `got` against the expected
+    /// variable terms `want_vals`, and build the exact expected machine state.
+    pub(super) fn discover_out_cache(
+        &self,
+        got: &State,
+        want_vals: &[T],
+        s_at: At,
+    ) -> Result<(Cache, State), String> {
+        let l = self.p.layout;
+        let mut out_cache = Cache::default();
+        if l.is_spilled() {
+            let addr_reg = l.addr().index();
+            out_cache.at = match got.regs[addr_reg] {
+                T::Const(a) if a == 0 || (a > l.msize() && a <= l.msize() + l.frame()) => a,
+                ref other => {
+                    return Err(format!(
+                        "{s_at:?}: address register r29 holds {other:?} at step end"
+                    ));
+                }
+            };
+            let first = l.first_temp() as usize;
+            for p in 0..out_cache.held.len() {
+                let r = first + p;
+                if r >= addr_reg {
+                    break;
+                }
+                if got.regs[r] == T::Const(0) {
+                    continue;
+                }
+                let found = (0..l.vars()).find(|&i| {
+                    matches!(l.home(i), Home::Word(a) if !got.mem.contains_key(&a))
+                        && got.regs[r] == want_vals[i]
+                        && !out_cache.held.contains(&Some(i))
+                });
+                if let Some(i) = found {
+                    out_cache.held[p] = Some(i);
+                }
+            }
         }
+        let mut want = State {
+            regs: vec![T::Const(0); 32],
+            mem: BTreeMap::new(),
+        };
+        let first = l.first_temp();
+        for (i, val) in want_vals.iter().enumerate() {
+            if *val == T::Const(0) {
+                continue;
+            }
+            if let Some(r) = out_cache.reg_of(i, first) {
+                want.regs[r as usize] = val.clone();
+            } else {
+                match l.home(i) {
+                    Home::Reg(r) => want.regs[r.index()] = val.clone(),
+                    Home::Word(a) => _ = want.mem.insert(a, val.clone()),
+                }
+            }
+        }
+        want.regs[30] = T::Atom(SP);
+        want.regs[31] = T::Atom(LINK);
+        if out_cache.at != 0 {
+            want.regs[l.addr().index()] = T::Const(out_cache.at);
+        }
+        Ok((out_cache, want))
     }
 
-    fn stmt(&mut self, s: &Step, pc: u32, i: &Instr, slots: &mut [Value]) -> Result<u32, String> {
+    fn stmt(
+        &mut self,
+        s: &Step,
+        pc: u32,
+        i: &Instr,
+        slots: &mut [Value],
+        cache: &mut Cache,
+    ) -> Result<u32, String> {
         let pos = |v: Value| slots.iter().position(|w| *w == v);
         let read = |v: Value| pos(v).map(|i| T::Atom(i as u32));
-        let mut want = self.start(T::Const(0));
+        let mut want_vals: Vec<T> = (0..self.p.layout.vars())
+            .map(|i| T::Atom(i as u32))
+            .collect();
         let touched: Vec<usize> = crate::rmir_block::touched(i)
             .into_iter()
             .filter_map(pos)
@@ -428,34 +557,48 @@ impl<'a> Check<'a> {
             Instr::Update { op, dst, src, e } => {
                 let k = pos(*src).ok_or("the source is not live")?;
                 let v = expr(e, &read).ok_or("the expression reads a value that is not live")?;
-                self.set_home(&mut want, k, update(*op, &T::Atom(k as u32), &v));
+                want_vals[k] = update(*op, &T::Atom(k as u32), &v);
                 let e = by_position(e, slots).ok_or("not live")?;
                 slots[k] = *dst;
                 Effect::Update(*op, k, e)
             }
             Instr::Swap { dst, src } => {
                 let (a, b) = (pos(src.0).ok_or("not live")?, pos(src.1).ok_or("not live")?);
-                self.set_home(&mut want, a, T::Atom(b as u32));
-                self.set_home(&mut want, b, T::Atom(a as u32));
+                want_vals[a] = T::Atom(b as u32);
+                want_vals[b] = T::Atom(a as u32);
                 slots[a] = dst.0;
                 slots[b] = dst.1;
                 Effect::Swap(a, b)
             }
             Instr::Call { .. } => return Err("a call is not a step".into()),
-            Instr::Mem { .. } | Instr::Flag { .. } => return self.mem_stmt(s, pc, i, slots),
+            Instr::Mem { .. } | Instr::Flag { .. } => {
+                return self.mem_stmt(s, pc, i, slots, cache);
+            }
         };
-        let (end, got) = self.run(s, pc, self.start(T::Const(0)))?;
+        let in_cache = *cache;
+        let (end, got) = self.run(s, pc, self.start_cached(T::Const(0), &in_cache))?;
         self.untouched()?;
+        let (out_cache, want) = self.discover_out_cache(&got, &want_vals, s.at)?;
         if got != want {
             return Err(format!(
                 "{:?}: the instances do not compose to the statement: {got:?}, want {want:?}",
                 s.at
             ));
         }
-        let stops = self.stops(&touched)?;
+        let stops = self.stops(&touched, in_cache)?;
         if end > pc {
-            self.out.spans.insert(pc, Span { end, effect, stops });
+            self.out.spans.insert(
+                pc,
+                Span {
+                    end,
+                    effect,
+                    stops,
+                    in_cache,
+                    out_cache,
+                },
+            );
         }
+        *cache = out_cache;
         Ok(end)
     }
 
@@ -494,10 +637,19 @@ impl<'a> Check<'a> {
                     .into_iter()
                     .filter_map(|v| f.values.iter().position(|w| *w == v))
                     .collect();
-                let stops = self.stops(&touched)?;
+                let stops = self.stops(&touched, Cache::default())?;
                 if end > pc {
                     let effect = Effect::Cond(e, !clear);
-                    self.out.spans.insert(pc, Span { end, effect, stops });
+                    self.out.spans.insert(
+                        pc,
+                        Span {
+                            end,
+                            effect,
+                            stops,
+                            in_cache: Cache::default(),
+                            out_cache: Cache::default(),
+                        },
+                    );
                 }
                 return Ok(neg);
             }

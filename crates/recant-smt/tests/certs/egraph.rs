@@ -32,7 +32,7 @@ use std::sync::Arc;
 /// saturation stops for each reason as often as `support::STOPS` says,
 /// and no e-graph grows past twice `MAX_NODES`. The order of `--opt`: the
 /// e-graph pass run again after both keeps nothing, and the linear pass
-/// first gives more PISA-T instructions.
+/// first gives no fewer PISA-T instructions (ties since #632).
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_egraph_pass_on_every_real_program() {
@@ -126,7 +126,7 @@ fn tier2_the_egraph_pass_on_every_real_program() {
     assert_eq!((sums, piped), (EGRAPH_COUNTS, PIPELINE_COUNTS));
     assert_eq!(stops, STOPS);
     assert!(
-        piped[1] < linear_first,
+        piped[1] <= linear_first,
         "{} against {linear_first}",
         piped[1]
     );

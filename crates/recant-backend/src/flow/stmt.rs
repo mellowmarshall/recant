@@ -12,10 +12,11 @@
 //! selection that fails is not kept: its error is found again.
 
 use super::ProcCode;
+use crate::op::{self, Op};
 use crate::regs::Layout;
 use crate::rules::Inst;
 use crate::spill::V;
-use crate::{At, Error, op};
+use crate::{At, Error};
 use recant_mir::ir::{Expr, UpdateOp, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -50,6 +51,7 @@ struct Code {
 
 thread_local! {
     static KEPT_CODE: RefCell<HashMap<Key, Rc<Code>>> = RefCell::new(HashMap::new());
+    static KEPT_VOPS: RefCell<HashMap<Key, Rc<Vec<Op<V>>>>> = RefCell::new(HashMap::new());
 }
 
 /// `e` with each value read as its register in `slots`, as
@@ -99,6 +101,40 @@ impl ProcCode<'_> {
         self.put(At::Stmt(j), (&code.lines, code.len), &code.insts);
         self.slots[d] = dst;
         Ok(())
+    }
+
+    /// The pre-spill operations of `d op= e` for a spilled straight-line
+    /// stretch (#632), memoized per thread in `KEPT_VOPS` so `crate::size`
+    /// recounts skip re-selecting unchanged statements.
+    pub(super) fn update_vops(
+        &self,
+        op: UpdateOp,
+        d: usize,
+        e: &Expr,
+    ) -> Result<Rc<Vec<Op<V>>>, Error> {
+        let key = Key {
+            layout: self.layout,
+            op,
+            d,
+            e: by_register(e, &self.slots),
+        };
+        if let Some(c) = KEPT_VOPS.with_borrow(|m| m.get(&key).cloned()) {
+            return Ok(c);
+        }
+        let reg = |v: Value| V::Var(v.0 as usize);
+        let layout = self.layout;
+        let ops = self.select_vops(&reg, |s| {
+            s.names(layout, Some(V::Var(d)), &key.e);
+            s.update(op, V::Var(d), &key.e);
+        })?;
+        let c = Rc::new(ops);
+        KEPT_VOPS.with_borrow_mut(|m| {
+            if m.len() >= MOST_KEPT {
+                m.clear();
+            }
+            m.insert(key, Rc::clone(&c));
+        });
+        Ok(c)
     }
 
     /// The code of `d op= e`, `e` read by register ([`by_register`]).

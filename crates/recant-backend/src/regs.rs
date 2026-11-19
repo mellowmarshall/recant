@@ -115,6 +115,10 @@ pub struct Layout {
     /// every variable it reads or writes ([`crate::select`], Parked
     /// variables).
     parks: bool,
+    /// The module uses data memory or park/burn flags (`Compiled::uses_memory`),
+    /// so intra-block spill caching must keep every untouched spilled variable
+    /// in its frame word during statements that touch a resident register.
+    stops: bool,
 }
 
 impl Layout {
@@ -130,6 +134,7 @@ impl Layout {
                 slots: 0,
                 msize: 0,
                 parks: false,
+                stops: false,
             }),
             false => Err(Error::TooManyVariables { vars }),
         }
@@ -187,6 +192,7 @@ impl Layout {
             slots,
             msize: 0,
             parks: false,
+            stops: false,
         };
         match l.frame() <= MAX_FRAME {
             true => Ok(l),
@@ -201,6 +207,7 @@ impl Layout {
         let l = Layout {
             msize,
             parks,
+            stops: self.stops || msize > 0 || parks,
             ..self
         };
         match u64::from(msize) + u64::from(l.frame()) <= u64::from(MAX_BASE) {
@@ -220,6 +227,19 @@ impl Layout {
     /// Does the module park or wake a variable?
     pub fn parks(self) -> bool {
         self.parks
+    }
+
+    /// Mark whether stop-discipline applies (`Compiled::uses_memory`).
+    pub(crate) fn with_stops(self, stops: bool) -> Layout {
+        Layout {
+            stops: self.stops || stops,
+            ..self
+        }
+    }
+
+    /// Whether stop-discipline applies to intra-block spill caching.
+    pub(crate) fn stops(self) -> bool {
+        self.stops
     }
 
     /// The number of variables.

@@ -46,7 +46,7 @@
 //! its end, with `THorizon` at its `BURN w` (its lemma backward), after
 //! the code after its instance is undone by R-STEP.
 
-use crate::backend_struct::{Effect, LINK, Moved, SP, Span, Stops};
+use crate::backend_struct::{Cache, Effect, LINK, Moved, SP, Span, Stops};
 use crate::backend_terms::to_expr;
 use crate::machine;
 use crate::pisa::{Mach, Why};
@@ -78,27 +78,51 @@ pub(crate) struct Place<'a> {
 }
 
 impl Place<'_> {
-    /// What `m` must meet to be at a span's start (or, backward, its
-    /// end): BR 0, and every register but the homes, r30 and r31 (and,
-    /// with `cond` false, the condition register), and every frame word
-    /// but the homes, 0; with park flags, every register that is no home
-    /// live too, as the lemmas' temporaries are. `None` when BR is not 0;
-    /// else the `Bool`s for each such word or flag that is not already 0
-    /// or live as a term, and `m` with those words 0 and flags live.
-    fn needs(&self, m: &Mach, cond: bool) -> Option<(Vec<String>, Mach)> {
+    /// First pool register (`Layout::first_temp` is always `cond + 1`).
+    fn first_temp(&self) -> u32 {
+        self.cond + 1
+    }
+
+    /// What `m` must meet to be at a span's start (or, backward, its end)
+    /// under spill cache `cache`: BR 0; every register but the homes, cached
+    /// pool registers, r30 and r31 (and, with `cond` false, the condition
+    /// register) equal to 0 (or `cache.at` for r29); every frame word that is
+    /// not an uncached variable's home equal to 0; with park flags, every
+    /// register that is no home live too, as the lemmas' temporaries are.
+    fn needs(&self, m: &Mach, cond: bool, cache: &Cache) -> Option<(Vec<String>, Mach)> {
         if m.br != 0 {
             return None;
         }
         let homes = self.homes;
+        let first = self.first_temp();
         let home = |r: u32| homes.contains(&Home::Reg(Reg::from_bits(r)));
+        let cached_reg = |r: u32| {
+            r >= first
+                && ((r - first) as usize) < cache.held.len()
+                && cache.held[(r - first) as usize].is_some()
+        };
         let (mut need, mut out) = (Vec::new(), m.clone());
-        for r in (1..30u32).filter(|r| !home(*r) && (cond || *r != self.cond)) {
-            if m.regs[r as usize] != Val::C(0) {
-                need.push(eq(&m.regs[r as usize].term(), &lit(32, 0)));
-                out.regs[r as usize] = Val::C(0);
+        for r in 1..30u32 {
+            if home(r) || (!cond && r == self.cond) || cached_reg(r) {
+                continue;
+            }
+            let expect = if r == recant_backend::regs::LAST_FREE {
+                cache.at
+            } else {
+                0
+            };
+            if m.regs[r as usize] != Val::C(expect) {
+                need.push(eq(&m.regs[r as usize].term(), &lit(32, u64::from(expect))));
+                out.regs[r as usize] = Val::C(expect);
             }
         }
-        for a in (1..=self.frame).filter(|a| !homes.contains(&Home::Word(*a))) {
+        let live_word = |a: u32| {
+            homes
+                .iter()
+                .enumerate()
+                .any(|(i, h)| *h == Home::Word(a) && cache.reg_of(i, first).is_none())
+        };
+        for a in (1..=self.frame).filter(|a| !live_word(*a)) {
             if m.word(a) != Val::C(0) {
                 need.push(eq(&m.word(a).term(), &lit(32, 0)));
                 out.mem.insert(a, Val::C(0));
@@ -116,8 +140,8 @@ impl Place<'_> {
 
     /// Does `m` meet a span's start as terms ([`Place::needs`] with
     /// nothing to show)? Forward a span runs as its effect only then.
-    fn clean(&self, m: &Mach, cond: bool) -> Option<Mach> {
-        self.needs(m, cond)
+    fn clean(&self, m: &Mach, cond: bool, cache: &Cache) -> Option<Mach> {
+        self.needs(m, cond, cache)
             .filter(|(n, _)| n.is_empty())
             .map(|x| x.1)
     }
@@ -143,14 +167,18 @@ pub(crate) fn effect(
     dir: Dir,
 ) -> Option<Vec<(Cond, Replaced)>> {
     let homes = place.homes;
-    let get = |h: &Home| match h {
-        Home::Reg(r) => m.regs[r.index()].clone(),
-        Home::Word(a) => m.word(*a),
+    let first = place.first_temp();
+    let (entry_cache, exit_cache) = match dir {
+        Dir::Forward => (&sp.in_cache, &sp.out_cache),
+        Dir::Backward => (&sp.out_cache, &sp.in_cache),
     };
-    let env: HashMap<Value, String> = homes
-        .iter()
-        .enumerate()
-        .map(|(i, h)| (Value(i as u32), get(h).term()))
+    let get_at = |mach: &Mach, h: Home| match h {
+        Home::Reg(r) => mach.regs[r.index()].clone(),
+        Home::Word(a) => mach.word(a),
+    };
+    let get = |i: usize| get_at(m, entry_cache.place(homes, i, first));
+    let env: HashMap<Value, String> = (0..homes.len())
+        .map(|i| (Value(i as u32), get(i).term()))
         .collect();
     let flags = HashMap::new();
     let words = RWords {
@@ -162,8 +190,8 @@ pub(crate) fn effect(
     // outcomes below hold under it, and else the path is NOWHERE
     let cond = !matches!(sp.effect, Effect::Cond(..));
     let (mut need, mut out) = match dir {
-        Dir::Forward => (Vec::new(), place.clean(m, cond)?),
-        Dir::Backward => place.needs(m, cond)?,
+        Dir::Forward => (Vec::new(), place.clean(m, cond, entry_cache)?),
+        Dir::Backward => place.needs(m, cond, entry_cache)?,
     };
     out.pc = match dir {
         Dir::Forward => sp.end,
@@ -173,6 +201,33 @@ pub(crate) fn effect(
         Home::Reg(r) => out.regs[r.index()] = v,
         Home::Word(a) => _ = out.mem.insert(a, v),
     };
+    if entry_cache != exit_cache {
+        let mut moved_vals: Vec<(usize, Val)> = Vec::new();
+        for var in entry_cache
+            .held
+            .iter()
+            .chain(&exit_cache.held)
+            .flatten()
+            .copied()
+        {
+            if !moved_vals.iter().any(|(v, _)| *v == var) {
+                moved_vals.push((var, get(var)));
+            }
+        }
+        for (p, h) in entry_cache.held.iter().enumerate() {
+            if h.is_some() {
+                out.regs[(first + p as u32) as usize] = Val::C(0);
+            }
+        }
+        for (var, val) in moved_vals {
+            let dst = exit_cache.place(homes, var, first);
+            if matches!(dst, Home::Reg(_)) {
+                set(&mut out, homes[var], Val::C(0));
+            }
+            set(&mut out, dst, val);
+        }
+        out.regs[recant_backend::regs::LAST_FREE as usize] = Val::C(exit_cache.at);
+    }
     // an access's address and the memory's array
     let mut access = None;
     match &sp.effect {
@@ -201,13 +256,13 @@ pub(crate) fn effect(
                 Dir::Forward => *op,
                 Dir::Backward => undoing(*op),
             };
-            let t = known.update_in(w.s, op, (&get(&homes[*k]).term(), &e), true);
-            set(&mut out, homes[*k], Val::T(t));
+            let t = known.update_in(w.s, op, (&get(*k).term(), &e), true);
+            set(&mut out, exit_cache.place(homes, *k, first), Val::T(t));
         }
         Effect::Swap(a, b) => {
-            let (va, vb) = (get(&homes[*a]), get(&homes[*b]));
-            set(&mut out, homes[*a], vb);
-            set(&mut out, homes[*b], va);
+            let (va, vb) = (get(*a), get(*b));
+            set(&mut out, exit_cache.place(homes, *a, first), vb);
+            set(&mut out, exit_cache.place(homes, *b, first), va);
         }
         // an exclusive or and an exchange each undo themselves
         Effect::Access(op, k, addr) => {
@@ -218,7 +273,7 @@ pub(crate) fn effect(
             }
             let data = m.data.clone()?;
             let a = words.expr(addr).ok()?;
-            let x = get(&homes[*k]).term();
+            let x = get(*k).term();
             // in `backend-back-sim` (`!place.stops`), each undoes the forward
             // run's term by name (#449); in the backward form (`place.stops`),
             // the R-MIR side runs `inv(P)` without folding memory operations,
@@ -235,7 +290,7 @@ pub(crate) fn effect(
                     word
                 }
             };
-            set(&mut out, homes[*k], Val::T(new));
+            set(&mut out, exit_cache.place(homes, *k, first), Val::T(new));
             access = Some((a, data.size));
         }
         Effect::Flag(op, k) => {
@@ -247,7 +302,9 @@ pub(crate) fn effect(
                 (FlagOp::Wake { .. }, Dir::Forward) | (FlagOp::Park { .. }, Dir::Backward) => {
                     out.park[d] = machine::live();
                 }
-                (FlagOp::Burn | FlagOp::Unburn, _) => set(&mut out, homes[*k], Val::C(0)),
+                (FlagOp::Burn | FlagOp::Unburn, _) => {
+                    set(&mut out, exit_cache.place(homes, *k, first), Val::C(0));
+                }
             }
         }
     }
@@ -262,7 +319,7 @@ pub(crate) fn effect(
             false => guarded(and(&need), run),
         });
     }
-    let word = |k: &usize| get(&homes[*k]).term();
+    let word = |k: &usize| get(*k).term();
     match dir {
         Dir::Forward => {
             // the machine at a stop: the start, with what the check found moved
@@ -291,14 +348,9 @@ pub(crate) fn effect(
             let Replaced::Run(start) = &run else {
                 return None;
             };
-            let mut at_env: HashMap<Value, String> = homes
-                .iter()
-                .enumerate()
-                .map(|(i, h)| {
-                    let v = match h {
-                        Home::Reg(r) => start.regs[r.index()].clone(),
-                        Home::Word(a) => start.word(*a),
-                    };
+            let mut at_env: HashMap<Value, String> = (0..homes.len())
+                .map(|i| {
+                    let v = get_at(start, sp.in_cache.place(homes, i, first));
                     (Value(i as u32), v.term())
                 })
                 .collect();

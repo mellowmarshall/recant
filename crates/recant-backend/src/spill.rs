@@ -3,28 +3,37 @@
 //! Selection ([`crate::select`]) names registers with [`V`]: r0, a store
 //! variable by its position, the condition register, or the temporary at a
 //! depth of its stack. [`assign`] gives each a PISA-T register for one
-//! piece of straight-line code (a statement, or the code of a condition),
-//! from the [`Layout`]:
+//! piece of straight-line code (a standalone statement, or the code of a
+//! condition), and [`assign_stretch`] runs the same Belady-OPT pool allocator
+//! across a contiguous straight-line stretch of body statements in a spilled
+//! layout (#632), keeping hot spilled variables in pool registers and `r29`
+//! live across adjacent statements while flushing cleanly at stretch
+//! boundaries (`t.body(k)`, `Call`, `Flag`, guarded `Mem`, and body end).
 //!
 //! - **Direct.** When every variable the code names lives in a register
 //!   and temporary j fits in r(first + j) ([`Layout::temp_regs`]: up to
-//!   r29, or r28 in a spilled layout), each name maps to its register. In a registers-only layout this is the only way; code that
-//!   does not fit is [`Error::TooManyTemporaries`].
+//!   r29, or r28 in a spilled layout), each name maps to its register. In a
+//!   registers-only layout this is the only way; code that does not fit is
+//!   [`Error::TooManyTemporaries`].
 //! - **Spilled.** Otherwise (a spilled layout only), the temporaries and
 //!   the variables that live in the frame share the pool. A name gets a
 //!   pool register when an operation needs it. When the pool is full, the
 //!   name whose next use is furthest is moved out first (deterministic:
-//!   the lowest register on a tie): a variable to its frame word, a
-//!   temporary to the lowest free temporary slot. A variable goes back to
-//!   its word after its last use; a temporary is 0 after its last use, so
-//!   its register is simply free again.
+//!   preferring a variable already at `r29`, then the lowest register on a
+//!   tie): a variable to its frame word, a temporary to the lowest free
+//!   temporary slot. A variable goes back to its word after its last use
+//!   (before any stop-discipline barrier in a memory/flag module); when
+//!   multiple dead variables flush after an operation, the one matching
+//!   `r29` flushes first to avoid a redundant `XORI r29`. A temporary is 0
+//!   after its last use within its statement, so its register is simply
+//!   free again.
 //!
 //! Every move is one `EXCH r, [r29]` between a register and a data word,
 //! one of which is 0: nothing is copied, nothing is lost. r29 holds the
-//! address; an `XORI r29, a ^ b` moves it from address a to b, and the code
-//! ends with r29 at 0 again. So a piece of code starts and ends with every
-//! pool register, r29 and every temporary slot 0, and every variable in its
-//! home; run backward, its inverse does the same.
+//! address; an `XORI r29, a ^ b` moves it from address a to b, and the
+//! stretch ends with r29 at 0 again. So each stretch starts and ends with
+//! every pool register, r29 and every temporary slot 0, and every variable
+//! in its home; run backward, its inverse does the same.
 
 use crate::Error;
 use crate::op::Op;
@@ -42,7 +51,7 @@ pub enum V {
     /// The condition register.
     Cond,
     /// The temporary at depth `j` of selection's stack (it holds 0 before
-    /// its first use and after its last).
+    /// its first use and after its last within its statement).
     Temp(u32),
 }
 
@@ -53,6 +62,26 @@ pub struct Assigned {
     pub ops: Vec<Op>,
     /// The temporary slots used (slots 0..`slots`).
     pub slots: u32,
+}
+
+/// One statement in a straight-line body stretch assigned by
+/// [`assign_stretch`].
+pub(crate) struct StretchStmt {
+    /// Pre-spill operations for this statement.
+    pub(crate) ops: Vec<Op<V>>,
+    /// In a module with stop-discipline (`Layout::stops`), whether this
+    /// statement touches any resident variable (`Home::Reg`).
+    pub(crate) touches_resident: bool,
+    /// Spilled variable indices (`Home::Word`) touched by this statement.
+    pub(crate) touched_spilled: Vec<usize>,
+}
+
+/// The result of [`assign_stretch`].
+pub(crate) struct AssignedStretch {
+    /// The assigned PISA-T operations for each statement, in order.
+    pub(crate) ops: Vec<Vec<Op>>,
+    /// The temporary slots used across the stretch (slots 0..`slots`).
+    pub(crate) slots: u32,
 }
 
 /// The register `v` has in every piece of code, if it has a fixed one.
@@ -103,18 +132,42 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
             need,
         });
     }
-    Ok(Spiller::new(code, l).run())
+    let stmt = [StretchStmt {
+        ops: code.to_vec(),
+        touches_resident: false,
+        touched_spilled: Vec::new(),
+    }];
+    let mut a = assign_stretch(&stmt, l);
+    Ok(Assigned {
+        ops: a.ops.pop().unwrap_or_default(),
+        slots: a.slots,
+    })
 }
 
-/// The state of a spilled assignment.
+/// Assign PISA-T registers across a contiguous straight-line stretch of body
+/// statements in a spilled layout (module doc).
+pub(crate) fn assign_stretch(stmts: &[StretchStmt], l: Layout) -> AssignedStretch {
+    debug_assert!(l.is_spilled());
+    Spiller::new(stmts, l).run()
+}
+
+/// The state of a spilled assignment across one or more statements.
 struct Spiller<'a> {
-    code: &'a [Op<V>],
+    stmts: &'a [StretchStmt],
     l: Layout,
-    /// The operations that name each pool name, in order.
-    uses: BTreeMap<V, Vec<usize>>,
+    /// Global op indices for each spilled variable `V::Var(i)`.
+    var_uses: BTreeMap<usize, Vec<usize>>,
+    /// Per-statement global op indices for each temporary `V::Temp(t)`.
+    temp_uses: Vec<BTreeMap<u32, Vec<usize>>>,
+    /// Maps global op index `k` to its owning statement index `s`.
+    stmt_of_op: Vec<usize>,
+    /// Indices of statements that touch a resident register (sorted).
+    resident_stmts: Vec<usize>,
+    /// Last statement index containing any non-fixed `V` (`None` if all direct).
+    last_spilled_stmt: Option<usize>,
     /// What each pool register holds.
     held: Vec<(Reg, Option<V>)>,
-    /// The slot of each temporary moved out.
+    /// The slot of each temporary moved out (within the current statement).
     parked: BTreeMap<V, u32>,
     /// Which temporary slots hold a value.
     full: Vec<bool>,
@@ -124,22 +177,52 @@ struct Spiller<'a> {
 }
 
 impl<'a> Spiller<'a> {
-    fn new(code: &'a [Op<V>], l: Layout) -> Spiller<'a> {
-        let mut uses: BTreeMap<V, Vec<usize>> = BTreeMap::new();
-        for (k, o) in code.iter().enumerate() {
-            for v in o.regs() {
-                if fixed(l, v).is_none() {
-                    let at = uses.entry(v).or_default();
-                    if at.last() != Some(&k) {
-                        at.push(k);
+    fn new(stmts: &'a [StretchStmt], l: Layout) -> Spiller<'a> {
+        let mut var_uses: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut temp_uses: Vec<BTreeMap<u32, Vec<usize>>> = Vec::with_capacity(stmts.len());
+        let mut stmt_of_op: Vec<usize> = Vec::new();
+        let mut resident_stmts: Vec<usize> = Vec::new();
+        let mut last_spilled_stmt: Option<usize> = None;
+        let mut k = 0usize;
+        for (s, st) in stmts.iter().enumerate() {
+            if l.stops() && st.touches_resident {
+                resident_stmts.push(s);
+            }
+            let mut t_uses: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+            for o in &st.ops {
+                stmt_of_op.push(s);
+                for v in o.regs() {
+                    if fixed(l, v).is_none() {
+                        last_spilled_stmt = Some(s);
+                        match v {
+                            V::Var(i) => {
+                                let at = var_uses.entry(i).or_default();
+                                if at.last() != Some(&k) {
+                                    at.push(k);
+                                }
+                            }
+                            V::Temp(t) => {
+                                let at = t_uses.entry(t).or_default();
+                                if at.last() != Some(&k) {
+                                    at.push(k);
+                                }
+                            }
+                            V::Zero | V::Cond => {}
+                        }
                     }
                 }
+                k += 1;
             }
+            temp_uses.push(t_uses);
         }
         Spiller {
-            code,
+            stmts,
             l,
-            uses,
+            var_uses,
+            temp_uses,
+            stmt_of_op,
+            resident_stmts,
+            last_spilled_stmt,
             held: l.pool().into_iter().map(|r| (r, None)).collect(),
             parked: BTreeMap::new(),
             full: Vec::new(),
@@ -148,9 +231,39 @@ impl<'a> Spiller<'a> {
         }
     }
 
-    /// The first use of `v` after operation `k`.
+    /// The first use of `v` after global operation `k` that can stay cached
+    /// across intermediate statements without violating stop-discipline.
     fn next_use(&self, v: V, k: usize) -> Option<usize> {
-        self.uses[&v].iter().copied().find(|u| *u > k)
+        match v {
+            V::Temp(t) => {
+                let s = self.stmt_of_op[k];
+                let list = self.temp_uses[s].get(&t)?;
+                let pos = list.partition_point(|&u| u <= k);
+                list.get(pos).copied()
+            }
+            V::Var(i) => {
+                let list = self.var_uses.get(&i)?;
+                let pos = list.partition_point(|&u| u <= k);
+                let u = *list.get(pos)?;
+                if self.l.stops() {
+                    let s_cur = self.stmt_of_op[k];
+                    let s_next = self.stmt_of_op[u];
+                    if s_next > s_cur {
+                        let start = self.resident_stmts.partition_point(|&s| s <= s_cur);
+                        for &s in &self.resident_stmts[start..] {
+                            if s > s_next {
+                                break;
+                            }
+                            if !self.stmts[s].touched_spilled.contains(&i) {
+                                return None;
+                            }
+                        }
+                    }
+                }
+                Some(u)
+            }
+            V::Zero | V::Cond => None,
+        }
     }
 
     /// `EXCH r, [a]`, with r29 moved to `a` first.
@@ -192,8 +305,8 @@ impl<'a> Spiller<'a> {
         self.held[p].1 = None;
     }
 
-    /// A pool register for `v` at operation `k`, moving out the held name
-    /// used furthest ahead when none is free (never one of `keep`).
+    /// A pool register for `v` at global operation `k`, moving out the held
+    /// name used furthest ahead when none is free (never one of `keep`).
     fn take(&mut self, v: V, k: usize, keep: &[V]) -> usize {
         let p = match self.held.iter().position(|(_, h)| h.is_none()) {
             Some(p) => p,
@@ -204,7 +317,13 @@ impl<'a> Spiller<'a> {
                     .iter()
                     .enumerate()
                     .filter_map(|(p, (_, h))| h.filter(|h| !keep.contains(h)).map(|h| (p, h)))
-                    .max_by_key(|(p, h)| (far(*h), std::cmp::Reverse(*p)))
+                    .max_by_key(|(p, h)| {
+                        (
+                            far(*h),
+                            self.word(*h) == Some(self.at),
+                            std::cmp::Reverse(*p),
+                        )
+                    })
                     .expect("the pool holds more registers than an operation names");
                 self.move_out(p, h);
                 p
@@ -232,35 +351,80 @@ impl<'a> Spiller<'a> {
         }
     }
 
-    fn run(mut self) -> Assigned {
-        for (k, o) in self.code.iter().enumerate() {
-            let mut need: Vec<V> = o.regs();
-            need.retain(|v| fixed(self.l, *v).is_none());
-            need.dedup();
-            for v in &need {
-                if !self.held.iter().any(|(_, h)| *h == Some(*v)) {
-                    self.take(*v, k, &need);
+    fn run(mut self) -> AssignedStretch {
+        let mut all_ops = Vec::with_capacity(self.stmts.len());
+        let mut k = 0usize;
+        for (s, st) in self.stmts.iter().enumerate() {
+            for o in &st.ops {
+                let mut need: Vec<V> = Vec::new();
+                for v in o.regs() {
+                    if fixed(self.l, v).is_none() && !need.contains(&v) {
+                        need.push(v);
+                    }
+                }
+                // Load unheld operands; if one is already at `self.at`, load it
+                // first to avoid a redundant `XORI r29`.
+                let mut missing: Vec<V> = need
+                    .iter()
+                    .copied()
+                    .filter(|v| !self.held.iter().any(|(_, h)| *h == Some(*v)))
+                    .collect();
+                if let Some(pos) = missing.iter().position(|v| self.word(*v) == Some(self.at)) {
+                    let first = missing.remove(pos);
+                    self.take(first, k, &need);
+                }
+                for v in missing {
+                    self.take(v, k, &need);
+                }
+                let op = o.map(|v| self.reg(v));
+                self.out.push(op);
+                // Flush dead operands: drop dead temporaries immediately, then
+                // flush the dead spilled variable matching `self.at` first.
+                let mut dead_vars: Vec<V> = Vec::new();
+                for v in need {
+                    if self.next_use(v, k).is_some() {
+                        continue;
+                    }
+                    if self.word(v).is_some() {
+                        dead_vars.push(v);
+                    } else if let Some(p) = self.held.iter().position(|(_, h)| *h == Some(v)) {
+                        self.held[p].1 = None;
+                    }
+                }
+                if let Some(pos) = dead_vars
+                    .iter()
+                    .position(|v| self.word(*v) == Some(self.at))
+                {
+                    let first = dead_vars.remove(pos);
+                    if let Some(p) = self.held.iter().position(|(_, h)| *h == Some(first)) {
+                        self.move_out(p, first);
+                    }
+                }
+                for v in dead_vars {
+                    if let Some(p) = self.held.iter().position(|(_, h)| *h == Some(v)) {
+                        self.move_out(p, v);
+                    }
+                }
+                k += 1;
+            }
+            debug_assert!(self.parked.is_empty());
+            debug_assert!(
+                self.held
+                    .iter()
+                    .all(|(_, h)| !matches!(h, Some(V::Temp(_))))
+            );
+            debug_assert!(self.full.iter().all(|f| !*f));
+            if Some(s) == self.last_spilled_stmt {
+                debug_assert!(self.held.iter().all(|(_, h)| h.is_none()));
+                if self.at != 0 {
+                    self.out.push(Op::Xori(self.l.addr(), self.at as u16));
+                    self.at = 0;
                 }
             }
-            let op = o.map(|v| self.reg(v));
-            self.out.push(op);
-            for v in need {
-                if self.next_use(v, k).is_some() {
-                    continue;
-                }
-                let p = self.held.iter().position(|(_, h)| *h == Some(v));
-                match (p, self.word(v)) {
-                    (Some(p), Some(_)) => self.move_out(p, v),
-                    (Some(p), None) => self.held[p].1 = None,
-                    (None, _) => {}
-                }
-            }
+            all_ops.push(std::mem::take(&mut self.out));
         }
-        if self.at != 0 {
-            self.out.push(Op::Xori(self.l.addr(), self.at as u16));
-        }
-        Assigned {
-            ops: self.out,
+        AssignedStretch {
+            ops: all_ops,
             slots: self.full.len() as u32,
         }
     }

@@ -23,7 +23,7 @@
 //! program's `msize` ([`crate::backend_rules_mem`]): the words it covers,
 //! renamed, must be the instance's ([`crate::backend_rename`]).
 
-use super::{Check, Effect, Span, State};
+use super::{Cache, Check, Effect, Span, State};
 use crate::backend_rules::words;
 use crate::backend_terms::{T, expr, xor};
 use recant_backend::Step;
@@ -131,10 +131,13 @@ impl Check<'_> {
         pc: u32,
         i: &Instr,
         slots: &mut [Value],
+        cache: &mut Cache,
     ) -> Result<u32, String> {
         let pos = |v: Value| slots.iter().position(|w| *w == v);
         let read = |v: Value| pos(v).map(|i| T::Atom(i as u32));
-        let mut want = self.start(T::Const(0));
+        let mut want_vals: Vec<T> = (0..self.p.layout.vars())
+            .map(|i| T::Atom(i as u32))
+            .collect();
         let touched: Vec<usize> = crate::rmir_block::touched(i)
             .into_iter()
             .filter_map(pos)
@@ -159,13 +162,13 @@ impl Check<'_> {
                     MemOp::Xor => xor(&atom, &T::Atom(WORD)),
                     MemOp::Exch => T::Atom(WORD),
                 };
-                self.set_home(&mut want, k, new);
+                want_vals[k] = new;
                 (k, *dst, Touch::Access(*op, a, atom))
             }
             Instr::Flag { op, dst, src } => {
                 let k = pos(*src).ok_or("the source is not live")?;
                 if *op == FlagOp::Burn {
-                    self.set_home(&mut want, k, T::Const(0));
+                    want_vals[k] = T::Const(0);
                 }
                 let r = match (op, self.p.layout.home(k)) {
                     (FlagOp::Park { .. } | FlagOp::Wake { .. }, Home::Reg(r)) => r.index(),
@@ -178,7 +181,8 @@ impl Check<'_> {
             }
             _ => return Err("not a memory or flag statement".into()),
         };
-        let (end, got) = self.run(s, pc, self.start(T::Const(0)))?;
+        let in_cache = *cache;
+        let (end, got) = self.run(s, pc, self.start_cached(T::Const(0), &in_cache))?;
         let found = match (self.touched.as_slice(), &touch) {
             ([Touch::Flag(op, r, w)], Touch::Flag(o, home, a)) => {
                 op == o && w == a && (*home == usize::MAX || r == home)
@@ -192,14 +196,25 @@ impl Check<'_> {
                 s.at, self.touched
             ));
         }
+        let (out_cache, want) = self.discover_out_cache(&got, &want_vals, s.at)?;
         if got != want {
             return Err(format!(
                 "{:?}: the instances do not compose to the statement: {got:?}, want {want:?}",
                 s.at
             ));
         }
-        let stops = self.stops(&touched)?;
-        self.out.spans.insert(pc, Span { end, effect, stops });
+        let stops = self.stops(&touched, in_cache)?;
+        self.out.spans.insert(
+            pc,
+            Span {
+                end,
+                effect,
+                stops,
+                in_cache,
+                out_cache,
+            },
+        );
+        *cache = out_cache;
         slots[k] = dst;
         Ok(end)
     }

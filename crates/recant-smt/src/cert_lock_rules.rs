@@ -68,37 +68,47 @@ pub fn derive(
             )
         })
     };
-    let mut base = Status::Proved;
+    let mut lemmas_ok = true;
     for l in &row.lemmas {
         if status(l)? != Status::Proved {
-            base = Status::Undecided;
+            lemmas_ok = false;
         }
     }
-    if base == Status::Proved {
-        let outs: Vec<&str> = row
-            .asked
-            .iter()
-            .map(|q| {
-                lock.queries.get(q).map(String::as_str).ok_or_else(|| {
-                    format!(
-                        "names the query {}@{}, which the lock does not have",
-                        q.0, q.1
-                    )
-                })
+    let outs: Vec<&str> = row
+        .asked
+        .iter()
+        .map(|q| {
+            lock.queries.get(q).map(String::as_str).ok_or_else(|| {
+                format!(
+                    "names the query {}@{}, which the lock does not have",
+                    q.0, q.1
+                )
             })
-            .collect::<Result<_, _>>()?;
-        base = own(&outs).ok_or("names a query whose output is not one the solver prints")?;
-    }
-    let Some((kind, first)) = row.parts.first() else {
-        return Ok(base);
+        })
+        .collect::<Result<_, _>>()?;
+    let own_status = own(&outs).ok_or("names a query whose output is not one the solver prints")?;
+    let base = if lemmas_ok {
+        own_status
+    } else {
+        Status::Undecided
     };
-    if *kind == 's' {
-        if row.parts.len() != 1 {
+    if row.parts.is_empty() {
+        return Ok(base);
+    }
+    if let Some((k, _)) = row
+        .parts
+        .iter()
+        .find(|(k, _)| !matches!(k, 's' | 'r' | 'c'))
+    {
+        return Err(format!("names a part of unknown kind '{k}'"));
+    }
+    if row.parts.iter().any(|(k, _)| *k == 's') {
+        let [(_, fallback)] = row.parts.as_slice() else {
             return Err("names a fallback alongside other parts".into());
-        }
+        };
         return match base {
             Status::Proved => Err("is proved by its own query, but names a fallback".into()),
-            _ => status(first),
+            _ => status(fallback),
         };
     }
     if base != Status::Undecided {

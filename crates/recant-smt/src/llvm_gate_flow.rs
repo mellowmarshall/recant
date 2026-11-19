@@ -94,7 +94,7 @@ fn argument<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
     one(t, global)
 }
 
-/// `tail call void @f(args) #N`: `@f` no intrinsic (the reader takes it
+/// `[tail] call void @f(args) #N`: `@f` no intrinsic (the reader takes it
 /// only when `@f` is `noreturn`; `crate::llvm_gate_module` gates its
 /// `declare`).
 pub(crate) fn panic(t: &[&str], target: Target) -> bool {
@@ -103,7 +103,7 @@ pub(crate) fn panic(t: &[&str], target: Target) -> bool {
             s.strip_prefix('@')
                 .is_some_and(|n| !n.starts_with("llvm.") && n != "rust_eh_personality")
         };
-        let mut t = lit(one(lit(t, "tail call void")?, callee)?, "(")?;
+        let mut t = lit(one(lit(opt(t, "tail"), "call void")?, callee)?, "(")?;
         if let Some(rest) = lit(t, ")") {
             t = rest;
         } else {

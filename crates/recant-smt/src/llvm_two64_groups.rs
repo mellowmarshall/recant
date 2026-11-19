@@ -232,8 +232,13 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
         }
         Kind::Icmp {
             pred, w: 64, a, b, ..
-        } if pred == "sgt" => {
-            g.choice(("sgt", "ugt"), &words(a)?, &words(b)?, "");
+        } if pred == "sgt" || pred == "slt" => {
+            let preds = if pred == "sgt" {
+                ("sgt", "ugt")
+            } else {
+                ("slt", "ult")
+            };
+            g.choice(preds, &words(a)?, &words(b)?, "");
         }
         // the mask carries an unchosen arm's poison, which LLVM's `select`
         // does not: each arm a constant
@@ -247,6 +252,13 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
             g.bin("t5", "xor", a.1, b.1.clone());
             g.bin("t6", "and", g.at("t2"), g.at("t5"));
             g.bin("hi", "xor", g.at("t6"), b.1);
+        }
+        Kind::Cast {
+            op, from: 16, a, ..
+        } if op == "sext" && i.width == 64 => {
+            g.cast("lo", "sext", 32, 16, a.clone());
+            g.bin("t1", "lshr", g.at("lo"), Arg::Int(31));
+            g.bin("hi", "sub", Arg::Int(0), g.at("t1"));
         }
         Kind::Cast {
             op, from: 32, a, ..

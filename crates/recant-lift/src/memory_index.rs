@@ -57,12 +57,22 @@ impl<'a> Reading<'a> {
     /// (#511) the word itself, bounded by its form (`and`, `lshr`, a
     /// `zext` below `2^K`, or a `phi` by `crate::index_phi`, #539) or by
     /// nothing.
-    fn index(&self, ix: &str, target: crate::target::Target) -> Option<(Operand, u32, u32)> {
+    fn index(&self, ix: &str, r: &Reader, past_entry: bool) -> Option<(Operand, u32, u32)> {
         let max = || {
             let phi = || crate::index_phi::bound(self.body, ix);
-            self.maxes.get(ix).copied().or_else(phi).unwrap_or(u32::MAX)
+            let guard = || {
+                past_entry
+                    .then(|| panic_guard_bound(self.body, ix, &r.noreturn, r.target))
+                    .flatten()
+            };
+            self.maxes
+                .get(ix)
+                .copied()
+                .or_else(phi)
+                .or_else(guard)
+                .unwrap_or(u32::MAX)
         };
-        match (self.indexes.get(ix), target.index_bits()) {
+        match (self.indexes.get(ix), r.target.index_bits()) {
             (None, 32) => Some((Operand::Local(ix.into()), 32, max())),
             (at, _) => at.cloned(),
         }
@@ -75,6 +85,7 @@ impl<'a> Reading<'a> {
         line: usize,
         name: String,
         rest: &str,
+        past_entry: bool,
     ) -> Result<bool, Error> {
         let rest = rest
             .trim_start_matches("inbounds ")
@@ -124,7 +135,7 @@ impl<'a> Reading<'a> {
             .map(|k| k.trim_matches('"'))
             && let Some(stride @ (1 | 2 | 4)) = stride
         {
-            if let Some((x, from, max)) = self.index(ix, r.target) {
+            if let Some((x, from, max)) = self.index(ix, r, past_entry) {
                 self.dynamic.insert(
                     name,
                     Indexed {
@@ -275,4 +286,99 @@ impl<'a> Reading<'a> {
             ),
         )
     }
+}
+
+/// Upper bound on an `i32` index `ix` proven by an entry-block guarded panic:
+/// the entry block defines `%c = icmp [samesign] <pred> i32 %ix, N` and ends in
+/// `br i1 %c, label %t, label %f` where strictly one target is a panic block
+/// (`[tail] call void @<noreturn>(...)` + `unreachable`). Because the entry
+/// block has no predecessors in LLVM IR, every non-entry non-panic block is
+/// strictly dominated by the non-panicking arm of that branch.
+fn panic_guard_bound(
+    body: &str,
+    ix: &str,
+    noreturn: &[String],
+    target: crate::target::Target,
+) -> Option<u32> {
+    let mut blocks: Vec<(String, Vec<&str>)> = Vec::new();
+    for raw in body.lines().skip(1) {
+        let t = crate::line::text(raw).ok()?;
+        if t == "}" {
+            break;
+        }
+        if t.trim().is_empty() || t.trim_start().starts_with("#dbg_") {
+            continue;
+        }
+        if !t.starts_with(' ') {
+            let label = t.strip_suffix(':')?.trim_matches('"').to_string();
+            blocks.push((label, Vec::new()));
+        } else {
+            if blocks.is_empty() {
+                blocks.push((String::new(), Vec::new()));
+            }
+            blocks.last_mut()?.1.push(t.trim());
+        }
+    }
+    let entry = blocks.first()?;
+    let term = *entry.1.last()?;
+    let rest = term.strip_prefix("br ")?;
+    let [cond_part, t_part, f_part] = parts(rest)[..] else {
+        return None;
+    };
+    let cond_name = cond_part.strip_prefix("i1 %")?.trim_matches('"');
+    let t_lbl = t_part.strip_prefix("label %")?.trim_matches('"');
+    let f_lbl = f_part.strip_prefix("label %")?.trim_matches('"');
+
+    let is_panic_blk = |lbl: &str| -> bool {
+        let Some((_, insts)) = blocks.iter().skip(1).find(|(l, _)| l == lbl) else {
+            return false;
+        };
+        if insts.len() < 2 || insts[insts.len() - 1] != "unreachable" {
+            return false;
+        }
+        let call = insts[insts.len() - 2]
+            .strip_prefix("tail ")
+            .unwrap_or(insts[insts.len() - 2]);
+        let Some(after) = call.strip_prefix("call void @") else {
+            return false;
+        };
+        let callee = after
+            .split('(')
+            .next()
+            .unwrap_or_default()
+            .trim_matches('"');
+        noreturn.iter().any(|n| n == callee)
+    };
+    let panic_on = match (is_panic_blk(t_lbl), is_panic_blk(f_lbl)) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => return None,
+    };
+
+    let idx_ty = target.index();
+    for &inst in &entry.1[..entry.1.len() - 1] {
+        let Some((lhs, rhs)) = inst.split_once(" = ") else {
+            continue;
+        };
+        if lhs.strip_prefix('%').map(|n| n.trim_matches('"')) != Some(cond_name) {
+            continue;
+        }
+        let after = rhs.strip_prefix("icmp ")?;
+        let after = after.strip_prefix("samesign ").unwrap_or(after);
+        let (pred, ops) = after.split_once(' ')?;
+        let [a, b] = parts(ops)[..] else {
+            return None;
+        };
+        let (ty, lhs_op) = a.split_once(' ')?;
+        if ty != idx_ty || lhs_op.strip_prefix('%').map(|n| n.trim_matches('"')) != Some(ix) {
+            return None;
+        }
+        let n: u32 = b.trim().parse().ok()?;
+        return match (pred, panic_on) {
+            ("ult", false) | ("uge", true) => n.checked_sub(1),
+            ("ule", false) | ("ugt", true) => Some(n),
+            _ => None,
+        };
+    }
+    None
 }

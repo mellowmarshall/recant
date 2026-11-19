@@ -249,9 +249,9 @@ pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
             "64-bit instruction `%_0.i1` outside the two-word form",
         ),
         one(
-            "sext from i16",
+            "sext from i8",
             sext,
-            "%a16 = trunc i32 %a to i16\n  %_0.i1 = sext i16 %a16 to i64",
+            "%a8 = trunc i32 %a to i8\n  %_0.i1 = sext i8 %a8 to i64",
             "64-bit `sext` `%_0.i1` outside the two-word form",
             "64-bit instruction `%_0.i1` outside the two-word form",
         ),

@@ -355,12 +355,14 @@ impl<'a> Reading<'a> {
     }
 
     /// Instruction `s` of the block of `stores` and `insts` as a pointer
-    /// or memory access: `true` when it is one.
+    /// or memory access: `true` when it is one (`past_entry` is `true`
+    /// outside the entry block, where an entry panic guard dominates).
     pub(crate) fn line(
         &mut self,
         r: &Reader,
         line: usize,
         s: &str,
+        past_entry: bool,
         (stores, insts): (&mut Vec<Store>, &mut Vec<Inst>),
     ) -> Result<bool, Error> {
         let (name, rhs) = match s.split_once(" = ") {
@@ -369,7 +371,7 @@ impl<'a> Reading<'a> {
         };
         let (op, rest) = rhs.split_once(' ').unwrap_or((rhs, ""));
         match op {
-            "getelementptr" => self.gep(r, line, name, rest),
+            "getelementptr" => self.gep(r, line, name, rest, past_entry),
             "load" => {
                 let ps = parts(rest);
                 let [ty, p, ..] = ps.as_slice() else {

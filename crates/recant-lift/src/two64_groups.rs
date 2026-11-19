@@ -166,6 +166,15 @@ pub(crate) fn minmax(v: &str, f: Intrinsic, a: &Wide, b: &Wide) -> Option<Vec<In
     g.done()
 }
 
+/// `sext i16 a to i64`: `lo = sext i16 a to i32`, `hi = 0 - (lo >> 31)`.
+pub(crate) fn sext16(v: &str, a: Operand) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.push("lo", 32, 16, Op::Sext(a));
+    g.bin("t1", Bin::Lshr, g.l("lo"), Operand::Const(31));
+    g.bin("hi", Bin::Sub, Operand::Const(0), g.l("t1"));
+    g.done()
+}
+
 /// `sext i32 a to i64`: the high word is `0 - (a >> 31)`, the term the
 /// reading and the lifted program both write (an `ashr` is a different
 /// circuit in each, and the sign word feeds the product's cross terms).
@@ -251,15 +260,25 @@ pub(crate) fn select(v: &str, c: Operand, a: &Wide, b: &Wide) -> Option<Vec<Inst
     g.done()
 }
 
-/// `icmp sgt i64 a, b`, an `i1` named `v`.
-pub(crate) fn sgt(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+/// `icmp sgt i64 a, b` (`(Sgt, Ugt)`) or `icmp slt i64 a, b` (`(Slt, Ult)`).
+fn signed_cmp(v: &str, (high, low): (Pred, Pred), a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
     let mut g = G::new(v);
-    g.cmp("t1", Pred::Sgt, a.hi(), b.hi());
+    g.cmp("t1", high, a.hi(), b.hi());
     g.cmp("t2", Pred::Eq, a.hi(), b.hi());
-    g.cmp("t3", Pred::Ugt, a.lo(), b.lo());
+    g.cmp("t3", low, a.lo(), b.lo());
     g.push("t4", 1, 1, Op::Bin(Bin::And, g.l("t2"), g.l("t3")));
     g.push("", 1, 1, Op::Bin(Bin::Or, g.l("t1"), g.l("t4")));
     g.done()
+}
+
+/// `icmp sgt i64 a, b`, an `i1` named `v`.
+pub(crate) fn sgt(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    signed_cmp(v, (Pred::Sgt, Pred::Ugt), a, b)
+}
+
+/// `icmp slt i64 a, b`, an `i1` named `v`.
+pub(crate) fn slt(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    signed_cmp(v, (Pred::Slt, Pred::Ult), a, b)
 }
 
 /// `trunc i64 a to iK`: `None` above 32 bits.

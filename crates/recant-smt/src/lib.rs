@@ -92,6 +92,8 @@ mod llvm_mem_index;
 mod llvm_names;
 mod llvm_ops;
 mod llvm_panic;
+mod llvm_panic_alloca;
+mod llvm_panic_alloca_check;
 pub mod llvm_ret;
 pub mod llvm_slice;
 mod llvm_slice_ptr;

@@ -36,6 +36,8 @@ mod memory_index;
 mod memory_layout;
 pub mod ops;
 pub mod panic;
+pub(crate) mod panic_alloca;
+mod panic_alloca_check;
 pub mod parse;
 pub mod parse_inst;
 pub mod parse_ret;

@@ -16,6 +16,8 @@ pub mod lock_reproduction;
 pub mod low64_ir;
 #[path = "opt_programs.rs"]
 pub mod opt_programs;
+#[path = "../../../recant-lift/tests/support/pid_fft_ir.rs"]
+pub mod pid_fft_ir;
 #[path = "../../../recant-lift/tests/support/stores_ir.rs"]
 pub mod stores_ir;
 #[path = "../../../recant-lift/tests/support/suite.rs"]
@@ -29,6 +31,7 @@ pub mod tables_ir;
 #[allow(dead_code)] // the lifter's refusals serve recant-lift
 #[path = "../../../recant-lift/tests/support/two64_div_ir.rs"]
 pub mod two64_div_ir;
+
 #[allow(dead_code)] // the lifter's refusals serve recant-lift
 #[path = "../../../recant-lift/tests/support/two64_ir.rs"]
 pub mod two64_ir;

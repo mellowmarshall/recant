@@ -43,7 +43,7 @@ use crate::two64_groups::{self as g, Wide};
 use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is.
-const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i32`, `add`, `sub`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt` or by `trunc` to 32 bits or fewer";
+const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -195,6 +195,7 @@ impl Reader {
             "sext" | "trunc" => {
                 let (from, to) = rest.split_once(" to ").ok_or_else(|| refuse(op))?;
                 match (op, ty(from), to.trim()) {
+                    ("sext", Some("i16"), "i64") => g::sext16(name, narrow(from, 16)?),
                     ("sext", Some("i32"), "i64") => g::sext(name, narrow(from, 32)?),
                     ("sext", _, "i64") => return Err(refuse(op)),
                     ("trunc", Some("i64"), to) => {
@@ -215,6 +216,7 @@ impl Reader {
                 };
                 match pred {
                     Some("sgt") => g::sgt(name, &wide(a)?, &wide(c)?),
+                    Some("slt") => g::slt(name, &wide(a)?, &wide(c)?),
                     _ => return Err(refuse(op)),
                 }
             }

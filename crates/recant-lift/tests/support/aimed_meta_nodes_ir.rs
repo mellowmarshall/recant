@@ -155,12 +155,20 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "!DIGlobalVariableExpression(var: !900063, expr: !DIExpression())",
         ),
         (
-            "f3_global: !DIGlobalVariableExpression missing expr (#594)",
+            "gve: missing expr (#594)",
             "!DIGlobalVariableExpression(var: !900061)",
         ),
         (
-            "f3_global: !DIGlobalVariableExpression missing var (#594)",
+            "gve: missing var (#594)",
             "!DIGlobalVariableExpression(expr: !DIExpression())",
+        ),
+        (
+            "gve: var: 123 (#594)",
+            "!DIGlobalVariableExpression(var: 123, expr: !DIExpression())",
+        ),
+        (
+            "gve: expr: 123 (#594)",
+            "!DIGlobalVariableExpression(var: !900061, expr: 123)",
         ),
     ] {
         out.push(nm(
@@ -179,16 +187,44 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "distinct !DIGlobalVariable(garbage: 1, name: \"T\")",
         ),
         (
-            "f3_global: !DIGlobalVariable line > u32::MAX (#594)",
+            "gv: line > u32::MAX (#594)",
             "distinct !DIGlobalVariable(name: \"T\", line: 4294967296)",
         ),
         (
-            "f3_global: !DIGlobalVariable align > u32::MAX (#594)",
+            "gv: align > u32::MAX (#594)",
             "distinct !DIGlobalVariable(name: \"T\", align: 4294967296)",
         ),
         (
-            "f3_global: !DIGlobalVariable duplicate name (#594)",
+            "gv: duplicate name (#594)",
             "distinct !DIGlobalVariable(name: \"T\", name: \"U\")",
+        ),
+        (
+            "gv: name: 123 (#594)",
+            "distinct !DIGlobalVariable(name: 123)",
+        ),
+        (
+            "gv: linkageName: 123 (#594)",
+            "distinct !DIGlobalVariable(linkageName: 123)",
+        ),
+        (
+            "gv: scope: 123 (#594)",
+            "distinct !DIGlobalVariable(scope: 123)",
+        ),
+        (
+            "gv: file: 123 (#594)",
+            "distinct !DIGlobalVariable(file: 123)",
+        ),
+        (
+            "gv: type: 123 (#594)",
+            "distinct !DIGlobalVariable(type: 123)",
+        ),
+        (
+            "gv: isLocal: maybe (#594)",
+            "distinct !DIGlobalVariable(isLocal: maybe)",
+        ),
+        (
+            "gv: isDefinition: maybe (#594)",
+            "distinct !DIGlobalVariable(isDefinition: maybe)",
         ),
     ] {
         out.push(nm(
@@ -253,15 +289,15 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
         ("f3_di: !DILexicalBlockFile missing scope (#594)", format!("!900070 = !DILexicalBlockFile(file: {fi}, discriminator: 1)"), "invalid `!DILexicalBlockFile` metadata"),
         ("f3_di: !DILexicalBlockFile discriminator > u32::MAX (#594)", format!("!900070 = !DILexicalBlockFile(scope: {sc}, discriminator: 4294967296)"), "invalid `!DILexicalBlockFile` metadata"),
         ("f2_di: !DIDerivedType missing baseType (#594)", "!900070 = !DIDerivedType(tag: DW_TAG_pointer_type, size: 64)".into(), "invalid `!DIDerivedType` metadata"),
-        ("f3_di: !DIDerivedType missing tag (#594)", format!("!900070 = !DIDerivedType(baseType: {bt}, size: 64)"), "invalid `!DIDerivedType` metadata"),
+        ("dt: missing tag (#594)", format!("!900070 = !DIDerivedType(baseType: {bt}, size: 64)"), "invalid `!DIDerivedType` metadata"),
         ("f2_di: !DICompositeType unknown field garbage: 7 (#594)", "!900070 = !DICompositeType(garbage: 7, tag: DW_TAG_structure_type)".into(), "invalid `!DICompositeType` metadata"),
-        ("f3_di: !DICompositeType invalid tag DW_TAG_bogus (#594)", "!900070 = !DICompositeType(tag: DW_TAG_bogus)".into(), "invalid `!DICompositeType` metadata"),
-        ("f3_di: !DICompositeType missing tag (#594)", "!900070 = !DICompositeType(name: \"S\")".into(), "invalid `!DICompositeType` metadata"),
-        ("f3_di: !DICompositeType non-string name: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, name: 123)".into(), "invalid `!DICompositeType` metadata"),
-        ("f3_di: !DICompositeType line > u32::MAX (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, line: 4294967296)".into(), "invalid `!DICompositeType` metadata"),
-        ("f3_di: !DICompositeType align > u32::MAX (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, align: 4294967296)".into(), "invalid `!DICompositeType` metadata"),
-        ("f3_di: !DICompositeType size > u64::MAX (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, size: 18446744073709551616)".into(), "invalid `!DICompositeType` metadata"),
-        ("f3_di: !DICompositeType invalid flags DIFlagBogus (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, flags: DIFlagBogus)".into(), "invalid `!DICompositeType` metadata"),
+        ("ct: invalid tag DW_TAG_bogus (#594)", "!900070 = !DICompositeType(tag: DW_TAG_bogus)".into(), "invalid `!DICompositeType` metadata"),
+        ("ct: missing tag (#594)", "!900070 = !DICompositeType(name: \"S\")".into(), "invalid `!DICompositeType` metadata"),
+        ("ct: non-string name: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, name: 123)".into(), "invalid `!DICompositeType` metadata"),
+        ("ct: line > u32::MAX (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, line: 4294967296)".into(), "invalid `!DICompositeType` metadata"),
+        ("ct: align > u32::MAX (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, align: 4294967296)".into(), "invalid `!DICompositeType` metadata"),
+        ("ct: size > u64::MAX (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, size: 18446744073709551616)".into(), "invalid `!DICompositeType` metadata"),
+        ("ct: invalid flags DIFlagBogus (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, flags: DIFlagBogus)".into(), "invalid `!DICompositeType` metadata"),
         ("f2_di: !DIEnumerator missing value (#594)", "!900070 = !DICompositeType(tag: DW_TAG_enumeration_type, elements: !900071)\n!900071 = !{!900072}\n!900072 = !DIEnumerator(name: \"A\")".into(), "invalid `!DIEnumerator` metadata"),
         ("f3_di: !DIEnumerator missing name (#594)", "!900070 = !DICompositeType(tag: DW_TAG_enumeration_type, elements: !900071)\n!900071 = !{!900072}\n!900072 = !DIEnumerator(value: 1)".into(), "invalid `!DIEnumerator` metadata"),
         ("f3_di: !DIEnumerator invalid bool isUnsigned: maybe (#594)", "!900070 = !DICompositeType(tag: DW_TAG_enumeration_type, elements: !900071)\n!900071 = !{!900072}\n!900072 = !DIEnumerator(name: \"A\", value: 1, isUnsigned: maybe)".into(), "invalid `!DIEnumerator` metadata"),
@@ -271,18 +307,18 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
         ("f3_di: !DINamespace non-metadata scope: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, scope: !900071)\n!900071 = !DINamespace(scope: 123)".into(), "invalid `!DINamespace` metadata"),
         ("f2_di: !DITemplateTypeParameter missing type (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, templateParams: !900071)\n!900071 = !{!900072}\n!900072 = !DITemplateTypeParameter(name: \"T\")".into(), "invalid `!DITemplateTypeParameter` metadata"),
         ("f2_di: !DISubprogram DISPFlagDefinition without distinct (#594)", format!("!900070 = !DISubprogram(name: \"bad\", file: {fi}, line: 1, type: {sr_ty}, scopeLine: 1, spFlags: DISPFlagDefinition, unit: {cu})"), "invalid `!DISubprogram` metadata"),
-        ("f3_di: !DISubprogram missing type (#594)", "!900070 = !DISubprogram(name: \"bad\", spFlags: DISPFlagLocalToUnit)".into(), "invalid `!DISubprogram` metadata"),
-        ("f3_di: !DISubprogram missing spFlags (#594)", format!("!900070 = !DISubprogram(name: \"bad\", type: {sr_ty})"), "invalid `!DISubprogram` metadata"),
-        ("f3_di: !DISubprogram line > u32::MAX (#594)", format!("!900070 = !DISubprogram(name: \"bad\", line: 4294967296, type: {sr_ty}, spFlags: DISPFlagLocalToUnit)"), "invalid `!DISubprogram` metadata"),
-        ("f3_di: !DISubprogram scopeLine > u32::MAX (#594)", format!("!900070 = !DISubprogram(name: \"bad\", scopeLine: 4294967296, type: {sr_ty}, spFlags: DISPFlagLocalToUnit)"), "invalid `!DISubprogram` metadata"),
-        ("f3_di: !DISubprogram invalid spFlags DISPFlagBogus (#594)", format!("!900070 = !DISubprogram(name: \"bad\", type: {sr_ty}, spFlags: DISPFlagBogus)"), "invalid `!DISubprogram` metadata"),
+        ("sp: missing type (#594)", "!900070 = !DISubprogram(name: \"bad\", spFlags: DISPFlagLocalToUnit)".into(), "invalid `!DISubprogram` metadata"),
+        ("sp: missing spFlags (#594)", format!("!900070 = !DISubprogram(name: \"bad\", type: {sr_ty})"), "invalid `!DISubprogram` metadata"),
+        ("sp: line > u32::MAX (#594)", format!("!900070 = !DISubprogram(name: \"bad\", line: 4294967296, type: {sr_ty}, spFlags: DISPFlagLocalToUnit)"), "invalid `!DISubprogram` metadata"),
+        ("sp: scopeLine > u32::MAX (#594)", format!("!900070 = !DISubprogram(name: \"bad\", scopeLine: 4294967296, type: {sr_ty}, spFlags: DISPFlagLocalToUnit)"), "invalid `!DISubprogram` metadata"),
+        ("sp: invalid spFlags DISPFlagBogus (#594)", format!("!900070 = !DISubprogram(name: \"bad\", type: {sr_ty}, spFlags: DISPFlagBogus)"), "invalid `!DISubprogram` metadata"),
         ("f3_di: !DILexicalBlock line > u32::MAX (#594)", format!("!900070 = distinct !DILexicalBlock(scope: {sc}, file: {fi}, line: 4294967296)"), "invalid `!DILexicalBlock` metadata"),
-        ("f3_di: !DIDerivedType invalid tag DW_TAG_bogus (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_bogus, baseType: {bt}, size: 32)"), "invalid `!DIDerivedType` metadata"),
-        ("f3_di: !DIDerivedType line > u32::MAX (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, line: 4294967296, size: 32)"), "invalid `!DIDerivedType` metadata"),
-        ("f3_di: !DIDerivedType align > u32::MAX (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, align: 4294967296)"), "invalid `!DIDerivedType` metadata"),
-        ("f3_di: !DIDerivedType dwarfAddressSpace > u32::MAX (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: {bt}, dwarfAddressSpace: 4294967296)"), "invalid `!DIDerivedType` metadata"),
-        ("f3_di: !DIDerivedType invalid flags DIFlagBogus (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, flags: DIFlagBogus)"), "invalid `!DIDerivedType` metadata"),
-        ("f3_di: !DIDerivedType invalid extraData foo 5 (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, size: 32, extraData: foo 5)"), "invalid `!DIDerivedType` metadata"),
+        ("dt: invalid tag DW_TAG_bogus (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_bogus, baseType: {bt}, size: 32)"), "invalid `!DIDerivedType` metadata"),
+        ("dt: line > u32::MAX (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, line: 4294967296, size: 32)"), "invalid `!DIDerivedType` metadata"),
+        ("dt: align > u32::MAX (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, align: 4294967296)"), "invalid `!DIDerivedType` metadata"),
+        ("dt: dwarfAddressSpace > u32::MAX (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: {bt}, dwarfAddressSpace: 4294967296)"), "invalid `!DIDerivedType` metadata"),
+        ("dt: invalid flags DIFlagBogus (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, flags: DIFlagBogus)"), "invalid `!DIDerivedType` metadata"),
+        ("dt: invalid extraData foo 5 (#594)", format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, size: 32, extraData: foo 5)"), "invalid `!DIDerivedType` metadata"),
         ("f3_di: !DISubrange lowerBound > i64::MAX (#594)", format!("!900070 = !DICompositeType(tag: DW_TAG_array_type, baseType: {bt}, elements: !900071)\n!900071 = !{{!900072}}\n!900072 = !DISubrange(count: 1, lowerBound: 9223372036854775808)"), "invalid `!DISubrange` metadata"),
     ] {
         out.push(nm(what, add_rn(&def), want));
@@ -311,17 +347,113 @@ pub fn near_misses_dbg(dbg: &str) -> Vec<NearMiss> {
         ("f3: unquoted name: u32 on !DIBasicType (#594)", &bt, "!DIBasicType(name: u32, size: 32, encoding: DW_ATE_unsigned)".into(), "is not a `!DILocalVariable`"),
         ("f3: negative size: -1 on !DIBasicType (#594)", &bt, "!DIBasicType(name: \"u32\", size: -1, encoding: DW_ATE_unsigned)".into(), "is not a `!DILocalVariable`"),
         ("f3: overflow size > u64::MAX on !DIBasicType (#594)", &bt, "!DIBasicType(name: \"u32\", size: 18446744073709551616, encoding: DW_ATE_unsigned)".into(), "is not a `!DILocalVariable`"),
-        ("f3_di: !DICompileUnit missing file (#594)", &cu, "distinct !DICompileUnit(language: DW_LANG_Rust)".into(), "invalid `!DICompileUnit` metadata"),
-        ("f3_di: !DICompileUnit missing language (#594)", &cu, format!("distinct !DICompileUnit(file: {fi})"), "invalid `!DICompileUnit` metadata"),
-        ("f3_di: !DICompileUnit invalid language DW_LANG_bogus (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_bogus, file: {fi})"), "invalid `!DICompileUnit` metadata"),
-        ("f3_di: !DICompileUnit runtimeVersion > u32::MAX (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, runtimeVersion: 4294967296)"), "invalid `!DICompileUnit` metadata"),
-        ("f3_di: !DICompileUnit invalid emissionKind (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, emissionKind: BogusEmission)"), "invalid `!DICompileUnit` metadata"),
-        ("f3_di: !DICompileUnit invalid nameTableKind (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, nameTableKind: BogusTable)"), "invalid `!DICompileUnit` metadata"),
+        ("cu: missing file (#594)", &cu, "distinct !DICompileUnit(language: DW_LANG_Rust)".into(), "invalid `!DICompileUnit` metadata"),
+        ("cu: missing language (#594)", &cu, format!("distinct !DICompileUnit(file: {fi})"), "invalid `!DICompileUnit` metadata"),
+        ("cu: invalid language DW_LANG_bogus (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_bogus, file: {fi})"), "invalid `!DICompileUnit` metadata"),
+        ("cu: runtimeVersion > u32::MAX (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, runtimeVersion: 4294967296)"), "invalid `!DICompileUnit` metadata"),
+        ("cu: invalid emissionKind (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, emissionKind: BogusEmission)"), "invalid `!DICompileUnit` metadata"),
+        ("cu: invalid nameTableKind (#594)", &cu, format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, nameTableKind: BogusTable)"), "invalid `!DICompileUnit` metadata"),
         ("f3_di: !DIFile invalid checksumkind CSK_BOGUS (#594)", &fi, "!DIFile(filename: \"a.rs\", directory: \".\", checksumkind: CSK_BOGUS, checksum: \"00\")".into(), "invalid `!DIFile` metadata"),
         ("f3_di: !DIFile duplicate filename (#594)", &fi, "!DIFile(filename: \"a.rs\", filename: \"b.rs\", directory: \".\")".into(), "invalid `!DIFile` metadata"),
         ("f3_di: !DISubroutineType invalid cc DW_CC_bogus (#594)", &sr_ty, format!("!DISubroutineType(types: {rn}, cc: DW_CC_bogus)"), "invalid `!DISubroutineType` metadata"),
+        ("f3_di: !DISubroutineType types: 123 (#594)", &sr_ty, "!DISubroutineType(types: 123)".into(), "invalid `!DISubroutineType` metadata"),
+        ("sp: type: null (#594)", &sc, spr.replacen(&format!("type: {sr_ty}"), "type: null", 1), "invalid `!DISubprogram` metadata"),
+        ("f3_di: !DIFile filename: 123 (#594)", &fi, "!DIFile(filename: 123, directory: \".\")".into(), "invalid `!DIFile` metadata"),
+        ("f3_di: !DIFile directory: 123 (#594)", &fi, "!DIFile(filename: \"a.rs\", directory: 123)".into(), "invalid `!DIFile` metadata"),
+        ("f3_di: !DIFile checksum: 123 (#594)", &fi, "!DIFile(filename: \"a.rs\", directory: \".\", checksumkind: CSK_MD5, checksum: 123)".into(), "invalid `!DIFile` metadata"),
+        ("cu: file: null (#594)", &cu, "distinct !DICompileUnit(language: DW_LANG_Rust, file: null)".into(), "invalid `!DICompileUnit` metadata"),
     ] {
         out.push(nm(what, edit_meta(dbg, tok, |_| format!("{tok} = {rhs}")), want));
+    }
+    for (what, kv) in [
+        ("cu: producer: 123 (#594)", "producer: 123"),
+        ("cu: isOptimized: maybe (#594)", "isOptimized: maybe"),
+        (
+            "cu: splitDebugInlining: maybe (#594)",
+            "splitDebugInlining: maybe",
+        ),
+        ("cu: enums: 123 (#594)", "enums: 123"),
+        ("cu: retainedTypes: 123 (#594)", "retainedTypes: 123"),
+        ("cu: globals: 123 (#594)", "globals: 123"),
+        ("cu: imports: 123 (#594)", "imports: 123"),
+    ] {
+        let rhs = format!("distinct !DICompileUnit(language: DW_LANG_Rust, file: {fi}, {kv})");
+        out.push(nm(
+            what,
+            edit_meta(dbg, &cu, |_| format!("{cu} = {rhs}")),
+            "invalid `!DICompileUnit` metadata",
+        ));
+    }
+    for (what, kv) in [
+        ("sp: name: 123 (#594)", "name: 123"),
+        ("sp: linkageName: 123 (#594)", "linkageName: 123"),
+        ("sp: scope: 123 (#594)", "scope: 123"),
+        ("sp: file: 123 (#594)", "file: 123"),
+        ("sp: unit: 123 (#594)", "unit: 123"),
+        ("sp: templateParams: 123 (#594)", "templateParams: 123"),
+        ("sp: declaration: 123 (#594)", "declaration: 123"),
+        ("sp: retainedNodes: 123 (#594)", "retainedNodes: 123"),
+    ] {
+        let def =
+            format!("!900070 = !DISubprogram({kv}, type: {sr_ty}, spFlags: DISPFlagLocalToUnit)");
+        out.push(nm(what, add_rn(&def), "invalid `!DISubprogram` metadata"));
+    }
+    for (what, kv) in [
+        ("dt: baseType: 123 (#594)", "baseType: 123"),
+        ("dt: name: 123 (#594)", "name: 123"),
+        ("dt: scope: 123 (#594)", "scope: 123"),
+        ("dt: file: 123 (#594)", "file: 123"),
+        ("dt: size: -1 (#594)", "size: -1"),
+        ("dt: size > u64::MAX (#594)", "size: 18446744073709551616"),
+        ("dt: offset: -1 (#594)", "offset: -1"),
+        (
+            "dt: offset > u64::MAX (#594)",
+            "offset: 18446744073709551616",
+        ),
+    ] {
+        let def = if kv.starts_with("baseType:") {
+            format!("!900070 = !DIDerivedType(tag: DW_TAG_member, {kv})")
+        } else {
+            format!("!900070 = !DIDerivedType(tag: DW_TAG_member, baseType: {bt}, {kv})")
+        };
+        out.push(nm(what, add_rn(&def), "invalid `!DIDerivedType` metadata"));
+    }
+    for (what, kv) in [
+        ("ct: scope: 123 (#594)", "scope: 123"),
+        ("ct: file: 123 (#594)", "file: 123"),
+        ("ct: baseType: 123 (#594)", "baseType: 123"),
+        ("ct: size: -1 (#594)", "size: -1"),
+        ("ct: offset: -1 (#594)", "offset: -1"),
+        (
+            "ct: offset > u64::MAX (#594)",
+            "offset: 18446744073709551616",
+        ),
+        ("ct: elements: 123 (#594)", "elements: 123"),
+        ("ct: vtableHolder: 123 (#594)", "vtableHolder: 123"),
+        ("ct: templateParams: 123 (#594)", "templateParams: 123"),
+        ("ct: identifier: 123 (#594)", "identifier: 123"),
+        ("ct: discriminator: 123 (#594)", "discriminator: 123"),
+    ] {
+        let def = format!("!900070 = !DICompositeType(tag: DW_TAG_structure_type, {kv})");
+        out.push(nm(
+            what,
+            add_rn(&def),
+            "invalid `!DICompositeType` metadata",
+        ));
+    }
+    for (what, def, want) in [
+        ("f3_di: !DILexicalBlock file: 123 (#594)", format!("!900070 = distinct !DILexicalBlock(scope: {sc}, file: 123)"), "invalid `!DILexicalBlock` metadata"),
+        ("f3_di: !DILexicalBlockFile scope: null (#594)", "!900070 = !DILexicalBlockFile(scope: null, discriminator: 1)".into(), "invalid `!DILexicalBlockFile` metadata"),
+        ("f3_di: !DILexicalBlockFile file: 123 (#594)", format!("!900070 = !DILexicalBlockFile(scope: {sc}, discriminator: 1, file: 123)"), "invalid `!DILexicalBlockFile` metadata"),
+        ("f3_di: !DIEnumerator name: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_enumeration_type, elements: !900071)\n!900071 = !{!900072}\n!900072 = !DIEnumerator(name: 123, value: 0)".into(), "invalid `!DIEnumerator` metadata"),
+        ("f3_di: !DIEnumerator value: \"bad\" (#594)", "!900070 = !DICompositeType(tag: DW_TAG_enumeration_type, elements: !900071)\n!900071 = !{!900072}\n!900072 = !DIEnumerator(name: \"A\", value: \"bad\")".into(), "invalid `!DIEnumerator` metadata"),
+        ("f3_di: !DINamespace name: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, scope: !900071)\n!900071 = !DINamespace(scope: null, name: 123)".into(), "invalid `!DINamespace` metadata"),
+        ("f3_di: !DINamespace exportSymbols: maybe (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, scope: !900071)\n!900071 = !DINamespace(scope: null, exportSymbols: maybe)".into(), "invalid `!DINamespace` metadata"),
+        ("f3_di: !DITemplateTypeParameter type: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, templateParams: !900071)\n!900071 = !{!900072}\n!900072 = !DITemplateTypeParameter(type: 123)".into(), "invalid `!DITemplateTypeParameter` metadata"),
+        ("f3_di: !DITemplateTypeParameter name: 123 (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, templateParams: !900071)\n!900071 = !{!900072}\n!900072 = !DITemplateTypeParameter(type: null, name: 123)".into(), "invalid `!DITemplateTypeParameter` metadata"),
+        ("f3_di: !DITemplateTypeParameter defaulted: maybe (#594)", "!900070 = !DICompositeType(tag: DW_TAG_structure_type, templateParams: !900071)\n!900071 = !{!900072}\n!900072 = !DITemplateTypeParameter(type: null, defaulted: maybe)".into(), "invalid `!DITemplateTypeParameter` metadata"),
+    ] {
+        out.push(nm(what, add_rn(&def), want));
     }
     out
 }

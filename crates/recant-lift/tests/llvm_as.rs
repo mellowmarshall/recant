@@ -346,7 +346,7 @@ fn aimed(tool: &PathBuf, ir: &str, dbg: &str) {
         mrejected += usize::from(verdict.is_err());
     }
     assert!(mwrong.is_empty(), "{mwrong:#?}");
-    assert_eq!((mtaken, mrejected), (30, 137));
+    assert_eq!((mtaken, mrejected), (30, 196));
     for (k, ok) in aimed_meta_ir::agreements(ir)
         .into_iter()
         .chain(aimed_meta_di_ir::agreements_dbg(dbg))

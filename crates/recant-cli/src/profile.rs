@@ -383,25 +383,16 @@ struct Input {
     opt: Option<Proof>,
 }
 
-/// The input of `profile FILE`: the native program, or with `lift`, the
-/// lifted function.
-fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input, Exit> {
-    let src = stages::read(file)?;
-    let Some(func) = lift else {
-        let module = stages::module(file, &src, opt)?;
-        let store = stages::start(&module, o)?;
-        return Ok(Input {
-            module,
-            store,
-            copy: None,
-            store_ancillas: None,
-            lifted: None,
-            opt: None,
-        });
-    };
-    let l = recant_lift::lift(&src, func)
-        .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
-    let store = lifted_store(&l, func, o.store.as_deref())?;
+/// Build an [`Input`] from an already-lifted function `l` of `src`.
+fn input_lifted(
+    file: &str,
+    src: &str,
+    func: &str,
+    l: &recant_lift::Lifted,
+    o: &RunOpts,
+    opt: bool,
+) -> Result<Input, Exit> {
+    let store = lifted_store(l, func, o.store.as_deref())?;
     let (base_module, base_program) = match &l.memory {
         Some(w) => (&w.module, &w.program),
         None => (&l.module, &l.program),
@@ -414,7 +405,7 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
             (base_module.clone(), Some(Proof::Refused(why)))
         }
         (true, false) => {
-            let (m, p) = profile_opt::optimized(&src, func, &l);
+            let (m, p) = profile_opt::optimized(src, func, l);
             (m, Some(p))
         }
         (false, _) => (base_module.clone(), None),
@@ -437,6 +428,27 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
         lifted: (!optimized).then(|| base_program.clone()),
         opt: proof,
     })
+}
+
+/// The input of `profile FILE`: the native program, or with `lift`, the
+/// lifted function.
+fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input, Exit> {
+    let src = stages::read(file)?;
+    let Some(func) = lift else {
+        let module = stages::module(file, &src, opt)?;
+        let store = stages::start(&module, o)?;
+        return Ok(Input {
+            module,
+            store,
+            copy: None,
+            store_ancillas: None,
+            lifted: None,
+            opt: None,
+        });
+    };
+    let l = recant_lift::lift(&src, func)
+        .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
+    input_lifted(file, &src, func, &l, o, opt)
 }
 
 /// Build the initial flat store (variables, plus data memory for wrapped
@@ -537,6 +549,31 @@ pub fn watched(
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
     let i = input(file, lift, o, opt)?;
+    watched_input(file, lift, i, o, w)
+}
+
+/// [`watched`] on an already-lifted function `l` from `ir_src` (avoids re-reading
+/// and re-gating the IR file when profiling many functions from one module).
+pub(crate) fn watched_lifted(
+    file: &str,
+    ir_src: &str,
+    func: &str,
+    l: &recant_lift::Lifted,
+    o: &RunOpts,
+    opt: bool,
+    w: &mut dyn Watch,
+) -> Result<(Profile, Exit), Exit> {
+    let i = input_lifted(file, ir_src, func, l, o, opt)?;
+    watched_input(file, Some(func), i, o, w)
+}
+
+fn watched_input(
+    file: &str,
+    lift: Option<&str>,
+    i: Input,
+    o: &RunOpts,
+    w: &mut dyn Watch,
+) -> Result<(Profile, Exit), Exit> {
     stages::checked(&i.module, |c| {
         w.start(c.module(), i.lifted.as_ref());
         let mut rmir = Level::default();

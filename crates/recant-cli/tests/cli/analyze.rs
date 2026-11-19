@@ -286,7 +286,10 @@ fn json_schema() {
     let r = recant(&["analyze", f, "--store", "0,0,5", "--budget", "8", "--json"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     let (a, _) = first_line("sum_loop.rc");
-    assert_eq!(r.out, json(&a, &default_set(), DEFAULT_PATH, &DEFAULT));
+    let ps = default_set();
+    assert_eq!(r.out, json(&a, &ps, DEFAULT_PATH, &DEFAULT));
+    let first_eta = *ps.eta.0.first().expect("default param set has eta points");
+    let first_cost = format!("\"cost\":[{{\"eta\":{first_eta},\"ratio\":[");
     let keys = [
         "{\"schema\":",
         SCHEMA,
@@ -314,7 +317,7 @@ fn json_schema() {
         "\"tier\":\"B\"",
         "\"sites\":[{\"line\":",
         "\"text\":\"until x0 == x2\",\"rust\":null,\"kind\":\"loop control\",\"counts\":{",
-        "\"cost\":[{\"eta\":0.9464,\"ratio\":[",
+        first_cost.as_str(),
         "\"share\":",
     ];
     let mut at = 0;

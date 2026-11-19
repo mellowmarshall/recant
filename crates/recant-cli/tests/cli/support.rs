@@ -55,10 +55,21 @@ pub fn recant_in<S: AsRef<std::ffi::OsStr>>(dir: &Path, args: &[S]) -> Ran {
         .current_dir(dir))
 }
 
-/// What the command gave; when the calling test has a budget account,
-/// charges one `Child` and forwards the child's own work via
-/// `RECANT_METER_OUT`.
-fn ran(c: &mut Command) -> Ran {
+/// Run `recant-scorecard` with `args` in the working directory `dir`.
+pub fn recant_scorecard_in<S: AsRef<std::ffi::OsStr>>(
+    dir: &Path,
+    args: &[S],
+) -> std::process::Output {
+    run_metered(
+        Command::new(env!("CARGO_BIN_EXE_recant-scorecard"))
+            .args(args)
+            .current_dir(dir),
+    )
+}
+
+/// Run `c`; when the calling test has a budget account, charges one `Child`
+/// and forwards the child's own work via `RECANT_METER_OUT`.
+fn run_metered(c: &mut Command) -> std::process::Output {
     let metered = recant_meter::active();
     let meter = metered.then(|| Temp::new("meter.txt"));
     if let Some(m) = &meter {
@@ -73,6 +84,14 @@ fn ran(c: &mut Command) -> Ran {
             .unwrap_or_else(|e| panic!("parsing RECANT_METER_OUT {:?}: {e}", m.path()));
         recant_meter::charge_work(&w);
     }
+    o
+}
+
+/// What the command gave; when the calling test has a budget account,
+/// charges one `Child` and forwards the child's own work via
+/// `RECANT_METER_OUT`.
+fn ran(c: &mut Command) -> Ran {
+    let o = run_metered(c);
     let text = |b: Vec<u8>| String::from_utf8(b).expect("UTF-8");
     Ran {
         code: exit(o.status.code()),

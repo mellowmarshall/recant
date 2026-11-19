@@ -57,7 +57,7 @@
 use crate::analyze_sites::{Lines, PcSites};
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
-use crate::profile::{CLASSES, Class, Profile, watched};
+use crate::profile::{CLASSES, Class, Profile, watched, watched_lifted};
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
 use recant_backend::Compiled;
@@ -101,16 +101,16 @@ impl Attribution {
 }
 
 /// The watcher that attributes both runs' steps.
-struct Analyzer {
+struct Analyzer<'a> {
     lines: Lines,
-    ll: String,
+    ll: &'a str,
     rmir: Attribution,
     pisa: Attribution,
     chain: Vec<ProcId>,
     sites: Option<PcSites>,
 }
 
-impl Watch for Analyzer {
+impl Watch for Analyzer<'_> {
     fn rmir(&mut self, s: &Seen<'_>, c: Class) {
         self.chain.truncate(s.depth);
         self.chain.push(s.proc);
@@ -120,7 +120,7 @@ impl Watch for Analyzer {
 
     fn start(&mut self, m: &Module, lifted: Option<&Program>) {
         match lifted {
-            Some(p) => self.lines = Lines::lifted(p, m, &self.ll),
+            Some(p) => self.lines = Lines::lifted(p, m, self.ll),
             None if !self.ll.is_empty() => self.lines = Lines::unmapped(m),
             None => self.lines.check(m),
         }
@@ -169,35 +169,17 @@ pub struct Analysis {
     pub lines_of: String,
 }
 
-/// Analyze `file` (or its lifted function `lift`, optimized under its
-/// entry contract with `opt`: `crate::profile_opt`) as `o` says.
-pub fn analyze(
+/// Finalize an [`Analysis`] after [`watched`] or [`watched_lifted`] fills `a`.
+fn finish_analysis(
     file: &str,
     lift: Option<&str>,
-    opt: bool,
-    o: &RunOpts,
+    a: Analyzer<'_>,
+    profile: Profile,
+    exit: Exit,
 ) -> Result<(Analysis, Exit), Exit> {
-    let src = stages::read(file)?;
-    let lines = match lift {
-        Some(_) => Lines::empty(),
-        None => Lines::native(&src).map_err(|e| fail(Exit::Internal, format!("{file}: {e}")))?,
-    };
-    let ll = match lift {
-        Some(_) => src.clone(),
-        None => String::new(),
-    };
-    let mut a = Analyzer {
-        lines,
-        ll,
-        rmir: Attribution::default(),
-        pisa: Attribution::default(),
-        chain: Vec::new(),
-        sites: None,
-    };
-    let (profile, exit) = watched(file, lift, o, opt, &mut a)?;
     let names = a.lines.names();
     let used = a.rmir.lines.keys().chain(a.pisa.lines.keys());
-    let debug = recant_lift::position::Debug::of(&a.ll);
+    let debug = recant_lift::position::Debug::of(a.ll);
     let texts = used
         .map(|(_, l)| {
             let line = SrcLine {
@@ -231,6 +213,57 @@ pub fn analyze(
         lines_of,
     };
     Ok((an, exit))
+}
+
+/// Analyze `file` (or its lifted function `lift`, optimized under its
+/// entry contract with `opt`: `crate::profile_opt`) as `o` says.
+pub fn analyze(
+    file: &str,
+    lift: Option<&str>,
+    opt: bool,
+    o: &RunOpts,
+) -> Result<(Analysis, Exit), Exit> {
+    let src = stages::read(file)?;
+    let lines = match lift {
+        Some(_) => Lines::empty(),
+        None => Lines::native(&src).map_err(|e| fail(Exit::Internal, format!("{file}: {e}")))?,
+    };
+    let ll = match lift {
+        Some(_) => src.as_str(),
+        None => "",
+    };
+    let mut a = Analyzer {
+        lines,
+        ll,
+        rmir: Attribution::default(),
+        pisa: Attribution::default(),
+        chain: Vec::new(),
+        sites: None,
+    };
+    let (profile, exit) = watched(file, lift, o, opt, &mut a)?;
+    finish_analysis(file, lift, a, profile, exit)
+}
+
+/// Analyze an already-lifted function `lifted` from `ir_src` (avoids re-reading
+/// and re-gating the IR file when analyzing multiple functions from one module).
+pub(crate) fn analyze_lifted(
+    file: &str,
+    ir_src: &str,
+    func: &str,
+    lifted: &recant_lift::Lifted,
+    opt: bool,
+    o: &RunOpts,
+) -> Result<(Analysis, Exit), Exit> {
+    let mut a = Analyzer {
+        lines: Lines::empty(),
+        ll: ir_src,
+        rmir: Attribution::default(),
+        pisa: Attribution::default(),
+        chain: Vec::new(),
+        sites: None,
+    };
+    let (profile, exit) = watched_lifted(file, ir_src, func, lifted, o, opt, &mut a)?;
+    finish_analysis(file, Some(func), a, profile, exit)
 }
 
 /// A procedure's tier (module doc).

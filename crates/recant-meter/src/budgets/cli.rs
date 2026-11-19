@@ -66,4 +66,26 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 310),
         ],
     ),
+    (
+        "tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos",
+        &[
+            (Emu, 90_000),
+            (Interp, 9_100),
+            (Compile, 290_000),
+            (Lift, 13_000),
+            (LiftIr, 20_000_000),
+            (Child, 3),
+        ],
+    ),
+    (
+        "tier2_lifted_array_kernels_profile_and_analyze_with_data_memory",
+        &[
+            (Emu, 96_000),
+            (Interp, 12_000),
+            (Compile, 19_000),
+            (Lift, 900),
+            (LiftIr, 23_000_000),
+            (Child, 15),
+        ],
+    ),
 ];

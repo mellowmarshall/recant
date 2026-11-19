@@ -60,6 +60,10 @@ pub enum Role {
     /// The carrier of a read-modify-write (`crate::rmw`): 0 before it and
     /// after it.
     Carrier,
+    /// An intermediate binary-search stage word of `llvm.ctlz.i32`
+    /// (`crate::rules::ctlz_steps`): set by its stage, then never changed
+    /// again before the uncompute half (Bennett).
+    Ctlz,
 }
 
 /// How a value is read outside the block that defines it.
@@ -395,6 +399,11 @@ impl<'f> Walk<'f> {
                             &v,
                         )?)
                     }
+                    Op::Intrinsic(Intrinsic::Ctlz, args)
+                        if matches!(args.first(), Some(Operand::Local(_))) =>
+                    {
+                        out.extend(self.ctlz(&inst.name, &args[0], &v)?)
+                    }
                     Op::Load(a, k, x) => {
                         let m = self.f.memory.as_ref().ok_or_else(|| {
                             Error::Internal(format!("the load `%{}` of no array", inst.name))
@@ -528,6 +537,26 @@ impl<'f> Walk<'f> {
         let m = self.aux_for(&format!("shift.{name}"), Role::Power);
         self.path.lost(&m);
         Ok(crate::rules::funnel_steps(f, w, &a, &b, &n, &m, v))
+    }
+
+    /// The steps of `llvm.ctlz.i32(a, false)` into `v`, with four stage
+    /// ancillas (`crate::rules::ctlz_steps`, #640).
+    fn ctlz(&mut self, name: &str, a: &Operand, v: &str) -> Result<Vec<Stmt>, Error> {
+        let a = self.read(a, None)?;
+        let y = [
+            self.aux_for(&format!("ctlz.{name}.0"), Role::Ctlz),
+            self.aux_for(&format!("ctlz.{name}.1"), Role::Ctlz),
+            self.aux_for(&format!("ctlz.{name}.2"), Role::Ctlz),
+            self.aux_for(&format!("ctlz.{name}.3"), Role::Ctlz),
+        ];
+        for s in &y {
+            self.path.lost(s);
+        }
+        Ok(crate::rules::ctlz_steps(
+            &a,
+            [&y[0], &y[1], &y[2], &y[3]],
+            v,
+        ))
     }
 
     /// The steps of the shift `op` of `a` by the value `n` at width `w` into

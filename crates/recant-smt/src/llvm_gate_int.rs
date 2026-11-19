@@ -95,8 +95,9 @@ pub(crate) fn cast(t: &[&str], _: Target) -> bool {
 }
 
 /// The intrinsics of a value call: `llvm.OP.iK`, its count of `iK`
-/// arguments, and whether `i1 true|false` follows them.
-const INTRINSICS: [(&str, usize, bool); 9] = [
+/// arguments, and whether `i1 true|false` follows them (`ctlz` takes
+/// `i1 false` only, and `usub.sat`/`ctlz` are `i32`-only).
+const INTRINSICS: [(&str, usize, bool); 11] = [
     ("fshl", 3, false),
     ("fshr", 3, false),
     ("umin", 2, false),
@@ -106,6 +107,8 @@ const INTRINSICS: [(&str, usize, bool); 9] = [
     ("abs", 1, true),
     ("bitreverse", 1, false),
     ("ctpop", 1, false),
+    ("usub.sat", 2, false),
+    ("ctlz", 1, true),
 ];
 
 /// `%v = tail call [noundef] [range(iK lo, hi)] iK @llvm.OP.iK(args)`, or
@@ -121,14 +124,15 @@ pub(crate) fn intrinsic(t: &[&str], _: Target) -> bool {
         (w > 1 && k.is_none_or(|k| k == w)).then_some(())?;
         let (callee, t) = t.split_first()?;
         let name = callee.strip_prefix("@llvm.")?;
-        let (op, ty) = name.split_once('.')?;
-        let (n, flag) = match (op, ty) {
-            ("scmp", _) if ty == format!("i{w}.i{w}") => (2, false),
-            _ if ty == format!("i{w}") => INTRINSICS
+        let suffix = format!(".i{w}");
+        let (op, n, flag) = if name == format!("scmp.i{w}.i{w}") {
+            ("scmp", 2, false)
+        } else {
+            let op = name.strip_suffix(&suffix)?;
+            let &(o, n, f) = INTRINSICS
                 .iter()
-                .find(|(o, _, _)| *o == op)
-                .map(|(_, n, f)| (*n, *f))?,
-            _ => return None,
+                .find(|(o, _, _)| *o == op && (!matches!(*o, "usub.sat" | "ctlz") || w == 32))?;
+            (o, n, f)
         };
         let range_arg = matches!(op, "smin" | "smax");
         let mut t = lit(t, "(")?;
@@ -145,7 +149,9 @@ pub(crate) fn intrinsic(t: &[&str], _: Target) -> bool {
             t = value(rest, w)?;
         }
         if flag {
-            t = one(lit(t, ", i1")?, |s| matches!(s, "true" | "false"))?;
+            t = one(lit(t, ", i1")?, |s| {
+                s == "false" || (op != "ctlz" && s == "true")
+            })?;
         }
         lit(t, ")")
     };

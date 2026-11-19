@@ -31,7 +31,7 @@ const CAST_FLAGS: [&str; 3] = ["nneg", "nuw", "nsw"];
 const PREDS: [&str; 10] = [
     "eq", "ne", "ugt", "uge", "ult", "ule", "sgt", "sge", "slt", "sle",
 ];
-const INTRINSICS: [&str; 10] = [
+const INTRINSICS: [&str; 12] = [
     "fshl",
     "fshr",
     "umin",
@@ -42,6 +42,8 @@ const INTRINSICS: [&str; 10] = [
     "bitreverse",
     "scmp",
     "ctpop",
+    "usub.sat",
+    "ctlz",
 ];
 
 /// `ty v` as `v` at the width of `ty`.
@@ -252,19 +254,29 @@ fn call(name: Option<String>, rest: &str, allow_64: bool) -> Result<Line, String
     }
     let w = width_with(ret, allow_64)?;
     // `llvm.<f>.<ret>`, or `llvm.scmp.<ret>.<ret>`: this reading takes
-    // the three-way compare only on operands of the result's width
+    // the three-way compare only on operands of the result's width;
+    // `usub.sat` and `ctlz` are `i32`-only (#640)
     let base = match callee == format!("llvm.scmp.{ret}.{ret}") {
         true => Some("scmp"),
         false => callee
             .strip_prefix("llvm.")
             .and_then(|c| c.strip_suffix(&format!(".{ret}")))
-            .filter(|c| *c != "scmp" && INTRINSICS.contains(c)),
+            .filter(|c| {
+                *c != "scmp"
+                    && INTRINSICS.contains(c)
+                    && (!matches!(*c, "usub.sat" | "ctlz") || w == 32)
+            }),
     }
     .ok_or(format!("a call of @{callee}"))?;
-    // `llvm.abs`'s last argument is its `i1` flag, a constant
+    // `llvm.abs`'s last argument is its `i1` constant flag; `llvm.ctlz.i32`
+    // takes `i1 false` (`is_zero_poison = false`) only
     let flag = match (base, args.last()) {
         ("abs", Some((1, Arg::Int(_), None))) => 1,
         ("abs", _) => return Err("llvm.abs needs an i1 constant flag".to_string()),
+        ("ctlz", Some((1, Arg::Int(0), None))) => 1,
+        ("ctlz", _) => {
+            return Err("llvm.ctlz.i32 with is_zero_poison other than i1 false".to_string());
+        }
         _ => 0,
     };
     if args[..args.len() - flag].iter().any(|(aw, _, _)| *aw != w) {

@@ -96,8 +96,9 @@ pub(crate) fn cast(c: &mut Cur) -> bool {
 }
 
 /// The intrinsics a value call names: `llvm.OP.iK` and its arguments
-/// (`n` of `iK`, then `i1 true|false` when `flag`).
-pub(crate) const INTRINSICS: [(&str, usize, bool); 9] = [
+/// (`n` of `iK`, then `i1 true|false` when `flag`; `ctlz` takes `i1 false`
+/// only, and `usub.sat`/`ctlz` are `i32`-only).
+pub(crate) const INTRINSICS: [(&str, usize, bool); 11] = [
     ("fshl", 3, false),
     ("fshr", 3, false),
     ("umin", 2, false),
@@ -107,6 +108,8 @@ pub(crate) const INTRINSICS: [(&str, usize, bool); 9] = [
     ("abs", 1, true),
     ("bitreverse", 1, false),
     ("ctpop", 1, false),
+    ("usub.sat", 2, false),
+    ("ctlz", 1, true),
 ];
 
 /// `%v = tail call [noundef] [range(iK lo, hi)] iK @llvm.OP.iK(args)`, or
@@ -128,7 +131,10 @@ pub(crate) fn intrinsic(c: &mut Cur) -> bool {
     } else {
         let Some((n, flag)) = INTRINSICS
             .iter()
-            .find(|(op, _, _)| name == format!("llvm.{op}.{ty}"))
+            .find(|(op, _, _)| {
+                name == format!("llvm.{op}.{ty}")
+                    && (!matches!(*op, "usub.sat" | "ctlz") || w == 32)
+            })
             .map(|(_, n, f)| (*n, *f))
         else {
             return false;
@@ -145,7 +151,8 @@ pub(crate) fn intrinsic(c: &mut Cur) -> bool {
             && c.val(w);
     }
     if flag {
-        ok = ok && c.p(',') && c.w("i1") && (c.w("true") || c.w("false"));
+        let ctlz = name == "llvm.ctlz.i32";
+        ok = ok && c.p(',') && c.w("i1") && (c.w("false") || (!ctlz && c.w("true")));
     }
     ok && c.p(')')
 }

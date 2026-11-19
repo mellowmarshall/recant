@@ -123,8 +123,15 @@ pub(crate) fn intrinsic(name: &str, args: &[&str], w: u32) -> Result<String, Str
         ("umax", [a, b]) => pick("bvuge", a, b),
         ("smin", [a, b]) => pick("bvsle", a, b),
         ("smax", [a, b]) => pick("bvsge", a, b),
+        ("usub.sat", [a, b]) => ite(&app("bvult", &[a, b]), &lit(w, 0), &app("bvsub", &[a, b])),
         // the flag decides only poison (`crate::llvm_bv`)
         ("abs", [a, _]) => ite(&app("bvslt", &[a, &lit(w, 0)]), &app("bvneg", &[a]), a),
+        // count leading zero bits from MSB down to LSB (returns w when a == 0);
+        // the flag decides only poison (`crate::llvm_bv`)
+        ("ctlz", [a, _]) => (0..w).fold(lit(w, u64::from(w)), |acc, i| {
+            let bit = extract(i, i, a);
+            ite(&eq(&bit, "#b1"), &lit(w, u64::from(w - 1 - i)), &acc)
+        }),
         // -1, 0 or 1 by the signed order
         ("scmp", [a, b]) => ite(
             &app("bvslt", &[a, b]),

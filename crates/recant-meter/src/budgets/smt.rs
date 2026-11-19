@@ -380,4 +380,14 @@ pub(super) const ENTRIES: &[Entry] = &[
             (SmtIr, 2_500_000),
         ],
     ),
+    (
+        "tier2_xcorr_fft_len_builds_all_certificates",
+        &[
+            (Query, 2_700_000),
+            (Compile, 2_000),
+            (Lift, 60),
+            (LiftIr, 4_500_000),
+            (SmtIr, 4_500_000),
+        ],
+    ),
 ];

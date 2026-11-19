@@ -213,6 +213,7 @@ impl Reader {
             return Ok(());
         }
         let base = match callee.split('.').collect::<Vec<_>>()[..] {
+            ["llvm", "usub", "sat", ..] => "llvm.usub.sat".to_string(),
             ["llvm", f, ..] => format!("llvm.{f}"),
             _ => return Err(refuse()),
         };
@@ -227,9 +228,14 @@ impl Reader {
             "llvm.bitreverse" => Intrinsic::Bitreverse,
             "llvm.scmp" => Intrinsic::Scmp,
             "llvm.ctpop" => Intrinsic::Ctpop,
+            "llvm.usub.sat" => Intrinsic::UsubSat,
+            "llvm.ctlz" => Intrinsic::Ctlz,
             _ => return Err(refuse()),
         };
         let width = self.ty(line, ret)?;
+        if matches!(f, Intrinsic::UsubSat | Intrinsic::Ctlz) && width != 32 {
+            return Err(refuse());
+        }
         // the overload suffix: the result type, and for `llvm.scmp` the
         // operands' type too, which must be the same width
         let ty = ret.unwrap_or_default();
@@ -248,6 +254,17 @@ impl Reader {
             match args.pop().map(|a| self.typed(line, a)) {
                 Some(Ok((1, crate::llvm::Operand::Const(_)))) => {}
                 _ => return Err(self.syntax(line, "`llvm.abs` takes an `i1` constant flag")),
+            }
+        } else if f == Intrinsic::Ctlz {
+            // `is_zero_poison`: only `i1 false` (`ctlz(0) = 32`) is accepted
+            match args.pop().map(|a| self.typed(line, a)) {
+                Some(Ok((1, crate::llvm::Operand::Const(0)))) => {}
+                _ => {
+                    return Err(self.unsupported(
+                        line,
+                        "`llvm.ctlz.i32` with `is_zero_poison` other than `i1 false`".to_string(),
+                    ));
+                }
             }
         }
         let mut ops = Vec::new();

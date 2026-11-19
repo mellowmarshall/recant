@@ -35,6 +35,8 @@ pub mod two64_div_ir;
 #[allow(dead_code)] // the lifter's refusals serve recant-lift
 #[path = "../../../recant-lift/tests/support/two64_ir.rs"]
 pub mod two64_ir;
+#[path = "../../../recant-lift/tests/support/xcorr_ir.rs"]
+pub mod xcorr_ir;
 pub use support_lists::*;
 
 use recant_lift::Lifted;

@@ -5,7 +5,7 @@ use crate::gate::{Cur, Gated, Production, matched};
 use crate::lex::Tok;
 use crate::target::Target;
 
-const INTRINSICS: [(&str, usize, bool); 9] = [
+const INTRINSICS: [(&str, usize, bool); 11] = [
     ("fshl", 3, false),
     ("fshr", 3, false),
     ("umin", 2, false),
@@ -15,6 +15,8 @@ const INTRINSICS: [(&str, usize, bool); 9] = [
     ("abs", 1, true),
     ("bitreverse", 1, false),
     ("ctpop", 1, false),
+    ("usub.sat", 2, false),
+    ("ctlz", 1, true),
 ];
 
 const GROUP_WORDS: [&str; 16] = [
@@ -129,7 +131,10 @@ fn intrinsic_declare(c: &mut Cur) -> bool {
         };
         let Some((n, flag)) = INTRINSICS
             .iter()
-            .find(|(op, _, _)| name == format!("llvm.{op}.i{w}"))
+            .find(|(op, _, _)| {
+                name == format!("llvm.{op}.i{w}")
+                    && (!matches!(*op, "usub.sat" | "ctlz") || w == 32)
+            })
             .map(|(_, n, f)| (*n, *f))
         else {
             return false;

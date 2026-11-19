@@ -235,9 +235,24 @@ pub fn intrinsic(f: Intrinsic, w: u32, args: &[Arg]) -> Expr {
         (Intrinsic::Abs, [a]) => abs(&a.e, w),
         (Intrinsic::Bitreverse, [a]) => bitreverse(&a.e, w),
         (Intrinsic::Ctpop, [a]) => ctpop(&a.e, w),
+        (Intrinsic::Ctlz, [a]) => ctlz(a),
         (_, [a, b, rest @ ..]) => binary_intrinsic(f, w, a, b, rest),
         _ => lit(0),
     }
+}
+
+/// `llvm.ctlz.i32(a, false)` as one expression: `a.leading_zeros()` for a
+/// constant, or the 32-term threshold sum `Σ_{k=0}^{31} [a < 2^k]` for a
+/// value (`0` satisfies all 32 terms, giving `32`). Outside loops lifted in
+/// place the walk emits the 5-stage binary search (`crate::rules::ctlz_steps`).
+pub fn ctlz(a: &Arg) -> Expr {
+    if let Some(k) = a.k {
+        return lit(k.leading_zeros());
+    }
+    (0..32u32)
+        .map(|k| bin(BinOp::Lt, a.e.clone(), lit(1u32 << k)))
+        .reduce(|x, y| bin(BinOp::Add, x, y))
+        .unwrap_or_else(|| lit(0))
 }
 
 /// `llvm.abs` at width `w`: `(a - s) ^ m`, `s = a >> (w - 1)` the sign
@@ -338,6 +353,9 @@ fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Exp
         (Intrinsic::Umax, _) => pick(Pred::Ugt),
         (Intrinsic::Smin, _) => pick(Pred::Slt),
         (Intrinsic::Smax, _) => pick(Pred::Sgt),
+        (Intrinsic::UsubSat, _) => {
+            select(icmp(Pred::Ult, w, a, b), lit(0), word(BinOp::Sub, w, a, b))
+        }
         // 1 ^ 0, 0 ^ 0 or 0 ^ all ones (the two are never both set)
         (Intrinsic::Scmp, _) => bin(
             BinOp::Xor,
@@ -362,6 +380,7 @@ pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
             args.get(1)?,
             args.get(2)?,
         )),
+        crate::rules::Form::Ctlz => Some(ctlz(args.first()?)),
         crate::rules::Form::Divide(_) | crate::rules::Form::Load | crate::rules::Form::Store => {
             None
         }

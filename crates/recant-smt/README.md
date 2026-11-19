@@ -1634,6 +1634,15 @@ used one: the lemma's premise that `m` starts at 0), the
 loop fixture checked (Tier 1), and with Z3 every shift lemma proved and
 each op's lemma refuting a changed template.
 
+Funnel shifts by a value (`fshl`, `fshr`, `Form::Funnel`, #608) follow
+the same split (`ops::funnel` in in-place loops, `funnel_template`
+outside via `lift_shift::chosen`, `tests/certs/lift_funnel.rs`). In
+`lift_struct_match` (#608), `ctpop_pair` matches single-use adjacent
+`llvm.ctpop` + `icmp eq 1` / `icmp ult 2` (`ctpop.eq1`, `ctpop.ult2`),
+checks both rule citations and the absorbed `ctpop`'s absent ancilla,
+and proves `ctpop_lemma` against the two-instruction `llvm_bv` reading
+(`tests/certs/lift_ctpop.rs`).
+
 ## The division chain (`lift_div`, issue #158)
 
 Z3 decides no lemma that links a 32-bit run-time `bvudiv`/`bvurem` to

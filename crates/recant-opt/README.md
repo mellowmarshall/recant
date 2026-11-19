@@ -288,10 +288,12 @@ results).
 **Results.** `crates/recant-smt/tests/certs/egraph.rs` prints, per real
 program, the operands saturated, the rewrites kept, and the R-MIR and
 PISA-T counts before, after the e-graph pass and after both passes; its
-totals are constants of `support.rs`. The largest gains are the lifter's
-variable shifts (`ops_shift8`, `ops_signed`, `ops_narrow`): their
-`select` chains nest a temporary at every `|`, and as `+` or `^` chains
-they nest none.
+totals are constants of `support.rs`. Before #367 and #608 stepped
+variable shifts and funnel shifts outside in-place loops, the largest
+gains were `ops_shift8`, `ops_signed` and `ops_narrow` (`select` chains
+nesting a temporary at every `|`, flattened to `+` or `^`); on the
+current corpus `q16::wrap_angle`, `quant::rounding_divide_by_pot`,
+`ops_unsigned`, `ops_signed` and `expressions.rc` lead.
 
 ## Integration: `recant ... --opt`
 
@@ -346,20 +348,23 @@ rotations by 0, 32 and more, and operators on constants.
    (an uncomputed temporary makes nesting cost more). It is not always the
    cheapest term in the class.
 6. **The e-graph's bounds.** A few operands of the real programs stop at
-   a bound before saturation (in `ops_narrow`, `ops_shift8` and
-   `ops_signed`; the test's table counts them); what was found by then is
-   still extracted.
-7. **Long select chains stay.** A `select` chain of 32 terms (the
-   funnel shifts of `ops_funnel`, `ops_unsigned`, `ops_signed`) is
-   saturated, and its `+` and `^` forms are in the root class, but none
-   is kept, because the backend's count for them is higher than for the
-   old form. The old `|` chain nests more temporaries than the registers
-   hold, so the backend selects it with every temporary kept to the end,
-   each node computed once. The flat chain fits in the registers, so the
-   backend uncomputes each temporary after its use, which computes each
-   term's operands again. The old form's cost can be computed; it is
-   lower. A shorter chain (`ops_shift8`, 8 terms) fits in the registers
-   in both forms, and the flat one is much cheaper.
+   a bound before saturation (in `ops_narrow`, `ops_unsigned`,
+   `refused_wide`, `q16::wrap_angle` and
+   `quant::saturating_rounding_doubling_high_mul`; the test's table
+   counts them); what was found by then is still extracted.
+7. **Long select chains stay.** A `select` chain of 32 terms (an
+   in-place loop's variable shift or funnel shift, and before #367 and
+   #608 the funnel shifts of `ops_funnel`, `ops_unsigned`, `ops_signed`)
+   is saturated, and its `+` and `^` forms are in the root class, but
+   none is kept, because the backend's count for them is higher than for
+   the old form. The old `|` chain nests more temporaries than the
+   registers hold, so the backend selects it with every temporary kept
+   to the end, each node computed once. The flat chain fits in the
+   registers, so the backend uncomputes each temporary after its use,
+   which computes each term's operands again. The old form's cost can be
+   computed; it is lower. A shorter chain (an 8-bit in-place shift, or
+   `ops_shift8` before #367, 8 terms) fits in the registers in both
+   forms, and the flat one is much cheaper.
 8. **The e-graph's facts** (zero bits, guards) are code, not rules: the
    test checks them against the interpreter on every saturated operand of
    the real programs, and each kept rewrite is certified, but no solver

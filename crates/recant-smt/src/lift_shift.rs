@@ -30,10 +30,9 @@ use crate::lift_struct_path::{Path, St};
 use crate::llvm_ir::Arg as LArg;
 use crate::rmir_word::update;
 use crate::smtlib::{Script, Sort, lit};
-use recant_lift::llvm::Bin;
+use recant_lift::llvm::{Bin, Intrinsic};
 use recant_lift::ops::{self, Arg};
-use recant_lift::rules::Form;
-use recant_lift::rules::shift_steps;
+use recant_lift::rules::{Form, funnel_steps, shift_steps};
 use recant_mir::ir::Value;
 use recant_syntax::ast::{Expr, Stmt, StmtKind};
 use std::collections::HashMap;
@@ -44,17 +43,32 @@ pub fn template(op: Bin, w: u32, a: &Arg, n: &Arg) -> Vec<Stmt> {
     shift_steps(op, w, a, n, &scratch(0), &scratch(1))
 }
 
-/// `m` with its step form as its template ([`template`]) when its rule is
-/// a shift and its amount a value, and `next` is not `expr`, the statement
-/// of its one expression: else `m` as it is. The lifter emits the sum only
-/// in loops lifted in place (which `lift_loop` checks), so outside them
-/// the sum is a defensive case: either form is checked with its own lemma
+/// The steps of the funnel shift `f` of `a` and `b` by the value `n` at
+/// width `w`, on the placeholders `s0` (`m`) and `s1` (`t`, the result).
+pub fn funnel_template(f: Intrinsic, w: u32, a: &Arg, b: &Arg, n: &Arg) -> Vec<Stmt> {
+    funnel_steps(f, w, a, b, n, &scratch(0), &scratch(1))
+}
+
+/// `m` with its step form as its template ([`template`] or
+/// [`funnel_template`]) when its rule is a shift or funnel shift and its
+/// amount is a value, and `next` is not `expr`, the statement of its one
+/// expression: else `m` as it is. The lifter emits the sum only in loops
+/// lifted in place (which `lift_loop` checks), so outside them the sum is a
+/// defensive case: either form is checked with its own lemma
 /// (`the_sum_in_straight_code_is_its_rule_instance`).
 pub(crate) fn chosen(mut m: Matched, w: u32, next: Option<&Stmt>, expr: &Stmt) -> Matched {
-    let by_value = matches!(m.args.get(1), Some((LArg::Local(_), _)));
-    if let (Form::Shift(op), true, false) = (m.rule.form, by_value, next == Some(expr)) {
-        let xs = placeholders(&m.args);
-        m.template = Template::Shift(template(op, w, &xs[0], &xs[1]));
+    if next == Some(expr) {
+        return m;
+    }
+    let xs = placeholders(&m.args);
+    match m.rule.form {
+        Form::Shift(op) if matches!(m.args.get(1), Some((LArg::Local(_), _))) => {
+            m.template = Template::Shift(template(op, w, &xs[0], &xs[1]));
+        }
+        Form::Funnel(f) if matches!(m.args.get(2), Some((LArg::Local(_), _))) => {
+            m.template = Template::Shift(funnel_template(f, w, &xs[0], &xs[1], &xs[2]));
+        }
+        _ => {}
     }
     m
 }

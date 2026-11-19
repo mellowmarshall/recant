@@ -259,8 +259,11 @@ fn wrong_instances_recorded_with_their_code_are_refused() {
     }
 }
 
-/// A spill move to a data word past the frame is refused: a spilled
-/// program checked under a frame one temporary slot short.
+/// A spill move to a data word outside `msize + 1 ..= msize + frame` is
+/// refused on every spilled real program (`msize + frame + 1` past the
+/// frame, and `msize` below it, when `msize == 0`); since #608 stepped
+/// variable funnel shifts, no real program in `all()` spills temporary
+/// slots (`slots == 0`).
 #[test]
 fn an_exch_past_the_frame_is_refused() {
     let all = all();
@@ -271,18 +274,33 @@ fn an_exch_past_the_frame_is_refused() {
             continue;
         }
         let words = Layout::spilled(l.vars(), 0).expect("fits").frame();
-        let slots = l.frame() - words;
-        if slots == 0 {
-            continue;
-        }
-        let mut p = b.compiled.clone();
-        p.layout = Layout::spilled(l.vars(), slots - 1).expect("fits");
-        let e = refused(b, &p);
+        assert_eq!(l.frame(), words, "{}: unexpected temporary slots", b.name);
+        let at = (|| {
+            let p = &b.compiled;
+            for (s, st) in p.steps.iter().enumerate() {
+                let label = st.target.step(st.block, st.at);
+                let mut pc = *p.program.labels.get(&label)? as usize;
+                for (i, inst) in st.insts.iter().enumerate() {
+                    if inst.rule == "xori" && inst.regs.as_slice() == [l.addr()] {
+                        return Some((s, i, pc));
+                    }
+                    pc += inst_words(inst).ok()?.len();
+                }
+            }
+            None
+        })()
+        .unwrap_or_else(|| panic!("{}: spilled without xori into r29", b.name));
+        let past = both(b, at, &|i| i.k = l.msize() + l.frame() + 1);
+        let e = refused(b, &past);
         assert!(e.contains("exch: address"), "{}: {e}", b.name);
+        if l.msize() == 0 {
+            let zero = both(b, at, &|i| i.k = 0);
+            let e0 = refused(b, &zero);
+            assert!(e0.contains("exch: address"), "{}: {e0}", b.name);
+        }
         seen += 1;
     }
-    assert!(seen > 0, "a program with temporary slots");
-    println!("refused: {seen} programs with their last slot past the frame");
+    assert_eq!(seen, 10, "every spilled real program checked");
 }
 
 /// Multi-wrap constant folding in `T::Sum` (`+2^32` and `-2 * 2^32`) and the

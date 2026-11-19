@@ -100,8 +100,9 @@ depth is live, but the code doubles with each level of nesting; it is
 capped at the temporaries that fit (`regs::Layout::temp_regs`). When that fails, a spilled layout uses `Keep`: every temporary is
 kept to the end of the code, then every operation that wrote a temporary
 runs inverted, in reverse order. Each node is then computed once and
-uncomputed once, and the temporaries past the pool go to the slots. The
-lifted `ops_funnel`, `ops_unsigned` and `ops_signed` nest 34 to 36 deep,
+uncomputed once, and the temporaries past the pool go to the slots. An
+in-place loop's 32-term shift sum (and, before #367 and #608, lifted
+`ops_funnel`, `ops_unsigned` and `ops_signed`) nests 34 to 36 deep,
 which `Uncompute` would make 2^34 times longer.
 
 `compile` first tries the registers-only layout. When the variables or a

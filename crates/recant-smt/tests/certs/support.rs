@@ -365,13 +365,13 @@ pub const LIFTED_FUNCTIONS: usize = 28;
 pub const LIFTED_LOOPS: usize = 4;
 
 /// The lifted functions the backend compiles with the spilled layout:
-/// `crc32_byte`, `crc32::update_byte`, `ops_signed`, `ops_funnel`,
-/// `ops_narrow`, `ops_unsigned` (refused before #141), `ops_inplace`, and
-/// the loop kernel `ops_loops` (`qr_rounds_a` and `ops_join_loop` fit the
-/// registers since their straight-line updates are in place, #258); since
-/// #496 the two copies of `quant::saturating_rounding_doubling_high_mul`
-/// (51 ancillas); since #500 `q16::wrap_angle` (533 ancillas).
-pub const SPILLED_LIFTED: usize = 11;
+/// `crc32_byte`, `crc32::update_byte`, `ops_signed`, and the loop kernel
+/// `ops_loops` (`ops_funnel`, `ops_narrow`, `ops_unsigned`, and
+/// `ops_inplace` fit the registers since #608 steps variable funnel shifts;
+/// `qr_rounds_a` and `ops_join_loop` fit since #258); since #496 the two
+/// copies of `quant::saturating_rounding_doubling_high_mul` (51 ancillas);
+/// since #500 `q16::wrap_angle` (533 ancillas).
+pub const SPILLED_LIFTED: usize = 7;
 
 /// Every function of the fixture that lifts, compiled by the backend
 /// (loops included), with deterministic start words, then two starts of

@@ -29,6 +29,16 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         "its abstract form proves in about 56 s (its whole-run backend claim is undecided even at the long limit)",
     ),
     (
+        "suite suite::arith::isqrt",
+        Claim::Lift,
+        "its exact whole-run form proves at rlimit 248,024,969 (63.5 s cold, #607, matching whole_function_lift_certificates_agree_with_the_structural_check)",
+    ),
+    (
+        "suite suite::arith::isqrt",
+        Claim::LiftSim,
+        "claim 4 of its 17 claims proves at rlimit 247,127,867 when split one check per claim (#607)",
+    ),
+    (
         "suite suite::checksum::crc32c_word",
         Claim::BackendSim,
         "eight unrolled CRC rounds by bits: about 41 s",
@@ -134,9 +144,26 @@ fn listed_as(c: &Certificate) -> String {
     }
 }
 
+/// The `each_check` claims proved one check per claim
+/// (`cert_split::prove_in`, #607): undecided as one merged `(push)`/`(pop)`
+/// script at the attempt limit, and decided when each claim runs alone.
+pub const BY_CLAIMS: &[(&str, Claim, &str)] = &[
+    (
+        "suite suite::arith::icbrt",
+        Claim::LiftSim,
+        "9 claims: undecided as one (push)/(pop) script at rlimit 100,008,459; one check per claim proves within the attempt limit (rlimit 90,154,656, #607)",
+    ),
+    (
+        "suite suite::arith::isqrt",
+        Claim::LiftSim,
+        "17 claims: undecided as one (push)/(pop) script at rlimit 100,018,879; one check per claim at the long limit proves (rlimit 247,127,867, #607)",
+    ),
+];
+
 /// Decide `c` as [`cert::prove`] does, but with the long limit when it or
 /// one of its lemmas is in [`LONG`], its exact form first when it is in
-/// [`EXACT_FIRST`], and by its parts when it is in [`BY_PARTS`].
+/// [`EXACT_FIRST`], one check per claim when it is in [`BY_CLAIMS`], and by
+/// its parts when it is in [`BY_PARTS`].
 pub fn prove(z3: &Z3, c: &Certificate) -> Result<Verdict, String> {
     prove_cases(z3, c, &[])
 }
@@ -154,6 +181,9 @@ pub fn prove_cases(z3: &Z3, c: &Certificate, terms: &[String]) -> Result<Verdict
     } else {
         solver::ATTEMPT_RLIMIT
     };
+    if listed(BY_CLAIMS) {
+        return cert_split::prove_in(z3, &Cache::standard(), c, secs);
+    }
     if listed(BY_PARTS) {
         let by = cert_split::prove_by_cases_in(z3, &Cache::standard(), c, terms, secs);
         return by.map(|(v, _)| v);

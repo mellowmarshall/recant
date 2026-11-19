@@ -93,6 +93,7 @@ mod structural;
 mod support;
 mod tables;
 mod target32;
+mod target32_claims;
 mod target32_fold;
 mod target32_phi;
 mod target32_zext;

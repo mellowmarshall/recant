@@ -200,26 +200,6 @@ fn certificates(
     v
 }
 
-/// The RV32IM claims built but not run (as `support`'s undecided lists):
-/// each undecided at the attempt limit, by name and claim, with why.
-const UNDECIDED32: &[(&str, Claim, &str)] = &[
-    (
-        "suite::arith::icbrt",
-        Claim::LiftSim,
-        "undecided at rlimit 100,008,459 (24 min); its lift-struct and whole-run lift prove",
-    ),
-    (
-        "suite::arith::isqrt",
-        Claim::LiftSim,
-        "undecided at rlimit 100,018,879; its lift-struct proves",
-    ),
-    (
-        "suite::arith::isqrt",
-        Claim::Lift,
-        "the whole-run form is undecided at rlimit 100,000,000 (sat, unknown)",
-    ),
-];
-
 /// The fixture's deliberate near miss, as on the host (`gaps.rs`
 /// `WRONG`): `gaps::wrong_bound` states its unrolling bound wrong, so its
 /// structural certificate's bound lemma is refuted (at `(0, 63)` on
@@ -227,31 +207,32 @@ const UNDECIDED32: &[(&str, Claim, &str)] = &[
 const WRONG: (&str, Claim) = ("gaps::wrong_bound", Claim::LiftStruct);
 
 /// The name a certificate of `what` takes so that the host's long,
-/// exact-first and by-parts lists (`support`) apply to its claim: `what`
-/// when a list holds it, else `lifted what` when a list holds that.
-fn listed_name(what: &str, claim: Claim) -> String {
-    use crate::support::{BY_PARTS, EXACT_FIRST, LONG};
+/// exact-first, by-parts and by-claims lists (`support`) apply to its
+/// claim: `lifted {what}` or `suite {what}` when a list holds it, else
+/// `what` (no list holds both forms of one `(what, claim)`).
+pub(super) fn listed_name(what: &str, claim: Claim) -> String {
+    use crate::support::{BY_CLAIMS, BY_PARTS, EXACT_FIRST, LONG};
     let held = |n: &str| {
-        [LONG, EXACT_FIRST, BY_PARTS]
+        [LONG, EXACT_FIRST, BY_PARTS, BY_CLAIMS]
             .iter()
             .any(|t| t.iter().any(|(m, k, _)| *m == n && *k == claim))
     };
-    let lifted = format!("lifted {what}");
-    match (held(what), held(&lifted)) {
-        (false, true) => lifted,
-        _ => what.to_string(),
-    }
+    [format!("lifted {what}"), format!("suite {what}")]
+        .into_iter()
+        .find(|n| held(n))
+        .unwrap_or_else(|| what.to_string())
 }
 
 /// Every function the RV32IM fixture lifts (each slice at capacity 8),
 /// with each certificate the host's tests build (named as the host's, so
-/// the long, exact-first and by-parts lists of `support` apply): each
+/// the long, exact-first, by-parts and by-claims lists of `support` apply): each
 /// built certificate proves; the rlimit of each is printed. The cache
 /// entries are the 32-bit target's own (no host query changes).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn the_rv32im_lifts_are_certified() {
     let z3 = crate::support::z3();
+    let only = std::env::var("TARGET32_ONLY").unwrap_or_default();
     let (mut proved, mut not_built, mut failed) = (0, 0, Vec::new());
     for (module, text) in std::iter::once(("kernels", KERNELS32)).chain(OTHERS32) {
         for (sym, ir) in target32_ir::small_modules(text) {
@@ -267,7 +248,6 @@ fn the_rv32im_lifts_are_certified() {
             let what = crate::support::demangled(&sym);
             // `TARGET32_ONLY`: only the functions of these paths, one run
             // each (a run of all is longer than one sitting)
-            let only = std::env::var("TARGET32_ONLY").unwrap_or_default();
             if !only.is_empty() && !only.split(',').any(|w| w == what) {
                 continue;
             }
@@ -281,16 +261,6 @@ fn the_rv32im_lifts_are_certified() {
                     }
                 };
                 c.name = listed_name(&what, c.claim);
-                if let Some((_, _, why)) = UNDECIDED32
-                    .iter()
-                    .find(|(n, k, _)| *n == what && *k == c.claim)
-                {
-                    println!(
-                        "rv32 {module}\t{what}\t{:?}\tbuilt, not run: {why}",
-                        c.claim
-                    );
-                    continue;
-                }
                 let v = crate::support::prove(&z3, &c).unwrap_or_else(|e| panic!("{what}: {e}"));
                 let outcome = match &v.outcome {
                     Outcome::Proved => "proved".to_string(),
@@ -311,6 +281,9 @@ fn the_rv32im_lifts_are_certified() {
     }
     println!("rv32 certificates: {proved} proved, {not_built} not built, failed {failed:?}");
     assert!(failed.is_empty(), "{failed:#?}");
+    if only.is_empty() {
+        assert_eq!((proved, not_built), (300, 23));
+    }
 }
 
 /// The workloads' `adler32.rs` as a crate of its own, compiled for RV32IM

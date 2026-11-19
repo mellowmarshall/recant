@@ -93,6 +93,9 @@ pub fn derive(
         return Ok(base);
     };
     if *kind == 's' {
+        if row.parts.len() != 1 {
+            return Err("names a fallback alongside other parts".into());
+        }
         return match base {
             Status::Proved => Err("is proved by its own query, but names a fallback".into()),
             _ => status(first),

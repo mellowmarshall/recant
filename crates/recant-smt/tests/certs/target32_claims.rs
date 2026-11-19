@@ -286,6 +286,20 @@ fn each_check_split_records_valid_lock_rows_and_preserves_disagreement_rules() {
         ),
         Ok(Status::Vacuous)
     );
+    let p_prv2 = (hash("p-prv"), RLIM);
+    let p_missing2 = (hash("p-missing-after-s"), RLIM);
+    assert!(
+        derive(
+            &mk_row(
+                vec![(hash("q-unk"), RLIM)],
+                vec![('s', p_prv2), ('r', p_missing2)],
+            ),
+            &lock,
+            &statuses,
+        )
+        .is_err(),
+        "extra child after fallback 's' part must be refused"
+    );
 }
 
 fn assert_routes_proved(

@@ -153,7 +153,7 @@ fn a_part_is_the_merged_query_with_its_claim_alone() {
         assert_eq!(key(&part.query), key(&plain), "part {i}");
         assert_eq!(
             (part.name, part.inputs),
-            (cert.name.clone(), cert.inputs.clone())
+            (format!("{} claim {i}", cert.name), cert.inputs.clone())
         );
         assert!(part.lemmas.is_empty() && part.refine.is_none());
     }

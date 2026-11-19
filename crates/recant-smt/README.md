@@ -4986,3 +4986,35 @@ the general 32-bit multiplier.
   440M` and `43M -> 100M`, Tier 2 `Query` limit `1.9B -> 2.6B`;
   `certs.lock` is byte-identical). `scripts/lint/size.py` (incl. unit
   tests): `mul_lemmas.rs` 462 -> 497 (+35).
+
+## Remaining `UNDECIDED32` claims and `each_check` lock rows (#607)
+
+Slice of #525 (closes the last 3 `UNDECIDED32` claims in
+`tests/certs/target32.rs`, bringing `UNDECIDED32` from `3 -> 0`: all
+`300` non-`WRONG` built RV32IM certificates across the 4 fixture crates
+now prove, `gaps::wrong_bound` `LiftStruct` is refuted, and `23` loop
+whole-run `lift` claims are refused as expected).
+
+- **One check per claim (`support::BY_CLAIMS`) and `suite` routing.**
+  `support_lists` adds `BY_CLAIMS` (`cert_split::prove_in`) for
+  `suite suite::arith::icbrt` `LiftSim` (9 claims; rlimit `90,154,656`,
+  `12.1 s` cold) and `suite suite::arith::isqrt` `LiftSim` (17 claims;
+  `LONG`, rlimit `247,127,867`, `61.8 s` cold), plus `LONG` on
+  `suite suite::arith::isqrt` `Lift` (rlimit `248,024,969`, `63.5 s`
+  cold, matching the host audit's whole-function `lift` cross-check).
+  `target32::listed_name` now resolves `lifted {what}` and
+  `suite {what}` across `LONG`, `EXACT_FIRST`, `BY_PARTS`, and
+  `BY_CLAIMS` (else `what`).
+- **Split `each_check` lock rows (`cert_split::prove_in`,
+  `cert_lock_rules::derive`).** `Split::part(i)` names each child
+  certificate `{cert} claim {i}` so child `LiftSim` rows stay distinct
+  from parent `LiftStruct`/`LiftSim` rows in
+  `cert_lock_rules::disagreements`; `cert_split::prove_in` checks
+  `each_claim` before running lemmas and records parent `'r'`-part rows
+  through `cert_lock_record::row_parts`; and `cert_lock_rules::derive`
+  propagates `'r'`-part `Status::Vacuous` ahead of `Refuted` and
+  `Undecided` when `row.asked` is empty (`certs.lock` is
+  byte-identical).
+- **Trusted size** (`scripts/lint/size.py`): +13 lines
+  (`cert_split.rs` 456 -> 467 (+11), `cert_lock_rules.rs` 166 -> 168
+  (+2)).

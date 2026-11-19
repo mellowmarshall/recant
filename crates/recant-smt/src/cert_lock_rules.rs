@@ -105,8 +105,10 @@ pub fn derive(
     for (k, p) in &row.parts {
         match (status(p)?, k) {
             (Status::Proved, _) => {}
-            (Status::Refuted, 'r') => return Ok(Status::Refuted),
-            _ => out = Status::Undecided,
+            (Status::Vacuous, 'r') if row.asked.is_empty() => return Ok(Status::Vacuous),
+            (Status::Refuted, 'r') => out = Status::Refuted,
+            _ if out != Status::Refuted => out = Status::Undecided,
+            _ => {}
         }
     }
     Ok(out)

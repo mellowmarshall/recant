@@ -76,11 +76,13 @@ impl Split<'_> {
     }
 
     /// Claim `i`'s certificate alone: the head and that claim negated,
-    /// `(check-sat)`. No lemma: those are the claim's own.
+    /// `(check-sat)`. Named `{cert} claim {i}` so its lock row stays
+    /// distinct from the parent's (`crate::cert_lock_rules::disagreements`).
+    /// No lemma: those are the claim's own.
     pub fn part(&self, i: usize) -> Certificate {
         Certificate {
             claim: self.cert.claim,
-            name: self.cert.name.clone(),
+            name: format!("{} claim {i}", self.cert.name),
             query: format!(
                 "{}(assert (not {}))\n(check-sat)\n",
                 self.head, self.claims[i]
@@ -166,14 +168,24 @@ pub fn prove_in(
     cert: &Certificate,
     rlimit: u64,
 ) -> Result<Verdict, String> {
+    let parts =
+        each_claim(cert).ok_or_else(|| format!("{}: not one check per claim", cert.name))?;
     // the lemmas first, all of them (`crate::cert::lemmas`): one not
     // proved leaves the claim undecided; then each claim without them
     let (time, spent) = match crate::cert::lemmas(z3, cache, cert, rlimit)? {
         Ok(spent) => spent,
-        Err(not_proved) => return Ok(not_proved),
+        Err(not_proved) => {
+            crate::cert_lock_record::row_parts(
+                z3,
+                cert,
+                rlimit,
+                Vec::new(),
+                Vec::new(),
+                &not_proved.outcome,
+            );
+            return Ok(not_proved);
+        }
     };
-    let parts =
-        each_claim(cert).ok_or_else(|| format!("{}: not one check per claim", cert.name))?;
     // a division chain's effect proves in the abstract form (its
     // divisions uninterpreted, `crate::rmir_div`): that form first there
     let first = match cert.query.contains(crate::rmir_div::MARK) {
@@ -223,32 +235,33 @@ pub fn prove_in(
         }),
         _ => Err(format!("{}: claim {j}'s query is not kept", cert.name)),
     };
-    if let Some(j) = vs.iter().position(|v| v.outcome == Outcome::Vacuous) {
-        return verdict(j, Outcome::Vacuous);
-    }
-    if let Some(j) = vs
+    let out = if let Some(j) = vs.iter().position(|v| v.outcome == Outcome::Vacuous) {
+        verdict(j, Outcome::Vacuous)?
+    } else if let Some(j) = vs
         .iter()
         .position(|v| matches!(v.outcome, Outcome::Refuted(_)))
     {
-        return verdict(j, vs[j].outcome.clone());
-    }
-    match vs
+        verdict(j, vs[j].outcome.clone())?
+    } else if let Some((j, v)) = vs
         .iter()
         .enumerate()
         .find(|(_, v)| v.outcome != Outcome::Proved)
     {
-        Some((j, v)) => {
-            let why = format!("claim {j}: {:?}", v.outcome);
-            verdict(j, Outcome::Unknown(why))
-        }
-        None => Ok(Verdict {
+        verdict(j, Outcome::Unknown(format!("claim {j}: {:?}", v.outcome)))?
+    } else {
+        Verdict {
             outcome: Outcome::Proved,
             secs,
             rlimit: spent,
             query: cert.query.clone(),
             abstracted: vs.iter().any(|v| v.abstracted),
-        }),
-    }
+        }
+    };
+    let part_refs = (0..parts.len())
+        .map(|i| ('r', (crate::cert_lock::cert_hash(&parts.part(i)), rlimit)))
+        .collect();
+    crate::cert_lock_record::row_parts(z3, cert, rlimit, Vec::new(), part_refs, &out.outcome);
+    Ok(out)
 }
 
 /// A certificate of two checks split by its claim's conjunction (module

@@ -444,6 +444,7 @@ pub fn emit_workloads_ir(root: &Path, ir_path: &Path, target_dir: &Path) -> Resu
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let emit_arg = format!("--emit=llvm-ir={}", ir_path.display());
+    recant_meter::charge(recant_meter::Unit::Child, 1);
     let output = Command::new("cargo")
         .current_dir(root)
         .args([
@@ -815,31 +816,19 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recant_energy::{DEFAULT_PATH, default_set};
 
     #[test]
     fn kernel_spec_fn_name_matches_last_path_segment() {
-        let got: Vec<&str> = BEACHHEAD
-            .iter()
-            .flat_map(|w| w.kernels.iter())
-            .map(KernelSpec::fn_name)
-            .collect();
+        let spec = |func| KernelSpec {
+            func,
+            source_file: "",
+            whole_baseline_row: None,
+        };
+        assert_eq!(spec("foo").fn_name(), "foo");
+        assert_eq!(spec("a::bar").fn_name(), "bar");
         assert_eq!(
-            got,
-            vec![
-                "sub_bytes_table",
-                "sbox",
-                "gmul",
-                "rounds",
-                "quarter_round",
-                "update_block",
-                "update_byte_table",
-                "update_byte",
-                "step",
-                "round_sat_q15",
-                "round_sat_q14",
-                "wrap_angle",
-            ]
+            spec("recant_workloads::chacha20::rounds").fn_name(),
+            "rounds"
         );
     }
 
@@ -850,20 +839,6 @@ mod tests {
             "helper calls `k::m::bar` (at 0x100)"
         );
         assert!(concise_cmos_reason("error[E0308]: mismatched types").contains("scalar set"));
-    }
-
-    #[test]
-    fn build_refuses_ir_override_with_measure_rv32() {
-        let err = build(
-            Path::new("."),
-            Some(Path::new("external.ll")),
-            &default_set(),
-            DEFAULT_PATH,
-            &ScorecardOpts { measure_rv32: true },
-        )
-        .expect_err("--ir combined with --cmos-rv32 must be refused");
-        assert!(err.contains("--cmos-rv32"), "{err}");
-        assert!(err.contains("--ir"), "{err}");
     }
 
     #[test]

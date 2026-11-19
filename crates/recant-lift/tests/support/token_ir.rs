@@ -20,7 +20,7 @@ const LEX: &str = "a module line that does not lex";
 /// The global line whose last token is `!guid !7` (a panic message).
 const GUID7: &str = "@alloc_cbe8703f6803762c8f49523cc49dff1a =";
 /// An untaken function (`core::option::Option::zip`) and its jump to `%bb9`.
-const ZIP: &str = "3zipnECshq2QdMHpX5K_7kernels";
+const ZIP: &str = "3zipnE";
 const BR: &str = "  br label %bb9";
 /// `quarter_round`'s last store.
 const STORE: &str = "store i32 %_0.i18, ptr %2, align 4";

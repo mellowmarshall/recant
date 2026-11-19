@@ -107,6 +107,11 @@ pub fn near_misses32() -> Vec<NearMiss> {
         .find(|l| l.starts_with("@") && l.contains("5crc325TABLE ="))
         .expect("the table");
     let table_head = &table[..table.find(" = ").expect("=") + 3];
+    let panic_decl = ir
+        .lines()
+        .find(|l| l.starts_with("declare dso_local void @") && l.contains("9panic_fmt("))
+        .expect("panic_fmt declare");
+    let panic_head = &panic_decl[..panic_decl.find('(').expect("(") + 1];
     let copy = edited(
         ir,
         STATE,
@@ -199,11 +204,9 @@ pub fn near_misses32() -> Vec<NearMiss> {
         nm(
             "a panic callee's `declare` with no `dso_local` (RV32IM)",
             POT,
-            module_edited(
-                ir,
-                "declare dso_local void @_RNvNtCsavRJUmZixT7_4core9panicking9panic_fmt(",
-                |l| l.replacen("declare dso_local void", "declare void", 1),
-            ),
+            module_edited(ir, panic_head, |l| {
+                l.replacen("declare dso_local void", "declare void", 1)
+            }),
             DECLARE,
         ),
         nm(

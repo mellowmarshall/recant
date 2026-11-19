@@ -144,10 +144,10 @@ impl St<'_> {
         let mut open = state.clone();
         let mut rotated = Vec::new();
         let mut j = 1;
-        for i in 0..blk.insts.len() {
+        for (i, inst) in blk.insts.iter().enumerate() {
             if let Some(x) = self.guarded(p, (b, i), &open, r.get(rotated.len()))? {
                 open.remove(&x);
-                rotated.push((x, blk.insts[i].name.clone().unwrap_or_default()));
+                rotated.push((x, inst.name.clone().unwrap_or_default()));
                 continue;
             }
             self.step(p, (b, i), &open, body, &mut j)?;

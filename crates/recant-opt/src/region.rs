@@ -245,8 +245,8 @@ fn assemble(forms: &[Form], zero: &[u32]) -> Affine {
     let mut rows = Vec::with_capacity(n);
     let mut c = Bits::zero(n);
     for (i, f) in forms.iter().enumerate() {
-        for r in 0..32 {
-            let mut row = f.rows[r].clone();
+        for (r, src) in f.rows[..32].iter().enumerate() {
+            let mut row = src.clone();
             if zero[i] >> r & 1 == 1 {
                 row.flip(32 * i + r);
             }

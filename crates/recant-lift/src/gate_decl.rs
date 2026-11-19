@@ -226,7 +226,7 @@ fn group_strings(target: Target) -> [(&'static str, &'static str); 2] {
         Target::X86_64 => [("probe-stack", "inline-asm"), ("target-cpu", "x86-64")],
         Target::Riscv32 => [
             ("target-cpu", "generic-rv32"),
-            ("target-features", "+m,+forced-atomics"),
+            ("target-features", "+m,+zmmul,+forced-atomics"),
         ],
     }
 }

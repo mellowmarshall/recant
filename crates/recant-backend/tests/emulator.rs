@@ -429,4 +429,41 @@ fn negation_and_boolean_peepholes_agree_with_r_mir() {
             b.agrees("non_bool", &s, dir, &end);
         }
     }
+
+    // 4. Spilled Mode::Keep (> 6 live temps in a spilled layout) exercising
+    //    CSWAP (general, a == 0, nested and top-level), ANDX, and NEG.
+    let pad: Vec<String> = (0..30).map(|i| format!("w{i}")).collect();
+    let keep_cond = "((0 - (a & b)) & ((b ^ ((a < b) * (a ^ b))) & ((b ^ ((a == b) * (0 ^ b))) & ((((a < b) * (a + 3)) ^ 1) & ((a + 1) & ((b + 2) & ((a ^ 3) & (b ^ 4))))))))";
+    let keep_src = format!(
+        "{} a b d\nprocedure main\n  d ^= {keep_cond};\n  d ^= b ^ (({keep_cond} == 0) * (a ^ b))\n",
+        pad.join(" ")
+    );
+    let m = module("keep_peepholes", &keep_src);
+    let b = build("keep_peepholes", &m);
+    assert!(b.layout.is_spilled(), "expected spilled layout:\n{}", b.asm);
+    assert!(
+        b.asm.contains("temporary slots"),
+        "expected Mode::Keep temporary slots:\n{}",
+        b.asm
+    );
+    assert!(b.asm.contains("CSWAP "), "expected CSWAP:\n{}", b.asm);
+    assert!(b.asm.contains("ANDX "), "expected ANDX:\n{}", b.asm);
+    assert!(b.asm.contains("NEG "), "expected NEG:\n{}", b.asm);
+    assert!(!b.asm.contains("MAC "), "unexpected MAC:\n{}", b.asm);
+    let c = wf::check(&m).expect("checked");
+    for (a, bv, dv) in [
+        (0u32, 0u32, 0u32),
+        (3, 9, 17),
+        (9, 3, 42),
+        (0x8000_0001, 5, 0x1234_5678),
+        (u32::MAX, u32::MAX, 1),
+    ] {
+        let mut s: Vec<u32> = (0..30).map(|i| 100 + i).collect();
+        s.extend_from_slice(&[a, bv, dv]);
+        for dir in [Dir::Forward, Dir::Backward] {
+            let end = run(&c, dir, 4, 0, &s);
+            assert!(end.is_ok(), "keep_peepholes: {end:?}");
+            b.agrees("keep_peepholes", &s, dir, &end);
+        }
+    }
 }

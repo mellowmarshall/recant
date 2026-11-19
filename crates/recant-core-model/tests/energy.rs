@@ -40,10 +40,10 @@ fn the_ledger_parts_add_up_from_events_prices_and_bits() {
     assert_eq!(p.memory_k, (1.14, 1.29));
     assert!(eq2(p.cmos, (15.14e-12, 39.20e-12)), "{:?}", p.cmos);
     // a held bit per cycle at η 0.985: the RF row's hold 77.336 aJ plus
-    // (1 − η)·r·delivered, r 3.4624..3.7259 (the #18 bank), as numbers
+    // (1 − η)·r·delivered, r 3.4502..3.7265 (the #18 bank), as numbers
     let h = p.hold_at(0.985);
     assert!(
-        eq2(h, (3.4157348874943193e-16, 3.6168911931577546e-16)),
+        eq2(h, (3.406446899286366e-16, 3.617349970190296e-16)),
         "{h:?}"
     );
     let named = examples();

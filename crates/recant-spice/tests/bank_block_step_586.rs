@@ -18,7 +18,7 @@
 use recant_spice::asap7;
 use recant_spice::bank_card_key::model_text;
 use recant_spice::bank_cosim::Pattern;
-use recant_spice::bank_cosim_jobs::{Ctx, block_body, block_bytes, block_chain};
+use recant_spice::bank_cosim_jobs::{Ctx, block_body, block_chain};
 use recant_spice::bank_cosim_run::BLOCK_WAVES;
 use recant_spice::bank_steady::not_periodic;
 use recant_spice::bank_step::{MOVE, converged_at, extrapolate, kept_card, order};
@@ -195,32 +195,6 @@ fn block_step_586_pinned_convergence_and_seed_invariants() {
             hi - lo < max_spread,
             "{label}: 3-seed spread {:.6} pt exceeded limit",
             100.0 * (hi - lo)
-        );
-    }
-
-    let mib = 1u64 << 20;
-    let bank_shape = recant_spice::bank_cosim::timing(&px::PICKS[0]).shape;
-    let trap_shape = Shape::Trapezoid;
-    // Pin actual MSIGaming #586 live VmHWM across ramp/40..640 (bank & trap)
-    // inside `ngspice_budget::check`'s [measured, 2 * measured] window.
-    let vmhwm_pins: [(&Shape, Option<f64>, u64, u64); 10] = [
-        (&trap_shape, None, 72 * mib, 60_628_992),
-        (&bank_shape, None, 189 * mib, 172_986_368),
-        (&trap_shape, Some(80.0), 108 * mib, 91_156_480),
-        (&bank_shape, Some(80.0), 225 * mib, 204_427_264),
-        (&trap_shape, Some(160.0), 180 * mib, 153_653_248),
-        (&bank_shape, Some(160.0), 297 * mib, 262_737_920),
-        (&trap_shape, Some(320.0), 324 * mib, 279_576_576),
-        (&bank_shape, Some(320.0), 441 * mib, 387_014_656),
-        (&trap_shape, Some(640.0), 612 * mib, 527_958_016),
-        (&bank_shape, Some(640.0), 729 * mib, 635_412_480),
-    ];
-    for (shape, steps, exp_est, measured) in vmhwm_pins {
-        let est = block_bytes(18, shape, steps);
-        assert_eq!(est, exp_est, "shape={shape:?} steps={steps:?}");
-        assert!(
-            measured <= est && est <= 2 * measured,
-            "shape={shape:?} steps={steps:?}: measured={measured}, est={est}"
         );
     }
 

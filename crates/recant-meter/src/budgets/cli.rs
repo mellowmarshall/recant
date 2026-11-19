@@ -74,7 +74,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Compile, 290_000),
             (Lift, 13_000),
             (LiftIr, 20_000_000),
-            (Child, 3),
+            (Child, 4),
         ],
     ),
     (

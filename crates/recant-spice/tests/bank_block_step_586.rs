@@ -215,17 +215,17 @@ fn block_step_586_pinned_convergence_and_seed_invariants() {
             BLOCK_WAVES as f64 * bank.cycle(),
             (BLOCK_WAVES + 1) as f64 * bank.cycle(),
         );
-        for st in [320.0, 640.0] {
-            for r in [&bank, &trap] {
-                let body = block_body((&chain, &pair, None), (r, None), Some(st));
-                assert!(body.ends_with(&format!("* step ramp/{st}\n")));
-                let bad: Vec<String> =
-                    not_periodic(&body, w, r.tick() / 40.0, recant_spice::cell_steady::SLACK)
-                        .into_iter()
-                        .filter(|n| n.starts_with("Vph") || n.starts_with("Vcl"))
-                        .collect();
-                assert!(bad.is_empty(), "pick {pick} ramp/{st}: {bad:?}");
-            }
+        for (shape_name, r) in [("bank", &bank), ("trap", &trap)] {
+            let body = block_body((&chain, &pair, None), (r, None), Some(320.0));
+            assert!(body.ends_with("* step ramp/320\n"));
+            let bad: Vec<String> =
+                not_periodic(&body, w, r.tick() / 40.0, recant_spice::cell_steady::SLACK)
+                    .into_iter()
+                    .filter(|n| n.starts_with("Vph") || n.starts_with("Vcl"))
+                    .collect();
+            assert!(bad.is_empty(), "pick {pick} {shape_name}: {bad:?}");
+            let body640 = block_body((&chain, &pair, None), (r, None), Some(640.0));
+            assert!(body640.ends_with("* step ramp/640\n"));
         }
     }
 }

@@ -151,7 +151,7 @@ pub const BY_CLAIMS: &[(&str, Claim, &str)] = &[
     (
         "suite suite::arith::icbrt",
         Claim::LiftSim,
-        "9 claims: undecided as one (push)/(pop) script at rlimit 100,008,459; one check per claim proves within the attempt limit (rlimit 90,154,656, #607)",
+        "9 claims: undecided as one (push)/(pop) script at rlimit 100,008,459; one check per claim proves within the attempt limit (most 90,154,656, kept off LONG like ops_signed BackendBack at 99,412,507 so BY_CLAIMS also exercises the short-limit route, #607)",
     ),
     (
         "suite suite::arith::isqrt",

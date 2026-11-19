@@ -230,7 +230,7 @@ fn each_check_split_records_valid_lock_rows_and_preserves_disagreement_rules() {
     };
     for (asked, parts) in [
         (
-            vec![q_unk],
+            vec![q_unk.clone()],
             vec![
                 ('r', p_vac.clone()),
                 ('r', p_prv.clone()),
@@ -238,13 +238,21 @@ fn each_check_split_records_valid_lock_rows_and_preserves_disagreement_rules() {
             ],
         ),
         (Vec::new(), vec![('c', p_vac), ('r', p_prv.clone())]),
-        (Vec::new(), vec![('c', p_ref), ('r', p_prv)]),
+        (Vec::new(), vec![('c', p_ref), ('r', p_prv.clone())]),
     ] {
         assert_eq!(
             derive(&mk_row(asked, parts), &lock, &statuses),
             Ok(Status::Undecided)
         );
     }
+    assert_eq!(
+        derive(
+            &mk_row(vec![q_unk], vec![('r', p_prv.clone()), ('c', p_prv)]),
+            &lock,
+            &statuses,
+        ),
+        Ok(Status::Proved)
+    );
 }
 
 fn assert_routes_proved(

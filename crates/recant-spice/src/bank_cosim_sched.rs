@@ -74,6 +74,7 @@ pub(crate) struct Job<'a> {
     pub(crate) names: Vec<String>,
     pub(crate) cols: Vec<String>,
     pub(crate) bytes: u64,
+    pub(crate) threads: usize,
     pub(crate) run: Box<dyn FnOnce() -> Result<(Outcome, Table), String> + Send + 'a>,
 }
 
@@ -84,6 +85,17 @@ static SCHED: Sched = Sched::new(&BUDGET, wire::save);
 /// ([`Sched::through`]).
 pub(crate) fn through(dir: &Path, jobs: Vec<Job<'_>>) -> Result<Vec<(Outcome, Table)>, String> {
     SCHED.through(dir, jobs)
+}
+
+/// Run `jobs` through the writable run store `dir`, falling back to the
+/// optional read-only store `ro_dir` for cached `.bin` hits before simulating
+/// (new runs are written only to `dir`).
+pub(crate) fn through_with(
+    dir: &Path,
+    ro_dir: Option<&Path>,
+    jobs: Vec<Job<'_>>,
+) -> Result<Vec<(Outcome, Table)>, String> {
+    SCHED.through_with(dir, ro_dir, jobs)
 }
 
 /// What a scheduler's run threads share: the keys being made and the
@@ -153,12 +165,28 @@ impl<'b> Sched<'b> {
         dir: &Path,
         jobs: Vec<Job<'_>>,
     ) -> Result<Vec<(Outcome, Table)>, String> {
+        self.through_with(dir, None, jobs)
+    }
+
+    /// [`Sched::through`] with an optional read-only fallback store `ro_dir`:
+    /// each job checks `dir/{key}.bin` then `ro_dir/{key}.bin` before
+    /// simulating, and writes new `.bin` files only to `dir`.
+    pub(crate) fn through_with(
+        &self,
+        dir: &Path,
+        ro_dir: Option<&Path>,
+        jobs: Vec<Job<'_>>,
+    ) -> Result<Vec<(Outcome, Table)>, String> {
         let ledger = nb::ledger();
         let ledger = ledger.as_ref();
         let done: Vec<Result<(Outcome, Table), String>> = std::thread::scope(|s| {
             let hs: Vec<_> = jobs
                 .into_iter()
-                .map(|j| s.spawn(recant_meter::carry(move || self.one(dir, j, ledger))))
+                .map(|j| {
+                    s.spawn(recant_meter::carry(move || {
+                        self.one(dir, ro_dir, j, ledger)
+                    }))
+                })
                 .collect();
             hs.into_iter()
                 .map(|h| h.join().expect("a run thread"))
@@ -167,16 +195,19 @@ impl<'b> Sched<'b> {
         done.into_iter().collect()
     }
 
-    /// Job `j` through the store `dir`: the stored run, or the run made
-    /// (admitted by the budget, written into `ledger` as it starts),
-    /// stored and read back.
+    /// Job `j` through the writable store `dir` (and optional read-only store
+    /// `ro_dir`): the stored run, or the run made (admitted by the budget with
+    /// `j.threads`, written into `ledger` as it starts), stored in `dir` and
+    /// read back.
     fn one(
         &self,
         dir: &Path,
+        ro_dir: Option<&Path>,
         j: Job<'_>,
         ledger: Option<&Ledger>,
     ) -> Result<(Outcome, Table), String> {
-        let path = dir.join(format!("{}.bin", j.key));
+        let file = format!("{}.bin", j.key);
+        let path = dir.join(&file);
         // claim the key, waiting while another thread makes it; the store
         // is read outside the lock, under the claim
         self.gate.when(
@@ -195,14 +226,15 @@ impl<'b> Sched<'b> {
             key: &j.key,
         };
         // a stored run without every column this job reads is a miss
-        let stored =
-            wire::load(&path, &j.names).filter(|(_, t)| j.cols.iter().all(|c| t.contains_key(c)));
+        let load_hit = |p: &Path| {
+            wire::load(p, &j.names).filter(|(_, t)| j.cols.iter().all(|c| t.contains_key(c)))
+        };
+        let stored = load_hit(&path).or_else(|| ro_dir.and_then(|ro| load_hit(&ro.join(&file))));
         if let Some(hit) = stored {
             return Ok(hit);
         }
         let (made, peak) = {
-            // a transient deck's threads
-            let threads = crate::s2lal_tran::NGSPICE_THREADS;
+            let threads = j.threads.max(1);
             let share = self.budget.admit(j.bytes, threads)?;
             if let Some(l) = ledger {
                 l.add(&j.key);
@@ -340,10 +372,12 @@ mod tests {
         (outcome(n), tab)
     }
 
-    /// Job `n` under key `key` of estimated peak `bytes` running `run`.
-    fn job_with<'a>(
+    /// Job `n` under key `key` of estimated peak `bytes` and `threads`
+    /// running `run`.
+    fn job_with_threads<'a>(
         key: &str,
         bytes: u64,
+        threads: usize,
         run: impl FnOnce() -> Result<(Outcome, Table), String> + Send + 'a,
     ) -> Job<'a> {
         Job {
@@ -351,8 +385,18 @@ mod tests {
             names: vec!["g_".into()],
             cols: vec!["time".into(), "v(x)".into()],
             bytes,
+            threads,
             run: Box::new(run),
         }
+    }
+
+    /// Job `n` under key `key` of estimated peak `bytes` running `run`.
+    fn job_with<'a>(
+        key: &str,
+        bytes: u64,
+        run: impl FnOnce() -> Result<(Outcome, Table), String> + Send + 'a,
+    ) -> Job<'a> {
+        job_with_threads(key, bytes, NGSPICE_THREADS, run)
     }
 
     /// Job `n` under key `key` of estimated peak `bytes`: it waits (up to
@@ -683,5 +727,142 @@ mod tests {
         assert!(cosim_peak(8, 7) >= kib(529_628));
         // the five runs of tests/bank_loop.rs fit the memory at once
         assert!(3 * cosim_peak(1, 21) + 2 * cosim_peak(1, 7) <= MEMORY);
+    }
+
+    /// Admission accounts for each job's own `threads` instead of hardcoding
+    /// `NGSPICE_THREADS`: on a 4-thread budget, four 1-thread jobs run
+    /// concurrently, while two 3-thread jobs serialize.
+    #[test]
+    fn admission_uses_job_threads() {
+        fn four_cores() -> usize {
+            4
+        }
+        let d = dir("through-threads");
+        let sched = sched_on(four_cores, no_meminfo, wire::save);
+        let seen = Seen::default();
+        let make =
+            |prefix: &str, n: usize, threads: usize, all: usize, wait: u64, s: &'static Seen| {
+                job_with_threads(&format!("{prefix}-{n}"), MIB, threads, move || {
+                    s.made.fetch_add(1, Ordering::SeqCst);
+                    let end = Instant::now() + Duration::from_millis(wait);
+                    let mut now = s.now.lock().unwrap();
+                    now.0 += 1;
+                    now.1 += 1;
+                    s.peak.fetch_max(now.0, Ordering::SeqCst);
+                    s.more.notify_all();
+                    while now.1 < all && Instant::now() < end {
+                        now = s
+                            .more
+                            .wait_timeout(now, Duration::from_millis(20))
+                            .unwrap()
+                            .0;
+                    }
+                    now.0 -= 1;
+                    drop(now);
+                    Ok(result(n))
+                })
+            };
+        let seen1: &'static Seen = Box::leak(Box::new(seen));
+        let jobs1 = (0..4).map(|n| make("one", n, 1, 4, 5000, seen1)).collect();
+        assert_eq!(sched.through(&d.0, jobs1).expect("1-thread runs").len(), 4);
+        assert_eq!(
+            seen1.peak.load(Ordering::SeqCst),
+            4,
+            "four 1-thread jobs should run concurrently on a 4-thread budget"
+        );
+
+        let seen3: &'static Seen = Box::leak(Box::new(Seen::default()));
+        let jobs3 = (0..2).map(|n| make("three", n, 3, 2, 400, seen3)).collect();
+        assert_eq!(sched.through(&d.0, jobs3).expect("3-thread runs").len(), 2);
+        assert_eq!(
+            seen3.peak.load(Ordering::SeqCst),
+            1,
+            "two 3-thread jobs must not overlap on a 4-thread budget"
+        );
+
+        // threads == 0 clamps to 1 rather than bypassing the thread budget
+        let seen0: &'static Seen = Box::leak(Box::new(Seen::default()));
+        let jobs0 = (0..4).map(|n| make("zero", n, 0, 4, 5000, seen0)).collect();
+        assert_eq!(sched.through(&d.0, jobs0).expect("0-thread clamp").len(), 4);
+        assert_eq!(seen0.peak.load(Ordering::SeqCst), 4);
+    }
+
+    /// `through_with` checks `rw_dir/{key}.bin` then `ro_dir/{key}.bin` before
+    /// simulating, writes new `.bin` files only to `rw_dir`, and never writes
+    /// to `ro_dir`.
+    #[test]
+    fn read_only_fallback_hits_without_writing_ro_dir() {
+        let rw = dir("through-ro-rw");
+        let ro = dir("through-ro-ro");
+        let sched = sched_on(six_runs, no_meminfo, wire::save);
+
+        // Pre-populate ro_dir with two entries: `cached` (only in ro) and
+        // `both` (also placed in rw with a different value to verify rw wins).
+        let (o_cached, t_cached) = result(11);
+        let b_cached = wire::encode(&o_cached, &t_cached, &["time".into(), "v(x)".into()]).unwrap();
+        let ro_cached = ro.0.join("cached.bin");
+        wire::save(&ro_cached, &b_cached).unwrap();
+
+        let (o_both_ro, t_both_ro) = result(22);
+        let b_both_ro =
+            wire::encode(&o_both_ro, &t_both_ro, &["time".into(), "v(x)".into()]).unwrap();
+        let ro_both = ro.0.join("both.bin");
+        wire::save(&ro_both, &b_both_ro).unwrap();
+
+        let (o_both_rw, t_both_rw) = result(33);
+        let b_both_rw =
+            wire::encode(&o_both_rw, &t_both_rw, &["time".into(), "v(x)".into()]).unwrap();
+        wire::save(&rw.0.join("both.bin"), &b_both_rw).unwrap();
+
+        let ro_before: Vec<_> = {
+            let mut v: Vec<_> = std::fs::read_dir(&ro.0)
+                .unwrap()
+                .map(|e| {
+                    let p = e.unwrap().path();
+                    (
+                        p.file_name().unwrap().to_os_string(),
+                        std::fs::read(&p).unwrap(),
+                    )
+                })
+                .collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+
+        let ledger = Ledger::default();
+        let jobs = vec![
+            job_with_threads("cached", MIB, 1, || Err("should hit ro_dir".into())),
+            job_with_threads("both", MIB, 1, || Err("should hit rw_dir".into())),
+            job_with_threads("fresh", MIB, 1, || Ok(result(44))),
+        ];
+        let got = recording(&ledger, || sched.through_with(&rw.0, Some(&ro.0), jobs))
+            .expect("through_with");
+        let pts: Vec<usize> = got.iter().map(|(o, _)| o.points).collect();
+        assert_eq!(pts, vec![11, 33, 44]);
+        // Only `fresh` was actually simulated and written to `rw_dir`.
+        let (peaks, _) = sched.budget.check(&ledger);
+        assert_eq!(
+            peaks.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(),
+            vec!["fresh"]
+        );
+        assert!(rw.0.join("fresh.bin").is_file());
+        assert!(!rw.0.join("cached.bin").exists());
+
+        // `ro_dir` must be completely untouched (same files, same exact bytes).
+        let ro_after: Vec<_> = {
+            let mut v: Vec<_> = std::fs::read_dir(&ro.0)
+                .unwrap()
+                .map(|e| {
+                    let p = e.unwrap().path();
+                    (
+                        p.file_name().unwrap().to_os_string(),
+                        std::fs::read(&p).unwrap(),
+                    )
+                })
+                .collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        assert_eq!(ro_before, ro_after);
     }
 }

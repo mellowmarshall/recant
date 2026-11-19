@@ -11,7 +11,7 @@ use crate::bank_cosim::{self as bc, BlockCycle, Drive, Pattern, Split};
 use crate::bank_cosim_deck::{self as deck, Rail};
 use crate::bank_cosim_run::{BLOCK_WAVES, design};
 use crate::bank_cosim_sched as sched;
-pub(crate) use crate::bank_cosim_sched::{Job, through};
+pub(crate) use crate::bank_cosim_sched::{Job, through, through_with};
 use crate::bank_cosim_wire as wire;
 use crate::bank_loop::{self, Gains};
 use crate::bank_trace::Stage;
@@ -27,7 +27,7 @@ use crate::s2lal_checks;
 use crate::s2lal_sweep::Bench;
 use crate::s2lal_tran::{NGSPICE_THREADS, Run, steered_threads};
 use crate::vdd_flavor::{self as vf, Cond};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The block on the target wave.
 #[derive(Debug, Clone)]
@@ -55,6 +55,49 @@ pub fn cond_deck(tools: &Tools, cond: Cond, deck: &str) -> Result<String, String
     })
 }
 
+/// Peak memory per simulated cycle of a corner-only [`crate::clocks::Shape::Trapezoid`]
+/// block run at the default `ramp/40` step (`4 MiB/cycle`; calibrated from
+/// MSIGaming #586 live `VmHWM` over 18 cycles: `57.82 MiB` = `3.21 MiB/cycle`
+/// -> `72.0 MiB` estimate, `1.245x`).
+///
+/// Sampled shapes (`Shape::Harmonic`, `Shape::Even`, `Shape::Evens`) add
+/// `sched::BLOCK_CYCLE - BLOCK_TRAP_CYCLE` (`6.5 MiB/cycle` at
+/// [`crate::clocks::HARMONIC_SAMPLES_PER_TICK`] = 40 knots/tick; measured
+/// `+102.2–108.0 MiB` over 18 cycles = `+5.68–6.00 MiB/cycle` across
+/// `ramp/40..640`), matching [`sched::block_peak`] (`10.5 MiB/cycle`) at `ramp/40`.
+pub const BLOCK_TRAP_CYCLE: u64 = 4 << 20;
+
+/// Extra peak memory per simulated cycle per additional `ramp/40` step
+/// multiple: a cycle is `8 ticks * 1.25 ramp = 10 ramps`, so each extra
+/// `ramp/40` multiple adds `400` `tmax` steps/cycle (`2 MiB / 400 = 5.12 KiB/step`,
+/// calibrated from MSIGaming #586 live `VmHWM` marginal growth of
+/// `1.63–1.65 MiB/cycle` = `4.18–4.23 KiB/step` across `ramp/40..640`).
+pub const BLOCK_STEP_CYCLE: u64 = 2 << 20;
+
+/// Estimated peak memory for a block run over `cycles` simulated cycles on
+/// PWL grid `shape` at `steps_per_ramp` (`None` uses the default `ramp/40`).
+pub fn block_bytes(
+    cycles: usize,
+    shape: &crate::clocks::Shape,
+    steps_per_ramp: Option<f64>,
+) -> u64 {
+    let trap_base = (cycles as u64).saturating_mul(BLOCK_TRAP_CYCLE);
+    let knot_add = match shape.samples_per_tick() {
+        None => 0,
+        Some(per) => {
+            let full = (sched::BLOCK_CYCLE - BLOCK_TRAP_CYCLE) as u128;
+            let num = (cycles as u128) * full * (per as u128);
+            num.div_ceil(crate::clocks::HARMONIC_SAMPLES_PER_TICK as u128)
+                .min(u64::MAX as u128) as u64
+        }
+    };
+    let extra = steps_per_ramp
+        .filter(|s| s.is_finite())
+        .map_or(0.0, |s| (s / 40.0 - 1.0).max(0.0));
+    let step_add = (cycles as f64 * extra * BLOCK_STEP_CYCLE as f64).ceil() as u64;
+    trap_base.saturating_add(knot_add).saturating_add(step_add)
+}
+
 /// The block job of pattern `p` at `cond` (`balanced`: the data-balanced
 /// cells, [`crate::lal2_chain::Chain::balanced`]).
 pub(crate) fn block_job<'a>(cx: &'a Ctx, t: &'a Timing, p: Pattern) -> Result<Job<'a>, String> {
@@ -62,10 +105,19 @@ pub(crate) fn block_job<'a>(cx: &'a Ctx, t: &'a Timing, p: Pattern) -> Result<Jo
     let chain = block_chain(p, cx.balanced, cx.after_waves);
     let body = cx.body(&chain, t);
     let key_deck = cond_deck(b.tools(), cx.cond, &body)?;
+    // Match `deck_gates` / `cr::deck`: a sampled gate-drive grid puts every
+    // source on the dense knots even when `t` is trapezoid.
+    let grid = cx
+        .gates
+        .as_ref()
+        .filter(|g| g.shape != crate::clocks::Shape::Trapezoid)
+        .unwrap_or(t);
+    let threads = cx.threads.max(1);
     Ok(Job {
         key: wire::key("block", p.name(), &key_deck),
         names: cr::unit_names(&chain),
-        bytes: sched::block_peak(chain.waves()),
+        bytes: block_bytes(chain.waves(), &grid.shape, cx.steps_per_ramp),
+        threads,
         cols: std::iter::once("time".to_string())
             .chain((0..TICKS).flat_map(|p| [format!("v(ph{p})"), format!("i(vph{p})")]))
             .collect(),
@@ -83,7 +135,7 @@ pub(crate) fn block_job<'a>(cx: &'a Ctx, t: &'a Timing, p: Pattern) -> Result<Jo
                 tmax: cx.tmax(t),
                 saved: Some(&[]),
             };
-            let tab = steered_threads(b.tools(), &r, cx.threads, &body, ("", ""), &v)?.0;
+            let tab = steered_threads(b.tools(), &r, threads, &body, ("", ""), &v)?.0;
             s2lal_checks::rails(&tab, t, n)?;
             Ok((cr::check(&tab, t, &chain, &built)?, tab))
         }),
@@ -185,11 +237,13 @@ pub(crate) fn cosim_job<'a>(
         (&label, rails.len(), n, traps),
     )?;
     let tmax_step = cosim_tmax(t.cycle(), cx.tmax(t), cx.cosim_steps);
+    let threads = cx.threads.max(1);
     Ok(Job {
         key,
         names: cr::unit_names(&chain),
         cols: cols.iter().chain(&est).cloned().collect(),
         bytes,
+        threads,
         run: Box::new(move || {
             let built = chain.build(pair, Some(w));
             let mut v = cr::vectors(&chain, t, &built.taps);
@@ -203,7 +257,7 @@ pub(crate) fn cosim_job<'a>(
                 saved: Some(&read),
             };
             let (mut tab, out) =
-                steered_threads(b.tools(), &r, cx.threads, &body, (&steer.0, &steer.1), &v)?;
+                steered_threads(b.tools(), &r, threads, &body, (&steer.0, &steer.1), &v)?;
             for ph in phs {
                 bank_loop::record(&out, d, ph, &mut tab)?;
             }
@@ -278,6 +332,10 @@ pub struct Ctx {
     /// the waveform is the same at every count, and the count is not in the
     /// deck text that the store key holds); [`NGSPICE_THREADS`] by default.
     pub threads: usize,
+    /// Optional read-only fallback store checked after the writable store dir
+    /// before simulating; new `.bin` files are written only to the writable
+    /// store dir (issue #586).
+    pub ro_store: Option<PathBuf>,
 }
 
 impl Ctx {
@@ -311,6 +369,7 @@ impl Ctx {
             after_waves: 0,
             cosim_steps: None,
             threads: NGSPICE_THREADS,
+            ro_store: None,
         })
     }
 
@@ -350,7 +409,7 @@ impl Ctx {
             .collect::<Result<Vec<_>, _>>()?;
         specs
             .into_iter()
-            .zip(through(dir, jobs)?)
+            .zip(through_with(dir, self.ro_store.as_deref(), jobs)?)
             .map(|((pattern, t), (outcome, tab))| {
                 let rails = (0..TICKS)
                     .map(|ph| bc::block_cycles(&tab, t, ph, BLOCK_WAVES + 1))
@@ -615,5 +674,88 @@ mod tests {
         let est = trapped_peak(8, 7, 3);
         assert!(est >= 621 * mib && est / 2 <= 621 * mib, "{}", est / mib);
         assert_eq!(trapped_peak(8, 7, 0), sched::cosim_peak(8, 7));
+    }
+
+    #[test]
+    fn block_bytes_scales_with_shape_and_steps_per_ramp() {
+        use crate::clocks::Shape;
+        use crate::ngspice_budget::{Budget, Ledger, Peak};
+        let bank = Shape::Harmonic(crate::harmonic::Bank::ideal(9));
+        let trap = Shape::Trapezoid;
+        let sine = Shape::FlatTopSine;
+        let base_bank = sched::block_peak(18);
+        let mib = 1u64 << 20;
+        assert_eq!(base_bank, 189 * mib);
+        assert_eq!(block_bytes(18, &bank, None), base_bank);
+        assert_eq!(block_bytes(18, &bank, Some(40.0)), base_bank);
+        assert_eq!(block_bytes(18, &bank, Some(20.0)), base_bank);
+        assert_eq!(block_bytes(18, &bank, Some(0.0)), base_bank);
+        assert_eq!(block_bytes(18, &bank, Some(-10.0)), base_bank);
+        assert_eq!(block_bytes(18, &bank, Some(f64::NAN)), base_bank);
+        assert_eq!(block_bytes(18, &bank, Some(f64::INFINITY)), base_bank);
+        assert_eq!(block_bytes(18, &bank, Some(60.0)), 207 * mib);
+        assert_eq!(block_bytes(18, &bank, Some(80.0)), 225 * mib);
+        assert_eq!(block_bytes(18, &bank, Some(160.0)), 297 * mib);
+        assert_eq!(block_bytes(18, &bank, Some(320.0)), 441 * mib);
+        assert_eq!(block_bytes(18, &bank, Some(640.0)), 729 * mib);
+
+        assert_eq!(block_bytes(18, &trap, None), 72 * mib);
+        assert_eq!(block_bytes(18, &trap, Some(40.0)), 72 * mib);
+        assert_eq!(block_bytes(18, &trap, Some(80.0)), 108 * mib);
+        assert_eq!(block_bytes(18, &trap, Some(160.0)), 180 * mib);
+        assert_eq!(block_bytes(18, &trap, Some(320.0)), 324 * mib);
+        assert_eq!(block_bytes(18, &trap, Some(640.0)), 612 * mib);
+        assert!(
+            block_bytes(18, &sine, None) > 72 * mib && block_bytes(18, &sine, None) < 189 * mib
+        );
+
+        // Actual measured MSIGaming #586 VmHWM peaks (exact bytes where logged):
+        // every run across ramp/40..640 (both trap and bank, 10 MHz & 1 MHz,
+        // Random & Seeded(1..=3)) must pass `ngspice_budget::Budget::check`
+        // (`measured <= estimate <= 2 * measured`).
+        let measured: [(&str, usize, &Shape, Option<f64>, u64); 16] = [
+            ("17c-bank-40-max", 17, &bank, None, 161_376 * 1024),
+            ("10m-trap-40", 18, &trap, None, 60_628_992),
+            ("10m-bank-40", 18, &bank, None, 172_986_368),
+            ("10m-trap-80", 18, &trap, Some(80.0), 91_156_480),
+            ("10m-bank-80", 18, &bank, Some(80.0), 204_427_264),
+            ("10m-trap-160", 18, &trap, Some(160.0), 153_653_248),
+            ("10m-bank-160", 18, &bank, Some(160.0), 262_737_920),
+            (
+                "320-trap-seed-min",
+                18,
+                &trap,
+                Some(320.0),
+                256 * mib + 7 * mib / 10,
+            ),
+            ("320-trap-rand-10m", 18, &trap, Some(320.0), 279_396_352),
+            ("320-trap-rand-1m", 18, &trap, Some(320.0), 279_576_576),
+            (
+                "320-bank-seed-min",
+                18,
+                &bank,
+                Some(320.0),
+                330 * mib + 2 * mib / 10,
+            ),
+            ("320-bank-rand-1m", 18, &bank, Some(320.0), 387_014_656),
+            ("10m-trap-640", 18, &trap, Some(640.0), 527_958_016),
+            ("10m-bank-640", 18, &bank, Some(640.0), 635_412_480),
+            ("1m-trap-640", 18, &trap, Some(640.0), 526_708_736),
+            ("1m-bank-640", 18, &bank, Some(640.0), 633_888_768),
+        ];
+        let budget = Budget::new(|| 8, || None);
+        let ledger = Ledger::default();
+        for (key, cycles, shape, steps, peak) in measured {
+            let estimate = block_bytes(cycles, shape, steps);
+            ledger.add(key);
+            budget.record(Peak {
+                key: key.to_string(),
+                measured: peak,
+                estimate,
+            });
+        }
+        let (peaks, bad) = budget.check(&ledger);
+        assert_eq!(peaks.len(), measured.len());
+        assert!(bad.is_empty(), "budget check failed: {bad:?}");
     }
 }

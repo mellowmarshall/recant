@@ -121,7 +121,7 @@ fi
 git -C "$T/src/picorv32" checkout -q "$PICO_COMMIT"
 echo "$PICO_SHA  $T/src/picorv32/picorv32.v" | sha256sum -c --quiet -
 
-rustup target add --toolchain 1.100.0 riscv32im-unknown-none-elf
+(cd "$here/../.." && rustup target add riscv32im-unknown-none-elf)
 
 {
   "$T/prefix/$CAD/oss-cad-suite/bin/yosys" -V

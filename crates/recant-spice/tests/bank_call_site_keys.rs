@@ -298,8 +298,11 @@ fn cell_bench_call_sites_replay_matching_keys_and_refuse_moved_step_bench_card_o
         timing: hm_w,
         wire: None,
     };
-    let vk = job_ok.key();
-    assert_eq!(vk, "vf buffer SRAM TT 25 0.6 1e-7 N=9");
+    let vk = job_ok.key().unwrap();
+    assert_eq!(
+        vfr::key(Cell::Buffer, Flavor::Sram, Cond::TYPICAL, &hm_w),
+        "vf buffer SRAM TT 25 0.6 1e-7 N=9"
+    );
     assert_eq!(
         vfr::key(
             Cell::Buffer,
@@ -319,6 +322,28 @@ fn cell_bench_call_sites_replay_matching_keys_and_refuse_moved_step_bench_card_o
         "vf buffer SRAM TT 25 0.6 1e-7 N=9 Lanczos"
     );
     let rvk = vfr::job_key_at(&job_ok, sb::tmax(&hm_w)).unwrap();
+    assert_eq!(vk, rvk, "Job::key() must match job_key_at at default step");
+    assert!(
+        vk.contains(" bench ") && vk.contains(" card "),
+        "Job::key() must include bench and card suffixes on non-kept benches: {vk}"
+    );
+    assert!(
+        Job {
+            bench: &b_card,
+            ..job_ok
+        }
+        .key()
+        .unwrap()
+            != vk
+    );
+    assert!(
+        Job {
+            bench: &b_hot,
+            ..job_ok
+        }
+        .key()
+        .is_err()
+    );
     vfc.outcome(&rvk, || Ok(sample_outcome())).unwrap();
     vfc.numbers(&format!("window {rvk}"), || Ok(vec![0.01]))
         .unwrap();

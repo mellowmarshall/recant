@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use super::super::grammar_ir::{AT, NearMiss, POT, QR};
-use super::{BLOCK, LOOPS, edit_in_fn, edit_line, edit_meta, st};
+use super::{BLOCK, LOOPS, edit_in_fn, edit_line, edit_meta, st, table_head};
 
 pub fn near_misses_body(
     ir: &str,
@@ -11,7 +11,7 @@ pub fn near_misses_body(
 ) -> Vec<NearMiss> {
     let nm = |what, at, ir, want| NearMiss { what, at, ir, want };
     let wm = |base: &str, extra: &str| format!("{base}{extra}\n");
-    let table_head = "@_RNvNtCshq2QdMHpX5K_7kernels5crc325TABLE = ";
+    let table_head = table_head(ir);
     let sp_defs = "!900001 = !DIFile(filename: \"a.rs\", directory: \".\")\n!900002 = !DISubroutineType(types: !42)";
     vec![
         nm(

@@ -5,7 +5,7 @@
 //! to tuple (#594)`, listed in `META_READS`) are rejected by `llvm-as` 23.1.1.
 #![allow(dead_code)]
 
-use super::aimed_meta_ir::{BLOCK, LOOPS, edit_line, edit_meta};
+use super::aimed_meta_ir::{BLOCK, LOOPS, edit_line, edit_meta, table_head};
 use super::grammar_ir::{NearMiss, QR};
 
 type QrIds = (
@@ -70,7 +70,7 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             &ac[..ac.bytes().take_while(u8::is_ascii_digit).count()]
         )
     };
-    let table_head = "@_RNvNtCshq2QdMHpX5K_7kernels5crc325TABLE = ";
+    let table_head = table_head(ir);
     let with_table_dbg = || {
         edit_line(
             ir,

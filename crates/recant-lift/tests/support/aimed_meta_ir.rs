@@ -13,6 +13,14 @@ pub const BLOCK: &str = "5crc3212update_block(";
 pub const LOOPS: &str = "7kernels9ops_loops(";
 pub const SIGNED: &str = "7kernels10ops_signed(";
 
+pub fn table_head(ir: &str) -> &str {
+    let l = ir
+        .lines()
+        .find(|l| l.starts_with('@') && l.contains("5crc325TABLE ="))
+        .expect("crc32::TABLE");
+    &l[..l.find(" = ").expect("=") + 3]
+}
+
 pub fn edit_line(ir: &str, pred: impl Fn(&str) -> bool, f: impl FnOnce(&str) -> String) -> String {
     let mut f = Some(f);
     let mut out = Vec::new();
@@ -72,7 +80,7 @@ pub fn st(l: &str) -> &str {
 pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     let nm = |what, at, ir, want| NearMiss { what, at, ir, want };
     let (p_msg, p_loc, p_file) = pot_panic_globals(ir);
-    let table_head = "@_RNvNtCshq2QdMHpX5K_7kernels5crc325TABLE = ";
+    let table_head = table_head(ir);
     let pers_grp = ir
         .lines()
         .find(|l| l.starts_with("declare ") && l.contains("@rust_eh_personality("))
@@ -150,7 +158,7 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
                 |l| l.starts_with(table_head),
                 |l| l.replacen("local_unnamed_addr", "private local_unnamed_addr", 1),
             ),
-            "the definition of `@_RNvNtCshq2QdMHpX5K_7kernels5crc325TABLE`",
+            "7kernels5crc325TABLE`",
         ),
         nm(
             "module: empty quoted local %\"\" in untouched function body (#594)",
@@ -365,7 +373,7 @@ pub fn agreements(ir: &str) -> Vec<NearMiss> {
         ir,
         want: "",
     };
-    let table_head = "@_RNvNtCshq2QdMHpX5K_7kernels5crc325TABLE = ";
+    let table_head = table_head(ir);
     let rich_ir = {
         let s1 = edit_line(
             ir,

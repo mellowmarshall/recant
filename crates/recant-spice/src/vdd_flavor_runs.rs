@@ -210,16 +210,39 @@ fn absent<T>() -> Result<T, String> {
     Err(String::new())
 }
 
-/// Validate that `j.bench` matches `j.flavor` and `j.cond` on a 2LAL bench.
+/// Validate that `j.bench` matches `j.flavor` and finite `j.cond` on a 2LAL bench (#606).
 pub fn check_job(j: &Job) -> Result<(), String> {
     crate::bank_card_key::check_lal2_bench(j.bench, j.flavor)?;
-    if j.bench.tg.corner != j.cond.corner || (j.bench.setup.temp - j.cond.temp).abs() > 1e-9 {
+    let (bt, jt) = (j.bench.setup.temp, j.cond.temp);
+    if j.bench.tg.corner != j.cond.corner
+        || !bt.is_finite()
+        || !jt.is_finite()
+        || (bt - jt).abs() > 1e-9
+    {
         return Err(format!(
             "bench cond {} {} C does not match job cond {} {} C",
-            j.bench.tg.corner, j.bench.setup.temp, j.cond.corner, j.cond.temp
+            j.bench.tg.corner, bt, j.cond.corner, jt
         ));
     }
     Ok(())
+}
+
+/// Checked store key of `j` at largest step `tmax` (s), including [`crate::bank_card_key::vf_suffix`] (#606).
+pub fn job_key_at(j: &Job, tmax: f64) -> Result<String, String> {
+    check_job(j)?;
+    if !(tmax.is_finite() && tmax > 0.0) {
+        return Err(format!("invalid simulator step {tmax}"));
+    }
+    let card = crate::bank_card_key::model_text(j.bench.tools())?;
+    let vsfx = crate::bank_card_key::vf_suffix(j.bench, j.flavor, j.cond.corner, &card);
+    Ok(key_with_step(
+        j.cell,
+        j.flavor,
+        j.cond,
+        &j.timing,
+        tmax,
+        j.wire.map(|w| w.0),
+    ) + &vsfx)
 }
 
 /// Run `jobs` through the cache, [`WORKERS`] simulations at a time.
@@ -227,11 +250,11 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
     run_jobs_at(cache, jobs, s2lal_bench::tmax, log)
 }
 
-/// [`run_jobs`] with step rule `tmax_of` shared between key and transient.
+/// [`run_jobs`] with step rule `tmax_of` evaluated once per job and shared between key and transient (#586, #606).
 pub fn run_jobs_at(
     cache: &mut Cache,
     jobs: &[Job],
-    tmax_of: fn(&Timing) -> f64,
+    mut tmax_of: impl FnMut(&Timing) -> f64,
     log: Log,
 ) -> Result<Vec<Run>, String> {
     for j in jobs {
@@ -241,17 +264,10 @@ pub fn run_jobs_at(
         .iter()
         .map(|j| {
             let step = tmax_of(&j.timing);
-            let k = key_with_step(
-                j.cell,
-                j.flavor,
-                j.cond,
-                &j.timing,
-                step,
-                j.wire.map(|w| w.0),
-            );
-            (step, k)
+            let k = job_key_at(j, step)?;
+            Ok((step, k))
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
     let mut out: Vec<Option<Run>> = vec![None; jobs.len()];
     let mut todo = Vec::new();
     for ((i, j), (_, k)) in jobs.iter().enumerate().zip(&keys) {

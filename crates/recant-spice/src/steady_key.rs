@@ -18,12 +18,7 @@ use crate::s2lal_sweep::Bench;
 /// is not [`crate::clocks::FLAT_FRACTION`] of the ramp (the default of
 /// [`Timing::new`]: so the stored keys, all at the default, stay).
 fn wave_key(t: &Timing) -> String {
-    let flat = if (t.flat - crate::clocks::FLAT_FRACTION * t.ramp).abs() > 1e-9 * t.ramp {
-        format!(" flat {:e}", t.flat)
-    } else {
-        String::new()
-    };
-    format!("{} {:e} {:?}{flat}", t.vdd, t.ramp, t.shape)
+    format!("{} {:e} {:?}{}", t.vdd, t.ramp, t.shape, sb::flat_suffix(t))
 }
 
 /// The bench's part of a key: flavor, temperature, a fingerprint of its
@@ -67,7 +62,11 @@ pub fn key_after(
         if meter { "metered" } else { "logic" },
         wave_key(rail),
         wave_key(gates),
-        crate::bank_card_key::suffix(card)
+        match bench.split_whitespace().next() {
+            Some("SRAM") => crate::bank_card_key::suffix_for(crate::asap7::Flavor::Sram, card),
+            Some("LVT") => crate::bank_card_key::suffix_for(crate::asap7::Flavor::Lvt, card),
+            _ => format!(" card {:016x}", crate::lal2_chain_jobs::fingerprint(card)),
+        }
     )
 }
 

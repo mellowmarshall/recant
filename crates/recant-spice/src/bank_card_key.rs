@@ -61,6 +61,85 @@ pub const KEPT_BENCHES: [(Flavor, u64); 2] = [
     (Flavor::Lvt, 0x1592_7d74_e3f1_baa0),
 ];
 
+/// The `(flavor, corner, card_fp, vf_bench_fp)` table of the 12 `vdd_flavor::bench`
+/// `(Flavor, Corner)` benches on the pre-#586 tools (`KEPT_OSDI` binary; issues
+/// #586, #606): every `vf::bench` point across all temperatures keeps key
+/// version 1, while any moved card, binary, load, or shift appends a suffix.
+pub const KEPT_VF: [(Flavor, &str, u64, u64); 12] = [
+    (
+        Flavor::Slvt,
+        "TT",
+        0xc7bc_1068_3f0b_6960,
+        0xbe48_5d6c_af83_16e7,
+    ),
+    (
+        Flavor::Slvt,
+        "FF",
+        0x9098_9d70_cdbc_3ee2,
+        0xd3b8_4250_735b_972e,
+    ),
+    (
+        Flavor::Slvt,
+        "SS",
+        0x78e6_e503_fbf8_551c,
+        0xdecf_1fcf_f98e_eb7a,
+    ),
+    (
+        Flavor::Lvt,
+        "TT",
+        0xc270_b534_fd20_2919,
+        0x353a_eb2f_c0a2_ce77,
+    ),
+    (
+        Flavor::Lvt,
+        "FF",
+        0x2a42_0271_48dd_7bd0,
+        0xc2b8_b3fe_4697_539b,
+    ),
+    (
+        Flavor::Lvt,
+        "SS",
+        0xad0f_48eb_bc6c_49ba,
+        0xee97_32f0_fedf_e249,
+    ),
+    (
+        Flavor::Rvt,
+        "TT",
+        0x336d_ddbd_be43_b218,
+        0x56a6_7dac_605c_9a38,
+    ),
+    (
+        Flavor::Rvt,
+        "FF",
+        0x7d8a_9f9b_7cd4_29a7,
+        0xac73_7c3f_c72a_b6ee,
+    ),
+    (
+        Flavor::Rvt,
+        "SS",
+        0xf8c9_2249_9bf6_c216,
+        0xb29a_467b_bdd9_373b,
+    ),
+    (
+        Flavor::Sram,
+        "TT",
+        0x8c03_1d85_37cc_83ca,
+        0x544f_1a9f_b577_62ec,
+    ),
+    (
+        Flavor::Sram,
+        "FF",
+        0x4521_98bf_d2d7_a6f5,
+        0x544f_1a9f_b577_62ec,
+    ),
+    (
+        Flavor::Sram,
+        "SS",
+        0x9be9_80cb_632b_b979,
+        0x544f_1a9f_b577_62ec,
+    ),
+];
+
 /// FNV-1a over `bytes` ([`fingerprint`] of a text is this of its bytes).
 pub fn fingerprint_bytes(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
@@ -100,10 +179,21 @@ pub fn kept(card: &str, kept: &[(&str, u64)]) -> bool {
     kept.iter().any(|&(_, k)| k == f)
 }
 
-/// The card text a key holds for `card`: none for a [`KEPT`] card (key
-/// version 1), else the card itself (key version 2).
+/// The kept `TT 25 °C` card slice for `flavor` (`KEPT[0]` for `SRAM`, `KEPT[1]`
+/// for `LVT`, empty for `SLVT`/`RVT`; issue #606).
+pub fn kept_for(flavor: Flavor) -> &'static [(&'static str, u64)] {
+    match flavor {
+        Flavor::Sram => &KEPT[0..1],
+        Flavor::Lvt => &KEPT[1..2],
+        Flavor::Slvt | Flavor::Rvt => &[],
+    }
+}
+
+/// The card text a bank/trap/co-sim key holds for `card`: none for `KEPT[0]`
+/// (`SRAM TT 25 °C`, key version 1), else the card itself (key version 2,
+/// including the `LVT` cell-bench card `KEPT[1]`; issue #606).
 pub fn keyed(card: &str) -> Option<String> {
-    (!kept(card, &KEPT)).then(|| card.to_string())
+    (!kept(card, &KEPT[..1])).then(|| card.to_string())
 }
 
 /// The card a key holds at `cond` for the model text `text`: at
@@ -113,16 +203,27 @@ pub fn at_with(text: String, cond: Cond, kept_cards: &[(&str, u64)]) -> Option<S
     (cond != Cond::TYPICAL || !kept(&text, kept_cards)).then_some(text)
 }
 
-/// [`at_with`] the model text of `tools` ([`model_text`]) and the
-/// [`KEPT`] cards.
+/// [`at_with`] the model text of `tools` ([`model_text`]) and `KEPT[..1]`
+/// (`SRAM TT 25 °C`, the kept card of the bank/trap/co-sim stores; #606).
 pub fn at(tools: &Tools, cond: Cond) -> Result<Option<String>, String> {
-    Ok(at_with(model_text(tools)?, cond, &KEPT))
+    Ok(at_with(model_text(tools)?, cond, &KEPT[..1]))
 }
 
-/// A short key suffix for `card`: empty for a [`KEPT`] card, else the
-/// card's fingerprint (for keys that are a line of text, not a deck).
+/// A short key suffix for `card` on an `SRAM`-card store (`KEPT[0]`): empty on
+/// `KEPT[0]`, else `" card {:016x}"`.
 pub fn suffix(card: &str) -> String {
-    keyed(card).map_or_else(String::new, |c| format!(" card {:016x}", fingerprint(&c)))
+    suffix_for(Flavor::Sram, card)
+}
+
+/// Flavor-matched card suffix: empty when `card` matches [`kept_for`]`(flavor)`
+/// (preserving version 1 on `SRAM`+`KEPT[0]` and `LVT`+`KEPT[1]` while
+/// separating swapped `SRAM`/`LVT` kept cards; issue #606).
+pub fn suffix_for(flavor: Flavor, card: &str) -> String {
+    if kept(card, kept_for(flavor)) {
+        String::new()
+    } else {
+        format!(" card {:016x}", fingerprint(card))
+    }
 }
 
 /// A stand-in card for the key tests: two cards that differ only in their
@@ -170,6 +271,45 @@ pub fn bench_suffix_of(flavor: Flavor, s: &Setup, shift: (f64, f64)) -> String {
 /// [`bench_suffix_of`] of `b`.
 pub fn bench_suffix(b: &Bench) -> String {
     bench_suffix_of(b.tg.flavor, &b.setup, b.tg.shift)
+}
+
+/// Canonical 25 °C buffer-fanout [`Setup`] + `shift` fingerprint for `vf`
+/// benches (temperature is already in the `vf` key text and verified by
+/// [`crate::vdd_flavor_runs::check_job`]).
+pub fn vf_bench_fingerprint(s: &Setup, shift: (f64, f64)) -> u64 {
+    let mut buf = s.with_fanout(Fanout::Buffer);
+    buf.temp = 25.0;
+    fingerprint(&format!("{buf:?} {shift:?}"))
+}
+
+/// Store-key suffix for a `vf` job on `(flavor, corner)` with `s`, `shift`, and
+/// `card`: empty when `(flavor, corner, fingerprint(card), vf_bench_fingerprint)`
+/// matches [`KEPT_VF`] (key version 1), else `" bench <fp>"` and/or `" card <fp>"`.
+pub fn vf_suffix_of(
+    flavor: Flavor,
+    corner: &str,
+    s: &Setup,
+    shift: (f64, f64),
+    card: &str,
+) -> String {
+    let (cfp, bfp) = (fingerprint(card), vf_bench_fingerprint(s, shift));
+    let row = KEPT_VF
+        .iter()
+        .find(|&&(f, c, _, _)| f == flavor && c == corner);
+    let bsfx = match row {
+        Some(&(_, _, _, kb)) if kb == bfp => String::new(),
+        _ => format!(" bench {bfp:016x}"),
+    };
+    let csfx = match row {
+        Some(&(_, _, kc, _)) if kc == cfp => String::new(),
+        _ => format!(" card {cfp:016x}"),
+    };
+    bsfx + &csfx
+}
+
+/// [`vf_suffix_of`] for `b` at `(flavor, corner)` and `card`.
+pub fn vf_suffix(b: &Bench, flavor: Flavor, corner: &str, card: &str) -> String {
+    vf_suffix_of(flavor, corner, &b.setup, b.tg.shift, card)
 }
 
 /// Check that `b` is a 2LAL bench whose flavor and transistor models match
@@ -376,10 +516,18 @@ mod tests {
         let sh_sram = (0.0002797209910631645, -0.008128221593569771);
         let s_lvt = mk_setup(Flavor::Lvt, 1.0719633333333335e-16, Fanout::Own);
         let sh_lvt = (-0.0161, -0.0062);
-        assert_eq!(bench_suffix_of(Flavor::Sram, &s_sram, sh_sram), "");
-        assert_eq!(bench_suffix_of(Flavor::Lvt, &s_lvt, sh_lvt), "");
+        let mut kb_sram = sample_bench(&dir, "kbs", Flavor::Sram, ("TT", 25.0), sh_sram, &tl);
+        kb_sram.setup = s_sram.clone();
+        let mut kb_lvt = sample_bench(&dir, "kbl", Flavor::Lvt, ("TT", 25.0), sh_lvt, &tl);
+        kb_lvt.setup = s_lvt.clone();
+        assert_eq!(bench_suffix(&kb_sram), "");
+        assert_eq!(bench_suffix(&kb_lvt), "");
         assert_ne!(bench_suffix_of(Flavor::Lvt, &s_sram, sh_sram), "");
         assert_ne!(bench_suffix_of(Flavor::Sram, &s_lvt, sh_lvt), "");
+        let c_sfx = format!(" card {:016x}", fingerprint("standin"));
+        assert_eq!(vf_suffix(&kb_sram, Flavor::Sram, "TT", "standin"), c_sfx);
+        assert!(vf_suffix(&kb_sram, Flavor::Lvt, "TT", "standin").starts_with(" bench "));
+        assert!(vf_suffix(&kb_sram, Flavor::Sram, "FS", "standin").starts_with(" bench "));
         let mut bad_tg = sample_bench(&dir, "bt", Flavor::Sram, ("TT", 25.0), (0.0, 0.0), &tl);
         bad_tg.tg.flavor = Flavor::Lvt;
         assert!(check_lal2_bench(&bad_tg, Flavor::Sram).is_err());

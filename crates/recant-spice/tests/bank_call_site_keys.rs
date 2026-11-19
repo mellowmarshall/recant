@@ -318,15 +318,44 @@ fn cell_bench_call_sites_replay_matching_keys_and_refuse_moved_step_bench_card_o
         ),
         "vf buffer SRAM TT 25 0.6 1e-7 N=9 Lanczos"
     );
-    vfc.outcome(&vk, || Ok(sample_outcome())).unwrap();
-    vfc.numbers(&format!("window {vk}"), || Ok(vec![0.01]))
+    let rvk = vfr::job_key_at(&job_ok, sb::tmax(&hm_w)).unwrap();
+    vfc.outcome(&rvk, || Ok(sample_outcome())).unwrap();
+    vfc.numbers(&format!("window {rvk}"), || Ok(vec![0.01]))
         .unwrap();
-    vfc.numbers(&format!("rule {vk}"), || Ok(vec![0.02]))
+    vfc.numbers(&format!("rule {rvk}"), || Ok(vec![0.02]))
         .unwrap();
     assert_eq!(
         vfr::run_jobs(&mut vfc, &[job_ok], &|_| ()).unwrap()[0].window,
         Some(0.01)
     );
+    assert_eq!(
+        vfr::run_jobs(
+            &mut vfc,
+            &[Job {
+                bench: &b_same,
+                ..job_ok
+            }],
+            &|_| ()
+        )
+        .unwrap()[0]
+            .window,
+        Some(0.01)
+    );
+    for miss_b in [&b_load, &b_osdi, &b_card] {
+        assert!(
+            vfr::run_jobs(
+                &mut vfc,
+                &[Job {
+                    bench: miss_b,
+                    ..job_ok
+                }],
+                &|_| ()
+            )
+            .unwrap()[0]
+                .error
+                .is_some()
+        );
+    }
     assert!(
         vfr::run_jobs_at(&mut vfc, &[job_ok], half_tmax, &|_| ()).unwrap()[0]
             .error

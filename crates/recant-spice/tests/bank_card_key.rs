@@ -76,19 +76,97 @@ fn the_tools_cards_and_binary_are_kept_and_a_change_of_either_moves_the_segment_
     let dir = std::env::temp_dir().join(format!("recant-card-key-it-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let feol_raw = ".include /host/m.lib\npre_osdi /host/b.osdi\nVdd vdd 0 0.7";
-    for (i, tl) in [sram.tools(), lvt.tools()].into_iter().enumerate() {
+    assert_ne!(
+        feol_spec(sram.tools(), feol_raw).unwrap(),
+        feol_spec(lvt.tools(), feol_raw).unwrap()
+    );
+    for f in vf::FLAVORS {
+        for &corner in &recant_spice::tgate_sweep::CORNERS {
+            let b = vf::bench(&tools, &mut cache, f, Cond { corner, temp: 25.0 }).unwrap();
+            let card = model_text(b.tools()).unwrap();
+            assert_eq!(ck::vf_suffix(&b, f, corner, &card), "", "{f:?} {corner}");
+        }
+    }
+    let sram_card = model_text(sram.tools()).unwrap();
+    assert_ne!(
+        ck::vf_suffix(&sram_load, Flavor::Sram, "TT", &sram_card),
+        ""
+    );
+    for (i, (b_own, own_f, other_f)) in [
+        (&sram, Flavor::Sram, Flavor::Lvt),
+        (&lvt, Flavor::Lvt, Flavor::Sram),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tl = b_own.tools();
         let models = &tl.models;
         let jobs = [(RAMPS[1], None)];
-        assert!(!bm::bench_keys(tl, (Flavor::Sram, 0.60), &jobs).unwrap()[0].contains(" card "));
+        assert!(!bm::bench_keys_on(b_own, (own_f, 0.60), &jobs).unwrap()[0].contains(" card "));
         let card = std::fs::read_to_string(models).unwrap();
         let f = fingerprint(&card);
         eprintln!("  card {i} ({} bytes): {f:#018x}", card.len());
         assert_eq!(f, KEPT[i].1, "{}", KEPT[i].0);
-        assert_eq!(corner_card(tl, Cond::TYPICAL).unwrap(), None);
-        assert_eq!(cond_deck(tl, Cond::TYPICAL, "deck").unwrap(), "deck");
-        assert_eq!(feol_spec(tl, feol_raw).unwrap(), portable_deck(feol_raw));
         assert_eq!(model_text(tl).unwrap(), card);
-        assert_eq!(ck::suffix(&card), "");
+        assert_eq!(ck::suffix_for(own_f, &card), "");
+        assert_ne!(ck::suffix_for(other_f, &card), "");
+        let st_step = recant_spice::bank_step::Step::trap(3200);
+        let st_cell = (recant_spice::s2lal::Cell::Buffer, true);
+        assert!(!bm::card_key_on(own_f, &t_sram, &card).contains(" card "));
+        assert!(bm::card_key_on(other_f, &t_sram, &card).contains(" card "));
+        if i == 0 {
+            assert_eq!(ck::keyed(&card), None);
+            assert_eq!(corner_card(tl, Cond::TYPICAL).unwrap(), None);
+            assert_eq!(cond_deck(tl, Cond::TYPICAL, "deck").unwrap(), "deck");
+            assert_eq!(feol_spec(tl, feol_raw).unwrap(), portable_deck(feol_raw));
+            assert_eq!(ck::suffix(&card), "");
+            assert!(
+                !recant_spice::steady_key::key(
+                    "SRAM 25 C bench 1",
+                    st_cell,
+                    (&t_sram, &t_sram),
+                    st_step,
+                    &card
+                )
+                .contains(" card ")
+            );
+            assert!(
+                recant_spice::steady_key::key(
+                    "LVT 25 C bench 1",
+                    st_cell,
+                    (&t_sram, &t_sram),
+                    st_step,
+                    &card
+                )
+                .contains(" card ")
+            );
+        } else {
+            assert_eq!(ck::keyed(&card).as_deref(), Some(card.as_str()));
+            assert!(corner_card(tl, Cond::TYPICAL).unwrap().is_some());
+            assert_ne!(cond_deck(tl, Cond::TYPICAL, "deck").unwrap(), "deck");
+            assert_ne!(feol_spec(tl, feol_raw).unwrap(), portable_deck(feol_raw));
+            assert_ne!(ck::suffix(&card), "");
+            assert!(
+                !recant_spice::steady_key::key(
+                    "LVT 25 C bench 1",
+                    st_cell,
+                    (&t_sram, &t_sram),
+                    st_step,
+                    &card
+                )
+                .contains(" card ")
+            );
+            assert!(
+                recant_spice::steady_key::key(
+                    "SRAM 25 C bench 1",
+                    st_cell,
+                    (&t_sram, &t_sram),
+                    st_step,
+                    &card
+                )
+                .contains(" card ")
+            );
+        }
         let refit = dir.join(format!("refit{i}.lib"));
         let at = card.find("toxg=").expect("a toxg parameter") + "toxg=".len();
         let old = &card[at..at + 4];
@@ -139,10 +217,12 @@ fn the_tools_cards_and_binary_are_kept_and_a_change_of_either_moves_the_segment_
                 switch_key(x, &sram.setup.pair.nmos, CONTACT_OHM_FIN, 0.70, 25.0).unwrap()
             };
             assert_ne!(sk(tl), sk(m));
+            let mut b_m = sample_bench_from(b_own, m);
             assert_ne!(
-                bm::bench_keys(tl, (FLAVOR, VDD), &jobs).unwrap(),
-                bm::bench_keys(m, (FLAVOR, VDD), &jobs).unwrap()
+                bm::bench_keys_on(b_own, (own_f, VDD), &jobs).unwrap(),
+                bm::bench_keys_on(&b_m, (own_f, VDD), &jobs).unwrap()
             );
+            let _ = &mut b_m;
         }
         assert_ne!(ck::suffix(&moved), "");
         assert_ne!(ck::suffix(&text), "");
@@ -155,4 +235,16 @@ fn the_tools_cards_and_binary_are_kept_and_a_change_of_either_moves_the_segment_
             switch_spec(n, CONTACT_OHM_FIN, 0.70, 25.0, &text)
         );
     }
+}
+
+fn sample_bench_from(base: &Bench, tools: &Tools) -> Bench {
+    let dir = std::env::temp_dir().join(format!("recant-card-key-it-{}", std::process::id()));
+    ck::sample_bench(
+        &dir,
+        "bm",
+        base.tg.flavor,
+        (&base.tg.corner, base.setup.temp),
+        base.tg.shift,
+        tools,
+    )
 }

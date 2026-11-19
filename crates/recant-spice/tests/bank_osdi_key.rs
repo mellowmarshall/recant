@@ -128,6 +128,14 @@ fn keys(dir: &Path, tag: &str, tools: &Tools, cond: Cond) -> Vec<String> {
         (0.0003, -0.0081),
         tools,
     );
+    let lvt_b = sample_bench(
+        dir,
+        &format!("{tag}-lvt"),
+        FLAVOR,
+        (cond.corner, cond.temp),
+        (-0.0156, 0.0080),
+        tools,
+    );
     let tr_w = Timing::new(0.60, RAMPS[1]);
     let hm_w = tr_w.with_shape(Shape::Harmonic(Bank::ideal(9)));
     let mut v = vec![
@@ -162,7 +170,30 @@ fn keys(dir: &Path, tag: &str, tools: &Tools, cond: Cond) -> Vec<String> {
         bsp::split_key(&sram_b, Flavor::Sram, &hm_w, sb::tmax(&hm_w)).unwrap(),
         bsp::mixed_key(&sram_b, Flavor::Sram, (&tr_w, &hm_w), sb::tmax(&hm_w)).unwrap(),
     ];
-    v.extend(bm::bench_keys(tools, (FLAVOR, VDD), &jobs).unwrap());
+    v.push(
+        recant_spice::bank_clampgen_bench::real_c_key(
+            &sram_b,
+            Flavor::Sram,
+            &hm_w,
+            (recant_spice::bank_step::Step::trap(3200), 1),
+        )
+        .unwrap(),
+    );
+    v.push(
+        recant_spice::vdd_flavor_runs::job_key_at(
+            &recant_spice::vdd_flavor_runs::Job {
+                bench: &sram_b,
+                cell: recant_spice::s2lal::Cell::Buffer,
+                flavor: Flavor::Sram,
+                cond,
+                timing: hm_w,
+                wire: None,
+            },
+            sb::tmax(&hm_w),
+        )
+        .unwrap(),
+    );
+    v.extend(bm::bench_keys_on(&lvt_b, (FLAVOR, VDD), &jobs).unwrap());
     v.extend(bm::bench_keys_on_at(&sram_b, (Flavor::Sram, 0.60), &jobs, sb::tmax).unwrap());
     v
 }
@@ -184,7 +215,7 @@ fn a_rebuilt_binary_and_refit_card_change_every_key_kind_at_typical_and_at_a_cor
         let ka = keys(&dir, "ka", &a, cond);
         let kb = keys(&dir, "kb", &b_bin, cond);
         let kc = keys(&dir, "kc", &b_card, cond);
-        assert_eq!(ka.len(), 18);
+        assert_eq!(ka.len(), 20);
         for (i, ((x, y), z)) in ka.iter().zip(&kb).zip(&kc).enumerate() {
             assert_ne!(x, y, "key kind {i} at {cond:?} ignores the binary");
             assert_ne!(x, z, "key kind {i} at {cond:?} ignores the card");

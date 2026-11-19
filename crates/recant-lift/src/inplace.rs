@@ -91,7 +91,7 @@ impl Walk<'_> {
         let blk = &f.blocks[b];
         // a counter of its own for each loop emitted (a block emitted in
         // two arms is two loops), so the counter names the loop
-        let k = self.var_for(
+        let k = self.aux_for(
             &format!("k.{}.{}", blk.label, self.loops.len()),
             Role::Counter,
         );

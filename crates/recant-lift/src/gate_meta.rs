@@ -172,9 +172,6 @@ fn scope_list(rhs: &str, single: bool, metas: &HashMap<&str, &str>) -> bool {
     if !c.eat("!{") {
         return false;
     }
-    if c.ch(b'}') {
-        return !single && c.done();
-    }
     let Some(first) = c.meta_num() else {
         return false;
     };
@@ -247,6 +244,7 @@ pub(crate) fn check(
             number(id).then_some((id, r.trim()))
         })
         .collect();
+    let mut ok_locs = HashSet::new();
     let lookup = |ln: usize, id: &str| -> Result<&str, (usize, String)> {
         metas.get(id).copied().ok_or_else(|| {
             (
@@ -292,7 +290,7 @@ pub(crate) fn check(
                             ),
                         ));
                     }
-                    if !di_location(d, &metas) {
+                    if !di_location(d, &metas, &mut ok_locs) {
                         return Err((
                             ln,
                             format!("the debug record metadata `!{d}` is not a `!DILocation`"),
@@ -341,7 +339,7 @@ pub(crate) fn check(
                     for (kind, id) in items {
                         let rhs = lookup(ln, id)?;
                         let ok = match kind {
-                            "dbg" => di_location(id, &metas),
+                            "dbg" => di_location(id, &metas, &mut ok_locs),
                             "prof" => {
                                 (*p == "select"
                                     || (*p == "br" && toks.contains(&Tok::Word("i1".into()))))
@@ -412,7 +410,7 @@ pub(crate) fn check(
     while let Some((origin, id)) = queue.pop_front() {
         if visited.insert(id) {
             let rhs = lookup(origin, id)?;
-            check_node(id, rhs, &metas).map_err(|msg| (origin, msg))?;
+            check_node(id, rhs, &metas, &mut ok_locs).map_err(|msg| (origin, msg))?;
             for child in refs_in_code(rhs) {
                 queue.push_back((origin, child));
             }

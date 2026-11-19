@@ -436,16 +436,17 @@ fn di_misc(head: &str, rhs: &str, metas: &HashMap<&str, &str>) -> bool {
                 "align",
             ],
         )
-        .is_some_and(|(_, fs)| {
-            fs.into_iter().all(|(k, v)| match k {
-                "name" => val_str_nonempty(v),
-                "linkageName" => val_str(v),
-                "scope" => val_meta_or_null(v),
-                "file" | "type" => val_meta(v),
-                "line" | "align" => val_uint(v, u64::from(u32::MAX)),
-                "isLocal" | "isDefinition" => val_bool(v),
-                _ => false,
-            })
+        .is_some_and(|(s, fs)| {
+            (s & 1) == 1
+                && fs.into_iter().all(|(k, v)| match k {
+                    "name" => val_str_nonempty(v),
+                    "linkageName" => val_str(v),
+                    "scope" => val_meta_or_null(v),
+                    "file" | "type" => val_meta(v),
+                    "line" | "align" => val_uint(v, u64::from(u32::MAX)),
+                    "isLocal" | "isDefinition" => val_bool(v),
+                    _ => false,
+                })
         }),
         "DIGlobalVariableExpression" => {
             unique_fields(rhs, false, "!DIGlobalVariableExpression", &["var", "expr"]).is_some_and(
@@ -471,7 +472,12 @@ fn di_misc(head: &str, rhs: &str, metas: &HashMap<&str, &str>) -> bool {
     }
 }
 
-pub(crate) fn check_node(id: &str, rhs: &str, metas: &HashMap<&str, &str>) -> Result<(), String> {
+pub(crate) fn check_node<'a>(
+    id: &'a str,
+    rhs: &'a str,
+    metas: &HashMap<&'a str, &'a str>,
+    ok_locs: &mut std::collections::HashSet<&'a str>,
+) -> Result<(), String> {
     if tuple_rhs(rhs) {
         return Ok(());
     }
@@ -482,7 +488,7 @@ pub(crate) fn check_node(id: &str, rhs: &str, metas: &HashMap<&str, &str>) -> Re
     };
     let ok = match head {
         "DILocalVariable" => di_local_var(rhs, metas),
-        "DILocation" => di_location(id, metas),
+        "DILocation" => di_location(id, metas, ok_locs),
         "DIBasicType" => di_basic_type(rhs, true),
         "DICompileUnit" => di_compile_unit(rhs),
         "DISubprogram" => di_subprogram(rhs),

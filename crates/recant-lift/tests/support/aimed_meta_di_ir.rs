@@ -240,10 +240,38 @@ pub fn agreements_dbg(dbg: &str) -> Vec<NearMiss> {
     let s2 = edit_meta(&s1, &ltok, |_| {
         format!("{ltok} = !DILocation(line: 3, scope: {sc}, inlinedAt: !900030)")
     });
-    vec![NearMiss {
-        what: "meta: unit !DIBasicType without size and 2-hop inlinedAt (#594)",
-        at: QR,
-        ir: format!("{s2}!900030 = !DILocation(line: 9, column: 2, scope: {sc})\n"),
-        want: "",
-    }]
+    let mut chain = String::new();
+    let hops = 128usize;
+    for i in 0..hops {
+        let id = 900100 + i;
+        if i + 1 < hops {
+            chain.push_str(&format!(
+                "!{id} = !DILocation(line: {}, scope: {sc}, inlinedAt: !{})\n",
+                i + 1,
+                id + 1
+            ));
+        } else {
+            chain.push_str(&format!(
+                "!{id} = !DILocation(line: {}, scope: {sc})\n",
+                i + 1
+            ));
+        }
+    }
+    let s_deep = edit_meta(dbg, &ltok, |_| {
+        format!("{ltok} = !DILocation(line: 3, scope: {sc}, inlinedAt: !900100)")
+    });
+    vec![
+        NearMiss {
+            what: "meta: unit !DIBasicType without size and 2-hop inlinedAt (#594)",
+            at: QR,
+            ir: format!("{s2}!900030 = !DILocation(line: 9, column: 2, scope: {sc})\n"),
+            want: "",
+        },
+        NearMiss {
+            what: "meta: 128-hop valid inlinedAt chain (#616)",
+            at: QR,
+            ir: format!("{s_deep}{chain}"),
+            want: "",
+        },
+    ]
 }

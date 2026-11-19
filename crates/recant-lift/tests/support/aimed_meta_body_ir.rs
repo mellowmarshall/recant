@@ -214,6 +214,28 @@ pub fn near_misses_body(
             "invalid `!llvm.loop` metadata",
         ),
         nm(
+            "body: !alias.scope with empty scope list !{} (#616)",
+            BLOCK,
+            edit_in_fn(
+                ir,
+                BLOCK,
+                |l| l.contains(" = load i8,"),
+                |l| l.replacen(", !noundef !42", ", !alias.scope !42", 1),
+            ),
+            "invalid `!alias.scope` metadata",
+        ),
+        nm(
+            "body: !noalias with empty scope list !{} (#616)",
+            BLOCK,
+            edit_in_fn(
+                ir,
+                BLOCK,
+                |l| l.contains(" = load i8,"),
+                |l| l.replacen(", !noundef !42", ", !noalias !42", 1),
+            ),
+            "invalid `!noalias` metadata",
+        ),
+        nm(
             "body: !alias.scope on binary add (#594)",
             QR,
             edit_in_fn(

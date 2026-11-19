@@ -402,3 +402,62 @@ fn every_ctpop_lemma_and_sim_proves_and_wrong_builders_are_refuted() {
     let v_bad = cert::prove(&z3, &ctpop_lemma(&cc_rng, bad_gt0).expect("lemma")).expect("z3");
     assert!(matches!(v_bad.outcome, Outcome::Refuted(_)));
 }
+
+const COLLIDE_FUNNEL: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @collide_funnel(i32 noundef %n) unnamed_addr {
+start:
+  %shift.r = icmp eq i32 %n, 0
+  %r = tail call i32 @llvm.fshl.i32(i32 1, i32 0, i32 %n)
+  %shift.s = icmp eq i32 %n, 0
+  %s = shl i32 1, %n
+  %c = zext i1 %shift.r to i32
+  %d = zext i1 %shift.s to i32
+  %t1 = add i32 %r, %s
+  %t2 = xor i32 %t1, %c
+  %out = xor i32 %t2, %d
+  ret i32 %out
+}
+"#;
+
+/// Regression for #616: `%shift.r` defined before `%r = fshl.i32(...)` must
+/// lift cleanly and pass the independent structural & sim certificate builders.
+#[test]
+fn funnel_and_shift_with_shift_prefixed_llvm_names_build_clean_certificates() {
+    let l = recant_lift::lift(COLLIDE_FUNNEL, "collide_funnel").expect("lift");
+    let f = recant_smt::llvm_ir::read(COLLIDE_FUNNEL, "collide_funnel").expect("read");
+    let sc = certificate(&f, &l, "collide_funnel").expect("struct cert");
+    assert!(!sc.lemmas.is_empty());
+    assert!(
+        sc.lemmas.iter().any(|c| c.name.contains("fshl"))
+            && sc.lemmas.iter().any(|c| c.name.contains("shl")),
+        "funnel + shift lemmas"
+    );
+    let sim = sim_lift::lift(&f, &l, "collide_funnel").expect("sim_lift");
+    assert!(!sim.query.is_empty());
+    assert_ne!(
+        l.values["shift.r"],
+        l.program.vars[l.inputs.len()
+            + 1
+            + l.roles
+                .iter()
+                .position(|r| *r == recant_lift::walk::Role::Power)
+                .unwrap()]
+        .text
+    );
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn collide_funnel_lemmas_and_sim_prove() {
+    let z3 = crate::support::z3();
+    let l = recant_lift::lift(COLLIDE_FUNNEL, "collide_funnel").expect("lift");
+    let f = recant_smt::llvm_ir::read(COLLIDE_FUNNEL, "collide_funnel").expect("read");
+    let sc = certificate(&f, &l, "collide_funnel").expect("struct cert");
+    for c in &sc.lemmas {
+        let v = cert::prove(&z3, c).expect("z3");
+        assert_eq!(v.outcome, Outcome::Proved, "lemma {}", c.name);
+    }
+    let sim = sim_lift::lift(&f, &l, "collide_funnel").expect("sim_lift");
+    let v = cert::prove(&z3, &sim).expect("z3");
+    assert_eq!(v.outcome, Outcome::Proved, "sim_lift collide_funnel");
+}

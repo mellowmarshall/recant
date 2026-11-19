@@ -207,28 +207,32 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "distinct !DIGlobalVariable(name: \"\")",
         ),
         (
+            "gv: missing required field name (#616)",
+            "distinct !DIGlobalVariable(line: 1)",
+        ),
+        (
             "gv: linkageName: 123 (#594)",
-            "distinct !DIGlobalVariable(linkageName: 123)",
+            "distinct !DIGlobalVariable(name: \"T\", linkageName: 123)",
         ),
         (
             "gv: scope: 123 (#594)",
-            "distinct !DIGlobalVariable(scope: 123)",
+            "distinct !DIGlobalVariable(name: \"T\", scope: 123)",
         ),
         (
             "gv: file: 123 (#594)",
-            "distinct !DIGlobalVariable(file: 123)",
+            "distinct !DIGlobalVariable(name: \"T\", file: 123)",
         ),
         (
             "gv: type: 123 (#594)",
-            "distinct !DIGlobalVariable(type: 123)",
+            "distinct !DIGlobalVariable(name: \"T\", type: 123)",
         ),
         (
             "gv: isLocal: maybe (#594)",
-            "distinct !DIGlobalVariable(isLocal: maybe)",
+            "distinct !DIGlobalVariable(name: \"T\", isLocal: maybe)",
         ),
         (
             "gv: isDefinition: maybe (#594)",
-            "distinct !DIGlobalVariable(isDefinition: maybe)",
+            "distinct !DIGlobalVariable(name: \"T\", isDefinition: maybe)",
         ),
     ] {
         out.push(nm(

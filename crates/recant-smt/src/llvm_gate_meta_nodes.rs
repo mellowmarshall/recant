@@ -272,7 +272,7 @@ const SCHEMAS: &[HeadSpec] = &[
     HeadSpec {
         head: "!DIGlobalVariable",
         distinct: DistinctRule::Any,
-        req_mask: 0,
+        req_mask: 0b1,
         pair_2_3: false,
         fields: &[
             ("name", ValRule::StrNonEmpty),
@@ -446,6 +446,7 @@ pub(crate) fn check_node<'a>(
     id: &'a str,
     toks: &[Tok<'a>],
     index: &MetaIndex<'a>,
+    ok_locs: &mut std::collections::BTreeSet<&'a str>,
 ) -> Result<(), String> {
     if check_tuple(toks) {
         return Ok(());
@@ -459,7 +460,7 @@ pub(crate) fn check_node<'a>(
     };
     let ok = match head {
         "!DILocalVariable" => check_local_var(toks, index),
-        "!DILocation" => check_location(id, index),
+        "!DILocation" => check_location(id, index, ok_locs),
         "!DIBasicType" => check_basic_type(toks, true),
         other => SCHEMAS
             .iter()

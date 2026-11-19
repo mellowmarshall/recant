@@ -91,11 +91,52 @@ fn fft_certs(ir: &str) -> Vec<Certificate> {
     ]
 }
 
-/// Both kernels read cleanly in the checker on `debuginfo=0` and `debuginfo=2`
-/// RV32IM IR, build all certificates deterministically, and carry the expected
-/// rule lemmas (`two-word sext`, `two-word icmp.slt`, `cfg load bound`).
+/// Tier 1 representative: both kernels read cleanly in the checker on
+/// `debuginfo=0` RV32IM IR and emit the expected rule lemmas (`two-word sext`,
+/// `two-word icmp.slt`, `cfg load bound`). The full determinism suite across
+/// `debuginfo=0` and `debuginfo=2` runs under a budget in
+/// [`tier2_pid_round_sat_and_fft_quarter_cos_build_all_certificates`].
 #[test]
-fn pid_round_sat_and_fft_quarter_cos_build_all_certificates() {
+fn pid_round_sat_and_fft_quarter_cos_build_lift_lemmas() {
+    let ir = ir_rv32(0);
+
+    let (pf, pl) = both(ir, PID_PATH);
+    let pc = pl.checked().expect("checked");
+    let pid_lift = cert_lift::lift(&pf, &pc, &Io::of(&pl), PID_PATH).expect("lift");
+    assert!(
+        pid_lift
+            .lemmas
+            .iter()
+            .any(|c| c.name == "lift-rule two-word sext"),
+        "pid dbg=0: missing two-word sext lemma"
+    );
+    assert!(
+        pid_lift
+            .lemmas
+            .iter()
+            .any(|c| c.name == "lift-rule two-word icmp.slt"),
+        "pid dbg=0: missing two-word icmp.slt lemma"
+    );
+
+    let (ff, fl) = both(ir, FFT_PATH);
+    let fft_struct = lift_struct::certificate(&ff, &fl, FFT_PATH).expect("lift-struct");
+    assert!(
+        fft_struct
+            .lemmas
+            .iter()
+            .any(|c| c.name == "lift-rule cfg load bound"),
+        "fft dbg=0: missing cfg load bound lemma"
+    );
+}
+
+/// Tier 2 full certificate determinism check: both kernels read cleanly in the
+/// checker on `debuginfo=0` and `debuginfo=2` RV32IM IR, build all certificates
+/// deterministically, and carry the expected rule lemmas (`two-word sext`,
+/// `two-word icmp.slt`, `cfg load bound`).
+#[test]
+#[ignore = "tier2"]
+fn tier2_pid_round_sat_and_fft_quarter_cos_build_all_certificates() {
+    let _budget = recant_meter::budget!();
     for dbg in [0u8, 2] {
         let ir = ir_rv32(dbg);
 

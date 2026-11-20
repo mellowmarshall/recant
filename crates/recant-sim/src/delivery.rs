@@ -272,15 +272,15 @@ fn continue_pole(
     Err(ModeError::NoConvergence)
 }
 
-fn add(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+pub(crate) fn add(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     (a.0 + b.0, a.1 + b.1)
 }
 
-fn mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+pub(crate) fn mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
 }
 
-fn div(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+pub(crate) fn div(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     let d = b.0 * b.0 + b.1 * b.1;
     ((a.0 * b.0 + a.1 * b.1) / d, (a.1 * b.0 - a.0 * b.1) / d)
 }

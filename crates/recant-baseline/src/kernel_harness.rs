@@ -14,21 +14,30 @@ use std::process::Command;
 pub const CRATE: &str = "harness";
 
 /// How one Rust parameter is passed to the measured function in the harness.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Param {
     /// A scalar integer (`bool`, `u8`..=`u64`, `i8`..=`i64`, `usize`, `isize`),
     /// read from one (or two little-endian, for 64-bit) `u32` input word(s).
     Scalar,
-    /// A shared reference (`&T` where `T: Default`, e.g. `&[u8; N]`),
-    /// initialized via `Default::default()`, verified to have all-zero bytes
-    /// (trapping otherwise so PicoRV32 matches the zero-initialized lifted run),
+    /// A shared reference (`&T` where `T: ZeroInit`, i.e. scalars and
+    /// fixed-size arrays `[T; N]`), safely zero-initialized with no `unsafe`
     /// and passed through `black_box`.
     Ref,
-    /// A mutable reference (`&mut T` where `T: Default`, e.g. `&mut [u32; 16]`
-    /// or `&mut PidQ15`), initialized via `Default::default()`, verified to
-    /// have all-zero bytes, passed through `black_box`, and black-boxed after
-    /// the call so stores are not dropped.
+    /// A mutable reference (`&mut T` where `T: ZeroInit`, i.e. scalars and
+    /// fixed-size arrays `[T; N]`), safely zero-initialized with no `unsafe`,
+    /// passed through `black_box`, and black-boxed after the call so stores
+    /// are not dropped.
     MutRef,
+    /// A shared reference (`&T` where `T: Default`), initialized via
+    /// `Default::default()` and verified to be zero strictly on the listed
+    /// initialized `(byte_offset, byte_width)` fields (no padding or inactive
+    /// enum payload is ever read).
+    RefChecked(Vec<(usize, u8)>),
+    /// A mutable reference (`&mut T` where `T: Default`), initialized via
+    /// `Default::default()`, verified zero strictly on the listed initialized
+    /// `(byte_offset, byte_width)` fields, passed through `black_box`, and
+    /// black-boxed after the call.
+    MutRefChecked(Vec<(usize, u8)>),
 }
 
 /// The parts every harness shares: the word conversions of the inputs
@@ -97,31 +106,43 @@ tuple!(0 A, 1 B, 2 C, 3 D, 4 E);
 tuple!(0 A, 1 B, 2 C, 3 D, 4 E, 5 F);
 tuple!(0 A, 1 B, 2 C, 3 D, 4 E, 5 F, 6 G);
 tuple!(0 A, 1 B, 2 C, 3 D, 4 E, 5 F, 6 G, 7 H);
-#[inline(never)]
-fn write_default<T: Default>(dst: *mut T) {
-    unsafe { dst.write(T::default()); }
+trait ZeroInit { fn zero_init() -> Self; }
+macro_rules! zero_int {
+    ($($t:ty),*) => {$(impl ZeroInit for $t { fn zero_init() -> Self { 0 } })*};
 }
-fn zero_default<T: Default>() -> T {
-    let mut slot = core::mem::MaybeUninit::<T>::uninit();
-    let ptr = slot.as_mut_ptr();
-    let bytes = ptr as *mut u8;
-    let len = core::mem::size_of::<T>();
-    unsafe {
-        let mut i = 0;
-        while i < len {
-            core::ptr::write_volatile(bytes.add(i), 0);
-            i += 1;
-        }
-        write_default(ptr);
-        let mut i = 0;
-        while i < len {
-            if core::ptr::read_volatile(bytes.add(i)) != 0 {
-                panic!();
-            }
-            i += 1;
-        }
-        slot.assume_init()
+zero_int!(u8, i8, u16, i16, u32, i32, u64, i64, usize, isize);
+impl ZeroInit for bool { fn zero_init() -> Self { false } }
+impl<T: ZeroInit, const N: usize> ZeroInit for [T; N] {
+    fn zero_init() -> Self { core::array::from_fn(|_| T::zero_init()) }
+}
+fn check_zero_fields<T: Default>(fields: &[(usize, u8)]) -> T {
+    let val = T::default();
+    if fields.is_empty() {
+        panic!();
     }
+    let base = (&val as *const T) as *const u8;
+    let size = core::mem::size_of::<T>();
+    let mut i = 0;
+    while i < fields.len() {
+        let (off, len) = fields[i];
+        if off.checked_add(len as usize).is_none_or(|end| end > size) {
+            panic!();
+        }
+        let nz = unsafe {
+            match len {
+                1 => core::ptr::read_unaligned(base.add(off)) != 0,
+                2 => core::ptr::read_unaligned(base.add(off) as *const u16) != 0,
+                4 => core::ptr::read_unaligned(base.add(off) as *const u32) != 0,
+                8 => core::ptr::read_unaligned(base.add(off) as *const u64) != 0,
+                _ => true,
+            }
+        };
+        if nz {
+            panic!();
+        }
+        i += 1;
+    }
+    val
 }
 fn store(at: usize, v: u32) { unsafe { core::ptr::write_volatile(at as *mut u32, v) } }
 struct NoHeap;
@@ -161,11 +182,18 @@ pub fn source_for(root: Option<&Path>, path: &str, args: &[u32], params: &[Param
         .iter()
         .map(|p| match p {
             Param::Scalar => "_",
-            Param::Ref => "&_",
-            Param::MutRef => "&mut _",
+            Param::Ref | Param::RefChecked(_) => "&_",
+            Param::MutRef | Param::MutRefChecked(_) => "&mut _",
         })
         .collect();
     let arg_lits: Vec<String> = args.iter().map(|a| format!("{a:#x}u32")).collect();
+    let fmt_fields = |fields: &[(usize, u8)]| -> String {
+        fields
+            .iter()
+            .map(|(off, len)| format!("({off}usize, {len}u8)"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let mut setup = String::new();
     let mut call_args = Vec::with_capacity(params.len());
     let mut after = String::new();
@@ -176,11 +204,24 @@ pub fn source_for(root: Option<&Path>, path: &str, args: &[u32], params: &[Param
                 call_args.push(format!("a{idx}"));
             }
             Param::Ref => {
-                setup.push_str(&format!("    let p{idx} = zero_default();\n"));
+                setup.push_str(&format!("    let p{idx} = ZeroInit::zero_init();\n"));
                 call_args.push(format!("core::hint::black_box(&p{idx})"));
             }
             Param::MutRef => {
-                setup.push_str(&format!("    let mut p{idx} = zero_default();\n"));
+                setup.push_str(&format!("    let mut p{idx} = ZeroInit::zero_init();\n"));
+                call_args.push(format!("core::hint::black_box(&mut p{idx})"));
+                after.push_str(&format!("    core::hint::black_box(&p{idx});\n"));
+            }
+            Param::RefChecked(fields) => {
+                let fl = fmt_fields(fields);
+                setup.push_str(&format!("    let p{idx} = check_zero_fields(&[{fl}]);\n"));
+                call_args.push(format!("core::hint::black_box(&p{idx})"));
+            }
+            Param::MutRefChecked(fields) => {
+                let fl = fmt_fields(fields);
+                setup.push_str(&format!(
+                    "    let mut p{idx} = check_zero_fields(&[{fl}]);\n"
+                ));
                 call_args.push(format!("core::hint::black_box(&mut p{idx})"));
                 after.push_str(&format!("    core::hint::black_box(&p{idx});\n"));
             }

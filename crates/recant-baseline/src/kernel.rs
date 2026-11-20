@@ -30,7 +30,8 @@
 //! instruction (`ecall`, `ebreak`, a CSR access: a trap is no count); a
 //! harness that does not build (a type the harness cannot pass or return:
 //! integers of 1, 8, 16, 32, or 64 bits, `usize`/`isize`, `()`, tuples of
-//! them, and `&T`/`&mut T` where `T: Default`); no code or two codes for the
+//! them, `&T`/`&mut T` where `T: ZeroInit` (scalars and fixed-size arrays),
+//! or `&T`/`&mut T` where `T: Default` with `!noundef`-verified zero fields); no code or two codes for the
 //! function; a run that does not finish, never enters the code, or stores
 //! other than the result words.
 //!
@@ -90,6 +91,15 @@ pub struct Call<'a> {
 /// becomes [`Param::Ref`], mutable `ptr ...` becomes [`Param::MutRef`], and
 /// integer parameters become [`Param::Scalar`].
 pub fn params_from_define(define_line: &str) -> Option<Vec<Param>> {
+    Some(
+        params_with_names(define_line)?
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect(),
+    )
+}
+
+fn params_with_names(define_line: &str) -> Option<Vec<(Param, Option<String>)>> {
     let at = define_line.find('@')?;
     let rest = &define_line[at + 1..];
     let lp = rest.find('(')?;
@@ -128,25 +138,37 @@ pub fn params_from_define(define_line: &str) -> Option<Vec<Param>> {
     Some(params)
 }
 
-fn push_param(seg: &str, out: &mut Vec<Param>) {
+fn push_param(seg: &str, out: &mut Vec<(Param, Option<String>)>) {
     if seg.is_empty() || seg.contains("sret(") {
         return;
     }
+    let name = seg
+        .split_whitespace()
+        .last()
+        .filter(|tok| tok.starts_with('%'))
+        .map(str::to_string);
     if seg == "ptr" || seg.starts_with("ptr ") {
         if seg.split_whitespace().any(|tok| tok == "readonly") {
-            out.push(Param::Ref);
+            out.push((Param::Ref, name));
         } else {
-            out.push(Param::MutRef);
+            out.push((Param::MutRef, name));
         }
     } else {
-        out.push(Param::Scalar);
+        out.push((Param::Scalar, name));
     }
 }
 
-/// Find the LLVM IR `define` line for `sym` (exact symbol or Rust path) and
-/// derive its harness [`Param`] shapes.
+/// Find the LLVM IR `define` block for `sym` (exact symbol or Rust path) and
+/// derive its harness [`Param`] shapes, upgrading pointer parameters whose
+/// loads are constant-offset `!noundef` fields (with any non-`!noundef` load
+/// strictly dead under a zero-checked `!noundef` discriminant, as in
+/// `Option<i16>::None`) to [`Param::RefChecked`] / [`Param::MutRefChecked`].
+/// Pointer parameters without verified `!noundef` field lists stay
+/// [`Param::Ref`] / [`Param::MutRef`] (100% safe `ZeroInit` for scalars and
+/// fixed-size arrays, refusing unverified structs at compile time).
 pub fn params_from_ir(ir: &str, sym: &str) -> Option<Vec<Param>> {
-    for line in ir.lines() {
+    let lines: Vec<&str> = ir.lines().collect();
+    for (idx, line) in lines.iter().enumerate() {
         if !line.starts_with("define ") {
             continue;
         }
@@ -159,10 +181,215 @@ pub fn params_from_ir(ir: &str, sym: &str) -> Option<Vec<Param>> {
         };
         let fn_sym = &rest[..lp];
         if fn_sym == sym || recant_lift::parse::names(fn_sym, sym) {
-            return params_from_define(line);
+            let mut body_end = idx + 1;
+            while body_end < lines.len() && lines[body_end].trim() != "}" {
+                body_end += 1;
+            }
+            let body = &lines[idx + 1..body_end];
+            let named = params_with_names(line)?;
+            return Some(
+                named
+                    .into_iter()
+                    .map(|(p, name)| match (p, name) {
+                        (Param::Ref, Some(n)) => match checked_fields_for_ptr(&n, body) {
+                            Some(fs) => Param::RefChecked(fs),
+                            None => Param::Ref,
+                        },
+                        (Param::MutRef, Some(n)) => match checked_fields_for_ptr(&n, body) {
+                            Some(fs) => Param::MutRefChecked(fs),
+                            None => Param::MutRef,
+                        },
+                        (p, _) => p,
+                    })
+                    .collect(),
+            );
         }
     }
     None
+}
+
+fn is_llvm_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'-')
+}
+
+fn contains_val(line: &str, val: &str) -> bool {
+    let bytes = line.as_bytes();
+    let vlen = val.len();
+    let mut start = 0;
+    while let Some(pos) = line[start..].find(val) {
+        let abs = start + pos;
+        let before_ok = abs == 0 || !is_llvm_ident_byte(bytes[abs - 1]);
+        let after = abs + vlen;
+        let after_ok = after == bytes.len() || !is_llvm_ident_byte(bytes[after]);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+fn parse_gep_stride(ty: &str) -> Option<usize> {
+    let ty = ty.trim();
+    match ty {
+        "i8" => Some(1),
+        "i16" => Some(2),
+        "i32" => Some(4),
+        "i64" => Some(8),
+        _ => {
+            let inner = ty.strip_prefix('[')?.strip_suffix(']')?;
+            let (n, elem) = inner.split_once(" x ")?;
+            n.trim()
+                .parse::<usize>()
+                .ok()?
+                .checked_mul(parse_gep_stride(elem)?)
+        }
+    }
+}
+
+/// Extract verified `(byte_offset, byte_width)` `!noundef` fields loaded from
+/// pointer parameter `param` in `body`, or `None` if `param` has dynamic loads,
+/// no `!noundef` loads, or any unguarded non-`!noundef` load.
+fn checked_fields_for_ptr(param: &str, body: &[&str]) -> Option<Vec<(usize, u8)>> {
+    use std::collections::{HashMap, HashSet};
+    let mut ptr_off: HashMap<String, Option<usize>> = HashMap::new();
+    ptr_off.insert(param.to_string(), Some(0));
+    let mut fields: Vec<(usize, u8)> = Vec::new();
+    let mut noundef_vals: HashSet<String> = HashSet::new();
+    let mut other_loads: Vec<String> = Vec::new();
+    let mut zero_conds: HashSet<String> = HashSet::new();
+    let mut has_dynamic = false;
+
+    for raw in body {
+        let line = raw.trim();
+        let Some((lhs, rhs)) = line.split_once(" = ") else {
+            continue;
+        };
+        let lhs = lhs.trim();
+        if let Some(gep_rest) = rhs.strip_prefix("getelementptr ") {
+            let mut rest = gep_rest.trim();
+            loop {
+                if let Some(r) = rest.strip_prefix("inbounds ") {
+                    rest = r.trim_start();
+                } else if let Some(r) = rest.strip_prefix("nuw ") {
+                    rest = r.trim_start();
+                } else if let Some(r) = rest.strip_prefix("nusw ") {
+                    rest = r.trim_start();
+                } else {
+                    break;
+                }
+            }
+            let Some((ty_part, after_ty)) = rest.split_once(", ptr ") else {
+                continue;
+            };
+            let parts: Vec<&str> = after_ty.split(',').map(str::trim).collect();
+            let Some(base_tok) = parts.first().copied() else {
+                continue;
+            };
+            let base = base_tok.split_whitespace().next().unwrap_or("");
+            if let Some(&base_off) = ptr_off.get(base) {
+                let off = if let (Some(b), Some(stride), [_, idx_part]) =
+                    (base_off, parse_gep_stride(ty_part), parts.as_slice())
+                {
+                    let idx_tok = idx_part.split_whitespace().last().unwrap_or("");
+                    idx_tok
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|k| k.checked_mul(stride))
+                        .and_then(|d| b.checked_add(d))
+                } else {
+                    None
+                };
+                if off.is_none() {
+                    has_dynamic = true;
+                }
+                ptr_off.insert(lhs.to_string(), off);
+            }
+        } else if let Some(load_rest) = rhs.strip_prefix("load ") {
+            let Some((ty_tok, after_ty)) = load_rest.split_once(", ptr ") else {
+                continue;
+            };
+            let ptr_tok = after_ty.split([',', ' ']).next().unwrap_or("").trim();
+            let Some(&off_opt) = ptr_off.get(ptr_tok) else {
+                continue;
+            };
+            let width: u8 = match ty_tok.trim() {
+                "i8" => 1,
+                "i16" => 2,
+                "i32" => 4,
+                "i64" => 8,
+                _ => {
+                    has_dynamic = true;
+                    continue;
+                }
+            };
+            let Some(off) = off_opt else {
+                has_dynamic = true;
+                continue;
+            };
+            if line.contains("!noundef") {
+                fields.push((off, width));
+                noundef_vals.insert(lhs.to_string());
+            } else {
+                other_loads.push(lhs.to_string());
+            }
+        } else if let Some(trunc_rest) = rhs.strip_prefix("trunc ") {
+            if let Some((before_to, to_ty)) = trunc_rest.split_once(" to ")
+                && to_ty.trim() == "i1"
+            {
+                let src = before_to.split_whitespace().last().unwrap_or("");
+                if noundef_vals.contains(src) {
+                    zero_conds.insert(lhs.to_string());
+                }
+            }
+        } else if let Some(icmp_rest) = rhs.strip_prefix("icmp ne ") {
+            let toks: Vec<&str> = icmp_rest
+                .split([',', ' '])
+                .filter(|t| !t.is_empty())
+                .collect();
+            if toks.len() >= 3 && toks[2] == "0" && noundef_vals.contains(toks[1]) {
+                zero_conds.insert(lhs.to_string());
+            }
+        }
+    }
+
+    if has_dynamic || fields.is_empty() {
+        return None;
+    }
+
+    // Any non-`!noundef` load (such as `Option<i16>::None`'s uninitialized
+    // payload in `PidQ15`) is permitted only when every use in the body is the
+    // true-arm of a `select i1 %c, iW %val, ...` where `%c` is guaranteed false
+    // once all `!noundef` fields are verified zero.
+    for val in &other_loads {
+        for raw in body {
+            let line = raw.trim();
+            if let Some((lhs, _)) = line.split_once(" = ")
+                && lhs.trim() == val
+            {
+                continue;
+            }
+            if !contains_val(line, val) {
+                continue;
+            }
+            let (_, rhs) = line.split_once(" = ")?;
+            let sel = rhs.strip_prefix("select i1 ")?;
+            let parts: Vec<&str> = sel.split(',').map(str::trim).collect();
+            if parts.len() < 3 {
+                return None;
+            }
+            let cond = parts[0].split_whitespace().next().unwrap_or("");
+            let true_val = parts[1].split_whitespace().last().unwrap_or("");
+            let false_val = parts[2].split_whitespace().last().unwrap_or("");
+            if !zero_conds.contains(cond) || true_val != val || false_val == val {
+                return None;
+            }
+        }
+    }
+
+    fields.sort_unstable();
+    fields.dedup();
+    Some(fields)
 }
 
 /// A measured count.
@@ -478,5 +705,45 @@ mod tests {
             "_RNvMs2_NtCs1234_16recant_workloads3pidNtB5_6PidQ154step2",
             "recant_workloads::pid::PidQ15::step"
         ));
+    }
+
+    #[test]
+    fn params_from_ir_checks_only_noundef_fields_and_skips_inactive_option_payload() {
+        let ir = r#"
+define i16 @pid_step(ptr noalias noundef align 8 %self, i16 noundef %sp, i16 noundef %meas) {
+start:
+  %0 = getelementptr inbounds nuw i8, ptr %self, i32 20
+  %_26 = load i16, ptr %0, align 4, !noundef !1
+  %3 = getelementptr inbounds nuw i8, ptr %self, i32 24
+  %_8.0 = load i16, ptr %3, align 8, !noundef !1
+  %4 = trunc nuw i16 %_8.0 to i1
+  %5 = getelementptr inbounds nuw i8, ptr %self, i32 26
+  %_8.1 = load i16, ptr %5, align 2
+  %.def = select i1 %4, i16 %_8.1, i16 %meas
+  %_20 = load i64, ptr %self, align 8, !noundef !1
+  ret i16 %.def
+}
+define i32 @unguarded_other(ptr noalias readonly %p) {
+start:
+  %a = load i32, ptr %p, align 4, !noundef !1
+  %g = getelementptr inbounds nuw i8, ptr %p, i32 4
+  %b = load i32, ptr %g, align 4
+  %s = add i32 %a, %b
+  ret i32 %s
+}
+"#;
+        assert_eq!(
+            params_from_ir(ir, "pid_step"),
+            Some(vec![
+                Param::MutRefChecked(vec![(0, 8), (20, 2), (24, 2)]),
+                Param::Scalar,
+                Param::Scalar,
+            ])
+        );
+        // Unguarded non-!noundef load falls back to safe ZeroInit (Param::Ref).
+        assert_eq!(
+            params_from_ir(ir, "unguarded_other"),
+            Some(vec![Param::Ref])
+        );
     }
 }

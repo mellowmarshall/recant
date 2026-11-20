@@ -161,15 +161,28 @@ fn a_run_that_stores_other_than_the_results_has_no_count() {
     assert!(e.contains("stored 4 words, not the 1 result words"), "{e}");
 }
 
-/// A reference parameter whose `Default` has a non-zero byte traps in the
-/// harness before the function is counted, so PicoRV32 never measures a
-/// non-zero `Default` path against a zero-initialized lifted run.
+/// A reference parameter whose `Default` has a non-zero field traps cleanly
+/// under `Param::RefChecked`, and is refused at compile time under safe
+/// `ZeroInit` (`Param::Ref`), so PicoRV32 never measures a non-zero `Default`
+/// path against a zero-initialized lifted run.
 #[test]
 #[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
 fn a_nonzero_default_ref_arg_has_no_count() {
     use recant_baseline::kernel::Param;
     let near_root = near();
-    let call = Call {
+    let checked = Call {
+        root: &near_root,
+        path: "near_misses::nonzero_default_ref",
+        args: &[7],
+        results: 1,
+        params: Some(&[Param::RefChecked(vec![(0, 4)]), Param::Scalar]),
+        extern_rlib: None,
+    };
+    let e = count(&Tools::from_env(), &checked, &Scratch::new("nonzero-def").0)
+        .expect_err("non-zero Default must trap, never return a count");
+    assert!(e.contains("trap"), "{e}");
+
+    let unchecked = Call {
         root: &near_root,
         path: "near_misses::nonzero_default_ref",
         args: &[7],
@@ -177,9 +190,13 @@ fn a_nonzero_default_ref_arg_has_no_count() {
         params: Some(&[Param::Ref, Param::Scalar]),
         extern_rlib: None,
     };
-    let e = count(&Tools::from_env(), &call, &Scratch::new("nonzero-def").0)
-        .expect_err("non-zero Default must trap, never return a count");
-    assert!(e.contains("trap"), "{e}");
+    let e2 = count(
+        &Tools::from_env(),
+        &unchecked,
+        &Scratch::new("nonzero-def-zeroinit").0,
+    )
+    .expect_err("custom struct without checked fields must not compile under ZeroInit");
+    assert!(e2.contains("rustc failed"), "{e2}");
 }
 
 /// Widened harness ABI on real `recant-workloads` co-built RV32IM `.rlib`:
@@ -193,6 +210,7 @@ fn widened_abi_measures_i64_usize_arrays_struct_methods_and_rejects_taken_panic(
     let scratch = Scratch::new("widened");
     let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let rlib = scratch.0.join("librecant_workloads.rlib");
+    let ir_path = scratch.0.join("recant_workloads.ll");
     let status = std::process::Command::new("cargo")
         .current_dir(&ws)
         .args([
@@ -210,6 +228,7 @@ fn widened_abi_measures_i64_usize_arrays_struct_methods_and_rejects_taken_panic(
         .arg(scratch.0.join("target"))
         .arg("--")
         .arg(format!("--emit=link={}", rlib.display()))
+        .arg(format!("--emit=llvm-ir={}", ir_path.display()))
         .args(
             recant_lift::llvm::RUSTC_FLAGS
                 .iter()
@@ -301,12 +320,28 @@ fn widened_abi_measures_i64_usize_arrays_struct_methods_and_rejects_taken_panic(
         [recant_workloads::crc32::update_block(0x1234_5678, &[0; 8])]
     );
 
-    // 5. Inherent method &mut PidQ15 (Default)
+    // 5. Inherent method &mut PidQ15 (Default, verified strictly on the
+    //    `!noundef` fields derived from the co-emitted LLVM IR — never reading
+    //    Option<i16>::None payload or padding)
+    let ir_text = std::fs::read_to_string(&ir_path).expect("co-emitted LLVM IR");
+    let pid_sym = ir_text
+        .lines()
+        .filter_map(|l| l.strip_prefix("define "))
+        .filter_map(|l| l.split('@').nth(1))
+        .filter_map(|l| l.split('(').next())
+        .find(|s| s.contains("3pid") && s.contains("6PidQ15") && s.ends_with("4step"))
+        .expect("PidQ15::step symbol in IR");
+    let pid_params = recant_baseline::kernel::params_from_ir(&ir_text, pid_sym)
+        .expect("params_from_ir for PidQ15::step");
+    assert!(
+        matches!(pid_params.first(), Some(Param::MutRefChecked(fs)) if !fs.is_empty()),
+        "expected MutRefChecked for PidQ15::step, got {pid_params:?}"
+    );
     let pid = measure(
         "pid-step",
         "recant_workloads::pid::PidQ15::step",
         &[0, 0],
-        &[Param::MutRef, Param::Scalar, Param::Scalar],
+        &pid_params,
         1,
     )
     .expect("pid::PidQ15::step counted");

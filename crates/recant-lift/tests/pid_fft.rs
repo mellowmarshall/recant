@@ -49,8 +49,23 @@ const PID_CASES: &[(i64, i16, i16)] = &[
     (((i16::MIN as i64) << 16) - 32768, i16::MIN, i16::MAX),
 ];
 
+/// Last valid index of `fft::QUARTER_COS_Q15`, derived from `fft::MAX_LEN`.
+const FFT_LAST_IDX: usize = fft::MAX_LEN / 4;
+
 /// Boundary and representative indices for `fft::quarter_cos_q15`.
-const FFT_SAMPLE_INDICES: &[usize] = &[0, 1, 2, 128, 256, 511, 512, 513, 768, 1023, 1024];
+const FFT_SAMPLE_INDICES: &[usize] = &[
+    0,
+    1,
+    2,
+    FFT_LAST_IDX / 8,
+    FFT_LAST_IDX / 4,
+    FFT_LAST_IDX / 2 - 1,
+    FFT_LAST_IDX / 2,
+    FFT_LAST_IDX / 2 + 1,
+    (FFT_LAST_IDX * 3) / 4,
+    FFT_LAST_IDX - 1,
+    FFT_LAST_IDX,
+];
 
 fn ir_rv32(debuginfo: u8) -> &'static str {
     static IR0: recant_meter::Once<String> = recant_meter::Once::new();
@@ -179,16 +194,16 @@ fn fft_quarter_cos_q15_lifts_and_matches_native_forward_and_backward() {
 }
 
 /// Tier 2 exhaustive sweep: `pid::round_sat` under `debuginfo=2` (all 23 cases
-/// on interpreter + emulator) and `fft::quarter_cos_q15` across all 1,025
-/// table entries (`0..=1024`) under both `debuginfo=0` and `debuginfo=2` (plus
-/// emulator verification on `FFT_SAMPLE_INDICES` under `debuginfo=2`).
+/// on interpreter + emulator) and `fft::quarter_cos_q15` across all
+/// `0..=FFT_LAST_IDX` table entries under both `debuginfo=0` and `debuginfo=2`
+/// (plus emulator verification on `FFT_SAMPLE_INDICES` under `debuginfo=2`).
 #[test]
 #[ignore = "tier2"]
 fn tier2_pid_round_sat_and_fft_quarter_cos_q15_full_sweep() {
     let _budget = recant_meter::budget!();
     check_pid(2);
-    check_fft(0, 0..=1024, &[]);
-    check_fft(2, 0..=1024, FFT_SAMPLE_INDICES);
+    check_fft(0, 0..=FFT_LAST_IDX, &[]);
+    check_fft(2, 0..=FFT_LAST_IDX, FFT_SAMPLE_INDICES);
 }
 
 /// All seven single-line real-IR near-misses are refused by name by `recant-lift`.

@@ -99,6 +99,15 @@ struct WorkloadSpec {
     kernels: &'static [KernelSpec],
 }
 
+/// Single-source target for `pid::PidQ15::step` shared by the workload entry
+/// and its profiled kernel row.
+const PID_STEP_TARGET: EntryTarget = EntryTarget::Method(
+    "recant_workloads::pid::PidQ15::step",
+    "3pid",
+    "6PidQ15",
+    "4step",
+);
+
 /// The 12 beachhead workloads: 5 crypto, 7 DSP & control.
 ///
 /// Each `baseline_rows` item is `(row_name, from_crc32_table_tsv)`.
@@ -257,20 +266,10 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         name: "pid",
         domain: "Control",
         baseline_rows: &[("pid", false)],
-        entry: EntryTarget::Method(
-            "recant_workloads::pid::PidQ15::step",
-            "3pid",
-            "6PidQ15",
-            "4step",
-        ),
+        entry: PID_STEP_TARGET,
         kernels: &[
             KernelSpec {
-                target: EntryTarget::Method(
-                    "recant_workloads::pid::PidQ15::step",
-                    "3pid",
-                    "6PidQ15",
-                    "4step",
-                ),
+                target: PID_STEP_TARGET,
                 source_file: "crates/recant-workloads/src/pid.rs",
                 whole_baseline_row: None,
             },

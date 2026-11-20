@@ -42,8 +42,9 @@ use crate::parse::{FLAGS, Open, Reader, group, parts};
 use crate::two64_groups::{self as g, Wide};
 use std::collections::BTreeSet;
 
-/// What the refusals of the form say it is.
-const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `shl` by 1 to 31, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
+/// What the refusals of the form say it is (shared by `recant-smt`'s independent
+/// `llvm_two64` reader as the single authoritative diagnostic text).
+pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `shl` by 1 to 31, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.

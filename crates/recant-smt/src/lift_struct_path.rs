@@ -10,6 +10,7 @@ use recant_lift::Lifted;
 use recant_lift::ops;
 use recant_syntax::ast::{Expr, ExprKind, Stmt, UpdateOp};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 /// The walk's state.
 pub(crate) struct St<'a> {
@@ -22,6 +23,9 @@ pub(crate) struct St<'a> {
     pub(crate) value_vars: HashSet<String>,
     pub(crate) lemmas: BTreeMap<String, Certificate>,
     pub(crate) instances: usize,
+    /// Cumulative newly allocated AST nodes cached in [`Loc::Pure`] across the
+    /// check (shared identity folds add 0).
+    pub(crate) pure_nodes: usize,
     /// Each division chain matched, with its instance's lemmas
     /// ([`crate::rmir_div`]).
     pub(crate) chains: Vec<crate::rmir_div::Chain>,
@@ -40,6 +44,19 @@ pub(crate) struct St<'a> {
 /// allocating an exponential expression tree.
 const MAX_FOLDED_NODES: usize = 1024;
 
+/// Upper bound on total newly allocated [`Loc::Pure`] AST nodes across one
+/// function check (identity folds share their operand's [`Rc`] and add 0).
+const MAX_TOTAL_PURE_NODES: usize = 65_536;
+
+/// Shared payload of a cached pure expression: its AST, precomputed node count,
+/// and deduplicated leaf `(var, llvm_val)` dependencies.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PureVal {
+    pub(crate) expr: Expr,
+    pub(crate) nodes: usize,
+    pub(crate) deps: Vec<(String, String)>,
+}
+
 /// Where an LLVM value of the path is.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Loc {
@@ -47,14 +64,10 @@ pub(crate) enum Loc {
     /// names holds the value `cur` gives (a loop's state variable, or an
     /// input or ancilla changed by a straight-line update in place, #258).
     Var(String),
-    /// Nowhere: a folded pure expression, cached at definition with its node
-    /// count and leaf `(var, llvm_val)` dependencies whose freshness in
-    /// [`Path::cur`] is re-checked at every read in O(1) stack depth.
-    Pure {
-        expr: Expr,
-        nodes: usize,
-        deps: Vec<(String, String)>,
-    },
+    /// Nowhere: a folded pure expression, shared behind [`Rc`] so identity
+    /// folds and branch clones retain no duplicate ASTs while re-checking leaf
+    /// freshness in [`Path::cur`] at every read in O(1) stack depth.
+    Pure(Rc<PureVal>),
 }
 
 /// One path's facts.
@@ -94,27 +107,55 @@ fn subst_nodes(e: &Expr, sizes: &HashMap<String, usize>) -> usize {
     }
 }
 
+/// Verify that every leaf `(var, orig_llvm_val)` dependency is still fresh in `p.cur`.
+fn check_deps_fresh(p: &Path, deps: &[(String, String)]) -> Result<(), String> {
+    for (x, orig) in deps {
+        if let Some(v) = p.cur.get(x)
+            && v != orig
+        {
+            return Err(format!("`%{orig}` is read after `{x}` was updated"));
+        }
+    }
+    Ok(())
+}
+
+/// Verify that `a` is defined and fresh on `p`, returning its AST node count
+/// without cloning any [`Expr`].
+fn check_arg_fresh(p: &Path, a: &LArg) -> Result<usize, String> {
+    let LArg::Local(n) = a else {
+        return Ok(1);
+    };
+    match p.env.get(n).ok_or(format!("`%{n}` is not defined"))? {
+        Loc::Var(x) => match p.cur.get(x) {
+            Some(v) if v != n => Err(format!("`%{n}` is read after `{x}` was updated")),
+            _ => Ok(1),
+        },
+        Loc::Pure(pv) => {
+            check_deps_fresh(p, &pv.deps)?;
+            Ok(pv.nodes)
+        }
+    }
+}
+
 impl St<'_> {
     pub(crate) fn read(&self, p: &Path, a: &LArg) -> Result<Expr, String> {
         let mut deps = Vec::new();
-        let (expr, _) = self.read_into(p, a, &mut deps)?;
-        Ok(expr)
+        self.read_into(p, a, &mut deps)
     }
 
-    /// Read `a` on path `p`, returning its expression and AST node count while
-    /// appending every leaf `(var, llvm_val)` dependency read (deduplicated)
-    /// into `deps` and verifying each is still fresh in `p.cur` without
-    /// recursive re-expansion of folded chains.
+    /// Read `a` on path `p`, appending every leaf `(var, llvm_val)` dependency
+    /// read (deduplicated) into `deps` and verifying each is still fresh in
+    /// `p.cur` without recursive re-expansion of folded chains.
     fn read_into(
         &self,
         p: &Path,
         a: &LArg,
         deps: &mut Vec<(String, String)>,
-    ) -> Result<(Expr, usize), String> {
+    ) -> Result<Expr, String> {
         let n = match a {
             LArg::Local(n) => n,
-            LArg::Int(k) => return Ok((ops::lit(*k as u32), 1)),
-            LArg::Poison | LArg::Undef => return Ok((ops::lit(0), 1)),
+            LArg::Int(k) => return Ok(ops::lit(*k as u32)),
+            LArg::Poison | LArg::Undef => return Ok(ops::lit(0)),
         };
         match p.env.get(n).ok_or(format!("`%{n}` is not defined"))? {
             Loc::Var(x) => match p.cur.get(x) {
@@ -124,69 +165,38 @@ impl St<'_> {
                     if !deps.contains(&dep) {
                         deps.push(dep);
                     }
-                    Ok((ops::var(x), 1))
+                    Ok(ops::var(x))
                 }
             },
-            Loc::Pure {
-                expr,
-                nodes,
-                deps: leaf,
-            } => {
-                for (x, orig) in leaf {
-                    if let Some(v) = p.cur.get(x)
-                        && v != orig
-                    {
-                        return Err(format!("`%{orig}` is read after `{x}` was updated"));
-                    }
-                    let dep = (x.clone(), orig.clone());
-                    if !deps.contains(&dep) {
-                        deps.push(dep);
+            Loc::Pure(pv) => {
+                check_deps_fresh(p, &pv.deps)?;
+                for dep in &pv.deps {
+                    if !deps.contains(dep) {
+                        deps.push(dep.clone());
                     }
                 }
-                Ok((expr.clone(), *nodes))
+                Ok(pv.expr.clone())
             }
         }
     }
 
     /// The reads of `m`'s local operands, by placeholder.
     pub(crate) fn operands(&self, p: &Path, m: &Matched) -> Result<HashMap<String, Expr>, String> {
-        let (map, _, _) = self.operands_with_deps(p, m)?;
-        Ok(map)
-    }
-
-    /// The reads of `m`'s local operands, their node counts by placeholder,
-    /// and their deduplicated leaf `(var, llvm_val)` dependencies.
-    #[allow(clippy::type_complexity)]
-    fn operands_with_deps(
-        &self,
-        p: &Path,
-        m: &Matched,
-    ) -> Result<
-        (
-            HashMap<String, Expr>,
-            HashMap<String, usize>,
-            Vec<(String, String)>,
-        ),
-        String,
-    > {
         let mut map = HashMap::new();
-        let mut sizes = HashMap::new();
         let mut deps = Vec::new();
         for (j, (a, _)) in m.args.iter().enumerate() {
             if let LArg::Local(_) = a {
-                let (expr, nodes) = self.read_into(p, a, &mut deps)?;
-                let key = operand(j);
-                sizes.insert(key.clone(), nodes);
-                map.insert(key, expr);
+                map.insert(operand(j), self.read_into(p, a, &mut deps)?);
             }
         }
-        Ok((map, sizes, deps))
+        Ok(map)
     }
 
-    /// Resolve a pure `Template::Expr` rule into a cached [`Loc::Pure`] value
-    /// on path `p`, verifying operand freshness and bounding the folded node
-    /// count before allocating the substituted expression.
-    pub(crate) fn fold_pure(&self, p: &Path, name: &str, m: &Matched) -> Result<Loc, String> {
+    /// Resolve a pure `Template::Expr` rule into a shared [`Loc::Pure`] value
+    /// on path `p`, sharing the operand's [`Rc<PureVal>`] directly across
+    /// identity folds (e.g. `freeze`/`zext`) and enforcing per-expression and
+    /// per-function node budgets before cloning or allocating any AST.
+    pub(crate) fn fold_pure(&mut self, p: &Path, name: &str, m: &Matched) -> Result<Loc, String> {
         let e = match &m.template {
             Template::Expr(e) => e,
             Template::Load(_) => {
@@ -194,15 +204,52 @@ impl St<'_> {
             }
             _ => return Err(format!("`%{name}`: a division in a loop")),
         };
-        let (map, sizes, deps) = self.operands_with_deps(p, m)?;
+
+        // Pre-check operand freshness and node counts without cloning any Expr.
+        let mut sizes = HashMap::new();
+        for (j, (a, _)) in m.args.iter().enumerate() {
+            if let LArg::Local(_) = a {
+                sizes.insert(operand(j), check_arg_fresh(p, a)?);
+            }
+        }
+
+        // Identity fast path: if the template is a single placeholder pointing
+        // to an already-cached `Loc::Pure(rc)`, reuse the `Rc` with 0 new AST
+        // allocations (freshness of every local operand was already checked).
+        if let ExprKind::Var(ph) = &e.kind {
+            for (j, (a, _)) in m.args.iter().enumerate() {
+                if operand(j) == ph.text
+                    && let LArg::Local(src) = a
+                    && let Some(Loc::Pure(rc)) = p.env.get(src)
+                {
+                    return Ok(Loc::Pure(Rc::clone(rc)));
+                }
+            }
+        }
+
         let nodes = subst_nodes(e, &sizes);
         if nodes > MAX_FOLDED_NODES {
             return Err(format!(
                 "`%{name}`: folded expression exceeds {MAX_FOLDED_NODES} nodes ({nodes})"
             ));
         }
+        let total = self.pure_nodes.saturating_add(nodes);
+        if total > MAX_TOTAL_PURE_NODES {
+            return Err(format!(
+                "`%{name}`: total folded expressions exceed {MAX_TOTAL_PURE_NODES} nodes ({total})"
+            ));
+        }
+
+        let mut map = HashMap::new();
+        let mut deps = Vec::new();
+        for (j, (a, _)) in m.args.iter().enumerate() {
+            if let LArg::Local(_) = a {
+                map.insert(operand(j), self.read_into(p, a, &mut deps)?);
+            }
+        }
         let expr = lift_rules::subst(e, &|x| map.get(x).cloned());
-        Ok(Loc::Pure { expr, nodes, deps })
+        self.pure_nodes = total;
+        Ok(Loc::Pure(Rc::new(PureVal { expr, nodes, deps })))
     }
 
     /// The ancilla of LLVM value `n`, checked fresh on path `p`.
@@ -261,5 +308,151 @@ impl St<'_> {
             p.env.insert(phi.name.clone(), Loc::Var(v));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::llvm_ir::{self, Ins, Kind};
+
+    #[test]
+    fn identity_folds_share_large_pure_tree_via_rc_and_bound_total_nodes() {
+        let ir = "\
+target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define noundef i32 @id_share(i32 noundef %a) unnamed_addr {
+start:
+  ret i32 %a
+}
+";
+        let l = recant_lift::lift(ir, "id_share").expect("lifts");
+        let f = llvm_ir::read(ir, "id_share").expect("reads");
+        let mut st = St {
+            f: &f,
+            l: &l,
+            index: HashMap::new(),
+            ipdom: Vec::new(),
+            ancillas: HashSet::new(),
+            scratch: HashSet::new(),
+            value_vars: HashSet::new(),
+            lemmas: BTreeMap::new(),
+            instances: 0,
+            pure_nodes: 0,
+            chains: Vec::new(),
+            vars: vec!["x0"],
+            met: Vec::new(),
+            bounds: HashMap::new(),
+            marks: HashMap::new(),
+        };
+        let mut p = Path {
+            env: HashMap::from([("a".into(), Loc::Var("x0".into()))]),
+            cur: HashMap::new(),
+            written: HashSet::new(),
+            held: HashMap::from([("x0".into(), "a".into())]),
+            facts: Vec::new(),
+            stopped: false,
+        };
+
+        // Nine doubling adds build the largest permitted tree: 2^10 - 1 = 1,023 nodes.
+        let mut prev = String::from("a");
+        for i in 0..9 {
+            let name = format!("d{i}");
+            let ins = Ins {
+                name: Some(name.clone()),
+                width: 32,
+                kind: Kind::Bin {
+                    op: "add".into(),
+                    flags: vec![],
+                    a: LArg::Local(prev.clone()),
+                    b: LArg::Local(prev),
+                },
+            };
+            let m = lift_rules::matched(&ins).expect("add matches");
+            let loc = st.fold_pure(&p, &name, &m).expect("fold_pure add");
+            p.env.insert(name.clone(), loc);
+            prev = name;
+        }
+        let Loc::Pure(rc_d8) = p.env.get("d8").expect("d8") else {
+            panic!("d8 must be Loc::Pure");
+        };
+        let rc_d8 = Rc::clone(rc_d8);
+        assert_eq!(rc_d8.nodes, 1023);
+        assert_eq!(rc_d8.deps, vec![("x0".into(), "a".into())]);
+        let nodes_before = st.pure_nodes;
+
+        // 2,000 chained `freeze` hops reuse the exact same Rc<PureVal> with 0 new AST nodes.
+        for i in 0..2_000 {
+            let name = format!("f{i}");
+            let ins = Ins {
+                name: Some(name.clone()),
+                width: 32,
+                kind: Kind::Freeze(LArg::Local(prev)),
+            };
+            let m = lift_rules::matched(&ins).expect("freeze matches");
+            let loc = st.fold_pure(&p, &name, &m).expect("fold_pure freeze");
+            p.env.insert(name.clone(), loc);
+            prev = name;
+        }
+        let Loc::Pure(rc_last) = p.env.get("f1999").expect("f1999") else {
+            panic!("f1999 must be Loc::Pure");
+        };
+        assert!(
+            Rc::ptr_eq(&rc_d8, rc_last),
+            "freeze chain must share Rc<PureVal> without cloning AST"
+        );
+        assert_eq!(
+            st.pure_nodes, nodes_before,
+            "identity folds must allocate 0 additional AST nodes"
+        );
+
+        // Mutating leaf `x0` in `p.cur` must still refuse reads and further folds.
+        p.cur.insert("x0".into(), "updated".into());
+        let err_read = st
+            .read(&p, &LArg::Local("f1999".into()))
+            .expect_err("stale leaf read through shared Rc must fail");
+        assert!(err_read.contains("was updated"), "{err_read}");
+        let ins_next = Ins {
+            name: Some("f2000".into()),
+            width: 32,
+            kind: Kind::Freeze(LArg::Local("f1999".into())),
+        };
+        let m_next = lift_rules::matched(&ins_next).expect("freeze matches");
+        let err_fold = st
+            .fold_pure(&p, "f2000", &m_next)
+            .expect_err("stale leaf fold through shared Rc must fail");
+        assert!(err_fold.contains("was updated"), "{err_fold}");
+
+        // Non-identity fan-out from `d7` (511 nodes -> 513 nodes each) must hit
+        // `MAX_TOTAL_PURE_NODES` before unbounded memory growth.
+        p.cur.clear();
+        let mut hit_cap = None;
+        for i in 0..200 {
+            let name = format!("u{i}");
+            let ins = Ins {
+                name: Some(name.clone()),
+                width: 32,
+                kind: Kind::Bin {
+                    op: "xor".into(),
+                    flags: vec![],
+                    a: LArg::Local("d7".into()),
+                    b: LArg::Int(1),
+                },
+            };
+            let m = lift_rules::matched(&ins).expect("xor matches");
+            match st.fold_pure(&p, &name, &m) {
+                Ok(loc) => {
+                    p.env.insert(name, loc);
+                }
+                Err(e) => {
+                    hit_cap = Some(e);
+                    break;
+                }
+            }
+        }
+        let err_cap = hit_cap.expect("non-identity fan-out must hit total node budget");
+        assert!(
+            err_cap.contains("total folded expressions exceed"),
+            "{err_cap}"
+        );
     }
 }

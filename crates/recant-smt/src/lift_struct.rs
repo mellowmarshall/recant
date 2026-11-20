@@ -130,6 +130,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
             .collect(),
         lemmas: BTreeMap::new(),
         instances: 0,
+        pure_nodes: 0,
         chains: Vec::new(),
         vars: vars.clone(),
         met: Vec::new(),

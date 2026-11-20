@@ -554,6 +554,99 @@ start:
     let e = check(&f, &bad).expect_err("stale leaf `%a` through 2,000-hop freeze chain must fail");
     assert!(e.contains("was updated"), "{e}");
 
+    // 9 doubling adds produce a permitted 1,023-node tree; 2,000 chained `freeze`
+    // hops over it share the cached `Rc<PureVal>` without duplicating nodes and
+    // still refuse stale reads if `%a` is updated in place (#660).
+    let mut big_l = recant_lift::lift(ir, "freeze_chain").expect("base lifts");
+    let mut big_f = llvm_ir::read(ir, "freeze_chain").expect("base reads");
+    let mut prefix = Vec::with_capacity(9 + HOPS);
+    let mut big_prev = String::from("a");
+    for i in 0..9 {
+        let next = format!("d{i}");
+        prefix.push(Ins {
+            name: Some(next.clone()),
+            width: 32,
+            kind: Kind::Bin {
+                op: "add".into(),
+                flags: vec![],
+                a: LArg::Local(big_prev.clone()),
+                b: LArg::Local(big_prev),
+            },
+        });
+        big_l.rules.insert(next.clone(), "add");
+        big_prev = next;
+    }
+    for i in 0..HOPS {
+        let next = format!("bf{i}");
+        prefix.push(Ins {
+            name: Some(next.clone()),
+            width: 32,
+            kind: Kind::Freeze(LArg::Local(big_prev)),
+        });
+        big_l.rules.insert(next.clone(), "freeze");
+        big_prev = next;
+    }
+    let big_out = big_f.blocks[0].insts.last_mut().expect("`%out`");
+    big_out.kind = Kind::Bin {
+        op: "mul".into(),
+        flags: vec![],
+        a: LArg::Local("u".into()),
+        b: LArg::Local(big_prev),
+    };
+    big_f.blocks[0].insts.splice(0..0, prefix);
+    let av0 = big_l.program.vars[0].text.clone();
+    let outv0 = big_l.values["out"].clone();
+    let mut big_expr = recant_lift::ops::var(&av0);
+    for _ in 0..9 {
+        big_expr =
+            recant_lift::ops::bin(recant_syntax::ast::BinOp::Add, big_expr.clone(), big_expr);
+    }
+    let bn = big_l.program.procs[0].body.len() / 2;
+    let mut bc = big_l.program.procs[0].body[..bn].to_vec();
+    let oi = bc
+        .iter()
+        .position(|st| matches!(&st.kind, StmtKind::Update { x, .. } if x.text == outv0))
+        .expect("`%out` statement");
+    let StmtKind::Update {
+        op: out_op,
+        e: out_e,
+        ..
+    } = &bc[oi].kind
+    else {
+        panic!("`%out` must be an update");
+    };
+    let recant_syntax::ast::ExprKind::Bin(recant_syntax::ast::BinOp::Mul, u_expr, _) = &out_e.kind
+    else {
+        panic!("`%out` RHS must be a mul");
+    };
+    let out_mul =
+        recant_lift::ops::bin(recant_syntax::ast::BinOp::Mul, (**u_expr).clone(), big_expr);
+    bc[oi] = recant_lift::walk::update(*out_op, &outv0, out_mul);
+    big_l.program.procs[0].body.splice(..bn, bc);
+    rebuild(&mut big_l);
+    big_l.module = recant_mir::lower::lower(&big_l.program).expect("lowers");
+    check(&big_f, &big_l).expect("1,023-node tree + 2,000-hop freeze chain passes check");
+
+    let mut big_bad = big_l.clone();
+    let bn2 = big_bad.program.procs[0].body.len() / 2;
+    let bav = big_bad.program.vars[0].text.clone();
+    let bbv = big_bad.program.vars[1].text.clone();
+    let bsv = big_bad.values["s"].clone();
+    let mut bc2 = big_bad.program.procs[0].body[..bn2].to_vec();
+    let bsi = bc2
+        .iter()
+        .position(|st| matches!(&st.kind, StmtKind::Update { x, .. } if x.text == bsv))
+        .expect("`%s` statement");
+    bc2[bsi] = recant_lift::walk::update(UpdateOp::Add, &bav, recant_lift::ops::var(&bbv));
+    renamed(&mut bc2[bsi + 1..], &bsv, &bav);
+    big_bad.program.procs[0].body.splice(..bn2, bc2);
+    big_bad.values.insert("s".into(), bav);
+    rebuild(&mut big_bad);
+    big_bad.module = recant_mir::lower::lower(&big_bad.program).expect("lowers");
+    let e_big = check(&big_f, &big_bad)
+        .expect_err("stale leaf `%a` through 1,023-node + 2,000-hop freeze chain must fail");
+    assert!(e_big.contains("was updated"), "{e_big}");
+
     // An adversarial DAG of repeated pure adds omitted from `l.values` must be
     // refused by the node-count guard before allocating an exponential AST.
     let mut dag = String::from(

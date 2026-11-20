@@ -154,7 +154,7 @@ fn near_misses_of_the_two_word_form_are_refused_by_the_checker() {
         assert!(!first.contains("two-word"), "{}: {first}", nm.what);
         n += 1;
     }
-    assert_eq!(n, 13);
+    assert_eq!(n, 14);
 }
 
 /// `g` with `change` on its instruction named `r.<name>` (or `r`).

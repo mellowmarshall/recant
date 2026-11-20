@@ -132,6 +132,18 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
 
+    // All 12 beachhead workloads now have lifted single-source kernels (#654)
+    for row_prefix in [
+        "| sha256 | `sha256::round` | memory |",
+        "| sha256 | `sha256::schedule_step` | scalar |",
+        "| poly1305 | `poly1305::carry` | memory |",
+        "| wavelet | `wavelet::haar_step_int` | scalar |",
+        "| wavelet | `wavelet::d4_step1_int` | scalar |",
+        "| wavelet | `wavelet::d4_predict_int` | scalar |",
+    ] {
+        assert!(md.contains(row_prefix), "missing {row_prefix} in:\n{md}");
+    }
+
     // 2. JSON output
     let json_out = recant_scorecard_in(&repo, &["--json", "--ir", ir_arg]);
     assert!(
@@ -147,6 +159,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(json.contains("\"status\":\"not_requested\""), "{json}");
     assert!(json.contains("\"profitability\":null"), "{json}");
     assert!(json.contains("\"whole_baseline_check\":{"), "{json}");
+    // Every one of the 12 beachhead workloads has at least one lifted kernel
+    assert!(
+        !json.contains("\"kernels\":[]"),
+        "expected 12/12 beachhead workloads to have lifted kernels:\n{json}"
+    );
     for wl in [
         "\"name\":\"aes128\"",
         "\"name\":\"chacha20\"",
@@ -180,15 +197,21 @@ fn beachhead_scorecard_measures_kernel_cmos_on_picorv32() {
     assert!(json.contains("\"measured_rv32\":true"), "{json}");
     assert!(json.contains("\"status\":\"measured\""), "{json}");
     assert!(json.contains("\"eta_breakeven\":{"), "{json}");
-    // Widened ABI measures i64, usize, fixed-array, and &mut PidQ15 kernels
+    // Widened ABI measures i64, usize, fixed-array, &mut PidQ15, and all 12 beachhead workloads
     for measured_fn in [
         "recant_workloads::chacha20::rounds",
         "recant_workloads::chacha20::quarter_round",
         "recant_workloads::aes128::sub_bytes_table",
+        "recant_workloads::sha256::round",
+        "recant_workloads::sha256::schedule_step",
+        "recant_workloads::poly1305::carry",
         "recant_workloads::crc32::update_block",
         "recant_workloads::fir::round_sat_q15",
         "recant_workloads::fft::quarter_cos_q15",
         "recant_workloads::xcorr::fft_len",
+        "recant_workloads::wavelet::haar_step_int",
+        "recant_workloads::wavelet::d4_step1_int",
+        "recant_workloads::wavelet::d4_predict_int",
         "recant_workloads::pid::PidQ15::step",
         "recant_workloads::pid::round_sat",
     ] {

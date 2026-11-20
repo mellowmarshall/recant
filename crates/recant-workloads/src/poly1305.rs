@@ -23,16 +23,27 @@ fn limbs(v: u128, top: u64) -> [u64; 5] {
 /// multiple of 2^130 and comes back into limb 0 times 5, which then carries
 /// once more into limb 1. Afterwards limbs 0, 2, 3, 4 are below 2^26 and
 /// limb 1 is at most a little over.
-fn carry(h: &mut [u64; 5]) {
-    for i in 0..4 {
-        h[i + 1] += h[i] >> 26;
-        h[i] &= MASK26;
-    }
-    let c = h[4] >> 26;
-    h[4] &= MASK26;
-    h[0] += 5 * c;
-    h[1] += h[0] >> 26;
-    h[0] &= MASK26;
+#[inline(never)]
+pub fn carry(h: &mut [u64; 5]) {
+    let [mut h0, mut h1, mut h2, mut h3, mut h4] = *h;
+    h1 += h0 >> 26;
+    h0 &= MASK26;
+    h2 += h1 >> 26;
+    h1 &= MASK26;
+    h3 += h2 >> 26;
+    h2 &= MASK26;
+    h4 += h3 >> 26;
+    h3 &= MASK26;
+    let c = h4 >> 26;
+    h4 &= MASK26;
+    h0 += 5 * c;
+    h1 += h0 >> 26;
+    h0 &= MASK26;
+    h[0] = h0;
+    h[1] = h1;
+    h[2] = h2;
+    h[3] = h3;
+    h[4] = h4;
 }
 
 /// `h · r mod p`, partly reduced (limbs at most a little over 26 bits).

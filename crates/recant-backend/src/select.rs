@@ -196,13 +196,14 @@ impl<'a> Sel<'a> {
         self
     }
 
-    /// In a module that parks (`layout`), the code must name `d` and
-    /// every variable `e` reads (module doc, Parked variables):
-    /// [`Sel::finish`] adds `XORI v, 0` where it does not. A variable in the
-    /// frame is left out: it is never parked (a park or wake of one is
-    /// refused), and its check would cost spill moves too.
+    /// In a module where stop-discipline / park flags apply (`layout.stops()`,
+    /// i.e. `Compiled::uses_memory()`), the code must name `d` and every
+    /// variable `e` reads (module doc, Parked variables): [`Sel::finish`] adds
+    /// `XORI v, 0` where it does not so a `TPark` stop precedes any register
+    /// update. A variable in the frame is left out: it is never parked (a park
+    /// or wake of one is refused), and its check would cost spill moves too.
     pub fn names(&mut self, layout: Layout, d: Option<V>, e: &Expr) {
-        if !layout.parks() {
+        if !layout.stops() {
             return;
         }
         let mut vars: Vec<V> = d.into_iter().collect();

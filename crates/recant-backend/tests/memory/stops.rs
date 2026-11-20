@@ -201,3 +201,52 @@ fn a_parked_variable_that_code_would_not_name_still_stops() {
         assert!(b.p.asm.contains(", 0\n"), "case {k}: {}", b.p.asm);
     }
 }
+
+/// In a memory-only module (`msize > 0`, no `park`/`wake` statements, so
+/// `layout.stops()` holds while `layout.parks()` is false), `recant-smt`'s
+/// simulation certificate still quantifies over free park flags on every
+/// resident variable. A multi-term update (`d += a + (b + c)`) must therefore
+/// emit `XORI v, 0` stop checks before mutating `d` so a pre-parked operand
+/// traps with `TPark` before `d` changes, forward and backward.
+#[test]
+fn memory_only_multi_term_update_stops_before_effect_on_parked_operand() {
+    let src = "a b c d\nprocedure main\n  d += a + (b + c);\n  a <=> m[0]";
+    let m = module("mem_only_multi_term", src);
+    let b: Built = build("mem_only_multi_term", &m, 1);
+    assert!(b.p.uses_memory());
+    assert!(!b.p.layout.parks());
+    assert!(b.p.asm.contains("XORI "), "{}", b.p.asm);
+
+    let mut s = State::flat(4, &[7, 11, 13, 19, 0]).expect("a store");
+    s.vars[1].park = Some(false); // `b` parked at entry (free park flag)
+    assert_eq!(b.agrees(&s, Dir::Forward), Err(Stop::Parked));
+
+    // Backward enters through `a <=> m[0]` (which does not touch `b`) and then
+    // hits `d += a + (b + c)` in reverse: `b` must trap before `d` is mutated.
+    assert_eq!(b.agrees(&s, Dir::Backward), Err(Stop::Parked));
+
+    // Explicitly verify the target `d` itself was not mutated before `TPark`
+    // (`effect::kept` skips `before.writes`, which includes `d`).
+    let recant_backend::regs::Home::Reg(d_reg) = b.p.layout.home(3) else {
+        panic!("d must live in a register");
+    };
+    for dir in [
+        recant_emu::machine::Dir::Forward,
+        recant_emu::machine::Dir::Backward,
+    ] {
+        let res = recant_emu::step::run(
+            super::LIMIT,
+            recant_emu::machine::Res::Run(b.machine(&s, dir)),
+        );
+        let recant_emu::machine::Res::Stop(trap, at) = res else {
+            panic!("expected TPark stop in {dir:?}");
+        };
+        assert_eq!(trap, Trap::TPark, "{dir:?}");
+        assert_eq!(
+            at.reg(d_reg),
+            19,
+            "{dir:?}: target d mutated before TPark on parked operand b:\n{}",
+            b.p.asm
+        );
+    }
+}

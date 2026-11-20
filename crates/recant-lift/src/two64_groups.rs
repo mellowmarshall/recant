@@ -142,6 +142,14 @@ pub(crate) fn sub(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
     g.done()
 }
 
+/// `and i64 a, b`.
+pub(crate) fn and(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("lo", Bin::And, a.lo(), b.lo());
+    g.bin("hi", Bin::And, a.hi(), b.hi());
+    g.done()
+}
+
 /// `shl i64 a, k` for `1 <= k <= 31`.
 pub(crate) fn shl(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
     let mut g = G::new(v);
@@ -149,6 +157,16 @@ pub(crate) fn shl(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
     g.bin("t1", Bin::Shl, a.hi(), Operand::Const(k));
     g.bin("t2", Bin::Lshr, a.lo(), Operand::Const(32 - k));
     g.bin("hi", Bin::Or, g.l("t1"), g.l("t2"));
+    g.done()
+}
+
+/// `lshr i64 a, k` for `1 <= k <= 31`.
+pub(crate) fn lshr(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("t1", Bin::Lshr, a.lo(), Operand::Const(k));
+    g.bin("t2", Bin::Shl, a.hi(), Operand::Const(32 - k));
+    g.bin("lo", Bin::Or, g.l("t1"), g.l("t2"));
+    g.bin("hi", Bin::Lshr, a.hi(), Operand::Const(k));
     g.done()
 }
 

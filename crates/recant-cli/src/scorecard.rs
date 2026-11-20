@@ -143,14 +143,26 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("sha256", false)],
         entry: EntryTarget::Path("recant_workloads::sha256::compress"),
-        kernels: &[],
+        kernels: &[
+            KernelSpec {
+                target: EntryTarget::Path("recant_workloads::sha256::round"),
+                whole_baseline_row: None,
+            },
+            KernelSpec {
+                target: EntryTarget::Path("recant_workloads::sha256::schedule_step"),
+                whole_baseline_row: None,
+            },
+        ],
     },
     WorkloadSpec {
         name: "poly1305",
         domain: "Crypto",
         baseline_rows: &[("poly1305", false)],
         entry: EntryTarget::Path("recant_workloads::poly1305::mac"),
-        kernels: &[],
+        kernels: &[KernelSpec {
+            target: EntryTarget::Path("recant_workloads::poly1305::carry"),
+            whole_baseline_row: None,
+        }],
     },
     WorkloadSpec {
         name: "crc32",
@@ -221,7 +233,20 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("wavelet_d4", false), ("wavelet_haar", false)],
         entry: EntryTarget::Path("recant_workloads::wavelet::d4_forward_int"),
-        kernels: &[],
+        kernels: &[
+            KernelSpec {
+                target: EntryTarget::Path("recant_workloads::wavelet::haar_step_int"),
+                whole_baseline_row: None,
+            },
+            KernelSpec {
+                target: EntryTarget::Path("recant_workloads::wavelet::d4_step1_int"),
+                whole_baseline_row: None,
+            },
+            KernelSpec {
+                target: EntryTarget::Path("recant_workloads::wavelet::d4_predict_int"),
+                whole_baseline_row: None,
+            },
+        ],
     },
     WorkloadSpec {
         name: "ekf_q16",

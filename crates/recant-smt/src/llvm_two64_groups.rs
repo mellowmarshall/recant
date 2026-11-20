@@ -164,11 +164,21 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
                     g.bin("t3", "sub", ah, bh);
                     g.bin("hi", "sub", g.at("t3"), g.at("t2"));
                 }
+                ("and", _) => {
+                    g.bin("lo", "and", al, bl);
+                    g.bin("hi", "and", ah, bh);
+                }
                 ("shl", Arg::Int(k @ 1..=31)) => {
                     g.bin("lo", "shl", al.clone(), Arg::Int(*k));
                     g.bin("t1", "shl", ah, Arg::Int(*k));
                     g.bin("t2", "lshr", al, Arg::Int(32 - *k));
                     g.bin("hi", "or", g.at("t1"), g.at("t2"));
+                }
+                ("lshr", Arg::Int(k @ 1..=31)) => {
+                    g.bin("t1", "lshr", al, Arg::Int(*k));
+                    g.bin("t2", "shl", ah.clone(), Arg::Int(32 - *k));
+                    g.bin("lo", "or", g.at("t1"), g.at("t2"));
+                    g.bin("hi", "lshr", ah, Arg::Int(*k));
                 }
                 ("ashr", Arg::Int(k @ 1..=31)) => g.shr(("t1", "t2"), al, ah, *k),
                 ("ashr", Arg::Int(63)) => crate::llvm_two64_div::sign(&mut g, ah),

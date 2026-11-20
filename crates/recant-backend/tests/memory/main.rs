@@ -243,7 +243,7 @@ fn memory_example_sizes() {
         ("burn.rc", 32, 0),
         ("call_memory.rc", 62, 3),
         ("call_park.rc", 13, 0),
-        ("memory_xor.rc", 13, 0),
+        ("memory_xor.rc", 15, 0),
         ("park_cross.rc", 3, 0),
         ("park_stops.rc", 3, 0),
         ("park_wake.rc", 6, 0),

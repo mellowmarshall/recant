@@ -199,6 +199,6 @@ fn near_misses_of_the_two_word_form_are_refused() {
         }
         n += 1;
     }
-    assert_eq!(n, 13);
+    assert_eq!(n, 14);
     assert!(recant_lift::two64::read(dsp_ir(), path).is_ok());
 }

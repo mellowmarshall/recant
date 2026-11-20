@@ -17,6 +17,34 @@ const H0: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 
+/// One message-schedule expansion step (FIPS 180-4 §6.2.2):
+/// `w[t] = w[t-16] + σ0(w[t-15]) + w[t-7] + σ1(w[t-2])`.
+pub fn schedule_step(w16: u32, w15: u32, w7: u32, w2: u32) -> u32 {
+    let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+    let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+    w16.wrapping_add(s0).wrapping_add(w7).wrapping_add(s1)
+}
+
+/// One SHA-256 compression round on the 8-word working state
+/// `[a, b, c, d, e, f, g, h]` with pre-added `kw = K[t].wrapping_add(w[t])`.
+pub fn round(state: &mut [u32; 8], kw: u32) {
+    let [a, b, c, d, e, f, g, hh] = *state;
+    let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+    let ch = (e & f) ^ (!e & g);
+    let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(kw);
+    let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+    let maj = (a & b) ^ (a & c) ^ (b & c);
+    let t2 = s0.wrapping_add(maj);
+    state[7] = g;
+    state[6] = f;
+    state[5] = e;
+    state[4] = d.wrapping_add(t1);
+    state[3] = c;
+    state[2] = b;
+    state[1] = a;
+    state[0] = t1.wrapping_add(t2);
+}
+
 /// The compression function on one 64-byte block.
 pub fn compress(h: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
@@ -24,35 +52,13 @@ pub fn compress(h: &mut [u32; 8], block: &[u8; 64]) {
         w[t] = u32::from_be_bytes(block[4 * t..4 * t + 4].try_into().expect("4 bytes"));
     }
     for t in 16..64 {
-        let s0 = w[t - 15].rotate_right(7) ^ w[t - 15].rotate_right(18) ^ (w[t - 15] >> 3);
-        let s1 = w[t - 2].rotate_right(17) ^ w[t - 2].rotate_right(19) ^ (w[t - 2] >> 10);
-        w[t] = w[t - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[t - 7])
-            .wrapping_add(s1);
+        w[t] = schedule_step(w[t - 16], w[t - 15], w[t - 7], w[t - 2]);
     }
-    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
+    let mut state = *h;
     for t in 0..64 {
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let ch = (e & f) ^ (!e & g);
-        let t1 = hh
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(K[t])
-            .wrapping_add(w[t]);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let maj = (a & b) ^ (a & c) ^ (b & c);
-        let t2 = s0.wrapping_add(maj);
-        hh = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(t1);
-        d = c;
-        c = b;
-        b = a;
-        a = t1.wrapping_add(t2);
+        round(&mut state, K[t].wrapping_add(w[t]));
     }
-    for (x, y) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+    for (x, y) in h.iter_mut().zip(state) {
         *x = x.wrapping_add(y);
     }
 }

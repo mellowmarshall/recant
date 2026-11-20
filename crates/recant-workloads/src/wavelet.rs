@@ -93,19 +93,22 @@ fn merge_int(e: &[i64], o: &[i64]) -> Vec<i32> {
         .collect()
 }
 
-/// Narrow coefficients to `i32`.
-fn narrow(v: Vec<i64>) -> Vec<i32> {
-    v.into_iter()
-        .map(|c| i32::try_from(c).expect("coefficient fits i32"))
-        .collect()
+/// One pair step of the integer Haar (S-transform) lifting analysis:
+/// `d = even - odd`, `s = odd + ⌊d / 2⌋` (wrapping on full `i32`; exact for
+/// `|even|, |odd| ≤ MAX_INT_INPUT`).
+pub fn haar_step_int(even: i32, odd: i32) -> (i32, i32) {
+    let d = even.wrapping_sub(odd);
+    let s = odd.wrapping_add(d >> 1);
+    (s, d)
 }
 
 /// Integer Haar (S-transform) analysis: (approximation s, detail d).
 pub fn haar_forward_int(x: &[i32]) -> (Vec<i32>, Vec<i32>) {
     let (e, o) = split_int(x, 2);
-    let d: Vec<i64> = e.iter().zip(&o).map(|(a, b)| a - b).collect();
-    let s = o.iter().zip(&d).map(|(b, dd)| b + (dd >> 1)).collect();
-    (narrow(s), narrow(d))
+    e.iter()
+        .zip(&o)
+        .map(|(&a, &b)| haar_step_int(a as i32, b as i32))
+        .unzip()
 }
 
 /// Integer Haar (S-transform) synthesis, the exact inverse of
@@ -123,7 +126,21 @@ pub fn haar_inverse_int(s: &[i32], d: &[i32]) -> Vec<i32> {
 
 /// P(v) = ⌊(v + 2^15)/2^16⌋.
 fn p16(v: i64) -> i64 {
-    (v + (1 << 15)) >> 16
+    v.wrapping_add(1 << 15) >> 16
+}
+
+/// First integer D4 lifting step on one `(even, odd)` sample pair:
+/// `s1 = even + P(K3 · odd)` (exact for `|even|, |odd| ≤ MAX_INT_INPUT`).
+pub fn d4_step1_int(even: i32, odd: i32) -> i32 {
+    i64::from(even).wrapping_add(p16(K3.wrapping_mul(i64::from(odd)))) as i32
+}
+
+/// Predict term of the second integer D4 lifting step:
+/// `P(KA · s_cur + KB · s_prev)` (exact for `|s_cur|, |s_prev| < 2^27`).
+pub fn d4_predict_int(s_cur: i32, s_prev: i32) -> i32 {
+    p16(KA
+        .wrapping_mul(i64::from(s_cur))
+        .wrapping_add(KB.wrapping_mul(i64::from(s_prev)))) as i32
 }
 
 /// The predict term of the second lifting step at index n.
@@ -136,10 +153,18 @@ fn d4_predict_term(s1: &[i64], n: usize) -> i64 {
 pub fn d4_forward_int(x: &[i32]) -> (Vec<i32>, Vec<i32>) {
     let (e, o) = split_int(x, 4);
     let h = e.len();
-    let s1: Vec<i64> = e.iter().zip(&o).map(|(a, b)| a + p16(K3 * b)).collect();
-    let d1: Vec<i64> = (0..h).map(|n| o[n] - d4_predict_term(&s1, n)).collect();
-    let s2 = (0..h).map(|n| s1[n] - d1[(n + 1) % h]).collect();
-    (narrow(s2), narrow(d1))
+    let s1: Vec<i32> = e
+        .iter()
+        .zip(&o)
+        .map(|(&a, &b)| d4_step1_int(a as i32, b as i32))
+        .collect();
+    let d1: Vec<i32> = (0..h)
+        .map(|n| (o[n] as i32).wrapping_sub(d4_predict_int(s1[n], s1[(n + h - 1) % h])))
+        .collect();
+    let s2: Vec<i32> = (0..h)
+        .map(|n| s1[n].wrapping_sub(d1[(n + 1) % h]))
+        .collect();
+    (s2, d1)
 }
 
 /// Integer D4 lifting synthesis, the exact inverse of [`d4_forward_int`].

@@ -43,7 +43,7 @@ use crate::two64_groups::{self as g, Wide};
 use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is.
-const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `shl` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
+const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `shl` by 1 to 31, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -181,7 +181,9 @@ impl Reader {
         };
         let narrow = |t: &str, w: u32| self.operand(line, t.split_whitespace().last(), w);
         let groups = match op {
-            "add" | "sub" | "mul" | "shl" | "ashr" | "sdiv" | "srem" if ty(rest) == Some("i64") => {
+            "add" | "sub" | "mul" | "and" | "shl" | "lshr" | "ashr" | "sdiv" | "srem"
+                if ty(rest) == Some("i64") =>
+            {
                 let [a, c] = parts(rest)[..] else {
                     return Err(refuse(op));
                 };
@@ -190,7 +192,9 @@ impl Reader {
                     ("add", _) => g::add(name, &a, &c),
                     ("sub", _) => g::sub(name, &a, &c),
                     ("mul", _) => g::mul(name, &a, &c),
+                    ("and", _) => g::and(name, &a, &c),
                     ("shl", Wide::Const(k @ 1..=31)) => g::shl(name, &a, *k as u32),
+                    ("lshr", Wide::Const(k @ 1..=31)) => g::lshr(name, &a, *k as u32),
                     ("ashr", Wide::Const(k @ 1..=31)) => g::ashr(name, &a, *k as u32),
                     ("ashr", Wide::Const(63)) => crate::two64_div::sign(name, &a),
                     ("sdiv" | "srem", Wide::Const(d)) if crate::two64_div::divisor(*d) => {

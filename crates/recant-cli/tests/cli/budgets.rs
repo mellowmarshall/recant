@@ -81,8 +81,8 @@ fn every_heavy_test_has_its_budget_within_its_tier() {
         let found = named(name);
         assert_eq!(found.len(), 1, "{name}: one test of this name: {found:#?}");
         let t = found[0];
-        let k = tier(t, &filter).filter(|k| *k > 0);
-        let k = k.unwrap_or_else(|| panic!("{name}: a budget on a test in no timed tier"));
+        let k = tier(t, &filter).filter(|k| *k == 1 || *k == 2);
+        let k = k.unwrap_or_else(|| panic!("{name}: a budget on a test outside Tier 1/2"));
         assert_eq!(
             first_line(&t.at),
             START,

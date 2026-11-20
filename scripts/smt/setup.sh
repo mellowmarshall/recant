@@ -40,7 +40,12 @@ dest=$T/z3-$version
 if ! { [ -f "$dest/bin/z3" ] && echo "$binsum  $dest/bin/z3" | sha256sum -c --quiet - >/dev/null 2>&1; }; then
   tmp=$(mktemp -d "$T/dl/z3.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
-  unzip -q "$zip" -d "$tmp"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$zip" -d "$tmp"
+  else
+    python3 -m zipfile -e "$zip" "$tmp"
+    chmod +x "$tmp/$name/bin/z3"
+  fi
   echo "$binsum  $tmp/$name/bin/z3" | sha256sum -c --quiet -
   rm -rf "$dest"
   mv "$tmp/$name" "$dest"

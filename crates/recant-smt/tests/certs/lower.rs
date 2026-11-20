@@ -682,7 +682,7 @@ fn bend_runs(t: &CoreTerms, starts: &[Vec<u32>], tag: &str) -> Vec<Run> {
 /// 2's outcomes, forward and backward; and its `lower` and `lower-sim`
 /// certificates are proved.
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh) and Bend 2"]
+#[ignore = "needs Bend 2 and Z3 (scripts/smt/setup.sh)"]
 fn shifts_of_32_and_more_agree_with_bend_and_are_certified() {
     let (t, m) = words_program();
     let core = core_terms::read(&t).expect("read");
@@ -782,7 +782,7 @@ fn drop_between_calls(p: &mut Proc) -> bool {
 /// any call of the procedure would hide it; `lower-sim` refutes both, and
 /// the interpreter and Bend 2 show both programs wrong.
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh) and Bend 2"]
+#[ignore = "needs Bend 2 and Z3 (scripts/smt/setup.sh)"]
 fn a_call_given_the_wrong_words_is_refuted() {
     let (ex, target, _) = example("dot_product.rc", "main");
     let mut m = ex.module.clone();

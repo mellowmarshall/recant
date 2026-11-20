@@ -563,7 +563,7 @@ of the entry's header (the checker version
 SHA-256 from `scripts/smt/z3.pin`, and the limit) and the exact query
 text. An entry is used only when its header and its query are exactly
 the ones asked for. The cache is bounded by `cert_cache::MAX_BYTES`
-(4 GiB, #170, #218): the first `Cache::store` of a process removes the least
+(8 GiB, #170, #218, #557): the first `Cache::store` of a process removes the least
 recently used entries (a use touches an entry) down to 3/4 of it when it
 is past it; a removed entry costs a solver run, never an answer. The
 bound counts entries only, not the temporary files a writer leaves for an
@@ -1823,12 +1823,13 @@ folding is not a rule: it is `recant_mir::eval` itself.
 `tests/certs` is one test binary. Routine `cargo test` runs the tests
 that need no solver. The `#[ignore]` ones are the tests that run the
 solver, and the Tier 2 ones, which need no solver but are too slow for
-Tier 1 (scripts/ship/tiers.md). The solver suite's command is stated in
-scripts/ship/tiers.md (the opt-in set); run it once `scripts/smt/setup.sh`
-has fetched Z3 (add `--nocapture` to see each claim's verdict). The
-`tier2_` ones run in Tier 2. Two `lower` tests also run Bend 2
-(`recant_syntax::corebend` says where it looks), and so does a refuted
-`lower` certificate, to find a start that confirms it.
+Tier 1 (scripts/ship/tiers.md). Every `#[ignore = "needs Z3..."]` test
+runs in CI Tier 3 (`scripts/ship/tier3-solver.sh`, #557) once
+`scripts/smt/setup.sh` has fetched Z3 (add `--nocapture` to see each
+claim's verdict). The `tier2_` ones run in Tier 2. Two `lower` tests also
+run Bend 2 (`needs Bend 2 and Z3`, opt-in; `recant_syntax::corebend` says
+where it looks), and so does a refuted `lower` certificate, to find a
+start that confirms it.
 
 - `refused` (no solver): every procedure of spec/lang/examples encodes, or
   is refused for a loop or for recursion exactly when its source syntax

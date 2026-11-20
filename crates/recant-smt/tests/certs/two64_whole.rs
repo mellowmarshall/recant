@@ -117,8 +117,8 @@ fn parts_are_the_claim(cert: &Certificate, terms: &[String]) -> usize {
 }
 
 /// The parts of both whole runs of both copies are their claims (module
-/// doc): `lift` 57 parts, `invert` 110 parts in 4 cases (440); each case
-/// term is a branch guard on every path of its run. Light: 0.2 s.
+/// doc): `lift` 26 parts, `invert` 48 parts in 4 cases (192, since #656);
+/// each case term is a branch guard on every path of its run. Light: 0.2 s.
 #[test]
 fn the_parts_of_the_whole_runs_are_their_claims() {
     for path in PATHS {
@@ -272,35 +272,36 @@ fn the_whole_runs_prove_by_parts_and_their_near_misses_are_refuted() {
 
 /// With Z3: an undecided case leaves the claim undecided, named by its
 /// part and its case (#500 review): the product's `invert` by its parts in
-/// cases at rlimit 1,000,000, where the hardest case needs 18,922,040, in
-/// a cache of its own (removed after). Every check is decided.
+/// cases (1 premise + 192 cases since #656) at rlimit 1,000 (1,000,000 and
+/// even 10,000 now prove every case since #656), in a cache of its own
+/// (removed after). Every check is decided.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_undecided_case_leaves_the_claim_undecided() {
     let (inv, cases) = invert(PATHS[0]);
     let dir = std::env::temp_dir().join(format!("recant-cases-{}", std::process::id()));
     let cache = Cache::at(&dir, &solver::pin());
-    let got = cert_split::prove_by_cases_in(&z3(), &cache, &inv, &cases, 1_000_000);
+    let got = cert_split::prove_by_cases_in(&z3(), &cache, &inv, &cases, 1_000);
     std::fs::remove_dir_all(&dir).expect("the cache removed");
     let (v, checks) = got.expect("decided");
-    assert_eq!(checks.len(), 441, "the premises and every case decided");
+    assert_eq!(checks.len(), 193, "the premises and every case decided");
     let Outcome::Unknown(why) = &v.outcome else {
         panic!("{:?}", v.outcome);
     };
     assert!(why.starts_with("part 3 case 0: "), "{why}");
 }
 
-/// Opt-in (each run spends the attempt limit in both forms, about 3 min):
-/// as one query, each whole run of the `kernels::quant` copy is
-/// undecided at the attempt limit (`invert` also by its parts without the
-/// cases, measured by hand: 8 parts undecided in both forms).
+/// Whole-run single-query behavior of the `kernels::quant` copy: since #656
+/// shrank `lift` from 57 to 26 parts, `lift` now proves as a single query at
+/// the attempt limit, while `invert` remains undecided as one query and must
+/// still run by parts in cases (`BY_PARTS`).
 #[test]
 #[ignore = "needs Z3 (opt-in: the solver suite skips opt_in_), about 3 min"]
 fn opt_in_the_whole_runs_are_undecided_as_one_query() {
     let z3 = z3();
     let one = |c: &Certificate| cert::prove(&z3, c).expect("z3").outcome;
     let v = one(&lift(ir::ir_host(), PATHS[0]));
-    assert!(matches!(v, Outcome::Unknown(_)), "lift: {v:?}");
+    assert_eq!(v, Outcome::Proved, "lift: {v:?}");
     let v = one(&invert(PATHS[0]).0);
     assert!(matches!(v, Outcome::Unknown(_)), "invert: {v:?}");
 }

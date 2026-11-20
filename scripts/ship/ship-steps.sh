@@ -5,9 +5,9 @@
 #
 #   ship-steps.sh body BODYFILE   refuse a body with no Closes #N, and a
 #                                 branch whose PR already merged
-#   ship-steps.sh ci              cargo fmt check, cargo test (Tier 1), the
-#                                 Tier 2 tests, then playbook check --ship
-#                                 (the tiers: scripts/ship/tiers.md)
+#   ship-steps.sh ci              cargo fmt check, cargo test (Tier 1), Tier 2,
+#                                 Tier 3 (Z3 solver suite), then playbook check
+#                                 --ship (the tiers: scripts/ship/tiers.md)
 #   ship-steps.sh merge PR        squash-merge the gated head: 0 merged,
 #                                 75 the base moved, 76 transient
 set -u
@@ -24,7 +24,7 @@ body() { # BODYFILE
 }
 
 ci() {
-  local rc
+  local rc tools
   cargo fmt --all --check || return $?
   # Long suites run through runlog (PLAYBOOK §1.1): the full output goes to
   # /data/Dev/runs/<repo>/ and a summary of cargo's test results prints here.
@@ -40,6 +40,14 @@ ci() {
     { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 1 reached its 300 s hang guard (timeout)"; return "$rc"; }
   runlog --name tier2 -- timeout 900 cargo test --workspace --locked -- --ignored tier2_ ||
     { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 2 reached its 900 s hang guard (timeout)"; return "$rc"; }
+  # Tier 3: the solver certificate suite (#557), on x86_64 CI hosts
+  # (ship_ci_arch=x86_64, ship_ci_path=recant-tools). Bounded by Z3's
+  # deterministic rlimit; the 3600 s timeout is a hang guard covering a cold
+  # cache (~27 min cold, ~6 min warm on 7C56).
+  tools="${SHIP_QUEUE_DATA_ROOT:-/data/Dev}/recant-tools"
+  RECANT_TOOLS="$tools" bash scripts/smt/setup.sh >/dev/null || return $?
+  runlog --name tier3 -- timeout 3600 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh ||
+    { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 3 reached its 3600 s hang guard (timeout)"; return "$rc"; }
   playbook check --ship
 }
 

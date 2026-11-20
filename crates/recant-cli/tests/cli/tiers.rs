@@ -1,9 +1,11 @@
 //! The workspace's test tiers (scripts/ship/tiers.md): every `#[ignore]`
-//! test of every crate is a Tier 2 test, which the ship step runs, or is
-//! in the declared opt-in set [`OPT_IN`]; no ignored test is left with no
-//! trigger. Read from the sources and from the ship step itself, so the
-//! Tier 2 set is never written down twice. It also checks both ship
-//! steps' hang guards (the `timeout` of the Tier 1 and Tier 2 lines).
+//! test of every crate is a Tier 2 test (`tier2`), a Tier 3 solver test
+//! (`needs Z3`, run by `scripts/ship/tier3-solver.sh`), or in the declared
+//! opt-in set [`OPT_IN`]; no ignored test is left with no trigger. Read from
+//! the sources and from the ship steps themselves, so no tier set is written
+//! down twice. Also checks all three hang guards (`timeout` of Tier 1, Tier 2,
+//! and Tier 3) and verifies exact bijection between Tier 3 tests and
+//! `scripts/ship/tier3-solver.sh`.
 
 use std::path::{Path, PathBuf};
 
@@ -11,12 +13,8 @@ use std::path::{Path, PathBuf};
 /// the tests that no ship step runs, each with why.
 const OPT_IN: &[(&str, &str)] = &[
     (
-        "needs Z3",
-        "the solver certificate suite: opt-in until #160 makes it a Tier 3 step",
-    ),
-    (
         "audit:",
-        "the audit run of the certificate cache (#160): every kept answer run again, by hand after a solver run",
+        "the audit run of the certificate cache (#160) and undecided/whole-compile audits: run by hand",
     ),
     (
         "needs Bend 2",
@@ -60,8 +58,16 @@ const HANG_GUARD_SECS: u32 = 900;
 /// target (§15, #379), never the tier's bound.
 const TIER1_HANG_GUARD_SECS: u32 = 300;
 
+/// The Tier 3 solver step's `timeout`: a hang guard covering a cold Z3 cache
+/// (~27 min cold, ~6 min warm on 7C56; #557), never the tier's bound (which is
+/// Z3's deterministic `rlimit`).
+const TIER3_HANG_GUARD_SECS: u32 = 3600;
+
 /// The ignore reason of every Tier 2 test.
 const TIER2: &str = "tier2";
+
+/// The ignore-reason prefix of every Tier 3 solver test (#557).
+const TIER3_PREFIX: &str = "needs Z3";
 
 /// The workspace root.
 pub(crate) fn root() -> PathBuf {
@@ -69,11 +75,14 @@ pub(crate) fn root() -> PathBuf {
 }
 
 /// The ship step that runs Tier 2: its name filter and its `timeout` in
-/// seconds, from the `--ignored` line of `ci()` in ship-steps.sh.
+/// seconds, from the `--name tier2 ` line of `ci()` in ship-steps.sh.
 pub(crate) fn tier2_step() -> (String, u32) {
     let path = root().join("scripts/ship/ship-steps.sh");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-    let lines: Vec<&str> = text.lines().filter(|l| l.contains("--ignored")).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("--name tier2 "))
+        .collect();
     assert_eq!(lines.len(), 1, "one Tier 2 line in {path:?}: {lines:?}");
     let words: Vec<&str> = lines[0].split_whitespace().collect();
     let after = |w: &str| {
@@ -86,22 +95,22 @@ pub(crate) fn tier2_step() -> (String, u32) {
     (after("--ignored"), secs)
 }
 
-/// The `timeout` in seconds of the ship step that runs Tier 1, the
-/// `--name tier1` line of `ci()` in ship-steps.sh.
-fn tier1_guard() -> u32 {
+/// The `timeout` in seconds of the named ship step (`--name <name> `) in
+/// `ci()` of `scripts/ship/ship-steps.sh`.
+fn named_step_guard(step: &str) -> (String, u32) {
     let path = root().join("scripts/ship/ship-steps.sh");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|l| l.contains("--name tier1 "))
-        .collect();
-    assert_eq!(lines.len(), 1, "one Tier 1 line in {path:?}: {lines:?}");
+    let marker = format!("--name {step} ");
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains(&marker)).collect();
+    assert_eq!(lines.len(), 1, "one {step} line in {path:?}: {lines:?}");
     let words: Vec<&str> = lines[0].split_whitespace().collect();
     let at = words.iter().position(|w| *w == "timeout");
-    at.and_then(|i| words.get(i + 1))
-        .unwrap_or_else(|| panic!("no timeout on the Tier 1 line {:?}", lines[0]))
+    let secs = at
+        .and_then(|i| words.get(i + 1))
+        .unwrap_or_else(|| panic!("no timeout on the {step} line {:?}", lines[0]))
         .parse()
-        .expect("timeout seconds")
+        .expect("timeout seconds");
+    (lines[0].to_string(), secs)
 }
 
 /// A `#[test]` function: where it is, its name, and its ignore reason
@@ -142,8 +151,6 @@ fn tests_of(file: &str, text: &str) -> Vec<Test> {
     for (i, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.starts_with("#[") {
-            // the forms read here, and no other: an ignore or a test in
-            // any other attribute (`cfg_attr`, two on a line) stops it
             let known = line == "#[test]" || line.starts_with("#[ignore");
             assert!(
                 known || !line.contains("ignore") && !line.contains("test]"),
@@ -203,11 +210,9 @@ pub(crate) fn tests() -> Vec<Test> {
     out
 }
 
-/// The tier of a test: 1, 2, or 0 for opt-in; `None` when it is
-/// ignored but neither Tier 2 nor opt-in, or matched by the Tier 2
-/// `filter` but not a Tier 2 test (a lost ignore runs it in Tier 1 too).
-/// libtest matches the filter anywhere in a test's path, so a test whose
-/// name or file has it is matched; a Tier 2 test's name starts with it.
+/// The tier of a test: 1, 2, 3 (Z3 solver suite), or 0 for opt-in; `None`
+/// when it is ignored with an undeclared reason or mis-named against the Tier 2
+/// filter.
 pub(crate) fn tier(t: &Test, filter: &str) -> Option<u8> {
     let file = t.at.rsplit_once(':').map_or(t.at.as_str(), |(f, _)| f);
     let matched = t.name.contains(filter) || file.contains(filter);
@@ -218,31 +223,209 @@ pub(crate) fn tier(t: &Test, filter: &str) -> Option<u8> {
     match (&t.ignore, named) {
         (None, false) => Some(1),
         (Some(Some(r)), true) if r == TIER2 => Some(2),
+        (Some(Some(r)), false) if r.starts_with(TIER3_PREFIX) => Some(3),
         (Some(Some(r)), false) if OPT_IN.iter().any(|(p, _)| r.starts_with(p)) => Some(0),
         _ => None,
     }
 }
 
-/// Every ignored test is a Tier 2 test (named with the ship step's
-/// filter and ignored as [`TIER2`]) or is in [`OPT_IN`]; every test named
-/// with the filter is a Tier 2 test; and the steps' `timeout`s are the hang
-/// guards [`HANG_GUARD_SECS`] and [`TIER1_HANG_GUARD_SECS`], not the tiers'
-/// bounds (the tiers are bounded by deterministic work, scripts/ship/tiers.md).
+/// Parsed `cargo test` invocation in `scripts/ship/tier3-solver.sh`.
+#[derive(Debug)]
+struct Tier3Cmd {
+    pkg: String,
+    target: String,
+    exact: bool,
+    filters: Vec<String>,
+    skips: Vec<String>,
+}
+
+/// Parses `cargo test` lines (joining trailing `\` continuations) from `text`.
+fn parse_tier3_cmds(text: &str) -> Vec<Tier3Cmd> {
+    let mut logical = Vec::new();
+    let mut cur = String::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(prefix) = line.strip_suffix('\\') {
+            cur.push_str(prefix);
+            cur.push(' ');
+        } else {
+            cur.push_str(line);
+            logical.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        logical.push(cur);
+    }
+    let mut out = Vec::new();
+    for line in logical {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.len() < 2 || words[0] != "cargo" || words[1] != "test" {
+            continue;
+        }
+        let sep = words
+            .iter()
+            .position(|&w| w == "--")
+            .unwrap_or_else(|| panic!("Tier 3 cargo test missing `--`: {line}"));
+        let (cargo_args, libtest_args) = (&words[2..sep], &words[sep + 1..]);
+        let arg_after = |flag: &str| {
+            cargo_args
+                .iter()
+                .position(|&w| w == flag)
+                .and_then(|i| cargo_args.get(i + 1))
+                .unwrap_or_else(|| panic!("Tier 3 cargo test missing `{flag}`: {line}"))
+                .to_string()
+        };
+        assert!(
+            libtest_args.contains(&"--ignored"),
+            "Tier 3 cargo test must pass --ignored: {line}"
+        );
+        let mut exact = false;
+        let mut filters = Vec::new();
+        let mut skips = Vec::new();
+        let mut i = 0;
+        while i < libtest_args.len() {
+            match libtest_args[i] {
+                "--ignored" => i += 1,
+                "--exact" => {
+                    exact = true;
+                    i += 1;
+                }
+                "--skip" => {
+                    skips.push(
+                        libtest_args
+                            .get(i + 1)
+                            .unwrap_or_else(|| panic!("dangling --skip in {line}"))
+                            .to_string(),
+                    );
+                    i += 2;
+                }
+                "--test-threads" => i += 2,
+                w if w.starts_with("--test-threads=") => i += 1,
+                w if w.starts_with('-') => panic!("unread Tier 3 libtest flag `{w}` in {line}"),
+                w => {
+                    filters.push(w.to_string());
+                    i += 1;
+                }
+            }
+        }
+        out.push(Tier3Cmd {
+            pkg: arg_after("-p"),
+            target: arg_after("--test"),
+            exact,
+            filters,
+            skips,
+        });
+    }
+    out
+}
+
+/// Maps a test's file location (`<pkg>/tests/<target>.rs` or
+/// `<pkg>/tests/<target>/<mod>.rs`) to `(pkg, target, libtest_path)`.
+fn integration_key(t: &Test) -> Option<(String, String, String)> {
+    let file = t.at.rsplit_once(':').map_or(t.at.as_str(), |(f, _)| f);
+    let (pkg, rest) = file.split_once("/tests/")?;
+    let stem = rest.strip_suffix(".rs")?;
+    let (target, path) = match stem.split_once('/') {
+        Some((tgt, "main")) => (tgt, t.name.clone()),
+        Some((tgt, sub)) => {
+            let sub = sub.strip_suffix("/mod").unwrap_or(sub);
+            (tgt, format!("{}::{}", sub.replace('/', "::"), t.name))
+        }
+        None => (stem, t.name.clone()),
+    };
+    Some((pkg.to_string(), target.to_string(), path))
+}
+
+fn cmd_matches(cmd: &Tier3Cmd, pkg: &str, target: &str, path: &str) -> bool {
+    if cmd.pkg != pkg || cmd.target != target {
+        return false;
+    }
+    let included = if cmd.filters.is_empty() {
+        true
+    } else if cmd.exact {
+        cmd.filters.iter().any(|f| f == path)
+    } else {
+        cmd.filters.iter().any(|f| path.contains(f.as_str()))
+    };
+    let skipped = if cmd.exact {
+        cmd.skips.iter().any(|s| s == path)
+    } else {
+        cmd.skips.iter().any(|s| path.contains(s.as_str()))
+    };
+    included && !skipped
+}
+
+/// Every ignored test is Tier 2, Tier 3 (`needs Z3`), or in [`OPT_IN`]; every
+/// hang guard matches `ship-steps.sh`; and `scripts/ship/tier3-solver.sh`
+/// selects the exact set of Tier 3 tests across the workspace.
 #[test]
 fn every_ignored_test_has_a_tier() {
     let (filter, secs) = tier2_step();
     assert_eq!(secs, HANG_GUARD_SECS, "the Tier 2 hang guard");
     assert_eq!(
-        tier1_guard(),
+        named_step_guard("tier1").1,
         TIER1_HANG_GUARD_SECS,
         "the Tier 1 hang guard"
     );
+    let (tier3_line, tier3_secs) = named_step_guard("tier3");
+    assert_eq!(tier3_secs, TIER3_HANG_GUARD_SECS, "the Tier 3 hang guard");
+    assert!(
+        tier3_line.contains("scripts/ship/tier3-solver.sh"),
+        "Tier 3 line must run scripts/ship/tier3-solver.sh: {tier3_line}"
+    );
+
     let all = tests();
     let wrong: Vec<&Test> = all.iter().filter(|t| tier(t, &filter).is_none()).collect();
     assert!(
         wrong.is_empty(),
-        "tests in no tier (Tier 2 is {filter}*, ignored as {TIER2:?}; or OPT_IN): {wrong:#?}"
+        "tests in no tier (Tier 2 is {filter}*, ignored as {TIER2:?}; Tier 3 is {TIER3_PREFIX:?}; or OPT_IN): {wrong:#?}"
     );
+
+    let tier3_script = root().join("scripts/ship/tier3-solver.sh");
+    let tier3_text =
+        std::fs::read_to_string(&tier3_script).unwrap_or_else(|e| panic!("{tier3_script:?}: {e}"));
+    let cmds = parse_tier3_cmds(&tier3_text);
+    assert!(
+        !cmds.is_empty(),
+        "no cargo test commands in {tier3_script:?}"
+    );
+
+    let mut missing_from_tier3 = Vec::new();
+    let mut duplicate_in_tier3 = Vec::new();
+    let mut stray_in_tier3 = Vec::new();
+    for t in &all {
+        if t.ignore.is_none() {
+            continue;
+        }
+        let k = tier(t, &filter);
+        let key = integration_key(t);
+        let ran_count = key.as_ref().map_or(0, |(p, tgt, path)| {
+            cmds.iter().filter(|c| cmd_matches(c, p, tgt, path)).count()
+        });
+        if k == Some(3) && ran_count == 0 {
+            missing_from_tier3.push(format!("{} ({})", t.at, t.name));
+        } else if k == Some(3) && ran_count > 1 {
+            duplicate_in_tier3.push(format!("{} ({}, {ran_count}x)", t.at, t.name));
+        } else if k != Some(3) && ran_count > 0 {
+            stray_in_tier3.push(format!("{} ({}, tier {k:?})", t.at, t.name));
+        }
+    }
+    assert!(
+        missing_from_tier3.is_empty(),
+        "Tier 3 (`needs Z3`) tests missing from tier3-solver.sh: {missing_from_tier3:#?}"
+    );
+    assert!(
+        duplicate_in_tier3.is_empty(),
+        "Tier 3 (`needs Z3`) tests selected more than once by tier3-solver.sh: {duplicate_in_tier3:#?}"
+    );
+    assert!(
+        stray_in_tier3.is_empty(),
+        "non-Tier-3 ignored tests accidentally selected by tier3-solver.sh: {stray_in_tier3:#?}"
+    );
+
     let count = |k| all.iter().filter(|t| tier(t, &filter) == Some(k)).count();
     let tier2: Vec<&str> = all
         .iter()
@@ -250,24 +433,21 @@ fn every_ignored_test_has_a_tier() {
         .map(|t| t.name.as_str())
         .collect();
     println!(
-        "tiers: {} tests: Tier 1 {}, opt-in {}, Tier 2 {}: {tier2:?}",
+        "tiers: {} tests: Tier 1 {}, Tier 2 {}, Tier 3 {}, opt-in {}",
         all.len(),
         count(1),
+        tier2.len(),
+        count(3),
         count(0),
-        tier2.len()
     );
     assert!(!tier2.is_empty(), "no Tier 2 test");
+    assert!(count(3) > 0, "no Tier 3 test");
 }
 
-/// Near misses of the reading and of the tiers, on a source of its own:
-/// an ignore after a doc comment is read, a bare ignore and an undeclared
-/// reason are in no tier, nor is a Tier 2 reason on a test without the
-/// filter, nor a test with the filter that is not ignored, nor an opt-in
-/// test the filter matches. An `#[ignore]` on no `#[test]`, a `cfg_attr`
-/// ignore and two attributes on one line each stop the reading.
+/// Near misses of the reading and of the tiers.
 #[test]
 fn each_kind_of_miss_is_in_no_tier() {
-    let src = "/// a\n#[test]\n#[ignore = \"tier2\"]\nfn t2_a() {}\n\n#[test]\n#[ignore]\nfn b() {}\n#[test]\n#[ignore = \"slow\"]\nfn c() {}\n#[test]\nfn d() {}\n#[test]\n#[ignore = \"tier2\"]\nfn e() {}\n#[test]\nfn t2_f() {}\n#[test]\n#[ignore = \"needs Z3: x\"]\nfn g() {}\n#[test]\n#[ignore = \"needs Z3: x\"]\nfn check_t2_h() {}\n";
+    let src = "/// a\n#[test]\n#[ignore = \"tier2\"]\nfn t2_a() {}\n\n#[test]\n#[ignore]\nfn b() {}\n#[test]\n#[ignore = \"slow\"]\nfn c() {}\n#[test]\nfn d() {}\n#[test]\n#[ignore = \"tier2\"]\nfn e() {}\n#[test]\nfn t2_f() {}\n#[test]\n#[ignore = \"needs Z3: x\"]\nfn g() {}\n#[test]\n#[ignore = \"needs Z3: x\"]\nfn check_t2_h() {}\n#[test]\n#[ignore = \"needs Bend 2 and Z3\"]\nfn i() {}\n";
     let got: Vec<(String, Option<u8>)> = tests_of("x.rs", src)
         .iter()
         .map(|t| (t.name.clone(), tier(t, "t2_")))
@@ -279,8 +459,9 @@ fn each_kind_of_miss_is_in_no_tier() {
         ("d", Some(1)),
         ("e", None),
         ("t2_f", None),
-        ("g", Some(0)),
+        ("g", Some(3)),
         ("check_t2_h", None),
+        ("i", Some(0)),
     ];
     let want: Vec<(String, Option<u8>)> = want.iter().map(|(n, k)| (n.to_string(), *k)).collect();
     assert_eq!(got, want);

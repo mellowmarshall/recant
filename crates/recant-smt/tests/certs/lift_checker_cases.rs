@@ -326,7 +326,7 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
         let body = &mut l.program.procs[0].body;
         for i in 0..n {
             let StmtKind::Update {
-                op: UpdateOp::Xor,
+                op: UpdateOp::Xor | UpdateOp::Add,
                 x: t,
                 e,
             } = &body[i].kind
@@ -405,4 +405,80 @@ pub(super) fn check_wrong_precondition(all: &[(String, Func, Lifted)]) {
 #[test]
 fn a_rule_with_the_wrong_precondition_sample_is_refused() {
     check_wrong_precondition(&[phis()]);
+}
+
+#[test]
+fn near_misses_of_pure_fold_and_additive_ancilla_are_refused() {
+    const IR: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @pure_and_add(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %m = and i32 %a, 1
+  %p = mul i32 %a, %b
+  %s = add i32 %p, %b
+  %r = xor i32 %p, %a
+  %t = xor i32 %s, %r
+  %out = xor i32 %t, %m
+  ret i32 %out
+}
+"#;
+    let l = recant_lift::lift(IR, "pure_and_add").expect("lifts");
+    let f = llvm_ir::read(IR, "pure_and_add").expect("reads");
+    check(&f, &l).expect("as lifted passes structural check");
+    assert!(!l.values.contains_key("m"), "`%m` is pure-folded");
+
+    // 1. Fresh additive ancilla (`t += a * b`) altered to `t -= a * b` is refused.
+    let mut bad_sub = l.clone();
+    let p_var = bad_sub.values["p"].clone();
+    let n = bad_sub.program.procs[0].body.len() / 2;
+    let mut changed_sub = false;
+    for s in &mut bad_sub.program.procs[0].body[..n] {
+        if let StmtKind::Update { op, x, .. } = &mut s.kind
+            && x.text == p_var
+            && *op == UpdateOp::Add
+        {
+            *op = UpdateOp::Sub;
+            changed_sub = true;
+            break;
+        }
+    }
+    assert!(changed_sub, "found additive ancilla write for `%p`");
+    rebuild(&mut bad_sub);
+    bad_sub.module = recant_mir::lower::lower(&bad_sub.program).expect("lowers");
+    let e = check(&f, &bad_sub).expect_err("`t -= a * b` on fresh ancilla must be refused");
+    assert!(e.contains("not its rule mul's instance"), "{e}");
+
+    // 2. Updating `%a` in place before pure-folded `%m = and %a, 1` is consumed
+    //    must be refused (`was updated`).
+    const PIN_IR: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @pin_check(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %m = and i32 %a, 1
+  %s = add i32 %a, %b
+  %t = mul i32 %s, %b
+  %u = xor i32 %s, %t
+  %out = mul i32 %u, %m
+  ret i32 %out
+}
+"#;
+    let pl = recant_lift::lift(PIN_IR, "pin_check").expect("lifts");
+    let pf = llvm_ir::read(PIN_IR, "pin_check").expect("reads");
+    check(&pf, &pl).expect("pin_check passes");
+    let mut bad = pl.clone();
+    let pn = bad.program.procs[0].body.len() / 2;
+    let av = bad.program.vars[0].text.clone();
+    let bv = bad.program.vars[1].text.clone();
+    let sv = bad.values["s"].clone();
+    let mut pc = bad.program.procs[0].body[..pn].to_vec();
+    let si = pc
+        .iter()
+        .position(|st| matches!(&st.kind, StmtKind::Update { x, .. } if x.text == sv))
+        .expect("`%s` statement");
+    pc[si] = recant_lift::walk::update(UpdateOp::Add, &av, recant_lift::ops::var(&bv));
+    renamed(&mut pc[si + 1..], &sv, &av);
+    bad.program.procs[0].body.splice(..pn, pc);
+    bad.values.insert("s".into(), av);
+    rebuild(&mut bad);
+    bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
+    let e2 = check(&pf, &bad).expect_err("overwriting pure-pinned `%a` must be refused");
+    assert!(e2.contains("was updated"), "{e2}");
 }

@@ -50,16 +50,6 @@ fn loop_free(c: &recant_mir::wf::Checked) -> bool {
 const UNDECIDED_BACKEND: &[(&str, Claim, &str)] = &[
     (
         "lifted kernels::refused_wide",
-        Claim::BackendSim,
-        "[\"sat\", \"unknown\"] at the attempt limit, 128.3 s (cold, main e096f27, #556): the two-word product (#496), which the lift and invert claims prove only by their parts (support::BY_PARTS)",
-    ),
-    (
-        "lifted kernels::refused_wide",
-        Claim::BackendBackSim,
-        "[\"sat\", \"unknown\"] at the attempt limit, 171.6 s (cold, #556): the two-word product (#496), as its BackendSim",
-    ),
-    (
-        "lifted kernels::refused_wide",
         Claim::Backend,
         "[\"sat\", \"unknown\"] at the attempt limit, 150.7 s (cold, #556): the two-word product (#496), as its BackendSim",
     ),
@@ -67,16 +57,6 @@ const UNDECIDED_BACKEND: &[(&str, Claim, &str)] = &[
         "lifted kernels::refused_wide",
         Claim::BackendBack,
         "[\"sat\", \"unknown\"] at the attempt limit, 30.8 s (cold, #556): the two-word product (#496), as its BackendSim",
-    ),
-    (
-        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
-        Claim::BackendSim,
-        "[\"sat\", \"unknown\"] at the attempt limit, 122.6 s (cold, #556): the two-word product (#496), the same function as refused_wide not inlined",
-    ),
-    (
-        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
-        Claim::BackendBackSim,
-        "[\"sat\", \"unknown\"] at the attempt limit, 185.5 s (cold, #556): the two-word product (#496), as its BackendSim",
     ),
     (
         "lifted kernels::quant::saturating_rounding_doubling_high_mul",

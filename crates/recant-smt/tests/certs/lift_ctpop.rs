@@ -410,8 +410,12 @@ start:
   %r = tail call i32 @llvm.fshl.i32(i32 1, i32 0, i32 %n)
   %shift.s = icmp eq i32 %n, 0
   %s = shl i32 1, %n
-  %c = zext i1 %shift.r to i32
-  %d = zext i1 %shift.s to i32
+  %c1 = zext i1 %shift.r to i32
+  %c2 = select i1 %shift.r, i32 3, i32 5
+  %c = xor i32 %c1, %c2
+  %d1 = zext i1 %shift.s to i32
+  %d2 = select i1 %shift.s, i32 7, i32 9
+  %d = xor i32 %d1, %d2
   %t1 = add i32 %r, %s
   %t2 = xor i32 %t1, %c
   %out = xor i32 %t2, %d

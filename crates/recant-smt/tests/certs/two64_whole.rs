@@ -123,17 +123,17 @@ fn parts_are_the_claim(cert: &Certificate, terms: &[String]) -> usize {
 fn the_parts_of_the_whole_runs_are_their_claims() {
     for path in PATHS {
         let l = lift(ir::ir_host(), path);
-        assert_eq!(parts_are_the_claim(&l, &[]), 57, "{path}: lift");
+        assert_eq!(parts_are_the_claim(&l, &[]), 26, "{path}: lift");
         let (inv, cases) = invert(path);
         // the first branch guard of each direction's first run: the
         // forward run's, then (after both runs of the first direction)
         // the backward run's
-        assert_eq!(cases, ["g3", "g473"], "{path}: one case per direction");
+        assert_eq!(cases, ["g1", "g211"], "{path}: one case per direction");
         for t in &cases {
             let guard = format!("(define-fun {t} () Bool (and true ");
             assert!(inv.query.contains(&guard), "{path}: {t} is not a guard");
         }
-        assert_eq!(parts_are_the_claim(&inv, &cases), 440, "{path}: invert");
+        assert_eq!(parts_are_the_claim(&inv, &cases), 192, "{path}: invert");
     }
 }
 
@@ -147,12 +147,12 @@ fn the_parts_of_the_whole_runs_are_their_claims() {
 const MAINS_INVERT: [(&str, &str, usize); 3] = [
     (
         "kernels::ops_branches",
-        "1a89796462024830704fa60d79f5919b39594c8c0f877698a7e30ca89bd92baa",
+        "140e4443e83175f825552b47f259eadde84058ca8a7b69b5f009207e5d631879",
         2,
     ),
     (
         "kernels::ops_signed",
-        "2cd616cccdcc18fe7abff1255b0625355acad0b3372ad3381bc7b63a204d847c",
+        "09a757f221d6cff2b7e652383861f27226aaa933e509e24f96bdda53c901decc",
         2,
     ),
     (
@@ -204,7 +204,7 @@ fn a_case_that_is_not_one_term_is_refused() {
     }
     for good in ["g3", "(not (= p0 p1))"] {
         let parts = Parts::by_cases(&l, &[good.to_string()]).expect(good);
-        assert_eq!(parts.claims().len(), 114, "{good}");
+        assert_eq!(parts.claims().len(), 52, "{good}");
     }
 }
 

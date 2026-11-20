@@ -86,6 +86,21 @@ impl St<'_> {
             *at += 1;
             return Ok(1);
         }
+        if !self.l.values.contains_key(name) && matches!(m.template, Template::Expr(_)) {
+            let _ = self.operands(p, &m)?;
+            let lemmas = if i.width == 64 || m.args.iter().any(|(_, w)| *w == 64) {
+                crate::lift_rules64::lemmas_64(i, &m, &self.bounds)
+            } else {
+                lift_rules::lemmas(i, &m)
+            }
+            .map_err(|e| format!("`%{name}`: {e}"))?;
+            self.instances += 1;
+            for c in lemmas {
+                self.lemmas.entry(c.query.clone()).or_insert(c);
+            }
+            p.env.insert(name.clone(), Loc::Pure(b, k));
+            return Ok(1);
+        }
         let t = self.fresh(p, name)?;
         let mut map = self.operands(p, &m)?;
         // a shift by a value: its expression, or its steps
@@ -101,8 +116,11 @@ impl St<'_> {
         match &m.template {
             Template::Expr(e) => {
                 let e = lift_rules::subst(e, &|x| map.get(x).cloned());
+                let got = self.next(stmts, at, &format!("`%{name}`"))?;
                 let ok = !ops::reads(&e, &t)
-                    && *self.next(stmts, at, &format!("`%{name}`"))? == xor(&t, e);
+                    && (*got == xor(&t, e.clone())
+                        || *got
+                            == recant_lift::walk::update(recant_syntax::ast::UpdateOp::Add, &t, e));
                 if !ok {
                     return Err(format!(
                         "`%{name}`: not its rule {}'s instance",

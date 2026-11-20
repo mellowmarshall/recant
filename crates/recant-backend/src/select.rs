@@ -159,7 +159,9 @@ pub struct Sel<'a> {
     mode: Mode,
     /// The temporaries live now.
     depth: u32,
-    /// More than the cap were needed: the selection is given up.
+    /// Upper bound on emitted operations in [`Mode::Uncompute`] before giving up.
+    max_ops: usize,
+    /// More than the cap (or `max_ops`) were needed: the selection is given up.
     over: bool,
     reg: &'a dyn Fn(Value) -> V,
     out: Vec<Op<V>>,
@@ -177,6 +179,7 @@ impl<'a> Sel<'a> {
         Sel {
             mode,
             depth: 0,
+            max_ops: usize::MAX,
             over: false,
             reg,
             out: Vec::new(),
@@ -184,6 +187,13 @@ impl<'a> Sel<'a> {
             undo: Vec::new(),
             named: Vec::new(),
         }
+    }
+
+    /// Abort [`Mode::Uncompute`] once its emitted operations exceed `max_ops`,
+    /// preventing exponential code blowup on deep trees (e.g., 16-bit `bitreverse`).
+    pub(crate) fn with_max_ops(mut self, max_ops: usize) -> Self {
+        self.max_ops = max_ops;
+        self
     }
 
     /// In a module that parks (`layout`), the code must name `d` and
@@ -255,9 +265,14 @@ impl<'a> Sel<'a> {
     }
 
     fn push(&mut self, o: Op<V>) {
+        if self.over {
+            return;
+        }
         self.out.push(o);
         if self.mode == Mode::Keep && self.in_compute > 0 {
             self.undo.push(o);
+        } else if matches!(self.mode, Mode::Uncompute { .. }) && self.out.len() > self.max_ops {
+            self.over = true;
         }
     }
 
@@ -302,8 +317,18 @@ impl<'a> Sel<'a> {
         }
         let start = self.out.len();
         compute(self, t);
+        if self.over {
+            return;
+        }
         let code = self.out[start..].to_vec();
         then(self, t);
+        if self.over {
+            return;
+        }
+        if self.out.len().saturating_add(code.len()) > self.max_ops {
+            self.over = true;
+            return;
+        }
         self.out.extend(inverse(&code));
         self.free();
     }

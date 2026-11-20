@@ -9,7 +9,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "isqrt_newton_states_its_levels_and_its_facts_are_built",
         &[
             (Query, 270_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 4_200),
             (LiftIr, 89_000),
             (SmtIr, 89_000),
@@ -19,7 +19,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "gcd_euclid_states_its_levels_and_its_facts_are_built",
         &[
             (Query, 130_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 4_200),
             (LiftIr, 89_000),
             (SmtIr, 89_000),
@@ -29,7 +29,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces",
         &[
             (Query, 1_100_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 3_900),
             (LiftIr, 89_000),
             (SmtIr, 89_000),
@@ -49,7 +49,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_pid_step_builds_all_certificates_deterministically",
         &[
             (Query, 18_000_000),
-            (Compile, 15_000),
+            (Compile, 9_300),
             (Lift, 920),
             (LiftIr, 320_000),
             (SmtIr, 320_000),
@@ -59,7 +59,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_every_lifted_loop_passes_the_structural_check",
         &[
             (Query, 49_000_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 11_000),
             (LiftIr, 540_000),
             (SmtIr, 540_000),
@@ -69,7 +69,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_near_misses_of_reads_and_back_edges_are_refused",
         &[
             (Query, 9_200_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 11_000),
             (LiftIr, 540_000),
             (SmtIr, 540_000),
@@ -79,7 +79,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_near_misses_of_freshness_joins_and_stops_are_refused",
         &[
             (Query, 1_500_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 11_000),
             (LiftIr, 540_000),
             (SmtIr, 540_000),
@@ -89,7 +89,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_near_misses_of_guarded_rotations_are_refused",
         &[
             (Query, 1_200_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 8_400),
             (LiftIr, 540_000),
             (SmtIr, 540_000),
@@ -99,7 +99,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_near_misses_of_nested_loops_are_refused",
         &[
             (Query, 1_100_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 11_000),
             (LiftIr, 540_000),
             (SmtIr, 540_000),
@@ -109,7 +109,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_near_misses_of_in_place_loops_are_refused",
         &[
             (Query, 77_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 11_000),
             (LiftIr, 540_000),
             (SmtIr, 540_000),
@@ -119,7 +119,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_near_misses_of_the_stated_relation_are_refused",
         &[
             (Query, 8_500_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 11_000),
             (LiftIr, 540_000),
             (SmtIr, 540_000),
@@ -129,7 +129,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_near_misses_of_unrolled_loops_are_refused",
         &[
             (Query, 3_200_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 11_000),
             (LiftIr, 540_000),
             (SmtIr, 540_000),
@@ -138,7 +138,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_a_rule_with_the_wrong_precondition_is_refused",
         &[
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 5_000),
             (LiftIr, 510_000),
             (SmtIr, 510_000),
@@ -148,7 +148,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_every_loop_free_lifted_function_passes_the_structural_check",
         &[
             (Query, 7_400_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 5_000),
             (LiftIr, 510_000),
             (SmtIr, 510_000),
@@ -158,7 +158,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_near_misses_of_the_lift_are_refused",
         &[
             (Query, 17_000_000),
-            (Compile, 4_900_000),
+            (Compile, 3_100_000),
             (Lift, 40_000),
             (LiftIr, 4_100_000),
             (SmtIr, 4_100_000),
@@ -168,7 +168,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_suite_certificate_queries_are_built_and_the_same_on_every_build",
         &[
             (Query, 440_000_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 3_800),
             (LiftIr, 89_000),
             (SmtIr, 89_000),
@@ -179,7 +179,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Interp, 5_500_000),
             (Parse, 15_000),
-            (Compile, 6_800_000),
+            (Compile, 2_500_000),
             (Lift, 2_000),
             (LiftIr, 420_000),
         ],
@@ -189,7 +189,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Interp, 5_700_000),
             (Parse, 15_000),
-            (Compile, 34_000_000),
+            (Compile, 21_000_000),
             (Lift, 2_000),
             (LiftIr, 420_000),
         ],
@@ -237,10 +237,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_the_egraph_pass_on_every_real_program",
         &[
-            (Interp, 12_000_000),
-            (Egraph, 970_000),
+            (Interp, 8_000_000),
+            (Egraph, 1_300_000),
             (Parse, 15_000),
-            (Compile, 22_000_000),
+            (Compile, 17_000_000),
             (Lift, 2_000),
             (LiftIr, 420_000),
         ],
@@ -248,8 +248,8 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build",
         &[
-            (Query, 390_000_000),
-            (Compile, 620_000),
+            (Query, 240_000_000),
+            (Compile, 380_000),
             (Lift, 3_800),
             (LiftIr, 89_000),
             (SmtIr, 89_000),
@@ -259,7 +259,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_the_largest_programs_backend_queries_are_the_same_on_every_build",
         &[
             (Query, 360_000_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 3_800),
             (LiftIr, 89_000),
             (SmtIr, 89_000),
@@ -365,7 +365,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Query, 440_000_000),
             (Parse, 15_000),
-            (Compile, 1_900_000),
+            (Compile, 1_200_000),
             (Lift, 28_000),
             (LiftIr, 1_600_000),
             (SmtIr, 24_000_000),
@@ -384,7 +384,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_pid_round_sat_and_fft_quarter_cos_build_all_certificates",
         &[
             (Query, 5_400_000),
-            (Compile, 2_600),
+            (Compile, 1_500),
             (Lift, 180),
             (LiftIr, 2_500_000),
             (SmtIr, 2_500_000),

@@ -134,7 +134,9 @@ start:
 
 yes:
   %n = xor i1 %c, true
-  %z = zext i1 %n to i32
+  %z1 = zext i1 %n to i32
+  %z2 = zext i1 %n to i32
+  %z = add i32 %z1, %z2
   br label %join
 
 no:

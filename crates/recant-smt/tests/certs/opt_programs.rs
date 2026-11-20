@@ -56,14 +56,14 @@ pub fn real_programs() -> Vec<Real> {
 }
 
 /// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 861;
+pub const LINEAR_REGIONS: usize = 549;
 /// The candidate rewrites it makes of them (by slots, and PMH for the
 /// word-aligned ones).
-pub const CANDIDATES: usize = 1095;
+pub const CANDIDATES: usize = 733;
 /// The rewrites it keeps (the module's cost drops).
-pub const KEPT: usize = 225;
+pub const KEPT: usize = 210;
 /// The real programs it changes.
-pub const CHANGED_PROGRAMS: usize = 18;
+pub const CHANGED_PROGRAMS: usize = 12;
 
 /// The rewrite rules of the e-graph (`recant_opt::rules`).
 pub const RULES: usize = 84;
@@ -71,21 +71,21 @@ pub const RULES: usize = 84;
 pub const CONDITIONS: usize = 13;
 /// The update operands of the real programs that the e-graph pass
 /// saturates (every update whose operand is not a value alone).
-pub const OPERANDS: usize = 2037;
+pub const OPERANDS: usize = 1531;
 /// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 381;
+pub const EGRAPH_CANDIDATES: usize = 551;
 /// The rewrites it keeps (the module's cost drops).
-pub const EGRAPH_KEPT: usize = 381;
+pub const EGRAPH_KEPT: usize = 543;
 /// The real programs it changes.
-pub const EGRAPH_CHANGED: usize = 15;
+pub const EGRAPH_CHANGED: usize = 12;
 /// How often saturation stops on the real programs' operands: saturated,
 /// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
-pub const STOPS: [usize; 4] = [2021, 12, 0, 4];
+pub const STOPS: [usize; 4] = [1509, 18, 0, 4];
 /// The real programs both passes of `--opt` change.
-pub const PIPELINE_CHANGED: usize = 23;
+pub const PIPELINE_CHANGED: usize = 17;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [2803, 2790, 22_372, 21_074];
+pub const EGRAPH_COUNTS: [usize; 4] = [1977, 1970, 17_889, 15_697];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [2750, 21_012];
+pub const PIPELINE_COUNTS: [usize; 2] = [1948, 15_684];

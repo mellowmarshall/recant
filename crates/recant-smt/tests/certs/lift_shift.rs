@@ -190,9 +190,15 @@ fn low_mask(e: &mut Expr) {
 fn near_misses_of_a_shift_are_refused() {
     let (_, l) = shifts();
     let c = &l.program.procs[0].body;
+    // `%s3` (shift by constant 7) is a single-use pure expression folded into
+    // `%x2` without an ancilla or stepped shift (#648).
+    assert!(!l.values.contains_key("s3"), "constant shift folds pure");
     assert!(
-        matches!(&c[12].kind, StmtKind::Update { e, .. } if matches!(e.kind, ExprKind::Shift(..))),
-        "the shift by 7 is one expression"
+        c.iter().any(|s| matches!(
+            &s.kind,
+            StmtKind::Update { e, .. } if matches!(e.kind, ExprKind::Shift(..))
+        )),
+        "the shift by 7 is folded as one shift expression"
     );
     refuse("2^n turned the wrong way", &|c| {
         *op_of(&mut c[1]) = UpdateOp::Rotr;
@@ -231,12 +237,9 @@ fn near_misses_of_a_shift_are_refused() {
     });
     // refused at the shift itself, not only at the later value's own
     // write of its ancilla
-    let why = "`%s0`: `t6_s3` is not a fresh ancilla of no value";
-    refuse_for("a value's ancilla for 2^n", why, &|c| {
-        let v = match &c[12].kind {
-            StmtKind::Update { x, .. } => x.text.clone(),
-            _ => panic!("not an update"),
-        };
+    let v = l.values["t0"].clone();
+    let why = format!("`%s0`: `{v}` is not a fresh ancilla of no value");
+    refuse_for("a value's ancilla for 2^n", &why, &|c| {
         let m = match &c[0].kind {
             StmtKind::Update { x, .. } => x.text.clone(),
             _ => panic!("not an update"),

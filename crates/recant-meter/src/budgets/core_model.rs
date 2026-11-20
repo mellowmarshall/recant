@@ -14,7 +14,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_lifted_kernels_run_equal_there_and_back",
         &[
             (Emu, 220_000),
-            (Compile, 7_800),
+            (Compile, 5_000),
             (Lift, 470),
             (Core, 400_000),
             (LiftIr, 410_000),
@@ -24,9 +24,9 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_crc32_optimized_on_core_against_baseline_a",
         &[
             (Emu, 58_000),
-            (Interp, 3_200_000),
-            (Egraph, 260),
-            (Compile, 60_000),
+            (Interp, 750_000),
+            (Egraph, 1_000),
+            (Compile, 16_000),
             (Lift, 210),
             (Core, 240_000),
             (LiftIr, 1_300_000),
@@ -47,10 +47,10 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_dual_issue_energy_against_baseline_a",
         &[
             (Emu, 95_000),
-            (Interp, 2_800_000),
-            (Egraph, 130),
+            (Interp, 720_000),
+            (Egraph, 520),
             (Parse, 12_000),
-            (Compile, 32_000),
+            (Compile, 12_000),
             (Lift, 1_600),
             (Core, 250_000),
             (LiftIr, 15_000_000),
@@ -59,10 +59,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_crc32_table_block_on_core_against_baseline_a",
         &[
-            (Emu, 3_800),
-            (Compile, 800),
+            (Emu, 2_400),
+            (Compile, 400),
             (Lift, 52),
-            (Core, 16_000),
+            (Core, 10_000),
             (LiftIr, 1_400_000),
         ],
     ),
@@ -82,10 +82,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_crc32_workload_energy_against_baseline_a",
         &[
-            (Emu, 210_000),
-            (Compile, 1_000),
+            (Emu, 130_000),
+            (Compile, 620),
             (Lift, 70),
-            (Core, 680_000),
+            (Core, 430_000),
             (LiftIr, 410_000),
         ],
     ),

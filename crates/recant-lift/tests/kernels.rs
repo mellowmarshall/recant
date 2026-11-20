@@ -518,7 +518,10 @@ fn in_place_near_misses_keep_their_ancillas() {
     let mut seen: Vec<&str> = inputs.clone();
     let mut in_place = Vec::new();
     for i in f.blocks.iter().flat_map(|b| &b.insts) {
-        let x = l.values[&i.name].as_str();
+        let Some(x) = l.values.get(&i.name).map(String::as_str) else {
+            in_place.push((l.rules[&i.name], false));
+            continue;
+        };
         in_place.push((l.rules[&i.name], seen.contains(&x)));
         seen.push(x);
     }

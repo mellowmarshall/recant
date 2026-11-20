@@ -236,7 +236,7 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
         })
         .collect();
     assert!(
-        matches!(kept[..], [(true, Some(Method::Serial), Some(73), Some(26))]),
+        matches!(kept[..], [(true, Some(Method::Serial), Some(65), Some(24))]),
         "{kept:?}"
     );
     let o = wf::check(&o).expect("wf");

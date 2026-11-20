@@ -69,11 +69,12 @@ fn looped() -> (Func, Lifted) {
     (f, l)
 }
 
-/// `%f0` (`fshl.i32`) is at 0..5, `%f1` (`fshr.i32`) at 5..9, `%fc` at 9,
-/// `%t0` (`fshl.i16`) at 10..13, `%t1` (`fshr.i16`) at 13..17.
+/// `%f0` (`fshl.i32`) is at 0..5, `%f1` (`fshr.i32`) at 5..9, `%fc` is folded
+/// into its sole consumer (#648), `%t0` (`fshl.i16`) at 9..12, `%t1` (`fshr.i16`)
+/// at 12..16.
 const FSHR32: usize = 5;
-const FSHL16: usize = 10;
-const FSHR16: usize = 13;
+const FSHL16: usize = 9;
+const FSHR16: usize = 12;
 
 fn changed(change: &dyn Fn(&mut Vec<Stmt>)) -> (Func, Lifted) {
     let (f, mut l) = funnels();

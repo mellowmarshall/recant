@@ -290,33 +290,62 @@ impl<'a> ProcCode<'a> {
         self.out.piece(&piece, step)
     }
 
-    /// The code `sel` selects, on PISA-T registers: in
-    /// [`Mode::Uncompute`] with as many temporaries as fit without spilling
-    /// ([`Layout::temp_regs`]); when that fails, in [`Mode::Keep`]
-    /// in a spilled layout (crate::select).
+    /// The code `sel` selects, on PISA-T registers: compares
+    /// [`Mode::Uncompute`] (bounded to `cap` temporaries) against linear
+    /// [`Mode::Keep`] (#648) and picks `Mode::Keep` whenever its peak
+    /// temporaries fit without adding spill pressure and it emits strictly
+    /// fewer operations; falls back to `Mode::Keep` in a spilled layout when
+    /// `Mode::Uncompute` exceeds `cap`.
     pub(super) fn select_vops(
         &self,
         reg: &dyn Fn(Value) -> V,
         sel: impl Fn(&mut Sel),
     ) -> Result<Vec<Op<V>>, Error> {
         let cap = self.layout.temp_regs();
-        let mut modes = vec![Mode::Uncompute { cap }];
-        if self.layout.is_spilled() {
-            modes.push(Mode::Keep);
-        }
-        let mut need = 0;
-        for mode in modes {
-            let mut s = Sel::new(reg, mode);
+        let keep = {
+            let mut s = Sel::new(reg, Mode::Keep);
             sel(&mut s);
-            match s.finish() {
-                Ok(code) => return Ok(code),
-                Err(n) => need = n,
+            s.finish().expect("Mode::Keep never exceeds a cap")
+        };
+        let keep_temps = keep
+            .iter()
+            .flat_map(|o| o.regs())
+            .filter_map(|v| match v {
+                V::Temp(j) => Some(j + 1),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        // In a spilled layout, leave headroom in the pool for loaded spilled
+        // variables so preferring Mode::Keep never induces temp-slot spilling.
+        let keep_cap = if self.layout.is_spilled() {
+            cap.saturating_sub(2)
+        } else {
+            cap
+        };
+        // Bound Mode::Uncompute so deep trees (e.g., 16-bit bitreverse) cannot
+        // explode exponentially when register-rich layouts raise `cap`.
+        let max_uncompute_ops = keep.len().saturating_mul(4).max(64);
+        let uncompute = {
+            let mut s = Sel::new(reg, Mode::Uncompute { cap }).with_max_ops(max_uncompute_ops);
+            sel(&mut s);
+            s.finish()
+        };
+        match uncompute {
+            Ok(u) => {
+                if keep_temps <= keep_cap && keep.len() < u.len() {
+                    Ok(keep)
+                } else {
+                    Ok(u)
+                }
             }
+            Err(_) if self.layout.is_spilled() => Ok(keep),
+            Err(_) if keep_temps <= cap => Ok(keep),
+            Err(need) => Err(Error::TooManyTemporaries {
+                vars: self.layout.vars(),
+                need,
+            }),
         }
-        Err(Error::TooManyTemporaries {
-            vars: self.layout.vars(),
-            need,
-        })
     }
 
     fn select(

@@ -590,8 +590,8 @@ fn the_rv32im_table_index_zext_is_part_of_the_access() {
         .collect();
     assert_eq!((at, zexts), (want, Vec::new()));
     let host = ir::ir_host();
-    assert_eq!(stats(KERNELS32, &sym), [72, 32, 32, 81]);
-    assert_eq!(stats(host, &symbol(host, BLOCK)), [72, 32, 32, 81]);
+    assert_eq!(stats(KERNELS32, &sym), [72, 16, 16, 49]);
+    assert_eq!(stats(host, &symbol(host, BLOCK)), [72, 16, 16, 49]);
     let body = lines_of(KERNELS32, BLOCK);
     assert!(part_of_access(&body, "_6.i", Target::Riscv32));
     assert!(!part_of_access(&body, "_6.i", Target::X86_64));

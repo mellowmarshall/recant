@@ -375,3 +375,52 @@ fn sizes_of_and_local_match_compile_on_spilled_stretches() {
         .expect("local recount should succeed when layout unchanged");
     assert_eq!(local.len(), c2.program.machine.prog.len());
 }
+
+/// Register-fitting `Mode::Keep` (#648): a nested expression in a
+/// registers-only layout prefers linear `Mode::Keep` over exponential
+/// `Mode::Uncompute` whenever its peak temporaries fit `temp_regs()`,
+/// shrinking the emitted code while agreeing with R-MIR both ways.
+#[test]
+fn mode_keep_preferred_when_fitting_registers() {
+    let src = "v0 v1 v2 v3 v4\nprocedure main\n  v0 ^= (((v1 + v2) & (v3 + v4)) | ((v1 ^ v3) + (v2 & v4)))\n";
+    let m = module(src);
+    let checked = wf::check(&m).expect("checked");
+    let c = compile(&checked).expect("compiles");
+    assert!(!c.layout.is_spilled(), "fits in registers");
+    assert_eq!(c.layout.temp_slots(), 0, "no temp slots");
+    // Mode::Uncompute recomputes inner subexpressions exponentially (> 40 ops),
+    // while Mode::Keep computes and uncomputes each node once (<= 24 ops).
+    let n_ops = c.steps.iter().map(|s| s.insts.len()).sum::<usize>();
+    assert!(
+        n_ops <= 24,
+        "expected linear Mode::Keep (<= 24 ops, got {n_ops}):\n{}",
+        c.asm
+    );
+    agrees_both_ways(
+        &checked,
+        &c,
+        &[0, 0x1234_5678, 0x9abc_def0, 0x0fed_cba9, 42],
+    );
+}
+
+/// Deep left-nested trees (e.g., 16-bit `bitreverse`) with few variables
+/// (`temp_regs() > 16`) must not blow up exponentially in `Mode::Uncompute`
+/// (#648): `select_vops` bounds `Mode::Uncompute` to `4 * keep.len()` ops and
+/// falls back to linear `Mode::Keep`.
+#[test]
+fn mode_uncompute_bounds_exponential_blowup_on_deep_tree() {
+    let mut expr = String::from("(((v1 >> 0) & 1) << 15)");
+    for i in 1..16 {
+        expr = format!("({expr} | (((v1 >> {i}) & 1) << {}))", 15 - i);
+    }
+    let src = format!("v0 v1\nprocedure main\n  v0 ^= {expr}\n");
+    let m = module(&src);
+    let checked = wf::check(&m).expect("checked");
+    let c = compile(&checked).expect("compiles");
+    let n_ops = c.steps.iter().map(|s| s.insts.len()).sum::<usize>();
+    assert!(
+        n_ops < 1_000,
+        "expected linear Mode::Keep (< 1000 ops, got {n_ops}) instead of exponential Mode::Uncompute"
+    );
+    agrees_both_ways(&checked, &c, &[0, 0xabcd]);
+}

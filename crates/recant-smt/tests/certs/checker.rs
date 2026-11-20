@@ -319,7 +319,7 @@ fn an_exch_past_the_frame_is_refused() {
         seen += 1;
     }
     assert_eq!(
-        seen, 7,
+        seen, 2,
         "every spilled real program with spill moves checked"
     );
 }

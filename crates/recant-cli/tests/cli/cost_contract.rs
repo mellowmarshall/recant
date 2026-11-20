@@ -30,13 +30,13 @@ const OPS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops";
 /// lift, which crates/recant-lift/tests/trips_rem.rs runs, has four
 /// remainder copies at 7 passes each; it was
 /// `[86973087873, 0, 38654705765, 0, 0, 9663676491]` here.)
-const OPS_UNDER: Events = Events([34359738453, 0, 8589934635, 0, 0, 17179869225]);
+const OPS_UNDER: Events = Events([34359738451, 0, 8589934633, 0, 0, 17179869225]);
 
 const GCD: &str = "crates/recant-lift-suite/src/lib.rs@suite::arith::gcd";
 
 /// `gcd`'s `main` under the contract (crates/recant-lift/tests/
 /// trips_odd.rs runs within it).
-const GCD_UNDER: Events = Events([985, 0, 997, 0, 0, 649]);
+const GCD_UNDER: Events = Events([981, 0, 993, 0, 0, 649]);
 
 fn committed() -> String {
     std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")

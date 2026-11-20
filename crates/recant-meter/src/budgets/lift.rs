@@ -11,14 +11,14 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "every_algorithm_lifts_or_is_refused_as_the_table_states",
-        &[(Compile, 620_000), (Lift, 3_500), (LiftIr, 89_000)],
+        &[(Compile, 380_000), (Lift, 3_500), (LiftIr, 89_000)],
     ),
     (
         "scmp_and_ctpop_agree_on_the_three_engines_on_edge_words",
         &[
-            (Emu, 5_000),
+            (Emu, 3_000),
             (Interp, 580),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 3_800),
             (LiftIr, 89_000),
         ],
@@ -26,9 +26,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "gcd_agrees_on_the_three_engines_on_edge_pairs",
         &[
-            (Emu, 210_000),
+            (Emu, 130_000),
             (Interp, 12_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 3_500),
             (LiftIr, 89_000),
         ],
@@ -48,7 +48,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 1_400_000),
             (Interp, 150_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 3_800),
             (LiftIr, 89_000),
         ],
@@ -75,9 +75,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_every_accepted_algorithm_agrees_on_the_sweep",
         &[
-            (Emu, 200_000_000),
+            (Emu, 130_000_000),
             (Interp, 17_000_000),
-            (Compile, 620_000),
+            (Compile, 380_000),
             (Lift, 3_800),
             (LiftIr, 89_000),
         ],
@@ -103,9 +103,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_all_copies_of_adler32_update_and_checksum_lift_and_run",
         &[
-            (Emu, 8_000_000),
+            (Emu, 4_600_000),
             (Interp, 510_000),
-            (Compile, 8_900_000),
+            (Compile, 5_200_000),
             (Lift, 3_100),
             (LiftIr, 900_000),
         ],
@@ -129,9 +129,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pid_round_sat_and_fft_quarter_cos_q15_full_sweep",
         &[
-            (Emu, 28_000),
+            (Emu, 15_000),
             (Interp, 55_000),
-            (Compile, 650),
+            (Compile, 370),
             (Lift, 50),
             (LiftIr, 1_200_000),
         ],
@@ -149,8 +149,8 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pid_step_full_sweep",
         &[
-            (Emu, 150_000),
-            (Interp, 31_000),
+            (Emu, 93_000),
+            (Interp, 16_000),
             (Compile, 7_200),
             (Lift, 460),
             (LiftIr, 160_000),

@@ -376,7 +376,7 @@ pub const LIFTED_LOOPS: usize = 4;
 /// `qr_rounds_a` and `ops_join_loop` fit since #258); since #496 the two
 /// copies of `quant::saturating_rounding_doubling_high_mul` (51 ancillas);
 /// since #500 `q16::wrap_angle` (533 ancillas).
-pub const SPILLED_LIFTED: usize = 7;
+pub const SPILLED_LIFTED: usize = 2;
 
 /// Every function of the fixture that lifts, compiled by the backend
 /// (loops included), with deterministic start words, then two starts of

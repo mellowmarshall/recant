@@ -29,7 +29,7 @@ use recant_mir::ir::Dir;
 const GCD: &str = "suite::arith::gcd";
 
 /// `gcd`'s `main` under the contract: energy.lock's column.
-const UNDER: Events = Events([985, 0, 997, 0, 0, 649]);
+const UNDER: Events = Events([981, 0, 993, 0, 0, 649]);
 
 fn lifted() -> Lifted {
     recant_lift::lift(suite::ir(), GCD).expect("gcd lifts")

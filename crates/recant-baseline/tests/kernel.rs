@@ -162,25 +162,69 @@ fn a_run_that_stores_other_than_the_results_has_no_count() {
 }
 
 /// A reference parameter whose `Default` has a non-zero field traps cleanly
-/// under `Param::RefChecked`, and is refused at compile time under safe
-/// `ZeroInit` (`Param::Ref`), so PicoRV32 never measures a non-zero `Default`
-/// path against a zero-initialized lifted run.
+/// under IR-derived `Param::RefChecked`, is refused at compile time under safe
+/// `ZeroInit` (`Param::Ref`), and refuses `CheckedFields` derived from a
+/// different function, so PicoRV32 never measures a non-zero `Default` path
+/// against a zero-initialized lifted run.
 #[test]
 #[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
 fn a_nonzero_default_ref_arg_has_no_count() {
-    use recant_baseline::kernel::Param;
+    use recant_baseline::kernel::{Param, params_from_ir};
     let near_root = near();
+    let near_canon = near_root.canonicalize().expect("near_misses path");
+    let scratch = Scratch::new("nonzero-def");
+    let wrap_path = scratch.0.join("near_wrap.rs");
+    std::fs::write(
+        &wrap_path,
+        format!("#![no_std]\n#[path = {near_canon:?}]\npub mod near_misses;\n"),
+    )
+    .expect("write near_wrap.rs");
+    let ir_path = scratch.0.join("near_misses.ll");
+    let status = std::process::Command::new("rustc")
+        .arg("--crate-name")
+        .arg("harness")
+        .arg("--crate-type=rlib")
+        .arg("--target")
+        .arg(recant_lift::llvm::RUSTC_TARGET)
+        .args(recant_lift::llvm::RUSTC_FLAGS)
+        .arg("-C")
+        .arg("debuginfo=0")
+        .arg(format!("--emit=llvm-ir={}", ir_path.display()))
+        .arg(&wrap_path)
+        .status()
+        .expect("rustc emits near_misses IR");
+    assert!(status.success(), "near_misses LLVM IR emit failed");
+    let ir_text = std::fs::read_to_string(&ir_path).expect("near_misses LLVM IR");
+    let ir_params = params_from_ir(&ir_text, "harness::near_misses::nonzero_default_ref")
+        .expect("params_from_ir for near_misses::nonzero_default_ref");
+    assert!(
+        matches!(ir_params.first(), Some(Param::RefChecked(cf)) if cf.fields() == [(0, 4)]),
+        "expected RefChecked([(0, 4)]), got {ir_params:?}"
+    );
     let checked = Call {
         root: &near_root,
         path: "near_misses::nonzero_default_ref",
         args: &[7],
         results: 1,
-        params: Some(&[Param::RefChecked(vec![(0, 4)]), Param::Scalar]),
+        params: Some(&ir_params),
         extern_rlib: None,
     };
-    let e = count(&Tools::from_env(), &checked, &Scratch::new("nonzero-def").0)
+    let e = count(&Tools::from_env(), &checked, &scratch.0.join("checked"))
         .expect_err("non-zero Default must trap, never return a count");
     assert!(e.contains("trap"), "{e}");
+
+    // CheckedFields derived from another function must be refused before build.
+    let mismatch = Call {
+        root: &near_root,
+        path: "near_misses::tail",
+        args: &[7],
+        results: 1,
+        params: Some(&ir_params),
+        extern_rlib: None,
+    };
+    let e_mis = count(&Tools::from_env(), &mismatch, &scratch.0.join("mismatch"))
+        .expect_err("mismatched CheckedFields symbol must be refused");
+    assert!(e_mis.contains("do not match call target"), "{e_mis}");
 
     let unchecked = Call {
         root: &near_root,
@@ -190,12 +234,8 @@ fn a_nonzero_default_ref_arg_has_no_count() {
         params: Some(&[Param::Ref, Param::Scalar]),
         extern_rlib: None,
     };
-    let e2 = count(
-        &Tools::from_env(),
-        &unchecked,
-        &Scratch::new("nonzero-def-zeroinit").0,
-    )
-    .expect_err("custom struct without checked fields must not compile under ZeroInit");
+    let e2 = count(&Tools::from_env(), &unchecked, &scratch.0.join("unchecked"))
+        .expect_err("custom struct without checked fields must not compile under ZeroInit");
     assert!(e2.contains("rustc failed"), "{e2}");
 }
 
@@ -334,7 +374,7 @@ fn widened_abi_measures_i64_usize_arrays_struct_methods_and_rejects_taken_panic(
     let pid_params = recant_baseline::kernel::params_from_ir(&ir_text, pid_sym)
         .expect("params_from_ir for PidQ15::step");
     assert!(
-        matches!(pid_params.first(), Some(Param::MutRefChecked(fs)) if !fs.is_empty()),
+        matches!(pid_params.first(), Some(Param::MutRefChecked(cf)) if !cf.fields().is_empty()),
         "expected MutRefChecked for PidQ15::step, got {pid_params:?}"
     );
     let pid = measure(

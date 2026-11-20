@@ -50,8 +50,8 @@
 
 use crate::elf::{self, FuncSym};
 use crate::flow::{run, write};
-pub use crate::kernel_harness::Param;
 use crate::kernel_harness::{self, CRATE};
+pub use crate::kernel_harness::{CheckedFields, Param};
 use crate::memory_map::MEMORY_BYTES;
 use crate::sim::{self, SimRun};
 use crate::tools::Tools;
@@ -180,7 +180,10 @@ pub fn params_from_ir(ir: &str, sym: &str) -> Option<Vec<Param>> {
             continue;
         };
         let fn_sym = &rest[..lp];
-        if fn_sym == sym || recant_lift::parse::names(fn_sym, sym) {
+        if fn_sym == sym
+            || recant_lift::parse::names(fn_sym, sym)
+            || matches_method_sym(fn_sym, sym)
+        {
             let mut body_end = idx + 1;
             while body_end < lines.len() && lines[body_end].trim() != "}" {
                 body_end += 1;
@@ -191,14 +194,16 @@ pub fn params_from_ir(ir: &str, sym: &str) -> Option<Vec<Param>> {
                 named
                     .into_iter()
                     .map(|(p, name)| match (p, name) {
-                        (Param::Ref, Some(n)) => match checked_fields_for_ptr(&n, body) {
+                        (Param::Ref, Some(n)) => match checked_fields_for_ptr(fn_sym, &n, body) {
                             Some(fs) => Param::RefChecked(fs),
                             None => Param::Ref,
                         },
-                        (Param::MutRef, Some(n)) => match checked_fields_for_ptr(&n, body) {
-                            Some(fs) => Param::MutRefChecked(fs),
-                            None => Param::MutRef,
-                        },
+                        (Param::MutRef, Some(n)) => {
+                            match checked_fields_for_ptr(fn_sym, &n, body) {
+                                Some(fs) => Param::MutRefChecked(fs),
+                                None => Param::MutRef,
+                            }
+                        }
                         (p, _) => p,
                     })
                     .collect(),
@@ -229,6 +234,41 @@ fn contains_val(line: &str, val: &str) -> bool {
     false
 }
 
+/// Strip an LLVM `; ...` comment (outside quotes) and trim whitespace.
+fn strip_comment(raw: &str) -> &str {
+    let mut in_quotes = false;
+    for (i, b) in raw.bytes().enumerate() {
+        match b {
+            b'"' => in_quotes = !in_quotes,
+            b';' if !in_quotes => return raw[..i].trim(),
+            _ => {}
+        }
+    }
+    raw.trim()
+}
+
+/// Split an LLVM function body into `(label, instructions)` basic blocks.
+fn split_blocks<'a>(body: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
+    let mut blocks: Vec<(String, Vec<&'a str>)> = Vec::new();
+    for &raw in body {
+        let clean = strip_comment(raw);
+        if clean.is_empty() {
+            continue;
+        }
+        let is_label = !raw.starts_with([' ', '\t']) && clean.ends_with(':');
+        if is_label {
+            let lbl = clean.trim_end_matches(':').trim().to_string();
+            blocks.push((lbl, Vec::new()));
+        } else {
+            if blocks.is_empty() {
+                blocks.push((String::new(), Vec::new()));
+            }
+            blocks.last_mut().unwrap().1.push(clean);
+        }
+    }
+    blocks
+}
+
 fn parse_gep_stride(ty: &str) -> Option<usize> {
     let ty = ty.trim();
     match ty {
@@ -247,149 +287,334 @@ fn parse_gep_stride(ty: &str) -> Option<usize> {
     }
 }
 
-/// Extract verified `(byte_offset, byte_width)` `!noundef` fields loaded from
-/// pointer parameter `param` in `body`, or `None` if `param` has dynamic loads,
-/// no `!noundef` loads, or any unguarded non-`!noundef` load.
-fn checked_fields_for_ptr(param: &str, body: &[&str]) -> Option<Vec<(usize, u8)>> {
+/// Pure, total LLVM value intrinsics that cannot trap, diverge, or access
+/// memory through a parameter pointer.
+fn is_pure_intrinsic_call(rhs: &str) -> bool {
+    let rest = rhs.strip_prefix("tail ").unwrap_or(rhs);
+    let Some(rest) = rest.strip_prefix("call ") else {
+        return false;
+    };
+    let Some(at) = rest.find('@') else {
+        return false;
+    };
+    let after_at = &rest[at + 1..];
+    let Some(lp) = after_at.find('(') else {
+        return false;
+    };
+    // Refuse if a second global symbol appears in the callee position.
+    if rest[..at].contains('@') {
+        return false;
+    }
+    let callee = &after_at[..lp];
+    let Some(intr) = callee.strip_prefix("llvm.") else {
+        return false;
+    };
+    const PURE: &[&str] = &[
+        "smin.",
+        "smax.",
+        "umin.",
+        "umax.",
+        "abs.",
+        "fshl.",
+        "fshr.",
+        "ctpop.",
+        "ctlz.",
+        "cttz.",
+        "bswap.",
+        "bitreverse.",
+    ];
+    PURE.iter().any(|p| intr.starts_with(p))
+}
+
+/// Non-memory, non-trapping, non-diverging SSA operations permitted along the
+/// zero-input execution spine before checked loads.
+fn is_total_non_mem_op(rhs: &str) -> bool {
+    matches!(
+        rhs.split_whitespace().next(),
+        Some(
+            "alloca"
+                | "sext"
+                | "zext"
+                | "trunc"
+                | "add"
+                | "sub"
+                | "mul"
+                | "and"
+                | "or"
+                | "xor"
+                | "shl"
+                | "lshr"
+                | "ashr"
+                | "icmp"
+                | "select"
+                | "freeze"
+        )
+    ) || is_pure_intrinsic_call(rhs)
+}
+
+/// Parse an LLVM conditional branch `br i1 %c, label %t, label %f[, !prof ...]`.
+fn parse_cond_br(line: &str) -> Option<(&str, &str, &str)> {
+    let rest = line.strip_prefix("br i1 ")?;
+    let mut parts = rest.split(',').map(str::trim);
+    let cond = parts.next()?.split_whitespace().next()?;
+    let t_lbl = parts
+        .next()?
+        .strip_prefix("label ")?
+        .trim()
+        .strip_prefix('%')?;
+    let f_lbl = parts
+        .next()?
+        .strip_prefix("label ")?
+        .trim()
+        .strip_prefix('%')?;
+    Some((cond, t_lbl, f_lbl))
+}
+
+/// Extract execution-ordered `(byte_offset, byte_width)` `!noundef` loads from
+/// pointer parameter `param` along the unique zero-input execution spine of
+/// `body`, or `None` if any pointer escapes, aliases a prior store, appears in
+/// an unvisited block, follows a non-total/unproven branch, or has an
+/// unguarded non-`!noundef` load.
+fn checked_fields_for_ptr(fn_sym: &str, param: &str, body: &[&str]) -> Option<CheckedFields> {
     use std::collections::{HashMap, HashSet};
-    let mut ptr_off: HashMap<String, Option<usize>> = HashMap::new();
-    ptr_off.insert(param.to_string(), Some(0));
+    let blocks = split_blocks(body);
+    if blocks.is_empty() {
+        return None;
+    }
+    let block_idx: HashMap<&str, usize> = blocks
+        .iter()
+        .enumerate()
+        .map(|(i, (lbl, _))| (lbl.as_str(), i))
+        .collect();
+
+    let mut ptr_off: HashMap<String, usize> = HashMap::new();
+    ptr_off.insert(param.to_string(), 0);
+    let mentions_ptr =
+        |s: &str, ptrs: &HashMap<String, usize>| ptrs.keys().any(|p| contains_val(s, p));
+
     let mut fields: Vec<(usize, u8)> = Vec::new();
     let mut noundef_vals: HashSet<String> = HashSet::new();
     let mut other_loads: Vec<String> = Vec::new();
-    let mut zero_conds: HashSet<String> = HashSet::new();
-    let mut has_dynamic = false;
+    let mut zero_false: HashSet<String> = HashSet::new();
+    let mut zero_true: HashSet<String> = HashSet::new();
+    let mut visited: HashSet<usize> = HashSet::new();
+    let mut stored = false;
 
-    for raw in body {
-        let line = raw.trim();
-        let Some((lhs, rhs)) = line.split_once(" = ") else {
-            continue;
-        };
-        let lhs = lhs.trim();
-        if let Some(gep_rest) = rhs.strip_prefix("getelementptr ") {
-            let mut rest = gep_rest.trim();
-            loop {
-                if let Some(r) = rest.strip_prefix("inbounds ") {
-                    rest = r.trim_start();
-                } else if let Some(r) = rest.strip_prefix("nuw ") {
-                    rest = r.trim_start();
-                } else if let Some(r) = rest.strip_prefix("nusw ") {
-                    rest = r.trim_start();
-                } else {
-                    break;
-                }
+    let mut cur = 0usize;
+    loop {
+        if !visited.insert(cur) {
+            // Loop on the spine: cannot prove a finite straight-line zero check.
+            return None;
+        }
+        let mut next_block: Option<usize> = None;
+        let mut returned = false;
+
+        for &line in &blocks[cur].1 {
+            if returned || next_block.is_some() {
+                return None;
             }
-            let Some((ty_part, after_ty)) = rest.split_once(", ptr ") else {
-                continue;
-            };
-            let parts: Vec<&str> = after_ty.split(',').map(str::trim).collect();
-            let Some(base_tok) = parts.first().copied() else {
-                continue;
-            };
-            let base = base_tok.split_whitespace().next().unwrap_or("");
-            if let Some(&base_off) = ptr_off.get(base) {
-                let off = if let (Some(b), Some(stride), [_, idx_part]) =
-                    (base_off, parse_gep_stride(ty_part), parts.as_slice())
-                {
-                    let idx_tok = idx_part.split_whitespace().last().unwrap_or("");
-                    idx_tok
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|k| k.checked_mul(stride))
-                        .and_then(|d| b.checked_add(d))
+            if let Some((lhs, rhs)) = line.split_once(" = ") {
+                let lhs = lhs.trim();
+                let rhs = rhs.trim();
+                if let Some(gep_rest) = rhs.strip_prefix("getelementptr ") {
+                    let mut rest = gep_rest.trim();
+                    loop {
+                        if let Some(r) = rest.strip_prefix("inbounds ") {
+                            rest = r.trim_start();
+                        } else if let Some(r) = rest.strip_prefix("nuw ") {
+                            rest = r.trim_start();
+                        } else if let Some(r) = rest.strip_prefix("nusw ") {
+                            rest = r.trim_start();
+                        } else {
+                            break;
+                        }
+                    }
+                    let Some((ty_part, after_ty)) = rest.split_once(", ptr ") else {
+                        if mentions_ptr(rhs, &ptr_off) {
+                            return None;
+                        }
+                        continue;
+                    };
+                    let parts: Vec<&str> = after_ty.split(',').map(str::trim).collect();
+                    let base = parts
+                        .first()
+                        .and_then(|t| t.split_whitespace().next())
+                        .unwrap_or("");
+                    if let Some(&base_off) = ptr_off.get(base) {
+                        let stride = parse_gep_stride(ty_part)?;
+                        let idx_part = match parts.as_slice() {
+                            [_, idx] => *idx,
+                            _ => return None,
+                        };
+                        let idx_tok = idx_part.split_whitespace().last()?;
+                        let off = idx_tok
+                            .parse::<usize>()
+                            .ok()?
+                            .checked_mul(stride)?
+                            .checked_add(base_off)?;
+                        ptr_off.insert(lhs.to_string(), off);
+                    } else if mentions_ptr(rhs, &ptr_off) {
+                        return None;
+                    }
+                } else if let Some(load_rest) = rhs.strip_prefix("load ") {
+                    let Some((ty_tok, after_ty)) = load_rest.split_once(", ptr ") else {
+                        if mentions_ptr(rhs, &ptr_off) {
+                            return None;
+                        }
+                        continue;
+                    };
+                    let ptr_tok = after_ty.split([',', ' ']).next().unwrap_or("").trim();
+                    if let Some(&off) = ptr_off.get(ptr_tok) {
+                        if stored {
+                            return None;
+                        }
+                        let width: u8 = match ty_tok.trim() {
+                            "i8" => 1,
+                            "i16" => 2,
+                            "i32" => 4,
+                            "i64" => 8,
+                            _ => return None,
+                        };
+                        if line.contains("!noundef") {
+                            if !fields.contains(&(off, width)) {
+                                fields.push((off, width));
+                            }
+                            noundef_vals.insert(lhs.to_string());
+                        } else {
+                            other_loads.push(lhs.to_string());
+                        }
+                    } else if mentions_ptr(rhs, &ptr_off) {
+                        return None;
+                    }
                 } else {
-                    None
-                };
-                if off.is_none() {
-                    has_dynamic = true;
+                    if mentions_ptr(rhs, &ptr_off) || !is_total_non_mem_op(rhs) {
+                        return None;
+                    }
+                    if let Some(trunc_rest) = rhs.strip_prefix("trunc ") {
+                        if let Some((before_to, to_ty)) = trunc_rest.split_once(" to ")
+                            && to_ty.trim() == "i1"
+                        {
+                            let src = before_to.split_whitespace().last().unwrap_or("");
+                            if noundef_vals.contains(src) {
+                                zero_false.insert(lhs.to_string());
+                            }
+                        }
+                    } else if let Some(icmp_rest) = rhs.strip_prefix("icmp ") {
+                        let icmp_rest = icmp_rest.strip_prefix("samesign ").unwrap_or(icmp_rest);
+                        let toks: Vec<&str> = icmp_rest
+                            .split([',', ' '])
+                            .filter(|t| !t.is_empty())
+                            .collect();
+                        if toks.len() >= 4 {
+                            let (pred, a_tok, b_tok) = (toks[0], toks[2], toks[3]);
+                            let is_zero_val = |t: &str| t == "0" || noundef_vals.contains(t);
+                            if is_zero_val(a_tok) && is_zero_val(b_tok) {
+                                match pred {
+                                    "ne" | "sgt" | "slt" | "ugt" | "ult" => {
+                                        zero_false.insert(lhs.to_string());
+                                    }
+                                    "eq" | "sge" | "sle" | "uge" | "ule" => {
+                                        zero_true.insert(lhs.to_string());
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
                 }
-                ptr_off.insert(lhs.to_string(), off);
-            }
-        } else if let Some(load_rest) = rhs.strip_prefix("load ") {
-            let Some((ty_tok, after_ty)) = load_rest.split_once(", ptr ") else {
-                continue;
-            };
-            let ptr_tok = after_ty.split([',', ' ']).next().unwrap_or("").trim();
-            let Some(&off_opt) = ptr_off.get(ptr_tok) else {
-                continue;
-            };
-            let width: u8 = match ty_tok.trim() {
-                "i8" => 1,
-                "i16" => 2,
-                "i32" => 4,
-                "i64" => 8,
-                _ => {
-                    has_dynamic = true;
-                    continue;
+            } else if let Some(store_rest) = line.strip_prefix("store ") {
+                let (val_part, dst_part) = store_rest.split_once(", ptr ")?;
+                // Storing a tracked pointer into memory escapes it.
+                if mentions_ptr(val_part, &ptr_off) {
+                    return None;
                 }
-            };
-            let Some(off) = off_opt else {
-                has_dynamic = true;
-                continue;
-            };
-            if line.contains("!noundef") {
-                fields.push((off, width));
-                noundef_vals.insert(lhs.to_string());
+                let dst_rest = dst_part.split_once(',').map_or("", |(_, tail)| tail);
+                if mentions_ptr(dst_rest, &ptr_off) {
+                    return None;
+                }
+                stored = true;
+            } else if line == "ret" || line.starts_with("ret ") {
+                if mentions_ptr(line, &ptr_off) {
+                    return None;
+                }
+                returned = true;
+            } else if let Some(lbl) = line.strip_prefix("br label %") {
+                let target = lbl.split([',', ' ']).next().unwrap_or("");
+                next_block = Some(*block_idx.get(target)?);
+            } else if let Some((cond, t_lbl, f_lbl)) = parse_cond_br(line) {
+                if mentions_ptr(line, &ptr_off) {
+                    return None;
+                }
+                if zero_false.contains(cond) {
+                    next_block = Some(*block_idx.get(f_lbl)?);
+                } else if zero_true.contains(cond) {
+                    next_block = Some(*block_idx.get(t_lbl)?);
+                } else {
+                    return None;
+                }
             } else {
-                other_loads.push(lhs.to_string());
-            }
-        } else if let Some(trunc_rest) = rhs.strip_prefix("trunc ") {
-            if let Some((before_to, to_ty)) = trunc_rest.split_once(" to ")
-                && to_ty.trim() == "i1"
-            {
-                let src = before_to.split_whitespace().last().unwrap_or("");
-                if noundef_vals.contains(src) {
-                    zero_conds.insert(lhs.to_string());
-                }
-            }
-        } else if let Some(icmp_rest) = rhs.strip_prefix("icmp ne ") {
-            let toks: Vec<&str> = icmp_rest
-                .split([',', ' '])
-                .filter(|t| !t.is_empty())
-                .collect();
-            if toks.len() >= 3 && toks[2] == "0" && noundef_vals.contains(toks[1]) {
-                zero_conds.insert(lhs.to_string());
+                // Any unrecognized side-effecting statement (e.g. void call,
+                // switch, unreachable, fence) aborts the proof.
+                return None;
             }
         }
+
+        if returned {
+            break;
+        }
+        cur = next_block?;
     }
 
-    if has_dynamic || fields.is_empty() {
+    if fields.is_empty() {
         return None;
     }
 
-    // Any non-`!noundef` load (such as `Option<i16>::None`'s uninitialized
-    // payload in `PidQ15`) is permitted only when every use in the body is the
-    // true-arm of a `select i1 %c, iW %val, ...` where `%c` is guaranteed false
-    // once all `!noundef` fields are verified zero.
-    for val in &other_loads {
-        for raw in body {
-            let line = raw.trim();
-            if let Some((lhs, _)) = line.split_once(" = ")
-                && lhs.trim() == val
-            {
-                continue;
-            }
-            if !contains_val(line, val) {
-                continue;
-            }
-            let (_, rhs) = line.split_once(" = ")?;
-            let sel = rhs.strip_prefix("select i1 ")?;
-            let parts: Vec<&str> = sel.split(',').map(str::trim).collect();
-            if parts.len() < 3 {
-                return None;
-            }
-            let cond = parts[0].split_whitespace().next().unwrap_or("");
-            let true_val = parts[1].split_whitespace().last().unwrap_or("");
-            let false_val = parts[2].split_whitespace().last().unwrap_or("");
-            if !zero_conds.contains(cond) || true_val != val || false_val == val {
+    // No unvisited block may touch `param` or any GEP derived from it.
+    for (i, (_, insts)) in blocks.iter().enumerate() {
+        if visited.contains(&i) {
+            continue;
+        }
+        for &line in insts {
+            if mentions_ptr(line, &ptr_off) {
                 return None;
             }
         }
     }
 
-    fields.sort_unstable();
-    fields.dedup();
-    Some(fields)
+    // Any non-`!noundef` load (such as `Option<i16>::None`'s uninitialized
+    // payload in `PidQ15`) is permitted only when every use in the function is
+    // the dead arm of a `select i1 %c, ...` whose condition is proven false
+    // (`zero_false`) or true (`zero_true`) once all `!noundef` fields are zero.
+    for val in &other_loads {
+        for (_, insts) in &blocks {
+            for &line in insts {
+                if let Some((lhs, _)) = line.split_once(" = ")
+                    && lhs.trim() == val
+                {
+                    continue;
+                }
+                if !contains_val(line, val) {
+                    continue;
+                }
+                let (_, rhs) = line.split_once(" = ")?;
+                let sel = rhs.trim().strip_prefix("select i1 ")?;
+                let parts: Vec<&str> = sel.split(',').map(str::trim).collect();
+                if parts.len() < 3 {
+                    return None;
+                }
+                let cond = parts[0].split_whitespace().next().unwrap_or("");
+                let true_val = parts[1].split_whitespace().last().unwrap_or("");
+                let false_val = parts[2].split_whitespace().last().unwrap_or("");
+                let dead_true = zero_false.contains(cond) && true_val == val && false_val != val;
+                let dead_false = zero_true.contains(cond) && false_val == val && true_val != val;
+                if !dead_true && !dead_false {
+                    return None;
+                }
+            }
+        }
+    }
+
+    Some(CheckedFields::new(fn_sym.to_string(), fields))
 }
 
 /// A measured count.
@@ -414,6 +639,24 @@ pub fn count(tools: &Tools, call: &Call, dir: &Path) -> Result<Count, String> {
             &default_params
         }
     };
+    for p in params {
+        if let Param::RefChecked(cf) | Param::MutRefChecked(cf) = p {
+            let sym = cf.symbol();
+            let harness_path = format!("{CRATE}::{}", call.path);
+            let matches_call = sym == call.path
+                || recant_lift::parse::names(sym, call.path)
+                || matches_method_sym(sym, call.path)
+                || (call.extern_rlib.is_none()
+                    && (recant_lift::parse::names(sym, &harness_path)
+                        || matches_method_sym(sym, &harness_path)));
+            if !matches_call {
+                return Err(format!(
+                    "checked fields for `{sym}` do not match call target `{}`",
+                    call.path
+                ));
+            }
+        }
+    }
     let krate = call.path.split("::").next().unwrap_or(call.path);
     let src = dir.join("harness.rs");
     let elf_path = dir.join("harness.elf");
@@ -714,6 +957,14 @@ define i16 @pid_step(ptr noalias noundef align 8 %self, i16 noundef %sp, i16 nou
 start:
   %0 = getelementptr inbounds nuw i8, ptr %self, i32 20
   %_26 = load i16, ptr %0, align 4, !noundef !1
+  %1 = getelementptr inbounds nuw i8, ptr %self, i32 22
+  %_27 = load i16, ptr %1, align 2, !noundef !1
+  %gt = icmp sgt i16 %_26, %_27
+  br i1 %gt, label %panic_blk, label %exit, !prof !2
+panic_blk:
+  call void @core_panic()
+  unreachable
+exit:
   %3 = getelementptr inbounds nuw i8, ptr %self, i32 24
   %_8.0 = load i16, ptr %3, align 8, !noundef !1
   %4 = trunc nuw i16 %_8.0 to i1
@@ -721,6 +972,8 @@ start:
   %_8.1 = load i16, ptr %5, align 2
   %.def = select i1 %4, i16 %_8.1, i16 %meas
   %_20 = load i64, ptr %self, align 8, !noundef !1
+  %m = tail call noundef range(i16 -32768, 1) i16 @llvm.smin.i16(i16 %_26, i16 0)
+  store i64 %_20, ptr %self, align 8
   ret i16 %.def
 }
 define i32 @unguarded_other(ptr noalias readonly %p) {
@@ -731,19 +984,94 @@ start:
   %s = add i32 %a, %b
   ret i32 %s
 }
+define i16 @branch_option_payload(ptr noalias readonly %p) {
+start:
+  %tag = load i16, ptr %p, align 2, !noundef !1
+  %is_some = icmp ne i16 %tag, 0
+  br i1 %is_some, label %some_blk, label %none_blk
+some_blk:
+  %g = getelementptr inbounds nuw i8, ptr %p, i32 2
+  %pay = load i16, ptr %g, align 2, !noundef !1
+  ret i16 %pay
+none_blk:
+  ret i16 0
+}
+define i32 @scalar_branch_load(ptr noalias readonly %p, i32 noundef %x) {
+start:
+  %a = load i32, ptr %p, align 4, !noundef !1
+  %c = icmp ne i32 %x, 0
+  br i1 %c, label %t, label %f
+t:
+  %g = getelementptr inbounds nuw i8, ptr %p, i32 4
+  %b = load i32, ptr %g, align 4, !noundef !1
+  ret i32 %b
+f:
+  ret i32 %a
+}
+define i32 @select_ptr_escape(ptr noalias readonly %p, i1 %c) {
+start:
+  %a = load i32, ptr %p, align 4, !noundef !1
+  %g = getelementptr inbounds nuw i8, ptr %p, i32 4
+  %q = select i1 %c, ptr %p, ptr %g
+  %b = load i32, ptr %q, align 4, !noundef !1
+  %s = add i32 %a, %b
+  ret i32 %s
+}
+define i32 @call_ptr_escape(ptr noalias readonly %p) {
+start:
+  %a = load i32, ptr %p, align 4, !noundef !1
+  %b = call i32 @helper(ptr %p)
+  %s = add i32 %a, %b
+  ret i32 %s
+}
+define i32 @phi_ptr_escape(ptr noalias readonly %p) {
+start:
+  %a = load i32, ptr %p, align 4, !noundef !1
+  br label %next
+next:
+  %q = phi ptr [ %p, %start ]
+  %b = load i32, ptr %q, align 4, !noundef !1
+  %s = add i32 %a, %b
+  ret i32 %s
+}
+define i32 @sdiv_before_load(ptr noalias readonly %p, i32 noundef %x) {
+start:
+  %a = load i32, ptr %p, align 4, !noundef !1
+  %q = sdiv i32 %a, %x
+  %g = getelementptr inbounds nuw i8, ptr %p, i32 4
+  %b = load i32, ptr %g, align 4, !noundef !1
+  %s = add i32 %q, %b
+  ret i32 %s
+}
 "#;
+        // Execution order is preserved: entry-block `(20, 2)` and `(22, 2)`
+        // are checked before `exit`-block `(24, 2)` and `(0, 8)`.
         assert_eq!(
             params_from_ir(ir, "pid_step"),
             Some(vec![
-                Param::MutRefChecked(vec![(0, 8), (20, 2), (24, 2)]),
+                Param::MutRefChecked(CheckedFields::new(
+                    "pid_step".into(),
+                    vec![(20, 2), (22, 2), (24, 2), (0, 8)],
+                )),
                 Param::Scalar,
                 Param::Scalar,
             ])
         );
-        // Unguarded non-!noundef load falls back to safe ZeroInit (Param::Ref).
-        assert_eq!(
-            params_from_ir(ir, "unguarded_other"),
-            Some(vec![Param::Ref])
-        );
+        // Every unsafe / unproven pattern falls back to safe ZeroInit (`Param::Ref`).
+        for (sym, want) in [
+            ("unguarded_other", vec![Param::Ref]),
+            ("branch_option_payload", vec![Param::Ref]),
+            ("scalar_branch_load", vec![Param::Ref, Param::Scalar]),
+            ("select_ptr_escape", vec![Param::Ref, Param::Scalar]),
+            ("call_ptr_escape", vec![Param::Ref]),
+            ("phi_ptr_escape", vec![Param::Ref]),
+            ("sdiv_before_load", vec![Param::Ref, Param::Scalar]),
+        ] {
+            assert_eq!(
+                params_from_ir(ir, sym),
+                Some(want),
+                "{sym} must refuse RefChecked and fall back to safe ZeroInit"
+            );
+        }
     }
 }

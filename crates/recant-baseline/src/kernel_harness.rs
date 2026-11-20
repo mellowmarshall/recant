@@ -13,6 +13,32 @@ use std::process::Command;
 /// `harness::a::f` in it when included via `#[path]`.
 pub const CRATE: &str = "harness";
 
+/// Execution-ordered `(byte_offset, byte_width)` `!noundef` loads derived from
+/// LLVM IR by [`crate::kernel::params_from_ir`]. Sealed so callers cannot pass
+/// unverified offsets to `check_zero_fields` or reuse one function's field list
+/// on another function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedFields {
+    sym: String,
+    fields: Vec<(usize, u8)>,
+}
+
+impl CheckedFields {
+    pub(crate) fn new(sym: String, fields: Vec<(usize, u8)>) -> Self {
+        Self { sym, fields }
+    }
+
+    /// The LLVM symbol whose body produced this checked field list.
+    pub fn symbol(&self) -> &str {
+        &self.sym
+    }
+
+    /// The verified `(byte_offset, byte_width)` fields, in execution order.
+    pub fn fields(&self) -> &[(usize, u8)] {
+        &self.fields
+    }
+}
+
 /// How one Rust parameter is passed to the measured function in the harness.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Param {
@@ -29,15 +55,14 @@ pub enum Param {
     /// are not dropped.
     MutRef,
     /// A shared reference (`&T` where `T: Default`), initialized via
-    /// `Default::default()` and verified to be zero strictly on the listed
-    /// initialized `(byte_offset, byte_width)` fields (no padding or inactive
-    /// enum payload is ever read).
-    RefChecked(Vec<(usize, u8)>),
+    /// `Default::default()` and verified zero in execution order strictly on
+    /// the IR-proven initialized `!noundef` fields in [`CheckedFields`].
+    RefChecked(CheckedFields),
     /// A mutable reference (`&mut T` where `T: Default`), initialized via
-    /// `Default::default()`, verified zero strictly on the listed initialized
-    /// `(byte_offset, byte_width)` fields, passed through `black_box`, and
-    /// black-boxed after the call.
-    MutRefChecked(Vec<(usize, u8)>),
+    /// `Default::default()`, verified zero in execution order strictly on the
+    /// IR-proven initialized `!noundef` fields in [`CheckedFields`], passed
+    /// through `black_box`, and black-boxed after the call.
+    MutRefChecked(CheckedFields),
 }
 
 /// The parts every harness shares: the word conversions of the inputs
@@ -212,13 +237,13 @@ pub fn source_for(root: Option<&Path>, path: &str, args: &[u32], params: &[Param
                 call_args.push(format!("core::hint::black_box(&mut p{idx})"));
                 after.push_str(&format!("    core::hint::black_box(&p{idx});\n"));
             }
-            Param::RefChecked(fields) => {
-                let fl = fmt_fields(fields);
+            Param::RefChecked(cf) => {
+                let fl = fmt_fields(cf.fields());
                 setup.push_str(&format!("    let p{idx} = check_zero_fields(&[{fl}]);\n"));
                 call_args.push(format!("core::hint::black_box(&p{idx})"));
             }
-            Param::MutRefChecked(fields) => {
-                let fl = fmt_fields(fields);
+            Param::MutRefChecked(cf) => {
+                let fl = fmt_fields(cf.fields());
                 setup.push_str(&format!(
                     "    let mut p{idx} = check_zero_fields(&[{fl}]);\n"
                 ));

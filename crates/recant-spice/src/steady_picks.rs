@@ -125,18 +125,21 @@ pub fn search(r: &Results, shape: &Shape, ramp: f64) -> Option<f64> {
 }
 
 /// Whether verdict `v` passes firmly (load-bearing under owner's #274 / #586
-/// decision, #663): `"yes"` and strictly outside [`near_limit`]'s `5 %` band
-/// on both the point limit ([`MARGIN`]) and the droop limit (`1.0`).
+/// decision, #663 / #665): `"yes"` and strictly below `95 %`
+/// ([`crate::bank_margins::FIRM`]) of both the point limit ([`MARGIN`]) and
+/// the droop limit (`1.0`), excluding the closed `5 %` [`near_limit`] band
+/// around each limit.
 ///
 /// Rejects `10 MHz SRAM 0.65 V` (`droop = 0.974`, within `5 %` of `1.0`,
 /// fragile/non-load-bearing) while accepting `10 MHz SRAM 0.70 V` (`0.196` /
 /// `0.387`) and `1 MHz SRAM 0.60 V` (`0.187` / `0.437`).
 pub fn is_firm(v: &Verdict) -> bool {
+    let firm = crate::bank_margins::FIRM;
     v.verdict == "yes"
-        && v.point <= MARGIN
-        && v.droop <= 1.0
-        && !near_limit(v.point, MARGIN)
-        && !near_limit(v.droop, 1.0)
+        && v.point >= 0.0
+        && v.droop >= 0.0
+        && v.point < MARGIN * firm
+        && v.droop < firm
 }
 
 /// Owner-adopted load-bearing search (#274 / #586 / #663): the first candidate
@@ -177,10 +180,12 @@ pub const BUFFER_AJ: [[f64; 3]; 4] = [
 /// table (its card): `3.85` / `3.06` aJ and `2.03` / `0.77` aJ.
 pub const OLD_POINT: [[f64; 3]; 2] = [[3.8534, 3.0551, 3.0931], [2.0260, 0.7731, 0.8549]];
 
-/// Whether a margin used `u` sits within `5 %` of its limit `limit` (rule
-/// R2 (c) of the run notes).
+/// Whether a margin used `u` sits within the closed `5 %` band around its
+/// positive `limit` (`[FIRM * limit, (2 - FIRM) * limit]`, rule R2 (c) of the
+/// run notes; avoids IEEE-754 subtraction drift at `0.95 * limit`).
 pub fn near_limit(u: f64, limit: f64) -> bool {
-    (u / limit - 1.0).abs() <= 0.05
+    let firm = crate::bank_margins::FIRM;
+    limit > 0.0 && u >= limit * firm && u <= limit * (2.0 - firm)
 }
 
 #[cfg(test)]
@@ -276,8 +281,10 @@ mod tests {
             ("1 MHz".into(), "10 MHz".into())
         );
         assert!(bank().is_ideal() && bank().n == 9);
-        // within 5 % of a limit, either side
+        // within 5 % of a limit, either side (closed band [0.95, 1.05] * limit)
         assert!(near_limit(0.524, 0.5) && near_limit(0.951, 1.0) && near_limit(1.049, 1.0));
+        assert!(near_limit(0.5 * 0.95, 0.5) && near_limit(0.5 * 1.05, 0.5));
+        assert!(near_limit(0.95, 1.0) && near_limit(1.05, 1.0));
         assert!(!near_limit(0.474, 0.5) && !near_limit(1.051, 1.0));
     }
 
@@ -336,9 +343,28 @@ mod tests {
         assert_eq!(search(&r, &h, ramp), Some(0.65));
         assert_eq!(firm_search(&r, &h, ramp), Some(0.70));
 
-        // Pin the 5% near_limit edge (agrees with FIRM = 0.95) and reject
-        // bogus hand-built verdicts past limit (> 1.05).
+        // Pin the strict < 95 % exclusion boundary: equality on either margin
+        // rejects the pick; strictly below 95 % on both accepts. Also reject
+        // out-of-range, negative, and non-finite hand-built verdicts.
         assert!(is_firm(&Verdict {
+            verdict: "yes",
+            point: MARGIN * 0.9499,
+            droop: 0.9499,
+            binding: String::new(),
+        }));
+        assert!(!is_firm(&Verdict {
+            verdict: "yes",
+            point: MARGIN * 0.95,
+            droop: 0.5,
+            binding: String::new(),
+        }));
+        assert!(!is_firm(&Verdict {
+            verdict: "yes",
+            point: 0.1,
+            droop: 0.95,
+            binding: String::new(),
+        }));
+        assert!(!is_firm(&Verdict {
             verdict: "yes",
             point: MARGIN * 0.95,
             droop: 0.95,
@@ -346,20 +372,20 @@ mod tests {
         }));
         assert!(!is_firm(&Verdict {
             verdict: "yes",
-            point: MARGIN * 0.951,
+            point: 0.1,
+            droop: 1.2,
+            binding: String::new(),
+        }));
+        assert!(!is_firm(&Verdict {
+            verdict: "yes",
+            point: -0.1,
             droop: 0.5,
             binding: String::new(),
         }));
         assert!(!is_firm(&Verdict {
             verdict: "yes",
             point: 0.1,
-            droop: 0.951,
-            binding: String::new(),
-        }));
-        assert!(!is_firm(&Verdict {
-            verdict: "yes",
-            point: 0.1,
-            droop: 1.2,
+            droop: f64::NAN,
             binding: String::new(),
         }));
     }

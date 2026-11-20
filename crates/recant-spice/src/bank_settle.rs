@@ -94,10 +94,14 @@
 //! all times on every seed remains open.
 
 //!
-//! **#506:** the joint-budget counts here are on #383's `LVT` margins and
-//! share; on the pick's own device no guarded run stays within it
-//! ([`crate::bank_margins`]).
-use crate::bank::Cx;
+//! **#506 / #524 / #586 (owner-adopted `SPLIT_ANCHOR`, #663):** the `#474`
+//! `GUARDED` / `WEIGHTS` counts above are on #383's `LVT` margins and share;
+//! on the pick's own device no legacy `LVT`-tuned guarded run stays within it
+//! ([`crate::bank_margins`]). For the picks' own steady `SRAM` devices,
+//! [`GUARDED_070`] / [`WEIGHTS_070`] (`10 MHz SRAM 0.70 V`) and
+//! [`GUARDED_060`] / [`WEIGHTS_060`] (`1 MHz SRAM 0.60 V`) are the promoted
+//! per-pick guarded holds ([`guarded_pick`], [`guarded_for`]).
+use crate::bank::{Cx, Design};
 use crate::bank_relock::Hold;
 use crate::bank_slow::Acc;
 use std::ops::Range;
@@ -165,6 +169,63 @@ pub const GUARDED: Settle = Settle {
 /// ([`graded`], `a` = ±0.5, ±1, 1.5) do worse than #426's hold: 11–30 of
 /// 30 runs leave it.
 pub const WEIGHTS: [f64; 5] = [2.0, 0.625, 0.625, 0.75, 0.5];
+
+/// Owner-adopted (#586 / #663; frozen in #524 Goal 4) guarded hold for
+/// `10 MHz SRAM 0.70 V`, tuned only on the 150 disjoint model runs
+/// (`model426`, `model453`, `holdout3`, `holdout465`, `holdout474`: `145/150`
+/// within `0.15`, `longest = 96 <= 100`; `STRICT_OWN_SHARE[0] = 0.114`:
+/// `115/150`). Pre-registered before running unseen ngspice `seeds 15..17` [model].
+pub const GUARDED_070: Settle = Settle {
+    window: 16,
+    on: 0.375,
+    off: 0.625,
+    scale: 0.1875,
+};
+
+/// Per-harmonic holding weights for [`GUARDED_070`] (`10 MHz SRAM 0.70 V`,
+/// `[1st, 3rd, 5th, 7th, 9th]`).
+pub const WEIGHTS_070: [f64; 5] = [2.0, 0.5, 0.5, 0.625, 0.5];
+
+/// Owner-adopted (#586 / #663; frozen in #524 Goal 4) guarded hold for
+/// `1 MHz SRAM 0.60 V`, tuned only on the 150 disjoint model runs
+/// (`model426`, `model453`, `holdout3`, `holdout465`, `holdout474`: `145/150`
+/// within `0.15`, `longest = 100 <= 100`; `STRICT_OWN_SHARE[1] = 0.140`:
+/// `142/150`). Pre-registered before running unseen ngspice `seeds 15..17` [model].
+pub const GUARDED_060: Settle = Settle {
+    window: 16,
+    on: 0.25,
+    off: 0.625,
+    scale: 0.1875,
+};
+
+/// Per-harmonic holding weights for [`GUARDED_060`] (`1 MHz SRAM 0.60 V`,
+/// `[1st, 3rd, 5th, 7th, 9th]`).
+pub const WEIGHTS_060: [f64; 5] = [1.5, 0.4, 0.4, 0.5, 0.5];
+
+/// The promoted guarded holding `(Settle, weights)` pair for design `d`'s pick
+/// ([`crate::bank_margins::of_design`]): `(`[`GUARDED_070`]`, `[`WEIGHTS_070`]`)`
+/// for `10 MHz SRAM 0.70 V` and `(`[`GUARDED_060`]`, `[`WEIGHTS_060`]`)` for
+/// `1 MHz SRAM 0.60 V`.
+pub fn guarded_pick(d: &Design) -> (Settle, [f64; 5]) {
+    let dev = crate::bank_margins::of_design(d);
+    if *dev == crate::bank_margins::SRAM_070 {
+        (GUARDED_070, WEIGHTS_070)
+    } else if *dev == crate::bank_margins::SRAM_060 {
+        (GUARDED_060, WEIGHTS_060)
+    } else {
+        panic!(
+            "no promoted guarded hold for {:?} {:.2} V",
+            dev.flavor, dev.vdd
+        )
+    }
+}
+
+/// The promoted guarded holding [`Schedule`] for design `d`'s pick
+/// ([`guarded_pick`]).
+pub fn guarded_for(d: &Design) -> Schedule {
+    let (s, w) = guarded_pick(d);
+    Schedule::Guarded(s, w)
+}
 
 /// How the steps change over a run.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -461,5 +522,99 @@ mod tests {
         let mut f = Stepper::new(Schedule::Fixed(h));
         assert_eq!(f.at(63, &a, &x), x);
         assert_eq!(f.at(64, &a, &x), Hold::at(Some(&h), 64, &x));
+    }
+
+    #[test]
+    fn promoted_guarded_holds_dispatch_per_pick_and_step_with_hysteresis() {
+        use crate::bank::{C_REF, Load, PICKS, QModel};
+        let design = |p| {
+            let l = |c| Load { c, tau: 1e-11 };
+            Design::new(p, (l(C_REF), l(0.0)), QModel::Equal)
+        };
+        assert_eq!(guarded_pick(&design(PICKS[0])), (GUARDED_070, WEIGHTS_070));
+        assert_eq!(guarded_pick(&design(PICKS[1])), (GUARDED_060, WEIGHTS_060));
+        assert_eq!(
+            guarded_for(&design(PICKS[0])),
+            Schedule::Guarded(GUARDED_070, WEIGHTS_070)
+        );
+        assert_eq!(
+            guarded_for(&design(PICKS[1])),
+            Schedule::Guarded(GUARDED_060, WEIGHTS_060)
+        );
+        assert_eq!(
+            (
+                GUARDED_070.window,
+                GUARDED_070.on,
+                GUARDED_070.off,
+                GUARDED_070.scale
+            ),
+            (16, 0.375, 0.625, 0.1875)
+        );
+        assert_eq!(
+            (
+                GUARDED_060.window,
+                GUARDED_060.on,
+                GUARDED_060.off,
+                GUARDED_060.scale
+            ),
+            (16, 0.25, 0.625, 0.1875)
+        );
+
+        // Verify GUARDED_070 enters hold at net <= 0.375 (11 +1, 5 -1) and
+        // steps up only the drifting harmonic at off = 0.625 (13 +1, 3 -1).
+        let x = (16.0, vec![Cx::new(16.0, 0.0), Cx::new(0.0, 16.0)]);
+        // scale = 0.1875, WEIGHTS_070[0] = 2.0 -> 0.375 * 16 = 6.0;
+        // WEIGHTS_070[1] = 0.5 -> 0.09375 * 16 = 1.5; floor1 -> 0.1875 * 16 = 3.0.
+        let quiet = (3.0, vec![Cx::new(6.0, 0.0), Cx::new(0.0, 1.5)]);
+        let floor1 = (3.0, vec![Cx::new(6.0, 0.0), Cx::new(0.0, 3.0)]);
+        let mut st = Stepper::new(Schedule::Guarded(GUARDED_070, WEIGHTS_070));
+        let mut u = 0usize;
+        let step = |st: &mut Stepper, u: &mut usize, dc: i64, k0: [i64; 2], k1: [i64; 2]| {
+            let r = st.at(32 * *u + 31, &acc(dc, &[k0, k1]), &x);
+            *u += 1;
+            r
+        };
+        // 16 +1s (net 1.0), then 4 -1s + 12 +1s (net 8/16 = 0.5 > 0.375: acquiring),
+        // then 5th -1 gives 11 +1, 5 -1 (net 6/16 = 0.375 == on: enters hold).
+        for _ in 0..16 {
+            assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), x);
+        }
+        for _ in 0..4 {
+            assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, -1]), x);
+        }
+        assert_eq!(st.held, None);
+        assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, -1]), quiet);
+        assert!(st.held.is_some());
+        // Drive only k1 sine to 13 +1, 3 -1 (net 10/16 = 0.625 == off) after
+        // resetting window to alternating signs.
+        for _ in 0..8 {
+            assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), quiet);
+            assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, -1]), quiet);
+        }
+        // Replace 4 -1s on k1 sine with +1 -> 12 +1, 4 -1 (net 0.5 < 0.625: still quiet)
+        for _ in 0..4 {
+            assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), quiet);
+            assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, 1]), quiet);
+        }
+        // 5th pair reaches 13 +1, 3 -1 on k1 sine (net 0.625 == off) -> floor1 on k1 only
+        assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), quiet);
+        assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, 1]), floor1);
+        assert_eq!(st.counts.1, 1);
+    }
+
+    /// An unpicked supply (`10 MHz SRAM 0.65 V`, marked fragile on #274 / #586)
+    /// is rejected at [`crate::bank_margins::of_design`] rather than silently
+    /// receiving a promoted schedule.
+    #[test]
+    #[should_panic(expected = "no derived margins")]
+    fn guarded_for_refuses_unpicked_supply() {
+        use crate::bank::{C_REF, Load, Pick, QModel};
+        let p = Pick {
+            name: "10 MHz, SRAM 0.65 V",
+            f: 10e6,
+            vdd: 0.65,
+        };
+        let l = |c| Load { c, tau: 1e-11 };
+        let _ = guarded_for(&Design::new(p, (l(C_REF), l(0.0)), QModel::Equal));
     }
 }

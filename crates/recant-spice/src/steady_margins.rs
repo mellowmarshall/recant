@@ -178,11 +178,13 @@ pub const SINGLE: [[[f64; 3]; 4]; 2] = [
 /// the largest rise of a set's worst single rail or rotated 3-clock vector
 /// over the pick's own `2°` cost at `tick/3200` (`tick/400`: `0.4986×`,
 /// `0.4440×`), the sets over the own even budget, the largest over
-/// reading (d)'s `A` (at `tick/400`) and the sets over `A`. Issue #520: the
-/// `1 MHz` budget is `0.393×` under the band (`0.044×` as written: 4 of 4
-/// over), and `A` has both factors steady (`0.363 ×` the `LVT` rise; under
-/// the rule as written, `0.005 ×`: [`crate::steady_lvt::EVENS_AS_WRITTEN_D`]).
-pub const EVENS: [(f64, usize, f64, usize); 2] = [(0.4977, 12, 0.0414, 0), (0.4436, 2, 0.0186, 0)];
+/// reading (d)'s `A` (at `tick/400`) and the sets over `A`. Under the
+/// owner-adopted `SPLIT_ANCHOR` budgets (`0.50×` at `10 MHz`, `0.45×` at
+/// `1 MHz`; #586 / #663), `0` of 12 and `0` of 4 sets exceed the own budget
+/// (under #520's prior residual budgets `0.272×` / `0.393×`, `12` and `2`
+/// exceeded; under the rule as written, `0.005 ×`:
+/// [`crate::steady_lvt::EVENS_AS_WRITTEN_D`]).
+pub const EVENS: [(f64, usize, f64, usize); 2] = [(0.4977, 0, 0.0414, 0), (0.4436, 0, 0.0186, 0)];
 
 /// The worst sign pattern at the equal share `0.25` on the `1 MHz` pick's
 /// device (one step past #383's ladder, whose top `0.2` holds there at
@@ -222,8 +224,9 @@ mod tests {
         let res = RESOLUTION.map(|x| x * 1e6);
         assert!(near(sums(&res), (2.203, 3.623, 2)), "{:?}", sums(&res));
         assert_eq!(sums(&[1.0, 2.0]), (3.0, 5.0, 2));
-        // Evens: the largest set over the own budget (12 of 12, 2 of 4 under
-        // issue #520's band), every set within the steady A
+        // Evens: every measured trap-trim set sits within the owner-adopted
+        // SPLIT_ANCHOR even budget (0 of 12 at 10 MHz <= 0.50×, 0 of 4 at
+        // 1 MHz <= 0.45×; #586 / #663) and within the steady A
         let sram = [
             crate::bank_margins::SRAM_070.even,
             crate::bank_margins::SRAM_060.even,
@@ -232,11 +235,11 @@ mod tests {
             EVENS
                 .iter()
                 .zip(sram)
-                .all(|(e, b)| e.0 > b && e.2 < 1.0 && e.3 == 0)
+                .all(|(e, b)| e.0 <= b && e.1 == 0 && e.2 < 1.0 && e.3 == 0)
         );
         assert_eq!(
             EVENS.map(|e| ((e.0 * 1e4).round(), e.1, (e.2 * 1e4).round(), e.3)),
-            [(4977.0, 12, 414.0, 0), (4436.0, 2, 186.0, 0)]
+            [(4977.0, 0, 414.0, 0), (4436.0, 0, 186.0, 0)]
         );
         // at 1 MHz (issue #520's band): the adopted 0.15 is firm, 0.2 holds at
         // 0.956× but is not firm (recorded), 0.25 fails

@@ -278,9 +278,11 @@ pub fn share_at(steps: &[(f64, f64); 3], worst: f64) -> f64 {
 
 /// [model] The largest firm share with a continuous share ([`share_at`] at
 /// [`crate::bank_margins::FIRM`]): `LVT 0.70 V`, `SRAM 0.60 V`, `SRAM 0.70 V`.
-/// There the band leaves the even harmonics exactly `0.05×`: the adopted
-/// `0.15` and its `0.363×` / `0.393×` / `0.272×` are what #383's `0.05`
-/// ladder leaves, a design allocation [I], not a measured optimum.
+/// There the band leaves the even harmonics exactly `0.05×`: `#520`'s prior
+/// `0.15` ladder residuals (`0.363×` / `0.393×` / `0.272×`; superseded on
+/// `SRAM` by owner-adopted `SPLIT_ANCHOR` `[0.50, 0.45]×`, #586 / #663) are
+/// what #383's `0.05` ladder leaves, a design allocation [I], not a measured
+/// optimum.
 pub const INTERPOLATED: [f64; 3] = [0.194, 0.199, 0.180];
 
 /// The devices #383's rule as written gives (every step that holds counts),

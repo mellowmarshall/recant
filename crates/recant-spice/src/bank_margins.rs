@@ -15,8 +15,11 @@
 //! largest measured error; the margin is the smaller of the two signs,
 //! rounded to `0.1` (`°` or `%`). The joint share is the largest equal
 //! share of every margin (of `0.05`, `0.1`, `0.15`, `0.2`) whose worst sign
-//! pattern costs at most the `2°` cost; the even budget is what that worst
-//! pattern leaves of it. On the stored old-window `LVT` runs the rule gives
+//! pattern costs at most the `2°` cost; on ladder-residual devices (`LVT_070`,
+//! `READING_C`, `END_EFFECT`), the even budget is what that worst pattern
+//! leaves of it (superseded on both `SRAM` picks by the owner-adopted
+//! demand-driven `SPLIT_ANCHOR` budgets `[0.50, 0.45]×`, #586 / #663). On the
+//! stored old-window `LVT` runs the rule gives
 //! #383's `DERIVED` again ([`crate::bank_margin::END_EFFECT`]; the 3rd's
 //! amplitude: `2.1 %`, #383 kept #18's `2 %`), and `0.15` / `0.655×` when a
 //! share must hold at both ramps (#383's way). On steady cycles (issue
@@ -38,9 +41,15 @@
 //!   `1 MHz`. On those axes the nominal wave is not an energy minimum
 //!   (#383's premise fails there); the margin is the smaller sign's, as the
 //!   rule is written.
-//! - The joint share is `0.15` at `10 MHz` (even budget `0.272×`; `0.2`
-//!   fails at `1.114×`) and `0.15` at `1 MHz` (`0.393×`; issue #520's band
-//!   [`FIRM`]: `0.2` holds at `0.956×`, not firm, recorded).
+//! - The joint share is `0.15` at `10 MHz` (`worst = 0.728×`, `#520` residual
+//!   `0.272×`; `0.2` fails at `1.114×`) and `0.15` at `1 MHz` (`worst = 0.607×`,
+//!   `#520` residual `0.393×`; issue #520's band [`FIRM`]: `0.2` holds at
+//!   `0.956×`, not firm, recorded). Under the owner-adopted `SPLIT_ANCHOR`
+//!   (#524 / #586 / #663, [`crate::bank_anchor`]), both `SRAM` picks keep
+//!   [`crate::bank_anchor::PRIMARY_JOINT_SHARE`] (`0.15`) and take demand-driven
+//!   even budgets [`crate::bank_anchor::FROZEN_EVEN_BUDGET`] (`0.50×` at
+//!   `10 MHz`, `0.45×` at `1 MHz`, covering `#486`/`#494` trap trim while
+//!   staying within `#142`'s `<= 5%` 8-phase block `G` admissibility).
 //!
 //! **Results on the old window** (#506, `tests/bank_margin_sram.rs`, `3,051`
 //! cell runs; the end-effect figures, [`END_EFFECT`]): a first-order term on
@@ -76,7 +85,11 @@ pub struct Device {
     pub joint: f64,
     /// The worst pattern at [`Device::joint`], fraction of the `2°` cost.
     pub worst: f64,
-    /// The even budget, fraction of the `2°` cost: `1 − worst`.
+    /// The even budget, fraction of the `2°` cost: `1 − worst` on
+    /// ladder-residual devices ([`LVT_070`], [`READING_C`], [`END_EFFECT`]),
+    /// `1.0` on [`READING_D`], and [`crate::bank_anchor::FROZEN_EVEN_BUDGET`]
+    /// (`[0.50, 0.45]`) on the owner-adopted `SPLIT_ANCHOR` picks
+    /// ([`SRAM_070`], [`SRAM_060`], #586 / #663).
     pub even: f64,
 }
 
@@ -99,9 +112,13 @@ pub const LVT_070: Device = Device {
 
 /// The `10 MHz` pick's device: `SRAM 0.70 V` on the `10 MHz` ramp
 /// ([`crate::vdd_flavor::bench`], the block's card), on steady cycles at
-/// `tick/3200` (issue #517). The `2°` cost is `0.000389` of `D` (`LVT
-/// 0.70 V` at this ramp: `0.012905`). The joint share `0.15` (worst
-/// `0.728×`; `0.2`: `1.114×`). The end-effect set: [`END_EFFECT`].
+/// `tick/3200` (issue #517, owner-adopted `SPLIT_ANCHOR` on #586 / #663).
+/// The `2°` cost is `0.000389` of `D` (`LVT 0.70 V` at this ramp: `0.012905`).
+/// The joint share is [`crate::bank_anchor::PRIMARY_JOINT_SHARE`] (`0.15`,
+/// worst `0.728×`; `0.2`: `1.114×`); the even budget is
+/// [`crate::bank_anchor::FROZEN_EVEN_BUDGET`]`[0]` (`0.50×`, replacing #520's
+/// `0.272×` residual; covers #486's `0.4977×` trap trim under #142 block-`G`
+/// admissibility). The end-effect set: [`END_EFFECT`].
 pub const SRAM_070: Device = Device {
     flavor: Flavor::Sram,
     vdd: 0.70,
@@ -111,17 +128,20 @@ pub const SRAM_070: Device = Device {
         (7, 11.1, 0.077),
         (9, 35.6, 0.20),
     ],
-    joint: 0.15,
+    joint: crate::bank_anchor::PRIMARY_JOINT_SHARE,
     worst: 0.728,
-    even: 0.272,
+    even: crate::bank_anchor::FROZEN_EVEN_BUDGET[0],
 };
 
 /// The `1 MHz` pick's device: `SRAM 0.60 V` on the `1 MHz` ramp, on steady
-/// cycles at `tick/3200` (issue #517). The `2°` cost is `0.000766` of `D`
-/// (`LVT 0.70 V` at this ramp: `0.050422`). The joint share `0.15` (worst
-/// `0.607×`), the largest firm step (issue #520, [`FIRM`]); even budget
-/// `0.393×`. Recorded, not adopted: `0.2` holds at `0.956×`, not firm
-/// (#517 adopted it, with a `0.044×` budget:
+/// cycles at `tick/3200` (issue #517, owner-adopted `SPLIT_ANCHOR` on #586 /
+/// #663). The `2°` cost is `0.000766` of `D` (`LVT 0.70 V` at this ramp:
+/// `0.050422`). The joint share is [`crate::bank_anchor::PRIMARY_JOINT_SHARE`]
+/// (`0.15`, worst `0.607×`), the largest firm step (issue #520, [`FIRM`]); the
+/// even budget is [`crate::bank_anchor::FROZEN_EVEN_BUDGET`]`[1]` (`0.45×`,
+/// replacing #520's `0.393×` residual; covers #494's `0.4436×` trap trim under
+/// #142 block-`G` admissibility). Recorded, not adopted: `0.2` holds at
+/// `0.956×`, not firm (#517 adopted it, with a `0.044×` budget:
 /// [`crate::steady_lvt::AS_WRITTEN`]); `0.25` fails at `1.376×`. The 9th's
 /// amplitude `20 %` is the measured range's ceiling. The end-effect set:
 /// [`END_EFFECT`].
@@ -134,9 +154,9 @@ pub const SRAM_060: Device = Device {
         (7, 11.6, 0.081),
         (9, 38.5, 0.20),
     ],
-    joint: 0.15,
+    joint: crate::bank_anchor::PRIMARY_JOINT_SHARE,
     worst: 0.607,
-    even: 0.393,
+    even: crate::bank_anchor::FROZEN_EVEN_BUDGET[1],
 };
 
 /// Reading (c) of the `SRAM` picks on steady cycles (issue #524; old
@@ -560,10 +580,17 @@ mod tests {
         assert_eq!(of(Flavor::Sram, 0.70), Some(&SRAM_070));
         assert_eq!(of(Flavor::Sram, 0.6005), Some(&SRAM_060));
         assert!(of(Flavor::Sram, 0.65).is_none() && of(Flavor::Sram, 0.702).is_none());
-        // every device's even budget is what its worst pattern leaves
-        for d in DEVICES.iter().chain(&READING_C) {
+        // ladder-residual devices keep `even == 1 - worst`
+        for d in [LVT_070].iter().chain(&READING_C) {
             assert!((d.even + d.worst - 1.0).abs() < 1e-12, "{d:?}");
             assert!(d.worst <= 1.0 && d.joint > 0.0, "{d:?}");
+        }
+        // owner-adopted SPLIT_ANCHOR SRAM picks (#586 / #663) use
+        // PRIMARY_JOINT_SHARE and FROZEN_EVEN_BUDGET under #142 block-G admissibility
+        for (i, d) in [SRAM_070, SRAM_060].iter().enumerate() {
+            assert_eq!(d.joint, crate::bank_anchor::PRIMARY_JOINT_SHARE);
+            assert_eq!(d.even, crate::bank_anchor::FROZEN_EVEN_BUDGET[i]);
+            assert!(d.worst <= FIRM && d.even + d.worst > 1.0, "{d:?}");
         }
     }
 
@@ -629,7 +656,7 @@ mod tests {
                 ],
                 0.15,
                 0.728,
-                0.272
+                0.50
             )
         );
         assert_eq!(
@@ -643,7 +670,7 @@ mod tests {
                 ],
                 0.15,
                 0.607,
-                0.393
+                0.45
             )
         );
         // #506's and #510's old-window figures, kept for their replays

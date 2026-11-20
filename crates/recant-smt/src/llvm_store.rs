@@ -113,11 +113,11 @@ pub(crate) fn shadows(
 
 /// Add every word of each written array to the stored words (array and
 /// byte offset), in word order.
-pub(crate) fn words(arrays: &[Array], stored: &mut Vec<(usize, u32)>) {
+pub(crate) fn words(arrays: &[Array], stored: &mut Vec<(usize, u32, u32)>) {
     for (k, a) in arrays.iter().enumerate() {
         if a.shadow.is_some() {
             let size = a.width / 8;
-            stored.extend((0..a.bytes / size).map(|i| (k, i * size)));
+            stored.extend((0..a.bytes / size).map(|i| (k, i * size, a.width)));
         }
     }
     stored.sort_unstable();
@@ -130,7 +130,7 @@ pub(crate) fn widths(m: &Memory, rets: Vec<u32>) -> Vec<u32> {
     let mut out = rets;
     out.truncate(returned(m, out.len()));
     for w in m.words.iter().filter(|w| w.stored) {
-        out.push(m.arrays[w.array].width);
+        out.push(w.width);
     }
     out
 }

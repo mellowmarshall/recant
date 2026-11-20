@@ -146,4 +146,14 @@ pub(super) const ENTRIES: &[Entry] = &[
             (LiftIr, 2_200_000),
         ],
     ),
+    (
+        "tier2_pid_step_full_sweep",
+        &[
+            (Emu, 150_000),
+            (Interp, 31_000),
+            (Compile, 7_200),
+            (Lift, 460),
+            (LiftIr, 160_000),
+        ],
+    ),
 ];

@@ -116,6 +116,8 @@ pub struct Word {
     pub array: usize,
     /// Its element.
     pub index: u32,
+    /// Its field width in bits (8, 16, or 32; equal to `Array::width` for uniform arrays).
+    pub width: u32,
     /// Its input parameter: the load that reads it, or `<param>@<offset>`.
     pub name: String,
     /// Does the function store it (is it a result word)?
@@ -201,8 +203,10 @@ pub(crate) struct Reading<'a> {
     pub(super) ptrs: HashMap<String, (usize, u32)>,
     /// Each load: array, offset, width, value, line.
     pub(super) loads: Vec<(usize, u32, u32, String, usize)>,
-    /// The words stored by the blocks that return, once one returned.
-    pub(super) stored: Option<Vec<(usize, u32)>>,
+    /// The words stored by the blocks that return, once one returned: (array, offset, width).
+    pub(super) stored: Option<Vec<(usize, u32, u32)>>,
+    /// Accessed constant-offset field spans `(offset, width)` per array.
+    pub(super) spans: HashMap<usize, Vec<(u32, u32)>>,
     /// The first pointer parameter refused.
     refused: Option<Error>,
     /// External slice capacities `(ptr, capacity)`.
@@ -327,7 +331,8 @@ impl<'a> Reading<'a> {
         Ok(self.ptrs.get(q.trim_matches('"')).copied())
     }
 
-    /// The element of an access of width `w` at `(a, off)`: the bound
+    /// The element of a uniform-width access of width `w` at `(a, off)`
+    /// (run-time indexed arrays, slices, and constant global tables): the bound
     /// proven on constants (the module documentation), and the array's
     /// one width.
     pub(super) fn element(
@@ -338,10 +343,15 @@ impl<'a> Reading<'a> {
         w: u32,
     ) -> Result<u32, Error> {
         let (name, bytes, width, _) = &mut self.arrays[a];
-        if w < 8 {
+        if !(8..=32).contains(&w) {
             return Err(r.unsupported(line, format!("an `i{w}` access to `%{name}`")));
         }
-        if *width.get_or_insert(w) != w {
+        if self
+            .spans
+            .get(&a)
+            .is_some_and(|ss| ss.iter().any(|&(_, pw)| pw != w))
+            || *width.get_or_insert(w) != w
+        {
             return Err(r.unsupported(line, format!("accesses of two widths to `%{name}`")));
         }
         let size = w / 8;
@@ -352,6 +362,56 @@ impl<'a> Reading<'a> {
             ));
         }
         Ok(off / size)
+    }
+
+    /// Check a constant-offset access of width `w` at `(a, off)` on a non-slice
+    /// array: allows mixed-width non-overlapping aligned fields (and `i64` in
+    /// two-word mode) on fixed-offset pointer parameters, while keeping
+    /// single-width uniformity on constant globals and run-time indexed arrays.
+    fn fixed_access(
+        &mut self,
+        r: &Reader,
+        line: usize,
+        (a, off): (usize, u32),
+        w: u32,
+    ) -> Result<(), Error> {
+        let uniform = self.arrays[a].3.is_some()
+            || self.read_at.iter().any(|(b, _)| *b == a)
+            || self.written.iter().any(|(b, _)| *b == a);
+        if uniform {
+            self.element(r, line, (a, off), w)?;
+            return Ok(());
+        }
+        let (name, bytes, width, _) = &mut self.arrays[a];
+        if !matches!(w, 8 | 16 | 32) && !(w == 64 && r.two64) {
+            return Err(r.unsupported(line, format!("an `i{w}` access to `%{name}`")));
+        }
+        let size = w / 8;
+        if !off.is_multiple_of(size) || off.checked_add(size).is_none_or(|end| end > *bytes) {
+            return Err(r.unsupported(
+                line,
+                format!("an `i{w}` access at byte {off} of `%{name}` ({bytes} bytes): misaligned or past the array"),
+            ));
+        }
+        let spans = self.spans.entry(a).or_default();
+        for &(poff, pw) in spans.iter() {
+            if (poff, pw) == (off, w) {
+                return Ok(());
+            }
+            let psize = pw / 8;
+            if off < poff + psize && poff < off + size {
+                return Err(r.unsupported(
+                    line,
+                    format!(
+                        "overlapping accesses at byte {off} (`i{w}`) and byte {poff} (`i{pw}`) of `%{name}`"
+                    ),
+                ));
+            }
+        }
+        spans.push((off, w));
+        let unit = w.min(32);
+        *width = Some(width.map_or(unit, |prev| prev.min(unit)));
+        Ok(())
     }
 
     /// Instruction `s` of the block of `stores` and `insts` as a pointer
@@ -413,11 +473,29 @@ impl<'a> Reading<'a> {
                     });
                     return Ok(true);
                 }
+                let w = if r.two64 && ty.trim() == "i64" {
+                    64
+                } else {
+                    r.ty(line, Some(ty))?
+                };
+                self.fixed_access(r, line, at, w)?;
+                if w == 64 {
+                    if stores
+                        .iter()
+                        .any(|st| st.0 == at.0 && (st.1 == at.1 || st.1 == at.1 + 4))
+                    {
+                        return Err(r.unsupported(line, "a load of a word after its store".into()));
+                    }
+                    self.fixed.push((at.0, line));
+                    self.loads
+                        .push((at.0, at.1, 32, format!("{name}.lo"), line));
+                    self.loads
+                        .push((at.0, at.1 + 4, 32, format!("{name}.hi"), line));
+                    return Ok(true);
+                }
                 if stores.iter().any(|st| (st.0, st.1) == at) {
                     return Err(r.unsupported(line, "a load of a word after its store".into()));
                 }
-                let w = r.ty(line, Some(ty))?;
-                self.element(r, line, at, w)?;
                 self.fixed.push((at.0, line));
                 self.loads.push((at.0, at.1, w, name, line));
                 Ok(true)
@@ -462,14 +540,34 @@ impl<'a> Reading<'a> {
                 if self.is_slice(at.0) {
                     return Err(self.store_slice(r, line, at.0));
                 }
-                let (w, v) = r.typed(line, v)?;
                 if self.arrays[at.0].3.is_some() {
                     return Err(r.unsupported(
                         line,
                         format!("a store into constant global `{}`", self.arrays[at.0].0),
                     ));
                 }
-                self.element(r, line, at, w)?;
+                if r.two64 && v.trim_start().starts_with("i64 ") {
+                    self.fixed_access(r, line, at, 64)?;
+                    let tok = v.split_whitespace().last().unwrap_or_default();
+                    let (lo, hi) = if let Some(n) = tok.strip_prefix('%') {
+                        let n = n.trim_matches('"');
+                        (
+                            Operand::Local(format!("{n}.lo")),
+                            Operand::Local(format!("{n}.hi")),
+                        )
+                    } else if let Ok(k) = tok.parse::<i64>() {
+                        let u = k as u64;
+                        (Operand::Const(u as u32), Operand::Const((u >> 32) as u32))
+                    } else {
+                        return Err(r.unsupported(line, format!("64-bit store operand `{v}`")));
+                    };
+                    self.fixed.push((at.0, line));
+                    stores.push((at.0, at.1, 32, lo, line));
+                    stores.push((at.0, at.1 + 4, 32, hi, line));
+                    return Ok(true);
+                }
+                let (w, v) = r.typed(line, v)?;
+                self.fixed_access(r, line, at, w)?;
                 self.fixed.push((at.0, line));
                 stores.push((at.0, at.1, w, v, line));
                 Ok(true)

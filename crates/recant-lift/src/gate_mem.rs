@@ -6,15 +6,15 @@
 use crate::gate::Cur;
 
 /// The widths a load or a store moves.
-fn word(c: &mut Cur) -> bool {
-    matches!(c.ty_int(), Some(8 | 16 | 32))
+fn word(c: &mut Cur) -> Option<u32> {
+    c.ty_int().filter(|w| matches!(w, 8 | 16 | 32 | 64))
 }
 
 /// `%v = load iK, ptr %p, align N`.
 pub(crate) fn load(c: &mut Cur) -> bool {
     c.def()
         && c.w("load")
-        && word(c)
+        && word(c).is_some()
         && c.p(',')
         && c.w("ptr")
         && c.local()
@@ -23,11 +23,10 @@ pub(crate) fn load(c: &mut Cur) -> bool {
         && c.pow2()
 }
 
-/// `store iK %v, ptr %p, align N`.
+/// `store iK v, ptr %p, align N`.
 pub(crate) fn store(c: &mut Cur) -> bool {
     c.w("store")
-        && word(c)
-        && c.local()
+        && word(c).is_some_and(|w| c.val(w))
         && c.p(',')
         && c.w("ptr")
         && c.local()

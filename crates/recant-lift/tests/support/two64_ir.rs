@@ -94,11 +94,13 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             ir,
             AT,
             "(i64 noundef %acc)",
-            "(i64 noundef %acc, ptr noalias noundef readonly align 4 captures(none) dereferenceable(8) %t)",
+            "(i64 noundef %acc, ptr noalias noundef readonly align 4 captures(none) dereferenceable(8) %t, i32 noundef %i)",
         ),
         AT,
         trunc,
-        &format!("%k = load i32, ptr %t, align 4\n  {trunc}"),
+        &format!(
+            "%im = and i32 %i, 1\n  %iz = zext nneg i32 %im to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %iz\n  %k = load i32, ptr %p, align 4\n  {trunc}"
+        ),
     );
     vec![
         // `sub` is in the form since #536 (RV32IM's split of `srem`)
@@ -190,10 +192,10 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             checker: "a line of no allowed shape: `define noundef i64 @",
         },
         NearMiss {
-            what: "an array",
+            what: "a run-time indexed array",
             ir: array,
-            lifter: "a two-word `i64` value in a function with arrays",
-            checker: "a two-word `i64` value in a function with arrays",
+            lifter: "a two-word `i64` value in a function with run-time indexed arrays",
+            checker: "a two-word `i64` value in a function with run-time indexed arrays",
         },
     ]
 }
@@ -245,7 +247,7 @@ pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
             "zext",
             sext,
             "%_0.i1 = zext i32 %a to i64",
-            "type `i64`",
+            "64-bit `zext` `%_0.i1` outside the two-word form",
             "64-bit instruction `%_0.i1` outside the two-word form",
         ),
         one(
@@ -264,11 +266,11 @@ pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
             "a line of no allowed shape: `%. = select i1 %_7, i64 poison, i64 -1073741823`",
         ),
         one(
-            "a select arm that is a value",
-            "%. = select i1 %_7, i64 1073741824, i64 -1073741823",
-            "%. = select i1 %_7, i64 %ab, i64 -1073741823",
-            "64-bit `select` `%.` outside the two-word form",
-            "64-bit instruction `%.` outside the two-word form",
+            "shl by 32",
+            sdiv,
+            "%_8 = shl i64 %_9, 32",
+            "64-bit `shl` `%_8` outside the two-word form",
+            "64-bit instruction `%_8` outside the two-word form",
         ),
         one(
             "a poison factor",

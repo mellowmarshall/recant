@@ -46,6 +46,16 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     // Tier 2
     (
+        "tier2_pid_step_builds_all_certificates_deterministically",
+        &[
+            (Query, 18_000_000),
+            (Compile, 15_000),
+            (Lift, 920),
+            (LiftIr, 320_000),
+            (SmtIr, 320_000),
+        ],
+    ),
+    (
         "tier2_every_lifted_loop_passes_the_structural_check",
         &[
             (Query, 49_000_000),

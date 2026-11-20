@@ -45,7 +45,7 @@ pub struct ScorecardOpts {
     pub measure_rv32: bool,
 }
 
-/// How to look up a workload's top-level entry in the LLVM IR.
+/// How to look up a function or inherent method in the LLVM IR.
 #[derive(Clone, Copy)]
 enum EntryTarget {
     /// A plain Rust module path (e.g. `recant_workloads::sha256::compress`).
@@ -55,11 +55,26 @@ enum EntryTarget {
     Method(&'static str, &'static str, &'static str, &'static str),
 }
 
+impl EntryTarget {
+    fn display(self) -> &'static str {
+        match self {
+            Self::Path(p) | Self::Method(p, _, _, _) => p,
+        }
+    }
+
+    fn resolve(self, ir_text: &str) -> Option<String> {
+        match self {
+            Self::Path(p) => Some(p.to_string()),
+            Self::Method(_, m, t, f) => find_method_symbol(ir_text, m, t, f),
+        }
+    }
+}
+
 /// Static specification of one lifted beachhead kernel.
 #[derive(Clone, Copy)]
 struct KernelSpec {
-    /// Full Rust path in `recant_workloads` RV32IM IR.
-    func: &'static str,
+    /// Full Rust path or inherent method target in `recant_workloads` RV32IM IR.
+    target: EntryTarget,
     /// Relative path to the standalone workload module file (for `--cmos-rv32`).
     source_file: &'static str,
     /// Optional Baseline A whole-workload row for an upper-bound `N_CMOS`
@@ -68,9 +83,10 @@ struct KernelSpec {
 }
 
 impl KernelSpec {
-    /// Function name inside `source_file`, derived from the final segment of `func`.
+    /// Function name inside `source_file`, derived from the final segment of `target`.
     fn fn_name(&self) -> &'static str {
-        self.func.rsplit("::").next().unwrap_or(self.func)
+        let d = self.target.display();
+        d.rsplit("::").next().unwrap_or(d)
     }
 }
 
@@ -94,17 +110,17 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         entry: EntryTarget::Path("recant_workloads::aes128::encrypt_block"),
         kernels: &[
             KernelSpec {
-                func: "recant_workloads::aes128::sub_bytes_table",
+                target: EntryTarget::Path("recant_workloads::aes128::sub_bytes_table"),
                 source_file: "crates/recant-workloads/src/aes128.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
-                func: "recant_workloads::aes128::sbox",
+                target: EntryTarget::Path("recant_workloads::aes128::sbox"),
                 source_file: "crates/recant-workloads/src/aes128.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
-                func: "recant_workloads::aes128::gmul",
+                target: EntryTarget::Path("recant_workloads::aes128::gmul"),
                 source_file: "crates/recant-workloads/src/aes128.rs",
                 whole_baseline_row: None,
             },
@@ -117,12 +133,12 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         entry: EntryTarget::Path("recant_workloads::chacha20::encrypt"),
         kernels: &[
             KernelSpec {
-                func: "recant_workloads::chacha20::rounds",
+                target: EntryTarget::Path("recant_workloads::chacha20::rounds"),
                 source_file: "crates/recant-workloads/src/chacha20.rs",
                 whole_baseline_row: Some("chacha20"),
             },
             KernelSpec {
-                func: "recant_workloads::chacha20::quarter_round",
+                target: EntryTarget::Path("recant_workloads::chacha20::quarter_round"),
                 source_file: "crates/recant-workloads/src/chacha20.rs",
                 whole_baseline_row: None,
             },
@@ -149,22 +165,22 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         entry: EntryTarget::Path("recant_workloads::crc32::checksum"),
         kernels: &[
             KernelSpec {
-                func: "recant_workloads::crc32::update_block",
+                target: EntryTarget::Path("recant_workloads::crc32::update_block"),
                 source_file: "crates/recant-workloads/src/crc32.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
-                func: "recant_workloads::crc32::update_byte_table",
+                target: EntryTarget::Path("recant_workloads::crc32::update_byte_table"),
                 source_file: "crates/recant-workloads/src/crc32.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
-                func: "recant_workloads::crc32::update_byte",
+                target: EntryTarget::Path("recant_workloads::crc32::update_byte"),
                 source_file: "crates/recant-workloads/src/crc32.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
-                func: "recant_workloads::crc32::step",
+                target: EntryTarget::Path("recant_workloads::crc32::step"),
                 source_file: "crates/recant-workloads/src/crc32.rs",
                 whole_baseline_row: None,
             },
@@ -176,7 +192,7 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         baseline_rows: &[("fir", false)],
         entry: EntryTarget::Path("recant_workloads::fir::filter"),
         kernels: &[KernelSpec {
-            func: "recant_workloads::fir::round_sat_q15",
+            target: EntryTarget::Path("recant_workloads::fir::round_sat_q15"),
             source_file: "crates/recant-workloads/src/fir.rs",
             whole_baseline_row: None,
         }],
@@ -187,7 +203,7 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         baseline_rows: &[("iir", false)],
         entry: EntryTarget::Path("recant_workloads::iir::filter_q14"),
         kernels: &[KernelSpec {
-            func: "recant_workloads::iir::round_sat_q14",
+            target: EntryTarget::Path("recant_workloads::iir::round_sat_q14"),
             source_file: "crates/recant-workloads/src/iir.rs",
             whole_baseline_row: None,
         }],
@@ -198,7 +214,7 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         baseline_rows: &[("fft", false)],
         entry: EntryTarget::Path("recant_workloads::fft::fft_q15"),
         kernels: &[KernelSpec {
-            func: "recant_workloads::fft::quarter_cos_q15",
+            target: EntryTarget::Path("recant_workloads::fft::quarter_cos_q15"),
             source_file: "crates/recant-workloads/src/fft.rs",
             whole_baseline_row: None,
         }],
@@ -209,7 +225,7 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         baseline_rows: &[("xcorr", false)],
         entry: EntryTarget::Path("recant_workloads::xcorr::direct"),
         kernels: &[KernelSpec {
-            func: "recant_workloads::xcorr::fft_len",
+            target: EntryTarget::Path("recant_workloads::xcorr::fft_len"),
             source_file: "crates/recant-workloads/src/xcorr.rs",
             whole_baseline_row: None,
         }],
@@ -232,7 +248,7 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
             "7predict",
         ),
         kernels: &[KernelSpec {
-            func: "recant_workloads::q16::wrap_angle",
+            target: EntryTarget::Path("recant_workloads::q16::wrap_angle"),
             source_file: "crates/recant-workloads/src/q16.rs",
             whole_baseline_row: None,
         }],
@@ -247,11 +263,23 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
             "6PidQ15",
             "4step",
         ),
-        kernels: &[KernelSpec {
-            func: "recant_workloads::pid::round_sat",
-            source_file: "crates/recant-workloads/src/pid.rs",
-            whole_baseline_row: None,
-        }],
+        kernels: &[
+            KernelSpec {
+                target: EntryTarget::Method(
+                    "recant_workloads::pid::PidQ15::step",
+                    "3pid",
+                    "6PidQ15",
+                    "4step",
+                ),
+                source_file: "crates/recant-workloads/src/pid.rs",
+                whole_baseline_row: None,
+            },
+            KernelSpec {
+                target: EntryTarget::Path("recant_workloads::pid::round_sat"),
+                source_file: "crates/recant-workloads/src/pid.rs",
+                whole_baseline_row: None,
+            },
+        ],
     },
 ];
 
@@ -728,12 +756,8 @@ pub fn build(
             let tbl = if from_crc { &base_crc } else { &base_a };
             baselines.push(read_baseline(tbl, row_name)?);
         }
-        let (entry_display, entry_sym) = match spec.entry {
-            EntryTarget::Path(p) => (p.to_string(), Some(p.to_string())),
-            EntryTarget::Method(disp, m, t, f) => {
-                (disp.to_string(), find_method_symbol(&ir_text, m, t, f))
-            }
-        };
+        let entry_display = spec.entry.display().to_string();
+        let entry_sym = spec.entry.resolve(&ir_text);
         let entry = match entry_sym {
             Some(sym) => match recant_lift::lift_gated(&gated, &sym) {
                 Ok(_) => EntryStatus {
@@ -756,18 +780,21 @@ pub fn build(
 
         let mut kernels = Vec::new();
         for kspec in spec.kernels {
-            let lifted = recant_lift::lift_gated(&gated, kspec.func)
-                .map_err(|e| format!("expected beachhead kernel `{}` to lift: {e}", kspec.func))?;
+            let kdisplay = kspec.target.display();
+            let ksym = kspec.target.resolve(&ir_text).ok_or_else(|| {
+                format!("expected beachhead kernel `{kdisplay}` in no_std RV32IM IR")
+            })?;
+            let lifted = recant_lift::lift_gated(&gated, &ksym)
+                .map_err(|e| format!("expected beachhead kernel `{kdisplay}` to lift: {e}"))?;
             let memory_backed = lifted.memory.is_some();
             let (an, _) =
-                analyze::analyze_lifted(&ir_str, &ir_text, kspec.func, &lifted, false, &run_opts)
-                    .map_err(|_| format!("analyze failed on beachhead kernel `{}`", kspec.func))?;
+                analyze::analyze_lifted(&ir_str, &ir_text, &ksym, &lifted, false, &run_opts)
+                    .map_err(|_| format!("analyze failed on beachhead kernel `{kdisplay}`"))?;
             let rmir_lvl = &an.profile.rmir;
             let pisa_lvl = &an.profile.pisa;
             if !rmir_lvl.finished() || !pisa_lvl.finished() {
                 return Err(format!(
-                    "beachhead kernel `{}` did not finish cleanly",
-                    kspec.func
+                    "beachhead kernel `{kdisplay}` did not finish cleanly"
                 ));
             }
             let cmos = match &tools {
@@ -798,7 +825,7 @@ pub fn build(
             };
             kernels.push(KernelReport {
                 workload: spec.name.to_string(),
-                func: kspec.func.to_string(),
+                func: kdisplay.to_string(),
                 memory_backed,
                 cmos,
                 erasure_sites,
@@ -832,7 +859,7 @@ mod tests {
     #[test]
     fn kernel_spec_fn_name_matches_last_path_segment() {
         let spec = |func| KernelSpec {
-            func,
+            target: EntryTarget::Path(func),
             source_file: "",
             whole_baseline_row: None,
         };

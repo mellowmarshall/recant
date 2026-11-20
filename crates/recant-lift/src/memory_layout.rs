@@ -25,8 +25,12 @@ impl<'a> Reading<'a> {
     ) -> Result<(Vec<u32>, Vec<Operand>), Error> {
         let mut st = stores.to_vec();
         st.sort_by_key(|(a, off, ..)| (*a, *off));
-        let words: Vec<(usize, u32)> = st.iter().map(|(a, off, ..)| (*a, *off)).collect();
-        if words.windows(2).any(|p| p[0] == p[1]) {
+        let words: Vec<(usize, u32, u32)> =
+            st.iter().map(|(a, off, w, ..)| (*a, *off, *w)).collect();
+        if words
+            .windows(2)
+            .any(|p| (p[0].0, p[0].1) == (p[1].0, p[1].1))
+        {
             return Err(r.unsupported(line, "a word stored twice".into()));
         }
         if self.stored.get_or_insert_with(|| words.clone()) != &words {
@@ -67,7 +71,10 @@ impl<'a> Reading<'a> {
             .ok_or_else(|| r.unsupported(0, "data memory reaches 2^32 words".into()))?;
         let mut stored = self.stored.unwrap_or_default();
         crate::store::words(&arrays, &mut stored);
-        for (a, _) in stored.iter().filter(|(a, _)| arrays[*a].shadow.is_none()) {
+        for (a, _, _) in stored
+            .iter()
+            .filter(|(a, _, _)| arrays[*a].shadow.is_none())
+        {
             let read_at = self.read_at.iter().find(|(b, _)| b == a);
             if let Some((_, line)) = read_at {
                 return Err(r.unsupported(
@@ -90,12 +97,12 @@ impl<'a> Reading<'a> {
                     ),
                 ));
             }
-            touched.push((*a, *off, *w, name.clone(), stored.contains(&(*a, *off))));
+            let is_stored = stored.iter().any(|&(sa, soff, _)| (sa, soff) == (*a, *off));
+            touched.push((*a, *off, *w, name.clone(), is_stored));
         }
-        for (a, off) in &stored {
-            if !touched.iter().any(|t| (t.0, t.1) == (*a, *off)) {
-                let w = arrays[*a].width;
-                touched.push((*a, *off, w, format!("{}@{off}", arrays[*a].param), true));
+        for &(a, off, w) in &stored {
+            if !touched.iter().any(|t| (t.0, t.1) == (a, off)) {
+                touched.push((a, off, w, format!("{}@{off}", arrays[a].param), true));
             }
         }
         touched.sort_by_key(|t| (t.0, t.1));
@@ -104,7 +111,8 @@ impl<'a> Reading<'a> {
             .into_iter()
             .map(|(array, off, w, name, stored)| Word {
                 array,
-                index: off / (w / 8),
+                index: off / (arrays[array].width / 8),
+                width: w,
                 name,
                 stored,
             })

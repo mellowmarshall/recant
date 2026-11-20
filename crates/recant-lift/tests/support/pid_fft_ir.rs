@@ -179,8 +179,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
                 "  %_6 = add i64 %acc, 32768",
                 "  %leak = load i64, ptr %min1.i, align 8\n  %_6 = add i64 %acc, 32768",
             ),
-            lifter: "store i64 %_0.i.i, ptr %min1.i, align 8",
-            checker: Some("store i64 %_0.i.i, ptr %min1.i, align 8"),
+            // `store i64` passes the gate (#637); the following `store ptr` is refused.
+            lifter: "store ptr %min1.i, ptr %args.i, align 4",
+            checker: Some("store ptr %min1.i, ptr %args.i, align 4"),
         },
         // 2. Panic block stores to a non-panic pointer (global).
         NearMiss {

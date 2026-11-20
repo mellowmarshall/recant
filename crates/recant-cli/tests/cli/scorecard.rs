@@ -125,6 +125,13 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
 
+    // Top-level `pid::PidQ15::step` is lifted in Section 1 and profiled in Section 2 (#637)
+    assert!(md.contains("lifted (`pid::PidQ15::step`)"), "{md}");
+    assert!(
+        md.contains("| pid | `pid::PidQ15::step` | memory |"),
+        "{md}"
+    );
+
     // 2. JSON output
     let json_out = recant_scorecard_in(&repo, &["--json", "--ir", ir_arg]);
     assert!(

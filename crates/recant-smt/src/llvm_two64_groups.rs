@@ -27,9 +27,7 @@
 //!   power of two (#498): a restoring division of the magnitude, one stage
 //!   per bit, then the sign (`crate::llvm_two64_div` states it).
 //! - `select c` of two constants: a mask per word, `b ^ ((0 - zext c) &
-//!   (a ^ b))` (no product: the rule table's `select` multiplies by the
-//!   condition; the mask is poison when an arm is, so an arm that is a
-//!   value is refused).
+//!   (a ^ b))`; with non-constant arms, `select` per word.
 //! - `icmp sgt` (a 1-bit result `v`): as `smax`'s choice.
 //! - `trunc` to `iK`: `trunc a.lo` (`K < 32`), `freeze a.lo` (`K = 32`).
 
@@ -37,7 +35,7 @@ use crate::llvm_ir::{Arg, Ins, Kind};
 
 /// The two words of a 64-bit operand: a value's, or a constant's low and
 /// high 32 bits (`poison` and `undef` are outside the form).
-fn words(a: &Arg) -> Option<(Arg, Arg)> {
+pub(crate) fn words(a: &Arg) -> Option<(Arg, Arg)> {
     match a {
         Arg::Local(n) => Some((Arg::Local(format!("{n}.lo")), Arg::Local(format!("{n}.hi")))),
         Arg::Int(k) => Some((Arg::Int(k & 0xffff_ffff), Arg::Int(k >> 32))),
@@ -166,6 +164,12 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
                     g.bin("t3", "sub", ah, bh);
                     g.bin("hi", "sub", g.at("t3"), g.at("t2"));
                 }
+                ("shl", Arg::Int(k @ 1..=31)) => {
+                    g.bin("lo", "shl", al.clone(), Arg::Int(*k));
+                    g.bin("t1", "shl", ah, Arg::Int(*k));
+                    g.bin("t2", "lshr", al, Arg::Int(32 - *k));
+                    g.bin("hi", "or", g.at("t1"), g.at("t2"));
+                }
                 ("ashr", Arg::Int(k @ 1..=31)) => g.shr(("t1", "t2"), al, ah, *k),
                 ("ashr", Arg::Int(63)) => crate::llvm_two64_div::sign(&mut g, ah),
                 ("sdiv" | "srem", Arg::Int(d)) if crate::llvm_two64_div::divisor(*d) => {
@@ -252,6 +256,17 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
             g.bin("t5", "xor", a.1, b.1.clone());
             g.bin("t6", "and", g.at("t2"), g.at("t5"));
             g.bin("hi", "xor", g.at("t6"), b.1);
+        }
+        Kind::Select(c, a, b) if i.width == 64 => {
+            let (a, b) = (words(a)?, words(b)?);
+            g.put("lo", 32, Kind::Select(c.clone(), a.0, b.0));
+            g.put("hi", 32, Kind::Select(c.clone(), a.1, b.1));
+        }
+        Kind::Cast {
+            op, from: 16, a, ..
+        } if op == "zext" && i.width == 64 => {
+            g.cast("lo", "zext", 32, 16, a.clone());
+            g.put("hi", 32, Kind::Freeze(Arg::Int(0)));
         }
         Kind::Cast {
             op, from: 16, a, ..

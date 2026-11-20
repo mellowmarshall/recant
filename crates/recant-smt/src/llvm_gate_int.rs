@@ -28,7 +28,11 @@ const PREDICATES: [&str; 10] = [
 ];
 
 /// The casts and their flags; only `trunc` makes the result narrower.
-const CASTS: [(&str, &[&str]); 3] = [("zext", &["nneg"]), ("sext", &[]), ("trunc", &["nsw"])];
+const CASTS: [(&str, &[&str]); 3] = [
+    ("zext", &["nneg"]),
+    ("sext", &[]),
+    ("trunc", &["nuw", "nsw"]),
+];
 
 /// `t` after an opcode of `table` and its flags, with the opcode.
 fn opcode<'a, 'b>(

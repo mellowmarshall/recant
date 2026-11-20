@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 pub const REFUSED: &str = "read as two-word `i64` values: ";
 
 /// What the refusals say the form is.
-const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
+const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `shl` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// A 64-bit instruction of the 64-bit reading and the 32-bit instructions
 /// that stand for it.
@@ -72,13 +72,55 @@ fn wide(i: &Ins) -> bool {
 /// as its group.
 pub fn expand(f: &Func) -> Result<Func, String> {
     let refuse = |what: String| format!("{REFUSED}{what} ({FORM})");
-    if f.memory.is_some() {
+    if let Some(m) = &f.memory
+        && (m.indexed
+            || m.written()
+            || !f.slices.is_empty()
+            || m.arrays.iter().any(|a| a.init.is_some()))
+    {
         return Err(refuse(
-            "a two-word `i64` value in a function with arrays".into(),
+            "a two-word `i64` value in a function with run-time indexed arrays".into(),
         ));
     }
-    if f.rets.iter().any(|w| *w > 32) {
+    let stored_count = f
+        .memory
+        .as_ref()
+        .map_or(0, |m| m.words.iter().filter(|w| w.stored).count());
+    let fn_rets = f.rets.len().saturating_sub(stored_count);
+    if f.rets[..fn_rets].iter().any(|w| *w > 32) {
         return Err(refuse("a 64-bit return word".into()));
+    }
+    let memory = f.memory.as_ref().map(|m| {
+        let mut words = Vec::with_capacity(m.words.len());
+        for w in &m.words {
+            if w.width == 64 {
+                let step = 4 / (m.arrays[w.array].width / 8);
+                words.push(crate::llvm_mem::Word {
+                    array: w.array,
+                    index: w.index,
+                    width: 32,
+                    stored: w.stored,
+                });
+                words.push(crate::llvm_mem::Word {
+                    array: w.array,
+                    index: w.index + step,
+                    width: 32,
+                    stored: w.stored,
+                });
+            } else {
+                words.push(w.clone());
+            }
+        }
+        crate::llvm_mem::Memory { words, ..m.clone() }
+    });
+    let mut rets = Vec::with_capacity(f.rets.len());
+    for &w in &f.rets {
+        if w == 64 {
+            rets.push(32);
+            rets.push(32);
+        } else {
+            rets.push(w);
+        }
     }
     let mut params = Vec::new();
     for p in &f.params {
@@ -123,11 +165,35 @@ pub fn expand(f: &Func) -> Result<Func, String> {
                 words,
             });
         }
-        blocks.push(Blk { insts, ..b.clone() });
+        let term = match &b.term {
+            Term::Ret(vs) => {
+                let mut expanded = Vec::with_capacity(rets.len());
+                for (v, &w) in vs.iter().zip(&f.rets) {
+                    if w == 64 {
+                        let (lo, hi) = crate::llvm_two64_groups::words(v).ok_or_else(|| {
+                            refuse("a 64-bit stored word outside the two-word form".into())
+                        })?;
+                        expanded.push(lo);
+                        expanded.push(hi);
+                    } else {
+                        expanded.push(v.clone());
+                    }
+                }
+                Term::Ret(expanded)
+            }
+            t => t.clone(),
+        };
+        blocks.push(Blk {
+            insts,
+            term,
+            ..b.clone()
+        });
     }
     let g = Func {
         params,
+        rets,
         blocks,
+        memory,
         groups,
         ..f.clone()
     };

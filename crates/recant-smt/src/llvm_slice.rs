@@ -183,6 +183,18 @@ pub(crate) fn check_read(f: &Func) -> Result<(), String> {
             ));
         }
     }
+    if f.rets.iter().any(|&w| w > 32) {
+        return Err(
+            "64-bit (`i64`) return value is not supported with slice parameters".to_string(),
+        );
+    }
+    if let Some(m) = &f.memory
+        && m.words.iter().any(|w| w.width > 32)
+    {
+        return Err(
+            "64-bit (`i64`) memory word is not supported with slice parameters".to_string(),
+        );
+    }
     let slice_arr = |a: usize| {
         f.memory
             .as_ref()

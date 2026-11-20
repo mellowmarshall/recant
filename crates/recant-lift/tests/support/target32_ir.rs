@@ -490,7 +490,7 @@ pub fn near_misses_fold32(ir: &str) -> Vec<NearMiss> {
                 "store i16 %_0.i, ptr %1, align 2",
                 "store i16 %_0.i, ptr %0, align 2",
             ),
-            "accesses of two widths to `%lengths`",
+            "overlapping accesses at byte 0 (`i16`) and byte 0 (`i8`) of `%lengths`",
         ),
         nm(
             "the step a data value",

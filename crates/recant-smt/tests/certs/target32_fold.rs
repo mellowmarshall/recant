@@ -139,7 +139,7 @@ fn both_readers_fold_count_lengths_alike() {
         Some("an `i8` access at byte 16 of `%lengths` (16 bytes)"),
         Some("a constant trip count above 64"),
         Some("`samesign` that the constants violate"),
-        Some("an `i16` access to `%lengths` of another width"),
+        Some("overlapping accesses at byte 0 (`i16`) and byte 0 (`i8`) of `%lengths`"),
         None,
     ];
     let misses = target32_ir::near_misses_fold32(ir);

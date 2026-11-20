@@ -37,13 +37,13 @@
 //! each group against its 64-bit reading.
 
 use crate::error::Error;
-use crate::llvm::{Function, Inst, Intrinsic, Operand, Term};
+use crate::llvm::{Function, Inst, Intrinsic, Op, Operand, Term};
 use crate::parse::{FLAGS, Open, Reader, group, parts};
 use crate::two64_groups::{self as g, Wide};
 use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is.
-const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
+const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `shl` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -60,7 +60,7 @@ pub fn read_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Function, Erro
     Ok(f)
 }
 
-/// Whether the two-word reading `f` holds: no array, every value read is
+/// Whether the two-word reading `f` holds: constant-offset memory only, every value read is
 /// defined, and no name is defined twice (a group's name taken).
 pub fn check(f: &Function) -> Result<(), Error> {
     let refuse = |what: String| Error::Unsupported {
@@ -68,10 +68,21 @@ pub fn check(f: &Function) -> Result<(), Error> {
         line: f.line,
         construct: format!("{what} ({FORM})"),
     };
-    if f.memory.is_some() {
-        return Err(refuse(
-            "a two-word `i64` value in a function with arrays".into(),
-        ));
+    if let Some(m) = &f.memory {
+        let dynamic = !f.slices.is_empty()
+            || m.arrays
+                .iter()
+                .any(|a| a.shadow.is_some() || a.init.is_some())
+            || f.blocks.iter().any(|b| {
+                b.insts
+                    .iter()
+                    .any(|i| matches!(i.op, Op::Load(..) | Op::Store(..)))
+            });
+        if dynamic {
+            return Err(refuse(
+                "a two-word `i64` value in a function with run-time indexed arrays".into(),
+            ));
+        }
     }
     let mut defined = BTreeSet::new();
     let names = f
@@ -170,7 +181,7 @@ impl Reader {
         };
         let narrow = |t: &str, w: u32| self.operand(line, t.split_whitespace().last(), w);
         let groups = match op {
-            "add" | "sub" | "mul" | "ashr" | "sdiv" | "srem" if ty(rest) == Some("i64") => {
+            "add" | "sub" | "mul" | "shl" | "ashr" | "sdiv" | "srem" if ty(rest) == Some("i64") => {
                 let [a, c] = parts(rest)[..] else {
                     return Err(refuse(op));
                 };
@@ -179,6 +190,7 @@ impl Reader {
                     ("add", _) => g::add(name, &a, &c),
                     ("sub", _) => g::sub(name, &a, &c),
                     ("mul", _) => g::mul(name, &a, &c),
+                    ("shl", Wide::Const(k @ 1..=31)) => g::shl(name, &a, *k as u32),
                     ("ashr", Wide::Const(k @ 1..=31)) => g::ashr(name, &a, *k as u32),
                     ("ashr", Wide::Const(63)) => crate::two64_div::sign(name, &a),
                     ("sdiv" | "srem", Wide::Const(d)) if crate::two64_div::divisor(*d) => {
@@ -192,9 +204,11 @@ impl Reader {
                     _ => return Err(refuse(op)),
                 }
             }
-            "sext" | "trunc" => {
+            "zext" | "sext" | "trunc" => {
                 let (from, to) = rest.split_once(" to ").ok_or_else(|| refuse(op))?;
                 match (op, ty(from), to.trim()) {
+                    ("zext", Some("i16"), "i64") => g::zext16(name, narrow(from, 16)?),
+                    ("zext", _, "i64") => return Err(refuse(op)),
                     ("sext", Some("i16"), "i64") => g::sext16(name, narrow(from, 16)?),
                     ("sext", Some("i32"), "i64") => g::sext(name, narrow(from, 32)?),
                     ("sext", _, "i64") => return Err(refuse(op)),
@@ -230,13 +244,14 @@ impl Reader {
                 if ty(c) != Some("i1") || ty(y) != Some("i64") {
                     return Err(refuse(op));
                 }
-                // the mask carries an unchosen arm's poison, which LLVM's
-                // `select` does not: each arm a constant
+                // constant arms use a mask (no product for abstract-product
+                // certificates); non-constant arms use `Op::Select` per word
+                // so an unchosen arm's poison never leaks
                 match (wide(x)?, wide(y)?) {
                     (x @ Wide::Const(_), y @ Wide::Const(_)) => {
                         g::select(name, narrow(c, 1)?, &x, &y)
                     }
-                    _ => return Err(refuse(op)),
+                    (x, y) => g::select_val(name, narrow(c, 1)?, &x, &y),
                 }
             }
             _ if op == "call" || op.ends_with("tail") => {

@@ -14,23 +14,59 @@ use std::process::Command;
 pub const CRATE: &str = "harness";
 
 /// Execution-ordered `(byte_offset, byte_width)` `!noundef` loads derived from
-/// LLVM IR by [`crate::kernel::params_from_ir`]. Sealed so callers cannot pass
-/// unverified offsets to `check_zero_fields` or reuse one function's field list
-/// on another function.
+/// LLVM IR by [`crate::kernel::params_from_ir`] or
+/// [`crate::kernel::BuiltRlib::params_for`]. Sealed and bound to the exact
+/// target symbol, parameter position, reference mutability, and (for external
+/// `.rlib` builds) `.rlib` SHA-256 digest so callers cannot pass unverified
+/// offsets, reuse one parameter's field list on another parameter, or pair a
+/// field list with a different target or build.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckedFields {
     sym: String,
+    param_index: usize,
+    is_mut: bool,
+    rlib_sha256: Option<[u8; 32]>,
     fields: Vec<(usize, u8)>,
 }
 
 impl CheckedFields {
-    pub(crate) fn new(sym: String, fields: Vec<(usize, u8)>) -> Self {
-        Self { sym, fields }
+    pub(crate) fn new(
+        sym: String,
+        param_index: usize,
+        is_mut: bool,
+        rlib_sha256: Option<[u8; 32]>,
+        fields: Vec<(usize, u8)>,
+    ) -> Self {
+        Self {
+            sym,
+            param_index,
+            is_mut,
+            rlib_sha256,
+            fields,
+        }
     }
 
     /// The LLVM symbol whose body produced this checked field list.
     pub fn symbol(&self) -> &str {
         &self.sym
+    }
+
+    /// The 0-based Rust parameter position (skipping hidden `sret` slots)
+    /// whose pointer loads produced this checked field list.
+    pub fn param_index(&self) -> usize {
+        self.param_index
+    }
+
+    /// Whether the analyzed pointer parameter is mutable (`&mut T`, not
+    /// `readonly` `&T`).
+    pub fn is_mut(&self) -> bool {
+        self.is_mut
+    }
+
+    /// SHA-256 digest of the co-compiled `.rlib` when derived from
+    /// [`crate::kernel::BuiltRlib`], or `None` for local `root` IR.
+    pub(crate) fn rlib_sha256(&self) -> Option<&[u8; 32]> {
+        self.rlib_sha256.as_ref()
     }
 
     /// The verified `(byte_offset, byte_width)` fields, in execution order.
@@ -190,14 +226,79 @@ core::arch::global_asm!(
 /// segment the crate whose root is `root`) on scalar `args`.
 pub fn source(root: &Path, path: &str, args: &[u32]) -> String {
     let params = vec![Param::Scalar; args.len()];
-    source_for(Some(root), path, args, &params)
+    source_for(Some(root), path, args, &params).expect("scalar params are always valid")
+}
+
+/// Validate that every [`Param::RefChecked`] / [`Param::MutRefChecked`] entry
+/// in `params` is bound to `path`, its exact parameter index, its mutability,
+/// and its crate-linking mode (`is_extern`).
+pub(crate) fn validate_checked_params(
+    path: &str,
+    is_extern: bool,
+    params: &[Param],
+) -> Result<(), String> {
+    for (idx, p) in params.iter().enumerate() {
+        let (cf, expect_mut) = match p {
+            Param::RefChecked(cf) => (cf, false),
+            Param::MutRefChecked(cf) => (cf, true),
+            Param::Scalar | Param::Ref | Param::MutRef => continue,
+        };
+        if cf.fields().is_empty() {
+            return Err(format!(
+                "checked fields for `{}` at parameter {idx} are empty",
+                cf.symbol()
+            ));
+        }
+        if cf.param_index() != idx {
+            return Err(format!(
+                "checked fields for `{}` belong to parameter {}, not parameter {idx}",
+                cf.symbol(),
+                cf.param_index()
+            ));
+        }
+        if cf.is_mut() != expect_mut {
+            return Err(format!(
+                "checked fields for `{}` at parameter {idx} have mismatched mutability",
+                cf.symbol()
+            ));
+        }
+        if cf.rlib_sha256().is_some() != is_extern {
+            return Err(if is_extern {
+                format!(
+                    "checked fields for `{}` are not bound to an external rlib (use BuiltRlib::params_for)",
+                    cf.symbol()
+                )
+            } else {
+                format!(
+                    "checked fields for `{}` are bound to an external rlib and cannot be used with a local crate root",
+                    cf.symbol()
+                )
+            });
+        }
+        if !crate::kernel::symbol_matches_target(cf.symbol(), path, is_extern) {
+            return Err(format!(
+                "checked fields for `{}` do not match call target `{path}`",
+                cf.symbol()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The harness source for `path` with explicit parameter passing shapes `params`.
 ///
 /// When `root` is `Some(p)`, the crate is included via `#[path = p] mod {krate};`.
 /// When `root` is `None`, the crate is linked as an external rlib (`extern crate {krate};`).
-pub fn source_for(root: Option<&Path>, path: &str, args: &[u32], params: &[Param]) -> String {
+///
+/// Refuses any [`Param::RefChecked`] / [`Param::MutRefChecked`] whose symbol,
+/// parameter index, mutability, or linking mode does not match `(root, path, idx)`.
+pub fn source_for(
+    root: Option<&Path>,
+    path: &str,
+    args: &[u32],
+    params: &[Param],
+) -> Result<String, String> {
+    validate_checked_params(path, root.is_none(), params)?;
     let krate = path.split("::").next().unwrap_or(path);
     let crate_decl = match root {
         Some(p) => format!("#[path = {p:?}]\nmod {krate};\n"),
@@ -252,7 +353,7 @@ pub fn source_for(root: Option<&Path>, path: &str, args: &[u32], params: &[Param
             }
         }
     }
-    format!(
+    Ok(format!(
         "#![no_std]\n#![no_main]\n#![allow(unused, unused_attributes, dead_code, unsafe_code, missing_docs)]\n\
          extern crate alloc;\n\
          {crate_decl}{COMMON}\n\
@@ -271,7 +372,7 @@ pub fn source_for(root: Option<&Path>, path: &str, args: &[u32], params: &[Param
         arg_lits = arg_lits.join(", "),
         holes = holes.join(", "),
         call_args = call_args.join(", "),
-    )
+    ))
 }
 
 /// The workspace root, whose `rust-toolchain.toml` picks the toolchain
@@ -295,6 +396,17 @@ pub fn build_with_extern(
     elf: &Path,
     extern_rlib: Option<(&str, &Path)>,
 ) -> Result<(), String> {
+    build_with_extern_and_ir(src, elf, extern_rlib, None)
+}
+
+/// [`build_with_extern`], optionally also emitting LLVM IR from the exact same
+/// `rustc` invocation to `emit_ir`.
+pub(crate) fn build_with_extern_and_ir(
+    src: &Path,
+    elf: &Path,
+    extern_rlib: Option<(&str, &Path)>,
+    emit_ir: Option<&Path>,
+) -> Result<(), String> {
     let link = crate::workload::firmware_dir().join("link.x");
     let mut cmd = Command::new("rustc");
     cmd.args(["--crate-type=bin", "--crate-name", CRATE])
@@ -306,7 +418,16 @@ pub fn build_with_extern(
         cmd.arg("--extern")
             .arg(format!("{name}={}", rlib.display()));
     }
-    cmd.arg("-o").arg(elf).arg(src).current_dir(workspace());
+    if let Some(ir) = emit_ir {
+        cmd.arg(format!(
+            "--emit=link={},llvm-ir={}",
+            elf.display(),
+            ir.display()
+        ));
+    } else {
+        cmd.arg("-o").arg(elf);
+    }
+    cmd.arg(src).current_dir(workspace());
     let out = cmd.output().map_err(|e| format!("rustc: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);

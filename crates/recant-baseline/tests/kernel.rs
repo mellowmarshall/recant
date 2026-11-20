@@ -226,6 +226,65 @@ fn a_nonzero_default_ref_arg_has_no_count() {
         .expect_err("mismatched CheckedFields symbol must be refused");
     assert!(e_mis.contains("do not match call target"), "{e_mis}");
 
+    // Stale CheckedFields from an earlier build of the same path after struct
+    // layout changes must be refused against the freshly compiled harness IR.
+    let stale_v1 = scratch.0.join("stale_crate.rs");
+    std::fs::write(
+        &stale_v1,
+        "#![no_std]\n\
+         #[repr(C)]\n\
+         #[derive(Default)]\n\
+         pub struct Pair { pub a: u32, pub b: u32 }\n\
+         #[inline(never)]\n\
+         pub fn read_a(p: &Pair) -> u32 { p.a }\n",
+    )
+    .expect("write stale v1");
+    let stale_ir_path = scratch.0.join("stale_v1.ll");
+    let st = std::process::Command::new("rustc")
+        .args([
+            "--crate-name",
+            "stale_crate",
+            "--crate-type=rlib",
+            "--target",
+        ])
+        .arg(recant_lift::llvm::RUSTC_TARGET)
+        .args(recant_lift::llvm::RUSTC_FLAGS)
+        .args(["-C", "debuginfo=0"])
+        .arg(format!("--emit=llvm-ir={}", stale_ir_path.display()))
+        .arg(&stale_v1)
+        .status()
+        .expect("rustc emits stale v1 IR");
+    assert!(st.success(), "stale v1 IR emit failed");
+    let stale_ir = std::fs::read_to_string(&stale_ir_path).expect("read stale v1 IR");
+    let stale_params =
+        params_from_ir(&stale_ir, "stale_crate::read_a").expect("params_from_ir stale v1");
+    assert!(
+        matches!(stale_params.first(), Some(Param::RefChecked(cf)) if cf.fields() == [(0, 4)]),
+        "expected RefChecked([(0, 4)]), got {stale_params:?}"
+    );
+    // Reorder `Pair` in place so `p.a` moves to offset 4 while path stays identical.
+    std::fs::write(
+        &stale_v1,
+        "#![no_std]\n\
+         #[repr(C)]\n\
+         #[derive(Default)]\n\
+         pub struct Pair { pub pad: u32, pub a: u32 }\n\
+         #[inline(never)]\n\
+         pub fn read_a(p: &Pair) -> u32 { p.a }\n",
+    )
+    .expect("write stale v2");
+    let stale_call = Call {
+        root: &stale_v1,
+        path: "stale_crate::read_a",
+        args: &[],
+        results: 1,
+        params: Some(&stale_params),
+        extern_rlib: None,
+    };
+    let e_stale = count(&Tools::from_env(), &stale_call, &scratch.0.join("stale"))
+        .expect_err("stale CheckedFields after layout change must be refused");
+    assert!(e_stale.contains("do not match compiled IR"), "{e_stale}");
+
     let unchecked = Call {
         root: &near_root,
         path: "near_misses::nonzero_default_ref",
@@ -246,39 +305,19 @@ fn a_nonzero_default_ref_arg_has_no_count() {
 #[test]
 #[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
 fn widened_abi_measures_i64_usize_arrays_struct_methods_and_rejects_taken_panic() {
-    use recant_baseline::kernel::Param;
+    use recant_baseline::kernel::{BuiltRlib, Param, params_from_ir};
     let scratch = Scratch::new("widened");
     let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let rlib = scratch.0.join("librecant_workloads.rlib");
     let ir_path = scratch.0.join("recant_workloads.ll");
-    let status = std::process::Command::new("cargo")
-        .current_dir(&ws)
-        .args([
-            "rustc",
-            "--locked",
-            "--quiet",
-            "-p",
-            "recant-workloads",
-            "--lib",
-            "--no-default-features",
-            "--target",
-            recant_lift::llvm::RUSTC_TARGET,
-            "--target-dir",
-        ])
-        .arg(scratch.0.join("target"))
-        .arg("--")
-        .arg(format!("--emit=link={}", rlib.display()))
-        .arg(format!("--emit=llvm-ir={}", ir_path.display()))
-        .args(
-            recant_lift::llvm::RUSTC_FLAGS
-                .iter()
-                .copied()
-                .filter(|f| *f != "--edition" && *f != "2024"),
-        )
-        .args(["-C", "debuginfo=0"])
-        .status()
-        .expect("cargo rustc runs");
-    assert!(status.success(), "recant-workloads rlib build failed");
+    let built = BuiltRlib::compile_package(
+        &ws,
+        "recant-workloads",
+        &ir_path,
+        &rlib,
+        &scratch.0.join("target"),
+    )
+    .expect("recant-workloads rlib build");
 
     let tools = Tools::from_env();
     let measure = |tag: &str, path: &str, args: &[u32], params: &[Param], results: usize| {
@@ -288,7 +327,7 @@ fn widened_abi_measures_i64_usize_arrays_struct_methods_and_rejects_taken_panic(
             args,
             results,
             params: Some(params),
-            extern_rlib: Some(&rlib),
+            extern_rlib: Some(built.rlib_path()),
         };
         count(&tools, &call, &scratch.0.join(tag))
     };
@@ -361,22 +400,60 @@ fn widened_abi_measures_i64_usize_arrays_struct_methods_and_rejects_taken_panic(
     );
 
     // 5. Inherent method &mut PidQ15 (Default, verified strictly on the
-    //    `!noundef` fields derived from the co-emitted LLVM IR — never reading
-    //    Option<i16>::None payload or padding)
-    let ir_text = std::fs::read_to_string(&ir_path).expect("co-emitted LLVM IR");
-    let pid_sym = ir_text
+    //    `!noundef` fields derived from the co-emitted BuiltRlib — never
+    //    reading Option<i16>::None payload or padding)
+    let pid_sym = built
+        .ir()
         .lines()
         .filter_map(|l| l.strip_prefix("define "))
         .filter_map(|l| l.split('@').nth(1))
         .filter_map(|l| l.split('(').next())
         .find(|s| s.contains("3pid") && s.contains("6PidQ15") && s.ends_with("4step"))
         .expect("PidQ15::step symbol in IR");
-    let pid_params = recant_baseline::kernel::params_from_ir(&ir_text, pid_sym)
-        .expect("params_from_ir for PidQ15::step");
+    let pid_params = built
+        .params_for(pid_sym)
+        .expect("BuiltRlib::params_for for PidQ15::step");
     assert!(
         matches!(pid_params.first(), Some(Param::MutRefChecked(cf)) if !cf.fields().is_empty()),
         "expected MutRefChecked for PidQ15::step, got {pid_params:?}"
     );
+    // Unbound `params_from_ir` must be refused against an external rlib.
+    let unbound_pid = params_from_ir(built.ir(), pid_sym).expect("unbound params_from_ir");
+    let e_unbound = measure(
+        "pid-unbound",
+        "recant_workloads::pid::PidQ15::step",
+        &[0, 0],
+        &unbound_pid,
+        1,
+    )
+    .expect_err("unbound CheckedFields must be refused with extern_rlib");
+    assert!(
+        e_unbound.contains("not bound to an external rlib"),
+        "{e_unbound}"
+    );
+    // A different / tampered rlib must be refused by SHA-256 digest mismatch.
+    let tampered = scratch.0.join("tampered.rlib");
+    let mut rlib_bytes = std::fs::read(built.rlib_path()).expect("read rlib");
+    rlib_bytes.push(0);
+    std::fs::write(&tampered, &rlib_bytes).expect("write tampered rlib");
+    let e_tampered = count(
+        &tools,
+        &Call {
+            root: Path::new(""),
+            path: "recant_workloads::pid::PidQ15::step",
+            args: &[0, 0],
+            results: 1,
+            params: Some(&pid_params),
+            extern_rlib: Some(&tampered),
+        },
+        &scratch.0.join("pid-tampered"),
+    )
+    .expect_err("rlib digest mismatch must be refused");
+    assert!(
+        e_tampered.contains("do not match the linked rlib"),
+        "{e_tampered}"
+    );
+
     let pid = measure(
         "pid-step",
         "recant_workloads::pid::PidQ15::step",

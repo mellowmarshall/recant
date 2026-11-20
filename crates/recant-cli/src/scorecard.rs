@@ -445,32 +445,23 @@ fn create_exclusive_temp_dir(prefix: &str) -> Result<TempDir, String> {
 }
 
 /// Temporary directory owning freshly emitted `recant_workloads` RV32IM IR
-/// (and, when `--cmos-rv32` is enabled, its co-built `.rlib`).
+/// (and, when `--cmos-rv32` is enabled, its co-built [`kernel::BuiltRlib`]).
 struct TempIr {
     _dir: Option<TempDir>,
     path: PathBuf,
-    rlib: Option<PathBuf>,
+    built_rlib: Option<kernel::BuiltRlib>,
 }
 
 /// Emit `recant-workloads` RV32IM LLVM IR to `ir_path` using `target_dir`
 /// (shared between [`build`] and tests so IR generation has one source of truth).
 pub fn emit_workloads_ir(root: &Path, ir_path: &Path, target_dir: &Path) -> Result<(), String> {
-    emit_workloads(root, ir_path, None, target_dir)
-}
-
-fn emit_workloads(
-    root: &Path,
-    ir_path: &Path,
-    rlib_path: Option<&Path>,
-    target_dir: &Path,
-) -> Result<(), String> {
     if let Some(parent) = ir_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let emit_ir = format!("--emit=llvm-ir={}", ir_path.display());
     recant_meter::charge(recant_meter::Unit::Child, 1);
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(root)
+    let output = Command::new("cargo")
+        .current_dir(root)
         .args([
             "rustc",
             "--locked",
@@ -485,11 +476,7 @@ fn emit_workloads(
         ])
         .arg(target_dir)
         .arg("--")
-        .arg(&emit_ir);
-    if let Some(rlib) = rlib_path {
-        cmd.arg(format!("--emit=link={}", rlib.display()));
-    }
-    let output = cmd
+        .arg(&emit_ir)
         .args(
             recant_lift::llvm::RUSTC_FLAGS
                 .iter()
@@ -509,19 +496,34 @@ fn emit_workloads(
     Ok(())
 }
 
-/// Emit `recant-workloads` RV32IM LLVM IR (and co-built `.rlib` when
-/// `emit_rlib` is true) into an exclusively created temp directory.
+/// Emit `recant-workloads` RV32IM LLVM IR (and co-built [`kernel::BuiltRlib`]
+/// when `emit_rlib` is true) into an exclusively created temp directory.
 fn temp_workloads_ir(root: &Path, emit_rlib: bool) -> Result<TempIr, String> {
     let dir = create_exclusive_temp_dir("recant-scorecard")?;
     let target_dir = dir.path().join("target");
     let ir_path = dir.path().join("recant_workloads.ll");
-    let rlib_path = emit_rlib.then(|| dir.path().join("librecant_workloads.rlib"));
-    emit_workloads(root, &ir_path, rlib_path.as_deref(), &target_dir)?;
-    Ok(TempIr {
-        _dir: Some(dir),
-        path: ir_path,
-        rlib: rlib_path,
-    })
+    if emit_rlib {
+        let rlib_path = dir.path().join("librecant_workloads.rlib");
+        let built = kernel::BuiltRlib::compile_package(
+            root,
+            "recant-workloads",
+            &ir_path,
+            &rlib_path,
+            &target_dir,
+        )?;
+        Ok(TempIr {
+            _dir: Some(dir),
+            path: ir_path,
+            built_rlib: Some(built),
+        })
+    } else {
+        emit_workloads_ir(root, &ir_path, &target_dir)?;
+        Ok(TempIr {
+            _dir: Some(dir),
+            path: ir_path,
+            built_rlib: None,
+        })
+    }
 }
 
 /// Parse one Baseline A row from `table`.
@@ -605,16 +607,16 @@ fn concise_cmos_reason(err: &str) -> String {
 }
 
 /// Measure a lifted kernel's retired RV32IM instructions on PicoRV32 RTL using
-/// the co-built `recant_workloads` `.rlib` and parameter shapes derived from IR.
+/// the co-built `recant_workloads` [`kernel::BuiltRlib`] and rlib-bound
+/// parameter shapes derived from its IR.
 fn measure_kernel_rv32(
     tools: &Tools,
-    rlib: &Path,
-    ir_text: &str,
+    built: &kernel::BuiltRlib,
     spec: &KernelSpec,
     sym: &str,
     lifted: &recant_lift::Lifted,
 ) -> CmosStatus {
-    let Some(params) = kernel::params_from_ir(ir_text, sym) else {
+    let Some(params) = built.params_for(sym) else {
         return CmosStatus::Unavailable(format!("could not read IR signature for `{sym}`"));
     };
     let dir = match create_exclusive_temp_dir("recant-scorecard-rv32") {
@@ -631,7 +633,7 @@ fn measure_kernel_rv32(
         args: &args,
         results: ret_words,
         params: Some(&params),
-        extern_rlib: Some(rlib),
+        extern_rlib: Some(built.rlib_path()),
     };
     let work_dir = dir.path().join("work");
     match kernel::count(tools, &call, &work_dir) {
@@ -705,7 +707,7 @@ pub fn build(
         Some(p) => TempIr {
             _dir: None,
             path: p.to_path_buf(),
-            rlib: None,
+            built_rlib: None,
         },
         None => temp_workloads_ir(root, opts.measure_rv32)?,
     };
@@ -776,10 +778,8 @@ pub fn build(
                     "beachhead kernel `{kdisplay}` did not finish cleanly"
                 ));
             }
-            let cmos = match (&tools, &temp.rlib) {
-                (Some(t), Some(rlib)) => {
-                    measure_kernel_rv32(t, rlib, &ir_text, kspec, &ksym, &lifted)
-                }
+            let cmos = match (&tools, &temp.built_rlib) {
+                (Some(t), Some(built)) => measure_kernel_rv32(t, built, kspec, &ksym, &lifted),
                 _ => CmosStatus::NotRequested,
             };
             let measured_n = match cmos {

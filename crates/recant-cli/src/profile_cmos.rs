@@ -118,11 +118,28 @@ fn measure(file: &str, func: &str, root: &Path, o: &RunOpts) -> Result<Count, Ex
         .zip(&l.inputs)
         .map(|(a, w)| a & recant_lift::ops::mask(*w))
         .collect();
+    let mem_inputs = l.memory.as_ref().map_or(0, |w| w.memory.words.len());
+    let mem_outputs = l
+        .memory
+        .as_ref()
+        .map_or(0, |w| w.memory.words.iter().filter(|x| x.stored).count());
+    let scalar_args = l.inputs.len().saturating_sub(mem_inputs);
+    if args[scalar_args..].iter().any(|&w| w != 0) {
+        return Err(fail(
+            Exit::Compile,
+            format!(
+                "{func}: no CMOS count: non-zero memory inputs are not supported by --cmos-rv32"
+            ),
+        ));
+    }
+    let params = kernel::params_from_ir(&src, func);
     let call = Call {
         root,
         path: func,
-        args: &args,
-        results: l.out_widths.len(),
+        args: &args[..scalar_args],
+        results: l.out_widths.len().saturating_sub(mem_outputs),
+        params: params.as_deref(),
+        extern_rlib: None,
     };
     let dir = std::env::temp_dir().join(format!("recant-cmos-rv32-{}", std::process::id()));
     let c = kernel::count(&Tools::from_env(), &call, &dir);

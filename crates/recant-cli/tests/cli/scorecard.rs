@@ -180,6 +180,28 @@ fn beachhead_scorecard_measures_kernel_cmos_on_picorv32() {
     assert!(json.contains("\"measured_rv32\":true"), "{json}");
     assert!(json.contains("\"status\":\"measured\""), "{json}");
     assert!(json.contains("\"eta_breakeven\":{"), "{json}");
-    // Unmeasurable array-pointer kernels honestly report unavailable + null profitability
+    // Widened ABI measures i64, usize, fixed-array, and &mut PidQ15 kernels
+    for measured_fn in [
+        "recant_workloads::chacha20::rounds",
+        "recant_workloads::chacha20::quarter_round",
+        "recant_workloads::aes128::sub_bytes_table",
+        "recant_workloads::crc32::update_block",
+        "recant_workloads::fir::round_sat_q15",
+        "recant_workloads::fft::quarter_cos_q15",
+        "recant_workloads::xcorr::fft_len",
+        "recant_workloads::pid::PidQ15::step",
+        "recant_workloads::pid::round_sat",
+    ] {
+        let needle = format!("\"func\":\"{measured_fn}\"");
+        let pos = json
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing {measured_fn}"));
+        let slice = &json[pos..json.len().min(pos + 240)];
+        assert!(
+            slice.contains("\"status\":\"measured\""),
+            "expected {measured_fn} to be measured, got: {slice}"
+        );
+    }
+    // Helper-calling kernels (e.g. q16::wrap_angle -> __divdi3) honestly report unavailable
     assert!(json.contains("\"status\":\"unavailable\""), "{json}");
 }

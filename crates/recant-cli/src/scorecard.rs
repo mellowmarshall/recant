@@ -75,19 +75,9 @@ impl EntryTarget {
 struct KernelSpec {
     /// Full Rust path or inherent method target in `recant_workloads` RV32IM IR.
     target: EntryTarget,
-    /// Relative path to the standalone workload module file (for `--cmos-rv32`).
-    source_file: &'static str,
     /// Optional Baseline A whole-workload row for an upper-bound `N_CMOS`
     /// sanity check (valid when the kernel is a strict subset of that workload).
     whole_baseline_row: Option<&'static str>,
-}
-
-impl KernelSpec {
-    /// Function name inside `source_file`, derived from the final segment of `target`.
-    fn fn_name(&self) -> &'static str {
-        let d = self.target.display();
-        d.rsplit("::").next().unwrap_or(d)
-    }
 }
 
 /// Static specification of one beachhead workload.
@@ -120,17 +110,14 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::aes128::sub_bytes_table"),
-                source_file: "crates/recant-workloads/src/aes128.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::aes128::sbox"),
-                source_file: "crates/recant-workloads/src/aes128.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::aes128::gmul"),
-                source_file: "crates/recant-workloads/src/aes128.rs",
                 whole_baseline_row: None,
             },
         ],
@@ -143,12 +130,10 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::chacha20::rounds"),
-                source_file: "crates/recant-workloads/src/chacha20.rs",
                 whole_baseline_row: Some("chacha20"),
             },
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::chacha20::quarter_round"),
-                source_file: "crates/recant-workloads/src/chacha20.rs",
                 whole_baseline_row: None,
             },
         ],
@@ -175,22 +160,18 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::crc32::update_block"),
-                source_file: "crates/recant-workloads/src/crc32.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::crc32::update_byte_table"),
-                source_file: "crates/recant-workloads/src/crc32.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::crc32::update_byte"),
-                source_file: "crates/recant-workloads/src/crc32.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::crc32::step"),
-                source_file: "crates/recant-workloads/src/crc32.rs",
                 whole_baseline_row: None,
             },
         ],
@@ -202,7 +183,6 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         entry: EntryTarget::Path("recant_workloads::fir::filter"),
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::fir::round_sat_q15"),
-            source_file: "crates/recant-workloads/src/fir.rs",
             whole_baseline_row: None,
         }],
     },
@@ -213,7 +193,6 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         entry: EntryTarget::Path("recant_workloads::iir::filter_q14"),
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::iir::round_sat_q14"),
-            source_file: "crates/recant-workloads/src/iir.rs",
             whole_baseline_row: None,
         }],
     },
@@ -224,7 +203,6 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         entry: EntryTarget::Path("recant_workloads::fft::fft_q15"),
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::fft::quarter_cos_q15"),
-            source_file: "crates/recant-workloads/src/fft.rs",
             whole_baseline_row: None,
         }],
     },
@@ -235,7 +213,6 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         entry: EntryTarget::Path("recant_workloads::xcorr::direct"),
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::xcorr::fft_len"),
-            source_file: "crates/recant-workloads/src/xcorr.rs",
             whole_baseline_row: None,
         }],
     },
@@ -258,7 +235,6 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         ),
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::q16::wrap_angle"),
-            source_file: "crates/recant-workloads/src/q16.rs",
             whole_baseline_row: None,
         }],
     },
@@ -270,12 +246,10 @@ const BEACHHEAD: [WorkloadSpec; 12] = [
         kernels: &[
             KernelSpec {
                 target: PID_STEP_TARGET,
-                source_file: "crates/recant-workloads/src/pid.rs",
                 whole_baseline_row: None,
             },
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::pid::round_sat"),
-                source_file: "crates/recant-workloads/src/pid.rs",
                 whole_baseline_row: None,
             },
         ],
@@ -470,22 +444,33 @@ fn create_exclusive_temp_dir(prefix: &str) -> Result<TempDir, String> {
     })
 }
 
-/// Temporary directory owning a freshly emitted `recant_workloads` RV32IM IR file.
+/// Temporary directory owning freshly emitted `recant_workloads` RV32IM IR
+/// (and, when `--cmos-rv32` is enabled, its co-built `.rlib`).
 struct TempIr {
     _dir: Option<TempDir>,
     path: PathBuf,
+    rlib: Option<PathBuf>,
 }
 
 /// Emit `recant-workloads` RV32IM LLVM IR to `ir_path` using `target_dir`
 /// (shared between [`build`] and tests so IR generation has one source of truth).
 pub fn emit_workloads_ir(root: &Path, ir_path: &Path, target_dir: &Path) -> Result<(), String> {
+    emit_workloads(root, ir_path, None, target_dir)
+}
+
+fn emit_workloads(
+    root: &Path,
+    ir_path: &Path,
+    rlib_path: Option<&Path>,
+    target_dir: &Path,
+) -> Result<(), String> {
     if let Some(parent) = ir_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    let emit_arg = format!("--emit=llvm-ir={}", ir_path.display());
+    let emit_ir = format!("--emit=llvm-ir={}", ir_path.display());
     recant_meter::charge(recant_meter::Unit::Child, 1);
-    let output = Command::new("cargo")
-        .current_dir(root)
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(root)
         .args([
             "rustc",
             "--locked",
@@ -500,7 +485,11 @@ pub fn emit_workloads_ir(root: &Path, ir_path: &Path, target_dir: &Path) -> Resu
         ])
         .arg(target_dir)
         .arg("--")
-        .arg(&emit_arg)
+        .arg(&emit_ir);
+    if let Some(rlib) = rlib_path {
+        cmd.arg(format!("--emit=link={}", rlib.display()));
+    }
+    let output = cmd
         .args(
             recant_lift::llvm::RUSTC_FLAGS
                 .iter()
@@ -520,15 +509,18 @@ pub fn emit_workloads_ir(root: &Path, ir_path: &Path, target_dir: &Path) -> Resu
     Ok(())
 }
 
-/// Emit `recant-workloads` RV32IM LLVM IR into an exclusively created temp directory.
-fn temp_workloads_ir(root: &Path) -> Result<TempIr, String> {
+/// Emit `recant-workloads` RV32IM LLVM IR (and co-built `.rlib` when
+/// `emit_rlib` is true) into an exclusively created temp directory.
+fn temp_workloads_ir(root: &Path, emit_rlib: bool) -> Result<TempIr, String> {
     let dir = create_exclusive_temp_dir("recant-scorecard")?;
     let target_dir = dir.path().join("target");
     let ir_path = dir.path().join("recant_workloads.ll");
-    emit_workloads_ir(root, &ir_path, &target_dir)?;
+    let rlib_path = emit_rlib.then(|| dir.path().join("librecant_workloads.rlib"));
+    emit_workloads(root, &ir_path, rlib_path.as_deref(), &target_dir)?;
     Ok(TempIr {
         _dir: Some(dir),
         path: ir_path,
+        rlib: rlib_path,
     })
 }
 
@@ -612,50 +604,41 @@ fn concise_cmos_reason(err: &str) -> String {
     first.chars().take(90).collect()
 }
 
-/// Measure a lifted kernel's retired RV32IM instructions on PicoRV32 RTL.
+/// Measure a lifted kernel's retired RV32IM instructions on PicoRV32 RTL using
+/// the co-built `recant_workloads` `.rlib` and parameter shapes derived from IR.
 fn measure_kernel_rv32(
-    root: &Path,
     tools: &Tools,
+    rlib: &Path,
+    ir_text: &str,
     spec: &KernelSpec,
+    sym: &str,
     lifted: &recant_lift::Lifted,
 ) -> CmosStatus {
-    // Pointer/array parameters (`init.is_none()`) are outside `kernel_harness`'s scalar ABI.
-    if lifted
-        .memory
-        .as_ref()
-        .is_some_and(|w| w.memory.arrays.iter().any(|a| a.init.is_none()))
-    {
-        return CmosStatus::Unavailable(
-            "array-pointer parameter outside PicoRV32 kernel harness scalar ABI".to_string(),
-        );
-    }
-    let src_abs = match root.join(spec.source_file).canonicalize() {
-        Ok(p) => p,
-        Err(e) => return CmosStatus::Unavailable(format!("{}: {e}", spec.source_file)),
+    let Some(params) = kernel::params_from_ir(ir_text, sym) else {
+        return CmosStatus::Unavailable(format!("could not read IR signature for `{sym}`"));
     };
     let dir = match create_exclusive_temp_dir("recant-scorecard-rv32") {
         Ok(d) => d,
         Err(e) => return CmosStatus::Unavailable(e),
     };
-    let wrapper = dir.path().join("root.rs");
-    let wrapper_src = format!(
-        "#![no_std]\nextern crate alloc;\n#[path = {:?}]\npub mod m;\n",
-        src_abs.display()
-    );
-    if let Err(e) = std::fs::write(&wrapper, wrapper_src) {
-        return CmosStatus::Unavailable(format!("{}: {e}", wrapper.display()));
-    }
-    let path = format!("k::m::{}", spec.fn_name());
-    let args = vec![0u32; lifted.inputs.len()];
+    let mem_inputs = lifted.memory.as_ref().map_or(0, |w| w.memory.words.len());
+    let mem_outputs = lifted
+        .memory
+        .as_ref()
+        .map_or(0, |w| w.memory.words.iter().filter(|x| x.stored).count());
+    let scalar_args = lifted.inputs.len().saturating_sub(mem_inputs);
+    let ret_words = lifted.out_widths.len().saturating_sub(mem_outputs);
+    let args = vec![0u32; scalar_args];
     let call = Call {
-        root: &wrapper,
-        path: &path,
+        root: Path::new(""),
+        path: spec.target.display(),
         args: &args,
-        results: lifted.out_widths.len(),
+        results: ret_words,
+        params: Some(&params),
+        extern_rlib: Some(rlib),
     };
     let work_dir = dir.path().join("work");
-    let res = kernel::count(tools, &call, &work_dir);
-    match res {
+    match kernel::count(tools, &call, &work_dir) {
         Ok(c) => CmosStatus::Measured(c.retired),
         Err(why) => CmosStatus::Unavailable(concise_cmos_reason(&why)),
     }
@@ -726,8 +709,9 @@ pub fn build(
         Some(p) => TempIr {
             _dir: None,
             path: p.to_path_buf(),
+            rlib: None,
         },
-        None => temp_workloads_ir(root)?,
+        None => temp_workloads_ir(root, opts.measure_rv32)?,
     };
     let ir_text =
         std::fs::read_to_string(&temp.path).map_err(|e| format!("{}: {e}", temp.path.display()))?;
@@ -796,9 +780,11 @@ pub fn build(
                     "beachhead kernel `{kdisplay}` did not finish cleanly"
                 ));
             }
-            let cmos = match &tools {
-                Some(t) => measure_kernel_rv32(root, t, kspec, &lifted),
-                None => CmosStatus::NotRequested,
+            let cmos = match (&tools, &temp.rlib) {
+                (Some(t), Some(rlib)) => {
+                    measure_kernel_rv32(t, rlib, &ir_text, kspec, &ksym, &lifted)
+                }
+                _ => CmosStatus::NotRequested,
             };
             let measured_n = match cmos {
                 CmosStatus::Measured(n) => Some(n),
@@ -856,17 +842,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kernel_spec_fn_name_matches_last_path_segment() {
-        let spec = |func| KernelSpec {
-            target: EntryTarget::Path(func),
-            source_file: "",
-            whole_baseline_row: None,
-        };
-        assert_eq!(spec("foo").fn_name(), "foo");
-        assert_eq!(spec("a::bar").fn_name(), "bar");
+    fn entry_target_display_matches_path_and_method() {
         assert_eq!(
-            spec("recant_workloads::chacha20::rounds").fn_name(),
-            "rounds"
+            EntryTarget::Path("recant_workloads::chacha20::rounds").display(),
+            "recant_workloads::chacha20::rounds"
+        );
+        assert_eq!(
+            PID_STEP_TARGET.display(),
+            "recant_workloads::pid::PidQ15::step"
         );
     }
 

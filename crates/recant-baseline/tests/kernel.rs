@@ -70,6 +70,8 @@ fn run(
         path,
         args,
         results,
+        params: None,
+        extern_rlib: None,
     };
     count(&Tools::from_env(), &call, &Scratch::new(tag).0)
 }
@@ -157,4 +159,137 @@ fn a_tail_call_has_no_count() {
 fn a_run_that_stores_other_than_the_results_has_no_count() {
     let e = run("words", &kernels(), "kernels::qr", &QR_IN, 1).expect_err("refused");
     assert!(e.contains("stored 4 words, not the 1 result words"), "{e}");
+}
+
+/// Widened harness ABI on real `recant-workloads` co-built RV32IM `.rlib`:
+/// `i64` scalars (positive & negative), `usize` with cold panic guard (valid
+/// index succeeds; out-of-bounds index traps cleanly), `&mut [u32; 16]`,
+/// `(u32, &[u8; 4])`, and `&mut PidQ15` inherent method.
+#[test]
+#[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
+fn widened_abi_measures_i64_usize_arrays_struct_methods_and_rejects_taken_panic() {
+    use recant_baseline::kernel::Param;
+    let scratch = Scratch::new("widened");
+    let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let rlib = scratch.0.join("librecant_workloads.rlib");
+    let status = std::process::Command::new("cargo")
+        .current_dir(&ws)
+        .args([
+            "rustc",
+            "--locked",
+            "--quiet",
+            "-p",
+            "recant-workloads",
+            "--lib",
+            "--no-default-features",
+            "--target",
+            recant_lift::llvm::RUSTC_TARGET,
+            "--target-dir",
+        ])
+        .arg(scratch.0.join("target"))
+        .arg("--")
+        .arg(format!("--emit=link={}", rlib.display()))
+        .args(
+            recant_lift::llvm::RUSTC_FLAGS
+                .iter()
+                .copied()
+                .filter(|f| *f != "--edition" && *f != "2024"),
+        )
+        .args(["-C", "debuginfo=0"])
+        .status()
+        .expect("cargo rustc runs");
+    assert!(status.success(), "recant-workloads rlib build failed");
+
+    let tools = Tools::from_env();
+    let measure = |tag: &str, path: &str, args: &[u32], params: &[Param], results: usize| {
+        let call = Call {
+            root: Path::new(""),
+            path,
+            args,
+            results,
+            params: Some(params),
+            extern_rlib: Some(&rlib),
+        };
+        count(&tools, &call, &scratch.0.join(tag))
+    };
+
+    // 1. i64 scalar: positive and negative rounding match native Rust
+    for acc in [0x0001_8000i64, -0x0001_8000i64] {
+        let lo = acc as u32;
+        let hi = ((acc as u64) >> 32) as u32;
+        let c = measure(
+            &format!("fir-{lo:x}"),
+            "recant_workloads::fir::round_sat_q15",
+            &[lo, hi],
+            &[Param::Scalar],
+            1,
+        )
+        .expect("fir::round_sat_q15 counted");
+        let want = (recant_workloads::fir::round_sat_q15(acc) as u16) as u32;
+        assert_eq!(c.results, [want]);
+        assert!(c.retired > 0);
+    }
+
+    // 2. usize + cold panic branch: in-bounds succeeds; out-of-bounds traps cleanly
+    let ok_fft = measure(
+        "fft-ok",
+        "recant_workloads::fft::quarter_cos_q15",
+        &[0],
+        &[Param::Scalar],
+        1,
+    )
+    .expect("fft::quarter_cos_q15(0) counted");
+    assert_eq!(
+        ok_fft.results,
+        [(recant_workloads::fft::quarter_cos_q15(0) as u16) as u32]
+    );
+    let oob_idx = (recant_workloads::fft::MAX_LEN / 4 + 1) as u32;
+    let err_fft = measure(
+        "fft-oob",
+        "recant_workloads::fft::quarter_cos_q15",
+        &[oob_idx],
+        &[Param::Scalar],
+        1,
+    )
+    .expect_err("out-of-bounds panic must fail, never return a count");
+    assert!(err_fft.contains("trap"), "{err_fft}");
+
+    // 3. &mut [u32; 16] returning ()
+    let chacha = measure(
+        "chacha-rounds",
+        "recant_workloads::chacha20::rounds",
+        &[],
+        &[Param::MutRef],
+        0,
+    )
+    .expect("chacha20::rounds counted");
+    assert!(chacha.results.is_empty());
+    assert!(chacha.retired > 1000, "unexpected count {}", chacha.retired);
+
+    // 4. (u32, &[u8; 8]) -> u32
+    let crc = measure(
+        "crc-block",
+        "recant_workloads::crc32::update_block",
+        &[0x1234_5678],
+        &[Param::Scalar, Param::Ref],
+        1,
+    )
+    .expect("crc32::update_block counted");
+    assert_eq!(
+        crc.results,
+        [recant_workloads::crc32::update_block(0x1234_5678, &[0; 8])]
+    );
+
+    // 5. Inherent method &mut PidQ15 (Default)
+    let pid = measure(
+        "pid-step",
+        "recant_workloads::pid::PidQ15::step",
+        &[0, 0],
+        &[Param::MutRef, Param::Scalar, Param::Scalar],
+        1,
+    )
+    .expect("pid::PidQ15::step counted");
+    let mut ctrl = recant_workloads::pid::PidQ15::default();
+    assert_eq!(pid.results, [(ctrl.step(0, 0) as u16) as u32]);
+    assert!(pid.retired > 20, "unexpected count {}", pid.retired);
 }

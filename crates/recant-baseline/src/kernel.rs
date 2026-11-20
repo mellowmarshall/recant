@@ -1486,7 +1486,7 @@ start:
             "{err}"
         );
 
-        // Direct call to source_for with a different function path is refused.
+        // Crate-internal call to source_for with a different function path is refused.
         let err = kernel_harness::source_for(
             Some(Path::new("lib.rs")),
             "krate::sub::other",

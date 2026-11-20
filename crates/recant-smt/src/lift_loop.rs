@@ -35,7 +35,7 @@
 //! holds its phi by both edges) and the counter.
 
 use crate::lift_marks;
-use crate::lift_rules::{self, Step, Template};
+use crate::lift_rules::{self, Step};
 use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::{Arg as LArg, Ins, Kind, Term};
 use recant_lift::relation::Holds;
@@ -339,16 +339,8 @@ impl St<'_> {
                 lift_rules::update_lemma(ins, &m, step)
             }
             None => {
-                match m.template {
-                    Template::Expr(_) => {}
-                    // a run-time load in an in-place loop (#368): its
-                    // MXOR is no pure expression
-                    Template::Load(_) => {
-                        return Err(format!("`%{name}`: a run-time load in an in-place loop"));
-                    }
-                    _ => return Err(format!("`%{name}`: a division in a loop")),
-                }
-                p.env.insert(name.clone(), Loc::Pure(b, i));
+                let loc = self.fold_pure(p, name, &m)?;
+                p.env.insert(name.clone(), loc);
                 lift_rules::lemma(ins, &m)
             }
         };

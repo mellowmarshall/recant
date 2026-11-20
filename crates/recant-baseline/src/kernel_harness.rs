@@ -287,12 +287,17 @@ pub(crate) fn validate_checked_params(
 
 /// The harness source for `path` with explicit parameter passing shapes `params`.
 ///
+/// Crate-private so every public entry point that accepts
+/// [`Param::RefChecked`] / [`Param::MutRefChecked`] goes through
+/// [`crate::kernel::count`] and enforces compiled-target IR / `.rlib`
+/// verification before building or executing a harness.
+///
 /// When `root` is `Some(p)`, the crate is included via `#[path = p] mod {krate};`.
 /// When `root` is `None`, the crate is linked as an external rlib (`extern crate {krate};`).
 ///
 /// Refuses any [`Param::RefChecked`] / [`Param::MutRefChecked`] whose symbol,
 /// parameter index, mutability, or linking mode does not match `(root, path, idx)`.
-pub fn source_for(
+pub(crate) fn source_for(
     root: Option<&Path>,
     path: &str,
     args: &[u32],

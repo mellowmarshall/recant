@@ -87,7 +87,7 @@ impl St<'_> {
             return Ok(1);
         }
         if !self.l.values.contains_key(name) && matches!(m.template, Template::Expr(_)) {
-            let _ = self.operands(p, &m)?;
+            let loc = self.fold_pure(p, name, &m)?;
             let lemmas = if i.width == 64 || m.args.iter().any(|(_, w)| *w == 64) {
                 crate::lift_rules64::lemmas_64(i, &m, &self.bounds)
             } else {
@@ -98,7 +98,7 @@ impl St<'_> {
             for c in lemmas {
                 self.lemmas.entry(c.query.clone()).or_insert(c);
             }
-            p.env.insert(name.clone(), Loc::Pure(b, k));
+            p.env.insert(name.clone(), loc);
             return Ok(1);
         }
         let t = self.fresh(p, name)?;

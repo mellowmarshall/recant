@@ -482,3 +482,95 @@ start:
     let e2 = check(&pf, &bad).expect_err("overwriting pure-pinned `%a` must be refused");
     assert!(e2.contains("was updated"), "{e2}");
 }
+
+#[test]
+fn long_folded_freeze_chain_checks_without_recursion_and_enforces_freshness() {
+    use recant_smt::llvm_ir::{Arg as LArg, Ins, Kind};
+
+    // 2,000 single-use `freeze` hops fold to the same 1-node expression; caching
+    // `Loc::Pure { expr, nodes, deps }` handles the chain in O(1) stack depth
+    // and O(n) time instead of quadratic re-expansion (#658).
+    let ir = "\
+target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+define noundef i32 @freeze_chain(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %s = add i32 %a, %b
+  %t = mul i32 %s, %b
+  %u = xor i32 %s, %t
+  %out = mul i32 %u, %a
+  ret i32 %out
+}
+";
+    let mut l = recant_lift::lift(ir, "freeze_chain").expect("base lifts");
+    let mut f = llvm_ir::read(ir, "freeze_chain").expect("base reads");
+
+    // Splice a 2,000-hop `freeze` chain (`%a -> %f0 -> ... -> %f1999`) into `f`
+    // and cite `"freeze"` in `l.rules` without allocating ancillas in `l.values`.
+    const HOPS: usize = 2_000;
+    let mut freezes = Vec::with_capacity(HOPS);
+    let mut prev = String::from("a");
+    for i in 0..HOPS {
+        let next = format!("f{i}");
+        freezes.push(Ins {
+            name: Some(next.clone()),
+            width: 32,
+            kind: Kind::Freeze(LArg::Local(prev)),
+        });
+        l.rules.insert(next.clone(), "freeze");
+        prev = next;
+    }
+    let out_ins = f.blocks[0].insts.last_mut().expect("`%out`");
+    out_ins.kind = Kind::Bin {
+        op: "mul".into(),
+        flags: vec![],
+        a: LArg::Local("u".into()),
+        b: LArg::Local(prev),
+    };
+    f.blocks[0].insts.splice(0..0, freezes);
+
+    assert!(
+        !l.values.contains_key("f1999"),
+        "final freeze is pure-folded"
+    );
+    check(&f, &l).expect("2,000-hop freeze chain passes structural check");
+
+    // Overwriting leaf `%a` in place before `%f1999` is consumed must still be refused.
+    let mut bad = l.clone();
+    let n = bad.program.procs[0].body.len() / 2;
+    let av = bad.program.vars[0].text.clone();
+    let bv = bad.program.vars[1].text.clone();
+    let sv = bad.values["s"].clone();
+    let mut c = bad.program.procs[0].body[..n].to_vec();
+    let si = c
+        .iter()
+        .position(|st| matches!(&st.kind, StmtKind::Update { x, .. } if x.text == sv))
+        .expect("`%s` statement");
+    c[si] = recant_lift::walk::update(UpdateOp::Add, &av, recant_lift::ops::var(&bv));
+    renamed(&mut c[si + 1..], &sv, &av);
+    bad.program.procs[0].body.splice(..n, c);
+    bad.values.insert("s".into(), av);
+    rebuild(&mut bad);
+    bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
+    let e = check(&f, &bad).expect_err("stale leaf `%a` through 2,000-hop freeze chain must fail");
+    assert!(e.contains("was updated"), "{e}");
+
+    // An adversarial DAG of repeated pure adds omitted from `l.values` must be
+    // refused by the node-count guard before allocating an exponential AST.
+    let mut dag = String::from(
+        "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n\
+         define noundef i32 @fold_dag(i32 noundef %a) unnamed_addr {\n\
+         start:\n",
+    );
+    let mut p = String::from("%a");
+    for i in 0..20 {
+        let next = format!("%d{i}");
+        dag.push_str(&format!("  {next} = add i32 {p}, {p}\n"));
+        p = next;
+    }
+    dag.push_str(&format!("  ret i32 {p}\n}}\n"));
+    let mut dl = recant_lift::lift(&dag, "fold_dag").expect("dag lifts");
+    let df = llvm_ir::read(&dag, "fold_dag").expect("dag reads");
+    dl.values.clear();
+    let e_dag = check(&df, &dl).expect_err("exponential folded DAG must be refused");
+    assert!(e_dag.contains("exceeds"), "{e_dag}");
+}

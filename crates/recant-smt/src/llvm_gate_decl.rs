@@ -71,20 +71,6 @@ const PANIC_RV32: [&str; 8] = [
 
 const PANIC_TABLE: [Production; 1] = [("attributes", false, panic_attributes)];
 
-const VALUE_INTRINSICS: [(&str, usize, bool); 11] = [
-    ("fshl", 3, false),
-    ("fshr", 3, false),
-    ("umin", 2, false),
-    ("umax", 2, false),
-    ("smin", 2, false),
-    ("smax", 2, false),
-    ("abs", 1, true),
-    ("bitreverse", 1, false),
-    ("ctpop", 1, false),
-    ("usub.sat", 2, false),
-    ("ctlz", 1, true),
-];
-
 fn panic_param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
     let usize_arg = format!("{} noundef", target.usize_type());
     if let Some(rest) = lit(t, &usize_arg).or_else(|| lit(t, "ptr noundef nonnull")) {
@@ -129,11 +115,7 @@ fn intrinsic_after_declare<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&
     let (w, t) = width(t)?;
     (w > 1).then_some(())?;
     let (sym, mut t) = t.split_first()?;
-    let suffix = format!(".i{w}");
-    let op = sym.strip_prefix("@llvm.")?.strip_suffix(&suffix)?;
-    let &(_, arity, has_immarg) = VALUE_INTRINSICS
-        .iter()
-        .find(|(k, _, _)| *k == op && (!matches!(*k, "usub.sat" | "ctlz") || w == 32))?;
+    let (_, arity, has_immarg) = crate::llvm_gate_int::value_intrinsic(sym, w)?;
     t = lit(t, "(")?;
     let ty = format!("i{w}");
     for idx in 0..arity {

@@ -98,22 +98,34 @@ pub(crate) fn cast(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// The intrinsics of a value call: `llvm.OP.iK`, its count of `iK`
-/// arguments, and whether `i1 true|false` follows them (`ctlz` takes
-/// `i1 false` only, and `usub.sat`/`ctlz` are `i32`-only).
-const INTRINSICS: [(&str, usize, bool); 11] = [
-    ("fshl", 3, false),
-    ("fshr", 3, false),
-    ("umin", 2, false),
-    ("umax", 2, false),
-    ("smin", 2, false),
-    ("smax", 2, false),
-    ("abs", 1, true),
-    ("bitreverse", 1, false),
-    ("ctpop", 1, false),
-    ("usub.sat", 2, false),
-    ("ctlz", 1, true),
+/// The intrinsics of a value declaration or call: `llvm.OP.iK`, its count of
+/// `iK` arguments, whether `i1 true|false` (or `i1 immarg` in declarations)
+/// follows them (`ctlz` takes `i1 false` only), and whether the width is
+/// restricted to `i32`.
+const INTRINSICS: [(&str, usize, bool, bool); 11] = [
+    ("fshl", 3, false, false),
+    ("fshr", 3, false, false),
+    ("umin", 2, false, false),
+    ("umax", 2, false, false),
+    ("smin", 2, false, false),
+    ("smax", 2, false, false),
+    ("abs", 1, true, false),
+    ("bitreverse", 1, false, false),
+    ("ctpop", 1, false, false),
+    ("usub.sat", 2, false, true),
+    ("ctlz", 1, true, true),
 ];
+
+/// Look up a value intrinsic `@llvm.OP.i{w}` (excluding `scmp`), returning its
+/// `(op, arity, has_flag)` when `w` satisfies the intrinsic's width constraint.
+pub(crate) fn value_intrinsic(sym: &str, w: u32) -> Option<(&'static str, usize, bool)> {
+    let suffix = format!(".i{w}");
+    let op = sym.strip_prefix("@llvm.")?.strip_suffix(&suffix)?;
+    INTRINSICS
+        .iter()
+        .find(|(k, _, _, i32_only)| *k == op && (!i32_only || w == 32))
+        .map(|(k, n, flag, _)| (*k, *n, *flag))
+}
 
 /// `%v = tail call [noundef] [range(iK lo, hi)] iK @llvm.OP.iK(args)`, or
 /// `@llvm.scmp.iK.iK(iK a, iK b)`.
@@ -127,16 +139,10 @@ pub(crate) fn intrinsic(t: &[&str], _: Target) -> bool {
         let (w, t) = width(t)?;
         (w > 1 && k.is_none_or(|k| k == w)).then_some(())?;
         let (callee, t) = t.split_first()?;
-        let name = callee.strip_prefix("@llvm.")?;
-        let suffix = format!(".i{w}");
-        let (op, n, flag) = if name == format!("scmp.i{w}.i{w}") {
+        let (op, n, flag) = if *callee == format!("@llvm.scmp.i{w}.i{w}") {
             ("scmp", 2, false)
         } else {
-            let op = name.strip_suffix(&suffix)?;
-            let &(o, n, f) = INTRINSICS
-                .iter()
-                .find(|(o, _, _)| *o == op && (!matches!(*o, "usub.sat" | "ctlz") || w == 32))?;
-            (o, n, f)
+            value_intrinsic(callee, w)?
         };
         let range_arg = matches!(op, "smin" | "smax");
         let mut t = lit(t, "(")?;

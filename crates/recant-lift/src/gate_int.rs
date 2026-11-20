@@ -95,22 +95,33 @@ pub(crate) fn cast(c: &mut Cur) -> bool {
         })
 }
 
-/// The intrinsics a value call names: `llvm.OP.iK` and its arguments
-/// (`n` of `iK`, then `i1 true|false` when `flag`; `ctlz` takes `i1 false`
-/// only, and `usub.sat`/`ctlz` are `i32`-only).
-pub(crate) const INTRINSICS: [(&str, usize, bool); 11] = [
-    ("fshl", 3, false),
-    ("fshr", 3, false),
-    ("umin", 2, false),
-    ("umax", 2, false),
-    ("smin", 2, false),
-    ("smax", 2, false),
-    ("abs", 1, true),
-    ("bitreverse", 1, false),
-    ("ctpop", 1, false),
-    ("usub.sat", 2, false),
-    ("ctlz", 1, true),
+/// The intrinsics a value declaration or call names: `llvm.OP.iK`, its count of
+/// `iK` arguments, whether an `i1` flag follows them (`ctlz` takes `i1 false`
+/// only), and whether the width is restricted to `i32`.
+const INTRINSICS: [(&str, usize, bool, bool); 11] = [
+    ("fshl", 3, false, false),
+    ("fshr", 3, false, false),
+    ("umin", 2, false, false),
+    ("umax", 2, false, false),
+    ("smin", 2, false, false),
+    ("smax", 2, false, false),
+    ("abs", 1, true, false),
+    ("bitreverse", 1, false, false),
+    ("ctpop", 1, false, false),
+    ("usub.sat", 2, false, true),
+    ("ctlz", 1, true, true),
 ];
+
+/// Look up a value intrinsic `llvm.OP.i{w}` (excluding `scmp`), returning its
+/// `(arity, has_flag)` when `w` satisfies the intrinsic's width constraint.
+pub(crate) fn value_intrinsic(name: &str, w: u32) -> Option<(usize, bool)> {
+    let suffix = format!(".i{w}");
+    let op = name.strip_prefix("llvm.")?.strip_suffix(&suffix)?;
+    INTRINSICS
+        .iter()
+        .find(|(k, _, _, i32_only)| *k == op && (!i32_only || w == 32))
+        .map(|(_, n, flag, _)| (*n, *flag))
+}
 
 /// `%v = tail call [noundef] [range(iK lo, hi)] iK @llvm.OP.iK(args)`, or
 /// `@llvm.scmp.iK.iK(iK a, iK b)`.
@@ -129,14 +140,7 @@ pub(crate) fn intrinsic(c: &mut Cur) -> bool {
     let (n, flag) = if name == format!("llvm.scmp.{ty}.{ty}") {
         (2, false)
     } else {
-        let Some((n, flag)) = INTRINSICS
-            .iter()
-            .find(|(op, _, _)| {
-                name == format!("llvm.{op}.{ty}")
-                    && (!matches!(*op, "usub.sat" | "ctlz") || w == 32)
-            })
-            .map(|(_, n, f)| (*n, *f))
-        else {
+        let Some((n, flag)) = value_intrinsic(&name, w) else {
             return false;
         };
         (n, flag)

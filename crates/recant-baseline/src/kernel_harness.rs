@@ -1,6 +1,6 @@
 //! The harness of the measured CMOS count ([`crate::kernel`] states the
-//! method): a bare-metal RV32IM program, written at run time, that holds
-//! the function's crate as a module, calls the function once through a
+//! method): a bare-metal RV32IM program, written at run time, that links
+//! or includes the function's crate, calls the function once through a
 //! black-boxed function pointer on the inputs, stores each result word
 //! to the testbench's result port and the number of words to its done
 //! port; and its build with the toolchain's rustc.
@@ -10,27 +10,76 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The harness crate's name: the function `a::f` of crate `a` is
-/// `harness::a::f` in it.
+/// `harness::a::f` in it when included via `#[path]`.
 pub const CRATE: &str = "harness";
 
+/// How one Rust parameter is passed to the measured function in the harness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Param {
+    /// A scalar integer (`bool`, `u8`..=`u64`, `i8`..=`i64`, `usize`, `isize`),
+    /// read from one (or two little-endian, for 64-bit) `u32` input word(s).
+    Scalar,
+    /// A shared reference (`&T` where `T: Default`, e.g. `&[u8; N]`),
+    /// initialized to `Default::default()` and passed through `black_box`.
+    Ref,
+    /// A mutable reference (`&mut T` where `T: Default`, e.g. `&mut [u32; 16]`
+    /// or `&mut PidQ15`), initialized to `Default::default()`, passed through
+    /// `black_box`, and black-boxed after the call so stores are not dropped.
+    MutRef,
+}
+
 /// The parts every harness shares: the word conversions of the inputs
-/// and results (the types the lifter reads: 1-, 8-, 16- and 32-bit
-/// integers; a tuple is its fields in order), the port stores, the
-/// reset entry, the panic handler and an allocator that is never used
-/// (a crate may name `alloc`; a lifted function allocates nothing).
+/// and results (1-, 8-, 16-, 32-, and 64-bit integers, `usize`/`isize`,
+/// `()`, and tuples of them), the port stores, the reset entry, the panic
+/// handler and an allocator that is never used (a crate may name `alloc`;
+/// a lifted function allocates nothing).
 const COMMON: &str = r#"
-trait W { fn w(x: u32) -> Self; }
+trait In { fn take(w: &[u32], at: &mut usize) -> Self; }
+trait Out { fn out(self, put: &mut dyn FnMut(u32)); }
 macro_rules! word {
     ($($t:ty),*) => {$(
-        impl W for $t { fn w(x: u32) -> Self { x as $t } }
+        impl In for $t {
+            fn take(w: &[u32], at: &mut usize) -> Self {
+                let x = core::hint::black_box(w[*at]);
+                *at += 1;
+                x as $t
+            }
+        }
         // zero-extended to the word, as the lifted program holds it
-        impl Out for $t { fn out(self, put: &mut dyn FnMut(u32)) { put(self as u32 & (u32::MAX >> (32 - 8 * core::mem::size_of::<$t>()))) } }
+        impl Out for $t {
+            fn out(self, put: &mut dyn FnMut(u32)) {
+                let mask = u32::MAX >> (32 - 8 * core::mem::size_of::<$t>());
+                put((self as u32) & mask);
+            }
+        }
     )*};
 }
-trait Out { fn out(self, put: &mut dyn FnMut(u32)); }
-word!(u8, i8, u16, i16, u32, i32);
-impl W for bool { fn w(x: u32) -> Self { x & 1 != 0 } }
+word!(u8, i8, u16, i16, u32, i32, usize, isize);
+impl In for bool {
+    fn take(w: &[u32], at: &mut usize) -> Self {
+        let x = core::hint::black_box(w[*at]);
+        *at += 1;
+        x & 1 != 0
+    }
+}
 impl Out for bool { fn out(self, put: &mut dyn FnMut(u32)) { put(self as u32) } }
+impl In for u64 {
+    fn take(w: &[u32], at: &mut usize) -> Self {
+        let lo = core::hint::black_box(w[*at]) as u64;
+        let hi = core::hint::black_box(w[*at + 1]) as u64;
+        *at += 2;
+        lo | (hi << 32)
+    }
+}
+impl In for i64 { fn take(w: &[u32], at: &mut usize) -> Self { u64::take(w, at) as i64 } }
+impl Out for u64 {
+    fn out(self, put: &mut dyn FnMut(u32)) {
+        put(self as u32);
+        put((self >> 32) as u32);
+    }
+}
+impl Out for i64 { fn out(self, put: &mut dyn FnMut(u32)) { (self as u64).out(put) } }
+impl Out for () { fn out(self, _put: &mut dyn FnMut(u32)) {} }
 macro_rules! tuple {
     ($($n:tt $t:ident),*) => {
         impl<$($t: Out),*> Out for ($($t,)*) {
@@ -63,25 +112,70 @@ core::arch::global_asm!(
 "#;
 
 /// The harness source that calls the Rust function `path` (its first
-/// segment the crate whose root is `root`) on `args`.
+/// segment the crate whose root is `root`) on scalar `args`.
 pub fn source(root: &Path, path: &str, args: &[u32]) -> String {
+    let params = vec![Param::Scalar; args.len()];
+    source_for(Some(root), path, args, &params)
+}
+
+/// The harness source for `path` with explicit parameter passing shapes `params`.
+///
+/// When `root` is `Some(p)`, the crate is included via `#[path = p] mod {krate};`.
+/// When `root` is `None`, the crate is linked as an external rlib (`extern crate {krate};`).
+pub fn source_for(root: Option<&Path>, path: &str, args: &[u32], params: &[Param]) -> String {
     let krate = path.split("::").next().unwrap_or(path);
-    let holes = vec!["_"; args.len()].join(", ");
-    let reads: Vec<String> = args
+    let crate_decl = match root {
+        Some(p) => format!("#[path = {p:?}]\nmod {krate};\n"),
+        None => format!("extern crate {krate};\n"),
+    };
+    let holes: Vec<&str> = params
         .iter()
-        .map(|a| format!("W::w(core::hint::black_box({a:#x}))"))
+        .map(|p| match p {
+            Param::Scalar => "_",
+            Param::Ref => "&_",
+            Param::MutRef => "&mut _",
+        })
         .collect();
+    let arg_lits: Vec<String> = args.iter().map(|a| format!("{a:#x}u32")).collect();
+    let mut setup = String::new();
+    let mut call_args = Vec::with_capacity(params.len());
+    let mut after = String::new();
+    for (idx, p) in params.iter().enumerate() {
+        match p {
+            Param::Scalar => {
+                setup.push_str(&format!("    let a{idx} = In::take(&ARGS, &mut at);\n"));
+                call_args.push(format!("a{idx}"));
+            }
+            Param::Ref => {
+                setup.push_str(&format!("    let p{idx} = Default::default();\n"));
+                call_args.push(format!("core::hint::black_box(&p{idx})"));
+            }
+            Param::MutRef => {
+                setup.push_str(&format!("    let mut p{idx} = Default::default();\n"));
+                call_args.push(format!("core::hint::black_box(&mut p{idx})"));
+                after.push_str(&format!("    core::hint::black_box(&p{idx});\n"));
+            }
+        }
+    }
     format!(
         "#![no_std]\n#![no_main]\n#![allow(unused, unused_attributes, dead_code, unsafe_code, missing_docs)]\n\
          extern crate alloc;\n\
-         #[path = {root:?}]\nmod {krate};\n{COMMON}\n\
+         {crate_decl}{COMMON}\n\
          #[unsafe(no_mangle)]\nextern \"C\" fn harness_main() {{\n\
+         \x20   const ARGS: [u32; {nargs}] = [{arg_lits}];\n\
          \x20   let f: fn({holes}) -> _ = {path};\n\
          \x20   let f = core::hint::black_box(f);\n\
+         \x20   let mut at = 0usize;\n\
+         {setup}\
+         \x20   if at != ARGS.len() {{ panic!(); }}\n\
          \x20   let mut n = 0;\n\
-         \x20   f({reads}).out(&mut |v| {{ store({RESULT:#x} + 4 * n, v); n += 1; }});\n\
+         \x20   f({call_args}).out(&mut |v| {{ store({RESULT:#x} + 4 * n, v); n += 1; }});\n\
+         {after}\
          \x20   store({DONE:#x}, n as u32);\n}}\n",
-        reads = reads.join(", "),
+        nargs = args.len(),
+        arg_lits = arg_lits.join(", "),
+        holes = holes.join(", "),
+        call_args = call_args.join(", "),
     )
 }
 
@@ -97,19 +191,28 @@ fn workspace() -> PathBuf {
 /// with its flags (`recant_lift::llvm::RUSTC_FLAGS`) and the firmware's
 /// link script.
 pub fn build(src: &Path, elf: &Path) -> Result<(), String> {
+    build_with_extern(src, elf, None)
+}
+
+/// [`build`], optionally linking an external RV32IM crate `(name, rlib_path)`.
+pub fn build_with_extern(
+    src: &Path,
+    elf: &Path,
+    extern_rlib: Option<(&str, &Path)>,
+) -> Result<(), String> {
     let link = crate::workload::firmware_dir().join("link.x");
-    let out = Command::new("rustc")
-        .args(["--crate-type=bin", "--crate-name", CRATE])
+    let mut cmd = Command::new("rustc");
+    cmd.args(["--crate-type=bin", "--crate-name", CRATE])
         .args(["--target", crate::workload::TARGET])
         .args(recant_lift::llvm::RUSTC_FLAGS)
         .args(["-C", "debuginfo=0", "-C"])
-        .arg(format!("link-arg=-T{}", link.display()))
-        .arg("-o")
-        .arg(elf)
-        .arg(src)
-        .current_dir(workspace())
-        .output()
-        .map_err(|e| format!("rustc: {e}"))?;
+        .arg(format!("link-arg=-T{}", link.display()));
+    if let Some((name, rlib)) = extern_rlib {
+        cmd.arg("--extern")
+            .arg(format!("{name}={}", rlib.display()));
+    }
+    cmd.arg("-o").arg(elf).arg(src).current_dir(workspace());
+    let out = cmd.output().map_err(|e| format!("rustc: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let first = err.lines().find(|l| l.starts_with("error")).unwrap_or("");

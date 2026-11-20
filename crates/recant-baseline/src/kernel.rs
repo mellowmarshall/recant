@@ -22,15 +22,17 @@
 //! each result word, zero-extended as the lifted program holds it).
 //!
 //! **Refused, with the reason, never with a guessed count:** a function
-//! whose code calls (a `jal` or `jalr` that links), jumps or branches out
-//! of its code, or jumps indirectly other than its return, since then the
-//! address range is not the function's whole work, or runs a system
+//! whose code calls (a `jal` or `jalr` that links, other than a diverging
+//! cold `core::panicking` / `core::slice::index::*_fail` call whose execution
+//! traps via `ebreak` and aborts the run without writing `DONE`), jumps or
+//! branches out of its code, or jumps indirectly other than its return, since
+//! then the address range is not the function's whole work, or runs a system
 //! instruction (`ecall`, `ebreak`, a CSR access: a trap is no count); a
-//! harness that does not
-//! build (a type the harness cannot pass or return: integers of 1, 8, 16
-//! or 32 bits and tuples of them); no code or two codes for the
-//! function; a run that does not finish, never enters the code, or
-//! stores other than the result words.
+//! harness that does not build (a type the harness cannot pass or return:
+//! integers of 1, 8, 16, 32, or 64 bits, `usize`/`isize`, `()`, tuples of
+//! them, and `&T`/`&mut T` where `T: Default`); no code or two codes for the
+//! function; a run that does not finish, never enters the code, or stores
+//! other than the result words.
 //!
 //! **Limits.** One core and one compiler: PicoRV32 RV32IM (no
 //! compressed instructions, no bit-manipulation extension, so a rotate
@@ -47,6 +49,7 @@
 
 use crate::elf::{self, FuncSym};
 use crate::flow::{run, write};
+pub use crate::kernel_harness::Param;
 use crate::kernel_harness::{self, CRATE};
 use crate::memory_map::MEMORY_BYTES;
 use crate::sim::{self, SimRun};
@@ -58,18 +61,108 @@ use std::path::Path;
 /// cycles each), a guard against a run that never ends.
 pub const MAX_CYCLES: u64 = 20_000_000;
 
-/// One function to count: its crate's root, its Rust path (`suite::bits::pop`),
-/// its inputs (one word per parameter) and its number of result words.
+/// One function to count: its crate's root (or prebuilt external rlib), its
+/// Rust path (`suite::bits::pop`), its scalar input words, optional explicit
+/// parameter shapes, and its number of result words.
 #[derive(Clone, Debug)]
 pub struct Call<'a> {
-    /// The crate root (`lib.rs`) the IR was made from.
+    /// The crate root (`lib.rs`) the IR was made from (ignored when
+    /// `extern_rlib` is `Some`).
     pub root: &'a Path,
     /// The function's Rust path, its first segment the crate.
     pub path: &'a str,
-    /// One word per parameter.
+    /// Scalar input words (one word per <=32-bit scalar, two little-endian
+    /// words per 64-bit scalar).
     pub args: &'a [u32],
     /// The function's result words.
     pub results: usize,
+    /// Explicit Rust parameter shapes; `None` defaults to `args.len()` scalars.
+    pub params: Option<&'a [Param]>,
+    /// Prebuilt RV32IM `.rlib` for the function's crate (first segment of
+    /// `path`). When `Some`, the harness links `--extern <crate>=<rlib>`
+    /// instead of including `root` via `#[path]`.
+    pub extern_rlib: Option<&'a Path>,
+}
+
+/// Derive harness [`Param`] shapes from an LLVM IR `define ... @sym(...)` line.
+///
+/// Hidden `sret(...)` return-slot pointers are skipped; `ptr ... readonly ...`
+/// becomes [`Param::Ref`], mutable `ptr ...` becomes [`Param::MutRef`], and
+/// integer parameters become [`Param::Scalar`].
+pub fn params_from_define(define_line: &str) -> Option<Vec<Param>> {
+    let at = define_line.find('@')?;
+    let rest = &define_line[at + 1..];
+    let lp = rest.find('(')?;
+    let bytes = rest.as_bytes();
+    let mut depth = 0usize;
+    let mut end = None;
+    for (i, &b) in bytes[lp..].iter().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    end = Some(lp + i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let inner = &rest[lp + 1..end?];
+    let mut params = Vec::new();
+    let mut seg_start = 0usize;
+    let mut paren = 0usize;
+    for (i, b) in inner.bytes().enumerate() {
+        match b {
+            b'(' => paren += 1,
+            b')' => paren = paren.saturating_sub(1),
+            b',' if paren == 0 => {
+                push_param(inner[seg_start..i].trim(), &mut params);
+                seg_start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    push_param(inner[seg_start..].trim(), &mut params);
+    Some(params)
+}
+
+fn push_param(seg: &str, out: &mut Vec<Param>) {
+    if seg.is_empty() || seg.contains("sret(") {
+        return;
+    }
+    if seg == "ptr" || seg.starts_with("ptr ") {
+        if seg.split_whitespace().any(|tok| tok == "readonly") {
+            out.push(Param::Ref);
+        } else {
+            out.push(Param::MutRef);
+        }
+    } else {
+        out.push(Param::Scalar);
+    }
+}
+
+/// Find the LLVM IR `define` line for `sym` (exact symbol or Rust path) and
+/// derive its harness [`Param`] shapes.
+pub fn params_from_ir(ir: &str, sym: &str) -> Option<Vec<Param>> {
+    for line in ir.lines() {
+        if !line.starts_with("define ") {
+            continue;
+        }
+        let Some(at) = line.find('@') else {
+            continue;
+        };
+        let rest = &line[at + 1..];
+        let Some(lp) = rest.find('(') else {
+            continue;
+        };
+        let fn_sym = &rest[..lp];
+        if fn_sym == sym || recant_lift::parse::names(fn_sym, sym) {
+            return params_from_define(line);
+        }
+    }
+    None
 }
 
 /// A measured count.
@@ -86,19 +179,43 @@ pub struct Count {
 /// Count `call` (module doc), with the build and run files in `dir`.
 pub fn count(tools: &Tools, call: &Call, dir: &Path) -> Result<Count, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    // the harness's `#[path]` is read from its own directory
-    let root = call
-        .root
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", call.root.display()))?;
+    let default_params;
+    let params = match call.params {
+        Some(p) => p,
+        None => {
+            default_params = vec![Param::Scalar; call.args.len()];
+            &default_params
+        }
+    };
+    let krate = call.path.split("::").next().unwrap_or(call.path);
     let src = dir.join("harness.rs");
-    write(&src, &kernel_harness::source(&root, call.path, call.args))?;
     let elf_path = dir.join("harness.elf");
-    kernel_harness::build(&src, &elf_path)?;
+    let is_extern = call.extern_rlib.is_some();
+    if let Some(rlib) = call.extern_rlib {
+        let rlib = rlib
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", rlib.display()))?;
+        write(
+            &src,
+            &kernel_harness::source_for(None, call.path, call.args, params),
+        )?;
+        kernel_harness::build_with_extern(&src, &elf_path, Some((krate, &rlib)))?;
+    } else {
+        // the harness's `#[path]` is read from its own directory
+        let root = call
+            .root
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", call.root.display()))?;
+        write(
+            &src,
+            &kernel_harness::source_for(Some(&root), call.path, call.args, params),
+        )?;
+        kernel_harness::build(&src, &elf_path)?;
+    }
     let bytes = std::fs::read(&elf_path).map_err(|e| format!("{}: {e}", elf_path.display()))?;
     let image = elf::memory_image(&bytes, MEMORY_BYTES).map_err(|e| e.to_string())?;
     let funcs = elf::functions(&bytes).map_err(|e| e.to_string())?;
-    let code = code_of(&funcs, call.path)?;
+    let code = code_of(&funcs, call.path, is_extern)?;
     straight_in(&image, &code, &funcs)?;
     let hex = dir.join("image.hex");
     write(&hex, &elf::readmemh(&image))?;
@@ -150,12 +267,43 @@ fn measured(r: SimRun, code: FuncSym, results: usize) -> Result<Count, String> {
     })
 }
 
-/// The one function symbol of Rust path `path` in the harness.
-fn code_of(funcs: &[FuncSym], path: &str) -> Result<FuncSym, String> {
-    let name = format!("{CRATE}::{path}");
+/// Match a mangled Rust inherent method symbol (`_RNvMs...` / `_ZN...`) whose
+/// path segments match `name` in order (e.g. `recant_workloads::pid::PidQ15::step`).
+fn matches_method_sym(sym: &str, name: &str) -> bool {
+    if !(sym.starts_with("_RNvMs") || sym.starts_with("_ZN")) {
+        return false;
+    }
+    let segs: Vec<&str> = name.split("::").collect();
+    if segs.len() < 3 {
+        return false;
+    }
+    let mut rest = sym;
+    for seg in &segs {
+        let tok = format!("{}{seg}", seg.len());
+        let Some(pos) = rest.find(&tok) else {
+            return false;
+        };
+        rest = &rest[pos + tok.len()..];
+    }
+    if sym.starts_with("_RNvMs") {
+        rest.is_empty()
+    } else {
+        rest.strip_prefix("17h")
+            .and_then(|r| r.strip_suffix('E'))
+            .is_some_and(|h| h.len() == 16 && h.chars().all(|c| c.is_ascii_hexdigit()))
+    }
+}
+
+/// The one function symbol of Rust path `path` in the harness (or external crate).
+fn code_of(funcs: &[FuncSym], path: &str, is_extern: bool) -> Result<FuncSym, String> {
+    let name = if is_extern {
+        path.to_string()
+    } else {
+        format!("{CRATE}::{path}")
+    };
     let found: Vec<&FuncSym> = funcs
         .iter()
-        .filter(|f| recant_lift::parse::names(&f.name, &name))
+        .filter(|f| recant_lift::parse::names(&f.name, &name) || matches_method_sym(&f.name, &name))
         .collect();
     match found.as_slice() {
         [one] if one.size > 0 => Ok((*one).clone()),
@@ -167,8 +315,35 @@ fn code_of(funcs: &[FuncSym], path: &str) -> Result<FuncSym, String> {
     }
 }
 
-/// Check that `code` (in `image`) neither calls nor leaves its bytes but
-/// by its return (module doc).
+/// Diverging core panic callees whose execution traps via `#[panic_handler]`
+/// (`ebreak`) without writing `DONE`. An untaken cold panic branch cannot hide
+/// executed instructions outside `[lo, hi)` on a completed run.
+fn is_panic_callee(sym: &str) -> bool {
+    if let Some(rest) = sym.strip_prefix("_ZN4core") {
+        return rest.starts_with("9panicking")
+            || (rest.starts_with("5slice5index") && rest.contains("fail"));
+    }
+    let Some(mut rest) = sym.strip_prefix("_RNv") else {
+        return false;
+    };
+    while let Some(r) = rest.strip_prefix("Nt") {
+        rest = r;
+    }
+    let Some(rest) = rest.strip_prefix('C') else {
+        return false;
+    };
+    let rest = rest
+        .strip_prefix('s')
+        .and_then(|r| r.split_once('_'))
+        .map_or(rest, |(_, r)| r);
+    let Some(rest) = rest.strip_prefix("4core") else {
+        return false;
+    };
+    rest.starts_with("9panicking") || (rest.starts_with("5slice5index") && rest.contains("fail"))
+}
+
+/// Check that `code` (in `image`) neither calls nor leaves its bytes except
+/// by its return or a diverging cold `core::panicking` call (module doc).
 fn straight_in(image: &[u8], code: &FuncSym, funcs: &[FuncSym]) -> Result<(), String> {
     let (lo, hi) = (code.addr, code.addr + code.size);
     let bytes = image
@@ -196,20 +371,30 @@ fn straight_in(image: &[u8], code: &FuncSym, funcs: &[FuncSym]) -> Result<(), St
             (!(lo..hi).contains(&t)).then_some(t)
         };
         let why = match op {
-            0x6f if rd != 0 => Some(format!("calls `{}`", named(pc.wrapping_add(jal(w) as u32)))),
-            0x6f => out(jal(w)).map(|t| format!("jumps out of its code to {t:#x}")),
-            0x67 if rd != 0 => Some(match via {
-                Some((_, v)) => {
-                    format!("calls `{}`", named(v.wrapping_add((w as i32 >> 20) as u32)))
-                }
-                None => "calls through a register".to_string(),
+            0x6f if rd != 0 => {
+                let sym = named(pc.wrapping_add(jal(w) as u32));
+                (!is_panic_callee(&sym)).then(|| format!("calls `{sym}`"))
+            }
+            0x6f => out(jal(w)).and_then(|t| {
+                let sym = named(t);
+                (!is_panic_callee(&sym)).then(|| format!("jumps out of its code to {t:#x}"))
             }),
+            0x67 if rd != 0 => match via {
+                Some((_, v)) => {
+                    let sym = named(v.wrapping_add((w as i32 >> 20) as u32));
+                    (!is_panic_callee(&sym)).then(|| format!("calls `{sym}`"))
+                }
+                None => Some("calls through a register".to_string()),
+            },
             // `auipc r; jr off(r)`: a jump to a known address (a tail
             // call when it leaves the code)
             0x67 if via.is_some() => via
                 .map(|(_, v)| v.wrapping_add((w as i32 >> 20) as u32))
                 .filter(|t| !(lo..hi).contains(t))
-                .map(|t| format!("jumps out of its code to `{}`", named(t))),
+                .and_then(|t| {
+                    let sym = named(t);
+                    (!is_panic_callee(&sym)).then(|| format!("jumps out of its code to `{sym}`"))
+                }),
             0x67 if rs1 != 1 || (w as i32 >> 20) != 0 => Some("jumps indirectly".to_string()),
             0x63 => out(branch(w)).map(|t| format!("branches out of its code to {t:#x}")),
             0x73 => Some("runs a system instruction (`ecall`, `ebreak`, a CSR access)".to_string()),
@@ -238,4 +423,60 @@ fn branch(w: u32) -> i32 {
         | ((w >> 25) & 0x3f) << 5
         | ((w >> 8) & 0xf) << 1;
     ((imm << 19) as i32) >> 19
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn params_from_define_classifies_scalar_ref_mutref_and_skips_sret() {
+        assert_eq!(
+            params_from_define(
+                "define void @f(ptr noalias noundef writable sret([16 x i8]) align 4 %_0, i32 noundef %a, ptr noalias readonly %b, ptr noalias %c) unnamed_addr {"
+            ),
+            Some(vec![Param::Scalar, Param::Ref, Param::MutRef])
+        );
+        assert_eq!(
+            params_from_define(
+                "define i16 @g(i64 noundef %acc, i16 noundef signext range(i16 -10, 10) %lo, i16 noundef %hi) {"
+            ),
+            Some(vec![Param::Scalar, Param::Scalar, Param::Scalar])
+        );
+        assert_eq!(
+            params_from_define(
+                "define void @h(ptr noalias noundef captures(address, read_provenance) %p) {"
+            ),
+            Some(vec![Param::MutRef])
+        );
+        assert_eq!(params_from_define("define i32 @empty() {"), Some(vec![]));
+    }
+
+    #[test]
+    fn panic_callee_filter_matches_only_core_panics() {
+        assert!(is_panic_callee("_RNvNtCs1234_4core9panicking9panic_fmt"));
+        assert!(is_panic_callee(
+            "_RNvNtNtCs1234_4core5slice5index24slice_index_fail"
+        ));
+        assert!(is_panic_callee(
+            "_ZN4core9panicking9panic_fmt17h0123456789abcdefE"
+        ));
+        assert!(!is_panic_callee("__divdi3"));
+        assert!(!is_panic_callee(
+            "_RNvNtNtCs1234_7harness4core9panicking6sneaky"
+        ));
+        assert!(!is_panic_callee("_RNvNtCs1234_4core3fmt5write"));
+    }
+
+    #[test]
+    fn matches_method_sym_accepts_inherent_methods_and_rejects_prefix_only() {
+        assert!(matches_method_sym(
+            "_RNvMs2_NtCs1234_16recant_workloads3pidNtB5_6PidQ154step",
+            "recant_workloads::pid::PidQ15::step"
+        ));
+        assert!(!matches_method_sym(
+            "_RNvMs2_NtCs1234_16recant_workloads3pidNtB5_6PidQ154step2",
+            "recant_workloads::pid::PidQ15::step"
+        ));
+    }
 }

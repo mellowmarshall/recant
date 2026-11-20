@@ -93,7 +93,7 @@ pub fn round_sat(acc: i64, lo: i16, hi: i16) -> i16 {
 }
 
 /// The fixed-point controller (module docs).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PidQ15 {
     gains: GainsQ16,
     out_min: i16,

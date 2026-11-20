@@ -188,6 +188,13 @@ fn the_pick_rule_on_the_steady_window() {
     }
     let at = |ramp: f64| sp::pick(&r, &bank(), ramp).map(|p| p.vdd);
     assert_eq!((at(RAMPS[0]), at(RAMPS[1])), (Some(0.60), Some(0.65)));
+    assert_eq!(
+        (
+            sp::firm_search(&r, &bank(), RAMPS[0]),
+            sp::firm_search(&r, &bank(), RAMPS[1])
+        ),
+        (Some(0.60), Some(0.70))
+    );
 }
 
 /// The bench at TT 25 °C.

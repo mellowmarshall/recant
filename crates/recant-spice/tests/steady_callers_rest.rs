@@ -6,15 +6,13 @@
 
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::bank::Design;
-use recant_spice::bank_anchor::{
-    GUARDED_060, GUARDED_070, STRICT_OWN_SHARE, WEIGHTS_060, WEIGHTS_070, share_stats,
-};
+use recant_spice::bank_anchor::{STRICT_OWN_SHARE, share_stats};
 use recant_spice::bank_card_key::model_text;
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_margins as ms;
 use recant_spice::bank_relock::{Law, READING_ERROR, tail};
 use recant_spice::bank_relock_model as model;
-use recant_spice::bank_settle::{GUARDED, SETTLE, Schedule, WEIGHTS};
+use recant_spice::bank_settle::{GUARDED, SETTLE, Schedule, WEIGHTS, guarded_for};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::CASES;
 use recant_spice::bank_step::Step;
@@ -128,23 +126,9 @@ fn eval_model_150(
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (the bench store gives the design); envelope model sweep record on SRAM_070 and SRAM_060"]
 fn goal3_relock_sweep_on_sram_picks() {
-    for (pick, label, dev, strict, g_pick, w_pick) in [
-        (
-            0,
-            "10 MHz SRAM 0.70 V",
-            ms::SRAM_070,
-            STRICT_OWN_SHARE[0],
-            GUARDED_070,
-            WEIGHTS_070,
-        ),
-        (
-            1,
-            "1 MHz SRAM 0.60 V",
-            ms::SRAM_060,
-            STRICT_OWN_SHARE[1],
-            GUARDED_060,
-            WEIGHTS_060,
-        ),
+    for (pick, label, dev, strict) in [
+        (0, "10 MHz SRAM 0.70 V", ms::SRAM_070, STRICT_OWN_SHARE[0]),
+        (1, "1 MHz SRAM 0.60 V", ms::SRAM_060, STRICT_OWN_SHARE[1]),
     ] {
         let cx = Ctx::new(&asap7::tools_dir(), COSIM.as_ref(), pick).unwrap();
         let (d, tau) = (&cx.design, cx.stage.tau);
@@ -164,11 +148,7 @@ fn goal3_relock_sweep_on_sram_picks() {
                 Schedule::Guarded(GUARDED, WEIGHTS),
                 6144,
             ),
-            (
-                "#524 Guarded(pick)",
-                Schedule::Guarded(g_pick, w_pick),
-                6144,
-            ),
+            ("#524 Guarded(pick)", guarded_for(d), 6144),
         ]
         .into_iter()
         .enumerate()

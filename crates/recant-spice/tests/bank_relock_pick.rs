@@ -15,7 +15,9 @@ use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_margins as ms;
 use recant_spice::bank_relock::{Law, READING_ERROR, tail};
 use recant_spice::bank_relock_model as model;
-use recant_spice::bank_settle::{GUARDED, SETTLE, Schedule, Settle, WEIGHTS};
+use recant_spice::bank_settle::{
+    GUARDED, SETTLE, Schedule, Settle, WEIGHTS, guarded_for, guarded_pick,
+};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{CASES, Case};
 use std::sync::Mutex;
@@ -253,11 +255,7 @@ fn goal4_model_tune_and_audit() {
                     .then(b.0.5.total_cmp(&a.0.5))
             })
             .expect("a candidate with longest <= 100");
-        let want_g = if pick == 0 {
-            (GUARDED_070, WEIGHTS_070)
-        } else {
-            (GUARDED_060, WEIGHTS_060)
-        };
+        let want_g = guarded_pick(d);
         assert_eq!(
             (picked.1, picked.2),
             want_g,
@@ -270,9 +268,7 @@ fn goal4_model_tune_and_audit() {
     }
 }
 
-use recant_spice::bank_anchor::{
-    GUARDED_060, GUARDED_070, PRIMARY_JOINT_SHARE, WEIGHTS_060, WEIGHTS_070,
-};
+use recant_spice::bank_anchor::PRIMARY_JOINT_SHARE;
 use recant_spice::bank_relock::tail as slow_tail;
 use recant_spice::bank_slow_run::{self as sr, Looped, Plant};
 
@@ -292,12 +288,13 @@ fn verify_ngspice(
     label: &str,
     dev: ms::Device,
     strict_share: f64,
-    sched: Schedule,
+    sched: Option<Schedule>,
     cycles: usize,
     require_frozen_pass: bool,
 ) {
     let cx = Ctx::new(&asap7::tools_dir(), COSIM.as_ref(), pick).unwrap();
     let d = &cx.design;
+    let sched = sched.unwrap_or_else(|| guarded_for(d));
     let jobs: Vec<(Case, f64, usize)> = cases()
         .into_iter()
         .flat_map(|(c, e)| UNSEEN_SEEDS.into_iter().map(move |k| (c, e, k)))
@@ -389,7 +386,7 @@ fn goal4_unseen_ten_mhz() {
         "10 MHz SRAM 0.70 V",
         ms::SRAM_070,
         STRICT_OWN_SHARE[0],
-        Schedule::Guarded(GUARDED_070, WEIGHTS_070),
+        None,
         6144,
         true,
     );
@@ -403,7 +400,7 @@ fn goal4_unseen_one_mhz_unheld() {
         "1 MHz SRAM 0.60 V unheld",
         ms::SRAM_060,
         STRICT_OWN_SHARE[1],
-        Schedule::None,
+        Some(Schedule::None),
         4096,
         false,
     );
@@ -417,7 +414,7 @@ fn goal4_unseen_one_mhz_held() {
         "1 MHz SRAM 0.60 V",
         ms::SRAM_060,
         STRICT_OWN_SHARE[1],
-        Schedule::Guarded(GUARDED_060, WEIGHTS_060),
+        None,
         6144,
         true,
     );

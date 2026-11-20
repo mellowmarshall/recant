@@ -3,17 +3,15 @@
 //! on both picks (`10 MHz SRAM 0.70 V` and `1 MHz SRAM 0.60 V`).
 
 use recant_spice::asap7;
-use recant_spice::bank_anchor::{
-    GUARDED_060, GUARDED_070, JOINT_CURVE_SHARES, JOINT_CURVE_WORST, ShareStats, WEIGHTS_060,
-    WEIGHTS_070, share_stats,
-};
+use recant_spice::bank::{C_REF, Design, Load, PICKS, QModel};
+use recant_spice::bank_anchor::{JOINT_CURVE_SHARES, JOINT_CURVE_WORST, ShareStats, share_stats};
 use recant_spice::bank_cosim::{self as bc};
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_margin::{Error, RAMPS};
 use recant_spice::bank_margins as ms;
 use recant_spice::bank_relock::{Law, READING_ERROR};
 use recant_spice::bank_relock_model as model;
-use recant_spice::bank_settle::{GUARDED, SETTLE, Schedule, WEIGHTS};
+use recant_spice::bank_settle::{GUARDED, SETTLE, Schedule, WEIGHTS, guarded_for};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Plant};
 use recant_spice::bank_step::Step;
@@ -411,6 +409,10 @@ fn goal4_model_vs_spice_error_bar() {
         .into_iter()
         .filter(|r| r.0.drift_ppm == 0.0 || (r.0.drift_ppm < -200.0 && r.2 < 0.0))
         .collect();
+    let pick_sched = |pick: usize| {
+        let l = |c| Load { c, tau: 5e-12 };
+        guarded_for(&Design::new(PICKS[pick], (l(C_REF), l(0.0)), QModel::Equal))
+    };
     let mut all = Vec::new();
     for (pick, name, dev, runs) in [
         (0, "10M unheld (seeds 0..2)", ms::SRAM_070, unheld_runs()),
@@ -426,11 +428,7 @@ fn goal4_model_vs_spice_error_bar() {
             0,
             "10M #524 GUARDED_070 (15..17)",
             ms::SRAM_070,
-            shift(
-                5 * SEEDS,
-                3 * CYCLES / 2,
-                Schedule::Guarded(GUARDED_070, WEIGHTS_070),
-            ),
+            shift(5 * SEEDS, 3 * CYCLES / 2, pick_sched(0)),
         ),
         (
             1,
@@ -442,11 +440,7 @@ fn goal4_model_vs_spice_error_bar() {
             1,
             "1M #524 GUARDED_060 (15..17)",
             ms::SRAM_060,
-            shift(
-                5 * SEEDS,
-                3 * CYCLES / 2,
-                Schedule::Guarded(GUARDED_060, WEIGHTS_060),
-            ),
+            shift(5 * SEEDS, 3 * CYCLES / 2, pick_sched(1)),
         ),
     ] {
         all.extend(batch_err(pick, name, dev, &runs));

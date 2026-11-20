@@ -33,3 +33,26 @@ pub fn mix(x: u32) -> u32 {
 pub fn tail(x: u32) -> u32 {
     mix(x ^ 0xdead_beef)
 }
+
+/// A struct whose `Default` representation has a non-zero field: the RTL
+/// harness must refuse to measure it against a zero-initialized lifted run.
+pub struct NonZeroDefault {
+    pub bias: u32,
+}
+
+impl Default for NonZeroDefault {
+    fn default() -> Self {
+        Self { bias: 1 }
+    }
+}
+
+/// Branches on `s.bias`: on zeroed memory it returns `x`, whereas on
+/// `NonZeroDefault::default()` it would take the non-zero branch.
+#[inline(never)]
+pub fn nonzero_default_ref(s: &NonZeroDefault, x: u32) -> u32 {
+    if s.bias != 0 {
+        x.wrapping_add(1)
+    } else {
+        x
+    }
+}

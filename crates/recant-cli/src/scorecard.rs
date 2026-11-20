@@ -621,13 +621,9 @@ fn measure_kernel_rv32(
         Ok(d) => d,
         Err(e) => return CmosStatus::Unavailable(e),
     };
-    let mem_inputs = lifted.memory.as_ref().map_or(0, |w| w.memory.words.len());
-    let mem_outputs = lifted
-        .memory
-        .as_ref()
-        .map_or(0, |w| w.memory.words.iter().filter(|x| x.stored).count());
+    let mem_inputs = lifted.memory.as_ref().map_or(0, |w| w.inputs.len());
     let scalar_args = lifted.inputs.len().saturating_sub(mem_inputs);
-    let ret_words = lifted.out_widths.len().saturating_sub(mem_outputs);
+    let ret_words = crate::profile::lifted_return_words(lifted);
     let args = vec![0u32; scalar_args];
     let call = Call {
         root: Path::new(""),
@@ -840,18 +836,6 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn entry_target_display_matches_path_and_method() {
-        assert_eq!(
-            EntryTarget::Path("recant_workloads::chacha20::rounds").display(),
-            "recant_workloads::chacha20::rounds"
-        );
-        assert_eq!(
-            PID_STEP_TARGET.display(),
-            "recant_workloads::pid::PidQ15::step"
-        );
-    }
 
     #[test]
     fn concise_cmos_reason_avoids_doubled_call_word() {

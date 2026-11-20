@@ -104,27 +104,8 @@ fn measure(file: &str, func: &str, root: &Path, o: &RunOpts) -> Result<Count, Ex
     let root = root.as_path();
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
-    let args = o.store.clone().unwrap_or_else(|| vec![0; l.inputs.len()]);
-    if args.len() != l.inputs.len() {
-        let n = l.inputs.len();
-        let msg = format!(
-            "--store has {} words; {func} takes {n} arguments",
-            args.len()
-        );
-        return Err(fail(Exit::Usage, format!("{msg} {}", crate::args::HINT)));
-    }
-    let args: Vec<u32> = args
-        .iter()
-        .zip(&l.inputs)
-        .map(|(a, w)| a & recant_lift::ops::mask(*w))
-        .collect();
-    let mem_inputs = l.memory.as_ref().map_or(0, |w| w.memory.words.len());
-    let mem_outputs = l
-        .memory
-        .as_ref()
-        .map_or(0, |w| w.memory.words.iter().filter(|x| x.stored).count());
-    let scalar_args = l.inputs.len().saturating_sub(mem_inputs);
-    if args[scalar_args..].iter().any(|&w| w != 0) {
+    let decoded = crate::profile::decode_lifted_store(&l, func, o.store.as_deref())?;
+    if decoded.param_words.iter().any(|&w| w != 0) {
         return Err(fail(
             Exit::Compile,
             format!(
@@ -136,8 +117,8 @@ fn measure(file: &str, func: &str, root: &Path, o: &RunOpts) -> Result<Count, Ex
     let call = Call {
         root,
         path: func,
-        args: &args[..scalar_args],
-        results: l.out_widths.len().saturating_sub(mem_outputs),
+        args: &decoded.int_args,
+        results: crate::profile::lifted_return_words(&l),
         params: params.as_deref(),
         extern_rlib: None,
     };

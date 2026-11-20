@@ -20,11 +20,14 @@ pub enum Param {
     /// read from one (or two little-endian, for 64-bit) `u32` input word(s).
     Scalar,
     /// A shared reference (`&T` where `T: Default`, e.g. `&[u8; N]`),
-    /// initialized to `Default::default()` and passed through `black_box`.
+    /// initialized via `Default::default()`, verified to have all-zero bytes
+    /// (trapping otherwise so PicoRV32 matches the zero-initialized lifted run),
+    /// and passed through `black_box`.
     Ref,
     /// A mutable reference (`&mut T` where `T: Default`, e.g. `&mut [u32; 16]`
-    /// or `&mut PidQ15`), initialized to `Default::default()`, passed through
-    /// `black_box`, and black-boxed after the call so stores are not dropped.
+    /// or `&mut PidQ15`), initialized via `Default::default()`, verified to
+    /// have all-zero bytes, passed through `black_box`, and black-boxed after
+    /// the call so stores are not dropped.
     MutRef,
 }
 
@@ -94,6 +97,32 @@ tuple!(0 A, 1 B, 2 C, 3 D, 4 E);
 tuple!(0 A, 1 B, 2 C, 3 D, 4 E, 5 F);
 tuple!(0 A, 1 B, 2 C, 3 D, 4 E, 5 F, 6 G);
 tuple!(0 A, 1 B, 2 C, 3 D, 4 E, 5 F, 6 G, 7 H);
+#[inline(never)]
+fn write_default<T: Default>(dst: *mut T) {
+    unsafe { dst.write(T::default()); }
+}
+fn zero_default<T: Default>() -> T {
+    let mut slot = core::mem::MaybeUninit::<T>::uninit();
+    let ptr = slot.as_mut_ptr();
+    let bytes = ptr as *mut u8;
+    let len = core::mem::size_of::<T>();
+    unsafe {
+        let mut i = 0;
+        while i < len {
+            core::ptr::write_volatile(bytes.add(i), 0);
+            i += 1;
+        }
+        write_default(ptr);
+        let mut i = 0;
+        while i < len {
+            if core::ptr::read_volatile(bytes.add(i)) != 0 {
+                panic!();
+            }
+            i += 1;
+        }
+        slot.assume_init()
+    }
+}
 fn store(at: usize, v: u32) { unsafe { core::ptr::write_volatile(at as *mut u32, v) } }
 struct NoHeap;
 unsafe impl core::alloc::GlobalAlloc for NoHeap {
@@ -147,11 +176,11 @@ pub fn source_for(root: Option<&Path>, path: &str, args: &[u32], params: &[Param
                 call_args.push(format!("a{idx}"));
             }
             Param::Ref => {
-                setup.push_str(&format!("    let p{idx} = Default::default();\n"));
+                setup.push_str(&format!("    let p{idx} = zero_default();\n"));
                 call_args.push(format!("core::hint::black_box(&p{idx})"));
             }
             Param::MutRef => {
-                setup.push_str(&format!("    let mut p{idx} = Default::default();\n"));
+                setup.push_str(&format!("    let mut p{idx} = zero_default();\n"));
                 call_args.push(format!("core::hint::black_box(&mut p{idx})"));
                 after.push_str(&format!("    core::hint::black_box(&p{idx});\n"));
             }

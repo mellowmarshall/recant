@@ -161,6 +161,27 @@ fn a_run_that_stores_other_than_the_results_has_no_count() {
     assert!(e.contains("stored 4 words, not the 1 result words"), "{e}");
 }
 
+/// A reference parameter whose `Default` has a non-zero byte traps in the
+/// harness before the function is counted, so PicoRV32 never measures a
+/// non-zero `Default` path against a zero-initialized lifted run.
+#[test]
+#[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
+fn a_nonzero_default_ref_arg_has_no_count() {
+    use recant_baseline::kernel::Param;
+    let near_root = near();
+    let call = Call {
+        root: &near_root,
+        path: "near_misses::nonzero_default_ref",
+        args: &[7],
+        results: 1,
+        params: Some(&[Param::Ref, Param::Scalar]),
+        extern_rlib: None,
+    };
+    let e = count(&Tools::from_env(), &call, &Scratch::new("nonzero-def").0)
+        .expect_err("non-zero Default must trap, never return a count");
+    assert!(e.contains("trap"), "{e}");
+}
+
 /// Widened harness ABI on real `recant-workloads` co-built RV32IM `.rlib`:
 /// `i64` scalars (positive & negative), `usize` with cold panic guard (valid
 /// index succeeds; out-of-bounds index traps cleanly), `&mut [u32; 16]`,

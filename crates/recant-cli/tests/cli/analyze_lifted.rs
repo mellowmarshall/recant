@@ -477,12 +477,92 @@ fn check_lifted_array_kernel(f: &str, func: &str, cmos_ops: &str) {
     assert!(recant_cli::analyze::erasure_sites(&a).is_empty(), "{func}");
 }
 
-/// Fast Tier 1 representative memory-backed lifted kernel (`arrays::store_index`).
+/// Fast Tier 1 representative memory-backed lifted kernel (`arrays::store_index`),
+/// plus `--cmos-rv32` store-decoding parity checks (before any simulator build).
 #[test]
 fn lifted_array_kernel_profiles_and_analyzes_with_data_memory() {
     let ir = Temp::with("arrays-mem-tier1.ll", arrays_ir());
     let f = ir.path().to_str().expect("UTF-8 path");
     check_lifted_array_kernel(f, "arrays::store_index", "10");
+
+    // Wrong --store length on a memory-backed function produces the exact same
+    // usage error under --cmos-rv32 as under profile/analyze.
+    let bad_len = recant(&[
+        "analyze",
+        f,
+        "--lift",
+        "arrays::crc32::update_block",
+        "--store",
+        "1,2",
+        "--cmos-rv32",
+        ARRAYS,
+    ]);
+    assert_eq!(bad_len.code, Exit::Usage, "{bad_len:?}");
+    assert!(
+        bad_len
+            .err
+            .contains("takes 1 integer arguments (or 9 with 8 array words)"),
+        "{bad_len:?}"
+    );
+
+    // Non-zero parameter array word is refused before running the RTL harness.
+    let nonzero_mem = recant(&[
+        "analyze",
+        f,
+        "--lift",
+        "arrays::crc32::update_block",
+        "--store",
+        "0x12345678,1,0,0,0,0,0,0,0",
+        "--cmos-rv32",
+        ARRAYS,
+    ]);
+    assert_eq!(nonzero_mem.code, Exit::Compile, "{nonzero_mem:?}");
+    assert!(
+        nonzero_mem
+            .err
+            .contains("non-zero memory inputs are not supported by --cmos-rv32"),
+        "{nonzero_mem:?}"
+    );
+}
+
+/// `--cmos-rv32` on a memory-backed function (`arrays::crc32::update_block`)
+/// accepts both integer-only `--store` (implicit zero array) and explicit
+/// all-zero array words, matching `profile`/`analyze` store decoding.
+#[test]
+#[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
+fn cmos_rv32_measures_memory_backed_kernel_with_integer_only_store() {
+    let ir = Temp::with("arrays-cmos-measured.ll", arrays_ir());
+    let f = ir.path().to_str().expect("UTF-8 path");
+    let int_only = recant(&[
+        "analyze",
+        f,
+        "--lift",
+        "arrays::crc32::update_block",
+        "--store",
+        "0x12345678",
+        "--cmos-rv32",
+        ARRAYS,
+        "--json",
+    ]);
+    assert_eq!(int_only.code, Exit::Ok, "{int_only:?}");
+    assert!(
+        int_only.out.contains("\"n_cmos_from\":\"measured\""),
+        "{}",
+        int_only.out
+    );
+    let with_zeros = recant(&[
+        "analyze",
+        f,
+        "--lift",
+        "arrays::crc32::update_block",
+        "--store",
+        "0x12345678,0,0,0,0,0,0,0,0",
+        "--cmos-rv32",
+        ARRAYS,
+        "--json",
+    ]);
+    assert_eq!(with_zeros.code, Exit::Ok, "{with_zeros:?}");
+    assert_eq!(int_only.out, with_zeros.out);
 }
 
 /// Full Tier 2 metered check across all memory-backed lifted beachhead kernels

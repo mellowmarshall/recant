@@ -211,8 +211,11 @@ pub(crate) fn tests() -> Vec<Test> {
 }
 
 /// The tier of a test: 1, 2, 3 (Z3 solver suite), or 0 for opt-in; `None`
-/// when it is ignored with an undeclared reason or mis-named against the Tier 2
-/// filter.
+/// when it is ignored but in neither Tier 2, Tier 3, nor opt-in, or matched
+/// by the Tier 2 `filter` but not a Tier 2 test (a lost ignore runs it in
+/// Tier 1 too). libtest matches the filter anywhere in a test's path, so a
+/// test whose name or file has it is matched; a Tier 2 test's name starts
+/// with it.
 pub(crate) fn tier(t: &Test, filter: &str) -> Option<u8> {
     let file = t.at.rsplit_once(':').map_or(t.at.as_str(), |(f, _)| f);
     let matched = t.name.contains(filter) || file.contains(filter);
@@ -358,6 +361,25 @@ fn cmd_matches(cmd: &Tier3Cmd, pkg: &str, target: &str, path: &str) -> bool {
     included && !skipped
 }
 
+/// Rejects inline `mod <name> {` blocks in integration test files that hold a
+/// Tier 3 test, because `integration_key` derives the libtest path from the
+/// file path rather than nested inline module syntax.
+fn assert_no_inline_mod_in_tier3_file(file: &str, text: &str) {
+    for (idx, raw) in text.lines().enumerate() {
+        let trimmed = raw.trim_start();
+        if let Some(rest) = trimmed
+            .strip_prefix("mod ")
+            .or_else(|| trimmed.strip_prefix("pub mod "))
+            && rest.contains('{')
+        {
+            panic!(
+                "{file}:{}: inline `mod` block in a file with Tier 3 tests would break integration_key path mapping",
+                idx + 1
+            );
+        }
+    }
+}
+
 /// Every ignored test is Tier 2, Tier 3 (`needs Z3`), or in [`OPT_IN`]; every
 /// hang guard matches `ship-steps.sh`; and `scripts/ship/tier3-solver.sh`
 /// selects the exact set of Tier 3 tests across the workspace.
@@ -383,6 +405,16 @@ fn every_ignored_test_has_a_tier() {
         wrong.is_empty(),
         "tests in no tier (Tier 2 is {filter}*, ignored as {TIER2:?}; Tier 3 is {TIER3_PREFIX:?}; or OPT_IN): {wrong:#?}"
     );
+
+    let mut checked_inline = std::collections::BTreeSet::new();
+    for t in all.iter().filter(|t| tier(t, &filter) == Some(3)) {
+        let file = t.at.rsplit_once(':').map_or(t.at.as_str(), |(f, _)| f);
+        if checked_inline.insert(file.to_string()) {
+            let path = root().join("crates").join(file);
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            assert_no_inline_mod_in_tier3_file(file, &text);
+        }
+    }
 
     let tier3_script = root().join("scripts/ship/tier3-solver.sh");
     let tier3_text =
@@ -444,7 +476,12 @@ fn every_ignored_test_has_a_tier() {
     assert!(count(3) > 0, "no Tier 3 test");
 }
 
-/// Near misses of the reading and of the tiers.
+/// Near misses of the reading and of the tiers, on a source of its own:
+/// an ignore after a doc comment is read, a bare ignore and an undeclared
+/// reason are in no tier, nor is a Tier 2 reason on a test without the
+/// filter, nor a test with the filter that is not ignored, nor a Tier 3 or
+/// opt-in test the Tier 2 filter matches. An `#[ignore]` on no `#[test]`, a
+/// `cfg_attr` ignore and two attributes on one line each stop the reading.
 #[test]
 fn each_kind_of_miss_is_in_no_tier() {
     let src = "/// a\n#[test]\n#[ignore = \"tier2\"]\nfn t2_a() {}\n\n#[test]\n#[ignore]\nfn b() {}\n#[test]\n#[ignore = \"slow\"]\nfn c() {}\n#[test]\nfn d() {}\n#[test]\n#[ignore = \"tier2\"]\nfn e() {}\n#[test]\nfn t2_f() {}\n#[test]\n#[ignore = \"needs Z3: x\"]\nfn g() {}\n#[test]\n#[ignore = \"needs Z3: x\"]\nfn check_t2_h() {}\n#[test]\n#[ignore = \"needs Bend 2 and Z3\"]\nfn i() {}\n";
@@ -473,4 +510,67 @@ fn each_kind_of_miss_is_in_no_tier() {
         let read = std::panic::catch_unwind(|| tests_of("x.rs", stray));
         assert!(read.is_err(), "read: {stray:?}");
     }
+}
+
+/// Near misses of the Tier 3 script parser, key mapper, and matcher.
+#[test]
+fn tier3_script_parser_catches_near_misses() {
+    let script = "\
+# comment
+cargo test --locked -p pkg-a --test certs -- --ignored --test-threads 2 \\
+  --skip ::audit_ \\
+  --skip exact_drop
+cargo test --locked -p pkg-b --test cli -- --ignored --exact --test-threads=2 \\
+  opt::one
+";
+    let cmds = parse_tier3_cmds(script);
+    assert_eq!(cmds.len(), 2);
+    assert!(cmd_matches(
+        &cmds[0],
+        "pkg-a",
+        "certs",
+        "cache::the_audit_check"
+    ));
+    assert!(!cmd_matches(
+        &cmds[0],
+        "pkg-a",
+        "certs",
+        "costing::audit_all"
+    ));
+    assert!(!cmd_matches(&cmds[0], "pkg-a", "certs", "foo::exact_drop"));
+    assert!(cmd_matches(&cmds[1], "pkg-b", "cli", "opt::one"));
+    assert!(!cmd_matches(&cmds[1], "pkg-b", "cli", "opt::one_more"));
+
+    let t_sub = Test {
+        at: "pkg-a/tests/certs/sub/mod.rs:10".into(),
+        name: "f".into(),
+        ignore: Some(Some("needs Z3".into())),
+    };
+    assert_eq!(
+        integration_key(&t_sub),
+        Some(("pkg-a".into(), "certs".into(), "sub::f".into()))
+    );
+    let t_unit = Test {
+        at: "pkg-a/src/lib.rs:10".into(),
+        name: "u".into(),
+        ignore: Some(Some("needs Z3".into())),
+    };
+    assert_eq!(integration_key(&t_unit), None);
+
+    for bad in [
+        "cargo test -p pkg --test t -- filter",
+        "cargo test -p pkg --test t -- --ignored --unknown-flag",
+        "cargo test -p pkg --test t -- --ignored --skip",
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| parse_tier3_cmds(bad)).is_err(),
+            "bad: {bad}"
+        );
+    }
+    assert!(
+        std::panic::catch_unwind(|| {
+            assert_no_inline_mod_in_tier3_file("pkg/tests/t.rs", "mod inner {\n}\n")
+        })
+        .is_err()
+    );
 }

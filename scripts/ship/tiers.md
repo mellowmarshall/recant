@@ -11,7 +11,7 @@ setup, not as a tier (#171).
 | build | compile every test binary (setup, not a tier) | `cargo test --workspace --locked --no-run` | not timed against §15 |
 | 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `cargo test --workspace --locked`, under the hang guard `timeout 300` | its work limits (below); under 60 s is §15's, for information |
 | 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | the `--ignored tier2_` line, under the hang guard `timeout 900` | its work limits (below); under 3 minutes is §15's, for information |
-| 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model` solver tests, on x86-64 CI hosts (`ship_ci_arch=x86_64`, `ship_ci_path=recant-tools`) | `bash scripts/ship/tier3-solver.sh`, under the hang guard `timeout 3600` (with pinned Z3 fetched into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (warm cache ~6 min, cold ~27 min on 7C56) |
+| 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model` solver tests, on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `bash scripts/ship/tier3-solver.sh`, under the hang guard `timeout 3600` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (warm cache ~6 min, cold ~27 min on 7C56) |
 | opt-in | the tests that need an external tool that is not a declared CI tool (Bend 2 `bun`, SPICE, Icarus Verilog, KLayout), or audits past every bound | none: run them by hand with `--ignored` | none |
 
 - A Tier 2 test is marked by its name: the `tier2_` prefix, which is the
@@ -20,9 +20,11 @@ setup, not as a tier (#171).
 - A Tier 3 test is marked by `#[ignore = "needs Z3..."]` (#557). CI runs
   every Tier 3 test on x86-64 CI hosts (`ship_ci_arch=x86_64`, keeping
   the solver off aarch64 where another Z3 build could spend `rlimit`
-  differently) using the pinned Z3 5.3.3 binary under
-  `$SHIP_QUEUE_DATA_ROOT/recant-tools` (`ship_ci_path=recant-tools`,
-  `cert_cache::MAX_BYTES = 8 GiB`), with no multi-megabyte lock file.
+  differently) using the pinned Z3 binary (`scripts/smt/z3.pin`) fetched
+  into `$SHIP_QUEUE_DATA_ROOT/recant-tools` (`cert_cache::MAX_BYTES` in
+  `crates/recant-smt/src/cert_cache.rs`), with no multi-megabyte lock file
+  and without `ship_ci_path=recant-tools` (so remote x86-64 hosts qualify
+  immediately and fetch only the Z3 archive rather than syncing SPICE tools).
   `crates/recant-cli/tests/cli/tiers.rs` verifies exact bijection between
   all `#[ignore = "needs Z3..."]` tests and `scripts/ship/tier3-solver.sh`.
 - The opt-in set is declared once, by ignore reason, in `OPT_IN` of
@@ -213,10 +215,10 @@ relation's two gaps).
 
 Since #557, every `#[ignore = "needs Z3..."]` test runs in CI Tier 3 via
 `scripts/ship/tier3-solver.sh` on x86-64 CI hosts (`ship_ci_arch=x86_64`,
-`ship_ci_path=recant-tools`, `ship_ci_tool=curl`), using the pinned Z3 5.3.3
-binary (`scripts/smt/setup.sh`) and the shared host certificate cache
-(`cert_cache::MAX_BYTES = 8 GiB`). The two Bend 2 (`bun`) tests in
-`lower.rs` (`needs Bend 2 and Z3`) and the `audit:` tests remain opt-in.
+`ship_ci_tool=curl`), using the pinned Z3 binary (`scripts/smt/setup.sh`)
+and the shared host certificate cache (`cert_cache::MAX_BYTES`). The two
+Bend 2 (`bun`) tests in `lower.rs` (`needs Bend 2 and Z3`) and the `audit:`
+tests remain opt-in.
 
 - **2026-11-20 Tier 3 enablement run (main `247fd1e`, #557):** ran all 247
   `needs Z3` tests (`241` `recant-smt --test certs`, `4` `recant-cli --test cli`,
@@ -225,7 +227,9 @@ binary (`scripts/smt/setup.sh`) and the shared host certificate cache
   case count and `rlimit 1,000` (all 192 cases now prove at `rlimit 10,000`),
   `two64_whole` `lift` now proving as one query, and 2 unkept `ops_sext`
   `bvmul`-distributivity e-graph candidates (`UNDECIDED_CANDIDATES`). After
-  updating those 4 expectations, all 247/247 Tier 3 tests pass (`certs` 241,
+  updating those 4 expectations, the exact `ship-steps.sh` Tier 3 step
+  (`SHIP_QUEUE_DATA_ROOT=/data/Dev`) passed end-to-end via `runlog`
+  (`247 passed, 0 failed` in `8m03s` warm under `CPUQuota=400%`: `certs` 241,
   `cli` 4, `core-model` 2).
 
 Baseline measurement from #557/#574:

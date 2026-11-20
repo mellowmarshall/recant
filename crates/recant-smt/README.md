@@ -120,8 +120,8 @@ suite runs no claim of an `UNDECIDED` list: it checks only that each
 listed claim is built. The claims themselves, and their "stays undecided,
 never refuted" check, run in the opt-in tests
 `opt_in_suite_undecided_claims_stay_undecided` and
-`opt_in_gaps_undecided_claims_stay_undecided` (ignored as `audit:`; the
-suite's command skips `opt_in_`), under the hang guard.
+`opt_in_gaps_undecided_claims_stay_undecided` (ignored as `audit:`, skipped by
+`scripts/ship/tier3-solver.sh`), under the hang guard.
 
 ## The R-MIR encoding (`rmir`)
 
@@ -4831,9 +4831,12 @@ refuted, at the attempt limit).
 
 ## The certificates lock (`cert_lock`, #556)
 
-**Why.** No CI host has Z3, so before #556 no CI tier checked a solver
-answer: the audit tier and the opt-in solver tests ran only by hand, and
-two lift certificates disagreed on main from #202 to #551 unseen.
+**Why.** Before #556 no CI host ran Z3, so no CI tier checked a solver
+answer: the audit tier and the solver tests ran only by hand, and
+two lift certificates disagreed on main from #202 to #551 unseen. Since #557,
+Tier 3 runs every `needs Z3` test on x86-64 CI hosts while `certs.lock`
+remains the compact Tier 2 no-solver replay and `certs-ratchet` gate for the
+audit tier.
 
 **What it is.** `certs.lock` (generated, at the repository root) holds
 every query that the recorded suites ask the solver, with the solver's
@@ -4858,8 +4861,9 @@ choice in the writer, not built yet).
 
 **The replay and the reproduction (#556, #564).** Each recorded test is
 one body that takes a solver handle; the 8 are listed once, in
-`cert_lock::RECORDED`. With Z3 (`support::solver`), the opt-in test runs
-it as before. In Tier 2, one test of each test binary
+`cert_lock::RECORDED`. With Z3 (`support::solver`), the `needs Z3` tests
+(`lift_sim_tops`, Tier 3) and `audit:` tests (`backend_audit`, opt-in) run
+the bodies directly. In Tier 2, one test of each test binary
 (`tier2_audit_reproduces_certs_lock` for the 5 bodies of
 `backend_audit`, `tier2_lift_sim_tops_reproduces_certs_lock` for the 3 of
 `lift_sim_tops`) runs that binary's bodies, each on a thread of its own

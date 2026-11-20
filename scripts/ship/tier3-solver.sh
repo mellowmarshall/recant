@@ -4,7 +4,7 @@
 # Runs every `#[ignore = "needs Z3..."]` test across the workspace against the
 # pinned x86_64 Z3 binary under RECANT_TOOLS (`scripts/smt/setup.sh`). Bounded
 # by Z3's deterministic rlimit and capped at 2 test threads x 3 helper threads
-# (~2.2 GB peak RSS, fitting comfortably inside WSL's 12 GB CI worker limit).
+# (~2.2–2.75 GB peak RSS, fitting comfortably inside WSL's 12 GB CI worker limit).
 #
 # crates/recant-cli/tests/cli/tiers.rs parses this file and verifies bijection
 # with every `#[ignore = "needs Z3..."]` test in crates/.

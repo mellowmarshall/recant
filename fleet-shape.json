@@ -21,7 +21,7 @@
       "tooling": true
     },
     "RECANT_CERT_HELPERS": {
-      "why": "read in crates/recant-smt/src/cert_par.rs (helpers, #511): the most helper threads a process holds to prove certificates at once; unset, the available parallelism; set on a host whose thread budget is below its CPU count (MSIGaming's lanes: 3); not set by the fleet",
+      "why": "read in crates/recant-smt/src/cert_par.rs (helpers, #511) and scripts/ship/tier3-solver.sh (CI Tier 3 defaults it to 3, #557): the most helper threads a process holds to prove certificates at once; unset, the available parallelism; set on a host whose thread budget is below its CPU count (MSIGaming's lanes: 3); not set by the fleet",
       "apps": [],
       "tooling": true
     },

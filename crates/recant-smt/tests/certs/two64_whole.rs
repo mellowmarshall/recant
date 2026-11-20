@@ -296,8 +296,8 @@ fn an_undecided_case_leaves_the_claim_undecided() {
 /// the attempt limit, while `invert` remains undecided as one query and must
 /// still run by parts in cases (`BY_PARTS`).
 #[test]
-#[ignore = "needs Z3 (opt-in: the solver suite skips opt_in_), about 3 min"]
-fn opt_in_the_whole_runs_are_undecided_as_one_query() {
+#[ignore = "needs Z3: scripts/smt/setup.sh (whole-run single-query check)"]
+fn whole_run_single_query_behavior() {
     let z3 = z3();
     let one = |c: &Certificate| cert::prove(&z3, c).expect("z3").outcome;
     let v = one(&lift(ir::ir_host(), PATHS[0]));

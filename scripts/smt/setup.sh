@@ -30,10 +30,17 @@ name=z3-$version-x64-glibc-$glibc
 url=https://github.com/Z3Prover/z3/releases/download/z3-$version/$name.zip
 zip=$T/dl/$name.zip
 mkdir -p "$T/dl"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$T/dl/.z3.lock"
+  flock 9
+fi
 if ! { [ -f "$zip" ] && echo "$sum  $zip" | sha256sum -c --quiet - >/dev/null 2>&1; }; then
-  curl -fsSL --retry 3 --max-time 600 -o "$zip.part" "$url"
-  echo "$sum  $zip.part" | sha256sum -c --quiet -
-  mv "$zip.part" "$zip"
+  part=$(mktemp "$T/dl/$name.zip.part.XXXXXX")
+  trap 'rm -f "$part"' EXIT
+  curl -fsSL --retry 3 --max-time 600 -o "$part" "$url"
+  echo "$sum  $part" | sha256sum -c --quiet -
+  mv "$part" "$zip"
+  trap - EXIT
 fi
 
 dest=$T/z3-$version

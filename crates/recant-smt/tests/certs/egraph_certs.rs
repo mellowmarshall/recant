@@ -32,11 +32,21 @@ fn every_egraph_candidate_is_proved() {
     let (mut all, mut candidates) = (Vec::new(), 0);
     for p in real_programs() {
         let mut k = 0;
-        updates::optimize_with(&p.module, &mut |before, after| {
+        let (optimized, _) = updates::optimize_with(&p.module, &mut |before, after| {
             candidates += 1;
             k += 1;
             all.extend(certs(before, after, &format!("{} e{k}", p.name)));
         });
+        if UNDECIDED_CANDIDATES
+            .iter()
+            .any(|name| name.starts_with(&format!("{} ", p.name)))
+        {
+            assert_eq!(
+                optimized, p.module,
+                "{}: program with UNDECIDED_CANDIDATES must keep 0 rewrites",
+                p.name
+            );
+        }
     }
     let (undecided, provable): (Vec<_>, Vec<_>) = all
         .into_iter()

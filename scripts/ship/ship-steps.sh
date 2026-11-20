@@ -41,11 +41,13 @@ ci() {
   runlog --name tier2 -- timeout 900 cargo test --workspace --locked -- --ignored tier2_ ||
     { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 2 reached its 900 s hang guard (timeout)"; return "$rc"; }
   # Tier 3: the solver certificate suite (#557), on x86_64 CI hosts
-  # (ship_ci_arch=x86_64, ship_ci_path=recant-tools). Bounded by Z3's
-  # deterministic rlimit; the 3600 s timeout is a hang guard covering a cold
-  # cache (~27 min cold, ~6 min warm on 7C56).
+  # (ship_ci_arch=x86_64; each host bootstraps only the pinned Z3 zip into
+  # $SHIP_QUEUE_DATA_ROOT/recant-tools). Bounded by Z3's deterministic rlimit;
+  # the 3600 s timeout is a hang guard covering a cold cache (~27 min cold,
+  # ~6 min warm on 7C56).
   tools="${SHIP_QUEUE_DATA_ROOT:-/data/Dev}/recant-tools"
-  RECANT_TOOLS="$tools" bash scripts/smt/setup.sh >/dev/null || return $?
+  timeout 300 env RECANT_TOOLS="$tools" bash scripts/smt/setup.sh >/dev/null ||
+    { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 3 setup (scripts/smt/setup.sh) reached its 300 s hang guard"; return "$rc"; }
   runlog --name tier3 -- timeout 3600 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh ||
     { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 3 reached its 3600 s hang guard (timeout)"; return "$rc"; }
   playbook check --ship

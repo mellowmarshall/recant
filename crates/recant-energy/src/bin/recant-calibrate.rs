@@ -1,11 +1,13 @@
-//! `recant-calibrate CRATE_DIR [--check | --headline]` (issue #23): write
-//! the stage-2 parameter sets of `recant_energy::calibrate::PICKS` under
-//! CRATE_DIR (crates/recant-energy) from its measured tables (`data/*.tsv`),
-//! the generated bank table (`model/bank_eta.tsv`) and
-//! `params/assumed.params`. With `--check`, write nothing and fail if a
-//! set is stale (scripts/generate/all.sh runs it so). With `--headline`,
-//! write nothing and print the gate report's comparisons
-//! (`recant_energy::headline`).
+//! `recant-calibrate CRATE_DIR [--check | --headline | --scenarios]` (issues
+//! #23, #40): write the stage-2 parameter sets of
+//! `recant_energy::calibrate::PICKS` under CRATE_DIR (crates/recant-energy)
+//! from its measured tables (`data/*.tsv`), the generated bank table
+//! (`model/bank_eta.tsv`) and `params/assumed.params`. With `--check`, write
+//! nothing and fail if a set is stale (scripts/generate/all.sh runs it so).
+//! With `--headline`, write nothing and print the gate report's comparisons
+//! (`recant_energy::headline`). With `--scenarios`, write nothing and print
+//! the calibrated orbital and 3D-stack scenario report
+//! (`recant_energy::scenario`).
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -36,6 +38,10 @@ fn run(dir: &Path, mode: Option<&str>) -> Result<bool, String> {
         print!("{}", recant_energy::headline::headline(&i)?);
         return Ok(true);
     }
+    if mode == Some("--scenarios") {
+        print!("{}", recant_energy::scenario::report(&i)?);
+        return Ok(true);
+    }
     let check = mode == Some("--check");
     let mut fresh = true;
     for (hz, name, file) in PICKS {
@@ -58,9 +64,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (dir, mode) = match args.as_slice() {
         [d] => (d, None),
-        [d, c] if c == "--check" || c == "--headline" => (d, Some(c.as_str())),
+        [d, c] if c == "--check" || c == "--headline" || c == "--scenarios" => {
+            (d, Some(c.as_str()))
+        }
         _ => {
-            eprintln!("usage: recant-calibrate CRATE_DIR [--check | --headline]");
+            eprintln!("usage: recant-calibrate CRATE_DIR [--check | --headline | --scenarios]");
             return ExitCode::from(2);
         }
     };

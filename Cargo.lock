@@ -75,6 +75,9 @@ dependencies = [
 [[package]]
 name = "recant-energy"
 version = "0.1.0"
+dependencies = [
+ "recant-sim",
+]
 
 [[package]]
 name = "recant-engine"

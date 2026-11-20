@@ -62,6 +62,7 @@ pub mod calibrate;
 pub mod headline;
 pub mod measured;
 pub mod params;
+pub mod scenario;
 
 pub use breakeven::{
     Breakeven, EtaBreakeven, eta_breakeven, eta_breakeven_of, eta_breakeven_point,

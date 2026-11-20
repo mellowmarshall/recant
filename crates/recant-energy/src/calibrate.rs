@@ -223,6 +223,24 @@ pub fn span(t: &Table, col: &str, want: &[(&str, &str)]) -> Result<Pair, String>
     }
 }
 
+/// End-matched `(E_cell, D, (rf_own_j, rf_clocks_delivered_j))` at `hz` and
+/// `corner` using the exact composition of [`pick`].
+pub(crate) fn corner_energy(
+    i: &Inputs,
+    hz: f64,
+    corner: (&str, &str),
+) -> Result<(Pair, Pair, Pair), String> {
+    let h = format!("{hz}");
+    let [e, dlv, ..] = parts(i, &h, corner)?;
+    let r = span(i.bank, "ct_per_delivered", &[("pick_hz", &h)])?;
+    let rf = dp(i.datapath, "rf", &h, "median", corner)?;
+    Ok((
+        e,
+        (r.0 * dlv.0, r.1 * dlv.1),
+        (rf.num("own_j")?, rf.num("clocks_delivered_j")?),
+    ))
+}
+
 /// The composition at `hz`.
 pub fn pick(i: &Inputs, hz: f64) -> Result<Pick, String> {
     let h = format!("{hz}");

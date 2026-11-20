@@ -400,4 +400,14 @@ pub(super) const ENTRIES: &[Entry] = &[
             (SmtIr, 4_500_000),
         ],
     ),
+    (
+        "tier2_beachhead_12_builds_all_certificates",
+        &[
+            (Query, 7_500_000),
+            (Compile, 4_000),
+            (Lift, 630),
+            (LiftIr, 24_000_000),
+            (SmtIr, 24_000_000),
+        ],
+    ),
 ];

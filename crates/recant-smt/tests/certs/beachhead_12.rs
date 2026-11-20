@@ -80,21 +80,12 @@ const KERNELS: &[(&str, &str)] = &[
     ("sha256", "round"),
 ];
 
-/// Fast Tier 1 check: all 6 new beachhead kernels read cleanly in both readers,
-/// build deterministic end-to-end certificates, emit the new `lshr` and `and`
-/// two-word rule lemmas, and refuse all 4 single-line `poly1305::carry`
-/// near-misses by name.
+/// Fast Tier 1 check: `poly1305::carry` reads cleanly in both readers, emits
+/// the new `lshr` and `and` two-word rule lemmas, and refuses all 4 single-line
+/// `poly1305::carry` near-misses by name.
 #[test]
-fn beachhead_12_kernels_read_build_certs_and_refuse_near_misses() {
+fn beachhead_12_two64_lemmas_and_near_misses() {
     let ir = ir_rv32(0);
-    for &(m, k) in KERNELS {
-        let a = kernel_certs(ir, m, k);
-        let b = kernel_certs(ir, m, k);
-        assert_eq!(a.len(), b.len());
-        for (x, y) in a.iter().zip(&b) {
-            assert_eq!(x.query, y.query, "{m}::{k} {:?} {}", x.claim, x.name);
-        }
-    }
 
     // Confirm the two new two-word group lemmas (`lshr` and `and`) appear on `poly1305::carry`.
     let (_sym, f, _l) = both(ir, "poly1305", "carry");
@@ -126,6 +117,23 @@ fn beachhead_12_kernels_read_build_certs_and_refuse_near_misses() {
         );
         llvm_ir::read(&nm.ir, &sym)
             .expect_err(&format!("expected llvm_ir::read refusal for `{}`", nm.what));
+    }
+}
+
+/// Budgeted Tier 2 check: all 6 new beachhead kernels read cleanly in both
+/// readers and build deterministic end-to-end certificates.
+#[test]
+#[ignore = "tier2"]
+fn tier2_beachhead_12_builds_all_certificates() {
+    let _budget = recant_meter::budget!();
+    let ir = ir_rv32(0);
+    for &(m, k) in KERNELS {
+        let a = kernel_certs(ir, m, k);
+        let b = kernel_certs(ir, m, k);
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.query, y.query, "{m}::{k} {:?} {}", x.claim, x.name);
+        }
     }
 }
 

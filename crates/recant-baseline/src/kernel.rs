@@ -55,7 +55,8 @@ pub use crate::kernel_harness::{CheckedFields, Param};
 use crate::memory_map::MEMORY_BYTES;
 use crate::sim::{self, SimRun};
 use crate::tools::Tools;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The cycle limit of one run: far past any lifted kernel's run (the
 /// longest lifted suite run takes a few thousand instructions at a few
@@ -158,6 +159,105 @@ fn push_param(seg: &str, out: &mut Vec<(Param, Option<String>)>) {
     }
 }
 
+/// Co-emitted RV32IM `.rlib` and LLVM IR built in one atomic `cargo rustc`
+/// invocation, binding any [`CheckedFields`] returned by [`BuiltRlib::params_for`]
+/// to the `.rlib`'s exact SHA-256 digest.
+#[derive(Clone, Debug)]
+pub struct BuiltRlib {
+    ir_path: PathBuf,
+    rlib_path: PathBuf,
+    ir: String,
+    rlib_sha256: [u8; 32],
+}
+
+impl BuiltRlib {
+    /// Compile `package` (`--lib --no-default-features`) for RV32IM in `ws`,
+    /// emitting both LLVM IR (`ir_path`) and `.rlib` (`rlib_path`) in one
+    /// `cargo rustc` invocation so IR analysis and linked machine code come
+    /// from the same build.
+    pub fn compile_package(
+        ws: &Path,
+        package: &str,
+        ir_path: &Path,
+        rlib_path: &Path,
+        target_dir: &Path,
+    ) -> Result<Self, String> {
+        for p in [ir_path, rlib_path] {
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+        }
+        recant_meter::charge(recant_meter::Unit::Child, 1);
+        let output = Command::new("cargo")
+            .current_dir(ws)
+            .args([
+                "rustc",
+                "--locked",
+                "--quiet",
+                "-p",
+                package,
+                "--lib",
+                "--no-default-features",
+                "--target",
+                recant_lift::llvm::RUSTC_TARGET,
+                "--target-dir",
+            ])
+            .arg(target_dir)
+            .arg("--")
+            .arg(format!("--emit=llvm-ir={}", ir_path.display()))
+            .arg(format!("--emit=link={}", rlib_path.display()))
+            .args(
+                recant_lift::llvm::RUSTC_FLAGS
+                    .iter()
+                    .copied()
+                    .filter(|f| *f != "--edition" && *f != "2024"),
+            )
+            .args(["-C", "debuginfo=0"])
+            .output()
+            .map_err(|e| format!("cargo rustc: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "cargo rustc --emit=llvm-ir,link failed for {package}: {}",
+                stderr.trim()
+            ));
+        }
+        let ir =
+            std::fs::read_to_string(ir_path).map_err(|e| format!("{}: {e}", ir_path.display()))?;
+        let rlib_bytes =
+            std::fs::read(rlib_path).map_err(|e| format!("{}: {e}", rlib_path.display()))?;
+        let rlib_sha256 = recant_workloads::sha256::digest(&rlib_bytes);
+        Ok(Self {
+            ir_path: ir_path.to_path_buf(),
+            rlib_path: rlib_path.to_path_buf(),
+            ir,
+            rlib_sha256,
+        })
+    }
+
+    /// Path to the emitted RV32IM LLVM IR file.
+    pub fn ir_path(&self) -> &Path {
+        &self.ir_path
+    }
+
+    /// Path to the co-emitted RV32IM `.rlib`.
+    pub fn rlib_path(&self) -> &Path {
+        &self.rlib_path
+    }
+
+    /// Co-emitted RV32IM LLVM IR text.
+    pub fn ir(&self) -> &str {
+        &self.ir
+    }
+
+    /// Derive harness [`Param`] shapes for `sym` from this build's IR, stamping
+    /// every [`CheckedFields`] with this `.rlib`'s exact SHA-256 digest.
+    pub fn params_for(&self, sym: &str) -> Option<Vec<Param>> {
+        params_from_ir_bound(&self.ir, sym, Some(self.rlib_sha256), false)
+    }
+}
+
 /// Find the LLVM IR `define` block for `sym` (exact symbol or Rust path) and
 /// derive its harness [`Param`] shapes, upgrading pointer parameters whose
 /// loads are constant-offset `!noundef` fields (with any non-`!noundef` load
@@ -166,7 +266,20 @@ fn push_param(seg: &str, out: &mut Vec<(Param, Option<String>)>) {
 /// Pointer parameters without verified `!noundef` field lists stay
 /// [`Param::Ref`] / [`Param::MutRef`] (100% safe `ZeroInit` for scalars and
 /// fixed-size arrays, refusing unverified structs at compile time).
+///
+/// [`CheckedFields`] returned here are unbound to any external `.rlib` and are
+/// re-verified against the freshly compiled harness LLVM IR by [`count`]. For
+/// external `.rlib` measurements, use [`BuiltRlib::params_for`].
 pub fn params_from_ir(ir: &str, sym: &str) -> Option<Vec<Param>> {
+    params_from_ir_bound(ir, sym, None, false)
+}
+
+fn params_from_ir_bound(
+    ir: &str,
+    sym: &str,
+    rlib_sha256: Option<[u8; 32]>,
+    exact_only: bool,
+) -> Option<Vec<Param>> {
     let lines: Vec<&str> = ir.lines().collect();
     for (idx, line) in lines.iter().enumerate() {
         if !line.starts_with("define ") {
@@ -180,10 +293,10 @@ pub fn params_from_ir(ir: &str, sym: &str) -> Option<Vec<Param>> {
             continue;
         };
         let fn_sym = &rest[..lp];
-        if fn_sym == sym
-            || recant_lift::parse::names(fn_sym, sym)
-            || matches_method_sym(fn_sym, sym)
-        {
+        let matched = fn_sym == sym
+            || (!exact_only
+                && (recant_lift::parse::names(fn_sym, sym) || matches_method_sym(fn_sym, sym)));
+        if matched {
             let mut body_end = idx + 1;
             while body_end < lines.len() && lines[body_end].trim() != "}" {
                 body_end += 1;
@@ -193,17 +306,30 @@ pub fn params_from_ir(ir: &str, sym: &str) -> Option<Vec<Param>> {
             return Some(
                 named
                     .into_iter()
-                    .map(|(p, name)| match (p, name) {
-                        (Param::Ref, Some(n)) => match checked_fields_for_ptr(fn_sym, &n, body) {
+                    .enumerate()
+                    .map(|(param_idx, (p, name))| match (p, name) {
+                        (Param::Ref, Some(n)) => match checked_fields_for_ptr(
+                            fn_sym,
+                            param_idx,
+                            false,
+                            rlib_sha256,
+                            &n,
+                            body,
+                        ) {
                             Some(fs) => Param::RefChecked(fs),
                             None => Param::Ref,
                         },
-                        (Param::MutRef, Some(n)) => {
-                            match checked_fields_for_ptr(fn_sym, &n, body) {
-                                Some(fs) => Param::MutRefChecked(fs),
-                                None => Param::MutRef,
-                            }
-                        }
+                        (Param::MutRef, Some(n)) => match checked_fields_for_ptr(
+                            fn_sym,
+                            param_idx,
+                            true,
+                            rlib_sha256,
+                            &n,
+                            body,
+                        ) {
+                            Some(fs) => Param::MutRefChecked(fs),
+                            None => Param::MutRef,
+                        },
                         (p, _) => p,
                     })
                     .collect(),
@@ -375,7 +501,14 @@ fn parse_cond_br(line: &str) -> Option<(&str, &str, &str)> {
 /// `body`, or `None` if any pointer escapes, aliases a prior store, appears in
 /// an unvisited block, follows a non-total/unproven branch, or has an
 /// unguarded non-`!noundef` load.
-fn checked_fields_for_ptr(fn_sym: &str, param: &str, body: &[&str]) -> Option<CheckedFields> {
+fn checked_fields_for_ptr(
+    fn_sym: &str,
+    param_index: usize,
+    is_mut: bool,
+    rlib_sha256: Option<[u8; 32]>,
+    param: &str,
+    body: &[&str],
+) -> Option<CheckedFields> {
     use std::collections::{HashMap, HashSet};
     let blocks = split_blocks(body);
     if blocks.is_empty() {
@@ -614,7 +747,13 @@ fn checked_fields_for_ptr(fn_sym: &str, param: &str, body: &[&str]) -> Option<Ch
         }
     }
 
-    Some(CheckedFields::new(fn_sym.to_string(), fields))
+    Some(CheckedFields::new(
+        fn_sym.to_string(),
+        param_index,
+        is_mut,
+        rlib_sha256,
+        fields,
+    ))
 }
 
 /// A measured count.
@@ -639,53 +778,106 @@ pub fn count(tools: &Tools, call: &Call, dir: &Path) -> Result<Count, String> {
             &default_params
         }
     };
-    for p in params {
-        if let Param::RefChecked(cf) | Param::MutRefChecked(cf) = p {
-            let sym = cf.symbol();
-            let harness_path = format!("{CRATE}::{}", call.path);
-            let matches_call = sym == call.path
-                || recant_lift::parse::names(sym, call.path)
-                || matches_method_sym(sym, call.path)
-                || (call.extern_rlib.is_none()
-                    && (recant_lift::parse::names(sym, &harness_path)
-                        || matches_method_sym(sym, &harness_path)));
-            if !matches_call {
-                return Err(format!(
-                    "checked fields for `{sym}` do not match call target `{}`",
-                    call.path
-                ));
-            }
-        }
-    }
+    let has_checked = params
+        .iter()
+        .any(|p| matches!(p, Param::RefChecked(_) | Param::MutRefChecked(_)));
     let krate = call.path.split("::").next().unwrap_or(call.path);
     let src = dir.join("harness.rs");
     let elf_path = dir.join("harness.elf");
+    let ir_path = dir.join("harness.ll");
     let is_extern = call.extern_rlib.is_some();
     if let Some(rlib) = call.extern_rlib {
         let rlib = rlib
             .canonicalize()
             .map_err(|e| format!("{}: {e}", rlib.display()))?;
-        write(
-            &src,
-            &kernel_harness::source_for(None, call.path, call.args, params),
-        )?;
-        kernel_harness::build_with_extern(&src, &elf_path, Some((krate, &rlib)))?;
+        let harness_src = kernel_harness::source_for(None, call.path, call.args, params)?;
+        // Copy rlib into `dir` before hashing and linking so the verified
+        // bytes are identical to the bytes passed to `rustc --extern`.
+        let rlib_bytes = std::fs::read(&rlib).map_err(|e| format!("{}: {e}", rlib.display()))?;
+        if has_checked {
+            let actual_sha = recant_workloads::sha256::digest(&rlib_bytes);
+            for p in params {
+                if let Param::RefChecked(cf) | Param::MutRefChecked(cf) = p
+                    && cf.rlib_sha256() != Some(&actual_sha)
+                {
+                    return Err(format!(
+                        "checked fields for `{}` do not match the linked rlib `{}`",
+                        cf.symbol(),
+                        rlib.display()
+                    ));
+                }
+            }
+        }
+        let copied_rlib = dir.join(format!("lib{krate}.rlib"));
+        std::fs::write(&copied_rlib, &rlib_bytes)
+            .map_err(|e| format!("{}: {e}", copied_rlib.display()))?;
+        write(&src, &harness_src)?;
+        kernel_harness::build_with_extern(&src, &elf_path, Some((krate, &copied_rlib)))?;
     } else {
         // the harness's `#[path]` is read from its own directory
         let root = call
             .root
             .canonicalize()
             .map_err(|e| format!("{}: {e}", call.root.display()))?;
-        write(
-            &src,
-            &kernel_harness::source_for(Some(&root), call.path, call.args, params),
-        )?;
-        kernel_harness::build(&src, &elf_path)?;
+        let harness_src = kernel_harness::source_for(Some(&root), call.path, call.args, params)?;
+        write(&src, &harness_src)?;
+        let emit_ir = has_checked.then_some(ir_path.as_path());
+        kernel_harness::build_with_extern_and_ir(&src, &elf_path, None, emit_ir)?;
     }
     let bytes = std::fs::read(&elf_path).map_err(|e| format!("{}: {e}", elf_path.display()))?;
     let image = elf::memory_image(&bytes, MEMORY_BYTES).map_err(|e| e.to_string())?;
     let funcs = elf::functions(&bytes).map_err(|e| e.to_string())?;
     let code = code_of(&funcs, call.path, is_extern)?;
+    if has_checked {
+        if is_extern {
+            for p in params {
+                if let Param::RefChecked(cf) | Param::MutRefChecked(cf) = p
+                    && cf.symbol() != code.name
+                {
+                    return Err(format!(
+                        "checked fields symbol `{}` does not match compiled ELF symbol `{}`",
+                        cf.symbol(),
+                        code.name
+                    ));
+                }
+            }
+        } else {
+            let compiled_ir = std::fs::read_to_string(&ir_path)
+                .map_err(|e| format!("{}: {e}", ir_path.display()))?;
+            let compiled_params = params_from_ir_bound(&compiled_ir, &code.name, None, true)
+                .ok_or_else(|| {
+                    format!(
+                        "could not re-verify compiled IR for `{}` in `{}`",
+                        code.name,
+                        ir_path.display()
+                    )
+                })?;
+            for (idx, p) in params.iter().enumerate() {
+                match (p, compiled_params.get(idx)) {
+                    (Param::RefChecked(cf), Some(Param::RefChecked(actual)))
+                    | (Param::MutRefChecked(cf), Some(Param::MutRefChecked(actual))) => {
+                        if actual.fields() != cf.fields() {
+                            return Err(format!(
+                                "checked fields for `{}` at parameter {idx} ({:?}) do not match compiled IR of `{}` ({:?})",
+                                cf.symbol(),
+                                cf.fields(),
+                                code.name,
+                                actual.fields()
+                            ));
+                        }
+                    }
+                    (Param::RefChecked(cf) | Param::MutRefChecked(cf), _) => {
+                        return Err(format!(
+                            "checked fields for `{}` at parameter {idx} are not proven by compiled IR of `{}`",
+                            cf.symbol(),
+                            code.name
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     straight_in(&image, &code, &funcs)?;
     let hex = dir.join("image.hex");
     write(&hex, &elf::readmemh(&image))?;
@@ -737,31 +929,180 @@ fn measured(r: SimRun, code: FuncSym, results: usize) -> Result<Count, String> {
     })
 }
 
-/// Match a mangled Rust inherent method symbol (`_RNvMs...` / `_ZN...`) whose
-/// path segments match `name` in order (e.g. `recant_workloads::pid::PidQ15::step`).
+fn parse_v0_base62(bytes: &[u8], pos: &mut usize) -> Option<usize> {
+    if bytes.get(*pos) == Some(&b'_') {
+        *pos += 1;
+        return Some(0);
+    }
+    let start = *pos;
+    let mut acc = 0usize;
+    while let Some(&b) = bytes.get(*pos) {
+        if b == b'_' {
+            if *pos == start {
+                return None;
+            }
+            *pos += 1;
+            return acc.checked_add(1);
+        }
+        let d = match b {
+            b'0'..=b'9' => (b - b'0') as usize,
+            b'a'..=b'z' => (b - b'a' + 10) as usize,
+            b'A'..=b'Z' => (b - b'A' + 36) as usize,
+            _ => return None,
+        };
+        acc = acc.checked_mul(62)?.checked_add(d)?;
+        *pos += 1;
+    }
+    None
+}
+
+fn skip_v0_disambiguator(bytes: &[u8], pos: &mut usize) -> Option<()> {
+    if bytes.get(*pos) == Some(&b's') {
+        *pos += 1;
+        parse_v0_base62(bytes, pos)?;
+    }
+    Some(())
+}
+
+fn parse_v0_ident<'a>(s: &'a str, pos: &mut usize) -> Option<&'a str> {
+    let bytes = s.as_bytes();
+    skip_v0_disambiguator(bytes, pos)?;
+    if bytes.get(*pos) == Some(&b'u') {
+        return None;
+    }
+    let first = *bytes.get(*pos)?;
+    let len = if first == b'0' {
+        *pos += 1;
+        0usize
+    } else if first.is_ascii_digit() {
+        let mut n = 0usize;
+        while let Some(&b) = bytes.get(*pos) {
+            if !b.is_ascii_digit() {
+                break;
+            }
+            n = n.checked_mul(10)?.checked_add((b - b'0') as usize)?;
+            *pos += 1;
+        }
+        n
+    } else {
+        return None;
+    };
+    if bytes.get(*pos) == Some(&b'_') {
+        *pos += 1;
+    }
+    let end = pos.checked_add(len)?;
+    let ident = s.get(*pos..end)?;
+    *pos = end;
+    Some(ident)
+}
+
+fn parse_v0_path<'a>(
+    s: &'a str,
+    pos: &mut usize,
+    depth: u8,
+    saw_impl: &mut bool,
+) -> Option<Vec<&'a str>> {
+    if depth > 32 {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    match *bytes.get(*pos)? {
+        b'C' => {
+            *pos += 1;
+            let id = parse_v0_ident(s, pos)?;
+            Some(vec![id])
+        }
+        b'M' => {
+            *pos += 1;
+            *saw_impl = true;
+            skip_v0_disambiguator(bytes, pos)?;
+            let mut dummy = false;
+            let _impl_ns = parse_v0_path(s, pos, depth + 1, &mut dummy)?;
+            parse_v0_path(s, pos, depth + 1, saw_impl)
+        }
+        b'N' => {
+            *pos += 1;
+            let ns = *bytes.get(*pos)?;
+            if !matches!(ns, b't' | b'v') {
+                return None;
+            }
+            *pos += 1;
+            let mut segs = parse_v0_path(s, pos, depth + 1, saw_impl)?;
+            let id = parse_v0_ident(s, pos)?;
+            segs.push(id);
+            Some(segs)
+        }
+        b'B' => {
+            let ref_pos = *pos;
+            *pos += 1;
+            let target = parse_v0_base62(bytes, pos)?;
+            if target >= ref_pos {
+                return None;
+            }
+            let mut tpos = target;
+            parse_v0_path(s, &mut tpos, depth + 1, saw_impl)
+        }
+        _ => None,
+    }
+}
+
+fn parse_legacy_segments(sym: &str) -> Option<Vec<&str>> {
+    let mut rest = sym.strip_prefix("_ZN")?;
+    let mut segs = Vec::new();
+    while !rest.is_empty() && !rest.starts_with('E') {
+        let digit_end = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digit_end == 0 {
+            return None;
+        }
+        let len: usize = rest[..digit_end].parse().ok()?;
+        let body = rest.get(digit_end..digit_end.checked_add(len)?)?;
+        segs.push(body);
+        rest = &rest[digit_end + len..];
+    }
+    if rest != "E" {
+        return None;
+    }
+    let hash = segs.pop()?;
+    let hex = hash.strip_prefix('h')?;
+    if hex.len() != 16 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(segs)
+}
+
+/// Strictly match a mangled Rust inherent method symbol (RFC 2603 v0 `_RNvM...`
+/// or legacy `_ZN...17h<16hex>E`) whose exact full path equals `name` with no
+/// skipped or extra intervening module segments.
 fn matches_method_sym(sym: &str, name: &str) -> bool {
-    if !(sym.starts_with("_RNvMs") || sym.starts_with("_ZN")) {
+    let want: Vec<&str> = name.split("::").collect();
+    if want.len() < 3 || want.iter().any(|s| s.is_empty()) {
         return false;
     }
-    let segs: Vec<&str> = name.split("::").collect();
-    if segs.len() < 3 {
-        return false;
-    }
-    let mut rest = sym;
-    for seg in &segs {
-        let tok = format!("{}{seg}", seg.len());
-        let Some(pos) = rest.find(&tok) else {
+    if let Some(body) = sym.strip_prefix("_R") {
+        let mut pos = 0usize;
+        let mut saw_impl = false;
+        let Some(segs) = parse_v0_path(body, &mut pos, 0, &mut saw_impl) else {
             return false;
         };
-        rest = &rest[pos + tok.len()..];
-    }
-    if sym.starts_with("_RNvMs") {
-        rest.is_empty()
+        saw_impl && pos == body.len() && segs == want
+    } else if sym.starts_with("_ZN") {
+        parse_legacy_segments(sym).is_some_and(|segs| segs == want)
     } else {
-        rest.strip_prefix("17h")
-            .and_then(|r| r.strip_suffix('E'))
-            .is_some_and(|h| h.len() == 16 && h.chars().all(|c| c.is_ascii_hexdigit()))
+        false
     }
+}
+
+/// Whether LLVM/ELF symbol `sym` strictly matches Rust target path `path`
+/// under either external-rlib linking (`is_extern == true`) or local `#[path]`
+/// inclusion (`harness::<path>`).
+pub(crate) fn symbol_matches_target(sym: &str, path: &str, is_extern: bool) -> bool {
+    let harness_path = format!("{CRATE}::{path}");
+    sym == path
+        || recant_lift::parse::names(sym, path)
+        || matches_method_sym(sym, path)
+        || (!is_extern
+            && (recant_lift::parse::names(sym, &harness_path)
+                || matches_method_sym(sym, &harness_path)))
 }
 
 /// The one function symbol of Rust path `path` in the harness (or external crate).
@@ -939,14 +1280,35 @@ mod tests {
     }
 
     #[test]
-    fn matches_method_sym_accepts_inherent_methods_and_rejects_prefix_only() {
+    fn matches_method_sym_accepts_exact_paths_and_rejects_skipped_segments() {
         assert!(matches_method_sym(
             "_RNvMs2_NtCs1234_16recant_workloads3pidNtB5_6PidQ154step",
+            "recant_workloads::pid::PidQ15::step"
+        ));
+        assert!(matches_method_sym(
+            "_RNvMNtNtCs2briYYf8Xfp_5mylib1a1bNtB2_1S4step",
+            "mylib::a::b::S::step"
+        ));
+        assert!(matches_method_sym(
+            "_ZN16recant_workloads3pid6PidQ154step17h0123456789abcdefE",
             "recant_workloads::pid::PidQ15::step"
         ));
         assert!(!matches_method_sym(
             "_RNvMs2_NtCs1234_16recant_workloads3pidNtB5_6PidQ154step2",
             "recant_workloads::pid::PidQ15::step"
+        ));
+        // Nested module segment (`b` / `pid`) must NOT be silently skipped.
+        assert!(!matches_method_sym(
+            "_RNvMNtNtCs2briYYf8Xfp_5mylib1a1bNtB2_1S4step",
+            "mylib::a::S::step"
+        ));
+        assert!(!matches_method_sym(
+            "_RNvMs2_NtCs1234_16recant_workloads3pidNtB5_6PidQ154step",
+            "recant_workloads::PidQ15::step"
+        ));
+        assert!(!matches_method_sym(
+            "_ZN5mylib1a1b1S4step17h0123456789abcdefE",
+            "mylib::a::S::step"
         ));
     }
 
@@ -1051,6 +1413,9 @@ start:
             Some(vec![
                 Param::MutRefChecked(CheckedFields::new(
                     "pid_step".into(),
+                    0,
+                    true,
+                    None,
                     vec![(20, 2), (22, 2), (24, 2), (0, 8)],
                 )),
                 Param::Scalar,
@@ -1073,5 +1438,94 @@ start:
                 "{sym} must refuse RefChecked and fall back to safe ZeroInit"
             );
         }
+    }
+
+    #[test]
+    fn source_for_enforces_param_index_symbol_mutability_and_rlib_mode() {
+        let ir = r#"
+define i32 @_RNvNtCs1234_5krate3sub4pair(ptr noalias readonly %a, ptr noalias %b) {
+start:
+  %va = load i32, ptr %a, align 4, !noundef !1
+  %vb = load i32, ptr %b, align 4, !noundef !1
+  %s = add i32 %va, %vb
+  ret i32 %s
+}
+"#;
+        let params = params_from_ir(ir, "krate::sub::pair").expect("params_from_ir");
+        let Param::RefChecked(cf0) = &params[0] else {
+            panic!("expected RefChecked at param 0, got {params:?}");
+        };
+        let Param::MutRefChecked(cf1) = &params[1] else {
+            panic!("expected MutRefChecked at param 1, got {params:?}");
+        };
+        assert_eq!(cf0.param_index(), 0);
+        assert!(!cf0.is_mut());
+        assert_eq!(cf1.param_index(), 1);
+        assert!(cf1.is_mut());
+
+        // Exact match succeeds.
+        assert!(
+            kernel_harness::source_for(Some(Path::new("lib.rs")), "krate::sub::pair", &[], &params)
+                .is_ok()
+        );
+
+        // Reusing parameter 0's CheckedFields at parameter 1 is refused.
+        let reused_slot = [
+            Param::RefChecked(cf0.clone()),
+            Param::RefChecked(cf0.clone()),
+        ];
+        let err = kernel_harness::source_for(
+            Some(Path::new("lib.rs")),
+            "krate::sub::pair",
+            &[],
+            &reused_slot,
+        )
+        .expect_err("reused param index must fail");
+        assert!(
+            err.contains("belong to parameter 0, not parameter 1"),
+            "{err}"
+        );
+
+        // Direct call to source_for with a different function path is refused.
+        let err = kernel_harness::source_for(
+            Some(Path::new("lib.rs")),
+            "krate::sub::other",
+            &[],
+            &params,
+        )
+        .expect_err("wrong target path must fail in source_for");
+        assert!(err.contains("do not match call target"), "{err}");
+
+        // Swapping RefChecked / MutRefChecked mutability is refused.
+        let wrong_mut = [
+            Param::MutRefChecked(cf0.clone()),
+            Param::MutRefChecked(cf1.clone()),
+        ];
+        let err = kernel_harness::source_for(
+            Some(Path::new("lib.rs")),
+            "krate::sub::pair",
+            &[],
+            &wrong_mut,
+        )
+        .expect_err("mismatched mutability must fail");
+        assert!(err.contains("mismatched mutability"), "{err}");
+
+        // Unbound CheckedFields cannot be used with external rlib (`root: None`).
+        let err = kernel_harness::source_for(None, "krate::sub::pair", &[], &params)
+            .expect_err("unbound CheckedFields must fail with extern rlib");
+        assert!(err.contains("not bound to an external rlib"), "{err}");
+
+        // Rlib-bound CheckedFields cannot be used with a local root (`root: Some`).
+        let bound_params = params_from_ir_bound(ir, "krate::sub::pair", Some([0x5au8; 32]), false)
+            .expect("bound params");
+        assert!(kernel_harness::source_for(None, "krate::sub::pair", &[], &bound_params).is_ok());
+        let err = kernel_harness::source_for(
+            Some(Path::new("lib.rs")),
+            "krate::sub::pair",
+            &[],
+            &bound_params,
+        )
+        .expect_err("rlib-bound CheckedFields must fail with local root");
+        assert!(err.contains("bound to an external rlib"), "{err}");
     }
 }

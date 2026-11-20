@@ -18,9 +18,46 @@ use recant_sim::scenario::{
 
 use crate::calibrate::{GATE, Inputs, PICKS, Pick, corner_energy, pick};
 
-/// Baseline A PicoRV32 OpenROAD ASAP7 core area (`3,354.129 µm²` from
-/// `crates/recant-baseline/tests/data/pnr.log`, #22), in cm². `[Baseline A]`
-pub const BASELINE_A_CORE_AREA_CM2: f64 = 3_354.129e-8;
+/// Authoritative Baseline A PicoRV32 OpenROAD ASAP7 place-and-route log (#22).
+const BASELINE_A_PNR_LOG: &str = include_str!("../../recant-baseline/tests/data/pnr.log");
+
+/// Parses the OpenROAD `[INFO IFP-0102] Core area: <N> um^2` line and returns
+/// the core area in cm² (`1 µm² = 1e-8 cm²`).
+pub fn parse_pnr_core_area_cm2(log: &str) -> Result<f64, String> {
+    let mut found: Option<f64> = None;
+    for line in log.lines() {
+        let Some(rest) = line.strip_prefix("[INFO IFP-0102] Core area:") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let num_str = parts
+            .next()
+            .ok_or_else(|| format!("missing core area value in `{line}`"))?;
+        let unit = parts
+            .next()
+            .ok_or_else(|| format!("missing core area unit in `{line}`"))?;
+        if unit != "um^2" || parts.next().is_some() {
+            return Err(format!("expected `<area> um^2` in `{line}`"));
+        }
+        let area_um2: f64 = num_str
+            .parse()
+            .map_err(|e| format!("invalid core area `{num_str}` in `{line}`: {e}"))?;
+        if !area_um2.is_finite() || area_um2 <= 0.0 {
+            return Err(format!("non-positive core area {area_um2} in `{line}`"));
+        }
+        if found.is_some() {
+            return Err("multiple `[INFO IFP-0102] Core area:` lines in pnr.log".into());
+        }
+        found = Some(area_um2 * 1e-8);
+    }
+    found.ok_or_else(|| "missing `[INFO IFP-0102] Core area:` line in pnr.log".into())
+}
+
+/// Baseline A PicoRV32 OpenROAD ASAP7 core area in cm², parsed directly from
+/// `crates/recant-baseline/tests/data/pnr.log` (`[Baseline A]`).
+pub fn baseline_a_core_area_cm2() -> Result<f64, String> {
+    parse_pnr_core_area_cm2(BASELINE_A_PNR_LOG)
+}
 
 /// Assumed Recant-Core single-core area multiplier over Baseline A PicoRV32 `[I]`.
 pub const RECANT_CORE_AREA_SCALE: f64 = 2.5;
@@ -45,6 +82,8 @@ pub const SEU_SCRUB_LEO_S: f64 = 0.1;
 pub const SEU_SCRUB_GEO_S: f64 = 1.0e-3;
 /// Scrub operation cost in multiples of total 2LAL ring energy/cycle `[I]`.
 pub const SEU_SCRUB_RING_MULT: f64 = 4.0;
+/// Supply voltage of the `#16` SRAM buffer DC leakage proxy measurement, V `[I]`.
+pub const SEU_SRAM_PROXY_VDD_V: f64 = 0.55;
 /// `#16` SRAM `0.55 V` buffer DC leakage (`2.97 pW`), extrapolated as `[I]`
 /// proxy to `0.70 V` / `0.60 V` (no committed TSV row at `0.70`/`0.60 V`).
 pub const SEU_SRAM_055V_LEAK_PROXY_W: f64 = 2.97e-12;
@@ -56,10 +95,16 @@ pub const RADIATOR_TEMP_K: f64 = 300.0;
 /// Orbital radiator faces (`1.0` single-sided) `[I]`.
 pub const RADIATOR_FACES: f64 = 1.0;
 
+/// Step overhead multiplier for Tier A kernel-scale orbital sensitivity `[I]`.
+pub const ORBITAL_OVERHEAD_TIER_A: f64 = 2.0;
+/// Step overhead multiplier for spill-bound kernel orbital sensitivity `[I]`.
+pub const ORBITAL_OVERHEAD_SPILL: f64 = 10.0;
+
 /// Unloaded in-package tank inductor quality factor `[I]`.
 pub const STACK_Q_TANK: f64 = 200.0;
-/// Per-tier rail capacitance (`bank::C_REF`), F `[I]`.
-pub const STACK_TIER_LOAD_F: f64 = 20.0e-12;
+/// Per-tier rail capacitance, single-sourced from [`crate::calibrate::BANK_C_REF_F`]
+/// (also re-exported as `recant_spice::bank::C_REF`), F `[I]`.
+pub use crate::calibrate::BANK_C_REF_F as STACK_TIER_LOAD_F;
 /// Inter-tier parasitic capacitance added to `C_tank` per boundary, F `[I]`.
 pub const STACK_INTER_TIER_CAP_F: f64 = 2.0e-12;
 /// Package capacitance on the tank node, F `[I]`.
@@ -70,6 +115,23 @@ pub const STACK_PKG_OHM: f64 = 0.05;
 pub const STACK_PKG_H: f64 = 0.5e-9;
 /// Reference harmonic phase margin for tier-to-tier skew, degrees.
 pub const STACK_PHASE_MARGIN_DEG: f64 = 2.0;
+/// Hybrid-bond inter-tier vertical power-clock segment `[I]`.
+pub const STACK_HYBRID_BONDS: Segment = Segment {
+    ohm: 0.5,
+    henry: 10.0e-12,
+    parallel: 100,
+};
+/// TSV-array inter-tier vertical power-clock segment `[I]`.
+pub const STACK_TSV_ARRAY: Segment = Segment {
+    ohm: 2.0,
+    henry: 50.0e-12,
+    parallel: 20,
+};
+
+/// Supply voltages rendered in the TID sweep tables, V.
+pub const TID_REPORT_VDDS_V: [f64; 2] = [0.70, 0.60];
+/// Shift columns rendered in the TID sweep tables, V (subset of [`TID_SHIFTS_V`]).
+pub const TID_REPORT_SHIFTS_V: [f64; 3] = [0.0, 0.050, 0.100];
 
 /// Worst-case ASAP7 device thresholds from `#16` SPICE sweeps:
 /// `SLVT`, `LVT`, `RVT` (`SS −40 °C` `[SIM]`); `SRAM` (`2·max|V_t| = 0.834 V`
@@ -156,23 +218,38 @@ pub struct PickScenarios {
     /// Total 2LAL `rf` hold power including `(1 − η_hi)·r_hi·D_hold`, W/bit `[SIM on I]`.
     pub ring_total_w_per_bit: f64,
     /// Orbital SEU + ECC/scrub comparisons: `(case_label, SeuResult)`.
-    pub seu_cases: Vec<(&'static str, SeuResult)>,
+    pub seu_cases: Vec<(String, SeuResult)>,
     /// 3D stack delivery + thermal rows:
     /// `(interconnect_label, Stack3dResult, ThermalComparison_low_step, ThermalComparison_high_step)`.
-    pub stack_rows: Vec<(
-        &'static str,
-        Stack3dResult,
-        ThermalComparison,
-        ThermalComparison,
-    )>,
+    pub stack_rows: Vec<(String, Stack3dResult, ThermalComparison, ThermalComparison)>,
     /// Orbital radiator & 1-tier thermal sensitivity:
     /// `(case_label, evidence_tag, ThermalComparison_low_step, ThermalComparison_high_step)`.
-    pub orbital_thermal: Vec<(
-        &'static str,
-        &'static str,
-        ThermalComparison,
-        ThermalComparison,
-    )>,
+    pub orbital_thermal: Vec<(String, &'static str, ThermalComparison, ThermalComparison)>,
+}
+
+fn format_ms(seconds: f64) -> String {
+    let ms = seconds * 1e3;
+    if (ms - ms.round()).abs() < 1e-6 {
+        format!("{:.0} ms", ms.round())
+    } else {
+        format!("{ms:.2} ms")
+    }
+}
+
+fn format_seu_label(regime: &str, leak_desc: &str, vdd_v: f64, scrub_s: f64) -> String {
+    format!(
+        "{regime} ({leak_desc} {vdd_v:.2} V, {} scrub)",
+        format_ms(scrub_s)
+    )
+}
+
+fn format_interconnect_label(kind: &str, hop: Segment) -> String {
+    format!(
+        "{kind} ({}x {:.1} ohm, {:.0} pH)",
+        hop.parallel,
+        hop.ohm,
+        hop.henry * 1e12
+    )
 }
 
 /// Computes the calibrated orbital & 3D-stack scenarios for one pick (`hz`).
@@ -183,8 +260,11 @@ pub fn compute_pick(
     name: &'static str,
 ) -> Result<PickScenarios, String> {
     let p = pick(i, hz)?;
-    let (e_tt, d_tt, (rf_own_tt, rf_dlv_tt)) = corner_energy(i, hz, ("TT", "25"))?;
-    let (e_ss125, d_ss125, _) = corner_energy(i, hz, ("SS", "125"))?;
+    let (tt_corner, tt_temp) = ("TT", "25");
+    let (ss_corner, ss_temp) = ("SS", "125");
+    let (e_tt, d_tt, (rf_own_tt, rf_dlv_tt)) = corner_energy(i, hz, (tt_corner, tt_temp))?;
+    let (e_ss125, d_ss125, _) = corner_energy(i, hz, (ss_corner, ss_temp))?;
+    let baseline_area_cm2 = baseline_a_core_area_cm2()?;
     let node_f = ASAP7
         .park_node_f
         .ok_or_else(|| "ASAP7 preset lacks park_node_f".to_string())?;
@@ -201,19 +281,34 @@ pub fn compute_pick(
 
     let seu_specs = [
         (
-            "LEO (SRAM 0.55 V leak proxy [I], 100 ms scrub)",
+            format_seu_label(
+                "LEO",
+                "SRAM leak proxy [I] @",
+                SEU_SRAM_PROXY_VDD_V,
+                SEU_SCRUB_LEO_S,
+            ),
             SEU_FLUX_LEO_PER_CM2_S,
             SEU_SCRUB_LEO_S,
             SEU_SRAM_055V_LEAK_PROXY_W,
         ),
         (
-            "GEO/SAA (SRAM 0.55 V leak proxy [I], 1 ms scrub)",
+            format_seu_label(
+                "GEO/SAA",
+                "SRAM leak proxy [I] @",
+                SEU_SRAM_PROXY_VDD_V,
+                SEU_SCRUB_GEO_S,
+            ),
             SEU_FLUX_GEO_SAA_PER_CM2_S,
             SEU_SCRUB_GEO_S,
             SEU_SRAM_055V_LEAK_PROXY_W,
         ),
         (
-            "GEO/SAA (LVT 0.70 V Liberty leak [SIM], 1 ms scrub)",
+            format_seu_label(
+                "GEO/SAA",
+                "LVT Liberty leak [SIM] @",
+                ASAP7.vdd_nominal_v,
+                SEU_SCRUB_GEO_S,
+            ),
             SEU_FLUX_GEO_SAA_PER_CM2_S,
             SEU_SCRUB_GEO_S,
             lvt_leak_w,
@@ -246,23 +341,15 @@ pub fn compute_pick(
     }];
     let interconnects = [
         (
-            "Hybrid bonds (100x 0.5 ohm, 10 pH)",
-            Segment {
-                ohm: 0.5,
-                henry: 10.0e-12,
-                parallel: 100,
-            },
+            format_interconnect_label("Hybrid bonds", STACK_HYBRID_BONDS),
+            STACK_HYBRID_BONDS,
         ),
         (
-            "TSV array (20x 2.0 ohm, 50 pH)",
-            Segment {
-                ohm: 2.0,
-                henry: 50.0e-12,
-                parallel: 20,
-            },
+            format_interconnect_label("TSV array", STACK_TSV_ARRAY),
+            STACK_TSV_ARRAY,
         ),
     ];
-    let recant_area = BASELINE_A_CORE_AREA_CM2 * RECANT_CORE_AREA_SCALE;
+    let recant_area = baseline_area_cm2 * RECANT_CORE_AREA_SCALE;
     let step_j = |e_cell: f64, d: f64, eta: f64| e_cell + (1.0 - eta) * d;
     let thermal_pair = |e_pair: (f64, f64),
                         d_pair: (f64, f64),
@@ -274,7 +361,7 @@ pub fn compute_pick(
             compare_thermal(&ThermalInputs {
                 cmos_j_per_op: base.median_j_per_instr,
                 cmos_ops_per_s: base.median_ops_per_s,
-                cmos_core_area_cm2: BASELINE_A_CORE_AREA_CM2,
+                cmos_core_area_cm2: baseline_area_cm2,
                 recant_j_per_cmos_op: e_step * steps_per_op,
                 recant_steps_per_cmos_op: steps_per_op,
                 recant_clock_hz: p.hz,
@@ -293,7 +380,7 @@ pub fn compute_pick(
     };
 
     let mut stack_rows = Vec::new();
-    for (ic_label, hop) in interconnects {
+    for (ic_label, hop) in &interconnects {
         for tiers in STACK_TIERS {
             let s = analyze_3d_stack(&Stack3dInputs {
                 tiers,
@@ -304,18 +391,18 @@ pub fn compute_pick(
                 inter_tier_cap_f: STACK_INTER_TIER_CAP_F,
                 package_cap_f: STACK_PKG_CAP_F,
                 package_path: &pkg_path,
-                vertical_hop: hop,
+                vertical_hop: *hop,
                 phase_margin_deg: STACK_PHASE_MARGIN_DEG,
             })
             .map_err(|e| format!("{name} 3D {ic_label} {tiers}T: {e}"))?;
             let (t_lo, t_hi) = thermal_pair(e_tt, d_tt, s.eta_3d, 1.0, tiers)?;
-            stack_rows.push((ic_label, s, t_lo, t_hi));
+            stack_rows.push((ic_label.clone(), s, t_lo, t_hi));
         }
     }
 
     let cases = [
         (
-            "TT 25 C, 1:1 step (high eta)",
+            format!("{tt_corner} {tt_temp} C, 1:1 step (high eta)"),
             "[SIM on I]",
             e_tt,
             d_tt,
@@ -323,7 +410,7 @@ pub fn compute_pick(
             1.0,
         ),
         (
-            "TT 25 C, 1:1 step (low eta)",
+            format!("{tt_corner} {tt_temp} C, 1:1 step (low eta)"),
             "[SIM on I]",
             e_tt,
             d_tt,
@@ -331,7 +418,9 @@ pub fn compute_pick(
             1.0,
         ),
         (
-            "SS 125 C E_cell & D [SIM], TT bank eta [SIM on I], 1:1 step",
+            format!(
+                "{ss_corner} {ss_temp} C E_cell & D [SIM], {tt_corner} bank eta [SIM on I], 1:1 step"
+            ),
             "[SIM on I]",
             e_ss125,
             d_ss125,
@@ -339,20 +428,24 @@ pub fn compute_pick(
             1.0,
         ),
         (
-            "TT 25 C, 2x step overhead (Tier A kernel scale)",
+            format!(
+                "{tt_corner} {tt_temp} C, {ORBITAL_OVERHEAD_TIER_A:.0}x step overhead (Tier A kernel scale)"
+            ),
             "[SIM on I] + [I]",
             e_tt,
             d_tt,
             eta_hi,
-            2.0,
+            ORBITAL_OVERHEAD_TIER_A,
         ),
         (
-            "TT 25 C, 10x step overhead (spill-bound kernel)",
+            format!(
+                "{tt_corner} {tt_temp} C, {ORBITAL_OVERHEAD_SPILL:.0}x step overhead (spill-bound kernel)"
+            ),
             "[SIM on I] + [I]",
             e_tt,
             d_tt,
             eta_hi,
-            10.0,
+            ORBITAL_OVERHEAD_SPILL,
         ),
     ];
     let mut orbital_thermal = Vec::with_capacity(cases.len());
@@ -394,6 +487,7 @@ fn margin_at(pts: &[TidPoint], shift_v: f64) -> Result<f64, String> {
 /// Formats the full calibrated orbital & 3D-stack scenario report (#40) as markdown.
 pub fn report(i: &Inputs<'_>) -> Result<String, String> {
     let base = baseline_summary(i)?;
+    let baseline_area_cm2 = baseline_a_core_area_cm2()?;
     let node_ff = ASAP7.park_node_f.unwrap_or(0.0) * 1e15;
     let flux_1 = recant_sim::thermal::radiator_flux_w_per_m2(RADIATOR_EMISSIVITY, RADIATOR_TEMP_K);
     let mut s = format!(
@@ -405,9 +499,9 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
          - **Stated `[I]` scenario assumptions**:\n\
            - **SEU / retention `[I]`**: parked `C_node = {:.1} fF` (#2 §4.2), `ΔV_tol = {:.2} V`, FinFET collection \
          depth `{:.2} µm`, sensitive area `{:.2} µm²`, SEC-DED `({}, {})`, fixed reference orbital fluxes \
-         `{:.0e}` (LEO, scrub `{:.0} ms`) and `{:.0e}` (GEO/SAA, scrub `{:.0} ms`) `/cm²/s` (fixed `[I]` rates, not \
+         `{:.0e}` (LEO, scrub `{}`) and `{:.0e}` (GEO/SAA, scrub `{}`) `/cm²/s` (fixed `[I]` rates, not \
          coupled to `LET_th`), scrub cost `{:.0}×` total 2LAL ring energy/cycle, SRAM parked leak proxy \
-         `{:.2} pW` (#16 `0.55 V` buffer DC leakage extrapolated to `0.70`/`0.60 V`, no committed TSV row).\n\
+         `{:.2} pW` (#16 `{:.2} V` buffer DC leakage extrapolated to `{:.2}`/`{:.2} V`, no committed TSV row).\n\
            - **Thermal `[I]`**: radiator `ε = {:.2}`, `T = {:.0} K` ({:.0} face: `{:.1} W/m²`), Recant single-core \
          area `{:.1}×` Baseline A core area.\n\
            - **3D delivery `[I]`**: `Q_tank = {:.0}`, `{:.0} pF/tier` phase load, `{:.0} pF` inter-tier `C_t`, \
@@ -416,7 +510,7 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
         base.median_workload,
         base.median_j_per_instr * 1e12,
         base.median_ops_per_s / 1e6,
-        BASELINE_A_CORE_AREA_CM2 * 1e8,
+        baseline_area_cm2 * 1e8,
         node_ff,
         SEU_V_TOL_V,
         SEU_COLLECT_DEPTH_UM,
@@ -424,11 +518,14 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
         SEU_DATA_BITS + SEU_PARITY_BITS,
         SEU_DATA_BITS,
         SEU_FLUX_LEO_PER_CM2_S,
-        SEU_SCRUB_LEO_S * 1e3,
+        format_ms(SEU_SCRUB_LEO_S),
         SEU_FLUX_GEO_SAA_PER_CM2_S,
-        SEU_SCRUB_GEO_S * 1e3,
+        format_ms(SEU_SCRUB_GEO_S),
         SEU_SCRUB_RING_MULT,
         SEU_SRAM_055V_LEAK_PROXY_W * 1e12,
+        SEU_SRAM_PROXY_VDD_V,
+        TID_REPORT_VDDS_V[0],
+        TID_REPORT_VDDS_V[1],
         RADIATOR_EMISSIVITY,
         RADIATOR_TEMP_K,
         RADIATOR_FACES,
@@ -445,11 +542,18 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
 
     s += "\n## 1. Orbital TID `V_t`-Shift Sweep vs. `#2 §4.4` Conduction Rule (`V_dd >= 2·max|V_t|`)\n\n";
     let mut sram_two_vt = 0.0;
-    let mut lvt_070_max_mv = 0.0;
-    let mut slvt_070_max_mv = 0.0;
-    for vdd in [0.70, 0.60] {
+    let mut lvt_nom_max_mv = 0.0;
+    let mut slvt_nom_max_mv = 0.0;
+    let vdd_nom = TID_REPORT_VDDS_V[0];
+    let [sh0, sh1, sh2] = TID_REPORT_SHIFTS_V;
+    for vdd in TID_REPORT_VDDS_V {
         s += &format!("### Supply `V_dd = {vdd:.2} V`\n\n");
-        s += "| Flavor | Tag | Base `max|V_t|` (V) | Max `Δ|V_t|` (mV) | Margin @ +0 mV | Margin @ +50 mV | Margin @ +100 mV |\n";
+        s += &format!(
+            "| Flavor | Tag | Base `max|V_t|` (V) | Max `Δ|V_t|` (mV) | Margin @ +{:.0} mV | Margin @ +{:.0} mV | Margin @ +{:.0} mV |\n",
+            sh0 * 1e3,
+            sh1 * 1e3,
+            sh2 * 1e3,
+        );
         s += "| --- | --- | ---: | ---: | ---: | ---: | ---: |\n";
         for (fl, max_dv, pts) in asap7_tid_sweeps(vdd)? {
             let base_vt = fl.vtn_v.max(fl.vtp_abs_v);
@@ -458,11 +562,11 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
             } else {
                 "[SIM]"
             };
-            if (vdd - 0.70).abs() < 1e-9 {
+            if (vdd - vdd_nom).abs() < 1e-9 {
                 match fl.name {
                     "SRAM" => sram_two_vt = 2.0 * base_vt,
-                    "LVT" => lvt_070_max_mv = max_dv * 1e3,
-                    "SLVT" => slvt_070_max_mv = max_dv * 1e3,
+                    "LVT" => lvt_nom_max_mv = max_dv * 1e3,
+                    "SLVT" => slvt_nom_max_mv = max_dv * 1e3,
                     _ => {}
                 }
             }
@@ -472,15 +576,15 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
                 tag,
                 base_vt,
                 max_dv * 1e3,
-                margin_at(&pts, 0.0)? * 1e3,
-                margin_at(&pts, 0.050)? * 1e3,
-                margin_at(&pts, 0.100)? * 1e3,
+                margin_at(&pts, sh0)? * 1e3,
+                margin_at(&pts, sh1)? * 1e3,
+                margin_at(&pts, sh2)? * 1e3,
             );
         }
         s += "\n";
     }
     s += &format!(
-        "_Note (#16): `SRAM` already violates `V_dd >= 2|V_t|` at 0 TID (`2|V_t| = {sram_two_vt:.3} V` worst) and operates only on slow 10–100 ns ramps; TID hardening at fast ramps requires `LVT` (`{lvt_070_max_mv:+.1} mV` at 0.70 V) or `SLVT` (`{slvt_070_max_mv:+.1} mV` at 0.70 V)._\n"
+        "_Note (#16): `SRAM` already violates `V_dd >= 2|V_t|` at 0 TID (`2|V_t| = {sram_two_vt:.3} V` worst) and operates only on slow 10–100 ns ramps; TID hardening at fast ramps requires `LVT` (`{lvt_nom_max_mv:+.1} mV` at {vdd_nom:.2} V) or `SLVT` (`{slvt_nom_max_mv:+.1} mV` at {vdd_nom:.2} V)._\n"
     );
 
     for (idx, (hz, name, _)) in PICKS.iter().enumerate() {
@@ -633,5 +737,40 @@ mod tests {
             cmos_4t > 100.0,
             "expected 4T CMOS > 100 W/cm^2, got {cmos_4t}"
         );
+    }
+
+    #[test]
+    fn pnr_core_area_parser_and_formatted_labels_track_inputs() {
+        let area = baseline_a_core_area_cm2().expect("committed pnr.log area");
+        assert!((area - 3_354.129e-8).abs() < 1e-15);
+        assert!(parse_pnr_core_area_cm2("no area line here").is_err());
+        assert!(parse_pnr_core_area_cm2("[INFO IFP-0102] Core area: 0 um^2").is_err());
+        assert!(parse_pnr_core_area_cm2("[INFO IFP-0102] Core area: 100 mm^2").is_err());
+        assert!(
+            parse_pnr_core_area_cm2(
+                "[INFO IFP-0102] Core area: 100 um^2\n[INFO IFP-0102] Core area: 200 um^2"
+            )
+            .is_err()
+        );
+        assert_eq!(
+            format_seu_label("LEO", "SRAM leak proxy [I] @", 0.65, 0.25),
+            "LEO (SRAM leak proxy [I] @ 0.65 V, 250 ms scrub)"
+        );
+        assert_eq!(
+            format_seu_label("GEO/SAA", "SRAM leak proxy [I] @", 0.55, 5e-4),
+            "GEO/SAA (SRAM leak proxy [I] @ 0.55 V, 0.50 ms scrub)"
+        );
+        assert_eq!(
+            format_interconnect_label(
+                "Hybrid bonds",
+                Segment {
+                    ohm: 0.7,
+                    henry: 15.0e-12,
+                    parallel: 64
+                }
+            ),
+            "Hybrid bonds (64x 0.7 ohm, 15 pH)"
+        );
+        assert_eq!(STACK_TIER_LOAD_F, crate::calibrate::BANK_C_REF_F);
     }
 }

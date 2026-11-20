@@ -57,8 +57,9 @@ pub const Q: f64 = 3500.0;
 
 /// The 2LAL rail load per phase of one data step, and the bank's total
 /// static capacitance: #142's C_L = C₀ = 20 pF (comment 6618463133, the
-/// rail-resistance row's C_T = 40 pF).
-pub const C_REF: f64 = 20e-12;
+/// rail-resistance row's C_T = 40 pF), single-sourced from
+/// [`recant_energy::calibrate::BANK_C_REF_F`].
+pub use recant_energy::calibrate::BANK_C_REF_F as C_REF;
 
 /// Highest harmonic of the bank (plain series, #274).
 pub const ORDER: usize = 9;

@@ -54,6 +54,12 @@ pub const PICKS: [(f64, &str, &str); 2] = [
 /// domain) of #2 §2 are open (#23).
 pub const GATE: &str = "gate-open";
 
+/// The 2LAL rail load per phase of one data step, and the bank's total
+/// static capacitance: #142's C_L = C₀ = 20 pF (comment 6618463133, the
+/// rail-resistance row's C_T = 40 pF). Re-exported as
+/// `recant_spice::bank::C_REF` and `crate::scenario::STACK_TIER_LOAD_F`.
+pub const BANK_C_REF_F: f64 = 20e-12;
+
 /// W, bits.
 pub const WORD_BITS: f64 = 32.0;
 /// Registers held (r1–r31; r0 reads 0).

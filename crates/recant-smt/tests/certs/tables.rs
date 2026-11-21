@@ -74,9 +74,9 @@ fn shaped_ir(shape: &str, mask: u32) -> String {
 }
 
 /// The checker's own refusals of #361: a run-time index into an array the
-/// function stores (`t[i & 7]` read, then `t[7]` stored: `load_words`
-/// would zero the stored word before the body reads it), and a constant
-/// global whose initializer is not definitive.
+/// function stores (`t[i & 7]` read, then `t[7]` stored: the wrapper's
+/// load moves would zero the stored word before the body reads it), and a
+/// constant global whose initializer is not definitive.
 #[test]
 fn the_checker_refuses_stored_and_non_definitive_arrays() {
     let e = llvm_ir::read(&stored_ir(), "f").expect_err("refused");

@@ -161,8 +161,9 @@ fn near_misses_of_the_moves_are_refuted() {
 
 /// A layout or shape that is not the checker's is refused before any
 /// query: arrays swapped, a word's stored flag dropped, a module that is
-/// not the lowering of its syntax tree, or a non-`Mem` statement in the
-/// move prefix.
+/// not the lowering of its syntax tree, a non-`Mem` statement (`Skip` or
+/// `Park`) in the load prefix or store suffix, an extra or missing move,
+/// or an extra procedure.
 #[test]
 fn layouts_that_are_not_the_checkers_are_refused() {
     let (f, l) = both("arrays::mix");
@@ -178,19 +179,66 @@ fn layouts_that_are_not_the_checkers_are_refused() {
     stale.memory.as_mut().expect("arrays").module =
         l.memory.as_ref().expect("arrays").module.clone();
     assert!(lift_mem::wrapper(&f, &stale, "stale").is_err());
-    let mut bad_prefix = l.clone();
-    let bw = bad_prefix.memory.as_mut().expect("arrays");
-    bw.program.procs[0].body[0].kind = StmtKind::Skip;
-    bw.module = recant_mir::lower::lower(&bw.program).expect("lowers");
+
+    let relower = |mut mutated: Lifted, edit: &dyn Fn(&mut recant_syntax::ast::Program)| {
+        let w = mutated.memory.as_mut().expect("arrays");
+        edit(&mut w.program);
+        w.module = recant_mir::lower::lower(&w.program).expect("lowers");
+        mutated
+    };
+
+    // Non-Mem `Skip` in load prefix and store suffix.
+    let bad_prefix = relower(l.clone(), &|p| {
+        p.procs[0].body[0].kind = StmtKind::Skip;
+    });
     assert!(lift_mem::wrapper(&f, &bad_prefix, "bad_prefix").is_err());
+    let bad_suffix = relower(l.clone(), &|p| {
+        p.procs[0].body.last_mut().expect("suffix").kind = StmtKind::Skip;
+    });
+    assert!(lift_mem::wrapper(&f, &bad_suffix, "bad_suffix").is_err());
+
+    // `Park` in a move slice (the `is_mem` rule is load-bearing because
+    // the lift-mem goal does not constrain park flags).
+    let park_prefix = relower(l.clone(), &|p| {
+        let x = p.vars[0].clone();
+        p.procs[0].body[0].kind = StmtKind::Park { z: false, x };
+    });
+    assert!(lift_mem::wrapper(&f, &park_prefix, "park_prefix").is_err());
+    let park_suffix = relower(l.clone(), &|p| {
+        let x = p.vars[0].clone();
+        p.procs[0].body.last_mut().expect("suffix").kind = StmtKind::Park { z: false, x };
+    });
+    assert!(lift_mem::wrapper(&f, &park_suffix, "park_suffix").is_err());
+
+    // Extra or missing move (wrong total body length).
+    let extra_move = relower(l.clone(), &|p| {
+        let first = p.procs[0].body[0].clone();
+        p.procs[0].body.insert(0, first);
+    });
+    assert!(lift_mem::wrapper(&f, &extra_move, "extra_move").is_err());
+    let missing_move = relower(l.clone(), &|p| {
+        p.procs[0].body.pop();
+    });
+    assert!(lift_mem::wrapper(&f, &missing_move, "missing_move").is_err());
+
+    // Extra procedure alongside `main`.
+    let extra_proc = relower(l.clone(), &|p| {
+        p.procs.push(recant_syntax::ast::Procedure {
+            name: recant_syntax::ast::Name {
+                text: "extra".to_string(),
+                span: recant_syntax::span::Span::default(),
+            },
+            body: vec![],
+            span: recant_syntax::span::Span::default(),
+        });
+    });
+    assert!(lift_mem::wrapper(&f, &extra_proc, "extra_proc").is_err());
 }
 
 /// The module the backend compiles, the wrapped program, is certified
 /// against its source: `lower-sim` of `main` (with the load moves, scalar
 /// body, and store moves inline) against recant-syntax's core terms of the
 /// wrapped syntax tree, the data memory included.
-/// recant-syntax's core terms of the wrapped syntax tree, the data memory
-/// included.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn the_wrapped_programs_are_certified_against_their_source() {
@@ -237,8 +285,9 @@ fn the_wrapped_programs_are_certified_against_their_source() {
 
 /// The table kernels of #361 (`tests/certs/tables.rs`) in the `lower-sim`
 /// check above, `main`'s rlimit ceiling (load and store moves are inlined
-/// into `main`, #679).
+/// into `main`, #679): the measured rlimit on an empty cache times 1.25,
+/// rounded up to two significant digits (measured 1,671; 35,881).
 const TABLE_RLIMITS: [(&str, &str, u64); 2] = [
-    ("arrays::lookup", MAIN, 8_200),
-    ("arrays::crc32::update_block", MAIN, 90_000),
+    ("arrays::lookup", MAIN, 2_100),
+    ("arrays::crc32::update_block", MAIN, 45_000),
 ];

@@ -15,7 +15,9 @@
 //!   move back, and `x ^= m[a]` (MXOR, the memory unchanged) for a word it
 //!   only reads.
 //! - `C'` is the scalar program, the same statements as
-//!   [`crate::Lifted::program`]'s `main`: it has no constant-index move.
+//!   [`crate::Lifted::program`]'s `main`: it reads and writes its touched
+//!   array words through variables (and may still contain shadow-fill and
+//!   shadow-copy moves for `#387` written arrays).
 //! - `<store moves>` moves each stored result word into its data word, `y
 //!   <=> m[a]` (EXCH into the 0 that the load move left), so the variable
 //!   is 0 again.

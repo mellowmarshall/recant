@@ -63,10 +63,10 @@
 //! tables hold their words. The layout check here covers the tables too:
 //! each table's words are the checker's reading of the global's
 //! initializer, at the checker's base. The checker's reading refuses a
-//! store into a table or into an array read at a run-time index, so
-//! `load_words`, which zeroes only stored words, leaves every word the
-//! scalar program reads at a run-time index as the caller (or the loader,
-//! for a table) left it. So the composition stands as above, under one more
+//! store into a table or into an array read at a run-time index, so the
+//! load moves, which zero only stored words, leave every word the scalar
+//! program reads at a run-time index as the caller (or the loader, for a
+//! table) left it. So the composition stands as above, under one more
 //! precondition of the wrapped program's run: the data memory holds each
 //! table's words at its base, and the run leaves them there.
 //!
@@ -83,8 +83,8 @@
 //!
 //! **Run-time stores (#387).** An array that the function stores into at
 //! a run-time index ([`crate::llvm_store`]) is written: each of its words
-//! is touched and stored, so `load_words` moves all of them out (each
-//! data word left 0) and `store_words` moves all the results back. The
+//! is touched and stored, so the load moves move all of them out (each
+//! data word left 0) and the store moves move all the results back. The
 //! scalar program does its work on the array's shadow, after the arrays
 //! (the layout check here covers each shadow's base and `msize`), with
 //! `EXCH`: the `lift` certificate proves, from any data memory whose
@@ -93,7 +93,7 @@
 //! covers a written array: no run-time load reads its data words.
 //!
 //! **Poison.** Where an LLVM result word is poison the scalar
-//! certificates waive it, so `r_j` is any word: `store_words` may then
+//! certificates waive it, so `r_j` is any word: the store moves may then
 //! write a word of `2^w` or more into a narrow element's data word. The
 //! claim says only that `r_j` lands there; a poison store refines to any
 //! value, so the caller's reading of the element is LLVM's.
@@ -226,7 +226,7 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
     let (Some(m), Some(w)) = (&f.memory, &l.memory) else {
         return Err(refused("no arrays".into()));
     };
-    let _checked = recant_mir::wf::check(&w.module).map_err(|e| refused(format!("{e:?}")))?;
+    recant_mir::wf::check(&w.module).map_err(|e| refused(format!("{e:?}")))?;
     let load_mod = lower_slice(&w.program.vars, load_stmts).map_err(refused)?;
     let store_mod = lower_slice(&w.program.vars, save_stmts).map_err(refused)?;
     let load_checked = recant_mir::wf::check(&load_mod).map_err(|e| refused(format!("{e:?}")))?;
@@ -301,7 +301,7 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
         .map_err(encoded)?;
     let ran_mem = ran.mem.clone().ok_or_else(|| refused("no memory".into()))?;
     let mut goal = vec![ran.ok.clone()];
-    // load_words: the core's start
+    // load moves: the core's start
     let mut core_start = start.clone();
     let mut cleared = array.clone();
     for (k, x) in m.words.iter().enumerate() {

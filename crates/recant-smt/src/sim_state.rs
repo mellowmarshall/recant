@@ -40,7 +40,7 @@ use crate::sim_backend::Query;
 use crate::sim_forward::Goes;
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or};
 use recant_backend::regs::Home;
-use recant_mir::ir::{Dir, Link, Proc};
+use recant_mir::ir::{Dir, Proc};
 
 /// The R-MIR run's flags and memory's array at a cut, in a program with
 /// memory or flags (`None`: a run of words alone).
@@ -212,7 +212,6 @@ impl Query<'_> {
             words: ran.words.clone(),
             parks: ran.parks.clone(),
             mem: ran.mem.clone(),
-            touches: Vec::new(),
         };
         let next = |w: &mut Words, g: String, l, out: &mut Vec<(String, Goes)>| {
             let j = p
@@ -227,18 +226,11 @@ impl Query<'_> {
                 .blocks
                 .entry(w.s, &p.name, (head, &Via::Label(l)), &ran.words, &ran.parks)
                 .map_err(BackendError::Rmir)?;
-            let mut snap = tail.clone();
-            if let Link::Fork(f) = head {
-                let vals = head.values();
-                for v in crate::rmir_block::reads(&f.cond) {
-                    snap.touches.extend(vals.iter().position(|x| *x == v));
-                }
-            }
             let mut pass = vec![g];
             for (c, code) in evs {
                 let mut h = pass.clone();
                 h.push(c.clone());
-                out.push((and(&h), Goes::Stop(code, snap.clone(), None)));
+                out.push((and(&h), Goes::Stop(code, tail.clone(), None)));
                 pass.push(not(&c));
             }
             out.push((and(&pass), Goes::Reach(j, ran.words.clone())));

@@ -325,9 +325,9 @@ fn stop_discipline_mode_keep_and_uses_memory() {
         other => panic!("expected Horizon trap, got {other:?}"),
     }
 
-    // (3) Proven-in-bounds `m[v24 & 3]` (spilled index, no resident barrier)
-    // stays inside the stretch and keeps `v21` cached across it; guarded
-    // `m[v2]` flushes the cache before the bounds guard.
+    // (3) Proven-in-bounds `m[v24 & 3]` stays inside the straight-line stretch
+    // and keeps `v21` cached across it; guarded `m[v2]` flushes the cache
+    // before the bounds guard.
     let mem_src = format!(
         "{}\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 2;\n  v0 -= 2;\n  v21 += 1;\n  v22 ^= m[v24 & 3];\n  v21 += 2;\n  v23 ^= m[v2];\n  v21 += 4\n",
         vars.join(" "),

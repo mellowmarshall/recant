@@ -31,9 +31,12 @@
 //!    burn's `THorizon` at its `BURN w`, from any machine.
 //!
 //! So the stop's machine is `E` with the moved homes, but the temporaries
-//! and the registers that are neither homes nor temporaries (the
-//! condition register among them), its PC at the stop: the state at a stop does not read those but through
-//! a frame word that is 0 there, as forward ([`crate::sim_effect`]).
+//! and the unused registers that are neither homes nor cached pool registers
+//! (the condition register among them), its PC at the stop: cached pool
+//! registers stay equal to `E`'s (checked by `backend_struct_back`'s `same`
+//! clause on memory/flag instances and `moved` on word instances, #676), and
+//! the state at a stop never reads `cond` or a zero temporary (pruned by
+//! `at_stop`), as forward ([`crate::sim_effect`]).
 //!
 //! What is left, `need` and no `c_k` and not `G`, is a case that no
 //! machine takes when the discipline and the guard agree: the hook makes

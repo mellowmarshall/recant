@@ -115,8 +115,7 @@ pub struct Ran {
 }
 
 /// The state of a run before a statement, a call or a condition, in store
-/// order: each variable's word and flag, the memory's array, and the
-/// positions the statement reads or writes.
+/// order: each variable's word and flag, and the memory's array.
 #[derive(Clone, Debug)]
 pub struct Snap {
     /// The words.
@@ -125,8 +124,6 @@ pub struct Snap {
     pub parks: Vec<String>,
     /// The memory's array.
     pub mem: Option<String>,
-    /// The positions it reads or writes.
-    pub touches: Vec<usize>,
 }
 
 /// A stop event of a whole run ([`crate::rmir::Run::sites`]): the `Bool`
@@ -159,12 +156,7 @@ pub struct Join {
 }
 
 /// The state of a run at `slots` (the live value of each position).
-pub(crate) fn snap(
-    env: &HashMap<Value, String>,
-    side: &Side,
-    slots: &[Value],
-    touched: &[Value],
-) -> Snap {
+pub(crate) fn snap(env: &HashMap<Value, String>, side: &Side, slots: &[Value]) -> Snap {
     Snap {
         words: slots
             .iter()
@@ -172,9 +164,6 @@ pub(crate) fn snap(
             .collect(),
         parks: slots.iter().map(|v| side.park(*v)).collect(),
         mem: side.mem.as_ref().map(|m| m.array.clone()),
-        touches: (0..slots.len())
-            .filter(|k| touched.contains(&slots[*k]))
-            .collect(),
     }
 }
 
@@ -326,7 +315,7 @@ impl Blocks {
         let mut stmts = Vec::new();
         let mut slots = b.head.values().to_vec();
         for (j, i) in b.body.iter().enumerate() {
-            let at = snap(&env, &side, &slots, &touched(i));
+            let at = snap(&env, &side, &slots);
             match i {
                 Instr::Call {
                     dir,
@@ -367,7 +356,7 @@ impl Blocks {
         }
         let words = read_all(proc, &env, b.tail.values())?;
         if let Link::Fork(f) = &b.tail {
-            let at = snap(&env, &side, &slots, &reads(&f.cond));
+            let at = snap(&env, &side, &slots);
             events.push(side.check(&f.cond));
             before.resize(events.len(), at);
             stmts.resize(events.len(), None);

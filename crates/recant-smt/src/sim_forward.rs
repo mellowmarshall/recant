@@ -18,7 +18,7 @@ use crate::sim_relation::Frame;
 use crate::sim_state::CutState;
 use crate::smtlib::{and, app, lit, not, or};
 use recant_backend::regs::{LINK_WORDS, stack};
-use recant_mir::ir::{Instr, Link, Proc};
+use recant_mir::ir::{Instr, Proc};
 use std::collections::BTreeMap;
 
 /// Where an R-MIR segment goes.
@@ -181,19 +181,10 @@ impl Query<'_> {
                 .map_err(BackendError::Rmir)?;
             out.push((and(&[g.clone(), a.clone()]), Goes::Reach(j, words.clone())));
             // the state before it: the words, each live, no memory
-            let head = &p.blocks[j].head;
-            let touches = match head {
-                Link::Fork(f) => crate::rmir_block::reads(&f.cond)
-                    .into_iter()
-                    .filter_map(|v| head.values().iter().position(|x| *x == v))
-                    .collect(),
-                _ => Vec::new(),
-            };
             let snap = Snap {
                 words: words.clone(),
                 parks: vec![machine::live(); words.len()],
                 mem: None,
-                touches,
             };
             out.push((and(&[g, not(&a)]), Goes::Assert(snap)));
             Ok::<_, BackendError>(())

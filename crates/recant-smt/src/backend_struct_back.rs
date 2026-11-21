@@ -23,8 +23,11 @@
 //!   review).
 //! - **The machine there** must be the step's end on r30 and r31, with
 //!   the instance's temporaries 0. The memory or flag instance's must be
-//!   the step's end on every home register and home frame word too (its
-//!   stops' conditions read the end's words: an address, a `PARKZ` word).
+//!   the step's end on every home register, every register in `r1..r28`
+//!   that is nonzero at the step's end (cached spilled pool registers, #676),
+//!   and every home frame word too (its stops' conditions read the end's
+//!   words: an address, a `PARKZ` word, and `at_stop` reads cached pool
+//!   registers).
 //!   A word instance's may differ from the end on the homes a later
 //!   instance wrote (#444: `ADD r1, r2; ADD r1, r3`, where a parked b
 //!   stops after a changed): the stop keeps those homes with their words

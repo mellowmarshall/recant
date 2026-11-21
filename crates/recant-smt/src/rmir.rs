@@ -33,7 +33,7 @@
 //! [`Checked`] modules.
 
 use crate::machine::{self, Code, Event, Mem};
-use crate::rmir_block::{Join, Site, Snap, advance, reads, snap, touched};
+use crate::rmir_block::{Join, Site, Snap, advance, snap};
 use crate::rmir_state::Side;
 use crate::rmir_word::{Known, Words, truth};
 use crate::smtlib::{Script, Sort, and, app, ite, not};
@@ -414,7 +414,7 @@ impl<'p> Body<'p> {
             let mut chains = crate::rmir_div::Block::new(e.div, &slots, &block.body);
             for (j, i) in block.body.iter().enumerate() {
                 chains.before(e, (&self.p.name, &env, &slots), (j, i))?;
-                let before = snap(&env, &side, &slots, &touched(i));
+                let before = snap(&env, &side, &slots);
                 self.instr(e, &guard, (&mut env, &mut side), (i, before))?;
                 chains.after(e, j);
                 advance(&mut slots, i);
@@ -425,7 +425,7 @@ impl<'p> Body<'p> {
                 .map(|v| self.read(&env, *v))
                 .collect::<Result<Vec<_>, _>>()?;
             if let Link::Fork(f) = &block.tail {
-                let before = snap(&env, &side, &slots, &reads(&f.cond));
+                let before = snap(&env, &side, &slots);
                 let ev = side.check(&f.cond);
                 self.stop(e, &guard, ev, (Some(&before), None));
             }
@@ -553,7 +553,7 @@ impl<'p> Body<'p> {
         if let (Link::Fork(f), Some(g0)) = (head, first) {
             // the join's assertion reads no parked value, and must be true
             // exactly after the true arm
-            let before = snap(&env, &side, vals, &reads(&f.cond));
+            let before = snap(&env, &side, vals);
             let ev = side.check(&f.cond);
             self.stop(e, &guard, ev, (Some(&before), None));
             let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);

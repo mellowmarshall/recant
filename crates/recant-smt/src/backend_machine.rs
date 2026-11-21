@@ -193,7 +193,7 @@ fn match_frame_vars(
     for word in after_p1 {
         if let Some(pos) = pool.iter().position(|r| r == word) {
             let reg = pool.remove(pos);
-            out.push(and(&[eq(&zero, &zero), eq(&reg, word)]));
+            out.push(eq(&reg, word));
         } else {
             rem.push(word);
         }

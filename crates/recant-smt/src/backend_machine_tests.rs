@@ -170,7 +170,6 @@ fn injective_dp_rejects_two_vars_sharing_one_pool_reg_and_emits_no_let() {
         words: vec!["w1".to_string(), "w2".to_string()],
         parks: vec![machine::live(); 2],
         mem: None,
-        touches: Vec::new(),
     };
     let form = at_stop(&mut s, &homes, 22, &stop, &snap).expect("at_stop succeeds");
     assert!(
@@ -213,7 +212,6 @@ fn pass2_greedy_pool_claim_is_injective() {
         words: vec!["x".to_string(), "x".to_string()],
         parks: vec![machine::live(); 2],
         mem: None,
-        touches: Vec::new(),
     };
     let form = at_stop(&mut s, &homes, 22, &stop, &snap).expect("at_stop succeeds");
     // Only x == 0 satisfies both frame vars when only one pool reg holds x.
@@ -234,7 +232,6 @@ fn cond_register_is_never_a_pool_register() {
         words: vec!["x".to_string()],
         parks: vec![machine::live()],
         mem: None,
-        touches: Vec::new(),
     };
     let form = at_stop(&mut s, &homes, 22, &stop, &snap).expect("at_stop succeeds");
     assert!(eval_smt_bool(s.text(), &form, &HashMap::from([("x", 0)])));
@@ -258,7 +255,6 @@ fn nonzero_frame_literal_and_zero_pool_pruning_match_oracle() {
         words: vec!["w1".to_string(), "w2".to_string()],
         parks: vec![machine::live(); 2],
         mem: None,
-        touches: Vec::new(),
     };
     let form = at_stop(&mut s, &homes, 22, &stop, &snap).expect("at_stop succeeds");
     // Only 1 remaining var (`k == 1`), so no DP `define-fun`s should be emitted.
@@ -293,7 +289,6 @@ fn dp_exact_matching_agrees_with_oracle_for_three_vars_and_two_pool_regs() {
         words: vec!["w1".to_string(), "w2".to_string(), "w3".to_string()],
         parks: vec![machine::live(); 3],
         mem: None,
-        touches: Vec::new(),
     };
     let form = at_stop(&mut s, &homes, 22, &stop, &snap).expect("at_stop succeeds");
     assert!(!s.text().contains("(let"), "{}", s.text());
@@ -373,7 +368,6 @@ fn exceeding_max_pool_dp_returns_mismatch_error() {
         words: vec!["w1".to_string(), "w2".to_string()],
         parks: vec![machine::live(); 2],
         mem: None,
-        touches: Vec::new(),
     };
     let err = at_stop(&mut s, &homes, 22, &stop, &snap).expect_err("must fail closed");
     assert!(
@@ -410,7 +404,6 @@ fn syntactic_home_and_pool_matches_stay_in_real_layout_bounds() {
         words,
         parks: vec![machine::live(); homes.len()],
         mem: None,
-        touches: Vec::new(),
     };
     let _form = at_stop(&mut s, &homes, 22, &stop, &snap).expect("at_stop succeeds");
     // Common case (Pass 1 + Pass 2) emits zero DP definitions.

@@ -2181,7 +2181,10 @@ cover the memory and flag statements.
   where the statement reads or writes it (it swaps the word out), its frame
   word, or that word 0 and the word in a pool register (one that is no
   variable's home: the pool is assigned per statement, so the claim names
-  no one register); and the program's memory as before the statement (as
+  no one register; since #676, intra-block spill caching keeps spilled
+  variables in pool registers across resident statements too, so `at_stop`
+  accepts any frame variable whose frame word is 0 in a pairwise-distinct
+  pool register excluding `cond`); and the program's memory as before the statement (as
   the emulator test's `untouched`).
 - **The premise** asks each segment to reach a cut or the code's end
   without a stop, unless it must stop (`machine::must_stop`, or an access
@@ -2280,7 +2283,8 @@ Slice 6 of #315.
   (`backend_machine::at_stop`, shared with `backend-sim`): each variable's
   word and flag in its register; a variable in the frame its word, and
   where the statement reads or writes it, its frame word, or that word 0
-  and the word in a pool register; and the program's memory. Backward, the
+  and the word in a pool register (since #676, any frame variable with frame
+  word 0 in a distinct pool register excluding `cond`); and the program's memory. Backward, the
   state is the one before the stopping statement of the R-MIR backward
   run (the run of `main`'s inverse), as the backend has kept it since
   #347. The stop-code claim stays beside it.

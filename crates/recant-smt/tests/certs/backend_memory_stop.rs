@@ -274,6 +274,12 @@ fn cached_spilled_vars_across_resident_stop_prove_and_near_misses_refute() {
         "v28 and v29 must stay cached across `v1 += 3` (4 EXCH):\n{}",
         p.asm
     );
+    let fwd_cert = backend(&c, &p, "cached spilled vars across forward stop").expect("built");
+    assert!(
+        fwd_cert.query.contains("(define-fun sm"),
+        "expected Pass 3 injective bitmask DP in whole-run query"
+    );
+    assert_eq!(outcome(&fwd_cert), Outcome::Proved, "{}", fwd_cert.name);
     real(&c, &p, "cached spilled vars across forward stop");
     for cert in [
         sim_backend::backend(&c, &p, "sim cached fwd"),
@@ -297,6 +303,34 @@ fn cached_spilled_vars_across_resident_stop_prove_and_near_misses_refute() {
         &sim_backend::backend_words(&c, &bad_fwd, "near: sim corrupt cached v28 before fwd stop")
             .expect("built"),
     );
+    // Corrupt BOTH cached `v28` (`r23`) and `v29` (`r24`) before `ADDI r2, 3`
+    // (and restore both after) so k = 2, m = 2 exercises the Pass 3 bitmask DP
+    // directly in Z3 for both whole-run `backend` and simulation `backend_words`.
+    let corrupt_both = |a: &str| {
+        a.replace(
+            "    ADDI r2, 3\n",
+            "    ADDI r23, 1\n    ADDI r24, 1\n    ADDI r2, 3\n    ADDI r24, -1\n    ADDI r23, -1\n",
+        )
+    };
+    let bad_both = changed(&p, &corrupt_both);
+    let dp_whole =
+        backend(&c, &bad_both, "near: corrupt both cached vars before stop").expect("built");
+    assert!(
+        dp_whole.query.contains("(define-fun sm"),
+        "expected Pass 3 bitmask DP in corrupted-both whole-run query"
+    );
+    refuted(&dp_whole);
+    let dp_sim = sim_backend::backend_words(
+        &c,
+        &bad_both,
+        "near: sim corrupt both cached vars before stop",
+    )
+    .expect("built");
+    assert!(
+        dp_sim.query.contains("(define-fun sm"),
+        "expected Pass 3 bitmask DP in corrupted-both sim query"
+    );
+    refuted(&dp_sim);
 
     // (2) Backward stop with two cached spilled variables in pool registers.
     let bwd_src = format!(

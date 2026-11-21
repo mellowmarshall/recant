@@ -105,11 +105,16 @@ fn the_parts_of_each_backward_form_are_its_claim() {
         let n = parts_are_the_claim(c);
         println!("{}: {n} parts", c.name);
     }
+    // #676: unlocking intra-block spill caching upgrades all 32 previously
+    // guarded spans on arrays::huffman::count_lengths to backward-stop lemmas
+    // (`guarded: 32 -> 0`, `stopped: 138 -> 170`), adding their UNREACHED
+    // obligations (916 -> 964 parts, 781 -> 814 distinct) while cutting the
+    // backward query size to 0.93 MB.
     let kernel = kernel_backward();
-    assert_eq!(parts_are_the_claim(&kernel), 916);
+    assert_eq!(parts_are_the_claim(&kernel), 964);
     let parts = Parts::of(&kernel).expect("splits");
     let distinct: std::collections::BTreeSet<&String> = parts.claims().iter().collect();
-    assert_eq!(distinct.len(), 781);
+    assert_eq!(distinct.len(), 814);
 }
 
 /// The kernel's backward form proves by its parts (#456; since #490 it
@@ -121,7 +126,7 @@ fn the_kernel_backward_form_proves_by_its_parts() {
     let cert = kernel_backward();
     let (v, parts) = prove_by_parts(&z3(), &cert).expect("decided");
     assert_eq!(v.outcome, Outcome::Proved, "{}", cert.name);
-    assert_eq!(parts.len(), 917, "the premises' check and every part's");
+    assert_eq!(parts.len(), 965, "the premises' check and every part's");
     let all: u64 = parts.iter().map(|p| p.rlimit).sum();
     let secs: f64 = parts.iter().map(|p| p.secs).sum();
     println!(

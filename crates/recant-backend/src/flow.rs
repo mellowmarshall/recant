@@ -38,10 +38,10 @@ use crate::emitted::{Ask, Emitted};
 use crate::far::Far;
 use crate::long::{self, Long};
 use crate::op::{self, Op};
-use crate::regs::{Home, Layout, link};
+use crate::regs::{Layout, link};
 use crate::rules::{Inst, flows::FlowInst};
 use crate::select::{Mode, Sel};
-use crate::spill::{StretchStmt, V, assign, assign_stretch};
+use crate::spill::{V, assign, assign_stretch};
 use crate::{At, BlockCode, Error, FlowStep, Step, Target};
 use out::Out;
 use recant_mir::ir::{Block, Instr, Label, Link, Proc, Value};
@@ -251,7 +251,7 @@ impl<'a> ProcCode<'a> {
                 self.instr(j, i)?;
             }
         } else {
-            let mut pending: Vec<(usize, StretchStmt)> = Vec::new();
+            let mut pending: Vec<(usize, Vec<Op<V>>)> = Vec::new();
             for (j, i) in b.body.iter().enumerate() {
                 self.instr_spilled(j, i, &mut pending)?;
             }
@@ -444,40 +444,12 @@ impl<'a> ProcCode<'a> {
         Ok(())
     }
 
-    /// Classify the variables touched by a body instruction for stop-discipline
-    /// barriers (`Layout::stops`).
-    fn touch_info(&self, src: &[Value], expr: Option<&recant_mir::ir::Expr>) -> (bool, Vec<usize>) {
-        if !self.layout.stops() {
-            return (false, Vec::new());
-        }
-        let mut touches_resident = false;
-        let mut touched_spilled = Vec::new();
-        let mut visit = |v: Value| {
-            let k = self.reg(v);
-            match self.layout.home(k) {
-                Home::Reg(_) => touches_resident = true,
-                Home::Word(_) => {
-                    if !touched_spilled.contains(&k) {
-                        touched_spilled.push(k);
-                    }
-                }
-            }
-        };
-        for &v in src {
-            visit(v);
-        }
-        if let Some(e) = expr {
-            e.each_value(&mut visit);
-        }
-        (touches_resident, touched_spilled)
-    }
-
     /// Emit a pending straight-line stretch through [`assign_stretch`].
-    fn flush_stretch(&mut self, pending: &mut Vec<(usize, StretchStmt)>) -> Result<(), Error> {
+    fn flush_stretch(&mut self, pending: &mut Vec<(usize, Vec<Op<V>>)>) -> Result<(), Error> {
         if pending.is_empty() {
             return Ok(());
         }
-        let (indices, stmts): (Vec<usize>, Vec<StretchStmt>) = pending.drain(..).unzip();
+        let (indices, stmts): (Vec<usize>, Vec<Vec<Op<V>>>) = pending.drain(..).unzip();
         let assigned = assign_stretch(&stmts, self.layout);
         self.temp_slots = self.temp_slots.max(assigned.slots);
         for (j, ops) in indices.into_iter().zip(assigned.ops) {
@@ -493,51 +465,27 @@ impl<'a> ProcCode<'a> {
         &mut self,
         j: usize,
         i: &Instr,
-        pending: &mut Vec<(usize, StretchStmt)>,
+        pending: &mut Vec<(usize, Vec<Op<V>>)>,
     ) -> Result<(), Error> {
         match i {
             Instr::Update { op, dst, src, e } => {
-                let (touches_resident, touched_spilled) = self.touch_info(&[*src], Some(e));
                 let d = self.reg(*src);
                 let ops = (*self.update_vops(*op, d, e)?).clone();
                 self.slots[d] = *dst;
-                pending.push((
-                    j,
-                    StretchStmt {
-                        ops,
-                        touches_resident,
-                        touched_spilled,
-                    },
-                ));
+                pending.push((j, ops));
             }
             Instr::Swap { dst, src } => {
-                let (touches_resident, touched_spilled) = self.touch_info(&[src.0, src.1], None);
                 let (a, b) = (self.reg(src.0), self.reg(src.1));
                 let ops = vec![Op::Swap(V::Var(a), V::Var(b))];
                 self.slots[a] = dst.0;
                 self.slots[b] = dst.1;
-                pending.push((
-                    j,
-                    StretchStmt {
-                        ops,
-                        touches_resident,
-                        touched_spilled,
-                    },
-                ));
+                pending.push((j, ops));
             }
             Instr::Mem { op, dst, src, addr } if mem::proven(addr, self.layout.msize()) => {
-                let (touches_resident, touched_spilled) = self.touch_info(&[*src], Some(addr));
                 let d = self.reg(*src);
                 let ops = self.mem_vops(*op, d, addr)?;
                 self.slots[d] = *dst;
-                pending.push((
-                    j,
-                    StretchStmt {
-                        ops,
-                        touches_resident,
-                        touched_spilled,
-                    },
-                ));
+                pending.push((j, ops));
             }
             Instr::Call { .. } | Instr::Flag { .. } | Instr::Mem { .. } => {
                 self.flush_stretch(pending)?;

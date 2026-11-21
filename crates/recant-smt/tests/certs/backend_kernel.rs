@@ -90,7 +90,11 @@ fn the_kernel_builds_its_backend_certificates() {
     let f = backward_fallbacks(&c, &p).expect("built");
     let n = [f.spans, f.paths, f.links, f.transfers, f.exchs];
     assert_eq!(n, [0; 5]);
-    assert_eq!((f.taken, f.guarded, f.stopped), (130, 32, 138));
+    // #676: with intra-block spill caching unlocked across resident statements,
+    // all 32 previously guarded spans on arrays::huffman::count_lengths stay
+    // cached across their memory accesses and upgrade to pure backward-stop
+    // lemmas (guarded: 32 -> 0, stopped: 138 -> 170).
+    assert_eq!((f.taken, f.guarded, f.stopped), (130, 0, 170));
 }
 
 /// `backend-sim`, `backend-back-sim` and the backward form prove the

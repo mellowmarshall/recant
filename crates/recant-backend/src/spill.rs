@@ -22,11 +22,10 @@
 //!   preferring a variable already at `r29`, then the lowest register on a
 //!   tie): a variable to its frame word, a temporary to the lowest free
 //!   temporary slot. A variable goes back to its word after its last use
-//!   (before any stop-discipline barrier in a memory/flag module); when
-//!   multiple dead variables flush after an operation, the one matching
-//!   `r29` flushes first to avoid a redundant `XORI r29`. A temporary is 0
-//!   after its last use within its statement, so its register is simply
-//!   free again.
+//!   in the stretch; when multiple dead variables flush after an operation,
+//!   the one matching `r29` flushes first to avoid a redundant `XORI r29`. A
+//!   temporary is 0 after its last use within its statement, so its register
+//!   is simply free again.
 //!
 //! Every move is one `EXCH r, [r29]` between a register and a data word,
 //! one of which is 0: nothing is copied, nothing is lost. r29 holds the
@@ -62,18 +61,6 @@ pub struct Assigned {
     pub ops: Vec<Op>,
     /// The temporary slots used (slots 0..`slots`).
     pub slots: u32,
-}
-
-/// One statement in a straight-line body stretch assigned by
-/// [`assign_stretch`].
-pub(crate) struct StretchStmt {
-    /// Pre-spill operations for this statement.
-    pub(crate) ops: Vec<Op<V>>,
-    /// In a module with stop-discipline (`Layout::stops`), whether this
-    /// statement touches any resident variable (`Home::Reg`).
-    pub(crate) touches_resident: bool,
-    /// Spilled variable indices (`Home::Word`) touched by this statement.
-    pub(crate) touched_spilled: Vec<usize>,
 }
 
 /// The result of [`assign_stretch`].
@@ -132,11 +119,7 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
             need,
         });
     }
-    let stmt = [StretchStmt {
-        ops: code.to_vec(),
-        touches_resident: false,
-        touched_spilled: Vec::new(),
-    }];
+    let stmt = [code.to_vec()];
     let mut a = assign_stretch(&stmt, l);
     Ok(Assigned {
         ops: a.ops.pop().unwrap_or_default(),
@@ -146,14 +129,14 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
 
 /// Assign PISA-T registers across a contiguous straight-line stretch of body
 /// statements in a spilled layout (module doc).
-pub(crate) fn assign_stretch(stmts: &[StretchStmt], l: Layout) -> AssignedStretch {
+pub(crate) fn assign_stretch(stmts: &[Vec<Op<V>>], l: Layout) -> AssignedStretch {
     debug_assert!(l.is_spilled());
     Spiller::new(stmts, l).run()
 }
 
 /// The state of a spilled assignment across one or more statements.
 struct Spiller<'a> {
-    stmts: &'a [StretchStmt],
+    stmts: &'a [Vec<Op<V>>],
     l: Layout,
     /// Global op indices for each spilled variable `V::Var(i)`.
     var_uses: BTreeMap<usize, Vec<usize>>,
@@ -161,8 +144,6 @@ struct Spiller<'a> {
     temp_uses: Vec<BTreeMap<u32, Vec<usize>>>,
     /// Maps global op index `k` to its owning statement index `s`.
     stmt_of_op: Vec<usize>,
-    /// Indices of statements that touch a resident register (sorted).
-    resident_stmts: Vec<usize>,
     /// Last statement index containing any non-fixed `V` (`None` if all direct).
     last_spilled_stmt: Option<usize>,
     /// What each pool register holds.
@@ -177,19 +158,15 @@ struct Spiller<'a> {
 }
 
 impl<'a> Spiller<'a> {
-    fn new(stmts: &'a [StretchStmt], l: Layout) -> Spiller<'a> {
+    fn new(stmts: &'a [Vec<Op<V>>], l: Layout) -> Spiller<'a> {
         let mut var_uses: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut temp_uses: Vec<BTreeMap<u32, Vec<usize>>> = Vec::with_capacity(stmts.len());
         let mut stmt_of_op: Vec<usize> = Vec::new();
-        let mut resident_stmts: Vec<usize> = Vec::new();
         let mut last_spilled_stmt: Option<usize> = None;
         let mut k = 0usize;
-        for (s, st) in stmts.iter().enumerate() {
-            if l.stops() && st.touches_resident {
-                resident_stmts.push(s);
-            }
+        for (s, ops) in stmts.iter().enumerate() {
             let mut t_uses: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-            for o in &st.ops {
+            for o in ops {
                 stmt_of_op.push(s);
                 for v in o.regs() {
                     if fixed(l, v).is_none() {
@@ -221,7 +198,6 @@ impl<'a> Spiller<'a> {
             var_uses,
             temp_uses,
             stmt_of_op,
-            resident_stmts,
             last_spilled_stmt,
             held: l.pool().into_iter().map(|r| (r, None)).collect(),
             parked: BTreeMap::new(),
@@ -231,8 +207,7 @@ impl<'a> Spiller<'a> {
         }
     }
 
-    /// The first use of `v` after global operation `k` that can stay cached
-    /// across intermediate statements without violating stop-discipline.
+    /// The first use of `v` after global operation `k` in this stretch.
     fn next_use(&self, v: V, k: usize) -> Option<usize> {
         match v {
             V::Temp(t) => {
@@ -244,23 +219,7 @@ impl<'a> Spiller<'a> {
             V::Var(i) => {
                 let list = self.var_uses.get(&i)?;
                 let pos = list.partition_point(|&u| u <= k);
-                let u = *list.get(pos)?;
-                if self.l.stops() {
-                    let s_cur = self.stmt_of_op[k];
-                    let s_next = self.stmt_of_op[u];
-                    if s_next > s_cur {
-                        let start = self.resident_stmts.partition_point(|&s| s <= s_cur);
-                        for &s in &self.resident_stmts[start..] {
-                            if s > s_next {
-                                break;
-                            }
-                            if !self.stmts[s].touched_spilled.contains(&i) {
-                                return None;
-                            }
-                        }
-                    }
-                }
-                Some(u)
+                list.get(pos).copied()
             }
             V::Zero | V::Cond => None,
         }
@@ -354,8 +313,8 @@ impl<'a> Spiller<'a> {
     fn run(mut self) -> AssignedStretch {
         let mut all_ops = Vec::with_capacity(self.stmts.len());
         let mut k = 0usize;
-        for (s, st) in self.stmts.iter().enumerate() {
-            for o in &st.ops {
+        for (s, ops) in self.stmts.iter().enumerate() {
+            for o in ops {
                 let mut need: Vec<V> = Vec::new();
                 for v in o.regs() {
                     if fixed(self.l, v).is_none() && !need.contains(&v) {

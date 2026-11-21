@@ -232,3 +232,195 @@ fn a_backward_stop_holds_the_state_before_its_statement_in_backward_order() {
     );
     refuted(&backend_backward(&c, &n, name).expect("built"));
 }
+
+/// #676: intra-block spill caching stays active across resident-only statements
+/// in `uses_memory()` modules, and `at_stop` enforces injective pool matching.
+///
+/// 1. Forward stop (`park v1; v28 += 1; v29 += 2; v1 += 3; v28 += v29`): `v28`
+///    and `v29` stay cached in `r23` and `r24` across `v1 += 3` (only 4 `EXCH`
+///    total). All 6 backend certificates (3 whole-run + 3 simulation) prove.
+///    Corrupting `r23` (`v28`) before `v1 += 3` and restoring it after leaves
+///    every non-stopping end state identical, yet is refuted at the stop by
+///    both whole-run `backend` and simulation `backend_words`.
+/// 2. Backward stop (`v28 += 1; v29 += 2; v1 += 3; v28 += v29; wake v1`):
+///    forward stops at `wake v1`, while backward un-wakes (parks) `v1` and
+///    stops at `v1 += 3` with `v28` and `v29` cached in `r23`/`r24`. All 6
+///    certificates prove; swapping `ADDI r23, 1` and `ADDI r2, 3` still proves
+///    forward (same state at `wake v1`) and is refuted backward by both
+///    whole-run `backend_backward` and simulation `backend_backward_words`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn cached_spilled_vars_across_resident_stop_prove_and_near_misses_refute() {
+    use recant_backend::regs::Home;
+    use recant_smt::sim_backend;
+
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let pin1 = "v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1";
+    let pin = format!("{pin1}; {pin1}; {pin1}");
+
+    // (1) Forward stop with two cached spilled variables in pool registers.
+    let fwd_src = format!(
+        "{}\n\nprocedure main\n  park v1;\n  v28 += 1;\n  v29 += 2;\n  v1 += 3;\n  v28 += v29;\n  {pin}\n",
+        vars.join(" ")
+    );
+    let m = parsed(&fwd_src);
+    let c = wf::check(&m).expect("checked");
+    let p = compile(&c).expect("compiles");
+    assert!(matches!(p.layout.home(28), Home::Word(_)));
+    assert!(matches!(p.layout.home(29), Home::Word(_)));
+    assert_eq!(
+        p.asm.matches("    EXCH ").count(),
+        4,
+        "v28 and v29 must stay cached across `v1 += 3` (4 EXCH):\n{}",
+        p.asm
+    );
+    let fwd_cert = backend(&c, &p, "cached spilled vars across forward stop").expect("built");
+    assert!(
+        fwd_cert.query.contains("(define-fun sm"),
+        "expected Pass 3 injective bitmask DP in whole-run query"
+    );
+    assert_eq!(outcome(&fwd_cert), Outcome::Proved, "{}", fwd_cert.name);
+    real(&c, &p, "cached spilled vars across forward stop");
+    for cert in [
+        sim_backend::backend(&c, &p, "sim cached fwd"),
+        sim_backend::backend_back(&c, &p, "sim back cached fwd"),
+        sim_backend::backend_backward(&c, &p, "sim backward cached fwd"),
+    ] {
+        let cert = cert.expect("built");
+        assert_eq!(outcome(&cert), Outcome::Proved, "{}", cert.name);
+    }
+    // Corrupt cached `v28` (`r23`) before `ADDI r2, 3` and restore right after.
+    let corrupt = |a: &str| {
+        assert!(a.contains("    ADDI r2, 3\n"), "{a}");
+        a.replace(
+            "    ADDI r2, 3\n",
+            "    ADDI r23, 1\n    ADDI r2, 3\n    ADDI r23, -1\n",
+        )
+    };
+    let bad_fwd = changed(&p, &corrupt);
+    refuted(&backend(&c, &bad_fwd, "near: corrupt cached v28 before fwd stop").expect("built"));
+    refuted(
+        &sim_backend::backend_words(&c, &bad_fwd, "near: sim corrupt cached v28 before fwd stop")
+            .expect("built"),
+    );
+    // Corrupt BOTH cached `v28` (`r23`) and `v29` (`r24`) before `ADDI r2, 3`
+    // (and restore both after) so k = 2, m = 2 exercises the Pass 3 bitmask DP
+    // directly in Z3 for both whole-run `backend` and simulation `backend_words`.
+    let corrupt_both = |a: &str| {
+        a.replace(
+            "    ADDI r2, 3\n",
+            "    ADDI r23, 1\n    ADDI r24, 1\n    ADDI r2, 3\n    ADDI r24, -1\n    ADDI r23, -1\n",
+        )
+    };
+    let bad_both = changed(&p, &corrupt_both);
+    let dp_whole =
+        backend(&c, &bad_both, "near: corrupt both cached vars before stop").expect("built");
+    assert!(
+        dp_whole.query.contains("(define-fun sm"),
+        "expected Pass 3 bitmask DP in corrupted-both whole-run query"
+    );
+    refuted(&dp_whole);
+    let dp_sim = sim_backend::backend_words(
+        &c,
+        &bad_both,
+        "near: sim corrupt both cached vars before stop",
+    )
+    .expect("built");
+    assert!(
+        dp_sim.query.contains("(define-fun sm"),
+        "expected Pass 3 bitmask DP in corrupted-both sim query"
+    );
+    refuted(&dp_sim);
+
+    // (2) Backward stop with two cached spilled variables in pool registers.
+    let bwd_src = format!(
+        "{}\n\nprocedure main\n  v28 += 1;\n  v29 += 2;\n  v1 += 3;\n  v28 += v29;\n  wake v1;\n  {pin}\n",
+        vars.join(" ")
+    );
+    let m = parsed(&bwd_src);
+    let c = wf::check(&m).expect("checked");
+    let p = compile(&c).expect("compiles");
+    assert_eq!(
+        p.asm.matches("    EXCH ").count(),
+        4,
+        "v28 and v29 must stay cached across `v1 += 3` (4 EXCH):\n{}",
+        p.asm
+    );
+    real(&c, &p, "cached spilled vars across backward stop");
+    for cert in [
+        sim_backend::backend(&c, &p, "sim cached bwd"),
+        sim_backend::backend_back(&c, &p, "sim back cached bwd"),
+        sim_backend::backend_backward(&c, &p, "sim backward cached bwd"),
+    ] {
+        let cert = cert.expect("built");
+        assert_eq!(outcome(&cert), Outcome::Proved, "{}", cert.name);
+    }
+    let bad_bwd = changed(&p, &|a| swapped(a, "ADDI r23, 1", "ADDI r2, 3"));
+    assert_eq!(
+        outcome(&backend(&c, &bad_bwd, "near: swapped bwd fwd check").expect("built")),
+        Outcome::Proved,
+        "forward stop at wake v1 still sees updated v28"
+    );
+    refuted(
+        &backend_backward(&c, &bad_bwd, "near: swapped across bwd cached stop").expect("built"),
+    );
+    refuted(
+        &sim_backend::backend_backward_words(
+            &c,
+            &bad_bwd,
+            "near: sim swapped across bwd cached stop",
+        )
+        .expect("built"),
+    );
+}
+
+/// #676: end-to-end Z3 verification that `backend_machine::at_stop` enforces
+/// injective pool-register matching. `burn v29; v29 ^= v28; park v1; v28 += 1;
+/// v29 += 1; v1 += 3; v28 += v29` stops at `v1 += 3` with `v28` and `v29`
+/// holding the exact same arbitrary word (`v28 + 1`) in distinct pool registers
+/// `r23` and `r24` (frame words both 0).
+///
+/// The real program proves. Inserting `XOR r24, r23` right before `ADDI r2, 3`
+/// (and `XOR r24, r23` right after) zeroes `r24` at the stop while `r23` still
+/// holds the shared value `v28 + 1`: a non-injective `at_stop` would falsely
+/// accept both `v28` and `v29` via `r23`, whereas injective `at_stop` refutes
+/// it in both whole-run `backend` and simulation `backend_words`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn at_stop_injectivity_is_enforced_by_z3() {
+    use recant_smt::sim_backend;
+
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let pin1 = "v0 += v1; v0 -= v1; v2 += v3; v2 -= v3; v4 += v5; v4 -= v5; v6 += v7; v6 -= v7; v8 += v9; v8 -= v9; v10 += v11; v10 -= v11; v12 += v13; v12 -= v13; v14 += v15; v14 -= v15; v16 += v17; v16 -= v17; v18 += v19; v18 -= v19; v20 += 1; v20 -= 1";
+    let pin = format!("{pin1}; {pin1}; {pin1}");
+    let src = format!(
+        "{}\n\nprocedure main\n  burn v29;\n  v29 ^= v28;\n  park v1;\n  v28 += 1;\n  v29 += 1;\n  v1 += 3;\n  v28 += v29;\n  {pin}\n",
+        vars.join(" ")
+    );
+    let m = parsed(&src);
+    let c = wf::check(&m).expect("checked");
+    let p = compile(&c).expect("compiles");
+    assert!(
+        p.asm.contains("    ADDI r23, 1\n")
+            && p.asm.contains("    ADDI r24, 1\n")
+            && p.asm.contains("    ADDI r2, 3\n"),
+        "expected v28 in r23 and v29 in r24 across `v1 += 3`:\n{}",
+        p.asm
+    );
+    real(&c, &p, "equal cached spilled vars in distinct pool regs");
+    assert_eq!(
+        outcome(&sim_backend::backend(&c, &p, "sim equal cached spilled vars").expect("built")),
+        Outcome::Proved
+    );
+    let aliased = changed(&p, &|a| {
+        a.replace(
+            "    ADDI r2, 3\n",
+            "    XOR r24, r23\n    ADDI r2, 3\n    XOR r24, r23\n",
+        )
+    });
+    refuted(&backend(&c, &aliased, "near: two spilled vars aliased into r23").expect("built"));
+    refuted(
+        &sim_backend::backend_words(&c, &aliased, "near: sim two spilled vars aliased into r23")
+            .expect("built"),
+    );
+}

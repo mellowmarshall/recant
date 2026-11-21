@@ -1,25 +1,23 @@
-//! The program with the data memory (#360): a function that touches
-//! arrays (`crate::memory`) is lifted as the scalar program on its words
-//! ([`crate::Lifted::module`]: the words loaded are inputs, the words
-//! stored results) wrapped in moves between the data memory and the
+//! The program with the data memory (#360, inlined #679): a function that
+//! touches arrays (`crate::memory`) is lifted as the scalar program on its
+//! words ([`crate::Lifted::module`]: the words loaded are inputs, the words
+//! stored results) wrapped inline in moves between the data memory and the
 //! store. Its `main` is
 //!
 //! ```text
-//! call load_words; C'; call store_words
+//! <load moves>; C'; <store moves>
 //! ```
 //!
-//! where `C'` is the scalar program's own statements, inline: a call
-//! would run them with the iteration budget of the caller's fuel less
-//! one (core.bend `exec`), so a loop's trip count would bound the fuel.
+//! with no helper procedures or calls:
 //!
-//! - `load_words` moves each touched word into its input variable: `x <=>
+//! - `<load moves>` moves each touched word into its input variable: `x <=>
 //!   m[a]` (EXCH) for a word the function stores, so `m[a]` is 0 for the
 //!   move back, and `x ^= m[a]` (MXOR, the memory unchanged) for a word it
 //!   only reads.
 //! - `C'` is the scalar program, the same statements as
-//!   [`crate::Lifted::program`]'s `main`: it has no memory instruction.
-//! - `store_words` moves each stored result word into its data word, `y
-//!   <=> m[a]` (EXCH into the 0 that `load_words` left), so the variable
+//!   [`crate::Lifted::program`]'s `main`: it has no constant-index move.
+//! - `<store moves>` moves each stored result word into its data word, `y
+//!   <=> m[a]` (EXCH into the 0 that the load move left), so the variable
 //!   is 0 again.
 //!
 //! So a forward run maps the store (the integer inputs, every other
@@ -47,13 +45,8 @@ use recant_syntax::check::MAIN;
 use recant_syntax::span::Span;
 
 /// The fuel the wrapped program needs: the scalar program's (the moves
-/// are calls of no loop, run with one unit less).
+/// are inline straight-line memory statements).
 pub const FUEL: u32 = crate::embed::FUEL;
-
-/// The procedure that moves the touched words into the store.
-pub const LOAD: &str = "load_words";
-/// The procedure that moves the stored words into the data memory.
-pub const STORE: &str = "store_words";
 
 /// A lifted function's program with the data memory.
 #[derive(Clone, Debug)]
@@ -68,8 +61,8 @@ pub struct Wrapped {
     pub outputs: Vec<usize>,
     /// The program as a core syntax tree.
     pub program: Program,
-    /// The program in R-MIR: `main` and the table `load_words`,
-    /// `store_words`.
+    /// The program in R-MIR: `main` alone, with the load and store moves
+    /// inlined around the scalar body.
     pub module: Module,
 }
 
@@ -126,7 +119,7 @@ pub fn wrap(l: &Lifted, memory: Memory) -> Result<Wrapped, String> {
         let op = if w.stored { MemOp::Exch } else { MemOp::Xor };
         load.push(mem(op, vars[*x], memory.address(w)));
     }
-    let save = memory
+    let save: Vec<Stmt> = memory
         .words
         .iter()
         .filter(|w| w.stored)
@@ -139,24 +132,15 @@ pub fn wrap(l: &Lifted, memory: Memory) -> Result<Wrapped, String> {
         .iter()
         .find(|p| p.name.text == MAIN)
         .ok_or("the scalar program has no main")?;
-    let proc = |n: &str, body: Vec<Stmt>| Procedure {
-        name: name(n),
-        body,
-        span: Span::default(),
-    };
-    let mut main = vec![stmt(StmtKind::Call(name(LOAD)))];
+    let mut main = load;
     main.extend(lifted.body.iter().cloned());
-    main.push(stmt(StmtKind::Call(name(STORE))));
+    main.extend(save);
     let program = Program {
         vars: l.program.vars.clone(),
-        procs: vec![
-            proc(LOAD, load),
-            proc(STORE, save),
-            Procedure {
-                body: main,
-                ..lifted.clone()
-            },
-        ],
+        procs: vec![Procedure {
+            body: main,
+            ..lifted.clone()
+        }],
         span: Span::default(),
     };
     let module = lower(&program).map_err(|d| format!("{d:?}"))?;

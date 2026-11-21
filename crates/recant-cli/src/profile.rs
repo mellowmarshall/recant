@@ -313,7 +313,15 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
             if !consumes(Oriented::of(i, Dir::Forward), cur) {
                 continue;
             }
-            if !matches!(i, Instr::Call { .. }) {
+            if matches!(
+                i,
+                Instr::Update { .. }
+                    | Instr::Swap { .. }
+                    | Instr::Mem {
+                        op: recant_mir::ir::MemOp::Xor,
+                        ..
+                    }
+            ) {
                 found.push((k, j, cur));
             }
             cur = match i {

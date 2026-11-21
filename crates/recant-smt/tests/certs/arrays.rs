@@ -11,12 +11,12 @@
 
 use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
-use recant_lift::wrap::{LOAD, STORE};
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
 use recant_syntax::ast::{ExprKind, MemOp, StmtKind};
+use recant_syntax::check::MAIN;
 
 /// The checker's reading and the lifted program of `path`.
 fn both(path: &str) -> (Func, Lifted) {
@@ -73,19 +73,28 @@ fn lifted_array_kernels_are_certified() {
     }
 }
 
-/// `l` with the moves of procedure `proc` changed by `change` (each
-/// statement's operator and address), the R-MIR lowered again: a lifter
-/// that wrote them so.
-fn moved(l: &Lifted, proc: &str, change: impl Fn(usize, &mut MemOp, &mut u32)) -> Lifted {
+/// `l` with the inline load-move prefix (`load == true`) or store-move suffix
+/// (`load == false`) of wrapped `main` changed by `change` (each statement's
+/// operator and address), the R-MIR lowered again: a lifter that wrote them so.
+fn moved(l: &Lifted, load: bool, change: impl Fn(usize, &mut MemOp, &mut u32)) -> Lifted {
     let mut l = l.clone();
     let w = l.memory.as_mut().expect("arrays");
+    let load_len = w.memory.words.len();
+    let save_len = w.memory.words.iter().filter(|x| x.stored).count();
     let p = w
         .program
         .procs
         .iter_mut()
-        .find(|p| p.name.text == proc)
-        .expect("proc");
-    for (k, s) in p.body.iter_mut().enumerate() {
+        .find(|p| p.name.text == MAIN)
+        .expect("main");
+    let slice = match load {
+        true => &mut p.body[..load_len],
+        false => {
+            let start = p.body.len() - save_len;
+            &mut p.body[start..]
+        }
+    };
+    for (k, s) in slice.iter_mut().enumerate() {
         if let StmtKind::Mem { op, e, .. } = &mut s.kind
             && let ExprKind::Lit(a) = &mut e.kind
         {
@@ -117,7 +126,7 @@ fn near_misses_of_the_moves_are_refuted() {
     let (f, l) = both("arrays::chacha20::rounds");
     refuted(
         &f,
-        &moved(&l, STORE, |_, op, _| *op = MemOp::Xor),
+        &moved(&l, false, |_, op, _| *op = MemOp::Xor),
         "store as MXOR",
     );
     let last = |a: &mut u32| {
@@ -127,12 +136,12 @@ fn near_misses_of_the_moves_are_refuted() {
     };
     refuted(
         &f,
-        &moved(&l, LOAD, |_, _, a| last(a)),
+        &moved(&l, true, |_, _, a| last(a)),
         "rounds load one past",
     );
     refuted(
         &f,
-        &moved(&l, STORE, |_, _, a| last(a)),
+        &moved(&l, false, |_, _, a| last(a)),
         "rounds store one past",
     );
     let (f, l) = both("arrays::mix");
@@ -141,18 +150,19 @@ fn near_misses_of_the_moves_are_refuted() {
             *a = 4;
         }
     };
-    refuted(&f, &moved(&l, STORE, past), "mix store one past");
+    refuted(&f, &moved(&l, false, past), "mix store one past");
     let wrong = |_: usize, _: &mut MemOp, a: &mut u32| {
         if *a == 7 {
             *a = 3;
         }
     };
-    refuted(&f, &moved(&l, LOAD, wrong), "mix load from the wrong array");
+    refuted(&f, &moved(&l, true, wrong), "mix load from the wrong array");
 }
 
 /// A layout or shape that is not the checker's is refused before any
 /// query: arrays swapped, a word's stored flag dropped, a module that is
-/// not the lowering of its syntax tree.
+/// not the lowering of its syntax tree, or a non-`Mem` statement in the
+/// move prefix.
 #[test]
 fn layouts_that_are_not_the_checkers_are_refused() {
     let (f, l) = both("arrays::mix");
@@ -164,15 +174,21 @@ fn layouts_that_are_not_the_checkers_are_refused() {
     let mut dropped = l.clone();
     dropped.memory.as_mut().expect("arrays").memory.words[0].stored = false;
     assert!(lift_mem::wrapper(&f, &dropped, "dropped").is_err());
-    let mut stale = moved(&l, LOAD, |_, op, _| *op = MemOp::Exch);
+    let mut stale = moved(&l, true, |_, op, _| *op = MemOp::Exch);
     stale.memory.as_mut().expect("arrays").module =
         l.memory.as_ref().expect("arrays").module.clone();
     assert!(lift_mem::wrapper(&f, &stale, "stale").is_err());
+    let mut bad_prefix = l.clone();
+    let bw = bad_prefix.memory.as_mut().expect("arrays");
+    bw.program.procs[0].body[0].kind = StmtKind::Skip;
+    bw.module = recant_mir::lower::lower(&bw.program).expect("lowers");
+    assert!(lift_mem::wrapper(&f, &bad_prefix, "bad_prefix").is_err());
 }
 
 /// The module the backend compiles, the wrapped program, is certified
-/// against its source: `lower-sim` of each procedure (`load_words`,
-/// `store_words` and `main`, with the scalar body inline) against
+/// against its source: `lower-sim` of `main` (with the load moves, scalar
+/// body, and store moves inline) against recant-syntax's core terms of the
+/// wrapped syntax tree, the data memory included.
 /// recant-syntax's core terms of the wrapped syntax tree, the data memory
 /// included.
 #[test]
@@ -220,14 +236,9 @@ fn the_wrapped_programs_are_certified_against_their_source() {
 }
 
 /// The table kernels of #361 (`tests/certs/tables.rs`) in the `lower-sim`
-/// check above, each procedure's rlimit ceiling: the measured rlimit on an
-/// empty cache times 1.25, rounded up to two significant digits
-/// (measured 73, 73, 6,544; 2,341, 225, 67,111).
-const TABLE_RLIMITS: [(&str, &str, u64); 6] = [
-    ("arrays::lookup", LOAD, 92),
-    ("arrays::lookup", STORE, 92),
-    ("arrays::lookup", "main", 8_200),
-    ("arrays::crc32::update_block", LOAD, 3_000),
-    ("arrays::crc32::update_block", STORE, 290),
-    ("arrays::crc32::update_block", "main", 84_000),
+/// check above, `main`'s rlimit ceiling (load and store moves are inlined
+/// into `main`, #679).
+const TABLE_RLIMITS: [(&str, &str, u64); 2] = [
+    ("arrays::lookup", MAIN, 8_200),
+    ("arrays::crc32::update_block", MAIN, 90_000),
 ];

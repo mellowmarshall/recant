@@ -77,24 +77,38 @@ fn the_kernel_builds_its_backend_certificates() {
     }
     let bytes: Vec<usize> = a.iter().map(|c| c.query.len()).collect();
     println!("{KERNEL}: query bytes {bytes:?}");
-    // the 59 frame variables (21 have a register), after main's second call
-    let returned = (0..80)
-        .filter(|i| {
-            let live = format!("(=> c0_b0_c1_ok (= c0_b0_c1_p{i} (_ bv0 2)))");
-            a[0].query.contains(&live)
-        })
-        .count();
-    assert_eq!(returned, 59);
     let (m, p) = kernel();
+    assert!(m.procs.is_empty(), "inlined wrap has no helper procedures");
     let c = wf::check(&m).expect("checked");
     let f = backward_fallbacks(&c, &p).expect("built");
     let n = [f.spans, f.paths, f.links, f.transfers, f.exchs];
     assert_eq!(n, [0; 5]);
-    // #676: with intra-block spill caching unlocked across resident statements,
-    // all 32 previously guarded spans on arrays::huffman::count_lengths stay
-    // cached across their memory accesses and upgrade to pure backward-stop
-    // lemmas (guarded: 32 -> 0, stopped: 138 -> 170).
-    assert_eq!((f.taken, f.guarded, f.stopped), (130, 0, 170));
+    // #676 / #679: intra-block spill caching with inlined load/store moves
+    // (dropping the two wrapper calls reduces taken spans 130 -> 120).
+    assert_eq!((f.taken, f.guarded, f.stopped), (120, 0, 170));
+}
+
+/// A spilled module with a call puts every frame variable's park flag in the
+/// callee's exit relation (`sim_state::returned`, #449).
+#[test]
+fn a_spilled_call_puts_frame_flags_in_the_exit_relation() {
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let src = format!(
+        "{}\n\nprocedure helper\n  v29 <=> m[0]\n\nprocedure main\n  call helper\n",
+        vars.join(" ")
+    );
+    let m = parsed(&src);
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem(&c, 1).expect("compiles");
+    let cert = backend_words(&c, &p, "spilled call").expect("built");
+    // 30 variables: 21 resident registers, 9 frame variables.
+    let returned = (0..30)
+        .filter(|i| {
+            let live = format!("(=> c0_b0_c0_ok (= c0_b0_c0_p{i} (_ bv0 2)))");
+            cert.query.contains(&live)
+        })
+        .count();
+    assert_eq!(returned, 9);
 }
 
 /// `backend-sim`, `backend-back-sim` and the backward form prove the

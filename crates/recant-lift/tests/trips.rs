@@ -22,7 +22,7 @@ use recant_mir::wf;
 const ROUNDS: &str = "kernels::chacha20::rounds";
 
 /// `main`'s worst case under the contract: energy.lock's second column.
-const UNDER: Events = Events([2008, 0, 1328, 0, 32, 45]);
+const UNDER: Events = Events([2008, 0, 1328, 0, 32, 41]);
 
 fn lift(text: &str, name: &str) -> Lifted {
     recant_lift::lift(text, name).unwrap_or_else(|e| panic!("{name}: {e}"))

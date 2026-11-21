@@ -18,12 +18,12 @@ mod locals_mutants;
 use crate::support::{demangled, ir, prove, z3};
 use locals_mutants::line_mutants;
 use recant_lift::Lifted;
-use recant_lift::wrap::LOAD;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func, Term};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
 use recant_syntax::ast::{ExprKind, StmtKind};
+use recant_syntax::check::MAIN;
 use std::path::Path;
 
 /// The IR of the crate of `path`.
@@ -114,7 +114,7 @@ fn the_checker_reads_each_copy_and_builds_its_certificates() {
         );
         let lm = &l.memory.as_ref().expect("arrays").memory;
         assert_eq!(lm.msize(), m.msize, "{path}");
-        assert_eq!(certificates(&f, &l, path).len(), 9, "{path}");
+        assert_eq!(certificates(&f, &l, path).len(), 7, "{path}");
     }
 }
 
@@ -299,13 +299,14 @@ fn wrong_moves_are_refuted() {
     }
     let mut moved = l.clone();
     let w = moved.memory.as_mut().expect("arrays");
+    let load_len = w.memory.words.len();
     let p = w
         .program
         .procs
         .iter_mut()
-        .find(|p| p.name.text == LOAD)
-        .expect("load_words");
-    for s in &mut p.body {
+        .find(|p| p.name.text == MAIN)
+        .expect("main");
+    for s in &mut p.body[..load_len] {
         if let StmtKind::Mem { e, .. } = &mut s.kind
             && let ExprKind::Lit(a) = &mut e.kind
             && *a == 0

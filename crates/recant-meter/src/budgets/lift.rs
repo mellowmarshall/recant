@@ -56,8 +56,8 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "fft_quarter_cos_q15_lifts_and_matches_native_forward_and_backward",
         &[
-            (Emu, 1_300),
-            (Interp, 280),
+            (Emu, 650),
+            (Interp, 120),
             (Compile, 68),
             (Lift, 5),
             (LiftIr, 130_000),
@@ -130,7 +130,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_pid_round_sat_and_fft_quarter_cos_q15_full_sweep",
         &[
             (Emu, 15_000),
-            (Interp, 55_000),
+            (Interp, 24_000),
             (Compile, 370),
             (Lift, 50),
             (LiftIr, 1_200_000),

@@ -459,24 +459,26 @@ one the claim's verdict is read from keeps its query text. Before, the
   a load at a poison index is a precondition of that reading) and the
   bound lemma (the index, unless poison, is below the words left, proved
   on the index's defining instruction); and the wrapped
-  program `call load_words; <the scalar main>; call store_words`
-  (`Lifted::memory`). Checked without the solver: the lifter's layout and
-  words are the checker's, the wrapped `main` has that shape over the
-  scalar `main`'s very statements, and both modules are the lowering of
-  their syntax trees. The query, on R-MIR's encoding with the data memory
-  (`encode_machine`, `msize` the layout's): from the integer inputs and
-  any memory `M` (touched words below `2^w`, `pre_word_<k>`; and, for a
-  narrow array read at a run-time index, every word of it below `2^w`,
-  `pre_narrow_<array>`, the precondition `lift` and `lift-sim` assume),
-  `load_words` ends with each word's input variable (the checker's) at
-  `M[a_k]` and each stored word's data word 0, nothing else changed; from
-  the end the scalar contract gives (results `r_j` free), `store_words`
-  ends with each stored `r_j` at its data word and its output variable
-  0, nothing else changed. A store lifted as MXOR, an index one past an
-  array and a load from the wrong array are refuted
-  (`tests/certs/arrays.rs`). The wrapped module, which the backend
-  compiles, is certified against its own syntax tree by `lower-sim`
-  (every procedure, the data memory included). The reading's refusals
+  program `<load moves>; <the scalar main>; <store moves>` inline in
+  `main` (`Lifted::memory`, #679). Checked without the solver: the lifter's
+  layout and words are the checker's, the wrapped program has `main` alone
+  with that shape over the scalar `main`'s very statements (pure `Mem`
+  prefix and suffix of the checker's load and store counts), and both
+  modules are the lowering of their syntax trees. The query, on R-MIR's
+  encoding with the data memory (`encode_machine`, `msize` the layout's,
+  encoding the lowered load and store move slices modularly): from the
+  integer inputs and any memory `M` (touched words below `2^w`,
+  `pre_word_<k>`; and, for a narrow array read at a run-time index, every
+  word of it below `2^w`, `pre_narrow_<array>`, the precondition `lift`
+  and `lift-sim` assume), the load moves end with each word's input
+  variable (the checker's) at `M[a_k]` and each stored word's data word
+  0, nothing else changed; from the end the scalar contract gives
+  (results `r_j` free), the store moves end with each stored `r_j` at its
+  data word and its output variable 0, nothing else changed. A store
+  lifted as MXOR, an index one past an array and a load from the wrong
+  array are refuted (`tests/certs/arrays.rs`). The wrapped module, which
+  the backend compiles, is certified against its own syntax tree by
+  `lower-sim` (`main`, the data memory included). The reading's refusals
   are tested on hand-written IR (`tests/certs/mem_reader.rs`): a load
   after its store, a word loaded twice, a store in a block that branches
   or panics (a panic block's store is never carried into a return), two

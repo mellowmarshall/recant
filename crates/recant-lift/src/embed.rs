@@ -14,6 +14,7 @@ use crate::consume::Contract;
 use crate::error::Error;
 use crate::llvm::Function;
 use crate::position::Positions;
+use crate::pure::fresh_update_op;
 use crate::relation::Header;
 use crate::unroll::{self, Unrolled};
 use crate::walk::{Role, Walk, ident, update};
@@ -394,16 +395,16 @@ fn build(
                 written.and_then(|m| j.checked_sub(n).and_then(|j| crate::store::copy(m, j, o)));
             let s = match copy {
                 Some(s) => s,
-                None => update(
-                    UpdateOp::Xor,
-                    o,
-                    ret.next().ok_or_else(|| {
+                None => {
+                    let expr = ret.next().ok_or_else(|| {
                         (
                             Error::Internal("fewer return operands than results".into()),
                             None,
                         )
-                    })?,
-                ),
+                    })?;
+                    let op = fresh_update_op(&expr);
+                    update(op, o, expr)
+                }
             };
             body.push(w.at.place(s, w.ret_line));
         }

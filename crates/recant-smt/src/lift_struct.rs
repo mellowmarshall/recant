@@ -13,10 +13,10 @@
 //! updates in place. `lift_struct_region`: the walk of the control
 //! flow (branches, in-place loops, unrolled iterations' marks, the return).
 //!
-//! **What it checks.** The program is one procedure, `C; out ^= r;
-//! inv(C)`, with `inv` core.bend's (written here again, apart from the
-//! lifter). `C` is walked in step with the function's control flow from
-//! the entry:
+//! **What it checks.** The program is one procedure, `C; out op= r;
+//! inv(C)` (`op` is `^` or `+` on each zero output word), with `inv`
+//! core.bend's (written here again, apart from the lifter). `C` is walked
+//! in step with the function's control flow from the entry:
 //! - each instruction (`llvm.assume` aside, a precondition of the
 //!   reading) is matched to its rule; the rule the lifter cites must be
 //!   that rule; its statement must be exactly the rule's template on the
@@ -177,7 +177,36 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
             }
             // a written array's result words from its shadow
             let copies = crate::lift_store::copies(f, outs, &ret)?;
-            if body.get(at..at + k) != Some(&copies[..]) {
+            let got_copies = body
+                .get(at..at + k)
+                .ok_or("the copies of the result words into the outputs are not there")?;
+            let copy_matches = |got: &Stmt, want: &Stmt| -> bool {
+                if got == want {
+                    return true;
+                }
+                let (
+                    StmtKind::Update {
+                        op: recant_syntax::ast::UpdateOp::Add,
+                        x: gx,
+                        e: ge,
+                    },
+                    StmtKind::Update {
+                        op: recant_syntax::ast::UpdateOp::Xor,
+                        x: wx,
+                        e: we,
+                    },
+                ) = (&got.kind, &want.kind)
+                else {
+                    return false;
+                };
+                gx == wx && ge == we
+            };
+            if got_copies.len() != copies.len()
+                || !got_copies
+                    .iter()
+                    .zip(&copies)
+                    .all(|(g, w)| copy_matches(g, w))
+            {
                 return Err("the copies of the result words into the outputs are not there".into());
             }
             if body[at + k..] != inv(c)?[..] {

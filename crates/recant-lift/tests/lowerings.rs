@@ -249,9 +249,13 @@ fn ctpop_cmp_lowerings_and_fusions_agree_with_the_reference() {
             );
             let l = recant_lift::lift(&ir, "f").expect("lifts");
             assert_eq!((l.rules["p"], l.rules["q"]), (rule, rule));
-            assert!(!l.values.contains_key("p") && l.values.contains_key("q"));
+            assert!(
+                !l.values.contains_key("p")
+                    && l.values.contains_key("q")
+                    && !l.values.contains_key("out")
+            );
             assert_eq!(l.roles[0], recant_lift::walk::Role::Value);
-            assert_eq!(l.stats.compute, 2);
+            assert_eq!(l.stats.compute, 1);
             assert_eq!(
                 l.program.procs[0].body[0].span,
                 recant_lift::position::Positions::of(&ir).line(5),
@@ -339,6 +343,11 @@ fn ctpop_cmp_lowerings_and_fusions_agree_with_the_reference() {
         let l = recant_lift::lift(&ir, "f").unwrap_or_else(|e| panic!("{tag}: {e}"));
         assert_ne!(l.rules["p"], "ctpop.eq1", "{tag}");
         assert_ne!(l.rules["p"], "ctpop.ult2", "{tag}");
-        assert!(l.values.contains_key("p"), "{tag}");
+        if tag == "other lhs" {
+            // `%p` is dead (0 uses) and folds away cleanly (#672)
+            assert!(!l.values.contains_key("p"), "{tag}");
+        } else {
+            assert!(l.values.contains_key("p"), "{tag}");
+        }
     }
 }

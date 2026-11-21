@@ -223,11 +223,85 @@ pub(crate) fn sext(v: &str, a: Operand) -> Option<Vec<Inst>> {
 }
 
 /// `mul i64 a, b`: the low 64 bits of the product are the 64-bit product
-/// of the low words, `p = a.lo * b.lo` (from the four products of their
+/// of the low words, `p = a.lo * b.lo` (from the products of their
 /// 16-bit halves, each below `2^32`), plus `(a.hi * b.lo + a.lo * b.hi)
-/// << 32`.
+/// << 32`. Constant operands specialize cleanly (#672): `0` and `1` freeze
+/// directly, `2..=0xffff` uses a 12-instruction 3-multiply form (since
+/// `(a0*k >> 16) + a1*k <= 0xfffe_ffff < 2^32`), and larger constants plug
+/// their halfwords directly as literals.
 pub(crate) fn mul(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
     let mut g = G::new(v);
+    if let (Wide::Const(x), Wide::Const(y)) = (a, b) {
+        let p = x.wrapping_mul(*y);
+        g.push("lo", 32, 32, Op::Freeze(Operand::Const(p as u32)));
+        g.push("hi", 32, 32, Op::Freeze(Operand::Const((p >> 32) as u32)));
+        return g.done();
+    }
+    let (var, konst) = match (a, b) {
+        (Wide::Const(k), x) | (x, Wide::Const(k)) => (x, Some(*k)),
+        _ => (a, None),
+    };
+    if let Some(k) = konst {
+        if k == 0 {
+            g.push("lo", 32, 32, Op::Freeze(Operand::Const(0)));
+            g.push("hi", 32, 32, Op::Freeze(Operand::Const(0)));
+            return g.done();
+        }
+        if k == 1 {
+            g.push("lo", 32, 32, Op::Freeze(var.lo()));
+            g.push("hi", 32, 32, Op::Freeze(var.hi()));
+            return g.done();
+        }
+        if k <= 0xffff {
+            let c = Operand::Const(k as u32);
+            g.bin("t1", Bin::And, var.lo(), HALF);
+            g.bin("t2", Bin::Lshr, var.lo(), SIXTEEN);
+            g.bin("t3", Bin::Mul, g.l("t1"), c.clone());
+            g.bin("t4", Bin::Mul, g.l("t2"), c.clone());
+            g.bin("t5", Bin::Lshr, g.l("t3"), SIXTEEN);
+            g.bin("t6", Bin::Add, g.l("t4"), g.l("t5"));
+            g.bin("t7", Bin::Shl, g.l("t6"), SIXTEEN);
+            g.bin("t8", Bin::And, g.l("t3"), HALF);
+            g.bin("lo", Bin::Or, g.l("t7"), g.l("t8"));
+            g.bin("t9", Bin::Lshr, g.l("t6"), SIXTEEN);
+            g.bin("t10", Bin::Mul, var.hi(), c);
+            g.bin("hi", Bin::Add, g.l("t9"), g.l("t10"));
+            return g.done();
+        }
+        let klo = k as u32;
+        let khi = (k >> 32) as u32;
+        let b0 = Operand::Const(klo & 0xffff);
+        let b1 = Operand::Const(klo >> 16);
+        g.bin("t1", Bin::And, var.lo(), HALF);
+        g.bin("t2", Bin::Lshr, var.lo(), SIXTEEN);
+        g.bin("t5", Bin::Mul, g.l("t1"), b0.clone());
+        g.bin("t6", Bin::Mul, g.l("t1"), b1.clone());
+        g.bin("t7", Bin::Mul, g.l("t2"), b0);
+        g.bin("t8", Bin::Mul, g.l("t2"), b1);
+        g.bin("t9", Bin::Lshr, g.l("t5"), SIXTEEN);
+        g.bin("t10", Bin::And, g.l("t6"), HALF);
+        g.bin("t11", Bin::And, g.l("t7"), HALF);
+        g.bin("t12", Bin::Add, g.l("t9"), g.l("t10"));
+        g.bin("t13", Bin::Add, g.l("t12"), g.l("t11"));
+        g.bin("t14", Bin::Shl, g.l("t13"), SIXTEEN);
+        g.bin("t15", Bin::And, g.l("t5"), HALF);
+        g.bin("lo", Bin::Or, g.l("t14"), g.l("t15"));
+        g.bin("t16", Bin::Lshr, g.l("t6"), SIXTEEN);
+        g.bin("t17", Bin::Lshr, g.l("t7"), SIXTEEN);
+        g.bin("t18", Bin::Lshr, g.l("t13"), SIXTEEN);
+        g.bin("t19", Bin::Add, g.l("t8"), g.l("t16"));
+        g.bin("t20", Bin::Add, g.l("t19"), g.l("t17"));
+        g.bin("t21", Bin::Add, g.l("t20"), g.l("t18"));
+        g.bin("t22", Bin::Mul, var.hi(), Operand::Const(klo));
+        if khi == 0 {
+            g.bin("hi", Bin::Add, g.l("t21"), g.l("t22"));
+        } else {
+            g.bin("t23", Bin::Mul, var.lo(), Operand::Const(khi));
+            g.bin("t24", Bin::Add, g.l("t21"), g.l("t22"));
+            g.bin("hi", Bin::Add, g.l("t24"), g.l("t23"));
+        }
+        return g.done();
+    }
     g.bin("t1", Bin::And, a.lo(), HALF);
     g.bin("t2", Bin::Lshr, a.lo(), SIXTEEN);
     g.bin("t3", Bin::And, b.lo(), HALF);

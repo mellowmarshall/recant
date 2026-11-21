@@ -97,7 +97,7 @@ fn round_sat_runs_on_the_interpreter_and_the_emulator() {
         let st = &l.stats;
         assert_eq!(
             (st.compute, st.ancillas, st.rmir_instructions),
-            (11, 9, 23),
+            (9, 9, 19),
             "{path}"
         );
         let c = recant_backend::compile(&l.checked().expect("checked")).expect("compiles");
@@ -124,7 +124,7 @@ fn round_sat_runs_on_the_interpreter_and_the_emulator() {
 }
 
 /// The PISA-T static words of each real program (and its forward steps).
-const TWO64_WORDS: usize = 256;
+const TWO64_WORDS: usize = 248;
 
 /// Each program on core.bend's `exec` (Bend 2): from each start forward
 /// (then backward from its outcome) and backward from the golden end, the

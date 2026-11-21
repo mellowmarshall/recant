@@ -117,23 +117,23 @@ fn parts_are_the_claim(cert: &Certificate, terms: &[String]) -> usize {
 }
 
 /// The parts of both whole runs of both copies are their claims (module
-/// doc): `lift` 26 parts, `invert` 48 parts in 4 cases (192, since #656);
+/// doc): `lift` 23 parts, `invert` 42 parts in 4 cases (168, since #672);
 /// each case term is a branch guard on every path of its run. Light: 0.2 s.
 #[test]
 fn the_parts_of_the_whole_runs_are_their_claims() {
     for path in PATHS {
         let l = lift(ir::ir_host(), path);
-        assert_eq!(parts_are_the_claim(&l, &[]), 26, "{path}: lift");
+        assert_eq!(parts_are_the_claim(&l, &[]), 23, "{path}: lift");
         let (inv, cases) = invert(path);
         // the first branch guard of each direction's first run: the
         // forward run's, then (after both runs of the first direction)
         // the backward run's
-        assert_eq!(cases, ["g1", "g211"], "{path}: one case per direction");
+        assert_eq!(cases, ["g1", "g187"], "{path}: one case per direction");
         for t in &cases {
             let guard = format!("(define-fun {t} () Bool (and true ");
             assert!(inv.query.contains(&guard), "{path}: {t} is not a guard");
         }
-        assert_eq!(parts_are_the_claim(&inv, &cases), 192, "{path}: invert");
+        assert_eq!(parts_are_the_claim(&inv, &cases), 168, "{path}: invert");
     }
 }
 
@@ -152,7 +152,7 @@ const MAINS_INVERT: [(&str, &str, usize); 3] = [
     ),
     (
         "kernels::ops_signed",
-        "09a757f221d6cff2b7e652383861f27226aaa933e509e24f96bdda53c901decc",
+        "e50587f98d129caddfebd6238df900bbe44a484da1123ccb23ce5fdaf2295ad8",
         2,
     ),
     (
@@ -204,7 +204,7 @@ fn a_case_that_is_not_one_term_is_refused() {
     }
     for good in ["g3", "(not (= p0 p1))"] {
         let parts = Parts::by_cases(&l, &[good.to_string()]).expect(good);
-        assert_eq!(parts.claims().len(), 52, "{good}");
+        assert_eq!(parts.claims().len(), 46, "{good}");
     }
 }
 
@@ -272,7 +272,7 @@ fn the_whole_runs_prove_by_parts_and_their_near_misses_are_refuted() {
 
 /// With Z3: an undecided case leaves the claim undecided, named by its
 /// part and its case (#500 review): the product's `invert` by its parts in
-/// cases (1 premise + 192 cases since #656) at rlimit 1,000 (1,000,000 and
+/// cases (1 premise + 168 cases since #672) at rlimit 1,000 (1,000,000 and
 /// even 10,000 now prove every case since #656), in a cache of its own
 /// (removed after). Every check is decided.
 #[test]
@@ -284,24 +284,24 @@ fn an_undecided_case_leaves_the_claim_undecided() {
     let got = cert_split::prove_by_cases_in(&z3(), &cache, &inv, &cases, 1_000);
     std::fs::remove_dir_all(&dir).expect("the cache removed");
     let (v, checks) = got.expect("decided");
-    assert_eq!(checks.len(), 193, "the premises and every case decided");
+    assert_eq!(checks.len(), 169, "the premises and every case decided");
     let Outcome::Unknown(why) = &v.outcome else {
         panic!("{:?}", v.outcome);
     };
     assert!(why.starts_with("part 3 case 0: "), "{why}");
 }
 
-/// Whole-run single-query behavior of the `kernels::quant` copy: since #656
-/// shrank `lift` from 57 to 26 parts, `lift` now proves as a single query at
-/// the attempt limit, while `invert` remains undecided as one query and must
-/// still run by parts in cases (`BY_PARTS`).
+/// Whole-run single-query behavior of the `kernels::quant` copy: as one
+/// monolithic query at the attempt limit, both `lift` (23 parts since #672)
+/// and `invert` (168 cases) are undecided, so both still run by parts
+/// (`BY_PARTS`).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh (whole-run single-query check)"]
 fn whole_run_single_query_behavior() {
     let z3 = z3();
     let one = |c: &Certificate| cert::prove(&z3, c).expect("z3").outcome;
     let v = one(&lift(ir::ir_host(), PATHS[0]));
-    assert_eq!(v, Outcome::Proved, "lift: {v:?}");
+    assert!(matches!(v, Outcome::Unknown(_)), "lift: {v:?}");
     let v = one(&invert(PATHS[0]).0);
     assert!(matches!(v, Outcome::Unknown(_)), "invert: {v:?}");
 }

@@ -140,6 +140,332 @@ pub fn lemmas() -> Vec<Certificate> {
     ]
 }
 
+/// General lemmas of the plan for a constant 16-bit multiplier `2 <= k <= 0xffff`
+/// (`mul_u16`): `exact`, `bound16`, `halves_u16`, `words_lo`, `low`, plus `comm`
+/// when the constant is the left operand.
+pub fn lemmas_u16(const_is_lhs: bool) -> Vec<Certificate> {
+    let z = |a: &str| zext(32, a);
+    let m = |a: &str, b: &str| app("bvmul", &[a, b]);
+    let small = |a: &str| app("bvult", &[a, &lit(32, K16)]);
+    let w32 = [("x", 32), ("y", 32)];
+    let exact = app(
+        "=>",
+        &[
+            &and(&[small("x"), small("y")]),
+            &eq(&z(&m("x", "y")), &m(&z("x"), &z("y"))),
+        ],
+    );
+    let bound16 = app(
+        "=>",
+        &[
+            &and(&[small("x"), small("y")]),
+            &app("bvule", &[&m("x", "y"), &lit(32, 0xfffe_0001)]),
+        ],
+    );
+    let halves_u16 = eq(
+        &m(&sum(&[&scaled("x1", K16), "x0"]), "y"),
+        &sum(&[&m("x0", "y"), &scaled(&m("x1", "y"), K16)]),
+    );
+    let words_lo = eq(
+        &m(&sum(&[&scaled("xh", K32), "xl"]), "yl"),
+        &sum(&[&m("xl", "yl"), &scaled(&m("xh", "yl"), K32)]),
+    );
+    let low = eq(&extract(31, 0, &m(&z("x"), &z("y"))), &m("x", "y"));
+    let mut out = vec![
+        general(
+            "exact",
+            "a product of two words below 2^16 is exact in 32 bits",
+            &w32,
+            &exact,
+        ),
+        general(
+            "bound16",
+            "a product of two words below 2^16 is at most (2^16 - 1)^2",
+            &w32,
+            &bound16,
+        ),
+        general(
+            "halves_u16",
+            "a 64-bit product with one operand split at 16 bits",
+            &[("x1", 64), ("x0", 64), ("y", 64)],
+            &halves_u16,
+        ),
+        general(
+            "words_lo",
+            "a 64-bit product with a 32-bit right operand",
+            &[("xh", 64), ("xl", 64), ("yl", 64)],
+            &words_lo,
+        ),
+        general(
+            "low",
+            "the low word of a product of zero-extended words",
+            &w32,
+            &low,
+        ),
+    ];
+    if const_is_lhs {
+        out.push(general(
+            "comm",
+            "64-bit multiplication is commutative",
+            &[("x", 64), ("y", 64)],
+            &eq(&m("x", "y"), &m("y", "x")),
+        ));
+    }
+    out
+}
+
+/// The two 32-bit result words `(lo, hi)` of the constant-multiplier wide
+/// `mul` group on 32-bit operand words `(al, ah)` and `(bl, bh)` (`bh = None`
+/// when the high 32 bits of the constant are 0). Shared between the general
+/// lemma [`wide_mul_lemma`] and its ground instance [`instances_const`] so
+/// every constant `k > 0xffff` (including `b0 == b1` such as `u64::MAX`)
+/// instantiates one constant-free lemma proved once by Z3.
+fn wide_mul_exprs(al: &str, ah: &str, bl: &str, bh: Option<&str>) -> (String, String) {
+    let half = lit(32, 0xffff);
+    let s16 = lit(32, 16);
+    let t1 = app("bvand", &[al, &half]);
+    let t2 = app("bvlshr", &[al, &s16]);
+    let b0 = app("bvand", &[bl, &half]);
+    let b1 = app("bvlshr", &[bl, &s16]);
+    let t5 = mul(32, &t1, &b0);
+    let t6 = mul(32, &t1, &b1);
+    let t7 = mul(32, &t2, &b0);
+    let t8 = mul(32, &t2, &b1);
+    let t9 = app("bvlshr", &[&t5, &s16]);
+    let t10 = app("bvand", &[&t6, &half]);
+    let t11 = app("bvand", &[&t7, &half]);
+    let t12 = app("bvadd", &[&t9, &t10]);
+    let t13 = app("bvadd", &[&t12, &t11]);
+    let t14 = app("bvshl", &[&t13, &s16]);
+    let t15 = app("bvand", &[&t5, &half]);
+    let lo = app("bvor", &[&t14, &t15]);
+    let t16 = app("bvlshr", &[&t6, &s16]);
+    let t17 = app("bvlshr", &[&t7, &s16]);
+    let t18 = app("bvlshr", &[&t13, &s16]);
+    let t19 = app("bvadd", &[&t8, &t16]);
+    let t20 = app("bvadd", &[&t19, &t17]);
+    let t21 = app("bvadd", &[&t20, &t18]);
+    let t22 = mul(32, ah, bl);
+    let hi = match bh {
+        None => app("bvadd", &[&t21, &t22]),
+        Some(bh) => {
+            let t23 = mul(32, al, bh);
+            let t24 = app("bvadd", &[&t21, &t22]);
+            app("bvadd", &[&t24, &t23])
+        }
+    };
+    (lo, hi)
+}
+
+/// Constant-free general lemma for [`wide_mul_exprs`] over free 32-bit words
+/// `(al, ah, bl)` (and `bh` when `!khi_zero`), proved once under
+/// `abstract_products` from the four algebraic plan lemmas.
+fn wide_mul_lemma(khi_zero: bool) -> Certificate {
+    let mut s = Script::new();
+    let tag = if khi_zero { "wide_lo" } else { "wide" };
+    s.comment(&format!(
+        "recant-smt lift-rule lemma (two-word product plan): {tag}\nclaim: the wide two-word product group matches 64-bit multiplication"
+    ));
+    let al = s.declare("al", Sort::Bv(32));
+    let ah = s.declare("ah", Sort::Bv(32));
+    let bl = s.declare("bl", Sort::Bv(32));
+    let bh = (!khi_zero).then(|| s.declare("bh", Sort::Bv(32)));
+    let half = lit(32, 0xffff);
+    let s16 = lit(32, 16);
+    let t1 = s.define("t1", Sort::Bv(32), &app("bvand", &[&al, &half]));
+    let t2 = s.define("t2", Sort::Bv(32), &app("bvlshr", &[&al, &s16]));
+    let b0 = s.define("b0", Sort::Bv(32), &app("bvand", &[&bl, &half]));
+    let b1 = s.define("b1", Sort::Bv(32), &app("bvlshr", &[&bl, &s16]));
+    let t5 = s.define("t5", Sort::Bv(32), &mul(32, &t1, &b0));
+    let t6 = s.define("t6", Sort::Bv(32), &mul(32, &t1, &b1));
+    let t7 = s.define("t7", Sort::Bv(32), &mul(32, &t2, &b0));
+    let t8 = s.define("t8", Sort::Bv(32), &mul(32, &t2, &b1));
+    let t22 = s.define("t22", Sort::Bv(32), &mul(32, &ah, &bl));
+    let t23 = bh
+        .as_ref()
+        .map(|bh| s.define("t23", Sort::Bv(32), &mul(32, &al, bh)));
+    let z = |a: &str| zext(32, a);
+    let m = |a: &str, b: &str| mul(64, a, b);
+    for (name, p, x, y) in [
+        ("t5", &t5, &t1, &b0),
+        ("t6", &t6, &t1, &b1),
+        ("t7", &t7, &t2, &b0),
+        ("t8", &t8, &t2, &b1),
+    ] {
+        let small = and(&[
+            app("bvult", &[x, &lit(32, K16)]),
+            app("bvult", &[y, &lit(32, K16)]),
+        ]);
+        let exact = eq(&z(p), &m(&z(x), &z(y)));
+        s.assert_named(&format!("plan_exact_{name}"), &app("=>", &[&small, &exact]));
+    }
+    let (a0, a1, y0, y1) = (z(&t1), z(&t2), z(&b0), z(&b1));
+    let halves = eq(
+        &m(
+            &sum(&[&scaled(&a1, K16), &a0]),
+            &sum(&[&scaled(&y1, K16), &y0]),
+        ),
+        &sum(&[
+            &m(&a0, &y0),
+            &scaled(&sum(&[&m(&a0, &y1), &m(&a1, &y0)]), K16),
+            &scaled(&m(&a1, &y1), K32),
+        ]),
+    );
+    s.assert_named("plan_halves", &halves);
+    let (xl, xh, yl) = (z(&al), z(&ah), z(&bl));
+    let full_a = sum(&[&scaled(&xh, K32), &xl]);
+    let full_b = match &bh {
+        None => yl.clone(),
+        Some(bh) => sum(&[&scaled(&z(bh), K32), &yl]),
+    };
+    if let Some(bh) = &bh {
+        let yh = z(bh);
+        let words = eq(
+            &m(&full_a, &full_b),
+            &sum(&[
+                &m(&xl, &yl),
+                &scaled(&sum(&[&m(&xh, &yl), &m(&xl, &yh)]), K32),
+            ]),
+        );
+        s.assert_named("plan_words", &words);
+        s.assert_named("plan_low_t22", &eq(&extract(31, 0, &m(&xh, &yl)), &t22));
+        s.assert_named(
+            "plan_low_t23",
+            &eq(&extract(31, 0, &m(&xl, &yh)), t23.as_ref().expect("t23")),
+        );
+    } else {
+        let words = eq(
+            &m(&full_a, &yl),
+            &sum(&[&m(&xl, &yl), &scaled(&m(&xh, &yl), K32)]),
+        );
+        s.assert_named("plan_words_lo", &words);
+        s.assert_named("plan_low_t22", &eq(&extract(31, 0, &m(&xh, &yl)), &t22));
+    }
+    let (lo, hi) = wide_mul_exprs(&al, &ah, &bl, bh.as_deref());
+    let prod = m(&full_a, &full_b);
+    let claim = and(&[
+        eq(&lo, &extract(31, 0, &prod)),
+        eq(&hi, &extract(63, 32, &prod)),
+    ]);
+    let premises = s.clone();
+    s.assert_named("plan_differs", &not(&claim));
+    let mut sub = lemmas();
+    if khi_zero {
+        let mb = |a: &str, b: &str| app("bvmul", &[a, b]);
+        let words_lo = eq(
+            &mb(&sum(&[&scaled("xh", K32), "xl"]), "yl"),
+            &sum(&[&mb("xl", "yl"), &scaled(&mb("xh", "yl"), K32)]),
+        );
+        sub[2] = general(
+            "words_lo",
+            "a 64-bit product with a 32-bit right operand",
+            &[("xh", 64), ("xl", 64), ("yl", 64)],
+            &words_lo,
+        );
+    }
+    let mut inputs = vec![al, ah, bl];
+    if let Some(bh) = bh {
+        inputs.push(bh);
+    }
+    Certificate {
+        claim: Claim::LiftRule,
+        name: format!("lift-rule two-word mul plan {tag}"),
+        query: two_checks(&premises, &s),
+        inputs,
+        lemmas: sub,
+        refine: None,
+    }
+}
+
+/// General lemmas of the plan for a constant multiplier `k > 0xffff`.
+pub fn lemmas_const(khi_zero: bool, const_is_lhs: bool) -> Vec<Certificate> {
+    let mut out = vec![wide_mul_lemma(khi_zero)];
+    if const_is_lhs {
+        let m = |a: &str, b: &str| app("bvmul", &[a, b]);
+        out.push(general(
+            "comm",
+            "64-bit multiplication is commutative",
+            &[("x", 64), ("y", 64)],
+            &eq(&m("x", "y"), &m("y", "x")),
+        ));
+    }
+    out
+}
+
+/// Plan instances for the 12-instruction `mul_u16` group (`2 <= k <= 0xffff`).
+pub fn instances_u16(
+    s: &mut Script,
+    v: (&str, &str),
+    k: u64,
+    const_is_lhs: bool,
+    t: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<(), String> {
+    let z = |a: &str| zext(32, a);
+    let m = |a: &str, b: &str| mul(64, a, b);
+    let c32 = lit(32, k);
+    let c64 = z(&c32);
+    for (p, a) in [("t3", "t1"), ("t4", "t2")] {
+        let ta = t(a)?;
+        let tp = t(p)?;
+        let small = and(&[
+            app("bvult", &[&ta, &lit(32, K16)]),
+            app("bvult", &[&c32, &lit(32, K16)]),
+        ]);
+        let exact = eq(&z(&tp), &m(&z(&ta), &c64));
+        s.assert_named(&format!("plan_exact_{p}"), &app("=>", &[&small, &exact]));
+        let bnd = app("bvule", &[&tp, &lit(32, 0xfffe_0001)]);
+        s.assert_named(&format!("plan_bound16_{p}"), &app("=>", &[&small, &bnd]));
+    }
+    let (a0, a1) = (z(&t("t1")?), z(&t("t2")?));
+    let halves = eq(
+        &m(&sum(&[&scaled(&a1, K16), &a0]), &c64),
+        &sum(&[&m(&a0, &c64), &scaled(&m(&a1, &c64), K16)]),
+    );
+    s.assert_named("plan_halves_u16", &halves);
+    let (xl, xh) = (z(v.0), z(v.1));
+    let full = sum(&[&scaled(&xh, K32), &xl]);
+    let words = eq(
+        &m(&full, &c64),
+        &sum(&[&m(&xl, &c64), &scaled(&m(&xh, &c64), K32)]),
+    );
+    s.assert_named("plan_words_lo", &words);
+    s.assert_named(
+        "plan_low_t10",
+        &eq(&extract(31, 0, &m(&xh, &c64)), &t("t10")?),
+    );
+    if const_is_lhs {
+        s.assert_named("plan_comm", &eq(&m(&c64, &full), &m(&full, &c64)));
+    }
+    Ok(())
+}
+
+/// Plan instances for a constant multiplier `k > 0xffff`: instantiates the
+/// constant-free [`wide_mul_lemma`] at `(v.0, v.1, klo, khi)` (plus `comm`
+/// when the constant is the left operand).
+pub fn instances_const(s: &mut Script, v: (&str, &str), k: u64, const_is_lhs: bool) {
+    let z = |a: &str| zext(32, a);
+    let m = |a: &str, b: &str| mul(64, a, b);
+    let klo = k & 0xffff_ffff;
+    let khi = k >> 32;
+    let bl = lit(32, klo);
+    let bh = (khi != 0).then(|| lit(32, khi));
+    let full_v = sum(&[&scaled(&z(v.1), K32), &z(v.0)]);
+    let full_k = match &bh {
+        None => z(&bl),
+        Some(bh) => sum(&[&scaled(&z(bh), K32), &z(&bl)]),
+    };
+    let (lo, hi) = wide_mul_exprs(v.0, v.1, &bl, bh.as_deref());
+    let prod = m(&full_v, &full_k);
+    let wide = and(&[
+        eq(&lo, &extract(31, 0, &prod)),
+        eq(&hi, &extract(63, 32, &prod)),
+    ]);
+    s.assert_named("plan_wide_mul", &wide);
+    if const_is_lhs {
+        s.assert_named("plan_comm", &eq(&m(&full_k, &full_v), &m(&full_v, &full_k)));
+    }
+}
+
 /// The instances of the plan as premises of `s`: `x` and `y` the 32-bit
 /// words (low, high) of the two operands, `t` the group's values by name
 /// (`t1`..`t24`).

@@ -286,13 +286,15 @@ fn swap_words(link: &mut Link, i: usize, j: usize) {
 /// checks that a tail passes each variable's word in its own place), and
 /// the interpreter shows it wrong: the result ends in the ancilla, `out`
 /// is 0.
-fn check_link_moves_out(paths: &[&str]) {
+fn check_link_moves_out(paths: &[&str], expected_zero_ancilla: usize) {
+    let mut verified_zero_ancilla = 0;
     for path in paths {
         let (l, f) = function(path);
         let o = l.out();
-        let a = ((o + 1)..l.module.vars.len())
-            .find(|a| l.headers.iter().all(|h| h.holds[*a] == Holds::Zero))
-            .expect("an ancilla 0 at every loop top");
+        let zero_ancilla = ((o + 1)..l.module.vars.len())
+            .find(|a| l.headers.iter().all(|h| h.holds[*a] == Holds::Zero));
+        let a = zero_ancilla.unwrap_or(o + 1);
+        assert!(a < l.module.vars.len(), "{path}: at least one ancilla");
         let mut bad = l.clone();
         let main = &mut bad.module.main;
         let ends = |head: bool| {
@@ -306,31 +308,38 @@ fn check_link_moves_out(paths: &[&str]) {
         swap_words(&mut Arc::make_mut(&mut main.blocks[end]).tail, o, a);
         let e = sim_lift::lift(&f, &bad, path).expect_err("the moved word is refused");
         assert!(e.to_string().contains("in its own place"), "{path}: {e}");
-        let n = l.inputs.len();
-        let ch = bad.checked().expect("still well-formed R-MIR");
-        let mut start = l.store(&words(n, 9));
-        start[n - 1] &= 0x1f;
-        let end = run(&ch, Dir::Forward, recant_lift::FUEL, BUDGET, &start).expect("runs");
-        let want = native(path, &start[..n]).expect("a loop kernel");
-        println!(
-            "refused: {path}, out moved to {}: {e}; the interpreter ends with out {:x}, the ancilla {:x}, native {want:x}",
-            l.module.vars[a], end[o], end[a]
-        );
-        assert_eq!((end[o], end[a]), (0, want), "{path}");
+        if zero_ancilla.is_some() {
+            let n = l.inputs.len();
+            let ch = bad.checked().expect("still well-formed R-MIR");
+            let mut start = l.store(&words(n, 9));
+            start[n - 1] &= 0x1f;
+            let end = run(&ch, Dir::Forward, recant_lift::FUEL, BUDGET, &start).expect("runs");
+            let want = native(path, &start[..n]).expect("a loop kernel");
+            println!(
+                "refused: {path}, out moved to {}: {e}; the interpreter ends with out {:x}, the ancilla {:x}, native {want:x}",
+                l.module.vars[a], end[o], end[a]
+            );
+            assert_eq!((end[o], end[a]), (0, want), "{path}");
+            verified_zero_ancilla += 1;
+        }
     }
+    assert_eq!(
+        verified_zero_ancilla, expected_zero_ancilla,
+        "exact loop-kernel count checking the moved-word interpreter run"
+    );
 }
 
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_link_that_moves_out_is_refused() {
     let _budget = recant_meter::budget!();
-    check_link_moves_out(&LOOP_KERNELS);
+    check_link_moves_out(&LOOP_KERNELS, 2);
 }
 
 /// Tier 1 representative: first loop kernel (`kernels::qr_rounds_a`).
 #[test]
 fn a_link_that_moves_out_sample_is_refused() {
-    check_link_moves_out(&LOOP_KERNELS[..1]);
+    check_link_moves_out(&LOOP_KERNELS[..1], 1);
 }
 
 /// A lifted module that R-MIR's checks refuse is refused (re-review

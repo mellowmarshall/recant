@@ -21,10 +21,11 @@
 //! label count) is refused. A wrong map could only make the mirror
 //! certificate fail.
 //!
-//! **The copies** are `out ^= r` (an update), or `out ^= m[s + i]` (an
-//! MXOR at a literal address) out of a written array's shadow (#423): the
-//! MXOR reads the memory and changes no word of it, so the uncompute half
-//! runs on the memory the compute half left either way.
+//! **The copies** are `out ^= r` or `out += r` (an update of a zero output
+//! word), or `out ^= m[s + i]` (an MXOR at a literal address) out of a
+//! written array's shadow (#423): the MXOR reads the memory and changes no
+//! word of it, so the uncompute half runs on the memory the compute half
+//! left either way.
 //!
 //! **Out is the copy's alone.** No other instruction, expression or
 //! condition of `main` reads or writes the word of `out`, so neither half

@@ -185,38 +185,107 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
                 ("sdiv" | "srem", Arg::Int(d)) if crate::llvm_two64_div::divisor(*d) => {
                     crate::llvm_two64_div::divide(&mut g, op == "srem", (al, ah), *d);
                 }
-                ("mul", _) => {
-                    g.bin("t1", "and", al.clone(), half());
-                    g.bin("t2", "lshr", al.clone(), sixteen());
-                    g.bin("t3", "and", bl.clone(), half());
-                    g.bin("t4", "lshr", bl.clone(), sixteen());
-                    for (t, x, y) in [
-                        ("t5", "t1", "t3"),
-                        ("t6", "t1", "t4"),
-                        ("t7", "t2", "t3"),
-                        ("t8", "t2", "t4"),
-                    ] {
-                        g.bin(t, "mul", g.at(x), g.at(y));
+                ("mul", _) => match (a, b) {
+                    (Arg::Int(x), Arg::Int(y)) => {
+                        let p = x.wrapping_mul(*y);
+                        g.put("lo", 32, Kind::Freeze(Arg::Int(p & 0xffff_ffff)));
+                        g.put("hi", 32, Kind::Freeze(Arg::Int(p >> 32)));
                     }
-                    g.bin("t9", "lshr", g.at("t5"), sixteen());
-                    g.bin("t10", "and", g.at("t6"), half());
-                    g.bin("t11", "and", g.at("t7"), half());
-                    g.bin("t12", "add", g.at("t9"), g.at("t10"));
-                    g.bin("t13", "add", g.at("t12"), g.at("t11"));
-                    g.bin("t14", "shl", g.at("t13"), sixteen());
-                    g.bin("t15", "and", g.at("t5"), half());
-                    g.bin("lo", "or", g.at("t14"), g.at("t15"));
-                    g.bin("t16", "lshr", g.at("t6"), sixteen());
-                    g.bin("t17", "lshr", g.at("t7"), sixteen());
-                    g.bin("t18", "lshr", g.at("t13"), sixteen());
-                    g.bin("t19", "add", g.at("t8"), g.at("t16"));
-                    g.bin("t20", "add", g.at("t19"), g.at("t17"));
-                    g.bin("t21", "add", g.at("t20"), g.at("t18"));
-                    g.bin("t22", "mul", ah.clone(), bl);
-                    g.bin("t23", "mul", al, bh);
-                    g.bin("t24", "add", g.at("t21"), g.at("t22"));
-                    g.bin("hi", "add", g.at("t24"), g.at("t23"));
-                }
+                    (Arg::Int(k), _) | (_, Arg::Int(k)) => {
+                        let (vl, vh) = if matches!(a, Arg::Int(_)) {
+                            (bl, bh)
+                        } else {
+                            (al, ah)
+                        };
+                        let k = *k;
+                        if k == 0 {
+                            g.put("lo", 32, Kind::Freeze(Arg::Int(0)));
+                            g.put("hi", 32, Kind::Freeze(Arg::Int(0)));
+                        } else if k == 1 {
+                            g.put("lo", 32, Kind::Freeze(vl));
+                            g.put("hi", 32, Kind::Freeze(vh));
+                        } else if k <= 0xffff {
+                            let c = Arg::Int(k);
+                            g.bin("t1", "and", vl.clone(), half());
+                            g.bin("t2", "lshr", vl, sixteen());
+                            g.bin("t3", "mul", g.at("t1"), c.clone());
+                            g.bin("t4", "mul", g.at("t2"), c.clone());
+                            g.bin("t5", "lshr", g.at("t3"), sixteen());
+                            g.bin("t6", "add", g.at("t4"), g.at("t5"));
+                            g.bin("t7", "shl", g.at("t6"), sixteen());
+                            g.bin("t8", "and", g.at("t3"), half());
+                            g.bin("lo", "or", g.at("t7"), g.at("t8"));
+                            g.bin("t9", "lshr", g.at("t6"), sixteen());
+                            g.bin("t10", "mul", vh, c);
+                            g.bin("hi", "add", g.at("t9"), g.at("t10"));
+                        } else {
+                            let klo = k & 0xffff_ffff;
+                            let khi = k >> 32;
+                            let b0 = Arg::Int(klo & 0xffff);
+                            let b1 = Arg::Int(klo >> 16);
+                            g.bin("t1", "and", vl.clone(), half());
+                            g.bin("t2", "lshr", vl.clone(), sixteen());
+                            g.bin("t5", "mul", g.at("t1"), b0.clone());
+                            g.bin("t6", "mul", g.at("t1"), b1.clone());
+                            g.bin("t7", "mul", g.at("t2"), b0);
+                            g.bin("t8", "mul", g.at("t2"), b1);
+                            g.bin("t9", "lshr", g.at("t5"), sixteen());
+                            g.bin("t10", "and", g.at("t6"), half());
+                            g.bin("t11", "and", g.at("t7"), half());
+                            g.bin("t12", "add", g.at("t9"), g.at("t10"));
+                            g.bin("t13", "add", g.at("t12"), g.at("t11"));
+                            g.bin("t14", "shl", g.at("t13"), sixteen());
+                            g.bin("t15", "and", g.at("t5"), half());
+                            g.bin("lo", "or", g.at("t14"), g.at("t15"));
+                            g.bin("t16", "lshr", g.at("t6"), sixteen());
+                            g.bin("t17", "lshr", g.at("t7"), sixteen());
+                            g.bin("t18", "lshr", g.at("t13"), sixteen());
+                            g.bin("t19", "add", g.at("t8"), g.at("t16"));
+                            g.bin("t20", "add", g.at("t19"), g.at("t17"));
+                            g.bin("t21", "add", g.at("t20"), g.at("t18"));
+                            g.bin("t22", "mul", vh, Arg::Int(klo));
+                            if khi == 0 {
+                                g.bin("hi", "add", g.at("t21"), g.at("t22"));
+                            } else {
+                                g.bin("t23", "mul", vl, Arg::Int(khi));
+                                g.bin("t24", "add", g.at("t21"), g.at("t22"));
+                                g.bin("hi", "add", g.at("t24"), g.at("t23"));
+                            }
+                        }
+                    }
+                    _ => {
+                        g.bin("t1", "and", al.clone(), half());
+                        g.bin("t2", "lshr", al.clone(), sixteen());
+                        g.bin("t3", "and", bl.clone(), half());
+                        g.bin("t4", "lshr", bl.clone(), sixteen());
+                        for (t, x, y) in [
+                            ("t5", "t1", "t3"),
+                            ("t6", "t1", "t4"),
+                            ("t7", "t2", "t3"),
+                            ("t8", "t2", "t4"),
+                        ] {
+                            g.bin(t, "mul", g.at(x), g.at(y));
+                        }
+                        g.bin("t9", "lshr", g.at("t5"), sixteen());
+                        g.bin("t10", "and", g.at("t6"), half());
+                        g.bin("t11", "and", g.at("t7"), half());
+                        g.bin("t12", "add", g.at("t9"), g.at("t10"));
+                        g.bin("t13", "add", g.at("t12"), g.at("t11"));
+                        g.bin("t14", "shl", g.at("t13"), sixteen());
+                        g.bin("t15", "and", g.at("t5"), half());
+                        g.bin("lo", "or", g.at("t14"), g.at("t15"));
+                        g.bin("t16", "lshr", g.at("t6"), sixteen());
+                        g.bin("t17", "lshr", g.at("t7"), sixteen());
+                        g.bin("t18", "lshr", g.at("t13"), sixteen());
+                        g.bin("t19", "add", g.at("t8"), g.at("t16"));
+                        g.bin("t20", "add", g.at("t19"), g.at("t17"));
+                        g.bin("t21", "add", g.at("t20"), g.at("t18"));
+                        g.bin("t22", "mul", ah.clone(), bl);
+                        g.bin("t23", "mul", al, bh);
+                        g.bin("t24", "add", g.at("t21"), g.at("t22"));
+                        g.bin("hi", "add", g.at("t24"), g.at("t23"));
+                    }
+                },
                 ("sdiv", Arg::Int(d)) if d.is_power_of_two() && (2..=1 << 31).contains(d) => {
                     let k = u64::from(d.trailing_zeros());
                     g.bin("t1", "ashr", ah.clone(), Arg::Int(31));

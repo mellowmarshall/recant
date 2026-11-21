@@ -177,7 +177,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_the_pass_on_every_real_program",
         &[
-            (Interp, 5_500_000),
+            (Interp, 3_800_000),
             (Parse, 15_000),
             (Compile, 2_500_000),
             (Lift, 2_000),
@@ -214,7 +214,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[
-            (Interp, 5_600_000),
+            (Interp, 4_000_000),
             (Egraph, 420_000),
             (Parse, 15_000),
             (Compile, 52_000_000),
@@ -226,10 +226,10 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_optimized_programs_run_as_the_originals",
         &[
             (Emu, 150_000_000),
-            (Interp, 12_000_000),
+            (Interp, 8_500_000),
             (Egraph, 840_000),
             (Parse, 44_000),
-            (Compile, 22_000_000),
+            (Compile, 15_000_000),
             (Lift, 6_000),
             (LiftIr, 1_300_000),
         ],

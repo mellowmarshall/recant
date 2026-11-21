@@ -143,11 +143,18 @@ fn cases() -> Vec<(&'static str, Func, Lifted, bool)> {
         read(&looped_poison_ir(true)),
         both_in(&looped_poison_ir(false), "f").1,
     );
-    // the variable of `%z` (the lifter names it after the value)
-    let names = plain.program.vars.iter().map(|n| n.text.clone());
-    let named: Vec<String> = names.filter(|n| n.ends_with("_z")).collect();
-    assert_eq!(named.len(), 1, "{named:?}");
-    let z = || var(&named[0]);
+    // the carry indicator `%z = zext (icmp ult %a, %v)` (since #672 dead `%z`
+    // folds away without allocating an ancilla, so read `%a < %v` directly)
+    let a_var = plain.values["a"].clone();
+    let v_var = plain
+        .program
+        .vars
+        .iter()
+        .find(|n| n.text.ends_with("_v"))
+        .expect("parameter `%v`")
+        .text
+        .clone();
+    let z = || bin(BinOp::Lt, var(&a_var), var(&v_var));
     let tail = |t: &str| read(&poison_tail_ir(true, t));
     let tail_lifted = |t: &str| both_in(&poison_tail_ir(false, t), "f").1;
     let joined = poison_arm(V);

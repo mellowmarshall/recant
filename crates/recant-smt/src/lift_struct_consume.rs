@@ -7,13 +7,14 @@
 //!
 //! **What is checked here.** Nothing follows `C`: no copy and no
 //! uncompute half. The store is the inputs alone: no output variable and
-//! no ancilla, so every instruction of the function was an update in
-//! place of an input's variable (a write into a fresh ancilla has no
-//! ancilla to go to), and there is no phi, branch condition, loop or
-//! division. Every parameter and every result word is 32 bits and there
-//! are as many result words as inputs. The output map is the lifter's
-//! [`Lifted::outputs`]: result word j's read at the return is exactly the
-//! variable `outputs[j]`, and no two words name the same variable.
+//! no ancilla, so every emitted instruction of the function was an update in
+//! place of an input's variable (pure instructions may also fold without an
+//! ancilla; a write into a fresh ancilla has no ancilla to go to), and there
+//! is no phi, branch condition, loop or division. Every parameter and every
+//! result word is 32 bits and there are as many result words as inputs. The
+//! output map is the lifter's [`Lifted::outputs`]: result word j's read at
+//! the return is exactly the variable `outputs[j]`, and no two words name
+//! the same variable.
 //!
 //! **Why the claim holds.** Each read at the return gets its word (the
 //! walk's argument, `lift_struct`), so variable `outputs[j]` ends holding

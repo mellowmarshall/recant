@@ -128,8 +128,39 @@ fn ashr(a: &Expr, w: u32, k: u32) -> Expr {
 }
 
 /// `a op b` at width `w` for the word operators (`+ - * ^ & |`): `+ - *`
-/// masked to `w`.
+/// masked to `w`. Constant-constant pairs and zero/identity constants on
+/// `Arg::k` simplify directly so `recant-lift` and `recant-smt::lift_rules`
+/// build identical templates.
 pub fn word(op: BinOp, w: u32, a: &Arg, b: &Arg) -> Expr {
+    let m = mask(w);
+    if let (Some(x), Some(y)) = (a.k, b.k) {
+        let (x, y) = (x & m, y & m);
+        let v = match op {
+            BinOp::Add => x.wrapping_add(y) & m,
+            BinOp::Sub => x.wrapping_sub(y) & m,
+            BinOp::Mul => x.wrapping_mul(y) & m,
+            BinOp::Xor => (x ^ y) & m,
+            BinOp::And => (x & y) & m,
+            BinOp::Or => (x | y) & m,
+            BinOp::Eq => u32::from(x == y),
+            BinOp::Lt => u32::from(x < y),
+        };
+        return lit(v);
+    }
+    match (op, a.k.map(|k| k & m), b.k.map(|k| k & m)) {
+        (BinOp::Mul | BinOp::And, Some(0), _) | (BinOp::Mul | BinOp::And, _, Some(0)) => {
+            return lit(0);
+        }
+        (BinOp::Mul, Some(1), _) | (BinOp::Add | BinOp::Xor | BinOp::Or, Some(0), _) => {
+            return b.e.clone();
+        }
+        (BinOp::Mul, _, Some(1))
+        | (BinOp::Add | BinOp::Sub | BinOp::Xor | BinOp::Or, _, Some(0)) => return a.e.clone(),
+        (BinOp::And, Some(k), _) if k == m => return b.e.clone(),
+        (BinOp::And, _, Some(k)) if k == m => return a.e.clone(),
+        (BinOp::Or, Some(k), _) | (BinOp::Or, _, Some(k)) if k == m => return lit(m),
+        _ => {}
+    }
     let e = bin(op, a.e.clone(), b.e.clone());
     match op {
         BinOp::Add | BinOp::Sub | BinOp::Mul => fit(e, w),
@@ -142,9 +173,29 @@ pub fn word(op: BinOp, w: u32, a: &Arg, b: &Arg) -> Expr {
 /// the sum of [`by_amount`]. Outside loops lifted in place the walk steps a
 /// shift by a value instead (`crate::rules::shift_steps`).
 pub fn shifted(op: Bin, w: u32, a: &Arg, n: &Arg) -> Expr {
+    if let (Some(x), Some(k)) = (a.k, n.k) {
+        let m = mask(w);
+        let x = x & m;
+        if k >= w {
+            return lit(0);
+        }
+        if k == 0 {
+            return lit(x);
+        }
+        let v = match op {
+            Bin::Shl => x.wrapping_shl(k) & m,
+            Bin::Ashr => {
+                let sign = 0u32.wrapping_sub(x >> (w - 1));
+                ((x >> k) | sign.wrapping_shl(w - k)) & m
+            }
+            _ => x.wrapping_shr(k),
+        };
+        return lit(v);
+    }
     by_amount(w, n, false, |k| match op {
         Bin::Ashr => ashr(&a.e, w, k),
         _ if k >= w => lit(0),
+        _ if k == 0 => a.e.clone(),
         Bin::Shl => fit(shift(ShiftOp::Left, a.e.clone(), k), w),
         _ => shift(ShiftOp::Right, a.e.clone(), k),
     })
@@ -215,6 +266,20 @@ pub fn select(c: Expr, a: Expr, b: Expr) -> Expr {
     bin(BinOp::Xor, b, bin(BinOp::Mul, c, diff))
 }
 
+/// `select c, a, b` on [`Arg`]s, simplifying direct constant conditions or a
+/// zero false arm without inspecting folded `Expr`s. Keeps `a == 0` in the
+/// `b ^ (c * (0 ^ b))` shape so `recant-backend`'s `match_select` lowers it
+/// with a single `CSWAP` evaluation of `b`.
+pub fn select_args(c: &Arg, a: &Arg, b: &Arg) -> Expr {
+    match (c.k, a.k, b.k) {
+        (Some(1), _, _) => a.e.clone(),
+        (Some(0), _, _) => b.e.clone(),
+        (_, Some(0), Some(0)) => lit(0),
+        (_, _, Some(0)) => bin(BinOp::Mul, c.e.clone(), a.e.clone()),
+        _ => select(c.e.clone(), a.e.clone(), b.e.clone()),
+    }
+}
+
 /// `sext` from width `from` to width `to`.
 pub fn sext(a: Expr, from: u32, to: u32) -> Expr {
     if from >= to {
@@ -224,9 +289,30 @@ pub fn sext(a: Expr, from: u32, to: u32) -> Expr {
     fit(bin(BinOp::Sub, bin(BinOp::Xor, a, lit(s)), lit(s)), to)
 }
 
+/// `sext` on an [`Arg`], folding direct constants.
+pub fn sext_arg(a: &Arg, from: u32, to: u32) -> Expr {
+    if let Some(k) = a.k {
+        let k = k & mask(from);
+        if from >= to {
+            return lit(k);
+        }
+        let s = 1u32 << (from - 1);
+        return lit((k ^ s).wrapping_sub(s) & mask(to));
+    }
+    sext(a.e.clone(), from, to)
+}
+
 /// `trunc` to width `to`.
 pub fn trunc(a: Expr, to: u32) -> Expr {
     fit(a, to)
+}
+
+/// `trunc` on an [`Arg`], folding direct constants.
+pub fn trunc_arg(a: &Arg, to: u32) -> Expr {
+    if let Some(k) = a.k {
+        return lit(k & mask(to));
+    }
+    trunc(a.e.clone(), to)
 }
 
 /// An intrinsic call at width `w`.
@@ -346,16 +432,30 @@ pub fn ctpop_cmp(eq1: bool, x: &Arg) -> Expr {
 
 /// The funnel shifts, the min/max intrinsics and `llvm.scmp`.
 fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Expr {
-    let pick = |p: Pred| select(icmp(p, w, a, b), a.e.clone(), b.e.clone());
+    let pick = |p: Pred| {
+        let c = icmp(p, w, a, b);
+        select_args(&Arg { e: c, k: None }, a, b)
+    };
     match (f, rest) {
         (Intrinsic::Fshl | Intrinsic::Fshr, [n]) => funnel(f, w, a, b, n),
         (Intrinsic::Umin, _) => pick(Pred::Ult),
         (Intrinsic::Umax, _) => pick(Pred::Ugt),
         (Intrinsic::Smin, _) => pick(Pred::Slt),
         (Intrinsic::Smax, _) => pick(Pred::Sgt),
-        (Intrinsic::UsubSat, _) => {
-            select(icmp(Pred::Ult, w, a, b), lit(0), word(BinOp::Sub, w, a, b))
-        }
+        (Intrinsic::UsubSat, _) => select_args(
+            &Arg {
+                e: icmp(Pred::Ult, w, a, b),
+                k: None,
+            },
+            &Arg {
+                e: lit(0),
+                k: Some(0),
+            },
+            &Arg {
+                e: word(BinOp::Sub, w, a, b),
+                k: None,
+            },
+        ),
         // 1 ^ 0, 0 ^ 0 or 0 ^ all ones (the two are never both set)
         (Intrinsic::Scmp, _) => bin(
             BinOp::Xor,
@@ -433,5 +533,90 @@ pub fn reads(e: &Expr, x: &str) -> bool {
         ExprKind::Var(n) => n.text == x,
         ExprKind::Bin(_, a, b) => reads(a, x) || reads(b, x),
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => reads(a, x),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn karg(v: u32) -> Arg {
+        Arg {
+            e: lit(v),
+            k: Some(v),
+        }
+    }
+
+    fn varg(name: &str) -> Arg {
+        Arg {
+            e: var(name),
+            k: None,
+        }
+    }
+
+    #[test]
+    fn word_and_shift_constant_and_identity_simplifications() {
+        let x = varg("x");
+        // Constant-constant folding respects width masking.
+        assert_eq!(eval(&word(BinOp::Add, 8, &karg(200), &karg(100))), Some(44));
+        assert_eq!(eval(&word(BinOp::Sub, 8, &karg(10), &karg(20))), Some(246));
+        assert_eq!(eval(&word(BinOp::Mul, 8, &karg(20), &karg(20))), Some(144));
+        assert_eq!(
+            eval(&word(BinOp::Xor, 16, &karg(0x1234), &karg(0xffff))),
+            Some(0xedcb)
+        );
+        // Zero and identity rules on Arg::k.
+        assert_eq!(word(BinOp::Mul, 32, &x, &karg(0)), lit(0));
+        assert_eq!(word(BinOp::Mul, 32, &karg(0), &x), lit(0));
+        assert_eq!(word(BinOp::And, 32, &x, &karg(0)), lit(0));
+        assert_eq!(word(BinOp::Mul, 32, &x, &karg(1)), var("x"));
+        assert_eq!(word(BinOp::Mul, 32, &karg(1), &x), var("x"));
+        assert_eq!(word(BinOp::Add, 32, &x, &karg(0)), var("x"));
+        assert_eq!(word(BinOp::Sub, 32, &x, &karg(0)), var("x"));
+        assert_eq!(word(BinOp::Xor, 32, &karg(0), &x), var("x"));
+        assert_eq!(word(BinOp::Or, 32, &x, &karg(0)), var("x"));
+        assert_eq!(word(BinOp::And, 8, &x, &karg(0xff)), var("x"));
+        assert_eq!(word(BinOp::Or, 8, &x, &karg(0xff)), lit(0xff));
+        // Folded ExprKind::Lit with k: None must NOT trigger k-based folding
+        // (keeps lifter and recant-smt templates aligned).
+        let folded_zero = Arg { e: lit(0), k: None };
+        assert!(matches!(
+            word(BinOp::And, 32, &x, &folded_zero).kind,
+            ExprKind::Bin(BinOp::And, ..)
+        ));
+        // Shifts by constants.
+        assert_eq!(
+            eval(&shifted(Bin::Shl, 8, &karg(0x12), &karg(4))),
+            Some(0x20)
+        );
+        assert_eq!(eval(&shifted(Bin::Lshr, 8, &karg(0x80), &karg(7))), Some(1));
+        assert_eq!(
+            eval(&shifted(Bin::Ashr, 8, &karg(0x80), &karg(4))),
+            Some(0xf8)
+        );
+        assert_eq!(eval(&shifted(Bin::Shl, 8, &karg(0x12), &karg(8))), Some(0));
+        assert_eq!(shifted(Bin::Shl, 32, &x, &karg(0)), var("x"));
+        assert_eq!(shifted(Bin::Lshr, 32, &x, &karg(0)), var("x"));
+        assert_eq!(shifted(Bin::Ashr, 32, &x, &karg(0)), var("x"));
+    }
+
+    #[test]
+    fn select_sext_trunc_const_simplifications_preserve_cswap_shape() {
+        let (c, a, b) = (varg("c"), varg("a"), varg("b"));
+        assert_eq!(select_args(&karg(1), &a, &b), var("a"));
+        assert_eq!(select_args(&karg(0), &a, &b), var("b"));
+        assert_eq!(select_args(&c, &karg(0), &karg(0)), lit(0));
+        assert_eq!(
+            select_args(&c, &a, &karg(0)),
+            bin(BinOp::Mul, var("c"), var("a"))
+        );
+        // `select c, 0, b` keeps `b ^ (c * (0 ^ b))` for single-eval CSWAP.
+        assert_eq!(
+            select_args(&c, &karg(0), &b),
+            select(var("c"), lit(0), var("b"))
+        );
+        assert_eq!(sext_arg(&karg(0x80), 8, 32), lit(0xffff_ff80));
+        assert_eq!(sext_arg(&karg(0x7f), 8, 32), lit(0x7f));
+        assert_eq!(trunc_arg(&karg(0x1234), 8), lit(0x34));
     }
 }

@@ -1,0 +1,258 @@
+//! Tests for dead pure folding, zero-cost atoms, single-use return folding,
+//! cross-block/same-block pure pinning against `straight`, additive fresh
+//! updates, and loop-cut header preservation (#648, #672).
+
+use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
+
+const PURE_PIN_IR: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @pure_pin(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %m = and i32 %a, 1
+  %s = add i32 %a, %b
+  %out = xor i32 %s, %m
+  ret i32 %out
+}
+"#;
+
+const ADDITIVE_ANCILLA_IR: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @additive_ancilla(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %p = mul i32 %a, %b
+  %q = add i32 %p, %a
+  %r = xor i32 %p, %b
+  %out = xor i32 %q, %r
+  ret i32 %out
+}
+"#;
+
+#[test]
+fn pure_pin_guards_live_operand_against_in_place_overwrite() {
+    let l = recant_lift::lift(PURE_PIN_IR, "pure_pin").expect("lifts");
+    // `%m` folds pure into `%out` without an ancilla, pinning `%a` so `%s`
+    // cannot overwrite `%a`'s variable in place before `%out` reads `%m`.
+    assert!(!l.values.contains_key("m"), "single-use `and` folds pure");
+    let a_var = &l.program.vars[0].text;
+    assert_ne!(
+        l.values.get("s").map(String::as_str),
+        Some(a_var.as_str()),
+        "`%s` must not overwrite pinned `%a` in place"
+    );
+    let c = l.checked().expect("wf");
+    for (a, b) in [(0u32, 0u32), (1, 5), (0xffff_ffff, 7), (42, 99)] {
+        let want = a.wrapping_add(b) ^ (a & 1);
+        let start = l.store(&[a, b]);
+        let end =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Forward, 4, 0, &start).expect("ok");
+        assert_eq!(end[l.outputs[0]], want, "({a}, {b})");
+        let back =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Backward, 4, 0, &end).expect("ok");
+        assert_eq!(back, start, "backward ({a}, {b})");
+    }
+}
+
+#[test]
+fn fresh_32bit_mul_ancilla_uses_additive_update() {
+    let l = recant_lift::lift(ADDITIVE_ANCILLA_IR, "additive_ancilla").expect("lifts");
+    let body = &l.program.procs[0].body;
+    let p_var = &l.values["p"];
+    assert!(
+        body.iter().any(|s| matches!(
+            &s.kind,
+            StmtKind::Update {
+                op: UpdateOp::Add,
+                x,
+                ..
+            } if &x.text == p_var
+        )),
+        "fresh 32-bit mul ancilla emits `+=`"
+    );
+}
+
+#[test]
+fn dead_pure_chain_folds_away_and_pins_intermediate_operands() {
+    let ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @dead_chain(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %d1 = add i32 %a, 7
+  %s = add i32 %a, %b
+  %d2 = mul i32 %d1, %b
+  %out = xor i32 %s, %b
+  ret i32 %out
+}
+"#;
+    let l = recant_lift::lift(ir, "dead_chain").expect("lifts");
+    assert!(
+        !l.values.contains_key("d1"),
+        "dead `%d1` allocates no ancilla"
+    );
+    assert!(
+        !l.values.contains_key("d2"),
+        "dead `%d2` allocates no ancilla"
+    );
+    assert!(
+        !l.values.contains_key("out"),
+        "single-use return `%out` folds into output copy"
+    );
+    // `%s` must not overwrite `%a` in place because dead `%d1` reads `%a`
+    // and `%d2` reads `%d1` after `%s` (checked by `lift_struct`).
+    let a_var = &l.program.vars[0].text;
+    assert_ne!(
+        l.values.get("s").map(String::as_str),
+        Some(a_var.as_str()),
+        "`%s` must respect `%d1`'s pin on `%a` until `%d2`"
+    );
+    let c = l.checked().expect("wf");
+    for (a, b) in [(0u32, 0u32), (12, 34), (u32::MAX, 9)] {
+        let start = l.store(&[a, b]);
+        let end =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Forward, 4, 0, &start).expect("fwd");
+        assert_eq!(end[l.outputs[0]], a.wrapping_add(b) ^ b);
+        let back =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Backward, 4, 0, &end).expect("bwd");
+        assert_eq!(back, start);
+    }
+}
+
+#[test]
+fn atom_cross_block_pin_and_folded_zero_phi_copy() {
+    let ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @atom_phi(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %f = add i32 %a, 0
+  %z = and i32 %b, 0
+  %c = icmp eq i32 %b, 0
+  br i1 %c, label %yes, label %no
+
+yes:
+  %y = add i32 %a, 5
+  %y2 = xor i32 %y, %f
+  br label %join
+
+no:
+  br label %join
+
+join:
+  %p = phi i32 [ %y2, %yes ], [ %z, %no ]
+  ret i32 %p
+}
+"#;
+    let l = recant_lift::lift(ir, "atom_phi").expect("lifts");
+    assert!(!l.values.contains_key("f"), "`add %a, 0` folds as var atom");
+    assert!(
+        !l.values.contains_key("z"),
+        "`and %b, 0` folds as zero atom"
+    );
+    // Cross-block `%f` pins `%a`'s variable so `%y` cannot overwrite `%a` in `yes`.
+    let a_var = &l.program.vars[0].text;
+    assert_ne!(
+        l.values.get("y").map(String::as_str),
+        Some(a_var.as_str()),
+        "`%y` must not overwrite pinned `%a`"
+    );
+    // The `no` arm receives folded literal 0 into `%p` and emits no copy statement.
+    let no_arm = l.program.procs[0]
+        .body
+        .iter()
+        .find_map(|s| match &s.kind {
+            StmtKind::If { f, .. } => Some(f),
+            _ => None,
+        })
+        .expect("if stmt");
+    assert!(
+        no_arm.is_empty(),
+        "folded zero phi arm emits no copy: {no_arm:?}"
+    );
+    let c = l.checked().expect("wf");
+    for (a, b) in [(10u32, 0u32), (10, 1), (0xffff_ffff, 0), (42, 7)] {
+        let want = if b == 0 { a.wrapping_add(5) ^ a } else { 0 };
+        let start = l.store(&[a, b]);
+        let end =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Forward, 4, 0, &start).expect("fwd");
+        assert_eq!(end[l.outputs[0]], want, "({a}, {b})");
+        let back =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Backward, 4, 0, &end).expect("bwd");
+        assert_eq!(back, start);
+    }
+}
+
+#[test]
+fn return_fold_uses_add_for_sum_and_xor_for_boolean_select() {
+    let sum_ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @ret_mul(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %s = mul i32 %a, %b
+  ret i32 %s
+}
+"#;
+    let ls = recant_lift::lift(sum_ir, "ret_mul").expect("lifts");
+    assert_eq!(ls.stats.ancillas, 0);
+    assert!(matches!(
+        ls.program.procs[0].body.as_slice(),
+        [Stmt {
+            kind: StmtKind::Update {
+                op: UpdateOp::Add,
+                ..
+            },
+            ..
+        }]
+    ));
+
+    let sel_ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @ret_bool_sel(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %c = icmp eq i32 %a, %b
+  %r = select i1 %c, i32 %a, i32 0
+  ret i32 %r
+}
+"#;
+    let lb = recant_lift::lift(sel_ir, "ret_bool_sel").expect("lifts");
+    assert_eq!(lb.stats.ancillas, 0);
+    assert!(
+        matches!(
+            lb.program.procs[0].body.as_slice(),
+            [Stmt {
+                kind: StmtKind::Update {
+                    op: UpdateOp::Xor,
+                    ..
+                },
+                ..
+            }]
+        ),
+        "boolean-product select must keep `^=` so backend lowers via NEG+ANDX, not MAC"
+    );
+}
+
+#[test]
+fn looped_function_keeps_cross_cut_atom_in_header_and_folds_same_block_dead() {
+    let ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @loop_atom(i32 noundef %a, i32 noundef %n) unnamed_addr {
+start:
+  %dead = add i32 %a, 99
+  %kept = add i32 %a, 0
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %start ], [ %i1, %loop ]
+  %acc = phi i32 [ 0, %start ], [ %acc1, %loop ]
+  %acc1 = add i32 %acc, %kept
+  %i1 = add i32 %i, 1
+  %done = icmp eq i32 %i1, %n
+  br i1 %done, label %exit, label %loop
+
+exit:
+  ret i32 %acc1
+}
+"#;
+    let l = recant_lift::lift(ir, "loop_atom").expect("lifts");
+    assert!(!l.values.contains_key("dead"), "same-block dead inst folds");
+    assert!(
+        l.values.contains_key("kept"),
+        "cross-loop-cut atom stays in an ancilla for sim_lift's header"
+    );
+    assert!(
+        l.headers[0]
+            .holds
+            .contains(&recant_lift::relation::Holds::Value("kept".into())),
+        "loop header must name `%kept`"
+    );
+}

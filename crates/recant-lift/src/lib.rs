@@ -42,6 +42,7 @@ pub mod parse;
 pub mod parse_inst;
 pub mod parse_ret;
 pub mod position;
+pub(crate) mod pure;
 pub mod relation;
 pub mod rmw;
 pub mod rules;

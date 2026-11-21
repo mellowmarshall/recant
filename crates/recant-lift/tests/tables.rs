@@ -102,13 +102,14 @@ fn mxors(l: &Lifted) -> usize {
     text.matches("^= m[").count()
 }
 
-/// `t[i & 7]`: the index bounded by the mask, one MXOR each way.
+/// `t[i & 7]`: the index bounded by the mask; #683 forwards the single-return
+/// read-only load directly into the output copy (1 MXOR total, 0 ancillas).
 #[test]
 fn a_masked_index_reads_the_array() {
     let l = lifted("arrays::lookup");
     let w = wrapped(&l);
     assert_eq!((w.msize(), w.memory.words.len()), (8, 0));
-    assert_eq!(mxors(&l), 2);
+    assert_eq!(mxors(&l), 1);
     let ws = words(8 * 12, 361);
     for (t, i) in ws.chunks(8).zip(words(12, 7)) {
         check(&l, &[i], &image(w, &[t]), &[t[(i & 7) as usize]]);
@@ -299,4 +300,54 @@ fn narrow_and_offset_loads_read_their_word() {
     hand_refused(&narrow_ir("i16", "[2 x i8]", 2, 15), "bounds at 15");
     hand_refused(&narrow_ir("i8", "[4 x i8]", 0, 7), "in steps of 4 bytes");
     hand_refused(&narrow_ir("i16", "[2 x i8]", 1, 3), "misaligned");
+}
+
+/// Forwarded single-return read-only table loads (#683):
+/// - A load returned alongside a later XOR of its index variable pins the
+///   index against in-place mutation (`straight`), forwards to 1 MXOR, and
+///   matches native forward and backward on all three machines.
+/// - Returning the same load twice (`ret_hits == 2`) stays Bennett (2 MXORs).
+/// - A load consumed by arithmetic before return stays Bennett (2 MXORs).
+/// - A load from a written array (`shadow.is_some()`) is never forwarded.
+#[test]
+fn forwarded_return_load_rules_and_pins() {
+    let layout = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
+
+    // Load `t[i & 7]`, then compute `i ^ 1` (which would mutate `i` in place
+    // if `pin_pure_uses` did not pin `i` through `Term::Ret`), and return both.
+    let pinned_ir = format!(
+        "{layout}\ndefine {{ i32, i32 }} @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %j = xor i32 %i, 1\n  %r0 = insertvalue {{ i32, i32 }} poison, i32 %x, 0\n  %r1 = insertvalue {{ i32, i32 }} %r0, i32 %j, 1\n  ret {{ i32, i32 }} %r1\n}}\n"
+    );
+    let lp = recant_lift::lift(&pinned_ir, "f").expect("pinned lifts");
+    assert_eq!(mxors(&lp), 1, "single-return load forwards with pinned idx");
+    let wp = wrapped(&lp);
+    let ws = words(8 * 6, 683);
+    for (t, i) in ws.chunks(8).zip(words(6, 17)) {
+        check(&lp, &[i], &image(wp, &[t]), &[t[(i & 7) as usize], i ^ 1]);
+    }
+
+    // Returning the same load twice (`ret_hits == 2`) stays Bennett (2 MXORs).
+    let dup_ret_ir = format!(
+        "{layout}\ndefine {{ i32, i32 }} @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %r0 = insertvalue {{ i32, i32 }} poison, i32 %x, 0\n  %r1 = insertvalue {{ i32, i32 }} %r0, i32 %x, 1\n  ret {{ i32, i32 }} %r1\n}}\n"
+    );
+    let ld = recant_lift::lift(&dup_ret_ir, "f").expect("dup ret lifts");
+    assert_eq!(mxors(&ld), 2, "multi-return load stays Bennett");
+    let wd = wrapped(&ld);
+    for (t, i) in ws.chunks(8).zip(words(6, 19)) {
+        let v = t[(i & 7) as usize];
+        check(&ld, &[i], &image(wd, &[t]), &[v, v]);
+    }
+
+    // Load consumed by arithmetic before return stays Bennett (2 MXORs).
+    let arith_ir = lookup_ir(7).replace("  ret i32 %x", "  %y = xor i32 %x, 1\n  ret i32 %y");
+    let la = recant_lift::lift(&arith_ir, "f").expect("arith lifts");
+    assert_eq!(mxors(&la), 2, "non-return load stays Bennett");
+
+    // Load from a written array (run-time store creates a shadow) stays Bennett.
+    let written_ir = format!(
+        "{layout}\ndefine noundef i32 @f(ptr noalias noundef align 4 dereferenceable(32) %t, i32 noundef %i, i32 noundef %j) {{\nstart:\n  %mi = and i32 %i, 7\n  %ki = zext nneg i32 %mi to i64\n  %pi = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %ki\n  %x = load i32, ptr %pi, align 4\n  %mj = and i32 %j, 7\n  %kj = zext nneg i32 %mj to i64\n  %pj = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %kj\n  store i32 99, ptr %pj, align 4\n  ret i32 %x\n}}\n"
+    );
+    let lw = recant_lift::lift(&written_ir, "f").expect("written lifts");
+    // 8 shadow copies + 2 MXORs (compute + uncompute) for `%x`, not 8 + 1.
+    assert_eq!(mxors(&lw), 8 + 2, "written-array load is never forwarded");
 }

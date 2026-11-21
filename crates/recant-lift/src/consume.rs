@@ -28,8 +28,8 @@
 //! trusted side checks the same conditions again (recant-smt
 //! `lift_struct`) and its certificates state the consuming claim.
 
-use crate::walk::Walk;
-use recant_syntax::ast::{Expr, ExprKind};
+use crate::walk::{RetVal, Walk};
+use recant_syntax::ast::ExprKind;
 
 /// What a lifted program claims.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,14 +44,17 @@ pub enum Contract {
 /// function whose inputs are `inputs` and whose returned words read as
 /// `ret`: the input index that holds each result word, or `None` when the
 /// function keeps the copy contract (see the module doc).
-pub(crate) fn outputs(w: &Walk, inputs: &[String], ret: &[Expr]) -> Option<Vec<usize>> {
+pub(crate) fn outputs(w: &Walk, inputs: &[String], ret: &[RetVal]) -> Option<Vec<usize>> {
     let f = w.f;
     let wide = f.params.iter().all(|(_, w)| *w == 32) && f.rets.iter().all(|w| *w == 32);
     if !w.ancillas.is_empty() || !wide || ret.len() != inputs.len() {
         return None;
     }
     let mut map = Vec::new();
-    for e in ret {
+    for r in ret {
+        let RetVal::Expr(e) = r else {
+            return None;
+        };
         let ExprKind::Var(v) = &e.kind else {
             return None;
         };

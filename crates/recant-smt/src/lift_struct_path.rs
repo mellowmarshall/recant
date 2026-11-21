@@ -57,6 +57,25 @@ pub(crate) struct PureVal {
     pub(crate) deps: Vec<(String, String)>,
 }
 
+/// Shared payload of a forwarded read-only run-time load (#683): its base,
+/// effective length (0 for a slice), index AST, and leaf `(var, llvm_val)`
+/// dependencies.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LoadVal {
+    pub(crate) base: u32,
+    pub(crate) len: u32,
+    pub(crate) idx: Expr,
+    pub(crate) deps: Vec<(String, String)>,
+}
+
+/// A return operand read at `Term::Ret`: an expression or a forwarded
+/// read-only run-time load (#683).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RetRead {
+    Expr(Expr),
+    Load { base: u32, len: u32, idx: Expr },
+}
+
 /// Where an LLVM value of the path is.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Loc {
@@ -68,6 +87,9 @@ pub(crate) enum Loc {
     /// folds and branch clones retain no duplicate ASTs while re-checking leaf
     /// freshness in [`Path::cur`] at every read in O(1) stack depth.
     Pure(Rc<PureVal>),
+    /// Forwarded read-only run-time load (#683): only readable at `Term::Ret`,
+    /// where its copy statement is `out ^= m[base + bounded(idx)]`.
+    Load(Rc<LoadVal>),
 }
 
 /// One path's facts.
@@ -134,6 +156,9 @@ fn check_arg_fresh(p: &Path, a: &LArg) -> Result<usize, String> {
             check_deps_fresh(p, &pv.deps)?;
             Ok(pv.nodes)
         }
+        Loc::Load(_) => Err(format!(
+            "`%{n}` is a forwarded load and may only be returned"
+        )),
     }
 }
 
@@ -141,6 +166,23 @@ impl St<'_> {
     pub(crate) fn read(&self, p: &Path, a: &LArg) -> Result<Expr, String> {
         let mut deps = Vec::new();
         self.read_into(p, a, &mut deps)
+    }
+
+    /// Read return operand `a` on path `p`: an expression, or a forwarded
+    /// read-only run-time load (`Loc::Load`, #683) whose index dependencies
+    /// are still fresh in `p.cur`.
+    pub(crate) fn read_ret(&self, p: &Path, a: &LArg) -> Result<RetRead, String> {
+        if let LArg::Local(n) = a
+            && let Some(Loc::Load(lv)) = p.env.get(n)
+        {
+            check_deps_fresh(p, &lv.deps)?;
+            return Ok(RetRead::Load {
+                base: lv.base,
+                len: lv.len,
+                idx: lv.idx.clone(),
+            });
+        }
+        Ok(RetRead::Expr(self.read(p, a)?))
     }
 
     /// Read `a` on path `p`, appending every leaf `(var, llvm_val)` dependency
@@ -177,6 +219,9 @@ impl St<'_> {
                 }
                 Ok(pv.expr.clone())
             }
+            Loc::Load(_) => Err(format!(
+                "`%{n}` is a forwarded load and may only be returned"
+            )),
         }
     }
 
@@ -257,6 +302,46 @@ impl St<'_> {
         let expr = lift_rules::subst(e, &|x| map.get(x).cloned());
         self.pure_nodes = total;
         Ok(Loc::Pure(Rc::new(PureVal { expr, nodes, deps })))
+    }
+
+    /// Resolve a forwarded read-only run-time load into [`Loc::Load`] on path
+    /// `p`, checking index operand freshness and node budgets before copying
+    /// the index AST.
+    pub(crate) fn fold_load(
+        &mut self,
+        p: &Path,
+        name: &str,
+        m: &Matched,
+        base: u32,
+        len: u32,
+    ) -> Result<Loc, String> {
+        let [idx_arg] = m.args.as_slice() else {
+            return Err(format!(
+                "`%{name}`: load has {} operands, not 1",
+                m.args.len()
+            ));
+        };
+        let nodes = check_arg_fresh(p, &idx_arg.0)?;
+        if nodes > MAX_FOLDED_NODES {
+            return Err(format!(
+                "`%{name}`: forwarded load index exceeds {MAX_FOLDED_NODES} nodes ({nodes})"
+            ));
+        }
+        let total = self.pure_nodes.saturating_add(nodes);
+        if total > MAX_TOTAL_PURE_NODES {
+            return Err(format!(
+                "`%{name}`: total folded expressions exceed {MAX_TOTAL_PURE_NODES} nodes ({total})"
+            ));
+        }
+        let mut deps = Vec::new();
+        let idx = self.read_into(p, &idx_arg.0, &mut deps)?;
+        self.pure_nodes = total;
+        Ok(Loc::Load(Rc::new(LoadVal {
+            base,
+            len,
+            idx,
+            deps,
+        })))
     }
 
     /// The ancilla of LLVM value `n`, checked fresh on path `p`.

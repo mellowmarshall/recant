@@ -372,8 +372,11 @@ fn near_misses_of_the_scalar_certificates_are_refuted() {
     refuted(&lift(&g7, &plus_out, "x + out"), "lift x + out");
     let into_out = remem(&m7, |_, x| *x = out.clone());
     assert!(lift_struct::check(&g7, &into_out).is_err());
+    // Since #683 allows `out ^= m[addr]` as a forwarded-load copy statement,
+    // writing `out` with an MXOR in the compute half AND at the copy is refused
+    // as changing the output twice.
     match sim_lift::lift(&g7, &into_out, "out") {
-        Err(LiftError::Refused(e)) => assert!(e.contains("outside its copy"), "{e}"),
+        Err(LiftError::Refused(e)) => assert!(e.contains("an output is changed twice"), "{e}"),
         other => panic!("out: {other:?}"),
     }
 }
@@ -568,5 +571,136 @@ fn mutated_power_of_two_load_masks_are_refused_and_refuted() {
     assert!(
         !b_wide.stubs().is_empty(),
         "& 15 exceeds msize 8 and forces guards"
+    );
+}
+
+/// Mixed return with a forwarded read-only load (`%x = t[i & 7]`) followed by
+/// an XOR of its index (`%j = i ^ 1`), returning `{ %x, %j }` (#683).
+fn pinned_load_ir() -> String {
+    format!(
+        "{LAYOUT}\ndefine {{ i32, i32 }} @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %j = xor i32 %i, 1\n  %r0 = insertvalue {{ i32, i32 }} poison, i32 %x, 0\n  %r1 = insertvalue {{ i32, i32 }} %r0, i32 %j, 1\n  ret {{ i32, i32 }} %r1\n}}\n"
+    )
+}
+
+/// Structural near-misses for forwarded read-only table loads (#683):
+/// 1. Mutating the load's index variable in place before `Term::Ret` is refused
+///    (`was updated`).
+/// 2. Reading a forwarded load outside `Term::Ret` is refused (`is a forwarded
+///    load and may only be returned`).
+/// 3. Forwarding a load of a written array (`shadow.is_some()`) is refused
+///    (`cannot forward a load of written array`).
+/// 4. Changing a forwarded copy from `MemOp::Xor` to `MemOp::Exch`, or
+///    offsetting its address, is refused.
+/// 5. Forwarded load under `Contract::Consume` is refused (`is a forwarded load
+///    under the consuming contract`).
+#[test]
+fn forwarded_return_load_near_misses_are_refused() {
+    // 1. Stale index variable updated in place before the forwarded return copy.
+    let (fp, lp) = both_in(&pinned_load_ir(), "f");
+    lift_struct::check(&fp, &lp).expect("real pinned load passes structural check");
+    let mut stale = lp.clone();
+    // Rewrite `%j = xor i32 %i, 1` into an in-place update `i ^= 1` (which
+    // `straight` accepts on `%j`, mutating `p.cur["i"] = "j"`), so `i` is
+    // stale when `read_ret` checks the forwarded load `%x` at `Term::Ret`.
+    stale.values.remove("m");
+    let i_var = lp.program.vars[0].text.clone();
+    stale.values.insert("j".to_string(), i_var.clone());
+    let out0 = lp.program.vars[lp.outputs[0]].text.clone();
+    let out1 = lp.program.vars[lp.outputs[1]].text.clone();
+    stale.program.procs[0].body = vec![
+        recant_lift::walk::update(recant_syntax::ast::UpdateOp::Xor, &i_var, ops::lit(1)),
+        recant_lift::rules::load(&out0, (0, 8), ops::var(&i_var)),
+        recant_lift::walk::update(recant_syntax::ast::UpdateOp::Xor, &out1, ops::var(&i_var)),
+        recant_lift::walk::update(recant_syntax::ast::UpdateOp::Xor, &i_var, ops::lit(1)),
+    ];
+    stale.module = recant_mir::lower::lower(&stale.program).expect("lowers");
+    let e = lift_struct::check(&fp, &stale).expect_err("stale idx refused");
+    assert!(e.contains("was updated"), "{e}");
+
+    // 2. Forwarded load read by arithmetic outside `Term::Ret`.
+    let (g7, m7) = both_in(&two_ir(7), "f");
+    let mut non_ret = m7.clone();
+    non_ret.values.remove("x");
+    let e = lift_struct::check(&g7, &non_ret).expect_err("non-ret load refused");
+    assert!(
+        e.contains("is a forwarded load and may only be returned"),
+        "{e}"
+    );
+
+    // 3. Forwarding a load of a written array (`shadow.is_some()`).
+    let written_ir = format!(
+        "{LAYOUT}\ndefine noundef i32 @f(ptr noalias noundef align 4 dereferenceable(32) %t, i32 noundef %i, i32 noundef %j) {{\nstart:\n  %mi = and i32 %i, 7\n  %ki = zext nneg i32 %mi to i64\n  %pi = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %ki\n  %x = load i32, ptr %pi, align 4\n  %mj = and i32 %j, 7\n  %kj = zext nneg i32 %mj to i64\n  %pj = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %kj\n  store i32 99, ptr %pj, align 4\n  ret i32 %x\n}}\n"
+    );
+    let (fw, lw) = both_in(&written_ir, "f");
+    let mut fwd_written = lw.clone();
+    fwd_written.values.remove("x");
+    let e = lift_struct::check(&fw, &fwd_written).expect_err("written-array forward refused");
+    assert!(e.contains("cannot forward a load of written array"), "{e}");
+
+    // 4. Wrong copy op (`MemOp::Exch`) or wrong copy address on forwarded load.
+    let (fl, ll) = both_in(&lookup_ir(7), "f");
+    let exch_copy = remem(&ll, |op, _| *op = MemOp::Exch);
+    assert!(
+        lift_struct::check(&fl, &exch_copy).is_err(),
+        "EXCH copy refused"
+    );
+    match sim_lift::lift(&fl, &exch_copy, "exch_copy") {
+        Err(LiftError::Refused(e)) => assert!(e.contains("outside its copy"), "{e}"),
+        other => panic!("exch_copy: {other:?}"),
+    }
+    let off_copy = readdressed(&ll, false, |e| {
+        *e = ops::bin(BinOp::Add, ops::lit(1), e.clone());
+    });
+    assert!(
+        lift_struct::check(&fl, &off_copy).is_err(),
+        "offset forwarded copy refused"
+    );
+
+    // 5. Forwarded load under `Contract::Consume`.
+    let mut consume = ll.clone();
+    consume.contract = recant_lift::Contract::Consume;
+    consume.values.remove("m");
+    consume.outputs = vec![0];
+    consume.program.vars.truncate(1);
+    consume.program.procs[0].body.clear();
+    consume.module = recant_mir::lower::lower(&consume.program).expect("lowers");
+    let e = lift_struct::check(&fl, &consume).expect_err("consume forwarded load refused");
+    assert!(
+        e.contains("is a forwarded load under the consuming contract"),
+        "{e}"
+    );
+}
+
+/// Certify a mixed `{ forwarded load, expression }` return with pinned index
+/// through all four certificates (`lift`, `lift-mem`, `lift-sim`, `lift_struct`)
+/// and confirm a narrowed copy mask is refuted by Z3 (#683).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn forwarded_return_load_mixed_return_is_certified() {
+    let z3 = z3();
+    let (f, l) = both_in(&pinned_load_ir(), "f");
+    let structural = lift_struct::certificate(&f, &l, "pinned_load").expect("structural");
+    for c in [
+        lift(&f, &l, "pinned_load"),
+        lift_mem::wrapper(&f, &l, "pinned_load").expect("lift-mem"),
+        sim_lift::lift(&f, &l, "pinned_load").expect("lift-sim"),
+    ]
+    .into_iter()
+    .chain(structural.lemmas)
+    {
+        let v = prove(&z3, &c).expect("ran");
+        assert!(
+            matches!(v.outcome, Outcome::Proved),
+            "{}: {:?}",
+            c.name,
+            v.outcome
+        );
+    }
+    let bad = readdressed(&l, false, |e| relit(e, 7, 3));
+    assert!(lift_struct::check(&f, &bad).is_err());
+    refuted(&lift(&f, &bad, "pinned_load & 3"), "lift & 3");
+    refuted(
+        &sim_lift::lift(&f, &bad, "pinned_load & 3").expect("lift-sim"),
+        "lift-sim & 3",
     );
 }

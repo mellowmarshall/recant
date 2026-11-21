@@ -393,7 +393,10 @@ fn aes_sub_bytes_table_lifts_and_matches_the_golden_model() {
     assert_eq!((w.msize(), w.memory.words.len()), (16 + 256, 16));
     assert!(w.memory.words.iter().all(|w| w.stored));
     let text = recant_syntax::print::print(&l.program);
-    assert_eq!(text.matches("^= m[").count(), 2 * 16);
+    // #683 forwards each single-return SBOX load directly into its output copy
+    // (16 MXORs total instead of 16 compute + 16 uncompute).
+    assert_eq!(text.matches("^= m[").count(), 16);
+    assert_eq!(l.stats.ancillas, 0);
     println!("sub_bytes_table: {:?} {:?}", l.contract, l.stats);
     for (i, state) in aes_states().iter().enumerate() {
         let mut want = *state;

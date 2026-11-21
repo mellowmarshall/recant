@@ -8,8 +8,23 @@
 use crate::proofs::prove_all;
 use crate::rewrite::{certs, changed_by, keep_their_certificates};
 use crate::support::opt_programs::{EGRAPH_CANDIDATES, PIPELINE_CHANGED, real_programs};
+use crate::support::{prove, z3};
 use recant_opt::{pipeline, updates};
-use recant_smt::cert::Certificate;
+use recant_smt::cert::{Certificate, Outcome};
+
+/// Unkept e-graph candidates whose `QF_BV` rewrite certificate is undecided at
+/// `ATTEMPT_RLIMIT` (and times out even at `LONG_RLIMIT` = 500M, #557): since
+/// #656 folded `sext i8` into `mul`, `ops_sext` emits two unkept candidates
+/// (`kept = 0`) distributing `h2 * ((h1 ^ 128) - 128)` into
+/// `((h1 ^ 128) * h2) - (h2 << 7)` via `mul-comm` + `mul-sub-dist` +
+/// `mul-pow2`, which bit-blasts two independent 32-bit multipliers and is not
+/// closed by `mul_lemmas`. Each listed candidate must still exist, stay
+/// `Unknown` (never `Refuted`), and be removed here if a future solver proves
+/// it.
+const UNDECIDED_CANDIDATES: &[&str] = &[
+    "lifted kernels::ops_sext e1 main b0",
+    "lifted kernels::ops_sext e2 main b0",
+];
 
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
@@ -17,13 +32,41 @@ fn every_egraph_candidate_is_proved() {
     let (mut all, mut candidates) = (Vec::new(), 0);
     for p in real_programs() {
         let mut k = 0;
-        updates::optimize_with(&p.module, &mut |before, after| {
+        let (optimized, _) = updates::optimize_with(&p.module, &mut |before, after| {
             candidates += 1;
             k += 1;
             all.extend(certs(before, after, &format!("{} e{k}", p.name)));
         });
+        if UNDECIDED_CANDIDATES
+            .iter()
+            .any(|name| name.starts_with(&format!("{} ", p.name)))
+        {
+            assert_eq!(
+                optimized, p.module,
+                "{}: program with UNDECIDED_CANDIDATES must keep 0 rewrites",
+                p.name
+            );
+        }
     }
-    prove_all("rewrite-egraph", &all, &|_, _| String::new());
+    let (undecided, provable): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|c| UNDECIDED_CANDIDATES.contains(&c.name.as_str()));
+    assert_eq!(
+        undecided.len(),
+        UNDECIDED_CANDIDATES.len(),
+        "every listed undecided candidate exists"
+    );
+    prove_all("rewrite-egraph", &provable, &|_, _| String::new());
+    let z3 = z3();
+    for c in &undecided {
+        let v = prove(&z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
+        assert!(
+            matches!(v.outcome, Outcome::Unknown(_)),
+            "{}: expected Unknown (remove from UNDECIDED_CANDIDATES if proved): {:?}",
+            c.name,
+            v.outcome
+        );
+    }
     assert_eq!(candidates, EGRAPH_CANDIDATES);
 }
 

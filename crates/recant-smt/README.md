@@ -120,8 +120,8 @@ suite runs no claim of an `UNDECIDED` list: it checks only that each
 listed claim is built. The claims themselves, and their "stays undecided,
 never refuted" check, run in the opt-in tests
 `opt_in_suite_undecided_claims_stay_undecided` and
-`opt_in_gaps_undecided_claims_stay_undecided` (ignored as `audit:`; the
-suite's command skips `opt_in_`), under the hang guard.
+`opt_in_gaps_undecided_claims_stay_undecided` (ignored as `audit:`, skipped by
+`scripts/ship/tier3-solver.sh`), under the hang guard.
 
 ## The R-MIR encoding (`rmir`)
 
@@ -563,7 +563,7 @@ of the entry's header (the checker version
 SHA-256 from `scripts/smt/z3.pin`, and the limit) and the exact query
 text. An entry is used only when its header and its query are exactly
 the ones asked for. The cache is bounded by `cert_cache::MAX_BYTES`
-(4 GiB, #170, #218): the first `Cache::store` of a process removes the least
+(8 GiB, #170, #218, #557): the first `Cache::store` of a process removes the least
 recently used entries (a use touches an entry) down to 3/4 of it when it
 is past it; a removed entry costs a solver run, never an answer. The
 bound counts entries only, not the temporary files a writer leaves for an
@@ -1823,12 +1823,13 @@ folding is not a rule: it is `recant_mir::eval` itself.
 `tests/certs` is one test binary. Routine `cargo test` runs the tests
 that need no solver. The `#[ignore]` ones are the tests that run the
 solver, and the Tier 2 ones, which need no solver but are too slow for
-Tier 1 (scripts/ship/tiers.md). The solver suite's command is stated in
-scripts/ship/tiers.md (the opt-in set); run it once `scripts/smt/setup.sh`
-has fetched Z3 (add `--nocapture` to see each claim's verdict). The
-`tier2_` ones run in Tier 2. Two `lower` tests also run Bend 2
-(`recant_syntax::corebend` says where it looks), and so does a refuted
-`lower` certificate, to find a start that confirms it.
+Tier 1 (scripts/ship/tiers.md). Every `#[ignore = "needs Z3..."]` test
+runs in CI Tier 3 (`scripts/ship/tier3-solver.sh`, #557) once
+`scripts/smt/setup.sh` has fetched Z3 (add `--nocapture` to see each
+claim's verdict). The `tier2_` ones run in Tier 2. Two `lower` tests also
+run Bend 2 (`needs Bend 2 and Z3`, opt-in; `recant_syntax::corebend` says
+where it looks), and so does a refuted `lower` certificate, to find a
+start that confirms it.
 
 - `refused` (no solver): every procedure of spec/lang/examples encodes, or
   is refused for a loop or for recursion exactly when its source syntax
@@ -4830,9 +4831,12 @@ refuted, at the attempt limit).
 
 ## The certificates lock (`cert_lock`, #556)
 
-**Why.** No CI host has Z3, so before #556 no CI tier checked a solver
-answer: the audit tier and the opt-in solver tests ran only by hand, and
-two lift certificates disagreed on main from #202 to #551 unseen.
+**Why.** Before #556 no CI host ran Z3, so no CI tier checked a solver
+answer: the audit tier and the solver tests ran only by hand, and
+two lift certificates disagreed on main from #202 to #551 unseen. Since #557,
+Tier 3 runs every `needs Z3` test on x86-64 CI hosts while `certs.lock`
+remains the compact Tier 2 no-solver replay and `certs-ratchet` gate for the
+audit tier.
 
 **What it is.** `certs.lock` (generated, at the repository root) holds
 every query that the recorded suites ask the solver, with the solver's
@@ -4857,8 +4861,9 @@ choice in the writer, not built yet).
 
 **The replay and the reproduction (#556, #564).** Each recorded test is
 one body that takes a solver handle; the 8 are listed once, in
-`cert_lock::RECORDED`. With Z3 (`support::solver`), the opt-in test runs
-it as before. In Tier 2, one test of each test binary
+`cert_lock::RECORDED`. With Z3 (`support::solver`), the `needs Z3` tests
+(`lift_sim_tops`, Tier 3) and `audit:` tests (`backend_audit`, opt-in) run
+the bodies directly. In Tier 2, one test of each test binary
 (`tier2_audit_reproduces_certs_lock` for the 5 bodies of
 `backend_audit`, `tier2_lift_sim_tops_reproduces_certs_lock` for the 3 of
 `lift_sim_tops`) runs that binary's bodies, each on a thread of its own

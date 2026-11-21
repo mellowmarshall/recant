@@ -11,40 +11,42 @@ setup, not as a tier (#171).
 | build | compile every test binary (setup, not a tier) | `cargo test --workspace --locked --no-run` | not timed against §15 |
 | 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `cargo test --workspace --locked`, under the hang guard `timeout 300` | its work limits (below); under 60 s is §15's, for information |
 | 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | the `--ignored tier2_` line, under the hang guard `timeout 900` | its work limits (below); under 3 minutes is §15's, for information |
-| opt-in | the tests that need an external tool that is not a declared CI tool, or that are past every bound | none: run them by hand with `--ignored` | none |
+| 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model` solver tests, on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `bash scripts/ship/tier3-solver.sh`, under the hang guard `timeout 3600` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (warm cache ~6 min, cold ~27 min on 7C56) |
+| opt-in | the tests that need an external tool that is not a declared CI tool (Bend 2 `bun`, SPICE, Icarus Verilog, KLayout), or audits past every bound | none: run them by hand with `--ignored` | none |
 
 - A Tier 2 test is marked by its name: the `tier2_` prefix, which is the
   filter of the Tier 2 line of `ci()`. Its `#[ignore = "tier2"]` keeps it
   out of Tier 1.
+- A Tier 3 test is marked by `#[ignore = "needs Z3..."]` (#557). CI runs
+  every Tier 3 test on x86-64 CI hosts (`ship_ci_arch=x86_64`, keeping
+  the solver off aarch64 where another Z3 build could spend `rlimit`
+  differently) using the pinned Z3 binary (`scripts/smt/z3.pin`) fetched
+  into `$SHIP_QUEUE_DATA_ROOT/recant-tools` (`cert_cache::MAX_BYTES` in
+  `crates/recant-smt/src/cert_cache.rs`), with no multi-megabyte lock file
+  and without `ship_ci_path=recant-tools` (so remote x86-64 hosts qualify
+  immediately and fetch only the Z3 archive rather than syncing SPICE tools).
+  `crates/recant-cli/tests/cli/tiers.rs` verifies exact bijection between
+  all `#[ignore = "needs Z3..."]` tests and `scripts/ship/tier3-solver.sh`.
 - The opt-in set is declared once, by ignore reason, in `OPT_IN` of
   [crates/recant-cli/tests/cli/tiers.rs](../../crates/recant-cli/tests/cli/tiers.rs).
-  The solver certificate suite (`needs Z3`) is in it until #160 makes it a
-  Tier 3 step. Its command, stated here only:
-
-      cargo test -p recant-smt --test certs -- --ignored --skip opt_in_ --skip audit_ --skip tier2_
-
-  The `opt_in_` tests run the undecided claims, under the hang guard, and
-  gcd_euclid's near miss refuted by its whole fallback (about 3 minutes
-  cold on one solver thread, #243); the
-  `audit_` test, the whole-compile costing audit, reached the 16 GB ulimit
-  inside the suite (#194); the `tier2_` tests of `certs` are Tier 2's, and
-  `ci()` runs them on every ship, so the suite does not run them again
-  (#228). The audit run of its
-  certificate cache (`audit:`, the recant-smt README, The cache) is in it
-  too, as its own test binary, so the solver suite never runs it; and so
-  is the cross-check of the structural backend check (#170,
-  `--test backend_audit`): the whole-function backend certificates.
-- That file's Tier 1 test reads every crate's sources and the Tier 1 and
-  Tier 2 lines of `ci()`. It fails when an ignored test is in neither Tier 2
-  nor the opt-in set, when a `tier2_` test is not ignored as Tier 2, when
-  the Tier 2 `timeout` is not its hang guard (`HANG_GUARD_SECS`), or when
-  the Tier 1 `timeout` is not its hang guard (`TIER1_HANG_GUARD_SECS`). It
-  prints the Tier 2 set.
+  It holds the `audit:` tests (`tests/audit.rs`, `tests/backend_audit`,
+  `costing::audit_*`, and undecided-claim audits), the 2 Bend 2 (`bun`)
+  tests in `lower.rs` (`needs Bend 2 and Z3`), and the SPICE/Baseline/layout
+  external-tool suites. The `tier2_` tests of `certs` run in Tier 2, and
+  `certs.lock` remains compact for Tier 2's audit replay (`#556`).
+- That file's Tier 1 test reads every crate's sources, `ci()` in
+  `ship-steps.sh`, and `scripts/ship/tier3-solver.sh`. It fails when an
+  ignored test is in neither Tier 2, Tier 3, nor the opt-in set, when a
+  `tier2_` test is not ignored as Tier 2, when any `needs Z3` test is
+  missed (or any non-Z3 ignored test selected) by `tier3-solver.sh`, or
+  when any tier's `timeout` is not its declared hang guard (300 s, 900 s,
+  3600 s).
 - **Wall time is not the gate (#170, #173).** A wall-clock bound fails on a
   slow or loaded host and passes on a fast one. Each `timeout` is a hang
-  guard (Tier 1 300 s, Tier 2 900 s: §15's 5 times each tier's target),
-  never the tier's bound; the solver's limits are Z3's
-  deterministic `rlimit` (the recant-smt README, The solver), not seconds.
+  guard (Tier 1 300 s, Tier 2 900 s: §15's 5 times each tier's target;
+  Tier 3 3600 s covering a cold cache), never the tier's bound; the solver's
+  limits are Z3's deterministic `rlimit` (the recant-smt README, The solver),
+  not seconds.
   The tiers are bounded by work instead (next section). PLAYBOOK §15 still
   states the tiers in seconds: an owner item on #1.
 - To move a test to Tier 2: rename it `tier2_<name>` and add
@@ -92,8 +94,8 @@ place of §15's seconds:
   the child's own work forwarded through `RECANT_METER_OUT`); the other
   CLI binaries (`recant-energy-lock`) are not in a budgeted test today.
   Z3 runs in no Tier 1 or Tier 2 test; its work is bounded by its
-  `rlimit` in the opt-in solver suite. Tier 1 tests that are not heavy
-  have no budget.
+  `rlimit` in Tier 3 (the Z3 solver suite, #557). Tier 1 tests that are not
+  heavy have no budget.
 - **Tier 1 growth rule (#526).** Any new Tier 1 test that takes more than
   2.5 reference seconds needs a `recant_meter` budget (in
   [budgets.rs](../../crates/recant-meter/src/budgets.rs)) and a stated
@@ -119,14 +121,15 @@ place of §15's seconds:
 
 ## The audit tier (#551) and its replay in CI (#556)
 
-A named opt-in tier: the cross-checks of the structural backend and lift
-checks (`--test backend_audit`) and the solver tests of #551
-(`tests/certs/lift_sim_tops.rs`). They need Z3, and CI hosts are not
-required to have it. The cross-check of the two lift certificates ran in
-no tier before #551, and a disagreement stayed unseen on main from #202
-to #551 (`gcd` and `gaps::shift_in_loop`: `lift-struct` proved,
-`lift-sim` refuted; crates/recant-smt/README.md, The loop-top relation's
-two gaps).
+A named audit tier: the cross-checks of the structural backend and lift
+checks (`--test backend_audit`, `audit:` opt-in) and the solver tests of #551
+(`tests/certs/lift_sim_tops.rs`, `needs Z3` in Tier 3 since #557). Tier 2
+replays all 8 against `certs.lock` with no solver so `certs-ratchet` gates
+regressions even before Tier 3 runs. The cross-check of the two lift
+certificates ran in no tier before #551, and a disagreement stayed unseen on
+main from #202 to #551 (`gcd` and `gaps::shift_in_loop`: `lift-struct`
+proved, `lift-sim` refuted; crates/recant-smt/README.md, The loop-top
+relation's two gaps).
 
 - **What CI runs (#556, #564).** Each of these 8 tests is one body that
   takes a solver handle (listed once, in `cert_lock::RECORDED`). Tier 2
@@ -164,11 +167,11 @@ two gaps).
   that the texts it builds are the texts that were answered, that the
   tests accept the recorded answers, and that the lock is what the suites
   record now. `recant-certs-lock verify`, with Z3, asks the solver again
-  for every row (2,526 s). If Z3 were a required tool on every CI host
-  (the owner's open choice on #1), a Tier 3 step could run the record run
-  of `write` with the cache and compare (21 s on a warm cache, about
-  2,526 s on a cold one); a bounded part of `verify` needs each row's
-  time or spent rlimit in the lock first (open, #562).
+  for every row (2,526 s). Since #557, Tier 3 runs the live `needs Z3` suite
+  (including `lift_sim_tops`) on x86-64 CI hosts with the shared cache, while
+  `certs.lock` stays compact for Tier 2 replay and `certs-ratchet`; a bounded
+  part of `verify` needs each row's time or spent rlimit in the lock first
+  (open, #562).
 - **The writer** (needs Z3; the cache answers what it holds):
 
       cargo run --locked -p recant-smt --bin recant-certs-lock -- write
@@ -208,16 +211,34 @@ two gaps).
   `backend`, because the test stopped at its first failure; it now
   collects every failure before it fails).
 
-## The opt-in solver suite: its last whole run (#557, #574)
+## Tier 3: the Z3 solver suite (#557, #574)
 
-A record of a manual run, not a CI check: no tier runs these tests, and
-how they come under CI is open on #557 (the owner's choice, #1).
+Since #557, every `#[ignore = "needs Z3..."]` test runs in CI Tier 3 via
+`scripts/ship/tier3-solver.sh` on x86-64 CI hosts (`ship_ci_arch=x86_64`,
+`ship_ci_tool=curl`), using the pinned Z3 binary (`scripts/smt/setup.sh`)
+and the shared host certificate cache (`cert_cache::MAX_BYTES`). The two
+Bend 2 (`bun`) tests in `lower.rs` (`needs Bend 2 and Z3`) and the `audit:`
+tests remain opt-in.
+
+- **2026-11-20 Tier 3 enablement run (main `247fd1e`, #557):** ran all 247
+  `needs Z3` tests (`241` `recant-smt --test certs`, `4` `recant-cli --test cli`,
+  `2` `recant-core-model`). Initial audit surfaced 4 stale post-#656 pins
+  (0 refutations): `lifted_opt` counts/PISA-T pins, `two64_whole` 193-check
+  case count and `rlimit 1,000` (all 192 cases now prove at `rlimit 10,000`),
+  `two64_whole` `lift` now proving as one query, and 2 unkept `ops_sext`
+  `bvmul`-distributivity e-graph candidates (`UNDECIDED_CANDIDATES`). After
+  updating those 4 expectations, the exact `ship-steps.sh` Tier 3 step
+  (`SHIP_QUEUE_DATA_ROOT=/data/Dev`) passed end-to-end via `runlog`
+  (`247 passed, 0 failed` in `8m03s` warm under `CPUQuota=400%`: `certs` 241,
+  `cli` 4, `core-model` 2).
+
+Baseline measurement from #557/#574:
 
 - **When and where:** 2026-11-16, main `22ba3bf`, host logan-MS-7C56,
   the pinned Z3 and the shared certificate cache, `RECANT_CERT_HELPERS=3`,
   `--test-threads=2`, through `runlog` under a hang guard.
 - **What ran:** every `needs Z3` test of `recant-smt`'s `certs` binary
-  (the opt-in command above, one module at a time), the 7 `opt_in_` tests
+  (one module at a time), the 7 `opt_in_` tests
   of `certs`, the 4 CLI solver tests (`lifted_opt`, `opt`) and the 2
   `recant-core-model` tests (`lifted`, `table_crc`).
 - **Result:** 238 passed, 3 failed; no certificate was refuted.

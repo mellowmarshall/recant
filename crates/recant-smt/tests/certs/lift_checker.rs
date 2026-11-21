@@ -123,9 +123,9 @@ fn tier2_near_misses_of_the_lift_are_refused() {
 /// straight-line updates in place (#258, `lift_struct_update::merged`):
 /// a branch whose `yes` arm computes from its condition (`%n`), and one
 /// whose `yes` arm adds into a value (`%s`) whose operand `%a` is read
-/// after the join. The lifter keeps both in the Bennett form (an `i1`
-/// value, and an `add` whose operands are read again); the near misses
-/// below make them updates in place.
+/// after the join. The lifter keeps both in the Bennett form (`%c` is read
+/// by `start`'s branch terminator so it does not die in `yes`, and `%a` is
+/// read after the join); the near misses below make them updates in place.
 const JOINS: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 define noundef i32 @cond_arm(i32 noundef %a, i32 noundef %b) unnamed_addr {
 start:
@@ -706,6 +706,34 @@ start:
   ret i32 %r
 }
 
+define noundef i32 @narrow_xor_i16(i16 noundef %a) unnamed_addr {
+start:
+  %x = xor i16 %a, -32768
+  %z1 = zext i16 %x to i32
+  %z2 = zext i16 %x to i32
+  %r = add i32 %z1, %z2
+  ret i32 %r
+}
+
+define noundef i32 @narrow_xor_arm(i8 noundef %a, i8 noundef %b, i1 noundef %c) unnamed_addr {
+start:
+  br i1 %c, label %yes, label %no
+
+yes:
+  %x = xor i8 %a, %b
+  %z1 = zext i8 %x to i32
+  %z2 = zext i8 %x to i32
+  %z = add i32 %z1, %z2
+  br label %join
+
+no:
+  br label %join
+
+join:
+  %p = phi i32 [ %z, %yes ], [ 7, %no ]
+  ret i32 %p
+}
+
 define noundef i32 @narrow_add(i8 noundef %a, i8 noundef %b) unnamed_addr {
 start:
   %x = add i8 %a, %b
@@ -727,7 +755,13 @@ start:
 
 #[test]
 fn narrow_xor_in_place_checks_and_narrow_add_sub_are_refused() {
-    for name in ["narrow_xor_local", "narrow_xor_const", "narrow_xor_i1"] {
+    for name in [
+        "narrow_xor_local",
+        "narrow_xor_const",
+        "narrow_xor_i1",
+        "narrow_xor_i16",
+        "narrow_xor_arm",
+    ] {
         let l = recant_lift::lift(NARROW_IN_PLACE, name).unwrap_or_else(|e| panic!("{name}: {e}"));
         let f = llvm_ir::read(NARROW_IN_PLACE, name).unwrap_or_else(|e| panic!("{name}: {e}"));
         let a_var = &l.program.vars[0].text;
@@ -757,24 +791,31 @@ fn narrow_xor_in_place_checks_and_narrow_add_sub_are_refused() {
             recant_lift::walk::update(op, &a_var, recant_lift::ops::var(&b_var));
         let rest = &mut l.program.procs[0].body[i + 1..=n];
         renamed(rest, &old, &a_var);
-        l.values.insert("x".into(), a_var);
+        l.values.insert("x".into(), a_var.clone());
         rebuild(&mut l);
-        assert!(
-            check(&f, &l).is_err(),
+        let err = check(&f, &l).expect_err(&format!(
             "{name}: narrow {op:?} mutated in place must be refused"
-        );
+        ));
+        let want = format!("`%x`'s ancilla `{a_var}` is not a fresh ancilla");
+        assert_eq!(err, want, "{name}: unexpected refusal reason");
     }
 }
 
-/// With Z3 (#682): narrow `xor` update lemmas prove (local, masked `-1`, `i1`),
-/// while narrow `add` and `sub` update lemmas are refuted because carry/borrow
-/// escapes `< 2^w`.
+/// With Z3 (#682): narrow `xor` update lemmas prove (local, masked `-1`, `i1`,
+/// `i16`, and inside a branch arm), while narrow `add` and `sub` update lemmas
+/// are refuted because carry/borrow escapes `< 2^w`.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn narrow_xor_update_lemmas_prove_and_narrow_add_sub_refute() {
     use lift_rules::Step;
     let z3 = crate::support::z3();
-    for name in ["narrow_xor_local", "narrow_xor_const", "narrow_xor_i1"] {
+    for name in [
+        "narrow_xor_local",
+        "narrow_xor_const",
+        "narrow_xor_i1",
+        "narrow_xor_i16",
+        "narrow_xor_arm",
+    ] {
         let l = recant_lift::lift(NARROW_IN_PLACE, name).expect("lifts");
         let f = llvm_ir::read(NARROW_IN_PLACE, name).expect("reads");
         let found = check(&f, &l).expect("structural check");

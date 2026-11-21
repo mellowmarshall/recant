@@ -256,3 +256,66 @@ exit:
         "loop header must name `%kept`"
     );
 }
+
+#[test]
+fn narrow_xor_updates_in_place_after_pure_fold_and_keeps_narrow_add_bennett() {
+    // Multi-use `xor i8`: cannot fold pure, so narrow `straight` updates `%a`
+    // in place without allocating an ancilla for `%x`.
+    let xor_ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @narrow_xor(i8 noundef %a, i8 noundef %b) unnamed_addr {
+start:
+  %x = xor i8 %a, %b
+  %z = zext i8 %x to i32
+  %y = xor i8 %x, -1
+  %w = zext i8 %y to i32
+  %r = add i32 %z, %w
+  ret i32 %r
+}
+"#;
+    let l = recant_lift::lift(xor_ir, "narrow_xor").expect("lifts");
+    let a_var = l.program.vars[0].text.clone();
+    assert_eq!(
+        l.values.get("x").map(String::as_str),
+        Some(a_var.as_str()),
+        "multi-use `xor i8` updates dead `%a` in place"
+    );
+    assert!(
+        !l.values.contains_key("y"),
+        "single-use `xor i8 %x, -1` folds pure instead of emitting statements"
+    );
+    assert_eq!(l.stats.ancillas, 0);
+    let c = l.checked().expect("wf");
+    for (a, b) in [(0u32, 0u32), (0xff, 0x55), (0xab, 0xcd), (1, 254)] {
+        let x = (a ^ b) & 0xff;
+        let want = x + (x ^ 0xff);
+        let start = l.store(&[a, b]);
+        let end =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Forward, 4, 0, &start).expect("fwd");
+        assert_eq!(end[l.outputs[0]], want, "({a}, {b})");
+        let back =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Backward, 4, 0, &end).expect("bwd");
+        assert_eq!(back, start, "bwd ({a}, {b})");
+    }
+
+    // Multi-use `add i8`: cannot carry safely in 32-bit in-place update, so it
+    // stays Bennett and allocates its own ancilla.
+    let add_ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @narrow_add(i8 noundef %a, i8 noundef %b) unnamed_addr {
+start:
+  %x = add i8 %a, %b
+  %z = zext i8 %x to i32
+  %y = xor i8 %x, -1
+  %w = zext i8 %y to i32
+  %r = add i32 %z, %w
+  ret i32 %r
+}
+"#;
+    let la = recant_lift::lift(add_ir, "narrow_add").expect("lifts");
+    let a_var = la.program.vars[0].text.clone();
+    assert_ne!(
+        la.values.get("x").map(String::as_str),
+        Some(a_var.as_str()),
+        "`add i8` must not update in place"
+    );
+    assert_eq!(la.stats.ancillas, 1);
+}

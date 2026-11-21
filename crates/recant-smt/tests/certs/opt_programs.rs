@@ -85,7 +85,7 @@ pub const STOPS: [usize; 4] = [1460, 8, 0, 2];
 pub const PIPELINE_CHANGED: usize = 16;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [1901, 1894, 17_439, 15_379];
+pub const EGRAPH_COUNTS: [usize; 4] = [1901, 1894, 17_437, 15_377];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [1876, 15_371];
+pub const PIPELINE_COUNTS: [usize; 2] = [1876, 15_369];

@@ -82,7 +82,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 23_000),
             (Interp, 12_000),
-            (Compile, 11_000),
+            (Compile, 6_800),
             (Lift, 900),
             (LiftIr, 23_000_000),
             (Child, 15),

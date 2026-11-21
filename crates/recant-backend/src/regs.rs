@@ -116,8 +116,8 @@ pub struct Layout {
     /// variables).
     parks: bool,
     /// The module uses data memory or park/burn flags (`Compiled::uses_memory`),
-    /// so intra-block spill caching must keep every untouched spilled variable
-    /// in its frame word during statements that touch a resident register.
+    /// so [`crate::select::Sel::names`] emits `XORI v, 0` stop checks for
+    /// resident operands (simulation certificates quantify over free park flags).
     stops: bool,
 }
 
@@ -237,7 +237,7 @@ impl Layout {
         }
     }
 
-    /// Whether stop-discipline applies to intra-block spill caching.
+    /// Whether stop-discipline operand checks apply (`Compiled::uses_memory`).
     pub(crate) fn stops(self) -> bool {
         self.stops
     }

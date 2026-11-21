@@ -192,13 +192,14 @@ fn at_first_flush_and_load_saves_xori_r29() {
     agrees_both_ways(&checked, &c, &start);
 }
 
-/// Stop-discipline in `uses_memory()` modules:
-/// 1. A resident-only statement acts as a cache barrier when `uses_memory()` is
-///    true (so a stop there sees frame words in place), whereas without
-///    `uses_memory()` the spilled var stays cached across the resident stmt.
+/// Stop-discipline in `uses_memory()` modules (#676):
+/// 1. A resident-only statement (`v1 += 3`) does NOT flush cached spilled
+///    variables in `uses_memory()` modules (2 EXCH, same as without memory),
+///    and stopping on a parked `v1` mid-stretch leaves cached `v21`/`v22` in
+///    distinct pool registers with their frame words 0 and reverses cleanly.
 /// 2. `burn` flushes the cache before stopping backward with `Stop::Horizon`,
 ///    and agrees with `run_before_stop`.
-/// 3. Proven-in-bounds `m[v1 & 3]` stays inside the straight-line stretch
+/// 3. Proven-in-bounds `m[v24 & 3]` stays inside the straight-line stretch
 ///    without flushing a cached spilled var, while guarded `m[v2]` flushes and
 ///    stops cleanly on out-of-bounds with `Stop::Mem`.
 /// 4. `Mode::Keep` (`temp_slots() > 0`) combined with `uses_memory()` runs both
@@ -209,7 +210,7 @@ fn stop_discipline_mode_keep_and_uses_memory() {
     let hot: Vec<String> = (1..21).map(|i| format!("v{i} += 1")).collect();
 
     // (1) Compare straight-line `v21 += 1; v1 += 3; v21 += 2` with vs without
-    // `uses_memory()` (`msize = 4`).
+    // `uses_memory()` (`msize = 4`): both keep v21 cached across `v1 += 3`.
     let base_src = format!(
         "{}\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 2;\n  v0 -= 2;\n  v21 += 1;\n  v1 += 3;\n  v21 += 2\n",
         vars.join(" "),
@@ -223,8 +224,66 @@ fn stop_discipline_mode_keep_and_uses_memory() {
     assert!(c_with_mem.uses_memory());
     // Without uses_memory: v21 stays cached across `v1 += 3` (2 EXCH).
     assert_eq!(count_exch(&block_insts(&c_no_mem, Target::Main, 3)), 2);
-    // With uses_memory: `v1 += 3` is a resident-only barrier -> v21 flushes and reloads (4 EXCH).
-    assert_eq!(count_exch(&block_insts(&c_with_mem, Target::Main, 3)), 4);
+    // With uses_memory (#676): v21 also stays cached across `v1 += 3` (2 EXCH).
+    assert_eq!(count_exch(&block_insts(&c_with_mem, Target::Main, 3)), 2);
+
+    // Stopping mid-stretch on a parked resident `v1` while `v21` and `v22` are
+    // cached in distinct pool registers: their frame words are 0, their values
+    // sit in distinct pool registers, and reversing retraces cleanly to start.
+    let park_src = format!(
+        "{}\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 2;\n  v0 -= 2;\n  park v1;\n  v21 += 1;\n  v22 += 2;\n  v1 += 3;\n  v21 += v22\n",
+        vars.join(" "),
+        hot.join("; "),
+    );
+    let m_park = module(&park_src);
+    let chk_park = wf::check(&m_park).expect("checked");
+    let c_park = compile(&chk_park).expect("park compiles");
+    assert!(c_park.uses_memory());
+    assert_eq!(
+        count_exch(&block_insts(&c_park, Target::Main, 3)),
+        4,
+        "v21 and v22 should stay cached across `v1 += 3` (4 EXCH):\n{}",
+        c_park.asm
+    );
+    let mut park_start: Vec<u32> = (0..27).map(|i| i * 7 + 5).collect();
+    park_start[0] = 0;
+    let (p_stop, p_before) = run_before_stop(
+        &chk_park,
+        Dir::Forward,
+        256,
+        256,
+        State::flat(27, &park_start).expect("flat"),
+    )
+    .expect_err("parked v1 stops");
+    assert_eq!(p_stop, Stop::Parked);
+    match c_park.run(c_park.load(&park_start, EmuDir::Forward), 1_000_000) {
+        Outcome::Trap(t, mut m) => {
+            assert_eq!(c_park.core_stop(t, &m), Some(Stop::Parked));
+            let want = p_before.state.as_ref().expect("state").words();
+            let Home::Word(a21) = c_park.layout.home(21) else {
+                panic!("expected v21 spilled");
+            };
+            let Home::Word(a22) = c_park.layout.home(22) else {
+                panic!("expected v22 spilled");
+            };
+            assert_eq!(m.mem[a21 as usize], 0, "v21 frame word should be 0");
+            assert_eq!(m.mem[a22 as usize], 0, "v22 frame word should be 0");
+            let mut pool_vals: Vec<u32> =
+                c_park.layout.pool().into_iter().map(|r| m.reg(r)).collect();
+            for &expected in &[want[21], want[22]] {
+                let pos = pool_vals
+                    .iter()
+                    .position(|&v| v == expected)
+                    .unwrap_or_else(|| {
+                        panic!("expected {expected} in distinct pool reg, got {pool_vals:?}")
+                    });
+                pool_vals.remove(pos);
+            }
+            m.dir = EmuDir::Backward;
+            assert_eq!(c_park.run(m, 1_000_000), Outcome::Done(park_start));
+        }
+        other => panic!("expected Parked trap, got {other:?}"),
+    }
 
     // (2) `burn` flushes before burn; forward completes cleanly and backward
     // stops at burn (`Stop::Horizon`) with exact pre-burn store.

@@ -75,6 +75,9 @@ impl Check<'_> {
                 .iter()
                 .chain(&[30, 31])
                 .all(|r| st.regs[*r as usize] == ended.regs[*r as usize])
+                && (1..29u32)
+                    .filter(|r| ended.regs[*r as usize] != T::Const(0))
+                    .all(|r| st.regs[r as usize] == ended.regs[r as usize])
                 && words_at.iter().all(|a| word(st, *a) == word(ended, *a))
                 && temps.iter().all(|t| st.regs[*t] == T::Const(0))
         };

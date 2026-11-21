@@ -128,9 +128,11 @@ impl Query<'_> {
                     }
                 }
                 Goes::Assert(snap) => {
-                    self.stops_as(&ends.stops, (&Code::Assert.lit(), &snap), None)?
+                    self.stops_as(w.s, &ends.stops, (&Code::Assert.lit(), &snap), None)?
                 }
-                Goes::Stop(code, snap, at) => self.stops_as(&ends.stops, (&code, &snap), at)?,
+                Goes::Stop(code, snap, at) => {
+                    self.stops_as(w.s, &ends.stops, (&code, &snap), at)?
+                }
                 Goes::CalleeAssert(j) => or(&ends
                     .notes
                     .iter()

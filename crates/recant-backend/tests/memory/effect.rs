@@ -19,11 +19,9 @@
 //! `recant_mir::interp::run_before_stop`): an R-MIR step stops before any
 //! effect, so at a stop every variable holds the R-MIR state before the
 //! stopping statement: in a register, its word and park flag; spilled, its
-//! frame word. A spilled variable the statement reads or writes may have
-//! been swapped out (a block's end counts every variable a condition of
-//! `main` reads): its frame word holds its word, or that word is 0 and a
-//! register that is no variable's home (r1..r28) holds it, as #334's
-//! simulation certificates state it. A call that stops in its callee
+//! frame word, or that word 0 and its word in a distinct pool register
+//! (in `r1..r28`, neither a variable's home nor `cond`), as #676's
+//! injective pool-cache stop claim states it. A call that stops in its callee
 //! may have written what the callee can write (its static footprint
 //! through its own calls), so only the other variables are compared there.
 //! Code moved across a statement that stops changes no stop code but shows
@@ -162,25 +160,40 @@ pub fn untouched(p: &Compiled, why: Stop, before: Option<&Machine>, after: &Mach
 /// The check of [`kept`] (module doc): at a stop, every variable the
 /// stopping statement cannot have written (`before.writes`, a call's
 /// callee footprint) has its word and flag of `before.state`, the R-MIR
-/// state before the statement; a spilled one its frame word, or, when the
-/// statement touches it (`before.touches`), that word 0 and the word in
-/// a register that is no variable's home ([`swapped_out`]).
+/// state before the statement; a spilled one its frame word, or that word 0
+/// and the word in a distinct pool register (no variable's home and not
+/// `cond`, #676).
 pub fn kept(p: &Compiled, before: &interp::Before, at: &Machine, name: &str) {
     let state = before
         .state
         .as_ref()
         .unwrap_or_else(|| panic!("{name}: no R-MIR state before the stop"));
     let parks = p.parks(at);
+    let l = p.layout;
+    let homes: HashSet<Home> = (0..l.vars()).map(|i| l.home(i)).collect();
+    let cond = l.cond().bits();
+    let mut pool: Vec<u32> = (1..29u32)
+        .filter(|&r| r != cond && !homes.contains(&Home::Reg(Reg::from_bits(r))))
+        .map(|r| at.reg(Reg::from_bits(r)))
+        .collect();
     for (i, cell) in state.vars.iter().enumerate() {
         if before.writes.contains(&i) {
             continue;
         }
-        let (got, want) = match p.layout.home(i) {
+        let (got, want) = match l.home(i) {
             Home::Reg(r) => ((at.reg(r), parks[i]), (cell.w, cell.park)),
-            Home::Word(a) if before.touches.contains(&i) && swapped_out(p, at, a, cell.w) => {
-                continue;
+            Home::Word(a) => {
+                let w = at.mem[a as usize];
+                if w != cell.w
+                    && w == 0
+                    && cell.park.is_none()
+                    && let Some(pos) = pool.iter().position(|&v| v == cell.w)
+                {
+                    pool.remove(pos);
+                    continue;
+                }
+                ((w, None), (cell.w, cell.park))
             }
-            Home::Word(a) => ((at.mem[a as usize], None), (cell.w, cell.park)),
         };
         assert_eq!(
             got, want,
@@ -188,14 +201,4 @@ pub fn kept(p: &Compiled, before: &interp::Before, at: &Machine, name: &str) {
             p.asm
         );
     }
-}
-
-/// Is the frame word `a` 0 at `at`, with `w` in a register r1..r28 that
-/// is no variable's home (where a statement's code swaps the word out)?
-fn swapped_out(p: &Compiled, at: &Machine, a: u32, w: u32) -> bool {
-    let l = p.layout;
-    let homes: HashSet<Home> = (0..l.vars()).map(|i| l.home(i)).collect();
-    let pool = (1..29u32).map(Reg::from_bits);
-    let holds = |r: Reg| !homes.contains(&Home::Reg(r)) && at.reg(r) == w;
-    at.mem[a as usize] == 0 && pool.into_iter().any(holds)
 }

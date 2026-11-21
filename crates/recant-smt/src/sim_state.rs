@@ -17,10 +17,9 @@
 //!   run stops with code `c`, the PISA-T run must stop at a trap that
 //!   stands for `c` (`Compiled::core_stop`, [`crate::backend_machine::matches`])
 //!   with that state ([`crate::backend_machine::at_stop`]): each variable's word and flag in its
-//!   register; a variable in the frame its word, and where the statement
-//!   reads or writes it (it swaps the word out) its frame word, or that
-//!   word 0 and the word in a pool register (no variable's home; the pool
-//!   is assigned per statement); and the program's memory. `SFuel` never
+//!   register; each variable in the frame its word in its frame word, or that
+//!   word 0 and the word in a distinct pool register (no variable's home and
+//!   not the condition register, #676); and the program's memory. `SFuel` never
 //!   happens in a block's own code.
 //! - **The premise** ([`Query::premise`]): each segment reaches a cut or
 //!   the code's end without a stop, unless it must stop.
@@ -39,7 +38,7 @@ use crate::pisa_word::Words;
 use crate::rmir_block::{Outcome, Ran, Snap, Via};
 use crate::sim_backend::Query;
 use crate::sim_forward::Goes;
-use crate::smtlib::{Sort, and, app, eq, lit, not, or};
+use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or};
 use recant_backend::regs::Home;
 use recant_mir::ir::{Dir, Link, Proc};
 
@@ -158,6 +157,7 @@ impl Query<'_> {
     /// only.
     pub(crate) fn stops_as(
         &self,
+        s: &mut Script,
         stops: &[Stop],
         (code, snap): (&str, &Snap),
         at: Option<(u32, u32)>,
@@ -171,7 +171,7 @@ impl Query<'_> {
             .iter()
             .filter(|t| at.is_none_or(|(a, b)| (a..b).contains(&t.m.next(dir))))
             .collect();
-        bm::stops_as(&self.rel.homes, how, &mine, (code, snap), None)
+        bm::stops_as(s, &self.rel.homes, how, &mine, (code, snap), None)
     }
 
     /// Where the R-MIR run `ran` of a block of `p` goes, with flags and

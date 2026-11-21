@@ -285,9 +285,10 @@ fn the_wrapped_programs_are_certified_against_their_source() {
 
 /// The table kernels of #361 (`tests/certs/tables.rs`) in the `lower-sim`
 /// check above, `main`'s rlimit ceiling (load and store moves are inlined
-/// into `main`, #679): the measured rlimit on an empty cache times 1.25,
-/// rounded up to two significant digits (measured 1,671; 35,881).
+/// into `main`, #679; narrow XOR in place, #682): the measured rlimit on an
+/// empty cache times 1.25, rounded up to two significant digits (measured
+/// 1,671; 67,531).
 const TABLE_RLIMITS: [(&str, &str, u64); 2] = [
     ("arrays::lookup", MAIN, 2_100),
-    ("arrays::crc32::update_block", MAIN, 45_000),
+    ("arrays::crc32::update_block", MAIN, 85_000),
 ];

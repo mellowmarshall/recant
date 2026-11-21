@@ -5,13 +5,16 @@
 //!
 //! **The rule.** Instruction `i` of block `b`, `%v = op(u, e)`, is lifted
 //! as `x op= e'` (`e'` the read of `e`) when all of these hold:
-//! - it is 32 bits wide, and `op` is one of the reversible forms of
-//!   [`candidates`]: `add` (either operand is `u`), `xor` (either), `sub`
-//!   (the first), or a rotation `fshl`/`fshr(u, u, n)`; they become
-//!   `x += e'`, `x ^= e'`, `x -= e'`, `x rotl= n` and `x rotr= n`. Each is
-//!   a bijection of `x` for every fixed `e'`. A multiplication is not one
-//!   of them: R-MIR has no multiplying update (`x * odd` stays Bennett),
-//!   and `and`, `or` and the shifts lose bits;
+//! - it is 32 bits wide — or, for `xor` only, any width below 32 (#682:
+//!   bitwise XOR cannot carry across the width boundary, so when both
+//!   operands are held zero-extended below `2^w`, the 32-bit `x ^= e'`
+//!   result is exact and stays below `2^w`) — and `op` is one of the
+//!   reversible forms of [`candidates`]: `add` (either operand is `u`),
+//!   `xor` (either), `sub` (the first), or a rotation `fshl`/`fshr(u, u, n)`;
+//!   they become `x += e'`, `x ^= e'`, `x -= e'`, `x rotl= n` and
+//!   `x rotr= n`. Each is a bijection of `x` for every fixed `e'`. A
+//!   multiplication is not one of them: R-MIR has no multiplying update
+//!   (`x * odd` stays Bennett), and `and`, `or` and the shifts lose bits;
 //! - `u` is held by variable `x` (an input or the ancilla of an earlier
 //!   value, never a loop's state variable, which only its loop updates);
 //! - `u` is dead after the instruction: every use of `u` is an instruction
@@ -68,14 +71,22 @@ pub(crate) fn candidates(op: &Op) -> Vec<(&Operand, &Operand, UpdateOp)> {
 impl Walk<'_> {
     /// Instruction `i` of block `b` (outside loops) as an in-place update:
     /// the variable, the operator and the operand's read; `None` keeps the
-    /// Bennett form.
+    /// Bennett form. When `narrow` is `false`, only 32-bit updates qualify
+    /// (tried before `fold_pure`); when `narrow` is `true`, only `< 32`-bit
+    /// `xor` qualifies (tried after `fold_pure`, so single-use narrow XORs
+    /// still fold to 0 statements instead of emitting a compute/uncompute pair).
     pub(crate) fn straight(
         &self,
         b: usize,
         i: usize,
+        narrow: bool,
     ) -> Result<Option<(String, UpdateOp, Expr)>, crate::error::Error> {
         let inst = &self.f.blocks[b].insts[i];
-        if inst.width != 32 {
+        let qualifies = match narrow {
+            false => inst.width == 32,
+            true => inst.width < 32 && matches!(inst.op, Op::Bin(Bin::Xor, _, _)),
+        };
+        if !qualifies {
             return Ok(None);
         }
         for (u, e, op) in candidates(&inst.op) {

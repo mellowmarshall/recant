@@ -1484,3 +1484,22 @@ its uncompute.
   a second use it is refused (bounded at 255). Mutants killed: the uses
   check dropped, the 32-bit check dropped, each bound `2^K - 1` one too
   high.
+
+## Narrow `xor` straight-line updates in place (#682)
+
+Bitwise `xor` has no carry across bit `w`, so when both operands are
+zero-extended below `2^w` (and narrow constants are masked to `2^w - 1`),
+32-bit `x ^= e` stays exact and below `2^w`. `straight` now accepts
+`width < 32` `xor` updates (tried after `fold_pure` in `walk.rs`, so
+single-use narrow XORs continue to fold to 0 statements), and the trusted
+structural checker (`recant-smt` `lift_struct_update`) accepts the same
+narrow `xor` rule and discharges it via `lift_rules::update_lemma`.
+
+- **What moved**: `crc32::update_block` drops from 16 to 8 ancillas
+  (72 LLVM instructions, 8 ancillas, 16 compute statements, 49 R-MIR
+  instructions; 0 backend spills; core-model `TABLE_BLOCK_RUN`
+  1,788 → 1,398 PISA-T, 29.12 per byte); `crc32::checksum_table` drops
+  from 66/60 to 57/52 ancillas (x86-64/RV32IM); `energy.lock` has 0
+  raises (`crc32::update_block` fanouts 65 → 49, `ops_narrow` fanouts
+  47 → 45).
+

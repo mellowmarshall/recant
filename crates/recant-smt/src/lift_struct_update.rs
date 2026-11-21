@@ -7,7 +7,9 @@
 //! **What is checked.** The instruction's rule has the in-place form
 //! (`op=`, `u`, `e`) in [`steps`] (written here apart from the lifter's
 //! table): `add` (either operand), `xor` (either), `sub` (the first),
-//! `fshl`/`fshr(u, u, n)` as `rotl=`/`rotr=`; it is 32 bits wide; `u` is
+//! `fshl`/`fshr(u, u, n)` as `rotl=`/`rotr=`; it is 32 bits wide, or `xor`
+//! at a width below 32 (#682: bitwise XOR has no carry across the width
+//! boundary, and `update_lemma` checks both exactness and `< 2^w`); `u` is
 //! read as `x` now (`St::read`: refused when `x` was updated since it held
 //! `u`); the statement is exactly `x op= e'` with `e'` the read of `e`,
 //! and `e'` does not read `x`; the lifter's variable for the value is `x`.
@@ -67,7 +69,8 @@ impl St<'_> {
             return Ok(false);
         };
         let x = &x.text;
-        if ins.width != 32 || self.l.values.get(name) != Some(x) {
+        let narrow_xor = ins.width < 32 && m.rule.name == "xor";
+        if (ins.width != 32 && !narrow_xor) || self.l.values.get(name) != Some(x) {
             return Ok(false);
         }
         for t in steps(m) {

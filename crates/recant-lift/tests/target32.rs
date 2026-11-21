@@ -575,9 +575,10 @@ fn stats(ir: &str, sym: &str) -> [usize; 4] {
 /// so the lifter reads it as part of the access, as the host's `zext` to
 /// `i64`: each load's index is the `i8` value (bounded below `2^8`, the
 /// table's 256 words), and no `zext` is left. The lift is the host's:
-/// 72 LLVM instructions, 32 ancillas, 32 compute statements, 81 R-MIR
-/// instructions (40, 40 and 97 before #545). The rule is a 32-bit
-/// target's: on the host's lines it never applies.
+/// 72 LLVM instructions, 8 ancillas, 16 compute statements, 49 R-MIR
+/// instructions (16 ancillas before #682 narrow XOR in place; 40, 40 and
+/// 97 before #545). The rule is a 32-bit target's: on the host's lines it
+/// never applies.
 #[test]
 fn the_rv32im_table_index_zext_is_part_of_the_access() {
     let sym = symbol(KERNELS32, BLOCK);
@@ -590,8 +591,8 @@ fn the_rv32im_table_index_zext_is_part_of_the_access() {
         .collect();
     assert_eq!((at, zexts), (want, Vec::new()));
     let host = ir::ir_host();
-    assert_eq!(stats(KERNELS32, &sym), [72, 16, 16, 49]);
-    assert_eq!(stats(host, &symbol(host, BLOCK)), [72, 16, 16, 49]);
+    assert_eq!(stats(KERNELS32, &sym), [72, 8, 16, 49]);
+    assert_eq!(stats(host, &symbol(host, BLOCK)), [72, 8, 16, 49]);
     let body = lines_of(KERNELS32, BLOCK);
     assert!(part_of_access(&body, "_6.i", Target::Riscv32));
     assert!(!part_of_access(&body, "_6.i", Target::X86_64));

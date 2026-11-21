@@ -59,6 +59,7 @@ pub(crate) mod two64_div;
 pub(crate) mod two64_groups;
 pub mod unroll;
 pub mod walk;
+mod walk_steps;
 pub mod wrap;
 
 pub use bound::Steps;

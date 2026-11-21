@@ -123,8 +123,8 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
     (
         "kernels",
         "7kernels5crc3214checksum_table(",
-        [57, 66, 68, 177],
-        [21, 60, 68, 169],
+        [57, 57, 68, 177],
+        [21, 52, 68, 169],
     ),
     (
         "kernels",

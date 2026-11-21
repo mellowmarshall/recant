@@ -669,11 +669,51 @@ fn forwarded_return_load_near_misses_are_refused() {
         e.contains("is a forwarded load under the consuming contract"),
         "{e}"
     );
+
+    // 6. Forwarded copy address reading another output variable is refused by
+    // both `lift_struct` and `sim_lift` (`lift_split`).
+    let mut reads_other_out = lp.clone();
+    let out1_name = lp.program.vars[lp.outputs[1]].text.clone();
+    for s in &mut reads_other_out.program.procs[0].body {
+        if let StmtKind::Mem { e, .. } = &mut s.kind {
+            *e = ops::bin(BinOp::And, ops::var(&out1_name), ops::lit(7));
+        }
+    }
+    reads_other_out.module = recant_mir::lower::lower(&reads_other_out.program).expect("lowers");
+    assert!(lift_struct::check(&fp, &reads_other_out).is_err());
+    match sim_lift::lift(&fp, &reads_other_out, "reads_other_out") {
+        Err(LiftError::Refused(e)) => assert!(e.contains("outside its copy"), "{e}"),
+        other => panic!("reads_other_out: {other:?}"),
+    }
+
+    // 7. Forwarded copies separated by a non-copy statement are refused by
+    // `sim_lift` (`lift_split`: "not one run").
+    let mut split_copies = lp.clone();
+    let first_copy = split_copies.program.procs[0]
+        .body
+        .iter()
+        .position(|s| matches!(s.kind, StmtKind::Mem { .. }))
+        .expect("forwarded copy");
+    let spacer = recant_lift::walk::update(
+        recant_syntax::ast::UpdateOp::Xor,
+        &lp.program.vars[0].text,
+        ops::lit(0),
+    );
+    split_copies.program.procs[0]
+        .body
+        .insert(first_copy + 1, spacer);
+    split_copies.module = recant_mir::lower::lower(&split_copies.program).expect("lowers");
+    match sim_lift::lift(&fp, &split_copies, "split_copies") {
+        Err(LiftError::Refused(e)) => assert!(e.contains("not one run"), "{e}"),
+        other => panic!("split_copies: {other:?}"),
+    }
 }
 
 /// Certify a mixed `{ forwarded load, expression }` return with pinned index
-/// through all four certificates (`lift`, `lift-mem`, `lift-sim`, `lift_struct`)
-/// and confirm a narrowed copy mask is refuted by Z3 (#683).
+/// through all four certificates (`lift`, `lift-mem`, `lift-sim`, `lift_struct`),
+/// confirm a narrowed copy mask is refuted by Z3, and confirm a dead
+/// out-of-bounds forwarded load still attaches a bound lemma that Z3 refutes
+/// (alongside `lift` and `sim_lift`) (#683).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn forwarded_return_load_mixed_return_is_certified() {
@@ -702,5 +742,40 @@ fn forwarded_return_load_mixed_return_is_certified() {
     refuted(
         &sim_lift::lift(&f, &bad, "pinned_load & 3").expect("lift-sim"),
         "lift-sim & 3",
+    );
+
+    // Dead out-of-bounds forwarded load (mask 15 on an 8-word array): even if an
+    // adversarial lifter drops the unused load statement, `lift_struct` still
+    // attaches `lift-rule load bound` which Z3 refutes, and `lift`/`sim_lift`
+    // refute the OOB load as well.
+    let dead_ir = |mask: u32| {
+        format!(
+            "{LAYOUT}\ndefine noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %dead = load i32, ptr %p, align 4\n  ret i32 %i\n}}\n"
+        )
+    };
+    let (_, l_in) = both_in(&dead_ir(7), "f");
+    let f_oob = llvm_ir::read(&dead_ir(15), "f").expect("checker reads dead OOB load");
+    let mut dropped = l_in.clone();
+    dropped.values.remove("m");
+    dropped.values.remove("dead");
+    let out_name = dropped.program.vars[dropped.outputs[0]].text.clone();
+    let i_name = dropped.program.vars[0].text.clone();
+    dropped.program.procs[0].body = vec![recant_lift::walk::update(
+        recant_syntax::ast::UpdateOp::Xor,
+        &out_name,
+        ops::var(&i_name),
+    )];
+    dropped.module = recant_mir::lower::lower(&dropped.program).expect("lowers");
+    let found = lift_struct::check(&f_oob, &dropped).expect("structure holds for dead load");
+    let bound = found
+        .lemmas
+        .iter()
+        .find(|c| c.name == "lift-rule load bound")
+        .expect("bound lemma attached for dead forwarded load");
+    refuted(bound, "dead OOB forwarded load bound lemma");
+    refuted(&lift(&f_oob, &dropped, "dead OOB lift"), "dead OOB lift");
+    refuted(
+        &sim_lift::lift(&f_oob, &dropped, "dead OOB sim").expect("lift-sim"),
+        "dead OOB sim",
     );
 }

@@ -36,6 +36,25 @@ pub(crate) fn renamed(s: &Stmt, to: &dyn Fn(&str) -> Option<Expr>) -> Result<Stm
 }
 
 impl St<'_> {
+    /// Effective masking length of a run-time load (`0` for a slice, else its
+    /// LLVM region length).
+    fn load_eff_len(&self, i: &Ins) -> u32 {
+        match &i.kind {
+            Kind::Load { array, len, .. }
+                if self.f.memory.as_ref().is_none_or(|mem| {
+                    !self
+                        .f
+                        .slices
+                        .iter()
+                        .any(|s| s.ptr == mem.arrays[*array].name)
+                }) =>
+            {
+                *len
+            }
+            _ => 0,
+        }
+    }
+
     /// Instruction `k` of block `b` against `stmts` (from `at`): the
     /// instructions it takes (three or five for a read-modify-write,
     /// `crate::lift_rmw`).
@@ -107,8 +126,8 @@ impl St<'_> {
             // Forwarded read-only run-time load (#683): only non-written arrays
             // may forward directly into the output copy (a written array's shadow
             // can change between the load and the return).
-            let eff_len = match &i.kind {
-                Kind::Load { array, len, .. } => {
+            match &i.kind {
+                Kind::Load { array, .. } => {
                     let mem = self
                         .f
                         .memory
@@ -120,15 +139,10 @@ impl St<'_> {
                             mem.arrays[*array].name
                         ));
                     }
-                    let is_slice = self
-                        .f
-                        .slices
-                        .iter()
-                        .any(|s| s.ptr == mem.arrays[*array].name);
-                    if is_slice { 0 } else { *len }
                 }
                 _ => return Err(format!("`%{name}`: not a load")),
-            };
+            }
+            let eff_len = self.load_eff_len(i);
             let loc = self.fold_load(p, name, &m, base, eff_len)?;
             let lemmas =
                 crate::lift_load::lemmas(self.f, i).map_err(|e| format!("`%{name}`: {e}"))?;
@@ -222,20 +236,7 @@ impl St<'_> {
                 }
             }
             Template::Load(base) => {
-                let eff_len = match &i.kind {
-                    crate::llvm_ir::Kind::Load { array, len, .. }
-                        if self.f.memory.as_ref().is_none_or(|mem| {
-                            !self
-                                .f
-                                .slices
-                                .iter()
-                                .any(|s| s.ptr == mem.arrays[*array].name)
-                        }) =>
-                    {
-                        *len
-                    }
-                    _ => 0,
-                };
+                let eff_len = self.load_eff_len(i);
                 let x = lift_rules::placeholders(&m.args).remove(0).e;
                 let x = lift_rules::subst(&x, &|v| map.get(v).cloned());
                 let want = recant_lift::rules::load(&t, (*base, eff_len), x.clone());

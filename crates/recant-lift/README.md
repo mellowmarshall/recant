@@ -1513,7 +1513,8 @@ and pins every variable read by `idx` through `Term::Ret` (`pin_pure_uses`).
 without an ancilla or uncompute MXOR (1 MXOR total instead of 2).
 
 The trusted structural checker (`recant-smt`: `lift_struct_path`,
-`lift_struct_match`, `lift_store`, `lift_struct_consume`, `lift_split`)
+`lift_struct_match`, `lift_struct_region`, `lift_store`,
+`lift_struct_consume`, `lift_split`)
 tracks `Loc::Load` independently, refuses written arrays (`shadow.is_some()`),
 stale index variables (`was updated`), non-return reads, output-reading copy
 addresses, and `Contract::Consume`, and proves every `lift_load` value and

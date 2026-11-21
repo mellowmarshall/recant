@@ -50,8 +50,8 @@ pub const NOT_DEFINITIVE: [&str; 9] = [
 ];
 
 /// [`lookup_ir`]`(7)` that also stores `i` into `t[7]`: the stored word may
-/// be the one the run-time index reads, which `load_words` zeroes before
-/// the body runs, so both readers must refuse it.
+/// be the one the run-time index reads, which the wrapper's load moves zero
+/// before the body runs, so both readers must refuse it.
 pub fn stored_ir() -> String {
     lookup_ir(7).replace("readonly ", "").replace(
         "  ret i32 %x",

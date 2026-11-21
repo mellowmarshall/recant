@@ -810,11 +810,12 @@ per element of its Rust type, with no gap (callers and functions sharing
 an array must agree on its width); `msize` is the sum of their lengths,
 and every address is a constant below it.
 `Lifted::memory` (`src/wrap.rs`) is the program with the data memory:
-`call load_words; C'; call store_words`, where `load_words` moves each
-stored word into its input variable with EXCH (leaving its data word 0)
-and copies each read-only word with MXOR, `C'` is the scalar program's
-statements inline (a call would cap a loop's iterations by the fuel), and
-`store_words` moves each result into its zeroed data word with EXCH. The
+`<load moves>; C'; <store moves>` inline in `main` (with no helper
+procedures or calls, #679), where the load moves move each stored word
+into its input variable with EXCH (leaving its data word 0) and copy
+each read-only word with MXOR, `C'` is the scalar program's statements
+inline, and the store moves move each result into its zeroed data word
+with EXCH. The
 backend compiles it with the layout's `msize` (`compile_mem`). The
 certificates: the scalar program against recant-smt's scalar reading (its
 own reading of the memory, `llvm_mem`) by the existing `lift`, `lift-sim`

@@ -20,7 +20,7 @@ const ROUNDS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::r
 
 /// `rounds`' `main` under the contract (crates/recant-lift/tests/trips.rs
 /// meets it with runs).
-const UNDER: Events = Events([2008, 0, 1328, 0, 32, 45]);
+const UNDER: Events = Events([2008, 0, 1328, 0, 32, 41]);
 
 const OPS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops";
 
@@ -107,9 +107,9 @@ fn recant_cost_shows_both_counts() {
     let file = ir.path().to_str().expect("UTF-8 path");
     let r = recant(&["cost", file, "--lift", "kernels::chacha20::rounds"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    let general = "  main  data=841813590064 erased_bits=0 fanouts=549755813936 parks=0 memory=32 control=17179869189  aJ";
+    let general = "  main  data=841813590064 erased_bits=0 fanouts=549755813936 parks=0 memory=32 control=17179869185  aJ";
     assert!(r.out.contains(general), "{}", r.out);
-    let under = "  main  under the entry contract: data=2008 erased_bits=0 fanouts=1328 parks=0 memory=32 control=45\n";
+    let under = "  main  under the entry contract: data=2008 erased_bits=0 fanouts=1328 parks=0 memory=32 control=41\n";
     assert!(r.out.contains(under), "{}", r.out);
     let r = recant(&[
         "cost",
@@ -118,12 +118,12 @@ fn recant_cost_shows_both_counts() {
         "kernels::chacha20::rounds",
         "--json",
     ]);
-    let json = "\"contract\":{\"data\":2008,\"erased_bits\":0,\"fanouts\":1328,\"parks\":0,\"memory\":32,\"control\":45},\"contract_unbounded\":null}";
+    let json = "\"contract\":{\"data\":2008,\"erased_bits\":0,\"fanouts\":1328,\"parks\":0,\"memory\":32,\"control\":41},\"contract_unbounded\":null}";
     assert!(r.out.contains(json), "{}", r.out);
     assert_eq!(
         r.out.matches("\"contract\":null").count(),
-        2,
-        "load and store"
+        0,
+        "load and store moves are inlined into main"
     );
     let r = recant(&["cost", file, "--lift", "kernels::ops_loop", "--json"]);
     assert!(

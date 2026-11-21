@@ -117,8 +117,8 @@ fn a_masked_index_reads_the_array() {
 
 /// The kernel: the suite's table-driven CRC-32 of an 8-byte block. The
 /// table is the constant global, laid out after the block's 8 words; the
-/// scalar program is 8 MXORs each way (the block's words come in by
-/// `load_words`). On the CRC catalogue's check input
+/// scalar program is 8 MXORs each way (the block's words come in via the
+/// inlined load moves). On the CRC catalogue's check input
 /// ("123456789": the block "12345678", then the suite's bitwise byte
 /// step for "9" and the final xor give 0xCBF43926), the pangram's first
 /// block, and a sweep, the lifted block equals the golden model on all

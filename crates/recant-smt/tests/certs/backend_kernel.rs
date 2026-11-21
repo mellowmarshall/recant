@@ -7,12 +7,15 @@
 //! with its `backend-sim`, `backend-back-sim` and backward form.
 //!
 //! What the kernel needed (#449):
-//! - **A frame variable's flag across a call.** The kernel had 112 variables in #449 (80 since #482, so 59 live in the frame). A call's outcome was free, so a
-//!   frame variable could come back parked, which no PISA-T machine holds:
-//!   `backend-sim` was refuted at `main`'s end. Every cut, a callee's exit
-//!   included, claims a frame variable live, from a start that has it
-//!   live (the call site's obligation), so the callee's exit relation now
-//!   states it (`sim_state::returned`).
+//! - **A frame variable's flag across a call.** The kernel had 112 variables
+//!   in #449 (80 since #482, so 59 live in the frame), and originally called
+//!   wrapper helpers before #679 inlined them into `main`. A call's outcome
+//!   was free, so a frame variable could come back parked, which no PISA-T
+//!   machine holds: `backend-sim` was refuted at `main`'s end. Every cut, a
+//!   callee's exit included, claims a frame variable live, from a start that
+//!   has it live (the call site's obligation), so the callee's exit relation
+//!   now states it (`sim_state::returned`), verified directly by
+//!   `a_spilled_call_puts_frame_flags_in_the_exit_relation`.
 //! - **The backward run's terms by name.** `backend-back-sim` undoes the
 //!   forward run from each of its ends. An exchange or an exclusive or with
 //!   the data memory undone gives back the memory and word before it as
@@ -65,9 +68,9 @@ fn certificates() -> Vec<Certificate> {
 }
 
 /// Each is built, twice to the same text; every end of the backward form
-/// is undone as its effect or lemma (none runs its words). The call's
-/// frame flags are in the exit relation. Light: about 2 s (builds three
-/// queries of 0.4 to 1.7 MB, no solver).
+/// is undone as its effect or lemma (none runs its words), and the inlined
+/// kernel has no helper procedures. Light: about 2 s (builds three queries
+/// of 0.4 to 1.7 MB, no solver).
 #[test]
 fn the_kernel_builds_its_backend_certificates() {
     let (a, b) = (certificates(), certificates());
@@ -77,24 +80,43 @@ fn the_kernel_builds_its_backend_certificates() {
     }
     let bytes: Vec<usize> = a.iter().map(|c| c.query.len()).collect();
     println!("{KERNEL}: query bytes {bytes:?}");
-    // the 59 frame variables (21 have a register), after main's second call
-    let returned = (0..80)
-        .filter(|i| {
-            let live = format!("(=> c0_b0_c1_ok (= c0_b0_c1_p{i} (_ bv0 2)))");
-            a[0].query.contains(&live)
-        })
-        .count();
-    assert_eq!(returned, 59);
     let (m, p) = kernel();
+    assert!(m.procs.is_empty(), "inlined wrap has no helper procedures");
     let c = wf::check(&m).expect("checked");
     let f = backward_fallbacks(&c, &p).expect("built");
     let n = [f.spans, f.paths, f.links, f.transfers, f.exchs];
     assert_eq!(n, [0; 5]);
-    // #676: with intra-block spill caching unlocked across resident statements,
-    // all 32 previously guarded spans on arrays::huffman::count_lengths stay
-    // cached across their memory accesses and upgrade to pure backward-stop
-    // lemmas (guarded: 32 -> 0, stopped: 138 -> 170).
-    assert_eq!((f.taken, f.guarded, f.stopped), (130, 0, 170));
+    // #676 / #679: intra-block spill caching with inlined load/store moves
+    // (dropping the two wrapper calls reduces taken spans 130 -> 120).
+    assert_eq!((f.taken, f.guarded, f.stopped), (120, 0, 170));
+}
+
+/// A spilled module with a call puts every frame variable's park flag in the
+/// callee's exit relation (`sim_state::returned`, #449) in both span mode
+/// (`backend`) and word mode (`backend_words`).
+#[test]
+fn a_spilled_call_puts_frame_flags_in_the_exit_relation() {
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let src = format!(
+        "{}\n\nprocedure helper\n  v29 <=> m[0]\n\nprocedure main\n  call helper\n",
+        vars.join(" ")
+    );
+    let m = parsed(&src);
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem(&c, 1).expect("compiles");
+    for cert in [
+        backend(&c, &p, "spilled call span").expect("span built"),
+        backend_words(&c, &p, "spilled call words").expect("words built"),
+    ] {
+        // 30 variables: 21 resident registers, 9 frame variables.
+        let returned = (0..30)
+            .filter(|i| {
+                let live = format!("(=> c0_b0_c0_ok (= c0_b0_c0_p{i} (_ bv0 2)))");
+                cert.query.contains(&live)
+            })
+            .count();
+        assert_eq!(returned, 9, "{}", cert.name);
+    }
 }
 
 /// `backend-sim`, `backend-back-sim` and the backward form prove the

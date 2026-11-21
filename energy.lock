@@ -3,16 +3,10 @@
 # the programs, the format and the ratchet: crates/recant-cli/src/energy_programs.rs and src/energy_lock.rs.
 # `contract`: the counts under the lifter's entry contract (#440); budgets and the ratchet read the first six only.
 # PROGRAM PROCEDURE data erased_bits fanouts parks memory control [contract data erased_bits fanouts parks memory control] | unbounded REASON
-crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::initial_state load_words 0 0 0 0 15 1
-crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::initial_state main 0 0 0 0 15 5
-crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::initial_state store_words 0 0 0 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::initial_state main 0 0 0 0 15 1
 crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::quarter_round main 12 0 8 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds load_words 0 0 0 0 16 1
-crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds main 841813590064 0 549755813936 0 32 17179869189 contract 2008 0 1328 0 32 45
-crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds store_words 0 0 0 0 16 1
-crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block load_words 0 0 0 0 8 1
-crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block main 33 0 65 0 24 5
-crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block store_words 0 0 0 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds main 841813590064 0 549755813936 0 32 17179869185 contract 2008 0 1328 0 32 41
+crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block main 33 0 65 0 24 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_byte main 45 0 109 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32_byte main 45 0 109 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32_step main 5 0 13 0 0 1

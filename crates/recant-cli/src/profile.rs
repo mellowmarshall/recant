@@ -297,11 +297,12 @@ pub fn heading(p: &Profile) -> String {
     }
 }
 
-/// The lifted embedding's copy: the one update (or swap) of the output
-/// variable `out` in `main`, as its block, its statement and the value it
-/// consumes. Each block's head passes one value per variable, and an
-/// update passes its variable from the value it consumes to the one it
-/// defines; a lifted program writes the output only in the copy, so any
+/// The lifted embedding's copy: the one copy statement (update, swap,
+/// flag, or shadow `MXOR`, excluding wrapper `EXCH` store moves and calls)
+/// of the output variable `out` in `main`, as its block, its statement and
+/// the value it consumes. Each block's head passes one value per variable,
+/// and an update passes its variable from the value it consumes to the one
+/// it defines; a lifted program writes the output only in the copy, so any
 /// other count is not a lifted embedding.
 pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> {
     let mut found = Vec::new();
@@ -313,7 +314,14 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
             if !consumes(Oriented::of(i, Dir::Forward), cur) {
                 continue;
             }
-            if !matches!(i, Instr::Call { .. }) {
+            if !matches!(
+                i,
+                Instr::Call { .. }
+                    | Instr::Mem {
+                        op: recant_mir::ir::MemOp::Exch,
+                        ..
+                    }
+            ) {
                 found.push((k, j, cur));
             }
             cur = match i {

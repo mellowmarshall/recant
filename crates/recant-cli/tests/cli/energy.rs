@@ -182,10 +182,11 @@ fn first_line(name: &str) -> Profile {
 
 /// #142 stage 2's table (comment 6694706208), "The multiplier depends
 /// only on u": its rows for u = 0 (the in-place quarter round), 0.75
-/// (dot_product.rc) and 0.9 (lifted pcg_hash), at η 0.975, 0.985,
+/// (dot_product.rc) and 0.9 (lifted kernels::qr_d), at η 0.975, 0.985,
 /// 0.99, 0.995, as #142 printed them (one decimal). #142 took the 0.9 row
-/// on lifted pcg_hash, the median lifted row; with #648's pure folding,
-/// pcg_hash again has #142's exact shape (10 forward, 9 uncompute, 1
+/// on lifted pcg_hash, the median lifted row; since #672 folds pcg_hash's
+/// return-only ancilla (9 forward, 8 uncompute, u 0.889), lifted
+/// kernels::qr_d has #142's exact shape (10 forward, 9 uncompute, 1
 /// control, u 0.9): the multiplier depends only on u.
 const TABLE_142: [(&str, [(f64, f64); 4]); 3] = [
     ("u 0", [(3.6, 6.2), (5.6, 10.0), (7.7, 14.3), (12.5, 25.0)]),
@@ -199,11 +200,14 @@ const TABLE_142: [(&str, [(f64, f64); 4]); 3] = [
 #[test]
 fn data_only_pricing_reproduces_142s_table() {
     let p = stage1_142();
-    let ir = Temp::with("energy142.ll", suite_ir());
+    let ir = Temp::with(
+        "energy142.ll",
+        include_str!("../../../recant-lift-kernels/ir32/kernels.ll"),
+    );
     let file = ir.path().to_str().expect("UTF-8 path");
-    let o = opts(&[7], DEFAULT_FUEL, LIFT_BUDGET);
-    let pcg = "suite::hash::pcg_hash";
-    let (xs, _) = profile(file, Some(pcg), &o, false).expect(pcg);
+    let o = opts(&[1, 2, 3, 4], DEFAULT_FUEL, LIFT_BUDGET);
+    let qr_d = "kernels::qr_d";
+    let (xs, _) = profile(file, Some(qr_d), &o, false).expect(qr_d);
     let runs = [
         first_line("chacha_quarter_round.rc"),
         first_line("dot_product.rc"),

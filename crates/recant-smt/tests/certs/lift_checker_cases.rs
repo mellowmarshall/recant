@@ -318,12 +318,41 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
         true
     });
     // a live predecessor overwritten (#258): the first Bennett `t ^= x +
-    // e` whose operand's variable `x` is read again later, made the update
+    // e` (or `t += x + e`) whose operand's variable `x` holds a direct `Loc::Var`
+    // operand of the instruction and is read again later, made the update
     // `x += e`, the value's later reads renamed to `x`
-    refuse_in(&make_all(), "live predecessor", "was updated", &|_, l| {
+    refuse_in(&make_all(), "live predecessor", "was updated", &|f, l| {
         let n = l.program.procs[0].body.len() / 2;
         let program = l.program.clone();
         let body = &mut l.program.procs[0].body;
+        let var_of_operand = |arg: &recant_smt::llvm_ir::Arg| -> Option<&str> {
+            let recant_smt::llvm_ir::Arg::Local(name) = arg else {
+                return None;
+            };
+            if let Some(v) = l.values.get(name) {
+                return Some(v.as_str());
+            }
+            f.params
+                .iter()
+                .position(|p| p.name == *name)
+                .map(|idx| l.program.vars[idx].text.as_str())
+        };
+        let is_direct_add_var = |t: &str, x: &str| -> bool {
+            f.blocks.iter().flat_map(|b| &b.insts).any(|ins| {
+                let Some(name) = ins.name.as_deref() else {
+                    return false;
+                };
+                if l.values.get(name).map(String::as_str) != Some(t) {
+                    return false;
+                }
+                matches!(
+                    &ins.kind,
+                    recant_smt::llvm_ir::Kind::Bin { op, a, b, .. }
+                        if op == "add"
+                            && (var_of_operand(a) == Some(x) || var_of_operand(b) == Some(x))
+                )
+            })
+        };
         for i in 0..n {
             let StmtKind::Update {
                 op: UpdateOp::Xor | UpdateOp::Add,
@@ -340,7 +369,10 @@ pub(super) fn check_lift_near_misses(make_all: &dyn Fn() -> Vec<(String, Func, L
                 continue;
             };
             let (x, b) = (x.text.clone(), (**b).clone());
-            if recant_lift::ops::reads(&b, &x) || !reads(&body[i + 1..n], &x) {
+            if !is_direct_add_var(&t, &x)
+                || recant_lift::ops::reads(&b, &x)
+                || !reads(&body[i + 1..n], &x)
+            {
                 continue;
             }
             let mut c = body[..n].to_vec();
@@ -498,7 +530,9 @@ start:
   %t = mul i32 %s, %b
   %u = xor i32 %s, %t
   %out = mul i32 %u, %a
-  ret i32 %out
+  %z = add i32 %out, %b
+  %res = xor i32 %out, %z
+  ret i32 %res
 }
 ";
     let mut l = recant_lift::lift(ir, "freeze_chain").expect("base lifts");
@@ -519,7 +553,11 @@ start:
         l.rules.insert(next.clone(), "freeze");
         prev = next;
     }
-    let out_ins = f.blocks[0].insts.last_mut().expect("`%out`");
+    let out_ins = f.blocks[0]
+        .insts
+        .iter_mut()
+        .find(|i| i.name.as_deref() == Some("out"))
+        .expect("`%out`");
     out_ins.kind = Kind::Bin {
         op: "mul".into(),
         flags: vec![],
@@ -586,7 +624,11 @@ start:
         big_l.rules.insert(next.clone(), "freeze");
         big_prev = next;
     }
-    let big_out = big_f.blocks[0].insts.last_mut().expect("`%out`");
+    let big_out = big_f.blocks[0]
+        .insts
+        .iter_mut()
+        .find(|i| i.name.as_deref() == Some("out"))
+        .expect("`%out`");
     big_out.kind = Kind::Bin {
         op: "mul".into(),
         flags: vec![],
@@ -595,15 +637,18 @@ start:
     };
     big_f.blocks[0].insts.splice(0..0, prefix);
     let av0 = big_l.program.vars[0].text.clone();
-    let outv0 = big_l.values["out"].clone();
+    let outv0 = big_l
+        .values
+        .get("out")
+        .cloned()
+        .unwrap_or_else(|| big_l.program.vars[big_l.outputs[0]].text.clone());
     let mut big_expr = recant_lift::ops::var(&av0);
     for _ in 0..9 {
         big_expr =
             recant_lift::ops::bin(recant_syntax::ast::BinOp::Add, big_expr.clone(), big_expr);
     }
     let bn = big_l.program.procs[0].body.len() / 2;
-    let mut bc = big_l.program.procs[0].body[..bn].to_vec();
-    let oi = bc
+    let oi = big_l.program.procs[0].body[..=bn]
         .iter()
         .position(|st| matches!(&st.kind, StmtKind::Update { x, .. } if x.text == outv0))
         .expect("`%out` statement");
@@ -611,7 +656,7 @@ start:
         op: out_op,
         e: out_e,
         ..
-    } = &bc[oi].kind
+    } = &big_l.program.procs[0].body[oi].kind
     else {
         panic!("`%out` must be an update");
     };
@@ -621,8 +666,7 @@ start:
     };
     let out_mul =
         recant_lift::ops::bin(recant_syntax::ast::BinOp::Mul, (**u_expr).clone(), big_expr);
-    bc[oi] = recant_lift::walk::update(*out_op, &outv0, out_mul);
-    big_l.program.procs[0].body.splice(..bn, bc);
+    big_l.program.procs[0].body[oi] = recant_lift::walk::update(*out_op, &outv0, out_mul);
     rebuild(&mut big_l);
     big_l.module = recant_mir::lower::lower(&big_l.program).expect("lowers");
     check(&big_f, &big_l).expect("1,023-node tree + 2,000-hop freeze chain passes check");
@@ -666,4 +710,120 @@ start:
     dl.values.clear();
     let e_dag = check(&df, &dl).expect_err("exponential folded DAG must be refused");
     assert!(e_dag.contains("exceeds"), "{e_dag}");
+}
+
+/// #672 structural checks and near misses:
+/// - additive output copy (`out += a + b`) is accepted, while `out -= a + b`,
+///   `out += a ^ b`, and an output copy reading `out` (`out += out + a`) are
+///   refused;
+/// - an algebraic zero (`%z = and %a, 0 -> 0`) drops its leaf dependency after
+///   checking `%a` fresh at `%z`, so overwriting `%a` later is accepted while
+///   overwriting `%a` *before* `%z` is still refused;
+/// - `sim_lift` accepts a looped function whose pre-loop `freeze` stays in the
+///   loop header while a dead pre-loop instruction folds away.
+#[test]
+fn pure_fold_dead_zero_and_additive_return_copies_and_near_misses() {
+    const DL: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#;
+
+    // 1. Additive return copy + near misses (`mul` folds into `out += a * b`).
+    let add_ret = format!(
+        "{DL}\ndefine noundef i32 @add_ret(i32 noundef %a, i32 noundef %b) unnamed_addr {{\nstart:\n  %s = mul i32 %a, %b\n  ret i32 %s\n}}\n"
+    );
+    let l = recant_lift::lift(&add_ret, "add_ret").expect("lifts");
+    let f = llvm_ir::read(&add_ret, "add_ret").expect("reads");
+    check(&f, &l).expect("additive return copy passes structural check");
+
+    // Near miss 1a: `out -= a + b` (wrong op).
+    let mut bad_sub = l.clone();
+    if let StmtKind::Update { op, .. } = &mut bad_sub.program.procs[0].body[0].kind {
+        *op = UpdateOp::Sub;
+    }
+    bad_sub.module = recant_mir::lower::lower(&bad_sub.program).expect("lowers");
+    let e = check(&f, &bad_sub).expect_err("`out -=` must be refused");
+    assert!(e.contains("result words"), "{e}");
+
+    // Near miss 1b: `out += a ^ b` (wrong expr).
+    let mut bad_expr = l.clone();
+    if let StmtKind::Update { e, .. } = &mut bad_expr.program.procs[0].body[0].kind {
+        *e = recant_lift::ops::bin(
+            BinOp::Xor,
+            recant_lift::ops::var(&l.program.vars[0].text),
+            recant_lift::ops::var(&l.program.vars[1].text),
+        );
+    }
+    bad_expr.module = recant_mir::lower::lower(&bad_expr.program).expect("lowers");
+    let e = check(&f, &bad_expr).expect_err("wrong additive return expr must be refused");
+    assert!(e.contains("result words"), "{e}");
+
+    // Near miss 1c: multi-output copy where `out1 += out0` replaces the
+    // returned expression with another output var (refused by `ge == we`).
+    let multi_ret = format!(
+        "{DL}\ndefine {{ i32, i32 }} @multi_ret(i32 noundef %a, i32 noundef %b) unnamed_addr {{\nstart:\n  %s = mul i32 %a, %b\n  %t = add i32 %a, %b\n  %p0 = insertvalue {{ i32, i32 }} poison, i32 %s, 0\n  %p1 = insertvalue {{ i32, i32 }} %p0, i32 %t, 1\n  ret {{ i32, i32 }} %p1\n}}\n"
+    );
+    let lm = recant_lift::lift(&multi_ret, "multi_ret").expect("lifts");
+    let fm = llvm_ir::read(&multi_ret, "multi_ret").expect("reads");
+    check(&fm, &lm).expect("multi-word return passes");
+    let mut bad_out_read = lm.clone();
+    let n_c = (bad_out_read.program.procs[0].body.len() - 2) / 2;
+    let out0_name = bad_out_read.program.vars[bad_out_read.outputs[0]]
+        .text
+        .clone();
+    if let StmtKind::Update { op, e, .. } = &mut bad_out_read.program.procs[0].body[n_c + 1].kind {
+        *op = UpdateOp::Add;
+        *e = recant_lift::ops::var(&out0_name);
+    }
+    bad_out_read.module = recant_mir::lower::lower(&bad_out_read.program).expect("lowers");
+    let e = check(&fm, &bad_out_read).expect_err("copy reading another output must be refused");
+    assert!(e.contains("result words"), "{e}");
+
+    // 2. Folded algebraic zero (`and %a, 0 -> 0`) allows later overwrite of `%a`,
+    //    but overwriting `%a` *before* `and %a, 0` is still refused.
+    let zero_ir = format!(
+        "{DL}\ndefine noundef i32 @zero_dep(i32 noundef %a, i32 noundef %b) unnamed_addr {{\nstart:\n  %z = and i32 %a, 0\n  %s = add i32 %a, %b\n  %r = xor i32 %s, %z\n  ret i32 %r\n}}\n"
+    );
+    let lz = recant_lift::lift(&zero_ir, "zero_dep").expect("lifts");
+    let fz = llvm_ir::read(&zero_ir, "zero_dep").expect("reads");
+    assert!(
+        !lz.values.contains_key("z"),
+        "`and %a, 0` folds as zero atom"
+    );
+    check(&fz, &lz).expect("algebraic zero surviving later in-place overwrite passes");
+
+    // Mutate `%s = add %a, %b` to execute *before* `%z = and %a, 0` in `fz` while
+    // updating `%a` in place in `lz`: `check_arg_fresh` at `%z` must refuse it.
+    let stale_ir = format!(
+        "{DL}\ndefine noundef i32 @stale_zero(i32 noundef %a, i32 noundef %b) unnamed_addr {{\nstart:\n  %s = add i32 %a, %b\n  %z = and i32 %a, 0\n  %r = xor i32 %s, %z\n  ret i32 %r\n}}\n"
+    );
+    let ls = recant_lift::lift(&stale_ir, "stale_zero").expect("lifts");
+    let fs = llvm_ir::read(&stale_ir, "stale_zero").expect("reads");
+    check(&fs, &ls).expect("honest lift passes");
+    let mut bad_stale = ls.clone();
+    let av = bad_stale.program.vars[0].text.clone();
+    let bv = bad_stale.program.vars[1].text.clone();
+    let sv = bad_stale.values["s"].clone();
+    let bn = bad_stale.program.procs[0].body.len() / 2;
+    let mut c = bad_stale.program.procs[0].body[..bn].to_vec();
+    let si = c
+        .iter()
+        .position(|st| matches!(&st.kind, StmtKind::Update { x, .. } if x.text == sv))
+        .expect("`%s` statement");
+    c[si] = recant_lift::walk::update(UpdateOp::Add, &av, recant_lift::ops::var(&bv));
+    renamed(&mut c[si + 1..], &sv, &av);
+    bad_stale.program.procs[0].body.splice(..bn, c);
+    renamed(&mut bad_stale.program.procs[0].body[bn..bn + 1], &sv, &av);
+    bad_stale.values.insert("s".into(), av);
+    rebuild(&mut bad_stale);
+    bad_stale.module = recant_mir::lower::lower(&bad_stale.program).expect("lowers");
+    let e = check(&fs, &bad_stale).expect_err("stale `%a` at `and %a, 0` must be refused");
+    assert!(e.contains("was updated"), "{e}");
+
+    // 3. Looped function with pre-loop `add %a, 0` atom + dead pure inst passes
+    //    both `lift_struct` and `sim_lift`.
+    let loop_ir = format!(
+        "{DL}\ndefine noundef i32 @loop_atom(i32 noundef %a, i32 noundef %n) unnamed_addr {{\nstart:\n  %dead = add i32 %a, 99\n  %kept = add i32 %a, 0\n  br label %loop\nloop:\n  %i = phi i32 [ 0, %start ], [ %i1, %loop ]\n  %acc = phi i32 [ 0, %start ], [ %acc1, %loop ]\n  %acc1 = add i32 %acc, %kept\n  %i1 = add i32 %i, 1\n  %done = icmp eq i32 %i1, %n\n  br i1 %done, label %exit, label %loop\nexit:\n  ret i32 %acc1\n}}\n"
+    );
+    let ll = recant_lift::lift(&loop_ir, "loop_atom").expect("lifts");
+    let fl = llvm_ir::read(&loop_ir, "loop_atom").expect("reads");
+    check(&fl, &ll).expect("loop_atom passes lift_struct");
+    recant_smt::sim_lift::lift(&fl, &ll, "loop_atom").expect("loop_atom passes sim_lift");
 }

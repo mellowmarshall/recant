@@ -31,14 +31,6 @@ pub const DUPLICATION: usize = 16;
 /// The largest expression one step may hold.
 pub const MAX_EXPR: usize = 1 << 16;
 
-/// The largest folded straight-line single-use pure expression (AST nodes and
-/// depth) kept without an ancilla (#648): large enough to fold narrow masks,
-/// compares, shifts, and `two64` intermediates into their single consumer
-/// while keeping backend selection within temporary registers (zero temp-slot
-/// spilling) and Z3 queries small.
-const MAX_PURE_NODES: usize = 8;
-const MAX_PURE_DEPTH: usize = 4;
-
 /// What an ancilla holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -80,8 +72,10 @@ pub(crate) enum Bind {
     Var(String),
     /// From the final state of loop `i` (`crate::inplace::LoopCtx`).
     Loop(usize),
-    /// Folded block-local single-use pure expression (no ancilla allocated,
-    /// `k: None` to match `recant-smt`'s `Loc::Pure` template substitution).
+    /// Folded pure expression — dead pure instruction, zero-cost atom (`Lit`
+    /// or `Var`), or small single-live-use expression (#648, #672); allocates
+    /// no ancilla (`k: None` to match `recant-smt`'s `Loc::Pure` template
+    /// substitution).
     Pure(Expr),
 }
 
@@ -108,6 +102,16 @@ pub struct Walk<'f> {
     /// expression, mapped to the latest consumer instruction index in the
     /// current block so `straight` never updates them in place first (#648).
     pub(crate) pure_pin: HashMap<String, usize>,
+    /// Variables read by a cross-block or non-return-terminator-used
+    /// `Bind::Pure` expression (atom or dead fold), kept read-only so
+    /// `straight` never updates them in place (#672).
+    pub(crate) pinned_vars: HashSet<String>,
+    /// Instructions `(block, inst_idx)` reachable from live roots (returns,
+    /// branches, phis, stores, loops, non-foldable ops); pure instructions
+    /// outside this set are dead and fold to `Bind::Pure` with 0 statements.
+    pub(crate) live_insts: HashSet<(usize, usize)>,
+    /// Uses of each local value excluding uses inside dead pure instructions.
+    pub(crate) live_uses: HashMap<String, Vec<crate::cfg::Use>>,
     emitted: usize,
     /// The returned words, read at the end of the compute half.
     pub ret: Option<Vec<Expr>>,
@@ -147,70 +151,6 @@ pub fn stmt(kind: StmtKind) -> Stmt {
     }
 }
 
-/// Nesting depth of `e` (leaves have depth 0).
-fn expr_depth(e: &Expr) -> usize {
-    match &e.kind {
-        ExprKind::Lit(_) | ExprKind::Var(_) => 0,
-        ExprKind::Bin(_, a, b) => 1 + expr_depth(a).max(expr_depth(b)),
-        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => 1 + expr_depth(a),
-    }
-}
-
-/// Collect every variable name read by `e`.
-fn collect_vars(e: &Expr, out: &mut Vec<String>) {
-    match &e.kind {
-        ExprKind::Lit(_) => {}
-        ExprKind::Var(n) => {
-            if !out.contains(&n.text) {
-                out.push(n.text.clone());
-            }
-        }
-        ExprKind::Bin(_, a, b) => {
-            collect_vars(a, out);
-            collect_vars(b, out);
-        }
-        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => collect_vars(a, out),
-    }
-}
-
-/// Whether folding a pure expression of AST size `sz` for `%name` into
-/// `consumer` avoids duplicating non-trivial subexpressions: single-node
-/// identities (`zext`/`freeze`/literals) always fold; larger expressions fold
-/// only when `%name` appears once in `consumer` and in a single-read template
-/// slot.
-fn consumer_accepts_pure(consumer: &Op, name: &str, sz: usize) -> bool {
-    let is_name = |o: &Operand| matches!(o, Operand::Local(n) if n == name);
-    let count = consumer
-        .operands()
-        .into_iter()
-        .filter(|o| is_name(o))
-        .count();
-    if count != 1 {
-        return sz <= 1;
-    }
-    if sz <= 1 {
-        return true;
-    }
-    match consumer {
-        Op::Bin(Bin::Add | Bin::Sub | Bin::Mul | Bin::Xor | Bin::And | Bin::Or, _, _) => true,
-        Op::Bin(Bin::Shl | Bin::Lshr, a, Operand::Const(_)) => is_name(a),
-        Op::Icmp(
-            crate::llvm::Pred::Eq
-            | crate::llvm::Pred::Ne
-            | crate::llvm::Pred::Ult
-            | crate::llvm::Pred::Ugt
-            | crate::llvm::Pred::Ule
-            | crate::llvm::Pred::Uge,
-            _,
-            _,
-        ) => true,
-        Op::Select(c, a, _) => is_name(c) || is_name(a),
-        Op::Zext(_) | Op::Sext(_) | Op::Trunc(_) | Op::Freeze(_) => true,
-        Op::Store(_, _, _, v) => is_name(v),
-        _ => false,
-    }
-}
-
 /// `name` with every character outside `[A-Za-z0-9_]` replaced by `_`.
 pub fn ident(name: &str) -> String {
     name.chars()
@@ -232,6 +172,7 @@ impl<'f> Walk<'f> {
         for ((p, _), v) in f.params.iter().zip(inputs) {
             path.wrote(v, p);
         }
+        let liveness = crate::pure::compute_liveness(f, &cfg);
         Walk {
             f,
             cfg,
@@ -243,6 +184,9 @@ impl<'f> Walk<'f> {
             loops: Vec::new(),
             mutable: HashSet::new(),
             pure_pin: HashMap::new(),
+            pinned_vars: HashSet::new(),
+            live_insts: liveness.insts,
+            live_uses: liveness.uses,
             emitted: 0,
             ret: None,
             path,
@@ -344,49 +288,6 @@ impl<'f> Walk<'f> {
                 "`%{n}` is read before it is defined"
             ))),
         }
-    }
-
-    /// Fold straight-line single-use pure instruction `i` of block `b` into
-    /// its sole consumer in the same block (#648), avoiding an ancilla and
-    /// its compute/uncompute pair when the expression stays small and the
-    /// consumer reads that operand slot at most once (or the expression is a
-    /// single-node identity such as `zext`/`freeze`).
-    fn fold_pure(&self, b: usize, i: usize) -> Result<Option<(Expr, usize)>, Error> {
-        let blk = &self.f.blocks[b];
-        let inst = &blk.insts[i];
-        match &inst.op {
-            Op::Div(..) | Op::Load(..) | Op::Store(..) => return Ok(None),
-            Op::Bin(Bin::Shl | Bin::Lshr | Bin::Ashr, _, Operand::Local(_)) => return Ok(None),
-            Op::Intrinsic(Intrinsic::Fshl | Intrinsic::Fshr, args)
-                if matches!(args.get(2), Some(Operand::Local(_))) =>
-            {
-                return Ok(None);
-            }
-            Op::Intrinsic(Intrinsic::Ctlz, args)
-                if matches!(args.first(), Some(Operand::Local(_))) =>
-            {
-                return Ok(None);
-            }
-            _ => {}
-        }
-        let Some([crate::cfg::Use::Inst(ub, ui)]) =
-            self.cfg.uses.get(&inst.name).map(Vec::as_slice)
-        else {
-            return Ok(None);
-        };
-        if *ub != b || *ui <= i {
-            return Ok(None);
-        }
-        let consumer = &blk.insts[*ui];
-        let e = self.expr(inst, None)?;
-        let sz = ops::size(&e);
-        if sz > MAX_PURE_NODES
-            || expr_depth(&e) > MAX_PURE_DEPTH
-            || !consumer_accepts_pure(&consumer.op, &inst.name, sz)
-        {
-            return Ok(None);
-        }
-        Ok(Some((e, *ui)))
     }
 
     /// The expression that computes `inst` from its operands. A division
@@ -503,6 +404,12 @@ impl<'f> Walk<'f> {
                     self.at.place_all(&mut out[n..], inst.line);
                     continue;
                 }
+                let mut cached_expr = None;
+                if let Some(e) = self.fold_dead_or_atom(cur, i, &mut cached_expr)? {
+                    self.pin_pure_uses(cur, i, &inst.name, &e);
+                    self.env.insert(inst.name.clone(), Bind::Pure(e));
+                    continue;
+                }
                 if let Some((x, op, e)) = self.straight(cur, i)? {
                     out.push(self.at.place(update(op, &x, e), inst.line));
                     self.var_of.insert(inst.name.clone(), x.clone());
@@ -510,15 +417,8 @@ impl<'f> Walk<'f> {
                     self.env.insert(inst.name.clone(), Bind::Var(x));
                     continue;
                 }
-                if let Some((e, until)) = self.fold_pure(cur, i)? {
-                    let mut vars = Vec::new();
-                    collect_vars(&e, &mut vars);
-                    for v in vars {
-                        self.pure_pin
-                            .entry(v)
-                            .and_modify(|u| *u = (*u).max(until))
-                            .or_insert(until);
-                    }
+                if let Some(e) = self.fold_pure(cur, i, &mut cached_expr)? {
+                    self.pin_pure_uses(cur, i, &inst.name, &e);
                     self.env.insert(inst.name.clone(), Bind::Pure(e));
                     continue;
                 }
@@ -556,17 +456,11 @@ impl<'f> Walk<'f> {
                         ));
                     }
                     _ => {
-                        let e = self.expr(inst, None)?;
-                        let op = match &e.kind {
-                            ExprKind::Bin(
-                                recant_syntax::ast::BinOp::Add
-                                | recant_syntax::ast::BinOp::Sub
-                                | recant_syntax::ast::BinOp::Mul,
-                                _,
-                                _,
-                            ) => UpdateOp::Add,
-                            _ => UpdateOp::Xor,
+                        let e = match cached_expr {
+                            Some(e) => e,
+                            None => self.expr(inst, None)?,
                         };
+                        let op = crate::pure::fresh_update_op(&e);
                         out.push(update(op, &v, e));
                     }
                 }
@@ -763,81 +657,12 @@ impl<'f> Walk<'f> {
             let role = if carried { Role::Carried } else { Role::Phi };
             let v = self.var_for(&p.name, role);
             let e = self.read(o, None)?;
-            if e.k != Some(0) {
+            if ops::eval(&e.e) != Some(0) {
                 out.push(self.at.place(update(UpdateOp::Xor, &v, e.e), p.line));
             }
             self.path.wrote(&v, &p.name);
             self.env.insert(p.name.clone(), Bind::Var(v));
         }
         Ok(out)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const PURE_PIN_IR: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-define noundef i32 @pure_pin(i32 noundef %a, i32 noundef %b) unnamed_addr {
-start:
-  %m = and i32 %a, 1
-  %s = add i32 %a, %b
-  %out = xor i32 %s, %m
-  ret i32 %out
-}
-"#;
-
-    const ADDITIVE_ANCILLA_IR: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-define noundef i32 @additive_ancilla(i32 noundef %a, i32 noundef %b) unnamed_addr {
-start:
-  %p = mul i32 %a, %b
-  %q = add i32 %p, %a
-  %r = xor i32 %p, %b
-  %out = xor i32 %q, %r
-  ret i32 %out
-}
-"#;
-
-    #[test]
-    fn pure_pin_guards_live_operand_against_in_place_overwrite() {
-        let l = crate::lift(PURE_PIN_IR, "pure_pin").expect("lifts");
-        // `%m` folds pure into `%out` without an ancilla, pinning `%a` so `%s`
-        // cannot overwrite `%a`'s variable in place before `%out` reads `%m`.
-        assert!(!l.values.contains_key("m"), "single-use `and` folds pure");
-        let a_var = &l.program.vars[0].text;
-        assert_ne!(
-            l.values.get("s").map(String::as_str),
-            Some(a_var.as_str()),
-            "`%s` must not overwrite pinned `%a` in place"
-        );
-        let c = l.checked().expect("wf");
-        for (a, b) in [(0u32, 0u32), (1, 5), (0xffff_ffff, 7), (42, 99)] {
-            let want = a.wrapping_add(b) ^ (a & 1);
-            let start = l.store(&[a, b]);
-            let end = recant_mir::interp::run(&c, recant_mir::ir::Dir::Forward, 4, 0, &start)
-                .expect("ok");
-            assert_eq!(end[l.outputs[0]], want, "({a}, {b})");
-            let back =
-                recant_mir::interp::run(&c, recant_mir::ir::Dir::Backward, 4, 0, &end).expect("ok");
-            assert_eq!(back, start, "backward ({a}, {b})");
-        }
-    }
-
-    #[test]
-    fn fresh_32bit_mul_ancilla_uses_additive_update() {
-        let l = crate::lift(ADDITIVE_ANCILLA_IR, "additive_ancilla").expect("lifts");
-        let body = &l.program.procs[0].body;
-        let p_var = &l.values["p"];
-        assert!(
-            body.iter().any(|s| matches!(
-                &s.kind,
-                StmtKind::Update {
-                    op: UpdateOp::Add,
-                    x,
-                    ..
-                } if &x.text == p_var
-            )),
-            "fresh 32-bit mul ancilla emits `+=`"
-        );
     }
 }

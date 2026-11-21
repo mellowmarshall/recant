@@ -128,12 +128,12 @@ pub const RULES: &[Rule] = &[
     ex("icmp.slt", |w, aw, x| cmp(Pred::Slt)(w, aw, x)),
     ex("icmp.sle", |w, aw, x| cmp(Pred::Sle)(w, aw, x)),
     ex("select", |_, _, x| {
-        ops::select(a(x, 0).e, a(x, 1).e, a(x, 2).e)
+        ops::select_args(&a(x, 0), &a(x, 1), &a(x, 2))
     }),
     ex("zext", |_, _, x| a(x, 0).e),
     ex("freeze", |_, _, x| a(x, 0).e),
-    ex("sext", |w, aw, x| ops::sext(a(x, 0).e, aw, w)),
-    ex("trunc", |w, _, x| ops::trunc(a(x, 0).e, w)),
+    ex("sext", |w, aw, x| ops::sext_arg(&a(x, 0), aw, w)),
+    ex("trunc", |w, _, x| ops::trunc_arg(&a(x, 0), w)),
     Rule {
         name: "fshl",
         form: Form::Funnel(Intrinsic::Fshl),

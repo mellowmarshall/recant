@@ -261,7 +261,9 @@ fn lifted_algorithms_split_at_the_copy() {
         println!("{func}: R-MIR {:?}; PISA-T {:?}", r.classes, p.pisa.classes);
     }
     assert!(spilled, "a spilled layout's moves are counted as memory");
-    // the straight-line xor-shift: the halves are the same at PISA-T too
+    // the straight-line xor-shift: #672 folds the final xor into the output
+    // copy (`out ^= v ^ (v >> 5)` -> 2 PISA-T words), so forward exceeds
+    // uncompute by those 2 copy instructions
     let (p, _) = profile(
         file,
         Some("suite::hash::xorshift32"),
@@ -269,7 +271,7 @@ fn lifted_algorithms_split_at_the_copy() {
         false,
     )
     .expect("xorshift32");
-    assert_eq!(p.pisa.get(Class::Forward), p.pisa.get(Class::Uncompute) + 1);
+    assert_eq!(p.pisa.get(Class::Forward), p.pisa.get(Class::Uncompute) + 2);
     // and through the binary
     let r = recant(&[
         "profile",

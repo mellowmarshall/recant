@@ -70,7 +70,7 @@ fn inputs() -> Vec<i32> {
 }
 
 /// The PISA-T static words of the lifted `wrap_angle`.
-const WORDS: usize = 9_332;
+const WORDS: usize = 9_032;
 
 /// `wrap_angle` lifts, and on the interpreter and the emulator it equals
 /// the workload's function at every input of [`inputs`], forward, and
@@ -85,7 +85,7 @@ fn wrap_angle_runs_on_the_interpreter_and_the_emulator() {
     let st = &l.stats;
     assert_eq!(
         (st.compute, st.ancillas, st.rmir_instructions),
-        (436, 332, 873)
+        (415, 317, 831)
     );
     let c = recant_backend::compile(&l.checked().expect("checked")).expect("compiles");
     assert_eq!(c.program.machine.prog.len(), WORDS, "static words");

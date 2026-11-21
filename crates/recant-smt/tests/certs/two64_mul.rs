@@ -227,3 +227,126 @@ fn the_doubling_high_mul_is_certified_and_its_near_misses_refuted() {
 fn gated(want: &str) -> bool {
     want.starts_with("a line of no allowed shape") || want.starts_with("a name outside")
 }
+
+/// Synthetic constant-multiplier `i64` modules covering every `#672` branch:
+/// `Const * Const`, `0`, `1`, `2..=0xffff` (`mul_u16`), `> 0xffff` with
+/// `khi == 0` and `khi != 0`, and swapped `Const * Var`.
+fn const_mul_cases() -> Vec<(String, String)> {
+    const DL: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#;
+    let mk = |lhs: &str, rhs: &str| {
+        format!(
+            "{DL}\ndefine noundef i32 @m(i64 noundef %x, i1 noundef %hi) unnamed_addr {{\nstart:\n  %r = mul i64 {lhs}, {rhs}\n  %s1 = lshr i64 %r, 16\n  %s2 = lshr i64 %s1, 16\n  %rhi = trunc i64 %s2 to i32\n  %rlo = trunc i64 %r to i32\n  %out = select i1 %hi, i32 %rhi, i32 %rlo\n  ret i32 %out\n}}\n"
+        )
+    };
+    let mut out = vec![(
+        "const*const".into(),
+        mk("1311768467463790320", "-81985529216486896"),
+    )];
+    for k in [
+        0u64,
+        1,
+        2,
+        5,
+        0xffff,
+        0x1_0000,
+        0xdead_beef,
+        0x1_0000_0000,
+        0x1111_1111_1111_1111,
+        0xdead_beef_cafe_babe,
+        u64::MAX,
+    ] {
+        let lit = (k as i64).to_string();
+        out.push((format!("var*{k:#x}"), mk("%x", &lit)));
+        out.push((format!("{k:#x}*var"), mk(&lit, "%x")));
+    }
+    out
+}
+
+/// Tier 1: every constant-multiplier `two64` `mul` specialization builds
+/// cleanly in both readers, passes `lift_struct::check`, and emits the
+/// expected `lift_two64` lemma and proof plan.
+#[test]
+fn constant_multiplier_groups_and_plans_build() {
+    for (tag, ir) in const_mul_cases() {
+        let f = llvm_ir::read(&ir, "m").unwrap_or_else(|e| panic!("{tag}: read: {e}"));
+        let l = recant_lift::lift(&ir, "m").unwrap_or_else(|e| panic!("{tag}: lift: {e}"));
+        let st = lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("{tag}: struct: {e}"));
+        assert!(
+            st.lemmas.iter().any(|c| c.name == "lift-rule two-word mul"),
+            "{tag}: missing two-word mul lemma"
+        );
+    }
+}
+
+/// Tier 3 (with Z3): every constant-multiplier `two64` `mul` specialization
+/// (`Const * Const`, `0`, `1`, `2..=0xffff`, `> 0xffff` with `khi == 0` and
+/// `khi != 0`, both operand orders) proves end-to-end (`lift-struct` + two64
+/// group lemma + plan), and corrupted `mul_u16` and `mul_const_wide` groups
+/// are refuted by Z3.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn constant_multiplier_groups_prove_and_near_misses_are_refuted() {
+    let z3 = z3();
+    for (tag, ir) in const_mul_cases() {
+        let f = llvm_ir::read(&ir, "m").unwrap_or_else(|e| panic!("{tag}: read: {e}"));
+        let l = recant_lift::lift(&ir, "m").unwrap_or_else(|e| panic!("{tag}: lift: {e}"));
+        let st = lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("{tag}: struct: {e}"));
+        for c in &st.lemmas {
+            let v = prove(&z3, c).expect("z3");
+            assert_eq!(v.outcome, Outcome::Proved, "{tag}: {}", c.name);
+        }
+    }
+
+    // Corrupted constant-multiplier groups must be refuted by Z3:
+    // 1. `mul_u16` (`k = 0xffff`): drop the carry into `hi` (`t9 -> 0`).
+    let u16_ir = const_mul_cases()
+        .into_iter()
+        .find(|(t, _)| t == "var*0xffff")
+        .expect("var*0xffff")
+        .1;
+    let f_u16 = llvm_ir::read(&u16_ir, "m").expect("read u16");
+    let bad_u16 = edit(of(&f_u16, "r"), "hi", &|k| {
+        if let Kind::Bin { a, .. } = k {
+            *a = Arg::Int(0);
+        }
+    });
+    let v = prove(&z3, &lift_two64::lemma(&bad_u16).expect("lemma"))
+        .expect("z3")
+        .outcome;
+    assert!(matches!(v, Outcome::Refuted(_)), "bad mul_u16: {v:?}");
+
+    // 2. `mul_const_wide` (`khi == 0`, `k = 0xdead_beef`): corrupt `t18` carry.
+    let lo_ir = const_mul_cases()
+        .into_iter()
+        .find(|(t, _)| t == "var*0xdeadbeef")
+        .expect("var*0xdeadbeef")
+        .1;
+    let f_lo = llvm_ir::read(&lo_ir, "m").expect("read khi==0");
+    let bad_lo = edit(of(&f_lo, "r"), "t18", &|k| {
+        if let Kind::Bin { op, .. } = k {
+            *op = "shl".into();
+        }
+    });
+    let v = prove(&z3, &lift_two64::lemma(&bad_lo).expect("lemma"))
+        .expect("z3")
+        .outcome;
+    assert!(matches!(v, Outcome::Refuted(_)), "bad khi==0: {v:?}");
+
+    // 3. `mul_const_wide` (`khi != 0`, swapped `0xdead_beef_cafe_babe * var`):
+    //    drop `vl * khi` (`t23`) in `hi`.
+    let hi_ir = const_mul_cases()
+        .into_iter()
+        .find(|(t, _)| t == "0xdeadbeefcafebabe*var")
+        .expect("swapped wide")
+        .1;
+    let f_hi = llvm_ir::read(&hi_ir, "m").expect("read khi!=0");
+    let bad_hi = edit(of(&f_hi, "r"), "hi", &|k| {
+        if let Kind::Bin { b, .. } = k {
+            *b = Arg::Int(0);
+        }
+    });
+    let v = prove(&z3, &lift_two64::lemma(&bad_hi).expect("lemma"))
+        .expect("z3")
+        .outcome;
+    assert!(matches!(v, Outcome::Refuted(_)), "bad khi!=0: {v:?}");
+}

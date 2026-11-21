@@ -94,7 +94,7 @@ fn the_doubling_high_mul_runs_on_the_interpreter_and_the_emulator() {
         let st = &l.stats;
         assert_eq!(
             (st.compute, st.ancillas, st.rmir_instructions),
-            (29, 20, 59),
+            (26, 17, 53),
             "{path}"
         );
         let c = recant_backend::compile(&l.checked().expect("checked")).expect("compiles");
@@ -122,7 +122,7 @@ fn the_doubling_high_mul_runs_on_the_interpreter_and_the_emulator() {
 }
 
 /// The PISA-T static words of each copy.
-const MUL_WORDS: usize = 410;
+const MUL_WORDS: usize = 376;
 
 /// The workloads copy on core.bend's `exec` (Bend 2): from each start
 /// forward (then backward from its outcome) and backward from the golden
@@ -194,4 +194,114 @@ fn near_misses_of_the_product_are_refused() {
         n += 1;
     }
     assert_eq!(n, 9);
+}
+
+/// Constant-multiplier `two64` `mul i64` specializations (#672): `Const * Const`,
+/// `0`, `1`, `2..=0xffff` (12-instruction 3-multiply `mul_u16`), `k > 0xffff`
+/// with `khi == 0` and `khi != 0`, and swapped `Const * Var`. Each agrees with
+/// native 64-bit wrapping multiplication on both the R-MIR interpreter and the
+/// PISA-T emulator, forward and backward, and `k <= 0xffff` uses strictly fewer
+/// ancillas and PISA-T words than general `Var * Var`.
+#[test]
+fn constant_multipliers_match_native_forward_and_backward() {
+    const DL: &str = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#;
+    let mk_ir = |lhs: &str, rhs: &str| {
+        format!(
+            "{DL}\ndefine noundef i32 @m(i64 noundef %x, i1 noundef %hi) unnamed_addr {{\nstart:\n  %r = mul i64 {lhs}, {rhs}\n  %s1 = lshr i64 %r, 16\n  %s2 = lshr i64 %s1, 16\n  %rhi = trunc i64 %s2 to i32\n  %rlo = trunc i64 %r to i32\n  %out = select i1 %hi, i32 %rhi, i32 %rlo\n  ret i32 %out\n}}\n"
+        )
+    };
+    let sample_xs: [u64; 10] = [
+        0,
+        1,
+        2,
+        0xffff,
+        0x1_0000,
+        0xffff_ffff,
+        1u64 << 32,
+        0x7fff_ffff_ffff_ffff,
+        0x8000_0000_0000_0000,
+        0x1234_5678_9abc_def0,
+    ];
+    let constants: [u64; 8] = [
+        0,
+        1,
+        2,
+        5,
+        0xffff,
+        0x0001_0000,
+        0xdead_beef,
+        0xdead_beef_cafe_babe,
+    ];
+    let general_ir = format!(
+        "{DL}\ndefine noundef i32 @mg(i64 noundef %x, i64 noundef %y, i1 noundef %hi) unnamed_addr {{\nstart:\n  %r = mul i64 %x, %y\n  %s1 = lshr i64 %r, 16\n  %s2 = lshr i64 %s1, 16\n  %rhi = trunc i64 %s2 to i32\n  %rlo = trunc i64 %r to i32\n  %out = select i1 %hi, i32 %rhi, i32 %rlo\n  ret i32 %out\n}}\n"
+    );
+    let lg = recant_lift::lift(&general_ir, "mg").expect("general mul lifts");
+    let cg = recant_backend::compile(&lg.checked().expect("wf")).expect("compiles");
+
+    for &k in &constants {
+        let k_lit = (k as i64).to_string();
+        for (tag, ir) in [
+            (format!("var*{k:#x}"), mk_ir("%x", &k_lit)),
+            (format!("{k:#x}*var"), mk_ir(&k_lit, "%x")),
+        ] {
+            let l = recant_lift::lift(&ir, "m").unwrap_or_else(|e| panic!("{tag}: {e}"));
+            let c = recant_backend::compile(&l.checked().expect("wf")).expect("compiles");
+            if k <= 0xffff {
+                assert!(
+                    l.stats.ancillas < lg.stats.ancillas
+                        && c.program.machine.prog.len() < cg.program.machine.prog.len(),
+                    "{tag}: expected compact lowering vs general mul"
+                );
+            }
+            for &x in &sample_xs {
+                let want = x.wrapping_mul(k);
+                for (hi, want_w) in [(0u32, want as u32), (1u32, (want >> 32) as u32)] {
+                    let args = [x as u32, (x >> 32) as u32, hi];
+                    let start = l.store(&args);
+                    let mut end = start.clone();
+                    end[l.outputs[0]] = want_w;
+                    let mir_fwd = recant_mir::interp::run(
+                        &l.checked().expect("wf"),
+                        recant_mir::ir::Dir::Forward,
+                        recant_lift::FUEL,
+                        64,
+                        &start,
+                    )
+                    .expect("mir fwd");
+                    assert_eq!(mir_fwd, end, "{tag}({x:#x}, hi={hi}) mir fwd");
+                    let emu_fwd = c.run(c.load(&start, EmuDir::Forward), 1_000_000);
+                    assert_eq!(
+                        emu_fwd,
+                        Outcome::Done(end.clone()),
+                        "{tag}({x:#x}, hi={hi}) emu fwd"
+                    );
+                    let emu_bwd = c.run(c.load(&end, EmuDir::Backward), 1_000_000);
+                    assert_eq!(
+                        emu_bwd,
+                        Outcome::Done(start),
+                        "{tag}({x:#x}, hi={hi}) emu bwd"
+                    );
+                }
+            }
+        }
+    }
+
+    // Const * Const case.
+    let cc_ir = format!(
+        "{DL}\ndefine noundef i32 @cc(i64 noundef %x, i1 noundef %hi) unnamed_addr {{\nstart:\n  %r = mul i64 1311768467463790320, -81985529216486896\n  %s1 = lshr i64 %r, 16\n  %s2 = lshr i64 %s1, 16\n  %rhi = trunc i64 %s2 to i32\n  %rlo = trunc i64 %r to i32\n  %out = select i1 %hi, i32 %rhi, i32 %rlo\n  ret i32 %out\n}}\n"
+    );
+    let lcc = recant_lift::lift(&cc_ir, "cc").expect("const*const lifts");
+    let want = 1311768467463790320u64.wrapping_mul((-81985529216486896i64) as u64);
+    for (hi, want_w) in [(0u32, want as u32), (1u32, (want >> 32) as u32)] {
+        let start = lcc.store(&[0, 0, hi]);
+        let end = recant_mir::interp::run(
+            &lcc.checked().expect("wf"),
+            recant_mir::ir::Dir::Forward,
+            recant_lift::FUEL,
+            64,
+            &start,
+        )
+        .expect("cc fwd");
+        assert_eq!(end[lcc.outputs[0]], want_w, "cc hi={hi}");
+    }
 }

@@ -286,7 +286,9 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
     };
     read_words(&mut s, g, &mut o)?;
     let mut plan = Vec::new();
-    if rule(g) == "mul" {
+    if let Kind::Bin { op, a, b, .. } = &g.wide.kind
+        && op == "mul"
+    {
         let env32 = &o.env32;
         let t = |n: &str| {
             env32
@@ -294,9 +296,35 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
                 .map(|v| v.bits.clone())
                 .ok_or(format!("the product's group gives no `{n}`"))
         };
-        let (x, y) = (&o.terms[0], &o.terms[1]);
-        crate::lift_two64_mul::instances(&mut s, (&x.0, &x.1), (&y.0, &y.1), &t)?;
-        plan = crate::lift_two64_mul::lemmas();
+        match (a, b) {
+            (Arg::Local(_), Arg::Local(_)) => {
+                let (x, y) = (&o.terms[0], &o.terms[1]);
+                crate::lift_two64_mul::instances(&mut s, (&x.0, &x.1), (&y.0, &y.1), &t)?;
+                plan = crate::lift_two64_mul::lemmas();
+            }
+            (Arg::Local(_), Arg::Int(k)) | (Arg::Int(k), Arg::Local(_)) if *k >= 2 => {
+                let const_is_lhs = matches!(a, Arg::Int(_));
+                let v = if const_is_lhs {
+                    &o.terms[1]
+                } else {
+                    &o.terms[0]
+                };
+                if *k <= 0xffff {
+                    crate::lift_two64_mul::instances_u16(
+                        &mut s,
+                        (&v.0, &v.1),
+                        *k,
+                        const_is_lhs,
+                        &t,
+                    )?;
+                    plan = crate::lift_two64_mul::lemmas_u16(const_is_lhs);
+                } else {
+                    crate::lift_two64_mul::instances_const(&mut s, (&v.0, &v.1), *k, const_is_lhs);
+                    plan = crate::lift_two64_mul::lemmas_const((*k >> 32) == 0, const_is_lhs);
+                }
+            }
+            _ => {}
+        }
     }
     let gives = gives(g, &o.env32, &want)?;
     let premises = s.clone();

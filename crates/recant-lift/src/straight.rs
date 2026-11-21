@@ -84,6 +84,7 @@ impl Walk<'_> {
                 continue;
             };
             if self.mutable.contains(x)
+                || self.pinned_vars.contains(x)
                 || self.pure_pin.get(x).is_some_and(|&until| i < until)
                 || !self.dies_at(u, b, i)
             {

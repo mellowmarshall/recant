@@ -244,7 +244,14 @@ impl St<'_> {
         let mut deps = Vec::new();
         for (j, (a, _)) in m.args.iter().enumerate() {
             if let LArg::Local(_) = a {
-                map.insert(operand(j), self.read_into(p, a, &mut deps)?);
+                let ph = operand(j);
+                // Freshness of every local operand was already verified at this
+                // instruction above (`check_arg_fresh`); record leaf
+                // dependencies only for placeholders that survive in `e` so
+                // algebraic zeroes (e.g. `x & 0 -> 0`) carry no stale dep.
+                if ops::reads(e, &ph) {
+                    map.insert(ph, self.read_into(p, a, &mut deps)?);
+                }
             }
         }
         let expr = lift_rules::subst(e, &|x| map.get(x).cloned());

@@ -314,11 +314,11 @@ impl Layout {
     }
 
     /// The stack pointer of `main` between its first and its last
-    /// instruction: past the program's memory and the frame (`main`
-    /// starts with `ADDI r30, S` and
-    /// ends with `ADDI r30, -S` when S > 0). It is the base of the first
-    /// active call; each call of a procedure that calls takes
-    /// [`LINK_WORDS`] more above its base.
+    /// instruction when `main` calls: past the program's memory and the
+    /// frame (`main` starts with `ADDI r30, S` and ends with `ADDI r30, -S`
+    /// when `main` calls and S > 0; a leaf `main` omits both, #689). It is
+    /// the base of the first active call; each call of a procedure that
+    /// calls takes [`LINK_WORDS`] more above its base.
     pub fn stack_start(self) -> u32 {
         self.msize + self.frame()
     }

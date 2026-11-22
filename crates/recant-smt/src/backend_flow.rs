@@ -22,7 +22,8 @@
 //!   asserts falsely. The landing's head step must clear the condition the
 //!   tail computed (the same polarity). The begin block starts after its
 //!   entry code (`entry`, or `entry-save` when the code calls; `main`: its
-//!   `main-start` with `Layout::stack_start`, or nothing at 0), each call
+//!   `main-start` with `Layout::stack_start` when it calls and `stack_start > 0`,
+//!   or nothing at 0), each call
 //!   is a call (`call`, or long: `call-up`, `call-down`) of the R-MIR
 //!   callee at the body's call words, and an
 //!   ending tail is the code's exit (`exit`/`exit-save`, `main-end`/
@@ -320,14 +321,14 @@ impl Flows<'_> {
             }
             if let Link::Ends(_) = b.head {
                 let at = match (t, self.p.layout.stack_start()) {
-                    (Target::Main, 0) => 0,
-                    (Target::Main, s) => {
+                    (Target::Main, s) if s > 0 && calls => {
                         let i = self.take(t, 0, &["main-start"], 0)?;
                         if i.k != s {
                             return Err(format!("main's stack starts at {}, not {s}", i.k));
                         }
                         len("main-start")
                     }
+                    (Target::Main, _) => 0,
                     _ => {
                         let pc = self.label(&t.entry())?;
                         let name = if calls { "entry-save" } else { "entry" };
@@ -348,8 +349,8 @@ impl Flows<'_> {
                 Link::Ends(_) => {
                     let ss = self.p.layout.stack_start();
                     let (name, want, k) = match t {
-                        Target::Main if ss == 0 => ("main-halt", vec![t.exit()], 0),
-                        Target::Main => ("main-end", vec![t.exit()], ss),
+                        Target::Main if ss > 0 && calls => ("main-end", vec![t.exit()], ss),
+                        Target::Main => ("main-halt", vec![t.exit()], 0),
                         _ if calls => ("exit-save", vec![t.exit(), t.entry()], LINK_WORDS),
                         _ => ("exit", vec![t.exit(), t.entry()], 0),
                     };

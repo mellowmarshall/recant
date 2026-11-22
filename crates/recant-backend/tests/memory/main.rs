@@ -239,15 +239,15 @@ fn every_memory_example_runs_as_r_mir_both_ways() {
 #[test]
 fn memory_example_sizes() {
     let want = [
-        ("array_reverse.rc", 84, 3),
+        ("array_reverse.rc", 82, 3),
         ("burn.rc", 32, 0),
         ("call_memory.rc", 62, 3),
         ("call_park.rc", 13, 0),
-        ("memory_xor.rc", 15, 0),
+        ("memory_xor.rc", 13, 0),
         ("park_cross.rc", 3, 0),
         ("park_stops.rc", 3, 0),
         ("park_wake.rc", 6, 0),
-        ("parked_bounds.rc", 59, 1),
+        ("parked_bounds.rc", 57, 1),
     ];
     let mut got = Vec::new();
     for ex in memory_examples() {
@@ -273,4 +273,79 @@ fn memory_example_sizes() {
         .map(|(f, n, g)| (f.to_string(), *n, *g))
         .collect();
     assert_eq!(got, want);
+}
+
+/// A leaf `main` omits `main-start` and `main-end` even when `stack_start > 0`
+/// (memory-backed or spilled), while a calling `main` keeps both (#689).
+#[test]
+fn leaf_main_omits_stack_start_and_end_while_calling_main_keeps_them() {
+    let flow_names = |c: &recant_backend::Compiled| -> Vec<String> {
+        c.flows.iter().map(|f| f.inst.flow.clone()).collect()
+    };
+    // 1. Memory-backed leaf main (`memory_xor.rc`) vs calling main (`call_memory.rc`).
+    let exs = memory_examples();
+    let leaf_ex = exs
+        .iter()
+        .find(|e| e.file == "memory_xor.rc")
+        .expect("leaf");
+    let leaf_m = module(&leaf_ex.file, &leaf_ex.src);
+    let leaf = build(
+        &leaf_ex.file,
+        &leaf_m,
+        msize(&leaf_m, &leaf_ex.runs[0].start),
+    );
+    assert!(leaf.p.layout.stack_start() > 0);
+    let leaf_flows = flow_names(&leaf.p);
+    assert!(
+        !leaf_flows
+            .iter()
+            .any(|n| n == "main-start" || n == "main-end")
+    );
+    assert!(leaf_flows.iter().any(|n| n == "main-halt"));
+    assert_eq!(leaf.p.program.labels["main_b0"], 0);
+
+    let call_ex = exs
+        .iter()
+        .find(|e| e.file == "call_memory.rc")
+        .expect("call");
+    let call_m = module(&call_ex.file, &call_ex.src);
+    let call = build(
+        &call_ex.file,
+        &call_m,
+        msize(&call_m, &call_ex.runs[0].start),
+    );
+    assert!(call.p.layout.stack_start() > 0);
+    let call_flows = flow_names(&call.p);
+    assert!(call_flows.iter().any(|n| n == "main-start"));
+    assert!(call_flows.iter().any(|n| n == "main-end"));
+    assert!(!call_flows.iter().any(|n| n == "main-halt"));
+    assert_eq!(call.p.program.labels["main_b0"], 1);
+
+    // 2. Spilled leaf main (no memory array, frame > 0) vs spilled calling main.
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let spilled_leaf_src = format!("{}\n\nprocedure main\n  v29 += 1\n", vars.join(" "));
+    let spilled_leaf_m = module("spilled_leaf.rc", &spilled_leaf_src);
+    let spilled_leaf = build("spilled_leaf.rc", &spilled_leaf_m, 0);
+    assert!(spilled_leaf.p.layout.is_spilled() && spilled_leaf.p.layout.stack_start() > 0);
+    let sl_flows = flow_names(&spilled_leaf.p);
+    assert!(
+        !sl_flows
+            .iter()
+            .any(|n| n == "main-start" || n == "main-end")
+    );
+    assert!(sl_flows.iter().any(|n| n == "main-halt"));
+    assert_eq!(spilled_leaf.p.program.labels["main_b0"], 0);
+
+    let spilled_call_src = format!(
+        "{}\n\nprocedure helper\n  v29 += 1\n\nprocedure main\n  call helper\n",
+        vars.join(" ")
+    );
+    let spilled_call_m = module("spilled_call.rc", &spilled_call_src);
+    let spilled_call = build("spilled_call.rc", &spilled_call_m, 0);
+    assert!(spilled_call.p.layout.is_spilled() && spilled_call.p.layout.stack_start() > 0);
+    let sc_flows = flow_names(&spilled_call.p);
+    assert!(sc_flows.iter().any(|n| n == "main-start"));
+    assert!(sc_flows.iter().any(|n| n == "main-end"));
+    assert!(!sc_flows.iter().any(|n| n == "main-halt"));
+    assert_eq!(spilled_call.p.program.labels["main_b0"], 1);
 }

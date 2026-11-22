@@ -611,3 +611,182 @@ fn the_placement_check_passes_real_instances_and_refuses_near_misses() {
     }
     refused("a call moved with its callee", &both, &pl, &pi, prog);
 }
+
+/// Structural check enforces the #689 rule on `main`'s stack prologue/epilogue:
+/// leaf `main` with `stack_start > 0` must omit `main-start`/`main-end` and
+/// finish with `main-halt`, while calling `main` with `stack_start > 0` must
+/// keep `main-start` and `main-end`.
+#[test]
+fn leaf_and_calling_main_stack_prologues_are_enforced() {
+    use recant_backend::rules::flows::FlowInst;
+    use recant_backend::{FlowStep, Target, compile_mem};
+
+    let compile_src = |src: &str, msize: u32| -> (Module, Compiled) {
+        let p = recant_syntax::parse(src).expect("parses");
+        let m = lower(&p).expect("lowers");
+        let c = compile_mem(&wf::check(&m).expect("checked"), msize).expect("compiles");
+        (m, c)
+    };
+    let check_ok = |m: &Module, p: &Compiled| check(&wf::check(m).expect("checked"), p);
+
+    // 1. Leaf `main` with memory (`stack_start > 0`), plus an uncalled helper.
+    let (leaf_m, leaf_p) = compile_src(
+        "x\nprocedure unused\n  x += 1\nprocedure main\n  x <=> m[0]\n",
+        1,
+    );
+    assert!(leaf_p.layout.stack_start() > 0);
+    check_ok(&leaf_m, &leaf_p).expect("leaf main passes");
+    assert!(
+        !leaf_p
+            .flows
+            .iter()
+            .any(|f| f.inst.flow == "main-start" || f.inst.flow == "main-end")
+    );
+    assert!(leaf_p.flows.iter().any(|f| f.inst.flow == "main-halt"));
+
+    // Negative: splicing a matching `main-start` at PC 0 and replacing
+    // `main-halt` with `main-end` on a leaf `main` must be refused by the
+    // `main` begin-block rule (not by a word or label mismatch).
+    let mut forged_leaf = leaf_p.clone();
+    let ss = forged_leaf.layout.stack_start();
+    let sp = recant_backend::regs::stack();
+    let start_word = encode(Instr::Addi {
+        d: sp,
+        imm: ss as u16,
+    });
+    let end_word = encode(Instr::Addi {
+        d: sp,
+        imm: (-(ss as i32)) as u16,
+    });
+    forged_leaf.program.machine.prog.insert(0, start_word);
+    for l in forged_leaf.program.labels.values_mut() {
+        *l += 1;
+    }
+    let exit_pc = forged_leaf.program.labels[&Target::Main.exit()];
+    forged_leaf
+        .program
+        .machine
+        .prog
+        .insert(exit_pc as usize, end_word);
+    for l in forged_leaf.program.labels.values_mut() {
+        if *l >= exit_pc {
+            *l += 1;
+        }
+    }
+    forged_leaf.flows.push(FlowStep {
+        target: Target::Main,
+        inst: FlowInst::of("main-start", vec![sp], vec![], ss),
+    });
+    let halt = forged_leaf
+        .flows
+        .iter_mut()
+        .find(|f| f.inst.flow == "main-halt")
+        .expect("main-halt");
+    halt.inst = FlowInst::of("main-end", vec![sp], vec![Target::Main.exit()], ss);
+    let err = check_ok(&leaf_m, &forged_leaf)
+        .expect_err("leaf main with forged main-start/main-end must be refused");
+    assert!(
+        err.contains("begin block starts at 1, not 0"),
+        "unexpected refusal: {err}"
+    );
+
+    // Negative: keeping leaf `main` at PC 0 but replacing `main-halt` with a
+    // matching `main-end` must be refused at `main`'s exit.
+    let mut forged_end = leaf_p.clone();
+    let exit_pc = forged_end.program.labels[&Target::Main.exit()];
+    forged_end
+        .program
+        .machine
+        .prog
+        .insert(exit_pc as usize, end_word);
+    for l in forged_end.program.labels.values_mut() {
+        if *l >= exit_pc {
+            *l += 1;
+        }
+    }
+    let halt = forged_end
+        .flows
+        .iter_mut()
+        .find(|f| f.inst.flow == "main-halt")
+        .expect("main-halt");
+    halt.inst = FlowInst::of("main-end", vec![sp], vec![Target::Main.exit()], ss);
+    let err =
+        check_ok(&leaf_m, &forged_end).expect_err("leaf main with forged main-end must be refused");
+    assert!(
+        err.contains("want [\"main-halt\"]"),
+        "unexpected refusal: {err}"
+    );
+
+    // 2. Calling `main` with memory (`stack_start > 0`).
+    let (call_m, call_p) = compile_src(
+        "x\nprocedure helper\n  x <=> m[0]\nprocedure main\n  call helper\n",
+        1,
+    );
+    assert!(call_p.layout.stack_start() > 0);
+    check_ok(&call_m, &call_p).expect("calling main passes");
+    assert!(call_p.flows.iter().any(|f| f.inst.flow == "main-start"));
+    assert!(call_p.flows.iter().any(|f| f.inst.flow == "main-end"));
+
+    // Negative: dropping `main-start` from a calling `main` must be refused.
+    let mut no_start = call_p.clone();
+    no_start.flows.retain(|f| f.inst.flow != "main-start");
+    no_start.program.machine.prog.remove(0);
+    for l in no_start.program.labels.values_mut() {
+        *l -= 1;
+    }
+    let err =
+        check_ok(&call_m, &no_start).expect_err("calling main without main-start must be refused");
+    assert!(
+        err.contains("want [\"main-start\"]"),
+        "unexpected refusal: {err}"
+    );
+
+    // Negative: replacing `main-end` with a matching `main-halt` on a calling
+    // `main` must be refused at `main`'s exit (re-encode `call` offsets after
+    // removing `main-end`'s `ADDI`, so every other piece still matches).
+    let mut halt_call = call_p.clone();
+    let halt_pc = halt_call.program.labels[&Target::Main.exit()];
+    halt_call
+        .program
+        .machine
+        .prog
+        .remove((halt_pc - 1) as usize);
+    for l in halt_call.program.labels.values_mut() {
+        if *l >= halt_pc {
+            *l -= 1;
+        }
+    }
+    let end = halt_call
+        .flows
+        .iter_mut()
+        .find(|f| f.inst.flow == "main-end")
+        .expect("main-end");
+    end.inst = FlowInst::of("main-halt", vec![], vec![Target::Main.exit()], 0);
+    let call_inst = halt_call
+        .flows
+        .iter()
+        .find(|f| f.inst.flow == "call")
+        .expect("call")
+        .inst
+        .clone();
+    let call_f = FLOWS
+        .iter()
+        .find(|f| f.name == "call")
+        .expect("call template");
+    let call_labels = &halt_call.program.labels;
+    let call_pl = Placed {
+        at: vec![call_labels[&call_inst.labels[2]] - 1],
+        outside: recant_smt::backend_link::outside(call_f, &call_inst, call_labels)
+            .expect("outside"),
+        inst: call_inst,
+    };
+    for (pc, w) in words(&call_pl, &|n| call_labels.get(n).copied()).expect("words") {
+        halt_call.program.machine.prog[pc as usize] = w;
+    }
+    let err = check_ok(&call_m, &halt_call)
+        .expect_err("calling main with main-halt instead of main-end must be refused");
+    assert!(
+        err.contains("want [\"main-end\"]"),
+        "unexpected refusal: {err}"
+    );
+}

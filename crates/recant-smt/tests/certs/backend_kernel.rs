@@ -86,9 +86,10 @@ fn the_kernel_builds_its_backend_certificates() {
     let f = backward_fallbacks(&c, &p).expect("built");
     let n = [f.spans, f.paths, f.links, f.transfers, f.exchs];
     assert_eq!(n, [0; 5]);
-    // #676 / #679: intra-block spill caching with inlined load/store moves
-    // (dropping the two wrapper calls reduces taken spans 130 -> 120).
-    assert_eq!((f.taken, f.guarded, f.stopped), (120, 0, 170));
+    // #676 / #679 / #689: intra-block spill caching with inlined load/store
+    // moves (130 -> 120), plus omitting `main-start`/`main-end` on leaf
+    // `main` (120 -> 118).
+    assert_eq!((f.taken, f.guarded, f.stopped), (118, 0, 170));
 }
 
 /// A spilled module with a call puts every frame variable's park flag in the

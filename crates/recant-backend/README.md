@@ -46,10 +46,11 @@ of its store position, an update keeps it, a swap is one `SWAP`.
   the same roles from r(n + 1)). The other variables live in the frame,
   data words B + 1 ..= B + n − 21 (B = `msize`, 0 with no memory), in
   store order; the temporary slots follow.
-  `main` starts with `ADDI r30, F` and ends with `ADDI r30, -F` before its
-  `HALT` (F the frame's words), so the stack lies above the frame and holds
-  as many calls as without one. The data memory is `regs::DATA_WORDS` + F
-  words.
+  When `main` makes a procedure call, `main` starts with `ADDI r30, F` and
+  ends with `ADDI r30, -F` before its `HALT` (F the frame's words), so the
+  stack lies above the frame and holds as many calls as without one; a leaf
+  `main` omits both instructions and ends with `HALT` alone (#689). The data
+  memory is `regs::DATA_WORDS` + F words.
 
 The choice is deterministic: store order decides which variables stay in
 registers, and the frame is laid out once, from the layout. A module with
@@ -272,9 +273,10 @@ stops with `TMem`.
 `compile_mem(c, msize)` compiles for a core data memory of `msize` words
 (core R-MEM: addresses 0 .. `msize`), held in PISA-T data words 0 ..
 `msize`. Word `msize`, the frame, its temporary slots and the stack lie at
-or above `msize` (`regs::Layout::with_memory`): `main` starts with `ADDI
-r30, msize + F` and ends with `ADDI r30, -(msize + F)` whenever that is
-not 0, so the stack starts past both. No address below `msize` reaches
+or above `msize` (`regs::Layout::with_memory`): when `main` calls a
+procedure, `main` starts with `ADDI r30, msize + F` and ends with `ADDI
+r30, -(msize + F)` whenever that is not 0, so the stack starts past both; a
+leaf `main` omits both and ends with `HALT` (#689). No address below `msize` reaches
 them. `msize` plus the frame is at most `regs::MAX_BASE` (32767, the
 16-bit stack start), else `Error::TooMuchMemory`. A run's flat store
 (`recant_mir::interp::run`: the variables, then the memory) is what
@@ -556,8 +558,7 @@ The owner did not decide these. The choices below can be reversed.
 
 1. **Spilling.** Which variables stay in registers is store order, not
    use counts; the pool is at least `regs::POOL` (6) registers; the address
-   register goes back to 0 after each statement, not across them; `main`
-   moves the stack pointer past the frame even when no procedure calls;
+   register goes back to 0 after each statement, not across them;
    `Keep` mode is used only when `Uncompute` does not fit. Each is a cost
    choice, not a correctness one; the tests and certificates hold for any
    of them. Of the certified programs, only `spill_call.rc main` spills

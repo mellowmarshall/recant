@@ -500,18 +500,14 @@ fn lifted_tier_runs_under_the_contract() {
     }
     assert_eq!(rows.len(), 80);
     // icbrt's proof spent 100,008,264 (the first solver run), at the attempt rlimit
-    // (`recant_smt::solver::ATTEMPT_RLIMIT`, 1e8), and isqrt's is unknown
-    // there: a Z3 or encoding change can move either across it. Across it,
-    // the CLI refuses the program and runs it as lifted (a lost rewrite,
-    // never a wrong run), so these 6 runs are pinned to either verdict,
-    // with its count, and (in `row`, as every run) to the solver's own
-    // outcome: proved <=> run optimized; the summary is pinned over the
-    // other 74.
-    let near = |r: &Row| {
-        ["suite::arith::icbrt #", "suite::arith::isqrt #"]
-            .iter()
-            .any(|p| r.name.starts_with(p))
-    };
+    // (`recant_smt::solver::ATTEMPT_RLIMIT`, 1e8): a Z3 or encoding change can
+    // move it across it. Across it, the CLI refuses the program and runs it as
+    // lifted (a lost rewrite, never a wrong run), so these 3 runs are pinned to
+    // either verdict, with its count, and (in `row`, as every run) to the
+    // solver's own outcome: proved <=> run optimized; the summary is pinned over
+    // the other 77. (Since #669, isqrt lifts directly to its 1000-step optimal
+    // form and is unchanged under --opt.)
+    let near = |r: &Row| r.name.starts_with("suite::arith::icbrt #");
     for r in rows.iter().filter(|r| near(r)) {
         match &r.proof {
             Proof::Proved { .. } => assert!(r.after < r.before, "{}", r.name),
@@ -521,21 +517,21 @@ fn lifted_tier_runs_under_the_contract() {
     }
     let rest: Vec<&Row> = rows.iter().filter(|r| !near(r)).collect();
     let count = |name: &str| rest.iter().filter(|r| r.proof.name() == name).count();
-    // the 13 refused hold a loop lifted in place, which the `lift`
-    // certificate cannot state (since #656 and #672 folded pure expressions
-    // and return-only ancillas, more kernels come out of the lifter already
-    // optimal); fletcher16_byte's `% 255` lifted as a reciprocal (#366) leaves
-    // the optimizer nothing
+    // the 3 refused (`isqrt_newton`) hold a loop lifted in place, which the
+    // `lift` certificate cannot state (since #656, #672 and #669 folded pure
+    // expressions, return-only ancillas and constant-arm selects, more kernels
+    // come out of the lifter already optimal); fletcher16_byte's `% 255` lifted
+    // as a reciprocal (#366) leaves the optimizer nothing
     assert_eq!(
         (count("proved"), count("unchanged"), count("refused")),
-        (20, 41, 13)
+        (15, 59, 3)
     );
     let fall: Vec<&&Row> = rest.iter().filter(|r| r.after < r.before).collect();
-    assert_eq!(fall.len(), 20);
+    assert_eq!(fall.len(), 15);
     assert!(fall.iter().all(|r| matches!(r.proof, Proof::Proved { .. })));
     let beyond = fall.iter().filter(|r| !r.name.contains("crc32"));
     let tenth = beyond.filter(|r| r.before * 10 >= r.after * 11).count();
-    assert_eq!(tenth, 8, "runs past crc32 that fall by 1.1x or more");
+    assert_eq!(tenth, 7, "runs past crc32 that fall by 1.1x or more");
     let serial: Vec<&str> = rows
         .iter()
         .filter(|r| r.after < r.before && r.kept.contains_key("step form"))
@@ -557,7 +553,7 @@ fn lifted_tier_runs_under_the_contract() {
     assert_eq!(at("kernels::crc32_byte #0"), (358, 59));
     assert_eq!(at("suite::checksum::crc32c_byte #0"), (356, 59));
     assert_eq!(at("suite::bits::rev #0"), (1707, 333));
-    assert_eq!(at("suite::arith::fix16_sadd #0"), (102, 80));
+    assert_eq!(at("suite::arith::fix16_sadd #0"), (72, 72));
     assert_eq!(at("suite::checksum::fletcher16_byte #0"), (132, 132));
 }
 

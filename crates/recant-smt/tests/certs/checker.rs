@@ -14,7 +14,7 @@ use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
 use recant_mir::wf;
 use recant_smt::backend_rules::words as inst_words;
 use recant_smt::backend_struct::check_steps;
-use recant_smt::backend_terms::{T, bin, expr, op_code, shift, term_range, update};
+use recant_smt::backend_terms::{T, bin, expr, not, op_code, shift, term_range, update, xor};
 
 /// The word of `t`, atom i read as `x[i]`, by R-MIR's own evaluation.
 fn value(t: &T, x: &[u32]) -> u32 {
@@ -159,18 +159,182 @@ fn normal_form_laws() {
     });
     // Boolean normal-form laws (#355): !!c == c and (0 - c) & x == c * x iff c <= 1
     let flag = bin(BinOp::Lt, &a, &b);
-    assert_eq!(
-        recant_smt::backend_terms::not(&recant_smt::backend_terms::not(&flag)),
-        flag
-    );
-    assert_ne!(
-        recant_smt::backend_terms::not(&recant_smt::backend_terms::not(&a)),
-        a
-    );
+    let flag2 = bin(BinOp::Eq, &a, &T::Const(7));
+    assert_eq!(not(&not(&flag)), flag);
+    assert_ne!(not(&not(&a)), a);
     let neg_flag = bin(BinOp::Sub, &T::Const(0), &flag);
     assert_eq!(bin(BinOp::And, &neg_flag, &b), bin(BinOp::Mul, &flag, &b));
     let neg_a = bin(BinOp::Sub, &T::Const(0), &a);
     assert_ne!(bin(BinOp::And, &neg_a, &b), bin(BinOp::Mul, &a, &b));
+
+    // Rotation canonicalization, composition, cancellation, and zero-test stripping (#669).
+    let rotl = |t: &T, k: u32| update(UpdateOp::Rotl, t, &T::Const(k));
+    let rotr = |t: &T, k: u32| update(UpdateOp::Rotr, t, &T::Const(k));
+    assert_eq!(rotr(&a, 1), rotl(&a, 31));
+    assert_eq!(rotl(&rotl(&a, 16), 16), a);
+    assert_eq!(rotr(&rotl(&a, 16), 16), a);
+    assert_eq!(rotl(&rotr(&a, 5), 12), rotl(&a, 7));
+    assert_eq!(not(&rotl(&a, 16)), not(&a));
+    assert_eq!(not(&update(UpdateOp::Rotr, &a, &b)), not(&a));
+    let hi_rot = xor(&T::Const(0x1234), &rotl(&xor(&a, &T::Const(0x5678)), 16));
+    assert_eq!(not(&hi_rot), not(&xor(&a, &T::Const(0x1234_5678))));
+    let var_rot_hi = xor(&T::Const(0x1234), &update(UpdateOp::Rotl, &a, &b));
+    assert_ne!(not(&var_rot_hi), not(&xor(&a, &T::Const(0x1234))));
+
+    // `a <u bool` -> `(!a) & bool`, `norm_bool_and`, and constant identities (#669).
+    assert_eq!(bin(BinOp::Lt, &a, &flag), bin(BinOp::And, &not(&a), &flag));
+    assert_eq!(bin(BinOp::Lt, &T::Const(0), &flag), flag);
+    assert_eq!(bin(BinOp::Lt, &a, &T::Const(1)), not(&a));
+    assert_eq!(bin(BinOp::Lt, &a, &T::Const(0)), T::Const(0));
+    let inv_flag = xor(&T::Const(1), &flag);
+    assert_eq!(
+        bin(BinOp::And, &inv_flag, &flag2),
+        bin(BinOp::And, &not(&flag), &flag2)
+    );
+    assert_eq!(
+        bin(BinOp::And, &not(&inv_flag), &flag2),
+        bin(BinOp::And, &flag, &flag2)
+    );
+    assert_ne!(
+        bin(BinOp::And, &xor(&T::Const(1), &a), &flag2),
+        bin(BinOp::And, &not(&a), &flag2)
+    );
+    assert_eq!(bin(BinOp::Mul, &T::Const(0), &a), T::Const(0));
+    assert_eq!(bin(BinOp::Mul, &T::Const(1), &a), a);
+    assert_eq!(bin(BinOp::Mul, &T::Const(u32::MAX), &a), neg_a);
+    assert_eq!(bin(BinOp::Or, &T::Const(0), &a), a);
+    assert_eq!(bin(BinOp::Or, &T::Const(u32::MAX), &a), T::Const(u32::MAX));
+    assert_eq!(bin(BinOp::And, &T::Const(0), &a), T::Const(0));
+    assert_eq!(bin(BinOp::And, &T::Const(u32::MAX), &a), a);
+    assert_eq!(bin(BinOp::And, &T::Const(1), &flag), flag);
+    assert_ne!(bin(BinOp::And, &T::Const(1), &a), a);
+}
+
+/// Unnormalized reference tree with nested rotations for fuzzing `backend_terms`.
+enum RefTerm {
+    Const(u32),
+    Atom(u32),
+    Not(Box<RefTerm>),
+    Shift(ShiftOp, Box<RefTerm>, u32),
+    Bin(BinOp, Box<RefTerm>, Box<RefTerm>),
+    Rot(UpdateOp, Box<RefTerm>, Box<RefTerm>),
+}
+
+impl RefTerm {
+    fn build(&self) -> T {
+        match self {
+            RefTerm::Const(k) => T::Const(*k),
+            RefTerm::Atom(i) => T::Atom(*i),
+            RefTerm::Not(a) => not(&a.build()),
+            RefTerm::Shift(op, a, k) => shift(*op, &a.build(), *k),
+            RefTerm::Bin(op, a, b) => bin(*op, &a.build(), &b.build()),
+            RefTerm::Rot(op, a, k) => update(*op, &a.build(), &k.build()),
+        }
+    }
+
+    fn eval(&self, x: &[u32]) -> u32 {
+        let lit = |w: u32| Box::new(Expr::Lit(w));
+        let e = |ex: Expr| eval(&ex, &|_| None).expect("literals");
+        match self {
+            RefTerm::Const(k) => *k,
+            RefTerm::Atom(i) => x[*i as usize],
+            RefTerm::Not(a) => e(Expr::Not(lit(a.eval(x)))),
+            RefTerm::Shift(op, a, k) => e(Expr::Shift(*op, lit(a.eval(x)), *k)),
+            RefTerm::Bin(op, a, b) => e(Expr::Bin(*op, lit(a.eval(x)), lit(b.eval(x)))),
+            RefTerm::Rot(op, a, k) => apply(*op, a.eval(x), k.eval(x)),
+        }
+    }
+}
+
+fn random_ref_term(r: &mut impl Iterator<Item = u32>, depth: u32) -> RefTerm {
+    let mut n = || r.next().expect("words");
+    let pick = n();
+    if depth == 0 || pick % 6 == 0 {
+        return match n() % 4 {
+            0 => RefTerm::Const(
+                [0, 1, 16, 31, 32, 0x8000_0000, 0x1234_5678, u32::MAX][(n() % 8) as usize],
+            ),
+            _ => RefTerm::Atom(n() % 3),
+        };
+    }
+    let ops = [
+        BinOp::Add,
+        BinOp::Sub,
+        BinOp::Xor,
+        BinOp::And,
+        BinOp::Or,
+        BinOp::Eq,
+        BinOp::Lt,
+        BinOp::Mul,
+    ];
+    match pick % 5 {
+        0 => RefTerm::Not(Box::new(random_ref_term(r, depth - 1))),
+        1 => {
+            let k = [0, 1, 16, 31, 32][(n() % 5) as usize];
+            let op = if n() % 2 == 0 {
+                ShiftOp::Left
+            } else {
+                ShiftOp::Right
+            };
+            RefTerm::Shift(op, Box::new(random_ref_term(r, depth - 1)), k)
+        }
+        2 => {
+            let op = if n() % 2 == 0 {
+                UpdateOp::Rotl
+            } else {
+                UpdateOp::Rotr
+            };
+            let amt = match n() % 3 {
+                0 => RefTerm::Const([0, 1, 15, 16, 17, 31, 32, 48][(n() % 8) as usize]),
+                _ => random_ref_term(r, depth - 1),
+            };
+            RefTerm::Rot(op, Box::new(random_ref_term(r, depth - 1)), Box::new(amt))
+        }
+        _ => RefTerm::Bin(
+            ops[(n() % 8) as usize],
+            Box::new(random_ref_term(r, depth - 1)),
+            Box::new(random_ref_term(r, depth - 1)),
+        ),
+    }
+}
+
+/// Nested constant/variable rotations, `unrot_zero`, `a <u bool`, `norm_bool_and`,
+/// and constant identities match R-MIR semantics and `term_range` across 4,000 trees.
+#[test]
+fn nested_rotations_and_bool_terms_have_r_mir_words() {
+    let mut r = words(900_000, 669).into_iter();
+    let edge_stores: [[u32; 3]; 4] = [
+        [0, 0, 1],
+        [1, 0, u32::MAX],
+        [0x8000_0000, 0x1234_5678, 16],
+        [u32::MAX, u32::MAX, 0],
+    ];
+    for _ in 0..4_000 {
+        let rt = random_ref_term(&mut r, 4);
+        let t = rt.build();
+        let (lo, hi) = term_range(&t);
+        for s in 0..8u32 {
+            let x = if (s as usize) < edge_stores.len() {
+                edge_stores[s as usize]
+            } else {
+                let mut v = [
+                    r.next().expect("words"),
+                    r.next().expect("words"),
+                    r.next().expect("words"),
+                ];
+                if s % 2 == 0 {
+                    v[1] = v[0];
+                }
+                v
+            };
+            let want = rt.eval(&x);
+            assert!(
+                (lo..=hi).contains(&want),
+                "at {x:x?}: {want} not in {lo}..={hi} ({t:?})"
+            );
+            assert_eq!(value(&t, &x), want, "at {x:x?}: {t:?}");
+        }
+    }
 }
 
 /// Every compiled program.

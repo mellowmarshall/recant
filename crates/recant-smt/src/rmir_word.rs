@@ -6,8 +6,10 @@
 //! A product with a factor that is 0 or 1 (a compare, a logical not, or a
 //! word known to hold one: `0 ^ flag`, or a join of two) is encoded as a
 //! choice, `ite(factor = 1, other, 0)`: the same word, without a multiplier
-//! for the solver to bit-blast. The lifter builds `select` and the
-//! variable shifts from such products.
+//! for the solver to bit-blast. Likewise, constant-arm selects lowered to
+//! `0 - flag`, `flag << k`, `kb ^ flag_scaled`, or `!!x` are encoded as
+//! direct `ite` choices. The lifter builds `select` and the variable shifts
+//! from these forms.
 
 use crate::rmir::EncodeError;
 use crate::smtlib::{Script, Sort, app, eq, ite, lit, mul, not};
@@ -50,12 +52,19 @@ impl Words<'_> {
                 }
                 app("bvxor", &[&self.expr(xa)?, &self.expr(xb)?])
             }
+            Expr::Bin(BinOp::Sub, xa, xb) => {
+                if matches!(xa.as_ref(), Expr::Lit(0))
+                    && let Some(f) = self.flag(xb)?
+                {
+                    return Ok(ite(&f, &lit(32, u64::from(u32::MAX)), &lit(32, 0)));
+                }
+                app("bvsub", &[&self.expr(xa)?, &self.expr(xb)?])
+            }
             Expr::Bin(op, xa, xb) => {
                 let (a, b) = (self.expr(xa)?, self.expr(xb)?);
                 match op {
                     BinOp::Add => app("bvadd", &[&a, &b]),
-                    BinOp::Sub => app("bvsub", &[&a, &b]),
-                    BinOp::Xor => unreachable!(),
+                    BinOp::Sub | BinOp::Xor => unreachable!(),
                     BinOp::And => app("bvand", &[&a, &b]),
                     BinOp::Or => app("bvor", &[&a, &b]),
                     BinOp::Mul => match (self.flag(xa)?, self.flag(xb)?) {
@@ -67,23 +76,39 @@ impl Words<'_> {
                     BinOp::Lt => b2w(&app("bvult", &[&a, &b])),
                 }
             }
-            Expr::Not(a) => b2w(&eq(&self.expr(a)?, &lit(32, 0))),
-            Expr::Shift(op, a, k) => {
-                let a = self.expr(a)?;
-                match (*k >= 32, op) {
-                    (true, _) => lit(32, 0),
-                    (false, ShiftOp::Left) => app("bvshl", &[&a, &lit(32, u64::from(*k))]),
-                    (false, ShiftOp::Right) => app("bvlshr", &[&a, &lit(32, u64::from(*k))]),
+            Expr::Not(a) => match a.as_ref() {
+                Expr::Not(_) => b2w(&self.flag(x)?.expect("Not always has a flag")),
+                _ => b2w(&eq(&self.expr(a)?, &lit(32, 0))),
+            },
+            Expr::Shift(op, a, k) => match (*k >= 32, op) {
+                (true, _) => lit(32, 0),
+                (false, ShiftOp::Left) => match self.flag(a)? {
+                    Some(f) => ite(&f, &lit(32, u64::from(1u32 << *k)), &lit(32, 0)),
+                    None => app("bvshl", &[&self.expr(a)?, &lit(32, u64::from(*k))]),
+                },
+                (false, ShiftOp::Right) => {
+                    app("bvlshr", &[&self.expr(a)?, &lit(32, u64::from(*k))])
                 }
-            }
+            },
         })
     }
 
     /// `b ^ (c * (a ^ b))` (in either order of the xor and product) when `c`
-    /// is 0 or 1 with flag `f`: identically `ite(f, a, b)`, matching
-    /// `pisa_word`'s `CSWAP` without duplicating `b` in SMT terms.
-    fn select_ite(&self, b: &Expr, prod: &Expr) -> Result<Option<String>, EncodeError> {
-        let Expr::Bin(BinOp::Mul, p, q) = prod else {
+    /// is 0 or 1 with flag `f`, or `kb ^ s` when `s` is `ite(f, mask, 0)`
+    /// ([`Self::flag_scaled`]): identically `ite(f, a, b)`, matching LLVM's
+    /// `select` and `pisa_word`'s `CSWAP` without bit-blasting `bvxor`/`bvshl`
+    /// around a flag.
+    fn select_ite(&self, b: &Expr, other: &Expr) -> Result<Option<String>, EncodeError> {
+        if let Expr::Lit(kb) = b
+            && let Some((f, mask)) = self.flag_scaled(other)?
+        {
+            return Ok(Some(ite(
+                &f,
+                &lit(32, u64::from(*kb ^ mask)),
+                &lit(32, u64::from(*kb)),
+            )));
+        }
+        let Expr::Bin(BinOp::Mul, p, q) = other else {
             return Ok(None);
         };
         for (cond, diff) in [(p, q), (q, p)] {
@@ -102,6 +127,24 @@ impl Words<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// When `x` is identically `ite(f, mask, 0)` for a constant `mask`:
+    /// a 0-or-1 flag (`mask = 1`), `0 - flag` (`mask = u32::MAX`), or
+    /// `flag << k` for `k < 32` (`mask = 1 << k`).
+    fn flag_scaled(&self, x: &Expr) -> Result<Option<(String, u32)>, EncodeError> {
+        if let Some(f) = self.flag(x)? {
+            return Ok(Some((f, 1)));
+        }
+        match x {
+            Expr::Bin(BinOp::Sub, z, c) if matches!(z.as_ref(), Expr::Lit(0)) => {
+                Ok(self.flag(c)?.map(|f| (f, u32::MAX)))
+            }
+            Expr::Shift(ShiftOp::Left, c, k) if *k < 32 => {
+                Ok(self.flag(c)?.map(|f| (f, 1u32 << *k)))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// When `x` is 0 or 1: the `Bool` that it is 1.

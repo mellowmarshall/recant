@@ -127,3 +127,65 @@ pub(super) fn match_const_offset(e: &Expr) -> Option<(&Expr, i16)> {
         _ => None,
     }
 }
+
+/// Match `(a == 0)` / `(0 == a)`: returns the non-zero side when one operand
+/// of an equality is `Expr::Lit(0)`.
+pub(super) fn match_eq_zero<'a>(a: &'a Expr, b: &'a Expr) -> Option<&'a Expr> {
+    match (strip_xor_zero(a), strip_xor_zero(b)) {
+        (Expr::Lit(0), other) | (other, Expr::Lit(0)) => Some(other),
+        _ => None,
+    }
+}
+
+/// Lowering form for a boolean-guarded `&` (`neg_side & bool_side`) into
+/// `SLTUX` (`lhs <u rhs`, identical to `(!lhs) & rhs` whenever `rhs` is 0 or 1).
+pub(super) enum BoolAndLt<'a> {
+    /// `(!x) & b`, `(x == 0) & b`, or `(x ^ 1) & b` (`is_bool(x)`): `x <u b`.
+    Direct(&'a Expr, &'a Expr),
+    /// `(u == v) & b` (nonzero difference): `zero_diff(u, v) <u b`.
+    Eq(&'a Expr, &'a Expr, &'a Expr),
+}
+
+/// Match `a & b` (either order) where one side is boolean (`is_bool`) and the
+/// other is a negation, equality, or `bool ^ 1`, avoiding `Op::Not` or `XORI 1`.
+/// Prefers `Eq`/`Not` over `Xor(_, 1)` when both sides qualify.
+pub(super) fn match_bool_and_lt<'a>(a: &'a Expr, b: &'a Expr) -> Option<BoolAndLt<'a>> {
+    let as_eq_or_not = |neg: &'a Expr, bool_s: &'a Expr| -> Option<BoolAndLt<'a>> {
+        if !is_bool(bool_s) {
+            return None;
+        }
+        match strip_xor_zero(neg) {
+            Expr::Bin(BinOp::Eq, u, v) => match match_eq_zero(u, v) {
+                Some(other) => Some(BoolAndLt::Direct(other, bool_s)),
+                None => Some(BoolAndLt::Eq(u, v, bool_s)),
+            },
+            Expr::Not(x)
+                if !matches!(
+                    strip_xor_zero(x),
+                    Expr::Not(_) | Expr::Bin(BinOp::Eq, ..) | Expr::Lit(_)
+                ) =>
+            {
+                Some(BoolAndLt::Direct(x, bool_s))
+            }
+            _ => None,
+        }
+    };
+    let as_xor1 = |neg: &'a Expr, bool_s: &'a Expr| -> Option<BoolAndLt<'a>> {
+        if !is_bool(bool_s) {
+            return None;
+        }
+        let Expr::Bin(BinOp::Xor, u, v) = strip_xor_zero(neg) else {
+            return None;
+        };
+        match (strip_xor_zero(u), strip_xor_zero(v)) {
+            (Expr::Lit(1), x) | (x, Expr::Lit(1)) if is_bool(x) => {
+                Some(BoolAndLt::Direct(x, bool_s))
+            }
+            _ => None,
+        }
+    };
+    as_eq_or_not(a, b)
+        .or_else(|| as_eq_or_not(b, a))
+        .or_else(|| as_xor1(a, b))
+        .or_else(|| as_xor1(b, a))
+}

@@ -8,10 +8,15 @@
 //! commutative and associative, `x + -x = 0` and `x ^ x = 0`, a sum is a
 //! constant plus a combination of terms with nonzero coefficients, and an
 //! exclusive or is a constant and a set of terms; `&`, `|` and `*` are
-//! commutative (their operands are sorted); `a == b` is `!(a ^ b)`;
-//! `0 <ᵤ x` is `!!x`; a shift by 32 or more is 0 and by 0 is the word
-//! itself; a rotation by a constant turns by its low 5 bits, by 0 not at
-//! all. Constants fold by R-MIR's own evaluation (`recant_mir::eval`).
+//! commutative (their operands are sorted) with their `0`, `1` and `u32::MAX`
+//! identities (and `1 & b = b`, `(1 ^ b) & c = !b & c`, `!(1 ^ b) & c = b & c`
+//! for 0/1 terms); `a == b` is `!(a ^ b)`; `a <ᵤ b` is `(!a) & b` when
+//! `term_max(b) <= 1` and `0 <ᵤ x` is `!!x`; `not` strips zero-preserving
+//! outer rotations (`rot(x, n)` and `k ^ rot(x, const)`); a shift by 32 or
+//! more is 0 and by 0 is the word itself; a rotation by a constant is
+//! canonicalized to a left rotation by 1..=31 and composed with an inner
+//! constant rotation (cancelling mod 32). Constants fold by R-MIR's own
+//! evaluation (`recant_mir::eval`).
 
 use recant_mir::eval::{apply, eval};
 use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
@@ -37,7 +42,8 @@ pub enum T {
     /// A shift (left when `true`) by 1 to 31.
     Shift(bool, Box<T>, u32),
     /// A rotation (left when `true`) by the low 5 bits of the amount; a
-    /// constant amount is 1 to 31.
+    /// constant amount is always canonicalized to `left == true` with `1..=31`
+    /// and composed with any inner constant rotation.
     Rot(bool, Box<T>, Box<T>),
 }
 
@@ -128,9 +134,36 @@ pub fn xor(a: &T, b: &T) -> T {
     }
 }
 
+/// Unwrap an outer rotation (or `hi ^ rot(inner, k)`) when only testing `== 0`,
+/// since rotation is a bijection preserving zero.
+fn unrot_zero(t: &T) -> Option<T> {
+    match t {
+        T::Rot(_, inner, _) => Some((**inner).clone()),
+        T::Xor(k, vs) if vs.len() == 1 => match &vs[0] {
+            T::Rot(left, inner, n) => match n.as_ref() {
+                T::Const(sh) => {
+                    let k2 = if *left {
+                        k.rotate_right(sh & 31)
+                    } else {
+                        k.rotate_left(sh & 31)
+                    };
+                    Some(xor(&T::Const(k2), inner))
+                }
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// `!a`: 1 when `a` is 0, else 0. Double negation `!!x` reduces to `x`
-/// when `term_max(x) <= 1` (`x` is 0 or 1).
+/// when `term_max(x) <= 1` (`x` is 0 or 1), and outer rotations strip under
+/// zero-testing.
 pub fn not(a: &T) -> T {
+    if let Some(u) = unrot_zero(a) {
+        return not(&u);
+    }
     match a {
         T::Const(k) => T::Const(u32::from(*k == 0)),
         T::Not(inner) if term_max(inner) <= 1 => (**inner).clone(),
@@ -150,26 +183,104 @@ pub fn bin(op: BinOp, a: &T, b: &T) -> T {
     if let (T::Const(x), T::Const(y)) = (a, b) {
         return T::Const(fold(op, *x, *y));
     }
-    if op == BinOp::Lt && *a == T::Const(0) {
-        return not(&not(b));
+    if op == BinOp::Lt {
+        if term_max(b) <= 1 {
+            return bin(BinOp::And, &not(a), b);
+        }
+        if *a == T::Const(0) {
+            return not(&not(b));
+        }
     }
     let (a, b) = match op {
         BinOp::Lt => (a, b),
         _ => (a.min(b), a.max(b)),
     };
-    if op == BinOp::And {
-        let neg_bool = |t: &T| match t {
-            T::Sum(..) => {
-                let c = scale(t, u32::MAX);
-                (term_max(&c) <= 1).then_some(c)
+    match op {
+        BinOp::Mul => {
+            if *a == T::Const(0) || *b == T::Const(0) {
+                return T::Const(0);
             }
-            _ => None,
-        };
-        match (neg_bool(a), neg_bool(b)) {
-            (Some(c), None) => return bin(BinOp::Mul, &c, b),
-            (None, Some(c)) => return bin(BinOp::Mul, &c, a),
-            _ => {}
+            if *a == T::Const(1) {
+                return b.clone();
+            }
+            if *b == T::Const(1) {
+                return a.clone();
+            }
+            if *a == T::Const(u32::MAX) {
+                return scale(b, u32::MAX);
+            }
+            if *b == T::Const(u32::MAX) {
+                return scale(a, u32::MAX);
+            }
         }
+        BinOp::Or => {
+            if *a == T::Const(0) {
+                return b.clone();
+            }
+            if *b == T::Const(0) {
+                return a.clone();
+            }
+            if *a == T::Const(u32::MAX) || *b == T::Const(u32::MAX) {
+                return T::Const(u32::MAX);
+            }
+        }
+        BinOp::And => {
+            if *a == T::Const(0) || *b == T::Const(0) {
+                return T::Const(0);
+            }
+            if *a == T::Const(u32::MAX) {
+                return b.clone();
+            }
+            if *b == T::Const(u32::MAX) {
+                return a.clone();
+            }
+            if *a == T::Const(1) && term_max(b) <= 1 {
+                return b.clone();
+            }
+            if *b == T::Const(1) && term_max(a) <= 1 {
+                return a.clone();
+            }
+            let neg_bool = |t: &T| match t {
+                T::Sum(..) => {
+                    let c = scale(t, u32::MAX);
+                    (term_max(&c) <= 1).then_some(c)
+                }
+                _ => None,
+            };
+            match (neg_bool(a), neg_bool(b)) {
+                (Some(c), None) => return bin(BinOp::Mul, &c, b),
+                (None, Some(c)) => return bin(BinOp::Mul, &c, a),
+                _ => {}
+            }
+            let bool_xor1 = |vs: &[T]| -> Option<T> {
+                (!vs.is_empty() && vs.iter().all(|v| term_max(v) <= 1)).then(|| {
+                    if vs.len() == 1 {
+                        vs[0].clone()
+                    } else {
+                        T::Xor(0, vs.to_vec())
+                    }
+                })
+            };
+            let norm_bool_and = |t: &T| match t {
+                T::Xor(1, vs) => bool_xor1(vs).map(|base| not(&base)),
+                T::Not(inner) => match inner.as_ref() {
+                    T::Xor(1, vs) => bool_xor1(vs),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if term_max(b) <= 1
+                && let Some(na) = norm_bool_and(a)
+            {
+                return bin(BinOp::And, &na, b);
+            }
+            if term_max(a) <= 1
+                && let Some(nb) = norm_bool_and(b)
+            {
+                return bin(BinOp::And, a, &nb);
+            }
+        }
+        _ => {}
     }
     T::Bin(op_code(op), Box::new(a.clone()), Box::new(b.clone()))
 }
@@ -198,8 +309,23 @@ pub fn update(op: UpdateOp, h: &T, k: &T) -> T {
     };
     match (h, k) {
         (T::Const(x), T::Const(n)) => T::Const(apply(op, *x, *n)),
-        (_, T::Const(n)) if n & 31 == 0 => h.clone(),
-        (_, T::Const(n)) => T::Rot(left, Box::new(h.clone()), Box::new(T::Const(n & 31))),
+        (_, T::Const(n)) => {
+            let sh = (if left { *n } else { n.wrapping_neg() }) & 31;
+            if sh == 0 {
+                return h.clone();
+            }
+            if let T::Rot(true, inner, prev) = h
+                && let T::Const(m) = prev.as_ref()
+            {
+                let total = m.wrapping_add(sh) & 31;
+                return if total == 0 {
+                    (**inner).clone()
+                } else {
+                    T::Rot(true, inner.clone(), Box::new(T::Const(total)))
+                };
+            }
+            T::Rot(true, Box::new(h.clone()), Box::new(T::Const(sh)))
+        }
         _ => T::Rot(left, Box::new(h.clone()), Box::new(k.clone())),
     }
 }

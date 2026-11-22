@@ -76,8 +76,8 @@ use crate::op::{Op, inverse};
 use crate::regs::{Home, Layout};
 use crate::spill::V;
 use patterns::{
-    imm, is_bool, is_neg_bool, match_bool_mul, match_const_offset, match_select, strip_xor_zero,
-    unwrap_bool_cond,
+    BoolAndLt, imm, is_bool, is_neg_bool, match_bool_and_lt, match_bool_mul, match_const_offset,
+    match_eq_zero, match_select, strip_xor_zero, unwrap_bool_cond,
 };
 use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
 
@@ -430,19 +430,31 @@ impl<'a> Sel<'a> {
                 self.xor_into(d, a);
                 self.xor_into(d, b);
             }
-            Expr::Bin(op @ (BinOp::And | BinOp::Or | BinOp::Lt), a, b) => {
+            Expr::Bin(BinOp::And, a, b) => match match_bool_and_lt(a, b) {
+                Some(BoolAndLt::Direct(x, bool_s)) => {
+                    self.with2(x, bool_s, |s, rx, rb| s.push(Op::Sltux(d, rx, rb)));
+                }
+                Some(BoolAndLt::Eq(u, v, bool_s)) => {
+                    self.with_temp(
+                        |s, t| s.zero_diff(t, u, v),
+                        |s, t| s.with1(bool_s, |s, rb| s.push(Op::Sltux(d, t, rb))),
+                    );
+                }
+                None => self.with2(a, b, |s, ra, rb| s.push(Op::Andx(d, ra, rb))),
+            },
+            Expr::Bin(op @ (BinOp::Or | BinOp::Lt), a, b) => {
                 let op = *op;
                 self.with2(a, b, |s, ra, rb| {
                     s.push(match op {
-                        BinOp::And => Op::Andx(d, ra, rb),
                         BinOp::Or => Op::Orx(d, ra, rb),
                         _ => Op::Sltux(d, ra, rb),
                     });
                 });
             }
-            Expr::Bin(BinOp::Eq, a, b) => {
-                self.with_temp(|s, u| s.xor_diff(u, a, b), |s, u| s.not_into(d, u));
-            }
+            Expr::Bin(BinOp::Eq, a, b) => match match_eq_zero(a, b) {
+                Some(other) => self.with1(other, |s, u| s.not_into(d, u)),
+                None => self.with_temp(|s, u| s.zero_diff(u, a, b), |s, u| s.not_into(d, u)),
+            },
             Expr::Bin(BinOp::Mul, a, b) => {
                 if !self.try_bool_mul(d, a, b) {
                     self.with_temp(
@@ -480,6 +492,30 @@ impl<'a> Sel<'a> {
         self.xor_into(u, b)
     }
 
+    /// Populate fresh zero temp `u` with a value that is 0 iff `a == b`.
+    /// When one side is a non-zero high-half literal `k` and the other is
+    /// non-literal, computes `ROTL(other ^ lo, 16) ^ hi`, saving `ROTR u, 16`
+    /// and its inverse since rotation preserves zero.
+    fn zero_diff(&mut self, u: V, a: &Expr, b: &Expr) {
+        match (strip_xor_zero(a), strip_xor_zero(b)) {
+            (Expr::Lit(k1), Expr::Lit(k2)) => self.xor_lit(u, k1 ^ k2),
+            (Expr::Lit(k), other) | (other, Expr::Lit(k)) if *k >> 16 != 0 => {
+                let (hi, lo) = ((*k >> 16) as u16, *k as u16);
+                self.xor_into(u, other);
+                if lo != 0 {
+                    self.push(Op::Xori(u, lo));
+                }
+                self.push(Op::Rot {
+                    d: u,
+                    left: true,
+                    sh: 16,
+                });
+                self.push(Op::Xori(u, hi));
+            }
+            _ => self.xor_diff(u, a, b),
+        }
+    }
+
     /// `d ^= !a`.
     fn xor_not(&mut self, d: V, a: &Expr) {
         let nonzero = |s: &mut Self, u: V| {
@@ -491,7 +527,10 @@ impl<'a> Sel<'a> {
                 u => self.with1(u, nonzero),
             },
             Expr::Bin(BinOp::Eq, x, y) if is_bool(x) && is_bool(y) => self.xor_diff(d, x, y),
-            Expr::Bin(BinOp::Eq, x, y) => self.with_temp(|s, u| s.xor_diff(u, x, y), nonzero),
+            Expr::Bin(BinOp::Eq, x, y) => match match_eq_zero(x, y) {
+                Some(other) => self.with1(other, nonzero),
+                None => self.with_temp(|s, u| s.zero_diff(u, x, y), nonzero),
+            },
             _ => self.with1(a, |s, u| s.not_into(d, u)),
         }
     }

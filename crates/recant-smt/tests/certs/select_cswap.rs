@@ -39,7 +39,55 @@ start:
   %out = zext i1 %x to i32
   ret i32 %out
 }
+
+define noundef i32 @sel_const_arms(i1 noundef %c, i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %cmp = icmp slt i32 %a, %b
+  %eq = select i1 %c, i32 42, i32 42
+  %sat = select i1 %cmp, i32 2147483647, i32 -2147483648
+  %all = select i1 %c, i32 -1, i32 0
+  %inv = select i1 %cmp, i32 0, i32 -1
+  %bit1 = select i1 %c, i32 1, i32 0
+  %bit0 = select i1 %cmp, i32 0, i32 1
+  %p2 = select i1 %c, i32 17, i32 1
+  %hi = select i1 %cmp, i32 1073741824, i32 0
+  %gen = select i1 %c, i32 32, i32 16
+  %n8 = select i1 %c, i8 -1, i8 0
+  %n8z = zext i8 %n8 to i32
+  %n16 = select i1 %cmp, i16 -1, i16 0
+  %n16z = zext i16 %n16 to i32
+  %x1 = xor i32 %eq, %sat
+  %x2 = xor i32 %all, %inv
+  %x3 = xor i32 %bit1, %bit0
+  %x4 = xor i32 %p2, %hi
+  %x5 = xor i32 %gen, %n8z
+  %y1 = xor i32 %x1, %x2
+  %y2 = xor i32 %x3, %x4
+  %y3 = xor i32 %x5, %n16z
+  %z1 = xor i32 %y1, %y2
+  %out = xor i32 %z1, %y3
+  ret i32 %out
+}
 "#;
+
+const BOOL_EQ_SRC: &str = "a b x y d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13
+procedure main
+  d1 ^= (!x) & (a < b);
+  d2 ^= (x == 0) & (a < b);
+  d3 ^= (x == y) & (a < b);
+  d4 ^= (x == 0xffffffff) & (a < b);
+  d5 ^= ((a >> 31) ^ 1) & (b >> 31);
+  d6 ^= (b >> 31) & (1 ^ (a >> 31));
+  d7 ^= x == 0;
+  d8 ^= !(x == 0);
+  d9 ^= x == 0x80000000;
+  d10 ^= !(x == 0x80000000);
+  d11 ^= ((a >> 31) ^ 1) & ((b >> 31) ^ 1);
+  d12 ^= !!((a >> 31) ^ 1);
+  d13 ^= (x == x) & (a < b);
+  d1 ^= (!x) & (!y);
+  d2 ^= x * (y == y)
+";
 
 const OFFSET_SRC: &str = "x y d1 d2 d3 d4 d5 d6
 procedure main
@@ -58,7 +106,7 @@ procedure main
 
 #[test]
 fn select_cswap_and_fresh_const_offset_pass_structural_checks() {
-    for sym in ["sel_i1_all", "sel_aliased"] {
+    for sym in ["sel_i1_all", "sel_aliased", "sel_const_arms"] {
         let l = recant_lift::lift(SELECT_IR, sym).unwrap_or_else(|e| panic!("{sym}: {e}"));
         let f = llvm_ir::read(SELECT_IR, sym).unwrap_or_else(|e| panic!("{sym}: {e}"));
         lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("{sym} lift-struct: {e}"));
@@ -70,6 +118,7 @@ fn select_cswap_and_fresh_const_offset_pass_structural_checks() {
     for (label, src, msize) in [
         ("offset", OFFSET_SRC, 0),
         ("mem_offset", MEM_OFFSET_SRC, 32),
+        ("bool_eq", BOOL_EQ_SRC, 0),
     ] {
         let parsed = recant_syntax::parse(src).expect("parses");
         let m = lower(&parsed).expect("lowers");
@@ -85,8 +134,9 @@ fn select_cswap_and_fresh_const_offset_prove_in_z3_and_refute_corrupt_select() {
     let solver = z3();
 
     // 1. Lift rule lemmas, whole-run lift, and whole-run + sim backend certs
-    //    prove for `i1` selects (general, a == 0, b == 0, multi-use cmp, aliased).
-    for sym in ["sel_i1_all", "sel_aliased"] {
+    //    prove for `i1` selects (general, a == 0, b == 0, multi-use cmp, aliased,
+    //    and constant-constant arm simplifications including narrow i8/i16).
+    for sym in ["sel_i1_all", "sel_aliased", "sel_const_arms"] {
         let l = recant_lift::lift(SELECT_IR, sym).expect("lifts");
         let f = llvm_ir::read(SELECT_IR, sym).expect("reads");
         let rep = lift_struct::check(&f, &l).expect("lift-struct");
@@ -118,10 +168,12 @@ fn select_cswap_and_fresh_const_offset_prove_in_z3_and_refute_corrupt_select() {
     }
 
     // 2. Backend whole-run and sim certs prove for in-place `ADDI` offsets
-    //    (both fitting ±32767 and boundary fallback ±32768 / i32::MIN, plus memory).
+    //    (both fitting ±32767 and boundary fallback ±32768 / i32::MIN, plus memory)
+    //    and boolean-guarded `SLTUX` / `Eq`-zero / rotated `zero_diff`.
     for (label, src, msize) in [
         ("offset", OFFSET_SRC, 0),
         ("mem_offset", MEM_OFFSET_SRC, 32),
+        ("bool_eq", BOOL_EQ_SRC, 0),
     ] {
         let parsed = recant_syntax::parse(src).expect("parses");
         let m = lower(&parsed).expect("lowers");
@@ -142,55 +194,90 @@ fn select_cswap_and_fresh_const_offset_prove_in_z3_and_refute_corrupt_select() {
         }
     }
 
-    // 3. `rmir_word` `select_ite` and `flag(!!x)` equal plain bit-vector semantics in Z3
-    //    for both arbitrary 32-bit `c` and boolean compares.
+    // 3. `rmir_word` `select_ite`, `flag_scaled`, and `flag(!!x)` equal plain
+    //    bit-vector semantics in Z3 for arbitrary 32-bit `c` and boolean compares.
     {
         use crate::support::solved;
         use recant_mir::ir::Dir;
         use recant_smt::rmir::{Target, encode};
         use recant_smt::smtlib::{Script, Sort, app, eq, ite, lit, mul, not};
-        let src = "c a b out1 out2\nprocedure main\n  out1 ^= b ^ ((!!c) * (a ^ b));\n  out2 ^= b ^ ((!!(a < b)) * (a ^ b))\n";
+        let src = "c a b out1 out2 out3 out4 out5 out6 out7 out8
+procedure main
+  out1 ^= b ^ ((!!c) * (a ^ b));
+  out2 ^= b ^ ((!!(a < b)) * (a ^ b));
+  out3 ^= 0 - (!!c);
+  out4 ^= 0 - (!c);
+  out5 ^= 0x80000000 ^ (0 - (!!(a < b)));
+  out6 ^= 1 ^ ((!!c) << 4);
+  out7 ^= !!(a < b);
+  out8 ^= 1 ^ (a < b)
+";
         let p = recant_syntax::parse(src).expect("parses");
         let m = lower(&p).expect("lowers");
         let checked = wf::check(&m).expect("checked");
         let mut s = Script::new();
-        let vars: Vec<String> = ["c0", "a0", "b0", "o1", "o2"]
-            .iter()
-            .map(|n| s.declare(n, Sort::Bv(32)))
-            .collect();
+        let vars: Vec<String> = [
+            "c0", "a0", "b0", "o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8",
+        ]
+        .iter()
+        .map(|n| s.declare(n, Sort::Bv(32)))
+        .collect();
         let run = encode(&mut s, &checked, Target::Main, Dir::Forward, &vars).expect("encodes");
         let plain_not = |x: &str| ite(&eq(x, &lit(32, 0)), &lit(32, 1), &lit(32, 0));
         let diff = app("bvxor", &["a0", "b0"]);
+        let nnc = plain_not(&plain_not("c0"));
+        let cmp = ite(&app("bvult", &["a0", "b0"]), &lit(32, 1), &lit(32, 0));
+        let nncmp = plain_not(&plain_not(&cmp));
         let p1 = app(
             "bvxor",
-            &[
-                "o1",
-                &app(
-                    "bvxor",
-                    &["b0", &mul(32, &plain_not(&plain_not("c0")), &diff)],
-                ),
-            ],
+            &["o1", &app("bvxor", &["b0", &mul(32, &nnc, &diff)])],
         );
-        let cmp = ite(&app("bvult", &["a0", "b0"]), &lit(32, 1), &lit(32, 0));
         let p2 = app(
             "bvxor",
+            &["o2", &app("bvxor", &["b0", &mul(32, &nncmp, &diff)])],
+        );
+        let p3 = app("bvxor", &["o3", &app("bvsub", &[&lit(32, 0), &nnc])]);
+        let p4 = app(
+            "bvxor",
+            &["o4", &app("bvsub", &[&lit(32, 0), &plain_not("c0")])],
+        );
+        let p5 = app(
+            "bvxor",
             &[
-                "o2",
+                "o5",
                 &app(
                     "bvxor",
-                    &["b0", &mul(32, &plain_not(&plain_not(&cmp)), &diff)],
+                    &[&lit(32, 0x8000_0000), &app("bvsub", &[&lit(32, 0), &nncmp])],
                 ),
             ],
         );
+        let p6 = app(
+            "bvxor",
+            &[
+                "o6",
+                &app("bvxor", &[&lit(32, 1), &app("bvshl", &[&nnc, &lit(32, 4)])]),
+            ],
+        );
+        let p7 = app("bvxor", &["o7", &nncmp]);
+        let p8 = app("bvxor", &["o8", &app("bvxor", &[&lit(32, 1), &cmp])]);
         s.assert(&not(&app(
             "and",
-            &[&eq(&run.store[3], &p1), &eq(&run.store[4], &p2)],
+            &[
+                &eq(&run.store[3], &p1),
+                &eq(&run.store[4], &p2),
+                &eq(&run.store[5], &p3),
+                &eq(&run.store[6], &p4),
+                &eq(&run.store[7], &p5),
+                &eq(&run.store[8], &p6),
+                &eq(&run.store[9], &p7),
+                &eq(&run.store[10], &p8),
+            ],
         )));
         s.raw("(check-sat)");
         assert_eq!(
             solved(s.text()).expect("z3").stdout.trim(),
             "unsat",
-            "rmir_word select_ite/flag(!!x) disagrees with plain bit-vector semantics"
+            "rmir_word select_ite/flag_scaled/flag(!!x) disagrees with plain bit-vector semantics"
         );
     }
 

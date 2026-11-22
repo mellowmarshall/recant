@@ -66,12 +66,16 @@ const MAX_LIVE_Z3: usize = 6;
 /// `flock`-per-slot idiom as `recant-spice`'s `ngspice_pool`). Each slot is a
 /// file under `tools_dir()/z3-slots`; holding an exclusive lock on one slot
 /// reserves a live Z3 permit across all threads and processes on the host and
-/// releases automatically on drop, panic, or process exit. Holds permits only,
-/// no work or answer, so it charges no `recant_meter` account.
+/// releases automatically on drop, panic, or process exit. Releases inside the
+/// same process wake waiters immediately via `Condvar`; releases in another
+/// process are observed on a 20 ms poll in unspecified waiter order. If the
+/// slot directory is read-only or unavailable, falls back to an in-process
+/// permit counter so read-only `RECANT_TOOLS` mounts keep working. Holds
+/// permits only, no work or answer, so it charges no `recant_meter` account.
 struct SolverGate {
     dir: PathBuf,
     limit: usize,
-    wake: Mutex<u64>,
+    state: Mutex<(u64, usize)>, // (release sequence, local-fallback active count)
     ready: Condvar,
 }
 
@@ -80,40 +84,42 @@ impl SolverGate {
         Self {
             dir,
             limit: limit.max(1),
-            wake: Mutex::new(0),
+            state: Mutex::new((0, 0)),
             ready: Condvar::new(),
         }
     }
 
-    fn acquire(&self) -> Result<GatePermit<'_>, String> {
-        std::fs::create_dir_all(&self.dir)
-            .map_err(|e| format!("z3 slot dir {}: {e}", self.dir.display()))?;
+    fn acquire(&self) -> GatePermit<'_> {
+        if std::fs::create_dir_all(&self.dir).is_err() {
+            return self.acquire_local();
+        }
         loop {
-            let seen = *self.wake.lock().unwrap_or_else(PoisonError::into_inner);
+            let seen = self.state.lock().unwrap_or_else(PoisonError::into_inner).0;
             for i in 0..self.limit {
                 let path = self.dir.join(format!("slot-{i}"));
-                let file = OpenOptions::new()
+                let Ok(file) = OpenOptions::new()
                     .read(true)
                     .write(true)
                     .create(true)
                     .truncate(false)
                     .open(&path)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                else {
+                    return self.acquire_local();
+                };
                 match file.try_lock() {
                     Ok(()) => {
-                        return Ok(GatePermit {
+                        return GatePermit {
                             gate: self,
                             file: Some(file),
-                        });
+                            local: false,
+                        };
                     }
                     Err(TryLockError::WouldBlock) => continue,
-                    Err(TryLockError::Error(e)) => {
-                        return Err(format!("{}: {e}", path.display()));
-                    }
+                    Err(TryLockError::Error(_)) => return self.acquire_local(),
                 }
             }
-            let guard = self.wake.lock().unwrap_or_else(PoisonError::into_inner);
-            if *guard == seen {
+            let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if guard.0 == seen {
                 let _ = self
                     .ready
                     .wait_timeout(guard, Duration::from_millis(20))
@@ -121,11 +127,28 @@ impl SolverGate {
             }
         }
     }
+
+    fn acquire_local(&self) -> GatePermit<'_> {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        while guard.1 >= self.limit {
+            guard = self
+                .ready
+                .wait(guard)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        guard.1 += 1;
+        GatePermit {
+            gate: self,
+            file: None,
+            local: true,
+        }
+    }
 }
 
 struct GatePermit<'a> {
     gate: &'a SolverGate,
     file: Option<File>,
+    local: bool,
 }
 
 impl Drop for GatePermit<'_> {
@@ -133,12 +156,15 @@ impl Drop for GatePermit<'_> {
         // Release the OS file lock before waking waiters so the next thread
         // acquires the slot immediately without spinning.
         drop(self.file.take());
-        let mut seq = self
+        let mut guard = self
             .gate
-            .wake
+            .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        *seq = seq.wrapping_add(1);
+        if self.local {
+            guard.1 = guard.1.saturating_sub(1);
+        }
+        guard.0 = guard.0.wrapping_add(1);
         self.gate.ready.notify_one();
     }
 }
@@ -320,7 +346,7 @@ impl Z3 {
                 crate::cert_lock::PATH
             ));
         };
-        let _permit = solver_gate().acquire()?;
+        let _permit = solver_gate().acquire();
         let start = Instant::now();
         let mut child = Command::new("nice")
             .args(["-n", "19"])
@@ -429,7 +455,7 @@ mod tests {
             for i in 0..8 {
                 let gate = if i % 2 == 0 { &gate_a } else { &gate_b };
                 s.spawn(recant_meter::carry(|| {
-                    let _p = gate.acquire().expect("acquire slot");
+                    let _p = gate.acquire();
                     let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
                     peak.fetch_max(cur, Ordering::SeqCst);
                     std::thread::sleep(std::time::Duration::from_millis(5));
@@ -440,5 +466,22 @@ mod tests {
         assert!(peak.load(Ordering::SeqCst) <= 2);
         assert_eq!(active.load(Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(&dir);
+
+        // Unwritable slot directory falls back cleanly to in-process capping.
+        let ro_gate = SolverGate::new(std::path::PathBuf::from("/dev/null/z3-slots"), 2);
+        let ro_peak = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..6 {
+                s.spawn(recant_meter::carry(|| {
+                    let _p = ro_gate.acquire();
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    ro_peak.fetch_max(cur, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                }));
+            }
+        });
+        assert!(ro_peak.load(Ordering::SeqCst) <= 2);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
     }
 }

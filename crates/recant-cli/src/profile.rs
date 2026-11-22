@@ -344,8 +344,10 @@ fn copy_of_nth(m: &Module, out: usize, expected: usize) -> Result<(usize, usize,
             cur = next;
         }
     }
-    if expected > 0 && found.len() == expected {
-        let (k, j, cur, next) = *found.last().expect("non-empty");
+    debug_assert!(expected > 0);
+    if found.len() == expected
+        && let Some(&(k, j, cur, next)) = found.last()
+    {
         if expected == 1 {
             return Ok((k, j, cur));
         }

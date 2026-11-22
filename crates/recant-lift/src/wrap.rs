@@ -159,10 +159,20 @@ fn bounded_addr_range(e: &Expr) -> Option<(u32, u32)> {
     }
 }
 
+/// Does `e` mention variable `var`?
+fn expr_mentions(e: &Expr, var: &str) -> bool {
+    match &e.kind {
+        ExprKind::Lit(_) => false,
+        ExprKind::Var(n) => n.text == var,
+        ExprKind::Bin(_, a, b) => expr_mentions(a, var) || expr_mentions(b, var),
+        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => expr_mentions(a, var),
+    }
+}
+
 /// Retarget a copy-out statement (`Update` or `MemOp::Xor`) to write `scratch`.
 fn retarget_copy(s: &Stmt, scratch: &str) -> Option<Stmt> {
     let kind = match &s.kind {
-        StmtKind::Update { op, x, e } => StmtKind::Update {
+        StmtKind::Update { op, x, e } if !expr_mentions(e, scratch) => StmtKind::Update {
             op: *op,
             x: Name {
                 text: scratch.to_string(),
@@ -174,7 +184,7 @@ fn retarget_copy(s: &Stmt, scratch: &str) -> Option<Stmt> {
             op: MemOp::Xor,
             x,
             e,
-        } => StmtKind::Mem {
+        } if !expr_mentions(e, scratch) => StmtKind::Mem {
             op: MemOp::Xor,
             x: Name {
                 text: scratch.to_string(),

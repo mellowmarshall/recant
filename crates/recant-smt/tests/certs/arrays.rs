@@ -44,11 +44,12 @@ fn certificates(f: &Func, l: &Lifted, what: &str) -> Vec<Certificate> {
     v
 }
 
-const PATHS: [&str; 4] = [
+const PATHS: [&str; 5] = [
     "arrays::chacha20::rounds",
     "arrays::accumulate",
     "arrays::mix",
     "arrays::bytes",
+    "arrays::aes128::sub_bytes_table",
 ];
 
 #[test]
@@ -358,6 +359,30 @@ fn layouts_that_are_not_the_checkers_are_refused() {
         wm.module = recant_mir::lower::lower(&wm.program).expect("lowers");
     }
     assert!(lift_mem::wrapper(&f, &mention_in_inv, "mention_in_inv").is_err());
+
+    // `EXCH` in `copy_rets` (mutating memory before `<stream>`) is refused.
+    let mut exch_in_copy_rets = l.clone();
+    {
+        let c_len = (core_len - n_out) / 2;
+        let ret_exch = recant_syntax::ast::Stmt {
+            kind: StmtKind::Mem {
+                op: MemOp::Exch,
+                x: exch_in_copy_rets.program.vars[exch_in_copy_rets.outputs[0]].clone(),
+                e: recant_syntax::ast::Expr {
+                    kind: ExprKind::Lit(0),
+                    span: recant_syntax::span::Span::default(),
+                },
+            },
+            span: recant_syntax::span::Span::default(),
+        };
+        exch_in_copy_rets.program.procs[0].body[c_len] = ret_exch.clone();
+        exch_in_copy_rets.module =
+            recant_mir::lower::lower(&exch_in_copy_rets.program).expect("lowers");
+        let wm = exch_in_copy_rets.memory.as_mut().expect("arrays");
+        wm.program.procs[0].body[load_len + c_len] = ret_exch;
+        wm.module = recant_mir::lower::lower(&wm.program).expect("lowers");
+    }
+    assert!(lift_mem::wrapper(&f, &exch_in_copy_rets, "exch_in_copy_rets").is_err());
 
     // Extra or missing move (wrong total body length).
     let extra_move = relower(l.clone(), &|p| {

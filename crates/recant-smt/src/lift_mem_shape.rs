@@ -7,7 +7,7 @@
 
 use crate::llvm_ir::Func;
 use recant_lift::{Contract, Lifted};
-use recant_syntax::ast::{Expr, ExprKind, Name, Stmt, StmtKind};
+use recant_syntax::ast::{Expr, ExprKind, MemOp, Name, Stmt, StmtKind};
 use recant_syntax::check::MAIN;
 use std::collections::HashSet;
 
@@ -45,6 +45,27 @@ fn has_mem(stmts: &[Stmt]) -> bool {
         StmtKind::If { t, f, .. } => has_mem(t) || has_mem(f),
         StmtKind::Loop { b, r, .. } => has_mem(b) || has_mem(r),
         StmtKind::Skip
+        | StmtKind::Update { .. }
+        | StmtKind::Swap(_, _)
+        | StmtKind::Park { .. }
+        | StmtKind::Wake { .. }
+        | StmtKind::Burn(_) => false,
+    })
+}
+
+/// Does `stmts` contain any `MemOp::Exch` (or conservatively `Call`/`Uncall`)
+/// statement that could write memory at any nesting depth?
+fn has_mem_write(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match &s.kind {
+        StmtKind::Mem {
+            op: MemOp::Exch, ..
+        }
+        | StmtKind::Call(_)
+        | StmtKind::Uncall(_) => true,
+        StmtKind::If { t, f, .. } => has_mem_write(t) || has_mem_write(f),
+        StmtKind::Loop { b, r, .. } => has_mem_write(b) || has_mem_write(r),
+        StmtKind::Mem { op: MemOp::Xor, .. }
+        | StmtKind::Skip
         | StmtKind::Update { .. }
         | StmtKind::Swap(_, _)
         | StmtKind::Park { .. }
@@ -167,6 +188,7 @@ fn match_store_through(
         && w_copy_rets == copy_rets
         && w_inv_c == inv_c
         && !has_mem(c)
+        && !has_mem_write(copy_rets)
         && !has_mem(inv_c)
         && !mentions_any(c, &stored_names)
         && !mentions_any(copy_rets, &stored_names)

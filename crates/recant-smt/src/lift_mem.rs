@@ -36,8 +36,11 @@
 //!      and `cleared` moves each `r_j` into `M[a_j]` and zeroes its output var.
 //!      In store-through form, from any symbolic intermediate store `mid`
 //!      (with `l.outputs[rets..] = 0`, which `<load>; C; copy_rets` guarantees)
-//!      and `cleared`, whenever the checker's reference `<copy_stored>; <save>`
-//!      does not stop (checked satisfiable in the premises), `<stream>` does
+//!      and `cleared` (which `copy_rets` cannot mutate, as `lift_mem_shape`
+//!      forbids `EXCH`/`Call`/`Uncall` in `copy_rets`), whenever the checker's
+//!      reference `<copy_stored>; <save>` does not stop (asserted satisfiable
+//!      in `premises`, and scoped solely as an implication antecedent on the
+//!      stream sub-goal so `<load moves>` stays unconditional), `<stream>` does
 //!      not stop either, produces the identical full memory array, leaves
 //!      every kept variable equal to the reference, and every stored output
 //!      variable (including the kept scratch variable) ends at 0 in the
@@ -200,6 +203,7 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
     goal.extend(ran.store.iter().zip(&core_start).map(|(a, b)| eq(a, b)));
     goal.push(eq(&ran_mem, &cleared));
 
+    let mut ref_ok_premise = None;
     match shape {
         Shape::Classic { save, .. } => {
             let store_mod = lower_slice(&w.program.vars, save).map_err(refused)?;
@@ -311,22 +315,26 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
             )
             .map_err(encoded)?;
             let got_mem = got.mem.clone().ok_or_else(|| refused("no memory".into()))?;
-            pre.push(("pre_ref_ok".to_string(), ref_out.ok.clone()));
-            goal.push(got.ok.clone());
+            let mut stream_goal = vec![got.ok.clone()];
             for (wi, &li) in kept_map.iter().enumerate() {
-                goal.push(eq(&got.store[wi], &ref_out.store[li]));
+                stream_goal.push(eq(&got.store[wi], &ref_out.store[li]));
             }
             for &si in &l.outputs[rets..] {
-                goal.push(eq(&ref_out.store[si], &lit(32, 0)));
+                stream_goal.push(eq(&ref_out.store[si], &lit(32, 0)));
             }
-            goal.push(eq(&got_mem, &ref_mem));
+            stream_goal.push(eq(&got_mem, &ref_mem));
+            goal.push(app("=>", &[&ref_out.ok, &and(&stream_goal)]));
+            ref_ok_premise = Some(ref_out.ok);
         }
     }
 
     for (n, t) in &pre {
         s.assert_named(n, t);
     }
-    let premises = s.clone();
+    let mut premises = s.clone();
+    if let Some(ref_ok) = &ref_ok_premise {
+        premises.assert_named("pre_ref_ok", ref_ok);
+    }
     s.assert_named("lift_mem_differs", &not(&and(&goal)));
     Ok(Certificate {
         lemmas: Vec::new(),

@@ -67,26 +67,23 @@ impl Costed {
     /// under the entry contract when the lifter states a pass count.
     pub fn lifted(id: String, l: recant_lift::Lifted) -> Costed {
         let remap = |v: usize| match &l.memory {
-            Some(w) => w.var(&l, v),
-            None => Some(v),
+            Some(w) => w.var(&l, v).expect("loop counter stays in wrapped module"),
+            None => v,
         };
         let caps: Vec<(usize, u64)> = l
             .trips
             .iter()
             .filter_map(|t| {
                 let c = t.passes.as_ref().ok()?;
-                Some((remap(t.counter)?, c.n))
+                Some((remap(t.counter), c.n))
             })
             .collect();
         let joints: Vec<Joint> = l
             .whole
             .iter()
-            .filter_map(|w| {
-                let counters: Option<Vec<usize>> = w.counters.iter().map(|&v| remap(v)).collect();
-                Some(Joint {
-                    counters: counters?,
-                    n: w.n,
-                })
+            .map(|w| Joint {
+                counters: w.counters.iter().map(|&v| remap(v)).collect(),
+                n: w.n,
             })
             .collect();
         let mut c = Costed::new(id, l.memory.map_or(l.module, |w| w.module), None);

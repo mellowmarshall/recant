@@ -467,9 +467,10 @@ one the claim's verdict is read from keeps its query text. Before, the
   the lifter's layout and words are the checker's, the wrapped program has
   `main` alone with either shape (in store-through, `C`, `copy_rets`, and
   `inv(C)` match the scalar `main` verbatim with no `Mem`/`Call`/`Uncall` in
-  `C` or `inv(C)`, no mention of `l.outputs[rets..]` in `C`, `copy_rets`, or
-  `inv(C)`, and straight-line `Update`/`Mem` statements in `copy_stored` and
-  `<stream>`), and both modules are the lowering of their syntax trees. The
+  `C` or `inv(C)`, no `EXCH`/`Call`/`Uncall` in `copy_rets`, no mention of
+  `l.outputs[rets..]` in `C`, `copy_rets`, or `inv(C)`, and straight-line
+  `Update`/`Mem` statements in `copy_stored` and `<stream>`), and both
+  modules are the lowering of their syntax trees. The
   query, on R-MIR's encoding with the data memory (`encode_machine`, `msize`
   the layout's, encoding the lowered move slices modularly): from the
   integer inputs and any memory `M` (touched words below `2^w`,
@@ -481,11 +482,12 @@ one the claim's verdict is read from keeps its query text. Before, the
   gives (results `r_j` free), the store moves end with each stored `r_j` at
   its data word and its output variable 0, nothing else changed; in
   store-through form, from any symbolic intermediate store with stored
-  outputs 0 and the cleared memory (under satisfiable `pre_ref_ok`),
-  `<stream>` ends without stopping with every kept variable and the full
-  data memory equal to the checker's reference `<copy_stored>; <store moves>`
-  and every stored output (including the shared scratch variable) ending at
-  0. Near misses (a store lifted as MXOR, an index one past an array or into
+  outputs 0 and the cleared memory, whenever the checker's reference
+  `<copy_stored>; <store moves>` does not stop (checked satisfiable in
+  `premises` and scoped solely as an implication antecedent on the stream
+  sub-goal), `<stream>` ends without stopping with every kept variable and
+  the full data memory equal to the reference and every stored output
+  (including the shared scratch variable) ending at 0. Near misses (a store lifted as MXOR, an index one past an array or into
   a table, a duplicate store-through address, a wrong stream copy, and a load
   from the wrong array) are refuted (`tests/certs/arrays.rs`). The wrapped
   module, which the backend compiles, is certified against its own syntax

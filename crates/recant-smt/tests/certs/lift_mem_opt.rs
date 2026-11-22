@@ -8,13 +8,13 @@
 //! proved in `recant-cli` (tests/cli/lifted_opt_mem.rs).
 
 use crate::beachhead_12::{both, ir_rv32};
-use crate::support::z3;
+use crate::support::{arrays_ir, demangled, z3};
 use recant_lift::Lifted;
-use recant_mir::ir::{Expr, Instr, MemOp, Module};
+use recant_mir::ir::{BinOp, Expr, FlagOp, Instr, Link, MemOp, Module, Value};
 use recant_mir::wf;
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::lift_mem_opt;
-use recant_smt::llvm_ir::Func;
+use recant_smt::llvm_ir::{self, Func};
 
 /// The kernels, as `(module, function)`.
 const KERNELS: &[(&str, &str)] = &[("sha256", "round"), ("poly1305", "carry")];
@@ -84,6 +84,76 @@ fn near_misses(m: &Module, stored: usize) -> Vec<(&'static str, Module)> {
     vec![("stores swapped", swapped), ("store as xor", xored(m, a))]
 }
 
+/// `m` with its first exit variable left parked (every word identical).
+fn parked(m: &Module) -> Module {
+    let mut x = m.clone();
+    let max_val = x
+        .main
+        .blocks
+        .iter()
+        .flat_map(|b| {
+            b.head
+                .values()
+                .iter()
+                .chain(b.tail.values().iter())
+                .copied()
+        })
+        .map(|v| v.0)
+        .max()
+        .expect("values");
+    let fresh = Value(max_val + 1);
+    let blk = x
+        .main
+        .blocks
+        .iter_mut()
+        .find(|b| matches!(b.tail, Link::Ends(_)))
+        .expect("exit block");
+    let blk = std::sync::Arc::make_mut(blk);
+    let Link::Ends(vals) = &mut blk.tail else {
+        unreachable!();
+    };
+    let src = vals[0];
+    vals[0] = fresh;
+    blk.body.push(Instr::Flag {
+        op: FlagOp::Park { z: false },
+        dst: fresh,
+        src,
+    });
+    x
+}
+
+/// `m` with the first `MXOR` address XORed with 1 (corrupting a table lookup).
+fn shifted_mxor(m: &Module) -> Module {
+    let mut x = m.clone();
+    for blk in &mut x.main.blocks {
+        let pos = blk
+            .body
+            .iter()
+            .position(|ins| matches!(ins, Instr::Mem { op: MemOp::Xor, .. }));
+        if let Some(i) = pos {
+            let blk = std::sync::Arc::make_mut(blk);
+            if let Instr::Mem { addr, .. } = &mut blk.body[i] {
+                let prev = addr.clone();
+                *addr = Expr::Bin(BinOp::Xor, Box::new(prev), Box::new(Expr::Lit(1)));
+            }
+            return x;
+        }
+    }
+    panic!("no MXOR instruction");
+}
+
+/// The indexed constant-table kernel from `arrays_ir`.
+fn both_table(path: &str) -> (Func, Lifted) {
+    let text = arrays_ir();
+    let sym = llvm_ir::defines(text)
+        .into_iter()
+        .find(|s| demangled(s) == path)
+        .unwrap_or_else(|| panic!("no symbol for {path}"));
+    let f = llvm_ir::read(text, &sym).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let l = recant_lift::lift(text, &sym).unwrap_or_else(|e| panic!("{path}: {e}"));
+    (f, l)
+}
+
 /// The number of stored words of `l`.
 fn stored(l: &Lifted) -> usize {
     let w = l.memory.as_ref().expect("uses memory");
@@ -116,12 +186,21 @@ fn the_candidate_certificate_is_built_on_the_real_kernels() {
             certificate(&f, &l, &m, &format!("{name} {what}"));
         }
     }
+    // indexed table kernel (`pre_table_*` and `oob` premises/goals)
+    let (f, l) = both_table("arrays::aes128::sub_bytes_table");
+    let w = l.memory.as_ref().expect("uses table memory");
+    let tbl = certificate(&f, &l, &w.module, "aes128::sub_bytes_table");
+    assert!(tbl.query.contains("pre_table_"), "aes128::sub_bytes_table");
+    assert!(
+        tbl.query.contains("lift_mem_opt_differs"),
+        "aes128::sub_bytes_table"
+    );
 }
 
 /// Tier 3: Z3 proves the certificate of each kernel's own wrapped program
 /// (the end it states is the lifter's) and refutes each near miss.
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): lift-mem-opt on sha256::round and poly1305::carry, and its near misses refuted"]
+#[ignore = "needs Z3 (scripts/smt/setup.sh): lift-mem-opt on sha256::round, poly1305::carry, and aes128::sub_bytes_table, and near misses refuted"]
 fn the_candidate_certificate_proves_the_wrapped_kernels_and_refutes_near_misses() {
     let z3 = z3();
     let ir = ir_rv32(0);
@@ -145,6 +224,38 @@ fn the_candidate_certificate_proves_the_wrapped_kernels_and_refutes_near_misses(
             );
         }
     }
+    // a candidate that leaves a variable parked (same words) must be refuted
+    let (_, f, l) = both(ir, "sha256", "round");
+    let w = l.memory.as_ref().expect("uses memory");
+    let v = cert::prove(
+        &z3,
+        &certificate(&f, &l, &parked(&w.module), "sha256::round"),
+    )
+    .expect("decided");
+    assert!(
+        matches!(v.outcome, Outcome::Refuted(_)),
+        "parked exit variable: {:?}",
+        v.outcome
+    );
+    // indexed constant table kernel: wrapped program proves, shifted index refutes
+    let (f, l) = both_table("arrays::aes128::sub_bytes_table");
+    let w = l.memory.as_ref().expect("uses table memory");
+    let v = cert::prove(
+        &z3,
+        &certificate(&f, &l, &w.module, "aes128::sub_bytes_table"),
+    )
+    .expect("decided");
+    assert_eq!(v.outcome, Outcome::Proved, "aes128::sub_bytes_table");
+    let v = cert::prove(
+        &z3,
+        &certificate(&f, &l, &shifted_mxor(&w.module), "aes128::sub_bytes_table"),
+    )
+    .expect("decided");
+    assert!(
+        matches!(v.outcome, Outcome::Refuted(_)),
+        "aes128::sub_bytes_table shifted table lookup: {:?}",
+        v.outcome
+    );
     // the claim is the words, not the syntax: `carry` masks every limb to
     // 26 bits, so the last stored word (the top limb's high word) is always
     // 0, and its exchange with the cleared data word is an xor

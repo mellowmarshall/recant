@@ -30,7 +30,8 @@
 //!   data word as `M` held it;
 //! - under the copy contract, each integer argument and each touched word's
 //!   input variable as it started, every other variable 0; under the
-//!   consuming contract, every variable but the returned words' 0.
+//!   consuming contract, every variable but the returned words' 0;
+//! - every variable ends unparked (`live`).
 //!
 //! This is the end the lifter's wrapped program states (`crate::lift_mem`,
 //! `recant_lift::wrap`), so a candidate it proves can replace it. A function
@@ -49,7 +50,7 @@ use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
 
 /// The claim, for the query's comment.
-const CLAIM: &str = "on every input meeting the pre_ preconditions (each touched data word the reading's word parameter zero-extended, every table its words), the LLVM run stays within every stated unrolling, takes no guarded panic and no out-of-bounds or poison run-time index, and the candidate wrapped program ends without stopping with each returned word (unless poison) in its output variable, each stored word (unless poison) in its data word, every other data word unchanged and every variable as the lifter's contract states";
+const CLAIM: &str = "on every input meeting the pre_ preconditions (each touched data word the reading's word parameter zero-extended, every table its words), the LLVM run stays within every stated unrolling, takes no guarded panic and no out-of-bounds or poison run-time index, and the candidate wrapped program ends without stopping with each returned word (unless poison) in its output variable, each stored word (unless poison) in its data word, every other data word unchanged, every variable unparked, and every variable as the lifter's contract states";
 
 /// The word `x` of `width` bits as a 32-bit store word.
 fn word(width: u32, x: &str) -> String {
@@ -166,6 +167,9 @@ pub fn candidate(f: &Func, l: &Lifted, c: &Checked, name: &str) -> Result<Certif
         if let Some(want) = want {
             goal.push(eq(got, want));
         }
+    }
+    for park in &run.parks {
+        goal.push(eq(park, &machine::live()));
     }
     s.assert_named("lift_mem_opt_differs", &not(&and(&goal)));
     let cert = Certificate {

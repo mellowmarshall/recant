@@ -69,7 +69,7 @@ pub fn usage() -> String {
              and the budgets' refusals (src/cost.rs states the --json schema)
   --lift F   profile, analyze, cost: FILE is LLVM IR and F a function in it, lifted by
              recant-lift; --store then gives F's arguments; with --opt, optimized under the
-             lifter's entry contract and proved by the lift certificate, a whole run with no
+             lifter's entry contract and proved by the lift or lift-mem-opt certificate, a whole run with no
              compute/uncompute halves (u = 0; src/profile_opt.rs states it); its label says
              whether it was proved, refused (run as lifted) or, without Z3, not certified
   --json     profile: the profile as JSON

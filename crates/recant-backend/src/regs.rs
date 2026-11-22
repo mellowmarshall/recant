@@ -280,6 +280,14 @@ impl Layout {
         Reg::from_bits(self.resident as u32 + 1)
     }
 
+    /// Whether `r` may hold a branch/come-from condition: always the dedicated
+    /// condition register [`Layout::cond`], and in a words-only module
+    /// (`!self.stops`) also any resident variable register `r1..=r{resident}`
+    /// (#692).
+    pub fn is_cond_reg(self, r: Reg) -> bool {
+        r == self.cond() || (!self.stops && r.bits() >= 1 && r.bits() < self.cond().bits())
+    }
+
     /// The first temporary register (the first of the pool).
     pub fn first_temp(self) -> u32 {
         self.resident as u32 + 2

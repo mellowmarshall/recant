@@ -1,5 +1,6 @@
 //! Consolidated integration tests for `recant-backend`.
 
+mod branch_opt;
 mod count;
 mod emulator;
 mod far;

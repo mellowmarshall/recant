@@ -12,7 +12,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program",
         &[
-            (Compile, 640_000),
+            (Compile, 420_000),
             (Lift, 5_200),
             (Core, 20_000_000),
             (LiftIr, 490_000),

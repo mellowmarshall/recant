@@ -6,11 +6,44 @@
 use super::ProcCode;
 use crate::far::{self, Hop};
 use crate::op::{Op, inverse};
-use crate::regs::{LINK_WORDS, link, stack};
+use crate::regs::{Home, LINK_WORDS, link, stack};
 use crate::rules::flows::FlowInst;
 use crate::spill::V;
 use crate::{At, Error, Target};
-use recant_mir::ir::{Block, Expr, Fork, Label, Link, Value};
+use recant_emu::isa::Reg;
+use recant_mir::ir::{BinOp, Block, Expr, Fork, Label, Link, Value};
+
+/// Whether `cond` (negated when `negate`) is equivalent in nonzero-ness to a
+/// single SSA value `v`, so a branch/come-from can test `v`'s resident register
+/// directly without computing into `Layout::cond` (#692).
+///
+/// The five syntactic forms are pairwise disjoint between `negate = false` and
+/// `negate = true`:
+/// - `negate = false`: `v`, `!!v`, `!(v == 0)`, `!(0 == v)`
+/// - `negate = true`:  `!v`, `v == 0`, `0 == v`
+fn direct_var(cond: &Expr, negate: bool) -> Option<Value> {
+    let eq_zero = |a: &Expr, b: &Expr| match (a, b) {
+        (Expr::Val(v), Expr::Lit(0)) | (Expr::Lit(0), Expr::Val(v)) => Some(*v),
+        _ => None,
+    };
+    match (negate, cond) {
+        (false, Expr::Val(v)) => Some(*v),
+        (false, Expr::Not(inner)) => match inner.as_ref() {
+            Expr::Not(v) => match v.as_ref() {
+                Expr::Val(v) => Some(*v),
+                _ => None,
+            },
+            Expr::Bin(BinOp::Eq, a, b) => eq_zero(a, b),
+            _ => None,
+        },
+        (true, Expr::Not(inner)) => match inner.as_ref() {
+            Expr::Val(v) => Some(*v),
+            _ => None,
+        },
+        (true, Expr::Bin(BinOp::Eq, a, b)) => eq_zero(a, b),
+        _ => None,
+    }
+}
 
 /// How a two-way link uses its labels: the label that branches (or jumps
 /// to the `CBNZ`), whether `X` is the negated condition, and the label that
@@ -22,12 +55,21 @@ struct Plan {
 }
 
 impl<'a> ProcCode<'a> {
+    /// Resident register that holds `f`'s branch condition directly (under
+    /// `negate`) in a words-only module (`!layout.stops()`), if any (#692).
+    fn direct_cond(&self, f: &Fork, negate: bool) -> Option<Reg> {
+        let v = direct_var(&f.cond, negate)?;
+        let idx = f.values.iter().position(|w| *w == v)?;
+        match self.layout.home(idx) {
+            Home::Reg(r) if self.layout.is_cond_reg(r) => Some(r),
+            _ => None,
+        }
+    }
+
     /// The instance that carries label `l` (which does not fall through),
     /// with the piece at its jump and the piece at its landing.
     fn pair(&mut self, l: Label) -> (FlowInst, usize, usize) {
-        let cond = self.layout.cond();
         let (s, t) = (self.asm('s', l), self.asm('t', l));
-        let near = |name| FlowInst::of(name, vec![cond], vec![s.clone(), t.clone()], 0);
         let (to, from): (&'a Block, _) = (self.at(self.graph.dst[&l]), self.graph.src.get(&l));
         let (link, entry) = match &to.head {
             Link::Fork(g) => (g, true),
@@ -37,6 +79,10 @@ impl<'a> ProcCode<'a> {
             },
         };
         let plan = self.plan(link.labels);
+        let cond = self
+            .direct_cond(link, plan.negate)
+            .unwrap_or_else(|| self.layout.cond());
+        let near = |name| FlowInst::of(name, vec![cond], vec![s.clone(), t.clone()], 0);
         let js = self.asm('s', plan.jump);
         if self.ask.far(&js) {
             let other = plan.other.map(|o| (self.asm('s', o), self.asm('t', o)));
@@ -102,8 +148,12 @@ impl<'a> ProcCode<'a> {
 
     /// The code that computes `X` (the condition of `f`, negated as `plan`
     /// says) into the condition register, reading `f`'s values from their
-    /// variables' homes.
+    /// variables' homes; empty when [`ProcCode::direct_cond`] branches
+    /// directly on a resident variable register (#692).
     fn cond_code(&mut self, f: &Fork, plan: &Plan) -> Result<Vec<Op>, Error> {
+        if self.direct_cond(f, plan.negate).is_some() {
+            return Ok(Vec::new());
+        }
         let x = match plan.negate {
             true => Expr::Not(Box::new(f.cond.clone())),
             false => f.cond.clone(),

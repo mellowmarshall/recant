@@ -114,7 +114,7 @@ impl Query<'_> {
             if let Some((_, base)) = made.inside.iter().find(|(x, _)| *x == t.m) {
                 t.m = base.clone();
             }
-            match t.m.pc == at && t.m.calls.is_empty() {
+            match t.m.pc == at && t.m.br == 0 && t.m.calls.is_empty() {
                 true => arrived.push(t),
                 false => starts.push((t.guard, t.m)),
             }
@@ -145,7 +145,7 @@ impl Query<'_> {
             place: Place {
                 homes: &self.rel.homes,
                 frame: self.frame,
-                cond: self.cond,
+                cond: self.layout.cond().bits(),
                 flags: self.msize.is_some(),
                 stops: false,
             },
@@ -163,8 +163,9 @@ impl Query<'_> {
             exchs_run: 0,
             mem: self.img.mem,
         };
-        let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
-            .map_err(BackendError::Pisa)?;
+        let back =
+            pisa::run_hooked_ranked(w, self.img, &self.ranks, Dir::Backward, starts, &mut hook)
+                .map_err(BackendError::Pisa)?;
         let ran = [
             hook.fell_back,
             hook.paths_run,
@@ -340,7 +341,7 @@ impl Hook for Back<'_> {
         // `m` is at the next index to undo: the path's own PC is past it
         let pc = m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br });
         if m.calls.is_empty() {
-            if !fresh && self.cuts.contains(&pc) {
+            if !fresh && m.br == 0 && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
             }
             if let Some(r) = self.transfer(m, pc) {

@@ -3,8 +3,8 @@
 //! (`P_hL` the `CBNZ` of a far conditional entry, `P_nL` the `BNZ` of a far
 //! conditional jump), and `P_tL` and `P_sL` are the far `CBRA` and `BRA`
 //! (`recant_backend::far`). `if a == 0 then b += 1 else c += 1 (34,000
-//! times) fi b == 1` makes label 2 a far entry; with its arms swapped,
-//! label 1 is a far jump. Each proves the whole-run `backend` of words
+//! times) fi b == 1` makes label 3 (the out-of-line `else` arm, #692) a far
+//! entry; with its arms swapped, label 1 is a far jump. Each proves the whole-run `backend` of words
 //! alone, and, compiled with `msize` 1 (so its certificates model memory
 //! and flags), the whole-run `backend` forward and backward: the stop at
 //! the join is a `TCome` at the near pair, and its state is compared
@@ -50,6 +50,6 @@ fn proves(src: &str, label: &str, name: &str) {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_far_join_s_assertion_stops_at_its_near_pair() {
     let fill = vec!["c += 1"; 34_000].join("; ");
-    proves(&program("b += 1", &fill), "main_h2", "far entry");
+    proves(&program("b += 1", &fill), "main_h3", "far entry");
     proves(&program(&fill, "b += 1"), "main_n1", "far jump");
 }

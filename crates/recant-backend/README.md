@@ -144,16 +144,26 @@ backend records each instance (`Compiled::flows`) for recant-smt's
 structural check. In short:
 
 - The blocks of a procedure are laid out in R-MIR order (the `begin` block
-  first). A label whose landing block comes right after its jumping block
-  falls through and has no instruction; every other label is a branch
-  (`BNZ` or `BRA`) and a come-from (`CBRA` or `CBNZ`) that share the
-  offset.
+  first), except that canonical lowered `if` diamonds (forward or inverted)
+  defer one arm out-of-line to the end of the procedure (`then` when
+  `!prefers_negate`, so `else` falls through with `negate = false`; `else`
+  when `prefers_negate` — i.e., `a == b` or `!e` other than `!!e` and
+  `!(a == b)` — so `then` falls through with `negate = true`, #692). A
+  label whose landing block comes right after its jumping block falls
+  through and has no instruction; every other label is a branch (`BNZ` or
+  `BRA`) and a come-from (`CBRA` or `CBNZ`) that share the offset.
 - A conditional jump (`if` entry condition, loop exit condition) computes
   `X` (the condition, or its negation when the true label falls through)
   into the condition register and branches with `BNZ`. Both landings clear
-  the register with the inverse of `X`'s code.
+  the register with the inverse of `X`'s code. In a words-only module
+  (neither data memory nor park/burn flags), when `X` is equivalent in
+  nonzero-ness to a single resident store variable (`v`, `!!v`, `!(v == 0)`,
+  `!(0 == v)`, or negated `!v`, `v == 0`, `0 == v`), the branch and its
+  come-from test that variable's register directly and omit the condition
+  compute/clear code (#692).
 - A conditional entry (`if` exit assertion, loop entry assertion) is a
-  `CBNZ` on the condition register, which both predecessors compute
+  `CBNZ` on the condition register (or directly on a resident variable's
+  register in a words-only module, #692), which both predecessors compute
   before they transfer: `X` is nonzero exactly when control comes by the
   label that jumps. When neither predecessor falls through, a `CBRA` stub
   before the `CBNZ` takes the second one.

@@ -247,7 +247,13 @@ fn changed(
     new: &[Arc<Block>],
     graph: &Graph,
 ) -> Result<BTreeSet<usize>, Whole> {
-    let shape = |l: &Link| (std::mem::discriminant(l), l.labels().to_vec());
+    let shape = |l: &Link| {
+        let fork = match l {
+            Link::Fork(f) => Some((f.region, crate::flow::prefers_negate(&f.cond))),
+            _ => None,
+        };
+        (std::mem::discriminant(l), l.labels().to_vec(), fork)
+    };
     let calls = |b: &Arc<Block>| -> Vec<Target> {
         callees(&Proc {
             name: String::new(),

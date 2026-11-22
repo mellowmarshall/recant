@@ -164,7 +164,8 @@ fn the_examples_use_the_stated_instructions() {
     let ex = asm("expressions.rc");
     assert!(ex.contains("SLTUX r6, r1, r2"), "{ex}");
     let sum = asm("sum_loop.rc");
-    assert!(sum.contains(": CBNZ r4, "), "{sum}");
+    // #692: `from x0 == 0` in words-only mode branches directly on `x0` (r1)
+    assert!(sum.contains(": CBNZ r1, "), "{sum}");
 }
 
 /// The same module with the blocks of every procedure in another order

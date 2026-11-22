@@ -85,9 +85,23 @@ fn emulator_programs_run_equal_there_and_back() {
 fn language_examples_run_equal_there_and_back() {
     let named = examples();
     assert!(named.len() >= 15, "{} runs", named.len());
-    for r in lockstep_all(timing(), UnFetch::Carried, &named) {
+    let gs = groups(&named, timing().threads);
+    let rs = lockstep_all(timing(), UnFetch::Carried, &named);
+    for ((names, _), r) in gs.into_iter().zip(rs) {
         counts_agree(&r);
-        assert!(r.legs.iter().all(|l| l[0].retired > 0 && l[1].retired > 0));
+        // `loop_stops.rc` tests a direct loop entry assertion (`CBNZ r1, ...`
+        // at PC 0, #692) that traps immediately with 0 retired instructions.
+        for (name, l) in names.iter().zip(&r.legs) {
+            let zero_ok = name.starts_with("loop_stops.rc#")
+                && l[0].trap == Some(Trap::TCome)
+                && l[1].trap == Some(Trap::TPc)
+                && l[0].retired == 0
+                && l[1].retired == 0;
+            assert!(
+                (l[0].retired > 0 && l[1].retired > 0) || zero_ok,
+                "{name}: {l:?}"
+            );
+        }
     }
 }
 

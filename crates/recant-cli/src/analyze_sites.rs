@@ -31,7 +31,7 @@ use recant_mir::ir::{Dir, Instr, Link, Module};
 use recant_mir::lower::{Form, SourceMap, lower_mapped};
 use recant_syntax::ast::Program;
 use recant_syntax::span::Span;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The source lines of a module's sites.
 #[derive(Clone, Debug, Default)]
@@ -182,6 +182,12 @@ impl PcSites {
     /// The sites of `b`, compiled from `m`, with the lines of `lines`.
     pub fn new(b: &Compiled, m: &Module, lines: &Lines) -> PcSites {
         let labels = &b.program.labels;
+        let nonempty: HashSet<(Target, usize, At)> = b
+            .steps
+            .iter()
+            .filter(|s| !s.insts.is_empty())
+            .map(|s| (s.target, s.block, s.at))
+            .collect();
         let targets = std::iter::once(Target::Main).chain(
             (0..m.procs.len())
                 .flat_map(|i| [Dir::Forward, Dir::Backward].map(|d| Target::Proc(i, d))),
@@ -213,13 +219,17 @@ impl PcSites {
             for k in emission_order(&code) {
                 let blk = &code.blocks[k];
                 mark(t.body(k), BODY, Site::Head(k), false);
-                mark(t.step(k, At::Head), STEP, Site::Head(k), false);
-                mark(t.step(k, At::Tail), STEP, Site::Tail(k), false);
+                if nonempty.contains(&(t, k, At::Head)) {
+                    mark(t.step(k, At::Head), STEP, Site::Head(k), false);
+                }
+                if nonempty.contains(&(t, k, At::Tail)) {
+                    mark(t.step(k, At::Tail), STEP, Site::Tail(k), false);
+                }
                 for (j, i) in blk.body.iter().enumerate() {
                     if matches!(i, Instr::Call { .. }) {
                         mark(t.site(calls), CALL, Site::Instr(k, j), true);
                         calls += 1;
-                    } else {
+                    } else if nonempty.contains(&(t, k, At::Stmt(j))) {
                         mark(t.step(k, At::Stmt(j)), STEP, Site::Instr(k, j), false);
                     }
                 }

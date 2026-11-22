@@ -6,9 +6,9 @@ calibration  UNCALIBRATED  stage2-1MHz  gate-open  stage 2 of the simulation gat
 
 E_cell/E_CMOS  4.2613e-3..2.0003e-2  [SIM on I]  one PISA-T step at 1 MHz, TT 25 °C: E_cell 167.0..302.8 fJ = slice 540.0 aJ (median wire) .. 598.6 aJ (p90 wire; = median where the pick has none) per bit with copies x W 32 x L 7/4 = 30.2..33.5 fJ; held bits 992..1953 x hold 137.9 aJ per bit per cycle = 136.8..269.3 fJ (#20 PR #294); over E_CMOS 15.14..39.20 pJ per RV32 instruction, the lowest and highest of Baseline A's 25 workloads (gated PicoRV32 at 500 MHz, #22 PRs #277/#279); the low end divides the low E_cell by the high E_CMOS
 
-D/E_CMOS  4.2002e-1..2.1004e0  [SIM on I]  the C_T·V² per step: clocks' delivered energy 4709.0..8510.6 fJ (#20 decks) x C_T·V² per delivered 3.496..3.737 (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF) = 16.46..31.80 pJ; over the same E_CMOS
+D/E_CMOS  4.1942e-1..2.1004e0  [SIM on I]  the C_T·V² per step: clocks' delivered energy 4709.0..8510.6 fJ (#20 decks) x C_T·V² per delivered 3.491..3.737 (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF) = 16.44..31.80 pJ; over the same E_CMOS
 
-eta  0.9628,0.9773,0.9832  [SIM on I]  the #18 bank at 1 MHz (PR #296, #142's basis): lowest locked run 0.9628 (Q models, alternating trace), main gcd runs 0.9773..0.9832 (class-cost ends, driver efficiency 0.5..0.8 [I])
+eta  0.9627,0.9772,0.9831  [SIM on I]  the #18 bank at 1 MHz (PR #296, #142's basis): lowest locked run 0.9627 (Q models, alternating trace), main gcd runs 0.9772..0.9831 (class-cost ends, driver efficiency 0.5..0.8 [I])
 
 omitted  instruction fetch and decode and the control logic; the data memory beyond its [I] class cost; every corner but TT 25 °C (at SS 125 °C E_cell is 22.6..22.7x); the 100 MHz pick (no bank run, no p90 pick)
 

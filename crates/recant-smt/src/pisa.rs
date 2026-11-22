@@ -260,7 +260,65 @@ struct Path {
     m: Mach,
 }
 
-/// Is `a` (call sites, then next index) earlier in the run than `b`?
+/// Reverse-postorder ranks of `prog`'s static control-flow graph: in an
+/// acyclic diamond whose `then` arm was emitted out-of-line (#692), both arms
+/// get ranks strictly between the fork and the join, so forward (smallest
+/// rank) and backward (largest rank) execution merge diamond paths at the
+/// join/fork before continuing.
+fn topo_ranks(prog: &[u32]) -> Vec<u32> {
+    use recant_emu::encoding::decode as emu_decode;
+    use recant_emu::isa::Instr as EmuInstr;
+    let n = prog.len();
+    let succ = |pc: usize| -> [Option<usize>; 2] {
+        let next = (pc + 1 < n).then_some(pc + 1);
+        let jump = |off: i32| {
+            let t = pc.wrapping_add_signed(off as isize);
+            (t < n).then_some(t)
+        };
+        let sext26 = |bits: u32| ((bits << 6) as i32) >> 6;
+        match emu_decode(prog[pc]) {
+            EmuInstr::Halt | EmuInstr::Illegal => [None, None],
+            EmuInstr::Bra { off } => [jump(sext26(off.bits())), None],
+            EmuInstr::Bnz { off, .. } | EmuInstr::Bgtz { off, .. } => {
+                [next, jump(i32::from(off as i16))]
+            }
+            _ => [next, None],
+        }
+    };
+    let mut state = vec![0u8; n];
+    let mut post = Vec::with_capacity(n);
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    for root in 0..n {
+        if state[root] != 0 {
+            continue;
+        }
+        stack.push((root, false));
+        while let Some((u, done)) = stack.pop() {
+            if done {
+                post.push(u);
+                continue;
+            }
+            if state[u] != 0 {
+                continue;
+            }
+            state[u] = 1;
+            stack.push((u, true));
+            for s in succ(u).into_iter().flatten() {
+                if state[s] == 0 {
+                    stack.push((s, false));
+                }
+            }
+        }
+    }
+    let mut ranks = vec![0u32; n];
+    for (r, &pc) in post.iter().rev().enumerate() {
+        ranks[pc] = r as u32;
+    }
+    ranks
+}
+
+/// Is `a` (call sites, then next index, by topological rank) earlier in the
+/// run than `b`?
 fn earlier(a: &[u32], b: &[u32], dir: Dir) -> bool {
     for (x, y) in a.iter().zip(b) {
         match (x.cmp(y), dir) {
@@ -272,9 +330,10 @@ fn earlier(a: &[u32], b: &[u32], dir: Dir) -> bool {
     a.len() < b.len()
 }
 
-fn position(m: &Mach, dir: Dir) -> Vec<u32> {
-    let mut p = m.calls.clone();
-    p.push(m.next(dir));
+fn position(m: &Mach, dir: Dir, ranks: &[u32]) -> Vec<u32> {
+    let rank = |pc: u32| ranks.get(pc as usize).copied().unwrap_or(pc);
+    let mut p: Vec<u32> = m.calls.iter().map(|&c| rank(c)).collect();
+    p.push(rank(m.next(dir)));
     p
 }
 
@@ -381,6 +440,7 @@ pub fn run_hooked(
         let fresh = true;
         add(w, &mut paths, Path { guard, fresh, m });
     }
+    let ranks = topo_ranks(img.prog);
     while !paths.is_empty() {
         steps += 1;
         let bytes = w.s.text().len();
@@ -396,8 +456,8 @@ pub fn run_hooked(
         let first = (0..paths.len())
             .reduce(|i, j| {
                 match earlier(
-                    &position(&paths[j].m, dir),
-                    &position(&paths[i].m, dir),
+                    &position(&paths[j].m, dir, &ranks),
+                    &position(&paths[i].m, dir, &ranks),
                     dir,
                 ) {
                     true => j,

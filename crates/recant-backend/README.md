@@ -144,14 +144,21 @@ backend records each instance (`Compiled::flows`) for recant-smt's
 structural check. In short:
 
 - The blocks of a procedure are laid out in R-MIR order (the `begin` block
-  first). A label whose landing block comes right after its jumping block
-  falls through and has no instruction; every other label is a branch
-  (`BNZ` or `BRA`) and a come-from (`CBRA` or `CBNZ`) that share the
-  offset.
+  first), except that canonical lowered `if` diamonds (forward or inverted)
+  whose condition does not prefer negation (`!e` or `a == b`) defer their
+  `then` arm out-of-line to the end of the procedure so the `else` arm falls
+  through (#692). A label whose landing block comes right after its jumping
+  block falls through and has no instruction; every other label is a branch
+  (`BNZ` or `BRA`) and a come-from (`CBRA` or `CBNZ`) that share the offset.
 - A conditional jump (`if` entry condition, loop exit condition) computes
   `X` (the condition, or its negation when the true label falls through)
   into the condition register and branches with `BNZ`. Both landings clear
-  the register with the inverse of `X`'s code.
+  the register with the inverse of `X`'s code. In a words-only module
+  (neither data memory nor park/burn flags), when `X` is equivalent in
+  nonzero-ness to a single resident store variable (`v`, `!!v`, `!(v == 0)`,
+  or negated `!v`, `v == 0`), the branch and its come-from test that
+  variable's register directly and omit the condition compute/clear code
+  (#692).
 - A conditional entry (`if` exit assertion, loop entry assertion) is a
   `CBNZ` on the condition register, which both predecessors compute
   before they transfer: `X` is nonzero exactly when control comes by the

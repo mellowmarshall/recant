@@ -47,7 +47,7 @@ use crate::pisa_decode::decode;
 use recant_backend::regs::Home;
 use recant_backend::rules::{Inst, Meaning, rule};
 use recant_backend::{At, Compiled, Step, Target};
-use recant_mir::ir::{Dir, Expr, Fork, Instr, Link, Module, Proc, UpdateOp, Value};
+use recant_mir::ir::{Dir, Expr, Instr, Module, Proc, UpdateOp, Value};
 use recant_mir::wf::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -342,27 +342,6 @@ fn targets(m: &Module, p: &Compiled) -> Vec<Target> {
     out
 }
 
-/// The fork whose condition the head or tail code of block `k` computes or
-/// clears, if it has that code.
-fn fork_of(code: &Proc, k: usize, at: At) -> Option<&Fork> {
-    let b = &code.blocks[k];
-    let other = |l, tail: bool| {
-        code.blocks.iter().find_map(|o| {
-            let link = if tail { &o.tail } else { &o.head };
-            match link {
-                Link::Fork(f) if f.labels.contains(&l) => Some(f),
-                _ => None,
-            }
-        })
-    };
-    match (at, &b.head, &b.tail) {
-        (At::Head, Link::Fork(g), _) | (At::Tail, _, Link::Fork(g)) => Some(g),
-        (At::Head, Link::Jump(l, _), _) => other(*l, true),
-        (At::Tail, _, Link::Jump(l, _)) => other(*l, false),
-        _ => None,
-    }
-}
-
 impl<'a> Check<'a> {
     fn label(&self, l: &str) -> Result<u32, String> {
         self.p
@@ -387,7 +366,7 @@ impl<'a> Check<'a> {
     fn block(&mut self, t: Target, code: &Proc, k: usize) -> Result<(), String> {
         let b = &code.blocks[k];
         let mut facts = BlockFacts::default();
-        if let Some(f) = fork_of(code, k, At::Head) {
+        if let Some(f) = cond::fork_of(code, k, At::Head) {
             let s = self.step(t, k, At::Head)?;
             let at = self.label(&t.step(k, At::Head))?;
             facts.head = Some(self.cond(s, at, f, true)?);
@@ -424,7 +403,7 @@ impl<'a> Check<'a> {
         if !cache.is_empty() {
             return Err("non-empty spill cache at block body end".into());
         }
-        if let Some(f) = fork_of(code, k, At::Tail) {
+        if let Some(f) = cond::fork_of(code, k, At::Tail) {
             let s = self.step(t, k, At::Tail)?;
             if self.label(&t.step(k, At::Tail))? != pc {
                 return Err("the tail's code is not where the body ends".into());
@@ -435,105 +414,6 @@ impl<'a> Check<'a> {
         facts.end = pc;
         self.facts.insert((t.prefix(), k), facts);
         Ok(())
-    }
-
-    /// The machine at a step's start: variable i's own word in its home.
-    fn start(&self, cond: T) -> State {
-        self.start_cached(cond, &Cache::default())
-    }
-
-    /// The machine at a step's start under spill cache `cache`: each cached
-    /// variable sits in its pool register with its frame word 0, and `r29`
-    /// holds `cache.at`.
-    pub(super) fn start_cached(&self, cond: T, cache: &Cache) -> State {
-        let l = self.p.layout;
-        let mut st = State {
-            regs: vec![T::Const(0); 32],
-            mem: BTreeMap::new(),
-        };
-        let first = l.first_temp();
-        for i in 0..l.vars() {
-            if let Some(r) = cache.reg_of(i, first) {
-                st.regs[r as usize] = T::Atom(i as u32);
-            } else {
-                match l.home(i) {
-                    Home::Reg(r) => st.regs[r.index()] = T::Atom(i as u32),
-                    Home::Word(a) => _ = st.mem.insert(a, T::Atom(i as u32)),
-                }
-            }
-        }
-        st.regs[30] = T::Atom(SP);
-        st.regs[31] = T::Atom(LINK);
-        st.regs[l.cond().index()] = cond;
-        if cache.at != 0 {
-            st.regs[l.addr().index()] = T::Const(cache.at);
-        }
-        st
-    }
-
-    /// Discover the outgoing spill cache from `got` against the expected
-    /// variable terms `want_vals`, and build the exact expected machine state.
-    pub(super) fn discover_out_cache(
-        &self,
-        got: &State,
-        want_vals: &[T],
-        s_at: At,
-    ) -> Result<(Cache, State), String> {
-        let l = self.p.layout;
-        let mut out_cache = Cache::default();
-        if l.is_spilled() {
-            let addr_reg = l.addr().index();
-            out_cache.at = match got.regs[addr_reg] {
-                T::Const(a) if a == 0 || (a > l.msize() && a <= l.msize() + l.frame()) => a,
-                ref other => {
-                    return Err(format!(
-                        "{s_at:?}: address register r29 holds {other:?} at step end"
-                    ));
-                }
-            };
-            let first = l.first_temp() as usize;
-            for p in 0..out_cache.held.len() {
-                let r = first + p;
-                if r >= addr_reg {
-                    break;
-                }
-                if got.regs[r] == T::Const(0) {
-                    continue;
-                }
-                let found = (0..l.vars()).find(|&i| {
-                    matches!(l.home(i), Home::Word(a) if !got.mem.contains_key(&a))
-                        && got.regs[r] == want_vals[i]
-                        && !out_cache.held.contains(&Some(i))
-                });
-                if let Some(i) = found {
-                    out_cache.held[p] = Some(i);
-                }
-            }
-        }
-        let mut want = State {
-            regs: vec![T::Const(0); 32],
-            mem: BTreeMap::new(),
-        };
-        let first = l.first_temp();
-        for (i, val) in want_vals.iter().enumerate() {
-            if *val == T::Const(0) {
-                continue;
-            }
-            if let Some(r) = out_cache.reg_of(i, first) {
-                want.regs[r as usize] = val.clone();
-            } else {
-                match l.home(i) {
-                    Home::Reg(r) => want.regs[r.index()] = val.clone(),
-                    Home::Word(a) => _ = want.mem.insert(a, val.clone()),
-                }
-            }
-        }
-        want.regs[30] = T::Atom(SP);
-        want.regs[31] = T::Atom(LINK);
-        if out_cache.at != 0 {
-            want.regs[l.addr().index()] = T::Const(out_cache.at);
-        }
-        Ok((out_cache, want))
     }
 
     fn stmt(
@@ -609,55 +489,6 @@ impl<'a> Check<'a> {
             n += words(i)?.len() as u32;
         }
         Ok(n)
-    }
-
-    /// A head's code (`clear`: from the condition, or its negation, in the
-    /// condition register to 0) or a tail's (from 0 to it): whether it is
-    /// the negation.
-    fn cond(&mut self, s: &Step, pc: u32, f: &Fork, clear: bool) -> Result<bool, String> {
-        let read = |v: Value| {
-            f.values
-                .iter()
-                .position(|w| *w == v)
-                .map(|i| T::Atom(i as u32))
-        };
-        let x = expr(&f.cond, &read).ok_or("the condition reads a value that is not live")?;
-        let nx = expr(&Expr::Not(Box::new(f.cond.clone())), &read).ok_or("not live")?;
-        let e = by_position(&f.cond, &f.values).ok_or("not live")?;
-        let ne = Expr::Not(Box::new(e.clone()));
-        for (neg, want, e) in [(false, x, e), (true, nx, ne)] {
-            let (from, to) = match clear {
-                true => (want.clone(), T::Const(0)),
-                false => (T::Const(0), want.clone()),
-            };
-            let (end, got) = self.run(s, pc, self.start(from))?;
-            self.untouched()?;
-            if got == self.start(to) {
-                let touched: Vec<usize> = crate::rmir_block::reads(&f.cond)
-                    .into_iter()
-                    .filter_map(|v| f.values.iter().position(|w| *w == v))
-                    .collect();
-                let stops = self.stops(&touched, Cache::default())?;
-                if end > pc {
-                    let effect = Effect::Cond(e, !clear);
-                    self.out.spans.insert(
-                        pc,
-                        Span {
-                            end,
-                            effect,
-                            stops,
-                            in_cache: Cache::default(),
-                            out_cache: Cache::default(),
-                        },
-                    );
-                }
-                return Ok(neg);
-            }
-        }
-        Err(format!(
-            "{:?}: the instances do not compute the condition",
-            s.at
-        ))
     }
 
     /// Run the instances of `s` from `st`, the code at `pc`: the end and
@@ -783,6 +614,12 @@ impl<'a> Check<'a> {
         Ok(pc + want.len() as u32)
     }
 }
+
+#[path = "backend_struct_cache.rs"]
+mod cache;
+
+#[path = "backend_struct_cond.rs"]
+mod cond;
 
 #[path = "backend_struct_mem.rs"]
 mod mem;

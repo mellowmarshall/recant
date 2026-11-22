@@ -114,7 +114,12 @@ pub fn matches(stubs: &[u32], cond: u32, t: &Stop, dir: Dir, code: Code) -> bool
                 Dir::Forward => "ICbnz",
                 Dir::Backward => "IBnz",
             };
-            t.why == Why::TCome && t.instr.name == check && t.instr.field("s") == Ok(cond)
+            t.why == Why::TCome
+                && t.instr.name == check
+                && matches!(
+                    t.instr.field("s"),
+                    Ok(s) if s == cond || (t.m.data.is_none() && (1..cond).contains(&s))
+                )
         }
         Code::Mem => t.why == Why::TMem && stubs.contains(&at),
         Code::Parked => t.why == Why::TPark,
@@ -396,7 +401,6 @@ pub fn come_froms(p: &Compiled, join: &Join, dir: Dir) -> Result<Vec<u32>, Backe
         Some((i, d)) if dir == Dir::Forward => Target::Proc(i, d),
         Some((i, d)) => Target::Proc(i, d.flip()),
     };
-    let cond = p.layout.cond();
     let kinds = match dir {
         Dir::Forward => ['h', 't'],
         Dir::Backward => ['n', 's'],
@@ -404,8 +408,8 @@ pub fn come_froms(p: &Compiled, join: &Join, dir: Dir) -> Result<Vec<u32>, Backe
     let checks = |at: u32| {
         let w = p.program.machine.prog.get(at as usize).copied();
         match (w.map(decode), dir) {
-            (Some(Instr::Cbnz { s, .. }), Dir::Forward) => s == cond,
-            (Some(Instr::Bnz { s, .. }), Dir::Backward) => s == cond,
+            (Some(Instr::Cbnz { s, .. }), Dir::Forward) => p.is_cond_reg(s),
+            (Some(Instr::Bnz { s, .. }), Dir::Backward) => p.is_cond_reg(s),
             _ => false,
         }
     };

@@ -229,11 +229,14 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     let mut w = Words::new(&mut s);
     let stops = forward(&mut w, p, &x, &None)?;
     let done = halted(p, &stops);
-    let cond = cond(p);
     let asserts: Vec<String> = stops
         .iter()
         .filter(|t| t.why == Why::TCome && t.instr.name == "ICbnz")
-        .filter(|t| t.instr.field("s") == Ok(cond))
+        .filter(|t| {
+            t.instr
+                .field("s")
+                .is_ok_and(|s| p.layout.is_cond_reg(Reg::from_bits(s)))
+        })
         .map(|t| t.guard.clone())
         .collect();
     let m = merged(&mut w, &done);

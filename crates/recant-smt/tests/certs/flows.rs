@@ -445,7 +445,7 @@ fn wrong_facts_are_refused() {
     let flip = |facts: &mut Facts, k: usize, tail: bool| {
         let f = facts.get_mut(&("main".to_string(), k)).expect("facts");
         let side = if tail { &mut f.tail } else { &mut f.head };
-        *side = side.map(|b| !b);
+        *side = side.map(|(r, b)| (r, !b));
     };
     let jump = (0..blocks.len())
         .find(|k| matches!(blocks[*k].tail, Link::Fork(_)))
@@ -866,5 +866,203 @@ fn spilled_leaf_and_uncall_main_simulation_certificates_prove() {
         certs.push(backend_backward(&c, &comp, &format!("{name} bwd")).expect("bwd cert"));
     }
     let n = prove_all("leaf-and-uncall-main", &certs, &|_, _| String::new());
+    assert_eq!(n, certs.len());
+}
+
+/// Structural check positives and near-miss refusals for #692 (out-of-line
+/// `if` arms and direct resident-variable branches in words-only modules).
+#[test]
+fn direct_resident_branches_and_out_of_line_if_checks_and_refusals() {
+    use recant_backend::{At, compile_mem};
+    use recant_emu::isa::Reg;
+
+    let compile_src = |src: &str, msize: u32| {
+        let p = recant_syntax::parse(src).expect("parses");
+        let m = lower(&p).expect("lowers");
+        let c = wf::check(&m).expect("checked");
+        let comp = compile_mem(&c, msize).expect("compiles");
+        (m, comp)
+    };
+    let check_ok = |m: &Module, p: &Compiled| check(&wf::check(m).expect("checked"), p);
+
+    // 1. Positive: all five syntactic forms, inverted `if` (`uncall`), and
+    // direct-branch loop in words-only mode pass `backend_struct::check`.
+    for src in [
+        "x y\nprocedure main\n  if x then y += 1 else y += 2 fi x\n",
+        "x y\nprocedure main\n  if !!x then y += 1 else y += 2 fi !!x\n",
+        "x y\nprocedure main\n  if !(x == 0) then y += 1 else y += 2 fi !(x == 0)\n",
+        "x y\nprocedure main\n  if !x then y += 1 else y += 2 fi !x\n",
+        "x y\nprocedure main\n  if x == 0 then y += 1 else y += 2 fi x == 0\n",
+        "x y\nprocedure f\n  if x then y += 1 else y += 2 fi x\nprocedure main\n  uncall f\n",
+        "x y\nprocedure main\n  from x == 0 do x += 1 loop skip until y\n",
+    ] {
+        let (m, p) = compile_src(src, 0);
+        check_ok(&m, &p).unwrap_or_else(|e| panic!("failed on {src}: {e}"));
+    }
+
+    // 2. Negative: patch BOTH `flows` and the assembled `BNZ` word of `if x`
+    // to test another resident variable (`r2` instead of `r1`) -> refused by
+    // `backend_flow::follow`.
+    let (m, p) = compile_src(
+        "x y\nprocedure main\n  if x then y += 1 else y += 2 fi x\n",
+        0,
+    );
+    let mut wrong_reg = p.clone();
+    let idx = wrong_reg
+        .flows
+        .iter()
+        .position(|f| f.inst.flow == "cond-jump")
+        .expect("cond-jump");
+    assert_eq!(wrong_reg.flows[idx].inst.regs[0], Reg::from_bits(1));
+    wrong_reg.flows[idx].inst.regs[0] = Reg::from_bits(2);
+    let s_pc = wrong_reg.program.labels[&wrong_reg.flows[idx].inst.labels[0]];
+    let w = &mut wrong_reg.program.machine.prog[s_pc as usize];
+    *w = encode(match decode(*w) {
+        Instr::Bnz { off, .. } => Instr::Bnz {
+            s: Reg::from_bits(2),
+            off,
+        },
+        other => panic!("expected BNZ at {s_pc}, got {other:?}"),
+    });
+    let err = check_ok(&m, &wrong_reg).expect_err("wrong resident reg must be refused");
+    assert!(
+        err.contains("c is r2, not r1"),
+        "unexpected wrong-reg refusal: {err}"
+    );
+
+    // 3. Negative: memory-backed program with `cond-jump` patched to `r1` ->
+    // refused by `backend_flow::place`.
+    let (mem_m, mem_p) = compile_src(
+        "x y\nprocedure main\n  if x then y <=> m[0] else y += 1 fi x\n",
+        1,
+    );
+    check_ok(&mem_m, &mem_p).expect("memory if passes");
+    let mut mem_direct = mem_p.clone();
+    let midx = mem_direct
+        .flows
+        .iter()
+        .position(|f| f.inst.flow == "cond-jump")
+        .expect("memory cond-jump");
+    mem_direct.flows[midx].inst.regs[0] = Reg::from_bits(1);
+    let ms_pc = mem_direct.program.labels[&mem_direct.flows[midx].inst.labels[0]];
+    let mw = &mut mem_direct.program.machine.prog[ms_pc as usize];
+    *mw = encode(match decode(*mw) {
+        Instr::Bnz { off, .. } => Instr::Bnz {
+            s: Reg::from_bits(1),
+            off,
+        },
+        other => panic!("expected BNZ at {ms_pc}, got {other:?}"),
+    });
+    let err = check_ok(&mem_m, &mem_direct)
+        .expect_err("direct branch on resident reg in memory program must be refused");
+    assert!(
+        err.contains("c is r1, not r3"),
+        "unexpected memory-direct refusal: {err}"
+    );
+
+    // 4. Negative: spilled variable (`Home::Word`) with empty tail step ->
+    // refused by `backend_struct_cond::Check::cond`.
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let hot: Vec<String> = (0..22)
+        .flat_map(|i| std::iter::repeat_n(format!("v{i} += 1"), 10))
+        .collect();
+    let sp_src = format!(
+        "{}\nprocedure main\n  {};\n  if v29 then v1 += 1 else v1 += 2 fi v29\n",
+        vars.join(" "),
+        hot.join("; ")
+    );
+    let (sp_m, sp_p) = compile_src(&sp_src, 0);
+    assert!(matches!(
+        sp_p.layout.home(29),
+        recant_backend::regs::Home::Word(_)
+    ));
+    check_ok(&sp_m, &sp_p).expect("spilled var if passes");
+    let mut empty_sp = sp_p.clone();
+    let tail_step = empty_sp
+        .steps
+        .iter_mut()
+        .find(|s| s.block == 0 && s.at == At::Tail)
+        .expect("block 0 tail step");
+    tail_step.insts.clear();
+    let err = check_ok(&sp_m, &empty_sp).expect_err("empty step for spilled var must be refused");
+    assert!(
+        err.contains("do not compute the condition"),
+        "unexpected spilled-empty refusal: {err}"
+    );
+
+    // 5. Negative: wrong polarity in `BlockFacts` (head vs tail mismatch on a
+    // direct branch) -> refused by `backend_flow`.
+    let r = check_ok(&m, &p).expect("if x passes");
+    let mut bad_facts = r.facts.clone();
+    let f0 = bad_facts
+        .get_mut(&("main".to_string(), 0))
+        .expect("block 0 facts");
+    f0.tail = f0.tail.map(|(reg, neg)| (reg, !neg));
+    let err = flow_check(&m, &p, &r.targets, &bad_facts)
+        .expect_err("flipped polarity on direct branch must be refused");
+    assert!(
+        err.contains("clears another condition"),
+        "unexpected polarity refusal: {err}"
+    );
+}
+
+/// Z3 regression for #692: whole-run (`backend`, `backend_back`) and
+/// simulation (`sim_backend::backend`, `backend_back`, `backend_backward`)
+/// certificates prove on direct resident-variable branches and out-of-line
+/// `if` arms (forward, inverted via `uncall`, false `SAssert`, loops, and
+/// spilled words-only layouts).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn direct_resident_branches_simulation_certificates_prove() {
+    use recant_backend::compile_mem;
+    use recant_smt::backend_cert::{backend as whole_fwd, backend_back as whole_back};
+    use recant_smt::sim_backend::{backend, backend_back, backend_backward};
+
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let vars_line = vars.join(" ");
+    let cases = [
+        (
+            "direct if",
+            "x y\nprocedure main\n  if x then y += 1 else y += 2 fi x\n".to_string(),
+            true,
+        ),
+        (
+            "direct if with sassert",
+            "x y\nprocedure main\n  if x then y += 1 else y += 2 fi y\n".to_string(),
+            true,
+        ),
+        (
+            "direct inverted if",
+            "x y\nprocedure f\n  if x then y += 1 else y += 2 fi x\nprocedure main\n  uncall f\n"
+                .to_string(),
+            true,
+        ),
+        (
+            "direct loop",
+            "x y\nprocedure main\n  from x == 0 do x += 1 loop skip until y\n".to_string(),
+            false,
+        ),
+        (
+            "direct spilled words-only",
+            format!("{vars_line}\nprocedure main\n  if v0 then v29 += 1 else v29 += 2 fi v0\n"),
+            true,
+        ),
+    ];
+    let mut certs = Vec::new();
+    for (name, src, whole) in &cases {
+        let p = recant_syntax::parse(src).expect("parses");
+        let m = lower(&p).expect("lowers");
+        let c = wf::check(&m).expect("checked");
+        let comp = compile_mem(&c, 0).expect("compiles");
+        check(&c, &comp).unwrap_or_else(|e| panic!("{name}: {e}"));
+        if *whole {
+            certs.push(whole_fwd(&c, &comp, &format!("{name} whole")).expect("whole fwd"));
+            certs.push(whole_back(&comp, &format!("{name} whole back")).expect("whole back"));
+        }
+        certs.push(backend(&c, &comp, &format!("{name} sim")).expect("sim fwd"));
+        certs.push(backend_back(&c, &comp, &format!("{name} sim inv")).expect("sim inv"));
+        certs.push(backend_backward(&c, &comp, &format!("{name} sim bwd")).expect("sim bwd"));
+    }
+    let n = prove_all("direct-resident-branches", &certs, &|_, _| String::new());
     assert_eq!(n, certs.len());
 }

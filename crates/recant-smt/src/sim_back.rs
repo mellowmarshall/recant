@@ -114,7 +114,7 @@ impl Query<'_> {
             if let Some((_, base)) = made.inside.iter().find(|(x, _)| *x == t.m) {
                 t.m = base.clone();
             }
-            match t.m.pc == at && t.m.calls.is_empty() {
+            match t.m.pc == at && t.m.br == 0 && t.m.calls.is_empty() {
                 true => arrived.push(t),
                 false => starts.push((t.guard, t.m)),
             }
@@ -340,7 +340,7 @@ impl Hook for Back<'_> {
         // `m` is at the next index to undo: the path's own PC is past it
         let pc = m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br });
         if m.calls.is_empty() {
-            if !fresh && self.cuts.contains(&pc) {
+            if !fresh && m.br == 0 && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
             }
             if let Some(r) = self.transfer(m, pc) {

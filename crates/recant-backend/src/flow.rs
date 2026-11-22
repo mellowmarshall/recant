@@ -44,9 +44,10 @@ use crate::select::{Mode, Sel};
 use crate::spill::{V, assign, assign_stretch};
 use crate::{At, BlockCode, Error, FlowStep, Step, Target};
 use out::Out;
-use recant_mir::ir::{Block, Instr, Label, Link, Proc, Value};
+use recant_mir::ir::{BinOp, Block, Expr, Instr, Label, Link, Proc, Region, Value};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 mod link;
 pub mod mem;
 mod out;
@@ -136,18 +137,112 @@ impl Graph {
     }
 }
 
+/// Whether `e` is cheaper to evaluate negated (`!e` cancels an outer `!` or
+/// `==`, e.g. `!(v == 0)` is a direct branch on `v`), so keeping `then`
+/// inline (`negate = true`) is preferred over deferring `then` out-of-line.
+pub(crate) fn prefers_negate(e: &Expr) -> bool {
+    matches!(e, Expr::Not(_) | Expr::Bin(BinOp::Eq, ..))
+}
+
 /// The R-MIR index of each block of `p` in emission order: the `begin`
-/// block first, then the others in R-MIR order (module doc). The call
-/// sites of a target are numbered in this order ([`Target::site`]).
+/// block first, then the others in R-MIR order, except that canonical lowered
+/// `if` diamonds (forward or inverted) whose condition does not prefer
+/// negation defer their `then` arm out-of-line to the end of the procedure so
+/// the `else` arm falls through (`negate = false`, #692). The call sites of a
+/// target are numbered in this order ([`Target::site`]).
 pub fn emission_order(p: &Proc) -> Vec<usize> {
     let begin = p
         .blocks
         .iter()
         .position(|b| matches!(b.head, Link::Ends(_)))
         .unwrap_or(0);
-    let mut order = vec![begin];
-    order.extend((0..p.blocks.len()).filter(|k| *k != begin));
-    order
+    let mut base = Vec::with_capacity(p.blocks.len());
+    base.push(begin);
+    base.extend((0..p.blocks.len()).filter(|k| *k != begin));
+    let mut out = Vec::with_capacity(p.blocks.len());
+    let mut deferred: VecDeque<&[usize]> = VecDeque::new();
+    order_slice(&p.blocks, &base, &mut out, &mut deferred);
+    while let Some(arm) = deferred.pop_front() {
+        order_slice(&p.blocks, arm, &mut out, &mut deferred);
+    }
+    out
+}
+
+/// Lay out `slice` of block indices into `out`, deferring canonical `if`
+/// `then` arms to `deferred` when `!prefers_negate` (preserving `slice[0]`
+/// first and `slice[len - 1]` last in `out`).
+fn order_slice<'a>(
+    blocks: &[Arc<Block>],
+    slice: &'a [usize],
+    out: &mut Vec<usize>,
+    deferred: &mut VecDeque<&'a [usize]>,
+) {
+    let is_jump =
+        |idx: usize, want: Label| matches!(blocks[idx].head, Link::Jump(l, _) if l == want);
+    let tail_jump =
+        |idx: usize, want: Label| matches!(blocks[idx].tail, Link::Jump(l, _) if l == want);
+    let mut i = 0;
+    while i < slice.len() {
+        let b_idx = slice[i];
+        out.push(b_idx);
+        if let Link::Fork(f) = &blocks[b_idx].tail
+            && f.region == Region::If
+            && i + 1 < slice.len()
+        {
+            // Forward lowered `if`: [b, then..., else..., join].
+            if !prefers_negate(&f.cond)
+                && is_jump(slice[i + 1], f.labels[0])
+                && let Some(e_off) = slice[i + 2..].iter().position(|&k| is_jump(k, f.labels[1]))
+            {
+                let e_pos = i + 2 + e_off;
+                let join = slice[e_pos + 1..].iter().position(|&k| {
+                    matches!(
+                        &blocks[k].head,
+                        Link::Fork(g)
+                            if g.region == Region::If
+                                && tail_jump(slice[e_pos - 1], g.labels[0])
+                    )
+                });
+                if let Some(j_off) = join {
+                    let j_pos = e_pos + 1 + j_off;
+                    if let Link::Fork(g) = &blocks[slice[j_pos]].head
+                        && tail_jump(slice[j_pos - 1], g.labels[1])
+                    {
+                        deferred.push_back(&slice[i + 1..e_pos]);
+                        i = e_pos;
+                        continue;
+                    }
+                }
+            }
+            // Inverted lowered `if`: [inv(after), inv(else)..., inv(then)..., inv(before)].
+            if is_jump(slice[i + 1], f.labels[1])
+                && let Some(t_off) = slice[i + 2..].iter().position(|&k| is_jump(k, f.labels[0]))
+            {
+                let t_pos = i + 2 + t_off;
+                let join = slice[t_pos + 1..].iter().position(|&k| {
+                    matches!(
+                        &blocks[k].head,
+                        Link::Fork(g)
+                            if g.region == Region::If
+                                && !prefers_negate(&g.cond)
+                                && tail_jump(slice[t_pos - 1], g.labels[1])
+                    )
+                });
+                if let Some(j_off) = join {
+                    let j_pos = t_pos + 1 + j_off;
+                    if let Link::Fork(g) = &blocks[slice[j_pos]].head
+                        && tail_jump(slice[j_pos - 1], g.labels[0])
+                    {
+                        order_slice(blocks, &slice[i + 1..t_pos], out, deferred);
+                        deferred.push_back(&slice[t_pos..j_pos]);
+                        i = j_pos;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
 }
 
 impl<'a> ProcCode<'a> {

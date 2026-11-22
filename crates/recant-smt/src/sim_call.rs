@@ -198,13 +198,13 @@ impl Hook for Segment<'_> {
             Dir::Backward => m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br }),
         };
         if m.calls.is_empty() {
-            if !fresh && self.cuts.contains(&pc) {
+            if !fresh && m.br == 0 && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
             }
             if self.dir == Dir::Backward {
                 // the end block's empty segment ([`crate::sim_inverse`]): it
                 // starts at the code's start
-                if Some(pc) == self.end {
+                if m.br == 0 && Some(pc) == self.end {
                     return Ok(At::Cut);
                 }
                 return Ok(self.undone(w, guard, m, pc).map_or(At::Step, At::Replace));

@@ -1,0 +1,134 @@
+//! Condition-step checking for the structural backend check ([`super`]):
+//! maps each block's head/tail fork to its `(Reg, negate)` pair, handling
+//! both dedicated condition-register steps and direct resident-variable
+//! branches in words-only modules (#692).
+
+use super::{Cache, Check, Effect, Span, by_position};
+use crate::backend_terms::{T, expr};
+use recant_backend::regs::{Home, Layout};
+use recant_backend::{At, Step};
+use recant_emu::isa::Reg;
+use recant_mir::ir::{BinOp, Expr, Fork, Link, Proc, Value};
+
+/// The fork whose condition the head or tail code of block `k` computes or
+/// clears, if it has that code.
+pub(super) fn fork_of(code: &Proc, k: usize, at: At) -> Option<&Fork> {
+    let b = &code.blocks[k];
+    let other = |l, tail: bool| {
+        code.blocks.iter().find_map(|o| {
+            let link = if tail { &o.tail } else { &o.head };
+            match link {
+                Link::Fork(f) if f.labels.contains(&l) => Some(f),
+                _ => None,
+            }
+        })
+    };
+    match (at, &b.head, &b.tail) {
+        (At::Head, Link::Fork(g), _) | (At::Tail, _, Link::Fork(g)) => Some(g),
+        (At::Head, Link::Jump(l, _), _) => other(*l, true),
+        (At::Tail, _, Link::Jump(l, _)) => other(*l, false),
+        _ => None,
+    }
+}
+
+/// Trusted check: whether `cond` is equivalent in nonzero-ness (under the
+/// returned `negate` polarity) to a single SSA value `v`. The five forms are
+/// pairwise disjoint between `negate = false` and `negate = true`:
+/// - `false`: `v`, `!!v`, `!(v == 0)`, `!(0 == v)`
+/// - `true`:  `!v`, `v == 0`, `0 == v`
+fn direct_var(cond: &Expr) -> Option<(Value, bool)> {
+    let eq_zero = |a: &Expr, b: &Expr| match (a, b) {
+        (Expr::Val(v), Expr::Lit(0)) | (Expr::Lit(0), Expr::Val(v)) => Some(*v),
+        _ => None,
+    };
+    match cond {
+        Expr::Val(v) => Some((*v, false)),
+        Expr::Not(inner) => match inner.as_ref() {
+            Expr::Val(v) => Some((*v, true)),
+            Expr::Not(v) => match v.as_ref() {
+                Expr::Val(v) => Some((*v, false)),
+                _ => None,
+            },
+            Expr::Bin(BinOp::Eq, a, b) => eq_zero(a, b).map(|v| (v, false)),
+            _ => None,
+        },
+        Expr::Bin(BinOp::Eq, a, b) => eq_zero(a, b).map(|v| (v, true)),
+        _ => None,
+    }
+}
+
+/// Resident register and polarity for an empty direct-variable condition step
+/// in a words-only layout (`layout.is_cond_reg(r)` requires `!layout.stops()`).
+fn direct_cond(layout: Layout, f: &Fork) -> Option<(Reg, bool)> {
+    let (v, neg) = direct_var(&f.cond)?;
+    let idx = f.values.iter().position(|w| *w == v)?;
+    match layout.home(idx) {
+        Home::Reg(r) if layout.is_cond_reg(r) => Some((r, neg)),
+        _ => None,
+    }
+}
+
+impl<'a> Check<'a> {
+    /// A head's code (`clear`: from the condition, or its negation, in the
+    /// condition register to 0) or a tail's (from 0 to it): the register that
+    /// holds the branch condition (`Layout::cond`, or a resident variable
+    /// register on an empty direct branch in a words-only module, #692) and
+    /// whether it is negated.
+    pub(super) fn cond(
+        &mut self,
+        s: &Step,
+        pc: u32,
+        f: &Fork,
+        clear: bool,
+    ) -> Result<(Reg, bool), String> {
+        if !self.memory
+            && s.insts.is_empty()
+            && let Some(direct) = direct_cond(self.p.layout, f)
+        {
+            return Ok(direct);
+        }
+        let read = |v: Value| {
+            f.values
+                .iter()
+                .position(|w| *w == v)
+                .map(|i| T::Atom(i as u32))
+        };
+        let x = expr(&f.cond, &read).ok_or("the condition reads a value that is not live")?;
+        let nx = expr(&Expr::Not(Box::new(f.cond.clone())), &read).ok_or("not live")?;
+        let e = by_position(&f.cond, &f.values).ok_or("not live")?;
+        let ne = Expr::Not(Box::new(e.clone()));
+        for (neg, want, e) in [(false, x, e), (true, nx, ne)] {
+            let (from, to) = match clear {
+                true => (want.clone(), T::Const(0)),
+                false => (T::Const(0), want.clone()),
+            };
+            let (end, got) = self.run(s, pc, self.start(from))?;
+            self.untouched()?;
+            if got == self.start(to) {
+                let touched: Vec<usize> = crate::rmir_block::reads(&f.cond)
+                    .into_iter()
+                    .filter_map(|v| f.values.iter().position(|w| *w == v))
+                    .collect();
+                let stops = self.stops(&touched, Cache::default())?;
+                if end > pc {
+                    let effect = Effect::Cond(e, !clear);
+                    self.out.spans.insert(
+                        pc,
+                        Span {
+                            end,
+                            effect,
+                            stops,
+                            in_cache: Cache::default(),
+                            out_cache: Cache::default(),
+                        },
+                    );
+                }
+                return Ok((self.p.layout.cond(), neg));
+            }
+        }
+        Err(format!(
+            "{:?}: the instances do not compute the condition",
+            s.at
+        ))
+    }
+}

@@ -275,6 +275,14 @@ impl Compiled {
         let memory = |i: &rules::Inst| rules::rule(&i.rule).is_some_and(|r| r.meaning.is_memory());
         self.layout.msize() > 0 || self.steps.iter().flat_map(|s| &s.insts).any(memory)
     }
+
+    /// Whether `r` may hold a branch/come-from condition in this compiled
+    /// program: [`Layout::cond`], or (when the program uses neither data memory
+    /// nor park/burn flags) any resident variable register `r1..=r{resident}`
+    /// (#692).
+    pub fn is_cond_reg(&self, r: recant_emu::isa::Reg) -> bool {
+        r == self.layout.cond() || (!self.uses_memory() && self.layout.is_cond_reg(r))
+    }
 }
 
 /// The procedures `code` calls, each with its direction.

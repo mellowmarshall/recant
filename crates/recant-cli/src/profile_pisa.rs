@@ -51,7 +51,7 @@ impl Pieces {
         let cond = b
             .steps
             .iter()
-            .filter(|s| matches!(s.at, At::Head | At::Tail))
+            .filter(|s| matches!(s.at, At::Head | At::Tail) && !s.insts.is_empty())
             .filter_map(|s| piece(&s.target.step(s.block, s.at)))
             .flatten()
             .collect();

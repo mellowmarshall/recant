@@ -87,7 +87,15 @@ fn language_examples_run_equal_there_and_back() {
     assert!(named.len() >= 15, "{} runs", named.len());
     for r in lockstep_all(timing(), UnFetch::Carried, &named) {
         counts_agree(&r);
-        assert!(r.legs.iter().all(|l| l[0].retired > 0 && l[1].retired > 0));
+        // A direct loop entry assertion (`CBNZ r1, ...` at PC 0, #692) traps
+        // immediately on its first fetch with 0 retired instructions both ways.
+        assert!(r.legs.iter().all(|l| {
+            (l[0].retired > 0 && l[1].retired > 0)
+                || (l[0].trap == Some(Trap::TCome)
+                    && l[1].trap == Some(Trap::TPc)
+                    && l[0].retired == 0
+                    && l[1].retired == 0)
+        }));
     }
 }
 

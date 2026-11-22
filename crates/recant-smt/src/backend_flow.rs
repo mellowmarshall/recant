@@ -40,6 +40,7 @@ use crate::backend_place::words;
 use recant_backend::regs::{LINK_WORDS, link, stack};
 use recant_backend::rules::flows::{FlowInst, To, When, flow};
 use recant_backend::{At, Compiled, Target};
+use recant_emu::isa::Reg;
 use recant_mir::ir::{Instr, Link, Module};
 use std::collections::{BTreeSet, HashMap};
 
@@ -48,10 +49,10 @@ use std::collections::{BTreeSet, HashMap};
 pub struct BlockFacts {
     /// The index after its body and tail code.
     pub end: u32,
-    /// Which condition its head code clears (`true`: the negation).
-    pub head: Option<bool>,
-    /// Which condition its tail code computes (`true`: the negation).
-    pub tail: Option<bool>,
+    /// Which register and polarity its head code checks/clears (`true`: negated).
+    pub head: Option<(Reg, bool)>,
+    /// Which register and polarity its tail code computes/tests (`true`: negated).
+    pub tail: Option<(Reg, bool)>,
     /// Its calls: the index of each call's first word, and the callee.
     pub calls: Vec<(u32, Target)>,
 }
@@ -88,6 +89,7 @@ enum End {
 /// The check.
 struct Flows<'a> {
     p: &'a Compiled,
+    memory: bool,
     placed: Vec<(Target, Placed)>,
     /// Each piece by the index it starts at.
     starts: HashMap<u32, (usize, usize)>,
@@ -105,6 +107,7 @@ pub fn check(
 ) -> Result<(usize, BTreeSet<Placed>), String> {
     let mut fl = Flows {
         p,
+        memory: p.uses_memory(),
         placed: Vec::new(),
         starts: HashMap::new(),
         used: BTreeSet::new(),
@@ -156,14 +159,31 @@ impl Flows<'_> {
             return Err(format!("{}: operands {:?} {:?}", i.flow, i.regs, i.labels));
         }
         for (role, reg) in f.roles.iter().zip(&i.regs) {
-            let want = match *role {
-                "c" => self.p.layout.cond(),
-                "lk" => link(),
-                "sp" => stack(),
+            match *role {
+                "c" => {
+                    let ok = *reg == self.p.layout.cond()
+                        || (!self.memory && self.p.layout.is_cond_reg(*reg));
+                    if !ok {
+                        return Err(format!(
+                            "{}: {role} is {reg}, not {}",
+                            i.flow,
+                            self.p.layout.cond()
+                        ));
+                    }
+                }
+                "lk" => {
+                    let want = link();
+                    if *reg != want {
+                        return Err(format!("{}: {role} is {reg}, not {want}", i.flow));
+                    }
+                }
+                "sp" => {
+                    let want = stack();
+                    if *reg != want {
+                        return Err(format!("{}: {role} is {reg}, not {want}", i.flow));
+                    }
+                }
                 r => return Err(format!("{}: role {r}", i.flow)),
-            };
-            if *reg != want {
-                return Err(format!("{}: {role} is {reg}, not {want}", i.flow));
             }
         }
         let mut at = Vec::new();
@@ -231,17 +251,19 @@ impl Flows<'_> {
         Ok(&self.placed[idx].1.inst)
     }
 
-    /// Follow the paths from `pc` with the condition register's case `x`
-    /// (`None`: unknown) until a head code's start in `heads`.
+    /// Follow the paths from `pc` (leaving block with head `self_head`) with
+    /// the condition register and case `x` (`None`: unknown) until a head
+    /// code's start in `heads`.
     fn follow(
         &mut self,
         t: Target,
         mut pc: u32,
-        x: Option<bool>,
+        x: Option<(Reg, bool)>,
         heads: &BTreeSet<u32>,
+        self_head: u32,
     ) -> Result<End, String> {
-        for _ in 0..8 {
-            if heads.contains(&pc) {
+        for step in 0..8 {
+            if (step > 0 || pc != self_head) && heads.contains(&pc) {
                 return Ok(End::Land(pc));
             }
             let &(idx, k) = self
@@ -250,12 +272,30 @@ impl Flows<'_> {
                 .ok_or_else(|| format!("control at {pc} is in no flow code or block"))?;
             let (tt, pl) = &self.placed[idx];
             let f = flow(&pl.inst.flow).ok_or("not in the table")?;
+            if let Some(c_idx) = f.roles.iter().position(|r| *r == "c") {
+                let got = pl.inst.regs[c_idx];
+                match x {
+                    Some((want_c, _)) if got == want_c => {}
+                    Some((want_c, _)) => {
+                        return Err(format!(
+                            "{} piece {k} at {pc}: c is {got}, not {want_c}",
+                            pl.inst.flow
+                        ));
+                    }
+                    None => {
+                        return Err(format!(
+                            "{} piece {k} at {pc}: conditional flow on unconditional jump",
+                            pl.inst.flow
+                        ));
+                    }
+                }
+            }
             let path = f.paths.iter().find(|p| {
                 p.from == (k, 0)
                     && match p.when {
                         When::Any => true,
-                        When::NonZero => x == Some(true),
-                        When::Zero => x == Some(false),
+                        When::NonZero => matches!(x, Some((_, true))),
+                        When::Zero => matches!(x, Some((_, false))),
                     }
             });
             let Some(path) = path else {
@@ -363,8 +403,9 @@ impl Flows<'_> {
                     let d = dst(*l).ok_or("no landing")?;
                     match &code.blocks[d].head {
                         Link::Fork(g) => {
-                            let p = fk.tail.ok_or("no tail code before a conditional entry")?;
-                            if fact(d)?.head != Some(p) {
+                            let (want_c, p) =
+                                fk.tail.ok_or("no tail code before a conditional entry")?;
+                            if fact(d)?.head != Some((want_c, p)) {
                                 return wrong(
                                     "the entry clears another condition than the jump computes",
                                 );
@@ -377,29 +418,31 @@ impl Flows<'_> {
                                 } else {
                                     End::Stop
                                 };
-                                if self.follow(t, e, Some(x), &all)? != want {
+                                if self.follow(t, e, Some((want_c, x)), &all, heads[k])? != want {
                                     return wrong(&format!("with X {x}, not {want:?}"));
                                 }
                             }
                         }
                         _ => {
-                            if self.follow(t, e, None, &all)? != End::Land(heads[d]) {
+                            if self.follow(t, e, None, &all, heads[k])? != End::Land(heads[d]) {
                                 return wrong("the jump lands elsewhere");
                             }
                         }
                     }
                 }
                 Link::Fork(f) => {
-                    let p = fk.tail.ok_or("no tail code before a conditional jump")?;
+                    let (want_c, p) = fk.tail.ok_or("no tail code before a conditional jump")?;
                     for x in [true, false] {
                         let l = if x ^ p { f.labels[0] } else { f.labels[1] };
                         let d = dst(l).ok_or("no landing")?;
-                        if fact(d)?.head != Some(p) {
+                        if fact(d)?.head != Some((want_c, p)) {
                             return wrong(
                                 "the landing clears another condition than the jump computes",
                             );
                         }
-                        if self.follow(t, e, Some(x), &all)? != End::Land(heads[d]) {
+                        if self.follow(t, e, Some((want_c, x)), &all, heads[k])?
+                            != End::Land(heads[d])
+                        {
                             return wrong(&format!("with X {x}, it does not land at {l:?}"));
                         }
                     }

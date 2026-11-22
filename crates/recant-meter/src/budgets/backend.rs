@@ -26,7 +26,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_generated_programs_agree_with_r_mir",
         &[
-            (Emu, 410_000),
+            (Emu, 260_000),
             (Interp, 34_000),
             (Parse, 300_000),
             (Compile, 510_000),
@@ -92,7 +92,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_at_most_max_vars_compile",
-        &[(Emu, 70), (Interp, 14), (Parse, 550_000), (Compile, 95)],
+        &[(Emu, 40), (Interp, 14), (Parse, 550_000), (Compile, 95)],
     ),
     (
         "tier2_far_labels_beside_a_stub_run_and_assert_as_r_mir",

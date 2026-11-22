@@ -70,12 +70,14 @@ fn chacha_quarter_round_is_tier_a() {
     assert!(pf.iter().all(|f| f.sites.is_empty()), "Tier A has no sites");
 }
 
-/// sum_loop.rc: 10 data operations and 156 PISA-T control steps. With
-/// control steps priced as CMOS instructions (params/assumed.params, the
-/// upper bound), `main` is Tier B at R-MIR (21 control steps against
-/// N_CMOS 10) and not Tier A at PISA-T, and its two most costly lines are the
-/// loop's `until` and `from` lines, as loop control. At R-MIR every line
-/// has the steps the lowering's map gives it.
+/// sum_loop.rc: 10 data operations and 126 PISA-T control steps (#692
+/// branches `from x0 == 0` directly on `x0`, dropping `from` from 39 to 9
+/// steps). With control steps priced as CMOS instructions
+/// (params/assumed.params, the upper bound), `main` is Tier B at R-MIR
+/// (21 control steps against N_CMOS 10) and not Tier A at PISA-T, and its
+/// two most costly lines are `until` (loop control, 76 steps) and
+/// `procedure add` (call overhead, 20 steps). At R-MIR every line has the
+/// steps the lowering's map gives it.
 #[test]
 fn sum_loop_is_control_dominated_at_its_loop_lines() {
     let (a, src) = first_line("sum_loop.rc");
@@ -91,8 +93,8 @@ fn sum_loop_is_control_dominated_at_its_loop_lines() {
         .take(2)
         .map(|s| (s.line, s.kind))
         .collect();
-    let (from, until) = (line_of(&src, "from x0"), line_of(&src, "until x0"));
-    assert_eq!(top, [(until, "loop control"), (from, "loop control")]);
+    let (proc_add, until) = (line_of(&src, "procedure add"), line_of(&src, "until x0"));
+    assert_eq!(top, [(until, "loop control"), (proc_add, "call overhead")]);
     // R-MIR, main inclusive: the loop's entry jump and 4 returns at the
     // `from` line, 5 exit tests at `until`, 5 calls, add's 5 updates and
     // 5 ends at its name, main's end at its name
@@ -109,14 +111,13 @@ fn sum_loop_is_control_dominated_at_its_loop_lines() {
     assert_eq!(control("procedure main"), 1);
     assert_eq!((forward("x0 += 1"), forward("x1 += x0")), (5, 5));
     // PISA-T, main inclusive, by hand from `recant build sum_loop.rc`:
-    // `from`: the entry jump's tail code (3), the top's come-from and
-    // head code (1 + 3) on each of 5 entries, and the jump back's tail
-    // code and BRA (3 + 1) on each of 4 returns: 39. `until`: the exit
-    // test's tail code and BNZ (7 + 1) 5 times, the return part's head
-    // code (7) 4 times, the way out's CBRA and head code (1 + 7): 76.
-    // `call add`: two ADDI r31 and the SWAPBR, met twice, per call: 20.
-    // `procedure add`: its entry and exit SWAPBR, ADDI r31 and NEG r31,
-    // per call: 20. `procedure main`: HALT.
+    // `from`: direct `CBNZ r1` on each of 5 entries (5) and `BRA` on each
+    // of 4 returns (4), with no condition compute/clear (#692): 9.
+    // `until`: the exit test's tail code and BNZ (7 + 1) 5 times, the
+    // return part's head code (7) 4 times, the way out's CBRA and head
+    // code (1 + 7): 76. `call add`: two ADDI r31 and the SWAPBR, met
+    // twice, per call: 20. `procedure add`: its entry and exit SWAPBR,
+    // ADDI r31 and NEG r31, per call: 20. `procedure main`: HALT.
     let pisa = |text: &str| {
         let n = line_of(&src, text);
         let cs = a.pisa.lines.get(&(None, n)).copied().unwrap_or_default();
@@ -129,7 +130,7 @@ fn sum_loop_is_control_dominated_at_its_loop_lines() {
         "procedure add",
         "procedure main",
     ];
-    assert_eq!(lines.map(pisa), [39, 76, 20, 20, 1]);
+    assert_eq!(lines.map(pisa), [9, 76, 20, 20, 1]);
 }
 
 /// The procedure `add` of sum_loop.rc and `dot` of dot_product.rc (one
@@ -313,7 +314,7 @@ fn json_schema() {
         "{\"name\":\"unused\"",
         "\"figure\":null,\"why_none\":\"N_CMOS is 0",
         "\"tier\":null",
-        "\"pisa\":{\"totals\":{\"forward\":10,\"uncompute\":0,\"burn\":0,\"park\":0,\"memory\":0,\"control\":156}",
+        "\"pisa\":{\"totals\":{\"forward\":10,\"uncompute\":0,\"burn\":0,\"park\":0,\"memory\":0,\"control\":126}",
         "\"tier\":\"B\"",
         "\"sites\":[{\"line\":",
         "\"text\":\"until x0 == x2\",\"rust\":null,\"kind\":\"loop control\",\"counts\":{",

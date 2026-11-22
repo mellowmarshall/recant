@@ -178,10 +178,9 @@ impl Compiled {
             _ => false,
         };
         let at = m.prog.get(step_pc(&m) as usize).map(|w| decode(*w));
-        let cond = self.layout.cond();
         let check = match (m.dir, at) {
-            (Dir::Forward, Some(Instr::Cbnz { s, .. })) => s == cond,
-            (Dir::Backward, Some(Instr::Bnz { s, .. })) => s == cond,
+            (Dir::Forward, Some(Instr::Cbnz { s, .. })) => self.is_cond_reg(s),
+            (Dir::Backward, Some(Instr::Bnz { s, .. })) => self.is_cond_reg(s),
             _ => false,
         };
         match (done, trap) {

@@ -53,6 +53,7 @@ mod lift_euclid;
 mod lift_funnel;
 mod lift_loops;
 mod lift_loops_cases;
+mod lift_mem_opt;
 mod lift_newton;
 mod lift_rotations_cases;
 mod lift_shift;

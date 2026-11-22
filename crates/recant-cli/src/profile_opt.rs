@@ -28,6 +28,16 @@
 //! - when the passes change nothing, the lifted program runs
 //!   ([`Proof::Unchanged`]).
 //!
+//! **Data memory (#705).** For a function that touches arrays the program
+//! that runs is the wrapped one (`recant_lift::wrap`), so that is what is
+//! optimized ([`optimized_mem`]): under the wrapped program's own entry
+//! contract ([`wrapped_contract`]: each integer argument below `2^width`,
+//! every other variable 0; the data memory is no part of it, and every
+//! memory access is a barrier to both passes), and proved by the
+//! `lift-mem-opt` certificate (`recant_smt::lift_mem_opt::candidate`) on
+//! the wrapped layout, with the same verdicts. A park flag still stops
+//! every rewrite (`recant_opt::pipeline`).
+//!
 //! The outputs label every figure with [`label`].
 //!
 //! **The measures.** An optimized program is proved equal to the lifted
@@ -45,18 +55,20 @@
 //! all its data steps at the forward price.
 
 use recant_lift::Lifted;
+use recant_lift::wrap::Wrapped;
 use recant_mir::ir::Module;
 use recant_opt::pipeline::optimize_under;
 use recant_smt::cert::{self, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::solver::Z3;
-use recant_smt::{llvm_ir, llvm_unroll};
+use recant_smt::{lift_mem_opt, llvm_ir, llvm_unroll};
 use recant_syntax::render::string;
 
 /// What became of the optimized program (module doc).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proof {
-    /// The `lift` certificate proves it; the most rlimit one solver
+    /// The `lift` (or, with data memory, `lift-mem-opt`) certificate
+    /// proves it; the most rlimit one solver
     /// check spent (0 for an answer kept in the certificate cache).
     Proved {
         /// The most rlimit one check spent.
@@ -66,7 +78,8 @@ pub enum Proof {
     Unproved(String),
     /// The optimization or its `lift` certificate cannot be applied
     /// (for example, Z3 does not prove it, a loop has no `lift`
-    /// certificate, or the lifted function uses data memory): the
+    /// certificate, or a store at a run-time index has no `lift-mem-opt`
+    /// certificate): the
     /// lifted program runs as-is; why.
     Refused(String),
     /// The passes changed nothing: the lifted program runs.
@@ -96,7 +109,7 @@ pub fn label(p: &Proof) -> String {
     let head = "--opt under the lifter's entry contract";
     match p {
         Proof::Proved { rlimit } => {
-            format!("{head}: proved by the lift certificate (rlimit {rlimit}), no halves, u = 0")
+            format!("{head}: proved by its certificate (rlimit {rlimit}), no halves, u = 0")
         }
         Proof::Unproved(_) => {
             format!("{head}: NOT certified (no Z3), sampled check only, no halves, u = 0")
@@ -125,10 +138,9 @@ pub fn json(p: Option<&Proof>) -> String {
     )
 }
 
-/// Is `m` proved by the `lift` certificate for the function `func` of
-/// the IR `ir`, lifted as `l` (with `m` as its module)? The most rlimit
-/// spent, or why not.
-pub fn proves(z3: &Z3, ir: &str, func: &str, l: &Lifted, m: &Module) -> Result<u64, String> {
+/// The checker's reading of the function `func` of the IR `ir`,
+/// unrolled as `l` states.
+fn reading(ir: &str, func: &str, l: &Lifted) -> Result<llvm_ir::Func, String> {
     let syms: Vec<String> = llvm_ir::defines(ir)
         .into_iter()
         .filter(|s| recant_lift::parse::names(s, func))
@@ -137,29 +149,69 @@ pub fn proves(z3: &Z3, ir: &str, func: &str, l: &Lifted, m: &Module) -> Result<u
         return Err(format!("{} symbols name {func}", syms.len()));
     };
     let f = llvm_ir::read(ir, sym)?;
-    let f = llvm_unroll::by(&f, &l.unrolled)?;
-    let c = recant_mir::wf::check(m).map_err(|e| format!("not well formed: {e:?}"))?;
-    let cert = cert_lift::lift(&f, &c, &Io::of(l), func).map_err(|e| e.to_string())?;
-    let v = cert::prove(z3, &cert)?;
+    llvm_unroll::by(&f, &l.unrolled)
+}
+
+/// Prove `cert`: the most rlimit spent, or why not.
+fn settle(z3: &Z3, cert: &cert::Certificate) -> Result<u64, String> {
+    let v = cert::prove(z3, cert)?;
     match v.outcome {
         Outcome::Proved => Ok(v.rlimit),
         other => Err(format!("{}: {other:?}", cert.name)),
     }
 }
 
+/// Is `m` proved by the `lift` certificate for the function `func` of
+/// the IR `ir`, lifted as `l` (with `m` as its module)? The most rlimit
+/// spent, or why not.
+pub fn proves(z3: &Z3, ir: &str, func: &str, l: &Lifted, m: &Module) -> Result<u64, String> {
+    let f = reading(ir, func, l)?;
+    let c = recant_mir::wf::check(m).map_err(|e| format!("not well formed: {e:?}"))?;
+    let cert = cert_lift::lift(&f, &c, &Io::of(l), func).map_err(|e| e.to_string())?;
+    settle(z3, &cert)
+}
+
+/// Is `m` proved by the `lift-mem-opt` certificate for the function
+/// `func` of the IR `ir`, lifted with data memory as `l` (with `m` as its
+/// wrapped module)? The most rlimit spent, or why not.
+pub fn proves_mem(z3: &Z3, ir: &str, func: &str, l: &Lifted, m: &Module) -> Result<u64, String> {
+    let f = reading(ir, func, l)?;
+    let c = recant_mir::wf::check(m).map_err(|e| format!("not well formed: {e:?}"))?;
+    let cert = lift_mem_opt::candidate(&f, l, &c, func).map_err(|e| e.to_string())?;
+    settle(z3, &cert)
+}
+
 /// The verdict on the candidate `m` for `l` (the function `func` of
 /// `ir`), as the module doc says: `z3` is the pinned solver, or why there
 /// is none. A refusal and a run without Z3 say so on stderr.
 pub fn verdict(z3: Result<&Z3, &str>, ir: &str, func: &str, l: &Lifted, m: &Module) -> Proof {
-    if *m == l.module {
-        return Proof::Unchanged;
+    match *m == l.module {
+        true => Proof::Unchanged,
+        false => judged(z3, func, |z3| proves(z3, ir, func, l, m)),
     }
+}
+
+/// [`verdict`] for the candidate wrapped module `m` of `l`, which has
+/// data memory, by the `lift-mem-opt` certificate.
+pub fn verdict_mem(z3: Result<&Z3, &str>, ir: &str, func: &str, l: &Lifted, m: &Module) -> Proof {
+    match l.memory.as_ref().is_some_and(|w| *m == w.module) {
+        true => Proof::Unchanged,
+        false => judged(z3, func, |z3| proves_mem(z3, ir, func, l, m)),
+    }
+}
+
+/// The verdict on a changed candidate that `prove` proves or not.
+fn judged(
+    z3: Result<&Z3, &str>,
+    func: &str,
+    prove: impl FnOnce(&Z3) -> Result<u64, String>,
+) -> Proof {
     match z3 {
-        Ok(z3) => match proves(z3, ir, func, l, m) {
+        Ok(z3) => match prove(z3) {
             Ok(rlimit) => Proof::Proved { rlimit },
             Err(why) => {
                 warn!(
-                    "recant: --opt: {func}: the optimized program is refused, the lift certificate does not prove it: {why}"
+                    "recant: --opt: {func}: the optimized program is refused, its certificate does not prove it: {why}"
                 );
                 Proof::Refused(why)
             }
@@ -190,4 +242,27 @@ pub fn optimized(ir: &str, func: &str, l: &Lifted) -> (Module, Proof) {
     let z3 = Z3::from_env();
     let p = verdict(z3.as_ref().map_err(String::as_str), ir, func, l, &m);
     (running(l, m, &p), p)
+}
+
+/// The wrapped program's entry contract: per variable, the bits its
+/// start store ([`Wrapped::store`]) makes 0 for every integer argument
+/// (each argument's bits at and above its width, all of every other
+/// variable), as `optimize_under` reads it.
+pub fn wrapped_contract(l: &Lifted, w: &Wrapped) -> Vec<u32> {
+    let ones = vec![u32::MAX; l.inputs.len() - w.memory.words.len()];
+    w.store(l, &ones).iter().map(|x| !x).collect()
+}
+
+/// `l`'s wrapped program `w` (the function `func` of `ir`) optimized
+/// under its own entry contract and checked by the `lift-mem-opt`
+/// certificate, as the module doc says: the module to run and the verdict.
+pub fn optimized_mem(ir: &str, func: &str, l: &Lifted, w: &Wrapped) -> (Module, Proof) {
+    let (m, _) = optimize_under(&w.module, &wrapped_contract(l, w));
+    let z3 = Z3::from_env();
+    let p = verdict_mem(z3.as_ref().map_err(String::as_str), ir, func, l, &m);
+    let run = match p.optimized() {
+        true => m,
+        false => w.module.clone(),
+    };
+    (run, p)
 }

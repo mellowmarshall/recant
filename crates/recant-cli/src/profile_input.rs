@@ -35,13 +35,12 @@ pub(crate) fn input_lifted(
         None => (&l.module, &l.program),
     };
     stages::lifted_flags(file, func, base_module)?;
-    let (module, proof) = match (opt, l.memory.is_some()) {
-        (true, true) => {
-            let why = "lifted programs with data memory have no --opt path yet".to_string();
-            warn!("recant: --opt: {func}: {why}; running as lifted");
-            (base_module.clone(), Some(Proof::Refused(why)))
+    let (module, proof) = match (opt, &l.memory) {
+        (true, Some(w)) => {
+            let (m, p) = profile_opt::optimized_mem(src, func, l, w);
+            (m, Some(p))
         }
-        (true, false) => {
+        (true, None) => {
             let (m, p) = profile_opt::optimized(src, func, l);
             (m, Some(p))
         }

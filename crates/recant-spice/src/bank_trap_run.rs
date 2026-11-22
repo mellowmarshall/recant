@@ -46,7 +46,7 @@
 //! algebra, not a real resonator. The traps' trim from the temperature
 //! reading ([`Trapped::trim`], #453): [`crate::bank_trap_trim`].
 //!
-//! **Segments.** As in [`crate::bank_slow_run`]: [`SEGMENT`] cycles per
+//! **Segments.** As in [`crate::bank_slow_segment`]: [`SEGMENT`] cycles per
 //! ngspice run, the next starting from the last's state by `.ic`, each
 //! stored as it ends, keyed by its deck.
 

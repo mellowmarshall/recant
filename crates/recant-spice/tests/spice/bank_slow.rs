@@ -1,6 +1,6 @@
 //! The slow sign-LMS loop in ngspice (issue #370, items 3 and 4;
-//! src/bank_slow.rs, src/bank_slow_run.rs, src/bank_slow_cost.rs) at the
-//! 10 MHz #290 pick: #18's bank on φ3 with #18's R–C rail, against
+//! src/bank_slow.rs, src/bank_slow_run.rs, src/bank_slow_segment.rs,
+//! src/bank_slow_cost.rs) at the 10 MHz #290 pick: #18's bank on φ3 with #18's R–C rail, against
 //! #295's 0.06% trim offset and #18's 143 and 286 ppm drifts, M = 32 and
 //! 128. Run with
 //! `cargo test --release -p recant-spice --test bank_slow -- --ignored --nocapture`.

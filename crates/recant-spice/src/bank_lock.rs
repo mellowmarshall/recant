@@ -25,12 +25,9 @@
 //! figure of merit), and one multiply-accumulate per sample and quadrature
 //! per harmonic ([`Controller::per_update`]).
 //!
-//! **Ballast.** Dummy 2LAL stages in binary-weighted groups on the rail,
-//! each enabled per cycle so that the data load plus the ballast is the
-//! trace's highest load, to the nearest [`Ballast::step`] stages. A
-//! ballast stage costs its own resistive loss (simulated, the same branch
-//! as the data load) and its enable's gate charge, `½ c_gate V²` per edge
-//! of each stage whose group toggles ([`Ballast::plan`]).
+//! **Ballast** ([`crate::bank_lock_ballast`]): dummy 2LAL stages on the
+//! rail, enabled per cycle so that the data load plus the ballast is the
+//! trace's highest load. **Energy account**: [`crate::bank_lock_account`].
 //!
 //! **Lock.** A cycle is locked when the node stays within
 //! [`WAVE_MARGIN`] of the bank's own wave (the tracking check follows the
@@ -38,8 +35,7 @@
 //! within [`PHASE_MARGIN_DEG`] and [`AMP_MARGIN`] of its target.
 
 use crate::bank::{Cx, Design};
-use crate::bank_sim::{Cycle, Loads};
-use crate::bank_trace::Stage;
+use crate::bank_sim::Cycle;
 
 /// The largest distance from the bank's own wave, fraction of the swing:
 /// #274's adiabatic-rule level of the plain bank (1.1% of Vdd), the
@@ -198,69 +194,6 @@ impl Ctl {
     }
 }
 
-/// The ballast.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Ballast {
-    /// Stages in its smallest group (its resolution).
-    pub step: u32,
-}
-
-/// The ballast of the measurements: one stage per step, so the total load
-/// is exact. That relies on the model's loads being whole numbers of
-/// identical stages ([`crate::bank_trace::loads`]); a real ballast depends
-/// on how well its dummy stages match the data stages.
-pub const BALLAST: Ballast = Ballast { step: 1 };
-
-/// The ballast steps of the tolerance bracket, stages.
-pub const STEPS: [u32; 9] = [1, 2, 4, 8, 16, 32, 64, 128, 256];
-
-/// A ballast plan: the loads of each cycle and the enable energy.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Planned {
-    /// Data load and ballast of each cycle, F.
-    pub loads: Vec<Loads>,
-    /// Enable energy of each cycle, J.
-    pub enable: Vec<f64>,
-    /// Binary-weighted groups needed for the range.
-    pub bits: u32,
-}
-
-impl Ballast {
-    /// The plan for the data loads `data` with stage `s` at swing `vdd`
-    /// (`None`: no ballast).
-    pub fn plan(b: Option<Ballast>, data: &[f64], s: &Stage, vdd: f64) -> Planned {
-        let Some(b) = b else {
-            return Planned {
-                loads: data.iter().map(|&c| (c, 0.0)).collect(),
-                enable: vec![0.0; data.len()],
-                bits: 0,
-            };
-        };
-        let hi = data.iter().copied().fold(0.0, f64::max);
-        let lsb = f64::from(b.step) * s.c;
-        let mut code = 0u64;
-        let mut top = 0u64;
-        let mut loads = Vec::with_capacity(data.len());
-        let mut enable = Vec::with_capacity(data.len());
-        for &c in data {
-            let next = ((hi - c) / lsb).round() as u64;
-            let toggled = (0..64)
-                .filter(|g| (code ^ next) >> g & 1 == 1)
-                .map(|g| (1u64 << g) as f64 * f64::from(b.step))
-                .sum::<f64>();
-            enable.push(toggled * 0.5 * s.c_gate * vdd * vdd);
-            loads.push((c, next as f64 * lsb));
-            top = top.max(next);
-            code = next;
-        }
-        Planned {
-            loads,
-            enable,
-            bits: 64 - top.leading_zeros(),
-        }
-    }
-}
-
 /// The lock errors of one cycle: the largest wave error (fraction of the
 /// swing) and per harmonic the amplitude error (fraction) and phase error
 /// (degrees of the harmonic).
@@ -286,102 +219,13 @@ pub fn locked(d: &Design, c: &Cycle) -> bool {
             .all(|(a, p)| a.abs() <= AMP_MARGIN && p.abs() <= PHASE_MARGIN_DEG)
 }
 
-/// The energy account of a run, totals over its cycles, J.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Account {
-    /// Cycles.
-    pub cycles: usize,
-    /// Energy into the data load while it took energy.
-    pub delivered: f64,
-    /// Energy back from the data load.
-    pub recovered: f64,
-    /// The logic's own resistive loss.
-    pub cell: f64,
-    /// Motional loss.
-    pub res: f64,
-    /// Net energy the sustainer put in.
-    pub sustained: f64,
-    /// The driver's loss on it.
-    pub drive_loss: f64,
-    /// The controller's energy.
-    pub controller: f64,
-    /// Ballast: resistive loss and enable energy.
-    pub ballast: f64,
-    /// Charge sharing at the load changes (data load and ballast).
-    pub shared: f64,
-    /// Stored energy at the end minus at the start.
-    pub stored_change: f64,
-    /// `C_T V²` per cycle, `C_T` the bank's `C₀` plus the mean data load.
-    pub ct_v2: f64,
-}
-
-impl Account {
-    /// The account of `run` (started from `stored0`) with driver
-    /// efficiency `eff` and the ballast plan's enable energy.
-    pub fn of(
-        d: &Design,
-        run: &[Cycle],
-        stored0: f64,
-        s: &Sustainer,
-        eff: f64,
-        enable: &[f64],
-    ) -> Account {
-        let mut a = Account {
-            cycles: run.len(),
-            ..Account::default()
-        };
-        let mut mean_load = 0.0;
-        for (c, en) in run.iter().zip(enable) {
-            a.delivered += c.delivered;
-            a.recovered += c.recovered;
-            a.cell += c.cell;
-            a.res += c.res;
-            a.sustained += c.sustained;
-            a.drive_loss += (1.0 / eff - 1.0) * c.sustained.abs();
-            a.ballast += c.ballast_rc + en;
-            a.shared += c.shared;
-            mean_load += c.loads.0 / run.len() as f64;
-        }
-        a.controller = s.controller_per_cycle(d.res.len()) * run.len() as f64;
-        a.stored_change = run.last().map_or(0.0, |c| c.stored) - stored0;
-        a.ct_v2 = (d.c0() + mean_load) * d.pick.vdd * d.pick.vdd;
-        a
-    }
-
-    /// The clock's losses: bank, sustainer (driver and controller),
-    /// ballast and the data load's charge sharing.
-    pub fn clock_loss(&self) -> f64 {
-        self.res + self.drive_loss + self.controller + self.ballast + self.shared
-    }
-
-    /// Clock loss over the energy delivered to the logic (the second basis).
-    pub fn loss_per_delivered(&self) -> f64 {
-        self.clock_loss() / self.delivered
-    }
-
-    /// η on #142's basis: 1 − clock loss / (`C_T V²` per cycle).
-    pub fn eta(&self) -> f64 {
-        1.0 - self.clock_loss() / (self.ct_v2 * self.cycles as f64)
-    }
-
-    /// Energy supplied from outside: the driver's input, the controller and
-    /// the ballast's enables.
-    pub fn supplied(&self, enable: f64) -> f64 {
-        self.sustained + self.drive_loss + self.controller + enable
-    }
-
-    /// The balance residual: supplied minus every loss minus the stored
-    /// change, J (zero but for the numerics).
-    pub fn residual(&self, enable: f64) -> f64 {
-        self.supplied(enable) - self.clock_loss() - self.cell - self.stored_change
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bank::{C_REF, Load, PICKS, QModel};
+    use crate::bank_lock_account::Account;
     use crate::bank_sim::{Plan, run, stored_at_start};
+    use crate::bank_trace::Stage;
 
     fn bank(pick: usize) -> (Stage, Design) {
         let s = Stage::of_data().expect("stage");
@@ -516,36 +360,5 @@ mod tests {
             open > WAVE_MARGIN && closed < WAVE_MARGIN,
             "{open} {closed}"
         );
-    }
-
-    #[test]
-    fn ballast_plan_steps() {
-        let s = Stage::of_data().expect("stage");
-        let data: Vec<f64> = [100.0, 104.0, 100.0, 107.0]
-            .iter()
-            .map(|n| n * s.c)
-            .collect();
-        let p = Ballast::plan(Some(Ballast { step: 1 }), &data, &s, 0.7);
-        // exact: the total is the highest load every cycle
-        assert!(
-            p.loads
-                .iter()
-                .all(|l| ((l.0 + l.1) / s.c - 107.0).abs() < 1e-9)
-        );
-        assert_eq!(p.bits, 3);
-        // the enables of every toggled stage
-        let edge = 0.5 * s.c_gate * 0.49;
-        assert!((p.enable[0] - 7.0 * edge).abs() < 1e-24);
-        // codes 7 → 3: the 4-stage group toggles
-        assert!((p.enable[1] - 4.0 * edge).abs() < 1e-24);
-        let coarse = Ballast::plan(Some(Ballast { step: 4 }), &data, &s, 0.7);
-        assert!(
-            coarse
-                .loads
-                .iter()
-                .all(|l| ((l.0 + l.1) / s.c - 107.0).abs() <= 2.0 + 1e-9)
-        );
-        let none = Ballast::plan(None, &data, &s, 0.7);
-        assert!(none.loads.iter().all(|l| l.1 == 0.0) && none.enable.iter().all(|e| *e == 0.0));
     }
 }

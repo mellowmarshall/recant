@@ -9,7 +9,7 @@
 //! every cycle: its kind (`main`, `drift`, `q-models`, `traces`), trace, pick
 //! (Hz), class-cost end, Q model, and per driver efficiency (low, high):
 //! - `eta_*`: η on #142's basis, 1 − clock loss / (C_T·V²)
-//!   ([`crate::bank_lock::Account::eta`]);
+//!   ([`crate::bank_lock_account::Account::eta`]);
 //! - `ct_per_delivered`: C_T·V² over the energy delivered to the data load,
 //!   both per cycle: the factor that turns the energy a 2LAL deck's clocks
 //!   deliver into the C_T·V² that η is a fraction of.

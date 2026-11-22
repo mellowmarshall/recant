@@ -2,7 +2,9 @@
 //! every number from the rows and the stated constants.
 
 use crate::bank::{ORDER, Q};
-use crate::bank_lock::{AMP_MARGIN, Account, Ballast, PHASE_MARGIN_DEG, SUSTAINER, WAVE_MARGIN};
+use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, SUSTAINER, WAVE_MARGIN};
+use crate::bank_lock_account::Account;
+use crate::bank_lock_ballast::Ballast;
 use crate::bank_report::{Kind, Row, summary};
 
 /// Percent of `x`, three decimals.

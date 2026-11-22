@@ -83,6 +83,10 @@ pub enum Claim {
     /// are the checker's layout and reading of its arrays
     /// ([`crate::lift_mem::wrapper`]).
     LiftMem,
+    /// A candidate (optimized) wrapped module of a lifted function with
+    /// data memory equals its LLVM function on the wrapped layout
+    /// ([`crate::lift_mem_opt::candidate`]).
+    LiftMemOpt,
 }
 
 /// A certificate's query, before it is proved.

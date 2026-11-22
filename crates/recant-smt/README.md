@@ -47,6 +47,7 @@ it).
 | `sim_lift_mem` | The data memory of `lift-sim`: one memory with run-time loads, the memory at each cut with run-time stores |
 | `lift_store`, `lift_rmw` | Run-time stores in the structural lift check: the fill, the store template with its store, history and bound lemmas, the copies (#403); the read-modify-write form with no history word and its lemma (#432) |
 | `llvm_mem`, `lift_mem`, `lift_mem_shape` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory and its inline/store-through shape check (#360, #679, #685) |
+| `lift_mem_opt` | The `lift-mem-opt` certificate: a candidate (optimized) wrapped module against the scalar reading on the wrapped layout (#705) |
 | `llvm_lex` | LLVM's lexer of one line, each token printed and as a shape; names `[-$._A-Za-z0-9]` only; total over any text (#503, #509) |
 | `llvm_gate`, `llvm_gate_define`, `llvm_gate_int`, `llvm_gate_mem`, `llvm_gate_flow` | The allow list of every function the checker reads: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens; written apart from the lifter's `gate` (#503, #509) |
 | `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
@@ -497,6 +498,20 @@ one the claim's verdict is read from keeps its query text. Before, the
   or panics (a panic block's store is never carried into a return), two
   returns storing different words, a pointer without `noalias`, an
   offset past 2^32 bytes, an access past an array.
+- **`lift-mem-opt`** (`lift_mem_opt::candidate`, #705), for a candidate
+  wrapped module of a lifted function with data memory (the wrapped
+  program optimized by `recant ... --lift F --opt`): one whole-program
+  query on the candidate's R-MIR encoding with data memory against the
+  scalar reading, from the integer arguments, every other variable 0 and
+  any data memory whose touched words are the reading's word parameters
+  zero-extended (`pre_word_*`) and whose tables hold their words
+  (`pre_table_*`). Claimed: no unrolling passed, no guarded panic, no
+  out-of-bounds or poison run-time index, the run ends, each returned and
+  stored word (unless poison) in its variable or data word, every other
+  data word unchanged, and every variable as the lifter's contract states.
+  A run-time store (#387 shadows) is refused. Tested on `sha256::round` and
+  `poly1305::carry` (`tests/certs/lift_mem_opt.rs`: wrapped programs
+  proved, swapped stores and an exchange as an xor refuted).
 - **`backend`** and **`backend-back`**, for each program the backend
   compiles from a procedure that the R-MIR encoder takes. Their claims are
   stated once, in the documentation of `backend_cert::backend` and

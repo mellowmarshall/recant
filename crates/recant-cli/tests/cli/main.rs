@@ -24,6 +24,7 @@ mod energy_lock;
 mod examples;
 mod fleet_reads;
 mod lifted_opt;
+mod lifted_opt_mem;
 mod opt;
 mod profile;
 mod scorecard;

@@ -112,9 +112,10 @@
 //! memory (`msize` words, constant global tables populated from
 //! `Memory::tables`); `--store` gives the integer arguments, or the
 //! integer arguments followed by the non-table parameter array words. With `--opt`, the
-//! lifted program is optimized under the lifter's entry contract and
-//! proved by the `lift` certificate (`crate::profile_opt` states the
-//! pair); every output names the verdict after the function
+//! lifted program (the wrapped one, with data memory) is optimized under
+//! its entry contract and proved by the `lift` (or `lift-mem-opt`)
+//! certificate (`crate::profile_opt` states the pair); every output names
+//! the verdict after the function
 //! ([`heading`]).
 
 use crate::args::{EnergyOpts, RunOpts};

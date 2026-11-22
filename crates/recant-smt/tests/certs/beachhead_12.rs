@@ -22,7 +22,7 @@ use recant_smt::llvm_ir::{self, Arg, Func, Kind};
 use recant_smt::llvm_two64;
 use recant_smt::sim_backend;
 
-fn ir_rv32(debuginfo: u8) -> &'static str {
+pub(crate) fn ir_rv32(debuginfo: u8) -> &'static str {
     static IR0: recant_meter::Once<String> = recant_meter::Once::new();
     static IR2: recant_meter::Once<String> = recant_meter::Once::new();
     let slot = match debuginfo {
@@ -38,7 +38,7 @@ fn ir_rv32(debuginfo: u8) -> &'static str {
     })
 }
 
-fn both(ir: &str, module: &str, func: &str) -> (String, Func, Lifted) {
+pub(crate) fn both(ir: &str, module: &str, func: &str) -> (String, Func, Lifted) {
     let sym = find_symbol(ir, module, func);
     let f = llvm_ir::read(ir, &sym).unwrap_or_else(|e| panic!("checker {module}::{func}: {e}"));
     let l = recant_lift::lift(ir, &sym).unwrap_or_else(|e| panic!("lifter {module}::{func}: {e}"));

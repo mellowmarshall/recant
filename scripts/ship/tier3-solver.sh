@@ -71,7 +71,8 @@ run_tier3 -p recant-cli --test cli -- --ignored --exact \
   opt::with_the_solver_every_kept_rewrite_is_proved \
   opt::with_the_solver_a_rewrite_that_does_not_prove_is_refused \
   lifted_opt::lifted_tier_runs_under_the_contract \
-  lifted_opt::with_the_solver_a_wrong_candidate_is_refused >"$out/02-cli.log" 2>&1 &
+  lifted_opt::with_the_solver_a_wrong_candidate_is_refused \
+  lifted_opt_mem::with_the_solver_memory_wrappers_are_proved_and_near_misses_refused >"$out/02-cli.log" 2>&1 &
 pids+=("$!")
 
 run_tier3 -p recant-core-model --test model -- --ignored --exact \

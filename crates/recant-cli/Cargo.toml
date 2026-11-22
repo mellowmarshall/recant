@@ -41,6 +41,7 @@ recant-syntax = { path = "../recant-syntax" }
 
 [dev-dependencies]
 recant-core-model = { path = "../recant-core-model" }
+recant-workloads = { path = "../recant-workloads" }
 
 [lints]
 workspace = true

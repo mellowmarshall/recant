@@ -192,17 +192,17 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
 
 /// The kernels' run, pinned: instructions retired, bundles with dual issue,
 /// and cycles single and dual.
-const KERNELS_RUN: (u64, u64, [u64; 2]) = (59748, 13454, [128718, 99466]);
+const KERNELS_RUN: (u64, u64, [u64; 2]) = (57868, 12982, [125486, 96996]);
 
 /// The kernels' core energy as run, dual over single, by pick and η (low
 /// and high end), the second lane priced [I].
 const KERNELS_RATIO: [(f64, f64); 6] = [
-    (0.9767583538222935, 0.9833167431453139),
-    (0.9759908645504934, 0.9832083437122016),
-    (0.9755199096715702, 0.9831413360112042),
-    (0.9763653273340959, 0.9816113301354044),
-    (0.9757911158793776, 0.9806749293617968),
-    (0.9753838141237176, 0.9800026879214032),
+    (0.9770356791720156, 0.9835958347249061),
+    (0.9762712954394156, 0.9834879956393144),
+    (0.975803867096246, 0.9834215547693699),
+    (0.9766435901640019, 0.9818942449606987),
+    (0.9760717543469772, 0.9809624226580601),
+    (0.9756668601285942, 0.9802945498394113),
 ];
 
 /// `x` is `want` within one part in 10^4, at both ends.
@@ -249,17 +249,17 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
             restated::check(&w, &b, &prices, &pins::LIFTED, pins::LIFTED_WINS);
             // the figures of the #36 comment, pinned (stage2-10MHz, top η)
             let row = w.row(&b, p, top, Gating::Clocked, Hold::All);
-            assert!(near(row.run, (2.569099e-07, 2.747395e-07)), "{:?}", row.run);
-            assert_eq!(ev.retired, 24_492);
+            assert!(near(row.run, (1.970427e-07, 2.115156e-07)), "{:?}", row.run);
+            assert_eq!(ev.retired, 18_564);
             // with the idle contexts stopped (#363)
             let stopped = w.row(&b, p, top, Gating::Clocked, Hold::Stopped);
             assert!(
-                near(stopped.run, (1.026591e-07, 1.119634e-07)),
+                near(stopped.run, (7.875375e-08, 8.621039e-08)),
                 "{:?}",
                 stopped.run
             );
             assert!(
-                near(stopped.m_run, (0.546840, 0.596401)),
+                near(stopped.m_run, (0.710193, 0.777436)),
                 "{:?}",
                 stopped.m_run
             );
@@ -421,7 +421,7 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     println!("{name} as lifted, PISA-T instructions per byte by statement: {sp:?}");
     assert_eq!(
         (sp.compute, sp.copy, sp.uncompute, sp.mem, sp.mac),
-        (199, 1, 199, 0, 28)
+        (146, 1, 146, 0, 0)
     );
     // `--opt` as `recant ... --opt` runs it (every entry): the e-graph's
     // rewrites only; the selects end every linear region
@@ -435,11 +435,11 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
         (&pins::OPT_ALL, pins::OPT_ALL_WINS),
     );
     assert!(
-        near(rowp.run, (2.569099e-07, 2.747395e-07)),
+        near(rowp.run, (1.970427e-07, 2.115156e-07)),
         "{:?}",
         rowp.run
     );
-    assert_eq!(evp.retired, 24_492);
+    assert_eq!(evp.retired, 18_564);
     // under the contract the whole byte update is one linear region (#336),
     // and its rewrite in the step form is kept (#338): rotations and masked
     // steps of `out` through a clean ancilla, the polynomial held in another
@@ -459,7 +459,7 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
          PISA-T instructions) {figures:?}"
     );
     // #336's by-slots rewrite was (109, 1) R-MIR, (1164, 288) PISA-T
-    assert_eq!(figures, (45, 25, (45, 35), (Some(472), Some(59))));
+    assert_eq!(figures, (45, 25, (45, 35), (Some(358), Some(59))));
     // the program measured here is proved by the `lift` certificate in
     // `the_optimized_crc32_step_is_proved_by_its_lift_certificate` (opt-in:
     // it needs Z3)
@@ -505,8 +505,8 @@ fn the_optimized_crc32_step_is_proved_by_its_lift_certificate() {
 /// class (`Class::ALL`: Add, Logic, Shift, Mul, Move, Control); M as run and
 /// M with a full barrel, at stage2-10MHz, η 0.9844, clocked, all held.
 const CLASSES: [u64; 6] = [16, 14, 28, 0, 0, 0];
-const M_RUN: (f64, f64) = (1.78256, 1.90627);
-const M_BARREL: (f64, f64) = (7.49847, 8.01886);
+const M_RUN: (f64, f64) = (1.75617, 1.88516);
+const M_BARREL: (f64, f64) = (7.38746, 7.93007);
 
 /// crc32 as run (the optimized byte step `(l, c)`, one run) at every pick
 /// and η: core energy per run and M as run, clocked with every context
@@ -651,7 +651,7 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
     let wins = |m: &[(f64, f64)]| m.iter().map(|x| x.0 > 1.0).collect::<Vec<_>>();
     let whole: Vec<(f64, f64)> = against.iter().map(|(_, _, x)| x.2).collect();
     assert_eq!(wins(&whole), [false, false, true, false, true, true]);
-    assert_eq!(wins(&looped), [false, false, false, false, false, true]);
+    assert_eq!(wins(&looped), [false; 6]);
     let low_cost: Vec<bool> = looped.iter().map(|x| x.1 > 1.0).collect();
     assert_eq!(low_cost, [false, false, true, false, false, true]);
     let against: Vec<_> = against.into_iter().map(|(_, _, x)| x).collect();
@@ -703,34 +703,34 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
 #[allow(clippy::type_complexity)]
 const STOPPED: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
     (
-        (3.744405627437412e-08, 4.103315522501413e-08),
-        (1.4921104571231256, 1.6351326777035564),
-        (9.351263890610014e-08, 1.0075487863467878e-07),
+        (3.741256496327717e-8, 4.117292652290559e-8),
+        (1.4870451330667098, 1.6365090193654794),
+        (9.343388562822175e-8, 1.0109895997303097e-7),
     ),
     (
-        (1.7155333354340736e-08, 1.8739633211323765e-08),
-        (3.2671930826801394, 3.5689192821489693),
-        (4.2774724914524277e-08, 4.5873905167496534e-08),
+        (1.7343010772407034e-8, 1.9019175807106758e-8),
+        (3.2191720935205894, 3.5302982165825214),
+        (4.324406745192993e-8, 4.6562067844201126e-8),
     ),
     (
-        (1.2894065531010894e-08, 1.4057294731959383e-08),
-        (4.355461073232117, 4.7483859805697675),
-        (3.21181724460743e-08, 3.4347180332696636e-08),
+        (1.3037869810327614e-8, 1.4266951678796574e-8),
+        (4.291456323567254, 4.696012530474986),
+        (3.2477797306857815e-8, 3.4863302340224934e-8),
     ),
     (
-        (2.220046409508229e-08, 2.3938015767178023e-08),
-        (2.557689016311386, 2.7578702741427112),
-        (5.507874809425967e-08, 5.862077853826779e-08),
+        (2.23052566882355e-8, 2.4140022801737808e-8),
+        (2.5362859224636867, 2.7449134908316273),
+        (5.5340616945588e-8, 5.911766916132045e-8),
     ),
     (
-        (1.553698473529176e-08, 1.6615260764385058e-08),
-        (3.684925615566529, 3.9406616562431918),
-        (3.842721163263919e-08, 4.060849345260654e-08),
+        (1.5672172531182218e-8, 1.6817267798944845e-8),
+        (3.6406627242887497, 3.9066696004131773),
+        (3.87650358219088e-8, 4.110538407565922e-8),
     ),
     (
-        (1.2825637961308007e-08, 1.36356570046279e-08),
-        (4.490139344163621, 4.77371965314355),
-        (3.1651758865497015e-08, 3.327935676257882e-08),
+        (1.297319346038121e-8, 1.3837664039187686e-8),
+        (4.4245907276409175, 4.719423955788363),
+        (3.202048901985999e-8, 3.37762473856315e-8),
     ),
 ];
 
@@ -896,11 +896,12 @@ fn tier2_crc32_table_block_on_core_against_baseline_a() {
 }
 
 /// The table kernel's run on the core: PISA-T retired and bytes fed (6
-/// blocks: 28.88 PISA-T per byte, against the step form's 58; includes the
+/// blocks: 24.88 PISA-T per byte, against the step form's 58; includes the
 /// `layout.stops()` stop-before-effect `XORI` checks for memory modules, with
 /// #676 intra-block spill caching, #679 inlined load/store moves, #682
-/// narrow XOR in place, and #689 leaf-main prologue/epilogue omission).
-const TABLE_BLOCK_RUN: (u64, usize) = (1_386, 48);
+/// narrow XOR in place, #689 leaf-main prologue/epilogue omission, and #696
+/// in-place constant-offset fresh selection).
+const TABLE_BLOCK_RUN: (u64, usize) = (1_194, 48);
 
 /// The table kernel on the core against Baseline A's table-driven crc32
 /// per byte, by pick and η as [`STOPPED`]: M as run (clocked, all held),
@@ -908,34 +909,34 @@ const TABLE_BLOCK_RUN: (u64, usize) = (1_386, 48);
 #[allow(clippy::type_complexity)]
 const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
     (
-        (0.1971479460100575, 0.21241639211214453),
-        (0.48487356316976715, 0.531304851349751),
-        (0.8252903194446994, 0.8892062821317912),
+        (0.22790071624861738, 0.24659710162888338),
+        (0.5601899165999356, 0.616401743221983),
+        (0.954739851487089, 1.033064239822173),
     ),
     (
-        (0.4330047180590525, 0.46437744282429744),
-        (1.059210784828491, 1.156700730439021),
-        (1.8126214820913582, 1.9439523255891584),
+        (0.494834668145297, 0.5328019945268999),
+        (1.2091205467591795, 1.32542707529527),
+        (2.073000845948723, 2.2320565968371473),
     ),
     (
-        (0.5783187202243343, 0.6184541603875537),
-        (1.409995115143475, 1.5365857347081695),
-        (2.4209272833633397, 2.5889401432673784),
+        (0.6608818971018742, 0.7094238926412343),
+        (1.60892599187937, 1.759598354792869),
+        (2.768619136770163, 2.9719751348337127),
     ),
     (
-        (0.33884942964980463, 0.3606403206428314),
-        (0.8307060438110705, 0.8956202702064439),
-        (1.4184735864561082, 1.5096934634702075),
+        (0.3897400847616474, 0.4163402336569173),
+        (0.9548263044524019, 1.033179790936383),
+        (1.6327302378373203, 1.7441657024722783),
     ),
     (
-        (0.48914933021344476, 0.5169153974327881),
-        (1.195504009862503, 1.2782494690567359),
-        (2.0476510922787923, 2.1638839364394205),
+        (0.5605232965938309, 0.5943635779338624),
+        (1.3686830028798584, 1.4683046769660824),
+        (2.348188885730605, 2.4899552904733504),
     ),
     (
-        (0.5968750392331896, 0.6275675692377556),
-        (1.4555981315124187, 1.5472091858471186),
-        (2.4986067659675073, 2.62709021408186),
+        (0.6821517241623936, 0.7195556999630359),
+        (1.6617568793212054, 1.77195581863204),
+        (2.8577243921777993, 3.0144201098953984),
     ),
 ];
 
@@ -943,10 +944,10 @@ const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
 /// table-driven crc32's byte loop alone ([`table_loop`]), by pick and η
 /// as [`STOPPED`], low and high.
 const LOOP_BARREL: [(f64, f64); 6] = [
-    (0.3322715221339133, 0.35800483526060073),
-    (0.7297825804044012, 0.7826579119622784),
-    (0.9746936011074312, 1.0423375409223918),
-    (0.5710940339099712, 0.6078202218588824),
-    (0.8244082466500259, 0.8712049473276638),
-    (1.00596826811289, 1.057697205031349),
+    (0.3311406654954013, 0.35830658931999265),
+    (0.7189967807783216, 0.7741634600763795),
+    (0.9602640782464218, 1.0307957947410862),
+    (0.5662939246641748, 0.6049440489483272),
+    (0.8144426244684231, 0.8636126905741616),
+    (0.9911692232750532, 1.0455173518929848),
 ];

@@ -36,7 +36,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "a_shift_loop_inside_an_unrolled_loop_matches_native",
         &[
-            (Emu, 240_000),
+            (Emu, 140_000),
             (Interp, 24_000),
             (Compile, 2_000),
             (Lift, 100),

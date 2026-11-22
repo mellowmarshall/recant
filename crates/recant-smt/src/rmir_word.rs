@@ -41,12 +41,21 @@ impl Words<'_> {
         Ok(match x {
             Expr::Lit(v) => lit(32, u64::from(*v)),
             Expr::Val(v) => self.read(*v)?,
+            Expr::Bin(BinOp::Xor, xa, xb) => {
+                if let Some(t) = self.select_ite(xa, xb)? {
+                    return Ok(t);
+                }
+                if let Some(t) = self.select_ite(xb, xa)? {
+                    return Ok(t);
+                }
+                app("bvxor", &[&self.expr(xa)?, &self.expr(xb)?])
+            }
             Expr::Bin(op, xa, xb) => {
                 let (a, b) = (self.expr(xa)?, self.expr(xb)?);
                 match op {
                     BinOp::Add => app("bvadd", &[&a, &b]),
                     BinOp::Sub => app("bvsub", &[&a, &b]),
-                    BinOp::Xor => app("bvxor", &[&a, &b]),
+                    BinOp::Xor => unreachable!(),
                     BinOp::And => app("bvand", &[&a, &b]),
                     BinOp::Or => app("bvor", &[&a, &b]),
                     BinOp::Mul => match (self.flag(xa)?, self.flag(xb)?) {
@@ -70,12 +79,43 @@ impl Words<'_> {
         })
     }
 
+    /// `b ^ (c * (a ^ b))` (in either order of the xor and product) when `c`
+    /// is 0 or 1 with flag `f`: identically `ite(f, a, b)`, matching
+    /// `pisa_word`'s `CSWAP` without duplicating `b` in SMT terms.
+    fn select_ite(&self, b: &Expr, prod: &Expr) -> Result<Option<String>, EncodeError> {
+        let Expr::Bin(BinOp::Mul, p, q) = prod else {
+            return Ok(None);
+        };
+        for (cond, diff) in [(p, q), (q, p)] {
+            let Expr::Bin(BinOp::Xor, u, v) = diff.as_ref() else {
+                continue;
+            };
+            let a = if v.as_ref() == b {
+                u
+            } else if u.as_ref() == b {
+                v
+            } else {
+                continue;
+            };
+            if let Some(f) = self.flag(cond)? {
+                return Ok(Some(ite(&f, &self.expr(a)?, &self.expr(b)?)));
+            }
+        }
+        Ok(None)
+    }
+
     /// When `x` is 0 or 1: the `Bool` that it is 1.
     pub(crate) fn flag(&self, x: &Expr) -> Result<Option<String>, EncodeError> {
         Ok(match x {
             Expr::Bin(BinOp::Eq, a, b) => Some(eq(&self.expr(a)?, &self.expr(b)?)),
             Expr::Bin(BinOp::Lt, a, b) => Some(app("bvult", &[&self.expr(a)?, &self.expr(b)?])),
-            Expr::Not(a) => Some(eq(&self.expr(a)?, &lit(32, 0))),
+            Expr::Not(a) => Some(match a.as_ref() {
+                Expr::Not(inner) => match self.flag(inner)? {
+                    Some(f) => f,
+                    None => truth(&self.expr(inner)?),
+                },
+                _ => eq(&self.expr(a)?, &lit(32, 0)),
+            }),
             Expr::Val(v) => self.flags.get(&self.read(*v)?).cloned(),
             _ => None,
         })

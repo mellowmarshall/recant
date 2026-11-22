@@ -27,7 +27,8 @@
 //! | `x ^= !!a`, `x ^= !(a == b)` | `sltux` with r0 as `a` (0 <ᵤ u) |
 //! | `x rotl= k`, `x rotr= k` | `rotl`, `rotr` by k mod 32 (nothing for k mod 32 = 0) |
 //! | `x rotl= e`, `x rotr= e` | `rotlv`, `rotrv` (temporary c) |
-//! | `x ^= b ^ (c * (a ^ b))` (`c` boolean) | `cswap`, `xor`, `cswap` |
+//! | `x ^= b ^ (c * (a ^ b))` (`c` boolean, unwrapping `!!`) | `cswap`, `xor`, `cswap` (distinct operands) |
+//! | `x ^= (!!c) * y` (`c` non-boolean, distinct from `y`) | `cswap`, `xor`, `cswap` with zero temp |
 //! | `x ^= c * y` (`c` boolean) | `m := c; neg m; andx x, m, y` |
 //!
 //! | `x <=> m[e]`, `x ^= m[e]` | `exch`, `mxor` when `e` is proven below `msize` (`flow::mem::proven`); else `exch-guarded`, `mxor-guarded` (the bounds guard, temporaries t and m) |
@@ -69,19 +70,16 @@
 //! never the update's target or the condition register (core R-CHK), so
 //! their inverse gives every temporary back its 0 and leaves the result.
 
+mod patterns;
+
 use crate::op::{Op, inverse};
 use crate::regs::{Home, Layout};
 use crate::spill::V;
+use patterns::{
+    imm, is_bool, is_neg_bool, match_bool_mul, match_const_offset, match_select, strip_xor_zero,
+    unwrap_bool_cond,
+};
 use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
-
-/// An `ADDI` immediate for `v`, if it fits with its negation.
-fn imm(v: u32) -> Option<i16> {
-    let s = v as i32;
-    match (-32767..=32767).contains(&s) {
-        true => Some(s as i16),
-        false => None,
-    }
-}
 
 /// How the selector uncomputes temporaries (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,65 +91,6 @@ pub enum Mode {
     },
     /// All at the end.
     Keep,
-}
-
-/// Strip `0 ^` / `^ 0` wrappers (no variables dropped, exact 32-bit identity).
-fn strip_xor_zero(mut e: &Expr) -> &Expr {
-    while let Expr::Bin(BinOp::Xor, a, b) = e {
-        if matches!(a.as_ref(), Expr::Lit(0)) {
-            e = b;
-        } else if matches!(b.as_ref(), Expr::Lit(0)) {
-            e = a;
-        } else {
-            break;
-        }
-    }
-    e
-}
-
-/// Does `e` always evaluate to 0 or 1 for every value of every variable
-/// (the same bound `recant_smt::backend_terms::term_max(t) <= 1` proves)?
-fn is_bool(e: &Expr) -> bool {
-    match e {
-        Expr::Lit(0 | 1) | Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => true,
-        Expr::Shift(ShiftOp::Right, _, k) => *k >= 31,
-        Expr::Bin(BinOp::And, a, b) => is_bool(a) || is_bool(b),
-        Expr::Bin(BinOp::Or | BinOp::Xor | BinOp::Mul, a, b) => is_bool(a) && is_bool(b),
-        _ => false,
-    }
-}
-
-/// Is `e` the negation `0 - b` of a boolean expression?
-fn is_neg_bool(e: &Expr) -> bool {
-    matches!(e, Expr::Bin(BinOp::Sub, a, b) if matches!(a.as_ref(), Expr::Lit(0)) && is_bool(b))
-}
-
-/// Match `b ^ (c * (a ^ b))` (in any commutative order) with `is_bool(c)`:
-/// returns `(c, a, b)`.
-fn match_select(e: &Expr) -> Option<(&Expr, &Expr, &Expr)> {
-    let Expr::Bin(BinOp::Xor, lhs, rhs) = e else {
-        return None;
-    };
-    for (b, mul) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
-        let Expr::Bin(BinOp::Mul, m1, m2) = mul else {
-            continue;
-        };
-        for (c, diff) in [(m1.as_ref(), m2.as_ref()), (m2.as_ref(), m1.as_ref())] {
-            if !is_bool(c) {
-                continue;
-            }
-            let Expr::Bin(BinOp::Xor, d1, d2) = diff else {
-                continue;
-            };
-            if d2.as_ref() == b {
-                return Some((c, d1.as_ref(), b));
-            }
-            if d1.as_ref() == b {
-                return Some((c, d2.as_ref(), b));
-            }
-        }
-    }
-    None
 }
 
 /// The selector: emits operations for one statement or condition.
@@ -343,25 +282,88 @@ impl<'a> Sel<'a> {
         }
     }
 
+    /// If `e` is a direct variable read, its register; `None` when [`Sel::with1`]
+    /// allocates a fresh temporary.
+    fn var_reg(&self, e: &Expr) -> Option<V> {
+        match e {
+            Expr::Val(v) => Some((self.reg)(*v)),
+            _ => None,
+        }
+    }
+
     /// `t := e` for a register `t` that holds 0: a sum, difference or
     /// product is added into it, anything else exclusive-ored. A negation
-    /// `0 - b` (for non-trivial `b`) is computed into `t` and negated in
-    /// place, saving a temporary and its uncompute.
+    /// `0 - b` or constant offset `k + x` / `x + k` / `x - k` (for non-trivial
+    /// `x` and `ADDI`-fitting `±k`) is computed into `t` and adjusted in place,
+    /// saving a temporary and its uncompute.
     fn fresh(&mut self, t: V, e: &Expr) {
-        match e {
-            Expr::Bin(BinOp::Sub, a, b)
-                if matches!(a.as_ref(), Expr::Lit(0))
-                    && !matches!(
-                        b.as_ref(),
-                        Expr::Lit(_) | Expr::Val(_) | Expr::Bin(BinOp::Add | BinOp::Sub, ..)
-                    ) =>
-            {
-                self.fresh(t, b);
-                self.push(Op::Neg(t));
+        if let Expr::Bin(BinOp::Sub, a, b) = e
+            && matches!(a.as_ref(), Expr::Lit(0))
+            && !matches!(
+                b.as_ref(),
+                Expr::Lit(_) | Expr::Val(_) | Expr::Bin(BinOp::Add | BinOp::Sub, ..)
+            )
+        {
+            self.fresh(t, b);
+            self.push(Op::Neg(t));
+            return;
+        }
+        if let Some((x, i)) = match_const_offset(e) {
+            self.fresh(t, x);
+            if i != 0 {
+                self.push(Op::Addi(t, i));
             }
-            Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, ..) => self.add_into(t, e, false),
+            return;
+        }
+        match e {
+            Expr::Bin(BinOp::Add | BinOp::Sub, ..) => self.add_into(t, e, false),
+            Expr::Bin(BinOp::Mul, a, b) => {
+                if !self.try_bool_mul(t, a, b) {
+                    self.add_into(t, e, false);
+                }
+            }
             _ => self.xor_into(t, e),
         }
+    }
+
+    /// Lower `d ^= c * x` (or `d += c * x` when `d` is fresh zero) for a
+    /// non-literal boolean factor `c` via `CSWAP` (for `!!`-wrapped non-bool
+    /// `c` with distinct operands, or negated-bool `x`) or `NEG` + `ANDX`.
+    /// Returns `false` when callers must fall back to `MAC`.
+    fn try_bool_mul(&mut self, d: V, a: &Expr, b: &Expr) -> bool {
+        let Some((c, sc, x)) = match_bool_mul(a, b) else {
+            return false;
+        };
+        if !is_bool(sc) || is_neg_bool(x) {
+            let (rc_v, ra_v) = (self.var_reg(sc), self.var_reg(x));
+            if rc_v.is_none() || rc_v != ra_v {
+                self.with1(sc, |s, rc| {
+                    s.with1(x, |s, ra| {
+                        let z = s.alloc();
+                        debug_assert!(z != ra && rc != z && rc != ra);
+                        s.push(Op::Cswap(z, ra, rc));
+                        s.push(Op::Xor(d, z));
+                        s.push(Op::Cswap(z, ra, rc));
+                        s.free();
+                    });
+                });
+                return true;
+            }
+        }
+        if !is_neg_bool(x) {
+            let cond = if is_bool(sc) { sc } else { c };
+            self.with_temp(
+                |s, m| {
+                    s.fresh(m, cond);
+                    s.push(Op::Neg(m));
+                },
+                |s, m| {
+                    s.with1(x, |s, rx| s.push(Op::Andx(d, m, rx)));
+                },
+            );
+            return true;
+        }
+        false
     }
 
     fn with2(&mut self, a: &Expr, b: &Expr, then: impl FnOnce(&mut Self, V, V)) {
@@ -392,33 +394,37 @@ impl<'a> Sel<'a> {
             Expr::Lit(k) => self.xor_lit(d, *k),
             Expr::Val(v) => self.push(Op::Xor(d, (self.reg)(*v))),
             Expr::Bin(BinOp::Xor, a, b) => {
-                if let Some((c, x, y)) = match_select(e)
-                    && !matches!(c, Expr::Lit(_))
-                    && !matches!(strip_xor_zero(y), Expr::Lit(0))
-                {
-                    let (sx, sy) = (strip_xor_zero(x), strip_xor_zero(y));
-                    let same_var = matches!((sx, sy), (Expr::Val(u), Expr::Val(v)) if (self.reg)(*u) == (self.reg)(*v));
-                    if !same_var {
+                if let Some((c, x, y)) = match_select(e) {
+                    let (sc, sx, sy) = (unwrap_bool_cond(c), strip_xor_zero(x), strip_xor_zero(y));
+                    if !matches!(sc, Expr::Lit(_)) && !matches!(sy, Expr::Lit(0)) {
+                        let (rc_v, ra_v, rb_v) =
+                            (self.var_reg(sc), self.var_reg(sx), self.var_reg(sy));
+                        let diff = |u: Option<V>, v: Option<V>| u.is_none() || u != v;
                         if matches!(sx, Expr::Lit(0)) {
-                            self.with1(c, |s, rc| {
-                                s.with1(sy, |s, rb| {
-                                    let z = s.alloc();
-                                    s.push(Op::Cswap(z, rb, rc));
+                            if diff(rc_v, rb_v) {
+                                self.with1(sc, |s, rc| {
+                                    s.with1(sy, |s, rb| {
+                                        let z = s.alloc();
+                                        debug_assert!(z != rb && rc != z && rc != rb);
+                                        s.push(Op::Cswap(z, rb, rc));
+                                        s.push(Op::Xor(d, rb));
+                                        s.push(Op::Cswap(z, rb, rc));
+                                        s.free();
+                                    });
+                                });
+                                return;
+                            }
+                        } else if diff(ra_v, rb_v) && diff(rc_v, ra_v) && diff(rc_v, rb_v) {
+                            self.with1(sc, |s, rc| {
+                                s.with2(sx, sy, |s, ra, rb| {
+                                    debug_assert!(ra != rb && rc != ra && rc != rb);
+                                    s.push(Op::Cswap(ra, rb, rc));
                                     s.push(Op::Xor(d, rb));
-                                    s.push(Op::Cswap(z, rb, rc));
-                                    s.free();
+                                    s.push(Op::Cswap(ra, rb, rc));
                                 });
                             });
                             return;
                         }
-                        self.with1(c, |s, rc| {
-                            s.with2(sx, sy, |s, ra, rb| {
-                                s.push(Op::Cswap(ra, rb, rc));
-                                s.push(Op::Xor(d, rb));
-                                s.push(Op::Cswap(ra, rb, rc));
-                            });
-                        });
-                        return;
                     }
                 }
                 self.xor_into(d, a);
@@ -438,33 +444,14 @@ impl<'a> Sel<'a> {
                 self.with_temp(|s, u| s.xor_diff(u, a, b), |s, u| s.not_into(d, u));
             }
             Expr::Bin(BinOp::Mul, a, b) => {
-                let bool_mul = if is_bool(a) && !matches!(a.as_ref(), Expr::Lit(_)) {
-                    Some((a.as_ref(), strip_xor_zero(b)))
-                } else if is_bool(b) && !matches!(b.as_ref(), Expr::Lit(_)) {
-                    Some((b.as_ref(), strip_xor_zero(a)))
-                } else {
-                    None
-                };
-                if let Some((c, x)) = bool_mul
-                    && !is_neg_bool(x)
-                {
+                if !self.try_bool_mul(d, a, b) {
                     self.with_temp(
-                        |s, m| {
-                            s.fresh(m, c);
-                            s.push(Op::Neg(m));
-                        },
-                        |s, m| {
-                            s.with1(x, |s, rx| s.push(Op::Andx(d, m, rx)));
+                        |s, t| s.add_into(t, e, false),
+                        |s, t| {
+                            s.push(Op::Xor(d, t));
                         },
                     );
-                    return;
                 }
-                self.with_temp(
-                    |s, t| s.fresh(t, e),
-                    |s, t| {
-                        s.push(Op::Xor(d, t));
-                    },
-                );
             }
             Expr::Bin(BinOp::Add | BinOp::Sub, ..) => {
                 self.with_temp(
@@ -499,7 +486,11 @@ impl<'a> Sel<'a> {
             s.push(Op::Sltux(d, V::Zero, u));
         };
         match a {
-            Expr::Not(z) => self.with1(z, nonzero),
+            Expr::Not(z) => match unwrap_bool_cond(z) {
+                u if is_bool(u) => self.xor_into(d, u),
+                u => self.with1(u, nonzero),
+            },
+            Expr::Bin(BinOp::Eq, x, y) if is_bool(x) && is_bool(y) => self.xor_diff(d, x, y),
             Expr::Bin(BinOp::Eq, x, y) => self.with_temp(|s, u| s.xor_diff(u, x, y), nonzero),
             _ => self.with1(a, |s, u| s.not_into(d, u)),
         }

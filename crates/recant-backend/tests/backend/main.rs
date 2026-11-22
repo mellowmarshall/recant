@@ -5,6 +5,7 @@ mod count;
 mod emulator;
 mod far;
 mod limits;
+mod select_cswap;
 mod size;
 mod spill_cache;
 mod weighted_regs;

@@ -704,8 +704,8 @@ mod tests {
         let sc10 = compute_pick(&inp, &b, 10e6, "stage2-10MHz").expect("10 MHz");
         let (_, _, lo10, hi10) = &sc10.orbital_thermal[2];
         assert!(
-            (hi10.energy_multiplier_m - 11.49).abs() < 0.15
-                && (lo10.energy_multiplier_m - 21.37).abs() < 0.25,
+            (hi10.energy_multiplier_m - 11.29).abs() < 0.15
+                && (lo10.energy_multiplier_m - 21.26).abs() < 0.25,
             "10 MHz SS 125 C M: {:.2}..{:.2}",
             hi10.energy_multiplier_m,
             lo10.energy_multiplier_m

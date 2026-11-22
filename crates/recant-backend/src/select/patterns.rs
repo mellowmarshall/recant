@@ -1,0 +1,129 @@
+//! Expression pattern matchers and immediate classification for
+//! instruction selection ([`super::Sel`]).
+
+use recant_mir::ir::{BinOp, Expr, ShiftOp};
+
+/// An `ADDI` immediate for `v`, if it fits with its negation (`-32767..=32767`).
+pub(super) fn imm(v: u32) -> Option<i16> {
+    let s = v as i32;
+    match (-32767..=32767).contains(&s) {
+        true => Some(s as i16),
+        false => None,
+    }
+}
+
+/// Strip `0 ^` / `^ 0` wrappers (no variables dropped, exact 32-bit identity).
+pub(super) fn strip_xor_zero(mut e: &Expr) -> &Expr {
+    while let Expr::Bin(BinOp::Xor, a, b) = e {
+        if matches!(a.as_ref(), Expr::Lit(0)) {
+            e = b;
+        } else if matches!(b.as_ref(), Expr::Lit(0)) {
+            e = a;
+        } else {
+            break;
+        }
+    }
+    e
+}
+
+/// Strip outer `0 ^` / `^ 0` and `!!` wrappers (no variables dropped; `CSWAP`
+/// already tests `rc != 0`, matching `backend_struct`'s `not(not(rc))`).
+pub(super) fn unwrap_bool_cond(mut e: &Expr) -> &Expr {
+    loop {
+        e = strip_xor_zero(e);
+        if let Expr::Not(a) = e
+            && let Expr::Not(b) = a.as_ref()
+        {
+            e = b;
+            continue;
+        }
+        return e;
+    }
+}
+
+/// Does `e` always evaluate to 0 or 1 for every value of every variable
+/// (the same bound `recant_smt::backend_terms::term_max(t) <= 1` proves)?
+pub(super) fn is_bool(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(0 | 1) | Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => true,
+        Expr::Shift(ShiftOp::Right, _, k) => *k >= 31,
+        Expr::Bin(BinOp::And, a, b) => is_bool(a) || is_bool(b),
+        Expr::Bin(BinOp::Or | BinOp::Xor | BinOp::Mul, a, b) => is_bool(a) && is_bool(b),
+        _ => false,
+    }
+}
+
+/// Is `e` the negation `0 - b` of a boolean expression?
+pub(super) fn is_neg_bool(e: &Expr) -> bool {
+    matches!(e, Expr::Bin(BinOp::Sub, a, b) if matches!(a.as_ref(), Expr::Lit(0)) && is_bool(b))
+}
+
+/// Match `b ^ (c * (a ^ b))` (in any commutative order) with `is_bool(c)`:
+/// returns `(c, a, b)`.
+pub(super) fn match_select(e: &Expr) -> Option<(&Expr, &Expr, &Expr)> {
+    let Expr::Bin(BinOp::Xor, lhs, rhs) = e else {
+        return None;
+    };
+    for (b, mul) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
+        let Expr::Bin(BinOp::Mul, m1, m2) = mul else {
+            continue;
+        };
+        for (c, diff) in [(m1.as_ref(), m2.as_ref()), (m2.as_ref(), m1.as_ref())] {
+            if !is_bool(c) {
+                continue;
+            }
+            let Expr::Bin(BinOp::Xor, d1, d2) = diff else {
+                continue;
+            };
+            if d2.as_ref() == b {
+                return Some((c, d1.as_ref(), b));
+            }
+            if d1.as_ref() == b {
+                return Some((c, d2.as_ref(), b));
+            }
+        }
+    }
+    None
+}
+
+/// Match `c * x` or `x * c` where `is_bool(c)` and the unwrapped condition
+/// `sc = unwrap_bool_cond(c)` is not a literal: returns `(c, sc, strip_xor_zero(x))`.
+pub(super) fn match_bool_mul<'a>(
+    a: &'a Expr,
+    b: &'a Expr,
+) -> Option<(&'a Expr, &'a Expr, &'a Expr)> {
+    let pick = |cand: &'a Expr, other: &'a Expr| {
+        if is_bool(cand) {
+            let sc = unwrap_bool_cond(cand);
+            if !matches!(sc, Expr::Lit(_)) {
+                return Some((cand, sc, strip_xor_zero(other)));
+            }
+        }
+        None
+    };
+    pick(a, b).or_else(|| pick(b, a))
+}
+
+/// Match `k + x`, `x + k`, or `x - k` where `±k` fits [`imm`] and `x` is a
+/// non-trivial non-additive expression (not `Lit`, `Val`, `Add`, `Sub`, or
+/// `Mul`): returns `(x, signed_imm)` so [`super::Sel::fresh`] computes `x`
+/// directly into `t` and emits `ADDI t, signed_imm` in place.
+pub(super) fn match_const_offset(e: &Expr) -> Option<(&Expr, i16)> {
+    let non_add = |x: &Expr| {
+        !matches!(
+            x,
+            Expr::Lit(_) | Expr::Val(_) | Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, ..)
+        )
+    };
+    match e {
+        Expr::Bin(BinOp::Add, a, b) => match (a.as_ref(), b.as_ref()) {
+            (Expr::Lit(k), x) | (x, Expr::Lit(k)) if non_add(x) => imm(*k).map(|i| (x, i)),
+            _ => None,
+        },
+        Expr::Bin(BinOp::Sub, a, b) => match b.as_ref() {
+            Expr::Lit(k) if non_add(a) => imm(k.wrapping_neg()).map(|i| (a.as_ref(), i)),
+            _ => None,
+        },
+        _ => None,
+    }
+}

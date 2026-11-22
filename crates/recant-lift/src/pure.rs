@@ -61,12 +61,30 @@ pub(crate) fn fresh_update_op(e: &Expr) -> UpdateOp {
     }
 }
 
-/// Nesting depth of `e` (leaves have depth 0).
+/// Effective node count of `e` for `fold_pure` (`!!x` wrappers unwrap at zero
+/// cost in `recant-backend::select`, so `select` keeps its pre-`!!` size).
+fn pure_size(e: &Expr) -> usize {
+    match &e.kind {
+        ExprKind::Lit(_) | ExprKind::Var(_) => 1,
+        ExprKind::Not(a) => match &a.kind {
+            ExprKind::Not(x) => pure_size(x),
+            _ => 1 + pure_size(a),
+        },
+        ExprKind::Shift(_, a, _) => 1 + pure_size(a),
+        ExprKind::Bin(_, a, b) => 1 + pure_size(a) + pure_size(b),
+    }
+}
+
+/// Nesting depth of `e` (leaves have depth 0; `!!x` wrappers unwrap at zero cost).
 fn expr_depth(e: &Expr) -> usize {
     match &e.kind {
         ExprKind::Lit(_) | ExprKind::Var(_) => 0,
         ExprKind::Bin(_, a, b) => 1 + expr_depth(a).max(expr_depth(b)),
-        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => 1 + expr_depth(a),
+        ExprKind::Not(a) => match &a.kind {
+            ExprKind::Not(x) => expr_depth(x),
+            _ => 1 + expr_depth(a),
+        },
+        ExprKind::Shift(_, a, _) => 1 + expr_depth(a),
     }
 }
 
@@ -392,7 +410,7 @@ impl Walk<'_> {
                     *cached = Some(self.expr(inst, None)?);
                 }
                 let e = cached.as_ref().expect("populated above");
-                let sz = ops::size(e);
+                let sz = pure_size(e);
                 if sz > MAX_PURE_NODES
                     || expr_depth(e) > MAX_PURE_DEPTH
                     || !consumer_accepts_pure(&consumer.op, &inst.name, sz)
@@ -417,7 +435,7 @@ impl Walk<'_> {
                     *cached = Some(self.expr(inst, None)?);
                 }
                 let e = cached.as_ref().expect("populated above");
-                let sz = ops::size(e);
+                let sz = pure_size(e);
                 if sz > MAX_PURE_NODES
                     || expr_depth(e) > MAX_PURE_DEPTH
                     || !self.pure_leaves_safe(b, i, &inst.name, e)

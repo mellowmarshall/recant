@@ -52,7 +52,8 @@ pub(crate) fn whole_section(sc: &Scorecard, hi_eta: f64) -> String {
     }
     let mut o = String::new();
     o += "\n### 2b. Whole-Entry Profiles at Baseline A Inputs (Slice Capacity)\n\n";
-    o += "Each entry is lifted once at the stated slice capacity `N` (the longest Baseline A input, so no input is truncated or padded past its length) and run on **every** Baseline A input of that workload, in order; counts are summed over those inputs. Baseline A's `retired` count covers the same inputs plus harness work (calls, result emission), so it is an upper bound on the entry's true `N_CMOS` and the `M` below is an upper bound too.\n\n";
+    o += "Each entry is lifted once at the stated slice capacity `N` (the longest Baseline A input) and run on **every** Baseline A input of that workload, in order; a shorter input fills the slice with zero words past its length, which the program never reads. Counts are summed over those inputs, and every run (R-MIR and PISA-T) is checked to return the native result on each input.\n\n";
+    o += "In the second table, the first Baseline A row of an entry is the same algorithm on the same inputs: its `retired` count adds harness work (calls, result emission), so it bounds the entry's own `N_CMOS` from above and its `M` is an upper bound. A later row (e.g. `crc32_table`) is a different, faster CMOS program of the same function on the same inputs: its `M` compares the entry against that faster program (also counting its harness work), not against the entry's own `N_CMOS`.\n\n";
     o += "| Workload | Entry | Capacity | Baseline A Input Lengths (bytes) | R-MIR Total (fwd/unc/mem/ctrl/burn) | PISA-T Total (fwd/unc/mem/ctrl/burn) | Erasure Sites |\n";
     o += "| --- | --- | ---: | --- | --- | --- | ---: |\n";
     for (w, p) in &wholes {
@@ -80,13 +81,18 @@ pub(crate) fn whole_section(sc: &Scorecard, hi_eta: f64) -> String {
         );
     }
     o += &format!(
-        "\n| Entry | Baseline A Row (same inputs) | Whole-Workload `N_CMOS` | PISA-T Tier (vs whole) | PISA-T `M` (@{hi_eta}) | PISA-T `eta*` (all / data) |\n"
+        "\n| Entry | Baseline A Row (same inputs) | Reads As | Whole-Workload `N_CMOS` | PISA-T Tier (vs whole) | PISA-T `M` (@{hi_eta}) | PISA-T `eta*` (all / data) |\n"
     );
-    o += "| --- | --- | ---: | --- | --- | --- |\n";
+    o += "| --- | --- | --- | ---: | --- | --- | --- |\n";
     for (w, p) in &wholes {
-        for chk in &p.checks {
+        for (i, chk) in p.checks.iter().enumerate() {
+            let reads = if i == 0 {
+                "same algorithm: upper bound on own `N_CMOS`"
+            } else {
+                "faster CMOS program of the same function"
+            };
             o += &format!(
-                "| `{}` (cap {}) | `{}` | {} | {} | {} | {} / {} |\n",
+                "| `{}` (cap {}) | `{}` | {reads} | {} | {} | {} | {} / {} |\n",
                 short_func(&w.entry.name),
                 p.capacity,
                 chk.baseline_label,

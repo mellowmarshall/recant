@@ -146,11 +146,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("| `crc32::checksum` (cap 43) | `crc32` | 3201 |"),
+        md.contains("| `crc32::checksum` (cap 43) | `crc32` | same algorithm: upper bound on own `N_CMOS` | 3201 |"),
         "{md}"
     );
     assert!(
-        md.contains("| `crc32::checksum` (cap 43) | `crc32_table` | 643 |"),
+        md.contains("| `crc32::checksum` (cap 43) | `crc32_table` | faster CMOS program of the same function | 643 |"),
         "{md}"
     );
     assert!(

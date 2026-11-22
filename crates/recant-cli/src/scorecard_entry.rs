@@ -8,6 +8,7 @@ use crate::profile::Level;
 use crate::scorecard::{BuildCtx, level_report, profitability_of};
 use crate::scorecard_spec::{EntrySlice, WorkloadSpec, concise_reason};
 use crate::scorecard_types::{BaselineRow, EntryProfile, EntryStatus, WholeBaselineCheck};
+use recant_syntax::runs::Outcome;
 use std::collections::BTreeSet;
 
 /// Lift (and, for a slice entry, profile) `spec`'s top-level entry.
@@ -64,6 +65,14 @@ fn input_store(input: &[u8], capacity: u32) -> Vec<u32> {
     store
 }
 
+/// The word at store index `at` of a finished run's printed `outcome`.
+fn output_word(outcome: &str, at: usize) -> Option<u32> {
+    match recant_syntax::runs::outcome(outcome).ok()? {
+        Outcome::Ok(ws) => ws.get(at).copied(),
+        Outcome::Stop(_) => None,
+    }
+}
+
 /// Sum per-input levels into one; stopped if any input's run stopped.
 fn sum_levels<'a>(levels: impl Iterator<Item = &'a Level>) -> Level {
     let mut out = Level::default();
@@ -100,18 +109,34 @@ fn profile_whole(
     let mut rmir = Vec::new();
     let mut pisa = Vec::new();
     let mut sites = BTreeSet::new();
-    for input in es.inputs {
+    if es.outputs.len() != es.inputs.len() {
+        return Err(format!(
+            "whole entry `{name}`: one expected output per input"
+        ));
+    }
+    for (input, &want) in es.inputs.iter().zip(es.outputs) {
         let o = RunOpts {
             store: Some(input_store(input, cap)),
             ..ctx.run_opts.clone()
         };
         let (an, _) = analyze::analyze_lifted(ctx.ir_str, ctx.ir_text, sym, lifted, false, &o)
-            .map_err(|_| format!("analyze failed on whole entry `{name}` at cap {cap}"))?;
+            .map_err(|e| {
+                format!("analyze failed on whole entry `{name}` at cap {cap}: exit {e:?}")
+            })?;
         if !an.profile.rmir.finished() || !an.profile.pisa.finished() {
             return Err(format!(
                 "whole entry `{name}` at cap {cap} did not finish on a {}-byte input",
                 input.len()
             ));
+        }
+        for (level, l) in [("R-MIR", &an.profile.rmir), ("PISA-T", &an.profile.pisa)] {
+            let got = output_word(&l.outcome, lifted.outputs[0]);
+            if got != Some(want) {
+                return Err(format!(
+                    "whole entry `{name}` at cap {cap}: {level} returned {got:x?} on a {}-byte input, not the native {want:#x}",
+                    input.len()
+                ));
+            }
         }
         sites.extend(analyze::erasure_sites(&an).iter().map(|s| s.line));
         rmir.push(an.profile.rmir);
@@ -144,7 +169,7 @@ fn profile_whole(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scorecard_spec::{BASELINE_A_CRC32_INPUTS, BEACHHEAD};
+    use crate::scorecard_spec::{BASELINE_A_CRC32_INPUTS, BASELINE_A_CRC32_OUTPUTS, BEACHHEAD};
 
     #[test]
     fn crc32_entry_capacity_is_baseline_a_longest_input_and_inputs_match_firmware() {
@@ -155,12 +180,18 @@ mod tests {
             ),
             "Baseline A crc32 inputs drifted from scorecard_spec::BASELINE_A_CRC32_INPUTS"
         );
+        for (input, want) in BASELINE_A_CRC32_INPUTS.iter().zip(BASELINE_A_CRC32_OUTPUTS) {
+            assert_eq!(recant_workloads::crc32::checksum(input), want);
+        }
+        assert_eq!(output_word("[1, 2, 3] m [4]", 3), Some(4));
+        assert_eq!(output_word("stop SAssert", 0), None);
         let lens: Vec<usize> = BASELINE_A_CRC32_INPUTS.iter().map(|i| i.len()).collect();
         assert_eq!(lens, [9, 43]);
         let crc = BEACHHEAD.iter().find(|w| w.name == "crc32").expect("crc32");
         let es = crc.entry_slice.as_ref().expect("crc32 entry slice");
         assert_eq!(es.capacity(), 43);
         assert_eq!(es.param, "data.0");
+        assert_eq!(es.outputs, BASELINE_A_CRC32_OUTPUTS);
         let slice_entries = BEACHHEAD.iter().filter(|w| w.entry_slice.is_some()).count();
         assert_eq!(slice_entries, 1);
         assert_eq!(

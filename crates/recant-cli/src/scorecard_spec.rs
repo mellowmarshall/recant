@@ -41,10 +41,16 @@ pub(crate) struct EntrySlice {
     /// The slice's pointer parameter in the IR (e.g. `data.0`).
     pub(crate) param: &'static str,
     /// The exact inputs the Baseline A firmware feeds this entry, in order.
-    /// The capacity is the longest of them, so every input runs unpadded.
+    /// The capacity is the longest of them: a shorter input fills the slice
+    /// with zero words past its length, which the program never reads.
     pub(crate) inputs: &'static [&'static [u8]],
-    /// Baseline A rows over the same inputs whose `retired` counts bound the
-    /// whole-entry `N_CMOS` from above (they add harness work).
+    /// The native entry's result on each input, in order; every profiled
+    /// run (R-MIR and PISA-T) must return it.
+    pub(crate) outputs: &'static [u32],
+    /// Baseline A rows over the same inputs that PISA-T is checked against.
+    /// The first is the same algorithm (its `retired` count bounds the
+    /// entry's own `N_CMOS` from above: it adds harness work); later rows
+    /// are other CMOS programs of the same function on the same inputs.
     pub(crate) whole_baseline_rows: &'static [&'static str],
 }
 
@@ -71,6 +77,10 @@ pub(crate) struct WorkloadSpec {
 /// test pins the two copies equal).
 pub(crate) const BASELINE_A_CRC32_INPUTS: [&[u8]; 2] =
     [b"123456789", b"The quick brown fox jumps over the lazy dog"];
+
+/// `crc32::checksum` of each [`BASELINE_A_CRC32_INPUTS`] item (a test pins
+/// them to the native function).
+pub(crate) const BASELINE_A_CRC32_OUTPUTS: [u32; 2] = [0xCBF4_3926, 0x414F_A339];
 
 /// Single-source target for `pid::PidQ15::step` shared by the workload entry
 /// and its profiled kernel row.
@@ -159,6 +169,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         entry_slice: Some(EntrySlice {
             param: "data.0",
             inputs: &BASELINE_A_CRC32_INPUTS,
+            outputs: &BASELINE_A_CRC32_OUTPUTS,
             whole_baseline_rows: &["crc32", "crc32_table"],
         }),
         kernels: &[

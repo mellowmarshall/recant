@@ -99,6 +99,8 @@ pub mod bank_report_md;
 pub mod bank_settle;
 pub mod bank_sim;
 pub mod bank_slow;
+pub mod bank_slow_block;
+pub mod bank_slow_block_seg;
 pub mod bank_slow_cost;
 pub mod bank_slow_run;
 pub mod bank_slow_segment;

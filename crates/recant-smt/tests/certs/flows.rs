@@ -789,4 +789,82 @@ fn leaf_and_calling_main_stack_prologues_are_enforced() {
         err.contains("want [\"main-end\"]"),
         "unexpected refusal: {err}"
     );
+
+    // 3. `uncall` in `main` counts as a call (keeps `main-start` and `main-end`),
+    // while a spilled leaf `main` with a loop omits both.
+    let (uncall_mem_m, uncall_mem_p) = compile_src(
+        "x\nprocedure helper\n  x <=> m[0]\nprocedure main\n  uncall helper\n",
+        1,
+    );
+    check_ok(&uncall_mem_m, &uncall_mem_p).expect("uncall memory main passes");
+    assert!(
+        uncall_mem_p
+            .flows
+            .iter()
+            .any(|f| f.inst.flow == "main-start")
+    );
+    assert!(uncall_mem_p.flows.iter().any(|f| f.inst.flow == "main-end"));
+
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let spilled_loop_src = format!(
+        "{}\n\nprocedure main\n  from v0 == 0 do\n    v0 += 1;\n    v29 += 1\n  loop skip until v0 == 3\n",
+        vars.join(" ")
+    );
+    let (sl_m, sl_p) = compile_src(&spilled_loop_src, 0);
+    assert!(sl_p.layout.is_spilled() && sl_p.layout.stack_start() > 0);
+    check_ok(&sl_m, &sl_p).expect("spilled leaf loop main passes");
+    assert!(
+        !sl_p
+            .flows
+            .iter()
+            .any(|f| f.inst.flow == "main-start" || f.inst.flow == "main-end")
+    );
+    assert!(sl_p.flows.iter().any(|f| f.inst.flow == "main-halt"));
+}
+
+/// Z3 regression for #689: spilled leaf `main` (with a loop) and `uncall` in
+/// `main` (memory-backed and spilled) prove forward, backward, and inverse
+/// simulation certificates.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn spilled_leaf_and_uncall_main_simulation_certificates_prove() {
+    use recant_backend::compile_mem;
+    use recant_smt::sim_backend::{backend, backend_back, backend_backward};
+
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let vars_line = vars.join(" ");
+    let cases = [
+        (
+            "spilled leaf loop",
+            format!(
+                "{vars_line}\n\nprocedure main\n  from v0 == 0 do\n    v0 += 1;\n    v29 += 1\n  loop skip until v0 == 3\n"
+            ),
+            0u32,
+        ),
+        (
+            "uncall memory main",
+            "x\nprocedure helper\n  x <=> m[0]\nprocedure main\n  uncall helper\n".to_string(),
+            1u32,
+        ),
+        (
+            "uncall spilled main",
+            format!(
+                "{vars_line}\n\nprocedure helper\n  v29 += 1\nprocedure main\n  uncall helper\n"
+            ),
+            0u32,
+        ),
+    ];
+    let mut certs = Vec::new();
+    for (name, src, msize) in &cases {
+        let p = recant_syntax::parse(src).expect("parses");
+        let m = lower(&p).expect("lowers");
+        let c = wf::check(&m).expect("checked");
+        let comp = compile_mem(&c, *msize).expect("compiles");
+        check(&c, &comp).unwrap_or_else(|e| panic!("{name}: {e}"));
+        certs.push(backend(&c, &comp, &format!("{name} fwd")).expect("fwd cert"));
+        certs.push(backend_back(&c, &comp, &format!("{name} inv")).expect("inv cert"));
+        certs.push(backend_backward(&c, &comp, &format!("{name} bwd")).expect("bwd cert"));
+    }
+    let n = prove_all("leaf-and-uncall-main", &certs, &|_, _| String::new());
+    assert_eq!(n, certs.len());
 }

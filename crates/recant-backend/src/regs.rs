@@ -23,9 +23,11 @@
 //! pool that [`crate::spill::assign`] gives temporaries and loaded variables,
 //! and r29 is the address register of the spill moves (and nothing else). The
 //! remaining n − k variables live in the frame, data words B + 1 ..= B + n − k
-//! in ascending index order; the temporary slots follow them. `main` moves the stack
-//! pointer past the frame at its start (`ADDI r30, B + F`) and back before
-//! its `HALT`, so the stack is above the frame and as deep as without one.
+//! in ascending index order; the temporary slots follow them. When `main` calls
+//! a procedure, `main` moves the stack pointer past the frame at its start
+//! (`ADDI r30, B + F`) and back before its `HALT`, so the stack is above the
+//! frame and as deep as without one; a leaf `main` omits both instructions and
+//! ends with `HALT` alone (#689).
 //!
 //! **The program's data memory** ([`Layout::with_memory`]): B is `msize`,
 //! a compile parameter, and the module's memory statements address words
@@ -75,15 +77,16 @@ pub const LINK_WORDS: u32 = 1;
 pub const POOL: u32 = 6;
 /// The most variables a spilled layout keeps in registers.
 pub const MAX_RESIDENT: usize = (LAST_FREE - 2 - POOL) as usize;
-/// The most frame words: `main`'s `ADDI r30, F` takes a signed 16-bit
-/// immediate.
+/// The most frame words: a calling `main`'s `ADDI r30, F` takes a signed
+/// 16-bit immediate (enforced uniformly for leaf `main` as well).
 pub const MAX_FRAME: u32 = i16::MAX as u32;
 /// The most store variables that compile.
 pub const MAX_VARS: usize = MAX_RESIDENT + MAX_FRAME as usize;
 
-/// The most data words of the program's memory and the frame together:
-/// `main`'s `ADDI r30, msize + F` takes a signed 16-bit immediate, and so
-/// does the spill moves' `XORI r29` (zero-extended, so it fits too).
+/// The most data words of the program's memory and the frame together: a
+/// calling `main`'s `ADDI r30, msize + F` takes a signed 16-bit immediate,
+/// and so does the spill moves' `XORI r29` (zero-extended, so it fits too;
+/// enforced uniformly for leaf `main` as well).
 pub const MAX_BASE: u32 = i16::MAX as u32;
 
 /// Where a store variable lives between statements.
@@ -383,7 +386,7 @@ impl fmt::Display for Layout {
             ));
         }
         parts.push(format!(
-            "condition register r{c}, pool r{}..r{}, address register r{LAST_FREE}, r30 stack pointer (past the frame in main), r31 link",
+            "condition register r{c}, pool r{}..r{}, address register r{LAST_FREE}, r30 stack pointer (past the frame in main when main calls), r31 link",
             c + 1,
             LAST_FREE - 1
         ));

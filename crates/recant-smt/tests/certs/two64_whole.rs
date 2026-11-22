@@ -5,14 +5,18 @@
 //! (`cert_split::Parts::by_cases`, `cert::invert_cases`), each within the
 //! attempt limit, where each is undecided as one query.
 //!
-//! **By parts is the only supported way to prove them** (#675): a caller
-//! that gives these certificates to `cert::prove` as one query gets
-//! `Unknown`, not a proof. The entry for them is `support::prove` /
-//! `support::prove_cases`, which proves each claim in `BY_PARTS` by its
-//! parts (`cert_split::prove_by_cases_first_in`). Each part is a clause of
-//! the claim (Tier 1 below), so the parts prove the same claim, and no
-//! solver assumption changes. A Tier 1 test makes sure all four claims
-//! stay in `BY_PARTS`.
+//! **By parts is the only supported way to prove them at the attempt limit**
+//! (#675): a caller that gives these certificates to `cert::prove` as one
+//! query at `ATTEMPT_RLIMIT` (100,000,000) gets `Unknown`, not a proof. The
+//! known exception is `tests/backend_audit/main.rs`, which proves the `lift`
+//! certificates as one query via `cert::prove_in` at `LONG_RLIMIT`
+//! (2,000,000,000; recorded in `certs.lock` as `proved @2000000000`, matching
+//! the 535,672,558 abstract-form rlimit below). The standard entry for them
+//! is `support::prove` / `support::prove_cases`, which proves each claim in
+//! `BY_PARTS` by its parts (`cert_split::prove_by_cases_first_in`). Each part
+//! is a clause of the claim (Tier 1 below), so the parts prove the same
+//! claim, and no solver assumption changes. A Tier 1 test makes sure all four
+//! claims stay in `BY_PARTS`.
 //!
 //! - **The parts are the claim** (Tier 1, no solver): each part runs on
 //!   the merged query's own script, and the parts' clauses, read by the
@@ -323,12 +327,14 @@ fn the_whole_runs_are_proved_by_parts() {
 /// (`BY_PARTS`, #675). Measured with Z3 5.3.3 on the `lift` query (#675):
 /// - since #672, both forms are `unknown` at rlimit 100,000,000 on 10 of
 ///   10 seeds (`smt.random_seed`, `sat.random_seed` 0 to 9), and also at
-///   400,000,000 (the abstract form spends the 300 s hang limit first);
-///   at 1,000,000,000 with no hang limit, the abstract form proves at
-///   rlimit 535,672,558 (757 s, 9,429,626 conflicts), so the claim is
-///   decidable as one query but only above 5 times the attempt limit,
-///   and the exact form is still `unknown` (412 s, 813,457 conflicts on
-///   20,156 SAT variables);
+///   400,000,000 (the abstract form hits the 300 s measurement wall-clock
+///   cap first, distinct from `solver::HANG_SECS = 1800`);
+///   at 1,000,000,000 with no wall-clock cap, the abstract form proves at
+///   rlimit 535,672,558 (757 s, 9,429,626 conflicts) — matching
+///   `tests/backend_audit/main.rs` proving both copies as one query at
+///   `LONG_RLIMIT` (2,000,000,000) — so the claim is decidable as one query
+///   only above 5 times the attempt limit, and the exact form is still
+///   `unknown` (412 s, 813,457 conflicts on 20,156 SAT variables);
 /// - before #672, the abstract form proved at rlimit 64,980,215 on the
 ///   default seed, but only on 5 of 10 seeds (64,980,215 to 87,151,101,
 ///   others `unknown` at the limit). Its single-query proof was on the

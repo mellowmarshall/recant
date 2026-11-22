@@ -61,7 +61,7 @@ pub const BY_PARTS: &[(&str, Claim, &str)] = &[
     (
         "kernels::quant::saturating_rounding_doubling_high_mul",
         Claim::Lift,
-        "the two-word product (#496, #675): as one query it is undecided at the attempt limit in both forms on 10 of 10 Z3 seeds since #672 (before it, the abstract form proved on 5 of 10 seeds, at rlimit 64,980,215 to 87,151,101); its 23 parts prove in their exact form (108,317 in all, the most rlimit 32,311,209 on its lemmas)",
+        "the two-word product (#496, #675): as one query it is undecided at the attempt limit in both forms on 10 of 10 Z3 seeds since #672 (before it, the abstract form proved on 5 of 10 seeds, at rlimit 64,980,215 to 87,151,101; `backend_audit` still proves it as one query at `LONG_RLIMIT` 2B); its 23 parts prove in their exact form (the parts 108,317 in all, excluding lemmas; largest check 32,311,209 on a lemma)",
     ),
     (
         "kernels::refused_wide",
@@ -71,7 +71,7 @@ pub const BY_PARTS: &[(&str, Claim, &str)] = &[
     (
         "lifted kernels::quant::saturating_rounding_doubling_high_mul",
         Claim::Invert,
-        "the two-word product (#496): undecided as one query (also after 20 min at the long limit) and by its 110 parts (8 undecided in both forms); each of its 440 parts in the 4 cases of the two first branches proves in its exact form (the most 18,922,040)",
+        "the two-word product (#496, #675): undecided as one query at the attempt limit (and after 20 min at the long limit before #672); since #672 each of its 168 parts (42 × 4 cases of the two first branches) proves in its exact form (largest case rlimit 5,034)",
     ),
     (
         "lifted kernels::refused_wide",

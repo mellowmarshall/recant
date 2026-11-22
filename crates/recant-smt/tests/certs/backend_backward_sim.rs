@@ -85,9 +85,11 @@ fn every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma() {
     // memory (68, 11, 80). #444 stops the 20 and 9 branch pair path ends
     // whose cases do not cover every machine (`backend_flow_back`) and the
     // 2 spans of `a += b + c` in a module that never parks, whose backward
-    // stop comes after a write (the stop machine with the moved homes)
+    // stop comes after a write (the stop machine with the moved homes).
+    // #689 omits `main-start` and `main-end` on leaf `main` (3 leaf memory
+    // programs × 2 omitted link stretches: 68 -> 62).
     assert_eq!((words.taken, words.guarded, words.stopped), (259, 0, 20));
-    assert_eq!((memory.taken, memory.guarded, memory.stopped), (68, 0, 91));
+    assert_eq!((memory.taken, memory.guarded, memory.stopped), (62, 0, 91));
 }
 
 /// Each is built, twice to the same text, in `QF_ABV`; `array_reverse.rc`

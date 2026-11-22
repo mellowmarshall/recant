@@ -1382,7 +1382,8 @@ R-MIR takes, or a `TCome` where a conditional entry asserts falsely; the
 landing's head code must clear the condition the tail computed. The begin
 block must start after its entry code (`entry-save` exactly when the
 code calls, with `regs::LINK_WORDS`; `main-start` with
-`Layout::stack_start`), each call must be a `call`, `call-up` or
+`Layout::stack_start` when `main` calls and `stack_start > 0`, else nothing
+at 0, #689), each call must be a `call`, `call-up` or
 `call-down` of the R-MIR callee,
 and each ending tail the code's exit. No piece may be left over. Each
 placed pair rests on a lemma (`backend_rules::flow_lemma`, claim

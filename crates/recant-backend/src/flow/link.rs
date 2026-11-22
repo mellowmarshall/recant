@@ -122,8 +122,8 @@ impl<'a> ProcCode<'a> {
         let (lk, sp) = (link(), stack());
         match head {
             Link::Ends(_) if self.target == Target::Main => {
-                // the stack starts past the frame (regs)
-                if self.layout.stack_start() > 0 {
+                // the stack starts past the frame (regs), only needed when main calls
+                if self.layout.stack_start() > 0 && self.calls() {
                     let f = self.layout.stack_start();
                     self.flow(FlowInst::of("main-start", vec![sp], vec![], f), 0)?;
                 }
@@ -172,9 +172,9 @@ impl<'a> ProcCode<'a> {
         match tail {
             Link::Ends(_) if self.target == Target::Main => {
                 let exit = vec![Target::Main.exit()];
-                let f = match self.layout.stack_start() {
-                    0 => FlowInst::of("main-halt", vec![], exit, 0),
-                    f => FlowInst::of("main-end", vec![sp], exit, f),
+                let f = match (self.calls(), self.layout.stack_start()) {
+                    (true, f) if f > 0 => FlowInst::of("main-end", vec![sp], exit, f),
+                    _ => FlowInst::of("main-halt", vec![], exit, 0),
                 };
                 self.flow(f, 0)?;
             }

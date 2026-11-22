@@ -403,7 +403,7 @@ fn lifted_tier_runs_under_the_contract() {
     };
     assert_eq!(at("kernels::crc32_byte #0"), (472, 59));
     assert_eq!(at("suite::checksum::crc32c_byte #0"), (356, 59));
-    assert_eq!(at("suite::bits::rev #0"), (1709, 333));
+    assert_eq!(at("suite::bits::rev #0"), (1707, 333));
     assert_eq!(at("suite::arith::fix16_sadd #0"), (109, 87));
     assert_eq!(at("suite::checksum::fletcher16_byte #0"), (132, 132));
 }

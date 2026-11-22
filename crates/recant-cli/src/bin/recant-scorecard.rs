@@ -4,8 +4,9 @@
 //! Usage:
 //!   recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--json] [--out FILE]
 
-use recant_cli::scorecard::{self, ScorecardOpts};
+use recant_cli::scorecard;
 use recant_cli::scorecard_md;
+use recant_cli::scorecard_types::ScorecardOpts;
 use recant_energy::{DEFAULT_PATH, default_set, parse};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

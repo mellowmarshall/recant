@@ -59,27 +59,35 @@ pub(super) fn sample_real_programs() -> Vec<Real> {
 }
 
 pub(super) fn check_suite_queries(all: &[&Accepted], full: bool) {
-    // one algorithm at a time: the unrolled ones' queries are tens of MB
-    let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
-    let (mut free_claims, mut large, mut structural) = (0, Vec::new(), 0);
-    for &x in all {
+    let per = recant_smt::cert_par::each(all, |&x| {
         let which = if routine(x) { Which::All } else { Which::Lift };
-        if which == Which::Lift {
-            large.push(x.algo.path);
-        }
+        let large = (which == Which::Lift).then_some(x.algo.path);
         let (a, l, g) = claims(&[x], which);
-        (n, looped, big) = (n + a.len(), looped + l, big + g);
-        if x.lifted.headers.is_empty() {
-            // the backend claim has no whole-run form here (the audit run's)
-            free_claims += a.len() - usize::from(which == Which::All);
-            // the lift claim of a program with no loop at all: the
-            // structural form only (#178; the whole run is the audit's)
-            structural += usize::from(x.lifted.unrolled.is_empty());
-        }
-        wholes += a.iter().filter(|c| c.whole.is_some()).count();
+        let free = if x.lifted.headers.is_empty() {
+            a.len() - usize::from(which == Which::All)
+        } else {
+            0
+        };
+        let structural = usize::from(x.lifted.headers.is_empty() && x.lifted.unrolled.is_empty());
+        let wholes = a.iter().filter(|c| c.whole.is_some()).count();
+        let n = a.len();
         let first = digest(&a);
         drop(a);
         assert_eq!(first, digest(&claims(&[x], which).0), "{}", x.algo.path);
+        (n, l, g, wholes, free, structural, large)
+    });
+    let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
+    let (mut free_claims, mut large, mut structural) = (0, Vec::new(), 0);
+    for (pn, pl, pg, pw, pf, ps, plg) in per {
+        n += pn;
+        looped += pl;
+        big += pg;
+        wholes += pw;
+        free_claims += pf;
+        structural += ps;
+        if let Some(path) = plg {
+            large.push(path);
+        }
     }
     if full {
         large.sort_unstable();

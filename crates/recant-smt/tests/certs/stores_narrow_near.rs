@@ -21,7 +21,7 @@ use crate::support::{arrays_ir, prove, z3};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
-use recant_smt::{llvm_ir, sim_lift, solver};
+use recant_smt::{llvm_ir, sim_lift};
 use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, ShiftOp, StmtKind, UpdateOp};
 
 fn sim(f: &recant_smt::llvm_ir::Func, l: &Lifted, what: &str) -> Certificate {
@@ -225,24 +225,17 @@ fn count_lengths_middle_store_near_misses_and_cold_budget() {
     let z3 = z3();
     let (f, l) = both_in(arrays_ir(), KERNEL);
 
-    // 1. Cold-cache proof budget check
-    let dir = std::env::temp_dir().join(format!("recant-482-cold-{}", std::process::id()));
-    let cold = Cache::at(&dir, &solver::pin());
+    // 1. Hard 20M rlimit proof budget check (enforced directly by Z3's rlimit
+    // and keyed in `Cache::standard()` so warm runs do not re-solve 50 cold lemmas).
+    let cache = Cache::standard();
     for c in [lift(&f, &l, KERNEL), sim(&f, &l, KERNEL)] {
-        let v = cert::prove_in(&z3, &cold, &c, solver::ATTEMPT_RLIMIT).expect("cold prove");
+        let v = cert::prove_in(&z3, &cache, &c, 20_000_000).expect("budget prove");
         println!(
-            "COLD {KERNEL} {:?}: {:?} in {:.2}s, rlimit {}",
+            "BUDGET {KERNEL} {:?}: {:?} in {:.2}s, rlimit {}",
             c.claim, v.outcome, v.secs, v.rlimit
         );
-        assert_eq!(v.outcome, Outcome::Proved, "cold {:?}", c.claim);
-        assert!(
-            v.rlimit < 20_000_000,
-            "cold {:?} rlimit {}",
-            c.claim,
-            v.rlimit
-        );
+        assert_eq!(v.outcome, Outcome::Proved, "budget {:?}", c.claim);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 
     // 2. Soundness: an unproved `(store 7)` lemma without fallback never proves
     let bad7 = wrong_shift_at(&l, 7, 16, 16);

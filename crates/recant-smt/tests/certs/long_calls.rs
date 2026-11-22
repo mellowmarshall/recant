@@ -173,7 +173,7 @@ fn long_call_and_real_far_certificates_are_proved() {
 /// alone. Opt-in (the solver suite skips `opt_in_`), as it raised the
 /// suite's peak on MSIGaming.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
+#[ignore = "audit: 10 MB long-calls backward form (0.3 GB peak)"]
 fn opt_in_the_long_calls_prove_the_backward_form() {
     let (m, c) = long_calls();
     let checked = wf::check(&m).expect("checked");
@@ -286,7 +286,7 @@ fn tier2_near_misses_of_long_calls_are_refused() {
         Ok(_) => panic!("{what}: passed"),
         Err(e) => println!("refused: {what}: {e}"),
     };
-    let mut misses = 0;
+    let mut cases: Vec<(String, Compiled)> = Vec::new();
     for name in ["call-up", "call-down"] {
         let i = c
             .flows
@@ -312,8 +312,7 @@ fn tier2_near_misses_of_long_calls_are_refused() {
         for (what, edit) in edits {
             let mut p = c.clone();
             edit(&mut p);
-            refused(&p, &format!("{name}: {what}"));
-            misses += 1;
+            cases.push((format!("{name}: {what}"), p));
         }
         let pl = placed(&m, &c, name);
         let lines = pl
@@ -327,14 +326,12 @@ fn tier2_near_misses_of_long_calls_are_refused() {
         for j in (0..lines.len()).filter(|j| *j != site) {
             for by in [-1, 1] {
                 let at = pl.at[0] as usize + j;
-                refused(
-                    &addi_moved(&c, at, by),
-                    &format!("{name}: word {j} by {by}"),
-                );
-                misses += 1;
+                cases.push((format!("{name}: word {j} by {by}"), addi_moved(&c, at, by)));
             }
         }
     }
+    recant_smt::cert_par::each(&cases, |(what, p)| refused(p, what));
+    let misses = cases.len();
     println!("{misses} near misses refused");
     assert!(misses >= 2 * (4 + 2 * 5));
 }

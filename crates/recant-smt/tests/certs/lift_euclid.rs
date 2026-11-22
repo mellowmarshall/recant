@@ -316,7 +316,7 @@ fn a_wrong_euclid_level_fails_its_own_facts() {
 /// `a_wrong_euclid_level_fails_its_own_facts` shows the same levels are
 /// not proved by their steps (the top refuted).
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
+#[ignore = "audit: 45-entry Euclid fallback counterexample (~3 min cold on 1 thread)"]
 fn opt_in_a_bound_one_too_small_falls_back_and_is_refuted() {
     let (f, u) = fixture();
     let c = steps_with(&f, &u, &levels(TIMES - 1), whole(&f, &u.block, TIMES - 1));

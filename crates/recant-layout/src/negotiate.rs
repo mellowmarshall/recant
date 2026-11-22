@@ -256,7 +256,7 @@ impl Negotiation<'_> {
             n: self,
             i,
             sites,
-            opts: &opts,
+            ways: Vec::new(),
             spine: 0,
             own: Board::default(),
             chosen: Vec::new(),
@@ -266,6 +266,15 @@ impl Negotiation<'_> {
         };
         for (_, _, y) in spines {
             walk.spine = y;
+            walk.ways = opts
+                .iter()
+                .map(|site_opts| {
+                    let mut w: Vec<&Opt> = site_opts.iter().collect();
+                    w.sort_by_key(|o| (o.cost, o.y != y, o.shapes.m1.h()));
+                    w.truncate(BREADTH);
+                    w
+                })
+                .collect();
             walk.access(0, 0);
             if walk.best.as_ref().is_some_and(|b| b.0 == 0) {
                 break;
@@ -285,7 +294,7 @@ struct Walk<'a, 'b> {
     n: &'a Negotiation<'b>,
     i: usize,
     sites: &'a [Site],
-    opts: &'a [Vec<Opt>],
+    ways: Vec<Vec<&'a Opt>>,
     spine: i64,
     own: Board,
     chosen: Vec<(Site, Side, AccessShapes)>,
@@ -309,10 +318,10 @@ impl Walk<'_, '_> {
         if j == self.sites.len() {
             return self.finish(paid);
         }
-        let (models, i, spine) = (self.n.models, self.i, self.spine);
-        let mut ways: Vec<&Opt> = self.opts[j].iter().collect();
-        ways.sort_by_key(|o| (o.cost, o.y != spine, o.shapes.m1.h()));
-        for o in ways.into_iter().take(BREADTH) {
+        let (models, i) = (self.n.models, self.i);
+        let len = self.ways[j].len();
+        for idx in 0..len {
+            let o = self.ways[j][idx];
             self.tries += 1;
             if paid + o.cost >= self.bound() || !self.own.fits_access(models, i, &o.shapes) {
                 continue;
@@ -376,10 +385,8 @@ impl Walk<'_, '_> {
             let mut found: Option<(u64, i64, Rect, Bridge)> = None;
             for bx in cands {
                 self.tries += 1;
-                let mut with = xs.clone();
-                with.push(bx);
-                let seg = t.track_segment(y, &with);
-                let v2 = vec![Rect::square(bx, y, r.v2_w), Rect::square(bx, spine, r.v2_w)];
+                let seg = t.track_segment(y, &[lo.min(bx), hi.max(bx)]);
+                let v2 = [Rect::square(bx, y, r.v2_w), Rect::square(bx, spine, r.v2_w)];
                 let (y0, y1) = (y.min(spine), y.max(spine));
                 let m3 = Rect::new(bx - r.m3_w / 2, y0 - ext, bx + r.m3_w / 2, y1 + ext);
                 let shapes = [
@@ -392,7 +399,15 @@ impl Walk<'_, '_> {
                 if let Some(c) = self.place(&shapes) {
                     self.own.undo(&m);
                     if found.as_ref().is_none_or(|f| c < f.0) {
-                        found = Some((c, bx, seg, Bridge { m3, v2 }));
+                        found = Some((
+                            c,
+                            bx,
+                            seg,
+                            Bridge {
+                                m3,
+                                v2: v2.to_vec(),
+                            },
+                        ));
                         if c == 0 {
                             break;
                         }

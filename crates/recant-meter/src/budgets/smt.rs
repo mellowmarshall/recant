@@ -228,10 +228,10 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Emu, 150_000_000),
             (Interp, 8_500_000),
             (Egraph, 840_000),
-            (Parse, 44_000),
+            (Parse, 16_000),
             (Compile, 15_000_000),
-            (Lift, 6_000),
-            (LiftIr, 1_300_000),
+            (Lift, 2_200),
+            (LiftIr, 460_000),
         ],
     ),
     (
@@ -243,26 +243,6 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Compile, 17_000_000),
             (Lift, 2_000),
             (LiftIr, 420_000),
-        ],
-    ),
-    (
-        "tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build",
-        &[
-            (Query, 240_000_000),
-            (Compile, 380_000),
-            (Lift, 3_800),
-            (LiftIr, 89_000),
-            (SmtIr, 89_000),
-        ],
-    ),
-    (
-        "tier2_the_largest_programs_backend_queries_are_the_same_on_every_build",
-        &[
-            (Query, 360_000_000),
-            (Compile, 380_000),
-            (Lift, 3_800),
-            (LiftIr, 89_000),
-            (SmtIr, 89_000),
         ],
     ),
     (

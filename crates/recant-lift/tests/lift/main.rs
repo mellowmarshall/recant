@@ -1,0 +1,99 @@
+//! Consolidated integration tests for `recant-lift`.
+
+extern crate alloc;
+
+#[path = "../support/mod.rs"]
+mod support;
+use support::ir;
+
+#[path = "../support/aimed_decl_ir.rs"]
+mod aimed_decl_ir;
+#[path = "../support/aimed_ir.rs"]
+mod aimed_ir;
+#[path = "../support/aimed_meta_di_ir.rs"]
+mod aimed_meta_di_ir;
+#[path = "../support/aimed_meta_ir.rs"]
+mod aimed_meta_ir;
+#[path = "../support/aimed_meta_nodes_ir.rs"]
+mod aimed_meta_nodes_ir;
+#[path = "../support/beachhead_12_ir.rs"]
+mod beachhead_12_ir;
+#[path = "../support/edit.rs"]
+mod edit;
+#[path = "../support/grammar_ir.rs"]
+mod grammar_ir;
+#[path = "../support/locals_ir.rs"]
+mod locals_ir;
+#[path = "../support/locals_mutants.rs"]
+mod locals_mutants;
+#[path = "../support/low64_ir.rs"]
+mod low64_ir;
+#[path = "../support/names_ir.rs"]
+mod names_ir;
+#[path = "../support/passes.rs"]
+mod passes;
+#[path = "../support/phi_order_ir.rs"]
+mod phi_order_ir;
+#[path = "../support/pid_fft_ir.rs"]
+mod pid_fft_ir;
+#[path = "../support/pid_step_ir.rs"]
+mod pid_step_ir;
+#[path = "../support/rules_ir.rs"]
+mod rules_ir;
+#[path = "../support/shift_loop.rs"]
+mod shift_loop;
+#[path = "../support/stores_ir.rs"]
+mod stores_ir;
+#[path = "../support/suite.rs"]
+mod suite;
+#[path = "../support/suite_vectors.rs"]
+mod suite_vectors;
+#[path = "../support/tables_ir.rs"]
+mod tables_ir;
+#[path = "../support/target32_ir.rs"]
+mod target32_ir;
+#[path = "../support/text_ir.rs"]
+mod text_ir;
+#[path = "../support/token_ir.rs"]
+mod token_ir;
+#[allow(dead_code)] // the checker's refusals serve recant-smt
+#[path = "../support/two64_div_ir.rs"]
+mod two64_div_ir;
+#[allow(dead_code)] // the checker's refusals serve recant-smt
+#[path = "../support/two64_ir.rs"]
+mod two64_ir;
+#[path = "../support/xcorr_ir.rs"]
+mod xcorr_ir;
+
+mod arrays;
+mod beachhead_12;
+mod default_target;
+mod divisions;
+#[path = "gaps.rs"]
+mod gaps_tests;
+mod grammar;
+mod kernels;
+mod llvm_as;
+mod locals;
+mod low64;
+mod lowerings;
+mod names;
+mod pid_fft;
+mod pid_step;
+mod pure_fold;
+mod refused;
+mod shifts;
+mod slices;
+mod slices_ptr;
+mod stores;
+mod suite_tests;
+mod tables;
+mod target32;
+mod target32_machines;
+mod trips;
+mod trips_odd;
+mod trips_rem;
+mod two64;
+mod two64_div;
+mod two64_mul;
+mod xcorr_fft_len;

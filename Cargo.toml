@@ -49,3 +49,13 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.recant-layout]
 opt-level = 3
+[profile.dev.package.recant-syntax]
+opt-level = 3
+[profile.dev.package.recant-core-model]
+opt-level = 3
+[profile.dev.package.recant-sim]
+opt-level = 3
+[profile.dev.package.recant-engine]
+opt-level = 3
+[profile.dev.package.recant-spice]
+opt-level = 2

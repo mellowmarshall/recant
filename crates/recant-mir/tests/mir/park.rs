@@ -1,0 +1,364 @@
+//! The park-flag check (`recant_mir::park`, #350) on real programs.
+//!
+//! - Every example of spec/lang/examples is accepted, but the three of
+//!   examples/memory written to stop with `SParked`, each rejected with
+//!   the code of its mistake; every run line of an accepted example
+//!   runs without `SParked`, forward and backward.
+//! - The fixtures of tests/park: a line whose comment starts with a code
+//!   (`// R-CHG-001 ...`) must get that diagnostic, on that line, and no
+//!   other line any; a fixture with no such line is accepted and its run
+//!   lines give their results, forward and back.
+//! - Generated programs with park, wake and burn: for each one the check
+//!   accepts, no run stops with `SParked`, forward or backward, from
+//!   random stores.
+//! - On every accepted program (examples, fixtures, generated ones) the
+//!   backward walks, on which the `uncall` summaries rest, find no fault
+//!   (`park::mirror`); and summaries that settled are a fixed point (one
+//!   more `park::round` keeps them). Generated programs whose summaries do
+//!   not settle are refused with `call-flags`.
+
+use crate::support;
+
+use recant_mir::interp::{Stop, run};
+use recant_mir::ir::Dir;
+use recant_mir::lower::lower_mapped;
+use recant_mir::park;
+use recant_mir::wf;
+use recant_syntax::diag::Code;
+use recant_syntax::runs::{Outcome, runs};
+use recant_syntax::span::Lines;
+use std::path::PathBuf;
+use support::{Case, all_examples, memory_programs, outcome, park_programs, programs};
+
+/// The examples written to stop with `SParked`, and the codes of each
+/// one's mistakes (park_stops.rc also never wakes the variable it parks).
+const REJECTED: &[(&str, &[Code])] = &[
+    ("park_cross.rc", &[Code::WakeMode]),
+    ("park_stops.rc", &[Code::EndParked, Code::ParkedAccess]),
+    ("parked_bounds.rc", &[Code::JoinFlags]),
+];
+
+/// The diagnostics of `src` as `(line, code)`, in source order.
+fn diagnosed(name: &str, src: &str) -> Vec<(usize, Code)> {
+    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    let (m, map) = lower_mapped(&p).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    let c = wf::check(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let lines = Lines::new(src);
+    park::diagnostics(&c, &map)
+        .iter()
+        .map(|d| (lines.pos(d.span.start).line as usize, d.code))
+        .collect()
+}
+
+/// Summaries that settled are a fixed point (one more round keeps them);
+/// on a module the check accepts, the backward walks find no fault.
+fn summaries_hold(name: &str, c: &wf::Checked, accepted: bool) {
+    let (sums, moved) = park::summaries(c);
+    if moved.is_empty() {
+        assert_eq!(park::round(c, &sums), sums, "{name}: a fixed point");
+    }
+    if accepted {
+        assert_eq!(park::mirror(c), [], "{name}: the backward walks");
+    }
+}
+
+/// Run `src` as each run line says, forward and (when it finishes) back,
+/// and say each outcome is the stated one and none is `SParked`.
+fn runs_hold(name: &str, src: &str) {
+    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    let (m, _) = lower_mapped(&p).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    let c = wf::check(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    summaries_hold(name, &c, true);
+    for r in runs(src).unwrap_or_else(|e| panic!("{name}: {e}")) {
+        let start = r.start.clone();
+        let got = run(&c, Dir::Forward, r.fuel, r.budget, &start);
+        assert_ne!(got, Err(Stop::Parked), "{name}: {r:?}");
+        assert_eq!(outcome(got.clone()), r.want, "{name}: {r:?}");
+        if let Ok(end) = got {
+            let back = run(&c, Dir::Backward, r.fuel, r.budget, &end);
+            assert_ne!(back, Err(Stop::Parked), "{name}: back {r:?}");
+            if !r.horizon {
+                assert_eq!(back, Ok(start), "{name}: back {r:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_example_is_accepted_but_the_parked_stops() {
+    let all = all_examples();
+    for (file, _) in REJECTED {
+        assert!(all.iter().any(|e| e.file == *file), "{file} is there");
+    }
+    for e in &all {
+        let got = diagnosed(&e.file, &e.src);
+        match REJECTED.iter().find(|(f, _)| *f == e.file) {
+            Some((_, codes)) => {
+                let got: Vec<Code> = got.iter().map(|(_, c)| *c).collect();
+                assert_eq!(got, *codes, "{}", e.file);
+                // the run line that reaches the mistake stops there
+                let stops = e.runs.iter().any(|r| r.want == stop("SParked"));
+                assert!(stops, "{}: a run line stops with SParked", e.file);
+            }
+            None => {
+                assert_eq!(got, [], "{}: accepted", e.file);
+                runs_hold(&e.file, &e.src);
+            }
+        }
+    }
+}
+
+fn stop(why: &str) -> Outcome {
+    Outcome::Stop(why.to_string())
+}
+
+/// The fixtures of tests/park, sorted by name.
+fn fixtures() -> Vec<(String, String)> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/park");
+    let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
+        .expect("tests/park exists")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rc"))
+        .map(|p| {
+            let name = p.file_name().map(|f| f.to_string_lossy().into_owned());
+            let src = std::fs::read_to_string(&p).expect("readable");
+            (name.unwrap_or_default(), src)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The diagnostics a fixture's comments ask for, as `(line, code)`: a
+/// statement line whose comment starts with a code identifier.
+fn marked(src: &str) -> Vec<(usize, Code)> {
+    let codes = recant_syntax::diag::CODES;
+    let mut out = Vec::new();
+    for (i, line) in src.lines().enumerate() {
+        let Some((code, note)) = line.split_once("//") else {
+            continue;
+        };
+        let id = note.split_whitespace().next().unwrap_or_default();
+        if code.trim().is_empty() {
+            continue;
+        }
+        if let Some(row) = codes.iter().find(|r| r.code.id() == id) {
+            out.push((i + 1, row.code));
+        }
+    }
+    out
+}
+
+#[test]
+fn each_fixture_gives_the_diagnostics_its_comments_name() {
+    let all = fixtures();
+    assert!(all.len() >= 16, "the fixtures are there: {}", all.len());
+    let mut classes = std::collections::BTreeSet::new();
+    for (name, src) in &all {
+        let want = marked(src);
+        assert_eq!(diagnosed(name, src), want, "{name}");
+        classes.extend(want.iter().map(|(_, c)| *c));
+        if want.is_empty() {
+            assert!(!runs(src).expect("run lines").is_empty(), "{name}: runs");
+            runs_hold(name, src);
+        }
+    }
+    // every code of the family has a fixture
+    let family: Vec<Code> = recant_syntax::diag::CODES
+        .iter()
+        .filter(|r| r.kind == recant_syntax::diag::Kind::Charge)
+        .map(|r| r.code)
+        .collect();
+    assert_eq!(classes.into_iter().collect::<Vec<_>>(), family);
+}
+
+/// A fault of a program without its source has no line: the code, the
+/// procedure and the R-MIR site.
+#[test]
+fn a_fault_without_source_names_the_procedure_and_site() {
+    let src = &fixtures()
+        .into_iter()
+        .find(|(n, _)| n == "wake_live.rc")
+        .expect("wake_live.rc")
+        .1;
+    let p = recant_syntax::parse(src).expect("parses");
+    let (m, _) = lower_mapped(&p).expect("lowers");
+    let c = wf::check(&m).expect("checked");
+    let faults = park::check(&c).expect_err("rejected");
+    let text = faults.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        text,
+        [
+            "R-CHG-002 wake-live: main block 0, instruction 1: `a` is live here, and this wake needs it parked"
+        ]
+    );
+}
+
+/// How the generated programs fared.
+#[derive(Debug, Default)]
+struct Tally {
+    generated: usize,
+    accepted: usize,
+    rejected: usize,
+    /// Rejected programs some run of which stops with `SParked`.
+    rejected_parked: usize,
+}
+
+/// Check each case; run each accepted one forward from both stores and
+/// backward from the other store and from the forward result.
+fn tally(cases: &[Case]) -> Tally {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(cases.len().max(1));
+    let chunk = cases.len().div_ceil(threads).max(1);
+    let parts: Vec<Tally> = std::thread::scope(|s| {
+        let handles: Vec<_> = cases
+            .chunks(chunk)
+            .enumerate()
+            .map(|(ci, slice)| {
+                let base = ci * chunk;
+                s.spawn(recant_meter::carry(move || {
+                    let mut t = Tally::default();
+                    for (off, k) in slice.iter().enumerate() {
+                        let i = base + off;
+                        t.generated += 1;
+                        let p =
+                            recant_syntax::parse(&k.src).unwrap_or_else(|d| panic!("{i}: {d:?}"));
+                        let (m, _) = lower_mapped(&p).unwrap_or_else(|d| panic!("{i}: {d:?}"));
+                        let c = wf::check(&m).unwrap_or_else(|e| panic!("{i}: {e:?}"));
+                        let go = |dir, s: &[u32]| run(&c, dir, k.fuel, k.budget, s);
+                        let mut outs = vec![
+                            go(Dir::Forward, &k.start),
+                            go(Dir::Forward, &k.other),
+                            go(Dir::Backward, &k.other),
+                            go(Dir::Backward, &k.start),
+                        ];
+                        if let Ok(end) = outs[0].clone() {
+                            outs.push(go(Dir::Backward, &end));
+                        }
+                        let parked = outs.contains(&Err(Stop::Parked));
+                        let verdict = park::check(&c);
+                        summaries_hold(&format!("{i}:\n{}", k.src), &c, verdict.is_ok());
+                        match verdict {
+                            Ok(()) => {
+                                t.accepted += 1;
+                                assert!(
+                                    !parked,
+                                    "{i}: accepted, yet a run stops with SParked:\n{}",
+                                    k.src
+                                );
+                            }
+                            Err(_) => {
+                                t.rejected += 1;
+                                t.rejected_parked += usize::from(parked);
+                            }
+                        }
+                    }
+                    t
+                }))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("park tally thread"))
+            .collect()
+    });
+    let mut t = Tally::default();
+    for p in parts {
+        t.generated += p.generated;
+        t.accepted += p.accepted;
+        t.rejected += p.rejected;
+        t.rejected_parked += p.rejected_parked;
+    }
+    t
+}
+
+fn check_accepted_generated_programs(
+    scale: usize,
+    min_paired: usize,
+    min_random: usize,
+    min_parked: usize,
+) {
+    let paired = tally(&park_programs(0x350_0001, 3000 / scale));
+    let random = tally(&memory_programs(0x350_0002, 1500 / scale));
+    let plain = tally(&programs(0x350_0003, 400 / scale));
+    eprintln!("paired parks: {paired:?}\nrandom parks: {random:?}\nno parks: {plain:?}");
+    assert_eq!(
+        plain.accepted, plain.generated,
+        "no park, nothing to reject"
+    );
+    assert!(paired.accepted >= min_paired, "{paired:?}");
+    assert!(random.accepted >= min_random, "{random:?}");
+    // the check rejects programs that do stop with SParked
+    assert!(paired.rejected_parked >= min_parked && random.rejected_parked >= min_parked);
+}
+
+#[test]
+fn accepted_generated_programs_sample_never_stops_parked() {
+    check_accepted_generated_programs(10, 40, 8, 8);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_accepted_generated_programs_never_stop_parked() {
+    let _budget = recant_meter::budget!();
+    check_accepted_generated_programs(1, 600, 100, 100);
+}
+
+/// Summaries that do not settle are refused: generated recursive programs
+/// reach the round bound, and each such procedure gets `call-flags`.
+fn check_unsettled_summaries(count: usize) {
+    let mut unsettled = 0;
+    for (i, k) in memory_programs(0x350_0002, count).iter().enumerate() {
+        let p = recant_syntax::parse(&k.src).unwrap_or_else(|d| panic!("{i}: {d:?}"));
+        let (m, _) = lower_mapped(&p).unwrap_or_else(|d| panic!("{i}: {d:?}"));
+        let c = wf::check(&m).unwrap_or_else(|e| panic!("{i}: {e:?}"));
+        let (_, moved) = park::summaries(&c);
+        if moved.is_empty() {
+            continue;
+        }
+        unsettled += 1;
+        let faults = park::check(&c).expect_err("refused");
+        for q in moved {
+            let named = faults.iter().any(|f| {
+                f.code == Code::CallFlags
+                    && f.proc == Some(q)
+                    && f.message.contains("do not settle")
+            });
+            assert!(named, "{i}: procedure {q} does not settle:\n{}", k.src);
+        }
+    }
+    assert!(unsettled >= 1, "a generated program reaches the bound");
+}
+
+#[test]
+fn unsettled_summaries_sample_are_refused() {
+    check_unsettled_summaries(200);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_unsettled_summaries_are_refused() {
+    let _budget = recant_meter::budget!();
+    check_unsettled_summaries(1500);
+}
+
+/// The mutual uncall of tests/park/uncall_mutual.rc, called from `main`:
+/// the check refuses it, and the run does stop with `SParked`, forward
+/// and backward, once the fuel reaches the second `parkz`.
+#[test]
+fn a_called_mutual_uncall_is_refused_and_stops_parked() {
+    let src = &fixtures()
+        .into_iter()
+        .find(|(n, _)| n == "uncall_mutual.rc")
+        .expect("uncall_mutual.rc")
+        .1
+        .replace("  b += 1\n", "  call p;\n  uncall p\n");
+    let p = recant_syntax::parse(src).expect("parses");
+    let (m, _) = lower_mapped(&p).expect("lowers");
+    let c = wf::check(&m).expect("checked");
+    assert!(park::check(&c).is_err());
+    for dir in [Dir::Forward, Dir::Backward] {
+        assert_eq!(run(&c, dir, 8, 0, &[0, 0]), Err(Stop::Parked), "{dir:?}");
+    }
+}

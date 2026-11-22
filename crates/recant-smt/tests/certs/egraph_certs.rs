@@ -29,13 +29,12 @@ const UNDECIDED_CANDIDATES: &[&str] = &[
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn every_egraph_candidate_is_proved() {
-    let (mut all, mut candidates) = (Vec::new(), 0);
-    for p in real_programs() {
-        let mut k = 0;
+    let programs = real_programs();
+    let per_prog = recant_smt::cert_par::each(&programs, |p| {
+        let (mut certs_out, mut k) = (Vec::new(), 0usize);
         let (optimized, _) = updates::optimize_with(&p.module, &mut |before, after| {
-            candidates += 1;
             k += 1;
-            all.extend(certs(before, after, &format!("{} e{k}", p.name)));
+            certs_out.extend(certs(before, after, &format!("{} e{k}", p.name)));
         });
         if UNDECIDED_CANDIDATES
             .iter()
@@ -47,6 +46,12 @@ fn every_egraph_candidate_is_proved() {
                 p.name
             );
         }
+        (certs_out, k)
+    });
+    let (mut all, mut candidates) = (Vec::new(), 0usize);
+    for (cs, k) in per_prog {
+        all.extend(cs);
+        candidates += k;
     }
     let (undecided, provable): (Vec<_>, Vec<_>) = all
         .into_iter()

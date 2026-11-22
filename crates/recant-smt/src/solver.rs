@@ -21,11 +21,12 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Instant;
 
 use crate::cert_lock::Replay;
 use crate::cert_lock_record::Recorder;
+use crate::cert_par;
 
 /// The pin file: `version`, `glibc`, `sha256` and `binary_sha256` lines.
 const PIN: &str = include_str!("../../../scripts/smt/z3.pin");
@@ -52,6 +53,57 @@ pub const HANG_SECS: u32 = 1800;
 
 /// The memory limit of one query, in MB (Z3 `-memory:`).
 pub const MEMORY_MB: u32 = 1024;
+
+/// Maximum concurrent live Z3 child processes per test binary: caps cold-cache
+/// RSS comfortably inside WSL's 12 GB CI worker budget while letting Rust test
+/// threads saturate all CPU cores on warm cache hits and query building.
+const MAX_LIVE_Z3: usize = 6;
+
+/// Process-wide concurrency gate for live Z3 child processes. Holds permits
+/// only, no work or answer, so it charges no `recant_meter` account.
+struct SolverGate {
+    active: Mutex<usize>,
+    ready: Condvar,
+    limit: usize,
+}
+
+impl SolverGate {
+    fn new(limit: usize) -> Self {
+        Self {
+            active: Mutex::new(0),
+            ready: Condvar::new(),
+            limit: limit.max(1),
+        }
+    }
+
+    fn acquire(&self) -> GatePermit<'_> {
+        let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        while *active >= self.limit {
+            active = self
+                .ready
+                .wait(active)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *active += 1;
+        GatePermit(self)
+    }
+}
+
+struct GatePermit<'a>(&'a SolverGate);
+
+impl Drop for GatePermit<'_> {
+    fn drop(&mut self) {
+        let mut active = self.0.active.lock().unwrap_or_else(PoisonError::into_inner);
+        *active = active.saturating_sub(1);
+        self.0.ready.notify_one();
+    }
+}
+
+static SOLVER_GATE: recant_meter::Once<SolverGate> = recant_meter::Once::new();
+
+fn solver_gate() -> &'static SolverGate {
+    SOLVER_GATE.get_or_init(|| SolverGate::new(cert_par::helpers().min(MAX_LIVE_Z3)))
+}
 
 /// The value of the pin file's line `key`.
 fn pinned(key: &str) -> &'static str {
@@ -219,6 +271,7 @@ impl Z3 {
                 crate::cert_lock::PATH
             ));
         };
+        let _permit = solver_gate().acquire();
         let start = Instant::now();
         let mut child = Command::new("nice")
             .args(["-n", "19"])
@@ -309,5 +362,27 @@ mod tests {
         assert_eq!(fine.expect("a clean run").stdout, "sat\n");
         let dir = std::env::temp_dir().join(format!("recant-fake-z3-{}", std::process::id()));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn solver_gate_caps_concurrency_and_releases_on_drop() {
+        use super::SolverGate;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let gate = SolverGate::new(2);
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(recant_meter::carry(|| {
+                    let _p = gate.acquire();
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(cur, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                }));
+            }
+        });
+        assert!(peak.load(Ordering::SeqCst) <= 2);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
     }
 }

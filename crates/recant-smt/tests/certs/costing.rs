@@ -38,17 +38,10 @@ fn place(a: &Module, b: &Module) -> Place {
     differs[0]
 }
 
-/// What the passes' candidates were costed against, and how many. As in
-/// the passes, the base after a kept candidate is that candidate's own
-/// `Costed` (from the recount), not a new one.
+/// Counts of the candidates checked against their bases.
 #[derive(Default)]
 struct Seen {
-    base: Option<(Module, Costed)>,
-    /// The candidates costed against the base.
-    costed: Vec<(Module, Costed)>,
     candidates: usize,
-    /// The base's sizes, for the path each candidate takes.
-    sizes: Option<Sizes>,
     /// The candidates the local recount gives, and the whole compiles by
     /// why ([`Whole`]).
     local: usize,
@@ -61,63 +54,81 @@ struct Seen {
     wf_refused: usize,
 }
 
-impl Seen {
-    /// `cand`'s cost against `cur`, by procedure and by a whole compile.
-    fn check(&mut self, name: &str, cur: &Module, cand: &Module) {
-        if self.base.as_ref().is_none_or(|(m, _)| m != cur) {
-            let kept = self.costed.drain(..).find(|(m, _)| m == cur);
-            let c = match kept {
-                Some((_, c)) => c,
-                None => cost::costed(cur).expect("a pass rewrites a well-formed module"),
-            };
-            assert_eq!(Some(c.cost), whole(cur), "{name}: the module");
-            self.base = Some((cur.clone(), c));
-            self.costed.clear();
-            self.sizes = Sizes::of(&wf::check(cur).expect("well formed")).ok();
-        }
-        let (_, base) = self.base.as_ref().expect("set");
-        let at = place(cur, cand);
-        let (checked, path) = base.check(cand, at);
-        let full = wf::check(cand);
-        let n = self.candidates;
-        assert_eq!(
-            checked.is_ok(),
-            full.is_ok(),
-            "{name}: candidate {n}: {path:?}"
-        );
-        if let (Ok(a), Ok(b)) = (&checked, &full) {
-            let infos = |c: &wf::Checked| c.procs().map(|p| p.1.clone()).collect::<Vec<_>>();
-            assert!(infos(a) == infos(b), "{name}: candidate {n}: the infos");
-        }
-        self.wf_refused += full.is_err() as usize;
-        match path {
-            wf::Path::Local(_) => self.wf_local += 1,
-            wf::Path::Whole(why) => self.wf_whole.push(why),
-        }
-        let by_proc = base.changed(&std::sync::Arc::new(cand.clone()), at);
-        let proc = at.index();
-        match self.sizes.as_ref().map(|s| s.local(cand, proc)) {
-            Some(Ok(_)) => self.local += 1,
-            Some(Err(why)) => self.whole.push(why),
-            None => {}
-        }
-        assert_eq!(
-            by_proc.as_ref().map(|c| c.cost),
-            whole(cand),
-            "{name}: candidate {}",
-            self.candidates
-        );
-        if let Some(c) = by_proc {
-            self.costed.push((cand.clone(), c));
-        }
-        self.candidates += 1;
-    }
-}
-
-/// Both passes in the pipeline's order, every candidate checked.
+/// Both passes in the pipeline's order, every candidate checked (candidates
+/// against the same base module are checked in parallel, keeping the exact
+/// kept-`Costed` reuse as in the passes).
 fn both(name: &str, m: &Module, seen: &mut Seen) {
-    let (a, _) = updates::optimize_with(m, &mut |cur, c| seen.check(name, cur, c));
-    pass::optimize_with(&a, &mut |cur, c| seen.check(name, cur, &c.module));
+    let mut groups: Vec<(Module, Vec<Module>)> = Vec::new();
+    let mut push = |cur: &Module, cand: &Module| {
+        if groups.last().is_none_or(|(b, _)| b != cur) {
+            groups.push((cur.clone(), Vec::new()));
+        }
+        groups.last_mut().expect("group").1.push(cand.clone());
+    };
+    let (a, _) = updates::optimize_with(m, &mut |cur, c| push(cur, c));
+    pass::optimize_with(&a, &mut |cur, c| push(cur, &c.module));
+
+    let mut kept_next: Option<(Module, Costed)> = None;
+    for (gi, (cur, cands)) in groups.iter().enumerate() {
+        let base = match kept_next.take() {
+            Some((m, c)) if &m == cur => c,
+            _ => cost::costed(cur).expect("a pass rewrites a well-formed module"),
+        };
+        assert_eq!(Some(base.cost), whole(cur), "{name}: the module");
+        let sizes = Sizes::of(&wf::check(cur).expect("well formed")).ok();
+        let next_cur = groups.get(gi + 1).map(|(m, _)| m);
+        let start_n = seen.candidates;
+        let indexed: Vec<(usize, &Module)> = cands
+            .iter()
+            .enumerate()
+            .map(|(k, c)| (start_n + k, c))
+            .collect();
+        let results = recant_smt::cert_par::each(&indexed, |&(n, cand)| {
+            let at = place(cur, cand);
+            let (checked, path) = base.check(cand, at);
+            let full = wf::check(cand);
+            assert_eq!(
+                checked.is_ok(),
+                full.is_ok(),
+                "{name}: candidate {n}: {path:?}"
+            );
+            if let (Ok(a), Ok(b)) = (&checked, &full) {
+                let infos = |c: &wf::Checked| c.procs().map(|p| p.1.clone()).collect::<Vec<_>>();
+                assert!(infos(a) == infos(b), "{name}: candidate {n}: the infos");
+            }
+            let by_proc = base.changed(&std::sync::Arc::new(cand.clone()), at);
+            let local_res = sizes.as_ref().map(|s| s.local(cand, at.index()));
+            assert_eq!(
+                by_proc.as_ref().map(|c| c.cost),
+                whole(cand),
+                "{name}: candidate {n}"
+            );
+            let saved = if next_cur == Some(cand) {
+                by_proc.map(|c| (cand.clone(), c))
+            } else {
+                None
+            };
+            (full.is_err(), path, local_res, saved)
+        });
+        for (refused, path, local_res, saved) in results {
+            seen.wf_refused += refused as usize;
+            match path {
+                wf::Path::Local(_) => seen.wf_local += 1,
+                wf::Path::Whole(why) => seen.wf_whole.push(why),
+            }
+            match local_res {
+                Some(Ok(_)) => seen.local += 1,
+                Some(Err(why)) => seen.whole.push(why),
+                None => {}
+            }
+            if let Some(pair) = saved
+                && kept_next.is_none()
+            {
+                kept_next = Some(pair);
+            }
+            seen.candidates += 1;
+        }
+    }
 }
 
 /// The real programs (the spilled ones among them). Tier 2: each
@@ -127,9 +138,20 @@ fn both(name: &str, m: &Module, seen: &mut Seen) {
 #[ignore = "tier2"]
 fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
     let _budget = recant_meter::budget!();
+    let programs = real_programs();
+    let per = recant_smt::cert_par::each(&programs, |p| {
+        let mut s = Seen::default();
+        both(&p.name, &p.module, &mut s);
+        s
+    });
     let mut seen = Seen::default();
-    for p in real_programs() {
-        both(&p.name, &p.module, &mut seen);
+    for s in per {
+        seen.candidates += s.candidates;
+        seen.local += s.local;
+        seen.whole.extend(s.whole);
+        seen.wf_local += s.wf_local;
+        seen.wf_whole.extend(s.wf_whole);
+        seen.wf_refused += s.wf_refused;
     }
     println!(
         "costing: {} candidates of the real programs, {} local, whole: {:?}; \

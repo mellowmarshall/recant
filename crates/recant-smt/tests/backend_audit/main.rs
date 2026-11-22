@@ -83,8 +83,7 @@ fn whole_function_backend_certificates_agree_with_the_structural_check() {
 fn whole_function_backend_certificates_agree_with_the_structural_check_body(z3: &Z3) {
     let mut all = compiled_examples();
     all.extend(compiled_lifted());
-    let (mut words, mut whole, mut seen, mut failed) = (0, 0, Vec::new(), Vec::new());
-    for b in &all {
+    let per = recant_smt::cert_par::each(&all, |b| {
         let c = wf::check(&b.module).expect("checked");
         let p = &b.compiled;
         check(&c, p).unwrap_or_else(|e| panic!("{}: structural: {e}", b.name));
@@ -92,12 +91,14 @@ fn whole_function_backend_certificates_agree_with_the_structural_check_body(z3: 
             backend_words(&c, p, &b.name).expect("built"),
             backend_back_words(&c, p, &b.name).expect("built"),
         ];
-        words += 2;
+        let words = 2usize;
+        let mut whole = 0usize;
         if loop_free(&c) {
             certs.push(backend_cert::backend(&c, p, &b.name).expect("built"));
             certs.push(backend_cert::backend_back(p, &b.name).expect("built"));
             whole += 2;
         }
+        let (mut seen, mut failed) = (Vec::new(), Vec::new());
         for cert in certs {
             let v = support::prove(z3, &cert).unwrap_or_else(|e| panic!("{}: {e}", b.name));
             let listed = UNDECIDED_BACKEND
@@ -120,6 +121,14 @@ fn whole_function_backend_certificates_agree_with_the_structural_check_body(z3: 
                 b.name, cert.claim, v.outcome, v.secs
             );
         }
+        (words, whole, seen, failed)
+    });
+    let (mut words, mut whole, mut seen, mut failed) = (0, 0, Vec::new(), Vec::new());
+    for (w, wh, s, f) in per {
+        words += w;
+        whole += wh;
+        seen.extend(s);
+        failed.extend(f);
     }
     for (n, k, _) in UNDECIDED_BACKEND {
         if !seen.iter().any(|(m, j)| m == n && j == k)
@@ -160,31 +169,38 @@ fn suite_whole_function_backend_certificates_agree() {
 
 /// The body of [`suite_whole_function_backend_certificates_agree`], with the solver handle `z3`.
 fn suite_whole_function_backend_certificates_agree_body(z3: &Z3) {
-    let (mut proved, mut undecided, mut long) = (0, Vec::new(), 0);
-    for x in support::accepted() {
+    let per = recant_smt::cert_par::each(support::accepted(), |x| {
         let (l, p) = (&x.lifted, &x.compiled);
         let c = l.checked().expect("checked");
         let name = format!("suite {}", x.algo.path);
         check(&c, p).unwrap_or_else(|e| panic!("{name}: structural: {e}"));
         if !l.headers.is_empty() {
-            continue;
+            return (0usize, None, 0usize);
         }
         let cert = match backend_cert::backend(&c, p, &name) {
             Ok(cert) => cert,
             Err(e) => {
                 // a run with too many paths has no whole-run form
                 println!("audit: {name:<44} no whole-run form ({e})");
-                long += 1;
-                continue;
+                return (0, None, 1);
             }
         };
         let v = support::prove(z3, &cert).unwrap_or_else(|e| panic!("{name}: {e}"));
-        match v.outcome {
-            Outcome::Proved => proved += 1,
-            Outcome::Unknown(why) => undecided.push(format!("{name} ({why})")),
+        let res = match v.outcome {
+            Outcome::Proved => (1, None, 0),
+            Outcome::Unknown(why) => (0, Some(format!("{name} ({why})")), 0),
             other => panic!("{name}: {other:?}"),
-        }
+        };
         println!("audit: {name:<44} Backend in {:.3} s", v.secs);
+        res
+    });
+    let (mut proved, mut undecided, mut long) = (0, Vec::new(), 0);
+    for (p, u, l) in per {
+        proved += p;
+        if let Some(u) = u {
+            undecided.push(u);
+        }
+        long += l;
     }
     println!(
         "audit: suite whole-function backend: {proved} proved, {} undecided {undecided:?}, {long} with no whole-run form",
@@ -224,11 +240,11 @@ fn whole_function_lift_certificates_agree_with_the_structural_check_body(z3: &Z3
         let f = recant_smt::llvm_ir::read(support::ir::ir_host(), &sym).expect("read");
         all.push((format!("lifted {}", support::demangled(&sym)), f, l));
     }
-    let (mut proved, mut undecided) = (0, Vec::new());
-    for (name, f, l) in all
+    let items: Vec<_> = all
         .iter()
         .filter(|(_, _, l)| l.headers.is_empty() && l.unrolled.is_empty())
-    {
+        .collect();
+    let per = recant_smt::cert_par::each(&items, |(name, f, l)| {
         lift_struct::check(f, l).unwrap_or_else(|e| panic!("{name}: structural: {e}"));
         let c = l.checked().expect("checked");
         let cert = recant_smt::cert_lift::lift(f, &c, &recant_smt::cert_lift::Io::of(l), name)
@@ -238,12 +254,20 @@ fn whole_function_lift_certificates_agree_with_the_structural_check_body(z3: &Z3
         let cache = recant_smt::cert_cache::Cache::standard();
         let v = recant_smt::cert::prove_in(z3, &cache, &cert, recant_smt::solver::LONG_RLIMIT)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
-        match v.outcome {
-            Outcome::Proved => proved += 1,
-            Outcome::Unknown(why) => undecided.push(format!("{name} ({why})")),
+        let res = match v.outcome {
+            Outcome::Proved => (1usize, None),
+            Outcome::Unknown(why) => (0, Some(format!("{name} ({why})"))),
             other => panic!("{name}: {other:?}"),
-        }
+        };
         println!("audit: {name:<44} Lift in {:.3} s", v.secs);
+        res
+    });
+    let (mut proved, mut undecided) = (0, Vec::new());
+    for (p, u) in per {
+        proved += p;
+        if let Some(u) = u {
+            undecided.push(u);
+        }
     }
     println!(
         "audit: whole-function lift: {proved} proved, {} undecided {undecided:?}",
@@ -301,15 +325,15 @@ fn lift_sim_certificates_agree_with_the_structural_check_body(z3: &Z3) {
         all.push((format!("lifted {}", support::demangled(&sym)), f, l));
     }
     // the attempt limit, as the solver suite proved `lift-sim` before
-    let prove = |c: &Certificate| prove(z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
-    let mut tally = std::collections::BTreeMap::new();
-    for (name, f, l) in &all {
-        if SLOW_LIFT_SIM.contains(&name.as_str()) {
-            continue;
-        }
+    let items: Vec<_> = all
+        .iter()
+        .filter(|(name, _, _)| !SLOW_LIFT_SIM.contains(&name.as_str()))
+        .collect();
+    let pairs = recant_smt::cert_par::each(&items, |(name, f, l)| {
         let s = lift_struct::certificate(f, l, name).unwrap_or_else(|e| panic!("{e}"));
         let m = recant_smt::sim_lift::lift(f, l, name).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let (vs, vm) = (prove(&s), prove(&m));
+        let vs = prove(z3, &s).unwrap_or_else(|e| panic!("{}: {e}", s.name));
+        let vm = prove(z3, &m).unwrap_or_else(|e| panic!("{}: {e}", m.name));
         let kind = |o: &Outcome| match o {
             Outcome::Proved => "proved",
             Outcome::Refuted(_) => "refuted",
@@ -325,7 +349,11 @@ fn lift_sim_certificates_agree_with_the_structural_check_body(z3: &Z3) {
             "audit: {name:<44} structural {a} in {:.3} s, lift-sim {b} in {:.3} s",
             vs.secs, vm.secs
         );
-        *tally.entry((a, b)).or_insert(0) += 1;
+        (a, b)
+    });
+    let mut tally = std::collections::BTreeMap::new();
+    for pair in pairs {
+        *tally.entry(pair).or_insert(0) += 1;
     }
     println!("audit: lift-sim against the structural check: {tally:?}");
     assert!(tally.get(&("proved", "proved")).is_some_and(|n| *n > 0));
@@ -360,12 +388,12 @@ fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(z3: 
             other => panic!("{} {:?}: {other:?}", c.name, c.claim),
         }
     };
-    let (mut both, mut one) = (0, Vec::new());
-    for (sym, _, l) in support::gaps_lifted() {
-        let name = support::demangled(&sym);
-        if !l.headers.is_empty() {
-            continue;
-        }
+    let items: Vec<_> = support::gaps_lifted()
+        .into_iter()
+        .filter(|(_, _, l)| l.headers.is_empty())
+        .collect();
+    let per = recant_smt::cert_par::each(&items, |(sym, _, l)| {
+        let name = support::demangled(sym);
         let c = l.checked().expect("checked");
         let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
         let pairs = [
@@ -378,6 +406,7 @@ fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(z3: 
                 sim_backend::backend_back(&c, &p, &name).map_err(|e| e.to_string()),
             ),
         ];
+        let (mut both, mut one) = (0usize, Vec::new());
         for (whole, sim) in pairs {
             let whole = whole.unwrap_or_else(|e| panic!("{name}: whole-run: {e}"));
             let sim = sim.unwrap_or_else(|e| panic!("{name}: simulation: {e}"));
@@ -389,6 +418,12 @@ fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms_body(z3: 
                 (w, s) => one.push(format!("{name} {:?}: whole {w:?}, sim {s:?}", whole.claim)),
             }
         }
+        (both, one)
+    });
+    let (mut both, mut one) = (0, Vec::new());
+    for (b, o) in per {
+        both += b;
+        one.extend(o);
     }
     println!(
         "audit: gaps whole-run backend: {both} agree in both forms; decided in one form only: {one:?}"

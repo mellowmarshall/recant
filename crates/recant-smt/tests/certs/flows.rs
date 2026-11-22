@@ -46,14 +46,20 @@ fn build(arms: &str, reorder: bool) -> (Module, Compiled) {
 }
 
 /// Programs whose `if` arm is past a `BNZ`/`CBNZ` offset: each far form,
-/// with the other label falling through or not ([`build`]).
+/// with the other label falling through or not ([`build`]), built once per
+/// test binary (charging every reader through `recant_meter::Once`).
 fn far_programs() -> Vec<(Module, Compiled)> {
-    let fill = vec!["y += 1"; 32_770].join("; ");
-    vec![
-        build(&format!("if x == 0 then {fill} else skip fi x == 0"), false),
-        build(&format!("if x == 0 then skip else {fill} fi x == 0"), false),
-        build(&format!("if x == 0 then skip else {fill} fi y == 0"), true),
-    ]
+    static FAR: recant_meter::Once<Vec<(Module, Compiled)>> = recant_meter::Once::new();
+    FAR.get_or_init(|| {
+        let fill = vec!["y += 1"; 32_770].join("; ");
+        let specs = [
+            (format!("if x == 0 then {fill} else skip fi x == 0"), false),
+            (format!("if x == 0 then skip else {fill} fi x == 0"), false),
+            (format!("if x == 0 then skip else {fill} fi y == 0"), true),
+        ];
+        recant_smt::cert_par::each(&specs, |(arms, reorder)| build(arms, *reorder))
+    })
+    .clone()
 }
 
 /// The near program in which no label falls through: a `jump` beside each

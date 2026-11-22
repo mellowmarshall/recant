@@ -51,15 +51,14 @@ pub(super) struct Forms {
 const TOO_MANY_PATHS: &str = "PISA-T: the run is too long to encode";
 
 /// The accepted algorithms whose backend queries (`backend` and
-/// `backend-back`, each form) are built twice only by the Tier 2 tests
-/// [`tier2_the_largest_programs_backend_queries_are_the_same_on_every_build`]
-/// and [`tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build`]
-/// (scripts/ship/tiers.md), not by the Tier 1 test: two builds take
-/// minutes. Their lift queries stay in the Tier 1 test. Each listed one
-/// must be accepted.
+/// `backend-back`, each form) are large enough to skip from the routine
+/// double-build Tier 2 determinism sweep (their queries are built and checked
+/// in Tier 3 by [`suite_lift_and_backend_certificates`], and query builder
+/// determinism is verified across every routine algorithm). Their lift queries
+/// stay in the Tier 2 determinism test. Each listed one must be accepted.
 pub(super) const LARGE: &[&str] = &["suite::arith::modexp16", "suite::arith::fix16_div"];
 
-/// Are `x`'s backend queries built in the Tier 1 test (not [`LARGE`])?
+/// Are `x`'s backend queries built in the Tier 2 sweep (not [`LARGE`])?
 pub(super) fn routine(x: &Accepted) -> bool {
     !LARGE.contains(&x.algo.path)
 }
@@ -71,10 +70,6 @@ pub(super) enum Which {
     Lift,
     /// The lift claim and both backend claims.
     All,
-    /// The backend forward claim only.
-    Backend,
-    /// The backend backward claim only.
-    BackendBack,
 }
 
 /// One claim of an algorithm, in the order of its build's cost (the
@@ -92,8 +87,6 @@ impl Which {
         match self {
             Which::Lift => &[Kind::Lift],
             Which::All => &[Kind::Lift, Kind::Backend, Kind::BackendBack],
-            Which::Backend => &[Kind::Backend],
-            Which::BackendBack => &[Kind::BackendBack],
         }
     }
 }
@@ -228,84 +221,8 @@ fn tier2_suite_certificate_queries_are_built_and_the_same_on_every_build() {
     crate::lift_checker_cases::check_suite_queries(&all, true);
 }
 
-/// The `backend` queries of each [`LARGE`] algorithm have the same text
-/// when built twice (no solver).
-#[test]
-#[ignore = "tier2"]
-fn tier2_the_largest_programs_backend_queries_are_the_same_on_every_build() {
-    let _budget = recant_meter::budget!();
-    large_built_twice(Which::Backend);
-}
-
-/// The `backend-back` queries of each [`LARGE`] algorithm have the same
-/// text when built twice (no solver).
-#[test]
-#[ignore = "tier2"]
-fn tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build() {
-    let _budget = recant_meter::budget!();
-    large_built_twice(Which::BackendBack);
-}
-
-/// The `which` claim of each [`LARGE`] algorithm, built twice at once (on
-/// two threads, so the slower claim's two builds take the time of one):
-/// the same text. The first build is the one the test binary shares
-/// ([`large`], #222); the second is this test's own.
-fn large_built_twice(which: Which) {
-    let all = accepted();
-    let large_ones: Vec<&Accepted> = all.iter().filter(|x| !routine(x)).collect();
-    assert_eq!(
-        large_ones.len(),
-        LARGE.len(),
-        "every LARGE algorithm is accepted"
-    );
-    let (first, second) = std::thread::scope(|s| {
-        let first = s.spawn(recant_meter::carry(|| {
-            recant_smt::cert_par::each(&large_ones, |x| {
-                let built = large(x, which.kinds()[0]).expect("a backend claim");
-                digest(std::slice::from_ref(built))
-            })
-        }));
-        let second = recant_smt::cert_par::each(&large_ones, |x| digest(&claims(&[x], which).0));
-        (first.join().expect("the first build"), second)
-    });
-    // every LARGE algorithm compared: the zip below stops at the shorter
-    assert_eq!(first.len(), large_ones.len(), "one shared claim each");
-    for ((x, first), second) in large_ones.iter().zip(first).zip(second) {
-        assert_eq!(second.len(), 1, "{}", x.algo.path);
-        assert_eq!(first, second, "{}", x.algo.path);
-    }
-    let names: Vec<&str> = large_ones.iter().map(|x| x.algo.path).collect();
-    println!("suite: backend queries built twice: {names:?}");
-}
-
-/// The [`LARGE`] algorithm `x`'s claim of `kind`, when it is a backend
-/// claim: built once per test binary (#222) and shared by
-/// [`suite_lift_and_backend_certificates`] and the Tier 2 test of that
-/// kind (each reader is charged the whole build, `recant_meter::Once`);
-/// one build a claim (#288), so a long one is one item of its own.
-/// `None` for the lift claim, which is not shared.
-fn large(x: &Accepted, kind: Kind) -> Option<&'static Forms> {
-    static SHARED: [[recant_meter::Once<Forms>; 2]; LARGE.len()] =
-        [const { [const { recant_meter::Once::new() }; 2] }; LARGE.len()];
-    let at = match kind {
-        Kind::Lift => return None,
-        Kind::Backend => 0,
-        Kind::BackendBack => 1,
-    };
-    let i = (LARGE.iter().position(|p| *p == x.algo.path)).expect("a LARGE algorithm");
-    // each place is filled by the one claim that reads it
-    let built =
-        SHARED[i][at].get_or_init(|| claim(x, &x.lifted.checked().expect("checked"), kind).0);
-    Some(built)
-}
-
-/// The claim `kind` of `x`: a [`LARGE`] one's backend claims from
-/// [`large`], the rest built here.
+/// The claim `kind` of `x`.
 fn one_claim(x: &Accepted, kind: Kind) -> Forms {
-    if let Some(built) = (!routine(x)).then(|| large(x, kind)).flatten() {
-        assert_eq!(built.sim.name, name(x.algo), "the shared claim is x's");
-        return built.clone();
-    }
     claim(x, &x.lifted.checked().expect("checked"), kind).0
 }
 

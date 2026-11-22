@@ -1,4 +1,4 @@
-//! Markdown and JSON renderers for [`crate::scorecard::Scorecard`] (#52).
+//! Markdown and JSON renderers for [`crate::scorecard_types::Scorecard`] (#52).
 //!
 //! Every energy figure preserves the active parameter set's calibration
 //! word (`UNCALIBRATED` while the #23 simulation gate is open), dynamic
@@ -9,7 +9,7 @@
 use crate::analyze::Tier;
 use crate::profile::{CLASSES, Class};
 use crate::profile_energy::{gate, word};
-use crate::scorecard::{CmosStatus, LevelReport, Profitability, Scorecard};
+use crate::scorecard_types::{CmosStatus, LevelReport, Profitability, Scorecard};
 use recant_energy::{Breakeven, EtaBreakeven, Params, Range, Tag, Value};
 use recant_syntax::render::string;
 use std::collections::BTreeSet;

@@ -1,0 +1,15 @@
+//! Consolidated integration tests for `recant-core-model`.
+
+#[path = "../support/mod.rs"]
+mod support;
+
+mod bundle;
+mod chacha;
+mod dual;
+mod emulator;
+mod energy;
+mod front;
+mod lifted;
+mod stop;
+mod table_crc;
+mod table_rom;

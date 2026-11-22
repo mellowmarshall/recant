@@ -330,49 +330,88 @@ fn tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program() {
         let Ok(gated) = recant_lift::gate(&text) else {
             continue;
         };
-        for f in functions(&text, name) {
-            let Ok(l) = recant_lift::lift_gated(&gated, &f) else {
-                continue;
-            };
-            let wrapped = l.memory.clone();
-            let module = wrapped
-                .as_ref()
-                .map_or(l.module.clone(), |w| w.module.clone());
-            let c = Costed::new(format!("{source}@{f}"), module, None);
-            let msize = wrapped.as_ref().map_or(0, |w| w.msize());
-            let Some(p) = Pisa::new(&c, msize) else {
-                continue;
-            };
-            p.agrees();
-            t.reads(&p);
-            let ints = l.inputs.len() - wrapped.as_ref().map_or(0, |w| w.inputs.len());
-            // a loop's trip counts small, so its runs finish
-            let small = f.contains("loop") || f.contains("rounds");
-            let all: Vec<Vec<u32>> = seeds(ints)
-                .into_iter()
-                .map(|s| {
-                    s.into_iter()
-                        .map(|w| if small { w & 0x3f } else { w })
-                        .collect()
+        let funcs = functions(&text, name);
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(funcs.len().max(1));
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let per: Vec<(Tally, usize, usize)> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let next = &next;
+                    let funcs = &funcs;
+                    let gated = &gated;
+                    s.spawn(recant_meter::carry(move || {
+                        let (mut lt, mut lp, mut lb) = (Tally::default(), 0usize, 0usize);
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(f) = funcs.get(i) else { break };
+                            let Ok(l) = recant_lift::lift_gated(gated, f) else {
+                                continue;
+                            };
+                            let wrapped = l.memory.clone();
+                            let module = wrapped
+                                .as_ref()
+                                .map_or(l.module.clone(), |w| w.module.clone());
+                            let c = Costed::new(format!("{source}@{f}"), module, None);
+                            let msize = wrapped.as_ref().map_or(0, |w| w.msize());
+                            let Some(p) = Pisa::new(&c, msize) else {
+                                continue;
+                            };
+                            p.agrees();
+                            lt.reads(&p);
+                            let ints =
+                                l.inputs.len() - wrapped.as_ref().map_or(0, |w| w.inputs.len());
+                            // a loop's trip counts small, so its runs finish
+                            let small = f.contains("loop") || f.contains("rounds");
+                            let all: Vec<Vec<u32>> = seeds(ints)
+                                .into_iter()
+                                .map(|sv| {
+                                    sv.into_iter()
+                                        .map(|w| if small { w & 0x3f } else { w })
+                                        .collect()
+                                })
+                                .collect();
+                            for (k, args) in all.iter().enumerate() {
+                                let mut words = match &wrapped {
+                                    Some(w) => w.store(&l, args),
+                                    None => l.store(args),
+                                };
+                                if let Some(w) = &wrapped {
+                                    words.extend(args.iter().cycle().take(w.msize() as usize));
+                                    words.resize(c.module.vars.len() + w.msize() as usize, 7);
+                                }
+                                let other = &all[(k + 3) % all.len()];
+                                let seeded: Vec<u32> = (0..words.len())
+                                    .map(|j| {
+                                        other.get(j % other.len().max(1)).copied().unwrap_or(5)
+                                    })
+                                    .collect();
+                                p.there_and_back(&words, &seeded, &mut lt);
+                            }
+                            lp += 1;
+                            lb += usize::from(p.main.is_ok());
+                        }
+                        (lt, lp, lb)
+                    }))
                 })
                 .collect();
-            for (k, args) in all.iter().enumerate() {
-                let mut words = match &wrapped {
-                    Some(w) => w.store(&l, args),
-                    None => l.store(args),
-                };
-                if let Some(w) = &wrapped {
-                    words.extend(args.iter().cycle().take(w.msize() as usize));
-                    words.resize(c.module.vars.len() + w.msize() as usize, 7);
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("lifted core thread"))
+                .collect()
+        });
+        for (lt, lp, lb) in per {
+            t.runs += lt.runs;
+            t.exact += lt.exact;
+            t.truncated += lt.truncated;
+            for r in lt.reads {
+                if !t.reads.iter().any(|x| x.0 == r.0) {
+                    t.reads.push(r);
                 }
-                let other = &all[(k + 3) % all.len()];
-                let seeded: Vec<u32> = (0..words.len())
-                    .map(|i| other.get(i % other.len().max(1)).copied().unwrap_or(5))
-                    .collect();
-                p.there_and_back(&words, &seeded, &mut t);
             }
-            programs += 1;
-            bounded += usize::from(p.main.is_ok());
+            programs += lp;
+            bounded += lb;
         }
     }
     eprintln!(

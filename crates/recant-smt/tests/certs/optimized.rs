@@ -97,9 +97,6 @@ fn the_pass_on_real_programs_sample() {
     assert!(regions > 0 && candidates > 0);
 }
 
-/// A pass over a module.
-type Pass<'a> = &'a dyn Fn(&Module) -> Module;
-
 /// The optimized programs run as the originals: on the interpreter,
 /// forward from every start (stops included) and backward from every end,
 /// and compiled on recant-emu, forward and back. For the linear-region
@@ -109,21 +106,23 @@ type Pass<'a> = &'a dyn Fn(&Module) -> Module;
 #[ignore = "tier2"]
 fn tier2_optimized_programs_run_as_the_originals() {
     let _budget = recant_meter::budget!();
-    let passes: [(&str, Pass); 3] = [
-        ("linear", &|m| optimize(m).0),
-        ("e-graph", &|m| updates::optimize(m).0),
-        ("both", &|m| pipeline::optimize(m).0),
-    ];
-    for (pass, opt) in passes {
-        for p in real_programs() {
-            let o = opt(&p.module);
-            runs_as(pass, p, &o);
-        }
-    }
+    let programs = real_programs();
+    let items: Vec<(&str, &Real)> = ["linear", "e-graph", "both"]
+        .into_iter()
+        .flat_map(|pass| programs.iter().map(move |p| (pass, p)))
+        .collect();
+    recant_smt::cert_par::each(&items, |&(pass, p)| {
+        let o = match pass {
+            "linear" => optimize(&p.module).0,
+            "e-graph" => updates::optimize(&p.module).0,
+            _ => pipeline::optimize(&p.module).0,
+        };
+        runs_as(pass, p, &o);
+    });
 }
 
 /// Program `p`, optimized by `pass` into `o`, runs as `p`.
-fn runs_as(pass: &str, p: Real, o: &Module) {
+fn runs_as(pass: &str, p: &Real, o: &Module) {
     let Real {
         name,
         module,
@@ -131,11 +130,11 @@ fn runs_as(pass: &str, p: Real, o: &Module) {
     } = p;
     let name = format!("{name} ({pass})");
     let (a, b) = (
-        wf::check(&module).expect("checked"),
+        wf::check(module).expect("checked"),
         wf::check(o).expect("optimized, checked"),
     );
     let p = recant_backend::compile(&b).unwrap_or_else(|e| panic!("{name}: {e}"));
-    for st in &starts {
+    for st in starts {
         let want = run(&a, Dir::Forward, FUEL, FUEL, st);
         let got = run(&b, Dir::Forward, FUEL, FUEL, st);
         assert_eq!(got, want, "{name} from {st:x?}");

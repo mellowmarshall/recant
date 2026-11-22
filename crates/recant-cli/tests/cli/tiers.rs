@@ -264,7 +264,10 @@ fn parse_tier3_cmds(text: &str) -> Vec<Tier3Cmd> {
     }
     let mut out = Vec::new();
     for line in logical {
-        let words: Vec<&str> = line.split_whitespace().collect();
+        let mut words: Vec<&str> = line.split_whitespace().collect();
+        if words.last() == Some(&"&") {
+            words.pop();
+        }
         if words.len() < 2 || words[0] != "cargo" || words[1] != "test" {
             continue;
         }
@@ -519,9 +522,9 @@ fn tier3_script_parser_catches_near_misses() {
 # comment
 cargo test --locked -p pkg-a --test certs -- --ignored --test-threads 2 \\
   --skip ::audit_ \\
-  --skip exact_drop
+  --skip exact_drop &
 cargo test --locked -p pkg-b --test cli -- --ignored --exact --test-threads=2 \\
-  opt::one
+  opt::one &
 ";
     let cmds = parse_tier3_cmds(script);
     assert_eq!(cmds.len(), 2);

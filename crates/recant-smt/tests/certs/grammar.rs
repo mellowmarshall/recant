@@ -80,8 +80,8 @@ fn near_misses_of_the_line_grammar_are_refused_by_the_checker() {
 /// another type than its definition's), both refuse it at the gate's name
 /// table (#566).
 fn check_line_mutants(ir: &str, syms: &[String]) {
-    let (mut n, mut read, mut swapped) = (0, 0, 0);
-    for sym in syms {
+    let counts = recant_smt::cert_par::each(syms, |sym| {
+        let (mut n, mut read, mut swapped) = (0usize, 0usize, 0usize);
         let (module, at) = small(ir, sym);
         for m in line_mutants(&module, at) {
             n += 1;
@@ -108,7 +108,11 @@ fn check_line_mutants(ir: &str, syms: &[String]) {
                 (Err(l), Ok(())) => panic!("{what}: the checker only ({l})"),
             }
         }
-    }
+        (n, read, swapped)
+    });
+    let (n, read, swapped) = counts
+        .into_iter()
+        .fold((0, 0, 0), |(a, b, c), (x, y, z)| (a + x, b + y, c + z));
     println!(
         "{} functions, {n} line mutants ({swapped} swaps), {read} read alike as edited",
         syms.len()
@@ -300,27 +304,28 @@ fn aimed_meta_near_misses_are_refused_nodes_by_the_checker() {
     let dbg = ir::ir_host_dbg();
     let misses_nodes = aimed_meta_nodes_ir::near_misses(ir);
     assert_eq!(misses_nodes.len(), 33);
-    for nm in misses_nodes {
+    recant_smt::cert_par::each(&misses_nodes, |nm| {
         let sym = symbol(ir, nm.at);
         match llvm_ir::read(&nm.ir, &sym) {
             Ok(_) => panic!("{}: read", nm.what),
             Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
         }
-    }
+    });
     let misses_nodes_dbg = aimed_meta_nodes_ir::near_misses_dbg(dbg);
     assert_eq!(misses_nodes_dbg.len(), 129);
-    for nm in misses_nodes_dbg {
+    recant_smt::cert_par::each(&misses_nodes_dbg, |nm| {
         let sym = symbol(dbg, nm.at);
         match llvm_ir::read(&nm.ir, &sym) {
             Ok(_) => panic!("{}: read", nm.what),
             Err(e) => assert!(e.contains(nm.want), "{}: {e}", nm.what),
         }
-    }
-    for ok in aimed_meta_di_ir::agreements_dbg(dbg)
+    });
+    let oks: Vec<_> = aimed_meta_di_ir::agreements_dbg(dbg)
         .into_iter()
         .chain(aimed_meta_nodes_ir::agreements_dbg(dbg))
-    {
+        .collect();
+    recant_smt::cert_par::each(&oks, |ok| {
         let sym = symbol(dbg, ok.at);
         assert!(llvm_ir::read(&ok.ir, &sym).is_ok(), "{}", ok.what);
-    }
+    });
 }

@@ -3939,6 +3939,19 @@ Slice of #51 (#498's follow-up). Three items of #500.
   `LONG`, and `INVERT_BY_SIM` is gone (empty). `EXACT_FIRST` gains the
   product's two `lift-sim` claims (exact 930,158, where the abstract form
   spends the attempt limit).
+- **Current `two64` whole-run status (#672, #675).** Since #672 reduced the
+  compact multiplication ancillas (`20 -> 17`), the counts are now **23**
+  `lift` parts (108,317 rlimit across the parts excluding lemmas; largest
+  check 32,311,209 on a lemma) and **168** `invert` parts (`42 × 4` cases
+  under `g1` and `g187`; largest case rlimit 5,034), and `BY_PARTS` now
+  lives in `tests/certs/support_lists.rs`. `BY_PARTS` (`support::prove` /
+  `support::prove_cases`) is the only supported entry point at
+  `ATTEMPT_RLIMIT` (100M, where monolithic `cert::prove` returns `Unknown`
+  on 10/10 Z3 seeds; pinned by Tier 1 test
+  `the_whole_runs_are_proved_by_parts`). The audit suite
+  (`tests/backend_audit/main.rs`) remains the known single-query exception,
+  proving both `lift` copies via `cert::prove_in` at `LONG_RLIMIT` (2B,
+  recorded in `certs.lock` as `proved @2000000000`).
 - **The division in the fixture.** `recant-lift-kernels` includes the
   workloads' `q16.rs` (`#[path]`, as `quant.rs`; its float conversions
   stay out, `#[cfg(feature = "std")]`, a feature the fixture declares and

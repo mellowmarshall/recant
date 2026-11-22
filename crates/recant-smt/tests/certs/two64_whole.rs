@@ -5,6 +5,19 @@
 //! (`cert_split::Parts::by_cases`, `cert::invert_cases`), each within the
 //! attempt limit, where each is undecided as one query.
 //!
+//! **By parts is the only supported way to prove them at the attempt limit**
+//! (#675): a caller that gives these certificates to `cert::prove` as one
+//! query at `ATTEMPT_RLIMIT` (100,000,000) gets `Unknown`, not a proof. The
+//! known exception is `tests/backend_audit/main.rs`, which proves the `lift`
+//! certificates as one query via `cert::prove_in` at `LONG_RLIMIT`
+//! (2,000,000,000; recorded in `certs.lock` as `proved @2000000000`, matching
+//! the 535,672,558 abstract-form rlimit below). The standard entry for them
+//! is `support::prove` / `support::prove_cases`, which proves each claim in
+//! `BY_PARTS` by its parts (`cert_split::prove_by_cases_first_in`). Each part
+//! is a clause of the claim (Tier 1 below), so the parts prove the same
+//! claim, and no solver assumption changes. A Tier 1 test makes sure all four
+//! claims stay in `BY_PARTS`.
+//!
 //! - **The parts are the claim** (Tier 1, no solver): each part runs on
 //!   the merged query's own script, and the parts' clauses, read by the
 //!   tests' own reader (`clauses`), are the claim's clauses, each
@@ -291,10 +304,46 @@ fn an_undecided_case_leaves_the_claim_undecided() {
     assert!(why.starts_with("part 3 case 0: "), "{why}");
 }
 
+/// Both whole runs of both copies are proved by their parts: `lift` and
+/// `invert` are in `BY_PARTS` under their certificate names, so
+/// `support::prove` never runs them as one query (#675). No solver.
+#[test]
+fn the_whole_runs_are_proved_by_parts() {
+    use crate::support::BY_PARTS;
+    use recant_smt::cert::Claim;
+    let listed = |n: &str, k: Claim| BY_PARTS.iter().any(|(m, j, _)| *m == n && *j == k);
+    for path in PATHS {
+        assert_eq!(lift(ir::ir_host(), path).name, path);
+        assert!(listed(path, Claim::Lift), "{path}: lift");
+        let (inv, _) = invert(path);
+        assert_eq!(inv.name, format!("lifted {path}"));
+        assert!(listed(&inv.name, Claim::Invert), "{path}: invert");
+    }
+}
+
 /// Whole-run single-query behavior of the `kernels::quant` copy: as one
 /// monolithic query at the attempt limit, both `lift` (23 parts since #672)
-/// and `invert` (168 cases) are undecided, so both still run by parts
-/// (`BY_PARTS`).
+/// and `invert` (168 cases) are undecided, so both run by parts
+/// (`BY_PARTS`, #675). Measured with Z3 5.3.3 on the `lift` query (#675):
+/// - since #672, both forms are `unknown` at rlimit 100,000,000 on 10 of
+///   10 seeds (`smt.random_seed`, `sat.random_seed` 0 to 9), and also at
+///   400,000,000 (the abstract form hits the 300 s measurement wall-clock
+///   cap first, distinct from `solver::HANG_SECS = 1800`);
+///   at 1,000,000,000 with no wall-clock cap, the abstract form proves at
+///   rlimit 535,672,558 (757 s, 9,429,626 conflicts) — matching
+///   `tests/backend_audit/main.rs` proving both copies as one query at
+///   `LONG_RLIMIT` (2,000,000,000) — so the claim is decidable as one query
+///   only above 5 times the attempt limit, and the exact form is still
+///   `unknown` (412 s, 813,457 conflicts on 20,156 SAT variables);
+/// - before #672, the abstract form proved at rlimit 64,980,215 on the
+///   default seed, but only on 5 of 10 seeds (64,980,215 to 87,151,101,
+///   others `unknown` at the limit). Its single-query proof was on the
+///   edge already, and #672 did not break a stable proof.
+///
+/// The single query asks the bit-blasted SAT solver to prove the result
+/// and all 17 ancillas (the forward and backward 16-bit-limb products)
+/// in one conjunction. Its 23 parts, one clause each, take 108,317 rlimit
+/// in all.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh (whole-run single-query check)"]
 fn whole_run_single_query_behavior() {

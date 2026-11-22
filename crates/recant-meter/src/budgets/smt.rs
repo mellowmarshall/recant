@@ -364,7 +364,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_pid_round_sat_and_fft_quarter_cos_build_all_certificates",
         &[
             (Query, 5_400_000),
-            (Compile, 1_500),
+            (Compile, 850),
             (Lift, 180),
             (LiftIr, 2_500_000),
             (SmtIr, 2_500_000),

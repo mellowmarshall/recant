@@ -121,7 +121,7 @@ fn the_doubling_high_mul_runs_on_the_interpreter_and_the_emulator() {
 }
 
 /// The PISA-T static words of each copy.
-const MUL_WORDS: usize = 352;
+const MUL_WORDS: usize = 316;
 
 /// The workloads copy on core.bend's `exec` (Bend 2): from each start
 /// forward (then backward from its outcome) and backward from the golden

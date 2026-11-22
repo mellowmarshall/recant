@@ -22,7 +22,7 @@ crates/recant-lift-kernels/src/lib.rs@kernels::ops_minmax main 11 0 57 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_narrow main 23 0 45 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_sext main 3 0 7 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_shift8 main 27 0 31 0 0 1
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_signed main 53 0 121 0 0 1
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_signed main 51 0 121 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_unsigned main 35 0 71 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::q16::wrap_angle main 499 0 711 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr main 12 0 8 0 0 1

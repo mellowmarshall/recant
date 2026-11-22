@@ -239,8 +239,8 @@ fn every_memory_example_runs_as_r_mir_both_ways() {
 #[test]
 fn memory_example_sizes() {
     let want = [
-        ("array_reverse.rc", 82, 3),
-        ("burn.rc", 26, 0),
+        ("array_reverse.rc", 76, 3),
+        ("burn.rc", 14, 0),
         ("call_memory.rc", 62, 3),
         ("call_park.rc", 13, 0),
         ("memory_xor.rc", 13, 0),

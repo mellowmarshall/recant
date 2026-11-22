@@ -16,7 +16,8 @@
 //! - `icmp`: `==`, `<` and `!`, with the operands swapped for `>` and `≤`;
 //!   a signed `<` is the unsigned one xor both sign bits, and `≤`, `≥`
 //!   are xored with 1.
-//! - `select c, a, b`: `b ^ (c * (a ^ b))`, with `c` 0 or 1.
+//! - `select c, a, b`: `b ^ ((!!c) * (a ^ b))`, with `c` 0 or 1 (simplified
+//!   when `a` and `b` are constants differing by 0, all bits, or one bit).
 //! - `zext`, `freeze`: the operand. `trunc`: masked. `sext` from `v`:
 //!   `((a ^ s) - s)` masked to `w`, `s = 2^(v-1)`.
 //! - `llvm.fshl(a, b, k)`: `(a << k) | (b >> (w - k))`, masked; `fshr`
@@ -269,18 +270,38 @@ pub fn select(c: Expr, a: Expr, b: Expr) -> Expr {
     bin(BinOp::Xor, b, bin(BinOp::Mul, not(not(c)), diff))
 }
 
-/// `select c, a, b` on [`Arg`]s, simplifying direct constant conditions or a
-/// zero false arm without inspecting folded `Expr`s. Wraps non-constant `c`
-/// in `!!` in both arms so `i1` variables and multi-use compares are
-/// syntactically boolean in R-MIR; keeps `a == 0` in the `b ^ ((!!c) * (0 ^ b))`
-/// shape so `recant-backend`'s `match_select` lowers it with a single `CSWAP`
-/// evaluation of `b`.
+/// `select c, a, b` on [`Arg`]s, simplifying direct constant conditions,
+/// constant-constant arm pairs (equal, bitwise-complement, or single-bit
+/// difference), or a zero false arm without inspecting folded `Expr`s. Wraps
+/// non-constant `c` in `!!` so `i1` variables and multi-use compares are
+/// syntactically boolean in R-MIR; keeps `a == 0` with non-constant `b` in
+/// `b ^ ((!!c) * (0 ^ b))` so `recant-backend`'s `match_select` lowers it
+/// with a single `CSWAP` evaluation of `b`.
 pub fn select_args(c: &Arg, a: &Arg, b: &Arg) -> Expr {
+    let nn = || not(not(c.e.clone()));
     match (c.k, a.k, b.k) {
         (Some(1), _, _) => a.e.clone(),
         (Some(0), _, _) => b.e.clone(),
-        (_, Some(0), Some(0)) => lit(0),
-        (_, _, Some(0)) => bin(BinOp::Mul, not(not(c.e.clone())), a.e.clone()),
+        (_, Some(ka), Some(kb)) if ka == kb => lit(ka),
+        (_, Some(ka), Some(kb)) if ka ^ kb == u32::MAX => match kb {
+            0 => bin(BinOp::Sub, lit(0), nn()),
+            u32::MAX => bin(BinOp::Sub, lit(0), not(c.e.clone())),
+            _ => bin(BinOp::Xor, lit(kb), bin(BinOp::Sub, lit(0), nn())),
+        },
+        (_, Some(ka), Some(kb)) if (ka ^ kb).is_power_of_two() => {
+            let sh = (ka ^ kb).trailing_zeros();
+            let bit = if sh == 0 {
+                nn()
+            } else {
+                shift(ShiftOp::Left, nn(), sh)
+            };
+            if kb == 0 {
+                bit
+            } else {
+                bin(BinOp::Xor, lit(kb), bit)
+            }
+        }
+        (_, _, Some(0)) => bin(BinOp::Mul, nn(), a.e.clone()),
         _ => select(c.e.clone(), a.e.clone(), b.e.clone()),
     }
 }

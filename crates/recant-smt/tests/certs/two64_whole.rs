@@ -152,7 +152,7 @@ const MAINS_INVERT: [(&str, &str, usize); 3] = [
     ),
     (
         "kernels::ops_signed",
-        "9e21a2a3041b221894d2c66ee721df07d9d35cacb1dd50b315e4494150c523c5",
+        "f34e1763e582ede0e87fa336a844e0eb1dea26e8cdf441376e67b920347ee071",
         2,
     ),
     (

@@ -402,3 +402,107 @@ start:
         );
     }
 }
+
+#[test]
+fn const_arm_select_simplifications_cover_equal_complement_pow2_and_narrow_guards() {
+    use recant_lift::ops::{Arg, bin, lit, not, select, select_args, var};
+    use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp};
+    use recant_syntax::span::Span;
+
+    let c = Arg {
+        e: var("c"),
+        k: None,
+    };
+    let k = |v: u32| Arg {
+        e: lit(v),
+        k: Some(v),
+    };
+    let nn = || not(not(var("c")));
+    let shl = |a: Expr, n: u32| Expr {
+        kind: ExprKind::Shift(ShiftOp::Left, Box::new(a), n),
+        span: Span::default(),
+    };
+
+    assert_eq!(select_args(&c, &k(7), &k(7)), lit(7));
+    assert_eq!(
+        select_args(&c, &k(u32::MAX), &k(0)),
+        bin(BinOp::Sub, lit(0), nn())
+    );
+    assert_eq!(
+        select_args(&c, &k(0), &k(u32::MAX)),
+        bin(BinOp::Sub, lit(0), not(var("c")))
+    );
+    assert_eq!(
+        select_args(&c, &k(0x7fff_ffff), &k(0x8000_0000)),
+        bin(BinOp::Xor, lit(0x8000_0000), bin(BinOp::Sub, lit(0), nn()))
+    );
+    assert_eq!(select_args(&c, &k(1), &k(0)), nn());
+    assert_eq!(select_args(&c, &k(0), &k(1)), bin(BinOp::Xor, lit(1), nn()));
+    assert_eq!(select_args(&c, &k(16), &k(0)), shl(nn(), 4));
+    assert_eq!(
+        select_args(&c, &k(0), &k(1 << 30)),
+        bin(BinOp::Xor, lit(1 << 30), shl(nn(), 30))
+    );
+    assert_eq!(
+        select_args(&c, &k(17), &k(1)),
+        bin(BinOp::Xor, lit(1), shl(nn(), 4))
+    );
+    // Non-power-of-two, non-complement pair keeps `select` (CSWAP shape).
+    assert_eq!(
+        select_args(&c, &k(32), &k(16)),
+        select(var("c"), lit(32), lit(16))
+    );
+    // Folded literals with `k: None` must not fire `k`-based rules.
+    let no_k = |v: u32| Arg { e: lit(v), k: None };
+    assert_eq!(
+        select_args(&c, &no_k(17), &no_k(1)),
+        select(var("c"), lit(17), lit(1))
+    );
+
+    let ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @const_selects(i1 noundef %c) unnamed_addr {
+start:
+  %sat = select i1 %c, i32 2147483647, i32 -2147483648
+  %all = select i1 %c, i32 -1, i32 0
+  %inv = select i1 %c, i32 0, i32 -1
+  %bit = select i1 %c, i32 17, i32 1
+  %hi = select i1 %c, i32 1073741824, i32 0
+  %gen = select i1 %c, i32 32, i32 16
+  %n8 = select i1 %c, i8 -1, i8 0
+  %n8z = zext i8 %n8 to i32
+  %x1 = xor i32 %sat, %all
+  %x2 = xor i32 %inv, %bit
+  %x3 = xor i32 %hi, %gen
+  %x4 = xor i32 %x1, %x2
+  %x5 = xor i32 %x3, %n8z
+  %out = xor i32 %x4, %x5
+  ret i32 %out
+}
+"#;
+    let l = recant_lift::lift(ir, "const_selects").expect("lifts");
+    let c = l.checked().expect("wf");
+    let b = recant_backend::compile(&c).expect("compiles");
+    assert!(!b.asm.contains("MAC "), "unexpected MAC:\n{}", b.asm);
+    for cv in [0u32, 1] {
+        let sat = if cv != 0 { 0x7fff_ffffu32 } else { 0x8000_0000 };
+        let all = if cv != 0 { u32::MAX } else { 0 };
+        let inv = if cv != 0 { 0 } else { u32::MAX };
+        let bit = if cv != 0 { 17 } else { 1 };
+        let hi = if cv != 0 { 1 << 30 } else { 0 };
+        let general = if cv != 0 { 32 } else { 16 };
+        let n8 = if cv != 0 { 0xff } else { 0 };
+        let want = sat ^ all ^ inv ^ bit ^ hi ^ general ^ n8;
+        let start = l.store(&[cv]);
+        let end =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Forward, 4, 0, &start).expect("fwd");
+        assert_eq!(end[l.outputs[0]], want, "cv={cv}");
+        assert_eq!(
+            b.run(b.load(&start, recant_emu::machine::Dir::Forward), 100_000),
+            recant_backend::exec::Outcome::Done(end.clone())
+        );
+        assert_eq!(
+            b.run(b.load(&end, recant_emu::machine::Dir::Backward), 100_000),
+            recant_backend::exec::Outcome::Done(start)
+        );
+    }
+}

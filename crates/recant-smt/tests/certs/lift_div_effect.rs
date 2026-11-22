@@ -56,21 +56,21 @@ fn both(text: &str, at: &str) -> (String, Func, Lifted) {
 const PINS: [(bool, &str, &str, u64); 12] = [
     (false, "10crc32_byte(", "lift-sim", 0x1ba2_8fd7_fea6_0ed7),
     (false, "10crc32_byte(", "lift", 0x36ac_7af4_4938_b1a0),
-    (false, "10ops_signed(", "lift-sim", 0x0b80_3f59_6a56_bad0),
-    (false, "10ops_signed(", "lift", 0xbbe2_9ac5_33ec_2916),
+    (false, "10ops_signed(", "lift-sim", 0x86dd_35ca_988f_cc16),
+    (false, "10ops_signed(", "lift", 0x9634_87ea_4a85_a939),
     (
         false,
         "3q1610wrap_angle(",
         "lift-sim",
-        0xc332_9718_3629_a49a,
+        0xb2b5_9c1d_6109_6122,
     ),
-    (false, "3q1610wrap_angle(", "lift", 0xf4fb_fe6c_ebcc_1c7d),
+    (false, "3q1610wrap_angle(", "lift", 0x3753_6441_b910_f249),
     (true, "10crc32_byte(", "lift-sim", 0x1ba2_8fd7_fea6_0ed7),
     (true, "10crc32_byte(", "lift", 0x36ac_7af4_4938_b1a0),
-    (true, "10ops_signed(", "lift-sim", 0xbf45_589b_c5d5_10ec),
-    (true, "10ops_signed(", "lift", 0x4a2d_62f8_3961_5526),
-    (true, "3q1610wrap_angle(", "lift-sim", 0xc6b7_7148_4fb3_ea15),
-    (true, "3q1610wrap_angle(", "lift", 0xfb38_95c1_bce6_1066),
+    (true, "10ops_signed(", "lift-sim", 0x8fe1_9e34_cfae_6173),
+    (true, "10ops_signed(", "lift", 0x0aa7_c165_65e8_0842),
+    (true, "3q1610wrap_angle(", "lift-sim", 0x5d00_f2ad_6a4b_c4a5),
+    (true, "3q1610wrap_angle(", "lift", 0x6195_e58a_0f63_3bc6),
 ];
 
 /// The certificate `kind` of `(f, l)`, named `sym` (as the table's).

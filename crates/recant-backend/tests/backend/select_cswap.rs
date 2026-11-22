@@ -105,7 +105,10 @@ procedure main
         compiled.asm
     );
     assert!(
-        !compiled.asm.contains("SLTUX r") || !compiled.asm.contains(", r0,"),
+        !compiled
+            .asm
+            .lines()
+            .any(|line| line.contains("SLTUX ") && line.contains(", r0,")),
         "must not emit redundant SLTUX with r0:\n{}",
         compiled.asm
     );
@@ -287,4 +290,201 @@ procedure main
         vec![u32::MAX, 1, 2, 3, 4, 5, 6],
     ];
     check_agrees(&checked, &compiled, &starts, "fresh_const_offset_edges");
+
+    // Non-commutative `k - e` must not take the in-place offset path (it keeps `SUB`).
+    let sub_src = "x d\nprocedure main\n  d ^= 16 - (x & 255)\n";
+    let (checked, compiled) = build_mem(sub_src, 0);
+    assert!(
+        compiled.asm.contains("SUB "),
+        "non-commutative `k - e` must use SUB:\n{}",
+        compiled.asm
+    );
+    check_agrees(
+        &checked,
+        &compiled,
+        &[vec![0, 1], vec![16, 1], vec![255, 1], vec![u32::MAX, 1]],
+        "fresh_const_offset_sub_fallback",
+    );
+}
+
+#[test]
+fn bool_guarded_and_eq_zero_and_rotated_zero_diff() {
+    // 1. Positive: boolean-guarded `&` (`!x`, `x == 0`, `x == y`, `x == hi_k`,
+    //    `bool ^ 1` in either order) lowers via `SLTUX` with zero `ANDX` and
+    //    zero `XORI ..., 1`; `x == 0` / `!(x == 0)` skip copy temps.
+    let pos_src = "a b x y d1 d2 d3 d4 d5 d6 d7
+procedure main
+  d1 ^= (!x) & (a < b);
+  d2 ^= (a < b) & (!x);
+  d3 ^= (x == 0) & (a < b);
+  d4 ^= (x == y) & (a < b);
+  d5 ^= (x == 0xffffffff) & (a < b);
+  d6 ^= ((a >> 31) ^ 1) & (b >> 31);
+  d7 ^= (b >> 31) & (1 ^ (a >> 31))
+";
+    let (checked, compiled) = build_mem(pos_src, 0);
+    assert!(
+        !compiled.asm.contains("ANDX "),
+        "boolean-guarded `&` should lower via SLTUX without ANDX:\n{}",
+        compiled.asm
+    );
+    assert!(
+        !compiled
+            .asm
+            .lines()
+            .any(|l| l.contains("XORI ") && l.ends_with(", 1")),
+        "bool ^ 1 guarded `&` should not emit XORI ..., 1:\n{}",
+        compiled.asm
+    );
+    let starts = vec![
+        vec![0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7],
+        vec![1, 5, 0, 0, 1, 2, 3, 4, 5, 6, 7],
+        vec![1, 5, 7, 7, 1, 2, 3, 4, 5, 6, 7],
+        vec![0x8000_0000, 0xffff_ffff, u32::MAX, 0, 1, 2, 3, 4, 5, 6, 7],
+        vec![
+            0x7fff_ffff,
+            0x8000_0000,
+            0x8000_0000,
+            0x8000_0000,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+        ],
+        vec![0x8000_0000, 0x7fff_ffff, 1, 2, 1, 2, 3, 4, 5, 6, 7],
+    ];
+    check_agrees(&checked, &compiled, &starts, "bool_guarded_and_pos");
+
+    // 1b. Direct `x == 0` / `!(x == 0)` skip copy temps (`XOR u, x`).
+    let eq0_src = "x d1 d2\nprocedure main\n  d1 ^= x == 0;\n  d2 ^= !(x == 0)\n";
+    let (checked, compiled) = build_mem(eq0_src, 0);
+    assert!(
+        !compiled.asm.contains("XOR "),
+        "x == 0 and !(x == 0) should not emit XOR copy temp:\n{}",
+        compiled.asm
+    );
+    check_agrees(
+        &checked,
+        &compiled,
+        &[vec![0, 1, 2], vec![1, 1, 2], vec![u32::MAX, 1, 2]],
+        "eq_zero_direct",
+    );
+
+    // 2. Positive: `zero_diff` on high-half literals emits only one ROTL (compute)
+    //    and one ROTR (uncompute) per equality test, instead of two of each.
+    let rot_src = "x d1 d2 d3
+procedure main
+  d1 ^= x == 0x80000000;
+  d2 ^= !(x == 0x80000000);
+  d3 ^= x == 0x12345678
+";
+    let (checked, compiled) = build_mem(rot_src, 0);
+    assert_eq!(
+        compiled.asm.matches("ROTL ").count(),
+        3,
+        "expected 1 ROTL per high-half equality:\n{}",
+        compiled.asm
+    );
+    assert_eq!(
+        compiled.asm.matches("ROTR ").count(),
+        3,
+        "expected 1 ROTR (uncompute) per high-half equality:\n{}",
+        compiled.asm
+    );
+    let starts = vec![
+        vec![0, 1, 2, 3],
+        vec![0x8000_0000, 1, 2, 3],
+        vec![0x1234_5678, 1, 2, 3],
+        vec![0x1234_0000, 1, 2, 3],
+        vec![0x0000_5678, 1, 2, 3],
+        vec![u32::MAX, 1, 2, 3],
+    ];
+    check_agrees(&checked, &compiled, &starts, "rotated_zero_diff");
+
+    // 3. Negative / fallback: `!!x`, `!(x == y)`, `!0`, non-bool rhs, non-bool
+    //    `x ^ 1`, double-negated pairs, and `!!(bool ^ 1)` must stay exact.
+    let neg_src = "a b x y d1 d2 d3 d4 d5 d6 d7 d8
+procedure main
+  d1 ^= (!!x) & (a < b);
+  d2 ^= (!(x == y)) & (a < b);
+  d3 ^= (!0) & (a < b);
+  d4 ^= (!x) & y;
+  d5 ^= (x ^ 1) & (a < b);
+  d6 ^= !!((a >> 31) ^ 1);
+  d7 ^= ((a >> 31) ^ 1) & ((b >> 31) ^ 1);
+  d8 ^= (!x) & (!y)
+";
+    let (checked, compiled) = build_mem(neg_src, 0);
+    assert!(
+        compiled.asm.contains("ANDX "),
+        "non-bool / guarded-out `&` arms must fall back to ANDX:\n{}",
+        compiled.asm
+    );
+    let starts = vec![
+        vec![0, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+        vec![0, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8],
+        vec![0, 1, 2, 3, 1, 2, 3, 4, 5, 6, 7, 8],
+        vec![0, 1, 3, 2, 1, 2, 3, 4, 5, 6, 7, 8],
+        vec![
+            0x8000_0000,
+            0x8000_0001,
+            0,
+            0xdead_beef,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+        ],
+        vec![
+            0x8000_0001,
+            0x7fff_ffff,
+            u32::MAX,
+            u32::MAX,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+        ],
+    ];
+    check_agrees(&checked, &compiled, &starts, "bool_guarded_and_fallback");
+
+    // 4. Memory/parked module + spilled `Mode::Keep`.
+    let mem_src = "a b x d1 d2
+procedure main
+  d1 ^= (!x) & (a < b);
+  d2 ^= x == 0x80000000;
+  d1 <=> m[0]
+";
+    let (checked, compiled) = build_mem(mem_src, 4);
+    let starts = vec![
+        vec![1, 5, 0, 1, 2, 99, 0, 0, 0],
+        vec![1, 5, 0x8000_0000, 1, 2, 99, 0, 0, 0],
+        vec![5, 1, 0, 1, 2, 99, 0, 0, 0],
+    ];
+    check_agrees(&checked, &compiled, &starts, "bool_guarded_and_mem");
+
+    let pad: Vec<String> = (0..30).map(|i| format!("w{i}")).collect();
+    let keep_expr = "(((!x) & (a < b)) ^ ((x == 0x80000000) ^ ((((a >> 31) ^ 1) & (b >> 31)) ^ ((x == 0) ^ ((a + 1) & ((b + 2) & ((x + 3) & ((a ^ 4) & (b ^ 5)))))))))";
+    let keep_src = format!(
+        "{} a b x d\nprocedure main\n  d ^= {keep_expr}\n",
+        pad.join(" ")
+    );
+    let (checked, compiled) = build_mem(&keep_src, 0);
+    assert!(compiled.layout.is_spilled(), "expected spilled layout");
+    let mut s0: Vec<u32> = (0..30).map(|i| 10 + i).collect();
+    s0.extend_from_slice(&[1, 5, 0, 3]);
+    let mut s1: Vec<u32> = (0..30).map(|i| 10 + i).collect();
+    s1.extend_from_slice(&[0x8000_0000, 0x8000_0001, 0x8000_0000, 3]);
+    check_agrees(&checked, &compiled, &[s0, s1], "bool_guarded_and_keep");
 }

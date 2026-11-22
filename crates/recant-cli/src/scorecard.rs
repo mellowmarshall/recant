@@ -17,457 +17,30 @@
 //!    When no measured kernel CMOS count is available, profitability fields
 //!    remain `None` (never fabricated from R-MIR forward counts).
 
-use crate::analyze::{self, Tier};
+use crate::analyze;
 use crate::args::{Engine, RunOpts};
-use crate::profile::{CLASSES, Class, Level};
+use crate::profile::{CLASSES, Level};
+use crate::scorecard_spec::{
+    BEACHHEAD, KernelSpec, WorkloadSpec, concise_cmos_reason, concise_reason,
+};
+use crate::scorecard_types::{
+    BaselineRow, CmosStatus, EntryStatus, KernelReport, LevelReport, Profitability, Scorecard,
+    ScorecardOpts, TempDir, WholeBaselineCheck, WorkloadReport, create_exclusive_temp_dir,
+};
 use recant_baseline::kernel::{self, Call};
 use recant_baseline::tools::Tools;
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::{
-    BASELINE_A_CRC32_TABLE_TSV, BASELINE_A_TSV, Estimate, EtaBreakeven, Params, Reference,
-    estimate, eta_breakeven_of, measured::Table,
+    BASELINE_A_CRC32_TABLE_TSV, BASELINE_A_TSV, Params, Reference, estimate, eta_breakeven_of,
+    measured::Table,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// High R-MIR fuel so multi-round lifted kernels run to completion.
 const SCORECARD_FUEL: u32 = 100_000;
 /// High R-MIR loop budget so 20-round ChaCha20 runs to completion.
 const SCORECARD_BUDGET: u32 = 1_000;
-
-/// Options controlling how [`build`] collects scorecard data.
-#[derive(Clone, Debug, Default)]
-pub struct ScorecardOpts {
-    /// Measure real PicoRV32 RV32IM retired instruction counts for lifted
-    /// kernels via `recant_baseline::kernel::count` (requires Icarus Verilog
-    /// under `RECANT_TOOLS` / `config/tools-dir`).
-    pub measure_rv32: bool,
-}
-
-/// How to look up a function or inherent method in the LLVM IR.
-#[derive(Clone, Copy)]
-enum EntryTarget {
-    /// A plain Rust module path (e.g. `recant_workloads::sha256::compress`).
-    Path(&'static str),
-    /// An inherent method on a type (found in IR without hardcoding the
-    /// crate disambiguator): `(display_name, mod_seg, type_seg, method_seg)`.
-    Method(&'static str, &'static str, &'static str, &'static str),
-}
-
-impl EntryTarget {
-    fn display(self) -> &'static str {
-        match self {
-            Self::Path(p) | Self::Method(p, _, _, _) => p,
-        }
-    }
-
-    fn resolve(self, ir_text: &str) -> Option<String> {
-        match self {
-            Self::Path(p) => Some(p.to_string()),
-            Self::Method(_, m, t, f) => find_method_symbol(ir_text, m, t, f),
-        }
-    }
-}
-
-/// Static specification of one lifted beachhead kernel.
-#[derive(Clone, Copy)]
-struct KernelSpec {
-    /// Full Rust path or inherent method target in `recant_workloads` RV32IM IR.
-    target: EntryTarget,
-    /// Optional Baseline A whole-workload row for an upper-bound `N_CMOS`
-    /// sanity check (valid when the kernel is a strict subset of that workload).
-    whole_baseline_row: Option<&'static str>,
-}
-
-/// Static specification of one beachhead workload.
-struct WorkloadSpec {
-    name: &'static str,
-    domain: &'static str,
-    baseline_rows: &'static [(&'static str, bool)],
-    entry: EntryTarget,
-    kernels: &'static [KernelSpec],
-}
-
-/// Single-source target for `pid::PidQ15::step` shared by the workload entry
-/// and its profiled kernel row.
-const PID_STEP_TARGET: EntryTarget = EntryTarget::Method(
-    "recant_workloads::pid::PidQ15::step",
-    "3pid",
-    "6PidQ15",
-    "4step",
-);
-
-/// The 12 beachhead workloads: 5 crypto, 7 DSP & control.
-///
-/// Each `baseline_rows` item is `(row_name, from_crc32_table_tsv)`.
-const BEACHHEAD: [WorkloadSpec; 12] = [
-    WorkloadSpec {
-        name: "aes128",
-        domain: "Crypto",
-        baseline_rows: &[("aes128", false)],
-        entry: EntryTarget::Path("recant_workloads::aes128::encrypt_block"),
-        kernels: &[
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::aes128::sub_bytes_table"),
-                whole_baseline_row: None,
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::aes128::sbox"),
-                whole_baseline_row: None,
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::aes128::gmul"),
-                whole_baseline_row: None,
-            },
-        ],
-    },
-    WorkloadSpec {
-        name: "chacha20",
-        domain: "Crypto",
-        baseline_rows: &[("chacha20", false)],
-        entry: EntryTarget::Path("recant_workloads::chacha20::encrypt"),
-        kernels: &[
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::chacha20::rounds"),
-                whole_baseline_row: Some("chacha20"),
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::chacha20::quarter_round"),
-                whole_baseline_row: None,
-            },
-        ],
-    },
-    WorkloadSpec {
-        name: "sha256",
-        domain: "Crypto",
-        baseline_rows: &[("sha256", false)],
-        entry: EntryTarget::Path("recant_workloads::sha256::compress"),
-        kernels: &[
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::sha256::round"),
-                whole_baseline_row: None,
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::sha256::schedule_step"),
-                whole_baseline_row: None,
-            },
-        ],
-    },
-    WorkloadSpec {
-        name: "poly1305",
-        domain: "Crypto",
-        baseline_rows: &[("poly1305", false)],
-        entry: EntryTarget::Path("recant_workloads::poly1305::mac"),
-        kernels: &[KernelSpec {
-            target: EntryTarget::Path("recant_workloads::poly1305::carry"),
-            whole_baseline_row: None,
-        }],
-    },
-    WorkloadSpec {
-        name: "crc32",
-        domain: "Crypto",
-        baseline_rows: &[("crc32", false), ("crc32_table", true)],
-        entry: EntryTarget::Path("recant_workloads::crc32::checksum"),
-        kernels: &[
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::crc32::update_block"),
-                whole_baseline_row: None,
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::crc32::update_byte_table"),
-                whole_baseline_row: None,
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::crc32::update_byte"),
-                whole_baseline_row: None,
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::crc32::step"),
-                whole_baseline_row: None,
-            },
-        ],
-    },
-    WorkloadSpec {
-        name: "fir",
-        domain: "DSP",
-        baseline_rows: &[("fir", false)],
-        entry: EntryTarget::Path("recant_workloads::fir::filter"),
-        kernels: &[KernelSpec {
-            target: EntryTarget::Path("recant_workloads::fir::round_sat_q15"),
-            whole_baseline_row: None,
-        }],
-    },
-    WorkloadSpec {
-        name: "iir",
-        domain: "DSP",
-        baseline_rows: &[("iir", false)],
-        entry: EntryTarget::Path("recant_workloads::iir::filter_q14"),
-        kernels: &[KernelSpec {
-            target: EntryTarget::Path("recant_workloads::iir::round_sat_q14"),
-            whole_baseline_row: None,
-        }],
-    },
-    WorkloadSpec {
-        name: "fft",
-        domain: "DSP",
-        baseline_rows: &[("fft", false)],
-        entry: EntryTarget::Path("recant_workloads::fft::fft_q15"),
-        kernels: &[KernelSpec {
-            target: EntryTarget::Path("recant_workloads::fft::quarter_cos_q15"),
-            whole_baseline_row: None,
-        }],
-    },
-    WorkloadSpec {
-        name: "xcorr",
-        domain: "DSP",
-        baseline_rows: &[("xcorr", false)],
-        entry: EntryTarget::Path("recant_workloads::xcorr::direct"),
-        kernels: &[KernelSpec {
-            target: EntryTarget::Path("recant_workloads::xcorr::fft_len"),
-            whole_baseline_row: None,
-        }],
-    },
-    WorkloadSpec {
-        name: "wavelet",
-        domain: "DSP",
-        baseline_rows: &[("wavelet_d4", false), ("wavelet_haar", false)],
-        entry: EntryTarget::Path("recant_workloads::wavelet::d4_forward_int"),
-        kernels: &[
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::wavelet::haar_step_int"),
-                whole_baseline_row: None,
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::wavelet::d4_step1_int"),
-                whole_baseline_row: None,
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::wavelet::d4_predict_int"),
-                whole_baseline_row: None,
-            },
-        ],
-    },
-    WorkloadSpec {
-        name: "ekf_q16",
-        domain: "DSP",
-        baseline_rows: &[("ekf_q16", false)],
-        entry: EntryTarget::Method(
-            "recant_workloads::ekf_q16::EkfQ16::predict",
-            "7ekf_q16",
-            "6EkfQ16",
-            "7predict",
-        ),
-        kernels: &[KernelSpec {
-            target: EntryTarget::Path("recant_workloads::q16::wrap_angle"),
-            whole_baseline_row: None,
-        }],
-    },
-    WorkloadSpec {
-        name: "pid",
-        domain: "Control",
-        baseline_rows: &[("pid", false)],
-        entry: PID_STEP_TARGET,
-        kernels: &[
-            KernelSpec {
-                target: PID_STEP_TARGET,
-                whole_baseline_row: None,
-            },
-            KernelSpec {
-                target: EntryTarget::Path("recant_workloads::pid::round_sat"),
-                whole_baseline_row: None,
-            },
-        ],
-    },
-];
-
-/// One measured/sampled CMOS Baseline A row.
-#[derive(Clone, Debug)]
-pub struct BaselineRow {
-    /// Workload row label in Baseline A.
-    pub label: String,
-    /// Measurement mode (`measured` or `sampled`).
-    pub figure: String,
-    /// Clock cycles on gated PicoRV32.
-    pub cycles: u64,
-    /// Retired RV32IM instructions.
-    pub retired: u64,
-    /// Total measured/sampled energy in nanojoules.
-    pub energy_nj: f64,
-    /// Energy per retired instruction in picojoules.
-    pub pj_per_instr: f64,
-    /// Switching activity factor.
-    pub alpha_cmos: f64,
-}
-
-/// How a kernel's CMOS reference count `N_CMOS` was obtained (or why not).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CmosStatus {
-    /// Measured directly on PicoRV32 RV32IM RTL via `recant_baseline::kernel::count`.
-    Measured(u64),
-    /// `--cmos-rv32` was requested, but the kernel harness could not measure this kernel.
-    Unavailable(String),
-    /// `--cmos-rv32` was not requested for this run.
-    NotRequested,
-}
-
-/// Profitability figures computed from a real measured `N_CMOS`.
-#[derive(Clone, Debug)]
-pub struct Profitability {
-    /// Energy ratio and multiplier estimate (`Reference::Measured`).
-    pub estimate: Estimate,
-    /// Profitability tier and `(M_low, M_high)` bounds.
-    pub tier: Option<(Tier, f64, f64)>,
-    /// Closed-form breakeven `eta*` band.
-    pub breakeven: EtaBreakeven,
-}
-
-/// Counts (and optional measured profitability) at one execution level (R-MIR or PISA-T).
-#[derive(Clone, Debug)]
-pub struct LevelReport {
-    /// Total dynamic steps executed at this level.
-    pub steps: u64,
-    /// Dynamic step counts indexed by [`Class`].
-    pub counts: [u64; 6],
-    /// Whether the level completed without stopping early.
-    pub finished: bool,
-    /// Profitability figures when backed by a measured `N_CMOS`; `None` otherwise.
-    pub profitability: Option<Profitability>,
-}
-
-impl LevelReport {
-    /// Steps recorded for class `c`.
-    pub fn count(&self, c: Class) -> u64 {
-        self.counts[c as usize]
-    }
-}
-
-/// Upper-bound `N_CMOS` sanity check comparing a single kernel's PISA-T
-/// cost against its parent whole-workload Baseline A `retired` count.
-#[derive(Clone, Debug)]
-pub struct WholeBaselineCheck {
-    /// Baseline A whole-workload row label.
-    pub baseline_label: String,
-    /// Whole-workload Baseline A retired RV32IM instruction count (`N_CMOS_whole >= N_CMOS_kernel`).
-    pub n_cmos_whole: u64,
-    /// PISA-T profitability evaluated against `n_cmos_whole`.
-    pub pisa: Profitability,
-}
-
-/// Full dynamic profile (and optional measured profitability) of one lifted beachhead kernel.
-#[derive(Clone, Debug)]
-pub struct KernelReport {
-    /// Parent beachhead workload name.
-    pub workload: String,
-    /// Full Rust function path lifted from RV32IM IR.
-    pub func: String,
-    /// Whether the lifted program uses data memory (`recant_lift::wrap`).
-    pub memory_backed: bool,
-    /// Kernel-level RV32IM CMOS measurement status.
-    pub cmos: CmosStatus,
-    /// Distinct source lines with dynamic `burn` steps.
-    pub erasure_sites: usize,
-    /// Architectural R-MIR counts and optional measured profitability.
-    pub rmir: LevelReport,
-    /// Compiled PISA-T counts and optional measured profitability.
-    pub pisa: LevelReport,
-    /// Optional whole-workload Baseline A upper-bound `N_CMOS` sanity check.
-    pub whole_baseline_check: Option<WholeBaselineCheck>,
-}
-
-/// Top-level entry lift status for one beachhead workload.
-#[derive(Clone, Debug)]
-pub struct EntryStatus {
-    /// Entry function path or method display name.
-    pub name: String,
-    /// Whether `recant-lift` lifted this entry.
-    pub lifted: bool,
-    /// Concise refusal reason when `lifted` is false.
-    pub reason: Option<String>,
-}
-
-/// One of the 12 beachhead workloads in the scorecard.
-#[derive(Clone, Debug)]
-pub struct WorkloadReport {
-    /// Beachhead workload identifier.
-    pub name: String,
-    /// Domain category (`Crypto`, `DSP`, or `Control`).
-    pub domain: String,
-    /// Baseline A CMOS row(s) paired with this workload.
-    pub baselines: Vec<BaselineRow>,
-    /// Top-level RV32IM lift status.
-    pub entry: EntryStatus,
-    /// Lifted representative kernels profiled for this workload.
-    pub kernels: Vec<KernelReport>,
-}
-
-/// Complete Beachhead Crypto & DSP Scorecard.
-#[derive(Clone, Debug)]
-pub struct Scorecard {
-    /// Active energy parameter set.
-    pub params: Params,
-    /// Path or label of the parameter set.
-    pub params_file: String,
-    /// Whether kernel-level `--cmos-rv32` measurement was enabled.
-    pub measured_rv32: bool,
-    /// All 12 beachhead workload reports.
-    pub workloads: Vec<WorkloadReport>,
-}
-
-/// Exclusively created temporary directory removed automatically on drop.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).ok();
-    }
-}
-
-/// Atomically create the first non-existent directory returned by `next_path`.
-///
-/// Retries only on [`std::io::ErrorKind::AlreadyExists`] so a pre-existing
-/// directory, file, or symlink is never accepted, written into, or removed.
-fn create_exclusive_dir_with(
-    mut next_path: impl FnMut(usize) -> PathBuf,
-) -> Result<TempDir, String> {
-    for attempt in 0..1024 {
-        let dir = next_path(attempt);
-        match std::fs::create_dir(&dir) {
-            Ok(()) => return Ok(TempDir(dir)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", dir.display())),
-        }
-    }
-    Err("exhausted exclusive temporary directory attempts".to_string())
-}
-
-/// Per-call random salt combining OS entropy (`RandomState`) and timestamp.
-fn random_salt() -> u64 {
-    use std::collections::hash_map::RandomState;
-    use std::hash::BuildHasher;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0u128, |d| d.as_nanos());
-    RandomState::new().hash_one(nanos)
-}
-
-/// Create a fresh, exclusively owned temporary directory under `std::env::temp_dir()`.
-fn create_exclusive_temp_dir(prefix: &str) -> Result<TempDir, String> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let base = std::env::temp_dir();
-    let pid = std::process::id();
-    let salt = random_salt();
-    create_exclusive_dir_with(|_| {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        base.join(format!("{prefix}-{pid}-{salt:016x}-{n}"))
-    })
-}
 
 /// Temporary directory owning freshly emitted `recant_workloads` RV32IM IR
 /// (and, when `--cmos-rv32` is enabled, its co-built [`kernel::BuiltRlib`]).
@@ -565,72 +138,6 @@ fn read_baseline(table: &Table, name: &str) -> Result<BaselineRow, String> {
     })
 }
 
-/// Find a mangled v0 method symbol in `ir` matching module, type, and method segments.
-fn find_method_symbol(ir: &str, mod_seg: &str, type_seg: &str, method_seg: &str) -> Option<String> {
-    for line in ir.lines() {
-        if !line.starts_with("define ") {
-            continue;
-        }
-        let Some(at) = line.find("@_R") else {
-            continue;
-        };
-        let rest = &line[at + 1..];
-        let Some(end) = rest.find('(') else {
-            continue;
-        };
-        let sym = &rest[..end];
-        if sym.contains("16recant_workloads")
-            && sym.contains(mod_seg)
-            && sym.contains(type_seg)
-            && sym.ends_with(method_seg)
-        {
-            return Some(sym.to_string());
-        }
-    }
-    None
-}
-
-/// Extract a concise, single-line summary of a lifter refusal message.
-pub fn concise_reason(err: &str) -> String {
-    let line = err.lines().next().unwrap_or(err).trim();
-    let Some(i) = line.find("unsupported ") else {
-        return line.chars().take(90).collect();
-    };
-    let tail = &line[i + "unsupported ".len()..];
-    if tail.starts_with("a slice parameter") {
-        let short = tail
-            .split(": the data memory")
-            .next()
-            .unwrap_or(tail)
-            .trim();
-        return short.chars().take(90).collect();
-    }
-    let before = tail.split(": the lifter").next().unwrap_or(tail).trim();
-    if let Some(idx) = before.rfind("` (") {
-        let hint = before[idx + 3..].trim_end_matches(')').trim();
-        if !hint.is_empty() {
-            return hint.chars().take(90).collect();
-        }
-    }
-    before.chars().take(90).collect()
-}
-
-/// Concise single-line reason when `recant_baseline::kernel::count` refuses a kernel.
-fn concise_cmos_reason(err: &str) -> String {
-    let first = err.lines().next().unwrap_or(err).trim();
-    if err.contains("mismatched types") {
-        return "parameter/return type outside PicoRV32 kernel harness scalar set (e.g. i64)"
-            .to_string();
-    }
-    if let Some(idx) = first.find(" calls ") {
-        return format!("helper{}", &first[idx..])
-            .chars()
-            .take(90)
-            .collect();
-    }
-    first.chars().take(90).collect()
-}
-
 /// Measure a lifted kernel's retired RV32IM instructions on PicoRV32 RTL using
 /// the co-built `recant_workloads` [`kernel::BuiltRlib`] and rlib-bound
 /// parameter shapes derived from its IR.
@@ -707,6 +214,114 @@ fn level_report(
     })
 }
 
+/// Shared read-only context passed to parallel per-workload evaluation threads.
+struct BuildCtx<'a> {
+    base_a: &'a Table,
+    base_crc: &'a Table,
+    ir_str: &'a str,
+    ir_text: &'a str,
+    gated: &'a recant_lift::Gated<'a>,
+    run_opts: &'a RunOpts,
+    params: &'a Params,
+    tools: Option<&'a Tools>,
+    built_rlib: Option<&'a kernel::BuiltRlib>,
+}
+
+fn build_workload(spec: &WorkloadSpec, ctx: &BuildCtx<'_>) -> Result<WorkloadReport, String> {
+    let mut baselines = Vec::new();
+    for &(row_name, from_crc) in spec.baseline_rows {
+        let tbl = if from_crc { ctx.base_crc } else { ctx.base_a };
+        baselines.push(read_baseline(tbl, row_name)?);
+    }
+    let entry_display = spec.entry.display().to_string();
+    let entry_sym = spec.entry.resolve(ctx.ir_text);
+    let entry = match entry_sym {
+        Some(sym) => match recant_lift::lift_gated(ctx.gated, &sym) {
+            Ok(_) => EntryStatus {
+                name: entry_display,
+                lifted: true,
+                reason: None,
+            },
+            Err(e) => EntryStatus {
+                name: entry_display,
+                lifted: false,
+                reason: Some(concise_reason(&e.to_string())),
+            },
+        },
+        None => EntryStatus {
+            name: entry_display,
+            lifted: false,
+            reason: Some("symbol not emitted in no_std RV32IM IR".to_string()),
+        },
+    };
+
+    let mut kernels = Vec::with_capacity(spec.kernels.len());
+    for kspec in spec.kernels {
+        let kdisplay = kspec.target.display();
+        let ksym = kspec
+            .target
+            .resolve(ctx.ir_text)
+            .ok_or_else(|| format!("expected beachhead kernel `{kdisplay}` in no_std RV32IM IR"))?;
+        let lifted = recant_lift::lift_gated(ctx.gated, &ksym)
+            .map_err(|e| format!("expected beachhead kernel `{kdisplay}` to lift: {e}"))?;
+        let memory_backed = lifted.memory.is_some();
+        let (an, _) =
+            analyze::analyze_lifted(ctx.ir_str, ctx.ir_text, &ksym, &lifted, false, ctx.run_opts)
+                .map_err(|_| format!("analyze failed on beachhead kernel `{kdisplay}`"))?;
+        let rmir_lvl = &an.profile.rmir;
+        let pisa_lvl = &an.profile.pisa;
+        if !rmir_lvl.finished() || !pisa_lvl.finished() {
+            return Err(format!(
+                "beachhead kernel `{kdisplay}` did not finish cleanly"
+            ));
+        }
+        let cmos = match (ctx.tools, ctx.built_rlib) {
+            (Some(t), Some(built)) => measure_kernel_rv32(t, built, kspec, &ksym, &lifted),
+            _ => CmosStatus::NotRequested,
+        };
+        let measured_n = match cmos {
+            CmosStatus::Measured(n) => Some(n),
+            CmosStatus::Unavailable(_) | CmosStatus::NotRequested => None,
+        };
+        let rmir = level_report(rmir_lvl, ctx.params, measured_n)?;
+        let pisa = level_report(pisa_lvl, ctx.params, measured_n)?;
+        let erasure_sites = analyze::erasure_sites(&an).len();
+        let whole_baseline_check = match kspec.whole_baseline_row {
+            Some(row_label) => {
+                let row = baselines
+                    .iter()
+                    .find(|b| b.label == row_label)
+                    .ok_or_else(|| format!("missing baseline row `{row_label}`"))?;
+                let pisa_prof = profitability_of(pisa_lvl, ctx.params, row.retired)?;
+                Some(WholeBaselineCheck {
+                    baseline_label: row.label.clone(),
+                    n_cmos_whole: row.retired,
+                    pisa: pisa_prof,
+                })
+            }
+            None => None,
+        };
+        kernels.push(KernelReport {
+            workload: spec.name.to_string(),
+            func: kdisplay.to_string(),
+            memory_backed,
+            cmos,
+            erasure_sites,
+            rmir,
+            pisa,
+            whole_baseline_check,
+        });
+    }
+
+    Ok(WorkloadReport {
+        name: spec.name.to_string(),
+        domain: spec.domain.to_string(),
+        baselines,
+        entry,
+        kernels,
+    })
+}
+
 /// Build the complete Beachhead Crypto & DSP Scorecard.
 ///
 /// If `ir_override` is `Some`, uses that RV32IM LLVM IR file directly;
@@ -754,100 +369,35 @@ pub fn build(
         steps: DEFAULT_STEPS,
     };
     let tools = opts.measure_rv32.then(Tools::from_env);
+    let ctx = BuildCtx {
+        base_a: &base_a,
+        base_crc: &base_crc,
+        ir_str: &ir_str,
+        ir_text: &ir_text,
+        gated: &gated,
+        run_opts: &run_opts,
+        params,
+        tools: tools.as_ref(),
+        built_rlib: temp.built_rlib.as_ref(),
+    };
 
+    // Evaluate the 12 independent workloads concurrently, preserving catalog order.
+    let results: Vec<Result<WorkloadReport, String>> = std::thread::scope(|s| {
+        let handles: Vec<_> = BEACHHEAD
+            .iter()
+            .map(|spec| {
+                let c = &ctx;
+                s.spawn(recant_meter::carry(move || build_workload(spec, c)))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("workload evaluation thread"))
+            .collect()
+    });
     let mut workloads = Vec::with_capacity(BEACHHEAD.len());
-    for spec in &BEACHHEAD {
-        let mut baselines = Vec::new();
-        for &(row_name, from_crc) in spec.baseline_rows {
-            let tbl = if from_crc { &base_crc } else { &base_a };
-            baselines.push(read_baseline(tbl, row_name)?);
-        }
-        let entry_display = spec.entry.display().to_string();
-        let entry_sym = spec.entry.resolve(&ir_text);
-        let entry = match entry_sym {
-            Some(sym) => match recant_lift::lift_gated(&gated, &sym) {
-                Ok(_) => EntryStatus {
-                    name: entry_display,
-                    lifted: true,
-                    reason: None,
-                },
-                Err(e) => EntryStatus {
-                    name: entry_display,
-                    lifted: false,
-                    reason: Some(concise_reason(&e.to_string())),
-                },
-            },
-            None => EntryStatus {
-                name: entry_display,
-                lifted: false,
-                reason: Some("symbol not emitted in no_std RV32IM IR".to_string()),
-            },
-        };
-
-        let mut kernels = Vec::new();
-        for kspec in spec.kernels {
-            let kdisplay = kspec.target.display();
-            let ksym = kspec.target.resolve(&ir_text).ok_or_else(|| {
-                format!("expected beachhead kernel `{kdisplay}` in no_std RV32IM IR")
-            })?;
-            let lifted = recant_lift::lift_gated(&gated, &ksym)
-                .map_err(|e| format!("expected beachhead kernel `{kdisplay}` to lift: {e}"))?;
-            let memory_backed = lifted.memory.is_some();
-            let (an, _) =
-                analyze::analyze_lifted(&ir_str, &ir_text, &ksym, &lifted, false, &run_opts)
-                    .map_err(|_| format!("analyze failed on beachhead kernel `{kdisplay}`"))?;
-            let rmir_lvl = &an.profile.rmir;
-            let pisa_lvl = &an.profile.pisa;
-            if !rmir_lvl.finished() || !pisa_lvl.finished() {
-                return Err(format!(
-                    "beachhead kernel `{kdisplay}` did not finish cleanly"
-                ));
-            }
-            let cmos = match (&tools, &temp.built_rlib) {
-                (Some(t), Some(built)) => measure_kernel_rv32(t, built, kspec, &ksym, &lifted),
-                _ => CmosStatus::NotRequested,
-            };
-            let measured_n = match cmos {
-                CmosStatus::Measured(n) => Some(n),
-                CmosStatus::Unavailable(_) | CmosStatus::NotRequested => None,
-            };
-            let rmir = level_report(rmir_lvl, params, measured_n)?;
-            let pisa = level_report(pisa_lvl, params, measured_n)?;
-            let erasure_sites = analyze::erasure_sites(&an).len();
-            let whole_baseline_check = match kspec.whole_baseline_row {
-                Some(row_label) => {
-                    let row = baselines
-                        .iter()
-                        .find(|b| b.label == row_label)
-                        .ok_or_else(|| format!("missing baseline row `{row_label}`"))?;
-                    let pisa_prof = profitability_of(pisa_lvl, params, row.retired)?;
-                    Some(WholeBaselineCheck {
-                        baseline_label: row.label.clone(),
-                        n_cmos_whole: row.retired,
-                        pisa: pisa_prof,
-                    })
-                }
-                None => None,
-            };
-            kernels.push(KernelReport {
-                workload: spec.name.to_string(),
-                func: kdisplay.to_string(),
-                memory_backed,
-                cmos,
-                erasure_sites,
-                rmir,
-                pisa,
-                whole_baseline_check,
-            });
-        }
-
-        workloads.push(WorkloadReport {
-            name: spec.name.to_string(),
-            domain: spec.domain.to_string(),
-            baselines,
-            entry,
-            kernels,
-        });
+    for r in results {
+        workloads.push(r?);
     }
 
     Ok(Scorecard {
@@ -869,51 +419,5 @@ mod tests {
             "helper calls `k::m::bar` (at 0x100)"
         );
         assert!(concise_cmos_reason("error[E0308]: mismatched types").contains("scalar set"));
-    }
-
-    #[test]
-    fn exclusive_temp_dir_skips_existing_paths_and_preserves_files() {
-        let sandbox = create_exclusive_temp_dir("recant-scorecard-unit").expect("sandbox dir");
-        let existing_dir = sandbox.path().join("slot-0");
-        std::fs::create_dir(&existing_dir).expect("pre-existing dir");
-        let sentinel = existing_dir.join("keep.txt");
-        std::fs::write(&sentinel, "do not delete").expect("sentinel file");
-
-        let occupied = sandbox.path().join("slot-1");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&existing_dir, &occupied).expect("pre-existing symlink");
-        #[cfg(not(unix))]
-        std::fs::write(&occupied, "occupied").expect("pre-existing file");
-
-        let created = create_exclusive_dir_with(|i| sandbox.path().join(format!("slot-{i}")))
-            .expect("creates slot-2");
-        assert_eq!(created.path(), sandbox.path().join("slot-2"));
-        assert!(created.path().is_dir());
-        assert_eq!(
-            std::fs::read_to_string(&sentinel).expect("sentinel preserved"),
-            "do not delete"
-        );
-
-        // Dropping `created` removes only slot-2, never slot-0 or its contents.
-        let created_path = created.path().to_path_buf();
-        drop(created);
-        assert!(!created_path.exists());
-        assert_eq!(
-            std::fs::read_to_string(&sentinel).expect("sentinel still preserved after drop"),
-            "do not delete"
-        );
-
-        // Non-AlreadyExists errors (missing parent) fail immediately on attempt 0.
-        let mut attempts = 0usize;
-        let err = create_exclusive_dir_with(|i| {
-            attempts += 1;
-            sandbox
-                .path()
-                .join("missing-parent")
-                .join(format!("slot-{i}"))
-        })
-        .err()
-        .expect("missing parent must fail");
-        assert_eq!(attempts, 1, "must not retry non-AlreadyExists error: {err}");
     }
 }

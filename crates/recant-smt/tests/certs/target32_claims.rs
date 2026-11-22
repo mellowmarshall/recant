@@ -674,8 +674,9 @@ fn rv32im_newly_decided_claims_prove_and_refute_near_misses_with_z3() {
     }
 
     // Single-line RV32IM IR near-misses against the unedited lifted R-MIR,
-    // using a non-existent cache path so near-miss queries never enter `Cache::standard()`.
-    let no_cache = Cache::at(std::path::Path::new("/nonexistent/near607"), "none");
+    // keyed by query hash in `Cache::standard()` so warm CI runs do not
+    // re-solve 2B-rlimit refutations on every commit.
+    let cache = Cache::standard();
 
     let icbrt_sym = symbol(suite, "5icbrt(");
     let icbrt_l = recant_lift::lift(suite, &icbrt_sym).expect("lift");
@@ -690,7 +691,7 @@ fn rv32im_newly_decided_claims_prove_and_refute_near_misses_with_z3() {
         sim_lift::lift(&icbrt_bad_f, &icbrt_l, "suite::arith::icbrt").expect("lift-sim");
     icbrt_bad_sim.name = listed_name("suite::arith::icbrt", Claim::LiftSim);
     let v_icbrt_bad =
-        cert_split::prove_in(&z3, &no_cache, &icbrt_bad_sim, RLIM).expect("icbrt near-miss");
+        cert_split::prove_in(&z3, &cache, &icbrt_bad_sim, RLIM).expect("icbrt near-miss");
     assert_eq!(cex_rmir_pair(&v_icbrt_bad, &icbrt_l), (1_073_741_824, 1024));
 
     let isqrt_sym = symbol(suite, "5isqrt(");
@@ -706,7 +707,7 @@ fn rv32im_newly_decided_claims_prove_and_refute_near_misses_with_z3() {
     let mut isqrt_bad_sim =
         sim_lift::lift(&isqrt_bad_f, &isqrt_l, "suite::arith::isqrt").expect("lift-sim");
     isqrt_bad_sim.name = listed_name("suite::arith::isqrt", Claim::LiftSim);
-    let v_isqrt_bad_sim = cert_split::prove_in(&z3, &no_cache, &isqrt_bad_sim, LONG_RLIMIT)
+    let v_isqrt_bad_sim = cert_split::prove_in(&z3, &cache, &isqrt_bad_sim, LONG_RLIMIT)
         .expect("isqrt sim near-miss");
     assert_eq!(
         cex_rmir_pair(&v_isqrt_bad_sim, &isqrt_l),
@@ -721,7 +722,7 @@ fn rv32im_newly_decided_claims_prove_and_refute_near_misses_with_z3() {
     )
     .expect("lift");
     isqrt_bad_lift.name = listed_name("suite::arith::isqrt", Claim::Lift);
-    let v_isqrt_bad_lift = recant_smt::cert::prove_in(&z3, &no_cache, &isqrt_bad_lift, LONG_RLIMIT)
+    let v_isqrt_bad_lift = recant_smt::cert::prove_in(&z3, &cache, &isqrt_bad_lift, LONG_RLIMIT)
         .expect("isqrt lift near-miss");
     assert_eq!(
         cex_rmir_pair(&v_isqrt_bad_lift, &isqrt_l),

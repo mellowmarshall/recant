@@ -44,7 +44,8 @@ fn tier2_the_egraph_pass_on_every_real_program() {
         "| program | operands | not saturated | kept | R-MIR ops | PISA-T | both passes: R-MIR, PISA-T |"
     );
     println!("|---|---|---|---|---|---|---|");
-    for p in real_programs() {
+    let programs = real_programs();
+    let per = recant_smt::cert_par::each(&programs, |p| {
         let mut seen = 0;
         let (o, log) = updates::optimize_with(&p.module, &mut |_, after| {
             assert!(
@@ -58,6 +59,7 @@ fn tier2_the_egraph_pass_on_every_real_program() {
         let cost = |m| cost::of(m).unwrap_or_else(|| panic!("{}: not well formed", p.name));
         let (before, after, last) = (cost(&p.module), cost(&o), cost(&q));
         let k = log.iter().filter(|r| r.accepted).count();
+        let mut local_stops = [0usize; 4];
         for r in &log {
             let at = [
                 Stop::Saturated,
@@ -67,13 +69,13 @@ fn tier2_the_egraph_pass_on_every_real_program() {
             ]
             .iter();
             let i = at.into_iter().position(|s| *s == r.stop);
-            stops[i.unwrap_or_else(|| panic!("{}: {:?}", p.name, r.stop))] += 1;
+            local_stops[i.unwrap_or_else(|| panic!("{}: {:?}", p.name, r.stop))] += 1;
             assert!(r.nodes < 2 * MAX_NODES, "{}: {} nodes", p.name, r.nodes);
         }
         let again = updates::optimize(&q).1;
         assert!(again.iter().all(|r| !r.accepted), "{}: kept again", p.name);
         let other = updates::optimize(&pass::optimize(&p.module).0).0;
-        linear_first += cost(&other).pisa.expect("compiles");
+        let lf = cost(&other).pisa.expect("compiles");
         assert!(
             log.iter()
                 .filter(|r| r.accepted)
@@ -84,7 +86,7 @@ fn tier2_the_egraph_pass_on_every_real_program() {
         assert_eq!(k > 0, o != p.module, "{}", p.name);
         let pisa = |c: cost::Cost| c.pisa.expect("compiles");
         let open = log.iter().filter(|r| r.stop != Stop::Saturated).count();
-        println!(
+        let row = format!(
             "| {} | {} | {open} | {k} | {} → {} | {} → {} | {}, {} |",
             p.name,
             log.len(),
@@ -95,19 +97,34 @@ fn tier2_the_egraph_pass_on_every_real_program() {
             last.rmir,
             pisa(last)
         );
-        for (s, v) in sums
-            .iter_mut()
-            .zip([before.rmir, after.rmir, pisa(before), pisa(after)])
-        {
+        (
+            row,
+            [before.rmir, after.rmir, pisa(before), pisa(after)],
+            [last.rmir, pisa(last)],
+            local_stops,
+            lf,
+            log.len(),
+            seen,
+            k,
+            usize::from(q != p.module),
+        )
+    });
+    for (row, s_add, p_add, st_add, lf, ops, seen, k, b_add) in per {
+        println!("{row}");
+        for (s, v) in sums.iter_mut().zip(s_add) {
             *s += v;
         }
-        piped[0] += last.rmir;
-        piped[1] += pisa(last);
-        operands += log.len();
+        piped[0] += p_add[0];
+        piped[1] += p_add[1];
+        for (s, v) in stops.iter_mut().zip(st_add) {
+            *s += v;
+        }
+        linear_first += lf;
+        operands += ops;
         candidates += seen;
         kept += k;
         changed += usize::from(k > 0);
-        both += usize::from(q != p.module);
+        both += b_add;
     }
     println!(
         "| all | {operands} | | {kept} | {} → {} | {} → {} | {}, {} |",
@@ -202,9 +219,26 @@ fn agrees(name: &str, e: &Expr, vars: usize) -> usize {
 /// the sampled check, and the operand at a higher cost (`(e ^ 1) ^ 1`,
 /// the same words) by the cost rule.
 fn check_wrong_operands(programs: &[crate::support::opt_programs::Real], step: usize) -> usize {
-    let (mut idx, mut checked) = (0usize, 0usize);
     let flip = |e: Expr| Expr::Bin(BinOp::Xor, Box::new(e), Box::new(Expr::Lit(1)));
+    let mut offsets = Vec::with_capacity(programs.len());
+    let mut total = 0usize;
     for p in programs {
+        offsets.push(total);
+        for place in Place::all(&p.module) {
+            for b in &place.of(&p.module).blocks {
+                for i in &b.body {
+                    if let Instr::Update { e, .. } = i
+                        && !matches!(e, Expr::Val(_))
+                    {
+                        total += 1;
+                    }
+                }
+            }
+        }
+    }
+    let items: Vec<_> = programs.iter().zip(offsets).collect();
+    recant_smt::cert_par::each(&items, |(p, start_idx)| {
+        let (mut idx, mut checked) = (*start_idx, 0usize);
         let before = cost::costed(&p.module).expect("well formed");
         for place in Place::all(&p.module) {
             for (k, b) in place.of(&p.module).blocks.iter().enumerate() {
@@ -228,8 +262,10 @@ fn check_wrong_operands(programs: &[crate::support::opt_programs::Real], step: u
                 }
             }
         }
-    }
-    checked
+        checked
+    })
+    .into_iter()
+    .sum()
 }
 
 #[test]

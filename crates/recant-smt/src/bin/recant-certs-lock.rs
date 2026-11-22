@@ -260,13 +260,14 @@ fn reproduce(lock: &Path) -> Result<bool, String> {
     println!(
         "recant-certs-lock: the reproduction of {PATH} with no solver: 2 budgeted Tier 2 tests through runlog --name certs-lock-reproduce (hang guard {REPRODUCE_TIMEOUT_SECS} s)"
     );
+    let script = "\
+        cargo test --locked -p recant-smt --test backend_audit -- --ignored tier2_audit_reproduces_certs_lock & p1=$!; \
+        cargo test --locked -p recant-smt --test certs -- --ignored tier2_lift_sim_tops_reproduces_certs_lock & p2=$!; \
+        s=0; wait \"$p1\" || s=1; wait \"$p2\" || s=1; exit \"$s\"";
     let status = Command::new("runlog")
         .args(["--name", "certs-lock-reproduce", "--", "timeout"])
         .arg(REPRODUCE_TIMEOUT_SECS.to_string())
-        .args(["cargo", "test", "--locked", "-p", "recant-smt"])
-        .args(["--test", "backend_audit", "--test", "certs", "--"])
-        .args(["--ignored", "tier2_audit_reproduces_certs_lock"])
-        .arg("tier2_lift_sim_tops_reproduces_certs_lock")
+        .args(["bash", "-c", script])
         .env_remove("RECANT_CERT_LOCK")
         .status()
         .map_err(|e| match e.kind() {

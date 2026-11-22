@@ -286,7 +286,7 @@ pub fn long_calls_with_flags(n: usize) -> (recant_mir::ir::Module, recant_backen
 /// it peaks at 0.4 GB, but at the end of the suite such a test raised the
 /// suite's peak from 2.2 to 2.75 GB on MSIGaming.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
+#[ignore = "audit: 20000-statement long-calls backward form (0.6 GB peak)"]
 fn opt_in_a_memory_program_with_long_calls_proves_the_backward_form() {
     let (m, p) = long_calls_with_flags(20000);
     let long = p.flows.iter().filter(|f| f.inst.flow.starts_with("call-"));

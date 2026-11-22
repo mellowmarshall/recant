@@ -292,7 +292,6 @@ fn table(rows: &[Row]) -> String {
 fn lifted_tier_runs_under_the_contract() {
     let files = Files::new();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut rows = Vec::new();
     // RECANT_344_RUNS=FROM..TO measures a part (a long run split by hand)
     let part = std::env::var("RECANT_344_RUNS").ok();
     let range = part
@@ -300,13 +299,43 @@ fn lifted_tier_runs_under_the_contract() {
         .and_then(|p| p.split_once(".."))
         .map(|(a, b)| (a.parse().expect("FROM"), b.parse().expect("TO")));
     let (from, to) = range.unwrap_or((0, RUNS.len()));
+    let mut work: Vec<(&str, &[u32], usize)> = Vec::new();
     for (k, (func, given)) in RUNS.iter().enumerate() {
         let n = seen.entry(func).or_insert(0);
         if (from..to).contains(&k) {
-            rows.push(row(&files, func, given, *n));
+            work.push((*func, *given, *n));
         }
         *n += 1;
     }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(work.len().max(1));
+    let mut indexed: Vec<(usize, Row)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..workers)
+            .map(|_| {
+                let files = &files;
+                let work = &work;
+                let next = &next;
+                s.spawn(recant_meter::carry(move || {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(func, given, n)) = work.get(i) else {
+                            break;
+                        };
+                        out.push((i, row(files, func, given, n)));
+                    }
+                    out
+                }))
+            })
+            .collect();
+        hs.into_iter()
+            .flat_map(|h| h.join().expect("lifted_opt worker"))
+            .collect()
+    });
+    indexed.sort_by_key(|(i, _)| *i);
+    let rows: Vec<Row> = indexed.into_iter().map(|(_, r)| r).collect();
     if range.is_some() {
         println!("{}", table(&rows));
         return;

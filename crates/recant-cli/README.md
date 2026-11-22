@@ -103,7 +103,8 @@ the synopsis, the flags with their defaults and the exit codes
   playbook's `tools` step `energy-ratchet` runs it.
 - `recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--json] [--out FILE]`
   (issue #52): reproducible Beachhead Crypto & DSP profitability scorecard
-  covering all 12 beachhead workloads (`src/scorecard.rs`, `src/scorecard_md.rs`),
+  covering all 12 beachhead workloads (`src/scorecard.rs`, `src/scorecard_spec.rs`,
+  `src/scorecard_types.rs`, `src/scorecard_md.rs`),
   pairing measured Baseline A CMOS rows with live RV32IM lift status,
   R-MIR/PISA-T counts, erasure sites, tiers and closed-form `eta*`.
 

@@ -250,9 +250,34 @@ pub fn measure(
     cycles: usize,
     per_cycle: usize,
 ) -> Result<Vec<Row>, String> {
+    measure_cases(cases(traces.len()), traces, cycles, per_cycle)
+}
+
+/// Run only the cases [`crate::bank_eta_tsv::table`] can emit (not a ballast
+/// bracket, and with a ballast), skipping the 22 discarded runs when only the
+/// η table is needed (`recant-bank --tsv`).
+pub fn measure_tsv(
+    traces: &[(String, Vec<&str>)],
+    cycles: usize,
+    per_cycle: usize,
+) -> Result<Vec<Row>, String> {
+    let selected: Vec<Case> = cases(traces.len())
+        .into_iter()
+        .filter(|c| c.kind != Kind::Bracket && c.ballast.is_some())
+        .collect();
+    measure_cases(selected, traces, cycles, per_cycle)
+}
+
+/// Run `selected` cases for `traces`, `cycles` cycles of `per_cycle` steps.
+fn measure_cases(
+    selected: Vec<Case>,
+    traces: &[(String, Vec<&str>)],
+    cycles: usize,
+    per_cycle: usize,
+) -> Result<Vec<Row>, String> {
     let stage = Stage::of_data()?;
-    let mut work = Vec::new();
-    for c in cases(traces.len()) {
+    let mut work = Vec::with_capacity(selected.len());
+    for c in selected {
         let data = loads(&traces[c.trace].1, cycles, c.end, &stage)?;
         work.push((c, data));
     }
@@ -321,5 +346,30 @@ mod tests {
         assert_eq!(count(Kind::Drift), 2 * 2 * DRIFT_BANDWIDTHS.len());
         assert_eq!(count(Kind::Traces), 4);
         assert!((drift_ppm(1.0) + 1e6 / Q).abs() < 1e-9);
+    }
+
+    #[test]
+    fn measure_tsv_matches_measure_through_bank_eta_tsv_table() {
+        let traces = vec![
+            (
+                "t0".to_string(),
+                vec!["forward", "memory", "control", "uncompute"],
+            ),
+            ("t1".to_string(), vec!["forward", "forward", "uncompute"]),
+        ];
+        let names: Vec<String> = traces.iter().map(|(n, _)| n.clone()).collect();
+        let full = measure(&traces, 4, 40).expect("full measure");
+        let tsv = measure_tsv(&traces, 4, 40).expect("tsv measure");
+        assert!(
+            tsv.len() < full.len(),
+            "measure_tsv must skip discarded cases"
+        );
+        let full_table = crate::bank_eta_tsv::table(&names, &full);
+        let tsv_table = crate::bank_eta_tsv::table(&names, &tsv);
+        assert_eq!(tsv_table, full_table);
+        assert!(
+            tsv_table.lines().filter(|l| !l.starts_with('#')).count() > 1,
+            "expected at least one data row in bank_eta_tsv::table"
+        );
     }
 }

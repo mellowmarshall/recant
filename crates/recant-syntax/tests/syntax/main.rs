@@ -1,0 +1,21 @@
+//! Consolidated integration tests for `recant-syntax`.
+
+#[path = "../support/cases.rs"]
+mod cases;
+#[path = "../support/json.rs"]
+mod json;
+
+mod bend;
+mod cli;
+mod codes;
+mod core_terms;
+mod examples;
+mod expressions;
+mod fuzz;
+mod grammar;
+mod lexical;
+mod limits;
+mod malformed;
+mod readme;
+mod recovery;
+mod spans;

@@ -39,7 +39,7 @@ fn printed(c: u32, w: u32) -> i64 {
 const WORST_SHARE: f64 = 0.25;
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh (the reciprocal sweep)"]
+#[ignore = "audit: 1,224-lemma reciprocal divisor sweep"]
 fn opt_in_every_reciprocal_lemma_proves_well_inside_the_limit() {
     let z3 = crate::support::z3();
     let mut certs = Vec::new();

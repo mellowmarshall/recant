@@ -18,14 +18,16 @@
 //! (`-memory:`). Z3 reports the rlimit each check spent
 //! (`(get-info :rlimit)` after each `(check-sat)`): [`Answer::rlimit`].
 
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::cert_lock::Replay;
 use crate::cert_lock_record::Recorder;
+use crate::cert_par;
 
 /// The pin file: `version`, `glibc`, `sha256` and `binary_sha256` lines.
 const PIN: &str = include_str!("../../../scripts/smt/z3.pin");
@@ -52,6 +54,131 @@ pub const HANG_SECS: u32 = 1800;
 
 /// The memory limit of one query, in MB (Z3 `-memory:`).
 pub const MEMORY_MB: u32 = 1024;
+
+/// Maximum concurrent live Z3 child processes host-wide: caps worst-case
+/// cold-cache RSS (`6 * 1024 MB = 6 GB`) well inside WSL's 12 GB CI worker
+/// budget across all concurrent test binaries and `recant` subprocesses, while
+/// letting Rust test threads saturate all CPU cores on warm cache hits and
+/// query building.
+const MAX_LIVE_Z3: usize = 6;
+
+/// Host-wide file-lock concurrency gate for live Z3 child processes (same
+/// `flock`-per-slot idiom as `recant-spice`'s `ngspice_pool`). Each slot is a
+/// file under `tools_dir()/z3-slots`; holding an exclusive lock on one slot
+/// reserves a live Z3 permit across all threads and processes on the host and
+/// releases automatically on drop, panic, or process exit. Releases inside the
+/// same process wake waiters immediately via `Condvar`; releases in another
+/// process are observed on a 20 ms poll in unspecified waiter order. If the
+/// slot directory is read-only or unavailable, falls back to an in-process
+/// permit counter so read-only `RECANT_TOOLS` mounts keep working. Holds
+/// permits only, no work or answer, so it charges no `recant_meter` account.
+struct SolverGate {
+    dir: PathBuf,
+    limit: usize,
+    state: Mutex<(u64, usize)>, // (release sequence, local-fallback active count)
+    ready: Condvar,
+}
+
+impl SolverGate {
+    fn new(dir: PathBuf, limit: usize) -> Self {
+        Self {
+            dir,
+            limit: limit.max(1),
+            state: Mutex::new((0, 0)),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn acquire(&self) -> GatePermit<'_> {
+        if std::fs::create_dir_all(&self.dir).is_err() {
+            return self.acquire_local();
+        }
+        loop {
+            let seen = self.state.lock().unwrap_or_else(PoisonError::into_inner).0;
+            for i in 0..self.limit {
+                let path = self.dir.join(format!("slot-{i}"));
+                let Ok(file) = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&path)
+                else {
+                    return self.acquire_local();
+                };
+                match file.try_lock() {
+                    Ok(()) => {
+                        return GatePermit {
+                            gate: self,
+                            file: Some(file),
+                            local: false,
+                        };
+                    }
+                    Err(TryLockError::WouldBlock) => continue,
+                    Err(TryLockError::Error(_)) => return self.acquire_local(),
+                }
+            }
+            let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if guard.0 == seen {
+                let _ = self
+                    .ready
+                    .wait_timeout(guard, Duration::from_millis(20))
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+    }
+
+    fn acquire_local(&self) -> GatePermit<'_> {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        while guard.1 >= self.limit {
+            guard = self
+                .ready
+                .wait(guard)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        guard.1 += 1;
+        GatePermit {
+            gate: self,
+            file: None,
+            local: true,
+        }
+    }
+}
+
+struct GatePermit<'a> {
+    gate: &'a SolverGate,
+    file: Option<File>,
+    local: bool,
+}
+
+impl Drop for GatePermit<'_> {
+    fn drop(&mut self) {
+        // Release the OS file lock before waking waiters so the next thread
+        // acquires the slot immediately without spinning.
+        drop(self.file.take());
+        let mut guard = self
+            .gate
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.local {
+            guard.1 = guard.1.saturating_sub(1);
+        }
+        guard.0 = guard.0.wrapping_add(1);
+        self.gate.ready.notify_one();
+    }
+}
+
+static SOLVER_GATE: recant_meter::Once<SolverGate> = recant_meter::Once::new();
+
+fn solver_gate() -> &'static SolverGate {
+    SOLVER_GATE.get_or_init(|| {
+        SolverGate::new(
+            tools_dir().join("z3-slots"),
+            cert_par::helpers().min(MAX_LIVE_Z3),
+        )
+    })
+}
 
 /// The value of the pin file's line `key`.
 fn pinned(key: &str) -> &'static str {
@@ -219,6 +346,7 @@ impl Z3 {
                 crate::cert_lock::PATH
             ));
         };
+        let _permit = solver_gate().acquire();
         let start = Instant::now();
         let mut child = Command::new("nice")
             .args(["-n", "19"])
@@ -309,5 +437,51 @@ mod tests {
         assert_eq!(fine.expect("a clean run").stdout, "sat\n");
         let dir = std::env::temp_dir().join(format!("recant-fake-z3-{}", std::process::id()));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn solver_gate_caps_concurrency_and_releases_on_drop() {
+        use super::SolverGate;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = std::env::temp_dir().join(format!("recant-z3-slots-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Two independent SolverGate instances on the same slot directory
+        // verify both intra-process and cross-process flock enforcement.
+        let gate_a = SolverGate::new(dir.clone(), 2);
+        let gate_b = SolverGate::new(dir.clone(), 2);
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let gate = if i % 2 == 0 { &gate_a } else { &gate_b };
+                s.spawn(recant_meter::carry(|| {
+                    let _p = gate.acquire();
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(cur, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                }));
+            }
+        });
+        assert!(peak.load(Ordering::SeqCst) <= 2);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Unwritable slot directory falls back cleanly to in-process capping.
+        let ro_gate = SolverGate::new(std::path::PathBuf::from("/dev/null/z3-slots"), 2);
+        let ro_peak = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..6 {
+                s.spawn(recant_meter::carry(|| {
+                    let _p = ro_gate.acquire();
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    ro_peak.fetch_max(cur, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                }));
+            }
+        });
+        assert!(ro_peak.load(Ordering::SeqCst) <= 2);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
     }
 }

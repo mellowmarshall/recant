@@ -86,14 +86,38 @@ fn each_pass_alone_keeps_a_module_that_parks() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn with_the_solver_every_kept_rewrite_is_proved() {
-    for ex in examples() {
-        let p = ex.path.to_str().expect("UTF-8 path");
-        let m = lower(&recant_syntax::parse(&ex.src).expect("parses")).expect("checks");
-        let r = recant(&["mir", p, "--opt"]);
-        assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{}", ex.file);
-        // every rewrite the pass keeps proves, so none is refused
-        assert_eq!(r.out, print(&optimize(&m).0), "{}", ex.file);
-    }
+    let all = examples();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(6)
+        .min(all.len().max(1));
+    std::thread::scope(|s| {
+        let hs: Vec<_> = (0..workers)
+            .map(|_| {
+                let all = &all;
+                let next = &next;
+                s.spawn(recant_meter::carry(move || {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(ex) = all.get(i) else {
+                            break;
+                        };
+                        let p = ex.path.to_str().expect("UTF-8 path");
+                        let m =
+                            lower(&recant_syntax::parse(&ex.src).expect("parses")).expect("checks");
+                        let r = recant(&["mir", p, "--opt"]);
+                        assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{}", ex.file);
+                        // every rewrite the pass keeps proves, so none is refused
+                        assert_eq!(r.out, print(&optimize(&m).0), "{}", ex.file);
+                    }
+                }))
+            })
+            .collect();
+        for h in hs {
+            h.join().expect("opt worker");
+        }
+    });
     let run = recant(&[
         "run",
         &path("linear_layer.rc"),

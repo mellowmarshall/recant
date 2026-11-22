@@ -21,7 +21,7 @@ use recant_cli::energy_programs::{LIFTED, ir};
 use recant_cli::profile_trace::{LIFT_BUDGET, record};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_spice::bank_eta_tsv::table;
-use recant_spice::bank_report::{CYCLES, Row, STEPS, measure};
+use recant_spice::bank_report::{CYCLES, Row, STEPS, measure, measure_tsv};
 use recant_spice::bank_report_md::markdown;
 use recant_spice::bank_trace::{End, alternating};
 use std::path::Path;
@@ -39,8 +39,9 @@ fn fail(m: String) -> ! {
 }
 
 /// The bank's rows for the suite's IR in the file `suite`: the traces'
-/// names, the report's trace paragraph and the rows.
-fn run(suite: &str) -> (Vec<String>, String, Vec<Row>) {
+/// names, the report's trace paragraph and the rows. When `tsv_only` is true,
+/// skips cases [`table`] discards (ballast brackets and unballasted runs).
+fn run(suite: &str, tsv_only: bool) -> (Vec<String>, String, Vec<Row>) {
     let mut traces: Vec<(String, Vec<&str>)> = Vec::new();
     let mut about =
         String::from("Traces (one PISA-T step per cycle, repeated to the run's length):");
@@ -77,7 +78,12 @@ fn run(suite: &str) -> (Vec<String>, String, Vec<Row>) {
     ));
     let alt_steps: Vec<&str> = alt.iter().map(String::as_str).collect();
     traces.push(("alternating".into(), alt_steps));
-    let rows = measure(&traces, CYCLES, STEPS).unwrap_or_else(|e| fail(e));
+    let rows = if tsv_only {
+        measure_tsv(&traces, CYCLES, STEPS)
+    } else {
+        measure(&traces, CYCLES, STEPS)
+    }
+    .unwrap_or_else(|e| fail(e));
     let names: Vec<String> = traces.iter().map(|t| t.0.clone()).collect();
     (names, about, rows)
 }
@@ -88,7 +94,7 @@ fn generate(out: &str, check: bool) {
     let ir = ir(Path::new("."), source, name).unwrap_or_else(|e| fail(e));
     let file = std::env::temp_dir().join(format!("recant-bank-{}.ll", std::process::id()));
     std::fs::write(&file, ir).unwrap_or_else(|e| fail(format!("{}: {e}", file.display())));
-    let (names, _, rows) = run(&file.to_string_lossy());
+    let (names, _, rows) = run(&file.to_string_lossy(), true);
     std::fs::remove_file(&file).ok();
     let text = table(&names, &rows);
     if !check {
@@ -112,7 +118,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let (names, about, rows) = run(suite);
+    let (names, about, rows) = run(suite, false);
     let text = markdown(&names, &about, &rows);
     std::fs::write(out, &text).unwrap_or_else(|e| fail(format!("{out}: {e}")));
     if let Some(t) = tsv {

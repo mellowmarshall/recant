@@ -73,8 +73,14 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     let ir_path = shared_ir("scorecard-tier2");
     let ir_arg = ir_path.to_str().expect("UTF-8 IR path");
 
-    // 1. Default Markdown output (no --cmos-rv32: works on every host without Icarus Verilog)
-    let md_out = recant_scorecard_in(&repo, &["--ir", ir_arg]);
+    // Run Markdown and JSON end-to-end CLI checks concurrently (same metered work).
+    let (md_out, json_out) = std::thread::scope(|s| {
+        let md_handle = s.spawn(recant_meter::carry(|| {
+            recant_scorecard_in(&repo, &["--ir", ir_arg])
+        }));
+        let json_out = recant_scorecard_in(&repo, &["--json", "--ir", ir_arg]);
+        (md_handle.join().expect("markdown scorecard run"), json_out)
+    });
     assert!(
         md_out.status.success(),
         "recant-scorecard failed:\n{}",
@@ -145,7 +151,6 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     }
 
     // 2. JSON output
-    let json_out = recant_scorecard_in(&repo, &["--json", "--ir", ir_arg]);
     assert!(
         json_out.status.success(),
         "recant-scorecard --json failed:\n{}",

@@ -36,9 +36,9 @@ ci() {
   # by their tests' declared work budgets (recant_meter::budgets, checked in
   # Tier 1; scripts/ship/tiers.md, Work budgets), the same on every host.
   # §15: at most 5 times the tier's wall-time target (60 s and 3 min).
-  runlog --name tier1 -- timeout 300 cargo test --workspace --locked ||
+  runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py ||
     { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 1 reached its 300 s hang guard (timeout)"; return "$rc"; }
-  runlog --name tier2 -- timeout 900 cargo test --workspace --locked -- --ignored tier2_ ||
+  runlog --name tier2 -- timeout 900 python3 scripts/ship/par-test.py -- --ignored tier2_ ||
     { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 2 reached its 900 s hang guard (timeout)"; return "$rc"; }
   # Tier 3: the solver certificate suite (#557), on x86_64 CI hosts
   # (ship_ci_arch=x86_64; each host bootstraps only the pinned Z3 zip into

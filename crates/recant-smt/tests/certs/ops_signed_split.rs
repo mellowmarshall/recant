@@ -143,7 +143,10 @@ fn prove_by_cases_records_valid_lock_rows_across_verdicts() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn ops_signed_proves_and_refutes_near_misses_with_z3() {
     let z3 = crate::support::z3();
-    let univ = z3.run_for(&universal_mul32_check(), RLIM).expect("z3 ran");
+    let cache = Cache::standard();
+    let univ = cache
+        .output(&z3, &universal_mul32_check(), RLIM)
+        .expect("z3 ran");
     assert_eq!(univ.stdout.trim(), "unsat", "universal QF_BV mul32 lemmas");
 
     let rv_lift = ops_signed_lift(KERNELS32, "kernels::ops_signed");
@@ -192,10 +195,7 @@ fn ops_signed_proves_and_refutes_near_misses_with_z3() {
     );
 
     let rv_l = recant_lift::lift(KERNELS32, &symbol(KERNELS32, "10ops_signed(")).expect("lift");
-    let (rv_c, no_cache) = (
-        rv_l.checked().expect("checked"),
-        Cache::at(std::path::Path::new("/nonexistent/near"), "none"),
-    );
+    let rv_c = rv_l.checked().expect("checked");
     for (what, old, new) in [
         ("shl->lshr", "shl i32 %a, %s1", "lshr i32 %a, %s1"),
         ("b|1->b|3", "or i32 %b, 1", "or i32 %b, 3"),
@@ -209,7 +209,7 @@ fn ops_signed_proves_and_refutes_near_misses_with_z3() {
         let bad_f = llvm_ir::read(&m_ir, &symbol(&m_ir, "10ops_signed(")).expect("read");
         let bad_c =
             cert_lift::lift(&bad_f, &rv_c, &Io::of(&rv_l), "kernels::ops_signed").expect("built");
-        let v = cert::prove_in(&z3, &no_cache, &bad_c, RLIM).expect(what);
+        let v = cert::prove_in(&z3, &cache, &bad_c, RLIM).expect(what);
         assert!(
             matches!(v.outcome, Outcome::Refuted(_)),
             "{what}: {:?}",

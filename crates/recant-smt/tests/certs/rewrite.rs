@@ -56,33 +56,38 @@ pub fn certs(before: &Module, after: &Module, name: &str) -> Vec<Certificate> {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn every_candidate_rewrite_is_proved() {
-    let mut all = Vec::new();
-    let mut candidates = 0;
-    for p in real_programs() {
-        let mut k = 0;
+    let programs = real_programs();
+    let per_prog = recant_smt::cert_par::each(&programs, |p| {
+        let (mut out, mut k) = (Vec::new(), 0usize);
         optimize_with(&p.module, &mut |before, c| {
-            candidates += 1;
             k += 1;
-            all.extend(certs(
+            out.extend(certs(
                 before,
                 &c.module,
                 &format!("{} c{k} {:?}", p.name, c.method),
             ));
         });
+        (out, k)
+    });
+    let (mut all, mut candidates) = (Vec::new(), 0usize);
+    for (cs, k) in per_prog {
+        all.extend(cs);
+        candidates += k;
     }
     prove_all("rewrite", &all, &|_, _| String::new());
     assert_eq!(candidates, CANDIDATES);
 }
 
 /// The real programs that `opt` changes, each with its optimized module.
-pub fn changed_by(opt: &dyn Fn(&Module) -> Module) -> Vec<(Real, Module)> {
-    real_programs()
-        .into_iter()
-        .filter_map(|p| {
-            let o = opt(&p.module);
-            (o != p.module).then_some((p, o))
-        })
-        .collect()
+pub fn changed_by(opt: &(dyn Fn(&Module) -> Module + Sync)) -> Vec<(Real, Module)> {
+    let programs = real_programs();
+    recant_smt::cert_par::each(&programs, |p| {
+        let o = opt(&p.module);
+        (o != p.module).then(|| (p.clone(), o))
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The programs the linear-region pass changes.
@@ -114,23 +119,29 @@ fn optimized_programs_keep_their_backend_and_inverter_certificates() {
 /// the optimized programs `ch` (one of each per program, `invert-sim` per
 /// procedure) all prove; their tests are named after `what`.
 pub fn keep_their_certificates(what: &str, ch: &[(Real, Module)]) {
-    let (mut fwd, mut back, mut inv) = (Vec::new(), Vec::new(), Vec::new());
-    for (p, o) in ch {
+    let built = recant_smt::cert_par::each(ch, |(p, o)| {
         let c = wf::check(o).expect("checked");
         let compiled = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{}: {e}", p.name));
         let name = format!("{} {what}", p.name);
-        fwd.push(
-            sim_backend::backend(&c, &compiled, &name).unwrap_or_else(|e| panic!("{name}: {e}")),
-        );
-        back.push(
-            sim_backend::backend_back(&c, &compiled, &name)
-                .unwrap_or_else(|e| panic!("{name}: {e}")),
-        );
-        let targets = (0..o.procs.len()).map(Target::Proc).chain([Target::Main]);
-        for t in targets {
-            let w = format!("{name} {t:?}");
-            inv.push(sim_invert::invert(&c, t, &w).unwrap_or_else(|e| panic!("{w}: {e}")));
-        }
+        let fwd =
+            sim_backend::backend(&c, &compiled, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let back = sim_backend::backend_back(&c, &compiled, &name)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let inv: Vec<Certificate> = (0..o.procs.len())
+            .map(Target::Proc)
+            .chain([Target::Main])
+            .map(|t| {
+                let w = format!("{name} {t:?}");
+                sim_invert::invert(&c, t, &w).unwrap_or_else(|e| panic!("{w}: {e}"))
+            })
+            .collect();
+        (fwd, back, inv)
+    });
+    let (mut fwd, mut back, mut inv) = (Vec::new(), Vec::new(), Vec::new());
+    for (f, b, is) in built {
+        fwd.push(f);
+        back.push(b);
+        inv.extend(is);
     }
     let none = |_: &Certificate, _: &[(String, recant_smt::model::Val)]| String::new();
     let test = |claim: &str| format!("{claim}-{what}");

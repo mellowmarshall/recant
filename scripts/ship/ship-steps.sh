@@ -109,10 +109,11 @@ ci() (
     # Tier 3: the solver certificate suite (#557), on x86_64 CI hosts
     # (ship_ci_arch=x86_64; each host bootstraps only the pinned Z3 zip into
     # $SHIP_QUEUE_DATA_ROOT/recant-tools). Bounded by Z3's deterministic rlimit;
-    # the 3600 s timeout is a hang guard covering a cold cache.
-    runlog --name tier3 -- timeout 3600 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" >"$tier3_log" 2>&1 || t3=$?
+    # the 1500 s timeout is a hang guard (§15's Tier 3 ceiling, #678): warm runs
+    # on the persistent host certificate cache take ~5 min since #697.
+    runlog --name tier3 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" >"$tier3_log" 2>&1 || t3=$?
     if [ "$t3" -ne 0 ]; then
-      [ "$t3" -eq 124 ] && echo "Tier 3 reached its 3600 s hang guard (timeout)" >>"$tier3_log"
+      [ "$t3" -eq 124 ] && echo "Tier 3 reached its 1500 s hang guard (timeout)" >>"$tier3_log"
       exit "$t3"
     fi
   ) &

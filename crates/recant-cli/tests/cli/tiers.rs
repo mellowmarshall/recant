@@ -58,10 +58,10 @@ const HANG_GUARD_SECS: u32 = 900;
 /// target (§15, #379), never the tier's bound.
 const TIER1_HANG_GUARD_SECS: u32 = 300;
 
-/// The Tier 3 solver step's `timeout`: a hang guard covering a cold Z3 cache
-/// (~27 min cold, ~6 min warm on 7C56; #557), never the tier's bound (which is
-/// Z3's deterministic `rlimit`).
-const TIER3_HANG_GUARD_SECS: u32 = 3600;
+/// The Tier 3 solver step's `timeout`: a hang guard at §15's 1,500 s Tier 3
+/// ceiling (#678; ~5 min warm on the persistent host certificate cache since
+/// #697), never the tier's bound (which is Z3's deterministic `rlimit`).
+const TIER3_HANG_GUARD_SECS: u32 = 1500;
 
 /// The ignore reason of every Tier 2 test.
 const TIER2: &str = "tier2";

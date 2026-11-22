@@ -11,7 +11,7 @@ setup, not as a tier (#171).
 | build | compile every `--lib --test '*' --bin workloads` binary and write its manifest (setup, not a tier) | `python3 scripts/ship/par-test.py --write-manifest <file>` (overlapped with `cargo fmt --all --check` and `scripts/smt/setup.sh`) | not timed against §15 |
 | 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `python3 scripts/ship/par-test.py --manifest <file>`, under the hang guard `timeout 300` | its work limits (below); under 60 s is §15's, for information |
 | 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | `python3 scripts/ship/par-test.py --manifest <file> -- --ignored tier2_`, under the hang guard `timeout 900` | its work limits (below); under 3 minutes is §15's, for information |
-| 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model --test model` solver tests, run concurrently with host-wide `SolverGate` (`flock` slots under `RECANT_TOOLS/z3-slots`) capping live Z3 processes on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `bash scripts/ship/tier3-solver.sh --manifest <file>`, under the hang guard `timeout 3600` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (capped host-wide at <= 6 live Z3 processes on cache misses) |
+| 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model --test model` solver tests, run concurrently with host-wide `SolverGate` (`flock` slots under `RECANT_TOOLS/z3-slots`) capping live Z3 processes on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `bash scripts/ship/tier3-solver.sh --manifest <file>`, under the hang guard `timeout 1500` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (capped host-wide at <= 6 live Z3 processes on cache misses) |
 | opt-in | the tests that need an external tool that is not a declared CI tool (Bend 2 `bun`, SPICE, Icarus Verilog, KLayout), or audits past every bound | none: run them by hand with `--ignored` | none |
 
 - A Tier 2 test is marked by its name: the `tier2_` prefix, which is the
@@ -40,11 +40,11 @@ setup, not as a tier (#171).
   `tier2_` test is not ignored as Tier 2, when any `needs Z3` test is
   missed (or any non-Z3 ignored test selected) by `tier3-solver.sh`, or
   when any tier's `timeout` is not its declared hang guard (300 s, 900 s,
-  3600 s).
+  1500 s).
 - **Wall time is not the gate (#170, #173).** A wall-clock bound fails on a
   slow or loaded host and passes on a fast one. Each `timeout` is a hang
   guard (Tier 1 300 s, Tier 2 900 s: §15's 5 times each tier's target;
-  Tier 3 3600 s covering a cold cache), never the tier's bound; the solver's
+  Tier 3 1500 s: §15's Tier 3 ceiling, #678), never the tier's bound; the solver's
   limits are Z3's deterministic `rlimit` (the recant-smt README, The solver),
   not seconds.
   The tiers are bounded by work instead (next section). PLAYBOOK §15 still
@@ -231,6 +231,13 @@ tests remain opt-in.
   (`SHIP_QUEUE_DATA_ROOT=/data/Dev`) passed end-to-end via `runlog`
   (`247 passed, 0 failed` in `8m03s` warm under `CPUQuota=400%`: `certs` 241,
   `cli` 4, `core-model` 2).
+- **Hang guard (#678):** `timeout 1500`, §15's Tier 3 ceiling. Since #697's
+  parallel Tier 3 tracks, a warm run on the persistent host certificate
+  cache takes ~5 min (~305 s). A fully cold cache (a new Z3 pin or
+  `CHECKER_VERSION`, or an emptied cache) can still need more: the serial
+  #557/#574 baseline below took 1,641 s cold. Such a run fails at the
+  guard, not as a pass; each query that ended well is kept as it finishes
+  (`cert_cache`), so the next run starts from a partly warm cache.
 
 Baseline measurement from #557/#574:
 

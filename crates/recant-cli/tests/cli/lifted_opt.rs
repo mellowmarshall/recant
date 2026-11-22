@@ -535,7 +535,7 @@ fn lifted_tier_runs_under_the_contract() {
     assert!(fall.iter().all(|r| matches!(r.proof, Proof::Proved { .. })));
     let beyond = fall.iter().filter(|r| !r.name.contains("crc32"));
     let tenth = beyond.filter(|r| r.before * 10 >= r.after * 11).count();
-    assert_eq!(tenth, 9, "runs past crc32 that fall by 1.1x or more");
+    assert_eq!(tenth, 8, "runs past crc32 that fall by 1.1x or more");
     let serial: Vec<&str> = rows
         .iter()
         .filter(|r| r.after < r.before && r.kept.contains_key("step form"))
@@ -554,17 +554,17 @@ fn lifted_tier_runs_under_the_contract() {
         let r = rows.iter().find(|r| r.name == name).expect(name);
         (r.before, r.after)
     };
-    assert_eq!(at("kernels::crc32_byte #0"), (472, 59));
+    assert_eq!(at("kernels::crc32_byte #0"), (358, 59));
     assert_eq!(at("suite::checksum::crc32c_byte #0"), (356, 59));
     assert_eq!(at("suite::bits::rev #0"), (1707, 333));
-    assert_eq!(at("suite::arith::fix16_sadd #0"), (109, 87));
+    assert_eq!(at("suite::arith::fix16_sadd #0"), (102, 80));
     assert_eq!(at("suite::checksum::fletcher16_byte #0"), (132, 132));
 }
 
 /// Without Z3, `profile --lift --opt` runs the optimized program with the
 /// sampled check only, and says so: on stderr, and in the label after the
-/// function. `crc32_step` takes the step form: 52 PISA-T steps as lifted
-/// (26 forward, 25 uncompute, 1 control) and 17 optimized, all forward.
+/// function. `crc32_step` takes the step form: 42 PISA-T steps as lifted
+/// (21 forward, 20 uncompute, 1 control) and 17 optimized, all forward.
 #[test]
 fn without_the_solver_lift_opt_is_labelled_not_certified() {
     let ir = Temp::with("kernels.ll", kernels_ir());
@@ -573,7 +573,7 @@ fn without_the_solver_lift_opt_is_labelled_not_certified() {
     let lifted = recant_tools(&[&base[..], &["0xffffffff,1"]].concat(), &no_tools());
     assert_eq!(lifted.code, Exit::Ok, "{lifted:?}");
     assert!(
-        lifted.out.contains("PISA-T        52        26        25"),
+        lifted.out.contains("PISA-T        42        21        20"),
         "{lifted:?}"
     );
     let args = [&base[..], &["0xffffffff,1", "--opt"]].concat();

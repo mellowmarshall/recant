@@ -23,12 +23,12 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_crc32_optimized_on_core_against_baseline_a",
         &[
-            (Emu, 58_000),
+            (Emu, 32_000),
             (Interp, 750_000),
             (Egraph, 1_000),
             (Compile, 16_000),
             (Lift, 210),
-            (Core, 240_000),
+            (Core, 130_000),
             (LiftIr, 1_300_000),
         ],
     ),

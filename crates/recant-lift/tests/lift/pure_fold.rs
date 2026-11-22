@@ -319,3 +319,86 @@ start:
     );
     assert_eq!(la.stats.ancillas, 1);
 }
+
+#[test]
+fn i1_var_and_multi_use_selects_lower_via_cswap_without_mac() {
+    let ir = r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define noundef i32 @sel_i1_forms(i1 noundef %c, i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %g = select i1 %c, i32 %a, i32 %b
+  %zt = select i1 %c, i32 0, i32 %b
+  %zf = select i1 %c, i32 %a, i32 0
+  %cmp = icmp ult i32 %a, %b
+  %m1 = select i1 %cmp, i32 %g, i32 %zt
+  %m2 = select i1 %cmp, i32 %zf, i32 %b
+  %out = xor i32 %m1, %m2
+  ret i32 %out
+}
+
+define noundef i32 @sel_aliased(i1 noundef %c, i1 noundef %a) unnamed_addr {
+start:
+  %r1 = select i1 %c, i1 %c, i1 %a
+  %r2 = select i1 %c, i1 %a, i1 %c
+  %r3 = select i1 %c, i1 %c, i1 false
+  %r4 = select i1 %c, i1 false, i1 %c
+  %x1 = xor i1 %r1, %r2
+  %x2 = xor i1 %r3, %r4
+  %x = xor i1 %x1, %x2
+  %out = zext i1 %x to i32
+  ret i32 %out
+}
+"#;
+    let l = recant_lift::lift(ir, "sel_i1_forms").expect("lifts sel_i1_forms");
+    let c = l.checked().expect("wf");
+    let b = recant_backend::compile(&c).expect("compiles");
+    assert!(b.asm.contains("CSWAP "), "expected CSWAP:\n{}", b.asm);
+    assert!(!b.asm.contains("MAC "), "unexpected MAC:\n{}", b.asm);
+    for (cv, av, bv) in [(0u32, 3u32, 9u32), (1, 3, 9), (0, 9, 3), (1, 9, 3)] {
+        let g = if cv != 0 { av } else { bv };
+        let zt = if cv != 0 { 0 } else { bv };
+        let zf = if cv != 0 { av } else { 0 };
+        let m1 = if av < bv { g } else { zt };
+        let m2 = if av < bv { zf } else { bv };
+        let want = m1 ^ m2;
+        let start = l.store(&[cv, av, bv]);
+        let end =
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Forward, 4, 0, &start).expect("fwd");
+        assert_eq!(end[l.outputs[0]], want, "({cv}, {av}, {bv})");
+        assert_eq!(
+            recant_mir::interp::run(&c, recant_mir::ir::Dir::Backward, 4, 0, &end),
+            Ok(start.clone())
+        );
+        assert_eq!(
+            b.run(b.load(&start, recant_emu::machine::Dir::Forward), 100_000),
+            recant_backend::exec::Outcome::Done(end.clone())
+        );
+        assert_eq!(
+            b.run(b.load(&end, recant_emu::machine::Dir::Backward), 100_000),
+            recant_backend::exec::Outcome::Done(start)
+        );
+    }
+
+    let la = recant_lift::lift(ir, "sel_aliased").expect("lifts sel_aliased");
+    let ca = la.checked().expect("wf");
+    let ba = recant_backend::compile(&ca).expect("compiles");
+    assert!(!ba.asm.contains("MAC "), "unexpected MAC:\n{}", ba.asm);
+    for (cv, av) in [(0u32, 0u32), (0, 1), (1, 0), (1, 1)] {
+        let r1 = if cv != 0 { cv } else { av };
+        let r2 = if cv != 0 { av } else { cv };
+        let r3 = if cv != 0 { cv } else { 0 };
+        let r4 = if cv != 0 { 0 } else { cv };
+        let want = (r1 ^ r2 ^ r3 ^ r4) & 1;
+        let start = la.store(&[cv, av]);
+        let end =
+            recant_mir::interp::run(&ca, recant_mir::ir::Dir::Forward, 4, 0, &start).expect("fwd");
+        assert_eq!(end[la.outputs[0]], want, "aliased ({cv}, {av})");
+        assert_eq!(
+            ba.run(ba.load(&start, recant_emu::machine::Dir::Forward), 100_000),
+            recant_backend::exec::Outcome::Done(end.clone())
+        );
+        assert_eq!(
+            ba.run(ba.load(&end, recant_emu::machine::Dir::Backward), 100_000),
+            recant_backend::exec::Outcome::Done(start)
+        );
+    }
+}

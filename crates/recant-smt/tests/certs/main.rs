@@ -81,6 +81,7 @@ mod ret_reader;
 mod rewrite;
 mod rules;
 mod segments;
+mod select_cswap;
 mod sim;
 mod slices;
 mod slices_near;

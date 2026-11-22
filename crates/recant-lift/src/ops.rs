@@ -258,24 +258,29 @@ fn xors(terms: Vec<Expr>) -> Expr {
         .unwrap_or_else(|| lit(0))
 }
 
-/// `select c, a, b`: `b ^ (c * (a ^ b))`, with `c` 0 or 1 (Z3 decides the
-/// product of a 0-or-1 word at once; a mask `(0 - c) & d` it does not
-/// take apart as fast, and the 32-step CRC-32C lift goes undecided).
+/// `select c, a, b`: `b ^ ((!!c) * (a ^ b))`, with `c` 0 or 1. Wrapping `c`
+/// in `!!` keeps `i1` variables and multi-use compares syntactically boolean
+/// in R-MIR without inspecting folded `Expr`s, so `recant-backend` lowers
+/// them via `CSWAP` while Z3 still decides the product of a 0-or-1 word at
+/// once via `ite` (a mask `(0 - c) & d` Z3 does not take apart as fast, and
+/// the 32-step CRC-32C lift goes undecided).
 pub fn select(c: Expr, a: Expr, b: Expr) -> Expr {
     let diff = bin(BinOp::Xor, a, b.clone());
-    bin(BinOp::Xor, b, bin(BinOp::Mul, c, diff))
+    bin(BinOp::Xor, b, bin(BinOp::Mul, not(not(c)), diff))
 }
 
 /// `select c, a, b` on [`Arg`]s, simplifying direct constant conditions or a
-/// zero false arm without inspecting folded `Expr`s. Keeps `a == 0` in the
-/// `b ^ (c * (0 ^ b))` shape so `recant-backend`'s `match_select` lowers it
-/// with a single `CSWAP` evaluation of `b`.
+/// zero false arm without inspecting folded `Expr`s. Wraps non-constant `c`
+/// in `!!` in both arms so `i1` variables and multi-use compares are
+/// syntactically boolean in R-MIR; keeps `a == 0` in the `b ^ ((!!c) * (0 ^ b))`
+/// shape so `recant-backend`'s `match_select` lowers it with a single `CSWAP`
+/// evaluation of `b`.
 pub fn select_args(c: &Arg, a: &Arg, b: &Arg) -> Expr {
     match (c.k, a.k, b.k) {
         (Some(1), _, _) => a.e.clone(),
         (Some(0), _, _) => b.e.clone(),
         (_, Some(0), Some(0)) => lit(0),
-        (_, _, Some(0)) => bin(BinOp::Mul, c.e.clone(), a.e.clone()),
+        (_, _, Some(0)) => bin(BinOp::Mul, not(not(c.e.clone())), a.e.clone()),
         _ => select(c.e.clone(), a.e.clone(), b.e.clone()),
     }
 }
@@ -608,12 +613,30 @@ mod tests {
         assert_eq!(select_args(&c, &karg(0), &karg(0)), lit(0));
         assert_eq!(
             select_args(&c, &a, &karg(0)),
-            bin(BinOp::Mul, var("c"), var("a"))
+            bin(BinOp::Mul, not(not(var("c"))), var("a"))
         );
-        // `select c, 0, b` keeps `b ^ (c * (0 ^ b))` for single-eval CSWAP.
+        // `select c, 0, b` keeps `b ^ ((!!c) * (0 ^ b))` for single-eval CSWAP.
         assert_eq!(
             select_args(&c, &karg(0), &b),
             select(var("c"), lit(0), var("b"))
+        );
+        assert_eq!(
+            select(var("c"), var("a"), var("b")),
+            bin(
+                BinOp::Xor,
+                var("b"),
+                bin(
+                    BinOp::Mul,
+                    not(not(var("c"))),
+                    bin(BinOp::Xor, var("a"), var("b"))
+                )
+            )
+        );
+        // Folded `c` with `k: None` must still emit `!!c` without inspecting `c.e`.
+        let folded_one = Arg { e: lit(1), k: None };
+        assert_eq!(
+            select_args(&folded_one, &a, &karg(0)),
+            bin(BinOp::Mul, not(not(lit(1))), var("a"))
         );
         assert_eq!(sext_arg(&karg(0x80), 8, 32), lit(0xffff_ff80));
         assert_eq!(sext_arg(&karg(0x7f), 8, 32), lit(0x7f));

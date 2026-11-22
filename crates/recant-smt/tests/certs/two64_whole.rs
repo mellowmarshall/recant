@@ -147,12 +147,12 @@ fn the_parts_of_the_whole_runs_are_their_claims() {
 const MAINS_INVERT: [(&str, &str, usize); 3] = [
     (
         "kernels::ops_branches",
-        "140e4443e83175f825552b47f259eadde84058ca8a7b69b5f009207e5d631879",
+        "70afbb83b579912ad17af1620c3e06f112887b70f00d8e051b4418765e5df0f8",
         2,
     ),
     (
         "kernels::ops_signed",
-        "e50587f98d129caddfebd6238df900bbe44a484da1123ccb23ce5fdaf2295ad8",
+        "9e21a2a3041b221894d2c66ee721df07d9d35cacb1dd50b315e4494150c523c5",
         2,
     ),
     (

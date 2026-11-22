@@ -242,7 +242,8 @@ struct Tier3Cmd {
     skips: Vec<String>,
 }
 
-/// Parses `cargo test` lines (joining trailing `\` continuations) from `text`.
+/// Parses `cargo test` and `run_tier3` lines (joining trailing `\`
+/// continuations) from `text`.
 fn parse_tier3_cmds(text: &str) -> Vec<Tier3Cmd> {
     let mut logical = Vec::new();
     let mut cur = String::new();
@@ -268,25 +269,34 @@ fn parse_tier3_cmds(text: &str) -> Vec<Tier3Cmd> {
         if words.last() == Some(&"&") {
             words.pop();
         }
-        if words.len() < 2 || words[0] != "cargo" || words[1] != "test" {
-            continue;
+        if let Some(redir) = words.iter().position(|w| {
+            w.starts_with('>') || w.starts_with("1>") || w.starts_with("2>") || w.starts_with("&>")
+        }) {
+            words.truncate(redir);
         }
+        let head_len = if words.len() >= 2 && words[0] == "cargo" && words[1] == "test" {
+            2
+        } else if !words.is_empty() && words[0] == "run_tier3" {
+            1
+        } else {
+            continue;
+        };
         let sep = words
             .iter()
             .position(|&w| w == "--")
-            .unwrap_or_else(|| panic!("Tier 3 cargo test missing `--`: {line}"));
-        let (cargo_args, libtest_args) = (&words[2..sep], &words[sep + 1..]);
+            .unwrap_or_else(|| panic!("Tier 3 test command missing `--`: {line}"));
+        let (cargo_args, libtest_args) = (&words[head_len..sep], &words[sep + 1..]);
         let arg_after = |flag: &str| {
             cargo_args
                 .iter()
                 .position(|&w| w == flag)
                 .and_then(|i| cargo_args.get(i + 1))
-                .unwrap_or_else(|| panic!("Tier 3 cargo test missing `{flag}`: {line}"))
+                .unwrap_or_else(|| panic!("Tier 3 test command missing `{flag}`: {line}"))
                 .to_string()
         };
         assert!(
             libtest_args.contains(&"--ignored"),
-            "Tier 3 cargo test must pass --ignored: {line}"
+            "Tier 3 test command must pass --ignored: {line}"
         );
         let mut exact = false;
         let mut filters = Vec::new();
@@ -403,6 +413,24 @@ fn every_ignored_test_has_a_tier() {
     );
 
     let all = tests();
+    // par-test.py compiles `--lib --test '*'` plus `TESTED_BINS`. Walk every
+    // selected target's `src_path` from `cargo metadata` through its `mod` /
+    // `#[path]` tree so no `#[test]` in any crate or bin submodule is dropped.
+    let tested_bins = crate::tier_targets::par_test_bins(&root());
+    let reachable = crate::tier_targets::reachable_test_files(&root(), &tested_bins);
+    let missed_targets: Vec<&Test> = all
+        .iter()
+        .filter(|t| {
+            let file = t.at.rsplit_once(':').map_or(t.at.as_str(), |(f, _)| f);
+            let full = root().join("crates").join(file);
+            let canon = std::fs::canonicalize(&full).unwrap_or(full);
+            !reachable.contains(&canon)
+        })
+        .collect();
+    assert!(
+        missed_targets.is_empty(),
+        "#[test] in files not selected by scripts/ship/par-test.py (TESTED_BINS={tested_bins:?}): {missed_targets:#?}"
+    );
     let wrong: Vec<&Test> = all.iter().filter(|t| tier(t, &filter).is_none()).collect();
     assert!(
         wrong.is_empty(),
@@ -525,9 +553,11 @@ cargo test --locked -p pkg-a --test certs -- --ignored --test-threads 2 \\
   --skip exact_drop &
 cargo test --locked -p pkg-b --test cli -- --ignored --exact --test-threads=2 \\
   opt::one &
+run_tier3 -p pkg-c --test model -- --ignored --exact \\
+  lifted::case >\"$out/03.log\" 2>&1 &
 ";
     let cmds = parse_tier3_cmds(script);
-    assert_eq!(cmds.len(), 2);
+    assert_eq!(cmds.len(), 3);
     assert!(cmd_matches(
         &cmds[0],
         "pkg-a",
@@ -543,6 +573,8 @@ cargo test --locked -p pkg-b --test cli -- --ignored --exact --test-threads=2 \\
     assert!(!cmd_matches(&cmds[0], "pkg-a", "certs", "foo::exact_drop"));
     assert!(cmd_matches(&cmds[1], "pkg-b", "cli", "opt::one"));
     assert!(!cmd_matches(&cmds[1], "pkg-b", "cli", "opt::one_more"));
+    assert!(cmd_matches(&cmds[2], "pkg-c", "model", "lifted::case"));
+    assert!(!cmd_matches(&cmds[2], "pkg-c", "model", "lifted::other"));
 
     let t_sub = Test {
         at: "pkg-a/tests/certs/sub/mod.rs:10".into(),
@@ -564,6 +596,8 @@ cargo test --locked -p pkg-b --test cli -- --ignored --exact --test-threads=2 \\
         "cargo test -p pkg --test t -- filter",
         "cargo test -p pkg --test t -- --ignored --unknown-flag",
         "cargo test -p pkg --test t -- --ignored --skip",
+        "run_tier3 -p pkg --test t -- filter",
+        "run_tier3 -p pkg --test t -- --ignored --unknown-flag",
     ] {
         assert!(
             std::panic::catch_unwind(|| parse_tier3_cmds(bad)).is_err(),
@@ -575,5 +609,23 @@ cargo test --locked -p pkg-b --test cli -- --ignored --exact --test-threads=2 \\
             assert_no_inline_mod_in_tier3_file("pkg/tests/t.rs", "mod inner {\n}\n")
         })
         .is_err()
+    );
+}
+
+/// Dropping a tested binary target (`workloads`, whose `src/heap.rs` holds
+/// unit tests with no `[lib]` target) must be caught by `tier_targets`.
+#[test]
+fn tier_targets_catches_unlisted_bin_module_tests() {
+    let heap = std::fs::canonicalize(root().join("crates/recant-baseline/firmware/src/heap.rs"))
+        .expect("firmware heap.rs");
+    let without_bins = crate::tier_targets::reachable_test_files(&root(), &[]);
+    assert!(
+        !without_bins.contains(&heap),
+        "firmware/src/heap.rs must not be reachable without --bin workloads"
+    );
+    let with_bins = crate::tier_targets::reachable_test_files(&root(), &["workloads".to_string()]);
+    assert!(
+        with_bins.contains(&heap),
+        "firmware/src/heap.rs must be reachable when --bin workloads is selected"
     );
 }

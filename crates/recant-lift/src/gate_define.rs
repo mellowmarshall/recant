@@ -119,7 +119,7 @@ pub(crate) fn define(c: &mut Cur) -> bool {
         c.attempt(|c| c.w("personality ptr") && c.global_is("rust_eh_personality"));
         for kind in ["dbg", "guid"] {
             c.attempt(|c| {
-                c.next(|t| *t == Tok::Meta(kind.into()))
+                c.next(|t| matches!(t, Tok::Meta(m) if m == kind))
                     && c.next(|t| matches!(t, Tok::Meta(n) if number(n)))
             });
         }

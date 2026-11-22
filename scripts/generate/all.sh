@@ -9,30 +9,66 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 # Run every generator so --check reports every stale file.
-# In --check mode nothing is written, so all 13 generators overlap safely.
+# In --check mode nothing is written, so one `cargo build` compiles all 13
+# generator binaries (with `recant-spice` already at opt-level=2 in dev, so
+# `recant-bank` finishes in ~7 s without building a separate release tree) and
+# every binary runs directly in parallel with zero Cargo lock contention.
 # In write mode, run in dependency order so rewritten Rust sources
 # (presets_asap7.rs, presets_tgate.rs, grammar.rs) and upstream artifacts
 # (bank_eta.tsv, stage2_*.params) finish before downstream crates build.
 status=0
 if [ "${1:-}" = "--check" ]; then
+  bin_dir=$(
+    cargo build --quiet --locked --message-format=json \
+      --bin recant-lawgen \
+      --bin recant-presets \
+      --bin recant-tau \
+      --bin recant-link-script \
+      --bin recant-grammar \
+      --bin recant-codes \
+      --bin recant-engine-report \
+      --bin recant-bank \
+      --bin recant-calibrate \
+      --bin recant-pex-r \
+      --bin recant-energy-lock \
+      --bin recant-certs-lock \
+      --bin recant-ir32 | python3 -c '
+import json, pathlib, sys
+dirs = set()
+for line in sys.stdin:
+    if not line.startswith("{"):
+        continue
+    msg = json.loads(line)
+    if msg.get("reason") == "compiler-message":
+        rendered = (msg.get("message") or {}).get("rendered")
+        if rendered:
+            sys.stderr.write(rendered)
+    elif msg.get("reason") == "compiler-artifact" and msg.get("executable"):
+        dirs.add(str(pathlib.Path(msg["executable"]).parent))
+if len(dirs) != 1:
+    sys.stderr.write(f"all.sh: expected 1 generator bin dir, got {sorted(dirs)}\n")
+    sys.exit(1)
+print(next(iter(dirs)))
+'
+  )
   pids=()
   run_bg() {
     "$@" &
     pids+=("$!")
   }
-  run_bg cargo run --quiet --locked -p recant-lawgen -- spec/isa/isa.bend spec/isa/DEFS.bend spec/isa/DEFS_PROOF.bend "$@"
-  run_bg cargo run --quiet --locked -p recant-spice --bin recant-presets -- crates/recant-spice/tests/data/invx1_lvt_tt.lib crates/recant-sim/src/presets_asap7.rs "$@"
-  run_bg cargo run --quiet --locked -p recant-spice --bin recant-tau -- crates/recant-spice/tests/data/tgate_tau.tsv crates/recant-spice/tests/data/wire_nets.tsv crates/recant-spice/tests/data/cmos_caps.tsv crates/recant-sim/src/presets_tgate.rs "$@"
-  run_bg cargo run --quiet --locked -p recant-baseline --bin recant-link-script -- crates/recant-baseline/firmware/link.x "$@"
-  run_bg cargo run --quiet --locked -p recant-syntax --bin recant-grammar -- spec/lang/grammar.ebnf crates/recant-syntax/src/grammar.rs "$@"
-  run_bg cargo run --quiet --locked -p recant-syntax --bin recant-codes -- spec/lang/DIAGNOSTICS.md "$@"
-  run_bg cargo run --quiet --locked -p recant-engine --bin recant-engine-report -- spec/engine/MODEL.md "$@"
-  run_bg cargo run --quiet --release --locked -p recant-cli --bin recant-bank -- --tsv crates/recant-energy/model/bank_eta.tsv "$@"
-  run_bg cargo run --quiet --locked -p recant-energy --bin recant-calibrate -- crates/recant-energy "$@"
-  run_bg cargo run --quiet --locked -p recant-layout --bin recant-pex-r -- crates/recant-layout/tests/data/pex_r_sram.tsv crates/recant-layout/rules/asap7_r.rules "$@"
-  run_bg cargo run --quiet --locked -p recant-cli --bin recant-energy-lock -- energy.lock "$@"
-  run_bg cargo run --quiet --locked -p recant-smt --bin recant-certs-lock -- certs.lock "$@"
-  run_bg cargo run --quiet --locked -p recant-lift --bin recant-ir32 -- crates/recant-lift-kernels/ir32 "$@"
+  run_bg "$bin_dir/recant-lawgen" spec/isa/isa.bend spec/isa/DEFS.bend spec/isa/DEFS_PROOF.bend "$@"
+  run_bg "$bin_dir/recant-presets" crates/recant-spice/tests/data/invx1_lvt_tt.lib crates/recant-sim/src/presets_asap7.rs "$@"
+  run_bg "$bin_dir/recant-tau" crates/recant-spice/tests/data/tgate_tau.tsv crates/recant-spice/tests/data/wire_nets.tsv crates/recant-spice/tests/data/cmos_caps.tsv crates/recant-sim/src/presets_tgate.rs "$@"
+  run_bg "$bin_dir/recant-link-script" crates/recant-baseline/firmware/link.x "$@"
+  run_bg "$bin_dir/recant-grammar" spec/lang/grammar.ebnf crates/recant-syntax/src/grammar.rs "$@"
+  run_bg "$bin_dir/recant-codes" spec/lang/DIAGNOSTICS.md "$@"
+  run_bg "$bin_dir/recant-engine-report" spec/engine/MODEL.md "$@"
+  run_bg "$bin_dir/recant-bank" --tsv crates/recant-energy/model/bank_eta.tsv "$@"
+  run_bg "$bin_dir/recant-calibrate" crates/recant-energy "$@"
+  run_bg "$bin_dir/recant-pex-r" crates/recant-layout/tests/data/pex_r_sram.tsv crates/recant-layout/rules/asap7_r.rules "$@"
+  run_bg "$bin_dir/recant-energy-lock" energy.lock "$@"
+  run_bg "$bin_dir/recant-certs-lock" certs.lock "$@"
+  run_bg "$bin_dir/recant-ir32" crates/recant-lift-kernels/ir32 "$@"
   for pid in "${pids[@]}"; do
     wait "$pid" || status=1
   done
@@ -44,8 +80,9 @@ else
   cargo run --quiet --locked -p recant-syntax --bin recant-grammar -- spec/lang/grammar.ebnf crates/recant-syntax/src/grammar.rs "$@" || status=1
   cargo run --quiet --locked -p recant-syntax --bin recant-codes -- spec/lang/DIAGNOSTICS.md "$@" || status=1
   cargo run --quiet --locked -p recant-engine --bin recant-engine-report -- spec/engine/MODEL.md "$@" || status=1
-  # the bank's circuit model takes 5 min 41 s in a debug build and ~7 s in release (#438), so release
-  cargo run --quiet --release --locked -p recant-cli --bin recant-bank -- --tsv crates/recant-energy/model/bank_eta.tsv "$@" || status=1
+  # recant-spice is compiled at opt-level=2 in [profile.dev.package.recant-spice],
+  # so dev recant-bank finishes in ~7 s without building a separate release tree.
+  cargo run --quiet --locked -p recant-cli --bin recant-bank -- --tsv crates/recant-energy/model/bank_eta.tsv "$@" || status=1
   cargo run --quiet --locked -p recant-energy --bin recant-calibrate -- crates/recant-energy "$@" || status=1
   cargo run --quiet --locked -p recant-layout --bin recant-pex-r -- crates/recant-layout/tests/data/pex_r_sram.tsv crates/recant-layout/rules/asap7_r.rules "$@" || status=1
   cargo run --quiet --locked -p recant-cli --bin recant-energy-lock -- energy.lock "$@" || status=1

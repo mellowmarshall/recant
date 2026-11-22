@@ -149,12 +149,15 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
     let names: Vec<&str> = all.iter().map(|(n, ..)| n.as_str()).collect();
     let want: Vec<&str> = TIGHT.iter().map(|(n, _)| *n).collect();
     assert_eq!(names, want, "the counted functions");
-    for ((name, f, l), (_, tight)) in all.iter().zip(TIGHT) {
+    let items: Vec<_> = all.iter().zip(TIGHT).collect();
+    let no_assume = ops_loops_without_assume();
+    recant_smt::cert_par::each(&items, |((name, f, l), (_, tight))| {
         let counts = stated(l).expect("one count per block");
         each_copy_has_its_blocks_count(l, &counts);
         facts_prove(&z3, f, l, name);
         super::lift_trips_whole::whole_proves(&z3, f, l, name);
-        for k in 0..counts.len() {
+        let ks: Vec<usize> = (0..counts.len()).collect();
+        recant_smt::cert_par::each(&ks, |&k| {
             let (v, exact) = prove(&z3, f, l, &counts, k, name).expect("ran");
             let form = if exact {
                 "earlier loops exact"
@@ -168,13 +171,12 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
             );
             assert_eq!(v.outcome, Outcome::Proved, "{name} {:?}", counts[k]);
             if name == "kernels::ops_loops" {
-                let g = ops_loops_without_assume();
-                let (v, _) = prove(&z3, &g, l, &counts, k, name).expect("ran");
+                let (v, _) = prove(&z3, &no_assume, l, &counts, k, name).expect("ran");
                 eprintln!("{name} {:?} with no assume: rlimit {}", counts[k], v.rlimit);
                 assert_eq!(v.outcome, Outcome::Proved, "{:?}, no assume", counts[k]);
             }
-        }
-        for block in tight {
+        });
+        recant_smt::cert_par::each(tight, |block| {
             let k = counts.iter().position(|(b, _)| b == block).expect("stated");
             let mut c = near_miss(f, l, &counts, k, name).expect("built");
             if name == "kernels::ops_loops" {
@@ -197,7 +199,7 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
             let at: u64 = ran.iter().filter(|(b, _)| b == block).map(|(_, n)| n).sum();
             eprintln!("{name} {block}: {args:x?} passes it {at}");
             assert_eq!(at, counts[k].1 as u64, "{name} {block} on {args:x?}");
-        }
+        });
         if name == "suite::arith::gcd" {
             let zero_k = counts.iter().position(|(b, _)| b == "bb11~32").expect("32");
             assert_eq!(counts[zero_k].1, 0);
@@ -207,7 +209,7 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
             eprintln!("{name} bb11~31 at 0 passes: rlimit {}", v.rlimit);
             assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
         }
-    }
+    });
 }
 
 /// With Z3: each fact of two words that `l`'s counts rest on (#463)
@@ -218,8 +220,9 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
 /// difference of at least `2^(33 - k)`, below the sum of the fact at
 /// `bb13~(k - 1)`.)
 fn facts_prove(z3: &recant_smt::solver::Z3, f: &Func, l: &Lifted, name: &str) {
-    for (fact, before) in sums(l) {
-        let c = lemma(f, l, &fact, before.as_ref(), name).expect("built");
+    let pairs = sums(l);
+    recant_smt::cert_par::each(&pairs, |(fact, before)| {
+        let c = lemma(f, l, fact, before.as_ref(), name).expect("built");
         let v = cert::prove(z3, &c).expect("ran");
         eprintln!("{name} {fact:?}: {:?}, rlimit {}", v.outcome, v.rlimit);
         assert_eq!(v.outcome, Outcome::Proved, "{name} {fact:?}");
@@ -231,7 +234,7 @@ fn facts_prove(z3: &recant_smt::solver::Z3, f: &Func, l: &Lifted, name: &str) {
         let v = cert::prove(z3, &c).expect("ran");
         eprintln!("{name} {fact:?} one tighter: rlimit {}", v.rlimit);
         assert!(matches!(v.outcome, Outcome::Refuted(_)), "{name} {less:?}");
-    }
+    });
 }
 
 /// The lifter's index of each copy of loop block `block` of `l` (the

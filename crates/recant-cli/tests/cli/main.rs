@@ -28,5 +28,6 @@ mod opt;
 mod profile;
 mod scorecard;
 mod support;
+mod tier_targets;
 mod tiers;
 mod usage;

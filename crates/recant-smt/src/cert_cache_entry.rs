@@ -84,11 +84,12 @@ pub fn text(header: &str, output: &str, query: &str) -> String {
     format!("{body}; sha256 {sum}\n")
 }
 
-/// Read an entry's `text`; `None` when it is corrupt (or of an older
-/// form).
-pub fn read(text: &str) -> Option<Entry> {
-    let (body, last) = text.strip_suffix('\n')?.rsplit_once('\n')?;
-    let body = format!("{body}\n");
+/// Borrowed parts of a validated cache entry (`header`, `output`, `query`).
+fn parse_slices(text: &str) -> Option<(&str, &str, &str)> {
+    let without_nl = text.strip_suffix('\n')?;
+    let split = without_nl.rfind('\n')?;
+    let body = &text[..=split];
+    let last = &without_nl[split + 1..];
     if last.strip_prefix("; sha256 ")? != sha256::hex(body.as_bytes()) {
         return None;
     }
@@ -99,15 +100,29 @@ pub fn read(text: &str) -> Option<Entry> {
         .strip_suffix(" bytes")?
         .parse()
         .ok()?;
-    let (output, query) = (rest.get(..n)?, rest.get(n..)?);
+    let (output, query) = (rest.get(..n)?, rest.get(n..)?.strip_suffix('\n')?);
     if !well_formed(output) {
         return None;
     }
+    Some((header, output, query))
+}
+
+/// Read an entry's `text`; `None` when it is corrupt (or of an older
+/// form).
+pub fn read(text: &str) -> Option<Entry> {
+    let (header, output, query) = parse_slices(text)?;
     Some(Entry {
         header: header.to_string(),
         output: output.to_string(),
-        query: query.strip_suffix('\n')?.to_string(),
+        query: query.to_string(),
     })
+}
+
+/// Validate `text` and return its output only when its header and query match
+/// `want_header` and `want_query` exactly, avoiding heap copies of `query`.
+pub(crate) fn read_matching(text: &str, want_header: &str, want_query: &str) -> Option<String> {
+    let (header, output, query) = parse_slices(text)?;
+    (header == want_header && query == want_query).then(|| output.to_string())
 }
 
 /// Is `text` an entry of another checker version, by its first line, the

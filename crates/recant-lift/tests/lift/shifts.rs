@@ -24,8 +24,7 @@ use recant_lift::ops::{self, Arg};
 use recant_lift::relation::Holds;
 use recant_lift::rules::{Form, funnel_steps, rule, shift_steps};
 use recant_lift::walk::Role;
-use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
-use std::collections::HashMap;
+use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp, Stmt, StmtKind, UpdateOp};
 
 use crate::shift_loop;
 
@@ -50,34 +49,81 @@ impl Words {
     }
 }
 
-/// `e` with each variable replaced by its word in `env`, evaluated.
-fn eval(e: &Expr, env: &HashMap<String, u32>) -> u32 {
-    fn subst(e: &Expr, env: &HashMap<String, u32>) -> Expr {
-        let mut out = e.clone();
-        match &mut out.kind {
-            ExprKind::Var(n) => return ops::lit(env[&n.text]),
-            ExprKind::Not(a) | ExprKind::Shift(_, a, _) => **a = subst(a, env),
-            ExprKind::Bin(_, a, b) => {
-                **a = subst(a, env);
-                **b = subst(b, env);
+/// Evaluate `e` directly against `env` without cloning the AST, matching
+/// `recant_lift::ops::eval` semantics exactly (logical `!`, saturating-to-0
+/// shifts for amounts >= 32, wrapping `+`/`-`/`*`).
+fn eval(e: &Expr, env: &[(&str, u32)]) -> u32 {
+    match &e.kind {
+        ExprKind::Lit(k) => *k,
+        ExprKind::Var(n) => env
+            .iter()
+            .find_map(|&(k, v)| (k == n.text).then_some(v))
+            .expect("every variable has a word"),
+        ExprKind::Not(a) => u32::from(eval(a, env) == 0),
+        ExprKind::Shift(op, a, k) => {
+            let x = eval(a, env);
+            match op {
+                ShiftOp::Left => x.checked_shl(*k).unwrap_or(0),
+                ShiftOp::Right => x.checked_shr(*k).unwrap_or(0),
             }
-            ExprKind::Lit(_) => {}
         }
-        out
+        ExprKind::Bin(op, a, b) => {
+            let (x, y) = (eval(a, env), eval(b, env));
+            match op {
+                BinOp::Add => x.wrapping_add(y),
+                BinOp::Sub => x.wrapping_sub(y),
+                BinOp::Xor => x ^ y,
+                BinOp::And => x & y,
+                BinOp::Or => x | y,
+                BinOp::Mul => x.wrapping_mul(y),
+                BinOp::Eq => u32::from(x == y),
+                BinOp::Lt => u32::from(x < y),
+            }
+        }
     }
-    ops::eval(&subst(e, env)).expect("every variable has a word")
+}
+
+#[test]
+fn fast_eval_matches_ops_eval_on_not_and_overshifts() {
+    let span = ops::lit(0).span;
+    let not = |a: Expr| Expr {
+        kind: ExprKind::Not(Box::new(a)),
+        span,
+    };
+    let shift = |op: ShiftOp, a: Expr, k: u32| Expr {
+        kind: ExprKind::Shift(op, Box::new(a), k),
+        span,
+    };
+    let cases = [
+        not(ops::lit(0)),
+        not(ops::lit(1)),
+        not(ops::lit(7)),
+        not(not(ops::lit(7))),
+        shift(ShiftOp::Left, ops::lit(1), 31),
+        shift(ShiftOp::Left, ops::lit(1), 32),
+        shift(ShiftOp::Left, ops::lit(0xffff_ffff), 40),
+        shift(ShiftOp::Right, ops::lit(0x8000_0000), 31),
+        shift(ShiftOp::Right, ops::lit(0x8000_0000), 32),
+        shift(ShiftOp::Right, ops::lit(0xffff_ffff), 64),
+    ];
+    for expr in &cases {
+        assert_eq!(Some(eval(expr, &[])), ops::eval(expr), "{expr:?}");
+    }
 }
 
 /// Run update `s` on `env` (R-MIR refuses an update that reads its own
 /// variable; none does).
-fn run(s: &Stmt, env: &mut HashMap<String, u32>) {
+fn run(s: &Stmt, env: &mut [(&str, u32)]) {
     let StmtKind::Update { op, x, e } = &s.kind else {
         panic!("a shift step is an update");
     };
     assert!(!ops::reads(e, &x.text), "a step reads its own word");
     let k = eval(e, env);
-    let h = env[&x.text];
-    env.insert(x.text.clone(), recant_mir::eval::apply(*op, h, k));
+    let slot = env
+        .iter_mut()
+        .find(|(name, _)| *name == x.text)
+        .expect("variable exists");
+    slot.1 = recant_mir::eval::apply(*op, slot.1, k);
 }
 
 /// The edges of width `w` (0, 1, the top bit, the top words) and `n`
@@ -151,14 +197,9 @@ fn every_shift_by_a_value_agrees_with_the_reference() {
             );
             for n in amounts(w) {
                 for &a in &xs {
-                    let mut env = HashMap::from([
-                        ("a".to_string(), a),
-                        ("n".to_string(), n),
-                        ("m".to_string(), 0),
-                        ("t".to_string(), 0),
-                    ]);
+                    let mut env = [("a", a), ("n", n), ("m", 0), ("t", 0)];
                     steps.iter().for_each(|s| run(s, &mut env));
-                    let got = env["t"];
+                    let got = env[3].1;
                     match n < w {
                         true => {
                             assert_eq!(got, reference(op, w, a, n), "{op:?} {a:#x} by {n} at {w}")
@@ -167,7 +208,7 @@ fn every_shift_by_a_value_agrees_with_the_reference() {
                     }
                     assert!(got <= mask(w), "{op:?} {a:#x} by {n} at {w}: {got:#x}");
                     undo.iter().for_each(|s| run(s, &mut env));
-                    assert_eq!((env["m"], env["t"], env["a"], env["n"]), (0, 0, a, n));
+                    assert_eq!((env[2].1, env[3].1, env[0].1, env[1].1), (0, 0, a, n));
                     n_runs += 1;
                 }
             }
@@ -195,7 +236,7 @@ fn every_shift_as_one_expression_agrees_with_the_reference() {
                 };
                 let e = ops::shifted(op, w, &var("a"), &amt);
                 for &a in &xs {
-                    let env = HashMap::from([("a".to_string(), a), ("n".to_string(), k)]);
+                    let env = [("a", a), ("n", k)];
                     let (got, sum) = (eval(&e, &env), eval(&by_value, &env));
                     work += 2;
                     match k < w {
@@ -348,13 +389,7 @@ fn every_funnel_shift_agrees_with_the_reference() {
                 let const_e = ops::funnel(f, w, &var("a"), &var("b"), &amt_k);
                 for &a in &xs {
                     for &b in &xs {
-                        let mut env = HashMap::from([
-                            ("a".to_string(), a),
-                            ("b".to_string(), b),
-                            ("n".to_string(), n),
-                            ("m".to_string(), 0),
-                            ("t".to_string(), 0),
-                        ]);
+                        let mut env = [("a", a), ("b", b), ("n", n), ("m", 0), ("t", 0)];
                         let want = ref_funnel(f, w, a, b, n);
                         assert_eq!(
                             eval(&const_e, &env),
@@ -367,10 +402,10 @@ fn every_funnel_shift_agrees_with_the_reference() {
                             "sum {f:?} ({a:#x},{b:#x}) by {n} at {w}"
                         );
                         steps.iter().for_each(|s| run(s, &mut env));
-                        assert_eq!(env["t"], want, "steps {f:?} ({a:#x},{b:#x}) by {n} at {w}");
+                        assert_eq!(env[4].1, want, "steps {f:?} ({a:#x},{b:#x}) by {n} at {w}");
                         undo.iter().for_each(|s| run(s, &mut env));
                         assert_eq!(
-                            (env["m"], env["t"], env["a"], env["b"], env["n"]),
+                            (env[3].1, env[4].1, env[0].1, env[1].1, env[2].1),
                             (0, 0, a, b, n)
                         );
                         n_runs += 1;

@@ -95,9 +95,9 @@ fn intrinsic_declare(c: &mut Cur) -> bool {
         let Some(w) = c.ty_int().filter(|&w| w > 1) else {
             return false;
         };
-        c.next(|t| *t == Tok::Int("-1".into()))
+        c.next(|t| matches!(t, Tok::Int(s) if s == "-1"))
             && c.p(',')
-            && c.next(|t| *t == Tok::Int("2".into()))
+            && c.next(|t| matches!(t, Tok::Int(s) if s == "2"))
             && c.p(')')
             && c.ty_int() == Some(w)
             && c.global_is(&format!("llvm.scmp.i{w}.i{w}"))
@@ -147,9 +147,9 @@ pub(crate) fn declare(c: &mut Cur) -> bool {
                     }) || (c.w("noundef range")
                         && c.p('(')
                         && c.w("i32")
-                        && c.next(|t| *t == Tok::Int("0".into()))
+                        && c.next(|t| matches!(t, Tok::Int(s) if s == "0"))
                         && c.p(',')
-                        && c.next(|t| *t == Tok::Int("10".into()))
+                        && c.next(|t| matches!(t, Tok::Int(s) if s == "10"))
                         && c.p(')')
                         && c.w("i32")
                         && c.global_is("rust_eh_personality")
@@ -235,7 +235,9 @@ pub(crate) fn attributes(c: &mut Cur) -> bool {
     }
     for (k, v) in group_strings(c.target) {
         c.attempt(|c| {
-            c.next(|t| *t == Tok::Str(k.into())) && c.p('=') && c.next(|t| *t == Tok::Str(v.into()))
+            c.next(|t| matches!(t, Tok::Str(s) if s == k))
+                && c.p('=')
+                && c.next(|t| matches!(t, Tok::Str(s) if s == v))
         });
     }
     c.i > mark && c.p('}')
@@ -255,7 +257,10 @@ fn panic_group_allows(toks: &[Tok], target: Target) -> bool {
 }
 
 fn argmem_allows_write(toks: &[Tok]) -> bool {
-    let Some(mi) = toks.iter().position(|t| *t == Tok::Word("memory".into())) else {
+    let Some(mi) = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Word(w) if w == "memory"))
+    else {
         return true;
     };
     let rest = &toks[mi + 2..];
@@ -264,7 +269,10 @@ fn argmem_allows_write(toks: &[Tok]) -> bool {
         .position(|t| *t == Tok::Punct(')'))
         .unwrap_or(rest.len());
     let inner = &rest[..end];
-    if let Some(aj) = inner.iter().position(|t| *t == Tok::Word("argmem".into())) {
+    if let Some(aj) = inner
+        .iter()
+        .position(|t| matches!(t, Tok::Word(w) if w == "argmem"))
+    {
         return matches!(inner.get(aj + 2), Some(Tok::Word(m)) if m == "write" || m == "readwrite");
     }
     matches!(inner.first(), Some(Tok::Word(m)) if m == "write" || m == "readwrite")
@@ -351,7 +359,9 @@ pub(crate) fn check(
                             .to_string(),
                     ));
                 }
-                let writable = toks.iter().any(|t| *t == Tok::Word("writable".into()));
+                let writable = toks
+                    .iter()
+                    .any(|t| matches!(t, Tok::Word(w) if w == "writable"));
                 if let Some(g) = toks.iter().find_map(|t| match t {
                     Tok::Group(n) => Some(format!("#{n}")),
                     _ => None,

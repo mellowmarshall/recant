@@ -52,7 +52,7 @@
 //!   (crates/recant-lift/src/embed.rs: the compute half C, the copies
 //!   `out_j ^= r_j`, the uncompute half inv(C)): the steps of inv(C). The
 //!   last copy is the one update of the last output variable
-//!   ([`copy_of`]); at PISA-T it is that statement's code
+//!   ([`crate::profile_phase::copy_of`]); at PISA-T it is that statement's code
 //!   (`Target::step`). The copies are forward. A program lifted under the
 //!   consuming contract (crates/recant-lift/src/consume.rs) is C alone:
 //!   no step is uncompute. A lifted program optimized under `--opt`
@@ -119,14 +119,14 @@
 
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
-use crate::profile_opt::{self, Proof};
+use crate::profile_input::{Input, input, input_lifted};
+use crate::profile_opt::Proof;
+use crate::profile_phase::{consumes, rmir_class};
 use crate::profile_pisa;
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
-use recant_mir::interp::{Ran, Seen, State, Stop, run_seen};
-use recant_mir::invert::Oriented;
-use recant_mir::ir::{Dir, FlagOp, Instr, Link, Module, Region, Value};
-use recant_syntax::ast::{Program, Spelled};
+use recant_mir::interp::{Ran, State, Stop, run_seen};
+use recant_mir::ir::Dir;
 use std::collections::BTreeMap;
 
 /// The level whose u #142's model uses (module doc), its JSON name.
@@ -295,208 +295,6 @@ pub fn heading(p: &Profile) -> String {
         (Some(f), None) => format!("{} (lifted {f})", p.file),
         (None, _) => p.file.clone(),
     }
-}
-
-/// The lifted embedding's copy: the one copy statement (update, swap,
-/// flag, or shadow `MXOR`, excluding wrapper `EXCH` store moves and calls)
-/// of the output variable `out` in `main`, as its block, its statement and
-/// the value it consumes. Each block's head passes one value per variable,
-/// and an update passes its variable from the value it consumes to the one
-/// it defines; a lifted program writes the output only in the copy, so any
-/// other count is not a lifted embedding.
-pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> {
-    copy_of_nth(m, out, 1)
-}
-
-/// Like [`copy_of`], expecting exactly `expected` non-`Exch` copy writes to
-/// `out` (1 for a dedicated output variable, `stored_count` for a `#685`
-/// store-through scratch variable). For `expected == 1` returns that copy
-/// statement; for store-through (`expected > 1`) returns the final `EXCH`
-/// store move immediately after the last copy so both R-MIR and PISA-T switch
-/// from forward to uncompute at the start of `inv(C)`.
-fn copy_of_nth(m: &Module, out: usize, expected: usize) -> Result<(usize, usize, Value), String> {
-    let mut found = Vec::new();
-    for (k, b) in m.main.blocks.iter().enumerate() {
-        let Some(mut cur) = b.head.values().get(out).copied() else {
-            continue;
-        };
-        for (j, i) in b.body.iter().enumerate() {
-            if !consumes(Oriented::of(i, Dir::Forward), cur) {
-                continue;
-            }
-            let next = match i {
-                Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => {
-                    *dst
-                }
-                Instr::Swap { dst, src } => [dst.0, dst.1][usize::from(src.1 == cur)],
-                Instr::Call { results, .. } => results.get(out).copied().unwrap_or(cur),
-            };
-            if !matches!(
-                i,
-                Instr::Call { .. }
-                    | Instr::Mem {
-                        op: recant_mir::ir::MemOp::Exch,
-                        ..
-                    }
-            ) {
-                found.push((k, j, cur, next));
-            }
-            cur = next;
-        }
-    }
-    debug_assert!(expected > 0);
-    if found.len() == expected
-        && let Some(&(k, j, cur, next)) = found.last()
-    {
-        if expected == 1 {
-            return Ok((k, j, cur));
-        }
-        return match m.main.blocks[k].body.get(j + 1) {
-            Some(Instr::Mem {
-                op: recant_mir::ir::MemOp::Exch,
-                src,
-                ..
-            }) if *src == next => Ok((k, j + 1, *src)),
-            _ => Err(
-                "the final store-through copy is not followed by its EXCH store move".to_string(),
-            ),
-        };
-    }
-    if expected == 1 {
-        Err(format!(
-            "{} statements write the output variable; a lifted program has one, the copy",
-            found.len()
-        ))
-    } else {
-        Err(format!(
-            "{} statements write the store-through scratch variable; expected {expected}",
-            found.len()
-        ))
-    }
-}
-
-/// Does `i` consume the value `v`?
-fn consumes(i: Oriented<'_>, v: Value) -> bool {
-    match i {
-        Oriented::Update { src, .. } | Oriented::Mem { src, .. } | Oriented::Flag { src, .. } => {
-            src == v
-        }
-        Oriented::Swap { src, .. } => src.0 == v || src.1 == v,
-        Oriented::Call { args, .. } => args.contains(&v),
-    }
-}
-
-/// The R-MIR name and class of a step; `after` is past a lifted copy.
-fn rmir_class(s: &Seen<'_>, after: bool) -> (&'static str, Class) {
-    let data = match s.uncalled || after {
-        true => Class::Uncompute,
-        false => Class::Forward,
-    };
-    match s.ran {
-        Ran::Instr(Oriented::Update { op, .. }) => (op.text(), data),
-        Ran::Instr(Oriented::Swap { .. }) => ("swap", data),
-        Ran::Instr(Oriented::Mem { op, .. }) => (recant_mir::print::mem_op(op), Class::Memory),
-        Ran::Instr(Oriented::Flag { op, .. }) => {
-            let class = match op {
-                FlagOp::Burn | FlagOp::Unburn => Class::Burn,
-                FlagOp::Park { .. } | FlagOp::Wake { .. } => Class::Park,
-            };
-            (recant_mir::print::flag_op(op), class)
-        }
-        Ran::Instr(Oriented::Call {
-            dir: Dir::Forward, ..
-        }) => ("call", Class::Control),
-        Ran::Instr(Oriented::Call { .. }) => ("uncall", Class::Control),
-        Ran::End(Link::Ends(_)) => ("end", Class::Control),
-        Ran::End(Link::Jump(..)) => ("jump", Class::Control),
-        Ran::End(Link::Fork(f)) if f.region == Region::If => ("if", Class::Control),
-        Ran::End(Link::Fork(_)) => ("loop", Class::Control),
-    }
-}
-
-/// The program to profile: its module, start store and lifted parts.
-struct Input {
-    module: Module,
-    store: Vec<u32>,
-    copy: Option<(usize, usize, Value)>,
-    store_ancillas: Option<usize>,
-    lifted: Option<Program>,
-    opt: Option<Proof>,
-}
-
-/// Build an [`Input`] from an already-lifted function `l` of `src`.
-fn input_lifted(
-    file: &str,
-    src: &str,
-    func: &str,
-    l: &recant_lift::Lifted,
-    o: &RunOpts,
-    opt: bool,
-) -> Result<Input, Exit> {
-    let store = crate::profile_lifted::lifted_store(l, func, o.store.as_deref())?;
-    let (base_module, base_program) = match &l.memory {
-        Some(w) => (&w.module, &w.program),
-        None => (&l.module, &l.program),
-    };
-    stages::lifted_flags(file, func, base_module)?;
-    let (module, proof) = match (opt, l.memory.is_some()) {
-        (true, true) => {
-            let why = "lifted programs with data memory have no --opt path yet".to_string();
-            warn!("recant: --opt: {func}: {why}; running as lifted");
-            (base_module.clone(), Some(Proof::Refused(why)))
-        }
-        (true, false) => {
-            let (m, p) = profile_opt::optimized(src, func, l);
-            (m, Some(p))
-        }
-        (false, _) => (base_module.clone(), None),
-    };
-    // an optimized program has no halves (crate::profile_opt) and its
-    // statements name no LLVM line
-    let optimized = proof.as_ref().is_some_and(Proof::optimized);
-    let copy_target = match &l.memory {
-        Some(w) if !w.outputs.is_empty() => {
-            let last = *w.outputs.last().expect("non-empty");
-            Some((last, w.outputs.iter().filter(|&&v| v == last).count()))
-        }
-        _ => l.outputs.last().copied().map(|last| (last, 1)),
-    };
-    let copy = match (l.contract, copy_target) {
-        (recant_lift::Contract::Copy, Some((last, n))) if !optimized => Some(
-            copy_of_nth(&module, last, n)
-                .map_err(|e| fail(Exit::Internal, format!("{func}: the lifted program: {e}")))?,
-        ),
-        _ => None,
-    };
-    Ok(Input {
-        module,
-        store,
-        copy,
-        store_ancillas: Some(l.stats.ancillas),
-        lifted: (!optimized).then(|| base_program.clone()),
-        opt: proof,
-    })
-}
-
-/// The input of `profile FILE`: the native program, or with `lift`, the
-/// lifted function.
-fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input, Exit> {
-    let src = stages::read(file)?;
-    let Some(func) = lift else {
-        let module = stages::module(file, &src, opt)?;
-        let store = stages::start(&module, o)?;
-        return Ok(Input {
-            module,
-            store,
-            copy: None,
-            store_ancillas: None,
-            lifted: None,
-            opt: None,
-        });
-    };
-    let l = recant_lift::lift(&src, func)
-        .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
-    input_lifted(file, &src, func, &l, o, opt)
 }
 
 /// A level whose classes do not add up to its engine's count is a bug.

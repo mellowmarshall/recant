@@ -48,6 +48,30 @@ use crate::llvm_ir::{Arg, Func, Ins, Kind};
 use crate::smtlib::{Script, Sort, and, app, eq, extract, lit, not, zext};
 use std::collections::HashMap;
 
+/// Effective masking length of a run-time load (`0` for a slice;
+/// `Array::slot_len()` at offset 0 so padded constant global tables mask by
+/// `slot_len - 1`, #695; else the exact remaining length `len`).
+pub(crate) fn mask_len(f: &Func, i: &Ins) -> u32 {
+    let Kind::Load {
+        array, off, len, ..
+    } = &i.kind
+    else {
+        return 0;
+    };
+    let Some(mem) = f.memory.as_ref() else {
+        return *len;
+    };
+    let a = &mem.arrays[*array];
+    if f.slices.iter().any(|s| s.ptr == a.name) {
+        return 0;
+    }
+    if *off == 0 {
+        a.slot_len().expect("slot_len checked by layout")
+    } else {
+        *len
+    }
+}
+
 /// The value and bound lemmas of run-time load `i` of `f`.
 /// A load of a written array reads the function's own memory: its value
 /// lemma is `crate::lift_store`'s.
@@ -63,7 +87,7 @@ pub fn lemmas(f: &Func, i: &Ins) -> Result<Vec<Certificate>, String> {
     };
     let val = match written {
         true => crate::lift_store::load_lemma(f, i)?,
-        false => value(i, is_slice)?,
+        false => value(i, is_slice, mask_len(f, i))?,
     };
     let bnd = match is_slice {
         true => cfg_bound(f, true)?,
@@ -95,7 +119,7 @@ fn parts(i: &Ins) -> Result<(u32, u32, &Arg, u32), String> {
 }
 
 /// The value lemma (the module documentation).
-fn value(i: &Ins, is_slice: bool) -> Result<Certificate, String> {
+fn value(i: &Ins, is_slice: bool, eff_len: u32) -> Result<Certificate, String> {
     let (base, len, idx, from) = parts(i)?;
     let mut s = Script::new();
     s.comment(&format!(
@@ -131,7 +155,6 @@ fn value(i: &Ins, is_slice: bool) -> Result<Certificate, String> {
     rename_operands(&mut renamed.kind);
     renamed.name = Some("r".into());
     let v = llvm_bv::inst(&mut s, &env, &renamed)?;
-    let eff_len = if is_slice { 0 } else { len };
     let addr = crate::lift_store::smt_bounded_address(base, eff_len, &x);
     let got = app("select", &[crate::llvm_mem::DATA, &addr]);
     if i.width < 32 {

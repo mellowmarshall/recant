@@ -472,8 +472,7 @@ impl Walk<'_> {
         if !self.pure_leaves_safe(b, i, &inst.name, &idx) {
             return Ok(None);
         }
-        let is_slice = self.f.slices.iter().any(|s| s.ptr == m.arrays[*a].param);
-        let len = if is_slice { 0 } else { m.arrays[*a].len() - k };
+        let len = m.load_mask_len(*a, *k, &self.f.slices);
         Ok(Some((m.reached(*a) + k, len, idx)))
     }
 }

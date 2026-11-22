@@ -56,9 +56,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "fft_quarter_cos_q15_lifts_and_matches_native_forward_and_backward",
         &[
-            (Emu, 350),
+            (Emu, 200),
             (Interp, 60),
-            (Compile, 24),
+            (Compile, 9),
             (Lift, 5),
             (LiftIr, 130_000),
         ],

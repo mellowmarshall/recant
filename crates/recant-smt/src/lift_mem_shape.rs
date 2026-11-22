@@ -242,10 +242,10 @@ pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
         .iter()
         .map(|x| (x.array, x.index, x.width, x.stored))
         .collect();
-    if theirs != ours || their_words != our_words || w.msize() != m.msize {
+    if theirs != ours || their_words != our_words || w.memory.checked_msize() != Some(m.msize) {
         return Err(format!(
-            "the lifter's layout {theirs:?} {their_words:?} (msize {}) is not the checker's {ours:?} {our_words:?} (msize {})",
-            w.msize(),
+            "the lifter's layout {theirs:?} {their_words:?} (msize {:?}) is not the checker's {ours:?} {our_words:?} (msize {})",
+            w.memory.checked_msize(),
             m.msize
         ));
     }

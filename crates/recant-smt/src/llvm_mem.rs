@@ -39,8 +39,12 @@
 //! wrapper must use (`crate::lift_mem` checks it): the arrays in
 //! parameter order, each from its own base, one data word per word of
 //! the array's access width (not per element of its Rust type: callers
-//! and functions sharing an array must agree on the width),
-//! with no gap; `msize` is the sum of their lengths.
+//! and functions sharing an array must agree on the width). Parameter
+//! arrays keep their exact length; constant global tables with more than
+//! one word (`init.is_some() && len > 1`) reserve
+//! `len.checked_next_power_of_two()` slots ([`Array::slot_len`], #695)
+//! so offset-0 masked loads stay inside `msize`; `msize` is the sum of
+//! every array's `slot_len` plus each written array's shadow `len`.
 
 //!
 //! **Run-time indexes and tables (#361).** A constant global array
@@ -92,6 +96,38 @@ pub struct Array {
     /// Its shadow's first data word, when the function stores into it at
     /// a run-time index (#387, [`crate::llvm_store`]).
     pub shadow: Option<u32>,
+}
+
+impl Array {
+    /// Its words: one per word of the access width.
+    pub fn len(&self) -> u32 {
+        self.bytes / (self.width / 8)
+    }
+
+    /// Does it hold no word?
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Largest padded slot count reserved for a constant global table (#695):
+    /// lockstep with `recant_lift::memory::Array::MAX_PAD_SLOTS` so padding a
+    /// table with >16,384 words never pushes it over the backend's 32,767-word
+    /// `MAX_BASE` limit.
+    pub const MAX_PAD_SLOTS: u32 = 16_384;
+
+    /// Data-memory words reserved for this array (#695): constant global
+    /// tables (`init.is_some() && len > 1 && len <= MAX_PAD_SLOTS`) round up
+    /// to the next power of two so offset-0 masked loads stay inside `msize`;
+    /// every other array keeps its exact `len()`. Returns `None` if
+    /// `width / 8 == 0` or rounding overflows `u32`.
+    pub fn slot_len(&self) -> Option<u32> {
+        let len = self.bytes.checked_div(self.width / 8)?;
+        if self.init.is_some() && len > 1 && len <= Self::MAX_PAD_SLOTS {
+            len.checked_next_power_of_two()
+        } else {
+            Some(len)
+        }
+    }
 }
 
 /// A word the function touches.
@@ -183,7 +219,7 @@ impl Memory {
             {
                 let a = &self.arrays[*array];
                 let first = a.shadow.unwrap_or(a.base);
-                (*base, *len) = (first + *off, a.bytes / (a.width / 8) - *off);
+                (*base, *len) = (first + *off, a.len() - *off);
             }
         }
     }
@@ -563,8 +599,9 @@ impl<'a> Reader<'a> {
                 init: init.as_ref().map(|b| crate::llvm_table::words(b, width)),
                 shadow: None,
             };
+            let slots = a.slot_len().ok_or("data memory reaches 2^32 words")?;
             base = base
-                .checked_add(bytes / (a.width / 8))
+                .checked_add(slots)
                 .ok_or("data memory reaches 2^32 words")?;
             arrays.push(a);
         }

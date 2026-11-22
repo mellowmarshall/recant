@@ -132,13 +132,42 @@ fn check_fft(dbg: u8, indices: impl IntoIterator<Item = usize>, emu_indices: &[u
     assert_eq!(l.inputs, [32], "dbg={dbg}");
     assert_eq!(l.out_widths, [16], "dbg={dbg}");
     let w = l.memory.as_ref().expect("constant table in data memory");
+    let tbl = &w.memory.arrays[0];
+    assert_eq!(
+        (tbl.bytes, tbl.len(), tbl.slot_len(), w.msize()),
+        (2050, 1025, Some(2048), 2048),
+        "dbg={dbg}: QUARTER_COS_Q15 exact len 1025 padded to 2048 slots"
+    );
+    assert_eq!(tbl.init.as_ref().map(Vec::len), Some(1025), "dbg={dbg}");
     let mut mem = vec![0u32; w.msize() as usize];
     for (base, ws) in w.memory.tables() {
         mem[base as usize..][..ws.len()].copy_from_slice(ws);
     }
     let c = recant_mir::wf::check(&w.module).expect("checked");
-    let b = (!emu_indices.is_empty())
-        .then(|| recant_backend::compile_mem(&c, w.msize()).expect("compiles"));
+    for inst in w.module.main.blocks.iter().flat_map(|blk| &blk.body) {
+        if let recant_mir::ir::Instr::Mem { addr, .. } = inst {
+            assert!(
+                recant_backend::flow::mem::proven(addr, w.msize()),
+                "dbg={dbg}: address {addr:?} must be proven below msize {}",
+                w.msize()
+            );
+        }
+    }
+    let b = (!emu_indices.is_empty()).then(|| {
+        let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+        assert!(
+            b.stubs().is_empty(),
+            "dbg={dbg}: padded QUARTER_COS_Q15 must emit no bounds-guard stubs"
+        );
+        let guarded = b
+            .steps
+            .iter()
+            .flat_map(|s| &s.insts)
+            .filter(|i| i.rule.ends_with("-guarded"))
+            .count();
+        assert_eq!(guarded, 0, "dbg={dbg}: no guarded memory rules");
+        b
+    });
 
     for k in indices {
         let want = u32::from(fft::quarter_cos_q15(k) as u16);

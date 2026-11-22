@@ -61,7 +61,7 @@ pub const BY_PARTS: &[(&str, Claim, &str)] = &[
     (
         "kernels::quant::saturating_rounding_doubling_high_mul",
         Claim::Lift,
-        "the two-word product (#496): as one query its abstract form proves only at rlimit 143,711,709 and its exact form is undecided at 1,000,000,000; each of its 57 parts proves in its exact form (the most 65,471)",
+        "the two-word product (#496, #675): as one query it is undecided at the attempt limit in both forms on 10 of 10 Z3 seeds since #672 (before it, the abstract form proved on 5 of 10 seeds, at rlimit 64,980,215 to 87,151,101); its 23 parts prove in their exact form (108,317 in all, the most rlimit 32,311,209 on its lemmas)",
     ),
     (
         "kernels::refused_wide",

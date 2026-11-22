@@ -3,10 +3,12 @@
 #
 # Runs every `#[ignore = "needs Z3..."]` test across the workspace against the
 # pinned x86_64 Z3 binary under RECANT_TOOLS (`scripts/smt/setup.sh`). Bounded
-# by Z3's deterministic rlimit; live Z3 child processes are capped in-process
-# by `recant_smt::solver::SolverGate` (<= 6 concurrent Z3 processes per binary,
-# fitting inside WSL's 12 GB CI worker limit) so Rust test threads can saturate
-# every host core on warm cache hits and query building.
+# by Z3's deterministic rlimit; live Z3 child processes are capped host-wide
+# by `recant_smt::solver::SolverGate` (<= 6 concurrent Z3 processes across all
+# binaries and `recant` subprocesses via `flock` slots under RECANT_TOOLS, so
+# worst-case 6 x 1024 MB stays well inside WSL's 12 GB CI worker limit) while
+# Rust test threads saturate every host core on warm cache hits and query
+# building.
 #
 # crates/recant-cli/tests/cli/tiers.rs parses this file and verifies bijection
 # with every `#[ignore = "needs Z3..."]` test in crates/.

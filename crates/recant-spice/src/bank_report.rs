@@ -349,24 +349,27 @@ mod tests {
     }
 
     #[test]
-    fn tsv_case_selection_keeps_every_non_bracket_ballast_case() {
-        let all = cases(5);
-        let kept: Vec<Case> = all
-            .iter()
-            .copied()
-            .filter(|c| c.kind != Kind::Bracket && c.ballast.is_some())
-            .collect();
-        let dropped: Vec<Case> = all
-            .iter()
-            .copied()
-            .filter(|c| !(c.kind != Kind::Bracket && c.ballast.is_some()))
-            .collect();
+    fn measure_tsv_matches_measure_through_bank_eta_tsv_table() {
+        let traces = vec![
+            (
+                "t0".to_string(),
+                vec!["forward", "memory", "control", "uncompute"],
+            ),
+            ("t1".to_string(), vec!["forward", "forward", "uncompute"]),
+        ];
+        let names: Vec<String> = traces.iter().map(|(n, _)| n.clone()).collect();
+        let full = measure(&traces, 4, 40).expect("full measure");
+        let tsv = measure_tsv(&traces, 4, 40).expect("tsv measure");
         assert!(
-            dropped
-                .iter()
-                .all(|c| c.kind == Kind::Bracket || c.ballast.is_none())
+            tsv.len() < full.len(),
+            "measure_tsv must skip discarded cases"
         );
-        assert!(!kept.is_empty());
-        assert_eq!(kept.len() + dropped.len(), all.len());
+        let full_table = crate::bank_eta_tsv::table(&names, &full);
+        let tsv_table = crate::bank_eta_tsv::table(&names, &tsv);
+        assert_eq!(tsv_table, full_table);
+        assert!(
+            tsv_table.lines().filter(|l| !l.starts_with('#')).count() > 1,
+            "expected at least one data row in bank_eta_tsv::table"
+        );
     }
 }

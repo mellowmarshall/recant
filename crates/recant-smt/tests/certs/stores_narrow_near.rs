@@ -235,6 +235,12 @@ fn count_lengths_middle_store_near_misses_and_cold_budget() {
             c.claim, v.outcome, v.secs, v.rlimit
         );
         assert_eq!(v.outcome, Outcome::Proved, "budget {:?}", c.claim);
+        assert!(
+            v.rlimit < 20_000_000,
+            "budget {:?} rlimit {}",
+            c.claim,
+            v.rlimit
+        );
     }
 
     // 2. Soundness: an unproved `(store 7)` lemma without fallback never proves

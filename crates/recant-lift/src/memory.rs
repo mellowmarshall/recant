@@ -44,10 +44,14 @@
 //! **The data memory** (`crate::wrap`, `crate::memory_layout`): the arrays in parameter order,
 //! each from its own base word, one data word per word of the array's
 //! access width `w` (zero-extended to 32 bits), not per element of its
-//! Rust type, with nothing between them; `msize` is the sum of their
-//! lengths. An array accessed as `i32` is `N / 4` data words, so the
-//! caller, and every function that shares an array, must agree on its
-//! width.
+//! Rust type. Parameter arrays keep their exact length; constant global
+//! tables with more than one word (`Array::init.is_some() && len > 1`)
+//! reserve `len.checked_next_power_of_two()` slots (`Array::slot_len`,
+//! #695) so offset-0 masked loads stay inside `msize` and elide backend
+//! bounds guards. `msize` is the sum of every array's `slot_len` plus each
+//! written array's shadow `len`. An array accessed as `i32` is `N / 4` data
+//! words, so the caller, and every function that shares an array, must agree
+//! on its width.
 //!
 //! **Run-time indexes (#361, #368).** A `load iN` through a run-time
 //! `getelementptr` (`crate::memory_index` reads the pointer, index, and
@@ -107,6 +111,26 @@ impl Array {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Largest padded slot count reserved for a constant global table (#695):
+    /// keeps any single table well below `recant-backend::regs::MAX_BASE`
+    /// (32,767 words) so padding a table with >16,384 words never pushes a
+    /// previously compilable program over the backend memory cap.
+    pub const MAX_PAD_SLOTS: u32 = 16_384;
+
+    /// Data-memory words reserved for this array (#695): constant global
+    /// tables (`init.is_some() && len > 1 && len <= MAX_PAD_SLOTS`) round up
+    /// to the next power of two so offset-0 masked loads stay inside `msize`
+    /// and elide backend bounds guards; every other array keeps its exact
+    /// `len()`. Returns `None` if `width / 8 == 0` or rounding overflows `u32`.
+    pub fn slot_len(&self) -> Option<u32> {
+        let len = self.bytes.checked_div(self.width / 8)?;
+        if self.init.is_some() && len > 1 && len <= Self::MAX_PAD_SLOTS {
+            len.checked_next_power_of_two()
+        } else {
+            Some(len)
+        }
+    }
 }
 
 /// A word the function touches.
@@ -136,11 +160,25 @@ pub struct Memory {
 }
 
 impl Memory {
-    /// The data memory's size: every array's words, and each shadow's
-    /// (`crate::store`).
+    /// Checked data memory size: every array's reserved `slot_len()`, and
+    /// each shadow's `len()` (`crate::store`), or `None` on `u32` overflow.
+    pub fn checked_msize(&self) -> Option<u32> {
+        let primary = self
+            .arrays
+            .iter()
+            .try_fold(0u32, |acc, a| acc.checked_add(a.slot_len()?))?;
+        self.arrays
+            .iter()
+            .filter(|a| a.shadow.is_some())
+            .try_fold(primary, |acc, a| {
+                acc.checked_add(a.bytes.checked_div(a.width / 8)?)
+            })
+    }
+
+    /// The data memory's size: every array's reserved `slot_len()`, and each
+    /// shadow's `len()` (`crate::store`).
     pub fn msize(&self) -> u32 {
-        let shadows = self.arrays.iter().filter(|a| a.shadow.is_some());
-        self.arrays.iter().map(Array::len).sum::<u32>() + shadows.map(Array::len).sum::<u32>()
+        self.checked_msize().expect("data memory size fits in u32")
     }
 
     /// The first data word that run-time accesses of array `a` reach: its
@@ -161,6 +199,20 @@ impl Memory {
             .iter()
             .filter_map(|a| Some((a.base, a.init.as_deref()?)))
             .collect()
+    }
+
+    /// Effective masking length for a run-time load of array `a` at element
+    /// offset `k` (#695): `0` for a slice, `slot_len()` at offset 0 (so padded
+    /// constant global tables mask by `slot_len - 1`), else `len() - k`.
+    pub(crate) fn load_mask_len(&self, a: usize, k: u32, slices: &[crate::slice::Slice]) -> u32 {
+        let arr = &self.arrays[a];
+        if slices.iter().any(|s| s.ptr == arr.param) {
+            0
+        } else if k == 0 {
+            arr.slot_len().expect("slot_len checked by layout")
+        } else {
+            arr.len() - k
+        }
     }
 }
 

@@ -58,8 +58,11 @@ impl<'a> Reading<'a> {
                 init: init.as_ref().map(|b| crate::table::words(b, width)),
                 shadow: None,
             };
+            let slots = a
+                .slot_len()
+                .ok_or_else(|| r.unsupported(0, "data memory reaches 2^32 words".into()))?;
             base = base
-                .checked_add(a.len())
+                .checked_add(slots)
                 .ok_or_else(|| r.unsupported(0, "data memory reaches 2^32 words".into()))?;
             arrays.push(a);
         }

@@ -348,3 +348,175 @@ fn forwarded_return_load_rules_and_pins() {
     // 8 shadow copies + 2 MXORs (compute + uncompute) for `%x`, not 8 + 1.
     assert_eq!(mxors(&lw), 8 + 2, "written-array load is never forwarded");
 }
+
+/// #695: `Array::slot_len` pads constant global tables (`init.is_some() && len > 1`)
+/// to the next power of two, spaces subsequent arrays/shadows, elides backend
+/// bounds guards via `proven`, and preserves exact unpadded `bytes`/`init` and
+/// execution semantics across forwarded, non-forwarded, multi-array, written-shadow,
+/// and non-zero-offset loads.
+#[test]
+fn padded_const_table_elides_guards_and_spaces_layout() {
+    use recant_lift::memory::{Array, Memory};
+
+    let arr = |bytes: u32, width: u32, is_const: bool| Array {
+        param: if is_const { "@G" } else { "p" }.into(),
+        bytes,
+        width,
+        base: 0,
+        init: is_const.then(|| vec![0; (bytes / (width / 8)).min(4) as usize]),
+        shadow: None,
+    };
+    assert_eq!(arr(0, 32, true).slot_len(), Some(0));
+    assert_eq!(arr(4, 32, true).slot_len(), Some(1));
+    assert_eq!(arr(8, 32, true).slot_len(), Some(2));
+    assert_eq!(arr(12, 32, true).slot_len(), Some(4));
+    assert_eq!(arr(16, 32, true).slot_len(), Some(4));
+    assert_eq!(arr(20, 32, true).slot_len(), Some(8));
+    assert_eq!(arr(2050, 16, true).slot_len(), Some(2048));
+    assert_eq!(arr(16_384, 8, true).slot_len(), Some(16_384));
+    // Tables above MAX_PAD_SLOTS (16,384) stay unpadded so they never cross MAX_BASE (32,767).
+    assert_eq!(arr(16_385, 8, true).slot_len(), Some(16_385));
+    assert_eq!(arr(12, 32, false).slot_len(), Some(3));
+    assert_eq!(arr(2050, 16, false).slot_len(), Some(1025));
+    let overflow_mem = Memory {
+        arrays: vec![arr(u32::MAX, 8, true), arr(1, 8, true)],
+        words: Vec::new(),
+    };
+    assert_eq!(overflow_mem.checked_msize(), None);
+
+    let layout64 = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
+    let layout32 = "target datalayout = \"e-m:e-p:32:32-i64:64-n32-S128\"";
+    let panic32 = "declare dso_local void @panic() unnamed_addr #0\nattributes #0 = { cold noinline noreturn nounwind \"target-cpu\"=\"generic-rv32\" \"target-features\"=\"+m,+zmmul,+forced-atomics\" }\n";
+    // 3-word constant table `[0x1111_1111, 0x0202_0202, 0x0303_0303]`.
+    let g3 = "@G = private unnamed_addr constant [12 x i8] c\"\\11\\11\\11\\11\\02\\02\\02\\02\\03\\03\\03\\03\", align 4\n";
+    let g3_vals = [0x1111_1111u32, 0x0202_0202, 0x0303_0303];
+    // 5-word constant table `[1, 2, 3, 4, 5]`.
+    let g5 = "@G5 = private unnamed_addr constant [20 x i8] c\"\\01\\00\\00\\00\\02\\00\\00\\00\\03\\00\\00\\00\\04\\00\\00\\00\\05\\00\\00\\00\", align 4\n";
+
+    // 1. RV32IM entry-block panic guard `i < 3`: forwarded return load across all 3 indices.
+    let rv32_fwd = format!(
+        "{layout32}\n{g3}define dso_local noundef i32 @f(i32 noundef %i) unnamed_addr {{\nstart:\n  %ok = icmp ult i32 %i, 3\n  br i1 %ok, label %go, label %trap\ntrap:\n  tail call void @panic() #0\n  unreachable\ngo:\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i32 %i\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n{panic32}"
+    );
+    // 2. Non-forwarded load (`xor` after load, tests `walk.rs` `Op::Load` path).
+    let rv32_nonfwd = rv32_fwd.replace("  ret i32 %x", "  %y = xor i32 %x, 5\n  ret i32 %y");
+    for (tag, ir, xor_k) in [("fwd", &rv32_fwd, 0u32), ("nonfwd", &rv32_nonfwd, 5u32)] {
+        let l = recant_lift::lift(ir, "f").unwrap_or_else(|e| panic!("{tag}: {e}"));
+        let w = wrapped(&l);
+        let a = &w.memory.arrays[0];
+        assert_eq!(
+            (a.bytes, a.len(), a.slot_len(), w.msize()),
+            (12, 3, Some(4), 4),
+            "{tag}"
+        );
+        assert_eq!(a.init.as_deref(), Some(&g3_vals[..]), "{tag}");
+        let c = recant_mir::wf::check(&w.module).expect("checked");
+        for inst in w.module.main.blocks.iter().flat_map(|b| &b.body) {
+            if let recant_mir::ir::Instr::Mem { addr, .. } = inst {
+                assert!(
+                    recant_backend::flow::mem::proven(addr, w.msize()),
+                    "{tag}: {addr:?} proven below msize 4"
+                );
+            }
+        }
+        let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+        assert!(b.stubs().is_empty(), "{tag}: no bounds-guard stubs");
+        let guarded = b
+            .steps
+            .iter()
+            .flat_map(|s| &s.insts)
+            .filter(|i| i.rule.ends_with("-guarded"))
+            .count();
+        assert_eq!(guarded, 0, "{tag}: no guarded memory rules");
+        for pad_word in [0u32, 0xdead_beef] {
+            let mut mem = image(w, &[]);
+            mem[3] = pad_word;
+            for (idx, &val) in g3_vals.iter().enumerate() {
+                check(&l, &[idx as u32], &mem, &[val ^ xor_k]);
+            }
+        }
+    }
+
+    // 3. Multi-array spacing: param `%t` (3 words, unpadded) + `@G` (3 -> 4) + `@G5` (5 -> 8).
+    let multi_ir = format!(
+        "{layout64}\n{g3}{g5}define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(12) %t, i32 noundef %i) {{\nstart:\n  %t0 = load i32, ptr %t, align 4\n  %m1 = and i32 %i, 2\n  %k1 = zext nneg i32 %m1 to i64\n  %p1 = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k1\n  %v1 = load i32, ptr %p1, align 4\n  %m2 = and i32 %i, 4\n  %k2 = zext nneg i32 %m2 to i64\n  %p2 = getelementptr inbounds nuw [4 x i8], ptr @G5, i64 %k2\n  %v2 = load i32, ptr %p2, align 4\n  %a = xor i32 %t0, %v1\n  %r = xor i32 %a, %v2\n  ret i32 %r\n}}\n"
+    );
+    let lm = recant_lift::lift(&multi_ir, "f").expect("multi lifts");
+    let wm = wrapped(&lm);
+    assert_eq!(wm.msize(), 3 + 4 + 8);
+    assert_eq!(
+        wm.memory
+            .arrays
+            .iter()
+            .map(|a| (a.base, a.len(), a.slot_len()))
+            .collect::<Vec<_>>(),
+        vec![(0, 3, Some(3)), (3, 3, Some(4)), (7, 5, Some(8))]
+    );
+    let cm = recant_mir::wf::check(&wm.module).expect("checked");
+    let bm = recant_backend::compile_mem(&cm, wm.msize()).expect("compiles");
+    assert!(bm.stubs().is_empty(), "multi padded tables elide guards");
+    for i in [0u32, 2, 4, 6] {
+        let t = [0x10, 0x20, 0x30];
+        let want = t[0] ^ g3_vals[(i & 2) as usize] ^ ((i & 4) + 1);
+        check(&lm, &[i], &image(wm, &[&t]), &[want]);
+    }
+
+    // 4. Written array shadow placed after padded constant global table.
+    let shadow_ir = format!(
+        "{layout64}\n{g3}define void @f(ptr noalias noundef align 4 dereferenceable(16) %dst, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, 2\n  %k = zext nneg i32 %m to i64\n  %pg = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k\n  %v = load i32, ptr %pg, align 4\n  %j = and i32 %i, 3\n  %kj = zext nneg i32 %j to i64\n  %pd = getelementptr inbounds nuw [4 x i8], ptr %dst, i64 %kj\n  store i32 %v, ptr %pd, align 4\n  ret void\n}}\n"
+    );
+    let ls = recant_lift::lift(&shadow_ir, "f").expect("shadow+const lifts");
+    let ws = wrapped(&ls);
+    assert_eq!(ws.msize(), 4 + 4 + 4);
+    assert_eq!(ws.memory.arrays[0].shadow, Some(8));
+    assert_eq!(
+        (
+            ws.memory.arrays[1].base,
+            ws.memory.arrays[1].len(),
+            ws.memory.arrays[1].slot_len()
+        ),
+        (4, 3, Some(4))
+    );
+    let cs = recant_mir::wf::check(&ws.module).expect("checked");
+    let bs = recant_backend::compile_mem(&cs, ws.msize()).expect("compiles");
+    assert!(bs.stubs().is_empty(), "shadow + padded table elide guards");
+
+    // 5. Non-zero offset (`k = 2`) into 5-entry constant table keeps remaining `len = 3` unmasked.
+    let off_ir = format!(
+        "{layout64}\n{g5}define noundef i32 @f(i32 noundef %i) {{\nstart:\n  %m = and i32 %i, 2\n  %k = zext nneg i32 %m to i64\n  %b = getelementptr inbounds nuw i8, ptr @G5, i64 8\n  %p = getelementptr inbounds nuw [4 x i8], ptr %b, i64 %k\n  %v = load i32, ptr %p, align 4\n  ret i32 %v\n}}\n"
+    );
+    let lo = recant_lift::lift(&off_ir, "f").expect("offset lifts");
+    let wo = wrapped(&lo);
+    assert_eq!(wo.msize(), 8);
+    let co = recant_mir::wf::check(&wo.module).expect("checked");
+    let bo = recant_backend::compile_mem(&co, wo.msize()).expect("compiles");
+    assert!(
+        !bo.stubs().is_empty(),
+        "non-zero offset remaining len 3 stays unmasked"
+    );
+    for i in [0u32, 2] {
+        check(&lo, &[i], &image(wo, &[]), &[3 + (i & 2)]);
+    }
+}
+
+/// #695 negative OOB refusal: even though a 3-entry constant global table pads
+/// to `slot_len = 4`, accesses reaching index `3 == len` are still refused by
+/// the lifter (`below the 3 words from there`).
+#[test]
+fn padded_const_table_refuses_oob_at_exact_len() {
+    let layout64 = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"";
+    let layout32 = "target datalayout = \"e-m:e-p:32:32-i64:64-n32-S128\"";
+    let panic32 = "declare dso_local void @panic() unnamed_addr #0\nattributes #0 = { cold noinline noreturn nounwind \"target-cpu\"=\"generic-rv32\" \"target-features\"=\"+m,+zmmul,+forced-atomics\" }\n";
+    let g3 = "@G = private unnamed_addr constant [12 x i8] c\"\\11\\11\\11\\11\\02\\02\\02\\02\\03\\03\\03\\03\", align 4\n";
+
+    // Mask `& 3` allows index 3 (== len, < slot_len = 4): must be refused!
+    let oob_mask = format!(
+        "{layout64}\n{g3}define noundef i32 @f(i32 noundef %i) {{\nstart:\n  %m = and i32 %i, 3\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n"
+    );
+    hand_refused(&oob_mask, "below the 3 words from there");
+
+    // RV32IM panic guard `icmp ult i32 %i, 4` allows index 3 (== len, < slot_len = 4): refused!
+    let oob_guard = format!(
+        "{layout32}\n{g3}define dso_local noundef i32 @f(i32 noundef %i) unnamed_addr {{\nstart:\n  %ok = icmp ult i32 %i, 4\n  br i1 %ok, label %go, label %trap\ntrap:\n  tail call void @panic() #0\n  unreachable\ngo:\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i32 %i\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n{panic32}"
+    );
+    hand_refused(&oob_guard, "below the 3 words from there");
+}

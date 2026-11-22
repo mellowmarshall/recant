@@ -255,11 +255,13 @@ fn the_rv32im_length_index_lifts_by_its_phi_of_constants() {
     let (sym, m) = length_index32();
     let l = lift(&m, &sym).unwrap_or_else(|e| panic!("{e}"));
     let w = l.memory.as_ref().expect("the data memory");
-    let base: Vec<u32> = LENGTH_BASE.iter().map(|b| u32::from(*b)).collect();
+    let mut base: Vec<u32> = LENGTH_BASE.iter().map(|b| u32::from(*b)).collect();
     assert_eq!(w.memory.tables(), vec![(0, &base[..])]);
-    assert_eq!((w.msize(), l.outputs.len()), (29, 2));
+    assert_eq!((w.msize(), l.outputs.len()), (32, 2));
+    base.resize(w.msize() as usize, 0);
     let c = recant_mir::wf::check(&w.module).expect("checked");
     let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    assert!(b.stubs().is_empty(), "padded LENGTH_BASE elides guards");
     for len in 3..=258u16 {
         let (i, extra) = length_index(len);
         let mut start = w.store(&l, &[u32::from(len)]);

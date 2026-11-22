@@ -1530,4 +1530,25 @@ bound lemma as before.
   16 MXORs and 0 ancillas (81 → 49 R-MIR, 598 → 300 PISA-T); `arrays::lookup`
   drops from 2 to 1 MXOR (5 → 3 R-MIR).
 
+## Pad constant global tables to power-of-2 slots (#695)
+
+Constant global tables with `1 < len <= Array::MAX_PAD_SLOTS` (16,384 words,
+such as `fft::QUARTER_COS_Q15` with 1,025 `i16` entries and
+`deflate::LENGTH_BASE` with 29 `i16` entries; larger tables stay unpadded so
+padding cannot push a table over the backend's 32,767-word `MAX_BASE` limit)
+reserve `Array::slot_len() = len.checked_next_power_of_two()` data-memory
+slots in both `recant-lift` (`memory`, `memory_layout`) and `recant-smt`
+(`llvm_mem`) while keeping `Array::bytes`, `Array::init`, and `Kind::Load.len`
+exact. Offset-0 loads from such tables pass `slot_len` to `bounded_address`
+(and `smt_bounded_address`), emitting `base + (x & (slot_len - 1))` so
+`recant-backend::flow::mem::proven` and `recant-smt::backend_terms::term_max`
+prove the address below `msize` and elide the 15-instruction bounds guard.
+Out-of-bounds accesses at exact index `len` (inside `slot_len`) remain
+refused by the lifter and refuted by Z3 `bound`, `cfg load bound`, `lift`,
+and `lift-sim` (`oob`).
+
+- **What moved**: `fft::quarter_cos_q15` drops from 10 to 6 PISA-T steps
+  (`msize` 1,025 → 2,048, 0 trap stubs, `Compile` 21 → 6);
+  `deflate::length_index` elides its `LENGTH_BASE` bounds guard (`msize`
+  29 → 32, 0 trap stubs).
 

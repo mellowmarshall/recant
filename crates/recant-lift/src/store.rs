@@ -99,7 +99,9 @@ pub(crate) fn shadows(
             ));
         }
         a.shadow = Some(base);
-        base += a.len();
+        base = base
+            .checked_add(a.len())
+            .ok_or_else(|| r.unsupported(0, "data memory reaches 2^32 words".into()))?;
     }
     Ok(())
 }

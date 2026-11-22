@@ -111,7 +111,7 @@ impl Cur<'_> {
     pub(crate) fn w(&mut self, words: &str) -> bool {
         words
             .split(' ')
-            .all(|x| self.next(|t| *t == Tok::Word(x.into())))
+            .all(|x| self.next(|t| matches!(t, Tok::Word(w) if w == x)))
     }
     /// `words` if they come next (the cursor stays when they do not).
     pub(crate) fn opt(&mut self, words: &str) -> bool {
@@ -130,7 +130,7 @@ impl Cur<'_> {
         self.next(|t| matches!(t, Tok::Global(n) if !NAMED.contains(&n.as_str())))
     }
     pub(crate) fn global_is(&mut self, n: &str) -> bool {
-        self.next(|t| *t == Tok::Global(n.into()))
+        self.next(|t| matches!(t, Tok::Global(g) if g == n))
     }
     /// The name of the global that comes next, taken.
     pub(crate) fn global_name(&mut self) -> Option<String> {

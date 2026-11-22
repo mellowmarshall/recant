@@ -106,9 +106,9 @@ impl Cache {
     }
 
     /// Keep at most `max` bytes of entries: when they are more, remove
-    /// the least recently used (by modification time, which a use
-    /// touches) until they are at most 3/4 of `max`. Gives the entries
-    /// removed.
+    /// the least recently used (by modification time, refreshed on uses
+    /// older than 60 s) until they are at most 3/4 of `max`. Gives the
+    /// entries removed.
     pub fn trim(&self, max: u64) -> usize {
         let Ok(dir) = std::fs::read_dir(&self.dir) else {
             return 0;
@@ -168,7 +168,11 @@ impl Cache {
 
     /// The key of `query` with the resource limit `rlimit`.
     pub fn key(&self, query: &str, rlimit: u64) -> String {
-        sha256::hex(format!("{}\n{query}", self.header(rlimit)).as_bytes())
+        let mut h = sha256::Hasher::new();
+        h.update(self.header(rlimit).as_bytes());
+        h.update(b"\n");
+        h.update(query.as_bytes());
+        h.finish_hex()
     }
 
     /// The file of the entry with `key`.
@@ -180,18 +184,22 @@ impl Cache {
     /// from an entry that is not corrupt and whose header and query are
     /// exactly these.
     pub fn lookup(&self, query: &str, rlimit: u64) -> Option<String> {
+        let header = self.header(rlimit);
         let path = self.path(&self.key(query, rlimit));
         let text = std::fs::read_to_string(&path).ok()?;
-        let e = entry::read(&text)?;
-        let hit = e.header == self.header(rlimit) && e.query == query;
-        if hit {
-            // a use: the entry is the most recently used ([`Cache::trim`])
-            let now = std::time::SystemTime::now();
-            if let Ok(f) = std::fs::File::options().write(true).open(&path) {
-                f.set_modified(now).ok();
-            }
+        let output = entry::read_matching(&text, &header, query)?;
+        // Refresh mtime for LRU trimming ([`Cache::trim`]) when older than 60 s
+        // so repeated hits within one run skip redundant metadata writes.
+        let now = std::time::SystemTime::now();
+        let stale_mtime = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_none_or(|age| age >= std::time::Duration::from_secs(60));
+        if stale_mtime && let Ok(f) = std::fs::File::options().write(true).open(&path) {
+            f.set_modified(now).ok();
         }
-        hit.then_some(e.output)
+        Some(output)
     }
 
     /// Keep `output`, the whole output of a run of `query` with the

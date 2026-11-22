@@ -31,10 +31,10 @@ const UNDECIDED_CANDIDATES: &[&str] = &[
 fn every_egraph_candidate_is_proved() {
     let programs = real_programs();
     let per_prog = recant_smt::cert_par::each(&programs, |p| {
-        let (mut certs_out, mut k) = (Vec::new(), 0usize);
+        let (mut pairs, mut k) = (Vec::new(), 0usize);
         let (optimized, _) = updates::optimize_with(&p.module, &mut |before, after| {
             k += 1;
-            certs_out.extend(certs(before, after, &format!("{} e{k}", p.name)));
+            pairs.push((before.clone(), after.clone(), format!("{} e{k}", p.name)));
         });
         if UNDECIDED_CANDIDATES
             .iter()
@@ -46,13 +46,18 @@ fn every_egraph_candidate_is_proved() {
                 p.name
             );
         }
-        (certs_out, k)
+        (pairs, k)
     });
-    let (mut all, mut candidates) = (Vec::new(), 0usize);
-    for (cs, k) in per_prog {
-        all.extend(cs);
+    let (mut pairs, mut candidates) = (Vec::new(), 0usize);
+    for (ps, k) in per_prog {
+        pairs.extend(ps);
         candidates += k;
     }
+    let all: Vec<Certificate> =
+        recant_smt::cert_par::each(&pairs, |(before, after, name)| certs(before, after, name))
+            .into_iter()
+            .flatten()
+            .collect();
     let (undecided, provable): (Vec<_>, Vec<_>) = all
         .into_iter()
         .partition(|c| UNDECIDED_CANDIDATES.contains(&c.name.as_str()));

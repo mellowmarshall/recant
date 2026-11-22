@@ -379,7 +379,10 @@ pub(crate) fn check(
                             "dbg" => di_location(id, &metas, &mut ok_locs),
                             "prof" => {
                                 (*p == "select"
-                                    || (*p == "br" && toks.contains(&Tok::Word("i1".into()))))
+                                    || (*p == "br"
+                                        && toks
+                                            .iter()
+                                            .any(|t| matches!(t, Tok::Word(w) if w == "i1"))))
                                     && prof_node(rhs)
                             }
                             "llvm.loop" => *p == "br" && loop_node(id, rhs),

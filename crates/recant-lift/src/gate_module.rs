@@ -129,7 +129,7 @@ fn panic_location(c: &mut Cur) -> bool {
 /// `target datalayout = "..."`, rustc's layout of the module's target.
 fn datalayout(c: &mut Cur) -> bool {
     let layout = c.target.layout();
-    c.w("target datalayout") && c.p('=') && c.next(|t| *t == Tok::Str(layout.into()))
+    c.w("target datalayout") && c.p('=') && c.next(|t| matches!(t, Tok::Str(s) if s == layout))
 }
 
 /// The module line `text` (after `crate::line::text`) of a module of

@@ -172,7 +172,7 @@ pub(crate) const DW_WORDS: [&str; 22] = [
 /// by four spaces): `L` one location or `!DIArgList(L, ...)`, each `E` a
 /// `DW_` word or a count. The readers skip it: it describes the code.
 pub(crate) fn debug(c: &mut Cur) -> bool {
-    let meta = |c: &mut Cur, n: &str| c.next(|t| *t == Tok::Meta(n.into()));
+    let meta = |c: &mut Cur, n: &str| c.next(|t| matches!(t, Tok::Meta(m) if m == n));
     let numbered =
         |c: &mut Cur| c.next(|t| matches!(t, Tok::Meta(n) if crate::gate_define::number(n)));
     let list = |c: &mut Cur, item: &dyn Fn(&mut Cur) -> bool| {

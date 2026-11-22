@@ -52,23 +52,84 @@ fn block(h: &mut [u32; 8], b: &[u8; 64]) {
     }
 }
 
+/// Incremental SHA-256 hasher (FIPS 180-4) so callers can hash multiple
+/// slices without concatenating them into a temporary buffer.
+pub struct Hasher {
+    h: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl Default for Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Hasher {
+    /// Start a new SHA-256 digest.
+    pub fn new() -> Self {
+        Self {
+            h: H0,
+            buf: [0; 64],
+            buf_len: 0,
+            total_len: 0,
+        }
+    }
+
+    /// Absorb `data` into the digest.
+    pub fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self
+            .total_len
+            .checked_add(u64::try_from(data.len()).expect("a length fits in 64 bits"))
+            .expect("a length fits in 64 bits");
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                block(&mut self.h, &self.buf);
+                self.buf_len = 0;
+            }
+        }
+        let (whole, rest) = data.as_chunks::<64>();
+        for b in whole {
+            block(&mut self.h, b);
+        }
+        if !rest.is_empty() {
+            self.buf[..rest.len()].copy_from_slice(rest);
+            self.buf_len = rest.len();
+        }
+    }
+
+    /// Finalize and format the digest in lowercase hex.
+    pub fn finish_hex(mut self) -> String {
+        let bits = self
+            .total_len
+            .checked_mul(8)
+            .expect("a length in bits fits in 64 bits");
+        let mut tail = [0u8; 128];
+        tail[..self.buf_len].copy_from_slice(&self.buf[..self.buf_len]);
+        tail[self.buf_len] = 0x80;
+        let pad_len = if self.buf_len < 56 { 64 } else { 128 };
+        tail[pad_len - 8..pad_len].copy_from_slice(&bits.to_be_bytes());
+        for b in tail[..pad_len].as_chunks::<64>().0 {
+            block(&mut self.h, b);
+        }
+        let mut out = String::with_capacity(64);
+        for x in self.h {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "{x:08x}");
+        }
+        out
+    }
+}
+
 /// The SHA-256 of `data`, in lowercase hex.
 pub fn hex(data: &[u8]) -> String {
-    let mut h = H0;
-    let (whole, rest) = data.as_chunks::<64>();
-    for b in whole {
-        block(&mut h, b);
-    }
-    // the rest, the 0x80 byte, zeros, and the length in bits
-    let mut tail = rest.to_vec();
-    tail.push(0x80);
-    while tail.len() % 64 != 56 {
-        tail.push(0);
-    }
-    let bits = u64::try_from(data.len()).expect("a length fits in 64 bits") * 8;
-    tail.extend_from_slice(&bits.to_be_bytes());
-    for b in tail.as_chunks::<64>().0 {
-        block(&mut h, b);
-    }
-    h.iter().map(|x| format!("{x:08x}")).collect()
+    let mut hasher = Hasher::new();
+    hasher.update(data);
+    hasher.finish_hex()
 }

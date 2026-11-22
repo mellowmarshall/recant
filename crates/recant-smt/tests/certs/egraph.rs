@@ -45,7 +45,20 @@ fn tier2_the_egraph_pass_on_every_real_program() {
     );
     println!("|---|---|---|---|---|---|---|");
     let programs = real_programs();
-    let per = recant_smt::cert_par::each(&programs, |p| {
+    let mut order: Vec<usize> = (0..programs.len()).collect();
+    order.sort_by_key(|&i| {
+        std::cmp::Reverse(
+            programs[i]
+                .module
+                .main
+                .blocks
+                .iter()
+                .map(|b| b.body.len())
+                .sum::<usize>(),
+        )
+    });
+    let per_ord = recant_smt::cert_par::each(&order, |&idx| {
+        let p = &programs[idx];
         let mut seen = 0;
         let (o, log) = updates::optimize_with(&p.module, &mut |_, after| {
             assert!(
@@ -109,6 +122,9 @@ fn tier2_the_egraph_pass_on_every_real_program() {
             usize::from(q != p.module),
         )
     });
+    let mut indexed: Vec<_> = order.into_iter().zip(per_ord).collect();
+    indexed.sort_by_key(|(i, _)| *i);
+    let per = indexed.into_iter().map(|(_, r)| r);
     for (row, s_add, p_add, st_add, lf, ops, seen, k, b_add) in per {
         println!("{row}");
         for (s, v) in sums.iter_mut().zip(s_add) {
@@ -236,7 +252,17 @@ fn check_wrong_operands(programs: &[crate::support::opt_programs::Real], step: u
             }
         }
     }
-    let items: Vec<_> = programs.iter().zip(offsets).collect();
+    let mut items: Vec<_> = programs.iter().zip(offsets).collect();
+    items.sort_by_key(|(p, _)| {
+        std::cmp::Reverse(
+            p.module
+                .main
+                .blocks
+                .iter()
+                .map(|b| b.body.len())
+                .sum::<usize>(),
+        )
+    });
     recant_smt::cert_par::each(&items, |(p, start_idx)| {
         let (mut idx, mut checked) = (*start_idx, 0usize);
         let before = cost::costed(&p.module).expect("well formed");

@@ -10,34 +10,80 @@
 # Rust test threads saturate every host core on warm cache hits and query
 # building.
 #
+# Pass `--manifest FILE` (written by `par-test.py --write-manifest`) to invoke
+# the pre-built test binaries directly with zero Cargo lock contention; without
+# `--manifest`, falls back to `cargo test --locked`.
+#
 # crates/recant-cli/tests/cli/tiers.rs parses this file and verifies bijection
 # with every `#[ignore = "needs Z3..."]` test in crates/.
 set -euo pipefail
 
+manifest=""
+if [ "${1:-}" = "--manifest" ]; then
+  manifest="${2:?usage: tier3-solver.sh [--manifest FILE]}"
+  shift 2
+fi
+
+out=$(mktemp -d)
+flushed=0
 pids=()
 
-cargo test --locked -p recant-smt --test certs -- --ignored \
+flush_logs() {
+  if [ "$flushed" -eq 0 ]; then
+    flushed=1
+    local f
+    for f in "$out"/01-certs.log "$out"/02-cli.log "$out"/03-model.log; do
+      [ -s "$f" ] && cat "$f"
+    done
+  fi
+}
+
+# shellcheck disable=SC2329
+cleanup() {
+  local pid
+  for pid in "${pids[@]}"; do
+    kill "$pid" 2>/dev/null || true
+  done
+  flush_logs
+  rm -rf "$out"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+run_tier3() {
+  if [ -n "$manifest" ]; then
+    python3 scripts/ship/par-test.py --run-one --manifest "$manifest" "$@"
+  else
+    python3 scripts/ship/par-test.py --run-one "$@"
+  fi
+}
+
+run_tier3 -p recant-smt --test certs -- --ignored \
   --skip ::tier2_ \
   --skip ::audit_ \
   --skip ::opt_in_ \
   --skip lower::a_call_given_the_wrong_words_is_refuted \
-  --skip lower::shifts_of_32_and_more_agree_with_bend_and_are_certified &
+  --skip lower::shifts_of_32_and_more_agree_with_bend_and_are_certified >"$out/01-certs.log" 2>&1 &
 pids+=("$!")
 
-cargo test --locked -p recant-cli --test cli -- --ignored --exact \
+run_tier3 -p recant-cli --test cli -- --ignored --exact \
   opt::with_the_solver_every_kept_rewrite_is_proved \
   opt::with_the_solver_a_rewrite_that_does_not_prove_is_refused \
   lifted_opt::lifted_tier_runs_under_the_contract \
-  lifted_opt::with_the_solver_a_wrong_candidate_is_refused &
+  lifted_opt::with_the_solver_a_wrong_candidate_is_refused >"$out/02-cli.log" 2>&1 &
 pids+=("$!")
 
-cargo test --locked -p recant-core-model --test model -- --ignored --exact \
+run_tier3 -p recant-core-model --test model -- --ignored --exact \
   lifted::the_optimized_crc32_step_is_proved_by_its_lift_certificate \
-  table_crc::the_table_crc32_certificates_prove &
+  table_crc::the_table_crc32_certificates_prove >"$out/03-model.log" 2>&1 &
 pids+=("$!")
 
 status=0
 for pid in "${pids[@]}"; do
   wait "$pid" || status=1
 done
+pids=()
+
+flush_logs
 exit "$status"

@@ -160,11 +160,9 @@ fn inputs(given: &[u32], arity: usize) -> Vec<u32> {
     }
 }
 
-/// The PISA-T steps of `m` from `store` (no halves).
-fn pisa_steps(m: &Module, store: &[u32]) -> u64 {
-    let c = recant_mir::wf::check(m).expect("well formed");
-    let b = recant_backend::compile(&c).expect("compiles");
-    let (l, _, _) = profile_pisa::run(&b, m, store, DEFAULT_STEPS, None, &mut ());
+/// The PISA-T steps of a precompiled module `b` / `m` from `store` (no halves).
+fn pisa_steps(b: &recant_backend::Compiled, m: &Module, store: &[u32]) -> u64 {
+    let (l, _, _) = profile_pisa::run(b, m, store, DEFAULT_STEPS, None, &mut ());
     assert!(l.finished());
     l.steps
 }
@@ -174,10 +172,25 @@ struct Row {
     name: String,
     before: u64,
     after: u64,
-    plain: u64,
     kept: BTreeMap<&'static str, usize>,
     updates: usize,
     proof: Proof,
+}
+
+/// Per-function precomputed oracle state shared across repeated input runs
+/// of the same function (`modexp16`, `isqrt`, `icbrt`, `gcd`, etc.).
+struct FuncOracle {
+    opt_module: Module,
+    compiled_opt: Option<recant_backend::Compiled>,
+    proved: Option<bool>,
+    kept: BTreeMap<&'static str, usize>,
+    updates: usize,
+}
+
+/// No-contract `optimize` check state built in parallel with [`FuncOracle`].
+struct PlainOracle {
+    module: Module,
+    compiled: recant_backend::Compiled,
 }
 
 /// The method's name in the table.
@@ -209,18 +222,66 @@ fn certificate_proves(ir: &str, func: &str, l: &Lifted, m: &Module) -> bool {
     v.outcome == Outcome::Proved
 }
 
-/// Measure run `(func, given)` from `files`.
-fn row(files: &Files, func: &str, given: &[u32], n: usize) -> Row {
-    let (file, ir) = files.of(func);
-    let l = recant_lift::lift(ir, func).unwrap_or_else(|e| panic!("{func}: {e}"));
-    let args = inputs(given, l.inputs.len());
+fn build_plain(lifted: &Lifted) -> PlainOracle {
+    let (module, _) = optimize(&lifted.module);
+    let wf = recant_mir::wf::check(&module).expect("well formed");
+    let compiled = recant_backend::compile(&wf).expect("compiles");
+    PlainOracle { module, compiled }
+}
+
+fn build_oracle(files: &Files, func: &str, lifted: &Lifted) -> FuncOracle {
+    let (_, ir) = files.of(func);
+    let (opt_module, report) = optimize_under(&lifted.module, &lifted.contract());
+    let proved = if opt_module != lifted.module {
+        Some(certificate_proves(ir, func, lifted, &opt_module))
+    } else {
+        None
+    };
+    let compiled_opt = if proved == Some(true) {
+        let c = recant_mir::wf::check(&opt_module).expect("well formed");
+        Some(recant_backend::compile(&c).expect("compiles"))
+    } else {
+        None
+    };
+    let mut kept = BTreeMap::new();
+    for r in report.regions.iter().filter(|r| r.accepted) {
+        let (m, _) = r.best.expect("a kept region has a method");
+        *kept.entry(method(m)).or_insert(0) += 1;
+    }
+    let updates = report.updates.iter().filter(|u| u.accepted).count();
+    FuncOracle {
+        opt_module,
+        compiled_opt,
+        proved,
+        kept,
+        updates,
+    }
+}
+
+/// Profile `(func, given)` before and after `--opt` (independent of the oracle,
+/// so both run concurrently in the same thread pool).
+fn run_profiles(files: &Files, lifted: &Lifted, func: &str, given: &[u32]) -> (Profile, Profile) {
+    let (file, _) = files.of(func);
+    let args = inputs(given, lifted.inputs.len());
     let o = opts(&args, FUEL, LIFT_BUDGET);
     let (before, _) = profile(file, Some(func), &o, false).expect(func);
-    let (after, _): (Profile, _) = profile(file, Some(func), &o, true).expect(func);
+    let (after, _) = profile(file, Some(func), &o, true).expect(func);
+    (before, after)
+}
+
+/// Check `(before, after)` for `(func, given)` against its oracle and format `Row`.
+fn check_row(
+    lifted: &Lifted,
+    plain: &PlainOracle,
+    oracle: &FuncOracle,
+    case: (&str, &[u32], usize),
+    profiles: (Profile, Profile),
+) -> Row {
+    let (func, given, n) = case;
+    let (before, after) = profiles;
+    let args = inputs(given, lifted.inputs.len());
     let proof = after.opt.clone().expect("a verdict");
-    let (m, report) = optimize_under(&l.module, &l.contract());
-    if m != l.module {
-        let proved = certificate_proves(ir, func, &l, &m);
+    if let Some(proved) = oracle.proved {
         assert_eq!(
             proof.optimized(),
             proved,
@@ -228,18 +289,18 @@ fn row(files: &Files, func: &str, given: &[u32], n: usize) -> Row {
         );
         assert_eq!(matches!(proof, Proof::Proved { .. }), proved, "{func}");
     }
-    let mut kept = BTreeMap::new();
-    for r in report.regions.iter().filter(|r| r.accepted) {
-        let (m, _) = r.best.expect("a kept region has a method");
-        *kept.entry(method(m)).or_insert(0) += 1;
-    }
-    let store = l.store(&args);
+    let store = lifted.store(&args);
+    let _ = pisa_steps(&plain.compiled, &plain.module, &store);
     match proof.optimized() {
         true => {
             assert_eq!(after.pisa.get(Class::Uncompute), 0, "{func}: no halves");
+            let compiled = oracle
+                .compiled_opt
+                .as_ref()
+                .expect("proved module compiled");
             assert_eq!(
                 after.pisa.steps,
-                pisa_steps(&m, &store),
+                pisa_steps(compiled, &oracle.opt_module, &store),
                 "{func}: m is measured"
             );
         }
@@ -249,9 +310,8 @@ fn row(files: &Files, func: &str, given: &[u32], n: usize) -> Row {
         name: format!("{func} #{n}"),
         before: before.pisa.steps,
         after: after.pisa.steps,
-        plain: pisa_steps(&optimize(&l.module).0, &store),
-        kept,
-        updates: report.updates.iter().filter(|u| u.accepted).count(),
+        kept: oracle.kept.clone(),
+        updates: oracle.updates,
         proof,
     }
 }
@@ -259,7 +319,7 @@ fn row(files: &Files, func: &str, given: &[u32], n: usize) -> Row {
 /// The table, as markdown.
 fn table(rows: &[Row]) -> String {
     let mut o = String::from(
-        "| run | PISA-T as lifted | under the contract | ratio | plain --opt (no contract, not run by the CLI) | regions kept (method) | e-graph rewrites kept | lift certificate |\n|---|---|---|---|---|---|---|---|\n",
+        "| run | PISA-T as lifted | under the contract | ratio | regions kept (method) | e-graph rewrites kept | lift certificate |\n|---|---|---|---|---|---|---|\n",
     );
     for r in rows {
         let kept: Vec<String> = r.kept.iter().map(|(m, n)| format!("{n} {m}")).collect();
@@ -269,17 +329,27 @@ fn table(rows: &[Row]) -> String {
             p => p.name().to_string(),
         };
         o += &format!(
-            "| {} | {} | {} | {:.2}× | {} | {} | {} | {proof} |\n",
+            "| {} | {} | {} | {:.2}× | {} | {} | {proof} |\n",
             r.name,
             r.before,
             r.after,
             r.before as f64 / r.after as f64,
-            r.plain,
             kept.join(", "),
             r.updates,
         );
     }
     o
+}
+
+/// Schedule the slowest lifted functions first so worker threads finish evenly.
+fn priority(func: &str) -> u8 {
+    match func {
+        "suite::arith::modexp16" => 0,
+        "suite::arith::fix16_div" => 1,
+        "suite::arith::isqrt_newton" | "suite::arith::icbrt" | "suite::arith::isqrt" => 2,
+        "suite::arith::gcd" | "suite::arith::gcd_euclid" => 3,
+        _ => 4,
+    }
 }
 
 /// Every lifted run of the tiers, before and after `--opt` under the
@@ -299,32 +369,84 @@ fn lifted_tier_runs_under_the_contract() {
         .and_then(|p| p.split_once(".."))
         .map(|(a, b)| (a.parse().expect("FROM"), b.parse().expect("TO")));
     let (from, to) = range.unwrap_or((0, RUNS.len()));
-    let mut work: Vec<(&str, &[u32], usize)> = Vec::new();
+    let mut work: Vec<(usize, &str, &[u32], usize)> = Vec::new();
+    let mut distinct: Vec<&str> = Vec::new();
     for (k, (func, given)) in RUNS.iter().enumerate() {
         let n = seen.entry(func).or_insert(0);
         if (from..to).contains(&k) {
-            work.push((*func, *given, *n));
+            work.push((work.len(), *func, *given, *n));
+            if !distinct.contains(func) {
+                distinct.push(*func);
+            }
         }
         *n += 1;
     }
-    let next = std::sync::atomic::AtomicUsize::new(0);
+    enum Job<'a> {
+        Oracle(&'a str),
+        Plain(&'a str),
+        Run(usize, &'a str, &'a [u32], usize),
+    }
+    enum Done<'a> {
+        Oracle(&'a str, FuncOracle),
+        Plain(&'a str, PlainOracle),
+        Run(usize, &'a str, &'a [u32], usize, Profile, Profile),
+    }
+
+    let lifted: BTreeMap<&str, Lifted> = distinct
+        .iter()
+        .map(|&func| {
+            let (_, ir) = files.of(func);
+            (
+                func,
+                recant_lift::lift(ir, func).unwrap_or_else(|e| panic!("{func}: {e}")),
+            )
+        })
+        .collect();
+
+    let mut jobs: Vec<(u8, Job<'_>)> = Vec::with_capacity(distinct.len() * 2 + work.len());
+    for &func in &distinct {
+        jobs.push((priority(func), Job::Oracle(func)));
+        jobs.push((priority(func), Job::Plain(func)));
+    }
+    for &(orig_idx, func, given, n) in &work {
+        jobs.push((priority(func), Job::Run(orig_idx, func, given, n)));
+    }
+    jobs.sort_by_key(|(prio, _)| *prio);
+
     let workers = std::thread::available_parallelism()
         .map_or(4, |n| n.get())
-        .min(work.len().max(1));
-    let mut indexed: Vec<(usize, Row)> = std::thread::scope(|s| {
+        .min(jobs.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done: Vec<Done<'_>> = std::thread::scope(|s| {
         let hs: Vec<_> = (0..workers)
             .map(|_| {
                 let files = &files;
-                let work = &work;
+                let lifted = &lifted;
+                let jobs = &jobs;
                 let next = &next;
                 s.spawn(recant_meter::carry(move || {
                     let mut out = Vec::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(func, given, n)) = work.get(i) else {
+                        let Some((_, job)) = jobs.get(i) else {
                             break;
                         };
-                        out.push((i, row(files, func, given, n)));
+                        match *job {
+                            Job::Oracle(func) => {
+                                out.push(Done::Oracle(
+                                    func,
+                                    build_oracle(files, func, &lifted[func]),
+                                ));
+                            }
+                            Job::Plain(func) => {
+                                out.push(Done::Plain(func, build_plain(&lifted[func])));
+                            }
+                            Job::Run(orig_idx, func, given, n) => {
+                                let (before, after) =
+                                    run_profiles(files, &lifted[func], func, given);
+                                out.push(Done::Run(orig_idx, func, given, n, before, after));
+                            }
+                        }
                     }
                     out
                 }))
@@ -334,6 +456,37 @@ fn lifted_tier_runs_under_the_contract() {
             .flat_map(|h| h.join().expect("lifted_opt worker"))
             .collect()
     });
+    let mut oracles: BTreeMap<&str, FuncOracle> = BTreeMap::new();
+    let mut plains: BTreeMap<&str, PlainOracle> = BTreeMap::new();
+    let mut runs = Vec::with_capacity(work.len());
+    for item in done {
+        match item {
+            Done::Oracle(func, o) => {
+                oracles.insert(func, o);
+            }
+            Done::Plain(func, p) => {
+                plains.insert(func, p);
+            }
+            Done::Run(orig_idx, func, given, n, before, after) => {
+                runs.push((orig_idx, func, given, n, before, after));
+            }
+        }
+    }
+    let mut indexed: Vec<(usize, Row)> = runs
+        .into_iter()
+        .map(|(orig_idx, func, given, n, before, after)| {
+            (
+                orig_idx,
+                check_row(
+                    &lifted[func],
+                    &plains[func],
+                    &oracles[func],
+                    (func, given, n),
+                    (before, after),
+                ),
+            )
+        })
+        .collect();
     indexed.sort_by_key(|(i, _)| *i);
     let rows: Vec<Row> = indexed.into_iter().map(|(_, r)| r).collect();
     if range.is_some() {

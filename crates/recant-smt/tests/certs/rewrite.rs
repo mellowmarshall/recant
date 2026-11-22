@@ -58,22 +58,27 @@ pub fn certs(before: &Module, after: &Module, name: &str) -> Vec<Certificate> {
 fn every_candidate_rewrite_is_proved() {
     let programs = real_programs();
     let per_prog = recant_smt::cert_par::each(&programs, |p| {
-        let (mut out, mut k) = (Vec::new(), 0usize);
+        let (mut pairs, mut k) = (Vec::new(), 0usize);
         optimize_with(&p.module, &mut |before, c| {
             k += 1;
-            out.extend(certs(
-                before,
-                &c.module,
-                &format!("{} c{k} {:?}", p.name, c.method),
+            pairs.push((
+                before.clone(),
+                (*c.module).clone(),
+                format!("{} c{k} {:?}", p.name, c.method),
             ));
         });
-        (out, k)
+        (pairs, k)
     });
-    let (mut all, mut candidates) = (Vec::new(), 0usize);
-    for (cs, k) in per_prog {
-        all.extend(cs);
+    let (mut pairs, mut candidates) = (Vec::new(), 0usize);
+    for (ps, k) in per_prog {
+        pairs.extend(ps);
         candidates += k;
     }
+    let all: Vec<Certificate> =
+        recant_smt::cert_par::each(&pairs, |(before, after, name)| certs(before, after, name))
+            .into_iter()
+            .flatten()
+            .collect();
     prove_all("rewrite", &all, &|_, _| String::new());
     assert_eq!(candidates, CANDIDATES);
 }

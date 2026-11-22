@@ -320,7 +320,7 @@ fn crc32_and_slice_forms_are_certified() {
     let z3 = z3();
     // Loop-free 1-, 2-, and 4-byte slice heads + two-slice XOR: prove
     // `lift`, `lift-mem`, `lift-sim`, and every lemma of `lift-struct`.
-    for (what, ir, slices) in [
+    let loop_free = [
         ("head_u8", head_ir("i8", 1, i64::MIN), vec![("s.0", 4)]),
         (
             "head_u16",
@@ -333,54 +333,66 @@ fn crc32_and_slice_forms_are_certified() {
             vec![("s.0", 4)],
         ),
         ("two_slices", two_slices_ir(), vec![("a.0", 4), ("b.0", 4)]),
-    ] {
-        let (f, l) = both_with(&ir, "f", &slices);
+    ];
+    let mut certs = Vec::new();
+    for (what, ir, slices) in &loop_free {
+        let (f, l) = both_with(ir, "f", slices);
         let checked = l.checked().expect("checked");
-        let c_lift = cert_lift::lift(&f, &checked, &Io::of(&l), what).expect("lift");
-        assert_eq!(prove(&z3, &c_lift).expect("z3").outcome, Outcome::Proved);
-        let c_mem = lift_mem::wrapper(&f, &l, what).expect("lift-mem");
-        assert_eq!(prove(&z3, &c_mem).expect("z3").outcome, Outcome::Proved);
-        let c_sim = sim_lift::lift(&f, &l, what).expect("lift-sim");
-        assert_eq!(prove(&z3, &c_sim).expect("z3").outcome, Outcome::Proved);
+        certs.push((
+            format!("{what} lift"),
+            cert_lift::lift(&f, &checked, &Io::of(&l), what).expect("lift"),
+        ));
+        certs.push((
+            format!("{what} lift-mem"),
+            lift_mem::wrapper(&f, &l, what).expect("lift-mem"),
+        ));
+        certs.push((
+            format!("{what} lift-sim"),
+            sim_lift::lift(&f, &l, what).expect("lift-sim"),
+        ));
         let st = lift_struct::check(&f, &l).expect("lift-struct");
-        for lem in &st.lemmas {
-            assert_eq!(
-                prove(&z3, lem).expect("z3").outcome,
-                Outcome::Proved,
-                "{what}: {}",
-                lem.name
-            );
+        for lem in st.lemmas {
+            certs.push((format!("{what}: {}", lem.name), lem));
         }
     }
 
     // Real `crc32::checksum` and `crc32::checksum_table` at even (8) and
     // odd (9) capacities: prove `lift-mem`, `lift-sim`, and every lemma of
     // `lift-struct` (`lift-rule`, `lift-bound`, `lift-rule slice load bound`).
-    for path in ["arrays::crc32::checksum", "arrays::crc32::checksum_table"] {
-        for cap in [8u32, 9u32] {
-            let tag = format!("{path}@{cap}");
-            let (f, l) = both_with(arrays_ir(), path, &[("data.0", cap)]);
-            let c_mem = lift_mem::wrapper(&f, &l, &tag).expect("lift-mem");
-            assert_eq!(
-                prove(&z3, &c_mem).expect("z3").outcome,
-                Outcome::Proved,
-                "{tag} lift-mem"
-            );
-            let c_sim = sim_lift::lift(&f, &l, &tag).expect("lift-sim");
-            assert_eq!(
-                prove(&z3, &c_sim).expect("z3").outcome,
-                Outcome::Proved,
-                "{tag} lift-sim"
-            );
-            let st = lift_struct::check(&f, &l).expect("lift-struct");
-            for lem in &st.lemmas {
-                assert_eq!(
-                    prove(&z3, lem).expect("z3").outcome,
-                    Outcome::Proved,
-                    "{tag} {}",
-                    lem.name
-                );
-            }
+    let crc_cases = [
+        ("arrays::crc32::checksum", 8u32),
+        ("arrays::crc32::checksum", 9u32),
+        ("arrays::crc32::checksum_table", 8u32),
+        ("arrays::crc32::checksum_table", 9u32),
+    ];
+    let crc_certs = recant_smt::cert_par::each(&crc_cases, |&(path, cap)| {
+        let tag = format!("{path}@{cap}");
+        let (f, l) = both_with(arrays_ir(), path, &[("data.0", cap)]);
+        let mut out = vec![
+            (
+                format!("{tag} lift-mem"),
+                lift_mem::wrapper(&f, &l, &tag).expect("lift-mem"),
+            ),
+            (
+                format!("{tag} lift-sim"),
+                sim_lift::lift(&f, &l, &tag).expect("lift-sim"),
+            ),
+        ];
+        let st = lift_struct::check(&f, &l).expect("lift-struct");
+        for lem in st.lemmas {
+            out.push((format!("{tag} {}", lem.name), lem));
         }
+        out
+    });
+    for part in crc_certs {
+        certs.extend(part);
     }
+
+    recant_smt::cert_par::each(&certs, |(label, c)| {
+        assert_eq!(
+            prove(&z3, c).expect("z3").outcome,
+            Outcome::Proved,
+            "{label}"
+        );
+    });
 }

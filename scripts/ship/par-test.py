@@ -2,12 +2,17 @@
 """Run pre-built Cargo workspace test binaries in parallel across CPU cores.
 
 Usage:
-  python3 scripts/ship/par-test.py [-- <libtest-args>...]
+  python3 scripts/ship/par-test.py [--manifest FILE] [--workers N] [--test-threads N] [-- <libtest-args>...]
+  python3 scripts/ship/par-test.py --write-manifest FILE
+  python3 scripts/ship/par-test.py --run-one [--manifest FILE] -p PKG --test TARGET -- [<libtest-args>...]
 
-Runs `cargo test --workspace --locked --no-run --message-format=json` to locate
-every compiled test binary and its package manifest directory, then executes all
-binaries concurrently with each binary's `cwd` set to its package directory
-(matching `cargo test`). When `--ignored` is not passed, also runs doc tests.
+Compiles workspace `--lib --test '*' --bin workloads` targets (guarded by
+`crates/recant-cli/tests/cli/tiers.rs` against `cargo metadata` `src_path`
+reachability so no `#[test]` in any crate can be missed) or reuses a pre-built
+manifest written by `--write-manifest`, then executes binaries concurrently
+longest-first with each binary's `cwd` and `CARGO_MANIFEST_DIR` set to its
+package directory (matching `cargo test`). When `--ignored` is not passed, also
+runs doc tests in parallel (`cargo test --workspace --locked --doc`).
 """
 
 from __future__ import annotations
@@ -15,15 +20,62 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+# Heaviest test binaries start first so tail latency is minimized.
+PRIORITY: dict[str, int] = {
+    "recant-smt::certs": 0,
+    "recant-lift::lift": 1,
+    "recant-layout::recant_layout": 2,
+    "recant-cli::cli": 3,
+    "recant-smt::backend_audit": 4,
+    "recant-core-model::model": 5,
+    "recant-backend::backend": 6,
+    "recant-workloads::workloads": 7,
+}
 
-def discover_binaries() -> list[tuple[str, str, Path]]:
+# Binary targets that contain unit #[test]s (no [lib] target).
+# Verified against `cargo metadata` + `mod` reachability in tiers.rs.
+TESTED_BINS: tuple[str, ...] = ("workloads",)
+
+_PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
+
+
+def package_name(manifest_path: Path) -> str:
+    in_pkg = False
+    try:
+        for line in manifest_path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("["):
+                in_pkg = stripped == "[package]"
+                continue
+            if in_pkg:
+                m = _PKG_NAME_RE.match(line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return manifest_path.parent.name
+
+
+def discover_binaries() -> list[dict[str, object]]:
+    cmd = [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "--test",
+        "*",
+    ]
+    for bin_name in TESTED_BINS:
+        cmd.extend(["--bin", bin_name])
+    cmd.extend(["--locked", "--no-run", "--message-format=json"])
     proc = subprocess.run(
-        ["cargo", "test", "--workspace", "--locked", "--no-run", "--message-format=json"],
+        cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -42,7 +94,7 @@ def discover_binaries() -> list[tuple[str, str, Path]]:
         sys.exit(proc.returncode)
 
     seen: set[str] = set()
-    binaries: list[tuple[str, str, Path]] = []
+    binaries: list[dict[str, object]] = []
     for line in proc.stdout.splitlines():
         if not line.startswith("{"):
             continue
@@ -57,12 +109,36 @@ def discover_binaries() -> list[tuple[str, str, Path]]:
             continue
         seen.add(exe)
         target = msg.get("target") or {}
-        manifest_path = msg.get("manifest_path") or ""
-        cwd = Path(manifest_path).parent if manifest_path else Path.cwd()
-        label = f"{cwd.name}::{target.get('name', Path(exe).name)}"
-        binaries.append((label, exe, cwd))
-    binaries.sort(key=lambda item: item[0])
+        manifest_str = msg.get("manifest_path") or ""
+        cwd = Path(manifest_str).parent if manifest_str else Path.cwd()
+        pkg = package_name(Path(manifest_str)) if manifest_str else cwd.name
+        tgt_name = str(target.get("name", Path(exe).name))
+        kind = list(target.get("kind") or [])
+        binaries.append({
+            "label": f"{pkg}::{tgt_name}",
+            "pkg": pkg,
+            "target": tgt_name,
+            "kind": kind,
+            "exe": str(exe),
+            "cwd": str(cwd),
+        })
+    binaries.sort(key=lambda item: str(item["label"]))
     return binaries
+
+
+def load_manifest(path: Path) -> list[dict[str, object]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        sys.stderr.write(f"par-test: invalid manifest {path}\n")
+        sys.exit(2)
+    return data
+
+
+def write_manifest(path: Path, binaries: list[dict[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(binaries, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def run_binary(label: str, exe: str, cwd: Path, args: list[str]) -> tuple[str, int, str, str]:
@@ -103,18 +179,127 @@ def run_doctests() -> tuple[str, int, str, str]:
     return ("workspace::doc", proc.returncode, proc.stdout, proc.stderr)
 
 
-def main(argv: list[str]) -> int:
-    args = argv[1:]
-    if args and args[0] == "--":
-        args = args[1:]
+def run_one(manifest: Path | None, pkg: str, target: str, libtest_args: list[str]) -> int:
+    if manifest is None:
+        proc = subprocess.run(
+            ["cargo", "test", "--locked", "-p", pkg, "--test", target, "--", *libtest_args],
+            check=False,
+        )
+        return proc.returncode
 
-    binaries = discover_binaries()
-    include_docs = "--ignored" not in args
-    workers = max(1, os.cpu_count() or 1)
+    binaries = load_manifest(manifest)
+    matches = [
+        b
+        for b in binaries
+        if b.get("pkg") == pkg
+        and b.get("target") == target
+        and "test" in (b.get("kind") or [])
+    ]
+    if len(matches) != 1:
+        sys.stderr.write(
+            f"par-test: expected 1 manifest entry for -p {pkg} --test {target}, got {len(matches)}\n"
+        )
+        return 2
+    entry = matches[0]
+    cwd = Path(str(entry["cwd"]))
+    exe = str(entry["exe"])
+    env = os.environ.copy()
+    env["CARGO_MANIFEST_DIR"] = str(cwd)
+    proc = subprocess.run([exe, *libtest_args], cwd=str(cwd), env=env, check=False)
+    return proc.returncode
+
+
+def schedule_order(binaries: list[dict[str, object]]) -> list[dict[str, object]]:
+    def key(entry: dict[str, object]) -> tuple[int, int, str]:
+        label = str(entry["label"])
+        try:
+            size = -os.path.getsize(str(entry["exe"]))
+        except OSError:
+            size = 0
+        return (PRIORITY.get(label, 100), size, label)
+
+    return sorted(binaries, key=key)
+
+
+def main(argv: list[str]) -> int:
+    manifest: Path | None = None
+    write_path: Path | None = None
+    one_mode = False
+    one_pkg: str | None = None
+    one_target: str | None = None
+    workers_arg: int | None = None
+    test_threads_arg: int | None = None
+    libtest_args: list[str] = []
+
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            libtest_args = argv[i + 1 :]
+            break
+        if arg == "--manifest" and i + 1 < len(argv):
+            manifest = Path(argv[i + 1])
+            i += 2
+        elif arg == "--write-manifest" and i + 1 < len(argv):
+            write_path = Path(argv[i + 1])
+            i += 2
+        elif arg == "--workers" and i + 1 < len(argv):
+            workers_arg = max(1, int(argv[i + 1]))
+            i += 2
+        elif arg == "--test-threads" and i + 1 < len(argv):
+            test_threads_arg = max(1, int(argv[i + 1]))
+            i += 2
+        elif arg == "--run-one":
+            one_mode = True
+            i += 1
+        elif arg == "-p" and i + 1 < len(argv):
+            one_pkg = argv[i + 1]
+            i += 2
+        elif arg == "--test" and i + 1 < len(argv):
+            one_target = argv[i + 1]
+            i += 2
+        else:
+            libtest_args = argv[i:]
+            break
+
+    if write_path is not None:
+        t0 = time.monotonic()
+        binaries = discover_binaries()
+        write_manifest(write_path, binaries)
+        elapsed = time.monotonic() - t0
+        sys.stderr.write(
+            f"par-test: built {len(binaries)} test binaries in {elapsed:.1f}s -> {write_path}\n"
+        )
+        return 0
+
+    if one_mode:
+        if not one_pkg or not one_target:
+            sys.stderr.write("par-test: --run-one requires -p PKG --test TARGET\n")
+            return 2
+        return run_one(manifest, one_pkg, one_target, libtest_args)
+
+    binaries = load_manifest(manifest) if manifest is not None else discover_binaries()
+    include_docs = "--ignored" not in libtest_args
+    workers = workers_arg if workers_arg is not None else max(1, os.cpu_count() or 1)
+    run_args = list(libtest_args)
+    if test_threads_arg is not None and not any(
+        a == "--test-threads" or a.startswith("--test-threads=") for a in run_args
+    ):
+        run_args.extend(["--test-threads", str(test_threads_arg)])
 
     results: list[tuple[str, int, str, str]] = []
+    ordered = schedule_order(binaries)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(run_binary, label, exe, cwd, args) for label, exe, cwd in binaries]
+        futures = [
+            pool.submit(
+                run_binary,
+                str(entry["label"]),
+                str(entry["exe"]),
+                Path(str(entry["cwd"])),
+                run_args,
+            )
+            for entry in ordered
+        ]
         if include_docs:
             futures.append(pool.submit(run_doctests))
         for fut in concurrent.futures.as_completed(futures):

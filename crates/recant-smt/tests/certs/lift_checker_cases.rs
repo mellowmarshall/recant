@@ -59,7 +59,10 @@ pub(super) fn sample_real_programs() -> Vec<Real> {
 }
 
 pub(super) fn check_suite_queries(all: &[&Accepted], full: bool) {
-    let per = recant_smt::cert_par::each(all, |&x| {
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(all[i].compiled.program.machine.prog.len()));
+    let per = recant_smt::cert_par::each(&order, |&idx| {
+        let x = all[idx];
         let which = if routine(x) { Which::All } else { Which::Lift };
         let large = (which == Which::Lift).then_some(x.algo.path);
         let (a, l, g) = claims(&[x], which);

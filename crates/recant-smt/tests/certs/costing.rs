@@ -54,9 +54,9 @@ struct Seen {
     wf_refused: usize,
 }
 
-/// Both passes in the pipeline's order, every candidate checked (candidates
-/// against the same base module are checked in parallel, keeping the exact
-/// kept-`Costed` reuse as in the passes).
+/// Both passes in the pipeline's order, every candidate checked (all groups
+/// and candidates are verified in parallel while preserving exact kept-`Costed`
+/// reuse from the passes, so total work is unchanged).
 fn both(name: &str, m: &Module, seen: &mut Seen) {
     let mut groups: Vec<(Module, Vec<Module>)> = Vec::new();
     let mut push = |cur: &Module, cand: &Module| {
@@ -67,23 +67,51 @@ fn both(name: &str, m: &Module, seen: &mut Seen) {
     };
     let (a, _) = updates::optimize_with(m, &mut |cur, c| push(cur, c));
     pass::optimize_with(&a, &mut |cur, c| push(cur, &c.module));
+    if groups.is_empty() {
+        return;
+    }
 
-    let mut kept_next: Option<(Module, Costed)> = None;
+    // Step through the chain of bases once using `Costed::changed` for kept
+    // candidates, recording the precomputed `Costed` for each kept candidate
+    // so the parallel verification pass reuses it without duplicate work.
+    let mut bases: Vec<Costed> = Vec::with_capacity(groups.len());
+    let mut kept_cands: Vec<Option<(usize, Option<Costed>)>> = vec![None; groups.len()];
+    let mut start_ns: Vec<usize> = Vec::with_capacity(groups.len());
+    let mut offset = seen.candidates;
     for (gi, (cur, cands)) in groups.iter().enumerate() {
-        let base = match kept_next.take() {
-            Some((m, c)) if &m == cur => c,
-            _ => cost::costed(cur).expect("a pass rewrites a well-formed module"),
+        start_ns.push(offset);
+        offset += cands.len();
+        let base = if gi == 0 {
+            cost::costed(cur).expect("a pass rewrites a well-formed module")
+        } else if let Some((_, Some(saved))) = &kept_cands[gi - 1] {
+            saved.clone()
+        } else {
+            cost::costed(cur).expect("a pass rewrites a well-formed module")
         };
+        if let Some((next_cur, _)) = groups.get(gi + 1)
+            && let Some(pos) = cands.iter().position(|c| c == next_cur)
+        {
+            let at = place(cur, next_cur);
+            let next_base = base.changed(&std::sync::Arc::new(next_cur.clone()), at);
+            kept_cands[gi] = Some((pos, next_base));
+        }
+        bases.push(base);
+    }
+
+    let indices: Vec<usize> = (0..groups.len()).collect();
+    let group_results = recant_smt::cert_par::each(&indices, |&gi| {
+        let (cur, cands) = &groups[gi];
+        let base = &bases[gi];
         assert_eq!(Some(base.cost), whole(cur), "{name}: the module");
         let sizes = Sizes::of(&wf::check(cur).expect("well formed")).ok();
-        let next_cur = groups.get(gi + 1).map(|(m, _)| m);
-        let start_n = seen.candidates;
-        let indexed: Vec<(usize, &Module)> = cands
+        let start_n = start_ns[gi];
+        let kept = kept_cands[gi].as_ref();
+        let indexed: Vec<(usize, usize, &Module)> = cands
             .iter()
             .enumerate()
-            .map(|(k, c)| (start_n + k, c))
+            .map(|(k, c)| (k, start_n + k, c))
             .collect();
-        let results = recant_smt::cert_par::each(&indexed, |&(n, cand)| {
+        recant_smt::cert_par::each(&indexed, |&(k, n, cand)| {
             let at = place(cur, cand);
             let (checked, path) = base.check(cand, at);
             let full = wf::check(cand);
@@ -96,21 +124,19 @@ fn both(name: &str, m: &Module, seen: &mut Seen) {
                 let infos = |c: &wf::Checked| c.procs().map(|p| p.1.clone()).collect::<Vec<_>>();
                 assert!(infos(a) == infos(b), "{name}: candidate {n}: the infos");
             }
-            let by_proc = base.changed(&std::sync::Arc::new(cand.clone()), at);
-            let local_res = sizes.as_ref().map(|s| s.local(cand, at.index()));
-            assert_eq!(
-                by_proc.as_ref().map(|c| c.cost),
-                whole(cand),
-                "{name}: candidate {n}"
-            );
-            let saved = if next_cur == Some(cand) {
-                by_proc.map(|c| (cand.clone(), c))
-            } else {
-                None
+            let by_proc_cost = match kept {
+                Some((pos, saved)) if *pos == k => saved.as_ref().map(|c| c.cost),
+                _ => base
+                    .changed(&std::sync::Arc::new(cand.clone()), at)
+                    .map(|c| c.cost),
             };
-            (full.is_err(), path, local_res, saved)
-        });
-        for (refused, path, local_res, saved) in results {
+            let local_res = sizes.as_ref().map(|s| s.local(cand, at.index()));
+            assert_eq!(by_proc_cost, whole(cand), "{name}: candidate {n}");
+            (full.is_err(), path, local_res)
+        })
+    });
+    for results in group_results {
+        for (refused, path, local_res) in results {
             seen.wf_refused += refused as usize;
             match path {
                 wf::Path::Local(_) => seen.wf_local += 1,
@@ -120,11 +146,6 @@ fn both(name: &str, m: &Module, seen: &mut Seen) {
                 Some(Ok(_)) => seen.local += 1,
                 Some(Err(why)) => seen.whole.push(why),
                 None => {}
-            }
-            if let Some(pair) = saved
-                && kept_next.is_none()
-            {
-                kept_next = Some(pair);
             }
             seen.candidates += 1;
         }
@@ -138,7 +159,18 @@ fn both(name: &str, m: &Module, seen: &mut Seen) {
 #[ignore = "tier2"]
 fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
     let _budget = recant_meter::budget!();
-    let programs = real_programs();
+    let mut programs = real_programs();
+    // Start the largest modules (e.g. q16::wrap_angle) first to avoid tail drag.
+    programs.sort_by_key(|p| {
+        std::cmp::Reverse(
+            p.module
+                .main
+                .blocks
+                .iter()
+                .map(|b| b.body.len())
+                .sum::<usize>(),
+        )
+    });
     let per = recant_smt::cert_par::each(&programs, |p| {
         let mut s = Seen::default();
         both(&p.name, &p.module, &mut s);

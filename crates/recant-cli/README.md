@@ -104,9 +104,13 @@ the synopsis, the flags with their defaults and the exit codes
 - `recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--json] [--out FILE]`
   (issue #52): reproducible Beachhead Crypto & DSP profitability scorecard
   covering all 12 beachhead workloads (`src/scorecard.rs`, `src/scorecard_spec.rs`,
-  `src/scorecard_types.rs`, `src/scorecard_md.rs`),
+  `src/scorecard_types.rs`, `src/scorecard_md.rs`, `src/scorecard_entry.rs`,
+  `src/scorecard_entry_md.rs`),
   pairing measured Baseline A CMOS rows with live RV32IM lift status,
-  R-MIR/PISA-T counts, erasure sites, tiers and closed-form `eta*`.
+  R-MIR/PISA-T counts, erasure sites, tiers and closed-form `eta*`. A
+  slice entry (`crc32::checksum`, #704) is lifted whole at the longest
+  Baseline A input's length (`lifted at cap 43`) and profiled summed over
+  every Baseline A input (9 + 43 bytes).
 
 With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass

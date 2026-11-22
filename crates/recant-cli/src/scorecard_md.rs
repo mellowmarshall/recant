@@ -9,6 +9,7 @@
 use crate::analyze::Tier;
 use crate::profile::{CLASSES, Class};
 use crate::profile_energy::{gate, word};
+use crate::scorecard_entry_md as entry_md;
 use crate::scorecard_types::{CmosStatus, LevelReport, Profitability, Scorecard};
 use recant_energy::{Breakeven, EtaBreakeven, Params, Range, Tag, Value};
 use recant_syntax::render::string;
@@ -33,7 +34,7 @@ fn highest_eta(p: &Params) -> Option<f64> {
     p.eta.0.iter().copied().max_by(|a, b| a.total_cmp(b))
 }
 
-fn tier_text(t: Option<(Tier, f64, f64)>) -> &'static str {
+pub(crate) fn tier_text(t: Option<(Tier, f64, f64)>) -> &'static str {
     match t {
         Some((Tier::A, _, _)) => "Tier A",
         Some((Tier::B, _, _)) => "Tier B",
@@ -51,7 +52,7 @@ fn tier_json(t: Option<(Tier, f64, f64)>) -> &'static str {
     }
 }
 
-fn mult_at_eta(prof: &Profitability, target_eta: f64) -> String {
+pub(crate) fn mult_at_eta(prof: &Profitability, target_eta: f64) -> String {
     let Some(at) = prof
         .estimate
         .at
@@ -67,7 +68,7 @@ fn mult_at_eta(prof: &Profitability, target_eta: f64) -> String {
     }
 }
 
-fn short_func(func: &str) -> &str {
+pub(crate) fn short_func(func: &str) -> &str {
     func.strip_prefix("recant_workloads::").unwrap_or(func)
 }
 
@@ -89,7 +90,7 @@ fn breakeven_json(b: EtaBreakeven) -> String {
     )
 }
 
-fn profitability_json(prof: &Profitability) -> String {
+pub(crate) fn profitability_json(prof: &Profitability) -> String {
     let by_eta: Vec<String> = prof
         .estimate
         .at
@@ -114,7 +115,7 @@ fn profitability_json(prof: &Profitability) -> String {
     )
 }
 
-fn level_json(lr: &LevelReport) -> String {
+pub(crate) fn level_json(lr: &LevelReport) -> String {
     let counts: Vec<String> = CLASSES
         .iter()
         .map(|(c, n)| format!("{}:{}", string(n), lr.count(*c)))
@@ -196,15 +197,7 @@ pub fn markdown(sc: &Scorecard) -> String {
     o += "| Workload | Domain | Baseline A Row | Kind | Retired RV32IM | Energy (nJ) | pJ/instr | Top-Level Lift Status | Lifted Kernels |\n";
     o += "| --- | --- | --- | --- | ---: | ---: | ---: | --- | --- |\n";
     for w in &sc.workloads {
-        let entry_status = if w.entry.lifted {
-            format!("lifted (`{}`)", short_func(&w.entry.name))
-        } else {
-            format!(
-                "refused (`{}`): {}",
-                short_func(&w.entry.name),
-                w.entry.reason.as_deref().unwrap_or("unsupported")
-            )
-        };
+        let entry_status = entry_md::status_text(&w.entry);
         let kernels_text = if w.kernels.is_empty() {
             "none yet".to_string()
         } else {
@@ -261,6 +254,8 @@ pub fn markdown(sc: &Scorecard) -> String {
             mem_pct
         );
     }
+
+    o += &entry_md::whole_section(sc, hi_eta);
 
     // Section 3: Kernel-level profitability (ONLY where measured RV32IM N_CMOS exists)
     o += &format!(
@@ -364,6 +359,7 @@ pub fn markdown(sc: &Scorecard) -> String {
             refusal_list.join("; ")
         }
     );
+    o += &entry_md::coverage_line(sc);
     o += &format!(
         "- **Erasure overhead**: {total_erasures} erasure sites across all {total_kernels} lifted kernels (R-MIR `burn` steps: {total_rmir_burn}, PISA-T `burn` steps: {total_pisa_burn}).\n"
     );
@@ -462,19 +458,12 @@ pub fn json(sc: &Scorecard) -> String {
                     )
                 })
                 .collect();
-            let reason = w
-                .entry
-                .reason
-                .as_deref()
-                .map_or("null".to_string(), string);
             format!(
-                "{{\"name\":{},\"domain\":{},\"baselines\":[{}],\"entry\":{{\"name\":{},\"lifted\":{},\"reason\":{}}},\"kernels\":[{}]}}",
+                "{{\"name\":{},\"domain\":{},\"baselines\":[{}],\"entry\":{},\"kernels\":[{}]}}",
                 string(&w.name),
                 string(&w.domain),
                 baselines.join(","),
-                string(&w.entry.name),
-                w.entry.lifted,
-                reason,
+                entry_md::entry_json(&w.entry),
                 kernels.join(",")
             )
         })

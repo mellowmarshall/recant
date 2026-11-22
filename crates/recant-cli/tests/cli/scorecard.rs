@@ -138,6 +138,26 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
 
+    // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
+    // runs on both Baseline A inputs (9 + 43 bytes): whole-entry coverage 2/12 (#704)
+    assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
+    assert!(
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| `crc32::checksum` (cap 43) | `crc32` | same algorithm: upper bound on own `N_CMOS` | 3201 |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| `crc32::checksum` (cap 43) | `crc32_table` | faster CMOS program of the same function | 643 |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("**Whole-entry coverage**: 2/12 beachhead top-level entries"),
+        "{md}"
+    );
+
     // All 12 beachhead workloads now have lifted single-source kernels (#654)
     for row_prefix in [
         "| sha256 | `sha256::round` | memory |",
@@ -164,6 +184,10 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(json.contains("\"status\":\"not_requested\""), "{json}");
     assert!(json.contains("\"profitability\":null"), "{json}");
     assert!(json.contains("\"whole_baseline_check\":{"), "{json}");
+    assert!(
+        json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],"),
+        "{json}"
+    );
     // Every one of the 12 beachhead workloads has at least one lifted kernel
     assert!(
         !json.contains("\"kernels\":[]"),

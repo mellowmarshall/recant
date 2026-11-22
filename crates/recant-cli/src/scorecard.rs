@@ -8,7 +8,10 @@
 //!    (`crates/recant-energy/data/baseline_a.tsv` and
 //!    `baseline_a_crc32_table.tsv`, gated PicoRV32, ASAP7 TT 500 MHz).
 //! 2. Its live LLVM-IR lift status on RV32IM (`recant-lift`) — either
-//!    lifted directly or refused with the lifter's exact reason.
+//!    lifted directly or refused with the lifter's exact reason. A slice
+//!    entry (`crc32::checksum`, #704) is lifted at a stated capacity (the
+//!    longest Baseline A input) and profiled whole on every Baseline A
+//!    input (`crate::scorecard_entry`).
 //! 3. For every lifted beachhead kernel, exact R-MIR and PISA-T dynamic
 //!    class counts and erasure-site counts.
 //! 4. Kernel-level profitability (`tier`, `E_sys/E_CMOS`, `M`, closed-form
@@ -20,12 +23,11 @@
 use crate::analyze;
 use crate::args::{Engine, RunOpts};
 use crate::profile::{CLASSES, Level};
-use crate::scorecard_spec::{
-    BEACHHEAD, KernelSpec, WorkloadSpec, concise_cmos_reason, concise_reason,
-};
+use crate::scorecard_entry::build_entry;
+use crate::scorecard_spec::{BEACHHEAD, KernelSpec, WorkloadSpec, concise_cmos_reason};
 use crate::scorecard_types::{
-    BaselineRow, CmosStatus, EntryStatus, KernelReport, LevelReport, Profitability, Scorecard,
-    ScorecardOpts, TempDir, WholeBaselineCheck, WorkloadReport, create_exclusive_temp_dir,
+    BaselineRow, CmosStatus, KernelReport, LevelReport, Profitability, Scorecard, ScorecardOpts,
+    TempDir, WholeBaselineCheck, WorkloadReport, create_exclusive_temp_dir,
 };
 use recant_baseline::kernel::{self, Call};
 use recant_baseline::tools::Tools;
@@ -175,7 +177,11 @@ fn measure_kernel_rv32(
 }
 
 /// Compute [`Profitability`] for `l` under `params` and a real measured `n_cmos`.
-fn profitability_of(l: &Level, params: &Params, n_cmos: u64) -> Result<Profitability, String> {
+pub(crate) fn profitability_of(
+    l: &Level,
+    params: &Params,
+    n_cmos: u64,
+) -> Result<Profitability, String> {
     let pairs: Vec<(&str, u64)> = CLASSES.iter().map(|(c, n)| (*n, l.get(*c))).collect();
     let est = estimate(
         params,
@@ -193,7 +199,7 @@ fn profitability_of(l: &Level, params: &Params, n_cmos: u64) -> Result<Profitabi
 }
 
 /// Build a [`LevelReport`] from a profiled level and optional measured `n_cmos`.
-fn level_report(
+pub(crate) fn level_report(
     l: &Level,
     params: &Params,
     measured_cmos: Option<u64>,
@@ -215,14 +221,14 @@ fn level_report(
 }
 
 /// Shared read-only context passed to parallel per-workload evaluation threads.
-struct BuildCtx<'a> {
+pub(crate) struct BuildCtx<'a> {
     base_a: &'a Table,
     base_crc: &'a Table,
-    ir_str: &'a str,
-    ir_text: &'a str,
-    gated: &'a recant_lift::Gated<'a>,
-    run_opts: &'a RunOpts,
-    params: &'a Params,
+    pub(crate) ir_str: &'a str,
+    pub(crate) ir_text: &'a str,
+    pub(crate) gated: &'a recant_lift::Gated<'a>,
+    pub(crate) run_opts: &'a RunOpts,
+    pub(crate) params: &'a Params,
     tools: Option<&'a Tools>,
     built_rlib: Option<&'a kernel::BuiltRlib>,
 }
@@ -233,27 +239,7 @@ fn build_workload(spec: &WorkloadSpec, ctx: &BuildCtx<'_>) -> Result<WorkloadRep
         let tbl = if from_crc { ctx.base_crc } else { ctx.base_a };
         baselines.push(read_baseline(tbl, row_name)?);
     }
-    let entry_display = spec.entry.display().to_string();
-    let entry_sym = spec.entry.resolve(ctx.ir_text);
-    let entry = match entry_sym {
-        Some(sym) => match recant_lift::lift_gated(ctx.gated, &sym) {
-            Ok(_) => EntryStatus {
-                name: entry_display,
-                lifted: true,
-                reason: None,
-            },
-            Err(e) => EntryStatus {
-                name: entry_display,
-                lifted: false,
-                reason: Some(concise_reason(&e.to_string())),
-            },
-        },
-        None => EntryStatus {
-            name: entry_display,
-            lifted: false,
-            reason: Some("symbol not emitted in no_std RV32IM IR".to_string()),
-        },
-    };
+    let entry = build_entry(spec, ctx, &baselines)?;
 
     let mut kernels = Vec::with_capacity(spec.kernels.len());
     for kspec in spec.kernels {

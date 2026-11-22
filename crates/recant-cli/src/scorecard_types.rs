@@ -116,6 +116,26 @@ pub struct EntryStatus {
     pub lifted: bool,
     /// Concise refusal reason when `lifted` is false.
     pub reason: Option<String>,
+    /// Whole-entry profile when the entry is lifted at a slice capacity (#704).
+    pub whole: Option<EntryProfile>,
+}
+
+/// Dynamic profile of a whole entry lifted at a stated slice capacity and run
+/// on Baseline A's exact inputs (#704). Counts are summed over the inputs.
+#[derive(Clone, Debug)]
+pub struct EntryProfile {
+    /// The stated slice capacity (the longest Baseline A input).
+    pub capacity: u32,
+    /// Byte length of each Baseline A input run, in order.
+    pub input_lens: Vec<usize>,
+    /// Distinct source lines with dynamic `burn` steps, over all inputs.
+    pub erasure_sites: usize,
+    /// R-MIR counts summed over the inputs (profitability is never set here).
+    pub rmir: LevelReport,
+    /// PISA-T counts summed over the inputs (profitability is never set here).
+    pub pisa: LevelReport,
+    /// PISA-T against each same-input Baseline A row (upper-bound `N_CMOS`).
+    pub checks: Vec<WholeBaselineCheck>,
 }
 
 /// One of the 12 beachhead workloads in the scorecard.

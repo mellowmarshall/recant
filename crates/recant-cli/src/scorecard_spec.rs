@@ -35,14 +35,52 @@ pub(crate) struct KernelSpec {
     pub(crate) whole_baseline_row: Option<&'static str>,
 }
 
+/// A read-only slice entry lifted whole at one stated capacity and profiled
+/// on Baseline A's exact inputs (#704).
+pub(crate) struct EntrySlice {
+    /// The slice's pointer parameter in the IR (e.g. `data.0`).
+    pub(crate) param: &'static str,
+    /// The exact inputs the Baseline A firmware feeds this entry, in order.
+    /// The capacity is the longest of them: a shorter input fills the slice
+    /// with zero words past its length, which the program never reads.
+    pub(crate) inputs: &'static [&'static [u8]],
+    /// The native entry's result on each input, in order; every profiled
+    /// run (R-MIR and PISA-T) must return it.
+    pub(crate) outputs: &'static [u32],
+    /// Baseline A rows over the same inputs that PISA-T is checked against.
+    /// The first is the same algorithm (its `retired` count bounds the
+    /// entry's own `N_CMOS` from above: it adds harness work); later rows
+    /// are other CMOS programs of the same function on the same inputs.
+    pub(crate) whole_baseline_rows: &'static [&'static str],
+}
+
+impl EntrySlice {
+    /// The stated slice capacity: the longest Baseline A input.
+    pub(crate) fn capacity(&self) -> u32 {
+        self.inputs.iter().map(|i| i.len()).max().unwrap_or(0) as u32
+    }
+}
+
 /// Static specification of one beachhead workload.
 pub(crate) struct WorkloadSpec {
     pub(crate) name: &'static str,
     pub(crate) domain: &'static str,
     pub(crate) baseline_rows: &'static [(&'static str, bool)],
     pub(crate) entry: EntryTarget,
+    /// When set, the entry is lifted at a slice capacity and profiled whole.
+    pub(crate) entry_slice: Option<EntrySlice>,
     pub(crate) kernels: &'static [KernelSpec],
 }
+
+/// The inputs Baseline A's `crc32` and `crc32_table` workloads checksum
+/// (`crates/recant-baseline/firmware/src/suite/checksum.rs`, `CRC32`; a
+/// test pins the two copies equal).
+pub(crate) const BASELINE_A_CRC32_INPUTS: [&[u8]; 2] =
+    [b"123456789", b"The quick brown fox jumps over the lazy dog"];
+
+/// `crc32::checksum` of each [`BASELINE_A_CRC32_INPUTS`] item (a test pins
+/// them to the native function).
+pub(crate) const BASELINE_A_CRC32_OUTPUTS: [u32; 2] = [0xCBF4_3926, 0x414F_A339];
 
 /// Single-source target for `pid::PidQ15::step` shared by the workload entry
 /// and its profiled kernel row.
@@ -62,6 +100,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("aes128", false)],
         entry: EntryTarget::Path("recant_workloads::aes128::encrypt_block"),
+        entry_slice: None,
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::aes128::sub_bytes_table"),
@@ -82,6 +121,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("chacha20", false)],
         entry: EntryTarget::Path("recant_workloads::chacha20::encrypt"),
+        entry_slice: None,
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::chacha20::rounds"),
@@ -98,6 +138,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("sha256", false)],
         entry: EntryTarget::Path("recant_workloads::sha256::compress"),
+        entry_slice: None,
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::sha256::round"),
@@ -114,6 +155,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("poly1305", false)],
         entry: EntryTarget::Path("recant_workloads::poly1305::mac"),
+        entry_slice: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::poly1305::carry"),
             whole_baseline_row: None,
@@ -124,6 +166,12 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("crc32", false), ("crc32_table", true)],
         entry: EntryTarget::Path("recant_workloads::crc32::checksum"),
+        entry_slice: Some(EntrySlice {
+            param: "data.0",
+            inputs: &BASELINE_A_CRC32_INPUTS,
+            outputs: &BASELINE_A_CRC32_OUTPUTS,
+            whole_baseline_rows: &["crc32", "crc32_table"],
+        }),
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::crc32::update_block"),
@@ -148,6 +196,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("fir", false)],
         entry: EntryTarget::Path("recant_workloads::fir::filter"),
+        entry_slice: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::fir::round_sat_q15"),
             whole_baseline_row: None,
@@ -158,6 +207,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("iir", false)],
         entry: EntryTarget::Path("recant_workloads::iir::filter_q14"),
+        entry_slice: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::iir::round_sat_q14"),
             whole_baseline_row: None,
@@ -168,6 +218,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("fft", false)],
         entry: EntryTarget::Path("recant_workloads::fft::fft_q15"),
+        entry_slice: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::fft::quarter_cos_q15"),
             whole_baseline_row: None,
@@ -178,6 +229,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("xcorr", false)],
         entry: EntryTarget::Path("recant_workloads::xcorr::direct"),
+        entry_slice: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::xcorr::fft_len"),
             whole_baseline_row: None,
@@ -188,6 +240,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("wavelet_d4", false), ("wavelet_haar", false)],
         entry: EntryTarget::Path("recant_workloads::wavelet::d4_forward_int"),
+        entry_slice: None,
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::wavelet::haar_step_int"),
@@ -213,6 +266,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
             "6EkfQ16",
             "7predict",
         ),
+        entry_slice: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::q16::wrap_angle"),
             whole_baseline_row: None,
@@ -223,6 +277,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Control",
         baseline_rows: &[("pid", false)],
         entry: PID_STEP_TARGET,
+        entry_slice: None,
         kernels: &[
             KernelSpec {
                 target: PID_STEP_TARGET,

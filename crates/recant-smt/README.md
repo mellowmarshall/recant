@@ -4550,7 +4550,8 @@ proves; this was a gap of RV32IM only.
 Slice of #51 (an item of #525). RV32IM keeps the 16-trip loop of
 `huffman::count_lengths` that x86-64 unrolls. The lifter folds it before
 its memory reading (recant-lift `trip_fold`); the checker folds it by its
-own code before its own (`llvm_trip_fold`, 395 code lines, trusted).
+own code before its own (`llvm_trip_fold` and `llvm_trip_fold_eval`,
+397 code lines, trusted).
 
 - **Why on the text.** The checker's unrolling (`llvm_unroll`) works on
   the read function, after `llvm_mem` has made the loads of `%lengths`

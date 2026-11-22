@@ -18,6 +18,7 @@ pub mod cert;
 pub mod cert_cache;
 pub mod cert_cache_audit;
 pub mod cert_cache_entry;
+mod cert_decide;
 pub mod cert_lift;
 pub mod cert_lock;
 pub mod cert_lock_compare;

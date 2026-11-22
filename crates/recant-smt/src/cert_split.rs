@@ -170,9 +170,9 @@ pub fn prove_in(
 ) -> Result<Verdict, String> {
     let parts =
         each_claim(cert).ok_or_else(|| format!("{}: not one check per claim", cert.name))?;
-    // the lemmas first, all of them (`crate::cert::lemmas`): one not
+    // the lemmas first, all of them (`crate::cert_decide::lemmas`): one not
     // proved leaves the claim undecided; then each claim without them
-    let (time, spent) = match crate::cert::lemmas(z3, cache, cert, rlimit)? {
+    let (time, spent) = match crate::cert_decide::lemmas(z3, cache, cert, rlimit)? {
         Ok(spent) => spent,
         Err(not_proved) => {
             crate::cert_lock_record::row_parts(
@@ -515,7 +515,7 @@ pub fn prove_by_cases_first_in(
 ) -> Result<(Verdict, Vec<Verdict>), String> {
     let parts = Parts::by_cases(cert, terms)
         .ok_or_else(|| format!("{}: not a claim by parts", cert.name))?;
-    let (time, spent) = match crate::cert::lemmas(z3, cache, cert, rlimit)? {
+    let (time, spent) = match crate::cert_decide::lemmas(z3, cache, cert, rlimit)? {
         Ok(spent) => spent,
         Err(not_proved) => {
             crate::cert_lock_record::row_parts(
@@ -538,7 +538,7 @@ pub fn prove_by_cases_first_in(
         v
     };
     let frame = crate::cert_lock_record::Frame::open(z3);
-    let v0 = trim(crate::cert::prove_once(
+    let v0 = trim(crate::cert_decide::prove_once(
         z3,
         cache,
         &parts.premises(),

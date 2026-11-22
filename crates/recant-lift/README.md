@@ -1268,7 +1268,7 @@ samesign ult %spec.select7, 16)`, a load of `lengths[%iter]` and a
 read-modify-write of `counts` at a run-time index. The memory reading
 refused the counter's index (bounded by nothing) before any loop rule ran.
 
-- **The fold** (`trip_fold`, 430 code lines). Before `memory` reads the
+- **The fold** (`trip_fold` and `trip_fold_eval`, 438 code lines). Before `memory` reads the
   function, a function of exactly three blocks — the entry block holding
   only `br label %L`, a block `L` that branches to itself and holds a
   `store`, and the exit block holding only a `ret` — whose loop control

@@ -2,6 +2,7 @@
 
 use crate::analyze::Tier;
 use crate::profile::Class;
+use crate::scorecard_opt::KernelOpt;
 use recant_energy::{Estimate, EtaBreakeven, Params};
 
 /// Options controlling how [`crate::scorecard::build`] collects scorecard data.
@@ -11,6 +12,9 @@ pub struct ScorecardOpts {
     /// kernels via `recant_baseline::kernel::count` (requires Icarus Verilog
     /// under `RECANT_TOOLS` / `config/tools-dir`).
     pub measure_rv32: bool,
+    /// Also run each lifted kernel under `--lift F --opt` and report its
+    /// optimized figures only when Z3 proves them (`crate::scorecard_opt`).
+    pub opt: bool,
 }
 
 /// One measured/sampled CMOS Baseline A row.
@@ -105,6 +109,8 @@ pub struct KernelReport {
     pub pisa: LevelReport,
     /// Optional whole-workload Baseline A upper-bound `N_CMOS` sanity check.
     pub whole_baseline_check: Option<WholeBaselineCheck>,
+    /// The `--opt` verdict and certified figures; `None` without `--opt`.
+    pub opt: Option<KernelOpt>,
 }
 
 /// Top-level entry lift status for one beachhead workload.
@@ -162,6 +168,8 @@ pub struct Scorecard {
     pub params_file: String,
     /// Whether kernel-level `--cmos-rv32` measurement was enabled.
     pub measured_rv32: bool,
+    /// Whether `--opt` was run (`crate::scorecard_opt`).
+    pub opt: bool,
     /// All 12 beachhead workload reports.
     pub workloads: Vec<WorkloadReport>,
 }

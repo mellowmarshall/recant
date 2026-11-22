@@ -6,6 +6,17 @@ use crate::Unit::*;
 pub(super) const ENTRIES: &[Entry] = &[
     // Tier 1
     (
+        "crc32_checksum_rv32im_at_cap_43_runs_like_native_and_refuses_near_misses",
+        &[
+            (Emu, 190_000),
+            (Interp, 16_000),
+            (Compile, 47_000),
+            (Lift, 3_400),
+            (LiftIr, 24_000),
+            (SmtIr, 24_000),
+        ],
+    ),
+    (
         "isqrt_newton_states_its_levels_and_its_facts_are_built",
         &[
             (Query, 270_000),

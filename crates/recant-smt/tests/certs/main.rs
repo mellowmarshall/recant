@@ -34,6 +34,7 @@ mod clauses;
 mod constant;
 mod consume;
 mod costing;
+mod crc32_rv32;
 mod egraph;
 mod egraph_certs;
 mod encoder;

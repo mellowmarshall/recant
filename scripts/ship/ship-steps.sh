@@ -97,7 +97,7 @@ ci() (
   # Each timeout is a hang guard, not the tier's bound: the tiers are bounded
   # by their tests' declared work budgets (recant_meter::budgets, checked in
   # Tier 1; scripts/ship/tiers.md, Work budgets), the same on every host.
-  # §15: at most 5 times the tier's wall-time target (60 s and 3 min).
+  # §15: at most 5 times the tier's wall-time target (60 s, 3 min, and 5 min).
   (
     t1=0
     runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$track_workers" --test-threads "$track_threads" >"$tier1_log" 2>&1 || t1=$?

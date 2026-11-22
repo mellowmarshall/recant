@@ -11,7 +11,8 @@ use recant_spice::bank_cosim::{Split, timing};
 use recant_spice::bank_cosim_jobs::cond_deck;
 use recant_spice::bank_cosim_wire as wire;
 use recant_spice::bank_even::{EVENS, with_traps};
-use recant_spice::bank_slow_run::{self as sr, CASES, Plant};
+use recant_spice::bank_slow_run::{CASES, Plant};
+use recant_spice::bank_slow_segment as sg;
 use recant_spice::bank_trap_cap::{
     BEOL_MOM_F_PER_M2, BIAS_12_PCT, CONTACT_OHM_FIN, CapAct, CapBank, CapCode, CapTrim,
     DEFAULT_BANK, PREBIAS_PPM, SwitchUnit, act_series_r, pick_code,
@@ -389,10 +390,10 @@ fn a_refit_card_moves_the_slow_segment_key() {
         tau: 1e-11,
     };
     let (dir, c) = (Path::new("store"), &CASES[2]);
-    let at = |card: &str| sr::card_stored(&p, c, "deck\n", card, dir);
+    let at = |card: &str| sg::card_stored(&p, c, "deck\n", card, dir);
     let old = dir.join(format!(
         "{}.txt",
-        sr::key(c.name, "deck\n", sr::STEPS, 25.0)
+        sg::key(c.name, "deck\n", sg::STEPS, 25.0)
     ));
     // a refit changes a number in the card; neither card gives the old key
     assert_ne!(at(&sample_card(1.80)), at(&sample_card(1.81)));

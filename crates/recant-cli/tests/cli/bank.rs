@@ -10,7 +10,8 @@ use crate::support::Temp;
 use recant_cli::profile::{Class, profile};
 use recant_cli::profile_trace::record;
 use recant_spice::bank::PICKS;
-use recant_spice::bank_lock::{BALLAST, SUSTAINER, Sustainer};
+use recant_spice::bank_lock::{SUSTAINER, Sustainer};
+use recant_spice::bank_lock_ballast::BALLAST;
 use recant_spice::bank_report::{Case, case};
 use recant_spice::bank_trace::{End, Stage, loads};
 

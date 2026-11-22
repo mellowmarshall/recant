@@ -16,7 +16,8 @@ use recant_spice::bank_margin::{self as bm, Error, RAMPS};
 use recant_spice::bank_relock::Law;
 use recant_spice::bank_settle::Schedule;
 use recant_spice::bank_slow::{SLOW, STROBES, Slow};
-use recant_spice::bank_slow_run::{self as sr, CASES, Plant, SEGMENT};
+use recant_spice::bank_slow_run::{self as sr, CASES, Plant};
+use recant_spice::bank_slow_segment::{self as sg, SEGMENT};
 use recant_spice::bank_split as bsp;
 use recant_spice::bank_trap_cap::{self as tc, CONTACT_OHM_FIN, DEFAULT_BANK, switch_key};
 use recant_spice::bank_trap_cap_run::{corner_card, segment_key};
@@ -144,11 +145,11 @@ fn keys(dir: &Path, tag: &str, tools: &Tools, cond: Cond) -> Vec<String> {
         tr::card_key_with("deck\n", &tr::stored_card(&r).unwrap(), 0.0, cond.temp),
         tr::card_key("deck\n", tools, 0.0, cond.temp).unwrap(),
         taps_key(tools, cond, "random", "deck\n").unwrap(),
-        sr::card_stored(
+        sg::card_stored(
             &p,
             &CASES[2],
             "deck\n",
-            &sr::stored_card(&p).unwrap(),
+            &sg::stored_card(&p).unwrap(),
             Path::new("store"),
         )
         .display()
@@ -263,11 +264,11 @@ fn slow_loop_switch_and_feol_call_sites_replay_matching_keys_and_refuse_moved_ca
     };
     let seg_deck = cdeck::deck("Vph3 ph3 0 0\n", &plant_shifted, &t_pick, &[rail]).unwrap();
     let pa = plant_of(&tl_a, 25.0, &d, &t_pick);
-    let seg_path = sr::card_stored(
+    let seg_path = sg::card_stored(
         &pa,
         &CASES[0],
         &seg_deck,
-        &sr::stored_card(&pa).unwrap(),
+        &sg::stored_card(&pa).unwrap(),
         &store,
     );
     let c_line = format!(

@@ -10,6 +10,7 @@ use crate::analyze::Tier;
 use crate::profile::{CLASSES, Class};
 use crate::profile_energy::{gate, word};
 use crate::scorecard_entry_md as entry_md;
+use crate::scorecard_opt_md as opt_md;
 use crate::scorecard_types::{CmosStatus, LevelReport, Profitability, Scorecard};
 use recant_energy::{Breakeven, EtaBreakeven, Params, Range, Tag, Value};
 use recant_syntax::render::string;
@@ -256,6 +257,7 @@ pub fn markdown(sc: &Scorecard) -> String {
     }
 
     o += &entry_md::whole_section(sc, hi_eta);
+    o += &opt_md::section(sc);
 
     // Section 3: Kernel-level profitability (ONLY where measured RV32IM N_CMOS exists)
     o += &format!(
@@ -448,13 +450,14 @@ pub fn json(sc: &Scorecard) -> String {
                         },
                     );
                     format!(
-                        "{{\"func\":{},\"memory_backed\":{},\"cmos\":{},\"erasure_sites\":{},\"rmir\":{},\"pisa\":{},\"whole_baseline_check\":{whole_chk}}}",
+                        "{{\"func\":{},\"memory_backed\":{},\"cmos\":{},\"erasure_sites\":{},\"rmir\":{},\"pisa\":{},\"whole_baseline_check\":{whole_chk}{}}}",
                         string(&k.func),
                         k.memory_backed,
                         cmos_json(&k.cmos),
                         k.erasure_sites,
                         level_json(&k.rmir),
-                        level_json(&k.pisa)
+                        level_json(&k.pisa),
+                        opt_md::kernel_field(sc, k)
                     )
                 })
                 .collect();
@@ -469,7 +472,7 @@ pub fn json(sc: &Scorecard) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"inputs\":{},\"gate\":{},\"omitted\":{},\"params\":{},\"measured_rv32\":{},\"workloads\":[{}]}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"inputs\":{},\"gate\":{},\"omitted\":{},\"params\":{},\"measured_rv32\":{}{},\"workloads\":[{}]}}\n",
         string(SCHEMA),
         string(word(p)),
         string(&p.calibration.name),
@@ -478,6 +481,7 @@ pub fn json(sc: &Scorecard) -> String {
         p.omitted.as_deref().map_or("null".to_string(), string),
         string(&sc.params_file),
         sc.measured_rv32,
+        opt_md::top_field(sc),
         wls.join(",")
     )
 }

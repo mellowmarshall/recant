@@ -1,8 +1,10 @@
 //! `recant-scorecard` (#52): reproducible Beachhead Crypto & DSP
 //! profitability scorecard covering all 12 beachhead workloads.
+//! `--opt` adds each kernel's optimized figures, shown only when Z3 proves
+//! them (`recant_cli::scorecard_opt`, #714).
 //!
 //! Usage:
-//!   recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--json] [--out FILE]
+//!   recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--opt] [--json] [--out FILE]
 
 use recant_cli::scorecard;
 use recant_cli::scorecard_md;
@@ -11,8 +13,7 @@ use recant_energy::{DEFAULT_PATH, default_set, parse};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str =
-    "usage: recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--json] [--out FILE]";
+const USAGE: &str = "usage: recant-scorecard [--ir FILE.ll] [--params FILE] [--cmos-rv32] [--opt] [--json] [--out FILE]";
 
 fn run(args: &[String]) -> Result<(), String> {
     let mut ir: Option<PathBuf> = None;
@@ -20,6 +21,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut out_path: Option<PathBuf> = None;
     let mut as_json = false;
     let mut measure_rv32 = false;
+    let mut opt = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -34,6 +36,10 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             "--cmos-rv32" => {
                 measure_rv32 = true;
+                i += 1;
+            }
+            "--opt" => {
+                opt = true;
                 i += 1;
             }
             "--ir" => {
@@ -63,7 +69,7 @@ fn run(args: &[String]) -> Result<(), String> {
         None => (default_set(), DEFAULT_PATH.to_string()),
     };
 
-    let opts = ScorecardOpts { measure_rv32 };
+    let opts = ScorecardOpts { measure_rv32, opt };
     let sc = scorecard::build(Path::new("."), ir.as_deref(), &params, &params_label, &opts)?;
     let rendered = if as_json {
         scorecard_md::json(&sc)

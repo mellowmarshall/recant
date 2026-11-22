@@ -3,9 +3,10 @@
 //! preserves `UNCALIBRATED / gate open` and `[I]` tags, refuses to fabricate
 //! kernel `N_CMOS` when unmeasured, refuses `--ir` combined with `--cmos-rv32`,
 //! and (opt-in with Icarus Verilog) measures real PicoRV32 RV32IM `N_CMOS` via
-//! `--cmos-rv32`.
+//! `--cmos-rv32`, and (opt-in with Z3) reports `--opt` figures only when Z3
+//! proves them (#714).
 
-use crate::support::{Temp, recant_scorecard_in};
+use crate::support::{Temp, no_tools, recant_scorecard_in};
 use crate::tiers::root;
 use recant_cli::scorecard::emit_workloads_ir;
 use std::path::PathBuf;
@@ -256,4 +257,133 @@ fn beachhead_scorecard_measures_kernel_cmos_on_picorv32() {
     }
     // Helper-calling kernels (e.g. q16::wrap_angle -> __divdi3) honestly report unavailable
     assert!(json.contains("\"status\":\"unavailable\""), "{json}");
+}
+
+/// Run `recant-scorecard` in `dir` with `args`, and with `RECANT_TOOLS` set
+/// to `tools` when given (inherited otherwise).
+fn scorecard_with_tools(
+    dir: &std::path::Path,
+    args: &[&str],
+    tools: Option<&std::path::Path>,
+) -> String {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_recant-scorecard"));
+    c.args(args).current_dir(dir);
+    if let Some(t) = tools {
+        c.env("RECANT_TOOLS", t);
+    }
+    let out = c.output().expect("runs recant-scorecard");
+    assert!(
+        out.status.success(),
+        "recant-scorecard {args:?} failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("utf-8 output")
+}
+
+/// The JSON object text of kernel `func` (up to the next kernel).
+fn kernel_json<'a>(json: &'a str, func: &str) -> &'a str {
+    let needle = format!("\"func\":\"recant_workloads::{func}\"");
+    let pos = json
+        .find(&needle)
+        .unwrap_or_else(|| panic!("missing {func}"));
+    let rest = &json[pos + needle.len()..];
+    let end = rest.find("\"func\":").unwrap_or(rest.len());
+    &json[pos..pos + needle.len() + end]
+}
+
+/// The first `"pisa":{"steps":N` in `text`.
+fn pisa_steps(text: &str) -> u64 {
+    let key = "\"pisa\":{\"steps\":";
+    let at = text.find(key).expect("pisa steps") + key.len();
+    let digits: String = text[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().expect("a step count")
+}
+
+/// `--opt` with the pinned Z3 proves the optimized pure kernels and the
+/// #705 memory kernels and shows their fewer PISA-T steps; with `--opt`
+/// and no Z3 every verdict is NOT certified and no optimized figure is shown.
+#[test]
+#[ignore = "needs Z3 (scripts/smt/setup.sh): recant-scorecard --opt proves pure and memory kernels, and shows no optimized figure without Z3"]
+fn with_the_solver_scorecard_opt_shows_only_proved_figures() {
+    let repo = root();
+    let ir_path = shared_ir("scorecard-opt-tier3");
+    let ir = ir_path.to_str().expect("UTF-8 IR path");
+    let empty = no_tools();
+    let (json, (bare_json, bare_md)) = std::thread::scope(|s| {
+        let bare = s.spawn(recant_meter::carry(|| {
+            let j = scorecard_with_tools(&repo, &["--opt", "--json", "--ir", ir], Some(&empty));
+            let m = scorecard_with_tools(&repo, &["--opt", "--ir", ir], Some(&empty));
+            (j, m)
+        }));
+        let json = scorecard_with_tools(&repo, &["--opt", "--json", "--ir", ir], None);
+        (json, bare.join().expect("no-Z3 runs"))
+    });
+
+    assert!(json.contains("\"opt\":true"), "{json}");
+    for func in [
+        "crc32::update_byte",
+        "crc32::step",
+        "sha256::schedule_step",
+        "q16::wrap_angle",
+        "wavelet::d4_step1_int",
+        "fir::round_sat_q15",
+        "iir::round_sat_q14",
+        "pid::round_sat",
+        "sha256::round",
+        "poly1305::carry",
+    ] {
+        let k = kernel_json(&json, func);
+        assert!(
+            k.contains("\"opt\":{\"proof\":\"proved\",\"rlimit\":"),
+            "{func}: {k}"
+        );
+        let lifted = pisa_steps(k);
+        let cert = &k[k
+            .find("\"certified\":{")
+            .unwrap_or_else(|| panic!("{func}: {k}"))..];
+        let opt = pisa_steps(cert);
+        println!("{func}: PISA-T {lifted} -> {opt}");
+        assert!(opt < lifted, "{func}: PISA-T {lifted} -> {opt}");
+    }
+    for func in ["sha256::round", "poly1305::carry"] {
+        assert!(
+            kernel_json(&json, func).contains("\"memory_backed\":true"),
+            "{func}"
+        );
+    }
+    // A kernel that holds a loop is refused before the optimizer runs.
+    let sbox = kernel_json(&json, "aes128::sbox");
+    assert!(sbox.contains("\"proof\":\"refused\""), "{sbox}");
+    assert!(sbox.contains("holds a loop"), "{sbox}");
+    // A verdict that is not proved never carries an optimized figure.
+    for name in ["refused", "unchanged", "unproved"] {
+        let tag = format!("\"opt\":{{\"proof\":\"{name}\"");
+        for (at, _) in json.match_indices(&tag) {
+            let rest = &json[at..];
+            let field = rest.find("\"certified\":").expect("a certified field");
+            assert!(
+                rest[field..].starts_with("\"certified\":null}"),
+                "{name}: {}",
+                &rest[..field + 30]
+            );
+        }
+    }
+
+    // `--opt` without Z3: every changed program is NOT certified, none proved.
+    assert!(bare_json.contains("\"opt\":true"), "{bare_json}");
+    assert!(bare_json.contains("\"proof\":\"unproved\""), "{bare_json}");
+    assert!(!bare_json.contains("\"proof\":\"proved\""), "{bare_json}");
+    assert!(!bare_json.contains("\"certified\":{"), "{bare_json}");
+    assert!(bare_md.contains("**Proved**: 0 of "), "{bare_md}");
+    assert!(
+        bare_md.contains("NOT certified (no Z3): omitted"),
+        "{bare_md}"
+    );
+    assert!(
+        bare_md.contains("| crc32 | `crc32::update_byte` | scalar | NOT certified (no Z3): omitted | — | 46 → — | 358 → — | — | — |"),
+        "{bare_md}"
+    );
 }

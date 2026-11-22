@@ -19,11 +19,14 @@
 //!    (`--cmos-rv32`, via `recant_baseline::kernel::count`, `Reference::Measured`).
 //!    When no measured kernel CMOS count is available, profitability fields
 //!    remain `None` (never fabricated from R-MIR forward counts).
+//! 5. With `--opt` only, each kernel's optimized figures, kept ONLY when Z3
+//!    proves the optimized program (`crate::scorecard_opt`, #714).
 
 use crate::analyze;
 use crate::args::{Engine, RunOpts};
 use crate::profile::{CLASSES, Level};
 use crate::scorecard_entry::build_entry;
+use crate::scorecard_opt::kernel_opt;
 use crate::scorecard_spec::{BEACHHEAD, KernelSpec, WorkloadSpec, concise_cmos_reason};
 use crate::scorecard_types::{
     BaselineRow, CmosStatus, KernelReport, LevelReport, Profitability, Scorecard, ScorecardOpts,
@@ -231,6 +234,7 @@ pub(crate) struct BuildCtx<'a> {
     pub(crate) params: &'a Params,
     tools: Option<&'a Tools>,
     built_rlib: Option<&'a kernel::BuiltRlib>,
+    opt: bool,
 }
 
 fn build_workload(spec: &WorkloadSpec, ctx: &BuildCtx<'_>) -> Result<WorkloadReport, String> {
@@ -287,6 +291,10 @@ fn build_workload(spec: &WorkloadSpec, ctx: &BuildCtx<'_>) -> Result<WorkloadRep
             }
             None => None,
         };
+        let opt = match ctx.opt {
+            true => Some(kernel_opt(ctx, &ksym, kdisplay, &lifted, measured_n)?),
+            false => None,
+        };
         kernels.push(KernelReport {
             workload: spec.name.to_string(),
             func: kdisplay.to_string(),
@@ -296,6 +304,7 @@ fn build_workload(spec: &WorkloadSpec, ctx: &BuildCtx<'_>) -> Result<WorkloadRep
             rmir,
             pisa,
             whole_baseline_check,
+            opt,
         });
     }
 
@@ -365,6 +374,7 @@ pub fn build(
         params,
         tools: tools.as_ref(),
         built_rlib: temp.built_rlib.as_ref(),
+        opt: opts.opt,
     };
 
     // Evaluate the 12 independent workloads concurrently, preserving catalog order.
@@ -390,6 +400,7 @@ pub fn build(
         params: params.clone(),
         params_file: params_file.to_string(),
         measured_rv32: opts.measure_rv32,
+        opt: opts.opt,
         workloads,
     })
 }

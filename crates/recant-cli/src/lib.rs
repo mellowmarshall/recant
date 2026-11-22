@@ -34,6 +34,8 @@ pub mod scorecard;
 mod scorecard_entry;
 mod scorecard_entry_md;
 pub mod scorecard_md;
+pub mod scorecard_opt;
+mod scorecard_opt_md;
 mod scorecard_spec;
 pub mod scorecard_types;
 pub mod stages;

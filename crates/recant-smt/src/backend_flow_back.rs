@@ -4,13 +4,14 @@
 //! proved on the encoding's backward steps (R-STEP covers runs, not
 //! stops).
 //!
-//! **Which ends.** A path that lands (BR 0) and starts at a `BNZ` on the
-//! condition register `c` (`cond-jump`, `far-jump`, `far-jump-or`): its
-//! two paths from that `BNZ` land at two places, and each landing is the
-//! end of one path only, so its case (`c` 0, or not 0) covers half the
-//! machines. A pair that starts at a `BRA` (`cond-entry`, `far-entry`)
-//! has both cases at its landing, and the backward form takes it from
-//! every machine ([`crate::sim_jumps::covers`]).
+//! **Which ends.** A path that lands (BR 0) and starts at a `BNZ` on a
+//! branch condition register `c` (`Layout::cond`, or a resident variable
+//! register in a words-only module, #692; `cond-jump`, `far-jump`,
+//! `far-jump-or`): its two paths from that `BNZ` land at two places, and
+//! each landing is the end of one path only, so its case (`c` 0, or not 0)
+//! covers half the machines. A pair that starts at a `BRA` (`cond-entry`,
+//! `far-entry`) has both cases at its landing, and the backward form takes
+//! it from every machine ([`crate::sim_jumps::covers`]).
 //!
 //! **The stop.** Backward, a branch and its come-from swap roles: the
 //! `BNZ` checks BR as a come-from does (`pisa_step`'s `come_from`).
@@ -26,8 +27,8 @@
 //! template's words at their real indices, as the flow lemma
 //! ([`crate::backend_rules::flow_lemma`]).
 //!
-//! The stop is `SAssert`'s: a `TCome` on a `BNZ` on the condition
-//! register, backward ([`crate::backend_machine::matches`]). The backward
+//! The stop is `SAssert`'s: a `TCome` on a `BNZ` on a branch condition
+//! register (`Layout::is_cond_reg`), backward ([`crate::backend_machine::matches`]). The backward
 //! form ([`crate::sim_undo`]) adds it as the outcome of the case no path
 //! ends with, so the end runs no word.
 

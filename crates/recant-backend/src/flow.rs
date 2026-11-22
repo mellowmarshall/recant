@@ -2,25 +2,31 @@
 //! branch/come-from pair for every R-MIR label (crate README, Control
 //! flow).
 //!
-//! The blocks are laid out in their R-MIR order, the `begin` block first. A
+//! The blocks are laid out from the `begin` block in R-MIR order, except that
+//! canonical lowered `if` diamonds defer one arm out-of-line to the end of
+//! the procedure (`then` when `!prefers_negate`, `else` when `prefers_negate`,
+//! #692) so the other arm falls through at both the fork and the join. A
 //! label whose landing block comes right after its jumping block falls
 //! through: it has no instruction. Every other label is a branch at the
 //! jump (`BNZ` or `BRA`, asm label `P_sL`) and a come-from at the landing
 //! (`CBNZ` or `CBRA`, asm label `P_tL`), which share the offset.
 //!
 //! - **A conditional jump** `c -> L1 L2` computes `X` into the condition
-//!   register and branches with `BNZ` on it. `X` is `c` when `L2` falls
-//!   through or neither does (then a `BRA` to `L2` follows), and `!c` when
-//!   `L1` falls through. Each of the two landings is a `CBRA` (none when
-//!   the label falls through), then the inverse of `X`'s code, which clears
-//!   the register: on the `BNZ` path it holds `X`, on the other path `X` is
-//!   0. Run backward, the landing recomputes `X` and the `BNZ` is the
+//!   register (or tests a resident variable's register directly in a
+//!   words-only module when `X` matches a `direct_var` form, omitting the
+//!   compute/clear code, #692) and branches with `BNZ` on it. `X` is `c` when
+//!   `L2` falls through or neither does (then a `BRA` to `L2` follows), and
+//!   `!c` when `L1` falls through. Each of the two landings is a `CBRA` (none
+//!   when the label falls through), then the inverse of `X`'s code, which
+//!   clears the register: on the `BNZ` path it holds `X`, on the other path
+//!   `X` is 0. Run backward, the landing recomputes `X` and the `BNZ` is the
 //!   come-from that checks it: a nonzero `X` must come with BR set, a zero
 //!   one with BR = 0, else `TCome`. That is the inverse program's entry
 //!   assertion.
 //! - **A conditional entry** `L1 L2 <- c` is a `CBNZ` on the condition
-//!   register, which both jumps to it computed: `X` is nonzero exactly when
-//!   control comes by the jumping label (`X` is `c` when that label is
+//!   register (or directly on a resident variable's register in a words-only
+//!   module, #692), which both jumps to it computed: `X` is nonzero exactly
+//!   when control comes by the jumping label (`X` is `c` when that label is
 //!   `L1`, `!c` when it is `L2`). The other label falls through; when
 //!   neither does, `L2` lands on a `CBRA` just before the `CBNZ`, which
 //!   nothing falls into. After the `CBNZ`, the inverse of `X`'s code
@@ -138,18 +144,26 @@ impl Graph {
 }
 
 /// Whether `e` is cheaper to evaluate negated (`!e` cancels an outer `!` or
-/// `==`, e.g. `!(v == 0)` is a direct branch on `v`), so keeping `then`
-/// inline (`negate = true`) is preferred over deferring `then` out-of-line.
+/// `==`, e.g. `!v` and `v == 0` branch directly on `v` when `negate = true`,
+/// whereas `!!v` and `!(v == 0)` branch directly on `v` when `negate = false`),
+/// so keeping `then` inline and deferring `else` out-of-line (`negate = true`
+/// at both the fork and the join) is preferred over deferring `then`
+/// (`negate = false` at both sides).
 pub(crate) fn prefers_negate(e: &Expr) -> bool {
-    matches!(e, Expr::Not(_) | Expr::Bin(BinOp::Eq, ..))
+    match e {
+        Expr::Bin(BinOp::Eq, ..) => true,
+        Expr::Not(inner) => !matches!(inner.as_ref(), Expr::Not(_) | Expr::Bin(BinOp::Eq, ..)),
+        _ => false,
+    }
 }
 
 /// The R-MIR index of each block of `p` in emission order: the `begin`
 /// block first, then the others in R-MIR order, except that canonical lowered
-/// `if` diamonds (forward or inverted) whose condition does not prefer
-/// negation defer their `then` arm out-of-line to the end of the procedure so
-/// the `else` arm falls through (`negate = false`, #692). The call sites of a
-/// target are numbered in this order ([`Target::site`]).
+/// `if` diamonds (forward or inverted) defer one arm out-of-line to the end of
+/// the procedure (`then` when `!prefers_negate`, so `else` falls through with
+/// `negate = false`; `else` when `prefers_negate`, so `then` falls through
+/// with `negate = true`, #692). The call sites of a target are numbered in
+/// this order ([`Target::site`]).
 pub fn emission_order(p: &Proc) -> Vec<usize> {
     let begin = p
         .blocks
@@ -168,9 +182,10 @@ pub fn emission_order(p: &Proc) -> Vec<usize> {
     out
 }
 
-/// Lay out `slice` of block indices into `out`, deferring canonical `if`
-/// `then` arms to `deferred` when `!prefers_negate` (preserving `slice[0]`
-/// first and `slice[len - 1]` last in `out`).
+/// Lay out `slice` of block indices into `out`, deferring one arm of each
+/// canonical `if` diamond to `deferred` (`then` when `!prefers_negate`,
+/// `else` when `prefers_negate`, preserving `slice[0]` first and
+/// `slice[len - 1]` last in `out`).
 fn order_slice<'a>(
     blocks: &[Arc<Block>],
     slice: &'a [usize],
@@ -190,8 +205,7 @@ fn order_slice<'a>(
             && i + 1 < slice.len()
         {
             // Forward lowered `if`: [b, then..., else..., join].
-            if !prefers_negate(&f.cond)
-                && is_jump(slice[i + 1], f.labels[0])
+            if is_jump(slice[i + 1], f.labels[0])
                 && let Some(e_off) = slice[i + 2..].iter().position(|&k| is_jump(k, f.labels[1]))
             {
                 let e_pos = i + 2 + e_off;
@@ -208,8 +222,14 @@ fn order_slice<'a>(
                     if let Link::Fork(g) = &blocks[slice[j_pos]].head
                         && tail_jump(slice[j_pos - 1], g.labels[1])
                     {
-                        deferred.push_back(&slice[i + 1..e_pos]);
-                        i = e_pos;
+                        if prefers_negate(&f.cond) {
+                            order_slice(blocks, &slice[i + 1..e_pos], out, deferred);
+                            deferred.push_back(&slice[e_pos..j_pos]);
+                            i = j_pos;
+                        } else {
+                            deferred.push_back(&slice[i + 1..e_pos]);
+                            i = e_pos;
+                        }
                         continue;
                     }
                 }
@@ -224,7 +244,6 @@ fn order_slice<'a>(
                         &blocks[k].head,
                         Link::Fork(g)
                             if g.region == Region::If
-                                && !prefers_negate(&g.cond)
                                 && tail_jump(slice[t_pos - 1], g.labels[1])
                     )
                 });
@@ -233,9 +252,14 @@ fn order_slice<'a>(
                     if let Link::Fork(g) = &blocks[slice[j_pos]].head
                         && tail_jump(slice[j_pos - 1], g.labels[0])
                     {
-                        order_slice(blocks, &slice[i + 1..t_pos], out, deferred);
-                        deferred.push_back(&slice[t_pos..j_pos]);
-                        i = j_pos;
+                        if prefers_negate(&g.cond) {
+                            deferred.push_back(&slice[i + 1..t_pos]);
+                            i = t_pos;
+                        } else {
+                            order_slice(blocks, &slice[i + 1..t_pos], out, deferred);
+                            deferred.push_back(&slice[t_pos..j_pos]);
+                            i = j_pos;
+                        }
                         continue;
                     }
                 }

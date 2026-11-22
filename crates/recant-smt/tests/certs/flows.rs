@@ -1027,6 +1027,11 @@ fn direct_resident_branches_simulation_certificates_prove() {
             true,
         ),
         (
+            "direct negated if (out-of-line else)",
+            "x y\nprocedure main\n  if !x then y += 1 else y += 2 fi !x\n".to_string(),
+            true,
+        ),
+        (
             "direct if with sassert",
             "x y\nprocedure main\n  if x then y += 1 else y += 2 fi y\n".to_string(),
             true,
@@ -1034,6 +1039,12 @@ fn direct_resident_branches_simulation_certificates_prove() {
         (
             "direct inverted if",
             "x y\nprocedure f\n  if x then y += 1 else y += 2 fi x\nprocedure main\n  uncall f\n"
+                .to_string(),
+            true,
+        ),
+        (
+            "direct inverted negated if",
+            "x y\nprocedure f\n  if x == 0 then y += 1 else y += 2 fi x == 0\nprocedure main\n  uncall f\n"
                 .to_string(),
             true,
         ),

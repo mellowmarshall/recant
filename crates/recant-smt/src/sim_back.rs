@@ -145,7 +145,7 @@ impl Query<'_> {
             place: Place {
                 homes: &self.rel.homes,
                 frame: self.frame,
-                cond: self.cond,
+                cond: self.layout.cond().bits(),
                 flags: self.msize.is_some(),
                 stops: false,
             },
@@ -163,8 +163,9 @@ impl Query<'_> {
             exchs_run: 0,
             mem: self.img.mem,
         };
-        let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
-            .map_err(BackendError::Pisa)?;
+        let back =
+            pisa::run_hooked_ranked(w, self.img, &self.ranks, Dir::Backward, starts, &mut hook)
+                .map_err(BackendError::Pisa)?;
         let ran = [
             hook.fell_back,
             hook.paths_run,

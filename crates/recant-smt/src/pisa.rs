@@ -261,27 +261,36 @@ struct Path {
 }
 
 /// Reverse-postorder ranks of `prog`'s static control-flow graph: in an
-/// acyclic diamond whose `then` arm was emitted out-of-line (#692), both arms
-/// get ranks strictly between the fork and the join, so forward (smallest
-/// rank) and backward (largest rank) execution merge diamond paths at the
-/// join/fork before continuing.
-fn topo_ranks(prog: &[u32]) -> Vec<u32> {
-    use recant_emu::encoding::decode as emu_decode;
-    use recant_emu::isa::Instr as EmuInstr;
+/// acyclic diamond whose deferred arm was emitted out-of-line (#692), both
+/// arms get ranks strictly between the fork and the join, so forward
+/// (smallest rank) and backward (largest rank) execution merge diamond paths
+/// at the join/fork before continuing.
+///
+/// Decoded via `crate::pisa_decode::decode` (from `spec/isa/isa.bend`).
+/// No fall-through edge is added into an `ICbra` (which always traps with
+/// `TCome` when `BR == 0`), avoiding a false edge from a procedure's exit
+/// `SWAPBR` into an adjacent out-of-line arm. Conditional branches push
+/// `[next, jump]` onto the LIFO stack so the taken arm is explored first.
+pub(crate) fn topo_ranks(prog: &[u32]) -> Vec<u32> {
     let n = prog.len();
+    let decoded: Vec<Option<Decoded>> = prog.iter().map(|&w| decode(w).ok()).collect();
     let succ = |pc: usize| -> [Option<usize>; 2] {
-        let next = (pc + 1 < n).then_some(pc + 1);
+        // Fall-through cannot legally enter an unconditional `CBRA` (`BR == 0` traps `TCome`).
+        let next = (pc + 1 < n && decoded[pc + 1].as_ref().is_none_or(|d| d.name != "ICbra"))
+            .then_some(pc + 1);
         let jump = |off: i32| {
             let t = pc.wrapping_add_signed(off as isize);
             (t < n).then_some(t)
         };
+        let sext16 = |bits: u32| (bits as i16) as i32;
         let sext26 = |bits: u32| ((bits << 6) as i32) >> 6;
-        match emu_decode(prog[pc]) {
-            EmuInstr::Halt | EmuInstr::Illegal => [None, None],
-            EmuInstr::Bra { off } => [jump(sext26(off.bits())), None],
-            EmuInstr::Bnz { off, .. } | EmuInstr::Bgtz { off, .. } => {
-                [next, jump(i32::from(off as i16))]
-            }
+        let Some(d) = &decoded[pc] else {
+            return [None, None];
+        };
+        match d.name {
+            "IHalt" | "IIllegal" => [None, None],
+            "IBra" => [d.field("off").ok().and_then(|o| jump(sext26(o))), None],
+            "IBnz" | "IBgtz" => [next, d.field("off").ok().and_then(|o| jump(sext16(o)))],
             _ => [next, None],
         }
     };
@@ -427,6 +436,19 @@ pub fn run_hooked(
     starts: Vec<(String, Mach)>,
     hook: &mut dyn Hook,
 ) -> Result<Ends, PisaError> {
+    let ranks = topo_ranks(img.prog);
+    run_hooked_ranked(w, img, &ranks, dir, starts, hook)
+}
+
+/// [`run_hooked`] reusing precomputed [`topo_ranks`] for `img.prog`.
+pub(crate) fn run_hooked_ranked(
+    w: &mut Words,
+    img: Image,
+    ranks: &[u32],
+    dir: Dir,
+    starts: Vec<(String, Mach)>,
+    hook: &mut dyn Hook,
+) -> Result<Ends, PisaError> {
     let mut paths: Vec<Path> = Vec::new();
     let mut ends = Ends::default();
     let mut steps = 0;
@@ -440,7 +462,6 @@ pub fn run_hooked(
         let fresh = true;
         add(w, &mut paths, Path { guard, fresh, m });
     }
-    let ranks = topo_ranks(img.prog);
     while !paths.is_empty() {
         steps += 1;
         let bytes = w.s.text().len();
@@ -456,8 +477,8 @@ pub fn run_hooked(
         let first = (0..paths.len())
             .reduce(|i, j| {
                 match earlier(
-                    &position(&paths[j].m, dir, &ranks),
-                    &position(&paths[i].m, dir, &ranks),
+                    &position(&paths[j].m, dir, ranks),
+                    &position(&paths[i].m, dir, ranks),
                     dir,
                 ) {
                     true => j,

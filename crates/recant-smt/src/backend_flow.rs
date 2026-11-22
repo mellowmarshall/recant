@@ -89,7 +89,6 @@ enum End {
 /// The check.
 struct Flows<'a> {
     p: &'a Compiled,
-    memory: bool,
     placed: Vec<(Target, Placed)>,
     /// Each piece by the index it starts at.
     starts: HashMap<u32, (usize, usize)>,
@@ -107,7 +106,6 @@ pub fn check(
 ) -> Result<(usize, BTreeSet<Placed>), String> {
     let mut fl = Flows {
         p,
-        memory: p.uses_memory(),
         placed: Vec::new(),
         starts: HashMap::new(),
         used: BTreeSet::new(),
@@ -161,9 +159,7 @@ impl Flows<'_> {
         for (role, reg) in f.roles.iter().zip(&i.regs) {
             match *role {
                 "c" => {
-                    let ok = *reg == self.p.layout.cond()
-                        || (!self.memory && self.p.layout.is_cond_reg(*reg));
-                    if !ok {
+                    if !self.p.is_cond_reg(*reg) {
                         return Err(format!(
                             "{}: {role} is {reg}, not {}",
                             i.flow,

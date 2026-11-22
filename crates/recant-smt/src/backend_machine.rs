@@ -105,8 +105,15 @@ pub fn burns(p: &Compiled) -> std::collections::BTreeSet<u32> {
 }
 
 /// Is the PISA-T stop `t` of a run in direction `dir` the core stop
-/// `code`? `cond` is the condition register.
-pub fn matches(stubs: &[u32], cond: u32, t: &Stop, dir: Dir, code: Code) -> bool {
+/// `code`? `layout` defines the valid branch condition registers
+/// (`Layout::is_cond_reg`, #692).
+pub fn matches(
+    stubs: &[u32],
+    layout: recant_backend::regs::Layout,
+    t: &Stop,
+    dir: Dir,
+    code: Code,
+) -> bool {
     let at = t.m.next(dir);
     match code {
         Code::Assert => {
@@ -118,7 +125,7 @@ pub fn matches(stubs: &[u32], cond: u32, t: &Stop, dir: Dir, code: Code) -> bool
                 && t.instr.name == check
                 && matches!(
                     t.instr.field("s"),
-                    Ok(s) if s == cond || (t.m.data.is_none() && (1..cond).contains(&s))
+                    Ok(s) if layout.is_cond_reg(recant_emu::isa::Reg::from_bits(s))
                 )
         }
         Code::Mem => t.why == Why::TMem && stubs.contains(&at),
@@ -131,12 +138,12 @@ pub fn matches(stubs: &[u32], cond: u32, t: &Stop, dir: Dir, code: Code) -> bool
 
 /// The claim on a stopped R-MIR run (`stop` its code): for each code, the
 /// PISA-T run stops at one of the traps that stand for it.
-pub fn stopped(p: &Compiled, cond: u32, stops: &[Stop], dir: Dir, stop: &str) -> String {
+pub fn stopped(p: &Compiled, stops: &[Stop], dir: Dir, stop: &str) -> String {
     let stubs: Vec<u32> = p.stubs().into_iter().collect();
     let each = Code::ALL.iter().map(|c| {
         let guards: Vec<String> = stops
             .iter()
-            .filter(|t| matches(&stubs, cond, t, dir, *c))
+            .filter(|t| matches(&stubs, p.layout, t, dir, *c))
             .map(|t| t.guard.clone())
             .collect();
         crate::smtlib::app("=>", &[&eq(stop, &c.lit()), &or(&guards)])
@@ -360,17 +367,18 @@ pub fn at_stop(
 pub fn stops_as(
     s: &mut Script,
     homes: &[Home],
-    (stubs, cond, dir): (&[u32], u32, Dir),
+    (stubs, layout, dir): (&[u32], recant_backend::regs::Layout, Dir),
     stops: &[&Stop],
     (code, snap): (&str, &Snap),
     join: Option<&[u32]>,
 ) -> Result<String, BackendError> {
+    let cond = layout.cond().bits();
     let mut each = Vec::new();
     for c in Code::ALL {
         let own = |t: &&&Stop| c != Code::Assert || join.is_none_or(|j| j.contains(&t.m.next(dir)));
         let holds = stops
             .iter()
-            .filter(|t| matches(stubs, cond, t, dir, c))
+            .filter(|t| matches(stubs, layout, t, dir, c))
             .filter(own)
             .map(|t| Ok(and(&[t.guard.clone(), at_stop(s, homes, cond, t, snap)?])))
             .collect::<Result<Vec<String>, BackendError>>()?;

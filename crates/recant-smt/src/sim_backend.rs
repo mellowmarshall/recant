@@ -508,9 +508,12 @@ fn build(
     s.comment(&format!(
         "recant-smt {kind} certificate (simulation): {name}\nclaim: {what}\nthe first check-sat (every segment can run) must be sat, the second unsat"
     ));
+    let img = image(p)?;
+    let ranks = crate::pisa::topo_ranks(img.prog);
     let mut q = Query {
         mode,
-        img: image(p)?,
+        img,
+        ranks,
         rel,
         frame: p.layout.stack_start(),
         start: p.layout.stack_start(),
@@ -518,7 +521,7 @@ fn build(
         stubs: p.stubs().into_iter().collect(),
         burns: crate::sim_back::burning(rel),
         burn_at: crate::backend_machine::burns(p),
-        cond: p.layout.cond().bits(),
+        layout: p.layout,
         callees: rel
             .codes
             .iter()
@@ -583,12 +586,14 @@ fn build(
 pub(crate) struct Query<'r> {
     pub(crate) mode: Mode,
     pub(crate) img: Image<'r>,
+    /// Precomputed reverse-postorder ranks of `img.prog` (`pisa::topo_ranks`).
+    pub(crate) ranks: Vec<u32>,
     pub(crate) rel: &'r Relation,
     /// The frame's last data word: the stack lies above it.
     pub(crate) frame: u32,
     /// `main`'s stack pointer at its calls (`Layout::stack_start`).
     pub(crate) start: u32,
-    pub(crate) cond: u32,
+    pub(crate) layout: recant_backend::regs::Layout,
     /// The program's memory size, when it uses the memory or park flags
     /// ([`crate::sim_state`]).
     pub(crate) msize: Option<u32>,

@@ -121,11 +121,6 @@ fn halt(p: &Compiled) -> u32 {
     p.load(&vec![0; p.layout.vars()], EmuDir::Backward).pc
 }
 
-/// The condition register, whose `CBNZ` checks an assertion.
-fn cond(p: &Compiled) -> u32 {
-    p.layout.cond().bits()
-}
-
 /// The home of each store variable.
 fn homes(p: &Compiled) -> Vec<Home> {
     (0..p.layout.vars()).map(|i| p.layout.home(i)).collect()
@@ -334,7 +329,7 @@ fn backend_memory(
     ends.extend(clean(p, &m));
     ends.extend(bm::flags(p, &m, &r.parks));
     ends.extend(bm::memory(&m, &r.mem));
-    let stopped = bm::stopped(p, cond(p), &stops, dir, &r.stop);
+    let stopped = bm::stopped(p, &stops, dir, &r.stop);
     let mut claim = vec![implies(&r.ok, &and(&ends)), implies(&not(&r.ok), &stopped)];
     claim.extend(at_sites(&mut w, p, (&stops, dir), &r.sites)?);
     let claim = and(&claim);
@@ -442,7 +437,7 @@ fn backend_back_memory(p: &Compiled, name: &str) -> Result<Certificate, BackendE
     let core = |t: &&Stop| {
         machine::Code::ALL
             .iter()
-            .any(|c| bm::matches(&stubs, cond(p), t, Dir::Forward, *c))
+            .any(|c| bm::matches(&stubs, p.layout, t, Dir::Forward, *c))
     };
     let mut can: Vec<String> = fwd.iter().filter(core).map(|t| t.guard.clone()).collect();
     can.push(merged(&mut w, &halted(p, &fwd)).any);
@@ -502,7 +497,7 @@ fn at_sites(
             "true" => site.when.clone(),
             _ => and(&[none.clone(), site.when.clone()]),
         };
-        let how = (stubs.as_slice(), cond(p), dir);
+        let how = (stubs.as_slice(), p.layout, dir);
         let join = site.join.as_ref().map(|j| bm::come_froms(p, j, dir));
         let join = join.transpose()?;
         let at = (site.code.as_str(), &site.before);

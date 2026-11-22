@@ -240,14 +240,14 @@ fn every_memory_example_runs_as_r_mir_both_ways() {
 fn memory_example_sizes() {
     let want = [
         ("array_reverse.rc", 82, 3),
-        ("burn.rc", 32, 0),
+        ("burn.rc", 26, 0),
         ("call_memory.rc", 62, 3),
         ("call_park.rc", 13, 0),
         ("memory_xor.rc", 13, 0),
         ("park_cross.rc", 3, 0),
         ("park_stops.rc", 3, 0),
         ("park_wake.rc", 6, 0),
-        ("parked_bounds.rc", 57, 1),
+        ("parked_bounds.rc", 51, 1),
     ];
     let mut got = Vec::new();
     for ex in memory_examples() {

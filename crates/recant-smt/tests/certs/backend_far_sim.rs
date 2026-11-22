@@ -14,7 +14,7 @@
 //! statement).
 //!
 //! `recant_backend::compile_far` emits a label in the far form though its
-//! near pair fits, so a far entry (`main_h2`) and a far jump (`main_n1`)
+//! near pair fits, so a far entry (`main_h3`) and a far jump (`main_n1`)
 //! run through both simulation forms in a program of a few hundred
 //! statements.
 
@@ -86,7 +86,7 @@ fn a_long_arm_s_simulation_queries_grow_as_the_arm() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn far_forms_run_through_the_simulation_forms() {
     let cases = [
-        (long_arm(300), "main_s2", "main_h2", "far entry"),
+        (long_arm(300), "main_s3", "main_h3", "far entry"),
         (long_then(300), "main_s1", "main_n1", "far jump"),
     ];
     for (m, s, near, name) in &cases {

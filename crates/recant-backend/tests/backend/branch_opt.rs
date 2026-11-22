@@ -16,6 +16,27 @@ fn build(src: &str, msize: u32) -> (recant_mir::ir::Module, Compiled) {
     (m, compiled)
 }
 
+fn has_instr(asm: &str, needle: &str) -> bool {
+    asm.lines().any(|l| {
+        let body = l.split_once(':').map_or(l, |(_, rest)| rest).trim_start();
+        body.starts_with(needle)
+    })
+}
+
+fn assert_all_cond_steps_empty(c: &Compiled, label: &str) {
+    for s in c
+        .steps
+        .iter()
+        .filter(|s| matches!(s.at, At::Head | At::Tail))
+    {
+        assert!(
+            s.insts.is_empty(),
+            "{label}: expected empty cond step: {s:?}\n{}",
+            c.asm
+        );
+    }
+}
+
 #[test]
 fn out_of_line_if_and_direct_resident_branches_emit_zero_cond_code() {
     // 1. Forward `if x`: `then` arm is deferred out-of-line so `else` falls
@@ -26,12 +47,12 @@ fn out_of_line_if_and_direct_resident_branches_emit_zero_cond_code() {
         0,
     );
     assert!(
-        c.asm.contains("BNZ r1,"),
+        has_instr(&c.asm, "BNZ r1,"),
         "expected direct BNZ r1:\n{}",
         c.asm
     );
     assert!(
-        c.asm.contains("CBNZ r1,"),
+        has_instr(&c.asm, "CBNZ r1,"),
         "expected direct CBNZ r1:\n{}",
         c.asm
     );
@@ -40,13 +61,7 @@ fn out_of_line_if_and_direct_resident_branches_emit_zero_cond_code() {
         "direct branch must not compute into cond:\n{}",
         c.asm
     );
-    for s in c
-        .steps
-        .iter()
-        .filter(|s| matches!(s.at, At::Head | At::Tail))
-    {
-        assert!(s.insts.is_empty(), "expected empty cond step: {s:?}");
-    }
+    assert_all_cond_steps_empty(&c, "forward if x");
     for (x, want_y) in [(0, 2), (1, 1), (7, 1)] {
         let fwd = c.run(c.load(&[x, 0], Dir::Forward), 1000);
         assert_eq!(fwd, Outcome::Done(vec![x, want_y]));
@@ -54,52 +69,91 @@ fn out_of_line_if_and_direct_resident_branches_emit_zero_cond_code() {
         assert_eq!(bwd, Outcome::Done(vec![x, 0]));
     }
 
-    // 2. Inverted `if x` via `uncall`: `inv(then)` is also deferred out-of-line
-    // so both `BNZ` and `CBNZ` in `p0_inv` test `r1` directly.
-    let (_, inv) = build(
-        "x y\nprocedure f\n  if x then y += 1 else y += 2 fi x\nprocedure main\n  uncall f\n",
-        0,
-    );
-    assert!(
-        !inv.asm.contains("SLTUX") && !inv.asm.contains("XORI"),
-        "inverted if should also branch directly on r1:\n{}",
-        inv.asm
-    );
-    assert_eq!(
-        inv.run(inv.load(&[0, 10], Dir::Forward), 1000),
-        Outcome::Done(vec![0, 8])
-    );
-    assert_eq!(
-        inv.run(inv.load(&[3, 10], Dir::Forward), 1000),
-        Outcome::Done(vec![3, 9])
-    );
+    // 2. Inverted `if` via `uncall`: both `!prefers_negate` (`x`) and
+    // `prefers_negate` (`!x`) defer one arm out-of-line so both `BNZ` and
+    // `CBNZ` in `p0_inv` test `r1` directly with zero cond instructions.
+    for (label, cond, want_zero, want_nz) in [("inv x", "x", 8, 9), ("inv !x", "!x", 9, 8)] {
+        let (_, inv) = build(
+            &format!(
+                "x y\nprocedure f\n  if {cond} then y += 1 else y += 2 fi {cond}\nprocedure main\n  uncall f\n"
+            ),
+            0,
+        );
+        assert!(
+            has_instr(&inv.asm, "BNZ r1,") && has_instr(&inv.asm, "CBNZ r1,"),
+            "{label}: expected direct BNZ r1 and CBNZ r1:\n{}",
+            inv.asm
+        );
+        assert!(
+            !inv.asm.contains("SLTUX") && !inv.asm.contains("XORI"),
+            "{label}: inverted if should branch directly on r1:\n{}",
+            inv.asm
+        );
+        assert_all_cond_steps_empty(&inv, label);
+        assert_eq!(
+            inv.run(inv.load(&[0, 10], Dir::Forward), 1000),
+            Outcome::Done(vec![0, want_zero])
+        );
+        assert_eq!(
+            inv.run(inv.load(&[3, 10], Dir::Forward), 1000),
+            Outcome::Done(vec![3, want_nz])
+        );
+    }
 }
 
 #[test]
 fn direct_branches_cover_all_five_forms_and_assertions() {
     let cases = [
-        ("v", "if x then y += 1 else y += 2 fi x"),
-        ("!!v", "if !!x then y += 1 else y += 2 fi !!x"),
+        ("v", "if x then y += 1 else y += 2 fi x", 2, 1),
+        ("!!v", "if !!x then y += 1 else y += 2 fi !!x", 2, 1),
         (
             "!(v == 0)",
             "if !(x == 0) then y += 1 else y += 2 fi !(x == 0)",
+            2,
+            1,
         ),
-        ("!v", "if !x then y += 1 else y += 2 fi !x"),
-        ("v == 0", "if x == 0 then y += 1 else y += 2 fi x == 0"),
+        (
+            "!(0 == v)",
+            "if !(0 == x) then y += 1 else y += 2 fi !(0 == x)",
+            2,
+            1,
+        ),
+        ("!v", "if !x then y += 1 else y += 2 fi !x", 1, 2),
+        (
+            "v == 0",
+            "if x == 0 then y += 1 else y += 2 fi x == 0",
+            1,
+            2,
+        ),
+        (
+            "0 == v",
+            "if 0 == x then y += 1 else y += 2 fi 0 == x",
+            1,
+            2,
+        ),
     ];
-    for (label, body) in cases {
+    for (label, body, want_zero, want_nz) in cases {
         let (_, c) = build(&format!("x y\nprocedure main\n  {body}\n"), 0);
         assert!(
-            c.asm.contains("BNZ r1,"),
+            has_instr(&c.asm, "BNZ r1,"),
             "{label}: expected direct BNZ r1:\n{}",
             c.asm
         );
-        for x in [0u32, 1, 5] {
+        assert!(
+            has_instr(&c.asm, "CBNZ r1,"),
+            "{label}: expected direct CBNZ r1:\n{}",
+            c.asm
+        );
+        assert!(
+            !c.asm.contains("SLTUX") && !c.asm.contains("XORI") && !c.asm.contains("XOR "),
+            "{label}: both fork and join must omit cond compute/clear:\n{}",
+            c.asm
+        );
+        assert_all_cond_steps_empty(&c, label);
+        for (x, want) in [(0u32, want_zero), (1, want_nz), (5, want_nz)] {
             let fwd = c.run(c.load(&[x, 0], Dir::Forward), 1000);
-            let Outcome::Done(end) = fwd else {
-                panic!("{label}({x}): {fwd:?}");
-            };
-            let bwd = c.run(c.load(&end, Dir::Backward), 1000);
+            assert_eq!(fwd, Outcome::Done(vec![x, want]), "{label}({x}) forward");
+            let bwd = c.run(c.load(&[x, want], Dir::Backward), 1000);
             assert_eq!(bwd, Outcome::Done(vec![x, 0]), "{label}({x}) backward");
         }
     }
@@ -111,7 +165,7 @@ fn direct_branches_cover_all_five_forms_and_assertions() {
         "x y\nprocedure main\n  if x then y += 1 else y += 2 fi y\n",
         0,
     );
-    assert!(c.asm.contains("BNZ r1,") && c.asm.contains("CBNZ r2,"));
+    assert!(has_instr(&c.asm, "BNZ r1,") && has_instr(&c.asm, "CBNZ r2,"));
     assert!(matches!(
         c.run(c.load(&[0, 0], Dir::Forward), 1000),
         Outcome::Assert(_)
@@ -193,16 +247,18 @@ fn sizes_recount_falls_back_to_whole_when_polarity_changes_emission_order() {
         let p = recant_syntax::parse(&src).expect("parses");
         lower(&p).expect("lowers")
     };
-    let ma = parse_mod("v0 == 0");
-    let mb = parse_mod("v0");
-    let a = wf::check(&ma).expect("checked");
-    let b = wf::check(&mb).expect("checked");
-    let sizes = Sizes::of(&a).expect("sizes");
-    assert_eq!(
-        sizes.local(b.module(), None).expect_err("order changed"),
-        Whole::Shape
-    );
-    let recounted = sizes.recount(&b, None).expect("recount");
-    let whole = compile(&b).expect("compile").program.machine.prog.len();
-    assert_eq!(recounted.len(), whole);
+    for (from, to) in [("v0 == 0", "v0"), ("!(v0 == 0)", "v0 == 0")] {
+        let ma = parse_mod(from);
+        let mb = parse_mod(to);
+        let a = wf::check(&ma).expect("checked");
+        let b = wf::check(&mb).expect("checked");
+        let sizes = Sizes::of(&a).expect("sizes");
+        assert_eq!(
+            sizes.local(b.module(), None).expect_err("order changed"),
+            Whole::Shape
+        );
+        let recounted = sizes.recount(&b, None).expect("recount");
+        let whole = compile(&b).expect("compile").program.machine.prog.len();
+        assert_eq!(recounted.len(), whole);
+    }
 }

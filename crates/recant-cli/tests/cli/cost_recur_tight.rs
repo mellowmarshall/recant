@@ -258,11 +258,11 @@ fn a_budget_is_first_passed_in_the_chain_s_order() {
 }
 
 /// The PISA-T worst case has the same form. At PISA-T the self call's
-/// path has 10 adder instructions (the core's `Class::Add`; #692 drops 2
-/// `SLTUX` on the direct `if n == 0` branch), so base cases of 20 and 24
-/// updates are the heaviest paths (26 and 30 adds: the procedure's own
-/// code adds 6); they run once, so the two worst cases differ by 4 adds
-/// once, not 4 · 2^32.
+/// path has 8 adder instructions (the core's `Class::Add`; #692 drops 4
+/// `SLTUX`/negation adds on both sides of the direct `if n == 0` branch),
+/// so base cases of 20 and 24 updates are the heaviest paths (24 and 28
+/// adds: the procedure's own code adds 4); they run once, so the two worst
+/// cases differ by 4 adds once, not 4 · 2^32.
 #[test]
 fn the_pisa_worst_case_counts_a_base_case_once() {
     let weigh = |i| [u64::from(Class::of(i) == Class::Add)];
@@ -282,5 +282,5 @@ fn the_pisa_worst_case_counts_a_base_case_once() {
     };
     let (twenty, more) = (adds(20), adds(24));
     assert_eq!(more - twenty, 4, "{twenty} {more}");
-    assert_eq!(twenty, 10 * (A - 1) + 26, "{twenty}");
+    assert_eq!(twenty, 8 * (A - 1) + 24, "{twenty}");
 }

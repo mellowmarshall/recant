@@ -88,9 +88,9 @@ fn every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma() {
     // stop comes after a write (the stop machine with the moved homes).
     // #689 omits `main-start` and `main-end` on leaf `main` (3 leaf memory
     // programs × 2 omitted link stretches: 68 -> 62). #692 branches directly
-    // on resident variables in words-only modules, omitting 30 condition
-    // spans (259 -> 229).
-    assert_eq!((words.taken, words.guarded, words.stopped), (229, 0, 20));
+    // on resident variables in words-only modules, omitting 33 condition
+    // spans (259 -> 226).
+    assert_eq!((words.taken, words.guarded, words.stopped), (226, 0, 20));
     assert_eq!((memory.taken, memory.guarded, memory.stopped), (62, 0, 91));
 }
 

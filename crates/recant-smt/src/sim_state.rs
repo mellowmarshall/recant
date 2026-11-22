@@ -166,7 +166,7 @@ impl Query<'_> {
             crate::sim_backend::Mode::Inverse => Dir::Backward,
             _ => Dir::Forward,
         };
-        let how = (self.stubs.as_slice(), self.cond, dir);
+        let how = (self.stubs.as_slice(), self.layout, dir);
         let mine: Vec<&Stop> = stops
             .iter()
             .filter(|t| at.is_none_or(|(a, b)| (a..b).contains(&t.m.next(dir))))

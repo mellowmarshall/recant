@@ -21,12 +21,13 @@ pub enum Outcome {
     /// It finished as [`Outcome::Done`] but left a register other than the
     /// variables' homes, BR or a data word nonzero: a compiler bug.
     Unclean(Machine),
-    /// It stopped with `TCome` on a `CBNZ` on the condition register
-    /// (forward) or on a `BNZ` on it (backward): an `if` exit assertion or
-    /// a loop entry assertion was false (R-MIR's `SAssert`; forward, the
-    /// conditional entry's `CBNZ`; backward, the `BNZ` of the conditional
-    /// jump that the inverse program has as its entry). The machine is as
-    /// it was before the step.
+    /// It stopped with `TCome` on a `CBNZ` on a branch condition register
+    /// (forward) or on a `BNZ` on one (backward) — `Layout::cond`, or a
+    /// resident variable register in a words-only module (`Compiled::is_cond_reg`,
+    /// #692): an `if` exit assertion or a loop entry assertion was false
+    /// (R-MIR's `SAssert`; forward, the conditional entry's `CBNZ`; backward,
+    /// the `BNZ` of the conditional jump that the inverse program has as its
+    /// entry). The machine is as it was before the step.
     Assert(Machine),
     /// It stopped with another trap: one that stands for a core stop
     /// ([`Compiled::core_stop`]), `TMem` when the call stack passed the
@@ -147,7 +148,7 @@ impl Compiled {
     /// `SMem` only on a trap stub's `EXCH` of the bounds guard, by its
     /// position ([`Compiled::stubs`]). Any other `TMem` (the call stack
     /// past the data memory) and any other trap stand for none. (`TCome`
-    /// on the condition register is `SAssert`: [`Outcome::Assert`].)
+    /// on a branch condition register is `SAssert`: [`Outcome::Assert`].)
     pub fn core_stop(&self, t: Trap, m: &Machine) -> Option<Stop> {
         match t {
             Trap::TPark => Some(Stop::Parked),

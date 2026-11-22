@@ -143,7 +143,7 @@ impl Query<'_> {
             frame: self.frame,
             start: self.start,
             mem: self.img.mem,
-            cond: self.cond,
+            cond: self.layout.cond().bits(),
             msize: self.msize,
             made: Made::default(),
             spans: self.spans,
@@ -172,9 +172,10 @@ impl Query<'_> {
             (Mode::Inverse, None, true) => Some(self.halts(w, &m)?),
             _ => None,
         };
-        let ends = pisa::run_hooked(
+        let ends = pisa::run_hooked_ranked(
             w,
             self.img,
+            &self.ranks,
             sides.dir,
             vec![("true".to_string(), m)],
             &mut hook,
@@ -270,8 +271,15 @@ impl Query<'_> {
             transfers: self.transfers,
         };
         let start = vec![("true".to_string(), m.clone())];
-        let ends = pisa::run_hooked(w, self.img, recant_mir::ir::Dir::Forward, start, &mut hook)
-            .map_err(BackendError::Pisa)?;
+        let ends = pisa::run_hooked_ranked(
+            w,
+            self.img,
+            &self.ranks,
+            recant_mir::ir::Dir::Forward,
+            start,
+            &mut hook,
+        )
+        .map_err(BackendError::Pisa)?;
         let halted: Vec<String> = ends
             .stops
             .iter()

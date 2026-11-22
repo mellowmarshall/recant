@@ -127,11 +127,18 @@ fn kinds() -> [Kind; 4] {
             what: "forward CBNZ",
             src: |n| {
                 format!(
-                    "x y\nprocedure main\n  if x == 0 then skip else {} fi y == 0\n",
+                    "x y\nprocedure main\n  if x == 0 then skip else skip fi x == 0;\n  if x == 0 then skip else {} fi y == 0\n",
                     fill(n, "y += 1")
                 )
             },
-            edit: |_| {},
+            // Move the first `if`'s `then` arm between the second `if`'s fork
+            // and `then` arm (block order is layout only) so the second `if`
+            // keeps `else` inline before `join` and `then -> join` is a
+            // forward `CBNZ` over the `else` fillers (#692).
+            edit: |m| {
+                let first_then = m.main.blocks.remove(1);
+                m.main.blocks.insert(3, first_then);
+            },
             offset: |c| max(offsets(c, true)),
             limit: 32767,
             starts: |_| vec![vec![0, 0], vec![1, 0]],
@@ -279,7 +286,7 @@ fn check_false_assertion_far(dense: bool) {
         what: "forward CBNZ",
         src: |k| {
             format!(
-                "x y\nprocedure main\n  if x == 0 then skip else {} fi y == 0\n",
+                "x y\nprocedure main\n  if x == 0 then skip else skip fi x == 0;\n  if x == 0 then skip else {} fi y == 0\n",
                 dense_noop(k)
             )
         },
@@ -577,10 +584,11 @@ fn tier2_a_wrong_far_branch_offset_is_caught() {
                     for (dir, s) in &runs {
                         let good = c.run(c.load(s, *dir), LIMIT);
                         let got = bad.run(bad.load(s, *dir), LIMIT);
-                        let trap = matches!(
-                            got,
-                            Outcome::Trap(Trap::TCome | Trap::TPc, _) | Outcome::Assert(_)
-                        );
+                        let trap = match &got {
+                            Outcome::Trap(Trap::TCome | Trap::TPc, _) | Outcome::Assert(_) => true,
+                            Outcome::Unclean(m) => m.br != 0,
+                            _ => false,
+                        };
                         assert!(got == good || trap, "{what}: {at} by {by}: {got:?}");
                         stops += usize::from(got != good);
                     }

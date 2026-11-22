@@ -59,7 +59,7 @@
 
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::lift_rules::below;
-use crate::lift_struct_path::{Path, St, xor};
+use crate::lift_struct_path::{Path, RetRead, St, xor};
 use crate::llvm_bv::{self, V};
 use crate::llvm_ir::{Arg, Func, Ins, Kind};
 use crate::llvm_store::Mem;
@@ -140,20 +140,37 @@ pub(crate) fn fill(f: &Func, vars: &[&str], p: &mut Path, body: &[Stmt]) -> Resu
     Ok(words.len())
 }
 
+/// Build one copy statement into `o` from return read `r` (refusing any
+/// forwarded load whose index reads an output variable).
+fn copy_stmt(outs: &[&str], o: &str, r: &RetRead) -> Result<Stmt, String> {
+    match r {
+        RetRead::Expr(e) => Ok(xor(o, e.clone())),
+        RetRead::Load { base, len, idx } => {
+            if outs.iter().any(|u| ops::reads(idx, u)) {
+                return Err(format!(
+                    "forwarded load copy into `{o}` reads an output variable"
+                ));
+            }
+            Ok(recant_lift::rules::load(o, (*base, *len), idx.clone()))
+        }
+    }
+}
+
 /// The copies into `outs` of a return whose returned words read `ret`:
 /// each result word in the reading's order (`crate::llvm_store::results`),
-/// a written array's from its shadow word.
-pub(crate) fn copies(f: &Func, outs: &[&str], ret: &[Expr]) -> Result<Vec<Stmt>, String> {
+/// a written array's from its shadow word, and a forwarded read-only table
+/// load directly as `out ^= m[base + bounded(idx)]` (#683).
+pub(crate) fn copies(f: &Func, outs: &[&str], ret: &[RetRead]) -> Result<Vec<Stmt>, String> {
     let Some(m) = f.memory.as_ref().filter(|m| m.written()) else {
         if ret.len() != outs.len() {
             let (r, o) = (ret.len(), outs.len());
             return Err(format!("{r} returned words for {o} outputs"));
         }
-        return Ok(outs
+        return outs
             .iter()
             .zip(ret)
-            .map(|(o, r)| xor(o, r.clone()))
-            .collect());
+            .map(|(o, r)| copy_stmt(outs, o, r))
+            .collect();
     };
     let fixed = m.words.iter().filter(|w| w.stored);
     let fixed = fixed.filter(|w| m.arrays[w.array].shadow.is_none()).count();
@@ -168,14 +185,14 @@ pub(crate) fn copies(f: &Func, outs: &[&str], ret: &[Expr]) -> Result<Vec<Stmt>,
         let o = outs.get(k).ok_or("too few outputs")?;
         from.push(match m.arrays[w.array].shadow {
             Some(s) => mem(MemOp::Xor, o, ops::lit(s + w.index)),
-            None => xor(o, rest.next().ok_or("too few return operands")?.clone()),
+            None => copy_stmt(outs, o, rest.next().ok_or("too few return operands")?)?,
         });
     }
     let mut out: Vec<Stmt> = outs
         .iter()
         .zip(&ret[..n])
-        .map(|(o, r)| xor(o, r.clone()))
-        .collect();
+        .map(|(o, r)| copy_stmt(outs, o, r))
+        .collect::<Result<_, _>>()?;
     out.extend(from);
     if out.len() != outs.len() {
         return Err(format!("{} copies for {} outputs", out.len(), outs.len()));
@@ -524,10 +541,18 @@ mod tests {
     fn copies_refuse_a_return_longer_than_the_outputs() {
         let ir = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f(i32 noundef %x) {\nstart:\n  ret i32 %x\n}\n";
         let f = crate::llvm_ir::read(ir, "f").expect("reads");
-        let ret = [lit(1), lit(2)];
+        let ret = [super::RetRead::Expr(lit(1)), super::RetRead::Expr(lit(2))];
         let e = super::copies(&f, &["o"], &ret).expect_err("refused");
         assert!(e.contains("2 returned words for 1 outputs"), "{e}");
         let both = super::copies(&f, &["o", "p"], &ret).map(|c| c.len());
         assert_eq!(both, Ok(2));
+        // #683: a forwarded load copy whose index reads an output variable is refused.
+        let bad_load = [super::RetRead::Load {
+            base: 0,
+            len: 8,
+            idx: recant_lift::ops::var("o"),
+        }];
+        let e = super::copies(&f, &["o"], &bad_load).expect_err("refused");
+        assert!(e.contains("reads an output variable"), "{e}");
     }
 }

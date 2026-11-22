@@ -180,7 +180,7 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
         [5, 2, 2, 30],
         [4, 2, 2, 30],
     ),
-    ("arrays", "6arrays6lookup(", [5, 2, 1, 5], [4, 2, 1, 5]),
+    ("arrays", "6arrays6lookup(", [5, 1, 1, 3], [4, 1, 1, 3]),
 ];
 
 /// The root of crate `name` of [`CRATES`] and its crate name: a fixture's

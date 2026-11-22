@@ -14,9 +14,10 @@
 //! flow (branches, in-place loops, unrolled iterations' marks, the return).
 //!
 //! **What it checks.** The program is one procedure, `C; out op= r;
-//! inv(C)` (`op` is `^` or `+` on each zero output word), with `inv`
-//! core.bend's (written here again, apart from the lifter). `C` is walked
-//! in step with the function's control flow from the entry:
+//! inv(C)` (`op` is `^` or `+` on each zero output word, or `out ^=
+//! m[base + bounded(idx)]` for a forwarded read-only run-time load, #683),
+//! with `inv` core.bend's (written here again, apart from the lifter). `C`
+//! is walked in step with the function's control flow from the entry:
 //! - each instruction (`llvm.assume` aside, a precondition of the
 //!   reading) is matched to its rule; the rule the lifter cites must be
 //!   that rule; its statement must be exactly the rule's template on the

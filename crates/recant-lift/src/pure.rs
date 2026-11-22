@@ -429,4 +429,51 @@ impl Walk<'_> {
             _ => Ok(None),
         }
     }
+
+    /// Forward a read-only run-time table load (`Op::Load` on a non-written
+    /// array) whose sole syntactic use is a single `Term::Ret` operand in the
+    /// same block (#683): returns `(base, len, idx)` so `embed` emits
+    /// `out ^= m[base + bounded(idx)]` directly in the copy block without an
+    /// ancilla or uncompute MXOR.
+    pub(crate) fn fold_return_load(
+        &self,
+        b: usize,
+        i: usize,
+    ) -> Result<Option<(u32, u32, Expr)>, Error> {
+        let blk = &self.f.blocks[b];
+        let inst = &blk.insts[i];
+        let Op::Load(a, k, x) = &inst.op else {
+            return Ok(None);
+        };
+        let Some(m) = self.f.memory.as_ref() else {
+            return Ok(None);
+        };
+        if m.arrays[*a].shadow.is_some() {
+            return Ok(None);
+        }
+        let Some([crate::cfg::Use::Other(ub)]) = self.cfg.uses.get(&inst.name).map(Vec::as_slice)
+        else {
+            return Ok(None);
+        };
+        if *ub != b {
+            return Ok(None);
+        }
+        let Term::Ret(vs) = &blk.term else {
+            return Ok(None);
+        };
+        let ret_hits = vs
+            .iter()
+            .filter(|o| matches!(o, Operand::Local(n) if n == &inst.name))
+            .count();
+        if ret_hits != 1 {
+            return Ok(None);
+        }
+        let idx = self.read(x, None)?.e;
+        if !self.pure_leaves_safe(b, i, &inst.name, &idx) {
+            return Ok(None);
+        }
+        let is_slice = self.f.slices.iter().any(|s| s.ptr == m.arrays[*a].param);
+        let len = if is_slice { 0 } else { m.arrays[*a].len() - k };
+        Ok(Some((m.reached(*a) + k, len, idx)))
+    }
 }

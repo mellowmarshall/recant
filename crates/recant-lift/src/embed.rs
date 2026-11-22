@@ -17,7 +17,7 @@ use crate::position::Positions;
 use crate::pure::fresh_update_op;
 use crate::relation::Header;
 use crate::unroll::{self, Unrolled};
-use crate::walk::{Role, Walk, ident, update};
+use crate::walk::{RetVal, Role, Walk, ident, update};
 use crate::{bound, parse};
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
@@ -395,16 +395,18 @@ fn build(
                 written.and_then(|m| j.checked_sub(n).and_then(|j| crate::store::copy(m, j, o)));
             let s = match copy {
                 Some(s) => s,
-                None => {
-                    let expr = ret.next().ok_or_else(|| {
-                        (
-                            Error::Internal("fewer return operands than results".into()),
-                            None,
-                        )
-                    })?;
-                    let op = fresh_update_op(&expr);
-                    update(op, o, expr)
-                }
+                None => match ret.next().ok_or_else(|| {
+                    (
+                        Error::Internal("fewer return operands than results".into()),
+                        None,
+                    )
+                })? {
+                    RetVal::Expr(expr) => {
+                        let op = fresh_update_op(&expr);
+                        update(op, o, expr)
+                    }
+                    RetVal::Load { base, len, idx } => crate::rules::load(o, (base, len), idx),
+                },
             };
             body.push(w.at.place(s, w.ret_line));
         }

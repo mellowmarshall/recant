@@ -5,9 +5,9 @@
 //! branch's `if` with its arms walked up to the immediate post-dominator,
 //! and the return. Trusted code, with the rest of the check.
 
-use crate::lift_struct_path::{Loc, Path, St};
+use crate::lift_struct_path::{Loc, Path, RetRead, St};
 use crate::llvm_ir::{Arg as LArg, Term};
-use recant_syntax::ast::{Expr, Stmt, StmtKind};
+use recant_syntax::ast::{Stmt, StmtKind};
 
 impl St<'_> {
     /// The blocks from `cur` up to `stop` against `stmts` (from `at`); the
@@ -19,7 +19,7 @@ impl St<'_> {
         stop: Option<usize>,
         stmts: &[Stmt],
         at: &mut usize,
-    ) -> Result<Option<Vec<Expr>>, String> {
+    ) -> Result<Option<Vec<RetRead>>, String> {
         loop {
             if Some(cur) == stop {
                 return Ok(None);
@@ -46,7 +46,7 @@ impl St<'_> {
             };
             match &blk.term {
                 Term::Ret(xs) if stop.is_none() => {
-                    let reads = xs.iter().map(|a| self.read(p, a));
+                    let reads = xs.iter().map(|a| self.read_ret(p, a));
                     return Ok(Some(reads.collect::<Result<_, _>>()?));
                 }
                 Term::Beyond if stop.is_some() => {

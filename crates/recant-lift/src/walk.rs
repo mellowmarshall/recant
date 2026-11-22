@@ -77,6 +77,27 @@ pub(crate) enum Bind {
     /// no ancilla (`k: None` to match `recant-smt`'s `Loc::Pure` template
     /// substitution).
     Pure(Expr),
+    /// Forwarded single-return read-only run-time load (#683): emitted directly
+    /// into the output copy as `out ^= m[base + bounded(idx)]` with no ancilla
+    /// or uncompute MXOR.
+    Load { base: u32, len: u32, idx: Expr },
+}
+
+/// A returned word read at `Term::Ret`: an expression (`out op= e`) or a
+/// forwarded read-only run-time load (`out ^= m[base + bounded(idx)]`, #683).
+#[derive(Clone, Debug)]
+pub enum RetVal {
+    /// A scalar expression copied into the output variable.
+    Expr(Expr),
+    /// A read-only run-time load copied directly into the output variable.
+    Load {
+        /// Base word address in data memory.
+        base: u32,
+        /// Region length for power-of-two masking (0 for a slice).
+        len: u32,
+        /// Index expression added to `base`.
+        idx: Expr,
+    },
 }
 
 /// The walk's state.
@@ -114,7 +135,7 @@ pub struct Walk<'f> {
     pub(crate) live_uses: HashMap<String, Vec<crate::cfg::Use>>,
     emitted: usize,
     /// The returned words, read at the end of the compute half.
-    pub ret: Option<Vec<Expr>>,
+    pub ret: Option<Vec<RetVal>>,
     /// What the path being emitted holds (`crate::relation`).
     pub(crate) path: Path,
     /// The loop tops emitted, in order.
@@ -284,10 +305,28 @@ impl<'f> Walk<'f> {
                 e: e.clone(),
                 k: None,
             }),
+            Some(Bind::Load { .. }) => Err(Error::Internal(format!(
+                "forwarded load `%{n}` read outside return"
+            ))),
             None => Err(Error::Internal(format!(
                 "`%{n}` is read before it is defined"
             ))),
         }
+    }
+
+    /// Read return operand `o`: either a forwarded read-only load or an
+    /// expression.
+    fn read_ret(&self, o: &Operand) -> Result<RetVal, Error> {
+        if let Operand::Local(n) = o
+            && let Some(Bind::Load { base, len, idx }) = self.env.get(n)
+        {
+            return Ok(RetVal::Load {
+                base: *base,
+                len: *len,
+                idx: idx.clone(),
+            });
+        }
+        Ok(RetVal::Expr(self.read(o, None)?.e))
     }
 
     /// The expression that computes `inst` from its operands. A division
@@ -429,6 +468,12 @@ impl<'f> Walk<'f> {
                     self.env.insert(inst.name.clone(), Bind::Var(x));
                     continue;
                 }
+                if let Some((base, len, idx)) = self.fold_return_load(cur, i)? {
+                    self.pin_pure_uses(cur, i, &inst.name, &idx);
+                    self.env
+                        .insert(inst.name.clone(), Bind::Load { base, len, idx });
+                    continue;
+                }
                 let v = self.var_for(&inst.name, Role::Value);
                 let n = out.len();
                 match &inst.op {
@@ -488,7 +533,7 @@ impl<'f> Walk<'f> {
                         return Err(self
                             .refuse(format!("a return inside a branch (block `%{}`)", blk.label)));
                     }
-                    let reads = vs.iter().map(|v| self.read(v, None).map(|a| a.e));
+                    let reads = vs.iter().map(|v| self.read_ret(v));
                     self.ret = Some(reads.collect::<Result<_, _>>()?);
                     self.ret_line = blk.term_line;
                     return Ok(out);

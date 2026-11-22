@@ -96,6 +96,10 @@ fn near_misses_of_stores_in_lift_sim_are_refused() {
         &consume,
         "a store at a run-time index under the consuming contract",
     );
+    // Forwarded read-only loads in `sub_bytes_table` (#683) live at the copy
+    // point, so flipping them to EXCH fails the output-copy check; on
+    // `crc32::update_block` the run-time loads remain in the compute half, so
+    // flipping them to EXCH hits the non-written-memory EXCH refusal.
     let table = "arrays::aes128::sub_bytes_table";
     let (g, t) = both_in(arrays_ir(), table);
     let swapped = edited(&t, |body| {
@@ -106,9 +110,20 @@ fn near_misses_of_stores_in_lift_sim_are_refused() {
         }
     });
     sim_lift::lift(&g, &t, table).unwrap_or_else(|e| panic!("{e}"));
+    refused(&g, &swapped, "reads or writes an output outside its copy");
+    let crc = "arrays::crc32::update_block";
+    let (cg, ct) = both_in(arrays_ir(), crc);
+    let crc_swapped = edited(&ct, |body| {
+        for s in body.iter_mut().filter(|s| at_run_time(s, MemOp::Xor)) {
+            if let StmtKind::Mem { op, .. } = &mut s.kind {
+                *op = MemOp::Exch;
+            }
+        }
+    });
+    sim_lift::lift(&cg, &ct, crc).unwrap_or_else(|e| panic!("{e}"));
     refused(
-        &g,
-        &swapped,
+        &cg,
+        &crc_swapped,
         "exchanges a word with the data memory (EXCH) and stores at no run-time index",
     );
     // the kernel's one block, and its mirror, in 32 pieces of one exchange

@@ -1503,3 +1503,26 @@ narrow `xor` rule and discharges it via `lift_rules::update_lemma`.
   raises (`crc32::update_block` fanouts 65 → 49, `ops_narrow` fanouts
   47 → 45).
 
+## Forward single-return read-only table loads (#683)
+
+When a run-time `Op::Load` reads a non-written array (`shadow.is_none()`)
+and its sole syntactic use is a single `Term::Ret` operand in the same
+block, `Walk::fold_return_load` binds it to `Bind::Load { base, len, idx }`
+and pins every variable read by `idx` through `Term::Ret` (`pin_pure_uses`).
+`embed` emits `out ^= m[base + bounded(idx)]` directly in the copy block
+without an ancilla or uncompute MXOR (1 MXOR total instead of 2).
+
+The trusted structural checker (`recant-smt`: `lift_struct_path`,
+`lift_struct_match`, `lift_struct_region`, `lift_store`,
+`lift_struct_consume`, `lift_split`)
+tracks `Loc::Load` independently, refuses written arrays (`shadow.is_some()`),
+stale index variables (`was updated`), non-return reads, output-reading copy
+addresses, and `Contract::Consume`, and proves every `lift_load` value and
+bound lemma as before.
+
+- **What moved**: `fft::quarter_cos_q15` drops to 2 R-MIR / 12 PISA-T
+  instructions (flips to Tier A); `aes128::sub_bytes_table` drops from 32 to
+  16 MXORs and 0 ancillas (81 → 49 R-MIR, 598 → 300 PISA-T); `arrays::lookup`
+  drops from 2 to 1 MXOR (5 → 3 R-MIR).
+
+

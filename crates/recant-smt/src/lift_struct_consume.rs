@@ -24,10 +24,11 @@
 //! and `f` of its inputs; its R-MIR inverse (`uncall`, core's inverse
 //! theorem) maps `f(x)` back to `x`.
 
+use crate::lift_struct_path::RetRead;
 use crate::llvm_ir::Func;
 use recant_lift::Lifted;
 use recant_lift::ops;
-use recant_syntax::ast::{Expr, Stmt};
+use recant_syntax::ast::Stmt;
 
 /// Check the consuming contract of `l` (store variables `vars`) against
 /// `f`: `rest` is the program after `C`, `ret` the result words' reads.
@@ -35,7 +36,7 @@ pub(crate) fn check(
     f: &Func,
     l: &Lifted,
     vars: &[&str],
-    (rest, ret): (&[Stmt], &[Expr]),
+    (rest, ret): (&[Stmt], &[RetRead]),
 ) -> Result<(), String> {
     let n = f.params.len();
     if !rest.is_empty() {
@@ -57,6 +58,11 @@ pub(crate) fn check(
     }
     let mut seen = vec![false; n];
     for (j, (r, o)) in ret.iter().zip(&l.outputs).enumerate() {
+        let RetRead::Expr(r) = r else {
+            return Err(format!(
+                "result word {j} is a forwarded load under the consuming contract"
+            ));
+        };
         let x = vars.get(*o).ok_or(format!("output {j} is no variable"))?;
         if *r != ops::var(x) {
             return Err(format!("result word {j} is not read from `{x}`"));

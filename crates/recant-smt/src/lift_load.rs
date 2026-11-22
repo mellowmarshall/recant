@@ -1,8 +1,10 @@
 //! The lemmas of the `load` rule (#368): a run-time load
 //! ([`crate::llvm_mem`], `Kind::Load`) in the structural lift check
-//! ([`crate::lift_struct`]), whose statement is `v ^= m[base + x]` (MXOR)
-//! into the value's fresh ancilla, `x` the index's read and `base` the
-//! array's first data word in the checker's own layout.
+//! ([`crate::lift_struct`]), whose statement is `v ^= m[base + bounded(x)]`
+//! (MXOR) into the value's fresh ancilla or, for a forwarded read-only return
+//! load (#683), directly into the output copy `out ^= m[base + bounded(x)]`,
+//! `x` the index's read and `base` the array's first data word in the
+//! checker's own layout.
 //!
 //! **The memory.** The lifted program's data memory is the LLVM data
 //! memory [`crate::llvm_mem::DATA`]: the R-MIR run starts with the words

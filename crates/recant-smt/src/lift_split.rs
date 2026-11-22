@@ -22,10 +22,10 @@
 //! certificate fail.
 //!
 //! **The copies** are `out ^= r` or `out += r` (an update of a zero output
-//! word), or `out ^= m[s + i]` (an MXOR at a literal address) out of a
-//! written array's shadow (#423): the MXOR reads the memory and changes no
-//! word of it, so the uncompute half runs on the memory the compute half
-//! left either way.
+//! word), or `out ^= m[addr]` (an MXOR whose address reads no output word)
+//! out of a written array's shadow (#423) or a forwarded read-only table
+//! load (#683): the MXOR reads the memory and changes no word of it, so the
+//! uncompute half runs on the memory the compute half left either way.
 //!
 //! **Out is the copy's alone.** No other instruction, expression or
 //! condition of `main` reads or writes the word of `out`, so neither half
@@ -132,13 +132,13 @@ pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
         for (i, ins) in b.body.iter().enumerate() {
             let copy = match ins {
                 Instr::Update { src, e, .. } => Some((src, e)),
-                // a copy out of a written array's shadow (#423): `out ^=
-                // m[s + i]` at a literal address, which reads the memory and
-                // changes no word of it
+                // a copy out of a written array's shadow (#423) or a
+                // forwarded read-only table load (#683): `out ^= m[addr]`,
+                // which reads the memory and changes no word of it
                 Instr::Mem {
                     op: MemOp::Xor,
                     src,
-                    addr: addr @ Expr::Lit(_),
+                    addr,
                     ..
                 } => Some((src, addr)),
                 _ => None,

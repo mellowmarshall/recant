@@ -31,6 +31,8 @@ mod bank_relock_pick;
 mod bank_relock_sweep;
 mod bank_relock_turned;
 mod bank_slow;
+mod bank_slow_block;
+mod bank_slow_block_unit;
 mod bank_steady;
 mod bank_step;
 mod bank_trap_cap;

@@ -104,7 +104,7 @@ fn measure(file: &str, func: &str, root: &Path, o: &RunOpts) -> Result<Count, Ex
     let root = root.as_path();
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
-    let decoded = crate::profile::decode_lifted_store(&l, func, o.store.as_deref())?;
+    let decoded = crate::profile_lifted::decode_lifted_store(&l, func, o.store.as_deref())?;
     if decoded.param_words.iter().any(|&w| w != 0) {
         return Err(fail(
             Exit::Compile,
@@ -118,7 +118,7 @@ fn measure(file: &str, func: &str, root: &Path, o: &RunOpts) -> Result<Count, Ex
         root,
         path: func,
         args: &decoded.int_args,
-        results: crate::profile::lifted_return_words(&l),
+        results: crate::profile_lifted::lifted_return_words(&l),
         params: params.as_deref(),
         extern_rlib: None,
     };

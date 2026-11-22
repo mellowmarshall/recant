@@ -136,7 +136,8 @@ fn runs_under_the_contract_meet_its_worst_case_and_one_outside_passes_it() {
     let l = lift(ir::ir_host(), ROUNDS);
     let w = l.memory.as_ref().expect("the data memory");
     let costs = infer(&w.module);
-    let u = under(&w.module, &costs, &[(l.trips[0].counter, 10)], &[]).expect("bounded");
+    let ctr = w.var(&l, l.trips[0].counter).expect("counter in wrapped");
+    let u = under(&w.module, &costs, &[(ctr, 10)], &[]).expect("bounded");
     assert_eq!(u, UNDER);
     let general = costs.main.expect("bounded from every store");
     assert!(

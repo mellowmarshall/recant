@@ -66,17 +66,27 @@ impl Costed {
     /// for a function that touches arrays), with `main`'s worst case
     /// under the entry contract when the lifter states a pass count.
     pub fn lifted(id: String, l: recant_lift::Lifted) -> Costed {
+        let remap = |v: usize| match &l.memory {
+            Some(w) => w.var(&l, v),
+            None => Some(v),
+        };
         let caps: Vec<(usize, u64)> = l
             .trips
             .iter()
-            .filter_map(|t| t.passes.as_ref().ok().map(|c| (t.counter, c.n)))
+            .filter_map(|t| {
+                let c = t.passes.as_ref().ok()?;
+                Some((remap(t.counter)?, c.n))
+            })
             .collect();
         let joints: Vec<Joint> = l
             .whole
-            .into_iter()
-            .map(|w| Joint {
-                counters: w.counters,
-                n: w.n,
+            .iter()
+            .filter_map(|w| {
+                let counters: Option<Vec<usize>> = w.counters.iter().map(|&v| remap(v)).collect();
+                Some(Joint {
+                    counters: counters?,
+                    n: w.n,
+                })
             })
             .collect();
         let mut c = Costed::new(id, l.memory.map_or(l.module, |w| w.module), None);

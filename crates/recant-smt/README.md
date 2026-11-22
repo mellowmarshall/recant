@@ -46,7 +46,7 @@ it).
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
 | `sim_lift_mem` | The data memory of `lift-sim`: one memory with run-time loads, the memory at each cut with run-time stores |
 | `lift_store`, `lift_rmw` | Run-time stores in the structural lift check: the fill, the store template with its store, history and bound lemmas, the copies (#403); the read-modify-write form with no history word and its lemma (#432) |
-| `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
+| `llvm_mem`, `lift_mem`, `lift_mem_shape` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory and its inline/store-through shape check (#360, #679, #685) |
 | `llvm_lex` | LLVM's lexer of one line, each token printed and as a shape; names `[-$._A-Za-z0-9]` only; total over any text (#503, #509) |
 | `llvm_gate`, `llvm_gate_define`, `llvm_gate_int`, `llvm_gate_mem`, `llvm_gate_flow` | The allow list of every function the checker reads: each line one production of the line shapes rustc writes in the real functions, whole, and LLVM's printing of its tokens; written apart from the lifter's `gate` (#503, #509) |
 | `llvm_gate_text` | The module's text before any reading: its bytes, its strings, its line kinds, one rustc data layout of one target and at most one triple, that target's (#509, #511), one definition per name (#509) |
@@ -459,27 +459,38 @@ one the claim's verdict is read from keeps its query text. Before, the
   a load at a poison index is a precondition of that reading) and the
   bound lemma (the index, unless poison, is below the words left, proved
   on the index's defining instruction); and the wrapped
-  program `<load moves>; <the scalar main>; <store moves>` inline in
-  `main` (`Lifted::memory`, #679). Checked without the solver: the lifter's
-  layout and words are the checker's, the wrapped program has `main` alone
-  with that shape over the scalar `main`'s very statements (pure `Mem`
-  prefix and suffix of the checker's load and store counts), and both
-  modules are the lowering of their syntax trees. The query, on R-MIR's
-  encoding with the data memory (`encode_machine`, `msize` the layout's,
-  encoding the lowered load and store move slices modularly): from the
+  program inline in `main` (`Lifted::memory`, #679, #685), in either classic
+  form (`<load moves>; <the scalar main>; <store moves>`) or store-through
+  form (`<load moves>; C; copy_rets; <stream>; inv(C)` under `Contract::Copy`
+  with no `#387` shadows and `>= 2` stored words, trimming `l.outputs[rets + 1..]`
+  from `w.program.vars`). Checked without the solver (`lift_mem_shape::rules`):
+  the lifter's layout and words are the checker's, the wrapped program has
+  `main` alone with either shape (in store-through, `C`, `copy_rets`, and
+  `inv(C)` match the scalar `main` verbatim with no `Mem`/`Call`/`Uncall` in
+  `C` or `inv(C)`, no mention of `l.outputs[rets..]` in `C`, `copy_rets`, or
+  `inv(C)`, and straight-line `Update`/`Mem` statements in `copy_stored` and
+  `<stream>`), and both modules are the lowering of their syntax trees. The
+  query, on R-MIR's encoding with the data memory (`encode_machine`, `msize`
+  the layout's, encoding the lowered move slices modularly): from the
   integer inputs and any memory `M` (touched words below `2^w`,
   `pre_word_<k>`; and, for a narrow array read at a run-time index, every
   word of it below `2^w`, `pre_narrow_<array>`, the precondition `lift`
   and `lift-sim` assume), the load moves end with each word's input
   variable (the checker's) at `M[a_k]` and each stored word's data word
-  0, nothing else changed; from the end the scalar contract gives
-  (results `r_j` free), the store moves end with each stored `r_j` at its
-  data word and its output variable 0, nothing else changed. A store
-  lifted as MXOR, an index one past an array and a load from the wrong
-  array are refuted (`tests/certs/arrays.rs`). The wrapped module, which
-  the backend compiles, is certified against its own syntax tree by
-  `lower-sim` (`main`, the data memory included). The reading's refusals
-  are tested on hand-written IR (`tests/certs/mem_reader.rs`): a load
+  0, nothing else changed; in classic form, from the end the scalar contract
+  gives (results `r_j` free), the store moves end with each stored `r_j` at
+  its data word and its output variable 0, nothing else changed; in
+  store-through form, from any symbolic intermediate store with stored
+  outputs 0 and the cleared memory (under satisfiable `pre_ref_ok`),
+  `<stream>` ends without stopping with every kept variable and the full
+  data memory equal to the checker's reference `<copy_stored>; <store moves>`
+  and every stored output (including the shared scratch variable) ending at
+  0. Near misses (a store lifted as MXOR, an index one past an array or into
+  a table, a duplicate store-through address, a wrong stream copy, and a load
+  from the wrong array) are refuted (`tests/certs/arrays.rs`). The wrapped
+  module, which the backend compiles, is certified against its own syntax
+  tree by `lower-sim` (`main`, the data memory included). The reading's
+  refusals are tested on hand-written IR (`tests/certs/mem_reader.rs`): a load
   after its store, a word loaded twice, a store in a block that branches
   or panics (a panic block's store is never carried into a return), two
   returns storing different words, a pointer without `noalias`, an

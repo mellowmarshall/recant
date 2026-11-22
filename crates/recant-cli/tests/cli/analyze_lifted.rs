@@ -484,6 +484,22 @@ fn lifted_array_kernel_profiles_and_analyzes_with_data_memory() {
     let ir = Temp::with("arrays-mem-tier1.ll", arrays_ir());
     let f = ir.path().to_str().expect("UTF-8 path");
     check_lifted_array_kernel(f, "arrays::store_index", "10");
+    // Store-through (#685) kernel classifies both Forward and Uncompute halves
+    // and compiles with zero spilled variables.
+    check_lifted_array_kernel(f, "arrays::mix", "10");
+    let o = recant_cli::args::RunOpts {
+        store: None,
+        backward: false,
+        engine: recant_cli::args::Engine::Mir,
+        fuel: DEFAULT_FUEL,
+        budget: LIFT_BUDGET,
+        steps: recant_emu::step::DEFAULT_STEPS,
+    };
+    let (a, exit) = analyze(f, Some("arrays::mix"), false, &o).expect("mix");
+    assert_eq!(exit, Exit::Ok);
+    assert!(a.profile.rmir.u().is_some_and(|u| u > 0.0), "rmir u");
+    assert!(a.profile.pisa.u().is_some_and(|u| u > 0.0), "pisa u");
+    assert_eq!(a.profile.ancillas.spilled_vars, 0, "mix has no spills");
 
     // Wrong --store length on a memory-backed function produces the exact same
     // usage error under --cmos-rv32 as under profile/analyze.

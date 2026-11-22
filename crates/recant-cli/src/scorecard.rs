@@ -157,7 +157,7 @@ fn measure_kernel_rv32(
     };
     let mem_inputs = lifted.memory.as_ref().map_or(0, |w| w.inputs.len());
     let scalar_args = lifted.inputs.len().saturating_sub(mem_inputs);
-    let ret_words = crate::profile::lifted_return_words(lifted);
+    let ret_words = crate::profile_lifted::lifted_return_words(lifted);
     let args = vec![0u32; scalar_args];
     let call = Call {
         root: Path::new(""),

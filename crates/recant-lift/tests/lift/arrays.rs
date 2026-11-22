@@ -180,6 +180,44 @@ fn narrow_elements() {
     }
 }
 
+/// Store-through (#685) trims redundant stored-output variables on `Copy`
+/// kernels with `>= 2` constant-offset stores and no `#387` shadow, while
+/// single-store and shadow kernels keep the classic wrapper.
+#[test]
+fn store_through_trims_outputs_and_keeps_classic_fallback() {
+    for (name, stored) in [
+        ("arrays::mix", 2usize),
+        ("arrays::bytes", 3),
+        ("arrays::chacha20::rounds", 16),
+        ("arrays::aes128::sub_bytes_table", 16),
+    ] {
+        let l = lifted(name);
+        let w = wrapped(&l);
+        assert_eq!(l.contract, Contract::Copy, "{name}");
+        assert_eq!(
+            w.program.vars.len(),
+            l.program.vars.len() - (stored - 1),
+            "{name} trims stored_count - 1 vars"
+        );
+        let rets = l.outputs.len() - stored;
+        let scratch = l.outputs[rets];
+        assert_eq!(w.outputs, vec![scratch; stored], "{name} shared scratch");
+        assert_eq!(w.var(&l, scratch), Some(scratch), "{name} keeps scratch");
+        assert_eq!(
+            w.var(&l, l.outputs[rets + 1]),
+            None,
+            "{name} drops extra stored output"
+        );
+    }
+    // Single stored word (`accumulate`) and `#387` written shadow
+    // (`count_lengths`) stay on the classic inline wrapper.
+    for name in ["arrays::accumulate", "arrays::huffman::count_lengths"] {
+        let l = lifted(name);
+        let w = wrapped(&l);
+        assert_eq!(w.program.vars.len(), l.program.vars.len(), "{name}");
+    }
+}
+
 #[path = "../../../recant-lift-kernels/src/arrays.rs"]
 // the fixture's own `extern crate alloc` is this crate root's here
 #[allow(dead_code, unused_extern_crates)]

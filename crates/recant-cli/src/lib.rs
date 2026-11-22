@@ -23,6 +23,7 @@ pub mod profile;
 pub mod profile_cmos;
 pub mod profile_energy;
 pub mod profile_json;
+mod profile_lifted;
 pub mod profile_opt;
 pub mod profile_pisa;
 pub mod profile_trace;

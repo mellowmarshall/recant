@@ -117,7 +117,7 @@
 //! pair); every output names the verdict after the function
 //! ([`heading`]).
 
-use crate::args::{EnergyOpts, HINT, RunOpts};
+use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
 use crate::profile_opt::{self, Proof};
 use crate::profile_pisa;
@@ -305,6 +305,16 @@ pub fn heading(p: &Profile) -> String {
 /// it defines; a lifted program writes the output only in the copy, so any
 /// other count is not a lifted embedding.
 pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> {
+    copy_of_nth(m, out, 1)
+}
+
+/// Like [`copy_of`], expecting exactly `expected` non-`Exch` copy writes to
+/// `out` (1 for a dedicated output variable, `stored_count` for a `#685`
+/// store-through scratch variable). For `expected == 1` returns that copy
+/// statement; for store-through (`expected > 1`) returns the final `EXCH`
+/// store move immediately after the last copy so both R-MIR and PISA-T switch
+/// from forward to uncompute at the start of `inv(C)`.
+fn copy_of_nth(m: &Module, out: usize, expected: usize) -> Result<(usize, usize, Value), String> {
     let mut found = Vec::new();
     for (k, b) in m.main.blocks.iter().enumerate() {
         let Some(mut cur) = b.head.values().get(out).copied() else {
@@ -314,6 +324,13 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
             if !consumes(Oriented::of(i, Dir::Forward), cur) {
                 continue;
             }
+            let next = match i {
+                Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => {
+                    *dst
+                }
+                Instr::Swap { dst, src } => [dst.0, dst.1][usize::from(src.1 == cur)],
+                Instr::Call { results, .. } => results.get(out).copied().unwrap_or(cur),
+            };
             if !matches!(
                 i,
                 Instr::Call { .. }
@@ -322,23 +339,39 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
                         ..
                     }
             ) {
-                found.push((k, j, cur));
+                found.push((k, j, cur, next));
             }
-            cur = match i {
-                Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => {
-                    *dst
-                }
-                Instr::Swap { dst, src } => [dst.0, dst.1][usize::from(src.1 == cur)],
-                Instr::Call { results, .. } => results.get(out).copied().unwrap_or(cur),
-            };
+            cur = next;
         }
     }
-    match found[..] {
-        [one] => Ok(one),
-        _ => Err(format!(
+    debug_assert!(expected > 0);
+    if found.len() == expected
+        && let Some(&(k, j, cur, next)) = found.last()
+    {
+        if expected == 1 {
+            return Ok((k, j, cur));
+        }
+        return match m.main.blocks[k].body.get(j + 1) {
+            Some(Instr::Mem {
+                op: recant_mir::ir::MemOp::Exch,
+                src,
+                ..
+            }) if *src == next => Ok((k, j + 1, *src)),
+            _ => Err(
+                "the final store-through copy is not followed by its EXCH store move".to_string(),
+            ),
+        };
+    }
+    if expected == 1 {
+        Err(format!(
             "{} statements write the output variable; a lifted program has one, the copy",
             found.len()
-        )),
+        ))
+    } else {
+        Err(format!(
+            "{} statements write the store-through scratch variable; expected {expected}",
+            found.len()
+        ))
     }
 }
 
@@ -400,7 +433,7 @@ fn input_lifted(
     o: &RunOpts,
     opt: bool,
 ) -> Result<Input, Exit> {
-    let store = lifted_store(l, func, o.store.as_deref())?;
+    let store = crate::profile_lifted::lifted_store(l, func, o.store.as_deref())?;
     let (base_module, base_program) = match &l.memory {
         Some(w) => (&w.module, &w.program),
         None => (&l.module, &l.program),
@@ -421,9 +454,16 @@ fn input_lifted(
     // an optimized program has no halves (crate::profile_opt) and its
     // statements name no LLVM line
     let optimized = proof.as_ref().is_some_and(Proof::optimized);
-    let copy = match (l.contract, l.outputs.last().copied()) {
-        (recant_lift::Contract::Copy, Some(last)) if !optimized => Some(
-            copy_of(&module, last)
+    let copy_target = match &l.memory {
+        Some(w) if !w.outputs.is_empty() => {
+            let last = *w.outputs.last().expect("non-empty");
+            Some((last, w.outputs.iter().filter(|&&v| v == last).count()))
+        }
+        _ => l.outputs.last().copied().map(|last| (last, 1)),
+    };
+    let copy = match (l.contract, copy_target) {
+        (recant_lift::Contract::Copy, Some((last, n))) if !optimized => Some(
+            copy_of_nth(&module, last, n)
                 .map_err(|e| fail(Exit::Internal, format!("{func}: the lifted program: {e}")))?,
         ),
         _ => None,
@@ -457,139 +497,6 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
     input_lifted(file, &src, func, &l, o, opt)
-}
-
-/// Decoded `--store` inputs for a lifted function: the masked integer argument
-/// words and, for memory-backed functions when the caller also supplied
-/// parameter array words, the masked array words in
-/// `w.memory.arrays.iter().filter(|a| a.init.is_none())` order.
-pub(crate) struct DecodedLiftedStore {
-    /// Masked integer argument words (`l.inputs[..n_int]`).
-    pub int_args: Vec<u32>,
-    /// Masked parameter-array words; empty when there are no parameter arrays
-    /// or when the caller omitted array words (implicit all-zero memory).
-    pub param_words: Vec<u32>,
-}
-
-/// Decode and mask `--store` inputs for lifted function `func`.
-///
-/// Single source of truth shared by [`lifted_store`] and
-/// [`crate::profile_cmos`]: scalar-only functions take `l.inputs.len()` words;
-/// memory-backed functions take `n_int` integer words (omitted parameter array
-/// words default to zero) or `n_int + n_param` words.
-pub(crate) fn decode_lifted_store(
-    l: &recant_lift::Lifted,
-    func: &str,
-    given: Option<&[u32]>,
-) -> Result<DecodedLiftedStore, Exit> {
-    let Some(w) = &l.memory else {
-        let raw = given.map_or_else(|| vec![0; l.inputs.len()], <[u32]>::to_vec);
-        if raw.len() != l.inputs.len() {
-            return Err(fail(
-                Exit::Usage,
-                format!(
-                    "--store has {} words; {func} takes {} arguments {HINT}",
-                    raw.len(),
-                    l.inputs.len()
-                ),
-            ));
-        }
-        let int_args = raw
-            .iter()
-            .zip(&l.inputs)
-            .map(|(a, width)| a & recant_lift::ops::mask(*width))
-            .collect();
-        return Ok(DecodedLiftedStore {
-            int_args,
-            param_words: Vec::new(),
-        });
-    };
-    let n_int = l.inputs.len() - w.inputs.len();
-    let n_param: usize = w
-        .memory
-        .arrays
-        .iter()
-        .filter(|a| a.init.is_none())
-        .map(|a| a.len() as usize)
-        .sum();
-    let (raw_int, arr_words) = match given {
-        None => (vec![0; n_int], None),
-        Some(s) if s.len() == n_int => (s.to_vec(), None),
-        Some(s) if s.len() == n_int + n_param => (s[..n_int].to_vec(), Some(&s[n_int..])),
-        Some(s) => {
-            let expected = if n_param == 0 {
-                format!("{n_int} arguments")
-            } else {
-                format!(
-                    "{n_int} integer arguments (or {} with {n_param} array words)",
-                    n_int + n_param
-                )
-            };
-            return Err(fail(
-                Exit::Usage,
-                format!(
-                    "--store has {} words; {func} takes {expected} {HINT}",
-                    s.len()
-                ),
-            ));
-        }
-    };
-    let int_args = raw_int
-        .iter()
-        .zip(&l.inputs[..n_int])
-        .map(|(a, width)| a & recant_lift::ops::mask(*width))
-        .collect();
-    let mut param_words = Vec::new();
-    if let Some(ws) = arr_words {
-        param_words.reserve(n_param);
-        let mut cursor = 0usize;
-        for a in w.memory.arrays.iter().filter(|a| a.init.is_none()) {
-            let mask = recant_lift::ops::mask(a.width);
-            for _ in 0..a.len() {
-                param_words.push(ws[cursor] & mask);
-                cursor += 1;
-            }
-        }
-    }
-    Ok(DecodedLiftedStore {
-        int_args,
-        param_words,
-    })
-}
-
-/// Number of non-memory return words of lifted function `l`.
-pub(crate) fn lifted_return_words(l: &recant_lift::Lifted) -> usize {
-    let mem_outputs = l.memory.as_ref().map_or(0, |w| w.outputs.len());
-    l.out_widths.len().saturating_sub(mem_outputs)
-}
-
-/// Build the initial flat store (variables, plus data memory for wrapped
-/// functions) for lifted function `func`.
-fn lifted_store(
-    l: &recant_lift::Lifted,
-    func: &str,
-    given: Option<&[u32]>,
-) -> Result<Vec<u32>, Exit> {
-    let decoded = decode_lifted_store(l, func, given)?;
-    let Some(w) = &l.memory else {
-        return Ok(l.store(&decoded.int_args));
-    };
-    let mut store = w.store(l, &decoded.int_args);
-    let mut mem = vec![0u32; w.msize() as usize];
-    if !decoded.param_words.is_empty() {
-        let mut cursor = 0usize;
-        for a in w.memory.arrays.iter().filter(|a| a.init.is_none()) {
-            for k in 0..a.len() {
-                mem[(a.base + k) as usize] = decoded.param_words[cursor];
-                cursor += 1;
-            }
-        }
-    }
-    for (base, ws) in w.memory.tables() {
-        mem[base as usize..][..ws.len()].copy_from_slice(ws);
-    }
-    store.extend(mem);
-    Ok(store)
 }
 
 /// A level whose classes do not add up to its engine's count is a bug.

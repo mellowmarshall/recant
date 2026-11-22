@@ -40,6 +40,7 @@ mod lift_load_phi;
 pub mod lift_loop;
 pub mod lift_marks;
 pub mod lift_mem;
+mod lift_mem_shape;
 pub mod lift_pieces;
 pub mod lift_rmw;
 pub mod lift_rules;

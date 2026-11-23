@@ -58,8 +58,8 @@ pub fn compress(h: &mut [u32; 8], block: &[u8; 64]) {
     for t in 0..64 {
         round(&mut state, K[t].wrapping_add(w[t]));
     }
-    for (x, y) in h.iter_mut().zip(state) {
-        *x = x.wrapping_add(y);
+    for i in 0..8 {
+        h[i] = h[i].wrapping_add(state[i]);
     }
 }
 

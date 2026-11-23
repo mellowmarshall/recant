@@ -89,8 +89,8 @@ pub fn expand_key(key: &[u8; 16]) -> [[u8; 16]; 11] {
 }
 
 fn add_round_key(s: &mut [u8; 16], k: &[u8; 16]) {
-    for (x, y) in s.iter_mut().zip(k) {
-        *x ^= y;
+    for i in 0..16 {
+        s[i] ^= k[i];
     }
 }
 

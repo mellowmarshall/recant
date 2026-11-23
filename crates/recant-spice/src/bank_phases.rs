@@ -39,7 +39,8 @@
 
 use crate::bank::{C_REF, Design};
 use crate::bank_cosim::{self as bc, CoCycle, Drive, Pattern, Split};
-use crate::bank_cosim_jobs::{Banked, Block, Ctx, block_of, cosim_job, through_with};
+use crate::bank_cosim_coupled::{Banked, cosim_job};
+use crate::bank_cosim_jobs::{Block, Ctx, block_of, through_with};
 use crate::bank_cosim_run::Eta;
 use crate::bank_even::{self as be, EVENS};
 use crate::bank_lock::SUSTAINER;

@@ -1,7 +1,7 @@
 //! The FinFET-switched ballast in the 8-phase deck (issue #724; the plan:
 //! [`crate::bank_ballast`]): its branches, gate drives, start, restart
 //! states and meters, added to the deck of
-//! [`crate::bank_cosim_jobs::coupled_deck`] (whose rails carry the reduced
+//! [`crate::bank_cosim_coupled::coupled_deck`] (whose rails carry the reduced
 //! rests, [`crate::bank_ballast::FinBallast::rails`]).
 //!
 //! **Per phase `p`** the 0 V meter `Vbal<p>` joins the rail `bk<p>` to the
@@ -44,7 +44,7 @@
 use crate::bank::{Cx, Design};
 use crate::bank_ballast::{FinBallast, Group, Kind};
 use crate::bank_cosim::{span, theta};
-use crate::bank_cosim_jobs::Banked;
+use crate::bank_cosim_coupled::Banked;
 use crate::bank_even::EVENS;
 use crate::clocks::Timing;
 use crate::energy::Table;

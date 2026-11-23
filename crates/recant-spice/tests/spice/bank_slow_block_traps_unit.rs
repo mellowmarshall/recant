@@ -8,7 +8,8 @@
 use recant_spice::bank::{C_REF, Cx, Design, Load, ORDER, PICKS, QModel};
 use recant_spice::bank_card_key::sample_card;
 use recant_spice::bank_cosim::{self as bc, BlockCycle, Pattern, timing};
-use recant_spice::bank_cosim_jobs::{Banked, Block, TRAP_CYCLE, coupled_deck, trapped_peak};
+use recant_spice::bank_cosim_coupled::{Banked, TRAP_CYCLE, coupled_deck, trapped_peak};
+use recant_spice::bank_cosim_jobs::Block;
 use recant_spice::bank_even::{self as be, EVENS};
 use recant_spice::bank_phases as phases;
 use recant_spice::bank_slow_block_seg::{self as seg, KeySpec};

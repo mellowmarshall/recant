@@ -7,7 +7,8 @@ use std::sync::Mutex;
 
 use crate::bank::{Cx, Design};
 use crate::bank_cosim::{Pattern, Split, mean_current};
-use crate::bank_cosim_jobs::{Banked, Ctx, block_of};
+use crate::bank_cosim_coupled::Banked;
+use crate::bank_cosim_jobs::{Ctx, block_of};
 use crate::bank_cosim_wire as wire;
 use crate::bank_even::EVENS;
 use crate::bank_even::{self as be, voltage, with_traps};

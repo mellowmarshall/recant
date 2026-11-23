@@ -12,8 +12,9 @@ use recant_spice::bank_ballast::{self as bb, END, FinBallast, Kind, R_ON_FIN, ST
 use recant_spice::bank_ballast_deck::{self as bbd, BalCycle, EG_C};
 use recant_spice::bank_card_key::sample_card;
 use recant_spice::bank_cosim::{self as bc, BlockCycle, Pattern, theta, timing};
+use recant_spice::bank_cosim_coupled::{Banked, coupled_deck};
 use recant_spice::bank_cosim_deck as deck;
-use recant_spice::bank_cosim_jobs::{Banked, Block, coupled_deck};
+use recant_spice::bank_cosim_jobs::Block;
 use recant_spice::bank_even as be;
 use recant_spice::bank_phases as phases;
 use recant_spice::bank_slow_block_seg::{self as seg, KeySpec, SEGMENT};

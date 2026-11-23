@@ -33,7 +33,8 @@
 
 use crate::bank::{self, C_REF, Cx, Design, Load, QModel};
 use crate::bank_cosim::{self as bc, BlockCycle, CoCycle, Drive, Pattern, Split};
-use crate::bank_cosim_jobs::{Banked, Block, Ctx, block_of, cosim_job, through};
+use crate::bank_cosim_coupled::{Banked, cosim_job};
+use crate::bank_cosim_jobs::{Block, Ctx, block_of, through};
 use crate::bank_lock::{self as bl, SUSTAINER};
 use crate::bank_lock_ballast::{BALLAST, Ballast};
 use crate::bank_sim::{self, Plan};

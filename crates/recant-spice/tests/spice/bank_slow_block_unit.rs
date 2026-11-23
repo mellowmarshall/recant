@@ -6,7 +6,7 @@
 use recant_spice::bank::{C_REF, Cx, Design, Load, ORDER, PICKS, QModel};
 use recant_spice::bank_card_key::{sample_card, with_osdi};
 use recant_spice::bank_cosim::{CoCycle, Drive, Pattern, Split, timing};
-use recant_spice::bank_cosim_jobs::{Banked, coupled_deck, trapped_peak};
+use recant_spice::bank_cosim_coupled::{Banked, coupled_deck, trapped_peak};
 use recant_spice::bank_phases::{Drivers, of_rails};
 use recant_spice::bank_settle::{GUARDED_070, Schedule, WEIGHTS_070, guarded_for};
 use recant_spice::bank_slow::{SLOW, STROBES, Slow};

@@ -106,7 +106,11 @@ fn exhaust(all: &[[String; 4]], op: Op, ins: &[String], base: &str, clk: &str, c
                 return false;
             }
             let (s, l) = w.split_at(w.len() - 2);
-            if l == "1h" { val(s) } else { !val(s) }
+            match l {
+                "1h" => val(s),
+                "0h" => !val(s),
+                _ => panic!("unexpected gate wire {w}"),
+            }
         };
         let comp = components(&gate, &level);
         let (c, g) = (comp[clk], comp["0"]);
@@ -163,13 +167,15 @@ fn load(all: &[[String; 4]], base: &str, w: &str) -> (usize, usize) {
 }
 
 /// The idle state (`č` high, clock and every input wire low): every node
-/// on ground through its clamp, none reaching `vdd`.
+/// clamped to ground, and no device channel tied to `vdd`.
 fn idle(all: &[[String; 4]], base: &str, cl: &str) {
     let nodes = st::nodes(base);
     let comp = components(all, &|w| w == cl);
+    for d in all {
+        assert!(d[0] != "vdd" && d[2] != "vdd", "{base}: channel on vdd");
+    }
     for n in &nodes {
         assert_eq!(comp[n.as_str()], comp["0"], "{n} idle");
-        assert!(comp.get("vdd").is_none_or(|v| *v != comp[n.as_str()]));
     }
 }
 
@@ -282,4 +288,16 @@ fn symtree_chain_refuses_null_inputs() {
 #[should_panic(expected = "chain cannot enable both balanced dummies and symtree")]
 fn symtree_and_balanced_are_exclusive() {
     let _ = slice(true, true).build(&pair(), None);
+}
+
+#[test]
+#[should_panic(expected = "symtree chain has null input")]
+fn symtree_build_refuses_null_inputs() {
+    let mut bad = slice(true, false);
+    bad.signals
+        .iter_mut()
+        .find(|s| s.name == "pn_")
+        .unwrap()
+        .values[3] = None;
+    let _ = bad.build(&pair(), None);
 }

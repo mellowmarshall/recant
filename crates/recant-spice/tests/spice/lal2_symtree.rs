@@ -423,13 +423,10 @@ fn gate1_symtree_four_corners() {
                 s.outcome.used() - p.outcome.used()
             );
         }
-        if ok[0] && !ok[1] {
+        if !ok[1] {
             fails.push(format!("{} {} °C {}", c.corner, c.temp, q.name()));
         }
     }
     write("gate1_corners.tsv", &text);
-    assert!(
-        fails.is_empty(),
-        "SymTree fails where plain passes: {fails:?}"
-    );
+    assert!(fails.is_empty(), "SymTree corner failures: {fails:?}");
 }

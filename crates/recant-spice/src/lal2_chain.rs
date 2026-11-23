@@ -423,6 +423,9 @@ impl Chain {
             !(self.balanced && self.symtree),
             "chain cannot enable both balanced dummies and symtree"
         );
+        if self.symtree {
+            crate::lal2_symtree::check_inputs(self).expect("symtree chain has null input");
+        }
         let rails: Vec<String> = self
             .extras
             .iter()

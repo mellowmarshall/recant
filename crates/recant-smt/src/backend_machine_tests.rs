@@ -71,20 +71,29 @@ fn split_sexp(inner: &str) -> Vec<&str> {
 }
 
 /// A bit-vector term: a literal, a name in `env`, or (for the count form)
-/// `ite`, `bvadd` over Bool conditions (no wrap at the widths used).
+/// `ite`, `bvadd` over Bool conditions.
 fn eval_bv(tok: &str, env: &HashMap<&str, u32>) -> u32 {
-    eval_bv_in(tok, &HashMap::new(), env, &mut HashMap::new())
+    eval_bv_in(tok, &HashMap::new(), env, &mut HashMap::new()).0
 }
 
+/// A bit-vector term's value and declared width: a literal `(_ bvN W)` has
+/// width `W`, a name in `env` 32 bits, an `ite` its branches' width, and a
+/// `bvadd` its operands' width, its sum cut to that width as SMT-LIB2 wraps
+/// it, so a count form too narrow for its count reads wrong here as in Z3.
 fn eval_bv_in(
     tok: &str,
     defs: &HashMap<String, String>,
     env: &HashMap<&str, u32>,
     memo: &mut HashMap<String, bool>,
-) -> u32 {
+) -> (u32, u32) {
     if let Some(rest) = tok.strip_prefix("(_ bv") {
-        let num = rest.split_whitespace().next().expect("bv literal value");
-        return num.parse().expect("u32 literal");
+        let mut it = rest.trim_end_matches(')').split_whitespace();
+        let num = it.next().expect("bv literal value");
+        let width = it.next().expect("bv literal width");
+        return (
+            num.parse().expect("u32 literal"),
+            width.parse().expect("bv literal width"),
+        );
     }
     if let Some(inner) = tok.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
         let parts = split_sexp(inner);
@@ -93,15 +102,27 @@ fn eval_bv_in(
                 true => eval_bv_in(parts[2], defs, env, memo),
                 false => eval_bv_in(parts[3], defs, env, memo),
             },
-            "bvadd" => parts[1..]
-                .iter()
-                .map(|p| eval_bv_in(p, defs, env, memo))
-                .sum(),
+            "bvadd" => {
+                let terms: Vec<(u32, u32)> = parts[1..]
+                    .iter()
+                    .map(|p| eval_bv_in(p, defs, env, memo))
+                    .collect();
+                let width = terms[0].1;
+                assert!(
+                    terms.iter().all(|t| t.1 == width),
+                    "bvadd operands of one width in `{tok}`"
+                );
+                let sum: u64 = terms.iter().map(|t| u64::from(t.0)).sum();
+                let mask = u64::MAX >> (64 - width);
+                ((sum & mask) as u32, width)
+            }
             other => panic!("unexpected bv op `{other}` in `{tok}`"),
         };
     }
-    *env.get(tok)
-        .unwrap_or_else(|| panic!("missing bv binding for `{tok}`"))
+    let v = *env
+        .get(tok)
+        .unwrap_or_else(|| panic!("missing bv binding for `{tok}`"));
+    (v, 32)
 }
 
 fn eval_bool(
@@ -136,7 +157,9 @@ fn eval_bool(
             assert_eq!(parts.len(), 3, "unexpected eq arity: {expr}");
             eval_bv(parts[1], env) == eval_bv(parts[2], env)
         }
-        "bvule" => eval_bv_in(parts[1], defs, env, memo) <= eval_bv_in(parts[2], defs, env, memo),
+        "bvule" => {
+            eval_bv_in(parts[1], defs, env, memo).0 <= eval_bv_in(parts[2], defs, env, memo).0
+        }
         other => panic!("unexpected op `{other}` in `{expr}`"),
     }
 }

@@ -345,8 +345,11 @@ pub(crate) fn has_mem_or_flag(m: &Module) -> bool {
 /// [`regs::MAX_BASE`] at 0 slots; both emissions take the same floor, so
 /// the slot count cannot change the layout. When the slots then push the
 /// frame past either bound (`TooManyTemporaries`, `TooMuchMemory`), it
-/// compiles again with [`MAX_RESIDENT`] residents, the smallest frame;
-/// `size::Sizes::of` falls back the same way (at `msize` 0).
+/// compiles again with [`MAX_RESIDENT`] residents: the fewest variables
+/// in the frame (`vars - MAX_RESIDENT`), which usually but not always
+/// makes the smaller frame, since the slot count also changes with the
+/// resident count; `size::Sizes::of` falls back the same way (at `msize`
+/// 0).
 pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();

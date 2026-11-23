@@ -315,6 +315,28 @@ fn rotating_straight_line_src(rounds: usize) -> String {
     )
 }
 
+/// Case B of [`spill_pressure_widens_straight_line_and_honors_frame_bounds`]
+/// (#731): the rotating straight-line kernel, then a deep expression whose
+/// temporaries are live while it reads `v17 & v18`, so the narrow layout
+/// spills temporary slots and `frame(21)` is strictly smaller than the
+/// narrow frame. Keeps v0..=v16 ranked #1..#17 and v17..=v20 ranked
+/// #18..#21 (resident at k=21, spilled at a narrower k).
+fn case_b_src() -> String {
+    let mut left = "v0".to_string();
+    for k in 0..12 {
+        left = format!("(({left} ^ v1) + ((v2 & v4) ^ {k}))");
+    }
+    let deep = format!("({left} + (v17 & v18))");
+    let bump: Vec<String> = (0..17).map(|i| format!("v{i} += 1")).collect();
+    let mut src = rotating_straight_line_src(6);
+    src.push_str(&format!(
+        "; {}; {}; v3 ^= {deep}\n",
+        bump.join("; "),
+        bump.join("; ")
+    ));
+    src
+}
+
 /// Direct tests for `pressure::resident_count` (#731): straight-line kernels
 /// widen the spill pool (<= MAX_SPILL_POOL), loop-heavy modules keep 21
 /// residents, and tight `msize` / `MAX_VARS` bounds fall back cleanly instead
@@ -382,18 +404,7 @@ fn spill_pressure_widens_straight_line_and_honors_frame_bounds() {
     // evaluate `(v17 & v18)` while those temps are live: at k=17 v17/v18 need
     // pool regs (spilling extra temp slots), while at k=21 both are resident,
     // making frame(21) strictly smaller than frame(17).
-    let mut left = "v0".to_string();
-    for k in 0..12 {
-        left = format!("(({left} ^ v1) + ((v2 & v4) ^ {k}))");
-    }
-    let deep = format!("({left} + (v17 & v18))");
-    let bump: Vec<String> = (0..17).map(|i| format!("v{i} += 1")).collect();
-    let mut case_b_src = rotating_straight_line_src(6);
-    case_b_src.push_str(&format!(
-        "; {}; {}; v3 ^= {deep}\n",
-        bump.join("; "),
-        bump.join("; ")
-    ));
+    let case_b_src = case_b_src();
     let bm = module(&case_b_src);
     let bchecked = wf::check(&bm).expect("checked");
     let bwide = compile(&bchecked).expect("case B compiles unconstrained");
@@ -419,4 +430,37 @@ fn spill_pressure_widens_straight_line_and_honors_frame_bounds() {
     let lmax = Layout::spilled_for(&max_m, 0).expect("MAX_VARS straight-line must fit MAX_FRAME");
     assert_eq!(lmax.resident_vars(), MAX_RESIDENT);
     assert_eq!(lmax.frame(), recant_backend::regs::MAX_FRAME);
+}
+
+/// `Sizes::of`'s pass-2 fallback near [`MAX_VARS`] (#731 review, #737):
+/// with `N` variables, `min_resident_for(N, 0)` lets the narrow resident
+/// count of case B fit [`recant_backend::regs::MAX_FRAME`] at 0 temporary
+/// slots, its slots then push the frame one word past it, and both
+/// `compile` and `Sizes::of` fall back to [`MAX_RESIDENT`] residents and
+/// agree on the program's length.
+#[test]
+fn sizes_of_falls_back_to_max_resident_near_max_vars_like_compile() {
+    use recant_backend::regs::MAX_FRAME;
+    use recant_backend::size::Sizes;
+    let small = module(&case_b_src());
+    let narrow = compile(&wf::check(&small).expect("checked")).expect("compiles");
+    let (k, slots) = (narrow.layout.resident_vars(), narrow.layout.temp_slots());
+    assert!(k < MAX_RESIDENT && slots > 0, "k {k}, slots {slots}");
+    // N - k + slots = MAX_FRAME + 1, while N - k <= MAX_FRAME
+    let n = MAX_FRAME as usize + k - slots as usize + 1;
+    assert!(n <= MAX_VARS);
+    // the extra variables are declared and never read
+    let src = case_b_src();
+    let (decl, body) = src.split_once('\n').expect("a declaration line");
+    let extra: Vec<String> = (small.vars.len()..n).map(|i| format!("x{i}")).collect();
+    let big = module(&format!("{decl} {}\n{body}", extra.join(" ")));
+    assert_eq!(big.vars.len(), n);
+    let first = Layout::spilled_for(&big, 0).expect("pass 1 fits at 0 slots");
+    assert_eq!(first.resident_vars(), k, "pass 1 takes the narrow count");
+    let checked = wf::check(&big).expect("checked");
+    let c = compile(&checked).expect("the fallback compiles");
+    assert_eq!(c.layout.resident_vars(), MAX_RESIDENT, "pass 2 fell back");
+    assert!(c.layout.frame() <= MAX_FRAME);
+    let sizes = Sizes::of(&checked).expect("Sizes::of falls back too");
+    assert_eq!(sizes.len(), c.program.machine.prog.len());
 }

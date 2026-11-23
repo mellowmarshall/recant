@@ -338,6 +338,15 @@ pub(crate) fn has_mem_or_flag(m: &Module) -> bool {
 /// spilled layout ([`regs`]): its code is emitted once to count the
 /// temporary slots, then again with the frame that holds them. The frame
 /// and the stack lie above the program's memory.
+///
+/// The spilled layout's resident count has the floor
+/// `Layout::min_resident_for(vars, msize)`, the fewest residents whose
+/// frame fits [`regs::MAX_FRAME`] and, above `msize` words of memory,
+/// [`regs::MAX_BASE`] at 0 slots; both emissions take the same floor, so
+/// the slot count cannot change the layout. When the slots then push the
+/// frame past either bound (`TooManyTemporaries`, `TooMuchMemory`), it
+/// compiles again with [`MAX_RESIDENT`] residents, the smallest frame;
+/// `size::Sizes::of` falls back the same way (at `msize` 0).
 pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();

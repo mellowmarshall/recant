@@ -276,8 +276,8 @@ fn cached_spilled_vars_across_resident_stop_prove_and_near_misses_refute() {
     );
     let fwd_cert = backend(&c, &p, "cached spilled vars across forward stop").expect("built");
     assert!(
-        fwd_cert.query.contains("(define-fun sm"),
-        "expected Pass 3 injective bitmask DP in whole-run query"
+        fwd_cert.query.contains("(define-fun sp"),
+        "expected the Pass 3 injective count form in whole-run query"
     );
     assert_eq!(outcome(&fwd_cert), Outcome::Proved, "{}", fwd_cert.name);
     real(&c, &p, "cached spilled vars across forward stop");
@@ -304,7 +304,7 @@ fn cached_spilled_vars_across_resident_stop_prove_and_near_misses_refute() {
             .expect("built"),
     );
     // Corrupt BOTH cached `v28` (`r23`) and `v29` (`r24`) before `ADDI r2, 3`
-    // (and restore both after) so k = 2, m = 2 exercises the Pass 3 bitmask DP
+    // (and restore both after) so k = 2, m = 2 exercises the Pass 3 count form
     // directly in Z3 for both whole-run `backend` and simulation `backend_words`.
     let corrupt_both = |a: &str| {
         a.replace(
@@ -313,24 +313,24 @@ fn cached_spilled_vars_across_resident_stop_prove_and_near_misses_refute() {
         )
     };
     let bad_both = changed(&p, &corrupt_both);
-    let dp_whole =
+    let count_whole =
         backend(&c, &bad_both, "near: corrupt both cached vars before stop").expect("built");
     assert!(
-        dp_whole.query.contains("(define-fun sm"),
-        "expected Pass 3 bitmask DP in corrupted-both whole-run query"
+        count_whole.query.contains("(define-fun sp"),
+        "expected the Pass 3 count form in corrupted-both whole-run query"
     );
-    refuted(&dp_whole);
-    let dp_sim = sim_backend::backend_words(
+    refuted(&count_whole);
+    let count_sim = sim_backend::backend_words(
         &c,
         &bad_both,
         "near: sim corrupt both cached vars before stop",
     )
     .expect("built");
     assert!(
-        dp_sim.query.contains("(define-fun sm"),
-        "expected Pass 3 bitmask DP in corrupted-both sim query"
+        count_sim.query.contains("(define-fun sp"),
+        "expected the Pass 3 count form in corrupted-both sim query"
     );
-    refuted(&dp_sim);
+    refuted(&count_sim);
 
     // (2) Backward stop with two cached spilled variables in pool registers.
     let bwd_src = format!(

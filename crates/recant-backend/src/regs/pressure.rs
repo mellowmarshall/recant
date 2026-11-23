@@ -9,8 +9,7 @@
 //! [`MAX_RESIDENT`] residents, and a long straight-line body over hundreds
 //! of single-use variables (a lifted, unrolled kernel) wants a wider pool.
 //!
-//! The pool is at most [`MAX_SPILL_POOL`] registers wide (k ≥ 17), the most
-//! that recant-smt's stop matching takes exactly.
+//! The pool is at most [`MAX_SPILL_POOL`] registers wide (k ≥ 15).
 //!
 //! [`resident_count`] estimates the moves of every such k from the R-MIR
 //! alone (so [`super::Layout::spilled_for`] stays a function of the
@@ -43,9 +42,11 @@ const MOVE: u64 = 2;
 /// A narrower resident set is taken only when its estimate saves at least
 /// 1/`CLEAR_WIN` of the default's moves: the estimate does not see
 /// selection's choice of mode or the stop checks of a module with memory,
-/// and each pool register past [`POOL`] widens the stop matching of
-/// recant-smt's simulation certificates (exponential in the pool registers
-/// that are not 0), so only a clear win widens the pool.
+/// so a small estimated gain may be none. (#737 made the stop matching
+/// polynomial in the pool, which #731's bar also guarded. A 1/16 bar would
+/// take `crc32::checksum`'s 9.5% estimate, 7.4% measured, but it also flips
+/// lifted `q16::wrap_angle`'s layout under recant-opt's candidates, 6–10%
+/// estimates, and the passes then spend past their e-graph work budget.)
 const CLEAR_WIN: u64 = 8;
 
 /// The temporaries a piece of code needs: in [`crate::select`]'s linear

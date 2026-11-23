@@ -161,12 +161,11 @@ structural check. In short:
   the negation of a literal `k` is the literal `k == 0`, so `!1` is no
   code, #743) into the condition register and branches with `BNZ`. Both
   landings clear the register with the inverse of `X`'s code. In a
-  words-only module
-  (neither data memory nor park/burn flags), when `X` is equivalent in
-  nonzero-ness to a single resident store variable (`v`, `!!v`, `!(v == 0)`,
-  `!(0 == v)`, or negated `!v`, `v == 0`, `0 == v`), the branch and its
-  come-from test that variable's register directly and omit the condition
-  compute/clear code (#692).
+  words-only module (neither data memory nor park/burn flags), when `X`
+  is equivalent in nonzero-ness to a single resident store variable (`v`,
+  `!!v`, `!(v == 0)`, `!(0 == v)`, or negated `!v`, `v == 0`, `0 == v`),
+  the branch and its come-from test that variable's register directly and
+  omit the condition compute/clear code (#692).
 - A conditional entry (`if` exit assertion, loop entry assertion) is a
   `CBNZ` on the condition register (or directly on a resident variable's
   register in a words-only module, #692), which both predecessors compute

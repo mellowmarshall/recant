@@ -90,9 +90,10 @@
 //! - **A 32-bit word's EXCH** (32 columns and `dec5_31` over 2 cycles):
 //!   0.183–0.248 pJ over η 0.9768–0.9884 and r 3.457–3.731 at the
 //!   functional point (0.0036–0.0144 of the `[I]` memory class, 17.3–50.6
-//!   pJ), and 0.206–0.212 pJ at `stage2-10MHz`'s single η 0.9837.
-//!   Replacing only the per-access `[I]` memory class with that
-//!   η 0.9837 word price (using each workload's Baseline A `E_CMOS`, 15.98
+//!   pJ), and 0.206–0.212 pJ in this #730 snapshot at `stage2-10MHz`'s
+//!   then-current η 0.9837 (#743 moved `stage2-10MHz` to `ETAS[1]` =
+//!   0.9836 and `R_CT[0]` = 3.450). Replacing only the per-access `[I]`
+//!   memory class with that η 0.9837 word price (using each workload's Baseline A `E_CMOS`, 15.98
 //!   pJ for `sha256` and 19.13 pJ for `crc32`, for the memory term only;
 //!   the data classes keep `stage2-10MHz`'s E_cell and D over its own
 //!   E_CMOS range, 15.14..39.20 pJ — **UNCALIBRATED, gate open**: no

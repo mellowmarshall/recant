@@ -1,9 +1,10 @@
 //! The post-#737 same-clock-pick `M` of a measured hierarchical EXCH-RAM
 //! bank (issue #740), with unstopped banks and with **live-sub-column
 //! stopping** (#301). The model is #736's ([`crate::lal2_exch_m`]):
-//! `stage2-10MHz` at `ETAS[1]` (`0.9836` since #743; `0.9837` in #740's
-//! snapshot below) on a workload's PISA-T counts, the `[I]`
-//! memory class replaced by the measured full-hierarchy word EXCH
+//! `stage2-10MHz` at `ETAS[1]` and `R_CT` (`0.9836` / `3.450..3.731`
+//! since #743; `0.9837` / `3.457..3.731` in #740's snapshot below) on a
+//! workload's PISA-T counts, the `[I]` memory class replaced by the
+//! measured full-hierarchy word EXCH
 //! ([`crate::lal2_exch_hier_report::word`]), and a standing bank's hold
 //! charged every cycle. **UNCALIBRATED, gate open** (#23).
 //!

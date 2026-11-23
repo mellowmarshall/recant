@@ -28,8 +28,9 @@ use crate::lal2_front_report::E;
 /// `stage2-10MHz` value (0.9836 since #743; 0.9837 in #730/#736/#740).
 pub const ETAS: [f64; 3] = [0.9768, 0.9836, 0.9884];
 
-/// The #18 bank's C_T·V² per delivered energy (bank-20pF), low and high.
-pub const R_CT: [f64; 2] = [3.457, 3.731];
+/// The #18 bank's C_T·V² per delivered energy (bank-20pF), low and high
+/// (`stage2_10mhz.params`: 3.450..3.731 since #743; 3.457..3.731 before).
+pub const R_CT: [f64; 2] = [3.450, 3.731];
 
 /// The `[I]` memory class per memory instruction, joules: 1.14 × the
 /// lowest and 1.29 × the highest E_CMOS of Baseline A (15.14 and 39.20

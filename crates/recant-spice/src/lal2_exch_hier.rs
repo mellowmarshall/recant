@@ -54,7 +54,8 @@
 //! tolerances are unchanged. `used`: the worst unit's fraction of the
 //! tolerances; `grbl`: the global read line's worst lag in the read
 //! cycles; word EXCH in this #740 snapshot at η 0.9837 over r 3.457–3.731
-//! (**UNCALIBRATED**; #743 moved `stage2-10MHz` to `ETAS[1]` = 0.9836).
+//! (**UNCALIBRATED**; #743 moved `stage2-10MHz` to `ETAS[1]` = 0.9836 and
+//! `R_CT[0]` = 3.450).
 //!
 //! | point (global fins / layer) | words | used | grbl, mV | verdict | word EXCH, pJ |
 //! |---|---|---|---|---|---|

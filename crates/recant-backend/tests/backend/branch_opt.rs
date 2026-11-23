@@ -279,7 +279,6 @@ fn single_trip_mark_exits_fall_through_and_keep_the_entry_assertion() {
             [1, 5],
             [1, 0],
             [2, 5],
-            "BNZ",
         ),
         (
             "inverse",
@@ -288,29 +287,52 @@ fn single_trip_mark_exits_fall_through_and_keep_the_entry_assertion() {
             [0, 5],
             [2, 0],
             [1, 5],
-            "CBNZ",
         ),
     ];
-    for (label, mark, start, end, bad_fwd, bad_bwd, absent_branch) in cases {
+    for (label, mark, start, end, bad_fwd, bad_bwd) in cases {
         let (_, c) = build(&format!("k y\nprocedure main\n  {mark};\n  y += 5\n"), 0);
         assert!(
             !c.asm.contains("XORI") && !c.asm.contains("SLTUX"),
             "{label}: the literal must compute nothing:\n{}",
             c.asm
         );
-        // The exit falls through: the fallthrough edge emits no branch/come-from,
-        // so the literal-condition side has no BNZ (mark) or CBNZ (inverse).
+        // Strip labels as `has_instr` does: with the return part deferred out
+        // of line, the exit falls through without a BRA/CBRA pair, leaving
+        // exactly four branch/come-from instructions (CBNZ, BNZ, CBRA, BRA),
+        // and the post-loop `ADDI r2, 5` precedes the deferred return block.
         let branches: Vec<&str> = c
             .asm
             .lines()
-            .filter(|l| {
-                let op = l.split_whitespace().next().unwrap_or("");
-                matches!(op, "BNZ" | "CBNZ" | "BRA" | "CBRA")
+            .filter_map(|l| {
+                let body = l.split_once(':').map_or(l, |(_, rest)| rest).trim_start();
+                let op = body.split_whitespace().next()?;
+                matches!(op, "BNZ" | "CBNZ" | "BRA" | "CBRA").then_some(op)
             })
             .collect();
+        assert_eq!(
+            branches,
+            ["CBNZ", "BNZ", "CBRA", "BRA"],
+            "{label}: exit must fall through with only 4 branch ops:\n{}",
+            c.asm
+        );
+        let after_loop = c
+            .asm
+            .lines()
+            .position(|l| l.contains("ADDI r2, 5"))
+            .expect("y += 5");
+        let deferred_ret = c
+            .asm
+            .lines()
+            .position(|l| {
+                l.split_once(':')
+                    .map_or(l, |(_, rest)| rest)
+                    .trim_start()
+                    .starts_with("CBRA")
+            })
+            .expect("deferred return CBRA");
         assert!(
-            !branches.iter().any(|l| l.starts_with(absent_branch)),
-            "{label}: exit should fall through without {absent_branch}:\n{}",
+            after_loop < deferred_ret,
+            "{label}: exit block (line {after_loop}) must precede deferred return (line {deferred_ret}):\n{}",
             c.asm
         );
         assert_all_cond_steps_empty(&c, label);

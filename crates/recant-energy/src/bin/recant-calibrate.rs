@@ -7,7 +7,7 @@
 //! With `--headline`, write nothing and print the gate report's comparisons
 //! (`recant_energy::headline`). With `--scenarios`, write nothing and print
 //! the calibrated orbital and 3D-stack scenario report
-//! (`recant_energy::scenario`).
+//! (`recant_energy::scenario_report`).
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -39,7 +39,7 @@ fn run(dir: &Path, mode: Option<&str>) -> Result<bool, String> {
         return Ok(true);
     }
     if mode == Some("--scenarios") {
-        print!("{}", recant_energy::scenario::report(&i)?);
+        print!("{}", recant_energy::scenario_report::report(&i)?);
         return Ok(true);
     }
     let check = mode == Some("--check");

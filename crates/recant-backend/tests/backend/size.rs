@@ -89,6 +89,11 @@ fn a_change_that_fits_the_registers_is_recounted_locally() {
 /// the whole compile.
 fn check_whole_compile_cases(links_body: String) {
     let spill = "call p;\n  v0 += (v1 + v2) * (v3 + v4)";
+    let reads: Vec<String> = (1..20).map(|i| format!("v{i}")).collect();
+    let hot = format!(
+        "{spill};\n  from v20 == 0 do v20 += 1; v0 ^= {} loop skip until v20 == 4",
+        reads.join(" ^ ")
+    );
     let deep = (0..12).fold("v1".to_string(), |e, k| {
         format!("(({e} + v2) * (v3 + {k}))")
     });
@@ -111,11 +116,12 @@ fn check_whole_compile_cases(links_body: String) {
             ),
             program(27, "v0 += v1 + v2", "skip", "call p;\n  v9 += 1"),
         ),
-        // more temporary slots than any target had: the frame changes
+        // more temporary slots than any target had: the frame changes (a
+        // hot loop over v0 ..= v20 keeps the resident variables, #731)
         (
             Whole::Slots,
-            program(27, "v0 += v1", "skip", spill),
-            program(27, &format!("v0 += {deep}"), "skip", spill),
+            program(27, "v0 += v1", "skip", &hot),
+            program(27, &format!("v0 += {deep}"), "skip", &hot),
         ),
         // a change that shifts which variables are resident takes the whole compile (#624)
         (

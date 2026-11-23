@@ -17,7 +17,7 @@ use recant_emu::asm::{Program, assemble};
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};
 use recant_mir::wf::Checked;
-use regs::{Layout, MAX_VARS};
+use regs::{Layout, MAX_RESIDENT, MAX_VARS};
 use std::borrow::Cow;
 use std::fmt;
 
@@ -354,16 +354,24 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
     }
     // the first emission only counts the slots, which the far forms do
     // or long calls do not change (they add no temporaries)
-    let first = emit_with(
-        m,
-        mem(Layout::spilled_for(m, 0)?)?,
-        (&far::Far::new(), long::NONE),
-    )?;
-    let l = mem(Layout::spilled_for(m, first.slots)?)?;
-    let second = emit(m, l)?;
-    // the slots' addresses do not change the code, so neither its slots
-    assert_eq!(second.0.slots, first.slots, "the frame changed the code");
-    finish(l, second)
+    let try_spilled = |min_res: usize| -> Result<Compiled, Error> {
+        let first_l = mem(Layout::spilled_for_min(m, 0, min_res)?)?;
+        let first = emit_with(m, first_l, (&far::Far::new(), long::NONE))?;
+        let l = mem(Layout::spilled_for_min(m, first.slots, min_res)?)?;
+        let second = emit(m, l)?;
+        // the slots' addresses do not change the code, so neither its slots
+        assert_eq!(second.0.slots, first.slots, "the frame changed the code");
+        finish(l, second)
+    };
+    let min_res = Layout::min_resident_for(n, msize);
+    match try_spilled(min_res) {
+        Err(Error::TooManyTemporaries { .. } | Error::TooMuchMemory { .. })
+            if min_res < MAX_RESIDENT =>
+        {
+            try_spilled(MAX_RESIDENT)
+        }
+        res => res,
+    }
 }
 
 /// [`compile_mem`] in the registers-only layout with each label of `far`

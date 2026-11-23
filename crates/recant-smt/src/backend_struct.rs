@@ -93,9 +93,11 @@ pub struct Report {
 /// address currently held in `r29` (0 when cleared).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cache {
-    /// For each pool slot `p < POOL`: `Some(var_idx)` if spilled variable
-    /// `var_idx` currently resides in pool register `first_temp + p`.
-    pub held: [Option<usize>; recant_backend::regs::POOL as usize],
+    /// For each pool slot `p` (`first_temp + p < r29`, at most
+    /// [`recant_backend::regs::MAX_POOL`] of them): `Some(var_idx)` if
+    /// spilled variable `var_idx` currently resides in pool register
+    /// `first_temp + p`.
+    pub held: [Option<usize>; recant_backend::regs::MAX_POOL as usize],
     /// The frame address currently in `r29` (0 when cleared).
     pub at: u32,
 }

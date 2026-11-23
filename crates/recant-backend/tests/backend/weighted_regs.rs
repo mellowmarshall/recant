@@ -1,8 +1,10 @@
 //! Loop-weighted resident register allocation tests (#624).
 
 use recant_backend::exec::Outcome;
-use recant_backend::regs::{Home, Layout, MAX_RESIDENT, weights};
-use recant_backend::{Compiled, Error, compile};
+use recant_backend::regs::{
+    Home, Layout, MAX_BASE, MAX_RESIDENT, MAX_SPILL_POOL, MAX_VARS, weights,
+};
+use recant_backend::{Compiled, Error, compile, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
@@ -15,12 +17,21 @@ fn module(src: &str) -> Module {
 
 fn agrees_both_ways(checked: &wf::Checked, c: &Compiled, start: &[u32]) {
     let end = run(checked, Dir::Forward, 256, 256, start).unwrap_or_else(|e| panic!("{e}"));
-    let fwd = c.run(c.load(start, EmuDir::Forward), 1_000_000);
-    assert_eq!(fwd, Outcome::Done(end.clone()), "forward from {start:x?}");
+    let msize = c.layout.msize() as usize;
+    let mut start_mem = start.to_vec();
+    start_mem.resize(start.len() + msize, 0);
+    let mut end_mem = end.clone();
+    end_mem.resize(end.len() + msize, 0);
+    let fwd = c.run(c.load(&start_mem, EmuDir::Forward), 1_000_000);
+    assert_eq!(
+        fwd,
+        Outcome::Done(end_mem.clone()),
+        "forward from {start:x?}"
+    );
     let back = run(checked, Dir::Backward, 256, 256, &end);
     assert_eq!(back.as_deref(), Ok(start), "R-MIR back");
-    let bwd = c.run(c.load(&end, EmuDir::Backward), 1_000_000);
-    assert_eq!(bwd, Outcome::Done(start.to_vec()), "backward from {end:x?}");
+    let bwd = c.run(c.load(&end_mem, EmuDir::Backward), 1_000_000);
+    assert_eq!(bwd, Outcome::Done(start_mem), "backward from {end:x?}");
 }
 
 fn assert_bijection(l: Layout) {
@@ -50,7 +61,8 @@ fn assert_bijection(l: Layout) {
         assert_eq!(regs.len(), n);
         assert!(words.is_empty());
     } else {
-        let resident = n.min(MAX_RESIDENT);
+        let resident = l.resident_vars();
+        assert!(resident <= n.min(MAX_RESIDENT));
         assert_eq!(regs.len(), resident);
         assert_eq!(words.len(), n - resident);
         assert_eq!(
@@ -286,4 +298,125 @@ fn spilled_mode_keep_with_reordered_homes_runs_both_ways() {
         .collect();
     start[14] = 0;
     agrees_both_ways(&checked, &c, &start);
+}
+
+fn rotating_straight_line_src(rounds: usize) -> String {
+    let vars: Vec<String> = (0..40).map(|i| format!("v{i}")).collect();
+    let mut stmts = Vec::with_capacity(rounds * 40);
+    for _ in 0..rounds {
+        for i in 0..40 {
+            stmts.push(format!("v{i} += v{} ^ v{}", (i + 1) % 40, (i + 7) % 40));
+        }
+    }
+    format!(
+        "{}\nprocedure main\n  {}\n",
+        vars.join(" "),
+        stmts.join(";\n  ")
+    )
+}
+
+/// Direct tests for `pressure::resident_count` (#731): straight-line kernels
+/// widen the spill pool (<= MAX_SPILL_POOL), loop-heavy modules keep 21
+/// residents, and tight `msize` / `MAX_VARS` bounds fall back cleanly instead
+/// of failing to compile.
+#[test]
+fn spill_pressure_widens_straight_line_and_honors_frame_bounds() {
+    let m = module(&rotating_straight_line_src(6));
+    let checked = wf::check(&m).expect("checked");
+
+    // 1. Unconstrained straight-line kernel widens the pool (< 21 residents).
+    let wide = compile(&checked).expect("compiles");
+    assert!(wide.layout.is_spilled());
+    assert!(
+        wide.layout.resident_vars() < MAX_RESIDENT,
+        "expected < {MAX_RESIDENT} residents, got {}",
+        wide.layout.resident_vars()
+    );
+    assert!(wide.layout.pool().len() <= MAX_SPILL_POOL as usize);
+    assert_bijection(wide.layout);
+    let start: Vec<u32> = (0..40).map(|i| i * 31 + 7).collect();
+    agrees_both_ways(&checked, &wide, &start);
+
+    // 2. Tight msize (reviewer's rot.rc --msize 32748): frame(21) = 19 fits
+    // MAX_BASE (32767), whereas frame(17) = 23 would overflow. Must compile!
+    let tight = compile_mem(&checked, 32_748).expect("msize 32748 must compile at 21 residents");
+    assert_eq!(tight.layout.resident_vars(), MAX_RESIDENT);
+    assert_eq!(tight.layout.frame(), 19);
+    assert_eq!(tight.layout.msize() + tight.layout.frame(), MAX_BASE);
+    assert_bijection(tight.layout);
+    agrees_both_ways(&checked, &tight, &start);
+
+    // One word looser allows k = 20 (frame = 20, pool = 7).
+    let looser = compile_mem(&checked, 32_747).expect("msize 32747 compiles");
+    assert!(looser.layout.resident_vars() >= 20);
+    assert!(looser.layout.msize() + looser.layout.frame() <= MAX_BASE);
+
+    // One word tighter still fails cleanly with TooMuchMemory.
+    let err = compile_mem(&checked, 32_749).unwrap_err();
+    assert_eq!(
+        err,
+        Error::TooMuchMemory {
+            msize: 32_749,
+            frame: 19,
+        }
+    );
+
+    // 3. Loop-heavy module with 21 hot variables keeps all MAX_RESIDENT (21).
+    let vars: Vec<String> = (0..32).map(|i| format!("v{i}")).collect();
+    let hot: Vec<String> = (1..21).map(|i| format!("v{i} += 1")).collect();
+    let loop_src = format!(
+        "{}\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 4;\n  v0 -= 4\n",
+        vars.join(" "),
+        hot.join("; "),
+    );
+    let lm = module(&loop_src);
+    let lc = compile(&wf::check(&lm).expect("checked")).expect("compiles");
+    assert_eq!(lc.layout.resident_vars(), MAX_RESIDENT);
+
+    // 4. Case B: slots > 0 pushes the narrow-resident frame past MAX_BASE on
+    // pass 2, so compile_mem falls back cleanly to MAX_RESIDENT (21). Keep
+    // v0..=v16 ranked #1..#17 and v17..=v20 ranked #18..#21 (resident at k=21,
+    // spilled at k=17), then touch v17..=v20 inside a deep expression so
+    // frame(21) is strictly smaller than frame(17) even with temp slots.
+    // Evaluate a deep `&` tree first (leaving its uncompute temps live), then
+    // evaluate `(v17 & v18)` while those temps are live: at k=17 v17/v18 need
+    // pool regs (spilling extra temp slots), while at k=21 both are resident,
+    // making frame(21) strictly smaller than frame(17).
+    let mut left = "v0".to_string();
+    for k in 0..12 {
+        left = format!("(({left} ^ v1) + ((v2 & v4) ^ {k}))");
+    }
+    let deep = format!("({left} + (v17 & v18))");
+    let bump: Vec<String> = (0..17).map(|i| format!("v{i} += 1")).collect();
+    let mut case_b_src = rotating_straight_line_src(6);
+    case_b_src.push_str(&format!(
+        "; {}; {}; v3 ^= {deep}\n",
+        bump.join("; "),
+        bump.join("; ")
+    ));
+    let bm = module(&case_b_src);
+    let bchecked = wf::check(&bm).expect("checked");
+    let bwide = compile(&bchecked).expect("case B compiles unconstrained");
+    assert!(bwide.layout.resident_vars() < MAX_RESIDENT);
+    let slots = bwide.layout.temp_slots();
+    assert!(slots > 0, "expected temp slots > 0");
+    // Choose msize so k=bwide fits at slots=0 and overflows on pass 2 (with
+    // slots), while k=21 fits with its smaller frame.
+    let narrow_frame = (40 - bwide.layout.resident_vars()) as u32 + slots;
+    let msize_b = MAX_BASE - narrow_frame + 1;
+    assert!(msize_b + (40 - bwide.layout.resident_vars()) as u32 <= MAX_BASE);
+    let btight = compile_mem(&bchecked, msize_b).expect("case B fallback must compile");
+    assert_eq!(btight.layout.resident_vars(), MAX_RESIDENT);
+    assert!(btight.layout.msize() + btight.layout.frame() <= MAX_BASE);
+    agrees_both_ways(&bchecked, &btight, &start);
+
+    // 5. Straight-line module at MAX_VARS (no hot loop) still fits MAX_FRAME
+    // because min_resident_for clamps k >= MAX_RESIDENT.
+    let mut max_m = module(&rotating_straight_line_src(2));
+    for i in max_m.vars.len()..MAX_VARS {
+        max_m.vars.push(format!("x{i}"));
+    }
+    let lmax = Layout::spilled_for(&max_m, 0).expect("MAX_VARS straight-line must fit MAX_FRAME");
+    assert_eq!(lmax.resident_vars(), MAX_RESIDENT);
+    assert_eq!(lmax.frame(), recant_backend::regs::MAX_FRAME);
 }

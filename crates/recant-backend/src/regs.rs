@@ -16,9 +16,10 @@
 //! | r31 | the link register (PISA-T calling convention) |
 //!
 //! **Spilled** ([`Layout::spilled_for`], or index-order [`Layout::spilled`]),
-//! when they do not: up to k = min(n, [`MAX_RESIDENT`]) resident variables
-//! (chosen by loop-weighted activity in [`Layout::spilled_for`], or the first
-//! k by index in [`Layout::spilled`], stored in ascending index order) stay in
+//! when they do not: up to k ≤ min(n, [`MAX_RESIDENT`]) resident variables
+//! (chosen by loop-weighted activity in [`Layout::spilled_for`], which also
+//! picks k by estimated spill moves, or the first min(n, [`MAX_RESIDENT`]) by
+//! index in [`Layout::spilled`], stored in ascending index order) stay in
 //! r1 ..= rk, the condition register is r(k + 1), r(k + 2) ..= r28 are the
 //! pool that [`crate::spill::assign`] gives temporaries and loaded variables,
 //! and r29 is the address register of the spill moves (and nothing else). The
@@ -44,6 +45,7 @@
 //! condition register is cleared right after the come-from that reads it,
 //! and r30, r31 and the stack return to 0 after each call.
 
+mod pressure;
 mod weight;
 
 use crate::Error;
@@ -73,10 +75,18 @@ pub const DATA_WORDS: usize = 4096;
 /// The stack words of one active call of a procedure that calls: its
 /// saved link (`ADDI r30, LINK_WORDS; EXCH r31, [r30]` after its entry).
 pub const LINK_WORDS: u32 = 1;
-/// The fewest pool registers of a spilled layout.
+/// The fewest pool registers of a spilled layout (k = [`MAX_RESIDENT`]).
 pub const POOL: u32 = 6;
 /// The most variables a spilled layout keeps in registers.
 pub const MAX_RESIDENT: usize = (LAST_FREE - 2 - POOL) as usize;
+/// The most pool registers of a spilled layout: r2 ..= r28, when no
+/// variable is resident and the condition register is r1.
+pub const MAX_POOL: u32 = LAST_FREE - 2;
+/// The most pool registers a spilled layout with frame variables takes
+/// (#731): at a stop, recant-smt's simulation certificates match each frame
+/// variable swapped out to 0 with the pool register that holds it, exactly
+/// over every pool register that is not 0, which they do up to this many.
+pub const MAX_SPILL_POOL: u32 = 10;
 /// The most frame words: a calling `main`'s `ADDI r30, F` takes a signed
 /// 16-bit immediate (enforced uniformly for leaf `main` as well).
 pub const MAX_FRAME: u32 = i16::MAX as u32;
@@ -155,13 +165,37 @@ impl Layout {
         Layout::spilled_raw(vars, slots, resident, res)
     }
 
+    /// The fewest resident variables needed so `vars - resident <= MAX_FRAME`
+    /// and `msize + (vars - resident) <= MAX_BASE` (at 0 temporary slots).
+    pub(crate) fn min_resident_for(vars: usize, msize: u32) -> usize {
+        let need_frame = vars.saturating_sub(MAX_FRAME as usize);
+        let need_base = (vars as u64)
+            .saturating_add(u64::from(msize))
+            .saturating_sub(u64::from(MAX_BASE))
+            .min(usize::MAX as u64) as usize;
+        need_frame.max(need_base)
+    }
+
     /// The loop-weighted spilled layout for module `m` with `slots` temporary
     /// slots (#624): when `m.vars.len() <= MAX_RESIDENT`, preserves the exact
-    /// identity mapping; otherwise keeps the [`MAX_RESIDENT`] hottest
-    /// variables (prioritizing `park`/`wake` targets, then loop-depth-weighted
-    /// access score, then index) in `r1..=r{MAX_RESIDENT}` in ascending
-    /// variable-index order and spills the rest to the frame.
+    /// identity mapping; otherwise keeps the k hottest variables
+    /// (prioritizing `park`/`wake` targets, then loop-depth-weighted access
+    /// score, then index) in `r1..=rk` in ascending variable-index order and
+    /// spills the rest to the frame, with k ≤ [`MAX_RESIDENT`] the count whose
+    /// estimated spill moves are fewest (`pressure`, #731; the registers
+    /// not resident widen the pool, to at most [`MAX_SPILL_POOL`]).
     pub fn spilled_for(m: &Module, slots: u32) -> Result<Layout, Error> {
+        Layout::spilled_for_min(m, slots, Layout::min_resident_for(m.vars.len(), 0))
+    }
+
+    /// [`Layout::spilled_for`] with a resident-count floor `min_resident`
+    /// (keeps `k` independent of `slots` so two-pass slot counting cannot
+    /// change the layout, while honoring frame/memory bounds).
+    pub(crate) fn spilled_for_min(
+        m: &Module,
+        slots: u32,
+        min_resident: usize,
+    ) -> Result<Layout, Error> {
         let vars = m.vars.len();
         if vars > MAX_VARS {
             return Err(Error::TooManyVariables { vars });
@@ -169,13 +203,18 @@ impl Layout {
         if vars <= MAX_RESIDENT {
             return Layout::spilled(vars, slots);
         }
-        let chosen = weight::choose_resident(m, MAX_RESIDENT);
+        let (ranked, forced) = weight::rank(m);
+        let k = pressure::resident_count(m, &ranked, forced.max(min_resident));
+        let mut chosen = ranked[..k].to_vec();
+        chosen.sort_unstable();
         let resident = chosen.len();
         let mut res = [0u16; MAX_RESIDENT];
         for (p, &v) in chosen.iter().enumerate() {
             res[p] = v as u16;
         }
-        Layout::spilled_raw(vars, slots, resident, res)
+        let l = Layout::spilled_raw(vars, slots, resident, res)?;
+        debug_assert!(l.pool().len() <= MAX_SPILL_POOL as usize);
+        Ok(l)
     }
 
     fn spilled_raw(
@@ -248,6 +287,11 @@ impl Layout {
     /// The number of variables.
     pub fn vars(self) -> usize {
         self.vars
+    }
+
+    /// The number of resident variables kept in registers (`r1..=r{resident}`).
+    pub fn resident_vars(self) -> usize {
+        self.resident
     }
 
     /// Is this a spilled layout?

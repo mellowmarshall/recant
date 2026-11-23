@@ -72,7 +72,7 @@ mod target;
 use crate::far::Far;
 use crate::flow::{Graph, ProcCode};
 use crate::long;
-use crate::regs::Layout;
+use crate::regs::{Layout, MAX_RESIDENT};
 use crate::{Error, Target, callees, compile};
 use recant_mir::ir::{Module, Proc};
 use recant_mir::wf::Checked;
@@ -144,21 +144,32 @@ impl Sizes {
         }
         // the first emission only counts the slots, which the far forms do
         // not change (they add no temporaries)
-        let zero = mem(Layout::spilled_for(m, 0)?)?;
-        let none = Far::new();
-        let mut slots = Vec::new();
-        for (t, code) in &targets {
-            let graph = Graph::of(code);
-            let mut pc = ProcCode::counting(code, &graph, *t, zero, (&none, long::NONE));
-            let s: Result<Vec<u32>, Error> = (0..pc.order().len())
-                .map(|k| pc.block(k).map(|e| e.slots))
-                .collect();
-            slots.push(s?);
+        let try_spilled = |min_res: usize| -> Result<Sizes, Error> {
+            let zero = mem(Layout::spilled_for_min(m, 0, min_res)?)?;
+            let none = Far::new();
+            let mut slots = Vec::new();
+            for (t, code) in &targets {
+                let graph = Graph::of(code);
+                let mut pc = ProcCode::counting(code, &graph, *t, zero, (&none, long::NONE));
+                let s: Result<Vec<u32>, Error> = (0..pc.order().len())
+                    .map(|k| pc.block(k).map(|e| e.slots))
+                    .collect();
+                slots.push(s?);
+            }
+            let most = slots.iter().flatten().copied().max().unwrap_or(0);
+            let l = mem(Layout::spilled_for_min(m, most, min_res)?)?;
+            let parts = parts(&targets, l, Some(slots)).map_err(|(e, _)| e)?;
+            Sizes::checked(l, parts, first_spill, c)
+        };
+        let min_res = Layout::min_resident_for(n, 0);
+        match try_spilled(min_res) {
+            Err(Error::TooManyTemporaries { .. } | Error::TooMuchMemory { .. })
+                if min_res < MAX_RESIDENT =>
+            {
+                try_spilled(MAX_RESIDENT)
+            }
+            res => res,
         }
-        let most = slots.iter().flatten().copied().max().unwrap_or(0);
-        let l = mem(Layout::spilled_for(m, most)?)?;
-        let parts = parts(&targets, l, Some(slots)).map_err(|(e, _)| e)?;
-        Sizes::checked(l, parts, first_spill, c)
     }
 
     /// The sizes, where the whole compile gives no error.

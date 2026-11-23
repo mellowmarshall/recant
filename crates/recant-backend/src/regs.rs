@@ -165,6 +165,17 @@ impl Layout {
         Layout::spilled_raw(vars, slots, resident, res)
     }
 
+    /// The fewest resident variables needed so `vars - resident <= MAX_FRAME`
+    /// and `msize + (vars - resident) <= MAX_BASE` (at 0 temporary slots).
+    pub(crate) fn min_resident_for(vars: usize, msize: u32) -> usize {
+        let need_frame = vars.saturating_sub(MAX_FRAME as usize);
+        let need_base = (vars as u64)
+            .saturating_add(u64::from(msize))
+            .saturating_sub(u64::from(MAX_BASE))
+            .min(usize::MAX as u64) as usize;
+        need_frame.max(need_base)
+    }
+
     /// The loop-weighted spilled layout for module `m` with `slots` temporary
     /// slots (#624): when `m.vars.len() <= MAX_RESIDENT`, preserves the exact
     /// identity mapping; otherwise keeps the k hottest variables
@@ -174,6 +185,17 @@ impl Layout {
     /// estimated spill moves are fewest (`pressure`, #731; the registers
     /// not resident widen the pool, to at most [`MAX_SPILL_POOL`]).
     pub fn spilled_for(m: &Module, slots: u32) -> Result<Layout, Error> {
+        Layout::spilled_for_min(m, slots, Layout::min_resident_for(m.vars.len(), 0))
+    }
+
+    /// [`Layout::spilled_for`] with a resident-count floor `min_resident`
+    /// (keeps `k` independent of `slots` so two-pass slot counting cannot
+    /// change the layout, while honoring frame/memory bounds).
+    pub(crate) fn spilled_for_min(
+        m: &Module,
+        slots: u32,
+        min_resident: usize,
+    ) -> Result<Layout, Error> {
         let vars = m.vars.len();
         if vars > MAX_VARS {
             return Err(Error::TooManyVariables { vars });
@@ -182,14 +204,17 @@ impl Layout {
             return Layout::spilled(vars, slots);
         }
         let (ranked, forced) = weight::rank(m);
-        let mut chosen = ranked[..pressure::resident_count(m, &ranked, forced)].to_vec();
+        let k = pressure::resident_count(m, &ranked, forced.max(min_resident));
+        let mut chosen = ranked[..k].to_vec();
         chosen.sort_unstable();
         let resident = chosen.len();
         let mut res = [0u16; MAX_RESIDENT];
         for (p, &v) in chosen.iter().enumerate() {
             res[p] = v as u16;
         }
-        Layout::spilled_raw(vars, slots, resident, res)
+        let l = Layout::spilled_raw(vars, slots, resident, res)?;
+        debug_assert!(l.pool().len() <= MAX_SPILL_POOL as usize);
+        Ok(l)
     }
 
     fn spilled_raw(
@@ -262,6 +287,11 @@ impl Layout {
     /// The number of variables.
     pub fn vars(self) -> usize {
         self.vars
+    }
+
+    /// The number of resident variables kept in registers (`r1..=r{resident}`).
+    pub fn resident_vars(self) -> usize {
+        self.resident
     }
 
     /// Is this a spilled layout?

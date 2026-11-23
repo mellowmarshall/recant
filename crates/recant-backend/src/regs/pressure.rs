@@ -256,7 +256,9 @@ pub(super) fn resident_count(m: &Module, ranked: &[usize], forced: usize) -> usi
         }
     }
     // a narrower resident set must save at least 1/`CLEAR_WIN` of the moves
-    match best.0.saturating_mul(CLEAR_WIN) <= default.saturating_mul(CLEAR_WIN - 1) {
+    match u128::from(best.0) * u128::from(CLEAR_WIN)
+        <= u128::from(default) * u128::from(CLEAR_WIN - 1)
+    {
         true => best.1,
         false => MAX_RESIDENT,
     }

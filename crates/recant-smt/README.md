@@ -5173,12 +5173,13 @@ read in a bracket `b ^= m[base + i] … b ^= m[base + i]`.
   and `t` 0. Every temporary must be a fresh ancilla, distinct from the
   others, the counter and the state, and stated `Zero` by the loop's
   header; `kp ^= k` is the body's second statement and its last.
-- **`lift_load_loop`** takes a load of a read-only slice whose index is
-  the loop's counter from 0 by 1 to the slice's length, entered with the
-  length not 0; its bound lemma proves `i <u len <= cap` by induction
-  (entry, step, bound). The bracket closes only right before an update of
-  a variable its index reads, or last; closing sets the temporary's value
-  to a name no LLVM value has, so a later read of the load is refused.
+- **`lift_load_loop`** takes a zero-offset load of a read-only slice
+  whose index is the loop's counter from 0 by 1 to that same slice's
+  length, entered with the length not 0; its bound lemma proves
+  `i <u len <= cap` by induction (entry, step, bound). The bracket closes
+  only right before an update of a variable its index reads, or last;
+  closing sets the temporary's value to a name no LLVM value has, so a
+  later read of the load is refused.
 - **`sim_lift_slice`** assumes `i <u len` at such a loop's top and claims
   it at every arrival (entry and back edge), as `sim_lift_even` does.
 - **`lift-trips`** reads `Form::SliceLen` (`trips/slice.rs`): at most
@@ -5195,8 +5196,9 @@ slice load loop bound 10,080. `crc32c_word`: its step lemma 1,743,
 bit 31 clear, a wrong control bit (IR `icmp ne`; `t ^= x >> 30`), a `t`
 not given back its 0, a `t` the header states as any word, `kp` set to
 `k + 1`, `i += 1` inside the open bracket, a read of `%b.i.i` after the
-bracket closes; refuted by Z3, the step lemma with bit 31 clear, with
-`x >> 30`, without its last statement, and the bound with no entry fact,
-a step of 2 and an `ult` exit. The x86-64 programs do not change (an `i64`
-length; an unrolled body that reads earlier bits), so `certs.lock` does
-not either.
+bracket closes, a slice load at a non-zero offset (`data[i + 1]`), and a
+load from another slice (`%e.0`) than the counter's (`%data.1`); refuted
+by Z3, the step lemma with bit 31 clear, with `x >> 30`, without its last
+statement, and the bound with no entry fact, a step of 2 and an `ult`
+exit. The x86-64 programs do not change (an `i64` length; an unrolled
+body that reads earlier bits), so `certs.lock` does not either.

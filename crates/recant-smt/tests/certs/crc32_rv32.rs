@@ -274,15 +274,36 @@ fn crc32_checksum_rv32im_at_cap_43_is_certified_and_a_wrong_final_xor_refuted() 
     assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
 
     // Near miss: the loop exit one past the capacity reads byte 43 of a
-    // 43-byte slice. `lift-struct` refuses the load (its index is no
-    // counter to the slice's length), and Z3 refutes `lift-sim`.
+    // 43-byte slice. The lifter refuses to lift it in place (its exit is no
+    // slice-length counter) and unrolls it instead, where Z3 refutes the
+    // slice load bound lemma; against an in-place lift, `lift-struct`
+    // refuses the load by name ("no counter of a slice loop") and Z3 refutes
+    // `lift-sim`.
     let past = past_capacity_ir(ir);
     let s = sym(ir);
     let pf = llvm_ir::read_with(&past, &s, &[("data.0", CAP)]).expect("checker reads");
     let pl = lift_with(&past, &s, &[("data.0", CAP)]).expect("lifter lifts");
-    let e = lift_struct::check(&pf, &pl).expect_err("lift-struct refuses");
+    assert!(
+        !pl.unrolled.is_empty(),
+        "lifter must not lift a non-slice-counter loop in place"
+    );
+    let bound = lift_struct::check(&pf, &pl)
+        .expect("unrolled lift-struct")
+        .lemmas
+        .into_iter()
+        .find(|c| c.name == "lift-rule slice load bound")
+        .expect("slice load bound lemma");
+    let v = prove(&z3, &bound).expect("z3");
+    println!(
+        "crc32 rv32im cap {CAP}: unrolled loop exit at 44 bound: {} rlimit {} in {:.2}s",
+        kind(&v.outcome),
+        v.rlimit,
+        v.secs
+    );
+    assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
+    let e = lift_struct::check(&pf, &l).expect_err("lift-struct refuses forged in-place lift");
     assert!(e.contains("no counter of a slice loop"), "{e}");
-    let c = sim_lift::lift(&pf, &pl, &format!("{PATH}@{CAP} exit at 44")).expect("lift-sim");
+    let c = sim_lift::lift(&pf, &l, &format!("{PATH}@{CAP} exit at 44")).expect("lift-sim");
     let v = prove(&z3, &c).expect("z3");
     println!(
         "crc32 rv32im cap {CAP}: loop exit at 44: {} rlimit {} in {:.2}s",

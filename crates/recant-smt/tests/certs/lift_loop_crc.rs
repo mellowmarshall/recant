@@ -139,20 +139,25 @@ fn near_misses_of_the_reflected_crc_step_are_refused() {
     let e = checked(&k31, WORD, &l).expect_err("bit 31 clear");
     assert!(e.contains("bit 31 clear"), "{e}");
     // a wrong control bit: the step leaves when bit 0 is set, not clear
+    // (rule cited for `%1`, so the step's shape is what refuses it)
     let ne = edit(
         SUITE,
         WORD,
         "%1 = icmp eq i32 %_9, 0",
         "  %1 = icmp ne i32 %_9, 0",
     );
-    assert!(checked(&ne, WORD, &l).is_err());
+    let mut cited_ne = l.clone();
+    cited_ne.rules.insert("1".into(), "icmp.ne");
+    let e = checked(&ne, WORD, &cited_ne).expect_err("icmp ne");
+    assert!(e.contains("the body has statements left over"), "{e}");
     // a wrong control bit in the lifted program: bit 30 read
     let m = mutant(&l, |b| {
         let k = b.iter_mut().find_map(top).expect("t's first");
         *k = 30;
     });
     let (f, _) = both(SUITE, WORD);
-    assert!(lift_struct::check(&f, &m).is_err());
+    let e = lift_struct::check(&f, &m).expect_err("bit 30 read");
+    assert!(e.contains("not the reflected-CRC step's"), "{e}");
     // the control bit not given back its 0: the step's last statement gone
     let m = mutant(&l, |b| {
         let i = b
@@ -184,7 +189,8 @@ fn near_misses_of_the_held_polynomial_and_the_load_bracket_are_refused() {
         StmtKind::Update { e, .. } => e.kind = ExprKind::Lit(1_840_808_737),
         _ => panic!("no `kp ^= k` second"),
     });
-    assert!(lift_struct::check(&f, &m).is_err());
+    let e = lift_struct::check(&f, &m).expect_err("kp set to another word");
+    assert!(e.contains("not the reflected-CRC step's"), "{e}");
     // the index updated inside the open bracket: `i += 1` before it closes
     let m = mutant(&l, |b| {
         let close = b.iter().rposition(is_mem).expect("close");
@@ -208,6 +214,79 @@ fn near_misses_of_the_held_polynomial_and_the_load_bracket_are_refused() {
     cited.rules.insert("late".into(), "zext");
     let e = checked(&late, CHECKSUM, &cited).expect_err("read after close");
     assert!(e.contains("`%b.i.i` is read after"), "{e}");
+    // a load at a non-zero constant offset (`data[i + 1]`): reads past `len`
+    // and past `cap` on the last pass; both lifter and checker must refuse it
+    let off1 = edit(
+        KERNELS,
+        CHECKSUM,
+        "%_40.i = getelementptr inbounds nuw i8, ptr %data.0, i32 %i.sroa.0.0.i",
+        "  %_40.0 = getelementptr inbounds nuw i8, ptr %data.0, i32 1\n  %_40.i = getelementptr inbounds nuw i8, ptr %_40.0, i32 %i.sroa.0.0.i",
+    );
+    let f_off1 = llvm_ir::read_with(&off1, &sym(&off1, CHECKSUM), &caps(&off1)).expect("reads");
+    let m_off1 = shift_mem_base(&l, 1);
+    let e = lift_struct::check(&f_off1, &m_off1).expect_err("non-zero offset");
+    assert!(e.contains("non-zero offset"), "{e}");
+    let l_off1 = recant_lift::lift_with(&off1, &sym(&off1, CHECKSUM), &caps(&off1));
+    assert!(
+        l_off1.as_ref().is_err_and(|_| true)
+            || l_off1.as_ref().is_ok_and(|l| !l.unrolled.is_empty()),
+        "lifter must not lift a non-zero offset slice load in place"
+    );
+    // a load from another slice than the counter's (`%e.0` of cap 8 while
+    // counting `%data.1` of cap 43): both lifter and checker must refuse it
+    let two_sig = "define dso_local noundef i32 @_RNvNtCs9CuNn8IFgV9_7kernels5crc328checksum(ptr noalias nofree noundef nonnull readonly captures(none) %data.0, i32 noundef range(i32 0, -2147483648) %data.1, ptr noalias nofree noundef nonnull readonly captures(none) %e.0, i32 noundef range(i32 0, -2147483648) %e.1) unnamed_addr #12 !guid !380 {";
+    let two_valid = edit(
+        KERNELS,
+        CHECKSUM,
+        "%data.0, i32 noundef range(i32 0, -2147483648) %data.1)",
+        two_sig,
+    );
+    let two_forged = edit(
+        &two_valid,
+        CHECKSUM,
+        "%_40.i = getelementptr inbounds nuw i8, ptr %data.0, i32 %i.sroa.0.0.i",
+        "  %_40.i = getelementptr inbounds nuw i8, ptr %e.0, i32 %i.sroa.0.0.i",
+    );
+    let two_caps = [("data.0", CAP), ("e.0", 8)];
+    let s = sym(&two_valid, CHECKSUM);
+    let l_two = recant_lift::lift_with(&two_valid, &s, &two_caps).expect("valid 2-slice lifts");
+    let f_forged = llvm_ir::read_with(&two_forged, &s, &two_caps).expect("forged 2-slice reads");
+    let e_base = f_forged
+        .memory
+        .as_ref()
+        .expect("memory")
+        .arrays
+        .iter()
+        .find(|a| a.name == "e.0")
+        .expect("e.0")
+        .base;
+    let m_forged = shift_mem_base(&l_two, e_base);
+    let e = lift_struct::check(&f_forged, &m_forged).expect_err("wrong slice");
+    assert!(e.contains("not the counter's slice"), "{e}");
+    let l_forged = recant_lift::lift_with(&two_forged, &s, &two_caps);
+    assert!(
+        l_forged.as_ref().is_err_and(|_| true)
+            || l_forged.as_ref().is_ok_and(|l| !l.unrolled.is_empty()),
+        "lifter must not lift a mismatched-slice load in place"
+    );
+}
+
+/// `l` with each `StmtKind::Mem` base in its first loop shifted from 0 to `base`.
+fn shift_mem_base(l: &Lifted, base: u32) -> Lifted {
+    assert_ne!(base, 0, "expected a non-zero shifted base");
+    mutant(l, |b| {
+        let mut changed = 0usize;
+        for s in b.iter_mut() {
+            if let StmtKind::Mem { e, .. } = &mut s.kind {
+                *e = recant_lift::store::bounded_address(base, 0, e.clone());
+                changed += 1;
+            }
+        }
+        assert_eq!(
+            changed, 2,
+            "expected open and close load bracket statements"
+        );
+    })
 }
 
 #[test]

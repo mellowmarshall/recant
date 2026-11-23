@@ -19,7 +19,7 @@
 
 use super::{Loc, LoopCtx};
 use crate::error::Error;
-use crate::llvm::Operand;
+use crate::llvm::{Bin, Function, Op, Operand, Pred, Term};
 use crate::ops;
 use crate::walk::{Role, Walk, update};
 use recant_syntax::ast::{Expr, Stmt, UpdateOp};
@@ -87,6 +87,42 @@ impl Temps {
     }
 }
 
+/// Block `b` of `f` as a slice loop's counter `(i, ptr)`: a 32-bit phi `%i`
+/// from 0 by 1 (`%n = add i32 %i, 1`) whose loop exits on `icmp eq %n, %len`
+/// for a slice `(ptr, len)` of `f`.
+fn slice_counter(f: &Function, b: usize) -> Option<(String, String)> {
+    let blk = &f.blocks[b];
+    let Term::CondBr(Operand::Local(c), t, e) = &blk.term else {
+        return None;
+    };
+    if *t == blk.label || *e != blk.label {
+        return None;
+    }
+    let local = |n: &str| blk.insts.iter().find(|i| i.name == n);
+    let ci = local(c)?;
+    let (n, len) = match &ci.op {
+        Op::Icmp(Pred::Eq, Operand::Local(x), Operand::Local(y)) if ci.arg_width == 32 => (x, y),
+        _ => return None,
+    };
+    let s = f.slices.iter().find(|s| s.len == *len)?;
+    let ni = local(n)?;
+    let i = match &ni.op {
+        Op::Bin(Bin::Add, Operand::Local(i), Operand::Const(1)) if ni.width == 32 => i,
+        _ => return None,
+    };
+    let phi = blk.phis.iter().find(|p| p.name == *i)?;
+    let has_back = phi.incoming.iter().any(|(_, l)| l == &blk.label);
+    let has_entry = phi.incoming.iter().any(|(_, l)| l != &blk.label);
+    let ok = has_back
+        && has_entry
+        && phi.width == 32
+        && phi.incoming.iter().all(|(v, l)| match l == &blk.label {
+            true => *v == Operand::Local(n.clone()),
+            false => *v == Operand::Const(0),
+        });
+    ok.then(|| (i.clone(), s.ptr.clone()))
+}
+
 impl Walk<'_> {
     /// The body's step of `kp` (`temps.kp`) when two or more
     /// reflected-CRC steps of loop block `b` share `k`.
@@ -134,6 +170,18 @@ impl Walk<'_> {
         }
         if temps.b.is_some() {
             return Err(refuse(self, "is a second load of the loop's body"));
+        }
+        if k != 0 {
+            return Err(refuse(self, "has a non-zero offset"));
+        }
+        if inst.arg_width != 32 {
+            return Err(refuse(self, "has an index that is not 32 bits"));
+        }
+        let Some((ctr, ptr)) = slice_counter(self.f, b) else {
+            return Err(refuse(self, "is in no slice counter loop"));
+        };
+        if *x != Operand::Local(ctr) || ptr != arr.param {
+            return Err(refuse(self, "does not index the loop counter's slice"));
         }
         let idx = self.read(x, Some(ctx))?.e;
         let len = m.load_mask_len(a, k, &self.f.slices);

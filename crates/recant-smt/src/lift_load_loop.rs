@@ -45,6 +45,8 @@ pub(crate) const CLOSED: &str = "";
 pub struct Counter {
     /// The counter phi.
     pub i: String,
+    /// The slice's pointer parameter.
+    pub ptr: String,
     /// The slice's length parameter.
     pub len: String,
     /// The slice's capacity.
@@ -89,12 +91,18 @@ pub fn counter(f: &Func, b: usize) -> Option<Counter> {
         _ => return None,
     };
     let phi = blk.phis.iter().find(|p| p.name == *i)?;
-    let ok = phi.incoming.iter().all(|(v, l)| match l == &blk.label {
-        true => *v == LArg::Local(n.clone()),
-        false => *v == LArg::Int(0),
-    });
+    let has_back = phi.incoming.iter().any(|(_, l)| l == &blk.label);
+    let has_entry = phi.incoming.iter().any(|(_, l)| l != &blk.label);
+    let ok = has_back
+        && has_entry
+        && phi.width == 32
+        && phi.incoming.iter().all(|(v, l)| match l == &blk.label {
+            true => *v == LArg::Local(n.clone()),
+            false => *v == LArg::Int(0),
+        });
     (ok && local(n)?.width == 32).then(|| Counter {
         i: i.clone(),
+        ptr: s.ptr.clone(),
         len: len.clone(),
         cap: s.capacity,
     })
@@ -104,7 +112,7 @@ pub fn counter(f: &Func, b: usize) -> Option<Counter> {
 fn nonzero(f: &Func, facts: &[(String, bool)], len: &str) -> bool {
     facts.iter().any(|(c, taken)| {
         !taken
-            && matches!(def(f, c).map(|i| &i.kind), Some(Kind::Icmp { pred, a: LArg::Local(x), b: LArg::Int(0), .. }) if pred == "eq" && x == len)
+            && matches!(def(f, c).map(|i| &i.kind), Some(Kind::Icmp { pred, w: 32, a: LArg::Local(x), b: LArg::Int(0), .. }) if pred == "eq" && x == len)
     })
 }
 
@@ -168,7 +176,14 @@ impl St<'_> {
         let ins = &self.f.blocks[b].insts[i];
         let name = ins.name.clone().unwrap_or_default();
         let err = |m: &str| format!("`%{name}`: {m}");
-        let Kind::Load { array, idx, .. } = &ins.kind else {
+        let Kind::Load {
+            array,
+            off,
+            idx,
+            from,
+            ..
+        } = &ins.kind
+        else {
             return Err(err("not a load"));
         };
         let Some(mem) = self.f.memory.as_ref() else {
@@ -180,6 +195,12 @@ impl St<'_> {
         }
         if temps.b.is_some() {
             return Err(err("a second load in one in-place loop"));
+        }
+        if *off != 0 {
+            return Err(err("the load has a non-zero offset"));
+        }
+        if *from != 32 {
+            return Err(err("the load's index is not 32 bits"));
         }
         let m = lift_rules::matched(ins).map_err(|e| err(&e))?;
         let Template::Load(base) = m.template else {
@@ -194,6 +215,9 @@ impl St<'_> {
                 "the load's index is no counter of a slice loop entered with a length not 0",
             ));
         };
+        if c.ptr != arr.name {
+            return Err(err("the load's slice is not the counter's slice"));
+        }
         let x = self.read(p, idx)?;
         let v = match body.get(*j).map(|s| &s.kind) {
             Some(StmtKind::Mem { x: v, .. }) => v.text.clone(),

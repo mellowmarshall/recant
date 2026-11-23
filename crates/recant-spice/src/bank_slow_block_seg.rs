@@ -31,8 +31,15 @@
 //! `strobe` angles, plus literal tags `+1T` and `cosim v1` that must be
 //! bumped manually if the time shift or `cosim_cycles` extraction changes):
 //! always, in a store of its own (no kept card at an older key).
+//!
+//! **A switched ballast** (issue #724, [`crate::bank_ballast_deck`]): its
+//! branches, gates and start are in the deck (so in the key), its `blm` and
+//! `bls` nodes in the state, and each cycle's ballast meters in the stored
+//! segment's `b` lines.
 
 use crate::bank::{Cx, Design, ORDER};
+use crate::bank_ballast::FinBallast;
+use crate::bank_ballast_deck::{self as bbd, BalCycle};
 use crate::bank_cosim::{self as bc, CoCycle, Pattern};
 use crate::bank_cosim_deck as deck;
 use crate::bank_cosim_jobs::{Banked, Ctx, cosim_tmax, coupled_deck, trapped_peak};
@@ -352,6 +359,7 @@ pub fn parse(s: &str, (phases, len): (usize, usize), names: &[String]) -> Option
                 let strobed = x[h + 10..].to_vec();
                 cycles.get_mut(ph)?.push(PhaseCycle { co, strobed });
             }
+            "b" => {} // a ballast's ([`bbd::parse`])
             _ => return None,
         }
     }
@@ -374,24 +382,37 @@ fn peak_since(before: usize) -> u64 {
 /// One segment of pattern `p` from cycle `first` of a run of `total`
 /// cycles, with the rails `rails` (each with its drive for the segment),
 /// from `state` (none: the deck's own start), through the store `dir`
-/// (`model`: [`crate::bank_card_key::model_text`] of the bench's tools).
-/// Also whether it was read from the store.
+/// (`model`: [`crate::bank_card_key::model_text`] of the bench's tools),
+/// with the switched ballast `bal` if any (`rails`' rests reduced for it).
+/// Also its ballast cycles (per phase; none without) and whether it was
+/// read from the store.
 pub(crate) fn segment(
     cx: &Ctx,
     rails: &[Banked],
     (p, first, total): (Pattern, usize, usize),
     state: Option<&State>,
     (model, dir): (&str, &Path),
-) -> Result<(Segment, bool), String> {
+    bal: Option<&FinBallast>,
+) -> Result<(Segment, Vec<Vec<BalCycle>>, bool), String> {
     let (t, d, b) = (&cx.timing, &cx.design, &cx.bench);
     let chain = chain(p, cx.balanced, (first, SEGMENT, total))?;
     let body = cx.body(&chain, t);
-    let own = coupled_deck(&body, d, t, rails)?;
+    let mut own = coupled_deck(&body, d, t, rails)?;
     let mut names = bank_states(d, rails);
     names.extend(block_states(&body));
+    if let Some(fb) = bal {
+        own = bbd::patch(&own, (d, t), rails, fb, (first, SEGMENT));
+        names.extend(bbd::ballast_states(rails, fb));
+    }
     let text = match state {
         None => own,
-        Some(st) if st.iter().map(|x| &x.0).eq(names.iter()) => restart(&own, st),
+        Some(st) if st.iter().map(|x| &x.0).eq(names.iter()) => {
+            let mut next = restart(&own, st);
+            if bal.is_some() {
+                next.push_str(&bbd::meter_ic(rails));
+            }
+            next
+        }
         Some(_) => return Err("the state is not this deck's".into()),
     };
     let steps = cx.cosim_steps.unwrap_or(bc::STEPS);
@@ -410,15 +431,23 @@ pub(crate) fn segment(
     };
     let path = dir.join(format!("{}.txt", key(&spec)?));
     let shape = (rails.len(), SEGMENT);
-    if let Some(hit) = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| parse(&s, shape, &names))
-    {
-        return Ok((hit, true));
+    let read = |s: &str| {
+        let bals = if bal.is_some() {
+            bbd::parse(s, shape)?
+        } else {
+            Vec::new()
+        };
+        Some((parse(s, shape, &names)?, bals))
+    };
+    if let Some((hit, bals)) = std::fs::read_to_string(&path).ok().and_then(|s| read(&s)) {
+        return Ok((hit, bals, true));
     }
     let mut cols = vec!["time".to_string()];
     for r in rails {
         cols.extend(deck::vectors(d, r.ph, &r.split));
+        if bal.is_some() {
+            cols.extend(bbd::vectors(r.ph));
+        }
     }
     let kept: Vec<String> = names.iter().map(|n| format!("v({n})")).collect();
     let r = Run {
@@ -430,7 +459,9 @@ pub(crate) fn segment(
         saved: Some(&kept),
     };
     let traps = d.res.len() - d.bank.harmonics().count();
-    let est = bytes((rails.len(), SEGMENT, traps), (names.len(), steps));
+    // the kept nodes (a ballast's `blm`/`bls` among them) and its meters
+    let meters = bal.map_or(0, |_| 3 * rails.len());
+    let est = bytes((rails.len(), SEGMENT, traps), (names.len() + meters, steps));
     let before = crate::ngspice_budget::BUDGET.peaks().len();
     let clock = std::time::Instant::now();
     let steer = prints(&names);
@@ -461,7 +492,11 @@ pub(crate) fn segment(
         x.iter_mut().for_each(|y| *y += t.cycle());
     }
     let mut cycles = Vec::new();
+    let mut bals = Vec::new();
     for (r, st) in rails.iter().zip(strobes) {
+        if bal.is_some() {
+            bals.push(bbd::cycles(&tab, t, r.ph, SEGMENT + 1)?);
+        }
         let co = bc::cosim_cycles(&tab, t, d, (r.ph, &r.split), SEGMENT + 1)?;
         cycles.push(
             co.into_iter()
@@ -481,6 +516,7 @@ pub(crate) fn segment(
         end,
         meta,
     };
-    std::fs::write(&path, encode(&seg)).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok((seg, false))
+    let text = encode(&seg) + &bbd::encode(&bals);
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((seg, bals, false))
 }

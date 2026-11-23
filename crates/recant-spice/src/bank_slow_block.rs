@@ -22,8 +22,16 @@
 //! cadence `M` ([`crate::bank_slow_cost`]) with η of the eight rails
 //! (#304's drivers, [`crate::bank_phases::of_rails`]) with each phase's
 //! #18 controller replaced by its loop.
+//!
+//! **A switched ballast** ([`Plant::ballast`], issue #724,
+//! [`crate::bank_ballast`]): every rail's rest is reduced by its swing and
+//! the switched groups run in every segment's deck; a restart carries their
+//! nodes ([`Jump::ballast`]) and the run keeps their meters
+//! ([`Looped::ballast`]). Without one the run is #716's.
 
 use crate::bank::Design;
+use crate::bank_ballast::FinBallast;
+use crate::bank_ballast_deck::{self as bbd, BalCycle};
 use crate::bank_cosim::{self as bc, CoCycle, Drive, Pattern};
 use crate::bank_cosim_jobs::{Banked, Block, Ctx};
 use crate::bank_cosim_run::Eta;
@@ -53,6 +61,8 @@ pub struct Plant<'a> {
     pub pattern: Pattern,
     /// The eight rails (phase order), each with its starting drive.
     pub rails: Vec<Banked>,
+    /// A switched ballast on every rail, if any.
+    pub ballast: Option<FinBallast>,
 }
 
 impl<'a> Plant<'a> {
@@ -63,6 +73,7 @@ impl<'a> Plant<'a> {
             cx,
             pattern: p,
             rails,
+            ballast: None,
         })
     }
 }
@@ -75,6 +86,8 @@ pub struct Jump {
     pub bank: f64,
     /// Over the block nodes.
     pub block: f64,
+    /// Over a ballast's nodes (0 without).
+    pub ballast: f64,
 }
 
 /// One segment of a run.
@@ -101,6 +114,8 @@ pub struct Looped {
     pub held: Vec<Option<usize>>,
     /// The segments.
     pub segments: Vec<SegRun>,
+    /// Per phase, a ballast's cycles from cycle 0 (none without).
+    pub ballast: Vec<Vec<BalCycle>>,
 }
 
 /// The noise seed of phase `ph` of a run of seed `seed`.
@@ -139,28 +154,35 @@ pub fn run(
     let (cx, d) = (p.cx, &p.cx.design);
     let deltas = law.steps(s, d, cx.stage.tau, &BLOCK);
     let n = p.rails.len();
-    let mut rails = p.rails.clone();
+    let bal = p.ballast.as_ref();
+    let mut rails = match bal {
+        Some(fb) => fb.rails(&p.rails)?,
+        None => p.rails.clone(),
+    };
+    let held = bal.map_or(Vec::new(), |fb| bbd::ballast_states(&rails, fb));
     let mut st: Vec<State> = rails.iter().map(|r| State::new(&r.drive)).collect();
     let mut acc = vec![Acc::default(); n];
     let mut sched: Vec<Stepper> = (0..n).map(|_| Stepper::new(guarded_for(d))).collect();
     let mut drives: Vec<Vec<Drive>> = rails.iter().map(|r| vec![r.drive.clone()]).collect();
     let mut all: Vec<Vec<PhaseCycle>> = vec![Vec::new(); n];
     let mut segments = Vec::new();
+    let mut ballast: Vec<Vec<BalCycle>> = vec![Vec::new(); if bal.is_some() { n } else { 0 }];
     let bank = seg::bank_states(d, &rails);
     let model = crate::bank_card_key::model_text(cx.bench.tools())?;
     let mut state: Option<seg::State> = None;
     for first in (0..cycles).step_by(SEGMENT) {
         let at = (p.pattern, first, cycles);
-        let (got, cached) = seg::segment(cx, &rails, at, state.as_ref(), (&model, dir))?;
+        let (got, bals, cached) = seg::segment(cx, &rails, at, state.as_ref(), (&model, dir), bal)?;
         let jump = state.as_ref().map(|e| {
             let block: Vec<String> = e
                 .iter()
                 .map(|x| x.0.clone())
-                .filter(|x| !bank.contains(x))
+                .filter(|x| !bank.contains(x) && !held.contains(x))
                 .collect();
             Jump {
                 bank: jump(e, &got.start, &bank),
                 block: jump(e, &got.start, &block),
+                ballast: jump(e, &got.start, &held),
             }
         });
         for c in first..first + SEGMENT {
@@ -182,6 +204,9 @@ pub fn run(
         for (a, c) in all.iter_mut().zip(got.cycles) {
             a.extend(c);
         }
+        for (a, c) in ballast.iter_mut().zip(bals) {
+            a.extend(c);
+        }
         segments.push(SegRun {
             first,
             meta: got.meta,
@@ -195,6 +220,7 @@ pub fn run(
         drives,
         held: sched.iter().map(|x| x.held).collect(),
         segments,
+        ballast,
     })
 }
 

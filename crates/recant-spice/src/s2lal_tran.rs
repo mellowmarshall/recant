@@ -114,8 +114,15 @@ fn save(r: &Run, vectors: &[String]) -> String {
             v.push(x);
         }
     }
-    format!("save {}\n", v.join(" "))
+    // ngspice takes a bounded number of words per command; `save` lines
+    // accumulate (issue #724: a ballasted 8-phase deck keeps > 1000)
+    v.chunks(SAVE_WORDS)
+        .map(|c| format!("save {}\n", c.join(" ")))
+        .collect()
 }
+
+/// The vectors per `save` line.
+pub const SAVE_WORDS: usize = 400;
 
 /// Run a transient deck as [`transient`], with the `.control` lines
 /// `steer.0` before the `tran` command and `steer.1` after it (a paused run
@@ -344,6 +351,43 @@ wrdata w.txt v(a)\n.endc\n.end\n"
                 "{x} written or read but not kept"
             );
             assert!(!x.starts_with("i(") || wrdata.contains(x.as_str()));
+        }
+    }
+
+    #[test]
+    fn save_splits_past_400_vectors() {
+        let total = 2 * SAVE_WORDS + 50;
+        let read: Vec<String> = (0..total).map(|i| format!("v(n{i})")).collect();
+        let r = Run {
+            title: "t",
+            temp: 25.0,
+            vdd: 0.7,
+            tstop: 1e-6,
+            tmax: 2e-9,
+            saved: Some(&read),
+        };
+        let vectors = ["time".to_string(), "v(n0)".to_string(), "v(n1)".to_string()];
+        let out = save(&r, &vectors);
+        let save_lines: Vec<&str> = out.lines().collect();
+        assert_eq!(save_lines.len(), 3);
+        let mut seen = Vec::new();
+        for (idx, line) in save_lines.iter().enumerate() {
+            let words: Vec<&str> = line
+                .strip_prefix("save ")
+                .expect("save prefix")
+                .split(' ')
+                .collect();
+            let want = if idx < 2 { SAVE_WORDS } else { 50 };
+            assert_eq!(words.len(), want, "line {idx}");
+            seen.extend(words);
+        }
+        assert_eq!(seen.len(), total);
+        for name in &read {
+            assert_eq!(
+                seen.iter().filter(|&&w| w == name.as_str()).count(),
+                1,
+                "{name}"
+            );
         }
     }
 }

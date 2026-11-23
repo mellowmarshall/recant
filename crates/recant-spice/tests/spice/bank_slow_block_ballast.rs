@@ -73,13 +73,13 @@ use recant_spice::ngspice_budget::{Ledger, check};
 
 const CYCLES: usize = 32;
 
-fn fj(x: f64) -> f64 {
+pub(crate) fn fj(x: f64) -> f64 {
     x * 1e15
 }
 
 /// Per phase: the worst odd error and band over the run, and the largest
 /// and the summed balance residual over delivered energy.
-fn harmonics(d: &Design, r: &Looped) -> Vec<(sb::Worst, f64, f64)> {
+pub(crate) fn harmonics(d: &Design, r: &Looped) -> Vec<(sb::Worst, f64, f64)> {
     r.cycles
         .iter()
         .map(|c| {

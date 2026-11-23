@@ -32,8 +32,23 @@
 //! T-gate). An on group's time constant is then about twice the stage's.
 //! Each switch's gate driver has the output resistance that charges its
 //! gate in [`TAU_GATE`] ([`Group::r_gate`], with the estimate [`C_GG_FIN`]).
+//!
+//! **A calibrated start** (issue #729, [`FinBallast::cal`]): with the
+//! switched groups' measured draw on the target wave
+//! ([`crate::bank_ballast_cal`]: effective capacitance `c_eff`, harmonics
+//! `i_k`), each rest gives up `c_eff` instead of `G_p` and the start drive
+//! feeds what the groups really draw: per odd harmonic
+//! `j_k += (Y_rest'(kω) − Y_rest(kω)) V_k + i_k` (`Y` the R–C rest's
+//! admittance before and after), the DC term `+= Re i_0`, and a trapped
+//! rail's even start `+= −i_k / Y_rail(kω)` (as
+//! [`crate::bank_phases::rails`] starts the block's even draw). An ideal
+//! R–C ballast of `c_eff` at the stage time constant leaves the drive as
+//! it was.
 
+use crate::bank::Design;
+use crate::bank_ballast_cal::BallastCal;
 use crate::bank_cosim_jobs::Banked;
+use crate::bank_even::{self as be, EVENS};
 use crate::bank_lock_ballast::Ballast;
 use crate::bank_trace::{End, Stage, loads};
 use crate::devices::Device;
@@ -139,6 +154,8 @@ pub struct FinBallast {
     /// #18's enable energy of each cycle of one phase, `½ c_gate V²` per
     /// toggled ballast stage ([`Ballast::plan`]), J.
     pub model_enable: Vec<f64>,
+    /// The groups' measured draw, if calibrated (module notes).
+    pub cal: Option<BallastCal>,
 }
 
 impl FinBallast {
@@ -187,7 +204,14 @@ impl FinBallast {
             nmos: nmos.clone(),
             vdd,
             model_enable: p.enable,
+            cal: None,
         })
+    }
+
+    /// The same plan with the calibrated start `cal` (module notes).
+    pub fn with_cal(mut self, cal: BallastCal) -> Self {
+        self.cal = Some(cal);
+        self
     }
 
     /// The largest code, `2^bits − 1`.
@@ -231,24 +255,43 @@ impl FinBallast {
         2 * self.groups.iter().map(|g| g.nfin).sum::<u32>()
     }
 
-    /// `rails` with each rest less the swing (module notes); an error if a
-    /// rest is not larger than it.
-    pub fn rails(&self, rails: &[Banked]) -> Result<Vec<Banked>, String> {
-        let g = self.swing();
-        rails
-            .iter()
-            .map(|r| {
-                let mut x = r.clone();
-                x.split.rest.c -= g;
-                if x.split.rest.c > 0.0 {
-                    Ok(x)
-                } else {
-                    Err(format!(
-                        "φ{}: rest {:e} F not above the swing {g:e} F",
-                        r.ph, r.split.rest.c
-                    ))
-                }
-            })
-            .collect()
+    /// `rails` on `d` with each rest less the swing, or with a calibration
+    /// less `c_eff` and the drives and even starts moved to the groups'
+    /// draw (module notes); an error if a rest is not larger than what it
+    /// gives up or the calibration is not whole.
+    pub fn rails(&self, d: &Design, rails: &[Banked]) -> Result<Vec<Banked>, String> {
+        if let Some(cal) = &self.cal {
+            cal.check()?;
+        }
+        rails.iter().map(|r| self.rail(d, r)).collect()
+    }
+
+    /// One rail of [`FinBallast::rails`].
+    fn rail(&self, d: &Design, r: &Banked) -> Result<Banked, String> {
+        let old = r.split.rest;
+        let take = self.cal.as_ref().map_or(self.swing(), |c| c.c_eff);
+        let mut x = r.clone();
+        x.split.rest.c -= take;
+        if !x.split.rest.c.is_finite() || x.split.rest.c <= 0.0 {
+            return Err(format!(
+                "φ{}: rest {:e} F not above the ballast's {take:e} F",
+                r.ph, old.c
+            ));
+        }
+        let Some(cal) = &self.cal else {
+            return Ok(x);
+        };
+        let new = x.split.rest;
+        for (k, j) in d.bank.harmonics().zip(&mut x.drive.j) {
+            let w = d.w(k);
+            *j = *j + (new.y(w) - old.y(w)) * d.target(k) + cal.i[k];
+        }
+        x.drive.dc += cal.i[0].re;
+        if let Some(even) = &mut x.even {
+            for (v, k) in even.iter_mut().zip(EVENS) {
+                *v = *v + be::voltage(be::rail_y(d, &r.split, old.tau, &[], k), 1, cal.i[k]);
+            }
+        }
+        Ok(x)
     }
 }

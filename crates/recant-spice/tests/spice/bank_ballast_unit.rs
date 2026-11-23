@@ -25,9 +25,9 @@ use recant_spice::lal2_chain_run::Outcome;
 use recant_spice::lal2_prefix as px;
 use recant_spice::vdd_flavor::Cond;
 
-const CYCLES: usize = 32;
+pub(crate) const CYCLES: usize = 32;
 
-fn design() -> Design {
+pub(crate) fn design() -> Design {
     let data = Load {
         c: C_REF,
         tau: 1e-11,
@@ -36,7 +36,7 @@ fn design() -> Design {
     be::with_traps(&Design::new(PICKS[0], (data, none), QModel::Equal), 100e-15)
 }
 
-fn nmos() -> Device {
+pub(crate) fn nmos() -> Device {
     Device {
         model: "nmos_sram".into(),
         l: 2e-8,
@@ -44,7 +44,7 @@ fn nmos() -> Device {
     }
 }
 
-fn plan() -> (Stage, FinBallast) {
+pub(crate) fn plan() -> (Stage, FinBallast) {
     let s = Stage::of_data().unwrap();
     let fb = FinBallast::new(&bb::trace(), CYCLES, &s, (&nmos(), 0.7)).unwrap();
     (s, fb)
@@ -88,11 +88,11 @@ fn block(d: &Design) -> Block {
     }
 }
 
-fn rails(d: &Design, tau: f64) -> Vec<Banked> {
+pub(crate) fn rails(d: &Design, tau: f64) -> Vec<Banked> {
     phases::rails(d, &[block(d)], Pattern::Random, tau).unwrap()
 }
 
-fn body() -> String {
+pub(crate) fn body() -> String {
     let mut b: String = (0..TICKS)
         .map(|p| format!("Vph{p} ph{p} 0 PWL(0 0 1 1)\n"))
         .collect();
@@ -140,7 +140,7 @@ fn the_recorded_trace_keeps_every_rail_at_c_ref() {
     // every rest takes the swing, the total stays C_REF
     let d = design();
     let r = rails(&d, s.tau);
-    let red = fb.rails(&r).unwrap();
+    let red = fb.rails(&d, &r).unwrap();
     for (a, b) in r.iter().zip(&red) {
         let sp = &b.split;
         let total = sp.rest.c + fb.swing() + sp.replicas as f64 * sp.c_block;
@@ -149,7 +149,7 @@ fn the_recorded_trace_keeps_every_rail_at_c_ref() {
     }
     let mut small = r.clone();
     small[3].split.rest.c = 0.5 * fb.swing();
-    assert!(fb.rails(&small).unwrap_err().contains("φ3"));
+    assert!(fb.rails(&d, &small).unwrap_err().contains("φ3"));
     // #18's enables, per toggled ballast stage
     let e = 0.5 * s.c_gate * 0.49 * f64::from(STEP);
     for c in 1..CYCLES {
@@ -251,7 +251,7 @@ fn the_deck_holds_every_switched_branch_and_reduced_rests() {
     let (s, fb) = plan();
     let (d, t) = (design(), timing(&px::PICKS[0]));
     let r = rails(&d, s.tau);
-    let red = fb.rails(&r).unwrap();
+    let red = fb.rails(&d, &r).unwrap();
     let plain = coupled_deck(&body(), &d, &t, &r).unwrap();
     let own = coupled_deck(&body(), &d, &t, &red).unwrap();
     let text = bbd::patch(&own, (&d, &t), &red, &fb, (0, SEGMENT));
@@ -327,7 +327,7 @@ fn the_deck_holds_every_switched_branch_and_reduced_rests() {
 fn a_restart_sets_every_ballast_node_and_the_start_is_settled() {
     let (s, fb) = plan();
     let (d, t) = (design(), timing(&px::PICKS[0]));
-    let red = fb.rails(&rails(&d, s.tau)).unwrap();
+    let red = fb.rails(&d, &rails(&d, s.tau)).unwrap();
     let own = coupled_deck(&body(), &d, &t, &red).unwrap();
     let text = bbd::patch(&own, (&d, &t), &red, &fb, (0, SEGMENT));
     let held = bbd::ballast_states(&red, &fb);

@@ -70,6 +70,7 @@ pub mod asap7;
 pub mod bank;
 pub mod bank_anchor;
 pub mod bank_ballast;
+pub mod bank_ballast_cal;
 pub mod bank_ballast_deck;
 pub mod bank_block_control;
 pub mod bank_card_key;

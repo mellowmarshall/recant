@@ -149,6 +149,32 @@ pub fn run(
     (cycles, seed): (usize, u64),
     dir: &Path,
 ) -> Result<Looped, String> {
+    run_progress(p, (s, law), (cycles, seed), dir, |_| {})
+}
+
+/// A run's progress after one segment (issue #729: a long run's live
+/// status).
+pub struct Progress<'a> {
+    /// The segment's index.
+    pub index: usize,
+    /// Its cycles.
+    pub cycles: Range<usize>,
+    /// The segment.
+    pub seg: &'a SegRun,
+    /// Per phase, every cycle so far.
+    pub all: &'a [Vec<PhaseCycle>],
+    /// Per phase, the end cycle of the first held update so far.
+    pub held: Vec<Option<usize>>,
+}
+
+/// [`run`], calling `on_seg` after every segment.
+pub fn run_progress<F: FnMut(&Progress)>(
+    p: &Plant,
+    (s, law): (&Slow, &Law),
+    (cycles, seed): (usize, u64),
+    dir: &Path,
+    mut on_seg: F,
+) -> Result<Looped, String> {
     check(s, cycles)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (cx, d) = (p.cx, &p.cx.design);
@@ -156,7 +182,7 @@ pub fn run(
     let n = p.rails.len();
     let bal = p.ballast.as_ref();
     let mut rails = match bal {
-        Some(fb) => fb.rails(&p.rails)?,
+        Some(fb) => fb.rails(d, &p.rails)?,
         None => p.rails.clone(),
     };
     let held = bal.map_or(Vec::new(), |fb| bbd::ballast_states(&rails, fb));
@@ -212,6 +238,13 @@ pub fn run(
             meta: got.meta,
             cached,
             jump,
+        });
+        on_seg(&Progress {
+            index: segments.len() - 1,
+            cycles: first..first + SEGMENT,
+            seg: &segments[segments.len() - 1],
+            all: &all,
+            held: sched.iter().map(|x| x.held).collect(),
         });
         state = Some(got.end);
     }

@@ -80,6 +80,10 @@ type Stats = [usize; 4];
 /// the host's 32, 64, 240, one LLVM instruction more); `srem i64` is `sdiv`, `mul` and `sub` (`wrap_angle`), and
 /// `urem i32` by a value is `udiv`, `mul` and `sub` (`ops_divide`); a
 /// branch is a `select` (`ops_signed`, `ops_unsigned`).
+/// Since #749 RV32IM's loops of `crc32::checksum` and `crc32c_word` lift
+/// in place (a reflected-CRC step, a read-only slice load): 220, 228, 473
+/// and 162, 258, 517 fell to 9, 48, 101 and 4, 8, 17; the host's stay
+/// unrolled (an `i64` length; an unrolled body that reads earlier bits).
 const DIFFER: [(&str, &str, Stats, Stats); 16] = [
     (
         "kernels",
@@ -121,7 +125,7 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
         "kernels",
         "7kernels5crc328checksum(",
         [67, 227, 227, 471],
-        [67, 220, 228, 473],
+        [67, 9, 48, 101],
     ),
     (
         "suite",
@@ -139,7 +143,7 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
         "suite",
         "5suite8checksum11crc32c_word(",
         [28, 66, 114, 229],
-        [13, 162, 258, 517],
+        [13, 4, 8, 17],
     ),
     (
         "gaps",

@@ -119,7 +119,7 @@ fn parts(i: &Ins) -> Result<(u32, u32, &Arg, u32), String> {
 }
 
 /// The value lemma (the module documentation).
-fn value(i: &Ins, is_slice: bool, eff_len: u32) -> Result<Certificate, String> {
+pub(crate) fn value(i: &Ins, is_slice: bool, eff_len: u32) -> Result<Certificate, String> {
     let (base, len, idx, from) = parts(i)?;
     let mut s = Script::new();
     s.comment(&format!(

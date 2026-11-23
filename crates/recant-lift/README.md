@@ -731,7 +731,20 @@ on exactly while `u & 1 == 0`, the rotation is the loop's `r`
 (`from k == 0 do k += 1 loop x rotr= 1 until c`), which runs only by the
 back edge; the exit test reads the state before it. No per-iteration history is kept: a loop costs its state,
 its counter, and no garbage. A loop that drops information each iteration
-(the CRC shift) is refused.
+is refused, with one exception (#749, `src/inplace/crc.rs`): the
+reflected-CRC bit step `x' = (x >> 1) ^ (c ? K : 0)`, `c = (x & 1) ^ d`,
+with bit 31 of `K` set, in rustc's two RV32IM forms (a `select` of the
+xored and the shifted word, `crc32::checksum`; or `xor` of
+`select (x & 1) == 0, 0, K` and the shift, `crc32c_word`). It is a
+bijection with `c` kept in bit 31: `rules::crc_step` emits
+`[x ^= d;] x rotr= 1; t ^= x >> 31; x ^= (0 - t) & k; t ^= x >> 31` on a
+clean temporary `t`, `k = K & 0x7fff_ffff`; when two or more steps of a
+body share `k`, one more clean temporary `kp` holds it (`kp ^= k` after
+the counter's step and again last). A read-only slice load in the body is
+a bracket `b ^= m[base + i] … b ^= m[base + i]` on a clean temporary
+`b`, closed right before the first update of a variable its index reads
+(`src/inplace/temps.rs`). Each temporary is 0 at the top (the relation
+states it `Zero`) and again by the end of each pass.
 
 **Loops (unrolled).** A loop of more than one block, or a loop of one
 block that is not in place (the walk fails on it with `NotInPlace`, and
@@ -950,7 +963,9 @@ so a toolchain whose optimizer folds one away fails loudly.
   copy-in regions, and all three copies of `crc32::checksum` and
   `crc32::checksum_table` (`workloads`, `kernels`, `arrays`) lifted at
   even and odd capacities against native code on the R-MIR interpreter,
-  the backend, the emulator and `core.bend`.
+  the backend, the emulator and `core.bend` (on RV32IM `crc32::checksum`
+  lifts in place since #749; on x86-64 its `i64` length keeps it
+  unrolled).
 - `tests/gaps.rs` (#156): the second fixture (`gaps.rs`): `llvm.abs`,
   `llvm.bitreverse` and the divisions against native code (an 8-bit
   run-time division on a grid of every divisor), each unrolled loop with
@@ -1396,10 +1411,10 @@ target and one set of flags.
   | `q16::wrap_angle` | 10, 533, 643, 1287 | 11, 319, 386, 773 | `srem i64` is `sdiv`, `mul`, `sub` |
   | `crc32::update_block` | 72, 32, 32, 81 | 72, 40, 40, 97 | the table's `i32` index is an instruction |
   | `crc32::checksum_table` | 57, 86, 91, 223 | 21, 84, 92, 217 | an unrolled loop; the `i32` index |
-  | `crc32::checksum` | 67, 484, 484, 985 | 67, 476, 484, 985 | the `i32` index |
+  | `crc32::checksum` | 67, 484, 484, 985 | 67, 476, 484, 985 | the `i32` index (in place on RV32IM since #749) |
   | `adler32::update` | 47, 85, 2444, 4907 | 22, 91, 2193, 4403 | x86-64 unrolls by 2 |
   | `adler32::checksum` | 49, 92, 2718, 5457 | 20, 90, 2190, 4397 | x86-64 unrolls by 2 |
-  | `suite::checksum::crc32c_word` | 28, 162, 210, 421 | 13, 258, 354, 709 | x86-64 unrolls by 4; the lifter unrolls 32 |
+  | `suite::checksum::crc32c_word` | 28, 162, 210, 421 | 13, 258, 354, 709 | x86-64 unrolls by 4; the lifter unrolls 32 (in place on RV32IM since #749) |
   | `gaps::ops_divide` | 18, 13, 473, 947 | 19, 14, 344, 689 | `urem` by a value is `udiv`, `mul`, `sub` |
   | `gaps::wrong_bound` | 43, 393, 853, 1707 | 13, 234, 331, 663 | x86-64 unrolls the loop |
   | `gaps::ops_const_loop` | 31, 146, 241, 483 | 11, 282, 401, 803 | x86-64 unrolls the loop |

@@ -3602,7 +3602,9 @@ the capacity and `i64` refusals (including constant-on-constant `and i64` and
 commuted `and i64 -2, %s.1`), `all_stated`, the `Bv(64)` precondition order,
 all 4 certificate families (`lift`, `lift-mem`, `lift-sim`, `lift-struct`) on
 loop-free slice functions and the 3 unrolled families (`lift-mem`, `lift-sim`,
-`lift-struct`) on `crc32::checksum` and `crc32::checksum_table`, and 7 Z3
+`lift-struct`) on `crc32::checksum` and `crc32::checksum_table` (on RV32IM
+`crc32::checksum` lifts in place since #749: its load's bound is
+`lift_load_loop`'s, below), and 7 Z3
 near-miss refutations (low-32-bit length `2^32`, dropped `pre_slice`, counted
 bound `times - 1`, unguarded load `s[0]` at `len = 0`, mutated slice copy-in
 offset, 64-bit `add` wraparound in `lemmas_64`, and stored-memory poison
@@ -5152,3 +5154,49 @@ functions.
   stored swapped (the whole-run `lift`, rlimit 3,198 to 417,392). These four
   run on the rounds' loop cut to 2 trips, whose own `lift` proves: refuting
   all 64 rounds exhausts Z3's memory (8 GB tried, 4 min 37 s).
+
+
+## Reflected-CRC loops and slice loads in place (#749)
+
+The lifter now lifts RV32IM's `crc32::checksum` (`recant-workloads` and
+`kernels`) and `suite::checksum::crc32c_word` in place (recant-lift
+`inplace/crc.rs`, `inplace/temps.rs`): each reflected-CRC bit step
+`x' = (x >> 1) ^ (c ? K : 0)` as `[x ^= d;] x rotr= 1; t ^= x >> 31;
+x ^= (0 - t) & k; t ^= x >> 31` on a clean temporary `t`, the polynomial's
+low bits held in a clean `kp` when steps share it, and the slice's byte
+read in a bracket `b ^= m[base + i] … b ^= m[base + i]`.
+
+- **`lift_loop_crc`** matches both forms on its own reading, refuses a `K`
+  with bit 31 clear, computes `k = K & 0x7fff_ffff` from its own `K`
+  (never the lifter's literal), and proves each step's lemma: from `t = 0`
+  (and `kp = k`) the statements leave `x` the step's word unless poison,
+  and `t` 0. Every temporary must be a fresh ancilla, distinct from the
+  others, the counter and the state, and stated `Zero` by the loop's
+  header; `kp ^= k` is the body's second statement and its last.
+- **`lift_load_loop`** takes a load of a read-only slice whose index is
+  the loop's counter from 0 by 1 to the slice's length, entered with the
+  length not 0; its bound lemma proves `i <u len <= cap` by induction
+  (entry, step, bound). The bracket closes only right before an update of
+  a variable its index reads, or last; closing sets the temporary's value
+  to a name no LLVM value has, so a later read of the load is refused.
+- **`sim_lift_slice`** assumes `i <u len` at such a loop's top and claims
+  it at every arrival (entry and back edge), as `sim_lift_even` does.
+- **`lift-trips`** reads `Form::SliceLen` (`trips/slice.rs`): at most
+  `cap` passes; at cap 43 it proves, and 42 is refuted.
+
+**Certificates** (Z3 5.3.3, cold, `crc32::checksum` at cap 43): `lift-sim`
+rlimit 10,143,591 (2.3 to 2.9 s, 117 KB query: no longer past
+`MAX_QUERY_BYTES`, so it is proved at cap 43, not 9); `lift-mem` 28,298;
+`lift-trips` 126,680, its near miss at 42 refuted at 123,934; the two
+reflected-CRC step lemmas (form A, `d` on either side) 2,050 each; the
+slice load loop bound 10,080. `crc32c_word`: its step lemma 1,743,
+`lift-sim` 7,678, `lift-trips` 32 passes at 1,666 (31 refuted at 1,615).
+**Mutants** (`tests/certs/lift_loop_crc.rs`): refused by name, a `K` with
+bit 31 clear, a wrong control bit (IR `icmp ne`; `t ^= x >> 30`), a `t`
+not given back its 0, a `t` the header states as any word, `kp` set to
+`k + 1`, `i += 1` inside the open bracket, a read of `%b.i.i` after the
+bracket closes; refuted by Z3, the step lemma with bit 31 clear, with
+`x >> 30`, without its last statement, and the bound with no entry fact,
+a step of 2 and an `ult` exit. The x86-64 programs do not change (an `i64`
+length; an unrolled body that reads earlier bits), so `certs.lock` does
+not either.

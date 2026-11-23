@@ -17,8 +17,17 @@
 //!   `e` the read of the other operand, which does not read `x`: its lemma
 //!   ([`lift_rules::update_lemma`]) proves the update gives the
 //!   instruction's word; `x` holds the instruction's value from then on;
+//! - the last instruction of a reflected-CRC step of `x`, its statements
+//!   on a clean temporary ([`crate::lift_loop_crc`], #749);
+//! - a load of a read-only slice, opened as a bracket on a clean
+//!   temporary and closed by the same statement ([`crate::lift_load_loop`]);
 //! - or pure: no statement, its rule's template (a lemma, as in the
 //!   loop-free check) rebuilt at each read on the reads of its operands.
+//!
+//! The clean temporaries (`lift_loop_crc::Temps`): when the body's second
+//! statement is `kp ^= k` (a literal) on a fresh ancilla, `kp` holds `k`
+//! until the body's last statement, which must be `kp ^= k` again; each
+//! step that reads `kp` checks `k` against its own polynomial.
 //!
 //! Every read of a state variable checks that it still holds the value
 //! read. At the end of the body each phi's back-edge value is in its
@@ -31,9 +40,12 @@
 //! loop must be true at the top on entry and by the back edge: `Count` at
 //! the counter and only there, a `Value` only where the checker knows the
 //! variable holds it, `Zero` only where the path wrote nothing, and the
-//! path's own branch facts. The body writes only the state variables (each
-//! holds its phi by both edges) and the counter.
+//! path's own branch facts, and `Zero` at each clean temporary. The body
+//! writes only the state variables (each holds its phi by both edges), the
+//! counter, and the clean temporaries, each 0 again by the end of the body
+//! (so 0 at the top by both edges).
 
+use crate::lift_loop_crc::Temps;
 use crate::lift_marks;
 use crate::lift_rules::{self, Step};
 use crate::lift_struct_path::{Loc, Path, St};
@@ -79,7 +91,7 @@ impl St<'_> {
     }
 
     /// `v` is an ancilla of no LLVM value, no scratch, unwritten on `p`.
-    fn fresh_ancilla(&self, p: &Path, v: &str) -> bool {
+    pub(crate) fn fresh_ancilla(&self, p: &Path, v: &str) -> bool {
         self.ancillas.contains(v)
             && !self.value_vars.contains(v)
             && !self.scratch.contains(v)
@@ -138,20 +150,59 @@ impl St<'_> {
         if state.len() != blk.phis.len() {
             return Err(err("two phis share an ancilla"));
         }
-        self.header(p, (label, None), &k)?;
+        let h = self.header(p, (label, None), &k)?;
         p.written.insert(k.clone());
         // the variables the body may still update: a rotated one is not
         let mut open = state.clone();
         let mut rotated = Vec::new();
         let mut j = 1;
+        // the body's clean temporaries (`lift_loop_crc::Temps`): `kp ^= k`
+        // second, its `k` the checker's own at each step that reads `kp`
+        let mut temps = Temps::default();
+        if let Some(StmtKind::Update {
+            op: UpdateOp::Xor,
+            x,
+            e,
+        }) = body.get(1).map(|s| &s.kind)
+            && let Some(kl) = ops::eval(e).filter(|_| matches!(e.kind, ExprKind::Lit(_)))
+            && self.adopt(p, &x.text, (&k, &state, &temps)).is_ok()
+        {
+            temps.kp = Some((x.text.clone(), kl));
+            j = 2;
+        }
         for (i, inst) in blk.insts.iter().enumerate() {
             if let Some(x) = self.guarded(p, (b, i), &open, r.get(rotated.len()))? {
                 open.remove(&x);
                 rotated.push((x, inst.name.clone().unwrap_or_default()));
                 continue;
             }
-            self.step(p, (b, i), &open, body, &mut j)?;
+            if let Kind::Load { .. } = inst.kind
+                && self.open_load(p, (b, i), (&k, &state), (body, &mut j), &mut temps)?
+            {
+                continue;
+            }
+            // the load's bracket closes right before an update of its index
+            let pending = temps.open.as_ref().map(|(s, _)| s.clone());
+            let closed = self.close_load(p, (body, &mut j), &mut temps);
+            let closed = pending.filter(|_| closed);
+            let x = match self.crc(p, (b, i), (&k, &state, &open), (body, &mut j), &mut temps)? {
+                Some(x) => Some(x),
+                None => self.step(p, (b, i), &open, body, &mut j)?,
+            };
+            self.bracket_rule(&temps, closed.as_ref(), x.as_deref())?;
         }
+        // the open bracket closed, then `kp` given back its 0, last
+        if temps.open.is_some() && !self.close_load(p, (body, &mut j), &mut temps) {
+            return Err(err("the load's bracket is not closed"));
+        }
+        if let Some((kp, kl)) = &temps.kp {
+            let back = recant_lift::walk::update(UpdateOp::Xor, kp, ops::lit(*kl));
+            if body.get(j) != Some(&back) {
+                return Err(err("`kp` is not given back its 0 last"));
+            }
+            j += 1;
+        }
+        self.zeros(h, &temps).map_err(|e| err(&e))?;
         if j != body.len() || rotated.len() != r.len() {
             return Err(err("the body has statements left over"));
         }
@@ -257,7 +308,7 @@ impl St<'_> {
         p: &Path,
         (label, iteration): (&str, Option<usize>),
         k: &str,
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         let at = self.vars.iter().position(|v| *v == k);
         let hs: Vec<usize> = (0..self.l.headers.len())
             .filter(|j| {
@@ -293,11 +344,11 @@ impl St<'_> {
             }
         }
         self.met.push(j);
-        Ok(())
+        Ok(j)
     }
 
     /// Instruction `(b, i)` of a loop body: an update of a state variable
-    /// (the statement at `j`), or pure.
+    /// (the statement at `j`; the variable), or pure (`None`).
     fn step(
         &mut self,
         p: &mut Path,
@@ -305,7 +356,7 @@ impl St<'_> {
         state: &HashSet<String>,
         body: &[Stmt],
         j: &mut usize,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let ins = &self.f.blocks[b].insts[i];
         let rmw = crate::lift_rmw::triple(self.f, b, i).is_some();
         if matches!(ins.kind, crate::llvm_ir::Kind::Store { .. }) || rmw {
@@ -314,7 +365,7 @@ impl St<'_> {
             return Err("a store at a run-time index in an in-place loop".into());
         }
         let Some(name) = &ins.name else {
-            return Ok(()); // llvm.assume: a precondition of the reading
+            return Ok(None); // llvm.assume: a precondition of the reading
         };
         let m = lift_rules::matched(ins).map_err(|e| format!("`%{name}`: {e}"))?;
         let cited = self.l.rules.get(name).copied();
@@ -325,29 +376,26 @@ impl St<'_> {
             ));
         }
         let even = crate::llvm_summary::even_at_top(self.f, b);
-        let c = match self.update_of(p, ins, &m, (state, &even), body.get(*j))? {
-            Some((x, step)) if m.rule.name == "lshr" => {
-                *j += 1;
-                p.cur.insert(x.clone(), name.clone());
-                p.env.insert(name.clone(), Loc::Var(x));
-                lift_rules::guarded_lemma(ins, &m, step)
-            }
+        let (c, updated) = match self.update_of(p, ins, &m, (state, &even), body.get(*j))? {
             Some((x, step)) => {
                 *j += 1;
                 p.cur.insert(x.clone(), name.clone());
-                p.env.insert(name.clone(), Loc::Var(x));
-                lift_rules::update_lemma(ins, &m, step)
+                p.env.insert(name.clone(), Loc::Var(x.clone()));
+                match m.rule.name {
+                    "lshr" => (lift_rules::guarded_lemma(ins, &m, step), Some(x)),
+                    _ => (lift_rules::update_lemma(ins, &m, step), Some(x)),
+                }
             }
             None => {
                 let loc = self.fold_pure(p, name, &m)?;
                 p.env.insert(name.clone(), loc);
-                lift_rules::lemma(ins, &m)
+                (lift_rules::lemma(ins, &m), None)
             }
         };
         let c = c.map_err(|e| format!("`%{name}`: {e}"))?;
         self.lemmas.entry(c.query.clone()).or_insert(c);
         self.instances += 1;
-        Ok(())
+        Ok(updated)
     }
 
     /// Instruction `(b, i)` of a loop body as a rotation under its even

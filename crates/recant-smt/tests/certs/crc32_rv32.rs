@@ -4,11 +4,14 @@
 //! `b"123456789"`). Tier 1 runs the lifted program forward and backward on
 //! R-MIR and on PISA-T against the native function, and refuses the near
 //! misses (a loop bound read past the capacity, an off-by-one stated
-//! capacity); Tier 3 proves `lift-mem` and every `lift-struct` lemma (the
-//! counted-bound `lift-bound` and the slice load bound) at cap 43 and
-//! `lift-sim` at cap 9 (its query passes `MAX_QUERY_BYTES` at 43) with Z3,
-//! refutes the loop bound past the capacity, and refuses (cap 43,
-//! `lift-struct`) and refutes (cap 9, `lift-sim`) a wrong final xor.
+//! capacity). Since #749 its loop lifts in place (reflected-CRC steps and
+//! a read-only slice load bracket, `recant_lift::inplace`), with no
+//! unrolling, and states at most 43 passes (`Form::SliceLen`). Tier 3
+//! proves `lift-mem`, `lift-sim` and every `lift-struct` lemma (the
+//! reflected-CRC steps and the slice loop's load bound) at cap 43 with Z3,
+//! proves `lift-trips` at 43 passes and refutes 42, refuses
+//! (`lift-struct`) and refutes (`lift-sim`) a loop exit past the capacity,
+//! and refuses (`lift-struct`) and refutes (`lift-sim`) a wrong final xor.
 
 #[allow(dead_code)]
 #[path = "../../../recant-workloads/src/crc32.rs"]
@@ -23,7 +26,7 @@ use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_smt::cert::Outcome;
 use recant_smt::llvm_ir::{self, Func};
-use recant_smt::{lift_mem, lift_struct, sim_lift};
+use recant_smt::{lift_mem, lift_struct, lift_trips, sim_lift};
 use std::path::Path;
 use std::process::Command;
 
@@ -31,8 +34,6 @@ use std::process::Command;
 const CAP: u32 = 43;
 /// Baseline A's `crc32` inputs (`recant-baseline` firmware `suite::checksum::CRC32`).
 const BASELINE_A: [&[u8]; 2] = [b"123456789", b"The quick brown fox jumps over the lazy dog"];
-/// The capacity `lift-sim` is proved at: Baseline A's shorter `crc32` input.
-const SIM_CAP: u32 = 9;
 const PATH: &str = "recant_workloads::crc32::checksum";
 
 /// `crates/recant-workloads/src/crc32.rs` compiled alone as the `no_std`
@@ -181,6 +182,14 @@ fn crc32_checksum_rv32im_at_cap_43_runs_like_native_and_refuses_near_misses() {
             capacity: CAP,
         }]
     );
+    // in place (#749): no unrolling, at most `CAP` passes
+    assert!(l.unrolled.is_empty(), "{:?}", l.unrolled);
+    let passes = l.trips[0].passes.as_ref().expect("a stated count");
+    assert_eq!(passes.n, u64::from(CAP));
+    assert!(matches!(
+        passes.form,
+        recant_lift::trips::Form::SliceLen { cap: CAP, .. }
+    ));
     assert_eq!(native::checksum(BASELINE_A[0]), 0xcbf4_3926);
     assert_eq!(native::checksum(BASELINE_A[1]), 0x414f_a339);
     check_runs(
@@ -213,25 +222,25 @@ fn crc32_checksum_rv32im_at_cap_43_is_certified_and_a_wrong_final_xor_refuted() 
     let ir = rv32_ir();
     let (f, l) = both(ir, CAP);
     let tag = format!("{PATH}@{CAP} rv32im");
-    let mut certs = vec![(
-        format!("lift-mem at cap {CAP}"),
-        lift_mem::wrapper(&f, &l, &tag).expect("lift-mem"),
-    )];
-    // `lift-sim` states every loop-top store of the unrolled run, so its
-    // query grows with the square of the capacity: at cap 43 it is ~139 MB,
-    // past `MAX_QUERY_BYTES` (128 MiB). It is proved at cap 9, the length of
-    // Baseline A's other `crc32` input (`b"123456789"`).
-    let (f9, l9) = both(ir, SIM_CAP);
-    certs.push((
-        format!("lift-sim at cap {SIM_CAP}"),
-        sim_lift::lift(&f9, &l9, &format!("{PATH}@{SIM_CAP} rv32im")).expect("lift-sim"),
-    ));
+    let mut certs = vec![
+        (
+            format!("lift-mem at cap {CAP}"),
+            lift_mem::wrapper(&f, &l, &tag).expect("lift-mem"),
+        ),
+        (
+            format!("lift-sim at cap {CAP}"),
+            sim_lift::lift(&f, &l, &tag).expect("lift-sim"),
+        ),
+    ];
     for lem in lift_struct::check(&f, &l).expect("lift-struct").lemmas {
         certs.push((format!("{} at cap {CAP}", lem.name), lem));
     }
     let named = |p: &str| certs.iter().filter(|(n, _)| n.starts_with(p)).count();
-    assert_eq!(named("lift-rule slice load bound"), 1);
-    assert!(named("lift-bound ") >= 1, "counted loop bound lemma");
+    assert_eq!(named("lift-rule slice load loop bound"), 1);
+    assert!(
+        named("lift-rule reflected-CRC step") >= 1,
+        "the steps' lemmas"
+    );
     let verdicts = recant_smt::cert_par::each(&certs, |(label, c)| {
         let v = prove(&z3, c).expect("z3");
         println!(
@@ -244,41 +253,60 @@ fn crc32_checksum_rv32im_at_cap_43_is_certified_and_a_wrong_final_xor_refuted() 
         assert_eq!(outcome, Outcome::Proved, "{label}");
     }
 
+    // `lift-trips`: at most 43 passes, and 42 refuted
+    let stated = lift_trips::stated(&l).expect("stated");
+    assert_eq!(stated, vec![("bb8.i".to_string(), CAP as usize)]);
+    let (v, _) = lift_trips::prove(&z3, &f, &l, &stated, 0, &tag).expect("z3");
+    println!(
+        "crc32 rv32im: lift-trips {CAP}: {:?} rlimit {} in {:.2}s",
+        v.outcome, v.rlimit, v.secs
+    );
+    assert_eq!(v.outcome, Outcome::Proved);
+    let miss = lift_trips::near_miss(&f, &l, &stated, 0, &tag).expect("near miss");
+    let v = prove(&z3, &miss).expect("z3");
+    println!(
+        "crc32 rv32im: lift-trips {}: {} rlimit {} in {:.2}s",
+        CAP - 1,
+        kind(&v.outcome),
+        v.rlimit,
+        v.secs
+    );
+    assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
+
     // Near miss: the loop exit one past the capacity reads byte 43 of a
-    // 43-byte slice, and Z3 refutes the slice load bound lemma.
+    // 43-byte slice. `lift-struct` refuses the load (its index is no
+    // counter to the slice's length), and Z3 refutes `lift-sim`.
     let past = past_capacity_ir(ir);
     let s = sym(ir);
     let pf = llvm_ir::read_with(&past, &s, &[("data.0", CAP)]).expect("checker reads");
     let pl = lift_with(&past, &s, &[("data.0", CAP)]).expect("lifter lifts");
-    let bound = lift_struct::check(&pf, &pl)
-        .expect("lift-struct")
-        .lemmas
-        .into_iter()
-        .find(|c| c.name == "lift-rule slice load bound")
-        .expect("slice load bound lemma");
-    let v = prove(&z3, &bound).expect("z3");
+    let e = lift_struct::check(&pf, &pl).expect_err("lift-struct refuses");
+    assert!(e.contains("no counter of a slice loop"), "{e}");
+    let c = sim_lift::lift(&pf, &pl, &format!("{PATH}@{CAP} exit at 44")).expect("lift-sim");
+    let v = prove(&z3, &c).expect("z3");
     println!(
-        "crc32 rv32im cap {CAP}: loop exit at 44: {:?} rlimit {} in {:.2}s",
-        v.outcome, v.rlimit, v.secs
+        "crc32 rv32im cap {CAP}: loop exit at 44: {} rlimit {} in {:.2}s",
+        kind(&v.outcome),
+        v.rlimit,
+        v.secs
     );
     assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
 
-    // Near miss: the checker reads a final xor of -2 (not `!crc`). At cap 43
-    // `lift-struct` refuses it by name: the lifted program's in-place xor no
-    // longer matches the IR, so its result ancilla is not fresh. `lift-mem`
-    // relates only the wrapper to the lifted program and still proves; at
-    // cap 9 `lift-sim` against the real IR's lifted program is refuted by Z3.
+    // Near miss: the checker reads a final xor of -2 (not `!crc`).
+    // `lift-struct` refuses it by name: the lifted program's copy of the
+    // final xor no longer matches the IR's rule instance. `lift-mem`
+    // relates only the wrapper to the lifted program and still proves;
+    // `lift-sim` against the real IR's lifted program is refuted by Z3.
     let wrong = edit(ir, "xor i32 %_0.sroa.0.0.i.7.i.i.i, -1", |line| {
         line.replace(", -1", ", -2")
     });
     let w43 = llvm_ir::read_with(&wrong, &sym(&wrong), &[("data.0", CAP)]).expect("reads");
     let e = lift_struct::check(&w43, &l).expect_err("lift-struct refuses at cap 43");
-    assert!(e.contains("is not a fresh ancilla"), "{e}");
-    let wf = llvm_ir::read_with(&wrong, &sym(&wrong), &[("data.0", SIM_CAP)]).expect("reads");
-    let c = sim_lift::lift(&wf, &l9, &format!("{PATH}@{SIM_CAP} wrong xor")).expect("lift-sim");
+    assert!(e.contains("not its rule xor's instance"), "{e}");
+    let c = sim_lift::lift(&w43, &l, &format!("{PATH}@{CAP} wrong xor")).expect("lift-sim");
     let v = prove(&z3, &c).expect("z3");
     println!(
-        "crc32 rv32im cap {SIM_CAP}: wrong final xor: {} rlimit {} in {:.2}s",
+        "crc32 rv32im cap {CAP}: wrong final xor: {} rlimit {} in {:.2}s",
         kind(&v.outcome),
         v.rlimit,
         v.secs

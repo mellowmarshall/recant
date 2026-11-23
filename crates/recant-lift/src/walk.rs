@@ -60,6 +60,11 @@ pub enum Role {
     /// The carrier of a read-modify-write (`crate::rmw`): 0 before it and
     /// after it.
     Carrier,
+    /// A clean temporary of an in-place loop's body (#749): a
+    /// reflected-CRC step's control bit, a read-only slice load's word or
+    /// a polynomial held through the body; 0 at the loop's top and again
+    /// by the end of each pass.
+    Temp,
     /// An intermediate binary-search stage word of `llvm.ctlz.i32`
     /// (`crate::rules::ctlz_steps`): set by its stage, then never changed
     /// again before the uncompute half (Bennett).

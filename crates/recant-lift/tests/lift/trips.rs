@@ -190,3 +190,36 @@ fn runs_under_the_contract_meet_its_worst_case_and_one_outside_passes_it() {
     assert!(end.is_err(), "the budget stops it");
     assert!(out.0[0] > UNDER.0[0] && out.0[5] > UNDER.0[5], "{out:?}");
 }
+
+/// A loop over a read-only slice (#749, `trips/slice.rs`): RV32IM's
+/// `kernels::crc32::checksum` lifts in place, its counter from 0 by 1 to
+/// the slice's length `%data.1`, entered when `%0 = icmp eq %data.1, 0`
+/// is false: at most the capacity's passes (recant-smt's `crc32_rv32`
+/// proves 43 and refutes 42; its `lift_loop_crc` refutes the bound with no
+/// entry fact).
+#[test]
+fn the_lifter_states_the_capacity_for_a_loop_over_a_slice() {
+    let ir = include_str!("../../../recant-lift-kernels/ir32/kernels.ll");
+    let line = ir
+        .lines()
+        .find(|l| l.starts_with("define ") && l.contains("7kernels5crc328checksum("))
+        .expect("checksum");
+    let rest = &line[line.find(" @").expect("@") + 2..];
+    let sym = &rest[..rest.find('(').expect("(")];
+    for cap in [1, 8, 43] {
+        let l = recant_lift::lift_with(ir, sym, &[("data.0", cap)]).expect("lifts");
+        assert!(l.unrolled.is_empty(), "in place");
+        let count = Count {
+            n: u64::from(cap),
+            exit: "_25.i".to_string(),
+            form: Form::SliceLen {
+                phi: "i.sroa.0.0.i".to_string(),
+                len: "data.1".to_string(),
+                cap,
+                nonzero: "`%data.1` (`%0` is false)".to_string(),
+            },
+        };
+        assert_eq!(stated(&l), vec![("bb8.i".to_string(), Ok(u64::from(cap)))]);
+        assert_eq!(l.trips[0].passes, Ok(count));
+    }
+}

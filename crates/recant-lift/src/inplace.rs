@@ -30,6 +30,9 @@ use crate::walk::{Bind, Role, Walk, stmt, update};
 use recant_syntax::ast::{BinOp, Stmt, StmtKind, UpdateOp};
 use std::collections::HashMap;
 
+mod crc;
+mod temps;
+
 /// Where a value of a loop body lives.
 pub(crate) enum Loc {
     /// In this state variable, until the variable is updated again.
@@ -120,6 +123,9 @@ impl Walk<'_> {
             ctx.loc.insert(p.name.clone(), Loc::Version(x));
         }
         let mut body = vec![update(UpdateOp::Add, &k, ops::lit(1))];
+        // the body's clean temporaries (`temps`): `kp ^= k` second
+        let mut temps = temps::Temps::default();
+        body.extend(self.hoist(b, &mut temps));
         // the guarded rotations, run after the exit test (the loop's `r`)
         let mut back = Vec::new();
         let mut frozen: Vec<String> = Vec::new();
@@ -141,6 +147,11 @@ impl Walk<'_> {
             }
             self.rules
                 .insert(inst.name.clone(), crate::rules::name(&inst.op));
+            if let Op::Load(a, off, x) = &inst.op
+                && self.open_load((b, i), (*a, *off, x), &mut ctx, (&mut temps, &mut body))?
+            {
+                continue;
+            }
             if let Some(x) = self.guarded(b, i, &ctx, &frozen) {
                 back.push(
                     self.at
@@ -148,6 +159,15 @@ impl Walk<'_> {
                 );
                 frozen.push(x.clone());
                 next.insert(x.clone(), inst.name.clone());
+                ctx.loc.insert(inst.name.clone(), Loc::Version(x));
+                continue;
+            }
+            if let Some((x, d, sh)) = self.crc(b, i, &ctx, (&frozen, &temps.barred()))? {
+                temps.close(Some(&x), &mut ctx, &mut body);
+                let t = self.crc_temp(b, &mut temps);
+                let steps = crate::rules::crc_step(&x, &t, d, temps.k(sh.k));
+                body.extend(steps.into_iter().map(|s| self.at.place(s, inst.line)));
+                ctx.cur.insert(x.clone(), inst.name.clone());
                 ctx.loc.insert(inst.name.clone(), Loc::Version(x));
                 continue;
             }
@@ -160,6 +180,7 @@ impl Walk<'_> {
                     ));
                 }
                 Some((x, op, e)) => {
+                    temps.close(Some(&x), &mut ctx, &mut body);
                     body.push(self.at.place(update(op, &x, e), inst.line));
                     ctx.cur.insert(x.clone(), inst.name.clone());
                     ctx.loc.insert(inst.name.clone(), Loc::Version(x));
@@ -169,6 +190,12 @@ impl Walk<'_> {
                 }
             }
         }
+        // the open bracket closed, then `kp` given back its 0, last
+        temps.close(None, &mut ctx, &mut body);
+        if let Some((kp, k)) = &temps.kp {
+            body.push(update(UpdateOp::Xor, kp, ops::lit(*k)));
+        }
+        temps.leave(&mut ctx);
         // by the back edge each rotated variable holds its rotation
         for (x, v) in &ctx.cur {
             next.entry(x.clone()).or_insert_with(|| v.clone());

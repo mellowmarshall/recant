@@ -66,9 +66,10 @@ use crate::llvm_walk::walk;
 use crate::rmir_segment;
 use crate::sim_invert::{Mirror, mirrored};
 use crate::sim_lift_bound::Bound;
-use crate::sim_lift_even::{EVEN_CLAIM, even, evens};
+use crate::sim_lift_even::{EVEN_CLAIM, evens};
 use crate::sim_lift_mem::{Data, LOADS_CLAIM, STORES_CLAIM};
 use crate::sim_lift_relation::{facts, related, word32};
+use crate::sim_lift_slice::{SLICE_CLAIM, slice, top_facts};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or, zext};
 use recant_lift::relation::{Header, Holds};
 use recant_lift::{Contract, Lifted};
@@ -192,6 +193,9 @@ pub fn lift_with(
     }
     if q.tops.iter().any(|(_, b, h)| !evens(f, *b, h).is_empty()) {
         s.comment(EVEN_CLAIM);
+    }
+    if q.tops.iter().any(|(_, b, h)| slice(f, *b, h).is_some()) {
+        s.comment(SLICE_CLAIM);
     }
     q.bound(&mut s, read)?;
     q.segment(&mut s, None)?;
@@ -449,8 +453,9 @@ impl Query<'_> {
                 assumed.push(app("=>", &[&first, &zero]));
                 assumed.push(app("=>", &[&not(&first), &not(&zero)]));
                 assumed.extend(facts(h, &env));
-                // a phi even at the top: claimed at every arrival below
-                assumed.extend(even(&evens(self.f, block, h), &env));
+                // a phi even at the top, a slice loop's counter below its
+                // length: claimed at every arrival below
+                assumed.extend(top_facts(self.f, block, h, &env));
                 // the iteration this segment runs is at most the
                 // (2^32 - 1)-th: its count after it is not 0 again
                 self.pre.push((
@@ -542,7 +547,7 @@ impl Query<'_> {
                         &related(h, ws, &a.env, count.as_deref(), &self.bounds),
                     ],
                 ));
-                let ev = even(&evens(self.f, *block, h), &a.env);
+                let ev = top_facts(self.f, *block, h, &a.env);
                 if !ev.is_empty() {
                     claims.push(app("=>", &[&both, &and(&ev)]));
                 }

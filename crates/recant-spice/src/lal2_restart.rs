@@ -368,6 +368,7 @@ impl Plan {
             cycles,
             domain: DOMAIN.into(),
             balanced: false,
+            symtree: false,
         }
     }
 

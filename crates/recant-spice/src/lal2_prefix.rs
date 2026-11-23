@@ -294,6 +294,7 @@ pub fn chain(w: &[Combo]) -> Chain {
         cycles: w.len() - 1,
         domain: String::new(),
         balanced: false,
+        symtree: false,
     }
 }
 

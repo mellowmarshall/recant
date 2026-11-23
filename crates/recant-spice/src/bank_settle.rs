@@ -101,6 +101,16 @@
 //! [`GUARDED_070`] / [`WEIGHTS_070`] (`10 MHz SRAM 0.70 V`) and
 //! [`GUARDED_060`] / [`WEIGHTS_060`] (`1 MHz SRAM 0.60 V`) are the promoted
 //! per-pick guarded holds ([`guarded_pick`], [`guarded_for`]).
+//!
+//! **#752: a channel-0 (DC) hysteresis guard** ([`Schedule::GuardedDc`],
+//! [`guarded_dc_for`]): [`Schedule::Guarded`]'s entry and per-harmonic
+//! hysteresis unchanged, and the mean held at its own absolute multiplier
+//! [`DC_HOLD_SCALE`] of the law's step, stepped up to `max(dc_hold, 1)`
+//! while its net sign is unquiet (at [`Settle::off`], back at
+//! [`Settle::on`]). The envelope model carries no data current on the mean,
+//! so its runs check only that the guard leaves the odd harmonics' hold
+//! intact; the DC excursion is checked on the Gate 0 replay of the measured
+//! block currents.
 use crate::bank::{Cx, Design};
 use crate::bank_relock::Hold;
 use crate::bank_slow::Acc;
@@ -227,6 +237,19 @@ pub fn guarded_for(d: &Design) -> Schedule {
     Schedule::Guarded(s, w)
 }
 
+/// #752's holding multiplier of the mean's step in
+/// [`Schedule::GuardedDc`]: **absolute** (it replaces [`Settle::scale`] for
+/// channel 0, it does not multiply it), stepped up to
+/// `DC_HOLD_SCALE.max(1.0)` while channel 0 is unquiet.
+pub const DC_HOLD_SCALE: f64 = 0.5;
+
+/// [`guarded_for`] with #752's channel-0 guard: design `d`'s promoted
+/// `(Settle, weights)` ([`guarded_pick`]) and [`DC_HOLD_SCALE`].
+pub fn guarded_dc_for(d: &Design) -> Schedule {
+    let (s, w) = guarded_pick(d);
+    Schedule::GuardedDc(s, w, DC_HOLD_SCALE)
+}
+
 /// How the steps change over a run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Schedule {
@@ -244,6 +267,11 @@ pub enum Schedule {
     /// between `scale × w` and `#426`'s holding floor `scale × max(w, 1)`
     /// across [`Settle::off`] and [`Settle::on`] (#474).
     Guarded(Settle, [f64; 5]),
+    /// [`Schedule::Guarded`] plus channel-0 hysteresis (#752): the mean
+    /// holds at the absolute multiplier `dc_hold` (in place of
+    /// [`Settle::scale`]) while quiet, at `dc_hold.max(1.0)` from its net
+    /// sign at [`Settle::off`] until back at [`Settle::on`].
+    GuardedDc(Settle, [f64; 5], f64),
 }
 
 /// #453's holding weights: harmonic `q`'s holding step against the last
@@ -272,9 +300,13 @@ pub struct Stepper {
     /// Per harmonic in [`Schedule::Guarded`], whether its own weight holds
     /// (`false`: stepped up to `scale × max(w, 1)` until back at `on`).
     quiet: [bool; 5],
+    /// In [`Schedule::GuardedDc`], whether the mean holds at `dc_hold`
+    /// (`false`: stepped up to `dc_hold.max(1.0)` until back at `on`).
+    quiet_dc: bool,
     /// The end cycle of the first held update.
     pub held: Option<usize>,
-    /// Updates held, and the holds or quiet latches ended.
+    /// Updates held, and the holds or quiet latches ended (harmonic latches
+    /// and, in [`Schedule::GuardedDc`], the mean's).
     pub counts: (usize, usize),
 }
 
@@ -286,6 +318,7 @@ impl Stepper {
             signs: Vec::new(),
             holding: false,
             quiet: [true; 5],
+            quiet_dc: true,
             held: None,
             counts: (0, 0),
         }
@@ -305,12 +338,13 @@ impl Stepper {
     /// The steps `x` (the mean's, per harmonic) for the update that ends
     /// cycle `n` with the counters `acc`.
     pub fn at(&mut self, n: usize, acc: &Acc, x: &(f64, Vec<Cx>)) -> (f64, Vec<Cx>) {
-        let (s, w, guarded) = match self.sched {
+        let (s, w, guarded, dc_hold) = match self.sched {
             Schedule::None => return x.clone(),
             Schedule::Fixed(h) => return Hold::at(Some(&h), n, x),
-            Schedule::State(s) => (s, [1.0; 5], false),
-            Schedule::Graded(s, w) => (s, w, false),
-            Schedule::Guarded(s, w) => (s, w, true),
+            Schedule::State(s) => (s, [1.0; 5], false, None),
+            Schedule::Graded(s, w) => (s, w, false, None),
+            Schedule::Guarded(s, w) => (s, w, true, None),
+            Schedule::GuardedDc(s, w, h) => (s, w, true, Some(h)),
         };
         self.signs.push(
             std::iter::once(acc.dc.signum())
@@ -324,9 +358,18 @@ impl Stepper {
             {
                 self.holding = true;
                 self.quiet = [true; 5];
+                self.quiet_dc = true;
                 self.held.get_or_insert(n);
             }
         } else if guarded {
+            if let (Some(_), Some(v)) = (dc_hold, self.net_in(s.window, 0..1)) {
+                if self.quiet_dc && v >= s.off {
+                    self.quiet_dc = false;
+                    self.counts.1 += 1;
+                } else if !self.quiet_dc && v <= s.on {
+                    self.quiet_dc = true;
+                }
+            }
             for q in 0..self.quiet.len() {
                 if let Some(v) = self.net_in(s.window, 1 + 2 * q..3 + 2 * q) {
                     if self.quiet[q] && v >= s.off {
@@ -353,8 +396,9 @@ impl Stepper {
             .zip(self.quiet)
             .map(|(wq, q)| if guarded && !q { wq.max(1.0) } else { wq })
             .chain(std::iter::repeat(1.0));
+        let dc = dc_hold.map_or(s.scale, |h| if self.quiet_dc { h } else { h.max(1.0) });
         (
-            x.0 * s.scale,
+            x.0 * dc,
             x.1.iter()
                 .zip(weights)
                 .map(|(v, wq)| v.scale(s.scale * wq))
@@ -600,6 +644,81 @@ mod tests {
         assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), quiet);
         assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, 1]), floor1);
         assert_eq!(st.counts.1, 1);
+    }
+
+    /// #752: enter a [`Schedule::GuardedDc`] hold at `GUARDED_070` and settle
+    /// every channel (net 0); the steps, the quiet steps and the stepper.
+    type Steps = (f64, Vec<Cx>);
+
+    fn dc_entered() -> (Steps, Steps, Stepper, usize) {
+        let x = (16.0, vec![Cx::new(16.0, 0.0), Cx::new(0.0, 16.0)]);
+        // the mean at DC_HOLD_SCALE × 16 = 8 (not scale × 16 = 3); the 1st at
+        // 0.1875 × 2.0 × 16 = 6, the 3rd at 0.1875 × 0.5 × 16 = 1.5
+        let quiet = (8.0, vec![Cx::new(6.0, 0.0), Cx::new(0.0, 1.5)]);
+        let mut st = Stepper::new(Schedule::GuardedDc(GUARDED_070, WEIGHTS_070, DC_HOLD_SCALE));
+        // acquiring for 20 updates; the 21st (11 of 16, 0.375 = on) holds
+        let signs = [1; 16].into_iter().chain([-1; 5]).chain([1, -1].repeat(8));
+        for (u, g) in signs.enumerate() {
+            let want = if u < 20 { &x } else { &quiet };
+            assert_eq!(st.at(32 * u + 31, &acc(g, &[[g, g], [g, g]]), &x), *want);
+        }
+        (x, quiet, st, 37)
+    }
+
+    #[test]
+    fn a_dc_guard_steps_up_only_the_mean_with_hysteresis() {
+        let (x, quiet, mut st, mut u) = dc_entered();
+        let up = (16.0, quiet.1.clone());
+        // the mean runs +1 while the harmonics alternate: 12 of 16 (0.5) after
+        // 9 updates, 13 of 16 (0.625 = off) at the 10th steps the mean only
+        let mut step = |st: &mut Stepper, dc: i64, g: i64| {
+            u += 1;
+            st.at(32 * u + 31, &acc(dc, &[[g, g], [g, g]]), &x)
+        };
+        for j in 0..10 {
+            let g = if j % 2 == 0 { 1 } else { -1 };
+            let want = if j < 9 { &quiet } else { &up };
+            assert_eq!(step(&mut st, 1, g), *want, "update {j}");
+        }
+        assert_eq!(st.counts.1, 1);
+        // the mean back: 12 of 16 (0.5) twice, then 11 of 16 (0.375 = on)
+        assert_eq!(step(&mut st, -1, 1), up);
+        assert_eq!(step(&mut st, -1, -1), up);
+        assert_eq!(step(&mut st, -1, 1), quiet);
+        assert_eq!(st.counts.1, 1);
+    }
+
+    #[test]
+    fn a_harmonic_step_up_leaves_the_dc_guard_quiet() {
+        let (x, quiet, mut st, mut u) = dc_entered();
+        // only the 3rd's sine runs: 13 of 16 at the 10th update steps it to
+        // the floor (0.1875 × 16 = 3) while the mean stays at 8
+        let floor = (8.0, vec![Cx::new(6.0, 0.0), Cx::new(0.0, 3.0)]);
+        for j in 0..10 {
+            let g = if j % 2 == 0 { 1 } else { -1 };
+            let got = st.at(32 * u + 31, &acc(g, &[[g, g], [g, 1]]), &x);
+            u += 1;
+            assert_eq!(got, if j < 9 { quiet.clone() } else { floor.clone() });
+        }
+        assert_eq!(st.counts.1, 1);
+    }
+
+    #[test]
+    fn guarded_dc_for_takes_each_picks_guarded_hold() {
+        use crate::bank::{C_REF, Load, PICKS, QModel};
+        let design = |p| {
+            let l = |c| Load { c, tau: 1e-11 };
+            Design::new(p, (l(C_REF), l(0.0)), QModel::Equal)
+        };
+        assert_eq!(DC_HOLD_SCALE, 0.5);
+        assert_eq!(
+            guarded_dc_for(&design(PICKS[0])),
+            Schedule::GuardedDc(GUARDED_070, WEIGHTS_070, DC_HOLD_SCALE)
+        );
+        assert_eq!(
+            guarded_dc_for(&design(PICKS[1])),
+            Schedule::GuardedDc(GUARDED_060, WEIGHTS_060, DC_HOLD_SCALE)
+        );
     }
 
     /// An unpicked supply (`10 MHz SRAM 0.65 V`, marked fragile on #274 / #586)

@@ -199,6 +199,7 @@ pub fn chain(arms: usize) -> Chain {
         cycles: CYCLES,
         domain: String::new(),
         balanced: false,
+        symtree: false,
     }
 }
 

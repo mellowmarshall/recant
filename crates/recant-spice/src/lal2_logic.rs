@@ -187,6 +187,7 @@ impl Net {
             cycles: waves.len() - 1,
             domain: String::new(),
             balanced: false,
+            symtree: false,
         }
     }
 }

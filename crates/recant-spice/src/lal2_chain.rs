@@ -226,6 +226,10 @@ pub struct Chain {
     /// its clock charges the same internal nodes and channels whatever the
     /// data ([`crate::lal2_balance::dummy`]).
     pub balanced: bool,
+    /// Shared-tree symmetric gates (issue #752): every AND, XOR and mux
+    /// gate drives both its wires from one balanced tree
+    /// ([`crate::lal2_symtree`]); exclusive with [`Chain::balanced`].
+    pub symtree: bool,
 }
 
 /// The wire model of a chain: the stage output wire, the in-cell C at its
@@ -339,6 +343,9 @@ impl Chain {
     /// link's value its driver's where the driver pulses, else its ring
     /// signal's, a read's its source's.
     pub fn check(&self) -> Result<(), String> {
+        if self.symtree {
+            crate::lal2_symtree::check_inputs(self)?;
+        }
         let n = self.signals.first().map_or(0, |s| s.values.len());
         if n < self.cycles + 1 {
             return Err(format!("{n} waves for {} cycles", self.cycles));
@@ -412,6 +419,10 @@ impl Chain {
     /// The netlist of `pair` with the wires of `wiring` (none: the taps
     /// only); the gated clocks are rails.
     pub fn build(&self, pair: &Pair, wiring: Option<&Wiring>) -> Built {
+        assert!(
+            !(self.balanced && self.symtree),
+            "chain cannot enable both balanced dummies and symtree"
+        );
         let rails: Vec<String> = self
             .extras
             .iter()
@@ -438,42 +449,9 @@ impl Chain {
         };
         for s in &self.signals {
             let from = n.transistors();
-            let k = s.level.rem_euclid(TICKS as isize) as usize;
             match &s.kind {
-                Kind::Stage {
-                    op,
-                    fwd,
-                    rev,
-                    gated,
-                } => {
-                    let [f, v] = internals(&s.name);
-                    for l in 0..2u8 {
-                        let q = Rails {
-                            hat: out_node(&wire(&s.name, l)),
-                            cup: String::new(),
-                        };
-                        let (rf, rv) = (Rails::of(&f, l), Rails::of(&v, l));
-                        for (ph, ins, r, side) in [(k, fwd, &rf, 0), (k + 2, rev, &rv, 1)] {
-                            match gated {
-                                Some(g) => {
-                                    let clk = Rails {
-                                        hat: g[side].clone(),
-                                        cup: String::new(),
-                                    };
-                                    let c = control(&ins[0], l);
-                                    n.buffer_with(&clk, ph, &c, r);
-                                }
-                                None => op.build(&mut n, ph, ins, l, r),
-                            }
-                            if self.balanced && gated.is_none() && *op != Op::Buf {
-                                let base = if side == 0 { &f } else { &v };
-                                let (ins, out) = crate::lal2_balance::dummy(ins, base, l);
-                                op.build(&mut n, ph, &ins, l, &out);
-                            }
-                        }
-                        n.enable(&Rails::clock(k + TICKS - 1), &rf, &q);
-                        n.enable(&Rails::clock(k + 3), &rv, &q);
-                    }
+                Kind::Stage { .. } => {
+                    crate::lal2_chain_stage::emit(self, &mut n, s, &out_node);
                 }
                 Kind::Link { ring, driver, ctl } => {
                     let on = Rails {

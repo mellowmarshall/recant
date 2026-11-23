@@ -71,6 +71,8 @@ mod lal2_prefix;
 mod lal2_restart;
 mod lal2_rf;
 mod lal2_ring;
+mod lal2_symtree;
+mod lal2_symtree_unit;
 mod lal2_wire;
 mod ngspice_pool;
 mod presets_gen;

@@ -1,7 +1,6 @@
 //! Unit tests for injective pool-cache matching in [`super::at_stop`] (#676).
 
-use super::{MAX_POOL_DP, at_stop};
-use crate::backend_cert::BackendError;
+use super::at_stop;
 use crate::machine;
 use crate::pisa::{Mach, Stop, Why};
 use crate::pisa_decode::Decoded;
@@ -71,10 +70,35 @@ fn split_sexp(inner: &str) -> Vec<&str> {
     out
 }
 
+/// A bit-vector term: a literal, a name in `env`, or (for the count form)
+/// `ite`, `bvadd` over Bool conditions (no wrap at the widths used).
 fn eval_bv(tok: &str, env: &HashMap<&str, u32>) -> u32 {
+    eval_bv_in(tok, &HashMap::new(), env, &mut HashMap::new())
+}
+
+fn eval_bv_in(
+    tok: &str,
+    defs: &HashMap<String, String>,
+    env: &HashMap<&str, u32>,
+    memo: &mut HashMap<String, bool>,
+) -> u32 {
     if let Some(rest) = tok.strip_prefix("(_ bv") {
         let num = rest.split_whitespace().next().expect("bv literal value");
         return num.parse().expect("u32 literal");
+    }
+    if let Some(inner) = tok.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        let parts = split_sexp(inner);
+        return match parts[0] {
+            "ite" => match eval_bool(parts[1], defs, env, memo) {
+                true => eval_bv_in(parts[2], defs, env, memo),
+                false => eval_bv_in(parts[3], defs, env, memo),
+            },
+            "bvadd" => parts[1..]
+                .iter()
+                .map(|p| eval_bv_in(p, defs, env, memo))
+                .sum(),
+            other => panic!("unexpected bv op `{other}` in `{tok}`"),
+        };
     }
     *env.get(tok)
         .unwrap_or_else(|| panic!("missing bv binding for `{tok}`"))
@@ -112,6 +136,7 @@ fn eval_bool(
             assert_eq!(parts.len(), 3, "unexpected eq arity: {expr}");
             eval_bv(parts[1], env) == eval_bv(parts[2], env)
         }
+        "bvule" => eval_bv_in(parts[1], defs, env, memo) <= eval_bv_in(parts[2], defs, env, memo),
         other => panic!("unexpected op `{other}` in `{expr}`"),
     }
 }
@@ -157,7 +182,7 @@ fn blank_mach() -> Mach {
 }
 
 #[test]
-fn injective_dp_rejects_two_vars_sharing_one_pool_reg_and_emits_no_let() {
+fn injective_matching_rejects_two_vars_sharing_one_pool_reg_and_emits_no_let() {
     let mut s = Script::new();
     for name in ["p1", "w1", "w2"] {
         s.declare(name, Sort::Bv(32));
@@ -257,8 +282,8 @@ fn nonzero_frame_literal_and_zero_pool_pruning_match_oracle() {
         mem: None,
     };
     let form = at_stop(&mut s, &homes, 22, &stop, &snap).expect("at_stop succeeds");
-    // Only 1 remaining var (`k == 1`), so no DP `define-fun`s should be emitted.
-    assert!(!s.text().contains("(define-fun sm"), "{}", s.text());
+    // Only 1 remaining var (`k == 1`), so no count-form `define-fun`s.
+    assert!(!s.text().contains("(define-fun sp"), "{}", s.text());
     for w1 in [0, 7, 9] {
         for w2 in [0, 5, 7] {
             for p2 in [0, 5, 7] {
@@ -272,7 +297,7 @@ fn nonzero_frame_literal_and_zero_pool_pruning_match_oracle() {
 }
 
 #[test]
-fn dp_exact_matching_agrees_with_oracle_for_three_vars_and_two_pool_regs() {
+fn exact_matching_agrees_with_oracle_for_three_vars_and_two_pool_regs() {
     let mut s = Script::new();
     for name in ["a3", "w1", "w2", "w3", "p1", "p2"] {
         s.declare(name, Sort::Bv(32));
@@ -320,7 +345,7 @@ fn dp_exact_matching_agrees_with_oracle_for_three_vars_and_two_pool_regs() {
         }
     }
 
-    // Three zero-frame vars against two pool regs: full 3x2 DP truth table.
+    // Three zero-frame vars against two pool regs: full 3x2 truth table.
     let mut s2 = Script::new();
     for name in ["w1", "w2", "w3", "p1", "p2"] {
         s2.declare(name, Sort::Bv(32));
@@ -355,24 +380,55 @@ fn dp_exact_matching_agrees_with_oracle_for_three_vars_and_two_pool_regs() {
     }
 }
 
+/// A tiny deterministic generator (xorshift) for the wide-pool truth tables.
+fn next(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
+}
+
 #[test]
-fn exceeding_max_pool_dp_returns_mismatch_error() {
+fn wide_pool_count_form_agrees_with_oracle_and_has_no_cap() {
+    // A pool wider than the old 2^m DP's cap (#731): the count form is
+    // polynomial, uncapped, and exactly the injective matching.
+    let (k, m) = (5usize, 14);
     let mut s = Script::new();
-    let homes = [Home::Word(1), Home::Word(2)];
-    let mut m = blank_mach();
-    for (r, slot) in m.regs.iter_mut().enumerate().skip(1).take(MAX_POOL_DP + 1) {
-        *slot = Val::T(format!("p{r}"));
+    let homes: Vec<Home> = (1..=k as u32).map(Home::Word).collect();
+    let mut mach = blank_mach();
+    let words: Vec<String> = (0..k).map(|i| format!("w{i}")).collect();
+    let pool: Vec<String> = (0..m).map(|p| format!("p{p}")).collect();
+    for (p, name) in pool.iter().enumerate() {
+        mach.regs[1 + p] = Val::T(name.clone());
     }
-    let stop = dummy_stop(m);
+    let stop = dummy_stop(mach);
     let snap = Snap {
-        words: vec!["w1".to_string(), "w2".to_string()],
-        parks: vec![machine::live(); 2],
+        words: words.clone(),
+        parks: vec![machine::live(); k],
         mem: None,
     };
-    let err = at_stop(&mut s, &homes, 22, &stop, &snap).expect_err("must fail closed");
+    let form = at_stop(&mut s, &homes, 22, &stop, &snap).expect("no cap on a wide pool");
+    assert!(!s.text().contains("(let") && !form.contains("(let"));
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut agree = [0usize; 2];
+    for case in 0..4000 {
+        // small value ranges so that classes collide often
+        let span = 2 + (case % 3) as u64;
+        let ws: Vec<u32> = (0..k).map(|_| (next(&mut seed) % span) as u32).collect();
+        let ps: Vec<u32> = (0..m).map(|_| (next(&mut seed) % span) as u32).collect();
+        let mut env: HashMap<&str, u32> = HashMap::new();
+        for (n, v) in words.iter().zip(&ws).chain(pool.iter().zip(&ps)) {
+            env.insert(n.as_str(), *v);
+        }
+        let got = eval_smt_bool(s.text(), &form, &env);
+        let vars: Vec<(u32, u32)> = ws.iter().map(|w| (0, *w)).collect();
+        let want = oracle_injective(&vars, &ps);
+        assert_eq!(got, want, "w={ws:?} p={ps:?}");
+        agree[usize::from(want)] += 1;
+    }
     assert!(
-        matches!(err, BackendError::Mismatch(ref msg) if msg.contains("injective matching cap")),
-        "unexpected error: {err:?}"
+        agree[0] > 100 && agree[1] > 100,
+        "both outcomes covered: {agree:?}"
     );
 }
 
@@ -406,6 +462,6 @@ fn syntactic_home_and_pool_matches_stay_in_real_layout_bounds() {
         mem: None,
     };
     let _form = at_stop(&mut s, &homes, 22, &stop, &snap).expect("at_stop succeeds");
-    // Common case (Pass 1 + Pass 2) emits zero DP definitions.
+    // Common case (Pass 1 + Pass 2) emits zero count-form definitions.
     assert!(!s.text().contains("(define-fun s"), "{}", s.text());
 }

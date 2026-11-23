@@ -25,7 +25,7 @@ use crate::pisa::{Stop, Why};
 use crate::pisa_merge::Merged;
 use crate::pisa_state::Data;
 use crate::rmir_block::{Join, Snap};
-use crate::smtlib::{Script, Sort, and, eq, lit, or};
+use crate::smtlib::{Script, Sort, and, eq, or};
 use recant_backend::regs::Home;
 use recant_backend::{Compiled, Target};
 use recant_emu::encoding::decode;
@@ -151,167 +151,13 @@ pub fn stopped(p: &Compiled, stops: &[Stop], dir: Dir, stop: &str) -> String {
     and(&each.collect::<Vec<_>>())
 }
 
-/// Maximum unmatched nonzero pool registers supported by the exact bitmask DP
-/// in [`match_frame_vars`]: the backend's widest pool beside frame variables
-/// (`recant_backend::regs::MAX_SPILL_POOL`, #731), so `m <= 10` (`2^10`
-/// states). Past the cap the check refuses (it never weakens the matching).
-const MAX_POOL_DP: usize = recant_backend::regs::MAX_SPILL_POOL as usize;
-
-/// Encode injective frame-variable matching at a stop: each `(at, word)` pair
-/// (where `at` is the frame word's SMT term and `word` is the R-MIR variable's
-/// SMT term) holds either `at = word` or (`at = 0` and `reg = word`) for
-/// pairwise-distinct pool registers `reg` from `pool`.
-///
-/// Only frame words already holding the constant zero term `(_ bv0 32)` (every
-/// cached or swapped-out frame variable in both `pisa::run` and `sim_effect`
-/// writes constant 0 to the frame word) may match a pool register; every other
-/// frame variable matches its frame word directly (`eq(at, word)`). That keeps
-/// the strengthening sound (it implies the general disjunction) and bounds the
-/// DP variables to at most the currently swapped-out frame words.
-///
-/// Three passes keep the common case zero-overhead:
-/// 1. Non-zero frame words (`at != (_ bv0 32)`) and syntactic home matches
-///    (`at == word`) emit `eq(at, word)` directly, consuming no pool register.
-/// 2. Remaining (`at == (_ bv0 32)`) syntactic pool matches (`reg == word`)
-///    greedily claim `reg`; swapping any other variable off `reg` preserves
-///    satisfiability and injectivity (`at_i = 0 ∧ reg = w_i` means `H(i)` gives
-///    `w_i = 0` so `P(j, reg) ⇒ H(j)`, and `P(i, r')` gives `r' = reg` so
-///    `P(j, reg) ⇒ P(j, r')`).
-/// 3. Remaining `k` zero-frame variables against `m` unclaimed nonzero pool
-///    registers (zero pool registers are pruned since `0 = w` is already `H`):
-///    `m == 0` forces `0 = w`; `k == 1` emits one `or`; `k >= 2` builds the
-///    exact bottom-up bitmask DP via `Script::define` (never `let`).
-fn match_frame_vars(
-    s: &mut Script,
-    frame_vars: &[(String, &str)],
-    mut pool: Vec<String>,
-    out: &mut Vec<String>,
-    pc: u32,
-) -> Result<(), BackendError> {
-    let zero = lit(32, 0);
-    pool.retain(|r| *r != zero);
-
-    // Pass 1: syntactic home match or non-zero frame word (not swapped out).
-    let mut after_p1: Vec<&str> = Vec::new();
-    for (at, word) in frame_vars {
-        if at.as_str() == *word || *at != zero {
-            out.push(eq(at, word));
-        } else {
-            after_p1.push(*word);
-        }
-    }
-
-    // Pass 2: greedy syntactic pool match for zero frame words.
-    let mut rem: Vec<&str> = Vec::new();
-    for word in after_p1 {
-        if let Some(pos) = pool.iter().position(|r| r == word) {
-            let reg = pool.remove(pos);
-            out.push(eq(&reg, word));
-        } else {
-            rem.push(word);
-        }
-    }
-
-    // Pass 3: exact injective matching of remaining zero-frame vars against unclaimed pool regs.
-    let (k, m) = (rem.len(), pool.len());
-    if k == 0 {
-        return Ok(());
-    }
-    if m == 0 {
-        for word in rem {
-            out.push(eq(&zero, word));
-        }
-        return Ok(());
-    }
-    if k == 1 {
-        let word = rem[0];
-        let mut alts = Vec::with_capacity(1 + m);
-        alts.push(eq(&zero, word));
-        alts.extend(pool.iter().map(|r| eq(r, word)));
-        out.push(or(&alts));
-        return Ok(());
-    }
-    if m > MAX_POOL_DP {
-        return Err(BackendError::Mismatch(format!(
-            "the stop at index {pc}: {m} nonzero pool registers exceeds injective matching cap {MAX_POOL_DP}"
-        )));
-    }
-
-    // Bottom-up bitmask DP over reachable masks `mask` (`m - popcount(mask) <= j`).
-    let states = 1usize << m;
-    let full = states - 1;
-    let mut next: Vec<Option<String>> = vec![None; states];
-    for (j, &word) in rem.iter().enumerate().rev() {
-        let last = j + 1 == k;
-        let h_term = eq(&zero, word);
-        let h = if j == 0 {
-            h_term
-        } else {
-            s.define("sh", Sort::Bool, &h_term)
-        };
-        let pe: Vec<String> = pool
-            .iter()
-            .map(|r| {
-                let t = eq(r, word);
-                if j == 0 {
-                    t
-                } else {
-                    s.define("sp", Sort::Bool, &t)
-                }
-            })
-            .collect();
-
-        let mut cur: Vec<Option<String>> = vec![None; states];
-        for mask in 0..states {
-            let used = m - mask.count_ones() as usize;
-            if used > j {
-                continue;
-            }
-            let home_opt = if last {
-                h.clone()
-            } else {
-                and(&[h.clone(), next[mask].clone().expect("reachable next mask")])
-            };
-            let expr = if mask == 0 {
-                home_opt
-            } else {
-                let mut alts = Vec::with_capacity(1 + mask.count_ones() as usize);
-                alts.push(home_opt);
-                for (p, ep) in pe.iter().enumerate() {
-                    if (mask & (1 << p)) == 0 {
-                        continue;
-                    }
-                    let branch = if last {
-                        ep.clone()
-                    } else {
-                        and(&[
-                            ep.clone(),
-                            next[mask ^ (1 << p)].clone().expect("reachable child mask"),
-                        ])
-                    };
-                    alts.push(branch);
-                }
-                or(&alts)
-            };
-            cur[mask] = Some(if j == 0 || (mask == 0 && last) {
-                expr
-            } else {
-                s.define("sm", Sort::Bool, &expr)
-            });
-        }
-        next = cur;
-    }
-    out.push(next[full].take().expect("full mask at layer 0"));
-    Ok(())
-}
-
 /// A `Bool`: the machine of stop `t` holds the state `snap`, the state
 /// before the statement where the R-MIR run stopped (module doc): each
 /// variable's word and flag in its register; each variable in the frame its
 /// word in its frame word, or that frame word 0 and its word in a distinct
 /// pool register (in `r1..r28`, neither a variable's home nor `cond`, so
 /// cached spilled variables remain sound across straight-line stretches,
-/// #676); and the program's memory. A run of words alone has no memory and
+/// #676; [`crate::backend_match::frame_vars`]); and the program's memory. A run of words alone has no memory and
 /// every flag live, so only its words are compared (#358).
 pub fn at_stop(
     s: &mut Script,
@@ -341,7 +187,7 @@ pub fn at_stop(
             .filter(|&r| r != cond && !homes.contains(&Home::Reg(Reg::from_bits(r))))
             .map(|r| t.m.reg(r).term())
             .collect();
-        match_frame_vars(s, &frame_vars, pool, &mut out, t.m.pc)?;
+        crate::backend_match::frame_vars(s, &frame_vars, pool, &mut out);
     }
     match (&t.m.data, &snap.mem) {
         (Some(d), Some(a)) => out.push(eq(&d.array, a)),

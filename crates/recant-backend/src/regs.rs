@@ -83,10 +83,12 @@ pub const MAX_RESIDENT: usize = (LAST_FREE - 2 - POOL) as usize;
 /// variable is resident and the condition register is r1.
 pub const MAX_POOL: u32 = LAST_FREE - 2;
 /// The most pool registers a spilled layout with frame variables takes
-/// (#731): at a stop, recant-smt's simulation certificates match each frame
-/// variable swapped out to 0 with the pool register that holds it, exactly
-/// over every pool register that is not 0, which they do up to this many.
-pub const MAX_SPILL_POOL: u32 = 10;
+/// (#731, #737). The stop matching of recant-smt's simulation certificates
+/// is polynomial in the pool (#737), but a wider pool still means more
+/// spill code and more stops: at this width `pid::PidQ15::step`'s Tier 2
+/// certificate work stays at its #731 level (14.5M of its 18M query
+/// budget; 16.4M at 14 registers, 19.1M at 18).
+pub const MAX_SPILL_POOL: u32 = 12;
 /// The most frame words: a calling `main`'s `ADDI r30, F` takes a signed
 /// 16-bit immediate (enforced uniformly for leaf `main` as well).
 pub const MAX_FRAME: u32 = i16::MAX as u32;
@@ -183,7 +185,11 @@ impl Layout {
     /// score, then index) in `r1..=rk` in ascending variable-index order and
     /// spills the rest to the frame, with k ≤ [`MAX_RESIDENT`] the count whose
     /// estimated spill moves are fewest (`pressure`, #731; the registers
-    /// not resident widen the pool, to at most [`MAX_SPILL_POOL`]).
+    /// not resident widen the pool, to at most [`MAX_SPILL_POOL`]). Its
+    /// resident floor is `min_resident_for(vars, 0)`: no program memory,
+    /// so only [`MAX_FRAME`] bounds it; `crate::compile_mem` takes the
+    /// floor of its own `msize`, and falls back to [`MAX_RESIDENT`] when
+    /// the slots overflow the frame.
     pub fn spilled_for(m: &Module, slots: u32) -> Result<Layout, Error> {
         Layout::spilled_for_min(m, slots, Layout::min_resident_for(m.vars.len(), 0))
     }

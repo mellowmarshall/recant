@@ -205,6 +205,13 @@ def select_paths(
     if not changed:
         return {"suites": [], "full": False, "reason": "no changes"}
 
+    # PLAYBOOK §15 (`pb_ci.py:113`) requires a diff of only `*.md` files to
+    # select no test suites; `ci.always` (`playbook`) still guards
+    # `spec/lang/README.md`, `spec/lang/DIAGNOSTICS.md`, and included crate
+    # README doctests via `playbook.json` contracts.
+    if all(p.endswith(".md") for p in changed):
+        return {"suites": [], "full": False, "reason": "docs only"}
+
     full_hits = sorted(p for p in changed if p in FULL_PATHS)
     if full_hits:
         return {
@@ -223,18 +230,20 @@ def select_paths(
             reasons.append(label)
 
     for p in sorted(set(changed)):
-        if p.endswith(".md"):
-            continue
         if p in PLAYBOOK_ONLY_FILES or p.startswith(PLAYBOOK_ONLY_PREFIXES):
             continue
         if p.startswith("scripts/fleet/"):
             suites.add("tier1")
             add_reason("scripts/fleet")
         elif p.startswith("scripts/ship/"):
+            if p.endswith(".md"):
+                continue
             suites.update(ALL_SUITES)
             add_reason("scripts/ship")
         elif p.startswith("scripts/smt/"):
-            suites.add("tier3")
+            suites.update(
+                _closure_suites(["crates/recant-smt"], rev_deps, direct_suites)
+            )
             add_reason("scripts/smt")
         elif p in ("energy.lock", "config/energy.budgets"):
             suites.update(
@@ -249,7 +258,11 @@ def select_paths(
         elif p == "config/tools-dir":
             suites.update(
                 _closure_suites(
-                    ["crates/recant-spice", "crates/recant-baseline"],
+                    [
+                        "crates/recant-spice",
+                        "crates/recant-baseline",
+                        "crates/recant-smt",
+                    ],
                     rev_deps,
                     direct_suites,
                 )
@@ -270,6 +283,8 @@ def select_paths(
                 continue
             suites.update(_closure_suites([owner], rev_deps, direct_suites))
             add_reason(owner.removeprefix("crates/"))
+        elif p.endswith(".md"):
+            continue
         else:
             suites.update(ALL_SUITES)
             add_reason(f"unmapped:{p}")

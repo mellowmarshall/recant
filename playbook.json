@@ -131,6 +131,33 @@
           ]
         },
         {
+          "name": "spec-readme-sync",
+          "class": "lint",
+          "run": "cargo test --locked -p recant-syntax --test syntax readme",
+          "languages": [
+            "rust"
+          ],
+          "config": [
+            "spec/lang/README.md"
+          ]
+        },
+        {
+          "name": "readme-doctests",
+          "class": "lint",
+          "run": "cargo test --doc --locked -p recant-cli -p recant-smt -p recant-lift -p recant-backend -p recant-mir -p recant-opt",
+          "languages": [
+            "rust"
+          ],
+          "config": [
+            "crates/recant-cli/README.md",
+            "crates/recant-smt/README.md",
+            "crates/recant-lift/README.md",
+            "crates/recant-backend/README.md",
+            "crates/recant-mir/README.md",
+            "crates/recant-opt/README.md"
+          ]
+        },
+        {
           "name": "cargo-audit",
           "class": "deps",
           "run": "cargo audit --deny warnings",

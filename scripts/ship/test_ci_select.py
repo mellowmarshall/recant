@@ -52,7 +52,10 @@ class CiSelectPureTests(unittest.TestCase):
                 '#[test]\n#[ignore = "tier2"]\nfn tier2_c() {}\n'
                 '#[test]\n#[ignore = "needs Z3"]\nfn z_c() {}\n'
             ),
-            "crates/recant-smt/tests/s.rs": '#[test]\n#[ignore = "needs Z3"]\nfn z_s() {}\n',
+            "crates/recant-smt/tests/s.rs": (
+                '#[test]\n#[ignore = "tier2"]\nfn tier2_s() {}\n'
+                '#[test]\n#[ignore = "needs Z3"]\nfn z_s() {}\n'
+            ),
             "crates/recant-spice/src/lib.rs": "#[test]\nfn sp() {}\n",
             "crates/recant-baseline/tests/b.rs": '#[test]\n#[ignore = "tier2"]\nfn tier2_b() {}\n',
         }
@@ -68,10 +71,12 @@ class CiSelectPureTests(unittest.TestCase):
             self.assertTrue(sel["full"], pin)
             self.assertEqual(sel["suites"], ["tier1", "tier2", "tier3"], pin)
 
-    def test_markdown_everywhere_selects_nothing(self) -> None:
+    def test_markdown_only_diff_selects_nothing_and_mixed_routes_tested_docs(
+        self,
+    ) -> None:
         md_files = [
             "README.md",
-            "spec/isa/README.md",
+            "spec/lang/README.md",
             "scripts/ship/tiers.md",
             "crates/solo/README.md",
             "crates/top/docs/notes.md",
@@ -79,6 +84,32 @@ class CiSelectPureTests(unittest.TestCase):
         sel = ci_select.select_paths(md_files, self.manifests, self.rs_sources)
         self.assertEqual(sel["suites"], [])
         self.assertFalse(sel["full"])
+
+        # Mixed diffs route spec/ and crate READMEs to their tested closures,
+        # while pure prose markdown (root README, tiers.md) stays idle.
+        mixed_spec = ci_select.select_paths(
+            ["spec/lang/README.md", "scripts/lint/size.py"],
+            self.manifests,
+            self.rs_sources,
+        )
+        self.assertEqual(mixed_spec["suites"], ["tier1", "tier2", "tier3"])
+        self.assertFalse(mixed_spec["full"])
+
+        mixed_crate = ci_select.select_paths(
+            ["crates/solo/README.md", "scripts/lint/size.py"],
+            self.manifests,
+            self.rs_sources,
+        )
+        self.assertEqual(mixed_crate["suites"], ["tier1"])
+        self.assertFalse(mixed_crate["full"])
+
+        mixed_prose = ci_select.select_paths(
+            ["README.md", "scripts/ship/tiers.md", "scripts/lint/size.py"],
+            self.manifests,
+            self.rs_sources,
+        )
+        self.assertEqual(mixed_prose["suites"], [])
+        self.assertFalse(mixed_prose["full"])
 
     def test_playbook_only_files_select_nothing(self) -> None:
         paths = [
@@ -109,8 +140,23 @@ class CiSelectPureTests(unittest.TestCase):
         smt = ci_select.select_paths(
             ["scripts/smt/z3.pin"], self.manifests, self.rs_sources
         )
-        self.assertEqual(smt["suites"], ["tier3"])
+        self.assertEqual(smt["suites"], ["tier1", "tier2", "tier3"])
         self.assertFalse(smt["full"])
+
+        tools_dir = ci_select.select_paths(
+            ["config/tools-dir"],
+            {
+                "crates/recant-smt": '[package]\nname = "recant-smt"\n',
+            },
+            {
+                "crates/recant-smt/tests/s.rs": (
+                    '#[test]\n#[ignore = "tier2"]\nfn tier2_s() {}\n'
+                    '#[test]\n#[ignore = "needs Z3"]\nfn z_s() {}\n'
+                ),
+            },
+        )
+        self.assertEqual(tools_dir["suites"], ["tier1", "tier2", "tier3"])
+        self.assertFalse(tools_dir["full"])
 
     def test_reverse_dep_closure_and_isolated_crate(self) -> None:
         solo = ci_select.select_paths(

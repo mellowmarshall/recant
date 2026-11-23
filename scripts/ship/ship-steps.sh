@@ -5,9 +5,11 @@
 #
 #   ship-steps.sh body BODYFILE   refuse a body with no Closes #N, and a
 #                                 branch whose PR already merged
-#   ship-steps.sh ci              cargo fmt check, cargo test (Tier 1), Tier 2,
-#                                 Tier 3 (Z3 solver suite), then playbook check
-#                                 --ship (the tiers: scripts/ship/tiers.md)
+#   ship-steps.sh ci              adaptive selection (ci_select.py), fmt +
+#                                 test-binary build when any tier is selected,
+#                                 selected tiers in parallel via runlog
+#                                 --ci-suite, plus playbook check --ship
+#                                 (the tiers: scripts/ship/tiers.md)
 #   ship-steps.sh merge PR        squash-merge the gated head: 0 merged,
 #                                 75 the base moved, 76 transient
 set -u
@@ -24,7 +26,7 @@ body() { # BODYFILE
 }
 
 ci() (
-  local rc=0 tools work manifest cores track_threads track_workers
+  local rc=0 tools work manifest cores active track_threads track_workers
   local sel_json sel_suites suite need_t1=0 need_t2=0 need_t3=0
   local fmt_log setup_log
   local fmt_pid="" setup_pid="" t1_pid="" t2_pid="" t3_pid="" pb_pid=""
@@ -70,7 +72,9 @@ for s in json.loads(sys.argv[1]).get("suites", []):
   setup_log="$work/setup.log"
   tools="${SHIP_QUEUE_DATA_ROOT:-/data/Dev}/recant-tools"
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-  track_threads=$((cores > 1 ? cores / 2 : 1))
+  active=$((need_t1 + need_t2 + need_t3))
+  [ "$active" -lt 1 ] && active=1
+  track_threads=$((cores > active ? cores / active : 1))
   track_workers=$((track_threads > 3 ? track_threads / 2 : 2))
 
   # Stage 1 (when at least one test tier is selected): overlap fmt + Z3 setup

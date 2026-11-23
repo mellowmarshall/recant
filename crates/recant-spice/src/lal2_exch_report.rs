@@ -3,13 +3,17 @@
 //! against the `[I]` memory class.
 //!
 //! **A word's EXCH [I]** is 32 columns' EXCH (the measured column's mean
-//! EXCH above hold, times 32) and the row decoder over the access's 2
-//! cycles: #419's measured `dec5_31` (`lal2_front.tsv`, the same pick and
-//! wire) for 31 rows; for 8, 16 and 64 rows a 3→8, 4→16 or 6→64 decoder
-//! of the same structure ([`DEC3_8`], [`DEC4_16`], [`DEC6_64`], #736),
-//! priced as `dec5_31` per stage times its stages (logic and copies);
-//! none for 155 rows (no decoder is built for it). The word
-//! line's drive of 32 arms is not in it (the selects are ideal here).
+//! EXCH above hold, times 32) and the local row decoder over the access's
+//! 2 cycles: #419's measured `dec5_31` (`lal2_front.tsv`, the same pick
+//! and wire) for 31 rows; for 8, 16 and 64 rows a 3→8, 4→16 or 6→64
+//! decoder of the same structure ([`DEC3_8`], [`DEC4_16`], [`DEC6_64`],
+//! #736), priced as `dec5_31` per stage times its stages (logic and
+//! copies; conservative for `DEC3_8` and `DEC4_16`, whose fan-out is 1
+//! against `dec5_31`'s 5); none for 155 rows (no decoder is built for
+//! it). This prices one local sub-column only: the word line's drive of
+//! 32 arms (selects are ideal here), global bit lines or sub-column
+//! muxing, and upper-level sub-column select/decode for multi-sub-column
+//! banks are not in it.
 //!
 //! **The clock loss** of each part is `(1 − η)·r·delivered` with the #18
 //! bank's `r` (C_T·V² per delivered, [`R_CT`]) and η ([`ETAS`]).

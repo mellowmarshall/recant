@@ -98,14 +98,14 @@
 //!   E_CMOS range, 15.14..39.20 pJ — **UNCALIBRATED, gate open**: no
 //!   10 MHz EXCH-RAM point worked in #730, so this mixes picks (#736 runs
 //!   the same-clock study, [`crate::lal2_exch_10mhz`]), and **standing
-//!   EXCH-RAM hold energy is not charged**) moves `M` on `sha256::compress` (post-#731 15,192
-//!   memory steps) from 0.81–0.99 to 8.3–30.4 and on `crc32::checksum`
-//!   (19,278 memory steps) from 0.11–0.13 to 0.83–1.21 (its `[I]` control
-//!   class, 0.69–0.77 of E_CMOS, then dominates). Charging the measured
-//!   hold cost (0.149 / 4.07 fJ per bit-cycle, 0.38–0.40 fJ at η 0.9837
-//!   over r 3.457–3.731) over
-//!   a live EXCH-RAM footprint reduces `M` substantially unless idle banks
-//!   are stopped.
+//!   EXCH-RAM hold energy is not charged**) moves `M` on
+//!   `sha256::compress` (post-#731 15,192 memory steps) from 0.81–0.99 to
+//!   8.3–30.4 and on `crc32::checksum` (19,278 memory steps) from
+//!   0.11–0.13 to 0.83–1.21 (its `[I]` control class, 0.69–0.77 of
+//!   E_CMOS, then dominates). Charging the measured hold cost (0.149 /
+//!   4.07 fJ per bit-cycle, 0.38–0.40 fJ at η 0.9837 over r 3.457–3.731)
+//!   over a live EXCH-RAM footprint reduces `M` substantially unless idle
+//!   banks are stopped.
 
 use crate::clocks::Timing;
 use crate::lal2_chain::{Chain, Kind, Load, Op, Signal, Wave};

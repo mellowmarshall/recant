@@ -1,10 +1,12 @@
 //! The same-clock-pick `M` of a measured EXCH-RAM point (issue #736):
 //! `stage2-10MHz`'s model ([`recant_energy::estimate`], at the set's
 //! η 0.9837, [`ETA`]) on a workload's post-#731 PISA-T counts, with its
-//! `[I]` memory class replaced by the measured 32-bit word EXCH
-//! ([`crate::lal2_exch_report::word`]), and optionally a standing
-//! EXCH-RAM bank's hold charged every cycle. **UNCALIBRATED, gate open**
-//! (#23): the set's label, and the 10 MHz bank's η applied as it is.
+//! `[I]` memory class replaced by the measured 32-bit single-sub-column
+//! word EXCH ([`crate::lal2_exch_report::word`]; bank-level hierarchy —
+//! global bit lines, sub-column muxing, and extra sub-column select bits
+//! — is not charged), and optionally a standing EXCH-RAM bank's hold
+//! charged every cycle. **UNCALIBRATED, gate open** (#23): the set's
+//! label, and the 10 MHz bank's η applied as it is.
 //!
 //! `E_sys/E_CMOS = Σ_c count_c·E_c / N_CMOS` and `M = N_CMOS / that`
 //! (`recant_energy`'s module doc). The data classes keep the set's
@@ -54,7 +56,10 @@ pub const CRC32: Workload = Workload {
 };
 
 /// The standing banks charged, words: 16, 64 and 384 (12,288 bits,
-/// about `sha256::compress`'s 397-variable frame).
+/// sized to `sha256::compress`'s 397-variable frame). Charged on top of
+/// the core's 992 held register bits (`r1–r31`, already in `E_cell`/`D`),
+/// so 384 words is slightly pessimistic where resident variables stay in
+/// registers.
 pub const BANK_WORDS: [usize; 3] = [16, 64, 384];
 
 impl Workload {

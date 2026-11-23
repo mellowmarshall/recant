@@ -410,6 +410,11 @@ fn exch_column_real_runs() {
     for l in pinned.filter(|l| !ran.iter().any(|r| r == l)) {
         eprintln!("energy pins of {l} not checked: the point was not run");
     }
+    if real_cap != REAL_CAP {
+        eprintln!(
+            "MEASURED verdicts and N31/1MHz/median/x4 energy pins not checked: RECANT_EXCH_REAL={real_cap} != {REAL_CAP}"
+        );
+    }
     let (_, bad) = ngspice::audit();
     assert!(bad.is_empty(), "{bad:?}");
 }
@@ -419,7 +424,7 @@ fn exch_column_real_runs() {
 /// the word EXCH price at η 0.9837 (low r, high r), pJ.
 type Pin = (&'static str, [f64; 6], [f64; 2]);
 
-const PINS: [Pin; 6] = [
+const PINS: [Pin; 7] = [
     (
         "N8/10MHz/median/x4",
         [1046.3, 15533.3, 72.0, 5258.2, 86.2, 5815.8],
@@ -439,6 +444,11 @@ const PINS: [Pin; 6] = [
         "N8/10MHz/p90/x8",
         [1120.7, 22614.2, 160.8, 7482.2, 186.0, 8299.0],
         [0.083, 0.086],
+    ),
+    (
+        "N16/10MHz/median/x4",
+        [3948.3, 29201.0, 60.2, 5252.1, 70.5, 5692.2],
+        [0.187, 0.192],
     ),
     (
         "N16/10MHz/median/x8",
@@ -510,8 +520,8 @@ const REAL_CAP: usize = 31;
 /// The points also run with 4-fin line drivers.
 const DRIVEN: [&str; 3] = ["N31/1MHz/median", "N31/10MHz/median", "N64/1MHz/median"];
 
-/// The measured verdicts (functional or not), MSIGaming 2026-11-23 (#730)
-/// and 2026-11-23 (#736).
+/// The measured verdicts (functional or not), MSIGaming 2026-11-23
+/// (#730 and #736).
 const MEASURED: [(&str, bool); 29] = [
     ("N31/10MHz/median", false),
     ("N31/10MHz/p90", false),

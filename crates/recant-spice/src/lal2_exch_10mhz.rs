@@ -49,23 +49,31 @@
 //!   7041, 325 / 9326 per cycle; a ring's hold 72 / 5258, 78 / 5473, 60 /
 //!   5252, 68 / 5468 per bit-cycle. Wider drivers cut the lines' own
 //!   loss but raise what the clocks deliver to their wider gates. The four
-//!   EXCH cases still cost the same within 4% own and 2% delivered. With
-//!   4 and 8 fins the ideal sources' share goes negative (−13 to −68 aJ,
-//!   coupling back into them); it stays out of every figure.
-//! - **A 32-bit word's EXCH** (32 columns, the 3→8 or 4→16 decoder over
-//!   2 cycles), η 0.9837 over r 3.457–3.731: **0.066–0.068 pJ** at N8
-//!   median 4-fin (0.081–0.083 p90), 0.074–0.077 (0.083–0.086) with 8
-//!   fins, 0.187–0.192 at N16 median 4-fin, 0.179–0.185 (0.216–0.222)
-//!   at N16 8-fin; over η 0.9768–0.9884, 0.057–0.082 pJ at N8 median
-//!   4-fin. The memory class `[I]` is 17.3–50.6 pJ.
-//! - **Standing hold.** A held bit with its column's share costs 0.414–
-//!   0.440 fJ per cycle at N8 median 4-fin (0.607–0.643 p90), 0.391–0.417
-//!   at N16 median 4-fin, 0.430–0.457 (0.621–0.657) at N16 8-fin; almost
+//!   EXCH cases still cost the same within 4% own and 2% delivered. At
+//!   N8 and N16 with 4 and 8 fins the ideal sources' share goes negative
+//!   (−13 to −68 aJ, coupling back into them; N31 8-fin stays positive,
+//!   +6.5 to +30.8 aJ); it stays out of every figure.
+//! - **A 32-bit word's EXCH** (**UNCALIBRATED, gate open**; one local
+//!   sub-column: 32 columns and its 3→8 or 4→16 decoder over 2 cycles,
+//!   excluding global bit lines, sub-column muxing, and upper-level
+//!   sub-column select/decode for multi-sub-column banks), η 0.9837 over
+//!   r 3.457–3.731: **0.066–0.068 pJ** at N8 median 4-fin (0.081–0.083
+//!   pJ p90), 0.074–0.077 (0.083–0.086) with 8 fins, 0.187–0.192 at N16
+//!   median 4-fin, 0.179–0.185 (0.216–0.222) at N16 8-fin; over η
+//!   0.9768–0.9884, 0.057–0.082 pJ at N8 median 4-fin. The memory class
+//!   `[I]` is 17.3–50.6 pJ.
+//! - **Standing hold** (**UNCALIBRATED, gate open**, η 0.9837 over r
+//!   3.457–3.731). A held bit with its column's share costs 0.414–0.440
+//!   fJ per cycle at N8 median 4-fin (0.607–0.643 p90), 0.391–0.417 at
+//!   N16 median 4-fin, 0.430–0.457 (0.621–0.657) at N16 8-fin; almost
 //!   all of it is the ring's clocks' delivered energy times `(1 − η)·r`.
 //!
 //! **Same-clock-pick `M`** ([`crate::lal2_exch_m`], **UNCALIBRATED, gate
-//! open**, η 0.9837, the memory class replaced by the N8 median 4-fin word
-//! EXCH; a bank of `w` words held every cycle of the run, unstopped):
+//! open**, η 0.9837, the memory class replaced by the N8 median 4-fin
+//! single-sub-column word EXCH; a bank of `w` words held every cycle of
+//! the run, unstopped; global bit lines, sub-column muxing, and the 1–6
+//! extra address bits of sub-column select/decode for 2/8/48 eight-word
+//! sub-columns are not charged):
 //!
 //! | workload | CMOS-priced memory | access only | 16 words | 64 words | 384 words | M = 1 at |
 //! |---|---|---|---|---|---|---|
@@ -77,14 +85,18 @@
 //! 0.72–1.00, 0.49–0.61, 0.15–0.17. The 16-row 8-fin point gives `sha256`
 //! 8.39–31.8 access only (0.93–1.08 with 384 words).
 //!
-//! - **The access is cheap, the hold is not.** At 10 MHz the word EXCH is
-//!   0.4% of the memory class at N8 (1.1% at N16), and `sha256`'s
-//!   access-only `M` (8.9–39.6) is above #730's mixed-pick 8.3–30.4. But
-//!   an unstopped 384-word bank (12,288 bits, `sha256`'s whole frame)
-//!   held over the run's 47,343 cycles at 0.414–0.440 fJ per bit-cycle
-//!   takes 0.24–0.26 µJ, against the CMOS run's 0.28 µJ (17,446 × 15.98
-//!   pJ): `M` falls to 0.97–1.12, parity with CMOS. 64 words keep 3.8–5.9,
-//!   16 words 6.6–16.
+//! - **The access is cheap, the hold is not.** At 10 MHz the single-
+//!   sub-column word EXCH is 0.4% of the memory class at N8 (1.1% at
+//!   N16; bank hierarchy beyond one sub-column is not charged), and
+//!   `sha256`'s access-only `M` (8.9–39.6) is above #730's mixed-pick
+//!   8.3–30.4. But an unstopped 384-word bank (12,288 bits, sized to
+//!   `sha256`'s whole 397-variable frame) held over the run's 47,343
+//!   cycles at 0.414–0.440 fJ per bit-cycle takes 0.24–0.26 µJ, against
+//!   the CMOS run's 0.28 µJ (17,446 × 15.98 pJ): `M` falls to 0.97–1.12,
+//!   parity with CMOS. The bank is charged on top of the core's 992 held
+//!   register bits (`r1–r31`, already in `E_cell`/`D`), so the 384-word
+//!   figure is slightly pessimistic where resident variables stay in
+//!   registers. 64 words keep 3.8–5.9, 16 words 6.6–16.
 //! - **Bank stopping recovers the access-only figure**, less the stop
 //!   and restart energies (#301, not charged here): only banks that hold
 //!   live words may run. `crc32`, whose `[I]` control class is 0.69–0.77

@@ -195,20 +195,28 @@ fn singles(setup: &recant_spice::lal2_exch_run::Setup) -> Vec<(Quantile, [f64; 2
 }
 
 #[test]
-fn sub_column_rail_terminals_scale_from_301s_domain() {
-    use recant_spice::lal2_exch_hier_m::terminals;
+fn sub_column_rail_fins_scale_from_301s_domain() {
+    use recant_spice::lal2_exch_hier_m::rail_fins;
     let t = t10();
-    let d = terminals(&recant_spice::lal2_restart::Plan::CHOSEN.chain(&t), &|_| {
-        true
-    });
+    let pair = cells(Flavor::Sram);
+    let d = rail_fins(
+        &recant_spice::lal2_restart::Plan::CHOSEN.chain(&t),
+        None,
+        &|_| true,
+    );
     assert_eq!(d, 160);
     let bank = Bank::new(4, 8, 2, 4, 4).unwrap();
+    let p = hr::Point {
+        bank,
+        q: Quantile::Median,
+    };
     let c = h::chain(&bank, &t);
-    // one ring: 8 stages of (16 clock + 4 helper) terminals
-    let ring0 = terminals(&c, &|u| u.starts_with("r8s"));
+    let body = hr::body(&p, &c, &pair).unwrap();
+    // one ring: 8 stages of (16 clock + 4 helper) 1-fin terminals
+    let ring0 = rail_fins(&c, Some(&body), &|u| u.starts_with("r8s"));
     assert_eq!(ring0, 8 * 20);
     let lines = h::local_lines(1);
-    let sub = terminals(&c, &|u| {
+    let mine = |u: &str| {
         lines.iter().any(|l| l == u)
             || (u.starts_with('r')
                 && u[1..]
@@ -216,8 +224,10 @@ fn sub_column_rail_terminals_scale_from_301s_domain() {
                     .next()
                     .and_then(|k| k.parse::<usize>().ok())
                     .is_some_and(|k| (8..16).contains(&k)))
-    });
-    assert!(sub > 8 * ring0, "{sub}");
+    };
+    // 8 * 160 ring terminals + 336 local-line terminals (4-fin in the edited deck)
+    assert_eq!(rail_fins(&c, None, &mine), 1616);
+    assert_eq!(rail_fins(&c, Some(&body), &mine), 8 * 160 + 336 * 4);
 }
 
 /// The measured verdicts and worst `used` (MSIGaming, 2026-11-23, #740).
@@ -279,24 +289,24 @@ const M_PINS: [MPin; 2] = [
         [
             [8.11, 28.28],
             [0.91, 1.04],
-            [4.95, 9.08],
-            [3.13, 4.53],
+            [4.91, 8.96],
+            [3.12, 4.50],
             [0.81, 1.16],
             [0.83, 1.19],
         ],
-        [39.0, 42.0],
+        [64.0, 68.0],
     ),
     (
         "S8xN8/median/l4g16/M8",
         [
             [7.27, 20.25],
             [0.90, 1.04],
-            [4.59, 7.96],
-            [3.00, 4.26],
+            [4.56, 7.87],
+            [2.98, 4.24],
             [0.74, 1.03],
             [0.77, 1.08],
         ],
-        [40.0, 42.0],
+        [65.0, 69.0],
     ),
 ];
 

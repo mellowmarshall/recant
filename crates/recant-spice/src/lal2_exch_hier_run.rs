@@ -18,9 +18,9 @@
 //! MXORs) with their uncomputes, above that reference, over 4. #730's
 //! accounting (each access's own cycles above every untouched cycle) would
 //! charge the returned energy twice here. With this accounting, #736's
-//! single sub-column gives the same word EXCH as its pins within 2%
-//! ([`crate::lal2_exch_hier_report::single`]). The ideal sources stay
-//! apart.
+//! single sub-column gives the same word EXCH as its pins within 1.5% on
+//! median and 3% on p90 ([`crate::lal2_exch_hier_report::single`]). The
+//! ideal sources stay apart.
 
 use crate::asap7::Flavor;
 use crate::bank_card_key::model_text;
@@ -276,9 +276,10 @@ pub struct Figures {
 /// The hold reference's cycles: no access touches them and no access's
 /// uncompute reaches them. The global read (level 2) and its local copy
 /// (level 3) fall in the cycle after their read, and the old value's
-/// global copy (level 9) two cycles after its swap's read, so the other
-/// cycles of [`x::spans`]'s hold (7, 12, 15, 18) carry an access's
-/// returned energy.
+/// global copy (level 9) two cycles after its swap's read, so of the
+/// other cycles in [`x::spans`]'s hold, cycles 15 and 18 carry large
+/// returned energy (~−12 fJ own) while cycles 7 and 12 sit inside
+/// [`EXCH_CYCLES`] (within 0.2 fJ of hold).
 pub const HOLD_CYCLES: [usize; 3] = [1, 2, 19];
 
 /// The cycles of the 4 EXCHes with their uncomputes (reads 3, 5, 8, 10;

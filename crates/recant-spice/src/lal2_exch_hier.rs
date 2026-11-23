@@ -35,11 +35,14 @@
 //!   #730 ([`x::extras`]). An unselected sub-column's local write stages
 //!   rest at 0, and their inputs stay on the global lines.
 //! - **Wires.** Every local line is `N` row pitches of the #17 rail layer
-//!   ([`x::bitline`]). Every global line is `S·N` row pitches. The drivers
-//!   sit at the near end; the readers sit at the far end, so the selected
-//!   sub-column sees the whole global line and the selected row sees the
-//!   whole local line. [`Bank::local`] sizes the local line-driving stages
-//!   and [`Bank::global`] sizes the global ones ([`edit`]).
+//!   ([`x::bitline`]). Every global line is `S·N` row pitches (row cells
+//!   only: each sub-column's local line stages add ~360 transistors
+//!   beside 8 × 226 row devices, ~20% extra pitch not included here). The
+//!   drivers sit at the near end; the readers sit at the far end, so the
+//!   selected sub-column sees the whole global line and the selected row
+//!   sees the whole local line. [`Bank::local`] sizes the local
+//!   line-driving stages and [`Bank::global`] sizes the global ones
+//!   ([`edit`]).
 //!
 //! Row selects, sub-column selects, write enables, write switches and the
 //! periphery's data are ideal sources. The report prices the decoders.
@@ -85,9 +88,11 @@
 //!   through their unselected local stages) stay within 8.2–12.9 mV. Every
 //!   unselected sub-column's local lines stay within 0.8 mV of 0.
 //! - **Energy** (per bit, own / delivered, median, aJ): mean EXCH 5553 /
-//!   75152 at S4 M8, 12583 / 133552 at S8 M8 16-fin, against #736's 1046 /
-//!   15533 for one sub-column. Held bit with bank share: 104 / 6597 (S4),
-//!   99 / 6588 (S8). The global lines' clock delivery dominates.
+//!   75152 at S4 M8, 12583 / 133552 at S8 M8 16-fin (3-cycle hold
+//!   reference; #736's single sub-column is 1046 / 15533 on #730's 7-cycle
+//!   reference, ~1.5% above the 3-cycle reference). Held bit with bank
+//!   share: 104 / 6597 (S4), 99 / 6588 (S8). The global lines' clock
+//!   delivery dominates.
 //! - **Full-hierarchy word EXCH** (32 slices, the 3→8 local decoder with
 //!   its level-4 copies, the 3→8 upper decoder, 2 cycles): **0.322–0.334
 //!   pJ** at S4 M8 median (0.380–0.393 p90), 0.653–0.672 at S8 M8 16-fin
@@ -96,7 +101,11 @@
 //!   **4.9×** (32 words) and **9.9×** (64 words). **Ideal boundary:** the
 //!   decoded lines' drive across a word's 32 slices (row and sub-column
 //!   selects, write enables), the write switches' controls and the
-//!   periphery's data are ideal; the bank's η is #18's (uncalibrated).
+//!   periphery's data are ideal; global wire length uses `S·N` row pitches
+//!   only and omits each sub-column's local periphery (~20% extra length,
+//!   which could push near-limit points such as S4 M6 median at 0.92 and
+//!   S8 M8 16-fin p90 at 0.84 over tolerance); the bank's η is #18's
+//!   (uncalibrated).
 
 use crate::clocks::Timing;
 use crate::lal2_chain::{Chain, Kind, Load, Op, Signal};

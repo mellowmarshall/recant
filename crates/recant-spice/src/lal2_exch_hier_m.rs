@@ -20,8 +20,9 @@
 //!   `restart_j` over its `clocked_j`, times the sub-column's own clocked
 //!   energy;
 //! - the enable switches' gate energy per stop [I]: #301's `switches_j`
-//!   per rail terminal (`lal2_enable`: one fin per terminal) times the
-//!   sub-column's rail terminals ([`terminals`]).
+//!   per rail fin (`lal2_enable`: one switch fin per device fin on the
+//!   rail) times the sub-column's rail fins in the edited deck
+//!   ([`rail_fins`]).
 //!
 //! The break-even idle length is `(restart + switches) / (clocked −
 //! stopped)` cycles.
@@ -42,18 +43,20 @@
 //!
 //! | workload | CMOS memory | access only | 384 words unstopped | 384 stopped, 16 live | 64 live | 128 live |
 //! |---|---|---|---|---|---|---|
-//! | `sha256::compress` (S4) | 1.02–1.26 | **8.11–28.3** | 0.91–1.04 | **4.95–9.08** | 3.13–4.53 | 2.10–2.72 |
-//! | `sha256::compress` (S8) | 1.02–1.26 | 7.27–20.3 | 0.90–1.04 | 4.59–7.96 | 3.00–4.26 | 2.05–2.63 |
-//! | `crc32::checksum` (S4) | 0.11–0.13 | 0.81–1.16 | 0.18–0.21 | 0.64–0.85 | 0.48–0.60 | 0.36–0.44 |
-//! | `crc32::checksum` post-#741 (S4) | 0.13–0.15 | 0.83–1.19 | 0.20–0.22 | 0.66–0.88 | 0.50–0.64 | 0.38–0.46 |
+//! | `sha256::compress` (S4) | 1.02–1.26 | **8.11–28.3** | 0.91–1.04 | **4.91–8.96** | 3.12–4.50 | 2.09–2.71 |
+//! | `sha256::compress` (S8) | 1.02–1.26 | 7.27–20.3 | 0.90–1.04 | 4.56–7.87 | 2.98–4.24 | 2.04–2.62 |
+//! | `crc32::checksum` (S4) | 0.11–0.13 | 0.81–1.16 | 0.18–0.21 | 0.63–0.84 | 0.48–0.60 | 0.36–0.44 |
+//! | `crc32::checksum` post-#741 (S4) | 0.13–0.15 | 0.83–1.19 | 0.20–0.22 | 0.65–0.88 | 0.50–0.63 | 0.38–0.46 |
 //!
-//! - A sub-column stop (8 words × 32 bits) costs 4.90 pJ of enable-switch
-//!   gate energy [I] (1,616 rail terminals per bit against #301's 160) and
-//!   0.06 fJ of restart; it saves 117–125 fJ per cycle (S4 median), so it
-//!   breaks even after **39–42 idle cycles** (27–29 on the p90 wire).
+//! - A sub-column stop (8 words × 32 bits) costs 7.95 pJ of enable-switch
+//!   gate energy [I] (2,624 rail fins per bit in the edited deck — 1,280
+//!   ring fins plus 336 × 4-fin local-line terminals — against #301's 160)
+//!   and 0.06 fJ of restart; it saves 117–125 fJ per cycle (S4 median), so
+//!   it breaks even after **64–68 idle cycles** (44–47 on the p90 wire;
+//!   65–69 at S8 median).
 //! - On `sha256::compress`, an unstopped 384-word bank takes `M` to parity
 //!   (0.91–1.04); stopping every sub-column that holds no live word
-//!   recovers 4.95–9.08 with 16 live words, 3.13–4.53 with 64. The access
+//!   recovers 4.91–8.96 with 16 live words, 3.12–4.50 with 64. The access
 //!   alone (8.11–28.3) is the bound. `crc32::checksum`, whose `[I]` control
 //!   class dominates, stays below 1.2 at best.
 
@@ -65,7 +68,7 @@ use crate::asap7::Flavor;
 use crate::lal2_chain::Chain;
 use crate::lal2_deck_record::cells;
 use crate::lal2_exch_hier::{self as h, Bank};
-use crate::lal2_exch_hier_run::{Figures, Point};
+use crate::lal2_exch_hier_run::{self as hr, Figures, Point};
 use crate::lal2_exch_m::{BANK_WORDS, CRC32, ETA, Workload};
 use crate::lal2_exch_report::{ETAS, R_CT, WORD_BITS, price};
 use crate::lal2_restart::Plan;
@@ -102,15 +105,36 @@ pub fn calls(w: &Workload) -> u64 {
     if w.name == SHA256.name { 3 } else { 2 }
 }
 
-/// The device terminals on the clock and helper rails of the units of
-/// `chain` that `keep` selects (a stopped domain's rails by their base
-/// names, as `lal2_enable::rail_loads` reads them).
-pub fn terminals(chain: &Chain, keep: &dyn Fn(&str) -> bool) -> usize {
+/// The device fins on the clock and helper rails of the units of `chain`
+/// that `keep` selects: each device terminal weighted by its `nfin` in the
+/// edited deck `deck` (or 1 fin per terminal when `None`, as
+/// `lal2_enable::rail_loads` counts 1-fin domains).
+pub fn rail_fins(chain: &Chain, deck: Option<&str>, keep: &dyn Fn(&str) -> bool) -> usize {
     let b = chain.build(&cells(Flavor::Sram), None);
     let mut on: HashMap<&str, usize> = HashMap::new();
-    for d in b.netlist.devices() {
-        for n in &d[..3] {
-            *on.entry(n.as_str()).or_default() += 1;
+    if let Some(body) = deck {
+        for l in body.lines() {
+            if !l.starts_with('N') {
+                continue;
+            }
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() <= 5 {
+                continue;
+            }
+            let nfin: usize = f
+                .iter()
+                .find_map(|tok| tok.strip_prefix("nfin="))
+                .and_then(|v| v.parse().ok())
+                .expect("device line with nfin");
+            for &n in &f[1..4] {
+                *on.entry(n).or_default() += nfin;
+            }
+        }
+    } else {
+        for d in b.netlist.devices() {
+            for n in &d[..3] {
+                *on.entry(n.as_str()).or_default() += 1;
+            }
         }
     }
     let taps = b.taps.iter().filter(|t| keep(&t.0));
@@ -142,8 +166,8 @@ pub struct SubColumn {
     pub restart: f64,
     /// The enable switches' gate energy per stop [I].
     pub switches: f64,
-    /// Rail terminals of one bit of the sub-column, and of #301's domain.
-    pub terminals: [usize; 2],
+    /// Rail fins of one bit of the sub-column, and of #301's domain.
+    pub fins: [usize; 2],
 }
 
 impl SubColumn {
@@ -168,10 +192,10 @@ impl SubColumn {
         let n = |c: &str| row.num(c);
         let lines = h::local_lines(1);
         let mine = |u: &str| lines.iter().any(|l| l == u) || in_sub(&b, u, 1);
-        let mut chain = h::chain(&b, &p.timing());
-        chain.loads.clear();
-        let tb = terminals(&chain, &mine);
-        let td = terminals(&Plan::CHOSEN.chain(&p.timing()), &|_| true);
+        let chain = h::chain(&b, &p.timing());
+        let body = hr::body(p, &chain, &cells(Flavor::Sram))?;
+        let tb = rail_fins(&chain, Some(&body), &mine);
+        let td = rail_fins(&Plan::CHOSEN.chain(&p.timing()), None, &|_| true);
         let own = sub.own * bits;
         Ok(SubColumn {
             words: b.rows,
@@ -182,7 +206,7 @@ impl SubColumn {
             stopped: own * n("stopped_j")? / n("clocked_j")?,
             restart: own * n("restart_j")? / n("clocked_j")?,
             switches: n("switches_j")? * bits * tb as f64 / td as f64,
-            terminals: [tb, td],
+            fins: [tb, td],
         })
     }
 
@@ -224,10 +248,10 @@ fn in_sub(b: &Bank, u: &str, s: usize) -> bool {
 pub fn lines(sub: &SubColumn, word: [f64; 2], hold_bit: [f64; 2]) -> Result<String, String> {
     let be = sub.breakeven();
     let mut s = format!(
-        "  - #301 sub-column stop ({} words × 32 bits, {} rail terminals per bit against #301's {}): clocked {:.1}..{:.1} fJ/cycle, stopped {:.3} fJ/cycle, restart {:.3} fJ + switches {:.2} pJ [I] per stop; break-even {:.0}..{:.0} idle cycles\n",
+        "  - #301 sub-column stop ({} words × 32 bits, {} rail fins per bit against #301's {}): clocked {:.1}..{:.1} fJ/cycle, stopped {:.3} fJ/cycle, restart {:.3} fJ + switches {:.2} pJ [I] per stop; break-even {:.0}..{:.0} idle cycles\n",
         sub.words,
-        sub.terminals[0],
-        sub.terminals[1],
+        sub.fins[0],
+        sub.fins[1],
         sub.clocked[0] * 1e15,
         sub.clocked[1] * 1e15,
         sub.stopped * 1e15,
@@ -292,7 +316,7 @@ mod tests {
             stopped: 1e-15,
             restart: 1e-15,
             switches: 4e-12,
-            terminals: [1000, 160],
+            fins: [1000, 160],
         };
         let all = sub.stopped_bank(&SHA256, BANK);
         assert!((all[0] - (48.0 * 100e-15 + 3.0 * 10e-15)).abs() < 1e-24);

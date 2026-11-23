@@ -152,9 +152,10 @@ pub fn stopped(p: &Compiled, stops: &[Stop], dir: Dir, stop: &str) -> String {
 }
 
 /// Maximum unmatched nonzero pool registers supported by the exact bitmask DP
-/// in [`match_frame_vars`]. Every real spilled `Layout` has at most `POOL` (6)
-/// pool registers (`r23..=r28`), so `m <= 6` (`2^6 = 64` states).
-const MAX_POOL_DP: usize = 10;
+/// in [`match_frame_vars`]: the backend's widest pool beside frame variables
+/// (`recant_backend::regs::MAX_SPILL_POOL`, #731), so `m <= 10` (`2^10`
+/// states). Past the cap the check refuses (it never weakens the matching).
+const MAX_POOL_DP: usize = recant_backend::regs::MAX_SPILL_POOL as usize;
 
 /// Encode injective frame-variable matching at a stop: each `(at, word)` pair
 /// (where `at` is the frame word's SMT term and `word` is the R-MIR variable's
@@ -166,7 +167,7 @@ const MAX_POOL_DP: usize = 10;
 /// writes constant 0 to the frame word) may match a pool register; every other
 /// frame variable matches its frame word directly (`eq(at, word)`). That keeps
 /// the strengthening sound (it implies the general disjunction) and bounds the
-/// DP variables to at most the currently swapped-out frame words (`<= POOL`).
+/// DP variables to at most the currently swapped-out frame words.
 ///
 /// Three passes keep the common case zero-overhead:
 /// 1. Non-zero frame words (`at != (_ bv0 32)`) and syntactic home matches

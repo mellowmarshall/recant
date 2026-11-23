@@ -6,7 +6,6 @@
 
 use crate::support::{Built, LIMIT, compiled_examples, compiled_lifted, words};
 use recant_backend::Compiled;
-use recant_backend::regs::Layout;
 use recant_backend::rules::Inst;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::eval::{apply, eval};
@@ -451,8 +450,7 @@ fn an_exch_past_the_frame_is_refused() {
         if !l.is_spilled() {
             continue;
         }
-        let words = Layout::spilled(l.vars(), 0).expect("fits").frame();
-        assert_eq!(l.frame(), words, "{}: unexpected temporary slots", b.name);
+        assert_eq!(l.temp_slots(), 0, "{}: unexpected temporary slots", b.name);
         let Some(at) = (|| {
             let p = &b.compiled;
             for (s, st) in p.steps.iter().enumerate() {

@@ -1560,7 +1560,7 @@ keeps its two loops over the local message schedule `%w` (`[256 x i8]`,
 zeroed by `llvm.memset`): `bb15` (48 trips, `w[16..64]`) and `bb28` (64
 rounds, five blocks in all: `start, bb15, bb16, bb37, bb28`). It now lifts
 whole: R-MIR 2,489 steps (1,200 forward, 1,192 uncompute, 96 memory, 1
-control), PISA-T 18,660, no word erased, equal to native Rust on FIPS 180-4's
+control), PISA-T 18,660 (15,781 since #731 picks the resident count), no word erased, equal to native Rust on FIPS 180-4's
 vectors forward and backward (recant-smt `tests/certs/sha256_rv32.rs`).
 
 - **`llvm.bswap.i32`** (`gate_int`, `parse_inst`, `rules`, `ops_bytes`): the

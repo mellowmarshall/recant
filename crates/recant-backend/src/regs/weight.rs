@@ -3,8 +3,9 @@
 //!
 //! When a module has more than [`super::MAX_RESIDENT`] variables and must
 //! spill, we rank variables by their estimated dynamic access frequency so
-//! loop-hot variables stay in resident registers (`r1..=r21`) and cold
-//! setup/teardown or unused variables live in the spill frame.
+//! loop-hot variables stay in resident registers (`r1..=rk`, k chosen by
+//! `super::pressure`, #731) and cold setup/teardown or unused variables live
+//! in the spill frame. [`walk`] shows each piece of code to both.
 //!
 //! - Each block's loop nesting depth `d` is computed from `begin` using the
 //!   structured region rules (`recant_mir::regions`): entering a `Region::Loop`
@@ -25,6 +26,8 @@
 //!   only exist on registers.
 //! - Ties break deterministically by variable index ascending.
 
+use super::MAX_BASE;
+use crate::flow::mem::expr_range;
 use crate::{Target, callees};
 use recant_mir::ir::{Expr, FlagOp, Instr, Label, Link, Module, Proc, Region, Value};
 use std::borrow::Cow;
@@ -202,12 +205,34 @@ fn map_values(vals: &[Value]) -> HashMap<Value, usize> {
     vals.iter().enumerate().map(|(i, &v)| (v, i)).collect()
 }
 
-/// Loop-depth-weighted access score and `park`/`wake` residency flag for every
-/// store variable `0..m.vars.len()`.
-pub(super) fn score_module(m: &Module) -> (Vec<u64>, Vec<bool>) {
-    let nvars = m.vars.len();
-    let mut scores = vec![0u64; nvars];
-    let mut parked = vec![false; nvars];
+/// What [`walk`] shows of one piece of code of a reachable block, with the
+/// block's weight `w` (its procedure's call weight times its loop weight).
+pub(super) enum Visit<'a> {
+    /// A fork's condition (computed at the branch and again at the landing,
+    /// each its own piece of code): the variables it reads.
+    Cond {
+        w: u64,
+        touched: &'a [usize],
+        cond: &'a Expr,
+    },
+    /// A body statement: the variables it touches (the one it updates
+    /// first), and whether it is a straight-line statement
+    /// ([`crate::spill`]'s stretches; `false` for a call, a flag and a memory
+    /// access whose address may be out of bounds, which end a stretch and
+    /// are assigned alone).
+    Stmt {
+        w: u64,
+        touched: &'a [usize],
+        instr: &'a Instr,
+        straight: bool,
+    },
+    /// The end of a block's body (the end of its last stretch).
+    End,
+}
+
+/// Show `visit` every piece of code of every reachable block of `m` that has
+/// work, in order.
+pub(super) fn walk(m: &Module, visit: &mut dyn FnMut(Visit<'_>)) {
     let procs = reachable(m);
     let pweights = proc_weights(&procs);
     let mut touched = Vec::with_capacity(16);
@@ -227,16 +252,18 @@ pub(super) fn score_module(m: &Module) -> (Vec<u64>, Vec<bool>) {
             let mut val_to_var = map_values(blk.head.values());
 
             if let Link::Fork(f) = &blk.head {
-                let cond_w = w.saturating_mul(2);
                 touched.clear();
                 charge_expr(&f.cond, &val_to_var, &mut touched);
-                for &i in &touched {
-                    scores[i] = scores[i].saturating_add(cond_w);
-                }
+                visit(Visit::Cond {
+                    w,
+                    touched: &touched,
+                    cond: &f.cond,
+                });
             }
 
             for (j, instr) in blk.body.iter().enumerate() {
                 touched.clear();
+                let mut straight = true;
                 match instr {
                     Instr::Update { dst, src, e, .. } => {
                         if let Some(&d) = val_to_var.get(src) {
@@ -258,45 +285,82 @@ pub(super) fn score_module(m: &Module) -> (Vec<u64>, Vec<bool>) {
                         }
                     }
                     Instr::Mem { dst, src, addr, .. } => {
+                        // a guarded access is a stretch boundary; the layout's
+                        // memory size is not known here, so an address with a
+                        // static bound below `MAX_BASE` stands for a proven one
+                        straight = expr_range(addr).1 < MAX_BASE;
                         if let Some(&d) = val_to_var.get(src) {
                             push_unique(&mut touched, d);
                             charge_expr(addr, &val_to_var, &mut touched);
                             val_to_var.insert(*dst, d);
                         }
                     }
-                    Instr::Flag { op, dst, src } => {
+                    Instr::Flag { dst, src, .. } => {
+                        straight = false;
                         if let Some(&d) = val_to_var.get(src) {
                             push_unique(&mut touched, d);
-                            if matches!(op, FlagOp::Park { .. } | FlagOp::Wake { .. }) {
-                                parked[d] = true;
-                            }
                             val_to_var.insert(*dst, d);
                         }
                     }
                     Instr::Call { results, .. } => {
-                        let more = j + 1 < blk.body.len();
-                        if more {
+                        straight = false;
+                        if j + 1 < blk.body.len() {
                             val_to_var = map_values(results);
                         }
                     }
                 }
-                for &i in &touched {
-                    scores[i] = scores[i].saturating_add(w);
-                }
+                visit(Visit::Stmt {
+                    w,
+                    touched: &touched,
+                    instr,
+                    straight,
+                });
             }
+            visit(Visit::End);
 
             if let Link::Fork(f) = &blk.tail {
                 let tail_map = map_values(&f.values);
-                let cond_w = w.saturating_mul(2);
                 touched.clear();
                 charge_expr(&f.cond, &tail_map, &mut touched);
-                for &i in &touched {
-                    scores[i] = scores[i].saturating_add(cond_w);
-                }
+                visit(Visit::Cond {
+                    w,
+                    touched: &touched,
+                    cond: &f.cond,
+                });
             }
         }
     }
+}
 
+/// Loop-depth-weighted access score and `park`/`wake` residency flag for every
+/// store variable `0..m.vars.len()`.
+fn score_module(m: &Module) -> (Vec<u64>, Vec<bool>) {
+    let nvars = m.vars.len();
+    let mut scores = vec![0u64; nvars];
+    let mut parked = vec![false; nvars];
+    walk(m, &mut |v| {
+        let (w, touched) = match v {
+            Visit::Cond { w, touched, .. } => (w.saturating_mul(2), touched),
+            Visit::Stmt {
+                w, touched, instr, ..
+            } => {
+                let op = match instr {
+                    Instr::Flag { op, .. } => Some(op),
+                    _ => None,
+                };
+                if matches!(op, Some(FlagOp::Park { .. } | FlagOp::Wake { .. }))
+                    && let Some(&d) = touched.first()
+                {
+                    parked[d] = true;
+                }
+                (w, touched)
+            }
+            Visit::End => return,
+        };
+        for &i in touched {
+            scores[i] = scores[i].saturating_add(w);
+        }
+    });
     (scores, parked)
 }
 
@@ -305,17 +369,14 @@ pub fn weights(m: &Module) -> Vec<u64> {
     score_module(m).0
 }
 
-/// Choose up to `cap` resident variable indices for `m`, returned sorted
-/// ascending. When `m.vars.len() <= cap`, returns the exact identity `0..n`.
-pub(super) fn choose_resident(m: &Module, cap: usize) -> Vec<usize> {
+/// Every variable of `m` in residency order (`park`/`wake` targets first,
+/// then by descending score, then by index), and the number of `park`/`wake`
+/// targets (they must be resident: PISA-T park flags exist only on
+/// registers).
+pub(super) fn rank(m: &Module) -> (Vec<usize>, usize) {
     let n = m.vars.len();
-    if n <= cap {
-        return (0..n).collect();
-    }
     let (scores, parked) = score_module(m);
     let mut ranked: Vec<usize> = (0..n).collect();
     ranked.sort_by_key(|&i| (Reverse(parked[i]), Reverse(scores[i]), i));
-    ranked.truncate(cap);
-    ranked.sort_unstable();
-    ranked
+    (ranked, parked.iter().filter(|p| **p).count())
 }

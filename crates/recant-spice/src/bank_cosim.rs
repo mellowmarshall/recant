@@ -345,7 +345,8 @@ impl CoCycle {
 }
 
 /// Phase `ph`'s co-simulated cycles `1 … cycles − 1` from the waveform
-/// `tab` (its bank's columns, [`crate::bank_cosim_deck::vectors`]).
+/// `tab` (its bank's columns, [`crate::bank_cosim_deck::vectors`], and
+/// `i(vbal<ph>)` if the deck has a switched ballast).
 pub fn cosim_cycles(
     tab: &Table,
     t: &Timing,
@@ -361,6 +362,12 @@ pub fn cosim_cycles(
     // the block's draw is minus its meter's current
     let nb = cols.len() - 2;
     cols[nb].iter_mut().for_each(|x| *x = -*x);
+    // a switched ballast's draw, when the deck meters one (issue #724,
+    // [`crate::bank_ballast_deck`]): more of the rail's load
+    let bal = tab.get(&format!("i(vbal{ph})")).map(|x| {
+        cols.push(x.clone());
+        nb + 2
+    });
     let cols: Vec<&[f64]> = cols.iter().map(Vec::as_slice).collect();
     let time = col(tab, "time")?;
     let nr = d.res.len();
@@ -374,7 +381,7 @@ pub fn cosim_cycles(
         } else {
             0.0
         };
-        r * y[ib] + i_rest
+        r * y[ib] + i_rest + bal.map_or(0.0, |n| y[n])
     };
     let stored = |y: &[f64]| {
         let mut w = 0.5 * d.c0() * y[0] * y[0];

@@ -112,3 +112,25 @@ fn tier2_bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
     let _budget = recant_meter::budget!();
     check_bank_lock(CYCLES, STEPS, UPDATE);
 }
+
+/// The stored gcd class trace of the ballast co-simulation (issue #724,
+/// crates/recant-spice/tests/data/bank_trace_gcd.txt; recant-spice cannot
+/// depend on this crate to record it): one class per line, the same run as
+/// [`check_bank_lock`]'s. `RECANT_BLESS_TRACE=1` writes it.
+#[test]
+fn the_stored_gcd_trace_is_the_recorded_one() {
+    let ir = Temp::with("suite.ll", suite_ir());
+    let file = ir.path().to_str().expect("UTF-8 path");
+    let o = opts(&[12, 18], recant_syntax::runs::DEFAULT_FUEL, LIFT_BUDGET);
+    let steps = record(file, Some("suite::arith::gcd"), &o).expect("the trace");
+    let text: String = steps.iter().map(|s| format!("{s}\n")).collect();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../recant-spice/tests/data/bank_trace_gcd.txt"
+    );
+    if std::env::var_os("RECANT_BLESS_TRACE").is_some() {
+        std::fs::write(path, &text).expect("write the trace");
+    }
+    let stored = std::fs::read_to_string(path).expect("the stored trace");
+    assert_eq!(stored, text, "stale: rerun with RECANT_BLESS_TRACE=1");
+}

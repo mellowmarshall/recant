@@ -120,7 +120,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 /// The stores' root (module notes).
-fn store() -> PathBuf {
+pub(crate) fn store() -> PathBuf {
     std::env::var_os("RECANT_SLOW_BLOCK_STORE")
         .filter(|s| !s.is_empty())
         .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from)
@@ -128,7 +128,7 @@ fn store() -> PathBuf {
 
 /// The loop of #426's pick (`tests/bank_relock_pick.rs`): `M = 32`, steps
 /// of 0.05 of each margin, a proportional step of 1.5.
-const LOOP: Slow = Slow {
+pub(crate) const LOOP: Slow = Slow {
     m: 32,
     step: 0.05,
     p: 1.5,
@@ -137,7 +137,7 @@ const LOOP: Slow = Slow {
 
 /// The pick's law without the drift feed-forward (the block has no drift):
 /// steps scaled to the derived margins, turned and sized by the envelope.
-const LAW: Law = Law {
+pub(crate) const LAW: Law = Law {
     scaled: true,
     ff: None,
     turn: true,
@@ -145,7 +145,7 @@ const LAW: Law = Law {
 };
 
 /// The traps' motional capacitance, F (#383's pick, as tests/bank_traps.rs).
-const CM: f64 = 100e-15;
+pub(crate) const CM: f64 = 100e-15;
 
 fn fj(x: f64) -> f64 {
     x * 1e15
@@ -153,7 +153,7 @@ fn fj(x: f64) -> f64 {
 
 /// The pick's run context and its random-pattern block runs (from the
 /// bench store, recorded on `ledger`).
-fn setup(ledger: &Ledger) -> (Ctx, Vec<recant_spice::bank_cosim_jobs::Block>) {
+pub(crate) fn setup(ledger: &Ledger) -> (Ctx, Vec<recant_spice::bank_cosim_jobs::Block>) {
     let bench = store().join("bank-cosim");
     let cx = Ctx::new(&asap7::tools_dir(), &bench, 0).unwrap();
     assert_eq!((cx.design.pick.f, cx.design.pick.vdd), (10e6, 0.70));
@@ -164,7 +164,7 @@ fn setup(ledger: &Ledger) -> (Ctx, Vec<recant_spice::bank_cosim_jobs::Block>) {
 
 /// Print the segment table; the failures of its restarts (a jump over
 /// 1 µV, a passive boundary stepped more than 3× its flanks).
-fn segments(d: &Design, r: &Looped) -> Vec<String> {
+pub(crate) fn segments(d: &Design, r: &Looped) -> Vec<String> {
     eprintln!(
         "| segment | wall s | s / cycle | peak MiB | points | read | .ic jump bank / block V | seam amp (Δ/ref) / deg (Δ/ref) |"
     );
@@ -206,7 +206,7 @@ fn segments(d: &Design, r: &Looped) -> Vec<String> {
 }
 
 /// The run is whole: every cycle of every phase, every update.
-fn whole(r: &Looped, cycles: usize) -> Vec<String> {
+pub(crate) fn whole(r: &Looped, cycles: usize) -> Vec<String> {
     let mut fails = Vec::new();
     for (ph, c) in r.cycles.iter().enumerate() {
         if c.len() != cycles || c.iter().any(|y| !y.co.band.is_finite()) {
@@ -220,7 +220,7 @@ fn whole(r: &Looped, cycles: usize) -> Vec<String> {
 }
 
 /// Print the margin exits over `windows` and the whole run.
-fn margin_exits(d: &Design, r: &Looped, windows: &[Range<usize>], cycles: usize) {
+pub(crate) fn margin_exits(d: &Design, r: &Looped, windows: &[Range<usize>], cycles: usize) {
     for derived in [false, true] {
         let e = |rg: Range<usize>| exits(d, &r.cycles, rg, derived);
         let per: Vec<String> = windows
@@ -254,7 +254,7 @@ fn margin_exits(d: &Design, r: &Looped, windows: &[Range<usize>], cycles: usize)
 }
 
 /// Print the loops' energy and η.
-fn loop_energy(d: &Design, r: &Looped) {
+pub(crate) fn loop_energy(d: &Design, r: &Looped) {
     let updates: usize = r.drives.iter().map(|x| x.len() - 1).sum();
     let active = updates.saturating_sub(r.drives.len());
     let e = sb::energy(d, (&LOOP, &COST), &r.cycles, updates);

@@ -161,6 +161,8 @@ pub mod lal2_deck_record;
 pub mod lal2_decoder;
 pub mod lal2_enable;
 pub mod lal2_exch;
+pub mod lal2_exch_10mhz;
+pub mod lal2_exch_m;
 pub mod lal2_exch_report;
 pub mod lal2_exch_run;
 pub mod lal2_front_jobs;

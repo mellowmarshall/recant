@@ -13,6 +13,10 @@
 //! (`decoder`: `(1 << a)·(a − 1) + (1 << b)·(b − 1) + lines`, 51 SE for
 //! 5→31); the deck shares the 3-bit half's first level between its lines
 //! (4 + 4 + 8 + 31 = 47 logic stages for 5→31), and builds every copy.
+//!
+//! A 3-bit decoder (#736's 3→8 row decoder) has no halves to join: it is
+//! one 3-bit half, L1 and L2, whose lines are its lines (4 + 8 = 12 logic
+//! stages).
 
 use crate::lal2_chain::Op;
 use crate::lal2_logic::{Gate, Net, bits};
@@ -22,7 +26,7 @@ use crate::lal2_logic::{Gate, Net, bits};
 pub struct Spec {
     /// The name in the report and the TSV.
     pub unit: &'static str,
-    /// Input bits (4 to 6).
+    /// Input bits (3 to 6).
     pub bits: usize,
     /// The decoded values, one line each: `first..first + lines`.
     pub first: u64,
@@ -109,19 +113,30 @@ impl Spec {
 
     /// The net.
     pub fn net(&self) -> Net {
-        let lo = self.low();
+        let inputs = (0..self.bits).map(|i| format!("b{i}")).collect();
+        let lines = self.first..self.first + self.lines as u64;
         let mut gates = Vec::new();
+        if self.bits == 3 {
+            let all = Self::half("ln", 0, 3, &mut gates);
+            let outputs = lines.map(|x| (all[x as usize].clone(), self.fanout));
+            return Net {
+                inputs,
+                gates,
+                outputs: outputs.collect(),
+            };
+        }
+        let lo = self.low();
         let low = Self::half("lo", 0, lo, &mut gates);
         let high = Self::half("hi", lo, self.bits - lo, &mut gates);
         let mut outputs = Vec::new();
-        for x in self.first..self.first + self.lines as u64 {
+        for x in lines {
             let n = format!("ln{x}");
             let (a, b) = ((x & ((1 << lo) - 1)) as usize, (x >> lo) as usize);
             gates.push(and(n.clone(), low[a].clone(), high[b].clone()));
             outputs.push((n, self.fanout));
         }
         Net {
-            inputs: (0..self.bits).map(|i| format!("b{i}")).collect(),
+            inputs,
             gates,
             outputs,
         }
@@ -146,7 +161,8 @@ mod tests {
 
     #[test]
     fn the_decoders_are_one_hot() {
-        for s in [INDEX, OPCODE] {
+        use crate::lal2_exch_report::{DEC3_8, DEC4_16, DEC6_64};
+        for s in [INDEX, OPCODE, DEC3_8, DEC4_16, DEC6_64] {
             let net = s.net();
             for x in 0..1u64 << s.bits {
                 let v = net.eval(&bits(x, s.bits));
@@ -166,5 +182,7 @@ mod tests {
         assert_eq!(INDEX.net().copy_stages(), 4 * 3 + 4 * 2 + 8 * 2 + 31 * 2);
         assert_eq!(INDEX.parts().len(), 4);
         assert_eq!(OPCODE.logic_stages(), 12 + 12 + 33);
+        assert_eq!(DEC3_8.logic_stages(), 4 + 8);
+        assert_eq!(DEC4_16.logic_stages(), 4 + 4 + 16);
     }
 }

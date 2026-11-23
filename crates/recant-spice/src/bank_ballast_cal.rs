@@ -13,22 +13,28 @@
 //! its target.
 //!
 //! **The deck** ([`deck`]): one rail, `bk0`, held on phase 0's target wave
-//! by the ideal source `Vph0 bk0 0` (a PWL of
-//! [`crate::bank::Design::target_at`] at the timing's knots), with the
-//! ballast of [`crate::bank_ballast_deck::patch`] on it: the same `Vbal0`
-//! meter, `Rbl`/`Cbl` groups, BSIM-CMG `Nbl` switches, Norton gate drivers,
-//! gate meters and `.ic` start. Every data group is on and every ballast
-//! group off for the whole run (a constant code `2^bits − 1`): the
-//! switched capacitance is `G_p`, as in every cycle of a run.
+//! by a series chain of exact ideal `DC` + `SIN` sources (`Vph0_dc` and
+//! `Vph0_<k>`, matching [`crate::bank_cosim_deck::sines`] so there is no
+//! PWL `sinc²` attenuation at higher odd harmonics), with the ballast of
+//! [`crate::bank_ballast_deck::patch`] on it: the same `Vbal0` meter,
+//! `Rbl`/`Cbl` groups, BSIM-CMG `Nbl` switches, Norton gate drivers, gate
+//! meters and `.ic` start. Every data group is on and every ballast group
+//! off for the whole run (a constant code `2^bits − 1`): the switched
+//! capacitance is `G_p`, as in every cycle of a run.
 //!
 //! **The measurement** ([`measure`]): [`CYCLES`] cycles; the draw
 //! `i(Vbal0)` (current from the rail into the groups, as
 //! [`crate::bank_cosim::cosim_cycles`] adds it to the rail's load) over
 //! cycle 1 and cycle 2, its harmonics `0 ..= ORDER` in phase 0's reference
-//! and its delivered and recovered energy. Cycle 2 is the result; the
-//! largest harmonic change from cycle 1 to cycle 2 over `|i₂[1]|`
-//! ([`BallastCal::drift_12`]) shows how near steady state it is. The
-//! effective capacitance is `c_eff = Im(i[1] / V₁) / ω`.
+//! and its delivered and recovered energy. Cycle 2 is the result, with each
+//! odd harmonic normalized by the measured rail voltage harmonic
+//! `i_k · T_k / V_k` (`V_k` from `v(bk0)`). The largest harmonic change
+//! from cycle 1 to cycle 2 over `|i₂[1]|` ([`BallastCal::drift_12`]) checks
+//! cycle-to-cycle repeatability only (it does not detect slow off-switch
+//! leakage poles across thousands of cycles: because every group has `Cbl`
+//! in series, steady-state DC is 0, and `i[0]` records the start-state
+//! leakage transient charging off `Cbl` from the zero-charge `.ic` start).
+//! The effective capacitance is `c_eff = Im(i[1] / V₁) / ω`.
 //!
 //! **The store** ([`key`], #603/#606): the deck, the largest step, the
 //! clocks' ramp and flat time, the corner and its finite temperature, the
@@ -42,28 +48,32 @@
 //! fundamental leads the target by about 90° and `c_eff > 0`.
 //!
 //! **Measured** (ngspice 45.2, 2026-11-23, the 10 MHz pick with #18's
-//! traps, gcd plan at step 32, 8 bits; 2.2 s; the run:
-//! tests/spice/bank_slow_block_ballast_cal.rs): `c_eff` 8.5152 pF against
-//! the swing `G_p` 8.4562 pF, a parasitic +0.0590 pF (+0.70 %: the off
-//! switches' drain and Miller capacitance). The fundamental's real part is
-//! 3.144e-7 A against an ideal R–C's 1.452e-7 A (2.17×: `R_on` about
-//! doubles each on group's time constant); 3rd–9th 2.0–2.1× too. DC
-//! 1.284e-8 A; even draw 1.2–2.2 nA (k = 2, 4, 6, 8). Cycle 2: 2,241.54 fJ
-//! in, 2,225.49 fJ back, 16.04 fJ net. `drift_12` 4.7e-8.
+//! traps, gcd plan at step 32, 8 bits; exact DC + SIN target wave; the
+//! run: tests/spice/bank_slow_block_ballast_cal.rs): `c_eff` 8.5155 pF
+//! against the swing `G_p` 8.4562 pF, a parasitic +0.0593 pF (+0.70 %:
+//! the off switches' drain and Miller capacitance). The fundamental's real
+//! part is 3.139e-7 A against an ideal R–C's 1.452e-7 A (2.16×: `R_on`
+//! about doubles each on group's time constant); 3rd–9th 2.0–2.1× too,
+//! while Im matches ideal R–C within 0.011 % through k = 9 (no PWL
+//! `sinc²` bias). Start-state off-switch leakage transient DC `i[0]`
+//! 1.283e-8 A (not injected into `drive.dc`); even draw 1.2–2.3 nA
+//! (k = 2, 4, 6, 8). Cycle 2: 2,242.08 fJ in, 2,226.06 fJ back, 16.02 fJ
+//! net. `drift_12` 4.70e-8.
 
 use crate::bank::{Cx, Design, Load, ORDER};
 use crate::bank_ballast::FinBallast;
 use crate::bank_ballast_deck as bbd;
-use crate::bank_cosim::{Drive, Split, harmonics, span, theta};
+use crate::bank_cosim::{Drive, Split, harmonics, span};
 use crate::bank_cosim_jobs::{Banked, Ctx, cosim_tmax};
-use crate::clocks::{Timing, pwl};
+use crate::clocks::Timing;
 use crate::lal2_chain_jobs::fingerprint;
 use crate::s2lal_tran::{Run, col, steered_threads};
 use crate::vdd_flavor::Cond;
+use std::fmt::Write as _;
 use std::path::Path;
 
 /// The store format's tag (in every key).
-pub const VERSION: &str = "ballast-cal v1";
+pub const VERSION: &str = "ballast-cal v2";
 
 /// Cycles run: cycle 0 settles, cycles 1 and 2 are read.
 pub const CYCLES: usize = 3;
@@ -181,10 +191,34 @@ fn bare() -> Banked {
     }
 }
 
-/// The calibration deck of `fb` on `d`'s target at `t` (module notes).
+/// The calibration deck of `fb` on `d`'s target at `t` (module notes):
+/// exact DC + odd-harmonic `SIN` voltage sources in series to `bk0`,
+/// matching [`crate::bank_cosim_deck::sines`].
 pub fn deck(d: &Design, t: &Timing, fb: &FinBallast) -> String {
-    let src = pwl(&t.knots(CYCLES), |x| d.target_at(theta(t, PH, x)));
-    let body = format!("* ballast calibration, phase {PH}\nVph{PH} bk{PH} 0 {src}\n");
+    let tp = t.peak(PH);
+    let mut body = format!(
+        "* ballast calibration, phase {PH}\nVph{PH}_dc vs{PH}_0 0 DC {:e}\n",
+        d.pick.vdd / 2.0
+    );
+    let hs: Vec<usize> = d.bank.harmonics().collect();
+    for (idx, &k) in hs.iter().enumerate() {
+        // Re{T_k e^{jk(ωx − ωt_p)}} = a cos kωx + b sin kωx
+        let tt = d.target(k) * Cx::polar(1.0, -d.w(k) * tp);
+        let (a, b) = (tt.re, -tt.im);
+        let deg = a.atan2(b).to_degrees();
+        let f = d.pick.f * k as f64;
+        let prev = format!("vs{PH}_{idx}");
+        let next = if idx + 1 == hs.len() {
+            format!("bk{PH}")
+        } else {
+            format!("vs{PH}_{}", idx + 1)
+        };
+        let _ = writeln!(
+            body,
+            "Vph{PH}_{k} {next} {prev} SIN(0 {:e} {f:e} 0 0 {deg:e})",
+            a.hypot(b)
+        );
+    }
     bbd::patch(&body, (d, t), &[bare()], &steady(fb), (0, CYCLES))
 }
 
@@ -238,7 +272,8 @@ pub fn extract(
             ORDER,
         )
     };
-    let (i1, i2) = (at(1), at(2));
+    let (i1, mut i2) = (at(1), at(2));
+    let v2 = harmonics(&span(time, &[v], 2.0 * tc, 3.0 * tc), t, PH, ORDER);
     let f = crate::energy::integrate(time, v, i, 1.0, 2.0 * tc, 3.0 * tc);
     let base = i2[1].abs();
     let drift_12 = i1
@@ -246,6 +281,12 @@ pub fn extract(
         .zip(&i2)
         .map(|(a, b)| (*b - *a).abs() / base)
         .fold(0.0, f64::max);
+    for k in d.bank.harmonics() {
+        if !v2[k].re.is_finite() || !v2[k].im.is_finite() || v2[k].abs() <= 0.0 {
+            return Err(format!("missing rail voltage harmonic k={k}"));
+        }
+        i2[k] = i2[k] * (d.target(k) / v2[k]);
+    }
     let cal = BallastCal {
         c_eff: (i2[1] / d.target(1)).im / d.w(1),
         i: i2,
@@ -296,6 +337,8 @@ pub fn measure(cx: &Ctx, fb: &FinBallast, dir: &Path) -> Result<(BallastCal, boo
         steered_threads(b.tools(), &r, threads, &text, ("", ""), &cols)
     })?;
     let cal = extract(&tab, d, t, clock.elapsed().as_secs_f64())?;
-    std::fs::write(&path, cal.encode()).map_err(|e| format!("{}: {e}", path.display()))?;
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, cal.encode()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((cal, false))
 }

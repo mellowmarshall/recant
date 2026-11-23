@@ -119,7 +119,8 @@ fn a_real_ballast_moves_the_start_by_its_excess_draw() {
                 "{shift:?}"
             );
         }
-        assert!((b.drive.dc - a.drive.dc - 3e-7).abs() < 1e-18);
+        // AC-coupled Cbl groups have 0 steady-state DC, so drive.dc stays unchanged
+        assert!((b.drive.dc - a.drive.dc).abs() < 1e-18);
         for ((x, y), (k, e)) in a
             .even
             .unwrap()
@@ -156,11 +157,12 @@ fn the_calibration_deck_is_one_rail_on_the_target_with_data_groups_on() {
     let (d, _, fb, _) = setup();
     let t = timing(&px::PICKS[0]);
     let text = cal::deck(&d, &t, &fb);
+    assert!(text.contains("\nVph0_dc vs0_0 0 DC "));
     assert_eq!(
-        text.matches("\nVph").count() + usize::from(text.starts_with("Vph")),
-        1
+        text.matches("\nVph0_").count(),
+        1 + d.bank.harmonics().count()
     );
-    assert!(text.contains("\nVph0 bk0 0 PWL(0.000000e0 "));
+    assert!(!text.contains("Vph0 bk0 0 PWL"));
     assert!(text.contains("Vbal0 bk0 bs0 0\n"));
     assert_eq!(text.matches("\nNbl0_").count(), 2 * fb.bits as usize);
     assert!(!text.contains("bk1") && !text.contains("RL0") && !text.contains("CL0"));
@@ -183,16 +185,37 @@ fn the_calibration_deck_is_one_rail_on_the_target_with_data_groups_on() {
             assert_eq!(line.matches("e").count(), 2, "{line}");
         }
     }
-    // the source is the target wave
-    let first = text.lines().find(|l| l.starts_with("Vph0 ")).unwrap();
-    let v0: f64 = first
-        .split_whitespace()
-        .nth(4)
-        .unwrap()
-        .trim_end_matches(')')
-        .parse()
-        .unwrap();
-    assert!((v0 - d.target_at(theta(&t, 0, 0.0))).abs() < 1e-8);
+    // the series DC + SIN chain evaluates to the exact target wave at arbitrary times
+    let dc_line = text.lines().find(|l| l.starts_with("Vph0_dc ")).unwrap();
+    let v_dc: f64 = dc_line.split_whitespace().nth(4).unwrap().parse().unwrap();
+    let sin_sources: Vec<(f64, f64, f64)> = text
+        .lines()
+        .filter(|l| l.starts_with("Vph0_") && l.contains(" SIN("))
+        .map(|l| {
+            let inner = l.split("SIN(").nth(1).unwrap().trim_end_matches(')');
+            let nums: Vec<f64> = inner
+                .split_whitespace()
+                .map(|w| w.parse().unwrap())
+                .collect();
+            (nums[1], nums[2], nums[5])
+        })
+        .collect();
+    assert_eq!(sin_sources.len(), d.bank.harmonics().count());
+    let tc = t.cycle();
+    for x in [0.0, tc / 7.0, 0.37 * tc, 0.83 * tc] {
+        let sum: f64 = v_dc
+            + sin_sources
+                .iter()
+                .map(|&(va, f, deg)| {
+                    va * (2.0 * std::f64::consts::PI * f * x + deg.to_radians()).sin()
+                })
+                .sum::<f64>();
+        assert!(
+            (sum - d.target_at(theta(&t, 0, x))).abs() < 1e-12,
+            "x={x:e}: sum={sum} target={}",
+            d.target_at(theta(&t, 0, x))
+        );
+    }
     // every cycle's code is the top
     let st = cal::steady(&fb);
     assert!((0..40).all(|c| st.code(c) == fb.top()) && st.cal.is_none());
@@ -296,6 +319,34 @@ fn the_extraction_reads_a_capacitors_draw() {
     assert!(got.i[0].abs() < 1e-3 * got.i[1].abs());
     // a capacitor gives back what it took
     assert!((got.delivered - got.recovered).abs() < 1e-3 * got.delivered);
+    // normalizing by measured rail voltage removes source-attenuation bias (e.g. PWL sinc^2)
+    let scale = |k: usize| if k == 9 { 0.995 } else { 1.0 };
+    let mut tab_att = Table::new();
+    let time2 = tab["time"].clone();
+    tab_att.insert(
+        "v(bk0)".into(),
+        time2
+            .iter()
+            .map(|x| 0.35 + wave(*x, &|k| d.target(k).scale(scale(k))))
+            .collect(),
+    );
+    tab_att.insert(
+        "i(vbal0)".into(),
+        time2
+            .iter()
+            .map(|x| {
+                wave(*x, &|k| {
+                    Cx::new(0.0, d.w(k) * c) * d.target(k).scale(scale(k))
+                })
+            })
+            .collect(),
+    );
+    tab_att.insert("time".into(), time2);
+    let got_att = cal::extract(&tab_att, &d, &t, 2.5).unwrap();
+    assert!(
+        (got_att.i[9] - got.i[9]).abs() < 1e-12 * got.i[9].abs(),
+        "normalized k=9 should remove source attenuation"
+    );
     // a negative capacitance is no calibration
     let neg: Vec<f64> = tab["i(vbal0)"].iter().map(|x| -x).collect();
     tab.insert("i(vbal0)".into(), neg);

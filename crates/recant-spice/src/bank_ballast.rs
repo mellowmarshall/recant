@@ -39,11 +39,15 @@
 //! `i_k`), each rest gives up `c_eff` instead of `G_p` and the start drive
 //! feeds what the groups really draw: per odd harmonic
 //! `j_k += (Y_rest'(kω) − Y_rest(kω)) V_k + i_k` (`Y` the R–C rest's
-//! admittance before and after), the DC term `+= Re i_0`, and a trapped
-//! rail's even start `+= −i_k / Y_rail(kω)` (as
-//! [`crate::bank_phases::rails`] starts the block's even draw). An ideal
-//! R–C ballast of `c_eff` at the stage time constant leaves the drive as
-//! it was.
+//! admittance before and after), and a trapped rail's even start
+//! `+= −i_k / Y_rail(kω)` (as [`crate::bank_phases::rails`] starts the
+//! block's even draw, approximating the rail's even-harmonic admittance at
+//! `C_REF` with `old.tau == stage.tau`; the ballast `R_on` residual against
+//! the traps' motional admittance is negligible). Because every ballast
+//! group is AC-coupled through `Cbl`, its steady-state DC current is zero,
+//! so `drive.dc` is left unchanged (the cycle-2 `i_0` is a start-state
+//! off-switch leakage transient). An ideal R–C ballast of `c_eff` at
+//! `rest.tau` leaves the drive and even start as they were.
 
 use crate::bank::Design;
 use crate::bank_ballast_cal::BallastCal;
@@ -286,7 +290,9 @@ impl FinBallast {
             let w = d.w(k);
             *j = *j + (new.y(w) - old.y(w)) * d.target(k) + cal.i[k];
         }
-        x.drive.dc += cal.i[0].re;
+        // Every ballast group is in series with Cbl, so steady-state DC is 0;
+        // cal.i[0] is a start-state off-switch leakage transient and is not
+        // added to drive.dc.
         if let Some(even) = &mut x.even {
             for (v, k) in even.iter_mut().zip(EVENS) {
                 *v = *v + be::voltage(be::rail_y(d, &r.split, old.tau, &[], k), 1, cal.i[k]);

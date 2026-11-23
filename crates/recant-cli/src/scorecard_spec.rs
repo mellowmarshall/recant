@@ -35,6 +35,15 @@ pub(crate) struct KernelSpec {
     pub(crate) whole_baseline_row: Option<&'static str>,
 }
 
+/// A Baseline A row over the same inputs as a whole entry, with how its
+/// `M` reads against the entry (the Section 2b "Reads As" cell).
+pub(crate) struct EntryBaselineRow {
+    /// The Baseline A row label.
+    pub(crate) row: &'static str,
+    /// What its `retired` count is relative to the entry's own `N_CMOS`.
+    pub(crate) reads_as: &'static str,
+}
+
 /// A read-only slice entry lifted whole at one stated capacity and profiled
 /// on Baseline A's exact inputs (#704).
 pub(crate) struct EntrySlice {
@@ -47,11 +56,6 @@ pub(crate) struct EntrySlice {
     /// The native entry's result on each input, in order; every profiled
     /// run (R-MIR and PISA-T) must return it.
     pub(crate) outputs: &'static [u32],
-    /// Baseline A rows over the same inputs that PISA-T is checked against.
-    /// The first is the same algorithm (its `retired` count bounds the
-    /// entry's own `N_CMOS` from above: it adds harness work); later rows
-    /// are other CMOS programs of the same function on the same inputs.
-    pub(crate) whole_baseline_rows: &'static [&'static str],
 }
 
 impl EntrySlice {
@@ -61,14 +65,42 @@ impl EntrySlice {
     }
 }
 
+/// `sha256::compress(h: &mut [u32; 8], block: &[u8; 64])` lifted whole on
+/// its fixed arrays and called once per FIPS 180-4 padded block of each
+/// Baseline A message, chaining `h` from `H(0)` (#726).
+pub(crate) struct Sha256Blocks {
+    /// The exact messages the Baseline A firmware digests, in order.
+    pub(crate) messages: &'static [&'static [u8]],
+    /// The FIPS 180-4 final hash state of each message, in order; the
+    /// chained state of every profiled run (R-MIR and PISA-T) must end at it.
+    pub(crate) digests: &'static [[u32; 8]],
+}
+
+/// How a whole entry is profiled on Baseline A's exact inputs.
+pub(crate) enum EntryProfileSpec {
+    /// One call per input, the slice lifted at the longest input (#704).
+    Slice(EntrySlice),
+    /// One `sha256::compress` call per padded block (#726).
+    Sha256Blocks(Sha256Blocks),
+}
+
+/// A whole entry profiled on Baseline A's exact inputs and checked against
+/// Baseline A rows over the same inputs.
+pub(crate) struct EntryProfileCheck {
+    pub(crate) profile: EntryProfileSpec,
+    /// The first row is the same workload; later rows are other CMOS
+    /// programs of the same function on the same inputs.
+    pub(crate) baseline_rows: &'static [EntryBaselineRow],
+}
+
 /// Static specification of one beachhead workload.
 pub(crate) struct WorkloadSpec {
     pub(crate) name: &'static str,
     pub(crate) domain: &'static str,
     pub(crate) baseline_rows: &'static [(&'static str, bool)],
     pub(crate) entry: EntryTarget,
-    /// When set, the entry is lifted at a slice capacity and profiled whole.
-    pub(crate) entry_slice: Option<EntrySlice>,
+    /// When set, the entry is lifted and profiled whole on Baseline A inputs.
+    pub(crate) entry_profile: Option<EntryProfileCheck>,
     pub(crate) kernels: &'static [KernelSpec],
 }
 
@@ -81,6 +113,40 @@ pub(crate) const BASELINE_A_CRC32_INPUTS: [&[u8]; 2] =
 /// `crc32::checksum` of each [`BASELINE_A_CRC32_INPUTS`] item (a test pins
 /// them to the native function).
 pub(crate) const BASELINE_A_CRC32_OUTPUTS: [u32; 2] = [0xCBF4_3926, 0x414F_A339];
+
+/// The messages Baseline A's `sha256` workload digests
+/// (`crates/recant-baseline/firmware/src/suite/crypto.rs`, `SHA256`; a test
+/// pins the two copies equal).
+pub(crate) const BASELINE_A_SHA256_MESSAGES: [&[u8]; 2] = [
+    b"abc",
+    b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+];
+
+/// FIPS 180-4 (Appendix B.1, B.2) final hash state of each
+/// [`BASELINE_A_SHA256_MESSAGES`] item (a test pins them to the native
+/// `sha256::digest`).
+pub(crate) const BASELINE_A_SHA256_DIGESTS: [[u32; 8]; 2] = [
+    [
+        0xba78_16bf,
+        0x8f01_cfea,
+        0x4141_40de,
+        0x5dae_2223,
+        0xb003_61a3,
+        0x9617_7a9c,
+        0xb410_ff61,
+        0xf200_15ad,
+    ],
+    [
+        0x248d_6a61,
+        0xd206_38b8,
+        0xe5c0_2693,
+        0x0c3e_6039,
+        0xa33c_e459,
+        0x64ff_2167,
+        0xf6ec_edd4,
+        0x19db_06c1,
+    ],
+];
 
 /// Single-source target for `pid::PidQ15::step` shared by the workload entry
 /// and its profiled kernel row.
@@ -100,7 +166,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("aes128", false)],
         entry: EntryTarget::Path("recant_workloads::aes128::encrypt_block"),
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::aes128::sub_bytes_table"),
@@ -121,7 +187,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("chacha20", false)],
         entry: EntryTarget::Path("recant_workloads::chacha20::encrypt"),
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::chacha20::rounds"),
@@ -138,7 +204,16 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("sha256", false)],
         entry: EntryTarget::Path("recant_workloads::sha256::compress"),
-        entry_slice: None,
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::Sha256Blocks(Sha256Blocks {
+                messages: &BASELINE_A_SHA256_MESSAGES,
+                digests: &BASELINE_A_SHA256_DIGESTS,
+            }),
+            baseline_rows: &[EntryBaselineRow {
+                row: "sha256",
+                reads_as: "upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress`",
+            }],
+        }),
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::sha256::round"),
@@ -155,7 +230,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("poly1305", false)],
         entry: EntryTarget::Path("recant_workloads::poly1305::mac"),
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::poly1305::carry"),
             whole_baseline_row: None,
@@ -166,11 +241,22 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("crc32", false), ("crc32_table", true)],
         entry: EntryTarget::Path("recant_workloads::crc32::checksum"),
-        entry_slice: Some(EntrySlice {
-            param: "data.0",
-            inputs: &BASELINE_A_CRC32_INPUTS,
-            outputs: &BASELINE_A_CRC32_OUTPUTS,
-            whole_baseline_rows: &["crc32", "crc32_table"],
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::Slice(EntrySlice {
+                param: "data.0",
+                inputs: &BASELINE_A_CRC32_INPUTS,
+                outputs: &BASELINE_A_CRC32_OUTPUTS,
+            }),
+            baseline_rows: &[
+                EntryBaselineRow {
+                    row: "crc32",
+                    reads_as: "same algorithm: upper bound on own `N_CMOS`",
+                },
+                EntryBaselineRow {
+                    row: "crc32_table",
+                    reads_as: "faster CMOS program of the same function",
+                },
+            ],
         }),
         kernels: &[
             KernelSpec {
@@ -196,7 +282,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("fir", false)],
         entry: EntryTarget::Path("recant_workloads::fir::filter"),
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::fir::round_sat_q15"),
             whole_baseline_row: None,
@@ -207,7 +293,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("iir", false)],
         entry: EntryTarget::Path("recant_workloads::iir::filter_q14"),
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::iir::round_sat_q14"),
             whole_baseline_row: None,
@@ -218,7 +304,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("fft", false)],
         entry: EntryTarget::Path("recant_workloads::fft::fft_q15"),
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::fft::quarter_cos_q15"),
             whole_baseline_row: None,
@@ -229,7 +315,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("xcorr", false)],
         entry: EntryTarget::Path("recant_workloads::xcorr::direct"),
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::xcorr::fft_len"),
             whole_baseline_row: None,
@@ -240,7 +326,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "DSP",
         baseline_rows: &[("wavelet_d4", false), ("wavelet_haar", false)],
         entry: EntryTarget::Path("recant_workloads::wavelet::d4_forward_int"),
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::wavelet::haar_step_int"),
@@ -266,7 +352,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
             "6EkfQ16",
             "7predict",
         ),
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::q16::wrap_angle"),
             whole_baseline_row: None,
@@ -277,7 +363,7 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Control",
         baseline_rows: &[("pid", false)],
         entry: PID_STEP_TARGET,
-        entry_slice: None,
+        entry_profile: None,
         kernels: &[
             KernelSpec {
                 target: PID_STEP_TARGET,

@@ -1,16 +1,16 @@
 //! Markdown and JSON rendering of top-level entry status and whole-entry
-//! profiles (#704) for [`crate::scorecard_md`].
+//! profiles (#704, #726) for [`crate::scorecard_md`].
 
 use crate::profile::Class;
 use crate::scorecard_md::{level_json, mult_at_eta, profitability_json, short_func, tier_text};
-use crate::scorecard_types::{EntryStatus, Scorecard};
+use crate::scorecard_types::{EntryProfile, EntryStatus, Scorecard};
 use recant_syntax::render::string;
 
 /// The Section 1 top-level lift status cell for `e`.
 pub(crate) fn status_text(e: &EntryStatus) -> String {
     let f = short_func(&e.name);
-    match (e.lifted, &e.whole) {
-        (true, Some(w)) => format!("lifted at cap {} (`{f}`)", w.capacity),
+    match (e.lifted, e.whole.as_ref().and_then(|w| w.capacity)) {
+        (true, Some(cap)) => format!("lifted at cap {cap} (`{f}`)"),
         (true, None) => format!("lifted (`{f}`)"),
         (false, _) => format!(
             "refused (`{f}`): {}",
@@ -39,8 +39,24 @@ pub(crate) fn coverage_line(sc: &Scorecard) -> String {
     )
 }
 
-/// Section 2b: whole entries lifted at a slice capacity and profiled on
-/// Baseline A's exact inputs; empty when there are none.
+/// How `p`'s entry was lifted, for the Section 2b profile table.
+fn lifted_as(p: &EntryProfile) -> String {
+    match p.capacity {
+        Some(cap) => format!("lifted at cap {cap}"),
+        None => "lifted (fixed arrays)".to_string(),
+    }
+}
+
+/// The parenthetical after an entry's name in the Section 2b check table.
+fn entry_note(p: &EntryProfile) -> String {
+    match p.capacity {
+        Some(cap) => format!("cap {cap}"),
+        None => format!("{} calls", p.calls),
+    }
+}
+
+/// Section 2b: whole entries profiled on Baseline A's exact inputs; empty
+/// when there are none.
 pub(crate) fn whole_section(sc: &Scorecard, hi_eta: f64) -> String {
     let wholes: Vec<_> = sc
         .workloads
@@ -51,20 +67,21 @@ pub(crate) fn whole_section(sc: &Scorecard, hi_eta: f64) -> String {
         return String::new();
     }
     let mut o = String::new();
-    o += "\n### 2b. Whole-Entry Profiles at Baseline A Inputs (Slice Capacity)\n\n";
-    o += "Each entry is lifted once at the stated slice capacity `N` (the longest Baseline A input) and run on **every** Baseline A input of that workload, in order; a shorter input fills the slice with zero words past its length, which the program never reads. Counts are summed over those inputs, and every run (R-MIR and PISA-T) is checked to return the native result on each input.\n\n";
-    o += "In the second table, the first Baseline A row of an entry is the same algorithm on the same inputs: its `retired` count adds harness work (calls, result emission), so it bounds the entry's own `N_CMOS` from above and its `M` is an upper bound. A later row (e.g. `crc32_table`) is a different, faster CMOS program of the same function on the same inputs: its `M` compares the entry against that faster program (also counting its harness work), not against the entry's own `N_CMOS`.\n\n";
-    o += "| Workload | Entry | Capacity | Baseline A Input Lengths (bytes) | R-MIR Total (fwd/unc/mem/ctrl/burn) | PISA-T Total (fwd/unc/mem/ctrl/burn) | Erasure Sites |\n";
-    o += "| --- | --- | ---: | --- | --- | --- | ---: |\n";
+    o += "\n### 2b. Whole-Entry Profiles at Baseline A Inputs\n\n";
+    o += "Each entry is lifted once and run on **every** Baseline A input of that workload, in order. A slice entry is lifted at the stated slice capacity `N` (the longest Baseline A input) and called once per input; a shorter input fills the slice with zero words past its length, which the program never reads. `sha256::compress` is lifted on its fixed arrays (`h`: 8 words, `block`: 64 bytes) and called once per FIPS 180-4 padded block of each message, chaining `h` from `H(0)`. Counts are summed over all calls; every run (R-MIR and PISA-T) is checked to return the native result (for `compress`: R-MIR and PISA-T agree on `h` after each block, and each message ends at its FIPS 180-4 digest).\n\n";
+    o += "In the second table, the first Baseline A row of an entry is the same workload on the same inputs: its `retired` count adds work the entry does not do (harness calls and result emission; for `sha256`, also `digest`'s padding, `Vec` and output around `compress`), so it bounds the entry's own `N_CMOS` from above and its `M` is an upper bound, not the entry's own `M`. A later row (e.g. `crc32_table`) is a different, faster CMOS program of the same function on the same inputs: its `M` compares the entry against that faster program (also counting its harness work), not against the entry's own `N_CMOS`.\n\n";
+    o += "| Workload | Entry | Lifted As | Baseline A Input Lengths (bytes) | Entry Calls | R-MIR Total (fwd/unc/mem/ctrl/burn) | PISA-T Total (fwd/unc/mem/ctrl/burn) | Erasure Sites |\n";
+    o += "| --- | --- | --- | --- | ---: | --- | --- | ---: |\n";
     for (w, p) in &wholes {
         let lens: Vec<String> = p.input_lens.iter().map(usize::to_string).collect();
         let (rm, pi) = (&p.rmir, &p.pisa);
         o += &format!(
-            "| {} | `{}` | lifted at cap {} | {} | {} ({}/{}/{}/{}/{}) | {} ({}/{}/{}/{}/{}) | {} |\n",
+            "| {} | `{}` | {} | {} | {} | {} ({}/{}/{}/{}/{}) | {} ({}/{}/{}/{}/{}) | {} |\n",
             w.name,
             short_func(&w.entry.name),
-            p.capacity,
+            lifted_as(p),
             lens.join(" + "),
+            p.calls,
             rm.steps,
             rm.count(Class::Forward),
             rm.count(Class::Uncompute),
@@ -85,17 +102,14 @@ pub(crate) fn whole_section(sc: &Scorecard, hi_eta: f64) -> String {
     );
     o += "| --- | --- | --- | ---: | --- | --- | --- |\n";
     for (w, p) in &wholes {
-        for (i, chk) in p.checks.iter().enumerate() {
-            let reads = if i == 0 {
-                "same algorithm: upper bound on own `N_CMOS`"
-            } else {
-                "faster CMOS program of the same function"
-            };
+        for c in &p.checks {
+            let chk = &c.check;
             o += &format!(
-                "| `{}` (cap {}) | `{}` | {reads} | {} | {} | {} | {} / {} |\n",
+                "| `{}` ({}) | `{}` | {} | {} | {} | {} | {} / {} |\n",
                 short_func(&w.entry.name),
-                p.capacity,
+                entry_note(p),
                 chk.baseline_label,
+                c.reads_as,
                 chk.n_cmos_whole,
                 tier_text(chk.pisa.tier),
                 mult_at_eta(&chk.pisa, hi_eta),
@@ -117,17 +131,19 @@ pub(crate) fn entry_json(e: &EntryStatus) -> String {
             .iter()
             .map(|c| {
                 format!(
-                    "{{\"baseline_label\":{},\"n_cmos_whole\":{},\"pisa\":{}}}",
-                    string(&c.baseline_label),
-                    c.n_cmos_whole,
-                    profitability_json(&c.pisa)
+                    "{{\"baseline_label\":{},\"reads_as\":{},\"n_cmos_whole\":{},\"pisa\":{}}}",
+                    string(&c.check.baseline_label),
+                    string(&c.reads_as),
+                    c.check.n_cmos_whole,
+                    profitability_json(&c.check.pisa)
                 )
             })
             .collect();
         format!(
-            "{{\"capacity\":{},\"input_lens\":[{}],\"erasure_sites\":{},\"rmir\":{},\"pisa\":{},\"whole_baseline_checks\":[{}]}}",
-            p.capacity,
+            "{{\"capacity\":{},\"input_lens\":[{}],\"calls\":{},\"erasure_sites\":{},\"rmir\":{},\"pisa\":{},\"whole_baseline_checks\":[{}]}}",
+            p.capacity.map_or("null".to_string(), |c| c.to_string()),
             lens.join(","),
+            p.calls,
             p.erasure_sites,
             level_json(&p.rmir),
             level_json(&p.pisa),

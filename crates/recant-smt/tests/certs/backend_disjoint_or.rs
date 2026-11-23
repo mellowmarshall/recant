@@ -34,6 +34,10 @@ const A1: &str = "x y d\nprocedure main\n  d ^= (!!(1 - (y >> 31))) | (x << 1)\n
 /// (a sum in `backend_terms`) and `(x & 0) * y` stay `ORX`.
 const A2: &str = "x y z d e f\nprocedure main\n  d ^= ((y >> 31) * (x << 4)) | (z & 15);\n  e ^= (4294967295 * (y >> 31)) | (x << 1);\n  f ^= ((x & 0) * y) | z\n";
 const OVERLAP: &str = "x d\nprocedure main\n  d ^= (x << 16) | (x >> 15)\n";
+/// `u32::MAX` OR'd with a non-constant zero-mask term folds to `Const(MAX)`
+/// in `backend_terms` before the disjoint arm; the backend must keep `ORX`
+/// rather than splitting into `Xor(MAX, b)`.
+const MAX_OR_ZERO: &str = "x y d e f\nprocedure main\n  d ^= 4294967295 | ((x >> 31) & 2);\n  e ^= ((x >> 31) & 2) | 4294967295;\n  f ^= (y | 4294967295) | ((x >> 31) & 2)\n";
 
 fn module(src: &str) -> Module {
     lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
@@ -76,6 +80,7 @@ fn disjoint_or_programs_pass_the_structural_check() {
         ("a1", A1),
         ("a2", A2),
         ("overlap", OVERLAP),
+        ("max_or_zero", MAX_OR_ZERO),
     ] {
         let m = module(src);
         let c = checked(&m);
@@ -311,6 +316,14 @@ fn disjoint_or_transfer_functions_prove_and_the_near_miss_is_refuted() {
             ),
         ),
         lemma(
+            "mul 0 right",
+            &["x", "y"],
+            &format!(
+                "(=> {} (= (bvmul x y) #x00000000))",
+                within("y", "#x00000000")
+            ),
+        ),
+        lemma(
             "not and lt",
             &["x", "y"],
             &format!(
@@ -343,21 +356,26 @@ fn disjoint_or_transfer_functions_prove_and_the_near_miss_is_refuted() {
     };
     proved.push(rot("rotate_left"));
     proved.push(rot("rotate_right"));
-    // `bit_mask(hi)`: the least 2^k - 1 at least `hi`, as `u32::MAX >> clz`
-    let masks: String = [0u32, 1, 2, 3, 255, 256, 0x7fff_ffff, 0x8000_0000, u32::MAX]
-        .iter()
-        .map(|hi| {
-            let m = if *hi == 0 {
-                0
-            } else {
-                u32::MAX >> hi.leading_zeros()
-            };
-            format!(" (=> (bvule x {}) {})", hex(*hi), within("x", &hex(m)))
-        })
-        .collect();
+    // `bit_mask(hi)` for every `hi: u32`, partitioned by `hi.leading_zeros()`
+    // into all 33 disjoint ranges: `hi == 0` (k = 32, mask 0) and
+    // `hi in [2^(31 - k), u32::MAX >> k]` (k in 0..32, mask `u32::MAX >> k`).
+    let mut masks = format!(
+        " (=> (and (= hi #x00000000) (bvule x hi)) {})",
+        within("x", "#x00000000")
+    );
+    for k in 0..32u32 {
+        let lo = 1u32 << (31 - k);
+        let m = u32::MAX >> k;
+        masks.push_str(&format!(
+            " (=> (and (bvule {} hi) (bvule hi {}) (bvule x hi)) {})",
+            hex(lo),
+            hex(m),
+            within("x", &hex(m))
+        ));
+    }
     proved.push(lemma(
         "bit_mask of term_max",
-        &["x"],
+        &["x", "hi"],
         &format!("(and{masks})"),
     ));
     for c in &proved {

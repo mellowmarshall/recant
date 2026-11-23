@@ -388,12 +388,17 @@ fn with_the_solver_scorecard_opt_shows_only_proved_figures() {
         k.contains("\"rmir\":{\"steps\":16,") && cert.contains("\"rmir\":{\"steps\":12,"),
         "{k}"
     );
-    for func in ["fir::round_sat_q15", "iir::round_sat_q14", "pid::round_sat"] {
+    for (func, want_pisa) in [
+        ("fir::round_sat_q15", 164),
+        ("iir::round_sat_q14", 164),
+        ("pid::round_sat", 146),
+    ] {
         let k = kernel_json(&json, func);
         assert!(
             k.contains("\"opt\":{\"proof\":\"unchanged\","),
             "{func}: {k}"
         );
+        assert_eq!(pisa_steps(k), want_pisa, "{func}: {k}");
     }
     for func in ["sha256::round", "poly1305::carry"] {
         assert!(

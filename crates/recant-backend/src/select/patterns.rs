@@ -195,9 +195,11 @@ pub(super) fn match_bool_and_lt<'a>(a: &'a Expr, b: &'a Expr) -> Option<BoolAndL
 ///
 /// Invariant (#751): `recant_smt::backend_terms_bits::possible_bits` of
 /// `backend_terms::expr(e)` is a subset of `possible_bits(e)`, so a pair
-/// this mask proves disjoint the structural check also proves disjoint
-/// (and normalizes its `|` to `^`). The `*` rule is weaker than the term
-/// side for that reason: `u32::MAX * z` scales into a sum there.
+/// with `pa != u32::MAX && pb != u32::MAX && (pa & pb) == 0` is also proven
+/// disjoint by the structural check without hitting its `Const(u32::MAX)`
+/// short-circuit (which simplifies `u32::MAX | b` to `u32::MAX` instead of
+/// `u32::MAX ^ b`). The `*` rule is weaker than the term side for the same
+/// subset invariant: `u32::MAX * z` scales into a sum there.
 pub(super) fn possible_bits(e: &Expr) -> u32 {
     match e {
         Expr::Lit(k) => *k,
@@ -221,7 +223,10 @@ pub(super) fn possible_bits(e: &Expr) -> u32 {
     }
 }
 
-/// Can no bit be 1 in both `a` and `b`? Then `a | b == a ^ b`.
+/// Can no bit be 1 in both `a` and `b`, with neither side able to fold to
+/// `u32::MAX`? Then `a | b == a ^ b` and `backend_terms::bin(Or)` rewrites
+/// it to `xor(a, b)` rather than short-circuiting to `Const(u32::MAX)`.
 pub(super) fn disjoint_or(a: &Expr, b: &Expr) -> bool {
-    possible_bits(a) & possible_bits(b) == 0
+    let (pa, pb) = (possible_bits(a), possible_bits(b));
+    pa != u32::MAX && pb != u32::MAX && (pa & pb) == 0
 }

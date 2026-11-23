@@ -141,11 +141,23 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
     // runs on both Baseline A inputs (9 + 43 bytes) (#704); `sha256::compress`
-    // lifts whole (#722): whole-entry coverage 3/12
+    // lifts whole (#722) and runs on the 1 + 2 padded blocks of Baseline A's
+    // two messages, 3 x 2,489 R-MIR and 3 x 18,660 PISA-T steps (#726):
+    // whole-entry coverage 3/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(
-        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 |"),
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 3352 (1412/1410/104/426/0) | 41438 (9852/9850/19278/2458/0) | 0 |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| sha256 | `sha256::compress` | lifted (fixed arrays) | 3 + 56 | 3 | 7467 (3600/3576/288/3/0) | 55980 (16368/15780/23829/3/0) | 0 |"),
+        "{md}"
+    );
+    // compress's PISA-T against the whole `sha256` row reads as an upper
+    // bound only: the row also runs `digest`'s padding, `Vec` and output
+    assert!(
+        md.contains("| `sha256::compress` (3 calls) | `sha256` | upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress` | 17446 |"),
         "{md}"
     );
     assert!(
@@ -188,7 +200,15 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(json.contains("\"profitability\":null"), "{json}");
     assert!(json.contains("\"whole_baseline_check\":{"), "{json}");
     assert!(
-        json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],"),
+        json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":3352,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"whole\":{\"capacity\":null,\"input_lens\":[3,56],\"calls\":3,\"erasure_sites\":0,\"rmir\":{\"steps\":7467,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"baseline_label\":\"sha256\",\"reads_as\":\"upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress`\",\"n_cmos_whole\":17446,"),
         "{json}"
     );
     // Every one of the 12 beachhead workloads has at least one lifted kernel

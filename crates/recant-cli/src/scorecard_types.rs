@@ -122,26 +122,40 @@ pub struct EntryStatus {
     pub lifted: bool,
     /// Concise refusal reason when `lifted` is false.
     pub reason: Option<String>,
-    /// Whole-entry profile when the entry is lifted at a slice capacity (#704).
+    /// Whole-entry profile on Baseline A's exact inputs (#704, #726).
     pub whole: Option<EntryProfile>,
 }
 
-/// Dynamic profile of a whole entry lifted at a stated slice capacity and run
-/// on Baseline A's exact inputs (#704). Counts are summed over the inputs.
+/// Dynamic profile of a whole entry run on Baseline A's exact inputs: a
+/// slice entry lifted at a stated capacity, one call per input (#704), or a
+/// fixed-array entry, one call per unit of input (#726). Counts are summed
+/// over the calls.
 #[derive(Clone, Debug)]
 pub struct EntryProfile {
-    /// The stated slice capacity (the longest Baseline A input).
-    pub capacity: u32,
-    /// Byte length of each Baseline A input run, in order.
+    /// The stated slice capacity (the longest Baseline A input); `None` for
+    /// an entry on fixed arrays.
+    pub capacity: Option<u32>,
+    /// Byte length of each Baseline A input, in order.
     pub input_lens: Vec<usize>,
-    /// Distinct source lines with dynamic `burn` steps, over all inputs.
+    /// Entry calls profiled over all inputs.
+    pub calls: usize,
+    /// Distinct source lines with dynamic `burn` steps, over all calls.
     pub erasure_sites: usize,
-    /// R-MIR counts summed over the inputs (profitability is never set here).
+    /// R-MIR counts summed over the calls (profitability is never set here).
     pub rmir: LevelReport,
-    /// PISA-T counts summed over the inputs (profitability is never set here).
+    /// PISA-T counts summed over the calls (profitability is never set here).
     pub pisa: LevelReport,
-    /// PISA-T against each same-input Baseline A row (upper-bound `N_CMOS`).
-    pub checks: Vec<WholeBaselineCheck>,
+    /// PISA-T against each same-input Baseline A row.
+    pub checks: Vec<EntryBaselineCheck>,
+}
+
+/// PISA-T of a whole entry against one same-input Baseline A row.
+#[derive(Clone, Debug)]
+pub struct EntryBaselineCheck {
+    /// What the row's `retired` count is relative to the entry's own `N_CMOS`.
+    pub reads_as: String,
+    /// The row's count and PISA-T's profitability against it.
+    pub check: WholeBaselineCheck,
 }
 
 /// One of the 12 beachhead workloads in the scorecard.

@@ -1,17 +1,34 @@
 //! Top-level entry lift status for the scorecard (#52), and the whole-entry
-//! profile of a read-only slice entry lifted at a stated capacity and run on
-//! Baseline A's exact inputs (#704).
+//! profile on Baseline A's exact inputs of a read-only slice entry lifted at
+//! a stated capacity (#704) and of `sha256::compress` on its fixed arrays,
+//! one call per padded block (#726).
 
-use crate::analyze;
+use crate::analyze::{self, Analysis};
 use crate::args::RunOpts;
 use crate::profile::Level;
 use crate::scorecard::{BuildCtx, level_report, profitability_of};
-use crate::scorecard_spec::{EntrySlice, WorkloadSpec, concise_reason};
-use crate::scorecard_types::{BaselineRow, EntryProfile, EntryStatus, WholeBaselineCheck};
+use crate::scorecard_spec::{
+    EntryBaselineRow, EntryProfileSpec, EntrySlice, Sha256Blocks, WorkloadSpec, concise_reason,
+};
+use crate::scorecard_types::{
+    BaselineRow, EntryBaselineCheck, EntryProfile, EntryStatus, WholeBaselineCheck,
+};
 use recant_syntax::runs::Outcome;
 use std::collections::BTreeSet;
 
-/// Lift (and, for a slice entry, profile) `spec`'s top-level entry.
+/// FIPS 180-4's initial hash value `H(0)`.
+const SHA256_H0: [u32; 8] = [
+    0x6a09_e667,
+    0xbb67_ae85,
+    0x3c6e_f372,
+    0xa54f_f53a,
+    0x510e_527f,
+    0x9b05_688c,
+    0x1f83_d9ab,
+    0x5be0_cd19,
+];
+
+/// Lift (and, with an entry profile, profile) `spec`'s top-level entry.
 pub(crate) fn build_entry(
     spec: &WorkloadSpec,
     ctx: &BuildCtx<'_>,
@@ -24,34 +41,155 @@ pub(crate) fn build_entry(
         reason: Some(reason),
         whole: None,
     };
+    let lifted = |whole: Option<EntryProfile>| EntryStatus {
+        name: name.clone(),
+        lifted: true,
+        reason: None,
+        whole,
+    };
     let Some(sym) = spec.entry.resolve(ctx.ir_text) else {
         return Ok(refused(
             "symbol not emitted in no_std RV32IM IR".to_string(),
         ));
     };
-    let Some(es) = &spec.entry_slice else {
+    let Some(check) = &spec.entry_profile else {
         return Ok(match recant_lift::lift_gated(ctx.gated, &sym) {
-            Ok(_) => EntryStatus {
-                name: name.clone(),
-                lifted: true,
-                reason: None,
-                whole: None,
-            },
+            Ok(_) => lifted(None),
             Err(e) => refused(concise_reason(&e.to_string())),
         });
     };
-    let cap = es.capacity();
-    match recant_lift::lift_with_gated(ctx.gated, &sym, &[(es.param, cap)]) {
-        Ok(lifted) => Ok(EntryStatus {
-            name: name.clone(),
-            lifted: true,
-            reason: None,
-            whole: Some(profile_whole(es, ctx, &sym, &name, &lifted, baselines)?),
-        }),
-        Err(e) => Ok(refused(format!(
-            "at cap {cap}: {}",
-            concise_reason(&e.to_string())
-        ))),
+    let call = Call {
+        ctx,
+        sym: &sym,
+        name: &name,
+    };
+    let totals = match &check.profile {
+        EntryProfileSpec::Slice(es) => {
+            let cap = es.capacity();
+            match recant_lift::lift_with_gated(ctx.gated, &sym, &[(es.param, cap)]) {
+                Ok(l) => profile_slice(es, &call, &l)?,
+                Err(e) => {
+                    return Ok(refused(format!(
+                        "at cap {cap}: {}",
+                        concise_reason(&e.to_string())
+                    )));
+                }
+            }
+        }
+        EntryProfileSpec::Sha256Blocks(sb) => match recant_lift::lift_gated(ctx.gated, &sym) {
+            Ok(l) => profile_sha256(sb, &call, &l)?,
+            Err(e) => return Ok(refused(concise_reason(&e.to_string()))),
+        },
+    };
+    Ok(lifted(Some(totals.finish(
+        ctx,
+        check.baseline_rows,
+        baselines,
+    )?)))
+}
+
+/// One whole entry to call: its symbol and display name in `ctx`.
+struct Call<'a> {
+    ctx: &'a BuildCtx<'a>,
+    sym: &'a str,
+    name: &'a str,
+}
+
+impl Call<'_> {
+    /// Analyze `lifted` from `store`, which must finish on R-MIR and PISA-T;
+    /// `what` names the call in errors.
+    fn run(
+        &self,
+        lifted: &recant_lift::Lifted,
+        store: Vec<u32>,
+        what: &str,
+    ) -> Result<Analysis, String> {
+        let o = RunOpts {
+            store: Some(store),
+            ..self.ctx.run_opts.clone()
+        };
+        let (an, _) = analyze::analyze_lifted(
+            self.ctx.ir_str,
+            self.ctx.ir_text,
+            self.sym,
+            lifted,
+            false,
+            &o,
+        )
+        .map_err(|e| {
+            format!(
+                "analyze failed on whole entry `{}` {what}: exit {e:?}",
+                self.name
+            )
+        })?;
+        if !an.profile.rmir.finished() || !an.profile.pisa.finished() {
+            return Err(format!("whole entry `{}` did not finish {what}", self.name));
+        }
+        Ok(an)
+    }
+}
+
+/// Per-call levels and erasure sites, summed into an [`EntryProfile`].
+struct Totals {
+    capacity: Option<u32>,
+    input_lens: Vec<usize>,
+    rmir: Vec<Level>,
+    pisa: Vec<Level>,
+    sites: BTreeSet<u32>,
+}
+
+impl Totals {
+    fn new(capacity: Option<u32>, input_lens: Vec<usize>) -> Self {
+        Self {
+            capacity,
+            input_lens,
+            rmir: Vec::new(),
+            pisa: Vec::new(),
+            sites: BTreeSet::new(),
+        }
+    }
+
+    fn add(&mut self, an: Analysis) {
+        self.sites
+            .extend(analyze::erasure_sites(&an).iter().map(|s| s.line));
+        self.rmir.push(an.profile.rmir);
+        self.pisa.push(an.profile.pisa);
+    }
+
+    /// The summed profile, with PISA-T checked against each same-input
+    /// Baseline A row of `rows`.
+    fn finish(
+        self,
+        ctx: &BuildCtx<'_>,
+        rows: &[EntryBaselineRow],
+        baselines: &[BaselineRow],
+    ) -> Result<EntryProfile, String> {
+        let rmir = sum_levels(self.rmir.iter());
+        let pisa = sum_levels(self.pisa.iter());
+        let mut checks = Vec::with_capacity(rows.len());
+        for r in rows {
+            let row = baselines
+                .iter()
+                .find(|b| b.label == r.row)
+                .ok_or_else(|| format!("missing baseline row `{}`", r.row))?;
+            checks.push(EntryBaselineCheck {
+                reads_as: r.reads_as.to_string(),
+                check: WholeBaselineCheck {
+                    baseline_label: row.label.clone(),
+                    n_cmos_whole: row.retired,
+                    pisa: profitability_of(&pisa, ctx.params, row.retired)?,
+                },
+            });
+        }
+        Ok(EntryProfile {
+            capacity: self.capacity,
+            input_lens: self.input_lens,
+            calls: self.rmir.len(),
+            erasure_sites: self.sites.len(),
+            rmir: level_report(&rmir, ctx.params, None)?,
+            pisa: level_report(&pisa, ctx.params, None)?,
+            checks,
+        })
     }
 }
 
@@ -65,15 +203,16 @@ fn input_store(input: &[u8], capacity: u32) -> Vec<u32> {
     store
 }
 
-/// The word at store index `at` of a finished run's printed `outcome`.
-fn output_word(outcome: &str, at: usize) -> Option<u32> {
+/// The words of a finished run's printed `outcome` (variables, then data
+/// memory); `None` when it stopped.
+fn outcome_words(outcome: &str) -> Option<Vec<u32>> {
     match recant_syntax::runs::outcome(outcome).ok()? {
-        Outcome::Ok(ws) => ws.get(at).copied(),
+        Outcome::Ok(ws) => Some(ws),
         Outcome::Stop(_) => None,
     }
 }
 
-/// Sum per-input levels into one; stopped if any input's run stopped.
+/// Sum per-call levels into one; stopped if any call's run stopped.
 fn sum_levels<'a>(levels: impl Iterator<Item = &'a Level>) -> Level {
     let mut out = Level::default();
     for l in levels {
@@ -95,81 +234,133 @@ fn sum_levels<'a>(levels: impl Iterator<Item = &'a Level>) -> Level {
     out
 }
 
-/// Profile `lifted` on every Baseline A input of `es`, sum the counts, and
-/// check PISA-T against each same-input Baseline A row.
-fn profile_whole(
+/// Profile `lifted` on every Baseline A input of `es`, one call each.
+fn profile_slice(
     es: &EntrySlice,
-    ctx: &BuildCtx<'_>,
-    sym: &str,
-    name: &str,
+    call: &Call<'_>,
     lifted: &recant_lift::Lifted,
-    baselines: &[BaselineRow],
-) -> Result<EntryProfile, String> {
-    let cap = es.capacity();
-    let mut rmir = Vec::new();
-    let mut pisa = Vec::new();
-    let mut sites = BTreeSet::new();
+) -> Result<Totals, String> {
+    let (cap, name) = (es.capacity(), call.name);
     if es.outputs.len() != es.inputs.len() {
         return Err(format!(
             "whole entry `{name}`: one expected output per input"
         ));
     }
+    let lens = es.inputs.iter().map(|i| i.len()).collect();
+    let mut totals = Totals::new(Some(cap), lens);
     for (input, &want) in es.inputs.iter().zip(es.outputs) {
-        let o = RunOpts {
-            store: Some(input_store(input, cap)),
-            ..ctx.run_opts.clone()
-        };
-        let (an, _) = analyze::analyze_lifted(ctx.ir_str, ctx.ir_text, sym, lifted, false, &o)
-            .map_err(|e| {
-                format!("analyze failed on whole entry `{name}` at cap {cap}: exit {e:?}")
-            })?;
-        if !an.profile.rmir.finished() || !an.profile.pisa.finished() {
-            return Err(format!(
-                "whole entry `{name}` at cap {cap} did not finish on a {}-byte input",
-                input.len()
-            ));
-        }
+        let what = format!("at cap {cap} on a {}-byte input", input.len());
+        let an = call.run(lifted, input_store(input, cap), &what)?;
         for (level, l) in [("R-MIR", &an.profile.rmir), ("PISA-T", &an.profile.pisa)] {
-            let got = output_word(&l.outcome, lifted.outputs[0]);
+            let got = outcome_words(&l.outcome).and_then(|ws| ws.get(lifted.outputs[0]).copied());
             if got != Some(want) {
                 return Err(format!(
-                    "whole entry `{name}` at cap {cap}: {level} returned {got:x?} on a {}-byte input, not the native {want:#x}",
-                    input.len()
+                    "whole entry `{name}` {what}: {level} returned {got:x?}, not the native {want:#x}"
                 ));
             }
         }
-        sites.extend(analyze::erasure_sites(&an).iter().map(|s| s.line));
-        rmir.push(an.profile.rmir);
-        pisa.push(an.profile.pisa);
+        totals.add(an);
     }
-    let rmir = sum_levels(rmir.iter());
-    let pisa = sum_levels(pisa.iter());
-    let mut checks = Vec::with_capacity(es.whole_baseline_rows.len());
-    for row_label in es.whole_baseline_rows {
-        let row = baselines
-            .iter()
-            .find(|b| b.label == *row_label)
-            .ok_or_else(|| format!("missing baseline row `{row_label}`"))?;
-        checks.push(WholeBaselineCheck {
-            baseline_label: row.label.clone(),
-            n_cmos_whole: row.retired,
-            pisa: profitability_of(&pisa, ctx.params, row.retired)?,
-        });
+    Ok(totals)
+}
+
+/// SHA-256's padding (FIPS 180-4 §5.1.1): the message, a 1 bit, zeros, and
+/// its length in bits, as 64-byte blocks.
+fn padded(msg: &[u8]) -> Vec<[u8; 64]> {
+    let mut m = msg.to_vec();
+    m.push(0x80);
+    while m.len() % 64 != 56 {
+        m.push(0);
     }
-    Ok(EntryProfile {
-        capacity: cap,
-        input_lens: es.inputs.iter().map(|i| i.len()).collect(),
-        erasure_sites: sites.len(),
-        rmir: level_report(&rmir, ctx.params, None)?,
-        pisa: level_report(&pisa, ctx.params, None)?,
-        checks,
-    })
+    m.extend_from_slice(&(8 * msg.len() as u64).to_be_bytes());
+    m.chunks(64)
+        .map(|c| c.try_into().expect("64-byte chunk"))
+        .collect()
+}
+
+/// Profile `compress` on every padded block of each Baseline A message of
+/// `sb`, chaining `h` from `H(0)`: R-MIR and PISA-T must agree on `h` after
+/// each block, and end each message at its FIPS 180-4 digest.
+fn profile_sha256(
+    sb: &Sha256Blocks,
+    call: &Call<'_>,
+    lifted: &recant_lift::Lifted,
+) -> Result<Totals, String> {
+    let name = call.name;
+    let w = lifted
+        .memory
+        .as_ref()
+        .ok_or_else(|| format!("whole entry `{name}`: no wrapped data memory"))?;
+    let params: Vec<(&str, u32, u32)> = w
+        .memory
+        .arrays
+        .iter()
+        .filter(|a| a.init.is_none())
+        .map(|a| (a.param.as_str(), a.bytes, a.width))
+        .collect();
+    if params != [("h", 32, 32), ("block", 64, 32)] {
+        return Err(format!(
+            "whole entry `{name}`: parameter arrays {params:?}, not `h` (8 words) then `block` (16 words)"
+        ));
+    }
+    if sb.digests.len() != sb.messages.len() {
+        return Err(format!(
+            "whole entry `{name}`: one expected digest per message"
+        ));
+    }
+    let h_at = w.module.vars.len() + w.memory.arrays[0].base as usize;
+    let lens = sb.messages.iter().map(|m| m.len()).collect();
+    let mut totals = Totals::new(None, lens);
+    for (msg, want) in sb.messages.iter().zip(sb.digests) {
+        let mut h = SHA256_H0;
+        for (k, block) in padded(msg).iter().enumerate() {
+            let what = format!("on block {k} of a {}-byte message", msg.len());
+            let mut store = h.to_vec();
+            store.extend(
+                block
+                    .chunks(4)
+                    .map(|c| u32::from_le_bytes(c.try_into().expect("4 bytes"))),
+            );
+            let an = call.run(lifted, store, &what)?;
+            let state = |l: &Level| -> Option<[u32; 8]> {
+                outcome_words(&l.outcome)?
+                    .get(h_at..h_at + 8)?
+                    .try_into()
+                    .ok()
+            };
+            let (rmir, pisa) = (state(&an.profile.rmir), state(&an.profile.pisa));
+            h = match (rmir, pisa) {
+                (Some(r), Some(p)) if r == p => r,
+                _ => {
+                    return Err(format!(
+                        "whole entry `{name}` {what}: R-MIR `h` {rmir:x?} and PISA-T `h` {pisa:x?} differ"
+                    ));
+                }
+            };
+            totals.add(an);
+        }
+        if h != *want {
+            return Err(format!(
+                "whole entry `{name}`: a {}-byte message ends at {h:x?}, not the FIPS 180-4 {want:x?}",
+                msg.len()
+            ));
+        }
+    }
+    Ok(totals)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scorecard_spec::{BASELINE_A_CRC32_INPUTS, BASELINE_A_CRC32_OUTPUTS, BEACHHEAD};
+    use crate::scorecard_spec::{
+        BASELINE_A_CRC32_INPUTS, BASELINE_A_CRC32_OUTPUTS, BASELINE_A_SHA256_DIGESTS,
+        BASELINE_A_SHA256_MESSAGES, BEACHHEAD,
+    };
+
+    fn profile_of(name: &str) -> &'static EntryProfileSpec {
+        let w = BEACHHEAD.iter().find(|w| w.name == name).expect(name);
+        &w.entry_profile.as_ref().expect("entry profile").profile
+    }
 
     #[test]
     fn crc32_entry_capacity_is_baseline_a_longest_input_and_inputs_match_firmware() {
@@ -183,20 +374,60 @@ mod tests {
         for (input, want) in BASELINE_A_CRC32_INPUTS.iter().zip(BASELINE_A_CRC32_OUTPUTS) {
             assert_eq!(recant_workloads::crc32::checksum(input), want);
         }
-        assert_eq!(output_word("[1, 2, 3] m [4]", 3), Some(4));
-        assert_eq!(output_word("stop SAssert", 0), None);
+        assert_eq!(outcome_words("[1, 2, 3] m [4]"), Some(vec![1, 2, 3, 4]));
+        assert_eq!(outcome_words("stop SAssert"), None);
         let lens: Vec<usize> = BASELINE_A_CRC32_INPUTS.iter().map(|i| i.len()).collect();
         assert_eq!(lens, [9, 43]);
-        let crc = BEACHHEAD.iter().find(|w| w.name == "crc32").expect("crc32");
-        let es = crc.entry_slice.as_ref().expect("crc32 entry slice");
+        let EntryProfileSpec::Slice(es) = profile_of("crc32") else {
+            panic!("crc32 is a slice entry");
+        };
         assert_eq!(es.capacity(), 43);
         assert_eq!(es.param, "data.0");
         assert_eq!(es.outputs, BASELINE_A_CRC32_OUTPUTS);
-        let slice_entries = BEACHHEAD.iter().filter(|w| w.entry_slice.is_some()).count();
-        assert_eq!(slice_entries, 1);
+        let profiled = BEACHHEAD
+            .iter()
+            .filter(|w| w.entry_profile.is_some())
+            .count();
+        assert_eq!(profiled, 2);
         assert_eq!(
             input_store(b"123456789", 12),
             [9, 49, 50, 51, 52, 53, 54, 55, 56, 57, 0, 0, 0]
         );
+    }
+
+    #[test]
+    fn sha256_entry_messages_match_firmware_and_digests_are_fips_180_4() {
+        let firmware = include_str!("../../recant-baseline/firmware/src/suite/crypto.rs");
+        assert!(
+            firmware.contains(
+                "pub const SHA256: [&[u8]; 2] = [\n    b\"abc\",\n    b\"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq\",\n];"
+            ),
+            "Baseline A sha256 messages drifted from scorecard_spec::BASELINE_A_SHA256_MESSAGES"
+        );
+        for (msg, want) in BASELINE_A_SHA256_MESSAGES
+            .iter()
+            .zip(BASELINE_A_SHA256_DIGESTS)
+        {
+            let bytes: Vec<u8> = want.iter().flat_map(|w| w.to_be_bytes()).collect();
+            assert_eq!(recant_workloads::sha256::digest(msg), bytes[..]);
+            let mut h = SHA256_H0;
+            for block in padded(msg) {
+                recant_workloads::sha256::compress(&mut h, &block);
+            }
+            assert_eq!(h, want);
+        }
+        let blocks: Vec<usize> = BASELINE_A_SHA256_MESSAGES
+            .iter()
+            .map(|m| padded(m).len())
+            .collect();
+        assert_eq!(blocks, [1, 2]);
+        let abc = padded(b"abc");
+        assert_eq!(abc[0][..4], [b'a', b'b', b'c', 0x80]);
+        assert_eq!(abc[0][63], 24);
+        let EntryProfileSpec::Sha256Blocks(sb) = profile_of("sha256") else {
+            panic!("sha256 is a block entry");
+        };
+        assert_eq!(sb.messages, BASELINE_A_SHA256_MESSAGES);
+        assert_eq!(sb.digests, BASELINE_A_SHA256_DIGESTS);
     }
 }

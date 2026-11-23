@@ -122,6 +122,8 @@ pub enum Intrinsic {
     Abs,
     /// `llvm.bitreverse`
     Bitreverse,
+    /// `llvm.bswap.i32`: the four bytes in reverse order.
+    Bswap,
     /// `llvm.scmp`: the signed three-way compare, -1, 0 or 1 (operands and
     /// result of one width).
     Scmp,
@@ -138,7 +140,11 @@ impl Intrinsic {
     pub fn arity(self) -> usize {
         match self {
             Intrinsic::Fshl | Intrinsic::Fshr => 3,
-            Intrinsic::Abs | Intrinsic::Bitreverse | Intrinsic::Ctpop | Intrinsic::Ctlz => 1,
+            Intrinsic::Abs
+            | Intrinsic::Bitreverse
+            | Intrinsic::Bswap
+            | Intrinsic::Ctpop
+            | Intrinsic::Ctlz => 1,
             _ => 2,
         }
     }

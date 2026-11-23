@@ -81,6 +81,14 @@ impl Target {
         }
     }
 
+    /// The fill intrinsic rustc calls (its length of type [`Target::index`]).
+    pub fn memset(self) -> &'static str {
+        match self {
+            Target::X86_64 => "llvm.memset.p0.i64",
+            Target::Riscv32 => "llvm.memset.p0.i32",
+        }
+    }
+
     /// Operand text `t` after its index type and a space (`i64 4` on
     /// x86-64 as `4`), if it has the target's index type.
     pub(crate) fn after_index(self, t: &str) -> Option<&str> {

@@ -1,5 +1,6 @@
-//! #503's narrower shapes, for a function `crate::llvm_alloca` rewrites,
-//! written apart from the lifter's (`recant_lift::gate_touched`). Trusted
+//! #503's narrower shapes, for a function `crate::llvm_alloca` rewrites
+//! whose local arrays copies alone fill (no `llvm.memset`: #722's arrays
+//! keep to `crate::llvm_alloca_word`'s rules), written apart from the lifter's (`recant_lift::gate_touched`). Trusted
 //! code. Each line of such a function must ALSO be one of these nine
 //! shapes (the lines of `chacha20::initial_state`, three copies), as in
 //! #503's fourth re-check, unchanged; the gate of every function

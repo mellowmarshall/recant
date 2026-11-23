@@ -5,15 +5,49 @@
 //! Each returning block stores the same words, each once (`Reading::ret`).
 //! `Reading::finish` assigns each array's base word in the data memory,
 //! places shadows (`crate::store`), checks that no run-time-indexed array
-//! is stored without a shadow and no word is loaded twice, and orders the
-//! touched words by array and byte offset.
+//! is stored without a shadow and no word is loaded twice (a load of a
+//! word loaded before, and not yet stored, is read as the first load:
+//! [`Reading::reload`]), and orders the touched words by array and byte
+//! offset.
 
 use crate::error::Error;
 use crate::llvm::Operand;
 use crate::memory::{Array, Memory, Read, Reading, Store, Word};
 use crate::parse::Reader;
+use std::borrow::Cow;
 
 impl<'a> Reading<'a> {
+    /// A load `name` of word `(a, off, w)` loaded before, in a function
+    /// the trip fold merged: `true` when it was, and later lines read the
+    /// first load's name for `name` (the caller has refused a load after
+    /// the word's store).
+    pub(crate) fn reload(&mut self, name: &str, (a, off, w): (usize, u32, u32)) -> bool {
+        let mut loads = self.loads.iter().filter(|_| self.folded);
+        let first = loads.find(|l| (l.0, l.1, l.2) == (a, off, w));
+        let Some(first) = first.map(|l| l.3.clone()) else {
+            return false;
+        };
+        let plain = first
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"$._-".contains(&c));
+        let text = if plain {
+            format!("%{first}")
+        } else {
+            format!("%\"{first}\"")
+        };
+        self.reloads.insert(name.to_string(), text);
+        true
+    }
+
+    /// Instruction text `s` as the reader reads it: each word loaded
+    /// again read as its first load ([`Reading::reload`]).
+    pub(crate) fn reread<'s>(&self, s: &'s str) -> Cow<'s, str> {
+        match self.reloads.is_empty() {
+            true => Cow::Borrowed(s),
+            false => Cow::Owned(crate::line::renamed(s, &self.reloads)),
+        }
+    }
+
     /// The stores of a block that returns, as result words in word order
     /// (their widths and values); every block that returns must store the
     /// same words, each once.

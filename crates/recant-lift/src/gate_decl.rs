@@ -85,6 +85,20 @@ fn intrinsic_declare(c: &mut Cur) -> bool {
                     && c.p(',')
                     && c.w("i1 immarg")
                     && c.p(')')
+            }) || c.attempt(|c| {
+                c.global_is(c.target.memset())
+                    && c.p('(')
+                    && c.w("ptr writeonly captures")
+                    && c.p('(')
+                    && c.w("none")
+                    && c.p(')')
+                    && c.p(',')
+                    && c.w("i8")
+                    && c.p(',')
+                    && c.index()
+                    && c.p(',')
+                    && c.w("i1 immarg")
+                    && c.p(')')
             }))
             && group(c)
     };
@@ -370,7 +384,7 @@ pub(crate) fn check(
                     gate_group(&g, &gwhat, false, writable)?;
                 }
             }
-            "intrinsic" | "memcpy" | "lifetime" | "assume" | "scope" => {
+            "intrinsic" | "memcpy" | "memset" | "lifetime" | "assume" | "scope" => {
                 for intr in globals.filter(|g| g.starts_with("llvm.")) {
                     gate_callee(intr, false)?;
                 }

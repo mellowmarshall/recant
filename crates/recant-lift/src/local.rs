@@ -22,8 +22,9 @@
 //!   copy out of it moves the words the copies into it set. Its words start
 //!   unset, as LLVM's do (`undef` until stored), and a lifetime marker
 //!   unsets them again: a copy of an unset word is refused, so no claim
-//!   reads one and the certificates waive nothing for it. A `load` or a
-//!   `store` through it is refused (no real program has one yet).
+//!   reads one and the certificates waive nothing for it. A fill, a store
+//!   and a load of its words are `crate::local_word`'s (#722, after the
+//!   trip fold).
 //!
 //! A function with an `alloca` this pass does not take is not rewritten
 //! at all: the reader refuses its `alloca` line, with this pass's reason.
@@ -80,7 +81,7 @@ pub(crate) struct Local {
 pub(crate) struct Pass {
     pub(crate) locals: Vec<Local>,
     /// Each pointer into a local: the local and the byte offset.
-    ptrs: HashMap<String, (usize, u32)>,
+    pub(crate) ptrs: HashMap<String, (usize, u32)>,
     /// The names the function defines.
     pub(crate) defined: HashSet<String>,
     /// The bytes the function's copies have moved so far.
@@ -90,6 +91,9 @@ pub(crate) struct Pass {
     pub(crate) why: HashMap<usize, String>,
     /// The module's target: its copy intrinsic and index type (#511).
     pub(crate) target: Target,
+    /// Each load of a local array's word (#722): the operand it reads,
+    /// which every later line reads in its place (`crate::local_word`).
+    pub(crate) forward: HashMap<String, String>,
 }
 
 /// The `%` names of every line of the function (`def` its `define` line)
@@ -132,31 +136,31 @@ fn label(raw: &str) -> Option<String> {
 /// before it is expanded.
 pub(crate) const MAX_COPY: u32 = 65_536;
 
-/// Rewrite `body`, the lines after the `define` line `def` (the first at
-/// line `first`, 1-based), up to its `}`.
-pub(crate) fn rewrite(def: &str, body: &[&str], first: usize, target: Target) -> Rewritten {
+/// Rewrite `body`, the numbered lines after the `define` line `def` (the
+/// first one line after it), up to its `}`.
+pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Rewritten {
     let same = || Rewritten {
-        lines: body
-            .iter()
-            .enumerate()
-            .map(|(k, l)| (first + k, l.to_string()))
-            .collect(),
+        lines: body.to_vec(),
         why: HashMap::new(),
         refused: None,
     };
     if !body
         .iter()
-        .any(|l| l.contains(" alloca ") || l.contains("@llvm.memcpy."))
+        .any(|(_, l)| l.contains(" alloca ") || l.contains("@llvm.memcpy."))
     {
         return same();
     }
     // #503's narrower shapes (`crate::gate_touched`), after the gate of
-    // every function (`crate::gate`, #509): every line of the function (the
-    // `define` line is `first - 1`), after the comment cut and the tail
-    // parser, is one of them to its end; else the reader refuses the
-    // function at that line
-    let numbered = std::iter::once((first - 1, def)).chain((first..).zip(body.iter().copied()));
-    for (n, raw) in numbered {
+    // every function (`crate::gate`, #509), for a function whose local
+    // arrays only copies fill (no `llvm.memset`; #722's arrays, filled and
+    // stored and loaded, are read by this pass's own rules): every line of
+    // the function, after the comment cut and the tail parser, is one of
+    // them to its end; else the reader refuses the function at that line
+    let copy_only = !body.iter().any(|(_, l)| l.contains("@llvm.memset."));
+    let first = body.first().map_or(1, |l| l.0);
+    let numbered =
+        std::iter::once((first - 1, def)).chain(body.iter().map(|(n, l)| (*n, l.as_str())));
+    for (n, raw) in numbered.filter(|_| copy_only) {
         let narrow = |t: &str| {
             let (p, toks) = crate::gate::gate(t, target)?;
             match crate::gate_touched::touched(p, &toks, target) {
@@ -172,15 +176,16 @@ pub(crate) fn rewrite(def: &str, body: &[&str], first: usize, target: Target) ->
     }
     // every name of the function, read by LLVM's rule (or the reason not):
     // a second line of defence behind the gate
-    let defined = match function_names(def, body) {
+    let texts: Vec<&str> = body.iter().map(|(_, l)| l.as_str()).collect();
+    let defined = match function_names(def, &texts) {
         Ok(names) => names,
         Err(why) => {
             let mut r = same();
-            let marked = body.iter().enumerate();
-            for (k, _) in
+            let marked = body.iter();
+            for (n, _) in
                 marked.filter(|(_, l)| l.contains(" alloca ") || l.contains("@llvm.memcpy."))
             {
-                r.why.insert(first + k, why.clone());
+                r.why.insert(*n, why.clone());
             }
             return r;
         }
@@ -195,23 +200,24 @@ pub(crate) fn rewrite(def: &str, body: &[&str], first: usize, target: Target) ->
         out: Vec::new(),
         why: HashMap::new(),
         target,
+        forward: HashMap::new(),
     };
-    for (k, raw) in body.iter().enumerate() {
-        if let Err((local, why)) = p.line(first + k, raw) {
+    for (n, raw) in body {
+        if let Err((local, why)) = p.line(*n, raw) {
             let mut r = same();
             // the reader refuses the first `alloca`: each one names the reason
             let why = match local {
                 Some(l) => format!("a local array `%{}`: {why}", p.locals[l].name),
                 None => why,
             };
-            for l in p.locals.iter().map(|l| l.line).chain([first + k]) {
+            for l in p.locals.iter().map(|l| l.line).chain([*n]) {
                 r.why.insert(l, why.clone());
             }
             return r;
         }
     }
     Rewritten {
-        lines: p.out,
+        lines: p.forwarded(),
         why: p.why,
         refused: None,
     }
@@ -281,26 +287,18 @@ impl Pass {
                 }
             }
             ("getelementptr", Some(v)) if ps.get(1).and_then(|b| self.at(b)).is_some() => {
-                let (l, off) = self.at(ps[1]).unwrap_or_default();
-                self.here(l)?;
-                let ty = ps[0].split_whitespace().last().unwrap_or_default();
-                let k = ps
-                    .get(2)
-                    .and_then(|k| self.target.after_index(k))
-                    .and_then(|k| k.trim().parse::<u32>().ok());
-                match (ty, k, ps.len()) {
-                    ("i8", Some(k), 3)
-                        if off
-                            .checked_add(k)
-                            .is_some_and(|e| e <= self.locals[l].bytes) =>
-                    {
-                        self.ptrs.insert(v, (l, off + k));
-                        Ok(())
-                    }
-                    _ => Err((
-                        Some(l),
-                        format!("a pointer `%{v}` at a run-time or outside offset"),
-                    )),
+                self.gep(v, &ps)
+            }
+            ("load", Some(v)) if ps.get(1).and_then(|b| self.at(b)).is_some() => {
+                match self.load(&v, &ps)? {
+                    true => Ok(()),
+                    false => self.call(n, raw, rhs),
+                }
+            }
+            ("store", None) if ps.get(1).and_then(|b| self.at(b)).is_some() => {
+                match self.store(&ps)? {
+                    true => Ok(()),
+                    false => self.call(n, raw, rhs),
                 }
             }
             _ => self.call(n, raw, rhs),
@@ -330,7 +328,10 @@ impl Pass {
                 .is_some_and(|g| g.parse::<u32>().is_ok())
         };
         let tail_ok = rhs[end..].split_whitespace().all(group_only);
-        let ours = callee.filter(|c| c.starts_with("llvm.lifetime.") || *c == self.target.memcpy());
+        let ours = callee.filter(|c| {
+            c.starts_with("llvm.lifetime.")
+                || [self.target.memcpy(), self.target.memset()].contains(c)
+        });
         if let (Some(c), false) = (ours, tail_ok) {
             let why = format!("text after a call to `@{c}`");
             if let Some((l, _)) = self.named(rhs) {
@@ -352,6 +353,11 @@ impl Pass {
         }
         if callee == Some(self.target.memcpy()) && rhs.starts_with("call void ") {
             return self.copy(n, raw, &args);
+        }
+        if callee == Some(self.target.memset())
+            && let Some(at) = args.first().and_then(|p| self.at(p))
+        {
+            return self.fill(at, &args);
         }
         self.escape(raw)?;
         self.out.push((n, raw.to_string()));

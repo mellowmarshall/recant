@@ -96,11 +96,17 @@ fn intrinsic_after_declare<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&
             target.memcpy(),
             target.usize_type()
         );
+        let memset_pat = format!(
+            "@{} ( ptr writeonly captures ( none ) , i8 , {} , i1 immarg )",
+            target.memset(),
+            target.usize_type()
+        );
         let tail = lit(vt, "@llvm.assume ( i1 noundef )")
             .or_else(|| lit(vt, "@llvm.experimental.noalias.scope.decl ( metadata )"))
             .or_else(|| lit(vt, "@llvm.lifetime.start.p0 ( ptr captures ( none ) )"))
             .or_else(|| lit(vt, "@llvm.lifetime.end.p0 ( ptr captures ( none ) )"))
-            .or_else(|| lit(vt, &memcpy_pat))?;
+            .or_else(|| lit(vt, &memcpy_pat))
+            .or_else(|| lit(vt, &memset_pat))?;
         return one(tail, group);
     }
     if let Some(rt) = lit(t, "range (") {
@@ -317,7 +323,7 @@ pub(crate) fn check(
                     ));
                 }
             }
-            "intrinsic" | "memcpy" | "lifetime" | "assume" | "scope" => {
+            "intrinsic" | "memcpy" | "memset" | "lifetime" | "assume" | "scope" => {
                 for g in gs.filter(|g| g.starts_with("llvm.")) {
                     if !callees.contains(&(g, false)) {
                         callees.push((g, false));

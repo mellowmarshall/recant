@@ -152,6 +152,7 @@ pub const RULES: &[Rule] = &[
     ex("bitreverse", |w, aw, x| {
         call(Intrinsic::Bitreverse)(w, aw, x)
     }),
+    ex("bswap", |w, aw, x| call(Intrinsic::Bswap)(w, aw, x)),
     ex("scmp", |w, aw, x| call(Intrinsic::Scmp)(w, aw, x)),
     ex("ctpop", |w, aw, x| call(Intrinsic::Ctpop)(w, aw, x)),
     ex("usub.sat", |w, aw, x| call(Intrinsic::UsubSat)(w, aw, x)),
@@ -227,6 +228,7 @@ pub fn name(op: &Op) -> &'static str {
             Intrinsic::Smax => "smax",
             Intrinsic::Abs => "abs",
             Intrinsic::Bitreverse => "bitreverse",
+            Intrinsic::Bswap => "bswap",
             Intrinsic::Scmp => "scmp",
             Intrinsic::Ctpop => "ctpop",
             Intrinsic::UsubSat => "usub.sat",

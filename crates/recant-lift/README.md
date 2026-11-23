@@ -1552,3 +1552,47 @@ and `lift-sim` (`oob`).
   `deflate::length_index` elides its `LENGTH_BASE` bounds guard (`msize`
   29 → 32, 0 trap stubs).
 
+
+## `sha256::compress` whole on RV32IM (#722)
+
+Slice of #507 (an item of #525). RV32IM's `recant_workloads::sha256::compress`
+keeps its two loops over the local message schedule `%w` (`[256 x i8]`,
+zeroed by `llvm.memset`): `bb15` (48 trips, `w[16..64]`) and `bb28` (64
+rounds, five blocks in all: `start, bb15, bb16, bb37, bb28`). It now lifts
+whole: R-MIR 2,489 steps (1,200 forward, 1,192 uncompute, 96 memory, 1
+control), PISA-T 18,660, no word erased, equal to native Rust on FIPS 180-4's
+vectors forward and backward (recant-smt `tests/certs/sha256_rv32.rs`).
+
+- **`llvm.bswap.i32`** (`gate_int`, `parse_inst`, `rules`, `ops_bytes`): the
+  four bytes reversed as `(a << 24) | ((a & 0xff00) << 8) | ((a >> 8) &
+  0xff00) | (a >> 24)` into a fresh ancilla; other widths are refused.
+  `llvm.bitreverse`'s lowering moved to `ops_bytes` with it.
+- **The trip fold, wider** (`trip_fold`, `trip_fold_text`): a self-loop `L`
+  whose one other predecessor `E` ends `br label %L` and whose exit `X` has
+  `L` as its one predecessor, in a function of any blocks, when `L` names a
+  local array (#540's three-block loop with a store is the other case).
+  A phi whose closure is constants and the loop is control (the counter that
+  trails the exit's); every other phi is data: copy 0 reads its value from
+  `E`, copy `j` what copy `j - 1` reads for its value from `L`. `E`, the
+  copies and `X` become one block under `E`'s label; a later read of a value
+  of `L` reads its last copy (a control value read after the loop is refused
+  by name). The loops fold one at a time: `compress` becomes one block.
+- **The pass order** (`parse_body`): the fold, then the local arrays' pass on
+  the folded lines, so every access of `%w` is at a constant offset.
+- **Words of a local array** (`local_word`): a fill `llvm.memset` of byte 0
+  sets its words to 0 (another byte, a length not whole words, or bytes past
+  the array refused by name); `getelementptr [inbounds nuw] i8|[S x i8]` at
+  a constant index (negative without flags), inside the array or at its end;
+  `store i32` sets a word and `load i32` reads it: the load's line goes and
+  every later line reads the stored operand (a word not set refused by name).
+  #503's narrower shapes (`gate_touched`) stay on a function whose local
+  arrays copies alone fill (no `llvm.memset`): every #503 test is unchanged.
+- **A word loaded again** (`memory_layout`): in a function the fold merged,
+  a second load of a word before any store of it reads the first load's input
+  word (`compress` loads `%h` before and after its rounds); elsewhere it is
+  refused as before (`arrays::near_misses_of_the_memory_rules_are_refused`).
+- **Near misses** (both readers, by name): a 16-bit byte swap, a fill of byte
+  1, of 254 bytes, of 260 bytes, an offset before the array or not of a word,
+  a byte stored into `%w`, a lifetime start before the first loop, `%h`
+  reloaded after its store, 65 rounds, a `samesign` the constants violate, a
+  `sext` step, the counter read after its loop.

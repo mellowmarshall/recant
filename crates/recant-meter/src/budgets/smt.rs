@@ -57,6 +57,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     // Tier 2
     (
+        "tier2_near_misses_of_sha256_compress_are_refused_by_both_readers",
+        &[(LiftIr, 1_700_000), (SmtIr, 1_700_000)],
+    ),
+    (
         "tier2_pid_step_builds_all_certificates_deterministically",
         &[
             (Query, 18_000_000),

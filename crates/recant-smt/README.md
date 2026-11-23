@@ -5122,3 +5122,33 @@ whole-run `lift` claims are refused as expected).
 - **Trusted size** (`scripts/lint/size.py`): +13 lines
   (`cert_split.rs` 456 -> 467 (+11), `cert_lock_rules.rs` 166 -> 168
   (+2)).
+
+## The checker's reading of `sha256::compress` (#722)
+
+Slice of #507. The checker reads RV32IM's `sha256::compress` whole, by its
+own code (no code shared with the lifter): `llvm_body` runs its passes in the
+order fold, then local arrays; `llvm_trip_fold` and `llvm_trip_fold_text`
+fold any self-loop entered by one `br label %L` whose exit only it enters,
+when it names a local array (#540's loop is the other case), with data phis
+carried copy to copy and later reads renamed to the last copy;
+`llvm_alloca_word` reads `llvm.memset` of byte 0, constant `getelementptr`s
+(negative without flags) and `store`/`load i32` of a local array's words,
+forwarding each load; `llvm_mem_reload` reads `%h`'s second loads, in a
+folded function, as the first; `llvm_ops` states `llvm.bswap.i32` as the
+concat of its bytes reversed. #503's narrower shapes stay on copy-only
+functions.
+
+- **Agreement**: the two folds give the same text on `compress` (one block,
+  72 stores, 16 byte swaps), the Tier 1 test of `tests/certs/sha256_rv32.rs`.
+- **Certificates** (Z3 5.3.3, cold): the 20 `lift-struct` lemmas (`lift-rule
+  bswap` at rlimit 376) and `lift-struct`; `lift-mem` (rlimit 4,710); the
+  whole-run `lift` as one query (rlimit 5,057,764, 1.40 s: no `BY_PARTS` or
+  `LONG` entry); `lift-sim` (rlimit 1,239,337, 0.61 s). `lift-mem-opt` of
+  `--opt`'s candidate is not proved: Z3 runs out of memory (its 1,024 MB
+  limit), so the CLI refuses it and runs the lifted program.
+- **Mutants** (refuted): the byte swap with only its outer bytes swapped
+  (its `lift-rule` lemma, rlimit 959); `w[0]` stored without its byte swap,
+  `w[0]` left as the fill's 0, `h[1]` reloaded from `h[2]`, `h[1]` and `h[2]`
+  stored swapped (the whole-run `lift`, rlimit 3,198 to 417,392). These four
+  run on the rounds' loop cut to 2 trips, whose own `lift` proves: refuting
+  all 64 rounds exhausts Z3's memory (8 GB tried, 4 min 37 s).

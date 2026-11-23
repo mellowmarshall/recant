@@ -144,48 +144,30 @@ pub(crate) fn read_gated(
         .iter()
         .position(|l| l.starts_with('}'))
         .map_or(&lines[start..], |n| &lines[start..=start + n]);
-    // drop panic-only entry allocas and verified panic-block setup before
-    // the gate (`crate::panic_alloca`, #631); line numbers are preserved
-    let panic_clean = crate::panic_alloca::rewrite(body_lines, &r.noreturn, target);
-    let panic_refs: Vec<&str> = panic_clean
-        .as_deref()
-        .map(|ls| ls.iter().map(String::as_str).collect())
-        .unwrap_or_default();
-    let body_lines = if panic_clean.is_some() {
-        panic_refs.as_slice()
-    } else {
-        body_lines
-    };
-    // the gate (an allow list, `crate::gate`, #509): every line of the
-    // function, and each module line it depends on, before any reading
-    crate::gate::function(ir, start + 1, body_lines, target)
-        .map_err(|(n, e)| r.unsupported(n, e))?;
-    // the local arrays and copies rewritten (`crate::local`, #503) and a
-    // loop folded (`crate::trip_fold`, #540), before any reading
-    let local = crate::local::rewrite(body_lines[0], &body_lines[1..], start + 2, target);
-    let folded = crate::trip_fold::of(&local, body_lines[0], target);
-    let folded_text = crate::trip_fold::text(body_lines[0], &folded);
-    let body_lines = folded_text.as_deref().unwrap_or(body_lines);
+    // the lines the reading reads (`crate::parse_body`): the gate's, a
+    // fold's and the local arrays' passes before any reading
+    let prepared = crate::parse_body::prepare(&r, ir, start, body_lines)?;
+    let body_lines: Vec<&str> = prepared.text.iter().map(String::as_str).collect();
     let body = body_lines.join("\n");
     let mut mem = crate::memory::Reading::new(ir, &body, slices);
+    mem.folded = prepared.folded;
     let params = r.signature(start + 1, lines[start], &mut mem);
     if let Some(e) = mem.refusal() {
         return Err(e);
     }
     crate::slice::check_options(&r, start + 1, slices, mem.slices())?;
-    let ptrs = crate::slice_ptr::State::analyze(&r, start + 1, body_lines, &mem.slice_arrays())?;
+    let ptrs = crate::slice_ptr::State::analyze(&r, start + 1, &body_lines, &mem.slice_arrays())?;
     let mut rets: Option<Vec<u32>> = None;
     let mut panics: Vec<(String, String)> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut open: Option<Open> = None;
     let mut instructions = 0;
     let mut end = None;
-    if let Some((line, why)) = &local.refused {
+    let local = &prepared.local;
+    if let Some((line, why)) = local.refused.as_ref().or(prepared.fold_refusal.as_ref()) {
         return Err(r.unsupported(*line, why.clone()));
     }
-    let read_lines = folded.map_err(|(n, why)| r.unsupported(n, why))?;
-    let read_lines = read_lines.unwrap_or_else(|| local.lines.clone());
-    for (line, raw) in read_lines.iter() {
+    for (line, raw) in local.lines.iter() {
         let line = *line;
         // the line as LLVM's grammar reads it: a tail of anything but
         // metadata attachments is refused (`crate::line`, #503)
@@ -218,7 +200,8 @@ pub(crate) fn read_gated(
         let Some(b) = open.as_mut() else {
             continue;
         };
-        let text = text.trim();
+        let reread = mem.reread(text.trim());
+        let text = reread.as_ref();
         if let Some(callee) = b.panic.clone() {
             // a call of a `noreturn` function ends its block
             if text != "unreachable" {

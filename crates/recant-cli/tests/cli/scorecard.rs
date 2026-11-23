@@ -140,8 +140,10 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
-    // runs on both Baseline A inputs (9 + 43 bytes): whole-entry coverage 2/12 (#704)
+    // runs on both Baseline A inputs (9 + 43 bytes) (#704); `sha256::compress`
+    // lifts whole (#722): whole-entry coverage 3/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
+    assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(
         md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 |"),
         "{md}"
@@ -155,7 +157,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("**Whole-entry coverage**: 2/12 beachhead top-level entries"),
+        md.contains("**Whole-entry coverage**: 3/12 beachhead top-level entries"),
         "{md}"
     );
 

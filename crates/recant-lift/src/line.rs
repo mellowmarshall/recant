@@ -175,6 +175,40 @@ pub(crate) fn operand(t: &str) -> Option<Name> {
     names(t).ok()?.pop()
 }
 
+/// `raw` with each `%` name of `map` (plain or quoted, as [`names`] reads
+/// it) replaced by its text: a forwarded value (`crate::local_word`) or a
+/// word loaded again (`crate::memory_layout`).
+pub(crate) fn renamed(raw: &str, map: &std::collections::HashMap<String, String>) -> String {
+    let b = raw.as_bytes();
+    let (mut out, mut i, mut last) = (String::new(), 0, 0);
+    while i < b.len() {
+        if b[i] != b'%' && b[i] != b'@' {
+            i += 1;
+            continue;
+        }
+        let (name, end) = if b.get(i + 1) == Some(&b'"') {
+            match raw[i + 2..].find('"') {
+                Some(e) => (&raw[i + 2..i + 2 + e], i + 3 + e),
+                None => break,
+            }
+        } else {
+            let n = b[i + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphanumeric() || b"$._-".contains(c))
+                .count();
+            (&raw[i + 1..i + 1 + n], i + 1 + n)
+        };
+        if let Some(to) = map.get(name).filter(|_| b[i] == b'%') {
+            out.push_str(&raw[last..i]);
+            out.push_str(to);
+            last = end;
+        }
+        i = end.max(i + 1);
+    }
+    out.push_str(&raw[last..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::text;

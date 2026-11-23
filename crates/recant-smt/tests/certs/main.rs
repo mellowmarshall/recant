@@ -2,6 +2,9 @@
 //! run the solver are `#[ignore]`: run them with `--ignored` once
 //! scripts/smt/setup.sh has fetched Z3.
 
+// `sha256_rv32` reads the workload's own source (`alloc::vec::Vec`).
+extern crate alloc;
+
 // The test harness starts the tests in the order of their names, so the
 // published algorithms' tests, the solver suite's longest (#288), are in
 // the module whose name sorts first, so they start first (before #288
@@ -84,6 +87,8 @@ mod rewrite;
 mod rules;
 mod segments;
 mod select_cswap;
+mod sha256_rv32;
+mod sha256_rv32_near;
 mod sim;
 mod slices;
 mod slices_near;

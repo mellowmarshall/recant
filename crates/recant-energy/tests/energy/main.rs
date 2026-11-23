@@ -3,3 +3,4 @@
 mod baseline_crc32_table;
 mod breakeven;
 mod calibrate;
+mod scenario;

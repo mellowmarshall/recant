@@ -63,6 +63,7 @@ pub mod headline;
 pub mod measured;
 pub mod params;
 pub mod scenario;
+pub mod scenario_report;
 
 pub use breakeven::{
     Breakeven, EtaBreakeven, eta_breakeven, eta_breakeven_of, eta_breakeven_point,

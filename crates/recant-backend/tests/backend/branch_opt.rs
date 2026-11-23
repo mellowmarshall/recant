@@ -262,3 +262,52 @@ fn sizes_recount_falls_back_to_whole_when_polarity_changes_emission_order() {
         assert_eq!(recounted.len(), whole);
     }
 }
+
+/// The lifter's one-iteration mark `from k == 0 do k += 1 loop skip until 1`
+/// (`recant_lift::rules::mark`) and the inverse it emits in a Bennett
+/// uncompute half, `from 1 do k -= 1 loop skip until k == 0` (#743): the
+/// return part, whose back edge never completes, is laid out out-of-line,
+/// so the exit label falls through and the literal computes nothing (`!1`
+/// is 0), while a false assertion still stops the run.
+#[test]
+fn single_trip_mark_exits_fall_through_and_keep_the_entry_assertion() {
+    let cases = [
+        (
+            "mark",
+            "from k == 0 do k += 1 loop skip until 1",
+            [0, 0],
+            [1, 5],
+            [1, 0],
+        ),
+        (
+            "inverse",
+            "from 1 do k -= 1 loop skip until k == 0",
+            [1, 0],
+            [0, 5],
+            [2, 0],
+        ),
+    ];
+    for (label, mark, start, end, bad) in cases {
+        let (_, c) = build(&format!("k y\nprocedure main\n  {mark};\n  y += 5\n"), 0);
+        assert!(
+            !c.asm.contains("XORI") && !c.asm.contains("SLTUX"),
+            "{label}: the literal must compute nothing:\n{}",
+            c.asm
+        );
+        assert_all_cond_steps_empty(&c, label);
+        assert_eq!(
+            c.run(c.load(&start, Dir::Forward), 1000),
+            Outcome::Done(end.to_vec())
+        );
+        assert_eq!(
+            c.run(c.load(&end, Dir::Backward), 1000),
+            Outcome::Done(start.to_vec())
+        );
+        // `k != 0` at the mark's top, or `k != 1` at its inverse's
+        assert!(
+            matches!(c.run(c.load(&bad, Dir::Forward), 1000), Outcome::Assert(_)),
+            "{label}: a false assertion must stop:\n{}",
+            c.asm
+        );
+    }
+}

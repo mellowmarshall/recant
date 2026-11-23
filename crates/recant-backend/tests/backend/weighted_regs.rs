@@ -464,3 +464,30 @@ fn sizes_of_falls_back_to_max_resident_near_max_vars_like_compile() {
     let sizes = Sizes::of(&checked).expect("Sizes::of falls back too");
     assert_eq!(sizes.len(), c.program.machine.prog.len());
 }
+
+/// A loop that runs once — its exit condition a nonzero literal, or (its
+/// inverse) its top's entry assertion one, as in the lifter's
+/// one-iteration mark (#743) — adds no loop depth: a statement in its body
+/// weighs what one beside it weighs, while a loop that can come back still
+/// weighs `16x`.
+#[test]
+fn single_trip_loops_add_no_depth_both_ways() {
+    let hot = "from j == 0 do j += 1 loop skip until j == 3;\n  j -= 3";
+    for once in [
+        "from k == 0 do k += 1; b += 1 loop skip until 1",
+        "from 1 do k -= 1; b += 1 loop skip until k == 0",
+    ] {
+        let src = format!("a b k j\nprocedure main\n  a += 1;\n  {once};\n  {hot}\n");
+        let w = weights(&module(&src));
+        let (a, b, k, j) = (w[0], w[1], w[2], w[3]);
+        assert_eq!(b, a, "a once-run body weighs as the code beside it: {w:?}");
+        assert_eq!(
+            k, 3,
+            "its counter: the entry assertion (2) and its update (1): {w:?}"
+        );
+        assert!(
+            j >= 16 * 3,
+            "a loop that comes back still weighs 16x: {w:?}"
+        );
+    }
+}

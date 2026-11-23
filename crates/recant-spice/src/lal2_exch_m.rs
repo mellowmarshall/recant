@@ -1,6 +1,7 @@
 //! The same-clock-pick `M` of a measured EXCH-RAM point (issue #736):
 //! `stage2-10MHz`'s model ([`recant_energy::estimate`], at the set's
-//! η 0.9837, [`ETA`]) on a workload's post-#731 PISA-T counts, with its
+//! η 0.9836, [`ETA`]; 0.9837 before #743) on a workload's post-#731
+//! PISA-T counts, with its
 //! `[I]` memory class replaced by the measured 32-bit single-sub-column
 //! word EXCH ([`crate::lal2_exch_report::word`]; bank-level hierarchy —
 //! global bit lines, sub-column muxing, and extra sub-column select bits
@@ -24,7 +25,7 @@
 use recant_energy::{Reference, default_set, estimate};
 
 /// The η of `stage2-10MHz` the figures are taken at.
-pub const ETA: f64 = 0.9837;
+pub const ETA: f64 = 0.9836;
 
 /// A workload's counts (post-#731 PISA-T, the CLI scorecard's).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -163,11 +164,12 @@ mod tests {
             (c[0] - 0.112).abs() < 1e-3 && (c[1] - 0.131).abs() < 1e-3,
             "{c:?}"
         );
-        // and #730's 1 MHz word price 0.2055..0.2118 pJ: 8.29..30.4, 0.834..1.208
+        // and #730's 1 MHz word price 0.2055..0.2118 pJ: 8.25..30.35,
+        // 0.834..1.208 (8.29..30.41 at η 0.9837, before #743's η 0.9836)
         let w = [0.2055e-12, 0.2118e-12];
         let s = SHA256.m(Some(w), [0.0; 2]).unwrap();
         assert!(
-            (s[0] - 8.288).abs() < 0.01 && (s[1] - 30.41).abs() < 0.05,
+            (s[0] - 8.252).abs() < 0.01 && (s[1] - 30.35).abs() < 0.05,
             "{s:?}"
         );
         let c = CRC32.m(Some(w), [0.0; 2]).unwrap();

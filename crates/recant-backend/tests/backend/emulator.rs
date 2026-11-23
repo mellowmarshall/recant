@@ -264,9 +264,11 @@ fn tier2_generated_programs_agree_with_r_mir() {
 /// and `uncall` included.
 /// Never-taken deeply-nested block touching `w0..w20` so the weighted
 /// allocator keeps the 21 padding variables in registers and forces the
-/// generated program's variables into the spill frame (#624).
+/// generated program's variables into the spill frame (#624). Its loops'
+/// conditions are not literals: a loop on literals runs once and adds no
+/// weight (#743).
 fn pin_pad_resident() -> &'static str {
-    "if 0 then from 1 do from 1 do from 1 do a+=b+c+d+e+f+g+h+i+j+k+l+n+o+p+q+r+s+t+u+z loop skip until 1 loop skip until 1 loop skip until 1 else skip fi 0;\n"
+    "if 0 then from 1 == 1 do from 1 == 1 do from 1 == 1 do a+=b+c+d+e+f+g+h+i+j+k+l+n+o+p+q+r+s+t+u+z loop skip until 1 == 1 loop skip until 1 == 1 loop skip until 1 == 1 else skip fi 0;\n"
 }
 
 fn check_spilled_programs(step: usize, count: usize, min_runs: usize, min_moves: usize) {

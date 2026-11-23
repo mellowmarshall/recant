@@ -69,7 +69,10 @@ fn variables_past_28_live_in_the_frame() {
 /// end of the reach of `main`'s `ADDI r30, F`) and run as in R-MIR; one
 /// more is `TooManyVariables`.
 fn check_var_limit(n: usize) {
-    let pin = "if 0 then from 1 do v1+=v2+v3+v4+v5+v6+v7+v8+v9+v10+v11+v12+v13+v14+v15+v16+v17+v18+v19+v20 loop skip until 1 else skip fi 0";
+    // the dead loop pins v1..v20 resident by its loop weight; its conditions
+    // are not literals, so it counts as a loop that can come back (a literal
+    // one runs once and adds no weight, #743)
+    let pin = "if 0 then from 1 == 1 do v1+=v2+v3+v4+v5+v6+v7+v8+v9+v10+v11+v12+v13+v14+v15+v16+v17+v18+v19+v20 loop skip until 1 == 1 else skip fi 0";
     let body = format!("{pin}; v{} += v0 * v{}; v0 <=> v{}", n - 1, n - 2, n - 1);
     let m = module(&program(n, &body));
     let checked = wf::check(&m).expect("checked");

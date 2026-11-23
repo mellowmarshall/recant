@@ -728,7 +728,11 @@ mod tests {
         let tsv8 = &sc10.stack_rows[7].1;
         assert_eq!(tsv8.tiers, 8);
         assert!((tsv8.max_tier_skew_deg - 0.2016).abs() < 0.002);
-        assert!((tsv8.eta_3d - 0.9826).abs() < 0.0005);
+        assert!(
+            (tsv8.eta_3d - 0.9820).abs() < 0.0005,
+            "eta_3d {}",
+            tsv8.eta_3d
+        );
         assert!(tsv8.per_tier[7].voltage_gain > 0.99);
 
         // Baseline A 4-tier CMOS stack exceeds 100 W/cm^2 thermal ceiling.

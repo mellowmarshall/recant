@@ -154,9 +154,11 @@ impl<'a> ProcCode<'a> {
         if self.direct_cond(f, plan.negate).is_some() {
             return Ok(Vec::new());
         }
-        let x = match plan.negate {
-            true => Expr::Not(Box::new(f.cond.clone())),
-            false => f.cond.clone(),
+        let x = match (plan.negate, &f.cond) {
+            // `!k` of a literal is the literal `k == 0` (no code when 0, #743)
+            (true, Expr::Lit(k)) => Expr::Lit(u32::from(*k == 0)),
+            (true, c) => Expr::Not(Box::new(c.clone())),
+            (false, c) => c.clone(),
         };
         let vals = f.values.clone();
         let reg = move |v: Value| V::Var(vals.iter().position(|w| *w == v).unwrap_or(0));

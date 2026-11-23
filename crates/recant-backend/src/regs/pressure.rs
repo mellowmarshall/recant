@@ -22,10 +22,18 @@
 //! loaded (an `XORI r29` and an `EXCH`, 2 moves) and moved back once (2
 //! more), the variable used furthest ahead is moved out when the pool is
 //! full, a temporary that does not fit costs a slot round trip (4), and
-//! each move is weighted by the block's weight. Ties keep the larger k, and
-//! a k below [`MAX_RESIDENT`] is taken only when it saves at least
-//! 1/`CLEAR_WIN` of the moves, so a program whose estimate does not clearly
-//! improve keeps [`MAX_RESIDENT`] residents. The choice only moves
+//! each move is weighted by the block's weight. The fewest estimated moves
+//! win, and ties keep the larger k, so a program whose estimate does not
+//! improve keeps [`MAX_RESIDENT`] residents. No bar on the size of the gain
+//! (#741): a bar is a step in a module's cost, and recant-opt's candidates
+//! of one program whose estimates straddle it flip between layouts (lifted
+//! `q16::wrap_angle`'s candidates estimate 6–10%: a 1/16 or 1/32 bar sent
+//! the e-graph passes past their work budget, and a 1/8 bar kept
+//! `crc32::checksum`'s 9.5% at [`MAX_RESIDENT`]). Without one, a small
+//! change in the estimate moves the cost only a little, and the narrower
+//! layouts it picks do save moves (`crc32::checksum` at cap 43 on Baseline
+//! A's inputs: 19,278 → 16,234 memory steps; `q16::wrap_angle` on one
+//! input: 1,722 → 1,459). The choice only moves
 //! registers between the two roles: every layout it can pick is a
 //! [`super::Layout`] the backend and its certificates already handle, so it
 //! changes cost, never meaning.
@@ -39,15 +47,6 @@ use std::collections::HashMap;
 
 /// The moves of one load or one move-out (`XORI r29` and `EXCH`).
 const MOVE: u64 = 2;
-/// A narrower resident set is taken only when its estimate saves at least
-/// 1/`CLEAR_WIN` of the default's moves: the estimate does not see
-/// selection's choice of mode or the stop checks of a module with memory,
-/// so a small estimated gain may be none. (#737 made the stop matching
-/// polynomial in the pool, which #731's bar also guarded. A 1/16 bar would
-/// take `crc32::checksum`'s 9.5% estimate, 7.4% measured, but it also flips
-/// lifted `q16::wrap_angle`'s layout under recant-opt's candidates, 6–10%
-/// estimates, and the passes then spend past their e-graph work budget.)
-const CLEAR_WIN: u64 = 8;
 
 /// The temporaries a piece of code needs: in [`crate::select`]'s linear
 /// code ([`Mode::Keep`]), and in its uncomputing code (`Mode::Uncompute`,
@@ -237,7 +236,6 @@ pub(super) fn resident_count(m: &Module, ranked: &[usize], forced: usize) -> usi
     let lo = forced.max(widest).min(MAX_RESIDENT);
     let s = stretches(m);
     let mut best = (u64::MAX, MAX_RESIDENT);
-    let mut default = u64::MAX;
     for k in (lo..=MAX_RESIDENT).rev() {
         let mut resident = vec![false; m.vars.len()];
         for &i in &ranked[..k.min(ranked.len())] {
@@ -249,18 +247,9 @@ pub(super) fn resident_count(m: &Module, ranked: &[usize], forced: usize) -> usi
         let moves = s.iter().fold(0u64, |a, st| {
             a.saturating_add(stretch_moves(st, pool, &resident))
         });
-        if k == MAX_RESIDENT {
-            default = moves;
-        }
         if moves < best.0 {
             best = (moves, k);
         }
     }
-    // a narrower resident set must save at least 1/`CLEAR_WIN` of the moves
-    match u128::from(best.0) * u128::from(CLEAR_WIN)
-        <= u128::from(default) * u128::from(CLEAR_WIN - 1)
-    {
-        true => best.1,
-        false => MAX_RESIDENT,
-    }
+    best.1
 }

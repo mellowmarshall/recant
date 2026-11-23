@@ -92,20 +92,29 @@ pub fn decoder(p: &Point) -> Result<Option<E>, String> {
         64 => DEC6_64,
         _ => return Ok(None),
     };
-    let scale = stages(&spec) as f64 / stages(&dec::INDEX) as f64;
+    per_stage(&p.pick, p.q).map(|e| Some(e.times(stages(&spec) as f64)))
+}
+
+/// One decoder stage's energy per cycle at `pick` with wire `q`: #419's
+/// measured `dec5_31` (own: logic and copies; `lal2_front.tsv`) over its
+/// stages.
+pub fn per_stage(
+    pick: &crate::lal2_prefix::Pick,
+    q: crate::lal2_wire::Quantile,
+) -> Result<E, String> {
     let t = Table::parse(recant_energy::FRONT_TSV, "unit")?;
     let row = t.one(&[
         ("unit", dec::INDEX.unit),
-        ("clock_hz", &format!("{}", p.pick.hz)),
-        ("flavor", p.pick.flavor.lib()),
-        ("vdd_v", &format!("{:.2}", p.pick.vdd)),
-        ("wire", p.q.name()),
+        ("clock_hz", &format!("{}", pick.hz)),
+        ("flavor", pick.flavor.lib()),
+        ("vdd_v", &format!("{:.2}", pick.vdd)),
+        ("wire", q.name()),
         ("corner", "TT"),
         ("temp_c", "25"),
     ])?;
     let own = row.num("own_j")? + row.num("copies_j")?;
     let dlv = row.num("clocks_delivered_j")?;
-    Ok(Some(E { own, dlv }.times(scale)))
+    Ok(E { own, dlv }.times(1.0 / stages(&dec::INDEX) as f64))
 }
 
 /// A price at η and r: `own + (1 − η)·r·delivered`.

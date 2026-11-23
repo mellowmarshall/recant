@@ -63,6 +63,7 @@ mod lal2;
 mod lal2_chain;
 mod lal2_clampgen;
 mod lal2_exch;
+mod lal2_exch_hier;
 mod lal2_front;
 mod lal2_front_md;
 mod lal2_front_pins;

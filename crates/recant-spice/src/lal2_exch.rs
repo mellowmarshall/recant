@@ -429,8 +429,9 @@ pub fn chain(col: &Column, t: &Timing) -> Chain {
 
 /// The write selects' sources: each accessed row's (high from its switch
 /// tick of the wave before its swap to that of the swap, #20's windows)
-/// and [`OFF`], each with its complement.
-fn extras(t: &Timing) -> Vec<(String, Wave)> {
+/// and [`OFF`], each with its complement (shared with the bank of
+/// [`crate::lal2_exch_hier`]).
+pub fn extras(t: &Timing) -> Vec<(String, Wave)> {
     let mut v = Vec::new();
     let mut both = |name: String, windows: Vec<(f64, f64)>| {
         for invert in [false, true] {

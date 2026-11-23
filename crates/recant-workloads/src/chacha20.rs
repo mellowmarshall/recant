@@ -59,8 +59,8 @@ pub fn block_words(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> State {
     let init = initial_state(key, counter, nonce);
     let mut s = init;
     rounds(&mut s);
-    for (x, y) in s.iter_mut().zip(init) {
-        *x = x.wrapping_add(y);
+    for i in 0..16 {
+        s[i] = s[i].wrapping_add(init[i]);
     }
     s
 }

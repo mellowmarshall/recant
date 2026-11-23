@@ -146,9 +146,10 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // bar, 38,366 before #743 lays out and weighs its one-iteration marks as
     // run once);
     // `sha256::compress` lifts whole (#722) and runs on the 1 + 2 padded
-    // blocks of Baseline A's two messages, 3 x 2,489 R-MIR and 3 x 14,661
+    // blocks of Baseline A's two messages, 3 x 2,489 R-MIR and 3 x 10,775
     // PISA-T steps (#726; 3 x 18,660 before #731's resident count, 3 x
-    // 15,781 before #737's wider pool): whole-entry coverage 3/12
+    // 15,781 before #737's wider pool, 3 x 14,661 before #751's
+    // disjoint-bit `|` split): whole-entry coverage 3/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(
@@ -156,7 +157,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("| sha256 | `sha256::compress` | lifted (fixed arrays) | 3 + 56 | 3 | 7467 (3600/3576/288/3/0) | 43983 (16368/15780/11832/3/0) | 0 |"),
+        md.contains("| sha256 | `sha256::compress` | lifted (fixed arrays) | 3 + 56 | 3 | 7467 (3600/3576/288/3/0) | 32325 (10752/10164/11406/3/0) | 0 |"),
         "{md}"
     );
     // compress's PISA-T against the whole `sha256` row reads as an upper
@@ -353,12 +354,8 @@ fn with_the_solver_scorecard_opt_shows_only_proved_figures() {
     for func in [
         "crc32::update_byte",
         "crc32::step",
-        "sha256::schedule_step",
         "q16::wrap_angle",
         "wavelet::d4_step1_int",
-        "fir::round_sat_q15",
-        "iir::round_sat_q14",
-        "pid::round_sat",
         "sha256::round",
         "poly1305::carry",
     ] {
@@ -374,6 +371,29 @@ fn with_the_solver_scorecard_opt_shows_only_proved_figures() {
         let opt = pisa_steps(cert);
         println!("{func}: PISA-T {lifted} -> {opt}");
         assert!(opt < lifted, "{func}: PISA-T {lifted} -> {opt}");
+    }
+    // since #751 the backend splits a disjoint-bit `|` itself:
+    // `schedule_step`'s optimized program has fewer R-MIR steps (16 -> 12)
+    // and the same 28 PISA-T steps, and the backend alone gives the three
+    // `round_sat`s the PISA-T figure `--opt` gave them before (164, 164,
+    // 146), so the optimizer keeps nothing there
+    let k = kernel_json(&json, "sha256::schedule_step");
+    assert!(
+        k.contains("\"opt\":{\"proof\":\"proved\",\"rlimit\":"),
+        "{k}"
+    );
+    let cert = &k[k.find("\"certified\":{").expect("certified")..];
+    assert_eq!((pisa_steps(k), pisa_steps(cert)), (28, 28), "{k}");
+    assert!(
+        k.contains("\"rmir\":{\"steps\":16,") && cert.contains("\"rmir\":{\"steps\":12,"),
+        "{k}"
+    );
+    for func in ["fir::round_sat_q15", "iir::round_sat_q14", "pid::round_sat"] {
+        let k = kernel_json(&json, func);
+        assert!(
+            k.contains("\"opt\":{\"proof\":\"unchanged\","),
+            "{func}: {k}"
+        );
     }
     for func in ["sha256::round", "poly1305::carry"] {
         assert!(

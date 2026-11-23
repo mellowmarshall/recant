@@ -189,3 +189,39 @@ pub(super) fn match_bool_and_lt<'a>(a: &'a Expr, b: &'a Expr) -> Option<BoolAndL
         .or_else(|| as_xor1(a, b))
         .or_else(|| as_xor1(b, a))
 }
+
+/// A conservative mask of the bits that can be 1 in `e`: for every value of
+/// every variable, `eval(e) & !possible_bits(e) == 0`.
+///
+/// Invariant (#751): `recant_smt::backend_terms_bits::possible_bits` of
+/// `backend_terms::expr(e)` is a subset of `possible_bits(e)`, so a pair
+/// this mask proves disjoint the structural check also proves disjoint
+/// (and normalizes its `|` to `^`). The `*` rule is weaker than the term
+/// side for that reason: `u32::MAX * z` scales into a sum there.
+pub(super) fn possible_bits(e: &Expr) -> u32 {
+    match e {
+        Expr::Lit(k) => *k,
+        Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => 1,
+        Expr::Shift(_, _, k) if *k >= 32 => 0,
+        Expr::Shift(ShiftOp::Left, a, k) => possible_bits(a) << *k,
+        Expr::Shift(ShiftOp::Right, a, k) => possible_bits(a) >> *k,
+        Expr::Bin(BinOp::And, a, b) => possible_bits(a) & possible_bits(b),
+        Expr::Bin(BinOp::Or | BinOp::Xor, a, b) => possible_bits(a) | possible_bits(b),
+        Expr::Bin(BinOp::Mul, a, b) => {
+            let (ma, mb) = (possible_bits(a), possible_bits(b));
+            if ma <= 1 {
+                mb
+            } else if mb <= 1 {
+                ma
+            } else {
+                u32::MAX
+            }
+        }
+        Expr::Val(_) | Expr::Bin(BinOp::Add | BinOp::Sub, ..) => u32::MAX,
+    }
+}
+
+/// Can no bit be 1 in both `a` and `b`? Then `a | b == a ^ b`.
+pub(super) fn disjoint_or(a: &Expr, b: &Expr) -> bool {
+    possible_bits(a) & possible_bits(b) == 0
+}

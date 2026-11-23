@@ -21,6 +21,7 @@
 //! | `x ^= y`, `x ^= k` | `xor`; `xori` (k < 2^16), else `xorhi` (k >> 16) then `xori` (k & 0xffff) |
 //! | `x ^= a ^ b` | the two parts in turn |
 //! | `x ^= y & z`, `y \| z`, `y < z` | `andx`, `orx`, `sltux` |
+//! | `x ^= a \| b` (no bit can be 1 in both, `patterns::disjoint_or`) | as `x ^= a ^ b`: the two parts in turn |
 //! | `x ^= y << k`, `y >> k` | `sllx`, `srlx` (k < 32; nothing for k ≥ 32) |
 //! | `x ^= !y` | `not` (y <ᵤ 1, with a temporary w) |
 //! | `x ^= a == b` | `u := a ^ b`, then as `!u` |
@@ -76,8 +77,8 @@ use crate::op::{Op, inverse};
 use crate::regs::{Home, Layout};
 use crate::spill::V;
 use patterns::{
-    BoolAndLt, imm, is_bool, is_neg_bool, match_bool_and_lt, match_bool_mul, match_const_offset,
-    match_eq_zero, match_select, strip_xor_zero, unwrap_bool_cond,
+    BoolAndLt, disjoint_or, imm, is_bool, is_neg_bool, match_bool_and_lt, match_bool_mul,
+    match_const_offset, match_eq_zero, match_select, strip_xor_zero, unwrap_bool_cond,
 };
 use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
 
@@ -442,6 +443,10 @@ impl<'a> Sel<'a> {
                 }
                 None => self.with2(a, b, |s, ra, rb| s.push(Op::Andx(d, ra, rb))),
             },
+            Expr::Bin(BinOp::Or, a, b) if disjoint_or(a, b) => {
+                self.xor_into(d, a);
+                self.xor_into(d, b);
+            }
             Expr::Bin(op @ (BinOp::Or | BinOp::Lt), a, b) => {
                 let op = *op;
                 self.with2(a, b, |s, ra, rb| {

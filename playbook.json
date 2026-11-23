@@ -1,4 +1,17 @@
 {
+  "ci": {
+    "parallel": 2,
+    "select": "python3 scripts/ship/ci_select.py",
+    "full": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "rust-toolchain.toml",
+      ".cargo/config.toml"
+    ],
+    "always": [
+      "playbook"
+    ]
+  },
   "contracts": {
     "size": {
       "command": "python3 scripts/lint/size.py"

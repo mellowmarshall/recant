@@ -1,0 +1,230 @@
+"""Unit tests for scripts/ship/ci_select.py (#750)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_select  # noqa: E402
+
+
+REPO_ROOT = str(Path(__file__).resolve().parents[2])
+
+
+class CiSelectPureTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.manifests = {
+            "crates/leaf": '[package]\nname = "leaf"\n',
+            "crates/mid": (
+                '[package]\nname = "mid"\n'
+                '[[bin]]\nname = "tool"\npath = "src/bin/tool.rs"\n'
+                '[dependencies]\nleaf = { path = "../leaf" }\n'
+            ),
+            "crates/top": (
+                '[package]\nname = "top"\n'
+                '[dev-dependencies]\nmid = { path = "../mid" }\n'
+            ),
+            "crates/parent": '[package]\nname = "parent"\n',
+            "crates/parent/nested": (
+                '[package]\nname = "nested"\n'
+                '[[bin]]\nname = "fw"\npath = "src/main.rs"\n'
+            ),
+            "crates/solo": '[package]\nname = "solo"\n',
+            "crates/recant-cli": '[package]\nname = "recant-cli"\n',
+            "crates/recant-smt": '[package]\nname = "recant-smt"\n',
+            "crates/recant-spice": '[package]\nname = "recant-spice"\n',
+            "crates/recant-baseline": '[package]\nname = "recant-baseline"\n',
+        }
+        self.rs_sources = {
+            "crates/leaf/src/lib.rs": "#[test]\nfn t1() {}\n",
+            "crates/mid/src/lib.rs": '#[test]\n#[ignore = "tier2"]\nfn tier2_m() {}\n',
+            "crates/top/tests/z.rs": '#[test]\n#[ignore = "needs Z3: x"]\nfn z() {}\n',
+            "crates/parent/tests/p.rs": '#[test]\n#[ignore = "tier2"]\nfn tier2_p() {}\n',
+            "crates/parent/nested/src/main.rs": "#[test]\nfn fw() {}\n",
+            "crates/solo/src/lib.rs": "#[test]\nfn s() {}\n",
+            "crates/recant-cli/tests/c.rs": (
+                '#[test]\n#[ignore = "tier2"]\nfn tier2_c() {}\n'
+                '#[test]\n#[ignore = "needs Z3"]\nfn z_c() {}\n'
+            ),
+            "crates/recant-smt/tests/s.rs": '#[test]\n#[ignore = "needs Z3"]\nfn z_s() {}\n',
+            "crates/recant-spice/src/lib.rs": "#[test]\nfn sp() {}\n",
+            "crates/recant-baseline/tests/b.rs": '#[test]\n#[ignore = "tier2"]\nfn tier2_b() {}\n',
+        }
+
+    def test_empty_diff_selects_nothing(self) -> None:
+        sel = ci_select.select_paths([], self.manifests, self.rs_sources)
+        self.assertEqual(sel["suites"], [])
+        self.assertFalse(sel["full"])
+
+    def test_root_pins_trigger_full(self) -> None:
+        for pin in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"):
+            sel = ci_select.select_paths([pin], self.manifests, self.rs_sources)
+            self.assertTrue(sel["full"], pin)
+            self.assertEqual(sel["suites"], ["tier1", "tier2", "tier3"], pin)
+
+    def test_markdown_everywhere_selects_nothing(self) -> None:
+        md_files = [
+            "README.md",
+            "spec/isa/README.md",
+            "scripts/ship/tiers.md",
+            "crates/solo/README.md",
+            "crates/top/docs/notes.md",
+        ]
+        sel = ci_select.select_paths(md_files, self.manifests, self.rs_sources)
+        self.assertEqual(sel["suites"], [])
+        self.assertFalse(sel["full"])
+
+    def test_playbook_only_files_select_nothing(self) -> None:
+        paths = [
+            "playbook.json",
+            "fleet-shape.json",
+            ".tree-guard.conf",
+            "scripts/lint/size.py",
+            "scripts/generate/all.sh",
+            "config/contracts/optimization-budgets.json",
+        ]
+        sel = ci_select.select_paths(paths, self.manifests, self.rs_sources)
+        self.assertEqual(sel["suites"], [])
+        self.assertFalse(sel["full"])
+
+    def test_scripts_routing(self) -> None:
+        fleet = ci_select.select_paths(
+            ["scripts/fleet/env_reads.py"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(fleet["suites"], ["tier1"])
+        self.assertFalse(fleet["full"])
+
+        ship = ci_select.select_paths(
+            ["scripts/ship/ci_select.py"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(ship["suites"], ["tier1", "tier2", "tier3"])
+        self.assertFalse(ship["full"])
+
+        smt = ci_select.select_paths(
+            ["scripts/smt/z3.pin"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(smt["suites"], ["tier3"])
+        self.assertFalse(smt["full"])
+
+    def test_reverse_dep_closure_and_isolated_crate(self) -> None:
+        solo = ci_select.select_paths(
+            ["crates/solo/src/lib.rs"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(solo["suites"], ["tier1"])
+        self.assertFalse(solo["full"])
+
+        leaf = ci_select.select_paths(
+            ["crates/leaf/src/lib.rs"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(leaf["suites"], ["tier1", "tier2", "tier3"])
+        self.assertFalse(leaf["full"])
+
+        # Editing crates/mid/Cargo.toml is NOT a root pin (full: false)
+        mid_toml = ci_select.select_paths(
+            ["crates/mid/Cargo.toml"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(mid_toml["suites"], ["tier1", "tier2", "tier3"])
+        self.assertFalse(mid_toml["full"])
+
+    def test_bin_path_ignored_and_nested_manifest_propagates_to_parent(self) -> None:
+        nested = ci_select.select_paths(
+            ["crates/parent/nested/src/main.rs"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(nested["suites"], ["tier1", "tier2"])
+        self.assertFalse(nested["full"])
+
+        rev_deps, _, _ = ci_select.build_graph(self.manifests, self.rs_sources)
+        self.assertIn("crates/parent", rev_deps["crates/parent/nested"])
+        self.assertEqual(rev_deps["crates/solo"], set())
+
+    def test_deleted_or_unowned_crate_path_fails_closed(self) -> None:
+        for path in ("crates/deleted/src/lib.rs", "crates/orphan.rs"):
+            sel = ci_select.select_paths([path], self.manifests, self.rs_sources)
+            self.assertEqual(sel["suites"], ["tier1", "tier2", "tier3"], path)
+            self.assertFalse(sel["full"], path)
+
+    def test_workspace_dep_fails_closed(self) -> None:
+        manifests = dict(self.manifests)
+        manifests["crates/solo"] = (
+            '[package]\nname = "solo"\n[dependencies]\nserde = { workspace = true }\n'
+        )
+        sel = ci_select.select_paths(
+            ["crates/solo/src/lib.rs"], manifests, self.rs_sources
+        )
+        self.assertEqual(sel["suites"], ["tier1", "tier2", "tier3"])
+        self.assertFalse(sel["full"])
+
+    def test_unknown_top_level_path_fails_closed(self) -> None:
+        sel = ci_select.select_paths(["mystery/data.bin"], self.manifests, self.rs_sources)
+        self.assertEqual(sel["suites"], ["tier1", "tier2", "tier3"])
+        self.assertFalse(sel["full"])
+
+
+class CiSelectRepoTests(unittest.TestCase):
+    def test_self_diff_against_head_is_empty(self) -> None:
+        sel = ci_select.select_from_repo(REPO_ROOT, "HEAD")
+        self.assertEqual(sel["suites"], [])
+        self.assertFalse(sel["full"])
+
+    def test_cli_prints_single_valid_json_line_and_ignores_dirty_files(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            def git(*args: str) -> None:
+                subprocess.run(
+                    ["git", "-C", td, *args],
+                    check=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test")
+            crate_dir = Path(td) / "crates" / "demo" / "src"
+            crate_dir.mkdir(parents=True)
+            (Path(td) / "crates" / "demo" / "Cargo.toml").write_text(
+                '[package]\nname = "demo"\n', encoding="utf-8"
+            )
+            (crate_dir / "lib.rs").write_text("#[test]\nfn a() {}\n", encoding="utf-8")
+            (Path(td) / "README.md").write_text("# Demo\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-q", "-m", "init")
+            base_sha = subprocess.check_output(
+                ["git", "-C", td, "rev-parse", "HEAD"], text=True
+            ).strip()
+
+            # Uncommitted changes must NOT pollute a HEAD..HEAD selection.
+            (Path(td) / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+            (crate_dir / "lib.rs").write_text("#[test]\nfn b() {}\n", encoding="utf-8")
+
+            env = dict(os.environ)
+            env["PLAYBOOK_BASE"] = base_sha
+            proc = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve().parent / "ci_select.py"), "--root", td],
+                env=env,
+                check=True,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            lines = proc.stdout.strip().splitlines()
+            self.assertEqual(len(lines), 1)
+            sel = json.loads(lines[0])
+            self.assertEqual(sel["suites"], [])
+            self.assertFalse(sel["full"])
+
+            # Commit crate edit and verify committed selection picks tier1 only.
+            git("add", "crates/demo/src/lib.rs")
+            git("commit", "-q", "-m", "edit demo")
+            sel2 = ci_select.select_from_repo(td, base_sha)
+            self.assertEqual(sel2["suites"], ["tier1"])
+            self.assertFalse(sel2["full"])
+
+
+if __name__ == "__main__":
+    unittest.main()

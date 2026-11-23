@@ -28,6 +28,7 @@ mod lifted_opt_mem;
 mod opt;
 mod profile;
 mod scorecard;
+mod ship_select;
 mod support;
 mod tier_targets;
 mod tiers;

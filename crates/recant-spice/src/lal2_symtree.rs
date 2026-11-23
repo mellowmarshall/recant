@@ -27,6 +27,14 @@
 //! both wires of an input rest at 0, so a stage of these gates reading an
 //! input with no value would join its clock to ground through `p`, `q` and
 //! `u`: [`check_inputs`] refuses such a chain.
+//!
+//! **Temperature tradeoff (`125 °C`).** At `TT 25 °C` (`10 MHz SRAM 0.70 V`),
+//! `SymTree` cuts slice energy by `15.6%` (`G = 73.35` vs `71.98` plain) and
+//! `C_T` by `11.5%` while improving `used()` at every corner (`TT 25 °C`,
+//! `SS −40 °C`, `FF 125 °C`, `SS 125 °C`). At `125 °C`, where `10 MHz` 7 nm
+//! FinFET cells are leakage-limited, `SymTree` draws `+24–27%` more net energy
+//! than plain because its full-TG hold tree, `x ≠ y` cross-charging, and
+//! direct-to-ground clamps expose `~30.5%` more unstacked `V_ds = Vdd` OFF FETs.
 
 use crate::clocks;
 use crate::lal2;

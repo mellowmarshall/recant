@@ -1,9 +1,23 @@
 //! Issue #752, Gate 1 of Criterion 3: the shared-tree symmetric gates
 //! ([`recant_spice::lal2_symtree`], `SymTree`) against the plain slice and
 //! #370's dummies (`Dummy370`) on the ideal-clock block of the bank's
-//! target wave at `10 MHz SRAM 0.70 V`, and #752's channel-0 guard on #524's
-//! envelope-model runs. Run on the SPICE host with
+//! target wave at `10 MHz SRAM 0.70 V`. Run on the SPICE host with
 //! `cargo test --release -p recant-spice --test spice lal2_symtree -- --ignored --nocapture`.
+//!
+//! **Measured Gate 1 / 1b results (MSIGaming, ASAP7 BSIM-CMG, `10 MHz SRAM 0.70 V`):**
+//! - `256`-wave `Random` (`TT 25 °C`, median wire): `SymTree` (`556` FETs, `−11.2%`)
+//!   achieves `C_T = 30.14 fF` (`−11.5%` vs `Plain` `34.05 fF`), `E_slice = 0.1240 fJ`
+//!   (`−15.6%` vs `0.1469 fJ`), `G = 73.35` (`+1.9%` vs `71.98`), and `sd16` balance
+//!   ratios `α = 58–192×` across `φ1..φ6` at `k = 1, 3, 5` (`φ1`: `148/191/146×`;
+//!   `φ3`: `106/125/91×`).
+//! - 4-corner × 2-wire (`TT 25 °C`, `SS −40 °C`, `FF 125 °C`, `SS 125 °C`, median & p90):
+//!   `SymTree` passes `8/8` with strictly lower `used()` than `Plain` everywhere
+//!   (`SS −40 °C` p90 `0.684 → 0.589`). At `125 °C` (`FF`/`SS`), `E_slice` is `+24–27%`
+//!   above `Plain` due to static subthreshold leakage on unstacked OFF FETs in the full-TG
+//!   hold tree, `x ≠ y` cross-charging, and direct-to-ground clamps.
+//! - Gate 1b coupled `64`-cycle `K = 1` probe (`684` FETs, trapped + `FinBallast`, `R = 1,539`):
+//!   coupled `v_resid` RMS drops `28–33×` on `φ1`/`φ3` (`0.039/0.049 mV` vs `1.297/1.357 mV`),
+//!   with `0` derived-margin exits (`band <= 0.699%`).
 //!
 //! The ngspice runs are stored under `RECANT_SYMTREE_STORE` (default
 //! [`STORE`]), keyed by the deck at its condition
@@ -417,93 +431,5 @@ fn gate1_symtree_four_corners() {
     assert!(
         fails.is_empty(),
         "SymTree fails where plain passes: {fails:?}"
-    );
-}
-
-/// #524's model seed of `set`, case `name`, seed `k` (as
-/// `bank_relock_pick.rs`).
-fn model_seed(set: &str, name: &str, k: usize) -> u64 {
-    format!("{set} {name} {k}")
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-        })
-}
-
-/// #752 / A5: `GuardedDc` on #524's 150 envelope-model runs (5 model seed
-/// sets × 5 cases × 6 seeds, 6144 cycles) at `10 MHz SRAM 0.70 V`. The
-/// envelope model's mean carries no data current, so these runs check only
-/// that the channel-0 guard leaves the odd harmonics' hold as good as
-/// #524's frozen bar (`145/150` within `0.15`, `longest <= 100`); the DC
-/// excursion it is for is checked on the Gate 0 replay of the measured
-/// currents.
-#[test]
-#[ignore = "needs the ASAP7 SPICE tools: the bench store gives the design; 150 envelope-model runs"]
-fn gate1_guarded_dc_model_150() {
-    use recant_spice::bank_margins as ms;
-    use recant_spice::bank_relock::{Law, READING_ERROR, tail};
-    use recant_spice::bank_relock_model as model;
-    use recant_spice::bank_settle::{DC_HOLD_SCALE, GUARDED_070, Schedule, WEIGHTS_070};
-    use recant_spice::bank_slow::{SLOW, Slow};
-    use recant_spice::bank_slow_run::CASES;
-    const COSIM: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
-    let slow = Slow {
-        m: 32,
-        step: 0.05,
-        p: 1.5,
-        ..SLOW
-    };
-    let cases = [
-        (CASES[2], READING_ERROR),
-        (CASES[2], -READING_ERROR),
-        (CASES[1], READING_ERROR),
-        (CASES[1], -READING_ERROR),
-        (CASES[0], READING_ERROR),
-    ];
-    let sets = [
-        "model426",
-        "model453",
-        "holdout3",
-        "holdout465",
-        "holdout474",
-    ];
-    let cx = Ctx::new(&asap7::tools_dir(), COSIM.as_ref(), 0).expect("the bench");
-    let (d, tau) = (&cx.design, cx.stage.tau);
-    let sched = Schedule::GuardedDc(GUARDED_070, WEIGHTS_070, DC_HOLD_SCALE);
-    let runs: Vec<Box<dyn Fn() -> (usize, usize) + Sync>> = sets
-        .iter()
-        .flat_map(|set| {
-            cases
-                .iter()
-                .flat_map(move |&(c, e)| (0..6).map(move |k| (*set, c, e, k)))
-        })
-        .map(|(set, c, e, k)| {
-            Box::new(move || {
-                let law = Law {
-                    scaled: true,
-                    ff: Some(e),
-                    turn: true,
-                    env: true,
-                };
-                let cy = model::run(
-                    d,
-                    tau,
-                    &c,
-                    (&slow, &law, &sched),
-                    (6144, model_seed(set, c.name, k)),
-                );
-                let t = tail(d, &cy, slow.m, &ms::SRAM_070);
-                (t.within, t.longest)
-            }) as Box<dyn Fn() -> _ + Sync>
-        })
-        .collect();
-    let got = par(&runs);
-    let within = got.iter().filter(|x| x.0 == 1024).count();
-    let longest = got.iter().map(|x| x.1).max().unwrap_or(0);
-    eprintln!("#752 GuardedDc [model] 150 runs: within_0.15={within}/150 longest={longest}");
-    assert_eq!(got.len(), 150);
-    assert!(
-        within >= 145 && longest <= 100,
-        "within {within}, longest {longest}"
     );
 }

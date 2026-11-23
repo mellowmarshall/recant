@@ -139,22 +139,28 @@ pub fn markdown(runs: &[(Point, Result<Figures, String>)]) -> String {
             }
         }
     }
-    s += &format!("\nGroups of `worst used`: {}.\n", GROUPS.join(", "));
+    s += &format!(
+        "\nGroups of `worst used`: {}.\nNote: negative `ideal sources EXCH / MXOR` values reflect capacitive coupling back into ideal select/periphery sources and are excluded from headline figures.\n",
+        GROUPS.join(", ")
+    );
     s
 }
 
 /// The per-case EXCH and MXOR lines and the word's price of each point
 /// with figures.
 pub fn details(runs: &[(Point, Result<Figures, String>)]) -> Result<String, String> {
-    let mut s = String::new();
+    let mut s = String::from(
+        "UNCALIBRATED (gate open; word EXCH prices apply 10 MHz bank η = 0.9768..0.9884 and 0.9837 to all points, including 1 MHz; standing EXCH-RAM hold cost is reported separately).\n",
+    );
     for (p, r) in runs {
         let Ok(f) = r else { continue };
         let cases: Vec<String> = f.exch.iter().map(|e| e_aj(*e)).collect();
         let reads: Vec<String> = f.mxor.iter().map(|e| e_aj(*e)).collect();
-        let (e, [lo, mid, hi]) = word(p, f)?;
+        let (e, [lo, mid_lo, hi]) = word(p, f)?;
+        let mid_hi = price(e, ETAS[1], R_CT[1]);
         let m = f.margins;
         s += &format!(
-            "- {}: EXCH 0→1, 1→0, 0→0, 1→1 = {} aJ; MXOR = {} aJ; tracks (mV) accessed {:.1}, victims {:.1}, rbl {:.1}, wbi {:.1}, wbo {:.1}; rule (mV) worst {:.1}; word EXCH {} fJ own / {} fJ dlv, price {:.3}..{:.3} pJ ({:.3} at η 0.9837), {:.4}..{:.4} of the memory class {:.1}..{:.1} pJ{}\n",
+            "- {}: EXCH 0→1, 1→0, 0→0, 1→1 = {} aJ; MXOR = {} aJ; tracks (mV) accessed {:.1}, victims {:.1}, rbl {:.1}, wbi {:.1}, wbo {:.1}; rule (mV) worst {:.1}; word EXCH {} fJ own / {} fJ dlv, price {:.3}..{:.3} pJ ({:.3}..{:.3} at η 0.9837), {:.4}..{:.4} of the memory class {:.1}..{:.1} pJ{}\n",
             p.label(),
             cases.join(", "),
             reads.join(", "),
@@ -168,7 +174,8 @@ pub fn details(runs: &[(Point, Result<Figures, String>)]) -> Result<String, Stri
             format_args!("{:.2}", e.dlv * 1e15),
             lo * 1e12,
             hi * 1e12,
-            mid * 1e12,
+            mid_lo * 1e12,
+            mid_hi * 1e12,
             lo / MEMORY_CLASS[1],
             hi / MEMORY_CLASS[0],
             MEMORY_CLASS[0] * 1e12,

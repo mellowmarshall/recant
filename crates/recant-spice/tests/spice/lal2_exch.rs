@@ -289,6 +289,32 @@ fn exch_column_real_runs() {
         if let (Some(w), true) = (want, real_cap == REAL_CAP) {
             assert_eq!(got, Some(w), "{}: {f:?}", p.label());
         }
+        if p.label() == "N31/1MHz/median/x4" && real_cap == REAL_CAP {
+            let f = f.as_ref().expect("functional point figures");
+            let ex = f.exch_mean();
+            let mx = f.mxor_mean();
+            assert!(
+                (ex.own - 3.764e-15).abs() < 0.05e-15 && (ex.dlv - 38.81e-15).abs() < 0.5e-15,
+                "functional EXCH energy shifted: {ex:?}"
+            );
+            assert!(
+                (mx.own - 2.370e-15).abs() < 0.05e-15 && (mx.dlv - 19.05e-15).abs() < 0.3e-15,
+                "functional MXOR energy shifted: {mx:?}"
+            );
+            assert!(
+                (f.ring.own - 0.1135e-15).abs() < 0.005e-15
+                    && (f.ring.dlv - 3.764e-15).abs() < 0.05e-15,
+                "functional ring hold shifted: {:?}",
+                f.ring
+            );
+            let (_, [lo, mid, hi]) = rep::word(p, f).unwrap();
+            assert!(
+                (lo - 0.183e-12).abs() < 0.005e-12
+                    && (mid - 0.206e-12).abs() < 0.005e-12
+                    && (hi - 0.248e-12).abs() < 0.005e-12,
+                "functional word price shifted: {lo:e} {mid:e} {hi:e}"
+            );
+        }
     }
     let (_, bad) = ngspice::audit();
     assert!(bad.is_empty(), "{bad:?}");

@@ -87,14 +87,22 @@
 //!   EXCH cases cost the same within 1.5% (0→1, 1→0, 0→0, 1→1): the line
 //!   charge, not the data, sets the price. EXCH grows faster than `N`:
 //!   own 6.72 → 24.8 fJ (31 → 64 rows, 1 MHz, minimum drivers).
-//! - **A 32-bit word's EXCH** (32 columns and `dec5_31` over 2 cycles, at
-//!   η 0.9768–0.9884 and r 3.457–3.731): 0.183–0.248 pJ at the functional
-//!   point, 0.0036–0.0144 of the `[I]` memory class (17.3–50.6 pJ). With
-//!   it in place of the class, at `stage2-10MHz`'s η 0.9837 and its other
-//!   figures (UNCALIBRATED: no 10 MHz point holds, so this mixes picks),
-//!   `M` on `sha256::compress` goes from 0.53–0.63 to 7.7–26.8 and on
-//!   `crc32::checksum` from 0.11–0.13 to 0.83–1.22 (its `[I]` control
-//!   class, 0.69–0.77 of E_CMOS, then dominates).
+//! - **A 32-bit word's EXCH** (32 columns and `dec5_31` over 2 cycles):
+//!   0.183–0.248 pJ over η 0.9768–0.9884 and r 3.457–3.731 at the
+//!   functional point (0.0036–0.0144 of the `[I]` memory class, 17.3–50.6
+//!   pJ), and 0.206–0.212 pJ at `stage2-10MHz`'s single η 0.9837.
+//!   Replacing only the per-access `[I]` memory class with that
+//!   η 0.9837 word price (using each workload's Baseline A `E_CMOS`, 15.98
+//!   pJ for `sha256` and 19.13 pJ for `crc32`, and `stage2-10MHz`'s other
+//!   figures — **UNCALIBRATED, gate open**: no 10 MHz EXCH-RAM point
+//!   works, so this mixes picks, and **standing EXCH-RAM hold energy is
+//!   not charged**) moves `M` on `sha256::compress` (post-#731 15,192
+//!   memory steps) from 0.81–0.99 to 8.3–30.4 and on `crc32::checksum`
+//!   (19,278 memory steps) from 0.11–0.13 to 0.83–1.21 (its `[I]` control
+//!   class, 0.69–0.77 of E_CMOS, then dominates). Charging the measured
+//!   hold cost (0.149 / 4.07 fJ per bit-cycle, ≈0.38 fJ at η 0.9837) over
+//!   a live EXCH-RAM footprint reduces `M` substantially unless idle banks
+//!   are stopped.
 
 use crate::clocks::Timing;
 use crate::lal2_chain::{Chain, Kind, Load, Op, Signal, Wave};

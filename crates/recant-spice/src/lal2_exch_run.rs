@@ -259,8 +259,9 @@ pub struct Figures {
     pub exch: Vec<E>,
     /// Each MXOR above hold, [`x::MXORS`] order.
     pub mxor: Vec<E>,
-    /// The column (bit lines with their arms, switches' gates, drivers and
-    /// sense stage) per hold cycle.
+    /// The column (bit lines with their arms, line drivers and sense stage;
+    /// switch gates are driven by ideal sources counted in `ideal`) per hold
+    /// cycle.
     pub idle: E,
     /// Per real ring per hold cycle.
     pub ring: E,

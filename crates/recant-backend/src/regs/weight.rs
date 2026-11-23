@@ -11,6 +11,12 @@
 //!   structured region rules (`recant_mir::regions`): entering a `Region::Loop`
 //!   head via its entry label (`labels[0]`) increments `d`, and exiting a
 //!   `Region::Loop` tail via its exit label (`labels[0]`) decrements `d`.
+//!   A loop whose exit condition or entry assertion is a nonzero literal
+//!   (e.g. the lifter's one-iteration mark `from k == 0 do k += 1 loop skip
+//!   until 1` and its inverse, #743) runs its body once and never completes
+//!   a return to its top, so it adds no depth: its blocks weigh what the
+//!   code around it weighs (as `recant_mir::cost::graph` reads a literal
+//!   fork as one-way).
 //! - A block at loop depth `d` contributes weight
 //!   `LOOP_BASE^min(d, MAX_DEPTH)` (saturating arithmetic, clamped to
 //!   `MAX_WEIGHT`).
@@ -32,7 +38,7 @@ use crate::{Target, callees};
 use recant_mir::ir::{Expr, FlagOp, Instr, Label, Link, Module, Proc, Region, Value};
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Exponential weight per loop nesting level.
 const LOOP_BASE: u64 = 16;
@@ -45,7 +51,16 @@ fn depth_weight(depth: u32) -> u64 {
     LOOP_BASE.saturating_pow(depth.min(MAX_DEPTH))
 }
 
-/// Loop nesting depth of every block in `p`, walked from its `begin` block.
+/// Whether `cond` is a nonzero literal: as a loop's exit condition it
+/// always leaves the loop, and as its top's entry assertion it makes every
+/// return to the top assert falsely. Either way the body runs once.
+pub(crate) fn single_trip(cond: &Expr) -> bool {
+    matches!(cond, Expr::Lit(v) if *v != 0)
+}
+
+/// Loop nesting depth of every block in `p`, walked from its `begin` block:
+/// the loops around it (each named by its back label), less the loops whose
+/// exit is [`single_trip`].
 fn block_depths(p: &Proc) -> Vec<u32> {
     let n = p.blocks.len();
     if n == 0 {
@@ -62,41 +77,62 @@ fn block_depths(p: &Proc) -> Vec<u32> {
         .iter()
         .position(|b| matches!(b.head, Link::Ends(_)))
         .unwrap_or(0);
-    let mut depths: Vec<Option<u32>> = vec![None; n];
-    let mut work: Vec<(usize, Option<Label>, u32)> = vec![(begin, None, 0)];
-    while let Some((b, via, arrival)) = work.pop() {
-        let blk = &p.blocks[b];
-        let inner = match (&blk.head, via) {
-            (Link::Fork(f), Some(l)) if f.region == Region::Loop && l == f.labels[0] => {
-                arrival.saturating_add(1)
-            }
-            _ => arrival,
-        };
-        if depths[b].is_some() {
+    // the top a back label returns to asserts a nonzero literal: coming
+    // back always asserts falsely (the inverse of a single-trip exit)
+    let top_asserts_once = |back: Label| {
+        heads.get(&back).is_some_and(|&t| {
+            matches!(&p.blocks[t].head, Link::Fork(g) if g.labels[1] == back && single_trip(&g.cond))
+        })
+    };
+    let mut loops: Vec<Option<Vec<Label>>> = vec![None; n];
+    let mut once: HashSet<Label> = HashSet::new();
+    let mut work: Vec<(usize, Option<Label>, Vec<Label>)> = vec![(begin, None, Vec::new())];
+    while let Some((b, via, mut inner)) = work.pop() {
+        if loops[b].is_some() {
             continue;
         }
-        depths[b] = Some(inner);
-        let mut push = |l: Label, d: u32| {
+        let blk = &p.blocks[b];
+        if let (Link::Fork(f), Some(l)) = (&blk.head, via)
+            && f.region == Region::Loop
+            && l == f.labels[0]
+        {
+            inner.push(f.labels[1]);
+        }
+        let mut push = |l: Label, around: Vec<Label>| {
             if let Some(&next) = heads.get(&l) {
-                work.push((next, Some(l), d));
+                work.push((next, Some(l), around));
             }
         };
         match &blk.tail {
             Link::Ends(_) => {}
-            Link::Jump(l, _) => push(*l, inner),
+            Link::Jump(l, _) => push(*l, inner.clone()),
             Link::Fork(f) => match f.region {
                 Region::If => {
-                    push(f.labels[0], inner);
-                    push(f.labels[1], inner);
+                    push(f.labels[0], inner.clone());
+                    push(f.labels[1], inner.clone());
                 }
                 Region::Loop => {
-                    push(f.labels[0], inner.saturating_sub(1));
-                    push(f.labels[1], inner);
+                    if let Some(&back) = inner.last()
+                        && (single_trip(&f.cond) || top_asserts_once(back))
+                    {
+                        once.insert(back);
+                    }
+                    let mut outer = inner.clone();
+                    outer.pop();
+                    push(f.labels[0], outer);
+                    push(f.labels[1], inner.clone());
                 }
             },
         }
+        loops[b] = Some(inner);
     }
-    depths.into_iter().map(|d| d.unwrap_or(0)).collect()
+    loops
+        .into_iter()
+        .map(|around| {
+            let around = around.unwrap_or_default();
+            around.iter().filter(|l| !once.contains(l)).count() as u32
+        })
+        .collect()
 }
 
 /// Reachable targets from `Target::Main`, each with its code and block loop

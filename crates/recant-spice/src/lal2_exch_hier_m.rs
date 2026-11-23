@@ -1,8 +1,10 @@
 //! The post-#737 same-clock-pick `M` of a measured hierarchical EXCH-RAM
 //! bank (issue #740), with unstopped banks and with **live-sub-column
 //! stopping** (#301). The model is #736's ([`crate::lal2_exch_m`]):
-//! `stage2-10MHz` at η 0.9837 on a workload's PISA-T counts, the `[I]`
-//! memory class replaced by the measured full-hierarchy word EXCH
+//! `stage2-10MHz` at `ETAS[1]` and `R_CT` (`0.9836` / `3.450..3.731`
+//! since #743; `0.9837` / `3.457..3.731` in #740's snapshot below) on a
+//! workload's PISA-T counts, the `[I]` memory class replaced by the
+//! measured full-hierarchy word EXCH
 //! ([`crate::lal2_exch_hier_report::word`]), and a standing bank's hold
 //! charged every cycle. **UNCALIBRATED, gate open** (#23).
 //!
@@ -13,7 +15,7 @@
 //! **A sub-column** ([`SubColumn`]) is the stop domain: one `N`-word
 //! sub-column, 32 bits wide (its rings and its local line stages). Its
 //! clocked price per cycle is the measured ring hold times `N` plus its
-//! share of the bank's local lines, at η 0.9837. #301's 10 MHz SRAM
+//! share of the bank's local lines, at `ETAS[1]`. #301's 10 MHz SRAM
 //! 0.70 V TT 25 °C row (`recant_energy::RESTART_TSV`) gives the rest,
 //! each scaled from #301's 8-stage domain:
 //! - stopped residual and restart energy: #301's `stopped_j` and
@@ -154,9 +156,9 @@ pub struct SubColumn {
     pub words: usize,
     /// The bank's words (its sub-columns' words).
     pub bank_words: usize,
-    /// Clocked price per cycle at η 0.9837 (low r, high r).
+    /// Clocked price per cycle at `ETAS[1]` (low r, high r).
     pub clocked: [f64; 2],
-    /// One bank's global lines per cycle at η 0.9837 (low r, high r).
+    /// One bank's global lines per cycle at `ETAS[1]` (low r, high r).
     pub global: [f64; 2],
     /// Own energy per cycle, clocked.
     pub own: f64,

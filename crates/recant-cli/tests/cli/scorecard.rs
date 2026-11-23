@@ -140,18 +140,17 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
-    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 38,366 PISA-T
-    // steps (41,438 before #741's resident count drops its 1/8 bar);
-    // `sha256::compress`
-    // lifts whole (#722) and runs on the 1 + 2 padded blocks of Baseline A's
-    // two messages, 3 x 2,489 R-MIR and 3 x 14,661 PISA-T steps (#726; 3 x
-    // 18,660 before #731's resident count, 3 x 15,781 before #737's wider
-    // pool):
-    // whole-entry coverage 3/12
+    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 36,980 PISA-T
+    // steps (41,438 before #741's resident count drops its 1/8 bar, 38,366
+    // before #743 lays out and weighs its one-iteration marks as run once);
+    // `sha256::compress` lifts whole (#722) and runs on the 1 + 2 padded
+    // blocks of Baseline A's two messages, 3 x 2,489 R-MIR and 3 x 14,661
+    // PISA-T steps (#726; 3 x 18,660 before #731's resident count, 3 x
+    // 15,781 before #737's wider pool): whole-entry coverage 3/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(
-        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 3352 (1412/1410/104/426/0) | 38366 (9852/9850/16234/2430/0) | 0 |"),
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 3352 (1412/1410/104/426/0) | 36980 (9852/9850/15788/1490/0) | 0 |"),
         "{md}"
     );
     assert!(

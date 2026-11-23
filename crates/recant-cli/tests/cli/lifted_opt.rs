@@ -517,14 +517,17 @@ fn lifted_tier_runs_under_the_contract() {
     }
     let rest: Vec<&Row> = rows.iter().filter(|r| !near(r)).collect();
     let count = |name: &str| rest.iter().filter(|r| r.proof.name() == name).count();
-    // the 3 refused (`isqrt_newton`) hold a loop lifted in place, which the
-    // `lift` certificate cannot state (since #656, #672 and #669 folded pure
-    // expressions, return-only ancillas and constant-arm selects, more kernels
-    // come out of the lifter already optimal); fletcher16_byte's `% 255` lifted
-    // as a reciprocal (#366) leaves the optimizer nothing
+    // the 4 refused (`isqrt_newton` x 3, `fix16_div`) hold a loop lifted in
+    // place, which the `lift` certificate cannot state: they run as lifted
+    // (`fix16_div` has had a candidate since #743 changed the backend's
+    // residency weights, which recant-opt's cost reads through its layout;
+    // since #656, #672 and #669 folded pure expressions, return-only ancillas
+    // and constant-arm selects, more kernels come out of the lifter already
+    // optimal); fletcher16_byte's `% 255` lifted as a reciprocal (#366) leaves
+    // the optimizer nothing
     assert_eq!(
         (count("proved"), count("unchanged"), count("refused")),
-        (15, 59, 3)
+        (15, 58, 4)
     );
     let fall: Vec<&&Row> = rest.iter().filter(|r| r.after < r.before).collect();
     assert_eq!(fall.len(), 15);

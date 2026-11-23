@@ -85,9 +85,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_nested_loops_match_native",
         &[
-            (Emu, 88_000),
+            (Emu, 51_000),
             (Interp, 93_000),
-            (Compile, 14_000),
+            (Compile, 7_900),
             (Lift, 450),
             (LiftIr, 32_000),
         ],

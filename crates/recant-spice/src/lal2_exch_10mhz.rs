@@ -56,24 +56,28 @@
 //! - **A 32-bit word's EXCH** (**UNCALIBRATED, gate open**; one local
 //!   sub-column: 32 columns and its 3→8 or 4→16 decoder over 2 cycles,
 //!   excluding global bit lines, sub-column muxing, and upper-level
-//!   sub-column select/decode for multi-sub-column banks), η 0.9837 over
-//!   r 3.457–3.731: **0.066–0.068 pJ** at N8 median 4-fin (0.081–0.083
-//!   pJ p90), 0.074–0.077 (0.083–0.086) with 8 fins, 0.187–0.192 at N16
-//!   median 4-fin, 0.179–0.185 (0.216–0.222) at N16 8-fin; over η
-//!   0.9768–0.9884, 0.057–0.082 pJ at N8 median 4-fin. The memory class
-//!   `[I]` is 17.3–50.6 pJ.
-//! - **Standing hold** (**UNCALIBRATED, gate open**, η 0.9837 over r
-//!   3.457–3.731). A held bit with its column's share costs 0.414–0.440
-//!   fJ per cycle at N8 median 4-fin (0.607–0.643 p90), 0.391–0.417 at
-//!   N16 median 4-fin, 0.430–0.457 (0.621–0.657) at N16 8-fin; almost
-//!   all of it is the ring's clocks' delivered energy times `(1 − η)·r`.
+//!   sub-column select/decode for multi-sub-column banks), in this #736
+//!   snapshot at η 0.9837 over r 3.457–3.731 (#743 moved `stage2-10MHz`
+//!   to `ETAS[1]` = 0.9836 and `R_CT[0]` = 3.450): **0.066–0.068 pJ** at
+//!   N8 median 4-fin (0.081–0.083 pJ p90), 0.074–0.077 (0.083–0.086) with
+//!   8 fins, 0.187–0.192 at N16 median 4-fin, 0.179–0.185 (0.216–0.222)
+//!   at N16 8-fin; over η 0.9768–0.9884, 0.057–0.082 pJ at N8 median
+//!   4-fin. The memory class `[I]` is 17.3–50.6 pJ.
+//! - **Standing hold** (**UNCALIBRATED, gate open**, #736 snapshot at η
+//!   0.9837 over r 3.457–3.731; #743 moved `stage2-10MHz` to 0.9836 /
+//!   3.450). A held bit with its column's share costs 0.414–0.440 fJ per
+//!   cycle at N8 median 4-fin (0.607–0.643 p90), 0.391–0.417 at N16
+//!   median 4-fin, 0.430–0.457 (0.621–0.657) at N16 8-fin; almost all of
+//!   it is the ring's clocks' delivered energy times `(1 − η)·r`.
 //!
 //! **Same-clock-pick `M`** ([`crate::lal2_exch_m`], **UNCALIBRATED, gate
-//! open**, η 0.9837, the memory class replaced by the N8 median 4-fin
-//! single-sub-column word EXCH; a bank of `w` words held every cycle of
-//! the run, unstopped; global bit lines, sub-column muxing, and the 1–6
-//! extra address bits of sub-column select/decode for 2/8/48 eight-word
-//! sub-columns are not charged):
+//! open**, #736 snapshot at η 0.9837 / r 3.457–3.731 — #743 moved
+//! `stage2-10MHz` to `ETAS[1]` = 0.9836 and `R_CT[0]` = 3.450; the
+//! memory class replaced by the N8 median 4-fin single-sub-column word
+//! EXCH; a bank of `w` words held every cycle of the run, unstopped;
+//! global bit lines, sub-column muxing, and the 1–6 extra address bits
+//! of sub-column select/decode for 2/8/48 eight-word sub-columns are
+//! not charged):
 //!
 //! | workload | CMOS-priced memory | access only | 16 words | 64 words | 384 words | M = 1 at |
 //! |---|---|---|---|---|---|---|

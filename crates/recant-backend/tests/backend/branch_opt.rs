@@ -262,3 +262,107 @@ fn sizes_recount_falls_back_to_whole_when_polarity_changes_emission_order() {
         assert_eq!(recounted.len(), whole);
     }
 }
+
+/// The lifter's one-iteration mark `from k == 0 do k += 1 loop skip until 1`
+/// (`recant_lift::rules::mark`) and the inverse it emits in a Bennett
+/// uncompute half, `from 1 do k -= 1 loop skip until k == 0` (#743): the
+/// return part, whose back edge never completes, is laid out out-of-line,
+/// so the exit label falls through and the literal computes nothing (`!1`
+/// is 0), while a false assertion still stops the run.
+#[test]
+fn single_trip_mark_exits_fall_through_and_keep_the_entry_assertion() {
+    let cases = [
+        (
+            "mark",
+            "from k == 0 do k += 1 loop skip until 1",
+            [0, 0],
+            [1, 5],
+            [1, 0],
+            [2, 5],
+        ),
+        (
+            "inverse",
+            "from 1 do k -= 1 loop skip until k == 0",
+            [1, 0],
+            [0, 5],
+            [2, 0],
+            [1, 5],
+        ),
+    ];
+    for (label, mark, start, end, bad_fwd, bad_bwd) in cases {
+        let (_, c) = build(&format!("k y\nprocedure main\n  {mark};\n  y += 5\n"), 0);
+        assert!(
+            !c.asm.contains("XORI") && !c.asm.contains("SLTUX"),
+            "{label}: the literal must compute nothing:\n{}",
+            c.asm
+        );
+        // Strip labels as `has_instr` does: with the return part deferred out
+        // of line, the exit falls through without a BRA/CBRA pair, leaving
+        // exactly four branch/come-from instructions (CBNZ, BNZ, CBRA, BRA),
+        // and the post-loop `ADDI r2, 5` precedes the deferred return block.
+        let branches: Vec<&str> = c
+            .asm
+            .lines()
+            .filter_map(|l| {
+                let body = l.split_once(':').map_or(l, |(_, rest)| rest).trim_start();
+                let op = body.split_whitespace().next()?;
+                matches!(op, "BNZ" | "CBNZ" | "BRA" | "CBRA").then_some(op)
+            })
+            .collect();
+        assert_eq!(
+            branches,
+            ["CBNZ", "BNZ", "CBRA", "BRA"],
+            "{label}: exit must fall through with only 4 branch ops:\n{}",
+            c.asm
+        );
+        let after_loop = c
+            .asm
+            .lines()
+            .position(|l| l.contains("ADDI r2, 5"))
+            .expect("y += 5");
+        let deferred_ret = c
+            .asm
+            .lines()
+            .position(|l| {
+                l.split_once(':')
+                    .map_or(l, |(_, rest)| rest)
+                    .trim_start()
+                    .starts_with("CBRA")
+            })
+            .expect("deferred return CBRA");
+        assert!(
+            after_loop < deferred_ret,
+            "{label}: exit block (line {after_loop}) must precede deferred return (line {deferred_ret}):\n{}",
+            c.asm
+        );
+        assert_all_cond_steps_empty(&c, label);
+        assert_eq!(
+            c.run(c.load(&start, Dir::Forward), 1000),
+            Outcome::Done(end.to_vec())
+        );
+        assert_eq!(
+            c.run(c.load(&end, Dir::Backward), 1000),
+            Outcome::Done(start.to_vec())
+        );
+        // Forward from bad state: mark fails at loop top; inverse takes the
+        // out-of-line return part and fails at `from 1`.
+        assert!(
+            matches!(
+                c.run(c.load(&bad_fwd, Dir::Forward), 1000),
+                Outcome::Assert(_)
+            ),
+            "{label}: a false forward assertion must stop:\n{}",
+            c.asm
+        );
+        // Backward from bad end state: mark takes the out-of-line return part
+        // in reverse and fails at `until 1`; inverse fails at `until k == 0`.
+        assert!(
+            matches!(
+                c.run(c.load(&bad_bwd, Dir::Backward), 1000),
+                Outcome::Assert(_)
+            ),
+            "{label}: a false backward assertion must stop:\n{}",
+            c.asm
+        );
+    }
+}

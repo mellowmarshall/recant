@@ -5,11 +5,12 @@
 //! The blocks are laid out from the `begin` block in R-MIR order, except that
 //! canonical lowered `if` diamonds defer one arm out-of-line to the end of
 //! the procedure (`then` when `!prefers_negate`, `else` when `prefers_negate`,
-//! #692) so the other arm falls through at both the fork and the join. A
-//! label whose landing block comes right after its jumping block falls
-//! through: it has no instruction. Every other label is a branch at the
-//! jump (`BNZ` or `BRA`, asm label `P_sL`) and a come-from at the landing
-//! (`CBNZ` or `CBRA`, asm label `P_tL`), which share the offset.
+//! #692) so the other arm falls through at both the fork and the join, and a
+//! loop that runs once defers its return part so its exit falls through
+//! (`once_return`, #743). A label whose landing block comes right after its
+//! jumping block falls through: it has no instruction. Every other label is a
+//! branch at the jump (`BNZ` or `BRA`, asm label `P_sL`) and a come-from at
+//! the landing (`CBNZ` or `CBRA`, asm label `P_tL`), which share the offset.
 //!
 //! - **A conditional jump** `c -> L1 L2` computes `X` into the condition
 //!   register (or tests a resident variable's register directly in a
@@ -162,8 +163,9 @@ pub(crate) fn prefers_negate(e: &Expr) -> bool {
 /// `if` diamonds (forward or inverted) defer one arm out-of-line to the end of
 /// the procedure (`then` when `!prefers_negate`, so `else` falls through with
 /// `negate = false`; `else` when `prefers_negate`, so `then` falls through
-/// with `negate = true`, #692). The call sites of a target are numbered in
-/// this order ([`Target::site`]).
+/// with `negate = true`, #692), and a single-trip loop's return part is
+/// deferred out-of-line (`once_return`, #743). The call sites of a target
+/// are numbered in this order ([`Target::site`]).
 pub fn emission_order(p: &Proc) -> Vec<usize> {
     let begin = p
         .blocks
@@ -200,6 +202,11 @@ fn order_slice<'a>(
     while i < slice.len() {
         let b_idx = slice[i];
         out.push(b_idx);
+        if let Some(r_end) = once_return(blocks, slice, i, out) {
+            deferred.push_back(&slice[i + 1..=r_end]);
+            i = r_end + 1;
+            continue;
+        }
         if let Link::Fork(f) = &blocks[b_idx].tail
             && f.region == Region::If
             && i + 1 < slice.len()
@@ -267,6 +274,35 @@ fn order_slice<'a>(
         }
         i += 1;
     }
+}
+
+/// When `slice[i]` ends with the exit of a single-trip loop (its exit
+/// condition, or its top's entry assertion, is a nonzero literal: the back
+/// edge never completes, as in the lifter's one-iteration mark and its
+/// inverse, #743), the position in `slice` of the last block of the
+/// loop's return part, which starts at `slice[i + 1]` and ends with the
+/// jump back to the top (a top already laid out in `out`). Deferring that
+/// part out-of-line lets the exit label fall through.
+fn once_return(blocks: &[Arc<Block>], slice: &[usize], i: usize, out: &[usize]) -> Option<usize> {
+    let Link::Fork(f) = &blocks[slice[i]].tail else {
+        return None;
+    };
+    if f.region != Region::Loop
+        || !matches!(blocks[*slice.get(i + 1)?].head, Link::Jump(l, _) if l == f.labels[1])
+    {
+        return None;
+    }
+    let top = |back: Label| {
+        out.iter().find_map(|&k| match &blocks[k].head {
+            Link::Fork(g) if g.region == Region::Loop && g.labels[1] == back => Some(g),
+            _ => None,
+        })
+    };
+    let (r_end, g) = (i + 1..slice.len()).find_map(|k| match blocks[slice[k]].tail {
+        Link::Jump(back, _) => top(back).map(|g| (k, g)),
+        _ => None,
+    })?;
+    (crate::regs::single_trip(&f.cond) || crate::regs::single_trip(&g.cond)).then_some(r_end)
 }
 
 impl<'a> ProcCode<'a> {

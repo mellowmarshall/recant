@@ -421,7 +421,8 @@ fn exch_column_real_runs() {
 
 /// The functional 10 MHz points' energies (#736), aJ per bit: EXCH,
 /// ring hold and held bit with column share (own, delivered each), and
-/// the word EXCH price at η 0.9837 (low r, high r), pJ.
+/// the word EXCH price at `ETAS[1]` (`0.9836` since #743; `0.9837` in
+/// #736; low r, high r), pJ.
 type Pin = (&'static str, [f64; 6], [f64; 2]);
 
 const PINS: [Pin; 7] = [
@@ -433,12 +434,12 @@ const PINS: [Pin; 7] = [
     (
         "N8/10MHz/p90/x4",
         [1365.4, 17245.1, 148.7, 7263.9, 163.3, 7879.8],
-        [0.081, 0.083],
+        [0.081, 0.084],
     ),
     (
         "N8/10MHz/median/x8",
         [1002.2, 21031.1, 77.6, 5473.3, 102.5, 6231.6],
-        [0.074, 0.077],
+        [0.074, 0.078],
     ),
     (
         "N8/10MHz/p90/x8",
@@ -458,7 +459,7 @@ const PINS: [Pin; 7] = [
     (
         "N16/10MHz/p90/x8",
         [4077.0, 40795.3, 143.5, 7474.6, 163.9, 8106.5],
-        [0.216, 0.222],
+        [0.216, 0.223],
     ),
 ];
 
@@ -495,13 +496,13 @@ fn pin_10mhz(p: &xr::Point, f: &xr::Figures, pin: &Pin) {
     for (wl, access, banks) in [
         (
             SHA256,
-            [8.86, 39.60],
-            [[6.62, 16.33], [3.76, 5.91], [0.97, 1.12]],
+            [8.82, 39.47],
+            [[6.59, 16.28], [3.74, 5.89], [0.97, 1.12]],
         ),
         (
             CRC32,
             [0.87, 1.28],
-            [[0.77, 1.08], [0.57, 0.74], [0.21, 0.24]],
+            [[0.76, 1.08], [0.57, 0.74], [0.21, 0.24]],
         ),
     ] {
         let m = wl.m(Some(word), [0.0; 2]).unwrap();

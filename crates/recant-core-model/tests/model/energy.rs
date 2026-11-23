@@ -43,7 +43,7 @@ fn the_ledger_parts_add_up_from_events_prices_and_bits() {
     // (1 − η)·r·delivered, r 3.4546..3.6667 (the #18 bank), as numbers
     let h = p.hold_at(0.985);
     assert!(
-        eq2(h, (3.411380179107777e-16, 3.6208178559338545e-16)),
+        eq2(h, (3.406631798439575e-16, 3.6208178559338545e-16)),
         "{h:?}"
     );
     let named = examples();

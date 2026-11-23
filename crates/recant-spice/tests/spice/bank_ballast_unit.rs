@@ -103,8 +103,9 @@ pub(crate) fn body() -> String {
 #[test]
 fn the_recorded_trace_keeps_every_rail_at_c_ref() {
     let steps = bb::trace();
-    // #18's main trace, gcd(12, 18): 1340 steps of four classes
-    assert_eq!(steps.len(), 1340);
+    // #18's main trace, gcd(12, 18): 1304 steps of four classes (1340 before
+    // #743 lays out the one-iteration marks run once)
+    assert_eq!(steps.len(), 1304);
     for c in ["forward", "uncompute", "memory", "control"] {
         assert!(steps.contains(&c), "{c}");
     }

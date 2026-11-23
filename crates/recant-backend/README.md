@@ -152,15 +152,16 @@ structural check. In short:
   a loop that runs once (its exit condition or its top's entry assertion
   a nonzero literal, as in recant-lift's one-iteration mark and its
   inverse) defers its return part, whose back edge never completes, so
-  its exit label falls through (#743). A
-  label whose landing block comes right after its jumping block falls
-  through and has no instruction; every other label is a branch (`BNZ` or
-  `BRA`) and a come-from (`CBRA` or `CBNZ`) that share the offset.
+  its exit label falls through (#743). A label whose landing block comes
+  right after its jumping block falls through and has no instruction;
+  every other label is a branch (`BNZ` or `BRA`) and a come-from (`CBRA`
+  or `CBNZ`) that share the offset.
 - A conditional jump (`if` entry condition, loop exit condition) computes
   `X` (the condition, or its negation when the true label falls through;
   the negation of a literal `k` is the literal `k == 0`, so `!1` is no
-  code, #743) into the condition register and branches with `BNZ`. Both landings clear
-  the register with the inverse of `X`'s code. In a words-only module
+  code, #743) into the condition register and branches with `BNZ`. Both
+  landings clear the register with the inverse of `X`'s code. In a
+  words-only module
   (neither data memory nor park/burn flags), when `X` is equivalent in
   nonzero-ness to a single resident store variable (`v`, `!!v`, `!(v == 0)`,
   `!(0 == v)`, or negated `!v`, `v == 0`, `0 == v`), the branch and its

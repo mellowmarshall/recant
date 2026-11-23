@@ -27,15 +27,15 @@ use crate::lal2_exch_report::{self as rep, DECODE_CYCLES, ETAS, R_CT, WORD_BITS,
 use crate::lal2_front_report::E;
 use crate::lal2_wire::Quantile;
 
-/// #736's single-sub-column word EXCH at η 0.9837 (low r, high r), pJ:
+/// #736's single-sub-column word EXCH at `ETAS[1]` (low r, high r), pJ:
 /// N8 with 4-fin drivers, median and p90 wires (the pins of
 /// `tests/spice/lal2_exch.rs`).
 pub const SINGLE: [(Quantile, [f64; 2]); 2] = [
     (Quantile::Median, [0.066, 0.068]),
-    (Quantile::P90, [0.081, 0.083]),
+    (Quantile::P90, [0.081, 0.084]),
 ];
 
-/// #736's single-sub-column word EXCH at η 0.9837 (low r, high r) with
+/// #736's single-sub-column word EXCH at `ETAS[1]` (low r, high r) with
 /// this bank's accounting ([`crate::lal2_exch_hier_run::access`]: the
 /// hold reference from cycles no uncompute reaches): 32 columns' mean
 /// EXCH of the run `r` of `p` (#736's N8 point) and its 3→8 decoder over
@@ -74,8 +74,8 @@ pub fn decoders(p: &Point) -> Result<[E; 2], String> {
 
 /// A word's EXCH at `p` from `f`: the energies (32 slices, the local and
 /// the upper decoder over 2 cycles), and the price's range over
-/// [`ETAS`] and [`R_CT`] (lowest; η 0.9837 with low r; η 0.9837 with high
-/// r; highest).
+/// [`ETAS`] and [`R_CT`] (lowest; `ETAS[1]` with low r; `ETAS[1]` with
+/// high r; highest).
 pub fn word(p: &Point, f: &Figures) -> Result<([E; 3], [f64; 4]), String> {
     let slices = f.exch_mean().times(WORD_BITS as f64);
     let [l, u] = decoders(p)?.map(|d| d.times(DECODE_CYCLES));
@@ -152,8 +152,9 @@ pub fn details(
     runs: &[(Point, Result<Figures, String>)],
     singles: &[(Quantile, [f64; 2])],
 ) -> Result<String, String> {
-    let mut s = String::from(
-        "UNCALIBRATED (gate open): η 0.9768..0.9884 (0.9837) and r 3.457..3.731 of the #18 bank.\n",
+    let mut s = format!(
+        "UNCALIBRATED (gate open): η {}..{} ({}) and r {}..{} of the #18 bank.\n",
+        ETAS[0], ETAS[2], ETAS[1], R_CT[0], R_CT[1]
     );
     for (p, r) in runs {
         let Ok(f) = r else { continue };
@@ -174,7 +175,7 @@ pub fn details(
         let ([sl, l, u], [lo, mid_lo, mid_hi, hi]) = word(p, f)?;
         let single = SINGLE.iter().find(|y| y.0 == p.q).map_or([0.0; 2], |y| y.1);
         s += &format!(
-            "  - full-hierarchy word EXCH: slices {:.2} / {:.2} fJ, local decoder {:.2} / {:.2} fJ, upper decoder {:.2} / {:.2} fJ (own / dlv); price {:.3}..{:.3} pJ ({:.3}..{:.3} at η 0.9837), {:.2}..{:.2}× #736's single sub-column {:.3}..{:.3} pJ\n",
+            "  - full-hierarchy word EXCH: slices {:.2} / {:.2} fJ, local decoder {:.2} / {:.2} fJ, upper decoder {:.2} / {:.2} fJ (own / dlv); price {:.3}..{:.3} pJ ({:.3}..{:.3} at η {}), {:.2}..{:.2}× #736's single sub-column {:.3}..{:.3} pJ\n",
             sl.own * 1e15,
             sl.dlv * 1e15,
             l.own * 1e15,
@@ -185,6 +186,7 @@ pub fn details(
             hi * 1e12,
             mid_lo * 1e12,
             mid_hi * 1e12,
+            ETAS[1],
             mid_lo * 1e12 / single[0],
             mid_hi * 1e12 / single[1],
             single[0],
@@ -202,7 +204,8 @@ pub fn details(
         if f.functional {
             let hold = [0, 1].map(|i| price(f.hold_bit(&p.bank), ETAS[1], R_CT[i]));
             s += &format!(
-                "  - held bit with bank share at η 0.9837: {:.1}..{:.1} aJ per cycle\n",
+                "  - held bit with bank share at η {}: {:.1}..{:.1} aJ per cycle\n",
+                ETAS[1],
                 hold[0] * 1e18,
                 hold[1] * 1e18
             );

@@ -25,8 +25,8 @@ use crate::lal2_exch_run::{Figures, GROUPS, Point};
 use crate::lal2_front_report::E;
 
 /// The η range of the #18 bank at 10 MHz (main runs) and the
-/// `stage2-10MHz` value.
-pub const ETAS: [f64; 3] = [0.9768, 0.9837, 0.9884];
+/// `stage2-10MHz` value (0.9836 since #743; 0.9837 in #730/#736/#740).
+pub const ETAS: [f64; 3] = [0.9768, 0.9836, 0.9884];
 
 /// The #18 bank's C_T·V² per delivered energy (bank-20pF), low and high.
 pub const R_CT: [f64; 2] = [3.457, 3.731];
@@ -190,8 +190,9 @@ pub fn markdown(runs: &[(Point, Result<Figures, String>)]) -> String {
 /// The per-case EXCH and MXOR lines and the word's price of each point
 /// with figures.
 pub fn details(runs: &[(Point, Result<Figures, String>)]) -> Result<String, String> {
-    let mut s = String::from(
-        "UNCALIBRATED (gate open; word EXCH prices apply 10 MHz bank η = 0.9768..0.9884 and 0.9837 to all points, including 1 MHz; standing EXCH-RAM hold cost is reported separately).\n",
+    let mut s = format!(
+        "UNCALIBRATED (gate open; word EXCH prices apply 10 MHz bank η = {}..{} and {} to all points, including 1 MHz; standing EXCH-RAM hold cost is reported separately).\n",
+        ETAS[0], ETAS[2], ETAS[1]
     );
     for (p, r) in runs {
         let Ok(f) = r else { continue };
@@ -201,7 +202,7 @@ pub fn details(runs: &[(Point, Result<Figures, String>)]) -> Result<String, Stri
         let mid_hi = price(e, ETAS[1], R_CT[1]);
         let m = f.margins;
         s += &format!(
-            "- {}: EXCH 0→1, 1→0, 0→0, 1→1 = {} aJ; MXOR = {} aJ; tracks (mV) accessed {:.1}, victims {:.1}, rbl {:.1}, wbi {:.1}, wbo {:.1}; rule (mV) worst {:.1}; word EXCH {} fJ own / {} fJ dlv, price {:.3}..{:.3} pJ ({:.3}..{:.3} at η 0.9837), {:.4}..{:.4} of the memory class {:.1}..{:.1} pJ{}\n",
+            "- {}: EXCH 0→1, 1→0, 0→0, 1→1 = {} aJ; MXOR = {} aJ; tracks (mV) accessed {:.1}, victims {:.1}, rbl {:.1}, wbi {:.1}, wbo {:.1}; rule (mV) worst {:.1}; word EXCH {} fJ own / {} fJ dlv, price {:.3}..{:.3} pJ ({:.3}..{:.3} at η {}), {:.4}..{:.4} of the memory class {:.1}..{:.1} pJ{}\n",
             p.label(),
             cases.join(", "),
             reads.join(", "),
@@ -217,6 +218,7 @@ pub fn details(runs: &[(Point, Result<Figures, String>)]) -> Result<String, Stri
             hi * 1e12,
             mid_lo * 1e12,
             mid_hi * 1e12,
+            ETAS[1],
             lo / MEMORY_CLASS[1],
             hi / MEMORY_CLASS[0],
             MEMORY_CLASS[0] * 1e12,
@@ -230,7 +232,8 @@ pub fn details(runs: &[(Point, Result<Figures, String>)]) -> Result<String, Stri
         if f.functional && p.pick.hz == 10e6 {
             let hold = [0, 1].map(|i| price(f.hold_bit(p.col.rows), ETAS[1], R_CT[i]));
             s += &format!(
-                "  - held bit with column share at η 0.9837: {:.1}..{:.1} aJ per cycle\n",
+                "  - held bit with column share at η {}: {:.1}..{:.1} aJ per cycle\n",
+                ETAS[1],
                 hold[0] * 1e18,
                 hold[1] * 1e18
             );

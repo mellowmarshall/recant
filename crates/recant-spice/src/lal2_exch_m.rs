@@ -24,8 +24,9 @@
 
 use recant_energy::{Reference, default_set, estimate};
 
-/// The η of `stage2-10MHz` the figures are taken at.
-pub const ETA: f64 = 0.9836;
+/// The η of `stage2-10MHz` the figures are taken at (shared with
+/// [`crate::lal2_exch_report::ETAS`]).
+pub const ETA: f64 = crate::lal2_exch_report::ETAS[1];
 
 /// A workload's counts (post-#731 PISA-T, the CLI scorecard's).
 #[derive(Debug, Clone, Copy, PartialEq)]

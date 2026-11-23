@@ -69,7 +69,8 @@
 //!   all of it is the ring's clocks' delivered energy times `(1 − η)·r`.
 //!
 //! **Same-clock-pick `M`** ([`crate::lal2_exch_m`], **UNCALIBRATED, gate
-//! open**, η 0.9837, the memory class replaced by the N8 median 4-fin
+//! open**, #736 snapshot at η 0.9837 — #743 moved `stage2-10MHz` to
+//! `ETAS[1]` = 0.9836; the memory class replaced by the N8 median 4-fin
 //! single-sub-column word EXCH; a bank of `w` words held every cycle of
 //! the run, unstopped; global bit lines, sub-column muxing, and the 1–6
 //! extra address bits of sub-column select/decode for 2/8/48 eight-word

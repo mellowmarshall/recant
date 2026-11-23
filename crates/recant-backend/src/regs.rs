@@ -47,6 +47,7 @@
 
 mod pressure;
 mod weight;
+pub(crate) use weight::single_trip;
 
 use crate::Error;
 use recant_emu::isa::Reg;

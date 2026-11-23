@@ -278,6 +278,8 @@ fn single_trip_mark_exits_fall_through_and_keep_the_entry_assertion() {
             [0, 0],
             [1, 5],
             [1, 0],
+            [2, 5],
+            "BNZ",
         ),
         (
             "inverse",
@@ -285,13 +287,30 @@ fn single_trip_mark_exits_fall_through_and_keep_the_entry_assertion() {
             [1, 0],
             [0, 5],
             [2, 0],
+            [1, 5],
+            "CBNZ",
         ),
     ];
-    for (label, mark, start, end, bad) in cases {
+    for (label, mark, start, end, bad_fwd, bad_bwd, absent_branch) in cases {
         let (_, c) = build(&format!("k y\nprocedure main\n  {mark};\n  y += 5\n"), 0);
         assert!(
             !c.asm.contains("XORI") && !c.asm.contains("SLTUX"),
             "{label}: the literal must compute nothing:\n{}",
+            c.asm
+        );
+        // The exit falls through: the fallthrough edge emits no branch/come-from,
+        // so the literal-condition side has no BNZ (mark) or CBNZ (inverse).
+        let branches: Vec<&str> = c
+            .asm
+            .lines()
+            .filter(|l| {
+                let op = l.split_whitespace().next().unwrap_or("");
+                matches!(op, "BNZ" | "CBNZ" | "BRA" | "CBRA")
+            })
+            .collect();
+        assert!(
+            !branches.iter().any(|l| l.starts_with(absent_branch)),
+            "{label}: exit should fall through without {absent_branch}:\n{}",
             c.asm
         );
         assert_all_cond_steps_empty(&c, label);
@@ -303,10 +322,24 @@ fn single_trip_mark_exits_fall_through_and_keep_the_entry_assertion() {
             c.run(c.load(&end, Dir::Backward), 1000),
             Outcome::Done(start.to_vec())
         );
-        // `k != 0` at the mark's top, or `k != 1` at its inverse's
+        // Forward from bad state: mark fails at loop top; inverse takes the
+        // out-of-line return part and fails at `from 1`.
         assert!(
-            matches!(c.run(c.load(&bad, Dir::Forward), 1000), Outcome::Assert(_)),
-            "{label}: a false assertion must stop:\n{}",
+            matches!(
+                c.run(c.load(&bad_fwd, Dir::Forward), 1000),
+                Outcome::Assert(_)
+            ),
+            "{label}: a false forward assertion must stop:\n{}",
+            c.asm
+        );
+        // Backward from bad end state: mark takes the out-of-line return part
+        // in reverse and fails at `until 1`; inverse fails at `until k == 0`.
+        assert!(
+            matches!(
+                c.run(c.load(&bad_bwd, Dir::Backward), 1000),
+                Outcome::Assert(_)
+            ),
+            "{label}: a false backward assertion must stop:\n{}",
             c.asm
         );
     }

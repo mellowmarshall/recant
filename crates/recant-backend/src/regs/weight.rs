@@ -54,7 +54,7 @@ fn depth_weight(depth: u32) -> u64 {
 /// Whether `cond` is a nonzero literal: as a loop's exit condition it
 /// always leaves the loop, and as its top's entry assertion it makes every
 /// return to the top assert falsely. Either way the body runs once.
-fn single_trip(cond: &Expr) -> bool {
+pub(crate) fn single_trip(cond: &Expr) -> bool {
     matches!(cond, Expr::Lit(v) if *v != 0)
 }
 

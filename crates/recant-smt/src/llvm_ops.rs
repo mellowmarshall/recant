@@ -150,6 +150,13 @@ pub(crate) fn intrinsic(name: &str, args: &[&str], w: u32) -> Result<String, Str
                 .reduce(|hi, lo| app("concat", &[&hi, &lo]))
                 .unwrap_or_default()
         }
+        // byte k of the result is byte 3 - k of a (`i32` only, #722)
+        ("bswap", [a]) if w == 32 => {
+            let bytes = (0..4).map(|k| extract(8 * k + 7, 8 * k, a));
+            bytes
+                .reduce(|hi, lo| app("concat", &[&hi, &lo]))
+                .unwrap_or_default()
+        }
         // the funnel shifts: a:b shifted by c modulo w, then the high
         // (fshl) or low (fshr) w bits
         ("fshl" | "fshr", [a, b, c]) => {

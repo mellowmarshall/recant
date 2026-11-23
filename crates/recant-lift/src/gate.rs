@@ -52,9 +52,11 @@ pub(crate) const CONSTANT_EXPRESSIONS: [&str; 18] = [
 /// The globals the productions name: none of them is a function's symbol,
 /// a table, a copy's side or a panic's callee (each target's copy
 /// intrinsic, `Target::memcpy`, too).
-const NAMED: [&str; 5] = [
+const NAMED: [&str; 7] = [
     "llvm.memcpy.p0.p0.i64",
     "llvm.memcpy.p0.p0.i32",
+    "llvm.memset.p0.i64",
+    "llvm.memset.p0.i32",
     "llvm.lifetime.start.p0",
     "llvm.lifetime.end.p0",
     "rust_eh_personality",
@@ -64,7 +66,7 @@ const NAMED: [&str; 5] = [
 pub(crate) type Production = (&'static str, bool, fn(&mut Cur) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 24] = [
+pub(crate) const PRODUCTIONS: [Production; 25] = [
     ("define", false, crate::gate_define::define),
     ("label", false, crate::gate_flow::label),
     ("end", false, crate::gate_flow::end),
@@ -82,6 +84,7 @@ pub(crate) const PRODUCTIONS: [Production; 24] = [
     ("insertvalue", true, crate::gate_mem::insertvalue),
     ("lifetime", true, crate::gate_mem::lifetime),
     ("memcpy", true, crate::gate_mem::memcpy),
+    ("memset", true, crate::gate_mem::memset),
     ("assume", true, crate::gate_flow::assume),
     ("scope", true, crate::gate_flow::scope),
     ("panic", true, crate::gate_flow::panic),

@@ -102,7 +102,7 @@ pub(crate) fn cast(t: &[&str], _: Target) -> bool {
 /// `iK` arguments, whether `i1 true|false` (or `i1 immarg` in declarations)
 /// follows them (`ctlz` takes `i1 false` only), and whether the width is
 /// restricted to `i32`.
-const INTRINSICS: [(&str, usize, bool, bool); 11] = [
+const INTRINSICS: [(&str, usize, bool, bool); 12] = [
     ("fshl", 3, false, false),
     ("fshr", 3, false, false),
     ("umin", 2, false, false),
@@ -111,6 +111,7 @@ const INTRINSICS: [(&str, usize, bool, bool); 11] = [
     ("smax", 2, false, false),
     ("abs", 1, true, false),
     ("bitreverse", 1, false, false),
+    ("bswap", 1, false, true),
     ("ctpop", 1, false, false),
     ("usub.sat", 2, false, true),
     ("ctlz", 1, true, true),

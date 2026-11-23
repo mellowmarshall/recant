@@ -30,7 +30,12 @@
 //! element `offset / (w / 8)`; it never depends on a run-time value.
 //!
 //! **What they mean.** Each word is read at most once (two loads of one
-//! word are refused), every store is in a block that returns (each such
+//! word are refused), but in a function the trip fold merged
+//! (`crate::trip_fold`, #722: `sha256::compress` loads `%h` before its
+//! rounds' loop and again after it, in two blocks): there a second load of
+//! a word of one width before any store of it reads the same input word,
+//! and every later line reads the first load's name in its place. Every
+//! store is in a block that returns (each such
 //! block storing the same words), and no load of a word follows its
 //! store. So each load reads the word the caller passed, and each stored
 //! word is a result: the function is a scalar function whose inputs are
@@ -255,6 +260,12 @@ pub(crate) struct Reading<'a> {
     pub(super) ptrs: HashMap<String, (usize, u32)>,
     /// Each load: array, offset, width, value, line.
     pub(super) loads: Vec<(usize, u32, u32, String, usize)>,
+    /// Each load of a word loaded before (`crate::memory_layout`): the
+    /// first load's name, which later lines read in its place.
+    pub(super) reloads: HashMap<String, String>,
+    /// Whether the trip fold merged the function's blocks (`crate::trip_fold`):
+    /// only then is a word loaded again read ([`Reading::reload`]).
+    pub(crate) folded: bool,
     /// The words stored by the blocks that return, once one returned: (array, offset, width).
     pub(super) stored: Option<Vec<(usize, u32, u32)>>,
     /// Accessed constant-offset field spans `(offset, width)` per array.
@@ -549,7 +560,9 @@ impl<'a> Reading<'a> {
                     return Err(r.unsupported(line, "a load of a word after its store".into()));
                 }
                 self.fixed.push((at.0, line));
-                self.loads.push((at.0, at.1, w, name, line));
+                if !self.reload(&name, (at.0, at.1, w)) {
+                    self.loads.push((at.0, at.1, w, name, line));
+                }
                 Ok(true)
             }
             "store" => {

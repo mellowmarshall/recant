@@ -31,7 +31,7 @@ const CAST_FLAGS: [&str; 3] = ["nneg", "nuw", "nsw"];
 const PREDS: [&str; 10] = [
     "eq", "ne", "ugt", "uge", "ult", "ule", "sgt", "sge", "slt", "sle",
 ];
-const INTRINSICS: [&str; 12] = [
+const INTRINSICS: [&str; 13] = [
     "fshl",
     "fshr",
     "umin",
@@ -40,6 +40,7 @@ const INTRINSICS: [&str; 12] = [
     "smax",
     "abs",
     "bitreverse",
+    "bswap",
     "scmp",
     "ctpop",
     "usub.sat",
@@ -255,7 +256,7 @@ fn call(name: Option<String>, rest: &str, allow_64: bool) -> Result<Line, String
     let w = width_with(ret, allow_64)?;
     // `llvm.<f>.<ret>`, or `llvm.scmp.<ret>.<ret>`: this reading takes
     // the three-way compare only on operands of the result's width;
-    // `usub.sat` and `ctlz` are `i32`-only (#640)
+    // `usub.sat` and `ctlz` are `i32`-only (#640), and `bswap` (#722)
     let base = match callee == format!("llvm.scmp.{ret}.{ret}") {
         true => Some("scmp"),
         false => callee
@@ -264,7 +265,7 @@ fn call(name: Option<String>, rest: &str, allow_64: bool) -> Result<Line, String
             .filter(|c| {
                 *c != "scmp"
                     && INTRINSICS.contains(c)
-                    && (!matches!(*c, "usub.sat" | "ctlz") || w == 32)
+                    && (!matches!(*c, "usub.sat" | "ctlz" | "bswap") || w == 32)
             }),
     }
     .ok_or(format!("a call of @{callee}"))?;

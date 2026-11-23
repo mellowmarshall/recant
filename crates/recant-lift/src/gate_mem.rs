@@ -35,11 +35,14 @@ pub(crate) fn store(c: &mut Cur) -> bool {
         && c.pow2()
 }
 
-/// `%v = getelementptr inbounds nuw i8|[N x i8], ptr %p|@g, IX %i|N`,
-/// `IX` the target's index type (`i64`, `i32`: `Target::index`).
+/// `%v = getelementptr [inbounds nuw] i8|[N x i8], ptr %p|@g, IX %i|N`,
+/// `IX` the target's index type (`i64`, `i32`: `Target::index`); with no
+/// flags, `N` may be negative (#722: a local array's word at `16 - 64`,
+/// which `crate::local` bounds on constants).
 pub(crate) fn getelementptr(c: &mut Cur) -> bool {
     c.def()
-        && c.w("getelementptr inbounds nuw")
+        && c.w("getelementptr")
+        && c.opt("inbounds nuw")
         && (c.w("i8") || c.attempt(|c| c.p('[') && c.nat() && c.w("x i8") && c.p(']')))
         && c.p(',')
         && c.w("ptr")
@@ -86,6 +89,28 @@ pub(crate) fn lifetime(c: &mut Cur) -> bool {
         && c.p('(')
         && c.w("ptr nonnull")
         && c.local()
+        && c.p(')')
+}
+
+/// `call void @llvm.memset.p0.IX(ptr noundef nonnull align N
+/// dereferenceable(N) %v, i8 B, IX N, i1 false)` (#722), `IX` the target's
+/// index type (`Target::memset`).
+pub(crate) fn memset(c: &mut Cur) -> bool {
+    c.w("call void")
+        && c.global_is(c.target.memset())
+        && c.p('(')
+        && c.w("ptr noundef nonnull align")
+        && c.pow2()
+        && c.wn("dereferenceable")
+        && c.local()
+        && c.p(',')
+        && c.w("i8")
+        && c.int_of(8)
+        && c.p(',')
+        && c.index()
+        && c.nat()
+        && c.p(',')
+        && c.w("i1 false")
         && c.p(')')
 }
 

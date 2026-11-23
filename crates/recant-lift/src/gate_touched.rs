@@ -1,5 +1,7 @@
 //! #503's narrower shapes, for a function the local arrays' pass rewrites
-//! (`crate::local`): each line must ALSO be one of these nine, the line
+//! (`crate::local`) whose local arrays copies alone fill (no `llvm.memset`:
+//! #722's arrays keep to `crate::local_word`'s rules): each line must ALSO
+//! be one of these nine, the line
 //! shapes of the real function that form lifts (`chacha20::initial_state`,
 //! three copies). They are the rules of #503's fourth re-check, unchanged;
 //! the gate of every function (`crate::gate`) comes first. recant-smt has

@@ -1,8 +1,7 @@
-//! The lifter's fold of a one-block loop with a constant trip count that
-//! holds a store (#540), on the function's lines before the reading.
-//! recant-smt's checker folds the same loop by its own code
-//! (`llvm_trip_fold`, no code shared); a Tier 1 test checks that both give
-//! the same text.
+//! The lifter's fold of one-block loops with a constant trip count (#540,
+//! #722), on the function's lines before the reading. recant-smt's
+//! checker folds the same loops by its own code (`llvm_trip_fold`, no
+//! code shared); a Tier 1 test checks that both give the same text.
 //!
 //! **Why.** At `-C opt-level=1` LLVM unrolls `for i in 0..16` on x86-64
 //! but keeps the loop on RV32IM (`huffman::count_lengths`). On the host
@@ -11,57 +10,61 @@
 //! read-modify-writes (`crate::rmw`). The fold gives RV32IM's lines that
 //! shape before `crate::memory` reads them. The unrolling of
 //! `crate::unroll` comes after the memory reading and keeps a mark per
-//! iteration, so it cannot give the host's statement.
+//! iteration, so it cannot give the host's statement. `sha256::compress`
+//! (#722) keeps two loops over its local array `%w` (48 and 64 trips):
+//! folded, each access of `%w` is at a constant offset, which the local
+//! arrays' pass (`crate::local`, after the fold) forwards.
 //!
-//! **Which loop**, narrowly (every other function is read as before): on
+//! **Which loops**, narrowly (every other function is read as before): on
 //! a 32-bit target (RV32IM) only, where LLVM keeps such loops; x86-64's
 //! reading is as it was (its LLVM unrolls them, and the stores tests pin
-//! the host's refusal of a 4-trip loop with a store). A
-//! function of exactly three blocks, an entry block `E` holding only
-//! `br label %L`, a block `L` that ends `br i1 %c, label %L, label %X`
-//! (either order) and holds a `store`, and the exit block `X` holding only
-//! a `ret`; and `L`'s control is a function of constants.
-//! The control is the closure of `%c` and of `L`'s phis under "an operand
-//! that `L` defines" and "a phi's value from `L`"; it is a function of
-//! constants when each phi's value from outside `L` is a constant and no
-//! member reads a value from outside `L` (a parameter, say). This is the
-//! loop whose count `crate::bound`'s rule 1 states, run on its constants
-//! (at most [`crate::bound::MAX_TRIPS`]). `arrays::refused_loop_store`,
-//! whose exit compares with a parameter, is read as before.
+//! the host's refusal of a 4-trip loop with a store). A block `L` that
+//! ends `br i1 %c, label %L, label %X` (either order), whose one other
+//! predecessor `E` ends `br label %L` and whose exit `X` has `L` as its
+//! one predecessor and no phi; and either the function is exactly `E`
+//! holding only that `br`, `L` holding a `store`, and `X` holding only a
+//! `ret` (#540), or `L` names a local array (an `alloca` of the function,
+//! #722). `L`'s control is a function of constants: the closure of `%c`
+//! under "an operand that `L` defines" and "a phi's value from `L`", each
+//! phi's value from `E` a constant, no member reading a value from outside
+//! `L` (a parameter, say); and each phi whose own closure is of that kind
+//! is control too (an index that trails the counter; any unsupported op or
+//! post-loop read on it is safely refused as control). This is the loop whose count `crate::bound`'s rule
+//! 1 states, run on its constants (at most [`crate::bound::MAX_TRIPS`]).
+//! `arrays::refused_loop_store`, whose exit compares with a parameter, is
+//! read as before. Every other phi of `L` is data: its value from `E` any
+//! operand, its value from `L` carried into the next iteration. The loops
+//! are folded one at a time, in block order, until none is left.
 //!
 //! **Refused by name** inside that shape: a control instruction other
 //! than `add`/`sub` (`nuw`, `nsw`), `icmp` (`samesign`) and `zext`
 //! (`nneg`); a flag the constants violate (the control value would be
 //! poison, and the branch on it undefined behaviour); more than
 //! `MAX_TRIPS` iterations; a phi of `L` with other edges than one from
-//! `E` and one from `L`; a value of `L` returned; a quoted name in `L`; a
-//! copy's name that `L` or a parameter already has.
+//! `E` and one from `L`; a control value read after the loop; a quoted
+//! name in `L`; a copy's name that the function already has.
 //!
-//! **The text.** One block, under `E`'s label: `L`'s lines that are not
-//! phis and define no control value, once per iteration `j`, in order,
-//! each control value replaced by its constant in iteration `j` and each
-//! other value `%v` of `L` named `%v` in copy 0 and `%u<j>.v` after; then
-//! `X`'s `ret`. This is the host's shape, which the checker's stepped
-//! store proof reads as one block; the branches dropped are
-//! unconditional, each into a block whose one predecessor it is. Every run of the function takes the same `n` iterations
-//! (the control reads no input), so the folded function has the same
-//! loads and stores in the same order and the same result, and nothing
-//! past the last iteration. The folded lines are numbered in order from
-//! the body's first line, as a text of their own: `crate::memory` names
-//! a store `store@<line>`, so no two copies may share a line. The fold's
-//! own refusals name rustc's line.
+//! **The text** (`crate::trip_fold_text`). `E`'s lines but its `br`, then
+//! `L`'s lines that are not phis and define no control value, once per
+//! iteration `j`, in order, each control value replaced by its constant in
+//! iteration `j`, each other value `%v` of `L` named `%v` in copy 0 and
+//! `%u<j>.v` after, and each data phi by its value from `E` in copy 0 and
+//! by copy `j - 1`'s value from `L` after; then `X`'s lines, under `E`'s
+//! label. A later read of a value of `L` reads its last copy, and a phi
+//! that named `X` as a predecessor names `E`. This is the host's shape,
+//! which the checker's stepped store proof reads as one block; the
+//! branches dropped are unconditional, each into a block whose one
+//! predecessor it is. Every run of the function takes the same `n`
+//! iterations (the control reads no input), so the folded function has
+//! the same loads and stores in the same order and the same result, and
+//! nothing past the last iteration. The folded lines are numbered in order
+//! from the body's first line, as a text of their own: `crate::memory`
+//! names a store `store@<line>`, so no two copies may share a line. The
+//! fold's own refusals name rustc's line.
 
-use crate::trip_fold_eval::{evaluate, literal, value, width};
+use crate::trip_fold_eval::{evaluate, value, width};
+use crate::trip_fold_text::{Block, Line, Plan};
 use std::collections::{HashMap, HashSet};
-
-/// A line of the loop block: its number, its text as written, and its
-/// instruction text (no comment, no attachments).
-#[derive(Clone)]
-struct Line {
-    n: usize,
-    raw: String,
-    ins: String,
-}
 
 /// The name copy `j` of loop value `v` gets.
 pub fn copy_name(v: &str, j: usize) -> String {
@@ -73,7 +76,7 @@ pub fn copy_name(v: &str, j: usize) -> String {
 }
 
 /// The `%name` operands of `s`: start, end and name.
-fn locals(s: &str) -> Vec<(usize, usize, String)> {
+pub(crate) fn locals(s: &str) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     let chars: Vec<char> = s.chars().collect();
     let mut at = 0;
@@ -102,15 +105,15 @@ fn locals(s: &str) -> Vec<(usize, usize, String)> {
 }
 
 /// `v` defined by `ins` (`%v = ...`).
-fn defines(ins: &str) -> Option<&str> {
+pub(crate) fn defines(ins: &str) -> Option<&str> {
     ins.trim().split_once(" = ")?.0.strip_prefix('%')
 }
 
 /// A phi: its name, width and edges (value, label).
-type Phi = (String, u32, Vec<(String, String)>);
+pub(crate) type Phi = (String, u32, Vec<(String, String)>);
 
-/// A phi of the loop: its name, width and two edges (value, label).
-fn phi(ins: &str) -> Option<Phi> {
+/// A phi of the loop: its name, width and edges (value, label).
+pub(crate) fn phi(ins: &str) -> Option<Phi> {
     let (v, rhs) = ins.trim().split_once(" = ")?;
     let rest = rhs.strip_prefix("phi ")?;
     let (t, edges) = rest.split_once(' ')?;
@@ -130,117 +133,127 @@ fn phi(ins: &str) -> Option<Phi> {
     Some((v.strip_prefix('%')?.to_string(), width(t)?, out))
 }
 
-/// `lines` (numbered, after the `define` line `head`, to the `}`) with the
-/// loop of the module documentation folded; `Ok(None)` when the function
-/// is not of its shape; the line and the reason when the fold refuses it.
-pub fn fold(head: &str, lines: &[(usize, String)]) -> Folding {
-    // the blocks: label and lines
-    let mut blocks: Vec<(String, Vec<Line>)> = Vec::new();
+/// The blocks of `lines` (after the `define` line, to the `}`), or `None`
+/// when a line is not read or an instruction comes before any label.
+fn blocks(lines: &[(usize, String)]) -> Option<Vec<Block>> {
+    let mut out: Vec<Block> = Vec::new();
     for (n, raw) in lines {
-        let Ok(text) = crate::line::text(raw) else {
-            return Ok(None);
-        };
+        let text = crate::line::text(raw).ok()?;
         let ins = text.trim().to_string();
         if ins.is_empty() || ins == "}" {
             continue;
         }
         if !text.starts_with(' ') {
-            let Some(l) = ins.strip_suffix(':') else {
-                return Ok(None);
-            };
-            blocks.push((l.to_string(), Vec::new()));
+            out.push((ins.strip_suffix(':')?.to_string(), Vec::new()));
             continue;
         }
-        match blocks.last_mut() {
-            Some(b) => b.1.push(Line {
-                n: *n,
-                raw: raw.clone(),
-                ins,
-            }),
-            None => return Ok(None),
-        }
+        let line = Line {
+            n: *n,
+            raw: raw.clone(),
+            ins,
+        };
+        out.last_mut()?.1.push(line);
     }
-    // three blocks: the entry, which only branches into the loop; the
-    // loop; the exit, which only returns
-    let [entry, b1, b2] = blocks.as_slice() else {
+    Some(out)
+}
+
+/// `lines` (numbered, after the `define` line `head`, to the `}`) with the
+/// loops of the module documentation folded; `Ok(None)` when no loop is of
+/// its shape; the line and the reason when the fold refuses one.
+pub fn fold(head: &str, lines: &[(usize, String)]) -> Folding {
+    let Some(mut bs) = blocks(lines) else {
         return Ok(None);
     };
-    let self_loop = |(label, body): &(String, Vec<Line>)| -> Option<(String, bool, String)> {
-        let br = body.last()?.ins.strip_prefix("br i1 %")?;
-        let parts: Vec<&str> = br.split(", label %").map(str::trim).collect();
-        let [c, t, e] = parts.as_slice() else {
-            return None;
-        };
-        match (t == label, e == label) {
-            (true, false) => Some((c.to_string(), true, e.to_string())),
-            (false, true) => Some((c.to_string(), false, t.to_string())),
-            _ => None,
+    let mut any = false;
+    'next: loop {
+        for li in 0..bs.len() {
+            if let Some(plan) = analyze(head, &bs, li)? {
+                bs = crate::trip_fold_text::merge(bs, &plan)?;
+                any = true;
+                continue 'next;
+            }
         }
+        break;
+    }
+    let base = lines.first().map(|l| l.0).unwrap_or(1);
+    Ok(any.then(|| crate::trip_fold_text::render(&bs, base)))
+}
+
+/// Block `li` of `bs` as a loop of the module documentation: its plan,
+/// `None` when it is not one, or the line and the reason of a refusal.
+fn analyze(head: &str, bs: &[Block], li: usize) -> Result<Option<Plan>, (usize, String)> {
+    let (label, body) = &bs[li];
+    let Some(br) = body.last().and_then(|l| l.ins.strip_prefix("br i1 %")) else {
+        return Ok(None);
     };
-    let ((label, body), exit_block, (c, back, exit)) = match (self_loop(b1), self_loop(b2)) {
-        (Some(l), None) => (b1, b2, l),
-        (None, Some(l)) => (b2, b1, l),
+    let parts: Vec<&str> = br.split(", label %").map(str::trim).collect();
+    let (c, back, exit) = match parts.as_slice() {
+        [c, t, e] if t == label && e != label => (c.to_string(), true, e.to_string()),
+        [c, t, e] if e == label && t != label => (c.to_string(), false, t.to_string()),
         _ => return Ok(None),
     };
-    let only = |b: &[Line]| match b {
-        [l] => Some(l.ins.clone()),
-        _ => None,
+    // the one other predecessor `E`, ending `br label %L`; the exit `X`,
+    // whose one predecessor is `L`, with no phi
+    let enters = |b: &Block, to: &str| {
+        let last = b.1.last().map_or("", |l| l.ins.as_str());
+        last.starts_with("br ") && locals(last).iter().any(|x| x.2 == to)
     };
-    let enters = only(&entry.1) == Some(format!("br label %{label}"));
-    let ret = only(&exit_block.1).filter(|r| r.starts_with("ret ") || r == "ret void");
-    let has_store = body.iter().any(|l| {
-        let rhs = l.ins.split_once(" = ").map_or(l.ins.as_str(), |x| x.1);
-        rhs.starts_with("store ")
+    let preds: Vec<usize> = (0..bs.len())
+        .filter(|&k| k != li && enters(&bs[k], label))
+        .collect();
+    let [ei] = preds.as_slice() else {
+        return Ok(None);
+    };
+    let ei = *ei;
+    let Some(xi) = bs.iter().position(|b| b.0 == exit) else {
+        return Ok(None);
+    };
+    let jumps = format!("br label %{label}");
+    let into_x = (0..bs.len()).filter(|&k| enters(&bs[k], &exit)).count();
+    let x_phi = bs[xi].1.iter().any(|l| phi(&l.ins).is_some());
+    let entry_br = bs[ei].1.last().is_some_and(|l| l.ins == jumps);
+    if !entry_br || xi == ei || into_x != 1 || x_phi {
+        return Ok(None);
+    }
+    // the loops of #540 and #722
+    let allocas: HashSet<&str> = bs
+        .iter()
+        .flat_map(|b| &b.1)
+        .filter(|l| {
+            l.ins
+                .split_once(" = ")
+                .is_some_and(|x| x.1.starts_with("alloca "))
+        })
+        .filter_map(|l| defines(&l.ins))
+        .collect();
+    let names_local = body.iter().any(|l| {
+        locals(&l.ins)
+            .iter()
+            .any(|x| allocas.contains(x.2.as_str()))
     });
-    if !enters || ret.is_none() || exit_block.0 != exit {
+    let has_store = body.iter().any(|l| l.ins.starts_with("store "));
+    let ret_only = matches!(bs[xi].1.as_slice(), [r] if r.ins.starts_with("ret "));
+    let narrow = bs.len() == 3 && bs[ei].1.len() == 1 && ret_only && has_store;
+    if !narrow && !names_local {
         return Ok(None);
     }
-    if !has_store {
-        return Ok(None);
-    }
-    // the control: from `%c` and the phis, inside the loop only
+    // the control: from `%c`, inside the loop only
     let defs: HashMap<&str, &Line> = body
         .iter()
         .filter_map(|l| Some((defines(&l.ins)?, l)))
         .collect();
-    let mut ctl: HashSet<String> = HashSet::new();
-    let mut todo: Vec<String> = body
-        .iter()
-        .filter_map(|l| phi(&l.ins).map(|p| p.0))
-        .collect();
-    todo.push(c.clone());
-    while let Some(v) = todo.pop() {
-        if !ctl.insert(v.clone()) {
-            continue;
-        }
-        let Some(l) = defs.get(v.as_str()) else {
-            return Ok(None);
-        };
-        if let Some((_, _, edges)) = phi(&l.ins) {
-            for (val, from) in edges {
-                match (val.strip_prefix('%'), from == *label) {
-                    (Some(n), true) => todo.push(n.to_string()),
-                    (None, _) if val != "poison" && val != "undef" => {}
-                    _ => return Ok(None),
-                }
-            }
-        } else {
-            let rhs = l.ins.split_once(" = ").map_or("", |x| x.1);
-            if rhs.contains("poison") || rhs.contains("undef") {
-                return Ok(None);
-            }
-            todo.extend(locals(rhs).into_iter().map(|x| x.2));
-        }
-    }
+    let Some(mut ctl) = closure(&c, &defs, label, &HashSet::new()) else {
+        return Ok(None);
+    };
     let term = body.last().map(|l| l.n).unwrap_or_default();
-    // the phis: one edge from the entry block (a constant), one from the loop
-    let mut vals: HashMap<String, (u64, u32)> = HashMap::new();
-    let mut steps: Vec<(String, String)> = Vec::new();
+    let entry = &bs[ei].0;
+    // the phis: one edge from `E`, one from the loop
+    let mut edges_of: Vec<(&Line, String, u32, String, String)> = Vec::new();
     for l in body {
         let Some((v, w, edges)) = phi(&l.ins) else {
             continue;
         };
-        let from_entry: Vec<_> = edges.iter().filter(|x| x.1 == entry.0).collect();
+        let from_entry: Vec<_> = edges.iter().filter(|x| x.1 == *entry).collect();
         let from_loop: Vec<_> = edges.iter().filter(|x| x.1 == *label).collect();
         let ([o], [i], 2) = (from_entry.as_slice(), from_loop.as_slice(), edges.len()) else {
             return Err((
@@ -248,12 +261,33 @@ pub fn fold(head: &str, lines: &[(usize, String)]) -> Folding {
                 "a `phi` of the loop with other than one edge from the entry block and one from the loop".into(),
             ));
         };
-        let k0 = value(&o.0, w, &HashMap::new()).ok_or((
+        edges_of.push((l, v, w, o.0.clone(), i.0.clone()));
+    }
+    // a phi whose closure is inside the loop and of constants joins it
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (_, v, ..) in &edges_of {
+            if let Some(more) = closure(v, &defs, label, &ctl).filter(|_| !ctl.contains(v)) {
+                ctl.extend(more);
+                grew = true;
+            }
+        }
+    }
+    let mut vals: HashMap<String, (u64, u32)> = HashMap::new();
+    let mut steps: Vec<(String, String)> = Vec::new();
+    let mut data: HashMap<String, (String, String)> = HashMap::new();
+    for (l, v, w, o, i) in edges_of {
+        if !ctl.contains(&v) {
+            data.insert(v, (o, i));
+            continue;
+        }
+        let k0 = value(&o, w, &HashMap::new()).ok_or((
             l.n,
             "a `phi` value from outside that is not a constant".to_string(),
         ))?;
         vals.insert(v.clone(), (k0, w));
-        steps.push((v, i.0.clone()));
+        steps.push((v, i));
     }
     // the control's instructions, each one the fold evaluates
     let control: Vec<&Line> = body[..body.len() - 1]
@@ -291,99 +325,87 @@ pub fn fold(head: &str, lines: &[(usize, String)]) -> Folding {
         }
         vals = next;
     }
-    // the loop's own values: not returned, copy names fresh
+    if let Some(l) = body.iter().find(|l| l.ins.contains("%\"")) {
+        return Err((l.n, "a quoted name in the loop".into()));
+    }
+    // the copies' names: none the function already has
     let own: HashSet<String> = body
         .iter()
         .filter_map(|l| defines(&l.ins).map(str::to_string))
         .collect();
-    let ret_line = &exit_block.1[0];
-    if let Some((_, _, v)) = locals(&ret_line.ins)
-        .into_iter()
-        .find(|x| own.contains(&x.2))
-    {
-        return Err((
-            ret_line.n,
-            format!("a value of the loop read after it: `%{v}`"),
-        ));
+    let mut taken: HashSet<String> = locals(head).into_iter().map(|x| x.2).collect();
+    taken.extend(bs.iter().map(|b| b.0.clone()));
+    for l in bs.iter().flat_map(|b| &b.1) {
+        taken.extend(locals(&l.ins).into_iter().map(|x| x.2));
     }
-    if let Some(l) = body.iter().find(|l| l.ins.contains("%\"")) {
-        return Err((l.n, "a quoted name in the loop".into()));
-    }
-    let params: HashSet<String> = locals(head).into_iter().map(|x| x.2).collect();
-    for v in own.iter().filter(|v| !ctl.contains(*v)) {
-        let taken = (1..iterations.len())
+    let in_order = body.iter().filter_map(|l| defines(&l.ins));
+    for v in in_order.filter(|v| !ctl.contains(*v) && !data.contains_key(*v)) {
+        let clash = (1..iterations.len())
             .map(|j| copy_name(v, j))
-            .find(|u| own.contains(u) || params.contains(u));
-        if let Some(u) = taken {
+            .find(|u| taken.contains(u));
+        if let Some(u) = clash {
             return Err((term, format!("the copy's name `%{u}` is taken")));
         }
     }
-    // the folded text: one block under the entry's label, the host's shape
-    // (the checker's stepped store proof reads one block); the branches
-    // dropped are unconditional, each into a block of that one predecessor
-    let copied: Vec<&Line> = body[..body.len() - 1]
-        .iter()
-        .filter(|l| phi(&l.ins).is_none() && !defines(&l.ins).is_some_and(|v| ctl.contains(v)))
-        .collect();
-    let copy = |j: usize, it: &HashMap<String, (u64, u32)>, l: &Line| -> String {
-        let src = l.raw.split(';').next().unwrap_or(&l.raw).trim_end();
-        let mut text = String::new();
-        let mut last = 0;
-        for (s, e, v) in locals(src) {
-            text.push_str(&src[last..s]);
-            if let Some((k, w)) = it.get(&v).filter(|_| ctl.contains(&v)) {
-                text.push_str(&literal(*k, *w));
-            } else if own.contains(&v) {
-                text.push('%');
-                text.push_str(&copy_name(&v, j));
-            } else {
-                text.push_str(&src[s..e]);
-            }
-            last = e;
+    Ok(Some(Plan {
+        entry: ei,
+        body: li,
+        exit: xi,
+        ctl,
+        own,
+        data,
+        iterations,
+    }))
+}
+
+/// The values the control value `seed` reads, closed under "an operand
+/// that the loop `label` defines" and "a phi's value from the loop", past
+/// those of `known`; `None` when one is defined outside the loop, is
+/// `poison` or `undef`, or is a phi with a value from outside that is no
+/// constant.
+fn closure(
+    seed: &str,
+    defs: &HashMap<&str, &Line>,
+    label: &str,
+    known: &HashSet<String>,
+) -> Option<HashSet<String>> {
+    let mut out: HashSet<String> = HashSet::new();
+    let mut todo = vec![seed.to_string()];
+    while let Some(v) = todo.pop() {
+        if known.contains(&v) || !out.insert(v.clone()) {
+            continue;
         }
-        text.push_str(&src[last..]);
-        text
-    };
-    let mut out = vec![format!("{}:", entry.0)];
-    for (j, it) in iterations.iter().enumerate() {
-        out.extend(copied.iter().map(|l| copy(j, it, l)));
+        let l = defs.get(v.as_str())?;
+        if let Some((_, _, edges)) = phi(&l.ins) {
+            for (val, from) in edges {
+                match (val.strip_prefix('%'), from == label) {
+                    (Some(n), true) => todo.push(n.to_string()),
+                    (None, _) if val != "poison" && val != "undef" => {}
+                    _ => return None,
+                }
+            }
+        } else {
+            let rhs = l.ins.split_once(" = ").map_or("", |x| x.1);
+            if rhs.contains("poison") || rhs.contains("undef") {
+                return None;
+            }
+            todo.extend(locals(rhs).into_iter().map(|x| x.2));
+        }
     }
-    out.push(ret_line.raw.clone());
-    out.push("}".to_string());
-    // the folded text's own line numbers: `crate::memory` names a store
-    // by its line, so each copy's store gets one of its own
-    let base = lines.first().map(|l| l.0).unwrap_or(1);
-    Ok(Some((base..).zip(out).collect()))
+    Some(out)
 }
 
 /// A fold's answer: the folded lines, `None` (not the fold's shape), or
 /// the line and the reason of a refusal.
 pub type Folding = Result<Option<Vec<(usize, String)>>, (usize, String)>;
 
-/// [`fold`] of `local`'s lines, after the `define` line `head`, on a
-/// 32-bit target only (the module documentation).
-pub(crate) fn of(
-    local: &crate::local::Rewritten,
-    head: &str,
-    target: crate::target::Target,
-) -> Folding {
-    match (&local.refused, target.index_bits()) {
-        (None, 32) => fold(head, &local.lines),
+/// [`fold`] of the function's numbered lines `lines`, after the `define`
+/// line `head`, on a 32-bit target only (the module documentation).
+pub(crate) fn of(lines: &[(usize, String)], head: &str, target: crate::target::Target) -> Folding {
+    match target.index_bits() {
+        32 => fold(head, lines),
         _ => Ok(None),
     }
-}
-
-/// The folded function's text lines, the `define` line `head` first, if
-/// `folding` folded it.
-pub(crate) fn text<'a>(head: &'a str, folding: &'a Folding) -> Option<Vec<&'a str>> {
-    let Ok(Some(f)) = folding else {
-        return None;
-    };
-    Some(
-        std::iter::once(head)
-            .chain(f.iter().map(|(_, l)| l.as_str()))
-            .collect(),
-    )
 }
 
 #[cfg(test)]

@@ -27,8 +27,8 @@
 //! `alloca` holds `undef` until it is stored, and a lifetime marker makes
 //! it so again: a copy of such a word is refused, so no `undef` word enters
 //! a claim, and nothing is waived for it. The array has no data word: the
-//! program never reads or writes it. A `load` or `store` through it is
-//! refused (no real program has one yet).
+//! program never reads or writes it. A fill, a store and a load of its
+//! words are `crate::llvm_alloca_word`'s (#722, after the trip fold).
 //!
 //! A function with an `alloca` this reading refuses is not rewritten: its
 //! `alloca` lines are refused, each with the reason.
@@ -44,16 +44,16 @@ pub(crate) type Lines = (Vec<(usize, String)>, BTreeMap<usize, String>);
 
 /// One local array.
 #[derive(Default)]
-struct Arr {
+pub(crate) struct Arr {
     name: String,
     at: usize,
-    bytes: u32,
+    pub(crate) bytes: u32,
     block: Option<String>,
-    set: BTreeMap<u32, String>,
+    pub(crate) set: BTreeMap<u32, String>,
 }
 
 /// A reason a local array is refused (the array, when the line names one).
-struct No(Option<usize>, String);
+pub(crate) struct No(pub(crate) Option<usize>, pub(crate) String);
 
 /// The line as `crate::llvm_ir` reads it (`crate::llvm_tail`). A line
 /// whose tail it refuses reads as no text here, so it passes through as it
@@ -67,28 +67,30 @@ fn clean(raw: &str) -> &str {
 /// a line of it is written.
 const MOST: u32 = 65_536;
 
-/// The rewriting of a function's `body` (the lines after its `define` line
-/// `def`, to its `}`; the first is line `first`).
+/// The rewriting of a function's `body`: its numbered lines after its
+/// `define` line `def`, to its `}` (the first one line after `def`).
 pub(crate) fn rewrite(
     def: &str,
-    body: &[&str],
-    first: usize,
+    body: &[(usize, String)],
     target: Target,
 ) -> Result<Lines, String> {
-    let keep =
-        || -> Vec<(usize, String)> { (first..).zip(body.iter().map(|l| l.to_string())).collect() };
+    let keep = || -> Vec<(usize, String)> { body.to_vec() };
     if body
         .iter()
-        .all(|l| !l.contains(" alloca ") && !l.contains("@llvm.memcpy."))
+        .all(|(_, l)| !l.contains(" alloca ") && !l.contains("@llvm.memcpy."))
     {
         return Ok((keep(), BTreeMap::new()));
     }
     // #503's narrower shapes (`crate::llvm_gate_touched`), after the gate
-    // of every function (`crate::llvm_gate`, #509): each line (the `define`
-    // line is `first - 1`) one of them, whole; else the reading refuses the
-    // function at that line
-    let lines = std::iter::once(def).chain(body.iter().copied());
-    for (n, raw) in (first - 1..).zip(lines) {
+    // of every function (`crate::llvm_gate`, #509), for a function whose
+    // local arrays copies alone fill (no `llvm.memset`: #722's arrays,
+    // filled, stored and loaded, keep to `crate::llvm_alloca_word`'s
+    // rules): each line (the `define` line one before the first) one of
+    // them, whole; else the reading refuses the function at that line
+    let copies_only = body.iter().all(|(_, l)| !l.contains("@llvm.memset."));
+    let first = body.first().map_or(1, |l| l.0);
+    let lines = std::iter::once((first - 1, def)).chain(body.iter().map(|(n, l)| (*n, l.as_str())));
+    for (n, raw) in lines.take_while(|_| copies_only) {
         let narrow = |line: &str| {
             let (p, toks) = crate::llvm_gate::gate(line, target)?;
             let shape: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
@@ -105,13 +107,14 @@ pub(crate) fn rewrite(
     // every name of the function by LLVM's rule for quotes (a second line
     // of defence behind the gate): a string that is no name, or a name
     // with an escape, refuses the rewrite
-    let defs = match function_names(def, body) {
+    let texts: Vec<&str> = body.iter().map(|(_, l)| l.as_str()).collect();
+    let defs = match function_names(def, &texts) {
         Ok(d) => d,
         Err(why) => {
-            let touched = (first..)
-                .zip(body)
+            let touched = body
+                .iter()
                 .filter(|(_, l)| l.contains(" alloca ") || l.contains("@llvm.memcpy."));
-            return Ok((keep(), touched.map(|(n, _)| (n, why.clone())).collect()));
+            return Ok((keep(), touched.map(|(n, _)| (*n, why.clone())).collect()));
         }
     };
     let mut st = State {
@@ -119,41 +122,45 @@ pub(crate) fn rewrite(
         target: Some(target),
         ..State::default()
     };
-    for (n, raw) in (first..).zip(body) {
-        if let Err(No(a, why)) = st.read(n, raw) {
+    for (n, raw) in body {
+        if let Err(No(a, why)) = st.read(*n, raw) {
             let why = match a {
                 Some(a) => format!("a local array `%{}`: {why}", st.arrs[a].name),
                 None => why,
             };
-            let at = st.arrs.iter().map(|a| a.at).chain([n]);
+            let at = st.arrs.iter().map(|a| a.at).chain([*n]);
             return Ok((keep(), at.map(|l| (l, why.clone())).collect()));
         }
     }
-    Ok((st.out, st.left))
+    let out = st.forwarded();
+    Ok((out, st.left))
 }
 
 #[derive(Default)]
-struct State {
-    arrs: Vec<Arr>,
+pub(crate) struct State {
+    pub(crate) arrs: Vec<Arr>,
     /// Pointer name to (array, byte offset).
-    into: HashMap<String, (usize, u32)>,
+    pub(crate) into: HashMap<String, (usize, u32)>,
     defs: HashSet<String>,
     /// The bytes the function's copies moved so far.
     moved: u32,
     label: String,
-    out: Vec<(usize, String)>,
+    pub(crate) out: Vec<(usize, String)>,
     left: BTreeMap<usize, String>,
     /// The module's target: its copy intrinsic and `usize` (#511).
-    target: Option<Target>,
+    pub(crate) target: Option<Target>,
+    /// Each load of a local array's word (#722) and the operand it reads,
+    /// which the later lines read in its place (`crate::llvm_alloca_word`).
+    pub(crate) forward: BTreeMap<String, String>,
 }
 
 impl State {
-    fn ptr(&self, operand: &str) -> Option<(usize, u32)> {
+    pub(crate) fn ptr(&self, operand: &str) -> Option<(usize, u32)> {
         self.into.get(&last_local(operand)?).copied()
     }
 
     /// A use of array `a` from the current block.
-    fn touch(&mut self, a: usize) -> Result<(), No> {
+    pub(crate) fn touch(&mut self, a: usize) -> Result<(), No> {
         let here = self.label.clone();
         let first = self.arrs[a]
             .block
@@ -220,25 +227,9 @@ impl State {
         }
         let through = args.get(1).and_then(|p| self.ptr(p));
         match (op, &def, through) {
-            ("getelementptr", Some(d), Some((a, off))) => {
-                self.touch(a)?;
-                let elem = args[0].split_whitespace().last();
-                let k = args
-                    .get(2)
-                    .and_then(|k| self.target?.sized(k)?.trim().parse::<u32>().ok());
-                match (elem, k, args.len()) {
-                    (Some("i8"), Some(k), 3)
-                        if off.checked_add(k).is_some_and(|e| e <= self.arrs[a].bytes) =>
-                    {
-                        self.into.insert(d.clone(), (a, off + k));
-                        Ok(())
-                    }
-                    _ => Err(No(
-                        Some(a),
-                        format!("a pointer `%{d}` at a run-time or outside offset"),
-                    )),
-                }
-            }
+            ("getelementptr", Some(d), Some(at)) => self.gep(d, at, &args),
+            ("load", Some(d), Some(at)) if self.load(d, at, &args)? => Ok(()),
+            ("store", None, Some(at)) if self.store(at, &args)? => Ok(()),
             _ => self.other(n, raw, rhs),
         }
     }
@@ -275,7 +266,9 @@ impl State {
             t.len() > 1 && t.starts_with('#') && t[1..].bytes().all(|c| c.is_ascii_digit())
         });
         let copy = self.target.map(Target::memcpy);
-        let mine = callee.starts_with("llvm.lifetime.") || Some(callee) == copy;
+        let fill = self.target.map(Target::memset);
+        let mine =
+            callee.starts_with("llvm.lifetime.") || Some(callee) == copy || Some(callee) == fill;
         if mine && !attrs {
             let why = format!("text after a call to `@{callee}`");
             let locals = names(call).unwrap_or_default().into_iter();
@@ -304,6 +297,12 @@ impl State {
         }
         if Some(callee) == copy && call.starts_with("call void ") {
             return self.memcpy(n, raw, &inner);
+        }
+        if let (true, Some(at)) = (
+            Some(callee) == fill,
+            inner.first().and_then(|p| self.ptr(p)),
+        ) {
+            return self.memset(at, &inner);
         }
         self.none(raw)?;
         self.out.push((n, raw.to_string()));

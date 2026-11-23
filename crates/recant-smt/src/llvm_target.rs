@@ -69,6 +69,14 @@ impl Target {
         }
     }
 
+    /// `llvm.memset.p0.` and [`Target::usize_type`] (#722).
+    pub fn memset(self) -> &'static str {
+        match self.bits() {
+            64 => "llvm.memset.p0.i64",
+            _ => "llvm.memset.p0.i32",
+        }
+    }
+
     /// The text of operand `t` after `iN ` with `iN` [`Target::usize_type`].
     pub(crate) fn sized(self, t: &str) -> Option<&str> {
         t.trim().strip_prefix(self.usize_type())?.strip_prefix(' ')

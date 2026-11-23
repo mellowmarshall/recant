@@ -4,7 +4,7 @@
 //! integer functions of the widths `i1`, `i8`, `i16`, `i32`: the binary
 //! operators with their flags, `icmp` (with `samesign`), `select`, the
 //! casts with their flags, `freeze`, `phi`, `br`, `ret`, `udiv` and `urem`,
-//! the intrinsics `llvm.fshl/fshr/umin/umax/smin/smax/abs/bitreverse/
+//! the intrinsics `llvm.fshl/fshr/umin/umax/smin/smax/abs/bitreverse/bswap/
 //! assume`, and the `noundef` and
 //! `range` attributes of parameters, results and intrinsic arguments.
 //! A branch to a block that calls a `noreturn` function, then
@@ -422,22 +422,11 @@ pub(crate) fn read_at_gated(
         .iter()
         .position(|l| l.starts_with('}'))
         .map_or(lines.len(), |e| at + 2 + e);
+    // the lines read (`crate::llvm_body`): panic setup dropped, the gate,
+    // loops folded and the local arrays rewritten, before any reading
     let noreturn = crate::llvm_panic::noreturn(ir);
-    // drop panic-only entry allocas and verified panic-block setup before the
-    // gate (`crate::llvm_panic_alloca`, #631); line numbers are preserved
-    let panic_clean = crate::llvm_panic_alloca::rewrite(&lines[at..end], &noreturn, target);
-    let panic_refs: Vec<&str> = panic_clean
-        .as_deref()
-        .map(|ls| ls.iter().map(String::as_str).collect())
-        .unwrap_or_default();
-    let fn_lines = if panic_clean.is_some() {
-        panic_refs.as_slice()
-    } else {
-        &lines[at..end]
-    };
-    // the gate (an allow list, `crate::llvm_gate`, #509): each line of the
-    // function and each module line it depends on, before any reading
-    crate::llvm_gate::function(ir, at + 1, fn_lines, target)?;
+    let b = crate::llvm_body::read(ir, (&lines[at..end], at), &noreturn, target, allow_64)?;
+    let fn_lines: Vec<&str> = b.lines.iter().map(String::as_str).collect();
     let sym_at = head.find('@').ok_or("no symbol")?;
     let ret_range = range(&head[..sym_at])?;
     let open =
@@ -445,28 +434,10 @@ pub(crate) fn read_at_gated(
     let params_text = split_top(parens(head, open)?);
     let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
-    // the local arrays rewritten (`crate::llvm_alloca`, #503), then a
-    // one-block loop with a constant trip count and a store folded on a
-    // 32-bit target (`crate::llvm_trip_fold`, #540), before any reading;
-    // each refusal is given where the alloca rewrite's was
-    let alloca = crate::llvm_alloca::rewrite(head, &fn_lines[1..], at + 2, target);
-    let folded = match (&alloca, target.bits()) {
-        (Ok((rw, _)), 32) => crate::llvm_trip_fold::fold(head, rw, allow_64),
-        _ => Ok(None),
-    };
-    let folded_text = match &folded {
-        Ok(Some(f)) => Some(
-            std::iter::once(head)
-                .chain(f.iter().map(|(_, l)| l.as_str()))
-                .collect::<Vec<_>>()
-                .join("\n")
-                + "\n",
-        ),
-        _ => panic_clean.as_ref().map(|ls| ls.join("\n") + "\n"),
-    };
-    let body = folded_text.as_deref().unwrap_or(function_text(ir, at));
+    let body = b.text.as_deref().unwrap_or(function_text(ir, at));
     let mut mem =
         crate::llvm_mem::Reader::new(ir, body, slices, target, allow_64 && slices.is_empty());
+    mem.folded = b.folded == Ok(true);
     let mut params = Vec::new();
     let ps = &params_text[usize::from(slot)..];
     for (k, p) in ps.iter().enumerate() {
@@ -479,8 +450,8 @@ pub(crate) fn read_at_gated(
     // every function passed the gate above (#509); a function
     // `llvm_alloca` rewrites keeps to #503's narrower shapes too, then
     // every function the rule of one name (#503)
-    let (rewritten, left) = alloca?;
-    let rewritten = folded?.unwrap_or(rewritten);
+    let (rewritten, left) = b.alloca?;
+    b.folded?;
     if let Some(x) = crate::llvm_names::twice(head, &fn_lines[1..]) {
         return Err(format!("`%{x}` is defined twice"));
     }
@@ -529,10 +500,8 @@ pub(crate) fn read_at_gated(
         }
         // the line as LLVM's grammar reads it: a tail of anything but
         // metadata attachments is refused (`crate::llvm_tail`, #503)
-        let text = crate::llvm_tail::text(raw)
-            .map_err(|e| format!("line {n}: {e}"))?
-            .trim()
-            .to_string();
+        let text = crate::llvm_tail::text(raw).map_err(|e| format!("line {n}: {e}"))?;
+        let text = mem.reread(text.trim().to_string());
         if text.is_empty() || text.starts_with("#dbg_") {
             continue;
         }

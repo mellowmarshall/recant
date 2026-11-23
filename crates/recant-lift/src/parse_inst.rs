@@ -226,6 +226,7 @@ impl Reader {
             "llvm.smax" => Intrinsic::Smax,
             "llvm.abs" => Intrinsic::Abs,
             "llvm.bitreverse" => Intrinsic::Bitreverse,
+            "llvm.bswap" => Intrinsic::Bswap,
             "llvm.scmp" => Intrinsic::Scmp,
             "llvm.ctpop" => Intrinsic::Ctpop,
             "llvm.usub.sat" => Intrinsic::UsubSat,
@@ -233,7 +234,7 @@ impl Reader {
             _ => return Err(refuse()),
         };
         let width = self.ty(line, ret)?;
-        if matches!(f, Intrinsic::UsubSat | Intrinsic::Ctlz) && width != 32 {
+        if matches!(f, Intrinsic::UsubSat | Intrinsic::Ctlz | Intrinsic::Bswap) && width != 32 {
             return Err(refuse());
         }
         // the overload suffix: the result type, and for `llvm.scmp` the

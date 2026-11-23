@@ -23,7 +23,9 @@
 //! aligned to its size and inside the array (`offset + N / 8 <= bytes`),
 //! else refused. Its word is the element `offset / (N / 8)`.
 //!
-//! **The words as values.** Each word is loaded at most once, no load of
+//! **The words as values.** Each word is loaded at most once (but in a
+//! function the trip fold merged, where a word loaded again before its
+//! store is the first load's value: `crate::llvm_mem_reload`), no load of
 //! a word follows its store, and every store is in a block that returns,
 //! each such block storing the same words, each once. Then every load
 //! reads the caller's word, whatever path led to it, and the stores are
@@ -261,7 +263,13 @@ pub(crate) struct Reader<'a> {
     /// Each pointer: array and byte offset.
     pub(super) ptrs: HashMap<String, (usize, u32)>,
     /// Each load: the word (array, offset), its width and its name.
-    loads: Vec<((usize, u32), u32, String)>,
+    pub(super) loads: Vec<((usize, u32), u32, String)>,
+    /// Whether the trip fold merged the function's blocks: only then is a
+    /// word loaded again read (`crate::llvm_mem_reload`, #722).
+    pub(crate) folded: bool,
+    /// Each load of a word loaded before, and the first load's name as
+    /// the later lines read it (`crate::llvm_mem_reload`).
+    pub(super) reloads: std::collections::BTreeMap<String, String>,
     /// The current block's stores: word, width, value.
     stores: Vec<((usize, u32), u32, Arg)>,
     /// The words the returning blocks store: (array, offset, width).
@@ -496,6 +504,9 @@ impl<'a> Reader<'a> {
                 self.fixed.push(at.0);
                 if self.stores.iter().any(|(s, ..)| *s == at) {
                     return Err("a load of a word after its store".to_string());
+                }
+                if self.reload(n, at, w) {
+                    return Ok(true);
                 }
                 if self.loads.iter().any(|(l, ..)| *l == at) {
                     return Err("a word loaded twice".to_string());

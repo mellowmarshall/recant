@@ -23,7 +23,7 @@
 //! - `llvm.fshl(a, b, k)`: `(a << k) | (b >> (w - k))`, masked; `fshr`
 //!   the mirror; `umin`/`umax`/`smin`/`smax`: a select on a compare;
 //!   `llvm.abs`: `(a - s) ^ m` with `s` the sign bit and `m` the sign
-//!   word; `llvm.bitreverse`: one masked shift per bit; `llvm.scmp`:
+//!   word; `llvm.bitreverse`, `llvm.bswap.i32`: `crate::ops_bytes`; `llvm.scmp`:
 //!   `(a >s b) ^ (0 - (a <s b))`, masked; `llvm.ctpop`: the top quarter
 //!   by shifts, `t - (t >> 1) - …`, plus each lower bit by two shifts.
 //! - `udiv`, `urem`: no single expression; `crate::divide` steps them.
@@ -345,7 +345,8 @@ pub fn trunc_arg(a: &Arg, to: u32) -> Expr {
 pub fn intrinsic(f: Intrinsic, w: u32, args: &[Arg]) -> Expr {
     match (f, args) {
         (Intrinsic::Abs, [a]) => abs(&a.e, w),
-        (Intrinsic::Bitreverse, [a]) => bitreverse(&a.e, w),
+        (Intrinsic::Bitreverse, [a]) => crate::ops_bytes::bitreverse(&a.e, w),
+        (Intrinsic::Bswap, [a]) => crate::ops_bytes::bswap(&a.e),
         (Intrinsic::Ctpop, [a]) => ctpop(&a.e, w),
         (Intrinsic::Ctlz, [a]) => ctlz(a),
         (_, [a, b, rest @ ..]) => binary_intrinsic(f, w, a, b, rest),
@@ -376,18 +377,6 @@ fn abs(a: &Expr, w: u32) -> Expr {
     let s = shift(ShiftOp::Right, a.clone(), w - 1);
     let m = fit(bin(BinOp::Sub, lit(0), s.clone()), w);
     bin(BinOp::Xor, bin(BinOp::Sub, a.clone(), s), m)
-}
-
-/// `llvm.bitreverse` at width `w`: bit `i` moved to bit `w - 1 - i`, one
-/// masked shift per bit, the disjoint words or-ed.
-fn bitreverse(a: &Expr, w: u32) -> Expr {
-    (0..w)
-        .map(|i| {
-            let bit = bin(BinOp::And, shift(ShiftOp::Right, a.clone(), i), lit(1));
-            shift(ShiftOp::Left, bit, w - 1 - i)
-        })
-        .reduce(|x, y| bin(BinOp::Or, x, y))
-        .unwrap_or_else(|| lit(0))
 }
 
 /// `llvm.ctpop` at width `w`: the count of the top `h = w / 4` bits by

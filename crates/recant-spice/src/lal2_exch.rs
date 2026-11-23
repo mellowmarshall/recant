@@ -93,14 +93,17 @@
 //!   pJ), and 0.206–0.212 pJ at `stage2-10MHz`'s single η 0.9837.
 //!   Replacing only the per-access `[I]` memory class with that
 //!   η 0.9837 word price (using each workload's Baseline A `E_CMOS`, 15.98
-//!   pJ for `sha256` and 19.13 pJ for `crc32`, and `stage2-10MHz`'s other
-//!   figures — **UNCALIBRATED, gate open**: no 10 MHz EXCH-RAM point
-//!   works, so this mixes picks, and **standing EXCH-RAM hold energy is
-//!   not charged**) moves `M` on `sha256::compress` (post-#731 15,192
+//!   pJ for `sha256` and 19.13 pJ for `crc32`, for the memory term only;
+//!   the data classes keep `stage2-10MHz`'s E_cell and D over its own
+//!   E_CMOS range, 15.14..39.20 pJ — **UNCALIBRATED, gate open**: no
+//!   10 MHz EXCH-RAM point worked in #730, so this mixes picks (#736 runs
+//!   the same-clock study, [`crate::lal2_exch_10mhz`]), and **standing
+//!   EXCH-RAM hold energy is not charged**) moves `M` on `sha256::compress` (post-#731 15,192
 //!   memory steps) from 0.81–0.99 to 8.3–30.4 and on `crc32::checksum`
 //!   (19,278 memory steps) from 0.11–0.13 to 0.83–1.21 (its `[I]` control
 //!   class, 0.69–0.77 of E_CMOS, then dominates). Charging the measured
-//!   hold cost (0.149 / 4.07 fJ per bit-cycle, ≈0.38 fJ at η 0.9837) over
+//!   hold cost (0.149 / 4.07 fJ per bit-cycle, 0.38–0.40 fJ at η 0.9837
+//!   over r 3.457–3.731) over
 //!   a live EXCH-RAM footprint reduces `M` substantially unless idle banks
 //!   are stopped.
 

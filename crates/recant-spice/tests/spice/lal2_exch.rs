@@ -9,7 +9,10 @@
 //! is reported as it is, functional or not: a point that fails is a
 //! measurement (where the bit lines' RC breaks the column). The test
 //! checks each point's verdict against the measured one ([`MEASURED`])
-//! and that the budget was kept.
+//! and that the budget was kept. Then #736's 14 points at 10 MHz
+//! ([`study::plan`]: 8 and 16 rows with 1-, 4- and 8-fin drivers, 31 rows
+//! with 8), with the functional ones' energies and the cheapest one's
+//! same-clock-pick `M` pinned ([`PINS`]).
 //!
 //! The cache is `$RECANT_EXCH_STORE/exch.tsv` when that is set (else in
 //! memory); the OpenMP threads per run `$RECANT_EXCH_THREADS` (default
@@ -27,6 +30,7 @@ use recant_spice::lal2_chain::{Kind, Op, Wave};
 use recant_spice::lal2_chain_jobs::wiring;
 use recant_spice::lal2_deck_record::cells;
 use recant_spice::lal2_exch::{self as x, Column};
+use recant_spice::lal2_exch_10mhz as study;
 use recant_spice::lal2_exch_report as rep;
 use recant_spice::lal2_exch_run::{self as xr, Setup};
 use recant_spice::lal2_prefix::PICKS;
@@ -71,7 +75,7 @@ fn exch_schedule_flips_holds_and_reads_back() {
 #[test]
 fn exch_column_has_every_row_and_no_per_row_driver() {
     let t = t10();
-    for (rows, real) in [(31, 31), (64, 8), (155, 6)] {
+    for (rows, real) in [(8, 8), (16, 16), (31, 31), (64, 8), (155, 6)] {
         let col = Column::new(rows, real).unwrap();
         let c = x::chain(&col, &t);
         x::view(&c).check().unwrap();
@@ -126,6 +130,10 @@ fn exch_column_has_every_row_and_no_per_row_driver() {
                 && s.name.as_bytes()[1].is_ascii_digit()
         });
         assert_eq!(stages.count(), real * ring::STAGES);
+        // the never-selected rows: rows - ACTIVE victims (4 at 8 rows, 12
+        // at 16), every one a real ring when all rows are
+        let victims = (x::ACTIVE..rows).filter(|&k| x::write_select(k)[0] == x::OFF);
+        assert_eq!(victims.count(), rows - x::ACTIVE);
         // only the accessed rows' write selects ever rise
         for (name, w) in &c.extras {
             let Wave::Windows { windows, invert } = w else {
@@ -237,6 +245,81 @@ fn exch_deck_has_the_wired_bit_lines_and_all_rows() {
     assert!(rep::decoder(&big).unwrap().is_none());
 }
 
+#[test]
+fn exch_sub_column_decks_are_all_real_with_wired_lines() {
+    // #736: 8 and 16 rows, all real rings, the bit lines N pitches of M2
+    // for both wires, drivers at 1, 4 and 8 fins, decoders 3→8 and 4→16
+    let t = t10();
+    let pair = cells(Flavor::Sram);
+    let m2 = Rc::asap7().layer("M2").unwrap().clone();
+    for q in Quantile::ALL {
+        let w = wiring(q).unwrap();
+        let pitch = cell_width_um(x::ROW_TRANSISTORS) * Mapping::factor(q);
+        let (l8, l16) = (x::bitline(8, q).unwrap(), x::bitline(16, q).unwrap());
+        assert!((l16.r - 2.0 * l8.r).abs() < 1e-9 * l16.r);
+        assert!((l16.c - 2.0 * l8.c).abs() < 1e-9 * l16.c);
+        for rows in [8, 16] {
+            let col = Column::new(rows, rows).unwrap();
+            let c = x::chain(&col, &t);
+            x::view(&c).check().unwrap();
+            let line = x::bitline(rows, q).unwrap();
+            assert!((line.r - rows as f64 * pitch * m2.r_per_um).abs() < 1e-9);
+            let p = xr::Point {
+                pick: PICKS[0],
+                q,
+                col,
+            };
+            let body = xr::body(&p, &c, &w, &pair).unwrap();
+            // no ideal ring node: every row is a real ring
+            assert!(!body.contains("u0s0_") && !body.contains("u1s0_"));
+            for k in 0..rows {
+                for j in 0..ring::STAGES {
+                    assert!(body.contains(&format!(" r{k}s{j}_1h")), "{rows}: {k} {j}");
+                }
+            }
+            for wire in x::bitline_wires() {
+                let r: f64 = body
+                    .lines()
+                    .filter(|l| l.starts_with(&format!("Rw{wire}_")))
+                    .map(|l| l.split(' ').nth(3).unwrap().parse::<f64>().unwrap())
+                    .sum();
+                assert!((r - line.r).abs() < 1e-6 * line.r, "{rows} {wire}: {r}");
+            }
+            let select = |arms: usize| 2 * (2 + 9 * arms) + 2 * 2;
+            for fins in [4, 8] {
+                let pf = xr::Point {
+                    col: col.driven_by(fins),
+                    ..p
+                };
+                let b = xr::body(&pf, &c, &w, &pair).unwrap();
+                let tag = format!(" nfin={fins}");
+                let wide = b.lines().filter(|l| l.ends_with(&tag)).count();
+                assert_eq!(wide, 2 * select(rows) + 2 * 2 * select(1));
+                assert_eq!(pf.label(), format!("N{rows}/10MHz/{}/x{fins}", q.name()));
+            }
+            // the decoder: dec3_8 / dec4_16 priced per stage from dec5_31
+            let d = rep::decoder(&p).unwrap().unwrap();
+            let d31 = rep::decoder(&xr::Point {
+                col: Column::new(31, 31).unwrap(),
+                ..p
+            })
+            .unwrap()
+            .unwrap();
+            let spec = if rows == 8 { rep::DEC3_8 } else { rep::DEC4_16 };
+            let k =
+                rep::stages(&spec) as f64 / rep::stages(&recant_spice::lal2_decoder::INDEX) as f64;
+            assert!((d.own - k * d31.own).abs() < 1e-9 * d31.own && k < 1.0);
+        }
+    }
+    // the study's plan: 14 points, all at 10 MHz, every row real
+    let plan = study::plan().unwrap();
+    assert_eq!(plan.len(), 14);
+    assert!(
+        plan.iter()
+            .all(|p| p.pick.hz == 10e6 && p.col.real == p.col.rows)
+    );
+}
+
 fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
     std::env::var(k)
         .ok()
@@ -271,6 +354,7 @@ fn exch_column_real_runs() {
         })
         .collect();
     plan.extend(wide);
+    plan.extend(study::plan().unwrap());
     let mut runs = Vec::new();
     let only = std::env::var("RECANT_EXCH_ONLY").unwrap_or_default();
     let wanted = |p: &xr::Point| p.label().contains(only.as_str());
@@ -307,17 +391,116 @@ fn exch_column_real_runs() {
                 "functional ring hold shifted: {:?}",
                 f.ring
             );
-            let (_, [lo, mid, hi]) = rep::word(p, f).unwrap();
+            let (e, [lo, mid, hi]) = rep::word(p, f).unwrap();
+            let mid_hi = rep::price(e, rep::ETAS[1], rep::R_CT[1]);
             assert!(
                 (lo - 0.183e-12).abs() < 0.005e-12
                     && (mid - 0.206e-12).abs() < 0.005e-12
+                    && (mid_hi - 0.212e-12).abs() < 0.005e-12
                     && (hi - 0.248e-12).abs() < 0.005e-12,
-                "functional word price shifted: {lo:e} {mid:e} {hi:e}"
+                "functional word price shifted: {lo:e} {mid:e} {mid_hi:e} {hi:e}"
             );
         }
+        if let (Some(pin), Ok(f)) = (PINS.iter().find(|x| x.0 == p.label()), f) {
+            pin_10mhz(p, f, pin);
+        }
+    }
+    let ran: Vec<String> = runs.iter().map(|r| r.0.label()).collect();
+    let pinned = PINS.iter().map(|x| x.0).chain(["N31/1MHz/median/x4"]);
+    for l in pinned.filter(|l| !ran.iter().any(|r| r == l)) {
+        eprintln!("energy pins of {l} not checked: the point was not run");
     }
     let (_, bad) = ngspice::audit();
     assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// The functional 10 MHz points' energies (#736), aJ per bit: EXCH,
+/// ring hold and held bit with column share (own, delivered each), and
+/// the word EXCH price at η 0.9837 (low r, high r), pJ.
+type Pin = (&'static str, [f64; 6], [f64; 2]);
+
+const PINS: [Pin; 6] = [
+    (
+        "N8/10MHz/median/x4",
+        [1046.3, 15533.3, 72.0, 5258.2, 86.2, 5815.8],
+        [0.066, 0.068],
+    ),
+    (
+        "N8/10MHz/p90/x4",
+        [1365.4, 17245.1, 148.7, 7263.9, 163.3, 7879.8],
+        [0.081, 0.083],
+    ),
+    (
+        "N8/10MHz/median/x8",
+        [1002.2, 21031.1, 77.6, 5473.3, 102.5, 6231.6],
+        [0.074, 0.077],
+    ),
+    (
+        "N8/10MHz/p90/x8",
+        [1120.7, 22614.2, 160.8, 7482.2, 186.0, 8299.0],
+        [0.083, 0.086],
+    ),
+    (
+        "N16/10MHz/median/x8",
+        [3237.9, 37331.5, 68.3, 5468.1, 88.6, 6051.0],
+        [0.179, 0.185],
+    ),
+    (
+        "N16/10MHz/p90/x8",
+        [4077.0, 40795.3, 143.5, 7474.6, 163.9, 8106.5],
+        [0.216, 0.222],
+    ),
+];
+
+/// Check point `p`'s figures `f` against its pin, and for the cheapest
+/// functional point (N8, median, 4 fins) its same-clock-pick `M`.
+fn pin_10mhz(p: &xr::Point, f: &xr::Figures, pin: &Pin) {
+    use recant_spice::lal2_exch_m::{CRC32, SHA256};
+    assert!(f.functional, "{}: no longer functional", pin.0);
+    let hb = f.hold_bit(p.col.rows);
+    let got = [f.exch_mean(), f.ring, hb].map(|e| [e.own, e.dlv]);
+    for (g, w) in got.iter().flatten().zip(pin.1) {
+        assert!(
+            (g * 1e18 - w).abs() < 0.002 * w + 0.1,
+            "{}: {g:e} vs {w} aJ",
+            pin.0
+        );
+    }
+    let (e, _) = rep::word(p, f).unwrap();
+    let word = [0, 1].map(|i| rep::price(e, rep::ETAS[1], rep::R_CT[i]));
+    for (g, w) in word.iter().zip(pin.2) {
+        assert!(
+            (g * 1e12 - w).abs() < 0.0006,
+            "{}: word {g:e} vs {w} pJ",
+            pin.0
+        );
+    }
+    if pin.0 != "N8/10MHz/median/x4" {
+        return;
+    }
+    let hold = [0, 1].map(|i| rep::price(hb, rep::ETAS[1], rep::R_CT[i]));
+    let near =
+        |m: [f64; 2], w: [f64; 2]| (m[0] - w[0]).abs() < 0.006 && (m[1] - w[1]).abs() < 0.006;
+    let bank = |words: f64| hold.map(|h| h * words * 32.0);
+    for (wl, access, banks) in [
+        (
+            SHA256,
+            [8.86, 39.60],
+            [[6.62, 16.33], [3.76, 5.91], [0.97, 1.12]],
+        ),
+        (
+            CRC32,
+            [0.87, 1.28],
+            [[0.77, 1.08], [0.57, 0.74], [0.21, 0.24]],
+        ),
+    ] {
+        let m = wl.m(Some(word), [0.0; 2]).unwrap();
+        assert!(near(m, access), "{} access-only M {m:?}", wl.name);
+        for (words, want) in [16.0, 64.0, 384.0].into_iter().zip(banks) {
+            let m = wl.m(Some(word), bank(words)).unwrap();
+            assert!(near(m, want), "{} {words}-word M {m:?}", wl.name);
+        }
+    }
 }
 
 /// The real rings per column run: all 31 of the shortest; 31 of the
@@ -327,8 +510,9 @@ const REAL_CAP: usize = 31;
 /// The points also run with 4-fin line drivers.
 const DRIVEN: [&str; 3] = ["N31/1MHz/median", "N31/10MHz/median", "N64/1MHz/median"];
 
-/// The measured verdicts (functional or not), MSIGaming 2026-11-23.
-const MEASURED: [(&str, bool); 15] = [
+/// The measured verdicts (functional or not), MSIGaming 2026-11-23 (#730)
+/// and 2026-11-23 (#736).
+const MEASURED: [(&str, bool); 29] = [
     ("N31/10MHz/median", false),
     ("N31/10MHz/p90", false),
     ("N31/1MHz/median", false),
@@ -344,4 +528,19 @@ const MEASURED: [(&str, bool); 15] = [
     ("N31/1MHz/median/x4", true),
     ("N31/10MHz/median/x4", false),
     ("N64/1MHz/median/x4", false),
+    // #736: the 10 MHz sub-columns, every row a real ring
+    ("N8/10MHz/median", false),
+    ("N8/10MHz/p90", false),
+    ("N8/10MHz/median/x4", true),
+    ("N8/10MHz/p90/x4", true),
+    ("N8/10MHz/median/x8", true),
+    ("N8/10MHz/p90/x8", true),
+    ("N16/10MHz/median", false),
+    ("N16/10MHz/p90", false),
+    ("N16/10MHz/median/x4", true),
+    ("N16/10MHz/p90/x4", false),
+    ("N16/10MHz/median/x8", true),
+    ("N16/10MHz/p90/x8", true),
+    ("N31/10MHz/median/x8", false),
+    ("N31/10MHz/p90/x8", false),
 ];

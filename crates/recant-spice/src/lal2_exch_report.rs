@@ -5,9 +5,10 @@
 //! **A word's EXCH [I]** is 32 columns' EXCH (the measured column's mean
 //! EXCH above hold, times 32) and the row decoder over the access's 2
 //! cycles: #419's measured `dec5_31` (`lal2_front.tsv`, the same pick and
-//! wire) for 31 rows; for 64 rows a 6→64 decoder of the same structure
-//! ([`DEC6_64`]), priced as `dec5_31` per stage times its stages (logic
-//! and copies); none for 155 rows (no decoder is built for it). The word
+//! wire) for 31 rows; for 8, 16 and 64 rows a 3→8, 4→16 or 6→64 decoder
+//! of the same structure ([`DEC3_8`], [`DEC4_16`], [`DEC6_64`], #736),
+//! priced as `dec5_31` per stage times its stages (logic and copies);
+//! none for 155 rows (no decoder is built for it). The word
 //! line's drive of 32 arms is not in it (the selects are ideal here).
 //!
 //! **The clock loss** of each part is `(1 − η)·r·delivered` with the #18
@@ -37,6 +38,30 @@ pub const WORD_BITS: usize = 32;
 /// Cycles the decoder holds a line per EXCH.
 pub const DECODE_CYCLES: f64 = 2.0;
 
+/// A 3→8 row decoder of #419's structure (one 3-bit half; not run:
+/// priced per stage, #736).
+pub const DEC3_8: Spec = Spec {
+    unit: "dec3_8",
+    bits: 3,
+    first: 0,
+    lines: 8,
+    fanout: 1,
+    se: 0,
+    part: 8,
+};
+
+/// A 4→16 row decoder of #419's structure (not run: priced per stage,
+/// #736).
+pub const DEC4_16: Spec = Spec {
+    unit: "dec4_16",
+    bits: 4,
+    first: 0,
+    lines: 16,
+    fanout: 1,
+    se: 0,
+    part: 16,
+};
+
 /// A 6→64 row decoder of #419's structure (not run: priced per stage).
 pub const DEC6_64: Spec = Spec {
     unit: "dec6_64",
@@ -56,11 +81,14 @@ pub fn stages(s: &Spec) -> usize {
 /// The row decoder's energy per cycle at `p` (own: logic and copies),
 /// joules; none for a height with no decoder.
 pub fn decoder(p: &Point) -> Result<Option<E>, String> {
-    let scale = match p.col.rows {
-        31 => 1.0,
-        64 => stages(&DEC6_64) as f64 / stages(&dec::INDEX) as f64,
+    let spec = match p.col.rows {
+        8 => DEC3_8,
+        16 => DEC4_16,
+        31 => dec::INDEX,
+        64 => DEC6_64,
         _ => return Ok(None),
     };
+    let scale = stages(&spec) as f64 / stages(&dec::INDEX) as f64;
     let t = Table::parse(recant_energy::FRONT_TSV, "unit")?;
     let row = t.one(&[
         ("unit", dec::INDEX.unit),
@@ -186,6 +214,15 @@ pub fn details(runs: &[(Point, Result<Figures, String>)]) -> Result<String, Stri
                 ""
             },
         );
+        if f.functional && p.pick.hz == 10e6 {
+            let hold = [0, 1].map(|i| price(f.hold_bit(p.col.rows), ETAS[1], R_CT[i]));
+            s += &format!(
+                "  - held bit with column share at η 0.9837: {:.1}..{:.1} aJ per cycle\n",
+                hold[0] * 1e18,
+                hold[1] * 1e18
+            );
+            s += &crate::lal2_exch_m::lines([mid_lo, mid_hi], hold)?;
+        }
         for (u, used, c, v) in &f.worst {
             s += &format!(
                 "  - past tolerance: `{u}` used {used:.2}, worst in cycle {c} ({:.1} mV)\n",

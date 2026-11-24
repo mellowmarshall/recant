@@ -1742,3 +1742,25 @@ three hold:
   and 29,253 to 28,485 PISA-T. `certs.lock` and `energy.lock` do not
   change. Tests: `tests/lift/pure_fold_bitwise.rs` and recant-smt
   `tests/certs/pure_fold_bitwise.rs`.
+
+## `PidQ15::step` whole on the scorecard (#781)
+
+No lifter change: `PidQ15::step` lifts as #637 states (`&mut PidQ15`
+at a 16-bit slot stride, `msize` 16, 9 touched words, 4 stored). The
+scorecard (recant-cli) now profiles it whole on Baseline A's `pid`
+input.
+
+- **Mixed-width words**: `Word::width` is each field's own width, and
+  `Array::width` only the narrowest. recant-cli's `--store` now cuts
+  each parameter word to its `Word::width` (an untouched slot keeps the
+  `Array::width` cut). Before, every slot got the 16-bit cut, so a
+  17-bit `kp` read as 0 and the integrator's words lost their high
+  halves. A width past 32 is refused as a lifter bug.
+- **The profile**: 32 calls, one per sample of the closed loop. The
+  16 state words carry from each call into the next, and the plant
+  runs natively between calls. At every sample, R-MIR and PISA-T give
+  the same `u[n]` and state, and `u[n]` is the native output. The run
+  ends at the native integrator. The totals are 5,664 R-MIR and
+  43,648 PISA-T steps. Against the whole `pid` row (3,079 retired,
+  an upper bound on the entry's own `N_CMOS`) PISA-T is Tier B. The
+  scorecard lists 4 whole entries (crc32, sha256, chacha20, pid).

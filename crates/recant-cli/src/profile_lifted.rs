@@ -23,6 +23,13 @@ pub(crate) struct DecodedLiftedStore {
 /// [`crate::profile_cmos`]: scalar-only functions take `l.inputs.len()` words;
 /// memory-backed functions take `n_int` integer words (omitted parameter array
 /// words default to zero) or `n_int + n_param` words.
+///
+/// Each array word is cut to the width of its own field: a mixed-width
+/// struct (`&mut PidQ15`) has one word per accessed field, at slot
+/// `offset / unit` (`unit`: the array's narrowest access, `Array::width`),
+/// cut to that field's `Word::width` (an `i64` is two 32-bit words). A
+/// slot no access touches keeps the `Array::width` cut; the program never
+/// reads it.
 pub(crate) fn decode_lifted_store(
     l: &recant_lift::Lifted,
     func: &str,
@@ -89,10 +96,28 @@ pub(crate) fn decode_lifted_store(
     if let Some(ws) = arr_words {
         param_words.reserve(n_param);
         let mut cursor = 0usize;
-        for a in w.memory.arrays.iter().filter(|a| a.init.is_none()) {
-            let mask = recant_lift::ops::mask(a.width);
-            for _ in 0..a.len() {
-                param_words.push(ws[cursor] & mask);
+        let params = w.memory.arrays.iter().enumerate();
+        for (a_idx, a) in params.filter(|(_, a)| a.init.is_none()) {
+            for k in 0..a.len() {
+                let word = w
+                    .memory
+                    .words
+                    .iter()
+                    .find(|word| word.array == a_idx && word.index == k);
+                let width = match word {
+                    Some(word) if word.width > 32 => {
+                        return Err(fail(
+                            Exit::Internal,
+                            format!(
+                                "{func}: word width {} > 32 in parameter array `{}`",
+                                word.width, a.param
+                            ),
+                        ));
+                    }
+                    Some(word) => word.width,
+                    None => a.width,
+                };
+                param_words.push(ws[cursor] & recant_lift::ops::mask(width));
                 cursor += 1;
             }
         }

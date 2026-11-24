@@ -1,6 +1,6 @@
 //! The program `recant profile` runs (`crate::profile`): the native
-//! program, or a lifted function with its store, its copy and, under
-//! `--opt`, its proof.
+//! program, or a lifted function with its copy and, under `--opt`, its
+//! proof, prepared once ([`Prepared`]), and the start store of a run.
 
 use crate::args::RunOpts;
 use crate::exit::Exit;
@@ -10,26 +10,25 @@ use crate::stages::{self, fail};
 use recant_mir::ir::{Module, Value};
 use recant_syntax::ast::Program;
 
-/// The program to profile: its module, start store and lifted parts.
-pub(crate) struct Input {
+/// The program to profile: its module and lifted parts, the same for
+/// every run of it (the start store is a run's).
+pub(crate) struct Prepared {
     pub(crate) module: Module,
-    pub(crate) store: Vec<u32>,
     pub(crate) copy: Option<(usize, usize, Value)>,
     pub(crate) store_ancillas: Option<usize>,
     pub(crate) lifted: Option<Program>,
     pub(crate) opt: Option<Proof>,
 }
 
-/// Build an [`Input`] from an already-lifted function `l` of `src`.
-pub(crate) fn input_lifted(
+/// Prepare an already-lifted function `l` of `src` (its start store is
+/// `crate::profile_lifted::lifted_store`'s, per run).
+pub(crate) fn prepare_lifted(
     file: &str,
     src: &str,
     func: &str,
     l: &recant_lift::Lifted,
-    o: &RunOpts,
     opt: bool,
-) -> Result<Input, Exit> {
-    let store = crate::profile_lifted::lifted_store(l, func, o.store.as_deref())?;
+) -> Result<Prepared, Exit> {
     let (base_module, base_program) = match &l.memory {
         Some(w) => (&w.module, &w.program),
         None => (&l.module, &l.program),
@@ -63,9 +62,8 @@ pub(crate) fn input_lifted(
         ),
         _ => None,
     };
-    Ok(Input {
+    Ok(Prepared {
         module,
-        store,
         copy,
         store_ancillas: Some(l.stats.ancillas),
         lifted: (!optimized).then(|| base_program.clone()),
@@ -74,22 +72,28 @@ pub(crate) fn input_lifted(
 }
 
 /// The input of `profile FILE`: the native program, or with `lift`, the
-/// lifted function.
-pub(crate) fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input, Exit> {
+/// lifted function, and its start store.
+pub(crate) fn input(
+    file: &str,
+    lift: Option<&str>,
+    o: &RunOpts,
+    opt: bool,
+) -> Result<(Prepared, Vec<u32>), Exit> {
     let src = stages::read(file)?;
     let Some(func) = lift else {
         let module = stages::module(file, &src, opt)?;
         let store = stages::start(&module, o)?;
-        return Ok(Input {
+        let p = Prepared {
             module,
-            store,
             copy: None,
             store_ancillas: None,
             lifted: None,
             opt: None,
-        });
+        };
+        return Ok((p, store));
     };
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
-    input_lifted(file, &src, func, &l, o, opt)
+    let store = crate::profile_lifted::lifted_store(&l, func, o.store.as_deref())?;
+    Ok((prepare_lifted(file, &src, func, &l, opt)?, store))
 }

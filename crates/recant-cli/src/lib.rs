@@ -34,6 +34,7 @@ pub mod scorecard;
 mod scorecard_entry;
 mod scorecard_entry_chacha;
 mod scorecard_entry_md;
+mod scorecard_entry_pid;
 pub mod scorecard_md;
 pub mod scorecard_opt;
 mod scorecard_opt_md;

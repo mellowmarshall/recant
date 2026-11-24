@@ -25,6 +25,7 @@ mod examples;
 mod fleet_reads;
 mod lifted_opt;
 mod lifted_opt_mem;
+mod lifted_store_mixed;
 mod opt;
 mod profile;
 mod scorecard;

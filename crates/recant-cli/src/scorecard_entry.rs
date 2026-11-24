@@ -1,10 +1,13 @@
 //! Top-level entry lift status for the scorecard (#52), and the whole-entry
 //! profile on Baseline A's exact inputs of a read-only slice entry lifted at
 //! a stated capacity (#704), of `sha256::compress` on its fixed arrays,
-//! one call per padded block (#726), and of `chacha20::block`, one call per
-//! keystream block (`crate::scorecard_entry_chacha`, #766).
+//! one call per padded block (#726), of `chacha20::block`, one call per
+//! keystream block (`crate::scorecard_entry_chacha`, #766), and of
+//! `pid::PidQ15::step`, one call per closed-loop sample
+//! (`crate::scorecard_entry_pid`, #781). All calls of one entry share one
+//! [`LiftedSession`].
 
-use crate::analyze::{self, Analysis};
+use crate::analyze::{self, Analysis, LiftedSession};
 use crate::args::RunOpts;
 use crate::profile::Level;
 use crate::scorecard::{BuildCtx, level_report, profitability_of};
@@ -12,7 +15,7 @@ use crate::scorecard_spec::{
     EntryBaselineRow, EntryProfileSpec, EntrySlice, Sha256Blocks, WorkloadSpec, concise_reason,
 };
 use crate::scorecard_types::{
-    BaselineRow, EntryBaselineCheck, EntryProfile, EntryStatus, WholeBaselineCheck,
+    BaselineRow, EntryBaselineCheck, EntryProfile, EntryShape, EntryStatus, WholeBaselineCheck,
 };
 use recant_syntax::runs::Outcome;
 use std::collections::BTreeSet;
@@ -59,16 +62,19 @@ pub(crate) fn build_entry(
             Err(e) => refused(concise_reason(&e.to_string())),
         });
     };
-    let call = Call {
+    let call = |l| Call {
         ctx,
         sym: &sym,
         name: &name,
+        lifted: l,
+        session: None,
     };
+    let refuse = |e: recant_lift::Error| Ok(refused(concise_reason(&e.to_string())));
     let totals = match &check.profile {
         EntryProfileSpec::Slice(es) => {
             let cap = es.capacity();
             match recant_lift::lift_with_gated(ctx.gated, &sym, &[(es.param, cap)]) {
-                Ok(l) => profile_slice(es, &call, &l)?,
+                Ok(l) => profile_slice(es, &mut call(&l))?,
                 Err(e) => {
                     return Ok(refused(format!(
                         "at cap {cap}: {}",
@@ -78,12 +84,16 @@ pub(crate) fn build_entry(
             }
         }
         EntryProfileSpec::Sha256Blocks(sb) => match recant_lift::lift_gated(ctx.gated, &sym) {
-            Ok(l) => profile_sha256(sb, &call, &l)?,
-            Err(e) => return Ok(refused(concise_reason(&e.to_string()))),
+            Ok(l) => profile_sha256(sb, &mut call(&l))?,
+            Err(e) => return refuse(e),
         },
         EntryProfileSpec::Chacha20Blocks(cb) => match recant_lift::lift_gated(ctx.gated, &sym) {
-            Ok(l) => crate::scorecard_entry_chacha::profile_chacha20(cb, &call, &l)?,
-            Err(e) => return Ok(refused(concise_reason(&e.to_string()))),
+            Ok(l) => crate::scorecard_entry_chacha::profile_chacha20(cb, &mut call(&l))?,
+            Err(e) => return refuse(e),
+        },
+        EntryProfileSpec::PidClosedLoop(pc) => match recant_lift::lift_gated(ctx.gated, &sym) {
+            Ok(l) => crate::scorecard_entry_pid::profile_pid(pc, &mut call(&l))?,
+            Err(e) => return refuse(e),
         },
     };
     Ok(lifted(Some(totals.finish(
@@ -93,42 +103,39 @@ pub(crate) fn build_entry(
     )?)))
 }
 
-/// One whole entry to call: its symbol and display name in `ctx`.
+/// One whole entry to call: its symbol, display name and lift in `ctx`,
+/// and the session its calls share (opened by the first call).
 pub(crate) struct Call<'a> {
     ctx: &'a BuildCtx<'a>,
     sym: &'a str,
     pub(crate) name: &'a str,
+    pub(crate) lifted: &'a recant_lift::Lifted,
+    session: Option<LiftedSession<'a>>,
 }
 
 impl Call<'_> {
-    /// Analyze `lifted` from `store`, which must finish on R-MIR and PISA-T;
-    /// `what` names the call in errors.
-    pub(crate) fn run(
-        &self,
-        lifted: &recant_lift::Lifted,
-        store: Vec<u32>,
-        what: &str,
-    ) -> Result<Analysis, String> {
+    /// Analyze the entry from `store`, which must finish on R-MIR and
+    /// PISA-T; `what` names the call in errors.
+    pub(crate) fn run(&mut self, store: Vec<u32>, what: &str) -> Result<Analysis, String> {
+        let name = self.name;
+        let failed = |e: crate::exit::Exit| {
+            format!("analyze failed on whole entry `{name}` {what}: exit {e:?}")
+        };
         let o = RunOpts {
             store: Some(store),
             ..self.ctx.run_opts.clone()
         };
-        let (an, _) = analyze::analyze_lifted(
-            self.ctx.ir_str,
-            self.ctx.ir_text,
-            self.sym,
-            lifted,
-            false,
-            &o,
-        )
-        .map_err(|e| {
-            format!(
-                "analyze failed on whole entry `{}` {what}: exit {e:?}",
-                self.name
-            )
-        })?;
+        let session = match &mut self.session {
+            Some(s) => s,
+            None => {
+                let (c, l) = (self.ctx, self.lifted);
+                let s = LiftedSession::new(c.ir_str, c.ir_text, self.sym, l, false);
+                self.session.insert(s.map_err(failed)?)
+            }
+        };
+        let (an, _) = session.run(&o).map_err(failed)?;
         if !an.profile.rmir.finished() || !an.profile.pisa.finished() {
-            return Err(format!("whole entry `{}` did not finish {what}", self.name));
+            return Err(format!("whole entry `{name}` did not finish {what}"));
         }
         Ok(an)
     }
@@ -136,18 +143,20 @@ impl Call<'_> {
 
 /// Per-call levels and erasure sites, summed into an [`EntryProfile`].
 pub(crate) struct Totals {
-    capacity: Option<u32>,
+    shape: EntryShape,
     input_lens: Vec<usize>,
+    samples: Option<usize>,
     rmir: Vec<Level>,
     pisa: Vec<Level>,
     sites: BTreeSet<u32>,
 }
 
 impl Totals {
-    pub(crate) fn new(capacity: Option<u32>, input_lens: Vec<usize>) -> Self {
+    pub(crate) fn new(shape: EntryShape, input_lens: Vec<usize>, samples: Option<usize>) -> Self {
         Self {
-            capacity,
+            shape,
             input_lens,
+            samples,
             rmir: Vec::new(),
             pisa: Vec::new(),
             sites: BTreeSet::new(),
@@ -187,8 +196,9 @@ impl Totals {
             });
         }
         Ok(EntryProfile {
-            capacity: self.capacity,
+            shape: self.shape,
             input_lens: self.input_lens,
+            samples: self.samples,
             calls: self.rmir.len(),
             erasure_sites: self.sites.len(),
             rmir: level_report(&rmir, ctx.params, None)?,
@@ -240,22 +250,18 @@ fn sum_levels<'a>(levels: impl Iterator<Item = &'a Level>) -> Level {
 }
 
 /// Profile `lifted` on every Baseline A input of `es`, one call each.
-fn profile_slice(
-    es: &EntrySlice,
-    call: &Call<'_>,
-    lifted: &recant_lift::Lifted,
-) -> Result<Totals, String> {
-    let (cap, name) = (es.capacity(), call.name);
+fn profile_slice(es: &EntrySlice, call: &mut Call<'_>) -> Result<Totals, String> {
+    let (cap, name, lifted) = (es.capacity(), call.name, call.lifted);
     if es.outputs.len() != es.inputs.len() {
         return Err(format!(
             "whole entry `{name}`: one expected output per input"
         ));
     }
     let lens = es.inputs.iter().map(|i| i.len()).collect();
-    let mut totals = Totals::new(Some(cap), lens);
+    let mut totals = Totals::new(EntryShape::Slice { capacity: cap }, lens, None);
     for (input, &want) in es.inputs.iter().zip(es.outputs) {
         let what = format!("at cap {cap} on a {}-byte input", input.len());
-        let an = call.run(lifted, input_store(input, cap), &what)?;
+        let an = call.run(input_store(input, cap), &what)?;
         for (level, l) in [("R-MIR", &an.profile.rmir), ("PISA-T", &an.profile.pisa)] {
             let got = outcome_words(&l.outcome).and_then(|ws| ws.get(lifted.outputs[0]).copied());
             if got != Some(want) {
@@ -286,12 +292,8 @@ fn padded(msg: &[u8]) -> Vec<[u8; 64]> {
 /// Profile `compress` on every padded block of each Baseline A message of
 /// `sb`, chaining `h` from `H(0)`: R-MIR and PISA-T must agree on `h` after
 /// each block, and end each message at its FIPS 180-4 digest.
-fn profile_sha256(
-    sb: &Sha256Blocks,
-    call: &Call<'_>,
-    lifted: &recant_lift::Lifted,
-) -> Result<Totals, String> {
-    let name = call.name;
+fn profile_sha256(sb: &Sha256Blocks, call: &mut Call<'_>) -> Result<Totals, String> {
+    let (name, lifted) = (call.name, call.lifted);
     let w = lifted
         .memory
         .as_ref()
@@ -315,7 +317,7 @@ fn profile_sha256(
     }
     let h_at = w.module.vars.len() + w.memory.arrays[0].base as usize;
     let lens = sb.messages.iter().map(|m| m.len()).collect();
-    let mut totals = Totals::new(None, lens);
+    let mut totals = Totals::new(EntryShape::FixedArrays, lens, None);
     for (msg, want) in sb.messages.iter().zip(sb.digests) {
         let mut h = SHA256_H0;
         for (k, block) in padded(msg).iter().enumerate() {
@@ -326,7 +328,7 @@ fn profile_sha256(
                     .chunks(4)
                     .map(|c| u32::from_le_bytes(c.try_into().expect("4 bytes"))),
             );
-            let an = call.run(lifted, store, &what)?;
+            let an = call.run(store, &what)?;
             let state = |l: &Level| -> Option<[u32; 8]> {
                 outcome_words(&l.outcome)?
                     .get(h_at..h_at + 8)?
@@ -393,7 +395,7 @@ mod tests {
             .iter()
             .filter(|w| w.entry_profile.is_some())
             .count();
-        assert_eq!(profiled, 3);
+        assert_eq!(profiled, 4);
         assert_eq!(
             input_store(b"123456789", 12),
             [9, 49, 50, 51, 52, 53, 54, 55, 56, 57, 0, 0, 0]

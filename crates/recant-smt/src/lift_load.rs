@@ -3,8 +3,10 @@
 //! ([`crate::lift_struct`]), whose statement is `v ^= m[base + bounded(x)]`
 //! (MXOR) into the value's fresh ancilla or, for a forwarded read-only return
 //! load (#683), directly into the output copy `out ^= m[base + bounded(x)]`,
-//! `x` the index's read and `base` the array's first data word in the
-//! checker's own layout.
+//! or, for a byte that feeds only one reflected-CRC byte step of an
+//! in-place loop (#777, [`crate::lift_loop_crc_byte`]), directly into the
+//! loop's state variable; `x` is the index's read and `base` the array's
+//! first data word in the checker's own layout.
 //!
 //! **The memory.** The lifted program's data memory is the LLVM data
 //! memory [`crate::llvm_mem::DATA`]: the R-MIR run starts with the words

@@ -26,6 +26,22 @@
 //! `K & 0x7fff_ffff` or `kp` when it holds that `k`. Then `x` holds step
 //! 7's value.
 //!
+//! **The direct load** (#777). The load of `%b` itself
+//! ([`crate::lift_load_loop`]) whose statement is `x ^= m[base +
+//! bounded(i)]` into an open state variable `x` (its index's read not
+//! reading `x`) takes the chain at the load (`St::direct`): a chain on
+//! `%b` starts after the load, none of its instructions comes before it,
+//! every instruction from the load's next one to step 7's last is one of
+//! the chain's, and `x` holds step 0's `u`. The load's statement stays
+//! unconsumed; each instruction of the chain but step 7's last is then
+//! walked without a value (`St::skip_direct`): checked against its rule,
+//! never in the path's environment, nor is `%b`, so a read of `%b`, of a
+//! data bit or of a step's value is refused. At step 7's last instruction
+//! no statement has been consumed since the load, `x` still holds `u`, and
+//! the next 33 statements are exactly `recant_lift::rules::crc_byte_mem`:
+//! the load's statement and the 8 zero-data steps. The load's value lemma
+//! gives the word read `zext %b` below 2^8: the byte lemma's `v`.
+//!
 //! **The lemma** ([`lemma`]): on free `u` (32 bits) and `%b` (8 bits),
 //! each with its poison bit, and `v`, `zext %b` unless `%b` is poison and
 //! below 2^8 always (rule `load`'s lemma gives both), from `t = 0` (and
@@ -42,7 +58,7 @@ use crate::llvm_ir::{Arg as LArg, Blk, Func, Ins, Kind};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
 use recant_lift::{ops, rules};
 use recant_mir::ir::Value;
-use recant_syntax::ast::{ExprKind, Stmt, StmtKind, UpdateOp};
+use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use std::collections::{HashMap, HashSet};
 
 /// A byte chain of a block (module doc).
@@ -61,11 +77,20 @@ pub struct Chain {
     pub skip: Vec<usize>,
 }
 
-/// A chain taken: its state variable and its byte's temporary.
+/// Where a chain taken reads its byte.
+enum Src {
+    /// The open load bracket's temporary.
+    Temp(String),
+    /// The memory, directly (#777): rule `load`'s `(base, len)`, the
+    /// index's read, and the statement index of the load in the body.
+    Mem((u32, u32), Expr, usize),
+}
+
+/// A chain taken: its state variable and its byte.
 pub(crate) struct Active {
     chain: Chain,
     x: String,
-    v: String,
+    src: Src,
 }
 
 /// `d` (an operand of instruction `i` of `blk`) as bit `m` of an `i8`
@@ -303,19 +328,25 @@ impl St<'_> {
         if i != a.chain.fins[7] {
             return Ok(None);
         }
-        let Some(Active { chain: c, x, v }) = active.take() else {
+        let Some(Active { chain: c, x, src }) = active.take() else {
             return Ok(None);
         };
         self.cite(b, i)?;
         let name = self.f.blocks[b].insts[i].name.clone().unwrap_or_default();
         let err = |m: &str| format!("`%{name}`: {m}");
-        let held = open.contains(&x)
-            && p.cur.get(&x) == Some(&c.u)
-            && temps.open.is_some()
-            && temps.b.as_ref() == Some(&v)
-            && p.env.get(&c.b) == Some(&Loc::Var(v.clone()))
-            && p.cur.get(&v) == Some(&c.b)
-            && x != v;
+        let state_held = open.contains(&x) && p.cur.get(&x) == Some(&c.u);
+        let held = state_held
+            && match &src {
+                Src::Temp(v) => {
+                    temps.open.is_some()
+                        && temps.b.as_ref() == Some(v)
+                        && p.env.get(&c.b) == Some(&Loc::Var(v.clone()))
+                        && p.cur.get(v) == Some(&c.b)
+                        && x != *v
+                }
+                // no statement since the load, which stays at `j`
+                Src::Mem(_, _, at) => *j == *at && temps.open.is_none(),
+            };
         if !held {
             return Err(err(
                 "a reflected-CRC byte step whose state or byte is not held",
@@ -340,7 +371,10 @@ impl St<'_> {
             Some((kp, held)) if *held == kl => ops::var(kp),
             _ => ops::lit(kl),
         };
-        let want = rules::crc_byte(&x, &t, ops::var(&v), kexpr);
+        let want = match src {
+            Src::Temp(v) => rules::crc_byte(&x, &t, ops::var(&v), kexpr),
+            Src::Mem(mem, idx, _) => rules::crc_byte_mem(&x, &t, mem, idx, kexpr),
+        };
         if body.get(*j..*j + want.len()) != Some(&want[..]) {
             if let Some((kp, held)) = temps.kp.as_ref().filter(|(_, h)| *h != kl) {
                 return Err(err(&format!(
@@ -385,7 +419,55 @@ impl St<'_> {
             },
             _ => return None,
         };
-        Some(Active { chain, x, v })
+        Some(Active {
+            chain,
+            x,
+            src: Src::Temp(v),
+        })
+    }
+
+    /// The direct chain of the load `(b, i)` (`%b`) into state variable
+    /// `x` at body statement `at`, read at `mem` and the index's read
+    /// `idx` (module doc), if it is one: a chain on `%b` starts after the
+    /// load, has no instruction before it, holds every instruction from
+    /// the load's next one to step 7's last, and `x` holds its step 0's
+    /// `u` now.
+    pub(crate) fn direct(
+        &self,
+        p: &Path,
+        (b, i): (usize, usize),
+        x: &str,
+        (mem, idx, at): ((u32, u32), Expr, usize),
+    ) -> Option<Active> {
+        let blk = &self.f.blocks[b];
+        let name = blk.insts[i].name.as_deref()?;
+        let c = (i + 1..blk.insts.len()).find_map(|i0| chain(blk, i0).filter(|c| c.b == name))?;
+        let last = c.fins[7];
+        let joined = c.insts.iter().all(|&m| m > i) && (i + 1..=last).all(|m| c.insts.contains(&m));
+        let held = p.env.get(&c.u) == Some(&Loc::Var(x.to_string())) && p.cur.get(x) == Some(&c.u);
+        (joined && held).then(|| Active {
+            chain: c,
+            x: x.to_string(),
+            src: Src::Mem(mem, idx, at),
+        })
+    }
+
+    /// Instruction `(b, i)` walked without a value: one of the direct
+    /// chain `active`'s before step 7's last, checked against the rule the
+    /// lifter cites; none enters the path's environment, so no read sees
+    /// it, `%b` or a data bit (module doc).
+    pub(crate) fn skip_direct(
+        &self,
+        active: &Option<Active>,
+        (b, i): (usize, usize),
+    ) -> Result<bool, String> {
+        let skip = active.as_ref().is_some_and(|a| {
+            matches!(a.src, Src::Mem(..)) && i != a.chain.fins[7] && a.chain.insts.contains(&i)
+        });
+        if skip {
+            self.cite(b, i)?;
+        }
+        Ok(skip)
     }
 
     /// Instruction `(b, i)` is cited with its rule.

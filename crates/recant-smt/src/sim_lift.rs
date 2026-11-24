@@ -69,7 +69,7 @@ use crate::sim_lift_bound::Bound;
 use crate::sim_lift_erase::{ERASE_CLAIM, count_facts, end_words};
 use crate::sim_lift_even::{EVEN_CLAIM, evens};
 use crate::sim_lift_mem::{Data, LOADS_CLAIM, STORES_CLAIM};
-use crate::sim_lift_relation::{facts, related, word32};
+use crate::sim_lift_relation::{CONST_CLAIM, facts, has_const, related, word32};
 use crate::sim_lift_slice::{SLICE_CLAIM, slice, top_facts};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or, zext};
 use recant_lift::relation::{Header, Holds};
@@ -201,6 +201,9 @@ pub fn lift_with(
     }
     if q.tops.iter().any(|(_, b, h)| slice(f, *b, h).is_some()) {
         s.comment(SLICE_CLAIM);
+    }
+    if has_const(&l.headers) {
+        s.comment(CONST_CLAIM);
     }
     q.bound(&mut s, read)?;
     q.segment(&mut s, None)?;
@@ -447,6 +450,7 @@ impl Query<'_> {
                     words.push(match x {
                         Holds::Value(n) => word32(&env[n]),
                         Holds::Zero => lit(32, 0),
+                        Holds::Const(k) => lit(32, u64::from(*k)),
                         // the counter holds the iterations done
                         Holds::Count => n.clone(),
                         Holds::Any => self.declare(s, format!("{tag}w{i}"), Sort::Bv(32)),

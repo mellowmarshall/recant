@@ -18,8 +18,8 @@
 //! statements must be exactly `recant_lift::rules::crc_step` on `x`, a
 //! clean temporary `t`, `d`'s read (which reads neither `x`, `t` nor `kp`)
 //! and `k`: the literal `K & 0x7fff_ffff`, computed here from the
-//! checker's own `K`, or the variable `kp` when the body's second
-//! statement set `kp` to that same `k`. Its lemma ([`lemma`]) proves on
+//! checker's own `K`, or the variable `kp` when the statement right
+//! before the loop set `kp` to that same `k`. Its lemma ([`lemma`]) proves on
 //! the LLVM reading of the step's own instructions: from `t = 0` (and
 //! `kp = k`), the statements leave `x` the last instruction's word unless
 //! it is poison, and `t` 0. `x` then holds the last instruction's value;
@@ -28,11 +28,16 @@
 //! **The temporaries** ([`Temps`]): `t`, `kp` and a load's `b`
 //! (`crate::lift_load_loop`) are each a fresh ancilla (no LLVM value, no
 //! scratch, unwritten on the path), distinct from each other, the counter
-//! and the state; the loop's header must state each as `Holds::Zero`
-//! ([`St::zeros`]). Each is 0 again by the end of the body: `t` by the
-//! lemma, `kp` by the body's last statement `kp ^= k`, `b` by its
-//! closing bracket. So they are 0 at the top by both edges, and the
-//! body changes no other variable than the state and the counter.
+//! and the state. `kp` is hoisted (#777): `kp ^= k` (a literal) right
+//! before the loop marks it written, the header must state it
+//! `Holds::Const(k)` and no other variable as a constant, no statement of
+//! the body takes it, and `kp ^= k` right after the loop gives it back
+//! its 0. The header must state `t` and `b` as `Holds::Zero`
+//! ([`St::zeros`]); each is 0 again by the end of the body: `t` by the
+//! lemma, `b` by its closing bracket or by the byte step's direct load
+//! (`crate::lift_loop_crc_byte`, which takes no `b`). So the top's
+//! relation holds by both edges, and the body changes no other variable
+//! than the state and the counter.
 
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::lift_rules::{self, word};
@@ -60,6 +65,8 @@ pub(crate) struct Temps {
     pub(crate) b: Option<String>,
     /// The open load bracket: its statement and its index's read.
     pub(crate) open: Option<(Stmt, Expr)>,
+    /// The body loaded (bracketed or direct): one load per body.
+    pub(crate) loaded: bool,
 }
 
 impl Temps {
@@ -67,6 +74,14 @@ impl Temps {
     pub(crate) fn all(&self) -> Vec<String> {
         let kp = self.kp.as_ref().map(|(v, _)| v.clone());
         [self.t.clone(), kp, self.b.clone()]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The temporaries 0 at the top and written in the body: `t`, `b`.
+    pub(crate) fn zero_temps(&self) -> Vec<String> {
+        [self.t.clone(), self.b.clone()]
             .into_iter()
             .flatten()
             .collect()
@@ -352,16 +367,27 @@ impl St<'_> {
         Ok(())
     }
 
-    /// Every temporary of `temps` is stated `Zero` by header `h`.
+    /// Header `h` states `t` and `b` of `temps` as `Zero`, and `kp` as
+    /// `Const(k)`.
     pub(crate) fn zeros(&self, h: usize, temps: &Temps) -> Result<(), String> {
         let holds = &self.l.headers[h].holds;
-        for v in temps.all() {
+        let stated = |v: &str| {
             let at = self.vars.iter().position(|x| *x == v);
-            if at.and_then(|i| holds.get(i)) != Some(&Holds::Zero) {
+            at.and_then(|i| holds.get(i))
+        };
+        for v in temps.zero_temps() {
+            if stated(&v) != Some(&Holds::Zero) {
                 return Err(format!(
                     "the relation does not state the temporary `{v}` as 0"
                 ));
             }
+        }
+        if let Some((kp, kl)) = &temps.kp
+            && stated(kp) != Some(&Holds::Const(*kl))
+        {
+            return Err(format!(
+                "the relation does not state `{kp}` as the constant {kl:#x}"
+            ));
         }
         Ok(())
     }

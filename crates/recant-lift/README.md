@@ -756,18 +756,25 @@ xored and the shifted word, `crc32::checksum`; or `xor` of
 bijection with `c` kept in bit 31: `rules::crc_step` emits
 `[x ^= d;] x rotr= 1; t ^= x >> 31; x ^= (0 - t) & k; t ^= x >> 31` on a
 clean temporary `t`, `k = K & 0x7fff_ffff`; when two or more steps of a
-body share `k`, one more clean temporary `kp` holds it (`kp ^= k` after
-the counter's step and again last). Eight form-A steps in a row whose
+body share `k`, one more clean temporary `kp` holds it, hoisted (#777):
+`kp ^= k` right before the loop and again right after it, never written
+in the body, stated `Holds::Const(k)` at the loop's top (and `Any` at a
+later top, being written). Eight form-A steps in a row whose
 data bits are bits 0 to 7, LSB first, of one loaded `i8` (#765,
 `src/inplace/crc_byte.rs`; `crc32::checksum`) are one byte step,
 `rules::crc_byte`: `x ^= b` once on the load's open temporary `b`, then 8
 zero-data steps (33 statements, not 40). Taken only when every
 instruction from step 0's last to step 7's is the chain's and every value
-of the chain but the last dies by step 7. A read-only slice load in the body is
+of the chain but the last dies by step 7. When the load itself feeds only
+the chain (every instruction from the load's next one to step 7's last is
+the chain's, `%b` dies by step 7, the index does not read `x`), the byte
+goes straight into `x`: `rules::crc_byte_mem`, `x ^= m[base + i]` and the
+8 zero-data steps (#777; no `b`, one memory access per byte). Any other
+read-only slice load in the body is
 a bracket `b ^= m[base + i] … b ^= m[base + i]` on a clean temporary
 `b`, closed right before the first update of a variable its index reads
-(`src/inplace/temps.rs`). Each temporary is 0 at the top (the relation
-states it `Zero`) and again by the end of each pass.
+(`src/inplace/temps.rs`). `t` and `b` are 0 at the top (the relation
+states them `Zero`) and again by the end of each pass.
 
 **Loops (unrolled).** A loop of more than one block, or a loop of one
 block that is not in place (the walk fails on it with `NotInPlace`, and
@@ -1708,4 +1715,6 @@ together pass it still fails with `TooMuchMemory`.
   and by `lift-sim`.
 - **What moved**: `crc32::checksum` at cap 43 (`msize` 43 → 64, 0
   guard stubs) drops from 4,602 to 4,186 PISA-T steps on the scorecard
-  (control 958 → 542); its R-MIR steps (2,164) do not change.
+  (control 958 → 542); its R-MIR steps (2,164) do not change. #777
+  then drops it to 3,474 PISA-T (1,960 R-MIR, 52 memory steps): `kp`
+  hoisted out of the loop, each byte loaded straight into the state.

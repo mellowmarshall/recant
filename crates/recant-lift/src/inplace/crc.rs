@@ -25,7 +25,8 @@
 //! not read `x` or a temporary of the loop. The step's other instructions
 //! stay pure (`super::Loc::Pure`) under their own rules; only the last
 //! instruction updates `x`. When two or more steps of one body share `k`,
-//! one more clean temporary holds it through the body ([`hoisted`]).
+//! one more clean temporary `kp` holds it, set right before the loop and
+//! given back its 0 right after it ([`hoisted`], `super::temps`).
 
 use super::{Loc, LoopCtx};
 use crate::error::Error;

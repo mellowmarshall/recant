@@ -9,7 +9,9 @@
 //! a store-through wrapper forged around an erased program). Tier 3: Z3
 //! proves both loop-exit lemmas and refutes their off-by-one near misses,
 //! proves `lift-sim` on both, and refutes `lift-sim` of a wrong erase
-//! constant, a changed input and an ancilla left not 0.
+//! constant, a changed input and an ancilla left not 0, and on `checksum`
+//! of a wrong hoisted constant, `kp` not given back its 0 after the loop
+//! and the direct load at another base (#777).
 
 use crate::support::{prove, z3};
 use recant_lift::Lifted;
@@ -377,6 +379,32 @@ fn the_exit_lemmas_and_lift_sim_are_proved_and_their_near_misses_refuted() {
         ))
     });
     for (what, bad) in [("input", input), ("ancilla", left)] {
+        let c = sim_lift::lift(&f, &bad, what).expect("lift-sim");
+        assert!(matches!(verdict(&z3, &c), Outcome::Refuted(_)), "{what}");
+    }
+    // `checksum` (#777): the hoisted `kp` stated as another constant, not
+    // given back its 0 after the loop, and the direct load at another
+    // base: `lift-sim` refuted
+    let (f, l) = both(KERNELS, CHECKSUM);
+    let kp = var(&l, "t5_crc_k");
+    let at = l
+        .program
+        .vars
+        .iter()
+        .position(|v| v.text == kp)
+        .expect("kp");
+    let mut wrong = l.clone();
+    wrong.headers[0].holds[at] = recant_lift::relation::Holds::Const(0x6db8_8321);
+    let kept = crate::lift_loop_crc::around(&l, |s, i| drop(s.remove(i + 1)));
+    let base = crate::lift_loop_crc::mutant(&l, |b| {
+        for s in b.iter_mut() {
+            if let StmtKind::Mem { e, .. } = &mut s.kind {
+                *e = recant_lift::store::bounded_address(1, 0, e.clone());
+            }
+        }
+    });
+    for (what, mut bad) in [("Const", wrong), ("kp kept", kept), ("base", base)] {
+        bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
         let c = sim_lift::lift(&f, &bad, what).expect("lift-sim");
         assert!(matches!(verdict(&z3, &c), Outcome::Refuted(_)), "{what}");
     }

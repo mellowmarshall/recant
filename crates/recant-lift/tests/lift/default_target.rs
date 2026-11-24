@@ -126,8 +126,10 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
         "7kernels5crc328checksum(",
         [67, 227, 227, 471],
         // the closed-form erase (#762): `inv(C)`'s 48 updates are 6; the
-        // byte step (#765): 8 steps' 40 statements are 33
-        [67, 9, 41, 50],
+        // byte step (#765): 8 steps' 40 statements are 33; #777 hoists
+        // `kp` out of the loop and loads the byte straight into the
+        // state (no `b`: 9 ancillas are 8, 41 compute statements 40)
+        [67, 8, 40, 48],
     ),
     (
         "suite",

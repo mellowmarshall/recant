@@ -140,8 +140,10 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
-    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 4,186 PISA-T
-    // steps, 104 of them memory: #773 pads its slice to 64 slots and masks
+    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 3,474 PISA-T
+    // steps, 52 of them memory: #777 hoists its polynomial out of the
+    // loop and loads each byte straight into the CRC state (4,186 before;
+    // 2,164 R-MIR steps, now 1,960), #773 pads its slice to 64 slots and masks
     // its loads, so the backend drops their bounds guards (4,602 before),
     // #770 defers its `until a == b` loop return part to branch on
     // `a ^ b` (5,074 before), #765 lifts each byte's 8
@@ -176,7 +178,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 2164 (1934/12/104/114/0) | 4186 (3514/26/104/542/0) | 0 |"),
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 1960 (1782/12/52/114/0) | 3474 (2854/26/52/542/0) | 0 |"),
         "{md}"
     );
     assert!(
@@ -229,7 +231,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(json.contains("\"profitability\":null"), "{json}");
     assert!(json.contains("\"whole_baseline_check\":{"), "{json}");
     assert!(
-        json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":2164,"),
+        json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":1960,"),
         "{json}"
     );
     assert!(

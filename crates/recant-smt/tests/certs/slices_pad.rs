@@ -137,7 +137,8 @@ fn crc32_checksum_pads_its_slice_and_refuses_forged_masks_and_flags() {
             assert_eq!(len, CAP);
         }
     }
-    assert_eq!(masks(&l), vec![SLOTS - 1, SLOTS - 1], "open and close");
+    // one direct load per byte (#777): no bracket to open and close
+    assert_eq!(masks(&l), vec![SLOTS - 1], "the direct load");
     assert_eq!(stubs(&l), 0, "no bounds-guard stubs");
     lift_struct::check(&f, &l).expect("lift-struct");
     lift_mem::wrapper(&f, &l, "crc32@43").expect("lift-mem");
@@ -202,7 +203,7 @@ fn slice_loads_mask_only_at_offset_0_with_a_run_time_index() {
         let (f, l) = both(rv32_ir(), cap);
         let a = &f.memory.as_ref().expect("mem").arrays[0];
         assert_eq!(a.slot_len(), Some(cap), "cap {cap}");
-        let want: Vec<u32> = mask.into_iter().flat_map(|m| [m, m]).collect();
+        let want: Vec<u32> = mask.into_iter().collect();
         assert_eq!(masks(&l), want, "cap {cap}");
         lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("cap {cap}: {e}"));
         lift_mem::wrapper(&f, &l, "crc32").expect("lift-mem");

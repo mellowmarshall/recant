@@ -25,10 +25,12 @@
 //! - or pure: no statement, its rule's template (a lemma, as in the
 //!   loop-free check) rebuilt at each read on the reads of its operands.
 //!
-//! The clean temporaries (`lift_loop_crc::Temps`): when the body's second
-//! statement is `kp ^= k` (a literal) on a fresh ancilla, `kp` holds `k`
-//! until the body's last statement, which must be `kp ^= k` again; each
-//! step that reads `kp` checks `k` against its own polynomial.
+//! The clean temporaries (`lift_loop_crc::Temps`): when the statement
+//! right before the loop is `kp ^= k` (a literal) on a fresh ancilla, `kp`
+//! holds `k` through the loop (the header states `Holds::Const(k)` there
+//! and nowhere else), the body never writes it, and the statement right
+//! after the loop must be `kp ^= k` again (#777); each step that reads
+//! `kp` checks `k` against its own polynomial.
 //!
 //! Every read of a state variable checks that it still holds the value
 //! read. At the end of the body each phi's back-edge value is in its
@@ -41,10 +43,10 @@
 //! loop must be true at the top on entry and by the back edge: `Count` at
 //! the counter and only there, a `Value` only where the checker knows the
 //! variable holds it, `Zero` only where the path wrote nothing, and the
-//! path's own branch facts, and `Zero` at each clean temporary. The body
-//! writes only the state variables (each holds its phi by both edges), the
-//! counter, and the clean temporaries, each 0 again by the end of the body
-//! (so 0 at the top by both edges).
+//! path's own branch facts, `Zero` at `t` and `b`, and `Const(k)` at `kp`
+//! only. The body writes only the state variables (each holds its phi by
+//! both edges), the counter, and `t` and `b`, each 0 again by the end of
+//! the body (so 0 at the top by both edges).
 
 use crate::lift_loop_crc::Temps;
 use crate::lift_marks;
@@ -120,6 +122,26 @@ impl St<'_> {
             (true, false) => (f, false),
             _ => return Err(err("it has no exit")),
         };
+        // the body's clean temporaries (`lift_loop_crc::Temps`): `kp ^= k`
+        // (a literal) on a fresh ancilla right before the loop hoists `k`
+        let mut temps = Temps::default();
+        if let Some(StmtKind::Update {
+            op: UpdateOp::Xor,
+            x,
+            e,
+        }) = stmts.get(*at).map(|s| &s.kind)
+            && let Some(kl) = ops::eval(e).filter(|_| matches!(e.kind, ExprKind::Lit(_)))
+            && matches!(
+                stmts.get(*at + 1).map(|s| &s.kind),
+                Some(StmtKind::Loop { .. })
+            )
+            && self.fresh_ancilla(p, &x.text)
+        {
+            *at += 1;
+            // written now: no later step may take it, nor the counter be it
+            p.written.insert(x.text.clone());
+            temps.kp = Some((x.text.clone(), kl));
+        }
         let s = self.next(stmts, at, &err("the loop"))?;
         let StmtKind::Loop {
             a,
@@ -139,6 +161,13 @@ impl St<'_> {
         if body.first() != Some(&recant_lift::walk::update(UpdateOp::Add, &k, ops::lit(1))) {
             return Err(err("the counter does not step by 1 first"));
         }
+        // `kp` given back its 0 right after the loop
+        if let Some((kp, kl)) = &temps.kp {
+            let back = recant_lift::walk::update(UpdateOp::Xor, kp, ops::lit(*kl));
+            if self.next(stmts, at, &err("the loop"))? != &back {
+                return Err(err("`kp` is not given back its 0 after the loop"));
+            }
+        }
         // the state: the phis' ancillas, which the entry edge's copies wrote
         let mut state = HashSet::new();
         for phi in &blk.phis {
@@ -151,36 +180,29 @@ impl St<'_> {
         if state.len() != blk.phis.len() {
             return Err(err("two phis share an ancilla"));
         }
-        let h = self.header(p, (label, None), &k)?;
+        if temps.kp.as_ref().is_some_and(|(kp, _)| state.contains(kp)) {
+            return Err(err("`kp` is a state variable"));
+        }
+        let h = self.header(p, (label, None), &k, temps.kp.as_ref())?;
         p.written.insert(k.clone());
         // the variables the body may still update: a rotated one is not
         let mut open = state.clone();
         let mut rotated = Vec::new();
         let mut j = 1;
-        // the body's clean temporaries (`lift_loop_crc::Temps`): `kp ^= k`
-        // second, its `k` the checker's own at each step that reads `kp`
-        let mut temps = Temps::default();
-        if let Some(StmtKind::Update {
-            op: UpdateOp::Xor,
-            x,
-            e,
-        }) = body.get(1).map(|s| &s.kind)
-            && let Some(kl) = ops::eval(e).filter(|_| matches!(e.kind, ExprKind::Lit(_)))
-            && self.adopt(p, &x.text, (&k, &state, &temps)).is_ok()
-        {
-            temps.kp = Some((x.text.clone(), kl));
-            j = 2;
-        }
         // the byte chain taken (`lift_loop_crc_byte`), until its step 7
         let mut chain = None;
         for (i, inst) in blk.insts.iter().enumerate() {
+            if self.skip_direct(&chain, (b, i))? {
+                continue;
+            }
             if let Some(x) = self.guarded(p, (b, i), &open, r.get(rotated.len()))? {
                 open.remove(&x);
                 rotated.push((x, inst.name.clone().unwrap_or_default()));
                 continue;
             }
+            let ctx = (k.as_str(), &state, &open);
             if let Kind::Load { .. } = inst.kind
-                && self.open_load(p, (b, i), (&k, &state), (body, &mut j), &mut temps)?
+                && self.open_load(p, (b, i), ctx, (body, &mut j), (&mut temps, &mut chain))?
             {
                 continue;
             }
@@ -201,16 +223,12 @@ impl St<'_> {
             };
             self.bracket_rule(&temps, closed.as_ref(), x.as_deref())?;
         }
-        // the open bracket closed, then `kp` given back its 0, last
+        if chain.is_some() {
+            return Err(err("a byte step does not end in the body"));
+        }
+        // the open bracket closed, last
         if temps.open.is_some() && !self.close_load(p, (body, &mut j), &mut temps) {
             return Err(err("the load's bracket is not closed"));
-        }
-        if let Some((kp, kl)) = &temps.kp {
-            let back = recant_lift::walk::update(UpdateOp::Xor, kp, ops::lit(*kl));
-            if body.get(j) != Some(&back) {
-                return Err(err("`kp` is not given back its 0 last"));
-            }
-            j += 1;
         }
         self.zeros(h, &temps).map_err(|e| err(&e))?;
         if j != body.len() || rotated.len() != r.len() {
@@ -243,7 +261,7 @@ impl St<'_> {
         self.seen.push(crate::lift_struct_erase::Seen {
             k: k.clone(),
             state: state.clone(),
-            temps: temps.all(),
+            temps: temps.zero_temps(),
         });
         for v in &state {
             p.held.insert(v.clone(), p.cur[v].clone());
@@ -273,7 +291,7 @@ impl St<'_> {
                 "`%{head}` iteration {j}: not the mark on a fresh counter"
             ));
         }
-        self.header(p, (head, Some(j)), &k)?;
+        self.header(p, (head, Some(j)), &k, None)?;
         p.written.insert(k.clone());
         p.held.remove(&k);
         self.once(lift_marks::mark())
@@ -317,12 +335,14 @@ impl St<'_> {
 
     /// The stated header of the loop at block `b` with counter `k`: true
     /// at the top on `p` (and so by the back edge, the body writing only
-    /// the state and the counter).
+    /// the state and the counter). A constant word is stated only at the
+    /// variable `hoisted` set before the loop, as its word.
     fn header(
         &mut self,
         p: &Path,
         (label, iteration): (&str, Option<usize>),
         k: &str,
+        hoisted: Option<&(String, u32)>,
     ) -> Result<usize, String> {
         let at = self.vars.iter().position(|v| *v == k);
         let hs: Vec<usize> = (0..self.l.headers.len())
@@ -351,6 +371,7 @@ impl St<'_> {
                 Holds::Value(n) => p.held.get(*v) == Some(n),
                 Holds::Zero => i != at && i >= inputs && !p.written.contains(*v),
                 Holds::Any => i != at,
+                Holds::Const(c) => hoisted.is_some_and(|(kp, kl)| kp == *v && kl == c),
             };
             if !ok {
                 return Err(format!(

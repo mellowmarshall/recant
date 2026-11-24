@@ -1,22 +1,24 @@
-//! The clean temporaries of an in-place loop's body (#749), each 0 at the
-//! loop's top (nothing on the path writes it: `Holds::Zero` in the
-//! header) and 0 again by the end of each pass, so the relation the
-//! lifter states stays true by the back edge.
+//! The clean temporaries of an in-place loop (#749, #777).
 //!
-//! - `t`: a reflected-CRC step's control bit (`super::crc`).
-//! - `kp`: the polynomial's low bits `k` that two or more steps share,
-//!   `kp ^= k` right after the counter's step and again as the body's last
-//!   statement.
+//! - `t`: a reflected-CRC step's control bit (`super::crc`), 0 at the
+//!   loop's top (`Holds::Zero`) and 0 again by the end of each pass.
+//! - `kp`: the polynomial's low bits `k` that two or more steps share. It
+//!   is hoisted: `kp ^= k` right before the loop and again right after
+//!   it, and the body never writes it, so the header states it
+//!   `Holds::Const(k)`. After the loop it is 0 again, but written: a later
+//!   top states it `Holds::Any`.
 //! - `b`: the word of a read-only slice load (`v ^= m[base + i]`, rule
-//!   `load`): the body opens it at the load and closes it with the same
-//!   statement right before the first update of a variable its index reads
-//!   (or, if none, right before `kp`'s closing step, or last). Its value
-//!   is read only while the bracket is open: closing it leaves `b` holding
-//!   no value of the loop (an empty name), and a later read is refused.
+//!   `load`), 0 at the top: the body opens it at the load and closes it
+//!   with the same statement right before the first update of a variable
+//!   its index reads (or, if none, last). Its value is read only while
+//!   the bracket is open: closing it leaves `b` holding no value of the
+//!   loop (an empty name), and a later read is refused. A byte load that
+//!   feeds a byte chain directly takes no `b` (`super::crc_byte`).
 //!
 //! None of them is a state variable: none is in the loop's final state, so
 //! no header after the loop states one as a value.
 
+use super::crc_byte::Chain;
 use super::{Loc, LoopCtx};
 use crate::error::Error;
 use crate::llvm::{Bin, Function, Op, Operand, Pred, Term};
@@ -42,6 +44,8 @@ pub(super) struct Temps {
     b: Option<String>,
     /// The open load bracket.
     open: Option<Bracket>,
+    /// The body loaded (bracketed or direct): one load per body.
+    loaded: bool,
 }
 
 impl Temps {
@@ -129,8 +133,8 @@ fn slice_counter(f: &Function, b: usize) -> Option<(String, String)> {
 }
 
 impl Walk<'_> {
-    /// The body's step of `kp` (`temps.kp`) when two or more
-    /// reflected-CRC steps of loop block `b` share `k`.
+    /// The statement `kp ^= k` that sets `kp` (`temps.kp`) before loop
+    /// block `b` when two or more of its reflected-CRC steps share `k`.
     pub(super) fn hoist(&mut self, b: usize, temps: &mut Temps) -> Option<Stmt> {
         let k = super::crc::hoisted(&self.f.blocks[b])?;
         let key = format!("crc.k.{}.{}", self.f.blocks[b].label, self.loops.len());
@@ -150,16 +154,18 @@ impl Walk<'_> {
         t
     }
 
-    /// Instruction `i` of loop block `b`, a load `(a, k, x)`, opened as a
-    /// bracket on a clean temporary, one load per body; `false` when the
-    /// array is no read-only slice (then no in-place step: the walk goes on
-    /// and refuses the loop where it reads the load, or at a store).
+    /// Instruction `i` of loop block `b`, a load `(a, k, x)`, one load per
+    /// body: the direct load of a byte chain (`super::crc_byte`, taken as
+    /// `active`), or else opened as a bracket on a clean temporary; `false`
+    /// when the array is no read-only slice (then no in-place step: the
+    /// walk goes on and refuses the loop where it reads the load, or at a
+    /// store). `frozen` are the rotated state variables.
     pub(super) fn open_load(
         &mut self,
         (b, i): (usize, usize),
         (a, k, x): (usize, u32, &Operand),
-        ctx: &mut LoopCtx,
-        (temps, body): (&mut Temps, &mut Vec<Stmt>),
+        (ctx, frozen): (&mut LoopCtx, &[String]),
+        (temps, body, active): (&mut Temps, &mut Vec<Stmt>, &mut Option<Chain>),
     ) -> Result<bool, Error> {
         let inst = &self.f.blocks[b].insts[i];
         let refuse = |w: &Self, m: &str| {
@@ -173,7 +179,7 @@ impl Walk<'_> {
         if !slice || arr.shadow.is_some() {
             return Ok(false);
         }
-        if temps.b.is_some() {
+        if temps.loaded {
             return Err(refuse(self, "is a second load of the loop's body"));
         }
         if k != 0 {
@@ -191,6 +197,13 @@ impl Walk<'_> {
         let idx = self.read(x, Some(ctx))?.e;
         let len = m.load_mask_len(a, k, false);
         let base = m.reached(a) + k;
+        temps.loaded = true;
+        if inst.width == 8
+            && let Some(c) = self.direct((b, i), ctx, frozen, ((base, len), &idx))
+        {
+            *active = Some(c);
+            return Ok(true);
+        }
         let key = format!("load.b.{}.{}", self.f.blocks[b].label, self.loops.len());
         let v = self.aux_for(&key, Role::Temp);
         let s = self

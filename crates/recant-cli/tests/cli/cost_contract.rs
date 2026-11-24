@@ -1,7 +1,7 @@
-//! The counts under the lifter's entry contract (#440, #447, #452):
+//! The counts under the lifter's entry contract (#440, #447, #452, #749):
 //! energy.lock's second column holds the `main` of `chacha20::rounds`, of
-//! `ops_loops` and of `gcd` (the locked programs whose loops have counts
-//! the lifter states), the
+//! `ops_loops`, of `gcd` and of `crc32c_word` (the locked programs whose
+//! loops have counts the lifter states), the
 //! ratchet reads the general count only, and `recant cost` shows both. The
 //! lock's programs are the default target's (RV32IM, #543). The counts,
 //! their runs and their near misses, on the host's lifts:
@@ -38,14 +38,21 @@ const GCD: &str = "crates/recant-lift-suite/src/lib.rs@suite::arith::gcd";
 /// trips_odd.rs runs within it).
 const GCD_UNDER: Events = Events([981, 0, 993, 0, 0, 649]);
 
+const CRC32C: &str = "crates/recant-lift-suite/src/lib.rs@suite::checksum::crc32c_word";
+
+/// `crc32c_word`'s `main` under the contract (#749: its 32-pass reflected
+/// CRC loop lifts in place instead of unrolled).
+const CRC32C_UNDER: Events = Events([389, 0, 197, 0, 0, 129]);
+
 fn committed() -> String {
     std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")
 }
 
 /// The committed lock's second column: the `main` of `rounds`, of
-/// `ops_loops` and of `gcd` only, each below its general count.
+/// `ops_loops`, of `gcd` and of `crc32c_word` only, each below its general
+/// count.
 #[test]
-fn the_second_column_holds_rounds_ops_loops_and_gcd_alone() {
+fn the_second_column_holds_the_stated_loop_programs_alone() {
     let text = committed();
     let under = parse_under(&text).expect("it parses");
     let key = |p: &str| (p.to_string(), "main".to_string());
@@ -54,11 +61,17 @@ fn the_second_column_holds_rounds_ops_loops_and_gcd_alone() {
         [
             (key(ROUNDS), UNDER),
             (key(OPS), OPS_UNDER),
-            (key(GCD), GCD_UNDER)
+            (key(GCD), GCD_UNDER),
+            (key(CRC32C), CRC32C_UNDER)
         ]
     );
     let mut lock = parse(&text).expect("it parses");
-    for (p, u) in [(ROUNDS, UNDER), (OPS, OPS_UNDER), (GCD, GCD_UNDER)] {
+    for (p, u) in [
+        (ROUNDS, UNDER),
+        (OPS, OPS_UNDER),
+        (GCD, GCD_UNDER),
+        (CRC32C, CRC32C_UNDER),
+    ] {
         let Some(Entry::Bounded(general)) = lock.remove(&key(p)) else {
             panic!("{p}'s main is bounded");
         };

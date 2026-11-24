@@ -135,14 +135,17 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
     (
         "suite",
         "5suite7adler326update(",
-        [47, 73, 2431, 4881],
-        [22, 80, 2182, 4381],
+        // #797: each `% 65521` of a bounded dividend runs 1 or 2
+        // restoring steps, not 32 (2431 and 2182 compute statements)
+        [47, 73, 207, 433],
+        [22, 80, 202, 421],
     ),
     (
         "suite",
         "5suite7adler328checksum(",
-        [49, 80, 2704, 5429],
-        [20, 80, 2180, 4377],
+        // #797: 1 restoring step per `% 65521` (2704 and 2180)
+        [49, 80, 224, 469],
+        [20, 80, 196, 409],
     ),
     (
         "suite",

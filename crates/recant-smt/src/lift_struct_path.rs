@@ -29,6 +29,9 @@ pub(crate) struct St<'a> {
     /// Each division chain matched, with its instance's lemmas
     /// ([`crate::rmir_div`]).
     pub(crate) chains: Vec<crate::rmir_div::Chain>,
+    /// The values' bounds in definition order: a shorter division
+    /// chain's dividend bound ([`crate::llvm_div_bound`]).
+    pub(crate) div_bounds: crate::llvm_div_bound::Bounds,
     /// The store's variables, in order, and the inputs' count.
     pub(crate) vars: Vec<&'a str>,
     /// The headers (`Lifted::headers`) matched to a loop the walk met.
@@ -434,6 +437,7 @@ start:
             instances: 0,
             pure_nodes: 0,
             chains: Vec::new(),
+            div_bounds: HashMap::new(),
             vars: vec!["x0"],
             met: Vec::new(),
             bounds: HashMap::new(),

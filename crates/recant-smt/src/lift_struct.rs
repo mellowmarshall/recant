@@ -78,6 +78,9 @@ pub struct Found {
     /// The division chains matched, each with its instance's lemmas
     /// ([`crate::rmir_div`]).
     pub chains: Vec<crate::rmir_div::Chain>,
+    /// Whether a chain has fewer steps than its width (#797,
+    /// [`crate::lift_div::chosen`]).
+    pub has_short_div: bool,
 }
 
 /// Check the lifted `l` against `f` (the reading of the same function):
@@ -134,6 +137,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
         instances: 0,
         pure_nodes: 0,
         chains: Vec::new(),
+        div_bounds: crate::llvm_div_bound::table(f),
         vars: vars.clone(),
         met: Vec::new(),
         bounds,
@@ -248,6 +252,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
     Ok(Found {
         lemmas: st.lemmas.into_values().collect(),
         instances: st.instances,
+        has_short_div: st.chains.iter().any(|c| c.bits < c.width),
         chains: st.chains,
     })
 }

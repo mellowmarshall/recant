@@ -62,6 +62,7 @@ it).
 | `llvm_tail` | A line's tail as LLVM's grammar reads it: the comment cut outside quoted strings, attachments alone after the instruction, else the line refused (#503) |
 | `llvm_names` | The names a function defines in LLVM's one local namespace (parameters, labels, values; `\XX` escapes decoded): no name twice (#503) |
 | `llvm_alloca` | Local arrays (`alloca`) at constant offsets, their words read only in the block that set them, and `llvm.memcpy` of whole 32-bit words: the function's lines rewritten before they are read, apart from the lifter's `local` (#503) |
+| `llvm_div_bound` | Dividend bounds in definition order (#797) |
 | `llvm_slice` | Read-only slice parameters (`&[T]`) at an external capacity: the 64-bit length precondition first, the bounded `i64` check, and the slice load bound lemma (#471) |
 | `llvm_low64`, `lift_rules64` | Low-word `i64` values (#488): the form on this crate's own reading (`zext` to `i64`, `shl i64`, `trunc` from `i64`; no loop, no array), each 64-bit value's fact (below a bound, or its low word), and the lift-rule lemma of an instruction with a 64-bit value |
 | `llvm_two64`, `llvm_two64_groups`, `llvm_two64_div`, `lift_two64`, `lift_two64_mul`, `lift_two64_div` | Two-word `i64` values (#496; the division by a constant, #498): the form on this crate's own reading (each `i64` value as its low and high words, each 64-bit instruction as a group of 32-bit instructions), the lemma of each group against the 64-bit reading, and the proof plan of the 64-bit product |
@@ -1815,6 +1816,20 @@ own, `b > R >> i` for `R >> i >= b`, `udiv`'s end as `urem`'s, two steps
 swapped. A `udiv` whose end reads the remainder, a take of the whole
 quotient word (refuted by its step lemma, the only proof of the
 remainder) and a magic number off by one are refuted by their lemmas.
+
+**A chain of fewer steps** (#797). By a constant `c` with no reciprocal
+the lifter may emit only the steps of bits `bits - 1` down to 0. The
+structural check takes such a chain (`lift_div::chosen`) only when its
+own bound `A` of the dividend (`llvm_div_bound`, one pass in definition
+order, no `nuw` or `nsw` read) is at most `A' = min(2^w - 1, c 2^bits -
+1)`. Its lemmas are `bits` step lemmas, `bits - 1` floor lemmas, the
+end lemma, and the **top lemma** (`top bits/w by c`): a dividend word
+at most `A'` has a Euclid quotient with no bit from `bits` up, so
+`P_bits = 0` and the load is the state before step `bits - 1`. The
+bound is trusted static analysis inside `lift-struct`. `lift-sim` takes
+none on trust: the effect's guard (`rmir_div`) states `a <= A'`, and
+each bound it uses at a loop top is assumed there and claimed at every
+arrival (`sim_lift_div`). Tests: `tests/certs/lift_div_bound.rs`.
 
 **`lift_struct` (with `lift_struct_path`, `lift_struct_match`, `lift_struct_region` and `lift_struct_widths`), `lift_loop`, `llvm_summary` and `lift_cfg` are trusted code.** The certificate no longer rests on the readers' gates alone for the widths of its operands, nor for a phi's entries (`lift_struct_widths`, #572: `tests/certs/struct_widths.rs`, a near miss for each kind of use and each phi rule on an edited real reading). The tests pin them:
 `lift_checker::near_misses_of_the_lift_are_refused` (a wrong rule cited,

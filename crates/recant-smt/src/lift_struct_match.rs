@@ -137,11 +137,16 @@ impl St<'_> {
         let t = self.fresh(p, name)?;
         let mut map = self.operands(p, &m)?;
         // a shift by a value: its expression, or its steps
-        // (`crate::lift_shift::chosen`)
+        // (`crate::lift_shift::chosen`); a division by a constant under a
+        // dividend bound: its chain of fewer steps (`crate::lift_div::chosen`)
         let m = match &m.template {
             Template::Expr(e) => {
                 let expr = xor(&t, lift_rules::subst(e, &|x| map.get(x).cloned()));
                 crate::lift_shift::chosen(m, i.width, stmts.get(*at), &expr)
+            }
+            Template::Divide(steps, _) if !steps.is_empty() => {
+                crate::lift_div::chosen(m, i.width, (stmts, *at, &t), &self.div_bounds)
+                    .map_err(|e| format!("`%{name}`: {e}"))?
             }
             _ => m,
         };
@@ -241,6 +246,7 @@ impl St<'_> {
             // the lemmas of the same `Matched` value whose template the
             // steps are (`lift_div::lemmas`, through `lift_rules::lemmas`)
             self.chains.push(crate::rmir_div::Chain {
+                bits: (steps.len() as u32 - 1) / 2,
                 steps,
                 divisor,
                 width: i.width,

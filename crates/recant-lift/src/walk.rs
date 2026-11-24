@@ -168,6 +168,9 @@ pub struct Walk<'f> {
     /// The slice loop to emit in the countdown form (#787,
     /// `crate::inplace`): its counter phi and the slice's length parameter.
     pub(crate) down: Option<(String, String)>,
+    /// The values' bounds in definition order (`crate::divide_bound`):
+    /// a division's dividend bound.
+    pub(crate) div_bounds: crate::divide_bound::Bounds,
 }
 
 /// `x op= e`.
@@ -237,6 +240,7 @@ impl<'f> Walk<'f> {
             preserve_inputs: false,
             inputs: inputs.iter().cloned().collect(),
             down: None,
+            div_bounds: crate::divide_bound::table(f),
         }
     }
 

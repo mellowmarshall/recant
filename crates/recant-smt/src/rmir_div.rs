@@ -28,7 +28,8 @@
 //! variables whose `main` is the chain and one more statement that reads
 //! the divisor), and reads each instruction by store variable (a value is
 //! the variable whose place it holds: [`var_level`]). An encoder takes a
-//! run of `1 + 2w` instructions of a block as a chain only when they are
+//! run of `1 + 2w` instructions (`1 + 2 bits` for a chain of fewer steps)
+//! of a block as a chain only when they are
 //! equal, instruction by instruction, to one lowered chain, read by store
 //! variable the same way. So the code an effect stands for is exactly the
 //! code the attached lemmas are about. Anything else is encoded as before.
@@ -56,6 +57,21 @@
 //!    `bvudiv` and `bvurem` of `a` and `b` at width `w`. This is trusted
 //!    reasoning too (the reading of `crate::llvm_bv::euclid`), pinned by
 //!    the test `the_euclid_reading_is_smtlib_division_at_8_bits`.
+//!
+//! **A chain of fewer steps** (#797): by a constant `c`, the lifter may
+//! emit only the steps of bits `bits - 1` down to 0 (`bits < w`), which
+//! the structural check takes under its own dividend bound
+//! ([`crate::lift_div::chosen`]). Such a chain's code is `1 + 2 bits`
+//! instructions, and its guard also states `a <= A'`, `A' = min(2^w - 1,
+//! c 2^bits - 1)` ([`crate::lift_div::canonical_bound`]): then the
+//! instance's top lemma gives `P_bits = 0` (the quotient has no bit from
+//! `bits` up), and the induction runs from the load down as above. The
+//! guard takes no bound on trust: where the encoder cannot show `a <= A'`
+//! the chain's own terms stay. `lift-sim` states the bounds it needs at
+//! loop tops and claims each at every arrival there
+//! ([`crate::sim_lift_div`]), so it adds no trust; the bound the
+//! structural check uses is its own static analysis
+//! ([`crate::llvm_div_bound`]).
 //!
 //! A certificate whose encoding used an effect carries the instance's
 //! lemmas ([`Chains::lemmas`], [`crate::cert::Certificate::lemmas`]): it
@@ -93,6 +109,8 @@ pub struct Chain {
     pub divisor: Expr,
     /// The width `w`.
     pub width: u32,
+    /// The steps: `w`, or fewer by a constant under a dividend bound.
+    pub bits: u32,
     /// The instance's `lift-div` lemmas.
     pub lemmas: Vec<Certificate>,
 }
@@ -105,6 +123,8 @@ struct Lowered {
     r: usize,
     q: usize,
     width: u32,
+    /// `A'` of a chain of fewer than `width` steps (its guard's bound).
+    top: Option<u32>,
     lemmas: Vec<Certificate>,
 }
 
@@ -185,7 +205,11 @@ impl Chains {
         let r0 = words.read(slots[c.r])?;
         let q0 = words.read(slots[c.q])?;
         let w = c.width;
-        let g = s.define("g", Sort::Bool, &guard(w, (&a, &b), (&r0, &q0)));
+        let g = s.define(
+            "g",
+            Sort::Bool,
+            &guard_under(w, c.top, (&a, &b), (&r0, &q0)),
+        );
         let of = |op: &str| match w {
             32 => app(op, &[&a, &b]),
             _ => zext(
@@ -255,7 +279,19 @@ impl Chains {
 /// The guard of a `w`-bit chain's effect: the divisor `b` is not 0, the
 /// dividend `a` and `b` are below `2^w`, and the scratch words `r0`, `q0`
 /// where it starts are 0 (the lemmas' and the induction's premises).
-pub fn guard(w: u32, (a, b): (&str, &str), (r0, q0): (&str, &str)) -> String {
+pub fn guard(w: u32, ab: (&str, &str), r0q0: (&str, &str)) -> String {
+    guard_under(w, None, ab, r0q0)
+}
+
+/// [`guard`] of a chain of fewer than `w` steps whose dividend must be at
+/// most `top` (`A'`, the top lemma's premise), stated last; `None`: the
+/// whole chain's guard.
+pub fn guard_under(
+    w: u32,
+    top: Option<u32>,
+    (a, b): (&str, &str),
+    (r0, q0): (&str, &str),
+) -> String {
     let mut g = vec![not(&eq(b, &lit(32, 0)))];
     if w < 32 {
         g.push(app("bvult", &[a, &lit(32, 1 << w)]));
@@ -263,6 +299,9 @@ pub fn guard(w: u32, (a, b): (&str, &str), (r0, q0): (&str, &str)) -> String {
     }
     g.push(eq(r0, &lit(32, 0)));
     g.push(eq(q0, &lit(32, 0)));
+    if let Some(t) = top {
+        g.push(app("bvule", &[a, &lit(32, u64::from(t))]));
+    }
     and(&g)
 }
 
@@ -333,7 +372,10 @@ fn mapped(e: &IExpr, at: &dyn Fn(Value) -> Option<Value>) -> Option<IExpr> {
 
 /// `c` lowered by the lifter's lowering on the store variables of `p`.
 fn lowered(p: &Program, c: Chain) -> Option<Lowered> {
-    let n = 1 + 2 * c.width as usize;
+    if c.bits == 0 || c.bits > c.width {
+        return None;
+    }
+    let n = 1 + 2 * c.bits as usize;
     let name = |st: &Stmt| match &st.kind {
         StmtKind::Update { x, .. } => Some(x.text.clone()),
         _ => None,
@@ -386,12 +428,25 @@ fn lowered(p: &Program, c: Chain) -> Option<Lowered> {
     if code.len() != n || scratch(dividend) || scratch(&divisor) {
         return None;
     }
+    // a chain of fewer steps is by a constant: its `A'`
+    let top = match (&divisor, c.bits < c.width) {
+        (_, false) => None,
+        (IExpr::Lit(k), true) => {
+            let k = (u64::from(*k) & crate::llvm_div_bound::mask(c.width)) as u32;
+            if k == 0 {
+                return None;
+            }
+            Some(crate::lift_div::canonical_bound(c.width, k, c.bits))
+        }
+        _ => return None,
+    };
     Some(Lowered {
         code,
         divisor,
         r,
         q,
         width: c.width,
+        top,
         lemmas: c.lemmas,
     })
 }

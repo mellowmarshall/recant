@@ -4,6 +4,7 @@ pub mod bound;
 pub mod cfg;
 pub mod consume;
 pub mod divide;
+pub mod divide_bound;
 pub mod embed;
 mod erase;
 pub mod error;

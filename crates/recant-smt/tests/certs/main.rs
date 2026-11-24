@@ -32,6 +32,8 @@ mod backend_memory_sim;
 mod backend_memory_sim_near;
 mod backend_memory_stop;
 mod backend_split;
+mod backend_zero;
+mod backend_zero_kernels;
 mod beachhead_12;
 mod cache;
 mod cert_lock;

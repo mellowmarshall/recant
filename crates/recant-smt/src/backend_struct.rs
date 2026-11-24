@@ -143,6 +143,9 @@ pub struct Span {
     pub in_cache: Cache,
     /// Spill cache at the span's end (empty at every block cut point).
     pub out_cache: Cache,
+    /// The variables 0 at the span's start, by the entry-zero contract
+    /// (`main` only; [`zero`]): its effect holds where they are.
+    pub zero_in: Vec<usize>,
 }
 
 /// Where a statement's code may stop, in a module with memory or park
@@ -271,6 +274,9 @@ struct Check<'a> {
     /// Does the program use the memory or park flags
     /// (`Compiled::uses_memory`, read once: it scans every step)?
     memory: bool,
+    /// Each frame `EXCH` of the step being run: its register and frame
+    /// word, in order ([`Check::discover_out_cache`]).
+    frame_loads: Vec<(usize, u32)>,
 }
 
 /// Check `p`, compiled from `c`, against its own steps.
@@ -305,7 +311,9 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
         trace: Vec::new(),
         ended: None,
         memory: p.uses_memory(),
+        frame_loads: Vec::new(),
     };
+    zero::verify(m, p)?;
     let targets = targets(m, p);
     for &t in &targets {
         let code = t.code(m).ok_or_else(|| format!("{t:?}: no code"))?;
@@ -376,7 +384,10 @@ impl<'a> Check<'a> {
         let mut pc = self.label(&t.body(k))?;
         let mut slots: Vec<Value> = b.head.values().to_vec();
         let mut cache = Cache::default();
+        let mut live_zero = self.zero_at(t, k);
         for (j, i) in b.body.iter().enumerate() {
+            let zero_in = live_zero.clone();
+            zero::drop_written(&mut live_zero, i, &slots);
             match i {
                 Instr::Call {
                     dir, proc, results, ..
@@ -400,7 +411,7 @@ impl<'a> Check<'a> {
                     "statement {j} is not where the code before it ends"
                 ));
             }
-            pc = self.stmt(s, pc, i, &mut slots, &mut cache)?;
+            pc = self.stmt(s, pc, i, (&mut slots, &zero_in), &mut cache)?;
         }
         if !cache.is_empty() {
             return Err("non-empty spill cache at block body end".into());
@@ -423,14 +434,13 @@ impl<'a> Check<'a> {
         s: &Step,
         pc: u32,
         i: &Instr,
-        slots: &mut [Value],
+        (slots, zero_in): (&mut [Value], &[usize]),
         cache: &mut Cache,
     ) -> Result<u32, String> {
         let pos = |v: Value| slots.iter().position(|w| *w == v);
-        let read = |v: Value| pos(v).map(|i| T::Atom(i as u32));
-        let mut want_vals: Vec<T> = (0..self.p.layout.vars())
-            .map(|i| T::Atom(i as u32))
-            .collect();
+        let start_vals = zero::start_vals(self.p.layout.vars(), zero_in);
+        let read = |v: Value| pos(v).map(|i| start_vals[i].clone());
+        let mut want_vals = start_vals.clone();
         let touched: Vec<usize> = crate::rmir_block::touched(i)
             .into_iter()
             .filter_map(pos)
@@ -439,35 +449,36 @@ impl<'a> Check<'a> {
             Instr::Update { op, dst, src, e } => {
                 let k = pos(*src).ok_or("the source is not live")?;
                 let v = expr(e, &read).ok_or("the expression reads a value that is not live")?;
-                want_vals[k] = update(*op, &T::Atom(k as u32), &v);
+                want_vals[k] = update(*op, &start_vals[k], &v);
                 let e = by_position(e, slots).ok_or("not live")?;
                 slots[k] = *dst;
                 Effect::Update(*op, k, e)
             }
             Instr::Swap { dst, src } => {
                 let (a, b) = (pos(src.0).ok_or("not live")?, pos(src.1).ok_or("not live")?);
-                want_vals[a] = T::Atom(b as u32);
-                want_vals[b] = T::Atom(a as u32);
+                want_vals[a] = start_vals[b].clone();
+                want_vals[b] = start_vals[a].clone();
                 slots[a] = dst.0;
                 slots[b] = dst.1;
                 Effect::Swap(a, b)
             }
             Instr::Call { .. } => return Err("a call is not a step".into()),
             Instr::Mem { .. } | Instr::Flag { .. } => {
-                return self.mem_stmt(s, pc, i, slots, cache);
+                return self.mem_stmt(s, pc, i, (slots, zero_in), cache);
             }
         };
         let in_cache = *cache;
-        let (end, got) = self.run(s, pc, self.start_cached(T::Const(0), &in_cache))?;
+        let start = self.start_cached_zero(T::Const(0), &in_cache, zero_in);
+        let (end, got) = self.run(s, pc, start)?;
         self.untouched()?;
-        let (out_cache, want) = self.discover_out_cache(&got, &want_vals, s.at)?;
+        let (out_cache, want) = self.discover_out_cache(&got, &want_vals, (s.at, &in_cache))?;
         if got != want {
             return Err(format!(
                 "{:?}: the instances do not compose to the statement: {got:?}, want {want:?}",
                 s.at
             ));
         }
-        let stops = self.stops(&touched, in_cache)?;
+        let stops = self.stops(&touched, in_cache, zero_in)?;
         if end > pc {
             self.out.spans.insert(
                 pc,
@@ -477,6 +488,7 @@ impl<'a> Check<'a> {
                     stops,
                     in_cache,
                     out_cache,
+                    zero_in: zero_in.to_vec(),
                 },
             );
         }
@@ -498,6 +510,7 @@ impl<'a> Check<'a> {
     fn run(&mut self, s: &Step, mut pc: u32, mut st: State) -> Result<(u32, State), String> {
         self.touched.clear();
         self.trace.clear();
+        self.frame_loads.clear();
         // the stop discipline's trace, only where it runs ([`park`])
         let traced = self.memory;
         for i in &s.insts {
@@ -597,6 +610,7 @@ impl<'a> Check<'a> {
                 };
                 let w = st.mem.remove(&a).unwrap_or(T::Const(0));
                 st.mem.insert(a, std::mem::replace(&mut st.regs[d], w));
+                self.frame_loads.push((d, a));
                 // its lemma is proved at this address
                 lemma.k = a;
             }
@@ -631,3 +645,6 @@ mod park;
 
 #[path = "backend_struct_back.rs"]
 mod back;
+
+#[path = "backend_struct_zero.rs"]
+mod zero;

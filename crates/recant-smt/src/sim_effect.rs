@@ -308,6 +308,10 @@ pub(crate) fn effect(
             }
         }
     }
+    // backward, the undone start must meet the span's zero set (#782)
+    if dir == Dir::Backward {
+        need.extend(crate::sim_zero::span_needs(&out, sp, (homes, first)));
+    }
     let run = Replaced::Run(out);
     let bare = Stops {
         back: None,

@@ -27,6 +27,15 @@
 //!   temporary is 0 after its last use within its statement, so its register
 //!   is simply free again.
 //!
+//! **Entry zeros** (#782). A stretch may start with a set of variables
+//! known to be 0 ([`crate::zeros`]). Such a variable's frame word is 0,
+//! so while it stays 0 its load and its store skip the `EXCH`: its pool
+//! register and its word are both 0 already. It is dropped from the set
+//! right after the first operation of a statement that writes it names
+//! it (it is in that operation's `keep`, so it cannot be evicted before),
+//! and at the end of every statement that writes it. Evicting a held zero
+//! variable costs nothing, so it is evicted first.
+//!
 //! Every move is one `EXCH r, [r29]` between a register and a data word,
 //! one of which is 0: nothing is copied, nothing is lost. r29 holds the
 //! address; an `XORI r29, a ^ b` moves it from address a to b, and the
@@ -38,7 +47,7 @@ use crate::Error;
 use crate::op::Op;
 use crate::regs::{Home, Layout};
 use recant_emu::isa::Reg;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A register as selection names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -120,7 +129,7 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
         });
     }
     let stmt = [code.to_vec()];
-    let mut a = assign_stretch(&stmt, l);
+    let mut a = assign_stretch(&stmt, l, &[], &[Vec::new()]);
     Ok(Assigned {
         ops: a.ops.pop().unwrap_or_default(),
         slots: a.slots,
@@ -128,10 +137,20 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
 }
 
 /// Assign PISA-T registers across a contiguous straight-line stretch of body
-/// statements in a spilled layout (module doc).
-pub(crate) fn assign_stretch(stmts: &[Vec<Op<V>>], l: Layout) -> AssignedStretch {
+/// statements in a spilled layout (module doc): `zero` is the variables 0
+/// at its start, `writes[s]` the variables statement `s` writes.
+pub(crate) fn assign_stretch(
+    stmts: &[Vec<Op<V>>],
+    l: Layout,
+    zero: &[usize],
+    writes: &[Vec<usize>],
+) -> AssignedStretch {
     debug_assert!(l.is_spilled());
-    Spiller::new(stmts, l).run()
+    debug_assert_eq!(stmts.len(), writes.len());
+    let mut sp = Spiller::new(stmts, l);
+    sp.live_zero = zero.iter().copied().collect();
+    sp.writes = writes;
+    sp.run()
 }
 
 /// The state of a spilled assignment across one or more statements.
@@ -155,6 +174,10 @@ struct Spiller<'a> {
     /// The address in r29.
     at: u32,
     out: Vec<Op>,
+    /// The variables still 0 (module doc, Entry zeros).
+    live_zero: BTreeSet<usize>,
+    /// The variables each statement writes.
+    writes: &'a [Vec<usize>],
 }
 
 impl<'a> Spiller<'a> {
@@ -204,6 +227,8 @@ impl<'a> Spiller<'a> {
             full: Vec::new(),
             at: 0,
             out: Vec::new(),
+            live_zero: BTreeSet::new(),
+            writes: &[],
         }
     }
 
@@ -245,9 +270,19 @@ impl<'a> Spiller<'a> {
         }
     }
 
+    /// Is `v` a variable still 0 (module doc, Entry zeros)?
+    fn is_zero(&self, v: V) -> bool {
+        matches!(v, V::Var(i) if self.live_zero.contains(&i))
+    }
+
     /// Move `v` out of pool register `p` (index into `held`).
     fn move_out(&mut self, p: usize, v: V) {
         let r = self.held[p].0;
+        if self.is_zero(v) {
+            // its register and its word are both 0 still
+            self.held[p].1 = None;
+            return;
+        }
         let a = match self.word(v) {
             Some(a) => a,
             None => {
@@ -278,6 +313,7 @@ impl<'a> Spiller<'a> {
                     .filter_map(|(p, (_, h))| h.filter(|h| !keep.contains(h)).map(|h| (p, h)))
                     .max_by_key(|(p, h)| {
                         (
+                            self.is_zero(*h),
                             far(*h),
                             self.word(*h) == Some(self.at),
                             std::cmp::Reverse(*p),
@@ -289,7 +325,9 @@ impl<'a> Spiller<'a> {
             }
         };
         let r = self.held[p].0;
-        if let Some(a) = self.word(v) {
+        if self.is_zero(v) {
+            // its register and its word are both 0 already
+        } else if let Some(a) = self.word(v) {
             self.exch(r, a);
         } else if let Some(s) = self.parked.remove(&v) {
             self.exch(r, self.l.slot(s));
@@ -337,6 +375,16 @@ impl<'a> Spiller<'a> {
                 }
                 let op = o.map(|v| self.reg(v));
                 self.out.push(op);
+                // a written variable is no longer 0 once an operation
+                // names it (module doc, Entry zeros)
+                let writes = o.writes();
+                for v in o.regs() {
+                    if let V::Var(i) = v
+                        && (self.writes[s].contains(&i) || writes.contains(&v))
+                    {
+                        self.live_zero.remove(&i);
+                    }
+                }
                 // Flush dead operands: drop dead temporaries immediately, then
                 // flush the dead spilled variable matching `self.at` first.
                 let mut dead_vars: Vec<V> = Vec::new();
@@ -365,6 +413,9 @@ impl<'a> Spiller<'a> {
                     }
                 }
                 k += 1;
+            }
+            for i in &self.writes[s] {
+                self.live_zero.remove(i);
             }
             debug_assert!(self.parked.is_empty());
             debug_assert!(

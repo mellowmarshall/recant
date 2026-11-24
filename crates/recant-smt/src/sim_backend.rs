@@ -387,6 +387,7 @@ pub fn backend_backward_within(
     name: &str,
     max: usize,
 ) -> Result<Certificate, BackendError> {
+    crate::sim_zero::refuse_backward(p, "backend_backward")?;
     let cert = checked(c, p, &format!("{name} backward"), Mode::Inverse)?;
     match cert.query.len() > max {
         true => Err(BackendError::Mismatch(format!(
@@ -414,6 +415,7 @@ pub fn backend_backward_words(
     p: &Compiled,
     name: &str,
 ) -> Result<Certificate, BackendError> {
+    crate::sim_zero::refuse_backward(p, "backend_backward")?;
     let rel = Relation::of(c.module(), p)?;
     let inv = crate::sim_inverse::inverses(p, &rel)?;
     let t = Transfers::default();
@@ -433,6 +435,7 @@ pub fn backend_backward_words(
 /// [`Fallbacks::guarded`]): each count is how many times a path reached
 /// that place.
 pub fn backward_fallbacks(c: &Checked, p: &Compiled) -> Result<Fallbacks, BackendError> {
+    crate::sim_zero::refuse_backward(p, "backend_backward")?;
     Ok(spanned(c, p, "fallbacks", Mode::Inverse)?.1.1)
 }
 
@@ -505,6 +508,7 @@ fn build(
         ),
     };
     let mut s = Script::new();
+    let what = format!("{what}{}", crate::sim_zero::claim_text(p));
     s.comment(&format!(
         "recant-smt {kind} certificate (simulation): {name}\nclaim: {what}\nthe first check-sat (every segment can run) must be sat, the second unsat"
     ));
@@ -512,6 +516,7 @@ fn build(
     let ranks = crate::pisa::topo_ranks(img.prog);
     let mut q = Query {
         mode,
+        compiled: p,
         img,
         ranks,
         rel,
@@ -585,6 +590,8 @@ fn build(
 /// The query under construction.
 pub(crate) struct Query<'r> {
     pub(crate) mode: Mode,
+    /// The program certified (its entry-zero contract, [`crate::sim_zero`]).
+    pub(crate) compiled: &'r Compiled,
     pub(crate) img: Image<'r>,
     /// Precomputed reverse-postorder ranks of `img.prog` (`pisa::topo_ranks`).
     pub(crate) ranks: Vec<u32>,

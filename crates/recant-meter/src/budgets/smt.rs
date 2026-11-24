@@ -227,6 +227,15 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[(Parse, 260_000), (Compile, 51_000)],
     ),
     (
+        "tier2_real_kernels_compile_under_their_contract_check_and_run_alike",
+        &[
+            (Emu, 620_000),
+            (Compile, 145_000),
+            (Lift, 7_500),
+            (LiftIr, 2_200_000),
+        ],
+    ),
+    (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[
             (Interp, 4_000_000),

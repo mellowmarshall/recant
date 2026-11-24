@@ -130,14 +130,13 @@ impl Check<'_> {
         s: &Step,
         pc: u32,
         i: &Instr,
-        slots: &mut [Value],
+        (slots, zero_in): (&mut [Value], &[usize]),
         cache: &mut Cache,
     ) -> Result<u32, String> {
         let pos = |v: Value| slots.iter().position(|w| *w == v);
-        let read = |v: Value| pos(v).map(|i| T::Atom(i as u32));
-        let mut want_vals: Vec<T> = (0..self.p.layout.vars())
-            .map(|i| T::Atom(i as u32))
-            .collect();
+        let start_vals = super::zero::start_vals(self.p.layout.vars(), zero_in);
+        let read = |v: Value| pos(v).map(|i| start_vals[i].clone());
+        let mut want_vals = start_vals.clone();
         let touched: Vec<usize> = crate::rmir_block::touched(i)
             .into_iter()
             .filter_map(pos)
@@ -157,7 +156,7 @@ impl Check<'_> {
             Instr::Mem { op, dst, src, addr } => {
                 let k = pos(*src).ok_or("the source is not live")?;
                 let a = expr(addr, &read).ok_or("the address reads a value that is not live")?;
-                let atom = T::Atom(k as u32);
+                let atom = start_vals[k].clone();
                 let new = match op {
                     MemOp::Xor => xor(&atom, &T::Atom(WORD)),
                     MemOp::Exch => T::Atom(WORD),
@@ -177,12 +176,13 @@ impl Check<'_> {
                     }
                     _ => usize::MAX,
                 };
-                (k, *dst, Touch::Flag(*op, r, T::Atom(k as u32)))
+                (k, *dst, Touch::Flag(*op, r, start_vals[k].clone()))
             }
             _ => return Err("not a memory or flag statement".into()),
         };
         let in_cache = *cache;
-        let (end, got) = self.run(s, pc, self.start_cached(T::Const(0), &in_cache))?;
+        let start = self.start_cached_zero(T::Const(0), &in_cache, zero_in);
+        let (end, got) = self.run(s, pc, start)?;
         let found = match (self.touched.as_slice(), &touch) {
             ([Touch::Flag(op, r, w)], Touch::Flag(o, home, a)) => {
                 op == o && w == a && (*home == usize::MAX || r == home)
@@ -196,14 +196,14 @@ impl Check<'_> {
                 s.at, self.touched
             ));
         }
-        let (out_cache, want) = self.discover_out_cache(&got, &want_vals, s.at)?;
+        let (out_cache, want) = self.discover_out_cache(&got, &want_vals, (s.at, &in_cache))?;
         if got != want {
             return Err(format!(
                 "{:?}: the instances do not compose to the statement: {got:?}, want {want:?}",
                 s.at
             ));
         }
-        let stops = self.stops(&touched, in_cache)?;
+        let stops = self.stops(&touched, in_cache, zero_in)?;
         self.out.spans.insert(
             pc,
             Span {
@@ -212,6 +212,7 @@ impl Check<'_> {
                 stops,
                 in_cache,
                 out_cache,
+                zero_in: zero_in.to_vec(),
             },
         );
         *cache = out_cache;

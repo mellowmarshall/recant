@@ -11,6 +11,7 @@ use crate::rmir_state::Side;
 use crate::rmir_word::Known;
 use crate::sim_backend::{Mode, Query};
 use crate::sim_call::{Cut, Made, Segment};
+use crate::sim_forward::Goes;
 use crate::sim_relation::Frame;
 use crate::smtlib::{Sort, and, app, lit, or};
 use recant_backend::regs::{link, stack};
@@ -130,6 +131,14 @@ impl Query<'_> {
             // each body statement's code, where it has a span
             Some(_) => self.goes_machine(w, p, &ran, &sides.own)?,
         };
+        // the entry-zero contract: each block reached meets its zero set
+        let mut zero_claims: Vec<String> = goes
+            .iter()
+            .filter_map(|(g, x)| match x {
+                Goes::Reach(j, ws) => crate::sim_zero::reach(self.compiled, ci, (g, *j, ws)),
+                _ => None,
+            })
+            .collect();
         // the PISA-T side
         let (cuts, at) = (&sides.cuts, sides.start);
         let mut hook = Segment {
@@ -146,6 +155,7 @@ impl Query<'_> {
             cond: self.layout.cond().bits(),
             msize: self.msize,
             made: Made::default(),
+            first: self.layout.first_temp(),
             spans: self.spans,
             jumps: self.jumps,
             links: self.links,
@@ -182,6 +192,7 @@ impl Query<'_> {
         )
         .map_err(BackendError::Pisa)?;
         let (made, known) = (hook.made, hook.known);
+        zero_claims.extend(made.zero.iter().cloned());
         let fell = [
             hook.fell_back,
             hook.paths_run,
@@ -220,12 +231,20 @@ impl Query<'_> {
         };
         let mut claims = claims;
         claims.extend(halts);
+        claims.extend(zero_claims);
         // a block start's frame: its stack words are in the memory
         let begin = matches!(blk.head, Link::Ends(_));
         let mut assumed = vec![match begin {
             true => "true".to_string(),
             false => start.in_memory(self.img.mem),
         }];
+        // the entry-zero contract: the block's zero set of its words
+        let zs = crate::sim_zero::assumed(self.compiled, ci, k, begin);
+        assumed.extend(
+            zs.iter()
+                .filter_map(|i| words.get(*i))
+                .map(|x| crate::sim_zero::is_zero(x)),
+        );
         // each call that returns: the callee's exit relation (#449)
         assumed.extend(returned);
         let assumed = and(&assumed);

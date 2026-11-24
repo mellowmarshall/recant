@@ -193,7 +193,7 @@ pub fn run(
     level.stopped = match out {
         Emu::Done(_) | Emu::Unclean(_) => None,
         Emu::Assert(_) => Some(Stopped::Assert),
-        Emu::Trap(..) => Some(Stopped::Trap),
+        Emu::Trap(..) | Emu::Contract(_) => Some(Stopped::Trap),
         Emu::Limit => Some(Stopped::Limit),
     };
     let (outcome, exit) = stages::emulated(b, out, limit);

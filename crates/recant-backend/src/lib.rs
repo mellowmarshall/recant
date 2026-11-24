@@ -12,6 +12,7 @@ pub mod select;
 pub mod size;
 pub mod spill;
 pub mod worst;
+pub mod zeros;
 
 use recant_emu::asm::{Program, assemble};
 use recant_mir::invert;
@@ -264,6 +265,14 @@ pub struct Compiled {
     pub flows: Vec<FlowStep>,
     /// Each block's code, in program order ([`BlockCode`]).
     pub blocks: Vec<BlockCode>,
+    /// The entry-zero contract (#782): the sorted variables that are 0
+    /// at `main`'s entry (full-word masks only; [`zeros::normalize`]).
+    /// A run forward is defined only from a store that meets it
+    /// ([`Compiled::try_load`]).
+    pub zero: Vec<usize>,
+    /// Each block of `main`'s must-zero set at its start
+    /// ([`zeros::must_zero`]); empty when `zero` is.
+    pub zeros: Vec<Vec<usize>>,
 }
 
 impl Compiled {
@@ -301,6 +310,12 @@ fn callees(code: &Proc) -> impl Iterator<Item = Target> + '_ {
 /// stops with `SMem`.
 pub fn compile(c: &Checked) -> Result<Compiled, Error> {
     compile_mem(c, 0)
+}
+
+/// [`compile`] under the entry-zero contract `zero`
+/// ([`compile_mem_under`]).
+pub fn compile_under(c: &Checked, zero: &[u32]) -> Result<Compiled, Error> {
+    compile_mem_under(c, 0, zero)
 }
 
 /// Does the module park or wake a variable ([`regs::Layout::parks`])?
@@ -351,14 +366,32 @@ pub(crate) fn has_mem_or_flag(m: &Module) -> bool {
 /// resident count; `size::Sizes::of` falls back the same way (at `msize`
 /// 0).
 pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
+    compile_mem_under(c, msize, &[])
+}
+
+/// [`compile_mem`] under the entry-zero contract `zero`: per variable,
+/// the bits that are 0 at `main`'s entry (as `optimize_under` reads it).
+/// Each variable whose mask is a full word is in [`Compiled::zero`], and
+/// a spilled first touch of it skips its `EXCH` while it stays 0
+/// ([`zeros`], [`spill`]). An empty contract compiles as [`compile_mem`].
+pub fn compile_mem_under(c: &Checked, msize: u32, zero: &[u32]) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();
+    let zero = zeros::normalize(zero, n);
+    let zs = zeros::must_zero(&m.main, &zero);
+    let finish = |l, e| {
+        finish(l, e).map(|c| Compiled {
+            zero: zero.clone(),
+            zeros: zs.clone(),
+            ..c
+        })
+    };
     let parks = parks(m);
     let stops = msize > 0 || has_mem_or_flag(m);
     let mem = |l: Layout| Ok(l.with_memory(msize, parks)?.with_stops(stops));
     if let Ok(l) = Layout::registers(n) {
         let l = mem(l)?;
-        match emit(m, l) {
+        match emit(m, l, &zs) {
             Err(Error::TooManyTemporaries { .. }) => {}
             Err(e) => return Err(e),
             Ok(e) => return finish(l, e),
@@ -368,9 +401,9 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
     // or long calls do not change (they add no temporaries)
     let try_spilled = |min_res: usize| -> Result<Compiled, Error> {
         let first_l = mem(Layout::spilled_for_min(m, 0, min_res)?)?;
-        let first = emit_with(m, first_l, (&far::Far::new(), long::NONE))?;
+        let first = emit_with(m, first_l, (&far::Far::new(), long::NONE), &zs)?;
         let l = mem(Layout::spilled_for_min(m, first.slots, min_res)?)?;
-        let second = emit(m, l)?;
+        let second = emit(m, l, &zs)?;
         // the slots' addresses do not change the code, so neither its slots
         assert_eq!(second.0.slots, first.slots, "the frame changed the code");
         finish(l, second)
@@ -396,22 +429,28 @@ pub fn compile_far(c: &Checked, msize: u32, far: &far::Far) -> Result<Compiled, 
     let l = Layout::registers(m.vars.len())?
         .with_memory(msize, parks(m))?
         .with_stops(msize > 0 || has_mem_or_flag(m));
-    let e = emit_with(m, l, (far, long::NONE))?;
+    let e = emit_with(m, l, (far, long::NONE), &[])?;
     finish(l, (e, long::Long::new()))
 }
 
 /// The emitted code of every target, in the order they are found from
 /// `main`, with the far labels and long calls [`long::fixpoint`] chooses.
-fn emit(m: &Module, layout: Layout) -> Result<(emitted::Emitted, long::Long), Error> {
-    long::fixpoint(|far, long| emit_with(m, layout, (far, long)))
+fn emit(
+    m: &Module,
+    layout: Layout,
+    zeros: &[Vec<usize>],
+) -> Result<(emitted::Emitted, long::Long), Error> {
+    long::fixpoint(|far, long| emit_with(m, layout, (far, long), zeros))
 }
 
 /// The emitted code of every target, with the labels in `far` in the far
-/// form and the calls in `long` long.
+/// form and the calls in `long` long; `main`'s blocks under the
+/// entry-zero sets `zeros`.
 fn emit_with(
     m: &Module,
     layout: Layout,
     far: (&far::Far, &long::Long),
+    zeros: &[Vec<usize>],
 ) -> Result<emitted::Emitted, Error> {
     let mut found = vec![Target::Main];
     let mut all = emitted::Emitted::default();
@@ -422,7 +461,8 @@ fn emit_with(
             continue;
         };
         all.text += &format!("; {} ({})\n", t.prefix(), code.name);
-        all.push(flow::ProcCode::emit(&code, t, layout, far)?);
+        let zs = if t == Target::Main { zeros } else { &[] };
+        all.push(flow::ProcCode::emit_under(&code, t, layout, far, zs)?);
         for c in callees(&code) {
             if !found.contains(&c) {
                 found.push(c);
@@ -462,5 +502,7 @@ fn finish(layout: Layout, (e, long): (emitted::Emitted, long::Long)) -> Result<C
         steps: e.steps,
         flows: e.flows,
         blocks: e.blocks,
+        zero: Vec::new(),
+        zeros: Vec::new(),
     })
 }

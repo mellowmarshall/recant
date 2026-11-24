@@ -19,6 +19,7 @@ pub mod presets_tgate;
 pub mod ramp;
 pub mod retune;
 pub mod scenario;
+pub mod stack_3d;
 pub mod tank;
 pub mod thermal;
 pub mod waveform;

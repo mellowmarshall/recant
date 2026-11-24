@@ -2,18 +2,18 @@
 //!
 //! Feeds the repo's calibrated ASAP7 SPICE and Baseline A tables
 //! ([`crate::calibrate::Inputs`], [`recant_sim::presets::ASAP7`]) into
-//! [`recant_sim::scenario`] and produces structured scenario outputs for
-//! [`crate::scenario_report::report`]. Every `[I]` scenario assumption is
-//! defined once as a constant here so computation and markdown reporting share
-//! the same inputs.
+//! [`recant_sim::scenario`] and [`recant_sim::stack_3d`] and produces structured
+//! scenario outputs for [`crate::scenario_report::report`]. Every `[I]` scenario
+//! assumption is defined once as a constant here so computation and markdown
+//! reporting share the same inputs.
 
 use recant_sim::delivery::Segment;
 use recant_sim::presets::ASAP7;
 use recant_sim::scenario::{
-    FlavorVt, SeuInputs, SeuResult, Stack3dInputs, Stack3dResult, ThermalComparison, ThermalInputs,
-    TidPoint, analyze_3d_stack, compare_thermal, max_tid_shift_v, parked_seu_and_scrub,
-    tid_conduction_sweep,
+    FlavorVt, SeuInputs, SeuResult, ThermalComparison, ThermalInputs, TidPoint, compare_thermal,
+    max_tid_shift_v, parked_seu_and_scrub, tid_conduction_sweep,
 };
+use recant_sim::stack_3d::{Stack3dInputs, Stack3dResult, analyze_3d_stack};
 
 use crate::calibrate::{Inputs, Pick, corner_energy, pick};
 

@@ -29,7 +29,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Emu, 260_000),
             (Interp, 34_000),
             (Parse, 300_000),
-            (Compile, 510_000),
+            // 510_000 before #769's `a ^ b` conditions (252_677 spent)
+            (Compile, 320_000),
         ],
     ),
     (
@@ -51,7 +52,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Emu, 1_200_000),
             (Interp, 580_000),
             (Parse, 3_300_000),
-            (Compile, 330_000),
+            (Compile, 320_000),
         ],
     ),
     (

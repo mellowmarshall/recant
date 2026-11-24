@@ -1305,6 +1305,16 @@ structural check (register and memory modules), so do chains of 24
 AND-NOTs and chained masked addresses, a forged `a ^ (a | y)` is refused,
 and Z3 proves both identities and the bound `x ^ (x & y) <=ᵤ x` and
 refutes the forged identity.
+**Nonzero-difference conditions** (#769): a condition step may leave
+`a ^ b` in the condition register for a condition `a == b` (negated) or
+`!(a == b)`: `backend_struct_cond` tries it after the condition and its
+negation, as `CondForm::XorDiff`, and records `Effect::Cond(a ^ b, _)`
+for the simulation. `BlockFacts` keep `(register, negated, form)`, and
+the flow check requires a jump's tail and every landing's head to agree
+on all three. `backend_cond_xordiff` pins it: `if`s, loop entries,
+memory, park and spilled modules pass; a form mismatch, swapped cases and
+forged `a + b` and `a ^ (b ^ 1)` code are refused; Z3 proves their
+certificates.
 
 **Composed with the simulation.** `sim_backend::backend` runs the
 structural check first, and then each statement's code as its effect on

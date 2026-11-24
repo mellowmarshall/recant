@@ -171,7 +171,12 @@ structural check. In short:
   is equivalent in nonzero-ness to a single resident store variable (`v`,
   `!!v`, `!(v == 0)`, `!(0 == v)`, or negated `!v`, `v == 0`, `0 == v`),
   the branch and its come-from test that variable's register directly and
-  omit the condition compute/clear code (#692).
+  omit the condition compute/clear code (#692). An `X` of `!(a == b)`
+  with no zero side (`select::match_branch_ne`, the `xor_not` boundary)
+  is computed as `a ^ b`, its two parts in turn (`XOR c, a; XOR c, b`, no
+  `SLTUX` and no temporary): it is nonzero exactly when `X` holds (#769).
+  An `X` of `a == b` itself (an `until a == b` exit laid out as the jump)
+  keeps its `SLTUX`.
 - A conditional entry (`if` exit assertion, loop entry assertion) is a
   `CBNZ` on the condition register (or directly on a resident variable's
   register in a words-only module, #692), which both predecessors compute

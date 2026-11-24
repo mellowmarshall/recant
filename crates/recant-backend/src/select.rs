@@ -75,6 +75,8 @@
 
 mod patterns;
 
+pub(crate) use patterns::match_branch_ne;
+
 use crate::op::{Op, inverse};
 use crate::regs::{Home, Layout};
 use crate::spill::V;

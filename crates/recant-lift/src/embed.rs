@@ -5,7 +5,9 @@
 //! `C` inverted (core.bend's `inv`) in reverse order. After `inv(C)` every
 //! ancilla is zero again, so the run maps `(x, 0, 0)` to `(x, f(x), 0)`
 //! and leaves no garbage; run backward it maps `(x, f(x), 0)` back to
-//! `(x, 0, 0)`. A bijection made of updates in place is lifted as `C`
+//! `(x, 0, 0)`. A function of one counted in-place loop may end with a
+//! closed-form erase in place of `inv(C)` (`crate::erase`, #762): the same
+//! contract, a shorter program. A bijection made of updates in place is lifted as `C`
 //! alone instead, `x → f(x)` (`crate::consume`, the one statement of the
 //! choice).
 
@@ -50,8 +52,9 @@ pub struct Stats {
     pub counters: usize,
     /// Updates in the compute half (both arms of each `if` counted).
     pub compute: usize,
-    /// Updates in the uncompute half (equal to `compute`; 0 under the
-    /// consuming contract).
+    /// Updates in the uncompute half: equal to `compute` for `inv(C)`,
+    /// fewer for a closed-form erase (`crate::erase`, #762); 0 under the
+    /// consuming contract.
     pub uncompute: usize,
     /// R-MIR instructions of the lowered module.
     pub rmir_instructions: usize,
@@ -76,6 +79,9 @@ pub struct Lifted {
     pub out_widths: Vec<u32>,
     /// The contract the program meets (`crate::consume`).
     pub contract: Contract,
+    /// The program's last half is a closed-form erase (`crate::erase`,
+    /// #762) in place of `inv(C)`: still the copy contract.
+    pub erased: bool,
     /// What each ancilla holds, in store order (after the output).
     pub roles: Vec<Role>,
     /// The relation at the top of each loop, in the order the loops are
@@ -265,8 +271,17 @@ fn lift_as(
         // limit lifts nothing
         let insts = sized(&g, &f.name)?;
         recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
-        let (e, at) = match build(&pos, &g, plan.clone(), most) {
-            Ok(l) => return Ok(l),
+        let (e, at) = match build(&pos, &g, plan.clone(), most, false) {
+            Ok((l, false)) => return Ok(l),
+            // the walk again with the inputs kept (`crate::erase`), charged
+            // once more; any failure keeps the first walk's `inv(C)`
+            Ok((l, true)) => {
+                recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
+                return Ok(match build(&pos, &g, plan.clone(), most, true) {
+                    Ok((kept, _)) if kept.erased => kept,
+                    _ => l,
+                });
+            }
             Err(failed) => failed,
         };
         let (Error::NotInPlace { func, line, msg }, Some(b)) = (&e, at) else {
@@ -329,14 +344,17 @@ fn sized(g: &Function, func: &str) -> Result<usize, Error> {
     Ok(insts)
 }
 
-/// Lift `f`, whose loops in `unrolled` are unrolled already; on a failure,
-/// the loop block whose in-place lift failed, if one did.
+/// Lift `f`, whose loops in `unrolled` are unrolled already, keeping the
+/// inputs when `preserve` (`crate::erase`); whether a walk with the inputs
+/// kept may erase it, or on a failure the loop block whose in-place lift
+/// failed, if one did.
 fn build(
     pos: &Positions,
     f: &Function,
     unrolled: Vec<Unrolled>,
     most: Contract,
-) -> Result<Lifted, (Error, Option<usize>)> {
+    preserve: bool,
+) -> Result<(Lifted, bool), (Error, Option<usize>)> {
     let cfg = Cfg::new(f).map_err(|e| (e, None))?;
     let inputs: Vec<String> = f
         .params
@@ -346,6 +364,7 @@ fn build(
         .collect();
     let mut w = Walk::new(f, cfg, &inputs);
     w.at = pos;
+    w.preserve_inputs = preserve;
     w.iterations = unrolled
         .iter()
         .flat_map(|u| {
@@ -385,8 +404,7 @@ fn build(
         (None, 1) => vec![OUT.to_string()],
         (None, k) => (0..k).map(|j| format!("{OUT}{j}")).collect(),
     };
-    let mut body = compute.clone();
-    let mut uncompute = Vec::new();
+    let mut copies = Vec::new();
     if consume.is_none() {
         let n = written.map_or(ret.len(), |m| crate::store::returned(m, ret.len()));
         let mut ret = ret.into_iter();
@@ -408,11 +426,10 @@ fn build(
                     RetVal::Load { base, len, idx } => crate::rules::load(o, (base, len), idx),
                 },
             };
-            body.push(w.at.place(s, w.ret_line));
+            copies.push(w.at.place(s, w.ret_line));
         }
-        uncompute = invert(&compute).map_err(|e| (Error::Internal(e), None))?;
-        body.extend(uncompute.iter().cloned());
     }
+    let consuming = consume.is_some();
     let (contract, outputs) = match consume {
         Some(map) => (Contract::Consume, map),
         None => (
@@ -433,6 +450,36 @@ fn build(
     let headers: Vec<_> = w.tops.iter().map(|t| t.header(&store)).collect();
     let trips = crate::trips::state(f, &headers);
     let whole = crate::trips::whole(f, &trips);
+    let one = crate::erase::eligible(f, w.tops.len(), &trips).filter(|_| unrolled.is_empty());
+    let erase = match (consuming, one) {
+        (false, Some(trip)) => crate::erase::build(&crate::erase::Input {
+            params: f.params.iter().map(|(p, _)| p.clone()).collect(),
+            inputs: &inputs,
+            outs: &outs,
+            ancillas: &w.ancillas,
+            compute: &compute,
+            copies: &copies,
+            trip,
+        }),
+        _ => None,
+    };
+    if preserve && erase.is_none() {
+        return Err((Error::Internal("no closed-form erase".into()), None));
+    }
+    let again = !preserve
+        && erase.is_none()
+        && one.is_some()
+        && !consuming
+        && crate::erase::writes_input(&compute, &inputs);
+    let erased = erase.is_some();
+    let uncompute = match (erase, consuming) {
+        (Some(e), _) => e,
+        (None, false) => invert(&compute).map_err(|e| (Error::Internal(e), None))?,
+        (None, true) => Vec::new(),
+    };
+    let mut body = compute.clone();
+    body.extend(copies);
+    body.extend(uncompute.iter().cloned());
     let vars: Vec<Name> = store.iter().copied().map(name_of).collect();
     let program = Program {
         vars,
@@ -467,6 +514,7 @@ fn build(
         outputs,
         out_widths: f.rets.clone(),
         contract,
+        erased,
         roles: w.ancillas.iter().map(|(_, r)| *r).collect(),
         headers,
         unrolled,
@@ -486,7 +534,7 @@ fn build(
     if let Some(m) = f.memory.clone() {
         l.memory = Some(crate::wrap::wrap(&l, m).map_err(|e| (Error::Internal(e), None))?);
     }
-    Ok(l)
+    Ok((l, again))
 }
 
 /// The inverse of a statement list (core.bend `inv`): the inverted

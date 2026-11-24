@@ -125,7 +125,8 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
         "kernels",
         "7kernels5crc328checksum(",
         [67, 227, 227, 471],
-        [67, 9, 48, 101],
+        // the closed-form erase (#762): `inv(C)`'s 44 updates are 6
+        [67, 9, 48, 57],
     ),
     (
         "suite",
@@ -143,7 +144,8 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
         "suite",
         "5suite8checksum11crc32c_word(",
         [28, 66, 114, 229],
-        [13, 4, 8, 17],
+        // the closed-form erase (#762): the inputs kept, `%0` an ancilla
+        [13, 5, 8, 13],
     ),
     (
         "gaps",

@@ -41,8 +41,9 @@ const GCD_UNDER: Events = Events([981, 0, 993, 0, 0, 649]);
 const CRC32C: &str = "crates/recant-lift-suite/src/lib.rs@suite::checksum::crc32c_word";
 
 /// `crc32c_word`'s `main` under the contract (#749: its 32-pass reflected
-/// CRC loop lifts in place instead of unrolled).
-const CRC32C_UNDER: Events = Events([389, 0, 197, 0, 0, 129]);
+/// CRC loop lifts in place instead of unrolled; #762: a closed-form erase
+/// in place of the loop's mirror).
+const CRC32C_UNDER: Events = Events([199, 0, 103, 0, 0, 65]);
 
 fn committed() -> String {
     std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")

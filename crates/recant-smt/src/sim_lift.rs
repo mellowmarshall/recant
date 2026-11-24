@@ -66,6 +66,7 @@ use crate::llvm_walk::walk;
 use crate::rmir_segment;
 use crate::sim_invert::{Mirror, mirrored};
 use crate::sim_lift_bound::Bound;
+use crate::sim_lift_erase::{ERASE_CLAIM, count_facts, end_words};
 use crate::sim_lift_even::{EVEN_CLAIM, evens};
 use crate::sim_lift_mem::{Data, LOADS_CLAIM, STORES_CLAIM};
 use crate::sim_lift_relation::{facts, related, word32};
@@ -118,9 +119,12 @@ pub fn lift_with(
     // checked module (core law L3)
     l.checked()
         .map_err(|e| refused(format!("the lifted module is not well-formed: {e:?}")))?;
-    let halves = match l.contract {
-        Contract::Copy => split(&l.module.main, &l.outputs),
-        Contract::Consume => whole(&l.module.main),
+    let halves = match (l.contract, l.erased) {
+        (Contract::Copy, false) => split(&l.module.main, &l.outputs),
+        // a closed-form erase: one half, the whole contract at the end
+        (Contract::Copy, true) => crate::sim_lift_erase::halves(f, l),
+        (Contract::Consume, false) => whole(&l.module.main),
+        (Contract::Consume, true) => Err("an erased program under the consuming contract".into()),
     }
     .map_err(refused)?;
     let mut s = Script::new();
@@ -132,8 +136,9 @@ pub fn lift_with(
         Some(_) => LOADS_CLAIM,
         None => "",
     };
+    let erase = if l.erased { ERASE_CLAIM } else { "" };
     s.comment(&format!(
-        "recant-smt lift certificate (simulation): {name}\nclaim: {}{memory}\nthe first check-sat (the premises) must be sat, the second unsat",
+        "recant-smt lift certificate (simulation): {name}\nclaim: {}{memory}{erase}\nthe first check-sat (the premises) must be sat, the second unsat",
         lift_sim_claim!()
     ));
     let mem = match indexed {
@@ -456,6 +461,9 @@ impl Query<'_> {
                 // a phi even at the top, a slice loop's counter below its
                 // length: claimed at every arrival below
                 assumed.extend(top_facts(self.f, block, h, &env));
+                if self.l.erased {
+                    assumed.extend(count_facts(self.f, (block, h), &env, &n));
+                }
                 // the iteration this segment runs is at most the
                 // (2^32 - 1)-th: its count after it is not 0 again
                 self.pre.push((
@@ -547,7 +555,10 @@ impl Query<'_> {
                         &related(h, ws, &a.env, count.as_deref(), &self.bounds),
                     ],
                 ));
-                let ev = top_facts(self.f, *block, h, &a.env);
+                let mut ev = top_facts(self.f, *block, h, &a.env);
+                if let (true, Some(n)) = (self.l.erased, &count) {
+                    ev.extend(count_facts(self.f, (*block, h), &a.env, n));
+                }
                 if !ev.is_empty() {
                     claims.push(app("=>", &[&both, &and(&ev)]));
                 }
@@ -563,6 +574,10 @@ impl Query<'_> {
         }
         if let Some((g, ws, _)) = &seg.end {
             let rets: Vec<String> = llvm.rets.iter().map(|(r, _, _)| r.clone()).collect();
+            let kept = match self.l.erased {
+                true => end_words(self.l, ws, &words),
+                false => Vec::new(),
+            };
             claims.push(app("=>", &[g, &or(&rets)]));
             // one claim per edge into the returning block: each is one way
             // of the branches before it, which the solver then decides alone
@@ -578,6 +593,7 @@ impl Query<'_> {
                     let rest = (0..ws.len()).filter(|i| !self.l.outputs.contains(i));
                     words.extend(rest.map(|i| eq(&ws[i], &lit(32, 0))));
                 }
+                words.extend(kept.iter().cloned());
                 let split_words = self.mem.as_ref().is_some_and(Data::written);
                 let ways = match into.is_empty() {
                     true => vec![r.clone()],

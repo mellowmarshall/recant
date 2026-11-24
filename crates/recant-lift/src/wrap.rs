@@ -209,7 +209,8 @@ fn try_store_through(
     rets: usize,
 ) -> Option<(Vec<Name>, Vec<Stmt>, Vec<usize>)> {
     let written = memory.arrays.iter().any(|a| a.shadow.is_some());
-    if l.contract != Contract::Copy || written || stored.len() < 2 {
+    // an erased program (#762) has no `inv(C)` tail to stream around
+    if l.contract != Contract::Copy || l.erased || written || stored.len() < 2 {
         return None;
     }
     let n_out = l.outputs.len();

@@ -155,6 +155,12 @@ pub struct Walk<'f> {
     pub(crate) at: &'f Positions,
     /// The line of the `ret` the walk reached.
     pub(crate) ret_line: usize,
+    /// Keep every input variable as it is (#762): no straight-line update
+    /// in place of an input (`crate::straight`), so a closed-form erase
+    /// (`crate::erase`) may read the inputs.
+    pub(crate) preserve_inputs: bool,
+    /// The input variables.
+    pub(crate) inputs: HashSet<String>,
 }
 
 /// `x op= e`.
@@ -221,6 +227,8 @@ impl<'f> Walk<'f> {
             iterations: HashMap::new(),
             at: &crate::position::NONE,
             ret_line: 0,
+            preserve_inputs: false,
+            inputs: inputs.iter().cloned().collect(),
         }
     }
 

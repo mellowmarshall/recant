@@ -37,6 +37,9 @@ pub(crate) struct St<'a> {
     /// and the iteration.
     pub(crate) bounds: HashMap<String, crate::llvm_low64::Fact>,
     pub(crate) marks: HashMap<String, (String, usize)>,
+    /// Each in-place loop met, for a closed-form erase
+    /// ([`crate::lift_struct_erase`]).
+    pub(crate) seen: Vec<crate::lift_struct_erase::Seen>,
 }
 
 /// Upper bound on AST nodes in any single cached [`Loc::Pure`] expression so
@@ -435,6 +438,7 @@ start:
             met: Vec::new(),
             bounds: HashMap::new(),
             marks: HashMap::new(),
+            seen: Vec::new(),
         };
         let mut p = Path {
             env: HashMap::from([("a".into(), Loc::Var("x0".into()))]),

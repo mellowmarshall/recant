@@ -4,7 +4,10 @@
 //! - **Copy** ([`Contract::Copy`], every function by default): the program
 //!   is `C; out_j ^= r_j (each result word j); inv(C)` (`crate::embed`)
 //!   and maps `(x, 0, 0)` to `(x, f(x), 0)`: the inputs come back, so
-//!   every forward update is undone once (u = 1 − 1/F).
+//!   every forward update is undone once (u = 1 − 1/F). A function of one
+//!   counted in-place loop may end with a closed-form erase in place of
+//!   `inv(C)` (`crate::erase`, #762): the same contract, and the loop is
+//!   not run again backward.
 //! - **Consume** ([`Contract::Consume`]): the program is `C` alone and
 //!   maps `x` to `f(x)` in place, the result words in the input variables
 //!   the output map ([`crate::Lifted::outputs`]) names: no copy and no

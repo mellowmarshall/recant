@@ -633,7 +633,8 @@ pub fn worst_dir<const N: usize>(
 /// contract (#440, module doc): `caps` holds `(k, n)` for each loop whose
 /// pass count the lifter states (`recant_lift::trips`), `k` the store
 /// index of its counter. Each loop that tests `k` (the loop and its mirror
-/// in the uncompute half) runs at most `n` passes; every other loop keeps
+/// in the uncompute half, when there is one: a closed-form erase, #762,
+/// has none) runs at most `n` passes; every other loop keeps
 /// its rules' bound. `costs` gives the callees'. The forward plan alone:
 /// a backward run under the contract starts at a forward run's end and
 /// is that run reversed, with the same events (an instruction's inverse

@@ -277,11 +277,26 @@ fn a_chain_the_checkers_bound_does_not_cover_is_refused() {
     println!("no checker bound: {e}");
 }
 
-/// A cold cache of its own: every query is decided by the solver.
-fn cold() -> Cache {
-    let dir = std::env::temp_dir().join(format!("recant-797-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    Cache::at(&dir, &solver::pin())
+/// A cold cache of its own per test (`tag`), deleted on drop so parallel
+/// tests never collide and no temp directory is left behind.
+struct ColdCache {
+    cache: Cache,
+    dir: std::path::PathBuf,
+}
+
+impl ColdCache {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("recant-797-{tag}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let cache = Cache::at(&dir, &solver::pin());
+        Self { cache, dir }
+    }
+}
+
+impl Drop for ColdCache {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
 }
 
 /// `c` decided one check per claim from the cold cache.
@@ -318,25 +333,35 @@ fn certified(tag: &str, cache: &Cache, f: &Func, l: &Lifted) -> usize {
     abstracted
 }
 
-/// With Z3, from a cold cache: `adler32::checksum` at capacity 43 (1
-/// step per chain), `update` (1 and 2 steps) and the 16-bit divisions
-/// are proved, `lift-struct`'s lemmas, `lift-sim` and its effects' lemmas.
+/// With Z3, from a cold cache: `adler32::update` (1 and 2 steps) and the
+/// 16-bit divisions are proved (`lift-struct`'s lemmas, `lift-sim` and its
+/// effects' lemmas). Runs in Tier 3 (~16 s); the 43-byte `checksum` proof
+/// is opt-in below so Tier 3 stays fast.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn shorter_chains_are_certified_from_a_cold_cache() {
-    let cache = cold();
-    let (f, l) = adler(false, "checksum", 43);
-    let mut abstracted = certified("checksum@43", &cache, &f, &l);
+    let cold = ColdCache::new("short");
+    let mut abstracted = 0;
     for cap in [1u32, 2, 3] {
         let (f, l) = adler(false, "update", cap);
-        abstracted += certified(&format!("update@{cap}"), &cache, &f, &l);
+        abstracted += certified(&format!("update@{cap}"), &cold.cache, &f, &l);
     }
     let ir = narrow_ir();
     let l = recant_lift::lift(&ir, "narrow").expect("lifts");
     let f = llvm_ir::read(&ir, "narrow").expect("reads");
-    abstracted += certified("narrow", &cache, &f, &l);
+    abstracted += certified("narrow", &cold.cache, &f, &l);
     println!("{abstracted} certificates decided in the abstract form");
-    std::fs::remove_dir_all(cache.dir()).ok();
+}
+
+/// Opt-in cold-cache Z3 proof of `adler32::checksum` at capacity 43 (1
+/// step per `% 65521`, 82 `lift-struct` lemmas, 128 effects, ~298 s).
+#[test]
+#[ignore = "audit: cold-cache Z3 proof of adler32::checksum at cap 43 (~298 s)"]
+fn opt_in_adler32_checksum_cap43_is_certified_from_a_cold_cache() {
+    let cold = ColdCache::new("checksum43");
+    let (f, l) = adler(false, "checksum", 43);
+    let abstracted = certified("checksum@43", &cold.cache, &f, &l);
+    println!("{abstracted} certificates decided in the abstract form");
 }
 
 /// With Z3: the top lemma with a bound one past `A'` is refuted (a
@@ -360,6 +385,61 @@ fn the_top_lemma_is_false_one_past_its_bound() {
     }
 }
 
+/// With Z3: a 1-step `% 65521` restoring chain agrees with `bvurem` under
+/// `guard_under(..., Some(A'))`, and is refuted if `bvule(a, A')` is
+/// dropped (`guard(...)` alone).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn removing_the_bound_from_a_short_chain_guard_breaks_equivalence() {
+    use recant_smt::cert::Claim;
+    use recant_smt::smtlib::{Script, Sort};
+    let z3 = crate::support::z3();
+    let c = 65521u32;
+    let top = recant_smt::lift_div::canonical_bound(32, c, 1);
+    let check_guard = |g: String| {
+        let mut s = Script::new();
+        for v in ["a", "b", "r0", "q0"] {
+            s.declare(v, Sort::Bv(32));
+        }
+        s.assert(&format!("(= b (_ bv{c} 32))"));
+        s.assert(&g);
+        let premises = s.clone();
+        let r1 = s.define("rem", Sort::Bv(32), "(bvxor r0 a)");
+        let q1 = s.define(
+            "quo",
+            Sort::Bv(32),
+            &format!("(bvxor q0 (ite (bvuge {r1} b) (_ bv1 32) (_ bv0 32)))"),
+        );
+        let r2 = s.define(
+            "rem",
+            Sort::Bv(32),
+            &format!(
+                "(bvsub {r1} (ite (not (= (bvand {q1} (_ bv1 32)) (_ bv0 32))) b (_ bv0 32)))"
+            ),
+        );
+        s.assert(&format!(
+            "(not (and (= {q1} (bvudiv a b)) (= {r2} (bvurem a b))))"
+        ));
+        let cert = Certificate {
+            claim: Claim::LiftRule,
+            name: "short-guard".into(),
+            query: format!(
+                "{}(check-sat)\n(reset)\n{}(check-sat)\n",
+                premises.text(),
+                s.text()
+            ),
+            inputs: vec!["a".into()],
+            lemmas: Vec::new(),
+            refine: None,
+        };
+        recant_smt::cert::prove(&z3, &cert).expect("z3").outcome
+    };
+    let with_bound = recant_smt::rmir_div::guard_under(32, Some(top), ("a", "b"), ("r0", "q0"));
+    assert_eq!(check_guard(with_bound), Outcome::Proved);
+    let no_bound = recant_smt::rmir_div::guard(32, ("a", "b"), ("r0", "q0"));
+    assert!(matches!(check_guard(no_bound), Outcome::Refuted(_)));
+}
+
 /// With Z3: `lift-sim` of `update` at capacity 2 with every bound its
 /// loop top states halved (`a <= 32767` where `adler & 0xffff` may be
 /// 65535) is refuted: an arrival claims a bound no run keeps. With the
@@ -367,6 +447,7 @@ fn the_top_lemma_is_false_one_past_its_bound() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_wrong_bound_at_a_loop_top_is_refuted() {
+    let cold = ColdCache::new("wrong-bound");
     let (f, l) = adler(false, "update", 2);
     let chains = Chains::of(&f, &l).expect("chains");
     let g = llvm_unroll::by(&f, &l.unrolled).expect("unrolled");
@@ -376,6 +457,6 @@ fn a_wrong_bound_at_a_loop_top_is_refuted() {
     assert_eq!(same.expect("lift-sim").query, want.query);
     let half = t.into_iter().map(|(n, b)| (n, b / 2)).collect();
     let bad = sim_lift::lift_under(&f, &l, "update@2", (Some(&chains), Some(half)));
-    let v = decided(&cold(), &bad.expect("lift-sim"));
+    let v = decided(&cold.cache, &bad.expect("lift-sim"));
     assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
 }

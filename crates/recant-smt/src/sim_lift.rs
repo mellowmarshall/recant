@@ -106,8 +106,9 @@ pub fn lift_with(
     lift_under(f, l, name, (div, crate::sim_lift_div::bounds(f, l)))
 }
 
-/// [`lift_with`] stating the bounds `short` at loop tops
-/// (`crate::sim_lift_div`): a test states wrong ones.
+/// Test entry point: [`lift_with`] stating the bounds `short` at loop
+/// tops (`crate::sim_lift_div`).
+#[doc(hidden)]
 pub fn lift_under(
     f: &Func,
     l: &Lifted,

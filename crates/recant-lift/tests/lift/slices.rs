@@ -489,8 +489,13 @@ fn all_three_copies_of_crc32_checksum_and_checksum_table_lift_and_run() {
                 .skip(1)
                 .flat_map(|a| a.init.clone().unwrap_or_default())
                 .collect();
+            // #773: the slice pads to its power-of-two slots (9 -> 16)
+            let slots = l.memory.as_ref().expect("mem").memory.arrays[0]
+                .slot_len()
+                .expect("slots");
+            assert_eq!(slots, cap.next_power_of_two(), "{func} at {cap}");
             for len in 0..=cap as usize {
-                let mut mem = vec![0xa5u32; cap as usize];
+                let mut mem = vec![0xa5u32; slots as usize];
                 for i in 0..len {
                     mem[i] = u32::from(rfc[i]);
                 }

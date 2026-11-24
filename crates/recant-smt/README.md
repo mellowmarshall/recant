@@ -5319,3 +5319,28 @@ lifter's `gate_call` and `inline`. Trusted code; the rules:
 - **Certificates** (`tests/certs/chacha20_block_rv32.rs`, Z3, cold):
   `lift-struct` (most rlimit of one check 32), `lift-mem` (439) and
   `lift-sim` (20,120) prove; the attempt limit is 100,000,000.
+
+## Padded read-only slices and their masked loads (#773)
+
+`llvm_mem::Array::slice` marks a read-only slice placed with a
+capacity; `slot_len` pads one of `1 < cap <= MAX_SLICE_PAD_SLOTS`
+(4,096) words to a power of two, in lockstep with recant-lift.
+`lift-mem` (`lift_mem_shape`) compares each array's `slice` flag with
+the lifter's, besides its bytes, width, base, words and shadow.
+
+- **The mask** (`lift_load::mask_len`): a slice load at offset 0 with a
+  run-time index into a power-of-two `slot_len() > 1` masks by
+  `slot_len - 1`; every other slice load stays unmasked.
+- **The value lemma** (`lift_load::value`): a masked slice load
+  assumes the exact bound `x0 < cap` (which makes `x0 & (slots - 1)`
+  equal `x0`); the slice's bound lemma (`cfg_bound`) proves it apart.
+  An unmasked slice load keeps its old lemma.
+- **The in-place loop** (`lift_load_loop::open_load`): the load's
+  length must be the counter slice's capacity.
+- **Certificates** (`tests/certs/slices_pad.rs`, Z3): the padded
+  `crc32::checksum` at cap 43 (64 slots, 0 guard stubs) proves
+  `lift-mem`, `lift-sim`, every `lift-struct` lemma, `lift-trips` and
+  the four backend certificates; a narrowed mask (`& 31`) is refused by
+  `lift-struct` and refuted by `lift-sim`, a widened one (`& 127`) is
+  refused and keeps the guards, and a cleared `slice` flag is refused
+  by `lift-mem`.

@@ -100,6 +100,7 @@ mod sha256_rv32_near;
 mod sim;
 mod slices;
 mod slices_near;
+mod slices_pad;
 mod slices_ptr;
 mod slices_ptr_near;
 mod stores;

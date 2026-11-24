@@ -162,7 +162,9 @@ fn check_adler_slices(sources: &[(&str, &str)], caps: &[u32]) {
             for &cap in caps {
                 let (f, l) = both_with(ir_text, &path, &[("data.0", cap)]);
                 llvm_slice::all_stated(&f, &l.slices).expect("all_stated");
-                assert_eq!(f.memory.as_ref().expect("mem").msize, cap);
+                // #773: the slice pads to a power of two (3 -> 4, 9 -> 16)
+                let msize = f.memory.as_ref().expect("mem").msize;
+                assert_eq!(msize, cap.next_power_of_two());
                 lift_mem::wrapper(&f, &l, &path).expect("lift-mem");
                 sim_lift::lift(&f, &l, &path).expect("lift-sim");
                 let st = lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("{path}@{cap}: {e}"));

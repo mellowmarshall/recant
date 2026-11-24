@@ -48,12 +48,19 @@ use crate::llvm_ir::{Arg, Func, Ins, Kind};
 use crate::smtlib::{Script, Sort, and, app, eq, extract, lit, not, zext};
 use std::collections::HashMap;
 
-/// Effective masking length of a run-time load (`0` for a slice;
-/// `Array::slot_len()` at offset 0 so padded constant global tables mask by
-/// `slot_len - 1`, #695; else the exact remaining length `len`).
+/// Effective masking length of a run-time load, in lockstep with
+/// `recant_lift::memory::Memory::load_mask_len` (#695, #773). A slice
+/// masks only an offset-0 load with a run-time index into a padded
+/// power-of-two `slot_len() > 1`; every other slice load is `0`. Any
+/// other array masks by `slot_len()` at offset 0, else by the exact
+/// remaining length `len`.
 pub(crate) fn mask_len(f: &Func, i: &Ins) -> u32 {
     let Kind::Load {
-        array, off, len, ..
+        array,
+        off,
+        len,
+        idx,
+        ..
     } = &i.kind
     else {
         return 0;
@@ -62,7 +69,13 @@ pub(crate) fn mask_len(f: &Func, i: &Ins) -> u32 {
         return *len;
     };
     let a = &mem.arrays[*array];
-    if f.slices.iter().any(|s| s.ptr == a.name) {
+    if a.slice {
+        if *off == 0 && !matches!(idx, Arg::Int(_)) {
+            let slots = a.slot_len().expect("slot_len checked by layout");
+            if slots > 1 && slots.is_power_of_two() {
+                return slots;
+            }
+        }
         return 0;
     }
     if *off == 0 {
@@ -148,7 +161,10 @@ pub(crate) fn value(i: &Ins, is_slice: bool, eff_len: u32) -> Result<Certificate
         ),
         Arg::Poison | Arg::Undef => return Err("a load at a poison or undef index".into()),
     };
-    if !is_slice {
+    // A masked slice load (#773) needs the exact bound too: it is what
+    // makes `x0 & (slots - 1)` equal `x0`. The slice's bound lemma
+    // (`cfg_bound`) proves it apart.
+    if !is_slice || eff_len > 0 {
         s.assert_named("bound", &crate::lift_store::bounded(&iv, from, len));
     }
     let mut renamed = i.clone();

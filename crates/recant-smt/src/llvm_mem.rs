@@ -45,8 +45,11 @@
 //! arrays keep their exact length; constant global tables with more than
 //! one word (`init.is_some() && len > 1`) reserve
 //! `len.checked_next_power_of_two()` slots ([`Array::slot_len`], #695)
-//! so offset-0 masked loads stay inside `msize`; `msize` is the sum of
-//! every array's `slot_len` plus each written array's shadow `len`.
+//! so offset-0 masked loads stay inside `msize`; read-only slices
+//! ([`Array::slice`], #773) pad the same way up to
+//! [`Array::MAX_SLICE_PAD_SLOTS`], their bounds premise still the exact
+//! capacity. `msize` is the sum of every array's `slot_len` plus each
+//! written array's shadow `len`.
 
 //!
 //! **Run-time indexes and tables (#361).** A constant global array
@@ -98,6 +101,9 @@ pub struct Array {
     /// Its shadow's first data word, when the function stores into it at
     /// a run-time index (#387, [`crate::llvm_store`]).
     pub shadow: Option<u32>,
+    /// Is it a read-only slice placed with a capacity
+    /// ([`crate::llvm_slice`], #773)? Its slots round up like a table's.
+    pub slice: bool,
 }
 
 impl Array {
@@ -117,14 +123,30 @@ impl Array {
     /// `MAX_BASE` limit.
     pub const MAX_PAD_SLOTS: u32 = 16_384;
 
-    /// Data-memory words reserved for this array (#695): constant global
-    /// tables (`init.is_some() && len > 1 && len <= MAX_PAD_SLOTS`) round up
-    /// to the next power of two so offset-0 masked loads stay inside `msize`;
-    /// every other array keeps its exact `len()`. Returns `None` if
-    /// `width / 8 == 0` or rounding overflows `u32`.
+    /// Largest padded slot count reserved for a read-only slice (#773):
+    /// lockstep with `recant_lift::memory::Array::MAX_SLICE_PAD_SLOTS`.
+    /// Smaller than [`Self::MAX_PAD_SLOTS`] so a function with several
+    /// slices keeps headroom below the backend's 32,767-word `MAX_BASE`.
+    /// A function whose padded arrays together pass `MAX_BASE` still
+    /// fails with `TooMuchMemory`.
+    pub const MAX_SLICE_PAD_SLOTS: u32 = 4_096;
+
+    /// Data-memory words reserved for this array (#695, #773). A constant
+    /// global table with `1 < len <= MAX_PAD_SLOTS`, or a slice with
+    /// `1 < len <= MAX_SLICE_PAD_SLOTS`, rounds up to the next power of
+    /// two, so offset-0 masked loads stay inside `msize`. Every other
+    /// array keeps its exact `len()`. Returns `None` if `width / 8 == 0`
+    /// or rounding overflows `u32`.
     pub fn slot_len(&self) -> Option<u32> {
         let len = self.bytes.checked_div(self.width / 8)?;
-        if self.init.is_some() && len > 1 && len <= Self::MAX_PAD_SLOTS {
+        let max_pad = if self.init.is_some() {
+            Some(Self::MAX_PAD_SLOTS)
+        } else if self.slice {
+            Some(Self::MAX_SLICE_PAD_SLOTS)
+        } else {
+            None
+        };
+        if max_pad.is_some_and(|cap| len > 1 && len <= cap) {
             len.checked_next_power_of_two()
         } else {
             Some(len)
@@ -609,6 +631,7 @@ impl<'a> Reader<'a> {
                 base,
                 init: init.as_ref().map(|b| crate::llvm_table::words(b, width)),
                 shadow: None,
+                slice: self.slices.iter().any(|s| s.ptr == *name),
             };
             let slots = a.slot_len().ok_or("data memory reaches 2^32 words")?;
             base = base

@@ -161,8 +161,10 @@ fn check_adler32_copies(caps: &[u32], all_lengths: bool, seeds: &[u32]) {
         } else {
             vec![0, cap as usize / 2, cap as usize]
         };
+        assert_eq!(slots(&lc), cap.next_power_of_two() as usize);
+        assert_eq!(slots(&lu), slots(&lc));
         for len in lens {
-            let mut mem = vec![0xa5u32; cap as usize];
+            let mut mem = vec![0xa5u32; slots(&lc)];
             for i in 0..len {
                 mem[i] = u32::from(rfc[i]);
             }
@@ -196,8 +198,10 @@ fn rv32im_copies_of_adler32_lift_and_run() {
             let lu = lift_with(ir_text, &path("update"), &caps).expect("update");
             let lc = lift_copy_with(ir_text, &path("checksum"), &caps).expect("checksum");
             let (mut runs_u, mut runs_c) = (Vec::new(), Vec::new());
+            assert_eq!(slots(&lc), cap.next_power_of_two() as usize);
+            assert_eq!(slots(&lu), slots(&lc));
             for len in 0..=cap as usize {
-                let mut mem = vec![0xa5u32; cap as usize];
+                let mut mem = vec![0xa5u32; slots(&lc)];
                 for (m, b) in mem.iter_mut().zip(&rfc[..len]) {
                     *m = u32::from(*b);
                 }
@@ -215,6 +219,13 @@ fn rv32im_copies_of_adler32_lift_and_run() {
             check_runs(&lc, &runs_c);
         }
     }
+}
+
+/// The data-memory slots of `l`'s one slice (#773): its capacity rounded
+/// up to a power of two.
+fn slots(l: &Lifted) -> usize {
+    let w = l.memory.as_ref().expect("wrapped data memory");
+    w.memory.arrays[0].slot_len().expect("slots") as usize
 }
 
 /// [`check_run`]'s checks of `l` on each `(args, mem, want)` of `runs`,
@@ -281,7 +292,8 @@ fn pointer_iterator_widths_predicates_and_provenance_refusals() {
         "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro16} %s.0, {len16} %s.1) {{\nstart:\n  %end = getelementptr inbounds nuw [2 x i8], ptr %s.0, i64 %s.1\n  %e = icmp eq i64 %s.1, 0\n  br i1 %e, label %exit, label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %np, %loop ]\n  %acc = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  %x = load i16, ptr %p, align 2\n  %w = zext i16 %x to i32\n  %nacc = add i32 %acc, %w\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 2\n  %done = icmp eq ptr %np, %end\n  br i1 %done, label %exit, label %loop\nexit:\n  %r = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  ret i32 %r\n}}\n"
     );
     let l16 = lift_with(&eq_u16, "f", &[("s.0", 3)]).expect("eq_u16");
-    check_run(&l16, &[2], &[0x1001, 0x2002, 0xffff], 0x3003);
+    // cap 3 pads to 4 slots (#773): the 4th holds garbage never read
+    check_run(&l16, &[2], &[0x1001, 0x2002, 0xffff, 0xa5a5], 0x3003);
 
     let eq_u32 = format!(
         "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro32} %s.0, {len32} %s.1) {{\nstart:\n  %end = getelementptr inbounds nuw [4 x i8], ptr %s.0, i64 %s.1\n  %e = icmp eq i64 %s.1, 0\n  br i1 %e, label %exit, label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %np, %loop ]\n  %acc = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  %x = load i32, ptr %p, align 4\n  %nacc = xor i32 %acc, %x\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 4\n  %done = icmp eq ptr %np, %end\n  br i1 %done, label %exit, label %loop\nexit:\n  %r = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  ret i32 %r\n}}\n"
@@ -290,7 +302,7 @@ fn pointer_iterator_widths_predicates_and_provenance_refusals() {
     check_run(
         &l32,
         &[2],
-        &[0xdead_0000, 0x0000_beef, 0x9999_9999],
+        &[0xdead_0000, 0x0000_beef, 0x9999_9999, 0xa5a5_a5a5],
         0xdead_beef,
     );
 
@@ -433,7 +445,7 @@ fn adler32_slices_run_on_core_bend() {
     let tc = recant_syntax::lower::lower(&wc.program).expect("core terms");
     let (mut execs, mut want) = (Vec::new(), Vec::new());
     for len in [0usize, 1, 4, 9] {
-        let mut mem = vec![0x5au32; 9];
+        let mut mem = vec![0x5au32; slots(&lc)];
         for i in 0..len {
             mem[i] = u32::from(rfc[i]);
         }
@@ -469,7 +481,7 @@ fn adler32_slices_run_on_core_bend() {
         (after_wiki, &rfc[4..]),
         (1, &rfc[..]),
     ] {
-        let mut mem = vec![0xc3u32; 9];
+        let mut mem = vec![0xc3u32; slots(&lu)];
         for (i, &b) in chunk.iter().enumerate() {
             mem[i] = u32::from(b);
         }

@@ -179,6 +179,7 @@ impl St<'_> {
         let Kind::Load {
             array,
             off,
+            len,
             idx,
             from,
             ..
@@ -217,6 +218,9 @@ impl St<'_> {
         };
         if c.ptr != arr.name {
             return Err(err("the load's slice is not the counter's slice"));
+        }
+        if c.cap != *len {
+            return Err(err("the load's length does not match the slice capacity"));
         }
         let x = self.read(p, idx)?;
         let v = match body.get(*j).map(|s| &s.kind) {

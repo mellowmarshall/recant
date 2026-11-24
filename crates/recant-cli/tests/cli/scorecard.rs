@@ -140,9 +140,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
-    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 4,602 PISA-T
-    // steps, 104 of them memory: #770 defers its `until a == b` loop return
-    // part to branch on `a ^ b` (5,074 before), #765 lifts each byte's 8
+    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 4,186 PISA-T
+    // steps, 104 of them memory: #773 pads its slice to 64 slots and masks
+    // its loads, so the backend drops their bounds guards (4,602 before),
+    // #770 defers its `until a == b` loop return part to branch on
+    // `a ^ b` (5,074 before), #765 lifts each byte's 8
     // steps as one byte step (6,790 before; 2,528 R-MIR steps, now 2,164),
     // and #762 erases its loop's end state in closed form (13,500 with
     // `inv(C)` running the loop again backward, since #749 lifts its loop in
@@ -174,7 +176,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 2164 (1934/12/104/114/0) | 4602 (3514/26/104/958/0) | 0 |"),
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 2164 (1934/12/104/114/0) | 4186 (3514/26/104/542/0) | 0 |"),
         "{md}"
     );
     assert!(

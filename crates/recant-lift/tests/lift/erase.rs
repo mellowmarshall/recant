@@ -20,6 +20,8 @@ use recant_workloads::crc32 as native;
 const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");
 const KERNELS: &str = include_str!("../../../recant-lift-kernels/ir32/kernels.ll");
 const CAP: u32 = 43;
+/// The slice's padded data-memory slots at [`CAP`] (#773).
+const SLOTS: u32 = 64;
 
 fn sym(ir: &str, at: &str) -> String {
     let line = ir
@@ -120,12 +122,15 @@ fn check_checksum(l: &Lifted) {
     assert_eq!(l.stats.uncompute, updates(erase_half(l)));
     assert!(l.stats.uncompute * 4 < l.stats.compute, "{:?}", l.stats);
     let w = l.memory.as_ref().expect("the data memory");
-    assert_eq!(w.msize(), CAP);
+    // #773: the slice pads to 64 slots, so its masked loads need no
+    // bounds guard; the padding holds garbage (`0xa5`) the run never reads
+    assert_eq!(w.msize(), SLOTS);
     let c = recant_mir::wf::check(&w.module).expect("checked");
     let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    assert!(b.stubs().is_empty(), "no bounds-guard stubs");
     let fox = b"The quick brown fox jumps over the lazy dog";
     for input in [&b""[..], b"a", b"123456789", fox] {
-        let mut mem = vec![0xa5u32; CAP as usize];
+        let mut mem = vec![0xa5u32; SLOTS as usize];
         for (m, &byte) in mem.iter_mut().zip(input) {
             *m = u32::from(byte);
         }

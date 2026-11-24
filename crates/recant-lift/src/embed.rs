@@ -276,6 +276,8 @@ fn lift_as(
             build(&pos, &g, plan.clone(), most, (preserve, down))
         };
         let (e, at) = match walk(false, None) {
+            // (erased here when the first walk changed no input:
+            // `crc32::checksum`'s slice loop then counts down)
             Ok((l, false)) => return Ok(countdown(l, insts, |d| walk(false, Some(d)))),
             // the walk again with the inputs kept (`crate::erase`), charged
             // once more; any failure keeps the first walk's `inv(C)`

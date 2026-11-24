@@ -5457,7 +5457,8 @@ rem -= 1; U loop R until rem == 0` (recant-lift's README, #787).
 - **Tests** (`tests/certs/lift_loop_down.rs`): refused by name,
   `rem ^= len + 1`, `rem -= 2`, `until rem == 1`, `from rem == 0`,
   `rem` written again, `Left` at another variable, of another value or
-  not stated, `Count` at the counter. Z3 proves the lemma and `lift-sim`, refutes
-  the lemma stepping by 2 and `lift-sim` on the first three mutants;
-  the fourth has no loop top. A slice loop that is not erased and the
-  words-only loops keep `k`. `certs.lock` does not change.
+  not stated, `Count` at the counter. Z3 proves the lemma and
+  `lift-sim`, and refutes the lemma stepping by 2 and `lift-sim` on the
+  first three mutants; the fourth has no loop top. A slice loop that
+  is not erased and the words-only loops keep `k`. `certs.lock` does
+  not change.

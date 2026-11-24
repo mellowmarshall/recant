@@ -193,14 +193,14 @@ pub fn down_lemma(step: u32) -> Result<Certificate, String> {
     let len = s.declare("len", Sort::Bv(32));
     let premises = s.clone();
     let zero = lit(32, 0);
+    // (on entry `rem = len - 0` by `rem ^= len` and `i == 0`: no premise)
     let less = |a: &str, b: &str| app("bvsub", &[a, b]);
     let n = app("bvadd", &[&i, &lit(32, 1)]);
     let next = less(&rem, &lit(32, u64::from(step)));
     let at = eq(&rem, &less(&len, &i));
-    let entry = eq(&len, &less(&len, &zero));
     let kept = app("=>", &[&at, &eq(&next, &less(&len, &n))]);
     let exit = app("=>", &[&at, &eq(&eq(&next, &zero), &eq(&n, &len))]);
-    s.assert_named("exit_fails", &not(&and(&[entry, kept, exit])));
+    s.assert_named("exit_fails", &not(&and(&[kept, exit])));
     Ok(Certificate {
         claim: Claim::LiftRule,
         name: format!("lift-rule countdown loop exit, slice length, step {step}"),

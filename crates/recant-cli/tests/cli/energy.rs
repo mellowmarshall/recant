@@ -238,12 +238,13 @@ fn data_only_pricing_reproduces_142s_table() {
             );
         }
     }
-    // the loop kernel: at PISA-T, 10 data operations and 126 control steps (#692)
+    // the loop kernel: at PISA-T, 10 data operations and 79 control steps
+    // (126 at #692; #770 defers the `until x0 == x2` return part)
     let sum = first_line("sum_loop.rc");
     let l = &sum.pisa;
     assert_eq!(
         (l.get(Class::Forward), l.get(Class::Control)),
-        (10, 126),
+        (10, 79),
         "#142 stage 2"
     );
     let f = figure(l, &p, &DEFAULT).expect("sum_loop");

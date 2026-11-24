@@ -10,7 +10,7 @@ use crate::flow::{Graph, ProcCode};
 use crate::long;
 use crate::regs::Layout;
 use crate::{Error, Target, callees};
-use recant_mir::ir::{Block, Link, Proc};
+use recant_mir::ir::{Block, Link, Proc, Region};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -240,7 +240,9 @@ impl Part {
 /// from `old`'s (module docs): each changed block, and the other ends of
 /// the labels of its changed head or tail. A block shared with `old` is
 /// the same block at once (the same pointer). Where every block keeps its
-/// head's and tail's kind and labels and its calls, the blocks' graph is
+/// head's and tail's kind and labels, its fork conditions' layout
+/// predicates (`prefers_negate`; for a loop, `single_trip` and
+/// `is_nonzero_eq`) and its calls, the blocks' graph is
 /// `old`'s ([`Graph`]), so `graph` gives the positions and the other ends.
 fn changed(
     old: &[Arc<Block>],
@@ -249,7 +251,17 @@ fn changed(
 ) -> Result<BTreeSet<usize>, Whole> {
     let shape = |l: &Link| {
         let fork = match l {
-            Link::Fork(f) => Some((f.region, crate::flow::prefers_negate(&f.cond))),
+            Link::Fork(f) => {
+                // A loop fork's condition also decides whether its return
+                // part is deferred (`flow::order::defer_return`).
+                let looped = f.region == Region::Loop;
+                Some((
+                    f.region,
+                    crate::flow::order::prefers_negate(&f.cond),
+                    looped && crate::regs::single_trip(&f.cond),
+                    looped && crate::select::is_nonzero_eq(&f.cond),
+                ))
+            }
             _ => None,
         };
         (std::mem::discriminant(l), l.labels().to_vec(), fork)

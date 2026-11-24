@@ -110,7 +110,9 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Emu, 88_000),
             (Interp, 15_000),
             (Parse, 140_000),
-            (Compile, 140_000),
+            // 140_000 before #770's deferred `until a == b` returns
+            // (68_734 spent × 1.25)
+            (Compile, 85_918),
         ],
     ),
     (

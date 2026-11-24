@@ -5,12 +5,13 @@
 //! tail and every landing's head to agree on register, polarity and form.
 //!
 //! Tier 1: an `if` on either form, inverted through `uncall`, a loop entry
-//! on a small and a high-half literal, an `until` exit (still `Bool`), a
-//! memory module, park and wake, and spilled layouts (`Mode::Uncompute`,
-//! `Mode::Keep`) pass `backend-struct` and `backend-flow`, with the facts'
-//! polarity and form as the condition says; mismatched flow facts (`Bool`
-//! tail vs `XorDiff` landing), swapped branch cases, and forged `a + b`
-//! and `a ^ (b ^ 1)` code are refused by name. Tier 3: Z3 proves the
+//! on a small and a high-half literal, an `until a == b` exit (`XorDiff`,
+//! negated, since #770 defers the loop's return part so the exit falls
+//! through), a memory module, park and wake, and spilled layouts
+//! (`Mode::Uncompute`, `Mode::Keep`) pass `backend-struct` and `backend-flow`,
+//! with the facts' polarity and form as the condition says; mismatched flow
+//! facts (`Bool` tail vs `XorDiff` landing), swapped branch cases, and forged
+//! `a + b` and `a ^ (b ^ 1)` code are refused by name. Tier 3: Z3 proves the
 //! whole-run and simulation certificates (forward, inverse and backward
 //! form; whole-run for loop-free ones) of each, false entry assertions
 //! (`SAssert`: a `fi !(y == a)` and a `from i == 5`) included.
@@ -65,7 +66,7 @@ fn programs() -> Vec<(&'static str, String, u32, bool)> {
         ),
         ("from i == 5", loop_src("i == 5", "i == n"), 0, true),
         ("from i == 0x12345678", loop_src("i == 305419896", "i == n"), 0, true),
-        ("until i == n", loop_src("i == 0", "i == n"), 0, false),
+        ("until i == n", loop_src("i == 0", "i == n"), 0, true),
         (
             "memory",
             "a b y\nprocedure main\n  if !(a == b) then y ^= m[0] else y ^= m[1] fi !(a == b)\n"
@@ -152,6 +153,14 @@ fn nonzero_difference_branches_pass_with_xor_diff_facts() {
         let r = passes(&m, &p, label);
         let facts = xor_facts(&m, &r);
         assert_eq!(!facts.is_empty(), xor, "{label}: {facts:?}\n{}", p.asm);
+        if label.starts_with("until") {
+            // the exit's tail branches on `i ^ n`: `X` is `!(i == n)` (#770)
+            assert!(
+                facts.iter().any(|&(_, _, tail, neg)| tail && neg),
+                "{label}: {facts:?}\n{}",
+                p.asm
+            );
+        }
     }
 }
 

@@ -150,6 +150,13 @@ pub(crate) fn match_branch_ne(x: &Expr) -> Option<(&Expr, &Expr)> {
     }
 }
 
+/// Whether `e` is an equality `a == b` with no zero side ([`match_eq_zero`],
+/// the inner form [`match_branch_ne`] matches): its negation lowers as
+/// `a ^ b` (#769), so a loop exiting on it defers its return part (#770).
+pub(crate) fn is_nonzero_eq(e: &Expr) -> bool {
+    matches!(e, Expr::Bin(BinOp::Eq, a, b) if match_eq_zero(a, b).is_none())
+}
+
 /// Lowering form for a boolean-guarded `&` (`neg_side & bool_side`) into
 /// `SLTUX` (`lhs <u rhs`, identical to `(!lhs) & rhs` whenever `rhs` is 0 or 1).
 pub(super) enum BoolAndLt<'a> {

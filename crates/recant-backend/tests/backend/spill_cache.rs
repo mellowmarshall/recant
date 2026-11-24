@@ -69,8 +69,10 @@ fn count_r29_xori(insts: &[Instr]) -> usize {
 /// each once at stretch end instead of spilling/reloading on every statement.
 #[test]
 fn straight_line_reuse_eliminates_redundant_exch_and_xori_r29() {
-    let vars: Vec<String> = (0..27).map(|i| format!("v{i}")).collect();
-    // Make v0..v20 hot in a loop so v21..v24 are spilled to the frame.
+    let vars: Vec<String> = (0..29).map(|i| format!("v{i}")).collect();
+    // Make v0..v20 hot in a loop so v21..v24 are spilled to the frame. 29
+    // variables: since `until v0 == 2` lowers as `XORI` with no temporary
+    // (#770), 28 fit the registers-only layout.
     let hot: Vec<String> = (1..21).map(|i| format!("v{i} += 1")).collect();
     let src = format!(
         "{}\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 2;\n  v0 -= 2;\n  v21 += 1;\n  v22 ^= v21;\n  v23 += v22;\n  v21 += 3;\n  v22 ^= v23;\n  v23 += v21;\n  v21 ^= 7;\n  v22 += v21;\n  v23 ^= v22\n",
@@ -108,7 +110,7 @@ fn straight_line_reuse_eliminates_redundant_exch_and_xori_r29() {
         c.asm
     );
 
-    let mut start: Vec<u32> = (0..27).map(|i| i * 19 + 7).collect();
+    let mut start: Vec<u32> = (0..29).map(|i| i * 19 + 7).collect();
     start[0] = 0;
     agrees_both_ways(&checked, &c, &start);
 }
@@ -117,7 +119,7 @@ fn straight_line_reuse_eliminates_redundant_exch_and_xori_r29() {
 /// and both directions agree with R-MIR.
 #[test]
 fn flush_at_call_and_block_boundaries() {
-    let vars: Vec<String> = (0..27).map(|i| format!("v{i}")).collect();
+    let vars: Vec<String> = (0..29).map(|i| format!("v{i}")).collect();
     let hot: Vec<String> = (1..21).map(|i| format!("v{i} += 1")).collect();
     let src = format!(
         "{}\nprocedure helper\n  v21 += 5;\n  v22 ^= v21\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 2;\n  v0 -= 2;\n  v21 += 1;\n  v22 += v21;\n  call helper;\n  v21 ^= 9;\n  v22 += v21;\n  if v21 == 0 then\n    v22 += 3;\n    v23 ^= v22;\n    v22 += v23\n  else\n    v23 += 11\n  fi v21 == 0;\n  v21 += 2;\n  v23 ^= v21\n",
@@ -148,7 +150,7 @@ fn flush_at_call_and_block_boundaries() {
         "expected v21,v22 reloaded and flushed after call"
     );
 
-    let mut start: Vec<u32> = (0..27).map(|i| i * 31 + 13).collect();
+    let mut start: Vec<u32> = (0..29).map(|i| i * 31 + 13).collect();
     start[0] = 0;
     agrees_both_ways(&checked, &c, &start);
 }
@@ -158,7 +160,7 @@ fn flush_at_call_and_block_boundaries() {
 /// dead variable mid-stretch).
 #[test]
 fn at_first_flush_and_load_saves_xori_r29() {
-    let vars: Vec<String> = (0..27).map(|i| format!("v{i}")).collect();
+    let vars: Vec<String> = (0..29).map(|i| format!("v{i}")).collect();
     let hot: Vec<String> = (1..21).map(|i| format!("v{i} += 1")).collect();
     // Touch v21, v22, v23, v24, v25 in sequence: v21..v24 fill the 4-reg pool,
     // then v25 needs a slot while v24 is dead and r29 is already at v24's word.
@@ -187,7 +189,7 @@ fn at_first_flush_and_load_saves_xori_r29() {
         c.asm
     );
 
-    let mut start: Vec<u32> = (0..27).map(|i| i * 23 + 3).collect();
+    let mut start: Vec<u32> = (0..29).map(|i| i * 23 + 3).collect();
     start[0] = 0;
     agrees_both_ways(&checked, &c, &start);
 }
@@ -206,7 +208,7 @@ fn at_first_flush_and_load_saves_xori_r29() {
 ///    ways cleanly.
 #[test]
 fn stop_discipline_mode_keep_and_uses_memory() {
-    let vars: Vec<String> = (0..27).map(|i| format!("v{i}")).collect();
+    let vars: Vec<String> = (0..29).map(|i| format!("v{i}")).collect();
     let hot: Vec<String> = (1..21).map(|i| format!("v{i} += 1")).collect();
 
     // (1) Compare straight-line `v21 += 1; v1 += 3; v21 += 2` with vs without
@@ -245,14 +247,14 @@ fn stop_discipline_mode_keep_and_uses_memory() {
         "v21 and v22 should stay cached across `v1 += 3` (4 EXCH):\n{}",
         c_park.asm
     );
-    let mut park_start: Vec<u32> = (0..27).map(|i| i * 7 + 5).collect();
+    let mut park_start: Vec<u32> = (0..29).map(|i| i * 7 + 5).collect();
     park_start[0] = 0;
     let (p_stop, p_before) = run_before_stop(
         &chk_park,
         Dir::Forward,
         256,
         256,
-        State::flat(27, &park_start).expect("flat"),
+        State::flat(29, &park_start).expect("flat"),
     )
     .expect_err("parked v1 stops");
     assert_eq!(p_stop, Stop::Parked);
@@ -296,7 +298,7 @@ fn stop_discipline_mode_keep_and_uses_memory() {
     let chk_burn = wf::check(&m_burn).expect("checked");
     let c_burn = compile(&chk_burn).expect("burn compiles");
     assert!(c_burn.uses_memory());
-    let mut start: Vec<u32> = (0..27).map(|i| i + 10).collect();
+    let mut start: Vec<u32> = (0..29).map(|i| i + 10).collect();
     start[0] = 0;
     // Forward run completes cleanly.
     let fwd_end = run_state(
@@ -304,7 +306,7 @@ fn stop_discipline_mode_keep_and_uses_memory() {
         Dir::Forward,
         256,
         256,
-        State::flat(27, &start).expect("flat"),
+        State::flat(29, &start).expect("flat"),
     )
     .expect("forward burn completes");
     let fwd_emu = c_burn.run(c_burn.load(&start, EmuDir::Forward), 1_000_000);
@@ -347,11 +349,11 @@ fn stop_discipline_mode_keep_and_uses_memory() {
         c_mem.asm
     );
     // In-bounds run agrees forward & backward.
-    let mut mem_in: Vec<u32> = (0..27).map(|i| i * 5 + 1).collect();
+    let mut mem_in: Vec<u32> = (0..29).map(|i| i * 5 + 1).collect();
     mem_in[0] = 0;
     mem_in[2] = 0; // becomes 2 after the 2-iteration loop, in bounds for msize=4
     mem_in.extend_from_slice(&[0x11, 0x22, 0x33, 0x44]); // 4 data memory words
-    agrees_both_ways_mem(&chk_mem, &c_mem, 27, &mem_in);
+    agrees_both_ways_mem(&chk_mem, &c_mem, 29, &mem_in);
     // Out-of-bounds v2 = 9 stops cleanly with exact store!
     let mut oob_in = mem_in.clone();
     oob_in[2] = 9;
@@ -360,7 +362,7 @@ fn stop_discipline_mode_keep_and_uses_memory() {
         Dir::Forward,
         256,
         256,
-        State::flat(27, &oob_in).expect("flat"),
+        State::flat(29, &oob_in).expect("flat"),
     )
     .expect_err("oob stops");
     assert_eq!(oob_stop, Stop::Mem);
@@ -402,7 +404,7 @@ fn stop_discipline_mode_keep_and_uses_memory() {
         "expected Mode::Keep temp slots"
     );
     assert!(c_keep.uses_memory());
-    agrees_both_ways_mem(&chk_keep, &c_keep, 27, &mem_in);
+    agrees_both_ways_mem(&chk_keep, &c_keep, 29, &mem_in);
 }
 
 /// `Sizes::of` and `Sizes::local` match `compile` bit-for-bit on spilled

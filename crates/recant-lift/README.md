@@ -1765,6 +1765,12 @@ input.
   43,648 PISA-T steps. Against the whole `pid` row (3,079 retired,
   an upper bound on the entry's own `N_CMOS`) PISA-T is Tier B. The
   scorecard lists 4 whole entries (crc32, sha256, chacha20, pid).
+- **Under the entry contract** (#795): the scorecard now compiles
+  each whole entry under its lifted contract (a slice length below the
+  power of two above its capacity), and checks every call's store.
+  `step` drops to 36,640 PISA-T steps (memory 18,496 -> 11,488), and
+  is still Tier B. `crc32::checksum` is now Tier A against
+  `crc32_table` (`M` 1.89-3.33x at η 0.9836).
 
 ## Count an erased slice loop down (#787)
 

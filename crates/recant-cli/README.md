@@ -112,6 +112,27 @@ the synopsis, the flags with their defaults and the exit codes
   Baseline A input's length (`lifted at cap 43`) and profiled summed over
   every Baseline A input (9 + 43 bytes).
 
+Section 2b compiles each whole entry's PISA-T under its verified entry
+contract (#795, `profile_lifted::entry_contract`):
+
+```text
+every non-argument variable 0, each argument below 2^width,
+each slice length below the power of two above its capacity
+```
+
+Each call's start store is checked against it (`Compiled::meets`), and
+an input past its capacity is refused; the runs go forward only. The
+PISA-T totals:
+
+```text
+sha256::compress   3 calls  28,485 -> 25,707  M 1.70-2.10x  Tier A
+chacha20::block    2 calls   4,886 ->  4,808  M 7.46-10.72x Tier A
+crc32::checksum    cap 43    3,046 ->  2,838  Tier A vs crc32_table
+pid::PidQ15::step 32 calls  43,648 -> 36,640  M 0.19-0.23x  Tier B
+```
+
+`recant profile`, `recant analyze` and the locks keep the plain compile.
+
 With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass
 rewrites update operands, then the linear-region pass rewrites the linear

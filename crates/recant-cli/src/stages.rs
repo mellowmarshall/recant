@@ -127,6 +127,12 @@ pub fn build_mem(c: &wf::Checked, msize: u32) -> Result<Compiled, Exit> {
     compile_mem(c, msize).map_err(|e| fail(Exit::Compile, e))
 }
 
+/// The PISA-T program of `c` for a data memory of `msize` words, under
+/// the entry contract `zero` (`recant_backend::compile_mem_under`).
+pub fn build_under(c: &wf::Checked, msize: u32, zero: &[u32]) -> Result<Compiled, Exit> {
+    recant_backend::compile_mem_under(c, msize, zero).map_err(|e| fail(Exit::Compile, e))
+}
+
 /// The data memory's size for `recant build`: `--msize`, which a program
 /// that uses the data memory must give, at least 1 (with none, every
 /// access would stop), else 0.

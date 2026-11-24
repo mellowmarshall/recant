@@ -273,26 +273,41 @@ pub(crate) struct LiftedSession<'a> {
     prepared: Prepared,
     analyzer: Analyzer<'a>,
     debug: recant_lift::position::Debug<'a>,
+    contract: Vec<u32>,
     compiled: CompiledCache,
 }
 
 impl<'a> LiftedSession<'a> {
     /// A session on `lifted`, function `func` of the IR `ir_src` (of
-    /// `file`), optimized under its entry contract with `opt`.
+    /// `file`), optimized under its entry contract with `opt`, its
+    /// PISA-T compiled under `contract` (empty: plainly) and each start
+    /// store checked against it. A non-empty `contract` with `opt`, or
+    /// not one word per variable of the prepared module, is an internal
+    /// error: it was stated for the unoptimized lifted program.
     pub(crate) fn new(
         file: &'a str,
         ir_src: &'a str,
         func: &'a str,
         lifted: &'a recant_lift::Lifted,
         opt: bool,
+        contract: Vec<u32>,
     ) -> Result<Self, Exit> {
+        let refused = |why: &str| Err(crate::stages::fail(Exit::Internal, why));
+        if opt && !contract.is_empty() {
+            return refused("an entry contract with `--opt`");
+        }
+        let prepared = prepare_lifted(file, ir_src, func, lifted, opt)?;
+        if !contract.is_empty() && contract.len() != prepared.module.vars.len() {
+            return refused("an entry contract of the wrong length");
+        }
         Ok(LiftedSession {
             file,
             func,
             lifted,
-            prepared: prepare_lifted(file, ir_src, func, lifted, opt)?,
+            prepared,
             analyzer: Analyzer::new(Lines::empty(), ir_src),
             debug: recant_lift::position::Debug::of(ir_src),
+            contract,
             compiled: None,
         })
     }
@@ -316,6 +331,7 @@ impl<'a> LiftedSession<'a> {
             lift,
             &self.prepared,
             store,
+            &self.contract,
             o,
             a,
             &mut self.compiled,
@@ -337,7 +353,7 @@ pub(crate) fn analyze_lifted(
 ) -> Result<(Analysis, Exit), Exit> {
     // the store first, as `recant profile --lift` reads it
     let store = crate::profile_lifted::lifted_store(lifted, func, o.store.as_deref())?;
-    LiftedSession::new(file, ir_src, func, lifted, opt)?.run_from(&store, o)
+    LiftedSession::new(file, ir_src, func, lifted, opt, Vec::new())?.run_from(&store, o)
 }
 
 /// A procedure's tier (module doc).

@@ -40,17 +40,17 @@ const TOP: u32 = 0x8000_0000;
 /// A reflected-CRC step read at its last instruction.
 pub(super) struct Shape {
     /// The value the step shifts (a value a state variable holds).
-    u: String,
+    pub(super) u: String,
     /// The control bit's other operand (Form A), or none (Form B).
-    d: Option<Operand>,
+    pub(super) d: Option<Operand>,
     /// The polynomial's low 31 bits.
     pub(super) k: u32,
     /// The step's other instructions.
-    parts: Vec<String>,
+    pub(super) parts: Vec<String>,
 }
 
 /// The instruction of `blk` before `i` that defines `o`.
-fn def<'a>(blk: &'a Block, i: usize, o: &Operand) -> Option<&'a Inst> {
+pub(super) fn def<'a>(blk: &'a Block, i: usize, o: &Operand) -> Option<&'a Inst> {
     let Operand::Local(n) = o else { return None };
     blk.insts[..i].iter().find(|d| d.name == *n)
 }

@@ -2,7 +2,8 @@
 //! in-place loop (#749, `recant_smt::lift_loop_crc`,
 //! `recant_smt::lift_load_loop`) on RV32IM's real loops:
 //! `suite::checksum::crc32c_word` (form B, one step) and
-//! `kernels::crc32::checksum` (form A, 8 steps sharing `kp`, a slice load).
+//! `kernels::crc32::checksum` (form A, 8 steps sharing `kp` on a loaded
+//! byte: one byte step since #765, `recant_smt::lift_loop_crc_byte`).
 //! Tier 1: `lift-struct` takes both, and refuses each near miss by name (a
 //! polynomial with bit 31 clear, a wrong control bit, a control bit not
 //! given back its 0, `kp` set to another word, a temporary the relation
@@ -19,12 +20,12 @@ use recant_smt::{lift_load_loop, lift_loop_crc, lift_struct};
 use recant_syntax::ast::{ExprKind, Stmt, StmtKind, UpdateOp};
 
 const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");
-const KERNELS: &str = include_str!("../../../recant-lift-kernels/ir32/kernels.ll");
+pub(crate) const KERNELS: &str = include_str!("../../../recant-lift-kernels/ir32/kernels.ll");
 const WORD: &str = "5suite8checksum11crc32c_word(";
-const CHECKSUM: &str = "7kernels5crc328checksum(";
-const CAP: u32 = 43;
+pub(crate) const CHECKSUM: &str = "7kernels5crc328checksum(";
+pub(crate) const CAP: u32 = 43;
 
-fn sym(ir: &str, at: &str) -> String {
+pub(crate) fn sym(ir: &str, at: &str) -> String {
     let line = ir
         .lines()
         .find(|l| l.starts_with("define ") && l.contains(at))
@@ -41,7 +42,7 @@ fn caps(ir: &str) -> Vec<(&'static str, u32)> {
 }
 
 /// The checker's reading and the lift of function `at` of `ir`.
-fn both(ir: &str, at: &str) -> (Func, Lifted) {
+pub(crate) fn both(ir: &str, at: &str) -> (Func, Lifted) {
     let s = sym(ir, at);
     let f = llvm_ir::read_with(ir, &s, &caps(ir)).unwrap_or_else(|e| panic!("{e}"));
     let l = recant_lift::lift_with(ir, &s, &caps(ir)).unwrap_or_else(|e| panic!("{e}"));
@@ -50,7 +51,7 @@ fn both(ir: &str, at: &str) -> (Func, Lifted) {
 
 /// `ir` with the one line of the function `at` that contains `needle`
 /// replaced by `with`.
-fn edit(ir: &str, at: &str, needle: &str, with: &str) -> String {
+pub(crate) fn edit(ir: &str, at: &str, needle: &str, with: &str) -> String {
     let def = ir.find(&format!("@{}(", sym(ir, at))).expect("define");
     let end = def + ir[def..].find("\n}\n").expect("function end");
     assert_eq!(ir[def..end].matches(needle).count(), 1, "{needle}");
@@ -61,7 +62,7 @@ fn edit(ir: &str, at: &str, needle: &str, with: &str) -> String {
 }
 
 /// The checker's reading of `ir` (edited) against `l`.
-fn checked(ir: &str, at: &str, l: &Lifted) -> Result<(), String> {
+pub(crate) fn checked(ir: &str, at: &str, l: &Lifted) -> Result<(), String> {
     let f = llvm_ir::read_with(ir, &sym(ir, at), &caps(ir)).unwrap_or_else(|e| panic!("{e}"));
     lift_struct::check(&f, l).map(|_| ())
 }
@@ -86,14 +87,14 @@ fn body(stmts: &mut [Stmt]) -> Option<&mut Vec<Stmt>> {
 }
 
 /// `l` with its first loop's body changed by `with`.
-fn mutant(l: &Lifted, with: impl FnOnce(&mut Vec<Stmt>)) -> Lifted {
+pub(crate) fn mutant(l: &Lifted, with: impl FnOnce(&mut Vec<Stmt>)) -> Lifted {
     let mut m = l.clone();
     with(body(&mut m.program.procs[0].body).expect("a loop"));
     m
 }
 
 /// `s` is `t ^= x >> 31`: its shift's amount, to change.
-fn top(s: &mut Stmt) -> Option<&mut u32> {
+pub(crate) fn top(s: &mut Stmt) -> Option<&mut u32> {
     match &mut s.kind {
         StmtKind::Update {
             op: UpdateOp::Xor,
@@ -107,21 +108,22 @@ fn top(s: &mut Stmt) -> Option<&mut u32> {
     }
 }
 
-fn is_mem(s: &Stmt) -> bool {
+pub(crate) fn is_mem(s: &Stmt) -> bool {
     matches!(s.kind, StmtKind::Mem { .. })
 }
 
 #[test]
 fn both_loops_lift_in_place_and_pass_the_structural_check() {
-    for (ir, at, steps) in [(SUITE, WORD, 1), (KERNELS, CHECKSUM, 2)] {
+    // (one step, no byte, no load) and (no step, one byte, one load):
+    // `checksum`'s 8 steps on its loaded byte are one byte step (#765)
+    for (ir, at, steps, bytes) in [(SUITE, WORD, 1, 0), (KERNELS, CHECKSUM, 0, 1)] {
         let (f, l) = both(ir, at);
         assert!(l.unrolled.is_empty(), "{at}");
         let found = lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("{at}: {e}"));
         let n = |p: &str| found.lemmas.iter().filter(|c| c.name == p).count();
-        // one lemma per form instance: `checksum`'s first step reads its
-        // control bit as `xor %l, %d`, the others as `xor %d, %l`
         assert_eq!(n("lift-rule reflected-CRC step"), steps, "{at}");
-        assert_eq!(n("lift-rule slice load loop bound"), steps - 1, "{at}");
+        assert_eq!(n("lift-rule reflected-CRC byte step"), bytes, "{at}");
+        assert_eq!(n("lift-rule slice load loop bound"), bytes, "{at}");
     }
 }
 
@@ -190,7 +192,7 @@ fn near_misses_of_the_held_polynomial_and_the_load_bracket_are_refused() {
         _ => panic!("no `kp ^= k` second"),
     });
     let e = lift_struct::check(&f, &m).expect_err("kp set to another word");
-    assert!(e.contains("not the reflected-CRC step's"), "{e}");
+    assert!(e.contains("not the byte step's k 0x6db88320"), "{e}");
     // the index updated inside the open bracket: `i += 1` before it closes
     let m = mutant(&l, |b| {
         let close = b.iter().rposition(is_mem).expect("close");
@@ -350,7 +352,7 @@ fn the_steps_and_the_bound_are_proved_and_their_near_misses_refuted() {
 }
 
 /// The block and the index of instruction `%n` of `f`.
-fn last(f: &Func, n: &str) -> (usize, usize) {
+pub(crate) fn last(f: &Func, n: &str) -> (usize, usize) {
     for (b, blk) in f.blocks.iter().enumerate() {
         if let Some(i) = blk.insts.iter().position(|x| x.name.as_deref() == Some(n)) {
             return (b, i);

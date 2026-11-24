@@ -60,6 +60,11 @@ impl Temps {
         [self.t.clone(), kp].into_iter().flatten().collect()
     }
 
+    /// The open bracket's temporary, if one is open.
+    pub(super) fn open_b(&self) -> Option<&str> {
+        self.open.as_ref().map(|br| br.b.as_str())
+    }
+
     /// `k` as the step reads it: `kp` where it holds `k`, else the literal.
     pub(super) fn k(&self, k: u32) -> Expr {
         match &self.kp {

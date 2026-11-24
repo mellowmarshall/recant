@@ -276,6 +276,19 @@ pub fn crc_step(x: &str, t: &str, d: Option<Expr>, k: Expr) -> Vec<Stmt> {
     out
 }
 
+/// One reflected-CRC byte step (#765): inject the zero-extended byte once
+/// (`x ^= byte`), then 8 zero-data [`crc_step`]s (33 statements). The
+/// data bit of step `m` is bit `m` of the byte; xored into `x` up front it
+/// reaches bit 0 at step `m`, so the chain is the 8 steps with data.
+pub fn crc_byte(x: &str, t: &str, byte: Expr, k: Expr) -> Vec<Stmt> {
+    let mut out = Vec::with_capacity(33);
+    out.push(update(UpdateOp::Xor, x, byte));
+    for _ in 0..8 {
+        out.extend(crc_step(x, t, None, k.clone()));
+    }
+    out
+}
+
 /// The statement of rule `load`: `v ^= m[e]` (MXOR) at [`crate::store::bounded_address`]
 /// for `(base, len)` (`len == 0` when unmasked, as for a slice).
 pub fn load(v: &str, (base, len): (u32, u32), x: Expr) -> Stmt {

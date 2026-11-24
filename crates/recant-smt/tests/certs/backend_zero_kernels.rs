@@ -193,12 +193,13 @@ pub(crate) fn measure(k: &Kernel) -> (u64, u64, bool) {
 }
 
 /// Each kernel's PISA-T steps on its first start, plain and under its
-/// contract: pinned.
+/// contract: pinned (`chacha20::block` 2515 and 2476 before #784 branches
+/// directly on its resident loop variables).
 const STEPS: [(&str, u64, u64); 5] = [
     ("sha256::compress", 9495, 8970),
     ("pid::PidQ15::step", 1364, 1246),
     ("q16::wrap_angle", 4582, 4225),
-    ("chacha20::block", 2515, 2476),
+    ("chacha20::block", 2443, 2404),
     ("aes128::sbox", 32852, 30966),
 ];
 

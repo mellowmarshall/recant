@@ -172,7 +172,7 @@ impl Flows<'_> {
         for (role, reg) in f.roles.iter().zip(&i.regs) {
             match *role {
                 "c" => {
-                    if !self.p.is_cond_reg(*reg) {
+                    if !self.p.layout.is_cond_reg(*reg) {
                         return Err(format!(
                             "{}: {role} is {reg}, not {}",
                             i.flow,

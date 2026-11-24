@@ -171,14 +171,14 @@ fn a_path_is_taken_forward_only_from_br_0_and_stops_as_stated() {
     );
     let mut m = Mach::new(10, vec![Val::C(0); 32]);
     m.regs[3] = Val::T("x".to_string());
-    let out = outcomes(&jumped(&m, &j).expect("from BR 0"));
+    let out = outcomes(&jumped(&m, &j, None).expect("from BR 0"));
     assert_eq!(out.len(), 2);
     assert!(out[0].0.contains("not") && out[0].1.is_none());
     assert_eq!((out[0].2, out[0].3), (21, 0));
     assert!(!out[1].0.contains("not") && out[1].1 == Some(Why::TCome));
     assert_eq!((out[1].2, out[1].3), (20, 10));
     m.br = 1;
-    assert!(jumped(&m, &j).is_none());
+    assert!(jumped(&m, &j, None).is_none());
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn a_path_is_undone_to_its_start_with_br_0() {
     let mut m = Mach::new(14, vec![Val::C(0); 32]);
     m.regs[3] = Val::T("x".to_string());
     m.br = 7;
-    let out = outcomes(&undone(&l, 21, &m).expect("an end at BR 7"));
+    let out = outcomes(&undone(&l, 21, &m, None).expect("an end at BR 7"));
     assert_eq!(out.len(), 2);
     assert!(out[0].0.contains("not") && out[0].1.is_none());
     assert_eq!((out[0].2, out[0].3), (10, 0));
@@ -196,7 +196,7 @@ fn a_path_is_undone_to_its_start_with_br_0() {
     assert_eq!((out[1].2, out[1].3), (20, 0));
     // the end is at its PC and BR: not at another BR
     m.br = 0;
-    assert!(undone(&l, 21, &m).is_none());
+    assert!(undone(&l, 21, &m, None).is_none());
 }
 
 #[test]
@@ -241,17 +241,17 @@ fn a_path_is_taken_only_where_its_condition_register_is_live() {
     );
     let mut m = Mach::new(10, vec![Val::C(0); 32]);
     m.park[5] = "f5".to_string();
-    assert!(jumped(&m, &j).is_some(), "another register's flag");
+    assert!(jumped(&m, &j, None).is_some(), "another register's flag");
     m.park[3] = "f3".to_string();
-    assert!(jumped(&m, &j).is_none(), "a free flag on c");
+    assert!(jumped(&m, &j, None).is_none(), "a free flag on c");
     let any = (None, vec![(When::Any, land(21))]);
-    assert!(jumped(&m, &any).is_some(), "a jump names no register");
+    assert!(jumped(&m, &any, None).is_some(), "a jump names no register");
     // backward: the cond-jump's taken path ends at 21 with BR 0
     let ls = back(&[placed("cond-jump", Some(3), [10, 20])]);
     let mut e = Mach::new(21, vec![Val::C(0); 32]);
-    assert!(undone(&ls, 21, &e).is_some(), "every flag live");
+    assert!(undone(&ls, 21, &e, None).is_some(), "every flag live");
     e.park[3] = "f3".to_string();
-    assert!(undone(&ls, 21, &e).is_none(), "a free flag on c");
+    assert!(undone(&ls, 21, &e, None).is_none(), "a free flag on c");
 }
 
 /// The backward stop of a path end whose cases do not cover every
@@ -283,7 +283,7 @@ fn a_path_end_stops_in_the_other_case() {
     m.regs[3] = Val::T("x".to_string());
     let zero = eq("x", &Val::C(0).term());
     // the fall-through's end: the stop where c is not 0, BR 0
-    let (g, s) = super::stopped(&stops, &ls, 11, &m).expect("a stop");
+    let (g, s) = super::stopped(&stops, &ls, (11, false), &m).expect("a stop");
     assert_eq!(g, Cond::S(crate::smtlib::not(&zero)));
     let Replaced::Stop(Why::TCome, here) = s else {
         panic!("a TCome stop")
@@ -293,7 +293,7 @@ fn a_path_end_stops_in_the_other_case() {
         (11, 0, 10)
     );
     // the taken path's end: the stop where c is 0, BR the BNZ's offset
-    let (g, s) = super::stopped(&stops, &ls, 21, &m).expect("a stop");
+    let (g, s) = super::stopped(&stops, &ls, (21, false), &m).expect("a stop");
     let nonzero = crate::smtlib::not(&zero);
     assert_eq!(g, Cond::S(crate::smtlib::not(&nonzero)));
     let Replaced::Stop(Why::TCome, here) = s else {
@@ -313,7 +313,7 @@ fn a_path_end_stops_in_the_other_case() {
     )]
     .into_iter()
     .collect();
-    assert!(super::stopped(&moved, &ls, 11, &m).is_none());
+    assert!(super::stopped(&moved, &ls, (11, false), &m).is_none());
     let both = back(&[
         placed("cond-jump", Some(3), [10, 20]),
         placed("cond-jump", Some(3), [20, 40]),
@@ -321,11 +321,65 @@ fn a_path_end_stops_in_the_other_case() {
     let at21: crate::sim_backend::BackStops = [(21, vec![stop(When::NonZero, 21, 10)])]
         .into_iter()
         .collect();
-    assert!(super::stopped(&at21, &both, 21, &m).is_none());
+    assert!(super::stopped(&at21, &both, (21, false), &m).is_none());
     let mut parked = m.clone();
     parked.park[3] = "f3".to_string();
-    assert!(super::stopped(&stops, &ls, 11, &parked).is_none());
+    assert!(super::stopped(&stops, &ls, (11, false), &parked).is_none());
     let mut flying = m.clone();
     flying.br = 2;
-    assert!(super::stopped(&stops, &ls, 11, &flying).is_none());
+    assert!(super::stopped(&stops, &ls, (11, false), &flying).is_none());
+}
+
+/// A pair on a home register (#784, [`crate::backend_flow_park`]): where
+/// its flag is free and a parked stop on that register is stated, the
+/// start splits three ways: each case under the flag live, and `TPark`
+/// at the stop's machine where it is not; a stop on another register is
+/// no stop (its words run); a literally parked flag takes the stop
+/// (forward) or the undone start (an undone end, backward) under `true`.
+#[test]
+fn a_parked_home_register_splits_three_ways() {
+    use crate::backend_flow_park::ParkStop;
+    use recant_mir::ir::Dir;
+    let j = (
+        r3(),
+        vec![(When::NonZero, land(21)), (When::Zero, land(11))],
+    );
+    let park = |c: u32, dir, from, at, undo| ParkStop {
+        c: Reg::from_bits(c),
+        dir,
+        from,
+        at,
+        undo,
+    };
+    let mut m = Mach::new(10, vec![Val::C(0); 32]);
+    m.regs[3] = Val::T("x".to_string());
+    m.park[3] = "f3".to_string();
+    let p = park(3, Dir::Forward, (10, 0), (10, 0), false);
+    let out = outcomes(&jumped(&m, &j, Some(&p)).expect("split"));
+    assert_eq!(out.len(), 3);
+    assert!(out[..2].iter().all(|o| o.0.contains("f3") && o.1.is_none()));
+    assert_eq!((out[0].2, out[1].2), (21, 11));
+    assert!(out[2].0.contains("f3") && out[2].1 == Some(Why::TPark));
+    assert_eq!((out[2].2, out[2].3), (10, 0));
+    let other = park(4, Dir::Forward, (10, 0), (10, 0), false);
+    assert!(jumped(&m, &j, Some(&other)).is_none(), "another register");
+    // a literally parked flag: the stop under a true guard
+    m.park[3] = crate::machine::flag(Some(false));
+    let all = jumped(&m, &j, Some(&p)).expect("split");
+    assert!(matches!(
+        all.last(),
+        Some((Cond::S(t), Replaced::Stop(Why::TPark, s))) if t == "true" && (s.pc, s.br) == (10, 0)
+    ));
+    // backward: an undone end goes to the path's start, BR 0
+    let ls = back(&[placed("cond-entry", Some(3), [10, 20])]);
+    let (key, _) = ls.iter().find(|(k, _)| k.1 != 0).expect("a stop end");
+    let u = park(3, Dir::Backward, *key, (10, 0), true);
+    let mut e = Mach::new(key.0, vec![Val::C(0); 32]);
+    e.br = key.1;
+    e.park[3] = crate::machine::flag(Some(true));
+    let back = undone(&ls, key.0, &e, Some(&u)).expect("split");
+    assert!(matches!(
+        back.last(),
+        Some((Cond::S(t), Replaced::Run(s))) if t == "true" && (s.pc, s.br) == (10, 0)
+    ));
 }

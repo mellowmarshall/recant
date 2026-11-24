@@ -33,6 +33,7 @@
 //! end, nothing is claimed.
 
 use crate::backend_cert::{BackendError, image};
+use crate::backend_flow_park::Parks;
 use crate::backend_struct::Span;
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::Image;
@@ -181,6 +182,13 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
         };
         cert.lemmas.push(lemma(l)?);
     }
+    // with memory or flags, each pair on a home register's parked stop
+    // lemma (#784): `TPark` where its flag is not live
+    if p.uses_memory() {
+        let cond = p.layout.cond();
+        let parks = crate::backend_flow_park::lemmas(&r.flow_placed, &r.flow_lemmas, cond);
+        cert.lemmas.extend(parks.map_err(BackendError::Mismatch)?);
+    }
     // the backward form's path end stops (#444): each pair's backward stop
     // lemma, with park flags in a memory program
     if mode == Mode::Inverse {
@@ -217,12 +225,18 @@ fn spanned(
         }
         _ => BackStops::new(),
     };
+    let parks = match p.uses_memory() {
+        true => crate::backend_flow_park::parks(&r.flow_placed, p.layout.cond())
+            .map_err(BackendError::Mismatch)?,
+        false => Parks::default(),
+    };
     let flows = (
         &crate::sim_jumps::jumps(&r.flow_placed),
         &crate::sim_jumps::landings(&r.flow_placed),
         &crate::sim_links::links(&r.flow_placed),
         &transfers,
         &back_stops,
+        &parks,
     );
     let inv = match mode {
         Mode::Inverse => crate::sim_inverse::inverses(p, &rel)?,
@@ -320,6 +334,7 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
         &Links::default(),
         &t,
         &BackStops::new(),
+        &Parks::default(),
     );
     build(p, rel, (name, Mode::Forward), &BTreeMap::new(), none, &[]).map(|b| b.0)
 }
@@ -356,6 +371,7 @@ pub fn backend_back_words(
         &Links::default(),
         &t,
         &BackStops::new(),
+        &Parks::default(),
     );
     let mode = (name, Mode::Backward);
     build(p, &rel, mode, &BTreeMap::new(), none, &[]).map(|b| b.0)
@@ -425,6 +441,7 @@ pub fn backend_backward_words(
         &Links::default(),
         &t,
         &BackStops::new(),
+        &Parks::default(),
     );
     let mode = (format!("{name} backward"), Mode::Inverse);
     build(p, &rel, (&mode.0, mode.1), &BTreeMap::new(), none, &inv).map(|b| b.0)
@@ -444,14 +461,15 @@ pub fn backward_fallbacks(c: &Checked, p: &Compiled) -> Result<Fallbacks, Backen
 pub(crate) type BackStops = BTreeMap<u32, Vec<crate::backend_flow_back::BackStop>>;
 
 /// What the hook takes as its lemmas say: the branch pairs' paths (by
-/// start, and by end), the call code's stretches and transfers, and the
-/// path ends' backward stops.
+/// start, and by end), the call code's stretches and transfers, the path
+/// ends' backward stops and the pairs' parked stops.
 type Flows<'f> = (
     &'f Jumps,
     &'f Landings,
     &'f Links,
     &'f Transfers,
     &'f BackStops,
+    &'f Parks,
 );
 
 /// Which claim a query states of each segment.
@@ -472,7 +490,7 @@ fn build(
     rel: &Relation,
     (name, mode): (&str, Mode),
     spans: &BTreeMap<u32, Span>,
-    (jumps, landings, links, transfers, back_stops): Flows,
+    (jumps, landings, links, transfers, back_stops, parks): Flows,
     inverse: &[crate::sim_inverse::Inverse],
 ) -> Result<(Certificate, Fallbacks), BackendError> {
     let (kind, claim, what) = match (mode, p.uses_memory()) {
@@ -552,6 +570,7 @@ fn build(
         jumps,
         landings,
         back_stops,
+        parks,
         links,
         transfers,
         inputs: Vec::new(),
@@ -631,6 +650,9 @@ pub(crate) struct Query<'r> {
     /// where their cases do not cover every machine
     /// ([`crate::backend_flow_back`], #444).
     pub(crate) back_stops: &'r BackStops,
+    /// The parked stops of the branch pairs on a home register
+    /// ([`crate::backend_flow_park`], #784).
+    pub(crate) parks: &'r Parks,
     /// The call code's stretches, run as their lemmas say
     /// ([`crate::sim_links`]).
     pub(crate) links: &'r Links,

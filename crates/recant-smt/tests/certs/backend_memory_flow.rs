@@ -31,7 +31,8 @@ fn memory_flow_lemmas() -> BTreeSet<Placed> {
 
 /// A memory program's simulation certificates carry each of its branch
 /// pairs' lemmas with park flags, not the lemma that takes every flag
-/// live.
+/// live, and each pair on a resident home register's parked stop lemma
+/// (#784).
 #[test]
 fn a_memory_program_carries_its_branch_pairs_lemmas_with_park_flags() {
     let mut pairs = 0;
@@ -46,6 +47,23 @@ fn a_memory_program_carries_its_branch_pairs_lemmas_with_park_flags() {
                     .is_some_and(|f| f.links.is_empty())
             })
             .count();
+        // the canonical placements of the real pairs on a home register
+        let cond = p.layout.cond();
+        let homes = r
+            .flow_placed
+            .iter()
+            .filter(|pl| {
+                let f = recant_backend::rules::flows::flow(&pl.inst.flow);
+                let c = f.and_then(|f| f.roles.iter().position(|r| *r == "c"));
+                c.is_some_and(|k| pl.inst.regs[k] != cond)
+            })
+            .map(|pl| {
+                recant_smt::backend_place::canonical(pl)
+                    .expect("canonical")
+                    .0
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
         for cert in [
             backend(&c, &p, &name).expect("built"),
             backend_back(&c, &p, &name).expect("built"),
@@ -56,8 +74,11 @@ fn a_memory_program_carries_its_branch_pairs_lemmas_with_park_flags() {
                 .map(|l| l.name.as_str())
                 .filter(|n| n.starts_with("flow "))
                 .collect();
-            assert_eq!(flows.len(), paths, "{name}");
-            assert!(flows.iter().all(|n| n.ends_with(" parked")), "{name}");
+            let stops = flows.iter().filter(|n| n.ends_with(" parked stop"));
+            assert_eq!(stops.count(), homes, "{name}");
+            let parked = flows.iter().filter(|n| n.ends_with(" parked"));
+            assert_eq!(parked.count(), paths, "{name}");
+            assert_eq!(flows.len(), paths + homes, "{name}");
         }
         pairs += paths;
     }

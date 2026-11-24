@@ -32,8 +32,8 @@ pub enum Outcome {
     Unclean(Machine),
     /// It stopped with `TCome` on a `CBNZ` on a branch condition register
     /// (forward) or on a `BNZ` on one (backward) — `Layout::cond`, or a
-    /// resident variable register in a words-only module (`Compiled::is_cond_reg`,
-    /// #692): an `if` exit assertion or a loop entry assertion was false
+    /// resident variable register (`Layout::is_cond_reg`, #692, #784): an
+    /// `if` exit assertion or a loop entry assertion was false
     /// (R-MIR's `SAssert`; forward, the conditional entry's `CBNZ`; backward,
     /// the `BNZ` of the conditional jump that the inverse program has as its
     /// entry). The machine is as it was before the step.
@@ -238,8 +238,8 @@ impl Compiled {
         };
         let at = m.prog.get(step_pc(&m) as usize).map(|w| decode(*w));
         let check = match (m.dir, at) {
-            (Dir::Forward, Some(Instr::Cbnz { s, .. })) => self.is_cond_reg(s),
-            (Dir::Backward, Some(Instr::Bnz { s, .. })) => self.is_cond_reg(s),
+            (Dir::Forward, Some(Instr::Cbnz { s, .. })) => self.layout.is_cond_reg(s),
+            (Dir::Backward, Some(Instr::Bnz { s, .. })) => self.layout.is_cond_reg(s),
             _ => false,
         };
         match (done, trap) {

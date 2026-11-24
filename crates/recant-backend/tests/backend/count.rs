@@ -102,7 +102,7 @@ fn check_block_counts(progs: Vec<(String, Module)>, min_blocks: usize) {
         let layouts = [Layout::registers(n), Layout::spilled(n, 8)];
         for t in targets(&m) {
             let Some(code) = t.code(&m) else { continue };
-            let graph = Graph::of(&code);
+            let graph = Graph::of(&code, false);
             for layout in layouts.iter().flatten() {
                 // the far labels: none, then every label of a near pair
                 let none = Far::new();

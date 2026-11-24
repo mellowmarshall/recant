@@ -2,8 +2,8 @@
 //! README, Control flow). The `begin` block comes first, then the others
 //! in R-MIR order, except that canonical lowered `if` diamonds defer one
 //! arm out-of-line (#692) and some loops defer their return part
-//! out-of-line (`defer_return`, #743, #770), so that the other arm or
-//! the loop's exit falls through.
+//! out-of-line (`defer_return`, #743, #770, #784), so that the other arm
+//! or the loop's exit falls through.
 
 use recant_mir::ir::{BinOp, Block, Expr, Label, Link, Proc, Region};
 use std::collections::VecDeque;
@@ -29,10 +29,11 @@ pub(crate) fn prefers_negate(e: &Expr) -> bool {
 /// the procedure (`then` when `!prefers_negate`, so `else` falls through with
 /// `negate = false`; `else` when `prefers_negate`, so `then` falls through
 /// with `negate = true`, #692), and a loop's return part is deferred
-/// out-of-line when it runs once or exits on a nonzero equality
-/// (`defer_return`, #743, #770). The call sites of a target are numbered
-/// in this order ([`crate::Target::site`]).
-pub fn emission_order(p: &Proc) -> Vec<usize> {
+/// out-of-line when it runs once or exits on a nonzero equality, or, in a
+/// memory module (`stops`), on a zero equality (`defer_return`, #743,
+/// #770, #784). The call sites of a target are numbered in this order
+/// ([`crate::Target::site`]).
+pub fn emission_order(p: &Proc, stops: bool) -> Vec<usize> {
     let begin = p
         .blocks
         .iter()
@@ -43,9 +44,9 @@ pub fn emission_order(p: &Proc) -> Vec<usize> {
     base.extend((0..p.blocks.len()).filter(|k| *k != begin));
     let mut out = Vec::with_capacity(p.blocks.len());
     let mut deferred: VecDeque<&[usize]> = VecDeque::new();
-    order_slice(&p.blocks, &base, &mut out, &mut deferred);
+    order_slice(&p.blocks, &base, &mut out, &mut deferred, stops);
     while let Some(arm) = deferred.pop_front() {
-        order_slice(&p.blocks, arm, &mut out, &mut deferred);
+        order_slice(&p.blocks, arm, &mut out, &mut deferred, stops);
     }
     out
 }
@@ -53,12 +54,13 @@ pub fn emission_order(p: &Proc) -> Vec<usize> {
 /// Lay out `slice` of block indices into `out`, deferring one arm of each
 /// canonical `if` diamond to `deferred` (`then` when `!prefers_negate`,
 /// `else` when `prefers_negate`, preserving `slice[0]` first and
-/// `slice[len - 1]` last in `out`).
+/// `slice[len - 1]` last in `out`); `stops` as [`emission_order`].
 fn order_slice<'a>(
     blocks: &[Arc<Block>],
     slice: &'a [usize],
     out: &mut Vec<usize>,
     deferred: &mut VecDeque<&'a [usize]>,
+    stops: bool,
 ) {
     let is_jump =
         |idx: usize, want: Label| matches!(blocks[idx].head, Link::Jump(l, _) if l == want);
@@ -68,7 +70,7 @@ fn order_slice<'a>(
     while i < slice.len() {
         let b_idx = slice[i];
         out.push(b_idx);
-        if let Some(r_end) = defer_return(blocks, slice, i, out) {
+        if let Some(r_end) = defer_return(blocks, slice, i, out, stops) {
             deferred.push_back(&slice[i + 1..=r_end]);
             i = r_end + 1;
             continue;
@@ -96,7 +98,7 @@ fn order_slice<'a>(
                         && tail_jump(slice[j_pos - 1], g.labels[1])
                     {
                         if prefers_negate(&f.cond) {
-                            order_slice(blocks, &slice[i + 1..e_pos], out, deferred);
+                            order_slice(blocks, &slice[i + 1..e_pos], out, deferred, stops);
                             deferred.push_back(&slice[e_pos..j_pos]);
                             i = j_pos;
                         } else {
@@ -129,7 +131,7 @@ fn order_slice<'a>(
                             deferred.push_back(&slice[i + 1..t_pos]);
                             i = t_pos;
                         } else {
-                            order_slice(blocks, &slice[i + 1..t_pos], out, deferred);
+                            order_slice(blocks, &slice[i + 1..t_pos], out, deferred, stops);
                             deferred.push_back(&slice[t_pos..j_pos]);
                             i = j_pos;
                         }
@@ -154,12 +156,18 @@ fn order_slice<'a>(
 /// - its exit condition is a nonzero equality `a == b` (no zero side,
 ///   [`crate::select::is_nonzero_eq`]) and the exit block comes right after
 ///   the return part: the exit then falls through, so the fork branches on
-///   `!(a == b)`, which lowers as `a ^ b` (#769), not on `a == b` (#770).
+///   `!(a == b)`, which lowers as `a ^ b` (#769), not on `a == b` (#770); or
+/// - in a memory module (`stops`), its exit condition is a zero equality
+///   `v == 0` ([`crate::select::is_zero_eq`]) and the exit block comes right
+///   after the return part: the fork then branches on `!(v == 0)`, directly
+///   on `v`'s register when `v` is resident (#784). Words-only modules keep
+///   their order.
 pub(super) fn defer_return(
     blocks: &[Arc<Block>],
     slice: &[usize],
     i: usize,
     out: &[usize],
+    stops: bool,
 ) -> Option<usize> {
     let Link::Fork(f) = &blocks[slice[i]].tail else {
         return None;
@@ -185,5 +193,6 @@ pub(super) fn defer_return(
             .is_some_and(|&k| matches!(blocks[k].head, Link::Jump(l, _) if l == f.labels[0]))
     };
     let once = crate::regs::single_trip(&f.cond) || crate::regs::single_trip(&g.cond);
-    (once || (crate::select::is_nonzero_eq(&f.cond) && exit_next())).then_some(r_end)
+    let eq = crate::select::is_nonzero_eq(&f.cond) || (stops && crate::select::is_zero_eq(&f.cond));
+    (once || (eq && exit_next())).then_some(r_end)
 }

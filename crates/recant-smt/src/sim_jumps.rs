@@ -22,13 +22,18 @@
 //! ([`crate::backend_rules::parked_flow_lemma`]): from a free flag on
 //! every register, the condition register's live, the same ends, with
 //! every flag unchanged too. Its words name no register but the condition
-//! register, so no other flag is checked on the path. So a path is taken,
-//! forward and backward, only where the condition register's flag is the
-//! live literal (it is: the condition register is a temporary, never a
-//! home, and no step parks it); elsewhere its words run, counted
-//! ([`crate::sim_backend::fallbacks`]). With the flag live, the R-STEP
-//! argument below is the same, and the machine handed on keeps its
-//! flags, as the lemma says the run does.
+//! register, so no other flag is checked on the path. Where the condition
+//! register's flag is the live literal (`Layout::cond` is a temporary,
+//! never a home, and no step parks it) a path is taken as before. A pair
+//! on a resident home register (#784) has that variable's flag, which may
+//! be parked: there the start (or end) splits three ways, each case under
+//! the flag live by the flow lemma, else `TPark` at the first word that
+//! names the register by the parked stop lemma
+//! ([`crate::backend_flow_park`]), so no word runs. Elsewhere its words
+//! run, counted ([`crate::sim_backend::fallbacks`]). With the flag live,
+//! the R-STEP argument below is the same, and the machine handed on keeps
+//! its flags, as the lemma says the run does; the parked stop is the
+//! real run's own stop, as the lemma says.
 //!
 //! **Forward** ([`jumps`], [`jumped`]). At a path's start with BR 0, the
 //! hook ([`crate::sim_call::Segment`]) puts the path at each end of that
@@ -74,11 +79,12 @@
 //! forward the cases cover every machine, so no run is left out.
 
 use crate::backend_flow::Placed;
+use crate::backend_flow_park::ParkStop;
 use crate::backend_place::{Reach, reach};
 use crate::pisa::{Mach, Why};
 use crate::pisa_hook::Replaced;
 use crate::pisa_word::{Cond, Val};
-use crate::smtlib::{eq, not};
+use crate::smtlib::{and, eq, not};
 use recant_backend::rules::flows::{When, flow};
 use recant_emu::isa::Reg;
 use std::collections::{BTreeMap, BTreeSet};
@@ -192,14 +198,73 @@ fn live(m: &Mach, c: Option<Reg>) -> bool {
     c.is_none_or(|c| m.park[c.index()] == crate::machine::live())
 }
 
+/// The parked stop for `m` on condition register `c`: `Some(None)` where
+/// `c`'s flag is the live literal (no stop), `Some(Some(stop))` where it
+/// is not and `park` states the stop on `c`, else `None` (the words run).
+fn parked<'p>(
+    m: &Mach,
+    c: Option<Reg>,
+    park: Option<&'p ParkStop>,
+) -> Option<Option<&'p ParkStop>> {
+    match live(m, c) {
+        true => Some(None),
+        false => park.filter(|p| Some(p.c) == c).map(Some),
+    }
+}
+
+/// `out` split on the parked stop `park` (module doc): each case under
+/// `c`'s flag live, and `TPark` at the stop's machine where it is not.
+fn split(m: &Mach, park: Option<&ParkStop>, out: Vec<(Cond, Replaced)>) -> Vec<(Cond, Replaced)> {
+    let Some(p) = park else {
+        return out;
+    };
+    let flag = &m.park[p.c.index()];
+    let ok = live_cond(flag);
+    let mut out: Vec<(Cond, Replaced)> = out
+        .into_iter()
+        .map(|(k, x)| (conj(k, &ok), x))
+        .filter(|(k, _)| *k != Cond::K(false))
+        .collect();
+    let mut here = m.clone();
+    (here.pc, here.br) = p.at;
+    let x = match p.undo {
+        true => Replaced::Run(here),
+        false => Replaced::Stop(Why::TPark, here),
+    };
+    out.push((Cond::S(crate::machine::parked(flag)), x));
+    out
+}
+
+/// `flag` is live, as a term: not folded where it is a literal, so the
+/// cases' paths still reach their block starts (the segment's runs).
+fn live_cond(flag: &str) -> Cond {
+    Cond::S(eq(flag, &crate::machine::live()))
+}
+
+/// `a ∧ b`, folded.
+fn conj(a: Cond, b: &Cond) -> Cond {
+    match (a, b) {
+        (Cond::K(false), _) | (_, Cond::K(false)) => Cond::K(false),
+        (Cond::K(true), k) => k.clone(),
+        (k, Cond::K(true)) => k,
+        (Cond::S(x), Cond::S(y)) => Cond::S(and(&[x, y.clone()])),
+    }
+}
+
 /// Forward: the outcomes of the paths `j` from their start `m`, each
 /// under its case: the machine at a landing, or the stop's machine with
 /// `TCome`. `None` unless BR is 0 (a path starts with BR 0) and the
-/// condition register's flag is live (else its words run).
-pub(crate) fn jumped(m: &Mach, (c, paths): &Cases<Reach>) -> Option<Vec<(Cond, Replaced)>> {
-    if m.br != 0 || !live(m, *c) {
+/// condition register's flag is live, or its parked stop `park` is
+/// stated (then split three ways, module doc); else its words run.
+pub(crate) fn jumped(
+    m: &Mach,
+    (c, paths): &Cases<Reach>,
+    park: Option<&ParkStop>,
+) -> Option<Vec<(Cond, Replaced)>> {
+    if m.br != 0 {
         return None;
     }
+    let park = parked(m, *c, park)?;
     let out = paths.iter().map(|(when, r)| {
         let mut end = m.clone();
         (end.pc, end.br) = (r.pc, r.br);
@@ -209,21 +274,28 @@ pub(crate) fn jumped(m: &Mach, (c, paths): &Cases<Reach>) -> Option<Vec<(Cond, R
         };
         (case(m, *c, *when), out)
     });
-    Some(out.collect())
+    Some(split(m, park, out.collect()))
 }
 
 /// Backward: the outcomes of the paths of `landings` that end where `m`
 /// is (the path's own PC `pc`, and `m`'s BR), each under its case: the
 /// machine at the path's start, BR 0. `None` when no path ends there, or
-/// when the condition register's flag is not live (its words run).
-pub(crate) fn undone(landings: &Landings, pc: u32, m: &Mach) -> Option<Vec<(Cond, Replaced)>> {
-    let (c, paths) = landings.get(&(pc, m.br)).filter(|(c, _)| live(m, *c))?;
+/// when the condition register's flag is not live and no parked stop
+/// `park` is stated (its words run); with one, split three ways.
+pub(crate) fn undone(
+    landings: &Landings,
+    pc: u32,
+    m: &Mach,
+    park: Option<&ParkStop>,
+) -> Option<Vec<(Cond, Replaced)>> {
+    let (c, paths) = landings.get(&(pc, m.br))?;
+    let park = parked(m, *c, park)?;
     let out = paths.iter().map(|(when, start)| {
         let mut back = m.clone();
         (back.pc, back.br) = (*start, 0);
         (case(m, *c, *when), Replaced::Run(back))
     });
-    Some(out.collect())
+    Some(split(m, park, out.collect()))
 }
 
 /// Do the cases of the paths of `landings` that end where `m` is (its own
@@ -242,18 +314,21 @@ pub(crate) fn covers(landings: &Landings, pc: u32, m: &Mach) -> bool {
 /// path ends there, BR 0), the stop of the other case as its backward
 /// stop lemma says ([`crate::backend_flow_back`], #444): `TCome` at the
 /// path's `BNZ` with the BR the lemma states, the machine as at the end,
-/// its PC past the `BNZ` by that BR. `None` where no lemma states it (the
-/// words run there).
+/// its PC past the `BNZ` by that BR; under `c`'s flag live too where it
+/// is not the live literal and `parked` (its parked stop is stated:
+/// [`undone`]). `None` where no lemma states it (the words run there).
 pub(crate) fn stopped(
     stops: &crate::sim_backend::BackStops,
     landings: &Landings,
-    pc: u32,
+    (pc, parked): (u32, bool),
     m: &Mach,
 ) -> Option<(Cond, Replaced)> {
     if m.br != 0 {
         return None;
     }
-    let (c, paths) = landings.get(&(pc, 0)).filter(|(c, _)| live(m, *c))?;
+    let (c, paths) = landings
+        .get(&(pc, 0))
+        .filter(|(c, _)| parked || live(m, *c))?;
     let [(when, start)] = paths.as_slice() else {
         return None;
     };
@@ -267,6 +342,12 @@ pub(crate) fn stopped(
     let other = match case(m, *c, *when) {
         Cond::S(x) => Cond::S(not(&x)),
         Cond::K(k) => Cond::K(!k),
+    };
+    // under the flag live where it is not the live literal (unchanged
+    // where it is, as before #784)
+    let other = match live(m, *c) {
+        true => other,
+        false => conj(other, &live_cond(&m.park[b.c.index()])),
     };
     Some((other, Replaced::Stop(Why::TCome, here)))
 }

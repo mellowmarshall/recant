@@ -140,8 +140,9 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
-    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 3,474 PISA-T
-    // steps, 52 of them memory: #777 hoists its polynomial out of the
+    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 3,354 PISA-T
+    // steps, 52 of them memory: #784 branches directly on its resident
+    // loop variables (3,474 before), #777 hoists its polynomial out of the
     // loop and loads each byte straight into the CRC state (4,186 before;
     // 2,164 R-MIR steps, now 1,960), #773 pads its slice to 64 slots and masks
     // its loads, so the backend drops their bounds guards (4,602 before),
@@ -162,7 +163,8 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // under spill pressure);
     // `chacha20::block` lifts whole with its two same-module calls inlined
     // (#766) and runs on the 2 keystream blocks of Baseline A's 114-byte
-    // message, 4,120 R-MIR and 5,030 PISA-T steps (5,214 before #770
+    // message, 4,120 R-MIR and 4,886 PISA-T steps (5,030 before #784
+    // branches directly on its resident loop variables; 5,214 before #770
     // defers the rounds loop's return part so its exit branches on `a ^ b`
     // too; 5,334 before #769 branches on `a ^ b` for its rounds loop):
     // `pid::PidQ15::step` lifts whole on its `&mut PidQ15` struct and
@@ -187,7 +189,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(md.contains("| lifted (`chacha20::block`) |"), "{md}");
     assert!(
-        md.contains("| chacha20 | `chacha20::block` | lifted (fixed arrays) | 114 | 2 | 4120 (2024/1992/22/82/0) | 5030 (2222/2016/334/458/0) | 0 |"),
+        md.contains("| chacha20 | `chacha20::block` | lifted (fixed arrays) | 114 | 2 | 4120 (2024/1992/22/82/0) | 4886 (2222/2016/334/314/0) | 0 |"),
         "{md}"
     );
     // block's PISA-T against the whole `chacha20` row reads as an upper
@@ -197,7 +199,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 1960 (1782/12/52/114/0) | 3474 (2854/26/52/542/0) | 0 |"),
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 1960 (1782/12/52/114/0) | 3354 (2854/26/52/422/0) | 0 |"),
         "{md}"
     );
     assert!(

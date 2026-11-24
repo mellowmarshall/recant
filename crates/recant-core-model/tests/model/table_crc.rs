@@ -90,8 +90,9 @@ fn every_length_runs_there_and_back_on_rmir() {
 }
 
 /// PISA-T instructions per byte by class (`Class::ALL`: Add, Logic,
-/// Shift, Mul, Move, Control): one turn of the loop, as compiled.
-const PER_BYTE: [u64; 6] = [10, 7, 5, 0, 3, 15];
+/// Shift, Mul, Move, Control): one turn of the loop, as compiled (10 Add
+/// before #784 branches directly on its resident loop variable).
+const PER_BYTE: [u64; 6] = [8, 7, 5, 0, 3, 15];
 
 /// Of [`PER_BYTE`], the three accesses' bounds guards by class: each
 /// guarded access runs 9 instructions, the `MXOR` and 8 of the guard
@@ -222,11 +223,12 @@ fn its_certificates_build() {
 }
 
 /// The certificates [`certificates`] builds (since #689 leaf `main` omits
-/// `main-start` and `main-end`, leaving 16 certificates).
-const CERTIFICATES: usize = 16;
+/// `main-start` and `main-end`, leaving 16 certificates; since #784 its
+/// loop branches directly on a resident variable, which leaves 15).
+const CERTIFICATES: usize = 15;
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): the table crc32's 16 certificates proved"]
+#[ignore = "needs Z3 (scripts/smt/setup.sh): the table crc32's 15 certificates proved"]
 fn the_table_crc32_certificates_prove() {
     let m = module();
     let c = wf::check(&m).expect("checked");
@@ -337,15 +339,18 @@ fn tier2_crc32_table_on_core_against_baseline_a() {
         }
     }
     // where it wins at its low end: as run, clocked, nowhere; with the
-    // idle contexts stopped, only the whole run at stage2-1MHz's top η;
-    // with a full barrel, both the whole run and the loop at every η but
-    // each pick's lowest
+    // idle contexts stopped, only the whole run at each pick's top η
+    // (stage2-1MHz's alone before #784's direct branches); with a full
+    // barrel, the whole run at every η but stage2-10MHz's lowest (and
+    // stage2-1MHz's before #784), the loop at every η but each pick's
+    // lowest
     let wins = |i: usize| AGAINST_TABLE.map(|r| r[i].0 > 1.0);
-    let top_1mhz = [false, false, false, false, false, true];
+    let top = [false, false, true, false, false, true];
     let above_lo = [false, true, true, false, true, true];
+    let above_10mhz_lo = [false, true, true, true, true, true];
     assert_eq!([wins(1), wins(4)], [[false; 6]; 2]);
-    assert_eq!([wins(2), wins(5)], [top_1mhz, [false; 6]]);
-    assert_eq!([wins(3), wins(6)], [above_lo, above_lo]);
+    assert_eq!([wins(2), wins(5)], [top, [false; 6]]);
+    assert_eq!([wins(3), wins(6)], [above_10mhz_lo, above_lo]);
 }
 
 /// Apart from the core figure, at every pick and η (nJ per run, low and
@@ -395,51 +400,51 @@ fn apart_rows(w: &Workload, prices: &[Prices]) -> Vec<[(f64, f64); 5]> {
 }
 
 /// PISA-T instructions retired per run (both inputs), and by input.
-const RETIRED: u64 = 2_128;
-const PER_INPUT: [u64; 2] = [384, 1_744];
+const RETIRED: u64 = 2_020;
+const PER_INPUT: [u64; 2] = [364, 1_656];
 
 /// [`apart_rows`], pinned, by pick and η as [`AGAINST_TABLE`].
 const APART: [[(f64, f64); 5]; 6] = [
     [
         (2.6924976, 7.888608000000001),
-        (440.9737746678398, 474.15943253520504),
-        (6.921403608016988, 6.84151485299384),
-        (17.19436560246863, 16.714069846507936),
-        (28.384910379306508, 28.057283891953595),
+        (418.74065207658856, 450.2531474068115),
+        (6.9214036080169885, 6.841514852993841),
+        (17.19431356806843, 16.71418050796893),
+        (28.394886980018207, 28.067145339980176),
     ],
     [
         (2.6924976, 7.888608000000001),
-        (205.16023922366338, 219.1651957548451),
-        (6.930524337027583, 6.842791264894214),
-        (17.173657810997554, 16.653460568857778),
-        (28.422314797575055, 28.06251850034389),
+        (194.8164205851379, 208.11527182541553),
+        (6.930524337027583, 6.842791264894215),
+        (17.170835177846172, 16.65111762593933),
+        (28.43230454502356, 28.072381788207107),
     ],
     [
         (2.6924976, 7.888608000000001),
-        (155.75168894012128, 165.73783185800733),
-        (6.935946274152182, 6.843556608675034),
-        (17.161397156697937, 16.61734000473944),
-        (28.444550345172033, 28.06565720108413),
+        (147.8989625583574, 157.3816217035988),
+        (6.935946274152182, 6.8435566086750335),
+        (17.15693767963474, 16.613543652301036),
+        (28.454547907870854, 28.07552159212376),
     ],
     [
         (2.6924976, 7.888608000000001),
-        (261.9370301428562, 278.4607808417722),
-        (6.926127489533757, 6.862055579696285),
-        (17.090521676455054, 16.71686905529553),
-        (28.40428317723736, 28.141522107147313),
+        (248.73062550634228, 264.4212777398609),
+        (6.926127489533757, 6.8620555796962845),
+        (17.08989392543323, 16.716436720917628),
+        (28.414266587012996, 28.151413162843124),
     ],
     [
         (2.6924976, 7.888608000000001),
-        (184.14257561284813, 194.33808136324316),
+        (174.85843062950298, 184.53989690124854),
         (6.9329451024482776, 6.8731079364489265),
-        (17.048389195499382, 16.70517600613675),
-        (28.432242438470922, 28.186848196141813),
+        (17.04651866968203, 16.703591323285085),
+        (28.442235675242017, 28.19675518284765),
     ],
     [
         (2.6924976, 7.888608000000001),
-        (152.80869809381687, 160.45532740661315),
+        (145.10435213744248, 152.36545184125166),
         (6.937659966700252, 6.880854666912758),
-        (17.01942104146869, 16.69701230684421),
-        (28.45157825629375, 28.21861779988141),
+        (17.016699720033458, 16.694624143299016),
+        (28.461578289131186, 28.228535952824767),
     ],
 ];

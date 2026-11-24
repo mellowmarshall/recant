@@ -216,7 +216,7 @@ impl PcSites {
             mark(t.exit(), CALL, Site::Tail(last), true);
             // the backend numbers a target's call sites in emission order
             let mut calls = 0;
-            for k in emission_order(&code) {
+            for k in emission_order(&code, b.layout.stops()) {
                 let blk = &code.blocks[k];
                 mark(t.body(k), BODY, Site::Head(k), false);
                 if nonempty.contains(&(t, k, At::Head)) {

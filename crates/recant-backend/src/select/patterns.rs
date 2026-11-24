@@ -157,6 +157,17 @@ pub(crate) fn is_nonzero_eq(e: &Expr) -> bool {
     matches!(e, Expr::Bin(BinOp::Eq, a, b) if match_eq_zero(a, b).is_none())
 }
 
+/// Whether `e` is a zero equality `v == 0` or `0 == v` on a value: its
+/// negation branches directly on `v`'s register when `v` is resident
+/// (#692), so a loop in a memory module exiting on it defers its return
+/// part (#784).
+pub(crate) fn is_zero_eq(e: &Expr) -> bool {
+    matches!(e, Expr::Bin(BinOp::Eq, a, b) if matches!(
+        (a.as_ref(), b.as_ref()),
+        (Expr::Val(_), Expr::Lit(0)) | (Expr::Lit(0), Expr::Val(_))
+    ))
+}
+
 /// Lowering form for a boolean-guarded `&` (`neg_side & bool_side`) into
 /// `SLTUX` (`lhs <u rhs`, identical to `(!lhs) & rhs` whenever `rhs` is 0 or 1).
 pub(super) enum BoolAndLt<'a> {

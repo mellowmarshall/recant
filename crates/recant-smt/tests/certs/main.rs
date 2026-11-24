@@ -22,6 +22,7 @@ mod backend_cond_xordiff;
 mod backend_disjoint_or;
 mod backend_far_join;
 mod backend_far_sim;
+mod backend_flow_park;
 mod backend_kernel;
 mod backend_memory;
 mod backend_memory_effect;

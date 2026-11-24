@@ -287,7 +287,7 @@ impl Layout {
     }
 
     /// Whether stop-discipline operand checks apply (`Compiled::uses_memory`).
-    pub(crate) fn stops(self) -> bool {
+    pub fn stops(self) -> bool {
         self.stops
     }
 
@@ -331,12 +331,11 @@ impl Layout {
         Reg::from_bits(self.resident as u32 + 1)
     }
 
-    /// Whether `r` may hold a branch/come-from condition: always the dedicated
-    /// condition register [`Layout::cond`], and in a words-only module
-    /// (`!self.stops`) also any resident variable register `r1..=r{resident}`
-    /// (#692).
+    /// Whether `r` may hold a branch/come-from condition: the dedicated
+    /// condition register [`Layout::cond`], or any resident variable
+    /// register `r1..=r{resident}` (#692; in memory modules too, #784).
     pub fn is_cond_reg(self, r: Reg) -> bool {
-        r == self.cond() || (!self.stops && r.bits() >= 1 && r.bits() < self.cond().bits())
+        r.bits() >= 1 && r.bits() <= self.cond().bits()
     }
 
     /// The first temporary register (the first of the pool).

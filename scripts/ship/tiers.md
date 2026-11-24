@@ -2,16 +2,22 @@
 
 The tiers of PLAYBOOK §15 for recant's tests. The bounds are on the whole
 command, as `ci()` in [ship-steps.sh](ship-steps.sh) runs it, not on each
-test binary. `ci()` builds every test binary first, so a tier's time is its
-tests. §15 names its tiers by kind of check; recant treats the compile as
-setup, not as a tier (#171).
+test binary. `ci()` selects the required suites from the committed diff via
+[ci_select.py](ci_select.py) (`playbook.json` `ci.select`), prints
+`ci-select: <JSON>` once, builds every test binary first when any test tier
+is selected so a tier's time is its tests, and runs each selected suite in
+parallel through `runlog --ci-suite <name>` alongside `playbook check --ship`
+(`ci.always`, started once Tier 1 finishes so Cargo checks do not contend
+with Tier 1 doc tests). §15 names its tiers by kind of check; recant treats
+the compile as setup, not as a tier (#171).
 
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|
-| build | compile every `--lib --test '*' --bin workloads` binary and write its manifest (setup, not a tier) | `python3 scripts/ship/par-test.py --write-manifest <file>` (overlapped with `cargo fmt --all --check` and `scripts/smt/setup.sh`) | not timed against §15 |
-| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `python3 scripts/ship/par-test.py --manifest <file>`, under the hang guard `timeout 300` | its work limits (below); under 60 s is §15's, for information |
-| 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | `python3 scripts/ship/par-test.py --manifest <file> -- --ignored tier2_`, under the hang guard `timeout 900` | its work limits (below); under 3 minutes is §15's, for information |
-| 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model --test model` solver tests, run concurrently with host-wide `SolverGate` (`flock` slots under `RECANT_TOOLS/z3-slots`) capping live Z3 processes on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `bash scripts/ship/tier3-solver.sh --manifest <file>`, under the hang guard `timeout 1500` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (capped host-wide at <= 6 live Z3 processes on cache misses) |
+| build | compile every `--lib --test '*' --bin workloads` binary and write its manifest (setup, not a tier; skipped when no test tier is selected) | `python3 scripts/ship/par-test.py --write-manifest <file>` (overlapped with `cargo fmt --all --check`, and `scripts/smt/setup.sh` when Tier 3 is selected) | not timed against §15 |
+| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest <file>` | its work limits (below); under 60 s is §15's, for information |
+| 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | `runlog --ci-suite tier2 -- runlog --name tier2 -- timeout 900 python3 scripts/ship/par-test.py --manifest <file> -- --ignored tier2_` | its work limits (below); under 3 minutes is §15's, for information |
+| 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model --test model` solver tests, run concurrently with host-wide `SolverGate` (`flock` slots under `RECANT_TOOLS/z3-slots`) capping live Z3 processes on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `runlog --ci-suite tier3 -- runlog --name tier3 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest <file>` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (capped host-wide at <= 6 live Z3 processes on cache misses) |
+| playbook | repo playbook gates (`ci.always: ["playbook"]`, always runs) | `runlog --ci-suite playbook -- playbook check --ship` | PLAYBOOK §15 |
 | opt-in | the tests that need an external tool that is not a declared CI tool (Bend 2 `bun`, SPICE, Icarus Verilog, KLayout), or audits past every bound | none: run them by hand with `--ignored` | none |
 
 - A Tier 2 test is marked by its name: the `tier2_` prefix, which is the

@@ -36,6 +36,8 @@ mod bank_slow;
 mod bank_slow_block;
 mod bank_slow_block_ballast;
 mod bank_slow_block_ballast_cal;
+mod bank_slow_block_symtree_g2;
+mod bank_slow_block_symtree_g2_rule;
 mod bank_slow_block_traps_unit;
 mod bank_slow_block_unit;
 mod bank_steady;

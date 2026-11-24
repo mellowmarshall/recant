@@ -96,11 +96,13 @@ pub fn block_bytes(
     trap_base.saturating_add(knot_add).saturating_add(step_add)
 }
 
-/// The block job of pattern `p` at `cond` (`balanced`: the data-balanced
-/// cells, [`crate::lal2_chain::Chain::balanced`]).
+/// The block job of pattern `p` at `cond`, its cells from `cx`
+/// ([`Ctx::apply_cells`]: `balanced`, the data-balanced cells,
+/// [`crate::lal2_chain::Chain::balanced`]; `symtree`, the shared trees).
 pub(crate) fn block_job<'a>(cx: &'a Ctx, t: &'a Timing, p: Pattern) -> Result<Job<'a>, String> {
     let (b, w) = (&cx.bench, &cx.wiring);
-    let chain = block_chain(p, cx.balanced, cx.after_waves);
+    let mut chain = px::chain(&p.waves(cx.block_waves + cx.after_waves));
+    cx.apply_cells(&mut chain);
     let body = cx.body(&chain, t);
     let key_deck = cond_deck(b.tools(), cx.cond, &body)?;
     // Match `deck_gates` / `cr::deck`: a sampled gate-drive grid puts every
@@ -140,6 +142,14 @@ pub(crate) fn block_job<'a>(cx: &'a Ctx, t: &'a Timing, p: Pattern) -> Result<Jo
     })
 }
 
+/// Set `chain`'s cells: data-balanced or shared trees, never both
+/// ([`Ctx::apply_cells`]).
+pub fn set_cells(chain: &mut crate::lal2_chain::Chain, balanced: bool, symtree: bool) {
+    assert!(!(balanced && symtree), "balanced and symtree cells at once");
+    chain.balanced = balanced;
+    chain.symtree = symtree;
+}
+
 /// What every run at one pick shares.
 pub struct Ctx {
     /// Corner and temperature condition of `bench`.
@@ -177,6 +187,15 @@ pub struct Ctx {
     /// before simulating; new `.bin` files are written only to the writable
     /// store dir (issue #586).
     pub ro_store: Option<PathBuf>,
+    /// The block's cells built as shared trees (issue #752,
+    /// [`crate::lal2_chain::Chain::symtree`]).
+    pub symtree: bool,
+    /// Measured pattern waves of a block run ([`BLOCK_WAVES`] by default;
+    /// issue #752 runs 256).
+    pub block_waves: usize,
+    /// Check the block's logic in every slow-loop segment (issue #754,
+    /// [`crate::bank_slow_block_seg`]; `false` keeps the stored keys).
+    pub check_logic: bool,
 }
 
 impl Ctx {
@@ -211,6 +230,9 @@ impl Ctx {
             cosim_steps: None,
             threads: NGSPICE_THREADS,
             ro_store: None,
+            symtree: false,
+            block_waves: BLOCK_WAVES,
+            check_logic: false,
         })
     }
 
@@ -223,6 +245,13 @@ impl Ctx {
             (t, self.gates.as_ref()),
             self.steps_per_ramp,
         )
+    }
+
+    /// Build `chain`'s cells as this context's block has them: data-balanced
+    /// ([`Ctx::balanced`]) or shared trees ([`Ctx::symtree`], issue #754),
+    /// never both.
+    pub fn apply_cells(&self, chain: &mut crate::lal2_chain::Chain) {
+        set_cells(chain, self.balanced, self.symtree);
     }
 
     /// The largest step at `t` ([`block_tmax`]).
@@ -253,7 +282,7 @@ impl Ctx {
             .zip(through_with(dir, self.ro_store.as_deref(), jobs)?)
             .map(|((pattern, t), (outcome, tab))| {
                 let rails = (0..TICKS)
-                    .map(|ph| bc::block_cycles(&tab, t, ph, BLOCK_WAVES + 1))
+                    .map(|ph| bc::block_cycles(&tab, t, ph, self.block_waves + 1))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(Block {
                     pattern,
@@ -480,6 +509,19 @@ mod tests {
             Pattern::Random.waves(waves + 1),
         );
         assert_eq!(a[..], b[..a.len()]);
+    }
+
+    /// Issue #754: [`Ctx::symtree`] builds shared trees; never with
+    /// [`Ctx::balanced`].
+    #[test]
+    fn set_cells_takes_one_cell_kind() {
+        let mut c = px::chain(&Pattern::Random.waves(4));
+        for (b, s) in [(false, false), (true, false), (false, true)] {
+            set_cells(&mut c, b, s);
+            assert_eq!((c.balanced, c.symtree), (b, s));
+        }
+        let both = std::panic::catch_unwind(move || set_cells(&mut c, true, true));
+        assert!(both.is_err());
     }
 
     #[test]

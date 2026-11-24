@@ -123,7 +123,7 @@ fn calibrated(cx: &Ctx, cycles: usize) -> (FinBallast, BallastCal, bool) {
 }
 
 /// One compact status line per segment (stderr, flushed).
-fn status(d: &Design, p: &Progress) {
+pub(crate) fn status(d: &Design, p: &Progress) {
     let band = p
         .all
         .iter()
@@ -154,7 +154,7 @@ fn plant<'a>(cx: &'a Ctx, blocks: &[Block], fb: Option<FinBallast>) -> Plant<'a>
 /// The failures of a ballasted run's restarts and meters (#724's checks:
 /// the ballast's `.ic`, non-negative gate energy, the same quiet-cycle gate
 /// energy on both sides of every restart).
-fn ballast_checks(r: &Looped, fb: &FinBallast, cycles: usize) -> Vec<String> {
+pub(crate) fn ballast_checks(r: &Looped, fb: &FinBallast, cycles: usize) -> Vec<String> {
     let mut fails = Vec::new();
     for s in &r.segments {
         if let Some(j) = s.jump.filter(|j| j.ballast > 1e-6) {

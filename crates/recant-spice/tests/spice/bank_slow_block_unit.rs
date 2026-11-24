@@ -205,12 +205,42 @@ fn a_stored_segment_reads_back() {
         },
     };
     let text = seg::encode(&s);
-    assert_eq!(seg::parse(&text, (2, seg::SEGMENT), &names), Some(s));
+    assert_eq!(
+        seg::parse(&text, (2, seg::SEGMENT), &names),
+        Some(s.clone())
+    );
+    // a logic line (issue #754) is the logic's, not the segment's
+    let logged = text.clone() + "l g_ 0e0 0e0 0e0 0e0 0e0\n";
+    assert_eq!(seg::parse(&logged, (2, seg::SEGMENT), &names), Some(s));
     // another shape or other nodes are no hit
     assert!(seg::parse(&text, (3, seg::SEGMENT), &names).is_none());
     assert!(seg::parse(&text, (2, 8), &names).is_none());
     assert!(seg::parse(&text, (2, seg::SEGMENT), &names[..2]).is_none());
     assert!(seg::parse("c 0 1\n", (2, seg::SEGMENT), &names).is_none());
+}
+
+/// Issue #754: a segment that checks its block's logic has a key of its
+/// own (`cosim v2 logic`); without the check the key is `cosim v1`'s.
+#[test]
+fn the_logic_check_has_its_own_store_key() {
+    let t = timing(&px::PICKS[0]);
+    let card = sample_card(1.80);
+    let spec = KeySpec {
+        pattern: Pattern::Random,
+        deck: "N0 a b c 0 nmos\n",
+        steps: 8192,
+        tmax: t.cycle() / 8192.0,
+        timing: &t,
+        first: 0,
+        cond: Cond::TYPICAL,
+        bench: 0x1234,
+        model: &card,
+    };
+    let v1 = seg::key(&spec).unwrap();
+    assert_eq!(seg::key_with(&spec, false).unwrap(), v1);
+    let v2 = seg::key_with(&spec, true).unwrap();
+    assert_ne!(v2, v1);
+    assert_eq!(seg::key_with(&spec, true).unwrap(), v2);
 }
 
 #[test]

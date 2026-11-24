@@ -57,10 +57,11 @@ it).
 | `llvm_gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes); written apart from the lifter's `gate_names` |
 | `llvm_gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block; written apart from the lifter's `gate_phi` |
 | `llvm_target` | The checker's targets (#511), apart from the lifter's: x86-64 and RV32IM, a module's target from its one layout line (a triple, when there is one, the same target's), and from it the `usize` type of a slice length, a panic's index, a `getelementptr` index and a copy's length and intrinsic; both little-endian |
+| `llvm_gate_call`, `llvm_inline` | A `call void` of a function of the module (#766): its one production, and the inliner that replaces it with the callee's lines before any reading, apart from the lifter's `gate_call` and `inline` |
 | `llvm_gate_touched` | #503's narrower shapes, for a function `llvm_alloca` rewrites |
 | `llvm_tail` | A line's tail as LLVM's grammar reads it: the comment cut outside quoted strings, attachments alone after the instruction, else the line refused (#503) |
 | `llvm_names` | The names a function defines in LLVM's one local namespace (parameters, labels, values; `\XX` escapes decoded): no name twice (#503) |
-| `llvm_alloca` | Local arrays (`alloca`) at constant offsets in one block, and `llvm.memcpy` of whole 32-bit words: the function's lines rewritten before they are read, apart from the lifter's `local` (#503) |
+| `llvm_alloca` | Local arrays (`alloca`) at constant offsets, their words read only in the block that set them, and `llvm.memcpy` of whole 32-bit words: the function's lines rewritten before they are read, apart from the lifter's `local` (#503) |
 | `llvm_slice` | Read-only slice parameters (`&[T]`) at an external capacity: the 64-bit length precondition first, the bounded `i64` check, and the slice load bound lemma (#471) |
 | `llvm_low64`, `lift_rules64` | Low-word `i64` values (#488): the form on this crate's own reading (`zext` to `i64`, `shl i64`, `trunc` from `i64`; no loop, no array), each 64-bit value's fact (below a bound, or its low word), and the lift-rule lemma of an instruction with a 64-bit value |
 | `llvm_two64`, `llvm_two64_groups`, `llvm_two64_div`, `lift_two64`, `lift_two64_mul`, `lift_two64_div` | Two-word `i64` values (#496; the division by a constant, #498): the form on this crate's own reading (each `i64` value as its low and high words, each 64-bit instruction as a group of 32-bit instructions), the lemma of each group against the 64-bit reading, and the proof plan of the 64-bit product |
@@ -5270,3 +5271,41 @@ zero-data steps, 33 statements instead of 40.
   skipped value, and a read of one; refuted by Z3, bit 31 clear in the IR,
   `k ^ 1`, 7 steps, the byte injected doubled, and `t` not given back its
   0.
+
+## Same-module void calls inlined (#766)
+
+The checker reads `chacha20::block` whole: its two `call void` lines of
+functions of the module (`block` → `block_words` → `rounds`) are replaced
+by their callees' lines before any reading, by this crate's own code
+(`llvm_gate_call`, `llvm_inline`, `llvm_body`), written apart from the
+lifter's `gate_call` and `inline`. Trusted code; the rules:
+
+- **The production** (`llvm_gate_call`): `call void @f(P, ...) #N`, no
+  `tail`, P `ptr noalias nofree noundef` then `readonly`, `sret([N x
+  i8])`, `align A`, `captures(none)`, `captures(address)` or
+  `captures(address, read_provenance)` in LLVM's order, each at most
+  once, then `dereferenceable(N) %v`; or `i32 noundef %v`. `@f` is a
+  `define` of the module; `#N` is `{ nounwind }` alone
+  (`llvm_gate_decl`'s `GroupRule::Call`).
+- **Five stages** (`llvm_body`): the gate with calls taken; each callee
+  gated whole (at most 4 calls deep, no cycle, 16,384 lines in all, no
+  `#dbg_`, nothing `llvm_panic_alloca` drops, no `noreturn`, `void`); the
+  inlining, numbered from the body's first line, which `llvm_mem`,
+  `llvm_slice_ptr` and the copies' names read; the gate again with no
+  call taken; the fold, then `llvm_alloca`.
+- **Soundness of the text.** The callee's lines are its own, its names
+  renamed apart (`inl.<site>.<name>`, on the gate's tokens, a clash
+  refused), its parameters its arguments: the meaning of a call of a
+  function with one `ret void` and no unwinding (`nounwind`). Its
+  attributes and metadata are dropped: each states a fact, so the inlined
+  text assumes less. A callee `alloca` stays in the caller's entry block
+  (its callee is called only from there, as written), so each run of the
+  caller has one frame of it, as each call had.
+- **Local arrays block by block** (`llvm_alloca`, `llvm_alloca_word`): the
+  words of a local array are forgotten at every block label, so a load
+  reads a word stored before it in its own block or is refused; the
+  pointers into the array, constant offsets, hold in every block.
+  #503's shapes hold when the reading stored, loaded and filled no word.
+- **Certificates** (`tests/certs/chacha20_block_rv32.rs`, Z3, cold):
+  `lift-struct` (most rlimit of one check 32), `lift-mem` (439) and
+  `lift-sim` (20,120) prove; the attempt limit is 100,000,000.

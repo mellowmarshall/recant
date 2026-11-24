@@ -21,12 +21,15 @@
 //! `getelementptr` of `i8` at a constant index from it (or from such a
 //! pointer), inside its `N` bytes; `llvm.lifetime.start.p0` or
 //! `llvm.lifetime.end.p0` of `%a` itself; or a side of a copy, at a
-//! multiple of 4 bytes; and all of them in one block. In one block the
-//! lines run in order, so a copy out of the array moves the words that the
-//! copies into it set last, and the array's lines are dropped. Memory from
-//! `alloca` holds `undef` until it is stored, and a lifetime marker makes
-//! it so again: a copy of such a word is refused, so no `undef` word enters
-//! a claim, and nothing is waived for it. The array has no data word: the
+//! multiple of 4 bytes. In a block the lines run in order, so a copy out
+//! of the array moves the words set last before it in that block, and the
+//! array's lines are dropped. Memory from `alloca` holds `undef` until it
+//! is stored, and a lifetime marker makes it so again; this reading also
+//! forgets every word at each block label (#766: a word is read only in
+//! the block that set it, while a pointer into the array, a constant
+//! offset from the `alloca`, holds in every block): a copy of a word not
+//! set is refused, so no `undef` word enters a claim, and nothing is
+//! waived for it. The array has no data word: the
 //! program never reads or writes it. A fill, a store and a load of its
 //! words are `crate::llvm_alloca_word`'s (#722, after the trip fold).
 //!
@@ -48,7 +51,6 @@ pub(crate) struct Arr {
     name: String,
     at: usize,
     pub(crate) bytes: u32,
-    block: Option<String>,
     pub(crate) set: BTreeMap<u32, String>,
 }
 
@@ -81,16 +83,60 @@ pub(crate) fn rewrite(
     {
         return Ok((keep(), BTreeMap::new()));
     }
+    // every name of the function by LLVM's rule for quotes (a second line
+    // of defence behind the gate): a string that is no name, or a name
+    // with an escape, refuses the rewrite
+    let texts: Vec<&str> = body.iter().map(|(_, l)| l.as_str()).collect();
+    let defs = match function_names(def, &texts) {
+        Ok(d) => d,
+        Err(why) => {
+            // no word was touched: the narrower shapes first
+            shapes(def, body, target)?;
+            let touched = body
+                .iter()
+                .filter(|(_, l)| l.contains(" alloca ") || l.contains("@llvm.memcpy."));
+            return Ok((keep(), touched.map(|(n, _)| (*n, why.clone())).collect()));
+        }
+    };
+    let mut st = State {
+        defs,
+        target: Some(target),
+        ..State::default()
+    };
+    let mut refused = None;
+    for (n, raw) in body {
+        if let Err(No(a, why)) = st.read(*n, raw) {
+            let why = match a {
+                Some(a) => format!("a local array `%{}`: {why}", st.arrs[a].name),
+                None => why,
+            };
+            let at = st.arrs.iter().map(|a| a.at).chain([*n]);
+            refused = Some((keep(), at.map(|l| (l, why.clone())).collect()));
+            break;
+        }
+    }
     // #503's narrower shapes (`crate::llvm_gate_touched`), after the gate
-    // of every function (`crate::llvm_gate`, #509), for a function whose
-    // local arrays copies alone fill (no `llvm.memset`: #722's arrays,
-    // filled, stored and loaded, keep to `crate::llvm_alloca_word`'s
+    // of every function (`crate::llvm_gate`, #509), when the reading took
+    // no store or load of a local array's word and met no fill (decided by
+    // the reading itself, #766: #722's arrays keep to `crate::llvm_alloca_word`'s
     // rules): each line (the `define` line one before the first) one of
     // them, whole; else the reading refuses the function at that line
-    let copies_only = body.iter().all(|(_, l)| !l.contains("@llvm.memset."));
+    if !st.words_touched {
+        shapes(def, body, target)?;
+    }
+    if let Some(r) = refused {
+        return Ok(r);
+    }
+    let out = st.forwarded();
+    Ok((out, st.left))
+}
+
+/// `Err` at the first line of the function (`def`, then `body`) out of
+/// #503's narrower shapes.
+fn shapes(def: &str, body: &[(usize, String)], target: Target) -> Result<(), String> {
     let first = body.first().map_or(1, |l| l.0);
     let lines = std::iter::once((first - 1, def)).chain(body.iter().map(|(n, l)| (*n, l.as_str())));
-    for (n, raw) in lines.take_while(|_| copies_only) {
+    for (n, raw) in lines {
         let narrow = |line: &str| {
             let (p, toks) = crate::llvm_gate::gate(line, target)?;
             let shape: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
@@ -104,36 +150,7 @@ pub(crate) fn rewrite(
             .and_then(narrow)
             .map_err(|e| format!("line {n}: {e}"))?;
     }
-    // every name of the function by LLVM's rule for quotes (a second line
-    // of defence behind the gate): a string that is no name, or a name
-    // with an escape, refuses the rewrite
-    let texts: Vec<&str> = body.iter().map(|(_, l)| l.as_str()).collect();
-    let defs = match function_names(def, &texts) {
-        Ok(d) => d,
-        Err(why) => {
-            let touched = body
-                .iter()
-                .filter(|(_, l)| l.contains(" alloca ") || l.contains("@llvm.memcpy."));
-            return Ok((keep(), touched.map(|(n, _)| (*n, why.clone())).collect()));
-        }
-    };
-    let mut st = State {
-        defs,
-        target: Some(target),
-        ..State::default()
-    };
-    for (n, raw) in body {
-        if let Err(No(a, why)) = st.read(*n, raw) {
-            let why = match a {
-                Some(a) => format!("a local array `%{}`: {why}", st.arrs[a].name),
-                None => why,
-            };
-            let at = st.arrs.iter().map(|a| a.at).chain([*n]);
-            return Ok((keep(), at.map(|l| (l, why.clone())).collect()));
-        }
-    }
-    let out = st.forwarded();
-    Ok((out, st.left))
+    Ok(())
 }
 
 #[derive(Default)]
@@ -144,7 +161,6 @@ pub(crate) struct State {
     defs: HashSet<String>,
     /// The bytes the function's copies moved so far.
     moved: u32,
-    label: String,
     pub(crate) out: Vec<(usize, String)>,
     left: BTreeMap<usize, String>,
     /// The module's target: its copy intrinsic and `usize` (#511).
@@ -152,6 +168,10 @@ pub(crate) struct State {
     /// Each load of a local array's word (#722) and the operand it reads,
     /// which the later lines read in its place (`crate::llvm_alloca_word`).
     pub(crate) forward: BTreeMap<String, String>,
+    /// Whether a store or a load of a local array's word was taken by #722's
+    /// rules, or a fill of one met, taken or refused (else #503's shapes
+    /// hold).
+    pub(crate) words_touched: bool,
 }
 
 impl State {
@@ -159,25 +179,8 @@ impl State {
         self.into.get(&last_local(operand)?).copied()
     }
 
-    /// A use of array `a` from the current block.
-    pub(crate) fn touch(&mut self, a: usize) -> Result<(), No> {
-        let here = self.label.clone();
-        let first = self.arrs[a]
-            .block
-            .get_or_insert_with(|| here.clone())
-            .clone();
-        if first != here {
-            return Err(No(
-                Some(a),
-                format!("accessed in two blocks (`%{first}` and `%{here}`)"),
-            ));
-        }
-        Ok(())
-    }
-
     /// A copy's word at byte `off` of array `a`.
     fn at(&mut self, a: usize, off: u32) -> Result<(), No> {
-        self.touch(a)?;
         let bytes = self.arrs[a].bytes;
         if !off.is_multiple_of(4) || off.checked_add(4).is_none_or(|e| e > bytes) {
             return Err(No(
@@ -191,8 +194,11 @@ impl State {
     fn read(&mut self, n: usize, raw: &str) -> Result<(), No> {
         let text = clean(raw);
         if !raw.starts_with(char::is_whitespace) {
-            if let Some(l) = text.strip_suffix(':') {
-                self.label = l.trim_matches('"').to_string();
+            if text.ends_with(':') {
+                // another block: the words set in the one before are not read
+                for a in &mut self.arrs {
+                    a.set.clear();
+                }
             }
             self.out.push((n, raw.to_string()));
             return Ok(());
@@ -285,7 +291,6 @@ impl State {
         if callee.starts_with("llvm.lifetime.") {
             let target = inner.last().and_then(|p| last_local(p));
             if let Some((a, off)) = target.and_then(|p| self.into.get(&p).copied()) {
-                self.touch(a)?;
                 if off != 0
                     || (callee != "llvm.lifetime.start.p0" && callee != "llvm.lifetime.end.p0")
                 {

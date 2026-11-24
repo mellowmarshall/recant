@@ -152,10 +152,24 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // blocks of Baseline A's two messages, 3 x 2,489 R-MIR and 3 x 9,751
     // PISA-T steps (#726; 3 x 18,660 before #731's resident count, 3 x
     // 15,781 before #737's wider pool, 3 x 14,661 before #751's
-    // disjoint-bit `|` split, 3 x 10,775 before #760's AND-NOT):
-    // whole-entry coverage 3/12
+    // disjoint-bit `|` split, 3 x 10,775 before #760's AND-NOT);
+    // `chacha20::block` lifts whole with its two same-module calls inlined
+    // (#766) and runs on the 2 keystream blocks of Baseline A's 114-byte
+    // message, 4,120 R-MIR and 5,334 PISA-T steps:
+    // whole-entry coverage 4/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
+    assert!(md.contains("| lifted (`chacha20::block`) |"), "{md}");
+    assert!(
+        md.contains("| chacha20 | `chacha20::block` | lifted (fixed arrays) | 114 | 2 | 4120 (2024/1992/22/82/0) | 5334 (2222/2016/334/762/0) | 0 |"),
+        "{md}"
+    );
+    // block's PISA-T against the whole `chacha20` row reads as an upper
+    // bound only: the row also runs `encrypt`'s `Vec` and XOR
+    assert!(
+        md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A |"),
+        "{md}"
+    );
     assert!(
         md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 2164 (1934/12/104/114/0) | 5074 (3514/26/104/1430/0) | 0 |"),
         "{md}"
@@ -179,7 +193,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("**Whole-entry coverage**: 3/12 beachhead top-level entries"),
+        md.contains("**Whole-entry coverage**: 4/12 beachhead top-level entries"),
         "{md}"
     );
 
@@ -215,6 +229,14 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
     assert!(
         json.contains("\"whole\":{\"capacity\":null,\"input_lens\":[3,56],\"calls\":3,\"erasure_sites\":0,\"rmir\":{\"steps\":7467,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"whole\":{\"capacity\":null,\"input_lens\":[114],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":4120,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"baseline_label\":\"chacha20\",\"reads_as\":\"upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block`\",\"n_cmos_whole\":6688,"),
         "{json}"
     );
     assert!(

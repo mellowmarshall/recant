@@ -20,7 +20,8 @@
 //!    line's first type word for `binary`, `load` and `phi`.
 //! 2. **Uses.** A local name at the type word nearest before it on its
 //!    line (`}` closes `{ i32, i32 }`), but a `phi`'s block slot (`, %b ]`)
-//!    is a `label`. In every production the operand that has no type word
+//!    is a `label`; a `call`'s argument at its first token
+//!    (`crate::gate_call::uses`). In every production the operand that has no type word
 //!    of its own (the second operand of `binary` and `icmp`, a `phi`'s
 //!    value) has the type of the one before it.
 //!
@@ -108,6 +109,9 @@ fn defined(p: &str, t: &[Tok]) -> Vec<(String, String)> {
 
 /// The local names line `t` of production `p` uses, each at its type.
 fn used(p: &str, t: &[Tok]) -> Vec<(String, String)> {
+    if p == "call" {
+        return crate::gate_call::uses(t);
+    }
     let from = match t {
         [Tok::Local(_), Tok::Punct('='), ..] => 2,
         _ if p == "define" || p == "label" => t.len(),

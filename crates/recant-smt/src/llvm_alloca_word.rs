@@ -20,16 +20,16 @@
 //!   `alloca` is `undef` until stored, and after a lifetime marker again)
 //!   is refused by name: no `undef` word enters a claim.
 //!
-//! The array's lines are in its one block (`State::touch`), which runs in
-//! order, so a load reads the word last set before it. An access of
-//! another width stays a use of the array, refused as before.
+//! A block runs in order and each block label forgets the words
+//! (`crate::llvm_alloca`, #766), so a load reads the word last set before
+//! it in its block. An access of another width stays a use of the array,
+//! refused as before.
 
 use crate::llvm_alloca::{No, State};
 
 impl State {
     /// The byte of a word access (`what`) at byte `off` of array `a`.
     fn word(&mut self, (a, off): (usize, u32), what: &str) -> Result<u32, No> {
-        self.touch(a)?;
         let bytes = self.arrs[a].bytes;
         let inside = off.is_multiple_of(4) && u64::from(off) + 4 <= u64::from(bytes);
         match inside {
@@ -40,7 +40,6 @@ impl State {
 
     /// `%d = getelementptr` with operands `args`, from array byte `(a, off)`.
     pub(crate) fn gep(&mut self, d: &str, (a, off): (usize, u32), args: &[&str]) -> Result<(), No> {
-        self.touch(a)?;
         let (flagged, elem) = match args[0].strip_prefix("inbounds nuw ") {
             Some(e) => (true, e),
             None => (false, args[0]),
@@ -80,7 +79,8 @@ impl State {
     /// `llvm.memset` with operands `args` (`ptr %a, i8 B, iP N, i1 false`)
     /// at array byte `(a, off)`.
     pub(crate) fn memset(&mut self, (a, off): (usize, u32), args: &[&str]) -> Result<(), No> {
-        self.touch(a)?;
+        // a fill, taken or refused: none of #503's shapes holds one
+        self.words_touched = true;
         let bytes = self.arrs[a].bytes;
         let usize_ty = self.target.map(|t| t.usize_type()).unwrap_or_default();
         let fill = args
@@ -130,6 +130,7 @@ impl State {
             None => v.to_string(),
         };
         self.arrs[at.0].set.insert(b, value);
+        self.words_touched = true;
         Ok(true)
     }
 
@@ -145,6 +146,7 @@ impl State {
             return Err(No(Some(at.0), why));
         };
         self.forward.insert(d.to_string(), v);
+        self.words_touched = true;
         Ok(true)
     }
 

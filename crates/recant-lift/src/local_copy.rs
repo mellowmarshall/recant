@@ -11,9 +11,8 @@ impl Pass {
         at.ok_or((Some(l), format!("a copy's word {k} past 2^32 bytes")))
     }
 
-    /// A copy's word at `(l, off)`: in its block, aligned, inside.
+    /// A copy's word at `(l, off)`: aligned, inside.
     fn word(&mut self, (l, off): (usize, u32)) -> Result<(), Fail> {
-        self.here(l)?;
         let bytes = self.locals[l].bytes;
         if !off.is_multiple_of(4) || off.checked_add(4).is_none_or(|end| end > bytes) {
             return Err((Some(l), format!("a copy's word at byte {off} of {bytes}")));

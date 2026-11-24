@@ -17,16 +17,16 @@
 //!   in place of `%v`. A load of a word nothing has set (or that a
 //!   lifetime marker unset) is refused by name, so no claim reads `undef`.
 //!
-//! The lines run in order in the array's one block (`Pass::here`), so each
-//! load reads the last word set before it, as LLVM's memory does. Any
-//! other access of another width stays a use, refused as before.
+//! The lines of a block run in order, and every block label unsets the
+//! words (`crate::local`, #766), so each load reads the last word set
+//! before it in its block, as LLVM's memory does. Any other access of
+//! another width stays a use, refused as before.
 
 use crate::local::{Fail, Pass};
 
 impl Pass {
     /// The byte a word access of local `l` at `off` reads: aligned, inside.
     fn word_at(&mut self, (l, off): (usize, u32), what: &str) -> Result<u32, Fail> {
-        self.here(l)?;
         let bytes = self.locals[l].bytes;
         if !off.is_multiple_of(4) || off.checked_add(4).is_none_or(|end| end > bytes) {
             return Err((Some(l), format!("{what} at byte {off} of {bytes}")));
@@ -47,7 +47,6 @@ impl Pass {
     /// `%v = getelementptr ...` `ps` into a local (the module docs).
     pub(crate) fn gep(&mut self, v: String, ps: &[&str]) -> Result<(), Fail> {
         let (l, off) = self.at(ps[1]).unwrap_or_default();
-        self.here(l)?;
         let nuw = ps[0].starts_with("inbounds nuw ");
         let ty = ps[0].strip_prefix("inbounds nuw ").unwrap_or(ps[0]);
         let stride = match ty {
@@ -82,7 +81,8 @@ impl Pass {
 
     /// A fill `args` (`ptr ... %a, i8 B, IX N, i1 false`) of local `at`.
     pub(crate) fn fill(&mut self, (l, off): (usize, u32), args: &[&str]) -> Result<(), Fail> {
-        self.here(l)?;
+        // a fill met, taken or refused: no #503 shape has one (`local`)
+        self.touched_word = true;
         let bytes = self.locals[l].bytes;
         let byte = args.get(1).and_then(|t| t.strip_prefix("i8 "));
         let len = args
@@ -122,6 +122,7 @@ impl Pass {
         let off = self.word_at(at, "a store")?;
         let v = self.operand_of(ps[0]);
         self.locals[at.0].words.insert(off, v);
+        self.touched_word = true;
         Ok(true)
     }
 
@@ -139,6 +140,7 @@ impl Pass {
             format!("a load of byte {off} before a store or a fill sets it"),
         ))?;
         self.forward.insert(v.to_string(), word);
+        self.touched_word = true;
         Ok(true)
     }
 

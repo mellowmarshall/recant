@@ -242,8 +242,11 @@ pub fn project(m: &Module, f: &str, level: usize) -> Option<String> {
             } else {
                 line(d)
             });
-        } else if let Some(head) = m.bodies.get(&g).and_then(|b| b.first()) {
-            out.push(line(head));
+        } else if let Some(callee) = m.bodies.get(&g) {
+            // a function of the module: its whole body, which both readers
+            // inline into a caller (#766)
+            out.extend(callee.iter().map(|b| line(b)));
+            todo.extend(callee.iter().flat_map(|b| globals_in(b)));
         } else {
             out.push(format!("{g} = ?"));
         }

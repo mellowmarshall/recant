@@ -15,16 +15,18 @@
 //!   is a `getelementptr [inbounds] [nuw] i8, ptr %q, i64 K` (`K` a
 //!   constant, `%q` the array or such a pointer, inside the `N` bytes), a
 //!   `llvm.lifetime.start.p0`/`end.p0` of the array itself, or a side of a
-//!   copy at a multiple of 4 bytes, all in one block: rustc's buffer that
-//!   copies fill and empty (`chacha20::initial_state`). No caller sees it
-//!   (it is the function's own memory), so it is placed nowhere: its lines
-//!   are dropped, and in its one block, where the lines run in order, a
-//!   copy out of it moves the words the copies into it set. Its words start
-//!   unset, as LLVM's do (`undef` until stored), and a lifetime marker
-//!   unsets them again: a copy of an unset word is refused, so no claim
-//!   reads one and the certificates waive nothing for it. A fill, a store
-//!   and a load of its words are `crate::local_word`'s (#722, after the
-//!   trip fold).
+//!   copy at a multiple of 4 bytes: rustc's buffer that copies fill and
+//!   empty (`chacha20::initial_state`). No caller sees it (it is the
+//!   function's own memory), so it is placed nowhere: its lines are
+//!   dropped, and in each block, where the lines run in order, a copy out
+//!   of it moves the words set before it in that block. Its words start
+//!   unset, as LLVM's do (`undef` until stored), and a lifetime marker and
+//!   every block label unset them again (#766: a word is read only in the
+//!   block that set it, so a read across blocks is refused, while its
+//!   pointers, constant offsets from the `alloca`, hold in every block): a
+//!   copy of an unset word is refused, so no claim reads one and the
+//!   certificates waive nothing for it. A fill, a store and a load of its
+//!   words are `crate::local_word`'s (#722, after the trip fold).
 //!
 //! A function with an `alloca` this pass does not take is not rewritten
 //! at all: the reader refuses its `alloca` line, with this pass's reason.
@@ -67,13 +69,12 @@ impl Rewritten {
     }
 }
 
-/// A local array: its bytes, its block, its words set so far (byte
-/// offset to the moved word's operand).
+/// A local array: its bytes, its words set so far in the current block
+/// (byte offset to the moved word's operand).
 pub(crate) struct Local {
     name: String,
     line: usize,
     pub(crate) bytes: u32,
-    block: Option<String>,
     pub(crate) words: HashMap<u32, String>,
 }
 
@@ -86,7 +87,6 @@ pub(crate) struct Pass {
     pub(crate) defined: HashSet<String>,
     /// The bytes the function's copies have moved so far.
     pub(crate) copied: u32,
-    block: String,
     pub(crate) out: Vec<(usize, String)>,
     pub(crate) why: HashMap<usize, String>,
     /// The module's target: its copy intrinsic and index type (#511).
@@ -94,6 +94,10 @@ pub(crate) struct Pass {
     /// Each load of a local array's word (#722): the operand it reads,
     /// which every later line reads in its place (`crate::local_word`).
     pub(crate) forward: HashMap<String, String>,
+    /// Whether #722's rules took a word store or load of a local array, or
+    /// met a fill of one (taken or refused: no #503 shape has a fill): else
+    /// #503's narrower shapes hold (`rewrite`).
+    pub(crate) touched_word: bool,
 }
 
 /// The `%` names of every line of the function (`def` its `define` line)
@@ -150,30 +154,6 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
     {
         return same();
     }
-    // #503's narrower shapes (`crate::gate_touched`), after the gate of
-    // every function (`crate::gate`, #509), for a function whose local
-    // arrays only copies fill (no `llvm.memset`; #722's arrays, filled and
-    // stored and loaded, are read by this pass's own rules): every line of
-    // the function, after the comment cut and the tail parser, is one of
-    // them to its end; else the reader refuses the function at that line
-    let copy_only = !body.iter().any(|(_, l)| l.contains("@llvm.memset."));
-    let first = body.first().map_or(1, |l| l.0);
-    let numbered =
-        std::iter::once((first - 1, def)).chain(body.iter().map(|(n, l)| (*n, l.as_str())));
-    for (n, raw) in numbered.filter(|_| copy_only) {
-        let narrow = |t: &str| {
-            let (p, toks) = crate::gate::gate(t, target)?;
-            match crate::gate_touched::touched(p, &toks, target) {
-                true => Ok(()),
-                false => Err(crate::gate::no_shape(t, &toks, target)),
-            }
-        };
-        if let Err(e) = crate::line::text(raw).and_then(narrow) {
-            let mut r = same();
-            r.refused = Some((n, e));
-            return r;
-        }
-    }
     // every name of the function, read by LLVM's rule (or the reason not):
     // a second line of defence behind the gate
     let texts: Vec<&str> = body.iter().map(|(_, l)| l.as_str()).collect();
@@ -181,6 +161,11 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
         Ok(names) => names,
         Err(why) => {
             let mut r = same();
+            // no word was touched: the narrower shapes' refusal first
+            if let Some(refused) = narrow(def, body, target) {
+                r.refused = Some(refused);
+                return r;
+            }
             let marked = body.iter();
             for (n, _) in
                 marked.filter(|(_, l)| l.contains(" alloca ") || l.contains("@llvm.memcpy."))
@@ -196,12 +181,13 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
         // a copy's names are none of the function's (`function_names`)
         defined,
         copied: 0,
-        block: String::new(),
         out: Vec::new(),
         why: HashMap::new(),
         target,
         forward: HashMap::new(),
+        touched_word: false,
     };
+    let mut failed = None;
     for (n, raw) in body {
         if let Err((local, why)) = p.line(*n, raw) {
             let mut r = same();
@@ -213,14 +199,50 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
             for l in p.locals.iter().map(|l| l.line).chain([*n]) {
                 r.why.insert(l, why.clone());
             }
-            return r;
+            failed = Some(r);
+            break;
         }
     }
-    Rewritten {
+    // #503's narrower shapes (`crate::gate_touched`), after the gate of
+    // every function (`crate::gate`, #509), for a function whose local
+    // arrays the pass took no word store or load of and met no fill of
+    // (decided by the pass itself, #766: #722's arrays keep to `crate::local_word`'s rules):
+    // every line of the function, after the comment cut and the tail
+    // parser, is one of them to its end; else the reader refuses the
+    // function at that line
+    if !p.touched_word
+        && let Some(refused) = narrow(def, body, target)
+    {
+        let mut r = same();
+        r.refused = Some(refused);
+        return r;
+    }
+    failed.unwrap_or_else(|| Rewritten {
         lines: p.forwarded(),
         why: p.why,
         refused: None,
+    })
+}
+
+/// The first line of the function (`def` and `body`) out of #503's
+/// narrower shapes, and why.
+fn narrow(def: &str, body: &[(usize, String)], target: Target) -> Option<(usize, String)> {
+    let first = body.first().map_or(1, |l| l.0);
+    let numbered =
+        std::iter::once((first - 1, def)).chain(body.iter().map(|(n, l)| (*n, l.as_str())));
+    for (n, raw) in numbered {
+        let narrow = |t: &str| {
+            let (p, toks) = crate::gate::gate(t, target)?;
+            match crate::gate_touched::touched(p, &toks, target) {
+                true => Ok(()),
+                false => Err(crate::gate::no_shape(t, &toks, target)),
+            }
+        };
+        if let Err(e) = crate::line::text(raw).and_then(narrow) {
+            return Some((n, e));
+        }
     }
+    None
 }
 
 /// A refusal of a local (when it is one) and why.
@@ -235,25 +257,14 @@ impl Pass {
         }
     }
 
-    /// Local `l` is touched on this line: in its one block.
-    pub(crate) fn here(&mut self, l: usize) -> Result<(), Fail> {
-        let b = self.block.clone();
-        match self.locals[l].block.get_or_insert_with(|| b.clone()) {
-            had if *had == b => Ok(()),
-            had => Err((
-                Some(l),
-                format!("accessed in two blocks (`%{had}` and `%{b}`)"),
-            )),
-        }
-    }
-
     fn line(&mut self, n: usize, raw: &str) -> Result<(), Fail> {
         // a line whose tail the reader refuses (`crate::line`) reads as no
         // text here: it passes through as it is, and the reader refuses it
         let text = crate::line::text(raw).unwrap_or_default().trim();
         if !raw.starts_with(char::is_whitespace) {
-            if let Some(label) = text.strip_suffix(':') {
-                self.block = label.trim_matches('"').to_string();
+            if text.ends_with(':') {
+                // a new block: no word set in another block is read here
+                self.locals.iter_mut().for_each(|l| l.words.clear());
             }
             self.out.push((n, raw.to_string()));
             return Ok(());
@@ -277,7 +288,6 @@ impl Pass {
                             name: v,
                             line: n,
                             bytes,
-                            block: None,
                             words: HashMap::new(),
                         };
                         self.locals.push(local);
@@ -344,7 +354,6 @@ impl Pass {
         if let Some(c) = callee.filter(|c| c.starts_with("llvm.lifetime."))
             && let Some((l, off)) = args.last().and_then(|p| self.at(p))
         {
-            self.here(l)?;
             if off != 0 || !matches!(c, "llvm.lifetime.start.p0" | "llvm.lifetime.end.p0") {
                 return Err((Some(l), format!("`@{c}` at byte {off}")));
             }

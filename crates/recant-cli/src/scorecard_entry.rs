@@ -1,7 +1,8 @@
 //! Top-level entry lift status for the scorecard (#52), and the whole-entry
 //! profile on Baseline A's exact inputs of a read-only slice entry lifted at
-//! a stated capacity (#704) and of `sha256::compress` on its fixed arrays,
-//! one call per padded block (#726).
+//! a stated capacity (#704), of `sha256::compress` on its fixed arrays,
+//! one call per padded block (#726), and of `chacha20::block`, one call per
+//! keystream block (`crate::scorecard_entry_chacha`, #766).
 
 use crate::analyze::{self, Analysis};
 use crate::args::RunOpts;
@@ -80,6 +81,10 @@ pub(crate) fn build_entry(
             Ok(l) => profile_sha256(sb, &call, &l)?,
             Err(e) => return Ok(refused(concise_reason(&e.to_string()))),
         },
+        EntryProfileSpec::Chacha20Blocks(cb) => match recant_lift::lift_gated(ctx.gated, &sym) {
+            Ok(l) => crate::scorecard_entry_chacha::profile_chacha20(cb, &call, &l)?,
+            Err(e) => return Ok(refused(concise_reason(&e.to_string()))),
+        },
     };
     Ok(lifted(Some(totals.finish(
         ctx,
@@ -89,16 +94,16 @@ pub(crate) fn build_entry(
 }
 
 /// One whole entry to call: its symbol and display name in `ctx`.
-struct Call<'a> {
+pub(crate) struct Call<'a> {
     ctx: &'a BuildCtx<'a>,
     sym: &'a str,
-    name: &'a str,
+    pub(crate) name: &'a str,
 }
 
 impl Call<'_> {
     /// Analyze `lifted` from `store`, which must finish on R-MIR and PISA-T;
     /// `what` names the call in errors.
-    fn run(
+    pub(crate) fn run(
         &self,
         lifted: &recant_lift::Lifted,
         store: Vec<u32>,
@@ -130,7 +135,7 @@ impl Call<'_> {
 }
 
 /// Per-call levels and erasure sites, summed into an [`EntryProfile`].
-struct Totals {
+pub(crate) struct Totals {
     capacity: Option<u32>,
     input_lens: Vec<usize>,
     rmir: Vec<Level>,
@@ -139,7 +144,7 @@ struct Totals {
 }
 
 impl Totals {
-    fn new(capacity: Option<u32>, input_lens: Vec<usize>) -> Self {
+    pub(crate) fn new(capacity: Option<u32>, input_lens: Vec<usize>) -> Self {
         Self {
             capacity,
             input_lens,
@@ -149,7 +154,7 @@ impl Totals {
         }
     }
 
-    fn add(&mut self, an: Analysis) {
+    pub(crate) fn add(&mut self, an: Analysis) {
         self.sites
             .extend(analyze::erasure_sites(&an).iter().map(|s| s.line));
         self.rmir.push(an.profile.rmir);
@@ -205,7 +210,7 @@ fn input_store(input: &[u8], capacity: u32) -> Vec<u32> {
 
 /// The words of a finished run's printed `outcome` (variables, then data
 /// memory); `None` when it stopped.
-fn outcome_words(outcome: &str) -> Option<Vec<u32>> {
+pub(crate) fn outcome_words(outcome: &str) -> Option<Vec<u32>> {
     match recant_syntax::runs::outcome(outcome).ok()? {
         Outcome::Ok(ws) => Some(ws),
         Outcome::Stop(_) => None,
@@ -388,7 +393,7 @@ mod tests {
             .iter()
             .filter(|w| w.entry_profile.is_some())
             .count();
-        assert_eq!(profiled, 2);
+        assert_eq!(profiled, 3);
         assert_eq!(
             input_store(b"123456789", 12),
             [9, 49, 50, 51, 52, 53, 54, 55, 56, 57, 0, 0, 0]

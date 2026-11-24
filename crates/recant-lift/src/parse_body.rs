@@ -1,10 +1,16 @@
 //! The lines of the function the reader reads ([`crate::parse`]), made
-//! before any reading: panic-only setup dropped (`crate::panic_alloca`,
-//! #631), every line through the gate (`crate::gate`, #509), loops with a
-//! constant trip count folded (`crate::trip_fold`, #540, #722), then the
-//! local arrays and copies rewritten (`crate::local`, #503) on the folded
-//! lines. The order is the passes' contract: the fold gives the local
-//! arrays' pass the constant offsets it reads.
+//! before any reading, in five stages: (1) panic-only setup dropped
+//! (`crate::panic_alloca`, #631) and every line through the gate
+//! (`crate::gate`, #509), a call of a function of the module taken
+//! (`crate::gate_call`); (2) and (3) each such call inlined
+//! (`crate::inline`, #766: each callee gated whole there), the inlined
+//! text numbered from the body's first line; (4) the gate again on the
+//! inlined text, in the module with the function's lines replaced by it,
+//! with no call taken; (5) loops with a constant trip count folded
+//! (`crate::trip_fold`, #540, #722), then the local arrays and copies
+//! rewritten (`crate::local`, #503) on the folded lines. The order is the
+//! passes' contract: the fold gives the local arrays' pass the constant
+//! offsets it reads.
 
 use crate::error::Error;
 use crate::parse::Reader;
@@ -12,7 +18,7 @@ use crate::parse::Reader;
 /// The function's lines after the passes.
 pub(crate) struct Prepared {
     /// Its text lines, the `define` line first: the folded text when a
-    /// loop was folded, else the gated lines.
+    /// loop was folded, else the gated (or inlined) lines.
     pub(crate) text: Vec<String>,
     /// Whether a loop was folded (`crate::memory`'s reload rule reads it).
     pub(crate) folded: bool,
@@ -25,7 +31,7 @@ pub(crate) struct Prepared {
 
 /// The lines of function `body` (its `define` line, at 0-based line
 /// `start` of module `ir`, to its `}`) after the passes; `Err` at the
-/// first line the gate refuses.
+/// first line the gate or the inliner refuses.
 pub(crate) fn prepare(
     r: &Reader,
     ir: &str,
@@ -33,14 +39,10 @@ pub(crate) fn prepare(
     body: &[&str],
 ) -> Result<Prepared, Error> {
     let target = r.target;
-    let clean = crate::panic_alloca::rewrite(body, &r.noreturn, target);
-    let gated: Vec<&str> = match &clean {
-        Some(ls) => ls.iter().map(String::as_str).collect(),
-        None => body.to_vec(),
-    };
-    crate::gate::function(ir, start + 1, &gated, target).map_err(|(n, e)| r.unsupported(n, e))?;
-    let head = gated[0];
-    let lines = gated[1..].iter().map(|l| l.to_string());
+    let refuse = |(n, e): (usize, String)| r.unsupported(n, e);
+    let gated = crate::inline::stages(ir, start, body, target, &r.noreturn).map_err(refuse)?;
+    let head = gated[0].as_str();
+    let lines = gated[1..].iter().cloned();
     let numbered: Vec<(usize, String)> = (start + 2..).zip(lines).collect();
     let folding = crate::trip_fold::of(&numbered, head, target);
     let (folded, fold_refusal) = match folding {
@@ -52,7 +54,7 @@ pub(crate) fn prepare(
         Some(f) => std::iter::once(head.to_string())
             .chain(f.iter().map(|(_, l)| l.clone()))
             .collect(),
-        None => gated.iter().map(|l| l.to_string()).collect(),
+        None => gated.clone(),
     };
     Ok(Prepared {
         text,

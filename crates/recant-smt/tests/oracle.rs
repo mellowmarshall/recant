@@ -4,7 +4,8 @@
 //! a message when they are absent. It mutates the kernels fixture's IR
 //! (rustc's) with a fixed seed (`oracle/plans.rs`: joins, splits, glue,
 //! re-spelled numbered names, single-token edits of the module lines the
-//! taken functions depend on and of four kernels' body lines), adds the
+//! taken functions depend on and of five kernels' body lines, one of them
+//! `chacha20::block` with its `call` lines, #766), adds the
 //! third review's probes and the other token near misses
 //! (`token_ir`), asks LLVM what each mutant means (`oracle/canon.rs`: a
 //! canonical projection per function both readers take) and both readers
@@ -430,6 +431,8 @@ fn agree_with(tools: &(PathBuf, PathBuf), text: &str, near: Vec<(String, String)
                 "13quarter_round",
                 "13initial_state",
                 "5crc328checksum",
+                // its two same-module calls, inlined by both readers (#766)
+                "8chacha205block",
             ]
             .iter()
             .any(|f| t.sym.contains(f))

@@ -259,6 +259,9 @@ enum GroupRule {
     General,
     WritableFn,
     Panic,
+    /// The group of a `call` the inliner replaces (#766): `{ nounwind }`
+    /// alone, and defined in the module.
+    Call,
 }
 
 fn effective_argmem_writable(toks: &[Token]) -> bool {
@@ -330,6 +333,16 @@ pub(crate) fn check(
                     }
                 }
             }
+            "call" => {
+                let cal = gs.next().unwrap_or_default();
+                if let Some(cg) = toks.iter().map(|t| t.0.as_str()).find(|s| group(s)) {
+                    group_jobs.push((
+                        cg.to_string(),
+                        format!("the attribute group `{cg}` of the call to `@{cal}`"),
+                        GroupRule::Call,
+                    ));
+                }
+            }
             "panic" => {
                 if let Some(cal) = gs.next() {
                     if !cal.starts_with("llvm.")
@@ -399,13 +412,28 @@ pub(crate) fn check(
         }
     }
     for (grp, gwhat, rule) in callee_group_jobs.into_iter().chain(group_jobs) {
-        if let Some(entries) = group_index.get(&symbol_key(&grp)) {
+        let entries = group_index.get(&symbol_key(&grp));
+        if matches!(rule, GroupRule::Call) && entries.is_none() {
+            return Err(format!(
+                "line {first}: {gwhat} has no definition in the module"
+            ));
+        }
+        if let Some(entries) = entries {
             let tbl = match rule {
                 GroupRule::Panic => &PANIC_TABLE[..],
-                GroupRule::General | GroupRule::WritableFn => table,
+                GroupRule::General | GroupRule::WritableFn | GroupRule::Call => table,
             };
             for &(aidx, al) in entries {
                 let toks = run_prod(aidx, al, "attributes", &gwhat, tbl)?;
+                let words: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
+                if matches!(rule, GroupRule::Call)
+                    && words.get(3..) != Some(&["{", "nounwind", "}"][..])
+                {
+                    return Err(format!(
+                        "line {}: {gwhat}: not `{{ nounwind }}` alone",
+                        aidx + 1
+                    ));
+                }
                 if matches!(rule, GroupRule::WritableFn) && !effective_argmem_writable(&toks) {
                     return Err(format!(
                         "line {}: {gwhat}: `memory` without `argmem: write` on a `writable` parameter",

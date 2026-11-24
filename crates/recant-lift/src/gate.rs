@@ -15,7 +15,7 @@
 //! The productions are the line shapes rustc writes in the real functions
 //! both readers take (#509's scan: 154 functions, 5,566 lines), one per
 //! instruction kind (`crate::gate_define`, `gate_int`, `gate_mem`,
-//! `gate_flow`); the module lines a function depends on have their own
+//! `gate_flow`, and `gate_call` for a call the inliner replaces, #766); the module lines a function depends on have their own
 //! (`crate::gate_module`). A function the local arrays' pass rewrites must
 //! also keep to #503's narrower shapes (`crate::gate_touched`). recant-smt
 //! has the same gate, written apart (`llvm_gate`). These modules use `std`
@@ -66,7 +66,7 @@ const NAMED: [&str; 7] = [
 pub(crate) type Production = (&'static str, bool, fn(&mut Cur) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 25] = [
+pub(crate) const PRODUCTIONS: [Production; 26] = [
     ("define", false, crate::gate_define::define),
     ("label", false, crate::gate_flow::label),
     ("end", false, crate::gate_flow::end),
@@ -88,6 +88,7 @@ pub(crate) const PRODUCTIONS: [Production; 25] = [
     ("assume", true, crate::gate_flow::assume),
     ("scope", true, crate::gate_flow::scope),
     ("panic", true, crate::gate_flow::panic),
+    ("call", true, crate::gate_call::call),
     ("br", true, crate::gate_flow::br),
     ("ret", true, crate::gate_flow::ret),
     ("unreachable", true, crate::gate_flow::unreachable),
@@ -358,13 +359,15 @@ pub(crate) fn no_shape(text: &str, toks: &[Tok], target: Target) -> String {
 /// `first`, 1-based: its `define` line, up to its `}`) in module `ir` of
 /// `target`: each line one production ([`gate`]), each local name at the
 /// type of its one definition (`crate::gate_names`, #566), then the module
-/// lines they depend on (`crate::gate_module::check`). `Err`: the line and
-/// why.
+/// lines they depend on (`crate::gate_module::check`); each `call` of a
+/// function of the module (`crate::gate_call`, #766) taken only when
+/// `calls`. `Err`: the line and why.
 pub(crate) fn function(
     ir: &str,
     first: usize,
     lines: &[&str],
     target: Target,
+    calls: bool,
 ) -> Result<(), (usize, String)> {
     let mut gated = Vec::with_capacity(lines.len());
     for (k, raw) in lines.iter().enumerate() {
@@ -373,6 +376,8 @@ pub(crate) fn function(
     }
     crate::gate_names::check(first, &gated)?;
     crate::gate_phi::check(first, &gated)?;
+    let module: Vec<&str> = ir.lines().collect();
+    crate::gate_call::check(&module, first, &gated, target, calls)?;
     crate::gate_module::check(ir, first, &gated, target)
 }
 

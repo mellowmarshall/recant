@@ -18,7 +18,8 @@
 //! The productions are the lines rustc writes in the real functions both
 //! readers take (#509's scan: 154 functions, 5,566 lines), one per
 //! instruction kind (`crate::llvm_gate_define`, `llvm_gate_int`,
-//! `llvm_gate_mem`, `llvm_gate_flow`); the module lines a function depends
+//! `llvm_gate_mem`, `llvm_gate_flow`, and `llvm_gate_call` for a call the
+//! inliner replaces, #766); the module lines a function depends
 //! on have their own (`crate::llvm_gate_module`); a function
 //! `crate::llvm_alloca` rewrites keeps to #503's narrower shapes too
 //! (`crate::llvm_gate_touched`). These modules use `std` alone (the
@@ -55,7 +56,7 @@ pub(crate) const EXPRESSIONS: [&str; 18] = [
 pub(crate) type Production = (&'static str, bool, fn(&[&str], Target) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 25] = [
+pub(crate) const PRODUCTIONS: [Production; 26] = [
     ("define", false, crate::llvm_gate_define::define),
     ("label", false, crate::llvm_gate_flow::label),
     ("end", false, crate::llvm_gate_flow::end),
@@ -77,6 +78,7 @@ pub(crate) const PRODUCTIONS: [Production; 25] = [
     ("assume", true, crate::llvm_gate_flow::assume),
     ("scope", true, crate::llvm_gate_flow::scope),
     ("panic", true, crate::llvm_gate_flow::panic),
+    ("call", true, crate::llvm_gate_call::call),
     ("br", true, crate::llvm_gate_flow::br),
     ("ret", true, crate::llvm_gate_flow::ret),
     ("unreachable", true, crate::llvm_gate_flow::unreachable),
@@ -292,13 +294,15 @@ pub(crate) fn shapeless(line: &str, names: &[&str], target: Target) -> String {
 /// `first`, 1-based: the `define` line, up to its `}`) in module `ir` of
 /// `target`: each line a production ([`gate`]), each local name at the
 /// type of its one definition (`crate::llvm_gate_names`, #566), then the
-/// module lines they depend on (`crate::llvm_gate_module::check`). `Err`:
-/// the line and why.
+/// module lines they depend on (`crate::llvm_gate_module::check`); a
+/// `call` of a function of the module (`crate::llvm_gate_call`, #766)
+/// taken only when `calls`. `Err`: the line and why.
 pub(crate) fn function(
     ir: &str,
     first: usize,
     lines: &[&str],
     target: Target,
+    calls: bool,
 ) -> Result<(), String> {
     let mut read = Vec::new();
     for (n, raw) in (first..).zip(lines) {
@@ -307,6 +311,8 @@ pub(crate) fn function(
     }
     crate::llvm_gate_names::check(first, &read)?;
     crate::llvm_gate_phi::check(first, &read)?;
+    let module: Vec<&str> = ir.lines().collect();
+    crate::llvm_gate_call::check(&module, first, &read, calls)?;
     crate::llvm_gate_module::check(ir, first, &read, target)
 }
 

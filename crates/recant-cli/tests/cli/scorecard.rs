@@ -140,8 +140,10 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
-    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 3,354 PISA-T
-    // steps, 52 of them memory: #784 branches directly on its resident
+    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 3,146 PISA-T
+    // steps, 52 of them memory: #787 counts its loop down to 0 (`rem =
+    // len - i`), so its exit tests a word for 0 (3,354 before; R-MIR's
+    // 1,960 split 1,782/12 before), #784 branches directly on its resident
     // loop variables (3,474 before), #777 hoists its polynomial out of the
     // loop and loads each byte straight into the CRC state (4,186 before;
     // 2,164 R-MIR steps, now 1,960), #773 pads its slice to 64 slots and masks
@@ -199,7 +201,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 1960 (1782/12/52/114/0) | 3354 (2854/26/52/422/0) | 0 |"),
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 1960 (1784/10/52/114/0) | 3146 (2856/24/52/214/0) | 0 |"),
         "{md}"
     );
     assert!(
@@ -217,7 +219,8 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("| `crc32::checksum` (cap 43) | `crc32_table` | faster CMOS program of the same function | 643 |"),
+        // #787's countdown: `M` 1.42-2.25x (0.97-1.36x before)
+        md.contains("| `crc32::checksum` (cap 43) | `crc32_table` | faster CMOS program of the same function | 643 | depends | 1.42-2.25x |"),
         "{md}"
     );
     assert!(

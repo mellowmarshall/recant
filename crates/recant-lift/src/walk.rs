@@ -42,6 +42,10 @@ pub enum Role {
     Carried,
     /// A loop's iteration counter (its entry assertion is `k == 0`).
     Counter,
+    /// An erased slice loop's countdown `rem = len - i` (#787,
+    /// `crate::inplace`): `len` before the loop, 1 less each pass, 0 when
+    /// the loop leaves.
+    Down,
     /// A branch condition that is not already an unchanged variable.
     Cond,
     /// The power of two `2^n` of a shift by a value `n`
@@ -161,6 +165,9 @@ pub struct Walk<'f> {
     pub(crate) preserve_inputs: bool,
     /// The input variables.
     pub(crate) inputs: HashSet<String>,
+    /// The slice loop to emit in the countdown form (#787,
+    /// `crate::inplace`): its counter phi and the slice's length parameter.
+    pub(crate) down: Option<(String, String)>,
 }
 
 /// `x op= e`.
@@ -229,6 +236,7 @@ impl<'f> Walk<'f> {
             ret_line: 0,
             preserve_inputs: false,
             inputs: inputs.iter().cloned().collect(),
+            down: None,
         }
     }
 

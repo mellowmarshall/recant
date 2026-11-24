@@ -35,6 +35,11 @@
 //!   `x`, a state variable, is `e'` (the exit test holds); each clean
 //!   temporary is 0 (the loop's check gives it back its 0 each pass); every
 //!   other state variable is an atom. `B` and `R` write nothing else.
+//! - The countdown loop `from i == 0 do rem -= 1; B loop R until rem == 0`
+//!   of a slice loop (#787, [`crate::lift_loop_down`]), `rem` `Known(len)`
+//!   on entry: after it, `i` (the counter phi's ancilla) is the length and
+//!   `rem` is 0 (the lemma, [`crate::lift_erase_loop::down_lemma`]); the
+//!   rest as above.
 //! - `if c then T else F fi c` in `C` forks: each path records `c` and the
 //!   writes so far of each variable `c` reads. In `E` an `if c` takes the
 //!   arm its path took at that record, and only when no variable `c` reads
@@ -59,12 +64,15 @@ const MAX_PATHS: usize = 64;
 const MAX_TERM: usize = 4096;
 
 /// An in-place loop the check met ([`crate::lift_loop`]): its counter, its
-/// state variables and its clean temporaries.
+/// state variables, its clean temporaries and, in the countdown form
+/// ([`crate::lift_loop_down`]), its countdown (the counter is then the
+/// counter phi's ancilla, a state variable).
 #[derive(Clone, Debug)]
 pub(crate) struct Seen {
     pub(crate) k: String,
     pub(crate) state: HashSet<String>,
     pub(crate) temps: Vec<String>,
+    pub(crate) down: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,7 +149,11 @@ pub(crate) fn check(
         }
         Form::Counter { end, trips, .. } => (ops::lit(*end), ops::lit(*trips)),
     };
-    let lemma = lift_erase_loop::lemma(&form)?;
+    let lemma = match (&seen.down, &form) {
+        (None, _) => lift_erase_loop::lemma(&form)?,
+        (Some(_), Form::SliceLen { .. }) => lift_erase_loop::down_lemma(1)?,
+        (Some(_), _) => return Err("a countdown loop is no slice loop".into()),
+    };
     st.lemmas.entry(lemma.query.clone()).or_insert(lemma);
     let vars = st.vars.clone();
     let ck = Ck {
@@ -391,12 +403,24 @@ impl Ck<'_> {
         if *a != ops::bin(BinOp::Eq, ops::var(&sn.k), ops::lit(0)) || !zero(&r.syms[&sn.k]) {
             return Err("the loop is not the one the check met, from a fresh counter".into());
         }
-        let x = match &c.kind {
-            ExprKind::Bin(BinOp::Eq, x, e) if **e == self.end => match &x.kind {
-                ExprKind::Var(x) if sn.state.contains(&x.text) => x.text.clone(),
-                _ => return Err("the loop's exit test reads no state variable".into()),
+        let (x, x_end) = match &sn.down {
+            Some(rem) => {
+                let len = term(r, &self.end).map(Sym::Known);
+                if r.syms.get(rem) != len.as_ref() {
+                    return Err("the countdown is not the slice's length on entry".into());
+                }
+                if *c != ops::bin(BinOp::Eq, ops::var(rem), ops::lit(0)) {
+                    return Err("the countdown loop's exit test is not `rem == 0`".into());
+                }
+                (rem.clone(), Some(ops::lit(0)))
+            }
+            None => match &c.kind {
+                ExprKind::Bin(BinOp::Eq, x, e) if **e == self.end => match &x.kind {
+                    ExprKind::Var(x) if sn.state.contains(&x.text) => (x.text.clone(), None),
+                    _ => return Err("the loop's exit test reads no state variable".into()),
+                },
+                _ => return Err("the loop's exit test is not its form's".into()),
             },
-            _ => return Err("the loop's exit test is not its form's".into()),
         };
         let mut ws = Vec::new();
         written(b, &mut ws);
@@ -406,7 +430,10 @@ impl Ck<'_> {
         if read.iter().any(|v| ws.contains(v)) {
             return Err("the loop writes its exit's bound".into());
         }
-        let x_end = term(r, &self.end).ok_or("the loop's exit bound is unknown")?;
+        let x_end = match x_end {
+            Some(z) => z,
+            None => term(r, &self.end).ok_or("the loop's exit bound is unknown")?,
+        };
         ws.sort();
         ws.dedup();
         for v in ws {

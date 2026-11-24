@@ -36,6 +36,9 @@
 //! counter phi, or `x ^= o [^ K]` for an atom `x` that an output holds
 //! (masked by `K`). Each erase statement is run on every path and must
 //! leave its variable 0; at the end every ancilla must be 0 on every path.
+//! A countdown loop (#787, `crate::inplace`) is `from i == 0 do rem -= 1;
+//! B loop R until rem == 0`: `i`, the counter phi, is the slice's length
+//! after it and `rem` is 0, so only `i -= len` erases.
 //!
 //! The lifter is untrusted: recant-smt's structural check
 //! (`lift_struct_erase`) checks `E` by its own rules, and the `lift-sim`
@@ -381,7 +384,7 @@ impl Eng<'_> {
         for v in &written {
             let new = match self.role(v)? {
                 _ if *v == k.text => Sym::Known(self.k_exit.clone()),
-                Role::Carried if *v == x.text => Sym::Known(x_exit.clone()),
+                Role::Carried | Role::Down if *v == x.text => Sym::Known(x_exit.clone()),
                 Role::Temp => Sym::Known(ops::lit(0)),
                 Role::Carried => Sym::Atom,
                 _ => return None,

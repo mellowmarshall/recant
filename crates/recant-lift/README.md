@@ -623,6 +623,7 @@ change no input, so the lifter walks again with the inputs kept when its
 first walk updated one in place (charged once more); on any failure it
 keeps the first walk's `inv(C)`, so every other program is unchanged.
 `crc32::checksum` and `suite::checksum::crc32c_word` are erased.
+An erased slice loop then takes the countdown form (#787, below).
 
 **The consuming contract (#263).** A bijection made of updates in place
 (the walk makes no ancilla, and the 32-bit result words are a permutation
@@ -1764,3 +1765,28 @@ input.
   43,648 PISA-T steps. Against the whole `pid` row (3,079 retired,
   an upper bound on the entry's own `N_CMOS`) PISA-T is Tier B. The
   scorecard lists 4 whole entries (crc32, sha256, chacha20, pid).
+
+## Count an erased slice loop down (#787)
+
+An erased slice loop (`Form::SliceLen`, the closed-form erase above)
+drops its counter `k`. The lifter walks the function once more (charged
+once more) in the countdown form, and keeps it only if it is erased too:
+
+```text
+rem ^= len;
+from i == 0 do rem -= 1; U loop skip until rem == 0
+```
+
+- `i` is the counter phi's ancilla: 0 on entry, the passes done by the
+  back edge. `rem` (`Role::Down`) is `len - i` at the top, stated
+  `Holds::Left(len)`; the header's counter is `i`, and no variable is
+  stated `Count`.
+- The exit tests a word for 0, so the backend branches on `rem` itself
+  (no compare). `rem` leaves the loop 0, so the erase needs only
+  `i -= len`.
+- Only an erased slice loop changes. A slice loop that is not erased
+  and every words-only loop (`ops_loops`, `qr_rounds_a`, `gcd`) keep
+  `k`: `energy.lock` and the stored gcd trace do not change.
+- `crc32::checksum` at cap 43: 3,354 → 3,146 PISA-T (control
+  422 → 214); R-MIR stays 1,960 (1,782/12 → 1,784/10). `M` against
+  `crc32_table` at η 0.9836 goes from 0.97-1.36x to 1.42-2.25x.

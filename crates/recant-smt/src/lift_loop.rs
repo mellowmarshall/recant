@@ -47,6 +47,10 @@
 //! only. The body writes only the state variables (each holds its phi by
 //! both edges), the counter, and `t` and `b`, each 0 again by the end of
 //! the body (so 0 at the top by both edges).
+//!
+//! An erased slice loop in the countdown form (#787, `rem ^= len` before
+//! `from i == 0 do rem -= 1; …`) has no fresh counter: its entry, first
+//! statement, exit test and `Left` are [`crate::lift_loop_down`]'s.
 
 use crate::lift_loop_crc::Temps;
 use crate::lift_marks;
@@ -122,6 +126,8 @@ impl St<'_> {
             (true, false) => (f, false),
             _ => return Err(err("it has no exit")),
         };
+        // the countdown form's `rem ^= len` (`crate::lift_loop_down`)
+        let down = self.down_pre(p, b, stmts, at)?;
         // the body's clean temporaries (`lift_loop_crc::Temps`): `kp ^= k`
         // (a literal) on a fresh ancilla right before the loop hoists `k`
         let mut temps = Temps::default();
@@ -153,13 +159,21 @@ impl St<'_> {
             return Err(err("the statement is not a loop"));
         };
         let k = counter(a);
-        if *a != ops::bin(BinOp::Eq, ops::var(&k), ops::lit(0)) || !self.fresh_ancilla(p, &k) {
-            return Err(err(
-                "the entry assertion is not `k == 0` of a fresh counter",
-            ));
-        }
-        if body.first() != Some(&recant_lift::walk::update(UpdateOp::Add, &k, ops::lit(1))) {
-            return Err(err("the counter does not step by 1 first"));
+        match &down {
+            Some(d) => self.down_entry(d, a, body, r).map_err(|e| err(&e))?,
+            None if *a != ops::bin(BinOp::Eq, ops::var(&k), ops::lit(0))
+                || !self.fresh_ancilla(p, &k) =>
+            {
+                return Err(err(
+                    "the entry assertion is not `k == 0` of a fresh counter",
+                ));
+            }
+            None if body.first()
+                != Some(&recant_lift::walk::update(UpdateOp::Add, &k, ops::lit(1))) =>
+            {
+                return Err(err("the counter does not step by 1 first"));
+            }
+            None => {}
         }
         // `kp` given back its 0 right after the loop
         if let Some((kp, kl)) = &temps.kp {
@@ -183,7 +197,8 @@ impl St<'_> {
         if temps.kp.as_ref().is_some_and(|(kp, _)| state.contains(kp)) {
             return Err(err("`kp` is a state variable"));
         }
-        let h = self.header(p, (label, None), &k, temps.kp.as_ref())?;
+        let left = down.as_ref().map(|d| (d.rem.as_str(), d.len.as_str()));
+        let h = self.header(p, (label, None), &k, (temps.kp.as_ref(), left))?;
         p.written.insert(k.clone());
         // the variables the body may still update: a rotated one is not
         let mut open = state.clone();
@@ -235,9 +250,14 @@ impl St<'_> {
             return Err(err("the body has statements left over"));
         }
         // the exit test, on the state before the rotations
-        let cond = self.read(p, c)?;
-        if *until != if on { cond.clone() } else { ops::not(cond) } {
-            return Err(err("the exit test is not the branch's condition"));
+        match &down {
+            Some(d) => self.down_exit(d, until).map_err(|e| err(&e))?,
+            None => {
+                let cond = self.read(p, c)?;
+                if *until != if on { cond.clone() } else { ops::not(cond) } {
+                    return Err(err("the exit test is not the branch's condition"));
+                }
+            }
         }
         // by the back edge, the rotations have run (`r`)
         let exit_cur = p.cur.clone();
@@ -262,11 +282,15 @@ impl St<'_> {
             k: k.clone(),
             state: state.clone(),
             temps: temps.zero_temps(),
+            down: down.as_ref().map(|d| d.rem.clone()),
         });
         for v in &state {
             p.held.insert(v.clone(), p.cur[v].clone());
         }
-        p.held.remove(&k);
+        // (a countdown's counter is a state variable: it keeps its value)
+        if down.is_none() {
+            p.held.remove(&k);
+        }
         Ok(exit)
     }
 
@@ -291,7 +315,7 @@ impl St<'_> {
                 "`%{head}` iteration {j}: not the mark on a fresh counter"
             ));
         }
-        self.header(p, (head, Some(j)), &k, None)?;
+        self.header(p, (head, Some(j)), &k, (None, None))?;
         p.written.insert(k.clone());
         p.held.remove(&k);
         self.once(lift_marks::mark())
@@ -336,13 +360,14 @@ impl St<'_> {
     /// The stated header of the loop at block `b` with counter `k`: true
     /// at the top on `p` (and so by the back edge, the body writing only
     /// the state and the counter). A constant word is stated only at the
-    /// variable `hoisted` set before the loop, as its word.
+    /// variable `hoisted` set before the loop, as its word; a countdown
+    /// only at the countdown variable of `left`, as its length.
     fn header(
         &mut self,
         p: &Path,
         (label, iteration): (&str, Option<usize>),
         k: &str,
-        hoisted: Option<&(String, u32)>,
+        (hoisted, left): Stated<'_>,
     ) -> Result<usize, String> {
         let at = self.vars.iter().position(|v| *v == k);
         let hs: Vec<usize> = (0..self.l.headers.len())
@@ -366,18 +391,27 @@ impl St<'_> {
         let inputs = self.l.inputs.len();
         for (i, (x, v)) in h.holds.iter().zip(&self.vars).enumerate() {
             let ok = match x {
-                Holds::Count => i == at,
+                Holds::Count => i == at && left.is_none(),
                 // (the counter is fresh: it holds no value)
                 Holds::Value(n) => p.held.get(*v) == Some(n),
                 Holds::Zero => i != at && i >= inputs && !p.written.contains(*v),
                 Holds::Any => i != at,
                 Holds::Const(c) => hoisted.is_some_and(|(kp, kl)| kp == *v && kl == c),
+                Holds::Left(n) => left == Some((*v, n.as_str())),
             };
             if !ok {
                 return Err(format!(
                     "loop `%{label}`: the relation states `{v}` as {x:?}"
                 ));
             }
+        }
+        // a countdown is stated, at its variable
+        if let Some((rem, len)) = left
+            && !h.holds.contains(&Holds::Left(len.to_string()))
+        {
+            return Err(format!(
+                "loop `%{label}`: the relation does not state the countdown `{rem}`"
+            ));
         }
         self.met.push(j);
         Ok(j)
@@ -541,6 +575,10 @@ impl St<'_> {
         Ok(None)
     }
 }
+
+/// What a header may state beyond the path: a hoisted constant (its
+/// variable and word) and a countdown (its variable and length).
+type Stated<'a> = (Option<&'a (String, u32)>, Option<(&'a str, &'a str)>);
 
 /// The variable `k` of an entry assertion `k == …` (else none).
 fn counter(a: &Expr) -> String {

@@ -5428,3 +5428,36 @@ runs; the flow lemma with park flags (#386) takes `c` live.
   certificates; near misses of the lemma are refuted: no flag premise,
   the stop one word on, and the wrong BR. A memory module whose pairs
   are all on `Layout::cond` carries no parked stop lemma.
+
+## The countdown of an erased slice loop (#787)
+
+The lifter emits an erased slice loop as `rem ^= len; from i == 0 do
+rem -= 1; U loop R until rem == 0` (recant-lift's README, #787).
+
+- **`lift_loop_down`** (trusted, dispatched from `lift_loop`): the block
+  must be a slice loop by the checker's own reading
+  (`lift_load_loop::counter`); a non-literal `x ^= e` before a loop that
+  is not one is refused. `rem` is a fresh ancilla, set by exactly
+  `rem ^= len` (the read of `%len`); the entry assertion is exactly
+  `i == 0` for the ancilla that holds `%i` on the path; the body starts
+  with exactly `rem -= 1`, and nothing else in the body or `R` writes
+  `rem`; the exit test is exactly `rem == 0`. The header must state
+  `Left(len)` at `rem` only, and no `Count`.
+- **The lemma** (`lift_erase_loop::down_lemma`): on free words,
+  `rem = len - i` is kept by a pass, and `rem - 1 == 0` holds exactly
+  when `i + 1 == len`. So the loop leaves when LLVM does, `rem` 0 and
+  `i` the length. It is also the erase's exit lemma
+  (`lift_struct_erase`, `Seen::down`): `rem` must be `Known(len)` on
+  entry; after the loop `i` is `len` and `rem` is 0.
+- **`lift-sim`** (`sim_lift_relation`): `counted` takes a header with
+  `Count` at its counter, or with no `Count`, a `Value` at its counter
+  and one `Left` elsewhere. `Left(len)` is the word `len - i`, `i` the
+  counter's word: assumed at the top, claimed at every arrival. The
+  checker's own count of the passes is kept as before.
+- **Tests** (`tests/certs/lift_loop_down.rs`): refused by name,
+  `rem ^= len + 1`, `rem -= 2`, `until rem == 1`, `from rem == 0`,
+  `rem` written again, `Left` at another variable, of another value or
+  not stated, `Count` at the counter. Z3 proves the lemma and `lift-sim`, refutes
+  the lemma stepping by 2 and `lift-sim` on the first three mutants;
+  the fourth has no loop top. A slice loop that is not erased and the
+  words-only loops keep `k`. `certs.lock` does not change.

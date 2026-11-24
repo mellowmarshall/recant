@@ -13,7 +13,8 @@
 //! arms of a branch meet, a variable that holds the same value on both
 //! keeps it; any other variable the arms wrote holds a word that depends
 //! on the arm ([`Holds::Any`]). A variable set to a constant word before
-//! a loop and unchanged through it holds [`Holds::Const`]. The branches
+//! a loop and unchanged through it holds [`Holds::Const`]; an erased slice
+//! loop's countdown holds [`Holds::Left`] (#787). The branches
 //! the path took to reach a loop are its facts. At each loop, and at each
 //! unrolled iteration's mark (`crate::unroll`), the walk records the path;
 //! once the store is known, each record becomes a [`Header`].
@@ -34,6 +35,10 @@ pub enum Holds {
     /// A 32-bit constant word set before the loop and left unchanged
     /// through it (a hoisted CRC polynomial, `crate::inplace`).
     Const(u32),
+    /// An erased slice loop's countdown (#787, `crate::inplace`): this
+    /// LLVM value (the slice's length parameter) less the word of the
+    /// loop's counter (its counter phi `%i`), `len - i`.
+    Left(String),
     /// A word that is no single LLVM value here (it depends on the arm of a
     /// branch the path passed, or it is a finished loop's counter); the
     /// loop does not read it.
@@ -52,7 +57,9 @@ pub struct Header {
     /// checker's copy `iteration` of `block` in its own unrolling.
     pub iteration: Option<usize>,
     /// The store index of the loop's counter: its entry assertion is
-    /// `counter == 0`, and no other loop has this counter.
+    /// `counter == 0`, and no other loop has this counter. A countdown
+    /// loop's counter is its counter phi's ancilla (#787): the header
+    /// states it as the phi, and no variable as `Count`.
     pub counter: usize,
     /// What each store variable holds, in store order.
     pub holds: Vec<Holds>,
@@ -161,6 +168,9 @@ pub(crate) struct Top {
     pub(crate) iteration: Option<usize>,
     /// The loop's counter variable.
     pub(crate) counter: String,
+    /// A countdown loop's (#787): its countdown variable and the slice's
+    /// length parameter.
+    pub(crate) left: Option<(String, String)>,
     /// The path at the loop's top.
     pub(crate) path: Path,
 }
@@ -168,17 +178,14 @@ pub(crate) struct Top {
 impl Top {
     /// The header of this top over the store `vars` (in store order).
     pub(crate) fn header(&self, vars: &[&str]) -> Header {
+        // a countdown loop's counter is its phi's ancilla: no `Count`
         let holds = vars
             .iter()
-            .map(
-                |v| match (self.path.holds.get(*v), self.path.consts.get(*v)) {
-                    _ if *v == self.counter => Holds::Count,
-                    (Some(value), _) => Holds::Value(value.clone()),
-                    (None, Some(k)) => Holds::Const(*k),
-                    (None, None) if self.path.any.contains(*v) => Holds::Any,
-                    (None, None) => Holds::Zero,
-                },
-            )
+            .map(|v| match &self.left {
+                Some((rem, len)) if v == rem => Holds::Left(len.clone()),
+                None if *v == self.counter => Holds::Count,
+                _ => self.held(v),
+            })
             .collect();
         Header {
             block: self.block.clone(),
@@ -186,6 +193,16 @@ impl Top {
             counter: vars.iter().position(|v| *v == self.counter).unwrap_or(0),
             holds,
             facts: self.path.facts.clone(),
+        }
+    }
+
+    /// What the path holds in variable `v`.
+    fn held(&self, v: &str) -> Holds {
+        match (self.path.holds.get(v), self.path.consts.get(v)) {
+            (Some(value), _) => Holds::Value(value.clone()),
+            (None, Some(k)) => Holds::Const(*k),
+            (None, None) if self.path.any.contains(v) => Holds::Any,
+            (None, None) => Holds::Zero,
         }
     }
 }

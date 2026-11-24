@@ -367,11 +367,11 @@ fn near_misses_of_the_hoisted_polynomial_are_refused() {
     });
     m.headers[0].holds[at] = Holds::Zero;
     refused("kp in the body", &m, "no load statement");
-    // `kp` the counter, a state variable, or the control bit's `t`
-    let k = var_named(&l, "_k_bb8");
+    // `kp` the countdown (#787), a state variable, or the control bit's `t`
+    let rem = var_named(&l, "_rem_bb8");
     let mut m = l.clone();
-    rename(&mut m.program.procs[0].body, &kp, &k);
-    refused("kp the counter", &m, "of a fresh counter");
+    rename(&mut m.program.procs[0].body, &kp, &rem);
+    refused("kp the countdown", &m, "the statement is not a loop");
     let x = var_named(&l, "init_sroa");
     let mut m = l.clone();
     rename(&mut m.program.procs[0].body, &kp, &x);
@@ -435,7 +435,7 @@ fn near_misses_of_the_hoisted_polynomial_are_refused() {
 
 /// `checksum` with a second loop after its CRC loop: `%acc` counts up from
 /// the CRC's result once per byte, and the function returns it.
-fn two_loops() -> String {
+pub(crate) fn two_loops() -> String {
     let def = KERNELS
         .find(&format!("@{}(", sym(KERNELS, CHECKSUM)))
         .expect("define");

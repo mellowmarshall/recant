@@ -5340,7 +5340,8 @@ the lifter's, besides its bytes, width, base, words and shadow.
 - **Certificates** (`tests/certs/slices_pad.rs`, Z3): the padded
   `crc32::checksum` at cap 43 (64 slots, 0 guard stubs) proves
   `lift-mem`, `lift-sim`, every `lift-struct` lemma, `lift-trips` and
-  the four backend certificates; a narrowed mask (`& 31`) is refused by
+  both backend simulation certificates (`backend` and `backend-back`
+  refuse the loop); a narrowed mask (`& 31`) is refused by
   `lift-struct` and refuted by `lift-sim`, a widened one (`& 127`) is
   refused and keeps the guards, and a cleared `slice` flag is refused
   by `lift-mem`.

@@ -13,7 +13,8 @@
 //! padded `crc32::checksum` through every lift certificate, `lift-trips`
 //! and both backend simulation certificates (its loop is past the
 //! unrolling `backend` and `backend-back` encodings), refutes the
-//! narrowed mask, and proves the `adler32` and cap-1 lifts.
+//! narrowed mask, and proves the `adler32` and cap-1 lifts (`crc32_rv32`
+//! refutes an out-of-bounds read at index 43 inside the 64 padded slots).
 
 use crate::crc32_rv32::{CAP, SLOTS, both, rv32_ir};
 use crate::slices::both_with;

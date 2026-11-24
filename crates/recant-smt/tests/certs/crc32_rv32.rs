@@ -80,7 +80,7 @@ pub(crate) fn rv32_ir() -> &'static str {
     })
 }
 
-pub(crate) fn sym(ir: &str) -> String {
+fn sym(ir: &str) -> String {
     llvm_ir::defines(ir)
         .into_iter()
         .find(|s| crate::support::demangled(s) == PATH)
@@ -120,7 +120,7 @@ fn kind(o: &Outcome) -> &'static str {
 
 /// `checksum` with its loop exit compared against 44 (one past [`CAP`])
 /// instead of the slice length `%data.1`.
-pub(crate) fn past_capacity_ir(ir: &str) -> String {
+fn past_capacity_ir(ir: &str) -> String {
     edit(ir, "icmp eq i32 %_24.i, %data.1", |line| {
         line.replace("%data.1", "44")
     })
@@ -280,11 +280,11 @@ fn crc32_checksum_rv32im_at_cap_43_is_certified_and_a_wrong_final_xor_refuted() 
     assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
 
     // Near miss: the loop exit one past the capacity reads byte 43 of a
-    // 43-byte slice. The lifter refuses to lift it in place (its exit is no
-    // slice-length counter) and unrolls it instead, where Z3 refutes the
-    // slice load bound lemma; against an in-place lift, `lift-struct`
-    // refuses the load by name ("no counter of a slice loop") and Z3 refutes
-    // `lift-sim`.
+    // 43-byte slice (still inside its 64 padded slots). The lifter refuses
+    // to lift it in place (its exit is no slice-length counter) and unrolls
+    // it instead, where Z3 refutes the slice load bound lemma; against an
+    // in-place lift, `lift-struct` refuses the load by name ("no counter of
+    // a slice loop") and Z3 refutes `lift-sim`.
     let past = past_capacity_ir(ir);
     let s = sym(ir);
     let pf = llvm_ir::read_with(&past, &s, &[("data.0", CAP)]).expect("checker reads");

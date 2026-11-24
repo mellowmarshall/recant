@@ -127,6 +127,10 @@ for `x -= y * z`, `XOR`/`XORI`, `ANDX`/`ORX`/`SLLX`/`SRLX`/`SLTUX` for
 literal amount. Sums, differences and exclusive-ors are split into their
 parts with no temporary, and so is `x ^= a | b` when no bit can be 1 in
 both `a` and `b` (`a | b = a ^ b`; a rotation idiom or a byte swap, #751).
+An AND-NOT `x ^= a & (y ^ u32::MAX)` is `XOR x, a; ANDX x, a, y`
+(`a & !y = a ^ (a & y)`), with no temporary for `!y`, and
+`(u ^ u32::MAX) & (y ^ u32::MAX)` is `u32::MAX ^ u ^ y ^ (u & y)`
+(SHA-256's `Ch`, #760).
 `!a` is `a <ᵤ 1` (`SLTUX` with a temporary 1),
 `a == b` is `!(a ^ b)`, `!!a` and `!(a == b)` are `0 <ᵤ u` (`SLTUX` from
 r0). A rotation by a variable amount is the per-bit sequence of

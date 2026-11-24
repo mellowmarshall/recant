@@ -10,7 +10,11 @@
 //! exclusive or is a constant and a set of terms; `&`, `|` and `*` are
 //! commutative (their operands are sorted) with their `0`, `1` and `u32::MAX`
 //! identities (and `1 & b = b`, `(1 ^ b) & c = !b & c`, `!(1 ^ b) & c = b & c`
-//! for 0/1 terms); `a | b` is `a ^ b` when no bit can be 1 in both
+//! for 0/1 terms); `a & (u32::MAX ^ y)` is `a ^ (a & y)` and
+//! `(u32::MAX ^ x) & (u32::MAX ^ y)` is `u32::MAX ^ x ^ y ^ (x & y)` when
+//! `a`, `x` and `y` are leaves (AND-NOT, #760; [`term_range`] keeps
+//! `u ^ (u & v) <=ᵤ u`, and `k ^ (k & v) <=ᵤ k` as its instance `u = k`);
+//! `a | b` is `a ^ b` when no bit can be 1 in both
 //! (`crate::backend_terms_bits::possible_bits`, #751); `a == b` is
 //! `!(a ^ b)`; `a <ᵤ b` is `(!a) & b` when `term_max(b) <= 1` and `0 <ᵤ x`
 //! is `!!x`; `not` strips zero-preserving
@@ -173,6 +177,16 @@ pub fn not(a: &T) -> T {
     }
 }
 
+/// A constant or an atom, under `!` and shifts only: the operands the
+/// AND-NOT rewrite of [`bin`] takes (#760).
+fn is_leaf(t: &T) -> bool {
+    match t {
+        T::Const(_) | T::Atom(_) => true,
+        T::Not(p) | T::Shift(_, p, _) => is_leaf(p),
+        T::Sum(..) | T::Xor(..) | T::Bin(..) | T::Rot(..) => false,
+    }
+}
+
 /// `a op b`.
 pub fn bin(op: BinOp, a: &T, b: &T) -> T {
     match op {
@@ -286,6 +300,26 @@ pub fn bin(op: BinOp, a: &T, b: &T) -> T {
                 && let Some(nb) = norm_bool_and(b)
             {
                 return bin(BinOp::And, a, &nb);
+            }
+            // AND-NOT (#760): `a & (u32::MAX ^ y) = a ^ (a & y)`, and
+            // `(MAX ^ x) & (MAX ^ y) = MAX ^ x ^ y ^ (x & y)`, only over
+            // leaves ([`is_leaf`]): a rewritten result is an exclusive or,
+            // never a leaf, so a chain of AND-NOTs rewrites once and its
+            // term stays linear in the chain.
+            let strip_not = |t: &T| match t {
+                T::Xor(u32::MAX, vs) if !vs.is_empty() => Some(xor(t, &T::Const(u32::MAX))),
+                _ => None,
+            };
+            match (strip_not(a), strip_not(b)) {
+                (Some(ya), Some(yb)) if is_leaf(&ya) && is_leaf(&yb) => {
+                    return xor(
+                        &T::Const(u32::MAX),
+                        &xor(&ya, &xor(&yb, &bin(BinOp::And, &ya, &yb))),
+                    );
+                }
+                (Some(ya), None) if is_leaf(b) => return xor(b, &bin(BinOp::And, &ya, b)),
+                (None, Some(yb)) if is_leaf(a) => return xor(a, &bin(BinOp::And, a, &yb)),
+                _ => {}
             }
         }
         _ => {}
@@ -428,11 +462,28 @@ pub fn term_range(t: &T) -> (u32, u32) {
                 (0, u32::MAX)
             }
         }
-        T::Xor(k, ts) => (
-            0,
-            ts.iter()
-                .fold(bit_mask(*k), |acc, x| acc | bit_mask(term_max(x))),
-        ),
+        T::Xor(k, ts) => {
+            let mut hi = ts
+                .iter()
+                .fold(bit_mask(*k), |acc, x| acc | bit_mask(term_max(x)));
+            // the AND-NOT shapes of `bin` (#760): `u ^ (u & v) <=ᵤ u`, and
+            // its instance `u = k`, `k ^ (k & v) <=ᵤ k` (both the Z3 lemma
+            // `x ^ (x & y) <=ᵤ x`, `backend_andn`)
+            let and_of = |t: &T, u: &T| matches!(t, T::Bin(4, p, q) if **p == *u || **q == *u);
+            match (*k, ts.as_slice()) {
+                (0, [u, v]) => {
+                    if and_of(v, u) {
+                        hi = hi.min(term_max(u));
+                    }
+                    if and_of(u, v) {
+                        hi = hi.min(term_max(v));
+                    }
+                }
+                (_, [t]) if *k != 0 && and_of(t, &T::Const(*k)) => hi = hi.min(*k),
+                _ => {}
+            }
+            (0, hi)
+        }
         T::Sum(k, ts) => {
             let (mut pmin, mut pmax) = (0i128, 0i128);
             let (mut nmin, mut nmax) = (0i128, 0i128);

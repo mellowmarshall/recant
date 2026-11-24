@@ -139,7 +139,7 @@ fn a_forged_split_of_an_overlapping_or_is_refused() {
     backend_struct::check(&checked(&module(ROTATE)), &rot).expect("the split itself");
 }
 
-fn struct_ok(label: &str, l: &recant_lift::Lifted) -> Compiled {
+pub(crate) fn struct_ok(label: &str, l: &recant_lift::Lifted) -> Compiled {
     if let Some(w) = &l.memory {
         let c = wf::check(&w.module).expect("wrapped checked");
         let p = compile_mem(&c, w.msize()).unwrap_or_else(|e| panic!("{label}: {e}"));
@@ -154,7 +154,7 @@ fn struct_ok(label: &str, l: &recant_lift::Lifted) -> Compiled {
 }
 
 /// FIPS 180-4's `"abc"` block, as big-endian words.
-fn abc_words() -> [u32; 16] {
+pub(crate) fn abc_words() -> [u32; 16] {
     let mut block = [0u8; 64];
     block[..3].copy_from_slice(b"abc");
     block[3] = 0x80;
@@ -162,7 +162,7 @@ fn abc_words() -> [u32; 16] {
     core::array::from_fn(|i| u32::from_be_bytes(block[4 * i..][..4].try_into().expect("4")))
 }
 
-fn run_both(p: &Compiled, start: &[u32], end: &[u32], label: &str) {
+pub(crate) fn run_both(p: &Compiled, start: &[u32], end: &[u32], label: &str) {
     for (from, to, dir) in [
         (start, end, EmuDir::Forward),
         (end, start, EmuDir::Backward),
@@ -227,7 +227,7 @@ fn real_kernels_pass_the_structural_check_and_run_like_native() {
 }
 
 /// The claim over the 32-bit words `vars` (a counterexample's inputs).
-fn lemma(name: &str, vars: &[&str], claim: &str) -> Certificate {
+pub(crate) fn lemma(name: &str, vars: &[&str], claim: &str) -> Certificate {
     let decls = bv(vars);
     Certificate {
         claim: Claim::Rule,

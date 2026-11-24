@@ -21,6 +21,8 @@
 //! | `x ^= y`, `x ^= k` | `xor`; `xori` (k < 2^16), else `xorhi` (k >> 16) then `xori` (k & 0xffff) |
 //! | `x ^= a ^ b` | the two parts in turn |
 //! | `x ^= y & z`, `y \| z`, `y < z` | `andx`, `orx`, `sltux` |
+//! | `x ^= a & (y ^ u32::MAX)` (`patterns::match_andn`) | `xor x, a; andx x, a, y` (`a ^ (a & y)`, #760) |
+//! | `x ^= (u ^ u32::MAX) & (y ^ u32::MAX)` | `xor x, u; xorhi`/`xori` (`u32::MAX`); `xor x, y; andx x, u, y` |
 //! | `x ^= a \| b` (no bit can be 1 in both, `patterns::disjoint_or`) | as `x ^= a ^ b`: the two parts in turn |
 //! | `x ^= y << k`, `y >> k` | `sllx`, `srlx` (k < 32; nothing for k ≥ 32) |
 //! | `x ^= !y` | `not` (y <ᵤ 1, with a temporary w) |
@@ -77,8 +79,9 @@ use crate::op::{Op, inverse};
 use crate::regs::{Home, Layout};
 use crate::spill::V;
 use patterns::{
-    BoolAndLt, disjoint_or, imm, is_bool, is_neg_bool, match_bool_and_lt, match_bool_mul,
-    match_const_offset, match_eq_zero, match_select, strip_xor_zero, unwrap_bool_cond,
+    Andn, BoolAndLt, disjoint_or, imm, is_bool, is_neg_bool, match_andn, match_bool_and_lt,
+    match_bool_mul, match_const_offset, match_eq_zero, match_select, strip_xor_zero,
+    unwrap_bool_cond,
 };
 use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
 
@@ -441,7 +444,19 @@ impl<'a> Sel<'a> {
                         |s, t| s.with1(bool_s, |s, rb| s.push(Op::Sltux(d, t, rb))),
                     );
                 }
-                None => self.with2(a, b, |s, ra, rb| s.push(Op::Andx(d, ra, rb))),
+                None => match match_andn(a, b) {
+                    Some(Andn::One(other, y)) => self.with2(other, y, |s, ra, ry| {
+                        s.push(Op::Xor(d, ra));
+                        s.push(Op::Andx(d, ra, ry));
+                    }),
+                    Some(Andn::Both(x, y)) => self.with2(x, y, |s, rx, ry| {
+                        s.push(Op::Xor(d, rx));
+                        s.xor_lit(d, u32::MAX);
+                        s.push(Op::Xor(d, ry));
+                        s.push(Op::Andx(d, rx, ry));
+                    }),
+                    None => self.with2(a, b, |s, ra, rb| s.push(Op::Andx(d, ra, rb))),
+                },
             },
             Expr::Bin(BinOp::Or, a, b) if disjoint_or(a, b) => {
                 self.xor_into(d, a);

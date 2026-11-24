@@ -230,3 +230,55 @@ pub(super) fn disjoint_or(a: &Expr, b: &Expr) -> bool {
     let (pa, pb) = (possible_bits(a), possible_bits(b));
     pa != u32::MAX && pb != u32::MAX && (pa & pb) == 0
 }
+
+/// Expression whose `backend_terms` normal form is always Atom / Shift / Not
+/// (never Const, Sum, or Xor).
+fn plain(e: &Expr) -> bool {
+    match strip_xor_zero(e) {
+        Expr::Val(_) => true,
+        Expr::Shift(_, p, 1..=31) | Expr::Not(p) => plain(p),
+        _ => false,
+    }
+}
+
+/// Match `y ^ u32::MAX` / `u32::MAX ^ y` (under `0 ^` wrappers) with
+/// [`plain`] `y`, whose term is `T::Xor(u32::MAX, [y])`: returns `y`.
+fn match_not_mask(e: &Expr) -> Option<&Expr> {
+    let Expr::Bin(BinOp::Xor, p, q) = strip_xor_zero(e) else {
+        return None;
+    };
+    let other = match (strip_xor_zero(p), strip_xor_zero(q)) {
+        (Expr::Lit(u32::MAX), _) => q,
+        (_, Expr::Lit(u32::MAX)) => p,
+        _ => return None,
+    };
+    let y = strip_xor_zero(other);
+    plain(y).then_some(y)
+}
+
+/// Lowering form of an AND-NOT `&` (#760), the same identities
+/// `recant_smt::backend_terms::bin(And)` writes.
+pub(super) enum Andn<'a> {
+    /// `a & (y ^ u32::MAX)`: `a ^ (a & y)`, as `(a, y)`.
+    One(&'a Expr, &'a Expr),
+    /// `(x ^ u32::MAX) & (y ^ u32::MAX)`: `u32::MAX ^ x ^ y ^ (x & y)`.
+    Both(&'a Expr, &'a Expr),
+}
+
+/// Match `a & b` (either order) as an AND-NOT ([`Andn`]): the NOT's
+/// operand is [`plain`], and so is a lone NOT's other side, or a literal.
+/// These are the leaves (`backend_terms::is_leaf`) over which
+/// `backend_terms::bin(And)` writes the same identities. The literals `0`
+/// and `u32::MAX` are left to `ANDX` for code size only: both sides of
+/// the check build the term by the same `bin`.
+pub(super) fn match_andn<'a>(a: &'a Expr, b: &'a Expr) -> Option<Andn<'a>> {
+    let lone = |o: &Expr| {
+        plain(o) || matches!(strip_xor_zero(o), Expr::Lit(k) if *k != 0 && *k != u32::MAX)
+    };
+    match (match_not_mask(a), match_not_mask(b)) {
+        (Some(x), Some(y)) => Some(Andn::Both(x, y)),
+        (Some(y), None) if lone(b) => Some(Andn::One(b, y)),
+        (None, Some(y)) if lone(a) => Some(Andn::One(a, y)),
+        _ => None,
+    }
+}

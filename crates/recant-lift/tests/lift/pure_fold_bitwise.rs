@@ -166,6 +166,21 @@ fn narrow_xor_with_in_place_form_does_not_fold_at_29_inputs() {
     }
 }
 
+/// [`maj_ir`] with `%c` shifted (`%cs = lshr i32 %c, 1`): 10 AST nodes,
+/// depth 3, bitwise-only, one live use in `add`, so only the 9-node cap
+/// rejects `%maj10`.
+fn maj10_ir(inputs: usize) -> String {
+    let p = pad(inputs - 4);
+    format!(
+        "{DL}\ndefine noundef i32 @maj10(i32 noundef %a, i32 noundef %b, \
+         i32 noundef %c, i32 noundef %d{p}) unnamed_addr {{\nstart:\n  \
+         %cs = lshr i32 %c, 1\n  %x = xor i32 %a, %b\n  \
+         %t1 = and i32 %x, %cs\n  %t2 = and i32 %a, %b\n  \
+         %maj10 = xor i32 %t1, %t2\n  %out = add i32 %maj10, %d\n  \
+         ret i32 %out\n}}\n"
+    )
+}
+
 #[test]
 fn bitwise_nine_node_maj_folds_into_return_only_at_29_inputs() {
     let l = recant_lift::lift(&maj_ret_ir(29), "maj_ret").expect("lifts");
@@ -175,4 +190,16 @@ fn bitwise_nine_node_maj_folds_into_return_only_at_29_inputs() {
     let l = recant_lift::lift(&maj_ret_ir(28), "maj_ret").expect("lifts");
     assert!(l.values.contains_key("maj"), "28 inputs: `%maj` keeps it");
     check_runs(&l, |[a, b, c, _]| maj(a, b, c));
+}
+
+#[test]
+fn bitwise_ten_node_tree_keeps_ancilla_at_29_inputs() {
+    let l = recant_lift::lift(&maj10_ir(29), "maj10").expect("lifts");
+    assert_eq!(l.inputs.len(), 29);
+    assert!(
+        l.values.contains_key("maj10"),
+        "10-node bitwise `%maj10` exceeds the 9-node cap and keeps its ancilla"
+    );
+    assert_eq!(l.stats.ancillas, 1, "`%maj10` allocates one ancilla");
+    check_runs(&l, |[a, b, c, d]| maj(a, b, c >> 1).wrapping_add(d));
 }

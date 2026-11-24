@@ -33,9 +33,10 @@ const MAX_PURE_DEPTH: usize = 4;
 const MAX_BITWISE_PURE_NODES: usize = 9;
 
 /// The variable count (inputs + ancillas) at which the 9-node bitwise cap
-/// applies. It is `recant_backend::regs::LAST_FREE`: `Layout::registers`
-/// needs `vars < 29`, so at `>= 29` the scalar module surely spills and an
-/// ancilla costs memory traffic that a recomputed node does not.
+/// applies: `Layout::registers` needs `vars < LAST_FREE`, so at `>= LAST_FREE`
+/// the scalar module surely spills and an ancilla costs memory traffic that a
+/// recomputed node does not. `recant-backend` is a dev-dependency of this
+/// crate, so a unit test pins this value to `recant_backend::regs::LAST_FREE`.
 const BITWISE_SPILL_VARS: usize = 29;
 
 /// Live instruction positions and live-only uses computed by [`compute_liveness`].
@@ -535,5 +536,15 @@ impl Walk<'_> {
         }
         let len = m.load_mask_len(*a, *k, matches!(x, Operand::Const(_)));
         Ok(Some((m.reached(*a) + k, len, idx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BITWISE_SPILL_VARS;
+
+    #[test]
+    fn bitwise_spill_vars_matches_backend_last_free() {
+        assert_eq!(BITWISE_SPILL_VARS, recant_backend::regs::LAST_FREE as usize);
     }
 }

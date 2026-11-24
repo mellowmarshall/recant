@@ -314,6 +314,8 @@ pub(crate) fn effect(
         // and the end must have a cancel's word 0 (#786)
         let leaves = crate::sim_zero::span_leaves(m, sp, (homes, first));
         need.extend(leaves.iter().map(|t| crate::sim_zero::is_zero(t)));
+        // and an unmasked access's start must read below its bound (#793)
+        need.extend(crate::sim_range::span_below(&out, sp, (homes, first)));
     }
     let run = Replaced::Run(out);
     let bare = Stops {

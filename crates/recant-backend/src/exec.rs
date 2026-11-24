@@ -13,6 +13,8 @@
 //! backward run under a contract is defined only from an image store, and
 //! from a non-image store it may end as [`Outcome::Contract`],
 //! [`Outcome::Unclean`] or a trap ([`Outcome::Trap`]).
+//! The range contract (#793) adds its masks ([`Compiled::bits`]): a
+//! store must have their bits 0 too, both ways.
 
 use crate::regs::Home;
 use crate::{Compiled, Target};
@@ -68,7 +70,7 @@ impl std::fmt::Display for ContractError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "variable {} is {:#x}, but the entry-zero contract makes it 0",
+            "variable {} is {:#x}, but the entry contract makes its bits 0",
             self.var, self.word
         )
     }
@@ -117,11 +119,13 @@ impl Compiled {
         Ok(m)
     }
 
-    /// Does `store` meet the entry-zero contract ([`Compiled::zero`])?
+    /// Does `store` meet the entry-zero contract ([`Compiled::zero`])
+    /// and the range contract's masks ([`Compiled::bits`])?
     pub fn meets(&self, store: &[u32]) -> Result<(), ContractError> {
-        for &var in &self.zero {
+        let full = self.zero.iter().map(|v| (*v, u32::MAX));
+        for (var, mask) in full.chain(self.bits.iter().copied()) {
             let word = store.get(var).copied().unwrap_or(0);
-            if word != 0 {
+            if word & mask != 0 {
                 return Err(ContractError { var, word });
             }
         }

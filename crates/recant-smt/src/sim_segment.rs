@@ -148,6 +148,11 @@ impl Query<'_> {
                 _ => None,
             })
             .collect();
+        // the range contract (#793): each block reached meets its facts
+        zero_claims.extend(goes.iter().filter_map(|(g, x)| match x {
+            Goes::Reach(j, ws) => crate::sim_range::reach(self.compiled, ci, (g, *j, ws)),
+            _ => None,
+        }));
         // the PISA-T side
         let (cuts, at) = (&sides.cuts, sides.start);
         let mut hook = Segment {
@@ -255,6 +260,10 @@ impl Query<'_> {
                 .filter_map(|i| words.get(*i))
                 .map(|x| crate::sim_zero::is_zero(x)),
         );
+        // the range contract (#793): `begin` its premise, others their facts
+        let range = crate::sim_range::assumed(self.compiled, ci, k, begin, &words);
+        assumed.extend(range);
+        claims.extend(crate::sim_range::begun(self.compiled, ci, k, begin, &words));
         // each call that returns: the callee's exit relation (#449)
         assumed.extend(returned);
         let assumed = and(&assumed);

@@ -133,6 +133,25 @@ frees its register with no `EXCH`, or keeps it as a zero variable. The
 structural check takes a cancel's word from its frame word or its pool
 register, and the simulation certificates prove that word is 0.
 
+**Range contract** (#793). A partial mask in the contract
+(`zeros::bits`, `Compiled::bits`) bounds a variable at `main`'s entry.
+`ranges::facts` matches one loop shape, by variable position:
+
+```text
+begin:      f ^= (n == 0); if f -> .. pre   (n < 2^k by the mask)
+pre:        rem ^= n                        (i, rem 0 here)
+loop:       rem -= 1; x ^= m[i & (2^k-1)]; i += 1; until rem == 0
+```
+
+There `i = n - rem < n < 2^k <= msize`, so the access leaves out its
+mask: one `MXOR x, [ri]` (`Compiled::unmasked`). The tracker is not
+trusted: its facts (`Compiled::facts`: `i + rem == n`, `rem != 0`,
+`rem <= n`, `n < 2^k` at the loop head) are claimed and proved by the
+simulation certificates. The emulator refuses a store whose masked bits
+are not 0. A registers-only layout keeps its contract when an access is
+unmasked; with none it compiles as before. `crc32::checksum` at cap 43
+under `[!63, MAX, ...]` takes 2,838 PISA-T steps (3,046 plain).
+
 `compile` first tries the registers-only layout. When the variables or a
 statement's temporaries do not fit, it emits the spilled layout once to
 count the temporary slots, then again with the frame that holds them.

@@ -6,6 +6,11 @@
 //! [`expr_range`] bounds every word its address `e` can evaluate to strictly
 //! below `msize`: then no run reaches `msize` or above, and the guard could
 //! never stop. Any other address is guarded.
+//!
+//! **When the mask is left out** (#793). An access of `main` in
+//! [`crate::Compiled::unmasked`] at `i & (2^k - 1)` takes the address
+//! `i`, unguarded: the range contract keeps `i < 2^k <= msize` there
+//! ([`crate::ranges`]), which the simulation certificates prove.
 
 use super::ProcCode;
 use crate::op::Op;
@@ -127,6 +132,8 @@ impl ProcCode<'_> {
         let d = self.reg(src);
         let msize = self.layout.msize();
         let guard = (!proven(addr, msize)).then_some(msize as u16);
+        // under the range contract, the access leaves out its mask
+        let addr = &crate::ranges::address(self.unmasked, (self.block, j), addr);
         let slots = self.slots.clone();
         let reg = move |v: Value| V::Var(slots.iter().position(|w| *w == v).unwrap_or(0));
         let layout = self.layout;

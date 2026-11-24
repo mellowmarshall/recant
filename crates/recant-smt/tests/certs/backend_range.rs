@@ -1,0 +1,401 @@
+//! The range contract (#793): `crc32::checksum` at cap 43
+//! (`crate::crc32_rv32`) compiled under the contract `[!63, MAX, ...]`
+//! (its length below 64, every other scalar 0 at entry) leaves out its
+//! loop's index mask `i & 63`: the access is one `MXOR r6, [r5]`.
+//!
+//! Tier 1: the facts and the unmasked access are the tracker's (block 3,
+//! statement 1); the program passes the structural check, runs like the
+//! native function both ways on both Baseline A inputs in 518 + 2,320 =
+//! 2,838 PISA-T steps (3,046 plain), with no fallback in either
+//! simulation form; the plain compile and a contract with no mask are as
+//! before; the emulator refuses a store with `len = 64` both ways; the
+//! near misses are refused: a bare `Val` address, `2^k > msize`, a
+//! contract with no range, the tracker on a wider mask (`!127`) or with
+//! `i += 1` before the access, and malformed lists. A spilled program of
+//! the shape (its loop's variables in the frame) unmasks its access too
+//! and runs like the plain program.
+//! Tier 3: Z3 proves `backend-sim` and `backend-back-sim` of both
+//! programs and refutes,
+//! both ways, the facts without `Le(rem, n)` at the loop head, without
+//! `NonZero(n)` at the pre-header, and the contract's mask widened to
+//! `!127`. The forged `i += 1` before the access proves: under `!63`,
+//! `i <= n < 64` there, so it is in bounds (a real off-by-one needs
+//! `len = 64`, which the widened mask covers).
+
+use crate::crc32_rv32::native;
+use crate::support::{prove, z3};
+use recant_backend::exec::{ContractError, Outcome as EmuOutcome};
+use recant_backend::ranges::{self, Fact};
+use recant_backend::{Compiled, compile_mem, compile_mem_under};
+use recant_emu::machine::Dir as EmuDir;
+use recant_lift::{Contract, Lifted};
+use recant_mir::ir::{BinOp, Expr, Instr, Module};
+use recant_mir::wf;
+use recant_smt::backend_struct;
+use recant_smt::cert::{Certificate, Outcome};
+use recant_smt::sim_backend::{self, Fallbacks};
+use std::sync::Arc;
+
+/// Baseline A's `crc32` inputs.
+const INPUTS: [&[u8]; 2] = [b"123456789", b"The quick brown fox jumps over the lazy dog"];
+/// The loop block, its access and its `i += 1`.
+const LOOP: usize = 3;
+const ACCESS: usize = 1;
+const STEP: usize = 34;
+
+/// The lifted function and its wrapped module.
+fn lifted() -> (Lifted, Module, u32) {
+    let (_, l) = crate::crc32_rv32::both(crate::crc32_rv32::rv32_ir(), crate::crc32_rv32::CAP);
+    let w = l.memory.as_ref().expect("wrapped data memory");
+    let (m, msize) = (w.module.clone(), w.msize());
+    (l, m, msize)
+}
+
+/// The contract `[!63, MAX, ...]` (`mask` for the length).
+fn contract(l: &Lifted, mask: u32) -> Vec<u32> {
+    let mut k = l.memory.as_ref().expect("wrapped").contract(l);
+    assert_eq!(k[0], 0, "the length is free in the lifted contract");
+    k[0] = mask;
+    k
+}
+
+/// The start store of `input` and the end the native function gives.
+fn stores(l: &Lifted, input: &[u8]) -> (Vec<u32>, Vec<u32>) {
+    let w = l.memory.as_ref().expect("wrapped");
+    let mut mem = vec![0xa5u32; 64];
+    for (m, &b) in mem.iter_mut().zip(input) {
+        *m = u32::from(b);
+    }
+    let mut start = w.store(l, &[input.len() as u32]);
+    start.extend_from_slice(&mem);
+    let mut end = start.clone();
+    if l.contract == Contract::Copy {
+        for (word, x) in w.memory.words.iter().zip(&w.inputs) {
+            end[*x] = mem[w.memory.address(word) as usize];
+        }
+    }
+    end[l.outputs[0]] = native::checksum(input);
+    (start, end)
+}
+
+/// Run `p` from `from` in `dir`: the end store and the steps.
+fn run(p: &Compiled, from: &[u32], dir: EmuDir) -> (Vec<u32>, u64) {
+    let mut steps = 0;
+    let m = p.try_load(from, dir).expect("meets the contract");
+    match p.run_seen(m, 2_000_000, |_| steps += 1) {
+        EmuOutcome::Done(s) => (s, steps),
+        o => panic!("{dir:?}: {o:?}"),
+    }
+}
+
+/// The module and its program under the contract.
+fn ranged() -> (Module, Compiled, Lifted) {
+    let (l, m, msize) = lifted();
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem_under(&c, msize, &contract(&l, !63)).expect("compiles");
+    (m, p, l)
+}
+
+/// The loop head's (and bridge's) facts, and the others'.
+fn want_facts() -> Vec<Vec<Fact>> {
+    let below = Fact::Below(0, 64);
+    let head = vec![below, Fact::NonZero(6), Fact::Sum(4, 6, 0), Fact::Le(6, 0)];
+    let mut f = vec![Vec::new(); 10];
+    f[0] = vec![below];
+    f[2] = vec![below, Fact::NonZero(0)];
+    f[3] = head.clone();
+    f[4] = head;
+    f
+}
+
+#[test]
+fn crc32_under_its_range_contract_unmasks_its_access_and_runs_alike() {
+    let (m, p, l) = ranged();
+    let c = wf::check(&m).expect("checked");
+    assert_eq!(p.unmasked, [(LOOP, ACCESS)]);
+    assert_eq!(p.facts, want_facts());
+    assert_eq!(p.bits, [(0, !63)]);
+    assert!(!p.layout.is_spilled(), "registers-only, the contract kept");
+    let at = p.asm.find("main_b3_s1:\n").expect("the access's label");
+    assert!(p.asm[at..].starts_with("main_b3_s1:\n    MXOR r6, [r5]\nmain_b3_s2:"));
+    backend_struct::check(&c, &p).expect("the structural check passes");
+    let plain = compile_mem(&c, 64).expect("compiles");
+    let mut steps = (0, 0);
+    for input in INPUTS {
+        let (start, end) = stores(&l, input);
+        let (got, a) = run(&p, &start, EmuDir::Forward);
+        assert_eq!(got, end, "{} bytes forward", input.len());
+        assert_eq!(run(&p, &end, EmuDir::Backward).0, start, "backward");
+        let b = run(&plain, &start, EmuDir::Forward).1;
+        steps = (steps.0 + a, steps.1 + b);
+        assert_eq!(a, [518, 2320][(input.len() > 9) as usize]);
+    }
+    assert_eq!(steps, (2838, 3046), "under the contract, plain");
+    assert_eq!(native::checksum(INPUTS[0]), 0xcbf4_3926);
+    assert_eq!(native::checksum(INPUTS[1]), 0x414f_a339);
+    for back in [false, true] {
+        let f = sim_backend::fallbacks(&c, &p, back).expect("fallbacks");
+        assert_eq!(f, Fallbacks::default(), "back {back}");
+        assert_eq!((f.spans, f.paths), (0, 0));
+    }
+    let b = sim_backend::backend_backward(&c, &p, "crc32");
+    assert!(
+        b.is_err(),
+        "the backward form is refused under the contract"
+    );
+}
+
+#[test]
+fn crc32_with_no_range_compiles_as_before_and_refuses_len_64() {
+    let (m, p, l) = ranged();
+    let c = wf::check(&m).expect("checked");
+    let plain = compile_mem(&c, 64).expect("compiles");
+    // the lifted contract has no mask on the length: as before
+    let none = compile_mem_under(&c, 64, &contract(&l, 0)).expect("compiles");
+    assert_eq!(none.asm, plain.asm);
+    assert!(none.unmasked.is_empty() && none.bits.is_empty() && none.zero.is_empty());
+    // a store past the contract: `len = 64`
+    let (mut start, _) = stores(&l, INPUTS[1]);
+    start[0] = 64;
+    let e = p.try_load(&start, EmuDir::Forward).expect_err("refused");
+    assert_eq!(e, ContractError { var: 0, word: 64 });
+    let (_, mut end) = stores(&l, INPUTS[1]);
+    end[0] = 64;
+    let m = p.try_load(&end, EmuDir::Backward).expect("backward loads");
+    let o = p.run(m, 2_000_000);
+    assert!(matches!(o, EmuOutcome::Contract(_)), "{o:?}");
+}
+
+/// `crc32`'s module with the loop's statement `j` changed by `f`.
+fn changed(m: &Module, j: usize, f: impl FnOnce(&mut Vec<Instr>)) -> Module {
+    let mut m = m.clone();
+    let b = Arc::make_mut(&mut m.main.blocks[LOOP]);
+    f(&mut b.body);
+    let _ = j;
+    m
+}
+
+/// The access's address set to `addr`.
+fn address(m: &Module, addr: impl FnOnce(&Expr) -> Expr) -> Module {
+    changed(m, ACCESS, |body| match &mut body[ACCESS] {
+        Instr::Mem { addr: a, .. } => *a = addr(a),
+        i => panic!("not the access: {i:?}"),
+    })
+}
+
+/// `forged` refused by the structural check with `want` in its error.
+fn refused(m: &Module, msize: u32, contract: &[u32], forged: ranges::Ranged, want: &str) {
+    let c = wf::check(m).expect("checked");
+    let p = ranges::forged(&c, msize, contract, forged).expect("compiles");
+    let e = backend_struct::check(&c, &p).expect_err("refused");
+    assert!(e.contains(want), "{e}");
+}
+
+#[test]
+fn range_near_misses_are_refused() {
+    let (l, m, msize) = lifted();
+    let k = contract(&l, !63);
+    let ok = (want_facts(), vec![(LOOP, ACCESS)]);
+    // 1. a bare `Val` address
+    let bare = address(&m, |a| match a {
+        Expr::Bin(BinOp::And, v, _) => v.as_ref().clone(),
+        a => a.clone(),
+    });
+    refused(&bare, msize, &k, ok.clone(), "no mask below msize");
+    // 2. a mask past msize: `i & 127`, 128 > 64
+    let wide = address(&m, |a| match a {
+        Expr::Bin(BinOp::And, v, _) => Expr::Bin(BinOp::And, v.clone(), Box::new(Expr::Lit(127))),
+        a => a.clone(),
+    });
+    refused(&wide, msize, &k, ok.clone(), "no mask below msize");
+    // 7. an unmasked access with no contract
+    refused(&m, msize, &[], ok.clone(), "without a contract");
+    // malformed lists
+    let c = wf::check(&m).expect("checked");
+    let refuse = |f: &dyn Fn(&mut Compiled), want: &str| {
+        let mut p = compile_mem_under(&c, msize, &k).expect("compiles");
+        f(&mut p);
+        let e = backend_struct::check(&c, &p).expect_err("refused");
+        assert!(e.contains(want), "{e}");
+    };
+    refuse(&|p| p.unmasked = vec![(LOOP, ACCESS); 2], "not sorted");
+    refuse(&|p| p.unmasked = vec![(LOOP, 0)], "not an access");
+    refuse(&|p| p.facts.truncate(3), "fact lists");
+    refuse(&|p| p.facts[3].push(Fact::NonZero(10)), "malformed");
+    refuse(&|p| p.facts[3].push(Fact::Below(0, 0)), "malformed");
+    refuse(&|p| p.bits = vec![(10, 1)], "range bits");
+    refuse(
+        &|p| {
+            p.unmasked.clear();
+        },
+        "facts without",
+    );
+    // 5. the tracker on a mask that lets `len` reach 64: masked as before
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem_under(&c, msize, &contract(&l, !127)).expect("compiles");
+    assert!(p.unmasked.is_empty() && p.facts.is_empty());
+    // 6. `i += 1` before the access: masked as before
+    let early = early(&m);
+    let c = wf::check(&early).expect("checked");
+    let p = compile_mem_under(&c, msize, &k).expect("compiles");
+    assert!(p.unmasked.is_empty());
+}
+
+/// `crc32` with its loop's `i += 1` moved before the access.
+fn early(m: &Module) -> Module {
+    changed(m, STEP, |body| {
+        let i = body.remove(STEP);
+        let Instr::Update { dst, src, .. } = i else {
+            panic!("not `i += 1`: {i:?}")
+        };
+        body.insert(ACCESS, i);
+        // the access now reads the new `i`
+        let Instr::Mem { addr, .. } = &mut body[ACCESS + 1] else {
+            panic!("not the access")
+        };
+        assert_eq!(ranges::masked(addr).map(|m| m.0), Some(src));
+        *addr = Expr::Bin(
+            BinOp::And,
+            Box::new(Expr::Val(dst)),
+            Box::new(Expr::Lit(63)),
+        );
+    })
+}
+
+fn outcome(c: &Certificate) -> Outcome {
+    let v = prove(&z3(), c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
+    v.outcome
+}
+
+/// Both simulation forms of `p`, each with its outcome.
+fn both(c: &wf::Checked, p: &Compiled, name: &str) -> [(String, Outcome); 2] {
+    let fwd = sim_backend::backend(c, p, name).expect("backend-sim");
+    let back = sim_backend::backend_back(c, p, name).expect("backend-back-sim");
+    [fwd, back].map(|x| (x.name.clone(), outcome(&x)))
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn crc32_under_its_range_contract_is_certified() {
+    let (m, p, _) = ranged();
+    let c = wf::check(&m).expect("checked");
+    for (name, o) in both(&c, &p, "crc32 range") {
+        assert!(matches!(o, Outcome::Proved), "{name}: {o:?}");
+    }
+}
+
+/// A named change of the program.
+type Mutant<'a> = (&'a str, &'a dyn Fn(&mut Compiled));
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn range_facts_too_weak_or_a_wider_mask_are_refuted() {
+    let (m, p, _) = ranged();
+    let c = wf::check(&m).expect("checked");
+    let mutants: [Mutant; 3] = [
+        ("no Le(rem, n)", &|p| {
+            for b in [3, 4] {
+                p.facts[b].retain(|f| !matches!(f, Fact::Le(..)));
+            }
+        }),
+        ("no NonZero(n)", &|p| {
+            p.facts[2].retain(|f| *f != Fact::NonZero(0));
+        }),
+        ("mask !127", &|p| p.bits = vec![(0, !127)]),
+    ];
+    for (what, f) in mutants {
+        let mut q = p.clone();
+        f(&mut q);
+        backend_struct::check(&c, &q).expect("the structural check takes it");
+        for (name, o) in both(&c, &q, what) {
+            assert!(matches!(o, Outcome::Refuted(_)), "{what} {name}: {o:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_forged_early_step_is_in_bounds_and_proves() {
+    let (l, m, msize) = lifted();
+    let early = early(&m);
+    let c = wf::check(&early).expect("checked");
+    let forged = (want_facts(), vec![(LOOP, ACCESS + 1)]);
+    let p = ranges::forged(&c, msize, &contract(&l, !63), forged).expect("compiles");
+    backend_struct::check(&c, &p).expect("the structural check takes it");
+    for (name, o) in both(&c, &p, "early") {
+        assert!(matches!(o, Outcome::Proved), "{name}: {o:?}");
+    }
+}
+
+/// A spilled program of the shape: 30 variables, `v0..v20` hot, so the
+/// loop's `i` (`v21`), `rem` (`v22`) and its byte sum (`v23`) live in
+/// the frame; `n` is `v24`, the flag `v25`.
+const SPILLED: &str = "procedure main
+  HOT;
+  HOT;
+  v25 ^= (v24 == 0);
+  if v25 then skip else
+    v22 ^= v24;
+    from v21 == 0 do
+      v22 -= 1;
+      v23 ^= m[v21 & 63];
+      v21 += 1
+    loop skip until v22 == 0
+  fi v25
+";
+
+/// [`SPILLED`] lowered, and its contract: `v24 < 64`, the loop's and
+/// the flag's variables 0.
+fn spilled() -> (Module, Vec<u32>) {
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    let hot: Vec<String> = (0..21).map(|i| format!("v{i} += 1")).collect();
+    let body = SPILLED.replace("HOT", &hot.join("; "));
+    let src = format!("{}\n{body}", vars.join(" "));
+    let ast = recant_syntax::parse(&src).expect("parses");
+    let m = recant_mir::lower::lower(&ast).expect("lowers");
+    let mut k = vec![0u32; 30];
+    for i in [21, 22, 23, 25, 26, 27, 28, 29] {
+        k[i] = u32::MAX;
+    }
+    k[24] = !63;
+    (m, k)
+}
+
+#[test]
+fn a_spilled_loop_unmasks_its_access_and_runs_alike() {
+    let (m, k) = spilled();
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem_under(&c, 64, &k).expect("compiles");
+    let plain = compile_mem(&c, 64).expect("compiles");
+    assert!(p.layout.is_spilled());
+    assert_eq!(p.unmasked, [(3, 1)]);
+    backend_struct::check(&c, &p).expect("the structural check passes");
+    for n in [0, 1, 5, 63] {
+        let mut start: Vec<u32> = (0..30).map(|i| i * 19 + 7).collect();
+        for (i, w) in start.iter_mut().enumerate() {
+            *w &= !k[i];
+        }
+        start[24] = n;
+        start.extend((0..64).map(|a| a * 31 + 3));
+        let (end, a) = run(&p, &start, EmuDir::Forward);
+        let (want, b) = run(&plain, &start, EmuDir::Forward);
+        assert_eq!(end, want, "n {n}");
+        assert_eq!(run(&p, &end, EmuDir::Backward).0, start, "n {n} backward");
+        assert!(a + 4 * u64::from(n) <= b, "n {n}: {a} steps, plain {b}");
+    }
+    for back in [false, true] {
+        let f = sim_backend::fallbacks(&c, &p, back).expect("fallbacks");
+        assert_eq!(f, Fallbacks::default(), "back {back}");
+    }
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_spilled_loop_under_its_range_contract_is_certified() {
+    let (m, k) = spilled();
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem_under(&c, 64, &k).expect("compiles");
+    for (name, o) in both(&c, &p, "spilled range") {
+        assert!(matches!(o, Outcome::Proved), "{name}: {o:?}");
+    }
+}

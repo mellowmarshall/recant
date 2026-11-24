@@ -7,6 +7,7 @@ pub mod far;
 pub mod flow;
 pub mod long;
 pub mod op;
+pub mod ranges;
 pub mod regs;
 pub mod rules;
 pub mod select;
@@ -278,6 +279,16 @@ pub struct Compiled {
     /// whose update leaves its frame variable 0 again, sorted; empty when
     /// `zero` is.
     pub cancels: Vec<(usize, usize)>,
+    /// The contract's partial masks (#793, [`zeros::bits`]): each
+    /// `(variable, mask)` whose masked bits are 0 at `main`'s entry, a
+    /// premise like `zero`; empty when `unmasked` is.
+    pub bits: Vec<(usize, u32)>,
+    /// Each block of `main`'s range facts at its start ([`ranges`]),
+    /// claimed by the certificates; empty when `unmasked` is.
+    pub facts: Vec<Vec<ranges::Fact>>,
+    /// The accesses of `main` that leave out their mask, `(block,
+    /// statement)`, sorted ([`ranges`]).
+    pub unmasked: Vec<(usize, usize)>,
 }
 
 impl Compiled {
@@ -372,23 +383,45 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
 /// a spilled first touch of it skips its `EXCH` while it stays 0
 /// ([`zeros`], [`spill`]), and so does the store after an update that
 /// makes it 0 again in its block ([`cancel`], [`Compiled::cancels`]).
-/// An empty contract compiles as [`compile_mem`], and so does a
-/// registers-only layout (no spill move to skip): its `zero`, `zeros`
-/// and `cancels` are empty, so it keeps the backward form and takes any
-/// store.
+/// Under the range contract (#793, [`ranges`]), an access at
+/// `i & (2^k - 1)` that a counted loop keeps below `2^k` leaves out its
+/// mask ([`Compiled::unmasked`]). An empty contract compiles as
+/// [`compile_mem`], and so does a registers-only layout with no unmasked
+/// access (no spill move to skip): its `zero`, `zeros` and `cancels` are
+/// empty, so it keeps the backward form and takes any store.
 pub fn compile_mem_under(c: &Checked, msize: u32, zero: &[u32]) -> Result<Compiled, Error> {
+    compile_ranged(c, msize, zero, None)
+}
+
+/// [`compile_mem_under`], with the range facts and unmasked accesses
+/// `forged` in place of [`ranges::facts`]' when given ([`ranges::forged`]).
+pub(crate) fn compile_ranged(
+    c: &Checked,
+    msize: u32,
+    zero: &[u32],
+    forged: Option<ranges::Ranged>,
+) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();
+    let bits = zeros::bits(zero, n);
     let zero = zeros::normalize(zero, n);
     let zs = zeros::must_zero(&m.main, &zero);
+    let found = forged.unwrap_or_else(|| ranges::facts(&m.main, &bits, &zs, msize));
+    let unmasked = &found.1;
+    let ranged = (&zs[..], &unmasked[..]);
+    let zs = &zs;
     let finish = |l: Layout, e: (emitted::Emitted, long::Long)| {
         let mut cancels = e.0.cancels.clone();
         cancels.sort_unstable();
-        finish(l, e).map(|c| match l.is_spilled() {
+        let (bits, (facts, unmasked)) = ranges::kept(&bits, &found);
+        finish(l, e).map(|c| match l.is_spilled() || !unmasked.is_empty() {
             true => Compiled {
                 zero: zero.clone(),
                 zeros: zs.clone(),
                 cancels,
+                bits,
+                facts,
+                unmasked,
                 ..c
             },
             false => c,
@@ -399,7 +432,7 @@ pub fn compile_mem_under(c: &Checked, msize: u32, zero: &[u32]) -> Result<Compil
     let mem = |l: Layout| Ok(l.with_memory(msize, parks)?.with_stops(stops));
     if let Ok(l) = Layout::registers(n) {
         let l = mem(l)?;
-        match emit(m, l, &zs) {
+        match emit(m, l, ranged) {
             Err(Error::TooManyTemporaries { .. }) => {}
             Err(e) => return Err(e),
             Ok(e) => return finish(l, e),
@@ -409,9 +442,9 @@ pub fn compile_mem_under(c: &Checked, msize: u32, zero: &[u32]) -> Result<Compil
     // or long calls do not change (they add no temporaries)
     let try_spilled = |min_res: usize| -> Result<Compiled, Error> {
         let first_l = mem(Layout::spilled_for_min(m, 0, min_res)?)?;
-        let first = emit_with(m, first_l, (&far::Far::new(), long::NONE), &zs)?;
+        let first = emit_with(m, first_l, (&far::Far::new(), long::NONE), ranged)?;
         let l = mem(Layout::spilled_for_min(m, first.slots, min_res)?)?;
-        let second = emit(m, l, &zs)?;
+        let second = emit(m, l, ranged)?;
         // the slots' addresses do not change the code, so neither its slots
         assert_eq!(second.0.slots, first.slots, "the frame changed the code");
         finish(l, second)
@@ -437,7 +470,7 @@ pub fn compile_far(c: &Checked, msize: u32, far: &far::Far) -> Result<Compiled, 
     let l = Layout::registers(m.vars.len())?
         .with_memory(msize, parks(m))?
         .with_stops(msize > 0 || has_mem_or_flag(m));
-    let e = emit_with(m, l, (far, long::NONE), &[])?;
+    let e = emit_with(m, l, (far, long::NONE), (&[], &[]))?;
     finish(l, (e, long::Long::new()))
 }
 
@@ -446,19 +479,19 @@ pub fn compile_far(c: &Checked, msize: u32, far: &far::Far) -> Result<Compiled, 
 fn emit(
     m: &Module,
     layout: Layout,
-    zeros: &[Vec<usize>],
+    ranged: ranges::Under<'_>,
 ) -> Result<(emitted::Emitted, long::Long), Error> {
-    long::fixpoint(|far, long| emit_with(m, layout, (far, long), zeros))
+    long::fixpoint(|far, long| emit_with(m, layout, (far, long), ranged))
 }
 
 /// The emitted code of every target, with the labels in `far` in the far
 /// form and the calls in `long` long; `main`'s blocks under the
-/// entry-zero sets `zeros`.
+/// entry-zero sets and unmasked accesses `ranged`.
 fn emit_with(
     m: &Module,
     layout: Layout,
     far: (&far::Far, &long::Long),
-    zeros: &[Vec<usize>],
+    ranged: ranges::Under<'_>,
 ) -> Result<emitted::Emitted, Error> {
     let mut found = vec![Target::Main];
     let mut all = emitted::Emitted::default();
@@ -469,7 +502,8 @@ fn emit_with(
             continue;
         };
         all.text += &format!("; {} ({})\n", t.prefix(), code.name);
-        let zs = if t == Target::Main { zeros } else { &[] };
+        let none: ranges::Under<'_> = (&[], &[]);
+        let zs = if t == Target::Main { ranged } else { none };
         all.push(flow::ProcCode::emit_under(&code, t, layout, far, zs)?);
         for c in callees(&code) {
             if !found.contains(&c) {
@@ -513,5 +547,8 @@ fn finish(layout: Layout, (e, long): (emitted::Emitted, long::Long)) -> Result<C
         zero: Vec::new(),
         zeros: Vec::new(),
         cancels: Vec::new(),
+        bits: Vec::new(),
+        facts: Vec::new(),
+        unmasked: Vec::new(),
     })
 }

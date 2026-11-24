@@ -1315,6 +1315,18 @@ on all three. `backend_cond_xordiff` pins it: `if`s, loop entries,
 memory, park and spilled modules pass; a form mismatch, swapped cases and
 forged `a + b` and `a ^ (b ^ 1)` code are refused; Z3 proves their
 certificates.
+**Range contract** (#793): an access in `Compiled::unmasked` reads
+`m[i]` where its R-MIR address is `i & (2^k - 1)`. `backend_struct_range`
+checks the lists' form only (sorted, a contract, a mask with
+`2^k <= msize`, facts in range) and lets the unguarded access take `i`'s
+term, recording `Span::below`. The facts are an untrusted tracker's:
+`sim_range` assumes the masks' bits 0 at `main`'s entry, assumes each
+block's facts at its start, claims them at each edge, and claims
+`i < 2^k` at each unmasked access (backward: the undone start must meet
+it). With no mask and no unmasked access every query is as before.
+`backend_range` pins it on `crc32::checksum` at cap 43 (2,838 PISA-T
+steps, 3,046 plain) and a spilled loop; Z3 proves both forms and refutes
+facts without `Le(rem, n)` or `NonZero(n)` and a widened mask.
 
 **Composed with the simulation.** `sim_backend::backend` runs the
 structural check first, and then each statement's code as its effect on

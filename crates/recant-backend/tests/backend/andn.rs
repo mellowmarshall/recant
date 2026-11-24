@@ -145,3 +145,17 @@ fn guarded_shapes_fall_back_and_agree() {
     let (m, c) = build(&src, 0);
     agrees(&m, &c, 7, 0, "fallback");
 }
+
+#[test]
+fn chained_andns_agree_and_a_chained_address_stays_unguarded() {
+    // only the innermost AND-NOT is over leaves; the outer ones keep `ANDX`
+    let src = format!(
+        "a x y z w d e\nprocedure main\n  d ^= ((a & (y ^ {MAX})) & (z ^ {MAX})) & (w ^ {MAX});\n  e ^= ((x ^ {MAX}) & (y ^ {MAX})) & (z ^ {MAX})\n"
+    );
+    let (m, c) = build(&src, 0);
+    agrees(&m, &c, 7, 0, "chain");
+    let src = format!("y z d\nprocedure main\n  d ^= m[(5 & (y ^ {MAX})) & (z ^ {MAX})]\n");
+    let (m, c) = build(&src, 6);
+    assert_eq!(count(&c.asm, "EXCH"), 0, "unguarded:\n{}", c.asm);
+    agrees(&m, &c, 3, 6, "chained address");
+}

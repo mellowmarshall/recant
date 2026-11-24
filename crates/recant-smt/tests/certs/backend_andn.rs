@@ -7,7 +7,9 @@
 //! Tier 1: every pair of an enumerated operand set (plain NOTs, hidden
 //! NOTs, `0 - bool`, `bool * u32::MAX`, the `&` identities' constants,
 //! nested AND-NOTs) passes the structural check, in a register module and
-//! a memory module, and so does `m[5 & (y ^ u32::MAX)]` unguarded; the
+//! a memory module, and so does `m[5 & (y ^ u32::MAX)]` unguarded; a
+//! chain of 24 AND-NOTs stays a linear term (the leaf rule) and chained
+//! masked addresses stay unguarded; the
 //! real `sha256::compress` and `sha256::round` pass and run like native
 //! Rust on FIPS 180-4's `"abc"`; a forged `a ^ (a | y)` is refused.
 //! Tier 3: Z3 proves both identities and the bound, refutes the forged
@@ -51,6 +53,9 @@ fn operands() -> Vec<String> {
         "(x & (x ^ M))",
         "((x ^ M) & (y ^ M))",
         "(((0 - (p < q)) ^ M) & (y ^ M))",
+        "((x & (y ^ M)) & (v ^ M))",
+        "(((x ^ M) & (y ^ M)) & (v ^ M))",
+        "((5 & (y ^ M)) & (x ^ M))",
     ]
     .iter()
     .map(|s| s.replace('M', MAX))
@@ -115,6 +120,75 @@ fn every_enumerated_andn_pair_passes_the_structural_check() {
     // unguarded (no stub `EXCH`)
     let p = passes(&address(), 6);
     assert!(!p.asm.contains("EXCH"), "{}", p.asm);
+}
+
+/// The nodes of `t`.
+fn size(t: &T) -> usize {
+    1 + match t {
+        T::Const(_) | T::Atom(_) => 0,
+        T::Sum(_, v) => v.iter().map(|(x, _)| size(x)).sum(),
+        T::Xor(_, v) => v.iter().map(size).sum(),
+        T::Bin(_, a, b) | T::Rot(_, a, b) => size(a) + size(b),
+        T::Not(a) | T::Shift(_, a, _) => size(a),
+    }
+}
+
+#[test]
+fn a_chain_of_andns_stays_linear_and_passes() {
+    // B1: `a & !y0 & ... & !y23`, `a` plain or itself a NOT; each level
+    // rewritten would double the term
+    const N: u32 = 24;
+    let val = |i: u32| Box::new(Expr::Val(Value(i)));
+    let not = |e: Box<Expr>| Box::new(Expr::Bin(BinOp::Xor, e, Box::new(Expr::Lit(u32::MAX))));
+    let ys: Vec<String> = (0..N).map(|i| format!("y{i}")).collect();
+    for (head, head_e) in [
+        ("a".to_string(), val(0)),
+        (format!("(x ^ {MAX})"), not(val(1))),
+    ] {
+        // the term: a is value 0, x value 1, y_i value 2 + i
+        let e = (0..N).fold(head_e, |acc, i| {
+            Box::new(Expr::Bin(BinOp::And, acc, not(val(2 + i))))
+        });
+        let t = expr(&e, &|v| Some(T::Atom(v.0))).expect("a term");
+        assert!(size(&t) <= 8 * N as usize, "{head}: {} nodes", size(&t));
+        let chain = ys
+            .iter()
+            .fold(head.clone(), |acc, y| format!("({acc} & ({y} ^ {MAX}))"));
+        let body = format!("a x {} d\nprocedure main\n  d ^= {chain}", ys.join(" "));
+        let start = std::time::Instant::now();
+        passes(&format!("{body}\n"), 0);
+        passes(&format!("{body};\n  d <=> m[0]\n"), 2);
+        println!(
+            "{head}: {} nodes, checked in {:?}",
+            size(&t),
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn chained_masked_addresses_stay_unguarded() {
+    // B2: the outer `& !z` of a rewritten (non-leaf) operand stays `&`, so
+    // `term_range` keeps the inner bound
+    for (src, msize) in [
+        (
+            format!("y z d\nprocedure main\n  d ^= m[(5 & (y ^ {MAX})) & (z ^ {MAX})]\n"),
+            6,
+        ),
+        (
+            format!("x y z d\nprocedure main\n  d ^= m[((x & 5) & (y ^ {MAX})) & (z ^ {MAX})]\n"),
+            6,
+        ),
+        (
+            format!(
+                "a b y z d\nprocedure main\n  d ^= m[(((a & 1) + (b & 3)) & (y ^ {MAX})) & (z ^ {MAX})]\n"
+            ),
+            5,
+        ),
+    ] {
+        let p = passes(&src, msize);
+        assert!(!p.asm.contains("EXCH"), "guarded:\n{src}\n{}", p.asm);
+    }
 }
 
 #[test]

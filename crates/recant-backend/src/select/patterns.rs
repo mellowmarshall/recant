@@ -241,17 +241,6 @@ fn plain(e: &Expr) -> bool {
     }
 }
 
-/// No `Add`, `Sub`, or `Mul` at any depth, so `backend_terms` cannot build a
-/// `T::Sum` and trigger `neg_bool`.
-fn sum_free(e: &Expr) -> bool {
-    match e {
-        Expr::Lit(_) | Expr::Val(_) => true,
-        Expr::Not(a) | Expr::Shift(_, a, _) => sum_free(a),
-        Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, ..) => false,
-        Expr::Bin(_, a, b) => sum_free(a) && sum_free(b),
-    }
-}
-
 /// Match `y ^ u32::MAX` / `u32::MAX ^ y` (under `0 ^` wrappers) with
 /// [`plain`] `y`, whose term is `T::Xor(u32::MAX, [y])`: returns `y`.
 fn match_not_mask(e: &Expr) -> Option<&Expr> {
@@ -276,11 +265,16 @@ pub(super) enum Andn<'a> {
     Both(&'a Expr, &'a Expr),
 }
 
-/// Match `a & b` (either order) as an AND-NOT ([`Andn`]); the other side
-/// of a lone NOT is [`sum_free`] and no `0` or `u32::MAX` literal, so the
-/// structural check's earlier `&` identities never fire first.
+/// Match `a & b` (either order) as an AND-NOT ([`Andn`]): the NOT's
+/// operand is [`plain`], and so is a lone NOT's other side, or a literal.
+/// These are the leaves (`backend_terms::is_leaf`) over which
+/// `backend_terms::bin(And)` writes the same identities. The literals `0`
+/// and `u32::MAX` are left to `ANDX` for code size only: both sides of
+/// the check build the term by the same `bin`.
 pub(super) fn match_andn<'a>(a: &'a Expr, b: &'a Expr) -> Option<Andn<'a>> {
-    let lone = |o: &Expr| sum_free(o) && !matches!(strip_xor_zero(o), Expr::Lit(0 | u32::MAX));
+    let lone = |o: &Expr| {
+        plain(o) || matches!(strip_xor_zero(o), Expr::Lit(k) if *k != 0 && *k != u32::MAX)
+    };
     match (match_not_mask(a), match_not_mask(b)) {
         (Some(x), Some(y)) => Some(Andn::Both(x, y)),
         (Some(y), None) if lone(b) => Some(Andn::One(b, y)),

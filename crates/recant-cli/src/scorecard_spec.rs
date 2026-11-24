@@ -4,6 +4,10 @@ use crate::scorecard_entry_chacha::{
     BASELINE_A_CHACHA20_KEY, BASELINE_A_CHACHA20_NONCE, BASELINE_A_SUNSCREEN, Chacha20Blocks,
     RFC_8439_CIPHERTEXT, RFC_8439_KEYSTREAM,
 };
+use crate::scorecard_entry_pid::{
+    BASELINE_A_PID_FINAL_INTEG, BASELINE_A_PID_OUTPUTS, PID_GAINS_Q16, PID_OUTPUT, PID_PLANT_SHIFT,
+    PID_SETPOINTS, PidClosedLoop,
+};
 
 /// How to look up a function or inherent method in the LLVM IR.
 #[derive(Clone, Copy)]
@@ -89,6 +93,8 @@ pub(crate) enum EntryProfileSpec {
     Sha256Blocks(Sha256Blocks),
     /// One `chacha20::block` call per keystream block (#766).
     Chacha20Blocks(Chacha20Blocks),
+    /// One `pid::PidQ15::step` call per closed-loop sample (#781).
+    PidClosedLoop(PidClosedLoop),
 }
 
 /// A whole entry profiled on Baseline A's exact inputs and checked against
@@ -383,7 +389,20 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Control",
         baseline_rows: &[("pid", false)],
         entry: PID_STEP_TARGET,
-        entry_profile: None,
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::PidClosedLoop(PidClosedLoop {
+                gains_q16: PID_GAINS_Q16,
+                output: PID_OUTPUT,
+                setpoints: &PID_SETPOINTS,
+                plant_shift: PID_PLANT_SHIFT,
+                outputs: &BASELINE_A_PID_OUTPUTS,
+                final_integ: BASELINE_A_PID_FINAL_INTEG,
+            }),
+            baseline_rows: &[EntryBaselineRow {
+                row: "pid",
+                reads_as: "upper bound on own `N_CMOS`: the row runs the closed-loop plant and harness around `PidQ15::step`",
+            }],
+        }),
         kernels: &[
             KernelSpec {
                 target: PID_STEP_TARGET,

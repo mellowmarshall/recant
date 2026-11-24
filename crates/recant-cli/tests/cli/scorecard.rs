@@ -165,8 +165,25 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // message, 4,120 R-MIR and 5,030 PISA-T steps (5,214 before #770
     // defers the rounds loop's return part so its exit branches on `a ^ b`
     // too; 5,334 before #769 branches on `a ^ b` for its rounds loop):
+    // `pid::PidQ15::step` lifts whole on its `&mut PidQ15` struct and
+    // runs once per sample of Baseline A's 32-sample closed loop, chaining
+    // the controller state (#781): 5,664 R-MIR and 43,648 PISA-T steps;
     // whole-entry coverage 4/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
+    assert!(
+        md.contains("| pid | `pid::PidQ15::step` | lifted (fixed struct) | 32 samples | 32 | 5664 (2688/2528/416/32/0) | 43648 (12384/12736/18496/32/0) | 0 |"),
+        "{md}"
+    );
+    // step's PISA-T against the whole `pid` row is an upper bound only,
+    // and Tier B even so
+    assert!(
+        md.contains("| `pid::PidQ15::step` (32 calls) | `pid` | upper bound on own `N_CMOS`: the row runs the closed-loop plant and harness around `PidQ15::step` | 3079 | Tier B |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| Lifted As | Baseline A Inputs | Entry Calls |"),
+        "{md}"
+    );
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(md.contains("| lifted (`chacha20::block`) |"), "{md}");
     assert!(
@@ -244,6 +261,21 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         json.contains("\"whole\":{\"capacity\":null,\"input_lens\":[114],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":4120,"),
         "{json}"
     );
+    assert!(
+        json.contains("\"whole\":{\"capacity\":null,\"input_lens\":[],\"calls\":32,\"erasure_sites\":0,\"rmir\":{\"steps\":5664,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"baseline_label\":\"pid\",\"reads_as\":\"upper bound on own `N_CMOS`: the row runs the closed-loop plant and harness around `PidQ15::step`\",\"n_cmos_whole\":3079,"),
+        "{json}"
+    );
+    for tail in [
+        "],\"shape\":\"slice\",\"samples\":null}",
+        "],\"shape\":\"fixed_arrays\",\"samples\":null}",
+        "],\"shape\":\"fixed_struct\",\"samples\":32}",
+    ] {
+        assert!(json.contains(tail), "missing {tail} in:\n{json}");
+    }
     assert!(
         json.contains("\"baseline_label\":\"chacha20\",\"reads_as\":\"upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block`\",\"n_cmos_whole\":6688,"),
         "{json}"

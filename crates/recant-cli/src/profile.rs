@@ -120,7 +120,7 @@
 
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
-use crate::profile_input::{Input, input, input_lifted};
+use crate::profile_input::{Prepared, input};
 use crate::profile_opt::Proof;
 use crate::profile_phase::{consumes, rmir_class};
 use crate::profile_pisa;
@@ -332,31 +332,26 @@ pub fn watched(
     opt: bool,
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
-    let i = input(file, lift, o, opt)?;
-    watched_input(file, lift, i, o, w)
+    let (i, store) = input(file, lift, o, opt)?;
+    watched_input(file, lift, &i, &store, o, w, &mut None)
 }
 
-/// [`watched`] on an already-lifted function `l` from `ir_src` (avoids re-reading
-/// and re-gating the IR file when profiling many functions from one module).
-pub(crate) fn watched_lifted(
-    file: &str,
-    ir_src: &str,
-    func: &str,
-    l: &recant_lift::Lifted,
-    o: &RunOpts,
-    opt: bool,
-    w: &mut dyn Watch,
-) -> Result<(Profile, Exit), Exit> {
-    let i = input_lifted(file, ir_src, func, l, o, opt)?;
-    watched_input(file, Some(func), i, o, w)
-}
+/// The compiled program of a run, kept for the next run of the same
+/// program: its data-memory size and the program (`None`: none yet).
+pub(crate) type CompiledCache = Option<(u32, recant_backend::Compiled)>;
 
-fn watched_input(
+/// Profile prepared program `i` from `store`, showing each step to `w`.
+/// The PISA-T run uses `cache` when it holds the program at this run's
+/// data-memory size; otherwise the run compiles it into `cache` and shows
+/// `w` the new program (`Watch::compiled`).
+pub(crate) fn watched_input(
     file: &str,
     lift: Option<&str>,
-    i: Input,
+    i: &Prepared,
+    store: &[u32],
     o: &RunOpts,
     w: &mut dyn Watch,
+    cache: &mut CompiledCache,
 ) -> Result<(Profile, Exit), Exit> {
     stages::checked(&i.module, |c| {
         w.start(c.module(), i.lifted.as_ref());
@@ -364,7 +359,7 @@ fn watched_input(
         let mut after = false;
         let copy = i.copy.map(|(_, _, v)| v);
         let (r, work) = recant_meter::measure(|| {
-            let start = State::flat(c.module().vars.len(), &i.store).ok_or(Stop::Check)?;
+            let start = State::flat(c.module().vars.len(), store).ok_or(Stop::Check)?;
             run_seen(c, Dir::Forward, o.fuel, o.budget, start, |s| {
                 let (op, class) = rmir_class(&s, after);
                 rmir.add(op, class);
@@ -379,15 +374,18 @@ fn watched_input(
         let (outcome, exit) = stages::result(r);
         rmir.outcome = outcome;
         rmir.steps = work.get(recant_meter::Unit::Interp);
-        let msize = (i.store.len().saturating_sub(c.module().vars.len())) as u32;
-        let b = match msize {
-            0 => stages::build(c)?,
-            n => stages::build_mem(c, n)?,
-        };
-        w.compiled(c.module(), &b);
+        let msize = (store.len().saturating_sub(c.module().vars.len())) as u32;
+        if !matches!(cache, Some((n, _)) if *n == msize) {
+            let b = match msize {
+                0 => stages::build(c)?,
+                n => stages::build_mem(c, n)?,
+            };
+            w.compiled(c.module(), &b);
+            *cache = Some((msize, b));
+        }
+        let b = &cache.as_ref().expect("compiled above").1;
         let at = i.copy.map(|(k, j, _)| (k, j));
-        let (pisa, emu_exit, registers) =
-            profile_pisa::run(&b, c.module(), &i.store, o.steps, at, w);
+        let (pisa, emu_exit, registers) = profile_pisa::run(b, c.module(), store, o.steps, at, w);
         let layout = b.layout;
         let spilled_vars = (0..layout.vars())
             .filter(|v| matches!(layout.home(*v), recant_backend::regs::Home::Word(_)))

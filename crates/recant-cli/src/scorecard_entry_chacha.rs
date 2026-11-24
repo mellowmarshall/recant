@@ -7,6 +7,7 @@
 
 use crate::profile::Level;
 use crate::scorecard_entry::{Call, Totals, outcome_words};
+use crate::scorecard_types::EntryShape;
 
 /// `chacha20::block(key: &[u8; 32], counter: u32, nonce: &[u8; 12])`
 /// lifted whole and called once per keystream block of Baseline A's
@@ -80,12 +81,8 @@ fn words(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
 /// Profile `block` on every keystream block of `cb`'s message: R-MIR and
 /// PISA-T return the same 16 words, `cb`'s keystream block, and the keystream
 /// XOR the message is the RFC's ciphertext.
-pub(crate) fn profile_chacha20(
-    cb: &Chacha20Blocks,
-    call: &Call<'_>,
-    lifted: &recant_lift::Lifted,
-) -> Result<Totals, String> {
-    let name = call.name;
+pub(crate) fn profile_chacha20(cb: &Chacha20Blocks, call: &mut Call<'_>) -> Result<Totals, String> {
+    let (name, lifted) = (call.name, call.lifted);
     let w = lifted
         .memory
         .as_ref()
@@ -111,14 +108,14 @@ pub(crate) fn profile_chacha20(
                 .ok_or(format!("whole entry `{name}`: a result word dropped"))
         })
         .collect::<Result<_, _>>()?;
-    let mut totals = Totals::new(None, vec![cb.message.len()]);
+    let mut totals = Totals::new(EntryShape::FixedArrays, vec![cb.message.len()], None);
     let mut stream = Vec::with_capacity(cb.message.len());
     for (k, chunk) in cb.message.chunks(64).enumerate() {
         let counter = cb.counter.wrapping_add(k as u32);
         let what = format!("at counter {counter}");
         let mut store = vec![counter];
         store.extend(words(&cb.key).chain(words(&cb.nonce)));
-        let an = call.run(lifted, store, &what)?;
+        let an = call.run(store, &what)?;
         let block = |l: &Level| -> Option<Vec<u8>> {
             let ws = outcome_words(&l.outcome)?;
             let got: Option<Vec<u32>> = at.iter().map(|&i| ws.get(i).copied()).collect();

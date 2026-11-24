@@ -1,15 +1,15 @@
 //! Markdown and JSON rendering of top-level entry status and whole-entry
-//! profiles (#704, #726) for [`crate::scorecard_md`].
+//! profiles (#704, #726, #781) for [`crate::scorecard_md`].
 
 use crate::profile::Class;
 use crate::scorecard_md::{level_json, mult_at_eta, profitability_json, short_func, tier_text};
-use crate::scorecard_types::{EntryProfile, EntryStatus, Scorecard};
+use crate::scorecard_types::{EntryProfile, EntryShape, EntryStatus, Scorecard};
 use recant_syntax::render::string;
 
 /// The Section 1 top-level lift status cell for `e`.
 pub(crate) fn status_text(e: &EntryStatus) -> String {
     let f = short_func(&e.name);
-    match (e.lifted, e.whole.as_ref().and_then(|w| w.capacity)) {
+    match (e.lifted, e.whole.as_ref().and_then(EntryProfile::capacity)) {
         (true, Some(cap)) => format!("lifted at cap {cap} (`{f}`)"),
         (true, None) => format!("lifted (`{f}`)"),
         (false, _) => format!(
@@ -41,15 +41,28 @@ pub(crate) fn coverage_line(sc: &Scorecard) -> String {
 
 /// How `p`'s entry was lifted, for the Section 2b profile table.
 fn lifted_as(p: &EntryProfile) -> String {
-    match p.capacity {
-        Some(cap) => format!("lifted at cap {cap}"),
-        None => "lifted (fixed arrays)".to_string(),
+    match p.shape {
+        EntryShape::Slice { capacity } => format!("lifted at cap {capacity}"),
+        EntryShape::FixedArrays => "lifted (fixed arrays)".to_string(),
+        EntryShape::FixedStruct => "lifted (fixed struct)".to_string(),
+    }
+}
+
+/// The Baseline A inputs cell of `p`: each input's byte length, or the
+/// samples of its closed loop.
+fn inputs_cell(p: &EntryProfile) -> String {
+    match p.samples {
+        Some(n) => format!("{n} samples"),
+        None => {
+            let lens: Vec<String> = p.input_lens.iter().map(usize::to_string).collect();
+            lens.join(" + ")
+        }
     }
 }
 
 /// The parenthetical after an entry's name in the Section 2b check table.
 fn entry_note(p: &EntryProfile) -> String {
-    match p.capacity {
+    match p.capacity() {
         Some(cap) => format!("cap {cap}"),
         None => format!("{} calls", p.calls),
     }
@@ -68,19 +81,18 @@ pub(crate) fn whole_section(sc: &Scorecard, hi_eta: f64) -> String {
     }
     let mut o = String::new();
     o += "\n### 2b. Whole-Entry Profiles at Baseline A Inputs\n\n";
-    o += "Each entry is lifted once and run on **every** Baseline A input of that workload, in order. A slice entry is lifted at the stated slice capacity `N` (the longest Baseline A input) and called once per input; a shorter input fills the slice with zero words past its length, which the program never reads. `sha256::compress` is lifted on its fixed arrays (`h`: 8 words, `block`: 64 bytes) and called once per FIPS 180-4 padded block of each message, chaining `h` from `H(0)`. `chacha20::block` is lifted on its fixed arrays (`key`: 32 bytes, `nonce`: 12 bytes; its two same-module calls inlined) and called once per 64-byte keystream block of the 114-byte message (counters 1 and 2). Counts are summed over all calls; every run (R-MIR and PISA-T) is checked to return the native result (for `compress`: R-MIR and PISA-T agree on `h` after each block, and each message ends at its FIPS 180-4 digest; for `block`: R-MIR and PISA-T return RFC 8439's keystream block, and the keystream XOR the message is RFC 8439 §2.4.2's ciphertext).\n\n";
-    o += "In the second table, the first Baseline A row of an entry is the same workload on the same inputs: its `retired` count adds work the entry does not do (harness calls and result emission; for `sha256`, also `digest`'s padding, `Vec` and output around `compress`; for `chacha20`, also `encrypt`'s `Vec` and XOR around `block`), so it bounds the entry's own `N_CMOS` from above and its `M` is an upper bound, not the entry's own `M`. A later row (e.g. `crc32_table`) is a different, faster CMOS program of the same function on the same inputs: its `M` compares the entry against that faster program (also counting its harness work), not against the entry's own `N_CMOS`.\n\n";
-    o += "| Workload | Entry | Lifted As | Baseline A Input Lengths (bytes) | Entry Calls | R-MIR Total (fwd/unc/mem/ctrl/burn) | PISA-T Total (fwd/unc/mem/ctrl/burn) | Erasure Sites |\n";
+    o += "Each entry is lifted once and run on **every** Baseline A input of that workload, in order. A slice entry is lifted at the stated slice capacity `N` (the longest Baseline A input) and called once per input; a shorter input fills the slice with zero words past its length, which the program never reads. `sha256::compress` is lifted on its fixed arrays (`h`: 8 words, `block`: 64 bytes) and called once per FIPS 180-4 padded block of each message, chaining `h` from `H(0)`. `chacha20::block` is lifted on its fixed arrays (`key`: 32 bytes, `nonce`: 12 bytes; its two same-module calls inlined) and called once per 64-byte keystream block of the 114-byte message (counters 1 and 2). `pid::PidQ15::step` is lifted on its fixed struct (`&mut PidQ15`: one 16-bit data-memory slot per 2 bytes, one word per field, the `i64` integrator as two 32-bit words) and called once per sample of the 32-sample closed loop, chaining the controller state from each call into the next; the plant runs natively between calls, as in the firmware. Counts are summed over all calls; every run (R-MIR and PISA-T) is checked to return the native result (for `compress`: R-MIR and PISA-T agree on `h` after each block, and each message ends at its FIPS 180-4 digest; for `block`: R-MIR and PISA-T return RFC 8439's keystream block, and the keystream XOR the message is RFC 8439 §2.4.2's ciphertext; for `step`: R-MIR and PISA-T agree on `u[n]` and the whole state after each sample, `u[n]` is the native output, the gains and limits are unchanged, `prev_meas` holds `y[n]`, and the run ends at the native integrator). The Baseline A Inputs column gives each input's length in bytes, or the samples of a closed loop.\n\n";
+    o += "In the second table, the first Baseline A row of an entry is the same workload on the same inputs: its `retired` count adds work the entry does not do (harness calls and result emission; for `sha256`, also `digest`'s padding, `Vec` and output around `compress`; for `chacha20`, also `encrypt`'s `Vec` and XOR around `block`; for `pid`, also the plant and the closed loop around `step`), so it bounds the entry's own `N_CMOS` from above and its `M` is an upper bound, not the entry's own `M`. A later row (e.g. `crc32_table`) is a different, faster CMOS program of the same function on the same inputs: its `M` compares the entry against that faster program (also counting its harness work), not against the entry's own `N_CMOS`.\n\n";
+    o += "| Workload | Entry | Lifted As | Baseline A Inputs | Entry Calls | R-MIR Total (fwd/unc/mem/ctrl/burn) | PISA-T Total (fwd/unc/mem/ctrl/burn) | Erasure Sites |\n";
     o += "| --- | --- | --- | --- | ---: | --- | --- | ---: |\n";
     for (w, p) in &wholes {
-        let lens: Vec<String> = p.input_lens.iter().map(usize::to_string).collect();
         let (rm, pi) = (&p.rmir, &p.pisa);
         o += &format!(
             "| {} | `{}` | {} | {} | {} | {} ({}/{}/{}/{}/{}) | {} ({}/{}/{}/{}/{}) | {} |\n",
             w.name,
             short_func(&w.entry.name),
             lifted_as(p),
-            lens.join(" + "),
+            inputs_cell(p),
             p.calls,
             rm.steps,
             rm.count(Class::Forward),
@@ -140,14 +152,16 @@ pub(crate) fn entry_json(e: &EntryStatus) -> String {
             })
             .collect();
         format!(
-            "{{\"capacity\":{},\"input_lens\":[{}],\"calls\":{},\"erasure_sites\":{},\"rmir\":{},\"pisa\":{},\"whole_baseline_checks\":[{}]}}",
-            p.capacity.map_or("null".to_string(), |c| c.to_string()),
+            "{{\"capacity\":{},\"input_lens\":[{}],\"calls\":{},\"erasure_sites\":{},\"rmir\":{},\"pisa\":{},\"whole_baseline_checks\":[{}],\"shape\":\"{}\",\"samples\":{}}}",
+            p.capacity().map_or("null".to_string(), |c| c.to_string()),
             lens.join(","),
             p.calls,
             p.erasure_sites,
             level_json(&p.rmir),
             level_json(&p.pisa),
-            checks.join(",")
+            checks.join(","),
+            p.shape.name(),
+            p.samples.map_or("null".to_string(), |n| n.to_string())
         )
     });
     format!(

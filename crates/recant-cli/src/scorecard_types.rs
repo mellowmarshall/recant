@@ -122,21 +122,51 @@ pub struct EntryStatus {
     pub lifted: bool,
     /// Concise refusal reason when `lifted` is false.
     pub reason: Option<String>,
-    /// Whole-entry profile on Baseline A's exact inputs (#704, #726).
+    /// Whole-entry profile on Baseline A's exact inputs (#704, #726, #781).
     pub whole: Option<EntryProfile>,
 }
 
+/// How a whole entry's inputs are lifted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryShape {
+    /// A read-only slice at a stated capacity (the longest Baseline A
+    /// input).
+    Slice {
+        /// The capacity in elements.
+        capacity: u32,
+    },
+    /// Fixed-size arrays (`&[T; N]`, `&mut [T; N]`).
+    FixedArrays,
+    /// One fixed struct (`&mut PidQ15`), one data word per field.
+    FixedStruct,
+}
+
+impl EntryShape {
+    /// The shape's name in the JSON.
+    pub fn name(self) -> &'static str {
+        match self {
+            EntryShape::Slice { .. } => "slice",
+            EntryShape::FixedArrays => "fixed_arrays",
+            EntryShape::FixedStruct => "fixed_struct",
+        }
+    }
+}
+
 /// Dynamic profile of a whole entry run on Baseline A's exact inputs: a
-/// slice entry lifted at a stated capacity, one call per input (#704), or a
-/// fixed-array entry, one call per unit of input (#726). Counts are summed
+/// slice entry lifted at a stated capacity, one call per input (#704), a
+/// fixed-array entry, one call per unit of input (#726), or a fixed-struct
+/// entry, one call per sample of a closed loop (#781). Counts are summed
 /// over the calls.
 #[derive(Clone, Debug)]
 pub struct EntryProfile {
-    /// The stated slice capacity (the longest Baseline A input); `None` for
-    /// an entry on fixed arrays.
-    pub capacity: Option<u32>,
-    /// Byte length of each Baseline A input, in order.
+    /// How the entry's inputs are lifted.
+    pub shape: EntryShape,
+    /// Byte length of each Baseline A input, in order (empty for an entry
+    /// on samples).
     pub input_lens: Vec<usize>,
+    /// The samples of a closed loop the entry runs in, one call each;
+    /// `None` for an entry on byte inputs.
+    pub samples: Option<usize>,
     /// Entry calls profiled over all inputs.
     pub calls: usize,
     /// Distinct source lines with dynamic `burn` steps, over all calls.
@@ -147,6 +177,16 @@ pub struct EntryProfile {
     pub pisa: LevelReport,
     /// PISA-T against each same-input Baseline A row.
     pub checks: Vec<EntryBaselineCheck>,
+}
+
+impl EntryProfile {
+    /// The stated slice capacity; `None` unless the entry is a slice.
+    pub fn capacity(&self) -> Option<u32> {
+        match self.shape {
+            EntryShape::Slice { capacity } => Some(capacity),
+            _ => None,
+        }
+    }
 }
 
 /// PISA-T of a whole entry against one same-input Baseline A row.

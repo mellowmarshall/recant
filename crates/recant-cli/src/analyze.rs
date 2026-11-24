@@ -57,7 +57,8 @@
 use crate::analyze_sites::{Lines, PcSites};
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
-use crate::profile::{CLASSES, Class, Profile, watched, watched_lifted};
+use crate::profile::{CLASSES, Class, CompiledCache, Profile, watched, watched_input};
+use crate::profile_input::{Prepared, prepare_lifted};
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
 use recant_backend::Compiled;
@@ -103,11 +104,28 @@ impl Attribution {
 /// The watcher that attributes both runs' steps.
 struct Analyzer<'a> {
     lines: Lines,
+    /// Are `lines` the map of the program a lifted run runs, built by the
+    /// first run of a [`LiftedSession`] and kept for the next?
+    mapped: bool,
     ll: &'a str,
     rmir: Attribution,
     pisa: Attribution,
     chain: Vec<ProcId>,
     sites: Option<PcSites>,
+}
+
+impl<'a> Analyzer<'a> {
+    fn new(lines: Lines, ll: &'a str) -> Self {
+        Analyzer {
+            lines,
+            mapped: false,
+            ll,
+            rmir: Attribution::default(),
+            pisa: Attribution::default(),
+            chain: Vec::new(),
+            sites: None,
+        }
+    }
 }
 
 impl Watch for Analyzer<'_> {
@@ -119,11 +137,14 @@ impl Watch for Analyzer<'_> {
     }
 
     fn start(&mut self, m: &Module, lifted: Option<&Program>) {
+        self.chain.clear();
         match lifted {
+            _ if self.mapped => self.lines.check(m),
             Some(p) => self.lines = Lines::lifted(p, m, self.ll),
             None if !self.ll.is_empty() => self.lines = Lines::unmapped(m),
             None => self.lines.check(m),
         }
+        self.mapped = !self.ll.is_empty();
     }
 
     fn compiled(&mut self, m: &Module, b: &Compiled) {
@@ -169,17 +190,19 @@ pub struct Analysis {
     pub lines_of: String,
 }
 
-/// Finalize an [`Analysis`] after [`watched`] or [`watched_lifted`] fills `a`.
+/// Finalize an [`Analysis`] after [`watched`] or [`watched_input`] fills
+/// `a`, taking its attributions (the next run of `a` starts from none);
+/// `debug` is of `a`'s LLVM IR.
 fn finish_analysis(
     file: &str,
     lift: Option<&str>,
-    a: Analyzer<'_>,
+    a: &mut Analyzer<'_>,
+    debug: &recant_lift::position::Debug<'_>,
     profile: Profile,
     exit: Exit,
 ) -> Result<(Analysis, Exit), Exit> {
     let names = a.lines.names();
     let used = a.rmir.lines.keys().chain(a.pisa.lines.keys());
-    let debug = recant_lift::position::Debug::of(a.ll);
     let texts = used
         .map(|(_, l)| {
             let line = SrcLine {
@@ -207,8 +230,8 @@ fn finish_analysis(
     let an = Analysis {
         profile,
         names,
-        rmir: a.rmir,
-        pisa: a.pisa,
+        rmir: std::mem::take(&mut a.rmir),
+        pisa: std::mem::take(&mut a.pisa),
         texts,
         lines_of,
     };
@@ -232,20 +255,75 @@ pub fn analyze(
         Some(_) => src.as_str(),
         None => "",
     };
-    let mut a = Analyzer {
-        lines,
-        ll,
-        rmir: Attribution::default(),
-        pisa: Attribution::default(),
-        chain: Vec::new(),
-        sites: None,
-    };
+    let mut a = Analyzer::new(lines, ll);
     let (profile, exit) = watched(file, lift, o, opt, &mut a)?;
-    finish_analysis(file, lift, a, profile, exit)
+    let debug = recant_lift::position::Debug::of(ll);
+    finish_analysis(file, lift, &mut a, &debug, profile, exit)
 }
 
-/// Analyze an already-lifted function `lifted` from `ir_src` (avoids re-reading
-/// and re-gating the IR file when analyzing multiple functions from one module).
+/// Many analyses of one already-lifted function, each from its own start
+/// store, sharing what does not depend on the store: the prepared program
+/// (`crate::profile_input`), the source map, the IR's debug info and the
+/// compiled PISA-T program (compiled by the first run, and again only for
+/// a run of another data-memory size). Each run's attribution is its own.
+pub(crate) struct LiftedSession<'a> {
+    file: &'a str,
+    func: &'a str,
+    lifted: &'a recant_lift::Lifted,
+    prepared: Prepared,
+    analyzer: Analyzer<'a>,
+    debug: recant_lift::position::Debug<'a>,
+    compiled: CompiledCache,
+}
+
+impl<'a> LiftedSession<'a> {
+    /// A session on `lifted`, function `func` of the IR `ir_src` (of
+    /// `file`), optimized under its entry contract with `opt`.
+    pub(crate) fn new(
+        file: &'a str,
+        ir_src: &'a str,
+        func: &'a str,
+        lifted: &'a recant_lift::Lifted,
+        opt: bool,
+    ) -> Result<Self, Exit> {
+        Ok(LiftedSession {
+            file,
+            func,
+            lifted,
+            prepared: prepare_lifted(file, ir_src, func, lifted, opt)?,
+            analyzer: Analyzer::new(Lines::empty(), ir_src),
+            debug: recant_lift::position::Debug::of(ir_src),
+            compiled: None,
+        })
+    }
+
+    /// Analyze one run as `o` says (its `--store` gives the start store).
+    pub(crate) fn run(&mut self, o: &RunOpts) -> Result<(Analysis, Exit), Exit> {
+        let store =
+            crate::profile_lifted::lifted_store(self.lifted, self.func, o.store.as_deref())?;
+        self.run_from(&store, o)
+    }
+
+    /// Analyze one run from the start store `store`.
+    fn run_from(&mut self, store: &[u32], o: &RunOpts) -> Result<(Analysis, Exit), Exit> {
+        let a = &mut self.analyzer;
+        let lift = Some(self.func);
+        let (profile, exit) = watched_input(
+            self.file,
+            lift,
+            &self.prepared,
+            store,
+            o,
+            a,
+            &mut self.compiled,
+        )?;
+        finish_analysis(self.file, lift, a, &self.debug, profile, exit)
+    }
+}
+
+/// Analyze an already-lifted function `lifted` from `ir_src` once (avoids
+/// re-reading and re-gating the IR file when analyzing multiple functions
+/// from one module): one run of a [`LiftedSession`].
 pub(crate) fn analyze_lifted(
     file: &str,
     ir_src: &str,
@@ -254,16 +332,9 @@ pub(crate) fn analyze_lifted(
     opt: bool,
     o: &RunOpts,
 ) -> Result<(Analysis, Exit), Exit> {
-    let mut a = Analyzer {
-        lines: Lines::empty(),
-        ll: ir_src,
-        rmir: Attribution::default(),
-        pisa: Attribution::default(),
-        chain: Vec::new(),
-        sites: None,
-    };
-    let (profile, exit) = watched_lifted(file, ir_src, func, lifted, o, opt, &mut a)?;
-    finish_analysis(file, Some(func), a, profile, exit)
+    // the store first, as `recant profile --lift` reads it
+    let store = crate::profile_lifted::lifted_store(lifted, func, o.store.as_deref())?;
+    LiftedSession::new(file, ir_src, func, lifted, opt)?.run_from(&store, o)
 }
 
 /// A procedure's tier (module doc).

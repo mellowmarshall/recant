@@ -321,7 +321,9 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
     let targets = targets(m, p);
     for &t in &targets {
         let code = t.code(m).ok_or_else(|| format!("{t:?}: no code"))?;
-        for k in 0..code.blocks.len() {
+        // a threaded block has no code (#791, `backend_flow_pair`)
+        let th = crate::backend_flow_pair::threaded(p, t, &code)?;
+        for k in (0..code.blocks.len()).filter(|k| !th.contains_key(k)) {
             ck.block(t, &code, k)
                 .map_err(|e| format!("{} block {k}: {e}", t.prefix()))?;
         }

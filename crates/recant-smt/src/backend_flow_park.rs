@@ -67,6 +67,9 @@ pub struct ParkStop {
 pub(crate) struct Parks {
     pub(crate) fwd: BTreeMap<u32, ParkStop>,
     pub(crate) back: BTreeMap<(u32, u32), ParkStop>,
+    /// The threaded pairs' runs, their parked stops included
+    /// ([`crate::backend_flow_pair`], #791).
+    pub(crate) pairs: crate::backend_flow_pair::Pairs,
 }
 
 /// The template's words of `pl` at their real indices, every other word
@@ -118,8 +121,13 @@ fn find(prog: &[u32], c: Reg, dir: Dir, from: (u32, u32)) -> Option<(u32, u32)> 
     }
 }
 
-/// The condition register of `pl` under template `f`, if it has one.
+/// The condition register of `pl` under template `f`, if it has one (a
+/// threaded pair states its parked stops itself:
+/// [`crate::backend_flow_pair`]).
 fn cond_of(f: &Flow, pl: &Placed) -> Option<Reg> {
+    if crate::backend_flow_pair::is_pair(f) {
+        return None;
+    }
     let k = f.roles.iter().position(|r| *r == "c")?;
     Some(pl.inst.regs[k])
 }
@@ -230,6 +238,7 @@ pub(crate) fn parks(placed: &BTreeSet<Placed>, cond: Reg) -> Result<Parks, Strin
     }
     let one = |v: Vec<ParkStop>| v.iter().all(|s| *s == v[0]).then(|| v[0]);
     Ok(Parks {
+        pairs: crate::backend_flow_pair::pairs(placed)?,
         fwd: fwd
             .into_iter()
             .filter_map(|(k, v)| Some((k, one(v)?)))

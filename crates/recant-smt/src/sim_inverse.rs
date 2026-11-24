@@ -105,6 +105,12 @@ pub(crate) fn inverses(p: &Compiled, rel: &Relation) -> Result<Vec<Inverse>, Bac
         let (mut starts, mut own) = (Vec::new(), Vec::new());
         for (i, b) in proc.blocks.iter().enumerate() {
             let k = n - 1 - i;
+            // a threaded block has no code (#791, `sim_relation::NO_CODE`)
+            if code.threaded.contains(&k) {
+                own.push(Vec::new());
+                starts.push(code.starts[k]);
+                continue;
+            }
             let (mut stmts, end) = body(p, t, (&code.proc.blocks[k], k), &calls)?;
             stmts.reverse();
             own.push(stmts);

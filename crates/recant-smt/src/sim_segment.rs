@@ -63,7 +63,16 @@ impl Query<'_> {
             .ok_or_else(|| BackendError::Mismatch(format!("{}: no begin block", code.proc.name)))?;
         let mut body: Option<Frame> = None;
         let others = (0..blocks.len()).filter(|k| *k != begin);
-        for k in [begin].into_iter().chain(others) {
+        // a threaded block has no segment (#791): the inverse's block `i`
+        // mirrors the code's `n - 1 - i`
+        let (n, mode) = (blocks.len(), self.mode);
+        let threaded = |k: usize| match mode {
+            Mode::Inverse => code.threaded.contains(&(n - 1 - k)),
+            _ => code.threaded.contains(&k),
+        };
+        let order: Vec<usize> = [begin].into_iter().chain(others).collect();
+        let order: Vec<usize> = order.into_iter().filter(|k| !threaded(*k)).collect();
+        for k in order {
             let start = match (k == begin, &body) {
                 (true, _) => entry.clone(),
                 (false, Some(f)) => f.clone(),

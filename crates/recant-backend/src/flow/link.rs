@@ -48,16 +48,16 @@ fn direct_var(cond: &Expr, negate: bool) -> Option<Value> {
 /// How a two-way link uses its labels: the label that branches (or jumps
 /// to the `CBNZ`), whether `X` is the negated condition, and the label that
 /// needs a separate `BRA`/`CBRA` (neither label falls through).
-struct Plan {
-    jump: Label,
-    negate: bool,
+pub(super) struct Plan {
+    pub(super) jump: Label,
+    pub(super) negate: bool,
     other: Option<Label>,
 }
 
 impl<'a> ProcCode<'a> {
     /// Resident register that holds `f`'s branch condition directly (under
     /// `negate`), if any (#692; in memory modules too, #784).
-    fn direct_cond(&self, f: &Fork, negate: bool) -> Option<Reg> {
+    pub(super) fn direct_cond(&self, f: &Fork, negate: bool) -> Option<Reg> {
         let v = direct_var(&f.cond, negate)?;
         let idx = f.values.iter().position(|w| *w == v)?;
         match self.layout.home(idx) {
@@ -67,8 +67,12 @@ impl<'a> ProcCode<'a> {
     }
 
     /// The instance that carries label `l` (which does not fall through),
-    /// with the piece at its jump and the piece at its landing.
+    /// with the piece at its jump and the piece at its landing; a threaded
+    /// block's labels share its `cond-pair` (`super::thread`).
     fn pair(&mut self, l: Label) -> (FlowInst, usize, usize) {
+        if let Some(f) = self.threaded(l, true).or_else(|| self.threaded(l, false)) {
+            return (f, 0, 1);
+        }
         let (s, t) = (self.asm('s', l), self.asm('t', l));
         let (to, from): (&'a Block, _) = (self.at(self.graph.dst[&l]), self.graph.src.get(&l));
         let (link, entry) = match &to.head {
@@ -100,7 +104,7 @@ impl<'a> ProcCode<'a> {
         }
     }
 
-    fn asm(&self, kind: char, l: Label) -> String {
+    pub(super) fn asm(&self, kind: char, l: Label) -> String {
         self.target.link(kind, l)
     }
 
@@ -125,7 +129,7 @@ impl<'a> ProcCode<'a> {
     }
 
     /// The plan of a conditional jump or entry with these labels.
-    fn plan(&self, labels: [Label; 2]) -> Plan {
+    pub(super) fn plan(&self, labels: [Label; 2]) -> Plan {
         let [l1, l2] = labels;
         match (self.falls(l1), self.falls(l2)) {
             (_, true) => Plan {
@@ -217,7 +221,10 @@ impl<'a> ProcCode<'a> {
                         let (f, _, at) = self.pair(o);
                         self.flow(f, at)?;
                     }
-                    self.shorts.push((s, t));
+                    // a threaded entry's pair is its jump's (`super::thread`)
+                    if self.threaded(plan.jump, false).is_none() {
+                        self.shorts.push((s, t));
+                    }
                 }
                 let (f, _, at) = self.pair(plan.jump);
                 self.flow(f, at)?;
@@ -264,8 +271,11 @@ impl<'a> ProcCode<'a> {
                 let plan = self.plan(f.labels);
                 let code = self.cond_code(f, &plan)?;
                 self.step(At::Tail, &code)?;
-                let (s, t) = (self.asm('s', plan.jump), self.asm('t', plan.jump));
+                let (s, mut t) = (self.asm('s', plan.jump), self.asm('t', plan.jump));
                 let (f, at, _) = self.pair(plan.jump);
+                if f.flow == "cond-pair" {
+                    t = f.labels[1].clone();
+                }
                 self.flow(f, at)?;
                 if !self.ask.far(&s) {
                     self.shorts.push((s, t));

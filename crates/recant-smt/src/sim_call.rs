@@ -220,6 +220,9 @@ impl Hook for Segment<'_> {
             if let Some(r) = self.transfer(m) {
                 return Ok(At::Replace(r));
             }
+            if let Some(r) = self.parks.pairs.ran(m) {
+                return Ok(At::Replace(r));
+            }
             if let Some(j) = self.jumps.get(&m.pc) {
                 match jumped(m, j, self.parks.fwd.get(&m.pc)) {
                     Some(r) => return Ok(At::Replace(r)),

@@ -217,6 +217,25 @@ structural check. In short:
   before they transfer: `X` is nonzero exactly when control comes by the
   label that jumps. When neither predecessor falls through, a `CBRA` stub
   before the `CBNZ` takes the second one.
+- A threaded block (#791, `flow::thread`): R-MIR forbids a conditional
+  jump straight to a conditional entry, so a loop's back edge (or an empty
+  `if` arm) is an empty block between them. In a memory module
+  (`Layout::stops`), where both forks branch on a resident register
+  directly and neither label is far, that block emits no word and no
+  label, and the jump's `BNZ c` names the entry's `CBNZ d` (one
+  `cond-pair` flow instance, asm labels `P_sL` of the block's head label
+  and `P_tM` of its tail label):
+
+  ```text
+  P_sL: BNZ c, P_tM      ; the fork's tail (was: BNZ c, P_tL)
+  P_tM: CBNZ d, P_sL     ; the entry's head (was: CBNZ d, P_sM)
+  ```
+
+  The `CBRA` and `BRA` of the block are gone: 2 control steps fewer per
+  pass. `crc32::checksum` at cap 43: 3,146 -> 3,046 PISA-T (control 214
+  -> 114). `crate::size` emits again the blocks next to a block that may
+  be threaded when either changes. Words-only modules keep their code:
+  `energy.lock` and the stored gcd trace do not change.
 
 For the lowered constructs this gives:
 

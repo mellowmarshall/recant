@@ -61,9 +61,13 @@ pub struct BackStop {
 /// The backward stops of the paths of `pl` under template `f` (module
 /// doc): each path that lands, with a case, from a `BNZ` on `c`.
 pub fn back_stops(f: &Flow, pl: &Placed) -> Result<Vec<BackStop>, String> {
+    // a threaded pair states its own (`crate::backend_flow_pair`)
     let Some(k) = f.roles.iter().position(|r| *r == "c") else {
         return Ok(Vec::new());
     };
+    if crate::backend_flow_pair::is_pair(f) {
+        return Ok(Vec::new());
+    }
     let c = pl.inst.regs[k];
     let words: BTreeMap<u32, u32> = crate::backend_place::words_in(f, pl, &|_| None)?
         .into_iter()

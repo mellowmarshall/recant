@@ -36,7 +36,14 @@ pub struct Code {
     /// For each block, the index where each body statement's code starts
     /// (`None` for a call, which has no step).
     pub stmts: Vec<Vec<Option<u32>>>,
+    /// Its threaded blocks ([`crate::backend_flow_pair`], #791): no code,
+    /// no segment, and no run of `proc` (the view) reaches them; each
+    /// one's start is [`NO_CODE`] less its index, at no cut point.
+    pub threaded: BTreeSet<usize>,
 }
+
+/// The start of a threaded block (less its index): past every program.
+pub const NO_CODE: u32 = u32::MAX;
 
 impl Code {
     /// Where the code's certificate starts: the start of its `begin`
@@ -85,6 +92,16 @@ impl Relation {
                 .code(m)
                 .ok_or_else(|| BackendError::Mismatch(format!("no code for {}", t.prefix())))?
                 .into_owned();
+            // the R-MIR run through each threaded block (#791)
+            let th =
+                crate::backend_flow_pair::threaded(p, t, &proc).map_err(BackendError::Mismatch)?;
+            let proc = match th.is_empty() {
+                true => proc,
+                false => {
+                    crate::backend_flow_pair::view(&proc, &th).map_err(BackendError::Mismatch)?
+                }
+            };
+            let threaded: BTreeSet<usize> = th.into_keys().collect();
             for i in proc.blocks.iter().flat_map(|b| &b.body) {
                 if let Instr::Call { dir, proc, .. } = i
                     && !found.contains(&Target::Proc(*proc, *dir))
@@ -98,6 +115,7 @@ impl Relation {
             };
             let starts = (0..proc.blocks.len())
                 .map(|k| match proc.blocks[k].head {
+                    _ if threaded.contains(&k) => Ok(NO_CODE - k as u32),
                     Link::Ends(_) => Ok(entry.map_or(0, |e| e + 1)),
                     _ => at(&t.body(k)),
                 })
@@ -132,6 +150,7 @@ impl Relation {
                 entry,
                 sites,
                 stmts,
+                threaded,
             });
         }
         Ok(Relation {

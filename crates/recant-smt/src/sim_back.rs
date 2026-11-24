@@ -164,9 +164,28 @@ impl Query<'_> {
             exchs_run: 0,
             mem: self.img.mem,
         };
-        let back =
-            pisa::run_hooked_ranked(w, self.img, &self.ranks, Dir::Backward, starts, &mut hook)
+        // with a threaded pair (#791) a backward path can reach another
+        // forward end at a block start (the pair's join falls in from
+        // one): there each such start runs alone, so no path that reaches
+        // it is merged into it before it steps (and cut there with it)
+        let groups = match code.threaded.is_empty() {
+            true => vec![starts],
+            false => {
+                let at_cut = |m: &Mach| m.br == 0 && m.calls.is_empty() && cuts.contains(&m.pc);
+                let (alone, rest): (Vec<_>, Vec<_>) =
+                    starts.into_iter().partition(|s| at_cut(&s.1));
+                let rest = Some(rest).filter(|r| !r.is_empty());
+                alone.into_iter().map(|s| vec![s]).chain(rest).collect()
+            }
+        };
+        let mut back = crate::pisa_hook::Ends::default();
+        for g in groups {
+            let e = pisa::run_hooked_ranked(w, self.img, &self.ranks, Dir::Backward, g, &mut hook)
                 .map_err(BackendError::Pisa)?;
+            back.stops.extend(e.stops);
+            back.cuts.extend(e.cuts);
+            back.notes.extend(e.notes);
+        }
         let ran = [
             hook.fell_back,
             hook.paths_run,
@@ -349,6 +368,9 @@ impl Hook for Back<'_> {
                 return Ok(At::Cut);
             }
             if let Some(r) = self.transfer(m, pc) {
+                return Ok(At::Replace(r));
+            }
+            if let Some(r) = self.parks.pairs.undone(pc, m) {
                 return Ok(At::Replace(r));
             }
             if let Some(r) = undone(self.landings, pc, m, self.parks.back.get(&(pc, m.br))) {

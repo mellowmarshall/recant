@@ -35,9 +35,10 @@
 //! [`crate::sim_call`]) proves with Z3; a long call's link stretches are
 //! lemmas too ([`crate::backend_link`]).
 
+use crate::backend_flow_pair::is_pair;
 use crate::backend_place::words;
 use recant_backend::regs::{LINK_WORDS, link, stack};
-use recant_backend::rules::flows::{FlowInst, To, When, flow};
+use recant_backend::rules::flows::{Flow, FlowInst, To, When, flow};
 use recant_backend::{At, Compiled, Target};
 use recant_emu::isa::Reg;
 use recant_mir::ir::{Instr, Link, Module};
@@ -92,7 +93,7 @@ fn len(name: &str) -> u32 {
 
 /// Where a path from a block's tail ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum End {
+pub(crate) enum End {
     /// At this index, a head code's start.
     Land(u32),
     /// With `TCome`.
@@ -100,8 +101,8 @@ enum End {
 }
 
 /// The check.
-struct Flows<'a> {
-    p: &'a Compiled,
+pub(crate) struct Flows<'a> {
+    pub(crate) p: &'a Compiled,
     placed: Vec<(Target, Placed)>,
     /// Each piece by the index it starts at.
     starts: HashMap<u32, (usize, usize)>,
@@ -171,6 +172,12 @@ impl Flows<'_> {
         }
         for (role, reg) in f.roles.iter().zip(&i.regs) {
             match *role {
+                // a pair's two registers are home registers (#791)
+                "c" | "d" if crate::backend_flow_pair::is_pair(f) => {
+                    if !self.p.layout.is_cond_reg(*reg) || *reg == self.p.layout.cond() {
+                        return Err(format!("{}: {role} is {reg}, not a home register", i.flow));
+                    }
+                }
                 "c" => {
                     if !self.p.layout.is_cond_reg(*reg) {
                         return Err(format!(
@@ -238,7 +245,7 @@ impl Flows<'_> {
 
     /// The piece starting at `pc`, which must be piece `piece` of a `t`
     /// instance of one of `names`; it is used.
-    fn take(
+    pub(crate) fn take(
         &mut self,
         t: Target,
         pc: u32,
@@ -261,13 +268,14 @@ impl Flows<'_> {
     }
 
     /// Follow the paths from `pc` (leaving block with head `self_head`) with
-    /// the condition register and case `x` (`None`: unknown) until a head
-    /// code's start in `heads`.
-    fn follow(
+    /// the condition registers and their cases `x` (each register, and
+    /// whether it is not 0; empty: unknown) until a head code's start in
+    /// `heads`.
+    pub(crate) fn follow(
         &mut self,
         t: Target,
         mut pc: u32,
-        x: Option<(Reg, bool)>,
+        x: &[(Reg, bool)],
         heads: &BTreeSet<u32>,
         self_head: u32,
     ) -> Result<End, String> {
@@ -281,32 +289,16 @@ impl Flows<'_> {
                 .ok_or_else(|| format!("control at {pc} is in no flow code or block"))?;
             let (tt, pl) = &self.placed[idx];
             let f = flow(&pl.inst.flow).ok_or("not in the table")?;
-            if let Some(c_idx) = f.roles.iter().position(|r| *r == "c") {
-                let got = pl.inst.regs[c_idx];
-                match x {
-                    Some((want_c, _)) if got == want_c => {}
-                    Some((want_c, _)) => {
-                        return Err(format!(
-                            "{} piece {k} at {pc}: c is {got}, not {want_c}",
-                            pl.inst.flow
-                        ));
-                    }
-                    None => {
-                        return Err(format!(
-                            "{} piece {k} at {pc}: conditional flow on unconditional jump",
-                            pl.inst.flow
-                        ));
-                    }
-                }
-            }
-            let path = f.paths.iter().find(|p| {
-                p.from == (k, 0)
-                    && match p.when {
-                        When::Any => true,
-                        When::NonZero => matches!(x, Some((_, true))),
-                        When::Zero => matches!(x, Some((_, false))),
-                    }
-            });
+            let case = cases(f, pl, (k, pc), x)?;
+            let holds = |w: When, b: Option<bool>| match w {
+                When::Any => true,
+                When::NonZero => b == Some(true),
+                When::Zero => b == Some(false),
+            };
+            let path = f
+                .paths
+                .iter()
+                .find(|p| p.from == (k, 0) && holds(p.when, case[0]) && holds(p.also, case[1]));
             let Some(path) = path else {
                 return Err(format!(
                     "{} piece {k} at {pc}: no path for {x:?}",
@@ -339,16 +331,27 @@ impl Flows<'_> {
                 .get(&(t.prefix(), k))
                 .ok_or_else(|| format!("block {k}: no facts"))
         };
+        let th = crate::backend_flow_pair::threaded(self.p, t, code)?;
         let mut heads = Vec::new();
         for k in 0..code.blocks.len() {
+            if th.contains_key(&k) {
+                // no code: no index (`backend_flow_pair`)
+                heads.push(u32::MAX - k as u32);
+                continue;
+            }
             let h = match fact(k)?.head {
                 Some(_) => self.label(&t.step(k, At::Head))?,
                 None => self.label(&t.body(k))?,
             };
             heads.push(h);
         }
-        let all: BTreeSet<u32> = heads.iter().copied().collect();
-        if all.len() != heads.len() {
+        let all: BTreeSet<u32> = heads
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| !th.contains_key(k))
+            .map(|(_, h)| *h)
+            .collect();
+        if all.len() + th.len() != heads.len() {
             return Err("two blocks start at one index".into());
         }
         let calls = code
@@ -361,6 +364,9 @@ impl Flows<'_> {
                 .position(|b| b.head.labels().contains(&l))
         };
         for (k, b) in code.blocks.iter().enumerate() {
+            if th.contains_key(&k) {
+                continue;
+            }
             let fk = fact(k)?.clone();
             for (pc, callee) in &fk.calls {
                 let i = self.take(t, *pc, &crate::backend_link::CALLS, 0)?;
@@ -427,13 +433,13 @@ impl Flows<'_> {
                                 } else {
                                     End::Stop
                                 };
-                                if self.follow(t, e, Some((want_c, x)), &all, heads[k])? != want {
+                                if self.follow(t, e, &[(want_c, x)], &all, heads[k])? != want {
                                     return wrong(&format!("with X {x}, not {want:?}"));
                                 }
                             }
                         }
                         _ => {
-                            if self.follow(t, e, None, &all, heads[k])? != End::Land(heads[d]) {
+                            if self.follow(t, e, &[], &all, heads[k])? != End::Land(heads[d]) {
                                 return wrong("the jump lands elsewhere");
                             }
                         }
@@ -445,13 +451,24 @@ impl Flows<'_> {
                     for x in [true, false] {
                         let l = if x ^ p { f.labels[0] } else { f.labels[1] };
                         let d = dst(l).ok_or("no landing")?;
+                        // a threaded block's label: through it (#791)
+                        if let Some(th) = th.get(&d) {
+                            let to = dst(th.entry).ok_or("no landing")?;
+                            let Link::Fork(g) = &code.blocks[to].head else {
+                                return wrong("a threaded block into no conditional entry");
+                            };
+                            let at = (e, heads[k], &all);
+                            let into = (*th, g, heads[to], fact(to)?.head);
+                            crate::backend_flow_pair_check::through(self, t, at, (tail, x), into)
+                                .map_err(|m| format!("block {k}: {m}"))?;
+                            continue;
+                        }
                         if fact(d)?.head != Some(tail) {
                             return wrong(
                                 "the landing clears another condition than the jump computes",
                             );
                         }
-                        if self.follow(t, e, Some((want_c, x)), &all, heads[k])?
-                            != End::Land(heads[d])
+                        if self.follow(t, e, &[(want_c, x)], &all, heads[k])? != End::Land(heads[d])
                         {
                             return wrong(&format!("with X {x}, it does not land at {l:?}"));
                         }
@@ -461,4 +478,48 @@ impl Flows<'_> {
         }
         Ok(())
     }
+}
+
+/// What each role a path from piece `k` (at `pc`) of `pl` reads (`c`,
+/// then `d`) is in `x`: whether its register is not 0; `None` where no
+/// path from there reads the role.
+fn cases(
+    f: &Flow,
+    pl: &Placed,
+    (k, pc): (usize, u32),
+    x: &[(Reg, bool)],
+) -> Result<[Option<bool>; 2], String> {
+    let mut case = [None, None];
+    for (n, role) in ["c", "d"].into_iter().enumerate() {
+        let Some(r_idx) = f.roles.iter().position(|r| *r == role) else {
+            continue;
+        };
+        let got = pl.inst.regs[r_idx];
+        let known = x.iter().find(|(r, _)| *r == got).map(|(_, b)| *b);
+        // `c` as before #791: checked wherever the template has it, but a
+        // pair's `c` only where a path from here reads it; a pair's `d`
+        // may be unknown (then no path that reads it is taken)
+        let here = f.paths.iter().filter(|p| p.from == (k, 0));
+        let reads = |w: When| w != When::Any;
+        if n == 1 || (is_pair(f) && !here.clone().any(|p| reads(p.when))) {
+            case[n] = known;
+            continue;
+        }
+        case[n] = match (x.iter().find(|(r, _)| *r == got), x.first()) {
+            (Some((_, b)), _) => Some(*b),
+            (None, Some((want, _))) => {
+                return Err(format!(
+                    "{} piece {k} at {pc}: {role} is {got}, not {want}",
+                    pl.inst.flow
+                ));
+            }
+            (None, None) => {
+                return Err(format!(
+                    "{} piece {k} at {pc}: conditional flow on unconditional jump",
+                    pl.inst.flow
+                ));
+            }
+        };
+    }
+    Ok(case)
 }

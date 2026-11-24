@@ -408,6 +408,11 @@ enum Flags {
 /// word would be refused (`PisaError::Unsupported`), so the lemma would
 /// fail to build, not prove.
 fn flow_lemma_in(f: &Flow, pl: &Placed, flags: Flags) -> Result<Certificate, String> {
+    // a threaded pair reads `d` too: its own lemma, every flag free (#791)
+    if crate::backend_flow_pair::is_pair(f) {
+        let runs = crate::backend_flow_pair::runs(pl)?;
+        return crate::backend_flow_pair_lemma::lemma_with(f, pl, &runs);
+    }
     if !f.links.is_empty() {
         let parked = match flags {
             Flags::Live => None,

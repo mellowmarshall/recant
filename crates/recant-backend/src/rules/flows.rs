@@ -21,14 +21,18 @@ pub enum When {
 }
 
 /// One path of a flow template: from the start of a line (piece, line),
-/// BR 0, when the condition register is as `when` says, the run ends as
-/// `to` says, with every register and data word unchanged.
+/// BR 0, when the condition register is as `when` says (and a second
+/// condition register `d`, if the template has one, as `also` says), the
+/// run ends as `to` says, with every register and data word unchanged.
 #[derive(Clone, Copy, Debug)]
 pub struct Path {
     /// Where it starts.
     pub from: (usize, usize),
     /// The condition register's value.
     pub when: When,
+    /// The second condition register's value (`d`, `cond-pair`); `Any`
+    /// for a template with none.
+    pub also: When,
     /// Where it ends.
     pub to: To,
 }
@@ -53,11 +57,11 @@ pub enum To {
 
 /// One control-flow template: code in pieces, each a run of PISA-T asm
 /// lines that starts at its first line's asm label. In a line, `{r}` is a
-/// register role (`c` the condition register, `lk` the link r31, `sp` the
-/// stack pointer r30), `{x}` a label role, and `{k}` the immediate; a
-/// line `{x}: ...` defines label `x` there. A line `{k}* ins` is `ins`
-/// written `k / {chunk}` times, `{chunk}` being [`CHUNK`] (`k` must be
-/// a multiple of it).
+/// register role (`c` the condition register, `d` a second one, `lk`
+/// the link r31, `sp` the stack pointer r30), `{x}` a label role, and
+/// `{k}` the immediate; a line `{x}: ...` defines label `x` there. A
+/// line `{k}* ins` is `ins` written `k / {chunk}` times, `{chunk}` being
+/// [`CHUNK`] (`k` must be a multiple of it).
 #[derive(Clone, Copy)]
 pub struct Flow {
     /// Its name, which an instance cites.
@@ -143,7 +147,17 @@ const LONG_LINKS: &[LinkAdd] = &[
 ];
 
 const fn path(from: (usize, usize), when: When, to: To) -> Path {
-    Path { from, when, to }
+    path2(from, (when, When::Any), to)
+}
+
+/// A path on both condition registers: `c` as `when.0`, `d` as `when.1`.
+const fn path2(from: (usize, usize), when: (When, When), to: To) -> Path {
+    Path {
+        from,
+        when: when.0,
+        also: when.1,
+        to,
+    }
 }
 
 const fn land(piece: usize, line: usize) -> To {
@@ -189,6 +203,26 @@ pub const FLOWS: &[Flow] = &[
             path((0, 0), When::Zero, come((1, 0), Some((0, 0)))),
             path((1, 0), When::Zero, land(1, 1)),
             path((1, 0), When::NonZero, come((1, 0), None)),
+        ],
+        links: &[],
+    },
+    // a conditional jump threaded through an empty block straight into a
+    // conditional entry (#791): `c` the jump's register, `d` the entry's
+    Flow {
+        name: "cond-pair",
+        roles: &["c", "d"],
+        labels: &["s", "t"],
+        pieces: &[&["{s}: BNZ {c}, {t}"], &["{t}: CBNZ {d}, {s}"]],
+        paths: &[
+            path2((0, 0), (When::NonZero, When::NonZero), land(1, 1)),
+            path2(
+                (0, 0),
+                (When::NonZero, When::Zero),
+                come((1, 0), Some((0, 0))),
+            ),
+            path((0, 0), When::Zero, land(0, 1)),
+            path2((1, 0), (When::Any, When::Zero), land(1, 1)),
+            path2((1, 0), (When::Any, When::NonZero), come((1, 0), None)),
         ],
         links: &[],
     },

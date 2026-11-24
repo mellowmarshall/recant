@@ -302,6 +302,33 @@ fn changed(
         if a.tail != b.tail {
             out.extend(graph.ends(b.tail.labels(), true));
         }
+        if stops {
+            out.extend(threads(new, graph, b));
+        }
     }
     Ok(out)
+}
+
+/// In a module with stops, the emission positions whose code may change
+/// with whether a block next to the changed block `b` is threaded
+/// (`flow::thread`): the blocks at the other ends of `b`'s labels and,
+/// for each of them with a jump head and tail (a block that may be
+/// threaded, or `b` itself), the blocks at the other ends of its labels.
+/// The test reads the blocks, their forks' layout predicates and the far
+/// labels, as the emitter does; this set covers every block it names.
+fn threads(blocks: &[Arc<Block>], graph: &Graph, b: &Block) -> Vec<usize> {
+    let jumps = |x: &Block| matches!((&x.head, &x.tail), (Link::Jump(..), Link::Jump(..)));
+    let near = |x: &Block| {
+        let ends = graph.ends(x.head.labels(), false);
+        ends.chain(graph.ends(x.tail.labels(), true))
+            .collect::<Vec<_>>()
+    };
+    let mut out = near(b);
+    for k in out.clone() {
+        let x = &blocks[graph.order()[k]];
+        if jumps(x) {
+            out.extend(near(x));
+        }
+    }
+    out
 }

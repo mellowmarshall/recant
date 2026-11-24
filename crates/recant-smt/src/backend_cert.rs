@@ -290,7 +290,8 @@ fn backend_memory(
         crate::sim_zero::claim_text(p)
     ));
     let x = declare(&mut s, p.layout.vars());
-    if let Some(z) = crate::sim_zero::premise(p, &x) {
+    // forward only: the backward form refuses a contract (`backend_backward`)
+    if let (Dir::Forward, Some(z)) = (dir, crate::sim_zero::premise(p, &x)) {
         s.assert_named("entry_zero", &z);
     }
     let data = bm::start(&mut s, p);

@@ -116,9 +116,14 @@ word are both 0). The structural check verifies the sets by its own
 write rule and runs each statement from its zero set; the simulation
 certificates assume the contract at `main`'s entry and discharge each
 set where it is used. The emulator refuses a forward store that breaks
-the contract (`Compiled::try_load`), and a backward run that ends with
-one (`exec::Outcome::Contract`); the backward form is refused. An empty
-contract compiles as `compile_mem`.
+the contract (`Compiled::try_load`). A backward run is defined only from
+an image store (one a forward run from a store that meets the contract
+ends with); from another it may end as `exec::Outcome::Contract` (a clean
+end whose store breaks the contract) or `exec::Outcome::Unclean` (a
+written contract variable not 0 where its load was skipped leaves its
+word in a pool register). The backward form is refused. An empty
+contract, or a registers-only layout, compiles as `compile_mem` (empty
+`zero` and `zeros`).
 
 `compile` first tries the registers-only layout. When the variables or a
 statement's temporaries do not fit, it emits the spilled layout once to

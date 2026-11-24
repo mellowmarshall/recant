@@ -5,8 +5,11 @@
 //! memory) compiled under a contract pass the structural check with fewer
 //! `EXCH`s, run like the plain program both ways, and keep their zero
 //! sets as the dataflow says (a swap drops both, a branch write drops at
-//! the join); an empty or partial contract compiles as before; the
-//! backward form is refused under a contract; three near misses are
+//! the join); an empty or partial contract, or a registers-only layout,
+//! compiles as before; the backward form is refused under a contract;
+//! malformed zero sets are refused (unsorted, out of range, sets with no
+//! contract, the wrong count, `begin` past the contract, a set past a
+//! call); three near misses are
 //! refused (a skipped `EXCH` of a variable not 0, a zero set past a join,
 //! a dirty variable evicted with no `EXCH` mid-statement); the emulator
 //! refuses a forward store and a backward end that break the contract.
@@ -440,5 +443,94 @@ fn a_skipped_exch_of_a_variable_not_zero_is_refuted() {
             "{name}: {:?}",
             v.outcome
         );
+    }
+}
+
+/// A registers-only program has no spill move to skip: compiled under a
+/// contract it is the plain program, with no zero sets, and keeps the
+/// backward form.
+#[test]
+fn a_registers_only_program_drops_its_contract() {
+    let src = "x y\nprocedure main\n  y += x;\n  x += 1\n";
+    let m = lower(&recant_syntax::parse(src).expect("parses")).expect("lowers");
+    let c = wf::check(&m).expect("checked");
+    let p = recant_backend::compile_under(&c, &[u32::MAX, u32::MAX]).expect("compiles");
+    assert!(!p.layout.is_spilled());
+    assert!(p.zero.is_empty() && p.zeros.is_empty());
+    assert_eq!(p.asm, recant_backend::compile(&c).expect("compiles").asm);
+    p.try_load(&[3, 4], EmuDir::Forward).expect("any store");
+    sim_backend::backend_backward(&c, &p, "registers").expect("built");
+}
+
+/// `p` with its zero sets changed by `f`, refused by the structural
+/// check with `want` in the reason.
+fn refused_sets(c: &wf::Checked, p: &Compiled, f: impl Fn(&mut Compiled), want: &str) {
+    let mut q = p.clone();
+    f(&mut q);
+    let e = backend_struct::check(c, &q).expect_err(want);
+    assert!(e.contains(want), "{want}: {e}");
+}
+
+/// Each way the zero sets can be malformed is refused by the check's own
+/// verification of them.
+#[test]
+fn malformed_zero_sets_are_refused() {
+    let m = module(SCALAR);
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem_under(&c, 0, &contract(&ZERO)).expect("compiles");
+    backend_struct::check(&c, &p).expect("the program itself");
+    let begin = zeros::begin(&m.main).expect("begin");
+    refused_sets(&c, &p, |q| q.zero.swap(1, 2), "not sorted");
+    refused_sets(&c, &p, |q| q.zero.insert(1, 21), "not sorted");
+    refused_sets(&c, &p, |q| q.zero.push(30), "not sorted");
+    refused_sets(
+        &c,
+        &p,
+        |q| {
+            q.zero.clear();
+            q.zeros.iter_mut().for_each(Vec::clear);
+            q.zeros[begin].push(21);
+        },
+        "zero sets without a zero contract",
+    );
+    refused_sets(&c, &p, |q| _ = q.zeros.pop(), "zero sets for");
+    refused_sets(
+        &c,
+        &p,
+        |q| {
+            q.zero.retain(|i| *i != 29);
+            q.zeros = zeros::must_zero(&m.main, &q.zero);
+            q.zeros[begin].push(29);
+        },
+        "past the contract",
+    );
+}
+
+/// A call drops every zero variable: a block after it that claims one
+/// is refused.
+#[test]
+fn a_zero_set_past_a_call_is_refused() {
+    let src = "x y\nprocedure f\n  y += 1\nprocedure main\n  x += 1;\n  call f;\n  if x == 2 then\n    y += 1\n  else\n    y += 2\n  fi x == 2\n";
+    let m = lower(&recant_syntax::parse(src).expect("parses")).expect("lowers");
+    let c = wf::check(&m).expect("checked");
+    let mut p = compile_mem(&c, 0).expect("compiles");
+    p.zero = vec![1];
+    p.zeros = zeros::must_zero(&m.main, &p.zero);
+    backend_struct::check(&c, &p).expect("the sets the dataflow gives");
+    let (k, _) = m
+        .main
+        .blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(k, b)| b.body.iter().map(move |i| (k, i)))
+        .find(|(_, i)| matches!(i, recant_mir::ir::Instr::Call { .. }))
+        .expect("the call");
+    assert!(p.zeros[k].contains(&1), "y is 0 before the call");
+    let after: Vec<usize> = (0..p.zeros.len())
+        .filter(|j| *j != k && p.zeros[*j].is_empty())
+        .collect();
+    assert!(!after.is_empty());
+    for j in after {
+        refused_sets(&c, &p, |q| q.zeros[j].push(1), "zero set");
     }
 }

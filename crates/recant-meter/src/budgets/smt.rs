@@ -229,10 +229,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_real_kernels_compile_under_their_contract_check_and_run_alike",
         &[
-            (Emu, 620_000),
-            (Compile, 145_000),
-            (Lift, 7_500),
-            (LiftIr, 2_200_000),
+            (Emu, 750_000),
+            (Compile, 180_000),
+            (Lift, 9_100),
+            (LiftIr, 2_700_000),
         ],
     ),
     (

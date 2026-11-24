@@ -373,17 +373,23 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
 /// the bits that are 0 at `main`'s entry (as `optimize_under` reads it).
 /// Each variable whose mask is a full word is in [`Compiled::zero`], and
 /// a spilled first touch of it skips its `EXCH` while it stays 0
-/// ([`zeros`], [`spill`]). An empty contract compiles as [`compile_mem`].
+/// ([`zeros`], [`spill`]). An empty contract compiles as [`compile_mem`],
+/// and so does a registers-only layout (no spill move to skip): its
+/// `zero` and `zeros` are empty, so it keeps the backward form and takes
+/// any store.
 pub fn compile_mem_under(c: &Checked, msize: u32, zero: &[u32]) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();
     let zero = zeros::normalize(zero, n);
     let zs = zeros::must_zero(&m.main, &zero);
-    let finish = |l, e| {
-        finish(l, e).map(|c| Compiled {
-            zero: zero.clone(),
-            zeros: zs.clone(),
-            ..c
+    let finish = |l: Layout, e| {
+        finish(l, e).map(|c| match l.is_spilled() {
+            true => Compiled {
+                zero: zero.clone(),
+                zeros: zs.clone(),
+                ..c
+            },
+            false => c,
         })
     };
     let parks = parks(m);

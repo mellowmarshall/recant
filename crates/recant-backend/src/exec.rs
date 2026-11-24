@@ -5,8 +5,10 @@
 //! ([`crate::compile_mem_under`]) runs forward only from a store whose
 //! [`Compiled::zero`] variables are 0 ([`Compiled::try_load`]). A run
 //! backward on it is defined only from an image store, one a forward run
-//! from such a store ends with: a backward run that ends cleanly with a
-//! contract variable not 0 is [`Outcome::Contract`].
+//! from such a store ends with. From any other store it may end as
+//! [`Outcome::Contract`] (a clean end whose store breaks the contract)
+//! or as [`Outcome::Unclean`] (a written contract variable that is not 0
+//! where its load was skipped leaves its word in a pool register).
 
 use crate::regs::Home;
 use crate::{Compiled, Target};

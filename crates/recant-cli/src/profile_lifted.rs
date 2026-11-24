@@ -254,4 +254,21 @@ mod tests {
         assert!(an.profile.pisa.finished());
         assert_eq!(s.run(&run(64)).err(), Some(Exit::Internal));
     }
+
+    #[test]
+    fn a_contract_for_another_program_is_refused() {
+        let l = crc32(43);
+        let k = entry_contract(&l).expect("a contract");
+        let new =
+            |opt: bool, k: Vec<u32>| LiftedSession::new("k.ll", KERNELS32, CRC32, &l, opt, k).err();
+        assert_eq!(new(true, k.clone()), Some(Exit::Internal), "with --opt");
+        let short = k[..k.len() - 1].to_vec();
+        assert_eq!(new(false, short), Some(Exit::Internal), "too short");
+        assert_eq!(
+            new(false, [k.clone(), vec![0]].concat()),
+            Some(Exit::Internal)
+        );
+        assert_eq!(new(false, k), None);
+        assert_eq!(new(false, Vec::new()), None);
+    }
 }

@@ -281,7 +281,9 @@ impl<'a> LiftedSession<'a> {
     /// A session on `lifted`, function `func` of the IR `ir_src` (of
     /// `file`), optimized under its entry contract with `opt`, its
     /// PISA-T compiled under `contract` (empty: plainly) and each start
-    /// store checked against it.
+    /// store checked against it. A non-empty `contract` with `opt`, or
+    /// not one word per variable of the prepared module, is an internal
+    /// error: it was stated for the unoptimized lifted program.
     pub(crate) fn new(
         file: &'a str,
         ir_src: &'a str,
@@ -290,11 +292,19 @@ impl<'a> LiftedSession<'a> {
         opt: bool,
         contract: Vec<u32>,
     ) -> Result<Self, Exit> {
+        let refused = |why: &str| Err(crate::stages::fail(Exit::Internal, why));
+        if opt && !contract.is_empty() {
+            return refused("an entry contract with `--opt`");
+        }
+        let prepared = prepare_lifted(file, ir_src, func, lifted, opt)?;
+        if !contract.is_empty() && contract.len() != prepared.module.vars.len() {
+            return refused("an entry contract of the wrong length");
+        }
         Ok(LiftedSession {
             file,
             func,
             lifted,
-            prepared: prepare_lifted(file, ir_src, func, lifted, opt)?,
+            prepared,
             analyzer: Analyzer::new(Lines::empty(), ir_src),
             debug: recant_lift::position::Debug::of(ir_src),
             contract,

@@ -7,11 +7,12 @@
 //! written apart from the lifter's.
 //!
 //! **What it refuses.** An unrolled loop, other than one stated loop
-//! header, a stored array word, a `C` that writes an input, an `E` that
-//! holds a loop, a call, a memory access, a park, a wake, a burn or a swap,
-//! or that writes an input or an output, and a loop that is in neither
-//! form of [`crate::lift_erase_loop`] (read from the checker's own reading;
-//! the lifter's stated pass count is never read).
+//! header, a stored or run-time-written array word, a memory exchange or
+//! write to an input in `C`, an `E` that holds a loop, a call, a memory
+//! access, a park, a wake, a burn or a swap, or that writes an input or an
+//! output, and a loop that is in neither form of [`crate::lift_erase_loop`]
+//! (read from the checker's own reading; the lifter's stated pass count is
+//! never read).
 //!
 //! **The rules.** `C`, the copies and `E` run symbolically, path by path.
 //! Each variable is `Known(t)` (its word is the term `t`'s, over inputs and
@@ -49,7 +50,7 @@
 use crate::lift_erase_loop::{self, Form};
 use crate::lift_struct_path::St;
 use recant_lift::ops;
-use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
+use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind, UpdateOp};
 use std::collections::{HashMap, HashSet};
 
 /// The most paths the check follows.
@@ -115,7 +116,7 @@ pub(crate) fn check(
     }
     if f.memory
         .as_ref()
-        .is_some_and(|m| m.words.iter().any(|w| w.stored))
+        .is_some_and(|m| m.written() || m.words.iter().any(|w| w.stored))
     {
         return Err("an erased program stores an array word".into());
     }
@@ -308,7 +309,9 @@ impl Ck<'_> {
                 };
                 set(&mut r, x, new);
             }
-            StmtKind::Mem { x, .. } if !erase => {
+            StmtKind::Mem {
+                op: MemOp::Xor, x, ..
+            } if !erase => {
                 let x = x.text.as_str();
                 if self.inputs.contains(&x) || self.outs.contains(&x) != (phase == Phase::Copy) {
                     return Err(format!("the memory statement writes `{x}`"));

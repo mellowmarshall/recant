@@ -614,7 +614,8 @@ counter to the slice's length may end with `C; out ^= r; E` instead
 (`Lifted::erased`, `src/erase.rs`). `E` gives every ancilla its 0 back
 from the inputs, the outputs and the ancillas not yet erased, in reverse
 order of `C`'s writes and mirroring `C`'s branches: the loop's counter and
-counter phi by their closed-form exit words (`k -= n`, `i -= len`), its
+counter phi by their closed-form exit words (`k -= n` and `i -= end` for a
+counter loop; `k -= len` and `i -= len` for a slice loop), its
 clean temporaries are 0 already, and each other state word from the output
 that holds it (`x ^= out ^ K`). The loop runs once, not twice. `C` must
 change no input, so the lifter walks again with the inputs kept when its

@@ -227,6 +227,72 @@ fn near_misses_of_the_erase_half_are_refused() {
         e.to_string().contains("nor a valid store-through wrapper"),
         "{e}"
     );
+    // slice loop without the `len != 0` branch fact gives no loop form
+    let loop_b = f
+        .blocks
+        .iter()
+        .position(|b| b.label == l.headers[0].block)
+        .expect("slice loop block");
+    assert!(
+        matches!(
+            lift_erase_loop::form(&f, loop_b, &l.headers[0].facts),
+            Some(Form::SliceLen { .. })
+        ),
+        "slice loop with len != 0 fact"
+    );
+    assert_eq!(
+        lift_erase_loop::form(&f, loop_b, &[]),
+        None,
+        "slice loop without len != 0 fact"
+    );
+    // an input written in `C` (valid LLVM in-place update `%0 = xor %word, %crc1`)
+    // passes `C`'s LLVM walk and is refused by `lift_struct_erase`
+    let (wf, wl) = both(SUITE, WORD);
+    let mut c_writes_input = wl.clone();
+    let t0 = var(&wl, "t0_");
+    let crc_v = var(&wl, "t1_crc");
+    {
+        let body = &mut c_writes_input.program.procs[0].body;
+        body[0] =
+            recant_lift::walk::update(UpdateOp::Xor, "in1_word", recant_lift::ops::var("in0_crc1"));
+        body[1] =
+            recant_lift::walk::update(UpdateOp::Xor, &crc_v, recant_lift::ops::var("in1_word"));
+        let at = copy_at(body) + 1;
+        let mut erase = body.split_off(at);
+        erase.retain(|s| !matches!(&s.kind, StmtKind::Update { x, .. } if x.text == t0));
+        body.extend(erase);
+    }
+    c_writes_input.values.insert("0".into(), "in1_word".into());
+    let in1_idx = c_writes_input
+        .program
+        .vars
+        .iter()
+        .position(|v| v.text == "in1_word")
+        .expect("in1_word");
+    let t0_idx = c_writes_input
+        .program
+        .vars
+        .iter()
+        .position(|v| v.text == t0)
+        .expect("t0");
+    c_writes_input.headers[0].holds[in1_idx] = recant_lift::relation::Holds::Value("0".into());
+    c_writes_input.headers[0].holds[t0_idx] = recant_lift::relation::Holds::Zero;
+    c_writes_input.module = recant_mir::lower::lower(&c_writes_input.program).expect("lowers");
+    refused(&wf, &c_writes_input, "`in1_word`, an input, is written");
+    // an erased program under the consuming contract is refused by both
+    // `lift_struct` and `sim_lift`
+    let (gf, mut gl) = both(KERNELS, "7kernels2qr(");
+    assert_eq!(gl.contract, recant_lift::Contract::Consume);
+    assert!(!gl.erased);
+    gl.erased = true;
+    refused(&gf, &gl, "an erased program under the consuming contract");
+    let sim_err = sim_lift::lift(&gf, &gl, "qr").expect_err("consume erased");
+    assert!(
+        sim_err
+            .to_string()
+            .contains("an erased program under the consuming contract"),
+        "{sim_err}"
+    );
 }
 
 fn verdict(z3: &recant_smt::solver::Z3, c: &Certificate) -> Outcome {

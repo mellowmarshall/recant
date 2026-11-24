@@ -125,7 +125,7 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
         "kernels",
         "7kernels5crc328checksum(",
         [67, 227, 227, 471],
-        // the closed-form erase (#762): `inv(C)`'s 44 updates are 6
+        // the closed-form erase (#762): `inv(C)`'s 48 updates are 6
         [67, 9, 48, 57],
     ),
     (

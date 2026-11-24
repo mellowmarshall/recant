@@ -312,6 +312,7 @@ fn moved_stack(p: &recant_backend::Compiled, up: u16) -> recant_backend::Compile
         blocks: p.blocks.clone(),
         zero: p.zero.clone(),
         zeros: p.zeros.clone(),
+        cancels: p.cancels.clone(),
     }
 }
 
@@ -378,6 +379,7 @@ fn leaf_saves_link(
         blocks: p.blocks.clone(),
         zero: p.zero.clone(),
         zeros: p.zeros.clone(),
+        cancels: p.cancels.clone(),
     }
 }
 

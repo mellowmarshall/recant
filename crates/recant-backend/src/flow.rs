@@ -44,6 +44,7 @@
 //! offset does not fit its field is emitted in a far form instead
 //! ([`crate::far`]).
 
+use crate::cancel::Cancel;
 use crate::emitted::{Ask, Emitted};
 use crate::far::Far;
 use crate::long::{self, Long};
@@ -90,11 +91,15 @@ pub struct ProcCode<'a> {
     live_zero: Vec<usize>,
     /// The variables 0 at the pending stretch's start.
     stretch_zero: Vec<usize>,
+    /// The block-local undo tracker ([`crate::cancel`]).
+    cancel: Cancel,
+    /// The cancels of `main` so far: `(block, statement)`.
+    cancels: Vec<(usize, usize)>,
 }
 
-/// A pending stretch statement: its index, operations and the
-/// variables it writes.
-type Pending = (usize, Vec<Op<V>>, Vec<usize>);
+/// A pending stretch statement: its index, operations, the variables it
+/// writes and the variable it makes 0 again ([`crate::cancel`]), if any.
+type Pending = (usize, Vec<Op<V>>, Vec<usize>, Vec<usize>);
 
 /// How a procedure's blocks are joined: their emission order, the block
 /// at each end of every label, and the calls before each block. It is a
@@ -248,6 +253,8 @@ impl<'a> ProcCode<'a> {
             zeros: &[],
             live_zero: Vec::new(),
             stretch_zero: Vec::new(),
+            cancel: Cancel::default(),
+            cancels: Vec::new(),
         }
     }
 
@@ -286,16 +293,18 @@ impl<'a> ProcCode<'a> {
             }
         } else {
             let mut pending: Vec<Pending> = Vec::new();
+            self.cancel = Cancel::new(!self.zeros.is_empty());
+            let l = self.layout;
+            let frame = |d: usize| matches!(l.home(d), crate::regs::Home::Word(_));
             for (j, i) in b.body.iter().enumerate() {
                 if pending.is_empty() {
                     self.stretch_zero.clone_from(&self.live_zero);
                 }
-                let w = crate::zeros::written(i, &self.slots);
-                self.instr_spilled(j, i, &mut pending)?;
-                match w {
-                    Some(w) => self.live_zero.retain(|x| !w.contains(x)),
-                    None => self.live_zero.clear(),
+                let back = self.cancel.step(i, &self.slots, &mut self.live_zero, frame);
+                if back.is_some() {
+                    self.cancels.push((self.block, j));
                 }
+                self.instr_spilled(j, i, &mut pending, back)?;
             }
             self.flush_stretch(&mut pending)?;
         }
@@ -312,6 +321,7 @@ impl<'a> ProcCode<'a> {
             steps: w.steps,
             flows: w.flows,
             reads: self.ask.take(),
+            cancels: std::mem::take(&mut self.cancels),
             blocks: vec![BlockCode {
                 target: self.target,
                 block: self.block,
@@ -491,14 +501,16 @@ impl<'a> ProcCode<'a> {
         if pending.is_empty() {
             return Ok(());
         }
-        let (mut indices, mut stmts, mut writes) = (Vec::new(), Vec::new(), Vec::new());
-        for (j, ops, w) in pending.drain(..) {
+        let (mut indices, mut stmts) = (Vec::new(), Vec::new());
+        let (mut writes, mut rezero) = (Vec::new(), Vec::new());
+        for (j, ops, w, z) in pending.drain(..) {
             indices.push(j);
             stmts.push(ops);
             writes.push(w);
+            rezero.push(z);
         }
         let zero = std::mem::take(&mut self.stretch_zero);
-        let assigned = assign_stretch(&stmts, self.layout, &zero, &writes);
+        let assigned = assign_stretch(&stmts, self.layout, &zero, (&writes, &rezero));
         self.temp_slots = self.temp_slots.max(assigned.slots);
         for (j, ops) in indices.into_iter().zip(assigned.ops) {
             self.step(At::Stmt(j), &ops)?;
@@ -508,32 +520,33 @@ impl<'a> ProcCode<'a> {
 
     /// Emit one body instruction in a spilled layout, accumulating straight-line
     /// statements into `pending` and flushing at `Call`, `Flag`, and guarded
-    /// `Mem` boundaries.
+    /// `Mem` boundaries; `back` is the variable a cancel makes 0 again.
     fn instr_spilled(
         &mut self,
         j: usize,
         i: &Instr,
         pending: &mut Vec<Pending>,
+        back: Option<usize>,
     ) -> Result<(), Error> {
         match i {
             Instr::Update { op, dst, src, e } => {
                 let d = self.reg(*src);
                 let ops = (*self.update_vops(*op, d, e)?).clone();
                 self.slots[d] = *dst;
-                pending.push((j, ops, vec![d]));
+                pending.push((j, ops, vec![d], back.into_iter().collect()));
             }
             Instr::Swap { dst, src } => {
                 let (a, b) = (self.reg(src.0), self.reg(src.1));
                 let ops = vec![Op::Swap(V::Var(a), V::Var(b))];
                 self.slots[a] = dst.0;
                 self.slots[b] = dst.1;
-                pending.push((j, ops, vec![a, b]));
+                pending.push((j, ops, vec![a, b], Vec::new()));
             }
             Instr::Mem { op, dst, src, addr } if mem::proven(addr, self.layout.msize()) => {
                 let d = self.reg(*src);
                 let ops = self.mem_vops(*op, d, addr)?;
                 self.slots[d] = *dst;
-                pending.push((j, ops, vec![d]));
+                pending.push((j, ops, vec![d], Vec::new()));
             }
             Instr::Call { .. } | Instr::Flag { .. } | Instr::Mem { .. } => {
                 self.flush_stretch(pending)?;

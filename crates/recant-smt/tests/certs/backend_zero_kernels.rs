@@ -8,7 +8,9 @@
 //! `backend-sim` and `backend-back-sim` of `pid::PidQ15::step` and of
 //! `sha256::compress` under their contracts, with no fallback (#782: on
 //! an empty cache, 1.3 s and 0.1 s for `step`, 3.5 s and 1.1 s for
-//! `compress`, one query each).
+//! `compress`, one query each). Since #786 the contract programs also
+//! take their exit-zero cancels (`backend_cancel`), which these
+//! certificates prove too.
 
 use recant_backend::exec::Outcome;
 use recant_backend::{Compiled, compile_mem, compile_mem_under};
@@ -194,13 +196,14 @@ pub(crate) fn measure(k: &Kernel) -> (u64, u64, bool) {
 
 /// Each kernel's PISA-T steps on its first start, plain and under its
 /// contract: pinned (`chacha20::block` 2515 and 2476 before #784 branches
-/// directly on its resident loop variables).
+/// directly on its resident loop variables; before #786's cancels,
+/// `compress` 8970, `step` 1246, `wrap_angle` 4225, `sbox` 30966).
 const STEPS: [(&str, u64, u64); 5] = [
-    ("sha256::compress", 9495, 8970),
-    ("pid::PidQ15::step", 1364, 1246),
-    ("q16::wrap_angle", 4582, 4225),
+    ("sha256::compress", 9495, 8569),
+    ("pid::PidQ15::step", 1364, 1145),
+    ("q16::wrap_angle", 4582, 3868),
     ("chacha20::block", 2443, 2404),
-    ("aes128::sbox", 32852, 30966),
+    ("aes128::sbox", 32852, 30962),
 ];
 
 #[test]
@@ -220,7 +223,7 @@ fn tier2_real_kernels_compile_under_their_contract_check_and_run_alike() {
 
 /// The backend simulation certificates of `k` under its contract, each
 /// proved, with no fallback; their query count.
-fn certified(k: &Kernel) -> usize {
+pub(crate) fn certified(k: &Kernel) -> usize {
     let c = recant_mir::wf::check(&k.module).expect("checked");
     let (_, p) = both(k);
     assert!(!p.zero.is_empty(), "{}: a contract", k.name);

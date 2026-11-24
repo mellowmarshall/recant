@@ -213,6 +213,7 @@ impl Check<'_> {
                 in_cache,
                 out_cache,
                 zero_in: zero_in.to_vec(),
+                zero_out: Vec::new(),
             },
         );
         *cache = out_cache;

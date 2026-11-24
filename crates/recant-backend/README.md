@@ -125,6 +125,14 @@ word in a pool register). The backward form is refused. An empty
 contract, or a registers-only layout, compiles as `compile_mem` (empty
 `zero` and `zeros`).
 
+**Exit zeros** (#786). Under a contract, a block-local undo tracker
+(`cancel`) finds each update of `main` that undoes its frame variable's
+last update in the block, which found it 0: a cancel
+(`Compiled::cancels`). The variable is 0 again, so the spill allocator
+frees its register with no `EXCH`, or keeps it as a zero variable. The
+structural check takes a cancel's word from its frame word or its pool
+register, and the simulation certificates prove that word is 0.
+
 `compile` first tries the registers-only layout. When the variables or a
 statement's temporaries do not fit, it emits the spilled layout once to
 count the temporary slots, then again with the frame that holds them.

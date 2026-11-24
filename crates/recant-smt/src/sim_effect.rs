@@ -311,6 +311,9 @@ pub(crate) fn effect(
     // backward, the undone start must meet the span's zero set (#782)
     if dir == Dir::Backward {
         need.extend(crate::sim_zero::span_needs(&out, sp, (homes, first)));
+        // and the end must have a cancel's word 0 (#786)
+        let leaves = crate::sim_zero::span_leaves(m, sp, (homes, first));
+        need.extend(leaves.iter().map(|t| crate::sim_zero::is_zero(t)));
     }
     let run = Replaced::Run(out);
     let bare = Stops {

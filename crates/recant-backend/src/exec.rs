@@ -9,6 +9,8 @@
 //! [`Outcome::Contract`] (a clean end whose store breaks the contract)
 //! or as [`Outcome::Unclean`] (a written contract variable that is not 0
 //! where its load was skipped leaves its word in a pool register).
+//! Exit-zero cancels (#786, [`Compiled::cancels`]) skip stores too, so
+//! from such a store neither outcome list is exhaustive.
 
 use crate::regs::Home;
 use crate::{Compiled, Target};

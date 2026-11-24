@@ -248,6 +248,10 @@ impl Hook for Segment<'_> {
                     if run.is_some() && !needs.is_empty() {
                         self.made.zero.push(app("=>", &[guard, &and(&needs)]));
                     }
+                    let run_ = run.as_deref().unwrap_or_default();
+                    let at = (self.homes, self.first);
+                    let leaves = crate::sim_zero::leaves(guard, sp, run_, at);
+                    self.made.zero.extend(leaves);
                     run
                 }
                 None => None,

@@ -145,6 +145,7 @@ impl<'a> Check<'a> {
                             stops,
                             in_cache: Cache::default(),
                             zero_in: Vec::new(),
+                            zero_out: Vec::new(),
                             out_cache: Cache::default(),
                         },
                     );

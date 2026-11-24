@@ -21,6 +21,16 @@
 //! last stay pure (no statement, `x` holds step 0's `u`); every value of
 //! the chain but the last dies by step 7, so no read sees them. Step 7's
 //! last instruction emits the 33 statements and updates `x`.
+//!
+//! **The direct load** (#777). At the load `%b` itself (`super::temps`)
+//! the lifter decides once: when a chain on `%b` starts after it, every
+//! instruction from the load's next one to step 7's last is the chain's,
+//! `x` (open, not rotated) holds step 0's `u`, the index does not read
+//! `x`, and `%b`, the chain's values but the last and `u` all die by step
+//! 7, the byte takes no temporary: step 7's last instruction emits
+//! `crate::rules::crc_byte_mem`, `x ^= m[base + bounded(idx)]` and the 8
+//! zero-data steps. Each instruction of the chain before it stays pure
+//! with no statement. Otherwise the load opens its bracket as before.
 
 use super::crc::{self, def};
 use super::temps::Temps;
@@ -28,19 +38,41 @@ use super::{Loc, LoopCtx};
 use crate::llvm::{Bin, Block, Op, Operand, Pred};
 use crate::ops;
 use crate::walk::Walk;
-use recant_syntax::ast::Stmt;
+use recant_syntax::ast::{Expr, Stmt};
 use std::collections::HashSet;
 
-/// A byte chain taken at its first step (module doc).
+/// Where a byte chain reads its byte.
+enum Src {
+    /// The open bracket's temporary.
+    Temp(String),
+    /// The memory, directly: rule `load`'s `(base, len)` and index.
+    Mem((u32, u32), Expr),
+}
+
+/// A byte chain taken (module doc).
 pub(super) struct Chain {
     /// The steps' last instructions, in order.
     fins: [usize; 8],
+    /// Every instruction of the steps and the data bits.
+    insts: Vec<usize>,
     /// The state variable.
     x: String,
-    /// The byte's temporary.
-    bv: String,
+    /// The byte.
+    src: Src,
     /// The polynomial's low 31 bits.
     k: u32,
+}
+
+/// A byte chain of a block, read at its step 0 (module doc).
+struct Found {
+    fins: [usize; 8],
+    /// `%b`.
+    b: String,
+    k: u32,
+    /// The values that must die by step 7.
+    dead: Vec<String>,
+    /// Every instruction of the steps and the data bits, in block order.
+    insts: Vec<usize>,
 }
 
 fn local(o: &Operand) -> Option<String> {
@@ -81,9 +113,8 @@ fn bit(blk: &Block, i: usize, d: &Operand, m: u32) -> Option<(String, Vec<String
 }
 
 /// The byte chain whose step 0 ends at instruction `i0` of `blk` (module
-/// doc): the steps' last instructions, `%b`, `k` and the instructions
-/// that must die by step 7.
-fn chain(blk: &Block, i0: usize) -> Option<([usize; 8], String, u32, Vec<String>)> {
+/// doc).
+fn chain(blk: &Block, i0: usize) -> Option<Found> {
     let mut fins = [i0; 8];
     let (mut b, mut k) = (None::<String>, None::<u32>);
     let mut allowed = HashSet::new();
@@ -118,7 +149,16 @@ fn chain(blk: &Block, i0: usize) -> Option<([usize; 8], String, u32, Vec<String>
     if !matches!(ld.op, Op::Load(..)) || ld.width != 8 {
         return None;
     }
-    Some((fins, b, k?, dead))
+    let insts = (0..blk.insts.len())
+        .filter(|&j| in_chain(&blk.insts[j].name))
+        .collect();
+    Some(Found {
+        fins,
+        b,
+        k: k?,
+        dead,
+        insts,
+    })
 }
 
 impl Walk<'_> {
@@ -153,7 +193,11 @@ impl Walk<'_> {
         };
         temps.close(Some(&c.x), ctx, body);
         let t = self.crc_temp(b, temps);
-        let steps = crate::rules::crc_byte(&c.x, &t, ops::var(&c.bv), temps.k(c.k));
+        let k = temps.k(c.k);
+        let steps = match c.src {
+            Src::Temp(bv) => crate::rules::crc_byte(&c.x, &t, ops::var(&bv), k),
+            Src::Mem(mem, idx) => crate::rules::crc_byte_mem(&c.x, &t, mem, idx, k),
+        };
         body.extend(steps.into_iter().map(|s| self.at.place(s, inst.line)));
         ctx.cur.insert(c.x.clone(), inst.name.clone());
         ctx.loc.insert(inst.name.clone(), Loc::Version(c.x));
@@ -172,7 +216,13 @@ impl Walk<'_> {
         temps: &Temps,
     ) -> Option<Chain> {
         let blk = &self.f.blocks[b];
-        let (fins, bn, k, dead) = chain(blk, i)?;
+        let Found {
+            fins,
+            b: bn,
+            k,
+            dead,
+            insts,
+        } = chain(blk, i)?;
         let u0 = crc::shape(blk, i)?.u;
         let Some(Loc::Version(x)) = ctx.loc.get(&u0) else {
             return None;
@@ -192,9 +242,68 @@ impl Walk<'_> {
             && !temps.barred().contains(&bv);
         ok.then(|| Chain {
             fins,
+            insts,
             x: x.clone(),
-            bv,
+            src: Src::Temp(bv),
             k,
         })
+    }
+
+    /// The direct byte chain of the load at instruction `i` of loop block
+    /// `b` (module doc), read at `mem` and `idx`, if it is one in place.
+    pub(super) fn direct(
+        &self,
+        (b, i): (usize, usize),
+        ctx: &LoopCtx,
+        frozen: &[String],
+        (mem, idx): ((u32, u32), &Expr),
+    ) -> Option<Chain> {
+        let blk = &self.f.blocks[b];
+        let name = &blk.insts[i].name;
+        let (i0, c) = (i + 1..blk.insts.len())
+            .find_map(|i0| chain(blk, i0).filter(|c| c.b == *name).map(|c| (i0, c)))?;
+        let last = c.fins[7];
+        let joined = c.insts.iter().all(|&j| j > i) && (i + 1..=last).all(|j| c.insts.contains(&j));
+        let u0 = crc::shape(blk, i0)?.u;
+        let Some(Loc::Version(x)) = ctx.loc.get(&u0) else {
+            return None;
+        };
+        let dies = |n: &str| self.dies_at(n, b, last);
+        let dead = dies(name)
+            && dies(&u0)
+            && c.dead.iter().all(|n| dies(n))
+            && c.insts
+                .iter()
+                .all(|&j| j == last || dies(&blk.insts[j].name));
+        let ok = joined
+            && dead
+            && ctx.cur.get(x) == Some(&u0)
+            && !frozen.contains(x)
+            && !ops::reads(idx, x);
+        ok.then(|| Chain {
+            fins: c.fins,
+            insts: c.insts,
+            x: x.clone(),
+            src: Src::Mem(mem, idx.clone()),
+            k: c.k,
+        })
+    }
+
+    /// Instruction `i` of loop block `b` walked without a statement: one
+    /// of the direct chain `active`'s before step 7's last (module doc).
+    pub(super) fn skip_direct(
+        &self,
+        (b, i): (usize, usize),
+        ctx: &mut LoopCtx,
+        active: &Option<Chain>,
+    ) -> bool {
+        let skip = active.as_ref().is_some_and(|c| {
+            matches!(c.src, Src::Mem(..)) && i != c.fins[7] && c.insts.contains(&i)
+        });
+        if skip {
+            let name = self.f.blocks[b].insts[i].name.clone();
+            ctx.loc.insert(name, Loc::Pure(i));
+        }
+        skip
     }
 }

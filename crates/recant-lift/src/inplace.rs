@@ -20,6 +20,13 @@
 //! end of the body each state variable must hold its phi's value for the
 //! back edge. A body that fails any check is [`Error::NotInPlace`], never a
 //! wrong lift.
+//!
+//! A reflected-CRC body (`crc`, `crc_byte`) has clean temporaries
+//! (`temps`). When two or more of its steps share the polynomial's `k`,
+//! `kp ^= k` sets `kp` right before the loop and gives it back its 0
+//! right after it (#777): the header states it `Holds::Const(k)`, and the
+//! path loses it after the loop. A byte loaded only for one byte chain
+//! goes straight into the chain's state variable (`crc_byte`).
 
 use crate::cfg::Use;
 use crate::error::Error;
@@ -88,9 +95,10 @@ impl Walk<'_> {
         }
     }
 
-    /// The loop statement of self-looping block `b`, and the block it
+    /// The statements of self-looping block `b` (its loop, between
+    /// `kp ^= k` and `kp ^= k` when it hoists `k`), and the block it
     /// exits to.
-    pub(crate) fn lift_loop(&mut self, b: usize) -> Result<(Stmt, usize), Error> {
+    pub(crate) fn lift_loop(&mut self, b: usize) -> Result<(Vec<Stmt>, usize), Error> {
         let f = self.f;
         let blk = &f.blocks[b];
         // a counter of its own for each loop emitted (a block emitted in
@@ -99,6 +107,13 @@ impl Walk<'_> {
             &format!("k.{}.{}", blk.label, self.loops.len()),
             Role::Counter,
         );
+        // the body's clean temporaries (`temps`); `kp` is set before the
+        // loop, so its top states `Holds::Const(k)` for it
+        let mut temps = temps::Temps::default();
+        let pre = self.hoist(b, &mut temps);
+        if let Some((kp, k)) = &temps.kp {
+            self.path.wrote_const(kp, *k);
+        }
         self.tops.push(Top {
             block: blk.label.clone(),
             iteration: None,
@@ -124,15 +139,12 @@ impl Walk<'_> {
             ctx.loc.insert(p.name.clone(), Loc::Version(x));
         }
         let mut body = vec![update(UpdateOp::Add, &k, ops::lit(1))];
-        // the body's clean temporaries (`temps`): `kp ^= k` second
-        let mut temps = temps::Temps::default();
-        body.extend(self.hoist(b, &mut temps));
         // the guarded rotations, run after the exit test (the loop's `r`)
         let mut back = Vec::new();
         let mut frozen: Vec<String> = Vec::new();
         let mut next = HashMap::new();
         // the byte chain taken (`crc_byte`), until its step 7
-        let mut byte = None;
+        let mut byte: Option<crc_byte::Chain> = None;
         for (i, inst) in blk.insts.iter().enumerate() {
             if inst.width == 64 || inst.arg_width == 64 {
                 return Err(self.not_in_place(
@@ -150,8 +162,12 @@ impl Walk<'_> {
             }
             self.rules
                 .insert(inst.name.clone(), crate::rules::name(&inst.op));
+            if self.skip_direct((b, i), &mut ctx, &byte) {
+                continue;
+            }
+            let walked = (&mut temps, &mut body, &mut byte);
             if let Op::Load(a, off, x) = &inst.op
-                && self.open_load((b, i), (*a, *off, x), &mut ctx, (&mut temps, &mut body))?
+                && self.open_load((b, i), (*a, *off, x), (&mut ctx, &frozen), walked)?
             {
                 continue;
             }
@@ -197,11 +213,12 @@ impl Walk<'_> {
                 }
             }
         }
-        // the open bracket closed, then `kp` given back its 0, last
-        temps.close(None, &mut ctx, &mut body);
-        if let Some((kp, k)) = &temps.kp {
-            body.push(update(UpdateOp::Xor, kp, ops::lit(*k)));
+        if byte.is_some() {
+            let msg = "a byte chain does not end in the body".to_string();
+            return Err(self.not_in_place(b, blk.term_line, msg));
         }
+        // the open bracket closed, last
+        temps.close(None, &mut ctx, &mut body);
         temps.leave(&mut ctx);
         // by the back edge each rotated variable holds its rotation
         for (x, v) in &ctx.cur {
@@ -241,9 +258,15 @@ impl Walk<'_> {
             r: back,
             c: until,
         });
-        let s = self.at.place(s, blk.term_line);
-        // after the loop: each state variable holds the loop's last value,
-        // and the counter the number of iterations
+        let mut out: Vec<Stmt> = pre.into_iter().collect();
+        out.push(self.at.place(s, blk.term_line));
+        // after the loop: `kp` given back its 0 (written, so a later top
+        // states it `Any`), each state variable holds the loop's last
+        // value, and the counter the number of iterations
+        if let Some((kp, kl)) = &temps.kp {
+            out.push(update(UpdateOp::Xor, kp, ops::lit(*kl)));
+            self.path.lost(kp);
+        }
         for (x, v) in &ctx.cur {
             self.path.wrote(x, v);
         }
@@ -253,7 +276,7 @@ impl Walk<'_> {
         for n in names {
             self.env.insert(n, Bind::Loop(self.loops.len() - 1));
         }
-        Ok((s, exit))
+        Ok((out, exit))
     }
 
     /// Instruction `i` of loop block `b` as a rotation under its even

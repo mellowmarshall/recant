@@ -14,7 +14,15 @@
 //! reads the word the opening one read: `b` is 0 again. Closing sets
 //! `b`'s current value to [`CLOSED`], the name of no LLVM value, so a read
 //! of `%v` after it is refused (a variable with no current value would
-//! read as the value it was written with). One load per body.
+//! read as the value it was written with). One load per body, bracketed
+//! or direct.
+//!
+//! **The direct load** (#777). A width-8 load whose statement is the same
+//! `x ^= m[base + i]` into an open state variable `x` takes no bracket: it
+//! is the first statement of a byte step
+//! ([`crate::lift_loop_crc_byte`]), which checks the chain and the 33
+//! statements from it. The same slice checks, value lemma and bound
+//! lemma hold; `%v` is never in the path's environment.
 //!
 //! **The bound lemma** ([`lemma`]). The index is the loop's counter phi
 //! `%i` ([`counter`]): 0 by every edge from outside the block, `%n = add
@@ -29,6 +37,7 @@
 
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::lift_loop_crc::Temps;
+use crate::lift_loop_crc_byte::Active;
 use crate::lift_rules::{self, Template};
 use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::{Arg as LArg, Func, Ins, Kind, Term};
@@ -161,17 +170,19 @@ pub fn lemma(step: u32, exit: &str, entry: bool, cap: u32) -> Result<Certificate
 }
 
 impl St<'_> {
-    /// Load `(b, i)` of a loop body opened against the statement at `j`
-    /// (module doc), with the loop's counter `k` and state `state`;
-    /// `false` when it is no load of a read-only slice (the body's step
-    /// then refuses it, or the store after it).
+    /// Load `(b, i)` of a loop body against the statement at `j` (module
+    /// doc), with the loop's counter `k`, state `state` and open (not
+    /// rotated) state `open`: the direct load of a byte chain, taken as
+    /// `active`, or a bracket opened; `false` when it is no load of a
+    /// read-only slice (the body's step then refuses it, or the store
+    /// after it).
     pub(crate) fn open_load(
         &mut self,
         p: &mut Path,
         (b, i): (usize, usize),
-        (k, state): (&str, &HashSet<String>),
+        (k, state, open): (&str, &HashSet<String>, &HashSet<String>),
         (body, j): (&[Stmt], &mut usize),
-        temps: &mut Temps,
+        (temps, active): (&mut Temps, &mut Option<Active>),
     ) -> Result<bool, String> {
         let ins = &self.f.blocks[b].insts[i];
         let name = ins.name.clone().unwrap_or_default();
@@ -194,7 +205,7 @@ impl St<'_> {
         if arr.shadow.is_some() || !self.f.slices.iter().any(|s| s.ptr == arr.name) {
             return Ok(false);
         }
-        if temps.b.is_some() {
+        if temps.loaded {
             return Err(err("a second load in one in-place loop"));
         }
         if *off != 0 {
@@ -223,25 +234,31 @@ impl St<'_> {
             return Err(err("the load's length does not match the slice capacity"));
         }
         let x = self.read(p, idx)?;
+        let len = crate::lift_load::mask_len(self.f, ins);
         let v = match body.get(*j).map(|s| &s.kind) {
             Some(StmtKind::Mem { x: v, .. }) => v.text.clone(),
             _ => return Err(err("no load statement")),
         };
-        self.adopt(p, &v, (k, state, temps))?;
-        let want = recant_lift::rules::load(
-            &v,
-            (base, crate::lift_load::mask_len(self.f, ins)),
-            x.clone(),
-        );
-        if ops::reads(&x, &v) || body[*j] != want {
+        let want = recant_lift::rules::load(&v, (base, len), x.clone());
+        if ops::reads(&x, &v) {
+            return Err(err("the load's index reads its destination"));
+        }
+        if body[*j] != want {
             return Err(err("not its rule load's instance"));
         }
-        *j += 1;
-        p.env.insert(name.clone(), Loc::Var(v.clone()));
-        p.cur.insert(v.clone(), name);
-        temps.b = Some(v);
-        temps.open = Some((want, x));
-        let len = crate::lift_load::mask_len(self.f, ins);
+        temps.loaded = true;
+        if ins.width == 8 && open.contains(&v) {
+            // the direct load of a byte chain: its statement stays at `j`
+            let a = self.direct(p, (b, i), &v, ((base, len), x, *j));
+            *active = Some(a.ok_or_else(|| err("a direct load that feeds no byte step"))?);
+        } else {
+            self.adopt(p, &v, (k, state, temps))?;
+            *j += 1;
+            p.env.insert(name.clone(), Loc::Var(v.clone()));
+            p.cur.insert(v.clone(), name);
+            temps.b = Some(v);
+            temps.open = Some((want, x));
+        }
         for c in [
             crate::lift_load::value(ins, true, len)?,
             lemma(1, "eq", true, c.cap)?,

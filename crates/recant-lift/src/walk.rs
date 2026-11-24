@@ -279,7 +279,7 @@ impl<'f> Walk<'f> {
             }
             if self.cfg.self_loop[cur] {
                 let (s, next) = self.lift_loop(cur)?;
-                out.push(s);
+                out.extend(s);
                 out.extend(self.copies(cur, next)?);
                 cur = next;
                 continue;

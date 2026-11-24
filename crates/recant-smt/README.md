@@ -5220,7 +5220,8 @@ read in a bracket `b ^= m[base + i] … b ^= m[base + i]`.
   (and `kp = k`) the statements leave `x` the step's word unless poison,
   and `t` 0. Every temporary must be a fresh ancilla, distinct from the
   others, the counter and the state, and stated `Zero` by the loop's
-  header; `kp ^= k` is the body's second statement and its last.
+  header; `kp ^= k` is the body's second statement and its last (since
+  #777, right before the loop and right after it, below).
 - **`lift_load_loop`** takes a zero-offset load of a read-only slice
   whose index is the loop's counter from 0 by 1 to that same slice's
   length, entered with the length not 0; its bound lemma proves
@@ -5281,6 +5282,55 @@ zero-data steps, 33 statements instead of 40.
   skipped value, and a read of one; refuted by Z3, bit 31 clear in the IR,
   `k ^ 1`, 7 steps, the byte injected doubled, and `t` not given back its
   0.
+
+## The hoisted polynomial and the direct byte load (#777)
+
+The lifter now sets `kp` once per loop, not once per pass, and loads
+`crc32::checksum`'s byte straight into the CRC state: the body is
+`k += 1; x ^= m[base + (i & 63)]; 8 × 4; i += 1` (35 statements, one
+memory access), between `kp ^= k` and `kp ^= k` outside the loop.
+
+- **`relation::Holds::Const(k)`**: a 32-bit word set before the loop and
+  unchanged through it. `lift-sim` assumes it at the top and claims it at
+  every arrival like every other word of the relation; a query whose
+  headers state one carries `CONST_CLAIM` (`sim_lift_relation`), so no
+  other `LiftSim` query (and no `certs.lock` row) changes.
+- **`lift_loop`** takes `kp ^= k` (a literal) on a fresh ancilla right
+  before the loop and marks `kp` written at once (so the counter, a
+  later step and `t` cannot be it), requires `kp ^= k` right after the
+  loop, and accepts `Const` only at that loop's `kp`, with that `k`
+  (never at a mark, never at another variable). No body statement may
+  take `kp`; `t` and `b` must still be stated `Zero`. After the loop
+  `kp` is written, so a later loop's header states it `Any`.
+- **`lift_load_loop` + `lift_loop_crc_byte`**: a width-8 slice load whose
+  statement is `x ^= m[base + bounded(i)]` into an open state variable
+  (its index not reading `x`) takes the chain at the load: a chain on
+  `%b` starts after it, has no instruction before it, and owns every
+  instruction from the load's next one to step 7's last; `x` holds step
+  0's `u`. The load's statement stays unconsumed; every instruction of
+  the chain but step 7's last is walked with its cited rule and no value
+  (so `%b`, its data bits and the steps' values are never readable); at
+  step 7, with no statement consumed since the load, the next 33
+  statements must be `rules::crc_byte_mem`. The load's value and bound
+  lemmas and the byte step's lemma are the same as the bracket's. A
+  second load in the body is refused either way (`Temps::loaded`).
+- **Fallback**: where `%b` is read outside the chain or another
+  instruction sits between the load and the chain, the lifter keeps the
+  bracket (`x ^= b`), and the checker checks it as before. (The checker's
+  bracket closes at the first instruction whose next statement is its
+  closing one, so a read of `%b` after the chain is refused, as before.)
+- **Mutants** (`tests/certs/lift_loop_crc.rs`, `lift_loop_crc_byte.rs`):
+  refused by name, `kp ^= k` missing before or after the loop or with
+  another `k`, the old in-body form, `kp` the counter, a state variable
+  or `t`, `Const` changed to `Zero`, `Any` or `Const(k ^ 1)`, `Const` at
+  `t` or at an unrolled loop's mark, `kp` written by the erase half; a
+  direct load into `kp` or into a variable its index reads, a wrong
+  base, mask or index, a statement between the load and the steps, 32
+  or 34 statements, a dirty `t`, a read of `%b`, of `%2` or of a step's
+  value after the chain, another rule cited for a skipped value, and a
+  second load. Refuted by Z3 (`lift_erase`): `lift-sim` of `checksum`
+  with a wrong `Const`, without the `kp ^= k` after the loop, and with the
+  direct load at another base.
 
 ## Same-module void calls inlined (#766)
 

@@ -12,10 +12,11 @@
 //! its phi inside the loop and the loop's last value after it. Where two
 //! arms of a branch meet, a variable that holds the same value on both
 //! keeps it; any other variable the arms wrote holds a word that depends
-//! on the arm ([`Holds::Any`]). The branches the path took to reach a loop
-//! are its facts. At each loop, and at each unrolled iteration's mark
-//! (`crate::unroll`), the walk records the path; once the store is known,
-//! each record becomes a [`Header`].
+//! on the arm ([`Holds::Any`]). A variable set to a constant word before
+//! a loop and unchanged through it holds [`Holds::Const`]. The branches
+//! the path took to reach a loop are its facts. At each loop, and at each
+//! unrolled iteration's mark (`crate::unroll`), the walk records the path;
+//! once the store is known, each record becomes a [`Header`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +31,9 @@ pub enum Holds {
     /// The loop's own iteration counter: 0 when the loop is entered, the
     /// number of iterations done (not 0) when it comes back.
     Count,
+    /// A 32-bit constant word set before the loop and left unchanged
+    /// through it (a hoisted CRC polynomial, `crate::inplace`).
+    Const(u32),
     /// A word that is no single LLVM value here (it depends on the arm of a
     /// branch the path passed, or it is a finished loop's counter); the
     /// loop does not read it.
@@ -64,6 +68,8 @@ pub(crate) struct Path {
     holds: BTreeMap<String, String>,
     /// The variables written on the path that hold no single LLVM value.
     any: BTreeSet<String>,
+    /// The variables set to a constant word on the path.
+    consts: BTreeMap<String, u32>,
     /// The branches taken.
     facts: Vec<(String, bool)>,
     /// The path stops the run (an unrolled loop's stop block): no run
@@ -75,12 +81,21 @@ impl Path {
     /// Variable `var` now holds the LLVM value `value`.
     pub(crate) fn wrote(&mut self, var: &str, value: &str) {
         self.any.remove(var);
+        self.consts.remove(var);
         self.holds.insert(var.to_string(), value.to_string());
+    }
+
+    /// Variable `var` now holds the constant word `k`.
+    pub(crate) fn wrote_const(&mut self, var: &str, k: u32) {
+        self.holds.remove(var);
+        self.any.remove(var);
+        self.consts.insert(var.to_string(), k);
     }
 
     /// Variable `var` now holds a word that is no LLVM value.
     pub(crate) fn lost(&mut self, var: &str) {
         self.holds.remove(var);
+        self.consts.remove(var);
         self.any.insert(var.to_string());
     }
 
@@ -117,9 +132,16 @@ impl Path {
         let mut out = Path {
             holds: BTreeMap::new(),
             any: t.any.union(&f.any).cloned().collect(),
+            consts: BTreeMap::new(),
             facts: self.facts.clone(),
             stopped: false,
         };
+        for (var, k) in t.consts.iter().chain(&f.consts) {
+            match (t.consts.get(var), f.consts.get(var)) {
+                (Some(a), Some(b)) if a == b => drop(out.consts.insert(var.clone(), *k)),
+                _ => drop(out.any.insert(var.clone())),
+            }
+        }
         for (var, value) in t.holds.iter().chain(&f.holds) {
             match (t.holds.get(var), f.holds.get(var)) {
                 (Some(a), Some(b)) if a == b => drop(out.holds.insert(var.clone(), value.clone())),
@@ -148,12 +170,15 @@ impl Top {
     pub(crate) fn header(&self, vars: &[&str]) -> Header {
         let holds = vars
             .iter()
-            .map(|v| match self.path.holds.get(*v) {
-                _ if *v == self.counter => Holds::Count,
-                Some(value) => Holds::Value(value.clone()),
-                None if self.path.any.contains(*v) => Holds::Any,
-                None => Holds::Zero,
-            })
+            .map(
+                |v| match (self.path.holds.get(*v), self.path.consts.get(*v)) {
+                    _ if *v == self.counter => Holds::Count,
+                    (Some(value), _) => Holds::Value(value.clone()),
+                    (None, Some(k)) => Holds::Const(*k),
+                    (None, None) if self.path.any.contains(*v) => Holds::Any,
+                    (None, None) => Holds::Zero,
+                },
+            )
             .collect();
         Header {
             block: self.block.clone(),

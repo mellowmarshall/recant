@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod cancel;
 pub mod emitted;
 pub mod exec;
 pub mod far;
@@ -273,6 +274,10 @@ pub struct Compiled {
     /// Each block of `main`'s must-zero set at its start
     /// ([`zeros::must_zero`]); empty when `zero` is.
     pub zeros: Vec<Vec<usize>>,
+    /// The cancels of `main` (#786, [`cancel`]): each `(block, statement)`
+    /// whose update leaves its frame variable 0 again, sorted; empty when
+    /// `zero` is.
+    pub cancels: Vec<(usize, usize)>,
 }
 
 impl Compiled {
@@ -365,20 +370,25 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
 /// the bits that are 0 at `main`'s entry (as `optimize_under` reads it).
 /// Each variable whose mask is a full word is in [`Compiled::zero`], and
 /// a spilled first touch of it skips its `EXCH` while it stays 0
-/// ([`zeros`], [`spill`]). An empty contract compiles as [`compile_mem`],
-/// and so does a registers-only layout (no spill move to skip): its
-/// `zero` and `zeros` are empty, so it keeps the backward form and takes
-/// any store.
+/// ([`zeros`], [`spill`]), and so does the store after an update that
+/// makes it 0 again in its block ([`cancel`], [`Compiled::cancels`]).
+/// An empty contract compiles as [`compile_mem`], and so does a
+/// registers-only layout (no spill move to skip): its `zero`, `zeros`
+/// and `cancels` are empty, so it keeps the backward form and takes any
+/// store.
 pub fn compile_mem_under(c: &Checked, msize: u32, zero: &[u32]) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();
     let zero = zeros::normalize(zero, n);
     let zs = zeros::must_zero(&m.main, &zero);
-    let finish = |l: Layout, e| {
+    let finish = |l: Layout, e: (emitted::Emitted, long::Long)| {
+        let mut cancels = e.0.cancels.clone();
+        cancels.sort_unstable();
         finish(l, e).map(|c| match l.is_spilled() {
             true => Compiled {
                 zero: zero.clone(),
                 zeros: zs.clone(),
+                cancels,
                 ..c
             },
             false => c,
@@ -502,5 +512,6 @@ fn finish(layout: Layout, (e, long): (emitted::Emitted, long::Long)) -> Result<C
         blocks: e.blocks,
         zero: Vec::new(),
         zeros: Vec::new(),
+        cancels: Vec::new(),
     })
 }

@@ -38,6 +38,8 @@ pub struct Emitted {
     pub reads: Reads,
     /// Each block's code, in order, its start from this code's start.
     pub blocks: Vec<BlockCode>,
+    /// The cancels of `main` ([`crate::cancel`]): `(block, statement)`.
+    pub cancels: Vec<(usize, usize)>,
 }
 
 impl Emitted {
@@ -56,6 +58,7 @@ impl Emitted {
         self.flows.extend(e.flows);
         self.reads.far.extend(e.reads.far);
         self.reads.long.extend(e.reads.long);
+        self.cancels.extend(e.cancels);
         self.blocks.extend(e.blocks.into_iter().map(|b| BlockCode {
             start: at + b.start,
             ..b

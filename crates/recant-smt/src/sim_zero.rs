@@ -13,6 +13,13 @@
 //!   `Span::zero_in` homes are 0: forward, that is claimed under the
 //!   path's guard; backward, the undone start must meet it, or the path
 //!   is one the forward run cannot take ([`crate::sim_effect`]).
+//! - **The cancels** (#786). A span with a variable in `Span::zero_out`
+//!   leaves its word 0 where the code ran it: forward, each outcome the
+//!   effect runs to claims the variable's word there is 0 under the path's
+//!   guard and the outcome's condition ([`span_leaves`]); backward, the end
+//!   machine must have it 0, or the path is one the forward run cannot
+//!   take. The outcome machine keeps the word's term, so a later update
+//!   folds against it as before.
 //! - **The backward form** (`backend_backward*`) and the monolithic
 //!   backward certificate are refused: their runs start from any store at
 //!   `main`'s end, where the contract says nothing.
@@ -20,7 +27,8 @@
 use crate::backend_cert::BackendError;
 use crate::backend_struct::Span;
 use crate::pisa::Mach;
-use crate::pisa_word::Val;
+use crate::pisa_hook::Replaced;
+use crate::pisa_word::{Cond, Val};
 use crate::smtlib::{and, app, eq, lit};
 use recant_backend::Compiled;
 use recant_backend::regs::Home;
@@ -107,4 +115,37 @@ pub(crate) fn span_needs(m: &Mach, sp: &Span, (homes, first): (&[Home], u32)) ->
         .filter(|v| *v != Val::C(0))
         .map(|v| is_zero(&v.term()))
         .collect()
+}
+
+/// The words of `m` at its end (`sp.out_cache`'s places) of the span
+/// `sp`'s cancelled variables (`Span::zero_out`) that are not 0 as terms
+/// (module doc, The cancels).
+pub(crate) fn span_leaves(m: &Mach, sp: &Span, (homes, first): (&[Home], u32)) -> Vec<String> {
+    sp.zero_out
+        .iter()
+        .map(|i| at(m, sp.out_cache.place(homes, *i, first)))
+        .filter(|v| *v != Val::C(0))
+        .map(|v| v.term())
+        .collect()
+}
+
+/// Forward, a cancel's claims (module doc, The cancels): under `guard`
+/// and each outcome's condition of `run` that runs `sp` to its end, its
+/// cancelled variables' words there are 0.
+pub(crate) fn leaves(
+    guard: &str,
+    sp: &Span,
+    run: &[(Cond, Replaced)],
+    at: (&[Home], u32),
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (c, x) in run {
+        let Replaced::Run(m) = x else { continue };
+        let zs: Vec<String> = span_leaves(m, sp, at).iter().map(|t| is_zero(t)).collect();
+        if !zs.is_empty() {
+            let g = and(&[guard.to_string(), c.term()]);
+            out.push(app("=>", &[&g, &and(&zs)]));
+        }
+    }
+    out
 }

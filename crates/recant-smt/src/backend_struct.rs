@@ -146,6 +146,9 @@ pub struct Span {
     /// The variables 0 at the span's start, by the entry-zero contract
     /// (`main` only; [`zero`]): its effect holds where they are.
     pub zero_in: Vec<usize>,
+    /// The variable a cancel makes 0 at the span's end (#786; [`zero`]):
+    /// the simulation certificates claim its word there is 0.
+    pub zero_out: Vec<usize>,
 }
 
 /// Where a statement's code may stop, in a module with memory or park
@@ -314,6 +317,7 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
         frame_loads: Vec::new(),
     };
     zero::verify(m, p)?;
+    zero::verify_cancels(m, p)?;
     let targets = targets(m, p);
     for &t in &targets {
         let code = t.code(m).ok_or_else(|| format!("{t:?}: no code"))?;
@@ -388,6 +392,7 @@ impl<'a> Check<'a> {
         for (j, i) in b.body.iter().enumerate() {
             let zero_in = live_zero.clone();
             zero::drop_written(&mut live_zero, i, &slots);
+            let cancel = self.is_cancel(t, k, j);
             match i {
                 Instr::Call {
                     dir, proc, results, ..
@@ -411,7 +416,14 @@ impl<'a> Check<'a> {
                     "statement {j} is not where the code before it ends"
                 ));
             }
-            pc = self.stmt(s, pc, i, (&mut slots, &zero_in), &mut cache)?;
+            // a cancel's variable is 0 again after it (#786)
+            let back = match cancel {
+                true => zero::written(i, &slots).unwrap_or_default(),
+                false => Vec::new(),
+            };
+            pc = self.stmt(s, pc, i, (&mut slots, &zero_in, cancel), &mut cache)?;
+            live_zero.extend(back);
+            live_zero.sort_unstable();
         }
         if !cache.is_empty() {
             return Err("non-empty spill cache at block body end".into());
@@ -434,7 +446,7 @@ impl<'a> Check<'a> {
         s: &Step,
         pc: u32,
         i: &Instr,
-        (slots, zero_in): (&mut [Value], &[usize]),
+        (slots, zero_in, cancel): (&mut [Value], &[usize], bool),
         cache: &mut Cache,
     ) -> Result<u32, String> {
         let pos = |v: Value| slots.iter().position(|w| *w == v);
@@ -469,8 +481,15 @@ impl<'a> Check<'a> {
         };
         let in_cache = *cache;
         let start = self.start_cached_zero(T::Const(0), &in_cache, zero_in);
-        let (end, got) = self.run(s, pc, start)?;
+        let (end, mut got) = self.run(s, pc, start)?;
         self.untouched()?;
+        let zero_out: Vec<usize> = match (&effect, cancel) {
+            (Effect::Update(_, k, _), true) => vec![*k],
+            _ => Vec::new(),
+        };
+        for &k in &zero_out {
+            self.zero_out(&mut got, &mut want_vals, (k, &in_cache))?;
+        }
         let (out_cache, want) = self.discover_out_cache(&got, &want_vals, (s.at, &in_cache))?;
         if got != want {
             return Err(format!(
@@ -489,6 +508,7 @@ impl<'a> Check<'a> {
                     in_cache,
                     out_cache,
                     zero_in: zero_in.to_vec(),
+                    zero_out,
                 },
             );
         }

@@ -36,6 +36,13 @@
 //! and at the end of every statement that writes it. Evicting a held zero
 //! variable costs nothing, so it is evicted first.
 //!
+//! **Exit zeros** (#786). A statement may be a cancel ([`crate::cancel`]):
+//! its variable is 0 again at its end. The variable is not flushed when
+//! it goes dead in that statement (other names are evicted first; when
+//! none is left, it is moved out as usual). At the statement's end it is
+//! 0 again: its register is freed with no `EXCH` when the stretch does
+//! not use it again, else it stays held as a zero variable.
+//!
 //! Every move is one `EXCH r, [r29]` between a register and a data word,
 //! one of which is 0: nothing is copied, nothing is lost. r29 holds the
 //! address; an `XORI r29, a ^ b` moves it from address a to b, and the
@@ -129,7 +136,7 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
         });
     }
     let stmt = [code.to_vec()];
-    let mut a = assign_stretch(&stmt, l, &[], &[Vec::new()]);
+    let mut a = assign_stretch(&stmt, l, &[], (&[Vec::new()], &[Vec::new()]));
     Ok(Assigned {
         ops: a.ops.pop().unwrap_or_default(),
         slots: a.slots,
@@ -138,18 +145,21 @@ pub fn assign(code: &[Op<V>], l: Layout) -> Result<Assigned, Error> {
 
 /// Assign PISA-T registers across a contiguous straight-line stretch of body
 /// statements in a spilled layout (module doc): `zero` is the variables 0
-/// at its start, `writes[s]` the variables statement `s` writes.
+/// at its start, `writes[s]` the variables statement `s` writes and
+/// `rezero[s]` the variable it makes 0 again (a cancel), if any.
 pub(crate) fn assign_stretch(
     stmts: &[Vec<Op<V>>],
     l: Layout,
     zero: &[usize],
-    writes: &[Vec<usize>],
+    (writes, rezero): (&[Vec<usize>], &[Vec<usize>]),
 ) -> AssignedStretch {
     debug_assert!(l.is_spilled());
     debug_assert_eq!(stmts.len(), writes.len());
+    debug_assert_eq!(stmts.len(), rezero.len());
     let mut sp = Spiller::new(stmts, l);
     sp.live_zero = zero.iter().copied().collect();
     sp.writes = writes;
+    sp.rezero = rezero;
     sp.run()
 }
 
@@ -178,6 +188,10 @@ struct Spiller<'a> {
     live_zero: BTreeSet<usize>,
     /// The variables each statement writes.
     writes: &'a [Vec<usize>],
+    /// The variable each statement makes 0 again (module doc, Exit zeros).
+    rezero: &'a [Vec<usize>],
+    /// The statement being assigned.
+    cur: usize,
 }
 
 impl<'a> Spiller<'a> {
@@ -229,6 +243,8 @@ impl<'a> Spiller<'a> {
             out: Vec::new(),
             live_zero: BTreeSet::new(),
             writes: &[],
+            rezero: &[],
+            cur: 0,
         }
     }
 
@@ -275,6 +291,12 @@ impl<'a> Spiller<'a> {
         matches!(v, V::Var(i) if self.live_zero.contains(&i))
     }
 
+    /// Is `v` the variable the current statement makes 0 again (module
+    /// doc, Exit zeros)?
+    fn is_reserved(&self, v: V) -> bool {
+        matches!(v, V::Var(i) if self.rezero.get(self.cur).is_some_and(|z| z.contains(&i)))
+    }
+
     /// Move `v` out of pool register `p` (index into `held`).
     fn move_out(&mut self, p: usize, v: V) {
         let r = self.held[p].0;
@@ -314,6 +336,7 @@ impl<'a> Spiller<'a> {
                     .max_by_key(|(p, h)| {
                         (
                             self.is_zero(*h),
+                            !self.is_reserved(*h),
                             far(*h),
                             self.word(*h) == Some(self.at),
                             std::cmp::Reverse(*p),
@@ -352,6 +375,7 @@ impl<'a> Spiller<'a> {
         let mut all_ops = Vec::with_capacity(self.stmts.len());
         let mut k = 0usize;
         for (s, ops) in self.stmts.iter().enumerate() {
+            self.cur = s;
             for o in ops {
                 let mut need: Vec<V> = Vec::new();
                 for v in o.regs() {
@@ -389,7 +413,7 @@ impl<'a> Spiller<'a> {
                 // flush the dead spilled variable matching `self.at` first.
                 let mut dead_vars: Vec<V> = Vec::new();
                 for v in need {
-                    if self.next_use(v, k).is_some() {
+                    if self.next_use(v, k).is_some() || self.is_reserved(v) {
                         continue;
                     }
                     if self.word(v).is_some() {
@@ -416,6 +440,19 @@ impl<'a> Spiller<'a> {
             }
             for i in &self.writes[s] {
                 self.live_zero.remove(i);
+            }
+            // a cancel's variable is 0 again (module doc, Exit zeros)
+            for &i in &self.rezero[s] {
+                self.live_zero.insert(i);
+                let later = self
+                    .var_uses
+                    .get(&i)
+                    .is_some_and(|u| u.iter().any(|&u| u >= k));
+                if let Some(p) = self.held.iter().position(|(_, h)| *h == Some(V::Var(i)))
+                    && !later
+                {
+                    self.held[p].1 = None;
+                }
             }
             debug_assert!(self.parked.is_empty());
             debug_assert!(

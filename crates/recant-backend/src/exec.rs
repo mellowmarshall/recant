@@ -9,6 +9,10 @@
 //! [`Outcome::Contract`] (a clean end whose store breaks the contract)
 //! or as [`Outcome::Unclean`] (a written contract variable that is not 0
 //! where its load was skipped leaves its word in a pool register).
+//! Exit-zero cancels (#786, [`Compiled::cancels`]) skip stores too: a
+//! backward run under a contract is defined only from an image store, and
+//! from a non-image store it may end as [`Outcome::Contract`],
+//! [`Outcome::Unclean`] or a trap ([`Outcome::Trap`]).
 
 use crate::regs::Home;
 use crate::{Compiled, Target};

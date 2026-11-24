@@ -18,6 +18,16 @@
 //!   cached. The span records the set (`Span::zero_in`); the simulation
 //!   certificates discharge it ([`crate::sim_backend`]).
 //!
+//! - **The cancels** (#786). `cancels` is sorted, unique, empty with
+//!   `zero` empty, and names only updates of `main`. A cancel's update
+//!   runs as any other; then the location of its variable's new term
+//!   `T` must be its frame word, or a pool register that held it at the
+//!   start (no frame `EXCH` of the step moved it) or that the step's last
+//!   frame `EXCH` on it loaded from its word. That location becomes 0, the
+//!   variable's expected word 0, and it is in the set again after the
+//!   statement (`Span::zero_out`). The check does not prove `T` is 0: the
+//!   simulation certificates claim it ([`crate::sim_zero`]).
+//!
 //! Procedures and inverses have no sets: their statements run from the
 //! machine with every variable its own atom.
 
@@ -139,7 +149,67 @@ pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
     Ok(())
 }
 
+/// Verify `p`'s cancels against `m` (module doc, The cancels).
+pub(super) fn verify_cancels(m: &Module, p: &Compiled) -> Result<(), String> {
+    let sorted = p.cancels.windows(2).all(|w| w[0] < w[1]);
+    if !sorted {
+        return Err(format!("cancels {:?}: not sorted, unique", p.cancels));
+    }
+    if p.zero.is_empty() && !p.cancels.is_empty() {
+        return Err("cancels without a zero contract".into());
+    }
+    for &(b, s) in &p.cancels {
+        let i = m.main.blocks.get(b).and_then(|blk| blk.body.get(s));
+        if !matches!(i, Some(Instr::Update { .. })) {
+            return Err(format!("cancel ({b}, {s}): not an update of main"));
+        }
+    }
+    Ok(())
+}
+
 impl Check<'_> {
+    /// Is statement `j` of block `k` of `t` a cancel (module doc)?
+    pub(super) fn is_cancel(&self, t: Target, k: usize, j: usize) -> bool {
+        t == Target::Main && self.p.cancels.binary_search(&(k, j)).is_ok()
+    }
+
+    /// A cancel's zero out (module doc, The cancels): variable `k`'s term
+    /// `want_vals[k]` in `got` becomes 0, and so does `want_vals[k]`.
+    pub(super) fn zero_out(
+        &self,
+        got: &mut State,
+        want_vals: &mut [T],
+        (k, in_cache): (usize, &Cache),
+    ) -> Result<(), String> {
+        let l = self.p.layout;
+        let t = std::mem::replace(&mut want_vals[k], T::Const(0));
+        let word = match l.home(k) {
+            Home::Word(a) => Some(a),
+            Home::Reg(_) => None,
+        };
+        let first = l.first_temp() as usize;
+        let reg = (0..in_cache.held.len()).find(|&p| {
+            let r = first + p;
+            let last = self.frame_loads.iter().rev().find(|(d, _)| *d == r);
+            let kept = last.is_none() && in_cache.held[p] == Some(k);
+            let loaded = last.is_some_and(|(_, a)| Some(*a) == word);
+            r < l.addr().index() && got.regs[r] == t && (kept || loaded)
+        });
+        if let Some(p) = reg {
+            got.regs[first + p] = T::Const(0);
+            return Ok(());
+        }
+        match word {
+            Some(a) if got.mem.get(&a) == Some(&t) => {
+                got.mem.remove(&a);
+                Ok(())
+            }
+            _ => Err(format!(
+                "cancel: variable {k}'s word {t:?} is not where it lives"
+            )),
+        }
+    }
+
     /// The zero set at the start of block `k` of `t` (`main` only).
     pub(super) fn zero_at(&self, t: Target, k: usize) -> Vec<usize> {
         match t {

@@ -7,10 +7,11 @@
 //! the procedure (`then` when `!prefers_negate`, `else` when `prefers_negate`,
 //! #692) so the other arm falls through at both the fork and the join, and a
 //! loop that runs once or exits on a nonzero equality defers its return part
-//! so its exit falls through ([`order::defer_return`], #743, #770). A label whose landing block comes right after its
-//! jumping block falls through: it has no instruction. Every other label is a
-//! branch at the jump (`BNZ` or `BRA`, asm label `P_sL`) and a come-from at
-//! the landing (`CBNZ` or `CBRA`, asm label `P_tL`), which share the offset.
+//! so its exit falls through (`order::defer_return`, #743, #770). A label
+//! whose landing block comes right after its jumping block falls through: it
+//! has no instruction. Every other label is a branch at the jump (`BNZ` or
+//! `BRA`, asm label `P_sL`) and a come-from at the landing (`CBNZ` or `CBRA`,
+//! asm label `P_tL`), which share the offset.
 //!
 //! - **A conditional jump** `c -> L1 L2` computes `X` into the condition
 //!   register (or tests a resident variable's register directly in a
@@ -88,8 +89,8 @@ pub struct ProcCode<'a> {
 /// function of the blocks' heads' and tails' kinds and labels, of each
 /// fork condition's layout predicates (`prefers_negate`; for a loop,
 /// `single_trip` and `is_nonzero_eq`: [`order::emission_order`]) and of
-/// each block's number of calls only, so a recount (`crate::size`) whose blocks keep these
-/// shares it.
+/// each block's number of calls only, so a recount (`crate::size`) whose
+/// blocks keep these shares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Graph {
     /// The R-MIR index of each block, in emission order.

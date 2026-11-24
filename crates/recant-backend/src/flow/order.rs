@@ -2,7 +2,7 @@
 //! README, Control flow). The `begin` block comes first, then the others
 //! in R-MIR order, except that canonical lowered `if` diamonds defer one
 //! arm out-of-line (#692) and some loops defer their return part
-//! out-of-line ([`defer_return`], #743, #770), so that the other arm or
+//! out-of-line (`defer_return`, #743, #770), so that the other arm or
 //! the loop's exit falls through.
 
 use recant_mir::ir::{BinOp, Block, Expr, Label, Link, Proc, Region};
@@ -30,8 +30,8 @@ pub(crate) fn prefers_negate(e: &Expr) -> bool {
 /// `negate = false`; `else` when `prefers_negate`, so `then` falls through
 /// with `negate = true`, #692), and a loop's return part is deferred
 /// out-of-line when it runs once or exits on a nonzero equality
-/// ([`defer_return`], #743, #770). The call sites of a target
-/// are numbered in this order ([`Target::site`]).
+/// (`defer_return`, #743, #770). The call sites of a target are numbered
+/// in this order ([`crate::Target::site`]).
 pub fn emission_order(p: &Proc) -> Vec<usize> {
     let begin = p
         .blocks

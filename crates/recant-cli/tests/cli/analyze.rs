@@ -116,9 +116,10 @@ fn sum_loop_is_control_dominated_at_its_loop_lines() {
     // `until`: the return part is deferred, so the way out falls through
     // and the exit test is `x0 ^ x2` (#770): its tail code and BNZ (2 + 1)
     // 5 times, the return part's CBRA and head code (1 + 2) 4 times, the
-    // way out's head code (2): 29 (76 before #770). `call add`: two ADDI r31 and the SWAPBR, met
-    // twice, per call: 20. `procedure add`: its entry and exit SWAPBR,
-    // ADDI r31 and NEG r31, per call: 20. `procedure main`: HALT.
+    // way out's head code (2): 29 (76 before #770). `call add`: two ADDI
+    // r31 and the SWAPBR, met twice, per call: 20. `procedure add`: its
+    // entry and exit SWAPBR, ADDI r31 and NEG r31, per call: 20.
+    // `procedure main`: HALT.
     let pisa = |text: &str| {
         let n = line_of(&src, text);
         let cs = a.pisa.lines.get(&(None, n)).copied().unwrap_or_default();

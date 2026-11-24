@@ -7,11 +7,11 @@
 //! Tier 1: an `if` on either form, inverted through `uncall`, a loop entry
 //! on a small and a high-half literal, an `until a == b` exit (`XorDiff`,
 //! negated, since #770 defers the loop's return part so the exit falls
-//! through), a memory module, park and wake, and spilled layouts (`Mode::Uncompute`,
-//! `Mode::Keep`) pass `backend-struct` and `backend-flow`, with the facts'
-//! polarity and form as the condition says; mismatched flow facts (`Bool`
-//! tail vs `XorDiff` landing), swapped branch cases, and forged `a + b`
-//! and `a ^ (b ^ 1)` code are refused by name. Tier 3: Z3 proves the
+//! through), a memory module, park and wake, and spilled layouts
+//! (`Mode::Uncompute`, `Mode::Keep`) pass `backend-struct` and `backend-flow`,
+//! with the facts' polarity and form as the condition says; mismatched flow
+//! facts (`Bool` tail vs `XorDiff` landing), swapped branch cases, and forged
+//! `a + b` and `a ^ (b ^ 1)` code are refused by name. Tier 3: Z3 proves the
 //! whole-run and simulation certificates (forward, inverse and backward
 //! form; whole-run for loop-free ones) of each, false entry assertions
 //! (`SAssert`: a `fi !(y == a)` and a `from i == 5`) included.

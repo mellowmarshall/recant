@@ -8,9 +8,9 @@
 //! on a small and a high-half literal, an `until` exit (still `Bool`), a
 //! memory module, park and wake, and spilled layouts (`Mode::Uncompute`,
 //! `Mode::Keep`) pass `backend-struct` and `backend-flow`, with the facts'
-//! polarity and form as the condition says; a tail computing `a ^ b` with a
-//! landing that clears `!(a == b)`, swapped branch cases, and forged `a +
-//! b` and `a ^ (b ^ 1)` code are refused. Tier 3: Z3 proves the
+//! polarity and form as the condition says; mismatched flow facts (`Bool`
+//! tail vs `XorDiff` landing), swapped branch cases, and forged `a + b`
+//! and `a ^ (b ^ 1)` code are refused by name. Tier 3: Z3 proves the
 //! whole-run and simulation certificates (forward, inverse and backward
 //! form; whole-run for loop-free ones) of each, false entry assertions
 //! (`SAssert`: a `fi !(y == a)` and a `from i == 5`) included.
@@ -241,7 +241,8 @@ fn forged_difference_code_is_refused_by_the_structural_check() {
     assert!(err.contains("do not compute the condition"), "{err}");
     // and `a ^ (b ^ 1)`: another module's program, of the same layout
     let other = compiled(&module(&IF_NE.replace("!(a == b)", "!(a == (b ^ 1))")), 0);
-    check(&c, &other).expect_err("a forged a ^ (b ^ 1)");
+    let err = check(&c, &other).expect_err("a forged a ^ (b ^ 1)");
+    assert!(err.contains("do not compute the condition"), "{err}");
     // the program's own code passes
     check(&c, &p).expect("its own code");
 }

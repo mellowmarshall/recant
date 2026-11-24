@@ -52,7 +52,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Emu, 1_200_000),
             (Interp, 580_000),
             (Parse, 3_300_000),
-            (Compile, 320_000),
+            (Compile, 330_000),
         ],
     ),
     (

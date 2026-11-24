@@ -20,14 +20,13 @@
 //!   the landing block's head code (its head step, else its body) for the
 //!   label R-MIR takes, or with `TCome` where R-MIR's conditional entry
 //!   asserts falsely. The landing's head step must clear the condition the
-//!   tail computed (the same polarity and form, [`CondForm`]). The begin block starts after its
-//!   entry code (`entry`, or `entry-save` when the code calls; `main`: its
-//!   `main-start` with `Layout::stack_start` when it calls and `stack_start > 0`,
-//!   or nothing at 0), each call
-//!   is a call (`call`, or long: `call-up`, `call-down`) of the R-MIR
-//!   callee at the body's call words, and an
-//!   ending tail is the code's exit (`exit`/`exit-save`, `main-end`/
-//!   `main-halt`). No piece is left over.
+//!   tail computed (the same polarity and form, [`CondForm`]). The begin
+//!   block starts after its entry code (`entry`, or `entry-save` when the
+//!   code calls; `main`: its `main-start` with `Layout::stack_start` when
+//!   it calls and `stack_start > 0`, or nothing at 0), each call is a call
+//!   (`call`, or long: `call-up`, `call-down`) of the R-MIR callee at the
+//!   body's call words, and an ending tail is the code's exit
+//!   (`exit`/`exit-save`, `main-end`/`main-halt`). No piece is left over.
 //!
 //! Each path of a branch pair is proved once per template and relative
 //! shape ([`crate::backend_place`]). The calls, the entry and exit code and

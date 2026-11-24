@@ -154,10 +154,17 @@ fn stops_on(f: &Flow, pl: &Placed, c: Reg) -> Result<Vec<ParkStop>, String> {
     for (dir, from) in all {
         let at = find(&prog, c, dir, from);
         // backward, a forward parked stop's machine is undone to its start
-        let start = out
+        let mut starts = out
             .iter()
-            .find(|s| s.dir == Dir::Forward && s.at == from)
+            .filter(|s| s.dir == Dir::Forward && s.at == from)
             .map(|s| s.from);
+        let start = starts.next();
+        if starts.next().is_some() {
+            return Err(format!(
+                "{}: multiple forward parked stops share {from:?}",
+                pl.inst.flow
+            ));
+        }
         let (at, undo) = match (at, start) {
             (Some(at), _) => (at, false),
             (None, Some(s)) if dir == Dir::Backward => (s, true),
@@ -182,7 +189,39 @@ pub(crate) fn parks(placed: &BTreeSet<Placed>, cond: Reg) -> Result<Parks, Strin
         let Some(f) = flow(&pl.inst.flow) else {
             continue;
         };
-        for s in stops(f, pl, cond)? {
+        let real = stops(f, pl, cond)?;
+        if !real.is_empty() {
+            let (canon, pi) = crate::backend_place::canonical(pl)?;
+            let c_canon = cond_of(f, &canon)
+                .ok_or_else(|| format!("{}: canonical placement has no `c`", pl.inst.flow))?;
+            let (Some(&c0), Some(&g0)) = (canon.at.first(), pl.at.first()) else {
+                return Err(format!("{}: no pieces", pl.inst.flow));
+            };
+            let d = g0.wrapping_sub(c0);
+            let shifted: Vec<ParkStop> = stops_on(f, &canon, c_canon)?
+                .into_iter()
+                .map(|s| {
+                    let mapped = pi
+                        .get(&s.c.bits())
+                        .copied()
+                        .ok_or_else(|| format!("{}: unmapped `c` {}", pl.inst.flow, s.c))?;
+                    Ok(ParkStop {
+                        c: Reg::from_bits(mapped),
+                        dir: s.dir,
+                        from: (s.from.0.wrapping_add(d), s.from.1),
+                        at: (s.at.0.wrapping_add(d), s.at.1),
+                        undo: s.undo,
+                    })
+                })
+                .collect::<Result<_, String>>()?;
+            if shifted != real {
+                return Err(format!(
+                    "{}: real parked stops {real:?} differ from canonical {shifted:?}",
+                    pl.inst.flow
+                ));
+            }
+        }
+        for s in real {
             match s.dir {
                 Dir::Forward => fwd.entry(s.from.0).or_insert_with(Vec::new).push(s),
                 Dir::Backward => back.entry(s.from).or_insert_with(Vec::new).push(s),

@@ -20,14 +20,13 @@
 //!   the landing block's head code (its head step, else its body) for the
 //!   label R-MIR takes, or with `TCome` where R-MIR's conditional entry
 //!   asserts falsely. The landing's head step must clear the condition the
-//!   tail computed (the same polarity). The begin block starts after its
-//!   entry code (`entry`, or `entry-save` when the code calls; `main`: its
-//!   `main-start` with `Layout::stack_start` when it calls and `stack_start > 0`,
-//!   or nothing at 0), each call
-//!   is a call (`call`, or long: `call-up`, `call-down`) of the R-MIR
-//!   callee at the body's call words, and an
-//!   ending tail is the code's exit (`exit`/`exit-save`, `main-end`/
-//!   `main-halt`). No piece is left over.
+//!   tail computed (the same polarity and form, [`CondForm`]). The begin
+//!   block starts after its entry code (`entry`, or `entry-save` when the
+//!   code calls; `main`: its `main-start` with `Layout::stack_start` when
+//!   it calls and `stack_start > 0`, or nothing at 0), each call is a call
+//!   (`call`, or long: `call-up`, `call-down`) of the R-MIR callee at the
+//!   body's call words, and an ending tail is the code's exit
+//!   (`exit`/`exit-save`, `main-end`/`main-halt`). No piece is left over.
 //!
 //! Each path of a branch pair is proved once per template and relative
 //! shape ([`crate::backend_place`]). The calls, the entry and exit code and
@@ -44,15 +43,29 @@ use recant_emu::isa::Reg;
 use recant_mir::ir::{Instr, Link, Module};
 use std::collections::{BTreeSet, HashMap};
 
+/// What word a condition step leaves in (or clears from) its register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CondForm {
+    /// The condition (or its negation) itself: 0 or 1, or a resident
+    /// variable's word on a direct branch (#692).
+    Bool,
+    /// `a ^ b` for a condition `a == b` (negated) or `!(a == b)`: nonzero
+    /// exactly when `!(a == b)` holds (#769).
+    XorDiff,
+}
+
+/// A condition step's register, polarity (`true`: negated) and form.
+pub type CondFact = (Reg, bool, CondForm);
+
 /// What the straight-line check found of one block.
 #[derive(Clone, Debug, Default)]
 pub struct BlockFacts {
     /// The index after its body and tail code.
     pub end: u32,
-    /// Which register and polarity its head code checks/clears (`true`: negated).
-    pub head: Option<(Reg, bool)>,
-    /// Which register and polarity its tail code computes/tests (`true`: negated).
-    pub tail: Option<(Reg, bool)>,
+    /// Which register, polarity and form its head code checks/clears.
+    pub head: Option<CondFact>,
+    /// Which register, polarity and form its tail code computes/tests.
+    pub tail: Option<CondFact>,
     /// Its calls: the index of each call's first word, and the callee.
     pub calls: Vec<(u32, Target)>,
 }
@@ -399,9 +412,9 @@ impl Flows<'_> {
                     let d = dst(*l).ok_or("no landing")?;
                     match &code.blocks[d].head {
                         Link::Fork(g) => {
-                            let (want_c, p) =
-                                fk.tail.ok_or("no tail code before a conditional entry")?;
-                            if fact(d)?.head != Some((want_c, p)) {
+                            let tail = fk.tail.ok_or("no tail code before a conditional entry")?;
+                            let (want_c, p, _) = tail;
+                            if fact(d)?.head != Some(tail) {
                                 return wrong(
                                     "the entry clears another condition than the jump computes",
                                 );
@@ -427,11 +440,12 @@ impl Flows<'_> {
                     }
                 }
                 Link::Fork(f) => {
-                    let (want_c, p) = fk.tail.ok_or("no tail code before a conditional jump")?;
+                    let tail = fk.tail.ok_or("no tail code before a conditional jump")?;
+                    let (want_c, p, _) = tail;
                     for x in [true, false] {
                         let l = if x ^ p { f.labels[0] } else { f.labels[1] };
                         let d = dst(l).ok_or("no landing")?;
-                        if fact(d)?.head != Some((want_c, p)) {
+                        if fact(d)?.head != Some(tail) {
                             return wrong(
                                 "the landing clears another condition than the jump computes",
                             );

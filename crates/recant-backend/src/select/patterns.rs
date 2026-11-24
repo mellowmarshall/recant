@@ -137,6 +137,19 @@ pub(super) fn match_eq_zero<'a>(a: &'a Expr, b: &'a Expr) -> Option<&'a Expr> {
     }
 }
 
+/// Match a branch condition `!(a == b)` with no zero side ([`match_eq_zero`],
+/// the boundary `xor_not` keeps): returns `(a, b)`, whose `a ^ b` is nonzero
+/// exactly when the condition holds (#769).
+pub(crate) fn match_branch_ne(x: &Expr) -> Option<(&Expr, &Expr)> {
+    let Expr::Not(inner) = x else {
+        return None;
+    };
+    match inner.as_ref() {
+        Expr::Bin(BinOp::Eq, a, b) if match_eq_zero(a, b).is_none() => Some((a, b)),
+        _ => None,
+    }
+}
+
 /// Lowering form for a boolean-guarded `&` (`neg_side & bool_side`) into
 /// `SLTUX` (`lhs <u rhs`, identical to `(!lhs) & rhs` whenever `rhs` is 0 or 1).
 pub(super) enum BoolAndLt<'a> {

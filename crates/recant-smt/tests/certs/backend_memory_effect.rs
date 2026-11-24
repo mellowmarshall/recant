@@ -282,8 +282,9 @@ fn an_assertion_stops_at_its_own_join_s_come_from() {
                 on = first.contains(&l);
             }
             out.push(match (on, l.trim()) {
-                (true, "XOR r4, r2") => "    XOR r4, r1".to_string(),
-                (true, "XORI r4, 1") => "    XORI r4, 0".to_string(),
+                // `b ^ 1` in the condition register r3 (#769) read as `a ^ 0`
+                (true, "XOR r3, r2") => "    XOR r3, r1".to_string(),
+                (true, "XORI r3, 1") => "    XORI r3, 0".to_string(),
                 _ => l.to_string(),
             });
         }

@@ -1,9 +1,11 @@
 //! Condition-step checking for the structural backend check ([`super`]):
-//! maps each block's head/tail fork to its `(Reg, negate)` pair, handling
-//! both dedicated condition-register steps and direct resident-variable
-//! branches in words-only modules (#692).
+//! maps each block's head/tail fork to its `(Reg, negate, CondForm)` fact,
+//! handling dedicated condition-register steps (the condition itself or,
+//! for an equality, `a ^ b`, #769) and direct resident-variable branches
+//! in words-only modules (#692).
 
 use super::{Cache, Check, Effect, Span, by_position};
+use crate::backend_flow::{CondFact, CondForm};
 use crate::backend_terms::{T, expr};
 use recant_backend::regs::{Home, Layout};
 use recant_backend::{At, Step};
@@ -68,24 +70,39 @@ fn direct_cond(layout: Layout, f: &Fork) -> Option<(Reg, bool)> {
     }
 }
 
+/// The `a ^ b` form of a condition `a == b` (negated) or `!(a == b)`
+/// (#769): its polarity and the difference expression. No zero side is
+/// excluded here: the word is checked against the term either way.
+fn xor_diff(cond: &Expr) -> Option<(bool, Expr)> {
+    let (neg, eq) = match cond {
+        Expr::Not(inner) => (false, inner.as_ref()),
+        e => (true, e),
+    };
+    match eq {
+        Expr::Bin(BinOp::Eq, a, b) => Some((neg, Expr::Bin(BinOp::Xor, a.clone(), b.clone()))),
+        _ => None,
+    }
+}
+
 impl<'a> Check<'a> {
     /// A head's code (`clear`: from the condition, or its negation, in the
     /// condition register to 0) or a tail's (from 0 to it): the register that
     /// holds the branch condition (`Layout::cond`, or a resident variable
-    /// register on an empty direct branch in a words-only module, #692) and
-    /// whether it is negated.
+    /// register on an empty direct branch in a words-only module, #692),
+    /// whether it is negated, and its form ([`CondForm`]: the condition
+    /// itself, or `a ^ b` for an equality, #769).
     pub(super) fn cond(
         &mut self,
         s: &Step,
         pc: u32,
         f: &Fork,
         clear: bool,
-    ) -> Result<(Reg, bool), String> {
+    ) -> Result<CondFact, String> {
         if !self.memory
             && s.insts.is_empty()
-            && let Some(direct) = direct_cond(self.p.layout, f)
+            && let Some((r, neg)) = direct_cond(self.p.layout, f)
         {
-            return Ok(direct);
+            return Ok((r, neg, CondForm::Bool));
         }
         let read = |v: Value| {
             f.values
@@ -97,7 +114,16 @@ impl<'a> Check<'a> {
         let nx = expr(&Expr::Not(Box::new(f.cond.clone())), &read).ok_or("not live")?;
         let e = by_position(&f.cond, &f.values).ok_or("not live")?;
         let ne = Expr::Not(Box::new(e.clone()));
-        for (neg, want, e) in [(false, x, e), (true, nx, ne)] {
+        let mut cands = vec![
+            (false, CondForm::Bool, x, e),
+            (true, CondForm::Bool, nx, ne),
+        ];
+        if let Some((neg, d)) = xor_diff(&f.cond) {
+            let t = expr(&d, &read).ok_or("not live")?;
+            let pd = by_position(&d, &f.values).ok_or("not live")?;
+            cands.push((neg, CondForm::XorDiff, t, pd));
+        }
+        for (neg, form, want, e) in cands {
             let (from, to) = match clear {
                 true => (want.clone(), T::Const(0)),
                 false => (T::Const(0), want.clone()),
@@ -123,7 +149,7 @@ impl<'a> Check<'a> {
                         },
                     );
                 }
-                return Ok((self.p.layout.cond(), neg));
+                return Ok((self.p.layout.cond(), neg, form));
             }
         }
         Err(format!(

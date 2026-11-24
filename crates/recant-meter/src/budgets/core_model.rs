@@ -13,7 +13,8 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_lifted_kernels_run_equal_there_and_back",
         &[
-            (Emu, 220_000),
+            // 220_000 before #769's `a ^ b` conditions (106_312 spent)
+            (Emu, 135_000),
             (Compile, 5_000),
             (Lift, 470),
             (Core, 400_000),

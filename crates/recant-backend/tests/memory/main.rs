@@ -247,7 +247,8 @@ fn memory_example_sizes() {
         ("park_cross.rc", 3, 0),
         ("park_stops.rc", 3, 0),
         ("park_wake.rc", 6, 0),
-        ("parked_bounds.rc", 51, 1),
+        // 51 before #769 branches on `p ^ 1` for `p == 1`
+        ("parked_bounds.rc", 33, 1),
     ];
     let mut got = Vec::new();
     for ex in memory_examples() {

@@ -191,18 +191,19 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
 }
 
 /// The kernels' run, pinned: instructions retired, bundles with dual issue,
-/// and cycles single and dual.
-const KERNELS_RUN: (u64, u64, [u64; 2]) = (54908, 10910, [118586, 95176]);
+/// and cycles single and dual ((54,908, 10,910, [118,586, 95,176]) before
+/// #769 branches on `a ^ b`).
+const KERNELS_RUN: (u64, u64, [u64; 2]) = (52988, 11210, [112586, 88206]);
 
 /// The kernels' core energy as run, dual over single, by pick and η (low
 /// and high end), the second lane priced [I].
 const KERNELS_RATIO: [(f64, f64); 6] = [
-    (1.0144792008773467, 1.0212972450186804),
-    (1.0137007992990847, 1.0211883106301451),
-    (1.0132380682596995, 1.021122992955844),
-    (1.01407604485507, 1.0195442125510723),
-    (1.013494200942541, 1.0186009576939474),
-    (1.013091814491769, 1.0179398189612419),
+    (0.9902910577493941, 0.9969465398318896),
+    (0.9895312155351583, 0.9968402027569111),
+    (0.9890795173534217, 0.9967764424464807),
+    (0.9898975141425926, 0.9952353047714613),
+    (0.9893295430860297, 0.9943145398613655),
+    (0.9889367507019037, 0.9936691646044223),
 ];
 
 /// `x` is `want` within one part in 10^4, at both ends.

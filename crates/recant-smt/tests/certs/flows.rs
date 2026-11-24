@@ -445,7 +445,7 @@ fn wrong_facts_are_refused() {
     let flip = |facts: &mut Facts, k: usize, tail: bool| {
         let f = facts.get_mut(&("main".to_string(), k)).expect("facts");
         let side = if tail { &mut f.tail } else { &mut f.head };
-        *side = side.map(|(r, b)| (r, !b));
+        *side = side.map(|(r, b, f)| (r, !b, f));
     };
     let jump = (0..blocks.len())
         .find(|k| matches!(blocks[*k].tail, Link::Fork(_)))
@@ -997,7 +997,7 @@ fn direct_resident_branches_and_out_of_line_if_checks_and_refusals() {
     let f0 = bad_facts
         .get_mut(&("main".to_string(), 0))
         .expect("block 0 facts");
-    f0.tail = f0.tail.map(|(reg, neg)| (reg, !neg));
+    f0.tail = f0.tail.map(|(reg, neg, form)| (reg, !neg, form));
     let err = flow_check(&m, &p, &r.targets, &bad_facts)
         .expect_err("flipped polarity on direct branch must be refused");
     assert!(

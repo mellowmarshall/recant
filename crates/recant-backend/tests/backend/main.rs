@@ -2,6 +2,7 @@
 
 mod andn;
 mod branch_opt;
+mod cond_xordiff;
 mod count;
 mod disjoint_or;
 mod emulator;

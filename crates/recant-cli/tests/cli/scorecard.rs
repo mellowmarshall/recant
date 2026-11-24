@@ -155,13 +155,14 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // disjoint-bit `|` split, 3 x 10,775 before #760's AND-NOT);
     // `chacha20::block` lifts whole with its two same-module calls inlined
     // (#766) and runs on the 2 keystream blocks of Baseline A's 114-byte
-    // message, 4,120 R-MIR and 5,334 PISA-T steps:
+    // message, 4,120 R-MIR and 5,214 PISA-T steps (5,334 before #769
+    // branches on `a ^ b` for its rounds loop):
     // whole-entry coverage 4/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(md.contains("| lifted (`chacha20::block`) |"), "{md}");
     assert!(
-        md.contains("| chacha20 | `chacha20::block` | lifted (fixed arrays) | 114 | 2 | 4120 (2024/1992/22/82/0) | 5334 (2222/2016/334/762/0) | 0 |"),
+        md.contains("| chacha20 | `chacha20::block` | lifted (fixed arrays) | 114 | 2 | 4120 (2024/1992/22/82/0) | 5214 (2222/2016/334/642/0) | 0 |"),
         "{md}"
     );
     // block's PISA-T against the whole `chacha20` row reads as an upper

@@ -147,7 +147,8 @@ impl<'a> ProcCode<'a> {
     }
 
     /// The code that computes `X` (the condition of `f`, negated as `plan`
-    /// says) into the condition register, reading `f`'s values from their
+    /// says; `a ^ b` for an `X` of `!(a == b)`, nonzero exactly when `X`
+    /// holds, #769) into the condition register, reading `f`'s values from their
     /// variables' homes; empty when [`ProcCode::direct_cond`] branches
     /// directly on a resident variable register (#692).
     fn cond_code(&mut self, f: &Fork, plan: &Plan) -> Result<Vec<Op>, Error> {
@@ -165,7 +166,15 @@ impl<'a> ProcCode<'a> {
         let layout = self.layout;
         self.select(&reg, |s| {
             s.names(layout, None, &x);
-            s.xor_into(V::Cond, &x)
+            // `!(a == b)` (no zero side) branches on `a ^ b`, its parts in
+            // turn, never one `Xor` node (no `CSWAP` on a condition, #769)
+            match crate::select::match_branch_ne(&x) {
+                Some((a, b)) => {
+                    s.xor_into(V::Cond, a);
+                    s.xor_into(V::Cond, b);
+                }
+                None => s.xor_into(V::Cond, &x),
+            }
         })
     }
 

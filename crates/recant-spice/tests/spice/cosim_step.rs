@@ -206,7 +206,8 @@ fn cosim_step_report() {
 fn cosim_step_coupled_decks_are_periodic() {
     use recant_spice::bank::{Cx, Load};
     use recant_spice::bank_cosim::{Drive, Split};
-    use recant_spice::bank_cosim_jobs::{Banked, block_body, coupled_deck};
+    use recant_spice::bank_cosim_coupled::{Banked, coupled_deck};
+    use recant_spice::bank_cosim_jobs::block_body;
     use recant_spice::bank_cosim_run::{COSIM_WAVES, design};
     use recant_spice::bank_trace::Stage;
     use recant_spice::devices::{Device, Pair};
@@ -259,7 +260,7 @@ fn cosim_step_coupled_decks_are_periodic() {
 fn cosim_steps_moves_the_store_key_and_scales_the_memory_estimate() {
     use recant_spice::bank_card_key::{sample_card, sample_tools};
     use recant_spice::bank_cosim::STEPS;
-    use recant_spice::bank_cosim_jobs::{cosim_meta, cosim_tmax, trapped_peak};
+    use recant_spice::bank_cosim_coupled::{cosim_meta, cosim_tmax, trapped_peak};
     use recant_spice::vdd_flavor::Cond;
 
     let dir = std::env::temp_dir().join("recant-cosim-step-test");

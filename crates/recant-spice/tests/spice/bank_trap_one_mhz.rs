@@ -374,7 +374,7 @@ fn directional_trim_and_one_mhz_switched_cap_sweeps() {
     ] {
         let e = &envs[ei];
         let (vdd, tau) = (e.trapped.pick.vdd, e.ctx.stage.tau);
-        let ideal_mod = |r: &recant_spice::bank_cosim_jobs::Banked| {
+        let ideal_mod = |r: &recant_spice::bank_cosim_coupled::Banked| {
             let v = EVENS.map(|k| {
                 be::voltage(
                     be::rail_y(&e.trapped, &r.split, tau, &[], k),

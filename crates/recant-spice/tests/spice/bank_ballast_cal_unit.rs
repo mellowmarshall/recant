@@ -14,7 +14,7 @@ use recant_spice::bank_ballast_cal::{self as cal, BallastCal};
 use recant_spice::bank_ballast_deck::{self as bbd};
 use recant_spice::bank_card_key::sample_card;
 use recant_spice::bank_cosim::{Pattern, theta, timing};
-use recant_spice::bank_cosim_jobs::{Banked, coupled_deck};
+use recant_spice::bank_cosim_coupled::{Banked, coupled_deck};
 use recant_spice::bank_even::{self as be, EVENS};
 use recant_spice::bank_slow_block_seg::{self as seg, SEGMENT};
 use recant_spice::bank_trace::Stage;

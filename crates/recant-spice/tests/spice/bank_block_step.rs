@@ -420,7 +420,8 @@ fn i1_count(time: &[f64], w0: f64, w1: f64) -> usize {
 #[test]
 fn goal5_block_and_coupled_step_decks_are_periodic() {
     use recant_spice::bank_cosim::{Drive, Split};
-    use recant_spice::bank_cosim_jobs::{Banked, block_body, block_chain, coupled_deck};
+    use recant_spice::bank_cosim_coupled::{Banked, coupled_deck};
+    use recant_spice::bank_cosim_jobs::{block_body, block_chain};
     use recant_spice::bank_cosim_run::{BLOCK_WAVES, COSIM_WAVES, design};
     use recant_spice::bank_steady::not_periodic;
     use recant_spice::bank_trace::Stage;

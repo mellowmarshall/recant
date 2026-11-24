@@ -3,7 +3,7 @@
 //! [`crate::bank_phases::measure`] runs `waves + 1` cycles and takes
 //! cycles `1 … waves` ([`crate::bank_cosim::cosim_cycles`]), so its window
 //! ends with the run. The coupled deck is the block deck with every rail
-//! banked ([`crate::bank_cosim_jobs::coupled_deck`]): the sustainers are
+//! banked ([`crate::bank_cosim_coupled::coupled_deck`]): the sustainers are
 //! sine and DC current sources, periodic by construction; the PWL sources
 //! left are the chain's helper clamps, driven inputs and extra sources.
 //! [`crate::bank_phases::measure_window`] with `after = 1` measures the
@@ -160,7 +160,8 @@ mod tests {
     use super::*;
     use crate::bank::{C_REF, Cx, Load};
     use crate::bank_cosim::{self as bc, Drive, Pattern, Split};
-    use crate::bank_cosim_jobs::{Banked, block_body, coupled_deck};
+    use crate::bank_cosim_coupled::{Banked, coupled_deck};
+    use crate::bank_cosim_jobs::block_body;
     use crate::bank_cosim_run::{COSIM_WAVES, design};
     use crate::bank_trace::Stage;
     use crate::clocks::{Shape, TICKS};

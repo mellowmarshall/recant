@@ -51,7 +51,7 @@
 
 use crate::bank::Design;
 use crate::bank_ballast_cal::BallastCal;
-use crate::bank_cosim_jobs::Banked;
+use crate::bank_cosim_coupled::Banked;
 use crate::bank_even::{self as be, EVENS};
 use crate::bank_lock_ballast::Ballast;
 use crate::bank_trace::{End, Stage, loads};

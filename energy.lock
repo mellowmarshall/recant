@@ -65,7 +65,7 @@ crates/recant-lift-suite/src/lib.rs@suite::bits::shuffle main 9 0 25 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::bits::unshuffle main 9 0 25 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::checksum::adler32_byte main 11 0 28 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::checksum::crc32c_byte main 35 0 35 0 0 1
-crates/recant-lift-suite/src/lib.rs@suite::checksum::crc32c_word main 451 0 323 0 0 257
+crates/recant-lift-suite/src/lib.rs@suite::checksum::crc32c_word main 51539607557 0 25769803781 0 0 17179869185 contract 389 0 197 0 0 129
 crates/recant-lift-suite/src/lib.rs@suite::checksum::fletcher16_byte main 9 0 18 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::abs_diff main 7 0 18 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::compare::add_carries main 3 0 11 0 0 1

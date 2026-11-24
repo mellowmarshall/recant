@@ -55,6 +55,7 @@ mod lift_div_effect;
 mod lift_div_sweep;
 mod lift_euclid;
 mod lift_funnel;
+mod lift_loop_crc;
 mod lift_loops;
 mod lift_loops_cases;
 mod lift_mem_opt;

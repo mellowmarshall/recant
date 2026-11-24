@@ -8,10 +8,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "crc32_checksum_rv32im_at_cap_43_runs_like_native_and_refuses_near_misses",
         &[
-            (Emu, 190_000),
-            (Interp, 16_000),
-            (Compile, 47_000),
-            (Lift, 3_400),
+            (Emu, 62_000),
+            (Interp, 23_000),
+            (Compile, 440),
+            (Lift, 83),
             (LiftIr, 24_000),
             (SmtIr, 24_000),
         ],

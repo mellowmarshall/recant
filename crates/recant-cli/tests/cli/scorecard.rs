@@ -140,9 +140,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
-    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 36,980 PISA-T
-    // steps (41,438 before #741's resident count drops its 1/8 bar, 38,366
-    // before #743 lays out and weighs its one-iteration marks as run once);
+    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 13,500 PISA-T
+    // steps, 208 of them memory, since #749 lifts its loop in place (36,980
+    // and 15,788 unrolled; 41,438 before #741's resident count drops its 1/8
+    // bar, 38,366 before #743 lays out and weighs its one-iteration marks as
+    // run once);
     // `sha256::compress` lifts whole (#722) and runs on the 1 + 2 padded
     // blocks of Baseline A's two messages, 3 x 2,489 R-MIR and 3 x 14,661
     // PISA-T steps (#726; 3 x 18,660 before #731's resident count, 3 x
@@ -150,7 +152,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(
-        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 3352 (1412/1410/104/426/0) | 36980 (9852/9850/15788/1490/0) | 0 |"),
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 5020 (2298/2296/208/218/0) | 13500 (5230/5228/208/2834/0) | 0 |"),
         "{md}"
     );
     assert!(
@@ -203,7 +205,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(json.contains("\"profitability\":null"), "{json}");
     assert!(json.contains("\"whole_baseline_check\":{"), "{json}");
     assert!(
-        json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":3352,"),
+        json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":5020,"),
         "{json}"
     );
     assert!(

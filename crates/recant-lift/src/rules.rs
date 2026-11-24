@@ -247,6 +247,35 @@ pub fn of(inst: &Inst) -> Option<&'static Rule> {
     rule(name(&inst.op))
 }
 
+/// The low 31 bits of a reflected-CRC polynomial `K` (bit 31 set): the
+/// constant [`crc_step`] adds under its control bit (#749).
+pub const CRC_LOW: u32 = 0x7fff_ffff;
+
+/// The statements of a reflected-CRC bit step in place (#749,
+/// `crate::inplace`'s `crc`): `x' = (x >> 1) ^ (c ? K : 0)` with
+/// `c = (x & 1) ^ d` and bit 31 of `K` set, on state variable `x` and a
+/// clean temporary `t` (0 before, 0 after):
+/// `[x ^= d;] x rotr= 1; t ^= x >> 31; x ^= (0 - t) & k; t ^= x >> 31`,
+/// `k` the polynomial's low 31 bits ([`CRC_LOW`]) as a literal or as the
+/// variable that holds it. The rotation leaves `c` in bit 31, which the
+/// update does not change, so `t` reads `c` twice. recant-smt's
+/// `lift_loop_crc` matches its instances and proves this template on its
+/// own operands.
+pub fn crc_step(x: &str, t: &str, d: Option<Expr>, k: Expr) -> Vec<Stmt> {
+    let top = || ops::shift(ShiftOp::Right, ops::var(x), 31);
+    let mask = ops::bin(
+        BinOp::And,
+        ops::bin(BinOp::Sub, ops::lit(0), ops::var(t)),
+        k,
+    );
+    let mut out: Vec<Stmt> = d.map(|d| update(UpdateOp::Xor, x, d)).into_iter().collect();
+    out.push(update(UpdateOp::Rotr, x, ops::lit(1)));
+    out.push(update(UpdateOp::Xor, t, top()));
+    out.push(update(UpdateOp::Xor, x, mask));
+    out.push(update(UpdateOp::Xor, t, top()));
+    out
+}
+
 /// The statement of rule `load`: `v ^= m[e]` (MXOR) at [`crate::store::bounded_address`]
 /// for `(base, len)` (`len == 0` when unmasked, as for a slice).
 pub fn load(v: &str, (base, len): (u32, u32), x: Expr) -> Stmt {

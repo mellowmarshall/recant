@@ -33,8 +33,13 @@
 //! value `and x, 7` that the loop does not change: at most 7 passes, when
 //! the path's facts give that the value is not 0.
 //!
+//! **The rule: a loop over a slice** (#749, `trips/slice.rs`): a counter
+//! from 0 by 1 whose next value is compared (`icmp eq`) with a read-only
+//! slice's length parameter: at most the slice's capacity, when the path's
+//! facts give that the length is not 0.
+//!
 //! **Only these forms state a count**, because they are the forms real
-//! loops have (`chacha20::rounds`, `gcd`, `ops_loops`), and so the only ones a test and
+//! loops have (`chacha20::rounds`, `gcd`, `ops_loops`, `crc32::checksum`), and so the only ones a test and
 //! a mutant check. Every other form waits for a real loop, and the rule
 //! refuses it by name, with each part of the exit that is not the form:
 //! `the exit's form is not one a lifted loop has yet: …` (an order
@@ -58,6 +63,7 @@ use crate::relation::Header;
 mod bits;
 mod odd;
 mod rem;
+mod slice;
 mod whole;
 
 /// The most passes the rule runs a counter for.
@@ -133,6 +139,18 @@ pub enum Form {
         /// when the path gives `x` not 0 and below 8 (`rem`'s way 2), or
         /// `None` when it gives the bound not 0 itself (way 1).
         below: Option<u64>,
+    },
+    /// A counter from 0 by 1 to a read-only slice's length that is not 0
+    /// (`slice`, #749): at most the slice's capacity.
+    SliceLen {
+        /// The counter phi.
+        phi: String,
+        /// The slice's length parameter its next value is compared with.
+        len: String,
+        /// The slice's capacity: `len <= cap`.
+        cap: u32,
+        /// Why the length is not 0, in words.
+        nonzero: String,
     },
 }
 
@@ -334,7 +352,9 @@ fn counter(
             (Operand::Local(x), Operand::Local(y)) => {
                 let k = counters.iter().find(|k| *x == k.next);
                 match k.filter(|_| form.is_empty()) {
-                    Some(k) => match rem::count(f, blk, facts, k, y) {
+                    Some(k) => match slice::count(f, facts, k, y)
+                        .unwrap_or_else(|| rem::count(f, blk, facts, k, y))
+                    {
                         Ok(found) => bound = Some(found),
                         Err(e) => no.push(format!(
                             "it compares `%{x}` with `%{y}`, no constant, and no remainder bound: {e}"

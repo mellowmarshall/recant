@@ -14,7 +14,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Compile, 420_000),
             (Lift, 5_200),
-            (Core, 20_000_000),
+            (Core, 13_000_000),
             (LiftIr, 490_000),
         ],
     ),
@@ -69,9 +69,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos",
         &[
-            (Emu, 290_000),
+            (Emu, 190_000),
             (Interp, 36_000),
-            (Compile, 510_000),
+            (Compile, 280_000),
             (Lift, 27_000),
             (LiftIr, 20_000_000),
             (Child, 4),

@@ -22,6 +22,14 @@
 //! that the pass that leaves is the pass after which `k` is the count
 //! (`len`, or `trips`): entry, step and exit implications, as
 //! [`crate::lift_load_loop::lemma`] does for the slice load's bound.
+//!
+//! **The countdown** ([`down_lemma`], #787). A slice loop in the countdown
+//! form ([`crate::lift_loop_down`]) has no `k`: `rem` is `len` on entry
+//! and 1 less each pass while the phi steps by 1. The lemma proves on free
+//! words that `rem = len - i` at a top stays true by the back edge, and
+//! that the exit test `rem - 1 == 0` is exactly the branch's `i + 1 ==
+//! len`: so the loop leaves when LLVM does, with `i`'s ancilla (`%n`) the
+//! length and `rem` 0.
 
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::llvm_ir::{Arg as LArg, Func, Kind, Term};
@@ -171,6 +179,36 @@ pub fn slice_lemma(step: u32) -> Result<Certificate, String> {
         &format!("slice length, step {step}"),
         vec![i, k, len],
     ))
+}
+
+/// The countdown's lemma (module doc), `rem` stepping down by `step` (1;
+/// a test gives near misses).
+pub fn down_lemma(step: u32) -> Result<Certificate, String> {
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt lift-rule lemma: countdown loop exit, slice length, step {step}\nclaim: a countdown from the length that a slice counter's pass takes 1 from stays the length less the counter, and is 0 after a pass exactly when the counter's next value is the length"
+    ));
+    let i = s.declare("i", Sort::Bv(32));
+    let rem = s.declare("rem", Sort::Bv(32));
+    let len = s.declare("len", Sort::Bv(32));
+    let premises = s.clone();
+    let zero = lit(32, 0);
+    // (on entry `rem = len - 0` by `rem ^= len` and `i == 0`: no premise)
+    let less = |a: &str, b: &str| app("bvsub", &[a, b]);
+    let n = app("bvadd", &[&i, &lit(32, 1)]);
+    let next = less(&rem, &lit(32, u64::from(step)));
+    let at = eq(&rem, &less(&len, &i));
+    let kept = app("=>", &[&at, &eq(&next, &less(&len, &n))]);
+    let exit = app("=>", &[&at, &eq(&eq(&next, &zero), &eq(&n, &len))]);
+    s.assert_named("exit_fails", &not(&and(&[kept, exit])));
+    Ok(Certificate {
+        claim: Claim::LiftRule,
+        name: format!("lift-rule countdown loop exit, slice length, step {step}"),
+        query: two_checks(&premises, &s),
+        inputs: vec![i, rem, len],
+        lemmas: Vec::new(),
+        refine: None,
+    })
 }
 
 /// The counter form's lemma: `i` is `start + k` and `k <u trips` at each

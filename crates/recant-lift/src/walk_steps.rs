@@ -18,6 +18,7 @@ impl Walk<'_> {
             block: head,
             iteration: Some(j),
             counter: k.clone(),
+            left: None,
             path: self.path.clone(),
         });
         self.path.lost(&k);

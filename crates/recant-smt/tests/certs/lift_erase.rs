@@ -115,12 +115,13 @@ fn both_crc_loops_are_erased_and_pass_the_structural_check() {
         let exits: Vec<&str> = found
             .lemmas
             .iter()
-            .filter(|c| c.name.starts_with("lift-rule erase loop exit"))
+            .filter(|c| c.name.contains(" loop exit, "))
             .map(|c| c.name.as_str())
             .collect();
         let want = match at == WORD {
             true => "lift-rule erase loop exit, counter from 0 to 32, 32 passes",
-            false => "lift-rule erase loop exit, slice length, step 1",
+            // the countdown form (#787): its own exit lemma
+            false => "lift-rule countdown loop exit, slice length, step 1",
         };
         assert_eq!(exits, [want], "{at}");
     }

@@ -7,9 +7,10 @@
 //! and leaves no garbage; run backward it maps `(x, f(x), 0)` back to
 //! `(x, 0, 0)`. A function of one counted in-place loop may end with a
 //! closed-form erase in place of `inv(C)` (`crate::erase`, #762): the same
-//! contract, a shorter program. A bijection made of updates in place is lifted as `C`
-//! alone instead, `x → f(x)` (`crate::consume`, the one statement of the
-//! choice).
+//! contract, a shorter program; its slice loop then counts down
+//! (`crate::inplace`, #787). A bijection made of updates in place is
+//! lifted as `C` alone instead, `x → f(x)` (`crate::consume`, the one
+//! statement of the choice).
 
 use crate::cfg::Cfg;
 use crate::consume::Contract;
@@ -271,14 +272,19 @@ fn lift_as(
         // limit lifts nothing
         let insts = sized(&g, &f.name)?;
         recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
-        let (e, at) = match build(&pos, &g, plan.clone(), most, false) {
-            Ok((l, false)) => return Ok(l),
+        let walk = |preserve: bool, down: Option<(String, String)>| {
+            build(&pos, &g, plan.clone(), most, (preserve, down))
+        };
+        let (e, at) = match walk(false, None) {
+            // (erased here when the first walk changed no input:
+            // `crc32::checksum`'s slice loop then counts down)
+            Ok((l, false)) => return Ok(countdown(l, insts, |d| walk(false, Some(d)))),
             // the walk again with the inputs kept (`crate::erase`), charged
             // once more; any failure keeps the first walk's `inv(C)`
             Ok((l, true)) => {
                 recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
-                return Ok(match build(&pos, &g, plan.clone(), most, true) {
-                    Ok((kept, _)) if kept.erased => kept,
+                return Ok(match walk(true, None) {
+                    Ok((kept, _)) if kept.erased => countdown(kept, insts, |d| walk(true, Some(d))),
                     _ => l,
                 });
             }
@@ -325,6 +331,28 @@ fn lift_as(
     }
 }
 
+/// `l` in the countdown form (#787, `crate::inplace`) when it is an erased
+/// slice loop: the walk again by `walk` with the loop's counter phi and
+/// length, charged once more; any failure keeps `l`.
+fn countdown<E>(
+    l: Lifted,
+    insts: usize,
+    walk: impl FnOnce((String, String)) -> Result<(Lifted, bool), E>,
+) -> Lifted {
+    let form = l.trips.first().and_then(|t| t.passes.as_ref().ok());
+    let Some(crate::trips::Form::SliceLen { phi, len, .. }) = form.map(|c| &c.form) else {
+        return l;
+    };
+    if !l.erased {
+        return l;
+    }
+    recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
+    match walk((phi.clone(), len.clone())) {
+        Ok((down, _)) if down.erased => down,
+        _ => l,
+    }
+}
+
 /// The instructions of the unrolled function `g` (phis and terminators
 /// counted), or its refusal past [`MAX_UNROLLED`].
 fn sized(g: &Function, func: &str) -> Result<usize, Error> {
@@ -345,15 +373,16 @@ fn sized(g: &Function, func: &str) -> Result<usize, Error> {
 }
 
 /// Lift `f`, whose loops in `unrolled` are unrolled already, keeping the
-/// inputs when `preserve` (`crate::erase`); whether a walk with the inputs
-/// kept may erase it, or on a failure the loop block whose in-place lift
-/// failed, if one did.
+/// inputs when `preserve` (`crate::erase`) and emitting the slice loop of
+/// `down` (its counter phi and length) in the countdown form
+/// (`crate::inplace`); whether a walk with the inputs kept may erase it,
+/// or on a failure the loop block whose in-place lift failed, if one did.
 fn build(
     pos: &Positions,
     f: &Function,
     unrolled: Vec<Unrolled>,
     most: Contract,
-    preserve: bool,
+    (preserve, down): (bool, Option<(String, String)>),
 ) -> Result<(Lifted, bool), (Error, Option<usize>)> {
     let cfg = Cfg::new(f).map_err(|e| (e, None))?;
     let inputs: Vec<String> = f
@@ -365,6 +394,7 @@ fn build(
     let mut w = Walk::new(f, cfg, &inputs);
     w.at = pos;
     w.preserve_inputs = preserve;
+    w.down = down;
     w.iterations = unrolled
         .iter()
         .flat_map(|u| {

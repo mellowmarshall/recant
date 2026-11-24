@@ -27,6 +27,14 @@
 //! right after it (#777): the header states it `Holds::Const(k)`, and the
 //! path loses it after the loop. A byte loaded only for one byte chain
 //! goes straight into the chain's state variable (`crc_byte`).
+//!
+//! An erased slice loop takes the countdown form (#787): `rem ^= len` right
+//! before the loop (and before `kp ^= k`), then `from i == 0 do rem -= 1;
+//! U loop skip until rem == 0`, `i` the counter phi's ancilla (0 on entry,
+//! the passes done by the back edge). At the top `rem` is `len - i`
+//! (`Holds::Left`), so the exit is a test of zero and `rem` leaves the loop
+//! 0. The lifter walks again in this form only once a closed-form erase
+//! holds for the loop (`crate::embed`).
 
 use crate::cfg::Use;
 use crate::error::Error;
@@ -102,11 +110,23 @@ impl Walk<'_> {
         let f = self.f;
         let blk = &f.blocks[b];
         // a counter of its own for each loop emitted (a block emitted in
-        // two arms is two loops), so the counter names the loop
-        let k = self.aux_for(
-            &format!("k.{}.{}", blk.label, self.loops.len()),
-            Role::Counter,
-        );
+        // two arms is two loops), so the counter names the loop; or, in
+        // the countdown form, `rem` and the counter phi's ancilla `i`
+        let down = self
+            .down
+            .clone()
+            .filter(|(phi, _)| self.var_of.contains_key(phi));
+        let k = match &down {
+            Some(_) => self.aux_for(
+                &format!("rem.{}.{}", blk.label, self.loops.len()),
+                Role::Down,
+            ),
+            None => self.aux_for(
+                &format!("k.{}.{}", blk.label, self.loops.len()),
+                Role::Counter,
+            ),
+        };
+        let down = down.map(|(phi, len)| (self.var_of[&phi].clone(), len));
         // the body's clean temporaries (`temps`); `kp` is set before the
         // loop, so its top states `Holds::Const(k)` for it
         let mut temps = temps::Temps::default();
@@ -117,7 +137,8 @@ impl Walk<'_> {
         self.tops.push(Top {
             block: blk.label.clone(),
             iteration: None,
-            counter: k.clone(),
+            counter: down.as_ref().map_or(&k, |(i, _)| i).clone(),
+            left: down.as_ref().map(|(_, len)| (k.clone(), len.clone())),
             path: self.path.clone(),
         });
         let mut ctx = LoopCtx {
@@ -138,7 +159,10 @@ impl Walk<'_> {
             ctx.cur.insert(x.clone(), p.name.clone());
             ctx.loc.insert(p.name.clone(), Loc::Version(x));
         }
-        let mut body = vec![update(UpdateOp::Add, &k, ops::lit(1))];
+        let mut body = vec![match &down {
+            Some(_) => update(UpdateOp::Sub, &k, ops::lit(1)),
+            None => update(UpdateOp::Add, &k, ops::lit(1)),
+        }];
         // the guarded rotations, run after the exit test (the loop's `r`)
         let mut back = Vec::new();
         let mut frozen: Vec<String> = Vec::new();
@@ -252,13 +276,25 @@ impl Walk<'_> {
             (true, false) => (ops::not(cond), e),
             _ => return Err(self.refuse(format!("loop `%{}` has no exit", blk.label))),
         };
+        let mut out: Vec<Stmt> = Vec::new();
+        let (a, until) = match &down {
+            // `i` is 0 on entry and the passes done by the back edge, and
+            // the loop leaves when `rem = len - (i + 1)` is 0
+            Some((i, len)) if exit == t => {
+                let len = self.read(&Operand::Local(len.clone()), None)?.e;
+                out.push(update(UpdateOp::Xor, &k, len));
+                (ops::var(i), ops::bin(BinOp::Eq, ops::var(&k), ops::lit(0)))
+            }
+            Some(_) => return Err(self.refuse(format!("loop `%{}` leaves on false", blk.label))),
+            None => (ops::var(&k), until),
+        };
         let s = stmt(StmtKind::Loop {
-            a: ops::bin(BinOp::Eq, ops::var(&k), ops::lit(0)),
+            a: ops::bin(BinOp::Eq, a, ops::lit(0)),
             b: body,
             r: back,
             c: until,
         });
-        let mut out: Vec<Stmt> = pre.into_iter().collect();
+        out.extend(pre);
         out.push(self.at.place(s, blk.term_line));
         // after the loop: `kp` given back its 0 (written, so a later top
         // states it `Any`), each state variable holds the loop's last

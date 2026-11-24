@@ -67,6 +67,7 @@ mod lift_euclid;
 mod lift_funnel;
 mod lift_loop_crc;
 mod lift_loop_crc_byte;
+mod lift_loop_down;
 mod lift_loops;
 mod lift_loops_cases;
 mod lift_mem_opt;

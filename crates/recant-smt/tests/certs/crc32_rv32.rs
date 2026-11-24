@@ -6,9 +6,11 @@
 //! misses (a loop bound read past the capacity, an off-by-one stated
 //! capacity). Since #749 its loop lifts in place (reflected-CRC steps and
 //! a read-only slice load bracket, `recant_lift::inplace`), with no
-//! unrolling, and states at most 43 passes (`Form::SliceLen`). Tier 3
+//! unrolling, and states at most 43 passes (`Form::SliceLen`); since #787
+//! it counts down (`rem = len - i`, `recant_smt::lift_loop_down`). Tier 3
 //! proves `lift-mem`, `lift-sim` and every `lift-struct` lemma (the
-//! reflected-CRC byte step, #765, and the slice loop's load bound) at cap 43 with Z3,
+//! reflected-CRC byte step, #765, the slice loop's load bound and the
+//! countdown's exit, #787) at cap 43 with Z3,
 //! proves `lift-trips` at 43 passes and refutes 42, refuses
 //! (`lift-struct`) and refutes (`lift-sim`) a loop exit past the capacity,
 //! and refuses (`lift-struct`) and refutes (`lift-sim`) a wrong final xor.
@@ -242,6 +244,7 @@ fn crc32_checksum_rv32im_at_cap_43_is_certified_and_a_wrong_final_xor_refuted() 
     }
     let named = |p: &str| certs.iter().filter(|(n, _)| n.starts_with(p)).count();
     assert_eq!(named("lift-rule slice load loop bound"), 1);
+    assert_eq!(named("lift-rule countdown loop exit, slice length"), 1);
     assert_eq!(
         named("lift-rule reflected-CRC byte step"),
         1,
@@ -283,8 +286,9 @@ fn crc32_checksum_rv32im_at_cap_43_is_certified_and_a_wrong_final_xor_refuted() 
     // 43-byte slice (still inside its 64 padded slots). The lifter refuses
     // to lift it in place (its exit is no slice-length counter) and unrolls
     // it instead, where Z3 refutes the slice load bound lemma; against an
-    // in-place lift, `lift-struct` refuses the load by name ("no counter of
-    // a slice loop") and Z3 refutes `lift-sim`.
+    // in-place lift (the countdown form, #787), `lift-struct` refuses the
+    // countdown by name ("no counter of a slice loop") and Z3 refutes
+    // `lift-sim`.
     let past = past_capacity_ir(ir);
     let s = sym(ir);
     let pf = llvm_ir::read_with(&past, &s, &[("data.0", CAP)]).expect("checker reads");

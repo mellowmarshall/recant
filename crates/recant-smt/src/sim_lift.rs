@@ -69,7 +69,7 @@ use crate::sim_lift_bound::Bound;
 use crate::sim_lift_erase::{ERASE_CLAIM, count_facts, end_words};
 use crate::sim_lift_even::{EVEN_CLAIM, evens};
 use crate::sim_lift_mem::{Data, LOADS_CLAIM, STORES_CLAIM};
-use crate::sim_lift_relation::{CONST_CLAIM, facts, has_const, related, word32};
+use crate::sim_lift_relation::{CONST_CLAIM, facts, has_const, lefts, related, word32};
 use crate::sim_lift_slice::{SLICE_CLAIM, slice, top_facts};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or, zext};
 use recant_lift::relation::{Header, Holds};
@@ -164,17 +164,7 @@ pub fn lift_with(
         div,
     };
     for h in &l.headers {
-        let counts: Vec<usize> = (0..h.holds.len())
-            .filter(|i| h.holds[*i] == Holds::Count)
-            .collect();
-        if counts != [h.counter] {
-            return Err(refused(format!(
-                "the relation at %{} gives its counter (variable {}) as {:?}, `Count` at {counts:?}",
-                h.block,
-                h.counter,
-                h.holds.get(h.counter)
-            )));
-        }
+        crate::sim_lift_relation::counted(h).map_err(refused)?;
         let top = top(&halves.compute, h).ok_or_else(|| {
             refused(format!(
                 "no loop top in the compute half counts with variable {}",
@@ -416,7 +406,7 @@ impl Query<'_> {
                     .holds
                     .iter()
                     .filter_map(|x| match x {
-                        Holds::Value(n) => Some(n),
+                        Holds::Value(n) | Holds::Left(n) => Some(n),
                         _ => None,
                     })
                     .chain(h.facts.iter().map(|(n, _)| n))
@@ -454,8 +444,11 @@ impl Query<'_> {
                         // the counter holds the iterations done
                         Holds::Count => n.clone(),
                         Holds::Any => self.declare(s, format!("{tag}w{i}"), Sort::Bv(32)),
+                        // its countdown, once the counter's word is known
+                        Holds::Left(_) => String::new(),
                     });
                 }
+                lefts(h, &mut words, &env);
                 // entered by the loop's entry, no iteration is done; by its
                 // back edge, at least one
                 let zero = eq(&n, &lit(32, 0));

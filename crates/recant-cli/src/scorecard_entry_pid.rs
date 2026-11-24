@@ -157,13 +157,15 @@ pub(crate) fn profile_pid(pc: &PidClosedLoop, call: &mut Call<'_>) -> Result<Tot
         let mut store = vec![half(r), half(y)];
         store.extend(mem);
         let an = call.run(store, &what)?;
-        let state = |l: &Level| -> Option<(i16, [u32; 16])> {
+        let state = |l: &Level| -> Option<(u32, [u32; 16])> {
             let ws = outcome_words(&l.outcome)?;
-            let u = *ws.get(u_at)? as u16 as i16;
-            Some((u, ws.get(mem_at..mem_at + 16)?.try_into().ok()?))
+            Some((
+                *ws.get(u_at)?,
+                ws.get(mem_at..mem_at + 16)?.try_into().ok()?,
+            ))
         };
         let (rmir, pisa) = (state(&an.profile.rmir), state(&an.profile.pisa));
-        let (u, next) = match (rmir, pisa) {
+        let (u_word, next) = match (rmir, pisa) {
             (Some(a), Some(b)) if a == b => a,
             _ => {
                 return Err(format!(
@@ -171,9 +173,10 @@ pub(crate) fn profile_pid(pc: &PidClosedLoop, call: &mut Call<'_>) -> Result<Tot
                 ));
             }
         };
-        if u != want {
+        let u = u_word as u16 as i16;
+        if u_word != half(want) {
             return Err(format!(
-                "whole entry `{name}` {what}: u = {u}, not the native {want}"
+                "whole entry `{name}` {what}: u = {u} ({u_word:#x}), not the native {want}"
             ));
         }
         if let Some(&s) = READ_ONLY.iter().find(|&&s| next[s] != mem[s]) {
@@ -216,6 +219,8 @@ mod tests {
             "pub const PID_SETPOINTS: [(usize, i16); 2] = [(0, 16_384), (16, -8_192)];",
             "pub const PID_PLANT_SHIFT: u32 = 3;",
             "pub const PID_SAMPLES: usize = 32;",
+            ".find(|&&(from, _)| n >= from)",
+            ".map_or(0, |&(_, r)| r)",
             "let u = c.step(black_box(setpoint(n)), y);",
             "let step = (i32::from(u) - i32::from(y)) >> PID_PLANT_SHIFT;",
             "y = (i32::from(y) + step) as i16;",

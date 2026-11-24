@@ -307,6 +307,9 @@ impl<'a> LiftedSession<'a> {
     /// Analyze one run from the start store `store`.
     fn run_from(&mut self, store: &[u32], o: &RunOpts) -> Result<(Analysis, Exit), Exit> {
         let a = &mut self.analyzer;
+        a.rmir = Attribution::default();
+        a.pisa = Attribution::default();
+        a.chain.clear();
         let lift = Some(self.func);
         let (profile, exit) = watched_input(
             self.file,

@@ -131,6 +131,9 @@ pub(crate) struct Segment<'a> {
     /// Backward, the path ends' stops where their cases do not cover
     /// every machine ([`crate::backend_flow_back`], #444).
     pub(crate) back_stops: &'a crate::sim_backend::BackStops,
+    /// The parked stops of the pairs on a home register, forward by path
+    /// start and backward by path end ([`crate::backend_flow_park`]).
+    pub(crate) parks: &'a crate::backend_flow_park::Parks,
     pub(crate) ends: &'a BTreeMap<u32, (u32, &'a Span)>,
     /// The updates its spans defined, so that the backward run of the
     /// segment ([`crate::sim_back`]) folds them back.
@@ -218,7 +221,7 @@ impl Hook for Segment<'_> {
                 return Ok(At::Replace(r));
             }
             if let Some(j) = self.jumps.get(&m.pc) {
-                match jumped(m, j) {
+                match jumped(m, j, self.parks.fwd.get(&m.pc)) {
                     Some(r) => return Ok(At::Replace(r)),
                     None if m.br == 0 => self.paths_run += 1,
                     None => {}

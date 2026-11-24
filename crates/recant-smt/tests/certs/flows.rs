@@ -870,7 +870,8 @@ fn spilled_leaf_and_uncall_main_simulation_certificates_prove() {
 }
 
 /// Structural check positives and near-miss refusals for #692 (out-of-line
-/// `if` arms and direct resident-variable branches in words-only modules).
+/// `if` arms and direct resident-variable branches; in memory modules too,
+/// #784).
 #[test]
 fn direct_resident_branches_and_out_of_line_if_checks_and_refusals() {
     use recant_backend::{At, compile_mem};
@@ -930,8 +931,9 @@ fn direct_resident_branches_and_out_of_line_if_checks_and_refusals() {
         "unexpected wrong-reg refusal: {err}"
     );
 
-    // 3. Negative: memory-backed program with `cond-jump` patched to `r1` ->
-    // refused by `backend_flow::place`.
+    // 3. Memory-backed program: branches directly on resident `r1` (#784)
+    // and passes; patched to test another resident variable (`r2`) ->
+    // refused by `backend_flow::follow`.
     let (mem_m, mem_p) = compile_src(
         "x y\nprocedure main\n  if x then y <=> m[0] else y += 1 fi x\n",
         1,
@@ -943,21 +945,22 @@ fn direct_resident_branches_and_out_of_line_if_checks_and_refusals() {
         .iter()
         .position(|f| f.inst.flow == "cond-jump")
         .expect("memory cond-jump");
-    mem_direct.flows[midx].inst.regs[0] = Reg::from_bits(1);
+    assert_eq!(mem_direct.flows[midx].inst.regs[0], Reg::from_bits(1));
+    mem_direct.flows[midx].inst.regs[0] = Reg::from_bits(2);
     let ms_pc = mem_direct.program.labels[&mem_direct.flows[midx].inst.labels[0]];
     let mw = &mut mem_direct.program.machine.prog[ms_pc as usize];
     *mw = encode(match decode(*mw) {
         Instr::Bnz { off, .. } => Instr::Bnz {
-            s: Reg::from_bits(1),
+            s: Reg::from_bits(2),
             off,
         },
         other => panic!("expected BNZ at {ms_pc}, got {other:?}"),
     });
     let err = check_ok(&mem_m, &mem_direct)
-        .expect_err("direct branch on resident reg in memory program must be refused");
+        .expect_err("wrong resident reg in memory program must be refused");
     assert!(
-        err.contains("c is r1, not r3"),
-        "unexpected memory-direct refusal: {err}"
+        err.contains("c is r2, not r1"),
+        "unexpected memory wrong-reg refusal: {err}"
     );
 
     // 4. Negative: spilled variable (`Home::Word`) with empty tail step ->

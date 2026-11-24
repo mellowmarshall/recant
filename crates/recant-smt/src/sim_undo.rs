@@ -95,13 +95,15 @@ impl Segment<'_> {
         if !m.calls.is_empty() {
             return None;
         }
-        if let Some(r) = crate::sim_jumps::undone(self.landings, pc, m) {
+        let park = self.parks.back.get(&(pc, m.br));
+        if let Some(r) = crate::sim_jumps::undone(self.landings, pc, m, park) {
             // cases that cover every machine need no words; else the case
             // no path ends with stops as its lemma says (#444)
             if crate::sim_jumps::covers(self.landings, pc, m) {
                 return Some(self.taken(r));
             }
-            let stop = crate::sim_jumps::stopped(self.back_stops, self.landings, pc, m);
+            let at = (pc, park.is_some());
+            let stop = crate::sim_jumps::stopped(self.back_stops, self.landings, at, m);
             return Some(match stop {
                 Some(s) => {
                     self.stopped += 1;

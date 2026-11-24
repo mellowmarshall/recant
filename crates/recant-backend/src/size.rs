@@ -152,7 +152,7 @@ impl Sizes {
             let none = Far::new();
             let mut slots = Vec::new();
             for (t, code) in &targets {
-                let graph = Graph::of(code);
+                let graph = Graph::of(code, stops);
                 let mut pc = ProcCode::counting(code, &graph, *t, zero, (&none, long::NONE));
                 let s: Result<Vec<u32>, Error> = (0..pc.order().len())
                     .map(|k| pc.block(k).map(|e| e.slots))

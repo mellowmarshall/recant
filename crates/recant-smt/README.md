@@ -5395,3 +5395,36 @@ the lifter's, besides its bytes, width, base, words and shadow.
   `lift-struct` and refuted by `lift-sim`, a widened one (`& 127`) is
   refused and keeps the guards, and a cleared `slice` flag is refused
   by `lift-mem`.
+
+## Direct branches in memory modules and their parked stops (#784)
+
+The backend now branches directly on a resident variable's register in
+memory modules too (#692 did it in words-only modules). That register
+holds the variable's own park flag, so it may be parked where the pair
+runs; the flow lemma with park flags (#386) takes `c` live.
+
+- **The parked stop lemma** (`backend_flow_park`, name suffix
+  ` parked stop`), for each pair whose `c` is not `Layout::cond`: from
+  any machine at a path's start with BR 0 (forward), or at its end
+  (backward), with a free flag on every register and `c`'s not live,
+  the run stops with `TPark` at the first word that names `c`, with the
+  stated BR, every register, flag and data word unchanged. Which word
+  is found by running the words with `c` parked; Z3 proves it on the
+  template's words at their real indices, once per canonical placement
+  (`c` renamed to `r1`) that some real pair on a home register has
+  (`backend_flow_park::lemmas`). A come-from stop reached by a
+  `BRA` is also the forward parked stop's machine: backward it is
+  undone to the path's start by that lemma and R-STEP, no new lemma.
+- **The hook** (`sim_jumps::jumped`, `undone`, `stopped`) splits a
+  start (or end) three ways on `c`'s flag: live and each case by the
+  flow lemma (and the backward stop lemma, #444), else the parked stop.
+  Pairs on `Layout::cond` see the live literal and do not change.
+- **Counted:** the memory programs' path fallbacks stay **0 and 0**
+  forward and backward (`PATHS_RUN`), and the backward form's
+  `ran(&memory)` stays `[0; 5]`.
+- **Checked** (`tests/certs/backend_flow_park.rs`, Z3): four parked
+  programs (a parked `if`, a backward join after `wake x`, a loop, an
+  inverted `if`) prove their whole-run (not the loop) and simulation
+  certificates; near misses of the lemma are refuted: no flag premise,
+  the stop one word on, and the wrong BR. A memory module whose pairs
+  are all on `Layout::cond` carries no parked stop lemma.

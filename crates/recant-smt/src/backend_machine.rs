@@ -106,7 +106,7 @@ pub fn burns(p: &Compiled) -> std::collections::BTreeSet<u32> {
 
 /// Is the PISA-T stop `t` of a run in direction `dir` the core stop
 /// `code`? `layout` defines the valid branch condition registers
-/// (`Layout::is_cond_reg`, #692).
+/// (`Layout::is_cond_reg`, #692, #784).
 pub fn matches(
     stubs: &[u32],
     layout: recant_backend::regs::Layout,
@@ -263,8 +263,8 @@ pub fn come_froms(p: &Compiled, join: &Join, dir: Dir) -> Result<Vec<u32>, Backe
     let checks = |at: u32| {
         let w = p.program.machine.prog.get(at as usize).copied();
         match (w.map(decode), dir) {
-            (Some(Instr::Cbnz { s, .. }), Dir::Forward) => p.is_cond_reg(s),
-            (Some(Instr::Bnz { s, .. }), Dir::Backward) => p.is_cond_reg(s),
+            (Some(Instr::Cbnz { s, .. }), Dir::Forward) => p.layout.is_cond_reg(s),
+            (Some(Instr::Bnz { s, .. }), Dir::Backward) => p.layout.is_cond_reg(s),
             _ => false,
         }
     };

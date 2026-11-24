@@ -90,7 +90,7 @@ impl Part {
     ) -> Result<Part, (Error, usize)> {
         let mut passes = Vec::new();
         let mut failed = 0;
-        let graph = Arc::new(Graph::of(&code));
+        let graph = Arc::new(Graph::of(&code, layout.stops()));
         far::fixpoint_by(
             |far| {
                 Pass::emit(&code, &graph, t, layout, far).map_err(|(e, k)| {
@@ -161,7 +161,7 @@ impl Part {
         if callees(code).ne(self.calls.iter().copied()) {
             return Err(Whole::Calls);
         }
-        let again = changed(&self.blocks, &code.blocks, &self.graph)?;
+        let again = changed(&self.blocks, &code.blocks, &self.graph, layout.stops())?;
         let first = match fit {
             Some(f) => f.first(code, (self.target, &self.graph), &again)?,
             None => None,
@@ -241,13 +241,15 @@ impl Part {
 /// the labels of its changed head or tail. A block shared with `old` is
 /// the same block at once (the same pointer). Where every block keeps its
 /// head's and tail's kind and labels, its fork conditions' layout
-/// predicates (`prefers_negate`; for a loop, `single_trip` and
-/// `is_nonzero_eq`) and its calls, the blocks' graph is
-/// `old`'s ([`Graph`]), so `graph` gives the positions and the other ends.
+/// predicates (`prefers_negate`; for a loop, `single_trip`,
+/// `is_nonzero_eq` and, with `stops`, `is_zero_eq`) and its calls, the
+/// blocks' graph is `old`'s ([`Graph`]), so `graph` gives the positions
+/// and the other ends.
 fn changed(
     old: &[Arc<Block>],
     new: &[Arc<Block>],
     graph: &Graph,
+    stops: bool,
 ) -> Result<BTreeSet<usize>, Whole> {
     let shape = |l: &Link| {
         let fork = match l {
@@ -260,6 +262,7 @@ fn changed(
                     crate::flow::order::prefers_negate(&f.cond),
                     looped && crate::regs::single_trip(&f.cond),
                     looped && crate::select::is_nonzero_eq(&f.cond),
+                    looped && stops && crate::select::is_zero_eq(&f.cond),
                 ))
             }
             _ => None,

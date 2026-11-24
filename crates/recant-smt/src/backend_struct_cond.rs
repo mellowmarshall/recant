@@ -2,7 +2,7 @@
 //! maps each block's head/tail fork to its `(Reg, negate, CondForm)` fact,
 //! handling dedicated condition-register steps (the condition itself or,
 //! for an equality, `a ^ b`, #769) and direct resident-variable branches
-//! in words-only modules (#692).
+//! (#692; in memory modules too, #784).
 
 use super::{Cache, Check, Effect, Span, by_position};
 use crate::backend_flow::{CondFact, CondForm};
@@ -59,8 +59,8 @@ fn direct_var(cond: &Expr) -> Option<(Value, bool)> {
     }
 }
 
-/// Resident register and polarity for an empty direct-variable condition step
-/// in a words-only layout (`layout.is_cond_reg(r)` requires `!layout.stops()`).
+/// Resident register and polarity for an empty direct-variable condition
+/// step (`layout.is_cond_reg(r)`; in memory modules too, #784).
 fn direct_cond(layout: Layout, f: &Fork) -> Option<(Reg, bool)> {
     let (v, neg) = direct_var(&f.cond)?;
     let idx = f.values.iter().position(|w| *w == v)?;
@@ -88,7 +88,7 @@ impl<'a> Check<'a> {
     /// A head's code (`clear`: from the condition, or its negation, in the
     /// condition register to 0) or a tail's (from 0 to it): the register that
     /// holds the branch condition (`Layout::cond`, or a resident variable
-    /// register on an empty direct branch in a words-only module, #692),
+    /// register on an empty direct branch, #692, #784),
     /// whether it is negated, and its form ([`CondForm`]: the condition
     /// itself, or `a ^ b` for an equality, #769).
     pub(super) fn cond(
@@ -98,8 +98,7 @@ impl<'a> Check<'a> {
         f: &Fork,
         clear: bool,
     ) -> Result<CondFact, String> {
-        if !self.memory
-            && s.insts.is_empty()
+        if s.insts.is_empty()
             && let Some((r, neg)) = direct_cond(self.p.layout, f)
         {
             return Ok((r, neg, CondForm::Bool));

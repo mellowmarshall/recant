@@ -178,31 +178,32 @@ fn direct_branches_cover_all_five_forms_and_assertions() {
 
 #[test]
 fn memory_and_spilled_var_branches_use_cond_register() {
-    // Memory-backed module (`msize > 0`): must NOT branch directly on r1.
+    // Memory-backed module (`msize > 0`): branches directly on resident
+    // r1 (#784), with no condition register code.
     let (_, mem_c) = build(
         "x y\nprocedure main\n  if x then y <=> m[0] else y += 1 fi x\n",
         1,
     );
     let cond_reg = mem_c.layout.cond();
     assert!(
-        mem_c.asm.contains(&format!("BNZ {cond_reg},")),
-        "memory module must branch on {cond_reg}:\n{}",
+        mem_c.asm.contains("BNZ r1,") && mem_c.asm.contains("CBNZ r1,"),
+        "memory module must branch directly on r1:\n{}",
         mem_c.asm
     );
     assert!(
-        !mem_c.asm.contains("BNZ r1,") && !mem_c.asm.contains("CBNZ r1,"),
-        "memory module must not branch directly on r1:\n{}",
+        !mem_c.asm.contains(&format!("BNZ {cond_reg},")),
+        "memory module must not branch on {cond_reg}:\n{}",
         mem_c.asm
     );
 
-    // Park/wake module (`msize == 0`, `stops == true`): must NOT branch directly on r1.
+    // Park/wake module (`msize == 0`, `stops == true`): directly on r1 too.
     let (_, park_c) = build(
         "x y\nprocedure main\n  if x then park y else y += 1 fi x\n",
         0,
     );
     assert!(
-        !park_c.asm.contains("BNZ r1,") && !park_c.asm.contains("CBNZ r1,"),
-        "park module must not branch directly on r1:\n{}",
+        park_c.asm.contains("BNZ r1,") && park_c.asm.contains("CBNZ r1,"),
+        "park module must branch directly on r1:\n{}",
         park_c.asm
     );
 
@@ -363,6 +364,42 @@ fn single_trip_mark_exits_fall_through_and_keep_the_entry_assertion() {
             ),
             "{label}: a false backward assertion must stop:\n{}",
             c.asm
+        );
+    }
+}
+
+/// #784: a loop exiting on `v == 0` defers its return part in a memory
+/// module (park flags) only, so its exit branches directly on `v`'s
+/// register; a words-only module keeps its order and branches on the
+/// condition register. `Sizes` counts both as compiled, and a recount
+/// whose exit stops being a zero equality falls back to the whole compile
+/// in the memory module only (the shape predicate tracks `stops`).
+#[test]
+fn zero_eq_loop_exits_defer_in_memory_modules_only() {
+    let src = |exit: &str, park: bool| {
+        let tail = if park { ";\n  park y" } else { "" };
+        format!("x y\nprocedure main\n  from y == 0 do y += 1 loop x -= 1 until {exit}{tail}\n")
+    };
+    let module = |s: &str| lower(&recant_syntax::parse(s).expect("parses")).expect("lowers");
+    for park in [true, false] {
+        let (_, c) = build(&src("x == 0", park), 0);
+        assert_eq!(c.uses_memory(), park);
+        let via_cond = c.asm.contains(&format!("BNZ {},", c.layout.cond()));
+        assert_eq!(via_cond, !park, "park {park}:\n{}", c.asm);
+        assert_eq!(c.asm.contains("BNZ r1,"), park, "park {park}:\n{}", c.asm);
+        let ma = module(&src("x == 0", park));
+        let sizes = Sizes::of(&wf::check(&ma).expect("checked")).expect("sizes");
+        assert_eq!(sizes.len(), c.program.machine.prog.len(), "park {park}");
+        let mb = module(&src("!x", park));
+        let local = sizes.local(&mb, None);
+        match park {
+            true => assert_eq!(local.expect_err("order changed"), Whole::Shape),
+            false => assert!(local.is_ok(), "park {park}: {:?}", local.err()),
+        }
+        let start = c.load(&[3, 0], Dir::Forward);
+        assert!(
+            matches!(c.run(start, 10_000), Outcome::Done(_)),
+            "park {park}"
         );
     }
 }

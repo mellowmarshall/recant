@@ -56,7 +56,7 @@ struct Plan {
 
 impl<'a> ProcCode<'a> {
     /// Resident register that holds `f`'s branch condition directly (under
-    /// `negate`) in a words-only module (`!layout.stops()`), if any (#692).
+    /// `negate`), if any (#692; in memory modules too, #784).
     fn direct_cond(&self, f: &Fork, negate: bool) -> Option<Reg> {
         let v = direct_var(&f.cond, negate)?;
         let idx = f.values.iter().position(|w| *w == v)?;

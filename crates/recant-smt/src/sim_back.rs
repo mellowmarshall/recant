@@ -142,6 +142,7 @@ impl Query<'_> {
             cuts: &cuts,
             spans: &spans,
             landings: self.landings,
+            parks: self.parks,
             place: Place {
                 homes: &self.rel.homes,
                 frame: self.frame,
@@ -228,6 +229,9 @@ struct Back<'a> {
     /// The branch pairs' paths by their end (PC and BR), run backward as
     /// their flow lemmas say ([`crate::sim_jumps::landings`]).
     landings: &'a Landings,
+    /// The parked stops of the pairs on a home register by path end
+    /// ([`crate::backend_flow_park`]).
+    parks: &'a crate::backend_flow_park::Parks,
     /// Where the spans run.
     place: Place<'a>,
     /// The forward spans' updates, so that undoing one folds back.
@@ -347,7 +351,7 @@ impl Hook for Back<'_> {
             if let Some(r) = self.transfer(m, pc) {
                 return Ok(At::Replace(r));
             }
-            if let Some(r) = undone(self.landings, pc, m) {
+            if let Some(r) = undone(self.landings, pc, m, self.parks.back.get(&(pc, m.br))) {
                 return Ok(At::Replace(r));
             }
             if self.landings.contains_key(&(pc, m.br)) {

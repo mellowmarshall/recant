@@ -239,9 +239,10 @@ fn every_memory_example_runs_as_r_mir_both_ways() {
 #[test]
 fn memory_example_sizes() {
     let want = [
-        // 76 before #770 defers the `until i == h` return part (`i ^ h`)
-        ("array_reverse.rc", 61, 3),
-        ("burn.rc", 14, 0),
+        // 76 before #770 defers the `until i == h` return part (`i ^ h`);
+        // 61 and 14 before #784 branches directly on resident variables
+        ("array_reverse.rc", 58, 3),
+        ("burn.rc", 8, 0),
         ("call_memory.rc", 62, 3),
         ("call_park.rc", 13, 0),
         ("memory_xor.rc", 13, 0),

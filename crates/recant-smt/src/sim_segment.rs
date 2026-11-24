@@ -162,6 +162,7 @@ impl Query<'_> {
             transfers: self.transfers,
             landings: self.landings,
             back_stops: self.back_stops,
+            parks: self.parks,
             ends: &self.ends,
             known: Known::default(),
             fell_back: 0,

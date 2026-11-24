@@ -6,7 +6,7 @@
 //!
 //! **Which ends.** A path that lands (BR 0) and starts at a `BNZ` on a
 //! branch condition register `c` (`Layout::cond`, or a resident variable
-//! register in a words-only module, #692; `cond-jump`, `far-jump`,
+//! register, #692, #784; `cond-jump`, `far-jump`,
 //! `far-jump-or`): its two paths from that `BNZ` land at two places, and
 //! each landing is the end of one path only, so its case (`c` 0, or not 0)
 //! covers half the machines. A pair that starts at a `BRA` (`cond-entry`,

@@ -6,18 +6,20 @@
 //! canonical lowered `if` diamonds defer one arm out-of-line to the end of
 //! the procedure (`then` when `!prefers_negate`, `else` when `prefers_negate`,
 //! #692) so the other arm falls through at both the fork and the join, and a
-//! loop that runs once or exits on a nonzero equality defers its return part
-//! so its exit falls through (`order::defer_return`, #743, #770). A label
+//! loop that runs once or exits on a nonzero equality (in a memory module,
+//! also a zero equality) defers its return part so its exit falls through
+//! (`order::defer_return`, #743, #770, #784). A label
 //! whose landing block comes right after its jumping block falls through: it
 //! has no instruction. Every other label is a branch at the jump (`BNZ` or
 //! `BRA`, asm label `P_sL`) and a come-from at the landing (`CBNZ` or `CBRA`,
 //! asm label `P_tL`), which share the offset.
 //!
 //! - **A conditional jump** `c -> L1 L2` computes `X` into the condition
-//!   register (or tests a resident variable's register directly in a
-//!   words-only module when `X` matches a `direct_var` form, omitting the
-//!   compute/clear code, #692) and branches with `BNZ` on it. `X` is `c` when
-//!   `L2` falls through or neither does (then a `BRA` to `L2` follows), and
+//!   register (or tests a resident variable's register directly when `X`
+//!   matches a `direct_var` form, omitting the compute/clear code, #692;
+//!   in memory modules too, #784) and branches with `BNZ` on it. `X` is
+//!   `c` when `L2` falls through or neither does (then a `BRA` to `L2`
+//!   follows), and
 //!   `!c` when `L1` falls through. Each of the two landings is a `CBRA` (none
 //!   when the label falls through), then the inverse of `X`'s code, which
 //!   clears the register: on the `BNZ` path it holds `X`, on the other path
@@ -26,8 +28,8 @@
 //!   one with BR = 0, else `TCome`. That is the inverse program's entry
 //!   assertion.
 //! - **A conditional entry** `L1 L2 <- c` is a `CBNZ` on the condition
-//!   register (or directly on a resident variable's register in a words-only
-//!   module, #692), which both jumps to it computed: `X` is nonzero exactly
+//!   register (or directly on a resident variable's register, #692, #784),
+//!   which both jumps to it computed: `X` is nonzero exactly
 //!   when control comes by the jumping label (`X` is `c` when that label is
 //!   `L1`, `!c` when it is `L2`). The other label falls through; when
 //!   neither does, `L2` lands on a `CBRA` just before the `CBNZ`, which
@@ -98,9 +100,9 @@ type Pending = (usize, Vec<Op<V>>, Vec<usize>);
 /// at each end of every label, and the calls before each block. It is a
 /// function of the blocks' heads' and tails' kinds and labels, of each
 /// fork condition's layout predicates (`prefers_negate`; for a loop,
-/// `single_trip` and `is_nonzero_eq`: [`order::emission_order`]) and of
-/// each block's number of calls only, so a recount (`crate::size`) whose
-/// blocks keep these shares it.
+/// `single_trip`, `is_nonzero_eq` and, in a memory module, `is_zero_eq`:
+/// [`order::emission_order`]) and of each block's number of calls only,
+/// so a recount (`crate::size`) whose blocks keep these shares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Graph {
     /// The R-MIR index of each block, in emission order.
@@ -117,9 +119,10 @@ pub struct Graph {
 }
 
 impl Graph {
-    /// The graph of `p`.
-    pub fn of(p: &Proc) -> Graph {
-        let order = order::emission_order(p);
+    /// The graph of `p` in a module with stops (`stops`: memory or park
+    /// flags, [`crate::regs::Layout::stops`]) or without.
+    pub fn of(p: &Proc, stops: bool) -> Graph {
+        let order = order::emission_order(p, stops);
         let mut pos = vec![0; order.len()];
         let (mut src, mut dst) = (HashMap::new(), HashMap::new());
         let mut sites_before = vec![0];
@@ -196,7 +199,14 @@ impl<'a> ProcCode<'a> {
         layout: Layout,
         far: (&'a Far, &'a Long),
     ) -> ProcCode<'a> {
-        ProcCode::on(p, Cow::Owned(Graph::of(p)), target, layout, far, true)
+        ProcCode::on(
+            p,
+            Cow::Owned(Graph::of(p, layout.stops())),
+            target,
+            layout,
+            far,
+            true,
+        )
     }
 
     /// The emitter of `p`, whose graph is `graph` ([`Graph::of`]), that

@@ -180,7 +180,10 @@ structural check. In short:
   its exit label falls through (#743); so does a loop whose exit
   condition is `a == b` with no zero side (`select::is_nonzero_eq`) when
   its exit block follows the return part, so its exit tests `a ^ b`
-  (#770). `flow::order` holds this layout. A label whose landing block comes
+  (#770), and, in a memory module only (`Layout::stops`), one whose exit
+  condition is `v == 0` (`select::is_zero_eq`), so its exit branches on
+  `v` directly (#784; words-only modules keep their order). `flow::order`
+  holds this layout. A label whose landing block comes
   right after its jumping block falls through and has no instruction;
   every other label is a branch (`BNZ` or `BRA`) and a come-from (`CBRA`
   or `CBNZ`) that share the offset.
@@ -188,20 +191,21 @@ structural check. In short:
   `X` (the condition, or its negation when the true label falls through;
   the negation of a literal `k` is the literal `k == 0`, so `!1` is no
   code, #743) into the condition register and branches with `BNZ`. Both
-  landings clear the register with the inverse of `X`'s code. In a
-  words-only module (neither data memory nor park/burn flags), when `X`
+  landings clear the register with the inverse of `X`'s code. When `X`
   is equivalent in nonzero-ness to a single resident store variable (`v`,
   `!!v`, `!(v == 0)`, `!(0 == v)`, or negated `!v`, `v == 0`, `0 == v`),
   the branch and its come-from test that variable's register directly and
-  omit the condition compute/clear code (#692). An `X` of `!(a == b)`
-  with no zero side (`select::match_branch_ne`, the `xor_not` boundary)
-  is computed as `a ^ b`, its two parts in turn (`XOR c, a; XOR c, b`, no
-  `SLTUX` and no temporary): it is nonzero exactly when `X` holds (#769).
+  omit the condition compute/clear code (#692; in memory modules too,
+  #784, where a parked variable stops the branch with `TPark`). An `X`
+  of `!(a == b)` with no zero side (`select::match_branch_ne`, the
+  `xor_not` boundary) is computed as `a ^ b`, its two parts in turn
+  (`XOR c, a; XOR c, b`, no `SLTUX` and no temporary): it is nonzero
+  exactly when `X` holds (#769).
   An `until a == b` exit is laid out to fall through (above), so its `X`
   is `!(a == b)` too.
 - A conditional entry (`if` exit assertion, loop entry assertion) is a
   `CBNZ` on the condition register (or directly on a resident variable's
-  register in a words-only module, #692), which both predecessors compute
+  register, #692, #784), which both predecessors compute
   before they transfer: `X` is nonzero exactly when control comes by the
   label that jumps. When neither predecessor falls through, a `CBRA` stub
   before the `CBNZ` takes the second one.

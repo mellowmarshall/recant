@@ -5258,14 +5258,15 @@ zero-data steps, 33 statements instead of 40.
   step 7 it refuses by name a state or byte not held (`v` must be the open
   bracket's temporary holding `%b`), a `K` with bit 31 clear, a `kp`
   holding another `k`, and any other 33 statements than `crc_byte`'s.
-- **Its lemma** proves on free `u`, `%b` (with poison) and `v = zext %b`
-  below 2^8 that from `t = 0` (and `kp = k`) the 33 statements leave `x`
-  the chain's LLVM word unless poison, and `t` 0: Z3 5.3.3, rlimit 98,744
-  (0.07 s), replacing the two single-step lemmas.
+- **Its lemma** proves on free `u`, `%b` (with poison) and `v` (`zext %b`
+  unless poison, below 2^8) that from `t = 0` (and `kp = k`) the 33
+  statements leave `x` the chain's LLVM word unless poison, and `t` 0:
+  Z3 5.3.3, rlimit 98,744 (0.07 s), replacing the two single-step lemmas.
 - **Mutants** (`tests/certs/lift_loop_crc_byte.rs`): bits 1 and 2 swapped,
   a two-bit mask and a byte that is no load each lift as single steps
   (which pass) and refuse the byte step; refused by name, the bracket
   closed before the chain, a statement gone, `t ^= x >> 30`, the byte as a
-  literal, bit 31 clear, the byte read from `kp`, another rule cited for a skipped value, and a read
-  of one; refuted by Z3, bit 31 clear in the IR, `k ^ 1`, 7 steps, the
-  byte injected doubled, and `t` not given back its 0.
+  literal, bit 31 clear, the byte read from `kp`, another rule cited for a
+  skipped value, and a read of one; refuted by Z3, bit 31 clear in the IR,
+  `k ^ 1`, 7 steps, the byte injected doubled, and `t` not given back its
+  0.

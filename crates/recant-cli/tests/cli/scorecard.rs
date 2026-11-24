@@ -143,11 +143,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // runs on both Baseline A inputs (9 + 43 bytes) (#704), 5,074 PISA-T
     // steps, 104 of them memory, since #765 lifts each byte's 8 steps as one
     // byte step (6,790 before; 2,528 R-MIR steps, now 2,164), since #762
-    // erases its loop's end state in
-    // closed form (13,500 with `inv(C)` running the loop again backward,
-    // since #749 lifts its loop in place; 36,980 and 15,788 unrolled; 41,438 before #741's resident count drops its 1/8
-    // bar, 38,366 before #743 lays out and weighs its one-iteration marks as
-    // run once);
+    // erases its loop's end state in closed form (13,500 with `inv(C)`
+    // running the loop again backward, since #749 lifts its loop in place;
+    // 36,980 and 15,788 unrolled; 41,438 before #741's resident count drops
+    // its 1/8 bar, 38,366 before #743 lays out and weighs its one-iteration
+    // marks as run once);
     // `sha256::compress` lifts whole (#722) and runs on the 1 + 2 padded
     // blocks of Baseline A's two messages, 3 x 2,489 R-MIR and 3 x 9,751
     // PISA-T steps (#726; 3 x 18,660 before #731's resident count, 3 x

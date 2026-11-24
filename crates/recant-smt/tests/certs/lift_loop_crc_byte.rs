@@ -8,8 +8,9 @@
 //! byte step's statements against it are refused; the near misses of the
 //! statements and of the walk (the bracket closed before the chain, a
 //! statement gone, bit 31 clear, the byte read from `kp`, a wrong rule
-//! cited for a value the walk skips, a read of one) are refused by name. Tier 3: Z3 proves the
-//! chain's lemma (with `k` held and literal) and refutes its near misses.
+//! cited for a value the walk skips, a read of one) are refused by name.
+//! Tier 3: Z3 proves the chain's lemma (with `k` held and literal) and
+//! refutes its near misses.
 
 use crate::lift_loop_crc::{
     CHECKSUM, KERNELS, both, checked, edit, is_mem, last, mutant, sym, top,
@@ -205,14 +206,14 @@ fn near_misses_of_the_byte_steps_statements_and_walk_are_refused() {
     assert!(e.contains(&format!("`%{FIN3}`")), "{e}");
     assert!(!e.contains("the lifter cites"), "{e}");
     // the lifter itself takes no byte step there (step 3's value is read
-    // after the chain), and what it lifts passes
+    // after the chain), and what it lifts passes `lift-struct`
     let s = sym(&late, CHECKSUM);
-    if let Ok(relifted) = recant_lift::lift_with(&late, &s, &[("data.0", 43)]) {
-        assert_eq!(
-            lemmas(&late, &relifted, "lift-rule reflected-CRC byte step"),
-            0
-        );
-    }
+    let relifted = recant_lift::lift_with(&late, &s, &[("data.0", 43)])
+        .expect("lifter falls back from byte step on late read");
+    assert_eq!(
+        lemmas(&late, &relifted, "lift-rule reflected-CRC byte step"),
+        0
+    );
 }
 
 #[test]

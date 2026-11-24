@@ -52,6 +52,7 @@ fn chain(inv: bool, q: &[bool]) -> Chain {
         cycles: 2,
         domain: String::new(),
         balanced: false,
+        symtree: false,
     }
 }
 

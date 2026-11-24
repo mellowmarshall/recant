@@ -462,6 +462,7 @@ pub fn chain(bank: &Bank, t: &Timing) -> Chain {
         cycles: CYCLES,
         domain: String::new(),
         balanced: false,
+        symtree: false,
     }
 }
 

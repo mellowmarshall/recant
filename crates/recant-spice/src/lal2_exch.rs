@@ -425,6 +425,7 @@ pub fn chain(col: &Column, t: &Timing) -> Chain {
         cycles: CYCLES,
         domain: String::new(),
         balanced: false,
+        symtree: false,
     }
 }
 

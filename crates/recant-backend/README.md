@@ -106,6 +106,25 @@ in-place loop's 32-term shift sum (and, before #367 and #608, lifted
 `ops_funnel`, `ops_unsigned` and `ops_signed`) nests 34 to 36 deep,
 which `Uncompute` would make 2^34 times longer.
 
+**Entry zeros** (#782). `compile_mem_under(c, msize, zero)` takes an
+entry contract: per variable, the bits that are 0 at `main`'s entry.
+Each full-word mask puts its variable in `Compiled::zero`; a forward
+dataflow over `main` gives each block the variables still 0 at its start
+(`zeros::must_zero`, `Compiled::zeros`). While such a variable stays 0,
+its spilled load and store skip the `EXCH` (its register and its frame
+word are both 0). The structural check verifies the sets by its own
+write rule and runs each statement from its zero set; the simulation
+certificates assume the contract at `main`'s entry and discharge each
+set where it is used. The emulator refuses a forward store that breaks
+the contract (`Compiled::try_load`). A backward run is defined only from
+an image store (one a forward run from a store that meets the contract
+ends with); from another it may end as `exec::Outcome::Contract` (a clean
+end whose store breaks the contract) or `exec::Outcome::Unclean` (a
+written contract variable not 0 where its load was skipped leaves its
+word in a pool register). The backward form is refused. An empty
+contract, or a registers-only layout, compiles as `compile_mem` (empty
+`zero` and `zeros`).
+
 `compile` first tries the registers-only layout. When the variables or a
 statement's temporaries do not fit, it emits the spilled layout once to
 count the temporary slots, then again with the frame that holds them.

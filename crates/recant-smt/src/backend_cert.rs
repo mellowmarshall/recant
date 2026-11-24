@@ -216,10 +216,14 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     }
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend certificate: {name}\nclaim: {}\nthe first check-sat (the R-MIR run can end) must be sat, the second unsat",
-        backend_claim!()
+        "recant-smt backend certificate: {name}\nclaim: {}{}\nthe first check-sat (the R-MIR run can end) must be sat, the second unsat",
+        backend_claim!(),
+        crate::sim_zero::claim_text(p)
     ));
     let x = declare(&mut s, p.layout.vars());
+    if let Some(z) = crate::sim_zero::premise(p, &x) {
+        s.assert_named("entry_zero", &z);
+    }
     let r = rmir::encode(&mut s, c, Target::Main, Dir::Forward, &x).map_err(BackendError::Rmir)?;
     let mut w = Words::new(&mut s);
     let stops = forward(&mut w, p, &x, &None)?;
@@ -282,9 +286,14 @@ fn backend_memory(
         Dir::Backward => backend_backward_claim!(),
     };
     s.comment(&format!(
-        "recant-smt backend certificate: {name}\nclaim: {claim}\nthe first check-sat (the R-MIR run can end or stop) must be sat, the second unsat"
+        "recant-smt backend certificate: {name}\nclaim: {claim}{}\nthe first check-sat (the R-MIR run can end or stop) must be sat, the second unsat",
+        crate::sim_zero::claim_text(p)
     ));
     let x = declare(&mut s, p.layout.vars());
+    // forward only: the backward form refuses a contract (`backend_backward`)
+    if let (Dir::Forward, Some(z)) = (dir, crate::sim_zero::premise(p, &x)) {
+        s.assert_named("entry_zero", &z);
+    }
     let data = bm::start(&mut s, p);
     let mem = data.as_ref().map(|d| Mem {
         array: d.array.clone(),
@@ -366,6 +375,7 @@ pub fn backend_backward(
     p: &Compiled,
     name: &str,
 ) -> Result<Certificate, BackendError> {
+    crate::sim_zero::refuse_backward(p, "backend_backward")?;
     if !p.uses_memory() {
         return Err(BackendError::Mismatch(format!(
             "{name}: the backward backend certificate is made for a program that uses the data memory or park flags"
@@ -386,10 +396,14 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
     }
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend-back certificate: {name}\nclaim: {}\nthe first check-sat (the forward run can halt) must be sat, the second unsat",
-        backend_back_claim!()
+        "recant-smt backend-back certificate: {name}\nclaim: {}{}\nthe first check-sat (the forward run can halt) must be sat, the second unsat",
+        backend_back_claim!(),
+        crate::sim_zero::claim_text(p)
     ));
     let x = declare(&mut s, p.layout.vars());
+    if let Some(z) = crate::sim_zero::premise(p, &x) {
+        s.assert_named("entry_zero", &z);
+    }
     let mut w = Words::new(&mut s);
     let fwd = forward(&mut w, p, &x, &None)?;
     let starts = fwd.iter().map(|t| (t.guard.clone(), t.m.clone())).collect();
@@ -425,10 +439,14 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
 fn backend_back_memory(p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend-back certificate: {name}\nclaim: {}\nthe first check-sat (the forward run can halt or stop as a core stop) must be sat, the second unsat",
-        backend_back_memory_claim!()
+        "recant-smt backend-back certificate: {name}\nclaim: {}{}\nthe first check-sat (the forward run can halt or stop as a core stop) must be sat, the second unsat",
+        backend_back_memory_claim!(),
+        crate::sim_zero::claim_text(p)
     ));
     let x = declare(&mut s, p.layout.vars());
+    if let Some(z) = crate::sim_zero::premise(p, &x) {
+        s.assert_named("entry_zero", &z);
+    }
     let data = bm::start(&mut s, p);
     let mut w = Words::new(&mut s);
     let fwd = forward(&mut w, p, &x, &data)?;

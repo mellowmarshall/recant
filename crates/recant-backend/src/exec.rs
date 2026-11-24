@@ -1,5 +1,14 @@
 //! Running a compiled program on the recant-emu emulator, with a hard step
 //! limit, and reading the outcome in R-MIR terms (crate README, Stops).
+//!
+//! **Entry-zero contract** (#782). A program compiled under a contract
+//! ([`crate::compile_mem_under`]) runs forward only from a store whose
+//! [`Compiled::zero`] variables are 0 ([`Compiled::try_load`]). A run
+//! backward on it is defined only from an image store, one a forward run
+//! from such a store ends with. From any other store it may end as
+//! [`Outcome::Contract`] (a clean end whose store breaks the contract)
+//! or as [`Outcome::Unclean`] (a written contract variable that is not 0
+//! where its load was skipped leaves its word in a pool register).
 
 use crate::regs::Home;
 use crate::{Compiled, Target};
@@ -35,7 +44,33 @@ pub enum Outcome {
     Trap(Trap, Machine),
     /// It did not stop within the step limit.
     Limit,
+    /// A backward run finished as [`Outcome::Done`], but its store breaks
+    /// the entry-zero contract ([`Compiled::zero`]): it did not start from
+    /// an image store (module doc).
+    Contract(Machine),
 }
+
+/// A store that breaks a program's entry-zero contract
+/// ([`Compiled::zero`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractError {
+    /// The first contract variable that is not 0.
+    pub var: usize,
+    /// Its word in the store.
+    pub word: u32,
+}
+
+impl std::fmt::Display for ContractError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "variable {} is {:#x}, but the entry-zero contract makes it 0",
+            self.var, self.word
+        )
+    }
+}
+
+impl std::error::Error for ContractError {}
 
 impl Compiled {
     /// The machine that runs `main` in direction `dir` on `store`: forward
@@ -43,8 +78,20 @@ impl Compiled {
     /// R-MIR's flat words (`recant_mir::interp::run`): the variables, in
     /// their homes (a register, or a frame word), then the program's data
     /// memory, in words 0 .. `msize`; every other register and data word
-    /// is 0.
+    /// is 0. Panics where [`Compiled::try_load`] refuses the store.
     pub fn load(&self, store: &[u32], dir: Dir) -> Machine {
+        self.try_load(store, dir)
+            .expect("the store meets the entry-zero contract")
+    }
+
+    /// [`Compiled::load`], refusing a forward store whose
+    /// [`Compiled::zero`] variables are not all 0 (module doc). A backward
+    /// store is never refused here: its run checks the contract at its
+    /// end ([`Outcome::Contract`]).
+    pub fn try_load(&self, store: &[u32], dir: Dir) -> Result<Machine, ContractError> {
+        if dir == Dir::Forward {
+            self.meets(store)?;
+        }
         let p = &self.program;
         let mut m = p.machine.clone();
         let n = self.layout.vars();
@@ -63,7 +110,18 @@ impl Compiled {
             Dir::Forward => 0,
             Dir::Backward => p.labels.get(&Target::Main.exit()).copied().unwrap_or(0),
         };
-        m
+        Ok(m)
+    }
+
+    /// Does `store` meet the entry-zero contract ([`Compiled::zero`])?
+    pub fn meets(&self, store: &[u32]) -> Result<(), ContractError> {
+        for &var in &self.zero {
+            let word = store.get(var).copied().unwrap_or(0);
+            if word != 0 {
+                return Err(ContractError { var, word });
+            }
+        }
+        Ok(())
     }
 
     /// The flat store `m` holds: the variables' homes, then the program's
@@ -185,7 +243,13 @@ impl Compiled {
             _ => false,
         };
         match (done, trap) {
-            (true, _) if self.clean(&m) => Outcome::Done(self.store(&m)),
+            (true, _) if self.clean(&m) => {
+                let store = self.store(&m);
+                match m.dir == Dir::Backward && self.meets(&store).is_err() {
+                    true => Outcome::Contract(m),
+                    false => Outcome::Done(store),
+                }
+            }
             (true, _) => Outcome::Unclean(m),
             (false, Trap::TCome) if check => Outcome::Assert(m),
             _ => Outcome::Trap(trap, m),

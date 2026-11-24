@@ -242,6 +242,13 @@ pub fn emulated(b: &Compiled, out: Emu, steps: u64) -> (String, Exit) {
                 (format!("trap {t}"), Exit::Trap)
             }
         },
+        Emu::Contract(at) => {
+            warn!(
+                "recant: the backward run ended at program index {} with a store that breaks the entry-zero contract",
+                step_pc(&at)
+            );
+            ("contract".to_string(), Exit::Trap)
+        }
         Emu::Unclean(at) => {
             warn!(
                 "recant: the run finished with a register, BR or a data word not 0 (a compiler bug)"

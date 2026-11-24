@@ -135,7 +135,7 @@ impl<'a> Check<'a> {
                     .into_iter()
                     .filter_map(|v| f.values.iter().position(|w| *w == v))
                     .collect();
-                let stops = self.stops(&touched, Cache::default())?;
+                let stops = self.stops(&touched, Cache::default(), &[])?;
                 if end > pc {
                     let effect = Effect::Cond(e, !clear);
                     self.out.spans.insert(
@@ -145,6 +145,7 @@ impl<'a> Check<'a> {
                             effect,
                             stops,
                             in_cache: Cache::default(),
+                            zero_in: Vec::new(),
                             out_cache: Cache::default(),
                         },
                     );

@@ -52,7 +52,12 @@ impl Check<'_> {
     /// The stops of the step just run (module doc), whose statement reads
     /// or writes the variables at the positions `touched`; empty in a
     /// module of words alone.
-    pub(super) fn stops(&mut self, touched: &[usize], in_cache: Cache) -> Result<Stops, String> {
+    pub(super) fn stops(
+        &mut self,
+        touched: &[usize],
+        in_cache: Cache,
+        zero_in: &[usize],
+    ) -> Result<Stops, String> {
         if !self.memory {
             return Ok(Stops::default());
         }
@@ -63,7 +68,7 @@ impl Check<'_> {
                 Home::Word(_) => None,
             })
             .collect();
-        let start = self.start_cached(T::Const(0), &in_cache);
+        let start = self.start_cached_zero(T::Const(0), &in_cache, zero_in);
         let msize = l.msize();
         let mut out = Stops::default();
         let mut passed: BTreeSet<u32> = BTreeSet::new();

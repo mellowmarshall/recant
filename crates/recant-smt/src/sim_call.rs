@@ -108,6 +108,8 @@ pub(crate) struct Segment<'a> {
     pub(crate) msize: Option<u32>,
     /// What the hook made of the calls it replaced.
     pub(crate) made: Made,
+    /// The first pool register (`Layout::first_temp`).
+    pub(crate) first: u32,
     /// The statements' code the structural check covers, by its first
     /// index ([`crate::backend_struct`]): run as its effect, not word by
     /// word (empty: every word runs).
@@ -168,6 +170,9 @@ pub(crate) struct Made {
     pub(crate) summaries: Vec<Summary>,
     /// What each call site must meet (each `guard ⇒ entry relation`).
     pub(crate) obligations: Vec<String>,
+    /// What each span run as its effect must meet of its zero set (each
+    /// `guard ⇒ its homes 0`, [`crate::sim_zero`]).
+    pub(crate) zero: Vec<String>,
     /// Each stop a span run as its effect made past the span's first
     /// word, and the machine at the span's start: the backward run from
     /// the stop gives that machine back by R-STEP, every word before the
@@ -234,7 +239,14 @@ impl Hook for Segment<'_> {
                 stops: false,
             };
             let run = match self.spans.get(&m.pc) {
-                Some(sp) => effect(w, &mut self.known, place, m, (m.pc, sp), Dir::Forward),
+                Some(sp) => {
+                    let run = effect(w, &mut self.known, place, m, (m.pc, sp), Dir::Forward);
+                    let needs = crate::sim_zero::span_needs(m, sp, (self.homes, self.first));
+                    if run.is_some() && !needs.is_empty() {
+                        self.made.zero.push(app("=>", &[guard, &and(&needs)]));
+                    }
+                    run
+                }
                 None => None,
             };
             if run.is_none() && self.spans.contains_key(&m.pc) {

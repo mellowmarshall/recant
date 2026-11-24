@@ -174,5 +174,6 @@ mod sim_state;
 mod sim_stops;
 mod sim_transfer;
 mod sim_undo;
+mod sim_zero;
 pub mod smtlib;
 pub mod solver;

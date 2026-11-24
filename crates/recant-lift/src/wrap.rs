@@ -87,6 +87,15 @@ impl Wrapped {
         s
     }
 
+    /// The entry contract: per variable, the bits its start store
+    /// ([`Wrapped::store`]) makes 0 for every integer argument (each
+    /// argument's bits at and above its width, all of every other
+    /// variable).
+    pub fn contract(&self, l: &Lifted) -> Vec<u32> {
+        let ones = vec![u32::MAX; l.inputs.len() - self.memory.words.len()];
+        self.store(l, &ones).iter().map(|x| !x).collect()
+    }
+
     /// The variable index in `self.module.vars` matching `scalar_var` in
     /// `l.module.vars`, or `None` if store-through dropped that output.
     pub fn var(&self, l: &Lifted, scalar_var: usize) -> Option<usize> {

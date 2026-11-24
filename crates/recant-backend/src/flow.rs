@@ -82,7 +82,17 @@ pub struct ProcCode<'a> {
     slots: Vec<Value>,
     /// The R-MIR index of the block being emitted.
     block: usize,
+    /// Each block's entry-zero set ([`crate::zeros`]; `main` only).
+    zeros: &'a [Vec<usize>],
+    /// The variables still 0 in the block being emitted.
+    live_zero: Vec<usize>,
+    /// The variables 0 at the pending stretch's start.
+    stretch_zero: Vec<usize>,
 }
+
+/// A pending stretch statement: its index, operations and the
+/// variables it writes.
+type Pending = (usize, Vec<Op<V>>, Vec<usize>);
 
 /// How a procedure's blocks are joined: their emission order, the block
 /// at each end of every label, and the calls before each block. It is a
@@ -158,7 +168,20 @@ impl<'a> ProcCode<'a> {
         layout: Layout,
         far: (&'a Far, &'a Long),
     ) -> Result<Emitted, Error> {
+        ProcCode::emit_under(p, target, layout, far, &[])
+    }
+
+    /// [`ProcCode::emit`] with each block's entry-zero set `zeros`
+    /// ([`crate::zeros::must_zero`]; empty: none).
+    pub fn emit_under(
+        p: &'a Proc,
+        target: Target,
+        layout: Layout,
+        far: (&'a Far, &'a Long),
+        zeros: &'a [Vec<usize>],
+    ) -> Result<Emitted, Error> {
         let mut c = ProcCode::new(p, target, layout, far);
+        c.zeros = zeros;
         let mut all = Emitted::default();
         for k in 0..c.order().len() {
             all.push(c.block(k)?);
@@ -212,6 +235,9 @@ impl<'a> ProcCode<'a> {
             shorts: Vec::new(),
             slots: Vec::new(),
             block: 0,
+            zeros: &[],
+            live_zero: Vec::new(),
+            stretch_zero: Vec::new(),
         }
     }
 
@@ -239,6 +265,7 @@ impl<'a> ProcCode<'a> {
         let b = self.at(k);
         self.block = self.graph.order[k];
         self.sites = self.graph.sites_before[k];
+        self.live_zero = self.zeros.get(self.block).cloned().unwrap_or_default();
         self.head(&b.head)?;
         // where the block's own code starts (cut points, crate README)
         let body = self.target.body(self.block);
@@ -248,9 +275,17 @@ impl<'a> ProcCode<'a> {
                 self.instr(j, i)?;
             }
         } else {
-            let mut pending: Vec<(usize, Vec<Op<V>>)> = Vec::new();
+            let mut pending: Vec<Pending> = Vec::new();
             for (j, i) in b.body.iter().enumerate() {
+                if pending.is_empty() {
+                    self.stretch_zero.clone_from(&self.live_zero);
+                }
+                let w = crate::zeros::written(i, &self.slots);
                 self.instr_spilled(j, i, &mut pending)?;
+                match w {
+                    Some(w) => self.live_zero.retain(|x| !w.contains(x)),
+                    None => self.live_zero.clear(),
+                }
             }
             self.flush_stretch(&mut pending)?;
         }
@@ -442,12 +477,18 @@ impl<'a> ProcCode<'a> {
     }
 
     /// Emit a pending straight-line stretch through [`assign_stretch`].
-    fn flush_stretch(&mut self, pending: &mut Vec<(usize, Vec<Op<V>>)>) -> Result<(), Error> {
+    fn flush_stretch(&mut self, pending: &mut Vec<Pending>) -> Result<(), Error> {
         if pending.is_empty() {
             return Ok(());
         }
-        let (indices, stmts): (Vec<usize>, Vec<Vec<Op<V>>>) = pending.drain(..).unzip();
-        let assigned = assign_stretch(&stmts, self.layout);
+        let (mut indices, mut stmts, mut writes) = (Vec::new(), Vec::new(), Vec::new());
+        for (j, ops, w) in pending.drain(..) {
+            indices.push(j);
+            stmts.push(ops);
+            writes.push(w);
+        }
+        let zero = std::mem::take(&mut self.stretch_zero);
+        let assigned = assign_stretch(&stmts, self.layout, &zero, &writes);
         self.temp_slots = self.temp_slots.max(assigned.slots);
         for (j, ops) in indices.into_iter().zip(assigned.ops) {
             self.step(At::Stmt(j), &ops)?;
@@ -462,27 +503,27 @@ impl<'a> ProcCode<'a> {
         &mut self,
         j: usize,
         i: &Instr,
-        pending: &mut Vec<(usize, Vec<Op<V>>)>,
+        pending: &mut Vec<Pending>,
     ) -> Result<(), Error> {
         match i {
             Instr::Update { op, dst, src, e } => {
                 let d = self.reg(*src);
                 let ops = (*self.update_vops(*op, d, e)?).clone();
                 self.slots[d] = *dst;
-                pending.push((j, ops));
+                pending.push((j, ops, vec![d]));
             }
             Instr::Swap { dst, src } => {
                 let (a, b) = (self.reg(src.0), self.reg(src.1));
                 let ops = vec![Op::Swap(V::Var(a), V::Var(b))];
                 self.slots[a] = dst.0;
                 self.slots[b] = dst.1;
-                pending.push((j, ops));
+                pending.push((j, ops, vec![a, b]));
             }
             Instr::Mem { op, dst, src, addr } if mem::proven(addr, self.layout.msize()) => {
                 let d = self.reg(*src);
                 let ops = self.mem_vops(*op, d, addr)?;
                 self.slots[d] = *dst;
-                pending.push((j, ops));
+                pending.push((j, ops, vec![d]));
             }
             Instr::Call { .. } | Instr::Flag { .. } | Instr::Mem { .. } => {
                 self.flush_stretch(pending)?;

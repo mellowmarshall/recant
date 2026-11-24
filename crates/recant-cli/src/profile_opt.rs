@@ -249,8 +249,7 @@ pub fn optimized(ir: &str, func: &str, l: &Lifted) -> (Module, Proof) {
 /// (each argument's bits at and above its width, all of every other
 /// variable), as `optimize_under` reads it.
 pub fn wrapped_contract(l: &Lifted, w: &Wrapped) -> Vec<u32> {
-    let ones = vec![u32::MAX; l.inputs.len() - w.memory.words.len()];
-    w.store(l, &ones).iter().map(|x| !x).collect()
+    w.contract(l)
 }
 
 /// `l`'s wrapped program `w` (the function `func` of `ir`) optimized

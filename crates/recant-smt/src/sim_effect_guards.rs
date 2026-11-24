@@ -61,6 +61,7 @@ fn outcomes(m: &Mach, effect_: Effect, dir: Dir, at: (u32, bool)) -> Option<Vec<
         stops: Default::default(),
         in_cache: Default::default(),
         out_cache: Default::default(),
+        zero_in: Vec::new(),
     };
     let homes = [Home::Reg(Reg::from_bits(1))];
     effect(

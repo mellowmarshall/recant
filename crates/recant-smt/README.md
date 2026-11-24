@@ -784,7 +784,11 @@ ends, is outside it. This agrees with the interpreter:
   (`called_loop.rc` from (0, 3) ends `Unclean`, the R-MIR run with
   (3, 3)).
 - **`lift-sim`** (`sim_lift::lift`), for every lifted function, its loops
-  included. The lifter emits `C; out ^= r; inv(C)`, one R-MIR procedure.
+  included. The lifter emits `C; out ^= r; inv(C)`, one R-MIR procedure
+  (an erased program, #762, `C; out ^= r; E`: one half, run to the end,
+  where each output is the result, each input its start word and every
+  ancilla 0, with the loop counter's closed form stated at the top and
+  claimed at every arrival, `sim_lift_erase`).
   `lift_split` cuts it at the copy (the one instruction that changes
   `out`) into the compute half `C` (with the copy as its last
   instruction, and without it) and the uncompute half `inv(C)`, and checks
@@ -1525,7 +1529,14 @@ immediate post-dominator (`lift_cfg::ipdoms`); the return is at the top
 level. On each path each ancilla is written once, from 0, so by the lemmas
 each value's word is its bits unless it is poison; `C` never touches `out`
 or the inputs, so `inv(C)` (`lift_cfg::inv`, core.bend's, written again
-here) gives back the inputs and every ancilla 0. The module must be
+here) gives back the inputs and every ancilla 0. An erased program (#762,
+`Lifted::erased`) ends with a closed-form erase `E` instead, checked by
+its own rules (`lift_struct_erase`: a symbolic run of `C`, the copies and
+`E` path by path, exact syntactic terms, the loop's exit from the
+checker's own reading with a loop-exit lemma, `lift_erase_loop`; every
+ancilla 0 at the end on every path, no input or output written). A
+store-through wrapper is never taken for an erased program and must end
+with `inv(C)` (`lift_mem_shape`). The module must be
 `recant_mir::lower` of the program: the lowering is trusted here and
 proved by the `lower` certificates.
 

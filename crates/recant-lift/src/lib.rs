@@ -5,6 +5,7 @@ pub mod cfg;
 pub mod consume;
 pub mod divide;
 pub mod embed;
+mod erase;
 pub mod error;
 pub(crate) mod gate;
 pub(crate) mod gate_construct;

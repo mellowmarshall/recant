@@ -140,9 +140,10 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
-    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 13,500 PISA-T
-    // steps, 208 of them memory, since #749 lifts its loop in place (36,980
-    // and 15,788 unrolled; 41,438 before #741's resident count drops its 1/8
+    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 6,790 PISA-T
+    // steps, 104 of them memory, since #762 erases its loop's end state in
+    // closed form (13,500 with `inv(C)` running the loop again backward,
+    // since #749 lifts its loop in place; 36,980 and 15,788 unrolled; 41,438 before #741's resident count drops its 1/8
     // bar, 38,366 before #743 lays out and weighs its one-iteration marks as
     // run once);
     // `sha256::compress` lifts whole (#722) and runs on the 1 + 2 padded
@@ -154,7 +155,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(
-        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 5020 (2298/2296/208/218/0) | 13500 (5230/5228/208/2834/0) | 0 |"),
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 2528 (2298/12/104/114/0) | 6790 (5230/26/104/1430/0) | 0 |"),
         "{md}"
     );
     assert!(
@@ -207,7 +208,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(json.contains("\"profitability\":null"), "{json}");
     assert!(json.contains("\"whole_baseline_check\":{"), "{json}");
     assert!(
-        json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":5020,"),
+        json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":2528,"),
         "{json}"
     );
     assert!(

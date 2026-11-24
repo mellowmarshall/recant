@@ -109,7 +109,7 @@ pub fn counter(f: &Func, b: usize) -> Option<Counter> {
 }
 
 /// `facts` give `%len != 0`: the false arm of `icmp eq %len, 0`.
-fn nonzero(f: &Func, facts: &[(String, bool)], len: &str) -> bool {
+pub(crate) fn nonzero(f: &Func, facts: &[(String, bool)], len: &str) -> bool {
     facts.iter().any(|(c, taken)| {
         !taken
             && matches!(def(f, c).map(|i| &i.kind), Some(Kind::Icmp { pred, w: 32, a: LArg::Local(x), b: LArg::Int(0), .. }) if pred == "eq" && x == len)

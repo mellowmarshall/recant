@@ -607,6 +607,22 @@ order. `inv(C)` returns every ancilla to 0, so a forward run maps
 `(x, y, 0)` to `(x, y ^ f(x), 0)`; from the forward run's end it gives the
 start back.
 
+**The closed-form erase (#762).** A copy-contract function of exactly one
+in-place loop (no unrolled loop, no tail-duplicated copy, no stored array
+word) whose stated pass count is a counter by 1 to a constant or a slice
+counter to the slice's length may end with `C; out ^= r; E` instead
+(`Lifted::erased`, `src/erase.rs`). `E` gives every ancilla its 0 back
+from the inputs, the outputs and the ancillas not yet erased, in reverse
+order of `C`'s writes and mirroring `C`'s branches: the loop's counter and
+counter phi by their closed-form exit words (`k -= n` and `i -= end` for a
+counter loop; `k -= len` and `i -= len` for a slice loop), its
+clean temporaries are 0 already, and each other state word from the output
+that holds it (`x ^= out ^ K`). The loop runs once, not twice. `C` must
+change no input, so the lifter walks again with the inputs kept when its
+first walk updated one in place (charged once more); on any failure it
+keeps the first walk's `inv(C)`, so every other program is unchanged.
+`crc32::checksum` and `suite::checksum::crc32c_word` are erased.
+
 **The consuming contract (#263).** A bijection made of updates in place
 (the walk makes no ancilla, and the 32-bit result words are a permutation
 of the inputs) is lifted as `C` alone, `x → f(x)`, with no copy and no

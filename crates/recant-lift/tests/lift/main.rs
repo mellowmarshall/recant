@@ -69,6 +69,7 @@ mod arrays;
 mod beachhead_12;
 mod default_target;
 mod divisions;
+mod erase;
 #[path = "gaps.rs"]
 mod gaps_tests;
 mod grammar;

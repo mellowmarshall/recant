@@ -111,7 +111,8 @@ fn mentions_any(stmts: &[Stmt], names: &HashSet<&str>) -> bool {
     })
 }
 
-/// Verify store-through shape (`<load>; C; copy_rets; <stream>; inv(C)`).
+/// Verify store-through shape (`<load>; C; copy_rets; <stream>; inv(C)`):
+/// never for an erased program, and the scalar core must end with `inv(C)`.
 fn match_store_through(
     f: &Func,
     l: &Lifted,
@@ -122,7 +123,9 @@ fn match_store_through(
 ) -> Option<Shape> {
     let m = f.memory.as_ref()?;
     let w = l.memory.as_ref()?;
+    // an erased program (#762) has no `inv(C)` tail to stream around
     if l.contract != Contract::Copy
+        || l.erased
         || m.arrays.iter().any(|a| a.shadow.is_some())
         || save_len < 2
         || l.program.procs.len() != 1
@@ -183,7 +186,10 @@ fn match_store_through(
         .iter()
         .map(|&i| l.program.vars[i].text.as_str())
         .collect();
+    // the core itself ends with `inv(C)`, not some other tail
+    let undone = crate::lift_cfg::inv(c).ok()?;
     let ok = load.iter().all(is_mem)
+        && inv_c == undone.as_slice()
         && w_c == c
         && w_copy_rets == copy_rets
         && w_inv_c == inv_c

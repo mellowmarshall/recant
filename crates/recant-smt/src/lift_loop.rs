@@ -230,6 +230,11 @@ impl St<'_> {
             }
         }
         p.cur = exit_cur;
+        self.seen.push(crate::lift_struct_erase::Seen {
+            k: k.clone(),
+            state: state.clone(),
+            temps: temps.all(),
+        });
         for v in &state {
             p.held.insert(v.clone(), p.cur[v].clone());
         }

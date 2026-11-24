@@ -7,7 +7,8 @@
 //! the `lift_checker` and `lift_loops` tests.
 //!
 //! **Its parts.** This file: the entry, the whole program's form and the
-//! certificate. `lift_struct_path`: the walk's state, the reads of a path's
+//! certificate. `lift_struct_erase`: a closed-form erase in place of
+//! `inv(C)` (#762). `lift_struct_path`: the walk's state, the reads of a path's
 //! values, and the copies of an edge. `lift_struct_match`: each
 //! instruction's rule match. `lift_struct_update`: the straight-line
 //! updates in place. `lift_struct_region`: the walk of the control
@@ -141,6 +142,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
             .iter()
             .flat_map(|u| (0..u.times).map(|j| (label(&u.block, j), (u.block.clone(), j))))
             .collect(),
+        seen: Vec::new(),
     };
     let inputs = || f.params.iter().zip(&vars);
     let mut p = Path {
@@ -210,7 +212,10 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
             {
                 return Err("the copies of the result words into the outputs are not there".into());
             }
-            if body[at + k..] != inv(c)?[..] {
+            // a closed-form erase by its own rules (`crate::lift_struct_erase`)
+            if l.erased {
+                crate::lift_struct_erase::check(&mut st, (n, k), c, got_copies, &body[at + k..])?;
+            } else if body[at + k..] != inv(c)?[..] {
                 return Err("the uncompute half is not the compute half inverted".into());
             }
             for out in outs {
@@ -219,6 +224,9 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
                     return Err(format!("the compute half reads or writes `{out}`"));
                 }
             }
+        }
+        Contract::Consume if l.erased => {
+            return Err("an erased program under the consuming contract".into());
         }
         Contract::Consume if f.memory.as_ref().is_some_and(|m| m.written()) => {
             return Err("a written array under the consuming contract".into());

@@ -55,6 +55,7 @@ mod lift_ctpop;
 mod lift_div;
 mod lift_div_effect;
 mod lift_div_sweep;
+mod lift_erase;
 mod lift_euclid;
 mod lift_funnel;
 mod lift_loop_crc;

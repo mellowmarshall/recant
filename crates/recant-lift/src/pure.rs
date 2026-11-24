@@ -26,6 +26,19 @@ use std::collections::{HashMap, HashSet};
 const MAX_PURE_NODES: usize = 8;
 const MAX_PURE_DEPTH: usize = 4;
 
+/// The node cap for a tree of only `^`, `&`, `|`, and shifts under spill
+/// pressure (#779): one more node folds the 64 9-node `Maj` trees,
+/// `((a ^ b) & c) ^ (a & b)`, of `sha256::compress` into their consumer.
+/// Other trees keep [`MAX_PURE_NODES`].
+const MAX_BITWISE_PURE_NODES: usize = 9;
+
+/// The variable count (inputs + ancillas) at which the 9-node bitwise cap
+/// applies: `Layout::registers` needs `vars < LAST_FREE`, so at `>= LAST_FREE`
+/// the scalar module surely spills and an ancilla costs memory traffic that a
+/// recomputed node does not. `recant-backend` is a dev-dependency of this
+/// crate, so a unit test pins this value to `recant_backend::regs::LAST_FREE`.
+const BITWISE_SPILL_VARS: usize = 29;
+
 /// Live instruction positions and live-only uses computed by [`compute_liveness`].
 pub(crate) struct Liveness {
     pub(crate) insts: HashSet<(usize, usize)>,
@@ -72,6 +85,20 @@ fn pure_size(e: &Expr) -> usize {
         },
         ExprKind::Shift(_, a, _) => 1 + pure_size(a),
         ExprKind::Bin(_, a, b) => 1 + pure_size(a) + pure_size(b),
+    }
+}
+
+/// Whether `e` uses only literals, variables, shifts, `^`, `&`, and `|`
+/// (boolean `!` is not bitwise: it selects to a compare).
+fn is_bitwise_pure(e: &Expr) -> bool {
+    use recant_syntax::ast::BinOp;
+    match &e.kind {
+        ExprKind::Lit(_) | ExprKind::Var(_) => true,
+        ExprKind::Shift(_, a, _) => is_bitwise_pure(a),
+        ExprKind::Bin(BinOp::Xor | BinOp::And | BinOp::Or, a, b) => {
+            is_bitwise_pure(a) && is_bitwise_pure(b)
+        }
+        _ => false,
     }
 }
 
@@ -384,6 +411,23 @@ impl Walk<'_> {
         Ok(fold.then(|| cached.take().expect("populated above")))
     }
 
+    /// Whether `e` (of `sz` nodes), instruction `i` of block `b`, is over
+    /// its node cap (#779): [`MAX_PURE_NODES`], or
+    /// [`MAX_BITWISE_PURE_NODES`] when `e` is bitwise, the walk already
+    /// holds [`BITWISE_SPILL_VARS`] variables, and `i` has no in-place
+    /// narrow `xor` form (as in `aes128::sbox`). Only a tree of exactly
+    /// `MAX_BITWISE_PURE_NODES` nodes asks those.
+    fn over_cap(&self, b: usize, i: usize, e: &Expr, sz: usize) -> Result<bool, Error> {
+        if sz <= MAX_PURE_NODES {
+            return Ok(false);
+        }
+        if sz > MAX_BITWISE_PURE_NODES || !is_bitwise_pure(e) {
+            return Ok(true);
+        }
+        let spills = self.inputs.len() + self.ancillas.len() >= BITWISE_SPILL_VARS;
+        Ok(!spills || self.straight(b, i, true)?.is_some())
+    }
+
     /// Fold straight-line single-live-use pure instruction `i` of block `b`
     /// into its sole live consumer in the same block — either a later
     /// instruction (#648) or `Term::Ret` (#672) — avoiding an ancilla and its
@@ -411,7 +455,7 @@ impl Walk<'_> {
                 }
                 let e = cached.as_ref().expect("populated above");
                 let sz = pure_size(e);
-                if sz > MAX_PURE_NODES
+                if self.over_cap(b, i, e, sz)?
                     || expr_depth(e) > MAX_PURE_DEPTH
                     || !consumer_accepts_pure(&consumer.op, &inst.name, sz)
                     || !self.pure_leaves_safe(b, i, &inst.name, e)
@@ -436,7 +480,7 @@ impl Walk<'_> {
                 }
                 let e = cached.as_ref().expect("populated above");
                 let sz = pure_size(e);
-                if sz > MAX_PURE_NODES
+                if self.over_cap(b, i, e, sz)?
                     || expr_depth(e) > MAX_PURE_DEPTH
                     || !self.pure_leaves_safe(b, i, &inst.name, e)
                 {
@@ -492,5 +536,15 @@ impl Walk<'_> {
         }
         let len = m.load_mask_len(*a, *k, matches!(x, Operand::Const(_)));
         Ok(Some((m.reached(*a) + k, len, idx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BITWISE_SPILL_VARS;
+
+    #[test]
+    fn bitwise_spill_vars_matches_backend_last_free() {
+        assert_eq!(BITWISE_SPILL_VARS, recant_backend::regs::LAST_FREE as usize);
     }
 }

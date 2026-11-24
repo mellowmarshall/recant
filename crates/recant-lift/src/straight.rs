@@ -75,6 +75,7 @@ impl Walk<'_> {
     /// (tried before `fold_pure`); when `narrow` is `true`, only `< 32`-bit
     /// `xor` qualifies (tried after `fold_pure`, so single-use narrow XORs
     /// still fold to 0 statements instead of emitting a compute/uncompute pair).
+    /// `fold_pure`'s 9-node bitwise cap asks the narrow form too (#779).
     pub(crate) fn straight(
         &self,
         b: usize,

@@ -154,10 +154,12 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // drops its 1/8 bar, 38,366 before #743 lays out and weighs its
     // one-iteration marks as run once);
     // `sha256::compress` lifts whole (#722) and runs on the 1 + 2 padded
-    // blocks of Baseline A's two messages, 3 x 2,489 R-MIR and 3 x 9,751
+    // blocks of Baseline A's two messages, 3 x 2,361 R-MIR and 3 x 9,495
     // PISA-T steps (#726; 3 x 18,660 before #731's resident count, 3 x
     // 15,781 before #737's wider pool, 3 x 14,661 before #751's
-    // disjoint-bit `|` split, 3 x 10,775 before #760's AND-NOT);
+    // disjoint-bit `|` split, 3 x 10,775 before #760's AND-NOT, 3 x 2,489
+    // and 3 x 9,751 before #779 folds its 64 9-node `Maj` trees pure
+    // under spill pressure);
     // `chacha20::block` lifts whole with its two same-module calls inlined
     // (#766) and runs on the 2 keystream blocks of Baseline A's 114-byte
     // message, 4,120 R-MIR and 5,030 PISA-T steps (5,214 before #770
@@ -182,7 +184,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("| sha256 | `sha256::compress` | lifted (fixed arrays) | 3 + 56 | 3 | 7467 (3600/3576/288/3/0) | 29253 (9216/8628/11406/3/0) | 0 |"),
+        md.contains("| sha256 | `sha256::compress` | lifted (fixed arrays) | 3 + 56 | 3 | 7083 (3408/3384/288/3/0) | 28485 (9600/9012/9870/3/0) | 0 |"),
         "{md}"
     );
     // compress's PISA-T against the whole `sha256` row reads as an upper
@@ -235,7 +237,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{json}"
     );
     assert!(
-        json.contains("\"whole\":{\"capacity\":null,\"input_lens\":[3,56],\"calls\":3,\"erasure_sites\":0,\"rmir\":{\"steps\":7467,"),
+        json.contains("\"whole\":{\"capacity\":null,\"input_lens\":[3,56],\"calls\":3,\"erasure_sites\":0,\"rmir\":{\"steps\":7083,"),
         "{json}"
     );
     assert!(

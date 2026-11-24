@@ -89,6 +89,7 @@ mod pid_fft;
 mod pid_step;
 mod pisa;
 mod proofs;
+mod pure_fold_bitwise;
 mod refused;
 mod ret_reader;
 mod rewrite;

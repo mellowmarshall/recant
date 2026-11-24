@@ -125,7 +125,9 @@ column of `spec/lang/README.md`: `ADD`/`SUB` for a variable operand,
 for `x -= y * z`, `XOR`/`XORI`, `ANDX`/`ORX`/`SLLX`/`SRLX`/`SLTUX` for
 `x ^= y & z`, `y | z`, `y << k`, `y >> k`, `y < z`, `ROTL`/`ROTR` for a
 literal amount. Sums, differences and exclusive-ors are split into their
-parts with no temporary. `!a` is `a <ᵤ 1` (`SLTUX` with a temporary 1),
+parts with no temporary, and so is `x ^= a | b` when no bit can be 1 in
+both `a` and `b` (`a | b = a ^ b`; a rotation idiom or a byte swap, #751).
+`!a` is `a <ᵤ 1` (`SLTUX` with a temporary 1),
 `a == b` is `!(a ^ b)`, `!!a` and `!(a == b)` are `0 <ᵤ u` (`SLTUX` from
 r0). A rotation by a variable amount is the per-bit sequence of
 `spec/core/README.md` (nine instructions per amount bit, with a

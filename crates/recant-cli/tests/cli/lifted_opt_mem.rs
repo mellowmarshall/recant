@@ -182,8 +182,8 @@ fn without_the_solver_memory_opt_is_unproved_and_shrinks() {
     let round = "0xc67178f2,1,2,3,4,5,6,7,8";
     // the lifted and optimized steps: (R-MIR, PISA-T) before and after
     for (func, store, before, after) in [
-        (ROUND, round, (49, 169), (45, 113)),
-        (CARRY, "1,2,3,4,5,6,7,8,9,10", (79, 364), (75, 344)),
+        (ROUND, round, (49, 133), (45, 113)),
+        (CARRY, "1,2,3,4,5,6,7,8,9,10", (79, 348), (75, 344)),
     ] {
         let base = [
             "profile", file, "--lift", func, "--fuel", "64", "--store", store,

@@ -523,18 +523,21 @@ fn lifted_tier_runs_under_the_contract() {
     // residency weights, which recant-opt's cost reads through its layout;
     // since #656, #672 and #669 folded pure expressions, return-only ancillas
     // and constant-arm selects, more kernels come out of the lifter already
-    // optimal); fletcher16_byte's `% 255` lifted as a reciprocal (#366) leaves
-    // the optimizer nothing
+    // optimal; since #751 the backend splits a disjoint-bit `|` itself, and
+    // `nlz`, `morton`, `fix16_mul` and `sign` come out of it at the PISA-T
+    // figure the optimizer gave them before, 178, 214, 134 and 28);
+    // fletcher16_byte's `% 255` lifted as a reciprocal (#366) leaves the
+    // optimizer nothing
     assert_eq!(
         (count("proved"), count("unchanged"), count("refused")),
-        (15, 58, 4)
+        (11, 62, 4)
     );
     let fall: Vec<&&Row> = rest.iter().filter(|r| r.after < r.before).collect();
-    assert_eq!(fall.len(), 15);
+    assert_eq!(fall.len(), 11);
     assert!(fall.iter().all(|r| matches!(r.proof, Proof::Proved { .. })));
     let beyond = fall.iter().filter(|r| !r.name.contains("crc32"));
     let tenth = beyond.filter(|r| r.before * 10 >= r.after * 11).count();
-    assert_eq!(tenth, 7, "runs past crc32 that fall by 1.1x or more");
+    assert_eq!(tenth, 5, "runs past crc32 that fall by 1.1x or more");
     let serial: Vec<&str> = rows
         .iter()
         .filter(|r| r.after < r.before && r.kept.contains_key("step form"))
@@ -555,7 +558,9 @@ fn lifted_tier_runs_under_the_contract() {
     };
     assert_eq!(at("kernels::crc32_byte #0"), (358, 59));
     assert_eq!(at("suite::checksum::crc32c_byte #0"), (356, 59));
-    assert_eq!(at("suite::bits::rev #0"), (1707, 333));
+    // `reverse_bits` is disjoint-bit `|`s: 1707 as lifted before #751
+    assert_eq!(at("suite::bits::rev #0"), (706, 333));
+    assert_eq!(at("suite::arith::fix16_mul #0"), (134, 134));
     assert_eq!(at("suite::arith::fix16_sadd #0"), (72, 72));
     assert_eq!(at("suite::checksum::fletcher16_byte #0"), (132, 132));
 }

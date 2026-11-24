@@ -290,8 +290,11 @@ fn a_rewrite_with_a_wrong_shift_is_refuted() {
     let z3 = z3();
     // the first of these small kernels whose optimized program has a
     // shift the pass wrote (the quarter round's rotations are `rotl=`
-    // updates in place since #258, with no shift to rewrite)
-    const SMALL: [&str; 6] = [
+    // updates in place since #258, with no shift to rewrite; since #751
+    // the backend splits a disjoint-bit `|` itself, and of these only
+    // `ops_unsigned` keeps a rewritten shift)
+    const SMALL: [&str; 7] = [
+        "lifted kernels::ops_unsigned",
         "lifted kernels::ops_sext",
         "lifted kernels::ops_branches",
         "lifted kernels::ops_narrow",

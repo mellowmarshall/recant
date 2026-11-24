@@ -35,7 +35,7 @@ it).
 | `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order; and a certificate of two checks, lemmas included, by its claim's parts (#456), each part also by cases of Boolean terms (#500) |
 | `backend_cert` | The backend certificates |
 | `backend_machine` | Their claims on the memory, the park flags and the stop codes, for a program that uses them (#332) |
-| `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `backend_consts`, `backend_place`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields, and a general rule's immediate free (#237); each placed pair moved to its canonical placement (#216), and a placed instance's words and path ends (`backend_place::words`, `reach`, #235) |
+| `backend_rules`, `backend_struct`, `backend_terms`, `backend_terms_bits`, `backend_flow`, `backend_rename`, `backend_consts`, `backend_place`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms and their possible-bit masks (#751); each instance renamed to its rule's canonical lemma (#214), with the spec's register fields, and a general rule's immediate free (#237); each placed pair moved to its canonical placement (#216), and a placed instance's words and path ends (`backend_place::words`, `reach`, #235) |
 | `sim_invert`, `sim_invert_calls` | The `invert` certificate by simulation, loops and recursion included; its call summaries, with flags and memory (#332) |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back`, `sim_jumps` | A backend segment's forward claim, and its backward claim; the branch pairs' paths, stops included, run by their flow lemmas both ways |
@@ -1274,6 +1274,18 @@ commute, shifts by 32 or more are 0, rotations are mod 32, `==`), and
 program's code and its recorded step together, so that only the
 composition can refuse it. The test `every_compiled_program_passes_the_structural_check`
 prints the steps, the instances and the time.
+**`backend_terms_bits` is trusted code too** (#751): its
+`possible_bits(t)` is a mask of the bits that can be 1 in `t` (the
+term's structure, cut to `bit_mask(term_max(t))`), and `backend_terms::bin`
+writes `a | b` as `a ^ b` when the two masks share no bit. A mask too
+small could pass a wrong program, so `backend_disjoint_or` pins it: Z3
+proves each transfer function (`<<`, `>>`, the constant rotations, `&`,
+`|`, `^`, `*` by a 0/1 or 0 factor, `!` and `<`, the `term_max` cut) and
+the identity `a | b = a ^ b` for disjoint masks, refutes the overlapping
+`(x << 16) | (x >> 15)`, and the structural check refuses a forged split
+of it. Each mask is a subset of the backend's own
+(`select::patterns::possible_bits`), so every `|` the backend splits is
+an `^` here.
 
 **Composed with the simulation.** `sim_backend::backend` runs the
 structural check first, and then each statement's code as its effect on

@@ -10,8 +10,10 @@
 //! exclusive or is a constant and a set of terms; `&`, `|` and `*` are
 //! commutative (their operands are sorted) with their `0`, `1` and `u32::MAX`
 //! identities (and `1 & b = b`, `(1 ^ b) & c = !b & c`, `!(1 ^ b) & c = b & c`
-//! for 0/1 terms); `a == b` is `!(a ^ b)`; `a <ᵤ b` is `(!a) & b` when
-//! `term_max(b) <= 1` and `0 <ᵤ x` is `!!x`; `not` strips zero-preserving
+//! for 0/1 terms); `a | b` is `a ^ b` when no bit can be 1 in both
+//! (`crate::backend_terms_bits::possible_bits`, #751); `a == b` is
+//! `!(a ^ b)`; `a <ᵤ b` is `(!a) & b` when `term_max(b) <= 1` and `0 <ᵤ x`
+//! is `!!x`; `not` strips zero-preserving
 //! outer rotations (`rot(x, n)` and `k ^ rot(x, const)`); a shift by 32 or
 //! more is 0 and by 0 is the word itself; a rotation by a constant is
 //! canonicalized to a left rotation by 1..=31 and composed with an inner
@@ -223,6 +225,12 @@ pub fn bin(op: BinOp, a: &T, b: &T) -> T {
             if *a == T::Const(u32::MAX) || *b == T::Const(u32::MAX) {
                 return T::Const(u32::MAX);
             }
+            if crate::backend_terms_bits::possible_bits(a)
+                & crate::backend_terms_bits::possible_bits(b)
+                == 0
+            {
+                return xor(a, b);
+            }
         }
         BinOp::And => {
             if *a == T::Const(0) || *b == T::Const(0) {
@@ -393,7 +401,7 @@ pub fn to_expr(t: &T) -> Option<Expr> {
 }
 
 /// Smallest `2^k - 1` mask at least `m` (`0` for `0`).
-fn bit_mask(m: u32) -> u32 {
+pub(crate) fn bit_mask(m: u32) -> u32 {
     match m {
         0 => 0,
         _ => u32::MAX >> m.leading_zeros(),

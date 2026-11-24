@@ -25,6 +25,18 @@ fn maj_ir(inputs: usize) -> String {
     )
 }
 
+/// [`maj_ir`] with `%maj` returned directly: the `Term::Ret` arm.
+fn maj_ret_ir(inputs: usize) -> String {
+    let p = pad(inputs - 3);
+    format!(
+        "{DL}\ndefine noundef i32 @maj_ret(i32 noundef %a, i32 noundef %b, \
+         i32 noundef %c{p}) unnamed_addr {{\nstart:\n  \
+         %x = xor i32 %a, %b\n  %t1 = and i32 %x, %c\n  \
+         %t2 = and i32 %a, %b\n  %maj = xor i32 %t1, %t2\n  \
+         ret i32 %maj\n}}\n"
+    )
+}
+
 /// `%e = (a + b) - ((a * c) + d)`: 9 AST nodes, depth 3, one live use in a
 /// `xor` consumer, so only the node cap rejects it. Every input stays live
 /// past `%e`, so `%e` cannot update an input in place.
@@ -42,7 +54,7 @@ fn arith_ir(inputs: usize) -> String {
 }
 
 /// An `aes128::sbox`-style byte chain: `%x1 = x0 ^ rotl(y, 3)` (9 AST
-/// nodes, each rotation a `shl`, `lshr`, and `or`) then
+/// nodes: the rotation a `shl` masked by `& 0xff`, an `lshr`, an `or`) then
 /// `%x2 = x1 ^ rotl(y, 4)`. `%x0` dies at `%x1` and `rotl(y, 3)` does not
 /// read it, so `%x1` has the in-place narrow form `x0 ^= rotl(y, 3)`.
 fn sbox_ir(inputs: usize) -> String {
@@ -152,4 +164,15 @@ fn narrow_xor_with_in_place_form_does_not_fold_at_29_inputs() {
         let back = recant_mir::interp::run(&c, bwd, 4, 0, &end).expect("ok");
         assert_eq!(back, start, "backward {x:#x} {y:#x}");
     }
+}
+
+#[test]
+fn bitwise_nine_node_maj_folds_into_return_only_at_29_inputs() {
+    let l = recant_lift::lift(&maj_ret_ir(29), "maj_ret").expect("lifts");
+    assert!(!l.values.contains_key("maj"), "`%maj` folds into `ret`");
+    assert_eq!(l.stats.ancillas, 0);
+    check_runs(&l, |[a, b, c, _]| maj(a, b, c));
+    let l = recant_lift::lift(&maj_ret_ir(28), "maj_ret").expect("lifts");
+    assert!(l.values.contains_key("maj"), "28 inputs: `%maj` keeps it");
+    check_runs(&l, |[a, b, c, _]| maj(a, b, c));
 }

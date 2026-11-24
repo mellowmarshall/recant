@@ -410,16 +410,21 @@ impl Walk<'_> {
         Ok(fold.then(|| cached.take().expect("populated above")))
     }
 
-    /// The node cap of folding `e`, instruction `i` of block `b` (#779):
+    /// Whether `e` (of `sz` nodes), instruction `i` of block `b`, is over
+    /// its node cap (#779): [`MAX_PURE_NODES`], or
     /// [`MAX_BITWISE_PURE_NODES`] when `e` is bitwise, the walk already
     /// holds [`BITWISE_SPILL_VARS`] variables, and `i` has no in-place
-    /// narrow `xor` form (as in `aes128::sbox`); [`MAX_PURE_NODES`] else.
-    fn max_pure_nodes(&self, b: usize, i: usize, e: &Expr) -> Result<usize, Error> {
-        let spills = self.inputs.len() + self.ancillas.len() >= BITWISE_SPILL_VARS;
-        if is_bitwise_pure(e) && spills && self.straight(b, i, true)?.is_none() {
-            return Ok(MAX_BITWISE_PURE_NODES);
+    /// narrow `xor` form (as in `aes128::sbox`). Only a tree of exactly
+    /// `MAX_BITWISE_PURE_NODES` nodes asks those.
+    fn over_cap(&self, b: usize, i: usize, e: &Expr, sz: usize) -> Result<bool, Error> {
+        if sz <= MAX_PURE_NODES {
+            return Ok(false);
         }
-        Ok(MAX_PURE_NODES)
+        if sz > MAX_BITWISE_PURE_NODES || !is_bitwise_pure(e) {
+            return Ok(true);
+        }
+        let spills = self.inputs.len() + self.ancillas.len() >= BITWISE_SPILL_VARS;
+        Ok(!spills || self.straight(b, i, true)?.is_some())
     }
 
     /// Fold straight-line single-live-use pure instruction `i` of block `b`
@@ -449,7 +454,7 @@ impl Walk<'_> {
                 }
                 let e = cached.as_ref().expect("populated above");
                 let sz = pure_size(e);
-                if sz > self.max_pure_nodes(b, i, e)?
+                if self.over_cap(b, i, e, sz)?
                     || expr_depth(e) > MAX_PURE_DEPTH
                     || !consumer_accepts_pure(&consumer.op, &inst.name, sz)
                     || !self.pure_leaves_safe(b, i, &inst.name, e)
@@ -474,7 +479,7 @@ impl Walk<'_> {
                 }
                 let e = cached.as_ref().expect("populated above");
                 let sz = pure_size(e);
-                if sz > self.max_pure_nodes(b, i, e)?
+                if self.over_cap(b, i, e, sz)?
                     || expr_depth(e) > MAX_PURE_DEPTH
                     || !self.pure_leaves_safe(b, i, &inst.name, e)
                 {

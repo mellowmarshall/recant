@@ -1718,3 +1718,27 @@ together pass it still fails with `TooMuchMemory`.
   (control 958 → 542); its R-MIR steps (2,164) do not change. #777
   then drops it to 3,474 PISA-T (1,960 R-MIR, 52 memory steps): `kp`
   hoisted out of the loop, each byte loaded straight into the state.
+
+## Fold 9-node bitwise trees under spill pressure (#779)
+
+`fold_pure` (`pure.rs`) folds a single-use tree of up to 8 nodes into
+its consumer. A tree of exactly 9 nodes folds too (`over_cap`) when all
+three hold:
+
+- it uses only literals, variables, shifts, `^`, `&`, and `|`
+  (`is_bitwise_pure`; no compare, arithmetic, or boolean `!`);
+- the walk already holds `>= 29` variables, inputs plus ancillas
+  (`BITWISE_SPILL_VARS`, recant-backend's `regs::LAST_FREE`:
+  `Layout::registers` needs `vars < 29`), so the scalar module spills
+  and an ancilla costs memory traffic that a recomputed node does not;
+- the instruction has no in-place narrow `xor` form
+  (`straight(b, i, true)`), so a byte chain as in `aes128::sbox`
+  keeps its update in place.
+
+- **What moved**: only `sha256::compress`, whose 64 `Maj` trees,
+  `((a ^ b) & c) ^ (a & b)`, fold. Per call R-MIR drops from 2,489 to
+  2,361 steps and PISA-T from 9,751 to 9,495 (memory steps down, forward
+  and uncompute up); on the scorecard's 3 blocks, 7,467 to 7,083 R-MIR
+  and 29,253 to 28,485 PISA-T. `certs.lock` and `energy.lock` do not
+  change. Tests: `tests/lift/pure_fold_bitwise.rs` and recant-smt
+  `tests/certs/pure_fold_bitwise.rs`.

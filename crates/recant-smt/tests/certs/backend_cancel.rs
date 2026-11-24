@@ -17,7 +17,10 @@
 //! certificates (`q16::wrap_angle` here; `pid::PidQ15::step` and
 //! `sha256::compress` in `backend_zero_kernels`); it finds a model of a
 //! hand-built program that claims a false cancel and skips its store
-//! (`backend_struct` takes it), and of a false cancel with its store.
+//! (`backend_struct` takes it; the monolithic `backend` refutes it, and
+//! `backend-back`, a claim of reversibility alone, proves it), and of a
+//! false cancel with its store. A backward run from a
+//! non-image store ends as `Contract` or `Unclean`, not `Done`.
 
 use crate::backend_zero_kernels::{self as kernels, PATHS};
 use crate::support::{prove, z3};
@@ -446,6 +449,28 @@ fn a_hand_built_false_cancel_passes_the_structural_check() {
     assert_ne!(got, EmuOutcome::Done(done(&plain, &s, EmuDir::Forward)));
 }
 
+/// A backward run from a non-image store: `v24`, whose cancel skipped
+/// its store, is 5 at the end, not 0. The backward code skips its load,
+/// so the run cannot give back a start that meets the contract.
+#[test]
+fn a_backward_run_from_a_non_image_store_is_not_done() {
+    let (m, p) = under(SCALAR, 0);
+    let c = wf::check(&m).expect("checked");
+    let mut end = done(&p, &start(0, 5), EmuDir::Forward);
+    assert_eq!(end[24], 0, "v24 ends 0");
+    end[24] = 5;
+    let back = p.try_load(&end, EmuDir::Backward).expect("never refused");
+    let got = p.run(back, 1_000_000);
+    assert!(
+        matches!(got, EmuOutcome::Contract(_) | EmuOutcome::Unclean(_)),
+        "{got:?}"
+    );
+    // the plain program takes that store backward
+    let plain = compile_mem(&c, 0).expect("compiles");
+    let back = plain.try_load(&end, EmuDir::Backward).expect("any store");
+    assert!(matches!(plain.run(back, 1_000_000), EmuOutcome::Done(_)));
+}
+
 fn verdict(c: &Certificate) -> Outcome {
     prove(&z3(), c)
         .unwrap_or_else(|e| panic!("{}: {e}", c.name))
@@ -489,6 +514,14 @@ fn false_cancels_are_refuted() {
         refuted(&sim_backend::backend(&c, &p, "false").expect("backend-sim"));
         refuted(&sim_backend::backend_back(&c, &p, "false").expect("backend-back-sim"));
     }
+    // the monolithic `backend` runs the real words: it refutes the
+    // hand-built program too. `backend-back` claims only that the code
+    // runs back to its exact start, which every PISA-T program does: it
+    // proves even this one, so it cannot catch a false cancel
+    let (m, q) = hand_built();
+    let c = wf::check(&m).expect("checked");
+    refuted(&backend_cert::backend(&c, &q, "false").expect("backend"));
+    proved(&backend_cert::backend_back(&q, "false").expect("backend-back"));
 }
 
 #[test]

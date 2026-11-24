@@ -149,6 +149,9 @@ pub struct Span {
     /// The variable a cancel makes 0 at the span's end (#786; [`zero`]):
     /// the simulation certificates claim its word there is 0.
     pub zero_out: Vec<usize>,
+    /// An unmasked access's `i` and `2^k` (#793; [`range`]): the
+    /// simulation certificates claim `i`'s word is below `2^k` there.
+    pub below: Option<(usize, u32)>,
 }
 
 /// Where a statement's code may stop, in a module with memory or park
@@ -280,6 +283,8 @@ struct Check<'a> {
     /// Each frame `EXCH` of the step being run: its register and frame
     /// word, in order ([`Check::discover_out_cache`]).
     frame_loads: Vec<(usize, u32)>,
+    /// The address term the unmasked access being run may use ([`range`]).
+    below: Option<T>,
 }
 
 /// Check `p`, compiled from `c`, against its own steps.
@@ -315,9 +320,11 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
         ended: None,
         memory: p.uses_memory(),
         frame_loads: Vec::new(),
+        below: None,
     };
     zero::verify(m, p)?;
     zero::verify_cancels(m, p)?;
+    range::verify(m, p)?;
     let targets = targets(m, p);
     for &t in &targets {
         let code = t.code(m).ok_or_else(|| format!("{t:?}: no code"))?;
@@ -511,6 +518,7 @@ impl<'a> Check<'a> {
                     out_cache,
                     zero_in: zero_in.to_vec(),
                     zero_out,
+                    below: None,
                 },
             );
         }
@@ -670,3 +678,6 @@ mod back;
 
 #[path = "backend_struct_zero.rs"]
 mod zero;
+
+#[path = "backend_struct_range.rs"]
+mod range;

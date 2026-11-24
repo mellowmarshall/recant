@@ -10,7 +10,9 @@
 //!   Its address register must hold the statement's address, by
 //!   position; an exchange must write the variable's own word. An
 //!   unguarded access needs an address term proven below `msize`; a guarded one
-//!   the guard's `k` equal to `msize`.
+//!   the guard's `k` equal to `msize`. An unmasked access (#793) takes its
+//!   index's term unproven, which the certificates bound
+//!   ([`super::range`]).
 //! - **A flag instance** must be on the variable's word; a park or wake on
 //!   its home register (a flag belongs to a register, and the relation
 //!   reads a variable's flag from its home); `burn` makes the word 0.
@@ -66,7 +68,9 @@ impl Check<'_> {
         };
         let touch = match r.meaning {
             Meaning::Mxor | Meaning::Exch => {
-                if crate::backend_terms::term_max(&st.regs[n[1]]) >= msize {
+                let unmasked = matches!(r.meaning, Meaning::Mxor)
+                    && self.below.as_ref() == Some(&st.regs[n[1]]);
+                if !unmasked && crate::backend_terms::term_max(&st.regs[n[1]]) >= msize {
                     return Err(format!("{}: an address not proven below msize", i.rule));
                 }
                 let op = match r.meaning {
@@ -152,10 +156,19 @@ impl Check<'_> {
             }
             _ => return Err("not a memory or flag statement".into()),
         };
+        let below = match i {
+            Instr::Mem { addr, .. } => self.unmasked(s, addr, slots),
+            _ => None,
+        };
         let (k, dst, touch) = match i {
             Instr::Mem { op, dst, src, addr } => {
                 let k = pos(*src).ok_or("the source is not live")?;
-                let a = expr(addr, &read).ok_or("the address reads a value that is not live")?;
+                let a = match below {
+                    Some((x, _)) => start_vals[x].clone(),
+                    None => {
+                        expr(addr, &read).ok_or("the address reads a value that is not live")?
+                    }
+                };
                 let atom = start_vals[k].clone();
                 let new = match op {
                     MemOp::Xor => xor(&atom, &T::Atom(WORD)),
@@ -182,7 +195,10 @@ impl Check<'_> {
         };
         let in_cache = *cache;
         let start = self.start_cached_zero(T::Const(0), &in_cache, zero_in);
-        let (end, got) = self.run(s, pc, start)?;
+        self.below = below.map(|(x, _)| start_vals[x].clone());
+        let ran = self.run(s, pc, start);
+        self.below = None;
+        let (end, got) = ran?;
         let found = match (self.touched.as_slice(), &touch) {
             ([Touch::Flag(op, r, w)], Touch::Flag(o, home, a)) => {
                 op == o && w == a && (*home == usize::MAX || r == home)
@@ -214,6 +230,7 @@ impl Check<'_> {
                 out_cache,
                 zero_in: zero_in.to_vec(),
                 zero_out: Vec::new(),
+                below,
             },
         );
         *cache = out_cache;

@@ -251,6 +251,11 @@ impl Hook for Segment<'_> {
                     if run.is_some() && !needs.is_empty() {
                         self.made.zero.push(app("=>", &[guard, &and(&needs)]));
                     }
+                    // an unmasked access reads below its bound (#793)
+                    let below = crate::sim_range::span_below(m, sp, (self.homes, self.first));
+                    self.made
+                        .zero
+                        .extend(below.map(|b| app("=>", &[guard, &b])));
                     let run_ = run.as_deref().unwrap_or_default();
                     let at = (self.homes, self.first);
                     let leaves = crate::sim_zero::leaves(guard, sp, run_, at);

@@ -17,7 +17,7 @@
 
 #[allow(dead_code)]
 #[path = "../../../recant-workloads/src/crc32.rs"]
-mod native;
+pub(crate) mod native;
 
 use crate::support::{prove, z3};
 use recant_backend::exec::Outcome as EmuOutcome;

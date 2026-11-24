@@ -88,6 +88,9 @@ pub struct ProcCode<'a> {
     block: usize,
     /// Each block's entry-zero set ([`crate::zeros`]; `main` only).
     zeros: &'a [Vec<usize>],
+    /// The accesses `(block, statement)` that leave out their mask
+    /// ([`crate::ranges`]; `main` only).
+    unmasked: &'a [(usize, usize)],
     /// The variables still 0 in the block being emitted.
     live_zero: Vec<usize>,
     /// The variables 0 at the pending stretch's start.
@@ -177,20 +180,22 @@ impl<'a> ProcCode<'a> {
         layout: Layout,
         far: (&'a Far, &'a Long),
     ) -> Result<Emitted, Error> {
-        ProcCode::emit_under(p, target, layout, far, &[])
+        ProcCode::emit_under(p, target, layout, far, (&[], &[]))
     }
 
     /// [`ProcCode::emit`] with each block's entry-zero set `zeros`
-    /// ([`crate::zeros::must_zero`]; empty: none).
+    /// ([`crate::zeros::must_zero`]; empty: none) and the accesses
+    /// `unmasked` that leave out their mask ([`crate::ranges`]).
     pub fn emit_under(
         p: &'a Proc,
         target: Target,
         layout: Layout,
         far: (&'a Far, &'a Long),
-        zeros: &'a [Vec<usize>],
+        (zeros, unmasked): (&'a [Vec<usize>], &'a [(usize, usize)]),
     ) -> Result<Emitted, Error> {
         let mut c = ProcCode::new(p, target, layout, far);
         c.zeros = zeros;
+        c.unmasked = unmasked;
         let mut all = Emitted::default();
         for k in 0..c.order().len() {
             all.push(c.block(k)?);
@@ -252,6 +257,7 @@ impl<'a> ProcCode<'a> {
             slots: Vec::new(),
             block: 0,
             zeros: &[],
+            unmasked: &[],
             live_zero: Vec::new(),
             stretch_zero: Vec::new(),
             cancel: Cancel::default(),
@@ -563,7 +569,8 @@ impl<'a> ProcCode<'a> {
             }
             Instr::Mem { op, dst, src, addr } if mem::proven(addr, self.layout.msize()) => {
                 let d = self.reg(*src);
-                let ops = self.mem_vops(*op, d, addr)?;
+                let addr = crate::ranges::address(self.unmasked, (self.block, j), addr);
+                let ops = self.mem_vops(*op, d, &addr)?;
                 self.slots[d] = *dst;
                 pending.push((j, ops, vec![d], Vec::new()));
             }

@@ -204,6 +204,7 @@ mod tests {
             out_cache: Default::default(),
             zero_in: Vec::new(),
             zero_out: Vec::new(),
+            below: None,
         };
         let back = [Back::Park(3, vec![1], Vec::new())];
         let ok = "g".to_string();

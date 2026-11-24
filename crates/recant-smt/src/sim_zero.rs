@@ -35,7 +35,7 @@ use recant_backend::regs::Home;
 
 /// Refuse the backward form for a program under a contract (module doc).
 pub(crate) fn refuse_backward(p: &Compiled, what: &str) -> Result<(), BackendError> {
-    match p.zero.is_empty() {
+    match p.zero.is_empty() && !crate::sim_range::under(p) {
         true => Ok(()),
         false => Err(BackendError::Mismatch(format!(
             "{what} does not support an entry-zero contract"
@@ -45,13 +45,14 @@ pub(crate) fn refuse_backward(p: &Compiled, what: &str) -> Result<(), BackendErr
 
 /// The `claim:` header's words on the contract: empty with none.
 pub(crate) fn claim_text(p: &Compiled) -> String {
-    match p.zero.is_empty() {
+    let zero = match p.zero.is_empty() {
         true => String::new(),
         false => format!(
             " Under the entry-zero contract (#782): every run starts at main's entry with the variables {:?} 0, a premise; each block of main starts with its zero set 0 (verified by the structural check, claimed at each edge), and each statement's code runs as its effect from its zero set's homes 0, claimed where it runs.",
             p.zero
         ),
-    }
+    };
+    zero + &crate::sim_range::claim_text(p)
 }
 
 /// `(= x #x00000000)`.
@@ -67,6 +68,7 @@ pub(crate) fn premise(p: &Compiled, x: &[String]) -> Option<String> {
         .iter()
         .filter_map(|i| x.get(*i))
         .map(|w| is_zero(w))
+        .chain(crate::sim_range::premise(p, x))
         .collect();
     (!zs.is_empty()).then(|| and(&zs))
 }

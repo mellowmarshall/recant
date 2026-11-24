@@ -173,6 +173,7 @@ mod sim_lift_slice;
 mod sim_links;
 pub mod sim_lower;
 mod sim_lower_calls;
+mod sim_range;
 pub mod sim_relation;
 mod sim_segment;
 mod sim_state;

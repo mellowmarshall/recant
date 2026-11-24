@@ -1,0 +1,315 @@
+//! The range contract (#793): a power-of-two index mask `i & (2^k - 1)`
+//! that a counted loop keeps below `2^k` is left out, so the access reads
+//! `m[i]` with one `MXOR x, [ri]`. Only an exclusive or (`x ^= m[e]`) is
+//! matched: an exchange keeps its mask.
+//!
+//! The contract ([`crate::compile_mem_under`]) gives, per variable, the
+//! bits that are 0 at `main`'s entry; [`crate::zeros::bits`] keeps the
+//! partial masks. [`facts`] is an untrusted tracker: the facts it gives
+//! each block of `main` are claimed and proved by the simulation
+//! certificates (recant-smt `sim_range`), and the structural check only
+//! checks their form. It matches only this shape, by variable position:
+//!
+//! - A loop block whose body has an access `x ^= m[i & (2^k - 1)]`,
+//!   `k >= 1` and `2^k <= msize`; before it the only write of `rem` is
+//!   `rem -= 1`, after it the only write of `i` is `i += 1`, and nothing
+//!   writes `n`. Its tail exits on `rem == 0`, and its back edge comes to
+//!   its head straight or through one empty block (the bridge).
+//! - One pre-header, the loop's only other predecessor, with `i` and
+//!   `rem` in its zero set: the only write of either is `rem ^= n`.
+//! - The pre-header is entered on the zero edge of the `begin` block's
+//!   fork on a flag `f` (0 at entry) that `begin` sets as
+//!   `f ^= (n == 0)`, and the contract makes `n < 2^k`.
+//!
+//! Then `begin` has `n < 2^k`, the pre-header also `n != 0`, and the loop
+//! head and the bridge `i + rem == n`, `rem != 0`, `rem <= n`, `n < 2^k`.
+//! So at the access `i = n - rem < n < 2^k`: the mask changes nothing.
+
+use crate::zeros::{begin, edges, step_slots, written};
+use crate::{Compiled, Error};
+use recant_mir::ir::{BinOp, Expr, Instr, Link, MemOp, Proc, Region, UpdateOp, Value};
+use recant_mir::wf::Checked;
+
+/// A fact about the words of a block's start, by variable position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Fact {
+    /// The word is below the bound (unsigned).
+    Below(usize, u32),
+    /// The word is not 0.
+    NonZero(usize),
+    /// `a + b == c` (mod 2^32).
+    Sum(usize, usize, usize),
+    /// `a <= b` (unsigned).
+    Le(usize, usize),
+}
+
+/// The mask of an address `Val(v) & Lit(2^k - 1)`: `(v, 2^k)`.
+pub fn masked(addr: &Expr) -> Option<(Value, u32)> {
+    let Expr::Bin(BinOp::And, a, b) = addr else {
+        return None;
+    };
+    match (a.as_ref(), b.as_ref()) {
+        (Expr::Val(v), Expr::Lit(m)) if *m != 0 && m.wrapping_add(1) & m == 0 => {
+            Some((*v, m.checked_add(1)?))
+        }
+        _ => None,
+    }
+}
+
+/// The position of `v` in `slots`.
+fn pos(slots: &[Value], v: Value) -> Option<usize> {
+    slots.iter().position(|w| *w == v)
+}
+
+/// Each statement of block `b` of `p` with the positions it writes.
+fn writes(p: &Proc, b: usize) -> Option<Vec<(Vec<usize>, Vec<Value>)>> {
+    let blk = &p.blocks[b];
+    let mut slots = blk.head.values().to_vec();
+    let mut out = Vec::new();
+    for i in &blk.body {
+        let w = written(i, &slots)?;
+        out.push((w, slots.clone()));
+        step_slots(i, &mut slots);
+    }
+    Some(out)
+}
+
+/// The statements of `b` that write position `x`.
+fn writers(ws: &[(Vec<usize>, Vec<Value>)], x: usize) -> Vec<usize> {
+    (0..ws.len()).filter(|j| ws[*j].0.contains(&x)).collect()
+}
+
+/// Is statement `j` of block `b` `x op= lit` (by position)?
+fn update(p: &Proc, (b, j): (usize, usize), x: usize, want: (UpdateOp, &Expr)) -> bool {
+    let Some(ws) = writes(p, b) else { return false };
+    matches!(&p.blocks[b].body[j], Instr::Update { op, src, e, .. }
+        if *op == want.0 && e == want.1 && pos(&ws[j].1, *src) == Some(x))
+}
+
+/// One matched loop: its block, bridge, pre-header, access and positions.
+struct Shape {
+    lp: usize,
+    bridge: Option<usize>,
+    pre: usize,
+    begin: usize,
+    access: usize,
+    i: usize,
+    rem: usize,
+    n: usize,
+    bound: u32,
+}
+
+/// The loop at block `lp` of `p`, if it has the module doc's shape.
+fn shape(
+    p: &Proc,
+    lp: usize,
+    bits: &[(usize, u32)],
+    zeros: &[Vec<usize>],
+    msize: u32,
+) -> Option<Shape> {
+    let blk = &p.blocks[lp];
+    let (Link::Fork(h), Link::Fork(t)) = (&blk.head, &blk.tail) else {
+        return None;
+    };
+    if h.region != Region::Loop || t.region != Region::Loop {
+        return None;
+    }
+    let ws = writes(p, lp)?;
+    let (access, (iv, bound)) = blk.body.iter().enumerate().find_map(|(j, s)| match s {
+        Instr::Mem {
+            op: MemOp::Xor,
+            addr,
+            ..
+        } => masked(addr).map(|m| (j, m)),
+        _ => None,
+    })?;
+    if bound > msize {
+        return None;
+    }
+    let i = pos(&ws[access].1, iv)?;
+    let Expr::Bin(BinOp::Eq, rv, z) = &t.cond else {
+        return None;
+    };
+    let (Expr::Val(rv), Expr::Lit(0)) = (rv.as_ref(), z.as_ref()) else {
+        return None;
+    };
+    let rem = pos(t.values.as_slice(), *rv)?;
+    let (wi, wr) = (writers(&ws, i), writers(&ws, rem));
+    let ([u], [d]) = (wi.as_slice(), wr.as_slice()) else {
+        return None;
+    };
+    let one = Expr::Lit(1);
+    let ok = *d < access && *u > access && i != rem;
+    if !ok
+        || !update(p, (lp, *d), rem, (UpdateOp::Sub, &one))
+        || !update(p, (lp, *u), i, (UpdateOp::Add, &one))
+    {
+        return None;
+    }
+    // the back edge: straight, or through one empty bridge block
+    let es = edges(p);
+    let into = |k: usize| es.iter().filter(move |(_, s)| *s == k).map(|(a, _)| *a);
+    let back = t.labels[1];
+    let bridge = p
+        .blocks
+        .iter()
+        .position(|b| b.head.labels().contains(&back) && b.body.is_empty());
+    let bridge = bridge.filter(|b| *b != lp && p.blocks[*b].tail.labels() == [h.labels[1]]);
+    let from_back = |k: usize| k == lp || Some(k) == bridge;
+    let pres: Vec<usize> = into(lp).filter(|k| !from_back(*k)).collect();
+    let [pre] = pres.as_slice() else { return None };
+    let pre = *pre;
+    if !p.blocks[pre].tail.labels().contains(&h.labels[0]) {
+        return None;
+    }
+    // the pre-header: `rem ^= n`, the only write of `i`, `rem` or `n`
+    let pw = writes(p, pre)?;
+    let (pi, pr) = (writers(&pw, i), writers(&pw, rem));
+    let [r] = pr.as_slice() else { return None };
+    let Instr::Update {
+        op: UpdateOp::Xor,
+        e: Expr::Val(nv),
+        ..
+    } = &p.blocks[pre].body[*r]
+    else {
+        return None;
+    };
+    let n = pos(&pw[*r].1, *nv)?;
+    let zp = zeros.get(pre)?;
+    if !pi.is_empty() || !writers(&pw, n).is_empty() || !zp.contains(&i) || !zp.contains(&rem) {
+        return None;
+    }
+    if !update(p, (pre, *r), rem, (UpdateOp::Xor, &Expr::Val(*nv)))
+        || n == i
+        || n == rem
+        || !writers(&ws, n).is_empty()
+    {
+        return None;
+    }
+    // the contract: `n < 2^k`
+    let high = !(bound - 1);
+    bits.iter().find(|(x, m)| *x == n && m & high == high)?;
+    flag_edge(p, pre, n, zeros).map(|begin| Shape {
+        lp,
+        bridge,
+        pre,
+        begin,
+        access,
+        i,
+        rem,
+        n,
+        bound,
+    })
+}
+
+/// The `begin` block when `pre` is entered only on the zero edge of its
+/// fork on a flag `f ^= (n == 0)`, `f` 0 at entry and the only write of
+/// `f` and of `n` there.
+fn flag_edge(p: &Proc, pre: usize, n: usize, zeros: &[Vec<usize>]) -> Option<usize> {
+    let b0 = begin(p)?;
+    let into: Vec<usize> = edges(p)
+        .iter()
+        .filter(|(_, s)| *s == pre)
+        .map(|(a, _)| *a)
+        .collect();
+    if into != [b0] || p.blocks[pre].head.labels().len() != 1 {
+        return None;
+    }
+    let Link::Fork(f) = &p.blocks[b0].tail else {
+        return None;
+    };
+    let Expr::Val(fv) = &f.cond else { return None };
+    if f.region != Region::If || !p.blocks[pre].head.labels().contains(&f.labels[1]) {
+        return None;
+    }
+    let fpos = pos(&f.values, *fv)?;
+    let ws = writes(p, b0)?;
+    let [j] = writers(&ws, fpos)[..] else {
+        return None;
+    };
+    let is_zero = Expr::Bin(
+        BinOp::Eq,
+        Box::new(Expr::Val(ws[j].1[n])),
+        Box::new(Expr::Lit(0)),
+    );
+    let set = update(p, (b0, j), fpos, (UpdateOp::Xor, &is_zero));
+    let ok = set && writers(&ws, n).is_empty() && zeros.get(b0)?.contains(&fpos) && fpos != n;
+    ok.then_some(b0)
+}
+
+/// The facts of each block of `main` and its unmasked accesses
+/// `(block, statement)`, sorted and unique (module doc); empty when no
+/// loop has the shape.
+pub fn facts(
+    main: &Proc,
+    bits: &[(usize, u32)],
+    zeros: &[Vec<usize>],
+    msize: u32,
+) -> (Vec<Vec<Fact>>, Vec<(usize, usize)>) {
+    let mut facts = vec![Vec::new(); main.blocks.len()];
+    let mut unmasked = Vec::new();
+    if bits.is_empty() || zeros.is_empty() {
+        return (Vec::new(), unmasked);
+    }
+    for lp in 0..main.blocks.len() {
+        let Some(s) = shape(main, lp, bits, zeros, msize) else {
+            continue;
+        };
+        let below = Fact::Below(s.n, s.bound);
+        facts[s.begin].push(below);
+        facts[s.pre].extend([Fact::NonZero(s.n), below]);
+        let head = [
+            Fact::Sum(s.i, s.rem, s.n),
+            Fact::NonZero(s.rem),
+            Fact::Le(s.rem, s.n),
+            below,
+        ];
+        for b in std::iter::once(s.lp).chain(s.bridge) {
+            facts[b].extend(head);
+        }
+        unmasked.push((s.lp, s.access));
+    }
+    if unmasked.is_empty() {
+        return (Vec::new(), unmasked);
+    }
+    for f in &mut facts {
+        f.sort_unstable();
+        f.dedup();
+    }
+    unmasked.sort_unstable();
+    unmasked.dedup();
+    (facts, unmasked)
+}
+
+/// The address an access at `(block, statement)` of `main` takes:
+/// its `Val(i)` when it is in `unmasked`, else `addr`.
+pub fn address(unmasked: &[(usize, usize)], at: (usize, usize), addr: &Expr) -> Expr {
+    match (unmasked.binary_search(&at).is_ok(), masked(addr)) {
+        (true, Some((v, _))) => Expr::Val(v),
+        _ => addr.clone(),
+    }
+}
+
+/// A program's range facts by block and its unmasked accesses.
+pub type Ranged = (Vec<Vec<Fact>>, Vec<(usize, usize)>);
+
+/// `main`'s zero sets and unmasked accesses, as the emission reads them.
+pub(crate) type Under<'a> = (&'a [Vec<usize>], &'a [(usize, usize)]);
+
+/// The bits a program keeps, with its facts and unmasked accesses
+/// `r`: all empty when no access is unmasked.
+pub(crate) fn kept(bits: &[(usize, u32)], r: &Ranged) -> (Vec<(usize, u32)>, Ranged) {
+    match r.1.is_empty() {
+        true => (Vec::new(), (Vec::new(), Vec::new())),
+        false => (bits.to_vec(), r.clone()),
+    }
+}
+
+/// [`crate::compile_mem_under`] with the facts and unmasked accesses
+/// `forged` in place of [`facts`]': a near miss for the certificates'
+/// tests (#793), which the structural check or the solver must refuse
+/// where it is wrong. The emission leaves out the mask of each listed
+/// access whose address has one.
+pub fn forged(c: &Checked, msize: u32, zero: &[u32], forged: Ranged) -> Result<Compiled, Error> {
+    crate::compile_ranged(c, msize, zero, Some(forged))
+}

@@ -30,6 +30,17 @@ pub fn normalize(zero: &[u32], vars: usize) -> Vec<usize> {
         .collect()
 }
 
+/// The partial masks of the contract (#793, [`crate::ranges`]): each
+/// position `< vars` whose mask is neither 0 nor a full word, sorted.
+pub fn bits(zero: &[u32], vars: usize) -> Vec<(usize, u32)> {
+    zero.iter()
+        .take(vars)
+        .enumerate()
+        .filter(|(_, m)| **m != 0 && **m != u32::MAX)
+        .map(|(i, m)| (i, *m))
+        .collect()
+}
+
 /// The positions a statement writes, with `slots` the value in each
 /// position before it (`None`: a call, which drops every position).
 pub fn written(i: &Instr, slots: &[Value]) -> Option<Vec<usize>> {

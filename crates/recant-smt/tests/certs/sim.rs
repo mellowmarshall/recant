@@ -313,6 +313,9 @@ fn moved_stack(p: &recant_backend::Compiled, up: u16) -> recant_backend::Compile
         zero: p.zero.clone(),
         zeros: p.zeros.clone(),
         cancels: p.cancels.clone(),
+        bits: p.bits.clone(),
+        facts: p.facts.clone(),
+        unmasked: p.unmasked.clone(),
     }
 }
 
@@ -380,6 +383,9 @@ fn leaf_saves_link(
         zero: p.zero.clone(),
         zeros: p.zeros.clone(),
         cancels: p.cancels.clone(),
+        bits: p.bits.clone(),
+        facts: p.facts.clone(),
+        unmasked: p.unmasked.clone(),
     }
 }
 

@@ -392,3 +392,128 @@ fn crc32_threaded_certificates_prove() {
     let n = prove_all("crc32-threaded", &certs, &|_, _| String::new());
     assert_eq!(n, certs.len());
 }
+
+/// Pairs whose two words are next to each other: `t` just after `s` (an
+/// `if` with both arms empty, its join on the same or another register)
+/// or `s` just after `t` (a loop with an empty body). Each lands on the
+/// pair's other word, so the lemma's run ends at a landing by a cut once
+/// it has stepped, not by a `HALT` word there.
+const ADJACENT: [(&str, &str); 3] = [
+    (
+        "both arms empty",
+        "x y\nprocedure main\n  if x then skip else skip fi x\n",
+    ),
+    (
+        "both arms empty, join on y",
+        "x y\nprocedure main\n  if x then skip else skip fi y\n",
+    ),
+    (
+        "empty loop body",
+        "i rem\nprocedure main\n  from i == 0 do skip loop skip until rem == 0\n",
+    ),
+];
+
+fn adjacent() -> Vec<(&'static str, Module, Compiled)> {
+    ADJACENT
+        .into_iter()
+        .map(|(name, src)| {
+            let m = module(src);
+            let c = wf::check(&m).expect("checked");
+            let p = compile_mem(&c, MSIZE).expect("compiles");
+            (name, m, p)
+        })
+        .collect()
+}
+
+/// Each adjacent pair is placed with its words next to each other, passes
+/// the structural check, runs as the emulator says (forward to the end or
+/// a false assertion, backward to the start) and runs no word of a pair
+/// or a span in any simulation form. Light: no solver.
+#[test]
+fn adjacent_pairs_check_run_and_run_no_words() {
+    // (store, whether the forward run ends): else a false assertion
+    let stores: [&[([u32; 2], bool)]; 3] = [
+        &[([0, 0], true), ([1, 4], true), ([7, 0], true)],
+        &[
+            ([0, 0], true),
+            ([1, 1], true),
+            ([1, 0], false),
+            ([0, 5], false),
+        ],
+        &[([0, 0], true), ([0, 3], false), ([2, 0], false)],
+    ];
+    for ((name, m, p), stores) in adjacent().into_iter().zip(stores) {
+        let (real, _) = pair(&m, &p);
+        let (s, t) = (real.at[0], real.at[1]);
+        assert!(s.abs_diff(t) == 1, "{name}: s {s}, t {t}:\n{}", p.asm);
+        for (store, ends) in stores {
+            let f = p.run(p.load(store, Dir::Forward), 10_000);
+            let Outcome::Done(got) = f else {
+                assert!(
+                    !ends && matches!(f, Outcome::Assert(_)),
+                    "{name} {store:?}: {f:?}"
+                );
+                continue;
+            };
+            assert!(ends, "{name} {store:?}: ends");
+            assert_eq!(got[..2], store[..], "{name} {store:?}");
+            let b = p.run(p.load(&got, Dir::Backward), 10_000);
+            let Outcome::Done(back) = b else {
+                panic!("{name} {store:?} backward: {b:?}")
+            };
+            assert_eq!(back[..2], store[..], "{name} {store:?} backward");
+        }
+        let c = wf::check(&m).expect("checked");
+        for back in [false, true] {
+            let f = fallbacks(&c, &p, back).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((f.spans, f.paths), (0, 0), "{name} back {back}");
+        }
+        let b = backward_fallbacks(&c, &p).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let ran = [b.spans, b.paths, b.links, b.transfers, b.exchs];
+        assert_eq!(ran, [0; 5], "{name} backward form");
+    }
+}
+
+/// Each adjacent pair's lemma and its program's three simulation
+/// certificates prove.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn adjacent_pair_certificates_prove() {
+    use recant_smt::sim_backend::{backend, backend_back, backend_backward};
+    let mut certs = Vec::new();
+    for (name, m, p) in adjacent() {
+        let c = wf::check(&m).expect("checked");
+        let (_, canon) = pair(&m, &p);
+        certs.push(lemma(&canon).expect("built"));
+        certs.push(backend(&c, &p, &format!("{name} sim")).expect("sim fwd"));
+        certs.push(backend_back(&c, &p, &format!("{name} sim inv")).expect("sim inv"));
+        certs.push(backend_backward(&c, &p, &format!("{name} sim bwd")).expect("sim bwd"));
+    }
+    let n = prove_all("adjacent-pairs", &certs, &|_, _| String::new());
+    assert_eq!(n, certs.len());
+}
+
+/// Every start's cases hold of each machine exactly once (`once_each`:
+/// each register live or parked, 0 or not): the real runs pass, and a
+/// row left out or a row twice is refused. Light: no solver.
+#[test]
+fn a_pair_start_with_a_case_left_out_or_twice_is_refused() {
+    use recant_smt::backend_flow_pair::once_each;
+    for (name, m, p) in programs() {
+        let (real, _) = pair(&m, &p);
+        let regs = [real.inst.regs[0], real.inst.regs[1]];
+        let r = runs(&real).expect("runs");
+        let fwd = r.fwd.iter().map(|(_, v)| v);
+        for cases in fwd.chain(r.back.iter().map(|(_, v)| v)) {
+            once_each(&regs, cases).unwrap_or_else(|e| panic!("{name}: {e}"));
+            for k in 0..cases.len() {
+                let mut less = cases.clone();
+                less.remove(k);
+                assert!(once_each(&regs, &less).is_err(), "{name}: row {k} left out");
+                let mut twice = cases.clone();
+                twice.push(cases[k].clone());
+                assert!(once_each(&regs, &twice).is_err(), "{name}: row {k} twice");
+            }
+        }
+    }
+}

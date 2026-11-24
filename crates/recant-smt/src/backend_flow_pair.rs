@@ -278,7 +278,77 @@ pub fn runs(pl: &Placed) -> Result<Runs, String> {
     if back.len() != ends.len() {
         return Err(format!("{}: an end with no backward run", pl.inst.flow));
     }
+    let starts = fwd
+        .iter()
+        .map(|(k, v)| ((*k, 0), v))
+        .chain(back.iter().map(|(k, v)| (*k, v)));
+    for (at, cases) in starts {
+        once_each(&[c, d], cases).map_err(|e| format!("{} from {at:?}: {e}", pl.inst.flow))?;
+    }
     Ok(Runs { fwd, back })
+}
+
+/// Does exactly one of `cases` hold of every machine? Each register of
+/// `regs` (one, where `c` is `d`) live or parked and 0 or not: every
+/// combination (4 per register) is checked, so a case left out (or two
+/// that overlap) is refused, not silently dropped.
+pub fn once_each(regs: &[Reg], cases: &[Case]) -> Result<(), String> {
+    let mut regs = regs.to_vec();
+    regs.dedup();
+    let n = regs.len();
+    for bits in 0..(1u32 << (2 * n)) {
+        // register `k`: live at bit 2k, 0 at bit 2k + 1
+        let on = |r: Reg, b: u32| {
+            let k = regs.iter().position(|q| *q == r);
+            k.map(|k| bits >> (2 * k + b as usize) & 1 == 1)
+        };
+        let holds = |x: &Case| {
+            x.atoms.iter().all(|a| match *a {
+                Atom::Live(r, l) => on(r, 0) == Some(l),
+                Atom::Zero(r, z) => on(r, 1) == Some(z),
+            })
+        };
+        let k = cases.iter().filter(|x| holds(x)).count();
+        if k != 1 {
+            return Err(format!(
+                "{k} cases hold of the machine {bits:#b} on {regs:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `r` moved by `d` (every PC; BR is relative) and its registers renamed
+/// by `pi` (canonical to real, by bits).
+fn moved(r: &Runs, d: u32, pi: &BTreeMap<u32, u32>) -> Option<Runs> {
+    let reg = |x: Reg| pi.get(&x.bits()).map(|b| Reg::from_bits(*b));
+    let case = |x: &Case| -> Option<Case> {
+        let atoms = x.atoms.iter().map(|a| match *a {
+            Atom::Zero(q, z) => Some(Atom::Zero(reg(q)?, z)),
+            Atom::Live(q, l) => Some(Atom::Live(reg(q)?, l)),
+        });
+        let out = match x.out {
+            Out::Land(p) => Out::Land(p.wrapping_add(d)),
+            Out::Stop(w, p, br) => Out::Stop(w, p.wrapping_add(d), br),
+        };
+        Some(Case {
+            atoms: atoms.collect::<Option<_>>()?,
+            out,
+        })
+    };
+    let cases = |v: &[Case]| v.iter().map(case).collect::<Option<Vec<_>>>();
+    let fwd = r
+        .fwd
+        .iter()
+        .map(|(k, v)| Some((k.wrapping_add(d), cases(v)?)));
+    let back = r
+        .back
+        .iter()
+        .map(|((k, br), v)| Some(((k.wrapping_add(d), *br), cases(v)?)));
+    Some(Runs {
+        fwd: fwd.collect::<Option<_>>()?,
+        back: back.collect::<Option<_>>()?,
+    })
 }
 
 /// The runs of every placed pair, for the simulation (module doc): by
@@ -294,6 +364,17 @@ pub fn pairs(placed: &BTreeSet<Placed>) -> Result<Pairs, String> {
     let mut out = Pairs::default();
     for pl in placed.iter().filter(|pl| pl.inst.flow == PAIR) {
         let r = runs(pl)?;
+        // the runs the canonical lemma proves, moved and renamed, are these
+        let (canon, pi) = crate::backend_place::canonical(pl)?;
+        let (Some(&c0), Some(&g0)) = (canon.at.first(), pl.at.first()) else {
+            return Err(format!("{PAIR}: no pieces"));
+        };
+        if moved(&runs(&canon)?, g0.wrapping_sub(c0), &pi).as_ref() != Some(&r) {
+            return Err(format!(
+                "{PAIR} at {:?}: its runs are not its lemma's",
+                pl.at
+            ));
+        }
         for (k, v) in r.fwd {
             if out.fwd.insert(k, v).is_some() {
                 return Err(format!("two pairs start at {k}"));

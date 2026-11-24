@@ -5490,7 +5490,13 @@ has no code (`backend_flow_pair`).
   start, on `c`, `d` and their flags, proved on the words at their real
   indices. With `c` live and `d` parked, the `TPark` at `t` has `t - s`
   in BR. Where `c` is `d`, a case that needs the register 0 and not 0
-  (or live and parked) is left out: no premise is false.
+  (or live and parked) is left out: no premise is false. A run lands by
+  a cut at a landing once it has stepped, not at a `HALT` word, so a
+  pair whose two words are next to each other proves too.
+- **Checked of the runs**: each start's cases hold of every machine
+  exactly once (each register live or parked, 0 or not:
+  `backend_flow_pair::once_each`), and each real pair's runs are its
+  canonical lemma's, moved and renamed (as `backend_flow_park` checks).
 - **The hooks** (`Pairs::ran`, `Pairs::undone`) take a pair's cases from
   every machine, so no word of a pair runs: the memory programs keep
   `PATHS_RUN == (0, 0)` and the backward form's `ran(&memory) == [0; 5]`.
@@ -5498,8 +5504,9 @@ has no code (`backend_flow_pair`).
   at a block start (the join falls in from one), so in a code with a
   threaded block each start at a cut point runs alone (`sim_back`).
 - **Checked** (`tests/certs/backend_flow_pair.rs`): a loop's back edge
-  (`c`, `d` apart), an empty `if` arm (`c` is `d`) and
-  `crc32::checksum` run as the emulator says and prove their pair lemmas
+  (`c`, `d` apart), an empty `if` arm (`c` is `d`), three pairs with
+  adjacent words and `crc32::checksum` run as the emulator says and
+  prove their pair lemmas
   and their three simulation certificates with Z3. Refused or refuted:
   the registers swapped, the offset wrong, a block with code threaded,
   and a pair in a words-only module. `certs.lock` does not change.

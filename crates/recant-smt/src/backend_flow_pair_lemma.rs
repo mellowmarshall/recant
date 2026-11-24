@@ -11,10 +11,12 @@
 //! `t` has the jump's offset `t - s` in flight in BR (and backward with
 //! `d` live and `c` parked, the `TPark` before `s` has it too).
 //!
-//! **The image.** The words at their indices, a `HALT` at each forward
-//! landing and just before each backward landing (where the backward
-//! run stops), every other word 0. A landing inside the code, or a
-//! `HALT` on a word of it, is refused: the lemma does not build.
+//! **The image.** The words at their indices, every other word 0. A run
+//! ends at a landing of its direction once it has stepped (a cut, as
+//! the simulation's block starts are): so a landing may be the other
+//! word of the pair (`t` just after `s`, or `s` just after `t`), and a
+//! start there runs its first step. A case lands where its run is cut
+//! at its PC with BR 0.
 //!
 //! The lemma is proved once per canonical placement
 //! ([`crate::backend_place`]): `c` and `d` renamed to `r1` and `r2`, or
@@ -24,12 +26,12 @@
 use crate::backend_flow::Placed;
 use crate::backend_flow_pair::{Atom, Out, Runs, runs};
 use crate::cert::{Certificate, Claim, two_checks};
-use crate::pisa::{self, Image, Mach, Why};
+use crate::pisa::{self, Image, Mach, PisaError};
+use crate::pisa_hook::{At, Hook};
 use crate::pisa_merge::merged;
 use crate::pisa_word::{Val, Words};
 use crate::smtlib::{Script, Sort, and, app, eq, not};
 use recant_backend::rules::flows::{Flow, flow};
-use recant_emu::asm::assemble;
 use recant_mir::ir::Dir;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,37 +48,18 @@ pub fn lemma_with(f: &Flow, pl: &Placed, r: &Runs) -> Result<Certificate, String
     let name = format!("flow {} {:?} at {:?} pair", i.flow, i.regs, pl.at);
     let words = crate::backend_place::words_in(f, pl, &|_| None)?;
     let code: BTreeSet<u32> = words.iter().map(|(a, _)| *a).collect();
-    let mut halts = BTreeSet::new();
-    let lands = |cases: &[crate::backend_flow_pair::Case]| {
-        let ls: Vec<u32> = cases
-            .iter()
-            .filter_map(|x| match x.out {
-                Out::Land(p) => Some(p),
-                Out::Stop(..) => None,
-            })
-            .collect();
-        ls
+    let lands = |cases: &[(u32, Vec<crate::backend_flow_pair::Case>)]| -> BTreeSet<u32> {
+        let outs = cases.iter().flat_map(|(_, v)| v.iter().map(|x| x.out));
+        outs.filter_map(|o| match o {
+            Out::Land(p) => Some(p),
+            Out::Stop(..) => None,
+        })
+        .collect()
     };
-    for (_, cases) in &r.fwd {
-        halts.extend(lands(cases));
-    }
-    for (_, cases) in &r.back {
-        for p in lands(cases) {
-            halts.insert(p.checked_sub(1).ok_or("a landing at 0")?);
-        }
-    }
-    if let Some(h) = halts.iter().find(|h| code.contains(h)) {
-        return Err(format!("{name}: a landing inside its code, at {h}"));
-    }
-    let top = code.iter().chain(&halts).max().ok_or("no code")?;
+    let back: Vec<_> = r.back.iter().map(|((p, _), v)| (*p, v.clone())).collect();
+    let (fwd_lands, back_lands) = (lands(&r.fwd), lands(&back));
+    let top = code.iter().max().ok_or("no code")?;
     let mut prog = vec![0; *top as usize + 1];
-    let halt = assemble("    HALT\n")
-        .map_err(|e| e.to_string())?
-        .machine
-        .prog[0];
-    for h in &halts {
-        prog[*h as usize] = halt;
-    }
     for (a, w) in &words {
         prog[*a as usize] = *w;
     }
@@ -131,16 +114,26 @@ pub fn lemma_with(f: &Flow, pl: &Placed, r: &Runs) -> Result<Certificate, String
                 mem: mem.len(),
                 free: &[],
             };
-            let ends =
-                pisa::run(&mut w, img, dir, vec![(guard.clone(), m)]).map_err(|e| e.to_string())?;
-            let (why, at) = match x.out {
-                Out::Land(p) => (Why::THalt, (p, 0)),
-                Out::Stop(why, p, b) => (why, (p, b)),
+            let at = match dir {
+                Dir::Forward => &fwd_lands,
+                Dir::Backward => &back_lands,
             };
-            let done: Vec<_> = ends
-                .iter()
-                .filter(|t| t.why == why && (t.m.pc, t.m.br) == at)
-                .collect();
+            let mut hook = Lands { dir, at };
+            let start_m = vec![(guard.clone(), m)];
+            let ends = pisa::run_hooked(&mut w, img, dir, start_m, &mut hook)
+                .map_err(|e| e.to_string())?;
+            let done: Vec<_> = match x.out {
+                Out::Land(p) => ends
+                    .cuts
+                    .iter()
+                    .filter(|t| (t.m.pc, t.m.br) == (p, 0))
+                    .collect(),
+                Out::Stop(why, p, b) => ends
+                    .stops
+                    .iter()
+                    .filter(|t| t.why == why && (t.m.pc, t.m.br) == (p, b))
+                    .collect(),
+            };
             let fin = merged(&mut w, &done);
             let mut all = vec![fin.any.clone()];
             all.extend((1..32).map(|n| eq(&fin.regs[n], &start[n].term())));
@@ -163,4 +156,25 @@ pub fn lemma_with(f: &Flow, pl: &Placed, r: &Runs) -> Result<Certificate, String
         inputs,
         refine: None,
     })
+}
+
+/// The hook of a case's run: a cut at a landing of its direction, BR 0,
+/// once the path has stepped (module doc).
+struct Lands<'a> {
+    dir: Dir,
+    at: &'a BTreeSet<u32>,
+}
+
+impl Hook for Lands<'_> {
+    fn at(&mut self, _: &mut Words, _: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
+        // backward, `m` is at the next index to undo: its own PC is past it
+        let pc = match self.dir {
+            Dir::Forward => m.pc,
+            Dir::Backward => m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br }),
+        };
+        Ok(match !fresh && m.br == 0 && self.at.contains(&pc) {
+            true => At::Cut,
+            false => At::Step,
+        })
+    }
 }

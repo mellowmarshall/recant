@@ -31,6 +31,7 @@ use recant_syntax::ast::{BinOp, Stmt, StmtKind, UpdateOp};
 use std::collections::HashMap;
 
 mod crc;
+mod crc_byte;
 mod temps;
 
 /// Where a value of a loop body lives.
@@ -130,6 +131,8 @@ impl Walk<'_> {
         let mut back = Vec::new();
         let mut frozen: Vec<String> = Vec::new();
         let mut next = HashMap::new();
+        // the byte chain taken (`crc_byte`), until its step 7
+        let mut byte = None;
         for (i, inst) in blk.insts.iter().enumerate() {
             if inst.width == 64 || inst.arg_width == 64 {
                 return Err(self.not_in_place(
@@ -160,6 +163,10 @@ impl Walk<'_> {
                 frozen.push(x.clone());
                 next.insert(x.clone(), inst.name.clone());
                 ctx.loc.insert(inst.name.clone(), Loc::Version(x));
+                continue;
+            }
+            let walked = (&frozen[..], &mut temps, &mut body);
+            if self.crc_byte((b, i), &mut ctx, walked, &mut byte) {
                 continue;
             }
             if let Some((x, d, sh)) = self.crc(b, i, &ctx, (&frozen, &temps.barred()))? {

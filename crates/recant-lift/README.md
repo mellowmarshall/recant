@@ -756,7 +756,13 @@ bijection with `c` kept in bit 31: `rules::crc_step` emits
 `[x ^= d;] x rotr= 1; t ^= x >> 31; x ^= (0 - t) & k; t ^= x >> 31` on a
 clean temporary `t`, `k = K & 0x7fff_ffff`; when two or more steps of a
 body share `k`, one more clean temporary `kp` holds it (`kp ^= k` after
-the counter's step and again last). A read-only slice load in the body is
+the counter's step and again last). Eight form-A steps in a row whose
+data bits are bits 0 to 7, LSB first, of one loaded `i8` (#765,
+`src/inplace/crc_byte.rs`; `crc32::checksum`) are one byte step,
+`rules::crc_byte`: `x ^= b` once on the load's open temporary `b`, then 8
+zero-data steps (33 statements, not 40). Taken only when every
+instruction from step 0's last to step 7's is the chain's and every value
+of the chain but the last dies by step 7. A read-only slice load in the body is
 a bracket `b ^= m[base + i] … b ^= m[base + i]` on a clean temporary
 `b`, closed right before the first update of a variable its index reads
 (`src/inplace/temps.rs`). Each temporary is 0 at the top (the relation

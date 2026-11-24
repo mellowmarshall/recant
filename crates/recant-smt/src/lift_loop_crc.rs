@@ -47,7 +47,7 @@ use recant_syntax::ast::{Expr, Stmt, StmtKind, UpdateOp};
 use std::collections::{HashMap, HashSet};
 
 /// The bit the polynomial must have.
-const TOP: u64 = 0x8000_0000;
+pub(crate) const TOP: u64 = 0x8000_0000;
 
 /// One body's clean temporaries (module doc).
 #[derive(Default)]
@@ -76,17 +76,17 @@ impl Temps {
 /// A reflected-CRC step read at its last instruction.
 pub struct Shape {
     /// The value shifted.
-    u: String,
+    pub(crate) u: String,
     /// The control bit's other operand (form A).
-    d: Option<LArg>,
+    pub(crate) d: Option<LArg>,
     /// The polynomial `K`.
     pub big: u64,
     /// The indices of the step's instructions, in block order (the last
     /// one last).
-    insts: Vec<usize>,
+    pub(crate) insts: Vec<usize>,
 }
 
-fn at(blk: &Blk, i: usize, a: &LArg) -> Option<usize> {
+pub(crate) fn at(blk: &Blk, i: usize, a: &LArg) -> Option<usize> {
     let LArg::Local(n) = a else { return None };
     blk.insts[..i]
         .iter()
@@ -309,11 +309,11 @@ pub fn lemma(
     })
 }
 
-fn rmir(s: &mut Script, op: UpdateOp, h: &str, k: &str) -> String {
+pub(crate) fn rmir(s: &mut Script, op: UpdateOp, h: &str, k: &str) -> String {
     s.define("w", Sort::Bv(32), &crate::rmir_word::update(op, h, k))
 }
 
-fn rename(k: &mut Kind, ren: &HashMap<String, String>) {
+pub(crate) fn rename(k: &mut Kind, ren: &HashMap<String, String>) {
     let f = |a: &mut LArg| {
         if let LArg::Local(n) = a
             && let Some(r) = ren.get(n)

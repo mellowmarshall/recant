@@ -8,7 +8,7 @@
 //! a read-only slice load bracket, `recant_lift::inplace`), with no
 //! unrolling, and states at most 43 passes (`Form::SliceLen`). Tier 3
 //! proves `lift-mem`, `lift-sim` and every `lift-struct` lemma (the
-//! reflected-CRC steps and the slice loop's load bound) at cap 43 with Z3,
+//! reflected-CRC byte step, #765, and the slice loop's load bound) at cap 43 with Z3,
 //! proves `lift-trips` at 43 passes and refutes 42, refuses
 //! (`lift-struct`) and refutes (`lift-sim`) a loop exit past the capacity,
 //! and refuses (`lift-struct`) and refutes (`lift-sim`) a wrong final xor.
@@ -237,9 +237,10 @@ fn crc32_checksum_rv32im_at_cap_43_is_certified_and_a_wrong_final_xor_refuted() 
     }
     let named = |p: &str| certs.iter().filter(|(n, _)| n.starts_with(p)).count();
     assert_eq!(named("lift-rule slice load loop bound"), 1);
-    assert!(
-        named("lift-rule reflected-CRC step") >= 1,
-        "the steps' lemmas"
+    assert_eq!(
+        named("lift-rule reflected-CRC byte step"),
+        1,
+        "the byte step"
     );
     let verdicts = recant_smt::cert_par::each(&certs, |(label, c)| {
         let v = prove(&z3, c).expect("z3");

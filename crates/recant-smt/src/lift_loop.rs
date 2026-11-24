@@ -18,7 +18,8 @@
 //!   ([`lift_rules::update_lemma`]) proves the update gives the
 //!   instruction's word; `x` holds the instruction's value from then on;
 //! - the last instruction of a reflected-CRC step of `x`, its statements
-//!   on a clean temporary ([`crate::lift_loop_crc`], #749);
+//!   on a clean temporary ([`crate::lift_loop_crc`], #749), or of eight
+//!   in a row on one loaded byte ([`crate::lift_loop_crc_byte`], #765);
 //! - a load of a read-only slice, opened as a bracket on a clean
 //!   temporary and closed by the same statement ([`crate::lift_load_loop`]);
 //! - or pure: no statement, its rule's template (a lemma, as in the
@@ -170,6 +171,8 @@ impl St<'_> {
             temps.kp = Some((x.text.clone(), kl));
             j = 2;
         }
+        // the byte chain taken (`lift_loop_crc_byte`), until its step 7
+        let mut chain = None;
         for (i, inst) in blk.insts.iter().enumerate() {
             if let Some(x) = self.guarded(p, (b, i), &open, r.get(rotated.len()))? {
                 open.remove(&x);
@@ -185,9 +188,16 @@ impl St<'_> {
             let pending = temps.open.as_ref().map(|(s, _)| s.clone());
             let closed = self.close_load(p, (body, &mut j), &mut temps);
             let closed = pending.filter(|_| closed);
-            let x = match self.crc(p, (b, i), (&k, &state, &open), (body, &mut j), &mut temps)? {
-                Some(x) => Some(x),
-                None => self.step(p, (b, i), &open, body, &mut j)?,
+            let byte = (&mut temps, &mut chain);
+            let byte = self.crc_byte(p, (b, i), (&k, &state, &open), (body, &mut j), byte)?;
+            let x = match byte {
+                Some(x) => x,
+                None => {
+                    match self.crc(p, (b, i), (&k, &state, &open), (body, &mut j), &mut temps)? {
+                        Some(x) => Some(x),
+                        None => self.step(p, (b, i), &open, body, &mut j)?,
+                    }
+                }
             };
             self.bracket_rule(&temps, closed.as_ref(), x.as_deref())?;
         }

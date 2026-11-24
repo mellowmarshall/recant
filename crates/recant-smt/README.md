@@ -5239,3 +5239,33 @@ by Z3, the step lemma with bit 31 clear, with `x >> 30`, without its last
 statement, and the bound with no entry fact, a step of 2 and an `ult`
 exit. The x86-64 programs do not change (an `i64` length; an unrolled
 body that reads earlier bits), so `certs.lock` does not either.
+
+## The reflected-CRC byte step (#765)
+
+RV32IM's `crc32::checksum` (`recant-workloads` and `kernels`) runs 8
+form-A steps per byte whose data bits are bits 0 to 7 of the loaded byte.
+The lifter (recant-lift `inplace/crc_byte.rs`) emits them as
+`rules::crc_byte`: `x ^= b` once on the load bracket's temporary, then 8
+zero-data steps, 33 statements instead of 40.
+
+- **`lift_loop_crc_byte`** reads the chain from its own block: 8 chained
+  form-A steps with one `K`, step `m`'s `d` bit `m` of the same `i8` width-8
+  load (`trunc`, `icmp ne (and %b, 1 << m), 0` or `icmp slt %b, 0`), and
+  nothing else between step 0's last instruction and step 7's. It takes
+  the chain at step 0 when the next statement is `x ^= v` of a variable;
+  steps 1 to 7 and steps 0 to 6's last instructions are then walked with
+  their cited rules checked but no value (a read of one is refused). At
+  step 7 it refuses by name a state or byte not held (`v` must be the open
+  bracket's temporary holding `%b`), a `K` with bit 31 clear, a `kp`
+  holding another `k`, and any other 33 statements than `crc_byte`'s.
+- **Its lemma** proves on free `u`, `%b` (with poison) and `v = zext %b`
+  below 2^8 that from `t = 0` (and `kp = k`) the 33 statements leave `x`
+  the chain's LLVM word unless poison, and `t` 0: Z3 5.3.3, rlimit 98,744
+  (0.07 s), replacing the two single-step lemmas.
+- **Mutants** (`tests/certs/lift_loop_crc_byte.rs`): bits 1 and 2 swapped,
+  a two-bit mask and a byte that is no load each lift as single steps
+  (which pass) and refuse the byte step; refused by name, the bracket
+  closed before the chain, a statement gone, `t ^= x >> 30`, the byte as a
+  literal, bit 31 clear, the byte read from `kp`, another rule cited for a skipped value, and a read
+  of one; refuted by Z3, bit 31 clear in the IR, `k ^ 1`, 7 steps, the
+  byte injected doubled, and `t` not given back its 0.

@@ -44,6 +44,7 @@ pub mod lift_load_loop;
 mod lift_load_phi;
 pub mod lift_loop;
 pub mod lift_loop_crc;
+pub mod lift_loop_crc_byte;
 pub mod lift_marks;
 pub mod lift_mem;
 pub mod lift_mem_opt;

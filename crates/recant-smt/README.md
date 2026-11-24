@@ -1286,6 +1286,15 @@ the identity `a | b = a ^ b` for disjoint masks, refutes the overlapping
 of it. Each mask is a subset of the backend's own
 (`select::patterns::possible_bits`), so every `|` the backend splits is
 an `^` here.
+**AND-NOT** (#760): `backend_terms::bin` writes `a & (u32::MAX ^ y)` as
+`a ^ (a & y)` and `(u32::MAX ^ x) & (u32::MAX ^ y)` as
+`u32::MAX ^ x ^ y ^ (x & y)`, the backend's own selection
+(`select::patterns::match_andn`), and `term_range` keeps the bound
+`u ^ (u & v) <=ᵤ u` of that shape, so `m[5 & !y]` stays proven in bounds.
+`backend_andn` pins it: every pair of an enumerated operand set passes the
+structural check (register and memory modules), a forged `a ^ (a | y)` is
+refused, and Z3 proves both identities and the bound and refutes the
+forged identity.
 
 **Composed with the simulation.** `sim_backend::backend` runs the
 structural check first, and then each statement's code as its effect on

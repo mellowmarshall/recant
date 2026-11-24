@@ -230,3 +230,61 @@ pub(super) fn disjoint_or(a: &Expr, b: &Expr) -> bool {
     let (pa, pb) = (possible_bits(a), possible_bits(b));
     pa != u32::MAX && pb != u32::MAX && (pa & pb) == 0
 }
+
+/// Expression whose `backend_terms` normal form is always Atom / Shift / Not
+/// (never Const, Sum, or Xor).
+fn plain(e: &Expr) -> bool {
+    match strip_xor_zero(e) {
+        Expr::Val(_) => true,
+        Expr::Shift(_, p, 1..=31) | Expr::Not(p) => plain(p),
+        _ => false,
+    }
+}
+
+/// No `Add`, `Sub`, or `Mul` at any depth, so `backend_terms` cannot build a
+/// `T::Sum` and trigger `neg_bool`.
+fn sum_free(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(_) | Expr::Val(_) => true,
+        Expr::Not(a) | Expr::Shift(_, a, _) => sum_free(a),
+        Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, ..) => false,
+        Expr::Bin(_, a, b) => sum_free(a) && sum_free(b),
+    }
+}
+
+/// Match `y ^ u32::MAX` / `u32::MAX ^ y` (under `0 ^` wrappers) with
+/// [`plain`] `y`, whose term is `T::Xor(u32::MAX, [y])`: returns `y`.
+fn match_not_mask(e: &Expr) -> Option<&Expr> {
+    let Expr::Bin(BinOp::Xor, p, q) = strip_xor_zero(e) else {
+        return None;
+    };
+    let other = match (strip_xor_zero(p), strip_xor_zero(q)) {
+        (Expr::Lit(u32::MAX), _) => q,
+        (_, Expr::Lit(u32::MAX)) => p,
+        _ => return None,
+    };
+    let y = strip_xor_zero(other);
+    plain(y).then_some(y)
+}
+
+/// Lowering form of an AND-NOT `&` (#760), the same identities
+/// `recant_smt::backend_terms::bin(And)` writes.
+pub(super) enum Andn<'a> {
+    /// `a & (y ^ u32::MAX)`: `a ^ (a & y)`, as `(a, y)`.
+    One(&'a Expr, &'a Expr),
+    /// `(x ^ u32::MAX) & (y ^ u32::MAX)`: `u32::MAX ^ x ^ y ^ (x & y)`.
+    Both(&'a Expr, &'a Expr),
+}
+
+/// Match `a & b` (either order) as an AND-NOT ([`Andn`]); the other side
+/// of a lone NOT is [`sum_free`] and no `0` or `u32::MAX` literal, so the
+/// structural check's earlier `&` identities never fire first.
+pub(super) fn match_andn<'a>(a: &'a Expr, b: &'a Expr) -> Option<Andn<'a>> {
+    let lone = |o: &Expr| sum_free(o) && !matches!(strip_xor_zero(o), Expr::Lit(0 | u32::MAX));
+    match (match_not_mask(a), match_not_mask(b)) {
+        (Some(x), Some(y)) => Some(Andn::Both(x, y)),
+        (Some(y), None) if lone(b) => Some(Andn::One(b, y)),
+        (None, Some(y)) if lone(a) => Some(Andn::One(a, y)),
+        _ => None,
+    }
+}

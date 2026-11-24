@@ -200,7 +200,7 @@ fn run_block(l: &Lifted, h: &[u32; 8], block: &[u8; 64]) -> [u32; 8] {
 
 /// The lifted program on each padded block of `msg` from `H(0)`: the
 /// digest, checked against native Rust's `compress` block by block.
-fn digest(l: &Lifted, msg: &[u8]) -> String {
+pub(crate) fn digest(l: &Lifted, msg: &[u8]) -> String {
     let (mut h, mut want) = (H0, H0);
     for block in padded(msg) {
         native::compress(&mut want, &block);

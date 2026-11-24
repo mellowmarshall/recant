@@ -12,6 +12,7 @@ extern crate alloc;
 mod algorithms;
 mod arrays;
 mod backend;
+mod backend_andn;
 mod backend_backward_ends;
 mod backend_backward_sim;
 mod backend_backward_stops;

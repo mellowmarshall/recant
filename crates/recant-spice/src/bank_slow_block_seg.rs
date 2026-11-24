@@ -32,6 +32,14 @@
 //! bumped manually if the time shift or `cosim_cycles` extraction changes):
 //! always, in a store of its own (no kept card at an older key).
 //!
+//! **The block's logic** (issue #754, [`Ctx::check_logic`],
+//! [`crate::bank_slow_block_logic`]): each segment's stage outputs checked
+//! over its cycles (from cycle 1 in the first, whose cycle 0 settles the
+//! start; from cycle 0 after a restart) and kept as its `l` lines, under
+//! the tag `cosim v2 logic` in place of `cosim v1` ([`key_with`]); a stored
+//! segment without them is not a hit. A failed check is a result, not an
+//! error.
+//!
 //! **A switched ballast** (issue #724, [`crate::bank_ballast_deck`]): its
 //! branches, gates and start are in the deck (so in the key), its `blm` and
 //! `bls` nodes in the state, and each cycle's ballast meters in the stored
@@ -45,10 +53,12 @@ use crate::bank_cosim_coupled::{Banked, cosim_tmax, coupled_deck, trapped_peak};
 use crate::bank_cosim_deck as deck;
 use crate::bank_cosim_jobs::Ctx;
 use crate::bank_slow::{ROTATIONS, STROBES, strobe};
+use crate::bank_slow_block_logic as sbl;
 use crate::bank_slow_run::{Cycle, strobe_time};
 use crate::clocks::Timing;
 use crate::lal2_chain::Chain;
 use crate::lal2_chain_jobs::fingerprint;
+use crate::lal2_chain_logic::{Logic, check_logic};
 use crate::lal2_prefix as px;
 use crate::s2lal_tran::{Run, col, steered_threads};
 use crate::vdd_flavor::Cond;
@@ -249,6 +259,12 @@ pub struct KeySpec<'a> {
 /// The store key of a segment (module notes); none at a non-finite
 /// temperature, step, ramp or flat time.
 pub fn key(k: &KeySpec) -> Result<String, String> {
+    key_with(k, false)
+}
+
+/// [`key`] of a segment that also checks its block's logic (`logic`: the
+/// tag `cosim v2 logic` in place of `cosim v1`).
+pub fn key_with(k: &KeySpec, logic: bool) -> Result<String, String> {
     let t = k.timing;
     for (what, x) in [
         ("temperature", k.cond.temp),
@@ -264,7 +280,7 @@ pub fn key(k: &KeySpec) -> Result<String, String> {
         .flat_map(|n| (0..STROBES).map(move |j| format!("{:.12e},", strobe(n, j))))
         .collect();
     let text = format!(
-        "{}* steps {} tmax {:e}\n* ramp {:e} flat {:e} vdd {:e}\n* first {}\n* corner {} temp {:e}\n* bench {:016x}\n* model {:016x}\n* extract seg {} strobes {} rot {} shift +1T cosim v1 angles {:016x}\n",
+        "{}* steps {} tmax {:e}\n* ramp {:e} flat {:e} vdd {:e}\n* first {}\n* corner {} temp {:e}\n* bench {:016x}\n* model {:016x}\n* extract seg {} strobes {} rot {} shift +1T {} angles {:016x}\n",
         k.deck,
         k.steps,
         k.tmax,
@@ -279,6 +295,7 @@ pub fn key(k: &KeySpec) -> Result<String, String> {
         SEGMENT,
         STROBES,
         ROTATIONS,
+        if logic { "cosim v2 logic" } else { "cosim v1" },
         fingerprint(&angles)
     );
     let label = format!("{:?}", k.pattern).replace([' ', '(', ')'], "_");
@@ -360,7 +377,9 @@ pub fn parse(s: &str, (phases, len): (usize, usize), names: &[String]) -> Option
                 let strobed = x[h + 10..].to_vec();
                 cycles.get_mut(ph)?.push(PhaseCycle { co, strobed });
             }
-            "b" => {} // a ballast's ([`bbd::parse`])
+            // a ballast's ([`bbd::parse`]), the logic's
+            // ([`sbl::parse_lines`])
+            "b" | "l" => {}
             _ => return None,
         }
     }
@@ -385,8 +404,9 @@ fn peak_since(before: usize) -> u64 {
 /// from `state` (none: the deck's own start), through the store `dir`
 /// (`model`: [`crate::bank_card_key::model_text`] of the bench's tools),
 /// with the switched ballast `bal` if any (`rails`' rests reduced for it).
-/// Also its ballast cycles (per phase; none without) and whether it was
-/// read from the store.
+/// Also its ballast cycles (per phase; none without), whether it was read
+/// from the store, and its block's logic with [`Ctx::check_logic`].
+#[allow(clippy::type_complexity)]
 pub(crate) fn segment(
     cx: &Ctx,
     rails: &[Banked],
@@ -394,9 +414,13 @@ pub(crate) fn segment(
     state: Option<&State>,
     (model, dir): (&str, &Path),
     bal: Option<&FinBallast>,
-) -> Result<(Segment, Vec<Vec<BalCycle>>, bool), String> {
+) -> Result<(Segment, Vec<Vec<BalCycle>>, bool, Option<Logic>), String> {
     let (t, d, b) = (&cx.timing, &cx.design, &cx.bench);
-    let chain = chain(p, cx.balanced, (first, SEGMENT, total))?;
+    let mut chain = chain(p, cx.balanced, (first, SEGMENT, total))?;
+    cx.apply_cells(&mut chain);
+    if cx.symtree {
+        chain.check()?;
+    }
     let body = cx.body(&chain, t);
     let mut own = coupled_deck(&body, d, t, rails)?;
     let mut names = bank_states(d, rails);
@@ -430,7 +454,7 @@ pub(crate) fn segment(
         bench,
         model,
     };
-    let path = dir.join(format!("{}.txt", key(&spec)?));
+    let path = dir.join(format!("{}.txt", key_with(&spec, cx.check_logic)?));
     let shape = (rails.len(), SEGMENT);
     let read = |s: &str| {
         let bals = if bal.is_some() {
@@ -438,16 +462,40 @@ pub(crate) fn segment(
         } else {
             Vec::new()
         };
-        Some((parse(s, shape, &names)?, bals))
+        let logic = match cx.check_logic {
+            true => Some(
+                sbl::parse_lines(s)
+                    .ok()
+                    .flatten()
+                    .filter(|g| sbl::fits(g, &chain))?,
+            ),
+            false => None,
+        };
+        Some((parse(s, shape, &names)?, bals, logic))
     };
-    if let Some((hit, bals)) = std::fs::read_to_string(&path).ok().and_then(|s| read(&s)) {
-        return Ok((hit, bals, true));
+    if let Some((hit, bals, logic)) = std::fs::read_to_string(&path).ok().and_then(|s| read(&s)) {
+        return Ok((hit, bals, true, logic));
     }
     let mut cols = vec!["time".to_string()];
     for r in rails {
         cols.extend(deck::vectors(d, r.ph, &r.split));
         if bal.is_some() {
             cols.extend(bbd::vectors(r.ph));
+        }
+    }
+    if cx.check_logic {
+        for c in sbl::RAILS.iter().map(|r| format!("v({r})")) {
+            if !cols.contains(&c) {
+                return Err(format!("the logic check's clock {c} is not read"));
+            }
+        }
+        for c in sbl::logic_cols(&chain) {
+            if !names.iter().any(|n| format!("v({n})") == c) {
+                return Err(format!("the stage output {c} is not a kept block node"));
+            }
+            if !cols.contains(&c) {
+                cols.push(c);
+            }
         }
     }
     let kept: Vec<String> = names.iter().map(|n| format!("v({n})")).collect();
@@ -487,6 +535,15 @@ pub(crate) fn segment(
         .iter()
         .map(|r| (0..SEGMENT).map(|n| strobed(r.ph, n)).collect())
         .collect::<Result<_, _>>()?;
+    // the logic on the run's own time (the chain's), before the shift
+    let logic = match cx.check_logic {
+        true => {
+            let gates = cx.gates.as_ref().unwrap_or(t);
+            let range = if first == 0 { 1..SEGMENT } else { 0..SEGMENT };
+            Some(check_logic(&tab, t, gates, &chain, &sbl::RAILS, range)?)
+        }
+        false => None,
+    };
     // one cycle later, cycle 0 is the co-simulation's first read cycle (the
     // clocks are periodic, so the phases stay)
     if let Some(x) = tab.get_mut("time") {
@@ -517,7 +574,10 @@ pub(crate) fn segment(
         end,
         meta,
     };
-    let text = encode(&seg) + &bbd::encode(&bals);
+    let mut text = encode(&seg) + &bbd::encode(&bals);
+    if let Some(g) = &logic {
+        text.push_str(&sbl::encode(g));
+    }
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok((seg, bals, false))
+    Ok((seg, bals, false, logic))
 }

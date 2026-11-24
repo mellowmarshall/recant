@@ -64,8 +64,23 @@ pub struct Eight {
 /// The eight rails of pattern `p`: φ3's split sets the copies, each phase
 /// its own rest and settled drive.
 pub fn rails(d: &Design, blocks: &[Block], p: Pattern, tau: f64) -> Result<Vec<Banked>, String> {
+    rails_with(d, blocks, p, tau, None)
+}
+
+/// [`rails`] with the replicas set to `replicas` if given (issue #754
+/// Gate 2: a block of another load at the pre-registered replicas).
+pub fn rails_with(
+    d: &Design,
+    blocks: &[Block],
+    p: Pattern,
+    tau: f64,
+    replicas: Option<usize>,
+) -> Result<Vec<Banked>, String> {
     let random = block_of(blocks, Pattern::Random);
-    let lead = Split::new(d, bc::mean_current(&random.cycles)[1], tau);
+    let mut lead = Split::new(d, bc::mean_current(&random.cycles)[1], tau);
+    if let Some(r) = replicas {
+        lead.replicas = r;
+    }
     (0..TICKS)
         .map(|ph| {
             let i1 = bc::mean_current(&random.rails[ph])[1];

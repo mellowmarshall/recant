@@ -76,7 +76,7 @@ pub(crate) fn cosim_job<'a>(
 ) -> Result<Job<'a>, String> {
     let (b, t, w, d) = (&cx.bench, &cx.timing, &cx.wiring, &cx.design);
     let mut chain = px::chain(&p.waves(waves));
-    chain.balanced = cx.balanced;
+    cx.apply_cells(&mut chain);
     let pair = &b.setup.pair;
     let body = coupled_deck(&cx.body(&chain, t), d, t, rails)?;
     let looped: Vec<(usize, &Drive)> = rails

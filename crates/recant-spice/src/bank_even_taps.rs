@@ -12,7 +12,6 @@
 use crate::bank::{Cx, ORDER};
 use crate::bank_cosim::{Pattern, harmonics, span};
 use crate::bank_cosim_jobs::Ctx;
-use crate::bank_cosim_run::BLOCK_WAVES;
 use crate::bank_cosim_sched::block_peak;
 use crate::bank_cosim_wire as wire;
 use crate::clocks::TICKS;
@@ -96,10 +95,10 @@ pub fn taps_key(tools: &Tools, cond: Cond, name: &str, body: &str) -> Result<Str
 }
 
 /// Every rail tap of the block of pattern `p` on the target wave of `cx`
-/// (its cells as `cx` has them), through the store `dir`.
+/// (its cells and block waves as `cx` has them), through the store `dir`.
 pub fn taps(cx: &Ctx, dir: &Path, p: Pattern) -> Result<Vec<Tap>, String> {
-    let mut chain = px::chain(&p.waves(BLOCK_WAVES));
-    chain.balanced = cx.balanced;
+    let mut chain = px::chain(&p.waves(cx.block_waves));
+    cx.apply_cells(&mut chain);
     let pair = &cx.bench.setup.pair;
     let t = &cx.timing;
     let body = cr::deck(&chain, pair, t, Some(&cx.wiring));

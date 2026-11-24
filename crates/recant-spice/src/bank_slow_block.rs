@@ -43,6 +43,7 @@ use crate::bank_slow::{Acc, STROBES, Slow, State};
 use crate::bank_slow_block_seg::{self as seg, Meta, PhaseCycle, SEGMENT};
 use crate::bank_slow_cost::{self as cost, Cost};
 use crate::bank_slow_run::{Case, locked};
+use crate::lal2_chain_logic::Logic;
 use std::ops::Range;
 use std::path::Path;
 
@@ -102,6 +103,8 @@ pub struct SegRun {
     pub cached: bool,
     /// Its restart (none for the first).
     pub jump: Option<Jump>,
+    /// Its block's logic, with [`Ctx::check_logic`] (issue #754).
+    pub logic: Option<Logic>,
 }
 
 /// A run.
@@ -199,7 +202,8 @@ pub fn run_progress<F: FnMut(&Progress)>(
     let mut state: Option<seg::State> = None;
     for first in (0..cycles).step_by(SEGMENT) {
         let at = (p.pattern, first, cycles);
-        let (got, bals, cached) = seg::segment(cx, &rails, at, state.as_ref(), (&model, dir), bal)?;
+        let (got, bals, cached, logic) =
+            seg::segment(cx, &rails, at, state.as_ref(), (&model, dir), bal)?;
         let jump = state.as_ref().map(|e| {
             let block: Vec<String> = e
                 .iter()
@@ -239,6 +243,7 @@ pub fn run_progress<F: FnMut(&Progress)>(
             meta: got.meta,
             cached,
             jump,
+            logic,
         });
         on_seg(&Progress {
             index: segments.len() - 1,

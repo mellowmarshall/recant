@@ -1,6 +1,7 @@
 //! The range contract (#793): a power-of-two index mask `i & (2^k - 1)`
 //! that a counted loop keeps below `2^k` is left out, so the access reads
-//! `m[i]` with one `MXOR x, [ri]` (or `EXCH`).
+//! `m[i]` with one `MXOR x, [ri]`. Only an exclusive or (`x ^= m[e]`) is
+//! matched: an exchange keeps its mask.
 //!
 //! The contract ([`crate::compile_mem_under`]) gives, per variable, the
 //! bits that are 0 at `main`'s entry; [`crate::zeros::bits`] keeps the
@@ -9,7 +10,7 @@
 //! certificates (recant-smt `sim_range`), and the structural check only
 //! checks their form. It matches only this shape, by variable position:
 //!
-//! - A loop block whose body has a memory access at `i & (2^k - 1)`,
+//! - A loop block whose body has an access `x ^= m[i & (2^k - 1)]`,
 //!   `k >= 1` and `2^k <= msize`; before it the only write of `rem` is
 //!   `rem -= 1`, after it the only write of `i` is `i += 1`, and nothing
 //!   writes `n`. Its tail exits on `rem == 0`, and its back edge comes to
@@ -26,7 +27,7 @@
 
 use crate::zeros::{begin, edges, step_slots, written};
 use crate::{Compiled, Error};
-use recant_mir::ir::{BinOp, Expr, Instr, Link, Proc, Region, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Expr, Instr, Link, MemOp, Proc, Region, UpdateOp, Value};
 use recant_mir::wf::Checked;
 
 /// A fact about the words of a block's start, by variable position.
@@ -115,7 +116,11 @@ fn shape(
     }
     let ws = writes(p, lp)?;
     let (access, (iv, bound)) = blk.body.iter().enumerate().find_map(|(j, s)| match s {
-        Instr::Mem { addr, .. } => masked(addr).map(|m| (j, m)),
+        Instr::Mem {
+            op: MemOp::Xor,
+            addr,
+            ..
+        } => masked(addr).map(|m| (j, m)),
         _ => None,
     })?;
     if bound > msize {

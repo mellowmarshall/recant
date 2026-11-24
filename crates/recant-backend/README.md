@@ -144,7 +144,8 @@ loop:       rem -= 1; x ^= m[i & (2^k-1)]; i += 1; until rem == 0
 ```
 
 There `i = n - rem < n < 2^k <= msize`, so the access leaves out its
-mask: one `MXOR x, [ri]` (`Compiled::unmasked`). The tracker is not
+mask: one `MXOR x, [ri]` (`Compiled::unmasked`; an exchange keeps its
+mask). The tracker is not
 trusted: its facts (`Compiled::facts`: `i + rem == n`, `rem != 0`,
 `rem <= n`, `n < 2^k` at the loop head) are claimed and proved by the
 simulation certificates. The emulator refuses a store whose masked bits

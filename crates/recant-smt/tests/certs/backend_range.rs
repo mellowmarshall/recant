@@ -20,7 +20,10 @@
 //! `NonZero(n)` at the pre-header, and the contract's mask widened to
 //! `!127`. The forged `i += 1` before the access proves: under `!63`,
 //! `i <= n < 64` there, so it is in bounds (a real off-by-one needs
-//! `len = 64`, which the widened mask covers).
+//! `len = 64`, which the widened mask covers). With the facts true but
+//! the access past its bound (`i += 2` before it, or `i & 31`), only the
+//! access's claim fails: Z3 refutes both forms. An exchange keeps its
+//! mask (it certifies), and a forged unmasked exchange is refused.
 
 use crate::crc32_rv32::native;
 use crate::support::{prove, z3};
@@ -29,7 +32,7 @@ use recant_backend::ranges::{self, Fact};
 use recant_backend::{Compiled, compile_mem, compile_mem_under};
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::{Contract, Lifted};
-use recant_mir::ir::{BinOp, Expr, Instr, Module};
+use recant_mir::ir::{BinOp, Expr, Instr, Module, UpdateOp, Value};
 use recant_mir::wf;
 use recant_smt::backend_struct;
 use recant_smt::cert::{Certificate, Outcome};
@@ -166,18 +169,17 @@ fn crc32_with_no_range_compiles_as_before_and_refuses_len_64() {
     assert!(matches!(o, EmuOutcome::Contract(_)), "{o:?}");
 }
 
-/// `crc32`'s module with the loop's statement `j` changed by `f`.
-fn changed(m: &Module, j: usize, f: impl FnOnce(&mut Vec<Instr>)) -> Module {
+/// `crc32`'s module with the loop's body changed by `f`.
+fn changed(m: &Module, f: impl FnOnce(&mut Vec<Instr>)) -> Module {
     let mut m = m.clone();
     let b = Arc::make_mut(&mut m.main.blocks[LOOP]);
     f(&mut b.body);
-    let _ = j;
     m
 }
 
 /// The access's address set to `addr`.
 fn address(m: &Module, addr: impl FnOnce(&Expr) -> Expr) -> Module {
-    changed(m, ACCESS, |body| match &mut body[ACCESS] {
+    changed(m, |body| match &mut body[ACCESS] {
         Instr::Mem { addr: a, .. } => *a = addr(a),
         i => panic!("not the access: {i:?}"),
     })
@@ -243,7 +245,7 @@ fn range_near_misses_are_refused() {
 
 /// `crc32` with its loop's `i += 1` moved before the access.
 fn early(m: &Module) -> Module {
-    changed(m, STEP, |body| {
+    changed(m, |body| {
         let i = body.remove(STEP);
         let Instr::Update { dst, src, .. } = i else {
             panic!("not `i += 1`: {i:?}")
@@ -347,9 +349,15 @@ const SPILLED: &str = "procedure main
 /// [`SPILLED`] lowered, and its contract: `v24 < 64`, the loop's and
 /// the flag's variables 0.
 fn spilled() -> (Module, Vec<u32>) {
+    spilled_with("^=")
+}
+
+/// [`spilled`] with the access's operator `op` (`^=` or `<=>`).
+fn spilled_with(op: &str) -> (Module, Vec<u32>) {
     let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
     let hot: Vec<String> = (0..21).map(|i| format!("v{i} += 1")).collect();
     let body = SPILLED.replace("HOT", &hot.join("; "));
+    let body = body.replace("v23 ^= m[", &format!("v23 {op} m["));
     let src = format!("{}\n{body}", vars.join(" "));
     let ast = recant_syntax::parse(&src).expect("parses");
     let m = recant_mir::lower::lower(&ast).expect("lowers");
@@ -397,5 +405,93 @@ fn a_spilled_loop_under_its_range_contract_is_certified() {
     let p = compile_mem_under(&c, 64, &k).expect("compiles");
     for (name, o) in both(&c, &p, "spilled range") {
         assert!(matches!(o, Outcome::Proved), "{name}: {o:?}");
+    }
+}
+
+#[test]
+fn an_exchange_keeps_its_mask_and_a_forged_one_is_refused() {
+    let (m, k) = spilled_with("<=>");
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem_under(&c, 64, &k).expect("compiles");
+    assert!(p.unmasked.is_empty() && p.facts.is_empty() && p.bits.is_empty());
+    backend_struct::check(&c, &p).expect("the structural check passes");
+    let facts = compile_mem_under(&wf::check(&spilled().0).expect("checked"), 64, &k)
+        .expect("compiles")
+        .facts;
+    refused(&m, 64, &k, (facts, vec![(3, 1)]), "an exchange");
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_exchange_with_its_mask_is_certified() {
+    let (m, k) = spilled_with("<=>");
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem_under(&c, 64, &k).expect("compiles");
+    for (name, o) in both(&c, &p, "spilled exchange") {
+        assert!(matches!(o, Outcome::Proved), "{name}: {o:?}");
+    }
+}
+
+/// The largest value of `m`'s `main`, plus one.
+fn fresh(m: &Module) -> u32 {
+    let mut top = 0;
+    for b in &m.main.blocks {
+        top = top.max(b.head.values().iter().map(|v| v.0).max().unwrap_or(0));
+        for i in &b.body {
+            if let Instr::Update { dst, .. } | Instr::Mem { dst, .. } = i {
+                top = top.max(dst.0);
+            }
+        }
+    }
+    top + 1
+}
+
+/// `crc32` with `i += 2` before its access, which reads the new `i`,
+/// and `i -= 2` after it: the loop head's facts still hold.
+fn off_by_two(m: &Module) -> Module {
+    let (a, b) = (Value(fresh(m)), Value(fresh(m) + 1));
+    changed(m, |body| {
+        let Instr::Mem { addr, .. } = &mut body[ACCESS] else {
+            panic!("not the access")
+        };
+        let (i, _) = ranges::masked(addr).expect("masked");
+        *addr = Expr::Bin(BinOp::And, Box::new(Expr::Val(a)), Box::new(Expr::Lit(63)));
+        let Instr::Update { src, .. } = &mut body[STEP] else {
+            panic!("not `i += 1`")
+        };
+        *src = b;
+        let two = |op, dst, src| Instr::Update {
+            op,
+            dst,
+            src,
+            e: Expr::Lit(2),
+        };
+        body.insert(ACCESS + 1, two(UpdateOp::Sub, b, a));
+        body.insert(ACCESS, two(UpdateOp::Add, a, i));
+    })
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_access_past_its_bound_is_refuted() {
+    let (l, m, msize) = lifted();
+    let k = contract(&l, !63);
+    // `i + 2` reads up to 65; `i & 31` with `i` up to 63 past 32
+    let narrow = address(&m, |a| match a {
+        Expr::Bin(BinOp::And, v, _) => Expr::Bin(BinOp::And, v.clone(), Box::new(Expr::Lit(31))),
+        a => a.clone(),
+    });
+    let cases = [
+        (off_by_two(&m), ACCESS + 1, "i + 2"),
+        (narrow, ACCESS, "i & 31"),
+    ];
+    for (mm, at, what) in cases {
+        let c = wf::check(&mm).expect("checked");
+        let forged = (want_facts(), vec![(LOOP, at)]);
+        let p = ranges::forged(&c, msize, &k, forged).expect("compiles");
+        backend_struct::check(&c, &p).expect("the structural check takes it");
+        for (name, o) in both(&c, &p, what) {
+            assert!(matches!(o, Outcome::Refuted(_)), "{what} {name}: {o:?}");
+        }
     }
 }

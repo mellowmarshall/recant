@@ -14,7 +14,10 @@
 //! from a non-image store it may end as [`Outcome::Contract`],
 //! [`Outcome::Unclean`] or a trap ([`Outcome::Trap`]).
 //! The range contract (#793) adds its masks ([`Compiled::bits`]): a
-//! store must have their bits 0 too, both ways.
+//! store must have their bits 0 too, both ways. A backward run from a
+//! non-image store may also run an unmasked access
+//! ([`Compiled::unmasked`]) at or above `msize`, which reads or writes a
+//! frame or stack word with no trap.
 
 use crate::regs::Home;
 use crate::{Compiled, Target};

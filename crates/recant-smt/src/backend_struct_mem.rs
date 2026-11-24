@@ -68,7 +68,8 @@ impl Check<'_> {
         };
         let touch = match r.meaning {
             Meaning::Mxor | Meaning::Exch => {
-                let unmasked = self.below.as_ref() == Some(&st.regs[n[1]]);
+                let unmasked = matches!(r.meaning, Meaning::Mxor)
+                    && self.below.as_ref() == Some(&st.regs[n[1]]);
                 if !unmasked && crate::backend_terms::term_max(&st.regs[n[1]]) >= msize {
                     return Err(format!("{}: an address not proven below msize", i.rule));
                 }

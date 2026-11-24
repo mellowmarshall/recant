@@ -5,14 +5,15 @@
 //!
 //! - **The lists.** `bits` is sorted, unique, below the variable count
 //!   and has no 0 mask. `unmasked` is sorted and unique, empty with no
-//!   contract (`zero` and `bits` both empty), and names only memory
-//!   accesses of `main` whose address is `Val(i) & Lit(2^k - 1)`, with
-//!   `k >= 1` and `2^k <= msize`. `facts` is empty with `unmasked` empty,
-//!   else one list per block of `main`, each fact's positions below the
-//!   variable count and each bound above 0.
+//!   contract (`zero` and `bits` both empty), and names only
+//!   exclusive-or accesses (`x ^= m[e]`) of `main` whose address is
+//!   `Val(i) & Lit(2^k - 1)`, with `k >= 1` and `2^k <= msize`.
+//!   `facts` is empty with `unmasked` empty, else one list per block of
+//!   `main`, each fact's positions below the variable count and each
+//!   bound above 0.
 //! - **The access.** At an unmasked access, the address register may hold
 //!   `T`, the term of the statement's `i`, where its R-MIR address is
-//!   `T & (2^k - 1)`: the unguarded `mxor` or `exch` takes it with no
+//!   `T & (2^k - 1)`: the unguarded `mxor` takes it with no
 //!   proof that it is below `msize`, and the span records `(i, 2^k)`
 //!   (`Span::below`), which the simulation certificates claim `T < 2^k`
 //!   of where it runs.
@@ -20,7 +21,7 @@
 use super::Check;
 use recant_backend::ranges::{Fact, masked};
 use recant_backend::{At, Compiled, Step, Target};
-use recant_mir::ir::{Expr, Instr, Module, Value};
+use recant_mir::ir::{Expr, Instr, MemOp, Module, Value};
 
 /// Verify `p`'s range lists against `m` (module doc, The lists).
 pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
@@ -47,9 +48,12 @@ pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
     let msize = p.layout.msize();
     for &(b, s) in &p.unmasked {
         let i = m.main.blocks.get(b).and_then(|blk| blk.body.get(s));
-        let Some(Instr::Mem { addr, .. }) = i else {
+        let Some(Instr::Mem { op, addr, .. }) = i else {
             return Err(format!("unmasked ({b}, {s}): not an access of main"));
         };
+        if *op != MemOp::Xor {
+            return Err(format!("unmasked ({b}, {s}): an exchange, not `^=`"));
+        }
         match masked(addr) {
             Some((_, k)) if k <= msize => {}
             _ => return Err(format!("unmasked ({b}, {s}): no mask below msize")),

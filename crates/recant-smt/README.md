@@ -5462,3 +5462,44 @@ rem -= 1; U loop R until rem == 0` (recant-lift's README, #787).
   first three mutants; the fourth has no loop top. A slice loop that
   is not erased and the words-only loops keep `k`. `certs.lock` does
   not change.
+
+## Threaded pairs (#791)
+
+In a memory module the backend threads an empty block between a fork
+tail and a fork head (crate `recant-backend`, Control flow): one
+`cond-pair` instance, `s: BNZ c, t` and `t: CBNZ d, s`, and the block
+has no code (`backend_flow_pair`).
+
+- **Which blocks** (`backend_flow_pair::threaded`): each pair names the
+  block whose head label has its `s` and whose tail label has its `t`.
+  That block must have jump head and tail with equal values and an
+  empty body, in a module with stops, from a fork into a fork. Else the
+  structural check refuses the program.
+- **Structural check**: the block has no steps and no facts. From the
+  fork tail, on each case of `c` that takes the block's label and each
+  case of `d` (one, where `d` is `c`), the paths must land at the
+  entry's head code where its assertion holds, else stop with `TCome`
+  (`backend_flow_pair_check`). Both are home registers with no
+  condition code.
+- **The view**: the simulation certificates run the R-MIR with the
+  fork's label read as the entry's and the block unreachable. It has no
+  segment and no cut point (its start is past every program).
+- **The lemma** (`backend_flow_pair_lemma`, name suffix ` pair`), once
+  per canonical placement: every case of the pair's runs, forward from
+  `s` and `t` (BR 0) and backward from each end but a stop at its own
+  start, on `c`, `d` and their flags, proved on the words at their real
+  indices. With `c` live and `d` parked, the `TPark` at `t` has `t - s`
+  in BR. Where `c` is `d`, a case that needs the register 0 and not 0
+  (or live and parked) is left out: no premise is false.
+- **The hooks** (`Pairs::ran`, `Pairs::undone`) take a pair's cases from
+  every machine, so no word of a pair runs: the memory programs keep
+  `PATHS_RUN == (0, 0)` and the backward form's `ran(&memory) == [0; 5]`.
+  Backward from a forward end, a path can now reach another forward end
+  at a block start (the join falls in from one), so in a code with a
+  threaded block each start at a cut point runs alone (`sim_back`).
+- **Checked** (`tests/certs/backend_flow_pair.rs`): a loop's back edge
+  (`c`, `d` apart), an empty `if` arm (`c` is `d`) and
+  `crc32::checksum` run as the emulator says and prove their pair lemmas
+  and their three simulation certificates with Z3. Refused or refuted:
+  the registers swapped, the offset wrong, a block with code threaded,
+  and a pair in a words-only module. `certs.lock` does not change.

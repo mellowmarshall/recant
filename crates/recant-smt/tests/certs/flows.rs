@@ -386,6 +386,7 @@ fn a_stop_that_changes_a_register_is_refuted() {
         paths: &[Path {
             from: (1, 0),
             when: When::NonZero,
+            also: When::Any,
             to: To::Come {
                 at: (1, 1),
                 via: None,

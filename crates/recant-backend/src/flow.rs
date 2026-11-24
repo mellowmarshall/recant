@@ -63,6 +63,7 @@ pub mod mem;
 pub mod order;
 mod out;
 mod stmt;
+pub mod thread;
 
 /// The code of one procedure.
 pub struct ProcCode<'a> {
@@ -281,6 +282,10 @@ impl<'a> ProcCode<'a> {
     pub fn block(&mut self, k: usize) -> Result<Emitted, Error> {
         let b = self.at(k);
         self.block = self.graph.order[k];
+        // a threaded block has no code: its pair is its neighbours' (#791)
+        if self.thread(k).is_some() {
+            return Ok(self.threaded_block());
+        }
         self.sites = self.graph.sites_before[k];
         self.live_zero = self.zeros.get(self.block).cloned().unwrap_or_default();
         self.head(&b.head)?;
@@ -329,6 +334,20 @@ impl<'a> ProcCode<'a> {
                 len,
             }],
         })
+    }
+
+    /// The code of a threaded block ([`thread`]): no word, no label.
+    fn threaded_block(&mut self) -> Emitted {
+        Emitted {
+            reads: self.ask.take(),
+            blocks: vec![BlockCode {
+                target: self.target,
+                block: self.block,
+                start: 0,
+                len: 0,
+            }],
+            ..Emitted::default()
+        }
     }
 
     /// Piece `i` of the flow template instance `f`; the instance is

@@ -95,6 +95,10 @@ impl Segment<'_> {
         if !m.calls.is_empty() {
             return None;
         }
+        // a threaded pair's cases cover every machine (#791)
+        if let Some(r) = self.parks.pairs.undone(pc, m) {
+            return Some(self.taken(r));
+        }
         let park = self.parks.back.get(&(pc, m.br));
         if let Some(r) = crate::sim_jumps::undone(self.landings, pc, m, park) {
             // cases that cover every machine need no words; else the case

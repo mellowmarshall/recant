@@ -79,6 +79,7 @@
 //! forward the cases cover every machine, so no run is left out.
 
 use crate::backend_flow::Placed;
+use crate::backend_flow_pair::is_pair;
 use crate::backend_flow_park::ParkStop;
 use crate::backend_place::{Reach, reach};
 use crate::pisa::{Mach, Why};
@@ -109,7 +110,8 @@ type Each = (Option<Reg>, When, u32, Reach);
 fn each(placed: &BTreeSet<Placed>) -> Vec<Each> {
     let mut out = Vec::new();
     for pl in placed {
-        let Some(f) = flow(&pl.inst.flow) else {
+        // a threaded pair's runs are its own (`crate::backend_flow_pair`)
+        let Some(f) = flow(&pl.inst.flow).filter(|f| !is_pair(f)) else {
             continue;
         };
         let c = f

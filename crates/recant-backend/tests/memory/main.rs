@@ -239,7 +239,8 @@ fn every_memory_example_runs_as_r_mir_both_ways() {
 #[test]
 fn memory_example_sizes() {
     let want = [
-        ("array_reverse.rc", 76, 3),
+        // 76 before #770 defers the `until i == h` return part (`i ^ h`)
+        ("array_reverse.rc", 61, 3),
         ("burn.rc", 14, 0),
         ("call_memory.rc", 62, 3),
         ("call_park.rc", 13, 0),

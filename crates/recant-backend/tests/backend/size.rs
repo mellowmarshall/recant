@@ -349,6 +349,25 @@ fn a_change_of_the_shape_or_a_blocks_calls_takes_the_whole_compile() {
     );
 }
 
+/// An edit that changes whether a loop defers its return part out-of-line
+/// (a single-trip exit, #743, or a nonzero equality, #770) changes the
+/// emission order, though every head's and tail's kind and labels stay:
+/// the whole compile, never a recount on the old graph.
+#[test]
+fn a_change_of_a_loops_return_deferral_takes_the_whole_compile() {
+    let src = |c: &str| {
+        module(&format!(
+            "i n s\nprocedure main\n  from i == 0 do\n    i += 1;\n    s += i\n  loop\n    skip\n  until {c}\n"
+        ))
+    };
+    for (x, y) in [("i == n", "i == 0"), ("1", "0")] {
+        for (a, b) in [(src(x), src(y)), (src(y), src(x))] {
+            let (got, _) = recount_in(&a, &b, None);
+            assert_eq!(got, Err(Whole::Shape), "{x} <-> {y}");
+        }
+    }
+}
+
 /// In a spilled program, a change at, before or after the first block
 /// that does not fit the registers is recounted locally (issue #226): the
 /// changed blocks at or before it are emitted under the registers to find

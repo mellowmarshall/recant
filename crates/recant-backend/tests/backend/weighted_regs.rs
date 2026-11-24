@@ -174,11 +174,14 @@ fn loop_hot_high_index_vars_become_resident_and_run_both_ways() {
         .count();
     assert_eq!(spilled_cold, 40 - MAX_RESIDENT);
 
-    // Loop body block (block 1) must have ZERO spill EXCH instructions.
+    // Loop body block (block 1) must have ZERO spill EXCH instructions. Its
+    // text runs to the next block's label: the exit block `main_b3`, since
+    // the `until v39 == 10` return part `main_b2` is deferred (#770).
     let b1 = c.blocks.iter().find(|b| b.block == 1).expect("loop block");
     let b1_text_start = c.asm.find("main_b1:").expect("main_b1 label");
-    let b2_text_start = c.asm.find("main_b2:").expect("main_b2 label");
-    let loop_asm = &c.asm[b1_text_start..b2_text_start];
+    let next_start = c.asm.find("main_b3_h:").expect("main_b3 label");
+    assert!(next_start > b1_text_start, "the exit follows the loop body");
+    let loop_asm = &c.asm[b1_text_start..next_start];
     assert!(
         !loop_asm.contains("EXCH"),
         "hot loop (block {}, {} insns) should have zero EXCH spills:\n{loop_asm}",

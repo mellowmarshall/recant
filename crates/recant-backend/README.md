@@ -158,7 +158,10 @@ structural check. In short:
   a loop that runs once (its exit condition or its top's entry assertion
   a nonzero literal, as in recant-lift's one-iteration mark and its
   inverse) defers its return part, whose back edge never completes, so
-  its exit label falls through (#743). A label whose landing block comes
+  its exit label falls through (#743); so does a loop whose exit
+  condition is `a == b` with no zero side (`select::is_nonzero_eq`) when
+  its exit block follows the return part, so its exit tests `a ^ b`
+  (#770). `flow::order` holds this layout. A label whose landing block comes
   right after its jumping block falls through and has no instruction;
   every other label is a branch (`BNZ` or `BRA`) and a come-from (`CBRA`
   or `CBNZ`) that share the offset.
@@ -175,8 +178,8 @@ structural check. In short:
   with no zero side (`select::match_branch_ne`, the `xor_not` boundary)
   is computed as `a ^ b`, its two parts in turn (`XOR c, a; XOR c, b`, no
   `SLTUX` and no temporary): it is nonzero exactly when `X` holds (#769).
-  An `X` of `a == b` itself (an `until a == b` exit laid out as the jump)
-  keeps its `SLTUX`.
+  An `until a == b` exit is laid out to fall through (above), so its `X`
+  is `!(a == b)` too.
 - A conditional entry (`if` exit assertion, loop entry assertion) is a
   `CBNZ` on the condition register (or directly on a resident variable's
   register in a words-only module, #692), which both predecessors compute

@@ -33,7 +33,9 @@
 //! drives each one):
 //!
 //! - **The shape.** The blocks and every head's and tail's kind and labels
-//!   are the same; the targets called, and each changed block's calls, are
+//!   are the same, and so are each fork condition's layout predicates
+//!   (`prefers_negate`; for a loop, `single_trip` and `is_nonzero_eq`), on
+//!   which the emission order depends; the targets called, and each changed block's calls, are
 //!   the same (so the targets, their order and every call site's label).
 //! - **The layout.** A registers-only program stays one when the blocks
 //!   emitted again fit the registers. A spilled program stays one with the

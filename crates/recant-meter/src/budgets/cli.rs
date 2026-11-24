@@ -7,7 +7,13 @@ pub(super) const ENTRIES: &[Entry] = &[
     // Tier 2
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
-        &[(Parse, 27_000), (Compile, 3_100), (Core, 3_500_000)],
+        &[
+            (Parse, 27_000),
+            // 3_100 before #770's deferred `until a == b` returns (1_536
+            // spent × 1.25)
+            (Compile, 1_920),
+            (Core, 3_500_000),
+        ],
     ),
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program",
@@ -48,21 +54,27 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_json_schema_every_example",
         &[
-            (Emu, 2_800),
+            // 2_800 before #770's deferred `until a == b` returns (1_250
+            // spent × 1.25)
+            (Emu, 1_563),
             (Interp, 550),
             (Parse, 30_000),
-            (Compile, 1_900),
+            // 1_900 before #770 (848 spent × 1.25)
+            (Compile, 1_060),
             (Child, 19),
         ],
     ),
     (
         "tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward",
         &[
-            (Emu, 11_000),
+            // 11_000 before #770's deferred `until a == b` returns (4_292
+            // spent × 1.25)
+            (Emu, 5_365),
             (Interp, 680_000),
             (Egraph, 2_600),
             (Parse, 260_000),
-            (Compile, 28_000),
+            // 28_000 before #770 (13_059 spent × 1.25)
+            (Compile, 16_324),
             (Child, 310),
         ],
     ),

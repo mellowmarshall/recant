@@ -2,9 +2,10 @@
 //! negated as the plan says) of `!(a == b)` with no zero side is computed
 //! into the condition register as `a ^ b`, its two parts in turn, with no
 //! `SLTUX` and no temporary; `a ^ b` is nonzero exactly when `X` holds.
-//! `== 0` comparisons keep their forms (the `xor_not` zero boundary), and
-//! an `X` of `a == b` (an `until a == b` exit laid out as the jump) keeps
-//! its `SLTUX`. Each program equals the R-MIR interpreter forward and
+//! `== 0` comparisons keep their forms (the `xor_not` zero boundary). An
+//! `until a == b` loop defers its return part out-of-line so its exit
+//! falls through and `X` is `!(a == b)`, which branches on `a ^ b` too
+//! (#770). Each program equals the R-MIR interpreter forward and
 //! backward and runs in fewer steps than its `(a ^ b) == 0` twin.
 
 use recant_backend::exec::Outcome;
@@ -186,22 +187,42 @@ fn loop_entries_on_literals_branch_on_xor() {
 }
 
 #[test]
-fn an_until_exit_laid_out_as_the_jump_keeps_its_sltux() {
-    // `X` is `i == n` itself (the exit is the jump label, `negate = false`),
-    // not `!(i == n)`: the zero-difference `SLTUX` stays; this is the scope
-    // of #769, and both loops run like the interpreter
-    for c in ["i == n", "i == 10", "i == 305419896"] {
-        let src = format!(
-            "i n s\nprocedure main\n  from i == 0 do\n    i += 1;\n    s += i\n  loop\n    skip\n  until {c}\n"
-        );
-        let (m, p) = build(&src, 0);
-        assert!(cond_insts(&p).any(sltux), "{c}:\n{}", p.asm);
-        let n = match c {
-            "i == n" => 6,
-            "i == 10" => 0,
-            _ => continue,
+fn an_until_exit_defers_its_return_and_branches_on_xor() {
+    // `until a == b` with no zero side defers the loop's return part
+    // out-of-line (#770): the exit falls through, so `X` is `!(i == n)`,
+    // lowered as `i ^ n` with no `SLTUX`. Against its `(i ^ n) == 0` twin
+    // (a zero comparison: the jump layout and its `SLTUX` stay), each
+    // continuing iteration saves 9 steps (15 -> 6) both ways and the exit
+    // 11 (16 -> 5); both loops run like the interpreter
+    for (c, n) in [
+        ("i == n", Some(6)),
+        ("i == 10", Some(0)),
+        ("i == 305419896", None),
+    ] {
+        let body = |c: &str| {
+            format!(
+                "i n s\nprocedure main\n  from i == 0 do\n    i += 1;\n    s += i\n  loop\n    skip\n  until {c}\n"
+            )
         };
-        agrees(&m, &p, &[vec![0, n, 0]], c);
+        let src = body(c);
+        let (m, p) = build(&src, 0);
+        assert_eq!(sltuxes(&p), 0, "{c}:\n{}", p.asm);
+        let Some(n) = n else {
+            branches_on_xor(&p, c);
+            continue;
+        };
+        let (l, r) = c.split_once(" == ").expect("an equality");
+        let twin = body(&format!("({l} ^ {r}) == 0"));
+        fewer_steps_than_twin(&src, &twin, 0, &[vec![0, n, 0]], c);
+        let iters = if n == 0 { 10 } else { u64::from(n) };
+        let ours = agrees(&m, &p, &[vec![0, n, 0]], c);
+        let (tm, tp) = build(&twin, 0);
+        let theirs = agrees(&tm, &tp, &[vec![0, n, 0]], c);
+        assert_eq!(
+            theirs - ours,
+            2 * (9 * (iters - 1) + 11),
+            "{c}: {ours} vs {theirs}"
+        );
     }
 }
 

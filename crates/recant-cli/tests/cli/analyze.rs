@@ -113,9 +113,10 @@ fn sum_loop_is_control_dominated_at_its_loop_lines() {
     // PISA-T, main inclusive, by hand from `recant build sum_loop.rc`:
     // `from`: direct `CBNZ r1` on each of 5 entries (5) and `BRA` on each
     // of 4 returns (4), with no condition compute/clear (#692): 9.
-    // `until`: the exit test's tail code and BNZ (7 + 1) 5 times, the
-    // return part's head code (7) 4 times, the way out's CBRA and head
-    // code (1 + 7): 76. `call add`: two ADDI r31 and the SWAPBR, met
+    // `until`: the return part is deferred, so the way out falls through
+    // and the exit test is `x0 ^ x2` (#770): its tail code and BNZ (2 + 1)
+    // 5 times, the return part's CBRA and head code (1 + 2) 4 times, the
+    // way out's head code (2): 29 (76 before #770). `call add`: two ADDI r31 and the SWAPBR, met
     // twice, per call: 20. `procedure add`: its entry and exit SWAPBR,
     // ADDI r31 and NEG r31, per call: 20. `procedure main`: HALT.
     let pisa = |text: &str| {
@@ -130,7 +131,7 @@ fn sum_loop_is_control_dominated_at_its_loop_lines() {
         "procedure add",
         "procedure main",
     ];
-    assert_eq!(lines.map(pisa), [9, 76, 20, 20, 1]);
+    assert_eq!(lines.map(pisa), [9, 29, 20, 20, 1]);
 }
 
 /// The procedure `add` of sum_loop.rc and `dot` of dot_product.rc (one
@@ -314,7 +315,8 @@ fn json_schema() {
         "{\"name\":\"unused\"",
         "\"figure\":null,\"why_none\":\"N_CMOS is 0",
         "\"tier\":null",
-        "\"pisa\":{\"totals\":{\"forward\":10,\"uncompute\":0,\"burn\":0,\"park\":0,\"memory\":0,\"control\":126}",
+        // control 126 before #770 defers the `until x0 == x2` return part
+        "\"pisa\":{\"totals\":{\"forward\":10,\"uncompute\":0,\"burn\":0,\"park\":0,\"memory\":0,\"control\":79}",
         "\"tier\":\"B\"",
         "\"sites\":[{\"line\":",
         "\"text\":\"until x0 == x2\",\"rust\":null,\"kind\":\"loop control\",\"counts\":{",

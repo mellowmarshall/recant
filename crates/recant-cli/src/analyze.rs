@@ -273,18 +273,22 @@ pub(crate) struct LiftedSession<'a> {
     prepared: Prepared,
     analyzer: Analyzer<'a>,
     debug: recant_lift::position::Debug<'a>,
+    contract: Vec<u32>,
     compiled: CompiledCache,
 }
 
 impl<'a> LiftedSession<'a> {
     /// A session on `lifted`, function `func` of the IR `ir_src` (of
-    /// `file`), optimized under its entry contract with `opt`.
+    /// `file`), optimized under its entry contract with `opt`, its
+    /// PISA-T compiled under `contract` (empty: plainly) and each start
+    /// store checked against it.
     pub(crate) fn new(
         file: &'a str,
         ir_src: &'a str,
         func: &'a str,
         lifted: &'a recant_lift::Lifted,
         opt: bool,
+        contract: Vec<u32>,
     ) -> Result<Self, Exit> {
         Ok(LiftedSession {
             file,
@@ -293,6 +297,7 @@ impl<'a> LiftedSession<'a> {
             prepared: prepare_lifted(file, ir_src, func, lifted, opt)?,
             analyzer: Analyzer::new(Lines::empty(), ir_src),
             debug: recant_lift::position::Debug::of(ir_src),
+            contract,
             compiled: None,
         })
     }
@@ -316,6 +321,7 @@ impl<'a> LiftedSession<'a> {
             lift,
             &self.prepared,
             store,
+            &self.contract,
             o,
             a,
             &mut self.compiled,
@@ -337,7 +343,7 @@ pub(crate) fn analyze_lifted(
 ) -> Result<(Analysis, Exit), Exit> {
     // the store first, as `recant profile --lift` reads it
     let store = crate::profile_lifted::lifted_store(lifted, func, o.store.as_deref())?;
-    LiftedSession::new(file, ir_src, func, lifted, opt)?.run_from(&store, o)
+    LiftedSession::new(file, ir_src, func, lifted, opt, Vec::new())?.run_from(&store, o)
 }
 
 /// A procedure's tier (module doc).

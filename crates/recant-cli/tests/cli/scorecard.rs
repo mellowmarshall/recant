@@ -140,10 +140,13 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
 
     // `crc32::checksum` lifts whole at Baseline A's longest input (cap 43) and
-    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 3,046 PISA-T
-    // steps, 52 of them memory: #791 threads its loop's empty back-edge
-    // block into one `BNZ`/`CBNZ` pair (3,146 before: 2 control steps
-    // fewer per back edge), #787 counts its loop down to 0 (`rem =
+    // runs on both Baseline A inputs (9 + 43 bytes) (#704), 2,838 PISA-T
+    // steps, 52 of them memory: #795 compiles each Section 2b entry under
+    // its verified entry contract (3,046 before; `sha256::compress`
+    // 28,485, `chacha20::block` 4,886, `pid::PidQ15::step` 43,648),
+    // #791 threads its loop's empty back-edge block into one
+    // `BNZ`/`CBNZ` pair (3,146 before: 2 control steps fewer per back
+    // edge), #787 counts its loop down to 0 (`rem =
     // len - i`), so its exit tests a word for 0 (3,354 before; R-MIR's
     // 1,960 split 1,782/12 before), #784 branches directly on its resident
     // loop variables (3,474 before), #777 hoists its polynomial out of the
@@ -173,17 +176,17 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // too; 5,334 before #769 branches on `a ^ b` for its rounds loop):
     // `pid::PidQ15::step` lifts whole on its `&mut PidQ15` struct and
     // runs once per sample of Baseline A's 32-sample closed loop, chaining
-    // the controller state (#781): 5,664 R-MIR and 43,648 PISA-T steps;
-    // whole-entry coverage 4/12
+    // the controller state (#781): 5,664 R-MIR and 36,640 PISA-T steps
+    // (43,648 before #795); whole-entry coverage 4/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(
-        md.contains("| pid | `pid::PidQ15::step` | lifted (fixed struct) | 32 samples | 32 | 5664 (2688/2528/416/32/0) | 43648 (12384/12736/18496/32/0) | 0 |"),
+        md.contains("| pid | `pid::PidQ15::step` | lifted (fixed struct) | 32 samples | 32 | 5664 (2688/2528/416/32/0) | 36640 (12384/12736/11488/32/0) | 0 |"),
         "{md}"
     );
     // step's PISA-T against the whole `pid` row is an upper bound only,
     // and Tier B even so
     assert!(
-        md.contains("| `pid::PidQ15::step` (32 calls) | `pid` | upper bound on own `N_CMOS`: the row runs the closed-loop plant and harness around `PidQ15::step` | 3079 | Tier B |"),
+        md.contains("| `pid::PidQ15::step` (32 calls) | `pid` | upper bound on own `N_CMOS`: the row runs the closed-loop plant and harness around `PidQ15::step` | 3079 | Tier B | 0.19-0.23x |"),
         "{md}"
     );
     assert!(
@@ -193,37 +196,38 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(md.contains("| lifted (`chacha20::block`) |"), "{md}");
     assert!(
-        md.contains("| chacha20 | `chacha20::block` | lifted (fixed arrays) | 114 | 2 | 4120 (2024/1992/22/82/0) | 4886 (2222/2016/334/314/0) | 0 |"),
+        md.contains("| chacha20 | `chacha20::block` | lifted (fixed arrays) | 114 | 2 | 4120 (2024/1992/22/82/0) | 4808 (2222/2016/256/314/0) | 0 |"),
         "{md}"
     );
     // block's PISA-T against the whole `chacha20` row reads as an upper
     // bound only: the row also runs `encrypt`'s `Vec` and XOR
     assert!(
-        md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A |"),
+        md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A | 7.46-10.72x |"),
         "{md}"
     );
     assert!(
-        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 1960 (1784/10/52/114/0) | 3046 (2856/24/52/114/0) | 0 |"),
+        md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 1960 (1784/10/52/114/0) | 2838 (2648/24/52/114/0) | 0 |"),
         "{md}"
     );
     assert!(
-        md.contains("| sha256 | `sha256::compress` | lifted (fixed arrays) | 3 + 56 | 3 | 7083 (3408/3384/288/3/0) | 28485 (9600/9012/9870/3/0) | 0 |"),
+        md.contains("| sha256 | `sha256::compress` | lifted (fixed arrays) | 3 + 56 | 3 | 7083 (3408/3384/288/3/0) | 25707 (9600/9012/7092/3/0) | 0 |"),
         "{md}"
     );
     // compress's PISA-T against the whole `sha256` row reads as an upper
     // bound only: the row also runs `digest`'s padding, `Vec` and output
     assert!(
-        md.contains("| `sha256::compress` (3 calls) | `sha256` | upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress` | 17446 |"),
+        md.contains("| `sha256::compress` (3 calls) | `sha256` | upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress` | 17446 | Tier A | 1.70-2.10x |"),
         "{md}"
     );
     assert!(
-        md.contains("| `crc32::checksum` (cap 43) | `crc32` | same algorithm: upper bound on own `N_CMOS` | 3201 |"),
+        md.contains("| `crc32::checksum` (cap 43) | `crc32` | same algorithm: upper bound on own `N_CMOS` | 3201 | Tier A | 9.42-16.57x |"),
         "{md}"
     );
     assert!(
-        // #791's threaded back edge: `M` 1.83-3.29x (1.42-2.25x before
-        // it, 0.97-1.36x before #787's countdown)
-        md.contains("| `crc32::checksum` (cap 43) | `crc32_table` | faster CMOS program of the same function | 643 | depends | 1.83-3.29x |"),
+        // #795's entry contract: Tier A, `M` 1.89-3.33x (depends and
+        // 1.83-3.29x before; 1.42-2.25x before #791's threaded back edge,
+        // 0.97-1.36x before #787's countdown)
+        md.contains("| `crc32::checksum` (cap 43) | `crc32_table` | faster CMOS program of the same function | 643 | Tier A | 1.89-3.33x |"),
         "{md}"
     );
     assert!(
@@ -284,6 +288,20 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     ] {
         assert!(json.contains(tail), "missing {tail} in:\n{json}");
     }
+    // Tier A against `crc32_table` at every eta, its least just above 1
+    let table = json
+        .split("\"baseline_label\":\"crc32_table\"")
+        .nth(1)
+        .and_then(|t| t.split("\"eta\":0.9455,").nth(1))
+        .and_then(|t| t.split("\"multiplier\":[").nth(1))
+        .and_then(|t| t.split(',').next())
+        .and_then(|m| m.parse::<f64>().ok())
+        .expect("crc32_table's M at eta 0.9455");
+    assert!(table >= 1.01, "crc32_table M_lo {table} at eta 0.9455");
+    assert!(
+        json.contains("\"baseline_label\":\"crc32_table\",\"reads_as\":\"faster CMOS program of the same function\",\"n_cmos_whole\":643,\"pisa\":{\"n_cmos\":643,\"tier\":\"A\","),
+        "{json}"
+    );
     assert!(
         json.contains("\"baseline_label\":\"chacha20\",\"reads_as\":\"upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block`\",\"n_cmos_whole\":6688,"),
         "{json}"

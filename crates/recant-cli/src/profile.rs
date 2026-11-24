@@ -333,7 +333,7 @@ pub fn watched(
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
     let (i, store) = input(file, lift, o, opt)?;
-    watched_input(file, lift, &i, &store, o, w, &mut None)
+    watched_input(file, lift, &i, &store, &[], o, w, &mut None)
 }
 
 /// The compiled program of a run, kept for the next run of the same
@@ -343,12 +343,16 @@ pub(crate) type CompiledCache = Option<(u32, recant_backend::Compiled)>;
 /// Profile prepared program `i` from `store`, showing each step to `w`.
 /// The PISA-T run uses `cache` when it holds the program at this run's
 /// data-memory size; otherwise the run compiles it into `cache` and shows
-/// `w` the new program (`Watch::compiled`).
+/// `w` the new program (`Watch::compiled`). A non-empty `contract`
+/// compiles PISA-T under it (`compile_mem_under`), and a `store` that
+/// breaks it is an internal error; an empty one compiles plainly.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn watched_input(
     file: &str,
     lift: Option<&str>,
     i: &Prepared,
     store: &[u32],
+    contract: &[u32],
     o: &RunOpts,
     w: &mut dyn Watch,
     cache: &mut CompiledCache,
@@ -376,14 +380,19 @@ pub(crate) fn watched_input(
         rmir.steps = work.get(recant_meter::Unit::Interp);
         let msize = (store.len().saturating_sub(c.module().vars.len())) as u32;
         if !matches!(cache, Some((n, _)) if *n == msize) {
-            let b = match msize {
-                0 => stages::build(c)?,
-                n => stages::build_mem(c, n)?,
+            let b = match (contract, msize) {
+                ([], 0) => stages::build(c)?,
+                ([], n) => stages::build_mem(c, n)?,
+                (k, n) => stages::build_under(c, n, k)?,
             };
             w.compiled(c.module(), &b);
             *cache = Some((msize, b));
         }
         let b = &cache.as_ref().expect("compiled above").1;
+        b.meets(store).map_err(|e| {
+            let why = format!("the start store breaks the entry contract: {e}");
+            stages::fail(Exit::Internal, why)
+        })?;
         let at = i.copy.map(|(k, j, _)| (k, j));
         let (pisa, emu_exit, registers) = profile_pisa::run(b, c.module(), store, o.steps, at, w);
         let layout = b.layout;

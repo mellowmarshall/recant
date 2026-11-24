@@ -129,7 +129,8 @@ impl Call<'_> {
             Some(s) => s,
             None => {
                 let (c, l) = (self.ctx, self.lifted);
-                let s = LiftedSession::new(c.ir_str, c.ir_text, self.sym, l, false);
+                let k = crate::profile_lifted::entry_contract(l).map_err(failed)?;
+                let s = LiftedSession::new(c.ir_str, c.ir_text, self.sym, l, false, k);
                 self.session.insert(s.map_err(failed)?)
             }
         };
@@ -209,13 +210,19 @@ impl Totals {
 }
 
 /// The start store of `lifted` for one input: its length, then the slice's
-/// `capacity` words (one byte per word, unused tail words zero).
-fn input_store(input: &[u8], capacity: u32) -> Vec<u32> {
+/// `capacity` words (one byte per word, unused tail words zero); `None`
+/// for an input past `capacity`. The entry contract only holds the
+/// length below a power of two, so this keeps the lift's precondition
+/// `len <= capacity` on every call.
+fn input_store(input: &[u8], capacity: u32) -> Option<Vec<u32>> {
+    if input.len() > capacity as usize {
+        return None;
+    }
     let mut store = Vec::with_capacity(1 + capacity as usize);
     store.push(input.len() as u32);
     store.extend(input.iter().map(|&b| u32::from(b)));
     store.resize(1 + capacity as usize, 0);
-    store
+    Some(store)
 }
 
 /// The words of a finished run's printed `outcome` (variables, then data
@@ -261,7 +268,9 @@ fn profile_slice(es: &EntrySlice, call: &mut Call<'_>) -> Result<Totals, String>
     let mut totals = Totals::new(EntryShape::Slice { capacity: cap }, lens, None);
     for (input, &want) in es.inputs.iter().zip(es.outputs) {
         let what = format!("at cap {cap} on a {}-byte input", input.len());
-        let an = call.run(input_store(input, cap), &what)?;
+        let store = input_store(input, cap)
+            .ok_or_else(|| format!("whole entry `{name}` {what}: past its capacity"))?;
+        let an = call.run(store, &what)?;
         for (level, l) in [("R-MIR", &an.profile.rmir), ("PISA-T", &an.profile.pisa)] {
             let got = outcome_words(&l.outcome).and_then(|ws| ws.get(lifted.outputs[0]).copied());
             if got != Some(want) {
@@ -397,9 +406,12 @@ mod tests {
             .count();
         assert_eq!(profiled, 4);
         assert_eq!(
-            input_store(b"123456789", 12),
+            input_store(b"123456789", 12).expect("within capacity"),
             [9, 49, 50, 51, 52, 53, 54, 55, 56, 57, 0, 0, 0]
         );
+        // the length 9 meets a cap-8 contract (below 16): refused here
+        assert_eq!(input_store(b"123456789", 8), None);
+        assert_eq!(input_store(b"123456789", 9).map(|s| s.len()), Some(10));
     }
 
     #[test]

@@ -10,7 +10,9 @@
 //! an empty cache, 1.3 s and 0.1 s for `step`, 3.5 s and 1.1 s for
 //! `compress`, one query each). Since #786 the contract programs also
 //! take their exit-zero cancels (`backend_cancel`), which these
-//! certificates prove too.
+//! certificates prove too. #795 adds `chacha20::block`, the scorecard's
+//! Section 2b entry compiled under its contract, proved the same way
+//! with no fallback (on an empty cache, 0.9 s for both, 19 queries).
 
 use recant_backend::exec::Outcome;
 use recant_backend::{Compiled, compile_mem, compile_mem_under};
@@ -258,4 +260,10 @@ fn pid_step_under_its_contract_is_certified() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn sha256_compress_under_its_contract_is_certified() {
     assert_eq!(certified(&kernel(PATHS[0])), 2);
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn chacha20_block_under_its_contract_is_certified() {
+    assert_eq!(certified(&kernel(PATHS[3])), 2);
 }

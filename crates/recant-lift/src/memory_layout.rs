@@ -91,6 +91,7 @@ impl<'a> Reading<'a> {
                 base,
                 init: init.as_ref().map(|b| crate::table::words(b, width)),
                 shadow: None,
+                slice: self.slices().iter().any(|s| s.ptr == *param),
             };
             let slots = a
                 .slot_len()

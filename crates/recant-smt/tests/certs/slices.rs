@@ -111,7 +111,7 @@ fn the_checker_reads_slices_and_states_their_64_bit_precondition_first() {
     // queries.
     for (path, cap, want_msize, want_slice_loads) in [
         ("arrays::crc32::checksum", 8, 8, 1),
-        ("arrays::crc32::checksum_table", 9, 9 + 256, 1),
+        ("arrays::crc32::checksum_table", 9, 16 + 256, 1),
     ] {
         let (f, l) = both_with(arrays_ir(), path, &[("data.0", cap)]);
         assert_eq!(f.memory.as_ref().expect("mem").msize, want_msize);

@@ -490,7 +490,7 @@ impl Walk<'_> {
         if !self.pure_leaves_safe(b, i, &inst.name, &idx) {
             return Ok(None);
         }
-        let len = m.load_mask_len(*a, *k, &self.f.slices);
+        let len = m.load_mask_len(*a, *k, matches!(x, Operand::Const(_)));
         Ok(Some((m.reached(*a) + k, len, idx)))
     }
 }

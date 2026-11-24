@@ -111,7 +111,7 @@ impl Walk<'_> {
                     let m = self.f.memory.as_ref().ok_or_else(|| {
                         Error::Internal(format!("the load `%{}` of no array", inst.name))
                     })?;
-                    let len = m.load_mask_len(*a, *k, &self.f.slices);
+                    let len = m.load_mask_len(*a, *k, matches!(x, Operand::Const(_)));
                     out.push(crate::rules::load(
                         &v,
                         (m.reached(*a) + k, len),

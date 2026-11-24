@@ -53,10 +53,12 @@
 //! tables with more than one word (`Array::init.is_some() && len > 1`)
 //! reserve `len.checked_next_power_of_two()` slots (`Array::slot_len`,
 //! #695) so offset-0 masked loads stay inside `msize` and elide backend
-//! bounds guards. `msize` is the sum of every array's `slot_len` plus each
-//! written array's shadow `len`. An array accessed as `i32` is `N / 4` data
-//! words, so the caller, and every function that shares an array, must agree
-//! on its width.
+//! bounds guards. Read-only slices (`Array::slice`, #773) pad the same
+//! way up to `Array::MAX_SLICE_PAD_SLOTS`; their bounds premise stays
+//! at the exact capacity. `msize` is the sum of every array's `slot_len`
+//! plus each written array's shadow `len`. An array accessed as `i32` is
+//! `N / 4` data words, so the caller, and every function that shares an
+//! array, must agree on its width.
 //!
 //! **Run-time indexes (#361, #368).** A `load iN` through a run-time
 //! `getelementptr` (`crate::memory_index` reads the pointer, index, and
@@ -103,6 +105,9 @@ pub struct Array {
     /// The first data word of its shadow, when the function stores into
     /// it at a run-time index (`crate::store`).
     pub shadow: Option<u32>,
+    /// Is it a read-only slice parameter placed with a capacity
+    /// (`crate::slice`, #773)? Its slots round up like a table's.
+    pub slice: bool,
 }
 
 impl Array {
@@ -123,14 +128,29 @@ impl Array {
     /// previously compilable program over the backend memory cap.
     pub const MAX_PAD_SLOTS: u32 = 16_384;
 
-    /// Data-memory words reserved for this array (#695): constant global
-    /// tables (`init.is_some() && len > 1 && len <= MAX_PAD_SLOTS`) round up
-    /// to the next power of two so offset-0 masked loads stay inside `msize`
-    /// and elide backend bounds guards; every other array keeps its exact
-    /// `len()`. Returns `None` if `width / 8 == 0` or rounding overflows `u32`.
+    /// Largest padded slot count reserved for a read-only slice (#773).
+    /// Smaller than [`Self::MAX_PAD_SLOTS`] so a function with several
+    /// slices keeps headroom below `recant-backend::regs::MAX_BASE`
+    /// (32,767 words). A function whose padded arrays together pass
+    /// `MAX_BASE` still fails with `TooMuchMemory`.
+    pub const MAX_SLICE_PAD_SLOTS: u32 = 4_096;
+
+    /// Data-memory words reserved for this array (#695, #773). A constant
+    /// global table with `1 < len <= MAX_PAD_SLOTS`, or a slice with
+    /// `1 < len <= MAX_SLICE_PAD_SLOTS`, rounds up to the next power of
+    /// two, so offset-0 masked loads stay inside `msize` and elide backend
+    /// bounds guards. Every other array keeps its exact `len()`. Returns
+    /// `None` if `width / 8 == 0` or rounding overflows `u32`.
     pub fn slot_len(&self) -> Option<u32> {
         let len = self.bytes.checked_div(self.width / 8)?;
-        if self.init.is_some() && len > 1 && len <= Self::MAX_PAD_SLOTS {
+        let max_pad = if self.init.is_some() {
+            Some(Self::MAX_PAD_SLOTS)
+        } else if self.slice {
+            Some(Self::MAX_SLICE_PAD_SLOTS)
+        } else {
+            None
+        };
+        if max_pad.is_some_and(|cap| len > 1 && len <= cap) {
             len.checked_next_power_of_two()
         } else {
             Some(len)
@@ -207,11 +227,20 @@ impl Memory {
     }
 
     /// Effective masking length for a run-time load of array `a` at element
-    /// offset `k` (#695): `0` for a slice, `slot_len()` at offset 0 (so padded
-    /// constant global tables mask by `slot_len - 1`), else `len() - k`.
-    pub(crate) fn load_mask_len(&self, a: usize, k: u32, slices: &[crate::slice::Slice]) -> u32 {
+    /// offset `k` (#695, #773). A slice masks only an offset-0 load with a
+    /// run-time index (`const_idx` false) into a padded power-of-two
+    /// `slot_len() > 1`; every other slice load is `0` (unmasked, bounded
+    /// by its premise). Any other array masks by `slot_len()` at offset 0,
+    /// else by `len() - k`.
+    pub(crate) fn load_mask_len(&self, a: usize, k: u32, const_idx: bool) -> u32 {
         let arr = &self.arrays[a];
-        if slices.iter().any(|s| s.ptr == arr.param) {
+        if arr.slice {
+            if k == 0 && !const_idx {
+                let slots = arr.slot_len().expect("slot_len checked by layout");
+                if slots > 1 && slots.is_power_of_two() {
+                    return slots;
+                }
+            }
             0
         } else if k == 0 {
             arr.slot_len().expect("slot_len checked by layout")

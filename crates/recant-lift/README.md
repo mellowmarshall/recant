@@ -1686,3 +1686,26 @@ write the same text byte for byte.
   `tests/certs/inline_near.rs` (each near miss refused by both inliners by
   name; a `phi` relabeled; a read across blocks refused). The scorecard
   profiles `chacha20::block` whole (recant-cli, 4/12).
+
+## Pad read-only slices to power-of-two slots (#773)
+
+Slice of #355. A read-only slice placed with a capacity (`Array::slice`,
+set by `memory_layout` in lockstep with recant-smt's `llvm_mem`) of
+`1 < cap <= Array::MAX_SLICE_PAD_SLOTS` (4,096 words) reserves
+`cap.next_power_of_two()` slots, as a constant global table does
+(#695). The smaller cap leaves room for several slices below the
+backend's 32,767-word `MAX_BASE`; a function whose padded arrays
+together pass it still fails with `TooMuchMemory`.
+
+- **The mask** (`Memory::load_mask_len`): only a slice load at offset
+  0 with a run-time index into a power-of-two `slot_len() > 1` masks
+  by `slot_len - 1`. A constant-index load (an unrolled first pass),
+  an offset load, cap 1, and an unpadded slice past 4,096 words that is
+  not a power of two stay unmasked, bounded by the slice premise.
+- **What stays exact**: `Array::len()`, `Kind::Load.len`, and the
+  `pre_slice_*` and `pre_narrow_*` premises. A read at index `cap`
+  (inside `slot_len`) is still refuted by the slice load bound lemma
+  and by `lift-sim`.
+- **What moved**: `crc32::checksum` at cap 43 (`msize` 43 → 64, 0
+  guard stubs) drops from 4,602 to 4,186 PISA-T steps on the scorecard
+  (control 958 → 542); its R-MIR steps (2,164) do not change.

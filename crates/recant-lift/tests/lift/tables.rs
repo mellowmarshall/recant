@@ -365,6 +365,7 @@ fn padded_const_table_elides_guards_and_spaces_layout() {
         base: 0,
         init: is_const.then(|| vec![0; (bytes / (width / 8)).min(4) as usize]),
         shadow: None,
+        slice: false,
     };
     assert_eq!(arr(0, 32, true).slot_len(), Some(0));
     assert_eq!(arr(4, 32, true).slot_len(), Some(1));
@@ -378,6 +379,31 @@ fn padded_const_table_elides_guards_and_spaces_layout() {
     assert_eq!(arr(16_385, 8, true).slot_len(), Some(16_385));
     assert_eq!(arr(12, 32, false).slot_len(), Some(3));
     assert_eq!(arr(2050, 16, false).slot_len(), Some(1025));
+    // #773: a read-only slice pads up to MAX_SLICE_PAD_SLOTS (4,096).
+    let sl = |words: u32| Array {
+        param: "s".into(),
+        bytes: words * 4,
+        width: 32,
+        base: 0,
+        init: None,
+        shadow: None,
+        slice: true,
+    };
+    assert_eq!(Array::MAX_SLICE_PAD_SLOTS, 4_096);
+    for (cap, slots) in [
+        (0, 0),
+        (1, 1),
+        (2, 2),
+        (3, 4),
+        (9, 16),
+        (43, 64),
+        (4_096, 4_096),
+        (4_097, 4_097),
+        (8_192, 8_192),
+    ] {
+        assert_eq!(sl(cap).slot_len(), Some(slots), "slice cap {cap}");
+        assert_eq!(sl(cap).len(), cap, "slice len stays exact at {cap}");
+    }
     let overflow_mem = Memory {
         arrays: vec![arr(u32::MAX, 8, true), arr(1, 8, true)],
         words: Vec::new(),

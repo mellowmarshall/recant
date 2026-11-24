@@ -12,8 +12,8 @@ use recant_syntax::check::MAIN;
 use std::collections::HashSet;
 
 /// An array's layout: name, bytes, width, base, a table's words, a
-/// written array's shadow (#387).
-type Layout<'a> = (&'a str, u32, u32, u32, Option<&'a [u32]>, Option<u32>);
+/// written array's shadow (#387), and whether it is a slice (#773).
+type Layout<'a> = (&'a str, u32, u32, u32, Option<&'a [u32]>, Option<u32>, bool);
 
 /// Verified inline wrapper shape extracted by [`rules`].
 pub(crate) enum Shape {
@@ -226,6 +226,7 @@ pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
                 a.base,
                 a.init.as_deref(),
                 a.shadow,
+                a.slice,
             )
         })
         .collect();
@@ -234,7 +235,8 @@ pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
         .iter()
         .map(|a| {
             let init = a.init.as_deref();
-            (a.name.as_str(), a.bytes, a.width, a.base, init, a.shadow)
+            let (n, sh, sl) = (a.name.as_str(), a.shadow, a.slice);
+            (n, a.bytes, a.width, a.base, init, sh, sl)
         })
         .collect();
     let their_words: Vec<(usize, u32, u32, bool)> = w

@@ -189,7 +189,7 @@ impl Walk<'_> {
             return Err(refuse(self, "does not index the loop counter's slice"));
         }
         let idx = self.read(x, Some(ctx))?.e;
-        let len = m.load_mask_len(a, k, &self.f.slices);
+        let len = m.load_mask_len(a, k, false);
         let base = m.reached(a) + k;
         let key = format!("load.b.{}.{}", self.f.blocks[b].label, self.loops.len());
         let v = self.aux_for(&key, Role::Temp);

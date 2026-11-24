@@ -31,14 +31,16 @@ use std::path::Path;
 use std::process::Command;
 
 /// The scorecard's stated capacity: the longest Baseline A `crc32` input.
-const CAP: u32 = 43;
+pub(crate) const CAP: u32 = 43;
+/// The slice's padded data-memory slots at [`CAP`] (#773).
+pub(crate) const SLOTS: u32 = 64;
 /// Baseline A's `crc32` inputs (`recant-baseline` firmware `suite::checksum::CRC32`).
 const BASELINE_A: [&[u8]; 2] = [b"123456789", b"The quick brown fox jumps over the lazy dog"];
 const PATH: &str = "recant_workloads::crc32::checksum";
 
 /// `crates/recant-workloads/src/crc32.rs` compiled alone as the `no_std`
 /// crate `recant_workloads` for RV32IM with the product flags.
-fn rv32_ir() -> &'static str {
+pub(crate) fn rv32_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
         let manifest = env!("CARGO_MANIFEST_DIR");
@@ -85,7 +87,7 @@ fn sym(ir: &str) -> String {
         .unwrap_or_else(|| panic!("no symbol for {PATH}"))
 }
 
-fn both(ir: &str, cap: u32) -> (Func, Lifted) {
+pub(crate) fn both(ir: &str, cap: u32) -> (Func, Lifted) {
     let s = sym(ir);
     let f = llvm_ir::read_with(ir, &s, &[("data.0", cap)]).unwrap_or_else(|e| panic!("{e}"));
     let l = lift_with(ir, &s, &[("data.0", cap)]).unwrap_or_else(|e| panic!("{e}"));
@@ -128,11 +130,14 @@ fn past_capacity_ir(ir: &str) -> String {
 /// and PISA-T, each against the native checksum.
 fn check_runs(l: &Lifted, inputs: &[&[u8]]) {
     let w = l.memory.as_ref().expect("wrapped data memory");
-    assert_eq!(w.msize(), CAP);
+    // #773: the slice pads to 64 slots, so its masked loads need no
+    // bounds guard; the padding holds garbage (`0xa5`) the run never reads
+    assert_eq!(w.msize(), SLOTS);
     let c = recant_mir::wf::check(&w.module).expect("checked");
     let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    assert!(b.stubs().is_empty(), "no bounds-guard stubs");
     for input in inputs {
-        let mut mem = vec![0xa5u32; CAP as usize];
+        let mut mem = vec![0xa5u32; SLOTS as usize];
         for (m, &byte) in mem.iter_mut().zip(*input) {
             *m = u32::from(byte);
         }
@@ -173,7 +178,7 @@ fn crc32_checksum_rv32im_at_cap_43_runs_like_native_and_refuses_near_misses() {
     let _budget = recant_meter::budget!();
     let ir = rv32_ir();
     let (f, l) = both(ir, CAP);
-    assert_eq!(f.memory.as_ref().expect("mem").msize, CAP);
+    assert_eq!(f.memory.as_ref().expect("mem").msize, SLOTS);
     assert_eq!(
         l.slices,
         vec![Slice {
@@ -275,11 +280,11 @@ fn crc32_checksum_rv32im_at_cap_43_is_certified_and_a_wrong_final_xor_refuted() 
     assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
 
     // Near miss: the loop exit one past the capacity reads byte 43 of a
-    // 43-byte slice. The lifter refuses to lift it in place (its exit is no
-    // slice-length counter) and unrolls it instead, where Z3 refutes the
-    // slice load bound lemma; against an in-place lift, `lift-struct`
-    // refuses the load by name ("no counter of a slice loop") and Z3 refutes
-    // `lift-sim`.
+    // 43-byte slice (still inside its 64 padded slots). The lifter refuses
+    // to lift it in place (its exit is no slice-length counter) and unrolls
+    // it instead, where Z3 refutes the slice load bound lemma; against an
+    // in-place lift, `lift-struct` refuses the load by name ("no counter of
+    // a slice loop") and Z3 refutes `lift-sim`.
     let past = past_capacity_ir(ir);
     let s = sym(ir);
     let pf = llvm_ir::read_with(&past, &s, &[("data.0", CAP)]).expect("checker reads");

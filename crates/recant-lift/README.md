@@ -37,9 +37,10 @@ includes it).
 | `gate_names` | The type of each local name (#566) and the monotonic slot order of numbered values and labels (#578): defined once in its function, used only at the type of its definition (a label where a block goes) |
 | `gate_phi` | Each `phi`'s incoming entries against its block's predecessors (#578): one entry per branch edge into the block, none in the entry block, and matching values on duplicate edges from one block |
 | `target` | The targets the lifter reads (#511): x86-64 and RV32IM; a module's target from its one data layout line (its triple, when it has one, the same target's), and from the target every width that follows from the pointer (a `usize`, a `getelementptr` index, a copy's length and intrinsic name); both little-endian |
+| `gate_call`, `inline` | A `call void` of a function of the module (#766): its one production, and the inliner that replaces it with the callee's lines before any reading |
 | `gate_touched` | #503's narrower shapes, for a function the local arrays' pass rewrites |
 | `line` | One line as LLVM's grammar reads it: the comment cut outside quoted strings, the tail parsed as metadata attachments alone, else the line refused (#503) |
-| `local` | Local arrays (`alloca`) at constant offsets in one block, and `llvm.memcpy` of whole 32-bit words, rewritten before the reader reads the function (#503) |
+| `local` | Local arrays (`alloca`) at constant offsets, their words read only in the block that set them, and `llvm.memcpy` of whole 32-bit words, rewritten before the reader reads the function (#503) |
 | `wrap` | The program with the data memory: the touched words moved in, the scalar program, the stored words moved out (#360) |
 | `position` | Each statement's LLVM line (its span in the `.ll`) and the Rust line from debug info |
 | `error` | Why a function does not lift |
@@ -1624,7 +1625,9 @@ since #737 widens the pool), no word erased, equal to native Rust on FIPS
   `store i32` sets a word and `load i32` reads it: the load's line goes and
   every later line reads the stored operand (a word not set refused by name).
   #503's narrower shapes (`gate_touched`) stay on a function whose local
-  arrays copies alone fill (no `llvm.memset`): every #503 test is unchanged.
+  arrays no word store, load or fill touched (decided by the pass itself
+  since #766, before it by the text holding no `llvm.memset`): every #503
+  test is unchanged.
 - **A word loaded again** (`memory_layout`): in a function the fold merged,
   a second load of a word before any store of it reads the first load's input
   word (`compress` loads `%h` before and after its rounds); elsewhere it is
@@ -1634,3 +1637,52 @@ since #737 widens the pool), no word erased, equal to native Rust on FIPS
   a byte stored into `%w`, a lifetime start before the first loop, `%h`
   reloaded after its store, 65 rounds, a `samesign` the constants violate, a
   `sext` step, the counter read after its loop.
+
+## Same-module void calls inlined (#766)
+
+`chacha20::block` calls `block_words`, which calls `rounds`: two `call
+void` lines of functions the module defines. Both readers now inline them
+(this crate's `inline`, recant-smt's `llvm_inline`, no code shared) and
+write the same text byte for byte.
+
+- **The production** (`gate_call`): `call void @f(P, ...) #N`, no `tail`,
+  one argument or more, each `ptr noalias nofree noundef [readonly]
+  [sret([N x i8])] [align A] [captures(none) | captures(address) |
+  captures(address, read_provenance)] dereferenceable(N) %v` (the
+  attributes in LLVM's order, each at most once) or `i32 noundef %v`. A
+  constant argument, another width, `writeonly`, `byval`, `inalloca`,
+  `preallocated`, a bundle and a result match none. `@f` must be a
+  `define` of the module and `#N` `{ nounwind }` alone. Each argument's
+  name is typed by its first token (`gate_names`).
+- **The passes** (`parse_body`, five stages): (1) the gate with calls
+  taken; (2) each callee gated whole (`gate::function`), at most 4 calls
+  deep, no cycle, at most 16,384 lines in all, no `#dbg_` record, nothing
+  the panic pass would drop, no `noreturn` group, `void`; (3) the inlining,
+  numbered from the body's first line; (4) the gate again on the inlined
+  text, in the module with the function's lines replaced, with no call
+  taken (a call left is refused); (5) the fold, then the local arrays.
+- **The inlining** (`inline`): innermost first, call sites in text order,
+  each replacement site `s` numbered in the order made. The callee's lines
+  are read on their gate tokens and printed again: a parameter is its
+  argument, the entry label the caller's block, any other name or label
+  `L` is `inl.<s>.L` (a clash refused). The entry block's lines take the
+  call's place; with more blocks, the return block's `ret void` becomes
+  the caller's lines after the call to its terminator, and a caller `phi`
+  naming the caller's block names the return block. No label is made. One
+  `ret void` exactly; each `alloca` in the callee's entry block, and a
+  callee with one called only from the caller's entry block as written;
+  arguments matching the parameters in number and first token. No callee
+  attribute or metadata enters the caller.
+- **Local arrays block by block** (`local`, `local_word`, `local_copy`): an
+  array's pointers (constant offsets from its `alloca`) hold in every
+  block, and every block label unsets its words, so a word is read only in
+  the block that set it; a read across blocks is refused by name. The
+  narrower shapes are decided by the pass (no word stored, loaded or
+  filled), not by the text.
+- **Tests**: recant-smt's `tests/certs/chacha20_block_rv32.rs` (the two
+  inliners' text for `block` and `block_words` the same; RFC 8439 §2.4.2's
+  keystream at counters 1 and 2 forward and backward on R-MIR and PISA-T;
+  `lift-struct`, `lift-mem`, `lift-sim` under Z3) and
+  `tests/certs/inline_near.rs` (each near miss refused by both inliners by
+  name; a `phi` relabeled; a read across blocks refused). The scorecard
+  profiles `chacha20::block` whole (recant-cli, 4/12).

@@ -20,7 +20,8 @@
 //!    their first type word.
 //! 2. **Uses.** A local name is used at the type word nearest before it
 //!    on its line (`}` ends `{ i32, i32 }`); a `phi`'s block slot (`, %b
-//!    ]`) is a `label`. Where an operand has no type word of its own (the
+//!    ]`) is a `label`; a `call`'s argument is at its first word
+//!    (`crate::llvm_gate_call::uses`). Where an operand has no type word of its own (the
 //!    second operand of `binary` and `icmp`, a `phi`'s value), the
 //!    production gives it the type of the one before it.
 //!
@@ -113,6 +114,9 @@ fn definitions(p: &str, w: &[&str]) -> Vec<(String, String)> {
 fn uses(p: &str, w: &[&str]) -> Vec<(String, String)> {
     if p == "define" || p == "label" {
         return Vec::new();
+    }
+    if p == "call" {
+        return crate::llvm_gate_call::uses(w);
     }
     let skip = if w.len() > 1 && w[0].starts_with('%') && w[1] == "=" {
         2

@@ -1,5 +1,10 @@
 //! Static beachhead workload catalog and symbol/reason helpers for the scorecard (#52).
 
+use crate::scorecard_entry_chacha::{
+    BASELINE_A_CHACHA20_KEY, BASELINE_A_CHACHA20_NONCE, BASELINE_A_SUNSCREEN, Chacha20Blocks,
+    RFC_8439_CIPHERTEXT, RFC_8439_KEYSTREAM,
+};
+
 /// How to look up a function or inherent method in the LLVM IR.
 #[derive(Clone, Copy)]
 pub(crate) enum EntryTarget {
@@ -82,6 +87,8 @@ pub(crate) enum EntryProfileSpec {
     Slice(EntrySlice),
     /// One `sha256::compress` call per padded block (#726).
     Sha256Blocks(Sha256Blocks),
+    /// One `chacha20::block` call per keystream block (#766).
+    Chacha20Blocks(Chacha20Blocks),
 }
 
 /// A whole entry profiled on Baseline A's exact inputs and checked against
@@ -186,8 +193,21 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         name: "chacha20",
         domain: "Crypto",
         baseline_rows: &[("chacha20", false)],
-        entry: EntryTarget::Path("recant_workloads::chacha20::encrypt"),
-        entry_profile: None,
+        entry: EntryTarget::Path("recant_workloads::chacha20::block"),
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::Chacha20Blocks(Chacha20Blocks {
+                key: BASELINE_A_CHACHA20_KEY,
+                nonce: BASELINE_A_CHACHA20_NONCE,
+                counter: 1,
+                message: BASELINE_A_SUNSCREEN,
+                ciphertext: &RFC_8439_CIPHERTEXT,
+                keystream: &RFC_8439_KEYSTREAM,
+            }),
+            baseline_rows: &[EntryBaselineRow {
+                row: "chacha20",
+                reads_as: "upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block`",
+            }],
+        }),
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::chacha20::rounds"),

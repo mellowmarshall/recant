@@ -133,7 +133,7 @@ pub fn spans(line: &str) -> Vec<(usize, usize)> {
 
 /// About `total` mutants of the module `lines`: `taken` are the line
 /// ranges of the functions both readers take, `deps` the module lines
-/// they depend on, `focus` the ranges of four kernels.
+/// they depend on, `focus` the ranges of five kernels.
 pub fn plan(
     lines: &[&str],
     taken: &[(usize, usize)],

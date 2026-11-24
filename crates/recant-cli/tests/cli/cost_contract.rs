@@ -1,6 +1,7 @@
 //! The counts under the lifter's entry contract (#440, #447, #452, #749):
-//! energy.lock's second column holds the `main` of `chacha20::rounds`, of
-//! `ops_loops`, of `gcd` and of `crc32c_word` (the locked programs whose
+//! energy.lock's second column holds the `main` of `chacha20::rounds` and
+//! of `block` and `block_words`, which inline it (#766), of `ops_loops`,
+//! of `gcd` and of `crc32c_word` (the locked programs whose
 //! loops have counts the lifter states), the
 //! ratchet reads the general count only, and `recant cost` shows both. The
 //! lock's programs are the default target's (RV32IM, #543). The counts,
@@ -21,6 +22,13 @@ const ROUNDS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::r
 /// `rounds`' `main` under the contract (crates/recant-lift/tests/trips.rs
 /// meets it with runs).
 const UNDER: Events = Events([2008, 0, 1328, 0, 32, 41]);
+
+const BLOCK: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::block";
+const BLOCK_WORDS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::block_words";
+
+/// `block`'s and `block_words`' `main` under the contract (#766): `rounds`'
+/// loop inlined, with the initial state's addition after it.
+const BLOCK_UNDER: Events = Events([2008, 0, 1332, 0, 11, 41]);
 
 const OPS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops";
 
@@ -49,9 +57,9 @@ fn committed() -> String {
     std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")
 }
 
-/// The committed lock's second column: the `main` of `rounds`, of
-/// `ops_loops`, of `gcd` and of `crc32c_word` only, each below its general
-/// count.
+/// The committed lock's second column: the `main` of `block`,
+/// `block_words`, `rounds`, `ops_loops`, `gcd` and `crc32c_word` only, each
+/// below its general count.
 #[test]
 fn the_second_column_holds_the_stated_loop_programs_alone() {
     let text = committed();
@@ -60,6 +68,8 @@ fn the_second_column_holds_the_stated_loop_programs_alone() {
     assert_eq!(
         under.into_iter().collect::<Vec<_>>(),
         [
+            (key(BLOCK), BLOCK_UNDER),
+            (key(BLOCK_WORDS), BLOCK_UNDER),
             (key(ROUNDS), UNDER),
             (key(OPS), OPS_UNDER),
             (key(GCD), GCD_UNDER),
@@ -68,6 +78,8 @@ fn the_second_column_holds_the_stated_loop_programs_alone() {
     );
     let mut lock = parse(&text).expect("it parses");
     for (p, u) in [
+        (BLOCK, BLOCK_UNDER),
+        (BLOCK_WORDS, BLOCK_UNDER),
         (ROUNDS, UNDER),
         (OPS, OPS_UNDER),
         (GCD, GCD_UNDER),

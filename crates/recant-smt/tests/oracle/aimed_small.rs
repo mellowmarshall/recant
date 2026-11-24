@@ -240,6 +240,35 @@ pub(super) fn index_module(ir: &str) -> ModIndex<'_> {
     }
 }
 
+/// The body lines of `span` and of every function of the module it calls,
+/// transitively (#766: both readers inline a call of a function of the
+/// module, so its lines are the caller's meaning).
+fn with_callees(idx: &ModIndex<'_>, span: (usize, usize)) -> Vec<usize> {
+    let mut spans = vec![span];
+    let mut k = 0;
+    while k < spans.len() {
+        let (a, b) = spans[k];
+        k += 1;
+        let calls = (a + 1..=b).filter(|&j| idx.lines[j].starts_with("  call void @"));
+        for j in calls.collect::<Vec<_>>() {
+            let l = idx.lines[j];
+            let head = &l[l.find('@').unwrap_or(0)..=l.find('(').unwrap_or(0)];
+            let def = idx
+                .lines
+                .iter()
+                .position(|d| d.starts_with("define ") && d.contains(head));
+            if let Some(d) = def.filter(|d| !spans.iter().any(|s| s.0 == *d)) {
+                let end = d + idx.lines[d..]
+                    .iter()
+                    .position(|x| x.starts_with('}'))
+                    .unwrap_or(0);
+                spans.push((d, end));
+            }
+        }
+    }
+    spans.into_iter().flat_map(|(a, b)| a..=b).collect()
+}
+
 pub(super) fn small_from(
     idx: &ModIndex<'_>,
     span: (usize, usize),
@@ -253,9 +282,11 @@ pub(super) fn small_from(
             _ => idx.lines[k],
         }
     };
+    let body = with_callees(idx, span);
     let mut header_idx: Vec<usize> = idx.datalayout.clone();
-    let named: BTreeSet<String> = (span.0..=span.1)
-        .flat_map(|k| grammar_ir::tokens(line_at(k)))
+    let named: BTreeSet<String> = body
+        .iter()
+        .flat_map(|&k| grammar_ir::tokens(line_at(k)))
         .filter_map(|t| t.strip_prefix('@').map(str::to_string))
         .collect();
     for n in &named {
@@ -285,7 +316,7 @@ pub(super) fn small_from(
             }
         }
     }
-    for k in span.0..=span.1 {
+    for &k in &body {
         for t in grammar_ir::tokens(line_at(k)) {
             if t.len() > 1
                 && t.starts_with('#')
@@ -309,7 +340,7 @@ pub(super) fn small_from(
         }
     }
     out.push('\n');
-    for k in span.0..=span.1 {
+    for &k in &body {
         out.push_str(line_at(k));
         out.push('\n');
     }
@@ -317,7 +348,7 @@ pub(super) fn small_from(
     let mut work: Vec<usize> = kept_headers
         .iter()
         .copied()
-        .chain((span.0..=span.1).map(&line_at))
+        .chain(body.iter().map(|&k| line_at(k)))
         .flat_map(|l| meta_refs(meta_code(l)))
         .filter_map(|r| idx.by_meta.get(r).copied())
         .collect();

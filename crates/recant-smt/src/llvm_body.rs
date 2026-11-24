@@ -1,21 +1,26 @@
 //! The lines of the function [`crate::llvm_ir`] reads, made before any
 //! reading, written apart from the lifter's (`recant_lift::parse_body`).
-//! Trusted code: panic-only setup dropped (`crate::llvm_panic_alloca`,
-//! #631), every line through the gate (`crate::llvm_gate`, #509), loops
-//! with a constant trip count folded on a 32-bit target
-//! (`crate::llvm_trip_fold`, #540, #722), then the local arrays rewritten
-//! (`crate::llvm_alloca`, #503) on the folded lines: the fold gives them
-//! the constant offsets they read.
+//! Trusted code, five stages in order: (1) panic-only setup dropped
+//! (`crate::llvm_panic_alloca`, #631) and every line through the gate
+//! (`crate::llvm_gate`, #509), a call of a function of the module taken
+//! (`crate::llvm_gate_call`); (2) and (3) every such call inlined
+//! (`crate::llvm_inline`, #766, each callee gated whole), the text
+//! numbered from the body's first line; (4) the gate again on the inlined
+//! text with no call taken; (5) loops with a constant trip count folded on
+//! a 32-bit target (`crate::llvm_trip_fold`, #540, #722), then the local
+//! arrays rewritten (`crate::llvm_alloca`, #503) on the folded lines: the
+//! fold gives them the constant offsets they read.
 
 use crate::llvm_alloca::Lines;
 use crate::llvm_target::Target;
 
 /// The function's lines after the passes.
 pub(crate) struct Body {
-    /// The gated lines, the `define` line first.
+    /// The gated (or inlined) lines, the `define` line first.
     pub(crate) lines: Vec<String>,
     /// The text the memory reading reads: the folded function, or the
-    /// gated lines when panic setup was dropped (`None`: rustc's own).
+    /// gated lines when panic setup was dropped or a call inlined (`None`:
+    /// rustc's own).
     pub(crate) text: Option<String>,
     /// Whether a loop was folded, or the fold's refusal.
     pub(crate) folded: Result<bool, String>,
@@ -25,9 +30,9 @@ pub(crate) struct Body {
 
 /// The passes on the function `fn_lines` (its `define` line at 0-based
 /// line `at` of `ir`, to its `}`; `noreturn` the module's panic
-/// functions); `Err` at the first line the gate
-/// refuses. The fold's and the rewrite's refusals are kept, for the
-/// reading to give where the rewrite's was.
+/// functions); `Err` at the first line the gate or the inliner refuses.
+/// The fold's and the rewrite's refusals are kept, for the reading to give
+/// where the rewrite's was.
 pub(crate) fn read(
     ir: &str,
     (fn_lines, at): (&[&str], usize),
@@ -35,14 +40,9 @@ pub(crate) fn read(
     target: Target,
     allow_64: bool,
 ) -> Result<Body, String> {
-    let clean = crate::llvm_panic_alloca::rewrite(fn_lines, noreturn, target);
-    let lines: Vec<String> = match &clean {
-        Some(ls) => ls.clone(),
-        None => fn_lines.iter().map(|l| l.to_string()).collect(),
-    };
-    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    crate::llvm_gate::function(ir, at + 1, &refs, target)?;
-    let head = refs[0];
+    let lines = crate::llvm_inline::read(ir, fn_lines, at, noreturn, target)?;
+    let changed = lines.len() != fn_lines.len() || lines.iter().zip(fn_lines).any(|(a, b)| a != b);
+    let head = lines[0].as_str();
     let numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
     let fold = match target.bits() {
         32 => crate::llvm_trip_fold::fold(head, &numbered, allow_64),
@@ -55,7 +55,7 @@ pub(crate) fn read(
             let body: Vec<&str> = f.iter().map(|(_, l)| l.as_str()).collect();
             Some(format!("{head}\n{}\n", body.join("\n")))
         }
-        None => clean.map(|ls| ls.join("\n") + "\n"),
+        None => changed.then(|| lines.join("\n") + "\n"),
     };
     Ok(Body {
         lines,

@@ -26,10 +26,10 @@
 //!   `FlagOp::Wake`); PISA-T `PARK`, `WAKE`, `PARKZ`, `WAKEZ`.
 //! - `memory`: R-MIR `<=> m[e]` and `^= m[e]` (`Instr::Mem`); PISA-T
 //!   `EXCH` and `MXOR` (data-memory accesses, spill moves and the saved
-//!   links of calls), `IN_EXCH` and `OUT_COMMIT`, and a write to the
-//!   spill address register of a spilled layout (`Layout::addr`),
-//!   condition code included: the spill moves are memory wherever they
-//!   are.
+//!   links of calls), `IN_EXCH` and `OUT_COMMIT`. Register-immediate
+//!   updates to the spill address register (`XORI r29`) are ALU
+//!   instructions (`forward`/`uncompute`, or `control` inside condition
+//!   code), matching `recant-core-model`.
 //! - `control`: R-MIR: a `call` or `uncall`, and each block end (`end`,
 //!   `jump`, and the conditional jumps `if` and `loop`). PISA-T: a branch,
 //!   a come-from, `SWAPBR` and `HALT`; a write to the stack pointer or the

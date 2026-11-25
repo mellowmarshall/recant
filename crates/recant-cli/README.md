@@ -125,10 +125,10 @@ an input past its capacity is refused; the runs go forward only. The
 PISA-T totals:
 
 ```text
-sha256::compress   3 calls  28,485 -> 25,707  M 1.70-2.10x  Tier A
-chacha20::block    2 calls   4,886 ->  4,808  M 7.46-10.72x Tier A
+sha256::compress   3 calls  28,485 -> 25,707  M 2.80-3.78x  Tier A
+chacha20::block    2 calls   4,886 ->  4,808  M 8.63-13.02x Tier A
 crc32::checksum    cap 43    3,046 ->  2,838  Tier A vs crc32_table
-pid::PidQ15::step 32 calls  43,648 -> 36,640  M 0.19-0.23x  Tier B
+pid::PidQ15::step 32 calls  43,648 -> 36,640  M 0.32-0.42x  Tier B
 ```
 
 `recant profile`, `recant analyze` and the locks keep the plain compile.

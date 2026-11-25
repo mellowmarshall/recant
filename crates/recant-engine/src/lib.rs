@@ -13,20 +13,28 @@
 //! [`kernels`] maps CRC-32, ChaCha20, a Q15 FIR, a Q15 FFT and an INT8 GEMM
 //! tile from `recant-workloads` onto the array, and [`report`] renders the
 //! generated numbers of spec/engine/MODEL.md (per-kernel op mix and
-//! utilisation, the timing and cell estimates, the tank and ballast budget
-//! from `recant-sim`).
+//! utilisation, the timing, the characterized 2LAL energy ledger of
+//! [`ledger`] against Baseline A, and the tank-load trace of
+//! [`tank_trace`]). [`counters`] holds what a run did; [`stages`],
+//! [`prices`] and [`ledger`] price it from the measured tables of
+//! `recant-energy`.
 
 pub mod alu;
 pub mod array;
+pub mod baseline;
 pub mod cases;
 pub mod cases_baseline;
-pub mod cells;
 pub mod config;
 pub mod controller;
+pub mod counters;
 pub mod image;
 pub mod kernels;
+pub mod ledger;
 pub mod op;
+pub mod prices;
 pub mod report;
+pub mod report_energy;
 pub mod sched;
-pub mod tank;
+pub mod stages;
+pub mod tank_trace;
 pub mod timing;

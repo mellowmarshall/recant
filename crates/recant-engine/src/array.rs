@@ -9,11 +9,13 @@
 //! else [`FaultKind::Conflict`]), so their order does not matter and the
 //! backward cycle applies the inverses of the same operations.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 use crate::alu::{self, Regs};
 use crate::config::{Config, ConfigError};
-use crate::op::{Class, Dir, NREGS, Op, Reg};
+use crate::counters::{Activity, Counters};
+use crate::image::to_image;
+use crate::op::{Dir, NREGS, Op, Reg};
 use crate::timing::{HOP_TICKS, PORT_TICKS, latency, tick};
 
 /// The reversible state: registers, link latches, port FIFOs, cycle.
@@ -66,25 +68,6 @@ pub struct Fault {
     pub kind: FaultKind,
 }
 
-/// Activity counters of the forward cycles.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Counters {
-    /// Forward cycles run.
-    pub cycles: u64,
-    /// Backward cycles run.
-    pub backward_cycles: u64,
-    /// Operations by class (`NOP` excluded).
-    pub classes: BTreeMap<Class, u64>,
-    /// Non-`NOP` cycles per PE.
-    pub busy: Vec<u64>,
-    /// Words moved over PE-to-PE links.
-    pub link_words: u64,
-    /// Words received from edge ports (CMOS → adiabatic).
-    pub port_in: u64,
-    /// Words sent to edge ports (adiabatic → CMOS).
-    pub port_out: u64,
-}
-
 /// Where a move operation goes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Site {
@@ -134,7 +117,9 @@ impl Array {
             latch_ready: vec![[0; 4]; n],
             ready_log: Vec::new(),
             counters: Counters {
-                busy: vec![0; n],
+                forward: Activity::new(n),
+                backward: Activity::new(n),
+                config_words: to_image(&cfg).len() as u64,
                 ..Counters::default()
             },
             cfg,
@@ -343,11 +328,12 @@ impl Array {
                 log.push((p, NREGS + l, self.latch_ready[p][l]));
             }
             self.apply(pe, op, now);
-            self.count(pe, op);
+            self.counters.forward.count(&self.cfg.topo, pe, op);
         }
         self.ready_log.push(log);
         self.state.cycle += 1;
         self.counters.cycles += 1;
+        self.counters.forward.latch_word_cycles += self.full_latches();
         Ok(true)
     }
 
@@ -357,20 +343,19 @@ impl Array {
         let Some(cycle) = self.state.cycle.checked_sub(1) else {
             return Ok(false);
         };
-        let slot: Vec<Op> = self
-            .cfg
-            .slot_at(cycle)
-            .expect("a cycle that ran")
-            .iter()
-            .map(|op| op.inverse())
-            .collect();
+        let ran = self.cfg.slot_at(cycle).expect("a cycle that ran").to_vec();
+        let slot: Vec<Op> = ran.iter().map(|op| op.inverse()).collect();
         let mut used = BTreeSet::new();
         for (pe, &op) in slot.iter().enumerate() {
             self.check(pe, op, None, &mut used)
                 .map_err(|kind| Fault { cycle, pe, kind })?;
         }
+        self.counters.backward.latch_word_cycles += self.full_latches();
         for (pe, &op) in slot.iter().enumerate() {
             self.apply(pe, op, tick(cycle));
+        }
+        for (pe, &op) in ran.iter().enumerate() {
+            self.counters.backward.count(&self.cfg.topo, pe, op);
         }
         for (pe, i, t) in self.ready_log.pop().unwrap_or_default().into_iter().rev() {
             if i < NREGS {
@@ -384,20 +369,8 @@ impl Array {
         Ok(true)
     }
 
-    fn count(&mut self, pe: usize, op: Op) {
-        if op == Op::Nop {
-            return;
-        }
-        *self.counters.classes.entry(op.class()).or_default() += 1;
-        self.counters.busy[pe] += 1;
-        if op.class() == Class::Move {
-            let dir = op.dir().expect("a move");
-            match (op, self.cfg.topo.port(pe, dir)) {
-                (Op::Recv { .. }, Some(_)) => self.counters.port_in += 1,
-                (Op::Send { .. }, Some(_)) => self.counters.port_out += 1,
-                (Op::Send { .. }, None) => self.counters.link_words += 1,
-                _ => {}
-            }
-        }
+    /// The full link latches (port latches stay empty).
+    fn full_latches(&self) -> u64 {
+        self.state.latches.iter().flatten().flatten().count() as u64
     }
 }

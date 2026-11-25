@@ -1,16 +1,16 @@
 //! Renders spec/engine/MODEL.md: every number of the engine spec that the
 //! model computes or holds (one source: this crate), so the spec cites
-//! them instead of copying them.
+//! them instead of copying them. The energy and tank sections are
+//! [`crate::report_energy`]'s.
 
 use std::fmt::Write;
 
 use crate::cases::{self, Case};
-use crate::cells::{self, BUFFER, CSWAP, GATE, LATCH};
-use crate::config::Park;
 use crate::controller::MAP;
+use crate::counters::Activity;
 use crate::op::Class;
-use crate::tank::{self, INJECTION_RATIO, Q_TANK};
-use crate::timing::{HOP_TICKS, PORT_TICKS, TICKS_PER_CYCLE, latency};
+use crate::stages::{LINK_SE, PORT_SE, se, unit_se};
+use crate::timing::{HOP_TICKS, PORT_TICKS, RAMP_S, TICKS_PER_CYCLE, VDD_V, latency};
 use recant_sim::park::{feedthrough_drop_v, leakage_droop_v};
 use recant_sim::presets::ASAP7;
 
@@ -32,57 +32,35 @@ fn class_name(c: Class) -> &'static str {
 }
 
 fn timing_section(s: &mut String) {
-    let _ = writeln!(s, "## Timing and cells (ESTIMATES except where marked)\n");
+    let _ = writeln!(s, "## Timing and stages (ESTIMATES except where marked)\n");
     let _ = writeln!(
         s,
-        "A cycle is {TICKS_PER_CYCLE} ticks (measured cells, #88). One mesh hop adds {HOP_TICKS} tick and an edge port {PORT_TICKS} ticks after a move's own tick (estimates).\n"
+        "A cycle is {TICKS_PER_CYCLE} ticks (the 8-phase S2LAL clock, `assume s2lal-ticks`). One mesh hop adds {HOP_TICKS} tick and an edge port {PORT_TICKS} ticks after a move's own tick (estimates). SE: 2LAL logic stages per operation and per clocked unit [I] (`stages.rs`, `assume pe-units`), priced at the measured #20 stage [SIM on I]; an adder pass is the measured pass, 504 SE.\n"
     );
     let _ = writeln!(
         s,
-        "| Class | Operations | Latency (ticks) | Cycles before a dependent issue | Buffers | Gates | Fredkin cells | Clock load (fF) |"
+        "| Class | Operations | Latency (ticks) | Cycles before a dependent issue | SE per issued operation | SE of the PE's clocked unit |"
     );
-    let _ = writeln!(s, "|---|---|---|---|---|---|---|---|");
+    let _ = writeln!(s, "|---|---|---|---|---|---|");
     for c in Class::ALL {
-        let (b, g, f) = cells::class_cells(c);
-        let load = f64::from(b) * cells::clock_load_f(BUFFER)
-            + f64::from(g) * cells::clock_load_f(GATE)
-            + f64::from(f) * cells::clock_load_f(CSWAP);
         let lat = latency(c);
+        let issued = match c {
+            Class::Move => format!("{LINK_SE} into a link, {PORT_SE} across a port, 0 from a link"),
+            _ => se(c, None).to_string(),
+        };
+        let unit = match (c, unit_se(c)) {
+            (_, Some(n)) => n.to_string(),
+            (Class::Mul, None) => "in MULHX's".into(),
+            (_, None) => "–".into(),
+        };
         let _ = writeln!(
             s,
-            "| {c:?} | {} | {lat} | {} | {b} | {g} | {f} | {:.1} |",
+            "| {c:?} | {} | {lat} | {} | {issued} | {unit} |",
             class_name(c),
             lat.div_ceil(TICKS_PER_CYCLE).max(1),
-            load * 1e15
         );
     }
-    let _ = writeln!(
-        s,
-        "\nMeasured cells (#88: LVT, {} V, {:.0} ps ramps, buffer load; report on #15, PR #121) and the clock load derived from them (C = 2·D/V², estimate):\n",
-        cells::VDD_V,
-        cells::RAMP_S * 1e12
-    );
-    let _ = writeln!(
-        s,
-        "| Cell | D, delivered by the clocks (aJ/op) | E, dissipated (aJ/op) | Clock load (fF) |\n|---|---|---|---|"
-    );
-    for c in [BUFFER, GATE, LATCH, CSWAP] {
-        let _ = writeln!(
-            s,
-            "| {} | {:.2} | {:.2} | {:.3} |",
-            c.name,
-            c.delivered_aj,
-            c.dissipated_aj,
-            cells::clock_load_f(c) * 1e15
-        );
-    }
-    let cycle = recant_spice::clocks::Timing::new(cells::VDD_V, cells::RAMP_S).cycle();
-    let _ = writeln!(
-        s,
-        "\nAt that ramp a cycle lasts {:.1} ns ({:.0} MHz).\n",
-        cycle * 1e9,
-        1e-6 / cycle
-    );
+    let _ = writeln!(s);
 }
 
 fn kernel_section(s: &mut String, cases: &[Case]) {
@@ -93,26 +71,29 @@ fn kernel_section(s: &mut String, cases: &[Case]) {
     );
     let _ = writeln!(
         s,
-        "| Kernel | Instance | PEs used | Cycles | Ticks | Utilisation (array) | Utilisation (used PEs) | Port words in / out | Link words |"
+        "| Kernel | Instance | PEs used | Cycles | Ticks | Utilisation (array) | Utilisation (used PEs) | Port words in / out | Link words | Link latch word-cycles | Configuration words |"
     );
-    let _ = writeln!(s, "|---|---|---|---|---|---|---|---|---|");
+    let _ = writeln!(s, "|---|---|---|---|---|---|---|---|---|---|---|");
     for c in cases {
-        let k = c.run.engine.counters();
+        let all = c.run.engine.counters();
+        let k = &all.forward;
         let used = k.busy.iter().filter(|&&b| b > 0).count();
         let busy: u64 = k.busy.iter().sum();
-        let all = k.cycles as f64 * k.busy.len() as f64;
+        let pe_cycles = all.cycles as f64 * k.busy.len() as f64;
         let _ = writeln!(
             s,
-            "| {} | {} | {used} | {} | {} | {:.1}% | {:.1}% | {} / {} | {} |",
+            "| {} | {} | {used} | {} | {} | {:.1}% | {:.1}% | {} / {} | {} | {} | {} |",
             c.name,
             c.instance,
-            k.cycles,
-            k.cycles * TICKS_PER_CYCLE,
-            100.0 * busy as f64 / all,
-            100.0 * busy as f64 / (k.cycles as f64 * used as f64),
+            all.cycles,
+            all.cycles * TICKS_PER_CYCLE,
+            100.0 * busy as f64 / pe_cycles,
+            100.0 * busy as f64 / (all.cycles as f64 * used as f64),
             k.port_in,
             k.port_out,
-            k.link_words
+            k.link_words,
+            k.latch_word_cycles,
+            all.config_words
         );
     }
     let _ = writeln!(s, "\n### Op mix (share of executed operations by class)\n");
@@ -128,7 +109,7 @@ fn kernel_section(s: &mut String, cases: &[Case]) {
     );
     let _ = writeln!(s, "|---|{}", "---|".repeat(classes.len()));
     for c in cases {
-        let ops = &c.run.engine.counters().classes;
+        let ops = &c.run.engine.counters().forward.classes;
         let total: u64 = ops.values().sum();
         let row: Vec<String> = classes
             .iter()
@@ -143,92 +124,6 @@ fn kernel_section(s: &mut String, cases: &[Case]) {
             .collect();
         let _ = writeln!(s, "| {} | {} |", c.name, row.join(" | "));
     }
-}
-
-fn tank_section(s: &mut String, cases: &[Case]) {
-    let _ = writeln!(
-        s,
-        "\n## Tank and ballast (ESTIMATES: recant-sim's tank model on the estimated loads)\n"
-    );
-    let _ = writeln!(
-        s,
-        "Lock window: Q = {Q_TANK}, I_inj/I_osc = {INJECTION_RATIO} (#2 §4.1 example). Shared: one tank for the array, sized to the peak load. Per PE: each PE its own tank sized to its own peak. A ballast switched to the nearest step stays locked with steps up to twice the lock window; the last column applies that test with steps of one XOR's load.\n"
-    );
-    let _ = writeln!(
-        s,
-        "| Kernel | Shared tank (pF) | Mean load (pF) | Mean ballast (pF) | Load / tank | Per-PE tanks, total (pF) | Register refresh share of the load | Most multiplies in one cycle | Lock window ± (fF) | XOR-sized steps lock |"
-    );
-    let _ = writeln!(s, "|---|---|---|---|---|---|---|---|---|---|");
-    for c in cases {
-        let Some(b) = tank::budget(c.run.engine.array().config()) else {
-            continue;
-        };
-        let _ = writeln!(
-            s,
-            "| {} | {:.2} | {:.2} | {:.2} | {:.1}% | {:.2} | {:.1}% | {} | {:.1} | {} |",
-            c.name,
-            b.shared_tank_f * 1e12,
-            b.mean_active_f * 1e12,
-            b.mean_ballast_f * 1e12,
-            100.0 * b.mean_active_f / b.shared_tank_f,
-            b.per_pe_tank_f * 1e12,
-            100.0 * b.register_share,
-            b.peak_multiplies,
-            b.lock_window_f * 1e15,
-            if b.locks_with_xor_steps { "yes" } else { "no" }
-        );
-    }
-}
-
-fn energy_section(s: &mut String, cases: &[Case]) {
-    let _ = writeln!(
-        s,
-        "\n## Energy split per run (ESTIMATES: estimated cell counts × measured per-cell E, ideal clock supply)\n"
-    );
-    let _ = writeln!(
-        s,
-        "| Kernel | Datapath (pJ) | Register refresh (pJ) | Boundary crossings (pJ) | Boundary share |\n|---|---|---|---|---|"
-    );
-    for c in cases {
-        let cfg = c.run.engine.array().config();
-        let mut datapath = 0.0;
-        for seg in &cfg.segments {
-            let per: f64 = seg
-                .slots
-                .iter()
-                .flatten()
-                .map(|&op| cells::op_energy_j(op))
-                .sum();
-            datapath += per * f64::from(seg.repeat);
-        }
-        let live: usize = (0..cfg.topo.pes())
-            .map(|pe| {
-                cfg.park_flags(pe)
-                    .iter()
-                    .filter(|&&p| p == Park::Live)
-                    .count()
-            })
-            .sum();
-        let k = c.run.engine.counters();
-        let regs = live as f64 * 32.0 * LATCH.dissipated_aj * 1e-18 * k.cycles as f64;
-        let boundary = k.port_in as f64 * cells::boundary_word_j(true)
-            + k.port_out as f64 * cells::boundary_word_j(false);
-        let _ = writeln!(
-            s,
-            "| {} | {:.3} | {:.3} | {:.3} | {:.0}% |",
-            c.name,
-            datapath * 1e12,
-            regs * 1e12,
-            boundary * 1e12,
-            100.0 * boundary / (datapath + regs + boundary)
-        );
-    }
-    let _ = writeln!(
-        s,
-        "\nA boundary word costs (a lower bound: no FIFO storage, clocking or control) {:.2} fJ inward and {:.2} fJ outward (estimate: 4 CMOS inverter operations per bit, #88's CMOS FO1 α = ¼ baseline, plus a driver buffer inward).",
-        cells::boundary_word_j(true) * 1e15,
-        cells::boundary_word_j(false) * 1e15
-    );
 }
 
 fn retention_section(s: &mut String) {
@@ -247,7 +142,7 @@ fn retention_section(s: &mut String) {
     let ft = feedthrough_drop_v(v, ov, node, 0.0);
     let margin = 0.1 * v;
     let t = margin * node / leak;
-    let cycle = recant_spice::clocks::Timing::new(cells::VDD_V, cells::RAMP_S).cycle();
+    let cycle = recant_spice::clocks::Timing::new(VDD_V, RAMP_S).cycle();
     let _ = writeln!(
         s,
         "Node {:.2} fF, switch overlap {:.2} fF (pre-SPICE estimates of #2 §4.2), leakage {:.3} nA (the LVT INVx1's off current, Liberty), {v} V.\n",
@@ -285,11 +180,34 @@ fn map_section(s: &mut String) {
     }
 }
 
-/// MODEL.md, or the name of a kernel whose result is not the golden one.
+/// Refused unless `c`'s counters are those of one complete forward run of
+/// its static schedule (the ledger reads the counters only).
+fn check_counters(c: &Case) -> Result<(), String> {
+    let cfg = c.run.engine.array().config();
+    let k = c.run.engine.counters();
+    let ran = Activity {
+        latch_word_cycles: 0,
+        ..k.forward.clone()
+    };
+    if k.cycles != cfg.cycles() || k.backward_cycles != 0 || ran != Activity::of_schedule(cfg) {
+        return Err(format!(
+            "{}: the counters differ from the static schedule's operations",
+            c.name
+        ));
+    }
+    Ok(())
+}
+
+/// MODEL.md, or why it cannot be rendered: a kernel whose result is not
+/// the golden one, counters that differ from the schedule, or a missing
+/// measured row.
 pub fn render() -> Result<String, String> {
     let cases = cases::all().map_err(|e| format!("{e:?}"))?;
     if let Some(c) = cases.iter().find(|c| !c.matches_golden) {
         return Err(format!("{} differs from its golden output", c.name));
+    }
+    for c in &cases {
+        check_counters(c)?;
     }
     let mut s = String::from(HEADER);
     let _ = writeln!(
@@ -308,8 +226,7 @@ pub fn render() -> Result<String, String> {
     );
     timing_section(&mut s);
     kernel_section(&mut s, &cases);
-    tank_section(&mut s, &cases);
-    energy_section(&mut s, &cases);
+    crate::report_energy::sections(&mut s, &cases)?;
     retention_section(&mut s);
     map_section(&mut s);
     Ok(s)

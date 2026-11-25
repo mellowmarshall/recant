@@ -44,6 +44,7 @@ Every result below equals the golden function of `recant-workloads` on the same 
 | ChaCha20 quarter round | RFC 8439 §2.1.1 vector, 1 PE | 1 | 20 | 160 | 6.2% | 100.0% | 4 / 4 | 0 |
 | ChaCha20 block | 4 blocks (RFC 8439 §2.3.2 key and nonce, counters 1–4) | 16 | 440 | 3520 | 95.5% | 95.5% | 64 / 64 | 1312 |
 | Q15 FIR | 15-tap low-pass, 64 samples of noise | 16 | 2162 | 17296 | 29.9% | 29.9% | 94 / 282 | 2820 |
+| Q15 FFT | 64 points, Baseline A's input | 16 | 2953 | 23624 | 47.8% | 47.8% | 512 / 1280 | 960 |
 | INT8 GEMM tile | 4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU | 16 | 250 | 2000 | 79.4% | 79.4% | 176 / 192 | 576 |
 
 ### Op mix (share of executed operations by class)
@@ -54,6 +55,7 @@ Every result below equals the golden function of `recant-workloads` on the same 
 | ChaCha20 quarter round | 20.0% (4) | – | 20.0% (4) | – | 20.0% (4) | – | – | 40.0% (8) |
 | ChaCha20 block | 20.0% (1344) | – | 19.0% (1280) | – | 20.0% (1344) | – | – | 41.0% (2752) |
 | Q15 FIR | 4.5% (470) | – | 13.6% (1410) | 3.6% (376) | 6.4% (658) | 13.6% (1410) | – | 58.2% (6016) |
+| Q15 FFT | 23.8% (5376) | – | 2.0% (448) | 13.6% (3072) | 37.4% (8448) | 6.8% (1536) | – | 16.4% (3712) |
 | INT8 GEMM tile | 13.6% (432) | 3.0% (96) | – | 3.0% (96) | 18.6% (592) | 12.1% (384) | 1.0% (32) | 48.6% (1544) |
 
 ## Tank and ballast (ESTIMATES: recant-sim's tank model on the estimated loads)
@@ -66,6 +68,7 @@ Lock window: Q = 100, I_inj/I_osc = 0.2 (#2 §4.1 example). Shared: one tank for
 | ChaCha20 quarter round | 0.84 | 0.42 | 0.42 | 50.2% | 0.84 | 67.3% | 0 | 1.7 | no |
 | ChaCha20 block | 18.29 | 11.48 | 6.81 | 62.8% | 18.29 | 81.6% | 0 | 36.6 | yes |
 | Q15 FIR | 9.25 | 7.30 | 1.95 | 78.9% | 76.41 | 52.5% | 1 | 18.5 | yes |
+| Q15 FFT | 74.27 | 29.55 | 44.72 | 39.8% | 83.00 | 85.1% | 10 | 148.5 | yes |
 | INT8 GEMM tile | 99.54 | 32.91 | 66.63 | 33.1% | 164.01 | 69.1% | 16 | 199.1 | yes |
 
 ## Energy split per run (ESTIMATES: estimated cell counts × measured per-cell E, ideal clock supply)
@@ -76,6 +79,7 @@ Lock window: Q = 100, I_inj/I_osc = 0.2 (#2 §4.1 example). Shared: one tank for
 | ChaCha20 quarter round | 0.022 | 0.046 | 0.039 | 36% |
 | ChaCha20 block | 7.513 | 33.491 | 0.622 | 1% |
 | Q15 FIR | 61.703 | 67.322 | 1.806 | 1% |
+| Q15 FFT | 109.297 | 602.798 | 8.623 | 1% |
 | INT8 GEMM tile | 20.987 | 46.131 | 1.786 | 3% |
 
 A boundary word costs (a lower bound: no FIFO storage, clocking or control) 4.97 fJ inward and 4.75 fJ outward (estimate: 4 CMOS inverter operations per bit, #88's CMOS FO1 α = ¼ baseline, plus a driver buffer inward).

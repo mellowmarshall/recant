@@ -2,7 +2,8 @@
 //! fixed inputs, each run on the array and compared with
 //! `recant-workloads`' golden function.
 
-use crate::kernels::{KernelError, Run, chacha, crc32, fir, gemm};
+use crate::kernels::{KernelError, Run, chacha, crc32, fft, fir, gemm};
+use recant_workloads::fft::{Cq15, fft_q15};
 use recant_workloads::qgemm::{self, OutputQuant, QMatrix};
 use recant_workloads::quant::{Activation, Requant};
 use recant_workloads::{chacha20, crc32 as golden_crc, fir as golden_fir};
@@ -61,6 +62,27 @@ pub fn lowpass15() -> Vec<i16> {
             };
             let w = 0.54 - 0.46 * (2.0 * std::f64::consts::PI * k as f64 / (n - 1) as f64).cos();
             (sinc * w * 32768.0).round() as i16
+        })
+        .collect()
+}
+
+/// Baseline A's FFT input (`recant_baseline::suite::dsp::fft`): 64 points,
+/// the DSP test signal as the real part and its reversal as the imaginary
+/// part. The signal is the sum of a step sequence of period 23 (levels
+/// n·37 mod 23) and a triangle of period 64, in Q15.
+pub fn baseline_fft_input() -> Vec<Cq15> {
+    const LEN: usize = 64;
+    let signal: Vec<i16> = (0..LEN)
+        .map(|n| {
+            let saw = (n * 37 % 23) as i32 * 600 - 6600;
+            let tri = if n < 32 { n as i32 } else { 64 - n as i32 } * 300 - 4800;
+            (saw + tri) as i16
+        })
+        .collect();
+    (0..LEN)
+        .map(|n| Cq15 {
+            re: signal[n],
+            im: signal[LEN - 1 - n],
         })
         .collect()
 }
@@ -195,6 +217,15 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
         name: "Q15 FIR",
         instance: "15-tap low-pass, 64 samples of noise".into(),
         matches_golden: y == golden_fir::filter(&taps, &x),
+        run,
+    });
+
+    let x = baseline_fft_input();
+    let (y, run) = fft::run(&x)?;
+    out.push(Case {
+        name: "Q15 FFT",
+        instance: "64 points, Baseline A's input".into(),
+        matches_golden: y == fft_q15(&x),
         run,
     });
 

@@ -10,11 +10,11 @@
 //! schedule against the tick latencies of [`timing`]; [`controller::Engine`]
 //! is the RISC-V controller's interface (configure, stream in, run, stream
 //! out, counters, the memory map); [`image`] is the configuration format.
-//! [`kernels`] maps CRC-32, ChaCha20, a Q15 FIR and an INT8 GEMM tile from
-//! `recant-workloads` onto the array, and [`report`] renders the generated
-//! numbers of spec/engine/MODEL.md (per-kernel op mix and utilisation, the
-//! timing and cell estimates, the tank and ballast budget from
-//! `recant-sim`).
+//! [`kernels`] maps CRC-32, ChaCha20, a Q15 FIR, a Q15 FFT and an INT8 GEMM
+//! tile from `recant-workloads` onto the array, and [`report`] renders the
+//! generated numbers of spec/engine/MODEL.md (per-kernel op mix and
+//! utilisation, the timing and cell estimates, the tank and ballast budget
+//! from `recant-sim`).
 
 pub mod alu;
 pub mod array;

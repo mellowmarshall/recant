@@ -26,8 +26,9 @@ impl Walk<'_> {
     }
 
     /// The steps of the division `d` of `a` by `b` at width `w` into the
-    /// ancilla `v`: the division's steps on the scratch ancillas, the copy
-    /// of its result into `v`, and the steps undone (`crate::divide`).
+    /// ancilla `v`: the division's steps on the scratch ancillas (fewer
+    /// under a dividend bound), the copy of its result into `v`, and the
+    /// steps undone (`crate::divide`).
     pub(crate) fn divide(
         &mut self,
         d: Div,
@@ -35,9 +36,11 @@ impl Walk<'_> {
         (a, b): (&Operand, &Operand),
         v: &str,
     ) -> Result<Vec<Stmt>, Error> {
+        // the dividend's bound, in definition order (`crate::divide_bound`)
+        let amax = crate::divide_bound::operand(&self.div_bounds, a, w);
         let (a, b) = (self.read(a, None)?, self.read(b, None)?);
         let scratch = |i: usize| self.aux_for(&format!("div.{i}"), Role::Scratch);
-        let (mut steps, result) = crate::divide::divide(d, w, &a, &b, scratch);
+        let (mut steps, result) = crate::divide::divide_under(d, (w, amax), &a, &b, scratch);
         let undo = crate::embed::invert(&steps).map_err(Error::Internal)?;
         steps.push(update(UpdateOp::Xor, v, result));
         steps.extend(undo);

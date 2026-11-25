@@ -336,7 +336,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pointer_iterator_slices_read_and_refuse_near_misses_by_name",
         &[
-            (Query, 180_000_000),
+            (Query, 62_000_000),
             (Lift, 3_300),
             (LiftIr, 2_200_000),
             (SmtIr, 2_200_000),

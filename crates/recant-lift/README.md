@@ -16,6 +16,7 @@ includes it).
 | `cfg` | Self-loops, immediate post-dominators, the users of each value |
 | `ops` | Each instruction as an R-MIR expression on 32-bit words |
 | `divide` | `udiv` and `urem` as a reversible restoring division |
+| `divide_bound` | Value bounds in definition order: fewer division steps |
 | `panic` | Guarded panics: a branch to a `noreturn` call, read as a stated precondition |
 | `walk` | The structuring walk: the compute half, Bennett style |
 | `inplace` | Loops as reversible in-place updates |
@@ -680,6 +681,16 @@ next division reuses them (compute, copy, uncompute, in place). Two
 scratch words, where one per bit (#158) spilled the store. A 32-bit
 run-time `urem` or `udiv` alone in a function is now 2,672 PISA-T (10,806
 and 14,648 before).
+
+**Fewer steps under a dividend bound** (#797). By a constant `c` with no
+reciprocal, when `divide_bound` bounds the dividend by `A` (one pass in
+definition order: constants, `zext`, `and` and `lshr` by a constant,
+`urem` by a constant, an `add` that cannot wrap, and a phi of bounded
+values defined before it; never `nuw` or `nsw`), the quotient is below
+`2^bits` for `bits` the length of `A / c`, and only the steps of bits
+`bits - 1` down to 0 run. `adler32::checksum` at capacity 43 runs one
+step per `% 65521`: 11,647 PISA-T on the pangram on the host (215,617
+before), 13,877 on RV32IM (218,143).
 
 **Shifts by a value** (#367). R-MIR's expressions shift only by a
 constant, but its updates turn a word by a run-time amount (`rotl=`,

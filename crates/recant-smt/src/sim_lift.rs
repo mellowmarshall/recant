@@ -60,6 +60,7 @@
 use crate::cert::{Certificate, Claim, LiftError, each_check};
 use crate::lift_split::{split, whole};
 use crate::llvm_bv::{V, value, within};
+use crate::llvm_div_bound::Bounds;
 use crate::llvm_ir::Func;
 use crate::llvm_low64::Fact;
 use crate::llvm_walk::walk;
@@ -101,6 +102,18 @@ pub fn lift_with(
     l: &Lifted,
     name: &str,
     div: Option<&crate::rmir_div::Chains>,
+) -> Result<Certificate, LiftError> {
+    lift_under(f, l, name, (div, crate::sim_lift_div::bounds(f, l)))
+}
+
+/// Test entry point: [`lift_with`] stating the bounds `short` at loop
+/// tops (`crate::sim_lift_div`).
+#[doc(hidden)]
+pub fn lift_under(
+    f: &Func,
+    l: &Lifted,
+    name: &str,
+    (div, short): (Option<&crate::rmir_div::Chains>, Option<Bounds>),
 ) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
     if f.memory.as_ref().is_some_and(|m| m.written()) && l.contract == Contract::Consume {
@@ -162,6 +175,7 @@ pub fn lift_with(
         runs: Vec::new(),
         claims: Vec::new(),
         div,
+        short,
     };
     for h in &l.headers {
         crate::sim_lift_relation::counted(h).map_err(refused)?;
@@ -194,6 +208,9 @@ pub fn lift_with(
     }
     if has_const(&l.headers) {
         s.comment(CONST_CLAIM);
+    }
+    if q.short.is_some() {
+        s.comment(crate::sim_lift_div::DIV_CLAIM);
     }
     q.bound(&mut s, read)?;
     q.segment(&mut s, None)?;
@@ -297,6 +314,8 @@ struct Query<'q> {
     claims: Vec<String>,
     /// The division chains run as their effect.
     div: Option<&'q crate::rmir_div::Chains>,
+    /// The bounds stated at loop tops (`crate::sim_lift_div`).
+    short: Option<Bounds>,
 }
 
 impl Query<'_> {
@@ -458,6 +477,7 @@ impl Query<'_> {
                 // a phi even at the top, a slice loop's counter below its
                 // length: claimed at every arrival below
                 assumed.extend(top_facts(self.f, block, h, &env));
+                assumed.extend(crate::sim_lift_div::facts(self.short.as_ref(), h, &env));
                 if self.l.erased {
                     assumed.extend(count_facts(self.f, (block, h), &env, &n));
                 }
@@ -553,6 +573,7 @@ impl Query<'_> {
                     ],
                 ));
                 let mut ev = top_facts(self.f, *block, h, &a.env);
+                ev.extend(crate::sim_lift_div::facts(self.short.as_ref(), h, &a.env));
                 if let (true, Some(n)) = (self.l.erased, &count) {
                     ev.extend(count_facts(self.f, (*block, h), &a.env, n));
                 }

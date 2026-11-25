@@ -103,9 +103,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_all_copies_of_adler32_update_and_checksum_lift_and_run",
         &[
-            (Emu, 4_600_000),
-            (Interp, 510_000),
-            (Compile, 5_200_000),
+            (Emu, 260_000),
+            (Interp, 55_000),
+            (Compile, 300_000),
             (Lift, 3_100),
             (LiftIr, 900_000),
         ],

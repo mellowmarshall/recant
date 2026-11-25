@@ -1,7 +1,11 @@
 //! The kernel instances of the generated report (spec/engine/MODEL.md):
 //! fixed inputs, each run on the array and compared with
-//! `recant-workloads`' golden function.
+//! `recant-workloads`' golden function. CRC-32, ChaCha20, the FIR and the
+//! FFT run on Baseline A's inputs ([`crate::cases_baseline`]).
 
+use crate::cases_baseline::{
+    CHACHA20_COUNTER, CHACHA20_KEY, CHACHA20_NONCE, CRC32, FIR_TAPS, LEN, SIGNAL, SUNSCREEN,
+};
 use crate::kernels::{KernelError, Run, chacha, crc32, fft, fir, gemm};
 use recant_workloads::fft::{Cq15, fft_q15};
 use recant_workloads::qgemm::{self, OutputQuant, QMatrix};
@@ -48,41 +52,14 @@ pub struct Case {
     pub matches_golden: bool,
 }
 
-/// A 15-tap Hamming-windowed sinc low-pass (cut-off 0.2), in Q15.
-pub fn lowpass15() -> Vec<i16> {
-    let n = 15;
-    let mid = (n - 1) as f64 / 2.0;
-    (0..n)
-        .map(|k| {
-            let t = k as f64 - mid;
-            let sinc = if t == 0.0 {
-                0.4
-            } else {
-                (2.0 * std::f64::consts::PI * 0.2 * t).sin() / (std::f64::consts::PI * t)
-            };
-            let w = 0.54 - 0.46 * (2.0 * std::f64::consts::PI * k as f64 / (n - 1) as f64).cos();
-            (sinc * w * 32768.0).round() as i16
-        })
-        .collect()
-}
-
 /// Baseline A's FFT input (`recant_baseline::suite::dsp::fft`): 64 points,
-/// the DSP test signal as the real part and its reversal as the imaginary
-/// part. The signal is the sum of a step sequence of period 23 (levels
-/// n·37 mod 23) and a triangle of period 64, in Q15.
+/// the DSP test signal ([`SIGNAL`]) as the real part and its reversal as
+/// the imaginary part.
 pub fn baseline_fft_input() -> Vec<Cq15> {
-    const LEN: usize = 64;
-    let signal: Vec<i16> = (0..LEN)
-        .map(|n| {
-            let saw = (n * 37 % 23) as i32 * 600 - 6600;
-            let tri = if n < 32 { n as i32 } else { 64 - n as i32 } * 300 - 4800;
-            (saw + tri) as i16
-        })
-        .collect();
     (0..LEN)
         .map(|n| Cq15 {
-            re: signal[n],
-            im: signal[LEN - 1 - n],
+            re: SIGNAL[n],
+            im: SIGNAL[LEN - 1 - n],
         })
         .collect()
 }
@@ -173,14 +150,11 @@ impl GemmInput {
 /// Every instance of the report.
 pub fn all() -> Result<Vec<Case>, KernelError> {
     let mut out = Vec::new();
-    let mut g = Lcg(2026);
-    let data: Vec<Vec<u8>> = (0..12).map(|_| g.bytes(64)).collect();
-    let streams: Vec<&[u8]> = data.iter().map(Vec::as_slice).collect();
-    let (sums, run) = crc32::run(&streams)?;
-    let golden: Vec<u32> = streams.iter().map(|s| golden_crc::checksum(s)).collect();
+    let (sums, run) = crc32::run(&CRC32)?;
+    let golden: Vec<u32> = CRC32.iter().map(|s| golden_crc::checksum(s)).collect();
     out.push(Case {
         name: "CRC-32",
-        instance: "12 streams × 64 bytes".into(),
+        instance: "Baseline A's 9 and 43 bytes, 2 streams".into(),
         run,
         matches_golden: sums == golden,
     });
@@ -195,28 +169,20 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
         run,
     });
 
-    let (key, nonce) = rfc8439_key_nonce();
-    let blocks: Vec<chacha::BlockInput> = (1..=4).map(|ctr| (key, ctr, nonce)).collect();
-    let run = chacha::block_plan(&blocks)?.execute()?;
-    let golden: Vec<_> = blocks
-        .iter()
-        .map(|(k, c, n)| chacha20::block_words(k, *c, n))
-        .collect();
+    let (key, ctr, nonce) = (&CHACHA20_KEY, CHACHA20_COUNTER, &CHACHA20_NONCE);
+    let (ct, run) = chacha::encrypt(key, ctr, nonce, SUNSCREEN)?;
     out.push(Case {
-        name: "ChaCha20 block",
-        instance: "4 blocks (RFC 8439 §2.3.2 key and nonce, counters 1–4)".into(),
-        matches_golden: chacha::block_words(&run, 4) == golden,
+        name: "ChaCha20",
+        instance: "Baseline A's 114-byte encryption, 2 blocks (RFC 8439 §2.4.2)".into(),
+        matches_golden: ct == chacha20::encrypt(key, ctr, nonce, SUNSCREEN),
         run,
     });
 
-    let taps = lowpass15();
-    let mut g = Lcg(31337);
-    let x: Vec<i16> = (0..64).map(|_| g.next_i16()).collect();
-    let (y, run) = fir::run(&taps, &x)?;
+    let (y, run) = fir::run(&FIR_TAPS, &SIGNAL)?;
     out.push(Case {
         name: "Q15 FIR",
-        instance: "15-tap low-pass, 64 samples of noise".into(),
-        matches_golden: y == golden_fir::filter(&taps, &x),
+        instance: "Baseline A's 16-tap low-pass, 2 taps per PE, 64 samples".into(),
+        matches_golden: y == golden_fir::filter(&FIR_TAPS, &SIGNAL),
         run,
     });
 

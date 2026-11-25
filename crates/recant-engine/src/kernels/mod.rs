@@ -2,10 +2,11 @@
 //! configuration and the input streams ([`Plan`]), runs it, and reads its
 //! results from the output ports; the tests compare them with
 //! `recant-workloads`' golden functions. The kernels: [`crc32`], [`chacha`]
-//! (quarter round and blocks), [`fir`], [`fft`] (with its router,
+//! (quarter round, keystream blocks and encryption), [`fir`], [`fft`] (with its router,
 //! `fft_route`), [`gemm`] (with [`requant`]).
 
 pub mod chacha;
+mod chacha_xor;
 pub mod crc32;
 pub mod fft;
 mod fft_route;

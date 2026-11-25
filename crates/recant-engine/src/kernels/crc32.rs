@@ -11,6 +11,12 @@
 //! bit 0, and a final `ROTL 8` restores it before it leaves through the
 //! port (the array keeps no word it does not need: the byte goes back
 //! across the boundary).
+//!
+//! Streams may differ in length: the body runs in one segment per distinct
+//! length, each on the streams not yet finished, and the tail of a stream
+//! that has finished (the final XOR, the checksum's `SEND`, and the XOR
+//! that sets the register back to its initial value) runs in the first
+//! iteration of the next segment, so every PE ends as it started.
 
 use super::{KernelError, Plan, Run};
 use crate::config::{Config, SegmentBuilder, Topology};
@@ -58,43 +64,71 @@ pub fn bit_step() -> [Op; 8] {
     ]
 }
 
-/// Map one CRC-32 per stream; all streams must have the same length.
+/// Map one CRC-32 per stream (1 to one per edge PE, of any lengths).
 /// Each stream's port returns its bytes, then the checksum.
 pub fn plan(streams: &[&[u8]]) -> Result<Plan, KernelError> {
     let topo = Topology::DEFAULT;
     let sites = sites(topo);
-    let len = streams.first().map_or(0, |s| s.len());
-    if streams.is_empty() || streams.len() > sites.len() || streams.iter().any(|s| s.len() != len) {
+    if streams.is_empty() || streams.len() > sites.len() {
         return Err(KernelError::Map(format!(
-            "need 1..={} streams of equal length",
+            "need 1..={} streams",
             sites.len()
         )));
     }
     let mut cfg = Config::new(topo);
-    let mut body = SegmentBuilder::new(topo.pes());
-    let mut tail = SegmentBuilder::new(topo.pes());
     let mut inputs = Vec::new();
+    let mut body = Vec::new();
+    let mut tail = Vec::new();
     for (&(pe, dir, port), data) in sites.iter().zip(streams) {
         let mut ops = vec![Op::Recv { d: BYTE, dir }];
         for _ in 0..8 {
             ops.extend(bit_step());
         }
         ops.extend([Op::Rotl { d: BYTE, sh: 8 }, Op::Send { dir, s: BYTE }]);
-        body.place_all(pe, 0, &crate::sched::pad(&ops));
-        tail.place_all(
+        body.push((pe, crate::sched::pad(&ops)));
+        tail.push((
             pe,
-            0,
-            &[Op::Xor { d: CRC, s: ONES }, Op::Send { dir, s: CRC }],
-        );
+            [
+                Op::Xor { d: CRC, s: ONES },
+                Op::Send { dir, s: CRC },
+                Op::Xor { d: CRC, s: ONES },
+            ],
+        ));
         cfg.live
             .extend([(pe, CRC, 0xFFFF_FFFF), (pe, PC, POLY ^ 0x8000_0000)]);
         cfg.consts.push((pe, ONES, 0xFFFF_FFFF));
         inputs.push((port, data.iter().map(|&b| u32::from(b)).collect()));
     }
-    if len > 0 {
-        cfg.segments.push(body.finish(len as u32));
+    let mut lens: Vec<usize> = streams.iter().map(|s| s.len()).collect();
+    lens.sort_unstable();
+    lens.dedup();
+    // a segment: the body on the streams longer than `from` (none if
+    // `None`), the tail on those of length `ending`
+    let segment = |from: Option<usize>, ending: Option<usize>| {
+        let mut seg = SegmentBuilder::new(topo.pes());
+        for (i, data) in streams.iter().enumerate() {
+            if from.is_some_and(|f| data.len() > f) {
+                seg.place_all(body[i].0, 0, &body[i].1);
+            }
+            if Some(data.len()) == ending {
+                seg.place_all(tail[i].0, 0, &tail[i].1);
+            }
+        }
+        seg
+    };
+    let mut done = None;
+    for &len in &lens {
+        let from = done.unwrap_or(0);
+        if len > from {
+            cfg.segments.push(segment(Some(from), done).finish(1));
+            if len - from > 1 {
+                let rest = segment(Some(from), None);
+                cfg.segments.push(rest.finish((len - from - 1) as u32));
+            }
+        }
+        done = Some(len);
     }
-    cfg.segments.push(tail.finish(1));
+    cfg.segments.push(segment(None, done).finish(1));
     Ok(Plan {
         config: cfg,
         inputs,

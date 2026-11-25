@@ -1,13 +1,16 @@
 //! Every mapped kernel against `recant-workloads`' golden function, on
 //! more inputs than the generated report: CRC-32 (standard check string,
-//! empty streams, twelve pseudo-random streams), the ChaCha20 quarter
-//! round (RFC 8439 §2.1.1 and pseudo-random words) and blocks (RFC 8439
-//! §2.3.2 and pseudo-random keys), the Q15 FIR (low-pass and saturating
-//! random taps on noise, a square wave and extremes) and INT8 GEMM tiles
-//! (several K, zero points, per-tensor and per-channel multipliers, ReLU
-//! and none). Pseudo-random inputs come from `cases::Lcg`.
+//! empty streams, twelve pseudo-random streams, streams of unequal
+//! lengths), the ChaCha20 quarter round (RFC 8439 §2.1.1 and pseudo-random
+//! words), blocks (RFC 8439 §2.3.2 and pseudo-random keys) and encryption
+//! (lengths with a partial last word and block), the Q15 FIR (Baseline A's
+//! low-pass and saturating random taps on noise, a square wave and
+//! extremes, one and two taps per PE) and INT8 GEMM tiles (several K, zero
+//! points, per-tensor and per-channel multipliers, ReLU and none).
+//! Pseudo-random inputs come from `cases::Lcg`.
 
-use recant_engine::cases::{self, GemmInput, Lcg, lowpass15};
+use recant_engine::cases::{self, GemmInput, Lcg};
+use recant_engine::cases_baseline::{CHACHA20_KEY, CHACHA20_NONCE, FIR_TAPS};
 use recant_engine::kernels::{KernelError, chacha, crc32, fir};
 use recant_workloads::quant::{Activation, Requant};
 use recant_workloads::{chacha20, crc32 as golden_crc, fir as golden_fir};
@@ -43,11 +46,34 @@ fn crc32_check_string_and_streams() {
 }
 
 #[test]
-fn crc32_refuses_unequal_or_too_many_streams() {
-    assert!(matches!(
-        crc32::plan(&[b"ab", b"a"]),
-        Err(KernelError::Map(_))
-    ));
+fn crc32_streams_of_unequal_lengths() {
+    let mut g = Lcg(811);
+    for lens in [
+        &[9, 43][..],
+        &[43, 9],
+        &[0, 5],
+        &[1, 2, 3],
+        &[17, 1, 17],
+        &[30, 0, 8],
+    ] {
+        let data: Vec<Vec<u8>> = lens.iter().map(|&n| g.bytes(n)).collect();
+        let streams: Vec<&[u8]> = data.iter().map(Vec::as_slice).collect();
+        let (sums, run) = crc32::run(&streams).expect("runs");
+        let golden: Vec<u32> = streams.iter().map(|s| golden_crc::checksum(s)).collect();
+        assert_eq!(sums, golden, "lengths {lens:?}");
+        let sites = crc32::sites(recant_engine::config::Topology::DEFAULT);
+        for (i, d) in data.iter().enumerate() {
+            let out = run.engine.output(sites[i].2);
+            assert_eq!(out.len(), d.len() + 1, "lengths {lens:?} stream {i}");
+            let back: Vec<u8> = out[..d.len()].iter().map(|&w| w as u8).collect();
+            assert_eq!(&back, d, "bytes back, lengths {lens:?} stream {i}");
+        }
+    }
+}
+
+#[test]
+fn crc32_refuses_no_or_too_many_streams() {
+    assert!(matches!(crc32::plan(&[]), Err(KernelError::Map(_))));
     let many = vec![&b"x"[..]; 13];
     assert!(matches!(crc32::plan(&many), Err(KernelError::Map(_))));
 }
@@ -87,10 +113,39 @@ fn chacha20_blocks() {
     }
 }
 
-/// Fifteen random taps scaled so Σ|h| < 2^16 (gain up to about 1.9: the
-/// outputs saturate on a full-scale square wave).
+#[test]
+fn chacha20_encrypt_with_partial_words_and_blocks() {
+    let mut g = Lcg(114);
+    let mut k: [u8; 32] = CHACHA20_KEY;
+    for len in [1, 2, 3, 4, 5, 63, 64, 65, 114, 130, 191, 255, 256] {
+        let data = g.bytes(len);
+        let ctr = if len % 2 == 0 { 1 } else { u32::MAX - 1 };
+        let (ct, run) = chacha::encrypt(&k, ctr, &CHACHA20_NONCE, &data).expect("runs");
+        assert_eq!(
+            ct,
+            chacha20::encrypt(&k, ctr, &CHACHA20_NONCE, &data),
+            "{len} bytes"
+        );
+        // every data word went back across the boundary
+        let sent: usize = run.engine.state().outputs.iter().map(Vec::len).sum();
+        assert_eq!(sent, 16 * len.div_ceil(64) + len.div_ceil(4), "{len} bytes");
+        k[0] ^= len as u8;
+    }
+    let nonce = CHACHA20_NONCE;
+    for len in [0, 257] {
+        let data = vec![0; len];
+        assert!(matches!(
+            chacha::encrypt_plan(&k, 1, &nonce, &data),
+            Err(KernelError::Map(_))
+        ));
+    }
+}
+
+/// Random taps scaled so Σ|h| < 2^16 for up to 15 taps (gain up to about
+/// 1.9: the outputs saturate on a full-scale square wave).
 fn random_taps(g: &mut Lcg, n: usize) -> Vec<i16> {
-    (0..n).map(|_| g.next_i16() >> 3).collect()
+    let shift = if n <= 15 { 3 } else { 4 };
+    (0..n).map(|_| g.next_i16() >> shift).collect()
 }
 
 #[test]
@@ -101,19 +156,27 @@ fn fir_matches_golden() {
         .map(|i| if (i / 10) % 2 == 0 { 32767 } else { -32768 })
         .collect();
     let extremes = vec![-32768; 30];
-    let taps = [
-        lowpass15(),
+    let mut taps = vec![
+        FIR_TAPS.to_vec(),
         random_taps(&mut g, 15),
         random_taps(&mut g, 4),
         vec![16384, -16384, 8192],
     ];
+    // one tap per PE up to 15, two from 16; odd counts leave the last tap
+    // PE one tap
+    for k in [15, 16, 21, 29, 30] {
+        taps.push(random_taps(&mut g, k));
+    }
     let mut saturated = false;
     for h in &taps {
         for x in [&noise, &square, &extremes] {
-            let (y, _) = fir::run(h, x).expect("runs");
+            let (y, run) = fir::run(h, x).expect("runs");
             let golden = golden_fir::filter(h, x);
             saturated |= golden.iter().any(|&v| v == i16::MAX || v == i16::MIN);
             assert_eq!(y, golden, "{} taps", h.len());
+            let (end, start) = (run.engine.state(), &run.initial);
+            assert_eq!(end.regs, start.regs, "{} taps: registers back", h.len());
+            assert_eq!(end.latches, start.latches, "{} taps: latches", h.len());
         }
     }
     assert!(saturated, "some case exercises the saturation");
@@ -126,14 +189,20 @@ fn fir_refuses_what_it_cannot_map() {
         matches!(fir::plan(&[-32768; 4], &x), Err(KernelError::Map(_))),
         "Σ|h| ≥ 2^16"
     );
-    assert!(
-        matches!(fir::plan(&[1; 5], &x), Err(KernelError::Map(_))),
-        "output PE inside"
-    );
-    assert!(
-        matches!(fir::plan(&[1; 16], &x), Err(KernelError::Map(_))),
-        "too many taps"
-    );
+    // 5 taps (one per PE) and 17 taps (9 tap PEs) put the output PE at
+    // an inner snake position
+    for k in [5, 17] {
+        assert!(
+            matches!(fir::plan(&vec![1; k], &x), Err(KernelError::Map(_))),
+            "{k} taps: output PE inside"
+        );
+    }
+    for k in [0, 31] {
+        assert!(
+            matches!(fir::plan(&vec![1; k], &x), Err(KernelError::Map(_))),
+            "{k} taps"
+        );
+    }
 }
 
 #[test]

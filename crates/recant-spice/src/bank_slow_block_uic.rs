@@ -20,11 +20,12 @@ use crate::s2lal_tran::{Run, TRAN_ABSTOL};
 /// Initial `tstep` passed to `tran <tstep> <tstop> 0 <tmax> uic` (s).
 /// Under `uic`, ngspice omits `t = 0` and writes its first point at
 /// `tstep / 100` (`1e-16 s` = `100 as`). On the real trapped+ballast 8-phase
-/// deck (`abstol = 1e-15`), `tstep <= 2e-15` aborts at the initial timepoint
-/// on PWL source branch currents (`C·ULP/dt > abstol`), while `1e-14` sits
-/// `5×` above the `2e-15` cliff with zero cutbacks and `17×` below the
-/// `1e-6 V` restart-jump gate (measured bank `5.81e-8 V`, block `3.36e-9 V`,
-/// ballast `3.13e-9 V`, +11 rows).
+/// deck (`abstol = 1e-15`), `1e-14` sits `5×` above the `2e-15` cliff with
+/// `17×` margin below the `1e-6 V` restart-jump gate (`5.81e-8 V` bank); if
+/// [`crate::s2lal_tran::steered_uic`] widens `tstep` by `5×` (`5e-14`,
+/// `time[0] = 500 as`) on an initial-timepoint abort (`#805`), the margin is
+/// still `~3.4×` (`~2.9e-7 V` bank) and the consumer jump gate still enforces
+/// `<= 1e-6 V`.
 pub const UIC_TSTEP: f64 = 1e-14;
 
 /// Maximum allowed discrepancy between the captured `t = 0` operating point
@@ -32,7 +33,10 @@ pub const UIC_TSTEP: f64 = 1e-14;
 pub const MAX_OP_DRIFT: f64 = 1e-6;
 
 /// Store-key tag version for complete-OP `uic` restarts.
-pub const KEY_TAG: &str = "uic-op v1";
+/// `v2` emits the self-consistent all-OP `.ic` vector (`#805`) rather than
+/// mixing `given` and OP voltages (`v1`), preserving KVL across `0 V`
+/// current-meter sources under `uic`.
+pub const KEY_TAG: &str = "uic-op v2";
 
 /// Whether a segment uses complete-OP `uic`: only when opted in and restarting
 /// from a prior segment state (`state.is_some()`). Segment 0 ignores the flag.
@@ -204,16 +208,24 @@ pub fn parse_op(out: &str) -> Result<Vec<(String, f64)>, String> {
     Ok(nodes)
 }
 
-/// Merge `given` (exact listed restart `.ic` nodes) with `op` (all captured
-/// `t = 0` voltage nodes), verify every listed node was captured within
-/// [`MAX_OP_DRIFT`], and rewrite `body`'s `.ic` lines with one entry per node.
-/// Returns `(complete_deck_body, max_op_drift_v)`.
+/// Validate `op` (all captured `t = 0` voltage nodes) against `given` (listed
+/// restart `.ic` nodes) within [`MAX_OP_DRIFT`], and rewrite `body`'s `.ic`
+/// lines with the self-consistent all-OP voltage vector (one entry per node).
+///
+/// Emitting `op` values for every node matches the exact `t = 0` Initial
+/// Transient Solution of non-`uic` `tran` and preserves KVL across `0 V`
+/// current-meter sources (`Vbal*`, etc.) so `tran ... uic` does not abort at
+/// `time = 1e-16` (`#805`). Returns `(complete_deck_body, max_op_drift_v)`.
 pub fn merge_ic(
     body: &str,
     given: &[(String, f64)],
     op: &[(String, f64)],
 ) -> Result<(String, f64), String> {
+    if op.is_empty() {
+        return Err("empty voltage set in OP capture".into());
+    }
     let mut op_map = BTreeMap::new();
+    let mut all_op = Vec::with_capacity(op.len());
     for (n, v) in op {
         let low = n.to_ascii_lowercase();
         if !v.is_finite() {
@@ -222,9 +234,9 @@ pub fn merge_ic(
         if op_map.insert(low.clone(), *v).is_some() {
             return Err(format!("duplicate voltage node `{low}` in OP capture"));
         }
+        all_op.push((low, *v));
     }
     let mut given_set = BTreeSet::new();
-    let mut merged = Vec::with_capacity(op.len());
     let mut max_drift: f64 = 0.0;
     for (n, v) in given {
         let low = n.to_ascii_lowercase();
@@ -238,20 +250,13 @@ pub fn merge_ic(
             return Err(format!("OP capture missed listed state node `{low}`"));
         };
         max_drift = max_drift.max((op_v - *v).abs());
-        merged.push((low, *v));
     }
     if !max_drift.is_finite() || max_drift > MAX_OP_DRIFT {
         return Err(format!(
             "OP capture drifted {max_drift:e} V from listed `.ic` (limit {MAX_OP_DRIFT:e} V)"
         ));
     }
-    for (n, v) in op {
-        let low = n.to_ascii_lowercase();
-        if !given_set.contains(&low) {
-            merged.push((low, *v));
-        }
-    }
-    Ok((seg::restart(body, &merged), max_drift))
+    Ok((seg::restart(body, &all_op), max_drift))
 }
 
 /// Build the full listed restart `.ic` vector: `state` plus the zeroed ballast

@@ -48,7 +48,7 @@
 //! **Complete-OP `uic` restarts** (issue #803, [`Ctx::uic_restart`],
 //! [`crate::bank_slow_block_uic`]): opt-in on restart segments (`state` is
 //! `Some`); captures the exact `t = 0` operating point across all voltage nodes
-//! and runs `tran <UIC_TSTEP> ... uic` under the store-key tag `uic-op v1` so
+//! and runs `tran <UIC_TSTEP> ... uic` under the store-key tag [`uic::KEY_TAG`] so
 //! Sparse 1.3 keeps the sparse pivot order while segment 0 stays untouched.
 
 use crate::bank::{Cx, Design, ORDER};

@@ -73,14 +73,16 @@ fn streaming_kernels_leave_no_words_in_the_array() {
     for c in cases::all().expect("cases run") {
         let (end, start) = (c.run.engine.state(), &c.run.initial);
         match c.name {
-            "Q15 FIR" => {
+            "Q15 FIR" | "Q15 FFT" => {
                 assert_eq!(
                     end.regs, start.regs,
-                    "FIR registers back to the configuration"
+                    "{}: registers back to the configuration",
+                    c.name
                 );
                 assert_eq!(
                     end.latches, start.latches,
-                    "FIR latches back to the zero tokens"
+                    "{}: latches back to the configuration",
+                    c.name
                 );
             }
             "CRC-32" => {

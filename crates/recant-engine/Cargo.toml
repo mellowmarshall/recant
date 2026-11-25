@@ -13,6 +13,7 @@ recant-spice = { path = "../recant-spice" }
 recant-workloads = { path = "../recant-workloads" }
 
 [dev-dependencies]
+recant-baseline = { path = "../recant-baseline" }
 recant-emu = { path = "../recant-emu" }
 
 [lints]

@@ -1,10 +1,14 @@
 //! Workload kernels mapped onto the array. Each kernel builds a
 //! configuration and the input streams ([`Plan`]), runs it, and reads its
 //! results from the output ports; the tests compare them with
-//! `recant-workloads`' golden functions.
+//! `recant-workloads`' golden functions. The kernels: [`crc32`], [`chacha`]
+//! (quarter round and blocks), [`fir`], [`fft`] (with its router,
+//! `fft_route`), [`gemm`] (with [`requant`]).
 
 pub mod chacha;
 pub mod crc32;
+pub mod fft;
+mod fft_route;
 pub mod fir;
 pub mod gemm;
 pub mod requant;

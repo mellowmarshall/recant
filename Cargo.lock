@@ -84,6 +84,7 @@ dependencies = [
 name = "recant-engine"
 version = "0.1.0"
 dependencies = [
+ "recant-baseline",
  "recant-emu",
  "recant-sim",
  "recant-spice",

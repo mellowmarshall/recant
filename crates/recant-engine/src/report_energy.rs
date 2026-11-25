@@ -40,6 +40,16 @@ fn star(b: [Breakeven; 2]) -> String {
     }
 }
 
+/// A break-even, low..high end, in cycles; `never` where it is infinite
+/// (a stop that never pays back).
+pub fn breakeven_text(be: Pair) -> String {
+    let one = |x: f64| match x.is_finite() {
+        true => format!("{x:.1}"),
+        false => "never".into(),
+    };
+    format!("{}..{}", one(be.0), one(be.1))
+}
+
 /// The η of the headline tables: the set's middle point.
 fn mid(p: &Prices) -> f64 {
     let e = p.etas();
@@ -169,8 +179,10 @@ fn lines(s: &mut String, cases: &[Case], p: &Prices) {
             if let Some(be) = l.breakeven {
                 let _ = writeln!(
                     s,
-                    "| {} | Gated | NullZero break-even: {:.1}..{:.1} cycles against {} | | | |",
-                    c.name, be.0, be.1, k.cycles
+                    "| {} | Gated | NullZero break-even: {} cycles against {} | | | |",
+                    c.name,
+                    breakeven_text(be),
+                    k.cycles
                 );
             }
         }
@@ -230,7 +242,7 @@ fn apart(s: &mut String, cases: &[Case], p: &Prices) -> Result<(), String> {
 fn tank(s: &mut String, cases: &[Case], p: &Prices) -> Result<(), String> {
     let _ = writeln!(
         s,
-        "\n## Tank-load trace\n\nPer cycle, each operation's SE spread over its latency ticks on phases 0–7, the held bits one stage per phase, whole stages × the #18 bank model's carrying stage; a cycle's data load is its highest phase, the ballast `Ballast::plan(Some(BALLAST), …)` (`tank_trace.rs`; `recant-engine-report --tank-trace KERNEL OUT.tsv` writes the per-cycle TSV). C_REF = {:.0} pF (`recant_spice::bank::C_REF`).\n\n| Kernel | Mode | Cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Peak / C_REF |\n|---|---|---|---|---|---|---|",
+        "\n## Tank-load trace\n\nPer cycle, each operation's SE spread over its latency ticks on phases 0–7 (a move over its words, one word per tick), the held bits one stage per phase, whole stages × the #18 bank model's carrying stage; a cycle's data load is its highest phase, the ballast `Ballast::plan(Some(BALLAST), …)` (`tank_trace.rs`; `recant-engine-report --tank-trace KERNEL OUT.tsv` writes the per-cycle TSV). C_REF = {:.0} pF (`recant_spice::bank::C_REF`).\n\n| Kernel | Mode | Cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Peak / C_REF |\n|---|---|---|---|---|---|---|",
         C_REF * 1e12
     );
     let mut stage = None;

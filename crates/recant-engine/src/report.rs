@@ -31,17 +31,26 @@ fn class_name(c: Class) -> &'static str {
     }
 }
 
+/// The provenance of `c`'s latency (`timing.rs`).
+fn latency_source(c: Class) -> &'static str {
+    match c {
+        Class::Nop => "–",
+        Class::Xor | Class::Logic | Class::Wire | Class::Cswap | Class::Adder => "[SIM on I]",
+        Class::Mul | Class::MulHigh | Class::Move => "[I]",
+    }
+}
+
 fn timing_section(s: &mut String) {
-    let _ = writeln!(s, "## Timing and stages (ESTIMATES except where marked)\n");
+    let _ = writeln!(s, "## Timing and stages\n");
     let _ = writeln!(
         s,
-        "A cycle is {TICKS_PER_CYCLE} ticks (the 8-phase S2LAL clock, `assume s2lal-ticks`). One mesh hop adds {HOP_TICKS} tick and an edge port {PORT_TICKS} ticks after a move's own tick (estimates). SE: 2LAL logic stages per operation and per clocked unit [I] (`stages.rs`, `assume pe-units`), priced at the measured #20 stage [SIM on I]; an adder pass is the measured pass, 504 SE.\n"
+        "A cycle is {TICKS_PER_CYCLE} ticks (the 8-phase 2LAL clock of the #20 decks); one level is one tick, and a class's latency is the level count of its unit (`assume unit-levels`). One mesh hop adds {HOP_TICKS} tick and an edge port {PORT_TICKS} ticks after a move's own tick [I]. SE: 2LAL logic stages per operation and per clocked unit [I] (`stages.rs`, `assume pe-units`), priced at the measured #20 stage [SIM on I]; an adder pass is the measured pass, 504 SE.\n"
     );
     let _ = writeln!(
         s,
-        "| Class | Operations | Latency (ticks) | Cycles before a dependent issue | SE per issued operation | SE of the PE's clocked unit |"
+        "| Class | Operations | Latency (ticks) | Source | Cycles before a dependent issue | SE per issued operation | SE of the PE's clocked unit |"
     );
-    let _ = writeln!(s, "|---|---|---|---|---|---|");
+    let _ = writeln!(s, "|---|---|---|---|---|---|---|");
     for c in Class::ALL {
         let lat = latency(c);
         let issued = match c {
@@ -55,8 +64,9 @@ fn timing_section(s: &mut String) {
         };
         let _ = writeln!(
             s,
-            "| {c:?} | {} | {lat} | {} | {issued} | {unit} |",
+            "| {c:?} | {} | {lat} | {} | {} | {issued} | {unit} |",
             class_name(c),
+            latency_source(c),
             lat.div_ceil(TICKS_PER_CYCLE).max(1),
         );
     }

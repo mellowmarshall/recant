@@ -8,3 +8,4 @@ mod parity;
 mod requant;
 mod reversibility;
 mod tank_trace;
+mod timing;

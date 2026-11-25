@@ -1,11 +1,15 @@
 //! The per-cycle clock load of a configuration, for the #18 clock model
 //! (`recant-engine-report --tank-trace KERNEL OUT.tsv`).
 //!
-//! **Op stages.** Each operation is spread over its latency: SE / latency
-//! stages on each of its latency ticks, tick k after issue on phase k mod
-//! 8 of cycle issue + k div 8 ([`crate::timing::latency`]; issue at the
-//! cycle's first tick). [`Mode::Clocked`] clocks every PE's units every
-//! cycle ([`crate::stages::unit_se`]), so its load is flat;
+//! **Op stages.** Each operation is spread over its levels: SE / levels
+//! stages on each of its level ticks, tick k after issue on phase k mod
+//! 8 of cycle issue + k div 8 (issue at the cycle's first tick). An
+//! operation's levels are its latency ([`crate::timing::latency`]); a
+//! move's are its word's levels, SE / [`WORD`] (2 into a link or across a
+//! port, 0 from a link), so no phase of a move carries more than a word.
+//! [`Mode::Clocked`] clocks every PE's units every cycle
+//! ([`crate::stages::unit_se`], the move unit by the same rule), so its
+//! load is flat;
 //! [`Mode::Gated`] has the issued operations only, and its trace runs
 //! until the last operation's last tick.
 //!
@@ -114,6 +118,15 @@ impl Trace {
     }
 }
 
+/// The ticks that `n` SE of `class` are spread over (module docs).
+pub fn ticks(class: Class, n: u64) -> Result<u64, String> {
+    match class {
+        Class::Move if n.is_multiple_of(WORD) => Ok(n / WORD),
+        Class::Move => Err(format!("a move of {n} SE is not whole words")),
+        _ => Ok(latency(class)),
+    }
+}
+
 /// Add `n` SE of latency `lat` issued at tick `t0` to `ops`.
 fn spread(ops: &mut Vec<[f64; PHASES]>, t0: u64, n: u64, lat: u64) {
     for k in 0..lat {
@@ -137,7 +150,7 @@ pub fn rows(cfg: &Config, mode: Mode) -> Result<Trace, String> {
             let mut one = Vec::new();
             for c in Class::ALL {
                 if let Some(n) = unit_se(c) {
-                    spread(&mut one, 0, n * s.pes, latency(c));
+                    spread(&mut one, 0, n * s.pes, ticks(c, n)?);
                 }
             }
             let per: [f64; PHASES] = std::array::from_fn(|p| one.iter().map(|r| r[p]).sum());
@@ -149,7 +162,7 @@ pub fn rows(cfg: &Config, mode: Mode) -> Result<Trace, String> {
                 let slot = cfg.slot_at(c).ok_or("a cycle without a slot")?;
                 for (pe, &op) in slot.iter().enumerate() {
                     let n = se(op.class(), crossing(&cfg.topo, pe, op));
-                    spread(&mut ops, c * TICKS_PER_CYCLE, n, latency(op.class()));
+                    spread(&mut ops, c * TICKS_PER_CYCLE, n, ticks(op.class(), n)?);
                 }
             }
             s.held_regs + s.link_latches

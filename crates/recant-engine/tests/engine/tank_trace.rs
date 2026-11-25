@@ -3,8 +3,11 @@
 //! stages are the ledger's SE, and `--tank-trace` writes the TSV.
 
 use recant_engine::cases;
+use recant_engine::config::{Config, SegmentBuilder, Topology};
+use recant_engine::counters::crossing;
 use recant_engine::ledger::{Mode, Shape, issued_se};
-use recant_engine::stages::pe_cycle_se;
+use recant_engine::op::{Class, Dir, Op, Reg};
+use recant_engine::stages::{WORD, pe_cycle_se, se, unit_se};
 use recant_engine::tank_trace::{self, PHASES, header};
 use recant_spice::bank_lock_ballast::{BALLAST, Ballast};
 
@@ -52,6 +55,66 @@ fn operation_stages_are_the_ledger_se() {
         }
         assert!(gated.peak_f() < clocked.peak_f(), "{}", c.name);
     }
+}
+
+/// PE 0 sends east in cycle 0, PE 1 receives in cycle 1, PE 0 takes a
+/// port word in cycle 2: one move of each crossing, on PE 0 alone.
+fn moves() -> Config {
+    let t = Topology::DEFAULT;
+    let (dir, _) = t.first_port(0).expect("PE 0 has a port");
+    let mut seg = SegmentBuilder::new(t.pes());
+    let send = Op::Send {
+        dir: Dir::E,
+        s: Reg::r(1),
+    };
+    seg.place(0, 0, send);
+    seg.place(
+        1,
+        1,
+        Op::Recv {
+            d: Reg::r(2),
+            dir: Dir::W,
+        },
+    );
+    seg.place(0, 2, Op::Recv { d: Reg::r(3), dir });
+    let mut cfg = Config::new(t);
+    cfg.segments.push(seg.finish(1));
+    cfg
+}
+
+#[test]
+fn no_phase_of_a_move_carries_more_than_a_word() {
+    let cfg = moves();
+    let t = tank_trace::rows(&cfg, Mode::Gated).expect("trace");
+    let phases: Vec<f64> = t.rows.iter().flat_map(|r| r.op_stages).collect();
+    assert!(phases.iter().all(|&x| x <= WORD as f64), "{phases:?}");
+    // the send and the port word: 2 ticks of a word each, the receive none
+    let loaded: Vec<f64> = phases.iter().copied().filter(|&x| x > 0.0).collect();
+    assert_eq!(loaded, [WORD as f64; 4]);
+    // every move of every kernel, and the Clocked move unit
+    let mut seen = 0;
+    for c in cases::all().expect("cases") {
+        let cfg = c.run.engine.array().config();
+        for cycle in 0..cfg.cycles() {
+            let slot = cfg.slot_at(cycle).expect("slot");
+            for (pe, &op) in slot.iter().enumerate() {
+                if op.class() != Class::Move {
+                    continue;
+                }
+                let n = se(Class::Move, crossing(&cfg.topo, pe, op));
+                let k = tank_trace::ticks(Class::Move, n).expect("whole words");
+                assert!(k == 0 || n / k == WORD, "{} cycle {cycle}", c.name);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0);
+    let unit = unit_se(Class::Move).expect("move unit");
+    assert_eq!(
+        unit / tank_trace::ticks(Class::Move, unit).expect("words"),
+        WORD
+    );
+    assert!(tank_trace::ticks(Class::Move, WORD + 1).is_err());
 }
 
 #[test]

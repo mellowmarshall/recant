@@ -4,6 +4,8 @@ mod array;
 mod fft;
 mod kernels;
 mod ledger;
+mod map;
+mod map_refuse;
 mod parity;
 mod requant;
 mod reversibility;

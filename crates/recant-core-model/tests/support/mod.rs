@@ -29,7 +29,7 @@ use recant_emu::machine::{Dir, Machine};
 
 /// The default shape (the 10 MHz pick).
 pub fn timing() -> Timing {
-    Timing::at(10e6).expect("the measured slice gives a shape")
+    Timing::at(10e6).expect("10 MHz pick gives a shape")
 }
 
 /// A core of shape `t` running `machines`, with dual issue if `dual`

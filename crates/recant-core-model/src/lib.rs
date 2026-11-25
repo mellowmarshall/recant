@@ -6,9 +6,11 @@
 //! **The pipeline** ([`pipeline`]): five stages, IF, ID, EX (D gate-level
 //! sub-cycles), MEM (the multi-tick gate-coupled EXCH/MXOR RAM, [`mem`]),
 //! WB (writeback, source uncompute, and un-fetch from the instruction bits
-//! carried down the latches). [`timing`] makes D from the #20 slice's
-//! measured stage count (D = 2 at every pick) and MEM from the 5-ramp
-//! access (1 cycle of 8 ticks), so the depth P is 6 and the barrel has
+//! carried down the latches). [`timing`] makes D from 2LAL level counts
+//! (`[I]`: the 32-bit prefix adder plus an operand/result select
+//! allowance, D = 2 at every pick; a cell count is not a depth, and the
+//! MAC and shifter are not counted) and MEM from the 5-ramp access (1
+//! cycle of 8 ticks), so the depth P is 6 and the barrel has
 //! N = P − 1 = 5 threads: the fewest that remove RAW and WAR hazards with no
 //! forwarding (a thread's next ID is a cycle after its previous WB).
 //! [`decode`] is ID: every trap check, in the spec's order, and BGTZ (every

@@ -40,6 +40,16 @@ fn star(b: [Breakeven; 2]) -> String {
     }
 }
 
+/// A break-even, low..high end, in cycles; `never` where it is infinite
+/// (a stop that never pays back).
+pub fn breakeven_text(be: Pair) -> String {
+    let one = |x: f64| match x.is_finite() {
+        true => format!("{x:.1}"),
+        false => "never".into(),
+    };
+    format!("{}..{}", one(be.0), one(be.1))
+}
+
 /// The η of the headline tables: the set's middle point.
 fn mid(p: &Prices) -> f64 {
     let e = p.etas();
@@ -169,8 +179,10 @@ fn lines(s: &mut String, cases: &[Case], p: &Prices) {
             if let Some(be) = l.breakeven {
                 let _ = writeln!(
                     s,
-                    "| {} | Gated | NullZero break-even: {:.1}..{:.1} cycles against {} | | | |",
-                    c.name, be.0, be.1, k.cycles
+                    "| {} | Gated | NullZero break-even: {} cycles against {} | | | |",
+                    c.name,
+                    breakeven_text(be),
+                    k.cycles
                 );
             }
         }

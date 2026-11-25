@@ -16,7 +16,8 @@
 //!   registers stopped for the whole run, one #301 stop and restart per
 //!   bit (`lal2_restart.tsv`; `switches_j` [I]), only when the run is
 //!   longer than the break-even (the charge over the held bit's price
-//!   less the stopped energy, at η); else held.
+//!   less the stopped energy, at η; infinite when that is 0 or less);
+//!   else held.
 //!
 //! **Clock supply loss** of each line is (1 − η)·r·delivered, at each
 //! η point of the set ([`Line::loss`]); a stopped domain loads no clock.
@@ -162,6 +163,17 @@ pub fn issued_se(a: &Activity) -> u64 {
         .sum::<u64>()
 }
 
+/// The NullZero break-even, cycles: the stop's `charge` over the `saving`
+/// per cycle (the held bit's price less the stopped energy). A saving of
+/// 0 or less never pays back the charge: infinite, never stopped.
+pub fn breakeven(charge: f64, saving: f64) -> f64 {
+    if saving > 0.0 {
+        charge / saving
+    } else {
+        f64::INFINITY
+    }
+}
+
 fn line(p: &Prices, eta: f64, name: &'static str, tag: &'static str, c: Cost, n: f64) -> Line {
     let rc = (p.r.0 * c.dlv.0 * n, p.r.1 * c.dlv.1 * n);
     Line {
@@ -212,7 +224,7 @@ impl Ledger {
         let issued = (issued_se(&k.forward) + issued_se(&k.backward)) as f64;
         let rs = p.restart;
         let price = p.at_eta(p.hold, eta);
-        let be = ends(|i| (rs.restart + rs.switches) / (end(price, i) - rs.stopped));
+        let be = ends(|i| breakeven(rs.restart + rs.switches, end(price, i) - rs.stopped));
         let stop = ends(|i| f64::from(u8::from(cycles > end(be, i))));
         let null = (s.null_regs * WORD) as f64;
         let keep = |x: Pair| (x.0 * (1.0 - stop.0), x.1 * (1.0 - stop.1));

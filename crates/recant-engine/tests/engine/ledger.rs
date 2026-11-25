@@ -10,6 +10,7 @@ use recant_engine::cases;
 use recant_engine::counters::Activity;
 use recant_engine::ledger::{self, Ledger, Mode, Shape, issued_se};
 use recant_engine::prices::{Prices, Tables};
+use recant_engine::report_energy;
 use recant_engine::stages::{ADDER_SE, WORD, pe_cycle_se};
 
 fn prices() -> Vec<Prices> {
@@ -157,4 +158,75 @@ fn only_kernels_with_baseline_a_work_are_compared() {
     assert!(of("INT8 GEMM tile").is_empty(), "never against qcnn");
     let table = recant_engine::baseline::rows_for("CRC-32").expect("rows");
     assert!((table[1].energy * 1e9 - 9.841).abs() < 1e-9);
+}
+
+#[test]
+fn eta_star_is_where_the_gated_figure_meets_baseline_a() {
+    let mut met = Vec::new();
+    for c in cases::all().expect("cases") {
+        let k = c.run.engine.counters();
+        let s = Shape::of(c.run.engine.array().config());
+        for b in recant_engine::baseline::rows_for(c.name).expect("rows") {
+            for p in prices() {
+                let star = ledger::eta_star(k, &s, &p, Mode::Gated, b.energy);
+                for (i, x) in star.iter().enumerate() {
+                    if let Breakeven::At(eta) = *x {
+                        let t = Ledger::of(k, &s, &p, eta, Mode::Gated).total();
+                        let e = if i == 0 { t.0 } else { t.1 };
+                        assert!(
+                            (e / b.energy - 1.0).abs() < 1e-9,
+                            "{} {} {} end {i}: {e} against {}",
+                            c.name,
+                            b.workload,
+                            p.name,
+                            b.energy
+                        );
+                        met.push((b.workload, p.name.clone()));
+                    }
+                }
+            }
+        }
+    }
+    for want in ["crc32", "crc32_table", "fft"] {
+        assert!(
+            met.iter().any(|(w, n)| *w == want && n.contains("10MHz")),
+            "{want} breaks even inside (0, 1) at 10 MHz: {met:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stop_that_never_pays_back_is_never_taken() {
+    assert_eq!(ledger::breakeven(1.0, 0.0), f64::INFINITY);
+    assert_eq!(ledger::breakeven(1.0, -1.0), f64::INFINITY);
+    assert_eq!(ledger::breakeven(1.0, 0.5), 2.0);
+    let c = cases::all().expect("cases").remove(0);
+    let k = c.run.engine.counters();
+    let s = Shape::of(c.run.engine.array().config());
+    assert!(s.null_regs > 0, "{} has NullZero registers", c.name);
+    for mut p in prices() {
+        let eta = p.etas()[0];
+        let price = p.at_eta(p.hold, eta);
+        p.restart.stopped = price.0.max(price.1) * 2.0;
+        let l = Ledger::of(k, &s, &p, eta, Mode::Gated);
+        let be = l.breakeven.expect("gated");
+        assert_eq!(be, (f64::INFINITY, f64::INFINITY), "{}", p.name);
+        let held = l.lines.iter().find(|x| x.name == "NullZero registers held");
+        let held = held.expect("line");
+        assert!(held.own.0 > 0.0 && held.own.1 > 0.0, "{}", p.name);
+        for x in l
+            .lines
+            .iter()
+            .filter(|x| x.name.starts_with("NullZero stop"))
+        {
+            assert_eq!(x.own, (0.0, 0.0), "{}", p.name);
+        }
+        let stopped = l
+            .lines
+            .iter()
+            .find(|x| x.name.starts_with("NullZero registers stopped"));
+        assert_eq!(stopped.expect("line").own, (0.0, 0.0), "{}", p.name);
+        assert_eq!(report_energy::breakeven_text(be), "never..never");
+    }
+    assert_eq!(report_energy::breakeven_text((31.62, 29.5)), "31.6..29.5");
 }

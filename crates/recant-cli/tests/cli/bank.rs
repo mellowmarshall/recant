@@ -9,11 +9,14 @@ use crate::profile::{LIFT_BUDGET, opts, suite_ir};
 use crate::support::Temp;
 use recant_cli::profile::{Class, profile};
 use recant_cli::profile_trace::record;
+use recant_smt::sha256::hex;
 use recant_spice::bank::PICKS;
+use recant_spice::bank_ballast;
 use recant_spice::bank_lock::{SUSTAINER, Sustainer};
 use recant_spice::bank_lock_ballast::BALLAST;
 use recant_spice::bank_report::{Case, case};
 use recant_spice::bank_trace::{End, Stage, loads};
+use recant_spice::bank_traces;
 
 /// Cycles and time steps per cycle of the test's runs (the report runs
 /// longer and finer, `recant-bank`).
@@ -113,24 +116,100 @@ fn tier2_bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
     check_bank_lock(CYCLES, STEPS, UPDATE);
 }
 
-/// The stored gcd class trace of the ballast co-simulation (issue #724,
-/// crates/recant-spice/tests/data/bank_trace_gcd.txt; recant-spice cannot
-/// depend on this crate to record it): one class per line, the same run as
-/// [`check_bank_lock`]'s. `RECANT_BLESS_TRACE=1` writes it.
+/// Every frozen calibration trace of `bank_traces.tsv` (issue #798,
+/// crates/recant-spice/tests/data): the file on disk exists, has the
+/// row's SHA-256 and step count, parses as a trace of priced classes, and
+/// is the embedded one `recant-bank --tsv` reads.
 #[test]
-fn the_stored_gcd_trace_is_the_recorded_one() {
+fn the_frozen_traces_match_their_manifest() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-spice/tests/data");
+    let disk = std::fs::read_to_string(format!("{dir}/bank_traces.tsv")).expect("the manifest");
+    assert_eq!(disk, bank_traces::MANIFEST, "the embedded manifest");
+    let rows = bank_traces::parse(&disk).expect("the manifest parses");
+    let kernels: Vec<&str> = rows.iter().map(|r| r.kernel.as_str()).collect();
+    assert_eq!(
+        kernels,
+        [
+            "suite::arith::gcd",
+            "suite::arith::isqrt",
+            "suite::checksum::crc32c_byte"
+        ]
+    );
+    let stage = Stage::of_data().expect("stage");
+    for r in &rows {
+        assert_eq!((r.commit.as_str(), r.version.as_str()), ("483b1ca", "v1"));
+        let bytes = std::fs::read(format!("{dir}/{}", r.file)).expect("the trace file");
+        assert_eq!(hex(&bytes), r.sha256, "{}", r.file);
+        let text = std::str::from_utf8(&bytes).expect("UTF-8");
+        assert_eq!(bank_traces::embedded(&r.file), Some(text), "{}", r.file);
+        let classes = bank_traces::verify(r, text, hex).expect("verifies");
+        assert_eq!(classes.len(), r.steps, "{}", r.file);
+        loads(&classes, r.steps, End::Lo, &stage).expect("a priced trace");
+    }
+    assert_eq!(bank_ballast::TRACE, bank_traces::FILES[0].1);
+    let loaded = bank_traces::load(hex).expect("load");
+    assert_eq!(loaded.len(), rows.len());
+}
+
+/// The manifest's verifier rejects a changed byte, a wrong digest and a
+/// wrong step count of a real frozen trace.
+#[test]
+fn the_frozen_trace_verifier_rejects_tampering() {
+    let rows = bank_traces::parse(bank_traces::MANIFEST).expect("manifest");
+    let r = &rows[0];
+    let text = bank_traces::embedded(&r.file).expect("embedded");
+    assert!(bank_traces::verify(r, text, hex).is_ok());
+    // one byte changed: `forward` becomes `forwarc`
+    let i = text.find("forward").expect("a forward step") + 6;
+    let mut tampered = text.as_bytes().to_vec();
+    tampered[i] = b'c';
+    let tampered = String::from_utf8(tampered).expect("UTF-8");
+    let e = bank_traces::verify(r, &tampered, hex).expect_err("a changed byte");
+    assert!(e.contains("sha256"), "{e}");
+    // the same change with its digest restated: the class has no load
+    let restated = bank_traces::Frozen {
+        sha256: hex(tampered.as_bytes()),
+        ..r.clone()
+    };
+    let e = bank_traces::verify(&restated, &tampered, hex).expect_err("no load");
+    assert!(e.contains("class"), "{e}");
+    let wrong_sha = bank_traces::Frozen {
+        sha256: "0".repeat(64),
+        ..r.clone()
+    };
+    assert!(bank_traces::verify(&wrong_sha, text, hex).is_err());
+    let wrong_steps = bank_traces::Frozen {
+        steps: r.steps + 1,
+        ..r.clone()
+    };
+    let e = bank_traces::verify(&wrong_steps, text, hex).expect_err("steps");
+    assert!(e.contains("steps"), "{e}");
+    // a dropped final line keeps no digest either
+    let short = &text[..text[..text.len() - 1].rfind('\n').expect("lines") + 1];
+    assert!(bank_traces::verify(r, short, hex).is_err());
+}
+
+/// The live recording of the three calibration kernels still runs: each
+/// finishes with a varying load, and together they show the three loads
+/// at the low end (forward/uncompute, memory, control; `crc32c_byte` has
+/// no memory step). [`check_bank_lock`] runs gcd's live recording.
+#[test]
+fn the_calibration_kernels_still_record_live() {
     let ir = Temp::with("suite.ll", suite_ir());
     let file = ir.path().to_str().expect("UTF-8 path");
-    let o = opts(&[12, 18], recant_syntax::runs::DEFAULT_FUEL, LIFT_BUDGET);
-    let steps = record(file, Some("suite::arith::gcd"), &o).expect("the trace");
-    let text: String = steps.iter().map(|s| format!("{s}\n")).collect();
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../recant-spice/tests/data/bank_trace_gcd.txt"
-    );
-    if std::env::var_os("RECANT_BLESS_TRACE").is_some() {
-        std::fs::write(path, &text).expect("write the trace");
+    let stage = Stage::of_data().expect("stage");
+    let mut all: Vec<u64> = Vec::new();
+    for r in bank_traces::parse(bank_traces::MANIFEST).expect("manifest") {
+        let o = opts(&r.args, recant_syntax::runs::DEFAULT_FUEL, LIFT_BUDGET);
+        let steps = record(file, Some(&r.kernel), &o).expect("the trace");
+        let data = loads(&steps, steps.len(), End::Lo, &stage).expect("loads");
+        let mut distinct: Vec<u64> = data.iter().map(|c| c.to_bits()).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert!(distinct.len() >= 2, "{}: a varying load", r.kernel);
+        all.extend(distinct);
     }
-    let stored = std::fs::read_to_string(path).expect("the stored trace");
-    assert_eq!(stored, text, "stale: rerun with RECANT_BLESS_TRACE=1");
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 3, "the load follows the classes");
 }

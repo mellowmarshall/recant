@@ -63,6 +63,7 @@ print(next(iter(dirs)))
   run_bg "$bin_dir/recant-grammar" spec/lang/grammar.ebnf crates/recant-syntax/src/grammar.rs "$@"
   run_bg "$bin_dir/recant-codes" spec/lang/DIAGNOSTICS.md "$@"
   run_bg "$bin_dir/recant-engine-report" spec/engine/MODEL.md "$@"
+  # recant-bank: the frozen traces of bank_traces.tsv (#798), not the suite.
   run_bg "$bin_dir/recant-bank" --tsv crates/recant-energy/model/bank_eta.tsv "$@"
   run_bg "$bin_dir/recant-calibrate" crates/recant-energy "$@"
   run_bg "$bin_dir/recant-pex-r" crates/recant-layout/tests/data/pex_r_sram.tsv crates/recant-layout/rules/asap7_r.rules "$@"
@@ -82,6 +83,8 @@ else
   cargo run --quiet --locked -p recant-engine --bin recant-engine-report -- spec/engine/MODEL.md "$@" || status=1
   # recant-spice is compiled at opt-level=2 in [profile.dev.package.recant-spice],
   # so dev recant-bank finishes in ~7 s without building a separate release tree.
+  # recant-bank reads the frozen traces of
+  # crates/recant-spice/tests/data/bank_traces.tsv (#798), not the live suite.
   cargo run --quiet --locked -p recant-cli --bin recant-bank -- --tsv crates/recant-energy/model/bank_eta.tsv "$@" || status=1
   cargo run --quiet --locked -p recant-energy --bin recant-calibrate -- crates/recant-energy "$@" || status=1
   cargo run --quiet --locked -p recant-layout --bin recant-pex-r -- crates/recant-layout/tests/data/pex_r_sram.tsv crates/recant-layout/rules/asap7_r.rules "$@" || status=1

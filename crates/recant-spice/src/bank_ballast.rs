@@ -5,8 +5,10 @@
 //! **The trace.** The rail load of each cycle is #18's map of a recorded
 //! PISA-T class trace ([`crate::bank_trace::loads`]) at [`End::Lo`] (three
 //! distinct loads: forward/uncompute, memory and control): the lifted suite
-//! kernel `gcd(12, 18)`, #18's main trace, stored in [`TRACE`] (recorded by
-//! recant-cli's `bank` test, which checks that the file is the recording).
+//! kernel `gcd(12, 18)`, #18's main trace, stored in [`TRACE`]: a frozen
+//! fixture, versioned with its SHA-256 and step count in
+//! tests/data/bank_traces.tsv ([`crate::bank_traces`], issue #798;
+//! recant-cli's `bank` test checks the file against that row).
 //! Its first cycles are a run's cycles; cycle −1 repeats cycle 0 (as the
 //! block's waves do).
 //!
@@ -57,7 +59,7 @@ use crate::bank_lock_ballast::Ballast;
 use crate::bank_trace::{End, Stage, loads};
 use crate::devices::Device;
 
-/// The recorded class trace (module notes), one class per line.
+/// The frozen class trace (module notes), one class per line.
 pub const TRACE: &str = include_str!("../tests/data/bank_trace_gcd.txt");
 
 /// The plan's step, stages: its binary groups fit every phase's rest.

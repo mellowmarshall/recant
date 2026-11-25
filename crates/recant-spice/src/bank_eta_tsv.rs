@@ -1,8 +1,9 @@
 //! The clock efficiency rows of issue #18's slice 3 ([`crate::bank_report`])
 //! as one tab-separated table, the input of the stage-2 energy
 //! parameters (issue #23, `recant-calibrate` in crates/recant-energy).
-//! `recant-bank --tsv OUT.tsv` writes it (crates/recant-energy/model/bank_eta.tsv,
-//! a generated file: scripts/generate/all.sh), and `recant-bank SUITE.ll
+//! `recant-bank --tsv OUT.tsv` writes it from the frozen traces of
+//! [`crate::bank_traces`] (crates/recant-energy/model/bank_eta.tsv, a
+//! generated file: scripts/generate/all.sh), and `recant-bank SUITE.ll
 //! OUT.md OUT.tsv` writes it beside the report.
 //!
 //! One row per run that is not a ballast bracket, with a ballast, locked on
@@ -41,7 +42,7 @@ fn kind(k: Kind) -> &'static str {
 /// The table of `rows` (`traces` names their traces).
 pub fn table(traces: &[String], rows: &[Row]) -> String {
     let mut s = format!(
-        "# GENERATED from crates/recant-lift-suite/src/lib.rs (with its modules) and crates/recant-spice/tests/data/tgate_tau.tsv and crates/recant-spice/tests/data/wire_nets.tsv and crates/recant-spice/tests/data/cmos_caps.tsv and crates/recant-spice/tests/data/asap7_setrc.tcl and crates/recant-energy/params/assumed.params by crates/recant-cli (recant-bank); do not edit\n\
+        "# GENERATED from crates/recant-spice/tests/data/bank_traces.tsv (with its bank_trace_*.txt) and crates/recant-spice/tests/data/tgate_tau.tsv and crates/recant-spice/tests/data/wire_nets.tsv and crates/recant-spice/tests/data/cmos_caps.tsv and crates/recant-spice/tests/data/asap7_setrc.tcl and crates/recant-energy/params/assumed.params by crates/recant-cli (recant-bank); do not edit\n\
          # Resonator bank (issue #18 slice 3, PR #296): η per locked run with a ballast. A circuit model with exact\n\
          # time steps (crates/recant-spice/src/bank*.rs) on the PISA-T traces of the suite kernels, which the lifter,\n\
          # R-MIR, the backend and the emulator make; its [I] inputs are in the report of `recant-bank SUITE.ll OUT.md`.\n\

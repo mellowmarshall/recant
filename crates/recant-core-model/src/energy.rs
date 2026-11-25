@@ -134,6 +134,9 @@ pub struct Tables {
     pub bank: Table,
     /// The #301 domain stop and restart.
     pub restart: Table,
+    /// The #419 front-end decks ([`crate::front_measured`]); read only by
+    /// [`crate::front_measured::FrontPrices::at`], never by [`Prices::at`].
+    pub front: Table,
 }
 
 /// The #18 bank's η per locked run: crates/recant-energy/model/bank_eta.tsv,
@@ -150,6 +153,7 @@ impl Tables {
             baseline: Table::parse(recant_energy::BASELINE_A_TSV, "workload")?,
             bank: Table::parse(BANK_ETA_TSV, "kind")?,
             restart: Table::parse(recant_energy::RESTART_TSV, "clock_hz")?,
+            front: Table::parse(recant_energy::FRONT_TSV, "unit")?,
         })
     }
 

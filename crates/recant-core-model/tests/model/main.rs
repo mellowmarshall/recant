@@ -9,6 +9,7 @@ mod dual;
 mod emulator;
 mod energy;
 mod front;
+mod front_measured;
 mod lifted;
 mod stop;
 mod table_crc;

@@ -40,7 +40,9 @@
 //! region for constant tables (#392, [`mem::Rom`]; its place [I]): its
 //! words are not held bits and each read is priced at the [I] memory
 //! class, apart, as IMEM's are. [`stop`] stops idle contexts with #301's
-//! stop and restart.
+//! stop and restart. The measured front end (#419, [`front_measured`],
+//! [`report_front`]) replaces the register file's [I] port counts with the
+//! committed front-end SPICE rows, beside the restated core, never in it.
 
 pub mod bundle;
 pub mod decode;
@@ -48,11 +50,13 @@ pub mod energy;
 pub mod events;
 pub mod exec;
 pub mod front;
+pub mod front_measured;
 pub mod invariants;
 pub mod lockstep;
 pub mod mem;
 pub mod pipeline;
 pub mod report;
+pub mod report_front;
 pub mod stop;
 pub mod timing;
 pub mod uop;

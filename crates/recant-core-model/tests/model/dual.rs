@@ -312,6 +312,9 @@ fn tier2_dual_issue_energy_against_baseline_a() {
     for (w, (one, two)) in all.iter().zip(pins::DUAL) {
         restated::check(&w.work(false), &w.b, &prices, one.0, one.1);
         restated::check(&w.work(true), &w.b, &prices, two.0, two.1);
+        // #419's measured front end beside the restated M (#807)
+        crate::front_measured::ab(&w.work(false), &w.b, &t);
+        crate::front_measured::ab(&w.work(true), &w.b, &t);
         same_work(w);
         got.push(table(w, &prices));
         runs.push((

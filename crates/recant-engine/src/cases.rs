@@ -44,6 +44,8 @@ impl Lcg {
 pub struct Case {
     /// Kernel name.
     pub name: &'static str,
+    /// Its short name (`recant-engine-report --tank-trace KERNEL`).
+    pub key: &'static str,
     /// The instance, in words.
     pub instance: String,
     /// The finished run.
@@ -154,6 +156,7 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
     let golden: Vec<u32> = CRC32.iter().map(|s| golden_crc::checksum(s)).collect();
     out.push(Case {
         name: "CRC-32",
+        key: "crc32",
         instance: "Baseline A's 9 and 43 bytes, 2 streams".into(),
         run,
         matches_golden: sums == golden,
@@ -164,6 +167,7 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
     let (a, b, c, d) = chacha20::quarter_round(words[0], words[1], words[2], words[3]);
     out.push(Case {
         name: "ChaCha20 quarter round",
+        key: "chacha20-qr",
         instance: "RFC 8439 §2.1.1 vector, 1 PE".into(),
         matches_golden: run.engine.output(0) == [a, b, c, d],
         run,
@@ -173,6 +177,7 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
     let (ct, run) = chacha::encrypt(key, ctr, nonce, SUNSCREEN)?;
     out.push(Case {
         name: "ChaCha20",
+        key: "chacha20",
         instance: "Baseline A's 114-byte encryption, 2 blocks (RFC 8439 §2.4.2)".into(),
         matches_golden: ct == chacha20::encrypt(key, ctr, nonce, SUNSCREEN),
         run,
@@ -181,6 +186,7 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
     let (y, run) = fir::run(&FIR_TAPS, &SIGNAL)?;
     out.push(Case {
         name: "Q15 FIR",
+        key: "fir",
         instance: "Baseline A's 16-tap low-pass, 2 taps per PE, 64 samples".into(),
         matches_golden: y == golden_fir::filter(&FIR_TAPS, &SIGNAL),
         run,
@@ -190,6 +196,7 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
     let (y, run) = fft::run(&x)?;
     out.push(Case {
         name: "Q15 FFT",
+        key: "fft",
         instance: "64 points, Baseline A's input".into(),
         matches_golden: y == fft_q15(&x),
         run,
@@ -199,6 +206,7 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
     let (c, golden, run) = input.run()?;
     out.push(Case {
         name: "INT8 GEMM tile",
+        key: "gemm",
         instance: "4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU".into(),
         matches_golden: c == golden,
         run,

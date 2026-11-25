@@ -4,8 +4,9 @@
 //! interface"). The map's addresses are the constants below; the
 //! generated `spec/engine/MODEL.md` lists them.
 
-use crate::array::{Array, Counters, Fault, State};
+use crate::array::{Array, Fault, State};
 use crate::config::{Config, ConfigError};
+use crate::counters::Counters;
 use crate::image::from_image;
 
 /// `ID` (read): the engine's identification word.

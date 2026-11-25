@@ -3,7 +3,9 @@
 //! state bit for bit (registers, link latches, port FIFOs, cycle), with the
 //! inputs back in the input FIFOs and the outputs gone. The controller's
 //! drain of an output FIFO is the one irreversible step: after it, the
-//! backward run stops at the first cycle that needs a drained word.
+//! backward run stops at the first cycle that needs a drained word. A full
+//! backward run counts the forward run's activity (classes, busy cycles,
+//! link and port words, latch word-cycles).
 
 use recant_engine::array::FaultKind;
 use recant_engine::cases::{self, Lcg};
@@ -24,6 +26,8 @@ fn restore(name: &str, run: &mut Run) {
     assert_eq!(ran, cycles);
     assert_eq!(e.state(), &run.initial, "{name}: initial state restored");
     assert_eq!(e.counters().backward_cycles, cycles);
+    let k = e.counters();
+    assert_eq!(k.backward, k.forward, "{name}: the backward run's activity");
 }
 
 #[test]

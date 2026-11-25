@@ -7,45 +7,34 @@ The numbers of `spec/engine/README.md` that `crates/recant-engine` computes or h
 
 4 × 4 PEs (16), 16 edge ports, 32 registers per PE (`Topology::DEFAULT`, `op::NREGS`).
 
-## Timing and cells (ESTIMATES except where marked)
+## Timing and stages (ESTIMATES except where marked)
 
-A cycle is 8 ticks (measured cells, #88). One mesh hop adds 1 tick and an edge port 2 ticks after a move's own tick (estimates).
+A cycle is 8 ticks (the 8-phase S2LAL clock, `assume s2lal-ticks`). One mesh hop adds 1 tick and an edge port 2 ticks after a move's own tick (estimates). SE: 2LAL logic stages per operation and per clocked unit [I] (`stages.rs`, `assume pe-units`), priced at the measured #20 stage [SIM on I]; an adder pass is the measured pass, 504 SE.
 
-| Class | Operations | Latency (ticks) | Cycles before a dependent issue | Buffers | Gates | Fredkin cells | Clock load (fF) |
-|---|---|---|---|---|---|---|---|
-| Nop | NOP | 0 | 1 | 0 | 0 | 0 | 0.0 |
-| Xor | XOR, SLLX, SRLX | 1 | 1 | 0 | 32 | 0 | 42.9 |
-| Logic | ANDX, ORX | 2 | 1 | 0 | 64 | 0 | 85.7 |
-| Wire | ROTL, ROTR, SWAP | 1 | 1 | 32 | 0 | 0 | 30.1 |
-| Cswap | CSWAP | 1 | 1 | 0 | 0 | 32 | 174.6 |
-| Adder | ADD, SUB, NEG, SLTUX | 7 | 1 | 0 | 416 | 0 | 557.3 |
-| Mul | MAC, MSUB | 24 | 3 | 0 | 3584 | 0 | 4801.0 |
-| MulHigh | MULHX | 24 | 3 | 0 | 6592 | 0 | 8830.3 |
-| Move | SEND, RECV, UNSEND, UNRECV | 1 | 1 | 32 | 0 | 0 | 30.1 |
-
-Measured cells (#88: LVT, 0.7 V, 1000 ps ramps, buffer load; report on #15, PR #121) and the clock load derived from them (C = 2·D/V², estimate):
-
-| Cell | D, delivered by the clocks (aJ/op) | E, dissipated (aJ/op) | Clock load (fF) |
-|---|---|---|---|
-| buffer | 230.69 | 6.76 | 0.942 |
-| and | 328.19 | 11.03 | 1.340 |
-| latch | 543.79 | 18.02 | 2.220 |
-| cswap | 1336.42 | 68.69 | 5.455 |
-
-At that ramp a cycle lasts 10.0 ns (100 MHz).
+| Class | Operations | Latency (ticks) | Cycles before a dependent issue | SE per issued operation | SE of the PE's clocked unit |
+|---|---|---|---|---|---|
+| Nop | NOP | 0 | 1 | 0 | – |
+| Xor | XOR, SLLX, SRLX | 1 | 1 | 32 | 32 |
+| Logic | ANDX, ORX | 2 | 1 | 64 | 64 |
+| Wire | ROTL, ROTR, SWAP | 1 | 1 | 32 | 32 |
+| Cswap | CSWAP | 1 | 1 | 32 | 32 |
+| Adder | ADD, SUB, NEG, SLTUX | 7 | 1 | 504 | 504 |
+| Mul | MAC, MSUB | 24 | 3 | 3672 | in MULHX's |
+| MulHigh | MULHX | 24 | 3 | 6680 | 6680 |
+| Move | SEND, RECV, UNSEND, UNRECV | 1 | 1 | 64 into a link, 64 across a port, 0 from a link | 64 |
 
 ## Kernels
 
 Every result below equals the golden function of `recant-workloads` on the same input (the report refuses to render otherwise; the tests check more inputs). Utilisation = non-NOP PE-cycles over all PE-cycles, of the whole array and of the PEs the mapping uses.
 
-| Kernel | Instance | PEs used | Cycles | Ticks | Utilisation (array) | Utilisation (used PEs) | Port words in / out | Link words |
-|---|---|---|---|---|---|---|---|---|
-| CRC-32 | Baseline A's 9 and 43 bytes, 2 streams | 2 | 2884 | 23072 | 7.6% | 60.5% | 52 / 54 | 0 |
-| ChaCha20 quarter round | RFC 8439 §2.1.1 vector, 1 PE | 1 | 20 | 160 | 6.2% | 100.0% | 4 / 4 | 0 |
-| ChaCha20 | Baseline A's 114-byte encryption, 2 blocks (RFC 8439 §2.4.2) | 8 | 460 | 3680 | 46.8% | 93.7% | 61 / 61 | 656 |
-| Q15 FIR | Baseline A's 16-tap low-pass, 2 taps per PE, 64 samples | 9 | 2112 | 16896 | 21.9% | 38.9% | 88 / 264 | 1408 |
-| Q15 FFT | 64 points, Baseline A's input | 16 | 2953 | 23624 | 47.8% | 47.8% | 512 / 1280 | 960 |
-| INT8 GEMM tile | 4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU | 16 | 250 | 2000 | 79.4% | 79.4% | 176 / 192 | 576 |
+| Kernel | Instance | PEs used | Cycles | Ticks | Utilisation (array) | Utilisation (used PEs) | Port words in / out | Link words | Link latch word-cycles | Configuration words |
+|---|---|---|---|---|---|---|---|---|---|---|
+| CRC-32 | Baseline A's 9 and 43 bytes, 2 streams | 2 | 2884 | 23072 | 7.6% | 60.5% | 52 / 54 | 0 | 0 | 4364 |
+| ChaCha20 quarter round | RFC 8439 §2.1.1 vector, 1 PE | 1 | 20 | 160 | 6.2% | 100.0% | 4 / 4 | 0 | 0 | 328 |
+| ChaCha20 | Baseline A's 114-byte encryption, 2 blocks (RFC 8439 §2.4.2) | 8 | 460 | 3680 | 46.8% | 93.7% | 61 / 61 | 656 | 672 | 1612 |
+| Q15 FIR | Baseline A's 16-tap low-pass, 2 taps per PE, 64 samples | 9 | 2112 | 16896 | 21.9% | 38.9% | 88 / 264 | 1408 | 5192 | 452 |
+| Q15 FFT | 64 points, Baseline A's input | 16 | 2953 | 23624 | 47.8% | 47.8% | 512 / 1280 | 960 | 17604 | 47352 |
+| INT8 GEMM tile | 4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU | 16 | 250 | 2000 | 79.4% | 79.4% | 176 / 192 | 576 | 1116 | 2172 |
 
 ### Op mix (share of executed operations by class)
 
@@ -58,31 +47,190 @@ Every result below equals the golden function of `recant-workloads` on the same 
 | Q15 FFT | 23.8% (5376) | – | 2.0% (448) | 13.6% (3072) | 37.4% (8448) | 6.8% (1536) | – | 16.4% (3712) |
 | INT8 GEMM tile | 13.6% (432) | 3.0% (96) | – | 3.0% (96) | 18.6% (592) | 12.1% (384) | 1.0% (32) | 48.6% (1544) |
 
-## Tank and ballast (ESTIMATES: recant-sim's tank model on the estimated loads)
+## Energy (characterized 2LAL ledger)
 
-Lock window: Q = 100, I_inj/I_osc = 0.2 (#2 §4.1 example). Shared: one tank for the array, sized to the peak load. Per PE: each PE its own tank sized to its own peak. A ballast switched to the nearest step stays locked with steps up to twice the lock window; the last column applies that test with steps of one XOR's load.
+A run's counters times per-event energies made in memory from the committed measured tables by `recant_energy::calibrate` (`pick`, `stage2`) at each stage-2 pick, TT 25 °C, low end median wire, high end p90 wire (`crates/recant-engine/src/prices.rs`). **Clocked** (the headline, 2LAL as simulated): every PE clocks one unit per class every cycle [I] and holds its 31 writable registers, and every link latch is held (`rf` hold [SIM]). **Gated** (not a bound): only the issued operations [I]; Live and Peak registers and the link latches held; NullZero registers stopped for the run with one #301 stop and restart per bit when the run is longer than the break-even (`switches_j` [I]). The clock supply loss of each line is (1 − η)·r·delivered at the set's η points (`bank_eta.tsv`). Figures [SIM on I].
 
-| Kernel | Shared tank (pF) | Mean load (pF) | Mean ballast (pF) | Load / tank | Per-PE tanks, total (pF) | Register refresh share of the load | Most multiplies in one cycle | Lock window ± (fF) | XOR-sized steps lock |
-|---|---|---|---|---|---|---|---|---|---|
-| CRC-32 | 1.06 | 0.80 | 0.26 | 75.1% | 1.06 | 89.3% | 0 | 2.1 | no |
-| ChaCha20 quarter round | 0.84 | 0.42 | 0.42 | 50.2% | 0.84 | 67.3% | 0 | 1.7 | no |
-| ChaCha20 | 9.57 | 6.13 | 3.44 | 64.0% | 9.57 | 83.4% | 0 | 19.1 | yes |
-| Q15 FIR | 8.33 | 6.40 | 1.93 | 76.8% | 41.88 | 45.5% | 1 | 16.7 | no |
-| Q15 FFT | 74.27 | 29.55 | 44.72 | 39.8% | 83.00 | 85.1% | 10 | 148.5 | yes |
-| INT8 GEMM tile | 99.54 | 32.91 | 66.63 | 33.1% | 164.01 | 69.1% | 16 | 199.1 | yes |
+| Set | Label | SE own (aJ) | SE delivered (fJ) | Held bit own (aJ) | Held bit delivered (fJ) | r | η points | #301 stopped / restart / switches [I] (aJ) |
+|---|---|---|---|---|---|---|---|---|
+| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | 27.75..53.39 | 2.917..3.679 | 77.34 | 5.088 | 3.450..3.731 | 0.9455, 0.977, 0.9836 | 0.867 / 0.155 / 15156 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 60.00..66.51 | 2.127..2.679 | 137.90 | 3.666 | 3.456..3.737 | 0.9624, 0.9768, 0.9826 | 3.464 / 0.333 / 11135 |
 
-## Energy split per run (ESTIMATES: estimated cell counts × measured per-cell E, ideal clock supply)
+Assumptions [I] (the sets' and the engine's):
 
-| Kernel | Datapath (pJ) | Register refresh (pJ) | Boundary crossings (pJ) | Boundary share |
+- `assume levels-7/4`: the 4-level #20 slice scaled by 7/4 to a 32-bit prefix tree's 7 levels, at both ends: a level count, not a bound
+- `assume held-bits`: 992 held bits (r1-r31 x 32) to Baseline A's 1953 flops, a proxy for Recant-Core's pipeline and control state
+- `assume adder-per-step`: every data step priced as one 32-bit adder pass (XOR is cheaper; shifts and MAC are not measured)
+- `assume step-per-cycle`: one PISA-T step per Recant-Core cycle, every held bit clocked each cycle
+- `assume bank-20pF`: r and eta from the #18 bank sized for a 20 pF rail load (crates/recant-spice/src/bank.rs C_REF), transferred to the decks' load per step
+- `assume bank-driver`: the bank's driver efficiency 0.5-0.8
+- `assume bank-controller`: the bank's controller, 302 pJ per update every 4096 cycles
+- `assume bank-class-loads`: the bank's class to rail-load mapping (the factors of params/assumed.params)
+- `assume ideal-drivers`: the #20 decks' ideal drivers and stage loads, not counted
+- `assume bank-engine-transfer`: r and eta are the #18 bank's on the PISA-T traces of the suite kernels (bank_eta.tsv), transferred to the engine array's loads and schedule
+- `assume s2lal-ticks`: the engine's timing counts 8 S2LAL ticks per cycle (timing.rs), its energy is priced at #20's 2LAL stages: one engine cycle is one 2LAL clock cycle at the pick, and a class's tick latency the levels its SE are spread over
+- `assume pe-units`: each PE has one unit per class with the SE counts of stages.rs (adder one measured pass, 504 SE; one multiplier of MULHX's size for MAC, MSUB and MULHX; a move unit of 64 SE), not designed
+
+### Against Baseline A at stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+
+M = E_A / E_engine (low..high); η* = `eta_breakeven_point(fixed / E_A, dynamic / E_A)`, low..high end; run time = cycles / 10 MHz beside Baseline A's cycles / 500 MHz.
+
+| Kernel | Baseline A row (nJ) | η | Clocked (nJ) | Gated (nJ) | M Clocked | M Gated | η* Clocked | η* Gated | Run time (µs) | Baseline A (µs) | Time ratio |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| CRC-32 | `crc32` 61.226 | 0.9455 | 248.888..329.788 | 6.066..6.523 | 0.186..0.246 | 9.387..10.094 | 0.9889..0.9931 | 0.3847..0.4328 | 288.4 | 46.918 | 6.15 |
+| CRC-32 | `crc32_table` 9.841 | 0.9455 | 248.888..329.788 | 6.066..6.523 | 0.030..0.040 | 1.509..1.622 | never | 0.9071..0.9144 | 288.4 | 6.774 | 42.57 |
+| CRC-32 | `crc32` 61.226 | 0.977 | 112.762..151.970 | 2.967..3.162 | 0.403..0.543 | 19.364..20.633 | 0.9889..0.9931 | 0.3847..0.4328 | 288.4 | 46.918 | 6.15 |
+| CRC-32 | `crc32_table` 9.841 | 0.977 | 112.762..151.970 | 2.967..3.162 | 0.065..0.087 | 3.112..3.316 | never | 0.9071..0.9144 | 288.4 | 6.774 | 42.57 |
+| CRC-32 | `crc32` 61.226 | 0.9836 | 84.240..114.713 | 2.318..2.458 | 0.534..0.727 | 24.913..26.412 | 0.9889..0.9931 | 0.3847..0.4328 | 288.4 | 46.918 | 6.15 |
+| CRC-32 | `crc32_table` 9.841 | 0.9836 | 84.240..114.713 | 2.318..2.458 | 0.086..0.117 | 4.004..4.245 | never | 0.9071..0.9144 | 288.4 | 6.774 | 42.57 |
+| ChaCha20 quarter round | no Baseline A row | 0.9455 | 1.726..2.287 | 0.275..0.278 | – | – | – | – | 2.0 | – | – |
+| ChaCha20 quarter round | no Baseline A row | 0.977 | 0.782..1.054 | 0.168..0.180 | – | – | – | – | 2.0 | – | – |
+| ChaCha20 quarter round | no Baseline A row | 0.9836 | 0.584..0.796 | 0.128..0.136 | – | – | – | – | 2.0 | – | – |
+| ChaCha20 | `chacha20` 105.220 | 0.9455 | 39.698..52.601 | 2.286..2.521 | 2.000..2.651 | 41.740..46.023 | 0.8504..0.8871 | <=0 | 46.0 | 74.594 | 0.62 |
+| ChaCha20 | `chacha20` 105.220 | 0.977 | 17.986..24.239 | 1.173..1.278 | 4.341..5.850 | 82.325..89.725 | 0.8504..0.8871 | <=0 | 46.0 | 74.594 | 0.62 |
+| ChaCha20 | `chacha20` 105.220 | 0.9836 | 13.436..18.297 | 0.939..1.018 | 5.751..7.831 | 103.389..112.011 | 0.8504..0.8871 | <=0 | 46.0 | 74.594 | 0.62 |
+| Q15 FIR | `fir` 403.637 | 0.9455 | 182.264..241.509 | 11.118..12.967 | 1.671..2.215 | 31.129..36.306 | 0.8755..0.9063 | <=0 | 211.2 | 338.104 | 0.62 |
+| Q15 FIR | `fir` 403.637 | 0.977 | 82.577..111.290 | 5.249..6.113 | 3.627..4.888 | 66.030..76.902 | 0.8755..0.9063 | <=0 | 211.2 | 338.104 | 0.62 |
+| Q15 FIR | `fir` 403.637 | 0.9836 | 61.690..84.006 | 4.019..4.677 | 4.805..6.543 | 86.304..100.433 | 0.8755..0.9063 | <=0 | 211.2 | 338.104 | 0.62 |
+| Q15 FFT | `fft` 729.120 | 0.9455 | 254.842..337.678 | 47.663..53.129 | 2.159..2.861 | 13.723..15.297 | 0.8383..0.8778 | 0.1052..0.1997 | 295.3 | 580.860 | 0.51 |
+| Q15 FFT | `fft` 729.120 | 0.977 | 115.459..155.606 | 22.119..24.579 | 4.686..6.315 | 29.664..32.963 | 0.8383..0.8778 | 0.1052..0.1997 | 295.3 | 580.860 | 0.51 |
+| Q15 FFT | `fft` 729.120 | 0.9836 | 86.255..117.457 | 16.767..18.597 | 6.208..8.453 | 39.206..43.486 | 0.8383..0.8778 | 0.1052..0.1997 | 295.3 | 580.860 | 0.51 |
+| INT8 GEMM tile | no Baseline A row | 0.9455 | 21.575..28.588 | 5.469..6.245 | – | – | – | – | 25.0 | – | – |
+| INT8 GEMM tile | no Baseline A row | 0.977 | 9.775..13.174 | 2.533..2.890 | – | – | – | – | 25.0 | – | – |
+| INT8 GEMM tile | no Baseline A row | 0.9836 | 7.302..9.944 | 1.918..2.187 | – | – | – | – | 25.0 | – | – |
+
+### Against Baseline A at stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open))
+
+M = E_A / E_engine (low..high); η* = `eta_breakeven_point(fixed / E_A, dynamic / E_A)`, low..high end; run time = cycles / 1 MHz beside Baseline A's cycles / 500 MHz.
+
+| Kernel | Baseline A row (nJ) | η | Clocked (nJ) | Gated (nJ) | M Clocked | M Gated | η* Clocked | η* Gated | Run time (µs) | Baseline A (µs) | Time ratio |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| CRC-32 | `crc32` 61.226 | 0.9624 | 145.832..184.207 | 3.767..3.994 | 0.332..0.420 | 15.330..16.253 | 0.9893..0.9923 | 0.1531..0.2192 | 2884.0 | 46.918 | 61.47 |
+| CRC-32 | `crc32_table` 9.841 | 0.9624 | 145.832..184.207 | 3.767..3.994 | 0.053..0.067 | 2.464..2.612 | never | 0.8768..0.8865 | 2884.0 | 6.774 | 425.75 |
+| CRC-32 | `crc32` 61.226 | 0.9768 | 100.489..125.019 | 2.745..2.885 | 0.490..0.609 | 21.222..22.306 | 0.9893..0.9923 | 0.1531..0.2192 | 2884.0 | 46.918 | 61.47 |
+| CRC-32 | `crc32_table` 9.841 | 0.9768 | 100.489..125.019 | 2.745..2.885 | 0.079..0.098 | 3.411..3.585 | never | 0.8768..0.8865 | 2884.0 | 6.774 | 425.75 |
+| CRC-32 | `crc32` 61.226 | 0.9826 | 82.225..101.179 | 2.333..2.438 | 0.605..0.745 | 25.109..26.243 | 0.9893..0.9923 | 0.1531..0.2192 | 2884.0 | 46.918 | 61.47 |
+| CRC-32 | `crc32_table` 9.841 | 0.9826 | 82.225..101.179 | 2.333..2.438 | 0.097..0.120 | 4.036..4.218 | never | 0.8768..0.8865 | 2884.0 | 6.774 | 425.75 |
+| ChaCha20 quarter round | no Baseline A row | 0.9624 | 1.011..1.277 | 0.198..0.199 | – | – | – | – | 20.0 | – | – |
+| ChaCha20 quarter round | no Baseline A row | 0.9768 | 0.697..0.867 | 0.151..0.159 | – | – | – | – | 20.0 | – | – |
+| ChaCha20 quarter round | no Baseline A row | 0.9826 | 0.570..0.702 | 0.125..0.132 | – | – | – | – | 20.0 | – | – |
+| ChaCha20 | `chacha20` 105.220 | 0.9624 | 23.260..29.381 | 1.403..1.517 | 3.581..4.524 | 69.349..75.006 | 0.7992..0.8467 | <=0 | 460.0 | 74.594 | 6.17 |
+| ChaCha20 | `chacha20` 105.220 | 0.9768 | 16.028..19.941 | 1.035..1.107 | 5.277..6.565 | 95.085..101.670 | 0.7992..0.8467 | <=0 | 460.0 | 74.594 | 6.17 |
+| ChaCha20 | `chacha20` 105.220 | 0.9826 | 13.115..16.138 | 0.887..0.941 | 6.520..8.023 | 111.795..118.660 | 0.7992..0.8467 | <=0 | 460.0 | 74.594 | 6.17 |
+| Q15 FIR | `fir` 403.637 | 0.9624 | 106.795..134.898 | 6.687..7.576 | 2.992..3.780 | 53.278..60.361 | 0.8337..0.8731 | <=0 | 2112.0 | 338.104 | 6.25 |
+| Q15 FIR | `fir` 403.637 | 0.9768 | 73.590..91.553 | 4.744..5.306 | 4.409..5.485 | 76.067..85.090 | 0.8337..0.8731 | <=0 | 2112.0 | 338.104 | 6.25 |
+| Q15 FIR | `fir` 403.637 | 0.9826 | 60.215..74.095 | 3.961..4.392 | 5.448..6.703 | 91.901..101.906 | 0.8337..0.8731 | <=0 | 2112.0 | 338.104 | 6.25 |
+| Q15 FFT | `fft` 729.120 | 0.9624 | 149.321..188.614 | 28.292..30.956 | 3.866..4.883 | 23.554..25.771 | 0.7826..0.8340 | <=0 | 2953.0 | 580.860 | 5.08 |
+| Q15 FFT | `fft` 729.120 | 0.9768 | 102.893..128.010 | 19.852..21.521 | 5.696..7.086 | 33.879..36.728 | 0.7826..0.8340 | <=0 | 2953.0 | 580.860 | 5.08 |
+| Q15 FFT | `fft` 729.120 | 0.9826 | 84.193..103.600 | 16.452..17.721 | 7.038..8.660 | 41.144..44.317 | 0.7826..0.8340 | <=0 | 2953.0 | 580.860 | 5.08 |
+| INT8 GEMM tile | no Baseline A row | 0.9624 | 12.642..15.968 | 3.239..3.614 | – | – | – | – | 250.0 | – | – |
+| INT8 GEMM tile | no Baseline A row | 0.9768 | 8.711..10.837 | 2.268..2.504 | – | – | – | – | 250.0 | – | – |
+| INT8 GEMM tile | no Baseline A row | 0.9826 | 7.128..8.771 | 1.877..2.057 | – | – | – | – | 250.0 | – | – |
+
+### Ledger lines at stage2-10MHz, η = 0.977 (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+
+The lines sum to the totals above.
+
+| Kernel | Mode | Line | Tag | Own (nJ) | Clock loss (nJ) |
+|---|---|---|---|---|---|
+| CRC-32 | Clocked | PE units | [SIM on I] | 9.486..18.251 | 79.122..107.916 |
+| CRC-32 | Clocked | registers | [SIM] | 3.540..3.540 | 18.482..19.986 |
+| CRC-32 | Clocked | link latches | [SIM] | 0.343..0.343 | 1.789..1.934 |
+| CRC-32 | Gated | issued operations | [SIM on I] | 0.003..0.006 | 0.027..0.036 |
+| CRC-32 | Gated | Live and Peak registers | [SIM] | 0.086..0.086 | 0.447..0.484 |
+| CRC-32 | Gated | NullZero registers held | [SIM] | 0.000..0.000 | 0.000..0.000 |
+| CRC-32 | Gated | NullZero registers stopped (stopped + restart) | [SIM] | 0.039..0.039 | 0.000..0.000 |
+| CRC-32 | Gated | NullZero stop switches | [I] | 0.235..0.235 | 0.000..0.000 |
+| CRC-32 | Gated | link latches | [SIM] | 0.343..0.343 | 1.789..1.934 |
+| CRC-32 | Gated | NullZero break-even: 31.6..29.5 cycles against 2884 | | | |
+| ChaCha20 quarter round | Clocked | PE units | [SIM on I] | 0.066..0.127 | 0.549..0.748 |
+| ChaCha20 quarter round | Clocked | registers | [SIM] | 0.025..0.025 | 0.128..0.139 |
+| ChaCha20 quarter round | Clocked | link latches | [SIM] | 0.002..0.002 | 0.012..0.013 |
+| ChaCha20 quarter round | Gated | issued operations | [SIM on I] | 0.000..0.000 | 0.001..0.001 |
+| ChaCha20 quarter round | Gated | Live and Peak registers | [SIM] | 0.000..0.000 | 0.001..0.001 |
+| ChaCha20 quarter round | Gated | NullZero registers held | [SIM] | 0.024..0.024 | 0.127..0.137 |
+| ChaCha20 quarter round | Gated | NullZero registers stopped (stopped + restart) | [SIM] | 0.000..0.000 | 0.000..0.000 |
+| ChaCha20 quarter round | Gated | NullZero stop switches | [I] | 0.000..0.000 | 0.000..0.000 |
+| ChaCha20 quarter round | Gated | link latches | [SIM] | 0.002..0.002 | 0.012..0.013 |
+| ChaCha20 quarter round | Gated | NullZero break-even: 31.6..29.5 cycles against 20 | | | |
+| ChaCha20 | Clocked | PE units | [SIM on I] | 1.513..2.911 | 12.620..17.213 |
+| ChaCha20 | Clocked | registers | [SIM] | 0.565..0.565 | 2.948..3.188 |
+| ChaCha20 | Clocked | link latches | [SIM] | 0.055..0.055 | 0.285..0.308 |
+| ChaCha20 | Gated | issued operations | [SIM on I] | 0.012..0.023 | 0.100..0.136 |
+| ChaCha20 | Gated | Live and Peak registers | [SIM] | 0.082..0.082 | 0.428..0.463 |
+| ChaCha20 | Gated | NullZero registers held | [SIM] | 0.000..0.000 | 0.000..0.000 |
+| ChaCha20 | Gated | NullZero registers stopped (stopped + restart) | [SIM] | 0.005..0.005 | 0.000..0.000 |
+| ChaCha20 | Gated | NullZero stop switches | [I] | 0.206..0.206 | 0.000..0.000 |
+| ChaCha20 | Gated | link latches | [SIM] | 0.055..0.055 | 0.285..0.308 |
+| ChaCha20 | Gated | NullZero break-even: 31.6..29.5 cycles against 460 | | | |
+| Q15 FIR | Clocked | PE units | [SIM on I] | 6.946..13.366 | 57.943..79.028 |
+| Q15 FIR | Clocked | registers | [SIM] | 2.592..2.592 | 13.535..14.636 |
+| Q15 FIR | Clocked | link latches | [SIM] | 0.251..0.251 | 1.310..1.416 |
+| Q15 FIR | Gated | issued operations | [SIM on I] | 0.157..0.302 | 1.311..1.788 |
+| Q15 FIR | Gated | Live and Peak registers | [SIM] | 0.319..0.319 | 1.665..1.800 |
+| Q15 FIR | Gated | NullZero registers held | [SIM] | 0.000..0.000 | 0.000..0.000 |
+| Q15 FIR | Gated | NullZero registers stopped (stopped + restart) | [SIM] | 0.026..0.026 | 0.000..0.000 |
+| Q15 FIR | Gated | NullZero stop switches | [I] | 0.211..0.211 | 0.000..0.000 |
+| Q15 FIR | Gated | link latches | [SIM] | 0.251..0.251 | 1.310..1.416 |
+| Q15 FIR | Gated | NullZero break-even: 31.6..29.5 cycles against 2112 | | | |
+| Q15 FFT | Clocked | PE units | [SIM on I] | 9.712..18.688 | 81.015..110.498 |
+| Q15 FFT | Clocked | registers | [SIM] | 3.625..3.625 | 18.925..20.464 |
+| Q15 FFT | Clocked | link latches | [SIM] | 0.351..0.351 | 1.831..1.980 |
+| Q15 FFT | Gated | issued operations | [SIM on I] | 0.287..0.553 | 2.398..3.270 |
+| Q15 FFT | Gated | Live and Peak registers | [SIM] | 2.762..2.762 | 14.422..15.595 |
+| Q15 FFT | Gated | NullZero registers held | [SIM] | 0.000..0.000 | 0.000..0.000 |
+| Q15 FFT | Gated | NullZero registers stopped (stopped + restart) | [SIM] | 0.010..0.010 | 0.000..0.000 |
+| Q15 FFT | Gated | NullZero stop switches | [I] | 0.057..0.057 | 0.000..0.000 |
+| Q15 FFT | Gated | link latches | [SIM] | 0.351..0.351 | 1.831..1.980 |
+| Q15 FFT | Gated | NullZero break-even: 31.6..29.5 cycles against 2953 | | | |
+| INT8 GEMM tile | Clocked | PE units | [SIM on I] | 0.822..1.582 | 6.859..9.355 |
+| INT8 GEMM tile | Clocked | registers | [SIM] | 0.307..0.307 | 1.602..1.732 |
+| INT8 GEMM tile | Clocked | link latches | [SIM] | 0.030..0.030 | 0.155..0.168 |
+| INT8 GEMM tile | Gated | issued operations | [SIM on I] | 0.056..0.107 | 0.464..0.633 |
+| INT8 GEMM tile | Gated | Live and Peak registers | [SIM] | 0.292..0.292 | 1.525..1.649 |
+| INT8 GEMM tile | Gated | NullZero registers held | [SIM] | 0.000..0.000 | 0.000..0.000 |
+| INT8 GEMM tile | Gated | NullZero registers stopped (stopped + restart) | [SIM] | 0.000..0.000 | 0.000..0.000 |
+| INT8 GEMM tile | Gated | NullZero stop switches | [I] | 0.012..0.012 | 0.000..0.000 |
+| INT8 GEMM tile | Gated | link latches | [SIM] | 0.030..0.030 | 0.155..0.168 |
+| INT8 GEMM tile | Gated | NullZero break-even: 31.6..29.5 cycles against 250 | | | |
+
+### Stated apart, never compared with Baseline A (stage2-10MHz, η = 0.977; UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+
+- CMOS side of a boundary word [I], a LOWER BOUND: 32 Baseline A flop-cycles (1.047 fJ per bit, its lowest measured sequential energy per flop-cycle); no FIFO depth, control or converter. The adiabatic side is in the ledger (a port word's 64 SE).
+- Configuration load: every image word across a port, the CMOS side [I] and a port word's SE [SIM on I]; once per configuration.
+- Ballast enable [SIM on I]: the Gated trace's `Ballast::plan` enables at the 10 MHz pick's swing (`tank_trace.rs`).
+- Front sensitivity [SIM on I]: the Clocked figure with 3 × `dec5_31` per PE-cycle and `rf_hold_p5_*` (ring + arms + sense) in place of `rf` for every register bit (`lal2_front.tsv`).
+- Not priced: the slot sequencer (the controller-side slot index and its broadcast); the configuration store (the slot and constant words while parked); the result select (the PE's choice of which unit's result it writes).
+
+| Kernel | Boundary words, CMOS side (nJ) | Configuration load (nJ) | Ballast enable (pJ) | Front sensitivity, Clocked (nJ) |
 |---|---|---|---|---|
-| CRC-32 | 2.632 | 16.630 | 0.515 | 3% |
-| ChaCha20 quarter round | 0.022 | 0.046 | 0.039 | 36% |
-| ChaCha20 | 3.780 | 19.098 | 0.593 | 3% |
-| Q15 FIR | 60.748 | 49.932 | 1.691 | 2% |
-| Q15 FFT | 109.297 | 602.798 | 8.623 | 1% |
-| INT8 GEMM tile | 20.987 | 46.131 | 1.786 | 3% |
+| CRC-32 | 0.0036 | 0.219..0.249 | 0.280 | 126.897..167.706 |
+| ChaCha20 quarter round | 0.0003 | 0.016..0.019 | 0.026 | 0.880..1.163 |
+| ChaCha20 | 0.0041 | 0.081..0.092 | 12.480 | 20.240..26.749 |
+| Q15 FIR | 0.0118 | 0.023..0.026 | 23.851 | 92.929..122.814 |
+| Q15 FFT | 0.0600 | 2.372..2.705 | 132.119 | 129.933..171.719 |
+| INT8 GEMM tile | 0.0123 | 0.109..0.124 | 15.333 | 11.000..14.538 |
 
-A boundary word costs (a lower bound: no FIFO storage, clocking or control) 4.97 fJ inward and 4.75 fJ outward (estimate: 4 CMOS inverter operations per bit, #88's CMOS FO1 α = ¼ baseline, plus a driver buffer inward).
+## Tank-load trace
+
+Per cycle, each operation's SE spread over its latency ticks on phases 0–7, the held bits one stage per phase, whole stages × the #18 bank model's carrying stage; a cycle's data load is its highest phase, the ballast `Ballast::plan(Some(BALLAST), …)` (`tank_trace.rs`; `recant-engine-report --tank-trace KERNEL OUT.tsv` writes the per-cycle TSV). C_REF = 20 pF (`recant_spice::bank::C_REF`).
+
+| Kernel | Mode | Cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Peak / C_REF |
+|---|---|---|---|---|---|---|
+| CRC-32 | Clocked | 2884 | 36.26 | 36.26 | 0 | 1.813 |
+| CRC-32 | Gated | 2884 | 2.12 | 2.03 | 7 | 0.106 |
+| ChaCha20 quarter round | Clocked | 20 | 36.26 | 36.26 | 0 | 1.813 |
+| ChaCha20 quarter round | Gated | 20 | 1.80 | 1.78 | 6 | 0.090 |
+| ChaCha20 | Clocked | 460 | 36.26 | 36.26 | 0 | 1.813 |
+| ChaCha20 | Gated | 460 | 4.58 | 4.30 | 10 | 0.229 |
+| Q15 FIR | Clocked | 2112 | 36.26 | 36.26 | 0 | 1.813 |
+| Q15 FIR | Gated | 2112 | 4.23 | 4.04 | 10 | 0.212 |
+| Q15 FFT | Clocked | 2953 | 36.26 | 36.26 | 0 | 1.813 |
+| Q15 FFT | Gated | 2953 | 17.45 | 14.75 | 12 | 0.872 |
+| INT8 GEMM tile | Clocked | 250 | 36.26 | 36.26 | 0 | 1.813 |
+| INT8 GEMM tile | Gated | 250 | 20.84 | 18.60 | 12 | 1.042 |
+
+The carrying stage `Stage::of_data().c` = 1.036 fF (the bank model's wire and gate load). The C_eq the #20 decks' delivered energy implies at stage2-10MHz (0.7 V), 2·delivered/V², not reconciled with it: 11.90..15.02 fF per SE (prefix slice), 2.60 fF per held-bit stage (`rf` row over its 8 stages).
 
 ## Parked configuration storage (ESTIMATES: recant-sim's park model, ASAP7 preset)
 

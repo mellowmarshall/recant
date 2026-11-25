@@ -80,13 +80,14 @@ else
   cargo run --quiet --locked -p recant-baseline --bin recant-link-script -- crates/recant-baseline/firmware/link.x "$@" || status=1
   cargo run --quiet --locked -p recant-syntax --bin recant-grammar -- spec/lang/grammar.ebnf crates/recant-syntax/src/grammar.rs "$@" || status=1
   cargo run --quiet --locked -p recant-syntax --bin recant-codes -- spec/lang/DIAGNOSTICS.md "$@" || status=1
-  cargo run --quiet --locked -p recant-engine --bin recant-engine-report -- spec/engine/MODEL.md "$@" || status=1
   # recant-spice is compiled at opt-level=2 in [profile.dev.package.recant-spice],
   # so dev recant-bank finishes in ~7 s without building a separate release tree.
   # recant-bank reads the frozen traces of
   # crates/recant-spice/tests/data/bank_traces.tsv (#798), not the live suite.
   cargo run --quiet --locked -p recant-cli --bin recant-bank -- --tsv crates/recant-energy/model/bank_eta.tsv "$@" || status=1
   cargo run --quiet --locked -p recant-energy --bin recant-calibrate -- crates/recant-energy "$@" || status=1
+  # recant-engine-report prices with bank_eta.tsv and the stage-2 composition: after both.
+  cargo run --quiet --locked -p recant-engine --bin recant-engine-report -- spec/engine/MODEL.md "$@" || status=1
   cargo run --quiet --locked -p recant-layout --bin recant-pex-r -- crates/recant-layout/tests/data/pex_r_sram.tsv crates/recant-layout/rules/asap7_r.rules "$@" || status=1
   cargo run --quiet --locked -p recant-cli --bin recant-energy-lock -- energy.lock "$@" || status=1
   cargo run --quiet --locked -p recant-smt --bin recant-certs-lock -- certs.lock "$@" || status=1

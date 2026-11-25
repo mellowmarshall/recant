@@ -19,6 +19,14 @@ use crate::op::Class;
 /// definition of the measured cells.
 pub const TICKS_PER_CYCLE: u64 = recant_spice::clocks::TICKS as u64;
 
+/// Supply of the #88 S2LAL cell measurements (LVT, report on #15, PR
+/// #121), volts: the parked-configuration retention estimate's cycle.
+pub const VDD_V: f64 = 0.7;
+
+/// Ramp time of the #88 cell measurements, seconds: with [`VDD_V`] the
+/// cycle the parked-configuration retention estimate counts in.
+pub const RAMP_S: f64 = 1000e-12;
+
 /// Ticks a word needs to cross one mesh link to a neighbour's input
 /// latch: one buffer level on a short wire. ESTIMATE.
 pub const HOP_TICKS: u64 = 1;

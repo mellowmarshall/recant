@@ -45,6 +45,7 @@ fn crc32_matches_baseline_a() {
     let used = run
         .engine
         .counters()
+        .forward
         .busy
         .iter()
         .filter(|&&b| b > 0)

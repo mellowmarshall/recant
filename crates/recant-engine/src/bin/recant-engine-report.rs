@@ -1,18 +1,46 @@
 //! `recant-engine-report OUT.md [--check]`
+//! `recant-engine-report --tank-trace KERNEL OUT.tsv`
 //!
 //! Runs the report's kernel instances on the engine model, checks each
 //! against its golden function, and writes spec/engine/MODEL.md. With
 //! `--check` it writes nothing and fails if OUT.md differs from what it
-//! would write.
+//! would write. With `--tank-trace` it writes the Gated per-cycle tank
+//! load of kernel KERNEL (`crc32`, `chacha20-qr`, `chacha20`, `fir`,
+//! `fft`, `gemm`) as TSV (`recant_engine::tank_trace`).
 
 use std::process::ExitCode;
 
+use recant_engine::ledger::Mode;
+
+fn tank_trace(kernel: &str, out: &str) -> Result<(), String> {
+    let cases = recant_engine::cases::all().map_err(|e| format!("{e:?}"))?;
+    let c = cases
+        .iter()
+        .find(|c| c.key == kernel)
+        .ok_or(format!("no kernel {kernel}"))?;
+    let t = recant_engine::tank_trace::rows(c.run.engine.array().config(), Mode::Gated)?;
+    std::fs::write(out, t.tsv()).map_err(|e| format!("{out}: {e}"))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, kernel, out] = &args[..]
+        && flag == "--tank-trace"
+    {
+        return match tank_trace(kernel, out) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("recant-engine-report: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let check = args.iter().any(|a| a == "--check");
     let files: Vec<&String> = args.iter().filter(|a| *a != "--check").collect();
     let [out] = files[..] else {
-        eprintln!("usage: recant-engine-report OUT.md [--check]");
+        eprintln!(
+            "usage: recant-engine-report OUT.md [--check] | recant-engine-report --tank-trace KERNEL OUT.tsv"
+        );
         return ExitCode::from(2);
     };
     let text = match recant_engine::report::render() {

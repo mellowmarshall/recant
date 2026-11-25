@@ -106,6 +106,7 @@ pub mod bank_slow;
 pub mod bank_slow_block;
 pub mod bank_slow_block_logic;
 pub mod bank_slow_block_seg;
+pub mod bank_slow_block_uic;
 pub mod bank_slow_cost;
 pub mod bank_slow_run;
 pub mod bank_slow_segment;

@@ -44,6 +44,12 @@
 //! branches, gates and start are in the deck (so in the key), its `blm` and
 //! `bls` nodes in the state, and each cycle's ballast meters in the stored
 //! segment's `b` lines.
+//!
+//! **Complete-OP `uic` restarts** (issue #803, [`Ctx::uic_restart`],
+//! [`crate::bank_slow_block_uic`]): opt-in on restart segments (`state` is
+//! `Some`); captures the exact `t = 0` operating point across all voltage nodes
+//! and runs `tran <UIC_TSTEP> ... uic` under the store-key tag `uic-op v1` so
+//! Sparse 1.3 keeps the sparse pivot order while segment 0 stays untouched.
 
 use crate::bank::{Cx, Design, ORDER};
 use crate::bank_ballast::FinBallast;
@@ -54,13 +60,14 @@ use crate::bank_cosim_deck as deck;
 use crate::bank_cosim_jobs::Ctx;
 use crate::bank_slow::{ROTATIONS, STROBES, strobe};
 use crate::bank_slow_block_logic as sbl;
+use crate::bank_slow_block_uic as uic;
 use crate::bank_slow_run::{Cycle, strobe_time};
 use crate::clocks::Timing;
 use crate::lal2_chain::Chain;
 use crate::lal2_chain_jobs::fingerprint;
 use crate::lal2_chain_logic::{Logic, check_logic};
 use crate::lal2_prefix as px;
-use crate::s2lal_tran::{Run, col, steered_threads};
+use crate::s2lal_tran::{Run, col, steered_threads, steered_uic};
 use crate::vdd_flavor::Cond;
 use std::path::Path;
 
@@ -254,6 +261,8 @@ pub struct KeySpec<'a> {
     pub bench: u64,
     /// The model text (card and binary, [`crate::bank_card_key::model_text`]).
     pub model: &'a str,
+    /// Complete-OP `.ic` + `tran ... uic` restart mode (issue #803).
+    pub uic: bool,
 }
 
 /// The store key of a segment (module notes); none at a non-finite
@@ -279,7 +288,7 @@ pub fn key_with(k: &KeySpec, logic: bool) -> Result<String, String> {
     let angles: String = (0..ROTATIONS)
         .flat_map(|n| (0..STROBES).map(move |j| format!("{:.12e},", strobe(n, j))))
         .collect();
-    let text = format!(
+    let mut text = format!(
         "{}* steps {} tmax {:e}\n* ramp {:e} flat {:e} vdd {:e}\n* first {}\n* corner {} temp {:e}\n* bench {:016x}\n* model {:016x}\n* extract seg {} strobes {} rot {} shift +1T {} angles {:016x}\n",
         k.deck,
         k.steps,
@@ -298,6 +307,13 @@ pub fn key_with(k: &KeySpec, logic: bool) -> Result<String, String> {
         if logic { "cosim v2 logic" } else { "cosim v1" },
         fingerprint(&angles)
     );
+    if k.uic {
+        text.push_str(&format!(
+            "* restart {} tstep {:e}\n",
+            uic::KEY_TAG,
+            uic::UIC_TSTEP
+        ));
+    }
     let label = format!("{:?}", k.pattern).replace([' ', '(', ')'], "_");
     Ok(format!(
         "{VERSION}-slowblk-{label}-{:016x}",
@@ -440,6 +456,7 @@ pub(crate) fn segment(
         }
         Some(_) => return Err("the state is not this deck's".into()),
     };
+    let use_uic = uic::active(cx.uic_restart, state.is_some());
     let steps = cx.cosim_steps.unwrap_or(bc::STEPS);
     let tmax = cosim_tmax(t.cycle(), cx.tmax(t), cx.cosim_steps);
     let bench = crate::bank_card_key::bench_fingerprint(&b.setup, b.tg.shift);
@@ -453,6 +470,7 @@ pub(crate) fn segment(
         cond: cx.cond,
         bench,
         model,
+        uic: use_uic,
     };
     let path = dir.join(format!("{}.txt", key_with(&spec, cx.check_logic)?));
     let shape = (rails.len(), SEGMENT);
@@ -516,7 +534,20 @@ pub(crate) fn segment(
     let steer = prints(&names);
     let threads = cx.threads.max(1);
     let (mut tab, out) = crate::ngspice::sized(est, || {
-        steered_threads(b.tools(), &r, threads, &text, ("", &steer), &cols)
+        if use_uic {
+            let given = uic::given_state(state.expect("uic requires state"), rails, bal.is_some());
+            let (full, _) = uic::complete_deck(b.tools(), &r, threads, &text, &given)?;
+            steered_uic(
+                b.tools(),
+                &r,
+                (threads, uic::UIC_TSTEP),
+                &full,
+                ("", &steer),
+                &cols,
+            )
+        } else {
+            steered_threads(b.tools(), &r, threads, &text, ("", &steer), &cols)
+        }
     })?;
     let wall = clock.elapsed().as_secs_f64();
     let (start, end) = read_prints(&out, &names)?;

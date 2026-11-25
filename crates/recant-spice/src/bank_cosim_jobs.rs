@@ -196,6 +196,9 @@ pub struct Ctx {
     /// Check the block's logic in every slow-loop segment (issue #754,
     /// [`crate::bank_slow_block_seg`]; `false` keeps the stored keys).
     pub check_logic: bool,
+    /// Restart slow-loop segments with complete-OP `.ic` + `tran ... uic`
+    /// (issue #803; `false` keeps the stored non-`uic` keys).
+    pub uic_restart: bool,
 }
 
 impl Ctx {
@@ -233,6 +236,7 @@ impl Ctx {
             symtree: false,
             block_waves: BLOCK_WAVES,
             check_logic: false,
+            uic_restart: false,
         })
     }
 

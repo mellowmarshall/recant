@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 recant-energy = { path = "../recant-energy" }
+recant-mir = { path = "../recant-mir" }
 recant-sim = { path = "../recant-sim" }
 recant-spice = { path = "../recant-spice" }
 recant-workloads = { path = "../recant-workloads" }
@@ -16,6 +17,8 @@ recant-workloads = { path = "../recant-workloads" }
 [dev-dependencies]
 recant-baseline = { path = "../recant-baseline" }
 recant-emu = { path = "../recant-emu" }
+recant-lift = { path = "../recant-lift" }
+recant-syntax = { path = "../recant-syntax" }
 
 [lints]
 workspace = true

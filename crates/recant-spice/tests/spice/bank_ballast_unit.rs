@@ -311,6 +311,7 @@ fn the_deck_holds_every_switched_branch_and_reduced_rests() {
             cond: Cond::TYPICAL,
             bench: 7,
             model: &card,
+            uic: false,
         })
         .unwrap()
     };

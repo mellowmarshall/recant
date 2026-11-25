@@ -200,6 +200,7 @@ fn the_store_key_tells_a_trapped_deck_from_a_plain_one() {
             cond: Cond::TYPICAL,
             bench: 0x720,
             model: &card,
+            uic: false,
         })
         .unwrap()
     };

@@ -231,6 +231,7 @@ fn gate2_precheck() {
             cond: cx.cond,
             bench,
             model: &model,
+            uic: false,
         };
         (
             seg::key_with(&spec, true).unwrap(),

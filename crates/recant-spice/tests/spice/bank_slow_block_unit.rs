@@ -235,6 +235,7 @@ fn the_logic_check_has_its_own_store_key() {
         cond: Cond::TYPICAL,
         bench: 0x1234,
         model: &card,
+        uic: false,
     };
     let v1 = seg::key(&spec).unwrap();
     assert_eq!(seg::key_with(&spec, false).unwrap(), v1);
@@ -258,6 +259,7 @@ fn the_store_key_holds_every_setting_of_the_run() {
         cond: Cond::TYPICAL,
         bench: 0x1234,
         model: &card,
+        uic: false,
     };
     let k0 = seg::key(&base).unwrap();
     assert_eq!(seg::key(&base).unwrap(), k0);

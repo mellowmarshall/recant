@@ -149,20 +149,60 @@ pub fn steered_threads(
     steer: (&str, &str),
     vectors: &[String],
 ) -> Result<(Table, String), String> {
-    match steered_once(tools, r, (threads, r.tmax), body, steer, vectors) {
+    steered_mode(tools, r, (threads, None), body, steer, vectors)
+}
+
+/// [`steered_threads`] running `tran <tstep> <tstop> 0 <tmax> uic` (issue
+/// #803: skips the transient DC operating point when the deck carries a
+/// complete `.ic`). Rejects non-finite, non-positive, or `> r.tmax` `tstep`.
+pub fn steered_uic(
+    tools: &Tools,
+    r: &Run,
+    (threads, tstep): (usize, f64),
+    body: &str,
+    steer: (&str, &str),
+    vectors: &[String],
+) -> Result<(Table, String), String> {
+    if !tstep.is_finite() || tstep <= 0.0 || tstep > r.tmax {
+        return Err(format!(
+            "invalid uic tstep {tstep:e} (must be finite, > 0, and <= tmax {:e})",
+            r.tmax
+        ));
+    }
+    steered_mode(tools, r, (threads, Some(tstep)), body, steer, vectors)
+}
+
+/// Shared retry wrapper for [`steered_threads`] and [`steered_uic`].
+fn steered_mode(
+    tools: &Tools,
+    r: &Run,
+    (threads, uic_tstep): (usize, Option<f64>),
+    body: &str,
+    steer: (&str, &str),
+    vectors: &[String],
+) -> Result<(Table, String), String> {
+    match steered_once(tools, r, (threads, r.tmax, uic_tstep), body, steer, vectors) {
         Err(e) if e.contains("Timestep too small") => {
-            steered_once(tools, r, (threads, 0.5 * r.tmax), body, steer, vectors)
-                .map_err(|e2| format!("{e2}\n(after a first failure: {e})"))
+            let half = 0.5 * r.tmax;
+            steered_once(
+                tools,
+                r,
+                (threads, half, uic_tstep.map(|s| s.min(half))),
+                body,
+                steer,
+                vectors,
+            )
+            .map_err(|e2| format!("{e2}\n(after a first failure: {e})"))
         }
         out => out,
     }
 }
 
-/// One run of [`steered_threads`] with `(threads, tmax)`.
+/// One run of [`steered_mode`] with `(threads, tmax, uic_tstep)`.
 fn steered_once(
     tools: &Tools,
     r: &Run,
-    (threads, tmax): (usize, f64),
+    (threads, tmax, uic_tstep): (usize, f64, Option<f64>),
     body: &str,
     steer: (&str, &str),
     vectors: &[String],
@@ -173,7 +213,15 @@ fn steered_once(
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    let deck = deck_threads(tools, r, (threads, tmax), body, steer, &path, vectors);
+    let deck = deck_threads(
+        tools,
+        r,
+        (threads, tmax, uic_tstep),
+        body,
+        steer,
+        &path,
+        vectors,
+    );
     let out = ngspice::run(&tools.ngspice, &tools.lib_dir, &deck).map_err(|e| e.to_string());
     let text = std::fs::read_to_string(&path);
     let _ = std::fs::remove_file(&path);
@@ -204,7 +252,7 @@ fn deck(
     deck_threads(
         tools,
         r,
-        (NGSPICE_THREADS, tmax),
+        (NGSPICE_THREADS, tmax, None),
         body,
         steer,
         wave,
@@ -212,10 +260,18 @@ fn deck(
     )
 }
 
+/// The `tran` command line of a transient deck (non-`uic` stays byte-identical).
+pub(crate) fn tran_line(tstop: f64, tmax: f64, uic_tstep: Option<f64>) -> String {
+    match uic_tstep {
+        None => format!("tran {tmax:e} {tstop:e} 0 {tmax:e}"),
+        Some(tstep) => format!("tran {tstep:e} {tstop:e} 0 {tmax:e} uic"),
+    }
+}
+
 fn deck_threads(
     tools: &Tools,
     r: &Run,
-    (threads, tmax): (usize, f64),
+    (threads, tmax, uic_tstep): (usize, f64, Option<f64>),
     body: &str,
     steer: (&str, &str),
     wave: &std::path::Path,
@@ -228,10 +284,10 @@ fn deck_threads(
             tools,
             &format!(
                 "set num_threads={threads}\nreset\nset wr_singlescale\nset wr_vecnames\n\
-option numdgt=12\n{}{}tran {tmax:e} {:e} 0 {tmax:e}\n{}wrdata {} {}\n",
+option numdgt=12\n{}{}{}\n{}wrdata {} {}\n",
                 save(r, vectors),
                 steer.0,
-                r.tstop,
+                tran_line(r.tstop, tmax, uic_tstep),
                 steer.1,
                 wave.display(),
                 vectors.join(" ")
@@ -387,6 +443,52 @@ wrdata w.txt v(a)\n.endc\n.end\n"
                 seen.iter().filter(|&&w| w == name.as_str()).count(),
                 1,
                 "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn uic_deck_emits_tstep_and_uic_without_changing_default() {
+        let tools = Tools {
+            ngspice: "ngspice".into(),
+            lib_dir: "lib".into(),
+            osdi: "b.osdi".into(),
+            models: "m.lib".into(),
+        };
+        let r = Run {
+            title: "t",
+            temp: 25.0,
+            vdd: 0.7,
+            tstop: 1.6e-6,
+            tmax: 1.220703125e-11,
+            saved: None,
+        };
+        let v = ["v(a)".to_string()];
+        let d_base = deck_threads(
+            &tools,
+            &r,
+            (4, r.tmax, None),
+            "R1 a 0 1\n",
+            ("", ""),
+            "w.txt".as_ref(),
+            &v,
+        );
+        let d_uic = deck_threads(
+            &tools,
+            &r,
+            (4, r.tmax, Some(1e-15)),
+            "R1 a 0 1\n",
+            ("", ""),
+            "w.txt".as_ref(),
+            &v,
+        );
+        assert!(d_base.contains("tran 1.220703125e-11 1.6e-6 0 1.220703125e-11\n"));
+        assert!(!d_base.contains(" uic\n"));
+        assert!(d_uic.contains("tran 1e-15 1.6e-6 0 1.220703125e-11 uic\n"));
+        for bad in [0.0, -1e-15, f64::NAN, f64::INFINITY, r.tmax * 2.0] {
+            assert!(
+                steered_uic(&tools, &r, (4, bad), "R1 a 0 1\n", ("", ""), &v).is_err(),
+                "should reject tstep {bad:e}"
             );
         }
     }

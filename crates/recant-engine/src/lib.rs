@@ -19,6 +19,7 @@
 pub mod alu;
 pub mod array;
 pub mod cases;
+pub mod cases_baseline;
 pub mod cells;
 pub mod config;
 pub mod controller;

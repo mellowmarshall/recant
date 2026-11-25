@@ -1,10 +1,16 @@
 //! The Q15 FIR filter (`recant_workloads::fir::filter`) as a systolic chain
 //! of tap PEs along a snake through the mesh, followed by one output PE.
 //!
-//! Tap PE k holds h[k] as a constant. Samples move one PE every two
-//! iterations (two latches per PE, XA then XB) and partial sums one PE per
-//! iteration, so partial sum n meets x[n − k] at PE k: `MAC acc, h, xa`
-//! (in slot 4 + k: the tap PEs multiply in turn, not all at once).
+//! Each tap PE holds m consecutive taps as constants: m = 1 up to 15 taps,
+//! m = 2 from 16 to 30 taps (the 4 × 4 snake has 16 PEs, one of them the
+//! output PE), so ⌈K/m⌉ tap PEs. Tap PE p keeps m + 1 sample latches
+//! X0..Xm (newest first) and moves its oldest sample on every iteration:
+//! samples move one PE every m + 1 iterations and partial sums one PE per
+//! iteration, so partial sum n meets x[n − mp − j] in latch Xj of PE p and
+//! multiplies it by h[mp + j] (`MAC acc, h, x`). The multiplies of all tap
+//! PEs are staggered, one tap PE per slot (in slot 3 + m + p, then
+//! 3 + m + P + p for the second tap with P tap PEs). With an odd K the last tap PE has
+//! one tap and runs one `MAC` (no zero tap).
 //! The partial sum is a 32-bit word, exact when Σ|h| < 2¹⁶ (|acc| <
 //! 2³¹ − 2¹⁵); the mapping refuses other tap sets (a widening accumulator
 //! is an open design point). The output PE rounds and saturates as
@@ -15,10 +21,11 @@
 //! and uncomputes (Bennett), then sends y and returns the sample and the
 //! partial sum across the boundary, so no garbage stays in the array.
 //! The link latches of the chain start full with a zero partial sum (the
-//! filter at rest), so the first K outputs are those of samples before the
-//! first: zero. The controller streams 2·K zero samples after the data, so
-//! the last sample leaves the chain before the run ends and the array ends
-//! as it started (every sample and partial sum has crossed back).
+//! filter at rest), so the first P outputs are those of samples before the
+//! first: zero. The controller streams (m + 1)·P zero samples after the
+//! data, so the last sample leaves the chain before the run ends and the
+//! array ends as it started (every sample and partial sum has crossed
+//! back).
 
 use super::{KernelError, Plan, Run, word16};
 use crate::config::{Config, SegmentBuilder, Topology};
@@ -26,9 +33,12 @@ use crate::op::{Dir, Op, Reg};
 use crate::sched::{bennett, pad};
 
 const ACC: Reg = Reg::r(1);
-const XA: Reg = Reg::r(2);
-const XB: Reg = Reg::r(3);
-const H: Reg = Reg::r(4);
+/// The sample latches X0..X2, newest first.
+const X: [Reg; 3] = [Reg::r(2), Reg::r(3), Reg::r(5)];
+/// The tap constants of a tap PE, by latch.
+const H: [Reg; 2] = [Reg::r(4), Reg::r(6)];
+/// Most taps the 4 × 4 snake maps (two per PE).
+pub const MAX_TAPS: usize = 30;
 
 /// The PEs of the chain in order (a snake: row 0 west to east, row 1 east
 /// to west, ...), each with the direction to the next.
@@ -78,19 +88,29 @@ pub fn round_sat_ops() -> Vec<Op> {
     )
 }
 
-/// Map the filter of `taps` over `x` from rest.
+/// Taps per tap PE for `k` taps.
+pub fn taps_per_pe(k: usize) -> usize {
+    if k <= 15 { 1 } else { 2 }
+}
+
+/// Tap PEs for `k` taps: ⌈k/m⌉.
+pub fn tap_pes(k: usize) -> usize {
+    k.div_ceil(taps_per_pe(k))
+}
+
+/// Map the filter of `taps` (1 to [`MAX_TAPS`]) over `x` from rest.
 pub fn plan(taps: &[i16], x: &[i16]) -> Result<Plan, KernelError> {
     let topo = Topology::DEFAULT;
     let chain = snake(topo);
     let k = taps.len();
     let gain: u32 = taps.iter().map(|h| u32::from(h.unsigned_abs())).sum();
-    if k == 0 || k >= chain.len() || gain >= 1 << 16 {
+    if k == 0 || k > MAX_TAPS || gain >= 1 << 16 {
         return Err(KernelError::Map(format!(
-            "need 1..{} taps with Σ|h| < 2^16",
-            chain.len()
+            "need 1..={MAX_TAPS} taps with Σ|h| < 2^16"
         )));
     }
-    let (out_pe, _) = chain[k];
+    let (m, p_n) = (taps_per_pe(k), tap_pes(k));
+    let (out_pe, _) = chain[p_n];
     let Some((out_dir, _)) = topo.first_port(out_pe) else {
         return Err(KernelError::Map(format!(
             "{k} taps put the output PE inside the array"
@@ -98,44 +118,61 @@ pub fn plan(taps: &[i16], x: &[i16]) -> Result<Plan, KernelError> {
     };
     let mut cfg = Config::new(topo);
     let mut seg = SegmentBuilder::new(topo.pes());
-    for (i, &h) in taps.iter().enumerate() {
-        let (pe, to) = chain[i];
-        let from = if i == 0 {
+    // the first multiply slot: after the sample has arrived in slot 2 + m
+    let mac0 = 3 + m;
+    for (p, hs) in taps.chunks(m).enumerate() {
+        let (pe, to) = chain[p];
+        let from = if p == 0 {
             Dir::W
         } else {
-            chain[i - 1].1.opposite()
+            chain[p - 1].1.opposite()
         };
-        if i > 0 {
+        if p > 0 {
             seg.place(pe, 0, Op::Recv { d: ACC, dir: from });
         }
-        seg.place_all(
-            pe,
-            1,
-            &[Op::Send { dir: to, s: XB }, Op::Swap { a: XA, b: XB }],
-        );
-        seg.place(pe, 3, Op::Recv { d: XA, dir: from });
+        // send the oldest sample, shift the others one latch older
+        seg.place(pe, 1, Op::Send { dir: to, s: X[m] });
+        for j in (0..m).rev() {
+            seg.place(
+                pe,
+                2 + m - 1 - j,
+                Op::Swap {
+                    a: X[j + 1],
+                    b: X[j],
+                },
+            );
+        }
+        seg.place(pe, 2 + m, Op::Recv { d: X[0], dir: from });
         // staggered: one tap PE multiplies per slot, which flattens the
-        // clock load (spec/engine/README.md, "Tank partitioning")
+        // clock load (spec/engine/README.md, "Tank partitioning"); the
+        // older latches first, X0 last (it arrives last)
+        for (j, &h) in hs.iter().enumerate() {
+            let round = m - 1 - j;
+            seg.place(
+                pe,
+                mac0 + round * p_n + p,
+                Op::Mac {
+                    d: ACC,
+                    a: H[j],
+                    b: X[j],
+                },
+            );
+            cfg.consts.push((pe, H[j], word16(h)));
+        }
         seg.place(
             pe,
-            4 + i,
-            Op::Mac {
-                d: ACC,
-                a: H,
-                b: XA,
-            },
+            mac0 + 3 + (m - 1) * p_n + p,
+            Op::Send { dir: to, s: ACC },
         );
-        seg.place(pe, 7 + i, Op::Send { dir: to, s: ACC });
-        cfg.consts.push((pe, H, word16(h)));
         cfg.tokens.push((pe, to, 0));
     }
-    let from = chain[k - 1].1.opposite();
+    let from = chain[p_n - 1].1.opposite();
     let mut ops = vec![Op::Recv { d: ACC, dir: from }, Op::Nop, Op::Nop];
     ops.extend([
-        Op::Recv { d: XA, dir: from },
+        Op::Recv { d: X[0], dir: from },
         Op::Send {
             dir: out_dir,
-            s: XA,
+            s: X[0],
         },
     ]);
     ops.extend(round_sat_ops());
@@ -150,17 +187,19 @@ pub fn plan(taps: &[i16], x: &[i16]) -> Result<Plan, KernelError> {
         },
     ]);
     seg.place_all(out_pe, 0, &pad(&ops));
-    seg.pad_to(8);
+    // the last tap PE's partial sum leaves in slot mac0 + 2 + m·P
+    seg.pad_to(mac0 + 3 + m * p_n);
     for (r, v) in [(7, 32768), (8, 98303)] {
         cfg.live.push((out_pe, Reg::r(r), v));
     }
     for (r, v) in [(10, 0x8000_4000), (11, 32768), (12, 98303), (13, 65536)] {
         cfg.consts.push((out_pe, Reg::r(r), v));
     }
-    cfg.segments.push(seg.finish((x.len() + 2 * k) as u32));
+    let tail = (m + 1) * p_n;
+    cfg.segments.push(seg.finish((x.len() + tail) as u32));
     let in_port = topo.port(chain[0].0, Dir::W).expect("west edge");
     let mut samples: Vec<u32> = x.iter().map(|&v| word16(v)).collect();
-    samples.resize(x.len() + 2 * k, 0);
+    samples.resize(x.len() + tail, 0);
     Ok(Plan {
         config: cfg,
         inputs: vec![(in_port, samples)],
@@ -170,10 +209,11 @@ pub fn plan(taps: &[i16], x: &[i16]) -> Result<Plan, KernelError> {
 /// y[0..n] of a finished run of `k` taps over `n` samples.
 pub fn outputs(run: &Run, k: usize, n: usize) -> Vec<i16> {
     let topo = Topology::DEFAULT;
-    let (out_pe, _) = snake(topo)[k];
+    let p_n = tap_pes(k);
+    let (out_pe, _) = snake(topo)[p_n];
     let (_, port) = topo.first_port(out_pe).expect("output port");
     let words = run.engine.output(port);
-    (k..k + n)
+    (p_n..p_n + n)
         .map(|it| words[3 * it + 1] as i32 as i16)
         .collect()
 }

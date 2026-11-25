@@ -6,36 +6,49 @@
 //! backward run stops at the first cycle that needs a drained word.
 
 use recant_engine::array::FaultKind;
-use recant_engine::cases::{self, Case};
-use recant_engine::kernels::crc32;
+use recant_engine::cases::{self, Lcg};
+use recant_engine::cases_baseline::{CHACHA20_KEY, CHACHA20_NONCE};
+use recant_engine::kernels::{Run, chacha, crc32, fir};
 
-fn restore(case: &mut Case) {
-    let e = &mut case.run.engine;
+fn restore(name: &str, run: &mut Run) {
+    let e = &mut run.engine;
     let cycles = e.counters().cycles;
     let outputs = e.state().outputs.clone();
     assert!(
         outputs.iter().any(|o| !o.is_empty()),
-        "{}: produced output",
-        case.name
+        "{name}: produced output"
     );
     let ran = e
         .run(cycles, true)
-        .unwrap_or_else(|f| panic!("{}: backward fault {f:?}", case.name));
+        .unwrap_or_else(|f| panic!("{name}: backward fault {f:?}"));
     assert_eq!(ran, cycles);
-    assert_eq!(
-        e.state(),
-        &case.run.initial,
-        "{}: initial state restored",
-        case.name
-    );
+    assert_eq!(e.state(), &run.initial, "{name}: initial state restored");
     assert_eq!(e.counters().backward_cycles, cycles);
 }
 
 #[test]
 fn every_kernel_runs_back_to_its_initial_state() {
     for mut c in cases::all().expect("cases run") {
-        restore(&mut c);
+        restore(c.name, &mut c.run);
     }
+}
+
+#[test]
+fn the_new_mappings_run_back_to_their_initial_state() {
+    let mut g = Lcg(35);
+    let data: Vec<Vec<u8>> = [0, 7, 3].iter().map(|&n| g.bytes(n)).collect();
+    let streams: Vec<&[u8]> = data.iter().map(Vec::as_slice).collect();
+    let (_, mut run) = crc32::run(&streams).expect("runs");
+    restore("CRC-32 0, 7, 3 bytes", &mut run);
+    for k in [16, 21, 30] {
+        let taps: Vec<i16> = (0..k).map(|_| g.next_i16() >> 4).collect();
+        let x: Vec<i16> = (0..20).map(|_| g.next_i16()).collect();
+        let (_, mut run) = fir::run(&taps, &x).expect("runs");
+        restore(&format!("FIR {k} taps"), &mut run);
+    }
+    let text = g.bytes(65);
+    let (_, mut run) = chacha::encrypt(&CHACHA20_KEY, 1, &CHACHA20_NONCE, &text).expect("runs");
+    restore("ChaCha20 65 bytes", &mut run);
 }
 
 #[test]
@@ -70,31 +83,22 @@ fn a_drained_output_is_a_horizon() {
 
 #[test]
 fn streaming_kernels_leave_no_words_in_the_array() {
+    let mut checked = 0;
     for c in cases::all().expect("cases run") {
-        let (end, start) = (c.run.engine.state(), &c.run.initial);
-        match c.name {
-            "Q15 FIR" | "Q15 FFT" => {
-                assert_eq!(
-                    end.regs, start.regs,
-                    "{}: registers back to the configuration",
-                    c.name
-                );
-                assert_eq!(
-                    end.latches, start.latches,
-                    "{}: latches back to the configuration",
-                    c.name
-                );
-            }
-            "CRC-32" => {
-                for (pe, (e, s)) in end.regs.iter().zip(&start.regs).enumerate() {
-                    for r in 0..e.len() {
-                        // r1 held the CRC, which left through the port
-                        let want = if r == 1 && s[1] != 0 { 0 } else { s[r] };
-                        assert_eq!(e[r], want, "CRC PE {pe} r{r}");
-                    }
-                }
-            }
-            _ => {}
+        if matches!(c.name, "CRC-32" | "Q15 FIR" | "Q15 FFT") {
+            let (end, start) = (c.run.engine.state(), &c.run.initial);
+            assert_eq!(
+                end.regs, start.regs,
+                "{}: registers back to the configuration",
+                c.name
+            );
+            assert_eq!(
+                end.latches, start.latches,
+                "{}: latches back to the configuration",
+                c.name
+            );
+            checked += 1;
         }
     }
+    assert_eq!(checked, 3, "every streaming kernel is in the report");
 }

@@ -139,11 +139,13 @@ after = 123
 }
 
 #[test]
-fn merge_ic_preserves_listed_nodes_roundtrips_and_enforces_fidelity() {
-    let body = "R1 bk0 a0_0 10\nC1 bk0 0 1p\n.ic v(bk0)=0.1\n.nodeset v(a0_0)=0.2\n";
+fn merge_ic_emits_self_consistent_op_and_enforces_fidelity() {
+    let body =
+        "Vbal0 bk0 bs0 0\nR1 bs0 a0_0 10\nC1 bk0 0 1p\n.ic v(bk0)=0.1\n.nodeset v(a0_0)=0.2\n";
     let given = vec![("bk0".to_string(), 0.35), ("egp0".to_string(), 0.0)];
     let op = vec![
         ("bk0".to_string(), 0.35 + 2e-12),
+        ("bs0".to_string(), 0.35 + 2e-12),
         ("a0_0".to_string(), 0.706123),
         ("vdd".to_string(), 0.7),
         ("egp0".to_string(), -1e-14),
@@ -151,10 +153,11 @@ fn merge_ic_preserves_listed_nodes_roundtrips_and_enforces_fidelity() {
     let (merged, drift) = uic::merge_ic(body, &given, &op).unwrap();
     assert!((drift - 2e-12).abs() < 1e-15, "drift {drift:e}");
     assert!(!merged.contains(".nodeset "));
-    // one .ic per node, listed nodes keep exact given values
+    // one .ic per node using exact self-consistent OP values (bk0 == bs0 across 0 V meter)
     for (n, v) in [
-        ("bk0", 0.35_f64),
-        ("egp0", 0.0),
+        ("bk0", 0.35 + 2e-12),
+        ("bs0", 0.35 + 2e-12),
+        ("egp0", -1e-14),
         ("a0_0", 0.706123),
         ("vdd", 0.7),
     ] {
@@ -162,6 +165,8 @@ fn merge_ic_preserves_listed_nodes_roundtrips_and_enforces_fidelity() {
         assert_eq!(merged.matches(&needle).count(), 1, "{needle} in:\n{merged}");
         assert_eq!(merged.matches(&format!("v({n})=")).count(), 1, "{n}");
     }
+    // empty OP capture fails
+    assert!(uic::merge_ic(body, &[], &[]).is_err());
     // missing listed node fails
     assert!(uic::merge_ic(body, &[("missing".to_string(), 0.1)], &op).is_err());
     // OP drift above limit fails
@@ -379,8 +384,16 @@ fn uic_complete_matches_baseline_on_tiny_bsimcmg_deck() {
     body.push_str("Rmid m1 g2 20\n");
     body.push_str(&nmos.instance("n2", "out", "g2", "0", "0"));
     body.push_str(&pmos.instance("p2", "out", "g2", "vdd", "vdd"));
-    body.push_str("Cload out 0 2f\n");
-    let given = vec![("m1".to_string(), 0.50), ("out".to_string(), 0.20)];
+    body.push_str("Vbal out out_m 0\n");
+    body.push_str("Cload out_m 0 2f\n");
+    // Deliberate 1 nV disagreement across ideal 0 V meter `Vbal out out_m 0`:
+    // all-OP `.ic` (#805) resolves both ends to the exact OP voltage (gap <= 1e-14 V),
+    // whereas mixed `given + OP` would keep the 1 nV KVL mismatch in `.ic`.
+    let given = vec![
+        ("m1".to_string(), 0.50),
+        ("out".to_string(), 0.20),
+        ("out_m".to_string(), 0.20 + 1e-9),
+    ];
     let deck_base = seg::restart(&body, &given);
 
     let names = vec!["m1".to_string(), "out".to_string()];
@@ -403,6 +416,21 @@ fn uic_complete_matches_baseline_on_tiny_bsimcmg_deck() {
         ngspice::sized(est, || {
             let base = steered_threads(tools, &r, 1, &deck_base, ("", &steer), &cols)?;
             let (full, drift) = uic::complete_deck(tools, &r, 1, &deck_base, &given)?;
+            // 0 V meter `Vbal out out_m 0` must keep both ends equal in `.ic` (#805)
+            let ic_val = |node: &str| -> f64 {
+                let pfx = format!("v({node})=");
+                full.lines()
+                    .filter_map(|l| l.strip_prefix(".ic "))
+                    .flat_map(str::split_whitespace)
+                    .find_map(|w| w.strip_prefix(&pfx))
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_else(|| panic!("missing {pfx} in:\n{full}"))
+            };
+            let meter_gap = (ic_val("out") - ic_val("out_m")).abs();
+            assert!(
+                meter_gap <= 1e-14,
+                "0 V meter ends diverged in complete .ic: {meter_gap:e} V"
+            );
             let uic_res = steered_uic(tools, &r, (1, UIC_TSTEP), &full, ("", &steer), &cols)?;
             // drop v(vdd)=... from .ic: Ctop to vdd must cause a large startup error
             let mut dropped = false;

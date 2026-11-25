@@ -155,6 +155,9 @@ pub fn steered_threads(
 /// [`steered_threads`] running `tran <tstep> <tstop> 0 <tmax> uic` (issue
 /// #803: skips the transient DC operating point when the deck carries a
 /// complete `.ic`). Rejects non-finite, non-positive, or `> r.tmax` `tstep`.
+/// After `Timestep too small` at the initial timepoint (`t <= tstep`), retries
+/// once with `tstep` widened by `5×` (capped at `r.tmax`, keeping `r.tmax`);
+/// mid-run failures halve `r.tmax` and clamp `tstep` to it (`#805`).
 pub fn steered_uic(
     tools: &Tools,
     r: &Run,
@@ -172,6 +175,56 @@ pub fn steered_uic(
     steered_mode(tools, r, (threads, Some(tstep)), body, steer, vectors)
 }
 
+/// Multiplier applied to `uic_tstep` when a `tran ... uic` run aborts with
+/// `Timestep too small` at the initial timepoint (`t <= tstep`, `#805`).
+const UIC_RETRY_MULT: f64 = 5.0;
+
+/// Whether a `Timestep too small` error from a `uic` run occurred at the
+/// initial timepoint (`initial timepoint` or `time = <t>` with `t <= tstep` on
+/// a `Timestep too small` line).
+fn is_initial_uic_abort(err: &str, tstep: f64) -> bool {
+    for line in err.lines() {
+        if !line.contains("Timestep too small") {
+            continue;
+        }
+        if line.contains("initial timepoint") {
+            return true;
+        }
+        if let Some((_, rest)) = line.split_once("time =") {
+            let tok = rest
+                .trim_start()
+                .split(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == ':')
+                .next()
+                .unwrap_or("");
+            if let Ok(t) = tok.parse::<f64>()
+                && t.is_finite()
+                && t >= 0.0
+                && t <= tstep * 1.001
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Retry `(tmax, uic_tstep)` after a `Timestep too small` failure.
+/// On an initial-timepoint `uic` abort (`t <= tstep`), widen `tstep` by
+/// [`UIC_RETRY_MULT`] (capped at `tmax`) while keeping `tmax` unchanged;
+/// otherwise halve `tmax` and clamp any `uic_tstep` to it.
+fn retry_params(tmax: f64, uic_tstep: Option<f64>, err: &str) -> (f64, Option<f64>) {
+    if let Some(s) = uic_tstep
+        && is_initial_uic_abort(err, s)
+    {
+        let wider = (s * UIC_RETRY_MULT).min(tmax);
+        if wider > s {
+            return (tmax, Some(wider));
+        }
+    }
+    let half = 0.5 * tmax;
+    (half, uic_tstep.map(|s| s.min(half)))
+}
+
 /// Shared retry wrapper for [`steered_threads`] and [`steered_uic`].
 fn steered_mode(
     tools: &Tools,
@@ -183,11 +236,11 @@ fn steered_mode(
 ) -> Result<(Table, String), String> {
     match steered_once(tools, r, (threads, r.tmax, uic_tstep), body, steer, vectors) {
         Err(e) if e.contains("Timestep too small") => {
-            let half = 0.5 * r.tmax;
+            let (retry_tmax, retry_tstep) = retry_params(r.tmax, uic_tstep, &e);
             steered_once(
                 tools,
                 r,
-                (threads, half, uic_tstep.map(|s| s.min(half))),
+                (threads, retry_tmax, retry_tstep),
                 body,
                 steer,
                 vectors,
@@ -491,5 +544,50 @@ wrdata w.txt v(a)\n.endc\n.end\n"
                 "should reject tstep {bad:e}"
             );
         }
+    }
+
+    #[test]
+    fn uic_retry_widens_initial_tstep_and_halves_mid_run_tmax() {
+        let tmax = 1.220703125e-11;
+        let seg2_err = "doAnalyses: TRAN: Timestep too small; time = 1e-16, timestep = 1.52588e-23: trouble with node \"vr4_hn5_1h#branch\"\n";
+        let eq_err = "doAnalyses: TRAN: Timestep too small; time = 1e-14, timestep = 1e-23\n";
+        let init_err = "doAnalyses: TRAN: Timestep too small; initial timepoint: trouble with node \"vhn5_1h#branch\"\n";
+        let mid_err = "doAnalyses: TRAN: Timestep too small; time = 5.3e-7, timestep = 1e-23: trouble with node \"n1\"\n";
+        let neg_err = "doAnalyses: TRAN: Timestep too small; time = -1e-16, timestep = 1e-23\n";
+        let nan_err = "doAnalyses: TRAN: Timestep too small; time = NaN, timestep = 1e-23\n";
+        let noise_err = "note: initial timepoint ok\nbreakpoint set to time = 0\ndoAnalyses: TRAN: Timestep too small; time = 5.3e-7, timestep = 1e-23\n";
+
+        assert!(is_initial_uic_abort(seg2_err, 1e-14));
+        assert!(is_initial_uic_abort(eq_err, 1e-14));
+        assert!(is_initial_uic_abort(init_err, 1e-14));
+        assert!(!is_initial_uic_abort(mid_err, 1e-14));
+        assert!(!is_initial_uic_abort(neg_err, 1e-14));
+        assert!(!is_initial_uic_abort(nan_err, 1e-14));
+        assert!(!is_initial_uic_abort(noise_err, 1e-14));
+
+        // Initial-timepoint uic abort widens tstep 5x while keeping tmax
+        assert_eq!(
+            retry_params(tmax, Some(1e-14), seg2_err),
+            (tmax, Some(5e-14))
+        );
+        assert_eq!(
+            retry_params(tmax, Some(1e-14), init_err),
+            (tmax, Some(5e-14))
+        );
+        // When tstep is already at tmax, fall back to halving tmax
+        assert_eq!(
+            retry_params(tmax, Some(tmax), init_err),
+            (0.5 * tmax, Some(0.5 * tmax))
+        );
+        // Mid-run uic abort and non-uic abort both halve tmax
+        assert_eq!(
+            retry_params(tmax, Some(1e-14), mid_err),
+            (0.5 * tmax, Some(1e-14))
+        );
+        assert_eq!(
+            retry_params(tmax, Some(0.8 * tmax), mid_err),
+            (0.5 * tmax, Some(0.5 * tmax))
+        );
+        assert_eq!(retry_params(tmax, None, seg2_err), (0.5 * tmax, None));
     }
 }

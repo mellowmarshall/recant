@@ -1,0 +1,13 @@
+# The frozen PISA-T class traces of the bank's calibration (issue #798).
+# Each file has one class per line. They were recorded at the commit
+# below with `recant_cli::profile_trace::record` (Engine::Mir, the
+# default fuel, LIFT_BUDGET and DEFAULT_STEPS) on the lifted
+# crates/recant-lift-suite kernel with the arguments given.
+# `recant-bank --tsv` reads only these files; it does not record live.
+# recant-cli's `bank` tests check each row against its file.
+# Columns: kernel, args (comma-separated u32), steps (the lines),
+# sha256 (of the file's bytes), commit, version, file (in this dir).
+kernel	args	steps	sha256	commit	version	file
+suite::arith::gcd	12,18	1304	57240e72c8cfc6a8ff60123232b68949768e7039bfb59550492825ad90203309	483b1ca	v1	bank_trace_gcd.txt
+suite::arith::isqrt	1000000	948	a42ad35a5aaf603e161be9f0207f68894217d99a05194dbc522874905eb23a9a	483b1ca	v1	bank_trace_isqrt.txt
+suite::checksum::crc32c_byte	0,97	356	53912ba9f0b1dc9e6bfdb7ad4981ff010e377a4da206e59083de258d93135fa7	483b1ca	v1	bank_trace_crc32c_byte.txt

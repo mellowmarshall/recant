@@ -115,6 +115,7 @@ pub mod bank_steady;
 pub mod bank_step;
 pub mod bank_target;
 pub mod bank_trace;
+pub mod bank_traces;
 pub mod bank_trap_cap;
 pub mod bank_trap_cap_run;
 pub mod bank_trap_corners;

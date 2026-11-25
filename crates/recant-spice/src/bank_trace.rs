@@ -3,8 +3,9 @@
 //! **The trace.** One PISA-T step per clock cycle, each with the class
 //! `recant profile` gives it (crates/recant-cli/src/profile.rs, Classes),
 //! recorded from the emulator's own run of a real program (the bin
-//! `recant-bank` and the cli test `bank` record it). A run shorter than the
-//! simulation repeats (the kernel in a loop).
+//! `recant-bank` and the cli test `bank` record it; `recant-bank --tsv`
+//! reads the frozen copies of [`crate::bank_traces`]). A run shorter than
+//! the simulation repeats (the kernel in a loop).
 //!
 //! **The mapping.** A Q2LAL stage that carries a value pulses exactly one
 //! of its two output wires per cycle, so its clock load does not depend on

@@ -1437,7 +1437,9 @@ target and one set of flags.
   (`TABLE_BLOCK_RUN` 4,422 → 5,490 PISA-T for 48 bytes, `TABLE_BLOCK`,
   `restated_pins_crc32::BLOCKS`). `bank_eta.tsv` (its 3 traced kernels'
   programs are byte-identical on both targets), the calibration and the
-  `ir32` fixtures do not change. The PR of #543 lists each number.
+  `ir32` fixtures do not change. (Since #798, `bank_eta.tsv` reads the
+  frozen traces of `bank_traces.tsv` in recant-spice, not the live suite.)
+  The PR of #543 lists each number.
 - **The programs of both targets** (`tests/default_target.rs`, no solver,
   each crate compiled at test time). Of the 146 functions that lift on
   both, 106 programs are byte-identical, 11 differ only in names or in
@@ -1803,7 +1805,8 @@ from i == 0 do rem -= 1; U loop skip until rem == 0
   `i -= len`.
 - Only an erased slice loop changes. A slice loop that is not erased
   and every words-only loop (`ops_loops`, `qr_rounds_a`, `gcd`) keep
-  `k`: `energy.lock` and the stored gcd trace do not change.
+  `k`: `energy.lock` and the stored gcd trace do not change (the trace
+  is frozen at 483b1ca since #798: `bank_traces.tsv` in recant-spice).
 - `crc32::checksum` at cap 43: 3,354 → 3,146 PISA-T (control
   422 → 214); R-MIR stays 1,960 (1,782/12 → 1,784/10). `M` against
   `crc32_table` at η 0.9836 goes from 0.97-1.36x to 1.42-2.25x.

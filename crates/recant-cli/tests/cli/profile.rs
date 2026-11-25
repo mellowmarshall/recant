@@ -515,3 +515,45 @@ fn memory_park_and_burn_examples_are_classified_at_both_levels() {
     assert_eq!(p_mem.rmir.outcome, "[12, 0, 0, 5, 6, 7]");
     assert_eq!(p_mem.pisa.outcome, "[12, 0, 0, 5, 6, 7]");
 }
+
+/// Issue #801: register-immediate writes to the spill address register
+/// (`XORI r29`) are ALU ops (`forward`/`uncompute`, or `control` under
+/// condition code), never `Class::Memory`.
+#[test]
+fn xori_spill_address_updates_are_not_classified_as_memory() {
+    let ir = Temp::with("gcd_xori.ll", suite_ir());
+    let file = ir.path().to_str().expect("UTF-8 path");
+    let fuel = recant_syntax::runs::DEFAULT_FUEL;
+    let (p, exit) = profile(
+        file,
+        Some("suite::arith::gcd"),
+        &opts(&[12, 18], fuel, LIFT_BUDGET),
+        false,
+    )
+    .expect("gcd");
+    assert_eq!(exit, Exit::Ok);
+    assert!(p.ancillas.spilled_vars > 0, "gcd must use a spilled layout");
+    assert_eq!(p.pisa.get(Class::Forward), 200);
+    assert_eq!(p.pisa.get(Class::Uncompute), 199);
+    assert_eq!(p.pisa.get(Class::Memory), 412);
+    assert_eq!(p.pisa.get(Class::Control), 493);
+    assert_eq!(p.pisa.get(Class::Burn), 0);
+    assert_eq!(p.pisa.get(Class::Park), 0);
+    let xori = p
+        .pisa
+        .ops
+        .get("XORI")
+        .or_else(|| p.pisa.ops.get("xori"))
+        .expect("gcd executes XORI spill-address updates");
+    assert!(xori.iter().sum::<u64>() > 0);
+    assert_eq!(xori[Class::Memory as usize], 0, "XORI must not be Memory");
+    for (op, counts) in &p.pisa.ops {
+        if counts[Class::Memory as usize] > 0 {
+            let up = op.to_ascii_uppercase();
+            assert!(
+                matches!(up.as_str(), "EXCH" | "MXOR" | "IN_EXCH" | "OUT_COMMIT"),
+                "unexpected memory-class opcode {op}: {counts:?}"
+            );
+        }
+    }
+}

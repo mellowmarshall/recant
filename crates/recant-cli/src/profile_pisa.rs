@@ -8,7 +8,7 @@ use crate::profile::{Class, Level, Stopped};
 use crate::profile_watch::Watch;
 use crate::stages;
 use recant_backend::exec::Outcome as Emu;
-use recant_backend::regs::{self, Layout};
+use recant_backend::regs;
 use recant_backend::{At, Compiled, Target};
 use recant_emu::encoding::decode;
 use recant_emu::isa::{Instr, Reg};
@@ -114,7 +114,7 @@ pub fn linkage(i: Instr) -> bool {
 
 /// The class of `i`; `cond` says it is condition code, `data` is the
 /// class of a data operation here (forward or uncompute).
-fn class(i: Instr, l: Layout, cond: bool, data: Class) -> Class {
+fn class(i: Instr, cond: bool, data: Class) -> Class {
     match i {
         Instr::Burn { .. } => Class::Burn,
         Instr::Park { .. } | Instr::Wake { .. } | Instr::Parkz { .. } | Instr::Wakez { .. } => {
@@ -133,7 +133,6 @@ fn class(i: Instr, l: Layout, cond: bool, data: Class) -> Class {
         | Instr::Swapbr { .. }
         | Instr::Illegal => Class::Control,
         Instr::Swap { .. } | Instr::Cswap { .. } if linkage(i) => Class::Control,
-        _ if l.is_spilled() && written(i) == Some(l.addr()) => Class::Memory,
         _ if linkage(i) || cond => Class::Control,
         _ => data,
     }
@@ -176,7 +175,7 @@ pub fn run(
                 true => Class::Uncompute,
                 false => Class::Forward,
             };
-            let c = class(i, l, p.cond.contains(&pc), data);
+            let c = class(i, p.cond.contains(&pc), data);
             level.add(i.mnemonic(), c);
             w.pisa(pc, c, &stack);
             for r in i.operands() {

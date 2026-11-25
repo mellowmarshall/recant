@@ -180,13 +180,13 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // (43,648 before #795); whole-entry coverage 4/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(
-        md.contains("| pid | `pid::PidQ15::step` | lifted (fixed struct) | 32 samples | 32 | 5664 (2688/2528/416/32/0) | 36640 (12384/12736/11488/32/0) | 0 |"),
+        md.contains("| pid | `pid::PidQ15::step` | lifted (fixed struct) | 32 samples | 32 | 5664 (2688/2528/416/32/0) | 36640 (15136/15424/6048/32/0) | 0 |"),
         "{md}"
     );
     // step's PISA-T against the whole `pid` row is an upper bound only,
-    // and Tier B even so
+    // and Tier B even so (#801: XORI r29 reclassified out of Memory)
     assert!(
-        md.contains("| `pid::PidQ15::step` (32 calls) | `pid` | upper bound on own `N_CMOS`: the row runs the closed-loop plant and harness around `PidQ15::step` | 3079 | Tier B | 0.19-0.23x |"),
+        md.contains("| `pid::PidQ15::step` (32 calls) | `pid` | upper bound on own `N_CMOS`: the row runs the closed-loop plant and harness around `PidQ15::step` | 3079 | Tier B | 0.32-0.42x |"),
         "{md}"
     );
     assert!(
@@ -196,13 +196,13 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(md.contains("| lifted (`sha256::compress`) |"), "{md}");
     assert!(md.contains("| lifted (`chacha20::block`) |"), "{md}");
     assert!(
-        md.contains("| chacha20 | `chacha20::block` | lifted (fixed arrays) | 114 | 2 | 4120 (2024/1992/22/82/0) | 4808 (2222/2016/256/314/0) | 0 |"),
+        md.contains("| chacha20 | `chacha20::block` | lifted (fixed arrays) | 114 | 2 | 4120 (2024/1992/22/82/0) | 4808 (2300/2036/158/314/0) | 0 |"),
         "{md}"
     );
     // block's PISA-T against the whole `chacha20` row reads as an upper
     // bound only: the row also runs `encrypt`'s `Vec` and XOR
     assert!(
-        md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A | 7.46-10.72x |"),
+        md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A | 8.63-13.02x |"),
         "{md}"
     );
     assert!(
@@ -210,13 +210,13 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("| sha256 | `sha256::compress` | lifted (fixed arrays) | 3 + 56 | 3 | 7083 (3408/3384/288/3/0) | 25707 (9600/9012/7092/3/0) | 0 |"),
+        md.contains("| sha256 | `sha256::compress` | lifted (fixed arrays) | 3 + 56 | 3 | 7083 (3408/3384/288/3/0) | 25707 (11460/10425/3819/3/0) | 0 |"),
         "{md}"
     );
     // compress's PISA-T against the whole `sha256` row reads as an upper
     // bound only: the row also runs `digest`'s padding, `Vec` and output
     assert!(
-        md.contains("| `sha256::compress` (3 calls) | `sha256` | upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress` | 17446 | Tier A | 1.70-2.10x |"),
+        md.contains("| `sha256::compress` (3 calls) | `sha256` | upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress` | 17446 | Tier A | 2.80-3.78x |"),
         "{md}"
     );
     assert!(

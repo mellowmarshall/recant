@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use recant_core_model::invariants::Invariant;
 use recant_core_model::lockstep::{Lockstep, there_and_back};
 use recant_core_model::pipeline::{Core, UnFetch};
-use recant_core_model::timing::Timing;
+use recant_core_model::timing::{EX_LEVELS, EX_SELECT_LEVELS, TICKS, Timing};
 use recant_core_model::uop::Class;
 use recant_emu::machine::Trap;
 use support::{emu_programs, examples, groups, timing};
@@ -54,12 +54,42 @@ fn counts_agree(r: &Lockstep) {
 }
 
 #[test]
-fn the_shape_comes_from_the_measured_slice() {
+fn the_shape_is_the_same_at_every_pick() {
     let t = timing();
     assert_eq!((t.ex, t.mem, t.depth(), t.threads), (2, 1, 6, 5));
     for (hz, ..) in recant_energy::calibrate::PICKS {
         assert_eq!(Timing::at(hz).expect("a shape"), t, "{hz}");
     }
+}
+
+#[test]
+fn ex_depth_uses_levels_not_cell_count() {
+    use recant_energy::calibrate::{PICKS, SLICE_LEVELS, WORD_LEVELS};
+    use recant_spice::lal2_prefix::STAGES;
+
+    let max_level = STAGES
+        .iter()
+        .map(|s| s.1)
+        .max()
+        .expect("prefix slice has stages");
+    assert_eq!(max_level as f64, SLICE_LEVELS, "slice depth is max level");
+    assert_ne!(
+        STAGES.len() as f64,
+        SLICE_LEVELS,
+        "cell count (9) is not circuit depth (4)"
+    );
+    assert_eq!(WORD_LEVELS, 7.0);
+    assert!(
+        WORD_LEVELS <= f64::from(TICKS),
+        "adder alone fits in one 8-tick cycle"
+    );
+    assert_eq!(EX_LEVELS, WORD_LEVELS + EX_SELECT_LEVELS);
+    for (hz, ..) in PICKS {
+        let t = Timing::at(hz).expect("pick shape");
+        assert_eq!((t.ex, t.mem, t.depth(), t.threads), (2, 1, 6, 5), "{hz}");
+    }
+    assert!(Timing::at(42.0).is_err(), "non-pick frequency refused");
+    assert!(Timing::at(f64::NAN).is_err(), "NaN frequency refused");
 }
 
 #[test]

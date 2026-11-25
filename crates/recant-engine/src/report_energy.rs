@@ -230,7 +230,7 @@ fn apart(s: &mut String, cases: &[Case], p: &Prices) -> Result<(), String> {
 fn tank(s: &mut String, cases: &[Case], p: &Prices) -> Result<(), String> {
     let _ = writeln!(
         s,
-        "\n## Tank-load trace\n\nPer cycle, each operation's SE spread over its latency ticks on phases 0–7, the held bits one stage per phase, whole stages × the #18 bank model's carrying stage; a cycle's data load is its highest phase, the ballast `Ballast::plan(Some(BALLAST), …)` (`tank_trace.rs`; `recant-engine-report --tank-trace KERNEL OUT.tsv` writes the per-cycle TSV). C_REF = {:.0} pF (`recant_spice::bank::C_REF`).\n\n| Kernel | Mode | Cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Peak / C_REF |\n|---|---|---|---|---|---|---|",
+        "\n## Tank-load trace\n\nPer cycle, each operation's SE spread over its latency ticks on phases 0–7 (a move over its words, one word per tick), the held bits one stage per phase, whole stages × the #18 bank model's carrying stage; a cycle's data load is its highest phase, the ballast `Ballast::plan(Some(BALLAST), …)` (`tank_trace.rs`; `recant-engine-report --tank-trace KERNEL OUT.tsv` writes the per-cycle TSV). C_REF = {:.0} pF (`recant_spice::bank::C_REF`).\n\n| Kernel | Mode | Cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Peak / C_REF |\n|---|---|---|---|---|---|---|",
         C_REF * 1e12
     );
     let mut stage = None;

@@ -3,12 +3,15 @@
 //! stage per cycle with its copies' share) and the tank trace loads.
 //!
 //! The counts are [I] (the engine's units are not designed): one stage
-//! per bit per level, a word 32 bits. A carry-propagate adder is one
+//! per bit per level, a word 32 bits; a class's latency
+//! ([`crate::timing::latency`]) is the level count of its unit here. A carry-propagate adder is one
 //! measured pass, `e_dp` of the stage-2 composition: W·L·stages = 32 ×
 //! 7/4 × 9 = 504 SE ([`ADDER_SE`]; `prices` checks it against the
-//! table). The multipliers are their partial products, their reduction
-//! (5 SE per full adder) and the final adder; `MULHX` adds its XOR. A
-//! move is its word's stages over the link hop or the port crossing.
+//! table), its 7 levels the 32-bit prefix tree's [SIM on I]. The
+//! multipliers are their partial products, their reduction (5 SE per full
+//! adder) and the final adder; `MULHX` adds its XOR level. A move is its
+//! word's stages over the link hop or the port crossing, one word per
+//! level ([`HOP_TICKS`], [`PORT_TICKS`], [I]).
 //! Priced at the measured stage, every figure built on these counts is
 //! [SIM on I].
 

@@ -39,8 +39,8 @@ pub const ASSUMPTIONS: [(&str, &str); 3] = [
         "r and eta are the #18 bank's on the PISA-T traces of the suite kernels (bank_eta.tsv), transferred to the engine array's loads and schedule",
     ),
     (
-        "s2lal-ticks",
-        "the engine's timing counts 8 S2LAL ticks per cycle (timing.rs), its energy is priced at #20's 2LAL stages: one engine cycle is one 2LAL clock cycle at the pick, and a class's tick latency the levels its SE are spread over",
+        "unit-levels",
+        "a class's latency is the level count of its unit in stages.rs (one level one tick of the 8-phase 2LAL clock, timing.rs); the multipliers, the hop and the port are not simulated",
     ),
     (
         "pe-units",

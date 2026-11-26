@@ -3,6 +3,8 @@
 pub mod bound;
 pub mod cfg;
 pub mod clang;
+mod clang_fold;
+mod clang_fold_emit;
 mod clang_scan;
 pub mod consume;
 pub mod divide;

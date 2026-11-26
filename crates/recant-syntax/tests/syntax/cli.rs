@@ -67,7 +67,7 @@ fn json_lines_per_file() {
     assert_eq!(
         err,
         format!(
-            "{p}:22:9: R-SYN-001 syntax: expected \"!\", \"(\", identifier or number, found `+=`\n\
+            "{p}:22:9: R-SYN-001 syntax: expected \"!\", \"(\", \"~\", identifier or number, found `+=`\n\
              {p}:28:3: R-SYN-001 syntax: expected identifier, found `loop`\n"
         )
     );

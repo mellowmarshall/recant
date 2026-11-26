@@ -33,6 +33,15 @@ pub enum Code {
     /// A call or uncall of a procedure that is not in the table (R-WF:
     /// `lt(p, np)`).
     UnknownProcedure,
+    /// A `local` or `for` name that is a declared variable or a local of
+    /// an enclosing scope.
+    Shadow,
+    /// A `delocal` that names another variable than its `local`.
+    UnmatchedDelocal,
+    /// A statement in a `for` body that writes the loop index.
+    IndexWrite,
+    /// A `for` whose lower bound is above its upper bound.
+    ForBounds,
     /// A statement reads or writes a parked variable (R-PARK, design
     /// point 5; R-EXCH, R-MXOR, R-BURN).
     ParkedAccess,
@@ -214,6 +223,38 @@ pub const CODES: &[CodeInfo] = &[
         "unknown-procedure",
         "`call p` or `uncall p` with no procedure `p` in the table (also `main`)",
         "R-WF (`lt(p, np)`)",
+    ),
+    row(
+        Code::Shadow,
+        Kind::WellFormed,
+        7,
+        "shadow",
+        "`local x` or `for x` where `x` is a declared variable or a local of an enclosing `local` or `for`: a local is a fresh word, so its name must be new in its scope",
+        "",
+    ),
+    row(
+        Code::UnmatchedDelocal,
+        Kind::WellFormed,
+        8,
+        "unmatched-delocal",
+        "`local x = e do b delocal y = d` with `y` not `x`: the `delocal` must uncompute the word its `local` made",
+        "",
+    ),
+    row(
+        Code::IndexWrite,
+        Kind::WellFormed,
+        9,
+        "index-write",
+        "a statement in the body of `for i` writes `i` (an update, a swap, a memory access, a park, a wake or a burn of it): the loop owns its index",
+        "R-LOOP",
+    ),
+    row(
+        Code::ForBounds,
+        Kind::WellFormed,
+        10,
+        "for-bounds",
+        "`for i = lo to hi` with `lo` above `hi`: the bounds are constants and the loop runs `hi - lo + 1` times, at least once",
+        "R-LOOP",
     ),
     row(
         Code::ParkedAccess,

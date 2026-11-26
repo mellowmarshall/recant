@@ -1,0 +1,27 @@
+// A counted loop as a hash kernel, and its inverse: mix runs eight
+// add-rotate-xor rounds on the state (h, k), keyed by the round index r
+// through the Weyl constant 0x9E3779B9 and the complement ~k. main
+// computes the digest, copies it to out and uncomputes it with uncall: the
+// inverse of the for runs r down from 8 to 1 and undoes each round, so h
+// and k are back and only out holds the digest (Bennett's trick). The
+// loop is in a called procedure, so its budget is the callee's fuel
+// (called_loop.rc): fuel 8 runs the seven returns to the top, fuel 7
+// stops with SFuel. The slot r follows out in the store.
+//
+// run: [0, 0, 0, 0] -> [0, 0, 2046664826, 0] with fuel 8
+// run: [1, 2, 0, 0] -> [1, 2, 11542700, 0] with fuel 8
+// run: [1, 2, 0, 0] -> stop SFuel with fuel 7
+
+h k out
+
+procedure mix
+  for r = 1 to 8 do
+    h += ~k ^ r * 0x9E3779B9;
+    h rotl= 7;
+    k ^= h >> 3
+  rof
+
+procedure main
+  call mix;
+  out ^= h;
+  uncall mix

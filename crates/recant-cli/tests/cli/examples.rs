@@ -348,3 +348,69 @@ fn build_of_a_memory_program_needs_msize() {
     let r = recant(&["build", parks.to_str().expect("UTF-8 path")]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
 }
+
+/// Every `// run:` line of `spec/lang/examples/scoped/*.rc` runs forward and
+/// backward through `recant run` on both R-MIR and the emulator (handling
+/// memory stores like `fir.rc` with `--store VARS m MEM`).
+#[test]
+fn scoped_examples_run_forward_and_backward_on_both_engines() {
+    let dir = crate::support::examples_dir().join("scoped");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .expect("spec/lang/examples/scoped exists")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rc"))
+        .collect();
+    files.sort();
+    assert!(files.len() >= 4, "scoped examples exist: {}", files.len());
+    let mut lines = 0usize;
+    for path in files {
+        let src = std::fs::read_to_string(&path).expect("readable");
+        let nvars = recant_syntax::parse(&src).expect("parses").vars.len();
+        let store_arg = |ws: &[u32]| -> String {
+            match ws.len() > nvars {
+                true => format!("{} m {}", csv(&ws[..nvars]), csv(&ws[nvars..])),
+                false => csv(ws),
+            }
+        };
+        let p = path.to_str().expect("UTF-8 path");
+        for r in recant_syntax::runs::runs(&src).expect("run lines") {
+            let name = format!("{} {:?}", path.display(), r.start);
+            let start = store_arg(&r.start);
+            let (f, b) = (r.fuel.to_string(), r.budget.to_string());
+            let run_one = |store: &str, extra: &[&str]| -> Outcome {
+                let mut args = vec!["run", p, "--store", store];
+                args.extend(extra);
+                let out = recant(&args);
+                let got = outcome(&out.out).unwrap_or_else(|e| panic!("{args:?}: {e}: {out:?}"));
+                let want_code = match got {
+                    Outcome::Ok(_) => Exit::Ok,
+                    Outcome::Stop(_) => Exit::Stop,
+                };
+                assert_eq!(out.code, want_code, "{args:?}: {out:?}");
+                got
+            };
+            let mir_flags = ["--fuel", f.as_str(), "--budget", b.as_str()];
+            assert_eq!(run_one(&start, &mir_flags), r.want, "{name}: mir");
+            let on_emu = match &r.want {
+                Outcome::Stop(why) if why == Stop::Fuel.name() => {
+                    run_one(&start, &["--fuel", "64", "--budget", "64"])
+                }
+                want => want.clone(),
+            };
+            assert_eq!(run_one(&start, &["--engine", "emu"]), on_emu, "{name}: emu");
+            if let Outcome::Ok(end) = &r.want {
+                let end_arg = store_arg(end);
+                let back = Outcome::Ok(r.start.clone());
+                let mir_back = ["--fuel", f.as_str(), "--budget", b.as_str(), "--backward"];
+                assert_eq!(run_one(&end_arg, &mir_back), back, "{name}: mir back");
+                assert_eq!(
+                    run_one(&end_arg, &["--engine", "emu", "--backward"]),
+                    back,
+                    "{name}: emu back"
+                );
+            }
+            lines += 1;
+        }
+    }
+    assert!(lines >= 12, "all scoped run lines executed: {lines}");
+}

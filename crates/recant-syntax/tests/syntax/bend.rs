@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 
 /// The run lines of every example, with the example's name and core terms.
 fn examples(dir: &Path) -> Vec<(String, Run, Exec)> {
-    // the examples and those of memory/ (#315)
-    let mut files: Vec<PathBuf> = [dir.to_path_buf(), dir.join("memory")]
+    // the examples, memory/ (#315), and scoped/ (derived forms)
+    let mut files: Vec<PathBuf> = [dir.to_path_buf(), dir.join("memory"), dir.join("scoped")]
         .iter()
         .flat_map(|d| std::fs::read_dir(d).expect("examples"))
         .map(|e| e.expect("entry").path())

@@ -1,0 +1,26 @@
+// Nested scoped ancillas and the inverse of a procedure with them: sq
+// adds x*x + y*y to acc through two zero words, u inside t's scope. Each
+// local computes its square and each delocal uncomputes it, so both words
+// are zero again at the end. main computes, copies the sum to z, and
+// uncomputes with uncall sq, whose inverse runs each delocal as a local
+// and each local as a delocal: acc is clean again and z holds the sum. The
+// slots t and u follow z in the store; a slot that is not zero on entry
+// stops the run with SAssert.
+//
+// run: [3, 4, 0, 0, 0, 0] -> [3, 4, 0, 25, 0, 0]
+// run: [3, 4, 7, 1, 0, 0] -> [3, 4, 7, 33, 0, 0]
+// run: [3, 4, 0, 0, 0, 5] -> stop SAssert
+
+x y acc z
+
+procedure sq
+  local t = x * x do
+    local u = y * y do
+      acc += t + u
+    delocal u = y * y
+  delocal t = x * x
+
+procedure main
+  call sq;
+  z ^= acc;
+  uncall sq

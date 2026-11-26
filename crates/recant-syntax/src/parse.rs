@@ -7,7 +7,8 @@ use crate::ast::Program;
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
 use crate::engine::{self, Expected, Rules, Special, Stream, SyntaxError};
 use crate::grammar::{
-    KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LOOP, KW_PROCEDURE, KW_UNTIL, Rule, SEMICOLON,
+    KW_DELOCAL, KW_ELSE, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP, KW_PROCEDURE, KW_ROF,
+    KW_UNTIL, Rule, SEMICOLON,
 };
 use crate::lexer::{Kind, Token, lex};
 use crate::read::{Reader, too_deep};
@@ -21,8 +22,15 @@ pub static RECOVERY: Rules = Rules {
     unit: Rule::Procedure,
     unit_start: KW_PROCEDURE,
     separator: SEMICOLON,
-    boundaries: &[SEMICOLON, KW_ELSE, KW_FI, KW_LOOP, KW_UNTIL],
-    blocks: &[(KW_IF, KW_FI), (KW_FROM, KW_UNTIL)],
+    boundaries: &[
+        SEMICOLON, KW_ELSE, KW_FI, KW_LOOP, KW_UNTIL, KW_DELOCAL, KW_ROF,
+    ],
+    blocks: &[
+        (KW_IF, KW_FI),
+        (KW_FROM, KW_UNTIL),
+        (KW_LOCAL, KW_DELOCAL),
+        (KW_FOR, KW_ROF),
+    ],
     max_errors: MAX_DIAGNOSTICS,
 };
 
@@ -119,7 +127,9 @@ fn parse_here(src: &str) -> Result<Program, Vec<Diagnostic>> {
     }));
     ds.sort_by_key(|d| d.span.start);
     match (r.tree, ds.is_empty()) {
-        (Some(cst), true) => Reader { toks }.program(&cst).map_err(|d| vec![d]),
+        (Some(cst), true) => Reader::new(toks)
+            .program(&cst)
+            .map_err(|ds| bound(ds, false)),
         (None, true) => Err(vec![Diagnostic::new(
             Code::Syntax,
             Span::point(lexed.end),

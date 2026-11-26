@@ -7,7 +7,9 @@
 //! in reverse order, and `P` neither reads nor writes a register `M`
 //! writes, then `M` leaves `P`'s registers as `P` left them, so the
 //! mirrored suffix undoes `P` exactly: every register `M` does not write
-//! ends with its starting value. A call is [`Step::Opaque`]: it never
+//! ends with its starting value. An update mirrors its inverse on the
+//! same register and operand: `^=` itself, `+=` and `-=`, `rotl=` and
+//! `rotr=` (slice 3). A call is [`Step::Opaque`]: it never
 //! mirrors and, in the middle, writes every register (the proof fails
 //! closed).
 
@@ -51,7 +53,7 @@ pub(super) fn on_regs(e: &Expr, reg: &impl Fn(Value) -> Reg) -> Expr {
 
 /// Is `b` the exact inverse of `a`?
 fn mirrors(a: &Step, b: &Step) -> bool {
-    use UpdateOp::{Add, Sub, Xor};
+    use UpdateOp::{Add, Rotl, Rotr, Sub, Xor};
     match (a, b) {
         (
             Step::Update {
@@ -65,7 +67,10 @@ fn mirrors(a: &Step, b: &Step) -> bool {
                 e: eb,
             },
         ) => {
-            let inverse = matches!((oa, ob), (Xor, Xor) | (Add, Sub) | (Sub, Add));
+            let inverse = matches!(
+                (oa, ob),
+                (Xor, Xor) | (Add, Sub) | (Sub, Add) | (Rotl, Rotr) | (Rotr, Rotl)
+            );
             inverse && da == db && ea == eb
         }
         (Step::Swap { a: a1, b: b1 }, Step::Swap { a: a2, b: b2 }) => {

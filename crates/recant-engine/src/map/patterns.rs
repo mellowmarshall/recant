@@ -1,6 +1,6 @@
 //! Expression patterns for the selector ([`super::select::Sel`]), slice 2:
 //! the boolean select that maps to `CSWAP`, and the single-bit test that
-//! maps to two shifts. The same forms as the backend's selector
+//! maps to two shifts; slice 3: the disjoint `|` that maps as `^`. The same forms as the backend's selector
 //! (`recant-backend`, `select::patterns`), restated here for the PE.
 
 use recant_mir::ir::{BinOp, Expr, ShiftOp};
@@ -102,4 +102,38 @@ pub(super) fn bit_test(e: &Expr) -> Option<(&Expr, u32)> {
         }
         _ => None,
     }
+}
+
+/// A conservative mask of the bits that can be 1 in `e`: for every value
+/// of every variable, `eval(e) & !possible_bits(e) == 0` (the backend's
+/// `select::patterns::possible_bits`).
+pub(super) fn possible_bits(e: &Expr) -> u32 {
+    match e {
+        Expr::Lit(k) => *k,
+        Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => 1,
+        Expr::Shift(_, _, k) if *k >= 32 => 0,
+        Expr::Shift(ShiftOp::Left, a, k) => possible_bits(a) << *k,
+        Expr::Shift(ShiftOp::Right, a, k) => possible_bits(a) >> *k,
+        Expr::Bin(BinOp::And, a, b) => possible_bits(a) & possible_bits(b),
+        Expr::Bin(BinOp::Or | BinOp::Xor, a, b) => possible_bits(a) | possible_bits(b),
+        Expr::Bin(BinOp::Mul, a, b) => {
+            let (ma, mb) = (possible_bits(a), possible_bits(b));
+            if ma == 0 || mb == 0 {
+                0
+            } else if ma <= 1 {
+                mb
+            } else if mb <= 1 {
+                ma
+            } else {
+                u32::MAX
+            }
+        }
+        Expr::Val(_) | Expr::Bin(BinOp::Add | BinOp::Sub, ..) => u32::MAX,
+    }
+}
+
+/// Can no bit be 1 in both `a` and `b`? Then `a & b == 0` for every
+/// input, so `a | b == a ^ b`.
+pub(super) fn disjoint_or(a: &Expr, b: &Expr) -> bool {
+    possible_bits(a) & possible_bits(b) == 0
 }

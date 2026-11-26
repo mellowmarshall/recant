@@ -18,6 +18,8 @@ recant-workloads = { path = "../recant-workloads" }
 recant-baseline = { path = "../recant-baseline" }
 recant-emu = { path = "../recant-emu" }
 recant-lift = { path = "../recant-lift" }
+recant-lift-kernels = { path = "../recant-lift-kernels" }
+recant-lift-suite = { path = "../recant-lift-suite" }
 recant-syntax = { path = "../recant-syntax" }
 
 [lints]

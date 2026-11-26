@@ -1,4 +1,4 @@
-//! The automatic mapper (issue #32, slices 1 and 2): a checked R-MIR
+//! The automatic mapper (issue #32, slices 1 to 3): a checked R-MIR
 //! module of straight-line procedures onto the edge PEs of the array, one
 //! record per iteration (spec/engine/README.md, "Automatic mapper").
 //!
@@ -11,9 +11,10 @@
 //! received starts at 0. Every temporary is cleared by its own uncompute,
 //! every sent variable leaves through the port and every variable not
 //! sent is proved to end at its starting 0, so every register is 0 again
-//! after each iteration and the next record starts clean. The iteration is padded by `sched::pad` and closed with `NOP`s
-//! until every register it writes is valid, so back-to-back iterations
-//! (the segment's `repeat`, one per record) never fault. The same slots
+//! after each iteration and the next record starts clean. The iteration
+//! is padded by `sched::pad` and closed with `NOP`s until every register
+//! it writes is valid, so back-to-back iterations (the segment's
+//! `repeat`, one per record) never fault. The same slots
 //! run on 1 to [`MAX_LANES`] edge PEs (lanes), each with its own records.
 
 mod clean;

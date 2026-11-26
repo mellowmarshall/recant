@@ -1,9 +1,10 @@
-//! The automatic mapper (slices 1 and 2) refuses real programs outside
+//! The automatic mapper (slices 1 to 3) refuses real programs outside
 //! its subset with the exact reason, and refuses lane and record shapes
 //! it does not place.
 
 use crate::map::{example, lifted};
 use recant_engine::map::{MAX_LANES, MapError, Unsupported, map};
+use recant_lift::Lifted;
 use recant_mir::wf;
 
 /// Map example `name` with one record of zeros on one lane.
@@ -17,15 +18,6 @@ fn refusal(name: &str) -> MapError {
 
 fn control(proc: &str) -> MapError {
     MapError::Control { proc: proc.into() }
-}
-
-#[test]
-fn a_rotation_by_an_expression_is_refused() {
-    // t3 rotl= (y - y) + 32: every update before it maps
-    assert_eq!(
-        refusal("expressions"),
-        MapError::Unsupported(Unsupported::VariableRotate)
-    );
 }
 
 #[test]
@@ -91,8 +83,71 @@ fn a_kernel_with_more_registers_than_a_pe_has_is_refused() {
         Err(MapError::Registers {
             vars: 198,
             consts: 7,
-            temps: 4
+            temps: 2
         }),
-        "the lifted 64-bit division needs 198 variables"
+        "the lifted 64-bit division needs 198 variables (slice 3's disjoint `|` split needs 2 temporaries, not 4)"
+    );
+}
+
+/// Map the lifted kernel `l` with its inputs received, one record of
+/// `0x9e37_79b9` (cut to the widths).
+fn lifted_refusal(l: &Lifted) -> MapError {
+    let c = l.checked().expect("well formed");
+    let recv: Vec<usize> = (0..l.inputs.len()).collect();
+    let rec = l.store(&vec![0x9e37_79b9; recv.len()])[..recv.len()].to_vec();
+    map(&c, &recv, &[vec![rec]]).expect_err("refused")
+}
+
+/// A lifted function of the fixture `ir`, by its Rust path.
+fn lift(ir: &str, name: &str) -> Lifted {
+    recant_lift::lift(ir, name).unwrap_or_else(|e| panic!("{name}: {e:?}"))
+}
+
+const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");
+const GAPS: &str = include_str!("../../../recant-lift-kernels/ir32/gaps.ll");
+
+#[test]
+fn lifted_branches_and_loops_are_refused() {
+    // an `if` the lifter keeps, a loop it keeps, and an unrolled loop
+    // whose copies stay blocks
+    let cases = [
+        lifted("kernels::ops_branches"),
+        lift(SUITE, "suite::bits::nlz"),
+        lift(GAPS, "gaps::ops_const_loop"),
+    ];
+    for l in &cases {
+        assert_eq!(lifted_refusal(l), control("main"));
+    }
+}
+
+#[test]
+fn lifted_kernels_past_the_registers_are_refused() {
+    let isqrt = lift(SUITE, "suite::arith::isqrt");
+    assert_eq!(
+        lifted_refusal(&isqrt),
+        MapError::Registers {
+            vars: 47,
+            consts: 17,
+            temps: 3
+        }
+    );
+    let icbrt = lift(SUITE, "suite::arith::icbrt");
+    assert_eq!(
+        lifted_refusal(&icbrt),
+        MapError::Registers {
+            vars: 51,
+            consts: 13,
+            temps: 5
+        }
+    );
+    // the 32-bit and 16-bit run-time divisions: 35 distinct literals
+    let divide = lift(GAPS, "gaps::ops_divide");
+    assert_eq!(
+        lifted_refusal(&divide),
+        MapError::Registers {
+            vars: 14,
+            consts: 35,
+            temps: 3
+        }
     );
 }

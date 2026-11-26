@@ -88,6 +88,8 @@ dependencies = [
  "recant-emu",
  "recant-energy",
  "recant-lift",
+ "recant-lift-kernels",
+ "recant-lift-suite",
  "recant-mir",
  "recant-sim",
  "recant-spice",

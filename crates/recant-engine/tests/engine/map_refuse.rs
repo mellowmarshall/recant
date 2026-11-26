@@ -1,4 +1,4 @@
-//! The automatic mapper (slices 1 to 3) refuses real programs outside
+//! The automatic mapper (slices 1 to 4) refuses real programs outside
 //! its subset with the exact reason, and refuses lane and record shapes
 //! it does not place.
 
@@ -20,14 +20,26 @@ fn control(proc: &str) -> MapError {
     MapError::Control { proc: proc.into() }
 }
 
+fn assert(proc: &str) -> MapError {
+    MapError::Assert { proc: proc.into() }
+}
+
 #[test]
-fn loops_and_ifs_are_refused() {
+fn loops_are_refused() {
     assert_eq!(refusal("sum_loop"), control("main"));
     assert_eq!(refusal("nested_loops"), control("main"));
-    // main is one block; fib's if is refused before its recursive call
-    assert_eq!(refusal("fibonacci"), control("fib"));
-    // burn's main is an if (the burn is in its else arm)
-    assert_eq!(refusal("memory/burn"), control("main"));
+    // r's else arm is a loop
+    assert_eq!(refusal("rec_in_loop"), control("r"));
+}
+
+#[test]
+fn ifs_whose_assertion_is_not_their_condition_are_refused() {
+    // if n == 0 ... fi x1 == x2: refused before the arm's recursive call
+    assert_eq!(refusal("fibonacci"), assert("fib"));
+    // if x0 == 0 ... fi x1 == 1: refused before the arm's call
+    assert_eq!(refusal("assert_call"), assert("main"));
+    // if a == 0 ... fi b == 0: refused before the arm's burn
+    assert_eq!(refusal("memory/burn"), assert("main"));
 }
 
 #[test]
@@ -38,6 +50,11 @@ fn memory_and_park_flags_are_refused() {
     );
     assert_eq!(
         refusal("memory/park_wake"),
+        MapError::Unsupported(Unsupported::Park)
+    );
+    // if p == 1 then park x ... fi p == 1: the park in a mapped arm
+    assert_eq!(
+        refusal("memory/parked_bounds"),
         MapError::Unsupported(Unsupported::Park)
     );
 }
@@ -107,12 +124,13 @@ const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");
 const GAPS: &str = include_str!("../../../recant-lift-kernels/ir32/gaps.ll");
 
 #[test]
-fn lifted_branches_and_loops_are_refused() {
-    // an `if` the lifter keeps, a loop it keeps, and an unrolled loop
-    // whose copies stay blocks
+fn lifted_loops_are_refused() {
+    // loops the lifter keeps, and an unrolled loop whose copies stay
+    // blocks (its `if`s now map; `map_if.rs` maps `ops_branches` and
+    // `nlz`)
     let cases = [
-        lifted("kernels::ops_branches"),
-        lift(SUITE, "suite::bits::nlz"),
+        lifted("kernels::ops_loops"),
+        lift(SUITE, "suite::arith::gcd"),
         lift(GAPS, "gaps::ops_const_loop"),
     ];
     for l in &cases {

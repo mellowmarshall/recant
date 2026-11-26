@@ -35,7 +35,7 @@
 //! `K` is the constant register of literal `k` and `K1` that of 1
 //! ([`super::regs::Regs`]); literal 0 is `r0`. R-MIR shifts are by a
 //! constant only, and every `Expr` form is in the table, so selection
-//! never fails.
+//! never fails except with [`MapError::TooLong`].
 //!
 //! `d rotl= k` is `ROTL d, k & 31` (nothing for 0; `rotr=` is `ROTR`).
 //! `d rotl= e` for any other `e` reads `e`'s register `n` (a value's, or
@@ -63,11 +63,11 @@ use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
 use std::collections::HashMap;
 
 /// The result of selection: `Err` only for [`MapError::TooLong`].
-type Res = Result<(), MapError>;
+pub(super) type Res = Result<(), MapError>;
 
 /// The selector of one procedure activation's updates.
 pub(super) struct Sel<'a> {
-    regs: &'a mut Regs,
+    pub(super) regs: &'a mut Regs,
     vals: &'a HashMap<Value, Reg>,
     ops: &'a mut Vec<Op>,
 }
@@ -104,13 +104,16 @@ impl<'a> Sel<'a> {
     }
 
     /// Append `op`, refusing once the code passes [`MAX_OPS`].
-    fn push(&mut self, op: Op) -> Res {
+    pub(super) fn push(&mut self, op: Op) -> Res {
         self.extend([op])
     }
 
     /// Append `ops`, refusing (before it grows) if the code would pass
     /// [`MAX_OPS`].
-    fn extend(&mut self, ops: impl IntoIterator<Item = Op, IntoIter: ExactSizeIterator>) -> Res {
+    pub(super) fn extend(
+        &mut self,
+        ops: impl IntoIterator<Item = Op, IntoIter: ExactSizeIterator>,
+    ) -> Res {
         let ops = ops.into_iter();
         let total = self.ops.len().saturating_add(ops.len());
         if total > MAX_OPS {
@@ -120,8 +123,18 @@ impl<'a> Sel<'a> {
         Ok(())
     }
 
+    /// `d op= s` for a register `s ≠ d` (a rotation by its low 5 bits).
+    pub(super) fn apply_reg(&mut self, op: UpdateOp, d: Reg, s: Reg) -> Res {
+        match op {
+            UpdateOp::Xor => self.push(Op::Xor { d, s }),
+            UpdateOp::Add => self.push(Op::Add { d, s }),
+            UpdateOp::Sub => self.push(Op::Sub { d, s }),
+            UpdateOp::Rotl | UpdateOp::Rotr => self.rotate_by(d, s, op == UpdateOp::Rotl),
+        }
+    }
+
     /// `ROTL d, sh` (`ROTR` unless `left`); nothing for 0.
-    fn rotate(&mut self, d: Reg, sh: u8, left: bool) -> Res {
+    pub(super) fn rotate(&mut self, d: Reg, sh: u8, left: bool) -> Res {
         if sh == 0 {
             return Ok(());
         }
@@ -165,7 +178,7 @@ impl<'a> Sel<'a> {
     }
 
     /// The register of value `v`.
-    fn val(&self, v: Value) -> Reg {
+    pub(super) fn val(&self, v: Value) -> Reg {
         self.vals[&v]
     }
 
@@ -178,7 +191,7 @@ impl<'a> Sel<'a> {
     }
 
     /// Compute `e` into a zero temporary, run `then` with it, clear it.
-    fn with_temp(&mut self, e: &Expr, then: impl FnOnce(&mut Self, Reg) -> Res) -> Res {
+    pub(super) fn with_temp(&mut self, e: &Expr, then: impl FnOnce(&mut Self, Reg) -> Res) -> Res {
         let t = self.regs.push_temp();
         let start = self.ops.len();
         let r = self.compute(t, e).and_then(|()| {

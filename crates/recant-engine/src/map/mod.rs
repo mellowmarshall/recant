@@ -1,10 +1,12 @@
-//! The automatic mapper (issue #32, slices 1 to 3): a checked R-MIR
-//! module of straight-line procedures onto the edge PEs of the array, one
-//! record per iteration (spec/engine/README.md, "Automatic mapper").
+//! The automatic mapper (issue #32, slices 1 to 4): a checked R-MIR
+//! module of procedures made of straight-line code and structured `if`s
+//! onto the edge PEs of the array, one record per iteration
+//! (spec/engine/README.md, "Automatic mapper").
 //!
-//! [`map`] selects the program into the operations of one PE (`walk`,
-//! `select` with the `CSWAP` and bit-test forms of `patterns`, and the
-//! register plan of `regs`). One iteration `RECV`s the received variables
+//! [`map`] selects the program into the operations of one PE (`walk`
+//! over the tree of `region`, `select` with the `CSWAP` and bit-test
+//! forms of `patterns`, each `if` arm as the guarded code of `guard`,
+//! and the register plan of `regs`). One iteration `RECV`s the received variables
 //! in store order from the PE's first edge port, runs the program and
 //! `SEND`s back, in store order, every variable that was received or is
 //! not proved clean by `clean` ([`Mapped::sent`]); a variable not
@@ -19,7 +21,9 @@
 
 mod clean;
 mod error;
+mod guard;
 mod patterns;
+mod region;
 mod regs;
 mod select;
 mod walk;

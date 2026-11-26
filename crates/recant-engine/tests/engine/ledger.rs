@@ -10,8 +10,9 @@ use recant_engine::cases;
 use recant_engine::counters::Activity;
 use recant_engine::ledger::{self, Ledger, Mode, Shape, issued_se};
 use recant_engine::prices::{Prices, Tables};
-use recant_engine::report_energy;
 use recant_engine::stages::{ADDER_SE, WORD, pe_cycle_se};
+use recant_engine::{report, report_energy};
+use recant_sim::presets::ASAP7;
 
 fn prices() -> Vec<Prices> {
     Prices::all(&Tables::committed().expect("tables")).expect("prices")
@@ -229,4 +230,29 @@ fn a_stop_that_never_pays_back_is_never_taken() {
         assert_eq!(report_energy::breakeven_text(be), "never..never");
     }
     assert_eq!(report_energy::breakeven_text((31.62, 29.5)), "31.6..29.5");
+}
+
+#[test]
+fn retention_section_counts_cycles_at_stage2_picks() {
+    let md = report::render().expect("render");
+    assert!(!md.contains("measured ramp"));
+    assert!(!md.contains("9.4 cycles"));
+    let node = ASAP7.park_node_f.expect("park node");
+    let leak = ASAP7.inverter_off_a.expect("inverter off");
+    let t = 0.1 * ASAP7.vdd_nominal_v * node / leak;
+    assert!(md.contains(&format!(
+        "| Time to a 10% droop from leakage | {:.1} ns |",
+        t * 1e9
+    )));
+    for p in prices() {
+        let cycles = t * p.hz;
+        assert!(cycles < 1.0, "{}: {cycles}", p.name);
+        let row = format!(
+            "| … in `{}` cycles ({:.0} ns cycle) | {:.3} cycles |",
+            p.name,
+            1e9 / p.hz,
+            cycles
+        );
+        assert!(md.contains(&row), "missing row: {row}");
+    }
 }

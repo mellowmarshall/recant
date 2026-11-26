@@ -1,206 +1,300 @@
-//! The cluster walk (slice 5): a straight-line `main` selected onto a
-//! cluster of `K` PEs (sites) joined in a chain by mesh links, for a
-//! program whose registers do not fit one PE.
+//! The site layer of the walk (slices 5 and 6): the store on a cluster
+//! of `K` PEs (sites) joined in a chain by mesh links, and the code of
+//! one procedure as events on those sites. One PE is the cluster of
+//! `K = 1`, on which no word ever moves.
 //!
 //! Store variable `v` has a home `(site, register)` for the whole
 //! program (`spread::homes`), and each site has its own register plan
 //! ([`Regs`]: its homed variables, its constants, its temporaries down
-//! from `r31`). A value keeps the home of the value it consumes, as on
-//! one PE, and `begin` and `end` hold store variable `i` in its home
-//! ([`MapError::Order`] otherwise).
+//! from `r31`). An expression names each store variable by its cell
+//! (cell `v + 1`, as `clean` does).
 //!
-//! - **Update** `d op= e` runs on the site of `d`. Each distinct value
-//!   of `e` homed on another site is borrowed: its word moves over the
-//!   chain into a fresh zero temporary of `d`'s site (a site between
-//!   passes it through one relay temporary, 0 again at once), so the
-//!   unchanged selector ([`Sel`]) reads it as a local register. After
-//!   the update each borrowed word goes back the same way into its home
-//!   (which its move left at 0), newest first, so the temporaries unwind
-//!   as a stack.
-//! - **Swap** of two values on one site is `SWAP`. Across sites, the
-//!   second word is borrowed into a temporary of the first's site, `SWAP`
-//!   exchanges it with the first, and the temporary (now the first's old
-//!   word) goes back into the second's home.
+//! - **Update** `d op= e` under an optional guard runs on the site of
+//!   `d` (a store cell or a guard temporary). A guard on another site
+//!   is borrowed first, then each distinct cell of `e` homed elsewhere,
+//!   in first-occurrence order (a cell that is also the guard's is
+//!   borrowed once): its word moves over the chain into a fresh zero
+//!   temporary of `d`'s site (a site between passes it through one
+//!   relay temporary, 0 again at once), so the selector ([`Sel`]) reads
+//!   it as a local register. After the update each borrowed word goes
+//!   back the same way into its home (which its move left at 0), newest
+//!   first, so the temporaries unwind as a stack.
+//! - **Swap** of two cells on one site is `SWAP` (guarded: `CSWAP`).
+//!   Across sites, the second word is borrowed into a temporary of the
+//!   first's site, then the guard if it is elsewhere; the (guarded) swap
+//!   runs there, the guard goes back, and the temporary (the first's old
+//!   word when the swap ran, else the second's own) goes back into the
+//!   second's home.
 //!
-//! Only `main` with one straight-line block maps on a cluster: an `if`,
-//! a call or a second block is [`Unsupported::Spread`]; `EXCH`/`MXOR`
-//! and park flags stay [`Unsupported::Memory`] and [`Unsupported::Park`],
-//! and a loop [`MapError::Control`]. Every site's plan must fit its PE
-//! ([`Regs::check`]). The walk traces `main` as the steps of `clean` on
-//! cells (cell `v + 1` is the home of store variable `v`).
+//! [`Code`] counts each site's operations (a move is one on each of its
+//! two sites) and refuses as soon as one passes [`MAX_OPS`]
+//! ([`MapError::TooLong`]). Its events invert as a whole: in reverse
+//! order, each operation by its [`Op::inverse`] and each move by the
+//! move back.
 
 use super::MAX_OPS;
-use super::clean::{Step, on_regs};
-use super::error::{MapError, Unsupported};
+use super::error::MapError;
+use super::guard::Guard;
 use super::mesh::Ev;
-use super::region::{self, Item};
 use super::regs::Regs;
-use super::select::Sel;
+use super::select::{Res, Sel};
 use crate::op::{Op, Reg};
-use recant_mir::ir::{Expr, Instr, Proc, UpdateOp, Value};
-use recant_mir::wf::Checked;
+use recant_mir::ir::{Dir, Expr, UpdateOp, Value};
 use std::collections::HashMap;
 
-/// The cluster code of `main`.
-pub(super) struct Body {
-    /// The events, in program order.
+/// The code of one procedure (or one dropped arm): events in program
+/// order, and each site's operation count.
+#[derive(Clone, Debug)]
+pub(super) struct Code {
+    /// The events.
     pub(super) evs: Vec<Ev>,
-    /// The register plan of each site (each checked to fit).
-    pub(super) regs: Vec<Regs>,
-    /// `main`'s instructions, one step each, on cells.
-    pub(super) steps: Vec<Step>,
-}
-
-/// The walk's state: the homes, each site's plan and operation count,
-/// and the events so far.
-struct Walk<'h> {
-    home: &'h [(usize, Reg)],
-    regs: Vec<Regs>,
     len: Vec<usize>,
-    evs: Vec<Ev>,
 }
 
-/// Select `main` of `c` onto `sites` sites with store variable `v` at
-/// `home[v]`.
-pub(super) fn body(c: &Checked, home: &[(usize, Reg)], sites: usize) -> Result<Body, MapError> {
-    let p = &c.module().main;
-    let tree = region::tree(p).ok_or_else(|| MapError::Control {
-        proc: p.name.clone(),
-    })?;
-    let mut count = vec![0; sites];
-    home.iter().for_each(|&(s, _)| count[s] += 1);
-    let mut w = Walk {
-        home,
-        regs: count.into_iter().map(Regs::new).collect(),
-        len: vec![0; sites],
-        evs: Vec::new(),
-    };
-    let mut vals: HashMap<Value, usize> = tree
-        .begin
-        .iter()
-        .enumerate()
-        .map(|(i, &v)| (v, i))
-        .collect();
-    let mut steps = Vec::new();
-    for item in &tree.items {
-        let Item::Instr(i) = item else {
-            return Err(MapError::Unsupported(Unsupported::Spread));
-        };
-        steps.push(step(i, &vals));
-        w.instr(p, i, &mut vals)?;
-    }
-    for (i, v) in tree.end.iter().enumerate() {
-        if vals.remove(v) != Some(i) {
-            return Err(order(p));
+impl Code {
+    /// No code, on `sites` sites.
+    pub(super) fn new(sites: usize) -> Code {
+        Code {
+            evs: Vec::new(),
+            len: vec![0; sites],
         }
     }
-    for r in &w.regs {
-        r.check()?;
+
+    /// Refuse once a site's code passes [`MAX_OPS`].
+    fn bounded(&self) -> Res {
+        match self.len.iter().copied().max() {
+            Some(ops) if ops > MAX_OPS => Err(MapError::TooLong { ops }),
+            _ => Ok(()),
+        }
     }
-    Ok(Body {
-        evs: w.evs,
-        regs: w.regs,
-        steps,
-    })
+
+    /// Append `ops` as operations of site `s`.
+    fn ops(&mut self, s: usize, ops: Vec<Op>) -> Res {
+        self.len[s] += ops.len();
+        self.evs.extend(ops.into_iter().map(|op| Ev::Op(s, op)));
+        self.bounded()
+    }
+
+    /// Append one move.
+    fn mv(&mut self, from: usize, to: usize, s: Reg, d: Reg) -> Res {
+        self.evs.push(Ev::Move { from, to, s, d });
+        self.len[from] += 1;
+        self.len[to] += 1;
+        self.bounded()
+    }
+
+    /// The events from `start` on, as code of their own.
+    pub(super) fn since(&self, start: usize) -> Code {
+        let mut tail = Code::new(self.len.len());
+        for &ev in &self.evs[start..] {
+            match ev {
+                Ev::Op(s, _) => tail.len[s] += 1,
+                Ev::Move { from, to, .. } => {
+                    tail.len[from] += 1;
+                    tail.len[to] += 1;
+                }
+            }
+            tail.evs.push(ev);
+        }
+        tail
+    }
+
+    /// Append `body` (`Forward`), or its inverse (`Backward`), refusing
+    /// before it grows if a site would pass [`MAX_OPS`].
+    pub(super) fn append(&mut self, body: &Code, dir: Dir) -> Res {
+        let total = (self.len.iter().zip(&body.len))
+            .map(|(&a, &b)| a.saturating_add(b))
+            .max()
+            .unwrap_or(0);
+        if total > MAX_OPS {
+            return Err(MapError::TooLong { ops: total });
+        }
+        for &ev in &body.evs {
+            if let Ev::Op(_, op) = ev {
+                debug_assert!(!matches!(
+                    op,
+                    Op::Send { .. } | Op::Recv { .. } | Op::Unsend { .. } | Op::Unrecv { .. }
+                ));
+            }
+        }
+        self.len
+            .iter_mut()
+            .zip(&body.len)
+            .for_each(|(a, b)| *a += b);
+        match dir {
+            Dir::Forward => self.evs.extend_from_slice(&body.evs),
+            Dir::Backward => self.evs.extend(body.evs.iter().rev().map(|&ev| match ev {
+                Ev::Op(s, op) => Ev::Op(s, op.inverse()),
+                Ev::Move { from, to, s, d } => Ev::Move {
+                    from: to,
+                    to: from,
+                    s: d,
+                    d: s,
+                },
+            })),
+        }
+        Ok(())
+    }
 }
 
-impl Walk<'_> {
-    /// Select one instruction of `p`.
-    fn instr(
+/// Where an arm's guard is: a register of a site, which is a store cell
+/// or (`None`) a guard temporary, and when it is active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct At {
+    /// The site.
+    pub(super) site: usize,
+    /// The register on it.
+    pub(super) reg: Reg,
+    /// The store cell it is, if any.
+    pub(super) cell: Option<usize>,
+    /// Active on a non-zero word.
+    pub(super) on: bool,
+}
+
+/// The store's homes and each site's register plan.
+pub(super) struct Sites<'h> {
+    /// Store variable `v`'s home.
+    pub(super) home: &'h [(usize, Reg)],
+    /// Each site's plan.
+    pub(super) regs: Vec<Regs>,
+}
+
+/// Borrowed words: (home site, home register, temporary).
+type Guests = Vec<(usize, Reg, Reg)>;
+
+impl Sites<'_> {
+    /// The home of cell `n` (store variable `n - 1`).
+    pub(super) fn cell(&self, n: usize) -> (usize, Reg) {
+        self.home[n - 1]
+    }
+
+    /// Each site's temporary depth.
+    pub(super) fn depths(&self) -> Vec<usize> {
+        self.regs.iter().map(Regs::depth).collect()
+    }
+
+    /// Borrow the word in `(from, fr)` into a fresh temporary of `to`.
+    fn borrow(
         &mut self,
-        p: &Proc,
-        instr: &Instr,
-        vals: &mut HashMap<Value, usize>,
-    ) -> Result<(), MapError> {
-        let mut take = |v: &Value| vals.remove(v).ok_or_else(|| order(p));
-        match instr {
-            Instr::Update { op, dst, src, e } => {
-                let d = take(src)?;
-                self.update(p, *op, d, e, vals)?;
-                vals.insert(*dst, d);
-            }
-            Instr::Swap { dst, src } => {
-                let (a, b) = (take(&src.0)?, take(&src.1)?);
-                self.swap(a, b)?;
-                vals.insert(dst.0, a);
-                vals.insert(dst.1, b);
-            }
-            Instr::Call { .. } => return Err(MapError::Unsupported(Unsupported::Spread)),
-            Instr::Mem { .. } => return Err(MapError::Unsupported(Unsupported::Memory)),
-            Instr::Flag { .. } => return Err(MapError::Unsupported(Unsupported::Park)),
+        code: &mut Code,
+        from: usize,
+        fr: Reg,
+        to: usize,
+    ) -> Result<Reg, MapError> {
+        let t = self.regs[to].push_temp();
+        self.carry(code, from, fr, to, t)?;
+        Ok(t)
+    }
+
+    /// Return the borrowed words of site `s`, newest first.
+    fn give_back(&mut self, code: &mut Code, s: usize, guests: Guests) -> Res {
+        for &(hs, hr, t) in guests.iter().rev() {
+            self.carry(code, s, t, hs, hr)?;
+            self.regs[s].pop_temp();
         }
         Ok(())
     }
 
-    /// `d op= e` on the site of store variable `d`, borrowing the values
-    /// of `e` homed elsewhere.
-    fn update(
+    /// The guard `g` as a register of site `s` (borrowed if it is
+    /// elsewhere).
+    fn guard_on(
         &mut self,
-        p: &Proc,
+        code: &mut Code,
+        s: usize,
+        g: At,
+        guests: &mut Guests,
+    ) -> Result<Reg, MapError> {
+        if g.site == s {
+            return Ok(g.reg);
+        }
+        let t = self.borrow(code, g.site, g.reg, s)?;
+        guests.push((g.site, g.reg, t));
+        Ok(t)
+    }
+
+    /// `d op= e` (`e` on cells) on site `s`, when `guard` is active.
+    pub(super) fn update(
+        &mut self,
+        code: &mut Code,
+        s: usize,
+        d: Reg,
         op: UpdateOp,
-        d: usize,
         e: &Expr,
-        vals: &HashMap<Value, usize>,
-    ) -> Result<(), MapError> {
-        let (ds, dr) = self.home[d];
-        let mut used: Vec<(Value, usize)> = Vec::new();
-        let mut live = true;
-        e.each_value(&mut |v| match vals.get(&v) {
-            Some(&i) if !used.contains(&(v, i)) => used.push((v, i)),
-            Some(_) => {}
-            None => live = false,
-        });
-        if !live {
-            return Err(order(p));
-        }
-        let mut local = HashMap::new();
-        let mut guests = Vec::new();
-        for (v, i) in used {
-            let (vs, vr) = self.home[i];
-            if vs == ds {
-                local.insert(v, vr);
-            } else {
-                let t = self.regs[ds].push_temp();
-                self.carry(vs, vr, ds, t);
-                local.insert(v, t);
-                guests.push((vs, vr, t));
+        guard: Option<At>,
+    ) -> Res {
+        let mut guests = Guests::new();
+        let mut local: HashMap<Value, Reg> = HashMap::new();
+        let g = match guard {
+            Some(g) => {
+                let reg = self.guard_on(code, s, g, &mut guests)?;
+                if let Some(n) = g.cell {
+                    local.insert(Value(n as u32), reg);
+                }
+                Some(Guard { reg, on: g.on })
             }
+            None => None,
+        };
+        let mut cells = Vec::new();
+        e.each_value(&mut |v| cells.push(v));
+        for v in cells {
+            if local.contains_key(&v) {
+                continue;
+            }
+            let (hs, hr) = self.cell(v.0 as usize);
+            let reg = if hs == s {
+                hr
+            } else {
+                let t = self.borrow(code, hs, hr, s)?;
+                guests.push((hs, hr, t));
+                t
+            };
+            local.insert(v, reg);
         }
-        let mut code = Vec::new();
-        Sel::new(&mut self.regs[ds], &local, &mut code).update(op, dr, e)?;
-        self.local(ds, code)?;
-        for &(vs, vr, t) in guests.iter().rev() {
-            self.carry(ds, t, vs, vr);
-            self.regs[ds].pop_temp();
+        let mut ops = Vec::new();
+        let base = code.len[s];
+        let mut sel = Sel::new(&mut self.regs[s], &local, &mut ops, base);
+        match g {
+            None => sel.update(op, d, e)?,
+            Some(g) => sel.guarded(g, op, d, e)?,
         }
-        self.bounded()
+        code.ops(s, ops)?;
+        self.give_back(code, s, guests)
     }
 
-    /// Exchange the words of store variables `a` and `b`.
-    fn swap(&mut self, a: usize, b: usize) -> Result<(), MapError> {
-        let ((sa, ra), (sb, rb)) = (self.home[a], self.home[b]);
-        if sa == sb {
-            return self.local(sa, vec![Op::Swap { a: ra, b: rb }]);
+    /// Exchange cells `a` and `b` when `guard` is active.
+    pub(super) fn swap(&mut self, code: &mut Code, a: usize, b: usize, guard: Option<At>) -> Res {
+        let ((sa, ra), (sb, rb)) = (self.cell(a), self.cell(b));
+        let mut guests = Guests::new();
+        let rb = if sb == sa {
+            rb
+        } else {
+            let t = self.borrow(code, sb, rb, sa)?;
+            guests.push((sb, rb, t));
+            t
+        };
+        let g = match guard {
+            None => None,
+            Some(g) if g.cell == Some(b) => Some(Guard { reg: rb, on: g.on }),
+            Some(g) => {
+                let reg = self.guard_on(code, sa, g, &mut guests)?;
+                Some(Guard { reg, on: g.on })
+            }
+        };
+        let (mut ops, none) = (Vec::new(), HashMap::new());
+        let base = code.len[sa];
+        let mut sel = Sel::new(&mut self.regs[sa], &none, &mut ops, base);
+        match g {
+            None => sel.push(Op::Swap { a: ra, b: rb })?,
+            Some(g) => sel.guarded_swap(g, ra, rb)?,
         }
-        let t = self.regs[sa].push_temp();
-        self.carry(sb, rb, sa, t);
-        self.local(sa, vec![Op::Swap { a: ra, b: t }])?;
-        self.carry(sa, t, sb, rb);
-        self.regs[sa].pop_temp();
-        self.bounded()
-    }
-
-    /// Append `code` as operations of site `s`.
-    fn local(&mut self, s: usize, code: Vec<Op>) -> Result<(), MapError> {
-        self.len[s] += code.len();
-        self.evs.extend(code.into_iter().map(|op| Ev::Op(s, op)));
-        self.bounded()
+        code.ops(sa, ops)?;
+        self.give_back(code, sa, guests)
     }
 
     /// Move the word in register `fr` of site `from` into the zero
     /// register `tr` of site `to`, through one relay temporary on each
     /// site between.
-    fn carry(&mut self, from: usize, fr: Reg, to: usize, tr: Reg) {
+    fn carry(&mut self, code: &mut Code, from: usize, fr: Reg, to: usize, tr: Reg) -> Res {
         let (mut at, mut r) = (from, fr);
         while at != to {
             let next = if to > at { at + 1 } else { at - 1 };
@@ -209,51 +303,12 @@ impl Walk<'_> {
             } else {
                 self.regs[next].push_temp()
             };
-            self.evs.push(Ev::Move {
-                from: at,
-                to: next,
-                s: r,
-                d: into,
-            });
-            self.len[at] += 1;
-            self.len[next] += 1;
+            code.mv(at, next, r, into)?;
             if at != from {
                 self.regs[at].pop_temp();
             }
             (at, r) = (next, into);
         }
-    }
-
-    /// Refuse once a site's code passes [`MAX_OPS`].
-    fn bounded(&self) -> Result<(), MapError> {
-        match self.len.iter().copied().max() {
-            Some(ops) if ops > MAX_OPS => Err(MapError::TooLong { ops }),
-            _ => Ok(()),
-        }
-    }
-}
-
-/// A value not live, or out of store order, in `p`.
-fn order(p: &Proc) -> MapError {
-    MapError::Order {
-        proc: p.name.clone(),
-    }
-}
-
-/// The cell-level step of `instr` (cell `v + 1` for store variable `v`),
-/// with `vals` as before it.
-fn step(instr: &Instr, vals: &HashMap<Value, usize>) -> Step {
-    let cell = |v: Value| vals.get(&v).map_or(0, |&i| i + 1);
-    match instr {
-        Instr::Update { op, src, e, .. } => Step::Update {
-            op: *op,
-            d: cell(*src),
-            e: on_regs(e, &cell),
-        },
-        Instr::Swap { src, .. } => Step::Swap {
-            a: cell(src.0),
-            b: cell(src.1),
-        },
-        _ => Step::Opaque,
+        Ok(())
     }
 }

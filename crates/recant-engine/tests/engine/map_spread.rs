@@ -23,18 +23,18 @@ use recant_mir::wf::{self, Checked};
 use recant_workloads::crc32;
 
 /// The suite, compiled for a 32-bit target.
-const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");
+pub(crate) const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");
 
 /// The boundary inputs of the integer roots: 0, 1, (2^16 - 1)^2 and
 /// its neighbour below, all ones.
 const ROOTS: [u32; 5] = [0, 1, 0xFFFE_0001, 0xFFFE_0000, 0xFFFF_FFFF];
 
 /// A native one-word function on the argument words.
-type Native = fn(&[u32]) -> u32;
+pub(crate) type Native = fn(&[u32]) -> u32;
 
 /// Map `c` with `map` (`k = None`) or `map_on` on `k` sites, run and
 /// check it, with words on the links and every latch empty at the end.
-fn spread(
+pub(crate) fn spread(
     name: &str,
     c: &Checked,
     recv: &[usize],
@@ -72,7 +72,7 @@ fn root_records(l: &Lifted, seed: u32) -> Vec<Vec<Vec<u32>>> {
 }
 
 /// The golden store of the one-output lifted kernel `l`.
-fn one_out(l: &Lifted, native: Native) -> impl Fn(&[u32]) -> Vec<u32> {
+pub(crate) fn one_out(l: &Lifted, native: Native) -> impl Fn(&[u32]) -> Vec<u32> {
     let (out, n) = (l.out(), l.inputs.len());
     move |s: &[u32]| {
         let mut w = s.to_vec();
@@ -82,16 +82,16 @@ fn one_out(l: &Lifted, native: Native) -> impl Fn(&[u32]) -> Vec<u32> {
 }
 
 /// Per site: (homed variables, constants, peak temporaries).
-type Regs = Vec<(usize, usize, usize)>;
+pub(crate) type Regs = Vec<(usize, usize, usize)>;
 
 /// `K`, per-site registers, sent variables and slots.
-type Shape = (usize, Regs, Vec<usize>, usize);
+pub(crate) type Shape = (usize, Regs, Vec<usize>, usize);
 
 /// Per-site registers, slots and forward link words.
-type Want = (Regs, usize, u64);
+pub(crate) type Want = (Regs, usize, u64);
 
 /// The [`Shape`] of a mapping.
-fn cluster(m: &Mapped) -> Shape {
+pub(crate) fn cluster(m: &Mapped) -> Shape {
     let k = m.lanes[0].sites.len();
     (k, m.regs.clone(), m.sent.clone(), m.iteration.len())
 }
@@ -190,7 +190,7 @@ fn isqrt_maps_on_every_side_and_round_a_corner() {
 
 /// Map on one PE and on `k` sites: the same outputs; `map_on(.., 1)`
 /// gives `map`'s configuration.
-fn forced(
+pub(crate) fn forced(
     name: &str,
     c: &Checked,
     recv: &[usize],

@@ -1,12 +1,13 @@
-//! The automatic mapper (issue #32, slices 1 to 5): a checked R-MIR
+//! The automatic mapper (issue #32, slices 1 to 6): a checked R-MIR
 //! module of procedures made of straight-line code and structured `if`s
 //! onto the edge PEs of the array, one record per iteration
 //! (spec/engine/README.md, "Automatic mapper").
 //!
 //! [`map`] selects the program into the operations of one PE (`walk`
-//! over the tree of `region`, `select` with the `CSWAP` and bit-test
-//! forms of `patterns`, each `if` arm as the guarded code of `guard`,
-//! and the register plan of `regs`). One iteration `RECV`s the received variables
+//! over the tree of `region` on the sites of `cluster`, `select` with
+//! the `CSWAP` and bit-test forms of `patterns`, each `if` arm as the
+//! guarded code of `guard`, and the register plan of `regs`). One
+//! iteration `RECV`s the received variables
 //! in store order from the PE's first edge port, runs the program and
 //! `SEND`s back, in store order, every variable that was received or is
 //! not proved clean by `clean` ([`Mapped::sent`]); a variable not
@@ -19,12 +20,13 @@
 //! `repeat`, one per record) never fault. The same slots
 //! run on 1 to [`MAX_LANES`] edge PEs (lanes), each with its own records.
 //!
-//! Slice 5: a straight-line program whose registers do not fit one PE
+//! Slices 5 and 6: a program whose registers do not fit one PE
 //! ([`MapError::Registers`]) runs on a cluster of `K` neighbouring edge
-//! PEs per lane (`spread`, `cluster`, placed by `mesh`): [`map`] tries
-//! `K = 2` to [`AUTO_SITES`] (at most `MAX_LANES / lanes`) and takes the
-//! first that fits every PE, else gives the one-PE refusal; [`map_on`]
-//! maps on a given `K` up to [`MAX_SITES`].
+//! PEs per lane (`spread`, the same `walk` on `K` sites, placed by
+//! `mesh`), with its `if`s and calls: [`map`] tries `K = 2` to
+//! [`AUTO_SITES`] (at most `MAX_LANES / lanes`) and takes the first that
+//! fits every PE, else gives the one-PE refusal; [`map_on`] maps on a
+//! given `K` up to [`MAX_SITES`].
 
 mod clean;
 mod cluster;
@@ -73,7 +75,8 @@ pub struct Site {
     pub port: usize,
 }
 
-/// One lane: one edge PE, or a chain of neighbouring edge PEs (slice 5),
+/// One lane: one edge PE, or a chain of neighbouring edge PEs (slices 5
+/// and 6),
 /// with its own records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lane {
@@ -170,7 +173,7 @@ fn sent(recv: &[usize], kept: &[bool], vars: usize) -> Vec<usize> {
 /// of records. A lane is one edge PE; if the program does not fit one
 /// ([`MapError::Registers`]), a cluster of the fewest PEs
 /// `2 ≤ K ≤ AUTO_SITES` that fits with `lanes.len() ≤ MAX_LANES / K`
-/// (slice 5), else the one-PE refusal.
+/// (slices 5 and 6), else the one-PE refusal.
 pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped, MapError> {
     let one = map_on(c, recv, lanes, 1);
     let Err(refusal @ MapError::Registers { .. }) = one else {
@@ -188,7 +191,7 @@ pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mappe
 
 /// Map `c` as [`map`] does, on lanes of exactly `sites` PEs each: 1 is
 /// [`map`]'s one-PE mapping; 2 to [`MAX_SITES`] a cluster, which maps
-/// only a `main` of one straight-line block ([`Unsupported::Spread`]).
+/// the same programs (slice 6: structured `if`s and calls too).
 pub fn map_on(
     c: &Checked,
     recv: &[usize],
@@ -243,7 +246,14 @@ fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped
     let vars = c.module().vars.len();
     let records = lanes[0].len();
     let repeat = u32::try_from(records).expect("checked shape");
-    let body = walk::body(c)?;
+    let body = walk::body(c, &spread::homes(vars, 1), 1)?;
+    let ops: Vec<Op> = (body.evs.iter())
+        .map(|&ev| match ev {
+            mesh::Ev::Op(_, op) => op,
+            mesh::Ev::Move { .. } => unreachable!("one PE moves no word"),
+        })
+        .collect();
+    let regs = &body.regs[0];
     let sent = sent(recv, &clean::kept(&body.steps, vars), vars);
     let lanes_used: Vec<Lane> = edge_lanes(topo).into_iter().take(lanes.len()).collect();
     let mut seg = SegmentBuilder::new(topo.pes());
@@ -251,23 +261,23 @@ fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped
     let mut iteration = Vec::new();
     for (li, lane) in lanes_used.iter().enumerate() {
         let site = lane.sites[0];
-        let mut ops: Vec<Op> = recv
+        let mut iter: Vec<Op> = recv
             .iter()
             .map(|&i| Op::Recv {
-                d: body.regs.var(i),
+                d: regs.var(i),
                 dir: site.dir,
             })
             .collect();
-        ops.extend_from_slice(&body.ops);
-        ops.extend(sent.iter().map(|&i| Op::Send {
+        iter.extend_from_slice(&ops);
+        iter.extend(sent.iter().map(|&i| Op::Send {
             dir: site.dir,
-            s: body.regs.var(i),
+            s: regs.var(i),
         }));
-        let ops = close(&ops)?;
+        let ops = close(&iter)?;
         seg.place_all(site.pe, 0, &ops);
         config
             .consts
-            .extend(body.regs.consts().map(|(r, k)| (site.pe, r, k)));
+            .extend(regs.consts().map(|(r, k)| (site.pe, r, k)));
         if li == 0 {
             iteration = ops;
         }
@@ -278,7 +288,7 @@ fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped
         .zip(lanes)
         .map(|(lane, recs)| (lane.sites[0].port, recs.concat()))
         .collect();
-    let (consts, temps) = (body.regs.consts().count(), body.regs.peak());
+    let (consts, temps) = (regs.consts().count(), regs.peak());
     Ok(Mapped {
         plan: Plan { config, inputs },
         lanes: lanes_used,
@@ -288,7 +298,7 @@ fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped
         records,
         consts,
         temps,
-        home: (0..vars).map(|i| (0, body.regs.var(i))).collect(),
+        home: (0..vars).map(|i| (0, regs.var(i))).collect(),
         regs: vec![(vars, consts, temps)],
     })
 }

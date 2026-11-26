@@ -1,5 +1,6 @@
-//! Multi-PE cluster mapping (slice 5): one straight-line program on a
-//! chain of `K` edge PEs, for a program whose registers do not fit one.
+//! Multi-PE cluster mapping (slices 5 and 6): one program (straight-line
+//! code, structured `if`s and calls) on a chain of `K` edge PEs, for a
+//! program whose registers do not fit one.
 //!
 //! The 12 edge PEs of [`Topology::DEFAULT`] form a perimeter ring
 //! ([`RING`]); lane `l` is the consecutive slice `RING[l·K .. (l+1)·K]`,
@@ -10,16 +11,16 @@
 //!
 //! One iteration of lane 0: each received variable is `RECV`d from its
 //! home site's port (in store order on each site), the program runs as
-//! the cluster walk (`cluster`), and each sent variable leaves through
+//! the walk on `K` sites (`walk`, `cluster`), and each sent variable leaves through
 //! its home site's port; [`super::mesh::place`] places it. Every other
 //! lane runs the same slots, with each site's port and link directions
 //! relabelled to its own (lane 0's port, previous and next directions to
 //! the lane's own: a bijection, as the three differ on every ring PE).
 
 use super::clean;
-use super::cluster;
 use super::error::MapError;
 use super::mesh::{self, Ev, Links};
+use super::walk;
 use super::{Lane, Mapped, Site, sent};
 use crate::config::{Config, SegmentBuilder, Topology};
 use crate::kernels::Plan;
@@ -103,7 +104,7 @@ pub(super) fn cluster(
     let topo = Topology::DEFAULT;
     let vars = c.module().vars.len();
     let home = homes(vars, k);
-    let body = cluster::body(c, &home, k)?;
+    let body = walk::body(c, &home, k)?;
     let sent = sent(recv, &clean::kept(&body.steps, vars), vars);
     let used: Vec<Lane> = (0..lanes.len()).map(|l| ring_lane(topo, l, k)).collect();
     let dirs: Vec<Vec<[Option<Dir>; 3]>> = used

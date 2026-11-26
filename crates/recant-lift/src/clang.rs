@@ -20,18 +20,22 @@
 //!   group `#N`, a result's `zeroext` or `signext`, and pointer parameter
 //!   hints (`nocapture`, `readnone`, `dead_on_return`, `initializes(...)`)
 //!   are dropped, and recognized pointer parameter attributes are ordered
-//!   to match `crate::gate_define::PTR_ATTRIBUTES` without ever inventing
-//!   `noalias` or `dereferenceable` or dropping unknown attributes;
+//!   (`crate::clang_ptr`) to match `crate::gate_define::PTR_ATTRIBUTES`
+//!   without ever inventing `noalias` or `dereferenceable` or dropping
+//!   unknown attributes;
 //! - the entry block LLVM numbers without a label (`%N`, `N` the number
 //!   of unnamed parameters) gets its label line `N:`;
 //! - `exact` after `ashr`, `udiv` and `sdiv` is dropped (a poison flag);
-//! - single-index (and `[N x iK], ptr, i32 0, i32 idx`) `getelementptr`
-//!   strides `i16`/`i32`/`i64` become `[2 x i8]`/`[4 x i8]`/`[8 x i8]`
-//!   (identical byte stride on RV32IM), and non-rustc GEP poison flags
-//!   (`inbounds` without `nuw`, `nusw`, lone `nuw`) are dropped;
+//! - module-level `%struct.Name = type { ... }` declarations are parsed
+//!   under RV32IM ABI alignment (`crate::clang_struct`) and omitted from
+//!   the rewritten module text;
 //! - constant-trip-count natural loops indexing `getelementptr` by a loop
-//!   control value are folded (`crate::clang_fold`) into constant-offset
-//!   accesses so `crate::memory` bounds and lifts them directly;
+//!   control value or stepped `phi ptr` are folded (`crate::clang_fold`)
+//!   into constant-offset accesses;
+//! - scalar, fixed-array, and `%struct.T` `getelementptr` forms are
+//!   normalized (`crate::clang_gep`) into canonical `i8` / `[K x i8]`
+//!   shapes accepted by `crate::gate_mem`, failing closed on unsupported
+//!   struct layouts, non-zero first index, or out-of-bounds indices;
 //! - the attachments of [`DROPPED`] at a body line's end are dropped.
 //!
 //! The strict gate then checks every rewritten line as it checks rustc's,
@@ -130,113 +134,6 @@ fn define_group(l: &str) -> Option<&str> {
     (g.len() > 1 && g.starts_with('#') && g[1..].bytes().all(|b| b.is_ascii_digit())).then_some(g)
 }
 
-/// Split a parameter string into space-separated items outside `(...)`/`[...]`.
-fn split_attr_items(s: &str) -> Option<Vec<&str>> {
-    let (mut out, mut depth, mut start) = (Vec::new(), 0i32, None);
-    for (i, ch) in s.char_indices() {
-        match ch {
-            '(' | '[' => {
-                start.get_or_insert(i);
-                depth += 1;
-            }
-            ')' | ']' => {
-                depth -= 1;
-                if depth < 0 {
-                    return None;
-                }
-            }
-            ' ' if depth == 0 => {
-                if let Some(a) = start.take() {
-                    out.push(&s[a..i]);
-                }
-            }
-            _ => {
-                start.get_or_insert(i);
-            }
-        }
-    }
-    if depth != 0 {
-        return None;
-    }
-    if let Some(a) = start {
-        out.push(&s[a..]);
-    }
-    Some(out)
-}
-
-/// Normalize a clang `ptr ... %v` parameter to `order` (in production,
-/// `crate::gate_define::PTR_ATTRIBUTES`), dropping only pure assumption hints
-/// (`nocapture`, `readnone`, `dead_on_return`, `initializes(...)`). Any
-/// unknown, duplicate, or conflicting attribute leaves `p` unchanged so
-/// `gate_define` fails closed.
-fn normalize_ptr_param_in(p: &str, order: &[&str]) -> String {
-    let Some(items) = split_attr_items(p) else {
-        return p.to_string();
-    };
-    if items.len() < 2 || items[0] != "ptr" || !items[items.len() - 1].starts_with('%') {
-        return p.to_string();
-    }
-    let name = items[items.len() - 1];
-    let attrs = &items[1..items.len() - 1];
-    let mut slots: Vec<Option<String>> = vec![None; order.len()];
-    let (mut has_readonly, mut has_writeonly) = (false, false);
-    let mut i = 0;
-    while i < attrs.len() {
-        let tok = attrs[i];
-        i += 1;
-        let drop_hint = matches!(tok, "nocapture" | "readnone" | "dead_on_return")
-            || (tok.starts_with("dead_on_return(") && tok.ends_with(')'))
-            || (tok.starts_with("initializes(") && tok.ends_with(')'));
-        if drop_hint {
-            continue;
-        }
-        let (key, val) = match tok {
-            t if t.starts_with("sret(") && t.ends_with(')') => ("sret", t.to_string()),
-            "align" => {
-                let Some(&n) = attrs.get(i) else {
-                    return p.to_string();
-                };
-                i += 1;
-                ("align", format!("align {n}"))
-            }
-            "captures(none)" | "captures(address)" => ("captures", tok.to_string()),
-            t if t.starts_with("dereferenceable(") && t.ends_with(')') => {
-                ("dereferenceable", t.to_string())
-            }
-            t if !matches!(
-                t,
-                "sret" | "align" | "captures" | "dereferenceable" | "initializes"
-            ) && order.contains(&t) =>
-            {
-                (t, t.to_string())
-            }
-            _ => return p.to_string(),
-        };
-        let Some(slot) = order.iter().position(|&a| a == key) else {
-            return p.to_string();
-        };
-        if slots[slot].replace(val).is_some() {
-            return p.to_string();
-        }
-        has_readonly |= key == "readonly";
-        has_writeonly |= key == "writeonly";
-    }
-    if has_readonly && has_writeonly {
-        return p.to_string();
-    }
-    let mut out = Vec::with_capacity(slots.len() + 2);
-    out.push("ptr".to_string());
-    out.extend(slots.into_iter().flatten());
-    out.push(name.to_string());
-    out.join(" ")
-}
-
-/// Normalize a clang `ptr ... %v` parameter to `gate_define::PTR_ATTRIBUTES`
-/// order.
-fn normalize_ptr_param(p: &str) -> String {
-    normalize_ptr_param_in(p, &crate::gate_define::PTR_ATTRIBUTES)
-}
-
 /// `define` line `l` in rustc's shape, and the number of its unnamed
 /// parameters (the entry block's number).
 fn define(l: &str) -> (String, usize) {
@@ -276,7 +173,7 @@ fn define(l: &str) -> (String, usize) {
                     unnamed += 1;
                 }
                 if p.starts_with("ptr ") {
-                    normalize_ptr_param(p)
+                    crate::clang_ptr::normalize_ptr_param(p)
                 } else {
                     p.to_string()
                 }
@@ -295,69 +192,8 @@ fn define(l: &str) -> (String, usize) {
     )
 }
 
-/// Normalize a clang `getelementptr` line to rustc's byte/array stride shapes
-/// (`i8` or `[N x i8]`) and allowed poison flags (`inbounds nuw` or none).
-fn gep(s: &str) -> String {
-    let Some((lhs, rest)) = s.split_once(" = getelementptr ") else {
-        return s.to_string();
-    };
-    let mut tail = rest;
-    let (mut inbounds, mut nuw, mut nusw) = (false, false, false);
-    loop {
-        if !inbounds && let Some(r) = tail.strip_prefix("inbounds ") {
-            inbounds = true;
-            tail = r;
-        } else if !nusw && let Some(r) = tail.strip_prefix("nusw ") {
-            nusw = true;
-            tail = r;
-        } else if !nuw && let Some(r) = tail.strip_prefix("nuw ") {
-            nuw = true;
-            tail = r;
-        } else {
-            break;
-        }
-    }
-    let flags = if inbounds && nuw { "inbounds nuw " } else { "" };
-    let ps = crate::parse::parts(tail);
-    let stride_ty = |t: &str| match t {
-        "i8" => Some("i8"),
-        "i16" => Some("[2 x i8]"),
-        "i32" => Some("[4 x i8]"),
-        "i64" => Some("[8 x i8]"),
-        _ => None,
-    };
-    match ps.as_slice() {
-        [ty, base, idx] => {
-            let out_ty = match stride_ty(ty) {
-                Some(m) => m,
-                None if ty.starts_with('[') && ty.ends_with(" x i8]") => ty,
-                None => return s.to_string(),
-            };
-            format!("{lhs} = getelementptr {flags}{out_ty}, {base}, {idx}")
-        }
-        [ty, base, "i32 0", idx] => {
-            let Some((count, elem)) = ty
-                .strip_prefix('[')
-                .and_then(|t| t.strip_suffix(']'))
-                .and_then(|inner| inner.split_once(" x "))
-            else {
-                return s.to_string();
-            };
-            let Some(out_ty) = stride_ty(elem.trim()) else {
-                return s.to_string();
-            };
-            if !count.trim().parse::<u32>().is_ok_and(|n| n > 0) {
-                return s.to_string();
-            }
-            format!("{lhs} = getelementptr {flags}{out_ty}, {base}, {idx}")
-        }
-        _ => s.to_string(),
-    }
-}
-
-/// Body line `l` in rustc's shape: `exact` dropped after `ashr`, `udiv`
-/// and `sdiv`, each attachment of [`DROPPED`] at its end dropped, and
-/// `getelementptr` strides/flags normalized.
+/// Body line `l` with `exact` dropped after `ashr`, `udiv` and `sdiv`, and each
+/// attachment of [`DROPPED`] at its end dropped.
 fn body(l: &str) -> String {
     let mut s = l.to_string();
     for op in ["ashr", "udiv", "sdiv"] {
@@ -371,7 +207,7 @@ fn body(l: &str) -> String {
         });
         match cut {
             Some(at) => s.truncate(at),
-            None => return gep(&s),
+            None => return s,
         }
     }
 }
@@ -449,13 +285,18 @@ fn refusals(ir: &str, name: &str) -> Result<(), (usize, String)> {
 pub fn rewrite(ir: &str, name: &str) -> Result<Rewritten, (usize, String)> {
     module(ir)?;
     refusals(ir, name)?;
+    let mut structs = crate::clang_struct::StructTable::parse(ir)?;
     let mut rows: Vec<(usize, String)> = Vec::new();
     let (mut in_body, mut entry) = (false, None);
     for (k, l) in ir.split('\n').enumerate() {
+        let line_no = k + 1;
         if let Some(n) = entry.take()
             && !label(l)
         {
             rows.push((k, format!("{n}:")));
+        }
+        if !in_body && structs.is_decl_line(line_no) {
+            continue;
         }
         let out = if in_body {
             in_body = l != "}";
@@ -469,7 +310,7 @@ pub fn rewrite(ir: &str, name: &str) -> Result<Rewritten, (usize, String)> {
         } else {
             l.to_string()
         };
-        rows.push((k + 1, out));
+        rows.push((line_no, out));
     }
     let want = format!("@{name}");
     if let Some(start) = rows
@@ -479,11 +320,14 @@ pub fn rewrite(ir: &str, name: &str) -> Result<Rewritten, (usize, String)> {
     {
         let end = start + rel_end;
         let head = rows[start].1.clone();
+        let mut body_rows = rows[start + 1..end].to_vec();
         if (head.contains("(ptr ") || head.contains(", ptr "))
-            && let Some(folded) = crate::clang_fold::fold(&head, &rows[start + 1..end])?
+            && let Some(folded) = crate::clang_fold::fold(&head, &body_rows)?
         {
-            rows.splice(start + 1..end, folded);
+            body_rows = folded;
         }
+        crate::clang_gep::rewrite_body(&head, &mut body_rows, &mut structs)?;
+        rows.splice(start + 1..end, body_rows);
     }
     let (lines, text): (Vec<usize>, Vec<String>) = rows.into_iter().unzip();
     Ok(Rewritten {
@@ -515,8 +359,7 @@ pub fn lift_clang_copy(ir: &str, name: &str) -> Result<Lifted, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{body, define, gep, normalize_ptr_param, normalize_ptr_param_in};
-    use crate::gate_define::PTR_ATTRIBUTES;
+    use super::{body, define};
 
     #[test]
     fn a_define_line_takes_rustc_shape() {
@@ -530,42 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn pointer_params_normalize_safely_and_fail_closed_on_unknowns() {
-        assert_eq!(
-            normalize_ptr_param(
-                "ptr nocapture noalias writeonly nonnull noundef align 4 dereferenceable(16) initializes((0, 4), (8, 12)) %0"
-            ),
-            "ptr noalias noundef nonnull writeonly align 4 dereferenceable(16) %0"
-        );
-        assert_eq!(
-            normalize_ptr_param(
-                "ptr noalias noundef readnone align 4 captures(none) dead_on_return dereferenceable(16) %0"
-            ),
-            "ptr noalias noundef align 4 captures(none) dereferenceable(16) %0"
-        );
-        // Output order follows the supplied canonical order directly (PTR_ATTRIBUTES).
-        let reversed: Vec<&str> = PTR_ATTRIBUTES.iter().copied().rev().collect();
-        assert_eq!(
-            normalize_ptr_param_in(
-                "ptr noalias noundef readonly align 4 captures(none) dereferenceable(16) %0",
-                &reversed
-            ),
-            "ptr dereferenceable(16) captures(none) align 4 readonly noundef noalias %0"
-        );
-        // Unknown, bare operand-taking, or conflicting attributes stay untouched.
-        for bad in [
-            "ptr noalias byval([16 x i8]) align 4 dereferenceable(16) %0",
-            "ptr noalias noundef dereferenceable_or_null(16) %0",
-            "ptr noalias readonly writeonly dereferenceable(16) %0",
-            "ptr noalias dereferenceable %0",
-            "ptr noalias initializes %0",
-        ] {
-            assert_eq!(normalize_ptr_param(bad), bad);
-        }
-    }
-
-    #[test]
-    fn body_lines_drop_hints_and_normalize_geps() {
+    fn body_lines_drop_hints_and_poison_exact() {
         assert_eq!(
             body("  %4 = ashr exact i32 %3, 16"),
             "  %4 = ashr i32 %3, 16"
@@ -582,19 +390,5 @@ mod tests {
             body("  %4 = lshr exact i32 %0, 1"),
             "  %4 = lshr exact i32 %0, 1"
         );
-        assert_eq!(
-            gep("  %7 = getelementptr inbounds nuw i32, ptr %0, i32 %5"),
-            "  %7 = getelementptr inbounds nuw [4 x i8], ptr %0, i32 %5"
-        );
-        assert_eq!(
-            gep("  %8 = getelementptr inbounds i16, ptr %0, i32 %6"),
-            "  %8 = getelementptr [2 x i8], ptr %0, i32 %6"
-        );
-        assert_eq!(
-            gep("  %6 = getelementptr inbounds nuw [4 x i32], ptr %0, i32 0, i32 %4"),
-            "  %6 = getelementptr inbounds nuw [4 x i8], ptr %0, i32 %4"
-        );
-        let bad_ptr_stride = "  %6 = getelementptr inbounds nuw ptr, ptr %0, i32 %4";
-        assert_eq!(gep(bad_ptr_stride), bad_ptr_stride);
     }
 }

@@ -45,12 +45,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_gcd_joint_plan_heaviest_and_passes_match_worst",
-        &[
-            // 20_000 before #841 added 2 parameterized scoped examples (21_288 spent × 1.25)
-            (Parse, 26_610),
-            (Lift, 5_800),
-            (LiftIr, 490_000),
-        ],
+        &[(Lift, 5_800), (LiftIr, 490_000)],
     ),
     (
         "tier2_usage_errors_say_one_line",

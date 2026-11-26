@@ -149,7 +149,7 @@ impl<'a> ProcTable<'a> {
         let slot_set: HashSet<&str> = slots.iter().map(|s| s.text.as_str()).collect();
         let mut by_name = HashMap::new();
         for (i, p) in procs.iter().enumerate() {
-            if by_name.insert(p.name.text.as_str(), i).is_some() {
+            if *by_name.entry(p.name.text.as_str()).or_insert(i) != i {
                 errors.push(Diagnostic::new(
                     Code::Duplicate,
                     p.name.span,

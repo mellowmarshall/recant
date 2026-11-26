@@ -70,17 +70,25 @@ pub(super) struct Sel<'a> {
     pub(super) regs: &'a mut Regs,
     vals: &'a HashMap<Value, Reg>,
     ops: &'a mut Vec<Op>,
+    base: usize,
 }
 
 impl<'a> Sel<'a> {
     /// A selector that appends to `ops`, reading each live value's
-    /// register from `vals`.
+    /// register from `vals`, on a site that has `base` operations before
+    /// `ops`.
     pub(super) fn new(
         regs: &'a mut Regs,
         vals: &'a HashMap<Value, Reg>,
         ops: &'a mut Vec<Op>,
+        base: usize,
     ) -> Sel<'a> {
-        Sel { regs, vals, ops }
+        Sel {
+            regs,
+            vals,
+            ops,
+            base,
+        }
     }
 
     /// `d op= e`; refused only when the code passes [`MAX_OPS`].
@@ -108,14 +116,14 @@ impl<'a> Sel<'a> {
         self.extend([op])
     }
 
-    /// Append `ops`, refusing (before it grows) if the code would pass
-    /// [`MAX_OPS`].
+    /// Append `ops`, refusing (before it grows) if the site's code would
+    /// pass [`MAX_OPS`].
     pub(super) fn extend(
         &mut self,
         ops: impl IntoIterator<Item = Op, IntoIter: ExactSizeIterator>,
     ) -> Res {
         let ops = ops.into_iter();
-        let total = self.ops.len().saturating_add(ops.len());
+        let total = (self.base + self.ops.len()).saturating_add(ops.len());
         if total > MAX_OPS {
             return Err(MapError::TooLong { ops: total });
         }

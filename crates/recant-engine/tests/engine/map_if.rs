@@ -53,12 +53,15 @@ fn shape(m: &Mapped) -> (usize, usize, usize, Vec<usize>, usize) {
     (m.vars, m.consts, m.temps, m.sent.clone(), m.iteration.len())
 }
 
+/// Records of `ops_branches` that take every pair of nested arms.
+pub(crate) const BRANCHES: [[&[u32]; 3]; 2] = [
+    [&[9, 3, 4], &[9, 3, 5], &[2, 5, 1]],
+    [&[2, 5, 7], &[0x9e37_79b9, 7, 200], &[1, 1, u32::MAX]],
+];
+
 #[test]
 fn nested_ifs_map() {
-    let args: [[&[u32]; 3]; 2] = [
-        [&[9, 3, 4], &[9, 3, 5], &[2, 5, 1]],
-        [&[2, 5, 7], &[0x9e37_79b9, 7, 200], &[1, 1, u32::MAX]],
-    ];
+    let args = BRANCHES;
     // every pair of nested arms (a > b, then c even or odd; else b > c or
     // not), and both arms of `c > 100`
     let mut pairs: Vec<(bool, bool)> = args
@@ -83,7 +86,7 @@ fn nested_ifs_map() {
 
 /// Records with `x = 0` and `x ≠ 0` (the `if` of `nlz`, `ntz` and
 /// `ilog2`), and every arm of their selects.
-const X: [[&[u32]; 3]; 2] = [
+pub(crate) const X: [[&[u32]; 3]; 2] = [
     [&[0], &[1], &[0x8000_0000]],
     [&[0x0001_2345], &[u32::MAX], &[0x0000_0f00]],
 ];
@@ -104,22 +107,27 @@ fn the_suite_bit_scans_map() {
     }
 }
 
+/// Records of `fix16_mul` that take both arms (`0xffff_0000` is
+/// `-0x0001_0000`).
+pub(crate) const FIX16: [[&[u32]; 3]; 2] = [
+    [
+        &[0x0001_8000, 0x0002_0000],
+        &[0x7fff_0000, 0x7fff_0000],
+        &[0xffff_0000, 0x0003_0000],
+    ],
+    [
+        &[0x8000_0000, 0x8000_0000],
+        &[0x0000_1234, 0x0000_5678],
+        &[u32::MAX, 1],
+    ],
+];
+
+/// `fix16_mul` on its argument words.
+pub(crate) const FIX16_MUL: Native = |a| arith::fix16_mul(a[0] as i32, a[1] as i32) as u32;
+
 #[test]
 fn the_suite_fixed_point_multiply_maps() {
-    let neg = |x: i32| x as u32;
-    let args: [[&[u32]; 3]; 2] = [
-        [
-            &[0x0001_8000, 0x0002_0000],
-            &[0x7fff_0000, 0x7fff_0000],
-            &[neg(-0x0001_0000), 0x0003_0000],
-        ],
-        [
-            &[0x8000_0000, 0x8000_0000],
-            &[0x0000_1234, 0x0000_5678],
-            &[u32::MAX, 1],
-        ],
-    ];
-    let native: Native = |a| arith::fix16_mul(a[0] as i32, a[1] as i32) as u32;
+    let (args, native) = (FIX16, FIX16_MUL);
     // the overflow arm gives `FIX16_OVERFLOW` (i32::MIN), the other a product
     both_arms(&args, |a| native(a) == 0x8000_0000);
     let l = recant_lift::lift(SUITE, "suite::arith::fix16_mul").expect("lifts");
@@ -127,15 +135,31 @@ fn the_suite_fixed_point_multiply_maps() {
     assert_eq!(shape(&m), (16, 4, 4, vec![0, 1, 2], 331));
 }
 
+/// Records of `call_swap.rc` that take both arms of `p`'s `if`.
+pub(crate) fn swap_lanes() -> Vec<Vec<Vec<u32>>> {
+    vec![
+        vec![vec![5, 7], vec![1, 2], vec![0, 12]],
+        vec![vec![12, 0], vec![u32::MAX, 13], vec![3, 3]],
+    ]
+}
+
+/// `call_swap.rc` on a store.
+pub(crate) fn swap_golden(s: &[u32]) -> Vec<u32> {
+    let x0 = s[0].wrapping_add(s[1]);
+    let x1 = if x0 == 12 {
+        s[1].wrapping_add(1)
+    } else {
+        s[1] ^ 2
+    };
+    vec![x1, x0]
+}
+
 #[test]
 fn an_if_inside_a_called_procedure_maps() {
     // p: x0 += x1; if x0 == 12 then x1 += 1 else x1 ^= 2 fi x0 == 12
     let (_, m) = example("call_swap");
     let c = wf::check(&m).expect("well formed");
-    let lanes = vec![
-        vec![vec![5, 7], vec![1, 2], vec![0, 12]],
-        vec![vec![12, 0], vec![u32::MAX, 13], vec![3, 3]],
-    ];
+    let lanes = swap_lanes();
     let twelve: Vec<bool> = lanes
         .iter()
         .flatten()
@@ -145,15 +169,7 @@ fn an_if_inside_a_called_procedure_maps() {
         twelve.contains(&true) && twelve.contains(&false),
         "both arms"
     );
-    let golden = |_: usize, _: usize, s: &[u32]| {
-        let x0 = s[0].wrapping_add(s[1]);
-        let x1 = if x0 == 12 {
-            s[1].wrapping_add(1)
-        } else {
-            s[1] ^ 2
-        };
-        Some(vec![x1, x0])
-    };
+    let golden = |_: usize, _: usize, s: &[u32]| Some(swap_golden(s));
     let (m, _) = check("call_swap", &c, &[0, 1], &lanes, &golden);
     // the literals 12, 1 and 2; the condition `x0 == 12` in a temporary
     assert_eq!(shape(&m), (2, 3, 3, vec![0, 1], 26));

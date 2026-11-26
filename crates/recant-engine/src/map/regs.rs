@@ -81,6 +81,11 @@ impl Regs {
             .map(move |(i, &k)| (reg(base + i), k))
     }
 
+    /// The temporary depth now.
+    pub(super) fn depth(&self) -> usize {
+        self.depth
+    }
+
     /// The peak temporary depth.
     pub(super) fn peak(&self) -> usize {
         self.peak

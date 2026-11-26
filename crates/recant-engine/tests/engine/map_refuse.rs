@@ -150,9 +150,23 @@ fn lifted_loops_are_refused() {
 
 #[test]
 fn lifted_kernels_past_the_registers_are_refused() {
-    // `isqrt` and `icbrt` map on 3 PEs now (`map_spread.rs`). The 32-bit
+    // `isqrt` and `icbrt` map on 3 PEs (`map_spread.rs`), not on one. The 32-bit
     // and 16-bit run-time divisions: 35 distinct literals, and on 2 to 4
     // PEs a site still needs 33 to 35 of them
+    let isqrt = lift(SUITE, "suite::arith::isqrt");
+    let one = MapError::Registers {
+        vars: 47,
+        consts: 17,
+        temps: 3,
+    };
+    assert_eq!(lifted_on(&isqrt, Some(1)), one, "isqrt on one PE");
+    let icbrt = lift(SUITE, "suite::arith::icbrt");
+    let one = MapError::Registers {
+        vars: 51,
+        consts: 13,
+        temps: 5,
+    };
+    assert_eq!(lifted_on(&icbrt, Some(1)), one, "icbrt on one PE");
     let divide = lift(GAPS, "gaps::ops_divide");
     assert_eq!(
         lifted_refusal(&divide),
@@ -162,19 +176,6 @@ fn lifted_kernels_past_the_registers_are_refused() {
             temps: 3
         }
     );
-}
-
-#[test]
-fn a_cluster_refuses_ifs_and_calls() {
-    // `nlz`'s `if` maps on one PE (`map_if.rs`), not on a cluster
-    let nlz = lift(SUITE, "suite::bits::nlz");
-    let spread = MapError::Unsupported(Unsupported::Spread);
-    assert_eq!(lifted_on(&nlz, Some(2)), spread);
-    // `call_swap.rc`'s `main` calls `p`
-    let (_, m) = example("call_swap");
-    let c = wf::check(&m).expect("well formed");
-    let lanes = [vec![vec![5, 7]]];
-    assert_eq!(map_on(&c, &[0, 1], &lanes, 2).map(|m| m.vars), Err(spread));
 }
 
 #[test]

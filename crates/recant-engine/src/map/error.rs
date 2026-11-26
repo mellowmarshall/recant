@@ -15,9 +15,6 @@ pub enum Unsupported {
     /// A call or uncall inside an `if` arm: a guarded arm runs on every
     /// iteration, and a callee's code is not guarded.
     GuardedCall,
-    /// An `if`, a call or a second block on a cluster of PEs (slice 5):
-    /// a cluster maps only a `main` of one straight-line block.
-    Spread,
 }
 
 /// Why a program does not map.

@@ -1,8 +1,8 @@
-//! The automatic mapper (slice 1) refuses real programs outside its
-//! subset with the exact reason, and refuses lane and record shapes it
-//! does not place.
+//! The automatic mapper (slices 1 and 2) refuses real programs outside
+//! its subset with the exact reason, and refuses lane and record shapes
+//! it does not place.
 
-use crate::map::example;
+use crate::map::{example, lifted};
 use recant_engine::map::{MAX_LANES, MapError, Unsupported, map};
 use recant_mir::wf;
 
@@ -79,4 +79,20 @@ fn shapes_outside_the_lanes_are_refused() {
         "recv past the store"
     );
     assert!(map(&c, &recv, &vec![vec![rec]; MAX_LANES]).is_ok());
+}
+
+#[test]
+fn a_kernel_with_more_registers_than_a_pe_has_is_refused() {
+    let l = lifted("kernels::q16::wrap_angle");
+    let c = l.checked().expect("well formed");
+    let r = map(&c, &[0], &[vec![vec![0x0003_243f]]]).map(|m| m.vars);
+    assert_eq!(
+        r,
+        Err(MapError::Registers {
+            vars: 198,
+            consts: 7,
+            temps: 4
+        }),
+        "the lifted 64-bit division needs 198 variables"
+    );
 }

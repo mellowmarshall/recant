@@ -1,4 +1,4 @@
-//! Operation selection for one update (S4, S7, S8): `d ^= e`
+//! Operation selection for one update (S4, S7, S8; slice 2 patterns): `d ^= e`
 //! ([`Sel::xor_into`]), `d += e` or `d -= e` ([`Sel::add_into`]), or a
 //! constant rotation of `d`. The code changes only `d`: `e` never reads
 //! `d` (core R-CHK, or `d` is a fresh temporary).
@@ -15,6 +15,17 @@
 //! | `a == b` | `t ^= a ^ b`, `SLTUX d, t, K1` | via a temporary |
 //! | `a + b`, `a - b` | via a temporary | `a`, then `b` (sign flipped for `-`) |
 //! | `a * b` | via a temporary | `MAC d, a, b` (`MSUB`) |
+//! | `y ^ (c * (x ^ y))`, `is_bool(c)` | `CSWAP c, X, Y`, `XOR d, Y`, `CSWAP c, X, Y` | via a temporary |
+//! | `!!(a & 2^k)`, `!((a & 2^k) == 0)` | `SLLX t, a, 31-k`, `SRLX d, t, 31`, `SLLX t, a, 31-k` | via a temporary |
+//!
+//! The last two rows are slice 2 ([`super::patterns`]), tried before the
+//! others. The select's condition `c` is used without its outer `!!` and
+//! `0 ^` (`CSWAP` tests `c ≠ 0`); a literal condition selects its arm
+//! directly, and equal arms are just `d ^= y`. An arm is used in its own
+//! register only when it is a value not in the condition's register;
+//! every other arm is computed into a temporary (`CSWAP` exchanges two
+//! writable registers distinct from the condition). The bit test of bit
+//! 31 is `SRLX d, a, 31` alone, and of a literal is the literal bit.
 //!
 //! "Via a temporary" computes `e` into a zero temporary `t`, combines `t`
 //! into `d` (`XOR`, `ADD` or `SUB`) and clears `t` with the inverses of its
@@ -26,6 +37,7 @@
 //! itself never fails; a rotation by anything but a literal is refused.
 
 use super::error::{MapError, Unsupported};
+use super::patterns::{self, Select};
 use super::regs::Regs;
 use crate::op::{Op, Reg};
 use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
@@ -119,6 +131,12 @@ impl<'a> Sel<'a> {
 
     /// `d ^= e`.
     pub(super) fn xor_into(&mut self, d: Reg, e: &Expr) {
+        if let Some(s) = patterns::select(e) {
+            return self.select(d, &s);
+        }
+        if let Some((a, k)) = patterns::bit_test(e) {
+            return self.bit(d, a, k);
+        }
         match e {
             Expr::Lit(0) => {}
             Expr::Lit(k) => {
@@ -171,6 +189,66 @@ impl<'a> Sel<'a> {
                 });
             }
         }
+    }
+
+    /// `d ^= s.x` if `s.c` is non-zero, else `d ^= s.y`.
+    fn select(&mut self, d: Reg, s: &Select) {
+        let same = match (s.x, s.y) {
+            (Expr::Val(a), Expr::Val(b)) => self.val(*a) == self.val(*b),
+            (x, y) => x == y,
+        };
+        match s.c {
+            _ if same => self.xor_into(d, s.y),
+            Expr::Lit(0) => self.xor_into(d, s.y),
+            Expr::Lit(_) => self.xor_into(d, s.x),
+            Expr::Val(v) => {
+                let c = self.val(*v);
+                self.cswap(d, c, s.x, s.y);
+            }
+            c => self.with_temp(c, |sel, c| sel.cswap(d, c, s.x, s.y)),
+        }
+    }
+
+    /// `CSWAP c, X, Y`, `XOR d, Y`, `CSWAP c, X, Y` with the arms' registers.
+    fn cswap(&mut self, d: Reg, c: Reg, x: &Expr, y: &Expr) {
+        self.arm(x, c, |s, a| {
+            s.arm(y, c, |s, b| {
+                s.ops.push(Op::Cswap { c, a, b });
+                s.ops.push(Op::Xor { d, s: b });
+                s.ops.push(Op::Cswap { c, a, b });
+            });
+        });
+    }
+
+    /// Run `then` with a writable register holding the arm `e`: a value's
+    /// own register unless it is `c`, else a temporary.
+    fn arm(&mut self, e: &Expr, c: Reg, then: impl FnOnce(&mut Self, Reg)) {
+        match e {
+            Expr::Val(v) if self.val(*v) != c => {
+                let r = self.val(*v);
+                then(self, r);
+            }
+            _ => self.with_temp(e, then),
+        }
+    }
+
+    /// `d ^= (a >> k) & 1`.
+    fn bit(&mut self, d: Reg, a: &Expr, k: u32) {
+        if let Expr::Lit(w) = a {
+            return self.xor_into(d, &Expr::Lit((w >> k) & 1));
+        }
+        self.operand(a, |s, a| {
+            if k >= 31 {
+                s.ops.push(Op::Srlx { d, a, sh: 31 });
+                return;
+            }
+            let sh = (31 - k) as u8;
+            let t = s.regs.push_temp();
+            s.ops.push(Op::Sllx { d: t, a, sh });
+            s.ops.push(Op::Srlx { d, a: t, sh: 31 });
+            s.ops.push(Op::Sllx { d: t, a, sh });
+            s.regs.pop_temp();
+        });
     }
 
     /// `d += e` when `plus`, else `d -= e`.

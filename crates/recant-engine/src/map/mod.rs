@@ -1,20 +1,24 @@
-//! The automatic mapper, slice 1 (issue #32): a checked R-MIR module of
-//! straight-line procedures onto the edge PEs of the array, one record
-//! per iteration (spec/engine/README.md, "Automatic mapper (slice 1)").
+//! The automatic mapper (issue #32, slices 1 and 2): a checked R-MIR
+//! module of straight-line procedures onto the edge PEs of the array, one
+//! record per iteration (spec/engine/README.md, "Automatic mapper").
 //!
 //! [`map`] selects the program into the operations of one PE (`walk`,
-//! `select`, with the register plan of `regs`). One iteration `RECV`s the
-//! received variables in store order from the PE's first edge port, runs
-//! the program and `SEND`s every variable back in store order; a variable
-//! not received starts at 0. Every temporary is cleared by its own
-//! uncompute and every variable leaves through the port, so every
-//! register is 0 again after each iteration and the next record starts
-//! clean. The iteration is padded by `sched::pad` and closed with `NOP`s
+//! `select` with the `CSWAP` and bit-test forms of `patterns`, and the
+//! register plan of `regs`). One iteration `RECV`s the received variables
+//! in store order from the PE's first edge port, runs the program and
+//! `SEND`s back, in store order, every variable that was received or is
+//! not proved clean by `clean` ([`Mapped::sent`]); a variable not
+//! received starts at 0. Every temporary is cleared by its own uncompute,
+//! every sent variable leaves through the port and every variable not
+//! sent is proved to end at its starting 0, so every register is 0 again
+//! after each iteration and the next record starts clean. The iteration is padded by `sched::pad` and closed with `NOP`s
 //! until every register it writes is valid, so back-to-back iterations
 //! (the segment's `repeat`, one per record) never fault. The same slots
 //! run on 1 to [`MAX_LANES`] edge PEs (lanes), each with its own records.
 
+mod clean;
 mod error;
+mod patterns;
 mod regs;
 mod select;
 mod walk;
@@ -55,8 +59,11 @@ pub struct Mapped {
     /// One padded iteration of lane 0 (the other lanes differ only in
     /// their port direction).
     pub iteration: Vec<Op>,
-    /// Store variables (each iteration sends all of them).
+    /// Store variables (the whole store, sent or not).
     pub vars: usize,
+    /// The variables each iteration sends, in store order: every received
+    /// one and every one not proved to end at 0.
+    pub sent: Vec<usize>,
     /// Records per lane (the segment's `repeat`).
     pub records: usize,
     /// Constant registers.
@@ -67,14 +74,17 @@ pub struct Mapped {
 
 impl Mapped {
     /// The output records of each lane of a finished run: per lane, per
-    /// record, the store in variable order.
+    /// record, the [`Mapped::sent`] variables in store order.
     pub fn outputs(&self, run: &Run) -> Vec<Vec<Vec<u32>>> {
         self.lanes
             .iter()
             .map(|l| {
+                if self.sent.is_empty() {
+                    return vec![Vec::new(); self.records];
+                }
                 run.engine
                     .output(l.port)
-                    .chunks(self.vars)
+                    .chunks(self.sent.len())
                     .map(<[u32]>::to_vec)
                     .collect()
             })
@@ -101,8 +111,9 @@ pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mappe
     let vars = c.module().vars.len();
     let shape = |m: &str| Err(MapError::Shape(m.into()));
     let sites = edge_lanes(topo);
-    if lanes.is_empty() || lanes.len() > MAX_LANES.min(sites.len()) {
-        return shape("1..=12 lanes");
+    let limit = MAX_LANES.min(sites.len());
+    if lanes.is_empty() || lanes.len() > limit {
+        return Err(MapError::Shape(format!("1..={limit} lanes")));
     }
     if vars == 0 {
         return shape("a store of at least one variable");
@@ -121,6 +132,10 @@ pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mappe
         return shape("one word per received variable in every record");
     }
     let body = walk::body(c)?;
+    let kept = clean::kept(&body.steps, vars);
+    let sent: Vec<usize> = (0..vars)
+        .filter(|i| recv.binary_search(i).is_ok() || !kept[*i])
+        .collect();
     let lanes_used = &sites[..lanes.len()];
     let mut seg = SegmentBuilder::new(topo.pes());
     let mut config = Config::new(topo);
@@ -134,7 +149,7 @@ pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mappe
             })
             .collect();
         ops.extend_from_slice(&body.ops);
-        ops.extend((0..vars).map(|i| Op::Send {
+        ops.extend(sent.iter().map(|&i| Op::Send {
             dir: lane.dir,
             s: body.regs.var(i),
         }));
@@ -158,6 +173,7 @@ pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mappe
         lanes: lanes_used.to_vec(),
         iteration,
         vars,
+        sent,
         records,
         consts: body.regs.consts().count(),
         temps: body.regs.peak(),

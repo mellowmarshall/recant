@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// An R-MIR form that slice 1 does not map.
+/// An R-MIR form that the mapper does not map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsupported {
     /// `rotl=` or `rotr=` by an expression that is not a literal: the PE
@@ -26,13 +26,14 @@ pub enum MapError {
         /// The procedure.
         proc: String,
     },
-    /// An `end` or a call argument list does not hold store variable `i`
-    /// in register `r(i + 1)`.
+    /// A value is read that is not live (not yet defined, or already
+    /// consumed), or an `end` or a call argument list does not hold store
+    /// variable `i` in register `r(i + 1)`.
     Order {
         /// The procedure.
         proc: String,
     },
-    /// A form slice 1 does not map.
+    /// A form the mapper does not map.
     Unsupported(Unsupported),
     /// The variables, constants and peak temporaries need more than the
     /// 31 writable registers of a PE.
@@ -44,9 +45,12 @@ pub enum MapError {
         /// Peak temporary depth.
         temps: usize,
     },
-    /// One padded iteration is longer than [`super::MAX_OPS`] slots.
+    /// The code is longer than [`super::MAX_OPS`] slots: the walk stops
+    /// at the first instruction or call that passes it, and `close` checks
+    /// the padded iteration.
     TooLong {
-        /// The slots of the padded iteration.
+        /// At least this many slots (the code so far, or the padded
+        /// iteration).
         ops: usize,
     },
     /// The lanes, records or received variables are not a shape the
@@ -58,7 +62,7 @@ impl fmt::Display for MapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MapError::Control { proc } => write!(f, "{proc}: not one straight-line block"),
-            MapError::Order { proc } => write!(f, "{proc}: values out of store order"),
+            MapError::Order { proc } => write!(f, "{proc}: a value not live or out of store order"),
             MapError::Unsupported(u) => write!(f, "unsupported: {u:?}"),
             MapError::Registers {
                 vars,

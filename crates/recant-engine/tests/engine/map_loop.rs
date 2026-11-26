@@ -48,7 +48,7 @@ fn verify_loop(
     lanes: &[Vec<Vec<u32>>],
     golden: &dyn Fn(&[u32]) -> Option<Vec<u32>>,
     m: Mapped,
-) -> (Mapped, Activity) {
+) -> (Mapped, Activity, Vec<Vec<Vec<u32>>>) {
     let mut run = m.plan.execute().unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let vars = c.module().vars.len();
     let out = m.outputs(&run);
@@ -88,7 +88,7 @@ fn verify_loop(
     let k = run.engine.counters();
     assert_eq!(k.backward, k.forward, "{name}: backward activity");
     let fwd = k.forward.clone();
-    (m, fwd)
+    (m, fwd, out)
 }
 
 /// Map on `K = 1` (`map` and `map_on(.., 1)`) and on `K = 2` (`map_on(.., 2)`),
@@ -103,14 +103,12 @@ fn check_one_and_two(
     let m1 = map(c, recv, lanes).unwrap_or_else(|e| panic!("{name} K=1: {e}"));
     let one = map_on(c, recv, lanes, 1).unwrap_or_else(|e| panic!("{name} map_on 1: {e}"));
     assert_eq!(m1.plan.config, one.plan.config, "{name}: map_on 1 == map");
-    let base_out = one.outputs(&one.plan.execute().expect("runs"));
-    let (m1, a1) = verify_loop(name, c, recv, lanes, golden, m1);
+    let (m1, a1, base_out) = verify_loop(name, c, recv, lanes, golden, m1);
 
     let m2 = map_on(c, recv, lanes, 2).unwrap_or_else(|e| panic!("{name} K=2: {e}"));
-    let out2 = m2.outputs(&m2.plan.execute().expect("runs"));
     assert_eq!(m2.sent, m1.sent, "{name}: K=2 sent == K=1 sent");
+    let (m2, a2, out2) = verify_loop(name, c, recv, lanes, golden, m2);
     assert_eq!(out2, base_out, "{name}: K=2 outputs == K=1 outputs");
-    let (m2, a2) = verify_loop(name, c, recv, lanes, golden, m2);
     ((m1, a1), (m2, a2))
 }
 
@@ -325,7 +323,7 @@ fn lifted_chacha20_rounds_maps_cleanly() {
         Some(w)
     };
     let m = map(&c, &recv, &lanes).expect("chacha20::rounds auto-clusters");
-    let (m, act) = verify_loop("kernels::chacha20::rounds", &c, &recv, &lanes, &golden, m);
+    let (m, act, _) = verify_loop("kernels::chacha20::rounds", &c, &recv, &lanes, &golden, m);
     assert_eq!(m.vars, 50);
     assert_eq!(m.lanes[0].sites.len(), 2);
     assert_eq!(m.regs, vec![(25, 0, 1), (25, 1, 1)]);

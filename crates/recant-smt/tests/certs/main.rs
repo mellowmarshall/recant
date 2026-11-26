@@ -93,6 +93,7 @@ mod names;
 mod ops_signed_lemmas;
 mod ops_signed_split;
 mod optimized;
+mod pebble;
 mod pid_fft;
 mod pid_step;
 mod pisa;

@@ -42,25 +42,69 @@ use crate::op::{Op, Reg};
 use recant_mir::ir::{Dir, Expr, UpdateOp, Value};
 use std::collections::HashMap;
 
-/// The code of one procedure (or one dropped arm): events in program
-/// order, and each site's operation count.
+/// One repeated chunk of events (one `Config` segment per record).
+#[derive(Clone, Debug)]
+pub(super) struct Chunk {
+    /// How many times `evs` runs (`>= 1`).
+    pub(super) repeat: u32,
+    /// The events, in program order.
+    pub(super) evs: Vec<Ev>,
+}
+
+/// The code of one procedure (or one loop body / dropped arm): chunks in
+/// program order, and each site's total unique operation count.
 #[derive(Clone, Debug)]
 pub(super) struct Code {
-    /// The events.
-    pub(super) evs: Vec<Ev>,
+    /// The chunks (adjacent `repeat == 1` chunks are merged).
+    pub(super) chunks: Vec<Chunk>,
     len: Vec<usize>,
+}
+
+/// Invert one event: operation to its inverse, move to the move back.
+fn invert_ev(ev: Ev) -> Ev {
+    match ev {
+        Ev::Op(s, op) => Ev::Op(s, op.inverse()),
+        Ev::Move { from, to, s, d } => Ev::Move {
+            from: to,
+            to: from,
+            s: d,
+            d: s,
+        },
+    }
+}
+
+/// Wrap `chunks` with port `RECV` events at the front and `SEND` events at
+/// the back, merging adjacent `repeat == 1` chunks and dropping empty ones.
+pub(super) fn wrap_chunks(chunks: &[Chunk], recv: Vec<Ev>, sent: Vec<Ev>) -> Vec<Chunk> {
+    let mut out: Vec<Chunk> = Vec::new();
+    let push = |out: &mut Vec<Chunk>, repeat: u32, evs: Vec<Ev>| {
+        if evs.is_empty() {
+            return;
+        }
+        if repeat == 1 && out.last().is_some_and(|c| c.repeat == 1) {
+            out.last_mut().expect("non-empty").evs.extend(evs);
+        } else {
+            out.push(Chunk { repeat, evs });
+        }
+    };
+    push(&mut out, 1, recv);
+    for c in chunks {
+        push(&mut out, c.repeat, c.evs.clone());
+    }
+    push(&mut out, 1, sent);
+    out
 }
 
 impl Code {
     /// No code, on `sites` sites.
     pub(super) fn new(sites: usize) -> Code {
         Code {
-            evs: Vec::new(),
+            chunks: Vec::new(),
             len: vec![0; sites],
         }
     }
 
-    /// Refuse once a site's code passes [`MAX_OPS`].
+    /// Refuse once a site's unique code passes [`MAX_OPS`].
     fn bounded(&self) -> Res {
         match self.len.iter().copied().max() {
             Some(ops) if ops > MAX_OPS => Err(MapError::TooLong { ops }),
@@ -68,25 +112,56 @@ impl Code {
         }
     }
 
+    /// The trailing `repeat == 1` chunk's event buffer, opening one if needed.
+    fn tail_mut(&mut self) -> &mut Vec<Ev> {
+        if !self.chunks.last().is_some_and(|c| c.repeat == 1) {
+            self.chunks.push(Chunk {
+                repeat: 1,
+                evs: Vec::new(),
+            });
+        }
+        &mut self.chunks.last_mut().expect("pushed").evs
+    }
+
     /// Append `ops` as operations of site `s`.
     fn ops(&mut self, s: usize, ops: Vec<Op>) -> Res {
+        if ops.is_empty() {
+            return Ok(());
+        }
         self.len[s] += ops.len();
-        self.evs.extend(ops.into_iter().map(|op| Ev::Op(s, op)));
+        self.tail_mut()
+            .extend(ops.into_iter().map(|op| Ev::Op(s, op)));
         self.bounded()
     }
 
     /// Append one move.
     fn mv(&mut self, from: usize, to: usize, s: Reg, d: Reg) -> Res {
-        self.evs.push(Ev::Move { from, to, s, d });
+        self.tail_mut().push(Ev::Move { from, to, s, d });
         self.len[from] += 1;
         self.len[to] += 1;
         self.bounded()
     }
 
-    /// The events from `start` on, as code of their own.
-    pub(super) fn since(&self, start: usize) -> Code {
+    /// A position mark before a straight-line fill (`with_guard`).
+    pub(super) fn mark(&self) -> (usize, usize) {
+        match self.chunks.last() {
+            Some(c) if c.repeat == 1 => (self.chunks.len() - 1, c.evs.len()),
+            _ => (self.chunks.len(), 0),
+        }
+    }
+
+    /// The events appended since `mark` (all in one `repeat == 1` chunk), as
+    /// code of their own.
+    pub(super) fn since(&self, (ci, ei): (usize, usize)) -> Code {
         let mut tail = Code::new(self.len.len());
-        for &ev in &self.evs[start..] {
+        let Some(chunk) = self.chunks.get(ci) else {
+            return tail;
+        };
+        let slice = &chunk.evs[ei..];
+        if slice.is_empty() {
+            return tail;
+        }
+        for &ev in slice {
             match ev {
                 Ev::Op(s, _) => tail.len[s] += 1,
                 Ev::Move { from, to, .. } => {
@@ -94,8 +169,11 @@ impl Code {
                     tail.len[to] += 1;
                 }
             }
-            tail.evs.push(ev);
         }
+        tail.chunks.push(Chunk {
+            repeat: 1,
+            evs: slice.to_vec(),
+        });
         tail
     }
 
@@ -109,12 +187,14 @@ impl Code {
         if total > MAX_OPS {
             return Err(MapError::TooLong { ops: total });
         }
-        for &ev in &body.evs {
-            if let Ev::Op(_, op) = ev {
-                debug_assert!(!matches!(
-                    op,
-                    Op::Send { .. } | Op::Recv { .. } | Op::Unsend { .. } | Op::Unrecv { .. }
-                ));
+        for c in &body.chunks {
+            for &ev in &c.evs {
+                if let Ev::Op(_, op) = ev {
+                    debug_assert!(!matches!(
+                        op,
+                        Op::Send { .. } | Op::Recv { .. } | Op::Unsend { .. } | Op::Unrecv { .. }
+                    ));
+                }
             }
         }
         self.len
@@ -122,16 +202,70 @@ impl Code {
             .zip(&body.len)
             .for_each(|(a, b)| *a += b);
         match dir {
-            Dir::Forward => self.evs.extend_from_slice(&body.evs),
-            Dir::Backward => self.evs.extend(body.evs.iter().rev().map(|&ev| match ev {
-                Ev::Op(s, op) => Ev::Op(s, op.inverse()),
-                Ev::Move { from, to, s, d } => Ev::Move {
-                    from: to,
-                    to: from,
-                    s: d,
-                    d: s,
-                },
-            })),
+            Dir::Forward => {
+                for c in &body.chunks {
+                    if c.evs.is_empty() {
+                        continue;
+                    }
+                    if c.repeat == 1 {
+                        self.tail_mut().extend_from_slice(&c.evs);
+                    } else {
+                        self.chunks.push(c.clone());
+                    }
+                }
+            }
+            Dir::Backward => {
+                for c in body.chunks.iter().rev() {
+                    if c.evs.is_empty() {
+                        continue;
+                    }
+                    let inv: Vec<Ev> = c.evs.iter().rev().copied().map(invert_ev).collect();
+                    if c.repeat == 1 {
+                        self.tail_mut().extend(inv);
+                    } else {
+                        self.chunks.push(Chunk {
+                            repeat: c.repeat,
+                            evs: inv,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Append `body` executed `repeat` times: one repeated chunk when `body`
+    /// is a single `repeat == 1` chunk, else `repeat` flattened copies of
+    /// `body`'s chunks (refusing once any site passes [`MAX_OPS`]).
+    pub(super) fn append_repeat(&mut self, body: &Code, repeat: u32) -> Res {
+        if repeat == 0 || body.chunks.iter().all(|c| c.evs.is_empty()) {
+            return Ok(());
+        }
+        if repeat == 1 {
+            return self.append(body, Dir::Forward);
+        }
+        if let [c] = body.chunks.as_slice()
+            && c.repeat == 1
+        {
+            let total = (self.len.iter().zip(&body.len))
+                .map(|(&a, &b)| a.saturating_add(b))
+                .max()
+                .unwrap_or(0);
+            if total > MAX_OPS {
+                return Err(MapError::TooLong { ops: total });
+            }
+            self.len
+                .iter_mut()
+                .zip(&body.len)
+                .for_each(|(a, b)| *a += b);
+            self.chunks.push(Chunk {
+                repeat,
+                evs: c.evs.clone(),
+            });
+            return Ok(());
+        }
+        for _ in 0..repeat {
+            self.append(body, Dir::Forward)?;
         }
         Ok(())
     }

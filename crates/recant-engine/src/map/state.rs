@@ -1,0 +1,201 @@
+//! Per-variable constant and clean-zero state along the mapper's walk
+//! (slice 7): proves `local`/`delocal` zero checks (`if 1 then skip else
+//! skip fi x == 0` and its inverse) and counted-loop entry assertions
+//! (`from i == lo ...`).
+
+use super::clean::{self, Step};
+use super::region::Item;
+use recant_mir::ir::{BinOp, Expr, UpdateOp};
+
+/// Match `v == k` or `k == v` on cells (`cell = var + 1`), returning `(var, k)`.
+pub(super) fn eq_const(e: &Expr) -> Option<(usize, u32)> {
+    let Expr::Bin(BinOp::Eq, a, b) = e else {
+        return None;
+    };
+    let cell = |x: &Expr| match x {
+        Expr::Val(v) => (v.0 as usize).checked_sub(1),
+        _ => None,
+    };
+    match (a.as_ref(), b.as_ref()) {
+        (x, Expr::Lit(k)) | (Expr::Lit(k), x) => Some((cell(x)?, *k)),
+        _ => None,
+    }
+}
+
+/// Does an `if` arm contain no instructions or nested control (only `Link`s)?
+pub(super) fn is_skip(items: &[Item]) -> bool {
+    items.iter().all(|i| matches!(i, Item::Link { .. }))
+}
+
+/// Per-scope write masks: all writes and writes made by callees.
+pub(super) struct Writes {
+    pub(super) all: Vec<bool>,
+    pub(super) calls: Vec<bool>,
+}
+
+impl Writes {
+    pub(super) fn new(vars: usize) -> Writes {
+        Writes {
+            all: vec![false; vars],
+            calls: vec![false; vars],
+        }
+    }
+
+    pub(super) fn merge(&mut self, other: &Writes) {
+        for (a, &b) in self.all.iter_mut().zip(&other.all) {
+            *a |= b;
+        }
+        for (a, &b) in self.calls.iter_mut().zip(&other.calls) {
+            *a |= b;
+        }
+    }
+}
+
+/// Per-variable constant and clean-zero state along the current walk path.
+#[derive(Clone, Debug)]
+pub(super) struct State {
+    /// Statically proved constant value of each store variable (`0..vars`).
+    pub(super) known: Vec<Option<u32>>,
+    /// Index in the current `steps` slice where each variable was last proved
+    /// equal to 0 (`None` if not proved 0 in this scope).
+    zero_at: Vec<Option<usize>>,
+}
+
+impl State {
+    /// Entry state of `main`: variables not in `recv` start at 0.
+    pub(super) fn entry(vars: usize, recv: &[usize]) -> State {
+        let known: Vec<Option<u32>> = (0..vars)
+            .map(|v| (recv.binary_search(&v).is_err()).then_some(0))
+            .collect();
+        State::from_known(known)
+    }
+
+    /// Fresh scope state (e.g. a callee, an `if` arm, or a loop body) with
+    /// `steps` starting at index 0.
+    pub(super) fn from_known(known: Vec<Option<u32>>) -> State {
+        let zero_at = known.iter().map(|&k| (k == Some(0)).then_some(0)).collect();
+        State { known, zero_at }
+    }
+
+    /// Evaluate cell-indexed `e` under `self.known`.
+    pub(super) fn eval(&self, e: &Expr) -> Option<u32> {
+        recant_mir::eval::eval(e, &|v| {
+            let idx = (v.0 as usize).checked_sub(1)?;
+            self.known.get(idx).copied().flatten()
+        })
+    }
+
+    /// Prove that store variable `v` holds 0 at the end of `steps`, using
+    /// constant tracking or a mirrored `clean::kept` slice from `zero_at[v]`.
+    pub(super) fn prove_zero(&mut self, v: usize, steps: &[Step]) -> bool {
+        if self.known[v] == Some(0) {
+            self.zero_at[v] = Some(steps.len());
+            return true;
+        }
+        if let Some(s0) = self.zero_at[v]
+            && clean::kept(&steps[s0..], self.known.len())[v]
+        {
+            self.known[v] = Some(0);
+            self.zero_at[v] = Some(steps.len());
+            return true;
+        }
+        false
+    }
+
+    /// Check whether `v` is proved equal to `want` at the end of `steps`.
+    pub(super) fn prove_const(&mut self, v: usize, want: u32, steps: &[Step]) -> bool {
+        if want == 0 {
+            self.prove_zero(v, steps)
+        } else {
+            self.known[v] == Some(want)
+        }
+    }
+
+    /// Update constant state after `v op= e` (`next_len` is `steps.len()` after
+    /// the step is pushed).
+    pub(super) fn step_update(&mut self, v: usize, op: UpdateOp, e: &Expr, next_len: usize) {
+        if self.known[v] == Some(0) {
+            self.zero_at[v] = Some(next_len - 1);
+        }
+        let new = self.known[v]
+            .zip(self.eval(e))
+            .map(|(h, k)| recant_mir::eval::apply(op, h, k));
+        self.known[v] = new;
+        if new == Some(0) {
+            self.zero_at[v] = Some(next_len);
+        }
+    }
+
+    /// Update constant state after `swap(a, b)`.
+    pub(super) fn step_swap(&mut self, a: usize, b: usize, next_len: usize) {
+        for v in [a, b] {
+            if self.known[v] == Some(0) {
+                self.zero_at[v] = Some(next_len - 1);
+            }
+        }
+        self.known.swap(a, b);
+        for v in [a, b] {
+            if self.known[v] == Some(0) {
+                self.zero_at[v] = Some(next_len);
+            }
+        }
+    }
+
+    /// Join constant states from two `if` arms after `Step::If` is pushed.
+    pub(super) fn join_arms(&mut self, t: &State, f: &State, next_len: usize) {
+        for v in 0..self.known.len() {
+            if self.known[v] == Some(0) {
+                self.zero_at[v] = Some(next_len - 1);
+            }
+            self.known[v] = if t.known[v] == f.known[v] {
+                t.known[v]
+            } else {
+                None
+            };
+            if self.known[v] == Some(0) {
+                self.zero_at[v] = Some(next_len);
+            }
+        }
+    }
+
+    /// Replace `known` after a literal `if` arm, loop, or callee, refreshing
+    /// `zero_at` for variables proved 0 before or after the step.
+    pub(super) fn set_known(&mut self, known: Vec<Option<u32>>, next_len: usize) {
+        for v in 0..self.known.len() {
+            if self.known[v] == Some(0) {
+                self.zero_at[v] = Some(next_len - 1);
+            }
+        }
+        self.known = known;
+        for v in 0..self.known.len() {
+            if self.known[v] == Some(0) {
+                self.zero_at[v] = Some(next_len);
+            }
+        }
+    }
+
+    /// Check if an empty-arm `if` is a proved assertion-only check:
+    /// forward `if k then skip else skip fi e` (`k != 0`, `e` proved non-zero)
+    /// or its inverse `if e then skip else skip fi k` (`k != 0`, `e` proved
+    /// non-zero), as generated by `local`/`delocal` and `for`.
+    pub(super) fn check_zero_assert(
+        &mut self,
+        c: &Expr,
+        assert: &Expr,
+        empty: bool,
+        steps: &[Step],
+    ) -> bool {
+        if !empty {
+            return false;
+        }
+        let target = match (c, assert) {
+            (Expr::Lit(k), e) if *k != 0 => e,
+            (e, Expr::Lit(k)) if *k != 0 => e,
+            _ => return false,
+        };
+        if let Some((v, 0)) = eq_const(target) {
+            self.prove_zero(v, steps);
+        }
+        self.eval(target).is_some_and(|w| w != 0)
+    }
+}

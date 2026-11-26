@@ -1,17 +1,21 @@
-//! The structured control of one procedure (slice 4): its blocks as a
-//! tree of straight-line code and structured `if`s.
+//! The structured control of one procedure (slices 4 and 7): its blocks
+//! as a tree of straight-line code, structured `if`s and structured
+//! loops.
 //!
 //! A procedure has this shape when, from its `begin` block, every tail is
 //! `end`, a jump to a block that a jump enters (the code goes on there),
-//! a jump to an `if` join (an arm ends), or an `if` fork whose two arms
+//! a jump to an `if` join (an arm ends), an `if` fork whose two arms
 //! (each entered by a jump head on the fork's label) end at one join, the
 //! true arm on the join's true label and the false arm on its false
-//! label; the code then goes on in the join block. Every block is part of
-//! the tree once. A loop (a `Region::Loop` head or tail), or any other
-//! layout, is not this shape ([`tree`] gives `None`; the walk refuses it
-//! with `MapError::Control`).
+//! label (the code then goes on in the join block), or a jump to a loop's
+//! entry label whose top (`Region::Loop` head) runs a body to one
+//! `Region::Loop` exit fork whose false label enters a return part that
+//! jumps back to the top's back label, and whose true label continues
+//! after the loop. Every block is part of the tree once. Any other layout
+//! is not this shape ([`tree`] gives `None`; the walk refuses it with
+//! `MapError::Control`).
 
-use recant_mir::ir::{Block, Expr, Instr, Label, Link, Proc, Region, Value};
+use recant_mir::ir::{Block, Expr, Fork, Instr, Label, Link, Proc, Region, Value};
 use std::collections::HashMap;
 
 /// One step of a straight-line sequence.
@@ -28,6 +32,29 @@ pub(super) enum Item<'p> {
     },
     /// A structured `if`.
     If(Box<If<'p>>),
+    /// A structured loop.
+    Loop(Box<Loop<'p>>),
+}
+
+/// A structured loop: entry jump, top assertion, body, exit condition,
+/// return part and continuation head.
+pub(super) struct Loop<'p> {
+    /// The values the entry jump passes.
+    pub(super) enter: &'p [Value],
+    /// The entry assertion, over `head`.
+    pub(super) entry: &'p Expr,
+    /// The values the loop top defines.
+    pub(super) head: &'p [Value],
+    /// The body `b`.
+    pub(super) body: Vec<Item<'p>>,
+    /// The exit condition, over `exit`.
+    pub(super) until: &'p Expr,
+    /// The values the exit fork passes.
+    pub(super) exit: &'p [Value],
+    /// The return part `r`.
+    pub(super) ret: Arm<'p>,
+    /// The values the block after the loop defines.
+    pub(super) after: &'p [Value],
 }
 
 /// A structured `if`: a fork, two arms and their join.
@@ -74,6 +101,19 @@ enum Exit<'p> {
         block: usize,
         values: &'p [Value],
     },
+    /// At a loop exit fork.
+    Until {
+        cond: &'p Expr,
+        values: &'p [Value],
+        out: Label,
+        ret: Label,
+    },
+    /// By a back-edge jump on `label` to the loop top `block`.
+    LoopBack {
+        label: Label,
+        block: usize,
+        values: &'p [Value],
+    },
 }
 
 /// The parse state: the procedure, the block each label lands on, and
@@ -84,16 +124,14 @@ struct Parse<'p> {
     seen: Vec<bool>,
 }
 
-/// The tree of `p`, or `None` if `p` is not straight-line code and
-/// structured `if`s.
+/// The tree of `p`, or `None` if `p` is not straight-line code,
+/// structured `if`s and structured loops.
 pub(super) fn tree(p: &Proc) -> Option<Tree<'_>> {
     let mut heads = HashMap::new();
     let mut begin = None;
     for (i, b) in p.blocks.iter().enumerate() {
-        match &b.head {
-            Link::Ends(_) if begin.replace(i).is_some() => return None,
-            Link::Fork(f) if f.region == Region::Loop => return None,
-            _ => {}
+        if matches!(&b.head, Link::Ends(_)) && begin.replace(i).is_some() {
+            return None;
         }
         for &l in b.head.labels() {
             if heads.insert(l, i).is_some() {
@@ -132,7 +170,8 @@ impl<'p> Parse<'p> {
         Some(&p.blocks[b])
     }
 
-    /// The sequence from block `b` on, to `end` or to a join.
+    /// The sequence from block `b` on, to `end`, a join, a loop exit or
+    /// a loop back-edge.
     fn seq(&mut self, b: usize) -> Option<(Vec<Item<'p>>, Exit<'p>)> {
         let p: &'p Proc = self.p;
         let mut items = Vec::new();
@@ -156,6 +195,19 @@ impl<'p> Parse<'p> {
                             };
                             return Some((items, exit));
                         }
+                        Link::Fork(f) if f.region == Region::Loop && *l == f.labels[1] => {
+                            let exit = Exit::LoopBack {
+                                label: *l,
+                                block: next,
+                                values: out,
+                            };
+                            return Some((items, exit));
+                        }
+                        Link::Fork(f) if f.region == Region::Loop && *l == f.labels[0] => {
+                            let (lp, cont) = self.loop_region(out, next, f)?;
+                            items.push(Item::Loop(Box::new(lp)));
+                            block = cont;
+                        }
                         _ => return None,
                     }
                 }
@@ -178,9 +230,82 @@ impl<'p> Parse<'p> {
                     })));
                     block = join;
                 }
+                Link::Fork(f) if f.region == Region::Loop => {
+                    let exit = Exit::Until {
+                        cond: &f.cond,
+                        values: &f.values,
+                        out: f.labels[0],
+                        ret: f.labels[1],
+                    };
+                    return Some((items, exit));
+                }
                 Link::Fork(_) => return None,
             }
         }
+    }
+
+    /// A structured loop entered on `top` (with top fork `f`) by `enter`,
+    /// returning the loop and the already-visited continuation block after
+    /// its exit label.
+    fn loop_region(
+        &mut self,
+        enter: &'p [Value],
+        top: usize,
+        f: &'p Fork,
+    ) -> Option<(Loop<'p>, &'p Block)> {
+        let p: &'p Proc = self.p;
+        let (body, exit) = self.seq(top)?;
+        let Exit::Until {
+            cond: until,
+            values: exit_vals,
+            out,
+            ret: ret_label,
+        } = exit
+        else {
+            return None;
+        };
+        let rb = *self.heads.get(&ret_label)?;
+        let Link::Jump(rl, ret_head) = &p.blocks[rb].head else {
+            return None;
+        };
+        if *rl != ret_label {
+            return None;
+        }
+        let (ret_items, ret_exit) = self.seq(rb)?;
+        let Exit::LoopBack {
+            label: back_label,
+            block: back_block,
+            values: ret_tail,
+        } = ret_exit
+        else {
+            return None;
+        };
+        if back_block != top || back_label != f.labels[1] {
+            return None;
+        }
+        let ob = *self.heads.get(&out)?;
+        let cont = self.visit(ob)?;
+        let Link::Jump(ol, after) = &cont.head else {
+            return None;
+        };
+        if *ol != out {
+            return None;
+        }
+        let lp = Loop {
+            enter,
+            entry: &f.cond,
+            head: &f.values,
+            body,
+            until,
+            exit: exit_vals,
+            ret: Arm {
+                head: ret_head,
+                items: ret_items,
+                tail: ret_tail,
+            },
+            after,
+        };
+        Some((lp, cont))
     }
 
     /// The arm entered on `label`, with the label and block of the join

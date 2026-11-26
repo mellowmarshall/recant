@@ -2,6 +2,8 @@
 
 pub mod bound;
 pub mod cfg;
+pub mod clang;
+mod clang_scan;
 pub mod consume;
 pub mod divide;
 pub mod divide_bound;
@@ -75,6 +77,7 @@ mod walk_steps;
 pub mod wrap;
 
 pub use bound::Steps;
+pub use clang::{lift_clang, lift_clang_copy};
 pub use consume::Contract;
 pub use embed::{
     FUEL, Lifted, Stats, lift, lift_copy, lift_copy_gated, lift_copy_with, lift_copy_with_gated,

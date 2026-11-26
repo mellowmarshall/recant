@@ -45,7 +45,7 @@ fn malformed() -> Vec<(String, String)> {
     let deep = format!("x1 += {}1{}", "(".repeat(1200), ")".repeat(1200));
     let many: String = (0..120).map(|_| "x9 += 1; ").collect();
     let wake = "memory/park_wake.rc";
-    let cases: [Case; 32] = [
+    let cases: [Case; 38] = [
         ("character", "sum_loop.rc", &[("x1 += x0", "x1 += x0 @")]),
         (
             "literal",
@@ -144,6 +144,36 @@ fn malformed() -> Vec<(String, String)> {
             "param-recursion",
             "scoped/chacha_qr_proc.rc",
             &[("c += d; b ^= c; b rotl= 7", "call qr(a, b, c, d)")],
+        ),
+        (
+            "array-size-zero",
+            "scoped/fir_array.rc",
+            &[("array x[4]", "array x[0]")],
+        ),
+        (
+            "array-size-mismatch",
+            "scoped/array_mix_proc.rc",
+            &[("array a[4]", "array a[8]")],
+        ),
+        (
+            "raw-memory-mix",
+            "scoped/fir_array.rc",
+            &[("out ^= x[tap]", "out ^= m[tap]")],
+        ),
+        (
+            "array-kind-scalar-index",
+            "scoped/fir_array.rc",
+            &[("out ^= x[tap]", "out ^= y[tap]")],
+        ),
+        (
+            "array-kind-param",
+            "scoped/array_mix_proc.rc",
+            &[("call mix(a, b, k);", "call mix(tag, b, k);")],
+        ),
+        (
+            "array-aliased-arg",
+            "scoped/array_mix_proc.rc",
+            &[("call mix(a, b, k);", "call mix(a, a, k);")],
         ),
     ];
     cases

@@ -5,6 +5,7 @@ mod cases;
 #[path = "../support/json.rs"]
 mod json;
 
+mod arrays;
 mod bend;
 mod cli;
 mod codes;

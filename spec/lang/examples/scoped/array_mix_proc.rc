@@ -1,0 +1,32 @@
+// Parameterized reversible array-pair mixer over two disjoint fixed-length
+// arrays: array a[4] (m[0..4]) and array b[4] (m[4..8]). procedure
+// mix(array dst[4], array src[4], key) exchanges src[i] into a local ancilla
+// t, adds (t ^ key) + i into dst[i], rotates dst[i] left by 3, and restores
+// src[i]. main computes mix(a, b, k), copies a[idx] into tag (so idx >= 4
+// stops with SAssert before touching b[0]), uncalls mix(a, b, k) to restore
+// a and b, then applies mix(b, a, k). Slots follow tag: i (for), t (local),
+// _arr (dst[i] +=), _arr_1 (dst[i] rotl=).
+//
+// run: [0x12345678, 2, 0, 0, 0, 0, 0] m [1, 2, 3, 4, 10, 20, 30, 40] -> [0x12345678, 2, 2443359064, 0, 0, 0, 0] m [1, 2, 3, 4, 2443359256, 2443359352, 2443359448, 2443359544]
+// run: [5, 0, 9, 0, 0, 0, 0] m [0x80000001, 7, 0, 100, 3, 4, 5, 6] -> [5, 0, 53, 0, 0, 0, 0] m [0x80000001, 7, 0, 100, 60, 56, 96, 848]
+// run: [0x12345678, 4, 0, 0, 0, 0, 0] m [1, 2, 3, 4, 10, 20, 30, 40] -> stop SAssert
+
+k idx tag
+array a[4]
+array b[4]
+
+procedure mix(array dst[4], array src[4], key)
+  for i = 0 to 3 do
+    local t = 0 do
+      t <=> src[i];
+      dst[i] += (t ^ key) + i;
+      dst[i] rotl= 3;
+      t <=> src[i]
+    delocal t = 0
+  rof
+
+procedure main
+  call mix(a, b, k);
+  tag ^= a[idx];
+  uncall mix(a, b, k);
+  call mix(b, a, k)

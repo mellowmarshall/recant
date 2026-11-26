@@ -7,6 +7,7 @@
 //! operators, folded to the left, so the grammar alone fixes precedence and
 //! associativity.
 
+use crate::arrays::{self, ArrayAccessKind, ArrayLayout, Param, ParamKind, TopDecl};
 use crate::ast::{
     BinOp, Expr, ExprKind, MemOp, Name, Program, ShiftOp, Spelled, Stmt, StmtKind, UpdateOp,
 };
@@ -17,7 +18,7 @@ use crate::lexer::{Kind, Token};
 use crate::params::{self, Arg, RawProc, RawStmt};
 use crate::scoped::{self, Locals};
 use crate::span::Span;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// The diagnostic of an expression that chains more than [`MAX_DEPTH`]
 /// operators, or of a program that nests deeper (`nesting`).
@@ -37,6 +38,8 @@ pub(crate) struct Reader<'a> {
     toks: &'a [Token],
     /// The scopes of the locals ([`crate::scoped`]).
     locals: RefCell<Locals>,
+    /// Whether the program declares any `array` (top-level or parameter).
+    has_arrays: Cell<bool>,
 }
 
 /// An operator node of an expression production.
@@ -68,12 +71,21 @@ fn kids(n: &Cst, r: Rule) -> Vec<&Cst> {
     n.kids.iter().filter(|k| k.rule == r).collect()
 }
 
+fn proc_has_array_param(p: &Cst) -> bool {
+    kids(p, Rule::ParameterList).into_iter().any(|pl| {
+        kids(pl, Rule::Parameter)
+            .into_iter()
+            .any(|param| param.kids.iter().any(|k| k.rule == Rule::ArrayDeclaration))
+    })
+}
+
 impl<'a> Reader<'a> {
     /// The reader of `toks`.
     pub(crate) fn new(toks: &'a [Token]) -> Self {
         Reader {
             toks,
             locals: RefCell::default(),
+            has_arrays: Cell::new(false),
         }
     }
 
@@ -131,9 +143,12 @@ impl<'a> Reader<'a> {
 
     /// The program of `n`, or every diagnostic of its reading.
     pub(crate) fn program(&self, n: &Cst) -> Result<Program, Vec<Diagnostic>> {
-        let (mut vars, raw_procs, span) = self.unscoped(n).map_err(|d| vec![d])?;
+        let mut decl_errors = Vec::new();
+        let (mut vars, layout, raw_procs, span) =
+            self.unscoped(n, &mut decl_errors).map_err(|d| vec![d])?;
         let (slots, mut errors) = self.locals.take().finish();
-        let expanded = params::expand(&vars, &slots, raw_procs, &mut errors);
+        errors.extend(decl_errors);
+        let expanded = params::expand(&vars, &slots, &layout, raw_procs, &mut errors);
         if !errors.is_empty() {
             errors.sort_by_key(|d| d.span.start);
             return Err(errors);
@@ -146,22 +161,84 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn unscoped(&self, n: &Cst) -> Result<(Vec<Name>, Vec<RawProc>, Span), Diagnostic> {
-        let vars: Vec<Name> = kids(n, Rule::VariableDeclaration)
-            .into_iter()
-            .map(|v| self.name(v))
-            .collect::<Result<_, _>>()?;
-        self.locals.replace(Locals::new(&vars));
-        let procs = kids(n, Rule::Procedure)
+    fn array_decl(&self, n: &Cst) -> Result<(Name, u32, Span), Diagnostic> {
+        match (&kids(n, Rule::Identifier)[..], &kids(n, Rule::Number)[..]) {
+            ([name], [num]) => Ok((self.name(name)?, self.number(num)?, self.span(num))),
+            _ => Err(self.odd(n)),
+        }
+    }
+
+    fn array_element(&self, n: &Cst) -> Result<(Name, Expr), Diagnostic> {
+        match (
+            &kids(n, Rule::Identifier)[..],
+            &kids(n, Rule::Expression)[..],
+        ) {
+            ([a], [e]) => {
+                let array = self.locals.borrow_mut().array(self.name(a)?);
+                Ok((array, self.expr(e)?))
+            }
+            _ => Err(self.odd(n)),
+        }
+    }
+
+    fn param(&self, n: &Cst) -> Result<Param, Diagnostic> {
+        let [child] = n.kids.as_slice() else {
+            return Err(self.odd(n));
+        };
+        match child.rule {
+            Rule::ArrayDeclaration => {
+                let (name, len, size_span) = self.array_decl(child)?;
+                Ok(Param {
+                    name,
+                    kind: ParamKind::Array { len, size_span },
+                })
+            }
+            Rule::Identifier => Ok(Param {
+                name: self.name(child)?,
+                kind: ParamKind::Scalar,
+            }),
+            _ => Err(self.odd(child)),
+        }
+    }
+
+    fn unscoped(
+        &self,
+        n: &Cst,
+        decl_errors: &mut Vec<Diagnostic>,
+    ) -> Result<(Vec<Name>, ArrayLayout, Vec<RawProc>, Span), Diagnostic> {
+        let mut decls = Vec::new();
+        for d in kids(n, Rule::Declaration) {
+            let [child] = d.kids.as_slice() else {
+                return Err(self.odd(d));
+            };
+            match child.rule {
+                Rule::VariableDeclaration => decls.push(TopDecl::Scalar(self.name(child)?)),
+                Rule::ArrayDeclaration => {
+                    let (name, len, size_span) = self.array_decl(child)?;
+                    decls.push(TopDecl::Array {
+                        name,
+                        len,
+                        size_span,
+                    });
+                }
+                _ => return Err(self.odd(child)),
+            }
+        }
+        let (vars, layout) = arrays::build_layout(&decls, decl_errors);
+        let proc_csts = kids(n, Rule::Procedure);
+        self.has_arrays
+            .set(!layout.arrays.is_empty() || proc_csts.iter().any(|p| proc_has_array_param(p)));
+        self.locals.replace(Locals::new(&vars, &layout.arrays));
+        let procs = proc_csts
             .into_iter()
             .map(|p| {
                 let param_lists = kids(p, Rule::ParameterList);
                 let (params, params_span) = match &param_lists[..] {
                     [] => (Vec::new(), None),
                     [pl] => (
-                        kids(pl, Rule::Identifier)
+                        kids(pl, Rule::Parameter)
                             .into_iter()
-                            .map(|id| self.name(id))
+                            .map(|param| self.param(param))
                             .collect::<Result<Vec<_>, _>>()?,
                         Some(self.span(pl)),
                     ),
@@ -188,7 +265,7 @@ impl<'a> Reader<'a> {
                 }
             })
             .collect::<Result<_, _>>()?;
-        Ok((vars, procs, self.span(n)))
+        Ok((vars, layout, procs, self.span(n)))
     }
 
     fn stmts(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
@@ -272,6 +349,9 @@ impl<'a> Reader<'a> {
                 let [w] = word.as_slice() else {
                     return Err(self.odd(s));
                 };
+                if self.has_arrays.get() {
+                    self.locals.borrow_mut().raw_memory_mix(self.span(w));
+                }
                 let [e] = kids(w, Rule::Expression)[..] else {
                     return Err(self.odd(w));
                 };
@@ -286,6 +366,41 @@ impl<'a> Reader<'a> {
                     },
                     span,
                 })
+            }
+            (Rule::ArrayExchange | Rule::ArrayXor, [], [], [x]) => {
+                let [el] = kids(s, Rule::ArrayElement)[..] else {
+                    return Err(self.odd(s));
+                };
+                let x = self.write(x)?;
+                let (array, index) = self.array_element(el)?;
+                let op = match s.rule {
+                    Rule::ArrayExchange => MemOp::Exch,
+                    _ => MemOp::Xor,
+                };
+                RawStmt::ArrayAccess {
+                    kind: ArrayAccessKind::Mem { op, x },
+                    array,
+                    index,
+                    span,
+                }
+            }
+            (Rule::ArrayUpdate, [rhs], [], []) => {
+                let [el] = kids(s, Rule::ArrayElement)[..] else {
+                    return Err(self.odd(s));
+                };
+                let (array, index) = self.array_element(el)?;
+                let op = kids(s, Rule::UpdateOperator)
+                    .first()
+                    .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
+                    .ok_or_else(|| self.odd(s))?;
+                let rhs = self.expr(rhs)?;
+                let slot = self.locals.borrow_mut().fresh_temp("_arr", span);
+                RawStmt::ArrayAccess {
+                    kind: ArrayAccessKind::Update { op, slot, rhs },
+                    array,
+                    index,
+                    span,
+                }
             }
             (Rule::ParkStatement | Rule::WakeStatement, [], [], [x]) => {
                 let z = [Rule::ParkOperator, Rule::WakeOperator]

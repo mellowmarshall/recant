@@ -40,16 +40,24 @@
 (* Programs                                                          *)
 (* ---------------------------------------------------------------- *)
 
-(* The variables of the store, in order (variable i of the core store is
-   the i-th name), then the procedures. The procedure named "main" is the
-   program; the others form the procedure table, in order. *)
-program = { variable declaration }, procedure, { procedure } ;
+(* The variables and fixed-length word arrays of the store, in order
+   (scalar variable i is core store variable i; each array a[N] occupies a
+   contiguous slice m[base .. base + N] of core data memory in declaration
+   order), then the procedures. The procedure named "main" is the program;
+   the others form the procedure table, in order. *)
+program = { declaration }, procedure, { procedure } ;
+
+declaration = array declaration | variable declaration ;
+
+array declaration = "array", identifier, left bracket, number, right bracket ;
 
 variable declaration = identifier ;
 
 procedure = "procedure", identifier, [ parameter list ], statements ;
 
-parameter list = left parenthesis, identifier, { comma, identifier }, right parenthesis ;
+parameter list = left parenthesis, parameter, { comma, parameter }, right parenthesis ;
+
+parameter = array declaration | identifier ;
 
 comma = "," ;
 
@@ -65,6 +73,9 @@ semicolon = ";" ;
 statement = skip statement
           | memory exchange
           | memory xor
+          | array exchange
+          | array xor
+          | array update
           | update
           | swap
           | park statement
@@ -108,6 +119,18 @@ memory word = memory, left bracket, expression, right bracket ;
 memory = "m" ;
 left bracket = "[" ;
 right bracket = "]" ;
+
+(* Named fixed-length array statements (derived forms, README.md):
+   x <=> a[e], x ^= a[e], and a[e] op= rhs lower to bounds-checked core
+   m[base + e] operations. Each comes before update and swap, which share
+   its leading identifier. *)
+array exchange = identifier, swap operator, array element ;
+
+array xor = identifier, xor assign, array element ;
+
+array update = array element, update operator, expression ;
+
+array element = identifier, left bracket, expression, right bracket ;
 
 (* park x, parkz x: core SPark{False, x}, SPark{True, x}; wake x, wakez x:
    core SWake{False, x}, SWake{True, x} (PISA-T PARK, PARKZ, WAKE, WAKEZ) *)

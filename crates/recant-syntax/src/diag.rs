@@ -51,6 +51,15 @@ pub enum Code {
     /// A parameterized procedure that calls or uncalls itself, directly
     /// or through other procedures.
     ParamRecursion,
+    /// An `array` declaration with length 0, total declared array memory
+    /// past `2^32 - 1` words, or an array argument whose length does not
+    /// match the parameter's.
+    ArraySize,
+    /// Raw `m[e]` in a program that declares an `array`.
+    RawMemoryMix,
+    /// An array used as a scalar variable, or a scalar indexed or passed
+    /// where an array is expected.
+    ArrayKind,
     /// A statement reads or writes a parked variable (R-PARK, design
     /// point 5; R-EXCH, R-MXOR, R-BURN).
     ParkedAccess,
@@ -190,7 +199,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         1,
         "duplicate",
-        "a variable or parameter declared twice, or two procedures with one name",
+        "a variable, array, or parameter declared twice, or two procedures with one name",
         "",
     ),
     row(
@@ -238,7 +247,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         7,
         "shadow",
-        "`local x`, `for x`, or a procedure parameter `x` that has the name of a declared variable, a parameter of the procedure, or a local of an enclosing `local` or `for`: each local and parameter must be new in its scope",
+        "`local x`, `for x`, or a procedure parameter `x` that has the name of a declared variable or array, a parameter of the procedure, or a local of an enclosing `local` or `for`: each local and parameter must be new in its scope",
         "",
     ),
     row(
@@ -278,7 +287,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         12,
         "aliased-argument",
-        "a `call` or `uncall` passes the same variable twice, or passes a declared global referenced in the callee (L2 strict disjoint aliasing)",
+        "a `call` or `uncall` passes the same variable or array twice, or passes a declared global variable or array referenced in the callee (L2 strict disjoint aliasing)",
         "L2, R-CHK",
     ),
     row(
@@ -288,6 +297,30 @@ pub const CODES: &[CodeInfo] = &[
         "param-recursion",
         "a parameterized procedure calls or uncalls itself, directly or through other procedures: parameterized procedures are specialized per call site and cannot be recursive",
         "R-CALL",
+    ),
+    row(
+        Code::ArraySize,
+        Kind::WellFormed,
+        14,
+        "array-size",
+        "`array a[N]` with `N = 0`, declared arrays whose combined length passes `2^32 - 1`, or an array argument whose length does not match the parameter's",
+        "R-MEM",
+    ),
+    row(
+        Code::RawMemoryMix,
+        Kind::WellFormed,
+        15,
+        "raw-memory-mix",
+        "raw `m[e]` in a program that declares an `array`: declared arrays own the data memory exclusively",
+        "R-MEM",
+    ),
+    row(
+        Code::ArrayKind,
+        Kind::WellFormed,
+        16,
+        "array-kind",
+        "an array used where a scalar variable is expected, or a scalar variable indexed or passed where an array is expected",
+        "R-BND",
     ),
     row(
         Code::ParkedAccess,

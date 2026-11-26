@@ -45,6 +45,10 @@ const OPT_IN: &[(&str, &str)] = &[
         "a rustup component (rustc's own `llvm-as`, #509) that CI hosts do not install",
     ),
     (
+        "needs clang",
+        "an external tool (clang with riscv32 target, #834), not a declared CI tool",
+    ),
+    (
         "one million X25519 calls",
         "more than 5 minutes alone, past every tier",
     ),

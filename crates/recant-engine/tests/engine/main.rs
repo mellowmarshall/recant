@@ -1,5 +1,6 @@
 //! Consolidated integration tests for `recant-engine`.
 
+mod apps;
 mod array;
 mod fft;
 mod kernels;

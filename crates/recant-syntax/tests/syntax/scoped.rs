@@ -491,3 +491,26 @@ fn uncalled_param_proc_and_bad_call_arg_syntax_are_refused() {
         "found `+`",
     );
 }
+
+#[test]
+fn duplicate_procedure_declaration_keeps_first_arity() {
+    let matching_first = "x\n\
+                          procedure p(u)\n  u += 1\n\
+                          procedure p\n  x += 1\n\
+                          procedure main\n  call p(x)";
+    let ds = parse_checked(matching_first).expect_err("duplicate procedure refused");
+    let codes: Vec<Code> = ds.iter().map(|d| d.code).collect();
+    assert_eq!(codes, [Code::Duplicate], "{ds:?}");
+
+    let matching_second = "x\n\
+                           procedure p(u)\n  u += 1\n\
+                           procedure p\n  x += 1\n\
+                           procedure main\n  call p";
+    let ds = parse_checked(matching_second).expect_err("duplicate + wrong arity refused");
+    let codes: Vec<Code> = ds.iter().map(|d| d.code).collect();
+    assert_eq!(codes, [Code::Duplicate, Code::WrongArity], "{ds:?}");
+    assert!(
+        ds[1].message.contains("takes 1 argument, found none"),
+        "{ds:?}"
+    );
+}

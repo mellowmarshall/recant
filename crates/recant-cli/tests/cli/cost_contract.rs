@@ -200,10 +200,10 @@ fn gcd_joint_plan_heaviest_and_passes_match_worst_single() {
 #[ignore = "tier2"]
 fn tier2_gcd_joint_plan_heaviest_and_passes_match_worst() {
     let _budget = recant_meter::budget!();
-    let entries = recant_cli::energy_programs::all(root()).expect("all energy programs");
+    let entries = recant_cli::energy_programs::lifted(root()).expect("lifted energy programs");
     let gcd = entries
         .iter()
         .find(|p| p.id == GCD)
-        .expect("suite::arith::gcd is in energy_programs::all");
+        .expect("suite::arith::gcd is in energy_programs::lifted");
     check_gcd_under_contract(gcd);
 }

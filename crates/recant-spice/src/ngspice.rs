@@ -264,8 +264,39 @@ pub fn run(ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String
     run_on(&BUDGET, ngspice, lib_dir, deck)
 }
 
+/// The live [`RefuseRuns`] guards: while any is live, [`run`] fails.
+static REFUSE: AtomicUsize = AtomicUsize::new(0);
+
+/// While it lives, every [`run`] in this process fails without starting
+/// ngspice (issue #774: a test that may only read stores). Dropping the
+/// last guard, on a panic too, lets runs start again ([`refuse_runs`]).
+#[must_use = "runs are refused only while the guard lives"]
+pub struct RefuseRuns(());
+
+/// Refuse every [`run`] until the guard drops.
+pub fn refuse_runs() -> RefuseRuns {
+    REFUSE.fetch_add(1, Ordering::SeqCst);
+    RefuseRuns(())
+}
+
+impl Drop for RefuseRuns {
+    fn drop(&mut self) {
+        REFUSE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether a [`RefuseRuns`] guard is live.
+pub fn refusing() -> bool {
+    REFUSE.load(Ordering::SeqCst) > 0
+}
+
 /// [`run`] on the budget `budget`.
 fn run_on(budget: &Budget, ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String> {
+    if refusing() {
+        return Err(std::io::Error::other(
+            "ngspice refused: a RefuseRuns guard is live",
+        ));
+    }
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!("recant-spice-{}-{n}.cir", std::process::id()));
     std::fs::write(&path, deck)?;

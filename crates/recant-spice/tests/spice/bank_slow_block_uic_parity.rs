@@ -34,7 +34,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// Read the `e <node> <val>` end-state lines from a stored segment file.
-fn parse_end_state(path: &Path) -> Vec<(String, f64)> {
+pub(crate) fn parse_end_state(path: &Path) -> Vec<(String, f64)> {
     let text = std::fs::read_to_string(path).unwrap();
     text.lines()
         .filter_map(|l| {

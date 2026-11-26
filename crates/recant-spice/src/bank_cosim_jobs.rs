@@ -199,6 +199,12 @@ pub struct Ctx {
     /// Restart slow-loop segments with complete-OP `.ic` + `tran ... uic`
     /// (issue #803; `false` keeps the stored non-`uic` keys).
     pub uic_restart: bool,
+    /// Run each slow-loop segment on Gate 3's 4-way rotated block (issue
+    /// #774, [`crate::bank_cosim_rot`]); `false` keeps the stored keys.
+    pub rot4: bool,
+    /// A Gate 3b leg's streams and cycles on the rotated block (issue
+    /// #774, [`crate::bank_cosim_rot::Leg`]); `None` keeps the keys.
+    pub leg: Option<crate::bank_cosim_rot::Leg>,
 }
 
 impl Ctx {
@@ -237,6 +243,8 @@ impl Ctx {
             block_waves: BLOCK_WAVES,
             check_logic: false,
             uic_restart: false,
+            rot4: false,
+            leg: None,
         })
     }
 

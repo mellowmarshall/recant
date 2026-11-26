@@ -14,10 +14,10 @@
 //! - `gate2_run`: `RECANT_G2_CYCLES` (default 1536) cycles through the store
 //!   `RECANT_G2_STORE` (default `/data/Dev/recant/bank-store-symtree-g2`),
 //!   then the pre-registered decision rule.
-use crate::bank_slow_block::{CM, LAW, LOOP, loop_energy, margin_exits, segments, whole};
-use crate::bank_slow_block_ballast::{fj, harmonics};
-use crate::bank_slow_block_ballast_cal::{ballast_checks, status};
-use crate::bank_slow_block_symtree_g2_rule::{Outcome, bad, held_by, verdict};
+use crate::bank_slow_block::{CM, LAW, LOOP, loop_energy, margin_exits};
+use crate::bank_slow_block_ballast::fj;
+use crate::bank_slow_block_ballast_cal::status;
+use crate::bank_slow_block_symtree_g2_rule::{Outcome, bad, held_by, integrity, verdict};
 use recant_spice::asap7;
 use recant_spice::bank::Design;
 use recant_spice::bank_ballast::{self as bb, FinBallast};
@@ -27,7 +27,7 @@ use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_coupled::{Banked, coupled_deck};
 use recant_spice::bank_cosim_jobs::{Block, Ctx};
 use recant_spice::bank_even as be;
-use recant_spice::bank_slow_block::{self as sb, Looped, Plant, exits, seam, worst};
+use recant_spice::bank_slow_block::{self as sb, Looped, Plant, exits, worst};
 use recant_spice::bank_slow_block_seg::{self as seg, SEGMENT};
 use recant_spice::bank_slow_cost::COST;
 use recant_spice::lal2_chain_jobs::wiring;
@@ -38,23 +38,21 @@ use std::io::Write;
 use std::ops::Range;
 use std::path::PathBuf;
 
-const GATE1_STORE: &str = "/data/Dev/recant/symtree-store-752";
+pub(crate) const GATE1_STORE: &str = "/data/Dev/recant/symtree-store-752";
+pub(crate) const GATE2_STORE: &str = "/data/Dev/recant/bank-store-symtree-g2";
 /// #752's replicas: #729's 1350 Plain copies at SymTree's φ3 load.
 const REPLICAS: usize = 1539;
 /// The ballast plan's cycles (issue #754 A4: a 1,536-cycle run is the
 /// prefix of a 2,048-cycle one).
-const PLAN: usize = 2048;
+pub(crate) const PLAN: usize = 2048;
 /// The pre-registered seed.
-const SEED: u64 = 0;
+pub(crate) const SEED: u64 = 0;
 
 fn store() -> PathBuf {
-    std::env::var_os("RECANT_G2_STORE").map_or_else(
-        || PathBuf::from("/data/Dev/recant/bank-store-symtree-g2"),
-        PathBuf::from,
-    )
+    std::env::var_os("RECANT_G2_STORE").map_or_else(|| PathBuf::from(GATE2_STORE), PathBuf::from)
 }
 
-fn env_usize(v: &str, d: usize) -> usize {
+pub(crate) fn env_usize(v: &str, d: usize) -> usize {
     std::env::var(v)
         .ok()
         .and_then(|s| s.parse().ok())
@@ -166,7 +164,7 @@ fn seg_deck(
     (own, names)
 }
 
-fn fets(deck: &str) -> usize {
+pub(crate) fn fets(deck: &str) -> usize {
     deck.lines()
         .map(|l| l.trim_start().to_ascii_lowercase())
         .filter(|l| !l.starts_with('*') && !l.starts_with('.'))
@@ -305,38 +303,6 @@ fn rails_table(d: &Design, r: &Looped, cycles: usize, tail: Range<usize>) {
     }
 }
 
-/// Print the per-segment logic summary; whether every segment is
-/// functional within its tolerances.
-fn logic_table(r: &Looped) -> bool {
-    let mut ok = 0;
-    let mut w: [(f64, usize, String); 5] = std::array::from_fn(|_| (0.0, 0, String::new()));
-    for (i, s) in r.segments.iter().enumerate() {
-        let Some(g) = &s.logic else { continue };
-        ok += usize::from(g.functional() && g.used() <= 1.0);
-        for u in &g.units {
-            for (k, x) in [u.start, u.swing, u.track, u.rule, u.used()]
-                .into_iter()
-                .enumerate()
-            {
-                if x > w[k].0 {
-                    w[k] = (x, i, u.name.clone());
-                }
-            }
-        }
-    }
-    let n = r.segments.len();
-    eprintln!("### logic: {ok}/{n} segments functional with used <= 1");
-    eprintln!("| check | worst | segment | unit |");
-    eprintln!("|---|---|---|---|");
-    for (k, name) in ["start", "swing", "track", "rule", "used"]
-        .iter()
-        .enumerate()
-    {
-        eprintln!("| {name} | {:.4e} | {} | {} |", w[k].0, w[k].1, w[k].2);
-    }
-    ok == n && r.segments.iter().all(|s| s.logic.is_some())
-}
-
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn gate2_run() {
@@ -373,7 +339,6 @@ fn gate2_run() {
     eprintln!(
         "### Gate 2: K = 1 SymTree, {cycles} cycles (plan {PLAN}), seed {SEED}, {wall:.1} s here"
     );
-    let mut fails = segments(d, &r);
     let wins: Vec<Range<usize>> = (0..cycles)
         .step_by(256)
         .map(|a| a..(a + 256).min(cycles))
@@ -389,22 +354,8 @@ fn gate2_run() {
         eprintln!("### extension window 1536–{}:", cycles - 1);
         rails_table(d, &r, cycles, 1536..cycles);
     }
-    let logic_ok = logic_table(&r);
-    let h = harmonics(d, &r);
-    let res = h.iter().map(|x| x.2.abs()).fold(0.0, f64::max);
-    let jump = r
-        .segments
-        .iter()
-        .filter_map(|s| s.jump)
-        .map(|j| j.bank.max(j.block).max(j.ballast))
-        .fold(0.0, f64::max);
-    let seams = r
-        .segments
-        .iter()
-        .filter(|s| s.first > 0 && !s.first.is_multiple_of(LOOP.m))
-        .filter_map(|s| seam(d, &r.cycles, s.first))
-        .map(|x| x.amp_ratio.max(x.deg_ratio))
-        .fold(0.0, f64::max);
+    let ig = integrity(d, &r, (&fbc, cycles), &ledger);
+    let (logic_ok, res, jump, seams) = (ig.logic, ig.res, ig.jump, ig.seams);
     let n = (r.ballast.len() * cycles) as f64;
     let del: f64 = r.ballast.iter().flatten().map(|y| y.delivered).sum();
     let rec: f64 = r.ballast.iter().flatten().map(|y| y.recovered).sum();
@@ -420,12 +371,9 @@ fn gate2_run() {
         wall / 3600.0
     );
     loop_energy(d, &r);
-    fails.extend(ballast_checks(&r, &fbc, cycles));
-    fails.extend(whole(&r, cycles));
-    fails.extend(check(&ledger).1);
-    fails.extend(recant_spice::ngspice::audit().1);
     // the pre-registered rule (at the run's last cycle)
-    let integrity = fails.is_empty() && res <= 1e-4 && jump <= 1e-6 && seams <= 3.0;
+    let integrity = ig.ok();
+    let fails = ig.fails;
     let late = |w: Range<usize>| match w.start < w.end && cycles >= 1536 {
         true => bad(&ex(d, &r, w)),
         false => 0,

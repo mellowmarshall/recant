@@ -432,7 +432,9 @@ pub(crate) fn segment(
     bal: Option<&FinBallast>,
 ) -> Result<(Segment, Vec<Vec<BalCycle>>, bool, Option<Logic>), String> {
     let (t, d, b) = (&cx.timing, &cx.design, &cx.bench);
-    let mut chain = chain(p, cx.balanced, (first, SEGMENT, total))?;
+    // a Gate 3b leg runs its own cycles (marked in the deck, so the key)
+    let len = cx.leg.map_or(SEGMENT, |l| l.cycles);
+    let mut chain = crate::bank_cosim_rot::ctx_segment_chain(cx, p, (first, total))?;
     cx.apply_cells(&mut chain);
     if cx.symtree {
         chain.check()?;
@@ -442,8 +444,11 @@ pub(crate) fn segment(
     let mut names = bank_states(d, rails);
     names.extend(block_states(&body));
     if let Some(fb) = bal {
-        own = bbd::patch(&own, (d, t), rails, fb, (first, SEGMENT));
+        own = bbd::patch(&own, (d, t), rails, fb, (first, len));
         names.extend(bbd::ballast_states(rails, fb));
+    }
+    if let Some(l) = cx.leg {
+        own.push_str(&format!("* leg {} cycles {:?}\n", l.cycles, l.streams));
     }
     let text = match state {
         None => own,
@@ -473,7 +478,7 @@ pub(crate) fn segment(
         uic: use_uic,
     };
     let path = dir.join(format!("{}.txt", key_with(&spec, cx.check_logic)?));
-    let shape = (rails.len(), SEGMENT);
+    let shape = (rails.len(), len);
     let read = |s: &str| {
         let bals = if bal.is_some() {
             bbd::parse(s, shape)?
@@ -521,14 +526,14 @@ pub(crate) fn segment(
         title: &format!("slow loop on the 8-phase block, {} from {first}", p.name()),
         temp: b.setup.temp,
         vdd: t.vdd,
-        tstop: SEGMENT as f64 * t.cycle(),
+        tstop: len as f64 * t.cycle(),
         tmax,
         saved: Some(&kept),
     };
     let traps = d.res.len() - d.bank.harmonics().count();
     // the kept nodes (a ballast's `blm`/`bls` among them) and its meters
     let meters = bal.map_or(0, |_| 3 * rails.len());
-    let est = bytes((rails.len(), SEGMENT, traps), (names.len() + meters, steps));
+    let est = bytes((rails.len(), len, traps), (names.len() + meters, steps));
     let before = crate::ngspice_budget::BUDGET.peaks().len();
     let clock = std::time::Instant::now();
     let steer = prints(&names);
@@ -564,13 +569,13 @@ pub(crate) fn segment(
     };
     let strobes: Vec<Vec<Vec<f64>>> = rails
         .iter()
-        .map(|r| (0..SEGMENT).map(|n| strobed(r.ph, n)).collect())
+        .map(|r| (0..len).map(|n| strobed(r.ph, n)).collect())
         .collect::<Result<_, _>>()?;
     // the logic on the run's own time (the chain's), before the shift
     let logic = match cx.check_logic {
         true => {
             let gates = cx.gates.as_ref().unwrap_or(t);
-            let range = if first == 0 { 1..SEGMENT } else { 0..SEGMENT };
+            let range = if first == 0 { 1..len } else { 0..len };
             Some(check_logic(&tab, t, gates, &chain, &sbl::RAILS, range)?)
         }
         false => None,
@@ -584,9 +589,9 @@ pub(crate) fn segment(
     let mut bals = Vec::new();
     for (r, st) in rails.iter().zip(strobes) {
         if bal.is_some() {
-            bals.push(bbd::cycles(&tab, t, r.ph, SEGMENT + 1)?);
+            bals.push(bbd::cycles(&tab, t, r.ph, len + 1)?);
         }
-        let co = bc::cosim_cycles(&tab, t, d, (r.ph, &r.split), SEGMENT + 1)?;
+        let co = bc::cosim_cycles(&tab, t, d, (r.ph, &r.split), len + 1)?;
         cycles.push(
             co.into_iter()
                 .zip(st)

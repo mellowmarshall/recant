@@ -136,6 +136,26 @@ fn jump(a: &seg::State, b: &seg::State, names: &[String]) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// A restart's continuity jump from `prev` to `start` split across bank,
+/// block and ballast node names.
+pub(crate) fn restart_jump(
+    prev: &seg::State,
+    start: &seg::State,
+    bank: &[String],
+    held: &[String],
+) -> Jump {
+    let block: Vec<String> = prev
+        .iter()
+        .map(|x| x.0.clone())
+        .filter(|x| !bank.contains(x) && !held.contains(x))
+        .collect();
+    Jump {
+        bank: jump(prev, start, bank),
+        block: jump(prev, start, &block),
+        ballast: jump(prev, start, held),
+    }
+}
+
 /// Check a run's lengths: `cycles` a multiple of `M`, `M` of [`SEGMENT`].
 pub fn check(s: &Slow, cycles: usize) -> Result<(), String> {
     if s.m == 0 || !s.m.is_multiple_of(SEGMENT) || !cycles.is_multiple_of(s.m) {
@@ -204,18 +224,9 @@ pub fn run_progress<F: FnMut(&Progress)>(
         let at = (p.pattern, first, cycles);
         let (got, bals, cached, logic) =
             seg::segment(cx, &rails, at, state.as_ref(), (&model, dir), bal)?;
-        let jump = state.as_ref().map(|e| {
-            let block: Vec<String> = e
-                .iter()
-                .map(|x| x.0.clone())
-                .filter(|x| !bank.contains(x) && !held.contains(x))
-                .collect();
-            Jump {
-                bank: jump(e, &got.start, &bank),
-                block: jump(e, &got.start, &block),
-                ballast: jump(e, &got.start, &held),
-            }
-        });
+        let jump = state
+            .as_ref()
+            .map(|e| restart_jump(e, &got.start, &bank, &held));
         for c in first..first + SEGMENT {
             for (k, r) in rails.iter_mut().enumerate() {
                 let y = &got.cycles[k][c - first];
@@ -420,23 +431,24 @@ fn wrap180(mut d: f64) -> f64 {
     d.abs()
 }
 
-/// [`Seam`] continuity across segment boundary `at` (`None` when `at < 2` or
-/// `at + 1 >= len` for any phase).
-pub fn seam(d: &Design, cycles: &[Vec<PhaseCycle>], at: usize) -> Option<Seam> {
-    if at < 2 || cycles.is_empty() || cycles.iter().any(|c| at + 1 >= c.len()) {
-        return None;
-    }
+/// [`Seam`] across `at - 1 -> at` evaluated over flanking cycles `lo..hi`.
+pub(crate) fn seam_span(
+    d: &Design,
+    cycles: &[Vec<PhaseCycle>],
+    at: usize,
+    lo: usize,
+    hi: usize,
+) -> Seam {
     let mut s = Seam {
         amp_ratio: 0.0,
         amp: (0.0, 0.0),
         deg_ratio: 0.0,
         deg: (0.0, 0.0),
     };
+    let mid = at - lo;
     for c in cycles {
-        let lo = at.saturating_sub(SEGMENT);
-        let hi = (at + SEGMENT).min(c.len());
+        let hi = hi.min(c.len());
         let es: Vec<Vec<(usize, f64, f64)>> = (lo..hi).map(|i| bc::errors(d, &c[i].co.v)).collect();
-        let mid = at - lo;
         for h in 0..es[0].len() {
             let da = (es[mid][h].1 - es[mid - 1][h].1).abs();
             let dp = wrap180(es[mid][h].2 - es[mid - 1][h].2);
@@ -469,5 +481,15 @@ pub fn seam(d: &Design, cycles: &[Vec<PhaseCycle>], at: usize) -> Option<Seam> {
             }
         }
     }
-    Some(s)
+    s
+}
+
+/// [`Seam`] continuity across segment boundary `at` (`None` when `at < 2` or
+/// `at + 1 >= len` for any phase).
+pub fn seam(d: &Design, cycles: &[Vec<PhaseCycle>], at: usize) -> Option<Seam> {
+    if at < 2 || cycles.is_empty() || cycles.iter().any(|c| at + 1 >= c.len()) {
+        return None;
+    }
+    let lo = at.saturating_sub(SEGMENT);
+    Some(seam_span(d, cycles, at, lo, at + SEGMENT))
 }

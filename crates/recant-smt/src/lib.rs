@@ -136,6 +136,7 @@ pub mod lower_pairing;
 pub mod machine;
 pub mod model;
 pub mod mul_lemmas;
+pub mod pebble;
 pub mod pisa;
 pub mod pisa_decode;
 pub mod pisa_hook;

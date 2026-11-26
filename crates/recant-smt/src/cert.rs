@@ -86,6 +86,9 @@ pub enum Claim {
     /// data memory equals its LLVM function on the wrapped layout
     /// ([`crate::lift_mem_opt::candidate`]).
     LiftMemOpt,
+    /// A pebbled module's forward run of `main` equals the original module's
+    /// under the entry contract ([`crate::pebble::forward_equiv`]).
+    Pebble,
 }
 
 /// A certificate's query, before it is proved.

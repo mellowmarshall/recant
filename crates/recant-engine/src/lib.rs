@@ -16,9 +16,9 @@
 //! utilisation, the timing, the characterized 2LAL energy ledger of
 //! [`ledger`] against Baseline A, and the tank-load trace of
 //! [`tank_trace`]). [`map`] maps straight-line R-MIR programs onto the
-//! edge PEs automatically (slice 1 of the mapper, #32). [`counters`] holds what a run did; [`stages`],
-//! [`prices`] and [`ledger`] price it from the measured tables of
-//! `recant-energy`.
+//! edge PEs automatically (slices 1 and 2 of the mapper, #32).
+//! [`counters`] holds what a run did; [`stages`], [`prices`] and
+//! [`ledger`] price it from the measured tables of `recant-energy`.
 
 pub mod alu;
 pub mod array;
@@ -31,7 +31,8 @@ pub mod counters;
 pub mod image;
 pub mod kernels;
 pub mod ledger;
-/// The automatic mapper (slice 1): straight-line R-MIR onto edge PEs.
+/// The automatic mapper (slices 1 and 2): straight-line R-MIR onto edge
+/// PEs.
 pub mod map;
 pub mod op;
 pub mod prices;

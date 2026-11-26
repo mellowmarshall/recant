@@ -10,8 +10,14 @@
 //! there again ([`MapError::Order`]). So a callee runs on the caller's
 //! registers as they are: a call inlines the callee's code, and an
 //! `uncall` its inverse (each operation's [`Op::inverse`], in reverse
-//! order).
+//! order). Each callee's forward code is selected once and reused
+//! (memoized by table index), and the walk refuses as soon as the code
+//! passes [`MAX_OPS`] ([`MapError::TooLong`]). While it walks `main` it
+//! traces each instruction as a register-level [`Step`] for the
+//! clean-ancilla proof of `clean`.
 
+use super::MAX_OPS;
+use super::clean::{Step, on_regs};
 use super::error::{MapError, Unsupported};
 use super::regs::Regs;
 use super::select::Sel;
@@ -26,6 +32,8 @@ pub(super) struct Body {
     pub(super) ops: Vec<Op>,
     /// The register plan the code uses (checked to fit).
     pub(super) regs: Regs,
+    /// `main`'s instructions, one step each.
+    pub(super) steps: Vec<Step>,
 }
 
 /// Select `main` of `c` and every procedure it reaches.
@@ -35,18 +43,27 @@ pub(super) fn body(c: &Checked) -> Result<Body, MapError> {
         m,
         regs: Regs::new(m.vars.len()),
         stack: Vec::new(),
+        memo: HashMap::new(),
+        steps: Vec::new(),
     };
     let ops = w.proc(&m.main, None)?;
     w.regs.check()?;
-    Ok(Body { ops, regs: w.regs })
+    Ok(Body {
+        ops,
+        regs: w.regs,
+        steps: w.steps,
+    })
 }
 
 /// The walk's state: the module, the register plan and the procedures on
-/// the call stack (table indices).
+/// the call stack (table indices), each callee's forward code, and
+/// `main`'s steps.
 struct Walk<'m> {
     m: &'m Module,
     regs: Regs,
     stack: Vec<usize>,
+    memo: HashMap<usize, Vec<Op>>,
+    steps: Vec<Step>,
 }
 
 impl Walk<'_> {
@@ -75,7 +92,13 @@ impl Walk<'_> {
             .collect();
         let mut ops = Vec::new();
         for instr in &block.body {
+            if key.is_none() {
+                self.steps.push(step(instr, &vals));
+            }
             self.instr(p, instr, &mut vals, &mut ops)?;
+            if ops.len() > MAX_OPS {
+                return Err(MapError::TooLong { ops: ops.len() });
+            }
         }
         self.in_order(p, end, &mut vals)?;
         if key.is_some() {
@@ -134,8 +157,18 @@ impl Walk<'_> {
                 results,
             } => {
                 self.in_order(p, args, vals)?;
-                let callee = &self.m.procs[*proc];
-                let code = self.proc(callee, Some(*proc))?;
+                let code = match self.memo.get(proc) {
+                    Some(code) => code.clone(),
+                    None => {
+                        let code = self.proc(&self.m.procs[*proc], Some(*proc))?;
+                        self.memo.insert(*proc, code.clone());
+                        code
+                    }
+                };
+                let total = ops.len().saturating_add(code.len());
+                if total > MAX_OPS {
+                    return Err(MapError::TooLong { ops: total });
+                }
                 match dir {
                     Dir::Forward => ops.extend(code),
                     Dir::Backward => ops.extend(code.iter().rev().map(|op| op.inverse())),
@@ -148,5 +181,22 @@ impl Walk<'_> {
             Instr::Flag { .. } => return Err(MapError::Unsupported(Unsupported::Park)),
         }
         Ok(())
+    }
+}
+
+/// The register-level step of `instr`, with `vals` as before it.
+fn step(instr: &Instr, vals: &HashMap<Value, Reg>) -> Step {
+    let reg = |v: Value| vals.get(&v).copied().unwrap_or(Reg::ZERO);
+    match instr {
+        Instr::Update { op, src, e, .. } => Step::Update {
+            op: *op,
+            d: reg(*src),
+            e: on_regs(e, &reg),
+        },
+        Instr::Swap { src, .. } => Step::Swap {
+            a: reg(src.0),
+            b: reg(src.1),
+        },
+        _ => Step::Opaque,
     }
 }

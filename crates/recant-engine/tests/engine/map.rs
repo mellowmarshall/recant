@@ -1,17 +1,21 @@
-//! The automatic mapper (slice 1, `recant_engine::map`) on real programs:
-//! the straight-line examples of spec/lang/examples and kernels lifted
-//! from the rustc LLVM IR of `recant-lift-kernels`. For every mapped
-//! program each record's output equals `recant_mir::interp::run` on the
-//! same store and the program's golden value; a full backward run gives
-//! back the initial state with the forward run's activity; and every
-//! register of every PE ends as it started (no garbage). The quarter
-//! round maps to exactly the hand-mapped `chacha::quarter_round_plan`.
+//! The automatic mapper (slices 1 and 2, `recant_engine::map`) on real
+//! programs: the straight-line examples of spec/lang/examples and kernels
+//! lifted from the rustc LLVM IR of `recant-lift-kernels`. For every
+//! mapped program each record's output equals the sent variables of
+//! `recant_mir::interp::run` on the same store and of the program's golden
+//! value, and the interpreter ends every variable not sent at 0; a full
+//! backward run gives back the initial state with the forward run's
+//! activity; and every register of every PE ends as it started (no
+//! garbage). The quarter round maps to exactly the hand-mapped
+//! `chacha::quarter_round_plan`; the CRC-32 steps map to `CSWAP`s and
+//! shifts, with no multiplier and no adder.
 
 use recant_engine::cases::Lcg;
 use recant_engine::config::Topology;
 use recant_engine::counters::Activity;
 use recant_engine::kernels::{Run, chacha};
-use recant_engine::map::{MapError, Mapped, map};
+use recant_engine::map::{Mapped, map};
+use recant_engine::op::Class;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf::{self, Checked};
 use recant_workloads::{chacha20, crc32};
@@ -69,6 +73,8 @@ fn check(
     let vars = c.module().vars.len();
     let out = m.outputs(&run);
     assert_eq!(out.len(), lanes.len(), "{name}: lanes");
+    assert!(recv.iter().all(|i| m.sent.contains(i)), "{name}: recv sent");
+    let sent = |s: &[u32]| m.sent.iter().map(|&i| s[i]).collect::<Vec<u32>>();
     let mut known = 0;
     for (l, (got, recs)) in out.iter().zip(lanes).enumerate() {
         assert_eq!(got.len(), recs.len(), "{name}: lane {l} records");
@@ -76,9 +82,16 @@ fn check(
             let start = store(vars, recv, rec);
             let want = recant_mir::interp::run(c, Dir::Forward, FUEL, 0, &start)
                 .unwrap_or_else(|s| panic!("{name}: interp {s:?}"));
-            assert_eq!(got, &want, "{name}: lane {l} record {r} (a) interp");
+            assert_eq!(got, &sent(&want), "{name}: lane {l} record {r} (a) interp");
+            for i in (0..vars).filter(|i| !m.sent.contains(i)) {
+                assert_eq!(
+                    want[i], 0,
+                    "{name}: lane {l} record {r} unsent {i} ends at 0"
+                );
+            }
             if let Some(g) = golden(l, r, &start) {
-                assert_eq!(got, &g, "{name}: lane {l} record {r} (b) golden");
+                assert_eq!(want, g, "{name}: lane {l} record {r} (b) golden");
+                assert_eq!(got, &sent(&g), "{name}: lane {l} record {r} (b) golden");
                 known += 1;
             }
         }
@@ -199,13 +212,11 @@ fn shift_rotate_maps() {
 fn dot_product_maps_with_its_multiplier_latency() {
     let (m, act) = example_case("dot_product", 3, 4, 4);
     assert_eq!((m.consts, m.temps), (0, 0));
-    use recant_engine::op::Class;
     // three MACs forward, three MSUBs uncalled, per record per lane
     assert_eq!(act.of(Class::Mul), 6 * 4 * 3);
-    // 8 RECV, 6 multiplies, XOR, 8 SEND, 10 NOPs: each multiply's
-    // result waits 3 cycles before the next read (the SENDs wait for the
-    // last MSUB), so
-    // back-to-back records ran above without a fault
+    // 8 RECV, 6 multiplies, XOR, 8 SEND, 10 NOPs: each multiply's result
+    // waits 3 cycles before the next read (the SENDs wait for the last
+    // MSUB), so back-to-back records ran above without a fault
     assert_eq!(m.iteration.len(), 33);
 }
 
@@ -253,48 +264,159 @@ fn twelve_lanes_run_the_quarter_round_in_parallel() {
     assert_eq!(m.plan.config.cycles(), 20 * 3, "(g) the lanes run at once");
 }
 
-#[test]
-fn lifted_crc32_step_maps() {
-    let l = lifted("kernels::crc32_step");
-    let c = l.checked().expect("well formed");
-    let mut g = Lcg(32);
-    let recv = [0, 1];
-    let lanes: Vec<Vec<Vec<u32>>> = (0..4)
+/// No multiplier and no adder in the iteration or the run.
+fn no_mul_no_adder(name: &str, m: &Mapped, act: &Activity) {
+    let bad = |c: Class| matches!(c, Class::Mul | Class::Adder);
+    assert!(
+        m.iteration.iter().all(|op| !bad(op.class())),
+        "{name}: a multiply or an adder op"
+    );
+    assert_eq!((act.of(Class::Mul), act.of(Class::Adder)), (0, 0), "{name}");
+}
+
+/// `lanes` lanes of `recs` records of the lifted CRC-32 kernel `l`: a
+/// random register and a random datum (cut to its width) each.
+fn crc_records(
+    l: &recant_lift::Lifted,
+    seed: u32,
+    lanes: usize,
+    recs: usize,
+) -> Vec<Vec<Vec<u32>>> {
+    let mut g = Lcg(seed);
+    (0..lanes)
         .map(|_| {
-            (0..4)
+            (0..recs)
                 .map(|_| {
                     let s = l.store(&[g.next_u32(), g.next_u32()]);
                     vec![s[0], s[1]]
                 })
                 .collect()
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn lifted_crc32_step_maps_to_cswaps() {
+    let l = lifted("kernels::crc32_step");
+    let c = l.checked().expect("well formed");
+    let lanes = crc_records(&l, 32, 4, 4);
     let out = l.out();
-    let vars = l.module.vars.len();
     let golden = |_: usize, _: usize, s: &[u32]| {
         let mut w = s.to_vec();
         w[out] = crc32::step(s[0], s[1] == 1);
         Some(w)
     };
-    let (m, _) = check("kernels::crc32_step", &c, &recv, &lanes, &golden);
-    assert_eq!(m.vars, vars);
-    assert_eq!((m.consts, m.temps), (2, 4), "1 and the polynomial");
-    assert_eq!(m.iteration.len(), 130);
+    let (m, act) = check("kernels::crc32_step", &c, &[0, 1], &lanes, &golden);
+    assert_eq!(m.vars, l.module.vars.len());
+    assert_eq!(
+        m.sent,
+        vec![0, 1, out],
+        "the two temporaries stay in the PE"
+    );
+    // 1 and the polynomial; the select's condition and its `x ^ POLY` arm
+    assert_eq!((m.consts, m.temps), (2, 2));
+    no_mul_no_adder("kernels::crc32_step", &m, &act);
+    // 2 RECV, SRLX, two selects of 11 (4 to build the condition and the
+    // arm, CSWAP, XOR, CSWAP, 4 to clear), XOR, SRLX, 3 SEND: no NOP
+    assert_eq!(m.iteration.len(), 30);
 }
 
 #[test]
-fn lifted_crc32_byte_needs_more_registers_than_a_pe_has() {
+fn lifted_crc32_byte_maps_on_one_pe() {
     let l = lifted("kernels::crc32_byte");
     let c = l.checked().expect("well formed");
-    let lanes = vec![vec![vec![0xffff_ffff, 0x31]]];
-    let r = map(&c, &[0, 1], &lanes).map(|m| m.vars);
-    assert_eq!(
-        r,
-        Err(MapError::Registers {
-            vars: 25,
-            consts: 8,
-            temps: 4
-        }),
-        "25 variables, 1, the polynomial and the bit masks 2..64, and a temporary stack of 4"
-    );
+    let lanes = crc_records(&l, 33, 3, 3);
+    let out = l.out();
+    let golden = |_: usize, _: usize, s: &[u32]| {
+        let mut w = s.to_vec();
+        w[out] = crc32::update_byte(s[0], s[1] as u8);
+        Some(w)
+    };
+    let (m, act) = check("kernels::crc32_byte", &c, &[0, 1], &lanes, &golden);
+    // 25 variables + 1 and the polynomial + 2 temporaries = 29 <= 31: the
+    // bit tests need no mask constant
+    assert_eq!((m.vars, m.consts, m.temps), (25, 2, 2));
+    assert_eq!(m.sent, vec![0, 1, out], "22 temporaries stay in the PE");
+    no_mul_no_adder("kernels::crc32_byte", &m, &act);
+    assert_eq!(m.iteration.len(), 198);
+    // the standard check value: CRC-32 of "123456789", byte by byte
+    let mut crc = 0xffff_ffff;
+    for &b in b"123456789" {
+        let m = map(&c, &[0, 1], &[vec![vec![crc, u32::from(b)]]]).expect("maps");
+        let run = m.plan.execute().expect("runs");
+        let at = m.sent.iter().position(|&i| i == out).expect("out sent");
+        crc = m.outputs(&run)[0][0][at];
+    }
+    assert_eq!(!crc, 0xCBF4_3926);
+}
+
+/// `kernels::ops_compare` (recant-lift-kernels), restated as the golden.
+fn ops_compare(a: u32, b: u32, x: i32, y: i32) -> u32 {
+    let mut r = a ^ b;
+    if (a >= b) | (x <= y) {
+        r = r.wrapping_mul(3);
+    }
+    if (x >= y) | (a < 9) {
+        r = r.rotate_left(5);
+    }
+    if (x <= y) ^ (b >= a) {
+        r ^= 0x55;
+    }
+    r
+}
+
+/// A lifted one-output kernel with only its inputs received, on 2 lanes
+/// of 3 random records (cut to the inputs' widths); `f` is its golden.
+fn lifted_case(name: &str, seed: u32, f: impl Fn(&[u32]) -> u32) -> Mapped {
+    let l = lifted(name);
+    let c = l.checked().expect("well formed");
+    let recv: Vec<usize> = (0..l.inputs.len()).collect();
+    let mut g = Lcg(seed);
+    let lanes: Vec<Vec<Vec<u32>>> = (0..2)
+        .map(|_| {
+            (0..3)
+                .map(|_| {
+                    let args: Vec<u32> = recv.iter().map(|_| g.next_u32()).collect();
+                    l.store(&args)[..recv.len()].to_vec()
+                })
+                .collect()
+        })
+        .collect();
+    let out = l.out();
+    let golden = |_: usize, _: usize, s: &[u32]| {
+        let mut w = s.to_vec();
+        w[out] = f(s);
+        Some(w)
+    };
+    check(name, &c, &recv, &lanes, &golden).0
+}
+
+#[test]
+fn an_unproved_ancilla_is_still_sent() {
+    // the inputs 0..4 are received. The mirror proof stops at the
+    // `rotl= 5` / `rotr= 5` pair (it mirrors `^=`, `+=`/`-=` and swaps
+    // only), and the prefix may not touch a register the middle writes,
+    // so it is the first three steps: 5..8 are proved clean and stay in
+    // the PE, the output 4 and 8..12 are not received but are sent
+    let m = lifted_case("kernels::ops_compare", 41, |s| {
+        ops_compare(s[0], s[1], s[2] as i32, s[3] as i32)
+    });
+    assert_eq!(m.sent, vec![0, 1, 2, 3, 4, 8, 9, 10, 11]);
+}
+
+#[test]
+fn lifted_operator_kernels_keep_their_clean_ancillas() {
+    let m = lifted_case("kernels::ops_minmax", 42, |s| {
+        let (a, b) = (s[0] as u8 as i8, s[1] as u8 as i8);
+        let (c, d) = (s[2] as u16, s[3] as u16);
+        let lo = (a.min(b) ^ (a.max(b) << 1)) as u8;
+        let hi = c.min(d) ^ (c.max(d) >> 1);
+        u32::from(lo) | (u32::from(hi) << 8)
+    });
+    assert_eq!((m.vars, m.sent.clone()), (10, vec![0, 1, 2, 3, 4]));
+    let m = lifted_case("kernels::ops_sext", 43, |s| {
+        let (b, c, x) = (s[0] != 0, s[1] as u8 as i8, s[2] as i32);
+        ((-i32::from(b)) ^ i32::from(c).wrapping_mul(x)) as u32
+    });
+    assert_eq!((m.vars, m.sent), (5, vec![0, 1, 2, 3]));
 }

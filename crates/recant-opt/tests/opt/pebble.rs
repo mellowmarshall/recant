@@ -1,12 +1,12 @@
 //! Pass 2, slice 1 (issue #26, `recant_opt::pebble`) on real programs:
-//! the lifted CRC-32 step (`super::contract::STEP`, compute, copy out,
+//! the lifted CRC-32 step (`crate::pebble_fixtures::STEP`, compute, copy out,
 //! uncompute, as the lifter prints it) and two lifted CRC bit steps
-//! through chained clean ancillas (`super::serial::TWO`), under the
+//! through chained clean ancillas (`crate::pebble_fixtures::two`), under the
 //! lifter's entry contracts; and the passes of `--opt`
 //! (`recant_opt::pipeline`) on programs that burn and park.
 
-use super::contract::{STEP, contract, samples, want};
-use super::serial::{TWO, ZERO};
+use super::contract::{samples, want};
+use crate::pebble_fixtures::{STEP, STEP_ZERO, TWO_ZERO, two};
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::lower::lower;
@@ -79,7 +79,7 @@ fn a_cheap_burn_replaces_every_uncompute_of_the_lifted_crc_step() {
     // an update at 64, a burn at 32: each ancilla's tail (one update,
     // after the copy out) is dearer than its burn
     let price = PebbleCost { op: 64, bit: 1 };
-    let (o, r) = pebble(&m, &contract(), &price);
+    let (o, r) = pebble(&m, &STEP_ZERO, &price);
     never_worse(&r);
     assert_eq!(r.regions, 7, "{r:?}");
     assert_eq!((r.burns, burns(&o), r.removed), (7, 7, 7), "{r:?}");
@@ -95,7 +95,7 @@ fn a_cheap_burn_replaces_every_uncompute_of_the_lifted_crc_step() {
 fn a_dear_burn_keeps_every_uncompute_of_the_lifted_crc_step() {
     let m = recant_mir::parse::parse(STEP).expect("parses");
     for price in [PebbleCost::default(), PebbleCost::burn_ratio(2)] {
-        let (o, r) = pebble(&m, &contract(), &price);
+        let (o, r) = pebble(&m, &STEP_ZERO, &price);
         never_worse(&r);
         assert_eq!((r.regions, r.burns, burns(&o)), (7, 0, 0), "{r:?}");
         assert!(r.cost < r.all_burn, "{r:?}");
@@ -112,19 +112,19 @@ fn off_the_contract_no_ancilla_is_clean() {
     assert_eq!(o, m);
 }
 
-/// [`TWO`]: `t` has four clean-ancilla regions in sequence (each region's end
+/// [`two`]: `t` has four clean-ancilla regions in sequence (each region's end
 /// is the next one's base; `u`'s compute and uncompute read different SSA values).
 #[test]
 fn chained_clean_ancillas_of_two_crc_bit_steps_burn_by_price() {
-    let src = TWO.replace("{P2}", &POLY.to_string());
+    let src = two(POLY);
     let m = recant_mir::parse::parse(&src).expect("parses");
     let starts: Vec<Vec<u32>> = [(0, 0), (u32::MAX, 7), (1, u32::MAX), (0x8000_0000, 1)]
         .into_iter()
         .chain(samples().into_iter().map(|[c, w]| (c, w)))
         .map(|(crc, w)| vec![crc, 0, 0, 0, w])
         .collect();
-    let cheap = pebble(&m, &ZERO, &PebbleCost { op: 64, bit: 1 });
-    let dear = pebble(&m, &ZERO, &PebbleCost::default());
+    let cheap = pebble(&m, &TWO_ZERO, &PebbleCost { op: 64, bit: 1 });
+    let dear = pebble(&m, &TWO_ZERO, &PebbleCost::default());
     for (o, r) in [&cheap, &dear] {
         never_worse(r);
         assert_eq!(r.regions, 4, "{r:?}");
@@ -186,9 +186,9 @@ fn the_passes_run_on_programs_that_burn_or_park_and_keep_their_runs() {
         assert!(ends.iter().any(Result::is_ok), "{f}");
     }
     let m = recant_mir::parse::parse(STEP).expect("parses");
-    let (p, _) = pebble(&m, &contract(), &PebbleCost { op: 64, bit: 1 });
+    let (p, _) = pebble(&m, &STEP_ZERO, &PebbleCost { op: 64, bit: 1 });
     for (o, rep) in [
-        pipeline::optimize_under(&p, &contract()),
+        pipeline::optimize_under(&p, &STEP_ZERO),
         pipeline::optimize(&p),
     ] {
         assert!(!rep.updates.is_empty(), "the e-graph pass ran");

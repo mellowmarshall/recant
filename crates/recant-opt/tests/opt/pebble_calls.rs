@@ -5,14 +5,13 @@
 //! memory/flag callees), hybrid multi-call pricing, and combined update-chain
 //! + call-pair blocks.
 
+use crate::pebble_fixtures::{DOT_PRODUCT, DOT_PRODUCT_ZERO, NESTED_LOCALS, NESTED_LOCALS_ZERO};
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::lower::lower;
 use recant_mir::wf;
 use recant_opt::pebble::{PebbleCost, Pebbled, pebble};
 
-const DOT_PRODUCT: &str = include_str!("../../../../spec/lang/examples/dot_product.rc");
-const NESTED_LOCALS: &str = include_str!("../../../../spec/lang/examples/scoped/nested_locals.rc");
 const ARX_HASH: &str = include_str!("../../../../spec/lang/examples/scoped/arx_hash.rc");
 
 fn lowered(src: &str) -> Module {
@@ -70,7 +69,6 @@ fn agree(a: &Module, b: &Module, fuel: u32, starts: &[Vec<u32>]) -> Vec<Result<V
 #[test]
 fn dot_product_call_uncall_pair_burns_by_price_and_keeps_parity() {
     let m = lowered(DOT_PRODUCT);
-    let zero = [0, 0, 0, 0, 0, 0, u32::MAX, 0];
     let starts = vec![
         vec![1, 2, 3, 4, 5, 6, 0, 0],
         vec![0, 0, 0, 0, 0, 0, 0, 99],
@@ -79,7 +77,7 @@ fn dot_product_call_uncall_pair_burns_by_price_and_keeps_parity() {
     ];
 
     // dot has 3 MAC updates: burn_ratio(2) (burn = 2 ops < 3 ops) replaces uncall dot with burn x6.
-    let (cheap, rc) = pebble(&m, &zero, &PebbleCost::burn_ratio(2));
+    let (cheap, rc) = pebble(&m, &DOT_PRODUCT_ZERO, &PebbleCost::burn_ratio(2));
     never_worse(&rc);
     assert_eq!(
         (rc.regions, rc.burns, burns(&cheap), rc.removed),
@@ -93,7 +91,7 @@ fn dot_product_call_uncall_pair_burns_by_price_and_keeps_parity() {
 
     // Tie at burn_ratio(3) (burn = 3 ops == 3 ops) and default (32 ops) keep uncall dot.
     for price in [PebbleCost::burn_ratio(3), PebbleCost::default()] {
-        let (dear, rd) = pebble(&m, &zero, &price);
+        let (dear, rd) = pebble(&m, &DOT_PRODUCT_ZERO, &price);
         never_worse(&rd);
         assert_eq!((rd.regions, rd.burns, burns(&dear)), (1, 0, 0), "{rd:?}");
         assert_eq!(dear, m);
@@ -109,7 +107,6 @@ fn dot_product_call_uncall_pair_burns_by_price_and_keeps_parity() {
 fn nested_locals_burns_only_acc_and_preserves_local_sassert() {
     let m = lowered(NESTED_LOCALS);
     // Only `acc` (slot 2) is in the contract; `t` (4) and `u` (5) are zero-bracketed inside `sq`.
-    let zero = [0, 0, u32::MAX, 0, 0, 0];
     let starts = vec![
         vec![3, 4, 0, 0, 0, 0],
         vec![3, 4, 0, 1, 0, 0],
@@ -121,7 +118,7 @@ fn nested_locals_burns_only_acc_and_preserves_local_sassert() {
     ];
 
     // sq has 5 updates: burn_ratio(4) replaces uncall sq with a single `burn acc`.
-    let (cheap, rc) = pebble(&m, &zero, &PebbleCost::burn_ratio(4));
+    let (cheap, rc) = pebble(&m, &NESTED_LOCALS_ZERO, &PebbleCost::burn_ratio(4));
     never_worse(&rc);
     assert_eq!(
         (rc.regions, rc.burns, burns(&cheap), rc.removed),
@@ -137,7 +134,7 @@ fn nested_locals_burns_only_acc_and_preserves_local_sassert() {
 
     // At tie (5 ops) or dearer, reversible uncall sq stays.
     for price in [PebbleCost::burn_ratio(5), PebbleCost::default()] {
-        let (dear, rd) = pebble(&m, &zero, &price);
+        let (dear, rd) = pebble(&m, &NESTED_LOCALS_ZERO, &price);
         never_worse(&rd);
         assert_eq!((rd.regions, rd.burns), (1, 0), "{rd:?}");
         assert_eq!(dear, m);

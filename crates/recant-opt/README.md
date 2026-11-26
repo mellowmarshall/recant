@@ -34,8 +34,9 @@ This file is the crate's documentation (the crate root includes it).
 | `extract` | The cheapest operand of a class, by the backend's selection |
 | `updates` | The e-graph pass over every update's operand |
 | `pipeline` | The passes of `--opt`, in order; modules that burn or park when the park-flag check passes |
-| `ancilla` | Clean-ancilla regions: a variable from a known 0 back to it through updates |
-| `pebble` | Pass 2 (#26, opt-in): per ancilla, keep the uncompute or burn it, at the lower price, never worse than all-recant or all-burn |
+| `ancilla` | Clean-ancilla regions: a variable from a known 0 back to it through updates or pure `call`/`uncall` pairs |
+| `call_ancilla` | Pure in-place procedure summaries and clean-ancilla `call`/`uncall` pair analysis (#26, slice 2) |
+| `pebble` | Pass 2 (#26, opt-in): per ancilla (update chain or `call`/`uncall` pair), keep the uncompute or burn it, at the lower price, never worse than all-recant or all-burn |
 
 ## Regions
 

@@ -1,5 +1,8 @@
 //! Consolidated integration tests for `recant-opt`.
 
+#[path = "../support/pebble_fixtures.rs"]
+mod pebble_fixtures;
+
 mod contract;
 mod order;
 mod pebble;

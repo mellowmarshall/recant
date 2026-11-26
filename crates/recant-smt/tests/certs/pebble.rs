@@ -7,7 +7,14 @@
 //! `nested_locals.rc`, and refutes (`SAT` + concrete counterexample verified by
 //! the R-MIR interpreter) mutated and unsound pebblings.
 
+#[path = "../../../recant-opt/tests/support/pebble_fixtures.rs"]
+mod pebble_fixtures;
+
 use crate::support::z3;
+use pebble_fixtures::{
+    CRC32_POLY, DOT_PRODUCT, DOT_PRODUCT_ZERO, NESTED_LOCALS, NESTED_LOCALS_ZERO, STEP, STEP_ZERO,
+    TWO_ZERO, two,
+};
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Expr, Instr, Module};
 use recant_mir::lower::lower;
@@ -16,64 +23,8 @@ use recant_opt::pebble::{PebbleCost, pebble};
 use recant_smt::cert::{self, Claim, Outcome};
 use recant_smt::model::Val;
 use recant_smt::pebble::forward_equiv;
+use recant_smt::rmir::EncodeError;
 use std::sync::Arc;
-
-const DOT_PRODUCT: &str = include_str!("../../../../spec/lang/examples/dot_product.rc");
-const NESTED_LOCALS: &str = include_str!("../../../../spec/lang/examples/scoped/nested_locals.rc");
-
-/// Lifted CRC-32 bit step (`crates/recant-opt/tests/opt/contract.rs`).
-const STEP: &str = "vars crc byte out t0 t1 t2 t3 t4 t5 t6
-proc main
-begin(%0, %1, %2, %3, %4, %5, %6, %7, %8, %9)
-  %10 := %3 ^= (%1 & 1)
-  %11 := %4 ^= (%0 >> 1)
-  %12 := %5 ^= (%0 & 1)
-  %13 := %6 ^= (%12 ^ %10)
-  %14 := %7 ^= (%11 ^ 3988292384)
-  %15 := %8 ^= (%11 ^ (%13 * (%14 ^ %11)))
-  %16 := %9 ^= ((%1 ^ 128) < (0 ^ 128))
-  %17 := %2 ^= (%15 ^ %16)
-  %18 := %16 ^= ((%1 ^ 128) < (0 ^ 128))
-  %19 := %15 ^= (%11 ^ (%13 * (%14 ^ %11)))
-  %20 := %14 ^= (%11 ^ 3988292384)
-  %21 := %13 ^= (%12 ^ %10)
-  %22 := %12 ^= (%0 & 1)
-  %23 := %11 ^= (%0 >> 1)
-  %24 := %10 ^= (%1 & 1)
-  end(%0, %1, %17, %24, %23, %22, %21, %20, %19, %18)
-";
-
-/// Two chained CRC-32 bit steps (`crates/recant-opt/tests/opt/serial.rs`).
-const TWO: &str = "vars crc out t u a
-proc main
-begin(%0, %1, %2, %3, %4)
-  %5 := %4 += 5
-  %6 := %2 ^= (%0 & 1)
-  %7 := %3 ^= ((%0 >> 1) ^ ((0 - %6) & 3988292384))
-  %8 := %6 ^= (%0 & 1)
-  %9 := %8 ^= (%7 & 1)
-  %10 := %1 ^= ((%7 >> 1) ^ ((0 - %9) & 3988292384))
-  %11 := %9 ^= (%7 & 1)
-  %12 := %11 ^= (%0 & 1)
-  %13 := %7 ^= ((%0 >> 1) ^ ((0 - %12) & 3988292384))
-  %14 := %12 ^= (%0 & 1)
-  %15 := %5 += 1
-  %16 := %14 ^= (%0 & 1)
-  %17 := %10 ^= ((%0 >> 1) ^ ((0 - %16) & 3988292384))
-  %18 := %16 ^= (%0 & 1)
-  end(%0, %17, %18, %13, %15)
-";
-
-fn step_contract() -> Vec<u32> {
-    let mut z = vec![u32::MAX; 10];
-    z[0] = 0;
-    z[1] = !0xff;
-    z
-}
-
-fn two_contract() -> Vec<u32> {
-    vec![0, u32::MAX, u32::MAX, u32::MAX, 0]
-}
 
 fn lowered(src: &str) -> Module {
     lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
@@ -141,41 +92,42 @@ fn flip_first_lit(m: &Module, target: u32) -> Module {
 
 #[test]
 fn pebble_certificates_generate_balanced_qf_bv_queries_for_all_four_kernels() {
-    let cases: Vec<(&str, Module, Vec<u32>, PebbleCost, usize)> = vec![
+    let two_src = two(CRC32_POLY);
+    let cases: [(&str, Module, &[u32], PebbleCost, usize); 4] = [
         (
             "crc-step",
             recant_mir::parse::parse(STEP).expect("STEP"),
-            step_contract(),
+            &STEP_ZERO,
             PebbleCost { op: 64, bit: 1 },
             7,
         ),
         (
             "two-crc",
-            recant_mir::parse::parse(TWO).expect("TWO"),
-            two_contract(),
+            recant_mir::parse::parse(&two_src).expect("TWO"),
+            &TWO_ZERO,
             PebbleCost { op: 64, bit: 1 },
             4,
         ),
         (
             "dot-product",
             lowered(DOT_PRODUCT),
-            vec![0, 0, 0, 0, 0, 0, u32::MAX, 0],
+            &DOT_PRODUCT_ZERO,
             PebbleCost::burn_ratio(2),
             1,
         ),
         (
             "nested-locals",
             lowered(NESTED_LOCALS),
-            vec![0, 0, u32::MAX, 0, 0, 0],
+            &NESTED_LOCALS_ZERO,
             PebbleCost::burn_ratio(4),
             1,
         ),
     ];
     for (name, orig, zero, price, want_burns) in cases {
-        let (peb, r) = pebble(&orig, &zero, &price);
+        let (peb, r) = pebble(&orig, zero, &price);
         assert_eq!(r.burns, want_burns, "{name}: {r:?}");
         let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&peb).expect("wf"));
-        let cert = forward_equiv(&ca, &cb, &zero, name).expect("cert");
+        let cert = forward_equiv(&ca, &cb, zero, name).expect("cert");
         assert_eq!(cert.claim, Claim::Pebble, "{name}");
         assert!(cert.query.starts_with("(set-logic QF_BV)\n"), "{name}");
         assert!(!cert.query.contains("QF_ABV"), "{name}");
@@ -187,18 +139,73 @@ fn pebble_certificates_generate_balanced_qf_bv_queries_for_all_four_kernels() {
 }
 
 #[test]
+fn pebble_certificate_refuses_recursive_callees_cleanly() {
+    // 1. Direct recursion (`spec/lang/examples/fibonacci.rc`).
+    const FIBONACCI: &str = include_str!("../../../../spec/lang/examples/fibonacci.rc");
+    let fib_mod = lowered(FIBONACCI);
+    let fib = wf::check(&fib_mod).expect("wf");
+    let err = forward_equiv(&fib, &fib, &[u32::MAX, u32::MAX, 0], "fib-recursive")
+        .expect_err("direct recursion must be refused");
+    assert!(
+        matches!(err, EncodeError::Recursion { ref proc } if proc == "fib"),
+        "expected Recursion(fib), got {err:?}"
+    );
+
+    // 2. Mutual recursion (`a` -> `b` -> `a`) in a `call`/`uncall` pair, and
+    //    when recursion appears only on the `pebbled` side.
+    let mutual = lowered(
+        "n acc out
+         procedure a
+           if n == 0 then
+             acc += 1
+           else
+             n -= 1;
+             call b;
+             n += 1
+           fi n == 0
+         procedure b
+           call a
+         procedure main
+           call a;
+           out ^= acc;
+           uncall a",
+    );
+    let cm = wf::check(&mutual).expect("wf");
+    let err = forward_equiv(&cm, &cm, &[0, u32::MAX, 0], "mutual-recursive")
+        .expect_err("mutual recursion must be refused");
+    assert!(
+        matches!(err, EncodeError::Recursion { ref proc } if proc == "a"),
+        "expected Recursion(a), got {err:?}"
+    );
+
+    let straight_mod = lowered(
+        "n acc out
+         procedure main
+           out ^= n",
+    );
+    let straight = wf::check(&straight_mod).expect("wf");
+    let err = forward_equiv(&straight, &cm, &[0, u32::MAX, 0], "pebbled-recursive")
+        .expect_err("recursion in pebbled module must be refused");
+    assert!(
+        matches!(err, EncodeError::Recursion { ref proc } if proc == "a"),
+        "expected Recursion(a), got {err:?}"
+    );
+}
+
+#[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn pebbled_crc_step_and_two_prove_forward_equiv_in_z3() {
     let solver = z3();
+    let two_src = two(CRC32_POLY);
     for (name, src, zero, want_burns) in [
-        ("crc-step", STEP, step_contract(), 7),
-        ("two-crc", TWO, two_contract(), 4),
+        ("crc-step", STEP, &STEP_ZERO[..], 7),
+        ("two-crc", two_src.as_str(), &TWO_ZERO[..], 4),
     ] {
         let orig = recant_mir::parse::parse(src).expect("parses");
-        let (peb, r) = pebble(&orig, &zero, &PebbleCost { op: 64, bit: 1 });
+        let (peb, r) = pebble(&orig, zero, &PebbleCost { op: 64, bit: 1 });
         assert_eq!(r.burns, want_burns, "{name}: {r:?}");
         let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&peb).expect("wf"));
-        let cert = forward_equiv(&ca, &cb, &zero, name).expect("cert");
+        let cert = forward_equiv(&ca, &cb, zero, name).expect("cert");
         let v = cert::prove(&solver, &cert).expect("decided");
         assert_eq!(v.outcome, Outcome::Proved, "{name}: {v:?}");
     }
@@ -212,23 +219,23 @@ fn pebbled_dot_product_and_nested_locals_prove_forward_equiv_in_z3() {
         (
             "dot-product",
             DOT_PRODUCT,
-            vec![0, 0, 0, 0, 0, 0, u32::MAX, 0],
+            &DOT_PRODUCT_ZERO[..],
             PebbleCost::burn_ratio(2),
             1,
         ),
         (
             "nested-locals",
             NESTED_LOCALS,
-            vec![0, 0, u32::MAX, 0, 0, 0],
+            &NESTED_LOCALS_ZERO[..],
             PebbleCost::burn_ratio(4),
             1,
         ),
     ] {
         let orig = lowered(src);
-        let (peb, r) = pebble(&orig, &zero, &price);
+        let (peb, r) = pebble(&orig, zero, &price);
         assert_eq!(r.burns, want_burns, "{name}: {r:?}");
         let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&peb).expect("wf"));
-        let cert = forward_equiv(&ca, &cb, &zero, name).expect("cert");
+        let cert = forward_equiv(&ca, &cb, zero, name).expect("cert");
         let v = cert::prove(&solver, &cert).expect("decided");
         assert_eq!(v.outcome, Outcome::Proved, "{name}: {v:?}");
     }
@@ -241,14 +248,13 @@ fn mutated_and_unsound_pebblings_are_refuted_by_z3_with_counterexamples() {
 
     // 1. Flip 1 bit of the CRC polynomial literal in pebbled STEP -> SAT.
     let step_orig = recant_mir::parse::parse(STEP).expect("STEP");
-    let step_zero = step_contract();
-    let (step_peb, _) = pebble(&step_orig, &step_zero, &PebbleCost { op: 64, bit: 1 });
-    let step_bad = flip_first_lit(&step_peb, 3_988_292_384);
+    let (step_peb, _) = pebble(&step_orig, &STEP_ZERO, &PebbleCost { op: 64, bit: 1 });
+    let step_bad = flip_first_lit(&step_peb, CRC32_POLY);
     let (ca, cb) = (
         wf::check(&step_orig).unwrap(),
         wf::check(&step_bad).unwrap(),
     );
-    let cert1 = forward_equiv(&ca, &cb, &step_zero, "step-bit-flip").expect("cert");
+    let cert1 = forward_equiv(&ca, &cb, &STEP_ZERO, "step-bit-flip").expect("cert");
     let v1 = cert::prove(&solver, &cert1).expect("decided");
     let Outcome::Refuted(cex1) = v1.outcome else {
         panic!("expected Refuted for 1-bit flip, got {:?}", v1.outcome);
@@ -304,11 +310,7 @@ fn mutated_and_unsound_pebblings_are_refuted_by_z3_with_counterexamples() {
 
     // 3. Pebbled dot_product checked WITHOUT x6 == 0 in contract -> SAT.
     let dot_orig = lowered(DOT_PRODUCT);
-    let (dot_peb, r) = pebble(
-        &dot_orig,
-        &[0, 0, 0, 0, 0, 0, u32::MAX, 0],
-        &PebbleCost::burn_ratio(2),
-    );
+    let (dot_peb, r) = pebble(&dot_orig, &DOT_PRODUCT_ZERO, &PebbleCost::burn_ratio(2));
     assert_eq!(r.burns, 1);
     let (oa, ob) = (wf::check(&dot_orig).unwrap(), wf::check(&dot_peb).unwrap());
     let cert3 = forward_equiv(&oa, &ob, &[], "dot-missing-contract").expect("cert");

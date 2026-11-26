@@ -4,6 +4,7 @@
 //! form the lifter writes it (compute, copy out, uncompute; the select
 //! `y ^ b * (x ^ y)`, the bit tests, the signed byte test).
 
+use crate::pebble_fixtures::{CRC32_POLY as POLY, STEP, STEP_ZERO};
 use recant_mir::eval::eval;
 use recant_mir::interp::run;
 use recant_mir::ir::{BinOp, Dir, Expr, ShiftOp, Value};
@@ -28,9 +29,6 @@ fn not(a: Expr) -> Expr {
 fn shr(a: Expr, k: u32) -> Expr {
     Expr::Shift(ShiftOp::Right, Box::new(a), k)
 }
-
-/// The reflected CRC-32 polynomial (`recant-workloads`' `crc32::POLY`).
-const POLY: u32 = 0xEDB8_8320;
 
 /// Two input words, `%0` and `%1`.
 const N: usize = 64;
@@ -128,39 +126,6 @@ fn words_on_more_than_one_bit_are_refused() {
     }
 }
 
-/// One step of the lifted CRC-32 byte update (`kernels::crc32_byte`'s
-/// first bit, its copy out and its uncompute, as the lifter prints it),
-/// and the byte's signed test of its last bit copied out too.
-pub(crate) const STEP: &str = "vars crc byte out t0 t1 t2 t3 t4 t5 t6
-proc main
-begin(%0, %1, %2, %3, %4, %5, %6, %7, %8, %9)
-  %10 := %3 ^= (%1 & 1)
-  %11 := %4 ^= (%0 >> 1)
-  %12 := %5 ^= (%0 & 1)
-  %13 := %6 ^= (%12 ^ %10)
-  %14 := %7 ^= (%11 ^ 3988292384)
-  %15 := %8 ^= (%11 ^ (%13 * (%14 ^ %11)))
-  %16 := %9 ^= ((%1 ^ 128) < (0 ^ 128))
-  %17 := %2 ^= (%15 ^ %16)
-  %18 := %16 ^= ((%1 ^ 128) < (0 ^ 128))
-  %19 := %15 ^= (%11 ^ (%13 * (%14 ^ %11)))
-  %20 := %14 ^= (%11 ^ 3988292384)
-  %21 := %13 ^= (%12 ^ %10)
-  %22 := %12 ^= (%0 & 1)
-  %23 := %11 ^= (%0 >> 1)
-  %24 := %10 ^= (%1 & 1)
-  end(%0, %1, %17, %24, %23, %22, %21, %20, %19, %18)
-";
-
-/// The lifter's contract for [`STEP`]: `byte` below 256, every variable
-/// but the inputs 0.
-pub(crate) fn contract() -> Vec<u32> {
-    let mut zero = vec![u32::MAX; 10];
-    zero[0] = 0;
-    zero[1] = !0xff;
-    zero
-}
-
 /// The CRC step's `out`, from `crc` and `byte` (`recant-workloads`'
 /// `crc32::step`), with the byte's bit 7 added in.
 pub(crate) fn want(crc: u32, byte: u32) -> u32 {
@@ -179,7 +144,7 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
     let body = m.main.blocks[0].body.len();
     // from every entry, the select and the compares end regions
     assert!(pass::regions(&m, Place::Main).len() > 1);
-    let rs = pass::regions_under(&m, Place::Main, &contract());
+    let rs = pass::regions_under(&m, Place::Main, &STEP_ZERO);
     assert_eq!(rs.len(), 1, "{} regions", rs.len());
     let r = &rs[0];
     assert_eq!((r.start, r.end), (0, body));
@@ -221,7 +186,7 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
     // (#338: rotate, then the masked step through a clean ancilla) it is
     // cheaper (73 -> 26 PISA-T), and kept; the program runs as the original
     // under the contract
-    let (o, log) = pass::optimize_under(&m, &contract());
+    let (o, log) = pass::optimize_under(&m, &STEP_ZERO);
     type Kept = (bool, Option<Method>, Option<usize>, Option<usize>);
     let kept: Vec<Kept> = log
         .iter()

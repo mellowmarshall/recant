@@ -4,6 +4,7 @@
 //! region that is not at its block's start, next to a second region that
 //! keeps no contract, and refused where its masks differ.
 
+use crate::pebble_fixtures::{CRC32_POLY, TWO_ZERO, two};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
@@ -27,6 +28,7 @@ fn crc_byte() -> Mat32 {
 
 #[test]
 fn the_crc_byte_map_is_eight_masked_steps_with_the_polynomial() {
+    assert_eq!(POLY, CRC32_POLY);
     let t = crc_byte();
     let f = serial::factor(&t).expect("a factor");
     assert_eq!(
@@ -138,35 +140,6 @@ fn steps_that_break_the_form_are_refused_exactly() {
     assert!(serial::steps(&map, &[0, 0, 0], &recant_opt::cost::estimate).is_empty());
 }
 
-/// Two crc32 bit steps into `out` (through `u`, uncomputed), each select
-/// `(0 - t) & POLY` through the clean `t`, as one region that starts
-/// after `a += 5`; `a += 1` ends it. After it, one more bit step into
-/// `out` through `t`: `t` is 0 again there, but no longer its head value,
-/// so the contract says nothing of it. `{P2}` is the second step's
-/// polynomial.
-pub(crate) const TWO: &str = "vars crc out t u a
-proc main
-begin(%0, %1, %2, %3, %4)
-  %5 := %4 += 5
-  %6 := %2 ^= (%0 & 1)
-  %7 := %3 ^= ((%0 >> 1) ^ ((0 - %6) & 3988292384))
-  %8 := %6 ^= (%0 & 1)
-  %9 := %8 ^= (%7 & 1)
-  %10 := %1 ^= ((%7 >> 1) ^ ((0 - %9) & {P2}))
-  %11 := %9 ^= (%7 & 1)
-  %12 := %11 ^= (%0 & 1)
-  %13 := %7 ^= ((%0 >> 1) ^ ((0 - %12) & 3988292384))
-  %14 := %12 ^= (%0 & 1)
-  %15 := %5 += 1
-  %16 := %14 ^= (%0 & 1)
-  %17 := %10 ^= ((%0 >> 1) ^ ((0 - %16) & 3988292384))
-  %18 := %16 ^= (%0 & 1)
-  end(%0, %17, %18, %13, %15)
-";
-
-/// `crc`, `a` and every other variable 0: the contract of [`TWO`].
-pub(crate) const ZERO: [u32; 5] = [0, u32::MAX, u32::MAX, u32::MAX, 0];
-
 fn samples() -> Vec<(u32, u32)> {
     let mut out = vec![(0, 0), (u32::MAX, 7), (1, u32::MAX), (0x8000_0000, 1)];
     let mut s: u64 = 5;
@@ -180,9 +153,9 @@ fn samples() -> Vec<(u32, u32)> {
 
 #[test]
 fn a_region_after_the_block_start_takes_the_form_and_a_later_one_keeps_no_contract() {
-    let src = TWO.replace("{P2}", &POLY.to_string());
+    let src = two(POLY);
     let m = recant_mir::parse::parse(&src).expect("parses");
-    let rs = pass::regions_under(&m, Place::Main, &ZERO);
+    let rs = pass::regions_under(&m, Place::Main, &TWO_ZERO);
     // the first starts with its slots at their head values; after `a += 1`,
     // `t` and `out` were written, so neither keeps the contract's zero bits:
     // `(0 - t) & POLY` is not read, and it ends a region
@@ -197,7 +170,7 @@ fn a_region_after_the_block_start_takes_the_form_and_a_later_one_keeps_no_contra
     }
     let cs = pass::candidates(&m, Place::Main, &rs[0]);
     assert!(cs.iter().any(|c| c.method == Method::Serial));
-    let (o, log) = pass::optimize_under(&m, &ZERO);
+    let (o, log) = pass::optimize_under(&m, &TWO_ZERO);
     let kept: Vec<_> = log.iter().filter(|r| r.accepted).collect();
     assert!(
         kept.iter()
@@ -269,9 +242,9 @@ fn a_clean_slot_that_gets_a_constant_is_changed() {
 
 #[test]
 fn a_region_whose_steps_have_two_masks_is_refused() {
-    let src = TWO.replace("{P2}", &0x82F6_3B78u32.to_string());
+    let src = two(0x82F6_3B78);
     let m = recant_mir::parse::parse(&src).expect("parses");
-    let rs = pass::regions_under(&m, Place::Main, &ZERO);
+    let rs = pass::regions_under(&m, Place::Main, &TWO_ZERO);
     assert_eq!((rs[0].start, rs[0].end), (1, 10));
     let cs = pass::candidates(&m, Place::Main, &rs[0]);
     assert!(cs.iter().all(|c| c.method != Method::Serial));

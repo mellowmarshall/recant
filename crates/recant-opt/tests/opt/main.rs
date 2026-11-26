@@ -2,6 +2,7 @@
 
 mod contract;
 mod order;
+mod pebble;
 mod reading;
 mod serial;
 mod shapes;

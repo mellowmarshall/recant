@@ -33,7 +33,9 @@ This file is the crate's documentation (the crate root includes it).
 | `saturate` | Matching the rules, and saturation within its bounds |
 | `extract` | The cheapest operand of a class, by the backend's selection |
 | `updates` | The e-graph pass over every update's operand |
-| `pipeline` | The passes of `--opt`, in order |
+| `pipeline` | The passes of `--opt`, in order; modules that burn or park when the park-flag check passes |
+| `ancilla` | Clean-ancilla regions: a variable from a known 0 back to it through updates |
+| `pebble` | Pass 2 (#26, opt-in): per ancilla, keep the uncompute or burn it, at the lower price, never worse than all-recant or all-burn |
 
 ## Regions
 

@@ -144,7 +144,7 @@ fn steps_that_break_the_form_are_refused_exactly() {
 /// `out` through `t`: `t` is 0 again there, but no longer its head value,
 /// so the contract says nothing of it. `{P2}` is the second step's
 /// polynomial.
-const TWO: &str = "vars crc out t u a
+pub(crate) const TWO: &str = "vars crc out t u a
 proc main
 begin(%0, %1, %2, %3, %4)
   %5 := %4 += 5
@@ -165,7 +165,7 @@ begin(%0, %1, %2, %3, %4)
 ";
 
 /// `crc`, `a` and every other variable 0: the contract of [`TWO`].
-const ZERO: [u32; 5] = [0, u32::MAX, u32::MAX, u32::MAX, 0];
+pub(crate) const ZERO: [u32; 5] = [0, u32::MAX, u32::MAX, u32::MAX, 0];
 
 fn samples() -> Vec<(u32, u32)> {
     let mut out = vec![(0, 0), (u32::MAX, 7), (1, u32::MAX), (0x8000_0000, 1)];

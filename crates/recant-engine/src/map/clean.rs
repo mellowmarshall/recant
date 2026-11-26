@@ -16,33 +16,36 @@
 //! condition reads, so the mirrored `if` takes the same arm and undoes
 //! it). A call is [`Step::Opaque`]: it never mirrors and, in the middle,
 //! writes every register (the proof fails closed).
+//!
+//! A step names a cell, not a register (slice 5): on one PE cell `n` is
+//! register `r(n)` (store variable `n - 1`, or `r0` for 0); on a cluster
+//! of PEs cell `n` is the home of store variable `n - 1`. The proof is
+//! the same on both, so a clean ancilla stays in its PE either way.
 
-use crate::op::Reg;
 use recant_mir::ir::{Expr, UpdateOp, Value};
 
-/// One instruction of `main`, on registers.
+/// One instruction of `main`, on cells.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Step {
-    /// `d op= e`, every value of `e` named by its register
-    /// (`Value(r.index())`).
+    /// `d op= e`, every value of `e` named by its cell (`Value(cell)`).
     Update {
         /// The operator.
         op: UpdateOp,
-        /// The register updated.
-        d: Reg,
-        /// The operand, on registers.
+        /// The cell updated.
+        d: usize,
+        /// The operand, on cells.
         e: Expr,
     },
-    /// Exchange two registers.
+    /// Exchange two cells.
     Swap {
-        /// One register.
-        a: Reg,
+        /// One cell.
+        a: usize,
         /// The other.
-        b: Reg,
+        b: usize,
     },
     /// A structured `if` whose join assertion is its condition.
     If {
-        /// The condition, on registers.
+        /// The condition, on cells.
         c: Expr,
         /// The true arm's steps.
         t: Vec<Step>,
@@ -53,11 +56,12 @@ pub(super) enum Step {
     Opaque,
 }
 
-/// `e` with each value replaced by its register's index.
-pub(super) fn on_regs(e: &Expr, reg: &impl Fn(Value) -> Reg) -> Expr {
+/// `e` with each value replaced by its cell (a register's index on one
+/// PE).
+pub(super) fn on_regs(e: &Expr, reg: &impl Fn(Value) -> usize) -> Expr {
     match e {
         Expr::Lit(k) => Expr::Lit(*k),
-        Expr::Val(v) => Expr::Val(Value(reg(*v).index() as u32)),
+        Expr::Val(v) => Expr::Val(Value(reg(*v) as u32)),
         Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(on_regs(a, reg)), Box::new(on_regs(b, reg))),
         Expr::Not(a) => Expr::Not(Box::new(on_regs(a, reg))),
         Expr::Shift(op, a, k) => Expr::Shift(*op, Box::new(on_regs(a, reg)), *k),
@@ -124,11 +128,11 @@ fn joined(steps: &[Step], each: fn(&Step) -> Option<Vec<usize>>) -> Option<Vec<u
 fn touched(s: &Step) -> Option<Vec<usize>> {
     match s {
         Step::Update { d, e, .. } => {
-            let mut r = vec![d.index()];
+            let mut r = vec![*d];
             e.each_value(&mut |v| r.push(v.0 as usize));
             Some(r)
         }
-        Step::Swap { a, b } => Some(vec![a.index(), b.index()]),
+        Step::Swap { a, b } => Some(vec![*a, *b]),
         Step::If { c, t, f } => {
             let mut r = Vec::new();
             c.each_value(&mut |v| r.push(v.0 as usize));
@@ -143,8 +147,8 @@ fn touched(s: &Step) -> Option<Vec<usize>> {
 /// The registers a step writes (`None`: every register).
 fn written(s: &Step) -> Option<Vec<usize>> {
     match s {
-        Step::Update { d, .. } => Some(vec![d.index()]),
-        Step::Swap { a, b } => Some(vec![a.index(), b.index()]),
+        Step::Update { d, .. } => Some(vec![*d]),
+        Step::Swap { a, b } => Some(vec![*a, *b]),
         Step::If { t, f, .. } => {
             let mut r = joined(t, written)?;
             r.extend(joined(f, written)?);
@@ -154,34 +158,41 @@ fn written(s: &Step) -> Option<Vec<usize>> {
     }
 }
 
-/// The registers `steps` write, as a mask (every one for a call).
-pub(super) fn writes(middle: &[Step]) -> Vec<bool> {
-    let mut w = vec![false; crate::op::NREGS];
+/// The cells `steps` write, as a mask of at least `cells` entries (every
+/// one for a call).
+pub(super) fn writes(middle: &[Step], cells: usize) -> Vec<bool> {
+    let mut w = vec![false; cells];
     for s in middle {
         match written(s) {
-            Some(rs) => rs.into_iter().for_each(|r| w[r] = true),
+            Some(rs) => rs.into_iter().for_each(|r| {
+                if r >= w.len() {
+                    w.resize(r + 1, false);
+                }
+                w[r] = true;
+            }),
             None => w.fill(true),
         }
     }
     w
 }
 
-/// Per store variable `i` (register `r(i + 1)`): is it proved to end with
-/// its starting value?
+/// Per store variable `i` (cell `i + 1`): is it proved to end with its
+/// starting value?
 pub(super) fn kept(steps: &[Step], vars: usize) -> Vec<bool> {
+    let cells = (vars + 1).max(crate::op::NREGS);
     let n = steps.len();
     let mirrored = (0..n / 2)
         .take_while(|&i| mirrors(&steps[i], &steps[n - 1 - i]))
         .count();
     let w = (0..=mirrored)
         .rev()
-        .map(|k| (k, writes(&steps[k..n - k])))
+        .map(|k| (k, writes(&steps[k..n - k], cells)))
         .find(|(k, w)| {
             steps[..*k]
                 .iter()
                 .all(|s| touched(s).is_some_and(|rs| rs.iter().all(|&r| !w[r])))
         })
-        .map_or_else(|| vec![true; crate::op::NREGS], |(_, w)| w);
+        .map_or_else(|| vec![true; cells], |(_, w)| w);
     (0..vars)
         .map(|i| !w.get(i + 1).copied().unwrap_or(true))
         .collect()

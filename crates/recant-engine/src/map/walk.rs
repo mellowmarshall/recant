@@ -12,8 +12,8 @@
 //! registers as they are: a call inlines the callee's code, and an
 //! `uncall` its inverse (each operation's [`Op::inverse`], in reverse
 //! order). Each callee's forward code is selected once and reused
-//! (memoized by table index; a call is never inside an arm, so it is
-//! always selected with no temporary live), and the walk refuses as soon
+//! (memoized by table index; a call is never inside a guarded arm, so
+//! it is always selected with no temporary live), and the walk refuses as soon
 //! as the code passes [`MAX_OPS`] ([`MapError::TooLong`]; the selector
 //! refuses within one instruction). The walk traces each instruction as
 //! a register-level [`Step`]: `main`'s steps are the clean-ancilla proof
@@ -157,7 +157,7 @@ impl Walk<'_> {
         if !live {
             return Err(order(p));
         }
-        Ok(on_regs(e, &|v| at.get(&v).copied().unwrap_or(Reg::ZERO)))
+        Ok(on_regs(e, &|v| at.get(&v).map_or(0, |r| r.index())))
     }
 
     /// Select a sequence of `p` under `guard`, tracing it into `steps`.
@@ -274,7 +274,7 @@ impl Walk<'_> {
                 }
             }
         }
-        let (wt, wf) = (clean::writes(&ts), clean::writes(&fs));
+        let (wt, wf) = (clean::writes(&ts, NREGS), clean::writes(&fs, NREGS));
         let mut clobbered = false;
         c.each_value(&mut |v| clobbered |= wt[v.0 as usize] || wf[v.0 as usize]);
         if clobbered {
@@ -366,7 +366,7 @@ fn assert(p: &Proc) -> MapError {
 
 /// The register-level step of `instr`, with `vals` as before it.
 fn step(instr: &Instr, vals: &Vals) -> Step {
-    let reg = |v: Value| vals.get(&v).copied().unwrap_or(Reg::ZERO);
+    let reg = |v: Value| vals.get(&v).map_or(0, |r| r.index());
     match instr {
         Instr::Update { op, src, e, .. } => Step::Update {
             op: *op,

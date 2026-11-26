@@ -1,4 +1,4 @@
-//! The automatic mapper (issue #32, slices 1 to 4): a checked R-MIR
+//! The automatic mapper (issue #32, slices 1 to 5): a checked R-MIR
 //! module of procedures made of straight-line code and structured `if`s
 //! onto the edge PEs of the array, one record per iteration
 //! (spec/engine/README.md, "Automatic mapper").
@@ -18,21 +18,31 @@
 //! it writes is valid, so back-to-back iterations (the segment's
 //! `repeat`, one per record) never fault. The same slots
 //! run on 1 to [`MAX_LANES`] edge PEs (lanes), each with its own records.
+//!
+//! Slice 5: a straight-line program whose registers do not fit one PE
+//! ([`MapError::Registers`]) runs on a cluster of `K` neighbouring edge
+//! PEs per lane (`spread`, `cluster`, placed by `mesh`): [`map`] tries
+//! `K = 2` to [`AUTO_SITES`] (at most `MAX_LANES / lanes`) and takes the
+//! first that fits every PE, else gives the one-PE refusal; [`map_on`]
+//! maps on a given `K` up to [`MAX_SITES`].
 
 mod clean;
+mod cluster;
 mod error;
 mod guard;
+mod mesh;
 mod patterns;
 mod region;
 mod regs;
 mod select;
+mod spread;
 mod walk;
 
 pub use error::{MapError, Unsupported};
 
 use crate::config::{Config, SegmentBuilder, Topology};
 use crate::kernels::{Plan, Run};
-use crate::op::{Dir, NREGS, Op};
+use crate::op::{Dir, NREGS, Op, Reg};
 use crate::sched::pad;
 use crate::timing::{PORT_TICKS, TICKS_PER_CYCLE, latency};
 use recant_mir::wf::Checked;
@@ -43,9 +53,18 @@ pub const MAX_OPS: usize = 4096;
 /// The most lanes: the edge PEs of [`Topology::DEFAULT`].
 pub const MAX_LANES: usize = 12;
 
-/// One lane: an edge PE and the port it streams through.
+/// The most PEs (sites) of one lane: the perimeter ring of
+/// [`Topology::DEFAULT`].
+pub const MAX_SITES: usize = 12;
+
+/// The most sites [`map`] tries on its own: `suite::arith::isqrt` and
+/// `icbrt` fit at 3, while the lifted `q16::wrap_angle` (198 variables)
+/// needs 9 and stays refused ([`map_on`] maps it on a given `K`).
+pub const AUTO_SITES: usize = 4;
+
+/// One PE of a lane: the PE and the first edge port it streams through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Lane {
+pub struct Site {
     /// The PE.
     pub pe: usize,
     /// The direction of its first edge port.
@@ -54,15 +73,23 @@ pub struct Lane {
     pub port: usize,
 }
 
+/// One lane: one edge PE, or a chain of neighbouring edge PEs (slice 5),
+/// with its own records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lane {
+    /// The sites, in chain order (site 0 first).
+    pub sites: Vec<Site>,
+}
+
 /// A mapped program: the plan and what it is made of.
 #[derive(Clone, Debug)]
 pub struct Mapped {
     /// The configuration and the input streams.
     pub plan: Plan,
-    /// The lanes, in PE order.
+    /// The lanes (one PE each: in PE order; clusters: along the ring).
     pub lanes: Vec<Lane>,
-    /// One padded iteration of lane 0 (the other lanes differ only in
-    /// their port direction).
+    /// One padded iteration of lane 0's site 0 (the other lanes differ
+    /// only in their port and link directions).
     pub iteration: Vec<Op>,
     /// Store variables (the whole store, sent or not).
     pub vars: usize,
@@ -71,26 +98,47 @@ pub struct Mapped {
     pub sent: Vec<usize>,
     /// Records per lane (the segment's `repeat`).
     pub records: usize,
-    /// Constant registers.
+    /// Constant registers (on a cluster: the most of one site).
     pub consts: usize,
-    /// Peak temporary depth.
+    /// Peak temporary depth (on a cluster: the most of one site).
     pub temps: usize,
+    /// The home (site, register) of each store variable: `(0, r(v + 1))`
+    /// on one PE.
+    pub home: Vec<(usize, Reg)>,
+    /// Per site: (homed variables, constants, peak temporaries).
+    pub regs: Vec<(usize, usize, usize)>,
 }
 
 impl Mapped {
     /// The output records of each lane of a finished run: per lane, per
-    /// record, the [`Mapped::sent`] variables in store order.
+    /// record, the [`Mapped::sent`] variables in store order (each site's
+    /// port carries its homed sent variables, merged back here).
     pub fn outputs(&self, run: &Run) -> Vec<Vec<Vec<u32>>> {
         self.lanes
             .iter()
-            .map(|l| {
-                if self.sent.is_empty() {
-                    return vec![Vec::new(); self.records];
-                }
-                run.engine
-                    .output(l.port)
-                    .chunks(self.sent.len())
-                    .map(<[u32]>::to_vec)
+            .map(|lane| {
+                let per: Vec<(Vec<usize>, &[u32])> = (lane.sites.iter().enumerate())
+                    .map(|(s, site)| {
+                        let at: Vec<usize> = (0..self.sent.len())
+                            .filter(|&j| self.home[self.sent[j]].0 == s)
+                            .collect();
+                        (at, run.engine.output(site.port))
+                    })
+                    .filter(|(at, _)| !at.is_empty())
+                    .collect();
+                let records = (per.iter())
+                    .map(|(at, out)| out.len() / at.len())
+                    .min()
+                    .unwrap_or(self.records);
+                (0..records)
+                    .map(|r| {
+                        let mut rec = vec![0; self.sent.len()];
+                        for (at, out) in &per {
+                            let words = &out[r * at.len()..(r + 1) * at.len()];
+                            at.iter().zip(words).for_each(|(&j, &w)| rec[j] = w);
+                        }
+                        rec
+                    })
                     .collect()
             })
             .collect()
@@ -101,22 +149,72 @@ impl Mapped {
 fn edge_lanes(topo: Topology) -> Vec<Lane> {
     (0..topo.pes())
         .filter_map(|pe| {
-            topo.first_port(pe)
-                .map(|(dir, port)| Lane { pe, dir, port })
+            topo.first_port(pe).map(|(dir, port)| Lane {
+                sites: vec![Site { pe, dir, port }],
+            })
         })
         .collect()
 }
 
-/// Map `c` onto `lanes.len()` edge PEs. `recv` lists the variables each
+/// The variables an iteration sends: every received one and every one
+/// not proved to end at its starting 0 (`kept`).
+fn sent(recv: &[usize], kept: &[bool], vars: usize) -> Vec<usize> {
+    (0..vars)
+        .filter(|i| recv.binary_search(i).is_ok() || !kept[*i])
+        .collect()
+}
+
+/// Map `c` onto `lanes.len()` lanes. `recv` lists the variables each
 /// record gives, in store order; `lanes[l][r]` is record `r` of lane `l`
 /// (one word per `recv` entry). Every lane needs the same, non-zero number
-/// of records.
+/// of records. A lane is one edge PE; if the program does not fit one
+/// ([`MapError::Registers`]), a cluster of the fewest PEs
+/// `2 ≤ K ≤ AUTO_SITES` that fits with `lanes.len() ≤ MAX_LANES / K`
+/// (slice 5), else the one-PE refusal.
 pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped, MapError> {
-    let topo = Topology::DEFAULT;
+    let one = map_on(c, recv, lanes, 1);
+    let Err(refusal @ MapError::Registers { .. }) = one else {
+        return one;
+    };
+    for k in 2..=AUTO_SITES.min(MAX_LANES / lanes.len().max(1)) {
+        match map_on(c, recv, lanes, k) {
+            Ok(m) => return Ok(m),
+            Err(MapError::Registers { .. } | MapError::TooLong { .. }) => {}
+            Err(_) => break,
+        }
+    }
+    Err(refusal)
+}
+
+/// Map `c` as [`map`] does, on lanes of exactly `sites` PEs each: 1 is
+/// [`map`]'s one-PE mapping; 2 to [`MAX_SITES`] a cluster, which maps
+/// only a `main` of one straight-line block ([`Unsupported::Spread`]).
+pub fn map_on(
+    c: &Checked,
+    recv: &[usize],
+    lanes: &[Vec<Vec<u32>>],
+    sites: usize,
+) -> Result<Mapped, MapError> {
+    if sites == 0 || sites > MAX_SITES {
+        return Err(MapError::Shape(format!("1..={MAX_SITES} sites")));
+    }
+    shape(c, recv, lanes, MAX_LANES / sites)?;
+    match sites {
+        1 => single(c, recv, lanes),
+        k => spread::cluster(c, recv, lanes, k),
+    }
+}
+
+/// Refuse a lane, record or received-variable shape outside the mapper's
+/// (at most `limit` lanes).
+fn shape(
+    c: &Checked,
+    recv: &[usize],
+    lanes: &[Vec<Vec<u32>>],
+    limit: usize,
+) -> Result<(), MapError> {
     let vars = c.module().vars.len();
     let shape = |m: &str| Err(MapError::Shape(m.into()));
-    let sites = edge_lanes(topo);
-    let limit = MAX_LANES.min(sites.len());
     if lanes.is_empty() || lanes.len() > limit {
         return Err(MapError::Shape(format!("1..={limit} lanes")));
     }
@@ -127,42 +225,49 @@ pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mappe
     if records == 0 || lanes.iter().any(|l| l.len() != records) {
         return shape("the same non-zero record count on every lane");
     }
-    let Ok(repeat) = u32::try_from(records) else {
+    if u32::try_from(records).is_err() {
         return shape("too many records");
-    };
+    }
     if recv.windows(2).any(|w| w[0] >= w[1]) || recv.iter().any(|&i| i >= vars) {
         return shape("received variables in store order");
     }
     if lanes.iter().flatten().any(|r| r.len() != recv.len()) {
         return shape("one word per received variable in every record");
     }
+    Ok(())
+}
+
+/// The one-PE mapping (slices 1 to 4; the shape is checked).
+fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped, MapError> {
+    let topo = Topology::DEFAULT;
+    let vars = c.module().vars.len();
+    let records = lanes[0].len();
+    let repeat = u32::try_from(records).expect("checked shape");
     let body = walk::body(c)?;
-    let kept = clean::kept(&body.steps, vars);
-    let sent: Vec<usize> = (0..vars)
-        .filter(|i| recv.binary_search(i).is_ok() || !kept[*i])
-        .collect();
-    let lanes_used = &sites[..lanes.len()];
+    let sent = sent(recv, &clean::kept(&body.steps, vars), vars);
+    let lanes_used: Vec<Lane> = edge_lanes(topo).into_iter().take(lanes.len()).collect();
     let mut seg = SegmentBuilder::new(topo.pes());
     let mut config = Config::new(topo);
     let mut iteration = Vec::new();
     for (li, lane) in lanes_used.iter().enumerate() {
+        let site = lane.sites[0];
         let mut ops: Vec<Op> = recv
             .iter()
             .map(|&i| Op::Recv {
                 d: body.regs.var(i),
-                dir: lane.dir,
+                dir: site.dir,
             })
             .collect();
         ops.extend_from_slice(&body.ops);
         ops.extend(sent.iter().map(|&i| Op::Send {
-            dir: lane.dir,
+            dir: site.dir,
             s: body.regs.var(i),
         }));
         let ops = close(&ops)?;
-        seg.place_all(lane.pe, 0, &ops);
+        seg.place_all(site.pe, 0, &ops);
         config
             .consts
-            .extend(body.regs.consts().map(|(r, k)| (lane.pe, r, k)));
+            .extend(body.regs.consts().map(|(r, k)| (site.pe, r, k)));
         if li == 0 {
             iteration = ops;
         }
@@ -171,17 +276,20 @@ pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mappe
     let inputs = lanes_used
         .iter()
         .zip(lanes)
-        .map(|(lane, recs)| (lane.port, recs.concat()))
+        .map(|(lane, recs)| (lane.sites[0].port, recs.concat()))
         .collect();
+    let (consts, temps) = (body.regs.consts().count(), body.regs.peak());
     Ok(Mapped {
         plan: Plan { config, inputs },
-        lanes: lanes_used.to_vec(),
+        lanes: lanes_used,
         iteration,
         vars,
         sent,
         records,
-        consts: body.regs.consts().count(),
-        temps: body.regs.peak(),
+        consts,
+        temps,
+        home: (0..vars).map(|i| (0, body.regs.var(i))).collect(),
+        regs: vec![(vars, consts, temps)],
     })
 }
 

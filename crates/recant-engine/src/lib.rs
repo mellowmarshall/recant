@@ -15,8 +15,9 @@
 //! generated numbers of spec/engine/MODEL.md (per-kernel op mix and
 //! utilisation, the timing, the characterized 2LAL energy ledger of
 //! [`ledger`] against Baseline A, and the tank-load trace of
-//! [`tank_trace`]). [`map`] maps straight-line R-MIR programs onto the
-//! edge PEs automatically (slices 1 and 2 of the mapper, #32).
+//! [`tank_trace`]). [`map`] maps straight-line R-MIR programs and
+//! structured `if`s onto the edge PEs automatically, one PE or a cluster
+//! of neighbouring edge PEs a lane (slices 1 to 5 of the mapper, #32).
 //! [`counters`] holds what a run did; [`stages`], [`prices`] and
 //! [`ledger`] price it from the measured tables of `recant-energy`.
 
@@ -31,8 +32,9 @@ pub mod counters;
 pub mod image;
 pub mod kernels;
 pub mod ledger;
-/// The automatic mapper (slices 1 and 2): straight-line R-MIR onto edge
-/// PEs.
+/// The automatic mapper (slices 1 to 5): straight-line R-MIR and
+/// structured `if`s onto edge PEs, and straight-line R-MIR that does not
+/// fit one PE onto clusters of neighbouring edge PEs.
 pub mod map;
 pub mod op;
 pub mod prices;

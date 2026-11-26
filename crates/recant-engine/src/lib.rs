@@ -18,10 +18,15 @@
 //! [`tank_trace`]). [`map`] maps straight-line R-MIR programs and
 //! structured `if`s onto the edge PEs automatically, one PE or a cluster
 //! of neighbouring edge PEs a lane (slices 1 to 5 of the mapper, #32).
+//! [`apps_orbital`] (App A, #42) and [`apps_stack3d`] (App B, #43) put
+//! the report kernels' ledgers through `recant-sim`'s orbital radiator
+//! and 3D-stack models.
 //! [`counters`] holds what a run did; [`stages`], [`prices`] and
 //! [`ledger`] price it from the measured tables of `recant-energy`.
 
 pub mod alu;
+pub mod apps_orbital;
+pub mod apps_stack3d;
 pub mod array;
 pub mod baseline;
 pub mod cases;

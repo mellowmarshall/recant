@@ -4,7 +4,7 @@
 //! form the lifter writes it (compute, copy out, uncompute; the select
 //! `y ^ b * (x ^ y)`, the bit tests, the signed byte test).
 
-use crate::pebble_fixtures::{CRC32_POLY as POLY, STEP, STEP_ZERO};
+use crate::pebble_fixtures::{STEP_ZERO, step};
 use recant_mir::eval::eval;
 use recant_mir::interp::run;
 use recant_mir::ir::{BinOp, Dir, Expr, ShiftOp, Value};
@@ -13,6 +13,7 @@ use recant_opt::gf2::Bits;
 use recant_opt::linear::{self, Form};
 use recant_opt::pass::{self, Method, Place};
 use recant_opt::sample;
+use recant_workloads::crc32::POLY;
 
 fn v(i: u32) -> Expr {
     Expr::Val(Value(i))
@@ -129,18 +130,12 @@ fn words_on_more_than_one_bit_are_refused() {
 /// The CRC step's `out`, from `crc` and `byte` (`recant-workloads`'
 /// `crc32::step`), with the byte's bit 7 added in.
 pub(crate) fn want(crc: u32, byte: u32) -> u32 {
-    let shifted = crc >> 1;
-    let step = if (crc & 1 == 1) != (byte & 1 == 1) {
-        shifted ^ POLY
-    } else {
-        shifted
-    };
-    step ^ (byte >> 7 & 1)
+    recant_workloads::crc32::step(crc, byte & 1 == 1) ^ (byte >> 7 & 1)
 }
 
 #[test]
 fn the_lifted_crc_step_is_one_region_under_the_contract() {
-    let m = recant_mir::parse::parse(STEP).expect("parses");
+    let m = recant_mir::parse::parse(&step(POLY)).expect("parses");
     let body = m.main.blocks[0].body.len();
     // from every entry, the select and the compares end regions
     assert!(pass::regions(&m, Place::Main).len() > 1);

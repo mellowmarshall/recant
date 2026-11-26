@@ -1,39 +1,41 @@
 //! Shared R-MIR and Recant pebbling fixtures and entry zero-mask contracts
-//! (issue #852, Playbook §4).
+//! (issues #852, #855, Playbook §4).
 //!
 //! Single source of truth included by both `recant-opt` (`tests/opt`) and
 //! `recant-smt` (`tests/certs/pebble.rs`) so optimization tests and QF_BV
 //! forward-equivalence certificates always exercise the exact same kernels
-//! and entry contracts.
-
-/// Reflected CRC-32 polynomial (`recant_workloads::crc32::POLY`, `3988292384`).
-pub const CRC32_POLY: u32 = 0xEDB8_8320;
+//! and entry contracts, parameterized by `crates/recant-workloads/src/crc32.rs::POLY`.
 
 /// One step of the lifted CRC-32 byte update (`kernels::crc32_byte`'s
 /// first bit, its copy out and its uncompute, as the lifter prints it),
-/// and the byte's signed test of its last bit copied out too.
-pub const STEP: &str = "vars crc byte out t0 t1 t2 t3 t4 t5 t6
+/// and the byte's signed test of its last bit copied out too, parameterized
+/// by the reflected CRC-32 polynomial (`recant_workloads::crc32::POLY`).
+pub fn step(poly: u32) -> String {
+    format!(
+        "vars crc byte out t0 t1 t2 t3 t4 t5 t6
 proc main
 begin(%0, %1, %2, %3, %4, %5, %6, %7, %8, %9)
   %10 := %3 ^= (%1 & 1)
   %11 := %4 ^= (%0 >> 1)
   %12 := %5 ^= (%0 & 1)
   %13 := %6 ^= (%12 ^ %10)
-  %14 := %7 ^= (%11 ^ 3988292384)
+  %14 := %7 ^= (%11 ^ {poly})
   %15 := %8 ^= (%11 ^ (%13 * (%14 ^ %11)))
   %16 := %9 ^= ((%1 ^ 128) < (0 ^ 128))
   %17 := %2 ^= (%15 ^ %16)
   %18 := %16 ^= ((%1 ^ 128) < (0 ^ 128))
   %19 := %15 ^= (%11 ^ (%13 * (%14 ^ %11)))
-  %20 := %14 ^= (%11 ^ 3988292384)
+  %20 := %14 ^= (%11 ^ {poly})
   %21 := %13 ^= (%12 ^ %10)
   %22 := %12 ^= (%0 & 1)
   %23 := %11 ^= (%0 >> 1)
   %24 := %10 ^= (%1 & 1)
   end(%0, %1, %17, %24, %23, %22, %21, %20, %19, %18)
-";
+"
+    )
+}
 
-/// Entry contract for [`STEP`]: `crc` unconstrained, `byte < 256`, every
+/// Entry contract for [`step`]: `crc` unconstrained, `byte < 256`, every
 /// other variable 0.
 pub const STEP_ZERO: [u32; 10] = [
     0,
@@ -49,33 +51,33 @@ pub const STEP_ZERO: [u32; 10] = [
 ];
 
 /// Two CRC-32 bit steps into `out` (through `u`, uncomputed), each select
-/// `(0 - t) & POLY` through the clean `t`, as one region that starts after
+/// `(0 - t) & poly` through the clean `t`, as one region that starts after
 /// `a += 5`; `a += 1` ends it. After it, one more bit step into `out`
 /// through `t`: `t` is 0 again there, but no longer its head value, so the
-/// contract says nothing of it. `{P2}` is the second step's polynomial.
-const TWO_TEMPLATE: &str = "vars crc out t u a
+/// contract says nothing of it. `poly` is the base CRC-32 polynomial
+/// (`recant_workloads::crc32::POLY`) and `p2` is the second step's polynomial.
+pub fn two(poly: u32, p2: u32) -> String {
+    format!(
+        "vars crc out t u a
 proc main
 begin(%0, %1, %2, %3, %4)
   %5 := %4 += 5
   %6 := %2 ^= (%0 & 1)
-  %7 := %3 ^= ((%0 >> 1) ^ ((0 - %6) & 3988292384))
+  %7 := %3 ^= ((%0 >> 1) ^ ((0 - %6) & {poly}))
   %8 := %6 ^= (%0 & 1)
   %9 := %8 ^= (%7 & 1)
-  %10 := %1 ^= ((%7 >> 1) ^ ((0 - %9) & {P2}))
+  %10 := %1 ^= ((%7 >> 1) ^ ((0 - %9) & {p2}))
   %11 := %9 ^= (%7 & 1)
   %12 := %11 ^= (%0 & 1)
-  %13 := %7 ^= ((%0 >> 1) ^ ((0 - %12) & 3988292384))
+  %13 := %7 ^= ((%0 >> 1) ^ ((0 - %12) & {poly}))
   %14 := %12 ^= (%0 & 1)
   %15 := %5 += 1
   %16 := %14 ^= (%0 & 1)
-  %17 := %10 ^= ((%0 >> 1) ^ ((0 - %16) & 3988292384))
+  %17 := %10 ^= ((%0 >> 1) ^ ((0 - %16) & {poly}))
   %18 := %16 ^= (%0 & 1)
   end(%0, %17, %18, %13, %15)
-";
-
-/// Instantiate [`TWO_TEMPLATE`] with second-step polynomial `p2`.
-pub fn two(p2: u32) -> String {
-    TWO_TEMPLATE.replace("{P2}", &p2.to_string())
+"
+    )
 }
 
 /// Entry contract for [`two`]: `crc` and `a` unconstrained, `out`, `t`, `u` 0.

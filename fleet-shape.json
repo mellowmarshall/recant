@@ -25,6 +25,11 @@
       "apps": [],
       "tooling": true
     },
+    "RECANT_CLANG": {
+      "why": "read in crates/recant-lift/src/clang.rs (clang_bin, used by crates/recant-lift/tests/clang_c99.rs and crates/recant-lift/tests/clang_c99_arrays.rs, #4, #51, #845, #846): optional path or executable name for the host clang binary used by the opt-in live C99 RV32IM parity tests (defaults to `clang` on PATH); not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
     "RECANT_METER_OUT": {
       "why": "read in crates/recant-cli/src/main.rs (#554): optional file path where the recant binary writes its recant-meter work account when set; set only by the CLI test helper (crates/recant-cli/tests/cli/support.rs) for budgeted tests, not by the fleet",
       "apps": [],

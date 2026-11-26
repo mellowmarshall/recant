@@ -322,4 +322,40 @@ mod tests {
         let err = lift_clang(&big, "rev_sum").unwrap_err().to_string();
         assert!(err.contains("constant trip count above 64"), "{err}");
     }
+
+    #[test]
+    fn does_not_fold_loop_with_non_br_header_and_fails_closed() {
+        let sw_loop = format!(
+            "{HDR}define dso_local i32 @sw_loop(ptr noalias noundef readonly align 4 captures(none) dereferenceable(16) %0) local_unnamed_addr #0 {{\n  br label %3\n2:\n  ret i32 %9\n3:\n  %4 = phi i32 [ 0, %1 ], [ %10, %8 ]\n  %5 = phi i32 [ 0, %1 ], [ %9, %8 ]\n  %6 = getelementptr inbounds nuw i32, ptr %0, i32 %4\n  %7 = load i32, ptr %6, align 4\n  switch i32 %7, label %8 [ i32 0, label %2 ]\n8:\n  %9 = add i32 %7, %5\n  %10 = add nuw nsw i32 %4, 1\n  %11 = icmp eq i32 %10, 4\n  br i1 %11, label %2, label %3\n}}\nattributes #0 = {{ nofree nounwind memory(argmem: read) \"target-cpu\"=\"generic-rv32\" \"target-features\"=\"+32bit,+m\" }}\n"
+        );
+        let rewritten =
+            crate::clang::rewrite(&sw_loop, "sw_loop").expect("rewrites without folding");
+        assert!(
+            !rewritten.text().contains("f0_"),
+            "loop with switch header must not be folded:\n{}",
+            rewritten.text()
+        );
+        assert!(
+            rewritten.text().contains("switch i32 %7, label %8"),
+            "switch terminator must remain untouched:\n{}",
+            rewritten.text()
+        );
+        assert!(
+            lift_clang(&sw_loop, "sw_loop").is_err(),
+            "loop with switch header must stay fail-closed"
+        );
+
+        let ret_loop = sw_loop.replace("switch i32 %7, label %8 [ i32 0, label %2 ]", "ret i32 %7");
+        let rewritten_ret =
+            crate::clang::rewrite(&ret_loop, "sw_loop").expect("rewrites without folding");
+        assert!(
+            !rewritten_ret.text().contains("f0_"),
+            "loop with ret header must not be folded:\n{}",
+            rewritten_ret.text()
+        );
+        assert!(
+            lift_clang(&ret_loop, "sw_loop").is_err(),
+            "loop with ret header must stay fail-closed"
+        );
+    }
 }

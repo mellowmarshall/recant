@@ -142,7 +142,29 @@ impl Drop for Scratch {
 
 /// The host's clang.
 fn clang() -> Command {
-    Command::new(std::env::var("RECANT_CLANG").unwrap_or_else(|_| "clang".into()))
+    Command::new(recant_lift::clang::clang_bin())
+}
+
+/// Normalize host/scratch paths in LLVM module headers and `!DIFile` entries
+/// while keeping all instructions, attributes, metadata, and checksums intact.
+fn normalize_ir(ir: &str) -> String {
+    ir.lines()
+        .map(|l| {
+            if l.starts_with("; ModuleID = ") {
+                "; ModuleID = <path>".to_string()
+            } else if l.starts_with("source_filename = ") {
+                "source_filename = \"<path>\"".to_string()
+            } else if let Some((head, tail)) = l.split_once("!DIFile(filename: \"")
+                && let Some((_, rest)) = tail.split_once("\", directory: \"")
+                && let Some((_, after_dir)) = rest.split_once('"')
+            {
+                format!("{head}!DIFile(filename: \"<path>\", directory: \"<dir>\"{after_dir}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Run `cmd`; panic with its stderr when it fails.
@@ -397,6 +419,11 @@ fn clang_constructs_outside_the_subset_are_refused() {
 fn live_clang_c99_matches_committed_ir_and_native_c() {
     let s = Scratch::new("live");
     let ir = rv32im_ir(&s, KERNELS, "-march=rv32im", &[]);
+    assert_eq!(
+        normalize_ir(&ir),
+        normalize_ir(KERNELS_IR),
+        "committed kernels_rv32im.ll drifted from live clang"
+    );
     let exe = native(&s);
     let golden = parse_golden();
     let mut flat_idx = 0usize;
@@ -453,5 +480,25 @@ fn live_clang_c99_matches_committed_ir_and_native_c() {
         ok(cmd);
         std::fs::read_to_string(&ll).expect("the IR")
     };
+    assert_eq!(
+        normalize_ir(&r_ir),
+        normalize_ir(REFUSED_IR),
+        "committed refused_rv32im.ll drifted from live clang"
+    );
+    assert_eq!(
+        normalize_ir(&r_f),
+        normalize_ir(REFUSED_F_IR),
+        "committed refused_rv32imf.ll drifted from live clang"
+    );
+    assert_eq!(
+        normalize_ir(&r_g),
+        normalize_ir(REFUSED_DBG_IR),
+        "committed refused_dbg.ll drifted from live clang"
+    );
+    assert_eq!(
+        normalize_ir(&r_host),
+        normalize_ir(REFUSED_X86_IR),
+        "committed refused_x86_64.ll drifted from live clang"
+    );
     check_refusals(&r_ir, &r_f, &r_g, &r_host);
 }

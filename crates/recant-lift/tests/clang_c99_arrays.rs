@@ -144,6 +144,29 @@ fn mask(v: u32, w: u32) -> u32 {
     if w >= 32 { v } else { v & ((1 << w) - 1) }
 }
 
+/// Verify lifted kernel `l` matches its declared `(scalar_arity, mem_words, mem_mask)`.
+fn check_spec(l: &Lifted, name: &str, scalar_arity: usize, mem_words: usize, mem_mask: u32) {
+    let w = l
+        .memory
+        .as_ref()
+        .unwrap_or_else(|| panic!("{name}: expected wrapped data memory"));
+    assert_eq!(
+        l.inputs.len() - w.memory.words.len(),
+        scalar_arity,
+        "{name}: scalar arity"
+    );
+    assert_eq!(w.msize() as usize, mem_words, "{name}: memory words");
+    assert!(!w.memory.arrays.is_empty(), "{name}: expected arrays");
+    for arr in &w.memory.arrays {
+        assert_eq!(
+            mask(u32::MAX, arr.width),
+            mem_mask,
+            "{name}: array `{}` element mask",
+            arr.param
+        );
+    }
+}
+
 /// Run lifted array kernel `l` forward and backward in `recant_mir::interp`,
 /// verifying scalar outputs, updated memory words, and exact start restoration.
 fn check_mem(l: &Lifted, name: &str, args: &[u32], mem: &[u32], rets: &[u32], stored: &[u32]) {
@@ -252,8 +275,9 @@ fn clang_c99_array_kernels_lift_and_match_compiled_c() {
     let golden = parse_golden();
     assert_eq!(golden.len(), SPECS.len() * 16);
     let mut checked = 0usize;
-    for (name, ..) in SPECS {
+    for (name, scalar_arity, mem_words, mem_mask) in SPECS {
         let l = lift_clang(ARRAYS_IR, name).unwrap_or_else(|e| panic!("{name} does not lift: {e}"));
+        check_spec(&l, name, scalar_arity, mem_words, mem_mask);
         assert!(
             recant_lift::lift(ARRAYS_IR, name).is_err(),
             "{name}: rustc lift() must still refuse clang IR"
@@ -261,6 +285,11 @@ fn clang_c99_array_kernels_lift_and_match_compiled_c() {
         let rows: Vec<_> = golden.iter().filter(|r| r.0 == name).collect();
         assert_eq!(rows.len(), 16, "{name}: 16 golden vectors");
         for (_, args, mem, rets, stored) in rows {
+            assert_eq!(args.len(), scalar_arity, "{name}: golden scalar arity");
+            assert!(
+                mem.iter().all(|&v| v == (v & mem_mask)),
+                "{name}: golden mem outside mask {mem_mask:#x}"
+            );
             check_mem(&l, name, args, mem, rets, stored);
             checked += 1;
         }
@@ -335,7 +364,7 @@ impl Drop for Scratch {
 }
 
 fn clang() -> Command {
-    Command::new(std::env::var("RECANT_CLANG").unwrap_or_else(|_| "clang".into()))
+    Command::new(recant_lift::clang::clang_bin())
 }
 
 fn ok(mut cmd: Command) {
@@ -443,12 +472,21 @@ fn live_clang_c99_arrays_match_committed_ir_and_native_c() {
     let s = Scratch::new("live");
     let ir = rv32im_ir(&s, "arrays.c", ARRAY_KERNELS);
     let ref_ir = rv32im_ir(&s, "arrays_refused.c", ARRAY_REFUSED);
+    assert_eq!(
+        ir, ARRAYS_IR,
+        "committed arrays_rv32im.ll drifted from live clang"
+    );
+    assert_eq!(
+        ref_ir, ARRAYS_REFUSED_IR,
+        "committed arrays_refused_rv32im.ll drifted from live clang"
+    );
     let exe = native_harness(&s);
     let golden = parse_golden();
     let got = run_reference(&exe, &golden);
     assert_eq!(got.len(), golden.len());
-    for (name, ..) in SPECS {
+    for (name, scalar_arity, mem_words, mem_mask) in SPECS {
         let l = lift_clang(&ir, name).unwrap_or_else(|e| panic!("live {name} failed: {e}"));
+        check_spec(&l, name, scalar_arity, mem_words, mem_mask);
         for (row, (want_rets, want_stored)) in golden.iter().zip(&got).filter(|(r, _)| r.0 == name)
         {
             assert_eq!(

@@ -164,11 +164,12 @@ fn split_attr_items(s: &str) -> Option<Vec<&str>> {
     Some(out)
 }
 
-/// Normalize a clang `ptr ... %v` parameter to `gate_define::PTR_ATTRIBUTES`
-/// order, dropping only pure assumption hints (`nocapture`, `readnone`,
-/// `dead_on_return`, `initializes(...)`). Any unknown, duplicate, or
-/// conflicting attribute leaves `p` unchanged so `gate_define` fails closed.
-fn normalize_ptr_param(p: &str) -> String {
+/// Normalize a clang `ptr ... %v` parameter to `order` (in production,
+/// `crate::gate_define::PTR_ATTRIBUTES`), dropping only pure assumption hints
+/// (`nocapture`, `readnone`, `dead_on_return`, `initializes(...)`). Any
+/// unknown, duplicate, or conflicting attribute leaves `p` unchanged so
+/// `gate_define` fails closed.
+fn normalize_ptr_param_in(p: &str, order: &[&str]) -> String {
     let Some(items) = split_attr_items(p) else {
         return p.to_string();
     };
@@ -177,7 +178,8 @@ fn normalize_ptr_param(p: &str) -> String {
     }
     let name = items[items.len() - 1];
     let attrs = &items[1..items.len() - 1];
-    let mut slots: [Option<String>; 12] = Default::default();
+    let mut slots: Vec<Option<String>> = vec![None; order.len()];
+    let (mut has_readonly, mut has_writeonly) = (false, false);
     let mut i = 0;
     while i < attrs.len() {
         let tok = attrs[i];
@@ -188,32 +190,38 @@ fn normalize_ptr_param(p: &str) -> String {
         if drop_hint {
             continue;
         }
-        let (slot, val) = match tok {
-            "dead_on_unwind" => (0, tok.to_string()),
-            "noalias" => (1, tok.to_string()),
-            "nofree" => (2, tok.to_string()),
-            "noundef" => (3, tok.to_string()),
-            "nonnull" => (4, tok.to_string()),
-            "writable" => (5, tok.to_string()),
-            "readonly" => (6, tok.to_string()),
-            "writeonly" => (7, tok.to_string()),
-            t if t.starts_with("sret(") && t.ends_with(')') => (8, t.to_string()),
+        let (key, val) = match tok {
+            t if t.starts_with("sret(") && t.ends_with(')') => ("sret", t.to_string()),
             "align" => {
                 let Some(&n) = attrs.get(i) else {
                     return p.to_string();
                 };
                 i += 1;
-                (9, format!("align {n}"))
+                ("align", format!("align {n}"))
             }
-            "captures(none)" | "captures(address)" => (10, tok.to_string()),
-            t if t.starts_with("dereferenceable(") && t.ends_with(')') => (11, t.to_string()),
+            "captures(none)" | "captures(address)" => ("captures", tok.to_string()),
+            t if t.starts_with("dereferenceable(") && t.ends_with(')') => {
+                ("dereferenceable", t.to_string())
+            }
+            t if !matches!(
+                t,
+                "sret" | "align" | "captures" | "dereferenceable" | "initializes"
+            ) && order.contains(&t) =>
+            {
+                (t, t.to_string())
+            }
             _ => return p.to_string(),
+        };
+        let Some(slot) = order.iter().position(|&a| a == key) else {
+            return p.to_string();
         };
         if slots[slot].replace(val).is_some() {
             return p.to_string();
         }
+        has_readonly |= key == "readonly";
+        has_writeonly |= key == "writeonly";
     }
-    if slots[6].is_some() && slots[7].is_some() {
+    if has_readonly && has_writeonly {
         return p.to_string();
     }
     let mut out = Vec::with_capacity(slots.len() + 2);
@@ -221,6 +229,12 @@ fn normalize_ptr_param(p: &str) -> String {
     out.extend(slots.into_iter().flatten());
     out.push(name.to_string());
     out.join(" ")
+}
+
+/// Normalize a clang `ptr ... %v` parameter to `gate_define::PTR_ATTRIBUTES`
+/// order.
+fn normalize_ptr_param(p: &str) -> String {
+    normalize_ptr_param_in(p, &crate::gate_define::PTR_ATTRIBUTES)
 }
 
 /// `define` line `l` in rustc's shape, and the number of its unnamed
@@ -478,6 +492,14 @@ pub fn rewrite(ir: &str, name: &str) -> Result<Rewritten, (usize, String)> {
     })
 }
 
+/// The host `clang` binary: `RECANT_CLANG` when set and non-empty, else
+/// `"clang"` on `PATH`.
+pub fn clang_bin() -> std::ffi::OsString {
+    std::env::var_os("RECANT_CLANG")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "clang".into())
+}
+
 /// Lift function `@name` of clang's RV32IM module `ir` ([`rewrite`], then
 /// [`crate::lift`]'s gate and readers).
 pub fn lift_clang(ir: &str, name: &str) -> Result<Lifted, Error> {
@@ -493,7 +515,8 @@ pub fn lift_clang_copy(ir: &str, name: &str) -> Result<Lifted, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{body, define, gep, normalize_ptr_param};
+    use super::{body, define, gep, normalize_ptr_param, normalize_ptr_param_in};
+    use crate::gate_define::PTR_ATTRIBUTES;
 
     #[test]
     fn a_define_line_takes_rustc_shape() {
@@ -520,13 +543,25 @@ mod tests {
             ),
             "ptr noalias noundef align 4 captures(none) dereferenceable(16) %0"
         );
-        // Unknown or conflicting attributes stay untouched so gate_define refuses them.
-        let byval = "ptr noalias byval([16 x i8]) align 4 dereferenceable(16) %0";
-        assert_eq!(normalize_ptr_param(byval), byval);
-        let or_null = "ptr noalias noundef dereferenceable_or_null(16) %0";
-        assert_eq!(normalize_ptr_param(or_null), or_null);
-        let conflict = "ptr noalias readonly writeonly dereferenceable(16) %0";
-        assert_eq!(normalize_ptr_param(conflict), conflict);
+        // Output order follows the supplied canonical order directly (PTR_ATTRIBUTES).
+        let reversed: Vec<&str> = PTR_ATTRIBUTES.iter().copied().rev().collect();
+        assert_eq!(
+            normalize_ptr_param_in(
+                "ptr noalias noundef readonly align 4 captures(none) dereferenceable(16) %0",
+                &reversed
+            ),
+            "ptr dereferenceable(16) captures(none) align 4 readonly noundef noalias %0"
+        );
+        // Unknown, bare operand-taking, or conflicting attributes stay untouched.
+        for bad in [
+            "ptr noalias byval([16 x i8]) align 4 dereferenceable(16) %0",
+            "ptr noalias noundef dereferenceable_or_null(16) %0",
+            "ptr noalias readonly writeonly dereferenceable(16) %0",
+            "ptr noalias dereferenceable %0",
+            "ptr noalias initializes %0",
+        ] {
+            assert_eq!(normalize_ptr_param(bad), bad);
+        }
     }
 
     #[test]

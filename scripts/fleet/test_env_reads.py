@@ -27,6 +27,7 @@ class RepoFleetReads(unittest.TestCase):
             declared = json.load(fh)["env"]
         self.assertEqual(set(found), set(declared))
         self.assertIn("scripts/host-deps/setup.sh", found["LD_LIBRARY_PATH"])
+        self.assertIn("crates/recant-lift/src/clang.rs", found["RECANT_CLANG"])
         self.assertIn("scripts/spice/setup.sh", found["RECANT_TOOLS"])
 
 

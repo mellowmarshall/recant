@@ -9,16 +9,19 @@ The codes of the Recant v0 front end (`crates/recant-syntax`), from its one tabl
 | `R-LEX-002` | `bad-literal` | lexical | a number of 2^32 or more, or a number that runs into a name character | `Word(32n)` |
 | `R-SYN-001` | `syntax` | syntax | the tokens do not match the grammar (a missing `fi`, a missing exit assertion, ...) |  |
 | `R-SYN-002` | `too-deep` | syntax | the program nests more than 1000 grammar productions deep (a pair of parentheses takes 9, an `if` or a `from` 3, a `!` 1; so about 105 nested parentheses or 325 nested `if`s fit), or an expression chains more than 1000 operators; so no pass can overflow the stack; reading stops |  |
-| `R-WF-001` | `duplicate` | well-formedness | a variable declared twice, or two procedures with one name |  |
+| `R-WF-001` | `duplicate` | well-formedness | a variable or parameter declared twice, or two procedures with one name |  |
 | `R-WF-002` | `no-main` | well-formedness | no procedure named `main` |  |
 | `R-WF-003` | `undeclared` | well-formedness | a variable that is not declared | R-BND (`vars_in`, `lt(x, n)`) |
 | `R-WF-004` | `self-update` | well-formedness | `x op= e` with `x` in `e` | R-CHK (`occurs`) |
 | `R-WF-005` | `self-swap` | well-formedness | `x <=> x` | R-SWAP, R-CHK |
 | `R-WF-006` | `unknown-procedure` | well-formedness | `call p` or `uncall p` with no procedure `p` in the table (also `main`) | R-WF (`lt(p, np)`) |
-| `R-WF-007` | `shadow` | well-formedness | `local x` or `for x` where `x` is a declared variable or a local of an enclosing `local` or `for`: a local is a fresh word, so its name must be new in its scope |  |
+| `R-WF-007` | `shadow` | well-formedness | `local x`, `for x`, or a procedure parameter `x` that has the name of a declared variable, a parameter of the procedure, or a local of an enclosing `local` or `for`: each local and parameter must be new in its scope |  |
 | `R-WF-008` | `unmatched-delocal` | well-formedness | `local x = e do b delocal y = d` with `y` not `x`: the `delocal` must uncompute the word its `local` made |  |
 | `R-WF-009` | `index-write` | well-formedness | a statement in the body of `for i` writes `i` (an update, a swap, a memory access, a park, a wake or a burn of it): the loop owns its index | R-LOOP |
 | `R-WF-010` | `for-bounds` | well-formedness | `for i = lo to hi` with `lo` above `hi`: the bounds are constants and the loop runs `hi - lo + 1` times, at least once | R-LOOP |
+| `R-WF-011` | `wrong-arity` | well-formedness | `call p` or `uncall p` whose argument count does not match `p`'s parameters, or `main` declared with parameters | R-CALL |
+| `R-WF-012` | `aliased-argument` | well-formedness | a `call` or `uncall` passes the same variable twice, or passes a declared global referenced in the callee (L2 strict disjoint aliasing) | L2, R-CHK |
+| `R-WF-013` | `param-recursion` | well-formedness | a parameterized procedure calls or uncalls itself, directly or through other procedures: parameterized procedures are specialized per call site and cannot be recursive | R-CALL |
 | `R-CHG-001` | `parked-access` | charge | a statement reads or writes a variable that is parked there: an update, a swap, `<=> m[e]` or `^= m[e]` (the variable or its address), `burn`, an `if` condition or exit assertion, or a loop entry assertion or exit condition; the run would stop with `SParked` | R-PARK (design point 5), R-EXCH, R-MXOR, R-BURN |
 | `R-CHG-002` | `wake-live` | charge | `wake x` or `wakez x` where `x` is live; the run would stop with `SParked` | R-PARK |
 | `R-CHG-003` | `wake-mode` | charge | `wake x` where `x` is parked NullZero, or `wakez x` where it is parked at the peak; the run would stop with `SParked` | R-PARK |

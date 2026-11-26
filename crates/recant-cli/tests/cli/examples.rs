@@ -361,7 +361,7 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
         .filter(|p| p.extension().is_some_and(|x| x == "rc"))
         .collect();
     files.sort();
-    assert!(files.len() >= 4, "scoped examples exist: {}", files.len());
+    assert!(files.len() >= 6, "scoped examples exist: {}", files.len());
     let mut lines = 0usize;
     for path in files {
         let src = std::fs::read_to_string(&path).expect("readable");
@@ -412,5 +412,5 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
             lines += 1;
         }
     }
-    assert!(lines >= 12, "all scoped run lines executed: {lines}");
+    assert!(lines >= 16, "all scoped run lines executed: {lines}");
 }

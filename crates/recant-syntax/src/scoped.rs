@@ -27,6 +27,7 @@
 
 use crate::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
 use crate::diag::{Code, Diagnostic};
+use crate::params::{Arg, RawStmt, VarKind};
 use crate::span::Span;
 use std::collections::HashSet;
 
@@ -44,6 +45,8 @@ struct Open {
 #[derive(Default)]
 pub(crate) struct Locals {
     declared: HashSet<String>,
+    /// Parameters of the procedure currently being read.
+    params: HashSet<String>,
     /// The declared names and the slots.
     taken: HashSet<String>,
     /// The slots, in source order.
@@ -67,6 +70,32 @@ impl Locals {
         }
     }
 
+    /// Open a procedure's parameter scope: parameters must be distinct and
+    /// must not shadow declared globals.
+    pub(crate) fn open_params(&mut self, params: &[Name]) {
+        self.params.clear();
+        for p in params {
+            if self.declared.contains(&p.text) {
+                self.refuse(
+                    Code::Shadow,
+                    p.span,
+                    format!("parameter `{}` has the name of a declared variable", p.text),
+                );
+            } else if !self.params.insert(p.text.clone()) {
+                self.refuse(
+                    Code::Duplicate,
+                    p.span,
+                    format!("parameter `{}` is declared twice", p.text),
+                );
+            }
+        }
+    }
+
+    /// Close the current procedure's parameter scope.
+    pub(crate) fn close_params(&mut self) {
+        self.params.clear();
+    }
+
     /// Open the scope of local `x` (a `for` index when `index`): its slot.
     pub(crate) fn open(&mut self, x: &Name, index: bool) -> Name {
         let what = if index { "`for` index" } else { "local" };
@@ -75,6 +104,12 @@ impl Locals {
                 Code::Shadow,
                 x.span,
                 format!("{what} `{}` has the name of a declared variable", x.text),
+            );
+        } else if self.params.contains(&x.text) {
+            self.refuse(
+                Code::Shadow,
+                x.span,
+                format!("{what} `{}` has the name of a procedure parameter", x.text),
             );
         } else if self.open.iter().any(|o| o.source == x.text) {
             self.refuse(
@@ -88,7 +123,7 @@ impl Locals {
         }
         let mut slot = x.text.clone();
         let mut k = 0;
-        while self.taken.contains(&slot) {
+        while self.taken.contains(&slot) || self.params.contains(&slot) {
             k += 1;
             slot = format!("{}_{k}", x.text);
         }
@@ -120,12 +155,39 @@ impl Locals {
                 };
                 (name, o.index)
             }
+            None if self.params.contains(&x.text) || self.declared.contains(&x.text) => (x, false),
             None => {
-                if !self.declared.contains(&x.text) {
-                    self.free.push(x.clone());
-                }
+                self.free.push(x.clone());
                 (x, false)
             }
+        }
+    }
+
+    /// A variable passed as a `call` or `uncall` argument.
+    pub(crate) fn arg(&mut self, x: Name) -> Arg {
+        let source = x.text.clone();
+        if let Some(o) = self.open.iter().rev().find(|o| o.source == x.text) {
+            return Arg {
+                name: Name {
+                    text: o.slot.clone(),
+                    span: x.span,
+                },
+                source,
+                kind: VarKind::Local { index: o.index },
+            };
+        }
+        let kind = if self.params.contains(&x.text) {
+            VarKind::Param
+        } else if self.declared.contains(&x.text) {
+            VarKind::Global
+        } else {
+            self.free.push(x.clone());
+            VarKind::Free
+        };
+        Arg {
+            name: x,
+            source,
+            kind,
         }
     }
 
@@ -218,29 +280,29 @@ fn equals(x: &Name, v: u32, span: Span) -> Expr {
 
 /// `if 1 then skip else skip fi x == 0`: stops with `SAssert` unless `x`
 /// is zero, forward and backward.
-fn zero(x: &Name, span: Span) -> Stmt {
-    let skip = || vec![stmt(StmtKind::Skip, span)];
-    let kind = StmtKind::If {
+fn zero(x: &Name, span: Span) -> RawStmt {
+    let skip = || vec![RawStmt::Core(stmt(StmtKind::Skip, span))];
+    RawStmt::If {
         c: expr(ExprKind::Lit(1), span),
         t: skip(),
         f: skip(),
         d: equals(x, 0, span),
-    };
-    stmt(kind, span)
+        span,
+    }
 }
 
-fn update(op: UpdateOp, x: &Name, e: Expr, span: Span) -> Stmt {
+fn update(op: UpdateOp, x: &Name, e: Expr, span: Span) -> RawStmt {
     let kind = StmtKind::Update {
         op,
         x: x.clone(),
         e,
     };
-    stmt(kind, span)
+    RawStmt::Core(stmt(kind, span))
 }
 
 /// `local x = e do b delocal x = d` on slot `x`: `x` is zero, `x ^= e`,
 /// `b`, `x ^= d`, `x` is zero.
-pub(crate) fn local(x: &Name, e: Expr, b: Vec<Stmt>, d: Expr, span: Span) -> Vec<Stmt> {
+pub(crate) fn local(x: &Name, e: Expr, b: Vec<RawStmt>, d: Expr, span: Span) -> Vec<RawStmt> {
     let mut out = vec![zero(x, span), update(UpdateOp::Xor, x, e, span)];
     out.extend(b);
     out.push(update(UpdateOp::Xor, x, d, span));
@@ -255,18 +317,18 @@ pub(crate) fn for_loop(
     i: &Name,
     lo: u32,
     hi: u32,
-    b: Vec<Stmt>,
+    b: Vec<RawStmt>,
     bounds: Span,
     span: Span,
-) -> Vec<Stmt> {
+) -> Vec<RawStmt> {
     let one = expr(ExprKind::Lit(1), bounds);
-    let kind = StmtKind::Loop {
+    let body = vec![RawStmt::Loop {
         a: equals(i, lo, bounds),
         b,
         r: vec![update(UpdateOp::Add, i, one, span)],
         c: equals(i, hi, bounds),
-    };
-    let body = vec![stmt(kind, span)];
+        span,
+    }];
     let lit = |v| expr(ExprKind::Lit(v), bounds);
     local(i, lit(lo), body, lit(hi), span)
 }

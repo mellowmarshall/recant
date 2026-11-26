@@ -42,6 +42,15 @@ pub enum Code {
     IndexWrite,
     /// A `for` whose lower bound is above its upper bound.
     ForBounds,
+    /// A `call` or `uncall` whose argument count does not match the
+    /// procedure's parameters, or `main` declared with parameters.
+    WrongArity,
+    /// A `call` or `uncall` that aliases two arguments or aliases a
+    /// declared global referenced by the callee (L2 disjoint aliasing).
+    AliasedArgument,
+    /// A parameterized procedure that calls or uncalls itself, directly
+    /// or through other procedures.
+    ParamRecursion,
     /// A statement reads or writes a parked variable (R-PARK, design
     /// point 5; R-EXCH, R-MXOR, R-BURN).
     ParkedAccess,
@@ -181,7 +190,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         1,
         "duplicate",
-        "a variable declared twice, or two procedures with one name",
+        "a variable or parameter declared twice, or two procedures with one name",
         "",
     ),
     row(
@@ -229,7 +238,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         7,
         "shadow",
-        "`local x` or `for x` where `x` is a declared variable or a local of an enclosing `local` or `for`: a local is a fresh word, so its name must be new in its scope",
+        "`local x`, `for x`, or a procedure parameter `x` that has the name of a declared variable, a parameter of the procedure, or a local of an enclosing `local` or `for`: each local and parameter must be new in its scope",
         "",
     ),
     row(
@@ -255,6 +264,30 @@ pub const CODES: &[CodeInfo] = &[
         "for-bounds",
         "`for i = lo to hi` with `lo` above `hi`: the bounds are constants and the loop runs `hi - lo + 1` times, at least once",
         "R-LOOP",
+    ),
+    row(
+        Code::WrongArity,
+        Kind::WellFormed,
+        11,
+        "wrong-arity",
+        "`call p` or `uncall p` whose argument count does not match `p`'s parameters, or `main` declared with parameters",
+        "R-CALL",
+    ),
+    row(
+        Code::AliasedArgument,
+        Kind::WellFormed,
+        12,
+        "aliased-argument",
+        "a `call` or `uncall` passes the same variable twice, or passes a declared global referenced in the callee (L2 strict disjoint aliasing)",
+        "L2, R-CHK",
+    ),
+    row(
+        Code::ParamRecursion,
+        Kind::WellFormed,
+        13,
+        "param-recursion",
+        "a parameterized procedure calls or uncalls itself, directly or through other procedures: parameterized procedures are specialized per call site and cannot be recursive",
+        "R-CALL",
     ),
     row(
         Code::ParkedAccess,

@@ -45,7 +45,7 @@ fn malformed() -> Vec<(String, String)> {
     let deep = format!("x1 += {}1{}", "(".repeat(1200), ")".repeat(1200));
     let many: String = (0..120).map(|_| "x9 += 1; ").collect();
     let wake = "memory/park_wake.rc";
-    let cases: [Case; 25] = [
+    let cases: [Case; 32] = [
         ("character", "sum_loop.rc", &[("x1 += x0", "x1 += x0 @")]),
         (
             "literal",
@@ -106,6 +106,44 @@ fn malformed() -> Vec<(String, String)> {
             "for-bounds",
             "scoped/popcount.rc",
             &[("for i = 0 to 31", "for i = 31 to 0")],
+        ),
+        (
+            "wrong-arity",
+            "scoped/chacha_qr_proc.rc",
+            &[("call qr(a0, b0, c0, d0);", "call qr(a0, b0);")],
+        ),
+        (
+            "wrong-arity-no-args",
+            "scoped/chacha_qr_proc.rc",
+            &[("call qr(a0, b0, c0, d0);", "call qr;")],
+        ),
+        (
+            "wrong-arity-zero-arg",
+            "call_swap.rc",
+            &[("call p;", "call p(x0);")],
+        ),
+        (
+            "aliased-argument",
+            "scoped/chacha_qr_proc.rc",
+            &[("call qr(a0, b0, c0, d0);", "call qr(a0, a0, c0, d0);")],
+        ),
+        (
+            "aliased-global",
+            "scoped/chacha_qr_proc.rc",
+            &[
+                ("a += b;", "a += out;"),
+                ("call qr(a0, b0, c0, d0);", "call qr(out, b0, c0, d0);"),
+            ],
+        ),
+        (
+            "dup-param",
+            "scoped/chacha_qr_proc.rc",
+            &[("procedure qr(a, b, c, d)", "procedure qr(a, a, c, d)")],
+        ),
+        (
+            "param-recursion",
+            "scoped/chacha_qr_proc.rc",
+            &[("c += d; b ^= c; b rotl= 7", "call qr(a, b, c, d)")],
         ),
     ];
     cases

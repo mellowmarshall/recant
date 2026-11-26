@@ -1,6 +1,6 @@
 # Recant language reference, v0 slice 1
 
-This directory is the reference for the Recant surface syntax (issue #110, part of #8). Slice 1 covers exactly the constructs that the core semantics (`spec/core/core.bend`, v0d) defines. Each construct maps to one core form, so the meaning of a program is the meaning core.bend gives to its core term, and every law of `spec/core/LAWS.bend` applies to it. The [derived forms](#derived-forms) (`local`, `for`, `~`) are written as core forms when the program is read, so the same holds for them.
+This directory is the reference for the Recant surface syntax (issue #110, part of #8). Slice 1 covers exactly the constructs that the core semantics (`spec/core/core.bend`, v0d) defines. Each construct maps to one core form, so the meaning of a program is the meaning core.bend gives to its core term, and every law of `spec/core/LAWS.bend` applies to it. The [derived forms](#derived-forms) (`local`, `for`, `~`, and parameterized procedures) are written as core forms when the program is read, so the same holds for them.
 
 | File | Role |
 |---|---|
@@ -27,7 +27,7 @@ procedure main         // the program
 A program is a list of variable names, then one or more procedures (`program` in the grammar).
 
 - **Variables.** The names before the first `procedure` are the variables of the store, in order: the i-th name is core variable `i` (`EVar{i}`, and the `x` of `SUpd{op, x, e}`). The store has exactly these variables (`n` in `wf(n, np, c)`). Every variable is a 32-bit word. A declaration has no initial value: the start store is the input of the run, as in core.bend, where `exec` takes the state.
-- **Procedures.** `procedure name body`. The body is one or more statements separated by `;`. It ends where the next `procedure` starts, or at the end of the file.
+- **Procedures.** `procedure name body`, or with parameters `procedure name(p1, p2, ...) body` (a [derived form](#derived-forms)). The body is one or more statements separated by `;`. It ends where the next `procedure` starts, or at the end of the file.
 - **`main`.** The procedure named `main` is the program: its body is the `Stmt` that runs. Every other procedure is an entry of the core procedure table `Procs`, in declaration order: the i-th procedure that is not `main` is core procedure `i` (`SCall{i}`). `main` is not in the table, so `call main` is an error.
 - **Sequences.** A body `s1; s2; ...; sn` is the core term `SSeq{s1, SSeq{s2, ... sn}}` (nested to the right; one statement is the statement itself). Law L1 does not depend on how a sequence is grouped.
 
@@ -39,7 +39,7 @@ The lexical productions of `grammar.ebnf` read characters; the syntactic product
 - **Longest token.** At each point the lexer takes the longest token that matches: a terminal of the grammar, an identifier or a number. So `rotl=` is one token, `x0<=>x1` is `x0`, `<=>`, `x1`, and `iffy` is an identifier.
 - **Identifiers.** A letter or `_`, then letters, digits and `_` (ASCII only; case matters). A keyword is not an identifier.
 - **Keywords.** `procedure`, `skip`, `if`, `then`, `else`, `fi`, `call`, `uncall`, `from`, `do`, `loop`, `until`, `m`, `park`, `parkz`, `wake`, `wakez`, `burn`, `local`, `delocal`, `for`, `to`, `rof`. The word parts of `rotl=` and `rotr=` are not keywords: `rotl` alone is an identifier. But by the longest-token rule `rotl==` is `rotl=` then `=`, so `x ^= rotl==1` (with a variable `rotl`) is an error at `rotl=`; write `rotl == 1`. For the same reason `local rotl= 1` is an error at `rotl=`; write `local rotl = 1`, with the space.
-- **Symbols.** `+=`, `-=`, `^=`, `rotl=`, `rotr=`, `<=>`, `==`, `=`, `<`, `<<`, `>>`, `+`, `-`, `*`, `&`, `|`, `^`, `!`, `~`, `(`, `)`, `[`, `]`, `;`.
+- **Symbols.** `+=`, `-=`, `^=`, `rotl=`, `rotr=`, `<=>`, `==`, `=`, `<`, `<<`, `>>`, `+`, `-`, `*`, `&`, `|`, `^`, `!`, `~`, `(`, `)`, `[`, `]`, `,`, `;`.
 - (The keyword and symbol lists are checked against the terminals of `grammar.ebnf` by `tests/readme.rs`.)
 - **Lines.** A line ends at a line feed, a carriage return and line feed, or a lone carriage return (for the positions in diagnostics).
 - **Numbers.** Decimal (`12`) or hexadecimal (`0xff`, `0XFF`; digits in either case). A number is a 32-bit word (core `Word(32n)`, written `lit(v)`), so its value must be below 2^32. A number that runs into a letter, a digit or `_` (`12ab`, `0x`, `0xfg`) is a bad literal. There are no negative literals: write `x -= 1`, not `x += -1`.
@@ -83,8 +83,9 @@ A derived form has no core form of its own: the reader writes it as core stateme
 
 | Syntax | Meaning | Core statements | Well-formed when |
 |---|---|---|---|
-| `local x = e do b delocal x = d` | A scoped ancilla: `x` starts at `e`, `b` runs, and `x` must end at `d`, then is zero again (Janus `local` / `delocal`). | `zero(x); x ^= e; b; x ^= d; zero(x)` | `x` new in its scope: no declared variable and no enclosing local has its name (`R-WF-007`); the `delocal` names `x` (`R-WF-008`); `e` cannot read `x` (`R-WF-003`) and `d` cannot either (`R-WF-004`) |
-| `for i = lo to hi do b rof` | A counted loop: `b` runs for `i = lo, lo + 1, ..., hi`, `hi - lo + 1` times. `lo` and `hi` are numbers. | `local i = lo do from i == lo do b loop i += 1 until i == hi delocal i = hi` | `lo <= hi` (`R-WF-010`); `i` new in its scope (`R-WF-007`); no statement of `b` writes `i`: no update, swap, memory access, park, wake or burn of it (`R-WF-009`) |
+| `local x = e do b delocal x = d` | A scoped ancilla: `x` starts at `e`, `b` runs, and `x` must end at `d`, then is zero again (Janus `local` / `delocal`). | `zero(x); x ^= e; b; x ^= d; zero(x)` | `x` new in its scope: no declared variable, procedure parameter, or enclosing local has its name (`R-WF-007`); the `delocal` names `x` (`R-WF-008`); `e` cannot read `x` (`R-WF-003`) and `d` cannot either (`R-WF-004`) |
+| `for i = lo to hi do b rof` | A counted loop: `b` runs for `i = lo, lo + 1, ..., hi`, `hi - lo + 1` times. `lo` and `hi` are numbers. | `local i = lo do from i == lo do b loop i += 1 until i == hi delocal i = hi` | `lo <= hi` (`R-WF-010`); `i` new in its scope (`R-WF-007`); no statement of `b` writes `i`: no update, swap, memory access, park, wake, burn, or call passing `i` to a written parameter (`R-WF-009`) |
+| `procedure p(p1, ..., pk) b` with `call p(a1, ..., ak)` / `uncall p(a1, ..., ak)` | A parameterized reversible procedure specialized per unique `(p, a1..ak)` tuple into a core 0-arg procedure (`crates/recant-syntax/src/params.rs`). | Specialized 0-arg `procedure p__a1_..._ak` with `p1..pk` renamed to `a1..ak`; `call` / `uncall` lowers to `SCall` / `SUncall` of that specialization | Parameters distinct (`R-WF-001`) and not shadowing declared globals (`R-WF-007`); `main` takes no parameters and calls match parameter arity (`R-WF-011`); arguments are in-scope variables (`R-WF-003`), pairwise distinct and disjoint from globals referenced directly or transitively by `p` (L2 strict disjoint aliasing, `R-WF-012`); no recursion involving parameterized procedures (`R-WF-013`) |
 
 There is no `;` before `delocal` or `rof`, as there is none before `fi` or `until`: a body ends at its closing keyword (Diagnostics, Recovery).
 
@@ -184,6 +185,8 @@ Each example states its results in `// run: START -> RESULT` lines (a store is `
 | `scoped/fir.rc` | `local` inside `for`: a four-tap FIR filter over the data memory, the index as address and weight |
 | `scoped/arx_hash.rc` | `for` in a called procedure and its inverse by `uncall` (Bennett's compute, copy, uncompute); `~` |
 | `scoped/nested_locals.rc` | nested `local`s and their inverse by `uncall`; a slot that is not zero on entry (`SAssert`) |
+| `scoped/chacha_qr_proc.rc` | parameterized `procedure qr(a, b, c, d)` called on two disjoint 4-tuples and uncalled (RFC 8439 section 2.1.1) |
+| `scoped/param_swap_rot.rc` | nested parameterized procedures with `local`, `for`, `~`, `<=>`, passing an in-scope `local` as an argument, and `uncall` |
 | `linear_layer.rc` | a linear layer: only `^=`, constant `rotl=` and `<<` (the Serpent cipher's linear transformation), the exclusive-or swap, and a constant `^=` before a `rotl=` of the same word; the input of the linear-region pass (`crates/recant-opt`) |
 
 Three files of `examples/memory` are written to stop with `SParked`, and the park-flag check (Diagnostics) refuses each before a run: `park_cross.rc` with `R-CHG-003` (`wake-mode`), `park_stops.rc` with `R-CHG-001` (`parked-access`) and `R-CHG-008` (`end-parked`), and `parked_bounds.rc` with `R-CHG-005` (`join-flags`). Their run lines are checked through the libraries, not `recant run`: in Bend by `tests/bend.rs`, on the R-MIR interpreter (crates/recant-mir), by recant-backend's `tests/memory` (the emulator against the interpreter, both ways) and by the `lower` certificates (crates/recant-smt).
@@ -212,6 +215,6 @@ The owner did not decide these points. The choices below follow Janus and the sp
 
 - Typed values: types beyond 32-bit words (`i8` ... `u64`, `bool`, fixed point), structs, and arrays and slices as typed values (#8). The one data memory of 32-bit words, `m[e]`, is in the language (Statements: `x <=> m[e]`, `x ^= m[e]`).
 - Borrow rules and the rest of the 4-state charge lifecycle (#11). Its first part, the park-flag check, is in Diagnostics.
-- Symmetric `fn` entry points (`cant f(...)`, `recant f(...)`) and procedure parameters (#8).
+- Symmetric `fn` entry points (`cant f(...)`, `recant f(...)`) (#8). Parameterized procedures (`procedure p(a, b)`) are in [Derived forms](#derived-forms).
 - The I/O horizons `IN_EXCH` and `OUT_COMMIT` (#8). The priced erasure `burn` and the park statements (`park`, `parkz`, `wake`, `wakez`) are in the language (Statements).
 - Law and proof syntax in source (#33).

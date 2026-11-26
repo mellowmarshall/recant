@@ -14,6 +14,10 @@ pub enum Rule {
     VariableDeclaration,
     /// `procedure`
     Procedure,
+    /// `parameter list`
+    ParameterList,
+    /// `comma`
+    Comma,
     /// `statements`
     Statements,
     /// `semicolon`
@@ -76,6 +80,8 @@ pub enum Rule {
     CallStatement,
     /// `uncall statement`
     UncallStatement,
+    /// `argument list`
+    ArgumentList,
     /// `loop statement`
     LoopStatement,
     /// `local statement`
@@ -164,10 +170,12 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 76] = [
+    pub const ALL: [Rule; 79] = [
         Rule::Program,
         Rule::VariableDeclaration,
         Rule::Procedure,
+        Rule::ParameterList,
+        Rule::Comma,
         Rule::Statements,
         Rule::Semicolon,
         Rule::Statement,
@@ -199,6 +207,7 @@ impl Rule {
         Rule::IfStatement,
         Rule::CallStatement,
         Rule::UncallStatement,
+        Rule::ArgumentList,
         Rule::LoopStatement,
         Rule::LocalStatement,
         Rule::Assign,
@@ -249,6 +258,8 @@ impl Rule {
             Rule::Program => "program",
             Rule::VariableDeclaration => "variable declaration",
             Rule::Procedure => "procedure",
+            Rule::ParameterList => "parameter list",
+            Rule::Comma => "comma",
             Rule::Statements => "statements",
             Rule::Semicolon => "semicolon",
             Rule::Statement => "statement",
@@ -280,6 +291,7 @@ impl Rule {
             Rule::IfStatement => "if statement",
             Rule::CallStatement => "call statement",
             Rule::UncallStatement => "uncall statement",
+            Rule::ArgumentList => "argument list",
             Rule::LoopStatement => "loop statement",
             Rule::LocalStatement => "local statement",
             Rule::Assign => "assign",
@@ -331,6 +343,8 @@ impl Rule {
             Rule::Program => &BODY_PROGRAM,
             Rule::VariableDeclaration => &BODY_VARIABLE_DECLARATION,
             Rule::Procedure => &BODY_PROCEDURE,
+            Rule::ParameterList => &BODY_PARAMETER_LIST,
+            Rule::Comma => &BODY_COMMA,
             Rule::Statements => &BODY_STATEMENTS,
             Rule::Semicolon => &BODY_SEMICOLON,
             Rule::Statement => &BODY_STATEMENT,
@@ -362,6 +376,7 @@ impl Rule {
             Rule::IfStatement => &BODY_IF_STATEMENT,
             Rule::CallStatement => &BODY_CALL_STATEMENT,
             Rule::UncallStatement => &BODY_UNCALL_STATEMENT,
+            Rule::ArgumentList => &BODY_ARGUMENT_LIST,
             Rule::LoopStatement => &BODY_LOOP_STATEMENT,
             Rule::LocalStatement => &BODY_LOCAL_STATEMENT,
             Rule::Assign => &BODY_ASSIGN,
@@ -410,6 +425,7 @@ impl Rule {
     /// The terminal that is the whole body of the production, if one is.
     pub const fn terminal(self) -> Option<&'static str> {
         match self {
+            Rule::Comma => Some(","),
             Rule::Semicolon => Some(";"),
             Rule::SkipStatement => Some("skip"),
             Rule::AddAssign => Some("+="),
@@ -447,7 +463,9 @@ impl Rule {
 
 static BODY_PROGRAM: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::VariableDeclaration)), Node::Ref(Rule::Procedure), Node::Rep(&Node::Ref(Rule::Procedure))]);
 static BODY_VARIABLE_DECLARATION: Node = Node::Ref(Rule::Identifier);
-static BODY_PROCEDURE: Node = Node::Seq(&[Node::Term("procedure"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Statements)]);
+static BODY_PROCEDURE: Node = Node::Seq(&[Node::Term("procedure"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ParameterList)), Node::Ref(Rule::Statements)]);
+static BODY_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Ref(Rule::RightParenthesis)]);
+static BODY_COMMA: Node = Node::Term(",");
 static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Ref(Rule::Statement)]))]);
 static BODY_SEMICOLON: Node = Node::Term(";");
 static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement)]);
@@ -477,8 +495,9 @@ static BODY_WAKE: Node = Node::Term("wake");
 static BODY_WAKE_ZERO: Node = Node::Term("wakez");
 static BODY_BURN_STATEMENT: Node = Node::Seq(&[Node::Term("burn"), Node::Ref(Rule::Identifier)]);
 static BODY_IF_STATEMENT: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Term("then"), Node::Ref(Rule::Statements), Node::Term("else"), Node::Ref(Rule::Statements), Node::Term("fi"), Node::Ref(Rule::Expression)]);
-static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rule::Identifier)]);
-static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::Identifier)]);
+static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
+static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
+static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("loop"), Node::Ref(Rule::Statements), Node::Term("until"), Node::Ref(Rule::Expression)]);
 static BODY_LOCAL_STATEMENT: Node = Node::Seq(&[Node::Term("local"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_ASSIGN: Node = Node::Term("=");
@@ -523,7 +542,7 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 47] = [
+pub static TERMINALS: [&str; 48] = [
     "procedure",
     "delocal",
     "uncall",
@@ -561,6 +580,7 @@ pub static TERMINALS: [&str; 47] = [
     ")",
     "*",
     "+",
+    ",",
     "-",
     ";",
     "<",
@@ -593,6 +613,9 @@ pub const PLUS: &str = "+";
 
 /// The terminal `+=`.
 pub const ADD_ASSIGN: &str = "+=";
+
+/// The terminal `,`.
+pub const COMMA: &str = ",";
 
 /// The terminal `-`.
 pub const MINUS: &str = "-";

@@ -1,4 +1,4 @@
-//! The automatic mapper (slices 1 and 2, `recant_engine::map`) on real
+//! The automatic mapper (slices 1 to 3, `recant_engine::map`) on real
 //! programs: the straight-line examples of spec/lang/examples and kernels
 //! lifted from the rustc LLVM IR of `recant-lift-kernels`. For every
 //! mapped program each record's output equals the sent variables of
@@ -56,12 +56,12 @@ fn store(vars: usize, recv: &[usize], rec: &[u32]) -> Vec<u32> {
 }
 
 /// The expected store of record (lane, record, start), when known.
-type Golden<'a> = &'a dyn Fn(usize, usize, &[u32]) -> Option<Vec<u32>>;
+pub(crate) type Golden<'a> = &'a dyn Fn(usize, usize, &[u32]) -> Option<Vec<u32>>;
 
 /// Map, run, and check (a)–(d) on every record of every lane; `golden`
 /// gives the expected store of a record when one is known. Returns the
 /// mapping and the forward activity.
-fn check(
+pub(crate) fn check(
     name: &str,
     c: &Checked,
     recv: &[usize],
@@ -393,15 +393,32 @@ fn lifted_case(name: &str, seed: u32, f: impl Fn(&[u32]) -> u32) -> Mapped {
 
 #[test]
 fn an_unproved_ancilla_is_still_sent() {
-    // the inputs 0..4 are received. The mirror proof stops at the
-    // `rotl= 5` / `rotr= 5` pair (it mirrors `^=`, `+=`/`-=` and swaps
-    // only), and the prefix may not touch a register the middle writes,
-    // so it is the first three steps: 5..8 are proved clean and stay in
-    // the PE, the output 4 and 8..12 are not received but are sent
-    let m = lifted_case("kernels::ops_compare", 41, |s| {
-        ops_compare(s[0], s[1], s[2] as i32, s[3] as i32)
-    });
-    assert_eq!(m.sent, vec![0, 1, 2, 3, 4, 8, 9, 10, 11]);
+    // x0..x5 are received. The accumulator x6 is cleared by `uncall dot`,
+    // but a call is opaque to the mirror proof (it fails closed), so x6
+    // is sent with the result x7
+    let (src, m) = example("dot_product");
+    let c = wf::check(&m).expect("well formed");
+    let runs = run_lines(&src);
+    let recv = [0, 1, 2, 3, 4, 5];
+    let fixed: Vec<Vec<u32>> = runs.iter().map(|(s, _)| s.clone()).collect();
+    let input = records(&mut Lcg(44), &fixed, &recv, 2, 3);
+    let golden = |l: usize, r: usize, s: &[u32]| {
+        let mut w = s.to_vec();
+        w[7] = (0..3).fold(0u32, |a, i| a.wrapping_add(s[i].wrapping_mul(s[i + 3])));
+        let run = runs.get(r).filter(|_| l == 0).map(|x| &x.1);
+        assert!(run.is_none_or(|want| *want == w), "the run line");
+        Some(w)
+    };
+    let (m, _) = check("dot_product", &c, &recv, &input, &golden);
+    assert_eq!(m.sent, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+}
+
+#[test]
+fn a_rotation_by_an_expression_maps() {
+    // t3 rotl= (y - y) + 32: the amount into a temporary, five stages
+    let (m, _) = example_case("expressions", 2, 3, 45);
+    assert_eq!((m.consts, m.temps), (6, 3));
+    assert_eq!(m.iteration.len(), 120);
 }
 
 #[test]
@@ -419,4 +436,9 @@ fn lifted_operator_kernels_keep_their_clean_ancillas() {
         ((-i32::from(b)) ^ i32::from(c).wrapping_mul(x)) as u32
     });
     assert_eq!((m.vars, m.sent), (5, vec![0, 1, 2, 3]));
+    // slice 3 mirrors `rotl= 5` with `rotr= 5`: all 7 ancillas proved clean
+    let m = lifted_case("kernels::ops_compare", 41, |s| {
+        ops_compare(s[0], s[1], s[2] as i32, s[3] as i32)
+    });
+    assert_eq!((m.vars, m.sent), (12, vec![0, 1, 2, 3, 4]));
 }

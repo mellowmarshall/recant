@@ -12,7 +12,8 @@
 //! `uncall` its inverse (each operation's [`Op::inverse`], in reverse
 //! order). Each callee's forward code is selected once and reused
 //! (memoized by table index), and the walk refuses as soon as the code
-//! passes [`MAX_OPS`] ([`MapError::TooLong`]). While it walks `main` it
+//! passes [`MAX_OPS`] ([`MapError::TooLong`]; the selector refuses
+//! within one instruction). While it walks `main` it
 //! traces each instruction as a register-level [`Step`] for the
 //! clean-ancilla proof of `clean`.
 

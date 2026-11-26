@@ -5,9 +5,6 @@ use std::fmt;
 /// An R-MIR form that the mapper does not map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsupported {
-    /// `rotl=` or `rotr=` by an expression that is not a literal: the PE
-    /// has constant rotations only.
-    VariableRotate,
     /// A call of a procedure that is already on the call stack.
     Recursion,
     /// `EXCH` or `MXOR`: the PE has no data memory.
@@ -45,9 +42,9 @@ pub enum MapError {
         /// Peak temporary depth.
         temps: usize,
     },
-    /// The code is longer than [`super::MAX_OPS`] slots: the walk stops
-    /// at the first instruction or call that passes it, and `close` checks
-    /// the padded iteration.
+    /// The code is longer than [`super::MAX_OPS`] slots: the selector
+    /// stops at the first operation and the walk at the first instruction
+    /// or call that passes it, and `close` checks the padded iteration.
     TooLong {
         /// At least this many slots (the code so far, or the padded
         /// iteration).
@@ -73,7 +70,11 @@ impl fmt::Display for MapError {
                 "{vars} variables + {consts} constants + {temps} temporaries exceed 31 registers"
             ),
             MapError::TooLong { ops } => {
-                write!(f, "iteration of {ops} slots exceeds {}", super::MAX_OPS)
+                write!(
+                    f,
+                    "iteration of at least {ops} slots (max {})",
+                    super::MAX_OPS
+                )
             }
             MapError::Shape(m) => write!(f, "shape: {m}"),
         }

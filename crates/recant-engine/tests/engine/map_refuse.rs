@@ -1,9 +1,9 @@
-//! The automatic mapper (slices 1 to 4) refuses real programs outside
-//! its subset with the exact reason, and refuses lane and record shapes
-//! it does not place.
+//! The automatic mapper (slices 1 to 5) refuses real programs outside
+//! its subset with the exact reason, and refuses lane, record and
+//! cluster shapes it does not place.
 
 use crate::map::{example, lifted};
-use recant_engine::map::{MAX_LANES, MapError, Unsupported, map};
+use recant_engine::map::{MAX_LANES, MAX_SITES, MapError, Unsupported, map, map_on};
 use recant_lift::Lifted;
 use recant_mir::wf;
 
@@ -102,17 +102,27 @@ fn a_kernel_with_more_registers_than_a_pe_has_is_refused() {
             consts: 7,
             temps: 2
         }),
-        "the lifted 64-bit division needs 198 variables (slice 3's disjoint `|` split needs 2 temporaries, not 4)"
+        "the lifted 64-bit division needs 198 variables (slice 3's disjoint `|` split needs 2 temporaries, not 4); no cluster of 2 to 4 PEs fits it, so the one-PE refusal stands"
     );
 }
 
 /// Map the lifted kernel `l` with its inputs received, one record of
 /// `0x9e37_79b9` (cut to the widths).
 fn lifted_refusal(l: &Lifted) -> MapError {
+    lifted_on(l, None)
+}
+
+/// [`lifted_refusal`] with `map` (`None`) or on `k` sites.
+fn lifted_on(l: &Lifted, k: Option<usize>) -> MapError {
     let c = l.checked().expect("well formed");
     let recv: Vec<usize> = (0..l.inputs.len()).collect();
     let rec = l.store(&vec![0x9e37_79b9; recv.len()])[..recv.len()].to_vec();
-    map(&c, &recv, &[vec![rec]]).expect_err("refused")
+    let lanes = [vec![rec]];
+    match k {
+        None => map(&c, &recv, &lanes),
+        Some(k) => map_on(&c, &recv, &lanes, k),
+    }
+    .expect_err("refused")
 }
 
 /// A lifted function of the fixture `ir`, by its Rust path.
@@ -140,25 +150,9 @@ fn lifted_loops_are_refused() {
 
 #[test]
 fn lifted_kernels_past_the_registers_are_refused() {
-    let isqrt = lift(SUITE, "suite::arith::isqrt");
-    assert_eq!(
-        lifted_refusal(&isqrt),
-        MapError::Registers {
-            vars: 47,
-            consts: 17,
-            temps: 3
-        }
-    );
-    let icbrt = lift(SUITE, "suite::arith::icbrt");
-    assert_eq!(
-        lifted_refusal(&icbrt),
-        MapError::Registers {
-            vars: 51,
-            consts: 13,
-            temps: 5
-        }
-    );
-    // the 32-bit and 16-bit run-time divisions: 35 distinct literals
+    // `isqrt` and `icbrt` map on 3 PEs now (`map_spread.rs`). The 32-bit
+    // and 16-bit run-time divisions: 35 distinct literals, and on 2 to 4
+    // PEs a site still needs 33 to 35 of them
     let divide = lift(GAPS, "gaps::ops_divide");
     assert_eq!(
         lifted_refusal(&divide),
@@ -168,4 +162,33 @@ fn lifted_kernels_past_the_registers_are_refused() {
             temps: 3
         }
     );
+}
+
+#[test]
+fn a_cluster_refuses_ifs_and_calls() {
+    // `nlz`'s `if` maps on one PE (`map_if.rs`), not on a cluster
+    let nlz = lift(SUITE, "suite::bits::nlz");
+    let spread = MapError::Unsupported(Unsupported::Spread);
+    assert_eq!(lifted_on(&nlz, Some(2)), spread);
+    // `call_swap.rc`'s `main` calls `p`
+    let (_, m) = example("call_swap");
+    let c = wf::check(&m).expect("well formed");
+    let lanes = [vec![vec![5, 7]]];
+    assert_eq!(map_on(&c, &[0, 1], &lanes, 2).map(|m| m.vars), Err(spread));
+}
+
+#[test]
+fn cluster_shapes_outside_the_ring_are_refused() {
+    let (_, m) = example("chacha_quarter_round");
+    let c = wf::check(&m).expect("well formed");
+    let recv = [0, 1, 2, 3];
+    let lanes = |n: usize| vec![vec![vec![1, 2, 3, 4]]; n];
+    let shape =
+        |n: usize, k: usize| matches!(map_on(&c, &recv, &lanes(n), k), Err(MapError::Shape(_)));
+    assert!(shape(1, 0), "no site");
+    assert!(shape(1, MAX_SITES + 1), "13 sites");
+    // 12 ring PEs: at most 6 lanes of 2, 3 of 4, 1 of 12
+    assert!(shape(7, 2) && shape(4, 4) && shape(2, 12), "too many lanes");
+    assert!(map_on(&c, &recv, &lanes(6), 2).is_ok());
+    assert!(map_on(&c, &recv, &lanes(3), 4).is_ok());
 }

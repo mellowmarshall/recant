@@ -8,6 +8,7 @@ mod map;
 mod map_if;
 mod map_ops;
 mod map_refuse;
+mod map_spread;
 mod map_suite;
 mod parity;
 mod requant;

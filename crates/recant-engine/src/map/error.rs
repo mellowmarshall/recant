@@ -15,6 +15,9 @@ pub enum Unsupported {
     /// A call or uncall inside an `if` arm: a guarded arm runs on every
     /// iteration, and a callee's code is not guarded.
     GuardedCall,
+    /// An `if`, a call or a second block on a cluster of PEs (slice 5):
+    /// a cluster maps only a `main` of one straight-line block.
+    Spread,
 }
 
 /// Why a program does not map.
@@ -43,7 +46,7 @@ pub enum MapError {
     /// A form the mapper does not map.
     Unsupported(Unsupported),
     /// The variables, constants and peak temporaries need more than the
-    /// 31 writable registers of a PE.
+    /// 31 writable registers of a PE (on a cluster: of one of its PEs).
     Registers {
         /// Store variables.
         vars: usize,

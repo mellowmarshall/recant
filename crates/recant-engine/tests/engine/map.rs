@@ -27,7 +27,7 @@ const KERNELS: &str = include_str!("../../../recant-lift-kernels/ir32/kernels.ll
 const FUEL: u32 = 64;
 
 /// The RFC 8439 §2.1.1 quarter-round input.
-const QR: [u32; 4] = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
+pub(crate) const QR: [u32; 4] = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
 
 /// An example's source and its R-MIR module.
 pub(crate) fn example(name: &str) -> (String, Module) {
@@ -69,6 +69,18 @@ pub(crate) fn check(
     golden: Golden,
 ) -> (Mapped, Activity) {
     let m = map(c, recv, lanes).unwrap_or_else(|e| panic!("{name}: {e}"));
+    verify(name, c, recv, lanes, golden, m)
+}
+
+/// Run the mapping `m` of `c` and check (a)–(d) as [`check`] does.
+pub(crate) fn verify(
+    name: &str,
+    c: &Checked,
+    recv: &[usize],
+    lanes: &[Vec<Vec<u32>>],
+    golden: Golden,
+    m: Mapped,
+) -> (Mapped, Activity) {
     let mut run = m.plan.execute().unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let vars = c.module().vars.len();
     let out = m.outputs(&run);
@@ -121,7 +133,7 @@ fn restore(name: &str, run: &mut Run) -> Activity {
 
 /// `lanes` lanes of `records` records of `recv.len()` words: lane 0 starts
 /// with `fixed` (stores of `vars` words), the rest are random.
-fn records(
+pub(crate) fn records(
     g: &mut Lcg,
     fixed: &[Vec<u32>],
     recv: &[usize],
@@ -167,7 +179,7 @@ fn example_case(name: &str, lanes: usize, recs: usize, seed: u32) -> (Mapped, Ac
 }
 
 /// The quarter round as a store.
-fn qr_golden(s: &[u32]) -> Vec<u32> {
+pub(crate) fn qr_golden(s: &[u32]) -> Vec<u32> {
     let (a, b, c, d) = chacha20::quarter_round(s[0], s[1], s[2], s[3]);
     vec![a, b, c, d]
 }
@@ -258,7 +270,7 @@ fn twelve_lanes_run_the_quarter_round_in_parallel() {
     let golden = |_: usize, _: usize, s: &[u32]| Some(qr_golden(s));
     let (m, _) = check("12-lane quarter round", &c, &recv, &input, &golden);
     assert_eq!(m.lanes.len(), 12);
-    let pes: Vec<usize> = m.lanes.iter().map(|l| l.pe).collect();
+    let pes: Vec<usize> = m.lanes.iter().map(|l| l.sites[0].pe).collect();
     let topo = Topology::DEFAULT;
     assert!(pes.iter().all(|&pe| topo.first_port(pe).is_some()));
     assert_eq!(m.plan.config.cycles(), 20 * 3, "(g) the lanes run at once");
@@ -276,7 +288,7 @@ fn no_mul_no_adder(name: &str, m: &Mapped, act: &Activity) {
 
 /// `lanes` lanes of `recs` records of the lifted CRC-32 kernel `l`: a
 /// random register and a random datum (cut to its width) each.
-fn crc_records(
+pub(crate) fn crc_records(
     l: &recant_lift::Lifted,
     seed: u32,
     lanes: usize,

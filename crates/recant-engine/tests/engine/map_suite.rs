@@ -2,8 +2,9 @@
 //! differential suite (`recant-lift-suite`) that the lifter lifts and the
 //! mapper maps: each on 2 lanes of 3 records, checked bit-exact against
 //! the native Rust function as `map_ops.rs`'s `lifted_rows` does it, with
-//! its measured iteration length. The suite's loops, and `isqrt` and
-//! `icbrt` (too many registers), are refused (`map_refuse.rs`).
+//! its measured iteration length. The suite's loops are refused
+//! (`map_refuse.rs`); `isqrt` and `icbrt`, too many registers for one
+//! PE, map on a cluster of 3 (`map_spread.rs`).
 
 use crate::map_ops::{Row, lifted_rows};
 use recant_lift_suite::{arith, bits, checksum, compare, hash};

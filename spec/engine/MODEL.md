@@ -239,7 +239,9 @@ Node 1.00 fF, switch overlap 0.15 fF (pre-SPICE estimates of #2 §4.2), leakage 
 | Quantity | Value |
 |---|---|
 | Feedthrough drop without cancellation | 91.3 mV (13% of Vdd) |
-| Time to a 10% droop from leakage | 94.2 ns (9.4 cycles at the measured ramp) |
+| Time to a 10% droop from leakage | 94.2 ns |
+| … in `stage2-10MHz` cycles (100 ns cycle) | 0.942 cycles |
+| … in `stage2-1MHz` cycles (1000 ns cycle) | 0.094 cycles |
 | Droop after that time (check) | 70.0 mV |
 
 ## Controller memory map

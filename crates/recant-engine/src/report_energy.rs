@@ -14,7 +14,7 @@ use crate::baseline;
 use crate::cases::Case;
 use crate::counters::Counters;
 use crate::ledger::{self, ASSUMPTIONS, Ledger, Mode, Shape};
-use crate::prices::{Prices, Tables};
+use crate::prices::Prices;
 use crate::stages::{PORT_SE, WORD};
 use crate::tank_trace::{self, PHASES};
 
@@ -279,13 +279,12 @@ fn tank(s: &mut String, cases: &[Case], p: &Prices) -> Result<(), String> {
 }
 
 /// The energy and tank sections of MODEL.md for `cases`.
-pub fn sections(s: &mut String, cases: &[Case]) -> Result<(), String> {
-    let prices = Prices::all(&Tables::committed()?)?;
-    intro(s, &prices);
-    for p in &prices {
+pub fn sections(s: &mut String, cases: &[Case], prices: &[Prices]) -> Result<(), String> {
+    let head = prices.first().ok_or("no stage-2 pick")?;
+    intro(s, prices);
+    for p in prices {
         comparison(s, cases, p)?;
     }
-    let head = &prices[0];
     lines(s, cases, head);
     apart(s, cases, head)?;
     tank(s, cases, head)

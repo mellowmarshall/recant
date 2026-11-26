@@ -9,8 +9,9 @@ use crate::cases::{self, Case};
 use crate::controller::MAP;
 use crate::counters::Activity;
 use crate::op::Class;
+use crate::prices::{Prices, Tables};
 use crate::stages::{LINK_SE, PORT_SE, se, unit_se};
-use crate::timing::{HOP_TICKS, PORT_TICKS, RAMP_S, TICKS_PER_CYCLE, VDD_V, latency};
+use crate::timing::{HOP_TICKS, PORT_TICKS, TICKS_PER_CYCLE, latency};
 use recant_sim::park::{feedthrough_drop_v, leakage_droop_v};
 use recant_sim::presets::ASAP7;
 
@@ -136,7 +137,7 @@ fn kernel_section(s: &mut String, cases: &[Case]) {
     }
 }
 
-fn retention_section(s: &mut String) {
+fn retention_section(s: &mut String, prices: &[Prices]) {
     let _ = writeln!(
         s,
         "\n## Parked configuration storage (ESTIMATES: recant-sim's park model, ASAP7 preset)\n"
@@ -152,7 +153,6 @@ fn retention_section(s: &mut String) {
     let ft = feedthrough_drop_v(v, ov, node, 0.0);
     let margin = 0.1 * v;
     let t = margin * node / leak;
-    let cycle = recant_spice::clocks::Timing::new(VDD_V, RAMP_S).cycle();
     let _ = writeln!(
         s,
         "Node {:.2} fF, switch overlap {:.2} fF (pre-SPICE estimates of #2 §4.2), leakage {:.3} nA (the LVT INVx1's off current, Liberty), {v} V.\n",
@@ -169,10 +169,18 @@ fn retention_section(s: &mut String) {
     );
     let _ = writeln!(
         s,
-        "| Time to a 10% droop from leakage | {:.1} ns ({:.1} cycles at the measured ramp) |",
-        t * 1e9,
-        t / cycle
+        "| Time to a 10% droop from leakage | {:.1} ns |",
+        t * 1e9
     );
+    for p in prices {
+        let cycle_ns = 1e9 / p.hz;
+        let _ = writeln!(
+            s,
+            "| … in `{}` cycles ({cycle_ns:.0} ns cycle) | {:.3} cycles |",
+            p.name,
+            t * p.hz
+        );
+    }
     let _ = writeln!(
         s,
         "| Droop after that time (check) | {:.1} mV |",
@@ -234,10 +242,11 @@ pub fn render() -> Result<String, String> {
         t.ports(),
         crate::op::NREGS
     );
+    let prices = Prices::all(&Tables::committed()?)?;
     timing_section(&mut s);
     kernel_section(&mut s, &cases);
-    crate::report_energy::sections(&mut s, &cases)?;
-    retention_section(&mut s);
+    crate::report_energy::sections(&mut s, &cases, &prices)?;
+    retention_section(&mut s, &prices);
     map_section(&mut s);
     Ok(s)
 }

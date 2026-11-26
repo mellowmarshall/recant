@@ -97,7 +97,7 @@ A configuration (`config::Config`) is: the segments (each a run of slots, repeat
 
 `Config::park_flags` derives the flags from the slots. A constant may be read but never written (a static check). This differs from PISA-T, where a parked register cannot be read: in the engine a parked constant is a static gate control, not a pulsed operand (open point 9).
 
-**Cost of parking.** Parking costs the feedthrough of the isolation switch at park time and the leakage droop while parked, which sparks on reconnection (`recant_sim::park`, #2 §4.2). `MODEL.md` ("Parked configuration storage") evaluates both with the ASAP7 preset: with the LVT inverter's leakage the 10% droop comes within a few cycles at the measured ramp, so parked configuration needs the low-leakage RVT or SRAM-Vt devices of #2 §4.2, charge-injection cancellation, and retention times from SPICE (#2 §2 item 4) before this choice holds (open point 10).
+**Cost of parking.** Parking costs the feedthrough of the isolation switch at park time and the leakage droop while parked, which sparks on reconnection (`recant_sim::park`, #2 §4.2). `MODEL.md` ("Parked configuration storage") evaluates both with the ASAP7 preset: with the LVT inverter's leakage the 10% droop comes in less than one cycle at both stage-2 clock picks, so parked configuration needs the low-leakage RVT or SRAM-Vt devices of #2 §4.2, charge-injection cancellation, and retention times from SPICE (#2 §2 item 4) before this choice holds (open point 10).
 
 ### 4.3 Loading and sequencing
 

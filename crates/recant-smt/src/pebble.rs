@@ -8,9 +8,10 @@
 //! certificate (`QF_ABV` only when either module touches data memory).
 //!
 //! Starting from every 32-bit store satisfying `zero` (all variables live),
-//! the certificate asserts forward equivalence with unbounded fuel (because
-//! [`crate::rmir`] does not model finite fuel limits; encoded runs assume at
-//! least `Run::fuel` call-depth fuel):
+//! the certificate asserts forward equivalence under sufficient fuel (because
+//! [`crate::rmir`] does not model finite fuel exhaustion; encoded runs assume
+//! at least the maximum of `orig`'s and `pebbled`'s [`crate::rmir::Run::fuel`]
+//! call-depth fuel):
 //! - `orig` and `pebbled` agree on whether the forward run finishes (`ok`);
 //! - whenever `orig` finishes without stopping, `pebbled` produces the exact
 //!   same final 32-bit word and park flag on every variable (and data memory,
@@ -20,7 +21,7 @@
 //!
 //! The first `(check-sat)` confirms `zero ∧ orig.ok` is `sat` (never vacuous);
 //! the second `(check-sat)` asserts the negated claim, whose `unsat` proves
-//! forward equivalence with unbounded fuel for all `2^(32*k)`
+//! forward equivalence under sufficient fuel for all `2^(32*k)`
 //! contract-satisfying inputs.
 
 use crate::cert::{Certificate, Claim, two_checks};
@@ -65,8 +66,8 @@ fn assert_contract(s: &mut Script, x: &[String], zero: &[u32]) {
     }
 }
 
-/// Build a QF_BV forward-equivalence certificate (equivalence with unbounded
-/// fuel; finite fuel limits are not modelled by [`crate::rmir`]) for
+/// Build a QF_BV forward-equivalence certificate (under sufficient call-depth
+/// fuel; finite fuel exhaustion is not modelled by [`crate::rmir`]) for
 /// `(orig, pebbled)` under entry contract `zero`.
 ///
 /// Refuses mismatched store sizes, overlong contracts, loops, and recursion

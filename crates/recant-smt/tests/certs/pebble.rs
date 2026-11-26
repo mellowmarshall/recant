@@ -3,7 +3,7 @@
 //!
 //! Tier 1 verifies pure `QF_BV` certificate generation and query structure
 //! without Z3; Tier 3 (`#[ignore = "needs Z3: scripts/smt/setup.sh"]`) proves
-//! equivalence (`UNSAT`) on pebbled CRC `STEP`, `TWO`, `dot_product.rc`, and
+//! equivalence (`UNSAT`) on pebbled CRC `step`, `two`, `dot_product.rc`, and
 //! `nested_locals.rc`, and refutes (`SAT` + concrete counterexample verified by
 //! the R-MIR interpreter) mutated and unsound pebblings.
 
@@ -12,9 +12,10 @@ mod pebble_fixtures;
 
 use crate::support::z3;
 use pebble_fixtures::{
-    CRC32_POLY, DOT_PRODUCT, DOT_PRODUCT_ZERO, NESTED_LOCALS, NESTED_LOCALS_ZERO, STEP, STEP_ZERO,
-    TWO_ZERO, two,
+    DOT_PRODUCT, DOT_PRODUCT_ZERO, NESTED_LOCALS, NESTED_LOCALS_ZERO, STEP_ZERO, TWO_ZERO, step,
+    two,
 };
+use recant_lift_kernels::crc32::POLY;
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Expr, Instr, Module};
 use recant_mir::lower::lower;
@@ -92,18 +93,19 @@ fn flip_first_lit(m: &Module, target: u32) -> Module {
 
 #[test]
 fn pebble_certificates_generate_balanced_qf_bv_queries_for_all_four_kernels() {
-    let two_src = two(CRC32_POLY);
+    let step_src = step(POLY);
+    let two_src = two(POLY, POLY);
     let cases: [(&str, Module, &[u32], PebbleCost, usize); 4] = [
         (
             "crc-step",
-            recant_mir::parse::parse(STEP).expect("STEP"),
+            recant_mir::parse::parse(&step_src).expect("step"),
             &STEP_ZERO,
             PebbleCost { op: 64, bit: 1 },
             7,
         ),
         (
             "two-crc",
-            recant_mir::parse::parse(&two_src).expect("TWO"),
+            recant_mir::parse::parse(&two_src).expect("two"),
             &TWO_ZERO,
             PebbleCost { op: 64, bit: 1 },
             4,
@@ -151,8 +153,7 @@ fn pebble_certificate_refuses_recursive_callees_cleanly() {
         "expected Recursion(fib), got {err:?}"
     );
 
-    // 2. Mutual recursion (`a` -> `b` -> `a`) in a `call`/`uncall` pair, and
-    //    when recursion appears only on the `pebbled` side.
+    // 2. Mutual recursion (`a` -> `b` -> `a`) reached from `main`.
     let mutual = lowered(
         "n acc out
          procedure a
@@ -178,6 +179,7 @@ fn pebble_certificate_refuses_recursive_callees_cleanly() {
         "expected Recursion(a), got {err:?}"
     );
 
+    // 3. Recursion present only on the `pebbled` side.
     let straight_mod = lowered(
         "n acc out
          procedure main
@@ -196,9 +198,10 @@ fn pebble_certificate_refuses_recursive_callees_cleanly() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn pebbled_crc_step_and_two_prove_forward_equiv_in_z3() {
     let solver = z3();
-    let two_src = two(CRC32_POLY);
+    let step_src = step(POLY);
+    let two_src = two(POLY, POLY);
     for (name, src, zero, want_burns) in [
-        ("crc-step", STEP, &STEP_ZERO[..], 7),
+        ("crc-step", step_src.as_str(), &STEP_ZERO[..], 7),
         ("two-crc", two_src.as_str(), &TWO_ZERO[..], 4),
     ] {
         let orig = recant_mir::parse::parse(src).expect("parses");
@@ -246,10 +249,10 @@ fn pebbled_dot_product_and_nested_locals_prove_forward_equiv_in_z3() {
 fn mutated_and_unsound_pebblings_are_refuted_by_z3_with_counterexamples() {
     let solver = z3();
 
-    // 1. Flip 1 bit of the CRC polynomial literal in pebbled STEP -> SAT.
-    let step_orig = recant_mir::parse::parse(STEP).expect("STEP");
+    // 1. Flip 1 bit of the CRC polynomial literal in pebbled `step` -> SAT.
+    let step_orig = recant_mir::parse::parse(&step(POLY)).expect("step");
     let (step_peb, _) = pebble(&step_orig, &STEP_ZERO, &PebbleCost { op: 64, bit: 1 });
-    let step_bad = flip_first_lit(&step_peb, CRC32_POLY);
+    let step_bad = flip_first_lit(&step_peb, POLY);
     let (ca, cb) = (
         wf::check(&step_orig).unwrap(),
         wf::check(&step_bad).unwrap(),

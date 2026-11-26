@@ -4,7 +4,7 @@
 //! region that is not at its block's start, next to a second region that
 //! keeps no contract, and refused where its masks differ.
 
-use crate::pebble_fixtures::{CRC32_POLY, TWO_ZERO, two};
+use crate::pebble_fixtures::{TWO_ZERO, two};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
@@ -28,7 +28,6 @@ fn crc_byte() -> Mat32 {
 
 #[test]
 fn the_crc_byte_map_is_eight_masked_steps_with_the_polynomial() {
-    assert_eq!(POLY, CRC32_POLY);
     let t = crc_byte();
     let f = serial::factor(&t).expect("a factor");
     assert_eq!(
@@ -153,7 +152,7 @@ fn samples() -> Vec<(u32, u32)> {
 
 #[test]
 fn a_region_after_the_block_start_takes_the_form_and_a_later_one_keeps_no_contract() {
-    let src = two(POLY);
+    let src = two(POLY, POLY);
     let m = recant_mir::parse::parse(&src).expect("parses");
     let rs = pass::regions_under(&m, Place::Main, &TWO_ZERO);
     // the first starts with its slots at their head values; after `a += 1`,
@@ -194,24 +193,28 @@ fn a_region_after_the_block_start_takes_the_form_and_a_later_one_keeps_no_contra
 /// One crc32 bit step into `out` of `crc` turned left by 5 (turned back
 /// after): `T` is the step after a rotation, `(X_k R_31) R_5`, so the
 /// form starts with a rotation by `5 + 31`.
-const TURNED: &str = "vars crc out t
+fn turned(poly: u32) -> String {
+    format!(
+        "vars crc out t
 proc main
 begin(%0, %1, %2)
   %3 := %0 rotl= 5
   %4 := %2 ^= (%3 & 1)
-  %5 := %1 ^= ((%3 >> 1) ^ ((0 - %4) & 3988292384))
+  %5 := %1 ^= ((%3 >> 1) ^ ((0 - %4) & {poly}))
   %6 := %4 ^= (%3 & 1)
   %7 := %3 rotr= 5
   end(%7, %5, %6)
-";
+"
+    )
+}
 
 #[test]
 fn a_leading_rotation_is_part_of_the_form() {
-    let turned = word_map(|c| step(c.rotate_left(5), false));
-    let f = serial::factor(&turned).expect("a factor");
+    let turned_map = word_map(|c| step(c.rotate_left(5), false));
+    let f = serial::factor(&turned_map).expect("a factor");
     assert_eq!((f.n, f.r, f.k, f.q), (1, 31, POLY & !(1 << 31), 5));
-    assert_eq!(f.map(), turned);
-    let m = recant_mir::parse::parse(TURNED).expect("parses");
+    assert_eq!(f.map(), turned_map);
+    let m = recant_mir::parse::parse(&turned(POLY)).expect("parses");
     let zero = [0, u32::MAX, u32::MAX];
     let rs = pass::regions_under(&m, Place::Main, &zero);
     assert_eq!(rs.len(), 1);
@@ -242,7 +245,7 @@ fn a_clean_slot_that_gets_a_constant_is_changed() {
 
 #[test]
 fn a_region_whose_steps_have_two_masks_is_refused() {
-    let src = two(0x82F6_3B78);
+    let src = two(POLY, 0x82F6_3B78);
     let m = recant_mir::parse::parse(&src).expect("parses");
     let rs = pass::regions_under(&m, Place::Main, &TWO_ZERO);
     assert_eq!((rs[0].start, rs[0].end), (1, 10));

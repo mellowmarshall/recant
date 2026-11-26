@@ -1,43 +1,47 @@
-//! The automatic mapper (issue #32, slices 1 to 6): a checked R-MIR
-//! module of procedures made of straight-line code and structured `if`s
-//! onto the edge PEs of the array, one record per iteration
-//! (spec/engine/README.md, "Automatic mapper").
+//! The automatic mapper (issue #32, slices 1 to 7): a checked R-MIR
+//! module of procedures made of straight-line code, structured `if`s and
+//! counted fixed-bound loops onto the edge PEs of the array, one record per
+//! iteration (spec/engine/README.md, "Automatic mapper").
 //!
 //! [`map`] selects the program into the operations of one PE (`walk`
-//! over the tree of `region` on the sites of `cluster`, `select` with
-//! the `CSWAP` and bit-test forms of `patterns`, each `if` arm as the
-//! guarded code of `guard`, and the register plan of `regs`). One
-//! iteration `RECV`s the received variables
-//! in store order from the PE's first edge port, runs the program and
-//! `SEND`s back, in store order, every variable that was received or is
-//! not proved clean by `clean` ([`Mapped::sent`]); a variable not
+//! over the tree of `region` on the sites of `cluster`, `loops` for
+//! counted fixed-bound loops and `local`/`for` zero-assertions, `select`
+//! with the `CSWAP` and bit-test forms of `patterns`, each `if` arm as
+//! the guarded code of `guard`, and the register plan of `regs`). One
+//! record `RECV`s the received variables
+//! in store order from the PE's first edge port, runs the program (with
+//! repeated `Config::segments` for counted loops) and `SEND`s back, in
+//! store order, every variable that was received or is not proved clean
+//! by `clean` or final constant 0 ([`Mapped::sent`]); a variable not
 //! received starts at 0. Every temporary is cleared by its own uncompute,
 //! every sent variable leaves through the port and every variable not
 //! sent is proved to end at its starting 0, so every register is 0 again
-//! after each iteration and the next record starts clean. The iteration
-//! is padded by `sched::pad` and closed with `NOP`s until every register
-//! it writes is valid, so back-to-back iterations (the segment's
-//! `repeat`, one per record) never fault. The same slots
-//! run on 1 to [`MAX_LANES`] edge PEs (lanes), each with its own records.
+//! after each record and the next record starts clean. Each segment is
+//! padded by `sched::pad` and closed with `NOP`s until every register it
+//! writes is valid, so back-to-back repeats and segments never fault. The
+//! same slots run on 1 to [`MAX_LANES`] edge PEs (lanes), each with its
+//! own records.
 //!
-//! Slices 5 and 6: a program whose registers do not fit one PE
+//! Slices 5 to 7: a program whose registers do not fit one PE
 //! ([`MapError::Registers`]) runs on a cluster of `K` neighbouring edge
 //! PEs per lane (`spread`, the same `walk` on `K` sites, placed by
-//! `mesh`), with its `if`s and calls: [`map`] tries `K = 2` to
-//! [`AUTO_SITES`] (at most `MAX_LANES / lanes`) and takes the first that
-//! fits every PE, else gives the one-PE refusal; [`map_on`] maps on a
-//! given `K` up to [`MAX_SITES`].
+//! `mesh`), with its `if`s, calls and counted loops: [`map`] tries
+//! `K = 2` to [`AUTO_SITES`] (at most `MAX_LANES / lanes`) and takes the
+//! first that fits every PE, else gives the one-PE refusal; [`map_on`]
+//! maps on a given `K` up to [`MAX_SITES`].
 
 mod clean;
 mod cluster;
 mod error;
 mod guard;
+mod loops;
 mod mesh;
 mod patterns;
 mod region;
 mod regs;
 mod select;
 mod spread;
+mod state;
 mod walk;
 
 pub use error::{MapError, Unsupported};
@@ -240,49 +244,98 @@ fn shape(
     Ok(())
 }
 
-/// The one-PE mapping (slices 1 to 4; the shape is checked).
+/// The variables a record sends: every received one and every one not
+/// proved to end at its starting 0 (`steps` mirror or final constant 0).
+fn sent_vars(recv: &[usize], body: &walk::Body, vars: usize) -> Vec<usize> {
+    let mut kept = clean::kept(&body.steps, vars);
+    for (v, k) in kept.iter_mut().enumerate() {
+        if body.known[v] == Some(0) {
+            *k = true;
+        }
+    }
+    sent(recv, &kept, vars)
+}
+
+/// The one-PE mapping (slices 1 to 4 and 7; the shape is checked).
 fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped, MapError> {
     let topo = Topology::DEFAULT;
     let vars = c.module().vars.len();
     let records = lanes[0].len();
     let repeat = u32::try_from(records).expect("checked shape");
-    let body = walk::body(c, &spread::homes(vars, 1), 1)?;
-    let ops: Vec<Op> = (body.evs.iter())
-        .map(|&ev| match ev {
-            mesh::Ev::Op(_, op) => op,
-            mesh::Ev::Move { .. } => unreachable!("one PE moves no word"),
+    let body = walk::body(c, recv, &spread::homes(vars, 1), 1)?;
+    let regs = &body.regs[0];
+    let sent = sent_vars(recv, &body, vars);
+    let lanes_used: Vec<Lane> = edge_lanes(topo).into_iter().take(lanes.len()).collect();
+    let port_dir = |op: Op, dir: Dir| match op {
+        Op::Recv { d, .. } => Op::Recv { d, dir },
+        Op::Send { s, .. } => Op::Send { dir, s },
+        other => other,
+    };
+    let recv_evs: Vec<mesh::Ev> = recv
+        .iter()
+        .map(|&i| {
+            mesh::Ev::Op(
+                0,
+                Op::Recv {
+                    d: regs.var(i),
+                    dir: Dir::N,
+                },
+            )
         })
         .collect();
-    let regs = &body.regs[0];
-    let sent = sent(recv, &clean::kept(&body.steps, vars), vars);
-    let lanes_used: Vec<Lane> = edge_lanes(topo).into_iter().take(lanes.len()).collect();
-    let mut seg = SegmentBuilder::new(topo.pes());
+    let sent_evs: Vec<mesh::Ev> = sent
+        .iter()
+        .map(|&i| {
+            mesh::Ev::Op(
+                0,
+                Op::Send {
+                    dir: Dir::N,
+                    s: regs.var(i),
+                },
+            )
+        })
+        .collect();
+    let chunks = cluster::wrap_chunks(&body.chunks, recv_evs, sent_evs);
     let mut config = Config::new(topo);
+    for lane in &lanes_used {
+        let pe = lane.sites[0].pe;
+        config.consts.extend(regs.consts().map(|(r, k)| (pe, r, k)));
+    }
+    let mut rec_segs = Vec::with_capacity(chunks.len());
     let mut iteration = Vec::new();
-    for (li, lane) in lanes_used.iter().enumerate() {
-        let site = lane.sites[0];
-        let mut iter: Vec<Op> = recv
-            .iter()
-            .map(|&i| Op::Recv {
-                d: regs.var(i),
-                dir: site.dir,
-            })
-            .collect();
-        iter.extend_from_slice(&ops);
-        iter.extend(sent.iter().map(|&i| Op::Send {
-            dir: site.dir,
-            s: regs.var(i),
-        }));
-        let ops = close(&iter)?;
-        seg.place_all(site.pe, 0, &ops);
-        config
-            .consts
-            .extend(regs.consts().map(|(r, k)| (site.pe, r, k)));
-        if li == 0 {
-            iteration = ops;
+    for chunk in &chunks {
+        let mut seg = SegmentBuilder::new(topo.pes());
+        for (li, lane) in lanes_used.iter().enumerate() {
+            let site = lane.sites[0];
+            let ops: Vec<Op> = chunk
+                .evs
+                .iter()
+                .map(|&ev| match ev {
+                    mesh::Ev::Op(_, op) => port_dir(op, site.dir),
+                    mesh::Ev::Move { .. } => unreachable!("one PE moves no word"),
+                })
+                .collect();
+            let closed = close(&ops)?;
+            seg.place_all(site.pe, 0, &closed);
+            if li == 0 {
+                if iteration.len() + closed.len() > MAX_OPS {
+                    return Err(MapError::TooLong {
+                        ops: iteration.len() + closed.len(),
+                    });
+                }
+                iteration.extend(closed);
+            }
+        }
+        rec_segs.push(seg.finish(chunk.repeat));
+    }
+    if rec_segs.len() == 1 && rec_segs[0].repeat == 1 {
+        rec_segs[0].repeat = repeat;
+        config.segments = rec_segs;
+    } else {
+        for _ in 0..records {
+            config.segments.extend(rec_segs.iter().cloned());
         }
     }
-    config.segments.push(seg.finish(repeat));
     let inputs = lanes_used
         .iter()
         .zip(lanes)

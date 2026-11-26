@@ -52,6 +52,16 @@ pub(super) enum Step {
         /// The false arm's steps.
         f: Vec<Step>,
     },
+    /// A counted fixed-bound loop: `n` iterations of `body`, with `ret`
+    /// running `n - 1` times between them.
+    Loop {
+        /// Trip count (`>= 1`).
+        n: u32,
+        /// The body's steps.
+        body: Vec<Step>,
+        /// The return part's steps (empty for body-stepped loops).
+        ret: Vec<Step>,
+    },
     /// A call or uncall.
     Opaque,
 }
@@ -105,6 +115,18 @@ fn mirrors(a: &Step, b: &Step) -> bool {
                 f: fb,
             },
         ) => ca == cb && reversed(ta, tb) && reversed(fa, fb),
+        (
+            Step::Loop {
+                n: na,
+                body: ba,
+                ret: ra,
+            },
+            Step::Loop {
+                n: nb,
+                body: bb,
+                ret: rb,
+            },
+        ) => na == nb && reversed(ba, bb) && (*na == 1 || reversed(ra, rb)),
         _ => false,
     }
 }
@@ -140,6 +162,13 @@ fn touched(s: &Step) -> Option<Vec<usize>> {
             r.extend(joined(f, touched)?);
             Some(r)
         }
+        Step::Loop { n, body, ret } => {
+            let mut r = joined(body, touched)?;
+            if *n > 1 {
+                r.extend(joined(ret, touched)?);
+            }
+            Some(r)
+        }
         Step::Opaque => None,
     }
 }
@@ -152,6 +181,13 @@ fn written(s: &Step) -> Option<Vec<usize>> {
         Step::If { t, f, .. } => {
             let mut r = joined(t, written)?;
             r.extend(joined(f, written)?);
+            Some(r)
+        }
+        Step::Loop { n, body, ret } => {
+            let mut r = joined(body, written)?;
+            if *n > 1 {
+                r.extend(joined(ret, written)?);
+            }
             Some(r)
         }
         Step::Opaque => None,

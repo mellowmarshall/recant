@@ -17,11 +17,12 @@
 //! relabelled to its own (lane 0's port, previous and next directions to
 //! the lane's own: a bijection, as the three differ on every ring PE).
 
-use super::clean;
+use super::MAX_OPS;
+use super::cluster;
 use super::error::MapError;
 use super::mesh::{self, Ev, Links};
 use super::walk;
-use super::{Lane, Mapped, Site, sent};
+use super::{Lane, Mapped, Site, sent_vars};
 use crate::config::{Config, SegmentBuilder, Topology};
 use crate::kernels::Plan;
 use crate::op::{Dir, Op, Reg};
@@ -104,8 +105,8 @@ pub(super) fn cluster(
     let topo = Topology::DEFAULT;
     let vars = c.module().vars.len();
     let home = homes(vars, k);
-    let body = walk::body(c, &home, k)?;
-    let sent = sent(recv, &clean::kept(&body.steps, vars), vars);
+    let body = walk::body(c, recv, &home, k)?;
+    let sent = sent_vars(recv, &body, vars);
     let used: Vec<Lane> = (0..lanes.len()).map(|l| ring_lane(topo, l, k)).collect();
     let dirs: Vec<Vec<[Option<Dir>; 3]>> = used
         .iter()
@@ -117,30 +118,27 @@ pub(super) fn cluster(
         })
         .collect();
     let port = |v: usize| used[0].sites[home[v].0].dir;
-    let mut evs: Vec<Ev> = recv
+    let recv_evs: Vec<Ev> = recv
         .iter()
         .map(|&v| {
             let (s, d) = home[v];
             Ev::Op(s, Op::Recv { d, dir: port(v) })
         })
         .collect();
-    evs.extend(body.evs);
-    evs.extend(sent.iter().map(|&v| {
-        let (s, r) = home[v];
-        Ev::Op(s, Op::Send { dir: port(v), s: r })
-    }));
-    let code = mesh::place(&evs, &links(topo, &used[0]))?;
+    let sent_evs: Vec<Ev> = sent
+        .iter()
+        .map(|&v| {
+            let (s, r) = home[v];
+            Ev::Op(s, Op::Send { dir: port(v), s: r })
+        })
+        .collect();
+    let chunks = cluster::wrap_chunks(&body.chunks, recv_evs, sent_evs);
+    let links0 = links(topo, &used[0]);
     let records = lanes[0].len();
-    let mut seg = SegmentBuilder::new(topo.pes());
     let mut config = Config::new(topo);
     let mut inputs = Vec::new();
-    for ((lane, d), recs) in used.iter().zip(&dirs).zip(lanes) {
+    for (lane, recs) in used.iter().zip(lanes) {
         for (s, site) in lane.sites.iter().enumerate() {
-            let ops: Vec<Op> = code[s]
-                .iter()
-                .map(|&op| relabel(op, &dirs[0][s], &d[s]))
-                .collect();
-            seg.place_all(site.pe, 0, &ops);
             config
                 .consts
                 .extend(body.regs[s].consts().map(|(r, k)| (site.pe, r, k)));
@@ -158,8 +156,37 @@ pub(super) fn cluster(
             }
         }
     }
+    let mut rec_segs = Vec::with_capacity(chunks.len());
+    let mut iteration = Vec::new();
+    for chunk in &chunks {
+        let code = mesh::place(&chunk.evs, &links0)?;
+        if iteration.len() + code[0].len() > MAX_OPS {
+            return Err(MapError::TooLong {
+                ops: iteration.len() + code[0].len(),
+            });
+        }
+        iteration.extend_from_slice(&code[0]);
+        let mut seg = SegmentBuilder::new(topo.pes());
+        for (lane, d) in used.iter().zip(&dirs) {
+            for (s, site) in lane.sites.iter().enumerate() {
+                let ops: Vec<Op> = code[s]
+                    .iter()
+                    .map(|&op| relabel(op, &dirs[0][s], &d[s]))
+                    .collect();
+                seg.place_all(site.pe, 0, &ops);
+            }
+        }
+        rec_segs.push(seg.finish(chunk.repeat));
+    }
     let repeat = u32::try_from(records).expect("checked by the caller");
-    config.segments.push(seg.finish(repeat));
+    if rec_segs.len() == 1 && rec_segs[0].repeat == 1 {
+        rec_segs[0].repeat = repeat;
+        config.segments = rec_segs;
+    } else {
+        for _ in 0..records {
+            config.segments.extend(rec_segs.iter().cloned());
+        }
+    }
     let regs: Vec<(usize, usize, usize)> = (0..k)
         .map(|s| {
             let r = &body.regs[s];
@@ -170,7 +197,7 @@ pub(super) fn cluster(
     Ok(Mapped {
         plan: Plan { config, inputs },
         lanes: used,
-        iteration: code[0].clone(),
+        iteration,
         vars,
         sent,
         records,

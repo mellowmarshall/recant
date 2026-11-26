@@ -20,15 +20,15 @@ pub enum Unsupported {
 /// Why a program does not map.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MapError {
-    /// A procedure reached from `main` is not straight-line code and
-    /// structured `if`s (a loop, or another block layout).
+    /// A procedure reached from `main` is not straight-line code, structured
+    /// `if`s and counted fixed-bound loops (an unbounded loop, or another
+    /// block layout).
     Control {
         /// The procedure.
         proc: String,
     },
-    /// An `if` whose join assertion is not its condition (on registers),
-    /// or one of whose arms writes a register its condition reads: the
-    /// mapper does not prove such an assertion, so it does not map it.
+    /// An `if` join assertion, `local`/`for` zero check, or counted loop
+    /// entry assertion is not statically proved: the mapper does not map it.
     Assert {
         /// The procedure.
         proc: String,
@@ -69,10 +69,13 @@ impl fmt::Display for MapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MapError::Control { proc } => {
-                write!(f, "{proc}: not straight-line code and structured ifs")
+                write!(
+                    f,
+                    "{proc}: not straight-line code, structured ifs and counted loops"
+                )
             }
             MapError::Assert { proc } => {
-                write!(f, "{proc}: an if assertion not proved by its condition")
+                write!(f, "{proc}: an assertion not statically proved")
             }
             MapError::Order { proc } => write!(f, "{proc}: a value not live or out of store order"),
             MapError::Unsupported(u) => write!(f, "unsupported: {u:?}"),

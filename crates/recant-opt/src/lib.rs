@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod ancilla;
 pub mod cost;
 pub mod egraph;
 pub mod emit;
@@ -9,6 +10,7 @@ pub mod linear;
 pub mod onebit;
 pub mod pass;
 pub mod pattern;
+pub mod pebble;
 pub mod pipeline;
 pub mod region;
 pub mod rules;

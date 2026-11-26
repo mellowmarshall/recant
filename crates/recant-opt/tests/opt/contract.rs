@@ -44,7 +44,7 @@ fn word(f: &Form, x: &[u32; 2]) -> u32 {
 }
 
 /// Edge words and splitmix64 words.
-fn samples() -> Vec<[u32; 2]> {
+pub(crate) fn samples() -> Vec<[u32; 2]> {
     let mut out = vec![[0, 0], [u32::MAX, u32::MAX], [1, 0x8000_0000], [0x80, 0x7f]];
     let mut s: u64 = 11;
     for _ in 0..64 {
@@ -131,7 +131,7 @@ fn words_on_more_than_one_bit_are_refused() {
 /// One step of the lifted CRC-32 byte update (`kernels::crc32_byte`'s
 /// first bit, its copy out and its uncompute, as the lifter prints it),
 /// and the byte's signed test of its last bit copied out too.
-const STEP: &str = "vars crc byte out t0 t1 t2 t3 t4 t5 t6
+pub(crate) const STEP: &str = "vars crc byte out t0 t1 t2 t3 t4 t5 t6
 proc main
 begin(%0, %1, %2, %3, %4, %5, %6, %7, %8, %9)
   %10 := %3 ^= (%1 & 1)
@@ -154,7 +154,7 @@ begin(%0, %1, %2, %3, %4, %5, %6, %7, %8, %9)
 
 /// The lifter's contract for [`STEP`]: `byte` below 256, every variable
 /// but the inputs 0.
-fn contract() -> Vec<u32> {
+pub(crate) fn contract() -> Vec<u32> {
     let mut zero = vec![u32::MAX; 10];
     zero[0] = 0;
     zero[1] = !0xff;
@@ -163,7 +163,7 @@ fn contract() -> Vec<u32> {
 
 /// The CRC step's `out`, from `crc` and `byte` (`recant-workloads`'
 /// `crc32::step`), with the byte's bit 7 added in.
-fn want(crc: u32, byte: u32) -> u32 {
+pub(crate) fn want(crc: u32, byte: u32) -> u32 {
     let shifted = crc >> 1;
     let step = if (crc & 1 == 1) != (byte & 1 == 1) {
         shifted ^ POLY

@@ -211,7 +211,7 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, &[], &mut |_, _| {}, accept)
+    run(m, &[], false, &mut |_, _| {}, accept)
 }
 
 /// [`optimize`] under `main`'s entry contract: bit `r` of variable `s` is
@@ -231,7 +231,18 @@ pub fn optimize_under_checked(
     zero: &[u32],
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, zero, &mut |_, _| {}, accept)
+    run(m, zero, false, &mut |_, _| {}, accept)
+}
+
+/// [`optimize_under_checked`] for `crate::pipeline` (#26): a module with
+/// a park flag is rewritten too, while the park-flag check finds no fault
+/// in it and in each candidate kept (`crate::pipeline::parks_safe`).
+pub(crate) fn optimize_parked(
+    m: &Module,
+    zero: &[u32],
+    accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
+) -> (Module, Vec<Rewrite>) {
+    run(m, zero, true, &mut |_, _| {}, accept)
 }
 
 /// [`optimize`], showing `seen` every candidate with the module it
@@ -240,7 +251,7 @@ pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Candidate),
 ) -> (Module, Vec<Rewrite>) {
-    run(m, &[], seen, &mut |_, _| true)
+    run(m, &[], false, seen, &mut |_, _| true)
 }
 
 /// The acceptance rule on one region's candidates, each with its
@@ -284,12 +295,15 @@ pub fn pick<T>(
 fn run(
     m: &Module,
     zero: &[u32],
+    parked: bool,
     seen: &mut dyn FnMut(&Module, &Candidate),
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
     // the pass models no park flags: a module that parks is given back as
-    // it is, by every entry point (`crate::pipeline`, #319)
-    if recant_mir::wf::check(m).is_err() || pipeline::has_flags(m) {
+    // it is (#319), but by the pipeline's entry, which rewrites it while
+    // the park-flag check finds no fault (`crate::pipeline`, #26)
+    let flagged = pipeline::has_flags(m);
+    if recant_mir::wf::check(m).is_err() || flagged && !(parked && pipeline::parks_safe(m)) {
         return (m.clone(), Vec::new());
     }
     let mut log = Vec::new();
@@ -315,7 +329,7 @@ fn run(
                 |(k, _)| k.cost,
                 &before,
                 &mut |(_, c)| sample::agrees_under(i, o, old, &c.code, &c.ends, &r.zero),
-                &mut |(_, c)| accept(&cur, c),
+                &mut |(_, c)| (!flagged || pipeline::parks_safe(&c.module)) && accept(&cur, c),
             );
             log.push(Rewrite {
                 proc: place.of(&cur).name.clone(),

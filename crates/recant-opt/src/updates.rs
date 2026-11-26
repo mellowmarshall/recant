@@ -181,7 +181,7 @@ fn verdict(before: &Costed, agrees: bool, after: Option<&Costed>) -> Result<(), 
 /// [`optimize_with`] with no hook: the module, and what was done with each
 /// update. A module that is not well formed is given back as it is.
 pub fn optimize(m: &Module) -> (Module, Vec<Saturated>) {
-    run(m, &mut |_, _| {}, &mut |_, _| true)
+    run(m, false, &mut |_, _| {}, &mut |_, _| true)
 }
 
 /// [`optimize`], showing `seen` every well-formed candidate module with
@@ -190,7 +190,7 @@ pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Module),
 ) -> (Module, Vec<Saturated>) {
-    run(m, seen, &mut |_, _| true)
+    run(m, false, seen, &mut |_, _| true)
 }
 
 /// [`optimize`], keeping a candidate only when `accept` also takes it
@@ -199,7 +199,17 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
-    run(m, &mut |_, _| {}, accept)
+    run(m, false, &mut |_, _| {}, accept)
+}
+
+/// [`optimize_checked`] for `crate::pipeline` (#26): a module with a park
+/// flag is rewritten too, while the park-flag check finds no fault in it
+/// and in each candidate kept (`crate::pipeline::parks_safe`).
+pub(crate) fn optimize_parked(
+    m: &Module,
+    accept: &mut dyn FnMut(&Module, &Module) -> bool,
+) -> (Module, Vec<Saturated>) {
+    run(m, true, &mut |_, _| {}, accept)
 }
 
 /// What the pass found for an operand's shape (`crate::shape`): why
@@ -251,13 +261,16 @@ fn agrees_as(shape: &Shape, found: &mut Found, c: &Candidate) -> bool {
 /// (`crate::shape`).
 fn run(
     m: &Module,
+    parked: bool,
     seen: &mut dyn FnMut(&Module, &Module),
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
     let mut log = Vec::new();
     // the pass models no park flags: a module that parks is given back as
-    // it is, by every entry point (`crate::pipeline`, #319)
-    if pipeline::has_flags(m) {
+    // it is (#319), but by the pipeline's entry, which rewrites it while
+    // the park-flag check finds no fault (`crate::pipeline`, #26)
+    let flagged = pipeline::has_flags(m);
+    if flagged && !(parked && pipeline::parks_safe(m)) {
         return (m.clone(), log);
     }
     let Some(mut before) = cost::costed(m) else {
@@ -304,7 +317,9 @@ fn run(
                     let agrees = agrees_as(&shape, found, &c);
                     let verdict = verdict(&before, agrees, Some(&after));
                     entry.after = Some(after.cost);
-                    entry.accepted = verdict.is_ok() && accept(&cur, &c.module);
+                    entry.accepted = verdict.is_ok()
+                        && (!flagged || pipeline::parks_safe(&c.module))
+                        && accept(&cur, &c.module);
                     if entry.accepted {
                         cur = c.module;
                         before = after;

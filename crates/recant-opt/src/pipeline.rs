@@ -14,14 +14,26 @@
 //! **Park flags.** Neither pass models them: the e-graph's sample check
 //! runs each update alone from live start words, and a linear region is a
 //! GF(2) form of words. So a rewrite could delete a read of a parked value
-//! (`a += b ^ b` to nothing), and with it the run's `SParked` stop (#319).
-//! A module with any park-flag instruction ([`Instr::Flag`]) is not
-//! rewritten at all: parked values reach callees through calls, so no
-//! procedure of it is safe alone.
+//! (`a += b ^ b` to nothing), and with it the run's `SParked` stop (#319),
+//! or add one. A module with a park-flag instruction ([`Instr::Flag`]:
+//! `park`, `wake`, `burn`) is rewritten only when the park-flag check
+//! (`recant_mir::park::check`, over the whole module, calls and inverses
+//! included) finds no fault in it, and each candidate is kept only when
+//! the check finds none in it either ([`parks_safe`], which each pass
+//! asks at its start and of each candidate on the pipeline's entry; each
+//! pass's own entries still give such a module back as it is). Such a
+//! module never stops with `SParked` from a store with every variable
+//! live, before or after, so
+//! every value an update reads is live and its word is what the passes
+//! model. A flag instruction ends a linear region (`crate::region`) and
+//! is no update of the e-graph pass, so the passes rewrite the
+//! straight-line code between flags and leave the flags as they are. A
+//! module the check refuses is given back as it is.
 
 use crate::pass::{self, Rewrite};
 use crate::updates::{self, Saturated};
 use recant_mir::ir::{Instr, Module};
+use recant_mir::{park, wf};
 
 /// What the passes did.
 #[derive(Clone, Debug)]
@@ -54,24 +66,23 @@ pub fn optimize_under(m: &Module, zero: &[u32]) -> (Module, Report) {
 }
 
 /// Both passes, the linear one under `zero` (empty: none), keeping a
-/// rewrite only when `accept` takes it; a module that parks is given back
-/// as it is.
+/// rewrite only when `accept` takes it; a module with flags is rewritten
+/// only while the park-flag check finds no fault ([`parks_safe`]).
 fn both(
     m: &Module,
     zero: &[u32],
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Report) {
-    if has_flags(m) {
-        let none = Report {
-            updates: Vec::new(),
-            regions: Vec::new(),
-        };
-        return (m.clone(), none);
-    }
-    let (a, updates) = updates::optimize_checked(m, accept);
-    let (b, regions) =
-        pass::optimize_under_checked(&a, zero, &mut |before, c| accept(before, &c.module));
+    let (a, updates) = updates::optimize_parked(m, accept);
+    let (b, regions) = pass::optimize_parked(&a, zero, &mut |before, c| accept(before, &c.module));
     (b, Report { updates, regions })
+}
+
+/// May the passes rewrite `m`, or keep `m` as a candidate (module doc)?
+/// A module with no flag always; one with a flag when it is well formed
+/// and the park-flag check finds no fault in it.
+pub fn parks_safe(m: &Module) -> bool {
+    !has_flags(m) || wf::check(m).is_ok_and(|c| park::check(&c).is_ok())
 }
 
 /// Does any procedure of `m` (the table or `main`) park, wake or burn?

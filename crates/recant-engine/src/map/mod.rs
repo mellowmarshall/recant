@@ -1,7 +1,8 @@
-//! The automatic mapper (issue #32, slices 1 to 7): a checked R-MIR
-//! module of procedures made of straight-line code, structured `if`s and
-//! counted fixed-bound loops onto the edge PEs of the array, one record per
-//! iteration (spec/engine/README.md, "Automatic mapper").
+//! The automatic mapper (issue #32, slices 1 to 8): a checked R-MIR
+//! module of procedures made of straight-line code, structured `if`s,
+//! guarded or unguarded `call`/`uncall`s and counted fixed-bound loops
+//! onto the edge PEs of the array, one record per iteration
+//! (spec/engine/README.md, "Automatic mapper").
 //!
 //! [`map`] selects the program into the operations of one PE (`walk`
 //! over the tree of `region` on the sites of `cluster`, `loops` for

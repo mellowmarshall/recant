@@ -273,7 +273,7 @@ impl Code {
 
 /// Where an arm's guard is: a register of a site, which is a store cell
 /// or (`None`) a guard temporary, and when it is active.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct At {
     /// The site.
     pub(super) site: usize,

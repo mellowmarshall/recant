@@ -25,7 +25,7 @@ const CLANG_RV32IM: &str =
 const FUEL: u32 = 64;
 const BUDGET: u32 = 1 << 12;
 
-fn parse_rc(src: &str) -> Module {
+pub(crate) fn parse_rc(src: &str) -> Module {
     let p = recant_syntax::parse_checked(src).unwrap_or_else(|d| panic!("parse: {d:?}"));
     recant_mir::lower::lower(&p).unwrap_or_else(|d| panic!("lower: {d:?}"))
 }
@@ -41,7 +41,7 @@ fn store(vars: usize, recv: &[usize], rec: &[u32]) -> Vec<u32> {
 /// Run `m`, verify bit-exact forward parity against `recant_mir::interp` and
 /// `golden`, verify unsent vars end at 0, verify clean registers and empty
 /// latches, and verify full backward restoration with matching activity.
-fn verify_loop(
+pub(crate) fn verify_loop(
     name: &str,
     c: &Checked,
     recv: &[usize],
@@ -102,7 +102,7 @@ fn verify_loop(
 
 /// Map on `K = 1` (`map` and `map_on(.., 1)`) and on `K = 2` (`map_on(.., 2)`),
 /// verifying identical outputs and full forward/backward parity on both.
-fn check_one_and_two(
+pub(crate) fn check_one_and_two(
     name: &str,
     c: &Checked,
     recv: &[usize],
@@ -180,6 +180,17 @@ fn popcount_example_maps_on_one_pe_and_cluster() {
         MapError::Assert {
             proc: "main".into()
         }
+    );
+    // Pin spec/engine/README.md §10 loop-budget note: `popcount.rc` stops with
+    // `Fuel` at loop budget 30 and matches the engine at budget 31.
+    let start = store(3, &[0, 1], &lanes[0][0]);
+    assert_eq!(
+        recant_mir::interp::run(&c, Dir::Forward, FUEL, 30, &start),
+        Err(recant_mir::interp::Stop::Fuel)
+    );
+    assert_eq!(
+        recant_mir::interp::run(&c, Dir::Forward, FUEL, 31, &start).expect("budget 31"),
+        golden(&start).expect("golden")
     );
 }
 

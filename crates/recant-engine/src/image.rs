@@ -10,7 +10,7 @@
 //! in F1 and its direction in F2. A word decodes only if it is canonical.
 //!
 //! Image: [`MAGIC`] (format 1, implicit outer repeat 1) or [`MAGIC_V2`]
-//! (format 2, carrying [`Config::repeat`] right after the shape),
+//! (format 2, carrying [`Config::repeat`] > 1 right after the shape),
 //! `rows | cols << 8`, optional `repeat` (format 2 only), the segment
 //! count, then per segment its repeat count, its slot count and
 //! `slots × PEs` operation words (slot-major, PEs row-major); then the
@@ -139,6 +139,9 @@ pub fn from_image(words: &[u32]) -> Result<Config, ConfigError> {
     let mut cfg = Config::new(topo);
     if magic == MAGIC_V2 {
         cfg.repeat = next()?;
+        if cfg.repeat == 1 {
+            return Err(bad("non-canonical repeat"));
+        }
     }
     for _ in 0..next()? {
         let repeat = next()?;

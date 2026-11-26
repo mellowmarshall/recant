@@ -8,6 +8,7 @@ mod ledger;
 mod map;
 mod map_if;
 mod map_loop;
+mod map_loop_batch;
 mod map_ops;
 mod map_refuse;
 mod map_spread;

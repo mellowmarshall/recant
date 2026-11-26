@@ -9,17 +9,22 @@
 //! run). The engine operations use opcodes 40–45 (illegal in PISA-T v0.1); a move puts its register
 //! in F1 and its direction in F2. A word decodes only if it is canonical.
 //!
-//! Image: [`MAGIC`], `rows | cols << 8`, the segment count, then per
-//! segment its repeat count, its slot count and `slots × PEs` operation
-//! words (slot-major, PEs row-major); then the live-register count and
-//! (`pe << 8 | reg`, value) pairs; the constant count and pairs; the token
-//! count and (`pe << 8 | dir`, value) pairs.
+//! Image: [`MAGIC`] (format 1, implicit outer repeat 1) or [`MAGIC_V2`]
+//! (format 2, carrying [`Config::repeat`] right after the shape),
+//! `rows | cols << 8`, optional `repeat` (format 2 only), the segment
+//! count, then per segment its repeat count, its slot count and
+//! `slots × PEs` operation words (slot-major, PEs row-major); then the
+//! live-register count and (`pe << 8 | reg`, value) pairs; the constant
+//! count and pairs; the token count and (`pe << 8 | dir`, value) pairs.
 
 use crate::config::{Config, ConfigError, Segment, Topology};
 use crate::op::{Dir, Op, Reg};
 
-/// First word of an image ("EN", format 1).
+/// First word of a format-1 image ("EN", format 1; outer repeat is 1).
 pub const MAGIC: u32 = 0x454E_0001;
+
+/// First word of a format-2 image ("EN", format 2; carries `Config::repeat`).
+pub const MAGIC_V2: u32 = 0x454E_0002;
 
 fn field(w: u32, lo: u32) -> u8 {
     ((w >> lo) & 31) as u8
@@ -88,9 +93,14 @@ pub fn decode(w: u32) -> Option<Op> {
     (encode(op) == w).then_some(op)
 }
 
-/// The image of `cfg`.
+/// The image of `cfg` (format 1 when `cfg.repeat == 1`, format 2 otherwise).
 pub fn to_image(cfg: &Config) -> Vec<u32> {
-    let mut out = vec![MAGIC, (cfg.topo.rows | cfg.topo.cols << 8) as u32];
+    let shape = (cfg.topo.rows | cfg.topo.cols << 8) as u32;
+    let mut out = if cfg.repeat == 1 {
+        vec![MAGIC, shape]
+    } else {
+        vec![MAGIC_V2, shape, cfg.repeat]
+    };
     out.push(cfg.segments.len() as u32);
     for s in &cfg.segments {
         out.extend([s.repeat, s.slots.len() as u32]);
@@ -114,7 +124,8 @@ pub fn from_image(words: &[u32]) -> Result<Config, ConfigError> {
     let bad = |m: &str| ConfigError(format!("image: {m}"));
     let mut it = words.iter().copied();
     let mut next = || it.next().ok_or_else(|| bad("truncated"));
-    if next()? != MAGIC {
+    let magic = next()?;
+    if magic != MAGIC && magic != MAGIC_V2 {
         return Err(bad("bad magic"));
     }
     let shape = next()?;
@@ -126,6 +137,9 @@ pub fn from_image(words: &[u32]) -> Result<Config, ConfigError> {
         return Err(bad("bad shape word"));
     }
     let mut cfg = Config::new(topo);
+    if magic == MAGIC_V2 {
+        cfg.repeat = next()?;
+    }
     for _ in 0..next()? {
         let repeat = next()?;
         let len = next()? as usize;

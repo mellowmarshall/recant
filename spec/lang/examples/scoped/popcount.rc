@@ -1,0 +1,18 @@
+// A counted loop as a bit kernel: the population count of x into c. The
+// loop index i runs 0 to 31 and the body rotates x by one each pass, so x
+// is back after the 32 passes (31 returns to the top: budget 31; budget
+// 30 stops with SFuel). The index is the store's last word, a slot of the
+// for (README.md, Derived forms): zero on entry and on exit.
+//
+// run: [0xf0f0f0f0, 0, 0] -> [4042322160, 16, 0] with budget 31
+// run: [0xffffffff, 3, 0] -> [4294967295, 35, 0] with budget 31
+// run: [1, 0, 0] -> stop SFuel with budget 30
+// run: [1, 0, 7] -> stop SAssert with budget 31
+
+x c
+
+procedure main
+  for i = 0 to 31 do
+    c += x & 1;
+    x rotr= 1
+  rof

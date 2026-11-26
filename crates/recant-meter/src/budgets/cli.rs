@@ -8,10 +8,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            (Parse, 27_000),
-            // 3_100 before #770's deferred `until a == b` returns (1_536
-            // spent × 1.25)
-            (Compile, 1_920),
+            // 27_000 before #835 added 4 scoped examples (27_714 spent × 1.25)
+            (Parse, 35_000),
+            // 1_920 before #835 added 4 scoped examples (3_074 spent × 1.25)
+            (Compile, 3_900),
             (Core, 3_500_000),
         ],
     ),

@@ -42,6 +42,7 @@ pub mod print;
 mod read;
 pub mod render;
 pub mod runs;
+mod scoped;
 pub mod span;
 
 pub use parse::parse;

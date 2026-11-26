@@ -15,7 +15,9 @@ use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::lexer::{Kind, Token};
+use crate::scoped::{self, Locals};
 use crate::span::Span;
+use std::cell::RefCell;
 
 /// The diagnostic of an expression that chains more than [`MAX_DEPTH`]
 /// operators, or of a program that nests deeper (`nesting`).
@@ -32,7 +34,9 @@ pub(crate) fn too_deep(span: Span, nesting: bool) -> Diagnostic {
 
 /// The reader of one parse.
 pub(crate) struct Reader<'a> {
-    pub(crate) toks: &'a [Token],
+    toks: &'a [Token],
+    /// The scopes of the locals ([`crate::scoped`]).
+    locals: RefCell<Locals>,
 }
 
 /// An operator node of an expression production.
@@ -40,6 +44,7 @@ enum Operator {
     Bin(BinOp),
     Shift(ShiftOp),
     Not,
+    Complement,
 }
 
 /// The deepest production of a chain of one-child nodes.
@@ -56,13 +61,32 @@ fn operator(n: &Cst) -> Option<Operator> {
         .map(Operator::Bin)
         .or(ShiftOp::from_rule(r).map(Operator::Shift))
         .or((r == Rule::Not).then_some(Operator::Not))
+        .or((r == Rule::Complement).then_some(Operator::Complement))
 }
 
 fn kids(n: &Cst, r: Rule) -> Vec<&Cst> {
     n.kids.iter().filter(|k| k.rule == r).collect()
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    /// The reader of `toks`.
+    pub(crate) fn new(toks: &'a [Token]) -> Self {
+        Reader {
+            toks,
+            locals: RefCell::default(),
+        }
+    }
+
+    /// A variable the statement reads, as the tree names it.
+    fn read(&self, n: &Cst) -> Result<Name, Diagnostic> {
+        Ok(self.locals.borrow_mut().read(self.name(n)?))
+    }
+
+    /// A variable the statement writes, as the tree names it.
+    fn write(&self, n: &Cst) -> Result<Name, Diagnostic> {
+        Ok(self.locals.borrow_mut().write(self.name(n)?))
+    }
+
     /// The span of the tokens of `n`.
     fn span(&self, n: &Cst) -> Span {
         let first = self.toks.get(n.start).map(|t| t.span);
@@ -100,11 +124,23 @@ impl Reader<'_> {
         }
     }
 
-    pub(crate) fn program(&self, n: &Cst) -> Result<Program, Diagnostic> {
-        let vars = kids(n, Rule::VariableDeclaration)
+    /// The program of `n`, or every diagnostic of its reading.
+    pub(crate) fn program(&self, n: &Cst) -> Result<Program, Vec<Diagnostic>> {
+        let mut p = self.unscoped(n).map_err(|d| vec![d])?;
+        let (slots, errors) = self.locals.take().finish();
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        p.vars.extend(slots);
+        Ok(p)
+    }
+
+    fn unscoped(&self, n: &Cst) -> Result<Program, Diagnostic> {
+        let vars: Vec<Name> = kids(n, Rule::VariableDeclaration)
             .into_iter()
             .map(|v| self.name(v))
             .collect::<Result<_, _>>()?;
+        self.locals.replace(Locals::new(&vars));
         let procs = kids(n, Rule::Procedure)
             .into_iter()
             .map(|p| {
@@ -129,16 +165,54 @@ impl Reader<'_> {
     }
 
     fn stmts(&self, n: &Cst) -> Result<Vec<Stmt>, Diagnostic> {
-        kids(n, Rule::Statement)
-            .into_iter()
-            .map(|s| self.stmt(s))
-            .collect()
+        let mut out = Vec::new();
+        for s in kids(n, Rule::Statement) {
+            out.extend(self.stmt(s)?);
+        }
+        Ok(out)
     }
 
-    fn stmt(&self, n: &Cst) -> Result<Stmt, Diagnostic> {
+    /// A derived form ([`crate::scoped`]) as its core statements, or
+    /// `None` for a core form.
+    fn derived(&self, s: &Cst, span: Span) -> Result<Option<Vec<Stmt>>, Diagnostic> {
+        let exprs = kids(s, Rule::Expression);
+        let bodies = kids(s, Rule::Statements);
+        let names = kids(s, Rule::Identifier);
+        let numbers = kids(s, Rule::Number);
+        Ok(Some(match (s.rule, &exprs[..], &bodies[..], &names[..]) {
+            (Rule::LocalStatement, [e, d], [b], [x, y]) => {
+                let e = self.expr(e)?;
+                let (x, y) = (self.name(x)?, self.name(y)?);
+                let slot = self.locals.borrow_mut().open(&x, false);
+                let b = self.stmts(b)?;
+                self.locals.borrow_mut().delocal(&x, &y);
+                let d = self.expr(d)?;
+                self.locals.borrow_mut().close();
+                scoped::local(&slot, e, b, d, span)
+            }
+            (Rule::ForStatement, [], [b], [i]) => {
+                let [lo, hi] = numbers[..] else {
+                    return Err(self.odd(s));
+                };
+                let bounds = self.span(lo).to(self.span(hi));
+                let (lo, hi) = (self.number(lo)?, self.number(hi)?);
+                self.locals.borrow_mut().bounds(lo, hi, bounds);
+                let slot = self.locals.borrow_mut().open(&self.name(i)?, true);
+                let b = self.stmts(b)?;
+                self.locals.borrow_mut().close();
+                scoped::for_loop(&slot, lo, hi, b, bounds, span)
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    fn stmt(&self, n: &Cst) -> Result<Vec<Stmt>, Diagnostic> {
         let [s] = n.kids.as_slice() else {
             return Err(self.odd(n));
         };
+        if let Some(out) = self.derived(s, self.span(n))? {
+            return Ok(out);
+        }
         let exprs = kids(s, Rule::Expression);
         let bodies = kids(s, Rule::Statements);
         let names = kids(s, Rule::Identifier);
@@ -151,11 +225,11 @@ impl Reader<'_> {
                     .ok_or_else(|| self.odd(s))?;
                 StmtKind::Update {
                     op,
-                    x: self.name(x)?,
+                    x: self.write(x)?,
                     e: self.expr(e)?,
                 }
             }
-            (Rule::Swap, [], [], [x, y]) => StmtKind::Swap(self.name(x)?, self.name(y)?),
+            (Rule::Swap, [], [], [x, y]) => StmtKind::Swap(self.write(x)?, self.write(y)?),
             (Rule::MemoryExchange | Rule::MemoryXor, [], [], [x]) => {
                 let word = kids(s, Rule::MemoryWord);
                 let [w] = word.as_slice() else {
@@ -169,7 +243,7 @@ impl Reader<'_> {
                         Rule::MemoryExchange => MemOp::Exch,
                         _ => MemOp::Xor,
                     },
-                    x: self.name(x)?,
+                    x: self.write(x)?,
                     e: self.expr(e)?,
                 }
             }
@@ -178,13 +252,13 @@ impl Reader<'_> {
                     .iter()
                     .flat_map(|r| kids(s, *r))
                     .any(|o| matches!(leaf(o).rule, Rule::ParkZero | Rule::WakeZero));
-                let x = self.name(x)?;
+                let x = self.write(x)?;
                 match s.rule {
                     Rule::ParkStatement => StmtKind::Park { z, x },
                     _ => StmtKind::Wake { z, x },
                 }
             }
-            (Rule::BurnStatement, [], [], [x]) => StmtKind::Burn(self.name(x)?),
+            (Rule::BurnStatement, [], [], [x]) => StmtKind::Burn(self.write(x)?),
             (Rule::IfStatement, [c, d], [t, f], []) => StmtKind::If {
                 c: self.expr(c)?,
                 t: self.stmts(t)?,
@@ -201,10 +275,10 @@ impl Reader<'_> {
             },
             _ => return Err(self.odd(s)),
         };
-        Ok(Stmt {
+        Ok(vec![Stmt {
             kind,
             span: self.span(n),
-        })
+        }])
     }
 
     /// An expression production: a number, an identifier, or operands and
@@ -223,7 +297,7 @@ impl Reader<'_> {
         let at = |kind| Expr { kind, span };
         match n.rule {
             Rule::Number => return Ok((at(ExprKind::Lit(self.number(n)?)), 1)),
-            Rule::Identifier => return Ok((at(ExprKind::Var(self.name(n)?)), 1)),
+            Rule::Identifier => return Ok((at(ExprKind::Var(self.read(n)?)), 1)),
             _ => {}
         }
         let parts: Vec<&Cst> = n
@@ -234,9 +308,22 @@ impl Reader<'_> {
         let Some((first, rest)) = parts.split_first() else {
             return Err(self.odd(n));
         };
-        if let (Some(Operator::Not), [a]) = (operator(first), rest) {
-            let (a, d) = self.expr_depth(a)?;
-            return Ok((at(ExprKind::Not(Box::new(a))), d + 1));
+        match (operator(first), rest) {
+            (Some(Operator::Not), [a]) => {
+                let (a, d) = self.expr_depth(a)?;
+                return Ok((at(ExprKind::Not(Box::new(a))), d + 1));
+            }
+            // ~a: a ^ 0xFFFFFFFF, the literal at the `~`
+            (Some(Operator::Complement), [a]) => {
+                let (a, d) = self.expr_depth(a)?;
+                let ones = Expr {
+                    kind: ExprKind::Lit(u32::MAX),
+                    span: self.span(first),
+                };
+                let kind = ExprKind::Bin(BinOp::Xor, Box::new(a), Box::new(ones));
+                return Ok((at(kind), d + 1));
+            }
+            _ => {}
         }
         let (mut acc, mut depth) = self.expr_depth(first)?;
         if rest.is_empty() {

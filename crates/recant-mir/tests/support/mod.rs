@@ -29,11 +29,19 @@ pub fn memory_examples() -> Vec<Example> {
     read("memory")
 }
 
-/// [`examples`] and [`memory_examples`].
+/// The examples of spec/lang/examples/scoped: derived forms (`local`/`delocal`,
+/// counted `for`, `~`).
+#[allow(dead_code)]
+pub fn scoped_examples() -> Vec<Example> {
+    read("scoped")
+}
+
+/// [`examples`], [`memory_examples`], and [`scoped_examples`].
 #[allow(dead_code)]
 pub fn all_examples() -> Vec<Example> {
     let mut all = examples();
     all.extend(memory_examples());
+    all.extend(scoped_examples());
     all
 }
 
@@ -57,7 +65,7 @@ fn read(sub: &str) -> Vec<Example> {
         })
         .collect();
     out.sort_by(|a, b| a.file.cmp(&b.file));
-    assert!(out.len() >= 6, "the examples are there: {}", out.len());
+    assert!(out.len() >= 4, "the examples are there: {}", out.len());
     out
 }
 

@@ -1,6 +1,6 @@
 # Recant language reference, v0 slice 1
 
-This directory is the reference for the Recant surface syntax (issue #110, part of #8). Slice 1 covers exactly the constructs that the core semantics (`spec/core/core.bend`, v0d) defines. Each construct maps to one core form, so the meaning of a program is the meaning core.bend gives to its core term, and every law of `spec/core/LAWS.bend` applies to it.
+This directory is the reference for the Recant surface syntax (issue #110, part of #8). Slice 1 covers exactly the constructs that the core semantics (`spec/core/core.bend`, v0d) defines. Each construct maps to one core form, so the meaning of a program is the meaning core.bend gives to its core term, and every law of `spec/core/LAWS.bend` applies to it. The [derived forms](#derived-forms) (`local`, `for`, `~`) are written as core forms when the program is read, so the same holds for them.
 
 | File | Role |
 |---|---|
@@ -38,8 +38,8 @@ The lexical productions of `grammar.ebnf` read characters; the syntactic product
 - **Layout.** Spaces, tabs, line feeds and carriage returns separate tokens. A comment starts with `//` and runs to the end of the line. There are no block comments.
 - **Longest token.** At each point the lexer takes the longest token that matches: a terminal of the grammar, an identifier or a number. So `rotl=` is one token, `x0<=>x1` is `x0`, `<=>`, `x1`, and `iffy` is an identifier.
 - **Identifiers.** A letter or `_`, then letters, digits and `_` (ASCII only; case matters). A keyword is not an identifier.
-- **Keywords.** `procedure`, `skip`, `if`, `then`, `else`, `fi`, `call`, `uncall`, `from`, `do`, `loop`, `until`, `m`, `park`, `parkz`, `wake`, `wakez`, `burn`. The word parts of `rotl=` and `rotr=` are not keywords: `rotl` alone is an identifier. But by the longest-token rule `rotl==` is `rotl=` then `=`, so `x ^= rotl==1` (with a variable `rotl`) is an error at `rotl=`; write `rotl == 1`.
-- **Symbols.** `+=`, `-=`, `^=`, `rotl=`, `rotr=`, `<=>`, `==`, `<`, `<<`, `>>`, `+`, `-`, `*`, `&`, `|`, `^`, `!`, `(`, `)`, `[`, `]`, `;`.
+- **Keywords.** `procedure`, `skip`, `if`, `then`, `else`, `fi`, `call`, `uncall`, `from`, `do`, `loop`, `until`, `m`, `park`, `parkz`, `wake`, `wakez`, `burn`, `local`, `delocal`, `for`, `to`, `rof`. The word parts of `rotl=` and `rotr=` are not keywords: `rotl` alone is an identifier. But by the longest-token rule `rotl==` is `rotl=` then `=`, so `x ^= rotl==1` (with a variable `rotl`) is an error at `rotl=`; write `rotl == 1`. For the same reason `local rotl= 1` is an error at `rotl=`; write `local rotl = 1`, with the space.
+- **Symbols.** `+=`, `-=`, `^=`, `rotl=`, `rotr=`, `<=>`, `==`, `=`, `<`, `<<`, `>>`, `+`, `-`, `*`, `&`, `|`, `^`, `!`, `~`, `(`, `)`, `[`, `]`, `;`.
 - (The keyword and symbol lists are checked against the terminals of `grammar.ebnf` by `tests/readme.rs`.)
 - **Lines.** A line ends at a line feed, a carriage return and line feed, or a lone carriage return (for the positions in diagnostics).
 - **Numbers.** Decimal (`12`) or hexadecimal (`0xff`, `0XFF`; digits in either case). A number is a 32-bit word (core `Word(32n)`, written `lit(v)`), so its value must be below 2^32. A number that runs into a letter, a digit or `_` (`12ab`, `0x`, `0xfg`) is a bad literal. There are no negative literals: write `x -= 1`, not `x += -1`.
@@ -73,11 +73,32 @@ Field correspondence: in `if c then t else f fi d` and `from a do b loop r until
 
 **Fuel.** Fuel and the iteration budget are parameters of core.bend's `exec`, not of the language. Hardware has no fuel. Recursion is allowed (`examples/fibonacci.rc`).
 
+## Derived forms
+
+A derived form has no core form of its own: the reader writes it as core statements, so the tree holds core forms only, and the check, the printer (which prints the core statements), the lowerings to core.bend and R-MIR, and the inverse see nothing new (`crates/recant-syntax/src/scoped.rs`). `~e` is in [Expressions](#expressions).
+
+**Slots.** A local is a 32-bit word of the store of its own, a *slot*. The slots come after the declared variables, one for each `local` and each `for` of the program, in source order; a run line's store has them too, and they are zero at the start and the end of a run. A slot is named by its local's name, or, when a declared variable or an earlier slot has that name, by the name with the first free suffix `_1`, `_2`, ... Inside its scope a local's name means its slot; outside its scope the name is not declared (`R-WF-003`), even where a slot has it. Other procedures cannot name a slot, so a call in the scope does not change it.
+
+**Zero checks.** `zero(x)` is `if 1 then skip else skip fi x == 0`. It stops with `SAssert` when `x` is not zero (R-IF-EXIT), and so does its inverse, `if x == 0 then skip else skip fi 1` (R-IF: the else arm must make `1` false). So a local is zero on entry and on exit, in both directions.
+
+| Syntax | Meaning | Core statements | Well-formed when |
+|---|---|---|---|
+| `local x = e do b delocal x = d` | A scoped ancilla: `x` starts at `e`, `b` runs, and `x` must end at `d`, then is zero again (Janus `local` / `delocal`). | `zero(x); x ^= e; b; x ^= d; zero(x)` | `x` new in its scope: no declared variable and no enclosing local has its name (`R-WF-007`); the `delocal` names `x` (`R-WF-008`); `e` cannot read `x` (`R-WF-003`) and `d` cannot either (`R-WF-004`) |
+| `for i = lo to hi do b rof` | A counted loop: `b` runs for `i = lo, lo + 1, ..., hi`, `hi - lo + 1` times. `lo` and `hi` are numbers. | `local i = lo do from i == lo do b loop i += 1 until i == hi delocal i = hi` | `lo <= hi` (`R-WF-010`); `i` new in its scope (`R-WF-007`); no statement of `b` writes `i`: no update, swap, memory access, park, wake or burn of it (`R-WF-009`) |
+
+There is no `;` before `delocal` or `rof`, as there is none before `fi` or `until`: a body ends at its closing keyword (Diagnostics, Recovery).
+
+**Inverses.** The inverse is core.bend's `inv` of the core statements. `inv(local x = e do b delocal x = d)` is `local x = d do inv(b) delocal x = e`, and the inverse of `for i = lo to hi do b rof` runs `inv(b)` for `i = hi, hi - 1, ..., lo` (`from i == hi do inv(b) loop i -= 1 until i == lo`). `uncall` of a procedure with locals runs them so (`examples/scoped/arx_hash.rc`, `examples/scoped/nested_locals.rc`).
+
+**Loops and fuel.** A `for` is a core loop: it returns to its top `hi - lo` times, so a run needs that iteration budget in `main` and that fuel in a called procedure (Fuel).
+
+**Known limit.** A slot belongs to its site, not to a call: a recursive call that reaches a `local` or a `for` whose slot is not zero (its outer activation is in the scope) stops with `SAssert`.
+
 ## Expressions
 
 Expressions are core `Exp` and are read-only (R-EXP). There are exactly the core operators; slice 1 adds none. A word is true when it is not zero; `!`, `==` and `<` give 1 or 0.
 
-**Precedence**, loosest first: `==` `<` · `|` · `^` · `&` · `<<` `>>` · `+` `-` · `*` · `!`
+**Precedence**, loosest first: `==` `<` · `|` · `^` · `&` · `<<` `>>` · `+` `-` · `*` · `!` `~`
 
 (This line is checked against the expression levels of `grammar.ebnf` by `tests/readme.rs`.)
 
@@ -87,6 +108,7 @@ Expressions are core `Exp` and are read-only (R-EXP). There are exactly the core
 | `x` | `EVar{i}` | the variable with index `i` |
 | `( e )` | `e` | grouping |
 | `!e` | `ENot{e}` | logical not: 1 if `e` is 0, else 0 |
+| `~e` | `EXor{e, ELit{lit(4294967295)}}` | bitwise complement, a derived form: `e ^ 0xFFFFFFFF` |
 | `e1 * e2` | `EMul{e1, e2}` | the low 32 bits of the product (R-MUL) |
 | `e1 + e2`, `e1 - e2` | `EAdd`, `ESub` | modular sum and difference |
 | `e << k`, `e >> k` | `EShl{e, k}`, `EShr{e, k}` | shift by the constant `k`, a number (R-SHIFT); `>>` is logical; `k` ≥ 32 gives 0 |
@@ -95,7 +117,7 @@ Expressions are core `Exp` and are read-only (R-EXP). There are exactly the core
 | `e1 \| e2` | `EOr` | bitwise or |
 | `e1 == e2`, `e1 < e2` | `EEq`, `ELt` | equality and **unsigned** less-than |
 
-The binary operators other than `==` and `<` group to the left: `a - b - c` is `ESub{ESub{a, b}, c}` and `x >> 3 << 3` is `EShl{EShr{x, 3n}, 3n}`. A comparison does not chain: `a == b == c` is a syntax error; write `(a == b) == c`. The right operand of a shift is a number, not an expression. There is no `>`, `<=`, `!=`, signed comparison, unary minus, division or `~`: core has none of them (write `y < x` for `x > y`, and `!(x == y)` for `x != y`).
+The binary operators other than `==` and `<` group to the left: `a - b - c` is `ESub{ESub{a, b}, c}` and `x >> 3 << 3` is `EShl{EShr{x, 3n}, 3n}`. A comparison does not chain: `a == b == c` is a syntax error; write `(a == b) == c`. The right operand of a shift is a number, not an expression. There is no `>`, `<=`, `!=`, signed comparison, unary minus or division: core has none of them (write `y < x` for `x > y`, and `!(x == y)` for `x != y`).
 
 ## Diagnostics
 
@@ -104,7 +126,7 @@ Every diagnostic is an error with a stable code (`R-SYN-001`), a short name (`sy
 - **Renderings.** For people, `LINE:COLUMN: CODE NAME: MESSAGE` (the binary puts `FILE:` in front). As JSON, an object `{"code", "name", "severity", "message", "span": {"start", "end"}, "line", "column", "expected"}`, where `severity` is `"error"` and `expected` lists, for a syntax error, every terminal (quoted) or token class that could come where it was found, sorted; it is empty for the other codes. `recant-syntax --json` writes one line per file, `{"file": FILE, "diagnostics": [...]}`.
 - **Syntax errors.** A syntax error names every terminal or token class that could come at the furthest point the parse of the broken construct reached, and the token found there.
 - **Recovery.** The parse does not stop at a syntax error; it reports every independent error in one pass:
-  - a statement that does not parse is skipped to the next statement boundary (`;`, `else`, `fi`, `loop`, `until`) outside the `if ... fi` and `from ... until` blocks it is in, including the blocks it opened before the error; when the error expected the closing `fi` or `until` of the block it is in, that terminal is taken as missing, so the rest of the procedure is still read;
+  - a statement that does not parse is skipped to the next statement boundary (`;`, `else`, `fi`, `loop`, `until`, `delocal`, `rof`) outside the `if ... fi`, `from ... until`, `local ... delocal` and `for ... rof` blocks it is in, including the blocks it opened before the error; when the error expected the closing `fi` or `until` of the block it is in, that terminal is taken as missing, so the rest of the procedure is still read;
   - text after a statement of a procedure body that cannot follow it is skipped to the next `;`, where the body goes on;
   - a procedure that does not parse (for example, with a keyword for a name) is skipped to the next `procedure`;
   - every skip stops at `procedure` and at the end of the input.
@@ -125,7 +147,8 @@ Every diagnostic is an error with a stable code (`R-SYN-001`), a short name (`sy
   - the role of each statement production and of its parts (which expression is the condition, which body the then-branch): this is the core mapping, not syntax (`parse.rs`);
   - left grouping of the binary operators: `{ op, x }` in EBNF does not say how to group, so the parser folds each level to the left (`parse.rs`);
   - the depth limit (`engine.rs`, `MAX_DEPTH`);
-  - the recovery rules above: which productions are statements and procedures, the statement boundaries and the blocks (`RECOVERY` in `parse.rs`, run by `engine/recover.rs`).
+  - the recovery rules above: which productions are statements and procedures, the statement boundaries and the blocks (`RECOVERY` in `parse.rs`, run by `engine/recover.rs`);
+- the derived forms and their scope rules (`scoped.rs`, called by `read.rs`).
 - **Tests.** Every example parses and passes the check; the printed form of each example parses to the same tree; the lowering of the core.bend examples equals core.bend's own terms (`procs`, `prog`, `lprocs`, `lprog`, `dprocs`, `dprog`, `sprog`); malformed programs (each one mistake in a real example) give the expected code, span, position and message; programs with several mistakes in real examples give exactly the expected set of diagnostics, in both renderings (the JSON is parsed back and compared); truncated and mutated examples never crash, end, and give at most 100 diagnostics; the span of every name, statement, expression and procedure of every example is its source text; the round trip compares trees through their span-free view (`Program::unspanned`); deep and long programs give `too-deep` or succeed, and never crash; edited grammars that the generator must refuse are refused; the keyword, symbol and precedence lists of this README agree with the grammar, and DIAGNOSTICS.md with the code table. The stated results of the examples are checked on the real core semantics by `tests/bend.rs` (ignored by default, because it needs Bend 2; run `cargo test -p recant-syntax --test bend -- --ignored`).
 - **Known limits.** A UTF-8 byte order mark is a `bad-character` (the grammar does not allow it). The generator does not find every alternative that hides a later one: it finds the literal and empty cases, not one hidden through repetition (`decimal literal | hex literal` would read `0` from `0x1f`).
 - **Use.**
@@ -139,7 +162,7 @@ cargo run -p recant-syntax -- --json spec/lang/examples/*.rc      # diagnostics 
 
 ## Examples
 
-Each example states its results in `// run: START -> RESULT` lines (a store is `[w0, w1, ...]`, the variables in order, optionally followed by `m [m0, m1, ...]`, its data memory; the examples that use the memory, park and burn are in `examples/memory/`) (with `with fuel N` or `with budget N` when the run needs more than core.bend's defaults, fuel 4 and budget 0, and `with horizon` when the run passes a `burn`). Those lines are the one place the results are written. `tests/bend.rs` runs each one in Bend 2 with core.bend's `exec` on the example's lowered terms, and checks the result and that the inverse run after it gives back the start (or, `with horizon`, stops with `SHorizon`). For the core.bend examples, the results are the ones core.bend states.
+Each example states its results in `// run: START -> RESULT` lines (a store is `[w0, w1, ...]`, the variables in order, optionally followed by `m [m0, m1, ...]`, its data memory; the examples that use the memory, park and burn are in `examples/memory/`, and those of the derived forms, whose stores end with their slots, in `examples/scoped/`) (with `with fuel N` or `with budget N` when the run needs more than core.bend's defaults, fuel 4 and budget 0, and `with horizon` when the run passes a `burn`). Those lines are the one place the results are written. `tests/bend.rs` runs each one in Bend 2 with core.bend's `exec` on the example's lowered terms, and checks the result and that the inverse run after it gives back the start (or, `with horizon`, stops with `SHorizon`). For the core.bend examples, the results are the ones core.bend states.
 
 | File | Constructs |
 |---|---|
@@ -157,6 +180,10 @@ Each example states its results in `// run: START -> RESULT` lines (a store is `
 | `assert_call.rc` | an `if` whose exit assertion can be false (`SAssert`), with a `call` in one arm |
 | `spill_call.rc` | thirty variables, more than fit in registers, across nested calls: the backend spills nine to its frame below the stack |
 | `rec_in_loop.rc` | a recursive call inside a loop: the loop, the call and the saved link in one procedure; a nested loop entry that stops with `SAssert` |
+| `scoped/popcount.rc` | `for`: a bit kernel, the population count by 32 rotations; a run that stops with `SFuel` and one whose slot is not zero (`SAssert`) |
+| `scoped/fir.rc` | `local` inside `for`: a four-tap FIR filter over the data memory, the index as address and weight |
+| `scoped/arx_hash.rc` | `for` in a called procedure and its inverse by `uncall` (Bennett's compute, copy, uncompute); `~` |
+| `scoped/nested_locals.rc` | nested `local`s and their inverse by `uncall`; a slot that is not zero on entry (`SAssert`) |
 | `linear_layer.rc` | a linear layer: only `^=`, constant `rotl=` and `<<` (the Serpent cipher's linear transformation), the exclusive-or swap, and a constant `^=` before a `rotl=` of the same word; the input of the linear-region pass (`crates/recant-opt`) |
 
 Three files of `examples/memory` are written to stop with `SParked`, and the park-flag check (Diagnostics) refuses each before a run: `park_cross.rc` with `R-CHG-003` (`wake-mode`), `park_stops.rc` with `R-CHG-001` (`parked-access`) and `R-CHG-008` (`end-parked`), and `parked_bounds.rc` with `R-CHG-005` (`join-flags`). Their run lines are checked through the libraries, not `recant run`: in Bend by `tests/bend.rs`, on the R-MIR interpreter (crates/recant-mir), by recant-backend's `tests/memory` (the emulator against the interpreter, both ways) and by the `lower` certificates (crates/recant-smt).
@@ -171,7 +198,7 @@ The owner did not decide these points. The choices below follow Janus and the sp
 2. **Declarations.** Janus-style bare names before the first procedure, with no keyword, no type and no initial value. The start store is the run's input.
 3. **The program.** The procedure named `main`; it is not in the procedure table and cannot be called. The other procedures are numbered in declaration order.
 4. **Separators.** `;` separates statements (as the core README writes `a; b`); a trailing `;` is a syntax error. Janus juxtaposes statements without a separator.
-5. **No optional parts.** `else` and the `loop` part are required (write `skip`); Janus lets a program leave them out. There is no auto-asserted `if` without `fi` (#3 §3.4) and no `for` loop.
+5. **No optional parts.** `else` and the `loop` part are required (write `skip`); Janus lets a program leave them out. There is no auto-asserted `if` without `fi` (#3 §3.4).
 6. **Precedence.** Rust-like: `&` binds tighter than `^`, `^` tighter than `|`, and all three tighter than `==` and `<`, which do not chain. C puts `==` above `&`.
 7. **Operator spellings.** `!` for core's logical not (Janus), `rotl=`/`rotr=` for the rotations (core README) rather than #3's `rotl(x, k)` intrinsic. `rotl` and `rotr` are not reserved words (so `rotl==` needs a space, see Lexical rules).
 8. **Shift amounts.** A number literal below 2^32 (core allows any `Nat`; every amount from 32 on gives 0).
@@ -179,6 +206,7 @@ The owner did not decide these points. The choices below follow Janus and the sp
 10. **Names.** ASCII identifiers. Variables and procedures have separate name spaces, so a variable and a procedure may share a name.
 11. **Swap lowering.** `x <=> y` lowers to core.bend's derived `swap(x, y)` (three exclusive-ors) and to the single PISA-T `SWAP`.
 12. **Grammar notation.** ISO 14977 EBNF with a PEG reading (ordered alternatives, greedy repetition), special sequences for control characters and one (`? keyword ?`) for the reserved words. The recognizer runs the generated tables; the reading rules EBNF cannot state are listed under Recognizer.
+13. **Derived forms.** `local x = e do b delocal x = d` (Janus `local`/`delocal`, with `do` as in `from`, and no `;` before `delocal`), `for i = lo to hi do b rof` (`rof` closes it as `fi` closes `if`; the bounds are numbers and inclusive; there is no step and no downward form, which `uncall` gives), and `~e`. Each local takes a slot of the store, so the store of a run line names it; a local `x` starts with `x ^= e`, so `local x = e` is Janus's `x := e` on a zero word.
 
 **Deferred** (not in the language yet):
 

@@ -7,9 +7,10 @@ use recant_syntax::{parse, parse_checked, print::print};
 use std::path::PathBuf;
 
 fn examples() -> Vec<(String, String)> {
-    // spec/lang/examples and its memory/ (#315)
+    // spec/lang/examples, its memory/ (#315) and its scoped/ (the derived
+    // forms local, for and ~)
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples");
-    let mut out: Vec<(String, String)> = [dir.clone(), dir.join("memory")]
+    let mut out: Vec<(String, String)> = [dir.clone(), dir.join("memory"), dir.join("scoped")]
         .iter()
         .flat_map(|d| std::fs::read_dir(d).expect("spec/lang/examples exists"))
         .map(|e| e.expect("directory entry").path())

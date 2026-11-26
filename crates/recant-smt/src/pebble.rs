@@ -1,5 +1,6 @@
 //! QF_BV forward-equivalence certificates for Pass 2 hybrid `recant`-vs-`burn`
-//! pebbling (issues #26, #1, #12).
+//! pebbling and break-even `park`/`wake` & `parkz`/`wakez` emission
+//! (issues #26, #1, #12).
 //!
 //! [`forward_equiv`] encodes two loop-free R-MIR modules (`orig` and `pebbled`,
 //! calls inlined in `main`) under an entry contract `zero` (one 32-bit mask per
@@ -14,10 +15,13 @@
 //! call-depth fuel):
 //! - `orig` and `pebbled` agree on whether the forward run finishes (`ok`);
 //! - whenever `orig` finishes without stopping, `pebbled` produces the exact
-//!   same final 32-bit word and park flag on every variable (and data memory,
-//!   when present), with `burn v` producing `(_ bv0 32)` matching `orig`'s
-//!   restored `0`;
-//! - whenever `orig` stops, `pebbled` stops with the same stop code.
+//!   same final 32-bit word and 2-bit park flag on every variable (and data
+//!   memory, when present), with `burn v` producing `(_ bv0 32)` matching
+//!   `orig`'s restored `0`, and `park`/`wake` & `parkz`/`wakez` preserving
+//!   words and leaving every variable live at `end`;
+//! - whenever `orig` stops, `pebbled` stops with the same stop code (`SAssert`,
+//!   `SParked`, `SNull`, `SMem`, `SHorizon`), catching any spurious `SNull`
+//!   from unsound `parkz` or `SParked` from parking a still-read variable.
 //!
 //! The first `(check-sat)` confirms `zero ∧ orig.ok` is `sat` (never vacuous);
 //! the second `(check-sat)` asserts the negated claim, whose `unsat` proves
@@ -171,7 +175,8 @@ mod tests {
     use super::*;
     use recant_mir::lower::lower;
     use recant_mir::wf;
-    use recant_opt::pebble::{PebbleCost, pebble};
+    use recant_opt::park_opt::ParkPrice;
+    use recant_opt::pebble::{PebbleCost, pebble, pebble_with_park};
 
     fn checked_src(src: &str) -> Module {
         lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
@@ -229,5 +234,37 @@ mod tests {
             forward_equiv(&cl, &cl, &[], "looped"),
             Err(EncodeError::Loop { .. })
         ));
+    }
+
+    #[test]
+    fn emits_pure_qf_bv_certificate_for_combined_burn_park_and_parkz() {
+        let orig = checked_src(
+            "x live_idle acc out
+             procedure p
+               acc += x * x;
+               acc += x + 1;
+               acc += x + 2;
+               acc += x + 3;
+               acc += x + 4
+             procedure main
+               call p;
+               out ^= acc + live_idle;
+               uncall p",
+        );
+        let zero = [0, 0, u32::MAX, u32::MAX];
+        let (peb, r) = pebble_with_park(
+            &orig,
+            &zero,
+            &PebbleCost::burn_ratio(3),
+            &ParkPrice::uniform(1, 2),
+        );
+        assert_eq!(r.burns, 1, "{r:?}");
+        assert!(r.peak_parks >= 1 && r.zero_parks >= 1, "{r:?}");
+        let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&peb).expect("wf"));
+        let cert = forward_equiv(&ca, &cb, &zero, "unit-burn-park").expect("cert");
+        assert_eq!(cert.claim, Claim::Pebble);
+        assert!(cert.query.starts_with("(set-logic QF_BV)\n"));
+        assert!(!cert.query.contains("QF_ABV"));
+        assert_eq!(cert.query.matches("(check-sat)\n").count(), 2);
     }
 }

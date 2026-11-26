@@ -36,7 +36,8 @@ This file is the crate's documentation (the crate root includes it).
 | `pipeline` | The passes of `--opt`, in order; modules that burn or park when the park-flag check passes |
 | `ancilla` | Clean-ancilla regions: a variable from a known 0 back to it through updates or pure `call`/`uncall` pairs |
 | `call_ancilla` | Pure in-place procedure summaries and clean-ancilla `call`/`uncall` pair analysis (#26, slice 2) |
-| `pebble` | Pass 2 (#26, opt-in): per ancilla (update chain or `call`/`uncall` pair), keep the uncompute or burn it, at the lower price, never worse than all-recant or all-burn |
+| `park_opt` | Break-even idle-register `park`/`wake` and `parkz`/`wakez` pass over `main` blocks and pure callees (#26, slice 3) |
+| `pebble` | Pass 2 (#26, opt-in): per ancilla (update chain or `call`/`uncall` pair), keep the uncompute or burn it, plus break-even parking (`pebble_with_park`), never worse than all-recant or all-burn |
 
 ## Regions
 

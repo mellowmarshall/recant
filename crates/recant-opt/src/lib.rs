@@ -9,6 +9,7 @@ pub mod extract;
 pub mod gf2;
 pub mod linear;
 pub mod onebit;
+pub mod park_opt;
 pub mod pass;
 pub mod pattern;
 pub mod pebble;

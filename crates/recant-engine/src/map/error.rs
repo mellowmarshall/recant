@@ -12,14 +12,24 @@ pub enum Unsupported {
     /// `park`, `wake`, `burn` or `unburn`: register park flags are static
     /// configuration, not instructions.
     Park,
+    /// A call or uncall inside an `if` arm: a guarded arm runs on every
+    /// iteration, and a callee's code is not guarded.
+    GuardedCall,
 }
 
 /// Why a program does not map.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MapError {
-    /// A procedure reached from `main` is not one block from `begin` to
-    /// `end` (an `if`, a loop, or more than one block).
+    /// A procedure reached from `main` is not straight-line code and
+    /// structured `if`s (a loop, or another block layout).
     Control {
+        /// The procedure.
+        proc: String,
+    },
+    /// An `if` whose join assertion is not its condition (on registers),
+    /// or one of whose arms writes a register its condition reads: the
+    /// mapper does not prove such an assertion, so it does not map it.
+    Assert {
         /// The procedure.
         proc: String,
     },
@@ -58,7 +68,12 @@ pub enum MapError {
 impl fmt::Display for MapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            MapError::Control { proc } => write!(f, "{proc}: not one straight-line block"),
+            MapError::Control { proc } => {
+                write!(f, "{proc}: not straight-line code and structured ifs")
+            }
+            MapError::Assert { proc } => {
+                write!(f, "{proc}: an if assertion not proved by its condition")
+            }
             MapError::Order { proc } => write!(f, "{proc}: a value not live or out of store order"),
             MapError::Unsupported(u) => write!(f, "unsupported: {u:?}"),
             MapError::Registers {

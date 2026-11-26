@@ -167,7 +167,15 @@ fn find_loop(bs: &[Block], hi: usize) -> Option<LoopShape> {
         .collect();
     for (i, b) in bs.iter().enumerate() {
         let last = b.body.last()?;
-        for tgt in br_targets(&last.ins) {
+        let tgts = br_targets(&last.ins);
+        if tgts.is_empty()
+            && last.ins != "unreachable"
+            && last.ins != "ret void"
+            && !last.ins.starts_with("ret ")
+        {
+            return None;
+        }
+        for tgt in tgts {
             let &j = index.get(tgt)?;
             succs[i].push(j);
             preds[j].push(i);
@@ -222,6 +230,7 @@ fn find_loop(bs: &[Block], hi: usize) -> Option<LoopShape> {
         if ei == xi || bs[ei].body.last().map(|l| l.ins.as_str()) != Some(want_br.as_str()) {
             continue;
         }
+        let all_br = in_loop.iter().all(|&b| !succs[b].is_empty());
         let single_entry = in_loop
             .iter()
             .all(|&b| b == hi || preds[b].iter().all(|p| in_loop.contains(p)));
@@ -230,7 +239,7 @@ fn find_loop(bs: &[Block], hi: usize) -> Option<LoopShape> {
                 .iter()
                 .all(|&s| in_loop.contains(&s) || (b == ti && s == xi))
         });
-        if single_entry && single_exit {
+        if all_br && single_entry && single_exit {
             return Some((in_loop, ei, ti, xi, cond, back));
         }
     }

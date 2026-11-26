@@ -87,6 +87,15 @@ fn verify_loop(
     assert_eq!(run.engine.state(), &run.initial, "{name}: backward state");
     let k = run.engine.counters();
     assert_eq!(k.backward, k.forward, "{name}: backward activity");
+    let ran_act = Activity {
+        latch_word_cycles: 0,
+        ..k.forward.clone()
+    };
+    assert_eq!(
+        ran_act,
+        Activity::of_schedule(&m.plan.config),
+        "{name}: schedule activity"
+    );
     let fwd = k.forward.clone();
     (m, fwd, out)
 }
@@ -156,11 +165,14 @@ fn popcount_example_maps_on_one_pe_and_cluster() {
     assert_eq!(m1.sent, vec![0, 1], "for-index slot stays in PE");
     assert_eq!(m1.iteration.len(), 14);
     assert_eq!(m1.plan.config.cycles(), 656);
-    assert_eq!(m1.plan.config.segments.len(), 12);
+    assert_eq!(m1.plan.config.segments.len(), 3);
+    assert_eq!(m1.plan.config.repeat, 4);
     // On K=2, site 0 holds (x, c) and site 1 holds index i: zero inter-PE traffic.
     assert_eq!(m2.regs, vec![(2, 1, 1), (1, 2, 0)]);
     assert_eq!(m2.iteration.len(), 12);
     assert_eq!(m2.plan.config.cycles(), 528);
+    assert_eq!(m2.plan.config.segments.len(), 3);
+    assert_eq!(m2.plan.config.repeat, 4);
     assert_eq!(a2.link_words, 0);
     // Passing the `for` index in `recv` cannot prove entry `i == 0`: refused.
     assert_eq!(
@@ -198,10 +210,13 @@ fn arx_hash_example_with_uncall_maps_on_one_pe_and_cluster() {
     assert_eq!(m1.sent, vec![0, 1, 2], "loop index r stays in PE");
     assert_eq!(m1.iteration.len(), 84);
     assert_eq!(m1.plan.config.cycles(), 936);
-    assert_eq!(m1.plan.config.segments.len(), 15);
+    assert_eq!(m1.plan.config.segments.len(), 5);
+    assert_eq!(m1.plan.config.repeat, 3);
     assert_eq!(m2.regs, vec![(2, 2, 3), (2, 2, 1)]);
     assert_eq!(m2.iteration.len(), 94);
     assert_eq!(m2.plan.config.cycles(), 1056);
+    assert_eq!(m2.plan.config.segments.len(), 5);
+    assert_eq!(m2.plan.config.repeat, 3);
     assert_eq!(a2.link_words, 204);
     assert_eq!(
         map(&c, &[0, 1, 2, 3], &[vec![vec![1, 2, 0, 5]]]).unwrap_err(),
@@ -229,8 +244,13 @@ fn nested_locals_example_maps_on_one_pe_and_cluster() {
     assert_eq!(m1.sent, vec![0, 1, 2, 3], "local slots t and u stay in PE");
     assert_eq!(m1.iteration.len(), 62);
     assert_eq!(m1.plan.config.cycles(), 124);
+    assert_eq!(m1.plan.config.segments.len(), 1);
+    assert_eq!(m1.plan.config.repeat, 1);
     assert_eq!(m2.regs, vec![(3, 0, 2), (3, 0, 2)]);
     assert_eq!(m2.iteration.len(), 103);
+    assert_eq!(m2.plan.config.cycles(), 206);
+    assert_eq!(m2.plan.config.segments.len(), 1);
+    assert_eq!(m2.plan.config.repeat, 1);
     assert_eq!(a2.link_words, 104);
 }
 
@@ -251,10 +271,13 @@ fn lifted_suite_crc32c_word_maps_on_one_pe_and_cluster() {
     assert_eq!(m1.sent, vec![0, 1, 2, 4, 7]);
     assert_eq!(m1.iteration.len(), 24);
     assert_eq!(m1.plan.config.cycles(), 816);
-    assert_eq!(m1.plan.config.segments.len(), 9);
+    assert_eq!(m1.plan.config.segments.len(), 3);
+    assert_eq!(m1.plan.config.repeat, 3);
     assert_eq!(m2.regs, vec![(4, 0, 1), (4, 3, 1)]);
     assert_eq!(m2.iteration.len(), 32);
     assert_eq!(m2.plan.config.cycles(), 840);
+    assert_eq!(m2.plan.config.segments.len(), 3);
+    assert_eq!(m2.plan.config.repeat, 3);
     assert_eq!(a2.link_words, 36);
 }
 
@@ -274,10 +297,13 @@ fn lifted_clang_rv32im_crc32_byte_maps_on_one_pe_and_cluster() {
     assert_eq!(m1.sent, vec![0, 1, 2, 5, 7]);
     assert_eq!(m1.iteration.len(), 24);
     assert_eq!(m1.plan.config.cycles(), 240);
-    assert_eq!(m1.plan.config.segments.len(), 9);
+    assert_eq!(m1.plan.config.segments.len(), 3);
+    assert_eq!(m1.plan.config.repeat, 3);
     assert_eq!(m2.regs, vec![(4, 1, 1), (4, 3, 1)]);
     assert_eq!(m2.iteration.len(), 32);
     assert_eq!(m2.plan.config.cycles(), 264);
+    assert_eq!(m2.plan.config.segments.len(), 3);
+    assert_eq!(m2.plan.config.repeat, 3);
     assert_eq!(a2.link_words, 36);
     // Standard CRC-32 check value for "123456789".
     let mut crc = 0xffff_ffff;
@@ -330,6 +356,8 @@ fn lifted_chacha20_rounds_maps_cleanly() {
     assert_eq!(m.sent.len(), 32);
     assert_eq!(m.iteration.len(), 449);
     assert_eq!(m.plan.config.cycles(), 4426);
+    assert_eq!(m.plan.config.segments.len(), 5);
+    assert_eq!(m.plan.config.repeat, 2);
     assert_eq!(act.link_words, 328);
 }
 

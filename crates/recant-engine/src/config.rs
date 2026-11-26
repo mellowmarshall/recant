@@ -1,5 +1,6 @@
 //! The array topology and the static configuration: per-PE operation
-//! slots grouped into repeated segments, the initial register values and
+//! slots grouped into repeated segments (and an optional outer repeat
+//! over the whole segment sequence), the initial register values and
 //! the initial link tokens (spec/engine/README.md, "Static configuration").
 
 use crate::op::{Dir, NREGS, Op, Reg};
@@ -104,6 +105,8 @@ pub struct Segment {
 pub struct Config {
     /// The array shape.
     pub topo: Topology,
+    /// How many times the whole segment sequence runs (at least 1).
+    pub repeat: u32,
     /// The program, in order.
     pub segments: Vec<Segment>,
     /// Initial values of live registers: (PE, register, value).
@@ -123,6 +126,7 @@ impl Config {
     pub fn new(topo: Topology) -> Config {
         Config {
             topo,
+            repeat: 1,
             segments: Vec::new(),
             live: Vec::new(),
             consts: Vec::new(),
@@ -130,21 +134,36 @@ impl Config {
         }
     }
 
-    /// Cycles of one full run: Σ repeat · slots.
+    /// Cycles of one pass through `self.segments`: Σ segment repeat · slots.
+    fn pass_cycles(&self) -> u64 {
+        self.segments.iter().fold(0u64, |acc, s| {
+            acc.saturating_add(u64::from(s.repeat).saturating_mul(s.slots.len() as u64))
+        })
+    }
+
+    /// Cycles of one full run: `repeat` · Σ segment repeat · slots.
     pub fn cycles(&self) -> u64 {
-        self.segments
-            .iter()
-            .map(|s| u64::from(s.repeat) * s.slots.len() as u64)
-            .sum()
+        u64::from(self.repeat).saturating_mul(self.pass_cycles())
     }
 
     /// The slot that runs in cycle `cycle` (counted from the start), or
     /// `None` past the end.
     pub fn slot_at(&self, cycle: u64) -> Option<&[Op]> {
-        let mut left = cycle;
+        if self.repeat == 0 {
+            return None;
+        }
+        let mut left = if self.repeat == 1 {
+            cycle
+        } else {
+            let pass = self.pass_cycles();
+            if pass == 0 || cycle >= u64::from(self.repeat).saturating_mul(pass) {
+                return None;
+            }
+            cycle % pass
+        };
         for s in &self.segments {
             let len = s.slots.len() as u64;
-            let span = u64::from(s.repeat) * len;
+            let span = u64::from(s.repeat).saturating_mul(len);
             if left < span {
                 return Some(&s.slots[(left % len) as usize]);
             }
@@ -187,6 +206,9 @@ impl Config {
         if n == 0 {
             return err("empty array".into());
         }
+        if self.repeat == 0 {
+            return err("repeat count is zero".into());
+        }
         let mut seen = std::collections::BTreeSet::new();
         for &(pe, r, _) in self.live.iter().chain(&self.consts) {
             if pe >= n || r == Reg::ZERO || !seen.insert((pe, r)) {
@@ -198,10 +220,15 @@ impl Config {
         }
         let consts: std::collections::BTreeSet<_> =
             self.consts.iter().map(|&(p, r, _)| (p, r)).collect();
+        let mut pass = 0u64;
         for (si, seg) in self.segments.iter().enumerate() {
             if seg.slots.is_empty() || seg.repeat == 0 {
                 return err(format!("segment {si} is empty"));
             }
+            pass = u64::from(seg.repeat)
+                .checked_mul(seg.slots.len() as u64)
+                .and_then(|span| pass.checked_add(span))
+                .ok_or_else(|| ConfigError("cycle count overflow".into()))?;
             for (i, slot) in seg.slots.iter().enumerate() {
                 if slot.len() != n {
                     return err(format!(
@@ -217,6 +244,9 @@ impl Config {
                     }
                 }
             }
+        }
+        if pass.checked_mul(u64::from(self.repeat)).is_none() {
+            return err("cycle count overflow".into());
         }
         let mut latches = std::collections::BTreeSet::new();
         for &(pe, dir, _) in &self.tokens {

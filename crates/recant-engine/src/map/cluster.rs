@@ -42,7 +42,7 @@ use crate::op::{Op, Reg};
 use recant_mir::ir::{Dir, Expr, UpdateOp, Value};
 use std::collections::HashMap;
 
-/// One repeated chunk of events (one `Config` segment per record).
+/// One repeated chunk of events (one `Config` segment).
 #[derive(Clone, Debug)]
 pub(super) struct Chunk {
     /// How many times `evs` runs (`>= 1`).

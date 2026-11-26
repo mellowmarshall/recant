@@ -10,7 +10,8 @@ use recant_engine::array::{Array, FaultKind};
 use recant_engine::cases::Lcg;
 use recant_engine::config::{Config, SegmentBuilder, Topology};
 use recant_engine::controller::{self, Engine};
-use recant_engine::image::{decode, encode, from_image, to_image};
+use recant_engine::counters::Activity;
+use recant_engine::image::{MAGIC, MAGIC_V2, decode, encode, from_image, to_image};
 use recant_engine::kernels::crc32;
 use recant_engine::op::{Dir, Op, Reg};
 use recant_engine::timing::{HOP_TICKS, TICKS_PER_CYCLE, latency, tick};
@@ -189,16 +190,52 @@ fn static_checks() {
     let mut cfg = config(&[]);
     cfg.tokens.push((0, Dir::N, 0));
     assert!(Array::new(cfg).is_err(), "token toward a port");
+    let mut cfg = config(&[(0, 0, Op::Nop)]);
+    cfg.repeat = 0;
+    assert!(Array::new(cfg).is_err(), "zero outer repeat");
+    let mut seg = SegmentBuilder::new(T.pes());
+    seg.pad_to(2);
+    let mut cfg = Config::new(T);
+    cfg.repeat = u32::MAX;
+    cfg.segments.push(seg.finish(u32::MAX));
+    assert!(Array::new(cfg).is_err(), "cycle count overflow");
 }
 
 #[test]
 fn images_round_trip_and_words_are_canonical() {
     let plan = crc32::plan(&[b"xy"]).expect("maps");
     let image = to_image(&plan.config);
+    assert_eq!(image[0], MAGIC, "repeat == 1 uses format 1");
     assert_eq!(from_image(&image).expect("decodes"), plan.config);
     let mut bad = image.clone();
     bad.push(0);
     assert!(from_image(&bad).is_err(), "trailing word");
+    // Format 2: outer repeat > 1 round-trips and drives slot_at/of_schedule
+    let mut s0 = SegmentBuilder::new(T.pes());
+    s0.place(0, 0, Op::Neg { d: r(1) });
+    let mut s1 = SegmentBuilder::new(T.pes());
+    s1.place(0, 0, Op::Xor { d: r(2), s: r(1) });
+    let mut rep = Config::new(T);
+    rep.repeat = 5;
+    rep.segments = vec![s0.finish(1), s1.finish(2)];
+    let img2 = to_image(&rep);
+    assert_eq!(img2[0], MAGIC_V2, "repeat > 1 uses format 2");
+    assert_eq!(from_image(&img2).expect("decodes v2"), rep);
+    assert!(from_image(&img2[..2]).is_err(), "truncated v2");
+    let mut bad_rep = img2.clone();
+    bad_rep[2] = 0;
+    assert!(from_image(&bad_rep).is_err(), "zero outer repeat in v2");
+    assert_eq!(rep.cycles(), 15);
+    assert_eq!(rep.slot_at(0), rep.slot_at(3));
+    assert_eq!(rep.slot_at(2), rep.slot_at(14));
+    assert_eq!(rep.slot_at(15), None);
+    let mut a = Array::new(rep.clone()).expect("valid");
+    while a.step().expect("steps") {}
+    assert_eq!(a.counters().cycles, 15);
+    assert_eq!(a.counters().forward, Activity::of_schedule(&rep));
+    while a.step_back().expect("steps back") {}
+    assert_eq!(a.state().cycle, 0);
+    assert_eq!(a.counters().backward, a.counters().forward);
     assert_eq!(decode(1 << 26 | 1), None, "reserved bits set");
     assert_eq!(decode(63 << 26), None, "unknown opcode");
     assert_eq!(decode(0), Some(Op::Nop));

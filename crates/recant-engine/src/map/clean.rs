@@ -14,8 +14,13 @@
 //! on the same condition whose arms each mirror its own in reverse order
 //! (the walk maps an `if` only when no arm writes a register its
 //! condition reads, so the mirrored `if` takes the same arm and undoes
-//! it). A call is [`Step::Opaque`]: it never mirrors and, in the middle,
-//! writes every register (the proof fails closed).
+//! it). A counted loop (slice 7) is one [`Step::Loop`]: it touches and
+//! writes what its body touches and writes (plus its return part when
+//! `n > 1`), and mirrors a loop with the same trip count `n` whose body
+//! and (when `n > 1`) return part each mirror in reverse order
+//! (`(b r)^{n-1} b` inverts to `(b^{-1} r^{-1})^{n-1} b^{-1}`). A call is
+//! [`Step::Opaque`]: it never mirrors and, in the middle, writes every
+//! register (the proof fails closed).
 //!
 //! A step names a cell, not a register (slice 5): on one PE cell `n` is
 //! register `r(n)` (store variable `n - 1`, or `r0` for 0); on a cluster

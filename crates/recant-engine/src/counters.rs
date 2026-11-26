@@ -113,23 +113,33 @@ impl Activity {
     /// schedule, without `latch_word_cycles` (which needs the state).
     pub fn of_schedule(cfg: &Config) -> Activity {
         let mut a = Activity::new(cfg.topo.pes());
+        if cfg.repeat == 0 {
+            return a;
+        }
+        let outer = u64::from(cfg.repeat);
         for seg in &cfg.segments {
+            if seg.repeat == 0 {
+                continue;
+            }
             let mut once = Activity::new(cfg.topo.pes());
             for slot in &seg.slots {
                 for (pe, &op) in slot.iter().enumerate() {
                     once.count(&cfg.topo, pe, op);
                 }
             }
-            let r = u64::from(seg.repeat);
+            let r = outer * u64::from(seg.repeat);
             for (c, n) in once.classes {
-                *a.classes.entry(c).or_default() += n * r;
+                let entry = a.classes.entry(c).or_default();
+                *entry = entry.saturating_add(n.saturating_mul(r));
             }
             for (b, n) in a.busy.iter_mut().zip(once.busy) {
-                *b += n * r;
+                *b = b.saturating_add(n.saturating_mul(r));
             }
-            a.link_words += once.link_words * r;
-            a.port_in += once.port_in * r;
-            a.port_out += once.port_out * r;
+            a.link_words = a
+                .link_words
+                .saturating_add(once.link_words.saturating_mul(r));
+            a.port_in = a.port_in.saturating_add(once.port_in.saturating_mul(r));
+            a.port_out = a.port_out.saturating_add(once.port_out.saturating_mul(r));
         }
         a
     }

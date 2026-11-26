@@ -1,6 +1,6 @@
-//! Multi-PE cluster mapping (slices 5 and 6): one program (straight-line
-//! code, structured `if`s and calls) on a chain of `K` edge PEs, for a
-//! program whose registers do not fit one.
+//! Multi-PE cluster mapping (slices 5 to 7): one program (straight-line
+//! code, structured `if`s, calls and counted loops) on a chain of `K` edge
+//! PEs, for a program whose registers do not fit one.
 //!
 //! The 12 edge PEs of [`Topology::DEFAULT`] form a perimeter ring
 //! ([`RING`]); lane `l` is the consecutive slice `RING[l·K .. (l+1)·K]`,
@@ -22,7 +22,7 @@ use super::cluster;
 use super::error::MapError;
 use super::mesh::{self, Ev, Links};
 use super::walk;
-use super::{Lane, Mapped, Site, sent_vars};
+use super::{Lane, Mapped, Site, install_segments, sent_vars};
 use crate::config::{Config, SegmentBuilder, Topology};
 use crate::kernels::Plan;
 use crate::op::{Dir, Op, Reg};
@@ -178,15 +178,7 @@ pub(super) fn cluster(
         }
         rec_segs.push(seg.finish(chunk.repeat));
     }
-    let repeat = u32::try_from(records).expect("checked by the caller");
-    if rec_segs.len() == 1 && rec_segs[0].repeat == 1 {
-        rec_segs[0].repeat = repeat;
-        config.segments = rec_segs;
-    } else {
-        for _ in 0..records {
-            config.segments.extend(rec_segs.iter().cloned());
-        }
-    }
+    install_segments(&mut config, rec_segs, records);
     let regs: Vec<(usize, usize, usize)> = (0..k)
         .map(|s| {
             let r = &body.regs[s];

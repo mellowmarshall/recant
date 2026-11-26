@@ -46,7 +46,7 @@ mod walk;
 
 pub use error::{MapError, Unsupported};
 
-use crate::config::{Config, SegmentBuilder, Topology};
+use crate::config::{Config, Segment, SegmentBuilder, Topology};
 use crate::kernels::{Plan, Run};
 use crate::op::{Dir, NREGS, Op, Reg};
 use crate::sched::pad;
@@ -95,15 +95,18 @@ pub struct Mapped {
     pub plan: Plan,
     /// The lanes (one PE each: in PE order; clusters: along the ring).
     pub lanes: Vec<Lane>,
-    /// One padded iteration of lane 0's site 0 (the other lanes differ
-    /// only in their port and link directions).
+    /// The unique closed chunks of one record on lane 0's site 0, joined
+    /// in order (the other lanes differ only in their port and link
+    /// directions). For loop-free programs this is one padded iteration;
+    /// for counted loops each repeated loop chunk appears once.
     pub iteration: Vec<Op>,
     /// Store variables (the whole store, sent or not).
     pub vars: usize,
     /// The variables each iteration sends, in store order: every received
     /// one and every one not proved to end at 0.
     pub sent: Vec<usize>,
-    /// Records per lane (the segment's `repeat`).
+    /// Records per lane (`config.segments[0].repeat` for a single unrepeated
+    /// segment, else `config.repeat`).
     pub records: usize,
     /// Constant registers (on a cluster: the most of one site).
     pub consts: usize,
@@ -256,12 +259,31 @@ fn sent_vars(recv: &[usize], body: &walk::Body, vars: usize) -> Vec<usize> {
     sent(recv, &kept, vars)
 }
 
+/// Install one record's segments into `config` for `records` records: a
+/// single unrepeated segment folds `records` into its own `repeat`
+/// (keeping loop-free configs identical to format 1); a multi-segment or
+/// loop-repeated record stores `rec_segs` once and sets `config.repeat` to
+/// `records`.
+pub(super) fn install_segments(config: &mut Config, mut rec_segs: Vec<Segment>, records: usize) {
+    let repeat = u32::try_from(records).expect("checked shape");
+    if rec_segs.is_empty() {
+        config.segments = rec_segs;
+        return;
+    }
+    if rec_segs.len() == 1 && rec_segs[0].repeat == 1 {
+        rec_segs[0].repeat = repeat;
+        config.segments = rec_segs;
+    } else {
+        config.repeat = repeat;
+        config.segments = rec_segs;
+    }
+}
+
 /// The one-PE mapping (slices 1 to 4 and 7; the shape is checked).
 fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped, MapError> {
     let topo = Topology::DEFAULT;
     let vars = c.module().vars.len();
     let records = lanes[0].len();
-    let repeat = u32::try_from(records).expect("checked shape");
     let body = walk::body(c, recv, &spread::homes(vars, 1), 1)?;
     let regs = &body.regs[0];
     let sent = sent_vars(recv, &body, vars);
@@ -328,14 +350,7 @@ fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped
         }
         rec_segs.push(seg.finish(chunk.repeat));
     }
-    if rec_segs.len() == 1 && rec_segs[0].repeat == 1 {
-        rec_segs[0].repeat = repeat;
-        config.segments = rec_segs;
-    } else {
-        for _ in 0..records {
-            config.segments.extend(rec_segs.iter().cloned());
-        }
-    }
+    install_segments(&mut config, rec_segs, records);
     let inputs = lanes_used
         .iter()
         .zip(lanes)

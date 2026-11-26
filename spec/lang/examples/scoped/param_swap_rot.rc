@@ -1,0 +1,38 @@
+// Nested parameterized reversible helpers with scoped derived forms
+// (local/delocal, counted for, and ~): rot_step(u, v) runs one reversible
+// mix step using a local ancilla and swaps u and v; pair_mix(u, v) runs
+// four rounds via a counted for loop calling rot_step(u, v). main applies
+// pair_mix to (x0, x1), calls and uncalls rot_step on (y0, w) where w is
+// an in-scope local slot, then calls and uncalls pair_mix on (y0, y1)
+// while copying into tag. The slots t, r, w follow tag in the store; a
+// non-zero slot on entry stops with SAssert.
+//
+// run: [1, 2, 3, 4, 0, 0, 0, 0] -> [3225418759, 122819, 3, 4, 115590, 0, 0, 0]
+// run: [10, 20, 30, 40, 0, 0, 0, 0] -> [3225410193, 53437, 30, 40, 243203, 0, 0, 0]
+// run: [1, 2, 3, 4, 0, 0, 0, 0] -> stop SFuel with fuel 3
+// run: [1, 2, 3, 4, 0, 7, 0, 0] -> stop SAssert
+
+x0 x1 y0 y1 tag
+
+procedure rot_step(u, v)
+  local t = (v << 3) ^ (v >> 5) do
+    u += ~t
+  delocal t = (v << 3) ^ (v >> 5);
+  u <=> v
+
+procedure pair_mix(u, v)
+  for r = 0 to 3 do
+    call rot_step(u, v);
+    u += r
+  rof
+
+procedure main
+  call pair_mix(x0, x1);
+  local w = y0 ^ y1 do
+    call rot_step(y0, w);
+    tag ^= y0;
+    uncall rot_step(y0, w)
+  delocal w = y0 ^ y1;
+  call pair_mix(y0, y1);
+  tag ^= y1;
+  uncall pair_mix(y0, y1)

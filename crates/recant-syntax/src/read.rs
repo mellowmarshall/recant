@@ -8,13 +8,13 @@
 //! associativity.
 
 use crate::ast::{
-    BinOp, Expr, ExprKind, MemOp, Name, Procedure, Program, ShiftOp, Spelled, Stmt, StmtKind,
-    UpdateOp,
+    BinOp, Expr, ExprKind, MemOp, Name, Program, ShiftOp, Spelled, Stmt, StmtKind, UpdateOp,
 };
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::lexer::{Kind, Token};
+use crate::params::{self, Arg, RawProc, RawStmt};
 use crate::scoped::{self, Locals};
 use crate::span::Span;
 use std::cell::RefCell;
@@ -124,18 +124,29 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The program of `n`, or every diagnostic of its reading.
-    pub(crate) fn program(&self, n: &Cst) -> Result<Program, Vec<Diagnostic>> {
-        let mut p = self.unscoped(n).map_err(|d| vec![d])?;
-        let (slots, errors) = self.locals.take().finish();
-        if !errors.is_empty() {
-            return Err(errors);
-        }
-        p.vars.extend(slots);
-        Ok(p)
+    /// A variable passed as a `call` or `uncall` argument.
+    fn arg(&self, n: &Cst) -> Result<Arg, Diagnostic> {
+        Ok(self.locals.borrow_mut().arg(self.name(n)?))
     }
 
-    fn unscoped(&self, n: &Cst) -> Result<Program, Diagnostic> {
+    /// The program of `n`, or every diagnostic of its reading.
+    pub(crate) fn program(&self, n: &Cst) -> Result<Program, Vec<Diagnostic>> {
+        let (mut vars, raw_procs, span) = self.unscoped(n).map_err(|d| vec![d])?;
+        let (slots, mut errors) = self.locals.take().finish();
+        let expanded = params::expand(&vars, &slots, raw_procs, &mut errors);
+        if !errors.is_empty() {
+            errors.sort_by_key(|d| d.span.start);
+            return Err(errors);
+        }
+        vars.extend(slots);
+        Ok(Program {
+            vars,
+            procs: expanded.unwrap_or_default(),
+            span,
+        })
+    }
+
+    fn unscoped(&self, n: &Cst) -> Result<(Vec<Name>, Vec<RawProc>, Span), Diagnostic> {
         let vars: Vec<Name> = kids(n, Rule::VariableDeclaration)
             .into_iter()
             .map(|v| self.name(v))
@@ -144,27 +155,43 @@ impl<'a> Reader<'a> {
         let procs = kids(n, Rule::Procedure)
             .into_iter()
             .map(|p| {
+                let param_lists = kids(p, Rule::ParameterList);
+                let (params, params_span) = match &param_lists[..] {
+                    [] => (Vec::new(), None),
+                    [pl] => (
+                        kids(pl, Rule::Identifier)
+                            .into_iter()
+                            .map(|id| self.name(id))
+                            .collect::<Result<Vec<_>, _>>()?,
+                        Some(self.span(pl)),
+                    ),
+                    _ => return Err(self.odd(p)),
+                };
                 match (
                     &kids(p, Rule::Identifier)[..],
                     &kids(p, Rule::Statements)[..],
                 ) {
-                    ([name], [body]) => Ok(Procedure {
-                        name: self.name(name)?,
-                        body: self.stmts(body)?,
-                        span: self.span(p),
-                    }),
+                    ([name], [body]) => {
+                        let name = self.name(name)?;
+                        self.locals.borrow_mut().open_params(&params);
+                        let body = self.stmts(body)?;
+                        self.locals.borrow_mut().close_params();
+                        Ok(RawProc {
+                            name,
+                            params,
+                            params_span,
+                            body,
+                            span: self.span(p),
+                        })
+                    }
                     _ => Err(self.odd(p)),
                 }
             })
             .collect::<Result<_, _>>()?;
-        Ok(Program {
-            vars,
-            procs,
-            span: self.span(n),
-        })
+        Ok((vars, procs, self.span(n)))
     }
 
-    fn stmts(&self, n: &Cst) -> Result<Vec<Stmt>, Diagnostic> {
+    fn stmts(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let mut out = Vec::new();
         for s in kids(n, Rule::Statement) {
             out.extend(self.stmt(s)?);
@@ -174,7 +201,7 @@ impl<'a> Reader<'a> {
 
     /// A derived form ([`crate::scoped`]) as its core statements, or
     /// `None` for a core form.
-    fn derived(&self, s: &Cst, span: Span) -> Result<Option<Vec<Stmt>>, Diagnostic> {
+    fn derived(&self, s: &Cst, span: Span) -> Result<Option<Vec<RawStmt>>, Diagnostic> {
         let exprs = kids(s, Rule::Expression);
         let bodies = kids(s, Rule::Statements);
         let names = kids(s, Rule::Identifier);
@@ -206,30 +233,40 @@ impl<'a> Reader<'a> {
         }))
     }
 
-    fn stmt(&self, n: &Cst) -> Result<Vec<Stmt>, Diagnostic> {
+    fn stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let [s] = n.kids.as_slice() else {
             return Err(self.odd(n));
         };
-        if let Some(out) = self.derived(s, self.span(n))? {
+        let span = self.span(n);
+        if let Some(out) = self.derived(s, span)? {
             return Ok(out);
         }
         let exprs = kids(s, Rule::Expression);
         let bodies = kids(s, Rule::Statements);
         let names = kids(s, Rule::Identifier);
-        let kind = match (s.rule, &exprs[..], &bodies[..], &names[..]) {
-            (Rule::SkipStatement, [], [], []) => StmtKind::Skip,
+        let raw = match (s.rule, &exprs[..], &bodies[..], &names[..]) {
+            (Rule::SkipStatement, [], [], []) => RawStmt::Core(Stmt {
+                kind: StmtKind::Skip,
+                span,
+            }),
             (Rule::Update, [e], [], [x]) => {
                 let op = kids(s, Rule::UpdateOperator)
                     .first()
                     .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
-                StmtKind::Update {
-                    op,
-                    x: self.write(x)?,
-                    e: self.expr(e)?,
-                }
+                RawStmt::Core(Stmt {
+                    kind: StmtKind::Update {
+                        op,
+                        x: self.write(x)?,
+                        e: self.expr(e)?,
+                    },
+                    span,
+                })
             }
-            (Rule::Swap, [], [], [x, y]) => StmtKind::Swap(self.write(x)?, self.write(y)?),
+            (Rule::Swap, [], [], [x, y]) => RawStmt::Core(Stmt {
+                kind: StmtKind::Swap(self.write(x)?, self.write(y)?),
+                span,
+            }),
             (Rule::MemoryExchange | Rule::MemoryXor, [], [], [x]) => {
                 let word = kids(s, Rule::MemoryWord);
                 let [w] = word.as_slice() else {
@@ -238,14 +275,17 @@ impl<'a> Reader<'a> {
                 let [e] = kids(w, Rule::Expression)[..] else {
                     return Err(self.odd(w));
                 };
-                StmtKind::Mem {
-                    op: match s.rule {
-                        Rule::MemoryExchange => MemOp::Exch,
-                        _ => MemOp::Xor,
+                RawStmt::Core(Stmt {
+                    kind: StmtKind::Mem {
+                        op: match s.rule {
+                            Rule::MemoryExchange => MemOp::Exch,
+                            _ => MemOp::Xor,
+                        },
+                        x: self.write(x)?,
+                        e: self.expr(e)?,
                     },
-                    x: self.write(x)?,
-                    e: self.expr(e)?,
-                }
+                    span,
+                })
             }
             (Rule::ParkStatement | Rule::WakeStatement, [], [], [x]) => {
                 let z = [Rule::ParkOperator, Rule::WakeOperator]
@@ -253,32 +293,50 @@ impl<'a> Reader<'a> {
                     .flat_map(|r| kids(s, *r))
                     .any(|o| matches!(leaf(o).rule, Rule::ParkZero | Rule::WakeZero));
                 let x = self.write(x)?;
-                match s.rule {
+                let kind = match s.rule {
                     Rule::ParkStatement => StmtKind::Park { z, x },
                     _ => StmtKind::Wake { z, x },
-                }
+                };
+                RawStmt::Core(Stmt { kind, span })
             }
-            (Rule::BurnStatement, [], [], [x]) => StmtKind::Burn(self.write(x)?),
-            (Rule::IfStatement, [c, d], [t, f], []) => StmtKind::If {
+            (Rule::BurnStatement, [], [], [x]) => RawStmt::Core(Stmt {
+                kind: StmtKind::Burn(self.write(x)?),
+                span,
+            }),
+            (Rule::IfStatement, [c, d], [t, f], []) => RawStmt::If {
                 c: self.expr(c)?,
                 t: self.stmts(t)?,
                 f: self.stmts(f)?,
                 d: self.expr(d)?,
+                span,
             },
-            (Rule::CallStatement, [], [], [p]) => StmtKind::Call(self.name(p)?),
-            (Rule::UncallStatement, [], [], [p]) => StmtKind::Uncall(self.name(p)?),
-            (Rule::LoopStatement, [a, c], [b, r], []) => StmtKind::Loop {
+            (Rule::CallStatement | Rule::UncallStatement, [], [], [p]) => {
+                let arg_lists = kids(s, Rule::ArgumentList);
+                let args = match &arg_lists[..] {
+                    [] => Vec::new(),
+                    [al] => kids(al, Rule::Identifier)
+                        .into_iter()
+                        .map(|id| self.arg(id))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    _ => return Err(self.odd(s)),
+                };
+                RawStmt::Call {
+                    uncall: s.rule == Rule::UncallStatement,
+                    proc: self.name(p)?,
+                    args,
+                    span,
+                }
+            }
+            (Rule::LoopStatement, [a, c], [b, r], []) => RawStmt::Loop {
                 a: self.expr(a)?,
                 b: self.stmts(b)?,
                 r: self.stmts(r)?,
                 c: self.expr(c)?,
+                span,
             },
             _ => return Err(self.odd(s)),
         };
-        Ok(vec![Stmt {
-            kind,
-            span: self.span(n),
-        }])
+        Ok(vec![raw])
     }
 
     /// An expression production: a number, an identifier, or operands and

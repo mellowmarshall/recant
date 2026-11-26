@@ -29,8 +29,8 @@ fn refuses(from: &str, to: &str, says: &str) {
 #[test]
 fn an_inline_symbol_needs_a_name() {
     refuses(
-        "procedure = \"procedure\", identifier, statements ;",
-        "procedure = \"procedure\", identifier, \":\", statements ;",
+        "procedure = \"procedure\", identifier, [ parameter list ], statements ;",
+        "procedure = \"procedure\", identifier, [ parameter list ], \":\", statements ;",
         "the terminal \":\" needs a production of its own",
     );
 }
@@ -38,8 +38,8 @@ fn an_inline_symbol_needs_a_name() {
 #[test]
 fn an_undefined_name_is_refused() {
     refuses(
-        "call statement = \"call\", identifier ;",
-        "call statement = \"call\", procedure name ;",
+        "call statement = \"call\", identifier, [ argument list ] ;",
+        "call statement = \"call\", procedure name, [ argument list ] ;",
         "procedure name is not defined",
     );
 }

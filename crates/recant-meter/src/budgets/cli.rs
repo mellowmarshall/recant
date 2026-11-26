@@ -10,8 +10,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             // 27_000 before #835 added 4 scoped examples (27_714 spent × 1.25)
             (Parse, 35_000),
-            // 1_920 before #835 added 4 scoped examples (3_074 spent × 1.25)
-            (Compile, 3_900),
+            // 3_900 before Wave 2 added 2 parameterized scoped examples (5_180 spent × 1.25)
+            (Compile, 6_475),
             (Core, 3_500_000),
         ],
     ),

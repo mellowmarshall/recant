@@ -36,6 +36,7 @@ pub mod grammar;
 pub mod levels;
 pub mod lexer;
 pub mod lower;
+mod params;
 pub mod parse;
 pub mod pegcheck;
 pub mod print;
@@ -44,6 +45,7 @@ pub mod render;
 pub mod runs;
 mod scoped;
 pub mod span;
+mod specialize;
 
 pub use parse::parse;
 

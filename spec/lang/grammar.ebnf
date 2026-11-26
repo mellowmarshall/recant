@@ -47,7 +47,11 @@ program = { variable declaration }, procedure, { procedure } ;
 
 variable declaration = identifier ;
 
-procedure = "procedure", identifier, statements ;
+procedure = "procedure", identifier, [ parameter list ], statements ;
+
+parameter list = left parenthesis, identifier, { comma, identifier }, right parenthesis ;
+
+comma = "," ;
 
 (* A body is one or more statements separated by semicolons. *)
 statements = statement, { semicolon, statement } ;
@@ -129,10 +133,13 @@ burn statement = "burn", identifier ;
 if statement = "if", expression, "then", statements,
                "else", statements, "fi", expression ;
 
-(* call p, uncall p: core SCall{p}, SUncall{p} *)
-call statement = "call", identifier ;
+(* call p, uncall p: core SCall{p}, SUncall{p}; with arguments, a derived
+   form specialized per call site under L2 disjoint aliasing *)
+call statement = "call", identifier, [ argument list ] ;
 
-uncall statement = "uncall", identifier ;
+uncall statement = "uncall", identifier, [ argument list ] ;
+
+argument list = left parenthesis, identifier, { comma, identifier }, right parenthesis ;
 
 (* from a do b loop r until c: core SLoop{a, b, r, c} *)
 loop statement = "from", expression, "do", statements,

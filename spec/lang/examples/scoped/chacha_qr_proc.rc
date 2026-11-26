@@ -1,0 +1,24 @@
+// Parameterized reversible ChaCha20 quarter round (RFC 8439 section 2.1):
+// procedure qr(a, b, c, d) is specialized per call site on two disjoint
+// 4-tuples (a0, b0, c0, d0) and (a1, b1, c1, d1). main applies qr to the
+// first tuple, copies its output word a0 into out, uncalls qr on the first
+// tuple to restore it, and applies qr to the second tuple. On the RFC 8439
+// section 2.1.1 test vector, (a0, b0, c0, d0) returns to the input while
+// (a1, b1, c1, d1) holds the RFC output and out holds 0xea2a92f4.
+//
+// run: [0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567, 0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567, 0] -> [0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567, 0xea2a92f4, 0xcb1cf8ce, 0x4581472e, 0x5881c4bb, 0xea2a92f4]
+// run: [1, 2, 3, 4, 0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567, 0] -> [1, 2, 3, 4, 0xea2a92f4, 0xcb1cf8ce, 0x4581472e, 0x5881c4bb, 0x70001003]
+
+a0 b0 c0 d0 a1 b1 c1 d1 out
+
+procedure qr(a, b, c, d)
+  a += b; d ^= a; d rotl= 16;
+  c += d; b ^= c; b rotl= 12;
+  a += b; d ^= a; d rotl= 8;
+  c += d; b ^= c; b rotl= 7
+
+procedure main
+  call qr(a0, b0, c0, d0);
+  out ^= a0;
+  uncall qr(a0, b0, c0, d0);
+  call qr(a1, b1, c1, d1)

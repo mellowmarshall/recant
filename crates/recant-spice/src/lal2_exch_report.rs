@@ -18,12 +18,12 @@
 //! **The clock loss** of each part is `(1 − η)·r·delivered` with the #18
 //! bank's `r` (C_T·V² per delivered, [`R_CT`]) and η ([`ETAS`]).
 
+use recant_energy::WORD_BITS;
 use recant_energy::measured::Table;
 
 use crate::lal2_decoder::{self as dec, Spec};
 use crate::lal2_exch_run::{Figures, GROUPS, Point};
 use crate::lal2_front_report::E;
-use crate::tank_schema::WORD_BITS;
 
 /// The η range of the #18 bank at 10 MHz (main runs) and the
 /// `stage2-10MHz` value (0.9836 since #743; 0.9837 in #730/#736/#740).

@@ -40,7 +40,8 @@ mod spans;
 
 use crate::ancilla;
 use crate::pebble;
-use recant_mir::cost::{Events, WORD_BITS};
+use recant_energy::WORD_BITS;
+use recant_mir::cost::Events;
 use recant_mir::ir::{Block, FlagOp, Instr, Link, Module, Proc, Value};
 use recant_mir::{park, wf};
 use spans::{BlockCtx, analyze_block};

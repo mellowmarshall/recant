@@ -7,10 +7,10 @@
 //! and their class costs are the assumed set's, [I], exactly.
 
 use recant_energy::calibrate::{
-    ASSUMPTIONS, Inputs, PICKS, REGISTERS, SLICE_LEVELS, WORD_BITS, WORD_LEVELS, pick, stage2,
+    ASSUMPTIONS, Inputs, PICKS, REGISTERS, SLICE_LEVELS, WORD_LEVELS, pick, stage2,
 };
 use recant_energy::measured::Table;
-use recant_energy::{ASSUMED, Params, Tag, assumed, parse};
+use recant_energy::{ASSUMED, Params, Tag, WORD_BITS, assumed, parse};
 
 const DIR: &str = env!("CARGO_MANIFEST_DIR");
 
@@ -82,8 +82,9 @@ fn each_pick_takes_its_own_measurements() {
         };
         let (px, rf) = (row("prefix"), row("rf"));
         let slice = px.num("own_j").unwrap() + px.num("copies_j").unwrap();
-        let e_lo = WORD_BITS * slice * WORD_LEVELS / SLICE_LEVELS
-            + REGISTERS * WORD_BITS * rf.num("own_j").unwrap();
+        let w = WORD_BITS as f64;
+        let e_lo =
+            w * slice * WORD_LEVELS / SLICE_LEVELS + REGISTERS * w * rf.num("own_j").unwrap();
         let pj = d.baseline.select(&[]).unwrap();
         let worst = pj
             .iter()

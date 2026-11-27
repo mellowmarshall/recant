@@ -4,8 +4,8 @@
 //! lines sum to the totals and equal the counters times the prices, and
 //! η* is where the figure meets Baseline A.
 
-use recant_energy::Breakeven;
 use recant_energy::calibrate::{PICKS, pick, stage2};
+use recant_energy::{Breakeven, WORD_BITS};
 use recant_engine::cases;
 use recant_engine::counters::Activity;
 use recant_engine::ledger::{self, Ledger, Mode, Shape, issued_se};
@@ -13,7 +13,7 @@ use recant_engine::prices::{Prices, Tables};
 use recant_engine::stages::{LINK_SE, PORT_SE, pe_cycle_se};
 use recant_engine::{report, report_energy};
 use recant_sim::presets::ASAP7;
-use recant_spice::tank_schema::{ADDER_SE, WORD_BITS};
+use recant_spice::tank_schema::ADDER_SE;
 
 fn prices() -> Vec<Prices> {
     Prices::all(&Tables::committed().expect("tables")).expect("prices")
@@ -260,18 +260,18 @@ fn retention_section_counts_cycles_at_stage2_picks() {
 
 #[test]
 fn assumptions_text_matches_stage_constants() {
-    let pe_units = ledger::ASSUMPTIONS
+    let assumptions = ledger::assumptions();
+    let (_, pe_units) = assumptions
         .iter()
         .find(|(name, _)| *name == "pe-units")
-        .expect("pe-units assumption")
-        .1;
+        .expect("pe-units assumption");
     let move_se = LINK_SE.max(PORT_SE);
     assert!(
-        pe_units.contains(&format!("{ADDER_SE} SE")),
+        pe_units.contains(&format!("(adder one measured pass, {ADDER_SE} SE;")),
         "pe-units assumption drifted from ADDER_SE ({ADDER_SE}): {pe_units}"
     );
     assert!(
-        pe_units.contains(&format!("{move_se} SE")),
+        pe_units.contains(&format!("a move unit of {move_se} SE)")),
         "pe-units assumption drifted from move unit SE ({move_se}): {pe_units}"
     );
 }

@@ -28,9 +28,10 @@
 
 use std::fmt::Write;
 
+use recant_energy::WORD_BITS;
 use recant_spice::bank_lock_ballast::{BALLAST, Ballast};
 use recant_spice::bank_trace::Stage;
-use recant_spice::tank_schema::{PHASES, WORD_BITS, tank_trace_header};
+use recant_spice::tank_schema::{PHASES, tank_trace_header};
 
 use crate::config::Config;
 use crate::counters::crossing;

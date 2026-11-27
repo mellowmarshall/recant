@@ -11,18 +11,19 @@
 //! ballast planning come directly from
 //! [`recant_spice::bank_trace::Stage::of_data`] and
 //! [`recant_spice::bank_lock_ballast::Ballast::plan`]; 2LAL stage counts
-//! ([`ADDER_SE`], [`MUL_SE`], [`WORD_BITS`]), phase count ([`PHASES`]), and the
-//! TSV column header ([`tank_trace_header`]) come directly from
-//! [`recant_spice::tank_schema`]; operand read stages come from
-//! [`crate::front::READ_SE`].
+//! ([`ADDER_SE`], [`MUL_SE`]), phase count ([`PHASES`]), and the TSV column
+//! header ([`tank_trace_header`]) come directly from
+//! [`recant_spice::tank_schema`]; architectural word width ([`WORD_BITS`])
+//! comes directly from [`recant_energy::WORD_BITS`]; operand read stages come
+//! from [`crate::front::READ_SE`].
 
 use std::fmt::Write;
 
-use recant_energy::UNCALIBRATED;
+use recant_energy::{UNCALIBRATED, WORD_BITS};
 use recant_spice::bank::PICKS;
 use recant_spice::bank_lock_ballast::{BALLAST, Ballast};
 use recant_spice::bank_trace::Stage;
-use recant_spice::tank_schema::{ADDER_SE, MUL_SE, PHASES, WORD_BITS, tank_trace_header};
+use recant_spice::tank_schema::{ADDER_SE, MUL_SE, PHASES, tank_trace_header};
 
 use crate::events::Bits;
 use crate::front::READ_SE;
@@ -40,9 +41,10 @@ pub const MEM_ACCESS_SE: u64 = 5 * WORD_BITS * 2;
 /// `[I]` `(total_se, level_ticks)` of one EX datapath pass by [`Class`].
 ///
 /// `Class::Add` reads its level count directly from [`crate::timing::EX_LEVELS`]
-/// (`9` ticks) and its stage count from [`ADDER_SE`]; `Mul` uses [`MUL_SE`],
-/// `Logic` `2 * WORD_BITS`, and `Move` `WORD_BITS` from
-/// [`recant_spice::tank_schema`] (shared with `recant-engine/src/stages.rs`).
+/// (`9` ticks) and its stage count from [`ADDER_SE`]; `Mul` uses [`MUL_SE`]
+/// from [`recant_spice::tank_schema`], and `Shift`, `Logic` (`2 * WORD_BITS`),
+/// and `Move` (`WORD_BITS`) use [`WORD_BITS`] from [`recant_energy`] (shared
+/// with `recant-engine/src/stages.rs`).
 /// `Class::Mul` uses `2 * TICKS` (`16` ticks) as an `[I]` model assumption
 /// spanning the core's 2-cycle `EX` window (`Timing::at`'s `ex == 2`), rather
 /// than `recant-engine`'s standalone 24-tick PE multiplier latency.

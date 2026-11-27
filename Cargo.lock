@@ -151,6 +151,7 @@ dependencies = [
 name = "recant-mir"
 version = "0.1.0"
 dependencies = [
+ "recant-energy",
  "recant-meter",
  "recant-meter-budgets",
  "recant-syntax",
@@ -170,6 +171,7 @@ name = "recant-opt"
 version = "0.1.0"
 dependencies = [
  "recant-backend",
+ "recant-energy",
  "recant-meter",
  "recant-mir",
  "recant-syntax",

@@ -16,8 +16,8 @@
 //! assumed: no simulation of a ROM read exists, and the set's `memory`
 //! class [I] is an upper bound.
 
+use recant_energy::WORD_BITS;
 use recant_energy::calibrate::Pair;
-use recant_spice::tank_schema::WORD_BITS;
 
 use crate::energy::{Baseline, Gating, Hold, Ledger, Prices};
 use crate::events::{

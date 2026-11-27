@@ -21,12 +21,13 @@
 //! The clock loss uses the #18 bank's η and r ([`rep::ETAS`],
 //! [`rep::R_CT`]): **UNCALIBRATED, gate open** for this bank.
 
+use recant_energy::WORD_BITS;
+
 use crate::lal2_decoder::Spec;
 use crate::lal2_exch_hier_run::{Figures, GROUPS, Point};
 use crate::lal2_exch_report::{self as rep, DECODE_CYCLES, ETAS, R_CT, price};
 use crate::lal2_front_report::E;
 use crate::lal2_wire::Quantile;
-use crate::tank_schema::WORD_BITS;
 
 /// #736's single-sub-column word EXCH at `ETAS[1]` (low r, high r), pJ:
 /// N8 with 4-fin drivers, median and p90 wires (the pins of

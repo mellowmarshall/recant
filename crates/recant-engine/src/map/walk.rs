@@ -1,4 +1,4 @@
-//! The walk over a checked module (S2, S3, S5, S6; slices 4, 6 and 7):
+//! The walk over a checked module (S2, S3, S5, S6; slices 4 and 6 to 8):
 //! `main` and every procedure it reaches, each straight-line code,
 //! structured `if`s and counted fixed-bound loops ([`super::region`],
 //! [`super::loops`]), selected onto the sites of a cluster
@@ -13,15 +13,17 @@
 //! defines its values the same way. So a callee runs on the caller's
 //! homes as they are: a call inlines the callee's chunks, and an `uncall`
 //! runs the inverted procedure (`recant_mir::invert::proc`) so every
-//! assertion and loop is verified in the backward direction as well. Each
-//! `(proc, dir, known)` activation is memoized; a call is never inside a
-//! guarded arm, so it is always selected with no temporary live on any
-//! site, and every append refuses as soon as a site's unique code passes
-//! [`MAX_OPS`](super::MAX_OPS) ([`MapError::TooLong`]). An expression is
-//! selected on cells (cell `v + 1` is store variable `v`), and the walk
-//! traces each instruction as a cell-level [`Step`]: `main`'s steps and
-//! final constant state are the clean-ancilla proof of `clean`, and an
-//! arm's steps give the cells it writes.
+//! assertion and loop is verified in the backward direction as well. A
+//! call or uncall inside a guarded `if` arm (slice 8) propagates the
+//! active outer guard through the callee walk. Each
+//! `(proc, dir, guard, depths, known)` activation is memoized (so
+//! guarded walks never collide with unguarded ones or with live outer
+//! temporary stacks), and every append refuses as soon as a site's
+//! unique code passes [`MAX_OPS`](super::MAX_OPS) ([`MapError::TooLong`]).
+//! An expression is selected on cells (cell `v + 1` is store variable
+//! `v`), and the walk traces each instruction as a cell-level [`Step`]:
+//! `main`'s steps and final constant state are the clean-ancilla proof
+//! of `clean`, and an arm's steps give the cells it writes transitively.
 //!
 //! **`if`** (slices 4 and 6). An `if` maps when its join assertion is
 //! its condition `c` on cells and no arm writes a cell `c` reads
@@ -62,12 +64,17 @@ pub(super) struct Body {
     pub(super) known: Vec<Option<u32>>,
 }
 
+/// Memoization key: callee, direction, outer guard, live temporary depths
+/// per site, and entry constant state.
+type MemoKey = (usize, Dir, Option<At>, Vec<usize>, Vec<Option<u32>>);
+
 /// A memoized callee activation.
 #[derive(Clone)]
 pub(super) struct Memo {
     code: Code,
     known: Vec<Option<u32>>,
     writes: Vec<bool>,
+    touched: Vec<usize>,
 }
 
 /// Select `main` of `c` and every procedure it reaches onto `sites`
@@ -93,7 +100,7 @@ pub(super) fn body(
         steps: Vec::new(),
     };
     let mut st = State::entry(vars, recv);
-    let (code, _) = w.proc(&m.main, None, &mut st)?;
+    let (code, _, _) = w.proc(&m.main, None, None, &mut st)?;
     for r in &w.sites.regs {
         r.check()?;
     }
@@ -112,7 +119,7 @@ pub(super) struct Walk<'m> {
     pub(super) m: &'m Module,
     pub(super) sites: Sites<'m>,
     stack: Vec<usize>,
-    pub(super) memo: HashMap<(usize, Dir, Vec<Option<u32>>), Memo>,
+    pub(super) memo: HashMap<MemoKey, Memo>,
     steps: Vec<Step>,
 }
 
@@ -149,14 +156,16 @@ impl Walk<'_> {
         Code::new(self.sites.regs.len())
     }
 
-    /// Select procedure `p` (table index `key`; `None` for `main`), updating
-    /// `st` and returning its code and written-variable mask.
+    /// Select procedure `p` (table index `key`; `None` for `main`) under
+    /// optional outer `guard`, updating `st` and returning its code,
+    /// written-variable mask and touched cells.
     fn proc(
         &mut self,
         p: &Proc,
         key: Option<usize>,
+        guard: Option<At>,
         st: &mut State,
-    ) -> Result<(Code, Vec<bool>), MapError> {
+    ) -> Result<(Code, Vec<bool>, Vec<usize>), MapError> {
         if let Some(k) = key {
             if self.stack.contains(&k) {
                 return Err(MapError::Unsupported(Unsupported::Recursion));
@@ -166,7 +175,7 @@ impl Walk<'_> {
         let vars = self.m.vars.len();
         let tree = region::tree(p).ok_or_else(|| control(p))?;
         loops::check_control(p, &tree.items, vars)?;
-        let mut ctx = Ctx::fresh(None, self.code(), st.clone(), vars);
+        let mut ctx = Ctx::fresh(guard, self.code(), st.clone(), vars);
         define(tree.begin, &mut ctx.vals);
         let res = self.items(p, &tree.items, &mut ctx);
         if key.is_some() {
@@ -175,10 +184,11 @@ impl Walk<'_> {
         res?;
         in_order(p, tree.end, &mut ctx.vals)?;
         *st = ctx.state;
+        let touched = clean::touched_cells(&ctx.steps);
         if key.is_none() {
             self.steps = ctx.steps;
         }
-        Ok((ctx.code, ctx.writes.all))
+        Ok((ctx.code, ctx.writes.all, touched))
     }
 
     /// Select a sequence of `p` in `ctx`.
@@ -190,10 +200,7 @@ impl Walk<'_> {
     ) -> Result<(), MapError> {
         for item in items {
             match item {
-                Item::Instr(i) => {
-                    ctx.steps.push(step(i, &ctx.vals));
-                    self.instr(p, i, ctx)?;
-                }
+                Item::Instr(i) => self.instr(p, i, ctx)?,
                 Item::Link { out, into } => {
                     in_order(p, out, &mut ctx.vals)?;
                     define(into, &mut ctx.vals);
@@ -375,7 +382,6 @@ impl Walk<'_> {
     /// Select one instruction of `p` in `ctx`.
     fn instr(&mut self, p: &Proc, instr: &Instr, ctx: &mut Ctx) -> Result<(), MapError> {
         let mut take = |v: &Value| ctx.vals.remove(v).ok_or_else(|| order(p));
-        let next_len = ctx.steps.len();
         match instr {
             Instr::Update { op, dst, src, e } => {
                 let d = take(src)?;
@@ -383,7 +389,12 @@ impl Walk<'_> {
                 let (s, r) = self.sites.home[d];
                 self.sites.update(&mut ctx.code, s, r, *op, &e, ctx.guard)?;
                 ctx.vals.insert(*dst, d);
-                ctx.state.step_update(d, *op, &e, next_len);
+                ctx.steps.push(Step::Update {
+                    op: *op,
+                    d: d + 1,
+                    e: e.clone(),
+                });
+                ctx.state.step_update(d, *op, &e, ctx.steps.len());
                 ctx.writes.all[d] = true;
             }
             Instr::Swap { dst, src } => {
@@ -391,12 +402,10 @@ impl Walk<'_> {
                 self.sites.swap(&mut ctx.code, a + 1, b + 1, ctx.guard)?;
                 ctx.vals.insert(dst.0, a);
                 ctx.vals.insert(dst.1, b);
-                ctx.state.step_swap(a, b, next_len);
+                ctx.steps.push(Step::Swap { a: a + 1, b: b + 1 });
+                ctx.state.step_swap(a, b, ctx.steps.len());
                 ctx.writes.all[a] = true;
                 ctx.writes.all[b] = true;
-            }
-            Instr::Call { .. } if ctx.guard.is_some() => {
-                return Err(MapError::Unsupported(Unsupported::GuardedCall));
             }
             Instr::Call {
                 dir,
@@ -405,35 +414,60 @@ impl Walk<'_> {
                 results,
             } => {
                 in_order(p, args, &mut ctx.vals)?;
-                let mkey = (*proc, *dir, ctx.state.known.clone());
+                if self.stack.contains(proc) {
+                    return Err(MapError::Unsupported(Unsupported::Recursion));
+                }
+                let depths = self.sites.depths();
+                let mkey = (
+                    *proc,
+                    *dir,
+                    ctx.guard,
+                    depths.clone(),
+                    ctx.state.known.clone(),
+                );
                 let entry = match self.memo.get(&mkey) {
                     Some(entry) => entry.clone(),
                     None => {
                         let mut cstate = State::from_known(ctx.state.known.clone());
-                        let (ccode, cwrites) = match dir {
-                            Dir::Forward => {
-                                self.proc(&self.m.procs[*proc], Some(*proc), &mut cstate)?
-                            }
+                        let (ccode, cwrites, ctouched) = match dir {
+                            Dir::Forward => self.proc(
+                                &self.m.procs[*proc],
+                                Some(*proc),
+                                ctx.guard,
+                                &mut cstate,
+                            )?,
                             Dir::Backward => {
                                 let inv = recant_mir::invert::proc(&self.m.procs[*proc]);
-                                self.proc(&inv, Some(*proc), &mut cstate)?
+                                self.proc(&inv, Some(*proc), ctx.guard, &mut cstate)?
                             }
                         };
+                        debug_assert_eq!(self.sites.depths(), depths, "callee temp depths");
                         let entry = Memo {
                             code: ccode,
                             known: cstate.known,
                             writes: cwrites,
+                            touched: ctouched,
                         };
                         self.memo.insert(mkey, entry.clone());
                         entry
                     }
                 };
                 ctx.code.append(&entry.code, Dir::Forward)?;
+                let mut write_cells = Vec::new();
                 for (v, &w) in entry.writes.iter().enumerate() {
                     ctx.writes.all[v] |= w;
                     ctx.writes.calls[v] |= w;
+                    if w {
+                        write_cells.push(v + 1);
+                    }
                 }
-                ctx.state.set_known(entry.known, next_len);
+                ctx.steps.push(Step::Call {
+                    proc: *proc,
+                    dir: *dir,
+                    touched: entry.touched,
+                    writes: write_cells,
+                });
+                ctx.state.set_known(entry.known, ctx.steps.len());
                 define(results, &mut ctx.vals);
             }
             Instr::Mem { .. } => return Err(MapError::Unsupported(Unsupported::Memory)),
@@ -495,22 +529,5 @@ pub(super) fn assert(p: &Proc) -> MapError {
 pub(super) fn control(p: &Proc) -> MapError {
     MapError::Control {
         proc: p.name.clone(),
-    }
-}
-
-/// The cell-level step of `instr`, with `vals` as before it.
-fn step(instr: &Instr, vals: &Vals) -> Step {
-    let cell = |v: Value| vals.get(&v).map_or(0, |&i| i + 1);
-    match instr {
-        Instr::Update { op, src, e, .. } => Step::Update {
-            op: *op,
-            d: cell(*src),
-            e: on_regs(e, &cell),
-        },
-        Instr::Swap { src, .. } => Step::Swap {
-            a: cell(src.0),
-            b: cell(src.1),
-        },
-        _ => Step::Opaque,
     }
 }

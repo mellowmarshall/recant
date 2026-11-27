@@ -18,16 +18,17 @@
 //! writes what its body touches and writes (plus its return part when
 //! `n > 1`), and mirrors a loop with the same trip count `n` whose body
 //! and (when `n > 1`) return part each mirror in reverse order
-//! (`(b r)^{n-1} b` inverts to `(b^{-1} r^{-1})^{n-1} b^{-1}`). A call is
-//! [`Step::Opaque`]: it never mirrors and, in the middle, writes every
-//! register (the proof fails closed).
+//! (`(b r)^{n-1} b` inverts to `(b^{-1} r^{-1})^{n-1} b^{-1}`). A call or
+//! uncall (slice 8) is one [`Step::Call`]: it carries the cells it reads or
+//! writes (`touched`) and the cells it writes (`writes`), transitively, and
+//! mirrors a call of the same procedure in the opposite direction.
 //!
 //! A step names a cell, not a register (slice 5): on one PE cell `n` is
 //! register `r(n)` (store variable `n - 1`, or `r0` for 0); on a cluster
 //! of PEs cell `n` is the home of store variable `n - 1`. The proof is
 //! the same on both, so a clean ancilla stays in its PE either way.
 
-use recant_mir::ir::{Expr, UpdateOp, Value};
+use recant_mir::ir::{Dir, Expr, UpdateOp, Value};
 
 /// One instruction of `main`, on cells.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,8 +68,18 @@ pub(super) enum Step {
         /// The return part's steps (empty for body-stepped loops).
         ret: Vec<Step>,
     },
-    /// A call or uncall.
-    Opaque,
+    /// A call or uncall of `proc` in `dir`, with its transitive touched and
+    /// written cells.
+    Call {
+        /// Callee procedure index.
+        proc: usize,
+        /// Forward (`call`) or backward (`uncall`).
+        dir: Dir,
+        /// Cells read or written transitively.
+        touched: Vec<usize>,
+        /// Cells written transitively.
+        writes: Vec<usize>,
+    },
 }
 
 /// `e` with each value replaced by its cell (a register's index on one
@@ -132,6 +143,14 @@ fn mirrors(a: &Step, b: &Step) -> bool {
                 ret: rb,
             },
         ) => na == nb && reversed(ba, bb) && (*na == 1 || reversed(ra, rb)),
+        (
+            Step::Call {
+                proc: pa, dir: da, ..
+            },
+            Step::Call {
+                proc: pb, dir: db, ..
+            },
+        ) => pa == pb && da != db,
         _ => false,
     }
 }
@@ -141,77 +160,80 @@ fn reversed(a: &[Step], b: &[Step]) -> bool {
     a.len() == b.len() && a.iter().zip(b.iter().rev()).all(|(x, y)| mirrors(x, y))
 }
 
-/// The registers of `steps` that `each` gives, joined (`None`: every
-/// register).
-fn joined(steps: &[Step], each: fn(&Step) -> Option<Vec<usize>>) -> Option<Vec<usize>> {
+/// The registers of `steps` that `each` gives, joined.
+fn joined(steps: &[Step], each: fn(&Step) -> Vec<usize>) -> Vec<usize> {
     let mut r = Vec::new();
     for s in steps {
-        r.extend(each(s)?);
+        r.extend(each(s));
     }
-    Some(r)
+    r
 }
 
-/// The registers a step reads or writes (`None`: every register).
-fn touched(s: &Step) -> Option<Vec<usize>> {
+/// The registers a step reads or writes.
+fn touched(s: &Step) -> Vec<usize> {
     match s {
         Step::Update { d, e, .. } => {
             let mut r = vec![*d];
             e.each_value(&mut |v| r.push(v.0 as usize));
-            Some(r)
+            r
         }
-        Step::Swap { a, b } => Some(vec![*a, *b]),
+        Step::Swap { a, b } => vec![*a, *b],
         Step::If { c, t, f } => {
             let mut r = Vec::new();
             c.each_value(&mut |v| r.push(v.0 as usize));
-            r.extend(joined(t, touched)?);
-            r.extend(joined(f, touched)?);
-            Some(r)
+            r.extend(joined(t, touched));
+            r.extend(joined(f, touched));
+            r
         }
         Step::Loop { n, body, ret } => {
-            let mut r = joined(body, touched)?;
+            let mut r = joined(body, touched);
             if *n > 1 {
-                r.extend(joined(ret, touched)?);
+                r.extend(joined(ret, touched));
             }
-            Some(r)
+            r
         }
-        Step::Opaque => None,
+        Step::Call { touched, .. } => touched.clone(),
     }
 }
 
-/// The registers a step writes (`None`: every register).
-fn written(s: &Step) -> Option<Vec<usize>> {
+/// The registers a step writes.
+fn written(s: &Step) -> Vec<usize> {
     match s {
-        Step::Update { d, .. } => Some(vec![*d]),
-        Step::Swap { a, b } => Some(vec![*a, *b]),
+        Step::Update { d, .. } => vec![*d],
+        Step::Swap { a, b } => vec![*a, *b],
         Step::If { t, f, .. } => {
-            let mut r = joined(t, written)?;
-            r.extend(joined(f, written)?);
-            Some(r)
+            let mut r = joined(t, written);
+            r.extend(joined(f, written));
+            r
         }
         Step::Loop { n, body, ret } => {
-            let mut r = joined(body, written)?;
+            let mut r = joined(body, written);
             if *n > 1 {
-                r.extend(joined(ret, written)?);
+                r.extend(joined(ret, written));
             }
-            Some(r)
+            r
         }
-        Step::Opaque => None,
+        Step::Call { writes, .. } => writes.clone(),
     }
 }
 
-/// The cells `steps` write, as a mask of at least `cells` entries (every
-/// one for a call).
+/// The deduplicated cells `steps` read or write.
+pub(super) fn touched_cells(steps: &[Step]) -> Vec<usize> {
+    let mut r = joined(steps, touched);
+    r.sort_unstable();
+    r.dedup();
+    r
+}
+
+/// The cells `steps` write, as a mask of at least `cells` entries.
 pub(super) fn writes(middle: &[Step], cells: usize) -> Vec<bool> {
     let mut w = vec![false; cells];
     for s in middle {
-        match written(s) {
-            Some(rs) => rs.into_iter().for_each(|r| {
-                if r >= w.len() {
-                    w.resize(r + 1, false);
-                }
-                w[r] = true;
-            }),
-            None => w.fill(true),
+        for r in written(s) {
+            if r >= w.len() {
+                w.resize(r + 1, false);
+            }
+            w[r] = true;
         }
     }
     w
@@ -231,7 +253,7 @@ pub(super) fn kept(steps: &[Step], vars: usize) -> Vec<bool> {
         .find(|(k, w)| {
             steps[..*k]
                 .iter()
-                .all(|s| touched(s).is_some_and(|rs| rs.iter().all(|&r| !w[r])))
+                .all(|s| touched(s).iter().all(|&r| !w[r]))
         })
         .map_or_else(|| vec![true; cells], |(_, w)| w);
     (0..vars)

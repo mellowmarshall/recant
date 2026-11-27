@@ -12,9 +12,6 @@ pub enum Unsupported {
     /// `park`, `wake`, `burn` or `unburn`: register park flags are static
     /// configuration, not instructions.
     Park,
-    /// A call or uncall inside an `if` arm: a guarded arm runs on every
-    /// iteration, and a callee's code is not guarded.
-    GuardedCall,
 }
 
 /// Why a program does not map.

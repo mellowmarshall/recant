@@ -225,6 +225,9 @@ fn images_round_trip_and_words_are_canonical() {
     let mut bad_rep = img2.clone();
     bad_rep[2] = 0;
     assert!(from_image(&bad_rep).is_err(), "zero outer repeat in v2");
+    bad_rep[2] = 1;
+    let err = from_image(&bad_rep).expect_err("non-canonical repeat == 1 in v2");
+    assert!(err.0.contains("non-canonical repeat"), "{err:?}");
     assert_eq!(rep.cycles(), 15);
     assert_eq!(rep.slot_at(0), rep.slot_at(3));
     assert_eq!(rep.slot_at(2), rep.slot_at(14));

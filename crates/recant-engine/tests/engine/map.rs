@@ -405,9 +405,9 @@ fn lifted_case(name: &str, seed: u32, f: impl Fn(&[u32]) -> u32) -> Mapped {
 
 #[test]
 fn an_unproved_ancilla_is_still_sent() {
-    // x0..x5 are received. The accumulator x6 is cleared by `uncall dot`,
-    // but a call is opaque to the mirror proof (it fails closed), so x6
-    // is sent with the result x7
+    // Slice 8: `call dot; x7 ^= x6; uncall dot` mirrors `Step::Call`, so
+    // `dot_product.rc`'s accumulator `x6` is now proved clean and stays in
+    // the PE (`sent` omits 6; `verify` checks the interpreter ends `x6` at 0).
     let (src, m) = example("dot_product");
     let c = wf::check(&m).expect("well formed");
     let runs = run_lines(&src);
@@ -422,7 +422,18 @@ fn an_unproved_ancilla_is_still_sent() {
         Some(w)
     };
     let (m, _) = check("dot_product", &c, &recv, &input, &golden);
-    assert_eq!(m.sent, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(m.sent, vec![0, 1, 2, 3, 4, 5, 7]);
+    // A semantically clean ancilla whose undo is not a syntactic mirror
+    // (`(0 ^ x) - x == 0`, `^=` vs `-=`) is still sent (the proof fails closed).
+    let prog = recant_syntax::parse_checked("x y t\nprocedure main\n  t ^= x; y ^= t; t -= x")
+        .expect("parses");
+    let um = recant_mir::lower::lower(&prog).expect("lowers");
+    let uc = wf::check(&um).expect("well formed");
+    let ulanes = vec![vec![vec![0], vec![42]], vec![vec![u32::MAX], vec![7]]];
+    let (um, _) = check("unproved_ancilla", &uc, &[0], &ulanes, &|_, _, s| {
+        Some(vec![s[0], s[1] ^ s[0], 0])
+    });
+    assert_eq!(um.sent, vec![0, 1, 2]);
 }
 
 #[test]

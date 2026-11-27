@@ -36,6 +36,8 @@
 //!   normalized (`crate::clang_gep`) into canonical `i8` / `[K x i8]`
 //!   shapes accepted by `crate::gate_mem`, failing closed on unsupported
 //!   struct layouts, non-zero first index, or out-of-bounds indices;
+//!   `static` C helpers are supported when `clang -O1` inlines them into
+//!   the target function (surviving calls fail closed in the strict gate);
 //! - the attachments of [`DROPPED`] at a body line's end are dropped.
 //!
 //! The strict gate then checks every rewritten line as it checks rustc's,

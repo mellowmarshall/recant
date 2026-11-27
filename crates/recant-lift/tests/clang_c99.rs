@@ -9,8 +9,12 @@
 //! default `clang` on `PATH`) and verifies both live lifting and exact parity
 //! with the committed golden vectors.
 
+#[path = "support/clang_c99.rs"]
+mod clang_support;
+
+use clang_support::{Scratch, clang_ir, compile_native, mask, normalize_ir, refused, rv32im_ir};
 use recant_lift::wrap::FUEL;
-use recant_lift::{Contract, Error, Lifted, lift_clang, lift_clang_copy};
+use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use std::path::{Path, PathBuf};
@@ -117,87 +121,6 @@ const CALLS: [(&str, &str); 12] = [
     ("gcd", "gcd(a[0], a[1])"),
 ];
 
-/// A scratch directory under the system temp dir, removed on drop.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Scratch {
-        let d = std::env::temp_dir().join(format!("recant-clang-c99-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).expect("the scratch directory");
-        Scratch(d)
-    }
-    fn file(&self, name: &str, text: &str) -> PathBuf {
-        let p = self.0.join(name);
-        std::fs::write(&p, text).expect("a scratch file");
-        p
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The host's clang.
-fn clang() -> Command {
-    Command::new(recant_lift::clang::clang_bin())
-}
-
-/// Normalize host/scratch paths in LLVM module headers and `!DIFile` entries
-/// while keeping all instructions, attributes, metadata, and checksums intact.
-fn normalize_ir(ir: &str) -> String {
-    ir.lines()
-        .map(|l| {
-            if l.starts_with("; ModuleID = ") {
-                "; ModuleID = <path>".to_string()
-            } else if l.starts_with("source_filename = ") {
-                "source_filename = \"<path>\"".to_string()
-            } else if let Some((head, tail)) = l.split_once("!DIFile(filename: \"")
-                && let Some((_, rest)) = tail.split_once("\", directory: \"")
-                && let Some((_, after_dir)) = rest.split_once('"')
-            {
-                format!("{head}!DIFile(filename: \"<path>\", directory: \"<dir>\"{after_dir}")
-            } else {
-                l.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Run `cmd`; panic with its stderr when it fails.
-fn ok(mut cmd: Command) {
-    let out = cmd
-        .output()
-        .unwrap_or_else(|e| panic!("{cmd:?}: {e} (install clang)"));
-    assert!(
-        out.status.success(),
-        "{cmd:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-/// The RV32IM IR clang writes for C source `c` (`extra` flags after
-/// `-march`).
-fn rv32im_ir(s: &Scratch, c: &str, march: &str, extra: &[&str]) -> String {
-    let src = s.file("k.c", c);
-    let ll = s.0.join("k.ll");
-    let mut cmd = clang();
-    cmd.args([
-        "-std=c99",
-        "-O1",
-        "--target=riscv32",
-        march,
-        "-S",
-        "-emit-llvm",
-    ]);
-    cmd.args(extra).arg(&src).arg("-o").arg(&ll);
-    ok(cmd);
-    std::fs::read_to_string(&ll).expect("the IR")
-}
-
 /// The native reference executable of [`KERNELS`]: it reads lines
 /// `name a0 a1 a2 a3` (hex) and prints each call's result (hex).
 fn native(s: &Scratch) -> PathBuf {
@@ -210,12 +133,7 @@ fn native(s: &Scratch) -> PathBuf {
     }
     h.push_str("    printf(\"%08lx\\n\", (unsigned long)r);\n  }\n  return 0;\n}\n");
     let src = s.file("harness.c", &h);
-    let exe = s.0.join("harness");
-    let mut cmd = clang();
-    cmd.args(["-std=c99", "-O0", "-Wall", "-Werror"]);
-    cmd.arg(&src).arg("-o").arg(&exe);
-    ok(cmd);
-    exe
+    compile_native(s, &src)
 }
 
 /// The compiled C's result for each `(name, args)` of `calls`.
@@ -260,11 +178,6 @@ fn words(n: usize, seed: u64) -> Vec<u32> {
         out.push((z ^ (z >> 31)) as u32);
     }
     out
-}
-
-/// The low `w` bits.
-fn mask(v: u32, w: u32) -> u32 {
-    if w >= 32 { v } else { v & ((1 << w) - 1) }
 }
 
 /// Run `l` forward from `args` and backward from its end: the end store
@@ -390,20 +303,6 @@ fn clang_chacha_quarter_round_meets_the_rfc_vector() {
     check(&copy, "chacha_qr_d", &input, want);
 }
 
-/// The refusal of `name` in module `ir`: an `Unsupported` naming `want`,
-/// at a clang line that holds `at`.
-fn refused(ir: &str, name: &str, want: &str, at: &str) {
-    match lift_clang(ir, name) {
-        Ok(_) => panic!("{name}: lifted"),
-        Err(e @ Error::Unsupported { line, .. }) => {
-            assert!(e.to_string().contains(want), "{name}: {e}");
-            let l = ir.lines().nth(line.wrapping_sub(1)).unwrap_or_default();
-            assert!(l.contains(at), "{name}: line {line} `{l}` lacks `{at}`");
-        }
-        Err(e) => panic!("{name}: {e}"),
-    }
-}
-
 /// C outside the subset, compiled by clang, is refused by name.
 #[test]
 fn clang_constructs_outside_the_subset_are_refused() {
@@ -417,8 +316,8 @@ fn clang_constructs_outside_the_subset_are_refused() {
 #[test]
 #[ignore = "needs clang with riscv32 target; run with --ignored"]
 fn live_clang_c99_matches_committed_ir_and_native_c() {
-    let s = Scratch::new("live");
-    let ir = rv32im_ir(&s, KERNELS, "-march=rv32im", &[]);
+    let s = Scratch::new("scalars", "live");
+    let ir = rv32im_ir(&s, "k.c", KERNELS, "-march=rv32im", &[]);
     assert_eq!(
         normalize_ir(&ir),
         normalize_ir(KERNELS_IR),
@@ -462,24 +361,10 @@ fn live_clang_c99_matches_committed_ir_and_native_c() {
         rfc_want,
     );
 
-    let r_ir = rv32im_ir(&s, REFUSED_C, "-march=rv32im", &[]);
-    let r_f = rv32im_ir(&s, REFUSED_C, "-march=rv32imf", &[]);
-    let r_g = rv32im_ir(&s, REFUSED_C, "-march=rv32im", &["-g"]);
-    let r_host = {
-        let src = s.file("h.c", REFUSED_C);
-        let ll = s.0.join("h.ll");
-        let mut cmd = clang();
-        cmd.args([
-            "-std=c99",
-            "-O1",
-            "-S",
-            "-emit-llvm",
-            "--target=x86_64-unknown-linux-gnu",
-        ]);
-        cmd.arg(&src).arg("-o").arg(&ll);
-        ok(cmd);
-        std::fs::read_to_string(&ll).expect("the IR")
-    };
+    let r_ir = rv32im_ir(&s, "r.c", REFUSED_C, "-march=rv32im", &[]);
+    let r_f = rv32im_ir(&s, "rf.c", REFUSED_C, "-march=rv32imf", &[]);
+    let r_g = rv32im_ir(&s, "rg.c", REFUSED_C, "-march=rv32im", &["-g"]);
+    let r_host = clang_ir(&s, "h.c", REFUSED_C, &["--target=x86_64-unknown-linux-gnu"]);
     assert_eq!(
         normalize_ir(&r_ir),
         normalize_ir(REFUSED_IR),

@@ -8,12 +8,15 @@
 //! fixtures under `tests/data/clang_c99/`. Live `clang` verification stays
 //! inside `#[ignore = "needs clang (host C99 RV32IM parity)"]`.
 
-use recant_lift::wrap::FUEL;
-use recant_lift::{Contract, Error, Lifted, lift_clang, lift_clang_copy};
-use recant_mir::interp::run;
-use recant_mir::ir::Dir;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+#[path = "support/clang_c99_mem.rs"]
+mod clang_mem;
+#[path = "support/clang_c99.rs"]
+mod clang_support;
+
+use clang_mem::{check_mem, parse_golden, run_reference};
+use clang_support::{Scratch, compile_native, normalize_ir, refused, rv32im_ir};
+use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
+use std::path::PathBuf;
 
 const STRUCT_KERNELS: &str = r#"#include <stdint.h>
 typedef struct { int32_t kp, ki, kd, integral, prev_err, out_min, out_max; } pid_state_t;
@@ -110,39 +113,6 @@ const STRUCTS_IR: &str = include_str!("data/clang_c99/structs_rv32im.ll");
 const STRUCTS_GOLDEN: &str = include_str!("data/clang_c99/structs_golden.tsv");
 const STRUCTS_REFUSED_IR: &str = include_str!("data/clang_c99/structs_refused_rv32im.ll");
 
-type GoldenRow = (String, Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>);
-
-fn parse_words(s: &str) -> Vec<u32> {
-    if s == "-" {
-        Vec::new()
-    } else {
-        s.split(',')
-            .map(|w| u32::from_str_radix(w, 16).expect("hex word"))
-            .collect()
-    }
-}
-
-fn parse_golden() -> Vec<GoldenRow> {
-    STRUCTS_GOLDEN
-        .lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        .map(|line| {
-            let mut p = line.split('\t');
-            (
-                p.next().expect("name").to_string(),
-                parse_words(p.next().expect("args")),
-                parse_words(p.next().expect("mem")),
-                parse_words(p.next().expect("rets")),
-                parse_words(p.next().expect("stored")),
-            )
-        })
-        .collect()
-}
-
-fn mask(v: u32, w: u32) -> u32 {
-    if w >= 32 { v } else { v & ((1 << w) - 1) }
-}
-
 fn check_spec(l: &Lifted, name: &str, scalar_arity: usize, mem_words: usize, stored_words: usize) {
     let w = l
         .memory
@@ -159,63 +129,6 @@ fn check_spec(l: &Lifted, name: &str, scalar_arity: usize, mem_words: usize, sto
         stored_words,
         "{name}: stored word count"
     );
-}
-
-fn check_mem(l: &Lifted, name: &str, args: &[u32], mem: &[u32], rets: &[u32], stored: &[u32]) {
-    let w = l
-        .memory
-        .as_ref()
-        .unwrap_or_else(|| panic!("{name}: expected wrapped data memory"));
-    assert_eq!(mem.len() as u32, w.msize(), "{name}: msize");
-    let c = recant_mir::wf::check(&w.module).expect("checked wrapped module");
-    assert_eq!(recant_mir::park::check(&c), Ok(()), "{name}: park flags");
-    let mut start = w.store(l, args);
-    start.extend_from_slice(mem);
-    let vars = w.module.vars.len();
-    let mut expect = match l.contract {
-        Contract::Copy => {
-            let mut e = start.clone();
-            for (word, x) in w.memory.words.iter().zip(&w.inputs) {
-                e[*x] = mem[w.memory.address(word) as usize];
-            }
-            e
-        }
-        Contract::Consume => {
-            let mut e = vec![0; vars];
-            e.extend_from_slice(mem);
-            e
-        }
-    };
-    let mut k = 0;
-    for word in &w.memory.words {
-        if word.stored {
-            expect[vars + w.memory.address(word) as usize] = mask(stored[k], word.width);
-            k += 1;
-        }
-    }
-    assert_eq!(k, stored.len(), "{name}: stored count");
-    assert_eq!(l.outputs.len() - stored.len(), rets.len(), "{name}: rets");
-    for (j, r) in rets.iter().enumerate() {
-        expect[l.outputs[j]] = mask(*r, l.out_widths[j]);
-    }
-    let end = run(&c, Dir::Forward, FUEL, 1 << 20, &start)
-        .unwrap_or_else(|s| panic!("{name}: forward stopped: {s}"));
-    assert_eq!(end, expect, "{name}: forward end");
-    let back = run(&c, Dir::Backward, FUEL, 1 << 20, &end)
-        .unwrap_or_else(|s| panic!("{name}: backward stopped: {s}"));
-    assert_eq!(back, start, "{name}: backward restores input + memory");
-}
-
-fn refused(ir: &str, name: &str, want: &str, at: &str) {
-    match lift_clang(ir, name) {
-        Ok(_) => panic!("{name}: unexpectedly lifted"),
-        Err(e @ Error::Unsupported { line, .. }) => {
-            assert!(e.to_string().contains(want), "{name}: {e}");
-            let l = ir.lines().nth(line.wrapping_sub(1)).unwrap_or_default();
-            assert!(l.contains(at), "{name}: line {line} `{l}` lacks `{at}`");
-        }
-        Err(e) => panic!("{name}: expected Unsupported, got {e}"),
-    }
 }
 
 fn check_refusals(ir: &str) {
@@ -284,7 +197,7 @@ fn check_both(name: &str, mem: &[u32], rets: &[u32], stored: &[u32]) {
 
 #[test]
 fn clang_c99_struct_kernels_lift_and_match_compiled_c() {
-    let golden = parse_golden();
+    let golden = parse_golden(STRUCTS_GOLDEN);
     assert_eq!(golden.len(), SPECS.len() * 16);
     let mut checked = 0usize;
     for (name, scalar_arity, mem_words, stored_words) in SPECS {
@@ -319,7 +232,7 @@ fn clang_c99_struct_standard_vectors_and_copy_contract() {
         &[crc],
         &[crc, 4],
     );
-    let r = parse_golden()
+    let r = parse_golden(STRUCTS_GOLDEN)
         .into_iter()
         .find(|r| r.0 == "nested_pair_xor")
         .expect("row");
@@ -329,81 +242,6 @@ fn clang_c99_struct_standard_vectors_and_copy_contract() {
 #[test]
 fn clang_c99_struct_refusals_fail_closed_by_name() {
     check_refusals(STRUCTS_REFUSED_IR);
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let d = std::env::temp_dir().join(format!(
-            "recant-clang-c99-structs-{}-{tag}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).expect("scratch dir");
-        Self(d)
-    }
-    fn file(&self, name: &str, text: &str) -> PathBuf {
-        let p = self.0.join(name);
-        std::fs::write(&p, text).expect("scratch file");
-        p
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn clang() -> Command {
-    Command::new(recant_lift::clang::clang_bin())
-}
-
-fn normalize_ir(ir: &str) -> String {
-    ir.lines()
-        .map(|l| {
-            if l.starts_with("; ModuleID = ") {
-                "; ModuleID = <path>"
-            } else if l.starts_with("source_filename = ") {
-                "source_filename = \"<path>\""
-            } else {
-                l
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn ok(mut cmd: Command) {
-    let out = cmd
-        .output()
-        .unwrap_or_else(|e| panic!("{cmd:?}: {e} (install clang)"));
-    assert!(
-        out.status.success(),
-        "{cmd:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-fn rv32im_ir(s: &Scratch, name: &str, src_text: &str) -> String {
-    s.file(name, src_text);
-    let ll = s.0.join(format!("{name}.ll"));
-    let mut cmd = clang();
-    cmd.current_dir(&s.0)
-        .args([
-            "-std=c99",
-            "-O1",
-            "--target=riscv32",
-            "-march=rv32im",
-            "-S",
-            "-emit-llvm",
-            name,
-            "-o",
-        ])
-        .arg(&ll);
-    ok(cmd);
-    std::fs::read_to_string(&ll).expect("IR")
 }
 
 fn native_harness(s: &Scratch) -> PathBuf {
@@ -427,46 +265,7 @@ int main(void) {
 }
 "#;
     let src = s.file("harness.c", harness);
-    let exe = s.0.join("harness");
-    let mut cmd = clang();
-    cmd.args(["-std=c99", "-O0", "-Wall", "-Werror"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&exe);
-    ok(cmd);
-    exe
-}
-
-fn run_reference(exe: &Path, rows: &[GoldenRow]) -> Vec<(Vec<u32>, Vec<u32>)> {
-    let mut child = Command::new(exe)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("reference exe");
-    let mut input = String::new();
-    for (name, args, mem, ..) in rows {
-        let mut flat = Vec::with_capacity(16);
-        flat.extend_from_slice(args);
-        flat.extend_from_slice(mem);
-        flat.resize(16, 0);
-        input.push_str(name);
-        for v in flat {
-            input.push_str(&format!(" {v:x}"));
-        }
-        input.push('\n');
-    }
-    std::io::Write::write_all(child.stdin.as_mut().expect("stdin"), input.as_bytes())
-        .expect("stdin");
-    let out = child.wait_with_output().expect("wait");
-    assert!(out.status.success(), "reference failed");
-    String::from_utf8(out.stdout)
-        .expect("utf-8")
-        .lines()
-        .map(|l| {
-            let (r, s) = l.split_once('\t').expect("tab");
-            (parse_words(r), parse_words(s))
-        })
-        .collect()
+    compile_native(s, &src)
 }
 
 /// Live end-to-end verification using the host's `clang` (`clang_bin`):
@@ -476,9 +275,15 @@ fn run_reference(exe: &Path, rows: &[GoldenRow]) -> Vec<(Vec<u32>, Vec<u32>)> {
 #[test]
 #[ignore = "needs clang (host C99 RV32IM parity)"]
 fn live_clang_c99_structs_match_committed_ir_and_native_c() {
-    let s = Scratch::new("live");
-    let ir = rv32im_ir(&s, "structs.c", STRUCT_KERNELS);
-    let ref_ir = rv32im_ir(&s, "structs_refused.c", STRUCT_REFUSED);
+    let s = Scratch::new("structs", "live");
+    let ir = rv32im_ir(&s, "structs.c", STRUCT_KERNELS, "-march=rv32im", &[]);
+    let ref_ir = rv32im_ir(
+        &s,
+        "structs_refused.c",
+        STRUCT_REFUSED,
+        "-march=rv32im",
+        &[],
+    );
     assert_eq!(
         normalize_ir(&ir),
         normalize_ir(STRUCTS_IR),
@@ -490,8 +295,8 @@ fn live_clang_c99_structs_match_committed_ir_and_native_c() {
         "structs_refused_rv32im.ll drifted"
     );
     let exe = native_harness(&s);
-    let golden = parse_golden();
-    let got = run_reference(&exe, &golden);
+    let golden = parse_golden(STRUCTS_GOLDEN);
+    let got = run_reference(&exe, &golden, 16);
     assert_eq!(got.len(), golden.len());
     for (name, scalar_arity, mem_words, stored_words) in SPECS {
         let l = lift_clang(&ir, name).unwrap_or_else(|e| panic!("live {name} failed: {e}"));

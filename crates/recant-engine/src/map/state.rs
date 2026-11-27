@@ -4,8 +4,9 @@
 //! (`from i == lo ...`).
 
 use super::clean::{self, Step};
+use super::mem;
 use super::region::Item;
-use recant_mir::ir::{BinOp, Expr, UpdateOp};
+use recant_mir::ir::{BinOp, Expr, MemOp, UpdateOp};
 
 /// Match `v == k` or `k == v` on cells (`cell = var + 1`), returning `(var, k)`.
 pub(super) fn eq_const(e: &Expr) -> Option<(usize, u32)> {
@@ -93,7 +94,8 @@ impl State {
             return true;
         }
         if let Some(s0) = self.zero_at[v]
-            && clean::kept(&steps[s0..], self.known.len())[v]
+            && (clean::kept(&steps[s0..], self.known.len())[v]
+                || clean::rmw_zero(&steps[s0..], v, self.known.len()))
         {
             self.known[v] = Some(0);
             self.zero_at[v] = Some(steps.len());
@@ -137,6 +139,32 @@ impl State {
         for v in [a, b] {
             if self.known[v] == Some(0) {
                 self.zero_at[v] = Some(next_len);
+            }
+        }
+    }
+
+    /// Update constant state after a bounded runtime-indexed memory access
+    /// `v <=> m[addr]` or `v ^= m[addr]` over `lo..=hi`.
+    pub(super) fn step_mem_dyn(
+        &mut self,
+        v: usize,
+        op: MemOp,
+        vars: usize,
+        lo: u32,
+        hi: u32,
+        next_len: usize,
+    ) {
+        if self.known[v] == Some(0) {
+            self.zero_at[v] = Some(next_len - 1);
+        }
+        self.known[v] = None;
+        if op == MemOp::Exch {
+            for k in lo..=hi {
+                let m = vars + k as usize;
+                if self.known[m] == Some(0) {
+                    self.zero_at[m] = Some(next_len - 1);
+                }
+                self.known[m] = None;
             }
         }
     }
@@ -196,6 +224,16 @@ impl State {
         if let Some((v, 0)) = eq_const(target) {
             self.prove_zero(v, steps);
         }
-        self.eval(target).is_some_and(|w| w != 0)
+        if self.eval(target).is_some_and(|w| w != 0) {
+            return true;
+        }
+        if let Expr::Bin(BinOp::Lt, lhs, rhs) = target {
+            let (_, hi_l) = mem::expr_range(lhs, &self.known);
+            let (lo_r, _) = mem::expr_range(rhs, &self.known);
+            if hi_l < lo_r {
+                return true;
+            }
+        }
+        false
     }
 }

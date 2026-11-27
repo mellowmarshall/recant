@@ -24,7 +24,7 @@ use crate::events::Bits;
 use crate::front::READ_SE;
 use crate::invariants::Violation;
 use crate::pipeline::{Core, CycleSnap};
-use crate::timing::TICKS;
+use crate::timing::{EX_LEVELS, TICKS};
 use crate::uop::Class;
 
 /// Phases of the 8-phase adiabatic power clock (`recant_spice::clocks::TICKS`).
@@ -36,13 +36,19 @@ pub const CALIBRATION: &str = UNCALIBRATED;
 /// Active 2LAL stage-equivalents of one 5-ramp MEM access `[I]`.
 pub const MEM_ACCESS_SE: u64 = 5 * 32 * 2;
 
-/// `[I]` `(total_se, level_ticks)` of one EX datapath pass by [`Class`],
-/// aligned with `crate::front` (`ADDER_SE = 504`, `EX_LEVELS = 9`) and
-/// `recant-engine/src/stages.rs` (`Mul = 3672`, `Logic = 64`, `Move = 32`).
+/// `[I]` `(total_se, level_ticks)` of one EX datapath pass by [`Class`].
+///
+/// `Class::Add` reads its level count directly from [`crate::timing::EX_LEVELS`]
+/// (`9` ticks) and matches `recant-engine/src/stages.rs`'s `ADDER_SE = 504`;
+/// `Mul = 3_672`, `Logic = 64`, and `Move = 32` match the stage-equivalent
+/// counts in `recant-engine/src/stages.rs`. `Class::Mul` uses `2 * TICKS` (`16`
+/// ticks) as an `[I]` model assumption spanning the core's 2-cycle `EX` window
+/// (`Timing::DEFAULT.ex == 2`), rather than `recant-engine`'s standalone 24-tick
+/// PE multiplier latency.
 pub const fn class_profile(class: Class) -> (u64, u32) {
     match class {
-        Class::Mul => (3_672, 16),
-        Class::Add => (504, 9),
+        Class::Mul => (3_672, 2 * TICKS),
+        Class::Add => (504, EX_LEVELS as u32),
         Class::Shift => (320, 5),
         Class::Logic => (64, 2),
         Class::Move => (32, 1),

@@ -239,6 +239,9 @@ pub struct Dag {
 
 impl Dag {
     /// Build the exact dependence DAG for `block`.
+    ///
+    /// **Precondition:** `block` must come from a well-formed module
+    /// (`recant_mir::wf::check`), matching [`ancilla::slots`].
     pub fn build(block: &Block) -> Dag {
         let vars = block.head.values().len();
         let slot = ancilla::slots(block);

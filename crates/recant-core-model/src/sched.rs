@@ -4,10 +4,18 @@
 //! Searches deterministic initial launch offsets (in whole barrel turns,
 //! `slot_offset * timing.threads` cycles) across the barrel contexts so heavy
 //! functional units (`Mul`, `Mem`, `Add`, `Shift`) in `EX` and `MEM` desynchronize
-//! across threads, strictly lowering peak active capacitance, dummy ballast
-//! capacitance, and ballast enable switching energy (`crate::tank`,
-//! `UNCALIBRATED` / `[I]` until `#23` closes) while preserving 0 invariant
+//! across threads, lowering peak capacitance and mean dummy ballast capacitance
+//! (never regressing either relative to the unstaggered baseline, while breaking
+//! ties on ballast enable switching energy and total cycles; `crate::tank`,
+//! `UNCALIBRATED` / `[I]` until `#23` closes) and preserving 0 invariant
 //! violations and bit-exact lockstep parity with `recant-emu`.
+//!
+//! **Capacitance vs. enable-switching trade-off.** Desynchronizing bursts across
+//! more cycles lowers peak active/total capacitance and mean per-cycle dummy
+//! ballast capacitance, but can increase ballast enable-gate switching toggles
+//! (`enable_j`) because the smaller ballast code changes more often over the
+//! longer staggered run. Both metrics are reported directly on [`StaggerReport`]
+//! and [`Pass3Comparison`].
 
 use std::collections::BTreeSet;
 
@@ -22,7 +30,7 @@ use crate::timing::Timing;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StaggerConfig {
     /// Maximum launch stagger per thread in barrel turns (`* timing.threads`
-    /// clock cycles). Default: `4`.
+    /// clock cycles). Default: `6`.
     pub max_slot_offset: u64,
     /// Include core held-bit rings (`Bits::core()`) in [`TankTrace`]. Default: `true`.
     pub include_hold: bool,
@@ -79,7 +87,9 @@ impl StaggerReport {
         self.baseline.tank.mean_ballast_f() - self.best.tank.mean_ballast_f()
     }
 
-    /// Total ballast enable switching energy reduction (`baseline - best`, J).
+    /// Total ballast enable switching energy delta (`baseline - best`, J;
+    /// positive = lower switching energy, negative = enable-switching trade-off
+    /// against lower peak and mean ballast capacitance).
     pub fn enable_reduction_j(&self) -> f64 {
         self.baseline.tank.enable_j() - self.best.tank.enable_j()
     }
@@ -128,7 +138,9 @@ impl Pass3Comparison {
         self.naive.tank.mean_ballast_f() - self.scheduled.tank.mean_ballast_f()
     }
 
-    /// Total ballast enable switching energy reduction (`naive - scheduled`, J).
+    /// Total ballast enable switching energy delta (`naive - scheduled`, J;
+    /// positive = lower switching energy, negative = enable-switching trade-off
+    /// against lower peak and mean ballast capacitance).
     pub fn enable_reduction_j(&self) -> f64 {
         self.naive.tank.enable_j() - self.scheduled.tank.enable_j()
     }

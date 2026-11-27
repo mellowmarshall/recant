@@ -120,7 +120,16 @@ fn segment_module(inputs: &[Value], body: &[Instr], outputs: &[Value]) -> Module
 }
 
 /// Deterministic splitmix64 starts for forward & backward sampled verification.
-fn sampled_stores(n_vars: usize, mem_words: usize, count: usize) -> Vec<Vec<u32>> {
+///
+/// When `mem_words > 0`, half of the random samples bound variables in
+/// `addr_vars` below `mem_words` so in-bounds memory accesses are verified
+/// alongside out-of-bounds `Stop::Mem` fault agreement.
+fn sampled_stores(
+    n_vars: usize,
+    mem_words: usize,
+    addr_vars: &[bool],
+    count: usize,
+) -> Vec<Vec<u32>> {
     let mut s: u64 = 0x5c4e_d879;
     let mut next = move || {
         s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -133,10 +142,16 @@ fn sampled_stores(n_vars: usize, mem_words: usize, count: usize) -> Vec<Vec<u32>
     let mut out = Vec::with_capacity(count + 2);
     out.push(vec![0; total]);
     out.push(vec![u32::MAX; total]);
-    for _ in 0..count {
+    for sample_idx in 0..count {
+        let bound_addrs = mem_words > 0 && sample_idx < (count * 3) / 4;
         let mut st = Vec::with_capacity(total);
-        for _ in 0..n_vars {
-            st.push(next());
+        for v in 0..n_vars {
+            let val = next();
+            if bound_addrs && addr_vars.get(v).copied().unwrap_or(false) {
+                st.push(val % (mem_words as u32));
+            } else {
+                st.push(val);
+            }
         }
         for _ in 0..mem_words {
             st.push(next());
@@ -234,7 +249,21 @@ fn verify_block_sampled(orig: &Block, new_body: &[Instr], order: &[usize]) -> bo
         }
 
         let mem_words = if has_mem { 64 } else { 0 };
-        let stores = sampled_stores(touched.len(), mem_words, 24);
+        let mut addr_vars = vec![false; touched.len()];
+        if has_mem {
+            for ins in old_seg {
+                if let Instr::Mem { addr, .. } = ins {
+                    addr.each_value(&mut |v| {
+                        if let Some(&s) = slot.get(&v)
+                            && let Ok(pos) = touched.binary_search(&s)
+                        {
+                            addr_vars[pos] = true;
+                        }
+                    });
+                }
+            }
+        }
+        let stores = sampled_stores(touched.len(), mem_words, &addr_vars, 24);
         for st in &stores {
             let fa = run(&ca, Dir::Forward, 1, 0, st);
             let fb = run(&cb, Dir::Forward, 1, 0, st);
@@ -289,6 +318,12 @@ fn unchanged_report(m: &Module) -> SchedReport {
 ///
 /// Opt-in: does not modify `crate::pipeline::optimize`. Returns the module
 /// unchanged if `wf::check` or `park::check` fails.
+///
+/// **Imprecise-trap note.** Independent register updates may move across a
+/// memory instruction within a barrier-free segment: R-MIR outcomes remain
+/// identical (`Err(Stop::Mem)` carries no state), though intermediate emulator
+/// register values at the exact trapping PC can differ on an out-of-bounds
+/// memory fault.
 pub fn schedule(m: &Module) -> (Module, SchedReport) {
     schedule_with(m, &SchedConfig::default())
 }

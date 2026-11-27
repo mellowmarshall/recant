@@ -178,12 +178,23 @@ impl Core {
         self
     }
 
+    /// Maximum permitted per-thread launch delay in [`Core::with_launch_offsets`]
+    /// (prevents saturating `ready_cycle` at `u64::MAX` and hanging [`Core::run`]).
+    pub const MAX_LAUNCH_DELAY: u64 = 1_000_000;
+
     /// Configure initial barrel-thread launch staggers (in clock cycles relative
     /// to each [`Core::run`] / [`Core::run_observed`] call) to spread active
     /// datapath capacitance across the 5 barrel contexts without changing
     /// instruction semantics or barrel slot spacing (`cycle mod N`).
+    ///
+    /// Panics if any delay exceeds [`Core::MAX_LAUNCH_DELAY`].
     pub fn with_launch_offsets(mut self, offsets: &[u64]) -> Core {
         for (th, &delay) in self.threads.iter_mut().zip(offsets) {
+            assert!(
+                delay <= Self::MAX_LAUNCH_DELAY,
+                "launch delay {delay} exceeds MAX_LAUNCH_DELAY ({})",
+                Self::MAX_LAUNCH_DELAY
+            );
             th.launch_delay = delay;
         }
         self

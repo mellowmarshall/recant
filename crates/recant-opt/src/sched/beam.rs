@@ -113,6 +113,8 @@ struct BeamState {
     score: ScheduleScore,
 }
 
+type BeamRank = (Reverse<usize>, Reverse<usize>, u32, usize, u64);
+
 impl BeamState {
     fn closed_score(&self, dag: &Dag) -> ScheduleScore {
         let mut s = self.score;
@@ -125,7 +127,7 @@ impl BeamState {
     /// Admissible lower bound on final `peak_load` given remaining unscheduled
     /// instructions (and any open lane-0 slot), preventing the beam from
     /// deferring heavy sub-islands (`Mul`, `Mem`) to the end of a segment.
-    fn beam_rank(&self, dag: &Dag, lo: usize) -> (Reverse<usize>, Reverse<usize>, u32, usize, u64) {
+    fn beam_rank(&self, dag: &Dag, lo: usize) -> BeamRank {
         let s = self.closed_score(dag);
         let mut rem: Vec<u32> = self
             .done
@@ -301,31 +303,26 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
         }
         let mut best_by_key: HashMap<(Vec<bool>, Option<usize>), usize> =
             HashMap::with_capacity(next.len());
-        let mut dedup: Vec<BeamState> = Vec::with_capacity(next.len());
+        let mut dedup: Vec<(BeamRank, BeamState)> = Vec::with_capacity(next.len());
         for cand in next {
             let key = (cand.done.clone(), cand.open);
-            let cand_rank = (cand.beam_rank(dag, lo), cand.order.clone());
+            let rank = cand.beam_rank(dag, lo);
             match best_by_key.get(&key).copied() {
                 Some(idx) => {
-                    let prev_rank = (dedup[idx].beam_rank(dag, lo), dedup[idx].order.clone());
-                    if cand_rank < prev_rank {
-                        dedup[idx] = cand;
+                    if (rank, &cand.order) < (dedup[idx].0, &dedup[idx].1.order) {
+                        dedup[idx] = (rank, cand);
                     }
                 }
                 None => {
                     let idx = dedup.len();
                     best_by_key.insert(key, idx);
-                    dedup.push(cand);
+                    dedup.push((rank, cand));
                 }
             }
         }
-        dedup.sort_by(|a, b| {
-            a.beam_rank(dag, lo)
-                .cmp(&b.beam_rank(dag, lo))
-                .then_with(|| a.order.cmp(&b.order))
-        });
+        dedup.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.order.cmp(&b.1.order)));
         dedup.truncate(width);
-        beam = dedup;
+        beam = dedup.into_iter().map(|(_, st)| st).collect();
     }
 
     let orig_score = ScheduleScore::of_order(dag, &orig);

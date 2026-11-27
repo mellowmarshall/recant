@@ -57,9 +57,8 @@ fn compile_pair(src: &str) -> (Compiled, Compiled) {
     (comp_a, comp_b)
 }
 
-/// Build 5 distinct start stores from `base` (perturbing inputs slightly per
-/// barrel context while preserving any trailing zero ancillas if `keep_zero`
-/// indices are set).
+/// Build 5 distinct start stores from `base` by perturbing `perturb_indices`
+/// per barrel context.
 fn five_stores(base: &[u32], perturb_indices: &[usize]) -> Vec<Vec<u32>> {
     (0..5u32)
         .map(|k| {
@@ -259,6 +258,18 @@ fn pass3_barrel_stagger_cuts_peak_and_ballast_capacitance_on_real_5_thread_workl
             cmp.ballast_reduction_f() >= -1e-24,
             "{name}: ballast capacitance regressed: {:e}",
             cmp.ballast_reduction_f()
+        );
+        // Enable-gate switching energy is measured explicitly and must be
+        // finite/non-negative (it can trade off modestly upward when staggering
+        // cuts peak and mean dummy ballast capacitance across more cycles).
+        assert!(
+            cmp.naive.tank.enable_j().is_finite()
+                && cmp.scheduled.tank.enable_j().is_finite()
+                && cmp.scheduled.tank.enable_j() >= 0.0
+                && cmp.enable_reduction_j().is_finite(),
+            "{name}: invalid enable energy: {:e} -> {:e}",
+            cmp.naive.tank.enable_j(),
+            cmp.scheduled.tank.enable_j()
         );
 
         if cmp.peak_reduction_f() > 0.0 {

@@ -1,8 +1,10 @@
 //! The certificates lock (#556; crate README, The certificates lock),
 //! with no solver: its format, the rules on its rows, the replay handle
 //! (a miss is an error; it runs no solver), the recording replay of the
-//! reproduction (#562), the ratchet, and that only test support and the
-//! lock tool make a replay or a recording handle.
+//! reproduction (#562), and the ratchet. The workspace-wide trust check
+//! (that only test support and the lock tool make a replay or recording handle)
+//! lives in `crates/recant-cli/tests/cli/cert_trust.rs` so scoped CI runs
+//! execute it on every crate change (#902).
 
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::cert_cache::Cache;
@@ -336,59 +338,6 @@ fn a_proved_row_that_drops_needs_a_declared_line() {
         "a row may go to proved freely"
     );
     assert_eq!(drops(&base, &Lock::default()).len(), 1, "a removed row");
-}
-
-/// Trust (#556): only `recant-smt`'s own solver module and the lock tool
-/// may name the replay or recording constructors or the record run's
-/// variable in any crate's `src`: the product never takes an answer from
-/// the lock. Test support (`tests/`) makes them.
-#[test]
-fn only_test_support_and_the_lock_tool_make_a_replay_or_recording_handle() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let allowed = [
-        "crates/recant-smt/src/solver.rs",
-        "crates/recant-smt/src/bin/recant-certs-lock.rs",
-    ];
-    let names = [
-        "Z3::replay",
-        "replay_recording",
-        ".recording(",
-        "Recorder::new",
-        "RECANT_CERT_LOCK",
-    ];
-    let mut found = Vec::new();
-    let mut stack = vec![std::path::PathBuf::from(root).join("crates")];
-    let mut files = 0;
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).expect("a directory").flatten() {
-            let p = e.path();
-            let rel = p
-                .strip_prefix(root)
-                .expect("under the root")
-                .to_string_lossy()
-                .into_owned();
-            if p.is_dir() && !rel.contains("/tests") && !rel.ends_with("/target") {
-                stack.push(p);
-            } else if rel.contains("/src/") && rel.ends_with(".rs") {
-                files += 1;
-                let text = std::fs::read_to_string(&p).expect("a source");
-                for (n, l) in text.lines().enumerate() {
-                    let code = l.trim_start();
-                    if !code.starts_with("//")
-                        && names.iter().any(|x| code.contains(x))
-                        && !allowed.contains(&rel.as_str())
-                    {
-                        found.push(format!("{rel}:{}: {code}", n + 1));
-                    }
-                }
-            }
-        }
-    }
-    assert!(files > 100, "the crates' sources: {files}");
-    assert!(
-        found.is_empty(),
-        "a replay or recording handle outside test support and the lock tool: {found:#?}"
-    );
 }
 
 /// A counterexample past [`MAX_VALUES`] bytes is cut from its row (its

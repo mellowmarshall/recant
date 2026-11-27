@@ -41,51 +41,10 @@ use recant_meter::{
 /// One heavy test's budget entry: `(test_name, &[(unit, limit)])`.
 pub type Entry = (&'static str, &'static [(Unit, u64)]);
 
-const TOTAL: usize = backend::ENTRIES.len()
-    + cli::ENTRIES.len()
-    + core_model::ENTRIES.len()
-    + layout::ENTRIES.len()
-    + lift::ENTRIES.len()
-    + mir::ENTRIES.len()
-    + smt::ENTRIES.len()
-    + spice::ENTRIES.len()
-    + syntax::ENTRIES.len()
-    + workloads::ENTRIES.len();
-
-const ALL: [Entry; TOTAL] = {
-    let mut out: [Entry; TOTAL] = [("", &[]); TOTAL];
-    let mut n = 0;
-    let parts: [&[Entry]; 10] = [
-        backend::ENTRIES,
-        cli::ENTRIES,
-        core_model::ENTRIES,
-        layout::ENTRIES,
-        lift::ENTRIES,
-        mir::ENTRIES,
-        smt::ENTRIES,
-        spice::ENTRIES,
-        syntax::ENTRIES,
-        workloads::ENTRIES,
-    ];
-    let mut p = 0;
-    while p < parts.len() {
-        let mut i = 0;
-        while i < parts[p].len() {
-            out[n] = parts[p][i];
-            n += 1;
-            i += 1;
-        }
-        p += 1;
-    }
-    out
-};
-
-/// Each heavy test's budget, by test function name.
-pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &ALL;
-
 /// Each crate's budget module entries, keyed by workspace crate directory name
 /// (verified by `crates/recant-cli/tests/cli/budgets.rs` so per-module CI
 /// selection in `scripts/ship/ci_select.py` never misses an owning crate).
+/// Both `TOTAL` and `BUDGETS` are derived from this single table (§4).
 pub const BY_CRATE: &[(&str, &[Entry])] = &[
     ("recant-backend", backend::ENTRIES),
     ("recant-cli", cli::ENTRIES),
@@ -98,6 +57,36 @@ pub const BY_CRATE: &[(&str, &[Entry])] = &[
     ("recant-syntax", syntax::ENTRIES),
     ("recant-workloads", workloads::ENTRIES),
 ];
+
+const TOTAL: usize = {
+    let mut n = 0;
+    let mut p = 0;
+    while p < BY_CRATE.len() {
+        n += BY_CRATE[p].1.len();
+        p += 1;
+    }
+    n
+};
+
+const ALL: [Entry; TOTAL] = {
+    let mut out: [Entry; TOTAL] = [("", &[]); TOTAL];
+    let mut n = 0;
+    let mut p = 0;
+    while p < BY_CRATE.len() {
+        let entries = BY_CRATE[p].1;
+        let mut i = 0;
+        while i < entries.len() {
+            out[n] = entries[i];
+            n += 1;
+            i += 1;
+        }
+        p += 1;
+    }
+    out
+};
+
+/// Each heavy test's budget, by test function name.
+pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &ALL;
 
 /// Each tier's limit on the sum of its tests' budgets.
 pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[

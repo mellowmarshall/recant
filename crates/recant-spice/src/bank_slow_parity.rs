@@ -113,20 +113,24 @@ pub struct Law {
 impl Law {
     /// The terms of the steps `(d0, dh)` (five odd harmonics).
     pub fn new(d0: f64, dh: &[Cx]) -> Result<Law, String> {
-        assert!(d0.is_finite(), "Law::new: d0 must be finite, got {d0}");
-        if dh.len() != ODD.len()
+        if !d0.is_finite()
             || d0 <= 0.0
+            || dh.len() != ODD.len()
             || dh.iter().any(|x| !x.abs().is_finite() || x.abs() <= 0.0)
         {
             return Err(format!("steps d0 {d0:e}, {} harmonics", dh.len()));
         }
         let harm: [f64; 5] = std::array::from_fn(|k| 2.0 * alpha(ODD[k]) * d0 / dh[k].abs());
         let g_h = ROW[0] - (0..5).map(|k| ROW[1 + k] * harm[k]).sum::<f64>();
-        assert!(
-            g_h.is_finite() && g_h > 0.0,
-            "Law::new: G_H must be finite and positive, got {g_h}"
-        );
+        if !(g_h.is_finite() && g_h > 0.0) {
+            return Err(format!(
+                "Law::new: G_H must be finite and positive, got {g_h}"
+            ));
+        }
         let dc = KC / (4.0 * CPM * g_h * M as f64);
+        if !dc.is_finite() {
+            return Err(format!("Law::new: dC must be finite, got {dc}"));
+        }
         Ok(Law { harm, g_h, dc })
     }
 }

@@ -141,23 +141,21 @@ fn bank_slow_parity_harm_from_the_law_steps() {
 }
 
 #[test]
-#[should_panic(expected = "d0 must be finite")]
 fn bank_slow_parity_law_rejects_infinite_d0() {
     let ((_, dh), _) = steps_and_law();
-    let _ = Law::new(f64::INFINITY, &dh);
+    assert!(Law::new(f64::INFINITY, &dh).is_err());
 }
 
 #[test]
-#[should_panic(expected = "d0 must be finite")]
 fn bank_slow_parity_law_rejects_nan_d0() {
     let ((_, dh), _) = steps_and_law();
-    let _ = Law::new(f64::NAN, &dh);
+    assert!(Law::new(f64::NAN, &dh).is_err());
 }
 
 #[test]
-#[should_panic(expected = "G_H must be finite and positive")]
 fn bank_slow_parity_law_rejects_nonfinite_g_h() {
-    let _ = Law::new(1e10, &[Cx::new(1e-308, 0.0); 5]);
+    let err = Law::new(1e10, &[Cx::new(1e-308, 0.0); 5]).unwrap_err();
+    assert!(err.contains("G_H"), "{err}");
 }
 
 #[test]

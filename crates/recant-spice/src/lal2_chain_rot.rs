@@ -22,15 +22,15 @@
 //! cycle, so a block of `cycles` simulated cycles takes wave −1 and the
 //! waves `0 ..= cycles` ([`rot4_block_chain`], `cycles + 2` values per
 //! signal, `Chain::cycles` set to `cycles`). A segment takes the waves
-//! `first − 1 ..= first + 16` as #716's segments do
-//! ([`rot4_segment_chain`]).
+//! `first − 1 ..= first + len` via [`crate::bank_cosim_rot::Leg::chain`]
+//! (16 cycles by default, [`crate::bank_cosim_rot::segment_chain`], or 8
+//! cycles for [`crate::bank_cosim_rot::LEG_8`]).
 //!
 //! **Null inputs** ([`null_shorts`]): a `SymTree` gate whose input has no
 //! value while its clock is up joins the clock to ground. The audit walks
 //! every clock pulse of every shared-tree gate inside a run and checks
 //! that each input has exactly one wire up.
 
-use crate::bank_slow_block_seg::SEGMENT;
 use crate::clocks::{TICKS, Timing};
 use crate::lal2_chain::{Chain, Kind, Load, Signal, polarity, wire};
 use crate::lal2_prefix::{self as px, Combo};
@@ -130,17 +130,6 @@ pub fn rot4_block_chain(waves: [&[Combo]; 4], cycles: usize) -> Result<Chain, St
     }
     let mut c = rot4(waves)?;
     c.cycles = cycles;
-    c.check()?;
-    Ok(c)
-}
-
-/// A slow-loop segment's chain: each stream holds the waves
-/// `first − 1 ..= first + SEGMENT` ([`crate::bank_slow_block_seg::chain`]).
-pub fn rot4_segment_chain(waves: [&[Combo]; 4]) -> Result<Chain, String> {
-    if waves[0].len() != SEGMENT + 2 {
-        return Err(format!("a segment takes {} waves", SEGMENT + 2));
-    }
-    let c = rot4(waves)?;
     c.check()?;
     Ok(c)
 }

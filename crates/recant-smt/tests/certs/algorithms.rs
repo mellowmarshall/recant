@@ -221,11 +221,6 @@ fn tier2_suite_certificate_queries_are_built_and_the_same_on_every_build() {
     crate::lift_checker_cases::check_suite_queries(&all, true);
 }
 
-/// The claim `kind` of `x`.
-fn one_claim(x: &Accepted, kind: Kind) -> Forms {
-    claim(x, &x.lifted.checked().expect("checked"), kind).0
-}
-
 /// The claims Z3 decides in neither form within its limits (the
 /// fail-fast `solver::ATTEMPT_RLIMIT`, and 1024 MB a query), by algorithm and simulation claim (the table's
 /// `NotInPlace` algorithms are not built at all). Each listed one stays
@@ -241,14 +236,84 @@ const UNDECIDED: &[(&str, Claim)] = &[
     ("suite::arith::fix16_div", Claim::BackendBackSim),
 ];
 
-/// Is `c`'s simulation form tried before its whole-run form
-/// ([`SIM_FIRST`])?
-fn sim_first(c: &Forms) -> bool {
-    c.whole.as_ref().is_some_and(|w| {
-        SIM_FIRST
-            .iter()
-            .any(|(n, k, _)| *n == w.name && *k == w.claim)
-    })
+/// The simulation [`Claim`] of `kind` when it is a backend claim (`None` for
+/// lift claims, none of which are [`UNDECIDED`]).
+fn backend_sim_claim(kind: Kind) -> Option<Claim> {
+    match kind {
+        Kind::Lift => None,
+        Kind::Backend => Some(Claim::BackendSim),
+        Kind::BackendBack => Some(Claim::BackendBackSim),
+    }
+}
+
+/// Build and prove `kind` of `x` lazily: skip [`UNDECIDED`] before building
+/// their large queries, and for [`Kind::BackendBack`] build the fallback form
+/// only when the first-tried form does not prove.
+fn prove_item(
+    z3: &Z3,
+    all: &[Accepted],
+    x: &Accepted,
+    kind: Kind,
+) -> (String, Claim, Option<bool>, bool) {
+    let n = name(x.algo);
+    if let Some(sc) = backend_sim_claim(kind)
+        && UNDECIDED.iter().any(|(p, k)| *p == x.algo.path && *k == sc)
+    {
+        // not run here: it proves nothing, and its queries need not
+        // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided);
+        // a listed claim never counts as a SIM_FIRST claim (no claim is
+        // in both lists)
+        return (n, sc, None, false);
+    }
+    let (l, p) = (&x.lifted, &x.compiled);
+    let c = l.checked().expect("checked");
+    let s = |e: &dyn std::fmt::Display| e.to_string();
+    let or = |r: Result<Certificate, String>| r.unwrap_or_else(|e| panic!("{n}: {e}"));
+    match kind {
+        Kind::Lift => {
+            let cert = or(lift_struct::certificate(&x.func, l, &n));
+            assert!(proved(z3, &cert, all), "{n}: neither form proved");
+            (cert.name, cert.claim, Some(true), false)
+        }
+        Kind::Backend => {
+            let cert = or(sim_backend::backend(&c, p, &n).map_err(|e| s(&e)));
+            assert!(proved(z3, &cert, all), "{n}: neither form proved");
+            (cert.name, cert.claim, Some(true), false)
+        }
+        Kind::BackendBack => {
+            let build_whole = || {
+                if !l.headers.is_empty() {
+                    return None;
+                }
+                match backend_cert::backend_back(p, &n).map_err(|e| s(&e)) {
+                    Ok(w) => Some(w),
+                    Err(e) if e.starts_with(TOO_MANY_PATHS) => None,
+                    Err(e) => panic!("{n}: {e}"),
+                }
+            };
+            let build_sim = || or(sim_backend::backend_back(&c, p, &n).map_err(|e| s(&e)));
+            // Tier 2 `check_suite_queries` verifies that every loop-free
+            // whole-run form builds (`wholes` count); here `SIM_FIRST` skips
+            // building the whole-run form unless the simulation proof fails.
+            let first = l.headers.is_empty()
+                && SIM_FIRST
+                    .iter()
+                    .any(|(sn, sk, _)| *sn == n && *sk == Claim::BackendBack);
+            let (ok, by_sim) = if first {
+                if proved(z3, &build_sim(), all) {
+                    (true, true)
+                } else {
+                    (build_whole().is_some_and(|w| proved(z3, &w, all)), false)
+                }
+            } else if build_whole().is_some_and(|w| proved(z3, &w, all)) {
+                (true, false)
+            } else {
+                (proved(z3, &build_sim(), all), true)
+            };
+            assert!(ok, "{n}: neither form proved");
+            (n, Claim::BackendBackSim, Some(by_sim), first)
+        }
+    }
 }
 
 /// Every claim of every accepted algorithm is proved, in the whole-run
@@ -276,32 +341,7 @@ fn suite_lift_and_backend_certificates() {
     let size = |(x, k): &(&Accepted, Kind)| (x.compiled.program.machine.prog.len(), *k);
     // each claim's name and kind, and `None` for a listed one, else
     // whether the simulation form proved it
-    let by = longest_first(&items, size, |(x, k)| {
-        let c = one_claim(x, *k);
-        let listed = UNDECIDED
-            .iter()
-            .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
-        if listed {
-            // not run here: it proves nothing, and its queries need not
-            // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided);
-            // a listed claim never counts as a SIM_FIRST claim (no claim is
-            // in both lists)
-            return (c.sim.name, c.sim.claim, None, false);
-        }
-        let whole = || c.whole.as_ref().is_some_and(|w| proved(&z3, w, all));
-        let sim = || proved(&z3, &c.sim, all);
-        // either form, proved, proves the claim; the order is only cost
-        // (support::SIM_FIRST)
-        let first = sim_first(&c);
-        let (ok, by_sim) = match first {
-            true if sim() => (true, true),
-            true => (whole(), false),
-            false if whole() => (true, false),
-            false => (sim(), true),
-        };
-        assert!(ok, "{}: neither form proved", c.sim.name);
-        (c.sim.name, c.sim.claim, Some(by_sim), first)
-    });
+    let by = longest_first(&items, size, |&(x, k)| prove_item(&z3, all, x, k));
     let (mut by_sim, mut undecided) = (Vec::new(), Vec::new());
     for (n, k, b, _) in &by {
         match b {
@@ -365,23 +405,38 @@ fn opt_in_suite_undecided_claims_stay_undecided() {
     assert_eq!(seen, UNDECIDED.len(), "every listed claim exists");
 }
 
-/// `c`, the program of `x` (or its optimized form), compiled as `p`,
-/// agrees with native code on the vectors' steps and on the sweep, on the
-/// interpreter and the emulator, forward and backward; and its outputs
-/// meet the algorithm's independent check. The tuples at once (#222).
-/// Gives how many tuples ran.
-fn runs_as_native(x: &Accepted, c: &Checked, p: &recant_backend::Compiled) -> usize {
-    let l = &x.lifted;
-    let mut tuples = sweep(x.algo.native.arity(), 41);
+/// Collect each algorithm's vector input tuples once for `op_counts`, verifying
+/// every vector against native code.
+fn vector_tuples() -> std::collections::HashMap<String, Vec<Vec<u32>>> {
+    let mut by_path: std::collections::HashMap<String, Vec<Vec<u32>>> =
+        std::collections::HashMap::new();
     for v in vectors() {
         let got = (v.run)(&mut |path, args| {
-            if path == x.algo.path {
-                tuples.push(args.to_vec());
-            }
+            by_path
+                .entry(path.to_string())
+                .or_default()
+                .push(args.to_vec());
             algo(path).native.call(args)
         });
         assert_eq!(got, v.want, "{}", v.source);
     }
+    by_path
+}
+
+/// `c`, the program of `x` (or its optimized form), compiled as `p`,
+/// agrees with native code on the vectors' steps (`extra`) and on the sweep, on the
+/// interpreter and the emulator, forward and backward; and its outputs
+/// meet the algorithm's independent check. The tuples at once (#222).
+/// Gives how many tuples ran.
+fn runs_as_native(
+    x: &Accepted,
+    c: &Checked,
+    p: &recant_backend::Compiled,
+    extra: &[Vec<u32>],
+) -> usize {
+    let l = &x.lifted;
+    let mut tuples = sweep(x.algo.native.arity(), 41);
+    tuples.extend_from_slice(extra);
     recant_smt::cert_par::each(&tuples, |args| {
         let start = l.store(args);
         let out = x.algo.native.call(args);
@@ -468,6 +523,8 @@ fn op_counts(part: fn(&str) -> bool) {
         "{OPT_ALONE}: not accepted"
     );
     let z3 = z3();
+    let vec_tuples = vector_tuples();
+    let extra_for = |path: &str| vec_tuples.get(path).map_or(&[][..], Vec::as_slice);
     let these: Vec<&Accepted> = all.iter().filter(|x| part(x.algo.path)).collect();
     // the algorithms at once (#218: run one by one, they were the solver
     // suite's last test), each one's two halves too (#288)
@@ -488,7 +545,7 @@ fn op_counts(part: fn(&str) -> bool) {
         if o != *m {
             let c = wf::check(&o).expect("checked");
             let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{e}"));
-            ran = Some(runs_as_native(x, &c, &p));
+            ran = Some(runs_as_native(x, &c, &p, extra_for(x.algo.path)));
             // the changed blocks at once too
             let cs = certs(m, &o, &name(x.algo));
             for (c, ok) in cs
@@ -515,6 +572,7 @@ fn op_counts(part: fn(&str) -> bool) {
             x,
             &wf::check(&x.lifted.module).expect("checked"),
             &x.compiled,
+            extra_for(x.algo.path),
         )),
         Half::Opt => one(x),
     });

@@ -274,18 +274,21 @@ fn demangle(s: &str) -> Option<String> {
 
 /// Every lifted program of [`LIFTED`] under `root`.
 pub fn lifted(root: &Path) -> Result<Vec<Costed>, String> {
+    let irs: Vec<Result<String, String>> =
+        recant_meter::par::each(&LIFTED, |&(source, name)| ir(root, source, name));
     let mut out = Vec::new();
-    for (source, name) in LIFTED {
-        let ir = ir(root, source, name)?;
+    for ((source, name), ir_res) in LIFTED.iter().zip(irs) {
+        let ir = ir_res?;
         let Ok(gated) = recant_lift::gate(&ir) else {
             continue;
         };
-        for f in functions(&ir, name) {
-            let Ok(l) = recant_lift::lift_gated(&gated, &f) else {
-                continue;
-            };
-            out.push(Costed::lifted(format!("{source}@{f}"), l));
-        }
+        let funcs = functions(&ir, name);
+        let lifted_items = recant_meter::par::each(&funcs, |f| {
+            recant_lift::lift_gated(&gated, f)
+                .ok()
+                .map(|l| Costed::lifted(format!("{source}@{f}"), l))
+        });
+        out.extend(lifted_items.into_iter().flatten());
     }
     Ok(out)
 }

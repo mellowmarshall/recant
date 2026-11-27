@@ -22,40 +22,49 @@ pub(crate) const GLUE: &str = "two tokens with no space between them";
 pub(crate) const ID: &str = "a number of a name or label not as LLVM prints it";
 
 /// A token of a module line.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum T {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum T<'a> {
     /// A label `name:` at column 0.
     Label,
     /// `%`, `@` or `!` and a name (quoted or not); a `!` with no name
     /// is [`T::Punct`] and must open a tuple (`!{`).
     Name(char),
     /// An attribute group `#N`, or a debug record `#dbg_...`.
-    Group(String),
+    Group(&'a str),
     /// A string `"..."`.
-    Str(String),
+    Str(&'a str),
     /// A number: an integer, a float (`1.0e+00`, `0x7FF8...`), `+inf`.
     Num,
     /// A keyword, a type or a field name.
-    Word(String),
+    Word(&'a str),
     /// `...` (a variadic parameter list).
     Ellipsis,
     /// Punctuation: `()[]{}<>,=:*|`.
     Punct(char),
 }
 
-fn name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "-$._".contains(c)
+#[inline]
+fn name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'$' | b'.' | b'_')
 }
 
-fn punct(c: char) -> bool {
-    "()[]{}<>,=:*|".contains(c)
+#[inline]
+fn punct_byte(b: u8) -> bool {
+    matches!(
+        b,
+        b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'<' | b'>' | b',' | b'=' | b':' | b'*' | b'|'
+    )
 }
 
 /// The end of the digits from `i`, which must be a number as LLVM prints
 /// an id: no leading zero, at most `2^32 - 1` (LLVM wraps a larger one).
-fn id(c: &[char], i: usize) -> Result<usize, String> {
-    let e = i + c[i..].iter().take_while(|d| d.is_ascii_digit()).count();
-    let n: String = c[i..e].iter().collect();
+fn id(text: &str, i: usize) -> Result<usize, String> {
+    let b = text.as_bytes();
+    let mut e = i;
+    while e < b.len() && b[e].is_ascii_digit() {
+        e += 1;
+    }
+    let n = &text[i..e];
     if (n.len() > 1 && n.starts_with('0')) || n.parse::<u32>().is_err() {
         return Err(format!("{ID}: `{n}`"));
     }
@@ -65,29 +74,32 @@ fn id(c: &[char], i: usize) -> Result<usize, String> {
 /// The end of the number at `i` as LLVM ends it: `-`? digits, then a
 /// fraction and an exponent (`e` only before a digit), or a hex `0x`
 /// with one kind letter of `KLMHR` at most; `+inf` and `-inf`.
-fn number(c: &[char], i: usize) -> Result<usize, String> {
-    let digits = |from: usize, hex: bool| {
-        from + c[from..]
-            .iter()
-            .take_while(|d| {
-                if hex {
-                    d.is_ascii_hexdigit()
-                } else {
-                    d.is_ascii_digit()
-                }
-            })
-            .count()
+fn number(b: &[u8], i: usize) -> Result<usize, String> {
+    let digits = |mut from: usize, hex: bool| {
+        if hex {
+            while from < b.len() && b[from].is_ascii_hexdigit() {
+                from += 1;
+            }
+        } else {
+            while from < b.len() && b[from].is_ascii_digit() {
+                from += 1;
+            }
+        }
+        from
     };
-    let signed = usize::from(matches!(c[i], '+' | '-'));
+    let signed = usize::from(matches!(b[i], b'+' | b'-'));
     let at = i + signed;
-    if c[at..].starts_with(&['i', 'n', 'f']) && signed == 1 {
+    if signed == 1 && b[at..].starts_with(b"inf") {
         return Ok(at + 3);
     }
-    if c[i] == '+' || !c.get(at).is_some_and(char::is_ascii_digit) {
-        return Err(format!("a `{}` that starts no number", c[i]));
+    if b[i] == b'+' || !b.get(at).is_some_and(u8::is_ascii_digit) {
+        return Err(format!("a `{}` that starts no number", b[i] as char));
     }
-    if signed == 0 && c[at..].starts_with(&['0', 'x']) {
-        let kind = usize::from(c.get(at + 2).is_some_and(|k| "KLMHR".contains(*k)));
+    if signed == 0 && b[at..].starts_with(b"0x") {
+        let kind = usize::from(
+            b.get(at + 2)
+                .is_some_and(|k| matches!(k, b'K' | b'L' | b'M' | b'H' | b'R')),
+        );
         let e = digits(at + 2 + kind, true);
         return if e > at + 2 + kind {
             Ok(e)
@@ -96,11 +108,11 @@ fn number(c: &[char], i: usize) -> Result<usize, String> {
         };
     }
     let mut e = digits(at, false);
-    if c.get(e) == Some(&'.') {
+    if b.get(e) == Some(&b'.') {
         e = digits(e + 1, false);
-        let sign = usize::from(c.get(e + 1).is_some_and(|s| "+-".contains(*s)));
-        if matches!(c.get(e), Some('e' | 'E'))
-            && c.get(e + 1 + sign).is_some_and(char::is_ascii_digit)
+        let sign = usize::from(b.get(e + 1).is_some_and(|s| matches!(s, b'+' | b'-')));
+        if matches!(b.get(e), Some(b'e' | b'E'))
+            && b.get(e + 1 + sign).is_some_and(u8::is_ascii_digit)
         {
             e = digits(e + 1 + sign, false);
         }
@@ -111,47 +123,58 @@ fn number(c: &[char], i: usize) -> Result<usize, String> {
 /// The tokens of the module line `text` (its comment cut); `indented`
 /// lines have no label. `Err` names the character no token starts with,
 /// two tokens glued, or an id not as LLVM prints it.
-pub(crate) fn line(text: &str, indented: bool) -> Result<Vec<T>, String> {
-    let c: Vec<char> = text.chars().collect();
-    let (mut i, mut out) = (0, Vec::new());
-    let span = |i: &mut usize, ok: &dyn Fn(char) -> bool| {
-        while *i < c.len() && ok(c[*i]) {
-            *i += 1;
-        }
-    };
+pub(crate) fn line(text: &str, indented: bool) -> Result<Vec<T<'_>>, String> {
+    let mut out = Vec::new();
+    line_into(text, indented, &mut out)?;
+    Ok(out)
+}
+
+/// [`line`], reusing `out`'s buffer across lines.
+pub(crate) fn line_into<'a>(
+    text: &'a str,
+    indented: bool,
+    out: &mut Vec<T<'a>>,
+) -> Result<(), String> {
+    out.clear();
+    let b = text.as_bytes();
+    let mut i = 0;
     if !indented {
         let mut j = 0;
-        span(&mut j, &name_char);
-        if j > 0 && c.get(j) == Some(&':') {
-            if c[..j].iter().all(char::is_ascii_digit) {
-                id(&c, 0)?;
+        while j < b.len() && name_byte(b[j]) {
+            j += 1;
+        }
+        if j > 0 && b.get(j) == Some(&b':') {
+            if b[..j].iter().all(u8::is_ascii_digit) {
+                id(text, 0)?;
             }
             out.push(T::Label);
             i = j + 1;
         }
     }
-    while i < c.len() {
-        let x = c[i];
+    while i < b.len() {
+        let x = b[i];
         let start = i;
         i += 1;
         let tok = match x {
-            ' ' => continue,
-            '%' | '@' | '!' if c.get(i) == Some(&'"') => {
+            b' ' => continue,
+            b'%' | b'@' | b'!' if b.get(i) == Some(&b'"') => {
                 let open = i + 1;
                 i = open;
-                span(&mut i, &|ch| ch != '"');
-                if i == c.len() {
+                while i < b.len() && b[i] != b'"' {
+                    i += 1;
+                }
+                if i == b.len() {
                     return Err("an unclosed quoted name".to_string());
                 }
-                if x != '!' && i == open {
-                    return Err(format!("a `{x}` with no name"));
+                if x != b'!' && i == open {
+                    return Err(format!("a `{}` with no name", x as char));
                 }
-                if x != '!' {
+                if x != b'!' {
                     let mut k = open;
                     while k < i {
-                        if c[k] == '\\' && c.get(k + 1) == Some(&'\\') {
+                        if b[k] == b'\\' && b.get(k + 1) == Some(&b'\\') {
                             k += 2;
-                        } else if c[k] == '\\' && c.get(k + 1..k + 3) == Some(&['0', '0']) {
+                        } else if b[k] == b'\\' && b.get(k + 1..k + 3) == Some(b"00") {
                             return Err("a NUL byte in a quoted name".to_string());
                         } else {
                             k += 1;
@@ -159,76 +182,88 @@ pub(crate) fn line(text: &str, indented: bool) -> Result<Vec<T>, String> {
                     }
                 }
                 i += 1;
-                T::Name(x)
+                T::Name(x as char)
             }
-            '%' | '@' | '!' if c.get(i).is_some_and(char::is_ascii_digit) => {
-                i = id(&c, i)?;
-                T::Name(x)
+            b'%' | b'@' | b'!' if b.get(i).is_some_and(u8::is_ascii_digit) => {
+                i = id(text, i)?;
+                T::Name(x as char)
             }
-            '%' | '@' | '!' => {
-                span(&mut i, &name_char);
+            b'%' | b'@' | b'!' => {
+                while i < b.len() && name_byte(b[i]) {
+                    i += 1;
+                }
                 match (i > start + 1, x) {
-                    (true, _) => T::Name(x),
+                    (true, _) => T::Name(x as char),
                     // a bare `!` opens a metadata tuple `!{`: no other
                     // (`! 0 = ...` is a standalone metadata entity in LLVM)
-                    (false, '!') if c.get(i) == Some(&'{') => T::Punct('!'),
-                    (false, _) => return Err(format!("a `{x}` with no name")),
+                    (false, b'!') if b.get(i) == Some(&b'{') => T::Punct('!'),
+                    (false, _) => return Err(format!("a `{}` with no name", x as char)),
                 }
             }
-            '#' if c.get(i).is_some_and(char::is_ascii_digit) => {
-                i = id(&c, i)?;
-                T::Group(c[start..i].iter().collect())
+            b'#' if b.get(i).is_some_and(u8::is_ascii_digit) => {
+                i = id(text, i)?;
+                T::Group(&text[start..i])
             }
-            '#' if c[i..].starts_with(&['d', 'b', 'g', '_']) => {
-                span(&mut i, &|ch| ch.is_ascii_alphanumeric() || ch == '_');
-                T::Group(c[start..i].iter().collect())
+            b'#' if b[i..].starts_with(b"dbg_") => {
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                T::Group(&text[start..i])
             }
-            '#' => return Err("a `#` with no group".to_string()),
-            '"' => {
-                span(&mut i, &|ch| ch != '"');
-                if i == c.len() {
+            b'#' => return Err("a `#` with no group".to_string()),
+            b'"' => {
+                while i < b.len() && b[i] != b'"' {
+                    i += 1;
+                }
+                if i == b.len() {
                     return Err("an unclosed string".to_string());
                 }
                 i += 1;
-                if c.get(i) == Some(&':') {
+                if b.get(i) == Some(&b':') {
                     return Err("a quoted label (LLVM reads `\"...\":` as one)".to_string());
                 }
-                T::Str(c[start..i].iter().collect())
+                T::Str(&text[start..i])
             }
-            '0'..='9' | '+' | '-' => {
-                i = number(&c, start)?;
+            b'0'..=b'9' | b'+' | b'-' => {
+                i = number(b, start)?;
                 T::Num
             }
-            _ if x.is_ascii_alphabetic() || x == '_' => {
-                let typed = matches!(x, 'i' | 'b') && c.get(i).is_some_and(char::is_ascii_digit);
+            _ if x.is_ascii_alphabetic() || x == b'_' => {
+                let typed = matches!(x, b'i' | b'b') && b.get(i).is_some_and(u8::is_ascii_digit);
                 if typed {
-                    span(&mut i, &|ch| ch.is_ascii_digit());
+                    while i < b.len() && b[i].is_ascii_digit() {
+                        i += 1;
+                    }
                 } else {
-                    span(&mut i, &|ch| ch.is_ascii_alphanumeric() || ch == '_');
+                    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                        i += 1;
+                    }
                 }
-                let w: String = c[start..i].iter().collect();
+                let w = &text[start..i];
                 if w.starts_with("cc") && w != "cc" && w != "ccc" {
                     return Err(format!("a word LLVM cuts after `cc`: `{w}`"));
                 }
                 T::Word(w)
             }
-            '.' if c.get(i) == Some(&'.') && c.get(i + 1) == Some(&'.') => {
+            b'.' if b.get(i) == Some(&b'.') && b.get(i + 1) == Some(&b'.') => {
                 i += 2;
                 T::Ellipsis
             }
-            '$' => return Err("a `$` (a comdat name or label: rustc writes none)".to_string()),
-            _ if punct(x) => T::Punct(x),
-            _ => return Err(format!("a character outside LLVM's tokens: `{x}`")),
+            b'$' => return Err("a `$` (a comdat name or label: rustc writes none)".to_string()),
+            _ if punct_byte(x) => T::Punct(x as char),
+            _ => {
+                let ch = text[start..].chars().next().unwrap_or(x as char);
+                return Err(format!("a character outside LLVM's tokens: `{ch}`"));
+            }
         };
         let glued = !matches!(tok, T::Punct(_))
-            && c.get(i).is_some_and(|n| *n != ' ' && !punct(*n))
-            && !(tok == T::Word("c".into()) && c[i] == '"');
+            && b.get(i).is_some_and(|n| *n != b' ' && !punct_byte(*n))
+            && !(matches!(tok, T::Word("c")) && b[i] == b'"');
         if glued {
-            let to = (i + 12).min(c.len());
-            let around: String = c[start..to].iter().collect();
-            return Err(format!("{GLUE}: `{around}`"));
+            let tail: String = text[i..].chars().take(12).collect();
+            return Err(format!("{GLUE}: `{}{tail}`", &text[start..i]));
         }
         out.push(tok);
     }
-    Ok(out)
+    Ok(())
 }

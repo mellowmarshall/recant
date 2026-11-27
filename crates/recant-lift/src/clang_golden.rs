@@ -340,8 +340,11 @@ pub(crate) fn run_suites(
     let mut errors = Vec::new();
     let mut code = 1u8;
 
-    for &suite in suites {
-        if let Err((s_code, err)) = run_suite(dir, suite, check, bin, tmp.path()) {
+    let results: Vec<Result<(), (u8, String)>> = recant_meter::par::each(suites, |&suite| {
+        run_suite(dir, suite, check, bin, tmp.path())
+    });
+    for res in results {
+        if let Err((s_code, err)) = res {
             code = code.max(s_code);
             errors.push(err);
         }

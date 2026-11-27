@@ -181,7 +181,7 @@ def write_manifest(path: Path, binaries: list[dict[str, object]]) -> None:
     os.replace(tmp, path)
 
 
-def run_binary(label: str, exe: str, cwd: Path, args: list[str]) -> tuple[str, int, str, str]:
+def run_binary(label: str, exe: str, cwd: Path, args: list[str]) -> tuple[str, int, float, str, str]:
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
     sys.stderr.write(f"par-test: start {label}\n")
@@ -199,10 +199,10 @@ def run_binary(label: str, exe: str, cwd: Path, args: list[str]) -> tuple[str, i
     elapsed = time.monotonic() - t0
     sys.stderr.write(f"par-test: done  {label} ({elapsed:.1f}s, exit {proc.returncode})\n")
     sys.stderr.flush()
-    return (label, proc.returncode, proc.stdout, proc.stderr)
+    return (label, proc.returncode, elapsed, proc.stdout, proc.stderr)
 
 
-def run_doctests(packages: list[str] | None = None) -> tuple[str, int, str, str]:
+def run_doctests(packages: list[str] | None = None) -> tuple[str, int, float, str, str]:
     sys.stderr.write("par-test: start workspace::doc\n")
     sys.stderr.flush()
     t0 = time.monotonic()
@@ -212,7 +212,7 @@ def run_doctests(packages: list[str] | None = None) -> tuple[str, int, str, str]
         if not doc_pkgs:
             sys.stderr.write("par-test: done  workspace::doc (0.0s, exit 0)\n")
             sys.stderr.flush()
-            return ("workspace::doc", 0, "", "")
+            return ("workspace::doc", 0, 0.0, "", "")
         for pkg in doc_pkgs:
             cmd.extend(["-p", pkg])
     else:
@@ -228,10 +228,10 @@ def run_doctests(packages: list[str] | None = None) -> tuple[str, int, str, str]
     elapsed = time.monotonic() - t0
     sys.stderr.write(f"par-test: done  workspace::doc ({elapsed:.1f}s, exit {proc.returncode})\n")
     sys.stderr.flush()
-    return ("workspace::doc", proc.returncode, proc.stdout, proc.stderr)
+    return ("workspace::doc", proc.returncode, elapsed, proc.stdout, proc.stderr)
 
 
-def run_cli_invariants() -> tuple[str, int, str, str]:
+def run_cli_invariants() -> tuple[str, int, float, str, str]:
     """Run workspace-wide tier, budget, and trust invariants when a scoped run omits recant-cli."""
     sys.stderr.write("par-test: start recant-cli::invariants\n")
     sys.stderr.flush()
@@ -256,7 +256,7 @@ def run_cli_invariants() -> tuple[str, int, str, str]:
     elapsed = time.monotonic() - t0
     sys.stderr.write(f"par-test: done  recant-cli::invariants ({elapsed:.1f}s, exit {proc.returncode})\n")
     sys.stderr.flush()
-    return ("recant-cli::invariants", proc.returncode, proc.stdout, proc.stderr)
+    return ("recant-cli::invariants", proc.returncode, elapsed, proc.stdout, proc.stderr)
 
 
 def run_one(
@@ -389,10 +389,11 @@ def main(argv: list[str]) -> int:
     ):
         run_args.extend(["--test-threads", str(test_threads_arg)])
 
-    results: list[tuple[str, int, str, str]] = []
+    t_run0 = time.monotonic()
+    results: list[tuple[str, int, float, str, str]] = []
     ordered = schedule_order(binaries)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures: list[concurrent.futures.Future[tuple[str, int, str, str]]] = []
+        futures: list[concurrent.futures.Future[tuple[str, int, float, str, str]]] = []
         # Start doc tests (and scoped workspace invariants) first so Cargo's
         # target lock is released quickly for playbook overlap.
         if include_docs:
@@ -423,9 +424,11 @@ def main(argv: list[str]) -> int:
         for fut in concurrent.futures.as_completed(futures):
             results.append(fut.result())
 
+    wall = time.monotonic() - t_run0
+    slowest = sorted(results, key=lambda r: r[2], reverse=True)[:5]
     results.sort(key=lambda r: r[0])
     failed = 0
-    for label, rc, out, err in results:
+    for label, rc, _elapsed, out, err in results:
         if rc != 0:
             failed += 1
             sys.stdout.write(f"     Running {label} (exit {rc})\n")
@@ -437,6 +440,10 @@ def main(argv: list[str]) -> int:
             for line in out.splitlines():
                 if line.startswith(("test result:", "running ")):
                     sys.stdout.write(f"{line}\n")
+    if slowest:
+        top = " ".join(f"{label}={elapsed:.1f}s" for label, _, elapsed, _, _ in slowest)
+        sys.stderr.write(f"par-test: slowest targets: {top} (wall={wall:.1f}s)\n")
+        sys.stderr.flush()
     return 1 if failed else 0
 
 

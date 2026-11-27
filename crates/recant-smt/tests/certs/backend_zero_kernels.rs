@@ -212,7 +212,8 @@ const STEPS: [(&str, u64, u64); 5] = [
 #[ignore = "tier2"]
 fn tier2_real_kernels_compile_under_their_contract_check_and_run_alike() {
     let _budget = recant_meter_budgets::budget!();
-    let ks: Vec<Kernel> = PATHS.iter().map(|p| kernel(p)).collect();
+    let _ = rv32_ir();
+    let ks: Vec<Kernel> = recant_smt::cert_par::each(&PATHS, |p| kernel(p));
     let got = recant_smt::cert_par::each(&ks, measure);
     for ((k, (plain, under, spilled)), want) in ks.iter().zip(&got).zip(STEPS) {
         assert_eq!((k.name, *plain, *under), want, "{}: steps", k.name);
@@ -227,27 +228,40 @@ fn tier2_real_kernels_compile_under_their_contract_check_and_run_alike() {
 /// proved, with no fallback; their query count.
 pub(crate) fn certified(k: &Kernel) -> usize {
     let c = recant_mir::wf::check(&k.module).expect("checked");
-    let (_, p) = both(k);
+    let p = compile_mem_under(&c, k.msize, &k.contract).expect("compiles under");
     assert!(!p.zero.is_empty(), "{}: a contract", k.name);
-    let certs = [
-        sim_backend::backend(&c, &p, k.name).expect("backend-sim"),
-        sim_backend::backend_back(&c, &p, k.name).expect("backend-back-sim"),
-    ];
     let z3 = crate::support::z3();
-    for cert in &certs {
-        let v = crate::support::prove(&z3, cert).unwrap_or_else(|e| panic!("{}: {e}", cert.name));
-        assert!(
-            matches!(v.outcome, Outcome3::Proved),
-            "{}: {:?}",
-            cert.name,
-            v.outcome
-        );
-    }
-    for back in [false, true] {
-        let f = sim_backend::fallbacks(&c, &p, back).expect("fallbacks");
-        assert_eq!(f, Fallbacks::default(), "{} back {back}", k.name);
-    }
-    certs.len()
+    let _ = recant_smt::cert_par::each(&[0u8, 1, 2, 3], |&task| match task {
+        0 => {
+            let cert = sim_backend::backend(&c, &p, k.name).expect("backend-sim");
+            let v =
+                crate::support::prove(&z3, &cert).unwrap_or_else(|e| panic!("{}: {e}", cert.name));
+            assert!(
+                matches!(v.outcome, Outcome3::Proved),
+                "{}: {:?}",
+                cert.name,
+                v.outcome
+            );
+        }
+        1 => {
+            let cert = sim_backend::backend_back(&c, &p, k.name).expect("backend-back-sim");
+            let v =
+                crate::support::prove(&z3, &cert).unwrap_or_else(|e| panic!("{}: {e}", cert.name));
+            assert!(
+                matches!(v.outcome, Outcome3::Proved),
+                "{}: {:?}",
+                cert.name,
+                v.outcome
+            );
+        }
+        2 | 3 => {
+            let back = task == 3;
+            let f = sim_backend::fallbacks(&c, &p, back).expect("fallbacks");
+            assert_eq!(f, Fallbacks::default(), "{} back {back}", k.name);
+        }
+        _ => unreachable!(),
+    });
+    2
 }
 
 #[test]

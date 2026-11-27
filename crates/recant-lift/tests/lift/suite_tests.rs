@@ -54,29 +54,32 @@ fn built() -> &'static BTreeMap<&'static str, Built> {
     static BUILT: recant_meter::Once<BTreeMap<&'static str, Built>> = recant_meter::Once::new();
     BUILT.get_or_init(|| {
         let gated = recant_lift::gate(suite::ir()).unwrap_or_else(|(l, e)| panic!("{l}: {e}"));
-        algos()
+        let to_lift: Vec<&Algo> = algos()
             .iter()
             .filter(|a| matches!(a.expect, Expect::Lifts))
-            .map(|a| {
-                let lifted =
-                    recant_lift::lift_gated(&gated, a.path).unwrap_or_else(|e| panic!("{e}"));
-                // leaked so that the checked module, which borrows it, is
-                // shared too
-                let lifted: &'static Lifted = Box::leak(Box::new(lifted));
-                let checked = lifted.checked().expect("a checked module");
-                // the lifter writes no park, wake or burn (#350)
-                let flags = recant_mir::park::check(&checked);
-                assert_eq!(flags, Ok(()), "{}: the park-flag check", a.path);
-                let compiled =
-                    recant_backend::compile(&checked).unwrap_or_else(|e| panic!("{}: {e}", a.path));
-                let b = Built {
+            .collect();
+        recant_meter::par::each(&to_lift, |a| {
+            let lifted = recant_lift::lift_gated(&gated, a.path).unwrap_or_else(|e| panic!("{e}"));
+            // leaked so that the checked module, which borrows it, is
+            // shared too
+            let lifted: &'static Lifted = Box::leak(Box::new(lifted));
+            let checked = lifted.checked().expect("a checked module");
+            // the lifter writes no park, wake or burn (#350)
+            let flags = recant_mir::park::check(&checked);
+            assert_eq!(flags, Ok(()), "{}: the park-flag check", a.path);
+            let compiled =
+                recant_backend::compile(&checked).unwrap_or_else(|e| panic!("{}: {e}", a.path));
+            (
+                a.path,
+                Built {
                     lifted,
                     checked,
                     compiled,
-                };
-                (a.path, b)
-            })
-            .collect()
+                },
+            )
+        })
+        .into_iter()
+        .collect()
     })
 }
 
@@ -527,14 +530,20 @@ fn scmp_and_ctpop_agree_on_the_three_engines_on_edge_words() {
 fn tier2_every_accepted_algorithm_agrees_on_the_sweep() {
     let _budget = recant_meter_budgets::budget!();
     let all = built();
-    for (i, a) in algos().iter().enumerate() {
-        let Some(b) = all.get(a.path) else { continue };
+    let mut items: Vec<(usize, &Algo, &Built)> = algos()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| Some((i, a, all.get(a.path)?)))
+        .collect();
+    // Longest compiled programs first so heavy algorithms never trail on 1 thread.
+    items.sort_by_key(|(_, _, b)| std::cmp::Reverse(b.compiled.program.machine.prog.len()));
+    recant_meter::par::each(&items, |&(i, a, b)| {
         let outs: BTreeSet<u32> = sweep(a.native.arity(), i as u64)
             .iter()
             .map(|args| agree(a, b, args))
             .collect();
         assert!(outs.len() > 1, "{}: one output word over the sweep", a.path);
-    }
+    });
     assert!(all.len() >= 20, "{} accepted", all.len());
 }
 

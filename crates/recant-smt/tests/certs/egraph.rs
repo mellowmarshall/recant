@@ -236,59 +236,45 @@ fn agrees(name: &str, e: &Expr, vars: usize) -> usize {
 /// the same words) by the cost rule.
 fn check_wrong_operands(programs: &[crate::support::opt_programs::Real], step: usize) -> usize {
     let flip = |e: Expr| Expr::Bin(BinOp::Xor, Box::new(e), Box::new(Expr::Lit(1)));
-    let mut offsets = Vec::with_capacity(programs.len());
-    let mut total = 0usize;
-    for p in programs {
-        offsets.push(total);
+    let before_all: Vec<_> =
+        recant_smt::cert_par::each(programs, |p| cost::costed(&p.module).expect("well formed"));
+    let mut work: Vec<(usize, Place, usize, usize)> = Vec::new();
+    let mut idx = 0usize;
+    for (pi, p) in programs.iter().enumerate() {
         for place in Place::all(&p.module) {
-            for b in &place.of(&p.module).blocks {
-                for i in &b.body {
+            for (k, b) in place.of(&p.module).blocks.iter().enumerate() {
+                for (at, i) in b.body.iter().enumerate() {
                     if let Instr::Update { e, .. } = i
                         && !matches!(e, Expr::Val(_))
                     {
-                        total += 1;
+                        if idx == 0 || idx.is_multiple_of(step) {
+                            work.push((pi, place, k, at));
+                        }
+                        idx += 1;
                     }
                 }
             }
         }
     }
-    let mut items: Vec<_> = programs.iter().zip(offsets).collect();
-    items.sort_by_key(|(p, _)| {
-        std::cmp::Reverse(
-            p.module
-                .main
-                .blocks
-                .iter()
-                .map(|b| b.body.len())
-                .sum::<usize>(),
-        )
-    });
-    recant_smt::cert_par::each(&items, |(p, start_idx)| {
-        let (mut idx, mut checked) = (*start_idx, 0usize);
-        let before = cost::costed(&p.module).expect("well formed");
-        for place in Place::all(&p.module) {
-            for (k, b) in place.of(&p.module).blocks.iter().enumerate() {
-                for (at, i) in b.body.iter().enumerate() {
-                    let Instr::Update { e, .. } = i else { continue };
-                    if matches!(e, Expr::Val(_)) {
-                        continue;
-                    }
-                    if idx == 0 || idx % step == 0 {
-                        for (t, want) in [
-                            (flip(e.clone()), Refused::Differs),
-                            (flip(flip(e.clone())), Refused::Costs),
-                        ] {
-                            let c = rewrite(&p.module, place, k, at, &Choice::Operand(t))
-                                .expect("an update");
-                            assert_eq!(admit(&before, &c).1, Err(want), "{} {i:?}", p.name);
-                        }
-                        checked += 1;
-                    }
-                    idx += 1;
-                }
+    // Chunk per-operand checks across CPU cores so one large program never
+    // serializes on a single thread while keeping scheduling overhead tiny.
+    let chunk_size = (work.len() / 64).max(4);
+    let chunks: Vec<&[(usize, Place, usize, usize)]> = work.chunks(chunk_size).collect();
+    recant_smt::cert_par::each(&chunks, |chunk| {
+        for &(pi, place, k, at) in *chunk {
+            let p = &programs[pi];
+            let before = &before_all[pi];
+            let i = &place.of(&p.module).blocks[k].body[at];
+            let Instr::Update { e, .. } = i else { continue };
+            for (t, want) in [
+                (flip(e.clone()), Refused::Differs),
+                (flip(flip(e.clone())), Refused::Costs),
+            ] {
+                let c = rewrite(&p.module, place, k, at, &Choice::Operand(t)).expect("an update");
+                assert_eq!(admit(before, &c).1, Err(want), "{} {i:?}", p.name);
             }
         }
-        checked
+        chunk.len()
     })
     .into_iter()
     .sum()

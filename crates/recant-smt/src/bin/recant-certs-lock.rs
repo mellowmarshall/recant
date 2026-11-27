@@ -260,10 +260,29 @@ fn reproduce(lock: &Path) -> Result<bool, String> {
     println!(
         "recant-certs-lock: the reproduction of {PATH} with no solver: 2 budgeted Tier 2 tests through runlog --name certs-lock-reproduce (hang guard {REPRODUCE_TIMEOUT_SECS} s)"
     );
-    let script = "\
-        cargo test --locked -p recant-smt --test backend_audit -- --ignored tier2_audit_reproduces_certs_lock & p1=$!; \
-        cargo test --locked -p recant-smt --test certs -- --ignored tier2_lift_sim_tops_reproduces_certs_lock & p2=$!; \
-        s=0; wait \"$p1\" || s=1; wait \"$p2\" || s=1; exit \"$s\"";
+    let script = r#"
+set -euo pipefail
+bins=$(cargo test --locked --no-run -p recant-smt --test backend_audit --test certs --message-format=json | python3 -c '
+import json, sys
+found = {}
+for line in sys.stdin:
+    if not line.startswith("{"):
+        continue
+    m = json.loads(line)
+    if m.get("reason") == "compiler-artifact" and (m.get("profile") or {}).get("test") and m.get("executable"):
+        found[m["target"]["name"]] = m["executable"]
+print(found["backend_audit"])
+print(found["certs"])
+')
+b1=$(printf '%s\n' "$bins" | sed -n '1p')
+b2=$(printf '%s\n' "$bins" | sed -n '2p')
+(cd crates/recant-smt && CARGO_MANIFEST_DIR="$PWD" "$b1" --ignored tier2_audit_reproduces_certs_lock) & p1=$!
+(cd crates/recant-smt && CARGO_MANIFEST_DIR="$PWD" "$b2" --ignored tier2_lift_sim_tops_reproduces_certs_lock) & p2=$!
+s=0
+wait "$p1" || s=1
+wait "$p2" || s=1
+exit "$s"
+"#;
     let status = Command::new("runlog")
         .args(["--name", "certs-lock-reproduce", "--", "timeout"])
         .arg(REPRODUCE_TIMEOUT_SECS.to_string())

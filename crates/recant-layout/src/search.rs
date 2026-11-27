@@ -85,6 +85,25 @@ impl Board {
             .collect()
     }
 
+    /// Total weighted clash cost of `r` of net `net` on `l` (`None` if any
+    /// blocking shape belongs to a rail whose index is past `weight`).
+    pub fn clash_cost(
+        &self,
+        sp: &Models,
+        l: Lay,
+        net: usize,
+        r: &Rect,
+        weight: &[u64],
+    ) -> Option<u64> {
+        let mut total = 0u64;
+        for (n, o) in &self.on[l as usize] {
+            if blocks(sp, l, net, r, *n, o) {
+                total += *weight.get(*n)?;
+            }
+        }
+        Some(total)
+    }
+
     /// Whether `r` on `l` touches a shape of another net than `net`.
     fn hits(&self, l: Lay, net: usize, r: &Rect) -> bool {
         self.on[l as usize]

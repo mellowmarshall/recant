@@ -237,75 +237,124 @@ pub(crate) struct BuildCtx<'a> {
     opt: bool,
 }
 
+fn build_kernel(
+    spec: &WorkloadSpec,
+    kspec: &KernelSpec,
+    ctx: &BuildCtx<'_>,
+    baselines: &[BaselineRow],
+) -> Result<KernelReport, String> {
+    let kdisplay = kspec.target.display();
+    let ksym = kspec
+        .target
+        .resolve(ctx.ir_text)
+        .ok_or_else(|| format!("expected beachhead kernel `{kdisplay}` in no_std RV32IM IR"))?;
+    let lifted = recant_lift::lift_gated(ctx.gated, &ksym)
+        .map_err(|e| format!("expected beachhead kernel `{kdisplay}` to lift: {e}"))?;
+    let memory_backed = lifted.memory.is_some();
+    let cmos = match (ctx.tools, ctx.built_rlib) {
+        (Some(t), Some(built)) => measure_kernel_rv32(t, built, kspec, &ksym, &lifted),
+        _ => CmosStatus::NotRequested,
+    };
+    let measured_n = match cmos {
+        CmosStatus::Measured(n) => Some(n),
+        CmosStatus::Unavailable(_) | CmosStatus::NotRequested => None,
+    };
+    let (an_res, opt_res) = if ctx.opt {
+        std::thread::scope(|s| {
+            let opt_h = s.spawn(recant_meter::carry(|| {
+                kernel_opt(ctx, &ksym, kdisplay, &lifted, measured_n)
+            }));
+            let an_res = analyze::analyze_lifted(
+                ctx.ir_str,
+                ctx.ir_text,
+                &ksym,
+                &lifted,
+                false,
+                ctx.run_opts,
+            );
+            (an_res, Some(opt_h.join().expect("kernel opt thread")))
+        })
+    } else {
+        (
+            analyze::analyze_lifted(ctx.ir_str, ctx.ir_text, &ksym, &lifted, false, ctx.run_opts),
+            None,
+        )
+    };
+    let (an, _) = an_res.map_err(|_| format!("analyze failed on beachhead kernel `{kdisplay}`"))?;
+    let rmir_lvl = &an.profile.rmir;
+    let pisa_lvl = &an.profile.pisa;
+    if !rmir_lvl.finished() || !pisa_lvl.finished() {
+        return Err(format!(
+            "beachhead kernel `{kdisplay}` did not finish cleanly"
+        ));
+    }
+    let rmir = level_report(rmir_lvl, ctx.params, measured_n)?;
+    let pisa = level_report(pisa_lvl, ctx.params, measured_n)?;
+    let erasure_sites = analyze::erasure_sites(&an).len();
+    let whole_baseline_check = match kspec.whole_baseline_row {
+        Some(row_label) => {
+            let row = baselines
+                .iter()
+                .find(|b| b.label == row_label)
+                .ok_or_else(|| format!("missing baseline row `{row_label}`"))?;
+            let pisa_prof = profitability_of(pisa_lvl, ctx.params, row.retired)?;
+            Some(WholeBaselineCheck {
+                baseline_label: row.label.clone(),
+                n_cmos_whole: row.retired,
+                pisa: pisa_prof,
+            })
+        }
+        None => None,
+    };
+    let opt = match opt_res {
+        Some(r) => Some(r?),
+        None => None,
+    };
+    Ok(KernelReport {
+        workload: spec.name.to_string(),
+        func: kdisplay.to_string(),
+        memory_backed,
+        cmos,
+        erasure_sites,
+        rmir,
+        pisa,
+        whole_baseline_check,
+        opt,
+    })
+}
+
 fn build_workload(spec: &WorkloadSpec, ctx: &BuildCtx<'_>) -> Result<WorkloadReport, String> {
     let mut baselines = Vec::new();
     for &(row_name, from_crc) in spec.baseline_rows {
         let tbl = if from_crc { ctx.base_crc } else { ctx.base_a };
         baselines.push(read_baseline(tbl, row_name)?);
     }
-    let entry = build_entry(spec, ctx, &baselines)?;
-
+    enum Item<'a> {
+        Entry,
+        Kernel(&'a KernelSpec),
+    }
+    enum Done {
+        Entry(Box<Result<crate::scorecard_types::EntryStatus, String>>),
+        Kernel(Box<Result<KernelReport, String>>),
+    }
+    let mut work = Vec::with_capacity(1 + spec.kernels.len());
+    work.push(Item::Entry);
+    work.extend(spec.kernels.iter().map(Item::Kernel));
+    let mut done = recant_meter::par::each(&work, |item| match item {
+        Item::Entry => Done::Entry(Box::new(build_entry(spec, ctx, &baselines))),
+        Item::Kernel(kspec) => Done::Kernel(Box::new(build_kernel(spec, kspec, ctx, &baselines))),
+    })
+    .into_iter();
+    let Some(Done::Entry(entry_res)) = done.next() else {
+        unreachable!("first item is Entry");
+    };
+    let entry = (*entry_res)?;
     let mut kernels = Vec::with_capacity(spec.kernels.len());
-    for kspec in spec.kernels {
-        let kdisplay = kspec.target.display();
-        let ksym = kspec
-            .target
-            .resolve(ctx.ir_text)
-            .ok_or_else(|| format!("expected beachhead kernel `{kdisplay}` in no_std RV32IM IR"))?;
-        let lifted = recant_lift::lift_gated(ctx.gated, &ksym)
-            .map_err(|e| format!("expected beachhead kernel `{kdisplay}` to lift: {e}"))?;
-        let memory_backed = lifted.memory.is_some();
-        let (an, _) =
-            analyze::analyze_lifted(ctx.ir_str, ctx.ir_text, &ksym, &lifted, false, ctx.run_opts)
-                .map_err(|_| format!("analyze failed on beachhead kernel `{kdisplay}`"))?;
-        let rmir_lvl = &an.profile.rmir;
-        let pisa_lvl = &an.profile.pisa;
-        if !rmir_lvl.finished() || !pisa_lvl.finished() {
-            return Err(format!(
-                "beachhead kernel `{kdisplay}` did not finish cleanly"
-            ));
-        }
-        let cmos = match (ctx.tools, ctx.built_rlib) {
-            (Some(t), Some(built)) => measure_kernel_rv32(t, built, kspec, &ksym, &lifted),
-            _ => CmosStatus::NotRequested,
+    for item in done {
+        let Done::Kernel(kr) = item else {
+            unreachable!("remaining items are Kernels");
         };
-        let measured_n = match cmos {
-            CmosStatus::Measured(n) => Some(n),
-            CmosStatus::Unavailable(_) | CmosStatus::NotRequested => None,
-        };
-        let rmir = level_report(rmir_lvl, ctx.params, measured_n)?;
-        let pisa = level_report(pisa_lvl, ctx.params, measured_n)?;
-        let erasure_sites = analyze::erasure_sites(&an).len();
-        let whole_baseline_check = match kspec.whole_baseline_row {
-            Some(row_label) => {
-                let row = baselines
-                    .iter()
-                    .find(|b| b.label == row_label)
-                    .ok_or_else(|| format!("missing baseline row `{row_label}`"))?;
-                let pisa_prof = profitability_of(pisa_lvl, ctx.params, row.retired)?;
-                Some(WholeBaselineCheck {
-                    baseline_label: row.label.clone(),
-                    n_cmos_whole: row.retired,
-                    pisa: pisa_prof,
-                })
-            }
-            None => None,
-        };
-        let opt = match ctx.opt {
-            true => Some(kernel_opt(ctx, &ksym, kdisplay, &lifted, measured_n)?),
-            false => None,
-        };
-        kernels.push(KernelReport {
-            workload: spec.name.to_string(),
-            func: kdisplay.to_string(),
-            memory_backed,
-            cmos,
-            erasure_sites,
-            rmir,
-            pisa,
-            whole_baseline_check,
-            opt,
-        });
+        kernels.push((*kr)?);
     }
 
     Ok(WorkloadReport {
@@ -378,19 +427,8 @@ pub fn build(
     };
 
     // Evaluate the 12 independent workloads concurrently, preserving catalog order.
-    let results: Vec<Result<WorkloadReport, String>> = std::thread::scope(|s| {
-        let handles: Vec<_> = BEACHHEAD
-            .iter()
-            .map(|spec| {
-                let c = &ctx;
-                s.spawn(recant_meter::carry(move || build_workload(spec, c)))
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("workload evaluation thread"))
-            .collect()
-    });
+    let results: Vec<Result<WorkloadReport, String>> =
+        recant_meter::par::each(&BEACHHEAD, |spec| build_workload(spec, &ctx));
     let mut workloads = Vec::with_capacity(BEACHHEAD.len());
     for r in results {
         workloads.push(r?);

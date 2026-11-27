@@ -204,7 +204,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Interp, 5_700_000),
             (Parse, 15_000),
-            (Compile, 21_000_000),
+            // 21_000_000 before updates::admit checked agrees() before costing (#904; 6_720_669 spent × 1.25)
+            (Compile, 8_500_000),
             (Lift, 2_000),
             (LiftIr, 420_000),
         ],

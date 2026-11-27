@@ -251,31 +251,80 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
     let plant = d.shifted(p.drift_ppm);
     let n = size(d.res.len());
     let h = 1.0 / d.pick.f / p.steps as f64;
+    let steps_f = p.steps as f64;
     let harmonics: Vec<usize> = d.bank.harmonics().collect();
+    let nh = harmonics.len();
+    let res_rm: Vec<f64> = plant.res.iter().map(|rr| rr.rm).collect();
     let load = |c: f64| Load { c, tau: p.tau };
+
+    // Precompute per-step trig and target tables once per run (identical across
+    // all cycles; eliminates ~1B cos/sin calls across 16,384-cycle traces while
+    // preserving bit-exact trig values).
+    let n_pts = p.steps + 1;
+    let mut cs_tab = vec![0.0; n_pts * nh];
+    let mut sn_tab = vec![0.0; n_pts * nh];
+    let mut neg_cs_tab = vec![0.0; p.steps * nh];
+    let mut neg_sn_tab = vec![0.0; p.steps * nh];
+    let target_tab: Vec<f64> = (0..p.steps)
+        .map(|s| d.target_at(2.0 * PI * s as f64 / steps_f))
+        .collect();
+    for s in 0..n_pts {
+        let theta = 2.0 * PI * s as f64 / steps_f;
+        let base = s * nh;
+        for (hk, &k) in harmonics.iter().enumerate() {
+            let kt = k as f64 * theta;
+            cs_tab[base + hk] = kt.cos();
+            sn_tab[base + hk] = kt.sin();
+            if s < p.steps {
+                let nkt = -(k as f64) * theta;
+                neg_cs_tab[base + hk] = nkt.cos();
+                neg_sn_tab[base + hk] = nkt.sin();
+            }
+        }
+    }
+
     let mut cache: HashMap<(u64, u64), Stepper> = HashMap::new();
     let mut x = start(d);
+    let mut y = vec![0.0; n];
     let mut ctl = p.sustainer.start(d);
+    let mut ctl_coeffs = vec![(0.0, 0.0); nh];
+    let mut i_s_tab = vec![0.0; n_pts];
+    let fill_ctl = |ctl: &crate::bank_lock::Ctl, coeffs: &mut [(f64, f64)], i_s: &mut [f64]| {
+        for (hk, slot) in coeffs.iter_mut().enumerate() {
+            *slot = ctl.coefficients(hk);
+        }
+        for (s, slot) in i_s.iter_mut().enumerate() {
+            let base = s * nh;
+            let mut sum = 0.0;
+            for hk in 0..nh {
+                let (a, b) = coeffs[hk];
+                sum += a * cs_tab[base + hk] + b * sn_tab[base + hk];
+            }
+            *slot = sum;
+        }
+    };
+    fill_ctl(&ctl, &mut ctl_coeffs, &mut i_s_tab);
+
     let mut loads = (d.trim.0.c, d.trim.1.c);
+    let mut gl = conductance(load(loads.0));
+    let mut gb = conductance(load(loads.1));
     let mut out = Vec::with_capacity(p.cycles.len());
     let mut steps = 0u64;
-    // the powers at a sample: motional, cell, ballast, into the data load,
-    // from the sustainer
-    let powers = |x: &[f64], l: Loads, i_s: f64| -> [f64; 5] {
-        let (gl, gb) = (conductance(load(l.0)), conductance(load(l.1)));
+    let powers = |x: &[f64], gl: f64, gb: f64, i_s: f64| -> [f64; 5] {
         let (il, ib) = ((x[0] - x[n - 2]) * gl, (x[0] - x[n - 1]) * gb);
-        let res: f64 = plant
-            .res
-            .iter()
-            .enumerate()
-            .map(|(m, rr)| rr.rm * x[1 + 2 * m].powi(2))
-            .sum();
+        let mut res = 0.0;
+        for (m, &rm) in res_rm.iter().enumerate() {
+            let im = x[1 + 2 * m];
+            res += rm * im * im;
+        }
         [res, joule(il, gl), joule(ib, gb), x[0] * il, x[0] * i_s]
     };
+    let half_steps = p.steps / 2;
+    let half_h = 0.5 * h;
     for (ci, &next) in p.cycles.iter().enumerate() {
         let mut c = Cycle {
             loads: next,
-            v: vec![Cx::default(); harmonics.len()],
+            v: vec![Cx::default(); nh],
             mean: 0.0,
             wave_err: 0.0,
             res: 0.0,
@@ -289,29 +338,37 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
             updated: false,
         };
         let mut prev: Option<[f64; 5]> = None;
+        let mut cur_key = (loads.0.to_bits(), loads.1.to_bits());
+        cache
+            .entry(cur_key)
+            .or_insert_with(|| Stepper::new(&plant, (load(loads.0), load(loads.1)), h));
         for s in 0..=p.steps {
-            let theta = 2.0 * PI * s as f64 / p.steps as f64;
-            let i_s = ctl.current(&harmonics, theta);
-            let mut now = powers(&x, loads, i_s);
+            let i_s = i_s_tab[s];
+            let mut now = powers(&x, gl, gb, i_s);
             if let Some(pv) = prev {
-                let t = |q: usize| 0.5 * h * (pv[q] + now[q]);
-                c.res += t(0);
-                c.cell += t(1);
-                c.ballast_rc += t(2);
-                let pl = t(3);
+                c.res += half_h * (pv[0] + now[0]);
+                c.cell += half_h * (pv[1] + now[1]);
+                c.ballast_rc += half_h * (pv[2] + now[2]);
+                let pl = half_h * (pv[3] + now[3]);
                 if pl > 0.0 {
                     c.delivered += pl;
                 } else {
                     c.recovered -= pl;
                 }
-                c.sustained += t(4);
+                c.sustained += half_h * (pv[4] + now[4]);
             }
             // the load change closes the interval before it with the old
             // state and opens the next with the new one
-            if s == p.steps / 2 && next != loads {
+            if s == half_steps && next != loads {
                 c.shared = switch(&mut x, d.c0(), loads, next);
                 loads = next;
-                now = powers(&x, loads, i_s);
+                gl = conductance(load(loads.0));
+                gb = conductance(load(loads.1));
+                cur_key = (loads.0.to_bits(), loads.1.to_bits());
+                cache
+                    .entry(cur_key)
+                    .or_insert_with(|| Stepper::new(&plant, (load(loads.0), load(loads.1)), h));
+                now = powers(&x, gl, gb, i_s);
             }
             prev = Some(now);
             if s == p.steps {
@@ -322,23 +379,31 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
             if let Some(j) = ctl.sample_at(ci, s, p.steps) {
                 ctl.record(j, x[0]);
             }
-            c.mean += x[0] / p.steps as f64;
-            c.wave_err = c.wave_err.max((x[0] - d.target_at(theta)).abs());
-            for (hv, &k) in c.v.iter_mut().zip(&harmonics) {
-                *hv = *hv + Cx::polar(2.0 * x[0] / p.steps as f64, -(k as f64) * theta);
+            let x0 = x[0];
+            c.mean += x0 / steps_f;
+            let err = (x0 - target_tab[s]).abs();
+            if err > c.wave_err {
+                c.wave_err = err;
             }
-            let key = (loads.0.to_bits(), loads.1.to_bits());
-            let st = cache
-                .entry(key)
-                .or_insert_with(|| Stepper::new(&plant, (load(loads.0), load(loads.1)), h));
-            let mut y: Vec<f64> = st
-                .phi
-                .chunks(n)
-                .map(|row| row.iter().zip(&x).map(|(a, b)| a * b).sum())
-                .collect();
-            for (hk, &k) in harmonics.iter().enumerate() {
-                let (a, b) = ctl.coefficients(hk);
-                let (cs, sn) = ((k as f64 * theta).cos(), (k as f64 * theta).sin());
+            let base = s * nh;
+            let mag = 2.0 * x0 / steps_f;
+            for (hk, hv) in c.v.iter_mut().enumerate() {
+                hv.re += mag * neg_cs_tab[base + hk];
+                hv.im += mag * neg_sn_tab[base + hk];
+            }
+            let st = &cache[&cur_key];
+            for (row_idx, yi) in y.iter_mut().enumerate() {
+                let row = &st.phi[row_idx * n..(row_idx + 1) * n];
+                let mut acc = 0.0;
+                for (a, b) in row.iter().zip(&x) {
+                    acc += a * b;
+                }
+                *yi = acc;
+            }
+            for hk in 0..nh {
+                let (a, b) = ctl_coeffs[hk];
+                let cs = cs_tab[base + hk];
+                let sn = sn_tab[base + hk];
                 // a cos(kθ + kωτ) + b sin(kθ + kωτ) over the step
                 let (gc, gs) = (&st.g[hk][0], &st.g[hk][1]);
                 let (u, w) = (a * cs + b * sn, b * cs - a * sn);
@@ -346,10 +411,11 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
                     *yi += u * c + w * s;
                 }
             }
-            x = y;
+            std::mem::swap(&mut x, &mut y);
         }
         if (ci + 1) % p.sustainer.update_cycles == 0 {
             ctl.update(d);
+            fill_ctl(&ctl, &mut ctl_coeffs, &mut i_s_tab);
             c.updated = true;
         }
         c.stored = stored(&plant, &x, loads);

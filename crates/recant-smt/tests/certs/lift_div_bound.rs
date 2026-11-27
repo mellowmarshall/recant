@@ -311,18 +311,19 @@ fn decided(cache: &Cache, c: &Certificate) -> Verdict {
 fn certified(tag: &str, cache: &Cache, f: &Func, l: &Lifted) -> usize {
     let z3 = crate::support::z3();
     let found = check(f, l).expect("lift-struct");
-    let mut abstracted = 0;
-    for lem in &found.lemmas {
+    let lem_abs: usize = recant_smt::cert_par::each(&found.lemmas, |lem| {
         let v = recant_smt::cert::prove_in(&z3, cache, lem, solver::ATTEMPT_RLIMIT).expect("z3");
         assert_eq!(v.outcome, Outcome::Proved, "{tag}: {}", lem.name);
-        abstracted += usize::from(v.abstracted);
-    }
+        usize::from(v.abstracted)
+    })
+    .into_iter()
+    .sum();
     let chains = Chains::of(f, l).expect("chains");
     let sim = sim_lift::lift_with(f, l, tag, Some(&chains)).expect("lift-sim");
     assert!(chains.used(), "{tag}: an effect ran");
     let v = decided(cache, &sim);
     assert_eq!(v.outcome, Outcome::Proved, "{tag} lift-sim");
-    abstracted += usize::from(v.abstracted);
+    let abstracted = lem_abs + usize::from(v.abstracted);
     println!(
         "{tag}: {} lift-struct lemmas, lift-sim proved ({} effects, {} lemmas), {abstracted} abstracted, {:.1}s",
         found.lemmas.len(),
@@ -333,23 +334,30 @@ fn certified(tag: &str, cache: &Cache, f: &Func, l: &Lifted) -> usize {
     abstracted
 }
 
-/// With Z3, from a cold cache: `adler32::update` (1 and 2 steps) and the
-/// 16-bit divisions are proved (`lift-struct`'s lemmas, `lift-sim` and its
-/// effects' lemmas). Runs in Tier 3 (~16 s); the 43-byte `checksum` proof
-/// is opt-in below so Tier 3 stays fast.
+/// With Z3, from a cold cache: `adler32::update` at capacities 1, 2, and 3
+/// (1- and 2-step restoring chains in the in-place loop) and the 16-bit
+/// divisions (`narrow`, 8 and 6 steps with no reciprocal) are proved
+/// (`lift-struct`'s lemmas, `lift-sim` and its effects' lemmas) concurrently.
+/// The 43-byte `checksum` proof stays opt-in below so Tier 3 stays fast.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn shorter_chains_are_certified_from_a_cold_cache() {
     let cold = ColdCache::new("short");
-    let mut abstracted = 0;
-    for cap in [1u32, 2, 3] {
-        let (f, l) = adler(false, "update", cap);
-        abstracted += certified(&format!("update@{cap}"), &cold.cache, &f, &l);
-    }
+    let mut cases: Vec<(String, Func, Lifted)> = [1u32, 2, 3]
+        .into_iter()
+        .map(|cap| {
+            let (f, l) = adler(false, "update", cap);
+            (format!("update@{cap}"), f, l)
+        })
+        .collect();
     let ir = narrow_ir();
-    let l = recant_lift::lift(&ir, "narrow").expect("lifts");
-    let f = llvm_ir::read(&ir, "narrow").expect("reads");
-    abstracted += certified("narrow", &cold.cache, &f, &l);
+    let nl = recant_lift::lift(&ir, "narrow").expect("lifts");
+    let nf = llvm_ir::read(&ir, "narrow").expect("reads");
+    cases.push(("narrow".to_string(), nf, nl));
+    let abstracted: usize =
+        recant_smt::cert_par::each(&cases, |(tag, f, l)| certified(tag, &cold.cache, f, l))
+            .into_iter()
+            .sum();
     println!("{abstracted} certificates decided in the abstract form");
 }
 

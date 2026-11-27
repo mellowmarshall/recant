@@ -6,6 +6,7 @@ pub mod clang;
 mod clang_fold;
 mod clang_fold_emit;
 mod clang_gep;
+pub mod clang_ir;
 mod clang_ptr;
 mod clang_scan;
 mod clang_struct;

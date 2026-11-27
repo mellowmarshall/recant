@@ -346,6 +346,36 @@ pub fn clang_bin() -> std::ffi::OsString {
         .unwrap_or_else(|| "clang".into())
 }
 
+/// Normalize host/scratch paths in LLVM module headers and `!DIFile` entries
+/// and strip a leading Playbook §4 `; GENERATED from ...` marker line while
+/// keeping all instructions, attributes, metadata, and checksums intact.
+pub fn normalize_ir(ir: &str) -> String {
+    let mut lines = ir.lines().peekable();
+    if lines
+        .peek()
+        .is_some_and(|l| l.starts_with("; GENERATED from "))
+    {
+        lines.next();
+    }
+    lines
+        .map(|l| {
+            if l.starts_with("; ModuleID = ") {
+                "; ModuleID = <path>".to_string()
+            } else if l.starts_with("source_filename = ") {
+                "source_filename = \"<path>\"".to_string()
+            } else if let Some((head, tail)) = l.split_once("!DIFile(filename: \"")
+                && let Some((_, rest)) = tail.split_once("\", directory: \"")
+                && let Some((_, after_dir)) = rest.split_once('"')
+            {
+                format!("{head}!DIFile(filename: \"<path>\", directory: \"<dir>\"{after_dir}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Lift function `@name` of clang's RV32IM module `ir` ([`rewrite`], then
 /// [`crate::lift`]'s gate and readers).
 pub fn lift_clang(ir: &str, name: &str) -> Result<Lifted, Error> {
@@ -361,7 +391,25 @@ pub fn lift_clang_copy(ir: &str, name: &str) -> Result<Lifted, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{body, define};
+    use super::{body, define, normalize_ir};
+
+    #[test]
+    fn normalize_ir_strips_marker_and_paths_only() {
+        let with_marker = "\
+; GENERATED from crates/recant-lift/tests/data/clang_c99/refused.c (sha256=abc, flags=-g) by crates/recant-lift (recant-clang-ir); do not edit
+; ModuleID = 'refused.c'
+source_filename = \"refused.c\"
+!1 = !DIFile(filename: \"refused.c\", directory: \".\", checksumkind: CSK_MD5, checksum: \"deadbeef\")
+define i32 @f() { ret i32 0 }";
+        let raw = "\
+; ModuleID = '/tmp/scratch/rg.c'
+source_filename = \"/tmp/scratch/rg.c\"
+!1 = !DIFile(filename: \"rg.c\", directory: \"/tmp/scratch\", checksumkind: CSK_MD5, checksum: \"deadbeef\")
+define i32 @f() { ret i32 0 }";
+        assert_eq!(normalize_ir(with_marker), normalize_ir(raw));
+        assert!(normalize_ir(with_marker).contains("checksum: \"deadbeef\""));
+        assert!(!normalize_ir(with_marker).contains("GENERATED"));
+    }
 
     #[test]
     fn a_define_line_takes_rustc_shape() {

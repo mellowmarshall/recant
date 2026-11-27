@@ -46,41 +46,24 @@ fn ok(mut cmd: Command) {
     );
 }
 
-/// Normalize host/scratch paths in LLVM module headers and `!DIFile` entries
-/// while keeping all instructions, attributes, metadata, and checksums intact.
-pub fn normalize_ir(ir: &str) -> String {
-    ir.lines()
-        .map(|l| {
-            if l.starts_with("; ModuleID = ") {
-                "; ModuleID = <path>".to_string()
-            } else if l.starts_with("source_filename = ") {
-                "source_filename = \"<path>\"".to_string()
-            } else if let Some((head, tail)) = l.split_once("!DIFile(filename: \"")
-                && let Some((_, rest)) = tail.split_once("\", directory: \"")
-                && let Some((_, after_dir)) = rest.split_once('"')
-            {
-                format!("{head}!DIFile(filename: \"<path>\", directory: \"<dir>\"{after_dir}")
-            } else {
-                l.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+pub use recant_lift::clang::normalize_ir;
 
 /// Compile C99 source `src_text` (stored as `name` inside `s`) to LLVM IR at
-/// `-O1` with the given `extra` target/compiler flags.
+/// `-O1` with the given `extra` target/compiler flags. Runs from `s`'s scratch
+/// directory with the relative filename so clang emits one canonical `!DIFile`
+/// entry regardless of `$TMPDIR` and checkout path.
 pub fn clang_ir(s: &Scratch, name: &str, src_text: &str, extra: &[&str]) -> String {
-    let src = s.file(name, src_text);
-    let ll = s.0.join(format!("{name}.ll"));
+    let _ = s.file(name, src_text);
+    let ll_name = format!("{name}.ll");
     let mut cmd = clang();
-    cmd.args(["-std=c99", "-O1", "-S", "-emit-llvm"])
+    cmd.current_dir(&s.0)
+        .args(["-std=c99", "-O1", "-S", "-emit-llvm"])
         .args(extra)
-        .arg(&src)
+        .arg(name)
         .arg("-o")
-        .arg(&ll);
+        .arg(&ll_name);
     ok(cmd);
-    std::fs::read_to_string(&ll).expect("clang IR")
+    std::fs::read_to_string(s.0.join(&ll_name)).expect("clang IR")
 }
 
 /// Compile C99 source `src_text` for RV32 with `-march` flag `march` and

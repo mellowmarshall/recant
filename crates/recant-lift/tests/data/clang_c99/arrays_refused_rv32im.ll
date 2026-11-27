@@ -1,3 +1,4 @@
+; GENERATED from crates/recant-lift/tests/data/clang_c99/arrays_refused.c (sha256=c3bf7786cacf356b5a7493d2472a3f7b31f2c113b0ff816688087eb62dbce035, flags=--target=riscv32 -march=rv32im) by crates/recant-lift (recant-clang-ir); do not edit
 ; ModuleID = 'arrays_refused.c'
 source_filename = "arrays_refused.c"
 target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"

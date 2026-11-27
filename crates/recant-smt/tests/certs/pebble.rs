@@ -8,7 +8,7 @@
 //! the R-MIR interpreter) mutated and unsound pebblings.
 
 #[path = "../../../recant-opt/tests/support/pebble_fixtures.rs"]
-mod pebble_fixtures;
+pub(crate) mod pebble_fixtures;
 
 use crate::support::z3;
 use pebble_fixtures::{

@@ -103,6 +103,7 @@ mod refused;
 mod ret_reader;
 mod rewrite;
 mod rules;
+mod sched;
 mod segments;
 mod select_cswap;
 mod sha256_rv32;

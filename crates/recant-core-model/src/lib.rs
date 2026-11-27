@@ -59,6 +59,8 @@ pub mod mem;
 pub mod pipeline;
 pub mod report;
 pub mod report_front;
+pub mod sched;
 pub mod stop;
+pub mod tank;
 pub mod timing;
 pub mod uop;

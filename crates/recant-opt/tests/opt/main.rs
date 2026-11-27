@@ -9,6 +9,7 @@ mod pebble;
 mod pebble_calls;
 mod pebble_park;
 mod reading;
+mod sched;
 mod serial;
 mod shapes;
 mod shared;

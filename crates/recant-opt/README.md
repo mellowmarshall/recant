@@ -38,6 +38,7 @@ This file is the crate's documentation (the crate root includes it).
 | `call_ancilla` | Pure in-place procedure summaries and clean-ancilla `call`/`uncall` pair analysis (#26, slice 2) |
 | `park_opt` | Break-even idle-register `park`/`wake` and `parkz`/`wakez` pass over `main` blocks and pure callees (#26, slice 3) |
 | `pebble` | Pass 2 (#26, opt-in): per ancilla (update chain or `call`/`uncall` pair), keep the uncompute or burn it, plus break-even parking (`pebble_with_park`), never worse than all-recant or all-burn |
+| `sched` | Pass 3, slice 1 (#879, #27, opt-in): intra-block reversible R-MIR DAG scheduler (`sched::dag`, `sched::beam`) maximizing Invariant-9 dual-issue pairs and spreading heavy sub-islands |
 
 ## Regions
 
@@ -388,3 +389,20 @@ rotations by 0, 32 and more, and operators on constants.
     clean slots are those still at their head values in `main`'s entry
     block (the contract's rule), so a region after another write of the
     temporary gets no step form, though the temporary is 0 again there.
+
+## Pass 3, slice 1: intra-block reversible DAG scheduling (`sched`, issue #879)
+
+`sched::schedule` (and `sched::schedule_with`) is an opt-in intra-block
+scheduler over each basic block's barrier-free segments (stopping at
+`Instr::Flag`, `Instr::Call`, and `If`/`Loop` block boundaries). `sched::dag`
+builds the exact data-dependence DAG preserving RAW, WAR, WAW on every store
+slot, total ordering among `Instr::Mem` accesses, and full barriers at `Flag`
+and `Call`, so every topological schedule preserves SSA linearity (`wf::check`)
+and exact forward and backward bijection semantics with no value renaming.
+`sched::beam` runs a deterministic beam scheduler maximizing greedy adjacent
+Invariant-9 dual-issue pairs (`W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`,
+matching `recant-core-model::bundle`) and spreading heavy functional
+sub-islands (`Mul`, `Mem`, `Add`, `Shift`; UNCALIBRATED `[I]` weights until
+`#23` closes). Every transformed module is guarded by `Dag::verify_order`,
+`wf::check`, `park::check`, and forward and backward sampled interpreter
+agreement (`sample`). Pass 3 is opt-in and does not alter `pipeline::optimize`.

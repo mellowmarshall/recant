@@ -94,19 +94,21 @@ fn relabel(op: Op, from: &[Option<Dir>; 3], to: &[Option<Dir>; 3]) -> Op {
     }
 }
 
-/// Map `c` onto `lanes.len()` lanes of `k ≥ 2` sites (the shape is
-/// checked by the caller).
+/// Map `c` with `msize` promoted data-memory words onto `lanes.len()` lanes of
+/// `k ≥ 2` sites (the shape is checked by the caller).
 pub(super) fn cluster(
     c: &Checked,
+    msize: usize,
     recv: &[usize],
     lanes: &[Vec<Vec<u32>>],
     k: usize,
 ) -> Result<Mapped, MapError> {
     let topo = Topology::DEFAULT;
     let vars = c.module().vars.len();
-    let home = homes(vars, k);
-    let body = walk::body(c, recv, &home, k)?;
-    let sent = sent_vars(recv, &body, vars);
+    let total = vars + msize;
+    let home = homes(total, k);
+    let body = walk::body(c, msize, recv, &home, k)?;
+    let sent = sent_vars(recv, &body, total);
     let used: Vec<Lane> = (0..lanes.len()).map(|l| ring_lane(topo, l, k)).collect();
     let dirs: Vec<Vec<[Option<Dir>; 3]>> = used
         .iter()
@@ -191,6 +193,7 @@ pub(super) fn cluster(
         lanes: used,
         iteration,
         vars,
+        msize,
         sent,
         records,
         consts: regs.iter().map(|r| r.1).max().unwrap_or(0),

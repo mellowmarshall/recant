@@ -8,12 +8,15 @@
 //! fixtures under `tests/data/clang_c99/`. Live `clang` verification stays
 //! inside `#[ignore = "needs clang..."]`.
 
+#[path = "support/clang_c99_golden.rs"]
+mod clang_golden;
 #[path = "support/clang_c99_mem.rs"]
 mod clang_mem;
 #[path = "support/clang_c99.rs"]
 mod clang_support;
 
-use clang_mem::{check_mem, parse_golden, run_reference};
+use clang_golden::parse_golden;
+use clang_mem::{check_mem, run_reference};
 use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
 use recant_lift::clang::normalize_ir;
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};

@@ -36,6 +36,7 @@ mod cluster;
 mod error;
 mod guard;
 mod loops;
+mod mem;
 mod mesh;
 mod patterns;
 mod region;
@@ -103,8 +104,10 @@ pub struct Mapped {
     pub iteration: Vec<Op>,
     /// Store variables (the whole store, sent or not).
     pub vars: usize,
-    /// The variables each iteration sends, in store order: every received
-    /// one and every one not proved to end at 0.
+    /// Promoted data-memory words (`0` for [`map`] and [`map_on`]).
+    pub msize: usize,
+    /// The flat cells (`0..vars + msize`) each iteration sends, in flat store
+    /// order: every received one and every one not proved to end at 0.
     pub sent: Vec<usize>,
     /// Records per lane (`config.segments[0].repeat` for a single unrepeated
     /// segment, else `config.repeat`).
@@ -113,10 +116,10 @@ pub struct Mapped {
     pub consts: usize,
     /// Peak temporary depth (on a cluster: the most of one site).
     pub temps: usize,
-    /// The home (site, register) of each store variable: `(0, r(v + 1))`
-    /// on one PE.
+    /// The home (site, register) of each flat cell (`0..vars + msize`):
+    /// `(0, r(v + 1))` on one PE.
     pub home: Vec<(usize, Reg)>,
-    /// Per site: (homed variables, constants, peak temporaries).
+    /// Per site: (homed cells, constants, peak temporaries).
     pub regs: Vec<(usize, usize, usize)>,
 }
 
@@ -183,18 +186,7 @@ fn sent(recv: &[usize], kept: &[bool], vars: usize) -> Vec<usize> {
 /// `2 ≤ K ≤ AUTO_SITES` that fits with `lanes.len() ≤ MAX_LANES / K`
 /// (slices 5 and 6), else the one-PE refusal.
 pub fn map(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped, MapError> {
-    let one = map_on(c, recv, lanes, 1);
-    let Err(refusal @ MapError::Registers { .. }) = one else {
-        return one;
-    };
-    for k in 2..=AUTO_SITES.min(MAX_LANES / lanes.len().max(1)) {
-        match map_on(c, recv, lanes, k) {
-            Ok(m) => return Ok(m),
-            Err(MapError::Registers { .. } | MapError::TooLong { .. }) => {}
-            Err(_) => break,
-        }
-    }
-    Err(refusal)
+    map_mem(c, 0, recv, lanes)
 }
 
 /// Map `c` as [`map`] does, on lanes of exactly `sites` PEs each: 1 is
@@ -206,24 +198,67 @@ pub fn map_on(
     lanes: &[Vec<Vec<u32>>],
     sites: usize,
 ) -> Result<Mapped, MapError> {
+    map_mem_on(c, 0, recv, lanes, sites)
+}
+
+/// Map `c` with `msize` bounded register-promoted data-memory words
+/// (`m[0..msize]` promoted to flat cells `vars .. vars + msize`, slice 9).
+/// `recv` lists received flat cells in `0..vars + msize`, strictly increasing.
+/// With `msize == 0`, behaves identically to [`map`].
+pub fn map_mem(
+    c: &Checked,
+    msize: usize,
+    recv: &[usize],
+    lanes: &[Vec<Vec<u32>>],
+) -> Result<Mapped, MapError> {
+    let one = map_mem_on(c, msize, recv, lanes, 1);
+    let Err(refusal @ MapError::Registers { .. }) = one else {
+        return one;
+    };
+    for k in 2..=AUTO_SITES.min(MAX_LANES / lanes.len().max(1)) {
+        match map_mem_on(c, msize, recv, lanes, k) {
+            Ok(m) => return Ok(m),
+            Err(MapError::Registers { .. } | MapError::TooLong { .. }) => {}
+            Err(_) => break,
+        }
+    }
+    Err(refusal)
+}
+
+/// Map `c` with `msize` promoted data-memory words onto lanes of exactly
+/// `sites` PEs each (`1..=MAX_SITES`). With `msize == 0`, behaves identically
+/// to [`map_on`].
+pub fn map_mem_on(
+    c: &Checked,
+    msize: usize,
+    recv: &[usize],
+    lanes: &[Vec<Vec<u32>>],
+    sites: usize,
+) -> Result<Mapped, MapError> {
     if sites == 0 || sites > MAX_SITES {
         return Err(MapError::Shape(format!("1..={MAX_SITES} sites")));
     }
-    shape(c, recv, lanes, MAX_LANES / sites)?;
+    let total = shape(c, msize, recv, lanes, MAX_LANES / sites)?;
+    if total > MAX_OPS {
+        return Err(MapError::Shape(format!(
+            "store + memory exceeds {MAX_OPS} cells ({total})"
+        )));
+    }
     match sites {
-        1 => single(c, recv, lanes),
-        k => spread::cluster(c, recv, lanes, k),
+        1 => single(c, msize, recv, lanes),
+        k => spread::cluster(c, msize, recv, lanes, k),
     }
 }
 
-/// Refuse a lane, record or received-variable shape outside the mapper's
-/// (at most `limit` lanes).
+/// Refuse a lane, record or received-cell shape outside the mapper's
+/// (at most `limit` lanes), returning `vars + msize`.
 fn shape(
     c: &Checked,
+    msize: usize,
     recv: &[usize],
     lanes: &[Vec<Vec<u32>>],
     limit: usize,
-) -> Result<(), MapError> {
+) -> Result<usize, MapError> {
     let vars = c.module().vars.len();
     let shape = |m: &str| Err(MapError::Shape(m.into()));
     if lanes.is_empty() || lanes.len() > limit {
@@ -232,6 +267,9 @@ fn shape(
     if vars == 0 {
         return shape("a store of at least one variable");
     }
+    let Some(total) = vars.checked_add(msize) else {
+        return shape("too many memory words");
+    };
     let records = lanes[0].len();
     if records == 0 || lanes.iter().any(|l| l.len() != records) {
         return shape("the same non-zero record count on every lane");
@@ -239,13 +277,13 @@ fn shape(
     if u32::try_from(records).is_err() {
         return shape("too many records");
     }
-    if recv.windows(2).any(|w| w[0] >= w[1]) || recv.iter().any(|&i| i >= vars) {
+    if recv.windows(2).any(|w| w[0] >= w[1]) || recv.iter().any(|&i| i >= total) {
         return shape("received variables in store order");
     }
     if lanes.iter().flatten().any(|r| r.len() != recv.len()) {
         return shape("one word per received variable in every record");
     }
-    Ok(())
+    Ok(total)
 }
 
 /// The variables a record sends: every received one and every one not
@@ -280,14 +318,20 @@ pub(super) fn install_segments(config: &mut Config, mut rec_segs: Vec<Segment>, 
     }
 }
 
-/// The one-PE mapping (slices 1 to 4 and 7; the shape is checked).
-fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped, MapError> {
+/// The one-PE mapping (slices 1 to 4, 7, 9; the shape is checked).
+fn single(
+    c: &Checked,
+    msize: usize,
+    recv: &[usize],
+    lanes: &[Vec<Vec<u32>>],
+) -> Result<Mapped, MapError> {
     let topo = Topology::DEFAULT;
     let vars = c.module().vars.len();
+    let total = vars + msize;
     let records = lanes[0].len();
-    let body = walk::body(c, recv, &spread::homes(vars, 1), 1)?;
+    let body = walk::body(c, msize, recv, &spread::homes(total, 1), 1)?;
     let regs = &body.regs[0];
-    let sent = sent_vars(recv, &body, vars);
+    let sent = sent_vars(recv, &body, total);
     let lanes_used: Vec<Lane> = edge_lanes(topo).into_iter().take(lanes.len()).collect();
     let port_dir = |op: Op, dir: Dir| match op {
         Op::Recv { d, .. } => Op::Recv { d, dir },
@@ -363,12 +407,13 @@ fn single(c: &Checked, recv: &[usize], lanes: &[Vec<Vec<u32>>]) -> Result<Mapped
         lanes: lanes_used,
         iteration,
         vars,
+        msize,
         sent,
         records,
         consts,
         temps,
-        home: (0..vars).map(|i| (0, regs.var(i))).collect(),
-        regs: vec![(vars, consts, temps)],
+        home: (0..total).map(|i| (0, regs.var(i))).collect(),
+        regs: vec![(total, consts, temps)],
     })
 }
 

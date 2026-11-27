@@ -14,6 +14,7 @@
 
 use super::clean::Step;
 use super::error::MapError;
+use super::mem;
 use super::region::{Arm, Item, Loop};
 use super::state::{State, eq_const};
 use super::walk::{Ctx, Vals, Walk, assert, control, define, in_order, on_link, order};
@@ -325,12 +326,12 @@ pub(super) fn check_control(p: &Proc, items: &[Item], vars: usize) -> Result<(),
 }
 
 /// Resolved bounds and post-loop constant values for one loop activation.
-struct Plan {
-    trips: u32,
-    entry_var: usize,
-    exit_var: usize,
-    post: Vec<(usize, u32)>,
-    has_ret: bool,
+pub(super) struct Plan {
+    pub(super) trips: u32,
+    pub(super) entry_var: usize,
+    pub(super) exit_var: usize,
+    pub(super) post: Vec<(usize, u32)>,
+    pub(super) has_ret: bool,
 }
 
 /// Prove entry assertions and resolve trip count + post-loop constants.
@@ -387,9 +388,13 @@ impl Walk<'_> {
     /// Select the counted fixed-bound loop `lp` of `p` in `ctx`.
     pub(super) fn loop_item(&mut self, p: &Proc, lp: &Loop, ctx: &mut Ctx) -> Result<(), MapError> {
         let vars = self.m.vars.len();
+        let total = self.total();
         let form = classify(p, lp, vars)?;
         in_order(p, lp.enter, &mut ctx.vals)?;
         let plan = resolve(p, form, &mut ctx.state, &ctx.steps)?;
+        if mem::loop_needs_unroll(self.m, p, lp, &plan, self.msize)? {
+            return mem::unroll_loop(self, p, lp, &plan, ctx);
+        }
         let mut body = self.loop_body(p, lp, ctx, &plan)?;
         if plan.has_ret && body.writes.all[plan.entry_var] {
             return Err(control(p));
@@ -403,8 +408,8 @@ impl Walk<'_> {
             let mut rctx = Ctx::fresh(
                 ctx.guard,
                 self.code(),
-                State::from_known(vec![None; vars]),
-                vars,
+                State::from_known(vec![None; total]),
+                total,
             );
             define(lp.ret.head, &mut rctx.vals);
             self.items(p, &lp.ret.items, &mut rctx)?;
@@ -443,13 +448,13 @@ impl Walk<'_> {
         ctx: &mut Ctx,
         plan: &Plan,
     ) -> Result<Ctx, MapError> {
-        let vars = self.m.vars.len();
+        let total = self.total();
         if plan.trips == 1 {
             let mut bctx = Ctx::fresh(
                 ctx.guard,
                 self.code(),
                 State::from_known(ctx.state.known.clone()),
-                vars,
+                total,
             );
             bctx.vals = std::mem::take(&mut ctx.vals);
             define(lp.head, &mut bctx.vals);
@@ -465,13 +470,18 @@ impl Walk<'_> {
         let saved_memo = self.memo.clone();
         let saved_vals = ctx.vals.clone();
         loop {
-            let mut bctx = Ctx::fresh(ctx.guard, self.code(), State::from_known(inv.clone()), vars);
+            let mut bctx = Ctx::fresh(
+                ctx.guard,
+                self.code(),
+                State::from_known(inv.clone()),
+                total,
+            );
             bctx.vals = saved_vals.clone();
             define(lp.head, &mut bctx.vals);
             self.items(p, &lp.body, &mut bctx)?;
             in_order(p, lp.exit, &mut bctx.vals)?;
             let mut changed = false;
-            for v in 0..vars {
+            for v in 0..total {
                 if inv[v] == Some(0) {
                     bctx.state.prove_zero(v, &bctx.steps);
                 }

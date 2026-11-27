@@ -44,6 +44,7 @@ use super::clean::{self, Step, on_regs};
 use super::cluster::{At, Chunk, Code, Sites};
 use super::error::{MapError, Unsupported};
 use super::loops;
+use super::mem;
 use super::region::{self, Arm, If, Item};
 use super::regs::Regs;
 use super::state::{self, State, Writes};
@@ -78,19 +79,21 @@ pub(super) struct Memo {
 }
 
 /// Select `main` of `c` and every procedure it reaches onto `sites`
-/// sites, store variable `v` at `home[v]`.
+/// sites, store cell `v` (`0..vars + msize`) at `home[v]`.
 pub(super) fn body(
     c: &Checked,
+    msize: usize,
     recv: &[usize],
     home: &[(usize, Reg)],
     sites: usize,
 ) -> Result<Body, MapError> {
     let m = c.module();
-    let vars = m.vars.len();
+    let total = m.vars.len() + msize;
     let mut count = vec![0; sites];
     home.iter().for_each(|&(s, _)| count[s] += 1);
     let mut w = Walk {
         m,
+        msize,
         sites: Sites {
             home,
             regs: count.into_iter().map(Regs::new).collect(),
@@ -99,7 +102,7 @@ pub(super) fn body(
         memo: HashMap::new(),
         steps: Vec::new(),
     };
-    let mut st = State::entry(vars, recv);
+    let mut st = State::entry(total, recv);
     let (code, _, _) = w.proc(&m.main, None, None, &mut st)?;
     for r in &w.sites.regs {
         r.check()?;
@@ -112,11 +115,12 @@ pub(super) fn body(
     })
 }
 
-/// The walk's state: the module, the sites, the procedures on the call
-/// stack (table indices), each callee's memoized activation and `main`'s
-/// steps.
+/// The walk's state: the module, promoted memory size, the sites, the
+/// procedures on the call stack (table indices), each callee's memoized
+/// activation and `main`'s steps.
 pub(super) struct Walk<'m> {
     pub(super) m: &'m Module,
+    pub(super) msize: usize,
     pub(super) sites: Sites<'m>,
     stack: Vec<usize>,
     pub(super) memo: HashMap<MemoKey, Memo>,
@@ -151,6 +155,11 @@ impl Ctx {
 }
 
 impl Walk<'_> {
+    /// Total promoted cells: store variables plus data-memory words.
+    pub(super) fn total(&self) -> usize {
+        self.m.vars.len() + self.msize
+    }
+
     /// No code on the walk's sites.
     pub(super) fn code(&self) -> Code {
         Code::new(self.sites.regs.len())
@@ -175,7 +184,7 @@ impl Walk<'_> {
         let vars = self.m.vars.len();
         let tree = region::tree(p).ok_or_else(|| control(p))?;
         loops::check_control(p, &tree.items, vars)?;
-        let mut ctx = Ctx::fresh(guard, self.code(), st.clone(), vars);
+        let mut ctx = Ctx::fresh(guard, self.code(), st.clone(), self.total());
         define(tree.begin, &mut ctx.vals);
         let res = self.items(p, &tree.items, &mut ctx);
         if key.is_some() {
@@ -222,12 +231,12 @@ impl Walk<'_> {
         code: &mut Code,
         known: Vec<Option<u32>>,
     ) -> Result<(Vec<Step>, State, Writes), MapError> {
-        let vars = self.m.vars.len();
+        let total = self.total();
         let mut actx = Ctx::fresh(
             guard,
             std::mem::replace(code, self.code()),
             State::from_known(known),
-            vars,
+            total,
         );
         actx.vals = std::mem::take(vals);
         define(arm.head, &mut actx.vals);
@@ -243,7 +252,7 @@ impl Walk<'_> {
     /// Run `body` with a zero temporary `h ^= e` (under `parent`), on the
     /// site of the first cell `e` reads (else site 0), then clear `h`
     /// with the inverse of its fill's events in reverse order.
-    fn with_guard(
+    pub(super) fn with_guard(
         &mut self,
         code: &mut Code,
         e: &Expr,
@@ -470,7 +479,14 @@ impl Walk<'_> {
                 ctx.state.set_known(entry.known, ctx.steps.len());
                 define(results, &mut ctx.vals);
             }
-            Instr::Mem { .. } => return Err(MapError::Unsupported(Unsupported::Memory)),
+            Instr::Mem { op, dst, src, addr } => {
+                if self.msize == 0 {
+                    return Err(MapError::Unsupported(Unsupported::Memory));
+                }
+                let x = take(src)?;
+                let addr = cells(p, addr, &ctx.vals)?;
+                mem::lower_mem(self, p, *op, *dst, x, &addr, ctx)?;
+            }
             Instr::Flag { .. } => return Err(MapError::Unsupported(Unsupported::Park)),
         }
         Ok(())

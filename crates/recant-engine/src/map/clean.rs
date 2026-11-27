@@ -28,7 +28,7 @@
 //! of PEs cell `n` is the home of store variable `n - 1`. The proof is
 //! the same on both, so a clean ancilla stays in its PE either way.
 
-use recant_mir::ir::{Dir, Expr, UpdateOp, Value};
+use recant_mir::ir::{Dir, Expr, MemOp, UpdateOp, Value};
 
 /// One instruction of `main`, on cells.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +79,22 @@ pub(super) enum Step {
         touched: Vec<usize>,
         /// Cells written transitively.
         writes: Vec<usize>,
+    },
+    /// A bounded runtime-indexed memory access `d <=> m[addr]` or `d ^= m[addr]`
+    /// with statically proved `addr in lo..=hi` and memory cell base `base`.
+    MemDyn {
+        /// `EXCH` or `MXOR`.
+        op: MemOp,
+        /// The cell updated.
+        d: usize,
+        /// The address expression, on cells.
+        addr: Expr,
+        /// Lower bound of `addr`.
+        lo: u32,
+        /// Upper bound of `addr`.
+        hi: u32,
+        /// Cell index of `m[0]` (`vars + 1`).
+        base: usize,
     },
 }
 
@@ -151,12 +167,26 @@ fn mirrors(a: &Step, b: &Step) -> bool {
                 proc: pb, dir: db, ..
             },
         ) => pa == pb && da != db,
+        (Step::MemDyn { .. }, Step::MemDyn { .. }) => a == b,
         _ => false,
     }
 }
 
-/// Does `b`, in reverse order, mirror `a` step by step?
+/// Is `s` an algebraic identity no-op (`d op= 0` for any update operator)?
+fn is_identity(s: &Step) -> bool {
+    matches!(
+        s,
+        Step::Update {
+            e: Expr::Lit(0),
+            ..
+        }
+    )
+}
+
+/// Does `b`, in reverse order, mirror `a` step by step (ignoring no-ops)?
 fn reversed(a: &[Step], b: &[Step]) -> bool {
+    let a: Vec<&Step> = a.iter().filter(|s| !is_identity(s)).collect();
+    let b: Vec<&Step> = b.iter().filter(|s| !is_identity(s)).collect();
     a.len() == b.len() && a.iter().zip(b.iter().rev()).all(|(x, y)| mirrors(x, y))
 }
 
@@ -193,6 +223,19 @@ fn touched(s: &Step) -> Vec<usize> {
             r
         }
         Step::Call { touched, .. } => touched.clone(),
+        Step::MemDyn {
+            d,
+            addr,
+            lo,
+            hi,
+            base,
+            ..
+        } => {
+            let mut r = vec![*d];
+            addr.each_value(&mut |v| r.push(v.0 as usize));
+            r.extend((*lo..=*hi).map(|k| *base + k as usize));
+            r
+        }
     }
 }
 
@@ -214,7 +257,70 @@ fn written(s: &Step) -> Vec<usize> {
             r
         }
         Step::Call { writes, .. } => writes.clone(),
+        Step::MemDyn {
+            op,
+            d,
+            lo,
+            hi,
+            base,
+            ..
+        } => {
+            let mut r = vec![*d];
+            if *op == MemOp::Exch {
+                r.extend((*lo..=*hi).map(|k| *base + k as usize));
+            }
+            r
+        }
     }
+}
+
+/// The cells `steps` write, as a mask of at least `cells` entries.
+fn writes_iter<'a>(steps: impl IntoIterator<Item = &'a Step>, cells: usize) -> Vec<bool> {
+    let mut w = vec![false; cells];
+    for s in steps {
+        for r in written(s) {
+            if r >= w.len() {
+                w.resize(r + 1, false);
+            }
+            w[r] = true;
+        }
+    }
+    w
+}
+
+/// Does `steps` open and close with the exact same runtime-indexed `EXCH` on
+/// variable `v` (cell `v + 1`), with no middle step writing any cell read by
+/// `addr` or any memory cell in `base + lo ..= base + hi`?
+pub(super) fn rmw_zero(steps: &[Step], v: usize, total: usize) -> bool {
+    let active: Vec<&Step> = steps.iter().filter(|s| !is_identity(s)).collect();
+    let Some((first, rest)) = active.split_first() else {
+        return false;
+    };
+    let Some((last, middle)) = rest.split_last() else {
+        return false;
+    };
+    let Step::MemDyn {
+        op: MemOp::Exch,
+        d,
+        addr,
+        lo,
+        hi,
+        base,
+    } = first
+    else {
+        return false;
+    };
+    if *d != v + 1 || last != first {
+        return false;
+    }
+    let cells = (total + 1).max(crate::op::NREGS);
+    let w = writes_iter(middle.iter().copied(), cells);
+    let mut addr_written = false;
+    addr.each_value(&mut |c| addr_written |= w.get(c.0 as usize).copied().unwrap_or(true));
+    if addr_written {
+        return false;
+    }
+    (*lo..=*hi).all(|k| !w.get(*base + k as usize).copied().unwrap_or(true))
 }
 
 /// The deduplicated cells `steps` read or write.
@@ -227,31 +333,23 @@ pub(super) fn touched_cells(steps: &[Step]) -> Vec<usize> {
 
 /// The cells `steps` write, as a mask of at least `cells` entries.
 pub(super) fn writes(middle: &[Step], cells: usize) -> Vec<bool> {
-    let mut w = vec![false; cells];
-    for s in middle {
-        for r in written(s) {
-            if r >= w.len() {
-                w.resize(r + 1, false);
-            }
-            w[r] = true;
-        }
-    }
-    w
+    writes_iter(middle, cells)
 }
 
 /// Per store variable `i` (cell `i + 1`): is it proved to end with its
 /// starting value?
 pub(super) fn kept(steps: &[Step], vars: usize) -> Vec<bool> {
     let cells = (vars + 1).max(crate::op::NREGS);
-    let n = steps.len();
+    let active: Vec<&Step> = steps.iter().filter(|s| !is_identity(s)).collect();
+    let n = active.len();
     let mirrored = (0..n / 2)
-        .take_while(|&i| mirrors(&steps[i], &steps[n - 1 - i]))
+        .take_while(|&i| mirrors(active[i], active[n - 1 - i]))
         .count();
     let w = (0..=mirrored)
         .rev()
-        .map(|k| (k, writes(&steps[k..n - k], cells)))
+        .map(|k| (k, writes_iter(active[k..n - k].iter().copied(), cells)))
         .find(|(k, w)| {
-            steps[..*k]
+            active[..*k]
                 .iter()
                 .all(|s| touched(s).iter().all(|&r| !w[r]))
         })

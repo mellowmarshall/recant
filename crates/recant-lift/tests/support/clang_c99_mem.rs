@@ -1,41 +1,13 @@
 //! Shared memory/golden-table helpers for C99 array & struct pointer tests
 //! (`tests/clang_c99_arrays.rs` and `tests/clang_c99_structs.rs`).
 
-use super::clang_support::mask;
+use super::clang_golden::{GoldenRow, parse_words, wrapped_start_and_expect};
+use recant_lift::Lifted;
 use recant_lift::wrap::FUEL;
-use recant_lift::{Contract, Lifted};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-pub type GoldenRow = (String, Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>);
-
-fn parse_words(s: &str) -> Vec<u32> {
-    if s == "-" {
-        Vec::new()
-    } else {
-        s.split(',')
-            .map(|w| u32::from_str_radix(w, 16).expect("hex word"))
-            .collect()
-    }
-}
-
-pub fn parse_golden(tsv: &str) -> Vec<GoldenRow> {
-    tsv.lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        .map(|line| {
-            let mut p = line.split('\t');
-            (
-                p.next().expect("name").to_string(),
-                parse_words(p.next().expect("args")),
-                parse_words(p.next().expect("mem")),
-                parse_words(p.next().expect("rets")),
-                parse_words(p.next().expect("stored")),
-            )
-        })
-        .collect()
-}
 
 /// Run lifted pointer/memory kernel `l` forward and backward in
 /// `recant_mir::interp`, verifying scalar outputs, updated memory words, and
@@ -45,49 +17,9 @@ pub fn check_mem(l: &Lifted, name: &str, args: &[u32], mem: &[u32], rets: &[u32]
         .memory
         .as_ref()
         .unwrap_or_else(|| panic!("{name}: expected wrapped data memory"));
-    assert_eq!(mem.len() as u32, w.msize(), "{name}: msize");
     let c = recant_mir::wf::check(&w.module).expect("checked wrapped module");
     assert_eq!(recant_mir::park::check(&c), Ok(()), "{name}: park flags");
-    let mut start = w.store(l, args);
-    start.extend_from_slice(mem);
-    let vars = w.module.vars.len();
-    let mut expect = match l.contract {
-        Contract::Copy => {
-            let mut e = start.clone();
-            for (word, x) in w.memory.words.iter().zip(&w.inputs) {
-                e[*x] = mem[w.memory.address(word) as usize];
-            }
-            e
-        }
-        Contract::Consume => {
-            let mut e = vec![0; vars];
-            e.extend_from_slice(mem);
-            e
-        }
-    };
-    let mut k = 0;
-    for word in &w.memory.words {
-        if word.stored {
-            let v = stored[k];
-            assert_eq!(
-                v,
-                mask(v, word.width),
-                "{name}: stored word {k} outside {}-bit width",
-                word.width
-            );
-            expect[vars + w.memory.address(word) as usize] = v;
-            k += 1;
-        }
-    }
-    assert_eq!(k, stored.len(), "{name}: stored count");
-    assert_eq!(
-        l.outputs.len() - stored.len(),
-        rets.len(),
-        "{name}: scalar return count"
-    );
-    for (j, r) in rets.iter().enumerate() {
-        expect[l.outputs[j]] = mask(*r, l.out_widths[j]);
-    }
+    let (start, expect) = wrapped_start_and_expect(l, name, args, mem, rets, stored);
     let end = run(&c, Dir::Forward, FUEL, 1 << 20, &start)
         .unwrap_or_else(|s| panic!("{name}: forward stopped: {s}"));
     assert_eq!(end, expect, "{name}: forward end");

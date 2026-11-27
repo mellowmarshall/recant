@@ -10,6 +10,8 @@ mod map_guarded_call;
 mod map_if;
 mod map_loop;
 mod map_loop_batch;
+mod map_mem;
+mod map_mem_c99;
 mod map_ops;
 mod map_refuse;
 mod map_spread;

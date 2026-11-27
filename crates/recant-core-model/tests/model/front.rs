@@ -101,7 +101,7 @@ fn each_block_is_its_gate_structure_on_the_isa_and_the_shape() {
 fn a_pass_is_504_logic_stages_at_every_pick() {
     let t = Tables::committed().expect("the committed tables");
     for p in Prices::all(&t).expect("prices at every pick") {
-        let n = 32.0 * 7.0 / 4.0 * 9.0;
+        let n = WORD_BITS as f64 * 7.0 / 4.0 * 9.0;
         assert!(eq2(p.pass, times(p.stage, n)), "{}", p.name);
         assert!(eq2(p.pass_dlv, times(p.stage_dlv, n)), "{}", p.name);
         for &eta in p.etas() {

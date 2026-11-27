@@ -2,32 +2,24 @@
 //! shared by `crates/recant-lift/tests/support/clang_c99_mem.rs` and
 //! `crates/recant-engine/tests/engine/map_mem_c99.rs`.
 
+use recant_lift::clang_golden::parse_hex_words;
 use recant_lift::divide_bound::mask as width_mask;
 use recant_lift::{Contract, Lifted};
 
 pub type GoldenRow = (String, Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>);
 
-pub fn parse_words(s: &str) -> Vec<u32> {
-    if s == "-" {
-        Vec::new()
-    } else {
-        s.split(',')
-            .map(|w| u32::from_str_radix(w, 16).expect("hex word"))
-            .collect()
-    }
-}
-
 pub fn parse_golden(tsv: &str) -> Vec<GoldenRow> {
+    let words = |s| parse_hex_words(s).expect("hex word");
     tsv.lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .map(|line| {
             let mut p = line.split('\t');
             (
                 p.next().expect("name").to_string(),
-                parse_words(p.next().expect("args")),
-                parse_words(p.next().expect("mem")),
-                parse_words(p.next().expect("rets")),
-                parse_words(p.next().expect("stored")),
+                words(p.next().expect("args")),
+                words(p.next().expect("mem")),
+                words(p.next().expect("rets")),
+                words(p.next().expect("stored")),
             )
         })
         .collect()

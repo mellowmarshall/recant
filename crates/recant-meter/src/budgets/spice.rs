@@ -40,6 +40,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     ("tier2_gate3_step1_5_sensitivity_pins", &[(Sweep, 25_600)]),
     // one Sweep per rail replay of 1,536 cycles (#774 Gate 3b)
+    (
+        "tier2_gate3b_step0b_fix8_gate2_closed_loop_pins",
+        &[(Sweep, 1_600)],
+    ),
     ("tier2_gate3b_falsifiability_pins", &[(Sweep, 32_000)]),
     ("tier2_gate3b_falsifiability_v_l_pins", &[(Sweep, 32_000)]),
     ("tier2_gate3b_coupled_vs_dc_only_pins", &[(Sweep, 16_000)]),

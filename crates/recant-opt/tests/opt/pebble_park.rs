@@ -9,20 +9,15 @@
 use super::contract::{samples, want};
 use crate::pebble_fixtures::{
     self, ARX_HASH, DOT_PRODUCT, DOT_PRODUCT_ZERO, MULTI_CALL_PARK, MULTI_CALL_PARK_ZERO,
-    NESTED_LOCALS, NESTED_LOCALS_ZERO, STEP_ZERO, TWO_ZERO, two,
+    NESTED_LOCALS, NESTED_LOCALS_ZERO, STEP_ZERO, TWO_ZERO, lowered, two,
 };
 use recant_mir::interp::{State, Stop, run, run_state};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
-use recant_mir::lower::lower;
 use recant_mir::{park, wf};
 use recant_opt::park_opt::{ParkPrice, park_idle, spans};
 use recant_opt::pebble::{PebbleCost, PebblePark, pebble, pebble_with_park};
 use recant_opt::pipeline;
 use recant_workloads::crc32::{POLY, step};
-
-fn lowered(src: &str) -> Module {
-    lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
-}
 
 fn flag_counts(m: &Module) -> (usize, usize, usize, usize, usize) {
     let (mut park_n, mut wake_n, mut parkz_n, mut wakez_n, mut burn_n) = (0, 0, 0, 0, 0);
@@ -418,4 +413,70 @@ fn bad_inputs_keep_sparked_and_existing_parks_are_never_double_parked() {
     assert_clean(&op);
     assert_eq!((rp.peak_parks, rp.zero_parks), (2, 0), "{rp:?}");
     let _ = agree(&swapped, &op, 4, &[vec![42, 0, 9]]);
+}
+
+#[test]
+fn shared_zero_track_handles_swap_park_wake_in_pebble_and_extreme_prices() {
+    let cheap = PebbleCost { op: 64, bit: 1 };
+
+    // 1. `swap(a, z)` transfers `known_zero` to `a`, so `pebble` burns `a`'s clean tail.
+    let swap_chain = lowered(
+        "a z out
+         procedure main
+           a <=> z;
+           a ^= z + 7;
+           out ^= a;
+           a ^= z + 7",
+    );
+    let (os, rs) = pebble(&swap_chain, &[0, u32::MAX, 0], &cheap);
+    assert_clean(&os);
+    assert_eq!((rs.regions, rs.burns), (1, 1), "{rs:?}");
+    let _ = agree(
+        &swap_chain,
+        &os,
+        4,
+        &[vec![0, 0, 0], vec![42, 0, 9], vec![u32::MAX, 0, 1]],
+    );
+
+    // 2. Peak `park`/`wake` preserves `known_zero`, so `pebble` burns the following tail.
+    let parked_chain = lowered(
+        "x a out
+         procedure main
+           park a;
+           out += x;
+           wake a;
+           a ^= x + 3;
+           out ^= a;
+           a ^= x + 3",
+    );
+    let (op, rp) = pebble(&parked_chain, &[0, u32::MAX, 0], &cheap);
+    assert_clean(&op);
+    assert_eq!((rp.regions, rp.burns), (1, 1), "{rp:?}");
+    let _ = agree(
+        &parked_chain,
+        &op,
+        4,
+        &[vec![0, 0, 0], vec![13, 0, 5], vec![u32::MAX, 0, 7]],
+    );
+
+    // 3. Extreme `u64::MAX` prices must never overflow `i128` or violate invariants.
+    let max_park = ParkPrice {
+        idle_step: u64::MAX,
+        park_cost: u64::MAX,
+        wake_cost: u64::MAX,
+        parkz_cost: u64::MAX,
+        wakez_cost: u64::MAX,
+    };
+    let max_pebble = PebbleCost {
+        op: u64::MAX,
+        bit: u64::MAX,
+    };
+    let (om, rm) = pebble_with_park(
+        &lowered(DOT_PRODUCT),
+        &DOT_PRODUCT_ZERO,
+        &max_pebble,
+        &max_park,
+    );
+    assert_clean(&om);
+    assert_monotone(&rm);
 }

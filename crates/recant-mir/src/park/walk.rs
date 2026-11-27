@@ -15,7 +15,7 @@
 //! instruction and a burn give their results their sources' flags, also
 //! after a fault, so one mistake is reported once and the walk goes on.
 
-use super::{Fault, Flag, Gives, Need, Summary, Sums};
+use super::{BlockFlags, Fault, Flag, Gives, Need, Summary, Sums};
 use crate::interp::Site;
 use crate::invert::{self, Oriented};
 use crate::ir::{Dir, Expr, FlagOp, Link, MemOp, Proc, Region, Value};
@@ -45,6 +45,9 @@ fn says(f: Flag) -> &'static str {
     }
 }
 
+/// Per-block forward flag trace across all blocks of a procedure.
+type ProcBlocks = Vec<Option<BlockFlags>>;
+
 /// The state of one walk.
 struct Walk<'c> {
     c: &'c Checked<'c>,
@@ -61,6 +64,9 @@ struct Walk<'c> {
     entered: Vec<Option<Vec<F>>>,
     /// The flags at the procedure's end, once it was reached.
     end: Option<Vec<F>>,
+    /// Optional per-block forward flag trace: `trace[b][0]` on entry and
+    /// `trace[b][k + 1]` immediately after `block.body[k]`.
+    trace: Option<ProcBlocks>,
     faults: Vec<Fault>,
 }
 
@@ -72,11 +78,30 @@ pub(super) fn proc(
     dir: Dir,
     sums: &Sums,
 ) -> (Vec<Fault>, Summary) {
+    let (faults, summary, _) = run(c, proc, dir, sums, false);
+    (faults, summary)
+}
+
+/// Walk `main` forward with `sums`, recording concrete park flags at entry and
+/// after every instruction of each reachable block.
+pub(super) fn main_forward(c: &Checked, sums: &Sums) -> (Vec<Fault>, ProcBlocks) {
+    let (faults, _, trace) = run(c, None, Dir::Forward, sums, true);
+    (faults, trace.expect("trace recorded"))
+}
+
+fn run(
+    c: &Checked,
+    proc: Option<usize>,
+    dir: Dir,
+    sums: &Sums,
+    record: bool,
+) -> (Vec<Fault>, Summary, Option<ProcBlocks>) {
     let n = c.module().vars.len();
     let info = match proc {
         Some(p) => &*c.procs[p],
         None => &*c.main,
     };
+    let n_blocks = body(c, proc).blocks.len();
     let mut w = Walk {
         c,
         info,
@@ -85,8 +110,9 @@ pub(super) fn proc(
         sums,
         needs: vec![None; n],
         env: HashMap::new(),
-        entered: vec![None; body(c, proc).blocks.len()],
+        entered: vec![None; n_blocks],
         end: None,
+        trace: record.then(|| vec![None; n_blocks]),
         faults: Vec::new(),
     };
     let start = match proc {
@@ -123,7 +149,7 @@ pub(super) fn proc(
             })
             .collect(),
     };
-    (w.faults, summary)
+    (w.faults, summary, w.trace)
 }
 
 /// The blocks left to walk: each index, and the flags passed to it.
@@ -188,6 +214,17 @@ impl Walk<'_> {
         self.env.remove(&v).unwrap_or((F::Is(None), 0))
     }
 
+    /// Concrete park flags of every store slot currently live in `self.env`.
+    fn current_flags(&self, n: usize) -> Vec<Flag> {
+        let mut out = vec![None; n];
+        for &(f, k) in self.env.values() {
+            if let F::Is(g) = self.known(f) {
+                out[k] = g;
+            }
+        }
+        out
+    }
+
     /// Need every value `e` reads live, for `what` at `site`.
     fn reads(&mut self, e: &Expr, what: &str, site: Site) {
         let mut vs = Vec::new();
@@ -240,6 +277,7 @@ impl Walk<'_> {
             Some(had) => return drop(self.join(head, site, &had, &flags)),
         };
         self.entered[b] = Some(flags.clone());
+        debug_assert!(self.env.is_empty(), "block entry expects empty value env");
         for (k, (v, f)) in head.values().iter().zip(flags).enumerate() {
             self.env.insert(*v, (f, k));
         }
@@ -247,6 +285,12 @@ impl Walk<'_> {
             let what = self.cond_name(f.region, site);
             self.reads(&f.cond, what, site);
         }
+        let n_vars = self.needs.len();
+        let mut states = self.trace.is_some().then(|| {
+            let mut v = Vec::with_capacity(block.body.len() + 1);
+            v.push(self.current_flags(n_vars));
+            v
+        });
         let n = block.body.len();
         for i in 0..n {
             let k = match self.dir {
@@ -254,6 +298,12 @@ impl Walk<'_> {
                 Dir::Backward => n - 1 - i,
             };
             self.instr(Oriented::of(&block.body[k], self.dir), Site::Instr(b, k));
+            if let Some(st) = &mut states {
+                st.push(self.current_flags(n_vars));
+            }
+        }
+        if let (Some(trace), Some(st)) = (&mut self.trace, states) {
+            trace[b] = Some(st);
         }
         let site = self.site(b, false);
         if let Link::Fork(f) = tail {

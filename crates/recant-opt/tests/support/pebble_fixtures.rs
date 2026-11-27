@@ -129,3 +129,8 @@ procedure main
 /// Entry contract for [`MULTI_CALL_PARK`]: `x` and `tag` unconstrained live;
 /// `acc`, `scratch`, and `out` clean 0.
 pub const MULTI_CALL_PARK_ZERO: [u32; 5] = [0, 0, u32::MAX, u32::MAX, u32::MAX];
+
+/// Parse and lower a Recant source program to R-MIR.
+pub fn lowered(src: &str) -> recant_mir::ir::Module {
+    recant_mir::lower::lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
+}

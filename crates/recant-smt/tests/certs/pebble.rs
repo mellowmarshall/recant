@@ -13,12 +13,11 @@ mod pebble_fixtures;
 use crate::support::z3;
 use pebble_fixtures::{
     ARX_HASH, DOT_PRODUCT, DOT_PRODUCT_ZERO, MULTI_CALL_PARK, MULTI_CALL_PARK_ZERO, NESTED_LOCALS,
-    NESTED_LOCALS_ZERO, STEP_ZERO, TWO_ZERO, step, two,
+    NESTED_LOCALS_ZERO, STEP_ZERO, TWO_ZERO, lowered, step, two,
 };
 use recant_lift_kernels::crc32::POLY;
 use recant_mir::interp::{State, Stop, run, run_state};
 use recant_mir::ir::{Dir, Expr, Instr, Module};
-use recant_mir::lower::lower;
 use recant_mir::{park, wf};
 use recant_opt::park_opt::ParkPrice;
 use recant_opt::pebble::{PebbleCost, PebblePark, pebble, pebble_with_park};
@@ -27,10 +26,6 @@ use recant_smt::model::Val;
 use recant_smt::pebble::forward_equiv;
 use recant_smt::rmir::EncodeError;
 use std::sync::Arc;
-
-fn lowered(src: &str) -> Module {
-    lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
-}
 
 fn balanced_parens(s: &str) -> bool {
     let mut depth = 0i64;

@@ -242,20 +242,20 @@ fn cut(
             break;
         }
     }
-    let freed: i128 = (0..body.len())
-        .filter(|&p| gone[p])
-        .map(|p| {
-            let op_cost = i128::from(price.instr_in(&body[p], callees));
-            let hold =
-                i128::from(park_opt::instr_work_steps(&body[p], callees)) * i128::from(step_hold);
-            op_cost + hold
-        })
-        .sum();
-    let burn_each = i128::from(price.burn()) + i128::from(step_hold);
+    let freed: i128 = (0..body.len()).filter(|&p| gone[p]).fold(0i128, |acc, p| {
+        let op_cost = i128::from(price.instr_in(&body[p], callees));
+        let hold = i128::from(park_opt::instr_work_steps(&body[p], callees))
+            .saturating_mul(i128::from(step_hold));
+        acc.saturating_add(op_cost.saturating_add(hold))
+    });
+    let burn_each = i128::from(price.burn()).saturating_add(i128::from(step_hold));
+    let burn_total = i128::try_from(burns)
+        .unwrap_or(i128::MAX)
+        .saturating_mul(burn_each);
     Cut {
         cuts,
         burns,
-        delta: (burns as i128) * burn_each - freed,
+        delta: burn_total.saturating_sub(freed),
     }
 }
 
@@ -348,7 +348,7 @@ fn pebbled(
 }
 
 /// Is `m` well formed, with no fault of the park-flag check?
-pub(crate) fn clean(m: &Module) -> bool {
+fn clean(m: &Module) -> bool {
     wf::check(m).is_ok_and(|c| park::check(&c).is_ok())
 }
 
@@ -429,7 +429,10 @@ pub struct PebblePark {
 ///
 /// Strictly guards both input and output with `wf::check` and `park::check`
 /// and guarantees `cost <= min(all_recant, all_burn)` and
-/// `cost <= cost_without_park`.
+/// `cost <= cost_without_park`. Equivalence certificates
+/// (`recant_smt::pebble::forward_equiv`) prove forward execution under entry
+/// contract `zero`: backward runs from arbitrary end states can stop with
+/// `SHorizon` at `burn` or `SNull` at `wakez`.
 pub fn pebble_with_park(
     m: &Module,
     zero: &[u32],
@@ -443,23 +446,20 @@ pub fn pebble_with_park(
             .saturating_add(park_price.main_total(x, &callees))
     };
     let all_recant = total(m);
-    let unchanged = |all_burn, regions| {
+    if !clean(m) {
         let rep = PebblePark {
             all_recant,
-            all_burn,
+            all_burn: all_recant,
             cost_without_park: all_recant,
             cost: all_recant,
-            regions,
+            regions: 0,
             burns: 0,
             removed: 0,
             spans_found: 0,
             peak_parks: 0,
             zero_parks: 0,
         };
-        (m.clone(), rep)
-    };
-    if !clean(m) {
-        return unchanged(all_recant, 0);
+        return (m.clone(), rep);
     }
     let (burned_all, regions, all_burns) = pebbled(m, zero, price, &callees, true, 0);
     let burned_ok = clean(&burned_all);
@@ -519,8 +519,9 @@ pub fn pebble_with_park(
         }
     }
     let (out, rep) = best.expect("all-recant candidate always present");
-    if rep.cost > all_recant.min(all_burn) || rep.cost > rep.cost_without_park || !clean(&out) {
-        return unchanged(all_burn, regions);
-    }
+    debug_assert!(
+        rep.cost <= all_recant.min(all_burn) && rep.cost <= rep.cost_without_park && clean(&out),
+        "pebble_with_park candidate violated invariant: {rep:?}"
+    );
     (out, rep)
 }

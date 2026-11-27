@@ -12,17 +12,29 @@
 //!
 //! **NullZero vs. peak parking.** When `s` is statically proved `0` at `start`
 //! under `main`'s entry contract `zero` (from `zero[s] == u32::MAX` at `begin`,
-//! a `burn` or `wakez`, a closed clean-ancilla update chain, a matched
-//! `call`/`uncall` pair, or a `swap` of a known-zero slot), `parkz s` /
-//! `wakez s` is eligible (never introducing a spurious `SNull` stop on any
-//! contract-satisfying input). Otherwise peak `park s` / `wake s` is used.
+//! a `burn` or `parkz`/`wakez`, a known-0 word preserved across `park`/`wake`
+//! or transferred by `swap`, a closed clean-ancilla update chain, or a matched
+//! `call`/`uncall` pair via `crate::ancilla::ZeroTrack`), `parkz s` / `wakez s`
+//! is eligible (never introducing a spurious `SNull` stop on any
+//! contract-satisfying forward input). Otherwise peak `park s` / `wake s` is
+//! used.
 //!
-//! **Break-even rule.** A span of static work-step length `L` is parked ONLY
-//! when strictly above break-even: `L * idle_step > park*_cost + wake*_cost`.
-//! Both input and output are strictly guarded by `wf::check` and `park::check`,
-//! so ill-formed or park-faulting modules are returned unchanged (preserving
-//! `SParked` stops identically), and total idle/park cost strictly drops
-//! whenever any span is parked.
+//! **Forward equivalence.** Equivalence certificates
+//! (`recant_smt::pebble::forward_equiv`) prove **forward** execution from every
+//! start store satisfying `zero`. Just like `burn` (which stops with `SHorizon`
+//! on backward runs), an emitted `wakez` can stop with `SNull` on a backward
+//! run started from an arbitrary end state outside the forward image of `zero`.
+//!
+//! **Break-even rule & static per-block accounting.** A span of static
+//! work-step length `L` is parked ONLY when strictly above break-even:
+//! `L * idle_step > park*_cost + wake*_cost`. Static loop-body span lengths
+//! and `park`/`wake` transitions inside loops are each counted once per
+//! reachable block (not weighted by trip counts) until calibrated energy prices
+//! land (#23). Both input and output are strictly guarded by `wf::check` and
+//! `park::trace_main` (the exact same check as `park::check`), so ill-formed
+//! or park-faulting modules are returned unchanged (preserving `SParked` stops
+//! identically), and total idle/park cost strictly drops whenever any span is
+//! parked.
 
 mod spans;
 
@@ -31,7 +43,7 @@ use crate::pebble;
 use recant_mir::cost::{Events, WORD_BITS};
 use recant_mir::ir::{Block, FlagOp, Instr, Link, Module, Proc, Value};
 use recant_mir::{park, wf};
-use spans::{BlockCtx, analyze_block, apply_call_flags, block_entry_flags};
+use spans::{BlockCtx, analyze_block};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -117,6 +129,9 @@ impl ParkPrice {
     }
 
     /// Total idle-refresh + park/wake transition cost of `m`'s `main`.
+    ///
+    /// Static loop-body span lengths and `park`/`wake` transitions are each
+    /// counted once per reachable block until calibrated prices land (#23).
     pub fn total(&self, m: &Module) -> u64 {
         let callees = pebble::callee_events(m);
         self.main_total(m, &callees)
@@ -125,43 +140,36 @@ impl ParkPrice {
     /// [`Self::total`] with precomputed callee worst-case events.
     pub(crate) fn main_total(&self, m: &Module, callees: &[Events]) -> u64 {
         if let Ok(checked) = wf::check(m)
-            && park::check(&checked).is_ok()
+            && let Ok(trace) = park::trace_main(&checked)
         {
-            let (park_sums, _) = park::summaries(&checked);
-            let entry = block_entry_flags(&checked, &park_sums);
-            let mut total = 0u64;
-            for (bi, b) in m.main.blocks.iter().enumerate() {
-                let Some(mut flags) = entry[bi].clone() else {
-                    continue;
-                };
-                let slot = ancilla::slots(b);
-                for i in &b.body {
-                    match i {
-                        Instr::Flag { op, src, .. } if self.flag_cost(*op).is_some() => {
-                            total = total.saturating_add(self.flag_cost(*op).unwrap_or(0));
-                            flags[slot[src]] = match op {
-                                FlagOp::Park { z } => Some(*z),
-                                _ => None,
-                            };
-                        }
-                        _ => {
-                            let steps = instr_work_steps(i, callees);
-                            let live = flags.iter().filter(|f| f.is_none()).count() as u64;
-                            total = total.saturating_add(
-                                live.saturating_mul(steps).saturating_mul(self.idle_step),
-                            );
-                            if let Instr::Call {
-                                dir, proc, args, ..
-                            } = i
-                            {
-                                apply_call_flags(&mut flags, *dir, *proc, args, &slot, &park_sums);
-                            }
-                        }
-                    }
+            return self.main_total_traced(m, &trace, callees);
+        }
+        self.main_total_unchecked(m, callees)
+    }
+
+    fn main_total_traced(&self, m: &Module, trace: &park::Trace, callees: &[Events]) -> u64 {
+        let mut total = 0u64;
+        for (b, states) in m.main.blocks.iter().zip(&trace.blocks) {
+            let Some(states) = states else {
+                continue;
+            };
+            for (pos, i) in b.body.iter().enumerate() {
+                if let Instr::Flag { op, .. } = i
+                    && let Some(cost) = self.flag_cost(*op)
+                {
+                    total = total.saturating_add(cost);
+                } else {
+                    let steps = instr_work_steps(i, callees);
+                    let live = states[pos].iter().filter(|f| f.is_none()).count() as u64;
+                    total = total
+                        .saturating_add(live.saturating_mul(steps).saturating_mul(self.idle_step));
                 }
             }
-            return total;
         }
+        total
+    }
+
+    fn main_total_unchecked(&self, m: &Module, callees: &[Events]) -> u64 {
         let n_vars = m.vars.len() as u64;
         m.main
             .blocks
@@ -333,25 +341,23 @@ pub fn spans(m: &Module, zero: &[u32]) -> Vec<ParkSpan> {
     let Ok(checked) = wf::check(m) else {
         return Vec::new();
     };
-    if park::check(&checked).is_err() {
+    let Ok(trace) = park::trace_main(&checked) else {
         return Vec::new();
-    }
+    };
     let sums = ancilla::summarize(m);
-    let (park_sums, _) = park::summaries(&checked);
     let callees = pebble::callee_events(m);
-    let entry = block_entry_flags(&checked, &park_sums);
     let mut all = Vec::new();
-    for (bi, b) in m.main.blocks.iter().enumerate() {
-        let Some(start_flags) = &entry[bi] else {
+    for (bi, (b, states)) in m.main.blocks.iter().zip(&trace.blocks).enumerate() {
+        let Some(flags) = states.as_deref() else {
             continue;
         };
         let ctx = BlockCtx {
             block_idx: bi,
             entry: matches!(b.head, Link::Ends(_)),
             zero,
-            start_flags,
+            flags,
             sums: &sums,
-            park_sums: &park_sums,
+            park_sums: &trace.sums,
             callees: &callees,
         };
         all.extend(analyze_block(b, &ctx));
@@ -365,7 +371,9 @@ pub fn spans(m: &Module, zero: &[u32]) -> Vec<ParkSpan> {
 /// Modules failing `wf::check` or `park::check` are returned unchanged
 /// (preserving `SParked` stops identically). Output is validated with
 /// `wf::check`, `park::check`, and strict cost improvement
-/// (`cost_after < cost_before`).
+/// (`cost_after < cost_before`). Equivalence certificates
+/// (`recant_smt::pebble::forward_equiv`) prove forward execution under `zero`
+/// (`SNull` can occur on backward runs via `wakez`, matching `burn`).
 pub fn park_idle(m: &Module, zero: &[u32], price: &ParkPrice) -> (Module, Parked) {
     let callees = pebble::callee_events(m);
     park_idle_with(m, zero, price, &callees)
@@ -377,8 +385,7 @@ pub(crate) fn park_idle_with(
     price: &ParkPrice,
     callees: &[Events],
 ) -> (Module, Parked) {
-    let cost_before = price.main_total(m, callees);
-    let unchanged = |spans_found| {
+    let unchanged_with = |cost_before, spans_found| {
         (
             m.clone(),
             Parked {
@@ -391,29 +398,29 @@ pub(crate) fn park_idle_with(
         )
     };
     let Ok(checked) = wf::check(m) else {
-        return unchanged(0);
+        return unchanged_with(price.main_total_unchecked(m, callees), 0);
     };
-    if park::check(&checked).is_err() {
-        return unchanged(0);
-    }
+    let Ok(trace) = park::trace_main(&checked) else {
+        return unchanged_with(price.main_total_unchecked(m, callees), 0);
+    };
+    let cost_before = price.main_total_traced(m, &trace, callees);
+    let unchanged = |spans_found| unchanged_with(cost_before, spans_found);
     let sums = ancilla::summarize(m);
-    let (park_sums, _) = park::summaries(&checked);
-    let entry = block_entry_flags(&checked, &park_sums);
 
     let mut per_block: Vec<Vec<ParkSpan>> = vec![Vec::new(); m.main.blocks.len()];
     let mut spans_found = 0usize;
     let mut total_chosen = 0usize;
-    for (bi, b) in m.main.blocks.iter().enumerate() {
-        let Some(start_flags) = &entry[bi] else {
+    for (bi, (b, states)) in m.main.blocks.iter().zip(&trace.blocks).enumerate() {
+        let Some(flags) = states.as_deref() else {
             continue;
         };
         let ctx = BlockCtx {
             block_idx: bi,
             entry: matches!(b.head, Link::Ends(_)),
             zero,
-            start_flags,
+            flags,
             sums: &sums,
-            park_sums: &park_sums,
+            park_sums: &trace.sums,
             callees,
         };
         let found = analyze_block(b, &ctx);
@@ -454,10 +461,13 @@ pub(crate) fn park_idle_with(
         blk.body = body;
         blk.tail = tail;
     }
-    if !pebble::clean(&out) {
+    let Ok(out_checked) = wf::check(&out) else {
         return unchanged(spans_found);
-    }
-    let cost_after = price.main_total(&out, callees);
+    };
+    let Ok(out_trace) = park::trace_main(&out_checked) else {
+        return unchanged(spans_found);
+    };
+    let cost_after = price.main_total_traced(&out, &out_trace, callees);
     if cost_after >= cost_before {
         return unchanged(spans_found);
     }

@@ -6,17 +6,12 @@
 //! + call-pair blocks.
 
 use crate::pebble_fixtures::{
-    ARX_HASH, DOT_PRODUCT, DOT_PRODUCT_ZERO, NESTED_LOCALS, NESTED_LOCALS_ZERO,
+    ARX_HASH, DOT_PRODUCT, DOT_PRODUCT_ZERO, NESTED_LOCALS, NESTED_LOCALS_ZERO, lowered,
 };
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
-use recant_mir::lower::lower;
 use recant_mir::wf;
 use recant_opt::pebble::{PebbleCost, Pebbled, pebble};
-
-fn lowered(src: &str) -> Module {
-    lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
-}
 
 fn burns(m: &Module) -> usize {
     m.main

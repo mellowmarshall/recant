@@ -6,10 +6,11 @@
 //! **Known 0.** A value of `main`'s entry block head whose variable the
 //! entry contract makes 0 on every bit (`zero[s] == u32::MAX`, the
 //! lifter's contract for its ancillas), the result of a `burn` (R-BURN
-//! gives 0) or of a `wakez` (NullZero needs the word 0), the end of an
-//! update region below (its word is its base's), a variable left unmodified
-//! by a pure in-place call, and any clean ancilla restored by a matched
-//! `call`/`uncall` pair.
+//! gives 0) or of a `parkz`/`wakez` (NullZero needs the word 0), a known-0
+//! word preserved across `park`/`wake` or transferred by `swap`, the end of
+//! an update region below (its word is its base's), a variable left
+//! unmodified by a pure in-place call, and any clean ancilla restored by a
+//! matched `call`/`uncall` pair.
 //!
 //! **Update regions (slice 1).** From a known-0 value `v0` of variable `s`,
 //! the chain of updates `c1 … cm` of `s` (each consumes the last one's
@@ -25,6 +26,7 @@
 //! follows (or symmetrically `uncall p; ...; call p`), `uncall p` can be
 //! replaced by one `burn` per net-modified slot (`crate::pebble`).
 
+use crate::call_ancilla;
 pub use crate::call_ancilla::{CallAncilla, ProcSummary, summarize};
 use recant_mir::invert;
 use recant_mir::ir::{Block, Dir, Expr, FlagOp, Instr, Link, UpdateOp, Value};
@@ -132,36 +134,64 @@ pub fn regions(b: &Block, entry: bool, zero: &[u32]) -> Vec<Ancilla> {
     regions_in(b, entry, zero, &[]).0
 }
 
-/// Both the update regions and the `call`/`uncall` clean-ancilla pairs of `b`,
-/// using the module's procedure summaries `sums` (`crate::call_ancilla::summarize`).
-pub fn regions_in(
-    b: &Block,
-    entry: bool,
-    zero: &[u32],
-    sums: &[ProcSummary],
-) -> (Vec<Ancilla>, Vec<CallAncilla>) {
-    let n_vars = b.head.values().len();
-    let slot = slots(b);
-    let mut open: HashMap<usize, Open<'_>> = HashMap::new();
-    let mut known_zero = vec![false; n_vars];
-    let mut pending: Vec<PendingCall> = Vec::new();
-    if entry && matches!(b.head, Link::Ends(_)) {
-        for (s, v) in b.head.values().iter().enumerate() {
-            if zero.get(s) == Some(&u32::MAX) {
-                open.insert(s, Open::at(*v));
-                known_zero[s] = true;
+/// Clean-ancilla region closed by one [`ZeroTrack::step`].
+pub(crate) enum ZeroEvent {
+    None,
+    Update(Ancilla),
+    Call(CallAncilla),
+}
+
+/// Canonical per-block forward known-zero tracker shared by [`regions_in`] and
+/// `crate::park_opt::spans`.
+pub(crate) struct ZeroTrack<'b> {
+    known_zero: Vec<bool>,
+    parked: Vec<bool>,
+    open: HashMap<usize, Open<'b>>,
+    pending: Vec<PendingCall>,
+}
+
+impl<'b> ZeroTrack<'b> {
+    /// Initialize known-zero state at `b`'s head under entry contract `zero`.
+    pub(crate) fn new(b: &Block, entry: bool, zero: &[u32]) -> ZeroTrack<'b> {
+        let n_vars = b.head.values().len();
+        let mut open = HashMap::new();
+        let mut known_zero = vec![false; n_vars];
+        if entry && matches!(b.head, Link::Ends(_)) {
+            for (s, v) in b.head.values().iter().enumerate() {
+                if zero.get(s) == Some(&u32::MAX) {
+                    open.insert(s, Open::at(*v));
+                    known_zero[s] = true;
+                }
             }
         }
+        ZeroTrack {
+            known_zero,
+            parked: vec![false; n_vars],
+            open,
+            pending: Vec::new(),
+        }
     }
-    let mut updates = Vec::new();
-    let mut calls = Vec::new();
-    for (pos, i) in b.body.iter().enumerate() {
+
+    /// Whether store variable `slot` is statically proved `0` at this point.
+    pub(crate) fn is_zero(&self, slot: usize) -> bool {
+        self.known_zero[slot]
+    }
+
+    /// Advance the tracker across instruction `i` at body index `pos`.
+    pub(crate) fn step(
+        &mut self,
+        pos: usize,
+        i: &'b Instr,
+        slot: &HashMap<Value, usize>,
+        sums: &[ProcSummary],
+    ) -> ZeroEvent {
+        let n_vars = self.known_zero.len();
         match i {
             Instr::Update { op, dst, src, e } => {
                 let s = slot[src];
-                pending.retain(|p| !sums[p.proc].touch[s]);
-                let mut closed = false;
-                if let Some(o) = open.get_mut(&s) {
+                self.pending.retain(|p| !sums[p.proc].touch[s]);
+                let mut closed = None;
+                if let Some(o) = self.open.get_mut(&s) {
                     if o.stack.last() == Some(&(invert::op(*op), e)) {
                         o.stack.pop();
                     } else {
@@ -171,41 +201,70 @@ pub fn regions_in(
                     o.vals.push(*dst);
                     if o.stack.is_empty() {
                         let done = std::mem::replace(o, Open::at(*dst));
-                        updates.push(Ancilla {
+                        closed = Some(Ancilla {
                             slot: s,
                             readers: vec![Vec::new(); done.chain.len()],
                             chain: done.chain,
                             vals: done.vals,
                         });
-                        closed = true;
                     }
                 }
-                known_zero[s] = closed;
+                self.known_zero[s] = closed.is_some();
+                closed.map_or(ZeroEvent::None, ZeroEvent::Update)
             }
             Instr::Flag { op, dst, src } => {
                 let s = slot[src];
-                pending.retain(|p| !sums[p.proc].touch[s]);
-                open.remove(&s);
-                if matches!(op, FlagOp::Burn | FlagOp::Wake { z: true }) {
-                    open.insert(s, Open::at(*dst));
-                    known_zero[s] = true;
-                } else {
-                    known_zero[s] = false;
+                self.pending.retain(|p| !sums[p.proc].touch[s]);
+                self.open.remove(&s);
+                match op {
+                    FlagOp::Burn => {
+                        self.parked[s] = false;
+                        self.known_zero[s] = true;
+                        self.open.insert(s, Open::at(*dst));
+                    }
+                    FlagOp::Park { z } => {
+                        self.parked[s] = true;
+                        self.known_zero[s] |= *z;
+                    }
+                    FlagOp::Wake { z } => {
+                        self.parked[s] = false;
+                        self.known_zero[s] |= *z;
+                        if self.known_zero[s] {
+                            self.open.insert(s, Open::at(*dst));
+                        }
+                    }
+                    FlagOp::Unburn => {
+                        self.parked[s] = false;
+                        self.known_zero[s] = false;
+                    }
                 }
+                ZeroEvent::None
             }
             Instr::Mem { src, .. } => {
                 let s = slot[src];
-                pending.retain(|p| !sums[p.proc].touch[s]);
-                open.remove(&s);
-                known_zero[s] = false;
+                self.pending.retain(|p| !sums[p.proc].touch[s]);
+                self.open.remove(&s);
+                self.known_zero[s] = false;
+                ZeroEvent::None
             }
-            Instr::Swap { src, .. } => {
+            Instr::Swap { dst, src } => {
                 let (a, c) = (slot[&src.0], slot[&src.1]);
-                pending.retain(|p| !sums[p.proc].touch[a] && !sums[p.proc].touch[c]);
-                open.remove(&a);
-                open.remove(&c);
-                known_zero[a] = false;
-                known_zero[c] = false;
+                self.pending
+                    .retain(|p| !sums[p.proc].touch[a] && !sums[p.proc].touch[c]);
+                self.open.remove(&a);
+                self.open.remove(&c);
+                if a != c {
+                    self.known_zero.swap(a, c);
+                    if self.known_zero[a] && !self.parked[a] {
+                        self.open.insert(a, Open::at(dst.0));
+                    }
+                    if self.known_zero[c] && !self.parked[c] {
+                        self.open.insert(c, Open::at(dst.1));
+                    }
+                } else {
+                    self.known_zero[a] = false;
+                }
+                ZeroEvent::None
             }
             Instr::Call {
                 dir,
@@ -213,28 +272,26 @@ pub fn regions_in(
                 args,
                 results,
             } => {
-                let inplace = args.len() == n_vars
+                let pure = call_ancilla::in_place(args, slot, n_vars)
                     && results.len() == n_vars
-                    && args
-                        .iter()
-                        .enumerate()
-                        .all(|(s, v)| slot.get(v) == Some(&s));
-                let pure = inplace && sums.get(*proc).is_some_and(|ps| ps.pure_inplace);
+                    && sums.get(*proc).is_some_and(|ps| ps.pure_inplace);
                 let matched = pure
                     .then(|| {
-                        pending
+                        self.pending
                             .iter()
                             .rposition(|p| p.proc == *proc && p.dir == dir.flip())
                     })
                     .flatten();
+                let mut ev = ZeroEvent::None;
                 if let Some(idx) = matched {
-                    let m = pending.remove(idx);
+                    let m = self.pending.remove(idx);
                     let w = &sums[*proc].writes;
-                    pending.retain(|p| !(0..n_vars).any(|s| w[s] && sums[p.proc].touch[s]));
+                    self.pending
+                        .retain(|p| !(0..n_vars).any(|s| w[s] && sums[p.proc].touch[s]));
                     for &s in &m.modified {
-                        known_zero[s] = true;
+                        self.known_zero[s] = true;
                     }
-                    calls.push(CallAncilla {
+                    ev = ZeroEvent::Call(CallAncilla {
                         proc: *proc,
                         call: m.pos,
                         uncall: pos,
@@ -242,10 +299,15 @@ pub fn regions_in(
                     });
                 } else if pure {
                     let ps = &sums[*proc];
-                    pending.retain(|p| !(0..n_vars).any(|s| ps.writes[s] && sums[p.proc].touch[s]));
+                    self.pending
+                        .retain(|p| !(0..n_vars).any(|s| ps.writes[s] && sums[p.proc].touch[s]));
                     let modified: Vec<usize> = (0..n_vars).filter(|&s| ps.modified[s]).collect();
-                    if !modified.is_empty() && modified.iter().all(|&s| known_zero[s]) {
-                        pending.push(PendingCall {
+                    if !modified.is_empty()
+                        && modified
+                            .iter()
+                            .all(|&s| self.known_zero[s] && !self.parked[s])
+                    {
+                        self.pending.push(PendingCall {
                             proc: *proc,
                             dir: *dir,
                             pos,
@@ -253,21 +315,43 @@ pub fn regions_in(
                         });
                     }
                     for s in modified {
-                        known_zero[s] = false;
+                        self.known_zero[s] = false;
                     }
                 } else {
-                    pending.clear();
-                    known_zero.fill(false);
+                    self.pending.clear();
+                    self.known_zero.fill(false);
                 }
-                open.clear();
+                self.open.clear();
                 if results.len() == n_vars {
                     for (s, &v) in results.iter().enumerate() {
-                        if known_zero[s] {
-                            open.insert(s, Open::at(v));
+                        if self.known_zero[s] && !self.parked[s] {
+                            self.open.insert(s, Open::at(v));
                         }
                     }
                 }
+                ev
             }
+        }
+    }
+}
+
+/// Both the update regions and the `call`/`uncall` clean-ancilla pairs of `b`,
+/// using the module's procedure summaries `sums` (`crate::call_ancilla::summarize`).
+pub fn regions_in(
+    b: &Block,
+    entry: bool,
+    zero: &[u32],
+    sums: &[ProcSummary],
+) -> (Vec<Ancilla>, Vec<CallAncilla>) {
+    let slot = slots(b);
+    let mut track = ZeroTrack::new(b, entry, zero);
+    let mut updates = Vec::new();
+    let mut calls = Vec::new();
+    for (pos, i) in b.body.iter().enumerate() {
+        match track.step(pos, i, &slot, sums) {
+            ZeroEvent::None => {}
+            ZeroEvent::Update(a) => updates.push(a),
+            ZeroEvent::Call(c) => calls.push(c),
         }
     }
     for a in &mut updates {

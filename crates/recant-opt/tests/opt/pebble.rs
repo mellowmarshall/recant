@@ -6,10 +6,9 @@
 //! (`recant_opt::pipeline`) on programs that burn and park.
 
 use super::contract::{samples, want};
-use crate::pebble_fixtures::{self, STEP_ZERO, TWO_ZERO, two};
+use crate::pebble_fixtures::{self, STEP_ZERO, TWO_ZERO, lowered, two};
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
-use recant_mir::lower::lower;
 use recant_mir::wf;
 use recant_opt::pebble::{PebbleCost, Pebbled, pebble};
 use recant_opt::pipeline;
@@ -137,10 +136,6 @@ fn chained_clean_ancillas_of_two_crc_bit_steps_burn_by_price() {
     let (r, d) = (&cheap.1, &dear.1);
     assert!(r.burns > 0 && r.cost < r.all_recant, "{r:?}");
     assert!(d.burns == 0 && d.cost < d.all_burn, "{d:?}");
-}
-
-fn lowered(src: &str) -> Module {
-    lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
 }
 
 /// Every pair of the edge words, for the two- and three-variable examples.

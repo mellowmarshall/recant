@@ -24,7 +24,9 @@
 //! `// run:` lines) and [`corebend`] runs lowered programs on core.bend's
 //! `exec` in Bend 2, for the real-tool tests.
 
+mod arrays;
 pub mod ast;
+mod callgraph;
 pub mod check;
 pub mod corebend;
 pub mod diag;

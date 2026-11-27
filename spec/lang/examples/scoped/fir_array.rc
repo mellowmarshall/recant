@@ -1,0 +1,28 @@
+// Four-tap FIR / dot-product accumulation over two named fixed-length
+// reversible arrays: array x[4] (samples at m[0..4]) and array h[4]
+// (weights at m[4..8]). Computes y += sum_{i=0..3} x[i] * h[i] using
+// bounds-checked XOR loads into scoped zero ancillas sx and sh, then
+// reads x[tap] into out so an out-of-bounds tap >= 4 stops with SAssert
+// before touching h[0] (m[4]). Slots follow out: i (for), sx, sh (locals).
+//
+// run: [0, 2, 0, 0, 0, 0] m [1, 2, 3, 4, 10, 20, 30, 40] -> [300, 2, 3, 0, 0, 0] m [1, 2, 3, 4, 10, 20, 30, 40] with budget 3
+// run: [5, 0, 0, 0, 0, 0] m [7, 0, 2, 5, 3, 9, 4, 6] -> [64, 0, 7, 0, 0, 0] m [7, 0, 2, 5, 3, 9, 4, 6] with budget 3
+// run: [0, 4, 0, 0, 0, 0] m [1, 2, 3, 4, 10, 20, 30, 40] -> stop SAssert with budget 3
+
+y tap out
+array x[4]
+array h[4]
+
+procedure main
+  for i = 0 to 3 do
+    local sx = 0 do
+      sx ^= x[i];
+      local sh = 0 do
+        sh ^= h[i];
+        y += sx * sh;
+        sh ^= h[i]
+      delocal sh = 0;
+      sx ^= x[i]
+    delocal sx = 0
+  rof;
+  out ^= x[tap]

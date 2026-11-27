@@ -361,7 +361,7 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
         .filter(|p| p.extension().is_some_and(|x| x == "rc"))
         .collect();
     files.sort();
-    assert!(files.len() >= 6, "scoped examples exist: {}", files.len());
+    assert!(files.len() >= 8, "scoped examples exist: {}", files.len());
     let mut lines = 0usize;
     for path in files {
         let src = std::fs::read_to_string(&path).expect("readable");
@@ -412,5 +412,62 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
             lines += 1;
         }
     }
-    assert!(lines >= 16, "all scoped run lines executed: {lines}");
+    assert!(lines >= 20, "all scoped run lines executed: {lines}");
+}
+
+/// Out-of-bounds array accesses stop with `SAssert` in both forward and
+/// backward directions on both R-MIR and the emulator (never `SMem`, even
+/// when the index equals `msize`).
+#[test]
+fn array_out_of_bounds_stops_with_assert_forward_and_backward_on_both_engines() {
+    let dir = crate::support::examples_dir().join("scoped");
+    let cases = [
+        (
+            dir.join("fir_array.rc"),
+            "0,4,0,0,0,0 m 1,2,3,4,10,20,30,40",
+            &["--budget", "3"][..],
+        ),
+        (
+            dir.join("array_mix_proc.rc"),
+            "305419896,4,0,0,0,0,0 m 1,2,3,4,10,20,30,40",
+            &[][..],
+        ),
+    ];
+    for (path, store, mir_extra) in cases {
+        let p = path.to_str().expect("UTF-8 path");
+        for dir_flag in [&[][..], &["--backward"]] {
+            for engine in [mir_extra, &["--engine", "emu"][..]] {
+                let args = [&["run", p, "--store", store][..], dir_flag, engine].concat();
+                let r = recant(&args);
+                assert_eq!(
+                    (r.code, r.out.as_str()),
+                    (Exit::Stop, "stop SAssert\n"),
+                    "{args:?}: {r:?}"
+                );
+            }
+        }
+    }
+    // indexed array update `a[idx] += 1` with `idx == msize == 4` stops with
+    // `SAssert` (never `SMem`) both forward and backward on both engines
+    let upd = Temp::with(
+        "oob_update.rc",
+        "idx\narray a[4]\nprocedure main\n  a[idx] += 1\n",
+    );
+    let p = upd.path().to_str().expect("UTF-8 path");
+    for dir_flag in [&[][..], &["--backward"]] {
+        for engine in [&[][..], &["--engine", "emu"]] {
+            let args = [
+                &["run", p, "--store", "4,0 m 10,20,30,40"][..],
+                dir_flag,
+                engine,
+            ]
+            .concat();
+            let r = recant(&args);
+            assert_eq!(
+                (r.code, r.out.as_str()),
+                (Exit::Stop, "stop SAssert\n"),
+                "{args:?}: {r:?}"
+            );
+        }
+    }
 }

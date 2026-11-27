@@ -25,11 +25,12 @@
 //! `x` is not zero, forward and backward (its inverse is
 //! `if x == 0 then skip else skip fi 1`).
 
+use crate::arrays::{ArrayInfo, Param, ParamKind};
 use crate::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
 use crate::diag::{Code, Diagnostic};
 use crate::params::{Arg, RawStmt, VarKind};
 use crate::span::Span;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// A local in scope.
 struct Open {
@@ -45,9 +46,13 @@ struct Open {
 #[derive(Default)]
 pub(crate) struct Locals {
     declared: HashSet<String>,
-    /// Parameters of the procedure currently being read.
-    params: HashSet<String>,
-    /// The declared names and the slots.
+    /// Declared top-level arrays and their fixed lengths.
+    arrays: HashMap<String, u32>,
+    /// Scalar parameters of the procedure currently being read.
+    scalar_params: HashSet<String>,
+    /// Array parameters of the procedure currently being read, with lengths.
+    array_params: HashMap<String, u32>,
+    /// The declared names (scalars and arrays) and the slots.
     taken: HashSet<String>,
     /// The slots, in source order.
     slots: Vec<Name>,
@@ -60,40 +65,101 @@ pub(crate) struct Locals {
 }
 
 impl Locals {
-    /// The scopes of a program with the declared variables `vars`.
-    pub(crate) fn new(vars: &[Name]) -> Self {
+    /// The scopes of a program with the declared variables `vars` and arrays.
+    pub(crate) fn new(vars: &[Name], declared_arrays: &HashMap<String, ArrayInfo>) -> Self {
         let declared: HashSet<String> = vars.iter().map(|v| v.text.clone()).collect();
+        let arrays: HashMap<String, u32> = declared_arrays
+            .iter()
+            .map(|(k, v)| (k.clone(), v.len))
+            .collect();
+        let mut taken = declared.clone();
+        taken.extend(arrays.keys().cloned());
         Locals {
-            taken: declared.clone(),
             declared,
+            arrays,
+            taken,
             ..Locals::default()
         }
     }
 
-    /// Open a procedure's parameter scope: parameters must be distinct and
-    /// must not shadow declared globals.
-    pub(crate) fn open_params(&mut self, params: &[Name]) {
-        self.params.clear();
+    fn is_param(&self, name: &str) -> bool {
+        self.scalar_params.contains(name) || self.array_params.contains_key(name)
+    }
+
+    /// Open a procedure's parameter scope: parameters must be distinct, must
+    /// have length >= 1 for arrays, and must not shadow declared globals or
+    /// arrays.
+    pub(crate) fn open_params(&mut self, params: &[Param]) {
+        self.scalar_params.clear();
+        self.array_params.clear();
         for p in params {
-            if self.declared.contains(&p.text) {
+            if let ParamKind::Array { len: 0, size_span } = p.kind {
+                self.refuse(
+                    Code::ArraySize,
+                    size_span,
+                    format!(
+                        "array parameter `{}` must have length at least 1",
+                        p.name.text
+                    ),
+                );
+            }
+            if self.declared.contains(&p.name.text) {
                 self.refuse(
                     Code::Shadow,
-                    p.span,
-                    format!("parameter `{}` has the name of a declared variable", p.text),
+                    p.name.span,
+                    format!(
+                        "parameter `{}` has the name of a declared variable",
+                        p.name.text
+                    ),
                 );
-            } else if !self.params.insert(p.text.clone()) {
+            } else if self.arrays.contains_key(&p.name.text) {
+                self.refuse(
+                    Code::Shadow,
+                    p.name.span,
+                    format!(
+                        "parameter `{}` has the name of a declared array",
+                        p.name.text
+                    ),
+                );
+            } else if self.is_param(&p.name.text) {
                 self.refuse(
                     Code::Duplicate,
-                    p.span,
-                    format!("parameter `{}` is declared twice", p.text),
+                    p.name.span,
+                    format!("parameter `{}` is declared twice", p.name.text),
                 );
+            } else {
+                match p.kind {
+                    ParamKind::Scalar => {
+                        self.scalar_params.insert(p.name.text.clone());
+                    }
+                    ParamKind::Array { len, .. } => {
+                        self.array_params.insert(p.name.text.clone(), len);
+                    }
+                }
             }
         }
     }
 
     /// Close the current procedure's parameter scope.
     pub(crate) fn close_params(&mut self) {
-        self.params.clear();
+        self.scalar_params.clear();
+        self.array_params.clear();
+    }
+
+    /// Allocate a fresh store slot starting at `stem` (without opening a user
+    /// name in scope), avoiding declared globals, arrays, parameters, and
+    /// earlier slots.
+    pub(crate) fn fresh_temp(&mut self, stem: &str, span: Span) -> Name {
+        let mut slot = stem.to_string();
+        let mut k = 0usize;
+        while self.taken.contains(&slot) || self.is_param(&slot) {
+            k += 1;
+            slot = format!("{stem}_{k}");
+        }
+        self.taken.insert(slot.clone());
+        let name = Name { text: slot, span };
+        self.slots.push(name.clone());
+        name
     }
 
     /// Open the scope of local `x` (a `for` index when `index`): its slot.
@@ -105,7 +171,13 @@ impl Locals {
                 x.span,
                 format!("{what} `{}` has the name of a declared variable", x.text),
             );
-        } else if self.params.contains(&x.text) {
+        } else if self.arrays.contains_key(&x.text) {
+            self.refuse(
+                Code::Shadow,
+                x.span,
+                format!("{what} `{}` has the name of a declared array", x.text),
+            );
+        } else if self.is_param(&x.text) {
             self.refuse(
                 Code::Shadow,
                 x.span,
@@ -121,21 +193,10 @@ impl Locals {
                 ),
             );
         }
-        let mut slot = x.text.clone();
-        let mut k = 0;
-        while self.taken.contains(&slot) || self.params.contains(&slot) {
-            k += 1;
-            slot = format!("{}_{k}", x.text);
-        }
-        self.taken.insert(slot.clone());
-        let name = Name {
-            text: slot.clone(),
-            span: x.span,
-        };
-        self.slots.push(name.clone());
+        let name = self.fresh_temp(&x.text, x.span);
         self.open.push(Open {
             source: x.text.clone(),
-            slot,
+            slot: name.text.clone(),
             index,
         });
         name
@@ -147,23 +208,56 @@ impl Locals {
     }
 
     fn resolve(&mut self, x: Name) -> (Name, bool) {
-        match self.open.iter().rev().find(|o| o.source == x.text) {
-            Some(o) => {
-                let name = Name {
-                    text: o.slot.clone(),
-                    span: x.span,
-                };
-                (name, o.index)
-            }
-            None if self.params.contains(&x.text) || self.declared.contains(&x.text) => (x, false),
-            None => {
-                self.free.push(x.clone());
-                (x, false)
-            }
+        if let Some(o) = self.open.iter().rev().find(|o| o.source == x.text) {
+            let name = Name {
+                text: o.slot.clone(),
+                span: x.span,
+            };
+            return (name, o.index);
         }
+        if self.scalar_params.contains(&x.text) || self.declared.contains(&x.text) {
+            return (x, false);
+        }
+        if self.array_params.contains_key(&x.text) || self.arrays.contains_key(&x.text) {
+            self.refuse(
+                Code::ArrayKind,
+                x.span,
+                format!(
+                    "`{}` is an array and cannot be used as a scalar variable; index it with `{}[e]`",
+                    x.text, x.text
+                ),
+            );
+            return (x, false);
+        }
+        self.free.push(x.clone());
+        (x, false)
     }
 
-    /// A variable passed as a `call` or `uncall` argument.
+    /// An array name in an indexed array statement (`a[e]`).
+    pub(crate) fn array(&mut self, a: Name) -> Name {
+        if self.array_params.contains_key(&a.text) || self.arrays.contains_key(&a.text) {
+            return a;
+        }
+        if self.open.iter().any(|o| o.source == a.text)
+            || self.scalar_params.contains(&a.text)
+            || self.declared.contains(&a.text)
+        {
+            self.refuse(
+                Code::ArrayKind,
+                a.span,
+                format!("`{}` is a scalar variable, not an array", a.text),
+            );
+        } else {
+            self.refuse(
+                Code::Undeclared,
+                a.span,
+                format!("array `{}` is not declared (R-BND)", a.text),
+            );
+        }
+        a
+    }
+
+    /// A variable or array passed as a `call` or `uncall` argument.
     pub(crate) fn arg(&mut self, x: Name) -> Arg {
         let source = x.text.clone();
         if let Some(o) = self.open.iter().rev().find(|o| o.source == x.text) {
@@ -176,10 +270,14 @@ impl Locals {
                 kind: VarKind::Local { index: o.index },
             };
         }
-        let kind = if self.params.contains(&x.text) {
+        let kind = if self.scalar_params.contains(&x.text) {
             VarKind::Param
+        } else if let Some(&len) = self.array_params.get(&x.text) {
+            VarKind::ArrayParam(len)
         } else if self.declared.contains(&x.text) {
             VarKind::Global
+        } else if let Some(&len) = self.arrays.get(&x.text) {
+            VarKind::GlobalArray(len)
         } else {
             self.free.push(x.clone());
             VarKind::Free
@@ -189,6 +287,15 @@ impl Locals {
             source,
             kind,
         }
+    }
+
+    /// Record raw `m[e]` mixed with declared `array`s.
+    pub(crate) fn raw_memory_mix(&mut self, span: Span) {
+        self.refuse(
+            Code::RawMemoryMix,
+            span,
+            "raw memory access `m[...]` cannot be mixed with declared `array`s".to_string(),
+        );
     }
 
     /// A variable that a statement reads, as the tree names it.

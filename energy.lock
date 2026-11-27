@@ -124,12 +124,16 @@ spec/lang/examples/memory/park_wake.rc main 1 0 0 4 0 1
 spec/lang/examples/nested_loops.rc main 8589934596 0 2 0 0 17179869189
 spec/lang/examples/rec_in_loop.rc main 38654705660 0 12884901887 0 0 42949672962
 spec/lang/examples/rec_in_loop.rc r 38654705660 0 12884901887 0 0 42949672960
+spec/lang/examples/scoped/array_mix_proc.rc main 63 0 109 0 73 383
+spec/lang/examples/scoped/array_mix_proc.rc mix__a_b_k 21 0 36 0 24 125
+spec/lang/examples/scoped/array_mix_proc.rc mix__b_a_k 21 0 36 0 24 125
 spec/lang/examples/scoped/arx_hash.rc main 67 0 49 0 0 45
 spec/lang/examples/scoped/arx_hash.rc mix 33 0 24 0 0 21
 spec/lang/examples/scoped/chacha_qr_proc.rc main 37 0 25 0 0 7
 spec/lang/examples/scoped/chacha_qr_proc.rc qr__a0_b0_c0_d0 12 0 8 0 0 1
 spec/lang/examples/scoped/chacha_qr_proc.rc qr__a1_b1_c1_d1 12 0 8 0 0 1
 spec/lang/examples/scoped/fir.rc main 17 0 16 0 8 29
+spec/lang/examples/scoped/fir_array.rc main 25 0 25 0 17 113
 spec/lang/examples/scoped/nested_locals.rc main 11 0 21 0 0 21
 spec/lang/examples/scoped/nested_locals.rc sq 5 0 10 0 0 9
 spec/lang/examples/scoped/param_swap_rot.rc main 87 0 88 0 0 131

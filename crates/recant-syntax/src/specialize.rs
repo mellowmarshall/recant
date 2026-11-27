@@ -5,6 +5,9 @@
 //! [`Procedure`], shared across `call` and `uncall` sites so `inv` /
 //! `uncall` symmetry holds identically in core.bend, R-MIR, and PISA-T.
 
+use crate::arrays::{
+    self, ArrayAccessKind, ArrayLayout, check_scalar_expr, check_scalar_var, expr_occurs,
+};
 use crate::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind};
 use crate::check::MAIN;
 use crate::diag::{Code, Diagnostic};
@@ -13,49 +16,62 @@ use crate::params::{RawProc, RawStmt};
 use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 
-/// Peel a 0-arg `RawProc` directly into a core [`Procedure`].
-pub(crate) fn peel_proc(p: RawProc) -> Procedure {
+/// Peel a 0-arg `RawProc` directly into a core [`Procedure`], lowering any
+/// bounds-checked array statements onto core `m[base + index]`.
+pub(crate) fn peel_proc(p: RawProc, layout: &ArrayLayout) -> Procedure {
     Procedure {
         name: p.name,
-        body: peel_body(p.body),
+        body: peel_body(p.body, layout),
         span: p.span,
     }
 }
 
-fn peel_body(body: Vec<RawStmt>) -> Vec<Stmt> {
-    body.into_iter()
-        .map(|s| match s {
-            RawStmt::Core(st) => st,
-            RawStmt::If { c, t, f, d, span } => Stmt {
+fn peel_body(body: Vec<RawStmt>, layout: &ArrayLayout) -> Vec<Stmt> {
+    let mut out = Vec::with_capacity(body.len());
+    for s in body {
+        match s {
+            RawStmt::Core(st) => out.push(st),
+            RawStmt::If { c, t, f, d, span } => out.push(Stmt {
                 kind: StmtKind::If {
                     c,
-                    t: peel_body(t),
-                    f: peel_body(f),
+                    t: peel_body(t, layout),
+                    f: peel_body(f, layout),
                     d,
                 },
                 span,
-            },
-            RawStmt::Loop { a, b, r, c, span } => Stmt {
+            }),
+            RawStmt::Loop { a, b, r, c, span } => out.push(Stmt {
                 kind: StmtKind::Loop {
                     a,
-                    b: peel_body(b),
-                    r: peel_body(r),
+                    b: peel_body(b, layout),
+                    r: peel_body(r, layout),
                     c,
                 },
                 span,
-            },
+            }),
             RawStmt::Call {
                 uncall, proc, span, ..
-            } => Stmt {
+            } => out.push(Stmt {
                 kind: if uncall {
                     StmtKind::Uncall(proc)
                 } else {
                     StmtKind::Call(proc)
                 },
                 span,
-            },
-        })
-        .collect()
+            }),
+            RawStmt::ArrayAccess {
+                kind,
+                array,
+                index,
+                span,
+            } => {
+                if let Some(&info) = layout.arrays.get(&array.text) {
+                    out.extend(arrays::lower_access(kind, info, index, span));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Check a parameterized procedure's template body for `R-BND`, `R-CHK`, and
@@ -63,24 +79,35 @@ fn peel_body(body: Vec<RawStmt>) -> Vec<Stmt> {
 pub(crate) fn check_template_body(
     body: &[RawStmt],
     known: &HashSet<&str>,
+    known_arrays: &HashSet<&str>,
     errors: &mut Vec<Diagnostic>,
 ) {
     for s in body {
         match s {
             RawStmt::Core(st) => match &st.kind {
                 StmtKind::Skip => {}
-                StmtKind::Update { x, e, .. } => {
-                    check_upd(x, e, "expression of its own update", known, errors)
-                }
-                StmtKind::Mem { x, e, .. } => {
-                    check_upd(x, e, "address of its own memory access", known, errors)
-                }
+                StmtKind::Update { x, e, .. } => check_upd(
+                    x,
+                    e,
+                    "expression of its own update",
+                    known,
+                    known_arrays,
+                    errors,
+                ),
+                StmtKind::Mem { x, e, .. } => check_upd(
+                    x,
+                    e,
+                    "address of its own memory access",
+                    known,
+                    known_arrays,
+                    errors,
+                ),
                 StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
-                    check_var(x, known, errors)
+                    check_scalar_var(x, known, known_arrays, errors)
                 }
                 StmtKind::Swap(x, y) => {
-                    check_var(x, known, errors);
-                    check_var(y, known, errors);
+                    check_scalar_var(x, known, known_arrays, errors);
+                    check_scalar_var(y, known, known_arrays, errors);
                     if x.text == y.text {
                         errors.push(Diagnostic::new(
                             Code::SelfSwap,
@@ -98,35 +125,35 @@ pub(crate) fn check_template_body(
                 | StmtKind::Uncall(_) => {}
             },
             RawStmt::If { c, t, f, d, .. } => {
-                check_expr(c, known, errors);
-                check_template_body(t, known, errors);
-                check_template_body(f, known, errors);
-                check_expr(d, known, errors);
+                check_scalar_expr(c, known, known_arrays, errors);
+                check_template_body(t, known, known_arrays, errors);
+                check_template_body(f, known, known_arrays, errors);
+                check_scalar_expr(d, known, known_arrays, errors);
             }
             RawStmt::Loop { a, b, r, c, .. } => {
-                check_expr(a, known, errors);
-                check_template_body(b, known, errors);
-                check_template_body(r, known, errors);
-                check_expr(c, known, errors);
+                check_scalar_expr(a, known, known_arrays, errors);
+                check_template_body(b, known, known_arrays, errors);
+                check_template_body(r, known, known_arrays, errors);
+                check_scalar_expr(c, known, known_arrays, errors);
+            }
+            RawStmt::ArrayAccess { kind, index, .. } => {
+                arrays::check_access(kind, index, known, known_arrays, errors);
             }
             RawStmt::Call { .. } => {}
         }
     }
 }
 
-fn check_var(x: &Name, known: &HashSet<&str>, errors: &mut Vec<Diagnostic>) {
-    if !known.contains(x.text.as_str()) {
-        errors.push(Diagnostic::new(
-            Code::Undeclared,
-            x.span,
-            format!("variable `{}` is not declared (R-BND)", x.text),
-        ));
-    }
-}
-
-fn check_upd(x: &Name, e: &Expr, what: &str, known: &HashSet<&str>, errors: &mut Vec<Diagnostic>) {
-    check_var(x, known, errors);
-    check_expr(e, known, errors);
+fn check_upd(
+    x: &Name,
+    e: &Expr,
+    what: &str,
+    known: &HashSet<&str>,
+    known_arrays: &HashSet<&str>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    check_scalar_var(x, known, known_arrays, errors);
+    check_scalar_expr(e, known, known_arrays, errors);
     if let Some(at) = expr_occurs(&x.text, e) {
         errors.push(Diagnostic::new(
             Code::SelfUpdate,
@@ -139,32 +166,12 @@ fn check_upd(x: &Name, e: &Expr, what: &str, known: &HashSet<&str>, errors: &mut
     }
 }
 
-fn check_expr(e: &Expr, known: &HashSet<&str>, errors: &mut Vec<Diagnostic>) {
-    match &e.kind {
-        ExprKind::Lit(_) => {}
-        ExprKind::Var(x) => check_var(x, known, errors),
-        ExprKind::Bin(_, a, b) => {
-            check_expr(a, known, errors);
-            check_expr(b, known, errors);
-        }
-        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => check_expr(a, known, errors),
-    }
-}
-
-fn expr_occurs(x: &str, e: &Expr) -> Option<Span> {
-    match &e.kind {
-        ExprKind::Lit(_) => None,
-        ExprKind::Var(y) => (y.text == x).then_some(y.span),
-        ExprKind::Bin(_, a, b) => expr_occurs(x, a).or_else(|| expr_occurs(x, b)),
-        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => expr_occurs(x, a),
-    }
-}
-
 /// Specialize all reachable parameterized procedure calls into 0-arg core
 /// procedures, memoized by `(callee_idx, resolved_arg_names)`.
 pub(crate) fn specialize_all(
     procs: &[RawProc],
     by_name: &HashMap<&str, usize>,
+    layout: &ArrayLayout,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<Vec<Procedure>> {
     let mut taken: HashSet<String> = procs.iter().map(|p| p.name.text.clone()).collect();
@@ -172,6 +179,7 @@ pub(crate) fn specialize_all(
     let mut sp = Specializer {
         procs,
         by_name,
+        layout,
         taken,
         cache: HashMap::new(),
         specs: Vec::new(),
@@ -202,6 +210,7 @@ pub(crate) fn specialize_all(
 struct Specializer<'a> {
     procs: &'a [RawProc],
     by_name: &'a HashMap<&'a str, usize>,
+    layout: &'a ArrayLayout,
     taken: HashSet<String>,
     cache: HashMap<(usize, Vec<String>), String>,
     specs: Vec<Procedure>,
@@ -246,7 +255,7 @@ impl Specializer<'_> {
             .params
             .iter()
             .zip(&key.1)
-            .map(|(p, a)| (p.text.as_str(), a.as_str()))
+            .map(|(p, a)| (p.name.text.as_str(), a.as_str()))
             .collect();
         let body = self.rewrite_body(&callee.body, &env, errors)?;
         self.specs.push(Procedure {
@@ -268,7 +277,7 @@ impl Specializer<'_> {
     ) -> Option<Vec<Stmt>> {
         let mut out = Vec::with_capacity(body.len());
         for s in body {
-            out.push(self.rewrite_stmt(s, env, errors)?);
+            out.extend(self.rewrite_stmt(s, env, errors)?);
         }
         Some(out)
     }
@@ -278,10 +287,10 @@ impl Specializer<'_> {
         s: &RawStmt,
         env: &HashMap<&str, &str>,
         errors: &mut Vec<Diagnostic>,
-    ) -> Option<Stmt> {
+    ) -> Option<Vec<Stmt>> {
         Some(match s {
-            RawStmt::Core(st) => subst_core(st, env),
-            RawStmt::If { c, t, f, d, span } => Stmt {
+            RawStmt::Core(st) => vec![subst_core(st, env)],
+            RawStmt::If { c, t, f, d, span } => vec![Stmt {
                 kind: StmtKind::If {
                     c: subst_expr(c, env),
                     t: self.rewrite_body(t, env, errors)?,
@@ -289,8 +298,8 @@ impl Specializer<'_> {
                     d: subst_expr(d, env),
                 },
                 span: *span,
-            },
-            RawStmt::Loop { a, b, r, c, span } => Stmt {
+            }],
+            RawStmt::Loop { a, b, r, c, span } => vec![Stmt {
                 kind: StmtKind::Loop {
                     a: subst_expr(a, env),
                     b: self.rewrite_body(b, env, errors)?,
@@ -298,7 +307,7 @@ impl Specializer<'_> {
                     c: subst_expr(c, env),
                 },
                 span: *span,
-            },
+            }],
             RawStmt::Call {
                 uncall,
                 proc,
@@ -322,14 +331,38 @@ impl Specializer<'_> {
                         span: proc.span,
                     }
                 };
-                Stmt {
+                vec![Stmt {
                     kind: if *uncall {
                         StmtKind::Uncall(target)
                     } else {
                         StmtKind::Call(target)
                     },
                     span: *span,
-                }
+                }]
+            }
+            RawStmt::ArrayAccess {
+                kind,
+                array,
+                index,
+                span,
+            } => {
+                let concrete = env
+                    .get(array.text.as_str())
+                    .copied()
+                    .unwrap_or(array.text.as_str());
+                let &info = self.layout.arrays.get(concrete)?;
+                let subst_kind = match kind {
+                    ArrayAccessKind::Mem { op, x } => ArrayAccessKind::Mem {
+                        op: *op,
+                        x: subst_name(x, env),
+                    },
+                    ArrayAccessKind::Update { op, slot, rhs } => ArrayAccessKind::Update {
+                        op: *op,
+                        slot: slot.clone(),
+                        rhs: subst_expr(rhs, env),
+                    },
+                };
+                arrays::lower_access(subst_kind, info, subst_expr(index, env), *span)
             }
         })
     }

@@ -121,7 +121,7 @@ fn segment_module(inputs: &[Value], body: &[Instr], outputs: &[Value]) -> Module
 
 /// Deterministic splitmix64 starts for forward & backward sampled verification.
 ///
-/// When `mem_words > 0`, half of the random samples bound variables in
+/// When `mem_words > 0`, three quarters of the random samples bound variables in
 /// `addr_vars` below `mem_words` so in-bounds memory accesses are verified
 /// alongside out-of-bounds `Stop::Mem` fault agreement.
 fn sampled_stores(

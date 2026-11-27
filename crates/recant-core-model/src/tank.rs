@@ -43,7 +43,7 @@ pub const MEM_ACCESS_SE: u64 = 5 * 32 * 2;
 /// `Mul = 3_672`, `Logic = 64`, and `Move = 32` match the stage-equivalent
 /// counts in `recant-engine/src/stages.rs`. `Class::Mul` uses `2 * TICKS` (`16`
 /// ticks) as an `[I]` model assumption spanning the core's 2-cycle `EX` window
-/// (`Timing::DEFAULT.ex == 2`), rather than `recant-engine`'s standalone 24-tick
+/// (`Timing::at`'s `ex == 2`), rather than `recant-engine`'s standalone 24-tick
 /// PE multiplier latency.
 pub const fn class_profile(class: Class) -> (u64, u32) {
     match class {

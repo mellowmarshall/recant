@@ -7,9 +7,10 @@
 //!
 //! Top-level `struct Type { f1, f2, ... }` definitions and `struct Type var`
 //! declarations expand in declaration order into core scalar store variables
-//! `var__f1`, `var__f2`, ... (suffixed if a declared scalar variable already
-//! holds that name), and `struct Type param` procedure parameters specialize
-//! per call site under L2 strict disjoint struct/field aliasing.
+//! `var__f1`, `var__f2`, ... (suffixed if a declared scalar variable, array,
+//! or procedure parameter already holds that name), and `struct Type param`
+//! procedure parameters specialize per call site under L2 strict disjoint
+//! struct/field aliasing.
 
 use crate::arrays::{ArrayInfo, ArrayLayout, Param, ParamKind};
 use crate::ast::Name;
@@ -138,10 +139,11 @@ pub(crate) fn resolve_const(
 /// Resolve all top-level declarations in source order, returning the core
 /// store variable list (`vars`), array memory layout, and struct/const layout.
 ///
-/// `reserved_store` lists procedure parameter names so lowered struct field
-/// slots (`s__f`) never collide with a formal parameter name during
-/// specialization. Scalar-only duplicates remain in `vars` for [`crate::check`]
-/// so core duplicate-variable diagnostics stay unchanged.
+/// `reserved_store` lists procedure parameter names (scalar, array, and struct)
+/// so lowered struct field slots (`s__f`) never collide with a formal parameter
+/// or declared scalar/array name during aliasing checks or specialization.
+/// Scalar-only duplicates remain in `vars` for [`crate::check`] so core
+/// duplicate-variable diagnostics stay unchanged.
 pub(crate) fn build_decls(
     decls: &[TopDecl],
     reserved_store: &HashSet<String>,
@@ -152,7 +154,7 @@ pub(crate) fn build_decls(
     let mut layout = StructLayout::default();
     let mut taken_store: HashSet<String> = reserved_store.clone();
     taken_store.extend(decls.iter().filter_map(|d| match d {
-        TopDecl::Scalar(v) => Some(v.text.clone()),
+        TopDecl::Scalar(v) | TopDecl::Array { name: v, .. } => Some(v.text.clone()),
         _ => None,
     }));
     let mut total_words = 0u32;

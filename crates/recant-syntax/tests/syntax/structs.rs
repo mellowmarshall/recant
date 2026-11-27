@@ -152,6 +152,61 @@ fn struct_field_slot_avoids_user_scalar_name_collision_and_hides_lowered_name() 
 }
 
 #[test]
+fn struct_field_slot_reserves_declared_array_and_array_param_names() {
+    let b0 = "if 1 then skip else skip fi 0 < 1";
+    // top-level `array s__f[1]` after `struct T s`: `s.f` gets `s__f_1`,
+    // so passing `(s.f, s__f)` to `(scalar, array)` has disjoint footprints
+    same(
+        "struct T { f }\n\
+         struct T s\n\
+         array s__f[1]\n\
+         procedure load(v, array a[1])\n  v ^= a[0]\n\
+         procedure main\n  call load(s.f, s__f)",
+        &format!(
+            "s__f_1\n\
+             procedure load__s__f_1_s__f\n  {b0}; s__f_1 ^= m[0]; {b0}\n\
+             procedure main\n  call load__s__f_1_s__f"
+        ),
+    );
+    // reversed declaration order (`array s__f[1]` before `struct T s`)
+    let rev = parse_checked(
+        "struct T { f }\n\
+         array s__f[1]\n\
+         struct T s\n\
+         procedure load(v, array a[1])\n  v ^= a[0]\n\
+         procedure main\n  call load(s.f, s__f)",
+    )
+    .expect("disjoint field and array regardless of declaration order");
+    let vars: Vec<&str> = rev.vars.iter().map(|v| v.text.as_str()).collect();
+    assert_eq!(vars, ["s__f_1"]);
+
+    // callee touching global array `s__f` does not alias passed `s.f`, and vice versa
+    parse_checked(
+        "struct T { f }\n\
+         struct T s\n\
+         array s__f[1]\n\
+         procedure read_arr(v)\n  v ^= s__f[0]\n\
+         procedure read_field(array a[1])\n  s.f ^= a[0]\n\
+         procedure main\n  call read_arr(s.f); call read_field(s__f)",
+    )
+    .expect("global array and struct field remain disjoint in callgraph");
+
+    // array parameter named `s__f` does not collide with or capture global `s.f`
+    same(
+        "struct T { f }\n\
+         struct T s\n\
+         array a[1]\n\
+         procedure load(array s__f[1])\n  s.f ^= s__f[0]\n\
+         procedure main\n  call load(a)",
+        &format!(
+            "s__f_1\n\
+             procedure load__a\n  {b0}; s__f_1 ^= m[0]; {b0}\n\
+             procedure main\n  call load__a"
+        ),
+    );
+}
+
+#[test]
 fn struct_params_specialize_forward_and_reuse_for_uncall() {
     let p = parse_checked(&example("scoped/siphash_round.rc")).expect("valid");
     let procs: Vec<&str> = p.procs.iter().map(|q| q.name.text.as_str()).collect();
@@ -204,7 +259,7 @@ fn const_errors_duplicates_collisions_and_shadowing_are_refused() {
         "u_out += (acc + HALF) >> SHIFT",
         "u_out += (acc + HALF) >> sp",
         Code::InvalidConst,
-        At::Edit(0, 0, 34),
+        At::Edit(0, 0, 36),
         "sp",
         "`sp` is not a declared const",
     );
@@ -354,6 +409,14 @@ fn struct_type_field_kind_and_self_errors_are_refused_without_cascades() {
     for src in shadows {
         assert_eq!(codes_of(src), [Code::Shadow], "{src}");
     }
+
+    // scalar local shadowing a global struct must not resolve `.x` to the global struct
+    let local_shadow_field =
+        "struct A { x }\nstruct A p\nprocedure main\n  local p = 0 do p.x += 1 delocal p = 0";
+    assert_eq!(
+        codes_of(local_shadow_field),
+        [Code::Shadow, Code::StructKind]
+    );
 
     // R-WF-004 / R-WF-005 on struct fields (top-level and parameterized)
     assert_eq!(

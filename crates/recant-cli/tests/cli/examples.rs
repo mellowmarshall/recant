@@ -437,30 +437,78 @@ fn stdlib_v0_scoped_kernels_match_recant_workloads_golden_outputs() {
         }
     }
 
-    // PID Q16.16/Q15 two-step response against recant_workloads::pid::PidQ15
+    // PID Q16.16/Q15 two-step responses (unsaturated, Q15-saturated, and
+    // integrator-clamped) against recant_workloads::pid::PidQ15
     let pid_path = dir.join("pid_struct.rc");
     let pid_p = pid_path.to_str().expect("UTF-8 path");
-    let gains = recant_workloads::pid::GainsQ16 {
-        kp: 131_072,
-        ki: 16_384,
-        kd: 98_304,
-    };
-    let mut pid = recant_workloads::pid::PidQ15::new(gains, i16::MIN, i16::MAX);
-    let u0 = pid.step(1000, 0) as u32;
-    let u1 = pid.step(1000, 200) as u32;
-    let want_integ = pid.integrator() as u32;
-    let store = "131072,16384,98304,0,0,1000,0,0,0,0,0,0,0 m 0,200,0,0,0,0";
-    for engine in [&["--budget", "1"][..], &["--engine", "emu"]] {
-        let args = [&["run", pid_p, "--store", store][..], engine].concat();
-        let r = recant(&args);
-        assert_eq!(r.code, Exit::Ok, "{args:?}: {r:?}");
-        let Outcome::Ok(ws) = outcome(&r.out).expect("outcome") else {
-            panic!("expected Ok: {r:?}");
-        };
+    let pid_cases = [
+        (131_072, 16_384, 98_304, 1000i16, [0i16, 200]),
+        (131_072, 0, 0, 20_000, [0, 0]),
+        (131_072, 65_536, 0, 20_000, [0, 0]),
+    ];
+    for (kp, ki, kd, sp, [y0, y1]) in pid_cases {
+        let gains = recant_workloads::pid::GainsQ16 { kp, ki, kd };
+        let mut pid = recant_workloads::pid::PidQ15::new(gains, i16::MIN, i16::MAX);
+        let u0 = pid.step(sp, y0) as u32;
+        let u1 = pid.step(sp, y1) as u32;
+        let want_integ = pid.integrator() as u32;
+        if kp == 131_072 && ki == 0 && kd == 0 {
+            assert_eq!((u0, u1), (32_767, 32_767));
+        }
+        let start_ws = [
+            kp as u32, ki as u32, kd as u32, 0, y0 as u32, sp as u32, 0, 0, 0, 0, 0, 0, 0, 0,
+            y0 as u32, y1 as u32, 0, 0, 0, 0, 0, 0,
+        ];
+        let store = format!("{} m {}", csv(&start_ws[..14]), csv(&start_ws[14..]));
+        for engine in [&["--budget", "1"][..], &["--engine", "emu"]] {
+            let args = [&["run", pid_p, "--store", &store][..], engine].concat();
+            let r = recant(&args);
+            assert_eq!(r.code, Exit::Ok, "{args:?}: {r:?}");
+            let Outcome::Ok(ws) = outcome(&r.out).expect("outcome") else {
+                panic!("expected Ok: {r:?}");
+            };
+            assert_eq!((ws[3], ws[16], ws[17]), (want_integ, u0, u1), "{args:?}");
+            let end_store = format!("{} m {}", csv(&ws[..14]), csv(&ws[14..]));
+            let back = [
+                &["run", pid_p, "--store", &end_store, "--backward"][..],
+                engine,
+            ]
+            .concat();
+            let rb = recant(&back);
+            assert_eq!(rb.code, Exit::Ok, "{back:?}: {rb:?}");
+            assert_eq!(
+                outcome(&rb.out).expect("back"),
+                Outcome::Ok(start_ws.to_vec())
+            );
+        }
+    }
+}
+
+/// Struct field `s.f` alongside declared `array s__f[1]` allocates disjoint
+/// slot `s__f_1` and runs forward and backward on both engines.
+#[test]
+fn struct_field_and_same_mangled_array_run_forward_and_backward() {
+    let prog = Temp::with(
+        "struct_array_disjoint.rc",
+        "struct T { f }\nstruct T s\narray s__f[1]\n\
+         procedure load(v, array a[1])\n  v ^= a[0]\n\
+         procedure main\n  call load(s.f, s__f)\n",
+    );
+    let p = prog.path().to_str().expect("UTF-8 path");
+    for engine in [&[][..], &["--engine", "emu"]] {
+        let fwd = [&["run", p, "--store", "10 m 7"][..], engine].concat();
+        let rf = recant(&fwd);
         assert_eq!(
-            (ws[3], ws[15], ws[16]),
-            (want_integ, u0, u1),
-            "PID mismatch on {engine:?}"
+            (rf.code, rf.out.as_str()),
+            (Exit::Ok, "[13, 7]\n"),
+            "{rf:?}"
+        );
+        let back = [&["run", p, "--store", "13 m 7", "--backward"][..], engine].concat();
+        let rb = recant(&back);
+        assert_eq!(
+            (rb.code, rb.out.as_str()),
+            (Exit::Ok, "[10, 7]\n"),
+            "{rb:?}"
         );
     }
 }

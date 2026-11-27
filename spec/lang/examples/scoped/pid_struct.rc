@@ -1,22 +1,38 @@
 // Discrete fixed-point Q16.16/Q15 PID controller step (#44 Stdlib v0) over
 // two disjoint structs (`PidGains` and `PidState`) and `const` shift,
-// rounding, and step counts. Computes two steps of the closed-form PID law
-// matching `recant_workloads::pid::PidQ15::step`:
-//   u[n] = (kp * (sp - y[n]) + integ - kd * (y[n] - prev) + 2^15) >> 16
-//   integ += ki * (sp - y[n]), prev <- y[n] (saving prior prev via swap).
+// rounding, Q15 saturation, integrator clamping, and step counts. Computes
+// two steps matching `recant_workloads::pid::PidQ15::step` (with output
+// range [-32768, 32767]):
+//   u[n]   = min((kp * (sp - y[n]) + integ - kd * (y[n] - prev) + 2^15) >> 16, 32767)
+//   integ  = min(integ + ki * (sp - y[n]), 32767 << 16)
+//   prev  <- y[n] (recording prior prev and clamped integrator excess in logs).
+//
+// Supported domain (32-bit unsigned Recant words): non-negative Q15 outputs
+// and gains (`0 <= kp, ki, kd`, `0 <= y[n], sp <= 32767`,
+// `0 <= integ <= 32767 << 16`) with `0 <= acc < 2^32` and
+// `0 <= integ + ki * (sp - y[n]) < 2^32`. For a cold-start `PidQ15::new`
+// (first-sample rule `y[-1] = y[0]` so `dy[0] = 0`), initialize `st.integ = 0`
+// and `st.prev = meas[0]`.
+//
 // Exercises `park`/`wake` on a struct field (`gains.ki`), struct field swaps
-// (`old_prev <=> s.prev`), and `const` in shift amounts, `for` bounds, and
-// `array` sizes.
+// (`old_prev <=> s.prev`), reversible Q15 output saturation and integrator
+// anti-windup clamping, and `const` in expressions, shift amounts, `for`
+// bounds, and `array` sizes.
 //
 // Store order: g__kp, g__ki, g__kd, st__integ, st__prev, setpoint;
-//   slots: err, dy, acc, i, y, u, old_p.
-// Memory: meas[0..2], out[0..2], prev_log[0..2].
+//   slots: err, dy, acc, i, y, u, old_p, excess.
+// Memory: meas[0..2], out[0..2], prev_log[0..2], clamp_log[0..2].
 //
-// run: [131072, 16384, 98304, 0, 0, 1000, 0, 0, 0, 0, 0, 0, 0] m [0, 200, 0, 0, 0, 0] -> [131072, 16384, 98304, 29491200, 200, 1000, 0, 0, 0, 0, 0, 0, 0] m [0, 200, 2000, 1550, 0, 0] with budget 1
-// run: [65536, 32768, 16384, 6553600, 100, 1500, 0, 0, 0, 0, 0, 0, 0] m [100, 400, 0, 0, 0, 0] -> [65536, 32768, 16384, 88473600, 400, 1500, 0, 0, 0, 0, 0, 0, 0] m [100, 400, 1500, 1825, 100, 100] with budget 1
+// run: [131072, 16384, 98304, 0, 0, 1000, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 200, 0, 0, 0, 0, 0, 0] -> [131072, 16384, 98304, 29491200, 200, 1000, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 200, 2000, 1550, 0, 0, 0, 0] with budget 1
+// run: [65536, 32768, 16384, 6553600, 100, 1500, 0, 0, 0, 0, 0, 0, 0, 0] m [100, 400, 0, 0, 0, 0, 0, 0] -> [65536, 32768, 16384, 88473600, 400, 1500, 0, 0, 0, 0, 0, 0, 0, 0] m [100, 400, 1500, 1825, 100, 100, 0, 0] with budget 1
+// run: [131072, 0, 0, 0, 0, 20000, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] -> [131072, 0, 0, 0, 0, 20000, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 32767, 32767, 0, 0, 0, 0] with budget 1
+// run: [131072, 65536, 0, 0, 0, 20000, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] -> [131072, 65536, 0, 2147418112, 0, 20000, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 32767, 32767, 0, 0, 0, 474021888] with budget 1
 
 const HALF = 32768
 const SHIFT = 16
+const Q15_MAX = 32767
+const ACC_SAT = 0x7FFF7FFF
+const INTEG_MAX = 0x7FFF0000
 const STEPS = 2
 const LAST_STEP = 1
 
@@ -29,17 +45,28 @@ setpoint
 array meas[STEPS]
 array out[STEPS]
 array prev_log[STEPS]
+array clamp_log[STEPS]
 
-procedure pid_step(struct PidGains gains, struct PidState s, sp, y, u_out, old_prev)
+procedure pid_step(struct PidGains gains, struct PidState s, sp, y, u_out, old_prev, integ_excess)
   local err = sp - y do
     park gains.ki;
     local dy = y - s.prev do
       local acc = gains.kp * err + s.integ - gains.kd * dy do
-        u_out += (acc + HALF) >> SHIFT
+        if ACC_SAT < acc then
+          u_out += Q15_MAX
+        else
+          u_out += (acc + HALF) >> SHIFT
+        fi ACC_SAT < acc
       delocal acc = gains.kp * err + s.integ - gains.kd * dy
     delocal dy = y - s.prev;
     wake gains.ki;
-    s.integ += gains.ki * err
+    s.integ += gains.ki * err;
+    if INTEG_MAX < s.integ then
+      integ_excess += s.integ - INTEG_MAX;
+      s.integ -= integ_excess
+    else
+      skip
+    fi integ_excess
   delocal err = sp - y;
   old_prev <=> s.prev;
   s.prev ^= y
@@ -50,9 +77,12 @@ procedure main
       y ^= meas[i];
       local u = 0 do
         local old_p = 0 do
-          call pid_step(g, st, setpoint, y, u, old_p);
-          u <=> out[i];
-          old_p <=> prev_log[i]
+          local excess = 0 do
+            call pid_step(g, st, setpoint, y, u, old_p, excess);
+            u <=> out[i];
+            old_p <=> prev_log[i];
+            excess <=> clamp_log[i]
+          delocal excess = 0
         delocal old_p = 0
       delocal u = 0;
       y ^= meas[i]

@@ -41,6 +41,7 @@
 //!   and the alternating trace, its Q sensitivity), then the lowest and
 //!   highest of the main (gcd) runs. [SIM on I]
 
+use crate::WORD_BITS;
 use crate::measured::{Row, Table};
 
 /// The picks with a set: clock (Hz), the set's name and file.
@@ -60,8 +61,6 @@ pub const GATE: &str = "gate-open";
 /// `recant_spice::bank::C_REF` and `crate::scenario::STACK_TIER_LOAD_F`.
 pub const BANK_C_REF_F: f64 = 20e-12;
 
-/// W, bits.
-pub const WORD_BITS: f64 = 32.0;
 /// Registers held (r1–r31; r0 reads 0).
 pub const REGISTERS: f64 = 31.0;
 /// Levels of the measured slice.
@@ -204,9 +203,10 @@ fn parts(i: &Inputs, hz: &str, corner: (&str, &str)) -> Result<[Pair; 5], String
         let s = r.num("stages")?;
         Ok(r.num("clocks_delivered_j")? * (s + r.num("copy_stages")?) / s)
     };
-    let bits = (REGISTERS * WORD_BITS, i.baseline.named_num("flops")?);
-    let e_dp = (WORD_BITS * slice(&lo)? * l, WORD_BITS * slice(&hi)? * l);
-    let d_dp = (WORD_BITS * dlv(&lo)? * l, WORD_BITS * dlv(&hi)? * l);
+    let w = WORD_BITS as f64;
+    let bits = (REGISTERS * w, i.baseline.named_num("flops")?);
+    let e_dp = (w * slice(&lo)? * l, w * slice(&hi)? * l);
+    let d_dp = (w * dlv(&lo)? * l, w * dlv(&hi)? * l);
     let hold = (rf.num("own_j")?, rf.num("clocks_delivered_j")?);
     let e = (e_dp.0 + bits.0 * hold.0, e_dp.1 + bits.1 * hold.0);
     let d = (d_dp.0 + bits.0 * hold.1, d_dp.1 + bits.1 * hold.1);
@@ -265,7 +265,7 @@ pub fn pick(i: &Inputs, hz: f64) -> Result<Pick, String> {
         e_cell: e,
         e_dp,
         hold_bit: dp(i.datapath, "rf", &h, "median", ("TT", "25"))?.num("own_j")?,
-        bits: (REGISTERS * WORD_BITS, i.baseline.named_num("flops")?),
+        bits: (REGISTERS * WORD_BITS as f64, i.baseline.named_num("flops")?),
         dlv,
         dlv_dp,
         r,

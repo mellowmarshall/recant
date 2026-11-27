@@ -12,7 +12,7 @@ use recant_core_model::events::{
 use recant_core_model::front::{Front, IdParts, Isa, Lines, READ_SE, port_decoder, thread_select};
 use recant_core_model::lockstep::there_and_back_on;
 use recant_core_model::report::{dual_verdict, pays_at};
-use recant_spice::tank_schema::WORD_BITS;
+use recant_energy::WORD_BITS;
 use support::{examples, groups, timing};
 
 /// `a` is `b` within one part in 10^9.

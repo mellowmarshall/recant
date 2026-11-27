@@ -55,7 +55,7 @@
 use recant_emu::encoding::{decode_raw, encode};
 use recant_emu::isa::{Instr, OFF16_BITS, Off26, Reg};
 use recant_emu::machine::{LIVE, Machine, NULL_ZERO, PEAK, Trap};
-use recant_spice::tank_schema::WORD_BITS;
+use recant_energy::WORD_BITS;
 
 use crate::decode::decode;
 use crate::energy::{Gating, Prices};

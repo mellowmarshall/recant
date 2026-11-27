@@ -70,6 +70,9 @@ pub use breakeven::{
 };
 pub use params::{Base, CALIBRATED, Calibration, Cost, Params, Tag, UNCALIBRATED, Value, parse};
 
+/// Width of one architectural machine word, in bits.
+pub const WORD_BITS: u64 = 32;
+
 /// The default parameter set: the stage-2 set at the 10 MHz pick (UNCALIBRATED, gate open).
 pub const DEFAULT: &str = include_str!("../params/stage2_10mhz.params");
 

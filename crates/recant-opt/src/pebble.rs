@@ -49,7 +49,8 @@ pub(crate) mod rewrite;
 
 use crate::ancilla::{self, Ancilla, CallAncilla};
 use crate::park_opt::{self, ParkPrice};
-use recant_mir::cost::{Events, WORD_BITS};
+use recant_energy::WORD_BITS;
+use recant_mir::cost::Events;
 use recant_mir::invert::Oriented;
 use recant_mir::ir::{Dir, Instr, Link, Module, Proc};
 use recant_mir::{park, wf};

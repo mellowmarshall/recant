@@ -5,11 +5,10 @@
 //! (`stages.rs`, `tank_trace.rs`) and `recant-core-model` (`tank.rs`) so stage
 //! counts and TSV column layouts stay pinned byte-for-byte across both models.
 
+use recant_energy::WORD_BITS;
+
 /// Phases of the 8-phase 2LAL adiabatic power clock ([`crate::clocks::TICKS`]).
 pub const PHASES: usize = crate::clocks::TICKS;
-
-/// Width of one architectural machine word, in bits.
-pub const WORD_BITS: u64 = 32;
 
 /// One 32-bit carry-propagate adder pass: `W · L · stages = 32 × 7/4 × 9 = 504`
 /// SE (one measured #20 prefix-slice pass `[SIM on I]`).

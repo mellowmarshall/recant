@@ -22,33 +22,40 @@
 //! **Clock supply loss** of each line is (1 − η)·r·delivered, at each
 //! η point of the set ([`Line::loss`]); a stopped domain loads no clock.
 //! Every figure carries the set's label ([`Prices::label`]) and the
-//! [`ASSUMPTIONS`].
+//! [`assumptions`].
 
 use recant_energy::calibrate::Pair;
-use recant_energy::{Breakeven, eta_breakeven_point};
-use recant_spice::tank_schema::WORD_BITS;
+use recant_energy::{Breakeven, WORD_BITS, eta_breakeven_point};
+use recant_spice::tank_schema::ADDER_SE;
 
 use crate::config::{Config, Park};
 use crate::counters::{Activity, Counters, Crossing};
 use crate::op::{Class, Dir, NREGS};
 use crate::prices::{Cost, Prices};
-use crate::stages::{pe_cycle_se, se};
+use crate::stages::{LINK_SE, PORT_SE, pe_cycle_se, se};
 
 /// The engine's [I] inputs on top of the stage-2 set's: name and text.
-pub const ASSUMPTIONS: [(&str, &str); 3] = [
-    (
-        "bank-engine-transfer",
-        "r and eta are the #18 bank's on the PISA-T traces of the suite kernels (bank_eta.tsv), transferred to the engine array's loads and schedule",
-    ),
-    (
-        "unit-levels",
-        "a class's latency is the level count of its unit in stages.rs (one level one tick of the 8-phase 2LAL clock, timing.rs); the multipliers, the hop and the port are not simulated",
-    ),
-    (
-        "pe-units",
-        "each PE has one unit per class with the SE counts of stages.rs (adder one measured pass, 504 SE; one multiplier of MULHX's size for MAC, MSUB and MULHX; a move unit of 64 SE), not designed",
-    ),
-];
+pub fn assumptions() -> [(&'static str, String); 3] {
+    [
+        (
+            "bank-engine-transfer",
+            "r and eta are the #18 bank's on the PISA-T traces of the suite kernels (bank_eta.tsv), transferred to the engine array's loads and schedule"
+                .to_string(),
+        ),
+        (
+            "unit-levels",
+            "a class's latency is the level count of its unit in stages.rs (one level one tick of the 8-phase 2LAL clock, timing.rs); the multipliers, the hop and the port are not simulated"
+                .to_string(),
+        ),
+        (
+            "pe-units",
+            format!(
+                "each PE has one unit per class with the SE counts of stages.rs (adder one measured pass, {ADDER_SE} SE; one multiplier of MULHX's size for MAC, MSUB and MULHX; a move unit of {} SE), not designed",
+                LINK_SE.max(PORT_SE),
+            ),
+        ),
+    ]
+}
 
 /// How a run's idle units and registers are priced (module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

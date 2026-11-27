@@ -21,6 +21,7 @@
 
 use std::fmt::Write;
 
+use recant_energy::WORD_BITS;
 use recant_energy::calibrate::Pair;
 use recant_energy::scenario::{
     RADIATOR_EMISSIVITY, RADIATOR_FACES, RADIATOR_TEMP_K, RECANT_CORE_AREA_SCALE,
@@ -28,7 +29,6 @@ use recant_energy::scenario::{
 };
 use recant_sim::scenario::{ThermalInputs, compare_thermal};
 use recant_sim::thermal::radiator_flux_w_per_m2;
-use recant_spice::tank_schema::WORD_BITS;
 
 use crate::baseline::{self, Baseline};
 use crate::cases::Case;

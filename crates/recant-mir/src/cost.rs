@@ -219,6 +219,7 @@ pub use blame::{over, statements};
 pub use bound::writes;
 pub use joint::Joint;
 pub use plan::{Plan, Step};
+use recant_energy::WORD_BITS;
 
 /// The event classes (module doc), in the order of [`Events`].
 pub const CLASSES: [&str; 6] = [
@@ -229,9 +230,6 @@ pub const CLASSES: [&str; 6] = [
     "memory",
     "control",
 ];
-
-/// The bits one `burn` erases: one word.
-pub const WORD_BITS: u64 = 32;
 
 /// The index of `class` in [`CLASSES`].
 pub fn class(name: &str) -> Option<usize> {

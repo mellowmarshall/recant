@@ -15,7 +15,8 @@
 //! Priced at the measured stage, every figure built on these counts is
 //! [SIM on I].
 
-use recant_spice::tank_schema::{ADDER_SE, MUL_HIGH_SE, MUL_SE, WORD_BITS};
+use recant_energy::WORD_BITS;
+use recant_spice::tank_schema::{ADDER_SE, MUL_HIGH_SE, MUL_SE};
 
 use crate::counters::Crossing;
 use crate::op::Class;

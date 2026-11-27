@@ -14,9 +14,10 @@
 //!   [`SELECT_FANOUT`] − 1 select bits as reader stages on the buffers. The resolve's 5·W select bits are composed from that one bit
 //!   ([I]: every bit alike).
 
+use recant_energy::WORD_BITS;
+
 use crate::lal2_chain::Op;
 use crate::lal2_logic::{Gate, Net, bits};
-use crate::tank_schema::WORD_BITS;
 
 /// The register index bits.
 pub const REG_BITS: usize = 5;
@@ -87,13 +88,13 @@ pub fn equality() -> Net {
 
 /// 3b: the 32-input OR, the sign test and one select bit.
 pub fn resolve() -> Net {
-    let w = WORD_BITS as usize;
-    let mut inputs: Vec<String> = (0..w).map(|i| format!("i{i}")).collect();
+    let width = WORD_BITS as usize;
+    let mut inputs: Vec<String> = (0..width).map(|i| format!("i{i}")).collect();
     inputs.extend(["x".into(), "y".into()]);
     let mut gates = Vec::new();
-    let leaves = (0..w).map(|i| format!("~i{i}")).collect();
+    let leaves = (0..width).map(|i| format!("~i{i}")).collect();
     let zero = and_tree("z", leaves, &mut gates);
-    let sign = format!("~i{}", w - 1);
+    let sign = format!("~i{}", width - 1);
     gates.push(gate("gtz", Op::And, &[format!("~{zero}"), sign]));
     for k in 0..BUFFERS {
         gates.push(gate(&format!("gb{k}"), Op::Buf, &["gtz".into()]));

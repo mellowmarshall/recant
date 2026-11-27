@@ -6,15 +6,15 @@
 
 use std::fmt::Write;
 
-use recant_energy::Breakeven;
 use recant_energy::calibrate::Pair;
+use recant_energy::{Breakeven, WORD_BITS};
 use recant_spice::bank::C_REF;
-use recant_spice::tank_schema::{PHASES, WORD_BITS};
+use recant_spice::tank_schema::PHASES;
 
 use crate::baseline;
 use crate::cases::Case;
 use crate::counters::Counters;
-use crate::ledger::{self, ASSUMPTIONS, Ledger, Mode, Shape};
+use crate::ledger::{self, Ledger, Mode, Shape, assumptions};
 use crate::prices::Prices;
 use crate::stages::PORT_SE;
 use crate::tank_trace;
@@ -91,7 +91,7 @@ fn intro(s: &mut String, prices: &[Prices]) {
     for (a, t) in prices[0].params.assumptions.iter() {
         let _ = writeln!(s, "- `assume {a}`: {t}");
     }
-    for (a, t) in ASSUMPTIONS {
+    for (a, t) in assumptions() {
         let _ = writeln!(s, "- `assume {a}`: {t}");
     }
 }

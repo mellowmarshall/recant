@@ -3,12 +3,13 @@
 //! composition's slice levels, and the adder pass spread over its
 //! latency is the slice's stages per level, word-wide.
 
+use recant_energy::WORD_BITS;
 use recant_energy::calibrate::{SLICE_LEVELS, WORD_LEVELS};
 use recant_energy::measured::Table;
 use recant_engine::op::Class;
 use recant_engine::timing::{CSA_LEVELS, latency};
 use recant_spice::lal2_prefix::STAGES;
-use recant_spice::tank_schema::{ADDER_SE, WORD_BITS};
+use recant_spice::tank_schema::ADDER_SE;
 
 #[test]
 fn the_slice_levels_are_the_measured_slice() {

@@ -251,7 +251,7 @@ fn in_sub(b: &Bank, u: &str, s: usize) -> bool {
 pub fn lines(sub: &SubColumn, word: [f64; 2], hold_bit: [f64; 2]) -> Result<String, String> {
     let be = sub.breakeven();
     let mut s = format!(
-        "  - #301 sub-column stop ({} words × 32 bits, {} rail fins per bit against #301's {}): clocked {:.1}..{:.1} fJ/cycle, stopped {:.3} fJ/cycle, restart {:.3} fJ + switches {:.2} pJ [I] per stop; break-even {:.0}..{:.0} idle cycles\n",
+        "  - #301 sub-column stop ({} words × {WORD_BITS} bits, {} rail fins per bit against #301's {}): clocked {:.1}..{:.1} fJ/cycle, stopped {:.3} fJ/cycle, restart {:.3} fJ + switches {:.2} pJ [I] per stop; break-even {:.0}..{:.0} idle cycles\n",
         sub.words,
         sub.fins[0],
         sub.fins[1],
@@ -277,7 +277,10 @@ pub fn lines(sub: &SubColumn, word: [f64; 2], hold_bit: [f64; 2]) -> Result<Stri
             access[1]
         );
         for words in BANK_WORDS {
-            let m = w.m(Some(word), hold_bit.map(|x| x * (words * 32) as f64))?;
+            let m = w.m(
+                Some(word),
+                hold_bit.map(|x| x * (words as u64 * WORD_BITS) as f64),
+            )?;
             s += &format!("; {words}-word bank unstopped {:.2}..{:.2}", m[0], m[1]);
         }
         for live in LIVE {
@@ -328,5 +331,14 @@ mod tests {
         let want = 2.0 * 100e-15 + 3.0 * 10e-15 + 46.0 * 1e-15 + events;
         assert!((some[0] - want).abs() < 1e-24, "{some:?}");
         assert!((sub.breakeven()[0] - 4.001e-12 / 99e-15).abs() < 1e-9);
+        let out = lines(&sub, [0.3e-12; 2], [480e-18; 2]).unwrap();
+        assert!(out.contains(&format!(
+            "(8 words × {WORD_BITS} bits, 1000 rail fins per bit"
+        )));
+        let m16 = SHA256.m(Some([0.3e-12; 2]), [480e-18 * 512.0; 2]).unwrap();
+        assert!(out.contains(&format!(
+            "; 16-word bank unstopped {:.2}..{:.2}",
+            m16[0], m16[1]
+        )));
     }
 }

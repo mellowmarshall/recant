@@ -22,7 +22,7 @@
 //! Ranges: the low `M` takes every input's high end (and the high `r`),
 //! the high `M` every low end (and the low `r`).
 
-use recant_energy::{Reference, default_set, estimate};
+use recant_energy::{Reference, WORD_BITS, default_set, estimate};
 
 /// The η of `stage2-10MHz` the figures are taken at (shared with
 /// [`crate::lal2_exch_report::ETAS`]).
@@ -138,7 +138,7 @@ pub fn lines(word: [f64; 2], hold_bit: [f64; 2]) -> Result<String, String> {
             w.name, base[0], base[1], access[0], access[1]
         );
         for words in BANK_WORDS {
-            let bits = (words * 32) as f64;
+            let bits = (words as u64 * WORD_BITS) as f64;
             let m = w.m(Some(word), hold_bit.map(|h| h * bits))?;
             s += &format!("; {words}-word bank held {:.2}..{:.2}", m[0], m[1]);
         }
@@ -190,5 +190,7 @@ mod tests {
         let p = SHA256.parity_bits(w, h).unwrap();
         let at = SHA256.m(Some(w), h.map(|x| x * p[0])).unwrap();
         assert!((at[1] - 1.0).abs() < 1e-9, "{at:?}");
+        let out = lines(w, h).unwrap();
+        assert!(out.contains(&format!("; 64-word bank held {:.2}..{:.2}", b[0], b[1])));
     }
 }

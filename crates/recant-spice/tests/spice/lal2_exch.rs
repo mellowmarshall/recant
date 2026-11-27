@@ -23,6 +23,7 @@
 //! with `cargo test --release -p recant-spice --test spice lal2_exch --
 //! --ignored --nocapture --test-threads=1`.
 
+use recant_energy::WORD_BITS;
 use recant_spice::asap7;
 use recant_spice::asap7::Flavor;
 use recant_spice::clocks::Timing;
@@ -492,7 +493,7 @@ fn pin_10mhz(p: &xr::Point, f: &xr::Figures, pin: &Pin) {
     let hold = [0, 1].map(|i| rep::price(hb, rep::ETAS[1], rep::R_CT[i]));
     let near =
         |m: [f64; 2], w: [f64; 2]| (m[0] - w[0]).abs() < 0.006 && (m[1] - w[1]).abs() < 0.006;
-    let bank = |words: f64| hold.map(|h| h * words * 32.0);
+    let bank = |words: f64| hold.map(|h| h * words * WORD_BITS as f64);
     for (wl, access, banks) in [
         (
             SHA256,

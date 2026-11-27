@@ -1,6 +1,7 @@
 //! The hierarchical EXCH-RAM bank slice of issue #740
 //! ([`recant_spice::lal2_exch_hier`]): its deck's structure (no tools).
 
+use recant_energy::WORD_BITS;
 use recant_spice::asap7::Flavor;
 use recant_spice::clocks::Timing;
 use recant_spice::lal2_chain::{Kind, Op};
@@ -352,8 +353,9 @@ fn pin(runs: &[(hr::Point, Result<hr::Figures, String>)], singles: &[(Quantile, 
             continue;
         };
         let word = [price[1], price[2]];
-        let hold = [0, 1]
-            .map(|i| recant_spice::lal2_exch_report::price(hb, rep::ETAS[1], rep::R_CT[i]) * 32.0);
+        let hold = [0, 1].map(|i| {
+            recant_spice::lal2_exch_report::price(hb, rep::ETAS[1], rep::R_CT[i]) * WORD_BITS as f64
+        });
         let sub = SubColumn::of(p, f).unwrap();
         let bank = |words: f64| hold.map(|h| h * words);
         let got = [

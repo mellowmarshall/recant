@@ -2,6 +2,7 @@
 //! ([`crate::energy`]), and the bits the core holds every cycle.
 
 use recant_emu::encoding::decode as decode_word;
+use recant_energy::WORD_BITS;
 
 use crate::front::Front;
 use crate::timing::Timing;
@@ -135,11 +136,11 @@ impl Events {
 
 /// The width of the IF/ID latch: the word and its PC. [I] (this model's
 /// latches)
-pub const IF_LATCH_BITS: u64 = 2 * 32;
+pub const IF_LATCH_BITS: u64 = 2 * WORD_BITS;
 
 /// The width of each later stage latch: the word, the PC, three operand
 /// copies and two results. [I] (this model's latches)
-pub const STAGE_LATCH_BITS: u64 = 7 * 32;
+pub const STAGE_LATCH_BITS: u64 = 7 * WORD_BITS;
 
 /// The second lane's register-file ports (dual issue): three read ports
 /// (the second member's operand copies) and two write ports (its two
@@ -198,7 +199,7 @@ pub fn second_lane_latch_bits(t: &Timing) -> u64 {
 /// thread select nor the WB uncomputes: the restated core and #413's
 /// figure replace it.
 pub fn second_lane_proxy_bits(nregs: usize) -> u64 {
-    let ports = SECOND_LANE_PORTS * (32 + nregs.saturating_sub(1) as u64);
+    let ports = SECOND_LANE_PORTS * (WORD_BITS + nregs.saturating_sub(1) as u64);
     let index = u64::from(usize::BITS - nregs.saturating_sub(1).leading_zeros());
     ports + BUNDLE_COMPARES * (index + 1) + BUNDLE_FLAGS
 }
@@ -208,7 +209,7 @@ pub fn second_lane_proxy_bits(nregs: usize) -> u64 {
 /// DIR.
 pub fn thread_bits(nregs: usize) -> u64 {
     let regs = nregs.saturating_sub(1) as u64;
-    regs * 32 + regs * PARK_FLAG_BITS + 32 + 32 + 1
+    regs * WORD_BITS + regs * PARK_FLAG_BITS + WORD_BITS + WORD_BITS + 1
 }
 
 /// The bits a run holds, by kind.
@@ -246,8 +247,8 @@ impl Bits {
             latches: IF_LATCH_BITS + stages * STAGE_LATCH_BITS,
             context: thread_bits(nregs),
             contexts: t.threads as u64,
-            mem: touched.iter().map(|w| *w as u64 * 32).sum(),
-            imem: prog_words as u64 * 32,
+            mem: touched.iter().map(|w| *w as u64 * WORD_BITS).sum(),
+            imem: prog_words as u64 * WORD_BITS,
             lane2: 0,
             lane2_proxy: 0,
             front: Front::of(t, nregs),

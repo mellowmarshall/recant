@@ -21,82 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The kernels: real C99, no test-only shapes.
-const KERNELS: &str = r#"#include <stdint.h>
-
-uint32_t chacha_qr_d(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
-  a += b; d ^= a; d = (d << 16) | (d >> 16);
-  c += d; b ^= c; b = (b << 12) | (b >> 20);
-  a += b; d ^= a; d = (d << 8) | (d >> 24);
-  c += d; b ^= c; b = (b << 7) | (b >> 25);
-  return d ^ b;
-}
-
-uint32_t crc32_byte(uint32_t crc, uint32_t byte) {
-  crc ^= byte & 0xffu;
-  for (int i = 0; i < 8; i++)
-    crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-  return crc;
-}
-
-uint32_t murmur3_fmix(uint32_t h) {
-  h ^= h >> 16; h *= 0x85ebca6bu;
-  h ^= h >> 13; h *= 0xc2b2ae35u;
-  h ^= h >> 16;
-  return h;
-}
-
-uint32_t pcg_hash(uint32_t input) {
-  uint32_t state = input * 747796405u + 2891336453u;
-  uint32_t word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-  return (word >> 22u) ^ word;
-}
-
-uint32_t xorshift32(uint32_t x) {
-  x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-  return x;
-}
-
-int32_t q15_mul_sat(int32_t a, int32_t b) {
-  int32_t p = (int32_t)(int16_t)a * (int32_t)(int16_t)b;
-  p >>= 15;
-  if (p > 32767) p = 32767;
-  if (p < -32768) p = -32768;
-  return p;
-}
-
-uint8_t sat_add_u8(uint8_t a, uint8_t b) {
-  unsigned s = (unsigned)a + b;
-  return s > 255u ? 255u : (uint8_t)s;
-}
-
-int16_t abs_diff_i16(int16_t a, int16_t b) {
-  int d = a - b;
-  return (int16_t)(d < 0 ? -d : d);
-}
-
-uint32_t isqrt(uint32_t n) {
-  uint32_t r = 0, bit = 1u << 30;
-  while (bit > n) bit >>= 2;
-  while (bit) {
-    if (n >= r + bit) { n -= r + bit; r = (r >> 1) + bit; } else r >>= 1;
-    bit >>= 2;
-  }
-  return r;
-}
-
-uint32_t popcnt(uint32_t x) {
-  uint32_t c = 0;
-  for (int i = 0; i < 32; i++) c += (x >> i) & 1u;
-  return c;
-}
-
-uint32_t collatz_step(uint32_t x) { return (x & 1u) ? 3u * x + 1u : x / 2u; }
-
-uint32_t gcd(uint32_t a, uint32_t b) {
-  while (b) { uint32_t t = a % b; a = b; b = t; }
-  return a;
-}
-"#;
+const KERNELS: &str = include_str!("data/clang_c99/kernels.c");
 
 /// Each kernel: its name, and the C call of it on `a[0..]` (`unsigned
 /// long` words) as a `uint32_t`, the result's bits zero-extended.
@@ -204,22 +129,7 @@ fn check(l: &Lifted, name: &str, args: &[u32], want: u32) {
     );
 }
 
-const REFUSED_C: &str = r#"#include <stdint.h>
-#include <stdarg.h>
-float fmul(float a, float b) { return a * b; }
-int to_int(double x) { return (int)(x * 2.0); }
-int vsum(int n, ...) {
-  va_list ap; va_start(ap, n); int s = 0;
-  for (int i = 0; i < n; i++) s += va_arg(ap, int);
-  va_end(ap); return s;
-}
-int deref(int *p) { return *p + 1; }
-int32_t clamp_add(int32_t a, int32_t b) {
-  int64_t s = (int64_t)a + b;
-  return s > INT32_MAX ? INT32_MAX : s < INT32_MIN ? INT32_MIN : (int32_t)s;
-}
-uint32_t mix(uint32_t x) { return x * 0x9e3779b9u; }
-"#;
+const REFUSED_C: &str = include_str!("data/clang_c99/refused.c");
 
 const KERNELS_IR: &str = include_str!("data/clang_c99/kernels_rv32im.ll");
 const KERNELS_GOLDEN: &str = include_str!("data/clang_c99/kernels_golden.tsv");

@@ -11,13 +11,13 @@ repository.workspace = true
 recant-meter = { path = "../recant-meter" }
 recant-mir = { path = "../recant-mir" }
 recant-syntax = { path = "../recant-syntax" }
+recant-workloads = { path = "../recant-workloads" }
 
 [dev-dependencies]
 recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }
 recant-lift-kernels = { path = "../recant-lift-kernels" }
 recant-lift-suite = { path = "../recant-lift-suite" }
-recant-workloads = { path = "../recant-workloads" }
 
 [lints]
 workspace = true

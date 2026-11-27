@@ -1,3 +1,4 @@
+; GENERATED from crates/recant-lift/tests/data/clang_c99/structs.c (sha256=f8296ea8ae7ae734786d10f3de2aaa3c749953a46cb6cd1215f9d13087485e55, flags=--target=riscv32 -march=rv32im) by crates/recant-lift (recant-clang-ir); do not edit
 ; ModuleID = 'structs.c'
 source_filename = "structs.c"
 target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"

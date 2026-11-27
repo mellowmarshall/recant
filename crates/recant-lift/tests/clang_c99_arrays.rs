@@ -16,13 +16,15 @@ mod clang_mem;
 mod clang_support;
 
 use clang_golden::parse_golden;
-use clang_mem::{check_mem, run_reference};
+use clang_mem::{assert_inputs_match_golden, check_mem, run_reference};
 use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
 use recant_lift::clang::normalize_ir;
+use recant_lift::clang_golden::parse_inputs;
+use recant_lift::clang_golden_suites::ARRAYS_SUITE;
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
-use std::path::PathBuf;
 
 const ARRAY_KERNELS: &str = include_str!("data/clang_c99/arrays.c");
+const ARRAYS_INPUTS: &str = include_str!("data/clang_c99/arrays_inputs.tsv");
 
 const ARRAY_REFUSED: &str = include_str!("data/clang_c99/arrays_refused.c");
 
@@ -110,7 +112,9 @@ fn check_refusals(ir: &str) {
 
 #[test]
 fn clang_c99_array_kernels_lift_and_match_compiled_c() {
+    let inputs = parse_inputs(ARRAYS_INPUTS, ARRAYS_SUITE.width).expect("authoritative inputs");
     let golden = parse_golden(ARRAYS_GOLDEN);
+    assert_inputs_match_golden(&inputs, &golden);
     assert_eq!(golden.len(), SPECS.len() * 16);
     let mut checked = 0usize;
     for (name, scalar_arity, mem_words, mem_mask) in SPECS {
@@ -176,35 +180,11 @@ fn clang_c99_array_refusals_fail_closed_by_name() {
     check_refusals(ARRAYS_REFUSED_IR);
 }
 
-fn native_harness(s: &Scratch) -> PathBuf {
-    s.file("arrays.c", ARRAY_KERNELS);
-    let harness = r#"#include <stdio.h>
-#include <string.h>
-#include "arrays.c"
-int main(void) {
-  char f[64]; unsigned long a[9];
-  while (scanf("%63s %lx %lx %lx %lx %lx %lx %lx %lx %lx",
-               f,&a[0],&a[1],&a[2],&a[3],&a[4],&a[5],&a[6],&a[7],&a[8]) == 10) {
-    if (!strcmp(f,"dot4")) { uint32_t x[4]={a[0],a[1],a[2],a[3]}, y[4]={a[4],a[5],a[6],a[7]}; printf("%08lx\t-\n",(unsigned long)dot4(x,y)); }
-    else if (!strcmp(f,"fir4_q15")) { int16_t x[4]={(int16_t)a[0],(int16_t)a[1],(int16_t)a[2],(int16_t)a[3]}, h[4]={(int16_t)a[4],(int16_t)a[5],(int16_t)a[6],(int16_t)a[7]}; printf("%08lx\t-\n",(unsigned long)(uint32_t)fir4_q15(x,h)); }
-    else if (!strcmp(f,"crc32_buf4")) { uint8_t b[4]={(uint8_t)a[1],(uint8_t)a[2],(uint8_t)a[3],(uint8_t)a[4]}; printf("%08lx\t-\n",(unsigned long)crc32_buf4((uint32_t)a[0],b)); }
-    else if (!strcmp(f,"sum8")) { uint32_t x[8]={a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7]}; printf("%08lx\t-\n",(unsigned long)sum8(x)); }
-    else if (!strcmp(f,"chacha_qr_buf")) { uint32_t q[4]={a[0],a[1],a[2],a[3]}; chacha_qr_buf(q); printf("-\t%08lx,%08lx,%08lx,%08lx\n",(unsigned long)q[0],(unsigned long)q[1],(unsigned long)q[2],(unsigned long)q[3]); }
-    else if (!strcmp(f,"rev4")) { uint32_t q[4]={a[0],a[1],a[2],a[3]}; rev4(q); printf("-\t%08lx,%08lx,%08lx,%08lx\n",(unsigned long)q[0],(unsigned long)q[1],(unsigned long)q[2],(unsigned long)q[3]); }
-    else if (!strcmp(f,"xor_mask4")) { uint32_t d[4]={a[0],a[1],a[2],a[3]}, k[4]={a[4],a[5],a[6],a[7]}; xor_mask4(d,k); printf("-\t%08lx,%08lx,%08lx,%08lx\n",(unsigned long)d[0],(unsigned long)d[1],(unsigned long)d[2],(unsigned long)d[3]); }
-    else if (!strcmp(f,"indexed_lut4")) { uint32_t x[4]={a[1],a[2],a[3],a[4]}; printf("%08lx\t-\n",(unsigned long)indexed_lut4(x,(uint32_t)a[0])); }
-  }
-  return 0;
-}
-"#;
-    let src = s.file("harness.c", harness);
-    compile_native(s, &src)
-}
-
 /// Live end-to-end verification using the host's `clang` (`RECANT_CLANG`):
-/// recompiles RV32IM array IR and native C99 reference binary, checks exact
-/// bit-for-bit parity against the committed golden table, lifts every kernel
-/// forward and backward, and checks every refusal case live.
+/// recompiles RV32IM array IR and native C99 reference binary using the
+/// single-source harness and authoritative inputs, checks exact bit-for-bit
+/// parity against the committed golden table, lifts every kernel forward and
+/// backward, and checks every refusal case live.
 #[test]
 #[ignore = "needs clang with riscv32 target; run with --ignored"]
 fn live_clang_c99_arrays_match_committed_ir_and_native_c() {
@@ -221,9 +201,13 @@ fn live_clang_c99_arrays_match_committed_ir_and_native_c() {
         normalize_ir(ARRAYS_REFUSED_IR),
         "committed arrays_refused_rv32im.ll drifted from live clang"
     );
-    let exe = native_harness(&s);
+    s.file(ARRAYS_SUITE.src, ARRAY_KERNELS);
+    let harness_src = s.file("harness.c", ARRAYS_SUITE.harness);
+    let exe = compile_native(&s, &harness_src);
+    let inputs = parse_inputs(ARRAYS_INPUTS, ARRAYS_SUITE.width).expect("authoritative inputs");
     let golden = parse_golden(ARRAYS_GOLDEN);
-    let got = run_reference(&exe, &golden, 9);
+    assert_inputs_match_golden(&inputs, &golden);
+    let got = run_reference(&exe, &inputs, ARRAYS_SUITE.width);
     assert_eq!(got.len(), golden.len());
     for (name, scalar_arity, mem_words, mem_mask) in SPECS {
         let l = lift_clang(&ir, name).unwrap_or_else(|e| panic!("live {name} failed: {e}"));

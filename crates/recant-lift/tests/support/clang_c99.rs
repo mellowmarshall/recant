@@ -78,7 +78,7 @@ pub fn rv32im_ir(s: &Scratch, name: &str, src_text: &str, march: &str, extra: &[
 pub fn compile_native(s: &Scratch, src: &Path) -> PathBuf {
     let exe = s.0.join("harness");
     let mut cmd = clang();
-    cmd.args(["-std=c99", "-O0", "-Wall", "-Werror"])
+    cmd.args(recant_lift::clang_golden_suites::NATIVE_CLANG_FLAGS)
         .arg(src)
         .arg("-o")
         .arg(&exe);

@@ -1,0 +1,60 @@
+// Discrete fixed-point Q16.16/Q15 PID controller step (#44 Stdlib v0) over
+// two disjoint structs (`PidGains` and `PidState`) and `const` shift,
+// rounding, and step counts. Computes two steps of the closed-form PID law
+// matching `recant_workloads::pid::PidQ15::step`:
+//   u[n] = (kp * (sp - y[n]) + integ - kd * (y[n] - prev) + 2^15) >> 16
+//   integ += ki * (sp - y[n]), prev <- y[n] (saving prior prev via swap).
+// Exercises `park`/`wake` on a struct field (`gains.ki`), struct field swaps
+// (`old_prev <=> s.prev`), and `const` in shift amounts, `for` bounds, and
+// `array` sizes.
+//
+// Store order: g__kp, g__ki, g__kd, st__integ, st__prev, setpoint;
+//   slots: err, dy, acc, i, y, u, old_p.
+// Memory: meas[0..2], out[0..2], prev_log[0..2].
+//
+// run: [131072, 16384, 98304, 0, 0, 1000, 0, 0, 0, 0, 0, 0, 0] m [0, 200, 0, 0, 0, 0] -> [131072, 16384, 98304, 29491200, 200, 1000, 0, 0, 0, 0, 0, 0, 0] m [0, 200, 2000, 1550, 0, 0] with budget 1
+// run: [65536, 32768, 16384, 6553600, 100, 1500, 0, 0, 0, 0, 0, 0, 0] m [100, 400, 0, 0, 0, 0] -> [65536, 32768, 16384, 88473600, 400, 1500, 0, 0, 0, 0, 0, 0, 0] m [100, 400, 1500, 1825, 100, 100] with budget 1
+
+const HALF = 32768
+const SHIFT = 16
+const STEPS = 2
+const LAST_STEP = 1
+
+struct PidGains { kp, ki, kd }
+struct PidState { integ, prev }
+
+struct PidGains g
+struct PidState st
+setpoint
+array meas[STEPS]
+array out[STEPS]
+array prev_log[STEPS]
+
+procedure pid_step(struct PidGains gains, struct PidState s, sp, y, u_out, old_prev)
+  local err = sp - y do
+    park gains.ki;
+    local dy = y - s.prev do
+      local acc = gains.kp * err + s.integ - gains.kd * dy do
+        u_out += (acc + HALF) >> SHIFT
+      delocal acc = gains.kp * err + s.integ - gains.kd * dy
+    delocal dy = y - s.prev;
+    wake gains.ki;
+    s.integ += gains.ki * err
+  delocal err = sp - y;
+  old_prev <=> s.prev;
+  s.prev ^= y
+
+procedure main
+  for i = 0 to LAST_STEP do
+    local y = 0 do
+      y ^= meas[i];
+      local u = 0 do
+        local old_p = 0 do
+          call pid_step(g, st, setpoint, y, u, old_p);
+          u <=> out[i];
+          old_p <=> prev_log[i]
+        delocal old_p = 0
+      delocal u = 0;
+      y ^= meas[i]
+    delocal y = 0
+  rof

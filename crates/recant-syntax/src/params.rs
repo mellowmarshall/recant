@@ -5,8 +5,9 @@
 //! Static rules checked before [`crate::specialize::specialize_all`]:
 //! - `main` takes no parameters, and every `call`/`uncall` matches its
 //!   callee's parameter count (`R-WF-011` `wrong-arity`);
-//! - L2 strict disjoint aliasing: no variable is passed twice to one call,
-//!   and no argument aliases a declared global referenced directly or
+//! - L2 strict disjoint aliasing: no variable, array, struct, or overlapping
+//!   struct/field is passed twice to one call, and no argument aliases a
+//!   declared global variable, array, or struct field referenced directly or
 //!   transitively by the callee (`R-WF-012` `aliased-argument`);
 //! - parameterized procedures cannot be recursive, directly or indirectly
 //!   (`R-WF-013` `param-recursion`);
@@ -22,23 +23,34 @@ use crate::check::MAIN;
 use crate::diag::{Code, Diagnostic};
 use crate::span::Span;
 use crate::specialize::{check_template_body, peel_proc, specialize_all};
+use crate::structs::{self, StructLayout};
 use std::collections::{HashMap, HashSet};
 
 /// How a call argument resolved in its enclosing scope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum VarKind {
     /// A declared global scalar variable of the program.
     Global,
     /// A declared top-level array of the given length.
     GlobalArray(u32),
+    /// A declared top-level struct of the given type name.
+    GlobalStruct(String),
+    /// A field of a declared top-level struct (lowered to its core word).
+    GlobalField,
     /// A scalar parameter of the enclosing procedure.
     Param,
     /// An array parameter of the enclosing procedure, with its length.
     ArrayParam(u32),
+    /// A struct parameter of the enclosing procedure, with its type name.
+    StructParam(String),
+    /// A field of a struct parameter (`s.f`) of the enclosing procedure.
+    ParamField,
     /// An in-scope `local` or `for` slot (`index` is true for a `for` index).
     Local { index: bool },
     /// Not in scope (undeclared).
     Free,
+    /// Already diagnosed during reading (suppresses cascade errors).
+    Invalid,
 }
 
 /// One argument of a `call` or `uncall` statement.
@@ -46,13 +58,13 @@ pub(crate) enum VarKind {
 pub(crate) struct Arg {
     /// Resolved store/parameter name, with the argument token's span.
     pub(crate) name: Name,
-    /// Source identifier text (before slot renaming).
+    /// Source spelling (before slot/field lowering).
     pub(crate) source: String,
     /// Scope kind of the resolved name.
     pub(crate) kind: VarKind,
 }
 
-/// Surface statement after `local`/`for`/`~` expansion, before
+/// Surface statement after `local`/`for`/`~`/`const` expansion, before
 /// parameterized-procedure specialization.
 #[derive(Clone, Debug)]
 pub(crate) enum RawStmt {
@@ -109,6 +121,8 @@ pub(crate) fn expand(
     vars: &[Name],
     slots: &[Name],
     layout: &ArrayLayout,
+    structs: &StructLayout,
+    suppressed: &HashSet<String>,
     procs: Vec<RawProc>,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<Vec<Procedure>> {
@@ -118,23 +132,24 @@ pub(crate) fn expand(
     let uses_arrays = !layout.arrays.is_empty() || procs.iter().any(|p| body_has_arrays(&p.body));
     if !uses_params {
         if uses_arrays {
-            let known_scalars: HashSet<&str> =
-                vars.iter().chain(slots).map(|v| v.text.as_str()).collect();
-            let known_arrays: HashSet<&str> = layout.arrays.keys().map(String::as_str).collect();
+            let known_scalars: HashSet<String> =
+                vars.iter().chain(slots).map(|v| v.text.clone()).collect();
+            let mut sup = suppressed.clone();
+            sup.extend(layout.arrays.keys().cloned());
             for p in &procs {
-                arrays::check_body_accesses(&p.body, &known_scalars, &known_arrays, errors);
+                arrays::check_body_accesses(&p.body, &known_scalars, &sup, errors);
             }
         }
         return errors
             .is_empty()
             .then(|| procs.into_iter().map(|p| peel_proc(p, layout)).collect());
     }
-    let table = ProcTable::new(vars, slots, layout, uses_arrays, &procs, errors);
+    let table = ProcTable::new(vars, slots, layout, structs, suppressed, &procs, errors);
     table.check_all(errors);
     if !errors.is_empty() {
         return None;
     }
-    specialize_all(&procs, &table.by_name, layout, errors)
+    specialize_all(&procs, &table.by_name, layout, structs, errors)
 }
 
 fn body_has_args(body: &[RawStmt]) -> bool {
@@ -161,6 +176,8 @@ struct ProcTable<'a> {
     declared: HashSet<&'a str>,
     slots: HashSet<&'a str>,
     layout: &'a ArrayLayout,
+    structs: &'a StructLayout,
+    suppressed: &'a HashSet<String>,
     uses_arrays: bool,
     /// First declaration index of each procedure name.
     by_name: HashMap<&'a str, usize>,
@@ -173,10 +190,13 @@ impl<'a> ProcTable<'a> {
         vars: &'a [Name],
         slots: &'a [Name],
         layout: &'a ArrayLayout,
-        uses_arrays: bool,
+        structs: &'a StructLayout,
+        suppressed: &'a HashSet<String>,
         procs: &'a [RawProc],
         errors: &mut Vec<Diagnostic>,
     ) -> Self {
+        let uses_arrays =
+            !layout.arrays.is_empty() || procs.iter().any(|p| body_has_arrays(&p.body));
         let declared: HashSet<&str> = vars.iter().map(|v| v.text.as_str()).collect();
         let slot_set: HashSet<&str> = slots.iter().map(|s| s.text.as_str()).collect();
         let declared_arrays: HashSet<&str> = layout.arrays.keys().map(String::as_str).collect();
@@ -197,12 +217,14 @@ impl<'a> ProcTable<'a> {
                 ));
             }
         }
-        let graph = CallGraph::analyze(&declared, &declared_arrays, &by_name, procs);
+        let graph = CallGraph::analyze(&declared, &declared_arrays, structs, &by_name, procs);
         ProcTable {
             procs,
             declared,
             slots: slot_set,
             layout,
+            structs,
+            suppressed,
             uses_arrays,
             by_name,
             graph,
@@ -210,27 +232,45 @@ impl<'a> ProcTable<'a> {
     }
 
     fn check_all(&self, errors: &mut Vec<Diagnostic>) {
-        let base_scalars: HashSet<&str> =
-            self.declared.iter().chain(&self.slots).copied().collect();
-        let base_arrays: HashSet<&str> = self.layout.arrays.keys().map(String::as_str).collect();
+        let base_scalars: HashSet<String> = self
+            .declared
+            .iter()
+            .chain(&self.slots)
+            .map(|&s| s.to_string())
+            .collect();
+        let mut base_suppressed = self.suppressed.clone();
+        base_suppressed.extend(self.layout.arrays.keys().cloned());
+        base_suppressed.extend(self.structs.vars.keys().cloned());
         for (i, p) in self.procs.iter().enumerate() {
             self.check_calls(i, &p.body, errors);
             if !p.params.is_empty() {
                 let mut known = base_scalars.clone();
-                let mut known_arrays = base_arrays.clone();
+                let mut sup = base_suppressed.clone();
                 for param in &p.params {
-                    match param.kind {
+                    match &param.kind {
                         ParamKind::Scalar => {
-                            known.insert(param.name.text.as_str());
+                            known.insert(param.name.text.clone());
                         }
                         ParamKind::Array { .. } => {
-                            known_arrays.insert(param.name.text.as_str());
+                            sup.insert(param.name.text.clone());
+                        }
+                        ParamKind::Struct {
+                            type_name,
+                            valid_type,
+                            ..
+                        } => {
+                            sup.insert(param.name.text.clone());
+                            if *valid_type && let Some(def) = self.structs.types.get(type_name) {
+                                for f in &def.fields {
+                                    known.insert(format!("{}.{f}", param.name.text));
+                                }
+                            }
                         }
                     }
                 }
-                check_template_body(&p.body, &known, &known_arrays, errors);
+                check_template_body(&p.body, &known, &sup, errors);
             } else if self.uses_arrays {
-                arrays::check_body_accesses(&p.body, &base_scalars, &base_arrays, errors);
+                arrays::check_body_accesses(&p.body, &base_scalars, &base_suppressed, errors);
             }
         }
     }
@@ -263,7 +303,10 @@ impl<'a> ProcTable<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         for arg in args {
-            if arg.kind == VarKind::Free && !self.slots.contains(arg.name.text.as_str()) {
+            if arg.kind == VarKind::Free
+                && !self.slots.contains(arg.name.text.as_str())
+                && !self.structs.field_slots.contains(&arg.name.text)
+            {
                 errors.push(Diagnostic::new(
                     Code::Undeclared,
                     arg.name.span,
@@ -330,9 +373,9 @@ impl<'a> ProcTable<'a> {
 
     fn check_args(&self, callee_idx: usize, args: &[Arg], errors: &mut Vec<Diagnostic>) {
         let callee = &self.procs[callee_idx];
-        let mut seen = HashSet::new();
+        let mut seen: HashMap<String, &str> = HashMap::new();
         for (k, arg) in args.iter().enumerate() {
-            if !arrays::check_arg_kind(&callee.params[k], arg, &callee.name.text, errors) {
+            if !structs::check_arg_kind(&callee.params[k], arg, &callee.name.text, errors) {
                 continue;
             }
             if matches!(arg.kind, VarKind::Local { index: true })
@@ -347,31 +390,64 @@ impl<'a> ProcTable<'a> {
                     ),
                 ));
             }
-            if !seen.insert(arg.name.text.as_str()) {
-                errors.push(Diagnostic::new(
-                    Code::AliasedArgument,
-                    arg.name.span,
+            let footprint = self.structs.arg_footprint(arg);
+            if let Some(&prev) = footprint.iter().find_map(|key| seen.get(key)) {
+                let msg = if prev == arg.source {
                     format!(
                         "argument `{}` is passed more than once to `{}` (L2 aliasing)",
                         arg.source, callee.name.text
-                    ),
-                ));
-            } else if matches!(arg.kind, VarKind::Global | VarKind::GlobalArray(_))
-                && self.graph.reachable_globals[callee_idx].contains(arg.name.text.as_str())
-            {
-                let what = match arg.kind {
-                    VarKind::GlobalArray(_) => "declared array",
-                    _ => "global variable",
-                };
-                errors.push(Diagnostic::new(
-                    Code::AliasedArgument,
-                    arg.name.span,
+                    )
+                } else {
                     format!(
-                        "argument `{}` aliases {what} `{}` referenced in `{}` (L2 aliasing)",
-                        arg.source, arg.name.text, callee.name.text
-                    ),
-                ));
+                        "argument `{}` aliases earlier argument `{prev}` in call to `{}` (L2 aliasing)",
+                        arg.source, callee.name.text
+                    )
+                };
+                errors.push(Diagnostic::new(Code::AliasedArgument, arg.name.span, msg));
+            } else if let Some(msg) = self.global_alias(callee_idx, arg, &footprint) {
+                errors.push(Diagnostic::new(Code::AliasedArgument, arg.name.span, msg));
+            }
+            for key in footprint {
+                seen.entry(key).or_insert(arg.source.as_str());
             }
         }
+    }
+
+    fn global_alias(&self, callee_idx: usize, arg: &Arg, footprint: &[String]) -> Option<String> {
+        if !matches!(
+            arg.kind,
+            VarKind::Global
+                | VarKind::GlobalArray(_)
+                | VarKind::GlobalStruct(_)
+                | VarKind::GlobalField
+        ) {
+            return None;
+        }
+        let hit = footprint
+            .iter()
+            .find(|key| self.graph.reachable_globals[callee_idx].contains(key.as_str()))?;
+        let callee = &self.procs[callee_idx].name.text;
+        Some(match arg.kind {
+            VarKind::GlobalArray(_) => format!(
+                "argument `{}` aliases declared array `{}` referenced in `{callee}` (L2 aliasing)",
+                arg.source, arg.name.text
+            ),
+            VarKind::Global => format!(
+                "argument `{}` aliases global variable `{}` referenced in `{callee}` (L2 aliasing)",
+                arg.source, arg.name.text
+            ),
+            VarKind::GlobalStruct(_) | VarKind::GlobalField => {
+                let disp = self
+                    .structs
+                    .field_display
+                    .get(hit)
+                    .map_or(hit.as_str(), String::as_str);
+                format!(
+                    "argument `{}` aliases struct field `{disp}` referenced in `{callee}` (L2 aliasing)",
+                    arg.source
+                )
+            }
+            _ => return None,
+        })
     }
 }

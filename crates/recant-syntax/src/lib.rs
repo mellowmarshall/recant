@@ -43,11 +43,15 @@ pub mod parse;
 pub mod pegcheck;
 pub mod print;
 mod read;
+mod read_decl;
+mod read_stmt;
 pub mod render;
+mod resolve;
 pub mod runs;
 mod scoped;
 pub mod span;
 mod specialize;
+mod structs;
 
 pub use parse::parse;
 

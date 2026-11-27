@@ -45,7 +45,7 @@ fn malformed() -> Vec<(String, String)> {
     let deep = format!("x1 += {}1{}", "(".repeat(1200), ")".repeat(1200));
     let many: String = (0..120).map(|_| "x9 += 1; ").collect();
     let wake = "memory/park_wake.rc";
-    let cases: [Case; 38] = [
+    let cases: [Case; 46] = [
         ("character", "sum_loop.rc", &[("x1 += x0", "x1 += x0 @")]),
         (
             "literal",
@@ -174,6 +174,52 @@ fn malformed() -> Vec<(String, String)> {
             "array-aliased-arg",
             "scoped/array_mix_proc.rc",
             &[("call mix(a, b, k);", "call mix(a, a, k);")],
+        ),
+        (
+            "invalid-const-rhs",
+            "scoped/crc32_byte.rc",
+            &[("const LAST_BIT = 7", "const LAST_BIT = missing")],
+        ),
+        (
+            "invalid-const-write",
+            "scoped/crc32_byte.rc",
+            &[("ctx.reg ^= INIT;", "INIT ^= 1;")],
+        ),
+        (
+            "unknown-struct",
+            "scoped/crc32_byte.rc",
+            &[("struct Crc32 ctx", "struct Missing ctx")],
+        ),
+        (
+            "unknown-field",
+            "scoped/crc32_byte.rc",
+            &[("st.count += 1", "st.nope += 1")],
+        ),
+        (
+            "struct-kind-scalar",
+            "scoped/siphash_round.rc",
+            &[("out ^= st.v1 ^ st.v3;", "out ^= st ^ st.v3;")],
+        ),
+        (
+            "struct-kind-field-on-scalar",
+            "scoped/siphash_round.rc",
+            &[("out ^= st.v1 ^ st.v3;", "out ^= k0.v1 ^ st.v3;")],
+        ),
+        (
+            "struct-kind-param-mismatch",
+            "scoped/pid_struct.rc",
+            &[(
+                "call pid_step(g, st, setpoint, y, u, old_p);",
+                "call pid_step(st, g, setpoint, y, u, old_p);",
+            )],
+        ),
+        (
+            "struct-field-alias",
+            "scoped/crc32_byte.rc",
+            &[(
+                "call crc32_byte(ctx, byte);",
+                "call crc32_byte(ctx, ctx.count);",
+            )],
         ),
     ];
     cases

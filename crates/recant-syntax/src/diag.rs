@@ -57,9 +57,19 @@ pub enum Code {
     ArraySize,
     /// Raw `m[e]` in a program that declares an `array`.
     RawMemoryMix,
-    /// An array used as a scalar variable, or a scalar indexed or passed
+    /// An array used as a scalar variable, or a non-array indexed or passed
     /// where an array is expected.
     ArrayKind,
+    /// A non-const name where a compile-time `const` word is required, or a
+    /// `const` written or passed where a mutable variable is expected.
+    InvalidConst,
+    /// A `struct T x` declaration or parameter naming an undefined struct type.
+    UnknownStruct,
+    /// A field access `s.f` where struct `s`'s type has no field `f`.
+    UnknownField,
+    /// A struct used as a scalar variable, a non-struct accessed with `.f`, or
+    /// a struct argument whose kind or struct type mismatches the parameter.
+    StructKind,
     /// A statement reads or writes a parked variable (R-PARK, design
     /// point 5; R-EXCH, R-MXOR, R-BURN).
     ParkedAccess,
@@ -199,7 +209,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         1,
         "duplicate",
-        "a variable, array, or parameter declared twice, or two procedures with one name",
+        "a variable, array, const, struct type, struct field, or parameter declared twice, two procedures with one name, or a name collision between declarations",
         "",
     ),
     row(
@@ -247,7 +257,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         7,
         "shadow",
-        "`local x`, `for x`, or a procedure parameter `x` that has the name of a declared variable or array, a parameter of the procedure, or a local of an enclosing `local` or `for`: each local and parameter must be new in its scope",
+        "`local x`, `for x`, or a procedure parameter `x` that has the name of a declared variable, array, const, struct, a parameter of the procedure, or a local of an enclosing `local` or `for`: each local and parameter must be new in its scope",
         "",
     ),
     row(
@@ -287,7 +297,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         12,
         "aliased-argument",
-        "a `call` or `uncall` passes the same variable or array twice, or passes a declared global variable or array referenced in the callee (L2 strict disjoint aliasing)",
+        "a `call` or `uncall` passes the same variable, array, struct, or overlapping struct/field twice, or passes a declared global variable, array, or struct/field referenced in the callee (L2 strict disjoint aliasing)",
         "L2, R-CHK",
     ),
     row(
@@ -319,7 +329,39 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         16,
         "array-kind",
-        "an array used where a scalar variable is expected, or a scalar variable indexed or passed where an array is expected",
+        "an array used where a scalar variable is expected, or a non-array indexed or passed where an array is expected",
+        "R-BND",
+    ),
+    row(
+        Code::InvalidConst,
+        Kind::WellFormed,
+        17,
+        "invalid-const",
+        "a non-const name where a compile-time `const` word is required (`const`, `array` size, `for` bound, shift amount), or a `const` written or passed where a mutable variable is expected",
+        "R-BND",
+    ),
+    row(
+        Code::UnknownStruct,
+        Kind::WellFormed,
+        18,
+        "unknown-struct",
+        "`struct T x` naming a struct type `T` that is not defined",
+        "R-BND",
+    ),
+    row(
+        Code::UnknownField,
+        Kind::WellFormed,
+        19,
+        "unknown-field",
+        "`s.f` where struct `s`'s type has no field `f`",
+        "R-BND",
+    ),
+    row(
+        Code::StructKind,
+        Kind::WellFormed,
+        20,
+        "struct-kind",
+        "a struct used where a scalar variable is expected, a non-struct accessed with `.f`, or a struct argument whose kind or struct type does not match the parameter",
         "R-BND",
     ),
     row(

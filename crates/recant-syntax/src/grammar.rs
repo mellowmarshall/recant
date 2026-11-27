@@ -12,10 +12,26 @@ pub enum Rule {
     Program,
     /// `declaration`
     Declaration,
+    /// `const declaration`
+    ConstDeclaration,
+    /// `const word`
+    ConstWord,
+    /// `struct definition`
+    StructDefinition,
+    /// `field list`
+    FieldList,
+    /// `struct declaration`
+    StructDeclaration,
     /// `array declaration`
     ArrayDeclaration,
     /// `variable declaration`
     VariableDeclaration,
+    /// `left brace`
+    LeftBrace,
+    /// `right brace`
+    RightBrace,
+    /// `dot`
+    Dot,
     /// `procedure`
     Procedure,
     /// `parameter list`
@@ -32,6 +48,8 @@ pub enum Rule {
     Statement,
     /// `skip statement`
     SkipStatement,
+    /// `place`
+    Place,
     /// `update`
     Update,
     /// `update operator`
@@ -184,11 +202,19 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 86] = [
+    pub const ALL: [Rule; 95] = [
         Rule::Program,
         Rule::Declaration,
+        Rule::ConstDeclaration,
+        Rule::ConstWord,
+        Rule::StructDefinition,
+        Rule::FieldList,
+        Rule::StructDeclaration,
         Rule::ArrayDeclaration,
         Rule::VariableDeclaration,
+        Rule::LeftBrace,
+        Rule::RightBrace,
+        Rule::Dot,
         Rule::Procedure,
         Rule::ParameterList,
         Rule::Parameter,
@@ -197,6 +223,7 @@ impl Rule {
         Rule::Semicolon,
         Rule::Statement,
         Rule::SkipStatement,
+        Rule::Place,
         Rule::Update,
         Rule::UpdateOperator,
         Rule::AddAssign,
@@ -278,8 +305,16 @@ impl Rule {
         match self {
             Rule::Program => "program",
             Rule::Declaration => "declaration",
+            Rule::ConstDeclaration => "const declaration",
+            Rule::ConstWord => "const word",
+            Rule::StructDefinition => "struct definition",
+            Rule::FieldList => "field list",
+            Rule::StructDeclaration => "struct declaration",
             Rule::ArrayDeclaration => "array declaration",
             Rule::VariableDeclaration => "variable declaration",
+            Rule::LeftBrace => "left brace",
+            Rule::RightBrace => "right brace",
+            Rule::Dot => "dot",
             Rule::Procedure => "procedure",
             Rule::ParameterList => "parameter list",
             Rule::Parameter => "parameter",
@@ -288,6 +323,7 @@ impl Rule {
             Rule::Semicolon => "semicolon",
             Rule::Statement => "statement",
             Rule::SkipStatement => "skip statement",
+            Rule::Place => "place",
             Rule::Update => "update",
             Rule::UpdateOperator => "update operator",
             Rule::AddAssign => "add assign",
@@ -370,8 +406,16 @@ impl Rule {
         match self {
             Rule::Program => &BODY_PROGRAM,
             Rule::Declaration => &BODY_DECLARATION,
+            Rule::ConstDeclaration => &BODY_CONST_DECLARATION,
+            Rule::ConstWord => &BODY_CONST_WORD,
+            Rule::StructDefinition => &BODY_STRUCT_DEFINITION,
+            Rule::FieldList => &BODY_FIELD_LIST,
+            Rule::StructDeclaration => &BODY_STRUCT_DECLARATION,
             Rule::ArrayDeclaration => &BODY_ARRAY_DECLARATION,
             Rule::VariableDeclaration => &BODY_VARIABLE_DECLARATION,
+            Rule::LeftBrace => &BODY_LEFT_BRACE,
+            Rule::RightBrace => &BODY_RIGHT_BRACE,
+            Rule::Dot => &BODY_DOT,
             Rule::Procedure => &BODY_PROCEDURE,
             Rule::ParameterList => &BODY_PARAMETER_LIST,
             Rule::Parameter => &BODY_PARAMETER,
@@ -380,6 +424,7 @@ impl Rule {
             Rule::Semicolon => &BODY_SEMICOLON,
             Rule::Statement => &BODY_STATEMENT,
             Rule::SkipStatement => &BODY_SKIP_STATEMENT,
+            Rule::Place => &BODY_PLACE,
             Rule::Update => &BODY_UPDATE,
             Rule::UpdateOperator => &BODY_UPDATE_OPERATOR,
             Rule::AddAssign => &BODY_ADD_ASSIGN,
@@ -460,6 +505,9 @@ impl Rule {
     /// The terminal that is the whole body of the production, if one is.
     pub const fn terminal(self) -> Option<&'static str> {
         match self {
+            Rule::LeftBrace => Some("{"),
+            Rule::RightBrace => Some("}"),
+            Rule::Dot => Some("."),
             Rule::Comma => Some(","),
             Rule::Semicolon => Some(";"),
             Rule::SkipStatement => Some("skip"),
@@ -497,53 +545,62 @@ impl Rule {
 }
 
 static BODY_PROGRAM: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::Declaration)), Node::Ref(Rule::Procedure), Node::Rep(&Node::Ref(Rule::Procedure))]);
-static BODY_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]);
-static BODY_ARRAY_DECLARATION: Node = Node::Seq(&[Node::Term("array"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Number), Node::Ref(Rule::RightBracket)]);
+static BODY_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ConstDeclaration), Node::Ref(Rule::StructDefinition), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]);
+static BODY_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord)]);
+static BODY_CONST_WORD: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::Identifier)]);
+static BODY_STRUCT_DEFINITION: Node = Node::Seq(&[Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Ref(Rule::FieldList), Node::Ref(Rule::RightBrace)]);
+static BODY_FIELD_LIST: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)]))]);
+static BODY_STRUCT_DECLARATION: Node = Node::Seq(&[Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Identifier)]);
+static BODY_ARRAY_DECLARATION: Node = Node::Seq(&[Node::Term("array"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
 static BODY_VARIABLE_DECLARATION: Node = Node::Ref(Rule::Identifier);
+static BODY_LEFT_BRACE: Node = Node::Term("{");
+static BODY_RIGHT_BRACE: Node = Node::Term("}");
+static BODY_DOT: Node = Node::Term(".");
 static BODY_PROCEDURE: Node = Node::Seq(&[Node::Term("procedure"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ParameterList)), Node::Ref(Rule::Statements)]);
 static BODY_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Parameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Parameter)])), Node::Ref(Rule::RightParenthesis)]);
-static BODY_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::Identifier)]);
+static BODY_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::Identifier)]);
 static BODY_COMMA: Node = Node::Term(",");
 static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Ref(Rule::Statement)]))]);
 static BODY_SEMICOLON: Node = Node::Term(";");
 static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement)]);
 static BODY_SKIP_STATEMENT: Node = Node::Term("skip");
-static BODY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
+static BODY_PLACE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]);
+static BODY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
 static BODY_UPDATE_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign), Node::Ref(Rule::RotateLeftAssign), Node::Ref(Rule::RotateRightAssign)]);
 static BODY_ADD_ASSIGN: Node = Node::Term("+=");
 static BODY_SUBTRACT_ASSIGN: Node = Node::Term("-=");
 static BODY_XOR_ASSIGN: Node = Node::Term("^=");
 static BODY_ROTATE_LEFT_ASSIGN: Node = Node::Term("rotl=");
 static BODY_ROTATE_RIGHT_ASSIGN: Node = Node::Term("rotr=");
-static BODY_SWAP: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::SwapOperator), Node::Ref(Rule::Identifier)]);
+static BODY_SWAP: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::SwapOperator), Node::Ref(Rule::Place)]);
 static BODY_SWAP_OPERATOR: Node = Node::Term("<=>");
-static BODY_MEMORY_EXCHANGE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::SwapOperator), Node::Ref(Rule::MemoryWord)]);
-static BODY_MEMORY_XOR: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::XorAssign), Node::Ref(Rule::MemoryWord)]);
+static BODY_MEMORY_EXCHANGE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::SwapOperator), Node::Ref(Rule::MemoryWord)]);
+static BODY_MEMORY_XOR: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::XorAssign), Node::Ref(Rule::MemoryWord)]);
 static BODY_MEMORY_WORD: Node = Node::Seq(&[Node::Ref(Rule::Memory), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
 static BODY_MEMORY: Node = Node::Term("m");
 static BODY_LEFT_BRACKET: Node = Node::Term("[");
 static BODY_RIGHT_BRACKET: Node = Node::Term("]");
-static BODY_ARRAY_EXCHANGE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::SwapOperator), Node::Ref(Rule::ArrayElement)]);
-static BODY_ARRAY_XOR: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::XorAssign), Node::Ref(Rule::ArrayElement)]);
+static BODY_ARRAY_EXCHANGE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::SwapOperator), Node::Ref(Rule::ArrayElement)]);
+static BODY_ARRAY_XOR: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::XorAssign), Node::Ref(Rule::ArrayElement)]);
 static BODY_ARRAY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
 static BODY_ARRAY_ELEMENT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
-static BODY_PARK_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::ParkOperator), Node::Ref(Rule::Identifier)]);
+static BODY_PARK_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::ParkOperator), Node::Ref(Rule::Place)]);
 static BODY_PARK_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Park), Node::Ref(Rule::ParkZero)]);
 static BODY_PARK: Node = Node::Term("park");
 static BODY_PARK_ZERO: Node = Node::Term("parkz");
-static BODY_WAKE_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::WakeOperator), Node::Ref(Rule::Identifier)]);
+static BODY_WAKE_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::WakeOperator), Node::Ref(Rule::Place)]);
 static BODY_WAKE_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Wake), Node::Ref(Rule::WakeZero)]);
 static BODY_WAKE: Node = Node::Term("wake");
 static BODY_WAKE_ZERO: Node = Node::Term("wakez");
-static BODY_BURN_STATEMENT: Node = Node::Seq(&[Node::Term("burn"), Node::Ref(Rule::Identifier)]);
+static BODY_BURN_STATEMENT: Node = Node::Seq(&[Node::Term("burn"), Node::Ref(Rule::Place)]);
 static BODY_IF_STATEMENT: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Term("then"), Node::Ref(Rule::Statements), Node::Term("else"), Node::Ref(Rule::Statements), Node::Term("fi"), Node::Ref(Rule::Expression)]);
 static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
-static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Ref(Rule::RightParenthesis)]);
+static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Place)])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("loop"), Node::Ref(Rule::Statements), Node::Term("until"), Node::Ref(Rule::Expression)]);
 static BODY_LOCAL_STATEMENT: Node = Node::Seq(&[Node::Term("local"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_ASSIGN: Node = Node::Term("=");
-static BODY_FOR_STATEMENT: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Number), Node::Term("to"), Node::Ref(Rule::Number), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("rof")]);
+static BODY_FOR_STATEMENT: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord), Node::Term("to"), Node::Ref(Rule::ConstWord), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("rof")]);
 static BODY_EXPRESSION: Node = Node::Seq(&[Node::Ref(Rule::BitOr), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ComparisonOperator), Node::Ref(Rule::BitOr)]))]);
 static BODY_COMPARISON_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Equal), Node::Ref(Rule::Less)]);
 static BODY_EQUAL: Node = Node::Term("==");
@@ -554,7 +611,7 @@ static BODY_BIT_XOR: Node = Node::Seq(&[Node::Ref(Rule::BitAnd), Node::Rep(&Node
 static BODY_XOR: Node = Node::Term("^");
 static BODY_BIT_AND: Node = Node::Seq(&[Node::Ref(Rule::Shift), Node::Rep(&Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::Shift)]))]);
 static BODY_AND: Node = Node::Term("&");
-static BODY_SHIFT: Node = Node::Seq(&[Node::Ref(Rule::Sum), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ShiftOperator), Node::Ref(Rule::Number)]))]);
+static BODY_SHIFT: Node = Node::Seq(&[Node::Ref(Rule::Sum), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ShiftOperator), Node::Ref(Rule::ConstWord)]))]);
 static BODY_SHIFT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::ShiftLeft), Node::Ref(Rule::ShiftRight)]);
 static BODY_SHIFT_LEFT: Node = Node::Term("<<");
 static BODY_SHIFT_RIGHT: Node = Node::Term(">>");
@@ -568,7 +625,7 @@ static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator
 static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement)]);
 static BODY_NOT: Node = Node::Term("!");
 static BODY_COMPLEMENT: Node = Node::Term("~");
-static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::Identifier), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
+static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
 static BODY_LEFT_PARENTHESIS: Node = Node::Term("(");
 static BODY_RIGHT_PARENTHESIS: Node = Node::Term(")");
 static BODY_LAYOUT: Node = Node::Rep(&Node::Alt(&[Node::Ref(Rule::WhiteSpace), Node::Ref(Rule::Comment)]));
@@ -584,11 +641,13 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 49] = [
+pub static TERMINALS: [&str; 54] = [
     "procedure",
     "delocal",
+    "struct",
     "uncall",
     "array",
+    "const",
     "local",
     "parkz",
     "rotl=",
@@ -625,6 +684,7 @@ pub static TERMINALS: [&str; 49] = [
     "+",
     ",",
     "-",
+    ".",
     ";",
     "<",
     "=",
@@ -632,7 +692,9 @@ pub static TERMINALS: [&str; 49] = [
     "]",
     "^",
     "m",
+    "{",
     "|",
+    "}",
     "~",
 ];
 
@@ -665,6 +727,9 @@ pub const MINUS: &str = "-";
 
 /// The terminal `-=`.
 pub const SUBTRACT_ASSIGN: &str = "-=";
+
+/// The terminal `.`.
+pub const DOT: &str = ".";
 
 /// The terminal `;`.
 pub const SEMICOLON: &str = ";";
@@ -707,6 +772,9 @@ pub const KW_BURN: &str = "burn";
 
 /// The terminal `call`.
 pub const KW_CALL: &str = "call";
+
+/// The terminal `const`.
+pub const KW_CONST: &str = "const";
 
 /// The terminal `delocal`.
 pub const KW_DELOCAL: &str = "delocal";
@@ -759,6 +827,9 @@ pub const ROTATE_RIGHT_ASSIGN: &str = "rotr=";
 /// The terminal `skip`.
 pub const SKIP_STATEMENT: &str = "skip";
 
+/// The terminal `struct`.
+pub const KW_STRUCT: &str = "struct";
+
 /// The terminal `then`.
 pub const KW_THEN: &str = "then";
 
@@ -777,8 +848,14 @@ pub const WAKE: &str = "wake";
 /// The terminal `wakez`.
 pub const WAKE_ZERO: &str = "wakez";
 
+/// The terminal `{`.
+pub const LEFT_BRACE: &str = "{";
+
 /// The terminal `|`.
 pub const OR: &str = "|";
+
+/// The terminal `}`.
+pub const RIGHT_BRACE: &str = "}";
 
 /// The terminal `~`.
 pub const COMPLEMENT: &str = "~";

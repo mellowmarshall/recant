@@ -381,12 +381,18 @@ fn analyze(
             }
         }
     }
-    // Fold only loops that actually index a `getelementptr` by a control value.
+    // Fold only loops that index a `getelementptr` by a control value or step a `phi ptr`.
     let indexes_mem = in_loop.iter().any(|&b| {
         bs[b].body.iter().any(|l| {
             l.ins
                 .split_once(" = getelementptr ")
-                .is_some_and(|(_, rhs)| locals(rhs).iter().any(|(_, _, v)| ctl.contains(v)))
+                .is_some_and(|(_, rhs)| {
+                    let ops = locals(rhs);
+                    ops.iter().any(|(_, _, v)| ctl.contains(v))
+                        || header_phis.iter().any(|(_, p, ty, _, _)| {
+                            ty == "ptr" && ops.iter().any(|(_, _, v)| v == p)
+                        })
+                })
         })
     });
     if !indexes_mem {

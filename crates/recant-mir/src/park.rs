@@ -117,12 +117,31 @@ pub struct Sums {
 
 impl Sums {
     /// The summary of `proc` run in direction `dir`.
-    fn of(&self, dir: Dir, proc: usize) -> &Summary {
+    pub fn of(&self, dir: Dir, proc: usize) -> &Summary {
         match dir {
             Dir::Forward => &self.call[proc],
             Dir::Backward => &self.uncall[proc],
         }
     }
+}
+
+/// Per-instruction park flags of one block in store order: entry at index 0
+/// and post-instruction flags for `body[k]` at index `k + 1`.
+pub type BlockFlags = Vec<Vec<Flag>>;
+
+/// Forward park-flag trace of a checked module's `main`, produced by
+/// [`trace_main`].
+///
+/// `blocks[b]` is `Some(states)` when block `b` of `main` is reachable from
+/// `begin`, with `states.len() == main.blocks[b].body.len() + 1`: `states[0]`
+/// is the store's park flags on block entry and `states[k + 1]` is the store's
+/// park flags immediately after `main.blocks[b].body[k]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trace {
+    /// Settled `call`/`uncall` summaries of the procedure table.
+    pub sums: Sums,
+    /// Per-block park-flag states of `main` in store order (`None` when unreachable).
+    pub blocks: Vec<Option<BlockFlags>>,
 }
 
 /// One violation: its code, where it is and what it says.
@@ -236,14 +255,7 @@ fn backward(c: &Checked, sums: &Sums) -> Vec<Fault> {
         .collect()
 }
 
-/// Check `c`: every procedure walked forward with the settled summaries,
-/// then `main` from every variable live. When those find no fault, the
-/// backward walks ([`mirror`]) too: most of their faults mirror a forward
-/// one, but not all (procedures that uncall each other: one's forward
-/// walk uses the other's `uncall` summary, whose walk is backward). The
-/// faults are in the order the walks find them: the table's procedures,
-/// then `main`.
-pub fn check(c: &Checked) -> Result<(), Vec<Fault>> {
+fn check_with(c: &Checked, record_trace: bool) -> Result<Option<Trace>, Vec<Fault>> {
     let m = c.module();
     let (sums, moved) = summaries(c);
     let mut faults = Vec::new();
@@ -261,7 +273,14 @@ pub fn check(c: &Checked) -> Result<(), Vec<Fault>> {
             });
         }
     }
-    faults.extend(walk::proc(c, None, Dir::Forward, &sums).0);
+    let blocks = if record_trace {
+        let (main_faults, blocks) = walk::main_forward(c, &sums);
+        faults.extend(main_faults);
+        Some(blocks)
+    } else {
+        faults.extend(walk::proc(c, None, Dir::Forward, &sums).0);
+        None
+    };
     if faults.is_empty() {
         faults = backward(c, &sums);
         for f in &mut faults {
@@ -276,9 +295,27 @@ pub fn check(c: &Checked) -> Result<(), Vec<Fault>> {
         }
     }
     match faults.is_empty() {
-        true => Ok(()),
+        true => Ok(blocks.map(|blocks| Trace { sums, blocks })),
         false => Err(faults),
     }
+}
+
+/// Check `c`: every procedure walked forward with the settled summaries,
+/// then `main` from every variable live. When those find no fault, the
+/// backward walks ([`mirror`]) too: most of their faults mirror a forward
+/// one, but not all (procedures that uncall each other: one's forward
+/// walk uses the other's `uncall` summary, whose walk is backward). The
+/// faults are in the order the walks find them: the table's procedures,
+/// then `main`.
+pub fn check(c: &Checked) -> Result<(), Vec<Fault>> {
+    check_with(c, false).map(|_| ())
+}
+
+/// Check `c` (with the same rules and faults as [`check`]) and return the
+/// settled procedure summaries and forward per-instruction park flags of
+/// `main` ([`Trace`]).
+pub fn trace_main(c: &Checked) -> Result<Trace, Vec<Fault>> {
+    check_with(c, true).map(|t| t.expect("trace recorded"))
 }
 
 /// [`check`] on a lowered program: the diagnostics, in source order.

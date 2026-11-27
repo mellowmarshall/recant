@@ -362,3 +362,66 @@ fn a_called_mutual_uncall_is_refused_and_stops_parked() {
         assert_eq!(run(&c, dir, 8, 0, &[0, 0]), Err(Stop::Parked), "{dir:?}");
     }
 }
+
+/// `park::trace_main` agrees with `park::check` and records exact per-instruction
+/// park flags across direct `park`/`wake`, `if` branches, and `call`/`uncall`.
+#[test]
+fn trace_main_records_flags_across_calls_and_branches() {
+    let src = "\
+cond a b
+procedure p
+  park b
+procedure main
+  call p;
+  if cond then
+    a += 1
+  else
+    a += 2
+  fi cond;
+  uncall p
+";
+    let p = recant_syntax::parse(src).expect("parses");
+    let (m, _) = lower_mapped(&p).expect("lowers");
+    let c = wf::check(&m).expect("checked");
+    let trace = park::trace_main(&c).expect("trace");
+    assert_eq!(trace.blocks.len(), m.main.blocks.len());
+    assert_eq!(
+        trace.sums.of(Dir::Forward, 0).gives[2],
+        park::Gives::Is(Some(false))
+    );
+    assert_eq!(
+        trace.sums.of(Dir::Backward, 0).gives[2],
+        park::Gives::Is(None)
+    );
+    for (b, states) in m.main.blocks.iter().zip(&trace.blocks) {
+        let states = states.as_ref().expect("all structured blocks reachable");
+        assert_eq!(states.len(), b.body.len() + 1);
+    }
+    // Entry block starts all live; after `call p`, slot 2 (`b`) is parked.
+    let begin_states = trace.blocks[0].as_ref().expect("entry");
+    assert_eq!(begin_states[0], vec![None, None, None]);
+    assert_eq!(begin_states.last(), Some(&vec![None, None, Some(false)]));
+    // Both `if` arm bodies see `b` parked at entry; exit block wakes `b` via `uncall p`.
+    let arm_count = trace
+        .blocks
+        .iter()
+        .flatten()
+        .filter(|st| {
+            st[0] == vec![None, None, Some(false)]
+                && st.last() == Some(&vec![None, None, Some(false)])
+        })
+        .count();
+    assert!(
+        arm_count >= 2,
+        "expected both arms with b parked: {trace:?}"
+    );
+    let end_states = trace.blocks.last().and_then(|s| s.as_ref()).expect("end");
+    assert_eq!(end_states.last(), Some(&vec![None, None, None]));
+
+    // Rejected module returns the exact same faults as `park::check`.
+    let bad_src = include_str!("../../../../spec/lang/examples/memory/park_stops.rc");
+    let bp = recant_syntax::parse(bad_src).expect("parses");
+    let (bm, _) = lower_mapped(&bp).expect("lowers");
+    let bc = wf::check(&bm).expect("checked");
+    assert_eq!(park::trace_main(&bc), Err(park::check(&bc).unwrap_err()));
+}

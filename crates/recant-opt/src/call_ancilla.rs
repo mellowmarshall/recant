@@ -100,7 +100,7 @@ fn mark_expr(e: &Expr, slot: &HashMap<Value, usize>, out: &mut [bool]) -> bool {
     ok
 }
 
-fn in_place(vals: &[Value], slot: &HashMap<Value, usize>, n_vars: usize) -> bool {
+pub(crate) fn in_place(vals: &[Value], slot: &HashMap<Value, usize>, n_vars: usize) -> bool {
     vals.len() == n_vars
         && vals
             .iter()

@@ -12,24 +12,20 @@ mod pebble_fixtures;
 
 use crate::support::z3;
 use pebble_fixtures::{
-    DOT_PRODUCT, DOT_PRODUCT_ZERO, NESTED_LOCALS, NESTED_LOCALS_ZERO, STEP_ZERO, TWO_ZERO, step,
-    two,
+    ARX_HASH, DOT_PRODUCT, DOT_PRODUCT_ZERO, MULTI_CALL_PARK, MULTI_CALL_PARK_ZERO, NESTED_LOCALS,
+    NESTED_LOCALS_ZERO, STEP_ZERO, TWO_ZERO, lowered, step, two,
 };
 use recant_lift_kernels::crc32::POLY;
-use recant_mir::interp::run;
+use recant_mir::interp::{State, Stop, run, run_state};
 use recant_mir::ir::{Dir, Expr, Instr, Module};
-use recant_mir::lower::lower;
-use recant_mir::wf;
-use recant_opt::pebble::{PebbleCost, pebble};
-use recant_smt::cert::{self, Claim, Outcome};
+use recant_mir::{park, wf};
+use recant_opt::park_opt::ParkPrice;
+use recant_opt::pebble::{PebbleCost, PebblePark, pebble, pebble_with_park};
+use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::model::Val;
 use recant_smt::pebble::forward_equiv;
 use recant_smt::rmir::EncodeError;
 use std::sync::Arc;
-
-fn lowered(src: &str) -> Module {
-    lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
-}
 
 fn balanced_parens(s: &str) -> bool {
     let mut depth = 0i64;
@@ -328,4 +324,207 @@ fn mutated_and_unsound_pebblings_are_refuted_by_z3_with_counterexamples() {
         run(&ob, Dir::Forward, 4, 4, &st3),
         "interpreter confirms missing-contract counterexample {st3:?}"
     );
+}
+
+type ParkedCase = (
+    &'static str,
+    Module,
+    &'static [u32],
+    PebbleCost,
+    ParkPrice,
+    bool,
+    bool,
+);
+
+fn parked_cases() -> [ParkedCase; 5] {
+    let step_src = step(POLY);
+    let two_src = two(POLY, POLY);
+    [
+        (
+            "crc-step-park",
+            recant_mir::parse::parse(&step_src).expect("step"),
+            &STEP_ZERO,
+            PebbleCost { op: 64, bit: 1 },
+            ParkPrice::default(),
+            true,
+            true,
+        ),
+        (
+            "two-crc-park",
+            recant_mir::parse::parse(&two_src).expect("two"),
+            &TWO_ZERO,
+            PebbleCost { op: 64, bit: 1 },
+            ParkPrice::uniform(1, 2),
+            true,
+            true,
+        ),
+        (
+            "dot-product-park",
+            lowered(DOT_PRODUCT),
+            &DOT_PRODUCT_ZERO,
+            PebbleCost::burn_ratio(2),
+            ParkPrice::uniform(1, 2),
+            true,
+            false,
+        ),
+        (
+            "nested-locals-park",
+            lowered(NESTED_LOCALS),
+            &NESTED_LOCALS_ZERO,
+            PebbleCost::burn_ratio(4),
+            ParkPrice::default(),
+            true,
+            false,
+        ),
+        (
+            "multi-call-park",
+            lowered(MULTI_CALL_PARK),
+            &MULTI_CALL_PARK_ZERO,
+            PebbleCost::burn_ratio(4),
+            ParkPrice::default(),
+            true,
+            true,
+        ),
+    ]
+}
+
+fn with_main(src: &str, main_body: &str) -> Module {
+    let prefix = src.split("procedure main").next().expect("procedure main");
+    lowered(&format!("{prefix}procedure main\n{main_body}"))
+}
+
+fn checked_parked_cert(case: ParkedCase) -> (&'static str, PebblePark, Certificate) {
+    let (name, orig, zero, price, park_price, want_peak, want_zero) = case;
+    let (peb, r) = pebble_with_park(&orig, zero, &price, &park_price);
+    assert!(r.burns > 0, "{name}: {r:?}");
+    assert_eq!(r.peak_parks > 0, want_peak, "{name}: {r:?}");
+    assert_eq!(r.zero_parks > 0, want_zero, "{name}: {r:?}");
+    assert!(
+        r.cost < r.cost_without_park && r.cost <= r.all_recant.min(r.all_burn),
+        "{name}: {r:?}"
+    );
+    let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&peb).expect("wf"));
+    park::check(&cb).expect("park::check");
+    let cert = forward_equiv(&ca, &cb, zero, name).expect("cert");
+    (name, r, cert)
+}
+
+#[test]
+fn pebble_with_park_certificates_generate_balanced_qf_bv_queries() {
+    for case in parked_cases() {
+        let (name, _, cert) = checked_parked_cert(case);
+        assert_eq!(cert.claim, Claim::Pebble, "{name}");
+        assert!(cert.query.starts_with("(set-logic QF_BV)\n"), "{name}");
+        assert!(!cert.query.contains("QF_ABV"), "{name}");
+        assert_eq!(cert.query.matches("(check-sat)\n").count(), 2, "{name}");
+        assert!(balanced_parens(&cert.query), "{name}: unbalanced parens");
+    }
+    // `arx_hash.rc` parks `out` across `call mix` and burns `uncall mix`, and
+    // `forward_equiv` cleanly refuses its `for` loop inside `mix`.
+    let arx_orig = lowered(ARX_HASH);
+    let (arx_peb, ar) = pebble_with_park(
+        &arx_orig,
+        &[u32::MAX; 4],
+        &PebbleCost::burn_ratio(10),
+        &ParkPrice::default(),
+    );
+    assert_eq!((ar.burns, ar.zero_parks), (2, 1), "{ar:?}");
+    let (aa, ab) = (wf::check(&arx_orig).unwrap(), wf::check(&arx_peb).unwrap());
+    park::check(&ab).expect("park::check");
+    assert!(matches!(
+        forward_equiv(&aa, &ab, &[u32::MAX; 4], "arx-hash-park"),
+        Err(EncodeError::Loop { ref proc }) if proc == "mix"
+    ));
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn pebbled_and_parked_kernels_prove_forward_equiv_in_z3() {
+    let solver = z3();
+    for case in parked_cases() {
+        let (name, r, cert) = checked_parked_cert(case);
+        let v = cert::prove(&solver, &cert).expect("decided");
+        assert_eq!(v.outcome, Outcome::Proved, "{name}: {v:?}");
+        println!(
+            "pebble+park Z3 PROVED {name}: burns={} peak={} parkz={} cost={} (no_park={}, all_recant={}, all_burn={})",
+            r.burns,
+            r.peak_parks,
+            r.zero_parks,
+            r.cost,
+            r.cost_without_park,
+            r.all_recant,
+            r.all_burn
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn unsound_park_emissions_are_refuted_by_z3_with_counterexamples() {
+    let solver = z3();
+
+    // 1. Unsound `parkz z` on live unconstrained `z` in `nested_locals` -> SNull divergence.
+    let nested_orig = lowered(NESTED_LOCALS);
+    let nested_bad_parkz = with_main(
+        NESTED_LOCALS,
+        "  parkz z; call sq; wakez z; z ^= acc; burn acc",
+    );
+    let (na, nb) = (
+        wf::check(&nested_orig).unwrap(),
+        wf::check(&nested_bad_parkz).unwrap(),
+    );
+    let cert1 = forward_equiv(&na, &nb, &NESTED_LOCALS_ZERO, "unsound-parkz-snull").expect("cert");
+    let v1 = cert::prove(&solver, &cert1).expect("decided");
+    let Outcome::Refuted(cex1) = v1.outcome else {
+        panic!("expected Refuted for unsound parkz, got {:?}", v1.outcome);
+    };
+    let st1 = cex_words(&cex1, nested_orig.vars.len());
+    assert_ne!(st1[3], 0, "counterexample must have non-zero z: {st1:?}");
+    assert_eq!(run(&nb, Dir::Forward, 4, 4, &st1), Err(Stop::Null));
+    assert_ne!(run(&na, Dir::Forward, 4, 4, &st1), Err(Stop::Null));
+
+    // 2. Unsound `park x0` across `call dot` (which reads `x0`) -> SParked divergence.
+    let dot_orig = lowered(DOT_PRODUCT);
+    let dot_bad_park = with_main(
+        DOT_PRODUCT,
+        "  park x0; call dot; wake x0; x7 ^= x6; burn x6",
+    );
+    let (da, db) = (
+        wf::check(&dot_orig).unwrap(),
+        wf::check(&dot_bad_park).unwrap(),
+    );
+    let cert2 =
+        forward_equiv(&da, &db, &DOT_PRODUCT_ZERO, "unsound-park-callee-read").expect("cert");
+    let v2 = cert::prove(&solver, &cert2).expect("decided");
+    let Outcome::Refuted(cex2) = v2.outcome else {
+        panic!(
+            "expected Refuted for parked callee read, got {:?}",
+            v2.outcome
+        );
+    };
+    let st2 = cex_words(&cex2, dot_orig.vars.len());
+    assert!(run(&da, Dir::Forward, 4, 4, &st2).is_ok());
+    assert_eq!(run(&db, Dir::Forward, 4, 4, &st2), Err(Stop::Parked));
+
+    // 3. Missing `wake x7` before `end`: words match, final 2-bit park flag diverges.
+    let dot_unwoken = with_main(
+        DOT_PRODUCT,
+        "  park x7; call dot; wake x7; x7 ^= x6; burn x6; park x7",
+    );
+    let dc = wf::check(&dot_unwoken).unwrap();
+    let cert3 = forward_equiv(&da, &dc, &DOT_PRODUCT_ZERO, "missing-wake-end").expect("cert");
+    let v3 = cert::prove(&solver, &cert3).expect("decided");
+    let Outcome::Refuted(cex3) = v3.outcome else {
+        panic!("expected Refuted for missing wake, got {:?}", v3.outcome);
+    };
+    let st3 = cex_words(&cex3, dot_orig.vars.len());
+    let s0 = State::flat(dot_orig.vars.len(), &st3).expect("state");
+    let end_a = run_state(&da, Dir::Forward, 4, 4, s0.clone()).expect("orig ok");
+    let end_c = run_state(&dc, Dir::Forward, 4, 4, s0).expect("unwoken ok");
+    assert_eq!(
+        end_a.words(),
+        end_c.words(),
+        "words match while flags differ"
+    );
+    assert_ne!(end_a.parks(), end_c.parks(), "park flags must diverge");
 }

@@ -96,3 +96,41 @@ pub const NESTED_LOCALS: &str =
 /// Entry contract for [`NESTED_LOCALS`]: clean ancilla `acc` (slot 2) is 0;
 /// `t` (4) and `u` (5) are zero-bracketed inside `sq`.
 pub const NESTED_LOCALS_ZERO: [u32; 6] = [0, 0, u32::MAX, 0, 0, 0];
+
+/// `spec/lang/examples/scoped/arx_hash.rc` source.
+pub const ARX_HASH: &str = include_str!("../../../../spec/lang/examples/scoped/arx_hash.rc");
+
+/// Loop-free multi-call kernel exercising simultaneous `burn` on `call`/`uncall`
+/// pairs, peak `park`/`wake` on live idle inputs (`x`, `tag`), and NullZero
+/// `parkz`/`wakez` on clean contract ancillas (`scratch`, `out`) across calls.
+pub const MULTI_CALL_PARK: &str = "\
+x tag acc scratch out
+procedure heavy_a
+  acc += x * x;
+  acc += x * 3;
+  acc += x ^ 85;
+  acc += x + 7;
+  acc += x + 11;
+  acc += x + 13
+procedure heavy_b
+  scratch += acc + 1;
+  scratch += acc * 2;
+  scratch += acc + 3;
+  scratch += acc + 5;
+  scratch += acc + 7
+procedure main
+  call heavy_a;
+  call heavy_b;
+  out ^= scratch + tag;
+  uncall heavy_b;
+  uncall heavy_a
+";
+
+/// Entry contract for [`MULTI_CALL_PARK`]: `x` and `tag` unconstrained live;
+/// `acc`, `scratch`, and `out` clean 0.
+pub const MULTI_CALL_PARK_ZERO: [u32; 5] = [0, 0, u32::MAX, u32::MAX, u32::MAX];
+
+/// Parse and lower a Recant source program to R-MIR.
+pub fn lowered(src: &str) -> recant_mir::ir::Module {
+    recant_mir::lower::lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
+}

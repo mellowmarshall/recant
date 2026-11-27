@@ -1,7 +1,8 @@
-//! Pass 2, slices 1 and 2 (issue #26): priced hybrid pebbling of `main`'s
-//! clean ancillas, `recant` (keep the reversible uncompute) or `burn` (erase
-//! the word instead), per ancilla or `call`/`uncall` pair, at the lower price.
-//! Opt-in: not part of `crate::pipeline` (`recant ... --opt` never burns).
+//! Pass 2, slices 1–3 (issue #26): priced hybrid pebbling of `main`'s
+//! clean ancillas (`recant` vs. `burn` per ancilla or `call`/`uncall` pair)
+//! combined with break-even idle-register parking (`park`/`wake` and
+//! `parkz`/`wakez` via `crate::park_opt`). Opt-in: not part of
+//! `crate::pipeline` (`recant ... --opt` never burns).
 //!
 //! **Update regions (slice 1).** `crate::ancilla`'s update chains: a variable
 //! that goes from a word known to be 0 back to that word through updates. The
@@ -44,12 +45,15 @@
 //! formed, or that the park-flag check refuses, is not taken: the module
 //! is given back as it is.
 
+pub(crate) mod rewrite;
+
 use crate::ancilla::{self, Ancilla, CallAncilla};
+use crate::park_opt::{self, ParkPrice};
 use recant_mir::cost::{Events, WORD_BITS};
 use recant_mir::invert::Oriented;
-use recant_mir::ir::{Block, Dir, Expr, FlagOp, Instr, Link, Module, Proc, Value};
+use recant_mir::ir::{Dir, Instr, Link, Module, Proc};
 use recant_mir::{park, wf};
-use std::collections::HashMap;
+use rewrite::rewrite_block;
 use std::sync::Arc;
 
 /// The most regions of a block whose every subset is priced.
@@ -138,7 +142,7 @@ fn static_events(p: &Proc) -> Events {
 
 /// Worst-case events of each table procedure, falling back to static own
 /// events if a procedure has no proven bound or the module is ill formed.
-fn callee_events(m: &Module) -> Vec<Events> {
+pub(crate) fn callee_events(m: &Module) -> Vec<Events> {
     if wf::check(m).is_ok() {
         let costs = recant_mir::cost::infer(m);
         m.procs
@@ -184,7 +188,7 @@ pub struct Pebbled {
 }
 
 /// Either a clean-ancilla update chain or a clean-ancilla `call`/`uncall` pair.
-enum Candidate {
+pub(super) enum Candidate {
     Update(Ancilla),
     Call(CallAncilla),
 }
@@ -201,12 +205,14 @@ struct Cut {
 }
 
 /// The tails and uncalls of the regions `pick` burns, at their fixed point.
+/// `step_hold` adds a per-step idle-register cycle penalty (0 for `pebble`).
 fn cut(
     rs: &[Candidate],
     pick: &[bool],
     body: &[Instr],
     price: &PebbleCost,
     callees: &[Events],
+    step_hold: u64,
 ) -> Cut {
     let mut gone = vec![false; body.len()];
     let mut cuts: Vec<Option<usize>> = vec![None; rs.len()];
@@ -236,14 +242,20 @@ fn cut(
             break;
         }
     }
-    let freed: i128 = (0..body.len())
-        .filter(|&p| gone[p])
-        .map(|p| i128::from(price.instr_in(&body[p], callees)))
-        .sum();
+    let freed: i128 = (0..body.len()).filter(|&p| gone[p]).fold(0i128, |acc, p| {
+        let op_cost = i128::from(price.instr_in(&body[p], callees));
+        let hold = i128::from(park_opt::instr_work_steps(&body[p], callees))
+            .saturating_mul(i128::from(step_hold));
+        acc.saturating_add(op_cost.saturating_add(hold))
+    });
+    let burn_each = i128::from(price.burn()).saturating_add(i128::from(step_hold));
+    let burn_total = i128::try_from(burns)
+        .unwrap_or(i128::MAX)
+        .saturating_mul(burn_each);
     Cut {
         cuts,
         burns,
-        delta: (burns as i128) * i128::from(price.burn()) - freed,
+        delta: burn_total.saturating_sub(freed),
     }
 }
 
@@ -258,9 +270,15 @@ fn better(a: Cut, b: Cut) -> Cut {
 }
 
 /// The cheapest cut of one block's regions (module doc).
-fn choose(rs: &[Candidate], body: &[Instr], price: &PebbleCost, callees: &[Events]) -> Cut {
+fn choose(
+    rs: &[Candidate],
+    body: &[Instr],
+    price: &PebbleCost,
+    callees: &[Events],
+    step_hold: u64,
+) -> Cut {
     let n = rs.len();
-    let of = |pick: &[bool]| cut(rs, pick, body, price, callees);
+    let of = |pick: &[bool]| cut(rs, pick, body, price, callees, step_hold);
     let mut best = better(of(&vec![false; n]), of(&vec![true; n]));
     if n <= EXHAUSTIVE {
         for mask in 1u32..(1 << n) {
@@ -289,120 +307,6 @@ fn choose(rs: &[Candidate], body: &[Instr], price: &PebbleCost, callees: &[Event
     better(best, here)
 }
 
-fn resolve(mut v: Value, map: &HashMap<Value, Value>) -> Value {
-    while let Some(&next) = map.get(&v) {
-        v = next;
-    }
-    v
-}
-
-fn subst_expr(e: &mut Expr, map: &HashMap<Value, Value>) {
-    match e {
-        Expr::Lit(_) => {}
-        Expr::Val(v) => *v = resolve(*v, map),
-        Expr::Bin(_, a, b) => {
-            subst_expr(a, map);
-            subst_expr(b, map);
-        }
-        Expr::Not(a) | Expr::Shift(_, a, _) => subst_expr(a, map),
-    }
-}
-
-fn subst_instr(i: &mut Instr, map: &HashMap<Value, Value>) {
-    match i {
-        Instr::Update { src, e, .. } => {
-            *src = resolve(*src, map);
-            subst_expr(e, map);
-        }
-        Instr::Swap { src, .. } => {
-            src.0 = resolve(src.0, map);
-            src.1 = resolve(src.1, map);
-        }
-        Instr::Call { args, .. } => {
-            for v in args {
-                *v = resolve(*v, map);
-            }
-        }
-        Instr::Mem { src, addr, .. } => {
-            *src = resolve(*src, map);
-            subst_expr(addr, map);
-        }
-        Instr::Flag { src, .. } => {
-            *src = resolve(*src, map);
-        }
-    }
-}
-
-fn subst_link(l: &mut Link, map: &HashMap<Value, Value>) {
-    match l {
-        Link::Ends(vs) | Link::Jump(_, vs) => {
-            for v in vs {
-                *v = resolve(*v, map);
-            }
-        }
-        Link::Fork(f) => {
-            subst_expr(&mut f.cond, map);
-            for v in &mut f.values {
-                *v = resolve(*v, map);
-            }
-        }
-    }
-}
-
-/// `block`'s body and tail with each burned region's tail or `uncall` replaced
-/// by explicit burns, substituting unmodified call results straight through.
-fn rewrite_block(rs: &[Candidate], cuts: &[Option<usize>], block: &Block) -> (Vec<Instr>, Link) {
-    let body = &block.body;
-    let mut drop = vec![false; body.len()];
-    let mut replace: Vec<Vec<Instr>> = vec![Vec::new(); body.len()];
-    let mut subst: HashMap<Value, Value> = HashMap::new();
-    for (c, j) in rs.iter().zip(cuts) {
-        let Some(j) = *j else { continue };
-        match c {
-            Candidate::Update(a) => {
-                a.chain[j..].iter().for_each(|&p| drop[p] = true);
-                replace[a.chain[j]].push(Instr::Flag {
-                    op: FlagOp::Burn,
-                    dst: a.vals[a.len()],
-                    src: a.vals[j],
-                });
-            }
-            Candidate::Call(pair) => {
-                drop[pair.uncall] = true;
-                if let Instr::Call { args, results, .. } = &body[pair.uncall] {
-                    for s in 0..args.len() {
-                        if pair.slots.contains(&s) {
-                            replace[pair.uncall].push(Instr::Flag {
-                                op: FlagOp::Burn,
-                                dst: results[s],
-                                src: args[s],
-                            });
-                        } else {
-                            subst.insert(results[s], args[s]);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut out = Vec::with_capacity(body.len());
-    for pos in 0..body.len() {
-        if !replace[pos].is_empty() {
-            out.extend(replace[pos].iter().cloned());
-        } else if !drop[pos] {
-            out.push(body[pos].clone());
-        }
-    }
-    let mut tail = block.tail.clone();
-    if !subst.is_empty() {
-        for i in &mut out {
-            subst_instr(i, &subst);
-        }
-        subst_link(&mut tail, &subst);
-    }
-    (out, tail)
-}
-
 /// `m` with every region of `main` burned (`all`) or as [`choose`] picks,
 /// the regions found and the burns written.
 fn pebbled(
@@ -411,6 +315,7 @@ fn pebbled(
     price: &PebbleCost,
     callees: &[Events],
     all: bool,
+    step_hold: u64,
 ) -> (Module, usize, usize) {
     let sums = ancilla::summarize(m);
     let mut out = m.clone();
@@ -428,8 +333,8 @@ fn pebbled(
         }
         found += rs.len();
         let c = match all {
-            true => cut(&rs, &vec![true; rs.len()], &b.body, price, callees),
-            false => choose(&rs, &b.body, price, callees),
+            true => cut(&rs, &vec![true; rs.len()], &b.body, price, callees, 0),
+            false => choose(&rs, &b.body, price, callees, step_hold),
         };
         if c.burns > 0 {
             burns += c.burns;
@@ -466,12 +371,12 @@ pub fn pebble(m: &Module, zero: &[u32], price: &PebbleCost) -> (Module, Pebbled)
         };
         return (m.clone(), report);
     }
-    let (burned, regions, _) = pebbled(m, zero, price, &callees, true);
+    let (burned, regions, _) = pebbled(m, zero, price, &callees, true, 0);
     let all_burn = match clean(&burned) {
         true => price.main_total(&burned, &callees),
         false => all_recant,
     };
-    let (out, _, burns) = pebbled(m, zero, price, &callees, false);
+    let (out, _, burns) = pebbled(m, zero, price, &callees, false, 0);
     let cost = price.main_total(&out, &callees);
     let orig_data = main_data(m, &callees);
     let keep = |out: Module, cost: u64, burns: usize| {
@@ -491,4 +396,132 @@ pub fn pebble(m: &Module, zero: &[u32], price: &PebbleCost) -> (Module, Pebbled)
         return keep(m.clone(), all_recant, 0);
     }
     keep(out, cost, burns)
+}
+
+/// What Pass 2 (`burn` + break-even `park`/`wake` & `parkz`/`wakez`) did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PebblePark {
+    /// Combined `PebbleCost + ParkPrice` of `m` (all-recant, no added parks).
+    pub all_recant: u64,
+    /// Combined `PebbleCost + ParkPrice` with every region burned (no added parks).
+    pub all_burn: u64,
+    /// Combined cost of the chosen burn schedule before `park_opt`.
+    pub cost_without_park: u64,
+    /// Combined cost of the final module after `park_opt`.
+    pub cost: u64,
+    /// Clean-ancilla regions (update chains and call pairs) found.
+    pub regions: usize,
+    /// `burn` instructions written.
+    pub burns: usize,
+    /// `data` operations removed (tails and uncalled callees).
+    pub removed: usize,
+    /// Maximal idle spans analyzed on the winning burn schedule.
+    pub spans_found: usize,
+    /// Peak `park`/`wake` pairs emitted.
+    pub peak_parks: usize,
+    /// NullZero `parkz`/`wakez` pairs emitted.
+    pub zero_parks: usize,
+}
+
+/// Pass 2 combining priced `recant`-vs-`burn` pebbling with break-even
+/// idle-register parking (`crate::park_opt`), minimizing combined
+/// `PebbleCost + ParkPrice`.
+///
+/// Strictly guards both input and output with `wf::check` and `park::check`
+/// and guarantees `cost <= min(all_recant, all_burn)` and
+/// `cost <= cost_without_park`. Equivalence certificates
+/// (`recant_smt::pebble::forward_equiv`) prove forward execution under entry
+/// contract `zero`: backward runs from arbitrary end states can stop with
+/// `SHorizon` at `burn` or `SNull` at `wakez`.
+pub fn pebble_with_park(
+    m: &Module,
+    zero: &[u32],
+    price: &PebbleCost,
+    park_price: &ParkPrice,
+) -> (Module, PebblePark) {
+    let callees = callee_events(m);
+    let total = |x: &Module| {
+        price
+            .main_total(x, &callees)
+            .saturating_add(park_price.main_total(x, &callees))
+    };
+    let all_recant = total(m);
+    if !clean(m) {
+        let rep = PebblePark {
+            all_recant,
+            all_burn: all_recant,
+            cost_without_park: all_recant,
+            cost: all_recant,
+            regions: 0,
+            burns: 0,
+            removed: 0,
+            spans_found: 0,
+            peak_parks: 0,
+            zero_parks: 0,
+        };
+        return (m.clone(), rep);
+    }
+    let (burned_all, regions, all_burns) = pebbled(m, zero, price, &callees, true, 0);
+    let burned_ok = clean(&burned_all);
+    let all_burn = match burned_ok {
+        true => total(&burned_all),
+        false => all_recant,
+    };
+    let mut bases = vec![(m.clone(), 0usize)];
+    if burned_ok && all_burns > 0 {
+        bases.push((burned_all, all_burns));
+    }
+    if regions > 0 {
+        let mut holds = vec![0u64];
+        if park_price.idle_step > 0 {
+            holds.push(park_price.idle_step);
+            let full = (m.vars.len() as u64).saturating_mul(park_price.idle_step);
+            if full > park_price.idle_step {
+                holds.push(full);
+            }
+        }
+        for hold in holds {
+            let (cand, _, b) = pebbled(m, zero, price, &callees, false, hold);
+            if b > 0 && clean(&cand) {
+                bases.push((cand, b));
+            }
+        }
+    }
+    let orig_data = main_data(m, &callees);
+    let mut best: Option<(Module, PebblePark)> = None;
+    for (base, burns) in bases {
+        let cost_without_park = total(&base);
+        let (parked, rep) = park_opt::park_idle_with(&base, zero, park_price, &callees);
+        let parked_cost = total(&parked);
+        let (out, cost, peak_parks, zero_parks) =
+            if clean(&parked) && parked_cost <= cost_without_park {
+                (parked, parked_cost, rep.peak_parks, rep.zero_parks)
+            } else {
+                (base, cost_without_park, 0, 0)
+            };
+        let removed = usize::try_from(orig_data.saturating_sub(main_data(&out, &callees)))
+            .unwrap_or(usize::MAX);
+        let cand_rep = PebblePark {
+            all_recant,
+            all_burn,
+            cost_without_park,
+            cost,
+            regions,
+            burns,
+            removed,
+            spans_found: rep.spans_found,
+            peak_parks,
+            zero_parks,
+        };
+        let key = |r: &PebblePark| (r.cost, r.burns, r.peak_parks + r.zero_parks);
+        if best.as_ref().is_none_or(|(_, b)| key(&cand_rep) < key(b)) {
+            best = Some((out, cand_rep));
+        }
+    }
+    let (out, rep) = best.expect("all-recant candidate always present");
+    debug_assert!(
+        rep.cost <= all_recant.min(all_burn) && rep.cost <= rep.cost_without_park && clean(&out),
+        "pebble_with_park candidate violated invariant: {rep:?}"
+    );
+    (out, rep)
 }

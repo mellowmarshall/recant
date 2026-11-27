@@ -108,7 +108,7 @@ pub(super) fn cluster(
     let total = vars + msize;
     let home = homes(total, k);
     let body = walk::body(c, msize, recv, &home, k)?;
-    let sent = sent_vars(recv, &body, total);
+    let sent = sent_vars(recv, &body, total, msize);
     let used: Vec<Lane> = (0..lanes.len()).map(|l| ring_lane(topo, l, k)).collect();
     let dirs: Vec<Vec<[Option<Dir>; 3]>> = used
         .iter()

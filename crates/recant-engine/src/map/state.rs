@@ -60,22 +60,29 @@ pub(super) struct State {
     /// Index in the current `steps` slice where each variable was last proved
     /// equal to 0 (`None` if not proved 0 in this scope).
     zero_at: Vec<Option<usize>>,
+    /// Whether promoted data memory is active (`msize > 0`), enabling Slice 9
+    /// no-op stripping in `clean::kept`, `clean::rmw_zero`, and `<` range proofs.
+    mem: bool,
 }
 
 impl State {
     /// Entry state of `main`: variables not in `recv` start at 0.
-    pub(super) fn entry(vars: usize, recv: &[usize]) -> State {
+    pub(super) fn entry(vars: usize, recv: &[usize], mem: bool) -> State {
         let known: Vec<Option<u32>> = (0..vars)
             .map(|v| (recv.binary_search(&v).is_err()).then_some(0))
             .collect();
-        State::from_known(known)
+        State::from_known(known, mem)
     }
 
     /// Fresh scope state (e.g. a callee, an `if` arm, or a loop body) with
     /// `steps` starting at index 0.
-    pub(super) fn from_known(known: Vec<Option<u32>>) -> State {
+    pub(super) fn from_known(known: Vec<Option<u32>>, mem: bool) -> State {
         let zero_at = known.iter().map(|&k| (k == Some(0)).then_some(0)).collect();
-        State { known, zero_at }
+        State {
+            known,
+            zero_at,
+            mem,
+        }
     }
 
     /// Evaluate cell-indexed `e` under `self.known`.
@@ -94,8 +101,8 @@ impl State {
             return true;
         }
         if let Some(s0) = self.zero_at[v]
-            && (clean::kept(&steps[s0..], self.known.len())[v]
-                || clean::rmw_zero(&steps[s0..], v, self.known.len()))
+            && (clean::kept(&steps[s0..], self.known.len(), self.mem)[v]
+                || (self.mem && clean::rmw_zero(&steps[s0..], v, self.known.len())))
         {
             self.known[v] = Some(0);
             self.zero_at[v] = Some(steps.len());
@@ -227,7 +234,9 @@ impl State {
         if self.eval(target).is_some_and(|w| w != 0) {
             return true;
         }
-        if let Expr::Bin(BinOp::Lt, lhs, rhs) = target {
+        if self.mem
+            && let Expr::Bin(BinOp::Lt, lhs, rhs) = target
+        {
             let (_, hi_l) = mem::expr_range(lhs, &self.known);
             let (lo_r, _) = mem::expr_range(rhs, &self.known);
             if hi_l < lo_r {

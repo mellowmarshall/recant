@@ -111,7 +111,11 @@ pub(super) fn on_regs(e: &Expr, reg: &impl Fn(Value) -> usize) -> Expr {
 }
 
 /// Is `b` the exact inverse of `a`?
-fn mirrors(a: &Step, b: &Step) -> bool {
+///
+/// When `strip_noop` is `true` (`msize > 0`), nested `if` and loop step lists
+/// ignore algebraic identity updates (`d op= 0`); when `false` (`msize == 0`),
+/// exact step-for-step mirroring is required.
+fn mirrors(a: &Step, b: &Step, strip_noop: bool) -> bool {
     use UpdateOp::{Add, Rotl, Rotr, Sub, Xor};
     match (a, b) {
         (
@@ -146,7 +150,7 @@ fn mirrors(a: &Step, b: &Step) -> bool {
                 t: tb,
                 f: fb,
             },
-        ) => ca == cb && reversed(ta, tb) && reversed(fa, fb),
+        ) => ca == cb && reversed(ta, tb, strip_noop) && reversed(fa, fb, strip_noop),
         (
             Step::Loop {
                 n: na,
@@ -158,7 +162,7 @@ fn mirrors(a: &Step, b: &Step) -> bool {
                 body: bb,
                 ret: rb,
             },
-        ) => na == nb && reversed(ba, bb) && (*na == 1 || reversed(ra, rb)),
+        ) => na == nb && reversed(ba, bb, strip_noop) && (*na == 1 || reversed(ra, rb, strip_noop)),
         (
             Step::Call {
                 proc: pa, dir: da, ..
@@ -183,11 +187,23 @@ fn is_identity(s: &Step) -> bool {
     )
 }
 
-/// Does `b`, in reverse order, mirror `a` step by step (ignoring no-ops)?
-fn reversed(a: &[Step], b: &[Step]) -> bool {
+/// Does `b`, in reverse order, mirror `a` step by step?
+///
+/// When `strip_noop` is `true` (`msize > 0`), algebraic identity updates
+/// (`d op= 0`) are ignored before comparing.
+fn reversed(a: &[Step], b: &[Step], strip_noop: bool) -> bool {
+    if !strip_noop {
+        return a.len() == b.len()
+            && a.iter()
+                .zip(b.iter().rev())
+                .all(|(x, y)| mirrors(x, y, false));
+    }
     let a: Vec<&Step> = a.iter().filter(|s| !is_identity(s)).collect();
     let b: Vec<&Step> = b.iter().filter(|s| !is_identity(s)).collect();
-    a.len() == b.len() && a.iter().zip(b.iter().rev()).all(|(x, y)| mirrors(x, y))
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter().rev())
+            .all(|(x, y)| mirrors(x, y, true))
 }
 
 /// The registers of `steps` that `each` gives, joined.
@@ -338,12 +354,21 @@ pub(super) fn writes(middle: &[Step], cells: usize) -> Vec<bool> {
 
 /// Per store variable `i` (cell `i + 1`): is it proved to end with its
 /// starting value?
-pub(super) fn kept(steps: &[Step], vars: usize) -> Vec<bool> {
+///
+/// When `strip_noop` is `true` (`msize > 0`), algebraic identity updates
+/// (`d op= 0`) are stripped before checking mirrored steps; when `false`
+/// (`msize == 0`), exact step sequences are compared to preserve pre-Slice-9
+/// clean-cell record widths.
+pub(super) fn kept(steps: &[Step], vars: usize, strip_noop: bool) -> Vec<bool> {
     let cells = (vars + 1).max(crate::op::NREGS);
-    let active: Vec<&Step> = steps.iter().filter(|s| !is_identity(s)).collect();
+    let active: Vec<&Step> = if strip_noop {
+        steps.iter().filter(|s| !is_identity(s)).collect()
+    } else {
+        steps.iter().collect()
+    };
     let n = active.len();
     let mirrored = (0..n / 2)
-        .take_while(|&i| mirrors(active[i], active[n - 1 - i]))
+        .take_while(|&i| mirrors(active[i], active[n - 1 - i], strip_noop))
         .count();
     let w = (0..=mirrored)
         .rev()

@@ -102,7 +102,7 @@ pub(super) fn body(
         memo: HashMap::new(),
         steps: Vec::new(),
     };
-    let mut st = State::entry(total, recv);
+    let mut st = State::entry(total, recv, msize > 0);
     let (code, _, _) = w.proc(&m.main, None, None, &mut st)?;
     for r in &w.sites.regs {
         r.check()?;
@@ -235,7 +235,7 @@ impl Walk<'_> {
         let mut actx = Ctx::fresh(
             guard,
             std::mem::replace(code, self.code()),
-            State::from_known(known),
+            State::from_known(known, self.msize > 0),
             total,
         );
         actx.vals = std::mem::take(vals);
@@ -437,7 +437,7 @@ impl Walk<'_> {
                 let entry = match self.memo.get(&mkey) {
                     Some(entry) => entry.clone(),
                     None => {
-                        let mut cstate = State::from_known(ctx.state.known.clone());
+                        let mut cstate = State::from_known(ctx.state.known.clone(), self.msize > 0);
                         let (ccode, cwrites, ctouched) = match dir {
                             Dir::Forward => self.proc(
                                 &self.m.procs[*proc],

@@ -3,10 +3,13 @@
 pub mod bound;
 pub mod cfg;
 pub mod clang;
+mod clang_const;
 mod clang_fold;
 mod clang_fold_emit;
+mod clang_fold_loop;
 mod clang_gep;
 pub mod clang_ir;
+mod clang_local;
 mod clang_ptr;
 mod clang_scan;
 mod clang_struct;

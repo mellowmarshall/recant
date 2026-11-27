@@ -14,7 +14,8 @@ mod clang_mem;
 mod clang_support;
 
 use clang_mem::{check_mem, parse_golden, run_reference};
-use clang_support::{Scratch, compile_native, mask, normalize_ir, refused, rv32im_ir};
+use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
+use recant_lift::clang::normalize_ir;
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
 use std::path::PathBuf;
 

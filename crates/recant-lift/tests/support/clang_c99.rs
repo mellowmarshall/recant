@@ -46,8 +46,6 @@ fn ok(mut cmd: Command) {
     );
 }
 
-pub use recant_lift::clang::normalize_ir;
-
 /// Compile C99 source `src_text` (stored as `name` inside `s`) to LLVM IR at
 /// `-O1` with the given `extra` target/compiler flags. Runs from `s`'s scratch
 /// directory with the relative filename so clang emits one canonical `!DIFile`
@@ -57,7 +55,7 @@ pub fn clang_ir(s: &Scratch, name: &str, src_text: &str, extra: &[&str]) -> Stri
     let ll_name = format!("{name}.ll");
     let mut cmd = clang();
     cmd.current_dir(&s.0)
-        .args(["-std=c99", "-O1", "-S", "-emit-llvm"])
+        .args(recant_lift::clang_ir::CLANG_BASE_FLAGS)
         .args(extra)
         .arg(name)
         .arg("-o")

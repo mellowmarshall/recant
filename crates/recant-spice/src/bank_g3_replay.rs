@@ -34,7 +34,7 @@ use crate::bank_cosim::Drive;
 use crate::bank_relock::Law;
 use crate::bank_relock_model::{Mode, modes};
 use crate::bank_settle::{Stepper, guarded_for};
-use crate::bank_slow::{Acc, STROBES, Slow, State, strobe};
+use crate::bank_slow::{Acc, ROTATIONS, STROBES, Slow, State, StrobeTable};
 use crate::bank_slow_block::{BLOCK, phase_seed};
 use crate::clocks::TICKS;
 use std::ops::Range;
@@ -207,6 +207,8 @@ pub struct RailPlant {
     pub g: f64,
     /// The node capacitance times the cycle rate, `(C0 + C_REF) f`, S.
     cf: f64,
+    /// Precomputed `exp(-g / cf)` when `g >= G_MIN`.
+    decay: f64,
 }
 
 /// Below this `G_dc` (S) a rail is a pure capacitor (module notes).
@@ -215,40 +217,64 @@ pub const G_MIN: f64 = 1e-12;
 impl RailPlant {
     /// The plant at stage time `tau` with DC conductance `g` (S).
     pub fn new(d: &Design, tau: f64, g: f64) -> RailPlant {
+        let cf = (d.c0() + C_REF) * d.pick.f;
+        let decay = if g < G_MIN { 1.0 } else { (-g / cf).exp() };
         RailPlant {
             modes: modes(d, tau, &BLOCK),
             g,
-            cf: (d.c0() + C_REF) * d.pick.f,
+            cf,
+            decay,
         }
     }
 
     /// The rail mean's error one cycle on from `dv0` (V) under a DC
     /// drive change `ddc` (A): toward `ddc / G_dc` with the node's time
     /// constant, or with `G_dc` under [`G_MIN`] charged as a capacitor.
+    #[inline]
     pub fn step(&self, dv0: f64, ddc: f64) -> f64 {
         if self.g < G_MIN {
             return dv0 + ddc / self.cf;
         }
         let veq = ddc / self.g;
-        veq + (dv0 - veq) * (-self.g / self.cf).exp()
+        veq + (dv0 - veq) * self.decay
     }
 }
 
-/// Rail `ph`'s closed-loop replay on `base` with the plant `p` at `seed`
-/// (module notes).
-pub fn closed(
-    d: &Design,
-    (s, law): (&Slow, &Law),
-    tau: f64,
+/// Precomputed invariant state shared across all seeds/rails of a closed-loop replay.
+struct ClosedCtx {
+    deltas: (f64, Vec<Cx>),
+    table: StrobeTable,
+    zero: Drive,
+    guarded: crate::bank_settle::Schedule,
+}
+
+impl ClosedCtx {
+    fn new(d: &Design, (s, law): (&Slow, &Law), tau: f64) -> Self {
+        Self {
+            deltas: law.steps(s, d, tau, &BLOCK),
+            table: StrobeTable::new(d),
+            zero: zero(d),
+            guarded: guarded_for(d),
+        }
+    }
+}
+
+fn closed_with(
+    s: &Slow,
+    ctx: &ClosedCtx,
     (base, p): (&Base, &RailPlant),
     (ph, seed): (usize, u64),
+    keep_accs: bool,
 ) -> Replay {
-    let deltas = law.steps(s, d, tau, &BLOCK);
     let (sd, last) = (phase_seed(seed, ph), base.drives.len() - 1);
-    let mut st = State::new(&zero(d));
-    let mut drive = zero(d);
-    let mut sched = Stepper::new(guarded_for(d));
-    let (mut acc, mut accs) = (Acc::default(), Vec::new());
+    let mut st = State::new(&ctx.zero);
+    let mut drive = ctx.zero.clone();
+    let mut sched = Stepper::new(ctx.guarded);
+    let mut acc = Acc {
+        dc: 0,
+        k: vec![[0, 0]; ctx.table.n_harm],
+    };
+    let mut accs = Vec::new();
     let mut di = vec![Cx::default(); p.modes.len()];
     let mut dv0 = 0.0;
     for (n, y) in base.strobes.iter().enumerate() {
@@ -263,24 +289,51 @@ pub fn closed(
         let before = dv0;
         dv0 = p.step(dv0, drive.dc - b.dc);
         let mean = 0.5 * (before + dv0);
+        let r_base = (n % ROTATIONS) * STROBES;
         for (j, v) in y.iter().enumerate() {
-            let th = strobe(n, j);
-            let h: f64 = (1..=ORDER)
-                .map(|k| (dv[k] * Cx::polar(1.0, k as f64 * th)).re)
-                .sum();
-            let dec = s.decide(d, sd, n, j, v + mean + h);
-            s.count(d, &mut acc, n, j, dec);
+            let slot = r_base + j;
+            let pol = &ctx.table.polar[slot];
+            let mut h = 0.0;
+            for k in 1..=ORDER {
+                h += (dv[k] * pol[k]).re;
+            }
+            let dec = s.decide_at(ctx.table.target[slot], sd, n, j, v + mean + h);
+            s.count_with(&ctx.table, &mut acc, n, j, dec);
         }
         if (n + 1) % s.m == 0 {
-            let step = sched.at(n, &acc, &deltas);
+            let step = sched.at(n, &acc, &ctx.deltas);
             drive = s.update_by(&mut st, &acc, &step);
-            accs.push(std::mem::take(&mut acc));
+            if keep_accs {
+                accs.push(std::mem::replace(
+                    &mut acc,
+                    Acc {
+                        dc: 0,
+                        k: vec![[0, 0]; ctx.table.n_harm],
+                    },
+                ));
+            } else {
+                acc.dc = 0;
+                acc.k.fill([0, 0]);
+            }
         }
     }
     Replay {
         held: sched.held,
         accs,
     }
+}
+
+/// Rail `ph`'s closed-loop replay on `base` with the plant `p` at `seed`
+/// (module notes).
+pub fn closed(
+    d: &Design,
+    (s, law): (&Slow, &Law),
+    tau: f64,
+    (base, p): (&Base, &RailPlant),
+    (ph, seed): (usize, u64),
+) -> Replay {
+    let ctx = ClosedCtx::new(d, (s, law), tau);
+    closed_with(s, &ctx, (base, p), (ph, seed), true)
 }
 
 /// Every rail's closed-loop hold (rail `ph` = index) at `seed`.
@@ -291,8 +344,12 @@ pub fn closed_holds(
     (bases, plants): (&[Base], &[RailPlant]),
     seed: u64,
 ) -> Vec<Option<usize>> {
-    let r = bases.iter().zip(plants).enumerate();
-    r.map(|(ph, (b, p))| closed(d, sl, tau, (b, p), (ph, seed)).held)
+    let ctx = ClosedCtx::new(d, sl, tau);
+    bases
+        .iter()
+        .zip(plants)
+        .enumerate()
+        .map(|(ph, (b, p))| closed_with(sl.0, &ctx, (b, p), (ph, seed), false).held)
         .collect()
 }
 
@@ -320,8 +377,52 @@ pub fn static_share(
 ) -> (f64, Vec<f64>) {
     let bases = statics(d, dv0, by + 1);
     let p = plants(d, tau, g);
-    let f = |s| closed_holds(d, sl, tau, (&bases, &p), s);
-    share((seeds, by), dv0.len(), f)
+    let ctx = ClosedCtx::new(d, sl, tau);
+    let all_seeds: Vec<u64> = seeds.collect();
+    let max_workers = std::thread::available_parallelism().map_or(2, |n| (n.get() / 4).clamp(1, 4));
+    let n_threads = max_workers.min(all_seeds.len().max(1));
+    let chunk = all_seeds.len().div_ceil(n_threads).max(1);
+    let parts: Vec<Vec<Vec<Option<usize>>>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = all_seeds
+            .chunks(chunk)
+            .map(|c| {
+                let bases = &bases;
+                let p = &p;
+                let ctx = &ctx;
+                let slow = sl.0;
+                sc.spawn(recant_meter::carry(move || {
+                    c.iter()
+                        .map(|&sd| {
+                            bases
+                                .iter()
+                                .zip(p)
+                                .enumerate()
+                                .map(|(ph, (b, pl))| {
+                                    closed_with(slow, ctx, (b, pl), (ph, sd), false).held
+                                })
+                                .collect()
+                        })
+                        .collect()
+                }))
+            })
+            .collect();
+        hs.into_iter()
+            .map(|h| h.join().expect("static_share worker"))
+            .collect()
+    });
+    let k = all_seeds.len() as f64;
+    let mut all = 0usize;
+    let mut each = vec![0usize; dv0.len()];
+    for holds in parts.iter().flatten() {
+        let mut every = true;
+        for (e, h) in each.iter_mut().zip(holds) {
+            let ok = h.is_some_and(|c| c <= by);
+            *e += usize::from(ok);
+            every &= ok;
+        }
+        all += usize::from(every);
+    }
+    (all as f64 / k, each.iter().map(|e| *e as f64 / k).collect())
 }
 
 fn statics(d: &Design, dv0: &[f64], cycles: usize) -> Vec<Base> {
@@ -370,10 +471,14 @@ mod tests {
 
     #[test]
     fn a_rail_without_dc_conductance_is_a_capacitor() {
-        let p = |g| RailPlant {
-            modes: Vec::new(),
-            g,
-            cf: 1e-12 * 10e6,
+        let p = |g: f64| {
+            let cf = 1e-12 * 10e6;
+            RailPlant {
+                modes: Vec::new(),
+                g,
+                cf,
+                decay: if g < G_MIN { 1.0 } else { (-g / cf).exp() },
+            }
         };
         // a step of 1 nA on 1 pF at 10 MHz: 0.1 mV a cycle, finite
         let v = p(0.0).step(-0.66e-3, 1e-9);

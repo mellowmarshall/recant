@@ -42,7 +42,7 @@ fn shifts(g: &Func, s: &Func) -> Vec<usize> {
 /// the shift loop summarized (no cycle is left for the encoding).
 #[test]
 fn the_bound_reads_each_shift_loop_as_its_summary() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (f, l) = fixture();
     let un = llvm_unroll::by(&f, &l.unrolled).expect("unrolls");
     let s = llvm_summary::summarized(&un);

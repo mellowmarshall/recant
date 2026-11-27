@@ -53,7 +53,7 @@
         {
           "name": "clippy",
           "class": "lint",
-          "run": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+          "run": "cargo clippy --workspace --all-targets --locked -- -D warnings -D dead_code -D unused",
           "languages": [
             "rust"
           ],
@@ -77,7 +77,7 @@
         {
           "name": "cargo-check",
           "class": "typecheck",
-          "run": "cargo check --workspace --all-targets --locked",
+          "run": "cargo clippy --workspace --all-targets --locked -- -D warnings -D dead_code -D unused",
           "languages": [
             "rust"
           ],
@@ -89,7 +89,7 @@
         {
           "name": "rust-deadcode",
           "class": "deadcode",
-          "run": "cargo clippy --workspace --all-targets --locked -- -D dead_code -D unused",
+          "run": "cargo clippy --workspace --all-targets --locked -- -D warnings -D dead_code -D unused",
           "languages": [
             "rust"
           ],

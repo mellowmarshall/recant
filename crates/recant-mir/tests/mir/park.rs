@@ -301,7 +301,7 @@ fn accepted_generated_programs_sample_never_stops_parked() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_accepted_generated_programs_never_stop_parked() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_accepted_generated_programs(1, 600, 100, 100);
 }
 
@@ -339,7 +339,7 @@ fn unsettled_summaries_sample_are_refused() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_unsettled_summaries_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_unsettled_summaries(1500);
 }
 

@@ -144,6 +144,12 @@ impl Part {
         }
     }
 
+    /// Whether `code` keeps this target's block count, CFG shape, and calls.
+    pub(super) fn same_shape_and_calls(&self, code: &Proc, stops: bool) -> bool {
+        callees(code).eq(self.calls.iter().copied())
+            && changed(&self.blocks, &code.blocks, &self.graph, stops).is_ok()
+    }
+
     /// This target with R-MIR code `code`, its blocks emitted again only
     /// where their code may change (module docs), and, where `fit` is
     /// given, the emission position of its first block that does not fit

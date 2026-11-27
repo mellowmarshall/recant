@@ -317,7 +317,7 @@ mod tests {
     #[test]
     #[ignore = "tier2"]
     fn tier2_placed_and_routes_in_two_rows() {
-        let _budget = recant_meter::budget!();
+        let _budget = recant_meter_budgets::budget!();
         placed_holds(Cell::And, (2, 16));
     }
 
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     #[ignore = "tier2"]
     fn tier2_placed_or_routes_in_two_rows() {
-        let _budget = recant_meter::budget!();
+        let _budget = recant_meter_budgets::budget!();
         placed_holds(Cell::Or, (2, 16));
     }
 
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     #[ignore = "tier2"]
     fn tier2_placed_latch_routes_in_four_rows() {
-        let _budget = recant_meter::budget!();
+        let _budget = recant_meter_budgets::budget!();
         placed_holds(Cell::Latch, (4, 20));
     }
 

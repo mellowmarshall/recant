@@ -292,7 +292,7 @@ fn result_row(w: &Both, g: &Got) -> String {
 #[test]
 #[ignore = "tier2"]
 fn tier2_dual_issue_energy_against_baseline_a() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let all = [crc32_step(&t), crc32_table(), chacha20(&t)];

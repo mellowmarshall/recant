@@ -1,7 +1,7 @@
 //! Work budgets for `recant-backend` tests.
 
 use super::Entry;
-use crate::Unit::*;
+use recant_meter::Unit::*;
 
 pub(super) const ENTRIES: &[Entry] = &[
     // Tier 2

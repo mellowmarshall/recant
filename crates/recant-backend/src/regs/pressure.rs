@@ -38,12 +38,17 @@
 //! [`super::Layout`] the backend and its certificates already handle, so it
 //! changes cost, never meaning.
 
-use super::weight::{Visit, walk};
+use super::weight::{Visit, walk, walk_block};
 use super::{LAST_FREE, MAX_RESIDENT, MAX_SPILL_POOL, POOL};
 use crate::select::{Mode, Sel};
 use crate::spill::V;
-use recant_mir::ir::{Expr, Instr, Module, Value};
+use recant_mir::ir::{Block, Expr, Instr, Module, Value};
 use std::collections::HashMap;
+
+/// The narrowest resident count considered by [`resident_count`].
+pub(super) const WIDEST: usize = MAX_RESIDENT - (MAX_SPILL_POOL - POOL) as usize;
+/// Number of distinct resident counts `WIDEST..=MAX_RESIDENT`.
+pub(super) const K_COUNT: usize = MAX_RESIDENT - WIDEST + 1;
 
 /// The moves of one load or one move-out (`XORI r29` and `EXCH`).
 const MOVE: u64 = 2;
@@ -52,7 +57,7 @@ const MOVE: u64 = 2;
 /// code ([`Mode::Keep`]), and in its uncomputing code (`Mode::Uncompute`,
 /// as few as it can), which `select_vops` takes when the linear code's do
 /// not fit the pool with room for two loaded variables.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Temps {
     keep: u32,
     uncompute: u32,
@@ -116,10 +121,66 @@ fn cond_temps(e: &Expr) -> Temps {
 
 /// One piece of code as the estimate sees it: its weight, the variables it
 /// touches, and the temporaries it needs.
-struct Piece {
+#[derive(Clone, Debug)]
+pub(super) struct Piece {
     w: u64,
     touched: Vec<usize>,
     temps: Temps,
+}
+
+/// Push one visited piece into the stretch builder.
+fn push_visit(out: &mut Vec<Vec<Piece>>, cur: &mut Vec<Piece>, v: Visit<'_>) {
+    let (piece, straight) = match v {
+        Visit::Cond { w, touched, cond } => (
+            Piece {
+                w: w.saturating_mul(2),
+                touched: touched.to_vec(),
+                temps: cond_temps(cond),
+            },
+            false,
+        ),
+        Visit::Stmt {
+            w,
+            touched,
+            instr,
+            straight,
+        } => (
+            Piece {
+                w,
+                touched: touched.to_vec(),
+                temps: temps(instr),
+            },
+            straight,
+        ),
+        Visit::End => {
+            if !cur.is_empty() {
+                out.push(std::mem::take(cur));
+            }
+            return;
+        }
+    };
+    if straight {
+        cur.push(piece);
+    } else {
+        if !cur.is_empty() {
+            out.push(std::mem::take(cur));
+        }
+        out.push(vec![piece]);
+    }
+}
+
+/// The stretches of one block with effective weight `w`.
+pub(super) fn block_stretches(blk: &Block, w: u64) -> Vec<Vec<Piece>> {
+    let mut out: Vec<Vec<Piece>> = Vec::new();
+    let mut cur: Vec<Piece> = Vec::new();
+    let mut touched = Vec::with_capacity(16);
+    walk_block(blk, w, &mut touched, &mut |v| {
+        push_visit(&mut out, &mut cur, v);
+    });
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 /// The module's code as straight-line stretches, each assigned on its own.
@@ -127,43 +188,7 @@ fn stretches(m: &Module) -> Vec<Vec<Piece>> {
     let mut out: Vec<Vec<Piece>> = Vec::new();
     let mut cur: Vec<Piece> = Vec::new();
     walk(m, &mut |v| {
-        let (piece, straight) = match v {
-            Visit::Cond { w, touched, cond } => (
-                Piece {
-                    w: w.saturating_mul(2),
-                    touched: touched.to_vec(),
-                    temps: cond_temps(cond),
-                },
-                false,
-            ),
-            Visit::Stmt {
-                w,
-                touched,
-                instr,
-                straight,
-            } => (
-                Piece {
-                    w,
-                    touched: touched.to_vec(),
-                    temps: temps(instr),
-                },
-                straight,
-            ),
-            Visit::End => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-                return;
-            }
-        };
-        if straight {
-            cur.push(piece);
-        } else {
-            if !cur.is_empty() {
-                out.push(std::mem::take(&mut cur));
-            }
-            out.push(vec![piece]);
-        }
+        push_visit(&mut out, &mut cur, v);
     });
     if !cur.is_empty() {
         out.push(cur);
@@ -173,7 +198,7 @@ fn stretches(m: &Module) -> Vec<Vec<Piece>> {
 
 /// The estimated moves of one stretch with a pool of `pool` registers, where
 /// `resident[i]` says variable i is in a register.
-fn stretch_moves(s: &[Piece], pool: usize, resident: &[bool]) -> u64 {
+pub(super) fn stretch_moves(s: &[Piece], pool: usize, resident: &[bool]) -> u64 {
     // the positions of each frame variable's uses, last first
     let mut uses: HashMap<usize, Vec<usize>> = HashMap::new();
     for (k, p) in s.iter().enumerate().rev() {

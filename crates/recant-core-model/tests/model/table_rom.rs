@@ -294,7 +294,7 @@ fn no_committed_read_figure() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_crc32_table_rom_on_core_against_baseline_a() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);

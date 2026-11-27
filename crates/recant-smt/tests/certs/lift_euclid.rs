@@ -122,7 +122,7 @@ fn facts(c: &Certificate) -> Vec<&str> {
 /// query on 32-bit words with one claim per arrival.
 #[test]
 fn gcd_euclid_states_its_levels_and_its_facts_are_built() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (f, u) = fixture();
     assert_eq!(u.times, TIMES);
     assert_eq!(

@@ -136,7 +136,7 @@ fn pid_round_sat_and_fft_quarter_cos_build_lift_lemmas() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_pid_round_sat_and_fft_quarter_cos_build_all_certificates() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     for dbg in [0u8, 2] {
         let ir = ir_rv32(dbg);
 

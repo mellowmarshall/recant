@@ -216,7 +216,7 @@ pub(super) fn digest(fs: &[Forms]) -> Vec<u64> {
 #[test]
 #[ignore = "tier2"]
 fn tier2_suite_certificate_queries_are_built_and_the_same_on_every_build() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let all: Vec<&Accepted> = accepted().iter().collect();
     crate::lift_checker_cases::check_suite_queries(&all, true);
 }

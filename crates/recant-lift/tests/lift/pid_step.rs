@@ -225,7 +225,7 @@ fn pid_step_lifts_and_matches_native_forward_and_backward() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_pid_step_full_sweep() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_scenarios(&[0, 2], SCENARIOS);
 }
 

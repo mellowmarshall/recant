@@ -9,7 +9,7 @@
 //! here. Each expression is evaluated by `recant_lift::ops::eval`, on
 //! operands zero-extended below `2^w`.
 //!
-//! **Work.** Both sweeps run under a budget (`recant_meter::budgets`,
+//! **Work.** Both sweeps run under a budget (`recant_meter_budgets`,
 //! #377). The steps here are run by this file's own runner, not by
 //! `recant_mir::interp`, so each sweep counts them as they run and charges
 //! them once, at its end, as `Unit::Sweep`: one per statement run (forward
@@ -162,7 +162,7 @@ fn constant_divisions_sample_agree_with_the_reference() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_division_by_a_constant_agrees_with_the_reference() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_constant_divisions(&WIDTHS, 40, 24, 1);
 }
 
@@ -229,7 +229,7 @@ fn restoring_divisions_sample_agrees_with_the_reference_and_undoes() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_restoring_division_agrees_with_the_reference_and_undoes() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_restoring_divisions(&WIDTHS, 12, 6, 1);
 }
 

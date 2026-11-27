@@ -132,7 +132,7 @@ fn pid_step_reads_and_refuses_near_misses() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_pid_step_builds_all_certificates_deterministically() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     for dbg in [0u8, 2] {
         let ir = ir_rv32(dbg);
         let (ea, ma) = step_certs(ir);

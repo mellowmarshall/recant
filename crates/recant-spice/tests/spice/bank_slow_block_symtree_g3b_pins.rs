@@ -285,7 +285,7 @@ fn gate3b_step0b_open_loop_g2_parity() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_gate3b_step0b_fix8_gate2_closed_loop_pins() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let rails: Vec<Rail2> = parse_table(G2_TABLE)
         .into_iter()
         .map(|(x, base)| Rail2 {
@@ -331,7 +331,7 @@ const FALSIFY: [(f64, usize); 4] = [(0.0, 996), (0.05e-3, 980), (0.20e-3, 772), 
 #[test]
 #[ignore = "tier2"]
 fn tier2_gate3b_falsifiability_pins() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let cp = coupling(mc::sigma_of_fwhm(10.0), 0.0);
     let mut got = Vec::new();
     for (dv, _) in FALSIFY {
@@ -366,7 +366,7 @@ const FALSIFY_V_L: [(f64, usize); 4] = [
 #[test]
 #[ignore = "tier2"]
 fn tier2_gate3b_falsifiability_v_l_pins() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let cp = coupling(mc::sigma_of_fwhm(10.0), 0.0);
     let mut got = Vec::new();
     for (v, _) in FALSIFY_V_L {
@@ -397,7 +397,7 @@ const COUPLED: (usize, usize) = (999, 0);
 #[test]
 #[ignore = "tier2"]
 fn tier2_gate3b_coupled_vs_dc_only_pins() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let sigma = mc::sigma_of_fwhm(10.0);
     let (g, t) = (g3(1.5), parse_table(OLD_SEG0));
     let one = |coupled| {

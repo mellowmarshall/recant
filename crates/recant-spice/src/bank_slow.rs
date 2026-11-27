@@ -34,7 +34,7 @@
 //! envelope integrates the drive, and an integral step alone on an
 //! integrating plant does not settle.
 
-use crate::bank::{Cx, Design};
+use crate::bank::{Cx, Design, ORDER};
 use crate::bank_cosim::Drive;
 use crate::bank_lock::{AMP_MARGIN, WAVE_MARGIN};
 use crate::bank_loop::envelope;
@@ -45,6 +45,61 @@ pub const STROBES: usize = 8;
 
 /// Strobe settings (cycles to visit every strobe phase).
 pub const ROTATIONS: usize = 4;
+
+/// Distinct `(n % ROTATIONS, j)` strobe phases.
+pub const STROBE_SLOTS: usize = ROTATIONS * STROBES;
+
+/// Precomputed per-strobe target voltages, complex harmonic unit vectors, and
+/// sign-LMS weight tables for all [`STROBE_SLOTS`] phases of a [`Design`].
+/// Eliminates repeated `sin`/`cos`/`target_at` evaluations inside replay loops
+/// while keeping every floating-point value bit-identical.
+#[derive(Debug, Clone)]
+pub struct StrobeTable {
+    /// `d.target_at(strobe(r, j))` for slot `r * STROBES + j`.
+    pub target: [f64; STROBE_SLOTS],
+    /// `Cx::polar(1.0, k as f64 * th)` for `k in 0..=ORDER`.
+    pub polar: [[Cx; ORDER + 1]; STROBE_SLOTS],
+    /// Sign-LMS `[cos, sin]` weights (`+1` or `-1`) per harmonic of `d.bank`.
+    pub signs: Vec<Vec<[i64; 2]>>,
+    /// Number of harmonics in `d.bank`.
+    pub n_harm: usize,
+}
+
+impl StrobeTable {
+    /// Build the strobe table for `d`.
+    pub fn new(d: &Design) -> Self {
+        let mut target = [0.0; STROBE_SLOTS];
+        let mut polar = [[Cx::default(); ORDER + 1]; STROBE_SLOTS];
+        let harms: Vec<usize> = d.bank.harmonics().collect();
+        let n_harm = harms.len();
+        let mut signs = Vec::with_capacity(STROBE_SLOTS);
+        let sg = |x: f64| if x >= 0.0 { 1 } else { -1 };
+        for r in 0..ROTATIONS {
+            for j in 0..STROBES {
+                let slot = r * STROBES + j;
+                let th = strobe(r, j);
+                target[slot] = d.target_at(th);
+                for (k, p) in polar[slot].iter_mut().enumerate().skip(1) {
+                    *p = Cx::polar(1.0, k as f64 * th);
+                }
+                let row: Vec<[i64; 2]> = harms
+                    .iter()
+                    .map(|&k| {
+                        let kt = k as f64 * th;
+                        [sg(kt.cos()), sg(kt.sin())]
+                    })
+                    .collect();
+                signs.push(row);
+            }
+        }
+        Self {
+            target,
+            polar,
+            signs,
+            n_harm,
+        }
+    }
+}
 
 /// The comparators' offset signs (a fixed pattern; each comparator's own
 /// offset is [`Slow::offset`] times its sign).
@@ -141,17 +196,19 @@ impl Slow {
     /// (strobed at [`strobe`]): +1 if the node is below the target there
     /// (the drive must rise), −1 if above.
     pub fn decide(&self, d: &Design, seed: u64, n: usize, j: usize, v: f64) -> i64 {
+        self.decide_at(d.target_at(strobe(n, j)), seed, n, j, v)
+    }
+
+    /// [`Slow::decide`] with the precomputed `target = d.target_at(strobe(n, j))`.
+    #[inline]
+    pub fn decide_at(&self, target: f64, seed: u64, n: usize, j: usize, v: f64) -> i64 {
         let chop = if self.chop && (n / ROTATIONS) % 2 == 1 {
             -1.0
         } else {
             1.0
         };
         let off = self.offset * OFFSET_SIGNS[j] * chop + self.noise * normal(seed, n, j);
-        if d.target_at(strobe(n, j)) - v + off >= 0.0 {
-            1
-        } else {
-            -1
-        }
+        if target - v + off >= 0.0 { 1 } else { -1 }
     }
 
     /// Count decision `s` of strobe `j` in cycle `n` into `acc`.
@@ -164,6 +221,18 @@ impl Slow {
             let kt = k as f64 * th;
             a[0] += s * sg(kt.cos());
             a[1] += s * sg(kt.sin());
+        }
+    }
+
+    /// [`Slow::count`] using precomputed strobe signs from `table` (requires
+    /// `acc.k.len() == table.n_harm`).
+    #[inline]
+    pub fn count_with(&self, table: &StrobeTable, acc: &mut Acc, n: usize, j: usize, s: i64) {
+        let slot = (n % ROTATIONS) * STROBES + j;
+        acc.dc += s;
+        for (a, sg) in acc.k.iter_mut().zip(&table.signs[slot]) {
+            a[0] += s * sg[0];
+            a[1] += s * sg[1];
         }
     }
 

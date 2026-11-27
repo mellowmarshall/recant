@@ -366,7 +366,7 @@ fn the_host_lifts_sample_crates() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_default_target_lifts_per_crate() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     assert_eq!(counts(true), DEFAULT_LIFTS);
 }
 
@@ -375,7 +375,7 @@ fn tier2_the_default_target_lifts_per_crate() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_host_lifts_per_crate() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     assert_eq!(counts(false), HOST_LIFTS);
 }
 

@@ -112,7 +112,7 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast_sample() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_bank_lock(CYCLES, STEPS, UPDATE);
 }
 

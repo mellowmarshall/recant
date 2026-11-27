@@ -75,7 +75,7 @@ mod target;
 use crate::far::Far;
 use crate::flow::{Graph, ProcCode};
 use crate::long;
-use crate::regs::{Layout, MAX_RESIDENT};
+use crate::regs::{Layout, MAX_RESIDENT, SpillModel};
 use crate::{Error, Target, callees, compile};
 use recant_mir::ir::{Module, Proc};
 use recant_mir::wf::Checked;
@@ -121,6 +121,9 @@ pub struct Sizes {
     /// registers, as (target, emission position) (`None`: the variables
     /// alone do not fit them).
     first_spill: Option<(usize, usize)>,
+    /// Cached per-block spill scoring/pressure model for `Sizes::local` when
+    /// `layout.is_spilled()` and `vars > MAX_RESIDENT`.
+    spill: Option<SpillModel>,
     /// The whole compile's instructions, where a call or return offset
     /// does not fit (the compile has long calls, [`crate::long`]).
     whole: Option<usize>,
@@ -140,15 +143,20 @@ impl Sizes {
         if let Ok(l) = Layout::registers(n) {
             let l = mem(l)?;
             match parts(&targets, l, None) {
-                Ok(parts) => return Sizes::checked(l, parts, None, c),
+                Ok(parts) => return Sizes::checked(l, parts, None, None, c),
                 Err((Error::TooManyTemporaries { .. }, at)) => first_spill = Some(at),
                 Err((e, _)) => return Err(e),
             }
         }
+        let spill = SpillModel::of(m);
         // the first emission only counts the slots, which the far forms do
         // not change (they add no temporaries)
         let try_spilled = |min_res: usize| -> Result<Sizes, Error> {
-            let zero = mem(Layout::spilled_for_min(m, 0, min_res)?)?;
+            let layout_for = |slots: u32| match &spill {
+                Some(sm) => sm.layout(slots, min_res),
+                None => Layout::spilled_for_min(m, slots, min_res),
+            };
+            let zero = mem(layout_for(0)?)?;
             let none = Far::new();
             let mut slots = Vec::new();
             for (t, code) in &targets {
@@ -160,9 +168,9 @@ impl Sizes {
                 slots.push(s?);
             }
             let most = slots.iter().flatten().copied().max().unwrap_or(0);
-            let l = mem(Layout::spilled_for_min(m, most, min_res)?)?;
+            let l = mem(layout_for(most)?)?;
             let parts = parts(&targets, l, Some(slots)).map_err(|(e, _)| e)?;
-            Sizes::checked(l, parts, first_spill, c)
+            Sizes::checked(l, parts, first_spill, spill.clone(), c)
         };
         let min_res = Layout::min_resident_for(n, 0);
         match try_spilled(min_res) {
@@ -180,12 +188,14 @@ impl Sizes {
         layout: Layout,
         parts: Vec<Part>,
         first_spill: Option<(usize, usize)>,
+        spill: Option<SpillModel>,
         c: &Checked,
     ) -> Result<Sizes, Error> {
         let s = Sizes {
             layout,
             parts,
             first_spill,
+            spill,
             whole: None,
         };
         match s.links_fit() {
@@ -240,14 +250,45 @@ impl Sizes {
                 .map(|l| l.with_stops(stops))
                 .map_err(|_| Whole::Spill)
         };
-        if self.layout.is_spilled()
-            && Layout::spilled_for(m, self.layout.temp_slots())
-                .map_err(|_| Whole::Spill)
-                .and_then(mem)
-                .ok()
-                != Some(self.layout)
-        {
-            return Err(Whole::Spill);
+        let mut next_spill = None;
+        if self.layout.is_spilled() {
+            let fast_ok = self.spill.as_ref().is_some()
+                && self.parts.iter().filter(|p| changed(p.target)).all(|p| {
+                    p.target
+                        .code(m)
+                        .is_some_and(|code| p.same_shape_and_calls(&code, stops))
+                });
+            let (layout_ok, updated) = if fast_ok {
+                match self
+                    .spill
+                    .as_ref()
+                    .unwrap()
+                    .update(m, proc, self.layout.temp_slots())
+                {
+                    Ok((l, sm)) => (mem(l).ok() == Some(self.layout), Some(sm)),
+                    Err(()) => (
+                        Layout::spilled_for(m, self.layout.temp_slots())
+                            .map_err(|_| Whole::Spill)
+                            .and_then(mem)
+                            .ok()
+                            == Some(self.layout),
+                        None,
+                    ),
+                }
+            } else {
+                (
+                    Layout::spilled_for(m, self.layout.temp_slots())
+                        .map_err(|_| Whole::Spill)
+                        .and_then(mem)
+                        .ok()
+                        == Some(self.layout),
+                    None,
+                )
+            };
+            if !layout_ok {
+                return Err(Whole::Spill);
+            }
+            next_spill = updated;
         }
         let mut parts = self.parts.clone();
         let mut first_spill = self.first_spill;
@@ -271,21 +312,22 @@ impl Sizes {
                 first_spill = Some((i, k));
             }
         }
-        if self.layout.is_spilled() {
-            let slots = parts.iter().flat_map(|p| &p.slots).copied().max();
-            if Layout::spilled_for(m, slots.unwrap_or(0))
-                .map_err(|_| Whole::Slots)
-                .and_then(|l| mem(l).map_err(|_| Whole::Slots))
-                .ok()
-                != Some(self.layout)
-            {
-                return Err(Whole::Slots);
-            }
+        if self.layout.is_spilled()
+            && parts
+                .iter()
+                .flat_map(|p| &p.slots)
+                .copied()
+                .max()
+                .unwrap_or(0)
+                != self.layout.temp_slots()
+        {
+            return Err(Whole::Slots);
         }
         let sizes = Sizes {
             layout: self.layout,
             parts,
             first_spill,
+            spill: next_spill,
             whole: None,
         };
         match sizes.links_fit() {

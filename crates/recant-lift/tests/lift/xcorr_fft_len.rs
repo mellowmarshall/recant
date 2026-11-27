@@ -144,7 +144,7 @@ fn xcorr_fft_len_near_misses_are_refused_by_name() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_xcorr_fft_len_full_sweep() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let mut cases: Vec<(u32, u32)> = EDGE_CASES.to_vec();
     for k in 0..=30u32 {
         let p = 1u32 << k;

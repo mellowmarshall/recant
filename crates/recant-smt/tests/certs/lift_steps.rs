@@ -254,7 +254,7 @@ const LEVELS: [Option<u32>; 5] = [Some(2), Some(5), Some(11), Some(23), None];
 /// on 32-bit words.
 #[test]
 fn isqrt_newton_states_its_levels_and_its_facts_are_built() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (f, u) = fixture();
     assert_eq!(u.times, 5);
     assert!(

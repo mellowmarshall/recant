@@ -174,7 +174,7 @@ fn baseline_a_runs_on_the_core_in_lockstep() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_chacha20_on_core_against_baseline_a() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (key, counter, nonce, data) = baseline_a();
     let bl = blocks(key, counter, nonce, data);
     let r = support::chacha::on_core(&bl, false);

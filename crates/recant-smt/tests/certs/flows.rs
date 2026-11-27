@@ -120,7 +120,7 @@ fn every_flow_instance_matches_and_composes() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_far_forms_match_and_compose() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let mut far = far_programs();
     far.push(no_fall_through());
     let (by, _) = flows(&far);
@@ -175,7 +175,7 @@ fn near_misses_of_the_flows_are_refused() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_the_far_flows_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let mut progs = programs();
     progs.extend(far_programs());
     progs.push(no_fall_through());

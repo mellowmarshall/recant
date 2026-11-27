@@ -324,6 +324,36 @@ pub fn profile(
     watched(file, lift, o, opt, &mut ())
 }
 
+/// Profile an already-lifted function `l` of `src` across multiple [`RunOpts`]
+/// inputs, preparing (`prepare_lifted`, including `--opt` certification) and
+/// compiling PISA-T once and reusing the compiled program across runs.
+pub fn profile_lifted_runs(
+    file: &str,
+    src: &str,
+    func: &str,
+    l: &recant_lift::Lifted,
+    runs: &[RunOpts],
+    opt: bool,
+) -> Result<Vec<(Profile, Exit)>, Exit> {
+    let prepared = crate::profile_input::prepare_lifted(file, src, func, l, opt)?;
+    let mut cache: CompiledCache = None;
+    let mut out = Vec::with_capacity(runs.len());
+    for o in runs {
+        let store = crate::profile_lifted::lifted_store(l, func, o.store.as_deref())?;
+        out.push(watched_input(
+            file,
+            Some(func),
+            &prepared,
+            &store,
+            &[],
+            o,
+            &mut (),
+            &mut cache,
+        )?);
+    }
+    Ok(out)
+}
+
 /// [`profile`], showing each step of both runs to `w`.
 pub fn watched(
     file: &str,

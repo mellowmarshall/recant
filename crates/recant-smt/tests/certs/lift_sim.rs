@@ -86,7 +86,7 @@ fn check_lift_sim_queries(items: &[(String, Lifted)]) -> usize {
 #[test]
 #[ignore = "tier2"]
 fn tier2_lift_simulation_queries_are_built_and_the_same_on_every_build() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let all = lifted();
     assert_eq!(all.len(), LIFTED_FUNCTIONS, "lift-sim");
     let looped = check_lift_sim_queries(&all);
@@ -332,7 +332,7 @@ fn check_link_moves_out(paths: &[&str], expected_zero_ancilla: usize) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_link_that_moves_out_is_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_link_moves_out(&LOOP_KERNELS, 2);
 }
 
@@ -378,7 +378,7 @@ fn check_not_well_formed(paths: &[&str]) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_module_that_is_not_well_formed_is_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_not_well_formed(&LOOP_KERNELS);
 }
 

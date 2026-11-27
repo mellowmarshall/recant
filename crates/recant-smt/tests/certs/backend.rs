@@ -48,7 +48,7 @@ fn check_backend_encoded(all: &[Built]) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_program_slice_1_accepts_is_compiled_and_encoded() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (all, refused) = built();
     for (name, e) in &refused {
         println!("backend: not compiled: {name}: {e}");

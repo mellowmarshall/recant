@@ -2,18 +2,23 @@
 
 The tiers of PLAYBOOK §15 for recant's tests. The bounds are on the whole
 command, as `ci()` in [ship-steps.sh](ship-steps.sh) runs it, not on each
-test binary. `ci()` selects the required suites from the committed diff via
-[ci_select.py](ci_select.py) (`playbook.json` `ci.select`), prints
-`ci-select: <JSON>` once, builds every test binary first when any test tier
-is selected so a tier's time is its tests, and runs each selected suite in
-parallel through `runlog --ci-suite <name>` alongside `playbook check --ship`
-(`ci.always`, started once Tier 1 finishes so Cargo checks do not contend
-with Tier 1 doc tests). §15 names its tiers by kind of check; recant treats
-the compile as setup, not as a tier (#171).
+test binary. `ci()` selects the required suites and workspace package closure
+(`packages`) from the committed diff via [ci_select.py](ci_select.py)
+(`playbook.json` `ci.select`), prints `ci-select: <JSON>` once, builds the
+selected test binaries first when any test tier is selected so a tier's time
+is its tests, and runs each selected suite in parallel through
+`runlog --ci-suite <name>` alongside `playbook check --ship` (`ci.always`,
+started concurrently with the test tiers) with fail-fast cancellation across
+sibling suites on the first failure or timeout. When `ci_select.py` returns a
+scoped package list that omits `recant-cli`, Stage 1 still pre-builds
+`recant-cli --test cli` and Tier 1 runs `tiers:: budgets::` from the manifest
+so tier and budget invariants hold on every run without compiling inside Tier 1.
+§15 names its tiers by kind of check; recant treats the compile as setup, not
+as a tier (#171).
 
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|
-| build | compile every `--lib --test '*' --bin workloads` binary and write its manifest (setup, not a tier; skipped when no test tier is selected) | `python3 scripts/ship/par-test.py --write-manifest <file>` (overlapped with `cargo fmt --all --check`, and `scripts/smt/setup.sh` when Tier 3 is selected) | not timed against §15 |
+| build | compile every selected `--lib --test '*' --bin workloads` binary and write its manifest (setup, not a tier; skipped when no test tier is selected) | `python3 scripts/ship/par-test.py --write-manifest <file>` (with `--packages` when scoped, overlapped with `scripts/smt/setup.sh` when Tier 3 is selected) | not timed against §15 |
 | 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest <file>` | its work limits (below); under 60 s is §15's, for information |
 | 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | `runlog --ci-suite tier2 -- runlog --name tier2 -- timeout 900 python3 scripts/ship/par-test.py --manifest <file> -- --ignored tier2_` | its work limits (below); under 3 minutes is §15's, for information |
 | 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model --test model` solver tests, run concurrently with host-wide `SolverGate` (`flock` slots under `RECANT_TOOLS/z3-slots`) capping live Z3 processes on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `runlog --ci-suite tier3 -- runlog --name tier3 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest <file>` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (capped host-wide at <= 6 live Z3 processes on cache misses) |
@@ -79,16 +84,18 @@ place of §15's seconds:
   engine counts in a local integer and charges its thread's account once
   a run. What each unit bounds: the crate's docs.
 - **Budgets.** Every Tier 2 test, and each heavy Tier 1 test, starts its
-  budget with `let _budget = recant_meter::budget!();` as the first line
+  budget with `let _budget = recant_meter_budgets::budget!();` as the first line
   of its body. The budgets are stated once, in `BUDGETS` of
-  [budgets.rs](../../crates/recant-meter/src/budgets.rs), whose docs give
+  [recant-meter-budgets](../../crates/recant-meter-budgets/src/lib.rs) (a
+  `[dev-dependencies]`-only crate so budget table edits never invalidate
+  library builds across the workspace, #887), whose docs give
   which Tier 1 tests are heavy, the calibration and when a test fails
   (past its budget, or under half of it). Each test has its own account, so tests
   that run in parallel do not mix their counts; a thread it spawns charges
   it through `recant_meter::carry`, and a value shared between tests
   (`recant_meter::Once`) charges its building to each test that reads it.
 - **Tier limits.** Each tier's limit, per unit, is stated once, in
-  `TIER_LIMITS` of the same file. The Tier 1 check
+  `TIER_LIMITS` of the same crate. The Tier 1 check
   [budgets.rs](../../crates/recant-cli/tests/cli/budgets.rs) sums the
   budgets of each tier (a test's tier is read from its ignore reason, as
   above) and fails when a sum passes its tier's limit, when a Tier 2 test
@@ -104,7 +111,7 @@ place of §15's seconds:
   heavy have no budget.
 - **Tier 1 growth rule (#526).** Any new Tier 1 test that takes more than
   2.5 reference seconds needs a `recant_meter` budget (in
-  [budgets.rs](../../crates/recant-meter/src/budgets.rs)) and a stated
+  [recant-meter-budgets](../../crates/recant-meter-budgets/src/lib.rs)) and a stated
   reason in its PR to stay in Tier 1 rather than moving to `tier2_` with
   a cheaper Tier 1 representative. Because host speed varies by 2x to 3x
   across days, turn a local wall measurement into CI-10318 reference
@@ -151,7 +158,7 @@ relation's two gaps).
   of those tests, byte for byte: everything but the solver's outputs is
   made again from the source. A certificate whose text is new or changed
   has no row, and the test fails with the writer's command. Both are
-  Tier 2 tests under their work budgets (`recant_meter::budgets`) and
+  Tier 2 tests under their work budgets (`recant_meter_budgets`) and
   Tier 2's hang guard; they take 13.6 s and 1.3 s (logan-MS-7C56, 6
   threads; the 8 replays they replace took 19.0 s and 1.3 s). The bodies
   run once on a ship.

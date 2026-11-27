@@ -316,7 +316,7 @@ fn check_slice_near_misses() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_slice_near_misses();
     check_adler_slices(
         &[

@@ -73,7 +73,7 @@ pub(crate) fn loop_free() -> Vec<(String, Func, Lifted)> {
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_loop_free_lifted_function_passes_the_structural_check() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let all = loop_free();
     assert!(all.len() >= 30, "{} loop-free functions", all.len());
     crate::lift_checker_cases::check_loop_free_structural(&all);
@@ -115,7 +115,7 @@ pub(super) fn refuse_in(
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_the_lift_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     crate::lift_checker_cases::check_lift_near_misses(&crate::lift_checker::loop_free);
 }
 
@@ -261,7 +261,7 @@ fn near_misses_of_joins_after_updates_in_place_are_refused() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_rule_with_the_wrong_precondition_is_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     crate::lift_checker_cases::check_wrong_precondition(&loop_free());
 }
 

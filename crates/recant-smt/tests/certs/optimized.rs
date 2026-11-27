@@ -82,7 +82,7 @@ fn check_pass_on(programs: &[Real]) -> (usize, usize, usize, usize) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_pass_on_every_real_program() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     assert_eq!(
         check_pass_on(&real_programs()),
         (LINEAR_REGIONS, CANDIDATES, KEPT, CHANGED_PROGRAMS)
@@ -105,7 +105,7 @@ fn the_pass_on_real_programs_sample() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_optimized_programs_run_as_the_originals() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let programs = real_programs();
     let items: Vec<(&str, &Real)> = ["linear", "e-graph", "both"]
         .into_iter()

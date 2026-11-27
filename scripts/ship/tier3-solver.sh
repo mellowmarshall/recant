@@ -19,10 +19,28 @@
 set -euo pipefail
 
 manifest=""
-if [ "${1:-}" = "--manifest" ]; then
-  manifest="${2:?usage: tier3-solver.sh [--manifest FILE]}"
-  shift 2
-fi
+packages=""
+test_threads=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --manifest)
+      manifest="${2:?usage: tier3-solver.sh [--manifest FILE] [--packages P1,P2] [--test-threads N]}"
+      shift 2
+      ;;
+    --packages)
+      packages="${2:-}"
+      shift 2
+      ;;
+    --test-threads)
+      test_threads="${2:?usage: tier3-solver.sh --test-threads N}"
+      shift 2
+      ;;
+    *)
+      echo "tier3-solver.sh: unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+done
 
 out=$(mktemp -d)
 flushed=0
@@ -33,7 +51,9 @@ flush_logs() {
     flushed=1
     local f
     for f in "$out"/01-certs.log "$out"/02-cli.log "$out"/03-model.log; do
-      [ -s "$f" ] && cat "$f"
+      if [ -s "$f" ]; then
+        cat "$f"
+      fi
     done
   fi
 }
@@ -51,12 +71,31 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+pkg_selected() {
+  local want="$1"
+  [ -z "$packages" ] && return 0
+  case ",$packages," in
+    *",$want,"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 run_tier3() {
-  if [ -n "$manifest" ]; then
-    python3 scripts/ship/par-test.py --run-one --manifest "$manifest" "$@"
-  else
-    python3 scripts/ship/par-test.py --run-one "$@"
+  local pkg="" args=() prev="" a
+  for a in "$@"; do
+    if [ "$prev" = "-p" ]; then
+      pkg="$a"
+      break
+    fi
+    prev="$a"
+  done
+  if [ -n "$pkg" ] && ! pkg_selected "$pkg"; then
+    return 0
   fi
+  args=(python3 scripts/ship/par-test.py --run-one)
+  [ -n "$manifest" ] && args+=(--manifest "$manifest")
+  [ -n "$test_threads" ] && args+=(--test-threads "$test_threads")
+  "${args[@]}" "$@"
 }
 
 run_tier3 -p recant-smt --test certs -- --ignored \

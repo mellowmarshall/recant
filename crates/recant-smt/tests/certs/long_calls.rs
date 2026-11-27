@@ -103,7 +103,7 @@ fn chacha(m: u32) -> Vec<u32> {
 #[test]
 #[ignore = "tier2"]
 fn tier2_long_calls_and_a_real_far_jump_run_and_match() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (m, c) = long_calls();
     let by = census(&c);
     assert!(
@@ -279,7 +279,7 @@ fn addi_moved(c: &Compiled, at: usize, by: i16) -> Compiled {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_long_calls_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (m, c) = long_calls();
     let checked = wf::check(&m).expect("checked");
     let refused = |p: &Compiled, what: &str| match check(&checked, p) {

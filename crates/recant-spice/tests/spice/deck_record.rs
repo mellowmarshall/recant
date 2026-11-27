@@ -67,7 +67,7 @@ fn front_decks_sample_are_the_measured_ones() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_front_decks_are_the_measured_ones() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     fresh(Table::Front, recant_energy::FRONT_TSV, false);
 }
 

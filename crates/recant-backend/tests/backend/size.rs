@@ -163,7 +163,7 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_each_case_that_may_change_the_rest_takes_the_whole_compile() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_whole_compile_cases(fill(33_000));
 }
 
@@ -290,7 +290,7 @@ fn a_change_with_far_labels_is_recounted_locally_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_change_with_far_labels_is_recounted_locally() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_change_with_far_labels(fill);
 }
 
@@ -325,7 +325,7 @@ fn a_change_of_the_far_labels_is_recounted_locally_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_change_of_the_far_labels_is_recounted_locally() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_change_of_far_labels(fill);
 }
 
@@ -450,7 +450,7 @@ fn a_block_whose_own_label_becomes_far_is_emitted_again_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_block_whose_own_label_becomes_far_is_emitted_again() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_own_label_becomes_far(&fill(33_000));
 }
 
@@ -534,7 +534,7 @@ fn a_block_with_one_of_its_reads_changed_is_emitted_again_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_block_with_one_of_its_reads_changed_is_emitted_again() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_read_changed_emitted_again(&fill(33_000));
 }
 
@@ -579,7 +579,7 @@ fn a_far_label_that_pushes_another_pair_out_is_counted_as_compiled_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_far_label_that_pushes_another_pair_out_is_counted_as_compiled() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_far_label_pushes_another(fill, 1);
 }
 
@@ -625,7 +625,7 @@ fn a_pairs_ends_are_found_again_in_a_grown_block_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_pairs_ends_are_found_again_in_a_grown_block() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_pairs_ends_in_grown_block(fill);
 }
 
@@ -649,6 +649,6 @@ fn a_recount_takes_the_far_cascade_to_its_fixpoint_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_recount_takes_the_far_cascade_to_its_fixpoint() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_recount_far_cascade(fill, 1);
 }

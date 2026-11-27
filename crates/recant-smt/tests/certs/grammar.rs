@@ -122,7 +122,7 @@ fn check_line_mutants(ir: &str, syms: &[String]) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_line_mutant_is_refused_by_both_gates_or_read_alike() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let ir = ir::ir_host();
     let lift_gated = recant_lift::gate(ir).expect("gate");
     let smt_gated = llvm_ir::gate(ir).expect("gate");

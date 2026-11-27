@@ -13,3 +13,6 @@ recant-meter = { path = "../recant-meter" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+recant-meter-budgets = { path = "../recant-meter-budgets" }

@@ -13,3 +13,6 @@ recant-syntax = { path = "../recant-syntax" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+recant-meter-budgets = { path = "../recant-meter-budgets" }

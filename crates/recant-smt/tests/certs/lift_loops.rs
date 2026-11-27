@@ -81,7 +81,7 @@ pub(super) fn one(all: &[(String, Func, Lifted)], name: &str) -> (Func, Lifted) 
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_lifted_loop_passes_the_structural_check() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let all = looped();
     let found: Vec<Found> = all
         .iter()
@@ -166,7 +166,7 @@ pub(super) fn by_two(st: &mut Stmt) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_in_place_loops_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (f, l) = one(&looped(), "lifted kernels::ops_loop");
     crate::lift_loops_cases::check_in_place_near_misses(&f, &l);
 }
@@ -177,7 +177,7 @@ fn tier2_near_misses_of_in_place_loops_are_refused() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_the_stated_relation_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let all = looped();
     for name in ["lifted kernels::ops_loops", "gaps gaps::ops_branch_loop"] {
         let (f, l) = one(&all, name);
@@ -192,7 +192,7 @@ fn tier2_near_misses_of_the_stated_relation_are_refused() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_unrolled_loops_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (f, l) = one(&looped(), "gaps gaps::ops_const_loop");
     crate::lift_loops_cases::check_unrolled_near_misses(&f, &l);
 }
@@ -303,7 +303,7 @@ pub(super) fn operands(k: &mut llvm_ir::Kind) -> Vec<&mut Arg> {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_reads_and_back_edges_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let all = looped();
     crate::lift_loops_cases::check_reads_and_back_edges(&all);
 }
@@ -384,7 +384,7 @@ pub(super) fn changed_with(
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_freshness_joins_and_stops_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let all = looped();
     crate::lift_loops_cases::check_freshness_joins_and_stops(&all);
 }
@@ -402,7 +402,7 @@ fn tier2_near_misses_of_freshness_joins_and_stops_are_refused() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_nested_loops_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (f, l) = one(&looped(), "gaps gaps::nested");
     crate::lift_rotations_cases::check_nested_near_misses(&f, &l);
 }
@@ -458,7 +458,7 @@ pub(super) fn first(change: impl Fn(&mut Stmt)) -> impl FnMut(&mut Stmt) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_guarded_rotations_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (f, l) = one(&looped(), "suite suite::arith::gcd");
     crate::lift_rotations_cases::check_guarded_rotations_near_misses(&f, &l);
 }

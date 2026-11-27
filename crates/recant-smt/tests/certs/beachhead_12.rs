@@ -125,7 +125,7 @@ fn beachhead_12_two64_lemmas_and_near_misses() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_beachhead_12_builds_all_certificates() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let ir = ir_rv32(0);
     for &(m, k) in KERNELS {
         let a = kernel_certs(ir, m, k);

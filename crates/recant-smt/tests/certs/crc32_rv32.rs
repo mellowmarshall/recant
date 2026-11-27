@@ -177,7 +177,7 @@ fn check_runs(l: &Lifted, inputs: &[&[u8]]) {
 
 #[test]
 fn crc32_checksum_rv32im_at_cap_43_runs_like_native_and_refuses_near_misses() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let ir = rv32_ir();
     let (f, l) = both(ir, CAP);
     assert_eq!(f.memory.as_ref().expect("mem").msize, SLOTS);

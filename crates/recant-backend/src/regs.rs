@@ -46,7 +46,9 @@
 //! and r30, r31 and the stack return to 0 after each call.
 
 mod pressure;
+pub(crate) mod spill_cache;
 mod weight;
+pub(crate) use spill_cache::SpillModel;
 pub(crate) use weight::single_trip;
 
 use crate::Error;

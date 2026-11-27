@@ -587,7 +587,7 @@ fn cmos_rv32_measures_memory_backed_kernel_with_integer_only_store() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_lifted_array_kernels_profile_and_analyze_with_data_memory() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let ir = Temp::with("arrays-mem.ll", arrays_ir());
     let f = ir.path().to_str().expect("UTF-8 path");
 

@@ -313,7 +313,7 @@ fn full_header() -> Header {
 #[test]
 #[ignore = "tier2"]
 fn tier2_gnu_gzip_decodes_deflater_output() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let gzip_path = std::path::Path::new("/usr/bin/gzip");
     assert!(
         gzip_path.exists(),

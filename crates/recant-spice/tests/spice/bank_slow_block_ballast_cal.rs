@@ -68,6 +68,7 @@ use crate::bank_slow_block::{
     CM, LAW, LOOP, loop_energy, margin_exits, segments, setup, store, whole,
 };
 use crate::bank_slow_block_ballast::{fj, harmonics};
+use crate::bank_slow_block_symtree_g2_rule::Integrity;
 use recant_spice::bank::Design;
 use recant_spice::bank_ballast::{self as bb, FinBallast};
 use recant_spice::bank_ballast_cal::{self as cal, BallastCal};
@@ -157,7 +158,7 @@ fn plant<'a>(cx: &'a Ctx, blocks: &[Block], fb: Option<FinBallast>) -> Plant<'a>
 pub(crate) fn ballast_checks(r: &Looped, fb: &FinBallast, cycles: usize) -> Vec<String> {
     let mut fails = Vec::new();
     for s in &r.segments {
-        if let Some(j) = s.jump.filter(|j| j.ballast > 1e-6) {
+        if let Some(j) = s.jump.filter(|j| j.ballast > Integrity::MAX_JUMP) {
             fails.push(format!(
                 "the ballast's restart at {} jumped {:e}",
                 s.first, j.ballast

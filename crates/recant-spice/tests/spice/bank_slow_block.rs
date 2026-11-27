@@ -103,16 +103,19 @@
 //! `band` ≤ 1.1 %), and windows 2–3 combine that unresolved drift with
 //! full acquiring-mode sign-LMS kicks and post-step ramps on every phase.
 
+use crate::bank_slow_block_symtree_g2_rule::{
+    Integrity, is_judged_passive_seam, seg_len, seg_seam,
+};
 use recant_spice::asap7;
 use recant_spice::bank::{C_REF, Design};
+use recant_spice::bank_ballast::FinBallast;
 use recant_spice::bank_cosim::{Pattern, errors};
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_even::{self as be, EVENS};
 use recant_spice::bank_lock::{SUSTAINER, WAVE_MARGIN};
 use recant_spice::bank_relock::Law;
 use recant_spice::bank_slow::{SLOW, Slow};
-use recant_spice::bank_slow_block::{self as sb, Looped, Plant, exits, seam, worst};
-use recant_spice::bank_slow_block_seg::SEGMENT;
+use recant_spice::bank_slow_block::{self as sb, Looped, Plant, exits, worst};
 use recant_spice::bank_slow_cost::COST;
 use recant_spice::ngspice_budget::{Ledger, check, recording};
 use recant_spice::vdd_flavor::Cond;
@@ -162,20 +165,32 @@ pub(crate) fn setup(ledger: &Ledger) -> (Ctx, Vec<recant_spice::bank_cosim_jobs:
     (cx, blocks)
 }
 
+/// Failure text emitted by [`whole`] when the drive count does not match
+/// `1 + cycles / LOOP.m` (filtered by parity mode's own update-count check).
+pub(crate) const MISSING_UPDATE: &str = "an update is missing";
+
 /// Print the segment table; the failures of its restarts (a jump over
-/// 1 µV, a passive boundary stepped more than 3× its flanks).
+/// [`Integrity::MAX_JUMP`], a judged passive boundary stepped more than
+/// [`Integrity::MAX_SEAM`]× its flanking segments).
 pub(crate) fn segments(d: &Design, r: &Looped) -> Vec<String> {
+    segments_with(d, r, None)
+}
+
+/// [`segments`], excluding scheduled `FinBallast` onsets on sub-`SEGMENT`
+/// (Law (b) 8-cycle) restarts when `fb` is provided.
+pub(crate) fn segments_with(d: &Design, r: &Looped, fb: Option<&FinBallast>) -> Vec<String> {
     eprintln!(
         "| segment | wall s | s / cycle | peak MiB | points | read | .ic jump bank / block V | seam amp (Δ/ref) / deg (Δ/ref) |"
     );
     eprintln!("|---|---|---|---|---|---|---|---|");
     let mut fails = Vec::new();
-    for s in &r.segments {
+    for (i, s) in r.segments.iter().enumerate() {
         let m = s.meta;
+        let len = seg_len(r, i);
         let j = s.jump.map_or("—".into(), |j| {
             format!("{:.2e} / {:.2e}", j.bank, j.block)
         });
-        let sm = seam(d, &r.cycles, s.first);
+        let sm = seg_seam(d, r, i).map(|(_, x)| x);
         let txt = sm.map_or("—".into(), |x| {
             format!(
                 "{:.2}x ({:.4}/{:.4}) / {:.2}x ({:.3}°/{:.3}°)",
@@ -185,19 +200,23 @@ pub(crate) fn segments(d: &Design, r: &Looped) -> Vec<String> {
         eprintln!(
             "| {}–{} | {:.1} | {:.2} | {:.1} | {} | {} | {j} | {txt} |",
             s.first,
-            s.first + SEGMENT - 1,
+            s.first + len.saturating_sub(1),
             m.wall,
-            m.wall / SEGMENT as f64,
+            m.wall / len.max(1) as f64,
             m.peak as f64 / f64::from(1 << 20),
             m.points,
             s.cached
         );
-        if s.jump.is_some_and(|j| j.bank > 1e-6 || j.block > 1e-6) {
+        if s.jump
+            .is_some_and(|j| j.bank > Integrity::MAX_JUMP || j.block > Integrity::MAX_JUMP)
+        {
             fails.push(format!("the restart at {} jumped: {:?}", s.first, s.jump));
         }
-        if s.first > 0 && !s.first.is_multiple_of(LOOP.m) {
+        if is_judged_passive_seam(r, i, fb) {
             match sm {
-                Some(x) if x.amp_ratio <= 3.0 && x.deg_ratio <= 3.0 => {}
+                Some(x)
+                    if x.amp_ratio <= Integrity::MAX_SEAM && x.deg_ratio <= Integrity::MAX_SEAM => {
+                }
                 x => fails.push(format!("passive restart at {} stepped: {x:?}", s.first)),
             }
         }
@@ -214,7 +233,7 @@ pub(crate) fn whole(r: &Looped, cycles: usize) -> Vec<String> {
         }
     }
     if r.drives.iter().any(|x| x.len() != 1 + cycles / LOOP.m) {
-        fails.push("an update is missing".into());
+        fails.push(MISSING_UPDATE.into());
     }
     fails
 }

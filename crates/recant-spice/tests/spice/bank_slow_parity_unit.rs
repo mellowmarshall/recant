@@ -418,3 +418,31 @@ fn bank_slow_parity_s8_decks_keep_the_state_nodes() {
         "an ngspice run was made"
     );
 }
+
+#[test]
+fn copy_missing_rejects_nested_destination_and_copies_sibling() {
+    use crate::bank_slow_block_symtree_g3::copy_missing;
+    let base = std::env::temp_dir().join(format!("recant-copy-missing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let src = base.join("src");
+    let nested = src.join("scratch");
+    let sibling = base.join("dst");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("a.txt"), "one").unwrap();
+    let hit = std::panic::catch_unwind(|| copy_missing(&src, &nested));
+    assert!(hit.is_err(), "nested destination must be rejected");
+    assert!(!nested.exists(), "nested destination must not be created");
+    std::fs::create_dir_all(&sibling).unwrap();
+    std::fs::write(sibling.join("a.txt"), "keep").unwrap();
+    std::fs::write(src.join("b.txt"), "two").unwrap();
+    copy_missing(&src, &sibling);
+    assert_eq!(
+        std::fs::read_to_string(sibling.join("a.txt")).unwrap(),
+        "keep"
+    );
+    assert_eq!(
+        std::fs::read_to_string(sibling.join("b.txt")).unwrap(),
+        "two"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

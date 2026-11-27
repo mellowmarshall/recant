@@ -39,7 +39,7 @@ fn table(name: &str, text: &str) {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data")
         .join(name);
-    if std::env::var_os("RECANT_G3B_WRITE").is_some() {
+    if recant_spice::harness_env::g3b_write() {
         std::fs::write(&file, text).unwrap();
     }
     let committed = std::fs::read_to_string(&file).unwrap();

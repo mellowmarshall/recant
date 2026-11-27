@@ -30,8 +30,38 @@
       "apps": [],
       "tooling": true
     },
+    "RECANT_G2_STORE": {
+      "why": "read in crates/recant-spice/src/harness_env.rs (g2_store, used by crates/recant-spice/tests/spice/bank_slow_block_symtree_g2.rs, #754, #774, #859): optional override path for the opt-in Gate 2 SPICE segment store; not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
+    "RECANT_G3B_WRITE": {
+      "why": "read in crates/recant-spice/src/harness_env.rs (g3b_write, used by crates/recant-spice/tests/spice/bank_slow_block_symtree_g3b_cached.rs, #774, #859): opt-in flag enabling regeneration of committed Gate 3b cached reference tables during local refresh runs; not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
+    "RECANT_G3_CYCLES": {
+      "why": "read in crates/recant-spice/src/harness_env.rs (g3_cycles, used by crates/recant-spice/tests/spice/bank_slow_block_symtree_g3.rs, #774, #859): optional cycle count override for opt-in Gate 3 closed-loop SPICE runs (default 1536; 256 for Step 2); not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
+    "RECANT_G3_STORE": {
+      "why": "read in crates/recant-spice/src/harness_env.rs (g3_store, used by crates/recant-spice/tests/spice/bank_slow_block_symtree_g3.rs and the opt-in Gate 3/parity SPICE harnesses, #774, #859): optional store directory override for opt-in Gate 3 and Law (b) parity SPICE runs; not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
+    "RECANT_G3_WRITE_ACCS": {
+      "why": "read in crates/recant-spice/src/harness_env.rs (g3_write_accs, used by crates/recant-spice/tests/spice/bank_slow_block_symtree_g3_cached.rs, #774, #859): opt-in flag enabling regeneration of committed Gate 2 seed-0 replay accumulators during local refresh runs; not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
     "RECANT_METER_OUT": {
       "why": "read in crates/recant-cli/src/main.rs (#554): optional file path where the recant binary writes its recant-meter work account when set; set only by the CLI test helper (crates/recant-cli/tests/cli/support.rs) for budgeted tests, not by the fleet",
+      "apps": [],
+      "tooling": true
+    },
+    "RECANT_PARITY_CYCLES": {
+      "why": "read in crates/recant-spice/src/harness_env.rs (parity_cycles, used by crates/recant-spice/tests/spice/bank_slow_parity_smoke.rs, #774, #859): optional cycle count override for opt-in Law (b) parity smoke runs (default 64); not set by the fleet",
       "apps": [],
       "tooling": true
     },

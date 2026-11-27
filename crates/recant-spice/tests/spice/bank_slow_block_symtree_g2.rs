@@ -50,10 +50,10 @@ pub(crate) const PLAN: usize = 2048;
 pub(crate) const SEED: u64 = 0;
 
 fn store() -> PathBuf {
-    std::env::var_os("RECANT_G2_STORE").map_or_else(|| PathBuf::from(GATE2_STORE), PathBuf::from)
+    recant_spice::harness_env::g2_store(GATE2_STORE)
 }
 
-pub(crate) fn env_usize(v: &str, d: usize) -> usize {
+fn env_usize(v: &str, d: usize) -> usize {
     std::env::var(v)
         .ok()
         .and_then(|s| s.parse().ok())

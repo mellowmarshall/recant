@@ -25,7 +25,7 @@
 use crate::bank_slow_block::{LAW, LOOP};
 use crate::bank_slow_block_ballast_cal::status;
 pub(crate) use crate::bank_slow_block_symtree_g2::{
-    GATE2_STORE, PLAN, SEED, coupled_ctx_in, env_usize, fets, seg_deck,
+    GATE2_STORE, PLAN, SEED, coupled_ctx_in, fets, seg_deck,
 };
 use crate::bank_slow_block_symtree_g2_rule::{Outcome, bad, held_by, integrity, verdict};
 use crate::bank_slow_block_symtree_g3_go::{
@@ -51,13 +51,59 @@ pub(crate) const DEFAULT_STORE: &str = "/data/Dev/recant/bank-store-symtree-g3";
 pub(crate) const GIB: f64 = (1u64 << 30) as f64;
 
 pub(crate) fn store() -> PathBuf {
-    std::env::var_os("RECANT_G3_STORE").map_or_else(|| PathBuf::from(DEFAULT_STORE), PathBuf::from)
+    recant_spice::harness_env::g3_store(DEFAULT_STORE)
+}
+
+/// Resolve `p` to an absolute canonical path even when its leaf directories do
+/// not exist yet, normalizing `.` and `..` in the non-existent tail.
+fn canonical_or_ancestor(p: &Path) -> PathBuf {
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap().join(p)
+    };
+    let mut norm = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                norm.pop();
+            }
+            other => norm.push(other.as_os_str()),
+        }
+    }
+    let mut cur = norm.as_path();
+    let mut tail = Vec::new();
+    while !cur.exists() {
+        let Some(name) = cur.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        cur = parent;
+    }
+    let mut base = std::fs::canonicalize(cur).unwrap_or_else(|_| cur.to_path_buf());
+    for part in tail.into_iter().rev() {
+        base.push(part);
+    }
+    base
 }
 
 /// Copy `from` to `to` (recursively when `from` is a directory), skipping
-/// files that already exist at `to`.
+/// files that already exist at `to`. Rejects destinations equal to or nested
+/// inside `from` before creating any directory so recursive copies cannot loop.
 pub(crate) fn copy_missing(from: &Path, to: &Path) {
     if from.is_dir() {
+        let src = std::fs::canonicalize(from).unwrap();
+        let dst = canonical_or_ancestor(to);
+        assert!(
+            !dst.starts_with(&src),
+            "copy_missing destination `{}` is inside source `{}`",
+            to.display(),
+            from.display()
+        );
         std::fs::create_dir_all(to).unwrap();
         for e in std::fs::read_dir(from).unwrap() {
             let p = e.unwrap().path();
@@ -334,7 +380,7 @@ fn gate3_step1() {
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn gate3_run() {
     let ledger = Ledger::default();
-    let cycles = env_usize("RECANT_G3_CYCLES", 1536);
+    let cycles = recant_spice::harness_env::g3_cycles(1536);
     assert!(cycles.is_multiple_of(LOOP.m) && cycles <= PLAN);
     let cx = coupled_ctx();
     let d = &cx.design;

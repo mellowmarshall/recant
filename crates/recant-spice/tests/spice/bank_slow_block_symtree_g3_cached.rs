@@ -290,7 +290,7 @@ pub(crate) fn gate2_store_parity(d: &Design, tau: f64) -> Vec<Strobes> {
         .collect();
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/g2_replay_acc.txt");
     let head = "# Gate 2 (#754) seed-0 counters per update: ph dc c1 s1 .. c9 s9\n";
-    if std::env::var_os("RECANT_G3_WRITE_ACCS").is_some() {
+    if recant_spice::harness_env::g3_write_accs() {
         std::fs::write(&file, format!("{head}{text}")).unwrap();
     }
     let committed = std::fs::read_to_string(&file).unwrap();

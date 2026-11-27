@@ -8,7 +8,6 @@
 //! model, `D = smoke − unperturbed` when [`UNPERTURBED`] is there) and T3
 //! (the sanity envelope over `c = 48 .. 63`).
 use crate::bank_slow_block::{LAW, LOOP};
-use crate::bank_slow_block_symtree_g2::env_usize;
 use crate::bank_slow_block_symtree_g2_rule::integrity;
 use crate::bank_slow_block_symtree_g3::{
     DEFAULT_STORE, GIB, PLAN, SEED, copy_missing, coupled_ctx, rot_logic, store,
@@ -317,7 +316,7 @@ fn bank_slow_parity_smoke() {
         "RECANT_G3_STORE must be a scratch store"
     );
     copy_missing(Path::new(DEFAULT_STORE), &dir);
-    let total = env_usize("RECANT_PARITY_CYCLES", 64);
+    let total = recant_spice::harness_env::parity_cycles(64);
     assert!((64..=PLAN).contains(&total), "{total} cycles");
     let ledger = Ledger::default();
     let cx = coupled_ctx();

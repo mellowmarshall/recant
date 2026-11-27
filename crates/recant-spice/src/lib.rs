@@ -161,6 +161,7 @@ pub mod devices;
 pub mod energy;
 pub mod harmonic;
 pub mod harmonic_shape;
+pub mod harness_env;
 pub mod lal2;
 pub mod lal2_balance;
 pub mod lal2_chain;

@@ -26,6 +26,7 @@ use recant_spice::bank_ballast_deck as bbd;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_coupled::{Banked, coupled_deck};
 use recant_spice::bank_cosim_jobs::{Block, Ctx};
+use recant_spice::bank_cosim_rot::ctx_segment_chain;
 use recant_spice::bank_even as be;
 use recant_spice::bank_slow_block::{self as sb, Looped, Plant, exits, worst};
 use recant_spice::bank_slow_block_seg::{self as seg, SEGMENT};
@@ -36,7 +37,7 @@ use recant_spice::ngspice_budget::{Ledger, check, recording};
 use recant_spice::vdd_flavor::Cond;
 use std::io::Write;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(crate) const GATE1_STORE: &str = "/data/Dev/recant/symtree-store-752";
 pub(crate) const GATE2_STORE: &str = "/data/Dev/recant/bank-store-symtree-g2";
@@ -90,17 +91,21 @@ fn symtree_block(ledger: &Ledger) -> Block {
     b
 }
 
-/// The coupled run's context: #729's bench, the block as shared trees, the
-/// block's logic checked per segment.
-fn coupled_ctx() -> Ctx {
-    let mut cx = Ctx::new(&asap7::tools_dir(), &store().join("bank-cosim"), 0).unwrap();
-    assert_eq!((cx.design.pick.f, cx.design.pick.vdd), (10e6, 0.70));
-    assert_eq!(cx.cond, Cond::TYPICAL);
+/// The coupled run's context for `bench` (`bank-cosim` store dir): #729's
+/// bench, the block as shared trees, the block's logic checked per segment.
+pub(crate) fn coupled_ctx_in(bench: &Path) -> Ctx {
+    let mut cx = Ctx::new(&asap7::tools_dir(), bench, 0).unwrap();
+    assert_eq!(
+        (cx.design.pick.f, cx.design.pick.vdd, cx.cond),
+        (10e6, 0.70, Cond::TYPICAL)
+    );
     cx.design = be::with_traps(&cx.design, CM);
-    cx.symtree = true;
-    cx.balanced = false;
-    cx.check_logic = true;
+    (cx.symtree, cx.balanced, cx.check_logic) = (true, false, true);
     cx
+}
+
+fn coupled_ctx() -> Ctx {
+    coupled_ctx_in(&store().join("bank-cosim"))
 }
 
 fn plan(cx: &Ctx, cycles: usize) -> FinBallast {
@@ -145,15 +150,15 @@ fn setup<'a>(cx: &'a Ctx, blocks: &[Block]) -> (Plant<'a>, FinBallast) {
 }
 
 /// Segment `first`'s deck before any restart (the start drives) and its
-/// kept nodes, at a run of `total` cycles.
-fn seg_deck(
+/// kept nodes, at a run of `total` cycles (plain or rotated per `cx.rot4`).
+pub(crate) fn seg_deck(
     cx: &Ctx,
     rails: &[Banked],
     fb: &FinBallast,
     (first, total): (usize, usize),
 ) -> (String, usize) {
     let (d, t) = (&cx.design, &cx.timing);
-    let mut chain = seg::chain(Pattern::Random, false, (first, SEGMENT, total)).unwrap();
+    let mut chain = ctx_segment_chain(cx, Pattern::Random, (first, total)).unwrap();
     cx.apply_cells(&mut chain);
     let body = cx.body(&chain, t);
     let own = coupled_deck(&body, d, t, rails).unwrap();

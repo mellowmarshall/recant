@@ -155,7 +155,8 @@ pub(crate) fn pass2b(cx: &Ctx, ledger: &Ledger) -> Pass2b {
         g_fast: cal.g_fast,
         recip_v: pb::recip(&read[0], &read[1], Reading::v_l),
         recip_h: pb::recip(&read[0], &read[1], |r| r.h_odd),
-        c_dc: pb::c_dc_fit(&read[0], &read[1]),
+        c_dc: pb::c_dc_fit(&read[0], &read[1], cx.timing.cycle()),
+        cycle: cx.timing.cycle(),
     };
     log(&read, &cal, &diag, &pre);
     Pass2b {
@@ -242,7 +243,7 @@ fn log(read: &[Vec<Vec<Reading>>], cal: &Cal, x: &Diag, pre: &[Banked]) {
         x.logic,
         x.budget
     );
-    let tails: Vec<f64> = x.g_fast.iter().map(|g| pb::tail(*g)).collect();
+    let tails: Vec<f64> = x.g_fast.iter().map(|g| pb::tail(*g, x.cycle)).collect();
     let c1a: Vec<f64> = x.recip_v.iter().zip(&tails).map(|(r, t)| r - t).collect();
     eprintln!(
         "### Gate 3c: C1a tail mV {:?}, C1a residual mV {:?}; C_DC fit even/odd {:.2}/{:.2} pF",

@@ -23,6 +23,7 @@ use crate::bank_slow_block_symtree_g2_rule::held_by;
 use crate::bank_slow_block_symtree_g3_go::{
     BY, G2_HELD, MC_SHARE, MC_SHARE_HIGH, Step1, design, step1_go,
 };
+use recant_meter::Unit;
 use recant_spice::bank::Design;
 use recant_spice::bank_g3_replay::{self as rp, G_DC_G3, G_DC_G3_HIGH};
 use recant_spice::bank_slow::{STROBES, strobe};
@@ -77,6 +78,7 @@ pub(crate) fn strobe_dv0(d: &Design, v: &[[f64; STROBES]], w: std::ops::Range<us
 pub(crate) fn gate2_back_test(d: &Design, tau: f64) -> (f64, Vec<f64>, usize) {
     let by = G2_CYCLES - 1;
     let gs = (&G2_DV0[..], &G_DC_G2[..]);
+    recant_meter::charge(Unit::Sweep, SEEDS * TICKS as u64);
     let (all, each) = rp::static_share(d, (&LOOP, &LAW), tau, gs, (0..SEEDS, by));
     let pct: Vec<f64> = each.iter().map(|x| (1000.0 * x).round() / 10.0).collect();
     let agree = |p: usize| (each[p] >= 0.5) == G2_HELD[p].is_some();
@@ -99,6 +101,7 @@ pub(crate) fn gate2_back_test(d: &Design, tau: f64) -> (f64, Vec<f64>, usize) {
 /// The closed-loop holds of a static plant `dv0[p]` off target per rail
 /// with Gate 3's conductances, at `seed` over 1,024 cycles.
 pub(crate) fn gate3_holds(d: &Design, tau: f64, dv0: &[f64], seed: u64) -> Vec<Option<usize>> {
+    recant_meter::charge(Unit::Sweep, dv0.len() as u64);
     rp::static_holds(d, (&LOOP, &LAW), tau, (dv0, &G_DC_G3), (BY + 1, seed))
 }
 
@@ -110,6 +113,7 @@ pub(crate) fn gate3_share(d: &Design, tau: f64, dv0: &[f64]) -> (f64, Vec<f64>) 
 
 /// [`gate3_share`] at the conductances `g` (S) per rail.
 pub(crate) fn gate3_share_at(d: &Design, tau: f64, dv0: &[f64], g: &[f64]) -> (f64, Vec<f64>) {
+    recant_meter::charge(Unit::Sweep, SEEDS * dv0.len() as u64);
     rp::static_share(d, (&LOOP, &LAW), tau, (dv0, g), (0..SEEDS, BY))
 }
 
@@ -131,13 +135,35 @@ fn gate3_step0_g_dc_zero_rail_is_a_capacitor() {
 }
 
 #[test]
-fn gate3_step0_closed_loop_gate2_back_test() {
+fn gate3_step0_closed_loop_seed0_smoke() {
+    let (d, tau) = design();
+    for (name, dv, expect_all) in [
+        ("0", [0.0; TICKS], true),
+        ("+0.04", [0.04e-3; TICKS], true),
+        ("mixed ±0.04", MIXED, true),
+        ("+0.20", [0.20e-3; TICKS], false),
+    ] {
+        let held = gate3_holds(&d, tau, &dv, 0);
+        if expect_all {
+            assert_eq!(held_by(&held, BY), TICKS, "{name}: {held:?}");
+        } else {
+            assert_eq!(held_by(&held, BY), 0, "{name}: {held:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_gate3_step0_closed_loop_gate2_back_test() {
+    let _budget = recant_meter::budget!();
     let (d, tau) = design();
     gate2_back_test(&d, tau);
 }
 
 #[test]
-fn gate3_step0_closed_loop_gate3_falsifiable() {
+#[ignore = "tier2"]
+fn tier2_gate3_step0_closed_loop_gate3_falsifiable() {
+    let _budget = recant_meter::budget!();
     let (d, tau) = design();
     for dv in [0.0, 0.04e-3, -0.04e-3, 0.20e-3, -0.20e-3] {
         let held = gate3_holds(&d, tau, &[dv; TICKS], 0);
@@ -170,7 +196,9 @@ const SWEEP: [(&str, f64, (u32, u32)); 7] = [
 ];
 
 #[test]
-fn gate3_step1_5_sensitivity_pins() {
+#[ignore = "tier2"]
+fn tier2_gate3_step1_5_sensitivity_pins() {
+    let _budget = recant_meter::budget!();
     let (d, tau) = design();
     let mut cases: Vec<(&str, [f64; TICKS], (u32, u32))> = SWEEP
         .iter()

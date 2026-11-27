@@ -8,42 +8,23 @@
 //! model, `D = smoke − unperturbed` when [`UNPERTURBED`] is there) and T3
 //! (the sanity envelope over `c = 48 .. 63`).
 use crate::bank_slow_block::{LAW, LOOP};
-use crate::bank_slow_block_ballast::harmonics;
-use crate::bank_slow_block_ballast_cal::ballast_checks;
 use crate::bank_slow_block_symtree_g2::env_usize;
-use crate::bank_slow_block_symtree_g2_rule::logic_table;
-use crate::bank_slow_block_symtree_g3::{DEFAULT_STORE, PLAN, SEED, coupled_ctx, store};
+use crate::bank_slow_block_symtree_g2_rule::{ballast_onset_excluded, integrity, seg_seam};
+use crate::bank_slow_block_symtree_g3::{
+    DEFAULT_STORE, GIB, PLAN, SEED, copy_missing, coupled_ctx, rot_logic, store,
+};
 use crate::bank_slow_parity_unit::{GOLDEN_DC_NA, GOLDEN_UC};
-use recant_spice::bank_cosim_rot::{LEG_8, covers_slices, segment_chain};
-use recant_spice::bank_g3_pass2b::{self as pb, Reading};
+use recant_spice::bank_cosim_rot::LEG_8;
+use recant_spice::bank_g3_pass2b::{self as pb, Reading, mean};
 use recant_spice::bank_slow_block as sb;
-use recant_spice::bank_slow_parity::ROW;
-use recant_spice::bank_slow_parity_run::{ParityRun, cycles_tsv, drives_tsv, run, seam_flank};
-use recant_spice::ngspice_budget::{Ledger, check, recording};
+use recant_spice::bank_slow_parity::{M, ROW};
+use recant_spice::bank_slow_parity_run::{ParityRun, cycles_tsv, drives_tsv, run};
+use recant_spice::ngspice_budget::{Ledger, recording};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(crate) const OUT: &str = "/data/Dev/recant/scratch-g3-parity-smoke";
 const UNPERTURBED: &str = "/data/Dev/recant/scratch-g3-unperturbed/unperturbed-seg2.tsv";
-
-/// Copy every file of `from` missing in `to` (recursively).
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let p = e.unwrap().path();
-        let q = to.join(p.file_name().unwrap());
-        if p.is_dir() {
-            copy_tree(&p, &q);
-        } else if !q.exists() {
-            std::fs::copy(&p, &q).unwrap();
-        }
-    }
-}
-
-pub(crate) fn mean(x: impl Iterator<Item = f64>) -> f64 {
-    let v: Vec<f64> = x.collect();
-    v.iter().sum::<f64>() / v.len() as f64
-}
 
 /// The least-squares slope of `y` over its index, per index.
 fn slope(y: &[f64]) -> f64 {
@@ -101,20 +82,18 @@ fn t0(
     s: &mut String,
 ) {
     let l = &r.looped;
+    let total = l.cycles[0].len();
     for g in &l.segments {
         let lg = g.logic.as_ref();
-        let names: Vec<String> = lg.map_or(Vec::new(), |g| {
-            g.units.iter().map(|u| u.name.clone()).collect()
-        });
         let ok_units = lg.map_or(0, |g| g.units.iter().filter(|u| u.functional()).count());
+        let n_units = lg.map_or(0, |g| g.units.len());
         let line = format!(
-            "T0 seg {}: cached {}, wall {:.1} s, peak {:.3} GiB, jump {:?}, units {ok_units}/{}, used {:?}",
+            "T0 seg {}: cached {}, wall {:.1} s, peak {:.3} GiB, jump {:?}, units {ok_units}/{n_units}, used {:?}",
             g.first,
             g.cached,
             g.meta.wall,
-            g.meta.peak as f64 / (1u64 << 30) as f64,
+            g.meta.peak as f64 / GIB,
             g.jump,
-            names.len(),
             lg.map(|g| g.used())
         );
         eprintln!("### {line}");
@@ -128,53 +107,33 @@ fn t0(
                 g.first, g.meta.wall
             ));
         }
-        if g.jump
-            .is_some_and(|j| j.bank.max(j.block).max(j.ballast) > 1e-6)
-        {
-            f.push(format!("T0 seg {} .ic jump {:?} > 1e-6 V", g.first, g.jump));
-        }
-        let lg_ok = lg.is_some_and(|g| g.functional() && g.used() <= 1.0);
-        if !(lg_ok
-            && ok_units == 36
-            && names.len() == 36
-            && covers_slices(&segment_chain(0, PLAN).unwrap(), &names))
-        {
-            f.push(format!(
-                "T0 seg {} logic {ok_units}/{} units",
-                g.first,
-                names.len()
-            ));
-        }
     }
-    for at in l.segments.iter().map(|g| g.first).filter(|a| *a >= 32) {
-        let Some(x) = seam_flank(d, &l.cycles, at, LEG_8.cycles) else {
+    for (i, g) in l.segments.iter().enumerate().skip(1) {
+        let Some((flank, x)) = seg_seam(d, l, i) else {
             continue;
         };
+        let tag = if g.first.is_multiple_of(M) {
+            " (window)"
+        } else if ballast_onset_excluded(Some(fb), flank, g.first) {
+            " (FinBallast onset)"
+        } else {
+            ""
+        };
         let line = format!(
-            "T0 seam {at} (8-cycle flanks): amp {:.2}x {:?}, deg {:.2}x {:?}",
-            x.amp_ratio, x.amp, x.deg_ratio, x.deg
+            "T0 seam {} ({flank}-cycle flanks){tag}: amp {:.2}x {:?}, deg {:.2}x {:?}",
+            g.first, x.amp_ratio, x.amp, x.deg_ratio, x.deg
         );
         eprintln!("### {line}");
         s.push_str(&format!("{line}\n"));
-        if x.amp_ratio.max(x.deg_ratio) > 1.5 {
-            f.push(line);
-        }
     }
-    let res = harmonics(d, l)
-        .iter()
-        .map(|x| x.2.abs())
-        .fold(0.0, f64::max);
-    if res > 1e-4 {
-        f.push(format!("T0 res {res:e} > 1e-4"));
-    }
-    let mut more = ballast_checks(l, fb, l.cycles[0].len());
-    more.extend(check(ledger).1);
-    more.extend(recant_spice::ngspice::audit().1);
-    if !logic_table(l) {
-        more.push("T0 a segment's logic failed".into());
-    }
-    s.push_str(&format!("T0 res {res:.3e}, other failures {more:?}\n"));
-    f.extend(more);
+    let ig = integrity(d, l, (fb, total), ledger);
+    let logic = ig.logic && rot_logic(l);
+    let (ig_fails, _) = ig.parity_fails(r, total, logic);
+    s.push_str(&format!(
+        "T0 integrity: res {:.3e}, jump {:.3e} V, judged passive seam {:.2}x, logic {logic}, failures {ig_fails:?}\n",
+        ig.res, ig.jump, ig.seams
+    ));
+    f.extend(ig_fails);
 }
 
 fn t1(r: &ParityRun, d0: f64, f: &mut Vec<String>, s: &mut String) {
@@ -353,7 +312,7 @@ fn bank_slow_parity_smoke() {
         PathBuf::from(DEFAULT_STORE),
         "RECANT_G3_STORE must be a scratch store"
     );
-    copy_tree(Path::new(DEFAULT_STORE), &dir);
+    copy_missing(Path::new(DEFAULT_STORE), &dir);
     let total = env_usize("RECANT_PARITY_CYCLES", 64);
     assert!((64..=PLAN).contains(&total), "{total} cycles");
     let ledger = Ledger::default();

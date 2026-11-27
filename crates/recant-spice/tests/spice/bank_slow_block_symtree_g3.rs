@@ -22,30 +22,28 @@
 //!   peak to peak over `16 .. 256`, logged), the Gate 2 rule from 1,536.
 //!   Its restart segments run #803's complete-OP `uic` ([`coupled_ctx`];
 //!   parity: `bank_slow_block_symtree_g3c_uic`).
-use crate::bank_slow_block::{CM, LAW, LOOP};
+use crate::bank_slow_block::{LAW, LOOP};
 use crate::bank_slow_block_ballast_cal::status;
-pub(crate) use crate::bank_slow_block_symtree_g2::{GATE2_STORE, PLAN, SEED, env_usize, fets};
+pub(crate) use crate::bank_slow_block_symtree_g2::{
+    GATE2_STORE, PLAN, SEED, coupled_ctx_in, env_usize, fets, seg_deck,
+};
 use crate::bank_slow_block_symtree_g2_rule::{Outcome, bad, held_by, integrity, verdict};
 use crate::bank_slow_block_symtree_g3_go::{
     BY, G2_ACCS, G2_HELD, PASS1_BYTES, Step1, Step2, parse_accs, step1_go, step2_go,
 };
 use crate::bank_slow_block_symtree_g3_loop as lp;
-use recant_spice::asap7;
 use recant_spice::bank_ballast::{self as bb, FinBallast};
 use recant_spice::bank_ballast_cal as cal;
-use recant_spice::bank_ballast_deck as bbd;
 use recant_spice::bank_block_cal_run::{self as bcr, Frozen, NO_EVENS, Pass};
 use recant_spice::bank_cosim::{self as bc};
-use recant_spice::bank_cosim_coupled::{Banked, coupled_deck};
+use recant_spice::bank_cosim_coupled::Banked;
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_cosim_rot::{LABEL, covers_slices, first_segment, segment_chain};
-use recant_spice::bank_even as be;
 use recant_spice::bank_g3_replay as rp;
 use recant_spice::bank_slow_block::{self as sb, Looped, Plant, exits};
 use recant_spice::bank_slow_block_seg::{self as seg, SEGMENT};
 use recant_spice::bank_slow_cost::COST;
 use recant_spice::ngspice_budget::{Ledger, check, recording};
-use recant_spice::vdd_flavor::Cond;
 use std::path::{Path, PathBuf};
 
 const C3_CAL: &str = "/data/Dev/recant/bank-store-c3/bank-ballast-cal";
@@ -56,25 +54,35 @@ pub(crate) fn store() -> PathBuf {
     std::env::var_os("RECANT_G3_STORE").map_or_else(|| PathBuf::from(DEFAULT_STORE), PathBuf::from)
 }
 
+/// Copy `from` to `to` (recursively when `from` is a directory), skipping
+/// files that already exist at `to`.
+pub(crate) fn copy_missing(from: &Path, to: &Path) {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let p = e.unwrap().path();
+            copy_missing(&p, &to.join(p.file_name().unwrap()));
+        }
+    } else if !to.exists() {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::copy(from, to).unwrap();
+    }
+}
+
 /// The coupled context on the rotated block; Gate 2's bench copied in.
 /// Restart segments use #803's complete-OP `uic` (`Ctx::uic_restart`):
 /// segment 0, the block-cal passes and Pass 2b's legs have no restart
 /// state, so their store keys do not change.
 pub(crate) fn coupled_ctx() -> Ctx {
     let bench = store().join("bank-cosim");
-    std::fs::create_dir_all(&bench).unwrap();
-    let from = Path::new(GATE2_STORE).join("bank-cosim/bench.tsv");
-    if !bench.join("bench.tsv").exists() {
-        std::fs::copy(from, bench.join("bench.tsv")).unwrap();
-    }
-    let mut cx = Ctx::new(&asap7::tools_dir(), &bench, 0).unwrap();
-    assert_eq!(
-        (cx.design.pick.f, cx.design.pick.vdd, cx.cond),
-        (10e6, 0.70, Cond::TYPICAL)
+    copy_missing(
+        &Path::new(GATE2_STORE).join("bank-cosim/bench.tsv"),
+        &bench.join("bench.tsv"),
     );
-    cx.design = be::with_traps(&cx.design, CM);
-    (cx.symtree, cx.balanced, cx.check_logic, cx.rot4) = (true, false, true, true);
-    cx.uic_restart = true;
+    let mut cx = coupled_ctx_in(&bench);
+    (cx.rot4, cx.uic_restart) = (true, true);
     cx
 }
 
@@ -83,14 +91,7 @@ pub(crate) fn ballast(cx: &Ctx) -> FinBallast {
     let nmos = cx.bench.setup.pair.nmos.clone();
     let fb = FinBallast::new(&bb::trace(), PLAN, &cx.stage, (&nmos, cx.timing.vdd)).unwrap();
     let dir = store().join("bank-ballast-cal");
-    std::fs::create_dir_all(&dir).unwrap();
-    for e in std::fs::read_dir(C3_CAL).unwrap() {
-        let p = e.unwrap().path();
-        let to = dir.join(p.file_name().unwrap());
-        if !to.exists() {
-            std::fs::copy(&p, to).unwrap();
-        }
-    }
+    copy_missing(Path::new(C3_CAL), &dir);
     let (c, cached) = cal::measure(cx, &fb, &dir).unwrap();
     assert!(cached, "the ballast calibration was not cached");
     fb.with_cal(c)
@@ -124,30 +125,6 @@ pub(crate) fn block_cal(cx: &Ctx, fb: &FinBallast, ledger: &Ledger) -> (Pass, Fr
         p2.bytes as f64 / GIB
     );
     (p1, f, p2)
-}
-
-/// Segment `first`'s deck before any restart and its kept nodes.
-pub(crate) fn seg_deck(
-    cx: &Ctx,
-    rails: &[Banked],
-    fb: &FinBallast,
-    (first, total): (usize, usize),
-) -> (String, usize) {
-    let (d, t) = (&cx.design, &cx.timing);
-    let mut chain = segment_chain(first, total).unwrap();
-    cx.apply_cells(&mut chain);
-    let body = cx.body(&chain, t);
-    let own = bbd::patch(
-        &coupled_deck(&body, d, t, rails).unwrap(),
-        (d, t),
-        rails,
-        fb,
-        (first, SEGMENT),
-    );
-    let n = seg::bank_states(d, rails).len()
-        + seg::block_states(&body).len()
-        + bbd::ballast_states(rails, fb).len();
-    (own, n)
 }
 
 #[test]
@@ -383,21 +360,8 @@ fn gate3_run() {
         ig.seams,
         ig.fails.len()
     );
-    let integrity = ig.ok() && logic;
-    let mut fails = ig.fails.clone();
-    for (x, ok) in [
-        (format!("res {:e} > 1e-4", ig.res), ig.res <= 1e-4),
-        (format!(".ic jump {:e} V > 1e-6", ig.jump), ig.jump <= 1e-6),
-        (
-            format!("passive seam {:.2}x > 3", ig.seams),
-            ig.seams <= 3.0,
-        ),
-        ("a segment's logic failed".into(), logic),
-    ] {
-        if !ok {
-            fails.push(x);
-        }
-    }
+    let mut fails = ig.all_fails(logic);
+    let integrity = fails.is_empty();
     if cycles >= 256 {
         // Gate 3c's diagnostic log (non-gating), beside Gate 2's φ1..φ6
         let v: Vec<Vec<_>> = r

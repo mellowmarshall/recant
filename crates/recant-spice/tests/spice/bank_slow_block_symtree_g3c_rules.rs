@@ -5,10 +5,15 @@
 //! bar), the calibration and Step 1.5's rule.
 use crate::bank_slow_block_symtree_g3_go::design;
 use recant_spice::bank::{C_REF, Cx};
-use recant_spice::bank_cosim::Drive;
+use recant_spice::bank_cosim::{self as bc, Drive};
 use recant_spice::bank_g3_pass2b::{self as pb, Closure, DI_STEP, Diag, Pair, Reading};
 use recant_spice::bank_g3_replay_mc::{self as mc, Forecast, Share2};
 use recant_spice::clocks::TICKS;
+use recant_spice::lal2_prefix as px;
+
+fn cycle() -> f64 {
+    bc::timing(&px::PICKS[0]).cycle()
+}
 
 /// Gate 3c's fitted conductances per rail (0.542 / 0.612 mS), S.
 fn g_fit() -> [f64; TICKS] {
@@ -16,16 +21,17 @@ fn g_fit() -> [f64; TICKS] {
 }
 
 fn diag_ok() -> Diag {
-    let g = g_fit();
+    let (g, c) = (g_fit(), cycle());
     Diag {
         budget: true,
         wall: [1500.0; 2],
         logic: [true; 2],
         v_a: std::array::from_fn(|p| [0.39e-3, 0.44e-3][p % 2]),
         g_fast: g,
-        recip_v: g.map(|x| pb::tail(x) + 0.002e-3),
+        recip_v: g.map(|x| pb::tail(x, c) + 0.002e-3),
         recip_h: [-0.010e-3; TICKS],
         c_dc: [56.5e-12, 54.3e-12],
+        cycle: c,
     }
 }
 
@@ -64,7 +70,7 @@ fn gate3c_step0c_diagnosis_rule_every_branch() {
     assert_eq!(n(&|x| x.g_fast[3] = f64::NAN), 3);
     assert!(n(&|x| x.g_fast[0] = -0.542e-3) >= 2);
     // C1a: the step less its RC tail within 0.011 mV
-    let tail6 = pb::tail(0.542e-3);
+    let tail6 = pb::tail(0.542e-3, cycle());
     assert_eq!(n(&|x| x.recip_v[6] = tail6 + 0.012e-3), 1);
     assert_eq!(n(&|x| x.recip_v[6] = tail6 - 0.0109e-3), 0);
     assert_eq!(n(&|x| x.recip_v[6] = f64::NAN), 1);
@@ -85,23 +91,25 @@ fn gate3c_step0c_diagnosis_rule_every_branch() {
 #[test]
 fn gate3c_step0c_tail_and_netlist_c_dc() {
     let (d, _) = design();
+    let cyc = cycle();
     let net = d.c0() + C_REF + d.res.iter().map(|r| r.cm).sum::<f64>();
     assert!((net - pb::C_DC_NET).abs() < 0.0001e-12, "{net:e}");
     // τ = C / (G T); tail = (ΔI/G) τ (1 − e^{−1/τ}) (e^{−4/τ} − e^{−7/τ})
     let g = 0.542e-3;
-    let tau = pb::C_DC_NET / (g * 100e-9);
+    let tau = pb::C_DC_NET / (g * cyc);
     let want = (DI_STEP / g)
         * tau
         * (1.0 - (-1.0 / tau).exp())
         * ((-4.0 / tau).exp() - (-7.0 / tau).exp());
-    assert_eq!(pb::tail(g), want);
+    assert_eq!(pb::tail(g, cyc), want);
     assert!(
-        pb::tail(g) < 0.0 && pb::tail(g) > -0.02e-3,
+        pb::tail(g, cyc) < 0.0 && pb::tail(g, cyc) > -0.02e-3,
         "{:e}",
-        pb::tail(g)
+        pb::tail(g, cyc)
     );
     // a stiffer rail settles sooner: less tail
-    assert!(pb::tail(2.0 * g).abs() < pb::tail(g).abs());
+    assert!(pb::tail(2.0 * g, cyc).abs() < pb::tail(g, cyc).abs());
+    assert!(pb::tail(g, 0.0).is_nan() && pb::tail(g, f64::NAN).is_nan());
 }
 
 /// Readings whose `dV0` is `f(p, c)` and `H_odd` `h(p, c)`.
@@ -144,8 +152,9 @@ fn gate3c_step0c_settling_fit_and_c_dc() {
         |p, c| 0.07e-3 + 0.2 * if p % 2 == 0 { y[c] } else { 0.0 },
         8,
     );
-    let c = pb::c_dc_fit(&la, &lb);
-    let want = tau * (DI_STEP / vinf) * 100e-9;
+    let cyc = cycle();
+    let c = pb::c_dc_fit(&la, &lb, cyc);
+    let want = tau * (DI_STEP / vinf) * cyc;
     assert!((c[0] / want - 1.0).abs() < 1e-9, "{:e} vs {want:e}", c[0]);
     assert!((56.0e-12..57.0e-12).contains(&c[0]), "56.5 pF: {:e}", c[0]);
     assert!(

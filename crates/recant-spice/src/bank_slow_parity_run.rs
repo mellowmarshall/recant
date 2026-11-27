@@ -92,8 +92,18 @@ pub fn run<F: FnMut(&SegRun, &[Vec<PhaseCycle>])>(
     mut on_seg: F,
 ) -> Result<ParityRun, String> {
     let segs = plan(total)?;
-    if p.cx.leg.is_some() || cx8.leg != Some(LEG_8) || !(p.cx.rot4 && cx8.rot4) || s.m != M {
-        return Err("contexts: rot4, no leg and LEG_8; the loop's M must be 32".into());
+    if p.cx.leg.is_some()
+        || cx8.leg != Some(LEG_8)
+        || !(p.cx.rot4 && cx8.rot4)
+        || cx8.design != p.cx.design
+        || cx8.uic_restart != p.cx.uic_restart
+        || cx8.check_logic != p.cx.check_logic
+        || s.m != M
+    {
+        return Err(
+            "contexts: rot4, no leg and LEG_8 with matching design/uic_restart/check_logic; the loop's M must be 32"
+                .into(),
+        );
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let d = &p.cx.design;

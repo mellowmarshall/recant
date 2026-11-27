@@ -192,6 +192,8 @@ pub struct Diag {
     pub recip_h: [f64; TICKS],
     /// The settling fit's `C_DC` per parity (even, odd), F ([`c_dc_fit`]).
     pub c_dc: [f64; 2],
+    /// Clock cycle period (`Timing::cycle`), s.
+    pub cycle: f64,
 }
 
 /// A leg's largest wall time, s.
@@ -214,9 +216,6 @@ pub const RECIP: (f64, f64) = (0.011e-3, 0.020e-3);
 /// (`c0 + C_REF + Σ c_m`; Gate 3c's C1a tail).
 pub const C_DC_NET: f64 = 57.0303e-12;
 
-/// A cycle, s (10 MHz).
-pub const CYCLE: f64 = 100e-9;
-
 /// The settling fit's `C_DC` band (57.03 pF ± 15 %), F.
 pub const C_DC_BAND: (f64, f64) = (48.5e-12, 65.6e-12);
 
@@ -226,10 +225,14 @@ pub fn recip(a: &[Vec<Reading>], b: &[Vec<Reading>], f: fn(&Reading) -> f64) -> 
     std::array::from_fn(|p| at(p, 7) - at(p, 4))
 }
 
-/// C1a's first-order `RC` tail of a rail of `G_fast` `g` (S): what the
-/// cycle means of the step still settle from cycle 4 to 7, V.
-pub fn tail(g: f64) -> f64 {
-    let tau = C_DC_NET / (g * CYCLE);
+/// C1a's first-order `RC` tail of a rail of `G_fast` `g` (S) at clock
+/// period `cycle` (`Timing::cycle`, s): what the cycle means of the step
+/// still settle from cycle 4 to 7, V.
+pub fn tail(g: f64, cycle: f64) -> f64 {
+    if !(cycle.is_finite() && cycle > 0.0) {
+        return f64::NAN;
+    }
+    let tau = C_DC_NET / (g * cycle);
     let decay = |c: f64| (-c / tau).exp();
     (DI_STEP / g) * tau * (1.0 - decay(1.0)) * (decay(4.0) - decay(7.0))
 }
@@ -242,7 +245,7 @@ pub fn fit_settle(y: &[f64]) -> (f64, f64, f64, f64) {
     for i in 100..8000 {
         let tau = f64::from(i) * 0.001;
         let x: Vec<f64> = (1..8).map(|c| (-(c as f64) / tau).exp()).collect();
-        let (mx, my) = (mean(&x), mean(&y[1..8]));
+        let (mx, my) = (mean(x.iter().copied()), mean(y[1..8].iter().copied()));
         let sxx: f64 = x.iter().map(|v| (v - mx).powi(2)).sum();
         let sxy: f64 = x
             .iter()
@@ -263,9 +266,10 @@ pub fn fit_settle(y: &[f64]) -> (f64, f64, f64, f64) {
     (best.1, best.2, best.3, best.0)
 }
 
-/// Per parity, the legs' `C_DC = τ (DI_STEP / ΔV_∞) T` from
-/// [`fit_settle`] of the parity's mean `ΔV_L(c)` over `c = 0 .. 8`, F.
-pub fn c_dc_fit(a: &[Vec<Reading>], b: &[Vec<Reading>]) -> [f64; 2] {
+/// Per parity, the legs' `C_DC = τ (DI_STEP / ΔV_∞) T` at clock period
+/// `cycle` (`Timing::cycle`, s) from [`fit_settle`] of the parity's mean
+/// `ΔV_L(c)` over `c = 0 .. 8`, F.
+pub fn c_dc_fit(a: &[Vec<Reading>], b: &[Vec<Reading>], cycle: f64) -> [f64; 2] {
     std::array::from_fn(|par| {
         let y: Vec<f64> = (0..LEG_CYCLES)
             .map(|c| {
@@ -276,7 +280,7 @@ pub fn c_dc_fit(a: &[Vec<Reading>], b: &[Vec<Reading>]) -> [f64; 2] {
             })
             .collect();
         let (tau, vinf, _, _) = fit_settle(&y);
-        tau * (DI_STEP / vinf) * CYCLE
+        tau * (DI_STEP / vinf) * cycle
     })
 }
 
@@ -330,7 +334,7 @@ pub fn diagnose(x: &Diag) -> Vec<String> {
             let (g, l, h) = (mv(x.g_fast[p]), mv(gl), mv(gh));
             f.push(format!("φ{p} G_fast {g:.4} mS outside [{l:.3}, {h:.3}]"));
         }
-        let c1a = (x.recip_v[p] - tail(x.g_fast[p])).abs();
+        let c1a = (x.recip_v[p] - tail(x.g_fast[p], x.cycle)).abs();
         if past(c1a, RECIP.0) {
             f.push(format!(
                 "φ{p} C1a |ΔV_L(c7 − c4) − tail| {:.4} mV > 0.011",
@@ -436,8 +440,12 @@ pub struct Closure {
     pub wall: f64,
 }
 
-fn mean(x: &[f64]) -> f64 {
-    x.iter().sum::<f64>() / x.len() as f64
+/// Arithmetic mean of `x` (`NaN` if empty).
+pub fn mean(x: impl IntoIterator<Item = f64>) -> f64 {
+    let (sum, n) = x
+        .into_iter()
+        .fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
+    sum / n as f64
 }
 
 fn worst(x: impl Iterator<Item = f64>) -> f64 {
@@ -458,14 +466,14 @@ pub fn closure(x: &Closure) -> Vec<String> {
             lin * 1e3
         ));
     }
-    let pre = mean(&x.new_2_4).abs();
+    let pre = mean(x.new_2_4).abs();
     if past(pre, b) {
         f.push(format!(
             "6b (absolute): |mean V(2..4)| {:.4} mV > 0.020",
             pre * 1e3
         ));
     }
-    let post = mean(&x.new_8_13).abs();
+    let post = mean(x.new_8_13).abs();
     if past(post, c_mean) {
         f.push(format!(
             "6c (absolute): |mean V(8..13)| {:.4} mV > 0.020",

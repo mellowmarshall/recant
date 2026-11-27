@@ -11,24 +11,30 @@
 //! term is the parity mode's own: `whole` counts one update per 32
 //! cycles, the parity mode has a window and three common steps per 32
 //! cycles from `c = 32`, so that one failure is replaced by the parity
-//! mode's count. The 8-cycle-flank seams of the smoke check are not
-//! judged (`c = 48` is a scheduled `FinBallast` onset, also in Step 2);
-//! the 16-cycle-flank seams (`bank_slow_block::seam`) are logged at every
-//! restart and judged at `<= 3×` on the non-window restarts, as Step 2.
+//! mode's count. Passive seams are judged through `Integrity` at `<= 3×`
+//! using each restart's own flanking segment width: `c = 16` keeps its
+//! 16-cycle flank (`SEGMENT`), while non-window 8-cycle restarts from
+//! `c = 32` onward use 8-cycle flanks (`seam_flank(..., LEG_8.cycles)`),
+//! excluding scheduled `FinBallast` code transitions (`fb.toggles(at) > 0`,
+//! logged by name/cycle) rather than masking neighbors inside a 16-cycle
+//! flank.
 use crate::bank_slow_block::{LAW, LOOP};
-use crate::bank_slow_block_symtree_g2_rule::{held_by, integrity};
+use crate::bank_slow_block_symtree_g2_rule::{
+    ballast_onset_excluded, held_by, integrity, seg_seam,
+};
 use crate::bank_slow_block_symtree_g3::{
     DEFAULT_STORE, GIB, SEED, coupled_ctx, dc_signs, dv0, rot_logic, store,
 };
 use crate::bank_slow_block_symtree_g3_go::{ETA_STEP1, STEP2_LOCK, Step2, step2_go};
-use crate::bank_slow_parity_smoke::{OUT as SMOKE_OUT, mean};
+use crate::bank_slow_parity_smoke::OUT as SMOKE_OUT;
+use recant_spice::bank_ballast::FinBallast;
 use recant_spice::bank_cosim_rot::LEG_8;
-use recant_spice::bank_g3_pass2b::{self as pb, Reading};
-use recant_spice::bank_slow_block::{self as sb, seam, worst};
+use recant_spice::bank_g3_pass2b::{self as pb, Reading, mean};
+use recant_spice::bank_slow_block::{self as sb, worst};
 use recant_spice::bank_slow_block_seg::{PhaseCycle, SEGMENT};
 use recant_spice::bank_slow_cost::COST;
-use recant_spice::bank_slow_parity::{M, MC};
-use recant_spice::bank_slow_parity_run::{cycles_tsv, drives_tsv, plan, run};
+use recant_spice::bank_slow_parity::M;
+use recant_spice::bank_slow_parity_run::{cycles_tsv, drives_tsv, plan, run, seam_flank};
 use recant_spice::ngspice_budget::{Ledger, recording};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -54,7 +60,12 @@ fn say(s: &mut String, line: &str) {
 }
 
 /// One segment's telemetry line (`cycles`: every cycle so far).
-fn seg_line(d: &recant_spice::bank::Design, g: &sb::SegRun, cycles: &[Vec<PhaseCycle>]) -> String {
+fn seg_line(
+    d: &recant_spice::bank::Design,
+    g: &sb::SegRun,
+    cycles: &[Vec<PhaseCycle>],
+    fb: &FinBallast,
+) -> String {
     let end = cycles[0].len();
     let band = cycles
         .iter()
@@ -66,11 +77,17 @@ fn seg_line(d: &recant_spice::bank::Design, g: &sb::SegRun, cycles: &[Vec<PhaseC
     let jump = g.jump.map_or("—".to_string(), |j| {
         format!("{:.3e}/{:.3e}/{:.3e}", j.bank, j.block, j.ballast)
     });
-    let s16 = seam(d, cycles, g.first).map_or("—".to_string(), |x| {
-        format!("{:.2}x/{:.2}x", x.amp_ratio, x.deg_ratio)
+    let flank = if g.first < M { SEGMENT } else { LEG_8.cycles };
+    let sm = seam_flank(d, cycles, g.first, flank).map_or("—".to_string(), |x| {
+        let tag = if ballast_onset_excluded(Some(fb), flank, g.first) {
+            " (FinBallast onset)"
+        } else {
+            ""
+        };
+        format!("{:.2}x/{:.2}x{tag}", x.amp_ratio, x.deg_ratio)
     });
     format!(
-        "seg c{}..{}: cached {}, wall {:.1} s ({:.1} s/cycle), peak {:.3} GiB, .ic jump bank/block/ballast {jump} V, logic {units}/{n} used {:.4}, worst band {:.3} %, seam16 {s16}",
+        "seg c{}..{}: cached {}, wall {:.1} s ({:.1} s/cycle), peak {:.3} GiB, .ic jump bank/block/ballast {jump} V, logic {units}/{n} used {:.4}, worst band {:.3} %, seam{flank} {sm}",
         g.first,
         end - 1,
         g.cached,
@@ -118,7 +135,7 @@ fn bank_slow_parity_256() {
             (TOTAL, SEED, 64),
             &seg_dir,
             |g, cycles| {
-                let line = seg_line(d, g, cycles);
+                let line = seg_line(d, g, cycles, &fb);
                 eprintln!("### {line}");
                 let _ = std::io::stderr().flush();
                 if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -142,7 +159,7 @@ fn bank_slow_parity_256() {
     for g in &l.segments {
         let end = (g.first + if g.first < M { SEGMENT } else { LEG_8.cycles }).min(TOTAL);
         let cut: Vec<Vec<PhaseCycle>> = l.cycles.iter().map(|c| c[..end].to_vec()).collect();
-        say(&mut s, &seg_line(d, g, &cut));
+        say(&mut s, &seg_line(d, g, &cut, &fb));
     }
     let live: Vec<&sb::SegRun> = l.segments.iter().filter(|g| !g.cached).collect();
     let wall: f64 = live.iter().map(|g| g.meta.wall).sum();
@@ -161,37 +178,11 @@ fn bank_slow_parity_256() {
         ),
     );
 
-    // Step 2's integrity and logic terms (as gate3_run)
+    // Step 2's integrity and logic terms (as gate3_run, via Integrity)
     let ig = integrity(d, l, (&fb, TOTAL), &ledger);
     let rot = rot_logic(l);
     let logic = ig.logic && rot && p1.logic && p2.logic;
-    let want = 1 + 1 + (TOTAL / M - 1) * (M / MC);
-    let mut fails: Vec<String> = ig
-        .fails
-        .iter()
-        .filter(|x| x.as_str() != "an update is missing")
-        .cloned()
-        .collect();
-    let dropped = ig.fails.len() - fails.len();
-    if l.drives.iter().any(|x| x.len() != want) || r.log.len() + 1 != want {
-        fails.push(format!(
-            "an update is missing (parity mode: {want} drives per rail, log {})",
-            r.log.len()
-        ));
-    }
-    for (x, ok) in [
-        (format!("res {:e} > 1e-4", ig.res), ig.res <= 1e-4),
-        (format!(".ic jump {:e} V > 1e-6", ig.jump), ig.jump <= 1e-6),
-        (
-            format!("passive seam {:.2}x > 3", ig.seams),
-            ig.seams <= 3.0,
-        ),
-        ("a segment's logic failed".into(), logic),
-    ] {
-        if !ok {
-            fails.push(x);
-        }
-    }
+    let (fails, dropped) = ig.parity_fails(&r, TOTAL, logic);
     let used = l
         .segments
         .iter()
@@ -200,7 +191,7 @@ fn bank_slow_parity_256() {
     say(
         &mut s,
         &format!(
-            "integrity: res {:.3e}, worst .ic jump {:.3e} V, worst non-window seam16 {:.2}x, logic {logic} (table {}, 4 slices {rot}, Pass 1/2 {}/{}), peak used {used:.4}, {} other failures (whole's 1-update-per-32 term dropped: {dropped}) {:?}",
+            "integrity: res {:.3e}, worst .ic jump {:.3e} V, worst judged passive seam {:.2}x, logic {logic} (table {}, 4 slices {rot}, Pass 1/2 {}/{}), peak used {used:.4}, {} other failures (whole's 1-update-per-32 term dropped: {dropped}) {:?}",
             ig.res,
             ig.jump,
             ig.seams,
@@ -211,24 +202,23 @@ fn bank_slow_parity_256() {
             fails
         ),
     );
-    for g in l.segments.iter().filter(|g| g.first > 0) {
-        if let Some(x) = seam(d, &l.cycles, g.first) {
+    for (i, g) in l.segments.iter().enumerate().skip(1) {
+        if let Some((flank, x)) = seg_seam(d, l, i) {
+            let tag = if g.first.is_multiple_of(M) {
+                " (window)".to_string()
+            } else if ballast_onset_excluded(Some(&fb), flank, g.first) {
+                format!(
+                    " (FinBallast onset, toggles={})",
+                    fb.toggles(g.first as i64)
+                )
+            } else {
+                String::new()
+            };
             say(
                 &mut s,
                 &format!(
-                    "seam16 c{}{}: amp {:.2}x ({:.3e}/{:.3e}), deg {:.2}x ({:.4}°/{:.4}°)",
-                    g.first,
-                    if g.first.is_multiple_of(M) {
-                        " (window)"
-                    } else {
-                        ""
-                    },
-                    x.amp_ratio,
-                    x.amp.0,
-                    x.amp.1,
-                    x.deg_ratio,
-                    x.deg.0,
-                    x.deg.1
+                    "seam{flank} c{}{tag}: amp {:.2}x ({:.3e}/{:.3e}), deg {:.2}x ({:.4}°/{:.4}°)",
+                    g.first, x.amp_ratio, x.amp.0, x.amp.1, x.deg_ratio, x.deg.0, x.deg.1
                 ),
             );
         }

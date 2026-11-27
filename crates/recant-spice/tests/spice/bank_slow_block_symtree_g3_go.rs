@@ -11,6 +11,7 @@ use recant_spice::bank_block_cal_run::{self as bcr, NO_EVENS};
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_rot::{STREAMS, block_chain, segment_chain};
 use recant_spice::bank_even as be;
+use recant_spice::bank_g3_pass2b::mean;
 use recant_spice::bank_g3_replay::{self as rp, Strobes};
 use recant_spice::bank_slow::Acc;
 use recant_spice::clocks::{Shape, TICKS};
@@ -106,10 +107,6 @@ pub(crate) fn step1_go(s: &Step1) -> Vec<String> {
     f
 }
 
-fn mean(x: &[f64]) -> f64 {
-    x.iter().sum::<f64>() / x.len() as f64
-}
-
 /// What Step 2's GO rule reads (256 cycles or more).
 #[derive(Clone)]
 pub(crate) struct Step2 {
@@ -135,10 +132,10 @@ pub(crate) struct Step2 {
 /// 3. Logic and every other check pass.
 pub(crate) fn step2_go(s: &Step2) -> Vec<String> {
     let mut f = Vec::new();
-    let abs = |v: &[f64]| mean(&v.iter().map(|x| x.abs()).collect::<Vec<_>>());
+    let abs = |v: &[f64]| mean(v.iter().map(|x| x.abs()));
     for (p, v) in s.dv0.iter().enumerate() {
         let (e, l) = (&v[0..64], &v[192..256]);
-        let (early, late) = (mean(e).abs(), mean(l).abs());
+        let (early, late) = (mean(e.iter().copied()).abs(), mean(l.iter().copied()).abs());
         if late > STEP2_LOCK {
             f.push(format!("φ{p} |late dV0| {:.4} mV > 0.15", late * 1e3));
         }

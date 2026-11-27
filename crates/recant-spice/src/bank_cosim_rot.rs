@@ -19,7 +19,7 @@ use crate::bank_cosim_jobs::Ctx;
 use crate::bank_slow_block_seg::{SEGMENT, Segment, segment};
 use crate::lal2_chain::Chain;
 use crate::lal2_chain_logic::Logic;
-use crate::lal2_chain_rot::{rot4_block_chain, rot4_segment_chain};
+use crate::lal2_chain_rot::rot4_block_chain;
 use crate::lal2_prefix::Combo;
 
 /// The four streams, in [`crate::lal2_chain_rot::SHIFTS`] order.
@@ -41,12 +41,11 @@ pub fn streams(total: usize) -> [Vec<Combo>; 4] {
 /// The chain of the segment from cycle `first` of a run of `total`
 /// cycles: the waves `first − 1 ..= first + SEGMENT` of every stream.
 pub fn segment_chain(first: usize, total: usize) -> Result<Chain, String> {
-    if first + SEGMENT > total {
-        return Err(format!("cycles {first} + {SEGMENT} past {total}"));
+    Leg {
+        streams: STREAMS,
+        cycles: SEGMENT,
     }
-    let w = streams(total);
-    let at = |i: usize| &w[i][first..first + SEGMENT + 2];
-    rot4_segment_chain([at(0), at(1), at(2), at(3)])
+    .chain(first, total)
 }
 
 /// The block-cal chain of `cycles` simulated cycles: wave −1 and the

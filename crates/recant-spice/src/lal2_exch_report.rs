@@ -23,6 +23,7 @@ use recant_energy::measured::Table;
 use crate::lal2_decoder::{self as dec, Spec};
 use crate::lal2_exch_run::{Figures, GROUPS, Point};
 use crate::lal2_front_report::E;
+use crate::tank_schema::WORD_BITS;
 
 /// The η range of the #18 bank at 10 MHz (main runs) and the
 /// `stage2-10MHz` value (0.9836 since #743; 0.9837 in #730/#736/#740).
@@ -36,9 +37,6 @@ pub const R_CT: [f64; 2] = [3.450, 3.731];
 /// lowest and 1.29 × the highest E_CMOS of Baseline A (15.14 and 39.20
 /// pJ, `stage2_10mhz.params`).
 pub const MEMORY_CLASS: [f64; 2] = [1.14 * 15.14e-12, 1.29 * 39.20e-12];
-
-/// Bits per word.
-pub const WORD_BITS: usize = 32;
 
 /// Cycles the decoder holds a line per EXCH.
 pub const DECODE_CYCLES: f64 = 2.0;

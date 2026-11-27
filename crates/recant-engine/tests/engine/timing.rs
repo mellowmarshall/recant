@@ -6,9 +6,9 @@
 use recant_energy::calibrate::{SLICE_LEVELS, WORD_LEVELS};
 use recant_energy::measured::Table;
 use recant_engine::op::Class;
-use recant_engine::stages::{ADDER_SE, WORD};
 use recant_engine::timing::{CSA_LEVELS, latency};
 use recant_spice::lal2_prefix::STAGES;
+use recant_spice::tank_schema::{ADDER_SE, WORD_BITS};
 
 #[test]
 fn the_slice_levels_are_the_measured_slice() {
@@ -26,7 +26,7 @@ fn an_adder_pass_is_the_slice_stages_per_level() {
         let stages = row.num("stages").expect("stages");
         assert_eq!(stages, STAGES.len() as f64);
         let per_level = ADDER_SE as f64 / latency(Class::Adder) as f64;
-        assert_eq!(per_level, WORD as f64 * stages / SLICE_LEVELS);
+        assert_eq!(per_level, WORD_BITS as f64 * stages / SLICE_LEVELS);
         assert_eq!(per_level, 72.0);
     }
 }

@@ -29,19 +29,7 @@ const EXPRESSIONS: &str = include_str!("../../../../spec/lang/examples/expressio
 const LINEAR_LAYER: &str = include_str!("../../../../spec/lang/examples/linear_layer.rc");
 
 /// Two independent RFC 8439 ChaCha20 quarter rounds in one block (column ILP).
-const DUAL_CHACHA_QR: &str = "\
-a0 b0 c0 d0 a1 b1 c1 d1
-
-procedure main
-  a0 += b0; d0 ^= a0; d0 rotl= 16;
-  c0 += d0; b0 ^= c0; b0 rotl= 12;
-  a0 += b0; d0 ^= a0; d0 rotl= 8;
-  c0 += d0; b0 ^= c0; b0 rotl= 7;
-  a1 += b1; d1 ^= a1; d1 rotl= 16;
-  c1 += d1; b1 ^= c1; b1 rotl= 12;
-  a1 += b1; d1 ^= a1; d1 rotl= 8;
-  c1 += d1; b1 ^= c1; b1 rotl= 7
-";
+const DUAL_CHACHA_QR: &str = include_str!("../../../recant-opt/tests/fixtures/dual_chacha_qr.rc");
 
 fn lowered(src: &str) -> Module {
     let parsed = recant_syntax::parse(src).expect("parses");

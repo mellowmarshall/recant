@@ -16,12 +16,10 @@
 
 use crate::lal2_chain::Op;
 use crate::lal2_logic::{Gate, Net, bits};
+use crate::tank_schema::WORD_BITS;
 
 /// The register index bits.
 pub const REG_BITS: usize = 5;
-
-/// The word's bits.
-pub const WORD: usize = 32;
 
 /// The buffers that spread `gtz` to the select bits [I], each reading it
 /// and driving [`SELECT_FANOUT`] / `BUFFERS` select bits: one stage
@@ -33,7 +31,7 @@ pub const BUFFERS: usize = 8;
 /// The select bits one resolve drives: the next BR, Δ (3 words) and PC
 /// selects, one per bit of each (#410's `W + 3W + W + W` less the resolve's
 /// own `W`): 5·32 [I].
-pub const SELECT_FANOUT: usize = 5 * WORD;
+pub const SELECT_FANOUT: usize = 5 * (WORD_BITS as usize);
 
 fn gate(name: &str, op: Op, ins: &[String]) -> Gate {
     Gate {
@@ -89,12 +87,13 @@ pub fn equality() -> Net {
 
 /// 3b: the 32-input OR, the sign test and one select bit.
 pub fn resolve() -> Net {
-    let mut inputs: Vec<String> = (0..WORD).map(|i| format!("i{i}")).collect();
+    let w = WORD_BITS as usize;
+    let mut inputs: Vec<String> = (0..w).map(|i| format!("i{i}")).collect();
     inputs.extend(["x".into(), "y".into()]);
     let mut gates = Vec::new();
-    let leaves = (0..WORD).map(|i| format!("~i{i}")).collect();
+    let leaves = (0..w).map(|i| format!("~i{i}")).collect();
     let zero = and_tree("z", leaves, &mut gates);
-    let sign = format!("~i{}", WORD - 1);
+    let sign = format!("~i{}", w - 1);
     gates.push(gate("gtz", Op::And, &[format!("~{zero}"), sign]));
     for k in 0..BUFFERS {
         gates.push(gate(&format!("gb{k}"), Op::Buf, &["gtz".into()]));
@@ -147,8 +146,9 @@ pub fn equality_inputs() -> Vec<Vec<bool>> {
 /// 3b's inputs: zero, every one-hot word (the last negative), a few
 /// negative and positive words, the select's data alternating.
 pub fn resolve_inputs() -> Vec<Vec<bool>> {
+    let width = WORD_BITS as usize;
     let mut words = vec![0u64];
-    words.extend((0..WORD).map(|i| 1u64 << i));
+    words.extend((0..width).map(|i| 1u64 << i));
     words.extend([
         0xffff_ffff,
         0x8000_0001,
@@ -159,7 +159,7 @@ pub fn resolve_inputs() -> Vec<Vec<bool>> {
     words
         .iter()
         .enumerate()
-        .map(|(k, w)| [bits(*w, WORD), vec![k % 2 == 0, k % 3 == 0]].concat())
+        .map(|(k, w)| [bits(*w, width), vec![k % 2 == 0, k % 3 == 0]].concat())
         .collect()
 }
 
@@ -190,11 +190,12 @@ mod tests {
         e.chain(&waves(&x, 3)).check().unwrap();
         let r = resolve();
         let ins = resolve_inputs();
+        let width = WORD_BITS as usize;
         for w in &ins {
             let v = r.eval(w);
-            let word: u64 = (0..WORD).map(|i| u64::from(w[i]) << i).sum();
+            let word: u64 = (0..width).map(|i| u64::from(w[i]) << i).sum();
             assert_eq!(v["gtz"], (word as u32 as i32) > 0, "{word:x}");
-            assert_eq!(v["sel"], if v["gtz"] { w[WORD] } else { w[WORD + 1] });
+            assert_eq!(v["sel"], if v["gtz"] { w[width] } else { w[width + 1] });
         }
         assert_eq!(r.gates.len(), 31 + 1 + BUFFERS + 1);
         assert_eq!(r.levels()["sel"], 8);

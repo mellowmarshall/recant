@@ -9,11 +9,10 @@ use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
 use recant_core_model::events::{
     Bits, SECOND_LANE_PORTS, second_lane_latch_bits, second_lane_proxy_bits,
 };
-use recant_core_model::front::{
-    Front, IdParts, Isa, Lines, READ_SE, WORD, port_decoder, thread_select,
-};
+use recant_core_model::front::{Front, IdParts, Isa, Lines, READ_SE, port_decoder, thread_select};
 use recant_core_model::lockstep::there_and_back_on;
 use recant_core_model::report::{dual_verdict, pays_at};
+use recant_spice::tank_schema::WORD_BITS;
 use support::{examples, groups, timing};
 
 /// `a` is `b` within one part in 10^9.
@@ -302,7 +301,10 @@ fn the_second_lane_is_priced_the_first_lanes_way() {
     let two = f.with_second_lane(&timing());
     // #404's proxy: 5 ports × (32 data-latch bits + 31 word lines), and the
     // bundle check's 12 compares of 5 index bits and an equal bit, and 12 flags
-    let (ports404, latch404) = (SECOND_LANE_PORTS * (31 + WORD), SECOND_LANE_PORTS * WORD);
+    let (ports404, latch404) = (
+        SECOND_LANE_PORTS * (31 + WORD_BITS),
+        SECOND_LANE_PORTS * WORD_BITS,
+    );
     assert_eq!((ports404, latch404), (315, 160));
     assert_eq!(second_lane_proxy_bits(32), ports404 + 12 * 6 + 12);
     assert_eq!(second_lane_latch_bits(&timing()), 1184);

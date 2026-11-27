@@ -55,6 +55,7 @@
 use recant_emu::encoding::{decode_raw, encode};
 use recant_emu::isa::{Instr, OFF16_BITS, Off26, Reg};
 use recant_emu::machine::{LIVE, Machine, NULL_ZERO, PEAK, Trap};
+use recant_spice::tank_schema::WORD_BITS;
 
 use crate::decode::decode;
 use crate::energy::{Gating, Prices};
@@ -62,11 +63,8 @@ use crate::events::{BUNDLE_COMPARES, BUNDLE_FLAGS, Bits, Events, PARK_FLAG_BITS}
 use crate::timing::Timing;
 use crate::uop::{Fetched, Stage};
 
-/// W, the word's bits.
-pub const WORD: u64 = u32::BITS as u64;
-
 /// The read stages one operand read pulses: the word and its park flags.
-pub const READ_SE: u64 = WORD + PARK_FLAG_BITS;
+pub const READ_SE: u64 = WORD_BITS + PARK_FLAG_BITS;
 
 /// The ring nodes each read port's gates load: S_0 (the forward gate) and
 /// S_2 (the reverse).
@@ -215,7 +213,7 @@ impl Isa {
         let all = Off26::from_bits(u32::MAX);
         let field_bits =
             u64::from((encode(Instr::Bra { off: all }) & !(u32::MAX << 26)).count_ones());
-        let opcode_bits = WORD - field_bits;
+        let opcode_bits = WORD_BITS - field_bits;
         let ops: Vec<u32> = (0..1u32 << opcode_bits)
             .filter(|&k| decode_raw(k << 26) != Instr::Illegal)
             .collect();
@@ -358,18 +356,18 @@ impl IdParts {
                 + 1,
             enables: isa.users.iter().map(|n| tree(*n)).sum::<u64>()
                 + isa.fields.iter().map(|n| tree(*n) * r).sum::<u64>(),
-            immediates: 2 * (WORD - u64::from(OFF16_BITS)) + (WORD - isa.field_bits),
+            immediates: 2 * (WORD_BITS - u64::from(OFF16_BITS)) + (WORD_BITS - isa.field_bits),
             traps: isa.reads * constant(r)
                 + isa.reads * PARK_FLAG_BITS
                 + isa.writes * tree(r)
                 + a * equality(r)
                 + a
                 + tree(a)
-                + 2 * tree(WORD)
+                + 2 * tree(WORD_BITS)
                 + 2
                 + tree(isa.traps),
-            br_checks: tree(WORD) + equality(WORD),
-            resolve: WORD + 3 * WORD + WORD + WORD,
+            br_checks: tree(WORD_BITS) + equality(WORD_BITS),
+            resolve: WORD_BITS + 3 * WORD_BITS + WORD_BITS + WORD_BITS,
         }
     }
 

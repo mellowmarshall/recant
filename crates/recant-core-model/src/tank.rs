@@ -10,8 +10,11 @@
 //! ballast enable gate capacitance (`stage.c_gate`), and per-cycle binary
 //! ballast planning come directly from
 //! [`recant_spice::bank_trace::Stage::of_data`] and
-//! [`recant_spice::bank_lock_ballast::Ballast::plan`]; operand read stages come
-//! from [`crate::front::READ_SE`], and phase count from [`crate::timing::TICKS`].
+//! [`recant_spice::bank_lock_ballast::Ballast::plan`]; 2LAL stage counts
+//! ([`ADDER_SE`], [`MUL_SE`], [`WORD_BITS`]), phase count ([`PHASES`]), and the
+//! TSV column header ([`tank_trace_header`]) come directly from
+//! [`recant_spice::tank_schema`]; operand read stages come from
+//! [`crate::front::READ_SE`].
 
 use std::fmt::Write;
 
@@ -19,6 +22,7 @@ use recant_energy::UNCALIBRATED;
 use recant_spice::bank::PICKS;
 use recant_spice::bank_lock_ballast::{BALLAST, Ballast};
 use recant_spice::bank_trace::Stage;
+use recant_spice::tank_schema::{ADDER_SE, MUL_SE, PHASES, WORD_BITS, tank_trace_header};
 
 use crate::events::Bits;
 use crate::front::READ_SE;
@@ -27,31 +31,28 @@ use crate::pipeline::{Core, CycleSnap};
 use crate::timing::{EX_LEVELS, TICKS};
 use crate::uop::Class;
 
-/// Phases of the 8-phase adiabatic power clock (`recant_spice::clocks::TICKS`).
-pub const PHASES: usize = TICKS as usize;
-
 /// Calibration tag attached to every [`TankTrace`] while `#23` is open.
 pub const CALIBRATION: &str = UNCALIBRATED;
 
 /// Active 2LAL stage-equivalents of one 5-ramp MEM access `[I]`.
-pub const MEM_ACCESS_SE: u64 = 5 * 32 * 2;
+pub const MEM_ACCESS_SE: u64 = 5 * WORD_BITS * 2;
 
 /// `[I]` `(total_se, level_ticks)` of one EX datapath pass by [`Class`].
 ///
 /// `Class::Add` reads its level count directly from [`crate::timing::EX_LEVELS`]
-/// (`9` ticks) and matches `recant-engine/src/stages.rs`'s `ADDER_SE = 504`;
-/// `Mul = 3_672`, `Logic = 64`, and `Move = 32` match the stage-equivalent
-/// counts in `recant-engine/src/stages.rs`. `Class::Mul` uses `2 * TICKS` (`16`
-/// ticks) as an `[I]` model assumption spanning the core's 2-cycle `EX` window
-/// (`Timing::at`'s `ex == 2`), rather than `recant-engine`'s standalone 24-tick
-/// PE multiplier latency.
+/// (`9` ticks) and its stage count from [`ADDER_SE`]; `Mul` uses [`MUL_SE`],
+/// `Logic` `2 * WORD_BITS`, and `Move` `WORD_BITS` from
+/// [`recant_spice::tank_schema`] (shared with `recant-engine/src/stages.rs`).
+/// `Class::Mul` uses `2 * TICKS` (`16` ticks) as an `[I]` model assumption
+/// spanning the core's 2-cycle `EX` window (`Timing::at`'s `ex == 2`), rather
+/// than `recant-engine`'s standalone 24-tick PE multiplier latency.
 pub const fn class_profile(class: Class) -> (u64, u32) {
     match class {
-        Class::Mul => (3_672, 2 * TICKS),
-        Class::Add => (504, EX_LEVELS as u32),
-        Class::Shift => (320, 5),
-        Class::Logic => (64, 2),
-        Class::Move => (32, 1),
+        Class::Mul => (MUL_SE, 2 * TICKS),
+        Class::Add => (ADDER_SE, EX_LEVELS as u32),
+        Class::Shift => (5 * 2 * WORD_BITS, 5),
+        Class::Logic => (2 * WORD_BITS, 2),
+        Class::Move => (WORD_BITS, 1),
         Class::Control => (0, 0),
     }
 }
@@ -88,15 +89,6 @@ pub struct TankTrace {
     pub bits: u32,
     /// Enable swing, volts (`PICKS[0].vdd`, 10 MHz pick).
     pub vdd: f64,
-}
-
-/// Column names of [`TankTrace::tsv`], matching `recant-engine/src/tank_trace.rs`.
-pub fn header() -> String {
-    let p: Vec<String> = (0..PHASES).map(|i| format!("op_stages_p{i}")).collect();
-    format!(
-        "cycle\t{}\thold_stages\tdata_f\tballast_f\tenable_j",
-        p.join("\t")
-    )
 }
 
 impl TankTrace {
@@ -170,9 +162,9 @@ impl TankTrace {
         self.rows.iter().map(|r| r.enable_j).sum()
     }
 
-    /// Render the trace as TSV (`header()`, then one row per cycle).
+    /// Render the trace as TSV ([`tank_trace_header`], then one row per cycle).
     pub fn tsv(&self) -> String {
-        let mut s = header() + "\n";
+        let mut s = tank_trace_header() + "\n";
         for r in &self.rows {
             let p: Vec<String> = r.op_stages.iter().map(|x| format!("{x}")).collect();
             let _ = writeln!(

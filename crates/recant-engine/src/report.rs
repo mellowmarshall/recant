@@ -14,6 +14,7 @@ use crate::stages::{LINK_SE, PORT_SE, se, unit_se};
 use crate::timing::{HOP_TICKS, PORT_TICKS, TICKS_PER_CYCLE, latency};
 use recant_sim::park::{feedthrough_drop_v, leakage_droop_v};
 use recant_sim::presets::ASAP7;
+use recant_spice::tank_schema::ADDER_SE;
 
 const HEADER: &str =
     "<!-- GENERATED from crates/recant-engine by recant-engine-report; do not edit -->\n";
@@ -45,7 +46,7 @@ fn timing_section(s: &mut String) {
     let _ = writeln!(s, "## Timing and stages\n");
     let _ = writeln!(
         s,
-        "A cycle is {TICKS_PER_CYCLE} ticks (the 8-phase 2LAL clock of the #20 decks); one level is one tick, and a class's latency is the level count of its unit (`assume unit-levels`). One mesh hop adds {HOP_TICKS} tick and an edge port {PORT_TICKS} ticks after a move's own tick [I]. SE: 2LAL logic stages per operation and per clocked unit [I] (`stages.rs`, `assume pe-units`), priced at the measured #20 stage [SIM on I]; an adder pass is the measured pass, 504 SE.\n"
+        "A cycle is {TICKS_PER_CYCLE} ticks (the 8-phase 2LAL clock of the #20 decks); one level is one tick, and a class's latency is the level count of its unit (`assume unit-levels`). One mesh hop adds {HOP_TICKS} tick and an edge port {PORT_TICKS} ticks after a move's own tick [I]. SE: 2LAL logic stages per operation and per clocked unit [I] (`stages.rs`, `assume pe-units`), priced at the measured #20 stage [SIM on I]; an adder pass is the measured pass, {ADDER_SE} SE.\n"
     );
     let _ = writeln!(
         s,

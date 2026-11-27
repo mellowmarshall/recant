@@ -17,12 +17,13 @@
 //! class [I] is an upper bound.
 
 use recant_energy::calibrate::Pair;
+use recant_spice::tank_schema::WORD_BITS;
 
 use crate::energy::{Baseline, Gating, Hold, Ledger, Prices};
 use crate::events::{
     BUNDLE_COMPARES, BUNDLE_FLAGS, Bits, Events, IF_LATCH_BITS, SECOND_LANE_PORTS, STAGE_LATCH_BITS,
 };
-use crate::front::{ASSUMPTIONS as FRONT, Isa, READ_SE, WORD};
+use crate::front::{ASSUMPTIONS as FRONT, Isa, READ_SE};
 use crate::stop::Stopped;
 use crate::uop::Class;
 
@@ -595,13 +596,13 @@ pub fn dual_assumptions() -> String {
     format!(
         "**[I] assumptions of dual issue (#404):**\n\
          - the second lane's held bits (`events::second_lane_bits`): its stage latches as wide as the first lane's; \
-         the register file's {SECOND_LANE_PORTS} extra ports ({reads} read and {writes} write), each a {WORD}-bit \
+         the register file's {SECOND_LANE_PORTS} extra ports ({reads} read and {writes} write), each a {WORD_BITS}-bit \
          data latch and a word-line decode of the stored registers; the bundle check, {BUNDLE_COMPARES} \
          register-index compares and {BUNDLE_FLAGS} class flags; no simulation of any of them exists. In the core \
          figure the first lane's ports and ID logic are not priced, so there the second lane is priced more fully \
          than the first. The restated core (#410) prices both lanes' front ends with the same functions and takes \
          off the proxy of the ports and the bundle check (`events::second_lane_proxy_bits`): its \
-         {SECOND_LANE_PORTS} × {WORD} data-latch bits are the second lane's stage latches' operand copies and \
+         {SECOND_LANE_PORTS} × {WORD_BITS} data-latch bits are the second lane's stage latches' operand copies and \
          results again, and it has neither the barrel's thread select nor the {uncomputes} WB uncomputes; #413 \
          prices #404's own figure the same way (`Ledger::core_lane2`): the core figure with the second lane's \
          latches, its front end by the first lane's functions (its ID without the resolve and the BR checks, \

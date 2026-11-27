@@ -15,34 +15,30 @@
 //! Priced at the measured stage, every figure built on these counts is
 //! [SIM on I].
 
+use recant_spice::tank_schema::{ADDER_SE, MUL_HIGH_SE, MUL_SE, WORD_BITS};
+
 use crate::counters::Crossing;
 use crate::op::Class;
 use crate::timing::{HOP_TICKS, PORT_TICKS};
 
-/// Bits of a word.
-pub const WORD: u64 = 32;
-
-/// One 32-bit adder pass: W·L·stages of the #20 slice (module docs).
-pub const ADDER_SE: u64 = 504;
-
 /// A word moved into a link latch: its stage and the hop's.
-pub const LINK_SE: u64 = WORD * (1 + HOP_TICKS);
+pub const LINK_SE: u64 = WORD_BITS * (1 + HOP_TICKS);
 
 /// A word across an edge port's converter stage.
-pub const PORT_SE: u64 = WORD * PORT_TICKS;
+pub const PORT_SE: u64 = WORD_BITS * PORT_TICKS;
 
 /// The SE of one issued operation of `class`; a move by its crossing
 /// (`None`: a word taken from a link latch, counted where it was sent).
 pub fn se(class: Class, crossing: Option<Crossing>) -> u64 {
     match class {
         Class::Nop => 0,
-        Class::Xor => WORD,
-        Class::Logic => 2 * WORD,
-        Class::Wire => WORD,
-        Class::Cswap => WORD,
+        Class::Xor => WORD_BITS,
+        Class::Logic => 2 * WORD_BITS,
+        Class::Wire => WORD_BITS,
+        Class::Cswap => WORD_BITS,
         Class::Adder => ADDER_SE,
-        Class::Mul => 528 + 528 * 5 + ADDER_SE,
-        Class::MulHigh => 1024 + 1024 * 5 + ADDER_SE + WORD,
+        Class::Mul => MUL_SE,
+        Class::MulHigh => MUL_HIGH_SE,
         Class::Move => match crossing {
             Some(Crossing::Link) => LINK_SE,
             Some(Crossing::PortIn | Crossing::PortOut) => PORT_SE,

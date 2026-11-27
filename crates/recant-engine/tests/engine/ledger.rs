@@ -10,9 +10,10 @@ use recant_engine::cases;
 use recant_engine::counters::Activity;
 use recant_engine::ledger::{self, Ledger, Mode, Shape, issued_se};
 use recant_engine::prices::{Prices, Tables};
-use recant_engine::stages::{ADDER_SE, WORD, pe_cycle_se};
+use recant_engine::stages::{LINK_SE, PORT_SE, pe_cycle_se};
 use recant_engine::{report, report_energy};
 use recant_sim::presets::ASAP7;
+use recant_spice::tank_schema::{ADDER_SE, WORD_BITS};
 
 fn prices() -> Vec<Prices> {
     Prices::all(&Tables::committed().expect("tables")).expect("prices")
@@ -102,7 +103,7 @@ fn lines_sum_to_the_total_and_price_the_counters() {
                 let at = p.at_eta(p.se, eta);
                 let hold = p.at_eta(p.hold, eta);
                 let n = k.cycles as f64;
-                let bits = ((s.regs() + s.link_latches) * WORD) as f64;
+                let bits = ((s.regs() + s.link_latches) * WORD_BITS) as f64;
                 let want = n * ((s.pes * pe_cycle_se()) as f64 * at.0 + bits * hold.0);
                 let got = Ledger::of(k, &s, &p, eta, Mode::Clocked).total().0;
                 assert!((got / want - 1.0).abs() < 1e-12, "{}: {got} {want}", c.name);
@@ -255,4 +256,22 @@ fn retention_section_counts_cycles_at_stage2_picks() {
         );
         assert!(md.contains(&row), "missing row: {row}");
     }
+}
+
+#[test]
+fn assumptions_text_matches_stage_constants() {
+    let pe_units = ledger::ASSUMPTIONS
+        .iter()
+        .find(|(name, _)| *name == "pe-units")
+        .expect("pe-units assumption")
+        .1;
+    let move_se = LINK_SE.max(PORT_SE);
+    assert!(
+        pe_units.contains(&format!("{ADDER_SE} SE")),
+        "pe-units assumption drifted from ADDER_SE ({ADDER_SE}): {pe_units}"
+    );
+    assert!(
+        pe_units.contains(&format!("{move_se} SE")),
+        "pe-units assumption drifted from move unit SE ({move_se}): {pe_units}"
+    );
 }

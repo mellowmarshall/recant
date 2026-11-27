@@ -28,13 +28,13 @@ use recant_energy::scenario::{
 };
 use recant_sim::scenario::{ThermalInputs, compare_thermal};
 use recant_sim::thermal::radiator_flux_w_per_m2;
+use recant_spice::tank_schema::WORD_BITS;
 
 use crate::baseline::{self, Baseline};
 use crate::cases::Case;
 use crate::counters::Counters;
 use crate::ledger::{Ledger, Mode, Shape};
 use crate::prices::{Prices, Tables};
-use crate::stages::WORD;
 
 /// Deployable radiator panel areal density, kg/m² [I] (panel, heat pipes
 /// and coating; no structure or pumped loop).
@@ -194,7 +194,7 @@ pub fn rows(t: &Tables, cases: &[Case], prices: &[Prices]) -> Result<Vec<Orbital
             let (k, sh) = run_of(c);
             let area = array_area_cm2(sh.pes)?;
             let rate = 1.0 / run_seconds(k, p);
-            let held = ((sh.regs() + sh.link_latches) * WORD) as f64;
+            let held = ((sh.regs() + sh.link_latches) * WORD_BITS) as f64;
             let rows = baseline::rows_for(c.name)?;
             for mode in Mode::ALL {
                 let e = Ledger::of(k, &sh, p, eta, mode).total();

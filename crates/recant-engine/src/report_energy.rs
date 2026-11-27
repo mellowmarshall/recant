@@ -9,14 +9,15 @@ use std::fmt::Write;
 use recant_energy::Breakeven;
 use recant_energy::calibrate::Pair;
 use recant_spice::bank::C_REF;
+use recant_spice::tank_schema::{PHASES, WORD_BITS};
 
 use crate::baseline;
 use crate::cases::Case;
 use crate::counters::Counters;
 use crate::ledger::{self, ASSUMPTIONS, Ledger, Mode, Shape};
 use crate::prices::Prices;
-use crate::stages::{PORT_SE, WORD};
-use crate::tank_trace::{self, PHASES};
+use crate::stages::PORT_SE;
+use crate::tank_trace;
 
 /// What no figure prices (no model of it exists).
 pub const UNPRICED: [&str; 3] = [
@@ -207,7 +208,7 @@ fn apart(s: &mut String, cases: &[Case], p: &Prices) -> Result<(), String> {
     for c in cases {
         let (k, sh) = run_of(c);
         let a = &k.forward;
-        let word = WORD as f64 * bit;
+        let word = WORD_BITS as f64 * bit;
         let boundary = (a.port_in + a.port_out) as f64 * word;
         let port = p.at_eta(p.se, eta);
         let n = k.config_words as f64;
@@ -223,7 +224,7 @@ fn apart(s: &mut String, cases: &[Case], p: &Prices) -> Result<(), String> {
             p.at_eta(p.hold, eta),
         );
         let pe_cycles = (sh.pes * (k.cycles + k.backward_cycles)) as f64;
-        let bits = (sh.regs() * WORD) as f64 / sh.pes as f64;
+        let bits = (sh.regs() * WORD_BITS) as f64 / sh.pes as f64;
         let d = |i: fn(Pair) -> f64| pe_cycles * (3.0 * i(dec) + bits * (i(ring) - i(hold)));
         let front = (clocked.0 + d(|x| x.0), clocked.1 + d(|x| x.1));
         let _ = writeln!(

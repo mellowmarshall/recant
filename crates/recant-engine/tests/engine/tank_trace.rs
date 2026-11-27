@@ -7,9 +7,10 @@ use recant_engine::config::{Config, SegmentBuilder, Topology};
 use recant_engine::counters::crossing;
 use recant_engine::ledger::{Mode, Shape, issued_se};
 use recant_engine::op::{Class, Dir, Op, Reg};
-use recant_engine::stages::{WORD, pe_cycle_se, se, unit_se};
-use recant_engine::tank_trace::{self, PHASES, header};
+use recant_engine::stages::{pe_cycle_se, se, unit_se};
+use recant_engine::tank_trace;
 use recant_spice::bank_lock_ballast::{BALLAST, Ballast};
+use recant_spice::tank_schema::{PHASES, WORD_BITS, tank_trace_header};
 
 #[test]
 fn ballast_fills_every_cycle_to_the_peak() {
@@ -87,10 +88,10 @@ fn no_phase_of_a_move_carries_more_than_a_word() {
     let cfg = moves();
     let t = tank_trace::rows(&cfg, Mode::Gated).expect("trace");
     let phases: Vec<f64> = t.rows.iter().flat_map(|r| r.op_stages).collect();
-    assert!(phases.iter().all(|&x| x <= WORD as f64), "{phases:?}");
+    assert!(phases.iter().all(|&x| x <= WORD_BITS as f64), "{phases:?}");
     // the send and the port word: 2 ticks of a word each, the receive none
     let loaded: Vec<f64> = phases.iter().copied().filter(|&x| x > 0.0).collect();
-    assert_eq!(loaded, [WORD as f64; 4]);
+    assert_eq!(loaded, [WORD_BITS as f64; 4]);
     // every move of every kernel, and the Clocked move unit
     let mut seen = 0;
     for c in cases::all().expect("cases") {
@@ -103,7 +104,7 @@ fn no_phase_of_a_move_carries_more_than_a_word() {
                 }
                 let n = se(Class::Move, crossing(&cfg.topo, pe, op));
                 let k = tank_trace::ticks(Class::Move, n).expect("whole words");
-                assert!(k == 0 || n / k == WORD, "{} cycle {cycle}", c.name);
+                assert!(k == 0 || n / k == WORD_BITS, "{} cycle {cycle}", c.name);
                 seen += 1;
             }
         }
@@ -112,9 +113,9 @@ fn no_phase_of_a_move_carries_more_than_a_word() {
     let unit = unit_se(Class::Move).expect("move unit");
     assert_eq!(
         unit / tank_trace::ticks(Class::Move, unit).expect("words"),
-        WORD
+        WORD_BITS
     );
-    assert!(tank_trace::ticks(Class::Move, WORD + 1).is_err());
+    assert!(tank_trace::ticks(Class::Move, WORD_BITS + 1).is_err());
 }
 
 #[test]
@@ -132,7 +133,7 @@ fn tank_trace_flag_writes_the_tsv() {
     assert!(status.success());
     let text = text.expect("written");
     let mut lines = text.lines();
-    assert_eq!(lines.next(), Some(header().as_str()));
+    assert_eq!(lines.next(), Some(tank_trace_header().as_str()));
     let c = cases::all()
         .expect("cases")
         .into_iter()

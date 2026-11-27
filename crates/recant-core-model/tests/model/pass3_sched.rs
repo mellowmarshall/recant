@@ -21,6 +21,7 @@ use recant_emu::machine::{Dir, Machine};
 use recant_mir::wf;
 use recant_opt::sched::schedule;
 use recant_spice::bank_trace::Stage;
+use recant_spice::tank_schema::tank_trace_header;
 
 const LIMIT: u64 = 100_000;
 
@@ -31,19 +32,7 @@ const EXPRESSIONS: &str = include_str!("../../../../spec/lang/examples/expressio
 const ARX_HASH: &str = include_str!("../../../../spec/lang/examples/scoped/arx_hash.rc");
 
 /// Two independent RFC 8439 ChaCha20 quarter rounds in one straight-line block.
-const DUAL_CHACHA_QR: &str = "\
-a0 b0 c0 d0 a1 b1 c1 d1
-
-procedure main
-  a0 += b0; d0 ^= a0; d0 rotl= 16;
-  c0 += d0; b0 ^= c0; b0 rotl= 12;
-  a0 += b0; d0 ^= a0; d0 rotl= 8;
-  c0 += d0; b0 ^= c0; b0 rotl= 7;
-  a1 += b1; d1 ^= a1; d1 rotl= 16;
-  c1 += d1; b1 ^= c1; b1 rotl= 12;
-  a1 += b1; d1 ^= a1; d1 rotl= 8;
-  c1 += d1; b1 ^= c1; b1 rotl= 7
-";
+const DUAL_CHACHA_QR: &str = include_str!("../../../recant-opt/tests/fixtures/dual_chacha_qr.rc");
 
 /// Compile `src` both unscheduled (naive) and Pass 3 DAG-scheduled.
 fn compile_pair(src: &str) -> (Compiled, Compiled) {
@@ -112,7 +101,7 @@ fn assert_tank_valid(name: &str, trace: &tank::TankTrace, expected_cycles: u64) 
     }
     let tsv = trace.tsv();
     let lines: Vec<&str> = tsv.lines().collect();
-    assert_eq!(lines[0], tank::header(), "{name}: TSV header");
+    assert_eq!(lines[0], tank_trace_header(), "{name}: TSV header");
     assert_eq!(lines.len(), trace.rows.len() + 1, "{name}: TSV lines");
 }
 

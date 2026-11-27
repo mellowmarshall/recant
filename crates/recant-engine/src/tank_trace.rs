@@ -5,7 +5,7 @@
 //! stages on each of its level ticks, tick k after issue on phase k mod
 //! 8 of cycle issue + k div 8 (issue at the cycle's first tick). An
 //! operation's levels are its latency ([`crate::timing::latency`]); a
-//! move's are its word's levels, SE / [`WORD`] (2 into a link or across a
+//! move's are its word's levels, SE / [`WORD_BITS`] (2 into a link or across a
 //! port, 0 from a link), so no phase of a move carries more than a word.
 //! [`Mode::Clocked`] clocks every PE's units every cycle
 //! ([`crate::stages::unit_se`], the move unit by the same rule), so its
@@ -30,16 +30,14 @@ use std::fmt::Write;
 
 use recant_spice::bank_lock_ballast::{BALLAST, Ballast};
 use recant_spice::bank_trace::Stage;
+use recant_spice::tank_schema::{PHASES, WORD_BITS, tank_trace_header};
 
 use crate::config::Config;
 use crate::counters::crossing;
 use crate::ledger::{Mode, Shape};
 use crate::op::Class;
-use crate::stages::{WORD, se, unit_se};
+use crate::stages::{se, unit_se};
 use crate::timing::{TICKS_PER_CYCLE, latency};
-
-/// Phases of the power clock.
-pub const PHASES: usize = TICKS_PER_CYCLE as usize;
 
 /// One cycle of the trace.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,15 +71,6 @@ pub struct Trace {
     pub vdd: f64,
 }
 
-/// The column names of [`Trace::tsv`].
-pub fn header() -> String {
-    let p: Vec<String> = (0..PHASES).map(|i| format!("op_stages_p{i}")).collect();
-    format!(
-        "cycle\t{}\thold_stages\tdata_f\tballast_f\tenable_j",
-        p.join("\t")
-    )
-}
-
 impl Trace {
     /// The highest data load, F.
     pub fn peak_f(&self) -> f64 {
@@ -98,9 +87,9 @@ impl Trace {
         self.rows.iter().map(|r| r.enable_j).sum()
     }
 
-    /// The trace as TSV: [`header`], then one line per cycle.
+    /// The trace as TSV: [`tank_trace_header`], then one line per cycle.
     pub fn tsv(&self) -> String {
-        let mut s = header() + "\n";
+        let mut s = tank_trace_header() + "\n";
         for r in &self.rows {
             let p: Vec<String> = r.op_stages.iter().map(|x| format!("{x}")).collect();
             let _ = writeln!(
@@ -121,7 +110,7 @@ impl Trace {
 /// The ticks that `n` SE of `class` are spread over (module docs).
 pub fn ticks(class: Class, n: u64) -> Result<u64, String> {
     match class {
-        Class::Move if n.is_multiple_of(WORD) => Ok(n / WORD),
+        Class::Move if n.is_multiple_of(WORD_BITS) => Ok(n / WORD_BITS),
         Class::Move => Err(format!("a move of {n} SE is not whole words")),
         _ => Ok(latency(class)),
     }
@@ -168,7 +157,7 @@ pub fn rows(cfg: &Config, mode: Mode) -> Result<Trace, String> {
             s.held_regs + s.link_latches
         }
     };
-    let hold = held * WORD;
+    let hold = held * WORD_BITS;
     let whole = |x: f64| (x - 1e-9).ceil().max(0.0);
     let data: Vec<f64> = ops
         .iter()

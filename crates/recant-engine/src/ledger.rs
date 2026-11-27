@@ -26,12 +26,13 @@
 
 use recant_energy::calibrate::Pair;
 use recant_energy::{Breakeven, eta_breakeven_point};
+use recant_spice::tank_schema::WORD_BITS;
 
 use crate::config::{Config, Park};
 use crate::counters::{Activity, Counters, Crossing};
 use crate::op::{Class, Dir, NREGS};
 use crate::prices::{Cost, Prices};
-use crate::stages::{WORD, pe_cycle_se, se};
+use crate::stages::{pe_cycle_se, se};
 
 /// The engine's [I] inputs on top of the stage-2 set's: name and text.
 pub const ASSUMPTIONS: [(&str, &str); 3] = [
@@ -199,7 +200,7 @@ impl Ledger {
     /// `eta` and `mode`. Forward and backward cycles are both priced.
     pub fn of(k: &Counters, s: &Shape, p: &Prices, eta: f64, mode: Mode) -> Ledger {
         let cycles = (k.cycles + k.backward_cycles) as f64;
-        let bits = |regs: u64| (regs * WORD) as f64 * cycles;
+        let bits = |regs: u64| (regs * WORD_BITS) as f64 * cycles;
         let latches = line(
             p,
             eta,
@@ -226,7 +227,7 @@ impl Ledger {
         let price = p.at_eta(p.hold, eta);
         let be = ends(|i| breakeven(rs.restart + rs.switches, end(price, i) - rs.stopped));
         let stop = ends(|i| f64::from(u8::from(cycles > end(be, i))));
-        let null = (s.null_regs * WORD) as f64;
+        let null = (s.null_regs * WORD_BITS) as f64;
         let keep = |x: Pair| (x.0 * (1.0 - stop.0), x.1 * (1.0 - stop.1));
         let c = line(
             p,

@@ -210,6 +210,49 @@ class CiSelectPureTests(unittest.TestCase):
         sel = ci_select.select_paths(["mystery/data.bin"], self.manifests, self.rs_sources)
         self.assertEqual(sel["suites"], ["tier1", "tier2", "tier3"])
         self.assertFalse(sel["full"])
+        self.assertIsNone(sel["packages"])
+
+    def test_scoped_packages_and_meter_budgets_precision(self) -> None:
+        solo = ci_select.select_paths(
+            ["crates/solo/src/lib.rs"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(solo["packages"], ["solo"])
+
+        leaf = ci_select.select_paths(
+            ["crates/leaf/src/lib.rs"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(leaf["packages"], ["leaf", "mid", "top"])
+
+        manifests = dict(self.manifests)
+        manifests["crates/recant-meter-budgets"] = (
+            '[package]\nname = "recant-meter-budgets"\n'
+        )
+        manifests["crates/recant-spice"] = (
+            '[package]\nname = "recant-spice"\n'
+            '[dev-dependencies]\nrecant-meter-budgets = { path = "../recant-meter-budgets" }\n'
+        )
+        manifests["crates/recant-smt"] = (
+            '[package]\nname = "recant-smt"\n'
+            '[dev-dependencies]\nrecant-meter-budgets = { path = "../recant-meter-budgets" }\n'
+        )
+        sel = ci_select.select_paths(
+            ["crates/recant-meter-budgets/src/spice.rs"],
+            manifests,
+            self.rs_sources,
+        )
+        self.assertEqual(sel["suites"], ["tier1"])
+        self.assertEqual(sel["packages"], ["recant-meter-budgets", "recant-spice"])
+        self.assertNotIn("recant-smt", sel["packages"])
+
+        # Editing lib.rs (TIER_LIMITS) fans out to all dev-dependents.
+        sel_lib = ci_select.select_paths(
+            ["crates/recant-meter-budgets/src/lib.rs"],
+            manifests,
+            self.rs_sources,
+        )
+        self.assertEqual(sel_lib["suites"], ["tier1", "tier2", "tier3"])
+        self.assertIn("recant-smt", sel_lib["packages"])
+        self.assertIn("recant-spice", sel_lib["packages"])
 
 
 class CiSelectRepoTests(unittest.TestCase):

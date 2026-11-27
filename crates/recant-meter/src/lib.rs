@@ -2,10 +2,10 @@
 //! counts its own work in a [`Unit`] that is the same on every host: an
 //! emulator step, an interpreter step, a byte of an SMT query. The test
 //! tiers are bounded by this work, not by seconds: a heavy test declares
-//! its budget once, in [`budgets::BUDGETS`], and starts it with
-//! [`budget!`]; it fails when it spends more, or less than half. The tier
-//! check (`crates/recant-cli/tests/cli/budgets.rs`) sums the budgets of
-//! each tier against [`budgets::TIER_LIMITS`].
+//! its budget once, in `recant_meter_budgets::BUDGETS`, and starts it with
+//! `recant_meter_budgets::budget!`; it fails when it spends more, or less
+//! than half. The tier check (`crates/recant-cli/tests/cli/budgets.rs`) sums
+//! the budgets of each tier against `recant_meter_budgets::TIER_LIMITS`.
 //!
 //! **Accounts.** The work is charged to the account of the thread that
 //! does it. A budget installs a fresh account on its test's thread, so
@@ -24,13 +24,9 @@
 //! **Cost.** An engine counts in a local integer and charges once a run
 //! (one thread-local read and one atomic add), never in its hot loop.
 //!
-//! **What a unit bounds.** `Emu`, `Interp`, `Egraph`, `Core` and `Route`
-//! count steps; the others count the size of what an engine reads or
-//! writes (bytes, instructions). Work repeated is caught in every unit;
-//! an engine made slower on the same input is caught only by the step
-//! units.
-
-pub mod budgets;
+//! **What a unit bounds.** `Emu`, `Interp`, `Egraph`, `Core` and `Route` count steps;
+//! the others count bytes or instructions read/written. Repeated work is caught in every
+//! unit; slower execution on the same input is caught only by the step units.
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -348,7 +344,7 @@ impl<T> Default for Once<T> {
 }
 
 /// A running budget: its test's thread charges a fresh account, which is
-/// checked against the test's entry in [`budgets::BUDGETS`] on drop.
+/// checked against its declared `limit` on drop.
 pub struct Budget {
     name: &'static str,
     limit: Work,
@@ -356,21 +352,9 @@ pub struct Budget {
     restore: Restore,
 }
 
-/// The declared budget of the test `name`.
-pub fn declared(name: &str) -> Option<Work> {
-    let (_, b) = budgets::BUDGETS.iter().find(|(n, _)| *n == name)?;
-    let mut w = Work::default();
-    for (u, n) in *b {
-        w.0[u.index()] = *n;
-    }
-    Some(w)
-}
-
 impl Budget {
-    /// Start the budget of the test `name` (its function's name).
-    pub fn start(name: &'static str) -> Budget {
-        let limit = declared(name)
-            .unwrap_or_else(|| panic!("{name}: no budget in recant_meter::budgets::BUDGETS"));
+    /// Start a budget for test `name` with the declared work `limit`.
+    pub fn start_with(name: &'static str, limit: Work) -> Budget {
         let acct = fresh();
         let restore = Restore(Some(swap(Some(acct.clone()))));
         Budget {
@@ -409,23 +393,11 @@ impl Drop for Budget {
         let misses = Budget::misses(&spent, &self.limit);
         if !misses.is_empty() && !std::thread::panicking() {
             panic!(
-                "{}: work out of its budget (recant_meter::budgets::BUDGETS; past it, or under half): {misses:?}",
+                "{}: work out of its budget (recant_meter_budgets::BUDGETS; past it, or under half): {misses:?}",
                 self.name
             );
         }
     }
-}
-
-/// Start the budget of the enclosing test function, named by its path:
-/// `let _budget = recant_meter::budget!();` as its first line.
-#[macro_export]
-macro_rules! budget {
-    () => {{
-        fn here() {}
-        let path = ::std::any::type_name_of_val(&here);
-        let path = path.strip_suffix("::here").expect("a function path");
-        $crate::Budget::start(path.rsplit("::").next().expect("a name"))
-    }};
 }
 
 #[cfg(test)]

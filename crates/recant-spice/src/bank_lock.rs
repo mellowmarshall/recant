@@ -302,7 +302,7 @@ mod tests {
     #[test]
     #[ignore = "tier2"]
     fn tier2_constant_load_holds_lock_and_balances() {
-        let _budget = recant_meter::budget!();
+        let _budget = recant_meter_budgets::budget!();
         check_constant_load(300, 320, 64);
     }
 

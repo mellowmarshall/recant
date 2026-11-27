@@ -173,6 +173,6 @@ fn lift_queries_sample_are_the_same_on_every_build() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_lift_queries_are_the_same_on_every_build() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_lift_queries_repeat(1, true);
 }

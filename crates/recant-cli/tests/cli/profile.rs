@@ -415,7 +415,7 @@ fn check_json_example(ex: &crate::support::Example) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_json_schema_every_example() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     for ex in examples() {
         check_json_example(&ex);
     }

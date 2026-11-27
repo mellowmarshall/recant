@@ -252,7 +252,7 @@ fn generated_programs_sample_agrees_with_r_mir() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_generated_programs_agree_with_r_mir() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_generated_programs(1, 300, 100, 50);
 }
 
@@ -324,7 +324,7 @@ fn generated_programs_with_spilled_variables_sample_agrees_with_r_mir() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_generated_programs_with_spilled_variables_agree_with_r_mir() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_spilled_programs(1, 200, 600, 1000);
 }
 

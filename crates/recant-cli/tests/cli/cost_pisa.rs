@@ -316,14 +316,14 @@ fn pisa_worst_cases_cover_the_core_on_example_run_sample() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_pisa_worst_cases_cover_the_core_on_every_example_run() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_example_core_runs(1);
 }
 
 #[test]
 #[ignore = "tier2"]
 fn tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (mut t, mut programs, mut bounded) = (Tally::default(), 0, 0);
     for (source, name) in LIFTED {
         let text = ir(root(), source, name).expect("rustc emits the IR");

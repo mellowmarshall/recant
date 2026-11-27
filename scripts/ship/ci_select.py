@@ -56,9 +56,27 @@ SPEC_PREFIXES = (
 )
 HEADER_RE = re.compile(r"^\s*\[{1,2}\s*(.+?)\s*\]{1,2}\s*$")
 PATH_RE = re.compile(r'\bpath\s*=\s*"([^"]+)"')
+PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
 WORKSPACE_DEP_RE = re.compile(r"\bworkspace\s*=\s*true\b")
 TIER2_MARKER = '#[ignore = "tier2"]'
 TIER3_PREFIX = '#[ignore = "needs Z3'
+
+
+def _package_name(manifest_text: str, fallback: str) -> str:
+    in_pkg = False
+    for raw in manifest_text.splitlines():
+        line = _strip_comment(raw).strip()
+        if not line:
+            continue
+        m = HEADER_RE.match(line)
+        if m:
+            in_pkg = _header_segments(m.group(1)) == ["package"]
+            continue
+        if in_pkg:
+            nm = PKG_NAME_RE.match(line)
+            if nm:
+                return nm.group(1)
+    return posixpath.basename(fallback)
 
 
 def _strip_comment(line: str) -> str:
@@ -173,10 +191,9 @@ def build_graph(
     return rev_deps, direct_suites, has_workspace_dep
 
 
-def _closure_suites(
+def _closure_dirs(
     seeds: list[str],
     rev_deps: dict[str, set[str]],
-    direct_suites: dict[str, set[str]],
 ) -> set[str]:
     seen: set[str] = set()
     stack = [s for s in seeds if s in rev_deps]
@@ -186,10 +203,19 @@ def _closure_suites(
             continue
         seen.add(cur)
         stack.extend(rev_deps[cur] - seen)
+    return seen
+
+
+def _closure_suites(
+    seeds: list[str],
+    rev_deps: dict[str, set[str]],
+    direct_suites: dict[str, set[str]],
+) -> tuple[set[str], set[str]]:
+    seen = _closure_dirs(seeds, rev_deps)
     out: set[str] = set()
     for d in seen:
         out.update(direct_suites[d])
-    return out
+    return out, seen
 
 
 def _ordered(suites: set[str]) -> list[str]:
@@ -203,100 +229,124 @@ def select_paths(
 ) -> dict[str, object]:
     """Compute the selection dict for CHANGED paths against the HEAD crate graph."""
     if not changed:
-        return {"suites": [], "full": False, "reason": "no changes"}
+        return {"suites": [], "full": False, "packages": [], "reason": "no changes"}
 
     # PLAYBOOK §15 (`pb_ci.py:113`) requires a diff of only `*.md` files to
     # select no test suites; `ci.always` (`playbook`) still guards
     # `spec/lang/README.md`, `spec/lang/DIAGNOSTICS.md`, and included crate
     # README doctests via `playbook.json` contracts.
     if all(p.endswith(".md") for p in changed):
-        return {"suites": [], "full": False, "reason": "docs only"}
+        return {"suites": [], "full": False, "packages": [], "reason": "docs only"}
 
     full_hits = sorted(p for p in changed if p in FULL_PATHS)
     if full_hits:
         return {
             "suites": list(ALL_SUITES),
             "full": True,
+            "packages": None,
             "reason": f"root pin: {', '.join(full_hits)}",
         }
 
     rev_deps, direct_suites, has_workspace_dep = build_graph(manifests, rs_sources)
     manifest_dirs = set(manifests)
+    pkg_names = {d: _package_name(txt, d) for d, txt in manifests.items()}
     suites: set[str] = set()
+    selected_dirs: set[str] | None = set()
     reasons: list[str] = []
 
     def add_reason(label: str) -> None:
         if label not in reasons:
             reasons.append(label)
 
+    def select_all(label: str) -> None:
+        nonlocal selected_dirs
+        suites.update(ALL_SUITES)
+        selected_dirs = None
+        add_reason(label)
+
+    def select_closure(seeds: list[str], label: str) -> None:
+        s_suites, s_dirs = _closure_suites(seeds, rev_deps, direct_suites)
+        suites.update(s_suites)
+        if selected_dirs is not None:
+            selected_dirs.update(s_dirs)
+        add_reason(label)
+
     for p in sorted(set(changed)):
         if p in PLAYBOOK_ONLY_FILES or p.startswith(PLAYBOOK_ONLY_PREFIXES):
             continue
         if p.startswith("scripts/fleet/"):
             suites.add("tier1")
+            if selected_dirs is not None and "crates/recant-cli" in manifest_dirs:
+                selected_dirs.add("crates/recant-cli")
             add_reason("scripts/fleet")
         elif p.startswith("scripts/ship/"):
             if p.endswith(".md"):
                 continue
-            suites.update(ALL_SUITES)
-            add_reason("scripts/ship")
+            select_all("scripts/ship")
         elif p.startswith("scripts/smt/"):
-            suites.update(
-                _closure_suites(["crates/recant-smt"], rev_deps, direct_suites)
-            )
-            add_reason("scripts/smt")
+            select_closure(["crates/recant-smt"], "scripts/smt")
         elif p in ("energy.lock", "config/energy.budgets"):
-            suites.update(
-                _closure_suites(["crates/recant-cli"], rev_deps, direct_suites)
-            )
-            add_reason(p)
+            select_closure(["crates/recant-cli"], p)
         elif p == "certs.lock":
-            suites.update(
-                _closure_suites(["crates/recant-smt"], rev_deps, direct_suites)
-            )
-            add_reason(p)
+            select_closure(["crates/recant-smt"], p)
         elif p == "config/tools-dir":
-            suites.update(
-                _closure_suites(
-                    [
-                        "crates/recant-spice",
-                        "crates/recant-baseline",
-                        "crates/recant-smt",
-                    ],
-                    rev_deps,
-                    direct_suites,
-                )
+            select_closure(
+                [
+                    "crates/recant-spice",
+                    "crates/recant-baseline",
+                    "crates/recant-smt",
+                ],
+                p,
             )
-            add_reason(p)
         elif p.startswith(SPEC_PREFIXES):
-            suites.update(ALL_SUITES)
-            add_reason(p.split("/", 2)[0] + "/" + p.split("/", 2)[1])
+            select_all(p.split("/", 2)[0] + "/" + p.split("/", 2)[1])
         elif p.startswith("crates/"):
             if has_workspace_dep:
-                suites.update(ALL_SUITES)
-                add_reason("workspace-dep-fallback")
+                select_all("workspace-dep-fallback")
                 continue
             owner = _longest_manifest(p, manifest_dirs)
             if owner is None:
-                suites.update(ALL_SUITES)
-                add_reason("unowned-crate-path")
+                select_all("unowned-crate-path")
                 continue
-            suites.update(_closure_suites([owner], rev_deps, direct_suites))
-            add_reason(owner.removeprefix("crates/"))
+            # Per-crate budget module under recant-meter-budgets only affects
+            # its owning crate (plus recant-cli's Tier 1 budget check).
+            if (
+                owner == "crates/recant-meter-budgets"
+                and p.startswith("crates/recant-meter-budgets/src/")
+                and p.endswith(".rs")
+                and posixpath.basename(p) != "lib.rs"
+            ):
+                stem = posixpath.basename(p).removesuffix(".rs").replace("_", "-")
+                target_dir = f"crates/recant-{stem}"
+                if target_dir in manifest_dirs:
+                    # Only the owning crate's own tests + recant-cli Tier 1 budgets check.
+                    suites.update(direct_suites[target_dir])
+                    suites.add("tier1")
+                    if selected_dirs is not None:
+                        selected_dirs.add(owner)
+                        selected_dirs.add(target_dir)
+                    add_reason(f"recant-meter-budgets/{stem}")
+                    continue
+            select_closure([owner], owner.removeprefix("crates/"))
         elif p.endswith(".md"):
             continue
         else:
-            suites.update(ALL_SUITES)
-            add_reason(f"unmapped:{p}")
+            select_all(f"unmapped:{p}")
 
     ordered = _ordered(suites)
     if not ordered:
         reason = "docs/playbook only"
+        packages: list[str] | None = []
     else:
         shown = reasons[:4]
         suffix = f" (+{len(reasons) - 4} more)" if len(reasons) > 4 else ""
         reason = ", ".join(shown) + suffix
-    return {"suites": ordered, "full": False, "reason": reason}
+        packages = (
+            None
+            if selected_dirs is None
+            else sorted({pkg_names[d] for d in selected_dirs if d in pkg_names})
+        )
+    return {"suites": ordered, "full": False, "packages": packages, "reason": reason}
 
 
 def _git(root: str, args: list[str], stdin: bytes | None = None) -> bytes:

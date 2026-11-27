@@ -78,7 +78,23 @@ impl Bits {
 
     /// The indices of the set bits, in order.
     pub fn ones(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.len).filter(|i| self.get(*i))
+        let len = self.len;
+        self.w
+            .iter()
+            .enumerate()
+            .flat_map(|(wi, &word)| {
+                let mut rem = word;
+                let base = wi * 64;
+                std::iter::from_fn(move || {
+                    if rem == 0 {
+                        return None;
+                    }
+                    let tz = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    Some(base + tz)
+                })
+            })
+            .take_while(move |&i| i < len)
     }
 }
 
@@ -131,15 +147,79 @@ impl Mat {
             let pivot = (col..n).find(|r| a[*r].get(col))?;
             a.swap(col, pivot);
             inv.swap(col, pivot);
-            for r in 0..n {
-                if r != col && a[r].get(col) {
-                    let (pa, pi) = (a[col].clone(), inv[col].clone());
-                    a[r].xor(&pa);
-                    inv[r].xor(&pi);
+            let (a_hi, a_rest) = a.split_at_mut(col);
+            let (a_piv, a_lo) = a_rest.split_first_mut().unwrap();
+            let (i_hi, i_rest) = inv.split_at_mut(col);
+            let (i_piv, i_lo) = i_rest.split_first_mut().unwrap();
+            for (ar, ir) in a_hi.iter_mut().zip(i_hi.iter_mut()) {
+                if ar.get(col) {
+                    ar.xor(a_piv);
+                    ir.xor(i_piv);
+                }
+            }
+            for (ar, ir) in a_lo.iter_mut().zip(i_lo.iter_mut()) {
+                if ar.get(col) {
+                    ar.xor(a_piv);
+                    ir.xor(i_piv);
                 }
             }
         }
         Some(Mat { rows: inv })
+    }
+
+    /// The inverse of a square matrix whose rows outside `active` are identity
+    /// rows (`e_r`): only eliminates the `active` rows and columns, yielding
+    /// the exact same inverse as [`Mat::inverse`].
+    pub fn inverse_active(&self, active: &[usize]) -> Option<Mat> {
+        let n = self.rows.len();
+        let k = active.len();
+        debug_assert!({
+            let mut seen = vec![false; n];
+            let mut ok = true;
+            for &r in active {
+                if r >= n || seen[r] {
+                    ok = false;
+                    break;
+                }
+                seen[r] = true;
+            }
+            ok && (0..n).all(|r| seen[r] || self.rows[r] == Bits::unit(n, r))
+        });
+        let mut inv_all = Mat::identity(n).rows;
+        if k == 0 {
+            return Some(Mat { rows: inv_all });
+        }
+        let mut a: Vec<Bits> = active.iter().map(|&r| self.rows[r].clone()).collect();
+        let mut inv: Vec<Bits> = active.iter().map(|&r| Bits::unit(n, r)).collect();
+        for (ci, &col) in active.iter().enumerate() {
+            let pivot = (ci..k).find(|&r| a[r].get(col))?;
+            a.swap(ci, pivot);
+            inv.swap(ci, pivot);
+            let (a_hi, a_rest) = a.split_at_mut(ci);
+            let (a_piv, a_lo) = a_rest.split_first_mut().unwrap();
+            let (i_hi, i_rest) = inv.split_at_mut(ci);
+            let (i_piv, i_lo) = i_rest.split_first_mut().unwrap();
+            for (ar, ir) in a_hi.iter_mut().zip(i_hi.iter_mut()) {
+                if ar.get(col) {
+                    ar.xor(a_piv);
+                    ir.xor(i_piv);
+                }
+            }
+            for (ar, ir) in a_lo.iter_mut().zip(i_lo.iter_mut()) {
+                if ar.get(col) {
+                    ar.xor(a_piv);
+                    ir.xor(i_piv);
+                }
+            }
+        }
+        for (ci, &r) in active.iter().enumerate() {
+            // `a[ci]` has `e_r` on active columns and `A^{-1} B` on inactive columns;
+            // `inv[ci]` has `A^{-1}` on active columns and 0 on inactive columns.
+            a[ci].flip(r);
+            inv[ci].xor(&a[ci]);
+            inv_all[r] = std::mem::replace(&mut inv[ci], Bits::zero(0));
+        }
+        Some(Mat { rows: inv_all })
     }
 }
 
@@ -187,4 +267,37 @@ pub fn compose32(a: &Mat32, b: &Mat32) -> Mat32 {
 /// The rotation `t` is, as its left amount in `0..32`, if it is one.
 pub fn rotation(t: &Mat32) -> Option<u32> {
     (0..32).find(|k| *t == rotl32(*k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inverse_active_matches_full_inverse() {
+        let n = 96;
+        let mut m = Mat::identity(n);
+        let active: Vec<usize> = (0..32).chain(64..96).collect();
+        // Mix active rows into both active and inactive columns (keeping invertible).
+        for (idx, &r) in active.iter().enumerate() {
+            m.rows[r].flip(32 + (idx % 32));
+            if idx + 1 < active.len() {
+                m.rows[r].flip(active[idx + 1]);
+            }
+        }
+        let full = m.inverse().expect("full inverse");
+        let fast = m.inverse_active(&active).expect("active inverse");
+        assert_eq!(fast, full);
+        assert_eq!(fast.mul(&m), Mat::identity(n));
+    }
+
+    #[test]
+    fn ones_matches_bit_scan() {
+        let mut b = Bits::zero(130);
+        for i in [0, 1, 31, 32, 63, 64, 65, 127, 129] {
+            b.flip(i);
+        }
+        let got: Vec<usize> = b.ones().collect();
+        assert_eq!(got, vec![0, 1, 31, 32, 63, 64, 65, 127, 129]);
+    }
 }

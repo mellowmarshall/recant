@@ -217,7 +217,7 @@ fn pid_round_sat_lifts_and_matches_native_forward_and_backward() {
 /// [`tier2_pid_round_sat_and_fft_quarter_cos_q15_full_sweep`]).
 #[test]
 fn fft_quarter_cos_q15_lifts_and_matches_native_forward_and_backward() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_fft(0, FFT_SAMPLE_INDICES.iter().copied(), FFT_SAMPLE_INDICES);
 }
 
@@ -228,7 +228,7 @@ fn fft_quarter_cos_q15_lifts_and_matches_native_forward_and_backward() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_pid_round_sat_and_fft_quarter_cos_q15_full_sweep() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_pid(2);
     check_fft(0, 0..=FFT_LAST_IDX, &[]);
     check_fft(2, 0..=FFT_LAST_IDX, FFT_SAMPLE_INDICES);

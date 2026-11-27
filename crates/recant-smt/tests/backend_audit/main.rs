@@ -468,7 +468,7 @@ const BODIES: &[support::lock_reproduction::Body] = &[
 #[test]
 #[ignore = "tier2"]
 fn tier2_audit_reproduces_certs_lock() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     support::lock_reproduction::reproduce("backend_audit", BODIES);
 }
 

@@ -209,7 +209,7 @@ fn certificates(c: &Checked, p: &Compiled) -> Vec<Certificate> {
 
 #[test]
 fn its_certificates_build() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);
@@ -248,7 +248,7 @@ fn the_table_crc32_certificates_prove() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_crc32_table_on_core_against_baseline_a() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);

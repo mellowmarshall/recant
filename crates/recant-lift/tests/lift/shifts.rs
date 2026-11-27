@@ -14,7 +14,7 @@
 //! (`recant_mir::eval::apply`).
 //!
 //! **Work.** The sweep of the one-expression forms runs under a budget
-//! (`recant_meter::budgets`, as #377's division sweeps do): it counts each
+//! (`recant_meter_budgets`, as #377's division sweeps do): it counts each
 //! expression it evaluates as it evaluates it and charges the count once,
 //! at its end, as `Unit::Sweep`. The other tests here are light.
 
@@ -222,7 +222,7 @@ fn every_shift_by_a_value_agrees_with_the_reference() {
 /// the shift for every amount below `w` and below `2^w` past it.
 #[test]
 fn every_shift_as_one_expression_agrees_with_the_reference() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let mut g = Words(0x2545_f491);
     let mut work = 0u64;
     for w in WIDTHS {

@@ -139,7 +139,7 @@ fn check_local_near_misses(paths: &[&str]) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_local_arrays_and_copies_are_refused_by_the_checker() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_local_near_misses(&PATHS);
 }
 
@@ -384,7 +384,7 @@ fn check_local_line_mutants(paths: &[&str], step: usize) -> usize {
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_real_line_changed_by_a_token_is_refused_by_the_checker() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let n = check_local_line_mutants(&PATHS, 1);
     assert_eq!(n, 3 * 40, "3 copies, 15 lines: 15 + 15 + 10 operands");
 }

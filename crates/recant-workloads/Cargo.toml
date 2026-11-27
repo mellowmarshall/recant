@@ -16,3 +16,6 @@ workspace = true
 [features]
 default = ["std"]
 std = ["dep:recant-meter"]
+
+[dev-dependencies]
+recant-meter-budgets = { path = "../recant-meter-budgets" }

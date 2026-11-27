@@ -269,7 +269,7 @@ fn near_misses_of_local_arrays_and_copies_sample_are_refused() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_local_arrays_and_copies_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_local_near_misses(&PATHS, 1);
 }
 
@@ -348,7 +348,7 @@ fn a_second_instruction_after_an_attachment_is_refused_sample() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_second_instruction_after_an_attachment_is_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_ordinary_misses(1);
 }
 
@@ -384,6 +384,6 @@ fn real_line_changed_by_a_token_sample_is_refused() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_real_line_changed_by_a_token_is_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_real_line_mutants(&PATHS, 1, 3 * 40);
 }

@@ -10,7 +10,7 @@ use crate::support::{Temp, no_tools, recant, recant_tools};
 use recant_cli::args::ANALYZE_OPT_NEEDS_LIFT;
 use recant_cli::certify::NO_Z3;
 use recant_cli::exit::Exit;
-use recant_cli::profile::{Class, Profile, profile};
+use recant_cli::profile::{Class, Profile, profile_lifted_runs};
 use recant_cli::profile_opt::{Proof, running, verdict};
 use recant_cli::profile_pisa;
 use recant_emu::step::DEFAULT_STEPS;
@@ -258,15 +258,30 @@ fn build_oracle(files: &Files, func: &str, lifted: &Lifted) -> FuncOracle {
     }
 }
 
-/// Profile `(func, given)` before and after `--opt` (independent of the oracle,
-/// so both run concurrently in the same thread pool).
-fn run_profiles(files: &Files, lifted: &Lifted, func: &str, given: &[u32]) -> (Profile, Profile) {
-    let (file, _) = files.of(func);
-    let args = inputs(given, lifted.inputs.len());
-    let o = opts(&args, FUEL, LIFT_BUDGET);
-    let (before, _) = profile(file, Some(func), &o, false).expect(func);
-    let (after, _) = profile(file, Some(func), &o, true).expect(func);
-    (before, after)
+/// Profile every input row of `func` before and after `--opt`, preparing the
+/// lifted function (and its `--opt` proof + PISA-T compilation) once per
+/// function instead of re-reading/re-gating IR and re-certifying per input row.
+fn run_func_profiles(
+    files: &Files,
+    lifted: &Lifted,
+    func: &str,
+    givens: &[&[u32]],
+) -> Vec<(Profile, Profile)> {
+    let (file, ir) = files.of(func);
+    let run_opts: Vec<_> = givens
+        .iter()
+        .map(|given| {
+            let args = inputs(given, lifted.inputs.len());
+            opts(&args, FUEL, LIFT_BUDGET)
+        })
+        .collect();
+    let before = profile_lifted_runs(file, ir, func, lifted, &run_opts, false).expect(func);
+    let after = profile_lifted_runs(file, ir, func, lifted, &run_opts, true).expect(func);
+    before
+        .into_iter()
+        .zip(after)
+        .map(|((b, _), (a, _))| (b, a))
+        .collect()
 }
 
 /// Check `(before, after)` for `(func, given)` against its oracle and format `Row`.
@@ -381,35 +396,69 @@ fn lifted_tier_runs_under_the_contract() {
         }
         *n += 1;
     }
+    type FuncInput<'a> = (usize, &'a [u32], usize);
+    type RunResult<'a> = (usize, &'a str, &'a [u32], usize, Profile, Profile);
+
+    let mut by_func: BTreeMap<&str, Vec<FuncInput<'_>>> = BTreeMap::new();
+    for &(orig_idx, func, given, n) in &work {
+        by_func.entry(func).or_default().push((orig_idx, given, n));
+    }
+
     enum Job<'a> {
         Oracle(&'a str),
         Plain(&'a str),
-        Run(usize, &'a str, &'a [u32], usize),
+        FuncRuns(&'a str),
     }
     enum Done<'a> {
         Oracle(&'a str, FuncOracle),
         Plain(&'a str, PlainOracle),
-        Run(usize, &'a str, &'a [u32], usize, Profile, Profile),
+        Runs(Vec<RunResult<'a>>),
     }
 
-    let lifted: BTreeMap<&str, Lifted> = distinct
-        .iter()
-        .map(|&func| {
-            let (_, ir) = files.of(func);
-            (
-                func,
-                recant_lift::lift(ir, func).unwrap_or_else(|e| panic!("{func}: {e}")),
-            )
-        })
-        .collect();
+    let gated_kernels = recant_lift::gate(kernels_ir()).expect("kernels IR gates");
+    let gated_suite = recant_lift::gate(suite_ir()).expect("suite IR gates");
+    let lift_workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(distinct.len().max(1));
+    let lift_next = std::sync::atomic::AtomicUsize::new(0);
+    let lifted_vec: Vec<(&str, Lifted)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..lift_workers)
+            .map(|_| {
+                let distinct = &distinct;
+                let lift_next = &lift_next;
+                let gated_kernels = &gated_kernels;
+                let gated_suite = &gated_suite;
+                s.spawn(recant_meter::carry(move || {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = lift_next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&func) = distinct.get(i) else {
+                            break;
+                        };
+                        let gated = if func.starts_with("kernels::") {
+                            gated_kernels
+                        } else {
+                            gated_suite
+                        };
+                        let l = recant_lift::lift_gated(gated, func)
+                            .unwrap_or_else(|e| panic!("{func}: {e}"));
+                        out.push((func, l));
+                    }
+                    out
+                }))
+            })
+            .collect();
+        hs.into_iter()
+            .flat_map(|h| h.join().expect("lift worker"))
+            .collect()
+    });
+    let lifted: BTreeMap<&str, Lifted> = lifted_vec.into_iter().collect();
 
-    let mut jobs: Vec<(u8, Job<'_>)> = Vec::with_capacity(distinct.len() * 2 + work.len());
+    let mut jobs: Vec<(u8, Job<'_>)> = Vec::with_capacity(distinct.len() * 3);
     for &func in &distinct {
         jobs.push((priority(func), Job::Oracle(func)));
         jobs.push((priority(func), Job::Plain(func)));
-    }
-    for &(orig_idx, func, given, n) in &work {
-        jobs.push((priority(func), Job::Run(orig_idx, func, given, n)));
+        jobs.push((priority(func), Job::FuncRuns(func)));
     }
     jobs.sort_by_key(|(prio, _)| *prio);
 
@@ -422,6 +471,7 @@ fn lifted_tier_runs_under_the_contract() {
             .map(|_| {
                 let files = &files;
                 let lifted = &lifted;
+                let by_func = &by_func;
                 let jobs = &jobs;
                 let next = &next;
                 s.spawn(recant_meter::carry(move || {
@@ -441,10 +491,20 @@ fn lifted_tier_runs_under_the_contract() {
                             Job::Plain(func) => {
                                 out.push(Done::Plain(func, build_plain(&lifted[func])));
                             }
-                            Job::Run(orig_idx, func, given, n) => {
-                                let (before, after) =
-                                    run_profiles(files, &lifted[func], func, given);
-                                out.push(Done::Run(orig_idx, func, given, n, before, after));
+                            Job::FuncRuns(func) => {
+                                let entries = &by_func[func];
+                                let givens: Vec<&[u32]> =
+                                    entries.iter().map(|&(_, g, _)| g).collect();
+                                let profiles =
+                                    run_func_profiles(files, &lifted[func], func, &givens);
+                                let rows = entries
+                                    .iter()
+                                    .zip(profiles)
+                                    .map(|(&(orig_idx, given, n), (before, after))| {
+                                        (orig_idx, func, given, n, before, after)
+                                    })
+                                    .collect();
+                                out.push(Done::Runs(rows));
                             }
                         }
                     }
@@ -467,8 +527,8 @@ fn lifted_tier_runs_under_the_contract() {
             Done::Plain(func, p) => {
                 plains.insert(func, p);
             }
-            Done::Run(orig_idx, func, given, n, before, after) => {
-                runs.push((orig_idx, func, given, n, before, after));
+            Done::Runs(rs) => {
+                runs.extend(rs);
             }
         }
     }

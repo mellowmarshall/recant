@@ -118,11 +118,51 @@ pub fn read(text: &str) -> Option<Entry> {
     })
 }
 
-/// Validate `text` and return its output only when its header and query match
-/// `want_header` and `want_query` exactly, avoiding heap copies of `query`.
-pub(crate) fn read_matching(text: &str, want_header: &str, want_query: &str) -> Option<String> {
-    let (header, output, query) = parse_slices(text)?;
-    (header == want_header && query == want_query).then(|| output.to_string())
+/// Validate raw entry `bytes` and return its output only when its header and
+/// query match `want_header` and `want_query` exactly. Avoids UTF-8 validation
+/// over multi-megabyte queries and rejects header/query mismatches before
+/// computing SHA-256.
+pub(crate) fn read_matching_bytes(
+    bytes: &[u8],
+    want_header: &str,
+    want_query: &str,
+) -> Option<String> {
+    let without_nl = bytes.strip_suffix(b"\n")?;
+    let split = without_nl.iter().rposition(|&b| b == b'\n')?;
+    let body = &bytes[..=split];
+    let last = &without_nl[split + 1..];
+    let want_sum = last.strip_prefix(b"; sha256 ")?;
+    if want_sum.len() != 64 {
+        return None;
+    }
+
+    let nl1 = body.iter().position(|&b| b == b'\n')?;
+    let header = &body[..nl1];
+    if header != want_header.as_bytes() {
+        return None;
+    }
+    let rest = &body[nl1 + 1..];
+    let nl2 = rest.iter().position(|&b| b == b'\n')?;
+    let line = std::str::from_utf8(&rest[..nl2]).ok()?;
+    let n: usize = line
+        .strip_prefix("; output: ")?
+        .strip_suffix(" bytes")?
+        .parse()
+        .ok()?;
+    let rest = &rest[nl2 + 1..];
+    let (out_bytes, query_nl) = (rest.get(..n)?, rest.get(n..)?);
+    let query = query_nl.strip_suffix(b"\n")?;
+    if query != want_query.as_bytes() {
+        return None;
+    }
+    let output = std::str::from_utf8(out_bytes).ok()?;
+    if !well_formed(output) {
+        return None;
+    }
+    if want_sum != sha256::hex(body).as_bytes() {
+        return None;
+    }
+    Some(output.to_string())
 }
 
 /// Is `text` an entry of another checker version, by its first line, the

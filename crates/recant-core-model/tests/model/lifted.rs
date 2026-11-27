@@ -95,7 +95,7 @@ fn split(l: &Lifted, c: &Compiled) -> Split {
 #[test]
 #[ignore = "tier2"]
 fn tier2_lifted_kernels_run_equal_there_and_back() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let named = kernel_runs();
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
@@ -216,7 +216,7 @@ fn near(x: (f64, f64), want: (f64, f64)) -> bool {
 #[test]
 #[ignore = "tier2"]
 fn tier2_crc32_workload_energy_against_baseline_a() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
@@ -419,7 +419,7 @@ fn per_byte(ev: &Events) -> [u64; 6] {
 #[test]
 #[ignore = "tier2"]
 fn tier2_crc32_optimized_on_core_against_baseline_a() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let name = "kernels::crc32_byte";
     // as lifted: where each run's instructions come from (#311's run)
     let (l0, c0) = compiled(name);
@@ -831,7 +831,7 @@ fn table_blocks_on_core((l, c): (&Lifted, &Compiled)) -> (Events, Bits, usize) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_crc32_table_block_on_core_against_baseline_a() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let tb = table_driven();

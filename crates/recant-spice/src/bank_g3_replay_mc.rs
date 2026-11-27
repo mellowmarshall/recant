@@ -21,11 +21,12 @@
 //! `by` with no departure.
 
 use crate::bank::{Cx, Design, ORDER};
+use crate::bank_cosim::Drive;
 use crate::bank_g3_replay::zero;
 use crate::bank_relock::Law;
-use crate::bank_relock_model::modes;
-use crate::bank_settle::{Stepper, guarded_for};
-use crate::bank_slow::{Acc, STROBES, Slow, State, strobe};
+use crate::bank_relock_model::{Mode, modes};
+use crate::bank_settle::{Schedule, Stepper, guarded_for};
+use crate::bank_slow::{Acc, ROTATIONS, STROBES, Slow, State, StrobeTable};
 use crate::bank_slow_block::{BLOCK, phase_seed};
 use std::f64::consts::PI;
 use std::ops::Range;
@@ -116,6 +117,124 @@ pub fn resting(v_res: f64, a_s: f64, base: &[Cx; ORDER + 1]) -> f64 {
     v_res - a_s * h_odd_of(base)
 }
 
+/// Precomputed invariant state shared across all seeds/rails of a two-way replay.
+struct Closed2Ctx {
+    deltas: (f64, Vec<Cx>),
+    md: Vec<Mode>,
+    table: StrobeTable,
+    zero: Drive,
+    guarded: Schedule,
+    alphas: [f64; ORDER + 1],
+    wk: Vec<f64>,
+    cf: f64,
+}
+
+impl Closed2Ctx {
+    fn new(d: &Design, (s, law): (&Slow, &Law), tau: f64, cp: &Coupling) -> Self {
+        let md = modes(d, tau, &BLOCK);
+        let alphas = std::array::from_fn(|k| if k == 0 { 0.0 } else { alpha(k) });
+        let wk: Vec<f64> = md
+            .iter()
+            .map(|x| (-0.5 * (x.k as f64 * cp.sigma).powi(2)).exp())
+            .collect();
+        Self {
+            deltas: law.steps(s, d, tau, &BLOCK),
+            md,
+            table: StrobeTable::new(d),
+            zero: zero(d),
+            guarded: guarded_for(d),
+            alphas,
+            wk,
+            cf: cp.c_dc * d.pick.f,
+        }
+    }
+}
+
+fn closed2_with(
+    s: &Slow,
+    ctx: &Closed2Ctx,
+    (r, cp): (&Rail2, &Coupling),
+    (cycles, ph, seed): (usize, usize, u64),
+) -> Hold2 {
+    let sd = phase_seed(seed, ph);
+    let mut st = State::new(&ctx.zero);
+    let mut drive = ctx.zero.clone();
+    let mut sched = Stepper::new(ctx.guarded);
+    let mut acc = Acc {
+        dc: 0,
+        k: vec![[0, 0]; ctx.table.n_harm],
+    };
+    let mut di = vec![Cx::default(); ctx.md.len()];
+    let err = r.dv0 + cp.noise * unif(seed, ph);
+    let (mut dv0, mut xprev, mut departed) = (err, err, false);
+    let decay = if r.g > 0.0 {
+        (-r.g / ctx.cf).exp()
+    } else {
+        1.0
+    };
+    let shunt_gain: Vec<f64> = ctx
+        .md
+        .iter()
+        .enumerate()
+        .map(|(q, x)| {
+            if cp.two_way && r.g > 0.0 {
+                2.0 * cp.a_s * ctx.alphas[x.k] * ctx.wk[q] * r.g
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    for n in 0..cycles {
+        let mut dv = [Cx::default(); ORDER + 1];
+        for (q, x) in ctx.md.iter().enumerate() {
+            let shunt = shunt_gain[q] * xprev;
+            let dj = drive.j[q] + Cx::new(r.ires[q] - shunt, 0.0);
+            let before = (dj - di[q]) / x.y;
+            di[q] = x.a * di[q] + x.b * dj;
+            dv[x.k] = (before + (dj - di[q]) / x.y).scale(0.5);
+        }
+        let mut hc = 0.0;
+        for k in 1..=ORDER {
+            hc += ctx.alphas[k] * dv[k].re;
+        }
+        let before = dv0;
+        if r.g > 0.0 {
+            let veq = err + drive.dc / r.g - cp.a_s * hc;
+            dv0 = veq + (dv0 - veq) * decay;
+        } else {
+            dv0 += (r.imis + drive.dc) / ctx.cf;
+        }
+        xprev = dv0 + cp.a_s * hc;
+        let mean = 0.5 * (before + dv0);
+        let r_base = (n % ROTATIONS) * STROBES;
+        for j in 0..STROBES {
+            let slot = r_base + j;
+            let pol = &ctx.table.polar[slot];
+            let mut h = 0.0;
+            for k in 1..=ORDER {
+                h += ((dv[k] + r.base[k]) * pol[k]).re;
+            }
+            let target = ctx.table.target[slot];
+            let dec = s.decide_at(target, sd, n, j, target + mean + h);
+            s.count_with(&ctx.table, &mut acc, n, j, dec);
+        }
+        if (n + 1) % s.m == 0 {
+            let step = sched.at(n, &acc, &ctx.deltas);
+            let full = (step.0 - ctx.deltas.0).abs() < 1e-30;
+            if sched.held.is_some() && n > DEPART_AFTER && full {
+                departed = true;
+            }
+            drive = s.update_by(&mut st, &acc, &step);
+            acc.dc = 0;
+            acc.k.fill([0, 0]);
+        }
+    }
+    Hold2 {
+        held: sched.held,
+        departed,
+    }
+}
+
 /// Rail `ph`'s two-way replay over `cycles` cycles at `seed`.
 pub fn closed2(
     d: &Design,
@@ -124,63 +243,8 @@ pub fn closed2(
     (r, cp): (&Rail2, &Coupling),
     (cycles, ph, seed): (usize, usize, u64),
 ) -> Hold2 {
-    let deltas = law.steps(s, d, tau, &BLOCK);
-    let md = modes(d, tau, &BLOCK);
-    let sd = phase_seed(seed, ph);
-    let cf = cp.c_dc * d.pick.f;
-    let mut st = State::new(&zero(d));
-    let mut drive = zero(d);
-    let mut sched = Stepper::new(guarded_for(d));
-    let mut acc = Acc::default();
-    let mut di = vec![Cx::default(); md.len()];
-    let err = r.dv0 + cp.noise * unif(seed, ph);
-    let (mut dv0, mut xprev, mut departed) = (err, err, false);
-    for n in 0..cycles {
-        let mut dv = [Cx::default(); ORDER + 1];
-        for (q, x) in md.iter().enumerate() {
-            let k = x.k as f64;
-            let wk = (-0.5 * (k * cp.sigma).powi(2)).exp();
-            let shunt = match cp.two_way && r.g > 0.0 {
-                true => 2.0 * cp.a_s * alpha(x.k) * wk * r.g * xprev,
-                false => 0.0,
-            };
-            let dj = drive.j[q] + Cx::new(r.ires[q] - shunt, 0.0);
-            let before = (dj - di[q]) / x.y;
-            di[q] = x.a * di[q] + x.b * dj;
-            dv[x.k] = (before + (dj - di[q]) / x.y).scale(0.5);
-        }
-        let hc: f64 = (1..=ORDER).map(|k| alpha(k) * dv[k].re).sum();
-        let before = dv0;
-        if r.g > 0.0 {
-            let veq = err + drive.dc / r.g - cp.a_s * hc;
-            dv0 = veq + (dv0 - veq) * (-r.g / cf).exp();
-        } else {
-            dv0 += (r.imis + drive.dc) / cf;
-        }
-        xprev = dv0 + cp.a_s * hc;
-        let mean = 0.5 * (before + dv0);
-        for j in 0..STROBES {
-            let th = strobe(n, j);
-            let h: f64 = (1..=ORDER)
-                .map(|k| ((dv[k] + r.base[k]) * Cx::polar(1.0, k as f64 * th)).re)
-                .sum();
-            let dec = s.decide(d, sd, n, j, d.target_at(th) + mean + h);
-            s.count(d, &mut acc, n, j, dec);
-        }
-        if (n + 1) % s.m == 0 {
-            let step = sched.at(n, &acc, &deltas);
-            let full = (step.0 - deltas.0).abs() < 1e-30;
-            if sched.held.is_some() && n > DEPART_AFTER && full {
-                departed = true;
-            }
-            drive = s.update_by(&mut st, &acc, &step);
-            acc = Acc::default();
-        }
-    }
-    Hold2 {
-        held: sched.held,
-        departed,
-    }
+    let ctx = Closed2Ctx::new(d, (s, law), tau, cp);
+    closed2_with(s, &ctx, (r, cp), (cycles, ph, seed))
 }
 
 /// Every rail's two-way replay (rail `ph` = index) at `seed`.
@@ -191,8 +255,11 @@ pub fn holds2(
     (rails, cp): (&[Rail2], &Coupling),
     (cycles, seed): (usize, u64),
 ) -> Vec<Hold2> {
-    let r = rails.iter().enumerate();
-    r.map(|(ph, x)| closed2(d, sl, tau, (x, cp), (cycles, ph, seed)))
+    let ctx = Closed2Ctx::new(d, sl, tau, cp);
+    rails
+        .iter()
+        .enumerate()
+        .map(|(ph, x)| closed2_with(sl.0, &ctx, (x, cp), (cycles, ph, seed)))
         .collect()
 }
 
@@ -250,6 +317,7 @@ pub fn share2(
     (seeds, by, cycles): (Range<u64>, usize, usize),
     threads: usize,
 ) -> Share2 {
+    let ctx = Closed2Ctx::new(d, sl, tau, cp);
     let all: Vec<u64> = seeds.collect();
     let n = threads.clamp(1, all.len().max(1));
     let chunk = all.len().div_ceil(n).max(1);
@@ -257,9 +325,18 @@ pub fn share2(
         let hs: Vec<_> = all
             .chunks(chunk)
             .map(|c| {
+                let ctx = &ctx;
+                let slow = sl.0;
                 s.spawn(recant_meter::carry(move || {
-                    let one = |x: &u64| holds2(d, sl, tau, (rails, cp), (cycles, *x));
-                    c.iter().map(one).collect::<Vec<_>>()
+                    c.iter()
+                        .map(|x| {
+                            rails
+                                .iter()
+                                .enumerate()
+                                .map(|(ph, r)| closed2_with(slow, ctx, (r, cp), (cycles, ph, *x)))
+                                .collect()
+                        })
+                        .collect::<Vec<_>>()
                 }))
             })
             .collect();

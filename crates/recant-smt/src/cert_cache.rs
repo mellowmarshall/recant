@@ -64,11 +64,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const CHECKER_VERSION: u32 = 3;
 
 /// The most bytes of entries the cache keeps ([`Cache::trim`]): room for
-/// multiple branches of the Tier 3 solver suite (#557; a cold run keeps
-/// ~1.7 GB of entries (#456), and multi-branch CI hosts grow past 3.6 GB,
-/// so raising the cap from 4 GiB to 8 GiB trims to 3/4 = 6 GiB and stops
-/// concurrent branches from evicting active entries).
-pub const MAX_BYTES: u64 = 8 << 30;
+/// multiple branches of the Tier 3 solver suite (#557, #887; multi-branch CI
+/// hosts exceed 8 GiB with >40k entries, so 16 GiB trims to 3/4 = 12 GiB and
+/// stops active CI branches from evicting warm entries into cold Z3 runs).
+pub const MAX_BYTES: u64 = 16 << 30;
 
 /// A directory of kept outputs, for one solver pin.
 #[derive(Clone, Debug)]
@@ -184,16 +183,19 @@ impl Cache {
     /// from an entry that is not corrupt and whose header and query are
     /// exactly these.
     pub fn lookup(&self, query: &str, rlimit: u64) -> Option<String> {
+        use std::io::Read;
         let header = self.header(rlimit);
         let path = self.path(&self.key(query, rlimit));
-        let text = std::fs::read_to_string(&path).ok()?;
-        let output = entry::read_matching(&text, &header, query)?;
+        let mut file = std::fs::File::open(&path).ok()?;
+        let meta = file.metadata().ok();
+        let mut bytes = Vec::with_capacity(meta.as_ref().map_or(0, |m| m.len() as usize));
+        file.read_to_end(&mut bytes).ok()?;
+        let output = entry::read_matching_bytes(&bytes, &header, query)?;
         // Refresh mtime for LRU trimming ([`Cache::trim`]) when older than 60 s
         // so repeated hits within one run skip redundant metadata writes.
         let now = std::time::SystemTime::now();
-        let stale_mtime = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
+        let stale_mtime = meta
+            .and_then(|m| m.modified().ok())
             .and_then(|m| now.duration_since(m).ok())
             .is_none_or(|age| age >= std::time::Duration::from_secs(60));
         if stale_mtime && let Ok(f) = std::fs::File::options().write(true).open(&path) {
@@ -206,9 +208,32 @@ impl Cache {
     /// resource limit `rlimit`: written to a temporary file, then renamed
     /// over the entry.
     pub fn store(&self, query: &str, rlimit: u64, output: &str) -> Result<(), String> {
-        // the first store of a process trims the cache to its bound
+        // the first store of a process trims the cache to its bound, throttled
+        // across processes via a sibling stamp file outside `self.dir` so
+        // concurrent subprocesses do not each stat 40k+ entries
         static TRIM: std::sync::Once = std::sync::Once::new();
-        TRIM.call_once(|| _ = self.trim(MAX_BYTES));
+        TRIM.call_once(|| {
+            let stamp = self.dir.parent().map(|p| {
+                let name = self
+                    .dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("cert-cache");
+                p.join(format!(".{name}.trim-stamp"))
+            });
+            let recent = stamp
+                .as_deref()
+                .and_then(|p| std::fs::metadata(p).ok())
+                .and_then(|m| m.modified().ok())
+                .and_then(|m| std::time::SystemTime::now().duration_since(m).ok())
+                .is_some_and(|age| age < std::time::Duration::from_secs(600));
+            if self.dir.exists() && !recent {
+                _ = self.trim(MAX_BYTES);
+                if let Some(p) = stamp {
+                    _ = std::fs::write(p, b"");
+                }
+            }
+        });
         let key = self.key(query, rlimit);
         let err = |e: std::io::Error| format!("{}: {e}", self.dir.display());
         std::fs::create_dir_all(&self.dir).map_err(err)?;

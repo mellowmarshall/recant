@@ -148,7 +148,7 @@ fn divisions_match_native() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_unrolled_loops_match_native() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let bounds = [
         ("gaps::ops_pow", "bb2", 33),
         ("gaps::ops_branch_loop", "bb2", 33),
@@ -343,7 +343,7 @@ fn nested_loops_match_native() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_nested_loops_match_native() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let l = lifted("gaps::nested");
     let w = words(24, 26);
     let emu_args = words(16, 27);
@@ -403,7 +403,7 @@ fn on_the_emulator(l: &Lifted, name: &str, native: fn(u32, u32) -> u32, args: &[
 /// on edge pairs (`y`'s 0 to 31 shifts: `x ^ k` with its low bits 0).
 #[test]
 fn a_shift_loop_inside_an_unrolled_loop_matches_native() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let l = lifted("gaps::shift_in_loop");
     let want = [Unrolled {
         block: "bb2".to_string(),

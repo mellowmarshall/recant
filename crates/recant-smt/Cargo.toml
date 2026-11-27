@@ -17,6 +17,7 @@ recant-opt = { path = "../recant-opt" }
 recant-syntax = { path = "../recant-syntax" }
 
 [dev-dependencies]
+recant-meter-budgets = { path = "../recant-meter-budgets" }
 recant-lift-kernels = { path = "../recant-lift-kernels" }
 recant-lift-suite = { path = "../recant-lift-suite" }
 

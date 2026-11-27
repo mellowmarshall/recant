@@ -146,7 +146,7 @@ fn near_misses_of_sha256_compress_sample_are_refused_by_both_readers() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_near_misses_of_sha256_compress_are_refused_by_both_readers() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_near_misses(1);
 }
 

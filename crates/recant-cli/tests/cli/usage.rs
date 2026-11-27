@@ -44,7 +44,7 @@ fn usage_errors_sample_say_one_line() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_usage_errors_say_one_line() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let f = sum_loop();
     let f = f.as_str();
     check_usage_errors(&[
@@ -150,7 +150,7 @@ fn a_program_that_does_not_compile_build() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_program_that_does_not_compile() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let vars = MAX_VARS + 1;
     let names: Vec<String> = (0..vars).map(|i| format!("v{i}")).collect();
     let src = format!("{}\nprocedure main\n  v0 += 1\n", names.join(" "));

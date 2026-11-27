@@ -216,7 +216,7 @@ fn agrees(what: &str, checked: &wf::Checked, c: &Compiled, start: &[u32]) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_each_conditional_pair_is_near_at_its_limit_and_far_past_it() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let ks = kinds();
     std::thread::scope(|s| {
         let handles: Vec<_> = ks
@@ -378,7 +378,7 @@ fn a_false_assertion_in_a_far_form_stops_on_the_condition_register_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_false_assertion_in_a_far_form_stops_on_the_condition_register() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_false_assertion_far(false);
 }
 
@@ -451,7 +451,7 @@ fn a_far_label_can_push_another_pair_out_of_reach_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_far_label_can_push_another_pair_out_of_reach() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_far_label_cascade(|e| fill(e, "y += 1"));
 }
 
@@ -536,7 +536,7 @@ fn far_labels_beside_a_stub_dense_run_and_assert_as_r_mir() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_far_labels_beside_a_stub_run_and_assert_as_r_mir() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_both_stub(false);
 }
 
@@ -551,7 +551,7 @@ fn tier2_far_labels_beside_a_stub_run_and_assert_as_r_mir() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_wrong_far_branch_offset_is_caught() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let mut programs: Vec<(String, Module, Compiled, Vec<Vec<u32>>)> = kinds()
         .iter()
         .map(|k| {

@@ -266,7 +266,7 @@ fn all_copies_of_adler32_update_and_checksum_lift_and_run_sample() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_all_copies_of_adler32_update_and_checksum_lift_and_run() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_adler32_copies(&[1, 2, 3, 8, 9], true, &[1, 0xfff0_fff0, 0x11e6_0398]);
 }
 

@@ -172,7 +172,7 @@ fn check_constant_runs(all: &[Built], require_all_stops: bool) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_pisa_encoding_agrees_with_the_emulator_from_constant_machines() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let lifted = compiled_lifted();
     let spilled = lifted
         .iter()

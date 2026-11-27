@@ -69,7 +69,7 @@ fn scorecard_cli_usage_refuses_ir_with_cmos_rv32_and_meters_when_set() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let repo = root();
     let ir_path = shared_ir("scorecard-tier2");
     let ir_arg = ir_path.to_str().expect("UTF-8 IR path");
@@ -433,14 +433,19 @@ fn with_the_solver_scorecard_opt_shows_only_proved_figures() {
     let ir_path = shared_ir("scorecard-opt-tier3");
     let ir = ir_path.to_str().expect("UTF-8 IR path");
     let empty = no_tools();
-    let (json, (bare_json, bare_md)) = std::thread::scope(|s| {
-        let bare = s.spawn(recant_meter::carry(|| {
-            let j = scorecard_with_tools(&repo, &["--opt", "--json", "--ir", ir], Some(&empty));
-            let m = scorecard_with_tools(&repo, &["--opt", "--ir", ir], Some(&empty));
-            (j, m)
+    let (json, bare_json, bare_md) = std::thread::scope(|s| {
+        let bj = s.spawn(recant_meter::carry(|| {
+            scorecard_with_tools(&repo, &["--opt", "--json", "--ir", ir], Some(&empty))
+        }));
+        let bm = s.spawn(recant_meter::carry(|| {
+            scorecard_with_tools(&repo, &["--opt", "--ir", ir], Some(&empty))
         }));
         let json = scorecard_with_tools(&repo, &["--opt", "--json", "--ir", ir], None);
-        (json, bare.join().expect("no-Z3 runs"))
+        (
+            json,
+            bj.join().expect("no-Z3 json run"),
+            bm.join().expect("no-Z3 md run"),
+        )
     });
 
     assert!(json.contains("\"opt\":true"), "{json}");

@@ -62,18 +62,7 @@ def package_name(manifest_path: Path) -> str:
     return manifest_path.parent.name
 
 
-def discover_binaries() -> list[dict[str, object]]:
-    cmd = [
-        "cargo",
-        "test",
-        "--workspace",
-        "--lib",
-        "--test",
-        "*",
-    ]
-    for bin_name in TESTED_BINS:
-        cmd.extend(["--bin", bin_name])
-    cmd.extend(["--locked", "--no-run", "--message-format=json"])
+def _compile_test_artifacts(cmd: list[str]) -> list[dict[str, object]]:
     proc = subprocess.run(
         cmd,
         stdout=subprocess.PIPE,
@@ -114,6 +103,8 @@ def discover_binaries() -> list[dict[str, object]]:
         pkg = package_name(Path(manifest_str)) if manifest_str else cwd.name
         tgt_name = str(target.get("name", Path(exe).name))
         kind = list(target.get("kind") or [])
+        if kind == ["bin"] and tgt_name not in TESTED_BINS:
+            continue
         binaries.append({
             "label": f"{pkg}::{tgt_name}",
             "pkg": pkg,
@@ -122,6 +113,43 @@ def discover_binaries() -> list[dict[str, object]]:
             "exe": str(exe),
             "cwd": str(cwd),
         })
+    return binaries
+
+
+def discover_binaries(packages: list[str] | None = None) -> list[dict[str, object]]:
+    cmd = ["cargo", "test"]
+    if packages:
+        for pkg in packages:
+            cmd.extend(["-p", pkg])
+        # `--tests` builds every lib/integration-test/bin test harness for the
+        # selected packages without failing when a package has no `tests/` dir
+        # or no `[lib]` target.
+        cmd.append("--tests")
+    else:
+        cmd.append("--workspace")
+        cmd.extend(["--lib", "--test", "*"])
+        for bin_name in TESTED_BINS:
+            cmd.extend(["--bin", bin_name])
+    cmd.extend(["--locked", "--no-run", "--message-format=json"])
+    binaries = _compile_test_artifacts(cmd)
+    # Pre-build `recant-cli --test cli` during Stage 1 when a scoped run omits
+    # `recant-cli`, so Tier 1 runs `tiers:: budgets::` directly from the
+    # manifest without compiling inside Tier 1's 300 s hang guard.
+    if packages and "recant-cli" not in packages:
+        inv_cmd = [
+            "cargo",
+            "test",
+            "-p",
+            "recant-cli",
+            "--test",
+            "cli",
+            "--locked",
+            "--no-run",
+            "--message-format=json",
+        ]
+        for item in _compile_test_artifacts(inv_cmd):
+            item["invariants_only"] = True
+            binaries.append(item)
     binaries.sort(key=lambda item: str(item["label"]))
     return binaries
 
@@ -162,12 +190,24 @@ def run_binary(label: str, exe: str, cwd: Path, args: list[str]) -> tuple[str, i
     return (label, proc.returncode, proc.stdout, proc.stderr)
 
 
-def run_doctests() -> tuple[str, int, str, str]:
+def run_doctests(packages: list[str] | None = None) -> tuple[str, int, str, str]:
     sys.stderr.write("par-test: start workspace::doc\n")
     sys.stderr.flush()
     t0 = time.monotonic()
+    cmd = ["cargo", "test"]
+    if packages:
+        doc_pkgs = [p for p in packages if p != "recant-baseline-firmware"]
+        if not doc_pkgs:
+            sys.stderr.write("par-test: done  workspace::doc (0.0s, exit 0)\n")
+            sys.stderr.flush()
+            return ("workspace::doc", 0, "", "")
+        for pkg in doc_pkgs:
+            cmd.extend(["-p", pkg])
+    else:
+        cmd.append("--workspace")
+    cmd.extend(["--locked", "--doc"])
     proc = subprocess.run(
-        ["cargo", "test", "--workspace", "--locked", "--doc"],
+        cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -179,10 +219,39 @@ def run_doctests() -> tuple[str, int, str, str]:
     return ("workspace::doc", proc.returncode, proc.stdout, proc.stderr)
 
 
-def run_one(manifest: Path | None, pkg: str, target: str, libtest_args: list[str]) -> int:
+def run_cli_invariants() -> tuple[str, int, str, str]:
+    """Run workspace-wide tier and budget invariants when a scoped run omits recant-cli."""
+    sys.stderr.write("par-test: start recant-cli::invariants\n")
+    sys.stderr.flush()
+    t0 = time.monotonic()
+    proc = subprocess.run(
+        ["cargo", "test", "--locked", "-p", "recant-cli", "--test", "cli", "--", "tiers::", "budgets::"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    elapsed = time.monotonic() - t0
+    sys.stderr.write(f"par-test: done  recant-cli::invariants ({elapsed:.1f}s, exit {proc.returncode})\n")
+    sys.stderr.flush()
+    return ("recant-cli::invariants", proc.returncode, proc.stdout, proc.stderr)
+
+
+def run_one(
+    manifest: Path | None,
+    pkg: str,
+    target: str,
+    libtest_args: list[str],
+    test_threads: int | None = None,
+) -> int:
+    run_args = list(libtest_args)
+    if test_threads is not None and not any(
+        a == "--test-threads" or a.startswith("--test-threads=") for a in run_args
+    ):
+        run_args.extend(["--test-threads", str(test_threads)])
     if manifest is None:
         proc = subprocess.run(
-            ["cargo", "test", "--locked", "-p", pkg, "--test", target, "--", *libtest_args],
+            ["cargo", "test", "--locked", "-p", pkg, "--test", target, "--", *run_args],
             check=False,
         )
         return proc.returncode
@@ -191,7 +260,8 @@ def run_one(manifest: Path | None, pkg: str, target: str, libtest_args: list[str
     matches = [
         b
         for b in binaries
-        if b.get("pkg") == pkg
+        if not b.get("invariants_only")
+        and b.get("pkg") == pkg
         and b.get("target") == target
         and "test" in (b.get("kind") or [])
     ]
@@ -205,7 +275,7 @@ def run_one(manifest: Path | None, pkg: str, target: str, libtest_args: list[str
     exe = str(entry["exe"])
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
-    proc = subprocess.run([exe, *libtest_args], cwd=str(cwd), env=env, check=False)
+    proc = subprocess.run([exe, *run_args], cwd=str(cwd), env=env, check=False)
     return proc.returncode
 
 
@@ -229,6 +299,7 @@ def main(argv: list[str]) -> int:
     one_target: str | None = None
     workers_arg: int | None = None
     test_threads_arg: int | None = None
+    packages_arg: list[str] | None = None
     libtest_args: list[str] = []
 
     i = 1
@@ -249,6 +320,10 @@ def main(argv: list[str]) -> int:
         elif arg == "--test-threads" and i + 1 < len(argv):
             test_threads_arg = max(1, int(argv[i + 1]))
             i += 2
+        elif arg == "--packages" and i + 1 < len(argv):
+            raw_pkgs = [p.strip() for p in argv[i + 1].split(",") if p.strip()]
+            packages_arg = raw_pkgs or None
+            i += 2
         elif arg == "--run-one":
             one_mode = True
             i += 1
@@ -264,7 +339,7 @@ def main(argv: list[str]) -> int:
 
     if write_path is not None:
         t0 = time.monotonic()
-        binaries = discover_binaries()
+        binaries = discover_binaries(packages_arg)
         write_manifest(write_path, binaries)
         elapsed = time.monotonic() - t0
         sys.stderr.write(
@@ -276,9 +351,14 @@ def main(argv: list[str]) -> int:
         if not one_pkg or not one_target:
             sys.stderr.write("par-test: --run-one requires -p PKG --test TARGET\n")
             return 2
-        return run_one(manifest, one_pkg, one_target, libtest_args)
+        return run_one(manifest, one_pkg, one_target, libtest_args, test_threads_arg)
 
-    binaries = load_manifest(manifest) if manifest is not None else discover_binaries()
+    all_binaries = load_manifest(manifest) if manifest is not None else discover_binaries(packages_arg)
+    invariants_entry = next((b for b in all_binaries if b.get("invariants_only")), None)
+    binaries = [b for b in all_binaries if not b.get("invariants_only")]
+    if packages_arg:
+        pkg_set = set(packages_arg)
+        binaries = [b for b in binaries if str(b.get("pkg")) in pkg_set]
     include_docs = "--ignored" not in libtest_args
     workers = workers_arg if workers_arg is not None else max(1, os.cpu_count() or 1)
     run_args = list(libtest_args)
@@ -290,7 +370,25 @@ def main(argv: list[str]) -> int:
     results: list[tuple[str, int, str, str]] = []
     ordered = schedule_order(binaries)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [
+        futures: list[concurrent.futures.Future[tuple[str, int, str, str]]] = []
+        # Start doc tests (and scoped workspace invariants) first so Cargo's
+        # target lock is released quickly for playbook overlap.
+        if include_docs:
+            futures.append(pool.submit(run_doctests, packages_arg))
+            if packages_arg and "recant-cli" not in packages_arg:
+                if invariants_entry is not None:
+                    futures.append(
+                        pool.submit(
+                            run_binary,
+                            "recant-cli::invariants",
+                            str(invariants_entry["exe"]),
+                            Path(str(invariants_entry["cwd"])),
+                            ["tiers::", "budgets::"],
+                        )
+                    )
+                else:
+                    futures.append(pool.submit(run_cli_invariants))
+        futures.extend(
             pool.submit(
                 run_binary,
                 str(entry["label"]),
@@ -299,9 +397,7 @@ def main(argv: list[str]) -> int:
                 run_args,
             )
             for entry in ordered
-        ]
-        if include_docs:
-            futures.append(pool.submit(run_doctests))
+        )
         for fut in concurrent.futures.as_completed(futures):
             results.append(fut.result())
 

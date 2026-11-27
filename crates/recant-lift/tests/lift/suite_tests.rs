@@ -361,7 +361,7 @@ fn the_suite_is_apart_from_the_fixture() {
 /// the record.
 #[test]
 fn every_algorithm_lifts_or_is_refused_as_the_table_states() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let gated = recant_lift::gate(suite::ir());
     for a in algos() {
         let got = match &gated {
@@ -408,7 +408,7 @@ fn native_code_meets_the_independent_checks() {
 /// offset basis) checks nothing on the engines and is counted apart.
 #[test]
 fn vectors_on_the_three_engines() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let all = built();
     let (mut three, mut native_only, mut no_step) = (0, 0, 0);
     let total = vectors().len();
@@ -445,7 +445,7 @@ fn vectors_on_the_three_engines() {
 /// forward and backward: no published vector reaches it.
 #[test]
 fn gcd_agrees_on_the_three_engines_on_edge_pairs() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let p = "suite::arith::gcd";
     let b = &built()[p];
     let m = u32::MAX;
@@ -473,7 +473,7 @@ fn gcd_agrees_on_the_three_engines_on_edge_pairs() {
 /// or a popcount that drops a bit differs at one of these words.
 #[test]
 fn scmp_and_ctpop_agree_on_the_three_engines_on_edge_words() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let m = u32::MAX;
     let words = [
         0,
@@ -525,7 +525,7 @@ fn scmp_and_ctpop_agree_on_the_three_engines_on_edge_words() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_accepted_algorithm_agrees_on_the_sweep() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let all = built();
     for (i, a) in algos().iter().enumerate() {
         let Some(b) = all.get(a.path) else { continue };

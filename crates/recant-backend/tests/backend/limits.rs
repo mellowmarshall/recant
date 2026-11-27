@@ -95,7 +95,7 @@ fn spilled_vars_frame_and_max_vars_compile_sample() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_at_most_max_vars_compile() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_var_limit(regs::MAX_VARS);
 }
 
@@ -372,7 +372,7 @@ fn the_link_offset_field_is_used_to_its_exact_limit_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_link_offset_field_is_used_to_its_exact_limit() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_link_offset_limit(false);
 }
 
@@ -407,7 +407,7 @@ fn a_procedure_longer_than_the_link_field_is_too_far_dense() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_procedure_longer_than_the_link_field_is_too_far() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_procedure_too_far(|n| fill(n, "x += 1"));
 }
 

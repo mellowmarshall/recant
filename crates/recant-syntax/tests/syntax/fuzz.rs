@@ -174,7 +174,7 @@ fn truncated_examples() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_mutated_examples() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let mut rng = Lcg(119);
     let (mut accepted, mut total) = (0, 0);
     for src in examples().iter().map(|s| code_of(s)) {

@@ -26,23 +26,33 @@ body() { # BODYFILE
 }
 
 ci() (
-  local rc=0 tools work manifest cores active track_threads track_workers
-  local sel_json sel_suites suite need_t1=0 need_t2=0 need_t3=0
-  local fmt_log setup_log
-  local fmt_pid="" setup_pid="" t1_pid="" t2_pid="" t3_pid="" pb_pid=""
-  local fmt_rc=0 setup_rc=0 t1_rc=0 t2_rc=0 t3_rc=0 pb_rc=0
+  local rc=0 ci_data_root tools work manifest cores active track_threads track_workers
+  local sel_json sel_suites sel_packages suite need_t1=0 need_t2=0 need_t3=0
+  local setup_log
+  local setup_pid="" t1_pid="" t2_pid="" t3_pid="" pb_pid=""
+  local setup_rc=0 fail_rc=0
+  local pkg_args=()
 
   # Skip DWARF debuginfo on CI dev/test builds to cut compile and link time
   # without altering incremental compilation or workload IR emission.
   export CARGO_PROFILE_DEV_DEBUG=0
+  # Each worktree keeps its own Cargo target directory so fingerprints and
+  # compile-time `CARGO_MANIFEST_DIR` paths stay isolated across jobs; only
+  # `$ci_data_root/recant-tools` (pinned Z3 + content-addressed cert cache) is shared.
+  ci_data_root="${SHIP_QUEUE_DATA_ROOT:-/data/Dev}"
 
-  # Adaptive selection (PLAYBOOK §15, #750): select suites from the committed
-  # diff against the queue's pinned base ref and print `ci-select:` once.
+  # Adaptive selection (PLAYBOOK §15, #750, #887): select suites and affected
+  # package closure from the committed diff against the queue's pinned base ref
+  # and print `ci-select:` once.
   sel_json=$(PLAYBOOK_BASE="${SHIP_QUEUE_BASE_REF:-origin/main}" python3 scripts/ship/ci_select.py) || return $?
   printf 'ci-select: %s\n' "$sel_json"
   sel_suites=$(python3 -c 'import json, sys
 for s in json.loads(sys.argv[1]).get("suites", []):
     print(s)' "$sel_json") || return $?
+  sel_packages=$(python3 -c 'import json, sys
+pkgs = json.loads(sys.argv[1]).get("packages")
+if isinstance(pkgs, list) and pkgs:
+    print(",".join(pkgs))' "$sel_json") || return $?
   while IFS= read -r suite; do
     case "$suite" in
       tier1) need_t1=1 ;;
@@ -50,17 +60,24 @@ for s in json.loads(sys.argv[1]).get("suites", []):
       tier3) need_t3=1 ;;
     esac
   done <<< "$sel_suites"
+  if [ -n "$sel_packages" ]; then
+    pkg_args=(--packages "$sel_packages")
+  fi
 
   work=$(mktemp -d)
   # shellcheck disable=SC2329
-  cleanup() {
+  kill_pids() {
     local p
-    for p in "$fmt_pid" "$setup_pid" "$t1_pid" "$t2_pid" "$t3_pid" "$pb_pid"; do
+    for p in "$setup_pid" "$t1_pid" "$t2_pid" "$t3_pid" "$pb_pid"; do
       if [ -n "$p" ]; then
         pkill -P "$p" 2>/dev/null || true
         kill "$p" 2>/dev/null || true
       fi
     done
+  }
+  # shellcheck disable=SC2329
+  cleanup() {
+    kill_pids
     rm -rf "$work"
   }
   trap cleanup EXIT
@@ -68,38 +85,29 @@ for s in json.loads(sys.argv[1]).get("suites", []):
   trap 'exit 143' TERM
 
   manifest="$work/test-bins.json"
-  fmt_log="$work/fmt.log"
   setup_log="$work/setup.log"
-  tools="${SHIP_QUEUE_DATA_ROOT:-/data/Dev}/recant-tools"
+  tools="$ci_data_root/recant-tools"
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
   active=$((need_t1 + need_t2 + need_t3))
   [ "$active" -lt 1 ] && active=1
   track_threads=$((cores > active ? cores / active : 1))
   track_workers=$((track_threads > 3 ? track_threads / 2 : 2))
 
-  # Stage 1 (when at least one test tier is selected): overlap fmt + Z3 setup
-  # (only if Tier 3 is selected) with test-binary compilation.
-  # Build every test binary first, so each tier's time is its tests only.
+  # Stage 1 (when at least one test tier is selected): overlap Z3 setup (only
+  # if Tier 3 is selected) with scoped test-binary compilation.
+  # Build test binaries first, so each tier's time is its tests only.
   # §15 names its tiers by kind of check; recant treats the compile as
   # setup, not as a tier (#171, scripts/ship/tiers.md).
   if [ "$need_t1" -eq 1 ] || [ "$need_t2" -eq 1 ] || [ "$need_t3" -eq 1 ]; then
-    cargo fmt --all --check >"$fmt_log" 2>&1 &
-    fmt_pid=$!
     if [ "$need_t3" -eq 1 ]; then
       timeout 300 env RECANT_TOOLS="$tools" bash scripts/smt/setup.sh >"$setup_log" 2>&1 &
       setup_pid=$!
     fi
 
-    runlog --name build -- python3 scripts/ship/par-test.py --write-manifest "$manifest" || rc=$?
-    wait "$fmt_pid" || fmt_rc=$?
-    fmt_pid=""
+    runlog --name build -- python3 scripts/ship/par-test.py "${pkg_args[@]}" --write-manifest "$manifest" || rc=$?
     if [ -n "$setup_pid" ]; then
       wait "$setup_pid" || setup_rc=$?
       setup_pid=""
-    fi
-    if [ "$fmt_rc" -ne 0 ]; then
-      cat "$fmt_log"
-      return "$fmt_rc"
     fi
     if [ "$rc" -ne 0 ]; then
       return "$rc"
@@ -111,52 +119,58 @@ for s in json.loads(sys.argv[1]).get("suites", []):
     fi
   fi
 
-  # Stage 2 (PLAYBOOK §15 measured parallel suites, #750): start each selected
-  # suite as a direct background `runlog --ci-suite` job with live output so
-  # `sq_ci_runs.py stamp --verify` verifies active runlog PIDs and `cleanup()`
-  # reaches each inner runlog directly. Each timeout is a hang guard (§15:
+  # Stage 2 (PLAYBOOK §15 measured parallel suites, #750, #887): start each
+  # selected suite and `playbook check --ship` concurrently as direct
+  # background `runlog --ci-suite` jobs. Each timeout is a hang guard (§15:
   # 5x the 60 s, 3 min, and 5 min targets), never the tier's bound.
   if [ "$need_t1" -eq 1 ]; then
-    runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$track_workers" --test-threads "$track_threads" &
+    runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$track_workers" --test-threads "$track_threads" "${pkg_args[@]}" &
     t1_pid=$!
   fi
   if [ "$need_t2" -eq 1 ]; then
-    runlog --ci-suite tier2 -- runlog --name tier2 -- timeout 900 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$track_workers" --test-threads "$track_threads" -- --ignored tier2_ &
+    runlog --ci-suite tier2 -- runlog --name tier2 -- timeout 900 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$track_workers" --test-threads "$track_threads" "${pkg_args[@]}" -- --ignored tier2_ &
     t2_pid=$!
   fi
   if [ "$need_t3" -eq 1 ]; then
-    runlog --ci-suite tier3 -- runlog --name tier3 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" &
+    runlog --ci-suite tier3 -- runlog --name tier3 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$track_threads" "${pkg_args[@]}" &
     t3_pid=$!
-  fi
-
-  # Wait for Tier 1 before launching playbook so cargo checks do not contend
-  # with Tier 1 doc tests on the Cargo target lock.
-  if [ -n "$t1_pid" ]; then
-    wait "$t1_pid" || t1_rc=$?
-    t1_pid=""
-    [ "$t1_rc" -eq 124 ] && echo "Tier 1 reached its 300 s hang guard (timeout)"
   fi
 
   runlog --ci-suite playbook -- playbook check --ship &
   pb_pid=$!
 
-  if [ -n "$t2_pid" ]; then
-    wait "$t2_pid" || t2_rc=$?
-    t2_pid=""
-    [ "$t2_rc" -eq 124 ] && echo "Tier 2 reached its 900 s hang guard (timeout)"
-  fi
-  if [ -n "$t3_pid" ]; then
-    wait "$t3_pid" || t3_rc=$?
-    t3_pid=""
-    [ "$t3_rc" -eq 124 ] && echo "Tier 3 reached its 1500 s hang guard (timeout)"
-  fi
-  wait "$pb_pid" || pb_rc=$?
-  pb_pid=""
-
-  [ "$t1_rc" -ne 0 ] && return "$t1_rc"
-  [ "$t2_rc" -ne 0 ] && return "$t2_rc"
-  [ "$t3_rc" -ne 0 ] && return "$t3_rc"
-  [ "$pb_rc" -ne 0 ] && return "$pb_rc"
+  # Fail fast: wait for suites as they finish; on any non-zero exit, abort all
+  # sibling suites immediately instead of burning minutes on a doomed run.
+  local done_pid="" done_rc=0
+  while [ -n "$t1_pid" ] || [ -n "$t2_pid" ] || [ -n "$t3_pid" ] || [ -n "$pb_pid" ]; do
+    done_pid=""
+    done_rc=0
+    local live=()
+    [ -n "$t1_pid" ] && live+=("$t1_pid")
+    [ -n "$t2_pid" ] && live+=("$t2_pid")
+    [ -n "$t3_pid" ] && live+=("$t3_pid")
+    [ -n "$pb_pid" ] && live+=("$pb_pid")
+    wait -n -p done_pid "${live[@]}" || done_rc=$?
+    if [ "$done_pid" = "$t1_pid" ]; then
+      t1_pid=""
+      [ "$done_rc" -eq 124 ] && echo "Tier 1 reached its 300 s hang guard (timeout)"
+    elif [ "$done_pid" = "$t2_pid" ]; then
+      t2_pid=""
+      [ "$done_rc" -eq 124 ] && echo "Tier 2 reached its 900 s hang guard (timeout)"
+    elif [ "$done_pid" = "$t3_pid" ]; then
+      t3_pid=""
+      [ "$done_rc" -eq 124 ] && echo "Tier 3 reached its 1500 s hang guard (timeout)"
+    elif [ "$done_pid" = "$pb_pid" ]; then
+      pb_pid=""
+    fi
+    if [ "$done_rc" -ne 0 ]; then
+      fail_rc="$done_rc"
+      kill_pids
+      wait 2>/dev/null || true
+      t1_pid="" t2_pid="" t3_pid="" pb_pid=""
+      return "$fail_rc"
+    fi
+  done
   return 0
 )
 

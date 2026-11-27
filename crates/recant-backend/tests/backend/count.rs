@@ -142,6 +142,6 @@ fn a_block_count_is_its_texts_extent_sample() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_block_count_is_its_texts_extent() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     check_block_counts(programs_with(1, false), 100);
 }

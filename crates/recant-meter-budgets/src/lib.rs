@@ -17,7 +17,7 @@
 //! (not `usage::a_program_that_does_not_compile`, whose work is in the
 //! `recant` binary). To raise a budget or a limit is to say why, in the PR.
 //!
-//! A value built once and shared (`crate::Once`) is charged in full to
+//! A value built once and shared (`recant_meter::Once`) is charged in full to
 //! each test that reads it, so the tier sums count it once per reader:
 //! more than the tier's real work, never less.
 
@@ -32,9 +32,14 @@ mod spice;
 mod syntax;
 mod workloads;
 
-use crate::Unit::{self, *};
+use recant_meter::{
+    Budget,
+    Unit::{self, *},
+    Work,
+};
 
-type Entry = (&'static str, &'static [(Unit, u64)]);
+/// One heavy test's budget entry: `(test_name, &[(unit, limit)])`.
+pub type Entry = (&'static str, &'static [(Unit, u64)]);
 
 const TOTAL: usize = backend::ENTRIES.len()
     + cli::ENTRIES.len()
@@ -78,6 +83,22 @@ const ALL: [Entry; TOTAL] = {
 /// Each heavy test's budget, by test function name.
 pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &ALL;
 
+/// Each crate's budget module entries, keyed by workspace crate directory name
+/// (verified by `crates/recant-cli/tests/cli/budgets.rs` so per-module CI
+/// selection in `scripts/ship/ci_select.py` never misses an owning crate).
+pub const BY_CRATE: &[(&str, &[Entry])] = &[
+    ("recant-backend", backend::ENTRIES),
+    ("recant-cli", cli::ENTRIES),
+    ("recant-core-model", core_model::ENTRIES),
+    ("recant-layout", layout::ENTRIES),
+    ("recant-lift", lift::ENTRIES),
+    ("recant-mir", mir::ENTRIES),
+    ("recant-smt", smt::ENTRIES),
+    ("recant-spice", spice::ENTRIES),
+    ("recant-syntax", syntax::ENTRIES),
+    ("recant-workloads", workloads::ENTRIES),
+];
+
 /// Each tier's limit on the sum of its tests' budgets.
 pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
     (
@@ -118,3 +139,32 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
         ],
     ),
 ];
+
+/// The declared budget of the test `name`.
+pub fn declared(name: &str) -> Option<Work> {
+    let (_, b) = BUDGETS.iter().find(|(n, _)| *n == name)?;
+    let mut w = Work::default();
+    for (u, n) in *b {
+        w.0[*u as usize] = *n;
+    }
+    Some(w)
+}
+
+/// Start the budget of the test `name` (its function's name).
+pub fn start(name: &'static str) -> Budget {
+    let limit = declared(name)
+        .unwrap_or_else(|| panic!("{name}: no budget in recant_meter_budgets::BUDGETS"));
+    Budget::start_with(name, limit)
+}
+
+/// Start the budget of the enclosing test function, named by its path:
+/// `let _budget = recant_meter_budgets::budget!();` as its first line.
+#[macro_export]
+macro_rules! budget {
+    () => {{
+        fn here() {}
+        let path = ::std::any::type_name_of_val(&here);
+        let path = path.strip_suffix("::here").expect("a function path");
+        $crate::start(path.rsplit("::").next().expect("a name"))
+    }};
+}

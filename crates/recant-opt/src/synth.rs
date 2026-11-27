@@ -196,13 +196,17 @@ impl<'a> State<'a> {
         let n = map.c.width();
         let mut z = Mat::identity(n);
         let mut cz = Bits::zero(n);
+        let mut active = Vec::new();
         for (_, i) in changed.iter().enumerate().filter(|(x, _)| s >> x & 1 == 1) {
             for r in 0..32 {
                 z.rows[32 * i + r] = map.m.rows[32 * i + r].clone();
+                active.push(32 * i + r);
             }
             cz.set_word(*i, map.c.word(*i));
         }
-        let zinv = z.inverse().expect("each step is invertible, so Z is");
+        let zinv = z
+            .inverse_active(&active)
+            .expect("each step is invertible, so Z is");
         let v = zinv.apply(&cz);
         State { map, zinv, v }
     }

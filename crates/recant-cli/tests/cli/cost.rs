@@ -214,7 +214,7 @@ pub(crate) fn seeds(n: usize) -> Vec<Vec<u32>> {
 #[test]
 #[ignore = "tier2"]
 fn tier2_worst_cases_cover_seeded_runs_of_every_lifted_program() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (mut programs, mut bounded, mut t) = (0, 0, Tally::default());
     for (source, name) in LIFTED {
         let text = ir(root(), source, name).expect("rustc emits the IR");

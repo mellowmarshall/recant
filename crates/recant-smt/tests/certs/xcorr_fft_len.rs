@@ -111,7 +111,7 @@ fn xcorr_fft_len_near_misses_are_refused_by_name() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_xcorr_fft_len_builds_all_certificates() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     for dbg in [0u8, 2u8] {
         let ir = ir_rv32(dbg);
         let c1 = xcorr_certs(ir);

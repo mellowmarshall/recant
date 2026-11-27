@@ -1,16 +1,16 @@
 //! The work budgets of the test tiers (scripts/ship/tiers.md, #173):
 //! every Tier 2 test, and each budgeted Tier 1 test, starts its budget
-//! from [`recant_meter::budgets::BUDGETS`]; each tier's budgets sum to no
-//! more than its limit in [`recant_meter::budgets::TIER_LIMITS`]; and no
+//! from [`recant_meter_budgets::BUDGETS`]; each tier's budgets sum to no
+//! more than its limit in [`recant_meter_budgets::TIER_LIMITS`]; and no
 //! work escapes its test's account (a thread spawned without
 //! `recant_meter::carry`, a shared value built outside `recant_meter::Once`).
 
 use crate::tiers::{Test, root, sources, tests, tier, tier2_step};
-use recant_meter::budgets::{BUDGETS, TIER_LIMITS};
 use recant_meter::{UNITS, Unit};
+use recant_meter_budgets::{BUDGETS, BY_CRATE, TIER_LIMITS};
 
 /// The line that starts a test's budget: the first of its body.
-const START: &str = "let _budget = recant_meter::budget!();";
+const START: &str = "let _budget = recant_meter_budgets::budget!();";
 
 /// Tier 2 entries with no positive unit value (an empty budget bounds nothing).
 type TieredEntry<'a> = (u8, &'a str, &'a [(Unit, u64)]);
@@ -107,9 +107,40 @@ fn every_heavy_test_has_its_budget_within_its_tier() {
     }
     let starts: usize = workspace_sources()
         .iter()
-        .map(|(_, text)| text.matches("recant_meter::budget!()").count())
+        .map(|(_, text)| text.matches("recant_meter_budgets::budget!()").count())
         .sum();
     assert_eq!(starts, BUDGETS.len(), "a budget started outside BUDGETS");
+    // Verify per-crate module ownership so `scripts/ship/ci_select.py` can
+    // narrow `recant-meter-budgets/src/<crate>.rs` edits to the owning crate.
+    let mut by_crate_total = 0usize;
+    let budgets_src = root().join("crates/recant-meter-budgets/src");
+    for (crate_dir, entries) in BY_CRATE {
+        let stem = crate_dir
+            .strip_prefix("recant-")
+            .expect("recant-* crate dir")
+            .replace('-', "_");
+        let mod_file = budgets_src.join(format!("{stem}.rs"));
+        assert!(
+            mod_file.is_file(),
+            "{crate_dir}: expected budget module {}",
+            mod_file.display()
+        );
+        let prefix = format!("{crate_dir}/");
+        for (name, _) in *entries {
+            let t = named(name)[0];
+            assert!(
+                t.at.starts_with(&prefix),
+                "{name} in recant-meter-budgets/src/{stem}.rs lives in {}, not {crate_dir}",
+                t.at
+            );
+        }
+        by_crate_total += entries.len();
+    }
+    assert_eq!(
+        by_crate_total,
+        BUDGETS.len(),
+        "BY_CRATE must cover every entry in BUDGETS"
+    );
     let over = over(&tiered_limits, TIER_LIMITS);
     assert!(over.is_empty(), "tier limits passed: {over:?}");
 }
@@ -122,7 +153,11 @@ fn workspace_sources() -> Vec<(String, String)> {
     sources(&crates, &mut files);
     files
         .iter()
-        .filter(|f| !f.starts_with(crates.join("recant-meter")) && !f.ends_with(file!()))
+        .filter(|f| {
+            !f.starts_with(crates.join("recant-meter"))
+                && !f.starts_with(crates.join("recant-meter-budgets"))
+                && !f.ends_with(file!())
+        })
         .map(|f| {
             let text = std::fs::read_to_string(f).unwrap_or_else(|e| panic!("{f:?}: {e}"));
             let at = f.strip_prefix(&crates).unwrap_or(f).display().to_string();

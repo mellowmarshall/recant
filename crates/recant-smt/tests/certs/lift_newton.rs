@@ -112,7 +112,7 @@ fn refuted_on(c: &Certificate, x: u32) -> u32 {
 /// query is their coverage.
 #[test]
 fn the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (f, plan) = fixture();
     assert_eq!(
         plan,

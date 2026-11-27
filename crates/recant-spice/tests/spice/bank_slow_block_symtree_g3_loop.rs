@@ -155,7 +155,7 @@ fn gate3_step0_closed_loop_seed0_smoke() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_gate3_step0_closed_loop_gate2_back_test() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (d, tau) = design();
     gate2_back_test(&d, tau);
 }
@@ -163,7 +163,7 @@ fn tier2_gate3_step0_closed_loop_gate2_back_test() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_gate3_step0_closed_loop_gate3_falsifiable() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (d, tau) = design();
     for dv in [0.0, 0.04e-3, -0.04e-3, 0.20e-3, -0.20e-3] {
         let held = gate3_holds(&d, tau, &[dv; TICKS], 0);
@@ -198,7 +198,7 @@ const SWEEP: [(&str, f64, (u32, u32)); 7] = [
 #[test]
 #[ignore = "tier2"]
 fn tier2_gate3_step1_5_sensitivity_pins() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (d, tau) = design();
     let mut cases: Vec<(&str, [f64; TICKS], (u32, u32))> = SWEEP
         .iter()

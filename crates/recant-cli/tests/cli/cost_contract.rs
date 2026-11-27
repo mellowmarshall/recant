@@ -199,7 +199,7 @@ fn gcd_joint_plan_heaviest_and_passes_match_worst_single() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_gcd_joint_plan_heaviest_and_passes_match_worst() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let entries = recant_cli::energy_programs::lifted(root()).expect("lifted energy programs");
     let gcd = entries
         .iter()

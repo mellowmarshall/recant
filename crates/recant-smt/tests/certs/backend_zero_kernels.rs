@@ -211,7 +211,7 @@ const STEPS: [(&str, u64, u64); 5] = [
 #[test]
 #[ignore = "tier2"]
 fn tier2_real_kernels_compile_under_their_contract_check_and_run_alike() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let ks: Vec<Kernel> = PATHS.iter().map(|p| kernel(p)).collect();
     let got = recant_smt::cert_par::each(&ks, measure);
     for ((k, (plain, under, spilled)), want) in ks.iter().zip(&got).zip(STEPS) {

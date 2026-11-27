@@ -35,10 +35,11 @@
 use super::MAX_BASE;
 use crate::flow::mem::expr_range;
 use crate::{Target, callees};
-use recant_mir::ir::{Expr, FlagOp, Instr, Label, Link, Module, Proc, Region, Value};
+use recant_mir::ir::{Block, Expr, FlagOp, Instr, Label, Link, Module, Proc, Region, Value};
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Exponential weight per loop nesting level.
 const LOOP_BASE: u64 = 16;
@@ -266,6 +267,124 @@ pub(super) enum Visit<'a> {
     End,
 }
 
+/// Reachable targets of `m`, their blocks, and each block's effective weight
+/// (`0` when the target has weight `0`).
+pub(super) fn target_block_weights(m: &Module) -> Vec<(Target, Vec<Arc<Block>>, Vec<u64>)> {
+    let procs = reachable(m);
+    let pweights = proc_weights(&procs);
+    procs
+        .into_iter()
+        .zip(pweights)
+        .map(|((t, code, depths), pw)| {
+            let weights = depths
+                .iter()
+                .map(|&d| {
+                    if pw == 0 {
+                        0
+                    } else {
+                        pw.saturating_mul(depth_weight(d)).min(MAX_WEIGHT)
+                    }
+                })
+                .collect();
+            (t, code.blocks.clone(), weights)
+        })
+        .collect()
+}
+
+/// Show `visit` every piece of code of block `blk` with effective weight `w`.
+pub(super) fn walk_block(
+    blk: &Block,
+    w: u64,
+    touched: &mut Vec<usize>,
+    visit: &mut dyn FnMut(Visit<'_>),
+) {
+    let has_work = !blk.body.is_empty()
+        || matches!(blk.head, Link::Fork(_))
+        || matches!(blk.tail, Link::Fork(_));
+    if w == 0 || !has_work {
+        return;
+    }
+    let mut val_to_var = map_values(blk.head.values());
+
+    if let Link::Fork(f) = &blk.head {
+        touched.clear();
+        charge_expr(&f.cond, &val_to_var, touched);
+        visit(Visit::Cond {
+            w,
+            touched,
+            cond: &f.cond,
+        });
+    }
+
+    for (j, instr) in blk.body.iter().enumerate() {
+        touched.clear();
+        let mut straight = true;
+        match instr {
+            Instr::Update { dst, src, e, .. } => {
+                if let Some(&d) = val_to_var.get(src) {
+                    push_unique(touched, d);
+                    charge_expr(e, &val_to_var, touched);
+                    val_to_var.insert(*dst, d);
+                }
+            }
+            Instr::Swap { dst, src } => {
+                let a = val_to_var.get(&src.0).copied();
+                let b = val_to_var.get(&src.1).copied();
+                if let Some(a) = a {
+                    push_unique(touched, a);
+                    val_to_var.insert(dst.0, a);
+                }
+                if let Some(b) = b {
+                    push_unique(touched, b);
+                    val_to_var.insert(dst.1, b);
+                }
+            }
+            Instr::Mem { dst, src, addr, .. } => {
+                // a guarded access is a stretch boundary; the layout's
+                // memory size is not known here, so an address with a
+                // static bound below `MAX_BASE` stands for a proven one
+                straight = expr_range(addr).1 < MAX_BASE;
+                if let Some(&d) = val_to_var.get(src) {
+                    push_unique(touched, d);
+                    charge_expr(addr, &val_to_var, touched);
+                    val_to_var.insert(*dst, d);
+                }
+            }
+            Instr::Flag { dst, src, .. } => {
+                straight = false;
+                if let Some(&d) = val_to_var.get(src) {
+                    push_unique(touched, d);
+                    val_to_var.insert(*dst, d);
+                }
+            }
+            Instr::Call { results, .. } => {
+                straight = false;
+                if j + 1 < blk.body.len() {
+                    val_to_var = map_values(results);
+                }
+            }
+        }
+        visit(Visit::Stmt {
+            w,
+            touched,
+            instr,
+            straight,
+        });
+    }
+    visit(Visit::End);
+
+    if let Link::Fork(f) = &blk.tail {
+        let tail_map = map_values(&f.values);
+        touched.clear();
+        charge_expr(&f.cond, &tail_map, touched);
+        visit(Visit::Cond {
+            w,
+            touched,
+            cond: &f.cond,
+        });
+    }
+}
+
 /// Show `visit` every piece of code of every reachable block of `m` that has
 /// work, in order.
 pub(super) fn walk(m: &Module, visit: &mut dyn FnMut(Visit<'_>)) {
@@ -278,92 +397,8 @@ pub(super) fn walk(m: &Module, visit: &mut dyn FnMut(Visit<'_>)) {
             continue;
         }
         for (b, blk) in code.blocks.iter().enumerate() {
-            let has_work = !blk.body.is_empty()
-                || matches!(blk.head, Link::Fork(_))
-                || matches!(blk.tail, Link::Fork(_));
-            if !has_work {
-                continue;
-            }
             let w = pw.saturating_mul(depth_weight(depths[b])).min(MAX_WEIGHT);
-            let mut val_to_var = map_values(blk.head.values());
-
-            if let Link::Fork(f) = &blk.head {
-                touched.clear();
-                charge_expr(&f.cond, &val_to_var, &mut touched);
-                visit(Visit::Cond {
-                    w,
-                    touched: &touched,
-                    cond: &f.cond,
-                });
-            }
-
-            for (j, instr) in blk.body.iter().enumerate() {
-                touched.clear();
-                let mut straight = true;
-                match instr {
-                    Instr::Update { dst, src, e, .. } => {
-                        if let Some(&d) = val_to_var.get(src) {
-                            push_unique(&mut touched, d);
-                            charge_expr(e, &val_to_var, &mut touched);
-                            val_to_var.insert(*dst, d);
-                        }
-                    }
-                    Instr::Swap { dst, src } => {
-                        let a = val_to_var.get(&src.0).copied();
-                        let b = val_to_var.get(&src.1).copied();
-                        if let Some(a) = a {
-                            push_unique(&mut touched, a);
-                            val_to_var.insert(dst.0, a);
-                        }
-                        if let Some(b) = b {
-                            push_unique(&mut touched, b);
-                            val_to_var.insert(dst.1, b);
-                        }
-                    }
-                    Instr::Mem { dst, src, addr, .. } => {
-                        // a guarded access is a stretch boundary; the layout's
-                        // memory size is not known here, so an address with a
-                        // static bound below `MAX_BASE` stands for a proven one
-                        straight = expr_range(addr).1 < MAX_BASE;
-                        if let Some(&d) = val_to_var.get(src) {
-                            push_unique(&mut touched, d);
-                            charge_expr(addr, &val_to_var, &mut touched);
-                            val_to_var.insert(*dst, d);
-                        }
-                    }
-                    Instr::Flag { dst, src, .. } => {
-                        straight = false;
-                        if let Some(&d) = val_to_var.get(src) {
-                            push_unique(&mut touched, d);
-                            val_to_var.insert(*dst, d);
-                        }
-                    }
-                    Instr::Call { results, .. } => {
-                        straight = false;
-                        if j + 1 < blk.body.len() {
-                            val_to_var = map_values(results);
-                        }
-                    }
-                }
-                visit(Visit::Stmt {
-                    w,
-                    touched: &touched,
-                    instr,
-                    straight,
-                });
-            }
-            visit(Visit::End);
-
-            if let Link::Fork(f) = &blk.tail {
-                let tail_map = map_values(&f.values);
-                touched.clear();
-                charge_expr(&f.cond, &tail_map, &mut touched);
-                visit(Visit::Cond {
-                    w,
-                    touched: &touched,
-                    cond: &f.cond,
-                });
-            }
+            walk_block(blk, w, &mut touched, visit);
         }
     }
 }

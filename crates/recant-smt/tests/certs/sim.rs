@@ -158,7 +158,7 @@ fn check_backend_sim_queries(all: &[Built]) -> (usize, usize) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_simulation_queries_are_built_and_the_same_on_every_build() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (a, looped) = invert_certificates();
     let (b, _) = invert_certificates();
     assert_eq!(a.len(), EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS, "invert-sim");

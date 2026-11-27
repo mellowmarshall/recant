@@ -36,7 +36,7 @@ use std::sync::Arc;
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_egraph_pass_on_every_real_program() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let (mut operands, mut candidates, mut kept, mut changed, mut both) = (0, 0, 0, 0, 0);
     let (mut sums, mut piped) = ([0usize; 4], [0usize; 2]);
     let (mut stops, mut linear_first) = ([0usize; 4], 0);
@@ -297,7 +297,7 @@ fn check_wrong_operands(programs: &[crate::support::opt_programs::Real], step: u
 #[test]
 #[ignore = "tier2"]
 fn tier2_wrong_or_costlier_operands_are_refused() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let operands = check_wrong_operands(&real_programs(), 1);
     assert_eq!(operands, OPERANDS);
 }

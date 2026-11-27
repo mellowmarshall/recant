@@ -158,7 +158,7 @@ fn both(name: &str, m: &Module, seen: &mut Seen) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
-    let _budget = recant_meter::budget!();
+    let _budget = recant_meter_budgets::budget!();
     let mut programs = real_programs();
     // Start the largest modules (e.g. q16::wrap_angle) first to avoid tail drag.
     programs.sort_by_key(|p| {

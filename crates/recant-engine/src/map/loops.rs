@@ -408,7 +408,7 @@ impl Walk<'_> {
             let mut rctx = Ctx::fresh(
                 ctx.guard,
                 self.code(),
-                State::from_known(vec![None; total]),
+                State::from_known(vec![None; total], self.msize > 0),
                 total,
             );
             define(lp.ret.head, &mut rctx.vals);
@@ -453,7 +453,7 @@ impl Walk<'_> {
             let mut bctx = Ctx::fresh(
                 ctx.guard,
                 self.code(),
-                State::from_known(ctx.state.known.clone()),
+                State::from_known(ctx.state.known.clone(), self.msize > 0),
                 total,
             );
             bctx.vals = std::mem::take(&mut ctx.vals);
@@ -473,7 +473,7 @@ impl Walk<'_> {
             let mut bctx = Ctx::fresh(
                 ctx.guard,
                 self.code(),
-                State::from_known(inv.clone()),
+                State::from_known(inv.clone(), self.msize > 0),
                 total,
             );
             bctx.vals = saved_vals.clone();

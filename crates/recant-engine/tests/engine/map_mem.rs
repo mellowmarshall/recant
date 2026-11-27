@@ -88,7 +88,7 @@ pub(crate) fn verify_mem(
     (m, fwd, out)
 }
 
-fn check_one_and_two_mem(
+pub(crate) fn check_one_and_two_mem(
     name: &str,
     c: &Checked,
     msize: usize,

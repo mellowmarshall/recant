@@ -288,14 +288,14 @@ fn shape(
 
 /// The variables a record sends: every received one and every one not
 /// proved to end at its starting 0 (`steps` mirror or final constant 0).
-fn sent_vars(recv: &[usize], body: &walk::Body, vars: usize) -> Vec<usize> {
-    let mut kept = clean::kept(&body.steps, vars);
+fn sent_vars(recv: &[usize], body: &walk::Body, total: usize, msize: usize) -> Vec<usize> {
+    let mut kept = clean::kept(&body.steps, total, msize > 0);
     for (v, k) in kept.iter_mut().enumerate() {
         if body.known[v] == Some(0) {
             *k = true;
         }
     }
-    sent(recv, &kept, vars)
+    sent(recv, &kept, total)
 }
 
 /// Install one record's segments into `config` for `records` records: a
@@ -331,7 +331,7 @@ fn single(
     let records = lanes[0].len();
     let body = walk::body(c, msize, recv, &spread::homes(total, 1), 1)?;
     let regs = &body.regs[0];
-    let sent = sent_vars(recv, &body, total);
+    let sent = sent_vars(recv, &body, total, msize);
     let lanes_used: Vec<Lane> = edge_lanes(topo).into_iter().take(lanes.len()).collect();
     let port_dir = |op: Op, dir: Dir| match op {
         Op::Recv { d, .. } => Op::Recv { d, dir },

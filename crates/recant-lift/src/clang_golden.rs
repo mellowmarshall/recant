@@ -10,13 +10,12 @@
 //!
 //! `# GENERATED from crates/recant-lift/tests/data/clang_c99/<src> + crates/recant-lift/tests/data/clang_c99/<inputs> (sha256=<64-hex>, inputs_sha256=<64-hex>, harness_sha256=<64-hex>, body_sha256=<64-hex>, clang=Ubuntu clang version 21.1.8 (6ubuntu1)) by crates/recant-lift (recant-clang-ir); do not edit`
 
-use crate::clang_golden_suites::{GoldenSuite, NATIVE_CLANG_FLAGS, SUITES};
+use crate::clang_golden_suites::{GoldenSuite, NATIVE_CLANG_FLAGS};
 use crate::clang_ir::{
     ClangHost, PINNED_CLANG_VERSION, SOURCE_DIR, TempDir, require_pinned_clang, sha256_hex,
 };
 use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -166,21 +165,16 @@ pub fn exec_harness(
         }
         input.push('\n');
     }
-    let mut child = Command::new(exe)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let in_dir = TempDir::new("golden-in")?;
+    let in_path = in_dir.path().join("stdin.txt");
+    std::fs::write(&in_path, input.as_bytes())
+        .map_err(|e| format!("{}: {e}", in_path.display()))?;
+    let in_file =
+        std::fs::File::open(&in_path).map_err(|e| format!("{}: {e}", in_path.display()))?;
+    let out = Command::new(exe)
+        .stdin(Stdio::from(in_file))
+        .output()
         .map_err(|e| format!("{}: {e}", exe.display()))?;
-    if let Some(mut stdin) = child.stdin.take()
-        && let Err(e) = stdin.write_all(input.as_bytes())
-        && e.kind() != std::io::ErrorKind::BrokenPipe
-    {
-        return Err(format!("writing stdin to {}: {e}", exe.display()));
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("waiting on {}: {e}", exe.display()))?;
     if !out.status.success() {
         return Err(format!(
             "native harness {} failed: {}",
@@ -273,16 +267,70 @@ fn check_marker_and_body(
     Ok(())
 }
 
-/// Generate (`check == false`) or byte-for-byte verify (`check == true`) all
-/// three committed C99 native golden TSVs in `dir`. Unconditionally requires
-/// pinned [`PINNED_CLANG_VERSION`] (fails closed on missing or other versions).
-pub(crate) fn run_dir(
+fn stale(out_path: &Path, why: impl std::fmt::Display) -> (u8, String) {
+    (
+        1,
+        format!(
+            "{} is stale ({why}): run scripts/generate/all.sh",
+            out_path.display()
+        ),
+    )
+}
+
+fn run_suite(
     dir: &Path,
+    suite: &GoldenSuite,
+    check: bool,
+    bin: &OsStr,
+    tmp: &Path,
+) -> Result<(), (u8, String)> {
+    let src_path = dir.join(suite.src);
+    let inputs_path = dir.join(suite.inputs);
+    let out_path = dir.join(suite.out);
+    let src_bytes =
+        std::fs::read(&src_path).map_err(|e| (2, format!("{}: {e}", src_path.display())))?;
+    let inputs_text = std::fs::read_to_string(&inputs_path)
+        .map_err(|e| (2, format!("{}: {e}", inputs_path.display())))?;
+    let src_sha = sha256_hex(&src_bytes);
+    let inputs_sha = sha256_hex(inputs_text.as_bytes());
+    let committed = if check {
+        let s = std::fs::read_to_string(&out_path).map_err(|e| stale(&out_path, e))?;
+        check_marker_and_body(&s, suite, &src_sha, &inputs_sha)
+            .map_err(|why| stale(&out_path, why))?;
+        Some(s)
+    } else {
+        None
+    };
+    let body = generate_body(bin, dir, suite, &inputs_text, tmp).map_err(|e| (2, e))?;
+    let expected = marker(suite, &src_sha, &inputs_sha, &sha256_hex(body.as_bytes())) + &body;
+    if let Some(committed) = committed {
+        if committed != expected {
+            return Err(stale(
+                &out_path,
+                format_args!("raw bytes drifted from {PINNED_CLANG_VERSION}"),
+            ));
+        }
+    } else {
+        std::fs::write(&out_path, expected)
+            .map_err(|e| (2, format!("{}: {e}", out_path.display())))?;
+    }
+    Ok(())
+}
+
+/// Generate (`check == false`) or byte-for-byte verify (`check == true`) the
+/// selected C99 native golden TSV `suites` in `dir`. Unconditionally requires
+/// pinned [`PINNED_CLANG_VERSION`] (fails closed on missing or other versions).
+pub(crate) fn run_suites(
+    dir: &Path,
+    suites: &[&GoldenSuite],
     check: bool,
     bin: &OsStr,
     host: &ClangHost,
 ) -> Result<(), (u8, Vec<String>)> {
     require_pinned_clang(bin, host)?;
+    if suites.is_empty() {
+        return Ok(());
+    }
     let tmp = TempDir::new(if check {
         "golden-check"
     } else {
@@ -292,69 +340,10 @@ pub(crate) fn run_dir(
     let mut errors = Vec::new();
     let mut code = 1u8;
 
-    for suite in SUITES {
-        let src_path = dir.join(suite.src);
-        let inputs_path = dir.join(suite.inputs);
-        let out_path = dir.join(suite.out);
-        let src_bytes = match std::fs::read(&src_path) {
-            Ok(b) => b,
-            Err(e) => {
-                errors.push(format!("{}: {e}", src_path.display()));
-                code = 2;
-                continue;
-            }
-        };
-        let inputs_text = match std::fs::read_to_string(&inputs_path) {
-            Ok(s) => s,
-            Err(e) => {
-                errors.push(format!("{}: {e}", inputs_path.display()));
-                code = 2;
-                continue;
-            }
-        };
-        let src_sha = sha256_hex(&src_bytes);
-        let inputs_sha = sha256_hex(inputs_text.as_bytes());
-        let committed = if check {
-            let s = match std::fs::read_to_string(&out_path) {
-                Ok(s) => s,
-                Err(e) => {
-                    errors.push(format!(
-                        "{} is stale ({e}): run scripts/generate/all.sh",
-                        out_path.display()
-                    ));
-                    continue;
-                }
-            };
-            if let Err(why) = check_marker_and_body(&s, suite, &src_sha, &inputs_sha) {
-                errors.push(format!(
-                    "{} is stale ({why}): run scripts/generate/all.sh",
-                    out_path.display()
-                ));
-                continue;
-            }
-            Some(s)
-        } else {
-            None
-        };
-        let body = match generate_body(bin, dir, suite, &inputs_text, tmp.path()) {
-            Ok(b) => b,
-            Err(e) => {
-                errors.push(e);
-                code = 2;
-                continue;
-            }
-        };
-        let expected = marker(suite, &src_sha, &inputs_sha, &sha256_hex(body.as_bytes())) + &body;
-        if let Some(committed) = committed {
-            if committed != expected {
-                errors.push(format!(
-                    "{} is stale (raw bytes drifted from {PINNED_CLANG_VERSION}): run scripts/generate/all.sh",
-                    out_path.display()
-                ));
-            }
-        } else if let Err(e) = std::fs::write(&out_path, expected) {
-            errors.push(format!("{}: {e}", out_path.display()));
-            code = 2;
+    for &suite in suites {
+        if let Err((s_code, err)) = run_suite(dir, suite, check, bin, tmp.path()) {
+            code = code.max(s_code);
+            errors.push(err);
         }
     }
 
@@ -372,12 +361,10 @@ mod tests {
     use crate::clang_golden_suites::ARRAYS_SUITE;
     use crate::clang_ir::probe_clang;
 
-    fn copy_golden_fixtures(dst: &Path) {
+    fn copy_suite(dst: &Path, suite: &GoldenSuite) {
         let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/clang_c99");
-        for suite in SUITES {
-            for f in [suite.src, suite.inputs, suite.out] {
-                std::fs::copy(src_dir.join(f), dst.join(f)).expect("copy golden fixture");
-            }
+        for f in [suite.src, suite.inputs, suite.out] {
+            std::fs::copy(src_dir.join(f), dst.join(f)).expect("copy golden fixture");
         }
     }
 
@@ -435,34 +422,85 @@ mod tests {
     }
 
     #[test]
+    fn exec_harness_handles_large_io_without_pipe_deadlock() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/clang_c99");
+        let bin = clang_bin();
+        assert_eq!(probe_clang(&bin), ClangHost::Pinned);
+        let tmp = TempDir::new("golden-large-io").expect("temp dir");
+        let exe = compile_harness(&bin, &dir, &ARRAYS_SUITE, tmp.path()).expect("compile");
+        const COUNT: u32 = 4096;
+        let rows: Vec<InputRow> = (0..COUNT)
+            .map(|i| InputRow {
+                name: "rev4".into(),
+                args: Vec::new(),
+                mem: vec![
+                    0x1000_0000 | i,
+                    0x2000_0000 | i,
+                    0x3000_0000 | i,
+                    0x4000_0000 | i,
+                ],
+            })
+            .collect();
+        // 4,096 rev4 rows exceed 200 KiB stdin and 150 KiB stdout (>2x Linux 64 KiB pipe buffer).
+        let out = exec_harness(&exe, &rows, ARRAYS_SUITE.width).expect("exec large table");
+        assert_eq!(out.len(), COUNT as usize);
+        let out_bytes: usize = out.iter().map(|(r, s)| r.len() + s.len() + 2).sum();
+        assert!(out_bytes > 128 * 1024, "stdout {out_bytes} <= 128 KiB");
+        for (i, (rets, stored)) in out.iter().enumerate() {
+            let w = i as u32;
+            assert_eq!(rets, "-");
+            assert_eq!(
+                stored,
+                &format!(
+                    "{:08x},{:08x},{:08x},{:08x}",
+                    0x4000_0000 | w,
+                    0x3000_0000 | w,
+                    0x2000_0000 | w,
+                    0x1000_0000 | w
+                )
+            );
+        }
+    }
+
+    #[test]
     fn unpinned_clang_fails_closed_and_live_clang_catches_tampering() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/clang_c99");
         let absent = OsStr::new("/nonexistent-clang");
         let other = ClangHost::Other("clang version 22.0.0".into());
+        let suite = [&ARRAYS_SUITE];
         for (check, host) in [
             (true, &ClangHost::Missing),
             (false, &ClangHost::Missing),
             (true, &other),
             (false, &other),
         ] {
-            let (code, errs) = run_dir(&dir, check, absent, host).expect_err("must fail closed");
+            let (code, errs) =
+                run_suites(&dir, &suite, check, absent, host).expect_err("must fail closed");
             assert_eq!(code, 2, "{errs:?}");
         }
 
         let bin = clang_bin();
         assert_eq!(probe_clang(&bin), ClangHost::Pinned);
         let tmp = TempDir::new("golden-live-unit").expect("temp dir");
-        copy_golden_fixtures(tmp.path());
-        assert_eq!(run_dir(tmp.path(), true, &bin, &ClangHost::Pinned), Ok(()));
+        copy_suite(tmp.path(), &ARRAYS_SUITE);
+
+        let assert_drift = |want: &str| {
+            let (code, errs) =
+                run_suites(tmp.path(), &suite, true, &bin, &ClangHost::Pinned).expect_err(want);
+            assert_eq!(code, 1);
+            assert!(
+                errs.iter()
+                    .any(|e| e.contains("arrays_golden.tsv") && e.contains(want)),
+                "{errs:?}"
+            );
+        };
 
         let out_path = tmp.path().join(ARRAYS_SUITE.out);
         let orig_out = std::fs::read_to_string(&out_path).expect("read out");
         let tampered = orig_out.replacen("18a2c2bb", "18a2c2bc", 1);
         assert_ne!(orig_out, tampered);
         std::fs::write(&out_path, &tampered).expect("write tampered");
-        let (code, errs) = run_dir(tmp.path(), true, &bin, &ClangHost::Pinned).expect_err("body");
-        assert_eq!(code, 1);
-        assert!(errs.iter().any(|e| e.contains("arrays_golden.tsv")));
+        assert_drift("body_sha256");
 
         // Forged body + forged matching body_sha256 still fails live native clang!
         let src_sha = sha256_hex(&std::fs::read(tmp.path().join(ARRAYS_SUITE.src)).expect("src"));
@@ -476,14 +514,10 @@ mod tests {
             &sha256_hex(tampered_body.as_bytes()),
         ) + tampered_body;
         std::fs::write(&out_path, &forged).expect("write forged");
-        let (code, errs) = run_dir(tmp.path(), true, &bin, &ClangHost::Pinned).expect_err("forged");
-        assert_eq!(code, 1);
-        assert!(errs.iter().any(|e| e.contains("raw bytes drifted")));
+        assert_drift("raw bytes drifted");
 
         std::fs::write(&out_path, orig_out.replacen("21.1.8", "21.1.9", 1)).expect("bad marker");
-        let (code, errs) = run_dir(tmp.path(), true, &bin, &ClangHost::Pinned).expect_err("marker");
-        assert_eq!(code, 1);
-        assert!(errs.iter().any(|e| e.contains("marker")));
+        assert_drift("marker");
         std::fs::write(&out_path, &orig_out).expect("restore out");
 
         let inp_path = tmp.path().join(ARRAYS_SUITE.inputs);
@@ -491,14 +525,14 @@ mod tests {
         let mut edited_inp = orig_inp.clone();
         edited_inp.push(b' ');
         std::fs::write(&inp_path, &edited_inp).expect("write edited inputs");
-        let (code, errs) = run_dir(tmp.path(), true, &bin, &ClangHost::Pinned).expect_err("inputs");
-        assert_eq!(code, 1);
-        assert!(errs.iter().any(|e| e.contains("inputs_sha256")));
+        assert_drift("inputs_sha256");
         std::fs::write(&inp_path, &orig_inp).expect("restore inputs");
 
         std::fs::write(&out_path, "stale\n").expect("corrupt out");
-        assert_eq!(run_dir(tmp.path(), false, &bin, &ClangHost::Pinned), Ok(()));
+        assert_eq!(
+            run_suites(tmp.path(), &suite, false, &bin, &ClangHost::Pinned),
+            Ok(())
+        );
         assert_eq!(std::fs::read_to_string(&out_path).expect("read"), orig_out);
-        assert_eq!(run_dir(tmp.path(), true, &bin, &ClangHost::Pinned), Ok(()));
     }
 }

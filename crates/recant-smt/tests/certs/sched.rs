@@ -25,6 +25,7 @@ use recant_smt::model::Val;
 use std::sync::Arc;
 
 const CHACHA_QR: &str = include_str!("../../../../spec/lang/examples/chacha_quarter_round.rc");
+const EXPRESSIONS: &str = include_str!("../../../../spec/lang/examples/expressions.rc");
 const LINEAR_LAYER: &str = include_str!("../../../../spec/lang/examples/linear_layer.rc");
 
 /// Two independent RFC 8439 ChaCha20 quarter rounds in one block (column ILP).
@@ -151,29 +152,34 @@ fn cex_head_words(cex: &[(String, Val)], n: usize) -> Vec<u32> {
         .collect()
 }
 
-/// Tier 1 (no Z3): every Pass 3 scheduled real program generates well-formed,
-/// balanced `QF_BV` `Claim::Rewrite` certificates without invoking the solver.
+fn assert_valid_rewrite_certs(cs: &[Certificate]) {
+    for c in cs {
+        assert_eq!(c.claim, Claim::Rewrite, "{}", c.name);
+        assert!(c.query.starts_with("(set-logic QF_BV)\n"), "{}", c.name);
+        assert_eq!(c.query.matches("(check-sat)\n").count(), 2, "{}", c.name);
+        assert!(balanced_parens(&c.query), "{}: unbalanced parens", c.name);
+    }
+}
+
+/// Tier 1 (no Z3): representative real Pass 3 scheduled programs generate
+/// well-formed, balanced `QF_BV` `Claim::Rewrite` certificates without
+/// invoking Z3 or re-lifting the full `real_programs()` corpus in Tier 1.
 #[test]
 fn pass3_scheduled_real_programs_generate_valid_qf_bv_rewrite_certificates() {
-    let changed = scheduled_changed();
-    assert!(
-        changed.len() >= 3,
-        "expected >=3 real programs changed by Pass 3, got {}",
-        changed.len()
-    );
     let mut total_certs = 0usize;
-    for (name, orig, sched_mod) in &changed {
-        let cs = certs(orig, sched_mod, &format!("{name} pass3"));
+    for (name, orig) in [
+        ("dual_chacha_qr", lowered(DUAL_CHACHA_QR)),
+        ("crc_step", crc_step_module()),
+        ("expressions", lowered(EXPRESSIONS)),
+    ] {
+        let (sched_mod, rep) = schedule(&orig);
+        assert!(rep.blocks_changed > 0, "{name} must be scheduled");
+        let cs = certs(&orig, &sched_mod, &format!("{name} pass3"));
         assert!(!cs.is_empty(), "{name}: expected >=1 changed-block cert");
-        for c in &cs {
-            assert_eq!(c.claim, Claim::Rewrite, "{}", c.name);
-            assert!(c.query.starts_with("(set-logic QF_BV)\n"), "{}", c.name);
-            assert_eq!(c.query.matches("(check-sat)\n").count(), 2, "{}", c.name);
-            assert!(balanced_parens(&c.query), "{}: unbalanced parens", c.name);
-        }
+        assert_valid_rewrite_certs(&cs);
         total_certs += cs.len();
     }
-    assert!(total_certs >= changed.len());
+    assert!(total_certs >= 3);
 }
 
 /// Tier 3 (live Z3): every changed block of every Pass 3 scheduled real
@@ -193,6 +199,7 @@ fn every_pass3_scheduled_real_program_proves_equiv_in_z3() {
     .into_iter()
     .flatten()
     .collect();
+    assert_valid_rewrite_certs(&all);
     let proved = prove_all("pass3-sched", &all, &|_, _| String::new());
     assert_eq!(proved, all.len());
     println!(

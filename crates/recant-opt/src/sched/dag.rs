@@ -1,0 +1,525 @@
+//! Intra-block data-dependence DAG and Invariant-9 pairing predicates for the
+//! Pass 3 reversible R-MIR scheduler (`crate::sched`, issues #879, #27, #36).
+//!
+//! Within a basic block (bounded by `If`/`Loop` control links), every SSA
+//! `Value` maps to its store variable slot (`crate::ancilla::slots`). Edges
+//! preserve RAW, WAR, and WAW on store slots, total ordering among `Instr::Mem`
+//! accesses, and full barriers at `Instr::Flag` and `Instr::Call`. Because
+//! every in-place R-MIR instruction satisfies `writes ⊆ reads` and its inverse
+//! touches the exact same slots, every topological sort of this DAG is
+//! guaranteed to preserve both SSA linearity (`wf::check`) and exact forward
+//! AND backward bijection semantics.
+
+use crate::ancilla;
+use recant_mir::ir::{BinOp, Block, Expr, Instr, UpdateOp};
+use std::fmt;
+use std::ops::Range;
+
+/// Functional sub-island class of an R-MIR instruction, used to spread heavy
+/// active capacitance across cycles (UNCALIBRATED `[I]` relative weights until
+/// `#23` closes, matching `recant-core-model::uop::Class`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Island {
+    /// Multiply / MAC (`*`): heaviest active capacitance.
+    Mul,
+    /// Data memory access (`EXCH`, `MXOR`): 5-ramp bank port.
+    Mem,
+    /// Adder / subtractor / compare (`+=`, `-=`, `+`, `-`, `<`, `==`).
+    Add,
+    /// Shifter / rotator (`rotl=`, `rotr=`, `<<`, `>>`).
+    Shift,
+    /// Bitwise logic (`^=`, `^`, `&`, `|`).
+    Logic,
+    /// Register swap (`<=>`).
+    Move,
+    /// Procedure call or park/wake/burn flag barrier.
+    Barrier,
+}
+
+impl Island {
+    /// Relative active-capacitance scheduling weight (`[I]`, UNCALIBRATED).
+    pub const fn weight(self) -> u32 {
+        match self {
+            Island::Mul => 64,
+            Island::Mem => 16,
+            Island::Add => 8,
+            Island::Shift => 4,
+            Island::Logic => 2,
+            Island::Move => 1,
+            Island::Barrier => 0,
+        }
+    }
+
+    /// True for heavy functional sub-islands that benefit from temporal
+    /// spreading across adjacent cycles and dual-issue lanes.
+    pub const fn is_heavy(self) -> bool {
+        matches!(
+            self,
+            Island::Mul | Island::Mem | Island::Add | Island::Shift
+        )
+    }
+
+    /// Higher-weight island of `self` and `other`.
+    const fn heavier(self, other: Island) -> Island {
+        if self.weight() >= other.weight() {
+            self
+        } else {
+            other
+        }
+    }
+
+    /// Classify an R-MIR instruction into its dominant functional sub-island.
+    pub fn of_instr(i: &Instr) -> Island {
+        match i {
+            Instr::Update { op, e, .. } => {
+                let op_island = match op {
+                    UpdateOp::Add | UpdateOp::Sub => Island::Add,
+                    UpdateOp::Rotl | UpdateOp::Rotr => Island::Shift,
+                    UpdateOp::Xor => Island::Logic,
+                };
+                op_island.heavier(expr_island(e))
+            }
+            Instr::Mem { .. } => Island::Mem,
+            Instr::Swap { .. } => Island::Move,
+            Instr::Flag { .. } | Instr::Call { .. } => Island::Barrier,
+        }
+    }
+}
+
+fn expr_island(e: &Expr) -> Island {
+    match e {
+        Expr::Lit(_) | Expr::Val(_) => Island::Logic,
+        Expr::Not(a) => Island::Add.heavier(expr_island(a)),
+        Expr::Shift(_, a, _) => Island::Shift.heavier(expr_island(a)),
+        Expr::Bin(op, a, b) => {
+            let own = match op {
+                BinOp::Mul => Island::Mul,
+                BinOp::Add | BinOp::Sub | BinOp::Lt | BinOp::Eq => Island::Add,
+                BinOp::Xor | BinOp::And | BinOp::Or => Island::Logic,
+            };
+            own.heavier(expr_island(a)).heavier(expr_island(b))
+        }
+    }
+}
+
+/// Does a `^=` expression lower without backend scratch temporaries?
+fn direct_xor_operand(e: &Expr) -> bool {
+    match e {
+        Expr::Val(_) | Expr::Lit(_) => true,
+        Expr::Shift(_, a, _) => matches!(a.as_ref(), Expr::Val(_)),
+        Expr::Bin(BinOp::And | BinOp::Or | BinOp::Lt, a, b) => {
+            matches!(a.as_ref(), Expr::Val(_)) && matches!(b.as_ref(), Expr::Val(_))
+        }
+        Expr::Bin(BinOp::Xor, a, b) => direct_xor_operand(a) && direct_xor_operand(b),
+        _ => false,
+    }
+}
+
+/// Does a `+=` / `-=` expression lower without backend scratch temporaries?
+fn direct_add_operand(e: &Expr) -> bool {
+    match e {
+        Expr::Val(_) => true,
+        Expr::Lit(k) => {
+            let s = *k as i32;
+            (-32_767..=32_767).contains(&s)
+        }
+        Expr::Bin(BinOp::Mul, a, b) => {
+            matches!(a.as_ref(), Expr::Val(_)) && matches!(b.as_ref(), Expr::Val(_))
+        }
+        Expr::Bin(BinOp::Add | BinOp::Sub, a, b) => direct_add_operand(a) && direct_add_operand(b),
+        _ => false,
+    }
+}
+
+/// Conservative estimate of whether backend instruction selection uses a
+/// scratch temporary register for `i` (which could serialize adjacent bundles).
+pub fn likely_uses_temp(i: &Instr) -> bool {
+    match i {
+        Instr::Update { op, e, .. } => match op {
+            UpdateOp::Xor => !direct_xor_operand(e),
+            UpdateOp::Add | UpdateOp::Sub => !direct_add_operand(e),
+            UpdateOp::Rotl | UpdateOp::Rotr => !matches!(e, Expr::Lit(_)),
+        },
+        Instr::Mem { addr, .. } => !matches!(addr, Expr::Val(_)),
+        Instr::Swap { .. } | Instr::Flag { .. } | Instr::Call { .. } => false,
+    }
+}
+
+/// Kind of dependence edge between two instructions (`earlier < later`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HazardKind {
+    /// Read-after-write on a store slot (`earlier` writes, `later` reads).
+    Raw,
+    /// Write-after-read on a store slot (`earlier` reads, `later` writes).
+    War,
+    /// Write-after-write on a store slot (both write the same slot).
+    Waw,
+    /// Total ordering between data-memory accesses (`Instr::Mem`).
+    MemOrder,
+    /// Park/wake/burn flag barrier (`Instr::Flag`).
+    FlagBarrier,
+    /// Procedure call barrier (`Instr::Call`).
+    CallBarrier,
+}
+
+/// A dependence violation detected by [`Dag::verify_order`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HazardError {
+    /// Original index of the predecessor instruction.
+    pub earlier: usize,
+    /// Original index of the successor instruction.
+    pub later: usize,
+    /// Kind of dependence violated (or `None` for a non-permutation).
+    pub kind: Option<HazardKind>,
+    /// Human-readable reason.
+    pub detail: String,
+}
+
+impl fmt::Display for HazardError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.detail)
+    }
+}
+
+/// One node in a block's intra-block dependence DAG.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    /// Original index in `block.body`.
+    pub idx: usize,
+    /// Sorted, deduplicated store slots read (includes `writes` for in-place ops).
+    pub reads: Vec<usize>,
+    /// Sorted, deduplicated store slots written.
+    pub writes: Vec<usize>,
+    /// Dominant functional sub-island.
+    pub island: Island,
+    /// True for `Instr::Mem`.
+    pub is_mem: bool,
+    /// True for `Instr::Flag`.
+    pub is_flag: bool,
+    /// True for `Instr::Call`.
+    pub is_call: bool,
+    /// True if backend selection is likely to use a scratch temporary.
+    pub uses_temp: bool,
+    /// Immediate predecessors in the DAG (sorted, deduplicated).
+    pub preds: Vec<usize>,
+    /// Immediate successors in the DAG (sorted, deduplicated).
+    pub succs: Vec<usize>,
+    /// Longest-path height (in edges) from this node to a sink.
+    pub height: usize,
+}
+
+impl Node {
+    /// True for `Instr::Flag` or `Instr::Call`.
+    pub fn is_barrier(&self) -> bool {
+        self.is_flag || self.is_call
+    }
+}
+
+/// Sorted slice intersection test in `O(|a| + |b|)`.
+fn overlaps(a: &[usize], b: &[usize]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+        }
+    }
+    false
+}
+
+/// Exact intra-block dependence DAG for one basic block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dag {
+    /// Number of store variables (`block.head.values().len()`).
+    pub vars: usize,
+    /// One node per instruction in `block.body`, indexed by original position.
+    pub nodes: Vec<Node>,
+}
+
+impl Dag {
+    /// Build the exact dependence DAG for `block`.
+    pub fn build(block: &Block) -> Dag {
+        let vars = block.head.values().len();
+        let slot = ancilla::slots(block);
+        let n = block.body.len();
+        let mut nodes = Vec::with_capacity(n);
+
+        for (idx, ins) in block.body.iter().enumerate() {
+            let mut reads = Vec::new();
+            let mut writes = Vec::new();
+            let (mut is_mem, mut is_flag, mut is_call) = (false, false, false);
+            match ins {
+                Instr::Update { src, e, .. } => {
+                    if let Some(&s) = slot.get(src) {
+                        writes.push(s);
+                        reads.push(s);
+                    }
+                    e.each_value(&mut |v| {
+                        if let Some(&s) = slot.get(&v) {
+                            reads.push(s);
+                        }
+                    });
+                }
+                Instr::Swap { src, .. } => {
+                    for v in [src.0, src.1] {
+                        if let Some(&s) = slot.get(&v) {
+                            writes.push(s);
+                            reads.push(s);
+                        }
+                    }
+                }
+                Instr::Mem { src, addr, .. } => {
+                    is_mem = true;
+                    if let Some(&s) = slot.get(src) {
+                        writes.push(s);
+                        reads.push(s);
+                    }
+                    addr.each_value(&mut |v| {
+                        if let Some(&s) = slot.get(&v) {
+                            reads.push(s);
+                        }
+                    });
+                }
+                Instr::Flag { src, .. } => {
+                    is_flag = true;
+                    if let Some(&s) = slot.get(src) {
+                        writes.push(s);
+                        reads.push(s);
+                    }
+                }
+                Instr::Call { .. } => {
+                    is_call = true;
+                    reads.extend(0..vars);
+                    writes.extend(0..vars);
+                }
+            }
+            reads.sort_unstable();
+            reads.dedup();
+            writes.sort_unstable();
+            writes.dedup();
+            nodes.push(Node {
+                idx,
+                reads,
+                writes,
+                island: Island::of_instr(ins),
+                is_mem,
+                is_flag,
+                is_call,
+                uses_temp: likely_uses_temp(ins),
+                preds: Vec::new(),
+                succs: Vec::new(),
+                height: 0,
+            });
+        }
+
+        let mut dag = Dag { vars, nodes };
+        dag.connect_edges();
+        dag.compute_heights();
+        dag
+    }
+
+    fn add_edge(&mut self, from: usize, to: usize) {
+        if from >= to {
+            return;
+        }
+        if !self.nodes[from].succs.contains(&to) {
+            self.nodes[from].succs.push(to);
+            self.nodes[to].preds.push(from);
+        }
+    }
+
+    fn connect_edges(&mut self) {
+        let n = self.nodes.len();
+        let mut last_write: Vec<Option<usize>> = vec![None; self.vars];
+        let mut reads_since: Vec<Vec<usize>> = vec![Vec::new(); self.vars];
+        let mut last_mem: Option<usize> = None;
+        let mut last_barrier: Option<usize> = None;
+        let mut seg_start: usize = 0;
+
+        for i in 0..n {
+            if self.nodes[i].is_barrier() {
+                for k in seg_start..i {
+                    self.add_edge(k, i);
+                }
+                if let Some(prev) = last_barrier {
+                    self.add_edge(prev, i);
+                }
+                last_write.fill(None);
+                for rs in &mut reads_since {
+                    rs.clear();
+                }
+                last_mem = None;
+                last_barrier = Some(i);
+                seg_start = i + 1;
+                continue;
+            }
+
+            if let Some(prev) = last_barrier {
+                self.add_edge(prev, i);
+            }
+
+            let reads = self.nodes[i].reads.clone();
+            let writes = self.nodes[i].writes.clone();
+
+            // RAW: prior write of any read slot must precede `i`.
+            for &s in &reads {
+                if let Some(w) = last_write[s] {
+                    self.add_edge(w, i);
+                }
+            }
+            // WAW + WAR: prior write and all prior reads of any written slot must precede `i`.
+            for &s in &writes {
+                if let Some(w) = last_write[s] {
+                    self.add_edge(w, i);
+                }
+                let prior_reads = std::mem::take(&mut reads_since[s]);
+                for r in prior_reads {
+                    self.add_edge(r, i);
+                }
+            }
+            // Record read-only slots for future WAR edges.
+            for &s in &reads {
+                if !writes.contains(&s) {
+                    reads_since[s].push(i);
+                }
+            }
+            for &s in &writes {
+                last_write[s] = Some(i);
+            }
+            // Memory ordering: serialize all `Instr::Mem` accesses.
+            if self.nodes[i].is_mem {
+                if let Some(m) = last_mem {
+                    self.add_edge(m, i);
+                }
+                last_mem = Some(i);
+            }
+        }
+
+        for node in &mut self.nodes {
+            node.preds.sort_unstable();
+            node.succs.sort_unstable();
+        }
+    }
+
+    fn compute_heights(&mut self) {
+        for i in (0..self.nodes.len()).rev() {
+            let h = self.nodes[i]
+                .succs
+                .iter()
+                .map(|&s| self.nodes[s].height + 1)
+                .max()
+                .unwrap_or(0);
+            self.nodes[i].height = h;
+        }
+    }
+
+    /// Direct hazard kind between `earlier` and `later` (`earlier < later`), if any.
+    pub fn hazard_between(&self, earlier: usize, later: usize) -> Option<HazardKind> {
+        let (a, b) = (&self.nodes[earlier], &self.nodes[later]);
+        if a.is_call || b.is_call {
+            return Some(HazardKind::CallBarrier);
+        }
+        if a.is_flag || b.is_flag {
+            return Some(HazardKind::FlagBarrier);
+        }
+        if overlaps(&a.writes, &b.writes) {
+            return Some(HazardKind::Waw);
+        }
+        if overlaps(&a.writes, &b.reads) {
+            return Some(HazardKind::Raw);
+        }
+        if overlaps(&a.reads, &b.writes) {
+            return Some(HazardKind::War);
+        }
+        if a.is_mem && b.is_mem {
+            return Some(HazardKind::MemOrder);
+        }
+        None
+    }
+
+    /// Invariant-9 bidirectional disjointness and structural pairing rule,
+    /// matching `recant-core-model/src/bundle.rs`:
+    /// `W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`, neither is a barrier,
+    /// and at most one is a data-memory access.
+    pub fn can_pair(&self, a: usize, b: usize) -> bool {
+        if a == b {
+            return false;
+        }
+        let (na, nb) = (&self.nodes[a], &self.nodes[b]);
+        if na.is_barrier() || nb.is_barrier() || (na.is_mem && nb.is_mem) {
+            return false;
+        }
+        !overlaps(&na.writes, &nb.reads)
+            && !overlaps(&na.writes, &nb.writes)
+            && !overlaps(&nb.writes, &na.reads)
+            && !overlaps(&nb.writes, &na.writes)
+    }
+
+    /// [`Self::can_pair`] plus no shared backend temporary-register collision
+    /// (`!(a.uses_temp && b.uses_temp)`).
+    pub fn clean_pair(&self, a: usize, b: usize) -> bool {
+        self.can_pair(a, b) && !(self.nodes[a].uses_temp && self.nodes[b].uses_temp)
+    }
+
+    /// Contiguous barrier-free instruction index ranges within the block.
+    pub fn segments(&self) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut start = 0usize;
+        for (i, node) in self.nodes.iter().enumerate() {
+            if node.is_barrier() {
+                if start < i {
+                    out.push(start..i);
+                }
+                start = i + 1;
+            }
+        }
+        if start < self.nodes.len() {
+            out.push(start..self.nodes.len());
+        }
+        out
+    }
+
+    /// Verify that `order` is a valid topological ordering of the DAG (preserving
+    /// every RAW, WAR, WAW, memory, flag, and call edge).
+    pub fn verify_order(&self, order: &[usize]) -> Result<(), HazardError> {
+        let n = self.nodes.len();
+        if order.len() != n {
+            return Err(HazardError {
+                earlier: 0,
+                later: 0,
+                kind: None,
+                detail: format!("schedule length {} != block length {n}", order.len()),
+            });
+        }
+        let mut pos = vec![usize::MAX; n];
+        for (p, &idx) in order.iter().enumerate() {
+            if idx >= n || pos[idx] != usize::MAX {
+                return Err(HazardError {
+                    earlier: idx,
+                    later: idx,
+                    kind: None,
+                    detail: format!("schedule is not a permutation of 0..{n} (bad index {idx})"),
+                });
+            }
+            pos[idx] = p;
+        }
+        for u in 0..n {
+            for &v in &self.nodes[u].succs {
+                if pos[u] >= pos[v] {
+                    let kind = self.hazard_between(u, v);
+                    return Err(HazardError {
+                        earlier: u,
+                        later: v,
+                        kind,
+                        detail: format!(
+                            "dependence {kind:?} violated: instr {u} scheduled at {} after instr {v} at {}",
+                            pos[u], pos[v]
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}

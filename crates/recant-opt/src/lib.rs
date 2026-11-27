@@ -18,6 +18,7 @@ pub mod region;
 pub mod rules;
 pub mod sample;
 pub mod saturate;
+pub mod sched;
 pub mod serial;
 pub mod shape;
 pub mod synth;

@@ -11,6 +11,7 @@ mod energy;
 mod front;
 mod front_measured;
 mod lifted;
+mod pass3_sched;
 mod stop;
 mod table_crc;
 mod table_rom;

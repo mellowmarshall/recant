@@ -4,20 +4,20 @@
 //! IF, ID, EX, MEM, WB on the thread state as it was when the cycle began
 //! for everything ID reads (WB's writes of this cycle are still pending
 //! when ID reads, so a register written back in a cycle is readable only
-//! from the next: no bypass). IF fetches for thread `cycle mod N`.
+//! from the next: no bypass). IF fetches for thread `cycle mod N`. Stage
+//! execution helpers live in `pipeline/stages.rs`.
 
-use recant_emu::encoding::decode as decode_word;
-use recant_emu::isa::{Instr, Reg};
+mod stages;
+
+use recant_emu::isa::Instr;
 use recant_emu::machine::{Dir, Machine, Res, Trap};
 
-use crate::bundle::{self, Issued};
-use crate::decode::{Resolved, decode, delta};
 use crate::events::Events;
 use crate::exec::execute;
 use crate::invariants::{Invariant, Violation};
-use crate::mem::{Port, Rom, access, held, in_rom};
+use crate::mem::{Port, Rom, held};
 use crate::timing::Timing;
-use crate::uop::{Class, Fetched, Stage, Uop};
+use crate::uop::{Class, Fetched, Uop};
 
 /// Where WB takes the instruction bits it un-decodes from (#2 §6
 /// invariant 4).
@@ -27,6 +27,31 @@ pub enum UnFetch {
     Carried,
     /// A second IMEM read at the instruction's PC (the fallback).
     Reread,
+}
+
+/// Per-cycle snapshot of active pipeline stages observed by
+/// [`Core::run_observed`] (used by [`crate::tank`] for 8-phase tank-load
+/// analysis).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CycleSnap {
+    /// 1-based cycle number.
+    pub cycle: u64,
+    /// IMEM words fetched in IF this cycle (0, 1, or 2).
+    pub if_fetches: u8,
+    /// Classes of instructions decoded in ID this cycle (lane 0, optional lane 1).
+    pub id_ops: [Option<Class>; 2],
+    /// Register-file operand reads issued by ID this cycle.
+    pub id_reads: u8,
+    /// Active EX sub-cycles (`ex_ops[k]` holds lane 0 and lane 1 in `EX(k)`).
+    pub ex_ops: Vec<[Option<Class>; 2]>,
+    /// MEM ramps executed this cycle (0 or `MAX_TICKS`).
+    pub mem_ticks: u8,
+    /// Instructions retired in WB this cycle (0, 1, or 2).
+    pub wb_ops: u8,
+    /// Register-file source uncomputes performed in WB this cycle.
+    pub wb_uncomputes: u8,
+    /// Number of live thread contexts held this cycle.
+    pub live_contexts: usize,
 }
 
 /// One barrel thread: a whole PISA-T machine context with its own data
@@ -44,18 +69,26 @@ pub struct Thread {
     /// accesses outside the read-only region, less the region's words below
     /// that ([`crate::mem::held`]).
     pub touched: usize,
-    top: usize,
-    limit: u64,
+    pub(super) top: usize,
+    pub(super) limit: u64,
     pub(crate) issued: u64,
-    resolved: bool,
+    pub(super) resolved: bool,
     pub(crate) in_flight: u32,
-    pending: Vec<u32>,
-    port: Port,
+    pub(super) pending: Vec<u32>,
+    pub(super) port: Port,
+    /// Configured initial launch stagger delay (in cycles relative to `run` start).
+    pub(super) launch_delay: u64,
+    /// Cycle number after which this thread is eligible to fetch (`cycle > ready_cycle`).
+    pub(super) ready_cycle: u64,
 }
 
 impl Thread {
-    fn runnable(&self) -> bool {
+    pub(super) fn runnable(&self) -> bool {
         self.stop.is_none() && self.issued < self.limit
+    }
+
+    pub(super) fn ready_at(&self, cycle: u64) -> bool {
+        self.runnable() && cycle > self.ready_cycle
     }
 }
 
@@ -77,15 +110,15 @@ pub struct Core {
     /// The read-only data region (#392), empty unless set by
     /// [`Core::with_rom`].
     pub rom: Rom,
-    fetch: Option<Fetched>,
-    stages: Vec<Option<Uop>>,
+    pub(super) fetch: Option<Fetched>,
+    pub(super) stages: Vec<Option<Uop>>,
     released: Vec<bool>,
     /// The pairing rule of the dual issue, `None` for single issue.
     pub(crate) pairing: Option<fn(Instr, Instr) -> bool>,
     /// The second word fetched with `fetch`.
-    fetch2: Option<Fetched>,
+    pub(super) fetch2: Option<Fetched>,
     /// The second lane's stage latches, alongside `stages`.
-    lane2: Vec<Option<Uop>>,
+    pub(super) lane2: Vec<Option<Uop>>,
 }
 
 /// A run's result for one thread, in the emulator's terms.
@@ -115,6 +148,8 @@ impl Core {
                 resolved: true,
                 in_flight: 0,
                 port: Port::default(),
+                launch_delay: 0,
+                ready_cycle: 0,
             })
             .collect();
         Core {
@@ -141,6 +176,22 @@ impl Core {
         }
         self.rom = rom;
         self
+    }
+
+    /// Configure initial barrel-thread launch staggers (in clock cycles relative
+    /// to each [`Core::run`] / [`Core::run_observed`] call) to spread active
+    /// datapath capacitance across the 5 barrel contexts without changing
+    /// instruction semantics or barrel slot spacing (`cycle mod N`).
+    pub fn with_launch_offsets(mut self, offsets: &[u64]) -> Core {
+        for (th, &delay) in self.threads.iter_mut().zip(offsets) {
+            th.launch_delay = delay;
+        }
+        self
+    }
+
+    /// Configured per-thread launch delays, in clock cycles.
+    pub fn launch_offsets(&self) -> Vec<u64> {
+        self.threads.iter().map(|t| t.launch_delay).collect()
     }
 
     pub(crate) fn violation(
@@ -216,29 +267,61 @@ impl Core {
         limit: u64,
         mut retired: impl FnMut(usize, &Machine),
     ) -> Result<(), Violation> {
+        self.run_inner(limit, &mut retired, false, &mut |_| {})
+    }
+
+    /// [`Core::run`], additionally invoking `on_cycle` with a [`CycleSnap`]
+    /// at the end of every simulated clock cycle.
+    pub fn run_observed(
+        &mut self,
+        limit: u64,
+        mut retired: impl FnMut(usize, &Machine),
+        mut on_cycle: impl FnMut(&CycleSnap),
+    ) -> Result<(), Violation> {
+        self.run_inner(limit, &mut retired, true, &mut on_cycle)
+    }
+
+    fn run_inner(
+        &mut self,
+        limit: u64,
+        retired: &mut impl FnMut(usize, &Machine),
+        observe: bool,
+        on_cycle: &mut impl FnMut(&CycleSnap),
+    ) -> Result<(), Violation> {
+        let start = self.cycle;
         for th in &mut self.threads {
             th.limit = limit;
             th.issued = 0;
+            th.ready_cycle = start.saturating_add(th.launch_delay);
         }
-        let start = self.cycle;
-        let r = self.cycles(&mut retired);
+        let r = self.cycles(retired, observe, on_cycle);
         recant_meter::charge(recant_meter::Unit::Core, self.cycle - start);
         r
     }
 
-    fn cycles(&mut self, retired: &mut impl FnMut(usize, &Machine)) -> Result<(), Violation> {
+    fn cycles(
+        &mut self,
+        retired: &mut impl FnMut(usize, &Machine),
+        observe: bool,
+        on_cycle: &mut impl FnMut(&CycleSnap),
+    ) -> Result<(), Violation> {
         loop {
             let busy = self.fetch.is_some() || self.stages.iter().any(Option::is_some);
             let busy = busy || self.lane2.iter().any(Option::is_some);
             if !busy && !self.threads.iter().any(Thread::runnable) {
                 return Ok(());
             }
-            self.step(retired)?;
+            self.step(retired, observe, on_cycle)?;
         }
     }
 
     /// One clock cycle.
-    fn step(&mut self, retired: &mut impl FnMut(usize, &Machine)) -> Result<(), Violation> {
+    fn step(
+        &mut self,
+        retired: &mut impl FnMut(usize, &Machine),
+        observe: bool,
+        on_cycle: &mut impl FnMut(&CycleSnap),
+    ) -> Result<(), Violation> {
         self.cycle += 1;
         self.events.cycles += 1;
         for lane in [&mut self.stages, &mut self.lane2] {
@@ -247,6 +330,12 @@ impl Core {
         }
         let incoming = self.fetch.take();
         let second = self.fetch2.take();
+        let fetches_before = self.events.fetches;
+        let id_reads_before = self.events.id_reads;
+        let mem_ticks_before = self.events.mem_ticks;
+        let wb_uncomputes_before = self.events.wb_uncomputes;
+        let retired_before = self.events.retired;
+
         self.fetch_stage()?;
         if let Some(f) = incoming {
             self.decode_stage(f, second)?;
@@ -282,7 +371,8 @@ impl Core {
                     .is_some_and(|t| t.runnable() || t.in_flight > 0)
             })
             .collect();
-        self.events.live_contexts += live.iter().filter(|l| **l).count() as u64;
+        let live_count = live.iter().filter(|l| **l).count();
+        self.events.live_contexts += live_count as u64;
         let released: Vec<bool> = live
             .iter()
             .zip(&self.released)
@@ -297,274 +387,31 @@ impl Core {
             .count()
             + usize::from(self.fetch.is_some());
         self.events.occupied += occupied as u64;
-        Ok(())
-    }
 
-    /// IF: fetch for the thread whose slot this is.
-    fn fetch_stage(&mut self) -> Result<(), Violation> {
-        let t = (self.cycle % self.timing.threads as u64) as usize;
-        if t >= self.threads.len() || !self.threads[t].runnable() {
-            return Ok(());
-        }
-        if !self.threads[t].resolved {
-            return Err(self.violation(
-                Invariant::NoSpeculation,
-                t,
-                "fetch before the previous instruction resolved its PC in ID".into(),
-            ));
-        }
-        let th = &mut self.threads[t];
-        th.issued += 1;
-        let pc = match th.m.dir {
-            Dir::Forward => th.m.pc,
-            Dir::Backward => th.m.pc.wrapping_sub(delta(th.m.br)),
-        };
-        match th.m.prog.get(pc as usize) {
-            None => {
-                th.stop = Some(Trap::TPc);
-                self.events.traps += 1;
-            }
-            Some(&word) => {
-                th.resolved = false;
-                th.in_flight += 1;
-                self.events.fetches += 1;
-                self.fetch = Some(Fetched {
-                    thread: t,
-                    word,
-                    pc,
-                });
-                // the next word in the run's order, at PC ± Δ: exact when
-                // it issues (the first then writes no BR)
-                let pc2 = match th.m.dir {
-                    Dir::Forward => pc.wrapping_add(delta(th.m.br)),
-                    Dir::Backward => pc.wrapping_sub(delta(th.m.br)),
-                };
-                let word2 = th.m.prog.get(pc2 as usize).copied();
-                if let (Some(_), Some(word), true) = (self.pairing, word2, th.issued < th.limit) {
-                    self.events.fetches += 1;
-                    self.fetch2 = Some(Fetched {
-                        thread: t,
-                        word,
-                        pc: pc2,
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// ID: hazard check, decode, traps, branch and PC resolution.
-    fn decode_stage(&mut self, f: Fetched, second: Option<Fetched>) -> Result<(), Violation> {
-        let t = f.thread;
-        self.interleave(f)?;
-        self.events.count_decode(f.word);
-        let res = decode(&self.threads[t].m, f);
-        let th = &mut self.threads[t];
-        th.resolved = true;
-        match res {
-            Err(trap) => {
-                th.stop = Some(trap);
-                th.in_flight -= 1;
-                self.events.traps += 1;
-                self.events.unpaired += u64::from(second.is_some());
-            }
-            Ok((u, r)) => {
-                if is_branch(u.ctrl) {
-                    self.events.resolves += 1;
-                }
-                let br = self.threads[t].m.br;
-                let b = match second {
-                    Some(f2) => self.decode_second(Issued { u: &u, r, br }, f2)?,
-                    None => None,
-                };
-                self.commit(Stage::Id, &u, r)?;
-                if let Some((u, r)) = &b {
-                    self.commit(Stage::Id, u, *r)?;
-                }
-                let b = b.map(|(u, _)| u);
-                let th = &mut self.threads[t];
-                for u in std::iter::once(&u).chain(&b) {
-                    for w in u.writes.iter().chain(u.park.iter().map(|(r, _)| r)) {
-                        th.pending[w.index()] += 1;
-                    }
-                }
-                self.stages[0] = Some(u);
-                self.lane2[0] = b;
-            }
-        }
-        Ok(())
-    }
-
-    /// Invariant 1 at ID for the word `f`: no operand (value or park flag)
-    /// has an older write of its thread pending.
-    pub(crate) fn interleave(&self, f: Fetched) -> Result<(), Violation> {
-        let t = f.thread;
-        for r in decode_word(f.word).operands() {
-            let n = self.threads[t].pending.get(r.index()).copied().unwrap_or(0);
-            if n != 0 {
-                return Err(self.violation(
-                    Invariant::Interleave,
-                    t,
-                    format!("ID reads r{} with {n} older writes pending", r.index()),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// Write BR and the PC (and take the input word) for `u`, from `stage`.
-    fn commit(&mut self, stage: Stage, u: &Uop, r: Resolved) -> Result<(), Violation> {
-        let t = u.thread;
-        if stage != Stage::Id {
-            return Err(self.violation(
-                Invariant::NoSpeculation,
-                t,
-                format!("{:?} resolved in {stage:?}", u.ctrl),
-            ));
-        }
-        let m = &self.threads[t].m;
-        let ok = match m.dir {
-            Dir::Forward => u.pc == m.pc && r.pc == u.pc.wrapping_add(delta(r.br)),
-            Dir::Backward => u.pc == m.pc.wrapping_sub(delta(m.br)) && r.pc == u.pc,
-        };
-        if !ok {
-            return Err(self.violation(
-                Invariant::AdditivePc,
-                t,
-                format!("PC {:#x} -> {:#x} with BR {:#x}", m.pc, r.pc, r.br),
-            ));
-        }
-        let m = &mut self.threads[t].m;
-        m.br = r.br;
-        m.pc = r.pc;
-        if r.pops {
-            m.input.pop_front();
-        }
-        Ok(())
-    }
-
-    /// MEM: the access of the instruction entering MEM at `first`, in the
-    /// second lane if `second` (a bundle has at most one access).
-    fn mem_stage(&mut self, first: usize, second: bool) -> Result<(), Violation> {
-        let lane = if second {
-            &mut self.lane2
-        } else {
-            &mut self.stages
-        };
-        let Some(u) = &mut lane[first] else {
-            return Ok(());
-        };
-        let Some(addr) = u.addr else {
-            return Ok(());
-        };
-        let t = u.thread;
-        let rom = match in_rom(&self.rom, u.ctrl, addr) {
-            Ok(r) => r,
-            Err(e) => return Err(self.violation(Invariant::ReadOnly, t, e)),
-        };
-        let th = &mut self.threads[t];
-        if !rom {
-            th.top = th.top.max(addr + 1);
-            th.touched = held(&self.rom, th.top);
-        }
-        match access(&mut th.m.mem, &mut th.port, u) {
-            Ok(ticks) if ticks <= self.timing.mem_ticks() => {
-                match rom {
-                    true => self.events.rom_reads += 1,
-                    false => self.events.mem_accesses += 1,
-                }
-                self.events.mem_ticks += u64::from(ticks);
-                Ok(())
-            }
-            Ok(ticks) => Err(self.violation(
-                Invariant::MemSequence,
-                t,
-                format!(
-                    "{ticks} ticks in a {}-tick MEM stage",
-                    self.timing.mem_ticks()
-                ),
-            )),
-            Err(e) => Err(self.violation(Invariant::MemSequence, t, e)),
-        }
-    }
-
-    /// WB: source uncompute, writeback, un-fetch, retire; `retired` sees
-    /// the state after `u` without its bundle's `second` member, if any
-    /// ([`bundle::after_first`]).
-    fn writeback(
-        &mut self,
-        u: Uop,
-        retired: &mut impl FnMut(usize, &Machine),
-        second: Option<&Uop>,
-    ) -> Result<(), Violation> {
-        let t = u.thread;
-        self.check_retire(&u)?;
-        let th = &mut self.threads[t];
-        for (r, v) in u.writes.iter().zip(&u.results) {
-            th.m.set_reg(*r, *v);
-        }
-        if let Some((r, flag)) = u.park {
-            th.m.set_park(r, flag);
-        }
-        if let Some(w) = u.out {
-            th.m.output.push(w);
-        }
-        for w in u.writes.iter().chain(u.park.iter().map(|(r, _)| r)) {
-            th.pending[w.index()] -= 1;
-        }
-        th.in_flight -= 1;
-        th.retired += 1;
-        self.events.count_retire(&u);
-        match second {
-            Some(b) => retired(t, &bundle::after_first(&self.threads[t].m, &u, b)),
-            None => retired(t, &self.threads[t].m),
-        }
-        Ok(())
-    }
-
-    /// The checks of a retiring instruction (invariants 2, 3, 4, 6, 8).
-    fn check_retire(&mut self, u: &Uop) -> Result<(), Violation> {
-        let t = u.thread;
-        let m = &self.threads[t].m;
-        let fail = |inv, d: String| Err(self.violation(inv, t, d));
-        if u.back != (m.dir == Dir::Backward) {
-            return fail(Invariant::DirDrain, "retires against its DIR".into());
-        }
-        if let Some(r) = u.reads.iter().find(|r| m.reg(**r) != u.val(**r)) {
-            return fail(
-                Invariant::NondestructiveRead,
-                format!("the copy of r{} does not uncompute", r.index()),
-            );
-        }
-        let w = &u.writes;
-        if w.contains(&Reg::ZERO)
-            || (w.len() == 2 && w[0] == w[1])
-            || w.iter().any(|r| u.reads.contains(r))
-            || w.len() != u.results.len()
-        {
-            return fail(Invariant::Alias, format!("{:?} writes {w:?}", u.ctrl));
-        }
-        if let Some((before, off)) = u.come
-            && before != off
-        {
-            return fail(
-                Invariant::ComeFrom,
-                format!("BR {before:#x}, offset {off:#x}"),
-            );
-        }
-        let word = match self.unfetch {
-            UnFetch::Carried => u.word,
-            UnFetch::Reread => m.prog.get(u.pc as usize).copied().unwrap_or(0),
-        };
-        if decode_word(word) != u.ctrl {
-            return fail(
-                Invariant::UnFetch,
-                format!("{:?} does not un-decode from {word:#010x}", u.ctrl),
-            );
-        }
-        match self.unfetch {
-            UnFetch::Carried => self.events.unfetch_carried += 1,
-            UnFetch::Reread => self.events.imem_rereads += 1,
+        if observe {
+            let ex_ops = (0..ex)
+                .map(|k| {
+                    [
+                        self.stages[1 + k].as_ref().map(|u| Class::of(u.ctrl)),
+                        self.lane2[1 + k].as_ref().map(|u| Class::of(u.ctrl)),
+                    ]
+                })
+                .collect();
+            let snap = CycleSnap {
+                cycle: self.cycle,
+                if_fetches: (self.events.fetches - fetches_before) as u8,
+                id_ops: [
+                    self.stages[0].as_ref().map(|u| Class::of(u.ctrl)),
+                    self.lane2[0].as_ref().map(|u| Class::of(u.ctrl)),
+                ],
+                id_reads: (self.events.id_reads - id_reads_before) as u8,
+                ex_ops,
+                mem_ticks: (self.events.mem_ticks - mem_ticks_before) as u8,
+                wb_ops: (self.events.retired - retired_before) as u8,
+                wb_uncomputes: (self.events.wb_uncomputes - wb_uncomputes_before) as u8,
+                live_contexts: live_count,
+            };
+            on_cycle(&snap);
         }
         Ok(())
     }

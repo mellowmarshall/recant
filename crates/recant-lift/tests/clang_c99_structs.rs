@@ -16,13 +16,15 @@ mod clang_mem;
 mod clang_support;
 
 use clang_golden::parse_golden;
-use clang_mem::{check_mem, run_reference};
+use clang_mem::{assert_inputs_match_golden, check_mem, run_reference};
 use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
 use recant_lift::clang::normalize_ir;
+use recant_lift::clang_golden::parse_inputs;
+use recant_lift::clang_golden_suites::STRUCTS_SUITE;
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
-use std::path::PathBuf;
 
 const STRUCT_KERNELS: &str = include_str!("data/clang_c99/structs.c");
+const STRUCTS_INPUTS: &str = include_str!("data/clang_c99/structs_inputs.tsv");
 
 const STRUCT_REFUSED: &str = include_str!("data/clang_c99/structs_refused.c");
 
@@ -124,7 +126,9 @@ fn check_both(name: &str, mem: &[u32], rets: &[u32], stored: &[u32]) {
 
 #[test]
 fn clang_c99_struct_kernels_lift_and_match_compiled_c() {
+    let inputs = parse_inputs(STRUCTS_INPUTS, STRUCTS_SUITE.width).expect("authoritative inputs");
     let golden = parse_golden(STRUCTS_GOLDEN);
+    assert_inputs_match_golden(&inputs, &golden);
     assert_eq!(golden.len(), SPECS.len() * 16);
     let mut checked = 0usize;
     for (name, scalar_arity, mem_words, stored_words) in SPECS {
@@ -176,34 +180,11 @@ fn clang_c99_struct_refusals_fail_closed_by_name() {
     check_refusals(STRUCTS_REFUSED_IR);
 }
 
-fn native_harness(s: &Scratch) -> PathBuf {
-    s.file("structs.c", STRUCT_KERNELS);
-    let harness = r#"#include <stdio.h>
-#include <string.h>
-#include "structs.c"
-int main(void) {
-  char f[64]; unsigned long a[16];
-  while (scanf("%63s %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx",
-               f,&a[0],&a[1],&a[2],&a[3],&a[4],&a[5],&a[6],&a[7],
-               &a[8],&a[9],&a[10],&a[11],&a[12],&a[13],&a[14],&a[15]) == 17) {
-    if (!strcmp(f,"pid_step_q15")) { pid_state_t st={(int32_t)a[2],(int32_t)a[3],(int32_t)a[4],(int32_t)a[5],(int32_t)a[6],(int32_t)a[7],(int32_t)a[8]}; int32_t r=pid_step_q15(&st,(int32_t)a[0],(int32_t)a[1]); printf("%08lx\t%08lx,%08lx\n",(unsigned long)(uint32_t)r,(unsigned long)(uint32_t)st.integral,(unsigned long)(uint32_t)st.prev_err); }
-    else if (!strcmp(f,"chacha_qr_struct")) { qr_state_t st={{(uint32_t)a[0],(uint32_t)a[1],(uint32_t)a[2],(uint32_t)a[3]}}; chacha_qr_struct(&st); printf("-\t%08lx,%08lx,%08lx,%08lx\n",(unsigned long)st.s[0],(unsigned long)st.s[1],(unsigned long)st.s[2],(unsigned long)st.s[3]); }
-    else if (!strcmp(f,"crc32_ctx_buf4")) { crc_ctx_t ctx={(uint32_t)a[0],(uint32_t)a[1]}; uint8_t b[4]={(uint8_t)a[2],(uint8_t)a[3],(uint8_t)a[4],(uint8_t)a[5]}; uint32_t r=crc32_ctx_buf4(&ctx,b); printf("%08lx\t%08lx,%08lx\n",(unsigned long)r,(unsigned long)ctx.crc,(unsigned long)ctx.count); }
-    else if (!strcmp(f,"fir4_ctx_q15")) { fir4_cfg_t cfg={{(int16_t)a[0],(int16_t)a[1],(int16_t)a[2],(int16_t)a[3]},(int32_t)a[4],(uint32_t)a[6]}; int16_t x[4]={(int16_t)a[8],(int16_t)a[9],(int16_t)a[10],(int16_t)a[11]}; printf("%08lx\t-\n",(unsigned long)(uint32_t)fir4_ctx_q15(&cfg,x)); }
-    else if (!strcmp(f,"vec2_mix")) { vec2_t v={(int32_t)a[2],(uint32_t)a[4],(int16_t)a[6],(uint16_t)a[7]}; vec2_mix(&v,(uint32_t)a[0],(uint32_t)a[1]); printf("-\t%08lx,%08lx,%04lx,%04lx\n",(unsigned long)(uint32_t)v.x,(unsigned long)v.y,(unsigned long)(uint16_t)v.tag,(unsigned long)v.flags); }
-    else if (!strcmp(f,"nested_pair_xor")) { outer_t o={{{{(uint32_t)a[0],(uint32_t)a[1]},(uint32_t)a[2]},{{(uint32_t)a[3],(uint32_t)a[4]},(uint32_t)a[5]},{{(uint32_t)a[6],(uint32_t)a[7]},(uint32_t)a[8]},{{(uint32_t)a[9],(uint32_t)a[10]},(uint32_t)a[11]}},(uint32_t)a[12]}; nested_pair_xor(&o); printf("-\t%08lx,%08lx,%08lx,%08lx,%08lx,%08lx,%08lx,%08lx,%08lx\n",(unsigned long)o.lanes[0].p.a,(unsigned long)o.lanes[0].tag,(unsigned long)o.lanes[1].p.a,(unsigned long)o.lanes[1].tag,(unsigned long)o.lanes[2].p.a,(unsigned long)o.lanes[2].tag,(unsigned long)o.lanes[3].p.a,(unsigned long)o.lanes[3].tag,(unsigned long)o.salt); }
-  }
-  return 0;
-}
-"#;
-    let src = s.file("harness.c", harness);
-    compile_native(s, &src)
-}
-
 /// Live end-to-end verification using the host's `clang` (`clang_bin`):
-/// recompiles RV32IM struct IR and native C99 reference binary, checks exact
-/// parity against both committed `.ll` fixtures and the golden table, lifts
-/// every kernel forward and backward, and checks every refusal case live.
+/// recompiles RV32IM struct IR and native C99 reference binary using the
+/// single-source harness and authoritative inputs, checks exact parity against
+/// both committed `.ll` fixtures and the golden table, lifts every kernel
+/// forward and backward, and checks every refusal case live.
 #[test]
 #[ignore = "needs clang (host C99 RV32IM parity)"]
 fn live_clang_c99_structs_match_committed_ir_and_native_c() {
@@ -226,9 +207,13 @@ fn live_clang_c99_structs_match_committed_ir_and_native_c() {
         normalize_ir(STRUCTS_REFUSED_IR),
         "structs_refused_rv32im.ll drifted"
     );
-    let exe = native_harness(&s);
+    s.file(STRUCTS_SUITE.src, STRUCT_KERNELS);
+    let harness_src = s.file("harness.c", STRUCTS_SUITE.harness);
+    let exe = compile_native(&s, &harness_src);
+    let inputs = parse_inputs(STRUCTS_INPUTS, STRUCTS_SUITE.width).expect("authoritative inputs");
     let golden = parse_golden(STRUCTS_GOLDEN);
-    let got = run_reference(&exe, &golden, 16);
+    assert_inputs_match_golden(&inputs, &golden);
+    let got = run_reference(&exe, &inputs, STRUCTS_SUITE.width);
     assert_eq!(got.len(), golden.len());
     for (name, scalar_arity, mem_words, stored_words) in SPECS {
         let l = lift_clang(&ir, name).unwrap_or_else(|e| panic!("live {name} failed: {e}"));

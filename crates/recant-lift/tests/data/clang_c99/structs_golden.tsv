@@ -1,4 +1,4 @@
-# C99 struct kernels compiled-C (-O0) golden vectors: name	args	mem	rets	stored
+# GENERATED from crates/recant-lift/tests/data/clang_c99/structs.c + crates/recant-lift/tests/data/clang_c99/structs_inputs.tsv (sha256=f8296ea8ae7ae734786d10f3de2aaa3c749953a46cb6cd1215f9d13087485e55, inputs_sha256=0f3095f3a0dcc6413d123fd52e3f8f643490e26c97965ff74e42b36ce5f92222, harness_sha256=d8b2e13b9ae77378d9a7b0b329081ce15c3a0e671f43a5fae907e0562b721bfd, body_sha256=f94b59b54b931ea6ba79d90d92f888763c6474565730161b1edc712e42cb0bab, clang=Ubuntu clang version 21.1.8 (6ubuntu1)) by crates/recant-lift (recant-clang-ir); do not edit
 pid_step_q15	00000000,00000000	00000000,00000000,00000000,00000000,00000000,fffffc18,000003e8	00000000	00000000,00000000
 pid_step_q15	000003e8,00000000	00004000,00001000,00000800,00000000,00000000,ffffec78,00001388	000002af	000003e8,000003e8
 pid_step_q15	00003e80,ffffc180	00007fff,00004000,00002000,00000fa0,fffffc18,fffff448,00000bb8	00000bb8	00000bb8,00007d00

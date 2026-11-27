@@ -1,13 +1,13 @@
-//! Shared memory/golden-table helpers for C99 array & struct pointer tests
-//! (`tests/clang_c99_arrays.rs` and `tests/clang_c99_structs.rs`).
+//! Shared memory/golden-table helpers for C99 array, struct, and table pointer
+//! tests (`tests/clang_c99_{arrays,structs,tables}.rs`).
 
-use super::clang_golden::{GoldenRow, parse_words, wrapped_start_and_expect};
+use super::clang_golden::{GoldenRow, wrapped_start_and_expect};
 use recant_lift::Lifted;
+use recant_lift::clang_golden::{InputRow, exec_harness, parse_hex_words};
 use recant_lift::wrap::FUEL;
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// Run lifted pointer/memory kernel `l` forward and backward in
 /// `recant_mir::interp`, verifying scalar outputs, updated memory words, and
@@ -28,36 +28,29 @@ pub fn check_mem(l: &Lifted, name: &str, args: &[u32], mem: &[u32], rets: &[u32]
     assert_eq!(back, start, "{name}: backward restores input + memory");
 }
 
-/// Run the compiled C99 native reference binary on every row of `rows`, padding
-/// each flattened `(args ++ mem)` line to `width` hex words.
-pub fn run_reference(exe: &Path, rows: &[GoldenRow], width: usize) -> Vec<(Vec<u32>, Vec<u32>)> {
-    let mut child = Command::new(exe)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("reference exe");
-    let mut input = String::new();
-    for (name, args, mem, ..) in rows {
-        let mut flat = Vec::with_capacity(width);
-        flat.extend_from_slice(args);
-        flat.extend_from_slice(mem);
-        flat.resize(width, 0);
-        input.push_str(name);
-        for v in flat {
-            input.push_str(&format!(" {v:x}"));
-        }
-        input.push('\n');
+/// Assert authoritative `*_inputs.tsv` rows match the input columns of `*_golden.tsv`.
+pub fn assert_inputs_match_golden(inputs: &[InputRow], golden: &[GoldenRow]) {
+    assert_eq!(golden.len(), inputs.len(), "golden/inputs row count");
+    for (idx, (inp, row)) in inputs.iter().zip(golden).enumerate() {
+        assert_eq!(
+            (&row.0, &row.1, &row.2),
+            (&inp.name, &inp.args, &inp.mem),
+            "golden row {idx} inputs drifted from authoritative *_inputs.tsv"
+        );
     }
-    std::io::Write::write_all(child.stdin.as_mut().expect("stdin"), input.as_bytes())
-        .expect("write stdin");
-    let out = child.wait_with_output().expect("wait");
-    assert!(out.status.success(), "reference failed");
-    String::from_utf8(out.stdout)
-        .expect("utf-8")
-        .lines()
-        .map(|l| {
-            let (r, s) = l.split_once('\t').expect("tab");
-            (parse_words(r), parse_words(s))
+}
+
+/// Run the compiled C99 native reference binary on every authoritative `InputRow`
+/// via the single-source [`exec_harness`] runner.
+pub fn run_reference(exe: &Path, rows: &[InputRow], width: usize) -> Vec<(Vec<u32>, Vec<u32>)> {
+    exec_harness(exe, rows, width)
+        .expect("reference exe")
+        .into_iter()
+        .map(|(r, s)| {
+            (
+                parse_hex_words(&r).expect("rets hex"),
+                parse_hex_words(&s).expect("stored hex"),
+            )
         })
         .collect()
 }

@@ -17,20 +17,22 @@ mod clang_mem;
 mod clang_support;
 
 use clang_golden::parse_golden;
-use clang_mem::{check_mem, run_reference};
+use clang_mem::{assert_inputs_match_golden, check_mem, run_reference};
 use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
 use recant_backend::Compiled;
 use recant_backend::exec::Outcome;
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::clang::normalize_ir;
+use recant_lift::clang_golden::parse_inputs;
+use recant_lift::clang_golden_suites::TABLES_SUITE;
 use recant_lift::wrap::{FUEL, Wrapped};
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
-use std::path::PathBuf;
 
 const TABLE_KERNELS: &str = include_str!("data/clang_c99/tables.c");
 const TABLE_REFUSED: &str = include_str!("data/clang_c99/tables_refused.c");
+const TABLES_INPUTS: &str = include_str!("data/clang_c99/tables_inputs.tsv");
 const TABLES_IR: &str = include_str!("data/clang_c99/tables_rv32im.ll");
 const TABLES_GOLDEN: &str = include_str!("data/clang_c99/tables_golden.tsv");
 const TABLES_REFUSED_IR: &str = include_str!("data/clang_c99/tables_refused_rv32im.ll");
@@ -274,7 +276,9 @@ fn clang_c99_table_and_alloca_kernels_lift_and_match_compiled_c_and_emu() {
     assert!(fn_ir(TABLES_IR, "local_zero_accum").contains("@llvm.memset.p0.i32("));
     assert!(fn_ir(TABLES_IR, "chacha_col_round_local").contains("@llvm.memcpy.p0.p0.i32("));
 
+    let inputs = parse_inputs(TABLES_INPUTS, TABLES_SUITE.width).expect("authoritative inputs");
     let golden = parse_golden(TABLES_GOLDEN);
+    assert_inputs_match_golden(&inputs, &golden);
     assert_eq!(golden.len(), SPECS.len() * 16);
     let mut checked = 0usize;
     for (name, scalar_arity, param_words, table_count, has_memory) in SPECS {
@@ -366,37 +370,11 @@ fn clang_c99_table_and_alloca_refusals_fail_closed_by_name() {
     check_refusals(TABLES_REFUSED_IR);
 }
 
-fn native_harness(s: &Scratch) -> PathBuf {
-    s.file("tables.c", TABLE_KERNELS);
-    let harness = r#"#include <stdio.h>
-#include <string.h>
-#include "tables.c"
-int main(void) {
-  char f[64]; unsigned long a[16];
-  while (scanf("%63s %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx",
-               f,&a[0],&a[1],&a[2],&a[3],&a[4],&a[5],&a[6],&a[7],
-               &a[8],&a[9],&a[10],&a[11],&a[12],&a[13],&a[14],&a[15]) == 17) {
-    if (!strcmp(f,"crc32_table_buf8")) { uint8_t b[8]; for (int i=0;i<8;i++) b[i]=(uint8_t)a[1+i]; printf("%08lx\t-\n",(unsigned long)crc32_table_buf8((uint32_t)a[0],b)); }
-    else if (!strcmp(f,"aes_subbytes16")) { uint8_t s[16]; for (int i=0;i<16;i++) s[i]=(uint8_t)a[i]; aes_subbytes16(s); printf("-\t"); for (int i=0;i<16;i++) printf("%s%08lx",i?",":"",(unsigned long)s[i]); printf("\n"); }
-    else if (!strcmp(f,"aes_subword")) { printf("%08lx\t-\n",(unsigned long)aes_subword((uint32_t)a[0])); }
-    else if (!strcmp(f,"wave_lut_q15")) { printf("%08lx\t-\n",(unsigned long)wave_lut_q15((uint32_t)a[0])); }
-    else if (!strcmp(f,"const_key_mix")) { printf("%08lx\t-\n",(unsigned long)const_key_mix((uint32_t)a[0])); }
-    else if (!strcmp(f,"chacha_col_round_local")) { uint32_t s[16]; for (int i=0;i<16;i++) s[i]=(uint32_t)a[i]; chacha_col_round_local(s); printf("-\t"); for (int i=0;i<16;i++) printf("%s%08lx",i?",":"",(unsigned long)s[i]); printf("\n"); }
-    else if (!strcmp(f,"local_fir4_scratch")) { uint32_t x[4]={a[0],a[1],a[2],a[3]}, h[4]={a[4],a[5],a[6],a[7]}; printf("%08lx\t-\n",(unsigned long)local_fir4_scratch(x,h)); }
-    else if (!strcmp(f,"local_zero_accum")) { printf("%08lx\t-\n",(unsigned long)local_zero_accum((uint32_t)a[0],(uint32_t)a[1])); }
-  }
-  return 0;
-}
-"#;
-    let src = s.file("harness.c", harness);
-    compile_native(s, &src)
-}
-
 /// Live end-to-end verification using the host's `clang` (`clang_bin`):
-/// recompiles RV32IM table/alloca IR and native C99 reference binary, checks
-/// exact parity against committed `.ll` fixtures and golden table, lifts every
-/// kernel on R-MIR and `recant-emu` forward and backward, and checks all
-/// refusal cases live.
+/// recompiles RV32IM table/alloca IR and native C99 reference binary using the
+/// single-source harness and authoritative inputs, checks exact parity against
+/// committed `.ll` fixtures and golden table, lifts every kernel on R-MIR and
+/// `recant-emu` forward and backward, and checks all refusal cases live.
 #[test]
 #[ignore = "needs clang (host C99 RV32IM parity)"]
 fn live_clang_c99_tables_match_committed_ir_and_native_c() {
@@ -413,9 +391,13 @@ fn live_clang_c99_tables_match_committed_ir_and_native_c() {
         normalize_ir(TABLES_REFUSED_IR),
         "tables_refused_rv32im.ll drifted"
     );
-    let exe = native_harness(&s);
+    s.file(TABLES_SUITE.src, TABLE_KERNELS);
+    let harness_src = s.file("harness.c", TABLES_SUITE.harness);
+    let exe = compile_native(&s, &harness_src);
+    let inputs = parse_inputs(TABLES_INPUTS, TABLES_SUITE.width).expect("authoritative inputs");
     let golden = parse_golden(TABLES_GOLDEN);
-    let got = run_reference(&exe, &golden, 16);
+    assert_inputs_match_golden(&inputs, &golden);
+    let got = run_reference(&exe, &inputs, TABLES_SUITE.width);
     assert_eq!(got.len(), golden.len());
     for (name, scalar_arity, param_words, table_count, has_memory) in SPECS {
         let l = lift_clang(&ir, name).unwrap_or_else(|e| panic!("live {name} failed: {e}"));

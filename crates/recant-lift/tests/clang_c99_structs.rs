@@ -8,13 +8,16 @@
 //! fixtures under `tests/data/clang_c99/`. Live `clang` verification stays
 //! inside `#[ignore = "needs clang (host C99 RV32IM parity)"]`.
 
+#[path = "support/clang_c99_golden.rs"]
+mod clang_golden;
 #[path = "support/clang_c99_mem.rs"]
 mod clang_mem;
 #[path = "support/clang_c99.rs"]
 mod clang_support;
 
-use clang_mem::{check_mem, parse_golden, run_reference};
-use clang_support::{Scratch, compile_native, refused, rv32im_ir};
+use clang_golden::parse_golden;
+use clang_mem::{check_mem, run_reference};
+use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
 use recant_lift::clang::normalize_ir;
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
 use std::path::PathBuf;
@@ -132,6 +135,11 @@ fn clang_c99_struct_kernels_lift_and_match_compiled_c() {
         assert_eq!(rows.len(), 16, "{name}: 16 golden vectors");
         for (_, args, mem, rets, stored) in rows {
             assert_eq!(args.len(), scalar_arity, "{name}: golden scalar arity");
+            let w = l.memory.as_ref().expect("wrapped");
+            for word in &w.memory.words {
+                let v = mem[w.memory.address(word) as usize];
+                assert_eq!(v, mask(v, word.width), "{name}: golden mem width");
+            }
             check_mem(&l, name, args, mem, rets, stored);
             checked += 1;
         }

@@ -240,11 +240,9 @@ pub fn map_mem_on(
     }
     let total = shape(c, msize, recv, lanes, MAX_LANES / sites)?;
     if total > MAX_OPS {
-        return Err(MapError::Registers {
-            vars: total.div_ceil(sites),
-            consts: 0,
-            temps: 0,
-        });
+        return Err(MapError::Shape(format!(
+            "store + memory exceeds {MAX_OPS} cells ({total})"
+        )));
     }
     match sites {
         1 => single(c, msize, recv, lanes),

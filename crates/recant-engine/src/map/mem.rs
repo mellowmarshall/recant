@@ -14,8 +14,11 @@
 //!   statically.
 //! - **Bounded runtime index**: when `addr` is runtime-valued, proves
 //!   `[lo, hi]` with `hi < msize` via [`expr_range`] (failing closed with
-//!   [`MapError::Assert`] otherwise) and, for `msize <= MAX_DYN_MEM`, lowers
-//!   via a guarded `CSWAP`/`XOR` mux over `k in lo..=hi`.
+//!   [`MapError::Assert`] before the `MAX_DYN_MEM` cap check, so an unproved
+//!   index always returns `Assert` even when `msize > MAX_DYN_MEM`) and, for
+//!   `msize <= MAX_DYN_MEM`, lowers via a guarded `CSWAP`/`XOR` mux over
+//!   `k in lo..=hi` (failing closed with [`Unsupported::Memory`] when a proved
+//!   in-bounds runtime index targets `msize > MAX_DYN_MEM`).
 
 use super::clean::Step;
 use super::error::{MapError, Unsupported};
@@ -390,7 +393,9 @@ pub(super) fn unroll_loop(
         }
     }
     for &(v, end) in &plan.post {
-        debug_assert_eq!(ctx.state.known[v], Some(end));
+        if ctx.state.known[v] != Some(end) {
+            return Err(control(p));
+        }
     }
     define(lp.after, &mut ctx.vals);
     Ok(())

@@ -477,8 +477,27 @@ fn memory_refusals_and_msize_zero_identity_fail_closed() {
     ));
     assert!(matches!(
         map_mem(&c_s, 10_000, &[0], &[vec![vec![0]]]),
-        Err(MapError::Registers { .. })
+        Err(MapError::Shape(_))
     ));
+    // N4: native .rc runtime-index `<` bounds assertion proved via `state.rs` `Lt` range check.
+    let lt_rc = parse_rc(
+        "x idx\nprocedure main\n  if 1 then skip else skip fi (idx & 3) < 4;\n  x ^= m[idx & 3]",
+    );
+    let c_lt = wf::check(&lt_rc).expect("wf");
+    let lt_lanes = [
+        vec![vec![0, 0, 11, 22, 33, 44], vec![5, 3, 11, 22, 33, 44]],
+        vec![vec![9, 1, 55, 66, 77, 88], vec![2, 6, 55, 66, 77, 88]],
+    ];
+    let lt_m = map_mem(&c_lt, 4, &[0, 1, 2, 3, 4, 5], &lt_lanes).expect("maps lt");
+    verify_mem(
+        "lt_bounds_rc",
+        &c_lt,
+        4,
+        &[0, 1, 2, 3, 4, 5],
+        &lt_lanes,
+        &|_| None,
+        lt_m,
+    );
     assert_eq!(
         err_mem(
             "c\nprocedure main\n  if c then c <=> m[0] else skip fi c",

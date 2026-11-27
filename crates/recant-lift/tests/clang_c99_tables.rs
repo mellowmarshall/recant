@@ -9,12 +9,15 @@
 //! forward and backward bit-exact. Live `clang` verification stays inside
 //! `#[ignore = "needs clang (host C99 RV32IM parity)"]`.
 
+#[path = "support/clang_c99_golden.rs"]
+mod clang_golden;
 #[path = "support/clang_c99_mem.rs"]
 mod clang_mem;
 #[path = "support/clang_c99.rs"]
 mod clang_support;
 
-use clang_mem::{check_mem, parse_golden, run_reference};
+use clang_golden::parse_golden;
+use clang_mem::{check_mem, run_reference};
 use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
 use recant_backend::Compiled;
 use recant_backend::exec::Outcome;

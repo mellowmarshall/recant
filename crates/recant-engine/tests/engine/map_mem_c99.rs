@@ -2,10 +2,14 @@
 //! C99 RV32IM array and struct kernels from `crates/recant-lift/tests/data/clang_c99/`
 //! against both `recant_mir::interp` and compiled-C `-O0` golden vectors.
 
+#[path = "../../../recant-lift/tests/support/clang_c99_golden.rs"]
+mod clang_golden;
+
 use crate::map::QR;
 use crate::map_mem::verify_mem;
+use clang_golden::{GoldenRow, parse_golden, wrapped_start_and_expect};
 use recant_engine::map::{Mapped, map_mem, map_mem_on};
-use recant_lift::{Contract, Lifted, lift_clang};
+use recant_lift::lift_clang;
 use recant_mir::wf;
 use recant_workloads::chacha20;
 
@@ -17,73 +21,9 @@ const STRUCTS_IR: &str =
 const STRUCTS_GOLDEN: &str =
     include_str!("../../../recant-lift/tests/data/clang_c99/structs_golden.tsv");
 
-type GoldenRow = (String, Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>);
-
 /// Authoritative measurement pin for one lifted C99 memory kernel:
 /// `(name, vars, msize, K, sent_count, slots, cycles, link_words)`.
 type C99Pin = (&'static str, usize, usize, usize, usize, usize, u64, u64);
-
-fn parse_words(s: &str) -> Vec<u32> {
-    if s == "-" {
-        Vec::new()
-    } else {
-        s.split(',')
-            .map(|w| u32::from_str_radix(w, 16).expect("hex"))
-            .collect()
-    }
-}
-
-fn parse_golden(tsv: &str) -> Vec<GoldenRow> {
-    tsv.lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        .map(|line| {
-            let mut p = line.split('\t');
-            (
-                p.next().expect("name").to_string(),
-                parse_words(p.next().expect("args")),
-                parse_words(p.next().expect("mem")),
-                parse_words(p.next().expect("rets")),
-                parse_words(p.next().expect("stored")),
-            )
-        })
-        .collect()
-}
-
-fn mask(v: u32, w: u32) -> u32 {
-    if w >= 32 { v } else { v & ((1u32 << w) - 1) }
-}
-
-fn wrapped_expect(l: &Lifted, args: &[u32], mem: &[u32], rets: &[u32], stored: &[u32]) -> Vec<u32> {
-    let w = l.memory.as_ref().expect("wrapped");
-    let vars = w.module.vars.len();
-    let mut start = w.store(l, args);
-    start.extend_from_slice(mem);
-    let mut expect = match l.contract {
-        Contract::Copy => {
-            let mut e = start;
-            for (word, x) in w.memory.words.iter().zip(&w.inputs) {
-                e[*x] = mem[w.memory.address(word) as usize];
-            }
-            e
-        }
-        Contract::Consume => {
-            let mut e = vec![0; vars];
-            e.extend_from_slice(mem);
-            e
-        }
-    };
-    let mut k = 0;
-    for word in &w.memory.words {
-        if word.stored {
-            expect[vars + w.memory.address(word) as usize] = stored[k];
-            k += 1;
-        }
-    }
-    for (j, r) in rets.iter().enumerate() {
-        expect[l.outputs[j]] = mask(*r, l.out_widths[j]);
-    }
-    expect
-}
 
 fn check_c99_kernel(ir: &str, tsv: &str, pin: C99Pin, sites: Option<usize>) -> Mapped {
     let (name, want_vars, want_msize, want_k, want_sent, want_slots, want_cyc, want_links) = pin;
@@ -112,9 +52,7 @@ fn check_c99_kernel(ir: &str, tsv: &str, pin: C99Pin, sites: Option<usize>) -> M
     let expected: Vec<(Vec<u32>, Vec<u32>)> = rows
         .iter()
         .map(|(_, args, mem, rets, stored)| {
-            let mut s = w.store(&l, args);
-            s.extend_from_slice(mem);
-            (s, wrapped_expect(&l, args, mem, rets, stored))
+            wrapped_start_and_expect(&l, name, args, mem, rets, stored)
         })
         .collect();
     let golden = |start: &[u32]| {

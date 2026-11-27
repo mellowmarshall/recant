@@ -1,4 +1,4 @@
-; GENERATED from crates/recant-lift/tests/data/clang_c99/refused.c (sha256=a5f0c70efc260129d58fa970dc5bb96f9b1bc26fa6d2608f3e4ff057a7190a82, flags=--target=x86_64-unknown-linux-gnu) by crates/recant-lift (recant-clang-ir); do not edit
+; GENERATED from crates/recant-lift/tests/data/clang_c99/refused.c (sha256=a5f0c70efc260129d58fa970dc5bb96f9b1bc26fa6d2608f3e4ff057a7190a82, body_sha256=3e783d9bc4b096ed0d3ed7674f33ab1ae2df150a3ac9ae1fd191ff839fa39b51, flags=--target=x86_64-unknown-linux-gnu) by crates/recant-lift (recant-clang-ir); do not edit
 ; ModuleID = 'refused.c'
 source_filename = "refused.c"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"

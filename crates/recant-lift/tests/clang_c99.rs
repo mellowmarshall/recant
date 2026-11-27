@@ -12,7 +12,8 @@
 #[path = "support/clang_c99.rs"]
 mod clang_support;
 
-use clang_support::{Scratch, clang_ir, compile_native, mask, normalize_ir, refused, rv32im_ir};
+use clang_support::{Scratch, clang_ir, compile_native, mask, refused, rv32im_ir};
+use recant_lift::clang::normalize_ir;
 use recant_lift::wrap::FUEL;
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
 use recant_mir::interp::run;

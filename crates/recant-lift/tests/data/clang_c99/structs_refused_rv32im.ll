@@ -1,4 +1,4 @@
-; GENERATED from crates/recant-lift/tests/data/clang_c99/structs_refused.c (sha256=4865be503e90592e8780af4f9a06b53274e6f6fc60a765ea2349d7f10c47f267, flags=--target=riscv32 -march=rv32im) by crates/recant-lift (recant-clang-ir); do not edit
+; GENERATED from crates/recant-lift/tests/data/clang_c99/structs_refused.c (sha256=4865be503e90592e8780af4f9a06b53274e6f6fc60a765ea2349d7f10c47f267, body_sha256=c72916a33b9a7494581ad3346091dc7ec92eae4a64e23c2aa7c42cff6dbd04f5, flags=--target=riscv32 -march=rv32im) by crates/recant-lift (recant-clang-ir); do not edit
 ; ModuleID = 'structs_refused.c'
 source_filename = "structs_refused.c"
 target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"

@@ -1,4 +1,4 @@
-; GENERATED from crates/recant-lift/tests/data/clang_c99/kernels.c (sha256=610bfefaaa159d11e425be6ec1b81ab6d354c7a6d72c1ee9fd20312bae3290f9, flags=--target=riscv32 -march=rv32im) by crates/recant-lift (recant-clang-ir); do not edit
+; GENERATED from crates/recant-lift/tests/data/clang_c99/kernels.c (sha256=610bfefaaa159d11e425be6ec1b81ab6d354c7a6d72c1ee9fd20312bae3290f9, body_sha256=24aa807d97d9faaf35d4026f3231356147fe35c972ed70d62bd917f26a10a9a4, flags=--target=riscv32 -march=rv32im) by crates/recant-lift (recant-clang-ir); do not edit
 ; ModuleID = 'kernels.c'
 source_filename = "kernels.c"
 target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"

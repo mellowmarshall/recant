@@ -42,6 +42,18 @@ PRIORITY: dict[str, int] = {
 # Verified against `cargo metadata` + `mod` reachability in tiers.rs.
 TESTED_BINS: tuple[str, ...] = ("workloads",)
 
+# Workspace-wide Tier 1 invariant test filters in `recant-cli --test cli`
+# that scan sources across all crates and must run even when a scoped
+# `--packages` selection omits `recant-cli` (PLAYBOOK §15, #902).
+# Note: libtest matches substrings, so `budgets::` also includes `energy_budgets::`.
+CLI_INVARIANT_FILTERS: tuple[str, ...] = (
+    "tiers::",
+    "budgets::",
+    "cert_trust::",
+    "fleet_reads::",
+    "ship_select::",
+)
+
 _PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
 
 
@@ -133,7 +145,7 @@ def discover_binaries(packages: list[str] | None = None) -> list[dict[str, objec
     cmd.extend(["--locked", "--no-run", "--message-format=json"])
     binaries = _compile_test_artifacts(cmd)
     # Pre-build `recant-cli --test cli` during Stage 1 when a scoped run omits
-    # `recant-cli`, so Tier 1 runs `tiers:: budgets::` directly from the
+    # `recant-cli`, so Tier 1 runs `CLI_INVARIANT_FILTERS` directly from the
     # manifest without compiling inside Tier 1's 300 s hang guard.
     if packages and "recant-cli" not in packages:
         inv_cmd = [
@@ -220,12 +232,22 @@ def run_doctests(packages: list[str] | None = None) -> tuple[str, int, str, str]
 
 
 def run_cli_invariants() -> tuple[str, int, str, str]:
-    """Run workspace-wide tier and budget invariants when a scoped run omits recant-cli."""
+    """Run workspace-wide tier, budget, and trust invariants when a scoped run omits recant-cli."""
     sys.stderr.write("par-test: start recant-cli::invariants\n")
     sys.stderr.flush()
     t0 = time.monotonic()
     proc = subprocess.run(
-        ["cargo", "test", "--locked", "-p", "recant-cli", "--test", "cli", "--", "tiers::", "budgets::"],
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "recant-cli",
+            "--test",
+            "cli",
+            "--",
+            *CLI_INVARIANT_FILTERS,
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -383,7 +405,7 @@ def main(argv: list[str]) -> int:
                             "recant-cli::invariants",
                             str(invariants_entry["exe"]),
                             Path(str(invariants_entry["cwd"])),
-                            ["tiers::", "budgets::"],
+                            list(CLI_INVARIANT_FILTERS),
                         )
                     )
                 else:

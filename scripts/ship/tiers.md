@@ -9,12 +9,13 @@ selected test binaries first when any test tier is selected so a tier's time
 is its tests, and runs each selected suite in parallel through
 `runlog --ci-suite <name>` alongside `playbook check --ship` (`ci.always`,
 started concurrently with the test tiers) with fail-fast cancellation across
-sibling suites on the first failure or timeout. When `ci_select.py` returns a
-scoped package list that omits `recant-cli`, Stage 1 still pre-builds
-`recant-cli --test cli` and Tier 1 runs `tiers:: budgets::` from the manifest
-so tier and budget invariants hold on every run without compiling inside Tier 1.
-§15 names its tiers by kind of check; recant treats the compile as setup, not
-as a tier (#171).
+sibling suites on the first failure or timeout. When `ci_select.py` returns
+a scoped package list that omits `recant-cli`, Stage 1 still pre-builds
+`recant-cli --test cli` and Tier 1 runs the workspace-wide invariants
+(`tiers::`, `budgets::`, `cert_trust::`, `fleet_reads::`, `ship_select::`)
+from the manifest so tier, budget, and certificate-trust invariants hold on
+every run without compiling inside Tier 1. §15 names its tiers by kind of
+check; recant treats the compile as setup, not as a tier (#171).
 
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|

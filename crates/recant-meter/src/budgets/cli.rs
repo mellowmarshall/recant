@@ -10,8 +10,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             // 35_000 before #877 added 3 Stdlib v0 scoped examples (37_883 spent × 1.25)
             (Parse, 47_354),
-            // 6_475 before Wave 3 added 2 named-array scoped examples (9_929 spent × 1.25)
-            (Compile, 12_412),
+            // 12_412 before #884 added Q15 saturation & integrator clamping to pid_struct.rc (13_733 spent × 1.25)
+            (Compile, 17_167),
             (Core, 3_500_000),
         ],
     ),

@@ -70,6 +70,19 @@ impl Locals {
     fn resolve_field(&mut self, base: Name, field: Name) -> (Name, Option<VarKind>) {
         let full = base.span.to(field.span);
         let key = format!("{}.{}", base.text, field.text);
+        let invalid = Name {
+            text: key.clone(),
+            span: full,
+        };
+        if self.open.iter().any(|o| o.source == base.text) {
+            self.suppressed.insert(key);
+            self.refuse(
+                Code::StructKind,
+                base.span,
+                format!("`{}` is a scalar variable, not a struct", base.text),
+            );
+            return (invalid, None);
+        }
         if let Some(ty) = self.struct_params.get(&base.text).cloned() {
             if self
                 .structs
@@ -77,38 +90,38 @@ impl Locals {
                 .get(&ty)
                 .is_some_and(|d| d.fields.contains(&field.text))
             {
-                return (
-                    Name {
-                        text: key,
-                        span: full,
-                    },
-                    Some(VarKind::ParamField),
-                );
+                return (invalid, Some(VarKind::ParamField));
             }
-            self.suppressed.insert(key.clone());
+            self.suppressed.insert(key);
             self.refuse(
                 Code::UnknownField,
                 field.span,
                 format!("struct `{ty}` has no field `{}`", field.text),
             );
-            return (
-                Name {
-                    text: key,
-                    span: full,
-                },
-                None,
-            );
+            return (invalid, None);
         }
-        if self.bad_struct_params.contains(&base.text) || self.structs.bad_vars.contains(&base.text)
-        {
-            self.suppressed.insert(key.clone());
-            return (
-                Name {
-                    text: key,
-                    span: full,
-                },
-                None,
+        if self.bad_struct_params.contains(&base.text) {
+            self.suppressed.insert(key);
+            return (invalid, None);
+        }
+        if let Some(what) = if self.scalar_params.contains(&base.text) {
+            Some("a scalar variable")
+        } else if self.array_params.contains_key(&base.text) {
+            Some("an array")
+        } else {
+            None
+        } {
+            self.suppressed.insert(key);
+            self.refuse(
+                Code::StructKind,
+                base.span,
+                format!("`{}` is {what}, not a struct", base.text),
             );
+            return (invalid, None);
+        }
+        if self.structs.bad_vars.contains(&base.text) {
+            self.suppressed.insert(key);
+            return (invalid, None);
         }
         if let Some(sv) = self.structs.vars.get(&base.text) {
             if let Some(slot) = sv.fields.get(&field.text) {
@@ -121,28 +134,18 @@ impl Locals {
                 );
             }
             let ty = sv.type_name.clone();
-            self.suppressed.insert(key.clone());
+            self.suppressed.insert(key);
             self.refuse(
                 Code::UnknownField,
                 field.span,
                 format!("struct `{ty}` has no field `{}`", field.text),
             );
-            return (
-                Name {
-                    text: key,
-                    span: full,
-                },
-                None,
-            );
+            return (invalid, None);
         }
-        self.suppressed.insert(key.clone());
-        let non_struct = if self.open.iter().any(|o| o.source == base.text)
-            || self.scalar_params.contains(&base.text)
-            || self.structs.scalar_vars.contains(&base.text)
-        {
+        self.suppressed.insert(key);
+        let non_struct = if self.structs.scalar_vars.contains(&base.text) {
             Some("a scalar variable")
-        } else if self.array_params.contains_key(&base.text) || self.arrays.contains_key(&base.text)
-        {
+        } else if self.arrays.contains_key(&base.text) {
             Some("an array")
         } else if self.structs.consts.contains_key(&base.text)
             || self.structs.bad_consts.contains(&base.text)
@@ -165,13 +168,7 @@ impl Locals {
                 format!("variable `{}` is not declared (R-BND)", base.text),
             ),
         }
-        (
-            Name {
-                text: key,
-                span: full,
-            },
-            None,
-        )
+        (invalid, None)
     }
 
     /// Read a place (`x`, `const`, or `s.f`) as an expression.

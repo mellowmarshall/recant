@@ -1,7 +1,9 @@
-// 32-bit HalfSipHash SipRound (#44 Stdlib v0) over `struct SipState { v0,
-// v1, v2, v3 }` with `const` rotation/IV/round constants, disjoint struct
-// field calls (`arx_add(s.v0, s.v1)`, etc.), and Bennett compute-copy-
-// uncompute via `call` and `uncall` of `sip_round(st)`.
+// 32-bit HalfSipHash SipRound and one-block compression (#44 Stdlib v0;
+// absorbs one 32-bit word without length padding or finalization rounds, not
+// a finalized HalfSipHash digest) over `struct SipState { v0, v1, v2, v3 }`
+// with `const` rotation/IV/round constants, disjoint struct field calls
+// (`arx_add(s.v0, s.v1)`, etc.), and Bennett compute-copy-uncompute via
+// `call` and `uncall` of `sip_round(st)`.
 //
 // Store order: st__v0, st__v1, st__v2, st__v3, k0, k1, msg, out; slots: r, r_1.
 //

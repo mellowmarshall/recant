@@ -209,8 +209,8 @@ fn malformed() -> Vec<(String, String)> {
             "struct-kind-param-mismatch",
             "scoped/pid_struct.rc",
             &[(
-                "call pid_step(g, st, setpoint, y, u, old_p);",
-                "call pid_step(st, g, setpoint, y, u, old_p);",
+                "call pid_step(g, st, setpoint, y, u, old_p, excess);",
+                "call pid_step(st, g, setpoint, y, u, old_p, excess);",
             )],
         ),
         (

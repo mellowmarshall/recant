@@ -426,6 +426,9 @@ fn pisa_steps(text: &str) -> u64 {
 /// `--opt` with the pinned Z3 proves the optimized pure kernels and the
 /// #705 memory kernels and shows their fewer PISA-T steps; with `--opt`
 /// and no Z3 every verdict is NOT certified and no optimized figure is shown.
+/// Markdown formatting of `Proof::Unproved` is unit-tested in
+/// `scorecard_opt_md::tests::only_proved_rows_show_optimized_counts`, so one
+/// no-Z3 end-to-end JSON subprocess suffices (CI-PRUNING.md).
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): recant-scorecard --opt proves pure and memory kernels, and shows no optimized figure without Z3"]
 fn with_the_solver_scorecard_opt_shows_only_proved_figures() {
@@ -433,19 +436,12 @@ fn with_the_solver_scorecard_opt_shows_only_proved_figures() {
     let ir_path = shared_ir("scorecard-opt-tier3");
     let ir = ir_path.to_str().expect("UTF-8 IR path");
     let empty = no_tools();
-    let (json, bare_json, bare_md) = std::thread::scope(|s| {
+    let (json, bare_json) = std::thread::scope(|s| {
         let bj = s.spawn(recant_meter::carry(|| {
             scorecard_with_tools(&repo, &["--opt", "--json", "--ir", ir], Some(&empty))
         }));
-        let bm = s.spawn(recant_meter::carry(|| {
-            scorecard_with_tools(&repo, &["--opt", "--ir", ir], Some(&empty))
-        }));
         let json = scorecard_with_tools(&repo, &["--opt", "--json", "--ir", ir], None);
-        (
-            json,
-            bj.join().expect("no-Z3 json run"),
-            bm.join().expect("no-Z3 md run"),
-        )
+        (json, bj.join().expect("no-Z3 json run"))
     });
 
     assert!(json.contains("\"opt\":true"), "{json}");
@@ -527,13 +523,4 @@ fn with_the_solver_scorecard_opt_shows_only_proved_figures() {
     assert!(bare_json.contains("\"proof\":\"unproved\""), "{bare_json}");
     assert!(!bare_json.contains("\"proof\":\"proved\""), "{bare_json}");
     assert!(!bare_json.contains("\"certified\":{"), "{bare_json}");
-    assert!(bare_md.contains("**Proved**: 0 of "), "{bare_md}");
-    assert!(
-        bare_md.contains("NOT certified (no Z3): omitted"),
-        "{bare_md}"
-    );
-    assert!(
-        bare_md.contains("| crc32 | `crc32::update_byte` | scalar | NOT certified (no Z3): omitted | — | 46 → — | 358 → — | — | — |"),
-        "{bare_md}"
-    );
 }

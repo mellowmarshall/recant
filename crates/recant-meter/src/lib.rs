@@ -28,6 +28,8 @@
 //! the others count bytes or instructions read/written. Repeated work is caught in every
 //! unit; slower execution on the same input is caught only by the step units.
 
+pub mod par;
+
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};

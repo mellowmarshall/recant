@@ -20,8 +20,7 @@ use recant_lift::divide::divide;
 use recant_lift::embed::invert;
 use recant_lift::llvm::Div;
 use recant_lift::ops::{self, Arg};
-use recant_syntax::ast::{Expr, ExprKind, StmtKind, UpdateOp};
-use std::collections::HashMap;
+use recant_syntax::ast::{Expr, StmtKind, UpdateOp};
 
 /// Every width checked.
 const WIDTHS: [u32; 14] = [1, 2, 3, 5, 7, 8, 9, 12, 15, 16, 17, 24, 31, 32];
@@ -42,22 +41,25 @@ impl Words {
     }
 }
 
-/// `e` with each variable replaced by its word in `env`, evaluated.
-fn eval(e: &Expr, env: &HashMap<String, u32>) -> u32 {
-    fn subst(e: &Expr, env: &HashMap<String, u32>) -> Expr {
-        let mut out = e.clone();
-        match &mut out.kind {
-            ExprKind::Var(n) => return ops::lit(env[&n.text]),
-            ExprKind::Not(a) | ExprKind::Shift(_, a, _) => **a = subst(a, env),
-            ExprKind::Bin(_, a, b) => {
-                **a = subst(a, env);
-                **b = subst(b, env);
-            }
-            ExprKind::Lit(_) => {}
-        }
-        out
+/// Fixed variable slots `[a, b, r, q]` for zero-allocation evaluation.
+/// Unbound slots stay `None` so reading an unexpected variable panics.
+type Env = [Option<u32>; 4];
+
+fn slot(name: &str) -> usize {
+    match name {
+        "a" => 0,
+        "b" => 1,
+        "r" => 2,
+        "q" => 3,
+        other => panic!("unexpected division variable: {other}"),
     }
-    ops::eval(&subst(e, env)).expect("every variable has a word")
+}
+
+/// `e` with each variable resolved in `env`, evaluated via
+/// `recant_lift::ops::eval_with`.
+fn eval(e: &Expr, env: &Env) -> u32 {
+    ops::eval_with(e, &|name| env[slot(name)])
+        .unwrap_or_else(|| panic!("unbound division variable in {e:?}"))
 }
 
 /// The edges of width `w` around `c` (0, 1, the multiples of `c` and their
@@ -134,11 +136,7 @@ fn check_constant_divisions(widths: &[u32], rand_c: usize, rand_a: usize, c_step
                 let one = c.is_power_of_two() || recant_lift::rules::reciprocal(w, c).is_some();
                 assert_eq!(steps.is_empty(), one, "{d:?} by {c} at {w}: steps");
                 for &a in &xs {
-                    let mut env = HashMap::from([
-                        ("a".to_string(), a),
-                        ("r".to_string(), 0),
-                        ("q".to_string(), 0),
-                    ]);
+                    let mut env: Env = [Some(a), None, Some(0), Some(0)];
                     for s in &steps {
                         run(s, &mut env, &mut work);
                     }
@@ -196,12 +194,7 @@ fn check_restoring_divisions(widths: &[u32], rand_c: usize, rand_a: usize, c_ste
                 .map(|(_, c)| *c)
             {
                 for a in dividends(w, c, rand_a, &mut g) {
-                    let mut env = HashMap::from([
-                        ("a".to_string(), a),
-                        ("b".to_string(), c),
-                        ("r".to_string(), 0),
-                        ("q".to_string(), 0),
-                    ]);
+                    let mut env: Env = [Some(a), Some(c), Some(0), Some(0)];
                     for s in &steps {
                         run(s, &mut env, &mut work);
                     }
@@ -211,7 +204,11 @@ fn check_restoring_divisions(widths: &[u32], rand_c: usize, rand_a: usize, c_ste
                     for s in &undo {
                         run(s, &mut env, &mut work);
                     }
-                    assert_eq!((env["r"], env["q"]), (0, 0), "{a} by {c} at {w}: undone");
+                    assert_eq!(
+                        (env[2], env[3]),
+                        (Some(0), Some(0)),
+                        "{a} by {c} at {w}: undone"
+                    );
                     n += 1;
                 }
             }
@@ -235,18 +232,19 @@ fn tier2_every_restoring_division_agrees_with_the_reference_and_undoes() {
 
 /// `x op= e` on the words in `env` (R-MIR's wrapping `+=`, `-=`, `^=`),
 /// counted in `work` (one step per statement run).
-fn run(s: &recant_syntax::ast::Stmt, env: &mut HashMap<String, u32>, work: &mut u64) {
+fn run(s: &recant_syntax::ast::Stmt, env: &mut Env, work: &mut u64) {
     *work += 1;
     let StmtKind::Update { op, x, e } = &s.kind else {
         panic!("a division step is not an update");
     };
     let v = eval(e, env);
-    let old = env[&x.text];
+    let idx = slot(&x.text);
+    let old = env[idx].unwrap_or_else(|| panic!("unbound division target: {}", x.text));
     let new = match op {
         UpdateOp::Xor => old ^ v,
         UpdateOp::Add => old.wrapping_add(v),
         UpdateOp::Sub => old.wrapping_sub(v),
         UpdateOp::Rotl | UpdateOp::Rotr => panic!("a division step turns"),
     };
-    env.insert(x.text.clone(), new);
+    env[idx] = Some(new);
 }

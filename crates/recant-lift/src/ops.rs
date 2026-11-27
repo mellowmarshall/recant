@@ -502,22 +502,22 @@ pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
     }
 }
 
-/// The value of `e` when it reads no variable (the R-MIR word operators:
+/// The value of `e` with variables resolved by `var` (the R-MIR word operators:
 /// wrapping `+ - *`, `==` and unsigned `<` as 0 or 1, logical `!`).
-pub fn eval(e: &Expr) -> Option<u32> {
+pub fn eval_with(e: &Expr, var: &impl Fn(&str) -> Option<u32>) -> Option<u32> {
     Some(match &e.kind {
         ExprKind::Lit(v) => *v,
-        ExprKind::Var(_) => return None,
-        ExprKind::Not(a) => u32::from(eval(a)? == 0),
+        ExprKind::Var(n) => var(&n.text)?,
+        ExprKind::Not(a) => u32::from(eval_with(a, var)? == 0),
         ExprKind::Shift(op, a, k) => {
-            let a = eval(a)?;
+            let a = eval_with(a, var)?;
             match op {
                 ShiftOp::Left => a.checked_shl(*k).unwrap_or(0),
                 ShiftOp::Right => a.checked_shr(*k).unwrap_or(0),
             }
         }
         ExprKind::Bin(op, a, b) => {
-            let (a, b) = (eval(a)?, eval(b)?);
+            let (a, b) = (eval_with(a, var)?, eval_with(b, var)?);
             match op {
                 BinOp::Add => a.wrapping_add(b),
                 BinOp::Sub => a.wrapping_sub(b),
@@ -530,6 +530,12 @@ pub fn eval(e: &Expr) -> Option<u32> {
             }
         }
     })
+}
+
+/// The value of `e` when it reads no variable (the R-MIR word operators:
+/// wrapping `+ - *`, `==` and unsigned `<` as 0 or 1, logical `!`).
+pub fn eval(e: &Expr) -> Option<u32> {
+    eval_with(e, &|_| None)
 }
 
 /// The number of nodes of `e`.

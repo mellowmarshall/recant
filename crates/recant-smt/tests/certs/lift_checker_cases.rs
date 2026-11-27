@@ -61,27 +61,39 @@ pub(super) fn sample_real_programs() -> Vec<Real> {
 pub(super) fn check_suite_queries(all: &[&Accepted], full: bool) {
     let mut order: Vec<usize> = (0..all.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(all[i].compiled.program.machine.prog.len()));
-    let per = recant_smt::cert_par::each(&order, |&idx| {
+    // Run both determinism builds of every algorithm concurrently across the
+    // pool (longest-first) so the largest algorithm does not build twice
+    // serially on one core.
+    let jobs: Vec<(usize, u8)> = order
+        .iter()
+        .flat_map(|&idx| [(idx, 0u8), (idx, 1u8)])
+        .collect();
+    let results = recant_smt::cert_par::each(&jobs, |&(idx, pass)| {
         let x = all[idx];
         let which = if routine(x) { Which::All } else { Which::Lift };
-        let large = (which == Which::Lift).then_some(x.algo.path);
         let (a, l, g) = claims(&[x], which);
-        let free = if x.lifted.headers.is_empty() {
-            a.len() - usize::from(which == Which::All)
-        } else {
-            0
-        };
-        let structural = usize::from(x.lifted.headers.is_empty() && x.lifted.unrolled.is_empty());
-        let wholes = a.iter().filter(|c| c.whole.is_some()).count();
-        let n = a.len();
-        let first = digest(&a);
-        drop(a);
-        assert_eq!(first, digest(&claims(&[x], which).0), "{}", x.algo.path);
-        (n, l, g, wholes, free, structural, large)
+        let d = digest(&a);
+        let meta = (pass == 0).then(|| {
+            let large = (which == Which::Lift).then_some(x.algo.path);
+            let free = if x.lifted.headers.is_empty() {
+                a.len() - usize::from(which == Which::All)
+            } else {
+                0
+            };
+            let structural =
+                usize::from(x.lifted.headers.is_empty() && x.lifted.unrolled.is_empty());
+            let wholes = a.iter().filter(|c| c.whole.is_some()).count();
+            (a.len(), l, g, wholes, free, structural, large)
+        });
+        (idx, d, meta)
     });
     let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
     let (mut free_claims, mut large, mut structural) = (0, Vec::new(), 0);
-    for (pn, pl, pg, pw, pf, ps, plg) in per {
+    for [first, second] in results.as_chunks::<2>().0 {
+        let (idx, d0, meta) = first;
+        let (_, d1, _) = second;
+        assert_eq!(d0, d1, "{}", all[*idx].algo.path);
+        let (pn, pl, pg, pw, pf, ps, plg) = meta.expect("pass 0 metadata");
         n += pn;
         looped += pl;
         big += pg;

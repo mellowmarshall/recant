@@ -224,6 +224,57 @@ fn check_marker_and_body(
     Ok(())
 }
 
+fn run_fixture(
+    dir: &Path,
+    fixture: &Fixture,
+    check: bool,
+    bin: &OsStr,
+    tmp: &Path,
+) -> Result<(), (u8, String)> {
+    let src_path = dir.join(fixture.src);
+    let out_path = dir.join(fixture.out);
+    let src_bytes =
+        std::fs::read(&src_path).map_err(|e| (2u8, format!("{}: {e}", src_path.display())))?;
+    let src_sha = sha256_hex(&src_bytes);
+    if check {
+        let committed = std::fs::read_to_string(&out_path).map_err(|e| {
+            (
+                1u8,
+                format!(
+                    "{} is stale ({e}): run scripts/generate/all.sh",
+                    out_path.display()
+                ),
+            )
+        })?;
+        check_marker_and_body(&committed, fixture, &src_sha).map_err(|why| {
+            (
+                1u8,
+                format!(
+                    "{} is stale ({why}): run scripts/generate/all.sh",
+                    out_path.display()
+                ),
+            )
+        })?;
+        let compiled = compile(bin, dir, fixture, tmp).map_err(|e| (2u8, e))?;
+        let expected = marker(fixture, &src_sha, &sha256_hex(compiled.as_bytes())) + &compiled;
+        if committed != expected {
+            return Err((
+                1u8,
+                format!(
+                    "{} is stale (raw bytes drifted from {PINNED_CLANG_VERSION}): run scripts/generate/all.sh",
+                    out_path.display()
+                ),
+            ));
+        }
+    } else {
+        let compiled = compile(bin, dir, fixture, tmp).map_err(|e| (2u8, e))?;
+        let expected = marker(fixture, &src_sha, &sha256_hex(compiled.as_bytes())) + &compiled;
+        std::fs::write(&out_path, expected)
+            .map_err(|e| (2u8, format!("{}: {e}", out_path.display())))?;
+    }
+    Ok(())
+}
+
 fn run_selection(
     dir: &Path,
     fixtures: &[Fixture],
@@ -236,77 +287,49 @@ fn run_selection(
     let mut errors = Vec::new();
     let mut code = 1u8;
 
-    if !fixtures.is_empty() {
-        let tmp =
-            TempDir::new(if check { "check" } else { "write" }).map_err(|e| (2u8, vec![e]))?;
-        for fixture in fixtures {
-            let src_path = dir.join(fixture.src);
-            let out_path = dir.join(fixture.out);
-            let src_bytes = match std::fs::read(&src_path) {
-                Ok(b) => b,
-                Err(e) => {
-                    errors.push(format!("{}: {e}", src_path.display()));
-                    code = 2;
-                    continue;
-                }
-            };
-            let src_sha = sha256_hex(&src_bytes);
-            if check {
-                let committed = match std::fs::read_to_string(&out_path) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        errors.push(format!(
-                            "{} is stale ({e}): run scripts/generate/all.sh",
-                            out_path.display()
-                        ));
-                        continue;
-                    }
-                };
-                if let Err(why) = check_marker_and_body(&committed, fixture, &src_sha) {
-                    errors.push(format!(
-                        "{} is stale ({why}): run scripts/generate/all.sh",
-                        out_path.display()
-                    ));
-                    continue;
-                }
-                match compile(bin, dir, fixture, tmp.path()) {
-                    Err(e) => {
-                        errors.push(e);
-                        code = 2;
-                    }
-                    Ok(compiled) => {
-                        let expected =
-                            marker(fixture, &src_sha, &sha256_hex(compiled.as_bytes())) + &compiled;
-                        if committed != expected {
-                            errors.push(format!(
-                                "{} is stale (raw bytes drifted from {PINNED_CLANG_VERSION}): run scripts/generate/all.sh",
-                                out_path.display()
-                            ));
-                        }
-                    }
-                }
-            } else {
-                match compile(bin, dir, fixture, tmp.path()) {
-                    Err(e) => {
-                        errors.push(e);
-                        code = 2;
-                    }
-                    Ok(compiled) => {
-                        let expected =
-                            marker(fixture, &src_sha, &sha256_hex(compiled.as_bytes())) + &compiled;
-                        if let Err(e) = std::fs::write(&out_path, expected) {
-                            errors.push(format!("{}: {e}", out_path.display()));
-                            code = 2;
-                        }
-                    }
-                }
-            }
-        }
+    let fx_tmp = if fixtures.is_empty() {
+        None
+    } else {
+        Some(TempDir::new(if check { "check" } else { "write" }).map_err(|e| (2u8, vec![e]))?)
+    };
+    enum Task<'a> {
+        Suites,
+        Fixture(&'a Fixture),
     }
-
-    if let Err((g_code, g_errs)) = crate::clang_golden::run_suites(dir, suites, check, bin, host) {
-        code = code.max(g_code);
-        errors.extend(g_errs);
+    enum Out {
+        Suites(Result<(), (u8, Vec<String>)>),
+        Fixture(Result<(), (u8, String)>),
+    }
+    let mut tasks = Vec::with_capacity(fixtures.len() + 1);
+    if fx_tmp.is_some() {
+        tasks.extend(fixtures.iter().map(Task::Fixture));
+    }
+    tasks.push(Task::Suites);
+    let fx_path = fx_tmp.as_ref().map(|t| t.path());
+    let done = recant_meter::par::each(&tasks, |task| match task {
+        Task::Suites => Out::Suites(crate::clang_golden::run_suites(
+            dir, suites, check, bin, host,
+        )),
+        Task::Fixture(fixture) => Out::Fixture(run_fixture(
+            dir,
+            fixture,
+            check,
+            bin,
+            fx_path.expect("fx_tmp exists when fixtures non-empty"),
+        )),
+    });
+    for item in done {
+        match item {
+            Out::Fixture(Err((c, err))) => {
+                code = code.max(c);
+                errors.push(err);
+            }
+            Out::Suites(Err((g_code, g_errs))) => {
+                code = code.max(g_code);
+                errors.extend(g_errs);
+            }
+            Out::Fixture(Ok(())) | Out::Suites(Ok(())) => {}
+        }
     }
 
     if errors.is_empty() {

@@ -141,16 +141,27 @@ pub enum Refused {
     Costs,
 }
 
-/// The cost of candidate `c`'s module (`None` when it is not well formed),
-/// and whether the pass's own checks keep it against the module it
-/// rewrites, costed as `before`: the sampled check, then the cost rule.
+/// The cost of candidate `c`'s module (`None` when `c` fails the sampled
+/// check or is not well formed), and whether the pass's own checks keep it
+/// against the module it rewrites, costed as `before`: the sampled check,
+/// then the cost rule.
 pub fn admit(before: &Costed, c: &Candidate) -> (Option<Costed>, Result<(), Refused>) {
     if !matches!(c.old, Instr::Update { .. }) {
         return (None, Err(Refused::Differs));
     }
+    if !agrees(&c.old, &c.code, c.end) {
+        return (None, Err(Refused::Differs));
+    }
     let after = before.changed(&c.module, c.place);
-    let verdict = verdict(before, agrees(&c.old, &c.code, c.end), after.as_ref());
-    (after, verdict)
+    let outcome = if after
+        .as_ref()
+        .is_some_and(|a| a.cost.improves(&before.cost))
+    {
+        Ok(())
+    } else {
+        Err(Refused::Costs)
+    };
+    (after, outcome)
 }
 
 /// Does `code`, whose target ends with value `end`, give the same words

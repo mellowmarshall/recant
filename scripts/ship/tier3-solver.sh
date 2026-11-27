@@ -81,7 +81,7 @@ pkg_selected() {
 }
 
 run_tier3() {
-  local pkg="" args=() prev="" a
+  local pkg="" track="" args=() prev="" a t0 t1 rc=0
   for a in "$@"; do
     if [ "$prev" = "-p" ]; then
       pkg="$a"
@@ -92,11 +92,23 @@ run_tier3() {
   if [ -n "$pkg" ] && ! pkg_selected "$pkg"; then
     return 0
   fi
+  case "$pkg" in
+    recant-smt) track="certs" ;;
+    recant-cli) track="cli" ;;
+    recant-core-model) track="core-model" ;;
+    *) track="${pkg:-track}" ;;
+  esac
   args=(python3 scripts/ship/par-test.py --run-one)
   [ -n "$manifest" ] && args+=(--manifest "$manifest")
   [ -n "$test_threads" ] && args+=(--test-threads "$test_threads")
-  "${args[@]}" "$@"
+  t0=$(date +%s%3N)
+  "${args[@]}" "$@" || rc=$?
+  t1=$(date +%s%3N)
+  printf '%d\n' "$((t1 - t0))" >"$out/time-$track.ms"
+  return "$rc"
 }
+
+t_wall0=$(date +%s%3N)
 
 run_tier3 -p recant-smt --test certs -- --ignored \
   --skip ::tier2_ \
@@ -127,4 +139,15 @@ done
 pids=()
 
 flush_logs
+t_wall1=$(date +%s%3N)
+summary=""
+for track in certs cli core-model; do
+  if [ -f "$out/time-$track.ms" ]; then
+    ms=$(cat "$out/time-$track.ms")
+    secs=$(awk -v m="$ms" 'BEGIN { printf "%.1f", m / 1000.0 }')
+    summary="${summary:+$summary }${track}=${secs}s"
+  fi
+done
+wall_secs=$(awk -v m="$((t_wall1 - t_wall0))" 'BEGIN { printf "%.1f", m / 1000.0 }')
+echo "tier3-solver: tracks: ${summary:-none} (wall=${wall_secs}s)"
 exit "$status"

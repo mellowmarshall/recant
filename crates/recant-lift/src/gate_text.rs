@@ -43,8 +43,9 @@
 //! the same rules, written apart (`llvm_gate_text`).
 
 use crate::gate_words::{EXPRESSION_FLAGS, EXPRESSIONS, INSTRUCTIONS, STARTS};
-use crate::lex_line::{T, line};
+use crate::lex_line::{T, line, line_into};
 use crate::target::Target;
+use std::borrow::Cow;
 
 /// Why a module with a byte outside the alphabet is refused.
 pub(crate) const BYTE: &str = "a byte outside the module alphabet";
@@ -93,7 +94,7 @@ pub(crate) fn uncommented(l: &str) -> &str {
 
 /// The net bracket depth of `t`, or `None` when it closes one it did not
 /// open.
-fn depth(t: &[T]) -> Option<i32> {
+fn depth(t: &[T<'_>]) -> Option<i32> {
     let mut d = 0;
     for x in t {
         match x {
@@ -110,9 +111,8 @@ fn depth(t: &[T]) -> Option<i32> {
 
 /// Is the word at `i` a constant expression's opcode: a word of
 /// [`EXPRESSIONS`], its flags, then `(`?
-fn expression(t: &[T], i: usize) -> bool {
-    let is =
-        |k: usize, of: &[&str]| matches!(t.get(k), Some(T::Word(w)) if of.contains(&w.as_str()));
+fn expression(t: &[T<'_>], i: usize) -> bool {
+    let is = |k: usize, of: &[&str]| matches!(t.get(k), Some(T::Word(w)) if of.contains(w));
     let mut k = i + 1;
     while is(k, &EXPRESSION_FLAGS) {
         k += 1;
@@ -122,7 +122,7 @@ fn expression(t: &[T], i: usize) -> bool {
 
 /// Does a token at `k` or later begin another entity or instruction (an
 /// instruction start counts at depth 0 only, after `from`)?
-fn second_start(t: &[T], k: usize, from: usize) -> bool {
+fn second_start(t: &[T<'_>], k: usize, from: usize) -> bool {
     let mut d = 0;
     for (i, x) in t.iter().enumerate() {
         match x {
@@ -135,13 +135,13 @@ fn second_start(t: &[T], k: usize, from: usize) -> bool {
         }
         let next = t.get(i + 1);
         let hit = match x {
-            T::Word(w) if STARTS.contains(&w.as_str()) => true,
+            T::Word(w) if STARTS.contains(w) => true,
             T::Name(_) => next == Some(&T::Punct('=')),
             T::Word(_) | T::Num => d == 0 && next == Some(&T::Punct(':')),
             _ => false,
         };
         let opcode = match x {
-            T::Word(w) => INSTRUCTIONS.contains(&w.as_str()) && !expression(t, i),
+            T::Word(w) => INSTRUCTIONS.contains(w) && !expression(t, i),
             T::Group(g) => g.starts_with("#dbg"),
             _ => false,
         };
@@ -155,7 +155,7 @@ fn second_start(t: &[T], k: usize, from: usize) -> bool {
 /// Canonical symbol identity of an entity's sigil-prefixed token `raw` (#591):
 /// numbered `@N` stays distinct from named `@"N"`, while `@"x"` and hex-escaped
 /// `@"\78"` match `@x` as in `LLLexer::UnEscapeLexed`.
-fn canon_entity(raw: &str) -> (u8, Vec<u8>) {
+fn canon_entity(raw: &str) -> (u8, Cow<'_, [u8]>) {
     let sigil = raw.as_bytes()[0];
     let body = &raw[1..];
     if let Some(inner) = body.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
@@ -178,17 +178,17 @@ fn canon_entity(raw: &str) -> (u8, Vec<u8>) {
                 i += 1;
             }
         }
-        (sigil, out)
+        (sigil, Cow::Owned(out))
     } else if sigil == b'@' && !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit()) {
-        (b'0', body.as_bytes().to_vec())
+        (b'0', Cow::Borrowed(body.as_bytes()))
     } else {
-        (sigil, body.as_bytes().to_vec())
+        (sigil, Cow::Borrowed(body.as_bytes()))
     }
 }
 
 /// What a module-level line is: its kind and the name it defines.
-fn entity(t: &[T], l: &str) -> Option<(&'static str, Option<String>)> {
-    let word = |k: usize, w: &str| t.get(k) == Some(&T::Word(w.to_string()));
+fn entity<'a>(t: &[T<'a>], l: &'a str) -> Option<(&'static str, Option<&'a str>)> {
+    let word = |k: usize, w: &str| matches!(t.get(k), Some(T::Word(x)) if *x == w);
     let eq = |k: usize| t.get(k) == Some(&T::Punct('='));
     let string_line =
         |n: usize| t.len() == n + 2 && eq(n) && matches!(t.get(n + 1), Some(T::Str(_)));
@@ -203,41 +203,41 @@ fn entity(t: &[T], l: &str) -> Option<(&'static str, Option<String>)> {
     }
     // the first `sigil` token outside string literals, cut at its closing
     // quote or at the first character outside `[-$._A-Za-z0-9]` (` `, `(`, `=`)
-    let named = |sigil: char| {
+    let named = |sigil: u8| -> Option<&'a str> {
         let s = uncommented(l);
         let mut q = false;
-        let at = s.char_indices().find_map(|(i, c)| {
-            let hit = !q && c == sigil;
-            q ^= c == '"';
+        let at = s.bytes().enumerate().find_map(|(i, b)| {
+            let hit = !q && b == sigil;
+            q ^= b == b'"';
             hit.then_some(i)
         })?;
         let rest = &s[at..];
-        let end = if rest[1..].starts_with('"') {
+        let end = if rest.as_bytes().get(1) == Some(&b'"') {
             2 + rest[2..].find('"')? + 1
         } else {
             1 + rest[1..]
                 .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || b"-$._".contains(b))
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'$' | b'.' | b'_'))
                 .count()
         };
-        Some(rest[..end].to_string())
+        Some(&rest[..end])
     };
     match t.first()? {
-        T::Name('@') if eq(1) => Some(("global", named('@'))),
+        T::Name('@') if eq(1) => Some(("global", named(b'@'))),
         T::Name('!') if eq(1) => {
-            let n = named('!')?;
+            let n = named(b'!')?;
             (!n.starts_with("!\"")).then_some(("metadata", Some(n)))
         }
-        T::Word(w) if w == "declare" || w == "define" => {
+        T::Word(w @ ("declare" | "define")) => {
             let at = t.iter().position(|x| *x == T::Name('@'))?;
             let call = t.get(at + 1) == Some(&T::Punct('('));
-            let kind = if w == "define" { "define" } else { "declare" };
+            let kind = if *w == "define" { "define" } else { "declare" };
             let body = kind == "declare" || t.last() == Some(&T::Punct('{'));
-            (call && body).then(|| (kind, named('@')))
+            (call && body).then(|| (kind, named(b'@')))
         }
-        T::Word(w) if w == "attributes" && eq(2) => match t.get(1) {
+        T::Word("attributes") if eq(2) => match t.get(1) {
             Some(T::Group(g)) if g[1..].bytes().all(|b| b.is_ascii_digit()) => {
-                Some(("attributes", Some(g.clone())))
+                Some(("attributes", Some(*g)))
             }
             _ => None,
         },
@@ -253,7 +253,7 @@ pub(crate) fn module_def_is(l: &str, want_kind: &str, want_raw: &str) -> bool {
     else {
         return false;
     };
-    matches!(entity(&t, l), Some((k, Some(n))) if k == want_kind && canon_entity(&n) == canon_entity(want_raw))
+    matches!(entity(&t, l), Some((k, Some(n))) if k == want_kind && canon_entity(n) == canon_entity(want_raw))
 }
 
 /// LLVM IR text that has passed the module-text gate ([`gate`]): its
@@ -313,6 +313,7 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
     // 0: module level, 1: a body, 2: a `switch`'s cases
     let (mut state, mut entities, mut layouts, mut triples) = (0, false, Vec::new(), Vec::new());
     let mut names = std::collections::HashSet::new();
+    let mut t = Vec::new();
     for (k, l) in ir.split('\n').enumerate() {
         let n = k + 1;
         let kind = |why: &str| Err((n, format!("{KIND}: {why}: `{l}`")));
@@ -320,7 +321,8 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
             return kind("white space at its end");
         }
         let indented = l.starts_with(' ');
-        let t = line(uncommented(l), indented).map_err(|e| (n, format!("{LEX}: {e}: `{l}`")))?;
+        line_into(uncommented(l), indented, &mut t)
+            .map_err(|e| (n, format!("{LEX}: {e}: `{l}`")))?;
         match state {
             1 | 2 if l == "}" && state == 1 => state = 0,
             1 | 2 if l.starts_with('}') => return kind("a body's end that is not `}` alone"),
@@ -335,14 +337,13 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
                 let mut from = usize::from(
                     matches!(t.first(), Some(T::Name('%'))) && t.get(1) == Some(&T::Punct('=')),
                 ) * 2;
-                while matches!(t.get(from), Some(T::Word(w)) if ["tail", "musttail", "notail"].contains(&w.as_str()))
-                {
+                while matches!(t.get(from), Some(T::Word("tail" | "musttail" | "notail"))) {
                     from += 1;
                 }
                 if second_start(&t, 1, from + 1) {
                     return kind("a second entity or instruction on a body line");
                 }
-                let switch = state == 1 && t.get(from) == Some(&T::Word("switch".into()));
+                let switch = state == 1 && matches!(t.get(from), Some(T::Word("switch")));
                 match depth(&t) {
                     Some(0) => {}
                     Some(1) if switch && t.last() == Some(&T::Punct('[')) => state = 2,
@@ -371,12 +372,12 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
                     return kind("a target line after the module's first entity");
                 }
                 match what {
-                    "layout" => layouts.push((n, t[3].clone())),
-                    "triple" => triples.push((n, t[3].clone())),
+                    "layout" => layouts.push((n, t[3])),
+                    "triple" => triples.push((n, t[3])),
                     _ => {}
                 }
                 if let Some(d) = name
-                    && !names.insert(canon_entity(&d))
+                    && !names.insert(canon_entity(d))
                 {
                     return Err((n, format!("{TWICE}: `{d}`")));
                 }
@@ -388,17 +389,20 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
     if state != 0 {
         return Err((0, format!("{KIND}: a `define` with no closing `}}`")));
     }
-    let quoted = |s: &str| T::Str(format!("\"{s}\""));
+    let matches_quoted = |tok: T<'_>, want: &str| match tok {
+        T::Str(s) => s.strip_prefix('"').and_then(|r| r.strip_suffix('"')) == Some(want),
+        _ => false,
+    };
     let target = match layouts.as_slice() {
         [(n, s)] => Target::ALL
             .into_iter()
-            .find(|t| *s == quoted(t.layout()))
+            .find(|t| matches_quoted(*s, t.layout()))
             .ok_or_else(|| (*n, format!("{LAYOUT}: another layout string")))?,
         _ => return Err((0, format!("{LAYOUT}: {} lines", layouts.len()))),
     };
     match triples.as_slice() {
         [] => Ok(target),
-        [(_, s)] if *s == quoted(target.triple()) => Ok(target),
+        [(_, s)] if matches_quoted(*s, target.triple()) => Ok(target),
         [(n, _)] => Err((*n, format!("{TRIPLE}: not `{}`", target.triple()))),
         _ => Err((0, format!("{TRIPLE}: {} lines", triples.len()))),
     }

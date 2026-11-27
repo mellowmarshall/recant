@@ -69,10 +69,14 @@ fn main() -> ExitCode {
         eprintln!("{}: {e}", tmp.display());
         return ExitCode::from(2);
     }
+    let compiled: Vec<(&str, &str, Result<String, String>)> =
+        recant_meter::par::each(&CRATES, |&(name, root)| {
+            (name, root, compile(name, root, &tmp))
+        });
     let mut status = ExitCode::SUCCESS;
-    for (name, root) in CRATES {
+    for (name, _root, res) in compiled {
         let file = Path::new(dir).join(format!("{name}.ll"));
-        match compile(name, root, &tmp) {
+        match res {
             Err(e) => {
                 eprintln!("{e}");
                 status = ExitCode::from(2);

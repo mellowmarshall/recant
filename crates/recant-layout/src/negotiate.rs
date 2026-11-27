@@ -18,11 +18,39 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::route::{Access, Bridge};
 use crate::search::{Board, Lay, Models};
 use crate::shapes::Rect;
 use crate::template::{AccessShapes, Side, Site, Template};
+
+/// Fast deterministic non-cryptographic hasher for per-net `(Lay, Rect)` cost caching.
+#[derive(Default)]
+struct FastHash(u64);
+
+impl Hasher for FastHash {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x517cc1b727220a95);
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
+    }
+    #[inline]
+    fn write_i64(&mut self, i: i64) {
+        self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517cc1b727220a95);
+    }
+}
+
+type CostCache = HashMap<(Lay, Rect), Option<u64>, BuildHasherDefault<FastHash>>;
 
 /// The most rounds (every net rerouted once) before the search gives up.
 pub const ROUNDS: usize = 200;
@@ -187,19 +215,16 @@ impl Negotiation<'_> {
         let tracks = t.tracks();
         // each shape's cost, kept: the walk prices the same segments and
         // bridges again and again (each shape priced is work)
-        let known: RefCell<HashMap<(Lay, Rect), Option<u64>>> = RefCell::default();
+        let known: RefCell<CostCache> = RefCell::new(CostCache::default());
         let priced = Cell::new(0u64);
         let cost = |shapes: &[(Lay, Rect)]| -> Option<u64> {
             let mut c = 0;
+            let mut map = known.borrow_mut();
             for key in shapes {
-                let one = *known.borrow_mut().entry(*key).or_insert_with(|| {
+                let one = *map.entry(*key).or_insert_with(|| {
                     priced.set(priced.get() + 1);
-                    others
-                        .blockers(self.models, key.0, i, &key.1)
-                        .into_iter()
-                        // a rail's index is past `weight`: no clash allowed
-                        .map(|j| weight.get(j).copied())
-                        .sum()
+                    // a rail's index is past `weight`: no clash allowed
+                    others.clash_cost(self.models, key.0, i, &key.1, weight)
                 });
                 c += one?;
             }
@@ -263,6 +288,9 @@ impl Negotiation<'_> {
             cost: &cost,
             best: None,
             tries: 0,
+            by_track: Vec::new(),
+            spine_xs: Vec::new(),
+            cands: Vec::new(),
         };
         for (_, _, y) in spines {
             walk.spine = y;
@@ -302,6 +330,10 @@ struct Walk<'a, 'b> {
     best: Option<(u64, Pick)>,
     /// The ways and bridge places tried so far.
     tries: u64,
+    /// Reused per-finish scratch buffers to avoid millions of heap allocations.
+    by_track: Vec<(i64, i64, i64)>,
+    spine_xs: Vec<i64>,
+    cands: Vec<i64>,
 }
 
 impl Walk<'_, '_> {
@@ -357,33 +389,55 @@ impl Walk<'_, '_> {
         let t = self.n.t;
         let r = &t.r;
         let spine = self.spine;
-        let mut by_track: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        self.by_track.clear();
+        self.spine_xs.clear();
+        let mut has_spine = false;
         for (_, _, a) in &self.chosen {
             let (x, y) = ((a.v1.x0 + a.v1.x1) / 2, (a.v1.y0 + a.v1.y1) / 2);
-            by_track.entry(y).or_default().push(x);
+            if y == spine {
+                has_spine = true;
+                self.spine_xs.push(x);
+                continue;
+            }
+            if let Some(entry) = self.by_track.iter_mut().find(|e| e.0 == y) {
+                entry.1 = entry.1.min(x);
+                entry.2 = entry.2.max(x);
+            } else {
+                self.by_track.push((y, x, x));
+            }
         }
-        if by_track.len() == 1 && !by_track.contains_key(&spine) {
+        if !has_spine && self.by_track.len() == 1 {
             // the same routing as with that track for spine
             return;
         }
+        self.by_track.sort_unstable_by_key(|e| e.0);
         let m0 = self.own.mark();
-        let mut spine_xs = by_track.get(&spine).cloned().unwrap_or_default();
-        let (mut segments, mut bridges, mut total) = (Vec::new(), Vec::new(), paid);
+        let (mut segments, mut bridges, mut total) = (
+            Vec::with_capacity(self.by_track.len() + 1),
+            Vec::with_capacity(self.by_track.len()),
+            paid,
+        );
         let ext = r.v2_w / 2 + r.v2_m3_end;
-        for (&y, xs) in by_track.iter().filter(|(y, _)| **y != spine) {
-            let (lo, hi) = (
-                xs.iter().min().copied().unwrap_or(0),
-                xs.iter().max().copied().unwrap_or(0),
-            );
+        for ti in 0..self.by_track.len() {
+            let (y, lo, hi) = self.by_track[ti];
             let mid = (lo + hi) / 2;
-            let mut cands: Vec<i64> = (0..)
-                .map(|k| r.m3_track_offset + k * r.m3_track_pitch)
-                .skip_while(|x| *x < lo - r.cpp)
-                .take_while(|x| *x <= hi + r.cpp)
-                .collect();
-            cands.sort_by_key(|x| (x - mid).abs());
+            let k_lo =
+                ((lo - r.cpp - r.m3_track_offset).max(0) + r.m3_track_pitch - 1) / r.m3_track_pitch;
+            let k_hi = if hi + r.cpp >= r.m3_track_offset {
+                (hi + r.cpp - r.m3_track_offset) / r.m3_track_pitch
+            } else {
+                -1
+            };
+            self.cands.clear();
+            if k_lo <= k_hi {
+                for k in k_lo..=k_hi {
+                    self.cands.push(r.m3_track_offset + k * r.m3_track_pitch);
+                }
+                self.cands.sort_by_key(|x| (x - mid).abs());
+            }
             let mut found: Option<(u64, i64, Rect, Bridge)> = None;
-            for bx in cands {
+            for ci in 0..self.cands.len() {
+                let bx = self.cands[ci];
                 self.tries += 1;
                 let seg = t.track_segment(y, &[lo.min(bx), hi.max(bx)]);
                 let v2 = [Rect::square(bx, y, r.v2_w), Rect::square(bx, spine, r.v2_w)];
@@ -418,17 +472,22 @@ impl Walk<'_, '_> {
                 self.own.undo(&m0);
                 return;
             };
-            let mut shapes = vec![(Lay::M2, seg), (Lay::M3, bridge.m3)];
-            shapes.extend(bridge.v2.iter().map(|v| (Lay::V2, *v)));
+            debug_assert_eq!(bridge.v2.len(), 2, "bridge has two V2 vias");
+            let shapes = [
+                (Lay::M2, seg),
+                (Lay::M3, bridge.m3),
+                (Lay::V2, bridge.v2[0]),
+                (Lay::V2, bridge.v2[1]),
+            ];
             // the group's cheapest bridge fit on the same board a moment ago
             let again = self.place(&shapes);
             debug_assert_eq!(again, Some(c), "a bridge that fit no longer fits");
             total += c;
-            spine_xs.push(bx);
+            self.spine_xs.push(bx);
             segments.push(seg);
             bridges.push(bridge);
         }
-        let seg = t.track_segment(spine, &spine_xs);
+        let seg = t.track_segment(spine, &self.spine_xs);
         if let Some(c) = self.place(&[(Lay::M2, seg)]) {
             segments.push(seg);
             total += c;

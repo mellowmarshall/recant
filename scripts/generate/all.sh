@@ -18,6 +18,7 @@ cd "$(dirname "$0")/../.."
 # (bank_eta.tsv, stage2_*.params) finish before downstream crates build.
 status=0
 if [ "${1:-}" = "--check" ]; then
+  t_start=$(date +%s%3N)
   bin_dir=$(
     cargo build --quiet --locked --message-format=json \
       --bin recant-lawgen \
@@ -52,9 +53,21 @@ if len(dirs) != 1:
 print(next(iter(dirs)))
 '
   )
+  t_run0=$(date +%s%3N)
+  timing_dir=$(mktemp -d)
+  trap 'rm -rf "$timing_dir"' EXIT
   pids=()
   run_bg() {
-    "$@" &
+    local name
+    name=$(basename "$1")
+    (
+      local t0 t1 rc=0
+      t0=$(date +%s%3N)
+      "$@" || rc=$?
+      t1=$(date +%s%3N)
+      printf '%d %s\n' "$((t1 - t0))" "$name" >"$timing_dir/$name.ms"
+      exit "$rc"
+    ) &
     pids+=("$!")
   }
   run_bg "$bin_dir/recant-lawgen" spec/isa/isa.bend spec/isa/DEFS.bend spec/isa/DEFS_PROOF.bend "$@"
@@ -75,6 +88,20 @@ print(next(iter(dirs)))
   for pid in "${pids[@]}"; do
     wait "$pid" || status=1
   done
+  t_run1=$(date +%s%3N)
+  python3 -c '
+import glob, pathlib, sys
+items = []
+for p in glob.glob(sys.argv[1] + "/*.ms"):
+    parts = pathlib.Path(p).read_text(encoding="utf-8").strip().split(None, 1)
+    if len(parts) == 2:
+        items.append((int(parts[0]), parts[1]))
+items.sort(reverse=True)
+top = " ".join(f"{name}={ms / 1000:.1f}s" for ms, name in items[:5])
+build_s = int(sys.argv[2]) / 1000
+run_s = int(sys.argv[3]) / 1000
+print(f"all.sh: slowest generators: {top} (build={build_s:.1f}s, run={run_s:.1f}s)")
+' "$timing_dir" "$((t_run0 - t_start))" "$((t_run1 - t_run0))" >&2
 else
   cargo run --quiet --locked -p recant-lawgen -- spec/isa/isa.bend spec/isa/DEFS.bend spec/isa/DEFS_PROOF.bend "$@" || status=1
   cargo run --quiet --locked -p recant-spice --bin recant-presets -- crates/recant-spice/tests/data/invx1_lvt_tt.lib crates/recant-sim/src/presets_asap7.rs "$@" || status=1

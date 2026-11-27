@@ -1,8 +1,8 @@
 //! Issue #774 Gate 3b, Step 0b on MSIGaming's cached stores (no ngspice:
-//! every run is refused). Each test writes its committed table under
-//! `RECANT_G3B_WRITE` and otherwise checks it, so the Tier 1 and Tier 2
-//! pins (`bank_slow_block_symtree_g3b_pins`) read the stores' numbers
-//! with no store on disk.
+//! every run is refused). Each test verifies the committed frozen SPICE store
+//! extract table (or refreshes it locally under `RECANT_G3B_WRITE`), so the
+//! Tier 1 and Tier 2 pins (`bank_slow_block_symtree_g3b_pins`) read the
+//! offline SPICE stores' recorded numbers with no store on disk.
 //!
 //! - `gate3b_step0b_cached_old_seg0_table`: Gate 3's `old_seg0` (the
 //!   block-cal's plant, its stored segment 0) per rail: `dV0` and `V_L`

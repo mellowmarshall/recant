@@ -1,0 +1,63 @@
+// 32-bit HalfSipHash SipRound (#44 Stdlib v0) over `struct SipState { v0,
+// v1, v2, v3 }` with `const` rotation/IV/round constants, disjoint struct
+// field calls (`arx_add(s.v0, s.v1)`, etc.), and Bennett compute-copy-
+// uncompute via `call` and `uncall` of `sip_round(st)`.
+//
+// Store order: st__v0, st__v1, st__v2, st__v3, k0, k1, msg, out; slots: r, r_1.
+//
+// run: [0, 0, 0, 0, 0x03020100, 0x07060504, 0x0b0a0908, 0, 0, 0] -> [0, 0, 0, 0, 0x03020100, 0x07060504, 0x0b0a0908, 0xc6d52c69, 0, 0] with budget 1
+// run: [0, 0, 0, 0, 1, 2, 3, 0, 0, 0] -> [0, 0, 0, 0, 1, 2, 3, 0x389805f5, 0, 0] with budget 1
+
+const R0 = 5
+const R1 = 8
+const R2 = 16
+const R3 = 7
+const R4 = 13
+const IV2 = 0x6c796765
+const IV3 = 0x74656462
+const LAST_ROUND = 1
+
+struct SipState { v0, v1, v2, v3 }
+
+struct SipState st
+k0 k1 msg out
+
+procedure arx_add(a, b)
+  a += b
+
+procedure sip_round(struct SipState s)
+  call arx_add(s.v0, s.v1);
+  s.v1 rotl= R0;
+  s.v1 ^= s.v0;
+  s.v0 rotl= R2;
+  call arx_add(s.v2, s.v3);
+  s.v3 rotl= R1;
+  s.v3 ^= s.v2;
+  call arx_add(s.v0, s.v3);
+  s.v3 rotl= R3;
+  s.v3 ^= s.v0;
+  call arx_add(s.v2, s.v1);
+  s.v1 rotl= R4;
+  s.v1 ^= s.v2;
+  s.v2 rotl= R2
+
+procedure main
+  st.v0 ^= k0;
+  st.v1 ^= k1;
+  st.v2 ^= k0 ^ IV2;
+  st.v3 ^= k1 ^ IV3;
+  st.v3 ^= msg;
+  for r = 0 to LAST_ROUND do
+    call sip_round(st)
+  rof;
+  st.v0 ^= msg;
+  out ^= st.v1 ^ st.v3;
+  st.v0 ^= msg;
+  for r = 0 to LAST_ROUND do
+    uncall sip_round(st)
+  rof;
+  st.v3 ^= msg;
+  st.v3 ^= k1 ^ IV3;
+  st.v2 ^= k0 ^ IV2;
+  st.v1 ^= k1;
+  st.v0 ^= k0

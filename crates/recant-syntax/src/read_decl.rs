@@ -1,0 +1,233 @@
+//! Reading top-level declarations (`const`, `struct`, `array`, scalar) and
+//! procedure headers from the concrete syntax tree ([`crate::read::Reader`]).
+
+use crate::arrays::{ArrayLayout, Param, ParamKind};
+use crate::ast::Name;
+use crate::diag::{Code, Diagnostic};
+use crate::engine::Cst;
+use crate::grammar::Rule;
+use crate::params::RawProc;
+use crate::read::{Reader, kids};
+use crate::scoped::Locals;
+use crate::span::Span;
+use crate::structs::{self, ConstWord, TopDecl};
+use std::collections::HashSet;
+
+fn proc_has_array_param(p: &Cst) -> bool {
+    kids(p, Rule::ParameterList).into_iter().any(|pl| {
+        kids(pl, Rule::Parameter)
+            .into_iter()
+            .any(|param| param.kids.iter().any(|k| k.rule == Rule::ArrayDeclaration))
+    })
+}
+
+impl Reader<'_> {
+    fn array_decl(&self, n: &Cst) -> Result<(Name, ConstWord), Diagnostic> {
+        match (
+            &kids(n, Rule::Identifier)[..],
+            &kids(n, Rule::ConstWord)[..],
+        ) {
+            ([name], [size]) => Ok((self.name(name)?, self.const_word(size)?)),
+            _ => Err(self.odd(n)),
+        }
+    }
+
+    fn struct_decl(&self, n: &Cst) -> Result<(Name, Name), Diagnostic> {
+        match &kids(n, Rule::Identifier)[..] {
+            [type_name, name] => Ok((self.name(type_name)?, self.name(name)?)),
+            _ => Err(self.odd(n)),
+        }
+    }
+
+    fn param(&self, n: &Cst) -> Result<Param, Diagnostic> {
+        let [child] = n.kids.as_slice() else {
+            return Err(self.odd(n));
+        };
+        match child.rule {
+            Rule::ArrayDeclaration => {
+                let (name, size) = self.array_decl(child)?;
+                let size_span = size.span();
+                let resolved = self.locals.borrow_mut().const_word(&size);
+                Ok(Param {
+                    name,
+                    kind: ParamKind::Array {
+                        len: resolved.unwrap_or(0),
+                        valid_size: resolved.is_some(),
+                        size_span,
+                    },
+                })
+            }
+            Rule::StructDeclaration => {
+                let (type_name, name) = self.struct_decl(child)?;
+                let valid_type = self
+                    .locals
+                    .borrow()
+                    .structs
+                    .types
+                    .contains_key(&type_name.text);
+                Ok(Param {
+                    name,
+                    kind: ParamKind::Struct {
+                        type_name: type_name.text,
+                        valid_type,
+                        type_span: type_name.span,
+                    },
+                })
+            }
+            Rule::Identifier => Ok(Param {
+                name: self.name(child)?,
+                kind: ParamKind::Scalar,
+            }),
+            _ => Err(self.odd(child)),
+        }
+    }
+
+    fn top_decl(&self, d: &Cst) -> Result<TopDecl, Diagnostic> {
+        let [child] = d.kids.as_slice() else {
+            return Err(self.odd(d));
+        };
+        match child.rule {
+            Rule::ConstDeclaration => match (
+                &kids(child, Rule::Identifier)[..],
+                &kids(child, Rule::ConstWord)[..],
+            ) {
+                ([name], [value]) => Ok(TopDecl::Const {
+                    name: self.name(name)?,
+                    value: self.const_word(value)?,
+                }),
+                _ => Err(self.odd(child)),
+            },
+            Rule::StructDefinition => match (
+                &kids(child, Rule::Identifier)[..],
+                &kids(child, Rule::FieldList)[..],
+            ) {
+                ([name], [fl]) => {
+                    let fields = kids(fl, Rule::Identifier)
+                        .into_iter()
+                        .map(|f| self.name(f))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(TopDecl::StructDef {
+                        name: self.name(name)?,
+                        fields,
+                    })
+                }
+                _ => Err(self.odd(child)),
+            },
+            Rule::StructDeclaration => {
+                let (type_name, name) = self.struct_decl(child)?;
+                Ok(TopDecl::StructVar { type_name, name })
+            }
+            Rule::ArrayDeclaration => {
+                let (name, size) = self.array_decl(child)?;
+                Ok(TopDecl::Array { name, size })
+            }
+            Rule::VariableDeclaration => Ok(TopDecl::Scalar(self.name(child)?)),
+            _ => Err(self.odd(child)),
+        }
+    }
+
+    fn collect_param_names(&self, procs: &[&Cst]) -> Result<HashSet<String>, Diagnostic> {
+        let mut out = HashSet::new();
+        for p in procs {
+            for pl in kids(p, Rule::ParameterList) {
+                for param in kids(pl, Rule::Parameter) {
+                    let [child] = param.kids.as_slice() else {
+                        return Err(self.odd(param));
+                    };
+                    let name = match child.rule {
+                        Rule::ArrayDeclaration => kids(child, Rule::Identifier)
+                            .first()
+                            .ok_or_else(|| self.odd(child))
+                            .and_then(|n| self.name(n))?,
+                        Rule::StructDeclaration => {
+                            let (_, name) = self.struct_decl(child)?;
+                            name
+                        }
+                        Rule::Identifier => self.name(child)?,
+                        _ => return Err(self.odd(child)),
+                    };
+                    out.insert(name.text);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn unscoped(
+        &self,
+        n: &Cst,
+        decl_errors: &mut Vec<Diagnostic>,
+    ) -> Result<(Vec<Name>, ArrayLayout, Vec<RawProc>, Span), Diagnostic> {
+        let decls: Vec<TopDecl> = kids(n, Rule::Declaration)
+            .into_iter()
+            .map(|d| self.top_decl(d))
+            .collect::<Result<_, _>>()?;
+        let proc_csts = kids(n, Rule::Procedure);
+        let reserved = self.collect_param_names(&proc_csts)?;
+        let (vars, layout, struct_layout) = structs::build_decls(&decls, &reserved, decl_errors);
+        self.has_arrays
+            .set(!layout.arrays.is_empty() || proc_csts.iter().any(|p| proc_has_array_param(p)));
+        self.locals
+            .replace(Locals::new(&layout.arrays, struct_layout));
+        let procs = proc_csts
+            .into_iter()
+            .map(|p| {
+                let param_lists = kids(p, Rule::ParameterList);
+                let (params, params_span) = match &param_lists[..] {
+                    [] => (Vec::new(), None),
+                    [pl] => (
+                        kids(pl, Rule::Parameter)
+                            .into_iter()
+                            .map(|param| self.param(param))
+                            .collect::<Result<Vec<_>, _>>()?,
+                        Some(self.span(pl)),
+                    ),
+                    _ => return Err(self.odd(p)),
+                };
+                match (
+                    &kids(p, Rule::Identifier)[..],
+                    &kids(p, Rule::Statements)[..],
+                ) {
+                    ([name], [body]) => {
+                        let name = self.name(name)?;
+                        self.check_proc_name(&name, decl_errors);
+                        self.locals.borrow_mut().open_params(&params);
+                        let body = self.stmts(body)?;
+                        self.locals.borrow_mut().close_params();
+                        Ok(RawProc {
+                            name,
+                            params,
+                            params_span,
+                            body,
+                            span: self.span(p),
+                        })
+                    }
+                    _ => Err(self.odd(p)),
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((vars, layout, procs, self.span(n)))
+    }
+
+    fn check_proc_name(&self, name: &Name, errors: &mut Vec<Diagnostic>) {
+        let locals = self.locals.borrow();
+        if locals.structs.consts.contains_key(&name.text)
+            || locals.structs.bad_consts.contains(&name.text)
+        {
+            errors.push(Diagnostic::new(
+                Code::Duplicate,
+                name.span,
+                format!("procedure `{}` has the name of a declared const", name.text),
+            ));
+        } else if locals.structs.types.contains_key(&name.text) {
+            errors.push(Diagnostic::new(
+                Code::Duplicate,
+                name.span,
+                format!(
+                    "procedure `{}` has the name of a declared struct type",
+                    name.text
+                ),
+            ));
+        }
+    }
+}

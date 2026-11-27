@@ -1,0 +1,51 @@
+// IEEE 802.3 CRC-32 byte update (#44 Stdlib v0) using compile-time `const`
+// words (in expressions, `for` bounds, and `array` sizes), named `struct
+// Crc32 { reg, count }`, and an in-place reversible bit step: rotating right
+// moves the old LSB into bit 31 (TOP_BIT); because the reflected polynomial
+// 0xEDB88320 has MSB 1, XORing with POLY_LO = 0xEDB88320 ^ 0x80000000 leaves
+// bit 31 unchanged so the `if` entry and exit assertions match without
+// ancillas. Outputs match `recant_workloads::crc32::checksum` bit for bit on
+// 4-byte messages ("1234" -> 0x9be3e0a3, "abcd" -> 0xed82cd11).
+//
+// Store order: ctx__reg, ctx__count, out; slots: b, i, byte.
+// Memory: array msg[4] at m[0..4].
+//
+// run: [0, 0, 0, 0, 0, 0] m [49, 50, 51, 52] -> [0x641c1f5c, 4, 0x9be3e0a3, 0, 0, 0] m [49, 50, 51, 52] with fuel 10 with budget 3
+// run: [0, 0, 0, 0, 0, 0] m [97, 98, 99, 100] -> [0x127d32ee, 4, 0xed82cd11, 0, 0, 0] m [97, 98, 99, 100] with fuel 10 with budget 3
+
+const POLY_LO = 0x6DB88320
+const TOP_BIT = 0x80000000
+const BYTE_MASK = 0xFF
+const LAST_BIT = 7
+const INIT = 0xFFFFFFFF
+const MSG_LEN = 4
+const LAST_BYTE = 3
+
+struct Crc32 { reg, count }
+
+struct Crc32 ctx
+out
+array msg[MSG_LEN]
+
+procedure crc32_byte(struct Crc32 st, byte)
+  st.reg ^= byte & BYTE_MASK;
+  for b = 0 to LAST_BIT do
+    st.reg rotr= 1;
+    if st.reg & TOP_BIT then
+      st.reg ^= POLY_LO
+    else
+      skip
+    fi st.reg & TOP_BIT
+  rof;
+  st.count += 1
+
+procedure main
+  ctx.reg ^= INIT;
+  for i = 0 to LAST_BYTE do
+    local byte = 0 do
+      byte ^= msg[i];
+      call crc32_byte(ctx, byte);
+      byte ^= msg[i]
+    delocal byte = 0
+  rof;
+  out ^= ~ctx.reg

@@ -56,7 +56,7 @@ fn an_unused_production_is_refused() {
 #[test]
 fn a_production_at_both_levels_is_refused() {
     refuses(
-        "shift = sum, { shift operator, number } ;",
+        "shift = sum, { shift operator, const word } ;",
         "shift = sum, { shift operator, digit } ;",
         "digit is used at both levels",
     );

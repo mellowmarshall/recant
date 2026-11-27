@@ -361,7 +361,7 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
         .filter(|p| p.extension().is_some_and(|x| x == "rc"))
         .collect();
     files.sort();
-    assert!(files.len() >= 8, "scoped examples exist: {}", files.len());
+    assert!(files.len() >= 11, "scoped examples exist: {}", files.len());
     let mut lines = 0usize;
     for path in files {
         let src = std::fs::read_to_string(&path).expect("readable");
@@ -412,7 +412,57 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
             lines += 1;
         }
     }
-    assert!(lines >= 20, "all scoped run lines executed: {lines}");
+    assert!(lines >= 26, "all scoped run lines executed: {lines}");
+}
+
+/// First `#44` Stdlib v0 native `.rc` kernels match `recant-workloads` golden
+/// outputs bit for bit on both R-MIR and the PISA-T emulator.
+#[test]
+fn stdlib_v0_scoped_kernels_match_recant_workloads_golden_outputs() {
+    let dir = crate::support::examples_dir().join("scoped");
+    // CRC-32 ("1234", "abcd") against recant_workloads::crc32::checksum
+    let crc_path = dir.join("crc32_byte.rc");
+    let crc_p = crc_path.to_str().expect("UTF-8 path");
+    for msg in [b"1234", b"abcd"] {
+        let want = recant_workloads::crc32::checksum(msg);
+        let store = format!("0,0,0,0,0,0 m {},{},{},{}", msg[0], msg[1], msg[2], msg[3]);
+        for engine in [&["--fuel", "10", "--budget", "3"][..], &["--engine", "emu"]] {
+            let args = [&["run", crc_p, "--store", &store][..], engine].concat();
+            let r = recant(&args);
+            assert_eq!(r.code, Exit::Ok, "{args:?}: {r:?}");
+            let Outcome::Ok(ws) = outcome(&r.out).expect("outcome") else {
+                panic!("expected Ok: {r:?}");
+            };
+            assert_eq!(ws[2], want, "CRC-32 mismatch for {msg:?} on {engine:?}");
+        }
+    }
+
+    // PID Q16.16/Q15 two-step response against recant_workloads::pid::PidQ15
+    let pid_path = dir.join("pid_struct.rc");
+    let pid_p = pid_path.to_str().expect("UTF-8 path");
+    let gains = recant_workloads::pid::GainsQ16 {
+        kp: 131_072,
+        ki: 16_384,
+        kd: 98_304,
+    };
+    let mut pid = recant_workloads::pid::PidQ15::new(gains, i16::MIN, i16::MAX);
+    let u0 = pid.step(1000, 0) as u32;
+    let u1 = pid.step(1000, 200) as u32;
+    let want_integ = pid.integrator() as u32;
+    let store = "131072,16384,98304,0,0,1000,0,0,0,0,0,0,0 m 0,200,0,0,0,0";
+    for engine in [&["--budget", "1"][..], &["--engine", "emu"]] {
+        let args = [&["run", pid_p, "--store", store][..], engine].concat();
+        let r = recant(&args);
+        assert_eq!(r.code, Exit::Ok, "{args:?}: {r:?}");
+        let Outcome::Ok(ws) = outcome(&r.out).expect("outcome") else {
+            panic!("expected Ok: {r:?}");
+        };
+        assert_eq!(
+            (ws[3], ws[15], ws[16]),
+            (want_integ, u0, u1),
+            "PID mismatch on {engine:?}"
+        );
+    }
 }
 
 /// Out-of-bounds array accesses stop with `SAssert` in both forward and

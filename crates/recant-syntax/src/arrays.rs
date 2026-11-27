@@ -6,19 +6,9 @@
 
 use crate::ast::{BinOp, Expr, ExprKind, MemOp, Name, Stmt, StmtKind, UpdateOp};
 use crate::diag::{Code, Diagnostic};
-use crate::params::{Arg, RawStmt, VarKind};
+use crate::params::RawStmt;
 use crate::span::Span;
 use std::collections::{HashMap, HashSet};
-
-/// A top-level declaration in source order.
-pub(crate) enum TopDecl {
-    Scalar(Name),
-    Array {
-        name: Name,
-        len: u32,
-        size_span: Span,
-    },
-}
 
 /// Static memory slice assigned to a declared array `m[base .. base + len]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,11 +23,20 @@ pub(crate) struct ArrayLayout {
     pub(crate) arrays: HashMap<String, ArrayInfo>,
 }
 
-/// Parameter kind in a procedure header (`x` vs `array a[N]`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Parameter kind in a procedure header (`x`, `array a[N]`, or `struct T s`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ParamKind {
     Scalar,
-    Array { len: u32, size_span: Span },
+    Array {
+        len: u32,
+        valid_size: bool,
+        size_span: Span,
+    },
+    Struct {
+        type_name: String,
+        valid_type: bool,
+        type_span: Span,
+    },
 }
 
 /// One formal parameter of a procedure.
@@ -56,163 +55,26 @@ pub(crate) enum ArrayAccessKind {
     Update { op: UpdateOp, slot: Name, rhs: Expr },
 }
 
-/// Assign contiguous `m[base .. base + len]` slices to declared arrays in
-/// declaration order, returning non-colliding scalar declarations and the
-/// array layout. Scalar-only duplicates remain in `vars` for [`crate::check`]
-/// so core duplicate-variable diagnostics stay unchanged.
-pub(crate) fn build_layout(
-    decls: &[TopDecl],
-    errors: &mut Vec<Diagnostic>,
-) -> (Vec<Name>, ArrayLayout) {
-    let mut vars = Vec::new();
-    let mut seen_scalars = HashSet::new();
-    let mut arrays = HashMap::new();
-    let mut total = 0u32;
-    for decl in decls {
-        match decl {
-            TopDecl::Scalar(v) => {
-                if arrays.contains_key(&v.text) {
-                    errors.push(Diagnostic::new(
-                        Code::Duplicate,
-                        v.span,
-                        format!("variable `{}` has the name of a declared array", v.text),
-                    ));
-                } else {
-                    seen_scalars.insert(v.text.clone());
-                    vars.push(v.clone());
-                }
-            }
-            TopDecl::Array {
-                name,
-                len,
-                size_span,
-            } => {
-                let mut valid_size = true;
-                if *len == 0 {
-                    errors.push(Diagnostic::new(
-                        Code::ArraySize,
-                        *size_span,
-                        format!("array `{}` must have length at least 1", name.text),
-                    ));
-                    valid_size = false;
-                }
-                if seen_scalars.contains(&name.text) {
-                    errors.push(Diagnostic::new(
-                        Code::Duplicate,
-                        name.span,
-                        format!("array `{}` has the name of a declared variable", name.text),
-                    ));
-                    continue;
-                }
-                if arrays.contains_key(&name.text) {
-                    errors.push(Diagnostic::new(
-                        Code::Duplicate,
-                        name.span,
-                        format!("array `{}` is declared twice", name.text),
-                    ));
-                    continue;
-                }
-                let base = total;
-                if valid_size {
-                    match total.checked_add(*len) {
-                        Some(next) => total = next,
-                        None => errors.push(Diagnostic::new(
-                            Code::ArraySize,
-                            *size_span,
-                            format!(
-                                "array `{}` pushes total declared array memory past 2^32 - 1 words",
-                                name.text
-                            ),
-                        )),
-                    }
-                }
-                arrays.insert(name.text.clone(), ArrayInfo { base, len: *len });
-            }
-        }
-    }
-    (vars, ArrayLayout { arrays })
-}
-
-/// Check that `arg` matches `param`'s scalar/array kind and array length.
-/// Returns `true` when the argument may proceed to `IndexWrite` and aliasing
-/// checks.
-pub(crate) fn check_arg_kind(
-    param: &Param,
-    arg: &Arg,
-    callee: &str,
-    errors: &mut Vec<Diagnostic>,
-) -> bool {
-    match (param.kind, arg.kind) {
-        (_, VarKind::Free) => false,
-        (ParamKind::Scalar, VarKind::Global | VarKind::Param | VarKind::Local { .. }) => true,
-        (ParamKind::Scalar, VarKind::GlobalArray(_) | VarKind::ArrayParam(_)) => {
-            errors.push(Diagnostic::new(
-                Code::ArrayKind,
-                arg.name.span,
-                format!(
-                    "argument `{}` is an array, expected a scalar variable for parameter `{}` of `{callee}`",
-                    arg.source, param.name.text
-                ),
-            ));
-            false
-        }
-        (
-            ParamKind::Array { len: want, .. },
-            VarKind::GlobalArray(got) | VarKind::ArrayParam(got),
-        ) => {
-            if want == got {
-                true
-            } else if want == 0 || got == 0 {
-                false
-            } else {
-                errors.push(Diagnostic::new(
-                    Code::ArraySize,
-                    arg.name.span,
-                    format!(
-                        "argument `{}` has length {got}, expected `array[{want}]` for parameter `{}` of `{callee}`",
-                        arg.source, param.name.text
-                    ),
-                ));
-                false
-            }
-        }
-        (
-            ParamKind::Array { len: want, .. },
-            VarKind::Global | VarKind::Param | VarKind::Local { .. },
-        ) => {
-            errors.push(Diagnostic::new(
-                Code::ArrayKind,
-                arg.name.span,
-                format!(
-                    "argument `{}` is a scalar variable, expected `array[{want}]` for parameter `{}` of `{callee}`",
-                    arg.source, param.name.text
-                ),
-            ));
-            false
-        }
-    }
-}
-
 /// Check every `ArrayAccess` statement in `body` once before lowering.
 pub(crate) fn check_body_accesses(
     body: &[RawStmt],
-    known_scalars: &HashSet<&str>,
-    known_arrays: &HashSet<&str>,
+    known_scalars: &HashSet<String>,
+    suppressed: &HashSet<String>,
     errors: &mut Vec<Diagnostic>,
 ) {
     for s in body {
         match s {
             RawStmt::Core(_) | RawStmt::Call { .. } => {}
             RawStmt::If { t, f, .. } => {
-                check_body_accesses(t, known_scalars, known_arrays, errors);
-                check_body_accesses(f, known_scalars, known_arrays, errors);
+                check_body_accesses(t, known_scalars, suppressed, errors);
+                check_body_accesses(f, known_scalars, suppressed, errors);
             }
             RawStmt::Loop { b, r, .. } => {
-                check_body_accesses(b, known_scalars, known_arrays, errors);
-                check_body_accesses(r, known_scalars, known_arrays, errors);
+                check_body_accesses(b, known_scalars, suppressed, errors);
+                check_body_accesses(r, known_scalars, suppressed, errors);
             }
             RawStmt::ArrayAccess { kind, index, .. } => {
-                check_access(kind, index, known_scalars, known_arrays, errors);
+                check_access(kind, index, known_scalars, suppressed, errors);
             }
         }
     }
@@ -223,14 +85,14 @@ pub(crate) fn check_body_accesses(
 pub(crate) fn check_access(
     kind: &ArrayAccessKind,
     index: &Expr,
-    known_scalars: &HashSet<&str>,
-    known_arrays: &HashSet<&str>,
+    known_scalars: &HashSet<String>,
+    suppressed: &HashSet<String>,
     errors: &mut Vec<Diagnostic>,
 ) {
     match kind {
         ArrayAccessKind::Mem { x, .. } => {
-            check_scalar_var(x, known_scalars, known_arrays, errors);
-            check_scalar_expr(index, known_scalars, known_arrays, errors);
+            check_scalar_var(x, known_scalars, suppressed, errors);
+            check_scalar_expr(index, known_scalars, suppressed, errors);
             if let Some(at) = expr_occurs(&x.text, index) {
                 errors.push(Diagnostic::new(
                     Code::SelfUpdate,
@@ -243,21 +105,22 @@ pub(crate) fn check_access(
             }
         }
         ArrayAccessKind::Update { rhs, .. } => {
-            check_scalar_expr(index, known_scalars, known_arrays, errors);
-            check_scalar_expr(rhs, known_scalars, known_arrays, errors);
+            check_scalar_expr(index, known_scalars, suppressed, errors);
+            check_scalar_expr(rhs, known_scalars, suppressed, errors);
         }
     }
 }
 
-/// Check that `x` is a known scalar variable (names in `known_arrays` were
-/// already refused with [`Code::ArrayKind`] during reading).
+/// Check that `x` is a known scalar variable (names in `suppressed` were
+/// already diagnosed during reading as `ArrayKind`, `StructKind`,
+/// `UnknownField`, `InvalidConst`, or `Undeclared`).
 pub(crate) fn check_scalar_var(
     x: &Name,
-    known_scalars: &HashSet<&str>,
-    known_arrays: &HashSet<&str>,
+    known_scalars: &HashSet<String>,
+    suppressed: &HashSet<String>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    if !known_scalars.contains(x.text.as_str()) && !known_arrays.contains(x.text.as_str()) {
+    if !known_scalars.contains(&x.text) && !suppressed.contains(&x.text) {
         errors.push(Diagnostic::new(
             Code::Undeclared,
             x.span,
@@ -269,19 +132,19 @@ pub(crate) fn check_scalar_var(
 /// Check every variable in scalar expression `e`.
 pub(crate) fn check_scalar_expr(
     e: &Expr,
-    known_scalars: &HashSet<&str>,
-    known_arrays: &HashSet<&str>,
+    known_scalars: &HashSet<String>,
+    suppressed: &HashSet<String>,
     errors: &mut Vec<Diagnostic>,
 ) {
     match &e.kind {
         ExprKind::Lit(_) => {}
-        ExprKind::Var(x) => check_scalar_var(x, known_scalars, known_arrays, errors),
+        ExprKind::Var(x) => check_scalar_var(x, known_scalars, suppressed, errors),
         ExprKind::Bin(_, a, b) => {
-            check_scalar_expr(a, known_scalars, known_arrays, errors);
-            check_scalar_expr(b, known_scalars, known_arrays, errors);
+            check_scalar_expr(a, known_scalars, suppressed, errors);
+            check_scalar_expr(b, known_scalars, suppressed, errors);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => {
-            check_scalar_expr(a, known_scalars, known_arrays, errors)
+            check_scalar_expr(a, known_scalars, suppressed, errors)
         }
     }
 }

@@ -21,3 +21,4 @@ mod readme;
 mod recovery;
 mod scoped;
 mod spans;
+mod structs;

@@ -8,8 +8,8 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            // 27_000 before #835 added 4 scoped examples (27_714 spent × 1.25)
-            (Parse, 35_000),
+            // 35_000 before #877 added 3 Stdlib v0 scoped examples (37_883 spent × 1.25)
+            (Parse, 47_354),
             // 6_475 before Wave 3 added 2 named-array scoped examples (9_929 spent × 1.25)
             (Compile, 12_412),
             (Core, 3_500_000),

@@ -40,24 +40,43 @@
 (* Programs                                                          *)
 (* ---------------------------------------------------------------- *)
 
-(* The variables and fixed-length word arrays of the store, in order
-   (scalar variable i is core store variable i; each array a[N] occupies a
-   contiguous slice m[base .. base + N] of core data memory in declaration
-   order), then the procedures. The procedure named "main" is the program;
-   the others form the procedure table, in order. *)
+(* The constants, struct types, scalar and struct variables, and fixed-length
+   word arrays of the store, in order (each scalar variable and each expanded
+   struct field s__f occupies a core store variable in declaration order; each
+   array a[N] occupies a contiguous slice m[base .. base + N] of core data
+   memory in declaration order), then the procedures. The procedure named
+   "main" is the program; the others form the procedure table, in order. *)
 program = { declaration }, procedure, { procedure } ;
 
-declaration = array declaration | variable declaration ;
+declaration = const declaration
+            | struct definition
+            | struct declaration
+            | array declaration
+            | variable declaration ;
 
-array declaration = "array", identifier, left bracket, number, right bracket ;
+const declaration = "const", identifier, assign, const word ;
+
+const word = number | identifier ;
+
+struct definition = "struct", identifier, left brace, field list, right brace ;
+
+field list = identifier, { comma, identifier } ;
+
+struct declaration = "struct", identifier, identifier ;
+
+array declaration = "array", identifier, left bracket, const word, right bracket ;
 
 variable declaration = identifier ;
+
+left brace = "{" ;
+right brace = "}" ;
+dot = "." ;
 
 procedure = "procedure", identifier, [ parameter list ], statements ;
 
 parameter list = left parenthesis, parameter, { comma, parameter }, right parenthesis ;
 
-parameter = array declaration | identifier ;
+parameter = array declaration | struct declaration | identifier ;
 
 comma = "," ;
 
@@ -90,8 +109,11 @@ statement = skip statement
 
 skip statement = "skip" ;
 
+(* A scalar variable or struct field reference (s.f, derived form). *)
+place = identifier, [ dot, identifier ] ;
+
 (* x op= e: core SUpd{op, x, e} *)
-update = identifier, update operator, expression ;
+update = place, update operator, expression ;
 
 update operator = add assign | subtract assign | xor assign
                 | rotate left assign | rotate right assign ;
@@ -103,16 +125,16 @@ rotate left assign = "rotl=" ;
 rotate right assign = "rotr=" ;
 
 (* x <=> y: core swap(x, y), the derived form x ^= y; y ^= x; x ^= y *)
-swap = identifier, swap operator, identifier ;
+swap = place, swap operator, place ;
 
 swap operator = "<=>" ;
 
 (* x <=> m[e]: core SExch{x, e}, the exchange of x and data-memory word
    e (PISA-T EXCH). x ^= m[e]: core SMxor{x, e} (PISA-T MXOR). Each comes
    before the update and the swap that share its first two tokens. *)
-memory exchange = identifier, swap operator, memory word ;
+memory exchange = place, swap operator, memory word ;
 
-memory xor = identifier, xor assign, memory word ;
+memory xor = place, xor assign, memory word ;
 
 memory word = memory, left bracket, expression, right bracket ;
 
@@ -124,9 +146,9 @@ right bracket = "]" ;
    x <=> a[e], x ^= a[e], and a[e] op= rhs lower to bounds-checked core
    m[base + e] operations. Each comes before update and swap, which share
    its leading identifier. *)
-array exchange = identifier, swap operator, array element ;
+array exchange = place, swap operator, array element ;
 
-array xor = identifier, xor assign, array element ;
+array xor = place, xor assign, array element ;
 
 array update = array element, update operator, expression ;
 
@@ -134,14 +156,14 @@ array element = identifier, left bracket, expression, right bracket ;
 
 (* park x, parkz x: core SPark{False, x}, SPark{True, x}; wake x, wakez x:
    core SWake{False, x}, SWake{True, x} (PISA-T PARK, PARKZ, WAKE, WAKEZ) *)
-park statement = park operator, identifier ;
+park statement = park operator, place ;
 
 park operator = park | park zero ;
 
 park = "park" ;
 park zero = "parkz" ;
 
-wake statement = wake operator, identifier ;
+wake statement = wake operator, place ;
 
 wake operator = wake | wake zero ;
 
@@ -150,7 +172,7 @@ wake zero = "wakez" ;
 
 (* burn x: core SBurn{x}, the priced erasure x := 0, a horizon (PISA-T
    BURN). Its inverse stops with SHorizon and has no surface form. *)
-burn statement = "burn", identifier ;
+burn statement = "burn", place ;
 
 (* if c then t else f fi d: core SIf{c, t, f, d} *)
 if statement = "if", expression, "then", statements,
@@ -162,7 +184,7 @@ call statement = "call", identifier, [ argument list ] ;
 
 uncall statement = "uncall", identifier, [ argument list ] ;
 
-argument list = left parenthesis, identifier, { comma, identifier }, right parenthesis ;
+argument list = left parenthesis, place, { comma, place }, right parenthesis ;
 
 (* from a do b loop r until c: core SLoop{a, b, r, c} *)
 loop statement = "from", expression, "do", statements,
@@ -183,7 +205,7 @@ assign = "=" ;
    inclusive, a derived form. i is a local zero word that b may read but
    not write: the reader writes local i = lo do from i == lo do b loop
    i += 1 until i == hi delocal i = hi. *)
-for statement = "for", identifier, assign, number, "to", number, "do",
+for statement = "for", identifier, assign, const word, "to", const word, "do",
                 statements, "rof" ;
 
 (* ---------------------------------------------------------------- *)
@@ -211,7 +233,7 @@ bit and = shift, { and, shift } ;
 and = "&" ;
 
 (* The shift amount is a constant (core EShl{a, k}, EShr{a, k}). *)
-shift = sum, { shift operator, number } ;
+shift = sum, { shift operator, const word } ;
 
 shift operator = shift left | shift right ;
 
@@ -240,7 +262,7 @@ not = "!" ;
 complement = "~" ;
 
 primary = number
-        | identifier
+        | place
         | left parenthesis, expression, right parenthesis ;
 
 left parenthesis = "(" ;

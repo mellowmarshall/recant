@@ -6,7 +6,7 @@
 //! `uncall` symmetry holds identically in core.bend, R-MIR, and PISA-T.
 
 use crate::arrays::{
-    self, ArrayAccessKind, ArrayLayout, check_scalar_expr, check_scalar_var, expr_occurs,
+    self, ArrayAccessKind, ArrayLayout, ParamKind, check_scalar_expr, check_scalar_var, expr_occurs,
 };
 use crate::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind};
 use crate::check::MAIN;
@@ -14,6 +14,7 @@ use crate::diag::{Code, Diagnostic};
 use crate::engine::MAX_DEPTH;
 use crate::params::{RawProc, RawStmt};
 use crate::span::Span;
+use crate::structs::StructLayout;
 use std::collections::{HashMap, HashSet};
 
 /// Peel a 0-arg `RawProc` directly into a core [`Procedure`], lowering any
@@ -78,8 +79,8 @@ fn peel_body(body: Vec<RawStmt>, layout: &ArrayLayout) -> Vec<Stmt> {
 /// `R-SWAP`, catching mistakes even when the procedure is never called.
 pub(crate) fn check_template_body(
     body: &[RawStmt],
-    known: &HashSet<&str>,
-    known_arrays: &HashSet<&str>,
+    known: &HashSet<String>,
+    suppressed: &HashSet<String>,
     errors: &mut Vec<Diagnostic>,
 ) {
     for s in body {
@@ -91,7 +92,7 @@ pub(crate) fn check_template_body(
                     e,
                     "expression of its own update",
                     known,
-                    known_arrays,
+                    suppressed,
                     errors,
                 ),
                 StmtKind::Mem { x, e, .. } => check_upd(
@@ -99,15 +100,15 @@ pub(crate) fn check_template_body(
                     e,
                     "address of its own memory access",
                     known,
-                    known_arrays,
+                    suppressed,
                     errors,
                 ),
                 StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
-                    check_scalar_var(x, known, known_arrays, errors)
+                    check_scalar_var(x, known, suppressed, errors)
                 }
                 StmtKind::Swap(x, y) => {
-                    check_scalar_var(x, known, known_arrays, errors);
-                    check_scalar_var(y, known, known_arrays, errors);
+                    check_scalar_var(x, known, suppressed, errors);
+                    check_scalar_var(y, known, suppressed, errors);
                     if x.text == y.text {
                         errors.push(Diagnostic::new(
                             Code::SelfSwap,
@@ -125,19 +126,19 @@ pub(crate) fn check_template_body(
                 | StmtKind::Uncall(_) => {}
             },
             RawStmt::If { c, t, f, d, .. } => {
-                check_scalar_expr(c, known, known_arrays, errors);
-                check_template_body(t, known, known_arrays, errors);
-                check_template_body(f, known, known_arrays, errors);
-                check_scalar_expr(d, known, known_arrays, errors);
+                check_scalar_expr(c, known, suppressed, errors);
+                check_template_body(t, known, suppressed, errors);
+                check_template_body(f, known, suppressed, errors);
+                check_scalar_expr(d, known, suppressed, errors);
             }
             RawStmt::Loop { a, b, r, c, .. } => {
-                check_scalar_expr(a, known, known_arrays, errors);
-                check_template_body(b, known, known_arrays, errors);
-                check_template_body(r, known, known_arrays, errors);
-                check_scalar_expr(c, known, known_arrays, errors);
+                check_scalar_expr(a, known, suppressed, errors);
+                check_template_body(b, known, suppressed, errors);
+                check_template_body(r, known, suppressed, errors);
+                check_scalar_expr(c, known, suppressed, errors);
             }
             RawStmt::ArrayAccess { kind, index, .. } => {
-                arrays::check_access(kind, index, known, known_arrays, errors);
+                arrays::check_access(kind, index, known, suppressed, errors);
             }
             RawStmt::Call { .. } => {}
         }
@@ -148,12 +149,12 @@ fn check_upd(
     x: &Name,
     e: &Expr,
     what: &str,
-    known: &HashSet<&str>,
-    known_arrays: &HashSet<&str>,
+    known: &HashSet<String>,
+    suppressed: &HashSet<String>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    check_scalar_var(x, known, known_arrays, errors);
-    check_scalar_expr(e, known, known_arrays, errors);
+    check_scalar_var(x, known, suppressed, errors);
+    check_scalar_expr(e, known, suppressed, errors);
     if let Some(at) = expr_occurs(&x.text, e) {
         errors.push(Diagnostic::new(
             Code::SelfUpdate,
@@ -172,6 +173,7 @@ pub(crate) fn specialize_all(
     procs: &[RawProc],
     by_name: &HashMap<&str, usize>,
     layout: &ArrayLayout,
+    structs: &StructLayout,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<Vec<Procedure>> {
     let mut taken: HashSet<String> = procs.iter().map(|p| p.name.text.clone()).collect();
@@ -180,6 +182,7 @@ pub(crate) fn specialize_all(
         procs,
         by_name,
         layout,
+        structs,
         taken,
         cache: HashMap::new(),
         specs: Vec::new(),
@@ -211,6 +214,7 @@ struct Specializer<'a> {
     procs: &'a [RawProc],
     by_name: &'a HashMap<&'a str, usize>,
     layout: &'a ArrayLayout,
+    structs: &'a StructLayout,
     taken: HashSet<String>,
     cache: HashMap<(usize, Vec<String>), String>,
     specs: Vec<Procedure>,
@@ -251,12 +255,17 @@ impl Specializer<'_> {
         let callee = &self.procs[callee_idx];
         let spec_name = self.fresh_name(&callee.name.text, &key.1);
         self.cache.insert(key.clone(), spec_name.clone());
-        let env: HashMap<&str, &str> = callee
-            .params
-            .iter()
-            .zip(&key.1)
-            .map(|(p, a)| (p.name.text.as_str(), a.as_str()))
-            .collect();
+        let mut env: HashMap<String, String> = HashMap::new();
+        for (p, a) in callee.params.iter().zip(&key.1) {
+            env.insert(p.name.text.clone(), a.clone());
+            if let ParamKind::Struct { .. } = &p.kind
+                && let Some(sv) = self.structs.vars.get(a)
+            {
+                for (field, slot) in &sv.fields {
+                    env.insert(format!("{}.{field}", p.name.text), slot.clone());
+                }
+            }
+        }
         let body = self.rewrite_body(&callee.body, &env, errors)?;
         self.specs.push(Procedure {
             name: Name {
@@ -272,7 +281,7 @@ impl Specializer<'_> {
     fn rewrite_body(
         &mut self,
         body: &[RawStmt],
-        env: &HashMap<&str, &str>,
+        env: &HashMap<String, String>,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Vec<Stmt>> {
         let mut out = Vec::with_capacity(body.len());
@@ -285,7 +294,7 @@ impl Specializer<'_> {
     fn rewrite_stmt(
         &mut self,
         s: &RawStmt,
-        env: &HashMap<&str, &str>,
+        env: &HashMap<String, String>,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Vec<Stmt>> {
         Some(match s {
@@ -322,7 +331,8 @@ impl Specializer<'_> {
                         .iter()
                         .map(|a| {
                             env.get(a.name.text.as_str())
-                                .map_or_else(|| a.name.text.clone(), |&t| t.to_string())
+                                .cloned()
+                                .unwrap_or_else(|| a.name.text.clone())
                         })
                         .collect();
                     let spec = self.specialize(callee_idx, mapped, *span, errors)?;
@@ -348,8 +358,7 @@ impl Specializer<'_> {
             } => {
                 let concrete = env
                     .get(array.text.as_str())
-                    .copied()
-                    .unwrap_or(array.text.as_str());
+                    .map_or(array.text.as_str(), String::as_str);
                 let &info = self.layout.arrays.get(concrete)?;
                 let subst_kind = match kind {
                     ArrayAccessKind::Mem { op, x } => ArrayAccessKind::Mem {
@@ -368,17 +377,17 @@ impl Specializer<'_> {
     }
 }
 
-fn subst_name(x: &Name, env: &HashMap<&str, &str>) -> Name {
+fn subst_name(x: &Name, env: &HashMap<String, String>) -> Name {
     match env.get(x.text.as_str()) {
-        Some(&target) => Name {
-            text: target.to_string(),
+        Some(target) => Name {
+            text: target.clone(),
             span: x.span,
         },
         None => x.clone(),
     }
 }
 
-fn subst_core(st: &Stmt, env: &HashMap<&str, &str>) -> Stmt {
+fn subst_core(st: &Stmt, env: &HashMap<String, String>) -> Stmt {
     let kind = match &st.kind {
         StmtKind::Skip => StmtKind::Skip,
         StmtKind::Update { op, x, e } => StmtKind::Update {
@@ -411,7 +420,7 @@ fn subst_core(st: &Stmt, env: &HashMap<&str, &str>) -> Stmt {
     }
 }
 
-fn subst_expr(e: &Expr, env: &HashMap<&str, &str>) -> Expr {
+fn subst_expr(e: &Expr, env: &HashMap<String, String>) -> Expr {
     let kind = match &e.kind {
         ExprKind::Lit(v) => ExprKind::Lit(*v),
         ExprKind::Var(x) => ExprKind::Var(subst_name(x, env)),

@@ -1,19 +1,21 @@
 //! Static call-graph analysis for parameterized procedures ([`crate::params`]):
-//! direct call edges, transitive global variable/array reachability (for L2
-//! strict disjoint aliasing), and transitive parameter-write flow (for `for`
-//! loop index protection).
+//! direct call edges, transitive global variable/array/struct-field
+//! reachability (for L2 strict disjoint aliasing), and transitive
+//! parameter-write flow (for `for` loop index protection).
 
 use crate::arrays::ArrayAccessKind;
 use crate::ast::{Expr, ExprKind, Name, StmtKind};
 use crate::check::MAIN;
 use crate::params::{RawProc, RawStmt, VarKind};
+use crate::structs::StructLayout;
 use std::collections::{HashMap, HashSet};
 
 /// Transitive call-graph facts over a program's procedures.
 pub(crate) struct CallGraph<'a> {
     /// Directed call edges `u -> v` (for known callees).
     edges: Vec<Vec<usize>>,
-    /// Declared globals and arrays referenced directly or transitively by each proc.
+    /// Declared globals, arrays, and lowered struct fields referenced directly
+    /// or transitively by each procedure.
     pub(crate) reachable_globals: Vec<HashSet<&'a str>>,
     /// For each proc `i` and parameter `k`, whether `i` writes param `k`.
     pub(crate) writes_param: Vec<Vec<bool>>,
@@ -24,6 +26,7 @@ impl<'a> CallGraph<'a> {
     pub(crate) fn analyze(
         declared: &HashSet<&'a str>,
         declared_arrays: &HashSet<&'a str>,
+        structs: &'a StructLayout,
         by_name: &HashMap<&'a str, usize>,
         procs: &'a [RawProc],
     ) -> Self {
@@ -43,6 +46,7 @@ impl<'a> CallGraph<'a> {
             let mut acc = Direct {
                 declared,
                 declared_arrays,
+                structs,
                 param_idx: &param_idx,
                 by_name,
                 procs,
@@ -83,6 +87,7 @@ impl<'a> CallGraph<'a> {
 struct Direct<'a, 'b> {
     declared: &'b HashSet<&'a str>,
     declared_arrays: &'b HashSet<&'a str>,
+    structs: &'a StructLayout,
     param_idx: &'b HashMap<&'a str, usize>,
     by_name: &'b HashMap<&'a str, usize>,
     procs: &'a [RawProc],
@@ -166,8 +171,18 @@ impl<'a> Direct<'a, '_> {
                         }
                     }
                     for arg in args {
-                        if matches!(arg.kind, VarKind::Global | VarKind::GlobalArray(_)) {
-                            self.globals.insert(arg.name.text.as_str());
+                        match &arg.kind {
+                            VarKind::Global | VarKind::GlobalArray(_) | VarKind::GlobalField => {
+                                self.globals.insert(arg.name.text.as_str());
+                            }
+                            VarKind::GlobalStruct(_) => {
+                                if let Some(sv) = self.structs.vars.get(arg.name.text.as_str()) {
+                                    for slot in &sv.ordered_slots {
+                                        self.globals.insert(slot.as_str());
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }

@@ -72,8 +72,9 @@ use crate::lal2_deck_record::cells;
 use crate::lal2_exch_hier::{self as h, Bank};
 use crate::lal2_exch_hier_run::{self as hr, Figures, Point};
 use crate::lal2_exch_m::{BANK_WORDS, CRC32, ETA, Workload};
-use crate::lal2_exch_report::{ETAS, R_CT, WORD_BITS, price};
+use crate::lal2_exch_report::{ETAS, R_CT, price};
 use crate::lal2_restart::Plan;
+use crate::tank_schema::WORD_BITS;
 
 /// `sha256::compress` after #737: 43,983 PISA-T steps, 11,832 of them
 /// memory steps.

@@ -10,7 +10,7 @@ use recant_engine::cases;
 use recant_engine::counters::Activity;
 use recant_engine::ledger::{self, Ledger, Mode, Shape, issued_se};
 use recant_engine::prices::{Prices, Tables};
-use recant_engine::stages::pe_cycle_se;
+use recant_engine::stages::{LINK_SE, PORT_SE, pe_cycle_se};
 use recant_engine::{report, report_energy};
 use recant_sim::presets::ASAP7;
 use recant_spice::tank_schema::{ADDER_SE, WORD_BITS};
@@ -256,4 +256,22 @@ fn retention_section_counts_cycles_at_stage2_picks() {
         );
         assert!(md.contains(&row), "missing row: {row}");
     }
+}
+
+#[test]
+fn assumptions_text_matches_stage_constants() {
+    let pe_units = ledger::ASSUMPTIONS
+        .iter()
+        .find(|(name, _)| *name == "pe-units")
+        .expect("pe-units assumption")
+        .1;
+    let move_se = LINK_SE.max(PORT_SE);
+    assert!(
+        pe_units.contains(&format!("{ADDER_SE} SE")),
+        "pe-units assumption drifted from ADDER_SE ({ADDER_SE}): {pe_units}"
+    );
+    assert!(
+        pe_units.contains(&format!("{move_se} SE")),
+        "pe-units assumption drifted from move unit SE ({move_se}): {pe_units}"
+    );
 }

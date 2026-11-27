@@ -29,13 +29,22 @@
 //! - module-level `%struct.Name = type { ... }` declarations are parsed
 //!   under RV32IM ABI alignment (`crate::clang_struct`) and omitted from
 //!   the rewritten module text;
+//! - referenced `static const` integer-array globals (`[N x i8|i16|i32]`,
+//!   `c"..."`, `zeroinitializer`) are normalized (`crate::clang_const`) to
+//!   little-endian `private unnamed_addr constant [B x i8] c"...", align A`,
+//!   failing closed on mutable, external, float/pointer, or malformed globals;
+//! - entry-block fixed integer-array `alloca`s and 2-argument
+//!   `llvm.lifetime.{start,end}.p0` calls/declarations are normalized
+//!   (`crate::clang_local`) to `[B x i8]` and 1-argument lifetime calls,
+//!   failing closed on non-entry, VLA, misaligned, or escaping `alloca`s;
 //! - constant-trip-count natural loops indexing `getelementptr` by a loop
 //!   control value or stepped `phi ptr` are folded (`crate::clang_fold`)
 //!   into constant-offset accesses;
-//! - scalar, fixed-array, and `%struct.T` `getelementptr` forms are
-//!   normalized (`crate::clang_gep`) into canonical `i8` / `[K x i8]`
+//! - scalar, fixed-array, `@const_global`, and `%struct.T` `getelementptr`
+//!   forms are normalized (`crate::clang_gep`) into canonical `i8` / `[K x i8]`
 //!   shapes accepted by `crate::gate_mem`, failing closed on unsupported
-//!   struct layouts, non-zero first index, or out-of-bounds indices;
+//!   struct layouts, non-zero first index, mismatched constant-global element
+//!   widths, or out-of-bounds indices;
 //!   `static` C helpers are supported when `clang -O1` inlines them into
 //!   the target function (surviving calls fail closed in the strict gate);
 //! - the attachments of [`DROPPED`] at a body line's end are dropped.
@@ -288,6 +297,7 @@ pub fn rewrite(ir: &str, name: &str) -> Result<Rewritten, (usize, String)> {
     module(ir)?;
     refusals(ir, name)?;
     let mut structs = crate::clang_struct::StructTable::parse(ir)?;
+    let consts = crate::clang_const::ConstTable::parse(ir)?;
     let mut rows: Vec<(usize, String)> = Vec::new();
     let (mut in_body, mut entry) = (false, None);
     for (k, l) in ir.split('\n').enumerate() {
@@ -309,6 +319,8 @@ pub fn rewrite(ir: &str, name: &str) -> Result<Rewritten, (usize, String)> {
             let (d, unnamed) = define(l);
             (in_body, entry) = (true, Some(unnamed));
             d
+        } else if l.starts_with("declare void @llvm.lifetime.") {
+            crate::clang_local::normalize_lifetime_declare(l)
         } else {
             l.to_string()
         };
@@ -323,13 +335,29 @@ pub fn rewrite(ir: &str, name: &str) -> Result<Rewritten, (usize, String)> {
         let end = start + rel_end;
         let head = rows[start].1.clone();
         let mut body_rows = rows[start + 1..end].to_vec();
-        if (head.contains("(ptr ") || head.contains(", ptr "))
-            && let Some(folded) = crate::clang_fold::fold(&head, &body_rows)?
-        {
+        let allocas = crate::clang_local::normalize_allocas(&mut body_rows)?;
+        let should_fold = head.contains("(ptr ")
+            || head.contains(", ptr ")
+            || !allocas.is_empty()
+            || body_rows
+                .iter()
+                .any(|(_, l)| l.contains(" = getelementptr "));
+        if should_fold && let Some(folded) = crate::clang_fold::fold(&head, &body_rows)? {
             body_rows = folded;
         }
-        crate::clang_gep::rewrite_body(&head, &mut body_rows, &mut structs)?;
+        crate::clang_local::normalize_lifetimes_and_check_escapes(&mut body_rows, &allocas, ir)?;
+        let const_replacements = consts.used_in_body(&body_rows)?;
+        crate::clang_gep::rewrite_body(&head, &mut body_rows, &mut structs, &allocas, &consts)?;
         rows.splice(start + 1..end, body_rows);
+        if !const_replacements.is_empty() {
+            for (line_no, text) in &mut rows {
+                if let Some(norm) = const_replacements.get(line_no)
+                    && text.starts_with('@')
+                {
+                    *text = norm.clone();
+                }
+            }
+        }
     }
     let (lines, text): (Vec<usize>, Vec<String>) = rows.into_iter().unzip();
     Ok(Rewritten {

@@ -5,13 +5,16 @@
 //! `[K x i8]` shapes accepted by `crate::gate_mem`:
 //! - single-index scalar strides `i8`/`i16`/`i32`/`i64` (and `[K x i8]`) ->
 //!   `i8` / `[2 x i8]` / `[4 x i8]` / `[8 x i8]` / `[K x i8]`;
-//! - fixed-array GEPs `[N x iK], ptr %p, i32 0, i32 idx` (dynamic or bounded
+//! - fixed-array GEPs `[N x iK], ptr %p|@TBL, i32 0, i32 idx` (dynamic on exact
+//!   parameter or constant-global byte size + element width, or bounded
 //!   constant `0 <= idx < N`) and multi-index `%struct.T` / `[N x %struct.T]`
 //!   GEPs -> canonical constant byte-offset `i8` GEPs (`getelementptr ... i8,
-//!   ptr %p, i32 off`), failing closed on non-zero first index, negative or
-//!   out-of-bounds field/array indices, unsupported struct layouts, or
-//!   undersized `dereferenceable(bytes)` on a pointer parameter.
+//!   ptr %p|@TBL, i32 off`), failing closed on non-zero first index, negative
+//!   or out-of-bounds field/array indices, unsupported struct layouts,
+//!   mismatched constant-global element widths, or undersized
+//!   `dereferenceable(bytes)` / `alloca` / constant-global sizes.
 
+use crate::clang_const::ConstTable;
 use crate::clang_struct::{MemberTy, StructTable};
 use std::collections::HashMap;
 
@@ -25,20 +28,22 @@ fn scalar_stride_ty(bytes: u32) -> Option<&'static str> {
     }
 }
 
-fn stride_ty(t: &str) -> Option<&'static str> {
+fn stride_info(t: &str) -> Option<(&'static str, u32)> {
     match t {
-        "i8" => Some("i8"),
-        "i16" => Some("[2 x i8]"),
-        "i32" => Some("[4 x i8]"),
-        "i64" => Some("[8 x i8]"),
+        "i8" => Some(("i8", 1)),
+        "i16" => Some(("[2 x i8]", 2)),
+        "i32" => Some(("[4 x i8]", 4)),
+        "i64" => Some(("[8 x i8]", 8)),
         _ => None,
     }
 }
 
-fn is_byte_array_ty(ty: &str) -> bool {
+fn byte_array_stride(ty: &str) -> Option<u32> {
     ty.strip_prefix('[')
         .and_then(|s| s.strip_suffix(" x i8]"))
-        .is_some_and(|n| !n.starts_with('0') && n.parse::<u32>().is_ok_and(|k| k > 0))
+        .filter(|n| !n.starts_with('0'))
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|&k| k > 0)
 }
 
 /// Parse `noalias` + `dereferenceable(N)` parameter byte sizes from a rewritten
@@ -77,12 +82,14 @@ fn param_deref_bytes(head: &str) -> HashMap<String, u32> {
     out
 }
 
-/// Normalize one `getelementptr` line against `structs` and known pointer
-/// parameter `dereferenceable(bytes)` sizes.
+/// Normalize one `getelementptr` line against `structs`, pointer parameter
+/// `dereferenceable(bytes)` sizes, local `alloca` sizes, and `consts`.
 pub(crate) fn gep(
     s: &str,
     structs: &mut StructTable,
     param_bytes: &HashMap<String, u32>,
+    allocas: &HashMap<String, u32>,
+    consts: &ConstTable,
 ) -> Result<String, String> {
     let Some((lhs, rest)) = s.split_once(" = getelementptr ") else {
         return Ok(s.to_string());
@@ -108,16 +115,27 @@ pub(crate) fn gep(
     let [ty, base, idx0, rest @ ..] = ps.as_slice() else {
         return Ok(s.to_string());
     };
+    let global_name = base
+        .strip_prefix("ptr @")
+        .map(|g| g.trim().trim_matches('"'));
 
     // Single-index scalar or `[K x i8]` GEP.
     if rest.is_empty() {
-        if let Some(out_ty) = stride_ty(ty) {
+        let resolved = stride_info(ty).or_else(|| byte_array_stride(ty).map(|b| (*ty, b)));
+        if let Some((out_ty, stride_bytes)) = resolved {
+            if let Some(g) = global_name
+                && let Some(cg) = consts.lookup(g).map_err(|(_, e)| e)?
+                && idx0.contains('%')
+                && stride_bytes != cg.elem_bytes
+            {
+                return Err(format!(
+                    "clang C: dynamic GEP stride ({stride_bytes} bytes) mismatches constant global `@{g}` element width ({} bytes)",
+                    cg.elem_bytes
+                ));
+            }
             return Ok(format!(
                 "{lhs} = getelementptr {flags}{out_ty}, {base}, {idx0}"
             ));
-        }
-        if is_byte_array_ty(ty) {
-            return Ok(format!("{lhs} = getelementptr {flags}{ty}, {base}, {idx0}"));
         }
         if !ty.starts_with('%') {
             return Ok(s.to_string());
@@ -136,14 +154,47 @@ pub(crate) fn gep(
             "clang C: struct/aggregate GEP requires zero first index (`i32 0`), got `{idx0}`"
         ));
     }
-    if let Some(p) = base.strip_prefix("ptr %")
-        && let Some(&avail) = param_bytes.get(p)
-        && root.size() > avail
-    {
-        return Err(format!(
-            "clang C: `{ty}` ({} bytes) exceeds dereferenceable({avail}) of `%{p}`",
-            root.size()
-        ));
+    if let Some(p) = base.strip_prefix("ptr %") {
+        if let Some(&avail) = param_bytes.get(p)
+            && root.size() > avail
+        {
+            return Err(format!(
+                "clang C: `{ty}` ({} bytes) exceeds dereferenceable({avail}) of `%{p}`",
+                root.size()
+            ));
+        }
+        if let Some(&avail) = allocas.get(p)
+            && root.size() > avail
+        {
+            return Err(format!(
+                "clang C: `{ty}` ({} bytes) exceeds `alloca` size ({avail} bytes) of `%{p}`",
+                root.size()
+            ));
+        }
+    }
+    let mut const_global = None;
+    if let Some(g) = global_name {
+        let Some(cg) = consts.lookup(g).map_err(|(_, e)| e)? else {
+            return Err(format!("clang C: aggregate GEP on unknown global `@{g}`"));
+        };
+        if root.size() > cg.bytes {
+            return Err(format!(
+                "clang C: `{ty}` ({} bytes) exceeds constant global `@{g}` ({} bytes)",
+                root.size(),
+                cg.bytes
+            ));
+        }
+        match &root {
+            MemberTy::Array { elem, .. } if matches!(elem.as_ref(), MemberTy::Int { bytes } if *bytes == cg.elem_bytes) =>
+                {}
+            _ => {
+                return Err(format!(
+                    "clang C: `{ty}` mismatches constant global `@{g}` ({}-byte integer array)",
+                    cg.elem_bytes
+                ));
+            }
+        }
+        const_global = Some(cg);
     }
 
     let mut cur = &root;
@@ -153,17 +204,20 @@ pub(crate) fn gep(
             return Err(format!("clang C: unsupported GEP index `{raw_idx}`"));
         };
         if tok.starts_with('%') {
-            // Dynamic index allowed only on a top-level `[N x iK]` array matching
-            // the parameter's exact `dereferenceable` byte size so sub-array bounds
-            // inside larger structs are never silently widened.
+            // Dynamic index allowed only on a flat top-level `[N x iK]` array
+            // (`pos == 0 && rest.len() == 1`) matching the parameter's exact
+            // `dereferenceable` byte size or constant global's exact byte size
+            // and element width, so nested sub-arrays are never widened.
             let exact_param = base
                 .strip_prefix("ptr %")
                 .and_then(|p| param_bytes.get(p))
                 .is_some_and(|&avail| avail == root.size());
-            if pos + 1 == rest.len()
+            let exact_const = const_global.is_some_and(|cg| cg.bytes == root.size());
+            if pos == 0
+                && rest.len() == 1
                 && offset == 0
                 && !ty.starts_with('%')
-                && exact_param
+                && (exact_param || exact_const)
                 && let MemberTy::Array { elem, .. } = cur
                 && let MemberTy::Int { bytes } = elem.as_ref()
                 && let Some(out_ty) = scalar_stride_ty(*bytes)
@@ -234,11 +288,13 @@ pub(crate) fn rewrite_body(
     head: &str,
     rows: &mut [(usize, String)],
     structs: &mut StructTable,
+    allocas: &HashMap<String, u32>,
+    consts: &ConstTable,
 ) -> Result<(), (usize, String)> {
     let param_bytes = param_deref_bytes(head);
     for (line, text) in rows.iter_mut() {
         if text.contains(" = getelementptr ") {
-            *text = gep(text, structs, &param_bytes).map_err(|e| (*line, e))?;
+            *text = gep(text, structs, &param_bytes, allocas, consts).map_err(|e| (*line, e))?;
         }
     }
     Ok(())
@@ -247,77 +303,66 @@ pub(crate) fn rewrite_body(
 #[cfg(test)]
 mod tests {
     use super::gep;
+    use crate::clang_const::ConstTable;
     use crate::clang_struct::StructTable;
     use std::collections::HashMap;
 
     #[test]
     fn rewrites_scalar_array_and_struct_geps() {
-        let ir = "\
-%struct.inner = type { [4 x i16], i32 }
-%struct.outer = type { i8, %struct.inner, i64 }
-";
+        let ir = "%struct.inner = type { [4 x i16], i32 }\n%struct.outer = type { i8, %struct.inner, i64 }\n@TBL32 = internal unnamed_addr constant [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 4\n@SBOX = internal unnamed_addr constant [4 x i8] c\"abcd\", align 1\n";
         let mut st = StructTable::parse(ir).expect("parses");
+        let ct = ConstTable::parse(ir).expect("consts");
         let empty = HashMap::new();
-        assert_eq!(
-            gep(
-                "  %7 = getelementptr inbounds nuw i32, ptr %0, i32 %5",
-                &mut st,
-                &empty
-            )
-            .unwrap(),
-            "  %7 = getelementptr inbounds nuw [4 x i8], ptr %0, i32 %5"
-        );
-        assert_eq!(
-            gep(
-                "  %8 = getelementptr inbounds i16, ptr %0, i32 %6",
-                &mut st,
-                &empty
-            )
-            .unwrap(),
-            "  %8 = getelementptr [2 x i8], ptr %0, i32 %6"
-        );
         let exact16 = HashMap::from([("0".to_string(), 16u32)]);
-        assert_eq!(
-            gep(
+        for (input, params, want) in [
+            (
+                "  %7 = getelementptr inbounds nuw i32, ptr %0, i32 %5",
+                &empty,
+                "  %7 = getelementptr inbounds nuw [4 x i8], ptr %0, i32 %5",
+            ),
+            (
+                "  %8 = getelementptr inbounds i16, ptr %0, i32 %6",
+                &empty,
+                "  %8 = getelementptr [2 x i8], ptr %0, i32 %6",
+            ),
+            (
                 "  %6 = getelementptr inbounds nuw [4 x i32], ptr %0, i32 0, i32 %4",
-                &mut st,
-                &exact16
-            )
-            .unwrap(),
-            "  %6 = getelementptr inbounds nuw [4 x i8], ptr %0, i32 %4"
-        );
-        assert_eq!(
-            gep(
+                &exact16,
+                "  %6 = getelementptr inbounds nuw [4 x i8], ptr %0, i32 %4",
+            ),
+            (
+                "  %6 = getelementptr inbounds nuw [4 x i32], ptr @TBL32, i32 0, i32 %4",
+                &empty,
+                "  %6 = getelementptr inbounds nuw [4 x i8], ptr @TBL32, i32 %4",
+            ),
+            (
+                "  %6 = getelementptr inbounds nuw [4 x i8], ptr @SBOX, i32 0, i32 %4",
+                &empty,
+                "  %6 = getelementptr inbounds nuw i8, ptr @SBOX, i32 %4",
+            ),
+            (
                 "  %6 = getelementptr inbounds nuw %struct.outer, ptr %0, i32 0, i32 1, i32 0, i32 3",
-                &mut st,
-                &empty
-            )
-            .unwrap(),
-            "  %6 = getelementptr inbounds nuw i8, ptr %0, i32 10"
-        );
-        assert_eq!(
-            gep(
+                &empty,
+                "  %6 = getelementptr inbounds nuw i8, ptr %0, i32 10",
+            ),
+            (
                 "  %6 = getelementptr inbounds nuw %struct.outer, ptr %0, i32 0, i32 2",
-                &mut st,
-                &empty
-            )
-            .unwrap(),
-            "  %6 = getelementptr inbounds nuw i8, ptr %0, i32 16"
-        );
-        assert_eq!(
-            gep(
+                &empty,
+                "  %6 = getelementptr inbounds nuw i8, ptr %0, i32 16",
+            ),
+            (
                 "  %6 = getelementptr inbounds nuw [2 x %struct.inner], ptr %0, i32 0, i32 1, i32 1",
-                &mut st,
-                &empty
-            )
-            .unwrap(),
-            "  %6 = getelementptr inbounds nuw i8, ptr %0, i32 20"
-        );
-        let bad_ptr_stride = "  %6 = getelementptr inbounds nuw ptr, ptr %0, i32 %4";
-        assert_eq!(
-            gep(bad_ptr_stride, &mut st, &empty).unwrap(),
-            bad_ptr_stride
-        );
+                &empty,
+                "  %6 = getelementptr inbounds nuw i8, ptr %0, i32 20",
+            ),
+            (
+                "  %6 = getelementptr inbounds nuw ptr, ptr %0, i32 %4",
+                &empty,
+                "  %6 = getelementptr inbounds nuw ptr, ptr %0, i32 %4",
+            ),
+        ] {
+            assert_eq!(gep(input, &mut st, params, &empty, &ct).unwrap(), want);
+        }
     }
 
     #[test]
@@ -325,9 +370,12 @@ mod tests {
         let ir = "\
 %struct.s = type { [4 x i32], i32 }
 %struct.packed = type <{ i8, i32 }>
+@TBL32 = internal unnamed_addr constant [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 4
 ";
         let mut st = StructTable::parse(ir).expect("parses");
+        let ct = ConstTable::parse(ir).expect("consts");
         let bounds = HashMap::from([("0".to_string(), 20u32), ("small".to_string(), 16u32)]);
+        let allocas = HashMap::from([("loc".to_string(), 16u32)]);
         for (line, want) in [
             (
                 "  %2 = getelementptr inbounds nuw %struct.s, ptr %0, i32 1, i32 0",
@@ -369,8 +417,40 @@ mod tests {
                 "  %2 = getelementptr inbounds nuw [4 x i32], ptr %0, i32 0, i32 %k",
                 "non-constant index",
             ),
+            (
+                "  %2 = getelementptr inbounds nuw [4 x i32], ptr %loc, i32 0, i32 %k",
+                "non-constant index",
+            ),
+            (
+                "  %2 = getelementptr inbounds nuw [8 x i32], ptr %loc, i32 0, i32 0",
+                "exceeds `alloca` size (16 bytes)",
+            ),
+            (
+                "  %2 = getelementptr inbounds nuw [8 x i16], ptr @TBL32, i32 0, i32 %k",
+                "mismatches constant global `@TBL32`",
+            ),
+            (
+                "  %2 = getelementptr inbounds nuw [8 x i32], ptr @TBL32, i32 0, i32 %k",
+                "exceeds constant global `@TBL32` (16 bytes)",
+            ),
+            (
+                "  %2 = getelementptr inbounds nuw i16, ptr @TBL32, i32 %k",
+                "mismatches constant global `@TBL32`",
+            ),
+            (
+                "  %2 = getelementptr inbounds nuw [4 x i32], ptr @NOPE, i32 0, i32 %k",
+                "unknown global `@NOPE`",
+            ),
+            (
+                "  %2 = getelementptr inbounds nuw [4 x [4 x i8]], ptr %small, i32 0, i32 0, i32 %k",
+                "non-constant index",
+            ),
+            (
+                "  %2 = getelementptr inbounds nuw [2 x [2 x i32]], ptr @TBL32, i32 0, i32 0, i32 %k",
+                "mismatches constant global `@TBL32`",
+            ),
         ] {
-            let err = gep(line, &mut st, &bounds).unwrap_err();
+            let err = gep(line, &mut st, &bounds, &allocas, &ct).unwrap_err();
             assert!(err.contains(want), "`{line}` -> `{err}` lacks `{want}`");
         }
     }

@@ -1,9 +1,9 @@
 //! Committed C99/Clang LLVM IR fixture generator and drift checker
 //! (`recant-clang-ir`, #869, #873, PLAYBOOK §4).
 //!
-//! Reads the six single-source `.c` files under
+//! Reads the single-source `.c` files under
 //! `crates/recant-lift/tests/data/clang_c99/`, computes SHA-256 digests via
-//! `recant_workloads::sha256::digest`, and writes or verifies all nine
+//! `recant_workloads::sha256::digest`, and writes or verifies all eleven
 //! committed `.ll` fixtures with a line-1 Playbook §4 marker:
 //!
 //! `; GENERATED from crates/recant-lift/tests/data/clang_c99/<src> (sha256=<64-hex>, body_sha256=<64-hex>, flags=<flags>) by crates/recant-lift (recant-clang-ir); do not edit`
@@ -30,7 +30,7 @@ struct Fixture {
     flags: &'static [&'static str],
 }
 
-const FIXTURES: [Fixture; 9] = [
+const FIXTURES: [Fixture; 11] = [
     Fixture {
         out: "kernels_rv32im.ll",
         src: "kernels.c",
@@ -74,6 +74,16 @@ const FIXTURES: [Fixture; 9] = [
     Fixture {
         out: "structs_refused_rv32im.ll",
         src: "structs_refused.c",
+        flags: &["--target=riscv32", "-march=rv32im"],
+    },
+    Fixture {
+        out: "tables_rv32im.ll",
+        src: "tables.c",
+        flags: &["--target=riscv32", "-march=rv32im"],
+    },
+    Fixture {
+        out: "tables_refused_rv32im.ll",
+        src: "tables_refused.c",
         flags: &["--target=riscv32", "-march=rv32im"],
     },
 ];
@@ -294,7 +304,7 @@ fn run_dir(
     }
 }
 
-/// Generate (`check == false`) or verify (`check == true`) all nine committed
+/// Generate (`check == false`) or verify (`check == true`) all eleven committed
 /// clang C99 LLVM IR fixtures in `dir` using `clang_bin()`.
 pub fn run(dir: &Path, check: bool) -> Result<(), (u8, Vec<String>)> {
     let bin = clang_bin();

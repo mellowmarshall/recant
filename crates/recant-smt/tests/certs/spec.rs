@@ -11,6 +11,13 @@
 //!   interpreter (the subject lowered by recant-mir): the run stops, or
 //!   its exit state fails an `ensures` clause, from an entry state that
 //!   meets the premises.
+//! - Soundness regressions (review of #916): an `ensures` clause's memory
+//!   reads are part of the claim, not premises, so a postcondition that
+//!   reads past the memory cannot hide a run that stops with `SMem`, nor
+//!   pass when its own read is out of range; and a parameterized
+//!   procedure's contract that reads a declared word a call passes as an
+//!   argument (scalar, struct field, whole struct) is refused, where the
+//!   R-MIR interpreter shows the call changing that word.
 
 use crate::support::z3;
 use recant_mir::interp::run;
@@ -22,6 +29,7 @@ use recant_smt::model::Val;
 use recant_smt::solver;
 use recant_smt::spec_cert::spec;
 use recant_syntax::contracts::{self, Side, Subject, Words};
+use recant_syntax::diag::Code;
 
 /// An annotated example and the run its certificate is for.
 struct Kernel {
@@ -177,7 +185,8 @@ fn confirm(sub: &Subject, k: &Kernel, cex: &Cex) -> (String, Vec<u32>) {
                 mem: &end[n..],
             };
             let failed: Vec<String> = side(Side::Ensures)
-                .filter(|c| c.holds(&entry, &exit) == Some(false))
+                // a word past the memory fails the clause too
+                .filter(|c| c.holds(&entry, &exit) != Some(true))
                 .map(|c| format!("{:?}", c.span))
                 .collect();
             assert!(!failed.is_empty(), "the run meets every ensures clause");
@@ -193,16 +202,22 @@ fn confirm(sub: &Subject, k: &Kernel, cex: &Cex) -> (String, Vec<u32>) {
 fn near_miss(file: &str, from: &str, to: &str) -> (String, Vec<u32>, Vec<String>) {
     let src = source(file);
     assert!(src.contains(from), "{file}: the edit {from:?} applies");
-    let edited = src.replacen(from, to, 1);
-    let sub = subject(file, &edited);
-    let k = kernel(file);
-    let name = format!("{}-near", file.trim_end_matches(".rc"));
-    let (outcome, secs) = decide(&certificate(&name, &sub, k));
+    let name = format!("{}-near {to:?}", file.trim_end_matches(".rc"));
+    refuted(&name, &src.replacen(from, to, 1), kernel(file))
+}
+
+/// `src`'s contract is refuted, and the R-MIR interpreter confirms the
+/// counterexample. What it did, the counterexample's entry words and the
+/// store's names.
+fn refuted(name: &str, src: &str, k: &Kernel) -> (String, Vec<u32>, Vec<String>) {
+    let sub = subject(name, src);
+    let id: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+    let (outcome, secs) = decide(&certificate(&id, &sub, k));
     let Outcome::Refuted(cex) = outcome else {
-        panic!("{file}: {from:?} -> {to:?} is not refuted: {outcome:?}");
+        panic!("{name}: not refuted: {outcome:?}");
     };
     let (did, words) = confirm(&sub, k, &cex);
-    println!("spec: {file:<20} {to:?} refuted in {secs:>7.3} s; R-MIR {did}");
+    println!("spec: {name:<44} refuted in {secs:>7.3} s; R-MIR {did}");
     let names = sub.program.vars.iter().map(|n| n.text.clone()).collect();
     (did, words, names)
 }
@@ -269,4 +284,84 @@ fn pid_with_a_weak_excess_precondition_is_refuted_by_a_stop() {
     );
     assert_eq!(did, "stops with SAssert");
     assert_eq!(word(&words, &names, "integ_excess"), 1);
+}
+
+/// A one-word memory: the run lines' shape for a program that reads `m[0]`.
+const ONE_WORD: Kernel = Kernel {
+    file: "",
+    fuel: None,
+    memory: Some(1),
+};
+
+/// The review's reproducer: `ensures m[x] == 0` reads past the memory for
+/// `x == 1`, the run where the body stops with `SMem`. Were the read in
+/// range a premise, that run would be left out and the claim proved.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_ensures_read_cannot_hide_a_memory_stop() {
+    let src = "x y\n\nprocedure main\n  requires x < 2\n  requires m[0] == 0\n  ensures m[x] == 0\n  if x == 0 then skip else y ^= m[2] fi x == 0\n";
+    let (did, words, names) = refuted("ensures-read-stop", src, &ONE_WORD);
+    assert_eq!(did, "stops with SMem");
+    assert_eq!(word(&words, &names, "x"), 1);
+}
+
+/// A body that never stops, whose `ensures` clause reads past the memory
+/// for `x == 1`: the claim must show the read in range, and cannot.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_ensures_read_past_the_memory_is_refuted() {
+    let src = "x y\n\nprocedure main\n  requires x < 2\n  requires m[0] == 0\n  ensures m[x] == 0\n  y ^= x\n";
+    let (did, words, names) = refuted("ensures-read-range", src, &ONE_WORD);
+    assert!(did.starts_with("ends failing"), "{did}");
+    assert_eq!(word(&words, &names, "x"), 1);
+}
+
+/// A parameterized procedure `p` whose contract reads the declared word
+/// `word` that `main`'s call passes as an argument (alone, as a struct
+/// field, or in a whole struct): the contract is refused (`R-WF-021` at
+/// `at`), and the program without it, run on the R-MIR interpreter,
+/// changes the word the contract says stays.
+fn alias_refused(src: &str, at: &str, word: usize) {
+    let ds = contracts::parse(src).expect_err("the contract is refused");
+    let hit = ds
+        .iter()
+        .any(|d| d.code == Code::ContractScope && &src[d.span.start..d.span.end] == at);
+    assert!(hit, "{ds:?}");
+    let cut: String = (src.lines())
+        .filter(|l| !l.trim_start().starts_with("ensures"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let program = recant_syntax::parse(&cut).unwrap_or_else(|d| panic!("{d:?}"));
+    let module = recant_mir::lower::lower(&program).unwrap_or_else(|d| panic!("{d:?}"));
+    let checked = wf::check(&module).unwrap_or_else(|e| panic!("{e:?}"));
+    let start = vec![0; program.vars.len()];
+    let end = run(&checked, Dir::Forward, 4, 0, &start).expect("the run ends");
+    assert_ne!(end[word], start[word], "the call changes the word: {end:?}");
+}
+
+#[test]
+fn a_scalar_argument_cannot_alias_a_contract_word() {
+    alias_refused(
+        "g\n\nprocedure p(a)\n  ensures g == old(g)\n  a += 1\n\nprocedure main\n  call p(g)\n",
+        "g",
+        0,
+    );
+}
+
+#[test]
+fn a_field_argument_cannot_alias_a_contract_word() {
+    alias_refused(
+        "struct T { f, h }\nstruct T s\n\nprocedure p(a)\n  ensures s.f == old(s.f)\n  a += 1\n\nprocedure main\n  call p(s.f)\n",
+        "s",
+        0,
+    );
+}
+
+#[test]
+fn a_struct_argument_cannot_alias_a_contract_word() {
+    alias_refused(
+        "struct T { f, h }\nstruct T s\n\nprocedure p(struct T t)\n  ensures s.f == old(s.f)\n  t.f += 1\n\nprocedure main\n  call p(s)\n",
+        "s",
+        0,
+    );
 }

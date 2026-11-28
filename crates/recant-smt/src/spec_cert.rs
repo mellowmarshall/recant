@@ -6,9 +6,10 @@
 //!
 //! **Claim.** For every entry state whose slots are zero, whose words
 //! satisfy every `requires` clause, and whose data memory has every word a
-//! clause reads, the run ends (it stops for no reason: no failed
-//! assertion, no `SFuel`, no park or memory stop) and its exit state
-//! satisfies every `ensures` clause. The premises alone must be `sat`, or
+//! `requires` clause reads, the run ends (it stops for no reason: no
+//! failed assertion, no `SFuel`, no park or memory stop) and its exit
+//! state has every word an `ensures` clause reads and satisfies every
+//! `ensures` clause. The premises alone must be `sat`, or
 //! the claim would hold vacuously; the premises with the claim negated
 //! must be `unsat` ([`crate::cert::two_checks`]).
 //!
@@ -24,7 +25,9 @@
 //! - **Clauses.** A clause's word is core.bend's `eval`
 //!   ([`crate::core_word::eval`]) on its atoms: a store word of the
 //!   clause's state, an entry word (`old`), or a memory word of the
-//!   clause's state, whose address is in range (a premise). A clause holds
+//!   clause's state, whose address is in range: a premise for a
+//!   `requires` clause, part of the claim for an `ensures` clause (so a
+//!   postcondition cannot leave out a run that fails). A clause holds
 //!   when its word is not zero (`truth`).
 
 use crate::cert::{Certificate, Claim, two_checks};
@@ -91,7 +94,7 @@ pub fn spec(
     let names = &sub.program.vars;
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt spec certificate: {name}\nclaim: for every entry state whose slots are zero, whose words satisfy every requires clause and whose memory has every word a clause reads, core.bend's exec of the procedure ends and its exit state satisfies every ensures clause\nthe first check-sat (the premises) must be sat, the second unsat"
+        "recant-smt spec certificate: {name}\nclaim: for every entry state whose slots are zero, whose words satisfy every requires clause and whose memory has every word a requires clause reads, core.bend's exec of the procedure ends and its exit state has every word an ensures clause reads and satisfies every ensures clause\nthe first check-sat (the premises) must be sat, the second unsat"
     ));
     let x: Vec<String> = (0..core.vars)
         .map(|i| s.declare(&format!("x{i}"), Sort::Bv(32)))
@@ -139,17 +142,18 @@ pub fn spec(
     };
     let mut pre: Vec<String> = sub.zero.iter().map(|&i| eq(&x[i], &lit(32, 0))).collect();
     let mut post = vec![o.ok.clone()];
-    let mut reads = Vec::new();
     for c in &sub.clauses {
+        // a requires clause's memory reads are premises; an ensures
+        // clause's are part of what the run must establish
         let (at, out) = match c.side {
             Side::Requires => (&entry, &mut pre),
             Side::Ensures => (&exit, &mut post),
         };
-        let mut atoms = Vec::new();
+        let (mut atoms, mut reads) = (Vec::new(), Vec::new());
         let e = exp(&c.term, at, &entry, &mut reads, &mut atoms)?;
+        out.extend(reads);
         out.push(truth(&value(&e, &atoms)?));
     }
-    pre.extend(reads);
     let mut premises = s.clone();
     premises.assert_named("requires", &and(&pre));
     s.assert_named("requires", &and(&pre));

@@ -31,6 +31,7 @@ pub mod ast;
 mod callgraph;
 pub mod check;
 pub mod contracts;
+mod contracts_read;
 pub mod corebend;
 pub mod diag;
 pub mod ebnf;

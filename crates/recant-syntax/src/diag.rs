@@ -71,7 +71,8 @@ pub enum Code {
     /// a struct argument whose kind or struct type mismatches the parameter.
     StructKind,
     /// A contract clause names a word that is neither a parameter of its
-    /// procedure nor a declared variable, struct field or `const`.
+    /// procedure nor a declared variable, struct field or `const`; or a
+    /// parameterized procedure's contract names a declared word.
     ContractScope,
     /// A contract clause written as a statement (an update, a swap, or
     /// `x = e`): a clause is a pure condition.
@@ -379,7 +380,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         21,
         "contract-scope",
-        "a `requires` or `ensures` clause names a word that is neither a parameter of its procedure nor a declared variable, struct field or `const` (a local of the body, or no declaration at all): a contract speaks only of the procedure's interface",
+        "a `requires` or `ensures` clause names a word that is neither a parameter of its procedure nor a declared variable, struct field or `const` (a local of the body, or no declaration at all), or a procedure with parameters has a contract that names a declared variable, struct or array (a call may pass it as an argument; L2 checks arguments against the body only): a contract speaks only of the procedure's interface",
         "R-BND",
     ),
     row(

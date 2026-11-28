@@ -344,15 +344,51 @@ fn raw_memory_in_a_contract_of_a_program_with_arrays_is_refused() {
     );
 }
 
+/// A parameterized procedure's contract cannot read a declared word: a
+/// call could pass it as an argument (L2 checks the body only).
 #[test]
-fn an_array_in_a_contract_is_not_a_word() {
+fn a_declared_word_is_out_of_a_parameterized_contract() {
+    expect(
+        PID,
+        &[("ensures s.prev == y", "ensures s.prev == setpoint")],
+        &[want(
+            Code::ContractScope,
+            At::Edit(0, 0, 21),
+            "setpoint",
+            "a call may pass it",
+        )],
+    );
+    expect(
+        PID,
+        &[("ensures s.prev == y", "ensures s.prev == st.prev")],
+        &[want(
+            Code::ContractScope,
+            At::Edit(0, 0, 21),
+            "st",
+            "or a struct that holds it",
+        )],
+    );
     expect(
         PID,
         &[("ensures s.prev == y", "ensures s.prev == meas")],
         &[want(
-            Code::ArrayKind,
+            Code::ContractScope,
             At::Edit(0, 0, 21),
             "meas",
+            "a call may pass it",
+        )],
+    );
+}
+
+#[test]
+fn an_array_in_a_contract_is_not_a_word() {
+    expect(
+        "scoped/array_mix_proc.rc",
+        &[("procedure main", "procedure main ensures tag == a")],
+        &[want(
+            Code::ArrayKind,
+            At::Edit(0, 0, 31),
+            "a",
             "is an array",
         )],
     );

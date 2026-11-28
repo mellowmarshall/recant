@@ -189,8 +189,11 @@ impl BuiltRlib {
             }
         }
         recant_meter::charge(recant_meter::Unit::Child, 1);
+        // Keep incremental CGU emission on so `pub const fn` kernels retain
+        // standalone LLVM definitions when CI sets `CARGO_INCREMENTAL=0` (#925).
         let output = Command::new("cargo")
             .current_dir(ws)
+            .env("CARGO_INCREMENTAL", "1")
             .args([
                 "rustc",
                 "--locked",

@@ -63,8 +63,12 @@ pub fn emit_workloads_ir(root: &Path, ir_path: &Path, target_dir: &Path) -> Resu
     }
     let emit_ir = format!("--emit=llvm-ir={}", ir_path.display());
     recant_meter::charge(recant_meter::Unit::Child, 1);
+    // Keep incremental CGU emission on so `pub const fn` beachhead kernels
+    // (e.g. `aes128::gmul`) retain standalone LLVM definitions even when CI
+    // sets `CARGO_INCREMENTAL=0` (#925).
     let output = Command::new("cargo")
         .current_dir(root)
+        .env("CARGO_INCREMENTAL", "1")
         .args([
             "rustc",
             "--locked",

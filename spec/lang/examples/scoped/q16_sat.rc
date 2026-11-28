@@ -1,0 +1,81 @@
+// Q16.16 saturating add, subtract and multiply (#44 Stdlib v0) of two
+// signed Q16.16 words x and y (i32 in two's complement), each written out of
+// place into a `struct Sat { val, ovf }` that starts at zero. Where
+// `recant_workloads::q16::{add, sub, mul}` returns `Ok(v)`, val is v and ovf
+// is 0; where it returns `Err(Overflow)`, ovf is 1 and val saturates toward
+// the sign of the exact result (0x7FFFFFFF or 0x80000000 = i32::MAX or
+// i32::MIN). Add and subtract overflow when the operands' signs force a sign
+// change. The product is rounded half up (`q16::round_shift`, which is
+// floor((p + 2^15) / 2^16)): `q16_mul` holds p + 2^15 as a 64-bit pair
+// (lo, hi), with the signed high word of p from four 16 x 16 partial
+// products (`mulhi_s`, uncomputed by `uncall`), and the rounded result fits
+// an i32 exactly when bits 47..63 of p + 2^15 agree. Inputs x and y are never
+// written, so the backward run returns every output to zero.
+//
+// Store order: x, y, sum__val, sum__ovf, diff__val, diff__ovf, prod__val,
+//   prod__ovf; slots: mid (mulhi_s), lo, hi (q16_mul).
+//
+// run: [0x00018000, 0x00028000, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0x00018000, 0x00028000, 0x00040000, 0, 0xFFFF0000, 0, 0x0003C000, 0, 0, 0, 0]
+// run: [0x7FFFFFFF, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0x7FFFFFFF, 1, 0x7FFFFFFF, 1, 0x7FFFFFFE, 0, 0x00008000, 0, 0, 0, 0]
+// run: [0x80000000, 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0x80000000, 0x80000000, 0x80000000, 1, 0, 0, 0x7FFFFFFF, 1, 0, 0, 0]
+// run: [0x80000000, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0x80000000, 1, 0x80000001, 0, 0x80000000, 1, 0xFFFF8000, 0, 0, 0, 0]
+// run: [0x7FFFFFFF, 0xFFFFFFFF, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0x7FFFFFFF, 0xFFFFFFFF, 0x7FFFFFFE, 0, 0x7FFFFFFF, 1, 0xFFFF8000, 0, 0, 0, 0]
+// run: [0x7FFF8000, 0x00010001, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0x7FFF8000, 0x00010001, 0x7FFFFFFF, 1, 0x7FFE7FFF, 0, 0x7FFFFFFF, 1, 0, 0, 0]
+// run: [0xFEBF8000, 0x00663D81, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0xFEBF8000, 0x00663D81, 0xFF25BD81, 0, 0xFE59427F, 0, 0x80000000, 0, 0, 0, 0]
+// run: [0x00B504F3, 0x00B504F3, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0x00B504F3, 0x00B504F3, 0x016A09E6, 0, 0, 0, 0x7FFFFFB6, 0, 0, 0, 0]
+
+const SIGN = 31
+const HALF = 16
+const LO16 = 0xFFFF
+const I32_MAX = 0x7FFFFFFF
+const TOP17 = 0x1FFFF
+const TOP_SHIFT = 15
+const ROUND = 0x8000
+
+struct Sat { val, ovf }
+
+x y
+struct Sat sum
+struct Sat diff
+struct Sat prod
+
+procedure q16_add(a, b, struct Sat r)
+  r.ovf ^= ((a ^ (a + b)) & (b ^ (a + b))) >> SIGN;
+  if r.ovf then
+    r.val += I32_MAX + (a >> SIGN)
+  else
+    r.val += a + b
+  fi r.ovf
+
+procedure q16_sub(a, b, struct Sat r)
+  r.ovf ^= ((a ^ b) & (a ^ (a - b))) >> SIGN;
+  if r.ovf then
+    r.val += I32_MAX + (a >> SIGN)
+  else
+    r.val += a - b
+  fi r.ovf
+
+procedure mulhi_s(a, b, hi)
+  local mid = ((a & LO16) * (b & LO16) >> HALF) + ((a >> HALF) * (b & LO16) & LO16) + ((a & LO16) * (b >> HALF) & LO16) do
+    hi += (a >> HALF) * (b >> HALF) + ((a >> HALF) * (b & LO16) >> HALF) + ((a & LO16) * (b >> HALF) >> HALF) + (mid >> HALF)
+  delocal mid = ((a & LO16) * (b & LO16) >> HALF) + ((a >> HALF) * (b & LO16) & LO16) + ((a & LO16) * (b >> HALF) & LO16);
+  hi -= (a >> SIGN) * b + (b >> SIGN) * a
+
+procedure q16_mul(a, b, struct Sat r)
+  local lo = a * b + ROUND do
+    local hi = lo < ROUND do
+      call mulhi_s(a, b, hi);
+      r.ovf ^= !(((hi >> TOP_SHIFT) == 0) | ((hi >> TOP_SHIFT) == TOP17));
+      if r.ovf then
+        r.val += I32_MAX + ((a ^ b) >> SIGN)
+      else
+        r.val += (hi << HALF) | (lo >> HALF)
+      fi r.ovf;
+      uncall mulhi_s(a, b, hi)
+    delocal hi = lo < ROUND
+  delocal lo = a * b + ROUND
+
+procedure main
+  call q16_add(x, y, sum);
+  call q16_sub(x, y, diff);
+  call q16_mul(x, y, prod)

@@ -1,0 +1,72 @@
+// The full ChaCha20 block function (#44 Stdlib v0; RFC 8439 section 2.3):
+// `add_init` adds the initial state (the four `const` words "expand 32-byte
+// k", the eight key words, the block counter and the three nonce words) into
+// the output block x, which starts at zero, so the first call copies it; ten
+// `double_round`s (four column and four diagonal quarter rounds each, every
+// one a bijection of its four words) run on x; the second `add_init` is the
+// feedforward. Key, counter and nonce are never written, so the backward run
+// returns x to zero. x matches `recant_workloads::chacha20::block_words`
+// word for word (the RFC 8439 section 2.3.2 test vector is the first line).
+//
+// Store order: key__k0 .. key__k7, counter, nonce__n0 .. nonce__n2,
+//   x__w0 .. x__w15; slot: r.
+//
+// run: [0x03020100, 0x07060504, 0x0b0a0908, 0x0f0e0d0c, 0x13121110, 0x17161514, 0x1b1a1918, 0x1f1e1d1c, 1, 0x09000000, 0x4a000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0x03020100, 0x07060504, 0x0b0a0908, 0x0f0e0d0c, 0x13121110, 0x17161514, 0x1b1a1918, 0x1f1e1d1c, 1, 0x09000000, 0x4a000000, 0, 0xe4e7f110, 0x15593bd1, 0x1fdd0f50, 0xc47120a3, 0xc7f4d1c7, 0x0368c033, 0x9aaa2204, 0x4e6cd4c3, 0x466482d2, 0x09aa9f07, 0x05d7c214, 0xa2028bd9, 0xd19c12b5, 0xb94e16de, 0xe883d0cb, 0x4e3c50a2, 0] with budget 9
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xade0b876, 0x903df1a0, 0xe56a5d40, 0x28bd8653, 0xb819d2bd, 0x1aed8da0, 0xccef36a8, 0xc70d778b, 0x7c5941da, 0x8d485751, 0x3fe02477, 0x374ad8b8, 0xf4b8436a, 0x1ca11815, 0x69b687c3, 0x8665eeb2, 0] with budget 9
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SFuel with budget 8
+
+const SIGMA0 = 0x61707865
+const SIGMA1 = 0x3320646e
+const SIGMA2 = 0x79622d32
+const SIGMA3 = 0x6b206574
+const DOUBLE_ROUNDS = 10
+
+struct Key { k0, k1, k2, k3, k4, k5, k6, k7 }
+struct Nonce { n0, n1, n2 }
+struct Block { w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15 }
+
+struct Key key
+counter
+struct Nonce nonce
+struct Block x
+
+procedure qr(a, b, c, d)
+  a += b; d ^= a; d rotl= 16;
+  c += d; b ^= c; b rotl= 12;
+  a += b; d ^= a; d rotl= 8;
+  c += d; b ^= c; b rotl= 7
+
+procedure double_round(struct Block s)
+  call qr(s.w0, s.w4, s.w8, s.w12);
+  call qr(s.w1, s.w5, s.w9, s.w13);
+  call qr(s.w2, s.w6, s.w10, s.w14);
+  call qr(s.w3, s.w7, s.w11, s.w15);
+  call qr(s.w0, s.w5, s.w10, s.w15);
+  call qr(s.w1, s.w6, s.w11, s.w12);
+  call qr(s.w2, s.w7, s.w8, s.w13);
+  call qr(s.w3, s.w4, s.w9, s.w14)
+
+procedure add_init(struct Block s, struct Key k, ctr, struct Nonce n)
+  s.w0 += SIGMA0;
+  s.w1 += SIGMA1;
+  s.w2 += SIGMA2;
+  s.w3 += SIGMA3;
+  s.w4 += k.k0;
+  s.w5 += k.k1;
+  s.w6 += k.k2;
+  s.w7 += k.k3;
+  s.w8 += k.k4;
+  s.w9 += k.k5;
+  s.w10 += k.k6;
+  s.w11 += k.k7;
+  s.w12 += ctr;
+  s.w13 += n.n0;
+  s.w14 += n.n1;
+  s.w15 += n.n2
+
+procedure main
+  call add_init(x, key, counter, nonce);
+  for r = 1 to DOUBLE_ROUNDS do
+    call double_round(x)
+  rof;
+  call add_init(x, key, counter, nonce)

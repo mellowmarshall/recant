@@ -1,0 +1,98 @@
+// A Q14 biquad IIR section in direct form I (#44 Stdlib v0) over a stream of
+// four samples, matching `recant_workloads::iir::BiquadQ14` through
+// `CascadeQ14::push` bit for bit, saturation included:
+//   y[n] = sat16(floor((b0 x[n] + b1 x[n-1] + b2 x[n-2] - a1 y[n-1] - a2 y[n-2] + 2^13) / 2^14)).
+// Coefficients and samples are i16 values held sign-extended in 32-bit words.
+// Each product is exact in 32 bits (at most 2^30 in magnitude), but the sum
+// of five is not, so `acc_mac` adds each sign-extended product into a 64-bit
+// accumulator (lo, hi) with its carry, and `uncall acc_mac` subtracts one.
+// The accumulator starts at BIAS = 2^29 + 2^13, so the rounded output fits
+// an i16 exactly when hi == 0 and lo < 2^30; otherwise it saturates toward
+// the sign of hi. `biquad_q14` computes the accumulator, adds y, and
+// uncomputes it with `uncall accumulate`.
+//
+// Streaming without history garbage: xs[0..2] and ys[0..2] hold the section
+// state before the stream (x[-2], x[-1], y[-2], y[-1]; all 0 at rest),
+// xs[2..6] the input samples, and ys[2..6] (zero on entry) receives the
+// outputs. Each step reads only words it keeps, so the backward run returns
+// ys[2..6] to zero in reverse order.
+//
+// Store order: c__b0, c__b1, c__b2, c__a1, c__a2; slots: lo, hi (biquad_q14),
+//   n, xn, xn1, xn2, yn1, yn2, yn (main).
+// Memory: xs[0..6] at m[0..6], ys[0..6] at m[6..12].
+//
+// run: [0x00002000, 0x00004000, 0x00002000, 0xFFFF8CCD, 0x0000199A, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0x000003E8, 0x000007D0, 0xFFFFFC18, 0, 0, 0, 0, 0, 0, 0] -> [0x00002000, 0x00004000, 0x00002000, 0xFFFF8CCD, 0x0000199A, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0x000003E8, 0x000007D0, 0xFFFFFC18, 0, 0, 0, 0x000001F4, 0x00000B54, 0x00001B6C, 0x00002CD4] with fuel 5 with budget 3
+// run: [0x00002000, 0x00004000, 0x00002000, 0xFFFF8CCD, 0x0000199A, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0x000003E8, 0x000007D0, 0xFFFFFC18, 0, 0x000001F4, 0x000002BC, 0x00000B54, 0x00001B6C, 0, 0, 0, 0] -> [0x00002000, 0x00004000, 0x00002000, 0xFFFF8CCD, 0x0000199A, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0x000003E8, 0x000007D0, 0xFFFFFC18, 0, 0x000001F4, 0x000002BC, 0x00000B54, 0x00001B6C, 0x000034A4, 0x000053C8, 0x00007FFF, 0x00007FFF] with fuel 5 with budget 3
+// run: [0x00007FFF, 0x00007FFF, 0x00007FFF, 0xFFFF8000, 0xFFFF8000, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0x00007FFF, 0x00007FFF, 0xFFFF8000, 0xFFFF8000, 0, 0, 0, 0, 0, 0] -> [0x00007FFF, 0x00007FFF, 0x00007FFF, 0xFFFF8000, 0xFFFF8000, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0x00007FFF, 0x00007FFF, 0xFFFF8000, 0xFFFF8000, 0, 0, 0x00007FFF, 0x00007FFF, 0x00007FFF, 0x00007FFF] with fuel 5 with budget 3
+// run: [0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0, 0, 0, 0, 0, 0] -> [0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0xFFFF8000, 0, 0, 0x00007FFF, 0x00007FFF, 0x00007FFF, 0x00007FFF] with fuel 5 with budget 3
+// run: [0x00004000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 1, 0xFFFFFFFF, 0x00007FFF, 0xFFFF8000, 0, 0, 0, 0, 0, 0] -> [0x00004000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 1, 0xFFFFFFFF, 0x00007FFF, 0xFFFF8000, 0, 0, 1, 0xFFFFFFFF, 0x00007FFF, 0xFFFF8000] with fuel 5 with budget 3
+// run: [0x00002000, 0x00004000, 0x00002000, 0xFFFF8CCD, 0x0000199A, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0x000003E8, 0x000007D0, 0xFFFFFC18, 0, 0, 0, 7, 0, 0, 0] -> stop SAssert with fuel 5 with budget 3
+// run: [0x00002000, 0x00004000, 0x00002000, 0xFFFF8CCD, 0x0000199A, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0x000003E8, 0x000007D0, 0xFFFFFC18, 0, 0, 0, 0, 0, 0, 0] -> stop SFuel with budget 3
+
+const LEN = 6
+const FIRST = 2
+const LAST = 5
+const BIAS = 0x20002000
+const IN_RANGE = 0x40000000
+const Q14 = 14
+const Q15_MID = 0x8000
+const Q15_MAX = 0x7FFF
+const SIGN = 31
+
+struct BiquadQ14 { b0, b1, b2, a1, a2 }
+
+struct BiquadQ14 c
+array xs[LEN]
+array ys[LEN]
+
+procedure acc_mac(lo, hi, k, v)
+  lo += k * v;
+  hi += (lo < k * v) - (k * v >> SIGN)
+
+procedure accumulate(struct BiquadQ14 f, x0, x1, x2, y1, y2, lo, hi)
+  call acc_mac(lo, hi, f.b0, x0);
+  call acc_mac(lo, hi, f.b1, x1);
+  call acc_mac(lo, hi, f.b2, x2);
+  uncall acc_mac(lo, hi, f.a1, y1);
+  uncall acc_mac(lo, hi, f.a2, y2)
+
+procedure biquad_q14(struct BiquadQ14 f, x0, x1, x2, y1, y2, y)
+  local lo = BIAS do
+    local hi = 0 do
+      call accumulate(f, x0, x1, x2, y1, y2, lo, hi);
+      if (hi == 0) & (lo < IN_RANGE) then
+        y += (lo >> Q14) - Q15_MID
+      else
+        y += Q15_MAX ^ (0 - (hi >> SIGN))
+      fi (hi == 0) & (lo < IN_RANGE);
+      uncall accumulate(f, x0, x1, x2, y1, y2, lo, hi)
+    delocal hi = 0
+  delocal lo = BIAS
+
+procedure main
+  for n = FIRST to LAST do
+    local xn = 0 do
+      xn ^= xs[n];
+      local xn1 = 0 do
+        xn1 ^= xs[n - 1];
+        local xn2 = 0 do
+          xn2 ^= xs[n - 2];
+          local yn1 = 0 do
+            yn1 ^= ys[n - 1];
+            local yn2 = 0 do
+              yn2 ^= ys[n - 2];
+              local yn = 0 do
+                call biquad_q14(c, xn, xn1, xn2, yn1, yn2, yn);
+                yn <=> ys[n]
+              delocal yn = 0;
+              yn2 ^= ys[n - 2]
+            delocal yn2 = 0;
+            yn1 ^= ys[n - 1]
+          delocal yn1 = 0;
+          xn2 ^= xs[n - 2]
+        delocal xn2 = 0;
+        xn1 ^= xs[n - 1]
+      delocal xn1 = 0;
+      xn ^= xs[n]
+    delocal xn = 0
+  rof

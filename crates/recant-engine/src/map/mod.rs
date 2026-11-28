@@ -39,6 +39,7 @@ mod loops;
 mod mem;
 mod mesh;
 mod patterns;
+mod preserve;
 mod region;
 mod regs;
 mod select;

@@ -95,26 +95,56 @@ impl State {
 
     /// Prove that store variable `v` holds 0 at the end of `steps`, using
     /// constant tracking or a mirrored `clean::kept` slice from `zero_at[v]`.
+    ///
+    /// The proof is exact: the loop-invariant pass of `loops.rs` calls it
+    /// without refusing on failure, so its outcome sets record widths of
+    /// programs that already map, which must not change at `msize == 0`
+    /// (issue #886).
     pub(super) fn prove_zero(&mut self, v: usize, steps: &[Step]) -> bool {
+        self.prove_zero_with(v, steps, false)
+    }
+
+    /// Prove that `v` holds 0 where a failed proof refuses the program
+    /// (`Assert`): a `local`/`delocal` zero check or a counted-loop entry
+    /// assertion. At `msize == 0` (slice 11) the slice drops its trailing
+    /// identity updates of `v` itself (`clean::trim_identity`), so the
+    /// `x ^= 0` of `delocal x = 0` does not hide a clean zero-started
+    /// `local x = 0`; every other step is still mirrored exactly. Only a
+    /// program refused before can map differently.
+    fn prove_zero_checked(&mut self, v: usize, steps: &[Step]) -> bool {
+        self.prove_zero_with(v, steps, !self.mem)
+    }
+
+    /// [`State::prove_zero`], dropping the trailing identity updates of `v`
+    /// from the mirrored slice when `trim` is set.
+    fn prove_zero_with(&mut self, v: usize, steps: &[Step], trim: bool) -> bool {
         if self.known[v] == Some(0) {
             self.zero_at[v] = Some(steps.len());
             return true;
         }
-        if let Some(s0) = self.zero_at[v]
-            && (clean::kept(&steps[s0..], self.known.len(), self.mem)[v]
-                || (self.mem && clean::rmw_zero(&steps[s0..], v, self.known.len())))
+        let Some(s0) = self.zero_at[v] else {
+            return false;
+        };
+        let all = &steps[s0..];
+        let window = if trim {
+            clean::trim_identity(all, v + 1)
+        } else {
+            all
+        };
+        if !(clean::kept(window, self.known.len(), self.mem)[v]
+            || (self.mem && clean::rmw_zero(window, v, self.known.len())))
         {
-            self.known[v] = Some(0);
-            self.zero_at[v] = Some(steps.len());
-            return true;
+            return false;
         }
-        false
+        self.known[v] = Some(0);
+        self.zero_at[v] = Some(steps.len());
+        true
     }
 
     /// Check whether `v` is proved equal to `want` at the end of `steps`.
     pub(super) fn prove_const(&mut self, v: usize, want: u32, steps: &[Step]) -> bool {
         if want == 0 {
-            self.prove_zero(v, steps)
+            self.prove_zero_checked(v, steps)
         } else {
             self.known[v] == Some(want)
         }
@@ -229,7 +259,7 @@ impl State {
             _ => return false,
         };
         if let Some((v, 0)) = eq_const(target) {
-            self.prove_zero(v, steps);
+            self.prove_zero_checked(v, steps);
         }
         if self.eval(target).is_some_and(|w| w != 0) {
             return true;

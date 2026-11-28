@@ -27,6 +27,7 @@ mod core_model;
 mod layout;
 mod lift;
 mod mir;
+mod onnx;
 mod smt;
 mod spice;
 mod syntax;
@@ -52,6 +53,7 @@ pub const BY_CRATE: &[(&str, &[Entry])] = &[
     ("recant-layout", layout::ENTRIES),
     ("recant-lift", lift::ENTRIES),
     ("recant-mir", mir::ENTRIES),
+    ("recant-onnx", onnx::ENTRIES),
     ("recant-smt", smt::ENTRIES),
     ("recant-spice", spice::ENTRIES),
     ("recant-syntax", syntax::ENTRIES),

@@ -11,8 +11,8 @@
 //!   position; an exchange must write the variable's own word. An
 //!   unguarded access needs an address term proven below `msize`; a guarded one
 //!   the guard's `k` equal to `msize`. An unmasked access (#793) takes its
-//!   index's term unproven, which the certificates bound
-//!   ([`super::range`]).
+//!   index's term unproven, and an asserted access (#921) its address's,
+//!   which the certificates bound ([`super::range`]).
 //! - **A flag instance** must be on the variable's word; a park or wake on
 //!   its home register (a flag belongs to a register, and the relation
 //!   reads a variable's flag from its home); `burn` makes the word 0.
@@ -68,8 +68,7 @@ impl Check<'_> {
         };
         let touch = match r.meaning {
             Meaning::Mxor | Meaning::Exch => {
-                let unmasked = matches!(r.meaning, Meaning::Mxor)
-                    && self.below.as_ref() == Some(&st.regs[n[1]]);
+                let unmasked = self.below.as_ref() == Some(&st.regs[n[1]]);
                 if !unmasked && crate::backend_terms::term_max(&st.regs[n[1]]) >= msize {
                     return Err(format!("{}: an address not proven below msize", i.rule));
                 }
@@ -163,12 +162,8 @@ impl Check<'_> {
         let (k, dst, touch) = match i {
             Instr::Mem { op, dst, src, addr } => {
                 let k = pos(*src).ok_or("the source is not live")?;
-                let a = match below {
-                    Some((x, _)) => start_vals[x].clone(),
-                    None => {
-                        expr(addr, &read).ok_or("the address reads a value that is not live")?
-                    }
-                };
+                let taken = below.as_ref().map_or(addr, |b| &b.1);
+                let a = expr(taken, &read).ok_or("the address reads a value that is not live")?;
                 let atom = start_vals[k].clone();
                 let new = match op {
                     MemOp::Xor => xor(&atom, &T::Atom(WORD)),
@@ -195,7 +190,11 @@ impl Check<'_> {
         };
         let in_cache = *cache;
         let start = self.start_cached_zero(T::Const(0), &in_cache, zero_in);
-        self.below = below.map(|(x, _)| start_vals[x].clone());
+        self.below = match (&below, &touch) {
+            (Some(_), Touch::Access(_, a, _)) => Some(a.clone()),
+            _ => None,
+        };
+        let below = below.map(|b| b.0);
         let ran = self.run(s, pc, start);
         self.below = None;
         let (end, got) = ran?;

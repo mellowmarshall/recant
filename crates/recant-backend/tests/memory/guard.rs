@@ -1,8 +1,9 @@
 //! The bounds guard at its edges, the guard left out only for a literal
-//! address below `msize`, the frame and stack above `msize`, and what the
-//! backend still refuses.
+//! address below `msize` or an access its assertions keep in bounds both
+//! ways (#921: the native `.rc` array kernels, on the three machines),
+//! the frame and stack above `msize`, and what the backend still refuses.
 
-use super::{build, module};
+use super::{LIMIT, build, module};
 use recant_backend::regs::{Home, MAX_BASE};
 use recant_backend::{Error, compile_mem};
 use recant_mir::interp::{State, Stop};
@@ -316,4 +317,142 @@ fn cswap_select_and_rotv_respect_parked_operands() {
     for dir in [Dir::Forward, Dir::Backward] {
         assert_eq!(b2.agrees(&s2, dir), Err(Stop::Parked), "rotv {dir:?}");
     }
+}
+
+/// The #44 native `.rc` array kernels (#921): name, source, `msize`, and
+/// the PISA-T steps each finished forward run saves against every guard:
+/// 8 per asserted access it runs (fir_array 17, pid_struct 10,
+/// crc32_byte 8, array_mix_proc 1).
+const KERNELS: [(&str, &str, u32, u64); 4] = [
+    (
+        "fir_array",
+        include_str!("../../../../spec/lang/examples/scoped/fir_array.rc"),
+        8,
+        136,
+    ),
+    (
+        "pid_struct",
+        include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc"),
+        8,
+        80,
+    ),
+    (
+        "crc32_byte",
+        include_str!("../../../../spec/lang/examples/scoped/crc32_byte.rc"),
+        4,
+        64,
+    ),
+    (
+        "array_mix_proc",
+        include_str!("../../../../spec/lang/examples/scoped/array_mix_proc.rc"),
+        8,
+        8,
+    ),
+];
+
+/// Each run line's start of `src`, and each again with its first array
+/// index word set past every array (`4`: the out-of-bounds stores of the
+/// examples' `stop SAssert` lines).
+fn starts(src: &str) -> Vec<Vec<u32>> {
+    let runs = recant_syntax::runs::runs(src).expect("run lines");
+    let mut out: Vec<Vec<u32>> = runs.iter().map(|r| r.start.clone()).collect();
+    for r in &runs {
+        let mut far = r.start.clone();
+        far[1] = 4;
+        out.push(far);
+    }
+    out
+}
+
+/// The forward PISA-T steps of `p` from `start`, when it finishes.
+fn steps(p: &recant_backend::Compiled, start: &[u32]) -> Option<u64> {
+    let mut n = 0;
+    let m = p.load(start, recant_emu::machine::Dir::Forward);
+    match p.run_seen(m, LIMIT, |_| n += 1) {
+        recant_backend::exec::Outcome::Done(_) => Some(n),
+        _ => None,
+    }
+}
+
+/// Each native array kernel leaves out the guard of each access of `main`
+/// its assertions keep in bounds, and runs as R-MIR does from every run
+/// line's start and from an out-of-bounds index, forward and backward
+/// (a backward run from a start is from a store no forward run ends at)
+/// and from each finished end back, stops included, with no access past
+/// `msize` outside a trap stub (`effect::Trace`); every finished forward
+/// run takes fewer PISA-T steps than with every guard.
+#[test]
+fn asserted_accesses_leave_out_their_guard_and_run_as_r_mir_both_ways() {
+    for (name, src, msize, saved) in KERNELS {
+        let m = module(name, src);
+        let b = build(name, &m, msize);
+        assert!(!b.p.unmasked.is_empty(), "{name}: guards left out");
+        let c = wf::check(&m).expect("checked");
+        let none = (Vec::new(), Vec::new());
+        let plain = recant_backend::ranges::forged(&c, msize, &[], none).expect("compiles");
+        let (mut runs, mut seen) = (0, Vec::new());
+        for start in starts(src) {
+            let s = State::flat(m.vars.len(), &start).expect("a store");
+            runs += b.agrees_both_ways(&s);
+            let got = (steps(&b.p, &start), steps(&plain, &start));
+            match got {
+                (Some(a), Some(p)) => {
+                    assert_eq!(p - a, saved, "{name}: {a} steps, {p} with every guard");
+                    seen.push((a, p));
+                }
+                (None, None) => {}
+                _ => panic!("{name}: {got:?} from {start:?}"),
+            }
+        }
+        assert!(!seen.is_empty(), "{name}: a finished run");
+        println!("{name}: {runs} runs compared; PISA-T steps, every guard: {seen:?}");
+    }
+}
+
+/// The same starts on core.bend's `exec` (Bend 2, #449): forward, then
+/// back from its end, and backward from the start, each outcome R-MIR's,
+/// which the emulator's matches (above). So the three machines agree.
+#[test]
+#[ignore = "needs Bend 2 (bun); run with --ignored"]
+fn asserted_kernels_run_as_core_bend_both_ways() {
+    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_syntax::runs::Outcome;
+    let mut execs = Vec::new();
+    let mut want = Vec::new();
+    for (name, src, msize, _) in KERNELS {
+        let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{d:?}"));
+        let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+        let m = module(name, src);
+        let b = build(name, &m, msize);
+        let read = |r: Result<State, Stop>| match r {
+            Ok(end) => Outcome::Ok(end.words()),
+            Err(why) => Outcome::Stop(why.name().to_string()),
+        };
+        for start in starts(src) {
+            let s = State::flat(m.vars.len(), &start).expect("a store");
+            let fwd = b.agrees(&s, Dir::Forward);
+            let mut outs = vec![read(fwd.clone())];
+            if let Ok(end) = &fwd {
+                outs.push(read(b.agrees(end, Dir::Backward)));
+            }
+            want.push(outs);
+            want.push(vec![read(b.agrees(&s, Dir::Backward))]);
+            for (inverse, and_back) in [(false, fwd.is_ok()), (true, false)] {
+                execs.push(Exec {
+                    procs: t.procs.clone(),
+                    prog: t.prog.clone(),
+                    inverse,
+                    and_back,
+                    fuel: super::GENEROUS,
+                    budget: super::GENEROUS,
+                    start: start.clone(),
+                    vars: t.vars,
+                });
+            }
+        }
+    }
+    let core = include_str!("../../../../spec/core/core.bend");
+    let got = exec_all(core, &execs, "recant-backend-asserted").unwrap_or_else(|e| panic!("{e}"));
+    println!("{} core.bend runs", got.iter().map(Vec::len).sum::<usize>());
+    assert_eq!(got, want);
 }

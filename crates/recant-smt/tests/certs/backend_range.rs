@@ -24,6 +24,22 @@
 //! the access past its bound (`i += 2` before it, or `i & 31`), only the
 //! access's claim fails: Z3 refutes both forms. An exchange keeps its
 //! mask (it certifies), and a forged unmasked exchange is refused.
+//!
+//! Asserted accesses (#921): the #44 native `.rc` array kernels
+//! (`fir_array`, `pid_struct`, `crc32_byte`, `array_mix_proc`) compiled
+//! plainly leave out the bounds guard of each access of `main` that its
+//! `if 1 skip skip fi (i < n)` assertions keep in bounds both ways.
+//! Tier 1: each passes the structural check with no fallback in either
+//! simulation form, and its backward form is refused; the near misses
+//! keep their guard: a write of `i` between the assertion and the access,
+//! `b + n > msize`, and a base that wraps `b + i` past 2^32; forged into
+//! the lists, the last two are refused by the structural check. Tier 3:
+//! Z3 proves `backend-sim` and `backend-back-sim` of each kernel
+//! (`array_mix_proc`'s premise is unsatisfiable, plain or not: a gap
+//! before #921, pinned), and
+//! refutes both forms of the forged write of `i`, of the forged access
+//! whose assertion no longer keeps it in bounds (`i < 5` at `4 + i`), and
+//! of a block a run reaches forged as one no run reaches (`Dead`).
 
 use crate::crc32_rv32::native;
 use crate::support::{prove, z3};
@@ -493,5 +509,206 @@ fn an_access_past_its_bound_is_refuted() {
         for (name, o) in both(&c, &p, what) {
             assert!(matches!(o, Outcome::Refuted(_)), "{what} {name}: {o:?}");
         }
+    }
+}
+
+/// The #44 native `.rc` array kernels (#921): name, source, `msize`.
+const KERNELS: [(&str, &str, u32); 4] = [
+    (
+        "fir_array",
+        include_str!("../../../../spec/lang/examples/scoped/fir_array.rc"),
+        8,
+    ),
+    (
+        "pid_struct",
+        include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc"),
+        8,
+    ),
+    (
+        "crc32_byte",
+        include_str!("../../../../spec/lang/examples/scoped/crc32_byte.rc"),
+        4,
+    ),
+    (
+        "array_mix_proc",
+        include_str!("../../../../spec/lang/examples/scoped/array_mix_proc.rc"),
+        8,
+    ),
+];
+
+/// A native kernel's R-MIR.
+fn native_module(src: &str) -> Module {
+    let ast = recant_syntax::parse(src).expect("parses");
+    recant_mir::lower::lower(&ast).expect("lowers")
+}
+
+/// `src`'s R-MIR printed, with each `(from, to)` replaced once (each
+/// must be there), parsed again.
+fn edited(src: &str, edits: &[(&str, &str)]) -> Module {
+    let mut text = recant_mir::print::print(&native_module(src));
+    for (from, to) in edits {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text = text.replacen(from, to, 1);
+    }
+    recant_mir::parse::parse(&text).expect("parses")
+}
+
+/// The access of `main` whose result is `%dst`: `(block, statement)`.
+fn access_of(m: &Module, dst: u32) -> (usize, usize) {
+    for (b, blk) in m.main.blocks.iter().enumerate() {
+        for (j, i) in blk.body.iter().enumerate() {
+            if matches!(i, Instr::Mem { dst: d, .. } if d.0 == dst) {
+                return (b, j);
+            }
+        }
+    }
+    panic!("no access %{dst}")
+}
+
+/// The guarded access instances of `p`'s code.
+fn guarded(p: &Compiled) -> usize {
+    let insts = p.steps.iter().flat_map(|s| &s.insts);
+    insts.filter(|i| i.rule.ends_with("-guarded")).count()
+}
+
+#[test]
+fn native_array_kernels_leave_out_asserted_guards() {
+    // listed accesses of main, and the guarded ones left (in procedures)
+    let want = [(5, 0), (5, 0), (2, 0), (1, 18)];
+    for ((name, src, msize), want) in KERNELS.into_iter().zip(want) {
+        let m = native_module(src);
+        let c = wf::check(&m).expect("checked");
+        let p = compile_mem(&c, msize).expect("compiles");
+        let plain = ranges::forged(&c, msize, &[], (Vec::new(), Vec::new())).expect("compiles");
+        assert!(
+            p.bits.is_empty() && p.zero.is_empty(),
+            "{name}: no contract"
+        );
+        assert_eq!((p.unmasked.len(), guarded(&p)), want, "{name}");
+        assert_eq!(guarded(&plain), want.0 + want.1, "{name}: plain");
+        let words = (p.program.lines.len(), plain.program.lines.len());
+        println!("{name}: {} accesses unguarded, {words:?} words", want.0);
+        assert_eq!(words.0 + 14 * want.0, words.1, "{name}: 14 words each");
+        backend_struct::check(&c, &p).expect("the structural check passes");
+        for back in [false, true] {
+            let f = sim_backend::fallbacks(&c, &p, back).expect("fallbacks");
+            assert_eq!(f, Fallbacks::default(), "{name} back {back}");
+        }
+        let b = sim_backend::backend_backward(&c, &p, name);
+        assert!(b.is_err(), "{name}: the backward form is refused");
+    }
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn native_array_kernels_with_asserted_guards_left_out_are_certified() {
+    let z3 = z3();
+    for (name, src, msize) in KERNELS {
+        let m = native_module(src);
+        let c = wf::check(&m).expect("checked");
+        let p = compile_mem(&c, msize).expect("compiles");
+        let plain = ranges::forged(&c, msize, &[], (Vec::new(), Vec::new())).expect("compiles");
+        for (what, q) in [("asserted", &p), ("plain", &plain)] {
+            let fwd = sim_backend::backend(&c, q, name).expect("backend-sim");
+            let back = sim_backend::backend_back(&c, q, name).expect("backend-back-sim");
+            for cert in [fwd, back] {
+                let v = prove(&z3, &cert).unwrap_or_else(|e| panic!("{name}: {e}"));
+                println!(
+                    "{name} {what} {:?}: {:?} in {:.2} s",
+                    cert.claim, v.outcome, v.secs
+                );
+                // `array_mix_proc`'s premise is unsatisfiable with every
+                // guard kept too: a gap before #921, pinned so it shows
+                // when it closes
+                let want = match name {
+                    "array_mix_proc" => matches!(v.outcome, Outcome::Vacuous),
+                    _ => matches!(v.outcome, Outcome::Proved),
+                };
+                assert!(want, "{name} {what} {:?}: {:?}", cert.claim, v.outcome);
+            }
+        }
+    }
+}
+
+const FIR: &str = KERNELS[0].1;
+/// `fir_array`'s first `sx ^= x[i]` and its tail, `i` its `%65`.
+const X_ACCESS: &str = "  %68 := %66 ^= mem %65\n  if 1 -> L16 L17 (%62, %63, %64, %65,";
+/// The same with `i + 1` read and `i` restored after.
+const X_WRITTEN: &str = "  %900 := %65 += 1\n  %68 := %66 ^= mem %900\n  %901 := %900 -= 1\n  if 1 -> L16 L17 (%62, %63, %64, %901,";
+
+#[test]
+fn near_misses_keep_their_guard() {
+    let fir = native_module(FIR);
+    let c = wf::check(&fir).expect("checked");
+    let p = compile_mem(&c, 8).expect("compiles");
+    let (x, h) = (access_of(&fir, 68), access_of(&fir, 124));
+    assert!(p.unmasked.contains(&x) && p.unmasked.contains(&h));
+    // (a) a write of `i` between the assertion and the access
+    let written = edited(FIR, &[(X_ACCESS, X_WRITTEN)]);
+    let c = wf::check(&written).expect("checked");
+    let q = compile_mem(&c, 8).expect("compiles");
+    let wx = access_of(&written, 68);
+    assert!(!q.unmasked.contains(&wx) && q.unmasked.len() == 4);
+    // (b) `4 + i` with `i < 4` past msize 7; `x[i]` still fits
+    let c = wf::check(&fir).expect("checked");
+    let q = compile_mem(&c, 7).expect("compiles");
+    assert!(q.unmasked.contains(&x) && !q.unmasked.contains(&h));
+    // (b) a base that wraps: `0xFFFFFFFD + i`, in 32 bits `<= 1` past i = 3
+    let wrap = edited(FIR, &[("mem (4 + %121)", "mem (4294967293 + %121)")]);
+    let c = wf::check(&wrap).expect("checked");
+    let q = compile_mem(&c, 8).expect("compiles");
+    assert!(!q.unmasked.contains(&access_of(&wrap, 124)));
+    // forged into the lists, the structural check refuses both (b)s
+    let forged = (p.facts.clone(), p.unmasked.clone());
+    let c = wf::check(&fir).expect("checked");
+    let q = ranges::forged(&c, 7, &[], forged.clone()).expect("compiles");
+    let e = backend_struct::check(&c, &q).expect_err("refused");
+    assert!(e.contains("not proven below msize"), "{e}");
+    refused(&wrap, 8, &[], forged.clone(), "not proven below msize");
+    // with no fact for its block, a listed access is refused
+    let mut bare = forged;
+    bare.0[h.0].clear();
+    refused(&fir, 8, &[], bare, "not proven below msize");
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_forged_guard_with_no_dominating_assertion_is_refuted() {
+    let fir = native_module(FIR);
+    let p = compile_mem(&wf::check(&fir).expect("checked"), 8).expect("compiles");
+    let forged = (p.facts.clone(), p.unmasked.clone());
+    // (a) forged: the access reads `i + 1` (up to 4 at `x[i]`'s m[0..4]:
+    // in memory, but past the asserted bound the span claims)
+    let written = edited(FIR, &[(X_ACCESS, X_WRITTEN)]);
+    // the assertion of `h[i]` weakened to `i < 5`: `4 + i` reaches 8
+    let weak = edited(FIR, &[("<- if (%121 < 4)", "<- if (%121 < 5)")]);
+    let x = access_of(&fir, 68);
+    for (m, what) in [(written, "i written"), (weak, "i < 5")] {
+        // the access moved by the statements put before it
+        let moved = access_of(&m, 68);
+        let mut listed: Vec<_> = forged
+            .1
+            .iter()
+            .map(|a| if *a == x { moved } else { *a })
+            .collect();
+        listed.sort_unstable();
+        let c = wf::check(&m).expect("checked");
+        let q = ranges::forged(&c, 8, &[], (forged.0.clone(), listed.clone())).expect("compiles");
+        assert_eq!(q.unmasked, listed, "{what}: forged");
+        backend_struct::check(&c, &q).expect("the structural check takes it");
+        for (name, o) in both(&c, &q, what) {
+            assert!(matches!(o, Outcome::Refuted(_)), "{what} {name}: {o:?}");
+        }
+    }
+    // a block a run reaches forged as one no run reaches: the claim
+    // `false` at its edges fails where the run does reach it
+    let (h, _) = access_of(&fir, 124);
+    let mut lie = forged.0.clone();
+    lie[h].push(Fact::Dead);
+    let c = wf::check(&fir).expect("checked");
+    let q = ranges::forged(&c, 8, &[], (lie, forged.1.clone())).expect("compiles");
+    backend_struct::check(&c, &q).expect("the structural check takes it");
+    for (name, o) in both(&c, &q, "dead") {
+        assert!(matches!(o, Outcome::Refuted(_)), "dead {name}: {o:?}");
     }
 }

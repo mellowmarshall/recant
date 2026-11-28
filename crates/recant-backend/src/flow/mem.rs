@@ -11,6 +11,13 @@
 //! [`crate::Compiled::unmasked`] at `i & (2^k - 1)` takes the address
 //! `i`, unguarded: the range contract keeps `i < 2^k <= msize` there
 //! ([`crate::ranges`]), which the simulation certificates prove.
+//!
+//! **When an assertion keeps the index in bounds** (#921). Any other
+//! access of `main` in [`crate::Compiled::unmasked`] is an asserted one
+//! at `m[i]` or `m[b + i]`: an assertion keeps `i < n` there, both ways,
+//! with `b + n <= msize` ([`crate::ranges::asserted`]), which the
+//! simulation certificates prove. It keeps its address and leaves out
+//! its guard.
 
 use super::ProcCode;
 use crate::op::Op;
@@ -131,7 +138,8 @@ impl ProcCode<'_> {
     ) -> Result<(), Error> {
         let d = self.reg(src);
         let msize = self.layout.msize();
-        let guard = (!proven(addr, msize)).then_some(msize as u16);
+        let listed = self.unmasked.binary_search(&(self.block, j)).is_ok();
+        let guard = (!listed && !proven(addr, msize)).then_some(msize as u16);
         // under the range contract, the access leaves out its mask
         let addr = &crate::ranges::address(self.unmasked, (self.block, j), addr);
         let slots = self.slots.clone();

@@ -24,11 +24,35 @@
 //! Then `begin` has `n < 2^k`, the pre-header also `n != 0`, and the loop
 //! head and the bridge `i + rem == n`, `rem != 0`, `rem <= n`, `n < 2^k`.
 //! So at the access `i = n - rem < n < 2^k`: the mask changes nothing.
+//!
+//! **Asserted accesses** (#921, [`asserted`]): with no partial mask in
+//! the contract, an access of `main` at `m[i]` or `m[b + i]` leaves out
+//! its bounds guard where an assertion keeps `i < n` with `b + n <= msize`
+//! (in 64 bits, so `b + i` cannot wrap). A `.rc` array access is
+//! `if 1 skip skip fi (i < n)`, the access, then the same assertion again
+//! (recant-syntax `arrays::lower_access`). [`asserted`] is a must
+//! dataflow by variable position, run both ways: a block's head that
+//! asserts `i < n` (`Val(i) < Lit(n)`, `n > 0`) gives `Below(i, n)` on
+//! its true label; a write of `i` (a call: of every word) drops it; a fork
+//! on a literal never takes its other label, so that edge gives every
+//! fact. Forward it gives the facts at each block's start, backward at
+//! each block's end; forward, a block no run reaches ([`Fact::Dead`]:
+//! every edge into it is such an edge or comes from such a block) gives
+//! nothing to its successors, so the empty block on the never-taken arm
+//! of `if 1` does not drop the fact at the assertion's join. The access needs the fact forward from its block's
+//! start and backward from its block's end with `i` written by no
+//! statement between, so a run in either direction, from any store,
+//! reaches it only with `i < n`. The forward facts the access needs, and
+//! every block they come through, are this module's [`Fact::Below`]: the
+//! simulation certificates claim them at each edge and the access's
+//! bound where it runs (recant-smt `sim_range`); the structural check
+//! takes the unguarded address `b + i` only under that bound.
 
 use crate::zeros::{begin, edges, step_slots, written};
 use crate::{Compiled, Error};
 use recant_mir::ir::{BinOp, Expr, Instr, Link, MemOp, Proc, Region, UpdateOp, Value};
 use recant_mir::wf::Checked;
+use std::collections::{BTreeSet, HashMap};
 
 /// A fact about the words of a block's start, by variable position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -41,6 +65,10 @@ pub enum Fact {
     Sum(usize, usize, usize),
     /// `a <= b` (unsigned).
     Le(usize, usize),
+    /// No run reaches the block (#921): every edge into it is one no run
+    /// takes, or comes from such a block. Its words have no fact to meet,
+    /// and its segment claims nothing.
+    Dead,
 }
 
 /// The mask of an address `Val(v) & Lit(2^k - 1)`: `(v, 2^k)`.
@@ -248,9 +276,37 @@ pub fn facts(
 ) -> (Vec<Vec<Fact>>, Vec<(usize, usize)>) {
     let mut facts = vec![Vec::new(); main.blocks.len()];
     let mut unmasked = Vec::new();
-    if bits.is_empty() || zeros.is_empty() {
+    if bits.is_empty() {
+        let (fs, at) = asserted(main, msize);
+        facts = fs;
+        unmasked = at;
+    }
+    if !bits.is_empty() && !zeros.is_empty() {
+        masked_loops(main, (bits, zeros, msize), &mut facts, &mut unmasked);
+    }
+    if unmasked.is_empty() {
         return (Vec::new(), unmasked);
     }
+    for f in &mut facts {
+        f.sort_unstable();
+        f.dedup();
+    }
+    unmasked.sort_unstable();
+    unmasked.dedup();
+    (facts, unmasked)
+}
+
+/// A contract's partial masks, `main`'s zero sets and `msize`.
+type Masks<'a> = (&'a [(usize, u32)], &'a [Vec<usize>], u32);
+
+/// The masked loops' facts and accesses (module doc), added to `facts`
+/// and `unmasked`.
+fn masked_loops(
+    main: &Proc,
+    (bits, zeros, msize): Masks<'_>,
+    facts: &mut [Vec<Fact>],
+    unmasked: &mut Vec<(usize, usize)>,
+) {
     for lp in 0..main.blocks.len() {
         let Some(s) = shape(main, lp, bits, zeros, msize) else {
             continue;
@@ -269,16 +325,223 @@ pub fn facts(
         }
         unmasked.push((s.lp, s.access));
     }
-    if unmasked.is_empty() {
-        return (Vec::new(), unmasked);
+}
+
+/// An edge of a procedure: `(pred, tail label index, succ, head label
+/// index)`.
+type Edge = (usize, usize, usize, usize);
+
+/// Every edge of `p`, with the labels' indices.
+fn labelled(p: &Proc) -> Vec<Edge> {
+    let mut heads: HashMap<_, (usize, usize)> = HashMap::new();
+    for (k, b) in p.blocks.iter().enumerate() {
+        for (h, l) in b.head.labels().iter().enumerate() {
+            heads.insert(*l, (k, h));
+        }
     }
-    for f in &mut facts {
-        f.sort_unstable();
-        f.dedup();
+    let mut out = Vec::new();
+    for (k, b) in p.blocks.iter().enumerate() {
+        for (t, l) in b.tail.labels().iter().enumerate() {
+            out.extend(heads.get(l).map(|&(s, h)| (k, t, s, h)));
+        }
     }
-    unmasked.sort_unstable();
-    unmasked.dedup();
-    (facts, unmasked)
+    out
+}
+
+/// A head's assertion `Val(i) < Lit(n)`, `n > 0`: `(i's position, n)`.
+fn asserts(head: &Link) -> Option<(usize, u32)> {
+    let Link::Fork(f) = head else { return None };
+    let Expr::Bin(BinOp::Lt, a, b) = &f.cond else {
+        return None;
+    };
+    match (a.as_ref(), b.as_ref()) {
+        (Expr::Val(v), Expr::Lit(n)) if *n > 0 => Some((pos(&f.values, *v)?, *n)),
+        _ => None,
+    }
+}
+
+/// Does no run take tail label `t` of `tail` (a fork on a literal)?
+fn dead(tail: &Link, t: usize) -> bool {
+    matches!(tail, Link::Fork(f) if matches!(f.cond, Expr::Lit(c) if t == usize::from(c != 0)))
+}
+
+/// The positions statements `range` of block `b` write (`None`: a call).
+fn written_in(p: &Proc, b: usize, range: std::ops::Range<usize>) -> Option<BTreeSet<usize>> {
+    let ws = writes(p, b)?;
+    Some(ws[range].iter().flat_map(|w| w.0.clone()).collect())
+}
+
+/// `facts` without those of a position in `w` (`None`: all of them).
+fn kill(facts: &BTreeSet<(usize, u32)>, w: Option<&BTreeSet<usize>>) -> BTreeSet<(usize, u32)> {
+    match w {
+        None => BTreeSet::new(),
+        Some(w) => facts
+            .iter()
+            .filter(|f| !w.contains(&f.0))
+            .copied()
+            .collect(),
+    }
+}
+
+/// The blocks of `p` no run reaches ([`Fact::Dead`]): all but `begin`
+/// at first, then each with an edge a run may take from a reached block
+/// is reached.
+fn unreached(p: &Proc, es: &[Edge]) -> Vec<bool> {
+    let mut gone: Vec<bool> = p
+        .blocks
+        .iter()
+        .map(|b| !matches!(b.head, Link::Ends(_)))
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(a, t, s, _) in es {
+            if gone[s] && !gone[a] && !dead(&p.blocks[a].tail, t) {
+                gone[s] = false;
+                changed = true;
+            }
+        }
+    }
+    gone
+}
+
+/// The asserted bounds `(position, n)` of each block of `p`: at its start
+/// (`forward`, edges from the blocks `gone` left out) or at its end
+/// (module doc, Asserted accesses).
+fn bounds(p: &Proc, es: &[Edge], forward: bool, gone: &[bool]) -> Vec<BTreeSet<(usize, u32)>> {
+    let n = p.blocks.len();
+    let all: BTreeSet<_> = p.blocks.iter().filter_map(|b| asserts(&b.head)).collect();
+    let through: Vec<_> = (0..n)
+        .map(|k| written_in(p, k, 0..p.blocks[k].body.len()))
+        .collect();
+    let ends = |k: usize| match forward {
+        true => matches!(p.blocks[k].head, Link::Ends(_)),
+        false => matches!(p.blocks[k].tail, Link::Ends(_)),
+    };
+    let mut at: Vec<_> = (0..n)
+        .map(|k| {
+            if ends(k) {
+                BTreeSet::new()
+            } else {
+                all.clone()
+            }
+        })
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for k in (0..n).filter(|k| !ends(*k)) {
+            let mut acc: Option<BTreeSet<_>> = None;
+            for &(a, t, s, h) in es {
+                let (me, other) = if forward { (s, a) } else { (a, s) };
+                if me != k || dead(&p.blocks[a].tail, t) || (forward && gone[a]) {
+                    continue;
+                }
+                let mut got = kill(&at[other], through[other].as_ref());
+                got.extend(asserts(&p.blocks[s].head).filter(|_| h == 0));
+                acc = Some(match acc {
+                    None => got,
+                    Some(x) => x.intersection(&got).copied().collect(),
+                });
+            }
+            let new = acc.unwrap_or_else(|| all.clone());
+            if new != at[k] {
+                at[k] = new;
+                changed = true;
+            }
+        }
+    }
+    at
+}
+
+/// The address `Val(i)`, `Lit(b) + Val(i)` or `Val(i) + Lit(b)`:
+/// `(i, b)`.
+pub fn indexed(addr: &Expr) -> Option<(Value, u32)> {
+    match addr {
+        Expr::Val(v) => Some((*v, 0)),
+        Expr::Bin(BinOp::Add, a, b) => match (a.as_ref(), b.as_ref()) {
+            (Expr::Lit(k), Expr::Val(v)) | (Expr::Val(v), Expr::Lit(k)) => Some((*v, *k)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Is every address `b + i` with `i < n` below `msize` (in 64 bits)?
+fn fits(b: u32, n: u32, msize: u32) -> bool {
+    u64::from(b) + u64::from(n) <= u64::from(msize)
+}
+
+/// The least bound of position `x` in `facts` under which `b + x` fits.
+fn least(facts: &BTreeSet<(usize, u32)>, x: usize, b: u32, msize: u32) -> Option<u32> {
+    facts
+        .iter()
+        .filter(|(y, n)| *y == x && fits(b, *n, msize))
+        .map(|f| f.1)
+        .min()
+}
+
+/// The asserted accesses of `main` and the facts they need (module doc,
+/// Asserted accesses): the facts by block, and the accesses
+/// `(block, statement)`, sorted.
+pub fn asserted(main: &Proc, msize: u32) -> Ranged {
+    let es = labelled(main);
+    let gone = unreached(main, &es);
+    let fwd = bounds(main, &es, true, &gone);
+    let bwd = bounds(main, &es, false, &gone);
+    let mut need: BTreeSet<(usize, (usize, u32))> = BTreeSet::new();
+    let mut at = Vec::new();
+    for (k, blk) in main.blocks.iter().enumerate() {
+        let Some(ws) = writes(main, k) else { continue };
+        for (j, s) in blk.body.iter().enumerate() {
+            let Instr::Mem { addr, .. } = s else { continue };
+            let Some((v, b)) = indexed(addr) else {
+                continue;
+            };
+            let Some(x) = pos(&ws[j].1, v) else { continue };
+            let before = written_in(main, k, 0..j);
+            let after = written_in(main, k, j..blk.body.len());
+            let fw = least(&kill(&fwd[k], before.as_ref()), x, b, msize);
+            let bw = least(&kill(&bwd[k], after.as_ref()), x, b, msize);
+            if let (Some(n), Some(_)) = (fw, bw) {
+                need.insert((k, (x, n)));
+                at.push((k, j));
+            }
+        }
+    }
+    // each fact comes through every live edge not asserting it, and a
+    // block no run reaches is claimed so, with each such block before it
+    let mut work: Vec<_> = need.iter().copied().collect();
+    let mut dead_at = BTreeSet::new();
+    while let Some((k, f)) = work.pop() {
+        for &(a, t, _, h) in es.iter().filter(|e| e.2 == k) {
+            let here = h == 0 && asserts(&main.blocks[k].head) == Some(f);
+            if here || dead(&main.blocks[a].tail, t) {
+                continue;
+            }
+            if gone[a] {
+                dead_at.insert(a);
+            } else if need.insert((a, f)) {
+                work.push((a, f));
+            }
+        }
+    }
+    let mut more: Vec<usize> = dead_at.iter().copied().collect();
+    while let Some(k) = more.pop() {
+        for &(a, t, _, _) in es.iter().filter(|e| e.2 == k) {
+            if gone[a] && !dead(&main.blocks[a].tail, t) && dead_at.insert(a) {
+                more.push(a);
+            }
+        }
+    }
+    let mut facts = vec![Vec::new(); main.blocks.len()];
+    for (k, (x, n)) in need {
+        facts[k].push(Fact::Below(x, n));
+    }
+    for k in dead_at {
+        facts[k].push(Fact::Dead);
+    }
+    (facts, at)
 }
 
 /// The address an access at `(block, statement)` of `main` takes:

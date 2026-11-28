@@ -268,7 +268,10 @@ impl Query<'_> {
         assumed.extend(returned);
         let assumed = and(&assumed);
         self.claims.push(app("=>", &[&assumed, &and(&claims)]));
-        self.runs.push(and(&[assumed, or(&runs)]));
+        // a block no run reaches (#921) need not run: claimed at its edges
+        if !crate::sim_range::dead(self.compiled, ci, k) {
+            self.runs.push(and(&[assumed, or(&runs)]));
+        }
         Ok(())
     }
 }

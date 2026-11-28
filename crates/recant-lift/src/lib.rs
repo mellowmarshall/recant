@@ -3,6 +3,9 @@
 pub mod bound;
 pub mod cfg;
 pub mod clang;
+mod clang_bound;
+mod clang_bound_emit;
+mod clang_bound_read;
 mod clang_const;
 mod clang_fold;
 mod clang_fold_emit;

@@ -37,6 +37,11 @@
 //!   `llvm.lifetime.{start,end}.p0` calls/declarations are normalized
 //!   (`crate::clang_local`) to `[B x i8]` and 1-argument lifetime calls,
 //!   failing closed on non-entry, VLA, misaligned, or escaping `alloca`s;
+//! - loops whose counter runs from 0 by 1 to a run-time bound clamped to a
+//!   `[static restrict CAP]` capacity (`umin(n, CAP)`) are rewritten
+//!   (`crate::clang_bound`) into `CAP` passes that hold their carried values
+//!   past the bound, failing closed on an unclamped bound, a clamp above the
+//!   capacity, or a counter that can wrap;
 //! - constant-trip-count natural loops indexing `getelementptr` by a loop
 //!   control value or stepped `phi ptr` are folded (`crate::clang_fold`)
 //!   into constant-offset accesses;
@@ -336,6 +341,7 @@ pub fn rewrite(ir: &str, name: &str) -> Result<Rewritten, (usize, String)> {
         let head = rows[start].1.clone();
         let mut body_rows = rows[start + 1..end].to_vec();
         let allocas = crate::clang_local::normalize_allocas(&mut body_rows)?;
+        crate::clang_bound::predicate(&head, &mut body_rows)?;
         let should_fold = head.contains("(ptr ")
             || head.contains(", ptr ")
             || !allocas.is_empty()

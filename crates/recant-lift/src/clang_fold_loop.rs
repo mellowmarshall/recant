@@ -12,12 +12,26 @@ use crate::trip_fold::{defines, locals};
 use crate::trip_fold_eval::{evaluate, value, width};
 use std::collections::{HashMap, HashSet};
 
-type LoopShape = (HashSet<usize>, usize, usize, usize, String, bool);
+/// A single-entry, single-latch, single-exit natural loop of [`Block`]s.
+pub(crate) struct NaturalLoop {
+    /// The loop's blocks (header included).
+    pub(crate) in_loop: HashSet<usize>,
+    /// The one block outside the loop that branches to the header.
+    pub(crate) entry: usize,
+    /// The one block inside the loop that branches back to the header.
+    pub(crate) latch: usize,
+    /// The block the latch leaves to.
+    pub(crate) exit: usize,
+    /// The latch's branch condition (without `%`).
+    pub(crate) cond: String,
+    /// Whether the latch branches back when `cond` is true.
+    pub(crate) back: bool,
+}
 
-/// Natural loop `(in_loop, entry, latch, exit, cond, back_on_true)` with
-/// header `hi`, or `None` if `hi` does not head a single-entry, single-latch,
-/// single-exit loop.
-fn find_loop(bs: &[Block], hi: usize) -> Option<LoopShape> {
+/// The natural loop headed by `hi`, its entry block's terminator any `br`
+/// to the header, or `None` if `hi` does not head a single-entry,
+/// single-latch, single-exit loop.
+pub(crate) fn natural_loop(bs: &[Block], hi: usize) -> Option<NaturalLoop> {
     let h_lbl = &bs[hi].label;
     let mut preds: Vec<Vec<usize>> = vec![Vec::new(); bs.len()];
     let mut succs: Vec<Vec<usize>> = vec![Vec::new(); bs.len()];
@@ -87,8 +101,7 @@ fn find_loop(bs: &[Block], hi: usize) -> Option<LoopShape> {
             continue;
         }
         let ei = out_preds[0];
-        let want_br = format!("br label %{h_lbl}");
-        if ei == xi || bs[ei].body.last().map(|l| l.ins.as_str()) != Some(want_br.as_str()) {
+        if ei == xi {
             continue;
         }
         let all_br = in_loop.iter().all(|&b| !succs[b].is_empty());
@@ -101,10 +114,29 @@ fn find_loop(bs: &[Block], hi: usize) -> Option<LoopShape> {
                 .all(|&s| in_loop.contains(&s) || (b == ti && s == xi))
         });
         if all_br && single_entry && single_exit {
-            return Some((in_loop, ei, ti, xi, cond, back));
+            return Some(NaturalLoop {
+                in_loop,
+                entry: ei,
+                latch: ti,
+                exit: xi,
+                cond,
+                back,
+            });
         }
     }
     None
+}
+
+/// [`natural_loop`] entered by an unconditional `br` to the header, as
+/// `(in_loop, entry, latch, exit, cond, back_on_true)`.
+fn find_loop(
+    bs: &[Block],
+    hi: usize,
+) -> Option<(HashSet<usize>, usize, usize, usize, String, bool)> {
+    let l = natural_loop(bs, hi)?;
+    let want_br = format!("br label %{}", bs[hi].label);
+    (bs[l.entry].body.last().map(|x| x.ins.as_str()) == Some(want_br.as_str()))
+        .then_some((l.in_loop, l.entry, l.latch, l.exit, l.cond, l.back))
 }
 
 /// Closure of `seed` inside `defs_ht` (definitions in header `H` and latch `T`

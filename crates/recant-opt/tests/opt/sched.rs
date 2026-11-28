@@ -34,6 +34,10 @@ const PID_STRUCT: &str = include_str!("../../../../spec/lang/examples/scoped/pid
 const FIR_ARRAY: &str = include_str!("../../../../spec/lang/examples/scoped/fir_array.rc");
 const POPCOUNT: &str = include_str!("../../../../spec/lang/examples/scoped/popcount.rc");
 
+/// Two-lane ARX kernel: four pure `mix` calls with independent XOR/rotate
+/// whitening chains after them (Pass 3 slice 2, #909, end-to-end case).
+const MULTI_CALL_ARX: &str = include_str!("../fixtures/multi_call_arx.rc");
+
 /// `(name, source, data-memory words, fuel)` of every #44 stdlib kernel.
 const STDLIB: [(&str, &str, u32, u32); 5] = [
     ("crc32_byte", CRC32_BYTE, 4, 16),
@@ -687,4 +691,72 @@ fn exact_call_footprints_fall_back_to_barriers_and_keep_uncall_and_ancilla_invar
         pairs_checked >= 1,
         "expected a real call/uncall pair, got {pairs_checked}"
     );
+}
+
+#[test]
+fn multi_call_kernel_gains_pairs_only_with_exact_call_footprints_and_keeps_parity() {
+    let name = "multi_call_arx";
+    let orig = lowered(MULTI_CALL_ARX);
+    let calls = Footprints::of(&orig);
+    let (out, rep) = schedule(&orig);
+    assert_eq!(rep.blocks_changed, 1, "{name}: main is rescheduled");
+
+    // Slice 1 (opaque calls) cannot move the chains; slice 2 interleaves them
+    // with the calls' `ADDI r31` link fix-ups.
+    let (s1_before, s1_after, _, _) = block_totals(&orig, &Footprints::opaque());
+    let (s2_before, s2_after, s2_peak_b, s2_peak_a) = block_totals(&orig, &calls);
+    println!(
+        "pass3-s2 {name} (UNCALIBRATED [I] weights): pairs naive {s2_before} -> slice1 {s1_after} \
+         -> slice2 {s2_after}, clean {} -> {}, peak slot load {s2_peak_b} -> {s2_peak_a}",
+        rep.clean_pairs_before, rep.clean_pairs_after
+    );
+    assert_eq!(
+        (s1_before, s1_after),
+        (s2_before, s2_before),
+        "slice 1 leaves {name}"
+    );
+    assert_eq!(
+        (s2_before, s2_after),
+        (3, 6),
+        "{name}: slice 2 doubles the pairs"
+    );
+    assert_eq!((rep.pairs_before, rep.pairs_after), (3, 6));
+
+    // Hazard-free and rethreaded: the scheduled main is its original
+    // permuted by a topological order of the exact-footprint DAG.
+    let main = &orig.main.blocks[0];
+    let (order, _, _) = schedule_block(main, &calls, &SchedConfig::default());
+    Dag::build(main, &calls)
+        .verify_order(&order)
+        .expect("hazard-free");
+    assert_eq!(*out.main.blocks[0], rethread(main, &order));
+    let mut pos = vec![0usize; order.len()];
+    for (k, &i) in order.iter().enumerate() {
+        pos[i] = k;
+    }
+    let is_call = |i: usize| matches!(main.body[i], Instr::Call { .. });
+    let crossings = (0..order.len())
+        .filter(|&i| !is_call(i))
+        .flat_map(|i| {
+            (0..order.len())
+                .filter(move |&j| is_call(j))
+                .map(move |j| (i, j))
+        })
+        .filter(|&(i, j)| (i < j) != (pos[i] < pos[j]))
+        .count();
+    assert!(crossings > 0, "{name}: an update crosses a call");
+
+    // Bit-exact: each stated run vector on both modules, then forward and
+    // backward R-MIR and recant-emu parity.
+    let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&out).expect("wf"));
+    for r in recant_syntax::runs::runs(MULTI_CALL_ARX).expect("runs") {
+        let recant_syntax::runs::Outcome::Ok(want) = &r.want else {
+            panic!("{name}: every run returns");
+        };
+        assert_eq!(run(&ca, Dir::Forward, 4, 4, &r.start).as_ref(), Ok(want));
+        assert_eq!(run(&cb, Dir::Forward, 4, 4, &r.start).as_ref(), Ok(want));
+        assert_eq!(run(&cb, Dir::Backward, 4, 4, want), Ok(r.start.clone()));
+    }
+    let starts = ok_starts(name, MULTI_CALL_ARX);
+    assert_rmir_and_emu_bijection(name, &orig, &out, 0, 4, &starts);
 }

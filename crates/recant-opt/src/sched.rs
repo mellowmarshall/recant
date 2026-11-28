@@ -15,7 +15,12 @@
 //! every slot a callee reads or writes), the total order of memory accesses
 //! and calls, and flag and call barriers, so every scheduled block is an
 //! exact forward AND backward bijection on all 32-bit stores and data
-//! memories, with zero SSA value renaming.
+//! memories. The order is applied with [`calls::rethread`]: an order that
+//! moves nothing across a call needs no SSA renaming (it is the identity
+//! there), and an update that crosses an exact call consumes and reads the
+//! live value of its slot at its new position (a call consumes one value per
+//! slot, even for slots its callee never touches, whose words it leaves
+//! unchanged), so the rethreaded block stays well formed (`wf::check`).
 //!
 //! **Adiabatic objective.** Schedules maximize greedy adjacent Invariant-9
 //! dual-issue pairs (`W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`,

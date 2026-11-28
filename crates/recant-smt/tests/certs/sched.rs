@@ -270,11 +270,16 @@ fn pass3_certs(before: &Module, after: &Module, name: &str) -> Vec<Certificate> 
     out
 }
 
-/// Every #44 stdlib kernel with its Pass 3 schedule, and how many blocks
-/// changed.
+/// Two-lane ARX kernel with four pure `mix` calls and independent whitening
+/// chains (Pass 3 slice 2, #909, end-to-end case).
+const MULTI_CALL_ARX: &str = include_str!("../../../recant-opt/tests/fixtures/multi_call_arx.rc");
+
+/// Every #44 stdlib kernel and the multi-call fixture with its Pass 3
+/// schedule, and how many blocks changed.
 fn scheduled_stdlib() -> Vec<(&'static str, Module, Module, usize)> {
     STDLIB
         .iter()
+        .chain(&[("multi_call_arx", MULTI_CALL_ARX)])
         .map(|&(name, src)| {
             let orig = lowered(src);
             let (sched_mod, rep) = schedule(&orig);
@@ -476,9 +481,16 @@ fn pass3_scheduled_stdlib_kernels_generate_valid_qf_bv_certificates() {
             "{name}: one certificate per changed block"
         );
         assert_valid_rewrite_certs(&cs);
+        if name == "multi_call_arx" {
+            assert_eq!(cs.len(), 1);
+            assert!(cs[0].name.ends_with("main b0 inlined"), "{}", cs[0].name);
+        }
         total += cs.len();
     }
-    assert!(total >= 1, "expected >=1 scheduled stdlib block");
+    assert!(
+        total >= 2,
+        "expected siphash_round and multi_call_arx blocks"
+    );
 }
 
 /// Tier 3 (live Z3): every changed block of every Pass 3 scheduled #44 stdlib
@@ -494,6 +506,7 @@ fn every_pass3_scheduled_stdlib_kernel_proves_equiv_in_z3() {
         .collect();
     assert!(!all.is_empty());
     assert_valid_rewrite_certs(&all);
+    assert!(all.iter().any(|c| c.name.starts_with("multi_call_arx")));
     let proved = prove_all("pass3-sched-stdlib", &all, &|_, _| String::new());
     assert_eq!(proved, all.len());
     println!("pass3-sched-stdlib Z3 PROVED: {proved} changed blocks");

@@ -9,9 +9,13 @@
 //! ([`crate::sched::calls`], issue #909). An exact call reads its callee's
 //! transitive `touch` slots and writes its transitive `writes` slots. Because
 //! every in-place R-MIR instruction satisfies `writes ⊆ reads` and its inverse
-//! touches the exact same slots, every topological sort of this DAG is
-//! guaranteed to preserve both SSA linearity (`wf::check`) and exact forward
-//! AND backward bijection semantics.
+//! touches the exact same slots, every topological sort of this DAG preserves
+//! exact forward AND backward bijection semantics on every slot word. SSA
+//! linearity (`wf::check`) holds for the sorted body as is when no
+//! instruction crosses an exact call; when one does, the call still consumes
+//! the crossing instruction's slot at the value level, so the sorted body is
+//! well formed only after [`crate::sched::calls::rethread`] renames each use
+//! to the live value of its slot.
 
 use crate::ancilla;
 use crate::sched::calls::Footprints;

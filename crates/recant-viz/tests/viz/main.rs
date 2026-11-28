@@ -7,6 +7,7 @@ mod cli;
 mod clock;
 mod energy;
 mod expect;
+mod guards;
 mod page;
 mod tank;
 mod xml;

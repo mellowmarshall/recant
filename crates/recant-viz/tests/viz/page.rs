@@ -11,7 +11,7 @@ use crate::xml::parse;
 #[test]
 fn the_page_carries_every_view_and_every_datum() {
     let r = Report::gather(Options::default()).unwrap();
-    let text = html(&r);
+    let text = html(&r).unwrap();
     assert!(text.starts_with("<!DOCTYPE html>\n<html lang=\"en\">"));
     let root = parse(&text).unwrap();
     assert_eq!(root.name, "html");
@@ -55,7 +55,7 @@ fn the_page_carries_every_view_and_every_datum() {
 
 #[test]
 fn the_page_is_self_contained() {
-    let text = html(&Report::gather(Options::default()).unwrap());
+    let text = html(&Report::gather(Options::default()).unwrap()).unwrap();
     let root = parse(&text).unwrap();
     for tag in ["script", "link", "img", "iframe", "object", "use", "image"] {
         assert!(root.find(tag).is_empty(), "the page has a <{tag}>");
@@ -77,7 +77,10 @@ fn renders_of_the_same_inputs_are_the_same_bytes() {
     };
     let a = Report::gather(o).unwrap();
     let b = Report::gather(o).unwrap();
-    assert_eq!(html(&a), html(&a));
-    assert_eq!(html(&a), html(&b));
-    assert_ne!(html(&a), html(&Report::gather(Options::default()).unwrap()));
+    assert_eq!(html(&a).unwrap(), html(&a).unwrap());
+    assert_eq!(html(&a).unwrap(), html(&b).unwrap());
+    assert_ne!(
+        html(&a).unwrap(),
+        html(&Report::gather(Options::default()).unwrap()).unwrap()
+    );
 }

@@ -10,7 +10,7 @@
 
 use recant_engine::tank_trace::{Row, Trace};
 
-use crate::chart::{self, Frame};
+use crate::chart::{self, Frame, Mark};
 use crate::markup::{Doc, exact, px};
 use crate::palette::{RAMP_STEPS, ramp_class};
 use crate::scale::{Linear, Tick, nice_step};
@@ -33,6 +33,32 @@ impl TankPanel<'_> {
     /// run).
     pub fn shown(&self) -> usize {
         self.trace.rows.len().min(self.window.max(1))
+    }
+
+    /// Refuse a trace the view cannot draw: one without cycles, or a
+    /// shown cycle's figure, or the run's peak or mean, that is not a
+    /// finite number at or above 0.
+    pub fn check(&self) -> Result<(), String> {
+        let t = self.trace;
+        let key = self.key;
+        if t.rows.is_empty() {
+            return Err(format!("{key}: the trace has no cycles"));
+        }
+        let ok = |v: f64| v.is_finite() && v >= 0.0;
+        for (c, r) in t.rows[..self.shown()].iter().enumerate() {
+            let all = r.op_stages.iter().chain([&r.data_f, &r.ballast_f]);
+            if let Some(v) = all.copied().find(|v| !ok(*v)) {
+                return Err(format!("{key}: cycle {c} has the figure {v}"));
+            }
+        }
+        match ok(t.peak_f()) && ok(t.mean_f()) {
+            true => Ok(()),
+            false => Err(format!(
+                "{key}: peak {} F, mean {} F",
+                t.peak_f(),
+                t.mean_f()
+            )),
+        }
     }
 }
 
@@ -139,8 +165,10 @@ fn ramp_legend(doc: &mut Doc, max: f64) {
     doc.nl();
 }
 
-/// The view as a standalone SVG.
-pub fn svg(p: &TankPanel) -> String {
+/// The view as a standalone SVG; refused for a trace
+/// [`TankPanel::check`] refuses.
+pub fn svg(p: &TankPanel) -> Result<String, String> {
+    p.check()?;
     let t = p.trace;
     let shown = p.shown();
     let rows = &t.rows[..shown];
@@ -228,7 +256,10 @@ pub fn svg(p: &TankPanel) -> String {
         &mut doc,
         LOAD.x0(),
         LOAD.y1() - 16.0,
-        &[(0, "data load (data_f)"), (1, "ballast (ballast_f)")],
+        &[
+            (0, "data load (data_f)", Mark::Dot),
+            (1, "ballast (ballast_f)", Mark::Dot),
+        ],
     );
     let lines: [(&str, Column); 2] = [("data_f", |r| r.data_f), ("ballast_f", |r| r.ballast_f)];
     for (slot, (series, get)) in lines.iter().enumerate() {
@@ -260,5 +291,5 @@ pub fn svg(p: &TankPanel) -> String {
         doc.close();
         doc.nl();
     }
-    doc.finish()
+    Ok(doc.finish())
 }

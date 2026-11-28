@@ -21,8 +21,12 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-/// A coordinate in user units: two decimals, never `-0.00`.
+/// A coordinate in user units: two decimals, never `-0.00`; `0.00` for
+/// a value that is not finite (the views refuse such data first).
 pub fn px(x: f64) -> String {
+    if !x.is_finite() {
+        return "0.00".to_string();
+    }
     let s = format!("{x:.2}");
     match s.as_str() {
         "-0.00" => "0.00".to_string(),

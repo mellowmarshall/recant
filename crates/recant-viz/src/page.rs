@@ -38,8 +38,8 @@ fn figure(doc: &mut Doc, svg: &str) {
     doc.nl();
 }
 
-/// The page of `r`.
-pub fn html(r: &Report) -> String {
+/// The page of `r`; refused when a view refuses its data.
+pub fn html(r: &Report) -> Result<String, String> {
     let mut doc = Doc::new();
     doc.raw("<!DOCTYPE html>\n");
     doc.open("html", &[("lang", &"en")]);
@@ -86,7 +86,7 @@ pub fn html(r: &Report) -> String {
         ),
     );
     for p in r.panels() {
-        figure(&mut doc, &tank_view::svg(&p));
+        figure(&mut doc, &tank_view::svg(&p)?);
     }
     doc.close();
     let word = match !r.energy.is_empty() && r.energy.iter().all(|c| c.calibrated) {
@@ -108,7 +108,7 @@ pub fn html(r: &Report) -> String {
         doc.nl();
     }
     for c in &r.energy {
-        figure(&mut doc, &energy_view::svg(c));
+        figure(&mut doc, &energy_view::svg(c)?);
     }
-    doc.finish() + "\n"
+    Ok(doc.finish() + "\n")
 }

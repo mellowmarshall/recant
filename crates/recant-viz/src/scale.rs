@@ -4,8 +4,12 @@
 /// A tick: position (user units) and label.
 pub type Tick = (f64, String);
 
-/// The 1-2-5 step nearest `span / target` from above.
+/// The 1-2-5 step nearest `span / target` from above; 1 for a span that
+/// is not finite and positive.
 pub fn nice_step(span: f64, target: usize) -> f64 {
+    if !(span.is_finite() && span > 0.0) {
+        return 1.0;
+    }
     let raw = span / target.max(1) as f64;
     let mag = 10f64.powf(raw.log10().floor());
     let f = raw / mag;
@@ -50,14 +54,24 @@ impl Linear {
         }
     }
 
-    /// The position of `v`.
+    /// The position of `v`; the range start for a value or domain span
+    /// that is not finite, or an empty domain.
     pub fn at(&self, v: f64) -> f64 {
-        self.r0 + (v - self.d0) / (self.d1 - self.d0) * (self.r1 - self.r0)
+        let span = self.d1 - self.d0;
+        match v.is_finite() && span.is_finite() && span != 0.0 {
+            true => self.r0 + (v - self.d0) / span * (self.r1 - self.r0),
+            false => self.r0,
+        }
     }
 
     /// About `target` ticks on 1-2-5 steps inside the domain, labelled
-    /// with the step's decimals.
+    /// with the step's decimals; none for a domain that is not finite and
+    /// increasing.
     pub fn ticks(&self, target: usize) -> Vec<Tick> {
+        let span = self.d1 - self.d0;
+        if !(self.d0.is_finite() && span.is_finite() && span > 0.0) {
+            return Vec::new();
+        }
         let step = nice_step(self.d1 - self.d0, target);
         let dec = match step >= 1.0 {
             true => 0,
@@ -89,16 +103,27 @@ pub struct Log10 {
 }
 
 impl Log10 {
-    /// The whole decades around `lo..hi` (both positive), over `r0..r1`.
+    /// The whole decades around `lo..hi`, over `r0..r1`; `1..10` for
+    /// bounds that are not finite and positive.
     pub fn around(lo: f64, hi: f64, r0: f64, r1: f64) -> Log10 {
+        let good = |v: f64| v.is_finite() && v > 0.0;
+        let (lo, hi) = match good(lo) && good(hi) {
+            true => (lo, hi.max(lo)),
+            false => (1.0, 10.0),
+        };
         let e0 = lo.log10().floor() as i32;
         let e1 = (hi.log10().ceil() as i32).max(e0 + 1);
         Log10 { e0, e1, r0, r1 }
     }
 
-    /// The position of `v` (positive).
+    /// The position of `v`; the range start for a value that is not
+    /// finite and positive.
     pub fn at(&self, v: f64) -> f64 {
-        let t = (v.log10() - self.e0 as f64) / (self.e1 - self.e0) as f64;
+        if !(v.is_finite() && v > 0.0) {
+            return self.r0;
+        }
+        let decades = (self.e1 - self.e0).max(1) as f64;
+        let t = (v.log10() - self.e0 as f64) / decades;
         self.r0 + t * (self.r1 - self.r0)
     }
 

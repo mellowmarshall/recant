@@ -9,13 +9,15 @@
 //! banner above the plot. Kernels without a Baseline A row are named, not
 //! compared.
 
+use std::fmt::Display;
+
 use recant_energy::{CALIBRATED, UNCALIBRATED};
 use recant_engine::baseline;
 use recant_engine::cases::Case;
 use recant_engine::ledger::{Ledger, Mode, Shape};
 use recant_engine::prices::Prices;
 
-use crate::chart::{self, Frame};
+use crate::chart::{self, Frame, Mark};
 use crate::markup::{Doc, px};
 use crate::scale::Log10;
 
@@ -52,6 +54,21 @@ pub struct Comparison {
 }
 
 impl Comparison {
+    /// Refuse a comparison the log-scale view cannot draw: an energy that
+    /// is not a finite, positive number of joules.
+    pub fn check(&self) -> Result<(), String> {
+        for r in &self.rows {
+            let all = [r.baseline_j, r.clocked.0, r.clocked.1, r.gated.0, r.gated.1];
+            if let Some(v) = all.iter().find(|v| !(v.is_finite() && **v > 0.0)) {
+                return Err(format!(
+                    "{} against {}: energy {v} J is not finite and positive",
+                    r.kernel, r.workload
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// `CALIBRATED` or `UNCALIBRATED` (`recant_energy`'s words).
     pub fn word(&self) -> &'static str {
         match self.calibrated {
@@ -92,14 +109,16 @@ pub fn comparison(cases: &[Case], p: &Prices) -> Result<Comparison, String> {
             });
         }
     }
-    Ok(Comparison {
+    let c = Comparison {
         set: p.name.clone(),
         label: p.label(),
         calibrated: p.params.calibration.calibrated,
         eta,
         rows,
         unrowed,
-    })
+    };
+    c.check()?;
+    Ok(c)
 }
 
 const ROW_H: f64 = 56.0;
@@ -169,8 +188,10 @@ fn range(doc: &mut Doc, slot: usize, series: &str, i: usize, ends: (f64, f64), x
     }
 }
 
-/// The view as a standalone SVG.
-pub fn svg(c: &Comparison) -> String {
+/// The view as a standalone SVG; refused for an energy
+/// [`Comparison::check`] refuses.
+pub fn svg(c: &Comparison) -> Result<String, String> {
+    c.check()?;
     let n = c.rows.len().max(1);
     let f = Frame {
         w: 880.0,
@@ -219,9 +240,9 @@ pub fn svg(c: &Comparison) -> String {
         f.x0(),
         116.0,
         &[
-            (0, "Baseline A (measured)"),
-            (1, "engine, Clocked"),
-            (2, "engine, Gated"),
+            (0, "Baseline A (measured)", Mark::Diamond),
+            (1, "engine, Clocked", Mark::Dot),
+            (2, "engine, Gated", Mark::Dot),
         ],
     );
     let all = c
@@ -230,9 +251,9 @@ pub fn svg(c: &Comparison) -> String {
         .flat_map(|r| [r.baseline_j, r.clocked.0, r.clocked.1, r.gated.0, r.gated.1]);
     let lo = all.clone().fold(f64::INFINITY, f64::min);
     let hi = all.fold(0.0, f64::max);
-    let (lo, hi) = match lo.is_finite() && lo > 0.0 {
-        true => (lo * 1e9, hi * 1e9),
-        false => (1.0, 10.0),
+    let (lo, hi) = match c.rows.is_empty() {
+        true => (1.0, 10.0),
+        false => (lo * 1e9, hi * 1e9),
     };
     let x = Log10::around(lo, hi, f.x0(), f.x1());
     let ticks = x.ticks();
@@ -275,26 +296,10 @@ pub fn svg(c: &Comparison) -> String {
             &format!("vs Baseline A {}", r.workload),
         );
         let tip = format!("Baseline A {}: {:.3} nJ", r.workload, r.baseline_j * 1e9);
-        let bx = x.at(r.baseline_j * 1e9);
-        chart::datum(
-            &mut doc,
-            "rect",
-            &[
-                ("class", &"m0"),
-                ("x", &px(bx - 4.0)),
-                ("y", &px(mid - 18.0)),
-                ("width", &"8"),
-                ("height", &"8"),
-                (
-                    "transform",
-                    &format!("rotate(45 {} {})", px(bx), px(mid - 14.0)),
-                ),
-            ],
-            "baseline_a",
-            i,
-            r.baseline_j,
-            &tip,
-        );
+        let g = chart::diamond(x.at(r.baseline_j * 1e9), mid - 14.0);
+        let mut geom: Vec<(&str, &dyn Display)> = vec![("class", &"m0")];
+        geom.extend(g.iter().map(|(k, v)| (*k, v as &dyn Display)));
+        chart::datum(&mut doc, "rect", &geom, "baseline_a", i, r.baseline_j, &tip);
         range(&mut doc, 1, "clocked", i, r.clocked, &x, mid);
         range(&mut doc, 2, "gated", i, r.gated, &x, mid + 14.0);
         doc.close();
@@ -307,5 +312,5 @@ pub fn svg(c: &Comparison) -> String {
             &format!("No Baseline A row, not compared: {}", c.unrowed.join(", ")),
         );
     }
-    doc.finish()
+    Ok(doc.finish())
 }

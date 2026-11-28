@@ -33,7 +33,7 @@ fn every_kernel_trace_datum_is_the_engine_trace() {
                 trace: t,
                 window,
             };
-            let root = parse(&svg(&p)).unwrap();
+            let root = parse(&svg(&p).unwrap()).unwrap();
             assert_eq!(root.attr("data-view"), Some("tank"));
             assert_eq!(root.attr("data-kernel"), Some(c.key));
             assert_eq!(root.attr("data-mode"), Some("Gated"));
@@ -57,7 +57,7 @@ fn the_trace_data_match_the_engine_report_tsv() {
             trace: &t,
             window: 64,
         };
-        let got = data(&parse(&svg(&p)).unwrap());
+        let got = data(&parse(&svg(&p).unwrap()).unwrap());
         let tsv = t.tsv();
         let mut lines = tsv.lines();
         let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
@@ -93,7 +93,7 @@ fn a_short_run_is_drawn_whole_and_a_long_one_windowed() {
         window: 64,
     };
     assert_eq!(p.shown(), 20);
-    let text = parse(&svg(&p)).unwrap().all_text();
+    let text = parse(&svg(&p).unwrap()).unwrap().all_text();
     assert!(text.contains("first 20 of 20 cycles"), "{text}");
     let (crc, t) = all.iter().find(|(c, _)| c.key == "crc32").unwrap();
     let p = TankPanel {
@@ -103,7 +103,7 @@ fn a_short_run_is_drawn_whole_and_a_long_one_windowed() {
         window: 64,
     };
     assert_eq!(p.shown(), 64);
-    let root = parse(&svg(&p)).unwrap();
+    let root = parse(&svg(&p).unwrap()).unwrap();
     let text = root.all_text();
     assert!(
         text.contains(&format!("first 64 of {} cycles", t.rows.len())),
@@ -118,5 +118,5 @@ fn a_short_run_is_drawn_whole_and_a_long_one_windowed() {
     ] {
         assert!(text.contains(s), "no {s}");
     }
-    assert_eq!(svg(&p), svg(&p));
+    assert_eq!(svg(&p).unwrap(), svg(&p).unwrap());
 }

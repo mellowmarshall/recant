@@ -19,7 +19,10 @@ fn the_cli_writes_the_page_to_stdout_and_to_a_file() {
     );
     assert!(out.stderr.is_empty());
     let page = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(page, html(&Report::gather(Options::default()).unwrap()));
+    assert_eq!(
+        page,
+        html(&Report::gather(Options::default()).unwrap()).unwrap()
+    );
     parse(&page).unwrap();
 
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("recant-viz-cli.html");
@@ -42,7 +45,7 @@ fn the_cli_writes_the_page_to_stdout_and_to_a_file() {
         samples: 32,
         window: 16,
     };
-    assert_eq!(file, html(&Report::gather(o).unwrap()));
+    assert_eq!(file, html(&Report::gather(o).unwrap()).unwrap());
     let root = parse(&file).unwrap();
     assert_eq!(root.find("svg").len(), 1 + 6 + 2);
 }

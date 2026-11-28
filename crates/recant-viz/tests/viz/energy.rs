@@ -17,7 +17,7 @@ fn every_energy_datum_is_the_ledger_or_baseline_a() {
     assert!(prices.len() >= 2);
     for p in &prices {
         let c = comparison(&cs, p).unwrap();
-        let root = parse(&svg(&c)).unwrap();
+        let root = parse(&svg(&c).unwrap()).unwrap();
         assert_eq!(root.attr("data-view"), Some("energy"));
         assert_eq!(root.attr("data-set"), Some(p.name.as_str()));
         let want = expect::energy(&cs, p);
@@ -36,7 +36,7 @@ fn the_energy_view_is_labelled_uncalibrated() {
         assert!(p.label().starts_with(recant_energy::UNCALIBRATED));
         let c = comparison(&cs, &p).unwrap();
         assert_eq!(c.word(), "UNCALIBRATED");
-        let text = svg(&c);
+        let text = svg(&c).unwrap();
         let root = parse(&text).unwrap();
         assert_eq!(root.attr("data-calibration"), Some("UNCALIBRATED"));
         assert!(root.find("title")[0].text.contains("UNCALIBRATED"));
@@ -53,7 +53,7 @@ fn the_energy_view_is_labelled_uncalibrated() {
         assert!(
             all.contains("No Baseline A row, not compared: ChaCha20 quarter round, INT8 GEMM tile")
         );
-        assert_eq!(text, svg(&comparison(&cs, &p).unwrap()));
+        assert_eq!(text, svg(&comparison(&cs, &p).unwrap()).unwrap());
     }
 }
 
@@ -64,7 +64,7 @@ fn the_energy_data_print_as_model_md_rows() {
     let cs = cases::all().unwrap();
     for p in Prices::all(&Tables::committed().unwrap()).unwrap() {
         let c = comparison(&cs, &p).unwrap();
-        let got = data(&parse(&svg(&c)).unwrap());
+        let got = data(&parse(&svg(&c).unwrap()).unwrap());
         let section = MODEL_MD
             .split("\n### ")
             .find(|s| s.starts_with(&format!("Against Baseline A at {} (", p.name)))

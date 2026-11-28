@@ -47,8 +47,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let html = match Report::gather(options) {
-        Ok(r) => recant_viz::page::html(&r),
+    let html = match Report::gather(options).and_then(|r| recant_viz::page::html(&r)) {
+        Ok(h) => h,
         Err(e) => {
             eprintln!("recant-viz: {e}");
             return ExitCode::from(1);

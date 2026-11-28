@@ -169,33 +169,66 @@ pub fn y_axis(doc: &mut Doc, f: &Frame, ticks: &[Tick], title: &str) {
     doc.nl();
 }
 
-/// A one-row legend from `(x, y)`: per item a short line and marker in its
-/// series slot, then its label in the secondary ink.
-pub fn legend(doc: &mut Doc, x: f64, y: f64, items: &[(usize, &str)]) {
+/// A legend item's mark: a dot on a short line (a series drawn as a
+/// line or range), or a lone diamond (a series of single points).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// A dot on a short line.
+    Dot,
+    /// A diamond, as [`diamond`] draws it.
+    Diamond,
+}
+
+/// The geometry of a diamond marker centred at `(cx, cy)`: an 8-unit
+/// square turned 45°, as `<rect>` attributes (x, y, width, height,
+/// transform).
+pub fn diamond(cx: f64, cy: f64) -> [(&'static str, String); 5] {
+    [
+        ("x", px(cx - 4.0)),
+        ("y", px(cy - 4.0)),
+        ("width", "8".to_string()),
+        ("height", "8".to_string()),
+        ("transform", format!("rotate(45 {} {})", px(cx), px(cy))),
+    ]
+}
+
+/// A one-row legend from `(x, y)`: per item its mark in its series slot,
+/// then its label in the secondary ink.
+pub fn legend(doc: &mut Doc, x: f64, y: f64, items: &[(usize, &str, Mark)]) {
     doc.open("g", &[("class", &"legend")]);
     let mut at = x;
-    for (slot, label) in items {
+    for (slot, label, mark) in items {
         let (l, m) = (format!("l{slot}"), format!("m{slot}"));
         let (ly, ty) = (px(y), px(y + 4.0));
-        doc.leaf(
-            "line",
-            &[
-                ("class", &l),
-                ("x1", &px(at)),
-                ("y1", &ly),
-                ("x2", &px(at + 18.0)),
-                ("y2", &ly),
-            ],
-        );
-        doc.leaf(
-            "circle",
-            &[
-                ("class", &m),
-                ("cx", &px(at + 9.0)),
-                ("cy", &ly),
-                ("r", &"3.5"),
-            ],
-        );
+        match mark {
+            Mark::Dot => {
+                doc.leaf(
+                    "line",
+                    &[
+                        ("class", &l),
+                        ("x1", &px(at)),
+                        ("y1", &ly),
+                        ("x2", &px(at + 18.0)),
+                        ("y2", &ly),
+                    ],
+                );
+                doc.leaf(
+                    "circle",
+                    &[
+                        ("class", &m),
+                        ("cx", &px(at + 9.0)),
+                        ("cy", &ly),
+                        ("r", &"3.5"),
+                    ],
+                );
+            }
+            Mark::Diamond => {
+                let g = diamond(at + 9.0, y);
+                let mut attrs: Vec<(&str, &dyn std::fmt::Display)> = vec![("class", &m)];
+                attrs.extend(g.iter().map(|(k, v)| (*k, v as &dyn std::fmt::Display)));
+                doc.leaf("rect", &attrs);
+            }
+        }
         doc.text_el("text", &[("x", &px(at + 24.0)), ("y", &ty)], label);
         at += 24.0 + 7.0 * label.chars().count() as f64 + 18.0;
     }

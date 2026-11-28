@@ -11,6 +11,7 @@ repository.workspace = true
 recant-energy = { path = "../recant-energy" }
 recant-engine = { path = "../recant-engine" }
 recant-sim = { path = "../recant-sim" }
+recant-spice = { path = "../recant-spice" }
 
 [lints]
 workspace = true

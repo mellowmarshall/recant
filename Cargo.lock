@@ -222,6 +222,7 @@ dependencies = [
  "recant-energy",
  "recant-engine",
  "recant-sim",
+ "recant-spice",
 ]
 
 [[package]]

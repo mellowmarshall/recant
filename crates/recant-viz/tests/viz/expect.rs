@@ -2,14 +2,13 @@
 //! the check that a parsed SVG carries exactly those, bit for bit.
 
 use std::collections::BTreeMap;
-use std::f64::consts::PI;
 
 use recant_engine::baseline;
 use recant_engine::cases::Case;
 use recant_engine::ledger::{Ledger, Mode, Shape};
 use recant_engine::prices::Prices;
 use recant_engine::tank_trace::Trace;
-use recant_sim::waveform::flat_top;
+use recant_spice::clocks::{self, Timing};
 
 use crate::xml::El;
 
@@ -59,14 +58,20 @@ pub fn check(svg: &El, want: &Expect) {
     }
 }
 
-/// View 1: phase `i` at sample `j` of `n` is `flat_top(2π·j/n − 2π·i/8)`.
+/// The SPICE decks' flat-top clock (`recant_spice::clocks`) at 1 V.
+pub fn spice_clock() -> Timing {
+    Timing::new(1.0, 1.0).with_shape(clocks::Shape::FlatTopSine)
+}
+
+/// View 1: phase `i` at sample `j` of `n` is the SPICE clock
+/// `Timing::hat_at(i, j·cycle/n) / vdd`.
 pub fn clock(n: usize) -> Expect {
+    let t = spice_clock();
     let mut e = Expect::new();
     for i in 0..8 {
         for j in 0..=n {
-            let theta = 2.0 * PI * j as f64 / n as f64;
-            let delay = 2.0 * PI * i as f64 / 8.0;
-            e.insert((format!("phase {i}"), j), flat_top(theta - delay));
+            let time = j as f64 * t.cycle() / n as f64;
+            e.insert((format!("phase {i}"), j), t.hat_at(i, time) / t.vdd);
         }
     }
     e

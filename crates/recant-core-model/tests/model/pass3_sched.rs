@@ -1,4 +1,4 @@
-//! Pass 3, slice 1 (issues #879, #36, #27): 8-phase barrel-thread tank-load
+//! Pass 3, slices 1 and 2 (issues #879, #909, #36, #27): 8-phase barrel-thread tank-load
 //! analyzer (`recant_core_model::tank`) and launch-stagger search
 //! (`recant_core_model::sched`) combined with Pass 3 R-MIR DAG scheduling
 //! (`recant_opt::sched::schedule`) on `Core::with_dual_issue()`.
@@ -8,14 +8,15 @@
 //! strictly higher on parallel kernels) Invariant-9 dual-issue pairing, and
 //! strictly lower peak and dummy ballast capacitance (`UNCALIBRATED` / `[I]`
 //! via `recant_spice::bank_lock_ballast::Ballast::plan`) on real 5-thread
-//! barrel workloads.
+//! barrel workloads, including the #44 stdlib kernels whose procedures Pass 3
+//! slice 2 schedules across `call` sites by exact callee footprints.
 
 use crate::support::timing;
 
 use recant_backend::Compiled;
 use recant_core_model::lockstep::there_and_back_on;
 use recant_core_model::pipeline::{Core, UnFetch};
-use recant_core_model::sched::{StaggerConfig, compare_pass3, search_stagger};
+use recant_core_model::sched::{StaggerConfig, compare_pass3, run_staggered, search_stagger};
 use recant_core_model::tank::{self, CALIBRATION};
 use recant_emu::machine::{Dir, Machine};
 use recant_mir::wf;
@@ -31,19 +32,33 @@ const DOT_PRODUCT: &str = include_str!("../../../../spec/lang/examples/dot_produ
 const EXPRESSIONS: &str = include_str!("../../../../spec/lang/examples/expressions.rc");
 const ARX_HASH: &str = include_str!("../../../../spec/lang/examples/scoped/arx_hash.rc");
 
+// #44 Stdlib v0 kernels (Pass 3 slice 2, #909).
+const CRC32_BYTE: &str = include_str!("../../../../spec/lang/examples/scoped/crc32_byte.rc");
+const SIPHASH_ROUND: &str = include_str!("../../../../spec/lang/examples/scoped/siphash_round.rc");
+const PID_STRUCT: &str = include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc");
+const FIR_ARRAY: &str = include_str!("../../../../spec/lang/examples/scoped/fir_array.rc");
+const POPCOUNT: &str = include_str!("../../../../spec/lang/examples/scoped/popcount.rc");
+
 /// Two independent RFC 8439 ChaCha20 quarter rounds in one straight-line block.
 const DUAL_CHACHA_QR: &str = include_str!("../../../recant-opt/tests/fixtures/dual_chacha_qr.rc");
 
 /// Compile `src` both unscheduled (naive) and Pass 3 DAG-scheduled.
 fn compile_pair(src: &str) -> (Compiled, Compiled) {
+    let (a, b, _) = compile_pair_mem(src, 0);
+    (a, b)
+}
+
+/// [`compile_pair`] with `msize` data-memory words, plus the count of blocks
+/// Pass 3 changed.
+fn compile_pair_mem(src: &str, msize: u32) -> (Compiled, Compiled, usize) {
     let parsed = recant_syntax::parse(src).expect("parses");
     let orig = recant_mir::lower::lower(&parsed).expect("lowers");
-    let (sched_mod, _) = schedule(&orig);
+    let (sched_mod, rep) = schedule(&orig);
     let ca = wf::check(&orig).expect("orig wf");
     let cb = wf::check(&sched_mod).expect("sched wf");
-    let comp_a = recant_backend::compile(&ca).expect("orig compiles");
-    let comp_b = recant_backend::compile(&cb).expect("sched compiles");
-    (comp_a, comp_b)
+    let comp_a = recant_backend::compile_mem(&ca, msize).expect("orig compiles");
+    let comp_b = recant_backend::compile_mem(&cb, msize).expect("sched compiles");
+    (comp_a, comp_b, rep.blocks_changed)
 }
 
 /// Build 5 distinct start stores from `base` by perturbing `perturb_indices`
@@ -442,4 +457,126 @@ fn heterogeneous_5_thread_barrel_mix_staggers_cleanly_in_lockstep() {
     let lock = there_and_back_on(core_sched, LIMIT).expect("heterogeneous lockstep");
     assert_eq!(lock.events.passes, lock.emu_classes);
     assert_eq!(lock.events.mem_ticks, 5 * lock.emu_mem);
+}
+
+/// 5 barrel-thread start stores from the returning run vectors of `src`
+/// (variables then data memory), cycled.
+fn stdlib_stores(name: &str, src: &str) -> Vec<Vec<u32>> {
+    let starts: Vec<Vec<u32>> = recant_syntax::runs::runs(src)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .into_iter()
+        .filter(|r| matches!(r.want, recant_syntax::runs::Outcome::Ok(_)))
+        .map(|r| r.start)
+        .collect();
+    assert!(!starts.is_empty(), "{name}: run vectors");
+    (0..5).map(|k| starts[k % starts.len()].clone()).collect()
+}
+
+#[test]
+fn pass3_slice2_stdlib_kernels_keep_parity_and_cut_tank_load_on_procedure_heavy_kernels() {
+    let t = timing();
+    let cfg = StaggerConfig::default();
+    // (name, source, data-memory words, procedure-heavy, blocks Pass 3 changes)
+    let kernels: [(&str, &str, u32, bool, usize); 5] = [
+        ("crc32_byte", CRC32_BYTE, 4, true, 0),
+        ("siphash_round", SIPHASH_ROUND, 0, true, 1),
+        ("pid_struct", PID_STRUCT, 8, true, 0),
+        ("fir_array", FIR_ARRAY, 8, false, 0),
+        ("popcount", POPCOUNT, 0, false, 0),
+    ];
+    for (name, src, msize, heavy, changed) in kernels {
+        let (naive_comp, sched_comp, blocks_changed) = compile_pair_mem(src, msize);
+        assert_eq!(blocks_changed, changed, "{name}: blocks Pass 3 changes");
+        let stores = stdlib_stores(name, src);
+        let naive_ms = load_all(&naive_comp, &stores);
+        let sched_ms = load_all(&sched_comp, &stores);
+
+        let cmp = compare_pass3(t, UnFetch::Carried, &naive_ms, &sched_ms, LIMIT, &cfg)
+            .unwrap_or_else(|e| panic!("{name}: compare_pass3 failed: {e}"));
+        assert_tank_valid(name, &cmp.naive.tank, cmp.naive.events.cycles);
+        assert_tank_valid(name, &cmp.scheduled.tank, cmp.scheduled.events.cycles);
+        // Isolate the schedule from the launch stagger: both unstaggered, and
+        // the naive programs with their own best stagger.
+        let zeros = vec![0u64; stores.len()];
+        let sched_flat = run_staggered(t, UnFetch::Carried, &sched_ms, &zeros, LIMIT, &cfg)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let naive_best = search_stagger(t, UnFetch::Carried, &naive_ms, LIMIT, &cfg)
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+            .best;
+        println!(
+            "pass3-s2 {name} schedule-only (UNCALIBRATED [I]): unstaggered peak {:.1} -> {:.1} fF, \
+             ballast {:.1} -> {:.1} fF; best-staggered peak {:.1} -> {:.1} fF, ballast {:.1} -> {:.1} fF",
+            cmp.naive.tank.peak_f() * 1e15,
+            sched_flat.tank.peak_f() * 1e15,
+            cmp.naive.tank.mean_ballast_f() * 1e15,
+            sched_flat.tank.mean_ballast_f() * 1e15,
+            naive_best.tank.peak_f() * 1e15,
+            cmp.scheduled.tank.peak_f() * 1e15,
+            naive_best.tank.mean_ballast_f() * 1e15,
+            cmp.scheduled.tank.mean_ballast_f() * 1e15,
+        );
+
+        // The schedule alone (both unstaggered) never raises tank load.
+        assert!(
+            sched_flat.tank.peak_f() <= cmp.naive.tank.peak_f() + 1e-24
+                && sched_flat.tank.mean_ballast_f() <= cmp.naive.tank.mean_ballast_f() + 1e-24,
+            "{name}: schedule alone raised peak or ballast"
+        );
+
+        println!(
+            "pass3-s2 {name} (UNCALIBRATED [I]): dual-issue bundles {} -> {}, pairing {:.3} -> {:.3}, \
+             offsets={:?}, peak {:.1} -> {:.1} fF ({} -> {} stages), active_peak {:.1} -> {:.1} fF, \
+             mean_ballast {:.1} -> {:.1} fF, enable {:.3} -> {:.3} pJ, cycles {} -> {}",
+            cmp.naive.events.bundles,
+            cmp.scheduled.events.bundles,
+            cmp.pairing_rate_before(),
+            cmp.pairing_rate_after(),
+            cmp.scheduled.offsets,
+            cmp.naive.tank.peak_f() * 1e15,
+            cmp.scheduled.tank.peak_f() * 1e15,
+            cmp.naive.tank.peak_stages(),
+            cmp.scheduled.tank.peak_stages(),
+            cmp.naive.tank.active_peak_f() * 1e15,
+            cmp.scheduled.tank.active_peak_f() * 1e15,
+            cmp.naive.tank.mean_ballast_f() * 1e15,
+            cmp.scheduled.tank.mean_ballast_f() * 1e15,
+            cmp.naive.tank.enable_j() * 1e12,
+            cmp.scheduled.tank.enable_j() * 1e12,
+            cmp.naive.events.cycles,
+            cmp.scheduled.events.cycles,
+        );
+
+        // Dual-issue pairs never fall below the naive in-order schedule.
+        assert!(
+            cmp.scheduled.events.bundles >= cmp.naive.events.bundles,
+            "{name}: dual-issue bundles regressed: {} -> {}",
+            cmp.naive.events.bundles,
+            cmp.scheduled.events.bundles
+        );
+        assert!(
+            cmp.peak_reduction_f() >= -1e-24 && cmp.ballast_reduction_f() >= -1e-24,
+            "{name}: peak {:e} or ballast {:e} regressed",
+            cmp.peak_reduction_f(),
+            cmp.ballast_reduction_f()
+        );
+        if heavy {
+            assert!(
+                cmp.peak_reduction_f() > 0.0 || cmp.ballast_reduction_f() > 0.0,
+                "{name}: expected strictly lower peak tank load or dummy ballast: peak {:e} -> {:e}, \
+                 ballast {:e} -> {:e}",
+                cmp.naive.tank.peak_f(),
+                cmp.scheduled.tank.peak_f(),
+                cmp.naive.tank.mean_ballast_f(),
+                cmp.scheduled.tank.mean_ballast_f(),
+            );
+        }
+
+        assert_staggered_lockstep_and_end_parity(
+            name,
+            &naive_comp,
+            &sched_comp,
+            &stores,
+            &cmp.scheduled.offsets,
+        );
+    }
 }

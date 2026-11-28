@@ -1,6 +1,11 @@
 //! Live Z3 `QF_BV` equivalence certificates (`recant_smt::rewrite_cert::rewrite`)
-//! for Pass 3, slice 1 reversible R-MIR DAG scheduling (`recant_opt::sched`,
-//! issues #879, #27, #36, #12).
+//! for Pass 3, slices 1 and 2 reversible R-MIR DAG scheduling
+//! (`recant_opt::sched`, issues #879, #909, #27, #36, #12).
+//!
+//! A changed block that holds a call is certified with its callees inlined
+//! (`recant_smt::rmir::encode`): Pass 3 slice 2 moves updates across calls
+//! by exact callee footprints, which the rewrite certificate's opaque call
+//! outcomes (every slot havocked) cannot see.
 //!
 //! - Tier 1 builds and validates balanced `QF_BV` certificates for every Pass 3
 //!   scheduled real program without invoking Z3.
@@ -17,16 +22,44 @@ use crate::support::opt_programs::Real;
 use crate::support::z3;
 use recant_lift_kernels::crc32::POLY;
 use recant_mir::interp::run;
-use recant_mir::ir::{Dir, Expr, Instr, Module, Value};
+use recant_mir::ir::{Block, Dir, Expr, Instr, Link, Module, Proc, Value};
 use recant_mir::wf;
+use recant_opt::sched::calls::Footprints;
+use recant_opt::sched::dag::{Dag, HazardKind};
 use recant_opt::sched::schedule;
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::model::Val;
+use recant_smt::rmir::{Target, encode};
+use recant_smt::smtlib::{Script, Sort, and, app, eq, not};
 use std::sync::Arc;
 
 const CHACHA_QR: &str = include_str!("../../../../spec/lang/examples/chacha_quarter_round.rc");
 const EXPRESSIONS: &str = include_str!("../../../../spec/lang/examples/expressions.rc");
 const LINEAR_LAYER: &str = include_str!("../../../../spec/lang/examples/linear_layer.rc");
+
+/// #44 Stdlib v0 kernels (Pass 3 slice 2, #909).
+const STDLIB: [(&str, &str); 5] = [
+    (
+        "crc32_byte",
+        include_str!("../../../../spec/lang/examples/scoped/crc32_byte.rc"),
+    ),
+    (
+        "siphash_round",
+        include_str!("../../../../spec/lang/examples/scoped/siphash_round.rc"),
+    ),
+    (
+        "pid_struct",
+        include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc"),
+    ),
+    (
+        "fir_array",
+        include_str!("../../../../spec/lang/examples/scoped/fir_array.rc"),
+    ),
+    (
+        "popcount",
+        include_str!("../../../../spec/lang/examples/scoped/popcount.rc"),
+    ),
+];
 
 /// Two independent RFC 8439 ChaCha20 quarter rounds in one block (column ILP).
 const DUAL_CHACHA_QR: &str = include_str!("../../../recant-opt/tests/fixtures/dual_chacha_qr.rc");
@@ -140,6 +173,179 @@ fn cex_head_words(cex: &[(String, Val)], n: usize) -> Vec<u32> {
         .collect()
 }
 
+/// Block `b` as `main` of a module with the store and procedure table of `m`:
+/// entered at `begin` with its head values, left at `end` with its tail
+/// values (a conditional tail's choice is a function of those words).
+fn block_module(m: &Module, b: &Block) -> Module {
+    Module {
+        vars: m.vars.clone(),
+        procs: m.procs.clone(),
+        main: Proc {
+            name: "pass3_block".to_string(),
+            blocks: vec![Arc::new(Block {
+                head: Link::Ends(b.head.values().to_vec()),
+                body: b.body.clone(),
+                tail: Link::Ends(b.tail.values().to_vec()),
+            })],
+        },
+    }
+}
+
+/// The `QF_BV` certificate that block `y` (of `after`) equals block `x` (of
+/// `before`) with every call inlined: from the same free words, both runs end
+/// or stop alike, with the same stop code and, when they end, the same words.
+fn inlined_cert(before: &Module, after: &Module, x: &Block, y: &Block, name: &str) -> Certificate {
+    let (ma, mb) = (block_module(before, x), block_module(after, y));
+    let ca = wf::check(&ma).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let cb = wf::check(&mb).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt pass3 inlined-call certificate: {name}\nclaim: from every store, the scheduled block (callees inlined) ends or stops as the original, with the same stop code and end words\nthe first check-sat must be sat, the second unsat"
+    ));
+    let words: Vec<String> = (0..before.vars.len())
+        .map(|i| s.declare(&format!("h{i}"), Sort::Bv(32)))
+        .collect();
+    let ra = encode(&mut s, &ca, Target::Main, Dir::Forward, &words)
+        .unwrap_or_else(|e| panic!("{name}: original: {e}"));
+    let rb = encode(&mut s, &cb, Target::Main, Dir::Forward, &words)
+        .unwrap_or_else(|e| panic!("{name}: scheduled: {e}"));
+    let mut claims = vec![
+        eq(&ra.ok, &rb.ok),
+        app("=>", &[&not(&ra.ok), &eq(&ra.stop, &rb.stop)]),
+    ];
+    claims.extend(
+        ra.store
+            .iter()
+            .zip(&rb.store)
+            .map(|(a, b)| app("=>", &[&ra.ok, &eq(a, b)])),
+    );
+    let premises = s.clone();
+    s.assert_named("pass3_differs", &not(&and(&claims)));
+    Certificate {
+        claim: Claim::Rewrite,
+        name: name.to_string(),
+        query: format!(
+            "{}(check-sat)\n(reset)\n{}(check-sat)\n",
+            premises.text(),
+            s.text()
+        ),
+        inputs: words,
+        lemmas: Vec::new(),
+        refine: None,
+    }
+}
+
+fn has_call(b: &Block) -> bool {
+    b.body.iter().any(|i| matches!(i, Instr::Call { .. }))
+}
+
+/// Pass 3 certificates of `after` against `before`, one per changed block:
+/// the rewrite certificate for call-free blocks, the inlined-call
+/// certificate for blocks that hold a call.
+fn pass3_certs(before: &Module, after: &Module, name: &str) -> Vec<Certificate> {
+    let mut plain = before.clone();
+    let mut out = Vec::new();
+    let procs = |m: &Module| m.procs.iter().chain([&m.main]).cloned().collect::<Vec<_>>();
+    let (pa, pb) = (procs(before), procs(after));
+    for (k, (p, q)) in pa.iter().zip(&pb).enumerate() {
+        for (bi, (x, y)) in p.blocks.iter().zip(&q.blocks).enumerate() {
+            if x == y {
+                continue;
+            }
+            if has_call(x) {
+                let cname = format!("{name} {} b{bi} inlined", p.name);
+                out.push(inlined_cert(before, after, x, y, &cname));
+            } else {
+                let target = match plain.procs.get_mut(k) {
+                    Some(t) => t,
+                    None => &mut plain.main,
+                };
+                target.blocks[bi] = y.clone();
+            }
+        }
+    }
+    if plain != *before {
+        out.extend(certs(before, &plain, name));
+    }
+    out
+}
+
+/// Every #44 stdlib kernel with its Pass 3 schedule, and how many blocks
+/// changed.
+fn scheduled_stdlib() -> Vec<(&'static str, Module, Module, usize)> {
+    STDLIB
+        .iter()
+        .map(|&(name, src)| {
+            let orig = lowered(src);
+            let (sched_mod, rep) = schedule(&orig);
+            (name, orig, sched_mod, rep.blocks_changed)
+        })
+        .collect()
+}
+
+fn rename_expr_use(e: &mut Expr, from: Value, to: Value) {
+    rewrite_val(e, from, to);
+}
+
+/// Every consumed or read use of `from` in `ins` becomes `to`.
+fn rename_use(ins: &mut Instr, from: Value, to: Value) {
+    let sw = |v: &mut Value| {
+        if *v == from {
+            *v = to;
+        }
+    };
+    match ins {
+        Instr::Update { src, e, .. } => {
+            sw(src);
+            rename_expr_use(e, from, to);
+        }
+        Instr::Mem { src, addr, .. } => {
+            sw(src);
+            rename_expr_use(addr, from, to);
+        }
+        Instr::Flag { src, .. } => sw(src),
+        Instr::Swap { src, .. } => {
+            sw(&mut src.0);
+            sw(&mut src.1);
+        }
+        Instr::Call { args, .. } => args.iter_mut().for_each(sw),
+    }
+}
+
+/// Real soundness mutation: hoist update `j` (which consumes the result of
+/// the call at `call` for a slot that call WRITES) above the call, rewiring
+/// SSA so the mutated block stays well formed: the update now consumes the
+/// call's argument, the call consumes the update's result, and the
+/// update's old consumer takes the call's result.
+fn hoist_over_call(orig: &Module, proc: usize, call: usize, j: usize) -> Module {
+    let mut bad = orig.clone();
+    let blk = Arc::make_mut(&mut bad.procs[proc].blocks[0]);
+    let (dst, src) = match &blk.body[j] {
+        Instr::Update { dst, src, e, .. } => {
+            assert!(matches!(e, Expr::Lit(_)), "operand reads no call result");
+            (*dst, *src)
+        }
+        other => panic!("expected Update at {j}, got {other:?}"),
+    };
+    let Instr::Call { args, results, .. } = &mut blk.body[call] else {
+        panic!("expected Call at {call}");
+    };
+    let s = results
+        .iter()
+        .position(|&r| r == src)
+        .expect("update consumes a call result");
+    let arg = std::mem::replace(&mut args[s], dst);
+    if let Instr::Update { src: js, .. } = &mut blk.body[j] {
+        *js = arg;
+    }
+    for ins in blk.body.iter_mut().skip(j + 1) {
+        rename_use(ins, dst, src);
+    }
+    let moved = blk.body.remove(j);
+    blk.body.insert(call, moved);
+    bad
+}
+
 fn assert_valid_rewrite_certs(cs: &[Certificate]) {
     for c in cs {
         assert_eq!(c.claim, Claim::Rewrite, "{}", c.name);
@@ -182,7 +388,7 @@ fn every_pass3_scheduled_real_program_proves_equiv_in_z3() {
         changed.len()
     );
     let all: Vec<Certificate> = recant_smt::cert_par::each(&changed, |(name, orig, sched_mod)| {
-        certs(orig, sched_mod, &format!("{name} pass3"))
+        pass3_certs(orig, sched_mod, &format!("{name} pass3"))
     })
     .into_iter()
     .flatten()
@@ -254,4 +460,101 @@ fn dependency_breaking_schedule_mutations_are_refuted_by_z3() {
     );
 
     println!("pass3-sched Z3 REFUTED: chacha RAW cex={st1:x?}, linear_layer RAW cex={st2:x?}");
+}
+
+/// Tier 1 (no Z3): every Pass 3 scheduled #44 stdlib kernel generates
+/// well-formed `QF_BV` certificates for each changed block (inlined-call for
+/// `siphash_round`'s `sip_round`, whose updates move across `arx_add` calls).
+#[test]
+fn pass3_scheduled_stdlib_kernels_generate_valid_qf_bv_certificates() {
+    let mut total = 0usize;
+    for (name, orig, sched_mod, changed) in scheduled_stdlib() {
+        let cs = pass3_certs(&orig, &sched_mod, &format!("{name} pass3"));
+        assert_eq!(
+            cs.len(),
+            changed,
+            "{name}: one certificate per changed block"
+        );
+        assert_valid_rewrite_certs(&cs);
+        total += cs.len();
+    }
+    assert!(total >= 1, "expected >=1 scheduled stdlib block");
+}
+
+/// Tier 3 (live Z3): every changed block of every Pass 3 scheduled #44 stdlib
+/// kernel proves exact `QF_BV` equivalence (`UNSAT`) with callees inlined.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn every_pass3_scheduled_stdlib_kernel_proves_equiv_in_z3() {
+    let all: Vec<Certificate> = scheduled_stdlib()
+        .iter()
+        .flat_map(|(name, orig, sched_mod, _)| {
+            pass3_certs(orig, sched_mod, &format!("{name} pass3"))
+        })
+        .collect();
+    assert!(!all.is_empty());
+    assert_valid_rewrite_certs(&all);
+    let proved = prove_all("pass3-sched-stdlib", &all, &|_, _| String::new());
+    assert_eq!(proved, all.len());
+    println!("pass3-sched-stdlib Z3 PROVED: {proved} changed blocks");
+}
+
+/// Tier 3 (live Z3): hoisting `st.v0 rotl= 16` above `call arx_add(st.v0,
+/// st.v1)`, which WRITES `st.v0`, in `siphash_round.rc`'s `sip_round` is a WAW
+/// violation the exact-footprint DAG rejects, and Z3 refutes it with a
+/// counterexample the R-MIR interpreter confirms.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn moving_an_update_across_a_call_that_writes_its_slot_is_refuted_by_z3() {
+    let sip = lowered(STDLIB[1].1);
+    let round = 4usize;
+    let blk = &sip.procs[round].blocks[0];
+    assert_eq!(sip.procs[round].name, "sip_round__st");
+
+    // The scheduler's DAG rejects this order (WAW on `st.v0` across the call).
+    let dag = Dag::build(blk, &Footprints::of(&sip));
+    let mut order: Vec<usize> = (0..blk.body.len()).collect();
+    order.remove(3);
+    order.insert(0, 3);
+    let err = dag.verify_order(&order).expect_err("WAW across call");
+    assert_eq!(err.kind, Some(HazardKind::Waw));
+
+    let bad = hoist_over_call(&sip, round, 0, 3);
+    let cb = wf::check(&bad).expect("mutated module stays well formed");
+    let ca = wf::check(&sip).expect("wf");
+    let c = inlined_cert(
+        &sip,
+        &bad,
+        blk,
+        &bad.procs[round].blocks[0],
+        "sip_round call-waw-break",
+    );
+    assert!(c.query.starts_with("(set-logic QF_BV)\n"));
+    let v = cert::prove(&z3(), &c).expect("decided");
+    let Outcome::Refuted(cex) = v.outcome else {
+        panic!(
+            "expected Refuted for the call WAW break, got {:?}",
+            v.outcome
+        );
+    };
+    let st = cex_head_words(&cex, sip.vars.len());
+    let (ra, rb) = (
+        run(&ca, Dir::Forward, 8, 8, &st),
+        run(&cb, Dir::Forward, 8, 8, &st),
+    );
+    assert_ne!(
+        ra, rb,
+        "interpreter confirms call WAW counterexample {st:x?}"
+    );
+    let (mba, mbb) = (
+        block_module(&sip, blk),
+        block_module(&bad, &bad.procs[round].blocks[0]),
+    );
+    let (ba, bb) = (wf::check(&mba).expect("wf"), wf::check(&mbb).expect("wf"));
+    assert_ne!(
+        run(&ba, Dir::Forward, 4, 0, &st),
+        run(&bb, Dir::Forward, 4, 0, &st),
+        "the block alone differs on {st:x?}"
+    );
+    println!("pass3-sched Z3 REFUTED: sip_round call WAW cex={st:x?}");
 }

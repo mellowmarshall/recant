@@ -4,6 +4,7 @@
 //! ([`crate::read`]) when there is no error.
 
 use crate::ast::Program;
+use crate::contracts::Found;
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
 use crate::engine::{self, Expected, Rules, Special, Stream, SyntaxError};
 use crate::grammar::{
@@ -82,6 +83,11 @@ impl Stream for Tokens<'_> {
 /// bytes, so the depth limit ([`engine::MAX_DEPTH`]) does not depend on
 /// the caller's stack.
 pub fn parse(src: &str) -> Result<Program, Vec<Diagnostic>> {
+    parse_contracted(src).map(|(p, _)| p)
+}
+
+/// [`parse`], and the contracts the program erases ([`crate::contracts`]).
+pub(crate) fn parse_contracted(src: &str) -> Result<(Program, Found), Vec<Diagnostic>> {
     // the bytes read, charged once (recant-meter, scripts/ship/tiers.md)
     recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
     std::thread::scope(|s| {
@@ -99,7 +105,7 @@ pub fn parse(src: &str) -> Result<Program, Vec<Diagnostic>> {
 /// productions in a debug build, with a wide margin.
 pub const PARSE_STACK: usize = 64 << 20;
 
-fn parse_here(src: &str) -> Result<Program, Vec<Diagnostic>> {
+fn parse_here(src: &str) -> Result<(Program, Found), Vec<Diagnostic>> {
     let lexed = lex(src);
     let toks = &lexed.tokens;
     let span_at = |k: usize| toks.get(k).map_or(Span::point(lexed.end), |t| t.span);
@@ -127,9 +133,11 @@ fn parse_here(src: &str) -> Result<Program, Vec<Diagnostic>> {
     }));
     ds.sort_by_key(|d| d.span.start);
     match (r.tree, ds.is_empty()) {
-        (Some(cst), true) => Reader::new(toks)
-            .program(&cst)
-            .map_err(|ds| bound(ds, false)),
+        (Some(cst), true) => {
+            let reader = Reader::new(toks);
+            let p = reader.program(&cst).map_err(|ds| bound(ds, false))?;
+            Ok((p, reader.contracts.take()))
+        }
         (None, true) => Err(vec![Diagnostic::new(
             Code::Syntax,
             Span::point(lexed.end),

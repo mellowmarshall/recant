@@ -43,7 +43,7 @@ fn missing_exit_assertion() {
         Code::Syntax,
         At::Edit(0, 2, 1),
         "procedure",
-        "expected \"!\", \"(\", \"~\", identifier or number, found `procedure`",
+        "expected \"!\", \"(\", \"m\", \"old\", \"~\", identifier or number, found `procedure`",
     );
 }
 

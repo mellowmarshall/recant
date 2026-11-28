@@ -7,11 +7,23 @@
 // (a1, b1, c1, d1) holds the RFC output and out holds 0xea2a92f4.
 //
 // run: [0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567, 0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567, 0] -> [0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567, 0xea2a92f4, 0xcb1cf8ce, 0x4581472e, 0x5881c4bb, 0xea2a92f4]
+// Contract (README.md, Contracts; proved by recant-smt's spec certificate
+// on the template of qr, so for both call sites): qr is the RFC 8439
+// quarter round. Each ensures clause undoes one step of the second half
+// from the exit words (rotations written as shift pairs) and equates it
+// with the first half run from the entry words, so the four clauses fix
+// the exit words.
+//
 // run: [1, 2, 3, 4, 0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567, 0] -> [1, 2, 3, 4, 0xea2a92f4, 0xcb1cf8ce, 0x4581472e, 0x5881c4bb, 0x70001003]
 
 a0 b0 c0 d0 a1 b1 c1 d1 out
 
 procedure qr(a, b, c, d)
+  ensures a - ((b >> 7 | b << 25) ^ c) == old(a) + old(b)
+  ensures (d >> 8 | d << 24) ^ a
+          == (old(d) ^ (old(a) + old(b))) << 16 | (old(d) ^ (old(a) + old(b))) >> 16
+  ensures c - d == old(c) + ((d >> 8 | d << 24) ^ a)
+  ensures (b >> 7 | b << 25) ^ c == (old(b) ^ (c - d)) << 12 | (old(b) ^ (c - d)) >> 20
   a += b; d ^= a; d rotl= 16;
   c += d; b ^= c; b rotl= 12;
   a += b; d ^= a; d rotl= 8;

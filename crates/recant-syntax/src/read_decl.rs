@@ -165,6 +165,7 @@ impl Reader<'_> {
         let proc_csts = kids(n, Rule::Procedure);
         let reserved = self.collect_param_names(&proc_csts)?;
         let (vars, layout, struct_layout) = structs::build_decls(&decls, &reserved, decl_errors);
+        self.contracts.borrow_mut().declared = vars.len();
         self.has_arrays
             .set(!layout.arrays.is_empty() || proc_csts.iter().any(|p| proc_has_array_param(p)));
         self.locals
@@ -192,15 +193,19 @@ impl Reader<'_> {
                         let name = self.name(name)?;
                         self.check_proc_name(&name, decl_errors);
                         self.locals.borrow_mut().open_params(&params);
+                        let clauses = self.clauses(p, decl_errors)?;
+                        self.stray_contract_forms(body, decl_errors);
                         let body = self.stmts(body)?;
                         self.locals.borrow_mut().close_params();
-                        Ok(RawProc {
+                        let raw = RawProc {
                             name,
                             params,
                             params_span,
                             body,
                             span: self.span(p),
-                        })
+                        };
+                        self.record_contract(&raw, clauses, &layout);
+                        Ok(raw)
                     }
                     _ => Err(self.odd(p)),
                 }

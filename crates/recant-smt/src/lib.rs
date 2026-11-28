@@ -186,3 +186,4 @@ mod sim_undo;
 mod sim_zero;
 pub mod smtlib;
 pub mod solver;
+pub mod spec_cert;

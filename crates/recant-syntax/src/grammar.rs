@@ -40,6 +40,16 @@ pub enum Rule {
     Parameter,
     /// `comma`
     Comma,
+    /// `contract clause`
+    ContractClause,
+    /// `requires clause`
+    RequiresClause,
+    /// `ensures clause`
+    EnsuresClause,
+    /// `contract condition`
+    ContractCondition,
+    /// `contract assignment`
+    ContractAssignment,
     /// `statements`
     Statements,
     /// `semicolon`
@@ -172,6 +182,10 @@ pub enum Rule {
     Complement,
     /// `primary`
     Primary,
+    /// `old value`
+    OldValue,
+    /// `memory read`
+    MemoryRead,
     /// `left parenthesis`
     LeftParenthesis,
     /// `right parenthesis`
@@ -202,7 +216,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 95] = [
+    pub const ALL: [Rule; 102] = [
         Rule::Program,
         Rule::Declaration,
         Rule::ConstDeclaration,
@@ -219,6 +233,11 @@ impl Rule {
         Rule::ParameterList,
         Rule::Parameter,
         Rule::Comma,
+        Rule::ContractClause,
+        Rule::RequiresClause,
+        Rule::EnsuresClause,
+        Rule::ContractCondition,
+        Rule::ContractAssignment,
         Rule::Statements,
         Rule::Semicolon,
         Rule::Statement,
@@ -285,6 +304,8 @@ impl Rule {
         Rule::Not,
         Rule::Complement,
         Rule::Primary,
+        Rule::OldValue,
+        Rule::MemoryRead,
         Rule::LeftParenthesis,
         Rule::RightParenthesis,
         Rule::Layout,
@@ -319,6 +340,11 @@ impl Rule {
             Rule::ParameterList => "parameter list",
             Rule::Parameter => "parameter",
             Rule::Comma => "comma",
+            Rule::ContractClause => "contract clause",
+            Rule::RequiresClause => "requires clause",
+            Rule::EnsuresClause => "ensures clause",
+            Rule::ContractCondition => "contract condition",
+            Rule::ContractAssignment => "contract assignment",
             Rule::Statements => "statements",
             Rule::Semicolon => "semicolon",
             Rule::Statement => "statement",
@@ -385,6 +411,8 @@ impl Rule {
             Rule::Not => "not",
             Rule::Complement => "complement",
             Rule::Primary => "primary",
+            Rule::OldValue => "old value",
+            Rule::MemoryRead => "memory read",
             Rule::LeftParenthesis => "left parenthesis",
             Rule::RightParenthesis => "right parenthesis",
             Rule::Layout => "layout",
@@ -420,6 +448,11 @@ impl Rule {
             Rule::ParameterList => &BODY_PARAMETER_LIST,
             Rule::Parameter => &BODY_PARAMETER,
             Rule::Comma => &BODY_COMMA,
+            Rule::ContractClause => &BODY_CONTRACT_CLAUSE,
+            Rule::RequiresClause => &BODY_REQUIRES_CLAUSE,
+            Rule::EnsuresClause => &BODY_ENSURES_CLAUSE,
+            Rule::ContractCondition => &BODY_CONTRACT_CONDITION,
+            Rule::ContractAssignment => &BODY_CONTRACT_ASSIGNMENT,
             Rule::Statements => &BODY_STATEMENTS,
             Rule::Semicolon => &BODY_SEMICOLON,
             Rule::Statement => &BODY_STATEMENT,
@@ -486,6 +519,8 @@ impl Rule {
             Rule::Not => &BODY_NOT,
             Rule::Complement => &BODY_COMPLEMENT,
             Rule::Primary => &BODY_PRIMARY,
+            Rule::OldValue => &BODY_OLD_VALUE,
+            Rule::MemoryRead => &BODY_MEMORY_READ,
             Rule::LeftParenthesis => &BODY_LEFT_PARENTHESIS,
             Rule::RightParenthesis => &BODY_RIGHT_PARENTHESIS,
             Rule::Layout => &BODY_LAYOUT,
@@ -556,10 +591,15 @@ static BODY_VARIABLE_DECLARATION: Node = Node::Ref(Rule::Identifier);
 static BODY_LEFT_BRACE: Node = Node::Term("{");
 static BODY_RIGHT_BRACE: Node = Node::Term("}");
 static BODY_DOT: Node = Node::Term(".");
-static BODY_PROCEDURE: Node = Node::Seq(&[Node::Term("procedure"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ParameterList)), Node::Ref(Rule::Statements)]);
+static BODY_PROCEDURE: Node = Node::Seq(&[Node::Term("procedure"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ParameterList)), Node::Rep(&Node::Ref(Rule::ContractClause)), Node::Ref(Rule::Statements)]);
 static BODY_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Parameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Parameter)])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::Identifier)]);
 static BODY_COMMA: Node = Node::Term(",");
+static BODY_CONTRACT_CLAUSE: Node = Node::Alt(&[Node::Ref(Rule::RequiresClause), Node::Ref(Rule::EnsuresClause)]);
+static BODY_REQUIRES_CLAUSE: Node = Node::Seq(&[Node::Term("requires"), Node::Ref(Rule::ContractCondition)]);
+static BODY_ENSURES_CLAUSE: Node = Node::Seq(&[Node::Term("ensures"), Node::Ref(Rule::ContractCondition)]);
+static BODY_CONTRACT_CONDITION: Node = Node::Alt(&[Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ContractAssignment), Node::Ref(Rule::Expression)]);
+static BODY_CONTRACT_ASSIGNMENT: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Ref(Rule::Statement)]))]);
 static BODY_SEMICOLON: Node = Node::Term(";");
 static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement)]);
@@ -625,7 +665,9 @@ static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator
 static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement)]);
 static BODY_NOT: Node = Node::Term("!");
 static BODY_COMPLEMENT: Node = Node::Term("~");
-static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
+static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::OldValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
+static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Ref(Rule::RightParenthesis)]);
+static BODY_MEMORY_READ: Node = Node::Ref(Rule::MemoryWord);
 static BODY_LEFT_PARENTHESIS: Node = Node::Term("(");
 static BODY_RIGHT_PARENTHESIS: Node = Node::Term(")");
 static BODY_LAYOUT: Node = Node::Rep(&Node::Alt(&[Node::Ref(Rule::WhiteSpace), Node::Ref(Rule::Comment)]));
@@ -641,9 +683,11 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 54] = [
+pub static TERMINALS: [&str; 57] = [
     "procedure",
+    "requires",
     "delocal",
+    "ensures",
     "struct",
     "uncall",
     "array",
@@ -665,6 +709,7 @@ pub static TERMINALS: [&str; 54] = [
     "wake",
     "<=>",
     "for",
+    "old",
     "rof",
     "+=",
     "-=",
@@ -785,6 +830,9 @@ pub const KW_DO: &str = "do";
 /// The terminal `else`.
 pub const KW_ELSE: &str = "else";
 
+/// The terminal `ensures`.
+pub const KW_ENSURES: &str = "ensures";
+
 /// The terminal `fi`.
 pub const KW_FI: &str = "fi";
 
@@ -806,6 +854,9 @@ pub const KW_LOOP: &str = "loop";
 /// The terminal `m`.
 pub const MEMORY: &str = "m";
 
+/// The terminal `old`.
+pub const KW_OLD: &str = "old";
+
 /// The terminal `park`.
 pub const PARK: &str = "park";
 
@@ -814,6 +865,9 @@ pub const PARK_ZERO: &str = "parkz";
 
 /// The terminal `procedure`.
 pub const KW_PROCEDURE: &str = "procedure";
+
+/// The terminal `requires`.
+pub const KW_REQUIRES: &str = "requires";
 
 /// The terminal `rof`.
 pub const KW_ROF: &str = "rof";

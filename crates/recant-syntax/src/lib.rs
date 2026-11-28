@@ -22,12 +22,16 @@
 //! program, reporting every violation, [`print`](mod@print) writes a program back as source, and [`lower`] writes
 //! it as core.bend terms. [`runs`] reads a program's stated results (its
 //! `// run:` lines) and [`corebend`] runs lowered programs on core.bend's
-//! `exec` in Bend 2, for the real-tool tests.
+//! `exec` in Bend 2, for the real-tool tests. [`contracts`] reads a
+//! procedure's `requires`/`ensures` clauses and erases them from the
+//! program, keeping them for the prover.
 
 mod arrays;
 pub mod ast;
 mod callgraph;
 pub mod check;
+pub mod contracts;
+mod contracts_read;
 pub mod corebend;
 pub mod diag;
 pub mod ebnf;

@@ -11,6 +11,7 @@
 //! statement reading lives in [`crate::read_stmt`].
 
 use crate::ast::{BinOp, Expr, ExprKind, Name, Program, ShiftOp, Spelled};
+use crate::contracts::Found;
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
@@ -41,6 +42,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) locals: RefCell<Locals>,
     /// Whether the program declares any `array` (top-level or parameter).
     pub(crate) has_arrays: Cell<bool>,
+    /// The contracts read, which the program erases ([`crate::contracts`]).
+    pub(crate) contracts: RefCell<Found>,
 }
 
 /// An operator node of an expression production.
@@ -79,6 +82,7 @@ impl<'a> Reader<'a> {
             toks,
             locals: RefCell::default(),
             has_arrays: Cell::new(false),
+            contracts: RefCell::default(),
         }
     }
 

@@ -8,10 +8,22 @@
 // run: [0xffffffff, 3, 0] -> [4294967295, 35, 0] with budget 31
 // run: [1, 0, 0] -> stop SFuel with budget 30
 // run: [1, 0, 7] -> stop SAssert with budget 31
+//
+// Contract (README.md, Contracts; proved by recant-smt's spec certificate
+// with the run lines' fuel and budget): x is back after the 32 rotations,
+// the count added to c is at most 32, it is zero exactly when x is, and it
+// is the branch-free SWAR population count of x (Hacker's Delight 5-1),
+// each partial sum written out.
 
 x c
 
 procedure main
+  ensures x == old(x)
+  ensures c - old(c) < 33
+  ensures (c == old(c)) == (x == 0)
+  ensures c - old(c)
+          == (((((x - (x >> 1 & 0x55555555)) & 0x33333333) + ((x - (x >> 1 & 0x55555555)) >> 2 & 0x33333333))
+               + ((((x - (x >> 1 & 0x55555555)) & 0x33333333) + ((x - (x >> 1 & 0x55555555)) >> 2 & 0x33333333)) >> 4)) & 0x0F0F0F0F) * 0x01010101 >> 24
   for i = 0 to 31 do
     c += x & 1;
     x rotr= 1

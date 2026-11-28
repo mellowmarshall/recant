@@ -53,6 +53,7 @@ pub mod render;
 mod resolve;
 pub mod runs;
 mod scoped;
+mod signed;
 pub mod span;
 mod specialize;
 mod structs;

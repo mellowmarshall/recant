@@ -140,6 +140,14 @@ pub enum Rule {
     Equal,
     /// `less`
     Less,
+    /// `signed less`
+    SignedLess,
+    /// `signed less equal`
+    SignedLessEqual,
+    /// `signed greater`
+    SignedGreater,
+    /// `signed greater equal`
+    SignedGreaterEqual,
     /// `bit or`
     BitOr,
     /// `or`
@@ -160,6 +168,8 @@ pub enum Rule {
     ShiftLeft,
     /// `shift right`
     ShiftRight,
+    /// `arithmetic shift right`
+    ArithmeticShiftRight,
     /// `sum`
     Sum,
     /// `sum operator`
@@ -216,7 +226,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 102] = [
+    pub const ALL: [Rule; 107] = [
         Rule::Program,
         Rule::Declaration,
         Rule::ConstDeclaration,
@@ -283,6 +293,10 @@ impl Rule {
         Rule::ComparisonOperator,
         Rule::Equal,
         Rule::Less,
+        Rule::SignedLess,
+        Rule::SignedLessEqual,
+        Rule::SignedGreater,
+        Rule::SignedGreaterEqual,
         Rule::BitOr,
         Rule::Or,
         Rule::BitXor,
@@ -293,6 +307,7 @@ impl Rule {
         Rule::ShiftOperator,
         Rule::ShiftLeft,
         Rule::ShiftRight,
+        Rule::ArithmeticShiftRight,
         Rule::Sum,
         Rule::SumOperator,
         Rule::Plus,
@@ -390,6 +405,10 @@ impl Rule {
             Rule::ComparisonOperator => "comparison operator",
             Rule::Equal => "equal",
             Rule::Less => "less",
+            Rule::SignedLess => "signed less",
+            Rule::SignedLessEqual => "signed less equal",
+            Rule::SignedGreater => "signed greater",
+            Rule::SignedGreaterEqual => "signed greater equal",
             Rule::BitOr => "bit or",
             Rule::Or => "or",
             Rule::BitXor => "bit xor",
@@ -400,6 +419,7 @@ impl Rule {
             Rule::ShiftOperator => "shift operator",
             Rule::ShiftLeft => "shift left",
             Rule::ShiftRight => "shift right",
+            Rule::ArithmeticShiftRight => "arithmetic shift right",
             Rule::Sum => "sum",
             Rule::SumOperator => "sum operator",
             Rule::Plus => "plus",
@@ -498,6 +518,10 @@ impl Rule {
             Rule::ComparisonOperator => &BODY_COMPARISON_OPERATOR,
             Rule::Equal => &BODY_EQUAL,
             Rule::Less => &BODY_LESS,
+            Rule::SignedLess => &BODY_SIGNED_LESS,
+            Rule::SignedLessEqual => &BODY_SIGNED_LESS_EQUAL,
+            Rule::SignedGreater => &BODY_SIGNED_GREATER,
+            Rule::SignedGreaterEqual => &BODY_SIGNED_GREATER_EQUAL,
             Rule::BitOr => &BODY_BIT_OR,
             Rule::Or => &BODY_OR,
             Rule::BitXor => &BODY_BIT_XOR,
@@ -508,6 +532,7 @@ impl Rule {
             Rule::ShiftOperator => &BODY_SHIFT_OPERATOR,
             Rule::ShiftLeft => &BODY_SHIFT_LEFT,
             Rule::ShiftRight => &BODY_SHIFT_RIGHT,
+            Rule::ArithmeticShiftRight => &BODY_ARITHMETIC_SHIFT_RIGHT,
             Rule::Sum => &BODY_SUM,
             Rule::SumOperator => &BODY_SUM_OPERATOR,
             Rule::Plus => &BODY_PLUS,
@@ -562,11 +587,16 @@ impl Rule {
             Rule::Assign => Some("="),
             Rule::Equal => Some("=="),
             Rule::Less => Some("<"),
+            Rule::SignedLess => Some("<$"),
+            Rule::SignedLessEqual => Some("<=$"),
+            Rule::SignedGreater => Some(">$"),
+            Rule::SignedGreaterEqual => Some(">=$"),
             Rule::Or => Some("|"),
             Rule::Xor => Some("^"),
             Rule::And => Some("&"),
             Rule::ShiftLeft => Some("<<"),
             Rule::ShiftRight => Some(">>"),
+            Rule::ArithmeticShiftRight => Some(">>$"),
             Rule::Plus => Some("+"),
             Rule::Minus => Some("-"),
             Rule::Times => Some("*"),
@@ -642,9 +672,13 @@ static BODY_LOCAL_STATEMENT: Node = Node::Seq(&[Node::Term("local"), Node::Ref(R
 static BODY_ASSIGN: Node = Node::Term("=");
 static BODY_FOR_STATEMENT: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord), Node::Term("to"), Node::Ref(Rule::ConstWord), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("rof")]);
 static BODY_EXPRESSION: Node = Node::Seq(&[Node::Ref(Rule::BitOr), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ComparisonOperator), Node::Ref(Rule::BitOr)]))]);
-static BODY_COMPARISON_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Equal), Node::Ref(Rule::Less)]);
+static BODY_COMPARISON_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Equal), Node::Ref(Rule::Less), Node::Ref(Rule::SignedLess), Node::Ref(Rule::SignedLessEqual), Node::Ref(Rule::SignedGreater), Node::Ref(Rule::SignedGreaterEqual)]);
 static BODY_EQUAL: Node = Node::Term("==");
 static BODY_LESS: Node = Node::Term("<");
+static BODY_SIGNED_LESS: Node = Node::Term("<$");
+static BODY_SIGNED_LESS_EQUAL: Node = Node::Term("<=$");
+static BODY_SIGNED_GREATER: Node = Node::Term(">$");
+static BODY_SIGNED_GREATER_EQUAL: Node = Node::Term(">=$");
 static BODY_BIT_OR: Node = Node::Seq(&[Node::Ref(Rule::BitXor), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Or), Node::Ref(Rule::BitXor)]))]);
 static BODY_OR: Node = Node::Term("|");
 static BODY_BIT_XOR: Node = Node::Seq(&[Node::Ref(Rule::BitAnd), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Xor), Node::Ref(Rule::BitAnd)]))]);
@@ -652,9 +686,10 @@ static BODY_XOR: Node = Node::Term("^");
 static BODY_BIT_AND: Node = Node::Seq(&[Node::Ref(Rule::Shift), Node::Rep(&Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::Shift)]))]);
 static BODY_AND: Node = Node::Term("&");
 static BODY_SHIFT: Node = Node::Seq(&[Node::Ref(Rule::Sum), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ShiftOperator), Node::Ref(Rule::ConstWord)]))]);
-static BODY_SHIFT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::ShiftLeft), Node::Ref(Rule::ShiftRight)]);
+static BODY_SHIFT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::ShiftLeft), Node::Ref(Rule::ShiftRight), Node::Ref(Rule::ArithmeticShiftRight)]);
 static BODY_SHIFT_LEFT: Node = Node::Term("<<");
 static BODY_SHIFT_RIGHT: Node = Node::Term(">>");
+static BODY_ARITHMETIC_SHIFT_RIGHT: Node = Node::Term(">>$");
 static BODY_SUM: Node = Node::Seq(&[Node::Ref(Rule::Product), Node::Rep(&Node::Seq(&[Node::Ref(Rule::SumOperator), Node::Ref(Rule::Product)]))]);
 static BODY_SUM_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Plus), Node::Ref(Rule::Minus)]);
 static BODY_PLUS: Node = Node::Term("+");
@@ -683,7 +718,7 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 57] = [
+pub static TERMINALS: [&str; 62] = [
     "procedure",
     "requires",
     "delocal",
@@ -707,14 +742,19 @@ pub static TERMINALS: [&str; 57] = [
     "skip",
     "then",
     "wake",
+    "<=$",
     "<=>",
+    ">=$",
+    ">>$",
     "for",
     "old",
     "rof",
     "+=",
     "-=",
+    "<$",
     "<<",
     "==",
+    ">$",
     ">>",
     "^=",
     "do",
@@ -782,8 +822,14 @@ pub const SEMICOLON: &str = ";";
 /// The terminal `<`.
 pub const LESS: &str = "<";
 
+/// The terminal `<$`.
+pub const SIGNED_LESS: &str = "<$";
+
 /// The terminal `<<`.
 pub const SHIFT_LEFT: &str = "<<";
+
+/// The terminal `<=$`.
+pub const SIGNED_LESS_EQUAL: &str = "<=$";
 
 /// The terminal `<=>`.
 pub const SWAP_OPERATOR: &str = "<=>";
@@ -794,8 +840,17 @@ pub const ASSIGN: &str = "=";
 /// The terminal `==`.
 pub const EQUAL: &str = "==";
 
+/// The terminal `>$`.
+pub const SIGNED_GREATER: &str = ">$";
+
+/// The terminal `>=$`.
+pub const SIGNED_GREATER_EQUAL: &str = ">=$";
+
 /// The terminal `>>`.
 pub const SHIFT_RIGHT: &str = ">>";
+
+/// The terminal `>>$`.
+pub const ARITHMETIC_SHIFT_RIGHT: &str = ">>$";
 
 /// The terminal `[`.
 pub const LEFT_BRACKET: &str = "[";

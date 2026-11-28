@@ -300,14 +300,15 @@ spec/lang/examples/scoped/param_swap_rot.rc pair_mix__y0_y1 25 0 24 0 0 37
 spec/lang/examples/scoped/param_swap_rot.rc rot_step__x0_x1 4 0 5 0 0 5
 spec/lang/examples/scoped/param_swap_rot.rc rot_step__y0_w 4 0 5 0 0 5
 spec/lang/examples/scoped/param_swap_rot.rc rot_step__y0_y1 4 0 5 0 0 5
-spec/lang/examples/scoped/pid_struct.rc main 43 0 58 4 10 117
-spec/lang/examples/scoped/pid_struct.rc pid_step__g_st_setpoint_y_u_old_p_excess 12 0 24 2 0 17
+spec/lang/examples/scoped/pid_struct.rc main 769 0 1152 64 288 2437
+spec/lang/examples/scoped/pid_struct.rc pid_step__g_st_r_y_u_old_p_excess 12 0 24 2 0 17
 spec/lang/examples/scoped/popcount.rc main 97 0 32 0 0 69
 spec/lang/examples/scoped/q16_sat.rc main 18 0 71 0 0 33
 spec/lang/examples/scoped/q16_sat.rc mulhi_s__x_y_hi 4 0 23 0 0 5
 spec/lang/examples/scoped/q16_sat.rc q16_add__x_y_sum 2 0 8 0 0 3
 spec/lang/examples/scoped/q16_sat.rc q16_mul__x_y_prod 14 0 56 0 0 23
 spec/lang/examples/scoped/q16_sat.rc q16_sub__x_y_diff 2 0 7 0 0 3
+spec/lang/examples/scoped/signed.rc main 7 0 11 0 0 1
 spec/lang/examples/scoped/siphash_round.rc arx_add__st__v0_st__v1 1 0 1 0 0 1
 spec/lang/examples/scoped/siphash_round.rc arx_add__st__v0_st__v3 1 0 1 0 0 1
 spec/lang/examples/scoped/siphash_round.rc arx_add__st__v2_st__v1 1 0 1 0 0 1

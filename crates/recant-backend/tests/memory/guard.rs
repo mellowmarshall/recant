@@ -321,8 +321,8 @@ fn cswap_select_and_rotv_respect_parked_operands() {
 
 /// The #44 native `.rc` array kernels (#921): name, source, `msize`, and
 /// the PISA-T steps each finished forward run saves against every guard:
-/// 8 per asserted access it runs (fir_array 17, pid_struct 10,
-/// crc32_byte 8, array_mix_proc 1).
+/// 8 per asserted access it runs (fir_array 17, pid_struct 224: 7 per
+/// sample of its 32, crc32_byte 8, array_mix_proc 1).
 const KERNELS: [(&str, &str, u32, u64); 4] = [
     (
         "fir_array",
@@ -333,8 +333,8 @@ const KERNELS: [(&str, &str, u32, u64); 4] = [
     (
         "pid_struct",
         include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc"),
-        8,
-        80,
+        161,
+        1_792,
     ),
     (
         "crc32_byte",

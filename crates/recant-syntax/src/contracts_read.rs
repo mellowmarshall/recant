@@ -11,6 +11,7 @@ use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::params::{RawProc, RawStmt};
 use crate::read::{Reader, kids, leaf, too_deep};
+use crate::signed::{self, At, Derived};
 use crate::span::Span;
 use crate::specialize::peel_proc;
 
@@ -18,6 +19,7 @@ use crate::specialize::peel_proc;
 enum Op {
     Bin(BinOp),
     Shift(ShiftOp),
+    Signed(Derived),
     Not,
     Complement,
 }
@@ -26,6 +28,7 @@ fn op(n: &Cst) -> Option<Op> {
     let r = leaf(n).rule;
     (BinOp::from_rule(r).map(Op::Bin))
         .or(ShiftOp::from_rule(r).map(Op::Shift))
+        .or(Derived::from_rule(r).map(Op::Signed))
         .or((r == Rule::Not).then_some(Op::Not))
         .or((r == Rule::Complement).then_some(Op::Complement))
 }
@@ -126,10 +129,24 @@ impl Reader<'_> {
                     depth = depth.max(d);
                     Term::Bin(b, Box::new(acc), Box::new(r))
                 }
-                Some(Op::Shift(s)) => {
-                    let cw = self.const_word(rhs)?;
-                    let k = self.locals.borrow_mut().const_word(&cw).unwrap_or(0);
-                    Term::Shift(s, Box::new(acc), k)
+                Some(Op::Shift(s)) => Term::Shift(s, Box::new(acc), self.shift_amount(rhs)?),
+                // a signed form: its core operators, as in a statement
+                Some(Op::Signed(d)) => {
+                    let at = At {
+                        op: self.span(o),
+                        whole: self.span(n),
+                    };
+                    depth += d.depth() - 1;
+                    match d {
+                        Derived::Compare(c) => {
+                            let (r, rd) = self.term(rhs, side, errors)?;
+                            depth = depth.max(rd + d.depth() - 1);
+                            signed::compare(c, acc, r, at)
+                        }
+                        Derived::ShiftRight => {
+                            signed::shift_right(acc, self.shift_amount(rhs)?, at)
+                        }
+                    }
                 }
                 _ => return Err(self.odd(o)),
             };

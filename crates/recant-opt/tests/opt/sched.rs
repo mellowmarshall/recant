@@ -51,7 +51,7 @@ const SIGNED_PID_LOOP: &str = include_str!("../fixtures/signed_pid_loop.rc");
 const STDLIB: [(&str, &str, u32, u32); 5] = [
     ("crc32_byte", CRC32_BYTE, 4, 16),
     ("siphash_round", SIPHASH_ROUND, 0, 8),
-    ("pid_struct", PID_STRUCT, 8, 8),
+    ("pid_struct", PID_STRUCT, 161, 31),
     ("fir_array", FIR_ARRAY, 8, 8),
     ("popcount", POPCOUNT, 0, 32),
 ];

@@ -31,6 +31,7 @@ mod opt;
 mod profile;
 mod scorecard;
 mod ship_select;
+mod signed;
 mod stdlib;
 mod support;
 mod tier_targets;

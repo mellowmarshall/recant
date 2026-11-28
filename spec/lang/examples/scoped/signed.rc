@@ -1,0 +1,26 @@
+// The signed derived forms (issue #938): the two's-complement comparisons
+// `<$`, `<=$`, `>$`, `>=$` and the arithmetic right shift `>>$`, each
+// written as core operators when the program is read (README.md,
+// Expressions). `ext` is the sign extension of a's low 16 bits,
+// `a << 16 >>$ 16`; `fill` is a's sign fill, `a >>$ 40` (a shift by 31 or
+// more).
+//
+// Store order: a, b, lt, le, gt, ge, sar, ext, fill.
+//
+// run: [0xFFFFFFFF, 1, 0, 0, 0, 0, 0, 0, 0] -> [0xFFFFFFFF, 1, 1, 1, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF]
+// run: [1, 0xFFFFFFFF, 0, 0, 0, 0, 0, 0, 0] -> [1, 0xFFFFFFFF, 0, 0, 1, 1, 0, 1, 0]
+// run: [0x80000000, 0x7FFFFFFF, 0, 0, 0, 0, 0, 0, 0] -> [0x80000000, 0x7FFFFFFF, 1, 1, 0, 0, 0xFF000000, 0, 0xFFFFFFFF]
+// run: [0x7FFFFFFF, 0x80000000, 0, 0, 0, 0, 0, 0, 0] -> [0x7FFFFFFF, 0x80000000, 0, 0, 1, 1, 0x00FFFFFF, 0xFFFFFFFF, 0]
+// run: [0x12348000, 0x12348000, 0, 0, 0, 0, 0, 0, 0] -> [0x12348000, 0x12348000, 0, 1, 0, 1, 0x00246900, 0xFFFF8000, 0]
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 1, 0, 1, 0, 0, 0]
+
+a b lt le gt ge sar ext fill
+
+procedure main
+  lt ^= a <$ b;
+  le ^= a <=$ b;
+  gt ^= a >$ b;
+  ge ^= a >=$ b;
+  sar ^= a >>$ 7;
+  ext ^= a << 16 >>$ 16;
+  fill ^= a >>$ 40

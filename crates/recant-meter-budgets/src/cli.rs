@@ -8,13 +8,13 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            // 61_513 before #918 added 4 Stdlib v0 batch 2 scoped examples
-            // (66_220 spent × 1.25; 51_492 without them)
-            (Parse, 82_775),
-            // 59_668 before #918 (68_069 spent × 1.25; 47_146 without them)
-            (Compile, 85_087),
-            // 3_500_000 before #918 (3_506_510 spent × 1.25; 3_241_454 without them)
-            (Core, 4_383_138),
+            // 82_775 before #938 made pid_struct.rc a 32-sample closed loop
+            // and added scoped/signed.rc (73_290 spent × 1.25; 66_220 before)
+            (Parse, 91_613),
+            // 85_087 before #938 (69_250 spent × 1.25; 68_069 before)
+            (Compile, 86_563),
+            // 4_383_138 before #938 (3_527_796 spent × 1.25; 3_506_510 before)
+            (Core, 4_409_745),
         ],
     ),
     (

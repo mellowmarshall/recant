@@ -266,8 +266,8 @@ fn chacha_with_a_wrong_last_rotation_is_refuted() {
 fn pid_with_a_q15_shift_is_refuted() {
     let (did, ..) = near_miss(
         "pid_struct.rc",
-        "u_out += (acc + HALF) >> SHIFT",
-        "u_out += (acc + HALF) >> 15",
+        "u_out += (acc + HALF) >>$ SHIFT",
+        "u_out += (acc + HALF) >>$ 15",
     );
     assert!(did.starts_with("ends failing"), "{did}");
 }

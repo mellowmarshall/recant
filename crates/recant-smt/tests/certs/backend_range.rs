@@ -522,7 +522,7 @@ const KERNELS: [(&str, &str, u32); 4] = [
     (
         "pid_struct",
         include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc"),
-        8,
+        161,
     ),
     (
         "crc32_byte",
@@ -574,7 +574,8 @@ fn guarded(p: &Compiled) -> usize {
 #[test]
 fn native_array_kernels_leave_out_asserted_guards() {
     // listed accesses of main, and the guarded ones left (in procedures)
-    let want = [(5, 0), (5, 0), (2, 0), (1, 18)];
+    // pid_struct's plant write `meas[i + 1]` keeps its two guards
+    let want = [(5, 0), (7, 2), (2, 0), (1, 18)];
     for ((name, src, msize), want) in KERNELS.into_iter().zip(want) {
         let m = native_module(src);
         let c = wf::check(&m).expect("checked");

@@ -3,11 +3,11 @@
 // words l0..l7 of `struct Lanes v` in place into ascending order. Sorting
 // alone is not injective, so each stage keeps its decision: `cswap` rotates
 // the history word hist left by one and records in bit 0 whether it swapped
-// (the signed compare is `(b ^ SIGN_BIT) < (a ^ SIGN_BIT)`, as the language
-// has only an unsigned `<`). hist starts at 0, so after the 24 stages it
-// holds the network's whole permutation record, bit 23 for the first stage
-// and bit 0 for the last; the backward run replays it to restore the exact input order and
-// clear hist. Equal words never swap. A descending pair of the bitonic merge
+// (the signed compare `a >$ b`, the derived form
+// `(b ^ 0x80000000) < (a ^ 0x80000000)`). hist starts at 0, so after the 24
+// stages it holds the network's whole permutation record, bit 23 for the
+// first stage and bit 0 for the last; the backward run replays it to restore
+// the exact input order and clear hist. Equal words never swap. A descending pair of the bitonic merge
 // is written as `cswap(hi, lo)`, so every stage puts the smaller word first.
 //
 // Store order: v__l0 .. v__l7, hist.
@@ -19,8 +19,6 @@
 // run: [3, 3, 3, 3, 3, 3, 3, 3, 0] -> [3, 3, 3, 3, 3, 3, 3, 3, 0]
 // run: [2, 1, 0, 0, 0, 0, 0, 0, 0] -> stop SFuel with fuel 2
 
-const SIGN_BIT = 0x80000000
-
 struct Lanes { l0, l1, l2, l3, l4, l5, l6, l7 }
 
 struct Lanes v
@@ -28,7 +26,7 @@ hist
 
 procedure cswap(a, b, h)
   h rotl= 1;
-  h ^= (b ^ SIGN_BIT) < (a ^ SIGN_BIT);
+  h ^= a >$ b;
   if h & 1 then
     a <=> b
   else

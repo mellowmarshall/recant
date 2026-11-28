@@ -231,13 +231,21 @@ for statement = "for", identifier, assign, const word, "to", const word, "do",
 (* Expressions (core Exp), loosest binding first                     *)
 (* ---------------------------------------------------------------- *)
 
-(* A comparison does not chain: "a == b == c" is a syntax error. *)
+(* A comparison does not chain: "a == b == c" is a syntax error. "<" is
+   unsigned. A "$" after a comparison makes it signed (two's complement), a
+   derived form: a <$ b is (a ^ 0x80000000) < (b ^ 0x80000000), a >$ b is
+   b <$ a, a <=$ b is !(b <$ a) and a >=$ b is !(a <$ b). *)
 expression = bit or, [ comparison operator, bit or ] ;
 
-comparison operator = equal | less ;
+comparison operator = equal | less | signed less | signed less equal
+                    | signed greater | signed greater equal ;
 
 equal = "==" ;
 less = "<" ;
+signed less = "<$" ;
+signed less equal = "<=$" ;
+signed greater = ">$" ;
+signed greater equal = ">=$" ;
 
 bit or = bit xor, { or, bit xor } ;
 
@@ -251,13 +259,16 @@ bit and = shift, { and, shift } ;
 
 and = "&" ;
 
-(* The shift amount is a constant (core EShl{a, k}, EShr{a, k}). *)
+(* The shift amount is a constant (core EShl{a, k}, EShr{a, k}). ">>" is
+   logical. a >>$ k, the arithmetic (sign-filling) right shift, is a derived
+   form: ((a ^ 0x80000000) >> j) - (0x80000000 >> j) with j = min(k, 31). *)
 shift = sum, { shift operator, const word } ;
 
-shift operator = shift left | shift right ;
+shift operator = shift left | shift right | arithmetic shift right ;
 
 shift left = "<<" ;
 shift right = ">>" ;
+arithmetic shift right = ">>$" ;
 
 sum = product, { sum operator, product } ;
 

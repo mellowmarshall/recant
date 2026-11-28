@@ -1,6 +1,7 @@
 //! The colours and the style sheet every SVG and the page carry: chart
 //! inks, eight categorical series slots (one per clock phase) in a fixed
-//! order, and a one-hue sequential ramp for the tank-load heat map, each
+//! order (a line `l`, a filled marker `m` and a hollow marker `o` per
+//! slot), and a one-hue sequential ramp for the tank-load heat map, each
 //! with its own dark-mode step. No external fonts or sheets.
 
 use std::fmt::Write;
@@ -76,11 +77,12 @@ pub fn style() -> String {
         ".viz .flag{fill:none;stroke:var(--flag);stroke-width:2}\n",
         ".viz text.flag{fill:var(--flag);stroke:none;font-weight:700;font-size:16px;letter-spacing:.08em}\n",
         ".viz .range{stroke-width:3;stroke-linecap:round}\n",
+        ".viz .dash{stroke-dasharray:6 4}\n",
     ));
     for i in 0..SERIES_LIGHT.len() {
         let _ = writeln!(
             s,
-            ".viz .l{i}{{stroke:var(--s{i});fill:none;stroke-width:2}}\n.viz .m{i}{{fill:var(--s{i});stroke:var(--surface);stroke-width:1}}"
+            ".viz .l{i}{{stroke:var(--s{i});fill:none;stroke-width:2}}\n.viz .m{i}{{fill:var(--s{i});stroke:var(--surface);stroke-width:1}}\n.viz .o{i}{{fill:var(--surface);stroke:var(--s{i});stroke-width:1.5}}"
         );
     }
     for i in 0..RAMP_LIGHT.len() {

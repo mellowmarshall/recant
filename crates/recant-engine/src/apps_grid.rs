@@ -15,32 +15,33 @@
 //! tank (sequential configurations; the configuration load is not
 //! priced) [I]. The burst's tank load is the three kernels'
 //! [`crate::tank_trace`] data loads end to end, padded to their peak by
-//! `Ballast::plan(Some(BALLAST), …)` at the pick's swing. The tank stores
-//! [`recant_spice::tank_schema::PHASES`] rails × ½·C_peak·V² [I]; a
-//! resonator of unloaded Q ([`recant_spice::bank::Q`]) loses 2π/Q of it
-//! per cycle:
+//! `Ballast::plan(Some(BALLAST), …)` at the #18 bank pick's swing. Each
+//! of the [`recant_spice::tank_schema::PHASES`] rails has its own #18
+//! reference bank ([`Design::new`] at the pick, [`QModel::Equal`]),
+//! trimmed for the burst's mean data load and mean ballast with the
+//! carrying stage's τ, as `recant_spice::bank_report` does. From its
+//! steady state ([`Design::steady`]): the stored energy (time average:
+//! static, load and motional branches), the motional loss per cycle
+//! ([`Design::loss_per_cycle`]) and the ring-up time constant, the slowest
+//! harmonic's envelope ([`Design::tau_cycles`]); all × PHASES.
 //!
-//! - continuous, a LOWER BOUND: the tank rings all grid period; its
-//!   overhead is the idle cycles' resonator loss (the ballast's and the
-//!   array's own idle energy are not priced);
-//! - burst, an UPPER BOUND: the tank rings up from zero for
-//!   [`STARTUP_TAUS`] amplitude time constants (Q/(π·f) each) before the
-//!   burst and drains after it; its overhead is the stored energy, none
-//!   recovered, plus the ring-up's resonator loss at full amplitude.
+//! - continuous, a LOWER BOUND: the bank rings all grid period; its
+//!   overhead is the idle cycles' bank loss;
+//! - burst, an UPPER BOUND: the bank rings up from zero for
+//!   [`STARTUP_TAUS`] slowest time constants [I] before the burst and
+//!   drains after it; its overhead is the stored energy, none recovered,
+//!   plus the ring-up cycles' bank loss at full amplitude.
 //!
-//! Both bounds are of the resonator's own loss: the rails' resistive loss
-//! in idle and ring-up cycles is not priced in either (larger over the
-//! continuous idle wherever the idle passes the ring-up's
-//! `STARTUP_TAUS`·Q/π cycles, as at both picks, so leaving it out
-//! favours continuous). Both pay
-//! the burst's ballast enables. The harmonic detector of #45 is
-//! [`HARMONIC_DETECTOR`]: it has no golden reference yet.
+//! Both bounds are of the bank's own (motional) loss: the rails' resistive
+//! loss in idle and ring-up cycles, the idle ballast and the array's idle
+//! energy are not priced in either. Both pay the burst's ballast enables.
+//! The harmonic detector of #45 is [`HARMONIC_DETECTOR`]: it has no golden
+//! reference yet.
 
-use std::f64::consts::PI;
 use std::fmt::Write;
 
 use recant_energy::calibrate::Pair;
-use recant_spice::bank::Q;
+use recant_spice::bank::{self, Design, Load, QModel};
 use recant_spice::bank_lock_ballast::{BALLAST, Ballast};
 use recant_spice::tank_schema::PHASES;
 
@@ -57,8 +58,8 @@ pub const GRID_KERNELS: [&str; 3] = ["Q15 FFT", "ChaCha20", "CRC-32"];
 /// The grid frequency, Hz [I].
 pub const GRID_HZ: f64 = 50.0;
 
-/// The burst's ring-up, amplitude time constants [I] (e^-5: within 0.7 %
-/// of full swing).
+/// The burst's ring-up, slowest-harmonic envelope time constants [I]
+/// (e^-5: within 0.7 % of full swing).
 pub const STARTUP_TAUS: f64 = 5.0;
 
 /// The harmonic detector's state in every table.
@@ -121,10 +122,14 @@ pub struct TankProfile {
     pub ballast_bits: u32,
     /// The burst's ballast enable energy, J.
     pub enable_j: f64,
-    /// The tank's stored energy at the burst's peak load, J.
+    /// The banks' stored energy, J (all rails).
     pub stored_j: f64,
-    /// The burst's ring-up time, s.
-    pub startup_s: f64,
+    /// The banks' motional loss per cycle, J (all rails).
+    pub loss_per_cycle_j: f64,
+    /// The slowest harmonic's envelope time constant, cycles.
+    pub tau_cycles: f64,
+    /// The burst's ring-up, cycles ([`STARTUP_TAUS`] × `tau_cycles`).
+    pub startup_cycles: f64,
     /// Whether ring-up and burst fit in one grid period.
     pub burst_fits: bool,
     /// Continuous tank overhead per grid cycle, J (a lower bound).
@@ -236,15 +241,26 @@ pub fn tank(cases: &[Case], prices: &[Prices]) -> Result<Vec<TankProfile>, Strin
                 stage = Some(t.stage);
             }
             let stage = stage.ok_or("no grid kernel")?;
-            let plan = Ballast::plan(Some(BALLAST), &data, &stage, p.vdd);
-            let peak = data.iter().copied().fold(0.0, f64::max);
-            let stored = PHASES as f64 * 0.5 * peak * p.vdd * p.vdd;
+            let pick = *bank::PICKS
+                .iter()
+                .find(|b| b.f == p.hz)
+                .ok_or_else(|| format!("{}: no #18 bank pick", p.name))?;
+            let plan = Ballast::plan(Some(BALLAST), &data, &stage, pick.vdd);
+            let n = data.len() as f64;
+            let load = |c: f64| Load { c, tau: stage.tau };
+            let mean = data.iter().sum::<f64>() / n;
+            let ballast = plan.loads.iter().map(|l| l.1).sum::<f64>() / n;
+            let d = Design::new(pick, (load(mean), load(ballast)), QModel::Equal);
+            let steady = d.steady();
+            let rails = PHASES as f64;
+            let stored = rails * steady.iter().map(|h| h.stored).sum::<f64>();
+            let per_cycle = rails * d.loss_per_cycle();
+            let tau = steady.iter().map(|h| d.tau_cycles(h)).fold(0.0, f64::max);
+            let startup = STARTUP_TAUS * tau;
             let busy = data.len() as u64;
             let period = (p.hz / GRID_HZ).round() as u64;
-            let startup_s = STARTUP_TAUS * Q / (PI * p.hz);
-            let per_cycle = 2.0 * PI / Q * stored;
             let enable_j = plan.enable.iter().fold(0.0, |a, x| a + x);
-            let burst = stored * (1.0 + 2.0 * STARTUP_TAUS);
+            let burst = stored + startup * per_cycle;
             let eta = mid_eta(p);
             out.push(TankProfile {
                 set: p.name.clone(),
@@ -254,13 +270,15 @@ pub fn tank(cases: &[Case], prices: &[Prices]) -> Result<Vec<TankProfile>, Strin
                 ledger_j: sum(&ledger(&cs, p, eta, mode)),
                 busy_cycles: busy,
                 period_cycles: period,
-                peak_f: peak,
-                mean_f: data.iter().sum::<f64>() / busy as f64,
+                peak_f: data.iter().copied().fold(0.0, f64::max),
+                mean_f: mean,
                 ballast_bits: plan.bits,
                 enable_j,
                 stored_j: stored,
-                startup_s,
-                burst_fits: startup_s + busy as f64 / p.hz <= 1.0 / GRID_HZ,
+                loss_per_cycle_j: per_cycle,
+                tau_cycles: tau,
+                startup_cycles: startup,
+                burst_fits: startup + busy as f64 <= period as f64,
                 continuous_j: period.saturating_sub(busy) as f64 * per_cycle + enable_j,
                 burst_j: burst + enable_j,
                 breakeven_idle_cycles: burst / per_cycle,
@@ -309,13 +327,13 @@ pub fn markdown(rows: &[GridRow], tank: &[TankProfile]) -> String {
     }
     let _ = writeln!(
         s,
-        "\n### Continuous vs burst, one grid period at {GRID_HZ} Hz [I]\n\nTank: {PHASES} rails × ½·C_peak·V² [I], Q = {Q} (`recant_spice::bank::Q`, unloaded) [I]. Continuous = idle cycles × 2π/Q of the stored energy, a LOWER BOUND (idle ballast and array not priced); burst = stored × (1 + 2 × {STARTUP_TAUS}) for drain and a {STARTUP_TAUS}-τ ring-up, an UPPER BOUND. Both bounds are of the resonator's own loss; the rails' resistive loss in idle and ring-up cycles is not priced in either. Both add the burst's ballast enables.\n\n| Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Ring-up (ms) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+        "\n### Continuous vs burst, one grid period at {GRID_HZ} Hz [I]\n\nAssumed: three kernels back to back on one tank, configuration load not priced [I]. Tank: one #18 reference bank per rail, {PHASES} rails (`recant_spice::bank::Design::new`, equal Q), trimmed for the burst's mean data load and ballast; stored energy, motional loss per cycle and the slowest harmonic's envelope τ from its steady state. Continuous = idle cycles × the banks' loss per cycle, a LOWER BOUND; burst = stored (drained, none recovered) + the {STARTUP_TAUS}-τ ring-up [I] cycles × the loss per cycle, an UPPER BOUND. Both bounds are of the banks' own loss; the rails' resistive loss in idle and ring-up cycles, the idle ballast and the array's idle energy are not priced in either. Both add the burst's ballast enables.\n\n| Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     );
     for t in tank {
         let tot = |o: f64| pair((t.ledger_j.0 + o, t.ledger_j.1 + o), 1e9, 3);
         let _ = writeln!(
             s,
-            "| {} | {} | {} | {} | {} | {} | {:.3} | {:.3} | {} | {:.3} | {:.3} | {} | {:.3} | {:.3} | {:.0} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {:.3} | {:.3} | {} | {:.3} | {:.3} | {:.0} | {:.0} | {} | {:.3} | {:.3} | {:.0} | {} | {} | {} |",
             t.set,
             t.label,
             t.mode.name(),
@@ -326,7 +344,9 @@ pub fn markdown(rows: &[GridRow], tank: &[TankProfile]) -> String {
             t.mean_f * 1e12,
             t.ballast_bits,
             t.stored_j * 1e12,
-            t.startup_s * 1e3,
+            t.loss_per_cycle_j * 1e15,
+            t.tau_cycles,
+            t.startup_cycles,
             if t.burst_fits { "yes" } else { "no" },
             t.continuous_j * 1e9,
             t.burst_j * 1e9,

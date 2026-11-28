@@ -194,6 +194,8 @@ impl BuiltRlib {
         let output = Command::new("cargo")
             .current_dir(ws)
             .env("CARGO_INCREMENTAL", "1")
+            .env("RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "")
             .args([
                 "rustc",
                 "--locked",

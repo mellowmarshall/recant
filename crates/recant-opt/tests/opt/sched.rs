@@ -1,19 +1,22 @@
-//! Pass 3, slice 1 (issues #879, #27, #36): intra-block reversible R-MIR DAG
-//! scheduler tests on real examples, lifted CRC-32 kernels, dual-lane ChaCha20
-//! quarter rounds, forward & backward R-MIR and `recant-emu` bit-exact parity,
+//! Pass 3, slices 1 to 3 (issues #879, #909, #920, #27, #36): intra-block
+//! reversible R-MIR DAG scheduler tests on real examples, lifted CRC-32
+//! kernels, dual-lane ChaCha20 quarter rounds, assertion-only diamond
+//! superblocks, forward & backward R-MIR and `recant-emu` bit-exact parity,
 //! heavy sub-island capacitance spreading, and negative dependence-hazard
 //! safety checks.
 
 use crate::pebble_fixtures::{DOT_PRODUCT, lowered, step, two};
 use recant_backend::exec::Outcome;
 use recant_mir::interp::{State, run, run_state};
-use recant_mir::ir::{Dir, Instr, Module};
+use recant_mir::ir::{Dir, Instr, Link, Module, Proc, Value};
 use recant_mir::{park, wf};
 use recant_opt::pipeline;
 use recant_opt::sched::calls::{Footprints, rethread};
 use recant_opt::sched::dag::{Dag, HazardKind, Island};
+use recant_opt::sched::guards::{self, Chain};
 use recant_opt::sched::{SchedConfig, ScheduleScore, schedule, schedule_block, schedule_with};
 use recant_workloads::crc32::POLY;
+use std::collections::{HashMap, HashSet};
 
 const CHACHA_QR: &str = include_str!("../../../../spec/lang/examples/chacha_quarter_round.rc");
 const LINEAR_LAYER: &str = include_str!("../../../../spec/lang/examples/linear_layer.rc");
@@ -444,7 +447,9 @@ fn stdlib_kernels_schedule_across_calls_hazard_free_with_forward_and_backward_pa
         assert_eq!(idem, out, "{name}: second pass mutated module");
 
         // Hazard-free: every scheduled block is its original permuted by a
-        // topological order of the exact-footprint DAG and rethreaded.
+        // topological order of the exact-footprint DAG and rethreaded, and
+        // every assertion-diamond chain a topological order of its guarded
+        // superblock DAG, with heads and arms unchanged.
         let cfg = SchedConfig::default();
         for (p, q) in orig
             .procs
@@ -452,7 +457,11 @@ fn stdlib_kernels_schedule_across_calls_hazard_free_with_forward_and_backward_pa
             .chain([&orig.main])
             .zip(out.procs.iter().chain([&out.main]))
         {
+            let members = assert_chains_hazard_free(name, p, q, &calls);
             for (bi, (a, b)) in p.blocks.iter().zip(&q.blocks).enumerate() {
+                if members.contains(&bi) {
+                    continue;
+                }
                 let (order, _, _) = schedule_block(a, &calls, &cfg);
                 Dag::build(a, &calls)
                     .verify_order(&order)
@@ -502,8 +511,14 @@ fn stdlib_kernels_schedule_across_calls_hazard_free_with_forward_and_backward_pa
             // already paired with the calls' `ADDI r31` link fix-ups in source
             // order. Slice 1 cannot move anything across the calls; slice 2
             // keeps all 7 pairs and lowers the slot-load variance proxy.
+            // Slice 3 also schedules `main`'s zero-check chains.
             assert_eq!((s1_before, s1_after, s2_after), (12, 12, 12), "{name}");
-            assert_eq!(rep.blocks_changed, 1, "{name}: only sip_round changes");
+            let sip_changed = rep.blocks.iter().filter(|b| b.changed);
+            assert_eq!(
+                sip_changed.filter(|b| b.proc == "sip_round__st").count(),
+                1,
+                "{name}: sip_round changes"
+            );
             let blk = &orig.procs[4].blocks[0];
             let cfg = SchedConfig::default();
             let (o1, _, _) = schedule_block(blk, &Footprints::opaque(), &cfg);
@@ -759,4 +774,254 @@ fn multi_call_kernel_gains_pairs_only_with_exact_call_footprints_and_keeps_parit
     }
     let starts = ok_starts(name, MULTI_CALL_ARX);
     assert_rmir_and_emu_bijection(name, &orig, &out, 0, 4, &starts);
+}
+
+/// The first value `ins` defines (scheduling and rethreading keep it).
+fn first_def(ins: &Instr) -> Value {
+    match ins {
+        Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => *dst,
+        Instr::Swap { dst, .. } => dst.0,
+        Instr::Call { results, .. } => results[0],
+    }
+}
+
+/// The order of `chain`'s superblock nodes (in [`guards::dag`] layout) as
+/// scheduled in `q`, instructions matched by the first value they define.
+fn chain_order(p: &Proc, q: &Proc, chain: &Chain, dag: &Dag) -> Vec<usize> {
+    let mut at: HashMap<Value, usize> = HashMap::new();
+    let mut idx = 0usize;
+    for (k, &bi) in chain.members.iter().enumerate() {
+        idx += usize::from(k > 0);
+        for ins in &p.blocks[bi].body {
+            at.insert(first_def(ins), idx);
+            idx += 1;
+        }
+    }
+    assert_eq!(idx, dag.nodes.len(), "{}: superblock layout", p.name);
+    let guards: Vec<usize> = dag
+        .nodes
+        .iter()
+        .filter(|n| n.is_guard)
+        .map(|n| n.idx)
+        .collect();
+    let mut order = Vec::with_capacity(idx);
+    for (k, &bi) in chain.members.iter().enumerate() {
+        if k > 0 {
+            order.push(guards[k - 1]);
+        }
+        order.extend(q.blocks[bi].body.iter().map(|i| at[&first_def(i)]));
+    }
+    order
+}
+
+/// Every chain of `p`, as scheduled in `q`, is a topological order of its
+/// guarded superblock DAG with every head and arm unchanged; returns the
+/// chain member blocks.
+fn assert_chains_hazard_free(name: &str, p: &Proc, q: &Proc, calls: &Footprints) -> HashSet<usize> {
+    let mut members = HashSet::new();
+    for chain in guards::chains(p) {
+        let dag = guards::dag(p, &chain, calls);
+        let order = chain_order(p, q, &chain, &dag);
+        dag.verify_order(&order)
+            .unwrap_or_else(|e| panic!("{name} {} chain {:?}: {e}", p.name, chain.members));
+        for &bi in &chain.members {
+            assert_eq!(
+                p.blocks[bi].head, q.blocks[bi].head,
+                "{name} {} b{bi}",
+                p.name
+            );
+        }
+        for &bi in chain.arms.iter().flatten() {
+            assert_eq!(p.blocks[bi], q.blocks[bi], "{name} {} arm b{bi}", p.name);
+        }
+        members.extend(chain.members.iter().copied());
+    }
+    members
+}
+
+/// Blocks Pass 3 changes in `rep` that belong to an assertion-diamond chain.
+fn chain_blocks_changed(m: &Module, rep: &recant_opt::sched::SchedReport) -> usize {
+    let members: HashSet<(String, usize)> = m
+        .procs
+        .iter()
+        .chain([&m.main])
+        .flat_map(|p| {
+            guards::chains(p)
+                .into_iter()
+                .flat_map(|c| c.members)
+                .map(|b| (p.name.clone(), b))
+        })
+        .collect();
+    rep.blocks
+        .iter()
+        .filter(|b| b.changed && members.contains(&(b.proc.clone(), b.block)))
+        .count()
+}
+
+/// Pass 3 slice 3 (#920): every #44 stdlib kernel's assertion-only diamonds
+/// (native array bounds checks, `local`/`delocal` zero checks) form chains
+/// that Pass 3 schedules as guarded superblocks. `crc32_byte`, `pid_struct`
+/// and `fir_array` gain modelled pairs by moving updates next to the guards'
+/// entry tests and clear ops; `popcount` cannot (its only chained updates
+/// sit alone between guards). Forward and backward R-MIR and `recant-emu`
+/// runs stay bit-exact.
+#[test]
+fn assertion_diamond_chains_schedule_as_guarded_superblocks_with_parity() {
+    let mut gained = Vec::new();
+    for (name, src, msize, fuel) in STDLIB {
+        let orig = lowered(src);
+        let chains: usize = orig
+            .procs
+            .iter()
+            .chain([&orig.main])
+            .map(|p| guards::chains(p).len())
+            .sum();
+        assert!(
+            chains > 0,
+            "{name}: every stdlib kernel has assertion diamonds"
+        );
+        let (out, rep) = schedule(&orig);
+        let changed = chain_blocks_changed(&orig, &rep);
+        println!(
+            "pass3-s3 {name} (UNCALIBRATED [I] weights): {chains} chains, {changed} chain blocks \
+             changed of {} changed, pairs {} -> {}, clean {} -> {}, peak slot load {} -> {}",
+            rep.blocks_changed,
+            rep.pairs_before,
+            rep.pairs_after,
+            rep.clean_pairs_before,
+            rep.clean_pairs_after,
+            rep.peak_load_before,
+            rep.peak_load_after
+        );
+        if changed > 0 {
+            assert!(
+                rep.pairs_after > rep.pairs_before,
+                "{name}: pairs {} -> {}",
+                rep.pairs_before,
+                rep.pairs_after
+            );
+            gained.push(name);
+        }
+        assert_rmir_and_emu_bijection(name, &orig, &out, msize, fuel, &ok_starts(name, src));
+    }
+    assert_eq!(gained, ["crc32_byte", "pid_struct", "fir_array"]);
+}
+
+/// The chain of `p` whose last member ends the procedure.
+fn end_chain(p: &Proc) -> Chain {
+    guards::chains(p)
+        .into_iter()
+        .find(|c| {
+            matches!(
+                p.blocks[*c.members.last().expect("members")].tail,
+                Link::Ends(_)
+            )
+        })
+        .expect("end chain")
+}
+
+/// Pass 3 slice 3 (#920): a guard node reads exactly the slots of its exit
+/// assertion and is an issue boundary; moving a write of a guarded slot
+/// across its assertion (either way) or a memory access across a guard is a
+/// hazard the superblock DAG refuses.
+#[test]
+fn guard_nodes_refuse_moving_guarded_writes_and_memory_across_assertions() {
+    let crc = lowered(CRC32_BYTE);
+    let calls = Footprints::of(&crc);
+    let (b_slot, i_slot) = (3usize, 4usize);
+
+    // `crc32_byte`: `st.reg ^= byte & 0xFF` | assert `b == 0` | `b ^= 0`.
+    let proc = &crc.procs[0];
+    let head = &guards::chains(proc)[0];
+    assert_eq!(head.members, [0, 3]);
+    let dag = guards::dag(proc, head, &calls);
+    assert_eq!(dag.nodes.len(), 3);
+    let g = &dag.nodes[1];
+    assert!(g.is_guard && g.writes.is_empty() && g.island == Island::Barrier);
+    assert_eq!(g.reads, [b_slot]);
+    assert!(!dag.can_pair(0, 1) && !dag.can_pair(1, 2) && dag.can_pair(0, 2));
+    let err = dag
+        .verify_order(&[0, 2, 1])
+        .expect_err("write of b hoisted above its assertion");
+    assert_eq!(
+        (err.earlier, err.later, err.kind),
+        (1, 2, Some(HazardKind::War))
+    );
+    dag.verify_order(&[1, 0, 2])
+        .expect("st.reg crosses the guard");
+    // In source order `st.reg ^= byte & 0xFF` pairs with the guard's
+    // `XORI r7, 1` entry test and `b ^= 0` with its `XORI r8, 1` clear op;
+    // sinking `st.reg` after the guard puts its temporary next to that clear
+    // op and keeps only one pair, so Pass 3 leaves this chain.
+    assert!(g.uses_temp, "a literal assertion clears a temporary last");
+    assert_eq!(ScheduleScore::of_order(&dag, &[0, 1, 2]).pairs, 2);
+    assert_eq!(ScheduleScore::of_order(&dag, &[1, 0, 2]).pairs, 1);
+
+    // `main`: `i ^= LAST_BYTE` | assert `i == 0` | `out ^= ~ctx.reg`.
+    let tail = end_chain(&crc.main);
+    let dag = guards::dag(&crc.main, &tail, &calls);
+    assert!(dag.nodes[1].is_guard && dag.nodes[1].reads == [i_slot]);
+    let err = dag
+        .verify_order(&[1, 0, 2])
+        .expect_err("write of i sunk below its assertion");
+    assert_eq!(
+        (err.earlier, err.later, err.kind),
+        (0, 1, Some(HazardKind::Raw))
+    );
+
+    // `main`'s loop body: bounds check `i < 4` before `byte ^= msg[i]`.
+    let body = guards::chains(&crc.main)
+        .into_iter()
+        .find(|c| c.members.len() > 4)
+        .expect("loop body chain");
+    let dag = guards::dag(&crc.main, &body, &calls);
+    let mem = dag
+        .nodes
+        .iter()
+        .position(|n| n.is_mem)
+        .expect("memory access");
+    let guard = mem - 1;
+    assert!(dag.nodes[guard].is_guard && dag.nodes[guard].reads == [i_slot]);
+    assert_eq!(dag.hazard_between(guard, mem), Some(HazardKind::GuardOrder));
+    let mut order: Vec<usize> = (0..dag.nodes.len()).collect();
+    order.swap(guard, mem);
+    let err = dag
+        .verify_order(&order)
+        .expect_err("memory access hoisted above its bounds check");
+    assert_eq!(err.kind, Some(HazardKind::GuardOrder));
+    for (u, n) in dag.nodes.iter().enumerate().filter(|(_, n)| n.is_guard) {
+        for (v, w) in dag.nodes.iter().enumerate().skip(u + 1) {
+            if w.is_ordered_effect() {
+                assert!(
+                    dag.hazard_between(u, v).is_some(),
+                    "guard {u} vs effect {v}"
+                );
+            }
+        }
+        assert!(n.preds.iter().all(|&q| q < u) && n.succs.iter().all(|&q| q > u));
+    }
+
+    // The scheduled kernel keeps both end chains and sinks `byte ^= 0` below
+    // the next bounds check in each half of the loop body (no stop moves).
+    let (out, _) = schedule(&crc);
+    assert_eq!(out.procs[0], crc.procs[0]);
+    for &bi in &tail.members {
+        assert_eq!(out.main.blocks[bi], crc.main.blocks[bi]);
+    }
+    let sizes = |p: &Proc| -> Vec<usize> {
+        body.members
+            .iter()
+            .map(|&b| p.blocks[b].body.len())
+            .collect()
+    };
+    let (old, new) = (sizes(&crc.main), sizes(&out.main));
+    let moved: Vec<(usize, usize)> = (0..old.len())
+        .filter(|&k| old[k] != new[k])
+        .map(|k| (old[k], new[k]))
+        .collect();
+    assert_eq!(
+        moved,
+        [(1, 0), (1, 2), (1, 2), (1, 0)],
+        "{old:?} -> {new:?}"
+    );
 }

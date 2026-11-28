@@ -1,5 +1,5 @@
-//! Pass 3, slices 1 and 2 (issues #879, #909, #27, #36): opt-in intra-block
-//! reversible R-MIR DAG scheduler.
+//! Pass 3, slices 1 to 3 (issues #879, #909, #920, #27, #36): opt-in
+//! intra-block reversible R-MIR DAG scheduler.
 //!
 //! Reorders instructions within barrier-free segments of each basic block
 //! (`Instr::Update`, `Instr::Swap`, `Instr::Mem`, and exact-footprint
@@ -9,6 +9,9 @@
 //! barrier with exact callee register hazards from
 //! [`crate::call_ancilla::summarize`] ([`calls`]), keeping a full barrier for
 //! unknown, recursive, impure (`Mem`/`Flag`), or non-in-place call sites.
+//! Slice 3 schedules each chain of blocks joined by assertion-only diamonds
+//! (native array bounds checks and `local`/`delocal` zero checks) as one
+//! superblock, with each exit assertion an ordered guard node ([`guards`]).
 //!
 //! **Exact bijection preservation.** Every topological ordering of
 //! [`dag::Dag`] preserves RAW, WAR, and WAW on all store slots (including
@@ -39,6 +42,7 @@
 pub mod beam;
 pub mod calls;
 pub mod dag;
+pub mod guards;
 
 use crate::ancilla;
 use crate::sample;
@@ -114,6 +118,23 @@ pub struct SchedReport {
     pub heavy_collisions_after: usize,
     /// Per-block breakdown.
     pub blocks: Vec<BlockReport>,
+}
+
+impl SchedReport {
+    /// Add one block's summary to the module totals.
+    fn add(&mut self, r: BlockReport) {
+        self.blocks_visited += 1;
+        self.blocks_changed += usize::from(r.changed);
+        self.pairs_before += r.before.pairs;
+        self.pairs_after += r.after.pairs;
+        self.clean_pairs_before += r.before.clean_pairs;
+        self.clean_pairs_after += r.after.clean_pairs;
+        self.peak_load_before = self.peak_load_before.max(r.before.peak_load);
+        self.peak_load_after = self.peak_load_after.max(r.after.peak_load);
+        self.heavy_collisions_before += r.before.heavy_collisions;
+        self.heavy_collisions_after += r.after.heavy_collisions;
+        self.blocks.push(r);
+    }
 }
 
 /// Fuel for sampled runs of segments that contain calls (each call level
@@ -359,20 +380,22 @@ fn verify_block_sampled(
 fn unchanged_report(m: &Module, calls: &Footprints) -> SchedReport {
     let mut rep = SchedReport::default();
     for p in m.procs.iter().chain([&m.main]) {
+        let mut chained: Vec<Option<BlockReport>> = vec![None; p.blocks.len()];
+        for chain in guards::chains(p) {
+            for r in guards::unchanged(p, &chain, calls) {
+                let bi = r.block;
+                chained[bi] = Some(r);
+            }
+        }
         for (bi, b) in p.blocks.iter().enumerate() {
+            if let Some(r) = chained[bi].take() {
+                rep.add(r);
+                continue;
+            }
             let dag = Dag::build(b, calls);
             let orig: Vec<usize> = (0..b.body.len()).collect();
             let s = ScheduleScore::of_order(&dag, &orig);
-            rep.blocks_visited += 1;
-            rep.pairs_before += s.pairs;
-            rep.pairs_after += s.pairs;
-            rep.clean_pairs_before += s.clean_pairs;
-            rep.clean_pairs_after += s.clean_pairs;
-            rep.peak_load_before = rep.peak_load_before.max(s.peak_load);
-            rep.peak_load_after = rep.peak_load_after.max(s.peak_load);
-            rep.heavy_collisions_before += s.heavy_collisions;
-            rep.heavy_collisions_after += s.heavy_collisions;
-            rep.blocks.push(BlockReport {
+            rep.add(BlockReport {
                 proc: p.name.clone(),
                 block: bi,
                 instrs: b.body.len(),
@@ -385,18 +408,47 @@ fn unchanged_report(m: &Module, calls: &Footprints) -> SchedReport {
     rep
 }
 
+/// Schedule block `bi` of procedure `p` alone, returning its report and its
+/// new block when the order changed and passed every guard.
+fn schedule_one(
+    m: &Module,
+    p: &Proc,
+    bi: usize,
+    calls: &Footprints,
+    cfg: &SchedConfig,
+) -> (BlockReport, Option<Block>) {
+    let b = &p.blocks[bi];
+    let (order, before, after) = schedule_block(b, calls, cfg);
+    let new = order
+        .iter()
+        .enumerate()
+        .any(|(i, &o)| i != o)
+        .then(|| calls::rethread(b, &order))
+        .filter(|nb| verify_block_sampled(m, calls, b, nb, &order));
+    let rep = BlockReport {
+        proc: p.name.clone(),
+        block: bi,
+        instrs: b.body.len(),
+        changed: new.is_some(),
+        before,
+        after: if new.is_some() { after } else { before },
+    };
+    (rep, new)
+}
+
 /// Pass 3 intra-block reversible DAG scheduler with default [`SchedConfig`].
 ///
 /// Opt-in: does not modify `crate::pipeline::optimize`. Returns the module
 /// unchanged if `wf::check` or `park::check` fails.
 ///
 /// **Imprecise-trap note.** Independent register updates may move across a
-/// memory instruction or an exact-footprint call within a barrier-free
-/// segment: R-MIR outcomes remain identical (a stop carries no state, and
-/// memory accesses and calls keep their relative order, so the first stop is
-/// the same), though intermediate emulator register values at the exact
-/// trapping PC can differ on an out-of-bounds memory fault or a stop inside
-/// a callee.
+/// memory instruction, an exact-footprint call, or an assertion guard
+/// ([`guards`]) within a barrier-free segment: R-MIR outcomes remain
+/// identical (a stop carries no state, and memory accesses, calls, and
+/// guards keep their relative order, so the first stop is the same), though
+/// intermediate emulator register values at the exact trapping PC can differ
+/// on an out-of-bounds memory fault, a failed assertion (`TCome`), or a stop
+/// inside a callee.
 pub fn schedule(m: &Module) -> (Module, SchedReport) {
     schedule_with(m, &SchedConfig::default())
 }
@@ -417,42 +469,33 @@ pub fn schedule_with(m: &Module, cfg: &SchedConfig) -> (Module, SchedReport) {
 
     let mut out = m.clone();
     let mut rep = SchedReport::default();
-
-    for p in out.procs.iter_mut().chain([&mut out.main]) {
-        for (bi, b) in p.blocks.iter_mut().enumerate() {
-            let (order, before, after) = schedule_block(b, &calls, cfg);
-            let mut changed = order.iter().enumerate().any(|(i, &o)| i != o);
-            let mut kept_score = before;
-            if changed {
-                let new_block = calls::rethread(b, &order);
-                if verify_block_sampled(m, &calls, b, &new_block, &order) {
-                    *Arc::make_mut(b) = new_block;
-                    kept_score = after;
-                } else {
-                    changed = false;
-                }
+    let procs: Vec<&Proc> = m.procs.iter().chain([&m.main]).collect();
+    for (pi, p) in procs.into_iter().enumerate() {
+        let mut reports: Vec<Option<BlockReport>> = vec![None; p.blocks.len()];
+        let mut new_blocks: Vec<(usize, Block)> = Vec::new();
+        for chain in guards::chains(p) {
+            let (blocks, reps) = guards::schedule_chain(m, p, &chain, &calls, cfg);
+            for r in reps {
+                let bi = r.block;
+                reports[bi] = Some(r);
             }
-            rep.blocks_visited += 1;
-            if changed {
-                rep.blocks_changed += 1;
-            }
-            rep.pairs_before += before.pairs;
-            rep.pairs_after += kept_score.pairs;
-            rep.clean_pairs_before += before.clean_pairs;
-            rep.clean_pairs_after += kept_score.clean_pairs;
-            rep.peak_load_before = rep.peak_load_before.max(before.peak_load);
-            rep.peak_load_after = rep.peak_load_after.max(kept_score.peak_load);
-            rep.heavy_collisions_before += before.heavy_collisions;
-            rep.heavy_collisions_after += kept_score.heavy_collisions;
-            rep.blocks.push(BlockReport {
-                proc: p.name.clone(),
-                block: bi,
-                instrs: b.body.len(),
-                changed,
-                before,
-                after: kept_score,
-            });
+            let changed = blocks
+                .into_iter()
+                .flat_map(|bs| chain.members.iter().copied().zip(bs));
+            new_blocks.extend(changed.filter(|(bi, nb)| *nb != *p.blocks[*bi]));
         }
+        for (bi, slot) in reports.iter_mut().enumerate() {
+            if slot.is_none() {
+                let (r, nb) = schedule_one(m, p, bi, &calls, cfg);
+                *slot = Some(r);
+                new_blocks.extend(nb.map(|nb| (bi, nb)));
+            }
+        }
+        let target = out.procs.get_mut(pi).unwrap_or(&mut out.main);
+        for (bi, nb) in new_blocks {
+            target.blocks[bi] = Arc::new(nb);
+        }
+        reports.into_iter().flatten().for_each(|r| rep.add(r));
     }
 
     if rep.blocks_changed == 0 {

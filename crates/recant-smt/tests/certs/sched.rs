@@ -1,11 +1,21 @@
 //! Live Z3 `QF_BV` equivalence certificates (`recant_smt::rewrite_cert::rewrite`)
-//! for Pass 3, slices 1 and 2 reversible R-MIR DAG scheduling
-//! (`recant_opt::sched`, issues #879, #909, #27, #36, #12).
+//! for Pass 3, slices 1 to 3 reversible R-MIR DAG scheduling
+//! (`recant_opt::sched`, issues #879, #909, #920, #27, #36, #12).
 //!
 //! A changed block that holds a call is certified with its callees inlined
 //! (`recant_smt::rmir::encode`): Pass 3 slice 2 moves updates across calls
 //! by exact callee footprints, which the rewrite certificate's opaque call
 //! outcomes (every slot havocked) cannot see.
+//!
+//! A changed assertion-diamond chain (Pass 3 slice 3, #920) moves updates
+//! between blocks, so it is certified as one standalone procedure (its
+//! blocks and arms, entered at its first head and left at its last tail):
+//! from the same free store (and, with memory or flag instructions, the same
+//! free data memory and its entry park flags: `QF_ABV`), both chains end or
+//! stop alike, with the same stop code and, when they end, the same words,
+//! flags, and memory. Callees are inlined; a chain whose callee holds a loop
+//! is cut at its calls instead, one certificate per piece (a call's outcome
+//! is a function of its words, so equal pieces give equal chains).
 //!
 //! - Tier 1 builds and validates balanced `QF_BV` certificates for every Pass 3
 //!   scheduled real program without invoking Z3.
@@ -22,15 +32,18 @@ use crate::support::opt_programs::Real;
 use crate::support::z3;
 use recant_lift_kernels::crc32::POLY;
 use recant_mir::interp::run;
-use recant_mir::ir::{Block, Dir, Expr, Instr, Link, Module, Proc, Value};
+use recant_mir::ir::{Block, Dir, Expr, FlagOp, Instr, Link, Module, Proc, Value};
 use recant_mir::wf;
 use recant_opt::sched::calls::Footprints;
 use recant_opt::sched::dag::{Dag, HazardKind};
+use recant_opt::sched::guards::{self, Chain};
 use recant_opt::sched::schedule;
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
+use recant_smt::machine::{self, Mem};
 use recant_smt::model::Val;
-use recant_smt::rmir::{Target, encode};
+use recant_smt::rmir::{EncodeError, Start, Target, encode, encode_machine};
 use recant_smt::smtlib::{Script, Sort, and, app, eq, not};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 const CHACHA_QR: &str = include_str!("../../../../spec/lang/examples/chacha_quarter_round.rc");
@@ -248,8 +261,16 @@ fn pass3_certs(before: &Module, after: &Module, name: &str) -> Vec<Certificate> 
     let procs = |m: &Module| m.procs.iter().chain([&m.main]).cloned().collect::<Vec<_>>();
     let (pa, pb) = (procs(before), procs(after));
     for (k, (p, q)) in pa.iter().zip(&pb).enumerate() {
+        let mut chained = HashSet::new();
+        for chain in guards::chains(p) {
+            chained.extend(chain.members.iter().copied());
+            if chain.members.iter().any(|&b| p.blocks[b] != q.blocks[b]) {
+                let cname = format!("{name} {} chain b{}", p.name, chain.members[0]);
+                out.extend(chain_certs(before, after, (p, q), &chain, &cname));
+            }
+        }
         for (bi, (x, y)) in p.blocks.iter().zip(&q.blocks).enumerate() {
-            if x == y {
+            if x == y || chained.contains(&bi) {
                 continue;
             }
             if has_call(x) {
@@ -268,6 +289,213 @@ fn pass3_certs(before: &Module, after: &Module, name: &str) -> Vec<Certificate> 
         out.extend(certs(before, &plain, name));
     }
     out
+}
+
+/// The store slot of every value of `blocks` (one procedure's blocks):
+/// heads by position, results by their source's slot.
+fn slots_of<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> HashMap<Value, usize> {
+    let mut slot = HashMap::new();
+    for b in blocks {
+        slot.extend(b.head.values().iter().enumerate().map(|(s, &v)| (v, s)));
+        for i in &b.body {
+            match i {
+                Instr::Update { dst, src, .. }
+                | Instr::Mem { dst, src, .. }
+                | Instr::Flag { dst, src, .. } => {
+                    let s = slot[src];
+                    slot.insert(*dst, s);
+                }
+                Instr::Swap { dst, src } => {
+                    let (a, c) = (slot[&src.0], slot[&src.1]);
+                    slot.insert(dst.0, a);
+                    slot.insert(dst.1, c);
+                }
+                Instr::Call { results, .. } => {
+                    slot.extend(results.iter().enumerate().map(|(s, &v)| (v, s)));
+                }
+            }
+        }
+    }
+    slot
+}
+
+/// The pieces of `chain` of `p` as standalone `main` block lists (entry
+/// head as `begin`, exit tail as `end`, the arms of their diamonds last),
+/// cut at every call when `cut` (a piece ends with the call's arguments and
+/// the next begins with its results).
+fn chain_pieces(p: &Proc, chain: &Chain, cut: bool) -> Vec<Vec<Block>> {
+    let (mut out, mut cur, mut arms) = (Vec::new(), Vec::new(), Vec::new());
+    let first = &p.blocks[chain.members[0]];
+    let mut head = Link::Ends(first.head.values().to_vec());
+    for (k, &bi) in chain.members.iter().enumerate() {
+        let b = &p.blocks[bi];
+        if k > 0 {
+            arms.extend(chain.arms[k - 1].iter().map(|&a| (*p.blocks[a]).clone()));
+            head = b.head.clone();
+        }
+        let mut body = Vec::new();
+        for ins in &b.body {
+            match ins {
+                Instr::Call { args, results, .. } if cut => {
+                    let h = std::mem::replace(&mut head, Link::Ends(results.clone()));
+                    cur.push(Block {
+                        head: h,
+                        body: std::mem::take(&mut body),
+                        tail: Link::Ends(args.clone()),
+                    });
+                    cur.append(&mut arms);
+                    out.push(std::mem::take(&mut cur));
+                }
+                _ => body.push(ins.clone()),
+            }
+        }
+        let tail = if k + 1 == chain.members.len() {
+            Link::Ends(b.tail.values().to_vec())
+        } else {
+            b.tail.clone()
+        };
+        let h = std::mem::replace(&mut head, Link::Ends(Vec::new()));
+        cur.push(Block {
+            head: h,
+            body,
+            tail,
+        });
+    }
+    cur.append(&mut arms);
+    out.push(cur);
+    out
+}
+
+/// Entry park flags of a piece: a slot whose first flag instruction is a
+/// wake starts parked in that mode (`park::check` makes flags
+/// path-independent); every other slot is live.
+fn entry_parks(blocks: &[Block], vars: usize) -> Vec<String> {
+    let slot = slots_of(blocks);
+    let mut parks = vec![None; vars];
+    let mut seen = vec![false; vars];
+    for ins in blocks.iter().flat_map(|b| &b.body) {
+        if let Instr::Flag { op, src, .. } = ins {
+            let s = slot[src];
+            if let (FlagOp::Wake { z }, false) = (op, seen[s]) {
+                parks[s] = Some(*z);
+            }
+            seen[s] = true;
+        }
+    }
+    parks.into_iter().map(machine::flag).collect()
+}
+
+/// The certificate that piece `y` (of `after`) equals piece `x` (of
+/// `before`), callees inlined (see the module documentation).
+fn piece_cert(
+    (before, after): (&Module, &Module),
+    (x, y): (&[Block], &[Block]),
+    name: &str,
+) -> Result<Certificate, EncodeError> {
+    let module = |m: &Module, blocks: &[Block]| Module {
+        vars: m.vars.clone(),
+        procs: m.procs.clone(),
+        main: Proc {
+            name: "pass3_chain".to_string(),
+            blocks: blocks.iter().cloned().map(Arc::new).collect(),
+        },
+    };
+    let (ma, mb) = (module(before, x), module(after, y));
+    let ca = wf::check(&ma).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let cb = wf::check(&mb).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let machine_run = x
+        .iter()
+        .flat_map(|b| &b.body)
+        .any(|i| matches!(i, Instr::Mem { .. } | Instr::Flag { .. }));
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt pass3 assertion-chain certificate: {name}\nclaim: from every store, the scheduled chain ends or stops as the original, with the same stop code and end state\nthe first check-sat must be sat, the second unsat"
+    ));
+    let n = before.vars.len();
+    let words: Vec<String> = (0..n)
+        .map(|i| s.declare(&format!("h{i}"), Sort::Bv(32)))
+        .collect();
+    let mut inputs = words.clone();
+    let (ra, rb) = if machine_run {
+        let size = s.declare("msize", Sort::Bv(32));
+        let array = s.declare("m", Sort::Mem);
+        inputs.push(size.clone());
+        let start = Start {
+            words: words.clone(),
+            parks: entry_parks(x, n),
+            mem: Mem { array, size },
+        };
+        (
+            encode_machine(&mut s, &ca, Target::Main, Dir::Forward, &start)?,
+            encode_machine(&mut s, &cb, Target::Main, Dir::Forward, &start)?,
+        )
+    } else {
+        (
+            encode(&mut s, &ca, Target::Main, Dir::Forward, &words)?,
+            encode(&mut s, &cb, Target::Main, Dir::Forward, &words)?,
+        )
+    };
+    let mut claims = vec![
+        eq(&ra.ok, &rb.ok),
+        app("=>", &[&not(&ra.ok), &eq(&ra.stop, &rb.stop)]),
+    ];
+    let ends = ra
+        .store
+        .iter()
+        .zip(&rb.store)
+        .chain(ra.parks.iter().zip(&rb.parks));
+    claims.extend(ends.map(|(a, b)| app("=>", &[&ra.ok, &eq(a, b)])));
+    if let (Some(a), Some(b)) = (&ra.mem, &rb.mem) {
+        claims.push(app("=>", &[&ra.ok, &eq(a, b)]));
+    }
+    let premises = s.clone();
+    s.assert_named("pass3_chain_differs", &not(&and(&claims)));
+    Ok(Certificate {
+        claim: Claim::Rewrite,
+        name: name.to_string(),
+        query: format!(
+            "{}(check-sat)\n(reset)\n{}(check-sat)\n",
+            premises.text(),
+            s.text()
+        ),
+        inputs,
+        lemmas: Vec::new(),
+        refine: None,
+    })
+}
+
+/// The certificates of chain `chain` of `p` (in `before`) against its
+/// schedule in `q` (in `after`): one for the whole chain with callees
+/// inlined, or, when a callee holds a loop, one per piece cut at its calls.
+fn chain_certs(
+    before: &Module,
+    after: &Module,
+    (p, q): (&Proc, &Proc),
+    chain: &Chain,
+    name: &str,
+) -> Vec<Certificate> {
+    let try_cut = |cut: bool| -> Result<Vec<Certificate>, EncodeError> {
+        let (xs, ys) = (chain_pieces(p, chain, cut), chain_pieces(q, chain, cut));
+        assert_eq!(xs.len(), ys.len(), "{name}: same calls");
+        let many = xs.len() > 1;
+        xs.iter()
+            .zip(&ys)
+            .enumerate()
+            .map(|(k, (x, y))| {
+                let pname = if many {
+                    format!("{name} piece {k}")
+                } else {
+                    name.to_string()
+                };
+                piece_cert((before, after), (x, y), &pname)
+            })
+            .collect()
+    };
+    match try_cut(false) {
+        Ok(cs) => cs,
+        Err(EncodeError::Loop { .. }) => try_cut(true).unwrap_or_else(|e| panic!("{name}: {e}")),
+        Err(e) => panic!("{name}: {e}"),
+    }
 }
 
 /// Two-lane ARX kernel with four pure `mix` calls and independent whitening
@@ -354,7 +582,13 @@ fn hoist_over_call(orig: &Module, proc: usize, call: usize, j: usize) -> Module 
 fn assert_valid_rewrite_certs(cs: &[Certificate]) {
     for c in cs {
         assert_eq!(c.claim, Claim::Rewrite, "{}", c.name);
-        assert!(c.query.starts_with("(set-logic QF_BV)\n"), "{}", c.name);
+        // A chain with memory or flag instructions declares the data memory.
+        let abv = c.name.contains(" chain ") && c.query.starts_with("(set-logic QF_ABV)\n");
+        assert!(
+            abv || c.query.starts_with("(set-logic QF_BV)\n"),
+            "{}",
+            c.name
+        );
         assert_eq!(c.query.matches("(check-sat)\n").count(), 2, "{}", c.name);
         assert!(balanced_parens(&c.query), "{}: unbalanced parens", c.name);
     }
@@ -467,18 +701,56 @@ fn dependency_breaking_schedule_mutations_are_refuted_by_z3() {
     println!("pass3-sched Z3 REFUTED: chacha RAW cex={st1:x?}, linear_layer RAW cex={st2:x?}");
 }
 
+/// Changed blocks outside assertion-diamond chains, and changed chains, of
+/// `after` against `before`.
+fn changed_units(before: &Module, after: &Module) -> (usize, usize) {
+    let (mut blocks, mut chains) = (0usize, 0usize);
+    for (p, q) in before
+        .procs
+        .iter()
+        .chain([&before.main])
+        .zip(after.procs.iter().chain([&after.main]))
+    {
+        let mut chained = HashSet::new();
+        for chain in guards::chains(p) {
+            chained.extend(chain.members.iter().copied());
+            chains += usize::from(chain.members.iter().any(|&b| p.blocks[b] != q.blocks[b]));
+        }
+        blocks += (0..p.blocks.len())
+            .filter(|b| !chained.contains(b) && p.blocks[*b] != q.blocks[*b])
+            .count();
+    }
+    (blocks, chains)
+}
+
 /// Tier 1 (no Z3): every Pass 3 scheduled #44 stdlib kernel generates
 /// well-formed `QF_BV` certificates for each changed block (inlined-call for
-/// `siphash_round`'s `sip_round`, whose updates move across `arx_add` calls).
+/// `siphash_round`'s `sip_round`, whose updates move across `arx_add` calls)
+/// and each changed assertion-diamond chain (`QF_ABV` with memory).
 #[test]
 fn pass3_scheduled_stdlib_kernels_generate_valid_qf_bv_certificates() {
     let mut total = 0usize;
     for (name, orig, sched_mod, changed) in scheduled_stdlib() {
         let cs = pass3_certs(&orig, &sched_mod, &format!("{name} pass3"));
+        let (blocks, chains) = changed_units(&orig, &sched_mod);
+        let chain_certs = cs.iter().filter(|c| c.name.contains(" chain ")).count();
         assert_eq!(
-            cs.len(),
-            changed,
-            "{name}: one certificate per changed block"
+            cs.len() - chain_certs,
+            blocks,
+            "{name}: one per changed block"
+        );
+        assert!(
+            chain_certs >= chains && (chains == 0) == (chain_certs == 0),
+            "{name}"
+        );
+        assert_eq!(
+            blocks + chains == 0,
+            changed == 0,
+            "{name}: changed blocks covered"
+        );
+        println!(
+            "pass3-sched {name}: {changed} changed blocks -> {blocks} block certificates, \
+             {chains} chains -> {chain_certs} chain certificates"
         );
         assert_valid_rewrite_certs(&cs);
         if name == "multi_call_arx" {
@@ -570,4 +842,129 @@ fn moving_an_update_across_a_call_that_writes_its_slot_is_refuted_by_z3() {
         "the block alone differs on {st:x?}"
     );
     println!("pass3-sched Z3 REFUTED: sip_round call WAW cex={st:x?}");
+}
+
+/// Real soundness mutation (Pass 3 slice 3, #920): sink the last update of
+/// chain member `a` of `main` below the exit assertion heading member `j`,
+/// rewiring SSA so the module stays well formed: `a`'s `if 1` tail passes
+/// the update's source, and the update now consumes `j`'s head value and
+/// feeds every later use in `j`.
+fn sink_across_guard(orig: &Module, a: usize, j: usize) -> Module {
+    let mut bad = orig.clone();
+    let blk = Arc::make_mut(&mut bad.main.blocks[a]);
+    let Some(Instr::Update { op, dst, src, e }) = blk.body.pop() else {
+        panic!("expected an update ending block {a}");
+    };
+    let Link::Fork(f) = &mut blk.tail else {
+        panic!("expected the `if 1` tail of block {a}");
+    };
+    let s = f.values.iter().position(|&v| v == dst).expect("passed on");
+    f.values[s] = src;
+    let jb = Arc::make_mut(&mut bad.main.blocks[j]);
+    let h = jb.head.values()[s];
+    for ins in &mut jb.body {
+        rename_use(ins, h, dst);
+    }
+    match &mut jb.tail {
+        Link::Ends(vs) | Link::Jump(_, vs) => {
+            vs.iter_mut().filter(|v| **v == h).for_each(|v| *v = dst)
+        }
+        Link::Fork(f) => {
+            rewrite_val(&mut f.cond, h, dst);
+            f.values
+                .iter_mut()
+                .filter(|v| **v == h)
+                .for_each(|v| *v = dst);
+        }
+    }
+    jb.body.insert(0, Instr::Update { op, dst, src: h, e });
+    bad
+}
+
+/// Tier 3 (live Z3): sinking `i ^= LAST_BYTE` below the `delocal i = 0`
+/// assertion `i == 0` in `crc32_byte.rc`'s `main` (a write of the guarded
+/// variable moved across its assertion-only diamond) is a RAW violation the
+/// guarded superblock DAG refuses, and Z3 refutes the chain certificate
+/// with a counterexample the R-MIR interpreter confirms.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn moving_a_guarded_write_across_its_assertion_is_refused_and_refuted_by_z3() {
+    let crc = lowered(STDLIB[0].1);
+    let calls = Footprints::of(&crc);
+    let tail = guards::chains(&crc.main)
+        .into_iter()
+        .find(|c| {
+            matches!(
+                crc.main.blocks[*c.members.last().expect("members")].tail,
+                Link::Ends(_)
+            )
+        })
+        .expect("end chain");
+    let (a, j) = (tail.members[0], tail.members[1]);
+
+    // The scheduler's DAG refuses this order (RAW on `i` into the guard).
+    let dag = guards::dag(&crc.main, &tail, &calls);
+    assert!(dag.nodes[1].is_guard);
+    let err = dag
+        .verify_order(&[1, 0, 2])
+        .expect_err("RAW into the guard");
+    assert_eq!(
+        (err.earlier, err.later, err.kind),
+        (0, 1, Some(HazardKind::Raw))
+    );
+
+    let bad = sink_across_guard(&crc, a, j);
+    let cb = wf::check(&bad).expect("mutated module stays well formed");
+    let ca = wf::check(&crc).expect("wf");
+    let cs = chain_certs(
+        &crc,
+        &bad,
+        (&crc.main, &bad.main),
+        &tail,
+        "crc32 guard-raw-break",
+    );
+    assert_eq!(cs.len(), 1);
+    assert!(cs[0].query.starts_with("(set-logic QF_BV)\n"));
+    let v = cert::prove(&z3(), &cs[0]).expect("decided");
+    let Outcome::Refuted(cex) = v.outcome else {
+        panic!(
+            "expected Refuted for the guard RAW break, got {:?}",
+            v.outcome
+        );
+    };
+    let st = cex_head_words(&cex, crc.vars.len());
+    let chain_main = |m: &Module, p: &Proc| Module {
+        vars: m.vars.clone(),
+        procs: m.procs.clone(),
+        main: Proc {
+            name: "pass3_chain".to_string(),
+            blocks: chain_pieces(p, &tail, false)
+                .remove(0)
+                .into_iter()
+                .map(Arc::new)
+                .collect(),
+        },
+    };
+    let (ma, mb) = (chain_main(&crc, &crc.main), chain_main(&bad, &bad.main));
+    let (ra, rb) = (
+        run(&wf::check(&ma).expect("wf"), Dir::Forward, 4, 0, &st),
+        run(&wf::check(&mb).expect("wf"), Dir::Forward, 4, 0, &st),
+    );
+    assert_ne!(
+        ra, rb,
+        "interpreter confirms guard RAW counterexample {st:x?}"
+    );
+    // The whole program differs too: the real loop leaves `i` = 3, so the
+    // mutated `delocal i = 0` assertion always fails.
+    let start = vec![0, 0, 0, 0, 0, 0, 49, 50, 51, 52];
+    let (wa, wb) = (
+        run(&ca, Dir::Forward, 16, 16, &start),
+        run(&cb, Dir::Forward, 16, 16, &start),
+    );
+    assert!(wa.is_ok(), "original runs: {wa:?}");
+    assert_eq!(wb, Err(recant_mir::interp::Stop::Assert), "mutated stops");
+    println!(
+        "pass3-sched Z3 REFUTED in {:.3} s: crc32 guard RAW cex={st:x?} ({ra:?} vs {rb:?})",
+        v.secs
+    );
 }

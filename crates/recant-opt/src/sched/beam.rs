@@ -1,5 +1,5 @@
 //! Deterministic adiabatic beam/list scheduler over barrier-free segments of
-//! [`crate::sched::dag::Dag`] (issues #879, #909, #27, #36).
+//! [`crate::sched::dag::Dag`] (issues #879, #909, #920, #27, #36).
 //!
 //! **Call sites.** The backend lowers every `call`/`uncall` to
 //! `ADDI r31; SWAPBR r31; ADDI r31`: the two link fix-ups are adder ops on the
@@ -8,6 +8,17 @@
 //! `SWAPBR` writes BR and issues alone. The greedy pairing walk models this
 //! ([`Open::Link`]), so back-to-back calls (whose fix-ups both write `r31`)
 //! score the pairs they lose on the dual-issue core.
+//!
+//! **Assertion guards.** An assertion-only diamond (`crate::sched::guards`)
+//! lowers to `XORI r7, 1; BNZ` (the `if 1` entry test), the arm landing, the
+//! exit assertion's compute, `CBNZ`, and clear code. The leading `XORI r7, 1`
+//! writes only the condition register, so it pairs with the pending lane-0
+//! slot; the branches and come-froms issue alone; and the last clear op stays
+//! pending ([`Open::Trail`]). For an assertion with a literal operand that op
+//! rewrites a backend scratch temporary (`XORI r8, k`), so it pairs with the
+//! next instruction only when that one uses no temporary; otherwise it reads
+//! the asserted variables and pairs only with an instruction that writes none
+//! of them (UNCALIBRATED model of `recant-backend::flow`).
 
 use crate::sched::SchedConfig;
 use crate::sched::calls::Footprints;
@@ -40,6 +51,22 @@ enum Open {
     Instr(usize),
     /// The `ADDI r31` link fix-up after a call returns.
     Link,
+    /// The last clear op of guard node `g`'s exit assertion code.
+    Trail(usize),
+}
+
+/// Functional sub-island of a guard's `XORI r7, 1` entry test and clear ops.
+const GUARD: Island = Island::Logic;
+
+/// Can node `v` share a bundle with guard `g`'s last clear op?
+fn trails_with(dag: &Dag, g: usize, v: usize) -> bool {
+    let (gn, vn) = (&dag.nodes[g], &dag.nodes[v]);
+    links_with(dag, v)
+        && if gn.uses_temp {
+            !vn.uses_temp
+        } else {
+            !vn.writes.iter().any(|s| gn.reads.contains(s))
+        }
 }
 
 /// Functional sub-island of a call's `ADDI r31` link fix-ups.
@@ -48,7 +75,7 @@ const LINK: Island = Island::Add;
 /// Can node `u` share a bundle with a call's `ADDI r31` link fix-up?
 fn links_with(dag: &Dag, u: usize) -> bool {
     let n = &dag.nodes[u];
-    !n.is_barrier() && !n.is_call
+    !n.is_barrier() && !n.is_call && !n.is_guard
 }
 
 /// Would issuing node `v` complete a bundle with `open`?
@@ -57,6 +84,8 @@ fn joins(dag: &Dag, open: Open, v: usize) -> bool {
         Open::Instr(u) if dag.nodes[v].is_call => links_with(dag, u),
         Open::Instr(u) => dag.can_pair(u, v),
         Open::Link => !dag.nodes[v].is_call && links_with(dag, v),
+        Open::Trail(_) if dag.nodes[v].is_call => true,
+        Open::Trail(g) => trails_with(dag, g, v),
     }
 }
 
@@ -72,6 +101,7 @@ fn open_island(dag: &Dag, open: Open) -> Island {
     match open {
         Open::Instr(u) => dag.nodes[u].island,
         Open::Link => LINK,
+        Open::Trail(_) => GUARD,
     }
 }
 
@@ -105,6 +135,24 @@ impl ScheduleScore {
         score
     }
 
+    /// [`Self::of_order`] of one emitted block of a guard superblock: entered
+    /// with guard `entry`'s last clear op pending (`None`: none), and left at
+    /// a final guard node, whose clear op the next block issues.
+    pub fn of_stretch(dag: &Dag, entry: Option<usize>, order: &[usize]) -> ScheduleScore {
+        let mut score = ScheduleScore::default();
+        let (mut open, mut prev_heavy) = (entry.map(Open::Trail), None);
+        for &g in order {
+            (open, prev_heavy) = score.step(dag, open, prev_heavy, g);
+        }
+        let leaves_guard = order.last().is_some_and(|&g| dag.nodes[g].is_guard);
+        if let Some(o) = open
+            && !leaves_guard
+        {
+            score.close(dag, o, prev_heavy);
+        }
+        score
+    }
+
     /// Greedily issue node `g` after the pending lane-0 slot `open`,
     /// returning the new pending slot and last heavy sub-island.
     fn step(
@@ -115,11 +163,26 @@ impl ScheduleScore {
         g: usize,
     ) -> (Option<Open>, Option<Island>) {
         let ig = dag.nodes[g].island;
+        if dag.nodes[g].is_guard {
+            // `XORI r7, 1` with the pending slot, then the branches alone.
+            let prev = match open {
+                Some(Open::Instr(u)) if !links_with(dag, u) => {
+                    let p = self.close(dag, Open::Instr(u), prev_heavy);
+                    self.record_one(GUARD, p)
+                }
+                Some(o) => self.record_bundle(open_island(dag, o), GUARD, true, prev_heavy),
+                None => self.record_one(GUARD, prev_heavy),
+            };
+            return (Some(Open::Trail(g)), self.record_one(ig, prev));
+        }
         if dag.nodes[g].is_call {
             // `ADDI r31` before the call, then `SWAPBR r31` alone.
             let prev = match open {
-                Some(Open::Instr(u)) if links_with(dag, u) => {
-                    self.record_bundle(dag.nodes[u].island, LINK, true, prev_heavy)
+                Some(o @ Open::Instr(u)) if links_with(dag, u) => {
+                    self.record_bundle(open_island(dag, o), LINK, true, prev_heavy)
+                }
+                Some(o @ Open::Trail(_)) => {
+                    self.record_bundle(open_island(dag, o), LINK, true, prev_heavy)
                 }
                 Some(o) => {
                     let p = self.close(dag, o, prev_heavy);
@@ -429,10 +492,15 @@ pub fn schedule_block(
     calls: &Footprints,
     cfg: &SchedConfig,
 ) -> (Vec<usize>, ScheduleScore, ScheduleScore) {
-    let dag = Dag::build(b, calls);
-    let n = b.body.len();
+    schedule_dag(&Dag::build(b, calls), cfg)
+}
+
+/// [`schedule_block`] over a prebuilt DAG (a block's, or a guard
+/// superblock's from `crate::sched::guards`).
+pub fn schedule_dag(dag: &Dag, cfg: &SchedConfig) -> (Vec<usize>, ScheduleScore, ScheduleScore) {
+    let n = dag.nodes.len();
     let orig: Vec<usize> = (0..n).collect();
-    let before = ScheduleScore::of_order(&dag, &orig);
+    let before = ScheduleScore::of_order(dag, &orig);
     if n <= 1 {
         return (orig, before, before);
     }
@@ -444,7 +512,7 @@ pub fn schedule_block(
             order.push(cursor);
             cursor += 1;
         }
-        order.extend(schedule_segment(&dag, seg.clone(), cfg));
+        order.extend(schedule_segment(dag, seg.clone(), cfg));
         cursor = seg.end;
     }
     while cursor < n {
@@ -455,7 +523,7 @@ pub fn schedule_block(
     if dag.verify_order(&order).is_err() {
         return (orig, before, before);
     }
-    let after = ScheduleScore::of_order(&dag, &order);
+    let after = ScheduleScore::of_order(dag, &order);
     if after.is_better_than(before) {
         (order, before, after)
     } else {

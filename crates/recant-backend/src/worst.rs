@@ -64,7 +64,7 @@ pub fn targets<const N: usize>(
     let (order, _, memo) = solved(c, m, weigh);
     order
         .into_iter()
-        .map(|t| (t, memo[&t].clone().map(|w| add(w, stop(c, m, t, stopped)))))
+        .map(|t| (t, memo[&t].clone().and_then(|w| stops(w, c, m, t, stopped))))
         .collect()
 }
 
@@ -80,7 +80,27 @@ pub fn main_in<const N: usize>(
     let (_, code, memo) = solved(c, m, weigh);
     let own = own(m, Target::Main, &code, &memo)?;
     let w = worst_dir(&m.main, None, &writes(m), &own, dir)?;
-    Ok(add(w, stop(c, m, Target::Main, stopped)))
+    stops(w, c, m, Target::Main, stopped)
+}
+
+/// Target `t`'s worst case `w` with its stop ([`stop`]) added:
+/// [`Unbounded::Overflow`] where a count reaches 2^64 − 1, a sum that
+/// saturated, as `worst_dir` reads one (at block 0's head: no loop to
+/// name).
+fn stops<const N: usize>(
+    w: [u64; N],
+    c: &Compiled,
+    m: &Module,
+    t: Target,
+    stopped: &dyn Fn(Instr) -> [u64; N],
+) -> Worst<N> {
+    let w = add(w, stop(c, m, t, stopped));
+    match w.contains(&u64::MAX) {
+        true => Err(Unbounded::Overflow {
+            site: Site::Head(0),
+        }),
+        false => Ok(w),
+    }
 }
 
 /// The most a run of target `t` counts for the word it stops on past its

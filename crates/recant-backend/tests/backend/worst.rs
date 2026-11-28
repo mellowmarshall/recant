@@ -8,7 +8,7 @@
 
 use recant_backend::exec::Outcome;
 use recant_backend::worst;
-use recant_backend::{Compiled, compile_mem};
+use recant_backend::{Compiled, Target, compile_mem};
 use recant_emu::isa::Instr;
 use recant_emu::machine::{Dir as EmuDir, Machine};
 use recant_emu::trace::step_pc;
@@ -167,4 +167,36 @@ fn every_cost_fixture_run_is_within_its_direction_s_worst_case() {
         programs >= 33 && runs >= 300 && stops >= 30,
         "{programs} {runs} {stops}"
     );
+}
+
+/// The stop added past 2^64 − 1 is an overflow, not a saturated count
+/// below the runs' (as `worst_dir` reads a sum that saturated). Each
+/// operand read weighs `u64::MAX / n`, `n` the reads of the paths alone:
+/// step_even backward (39) for `main_in`, `count_to.rc` (55, bounded both
+/// ways) for `targets`; the paths fit, and the stop's read passes.
+#[test]
+fn a_stop_past_the_largest_count_is_an_overflow() {
+    let overflow = Err(Unbounded::Overflow {
+        site: Site::Head(0),
+    });
+    let scaled = |n: u64| move |i: Instr| [i.operands().len() as u64 * (u64::MAX / n)];
+    let none = |_: Instr| [0];
+    let (_, m) = fixture("step_even.rc");
+    let p = compile_mem(&wf::check(&m).expect("well formed"), 0).expect("compiles");
+    let back = |stopped: &dyn Fn(Instr) -> [u64; 1]| {
+        worst::main_in(&p, &m, &scaled(39), stopped, Dir::Backward)
+    };
+    assert_eq!(back(&none), Ok([39 * (u64::MAX / 39)]));
+    assert_eq!(back(&scaled(39)), overflow);
+    let (_, m) = fixture("count_to.rc");
+    let p = compile_mem(&wf::check(&m).expect("well formed"), 0).expect("compiles");
+    let main = |stopped: &dyn Fn(Instr) -> [u64; 1]| {
+        let all = worst::targets(&p, &m, &scaled(55), stopped);
+        all.into_iter()
+            .find(|(t, _)| *t == Target::Main)
+            .expect("main")
+            .1
+    };
+    assert_eq!(main(&none), Ok([55 * (u64::MAX / 55)]));
+    assert_eq!(main(&scaled(55)), overflow);
 }

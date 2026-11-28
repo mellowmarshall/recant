@@ -12,3 +12,4 @@ mod select_cswap;
 mod size;
 mod spill_cache;
 mod weighted_regs;
+mod worst;

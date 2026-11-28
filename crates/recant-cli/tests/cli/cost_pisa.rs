@@ -70,6 +70,16 @@ fn weigh(i: Instr) -> [u64; KINDS] {
     w
 }
 
+/// The counts of the word a run stops on (`worst`'s module doc, The
+/// stop): decoded, so ID reads its operands (`Events::count_decode`, a
+/// trapped word included), and not retired, so no EX class, memory
+/// access, retirement or WB uncompute.
+fn stopped(i: Instr) -> [u64; KINDS] {
+    let mut w = [0; KINDS];
+    w[8] = i.operands().len() as u64;
+    w
+}
+
 /// The step limit of each run.
 /// The step limit of each run: a run still going at it (`Core::run`
 /// returns with the thread not stopped) is a prefix, checked against the
@@ -98,15 +108,15 @@ impl<'a> Pisa<'a> {
             at += b.len;
         }
         assert_eq!(at as usize, p.program.machine.prog.len(), "{}", c.id);
-        let all = worst::targets(&p, &c.module, &weigh);
+        let all = worst::targets(&p, &c.module, &weigh, &stopped);
         let main = all
             .iter()
             .find(|(t, _)| *t == Target::Main)
             .expect("main")
             .1
             .clone();
-        let dirs =
-            [RDir::Forward, RDir::Backward].map(|d| worst::main_in(&p, &c.module, &weigh, d));
+        let dirs = [RDir::Forward, RDir::Backward]
+            .map(|d| worst::main_in(&p, &c.module, &weigh, &stopped, d));
         for w in &dirs {
             // one direction may be bounded and the other not (step_even)
             assert!(w.is_ok() || main.is_err(), "{}", c.id);

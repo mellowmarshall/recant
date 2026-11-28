@@ -270,7 +270,7 @@ fn the_pisa_worst_case_counts_a_base_case_once() {
         let c = base_case(n);
         let checked = wf::check(&c.module).expect("well formed");
         let p = compile_mem(&checked, 0).expect("compiles");
-        let all = worst::targets(&p, &c.module, &weigh);
+        let all = worst::targets(&p, &c.module, &weigh, &|_| [0]);
         let r = all
             .iter()
             .find(|(t, _)| *t == Target::Proc(0, Dir::Forward));

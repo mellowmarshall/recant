@@ -1,0 +1,17 @@
+# ONNX Runtime 1.32.0 golden of the exact-tie probe (issue #934): a hand-built QDQ Gemm, written with onnx.helper, run by real ORT.
+# A tool-output record, not a generated file (PLAYBOOK §4): no Python runs in CI.
+# model: crates/recant-onnx/data/tie_probe_qdq.onnx sha256 8917e6e98598691400568b5eec2d3b8a29676cc186752ccec57221472de58b93 (655 bytes)
+# tools: python 3.12.16, onnx 1.23.2, onnxruntime 1.32.0, numpy 2.5.5; host x86_64 Linux
+# graph: QuantizeLinear(x, 0.5, 0) -> DQ -> Gemm(transB=1, DQ(W int8 4x4, 1.0, 0), DQ(bias int32, [0.5], 0)) -> QuantizeLinear(1.0, 3) -> DequantizeLinear; requant scale 0.5 * 1.0 / 1.0 = 0.5, so every odd accumulator is an exact half
+# x/0.5 is an exact half where x is a quarter (rows 2 and 5): QuantizeLinear ties
+# sessions: CPUExecutionProvider, ORT_ENABLE_ALL, intra_op_num_threads 1; the deployed model gives y, the probe copy adds xq and yq outputs; both y agree bit for bit
+# deployed optimized_model_filepath nodes: QuantizeLinear com.microsoft.QGemm DequantizeLinear
+# probe optimized_model_filepath nodes: QuantizeLinear com.microsoft.QGemm DequantizeLinear
+# columns: id, x (4 float32), xq (4 int8), yq (4 int8), y (4 float32)
+id	x	xq	yq	y
+0	0.5,1.5,2.5,-1.5	1,3,5,-3	3,9,4,3	0,6,1,0
+1	-0.5,-1.5,3.5,0.5	-1,-3,7,1	3,-1,6,7	0,-4,3,4
+2	0.25,0.75,-0.25,1.25	0,2,0,2	3,5,1,9	0,2,-2,6
+3	7.5,-2.5,0.5,4.5	15,-5,1,9	11,-9,20,-11	8,-12,17,-14
+4	1,-3,5,2	2,-6,10,4	4,-7,12,3	1,-10,9,0
+5	-10.5,6.5,-0.75,2.25	-21,13,-2,4	-7,21,-27,47	-10,18,-30,44

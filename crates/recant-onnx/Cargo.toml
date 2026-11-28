@@ -1,0 +1,21 @@
+[package]
+name = "recant-onnx"
+description = "The ONNX QDQ quantized-model importer: a bounded protobuf reader, a QDQ/QLinearMatMul graph matcher and an emitter of native .rc with a read-only ROM image, bit-exact against ONNX Runtime"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recant-mir = { path = "../recant-mir" }
+recant-syntax = { path = "../recant-syntax" }
+
+[dev-dependencies]
+recant-backend = { path = "../recant-backend" }
+recant-emu = { path = "../recant-emu" }
+recant-meter-budgets = { path = "../recant-meter-budgets" }
+recant-workloads = { path = "../recant-workloads" }
+
+[lints]
+workspace = true

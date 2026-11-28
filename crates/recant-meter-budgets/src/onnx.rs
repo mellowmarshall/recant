@@ -1,0 +1,21 @@
+//! Work budgets for `recant-onnx` tests.
+
+use super::Entry;
+use recant_meter::Unit::*;
+
+pub(super) const ENTRIES: &[Entry] = &[
+    // Tier 2
+    (
+        "tier2_every_digits_row_matches_ort_on_rmir",
+        &[(Interp, 7_300_000), (Parse, 400_000)],
+    ),
+    (
+        "tier2_run_lines_pass_on_rmir_and_pisa_t",
+        &[
+            (Emu, 1_300_000),
+            (Interp, 220_000),
+            (Parse, 1_100_000),
+            (Compile, 200_000),
+        ],
+    ),
+];

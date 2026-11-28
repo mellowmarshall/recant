@@ -167,6 +167,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-onnx"
+version = "0.1.0"
+dependencies = [
+ "recant-backend",
+ "recant-emu",
+ "recant-meter-budgets",
+ "recant-mir",
+ "recant-syntax",
+ "recant-workloads",
+]
+
+[[package]]
 name = "recant-opt"
 version = "0.1.0"
 dependencies = [

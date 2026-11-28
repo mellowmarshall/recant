@@ -401,15 +401,17 @@ fn fft_near_misses_are_refused() {
     );
 }
 
-/// The kernels start their locals at a bias (`local ur = BK`): the same
-/// butterfly with zero-started locals (`local ur = 0 do ur += BK + ...`)
-/// runs the same on the interpreter, but the mapper refuses it (`Assert`):
-/// the delocal's `ur ^= 0` ends the suffix, so the suffix does not mirror
-/// the prefix (spec/engine/README.md §10, slice 10).
+/// The kernels start their locals at a bias (`local ur = BK`). The same
+/// butterfly with a zero-started local (`local ur = 0 do ur += BK + ...`)
+/// runs the same on the interpreter, and since slice 11 (issue #917) the
+/// mapper maps it too: `State::prove_zero` drops the delocal's trailing
+/// `ur ^= 0` before the exact-mirror proof (spec/engine/README.md §10,
+/// slices 10 and 11). Slice 10 refused it with `Assert`.
 #[test]
-fn fft_zero_started_local_is_refused() {
+fn fft_zero_started_local_maps() {
+    let name = "scoped/fft_bfly_q15 (local ur = 0)";
     let (src, _) = example("scoped/fft_bfly_q15");
-    let bad = src
+    let zero = src
         .replacen(
             "local ur = BK do\n    ur += ",
             "local ur = 0 do\n    ur += BK + ",
@@ -420,21 +422,33 @@ fn fft_zero_started_local_is_refused() {
             "    ur -= BK + br * wr - bi * wi\n  delocal ur = 0",
             1,
         );
-    assert_eq!(bad.matches("ur = 0").count(), 2, "both ends rewritten");
-    let module = parse_rc(&bad);
+    assert_eq!(zero.matches("ur = 0").count(), 2, "both ends rewritten");
+    let module = parse_rc(&zero);
     let ck = wf::check(&module).expect("well formed");
-    let (recv, want) = bfly_record(&clamp_low(), 3);
-    let mut start = recv.clone();
+    let (recv0, want0) = bfly_record(&clamp_low(), 3);
+    let mut start = recv0.clone();
     start.resize(BFLY_VARS, 0);
     assert_eq!(
         recant_mir::interp::run(&ck, Dir::Forward, 8, 0, &start),
-        Ok(want)
+        Ok(want0)
     );
-    let idx: Vec<usize> = (0..6).collect();
-    assert_eq!(
-        map(&ck, &idx, &[vec![recv]]).unwrap_err(),
-        MapError::Assert {
-            proc: "main".into()
-        }
-    );
+    let mut g = Lcg(917);
+    let mut cases = bfly_run_cases();
+    cases.push((noise(&mut g, 16), 5));
+    cases.push((noise(&mut g, 64), 13));
+    let table: Vec<_> = cases.iter().map(|(x, k)| bfly_record(x, *k)).collect();
+    assert_corners(&table, 6..10);
+    let lanes = lanes_of(&table);
+    let recv: Vec<usize> = (0..6).collect();
+    let golden = golden_of(&table);
+    let ((m1, a1), (m2, a2)) = check_one_and_two(name, &ck, &recv, &lanes, &golden);
+    assert_eq!(m1.sent, (0..10).collect::<Vec<_>>(), "ur stays in the PE");
+    assert_eq!(m1.regs, vec![(15, 4, 2)]);
+    assert_eq!(m1.iteration.len(), 150);
+    assert_eq!(a1.link_words, 0);
+    assert_eq!(m2.regs, vec![(8, 3, 3), (7, 4, 4)]);
+    assert_eq!(m2.iteration.len(), 231);
+    assert_eq!(a2.link_words, 312);
+    check_each_record(name, &m1);
+    check_each_record(name, &m2);
 }

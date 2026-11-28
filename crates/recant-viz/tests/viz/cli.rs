@@ -47,7 +47,8 @@ fn the_cli_writes_the_page_to_stdout_and_to_a_file() {
     };
     assert_eq!(file, html(&Report::gather(o).unwrap()).unwrap());
     let root = parse(&file).unwrap();
-    assert_eq!(root.find("svg").len(), 1 + 6 + 2);
+    // clock, 6 tank, 2 energy, 5 sweep, 2 TID, 6 ballast.
+    assert_eq!(root.find("svg").len(), 1 + 6 + 2 + 5 + 2 + 6);
 }
 
 #[test]

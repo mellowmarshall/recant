@@ -1,14 +1,15 @@
-//! The self-contained HTML page: the three views' SVGs inline, one style
+//! The self-contained HTML page: the six views' SVGs inline, one style
 //! sheet, no script and no external URL. The markup is also well-formed
 //! XML after its doctype (every element closed, void elements
 //! self-closed), so one parser checks the page and the SVGs.
 
+use recant_energy::calibrate::GATE;
 use recant_energy::{CALIBRATED, UNCALIBRATED};
 
 use crate::markup::Doc;
 use crate::palette::style;
 use crate::report::Report;
-use crate::{clock_view, energy_view, tank_view};
+use crate::{ballast_view, clock_view, energy_view, sweep_view, tank_view, tid_view};
 
 const PAGE_CSS: &str = concat!(
     "body.viz{margin:0;padding:24px 16px;background:#f9f9f9;color:var(--ink);",
@@ -28,6 +29,14 @@ fn section(doc: &mut Doc, id: &str, heading: &str, note: &str) {
     doc.nl();
     doc.text_el("h2", &[], heading);
     doc.text_el("p", &[], note);
+    doc.nl();
+}
+
+/// The UNCALIBRATED note under a section heading.
+fn flag(doc: &mut Doc, word: &str, text: &str) {
+    doc.open("p", &[("class", &"flag"), ("data-calibration", &word)]);
+    doc.text(&format!("⚠ {word}: {text}"));
+    doc.close();
     doc.nl();
 }
 
@@ -100,15 +109,62 @@ pub fn html(r: &Report) -> Result<String, String> {
         "The engine's characterized 2LAL ledger per run against Baseline A's measured energy, at each stage-2 pick.",
     );
     if word == UNCALIBRATED {
-        doc.open("p", &[("class", &"flag"), ("data-calibration", &word)]);
-        doc.text(&format!(
-            "⚠ {word}: these figures come from stage-2 sets that are not calibrated (#23's gate). They are not calibrated energies."
-        ));
-        doc.close();
-        doc.nl();
+        flag(
+            &mut doc,
+            word,
+            "these figures come from stage-2 sets that are not calibrated (#23's gate). They are not calibrated energies.",
+        );
     }
     for c in &r.energy {
         figure(&mut doc, &energy_view::svg(c)?);
+    }
+    doc.close();
+    let word = r.sweep.word();
+    section(
+        &mut doc,
+        "sweep",
+        &format!("4 · Operating-point sweep against Baseline A ({word})"),
+        "The same ledger at every stage-2 pick on a log clock axis, against Baseline A's measured energy per run at its own clock; one figure per Baseline A row.",
+    );
+    if word == UNCALIBRATED {
+        flag(
+            &mut doc,
+            word,
+            "every engine point comes from a stage-2 set that is not calibrated (#23's gate).",
+        );
+    }
+    for i in 0..r.sweep.tracks.len() {
+        figure(&mut doc, &sweep_view::svg(&r.sweep, i)?);
+    }
+    doc.close();
+    section(
+        &mut doc,
+        "tid",
+        &format!("5 · ASAP7 TID conduction sweep ({UNCALIBRATED})"),
+        "Conduction margin V_dd − 2·(max|V_t| + Δ|V_t|) of each ASAP7 flavor against its TID threshold shift, from the committed #16 thresholds (recant_energy::scenario::asap7_tid_sweeps, recant_sim::scenario::tid_conduction_sweep), at each supply of the #40 scenario report. No SPICE run.",
+    );
+    flag(
+        &mut doc,
+        UNCALIBRATED,
+        &format!(
+            "the #40 scenario report labels every figure {UNCALIBRATED} ({GATE}) until #23's gate closes."
+        ),
+    );
+    for t in &r.tid {
+        figure(&mut doc, &tid_view::svg(t)?);
+    }
+    doc.close();
+    section(
+        &mut doc,
+        "ballast",
+        "6 · Constant-capacitance tank per kernel (Gated)",
+        &format!(
+            "recant_sim::ballast::ballast_trace, on the tank that recant_sim::ballast::tank_for sizes to each run's peak data load, overlaid on recant_engine::tank_trace::rows: data capacitance, ballast capacitance and the flat total load; the first {} cycles of each run.",
+            r.options.window
+        ),
+    );
+    for p in r.panels() {
+        figure(&mut doc, &ballast_view::svg(&p)?);
     }
     Ok(doc.finish() + "\n")
 }

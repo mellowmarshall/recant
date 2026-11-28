@@ -33,6 +33,22 @@ fn the_page_carries_every_view_and_every_datum() {
                 let p = prices.iter().find(|p| p.name == set).unwrap();
                 check(s, &expect::energy(&r.cases, p));
             }
+            "sweep" => {
+                let (k, w) = (
+                    s.attr("data-kernel").unwrap(),
+                    s.attr("data-workload").unwrap(),
+                );
+                check(s, &crate::sweep::expect(&r.cases, &prices, k, w));
+            }
+            "tid" => {
+                let vdd: f64 = s.attr("data-vdd").unwrap().parse().unwrap();
+                check(s, &crate::tid::expect(vdd));
+            }
+            "ballast" => {
+                let key = s.attr("data-kernel").unwrap();
+                let i = r.cases.iter().position(|c| c.key == key).unwrap();
+                check(s, &crate::ballast::expect(&r.traces[i], r.options.window));
+            }
             v => panic!("unknown view {v}"),
         }
     }
@@ -42,9 +58,16 @@ fn the_page_carries_every_view_and_every_datum() {
         views.iter().filter(|v| **v == "energy").count(),
         prices.len()
     );
+    let count = |name: &str| views.iter().filter(|v| **v == name).count();
+    assert_eq!((count("sweep"), count("tid"), count("ballast")), (5, 2, 6));
     let heads: Vec<String> = root.find("h2").iter().map(|h| h.all_text()).collect();
-    assert_eq!(heads.len(), 3);
+    assert_eq!(heads.len(), 6);
     assert_eq!(heads[2], "3 · Energy against Baseline A (UNCALIBRATED)");
+    assert_eq!(
+        heads[3],
+        "4 · Operating-point sweep against Baseline A (UNCALIBRATED)"
+    );
+    assert_eq!(heads[4], "5 · ASAP7 TID conduction sweep (UNCALIBRATED)");
     let flag = root
         .find("p")
         .into_iter()

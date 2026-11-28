@@ -1,5 +1,6 @@
 //! Intra-block data-dependence DAG and Invariant-9 pairing predicates for the
-//! Pass 3 reversible R-MIR scheduler (`crate::sched`, issues #879, #27, #36).
+//! Pass 3 reversible R-MIR scheduler (`crate::sched`, issues #879, #920, #27,
+//! #36).
 //!
 //! Within a basic block (bounded by `If`/`Loop` control links), every SSA
 //! `Value` maps to its store variable slot (`crate::ancilla::slots`). Edges
@@ -16,10 +17,18 @@
 //! the crossing instruction's slot at the value level, so the sorted body is
 //! well formed only after [`crate::sched::calls::rethread`] renames each use
 //! to the live value of its slot.
+//!
+//! **Assertion guards** (issue #920). A superblock of
+//! [`crate::sched::guards`] holds one guard node per assertion-only diamond:
+//! it reads the slots of its exit assertion, writes nothing, and can stop
+//! (`SAssert`), so it stays totally ordered with every other guard, memory
+//! access, and call ([`HazardKind::GuardOrder`]), and RAW/WAR keep every
+//! writer of an asserted slot on its own side.
 
 use crate::ancilla;
 use crate::sched::calls::Footprints;
-use recant_mir::ir::{BinOp, Block, Expr, Instr, UpdateOp};
+use recant_mir::ir::{BinOp, Block, Expr, Instr, UpdateOp, Value};
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
@@ -40,7 +49,8 @@ pub enum Island {
     Logic,
     /// Register swap (`<=>`).
     Move,
-    /// Procedure call (a control transfer) or park/wake/burn flag barrier.
+    /// Procedure call or assertion guard (a control transfer), or
+    /// park/wake/burn flag barrier.
     Barrier,
 }
 
@@ -167,6 +177,9 @@ pub enum HazardKind {
     /// Total ordering between an exact-footprint `Instr::Call` and another
     /// call or data-memory access (either may stop the run).
     CallOrder,
+    /// Total ordering between an assertion guard and another guard, call,
+    /// or data-memory access (each may stop the run).
+    GuardOrder,
     /// Park/wake/burn flag barrier (`Instr::Flag`).
     FlagBarrier,
     /// Procedure call barrier (`Instr::Call` without an exact footprint).
@@ -212,6 +225,9 @@ pub struct Node {
     /// True for an `Instr::Call` scheduled by its exact callee footprint
     /// ([`Footprints::site`]); false for barrier calls and non-calls.
     pub call_exact: bool,
+    /// True for an assertion-only diamond's exit assertion
+    /// ([`crate::sched::guards`]): reads only, may stop with `SAssert`.
+    pub is_guard: bool,
     /// True if backend selection is likely to use a scratch temporary.
     pub uses_temp: bool,
     /// Immediate predecessors in the DAG (sorted, deduplicated).
@@ -229,9 +245,82 @@ impl Node {
     }
 
     /// True for nodes that may stop the run or touch data memory and so stay
-    /// totally ordered among themselves (`Instr::Mem` and `Instr::Call`).
+    /// totally ordered among themselves (`Instr::Mem`, `Instr::Call`, and
+    /// assertion guards).
     pub fn is_ordered_effect(&self) -> bool {
-        self.is_mem || self.is_call
+        self.is_mem || self.is_call || self.is_guard
+    }
+
+    /// The node of instruction `ins` at index `idx` of a block (or
+    /// superblock) whose value-to-slot map is `slot` with `vars` store
+    /// variables, using `calls` for exact callee footprints.
+    pub fn of_instr(
+        idx: usize,
+        ins: &Instr,
+        slot: &HashMap<Value, usize>,
+        calls: &Footprints,
+        vars: usize,
+    ) -> Node {
+        let mut reads = Vec::new();
+        let mut writes = Vec::new();
+        let mut call_exact = false;
+        let inplace = |v: &Value, reads: &mut Vec<usize>, writes: &mut Vec<usize>| {
+            if let Some(&s) = slot.get(v) {
+                writes.push(s);
+                reads.push(s);
+            }
+        };
+        let read_expr = |e: &Expr, reads: &mut Vec<usize>| {
+            e.each_value(&mut |v| {
+                if let Some(&s) = slot.get(&v) {
+                    reads.push(s);
+                }
+            })
+        };
+        match ins {
+            Instr::Update { src, e, .. } => {
+                inplace(src, &mut reads, &mut writes);
+                read_expr(e, &mut reads);
+            }
+            Instr::Swap { src, .. } => {
+                inplace(&src.0, &mut reads, &mut writes);
+                inplace(&src.1, &mut reads, &mut writes);
+            }
+            Instr::Mem { src, addr, .. } => {
+                inplace(src, &mut reads, &mut writes);
+                read_expr(addr, &mut reads);
+            }
+            Instr::Flag { src, .. } => inplace(src, &mut reads, &mut writes),
+            Instr::Call { .. } => {
+                if let Some(fp) = calls.site(ins, slot, vars) {
+                    call_exact = true;
+                    reads.extend(&fp.reads);
+                    writes.extend(&fp.writes);
+                } else {
+                    reads.extend(0..vars);
+                    writes.extend(0..vars);
+                }
+            }
+        }
+        reads.sort_unstable();
+        reads.dedup();
+        writes.sort_unstable();
+        writes.dedup();
+        Node {
+            idx,
+            reads,
+            writes,
+            island: Island::of_instr(ins),
+            is_mem: matches!(ins, Instr::Mem { .. }),
+            is_flag: matches!(ins, Instr::Flag { .. }),
+            is_call: matches!(ins, Instr::Call { .. }),
+            call_exact,
+            is_guard: false,
+            uses_temp: likely_uses_temp(ins),
+            preds: Vec::new(),
+            succs: Vec::new(),
+            height: 0,
+        }
     }
 }
 
@@ -267,85 +356,19 @@ impl Dag {
     pub fn build(block: &Block, calls: &Footprints) -> Dag {
         let vars = block.head.values().len();
         let slot = ancilla::slots(block);
-        let n = block.body.len();
-        let mut nodes = Vec::with_capacity(n);
+        let nodes = block
+            .body
+            .iter()
+            .enumerate()
+            .map(|(idx, ins)| Node::of_instr(idx, ins, &slot, calls, vars))
+            .collect();
+        Dag::from_nodes(vars, nodes)
+    }
 
-        for (idx, ins) in block.body.iter().enumerate() {
-            let mut reads = Vec::new();
-            let mut writes = Vec::new();
-            let (mut is_mem, mut is_flag, mut is_call) = (false, false, false);
-            let mut call_exact = false;
-            match ins {
-                Instr::Update { src, e, .. } => {
-                    if let Some(&s) = slot.get(src) {
-                        writes.push(s);
-                        reads.push(s);
-                    }
-                    e.each_value(&mut |v| {
-                        if let Some(&s) = slot.get(&v) {
-                            reads.push(s);
-                        }
-                    });
-                }
-                Instr::Swap { src, .. } => {
-                    for v in [src.0, src.1] {
-                        if let Some(&s) = slot.get(&v) {
-                            writes.push(s);
-                            reads.push(s);
-                        }
-                    }
-                }
-                Instr::Mem { src, addr, .. } => {
-                    is_mem = true;
-                    if let Some(&s) = slot.get(src) {
-                        writes.push(s);
-                        reads.push(s);
-                    }
-                    addr.each_value(&mut |v| {
-                        if let Some(&s) = slot.get(&v) {
-                            reads.push(s);
-                        }
-                    });
-                }
-                Instr::Flag { src, .. } => {
-                    is_flag = true;
-                    if let Some(&s) = slot.get(src) {
-                        writes.push(s);
-                        reads.push(s);
-                    }
-                }
-                Instr::Call { .. } => {
-                    is_call = true;
-                    if let Some(fp) = calls.site(ins, &slot, vars) {
-                        call_exact = true;
-                        reads.extend(&fp.reads);
-                        writes.extend(&fp.writes);
-                    } else {
-                        reads.extend(0..vars);
-                        writes.extend(0..vars);
-                    }
-                }
-            }
-            reads.sort_unstable();
-            reads.dedup();
-            writes.sort_unstable();
-            writes.dedup();
-            nodes.push(Node {
-                idx,
-                reads,
-                writes,
-                island: Island::of_instr(ins),
-                is_mem,
-                is_flag,
-                is_call,
-                call_exact,
-                uses_temp: likely_uses_temp(ins),
-                preds: Vec::new(),
-                succs: Vec::new(),
-                height: 0,
-            });
-        }
-
+    /// Connect the dependence edges and heights of `nodes` (each with empty
+    /// `preds`, `succs`, and `height`, indexed by position) over `vars`
+    /// store slots.
+    pub fn from_nodes(vars: usize, nodes: Vec<Node>) -> Dag {
         let mut dag = Dag { vars, nodes };
         dag.connect_edges();
         dag.compute_heights();
@@ -468,6 +491,9 @@ impl Dag {
         if a.is_mem && b.is_mem {
             return Some(HazardKind::MemOrder);
         }
+        if (a.is_guard || b.is_guard) && a.is_ordered_effect() && b.is_ordered_effect() {
+            return Some(HazardKind::GuardOrder);
+        }
         if a.is_ordered_effect() && b.is_ordered_effect() {
             return Some(HazardKind::CallOrder);
         }
@@ -476,8 +502,9 @@ impl Dag {
 
     /// Invariant-9 bidirectional disjointness and structural pairing rule,
     /// matching `recant-core-model/src/bundle.rs`:
-    /// `W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`, neither is a barrier
-    /// or a call (a control transfer), and at most one is a data-memory access.
+    /// `W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`, neither is a barrier,
+    /// a call, or a guard (a control transfer), and at most one is a
+    /// data-memory access.
     pub fn can_pair(&self, a: usize, b: usize) -> bool {
         if a == b {
             return false;
@@ -487,6 +514,8 @@ impl Dag {
             || nb.is_barrier()
             || na.is_call
             || nb.is_call
+            || na.is_guard
+            || nb.is_guard
             || (na.is_mem && nb.is_mem)
         {
             return false;
@@ -522,7 +551,8 @@ impl Dag {
     }
 
     /// Verify that `order` is a valid topological ordering of the DAG (preserving
-    /// every RAW, WAR, WAW, memory, call-order, flag, and call-barrier edge).
+    /// every RAW, WAR, WAW, memory, call-order, guard-order, flag, and
+    /// call-barrier edge).
     pub fn verify_order(&self, order: &[usize]) -> Result<(), HazardError> {
         let n = self.nodes.len();
         if order.len() != n {

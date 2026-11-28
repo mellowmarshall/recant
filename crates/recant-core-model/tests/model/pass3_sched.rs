@@ -1,4 +1,4 @@
-//! Pass 3, slices 1 and 2 (issues #879, #909, #36, #27): 8-phase barrel-thread tank-load
+//! Pass 3, slices 1 to 3 (issues #879, #909, #920, #36, #27): 8-phase barrel-thread tank-load
 //! analyzer (`recant_core_model::tank`) and launch-stagger search
 //! (`recant_core_model::sched`) combined with Pass 3 R-MIR DAG scheduling
 //! (`recant_opt::sched::schedule`) on `Core::with_dual_issue()`.
@@ -9,7 +9,8 @@
 //! strictly lower peak and dummy ballast capacitance (`UNCALIBRATED` / `[I]`
 //! via `recant_spice::bank_lock_ballast::Ballast::plan`) on real 5-thread
 //! barrel workloads, including the #44 stdlib kernels whose procedures Pass 3
-//! slice 2 schedules across `call` sites by exact callee footprints.
+//! slice 2 schedules across `call` sites by exact callee footprints and slice
+//! 3 across assertion-only bounds-check and zero-check diamonds.
 
 use crate::support::timing;
 
@@ -479,12 +480,14 @@ fn stdlib_stores(name: &str, src: &str) -> Vec<Vec<u32>> {
 }
 
 /// `(name, source, data-memory words, procedure-heavy, blocks Pass 3 changes)`
-/// of every #44 stdlib kernel plus the multi-call fixture.
+/// of every #44 stdlib kernel plus the multi-call fixture. Slice 3 (#920)
+/// changes the assertion-diamond chains of `crc32_byte`, `pid_struct`, and
+/// `fir_array`.
 const SLICE2_KERNELS: [(&str, &str, u32, bool, usize); 6] = [
-    ("crc32_byte", CRC32_BYTE, 4, true, 0),
+    ("crc32_byte", CRC32_BYTE, 4, true, 4),
     ("siphash_round", SIPHASH_ROUND, 0, true, 1),
-    ("pid_struct", PID_STRUCT, 8, true, 0),
-    ("fir_array", FIR_ARRAY, 8, false, 0),
+    ("pid_struct", PID_STRUCT, 8, true, 17),
+    ("fir_array", FIR_ARRAY, 8, false, 9),
     ("popcount", POPCOUNT, 0, false, 0),
     ("multi_call_arx", MULTI_CALL_ARX, 0, true, 1),
 ];
@@ -589,15 +592,21 @@ fn pass3_slice2_alone_unstaggered_and_both_best_staggered_on_stdlib_and_multi_ca
             row(&m.combined.scheduled)
         );
         let (n, p) = (&m.naive_flat, &m.sched_flat);
-        // (a) Pass 3 alone never loses dual issue or raises tank load.
+        // (a) Pass 3 alone never loses dual issue or cycles, never raises
+        // peak tank load, and raises mean ballast only to gain bundles
+        // (pairs rank first in the schedule score).
         assert!(
-            p.events.bundles >= n.events.bundles,
-            "{name}: bundles regressed"
+            p.events.bundles >= n.events.bundles && p.events.cycles <= n.events.cycles,
+            "{name}: bundles or cycles regressed"
         );
         assert!(
-            p.tank.peak_f() <= n.tank.peak_f() + 1e-24
-                && p.tank.mean_ballast_f() <= n.tank.mean_ballast_f() + 1e-24,
-            "{name}: Pass 3 alone raised peak or ballast"
+            p.tank.peak_f() <= n.tank.peak_f() + 1e-24,
+            "{name}: Pass 3 alone raised peak"
+        );
+        assert!(
+            p.events.bundles > n.events.bundles
+                || p.tank.mean_ballast_f() <= n.tank.mean_ballast_f() + 1e-24,
+            "{name}: Pass 3 alone raised ballast without gaining bundles"
         );
         if changed == 0 {
             assert!(
@@ -617,6 +626,12 @@ fn pass3_slice2_alone_unstaggered_and_both_best_staggered_on_stdlib_and_multi_ca
                     p.tank.mean_ballast_f() < n.tank.mean_ballast_f(),
                     "{name}: expected strictly lower unstaggered ballast"
                 );
+            }
+            // Updates interleaved with the guards' entry tests and clear ops.
+            "pid_struct" | "fir_array" => {
+                assert!(p.events.bundles > n.events.bundles, "{name}: more bundles");
+                assert!(issues(p) < issues(n), "{name}: fewer issue groups");
+                assert!(p.events.cycles < n.events.cycles, "{name}: fewer cycles");
             }
             // Updates interleaved with the calls' link fix-ups.
             "multi_call_arx" => {
@@ -648,10 +663,10 @@ fn pass3_slice2_alone_unstaggered_and_both_best_staggered_on_stdlib_and_multi_ca
 }
 
 /// (c) Pass 3 plus the launch-stagger search (`compare_pass3`) against naive
-/// unstaggered execution (`UNCALIBRATED` / `[I]`). On kernels where Pass 3
-/// changes no block (`crc32_byte`, `pid_struct`, `fir_array`, `popcount`), the
-/// whole tank-load drop comes from the launch-stagger search, not from
-/// scheduling: (a) and (b) above isolate the schedule's share.
+/// unstaggered execution (`UNCALIBRATED` / `[I]`). On a kernel where Pass 3
+/// changes no block (`popcount`), the whole tank-load drop comes from the
+/// launch-stagger search, not from scheduling: (a) and (b) above isolate the
+/// schedule's share.
 #[test]
 fn pass3_plus_launch_stagger_search_cuts_tank_load_vs_naive_unstaggered() {
     for (name, src, msize, heavy, changed) in SLICE2_KERNELS {
@@ -685,5 +700,60 @@ fn pass3_plus_launch_stagger_search_cuts_tank_load_vs_naive_unstaggered() {
                 "{name}: expected strictly lower peak tank load or dummy ballast"
             );
         }
+    }
+}
+
+/// The four #44 stdlib kernels Pass 3 slice 2 left unchanged (#915), which
+/// slice 3 (#920) schedules across their assertion-only diamonds.
+const SLICE3_KERNELS: [&str; 4] = ["crc32_byte", "pid_struct", "fir_array", "popcount"];
+
+/// Pass 3 slice 3 (#920), `UNCALIBRATED` / `[I]`: (a) Pass 3 alone, both
+/// unstaggered, and (b) both at their own best launch stagger, summed over
+/// the four kernels slice 2 left unchanged. At least three change blocks;
+/// `popcount` cannot (its loop body's two updates conflict and its guards
+/// sit alone). Totals gain bundles and lose cycles in (a) and (b).
+#[test]
+fn pass3_slice3_schedules_across_assertion_guards_alone_and_best_staggered() {
+    let (mut flat, mut best) = ([0u64; 4], [0u64; 4]);
+    let mut changed_kernels = 0usize;
+    for (name, src, msize, _, changed) in SLICE2_KERNELS {
+        if !SLICE3_KERNELS.contains(&name) {
+            continue;
+        }
+        let m = measure_slice2(name, src, msize, changed);
+        changed_kernels += usize::from(changed > 0);
+        for (acc, (n, p)) in [
+            (&mut flat, (&m.naive_flat, &m.sched_flat)),
+            (&mut best, (&m.naive_best, &m.combined.scheduled)),
+        ] {
+            acc[0] += n.events.bundles;
+            acc[1] += p.events.bundles;
+            acc[2] += n.events.cycles;
+            acc[3] += p.events.cycles;
+        }
+        println!(
+            "pass3-s3 {name} [{changed} changed blocks] (UNCALIBRATED [I]):\n  \
+             (a) unstaggered naive: {}\n  (a) unstaggered pass3: {}\n  \
+             (b) best-stagger naive {:?}: {}\n  (b) best-stagger pass3 {:?}: {}",
+            row(&m.naive_flat),
+            row(&m.sched_flat),
+            m.naive_best.offsets,
+            row(&m.naive_best),
+            m.combined.scheduled.offsets,
+            row(&m.combined.scheduled)
+        );
+    }
+    println!(
+        "pass3-s3 totals (UNCALIBRATED [I]): (a) unstaggered bundles {} -> {}, cycles {} -> {}; \
+         (b) best-stagger bundles {} -> {}, cycles {} -> {}",
+        flat[0], flat[1], flat[2], flat[3], best[0], best[1], best[2], best[3]
+    );
+    assert!(
+        changed_kernels >= 3,
+        "{changed_kernels} of 4 kernels changed"
+    );
+    for (what, t) in [("(a) unstaggered", flat), ("(b) best-stagger", best)] {
+        assert!(t[1] > t[0], "{what}: bundles {} -> {}", t[0], t[1]);
+        assert!(t[3] < t[2], "{what}: cycles {} -> {}", t[2], t[3]);
     }
 }

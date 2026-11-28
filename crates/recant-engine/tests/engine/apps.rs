@@ -9,14 +9,20 @@
 //! is the exact sum of its kernels' ledgers, costs less than Baseline A's
 //! sum at every operating point, falls with η and gating, and a burst
 //! tank (the #18 reference bank on the real tank traces) costs less than
-//! a continuous one.
+//! a continuous one. App 3 (#48, `infra_vibration_anomaly`): the FIR
+//! and every qcnn GEMM tile, bit-exact and reversible, priced against
+//! both Baseline A `fir + qcnn` sums on the same bank physics.
 
-use recant_engine::apps_grid::{
-    self, GRID_HZ, GRID_KERNELS, GridRow, HARMONIC_DETECTOR, STARTUP_TAUS, TankProfile,
-};
+use recant_engine::apps_grid::{self, GRID_HZ, GRID_KERNELS, GridRow, HARMONIC_DETECTOR};
 use recant_engine::apps_orbital::{self, OrbitalRow};
 use recant_engine::apps_stack3d::{self, STACK_THERMAL_LIMIT_W_PER_CM2, StackRow};
+use recant_engine::apps_tank::{STARTUP_TAUS, TankProfile};
+use recant_engine::apps_vib::{
+    self, BASELINE_SUMS, INFERENCE_HZ, Inference, KERNELS, NOT_PRICED, VibRow,
+};
 use recant_engine::cases;
+use recant_engine::cases_baseline::{FIR_TAPS, SIGNAL};
+use recant_engine::kernels::fir;
 use recant_engine::ledger::{Ledger, Mode};
 use recant_engine::prices::{Prices, Tables};
 use recant_engine::{baseline, tank_trace};
@@ -24,6 +30,8 @@ use recant_sim::stack_3d::MAX_STACK_TIERS;
 use recant_spice::bank::{self, Design, Load, QModel};
 use recant_spice::bank_lock_ballast::{BALLAST, Ballast};
 use recant_spice::tank_schema::PHASES;
+use recant_workloads::fir as golden_fir;
+use recant_workloads::qcnn::{self, Cnn, ConvPath};
 
 struct Apps {
     prices: Vec<Prices>,
@@ -494,4 +502,345 @@ fn grid_tables_are_uncalibrated_and_the_harmonic_detector_not_measured() {
     );
     assert!(md.contains("one grid period at 50 Hz [I]"));
     assert_eq!(md, apps_grid::markdown(&g.rows, &g.tank), "deterministic");
+}
+
+struct Vib {
+    prices: Vec<Prices>,
+    inf: Inference,
+    rows: Vec<VibRow>,
+    tank: Vec<TankProfile>,
+}
+
+fn vib() -> Vib {
+    let t = Tables::committed().expect("tables");
+    let prices = Prices::all(&t).expect("prices");
+    let cs = cases::all().expect("cases");
+    let inf = Inference::run(&cs).expect("App 3 inference");
+    Vib {
+        rows: apps_vib::rows(&inf, &prices).expect("App 3"),
+        tank: apps_vib::tank(&inf, &prices).expect("App 3 tank"),
+        inf,
+        prices,
+    }
+}
+
+fn vib_row<'a>(v: &'a Vib, set: &str, mode: Mode, eta: f64) -> &'a VibRow {
+    v.rows
+        .iter()
+        .find(|r| r.set == set && r.mode == mode && r.eta == eta)
+        .expect("vib row")
+}
+
+#[test]
+fn vib_every_tile_is_bit_exact_with_the_qcnn_trace_and_the_fir_with_its_golden() {
+    let v = vib();
+    let cnn = Cnn::fixed();
+    let x = qcnn::input();
+    let tr = cnn.trace(&x, ConvPath::Im2col);
+    assert_eq!(tr, cnn.trace(&x, ConvPath::Direct), "both qcnn paths");
+    // (layer, tiles, output channels, golden output, tile rows of A).
+    let layers = [
+        ("conv1", 64, 4, &tr.conv1.data, 4),
+        ("conv2", 8, 8, &tr.conv2.data, 4),
+        ("fc", 1, 4, &tr.logits, 1),
+    ];
+    let mut seen = 0;
+    for (name, count, n, want, real) in layers {
+        let tiles: Vec<_> = v.inf.tiles.iter().filter(|t| t.layer == name).collect();
+        assert_eq!(tiles.len(), count, "{name}");
+        assert_eq!(
+            tiles.len() * real * 4,
+            want.len(),
+            "{name} covers its output"
+        );
+        for t in &tiles {
+            let (r0, c0) = t.at;
+            assert_eq!((r0 % 4, c0 % 4, t.c.len()), (0, 0, 16), "{name}");
+            for i in 0..real {
+                for j in 0..4 {
+                    let g = want[(r0 + i) * n + c0 + j];
+                    assert_eq!(t.c[i * 4 + j], g, "{name} ({r0}, {c0}) [{i}][{j}]");
+                }
+            }
+            assert_eq!(t.want, t.c[..real * 4], "{name} ({r0}, {c0})");
+        }
+        seen += tiles.len();
+    }
+    assert_eq!(seen, v.inf.tiles.len());
+    assert_eq!(v.inf.logits, cnn.forward(&x, ConvPath::Direct));
+    let shapes = [&cnn.conv1, &cnn.conv2, &cnn.fc].map(|l| l.filter.shape);
+    assert_eq!(shapes, [[4, 3, 3, 1], [8, 3, 3, 4], [4, 1, 1, 32]]);
+    assert_eq!(v.inf.weight_bytes, 4 * 9 + 8 * 36 + 4 * 32);
+    assert_eq!(v.inf.weight_bytes, 452);
+    let (y, run) = fir::run(&FIR_TAPS, &SIGNAL).expect("FIR");
+    assert_eq!(y, golden_fir::filter(&FIR_TAPS, &SIGNAL));
+    assert_eq!(fir::outputs(&v.inf.fir, FIR_TAPS.len(), SIGNAL.len()), y);
+    assert_eq!(run.engine.state(), v.inf.fir.engine.state());
+}
+
+#[test]
+fn vib_every_run_reverses_to_its_clean_initial_state() {
+    let v = vib();
+    let runs = v.inf.runs();
+    assert_eq!(runs.len(), 1 + 64 + 8 + 1);
+    assert_eq!(
+        runs.iter().map(|r| r.0).collect::<Vec<_>>()[..2],
+        KERNELS[..2]
+    );
+    let fir = &v.inf.fir;
+    assert_eq!(fir.engine.state().regs, fir.initial.regs, "FIR registers");
+    assert_eq!(
+        fir.engine.state().latches,
+        fir.initial.latches,
+        "FIR latches"
+    );
+    for (name, run) in runs {
+        let mut e = run.engine.clone();
+        let fwd = e.state().clone();
+        let n = e.counters().cycles;
+        assert!(
+            n > 0 && e.counters().backward_cycles == 0,
+            "{name}: priced forward only"
+        );
+        assert!(e.state().outputs.iter().any(|o| !o.is_empty()), "{name}");
+        assert_eq!(e.run(n, true), Ok(n), "{name}");
+        assert_eq!(e.state(), &run.initial, "{name}: initial state restored");
+        let k = e.counters();
+        assert_eq!((k.backward_cycles, &k.backward), (n, &k.forward), "{name}");
+        assert_eq!(e.run(n, false), Ok(n), "{name}: forward again");
+        assert_eq!(e.state(), &fwd, "{name}: the same final state");
+        assert!(apps_vib::reverses(run), "{name}");
+    }
+}
+
+#[test]
+fn vib_inference_is_the_sum_of_its_runs_ledgers_against_both_baseline_a_sums() {
+    let v = vib();
+    let points: usize = v.prices.iter().map(|p| p.etas().len()).sum();
+    assert_eq!(v.rows.len(), points * Mode::ALL.len());
+    let cycles: u64 = v
+        .inf
+        .runs()
+        .iter()
+        .map(|r| r.1.engine.counters().cycles)
+        .sum();
+    // Baseline A's committed rows (`baseline_a.tsv`), summed by hand.
+    let a = |w: &'static str| {
+        baseline::Baseline::row(recant_energy::BASELINE_A_TSV, w)
+            .expect("row")
+            .energy
+    };
+    let sums = [a("fir") + a("qcnn"), a("fir") + a("qcnn_im2col")];
+    assert!(close(sums[0], 14655.195e-9, 1e-12) && close(sums[1], 10540.820e-9, 1e-12));
+    for p in &v.prices {
+        for mode in Mode::ALL {
+            for &eta in p.etas() {
+                let r = vib_row(&v, &p.name, mode, eta);
+                assert_eq!((r.cycles, r.label.clone()), (cycles, p.label()));
+                let mut want = KERNELS.map(|k| (k, (0.0, 0.0)));
+                for (name, run) in v.inf.runs() {
+                    let e = &run.engine;
+                    let sh = recant_engine::ledger::Shape::of(e.array().config());
+                    let (lo, hi) = Ledger::of(e.counters(), &sh, p, eta, mode).total();
+                    let x = want.iter_mut().find(|x| x.0 == name).expect("part");
+                    x.1 = (x.1.0 + lo, x.1.1 + hi);
+                }
+                assert_eq!(r.parts, want.to_vec(), "{} {mode:?} {eta}", p.name);
+                let total = r
+                    .parts
+                    .iter()
+                    .fold((0.0, 0.0), |s, x| (s.0 + x.1.0, s.1 + x.1.1));
+                assert_eq!(r.energy_j, total);
+                assert!(r.energy_j.0 > 0.0 && r.energy_j.0 < r.energy_j.1);
+                assert_eq!(r.baseline.len(), BASELINE_SUMS.len());
+                for ((b, w), e) in r.baseline.iter().zip(BASELINE_SUMS).zip(sums) {
+                    assert_eq!(b.workloads, w);
+                    assert!(close(b.energy_j, e, 1e-12));
+                    assert_eq!(
+                        b.ratio,
+                        (r.energy_j.0 / b.energy_j, r.energy_j.1 / b.energy_j)
+                    );
+                    // A whole inference costs less than either network.
+                    assert!(b.ratio.1 < 1.0, "{} {mode:?} {eta} {w:?}", p.name);
+                }
+                // The im2col network costs Baseline A less: its ratio is higher.
+                assert!(r.baseline[1].ratio.1 > r.baseline[0].ratio.1);
+            }
+        }
+    }
+    for p in &v.prices {
+        for mode in Mode::ALL {
+            let es: Vec<_> = p
+                .etas()
+                .iter()
+                .map(|&e| vib_row(&v, &p.name, mode, e).energy_j)
+                .collect();
+            assert!(es.windows(2).all(|w| w[1].0 < w[0].0 && w[1].1 < w[0].1));
+        }
+        for &eta in p.etas() {
+            let c = vib_row(&v, &p.name, Mode::Clocked, eta);
+            let g = vib_row(&v, &p.name, Mode::Gated, eta);
+            assert!(g.energy_j.1 < c.energy_j.0, "{} {eta}", p.name);
+        }
+    }
+}
+
+#[test]
+fn vib_tank_is_the_real_bank_physics_and_a_burst_beats_ringing_on() {
+    let v = vib();
+    assert_eq!(v.tank.len(), v.prices.len() * Mode::ALL.len());
+    for t in &v.tank {
+        let p = v.prices.iter().find(|p| p.name == t.set).expect("set");
+        let traces: Vec<tank_trace::Trace> = v
+            .inf
+            .runs()
+            .iter()
+            .map(|r| tank_trace::rows(r.1.engine.array().config(), t.mode).expect("trace"))
+            .collect();
+        let data: Vec<f64> = traces
+            .iter()
+            .flat_map(|x| x.rows.iter().map(|r| r.data_f))
+            .collect();
+        let n = data.len() as f64;
+        let peak = traces.iter().map(|x| x.peak_f()).fold(0.0, f64::max);
+        assert_eq!((t.busy_cycles, t.peak_f), (data.len() as u64, peak));
+        assert!(close(t.mean_f, data.iter().sum::<f64>() / n, 1e-12));
+        assert_eq!(t.period_cycles, (p.hz / INFERENCE_HZ) as u64);
+        let pick = *bank::PICKS.iter().find(|b| b.f == p.hz).expect("pick");
+        let stage = traces[0].stage;
+        let plan = Ballast::plan(Some(BALLAST), &data, &stage, pick.vdd);
+        let ballast = plan.loads.iter().map(|l| l.1).sum::<f64>() / n;
+        let load = |c: f64| Load { c, tau: stage.tau };
+        let d = Design::new(pick, (load(t.mean_f), load(ballast)), QModel::Equal);
+        let steady = d.steady();
+        let rails = PHASES as f64;
+        let stored = rails * steady.iter().map(|h| h.stored).sum::<f64>();
+        assert!(close(t.stored_j, stored, 1e-12));
+        assert!(close(t.loss_per_cycle_j, rails * d.loss_per_cycle(), 1e-12));
+        let tau = steady.iter().map(|h| d.tau_cycles(h)).fold(0.0, f64::max);
+        assert!(close(t.tau_cycles, tau, 1e-12));
+        assert!(close(t.startup_cycles, STARTUP_TAUS * tau, 1e-12));
+        assert_eq!(t.ballast_bits, plan.bits);
+        assert_eq!(t.enable_j, plan.enable.iter().fold(0.0, |a, x| a + x));
+        let burst = stored + t.startup_cycles * t.loss_per_cycle_j;
+        assert!(close(t.burst_j, burst + t.enable_j, 1e-12));
+        assert!(close(
+            t.breakeven_idle_cycles,
+            burst / t.loss_per_cycle_j,
+            1e-12
+        ));
+        let idle = (t.period_cycles - t.busy_cycles) as f64;
+        assert!(close(
+            t.continuous_j,
+            idle * t.loss_per_cycle_j + t.enable_j,
+            1e-12
+        ));
+        // An inference a second idles far past the break-even.
+        assert!(idle > 10.0 * t.breakeven_idle_cycles && t.burst_j < t.continuous_j);
+        assert!(t.burst_fits);
+        let mid = vib_row(&v, &t.set, t.mode, t.eta);
+        assert_eq!(t.ledger_j, mid.energy_j);
+        assert_eq!(t.eta, apps_orbital::mid_eta(p));
+        match t.mode {
+            Mode::Clocked => assert_eq!((t.ballast_bits, t.enable_j), (0, 0.0)),
+            Mode::Gated => assert!(t.ballast_bits > 0 && t.enable_j > 0.0),
+        }
+    }
+}
+
+#[test]
+fn vib_tables_are_uncalibrated_and_mark_what_is_not_priced() {
+    let v = vib();
+    let md = apps_vib::markdown(&v.inf, &v.rows, &v.tank);
+    for p in &v.prices {
+        let label = p.label();
+        assert!(label.starts_with("UNCALIBRATED (") && label.ends_with("; gate open)"));
+        assert!(md.contains(&format!("### {} ({label})", p.name)), "{label}");
+    }
+    assert!(v.rows.iter().all(|r| r.label.starts_with("UNCALIBRATED")));
+    assert!(v.tank.iter().all(|t| t.label.starts_with("UNCALIBRATED")));
+    assert!(NOT_PRICED.contains("pooling") && NOT_PRICED.contains("flatten"));
+    assert!(NOT_PRICED.starts_with("the configuration load of each run"));
+    assert!(NOT_PRICED.contains("controller-side im2col (every tile's A matrix"));
+    assert!(NOT_PRICED.contains("Tier-2") && NOT_PRICED.matches("not priced [I]").count() == 4);
+    assert!(md.contains(&format!("Not priced: {NOT_PRICED} (452 weight bytes)")));
+    assert!(md.contains("Q15 FIR + 73 qcnn GEMM tiles"));
+    let mut head = 0;
+    let (mut ledger, mut tank) = (0, 0);
+    for line in md.lines().filter(|l| l.starts_with('|')) {
+        let cells = line.matches('|').count();
+        if line.starts_with("| Mode |") || line.starts_with("| Set |") {
+            head = cells;
+        }
+        assert_eq!(cells, head, "{line}");
+        if line.starts_with("| Clocked |") || line.starts_with("| Gated |") {
+            assert!(line.contains("`fir + qcnn"), "{line}");
+            ledger += 1;
+        }
+        if line.starts_with("| stage2-") {
+            assert!(line.contains("| UNCALIBRATED ("), "{line}");
+            tank += 1;
+        }
+    }
+    assert_eq!(ledger, 2 * v.rows.len());
+    assert_eq!(tank, v.tank.len());
+    assert!(md.contains("LOWER BOUND") && md.contains("UPPER BOUND"));
+    assert!(md.contains("5-τ ring-up [I]"));
+    assert!(md.contains("every tile back to back on one tank, configuration load not priced [I]"));
+    assert!(md.contains("one inference at 1 Hz [I]"));
+    assert_eq!(
+        md,
+        apps_vib::markdown(&v.inf, &v.rows, &v.tank),
+        "deterministic"
+    );
+}
+
+#[test]
+fn vib_inference_energies_baseline_a_ratios_and_tank_are_pinned() {
+    let v = vib();
+    assert_eq!(v.inf.cycles(), 18604);
+    // The set's middle η, nJ (low, high), UNCALIBRATED.
+    let pins = [
+        ("stage2-10MHz", Mode::Clocked, 0.977, (727.399, 980.321)),
+        ("stage2-10MHz", Mode::Gated, 0.977, (171.482, 195.493)),
+        ("stage2-1MHz", Mode::Clocked, 0.9768, (648.229, 806.466)),
+        ("stage2-1MHz", Mode::Gated, 0.9768, (153.571, 169.474)),
+    ];
+    for (set, mode, eta, (lo, hi)) in pins {
+        let r = vib_row(&v, set, mode, eta);
+        let e = (r.energy_j.0 * 1e9, r.energy_j.1 * 1e9);
+        assert!(
+            close(e.0, lo, 2e-5) && close(e.1, hi, 2e-5),
+            "{set} {mode:?} {e:?}"
+        );
+    }
+    let r = vib_row(&v, "stage2-10MHz", Mode::Clocked, 0.977);
+    let conv1 = r.parts[1].1;
+    assert!(close(conv1.0 * 1e9, 507.975, 2e-5) && close(conv1.1 * 1e9, 684.601, 2e-5));
+    assert!(close(r.baseline[0].ratio.1, 0.06689, 1e-4));
+    assert!(close(r.baseline[1].ratio.1, 0.09300, 1e-4));
+    // The worst: 10 MHz Clocked at the lowest η against `fir + qcnn_im2col`.
+    let worst = v
+        .rows
+        .iter()
+        .flat_map(|r| r.baseline.iter().map(|b| b.ratio.1))
+        .fold(0.0, f64::max);
+    assert!(close(worst, 0.20182, 1e-4) && worst < 1.0, "{worst}");
+    let at = |set: &str, mode: Mode| {
+        v.tank
+            .iter()
+            .find(|t| t.set == set && t.mode == mode)
+            .expect("profile")
+    };
+    let ten = at("stage2-10MHz", Mode::Clocked);
+    assert_eq!((ten.busy_cycles, ten.period_cycles), (18604, 10_000_000));
+    assert!(close(ten.stored_j * 1e12, 524.657, 1e-5));
+    assert!(close(ten.continuous_j * 1e9, 14209.459, 1e-5));
+    assert!(close(ten.burst_j * 1e9, 7.756, 1e-3));
+    let one = at("stage2-1MHz", Mode::Gated);
+    assert_eq!(one.ballast_bits, 14);
+    assert!(close(one.stored_j * 1e12, 194.554, 1e-5));
+    assert!(close(one.continuous_j * 1e9, 509.892, 1e-5));
+    assert!(close(one.burst_j * 1e9, 3.961, 1e-3));
+    assert!(close(one.breakeven_idle_cycles, 6355.0, 1e-4));
 }

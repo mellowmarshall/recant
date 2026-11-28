@@ -7,8 +7,9 @@
 //! table-driven `crc32_table` (`baseline_a_crc32_table.tsv`); ChaCha20
 //! against `chacha20`; the Q15 FIR against `fir`; the Q15 FFT against
 //! `fft`. The GEMM tile and the lone quarter round have no row: no
-//! Baseline A workload does their work (`qcnn` is a whole network, not a
-//! tile, and is never compared).
+//! Baseline A workload does their work. `qcnn` and `qcnn_im2col` are a
+//! whole network, not a tile: [`crate::apps_vib`] (App 3) compares them,
+//! each plus `fir`, with a whole inference (the FIR and every qcnn tile).
 
 use recant_energy::measured::Table;
 

@@ -10,12 +10,12 @@
 //! - fc: 1 tile, M 1 · K 32 · N 4, A padded to 4 rows with its zero point.
 //!
 //! Each layer's A is the im2col of the array's own output of the layer
-//! before it, pooled on the controller ([`NOT_PRICED`]). Every tile must
-//! equal `Cnn::trace` (forward) bit for bit, and its full backward run
-//! must give back its initial state (registers, latches, port FIFOs)
-//! with the forward activity; the FIR must equal `recant_workloads::fir`,
-//! leave its registers and latches as configured and run back the same
-//! way. [`Inference::run`] refuses any other result.
+//! before it, pooled and im2col'd on the controller ([`NOT_PRICED`]).
+//! Every tile must equal `Cnn::trace` (forward) bit for bit, and its full
+//! backward run must give back its initial state (registers, latches,
+//! port FIFOs) with the forward activity; the FIR must equal
+//! `recant_workloads::fir`, leave its registers and latches as configured
+//! and run back the same way. [`Inference::run`] refuses any other result.
 //!
 //! **Ledger.** The inference's energy is the sum of the runs' (forward
 //! only) [`Ledger::of`] totals at every stage-2 operating point and both
@@ -61,7 +61,7 @@ pub const INFERENCE_HZ: f64 = 1.0;
 pub const BASELINE_SUMS: [[&str; 2]; 2] = [["fir", "qcnn"], ["fir", "qcnn_im2col"]];
 
 /// The work of an inference outside the array, not priced [I].
-pub const NOT_PRICED: &str = "the configuration load of each run (the FIR and every tile) not priced [I]; controller-side 2×2 max pooling (pool1, pool2) and the flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]";
+pub const NOT_PRICED: &str = "the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every tile's A matrix, the fc tile's padding rows included) not priced [I]; controller-side 2×2 max pooling (pool1, pool2) and the flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]";
 
 /// One GEMM tile of the classifier and its run.
 #[derive(Clone, Debug)]

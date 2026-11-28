@@ -761,7 +761,8 @@ fn vib_tables_are_uncalibrated_and_mark_what_is_not_priced() {
     assert!(v.tank.iter().all(|t| t.label.starts_with("UNCALIBRATED")));
     assert!(NOT_PRICED.contains("pooling") && NOT_PRICED.contains("flatten"));
     assert!(NOT_PRICED.starts_with("the configuration load of each run"));
-    assert!(NOT_PRICED.contains("Tier-2") && NOT_PRICED.matches("not priced [I]").count() == 3);
+    assert!(NOT_PRICED.contains("controller-side im2col (every tile's A matrix"));
+    assert!(NOT_PRICED.contains("Tier-2") && NOT_PRICED.matches("not priced [I]").count() == 4);
     assert!(md.contains(&format!("Not priced: {NOT_PRICED} (452 weight bytes)")));
     assert!(md.contains("Q15 FIR + 73 qcnn GEMM tiles"));
     let mut head = 0;

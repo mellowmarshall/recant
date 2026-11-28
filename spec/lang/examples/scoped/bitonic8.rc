@@ -1,0 +1,65 @@
+// An 8-wide bitonic sorting network (#44 Stdlib v0): 24 compare-exchange
+// stages in 6 layers (Batcher's network for n = 8) sort the signed i32
+// words l0..l7 of `struct Lanes v` in place into ascending order. Sorting
+// alone is not injective, so each stage keeps its decision: `cswap` rotates
+// the history word hist left by one and records in bit 0 whether it swapped
+// (the signed compare is `(b ^ SIGN_BIT) < (a ^ SIGN_BIT)`, as the language
+// has only an unsigned `<`). hist starts at 0, so after the 24 stages it
+// holds the network's whole permutation record, bit 23 for the first stage
+// and bit 0 for the last; the backward run replays it to restore the exact input order and
+// clear hist. Equal words never swap. A descending pair of the bitonic merge
+// is written as `cswap(hi, lo)`, so every stage puts the smaller word first.
+//
+// Store order: v__l0 .. v__l7, hist.
+//
+// run: [5, 3, 7, 1, 8, 2, 6, 4, 0] -> [1, 2, 3, 4, 5, 6, 7, 8, 0x00A6F365]
+// run: [8, 7, 6, 5, 4, 3, 2, 1, 0] -> [1, 2, 3, 4, 5, 6, 7, 8, 0x00ACAFCC]
+// run: [0x80000000, 0x7FFFFFFF, 0, 0xFFFFFFFF, 1, 0x80000001, 0xFFFFFFFE, 0x7FFFFFFE, 0] -> [0x80000000, 0x80000001, 0xFFFFFFFE, 0xFFFFFFFF, 0, 1, 0x7FFFFFFE, 0x7FFFFFFF, 0x00361360]
+// run: [1, 0, 1, 0, 1, 0, 1, 0, 0] -> [0, 0, 0, 0, 1, 1, 1, 1, 0x00A60300]
+// run: [3, 3, 3, 3, 3, 3, 3, 3, 0] -> [3, 3, 3, 3, 3, 3, 3, 3, 0]
+// run: [2, 1, 0, 0, 0, 0, 0, 0, 0] -> stop SFuel with fuel 2
+
+const SIGN_BIT = 0x80000000
+
+struct Lanes { l0, l1, l2, l3, l4, l5, l6, l7 }
+
+struct Lanes v
+hist
+
+procedure cswap(a, b, h)
+  h rotl= 1;
+  h ^= (b ^ SIGN_BIT) < (a ^ SIGN_BIT);
+  if h & 1 then
+    a <=> b
+  else
+    skip
+  fi h & 1
+
+procedure bitonic8(struct Lanes s, h)
+  call cswap(s.l0, s.l1, h);
+  call cswap(s.l3, s.l2, h);
+  call cswap(s.l4, s.l5, h);
+  call cswap(s.l7, s.l6, h);
+  call cswap(s.l0, s.l2, h);
+  call cswap(s.l1, s.l3, h);
+  call cswap(s.l6, s.l4, h);
+  call cswap(s.l7, s.l5, h);
+  call cswap(s.l0, s.l1, h);
+  call cswap(s.l2, s.l3, h);
+  call cswap(s.l5, s.l4, h);
+  call cswap(s.l7, s.l6, h);
+  call cswap(s.l0, s.l4, h);
+  call cswap(s.l1, s.l5, h);
+  call cswap(s.l2, s.l6, h);
+  call cswap(s.l3, s.l7, h);
+  call cswap(s.l0, s.l2, h);
+  call cswap(s.l1, s.l3, h);
+  call cswap(s.l4, s.l6, h);
+  call cswap(s.l5, s.l7, h);
+  call cswap(s.l0, s.l1, h);
+  call cswap(s.l2, s.l3, h);
+  call cswap(s.l4, s.l5, h);
+  call cswap(s.l6, s.l7, h)
+
+procedure main
+  call bitonic8(v, hist)

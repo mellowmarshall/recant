@@ -8,10 +8,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            // 35_000 before #877 added 3 Stdlib v0 scoped examples (37_883 spent × 1.25)
-            (Parse, 47_354),
-            // 12_412 before #884 added Q15 saturation & integrator clamping to pid_struct.rc (13_733 spent × 1.25)
-            (Compile, 17_167),
+            // 47_354 before #908 added Q15 FFT scoped examples (49_210 spent × 1.25)
+            (Parse, 61_513),
+            // 17_167 before #908 added Q15 FFT scoped examples (47_734 spent × 1.25)
+            (Compile, 59_668),
             (Core, 3_500_000),
         ],
     ),

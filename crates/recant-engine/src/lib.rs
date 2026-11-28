@@ -25,6 +25,7 @@
 //! [`ledger`] price it from the measured tables of `recant-energy`.
 
 pub mod alu;
+pub mod apps_grid;
 pub mod apps_orbital;
 pub mod apps_stack3d;
 pub mod array;

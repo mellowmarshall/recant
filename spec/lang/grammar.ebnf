@@ -72,13 +72,32 @@ left brace = "{" ;
 right brace = "}" ;
 dot = "." ;
 
-procedure = "procedure", identifier, [ parameter list ], statements ;
+procedure = "procedure", identifier, [ parameter list ], { contract clause },
+            statements ;
 
 parameter list = left parenthesis, parameter, { comma, parameter }, right parenthesis ;
 
 parameter = array declaration | struct declaration | identifier ;
 
 comma = "," ;
+
+(* requires e, ensures e: the procedure's contract (README.md, Contracts).
+   A requires clause is a condition on the entry state, an ensures clause a
+   condition on the exit state that may read the entry state as old(x). The
+   clauses are erased before lowering: they are proved, never run. A clause
+   is a pure condition; the statement forms below parse only so that the
+   check can name them (R-WF-022 contract-effect): an update, a swap, or
+   "x = e", the assignment an "==" was meant for. Each comes before the
+   expression that shares its first token. *)
+contract clause = requires clause | ensures clause ;
+
+requires clause = "requires", contract condition ;
+
+ensures clause = "ensures", contract condition ;
+
+contract condition = update | swap | contract assignment | expression ;
+
+contract assignment = place, assign, expression ;
 
 (* A body is one or more statements separated by semicolons. *)
 statements = statement, { semicolon, statement } ;
@@ -262,8 +281,19 @@ not = "!" ;
 complement = "~" ;
 
 primary = number
+        | old value
+        | memory read
         | place
         | left parenthesis, expression, right parenthesis ;
+
+(* old(x): the word of x when the procedure was entered; only in an ensures
+   clause (R-WF-023 misplaced-old). *)
+old value = "old", left parenthesis, place, right parenthesis ;
+
+(* m[e]: data-memory word e as a value; only in a contract clause, as a
+   statement moves a memory word with x <=> m[e] or x ^= m[e] (R-WF-024
+   memory-read). *)
+memory read = memory word ;
 
 left parenthesis = "(" ;
 right parenthesis = ")" ;

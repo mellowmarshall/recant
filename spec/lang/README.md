@@ -27,7 +27,7 @@ procedure main         // the program
 A program is a list of top-level declarations (`const` words, `struct` type definitions, `struct` variables, fixed-length `array`s, and scalar variables), then one or more procedures (`program` in the grammar).
 
 - **Variables, structs, constants and arrays.** The bare names before the first `procedure` are the scalar variables of the store, in order; each `struct Type var` expands in place to its fields `var__f1`, `var__f2`, ... in field declaration order, so the i-th store word is core variable `i` (`EVar{i}`, and the `x` of `SUpd{op, x, e}`). Every variable is a 32-bit word. Compile-time word constants `const NAME = VALUE` and `struct Type { f1, f2, ... }` type definitions take no store words. Fixed-length word arrays `array name[N]` (`N >= 1`) may appear alongside scalar and struct declarations; they are a [derived form](#derived-forms) laid out contiguously in core data memory `m[base .. base + N]` in declaration order. A declaration has no initial value: the start store is the input of the run, as in core.bend, where `exec` takes the state.
-- **Procedures.** `procedure name body`, or with scalar, struct, and array parameters `procedure name(p1, struct Type s, array a[N], ...)` (a [derived form](#derived-forms)). The body is one or more statements separated by `;`. It ends where the next `procedure` starts, or at the end of the file.
+- **Procedures.** `procedure name body`, or with scalar, struct, and array parameters `procedure name(p1, struct Type s, array a[N], ...)` (a [derived form](#derived-forms)). Between the header and the body come the procedure's [contract](#contracts) clauses, `requires e` and `ensures e`, if any. The body is one or more statements separated by `;`. It ends where the next `procedure` starts, or at the end of the file.
 - **`main`.** The procedure named `main` is the program: its body is the `Stmt` that runs. Every other procedure is an entry of the core procedure table `Procs`, in declaration order: the i-th procedure that is not `main` is core procedure `i` (`SCall{i}`). `main` is not in the table, so `call main` is an error.
 - **Sequences.** A body `s1; s2; ...; sn` is the core term `SSeq{s1, SSeq{s2, ... sn}}` (nested to the right; one statement is the statement itself). Law L1 does not depend on how a sequence is grouped.
 
@@ -38,7 +38,7 @@ The lexical productions of `grammar.ebnf` read characters; the syntactic product
 - **Layout.** Spaces, tabs, line feeds and carriage returns separate tokens. A comment starts with `//` and runs to the end of the line. There are no block comments.
 - **Longest token.** At each point the lexer takes the longest token that matches: a terminal of the grammar, an identifier or a number. So `rotl=` is one token, `x0<=>x1` is `x0`, `<=>`, `x1`, and `iffy` is an identifier.
 - **Identifiers.** A letter or `_`, then letters, digits and `_` (ASCII only; case matters). A keyword is not an identifier.
-- **Keywords.** `const`, `struct`, `array`, `procedure`, `skip`, `if`, `then`, `else`, `fi`, `call`, `uncall`, `from`, `do`, `loop`, `until`, `m`, `park`, `parkz`, `wake`, `wakez`, `burn`, `local`, `delocal`, `for`, `to`, `rof`. The word parts of `rotl=` and `rotr=` are not keywords: `rotl` alone is an identifier. But by the longest-token rule `rotl==` is `rotl=` then `=`, so `x ^= rotl==1` (with a variable `rotl`) is an error at `rotl=`; write `rotl == 1`. For the same reason `local rotl= 1` is an error at `rotl=`; write `local rotl = 1`, with the space.
+- **Keywords.** `const`, `struct`, `array`, `procedure`, `skip`, `if`, `then`, `else`, `fi`, `call`, `uncall`, `from`, `do`, `loop`, `until`, `m`, `park`, `parkz`, `wake`, `wakez`, `burn`, `local`, `delocal`, `for`, `to`, `rof`, `requires`, `ensures`, `old`. The word parts of `rotl=` and `rotr=` are not keywords: `rotl` alone is an identifier. But by the longest-token rule `rotl==` is `rotl=` then `=`, so `x ^= rotl==1` (with a variable `rotl`) is an error at `rotl=`; write `rotl == 1`. For the same reason `local rotl= 1` is an error at `rotl=`; write `local rotl = 1`, with the space.
 - **Symbols.** `+=`, `-=`, `^=`, `rotl=`, `rotr=`, `<=>`, `==`, `=`, `<`, `<<`, `>>`, `+`, `-`, `*`, `&`, `|`, `^`, `!`, `~`, `(`, `)`, `[`, `]`, `{`, `}`, `.`, `,`, `;`.
 - (The keyword and symbol lists are checked against the terminals of `grammar.ebnf` by `tests/readme.rs`.)
 - **Lines.** A line ends at a line feed, a carriage return and line feed, or a lone carriage return (for the positions in diagnostics).
@@ -98,9 +98,33 @@ There is no `;` before `delocal` or `rof`, as there is none before `fi` or `unti
 
 **Known limit.** A slot belongs to its site, not to a call: a recursive call that reaches a `local` or a `for` whose slot is not zero (its outer activation is in the scope) stops with `SAssert`.
 
+## Contracts
+
+A procedure may state a contract (#33 slice 1, issue #916): any number of `requires e` and `ensures e` clauses between its header and its body. The clauses are proved, never run.
+
+```
+procedure step(x, y)
+  requires y == 0           // a condition on the entry state
+  ensures y == old(x) + 1   // a condition on the exit state; old(x) is x at entry
+  ensures x == old(x)
+  y += x + 1
+```
+
+- **Meaning.** For every entry state whose slots are zero and whose words satisfy every `requires` clause, the run of the procedure (as `main`) ends, stopping for no reason (no failed assertion, no `SFuel`, no park or memory stop), and its exit state satisfies every `ensures` clause. A clause is an expression (core.bend `eval`) and holds when its word is not zero, as an `if` condition does. A procedure with a loop is proved for a stated fuel and iteration budget, as its run lines state theirs.
+- **Words.** A clause reads the procedure's interface only: its scalar parameters, the fields `s.f` of its struct parameters, the declared variables and struct fields, and `const` words. In an `ensures` clause, `old(x)` is the word of `x` at entry, and `x` alone its word at exit. In either clause, `m[e]` is data-memory word `e` of the clause's state; the clause presumes the memory has that word. `old(x)` and `m[e]` are expressions of contracts only.
+- **Erasure.** The reader checks the clauses and then erases them: the tree has no trace of them, so a program's core terms, R-MIR, PISA-T, energy counts (`energy.lock`) and run lines are those of the same program written without them, and the printer writes it without them. `recant_syntax::contracts::parse` gives a program with its contracts.
+- **Proof.** recant-smt's `spec` certificate (`crates/recant-smt/src/spec_cert.rs`) runs core.bend's `exec` on the procedure's core terms in `QF_BV` (`QF_ABV` with a data memory of a stated number of words) and asks Z3 two questions: the premises (the `requires` clauses, the zero slots, the memory reads in range) must be `sat`, or the claim would hold vacuously; the premises with the claim negated must be `unsat`. A procedure without parameters is proved in its program; a parameterized procedure is proved once, on its template (a store word for each scalar parameter and each field of a struct parameter), and L2 disjoint aliasing makes each call site a renaming of it. Slice 1 proves no template with an array parameter, an array statement or a call with arguments.
+
+| Clause | Well-formed when |
+|---|---|
+| `requires e`, `ensures e` | `e` is a condition, not a statement: no update `x op= e`, swap `x <=> y` or `x = e` (`R-WF-022`); every name in `e` is a parameter, a declared variable, struct or `const`, not a local of the body nor undeclared (`R-WF-021`); a struct is read field by field and an array not at all (`R-WF-020`, `R-WF-019`, `R-WF-016`); `old(x)` only in an `ensures` clause and not of a `const` (`R-WF-023`); no `m[e]` in a program that declares an `array` (`R-WF-015`) |
+| a statement | no `old(x)` (`R-WF-023`) and no `m[e]` read as a value (`R-WF-024`) in its expressions |
+
+The examples `examples/scoped/popcount.rc`, `fir.rc`, `chacha_qr_proc.rc` (the RFC 8439 quarter round, stated in full) and `pid_struct.rc` (Q15 output range and integrator clamp) carry contracts that `crates/recant-smt/tests/certs/spec.rs` proves.
+
 ## Expressions
 
-Expressions are core `Exp` and are read-only (R-EXP). There are exactly the core operators; slice 1 adds none. A word is true when it is not zero; `!`, `==` and `<` give 1 or 0.
+Expressions are core `Exp` and are read-only (R-EXP). There are exactly the core operators; slice 1 adds none. `old(x)` and `m[e]` are expressions of [contracts](#contracts) only. A word is true when it is not zero; `!`, `==` and `<` give 1 or 0.
 
 **Precedence**, loosest first: `==` `<` · `|` · `^` · `&` · `<<` `>>` · `+` `-` · `*` · `!` `~`
 
@@ -153,7 +177,7 @@ Every diagnostic is an error with a stable code (`R-SYN-001`), a short name (`sy
   - the depth limit (`engine.rs`, `MAX_DEPTH`);
   - the recovery rules above: which productions are statements and procedures, the statement boundaries and the blocks (`RECOVERY` in `parse.rs`, run by `engine/recover.rs`);
 - the derived forms and their scope rules (`scoped.rs`, called by `read.rs`).
-- **Tests.** Every example parses and passes the check; the printed form of each example parses to the same tree; the lowering of the core.bend examples equals core.bend's own terms (`procs`, `prog`, `lprocs`, `lprog`, `dprocs`, `dprog`, `sprog`); malformed programs (each one mistake in a real example) give the expected code, span, position and message; programs with several mistakes in real examples give exactly the expected set of diagnostics, in both renderings (the JSON is parsed back and compared); truncated and mutated examples never crash, end, and give at most 100 diagnostics; the span of every name, statement, expression and procedure of every example is its source text; the round trip compares trees through their span-free view (`Program::unspanned`); deep and long programs give `too-deep` or succeed, and never crash; edited grammars that the generator must refuse are refused; the keyword, symbol and precedence lists of this README agree with the grammar, and DIAGNOSTICS.md with the code table. The stated results of the examples are checked on the real core semantics by `tests/bend.rs` (ignored by default, because it needs Bend 2; run `cargo test -p recant-syntax --test bend -- --ignored`).
+- **Tests.** Every example parses and passes the check; the printed form of each example parses to the same tree; the lowering of the core.bend examples equals core.bend's own terms (`procs`, `prog`, `lprocs`, `lprog`, `dprocs`, `dprog`, `sprog`); malformed programs (each one mistake in a real example) give the expected code, span, position and message; programs with several mistakes in real examples give exactly the expected set of diagnostics, in both renderings (the JSON is parsed back and compared); truncated and mutated examples never crash, end, and give at most 100 diagnostics; the span of every name, statement, expression and procedure of every example is its source text; the round trip compares trees through their span-free view (`Program::unspanned`); deep and long programs give `too-deep` or succeed, and never crash; edited grammars that the generator must refuse are refused; the keyword, symbol and precedence lists of this README agree with the grammar, and DIAGNOSTICS.md with the code table; each annotated example is the same tree and core terms as its source with the contract clauses cut out, its clauses hold on its stated runs, and every contract code comes from one mistake in a real contract or body (`tests/syntax/contracts.rs`). The stated results of the examples are checked on the real core semantics by `tests/bend.rs` (ignored by default, because it needs Bend 2; run `cargo test -p recant-syntax --test bend -- --ignored`).
 - **Known limits.** A UTF-8 byte order mark is a `bad-character` (the grammar does not allow it). The generator does not find every alternative that hides a later one: it finds the literal and empty cases, not one hidden through repetition (`decimal literal | hex literal` would read `0` from `0x1f`).
 - **Use.**
 

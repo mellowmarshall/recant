@@ -9,6 +9,7 @@ mod arrays;
 mod bend;
 mod cli;
 mod codes;
+mod contracts;
 mod core_terms;
 mod examples;
 mod expressions;

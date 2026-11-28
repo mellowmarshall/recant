@@ -89,6 +89,9 @@ pub enum Claim {
     /// A pebbled module's forward run of `main` equals the original module's
     /// under the entry contract ([`crate::pebble::forward_equiv`]).
     Pebble,
+    /// A procedure meets its `requires`/`ensures` contract
+    /// ([`crate::spec_cert::spec`]).
+    Spec,
 }
 
 /// A certificate's query, before it is proved.

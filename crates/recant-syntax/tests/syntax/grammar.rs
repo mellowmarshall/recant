@@ -29,8 +29,8 @@ fn refuses(from: &str, to: &str, says: &str) {
 #[test]
 fn an_inline_symbol_needs_a_name() {
     refuses(
-        "procedure = \"procedure\", identifier, [ parameter list ], statements ;",
-        "procedure = \"procedure\", identifier, [ parameter list ], \":\", statements ;",
+        "requires clause = \"requires\", contract condition ;",
+        "requires clause = \"requires\", \":\", contract condition ;",
         "the terminal \":\" needs a production of its own",
     );
 }

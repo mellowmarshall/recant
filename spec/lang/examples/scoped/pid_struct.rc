@@ -19,6 +19,12 @@
 // anti-windup clamping, and `const` in expressions, shift amounts, `for`
 // bounds, and `array` sizes.
 //
+// Contract of pid_step (README.md, Contracts; proved by recant-smt's spec
+// certificate on its template): from zero output and log words, the
+// output is a Q15 word (two's complement range [-32768, 32767]), the
+// integrator ends clamped at INTEG_MAX with the excess logged so that
+// nothing is lost, and the prior `prev` is logged as `prev` takes y.
+//
 // Store order: g__kp, g__ki, g__kd, st__integ, st__prev, setpoint;
 //   slots: err, dy, acc, i, y, u, old_p, excess.
 // Memory: meas[0..2], out[0..2], prev_log[0..2], clamp_log[0..2].
@@ -48,6 +54,14 @@ array prev_log[STEPS]
 array clamp_log[STEPS]
 
 procedure pid_step(struct PidGains gains, struct PidState s, sp, y, u_out, old_prev, integ_excess)
+  requires u_out == 0
+  requires old_prev == 0
+  requires integ_excess == 0
+  ensures u_out + HALF < 0x10000
+  ensures !(INTEG_MAX < s.integ)
+  ensures s.integ + integ_excess == old(s.integ) + gains.ki * (sp - y)
+  ensures old_prev == old(s.prev)
+  ensures s.prev == y
   local err = sp - y do
     park gains.ki;
     local dy = y - s.prev do

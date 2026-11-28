@@ -7,10 +7,15 @@
 //
 // run: [0, 0, 0] m [1, 2, 3, 4] -> [30, 0, 0] m [1, 2, 3, 4] with budget 3
 // run: [5, 0, 0] m [10, 0, 0, 1] -> [19, 0, 0] m [10, 0, 0, 1] with budget 3
+//
+// Contract (README.md, Contracts; proved by recant-smt's spec certificate
+// on every four-word memory, with the run lines' fuel and budget): y gains
+// the weighted sum of the taps.
 
 y
 
 procedure main
+  ensures y == old(y) + m[0] + 2 * m[1] + 3 * m[2] + 4 * m[3]
   for i = 0 to 3 do
     local t = 0 do
       t <=> m[i];

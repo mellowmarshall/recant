@@ -70,6 +70,16 @@ pub enum Code {
     /// A struct used as a scalar variable, a non-struct accessed with `.f`, or
     /// a struct argument whose kind or struct type mismatches the parameter.
     StructKind,
+    /// A contract clause names a word that is neither a parameter of its
+    /// procedure nor a declared variable, struct field or `const`.
+    ContractScope,
+    /// A contract clause written as a statement (an update, a swap, or
+    /// `x = e`): a clause is a pure condition.
+    ContractEffect,
+    /// `old(x)` outside an `ensures` clause, or of a `const`.
+    MisplacedOld,
+    /// `m[e]` read as a value in a statement's expression.
+    MemoryRead,
     /// A statement reads or writes a parked variable (R-PARK, design
     /// point 5; R-EXCH, R-MXOR, R-BURN).
     ParkedAccess,
@@ -363,6 +373,38 @@ pub const CODES: &[CodeInfo] = &[
         "struct-kind",
         "a struct used where a scalar variable is expected, a non-struct accessed with `.f`, or a struct argument whose kind or struct type does not match the parameter",
         "R-BND",
+    ),
+    row(
+        Code::ContractScope,
+        Kind::WellFormed,
+        21,
+        "contract-scope",
+        "a `requires` or `ensures` clause names a word that is neither a parameter of its procedure nor a declared variable, struct field or `const` (a local of the body, or no declaration at all): a contract speaks only of the procedure's interface",
+        "R-BND",
+    ),
+    row(
+        Code::ContractEffect,
+        Kind::WellFormed,
+        22,
+        "contract-effect",
+        "a contract clause written as a statement: an update `x op= e`, a swap `x <=> y`, or `x = e`; a clause is a pure condition that is proved and never run (write `x == e` for an equality)",
+        "",
+    ),
+    row(
+        Code::MisplacedOld,
+        Kind::WellFormed,
+        23,
+        "misplaced-old",
+        "`old(x)` outside an `ensures` clause (in a `requires` clause or a statement), or `old` of a `const`: only a postcondition has an entry state to read, and a `const` has no state",
+        "",
+    ),
+    row(
+        Code::MemoryRead,
+        Kind::WellFormed,
+        24,
+        "memory-read",
+        "`m[e]` read as a value in a statement's expression: only a contract clause reads a data-memory word as a value; a statement moves one with `x <=> m[e]` or `x ^= m[e]`",
+        "R-EXCH, R-MXOR",
     ),
     row(
         Code::ParkedAccess,

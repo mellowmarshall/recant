@@ -1,0 +1,221 @@
+//! The `spec` certificate (#33 slice 1, issue #916): a procedure meets its
+//! `requires`/`ensures` contract (spec/lang/README.md, Contracts), on
+//! core.bend's `exec` ([`crate::core_exec`]) of the core terms of its
+//! subject ([`recant_syntax::contracts::Contracted::subject`]: the
+//! procedure as `main`, a parameterized one on its template).
+//!
+//! **Claim.** For every entry state whose slots are zero, whose words
+//! satisfy every `requires` clause, and whose data memory has every word a
+//! clause reads, the run ends (it stops for no reason: no failed
+//! assertion, no `SFuel`, no park or memory stop) and its exit state
+//! satisfies every `ensures` clause. The premises alone must be `sat`, or
+//! the claim would hold vacuously; the premises with the claim negated
+//! must be `unsat` ([`crate::cert::two_checks`]).
+//!
+//! - **Run.** With `fuel: None` the fuel a loop-free subject needs
+//!   ([`Exec::need`]: one, plus one per level of calls) and no iteration
+//!   budget; a subject with a loop is given its fuel and budget (the run
+//!   lines' are the natural choice), and the claim is for those.
+//! - **State.** The entry words are free (`x0`, `x1`, ..., in store
+//!   order), every park flag live. With `memory: Some(n)` the data memory
+//!   has exactly `n` words, each free (`mw0`, ...), and the query is
+//!   `QF_ABV`; with `None` the store has no data memory and the query is
+//!   `QF_BV`.
+//! - **Clauses.** A clause's word is core.bend's `eval`
+//!   ([`crate::core_word::eval`]) on its atoms: a store word of the
+//!   clause's state, an entry word (`old`), or a memory word of the
+//!   clause's state, whose address is in range (a premise). A clause holds
+//!   when its word is not zero (`truth`).
+
+use crate::cert::{Certificate, Claim, two_checks};
+use crate::core_exec::{self, Exec, ExecError, Out};
+use crate::core_terms::{Bin, Exp, read};
+use crate::core_word::{eval, truth};
+use crate::machine::{self, Mem};
+use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
+use recant_syntax::ast::{BinOp, Name, ShiftOp};
+use recant_syntax::contracts::{Side, Subject, Term};
+use std::fmt;
+
+/// Why a `spec` certificate is not made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SpecError {
+    /// The subject does not lower or read, or a clause names a word or
+    /// memory the subject has not.
+    Shape(String),
+    /// The run is not encoded.
+    Exec(ExecError),
+}
+
+impl fmt::Display for SpecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SpecError::Shape(m) => f.write_str(m),
+            SpecError::Exec(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for SpecError {}
+
+/// A state a clause is read on: the store's names, its word terms and its
+/// data memory.
+struct State<'a> {
+    names: &'a [Name],
+    words: &'a [String],
+    mem: Option<&'a Mem>,
+}
+
+impl State<'_> {
+    fn word(&self, x: &str) -> Result<String, SpecError> {
+        let i = self.names.iter().position(|n| n.text == x);
+        let w = i.and_then(|i| self.words.get(i));
+        w.cloned().ok_or_else(|| {
+            SpecError::Shape(format!("a clause reads `{x}`, which the store has not"))
+        })
+    }
+}
+
+/// The `spec` certificate of `sub`, named `name`, run with `fuel` (fuel
+/// and iteration budget; `None` for a loop-free subject's need) on a data
+/// memory of `memory` words (`None`: no data memory).
+pub fn spec(
+    sub: &Subject,
+    name: &str,
+    fuel: Option<(u32, u32)>,
+    memory: Option<u32>,
+) -> Result<Certificate, SpecError> {
+    let shape = |m: String| SpecError::Shape(format!("{name}: {m}"));
+    let terms = recant_syntax::lower::lower(&sub.program).map_err(|d| shape(format!("{d:?}")))?;
+    let core = read(&terms).map_err(|e| shape(e.to_string()))?;
+    let names = &sub.program.vars;
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt spec certificate: {name}\nclaim: for every entry state whose slots are zero, whose words satisfy every requires clause and whose memory has every word a clause reads, core.bend's exec of the procedure ends and its exit state satisfies every ensures clause\nthe first check-sat (the premises) must be sat, the second unsat"
+    ));
+    let x: Vec<String> = (0..core.vars)
+        .map(|i| s.declare(&format!("x{i}"), Sort::Bv(32)))
+        .collect();
+    let store: Vec<String> = (names.iter().zip(&x))
+        .map(|(n, w)| format!("{w} {}", n.text))
+        .collect();
+    s.comment(&format!("store: {}", store.join(", ")));
+    let mut inputs = x.clone();
+    let mem = memory.map(|n| {
+        let mut array = format!(
+            "((as const {}) {})",
+            "(Array (_ BitVec 32) (_ BitVec 32))",
+            lit(32, 0)
+        );
+        for k in 0..n {
+            let w = s.declare(&format!("mw{k}"), Sort::Bv(32));
+            array = app("store", &[&array, &lit(32, u64::from(k)), &w]);
+            inputs.push(w);
+        }
+        Mem {
+            array: s.define("m", Sort::Mem, &array),
+            size: lit(32, u64::from(n)),
+        }
+    });
+    let (k, it) = match fuel {
+        Some(fb) => fb,
+        None => {
+            let need = Exec::new(&core, &mut s).need(&core.main);
+            let why = "the procedure has a loop or a recursive call: give its fuel and budget";
+            (need.ok_or_else(|| shape(why.to_string()))?, 0)
+        }
+    };
+    let start = Out::with(x.clone(), vec![machine::live(); x.len()], mem.clone());
+    let o = core_exec::run(&mut s, &core, (k, it), &core.main, start).map_err(SpecError::Exec)?;
+    let entry = State {
+        names,
+        words: &x,
+        mem: mem.as_ref(),
+    };
+    let exit = State {
+        names,
+        words: &o.store,
+        mem: o.mem.as_ref(),
+    };
+    let mut pre: Vec<String> = sub.zero.iter().map(|&i| eq(&x[i], &lit(32, 0))).collect();
+    let mut post = vec![o.ok.clone()];
+    let mut reads = Vec::new();
+    for c in &sub.clauses {
+        let (at, out) = match c.side {
+            Side::Requires => (&entry, &mut pre),
+            Side::Ensures => (&exit, &mut post),
+        };
+        let mut atoms = Vec::new();
+        let e = exp(&c.term, at, &entry, &mut reads, &mut atoms)?;
+        out.push(truth(&value(&e, &atoms)?));
+    }
+    pre.extend(reads);
+    let mut premises = s.clone();
+    premises.assert_named("requires", &and(&pre));
+    s.assert_named("requires", &and(&pre));
+    s.assert_named("contract_fails", &not(&and(&post)));
+    Ok(Certificate {
+        claim: Claim::Spec,
+        name: name.to_string(),
+        query: two_checks(&premises, &s),
+        inputs,
+        lemmas: Vec::new(),
+        refine: None,
+    })
+}
+
+/// The word of `e` on `atoms` (core.bend `eval`).
+fn value(e: &Exp, atoms: &[String]) -> Result<String, SpecError> {
+    eval(e, atoms).ok_or_else(|| SpecError::Shape(format!("{e:?} reads past its atoms")))
+}
+
+/// `t` as a core expression whose variables are `atoms`: each store,
+/// entry or memory word it reads, read on `at` (`old` on `entry`); each
+/// memory read's address in range into `reads`.
+fn exp(
+    t: &Term,
+    at: &State,
+    entry: &State,
+    reads: &mut Vec<String>,
+    atoms: &mut Vec<String>,
+) -> Result<Exp, SpecError> {
+    let mut sub = |t: &Term, atoms: &mut Vec<String>| exp(t, at, entry, reads, atoms).map(Box::new);
+    let atom = |w: String, atoms: &mut Vec<String>| {
+        atoms.push(w);
+        Exp::Var(atoms.len() - 1)
+    };
+    Ok(match t {
+        Term::Lit(v) => Exp::Lit(*v),
+        Term::Var(x) => atom(at.word(x)?, atoms),
+        Term::Old(x) => atom(entry.word(x)?, atoms),
+        Term::Mem(a) => {
+            let addr = value(&*sub(a, atoms)?, atoms)?;
+            let m = at.mem.ok_or_else(|| {
+                SpecError::Shape("a clause reads `m[e]` in a store with no data memory".to_string())
+            })?;
+            reads.push(app("bvult", &[&addr, &m.size]));
+            atom(app("select", &[&m.array, &addr]), atoms)
+        }
+        Term::Bin(op, a, b) => {
+            let a = sub(a, atoms)?;
+            Exp::Bin(bin(*op), a, sub(b, atoms)?)
+        }
+        Term::Not(a) => Exp::Not(sub(a, atoms)?),
+        Term::Shift(ShiftOp::Left, a, k) => Exp::Shl(sub(a, atoms)?, *k),
+        Term::Shift(ShiftOp::Right, a, k) => Exp::Shr(sub(a, atoms)?, *k),
+    })
+}
+
+/// The core.bend constructor of a binary operator.
+fn bin(op: BinOp) -> Bin {
+    match op {
+        BinOp::Add => Bin::Add,
+        BinOp::Sub => Bin::Sub,
+        BinOp::Xor => Bin::Xor,
+        BinOp::And => Bin::And,
+        BinOp::Or => Bin::Or,
+        BinOp::Eq => Bin::Eq,
+        BinOp::Lt => Bin::Lt,
+        BinOp::Mul => Bin::Mul,
+    }
+}

@@ -216,6 +216,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-viz"
+version = "0.1.0"
+dependencies = [
+ "recant-energy",
+ "recant-engine",
+ "recant-sim",
+]
+
+[[package]]
 name = "recant-workloads"
 version = "0.1.0"
 dependencies = [

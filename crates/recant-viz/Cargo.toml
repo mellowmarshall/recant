@@ -1,0 +1,16 @@
+[package]
+name = "recant-viz"
+description = "Zero-dependency SVG/HTML views of real engine and analytic-model output: 8-phase clock waveforms, per-kernel tank-load traces and the UNCALIBRATED energy ledger against Baseline A (#55)"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recant-energy = { path = "../recant-energy" }
+recant-engine = { path = "../recant-engine" }
+recant-sim = { path = "../recant-sim" }
+
+[lints]
+workspace = true

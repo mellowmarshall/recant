@@ -1,0 +1,114 @@
+//! The self-contained HTML page: the three views' SVGs inline, one style
+//! sheet, no script and no external URL. The markup is also well-formed
+//! XML after its doctype (every element closed, void elements
+//! self-closed), so one parser checks the page and the SVGs.
+
+use recant_energy::{CALIBRATED, UNCALIBRATED};
+
+use crate::markup::Doc;
+use crate::palette::style;
+use crate::report::Report;
+use crate::{clock_view, energy_view, tank_view};
+
+const PAGE_CSS: &str = concat!(
+    "body.viz{margin:0;padding:24px 16px;background:#f9f9f9;color:var(--ink);",
+    "font:14px/1.5 system-ui,-apple-system,\"Segoe UI\",sans-serif}\n",
+    "@media (prefers-color-scheme: dark){body.viz{background:#0b0b0b}}\n",
+    "body.viz main{max-width:920px;margin:0 auto}\n",
+    "body.viz h1{font-size:22px;margin:0 0 4px}\n",
+    "body.viz h2{font-size:17px;margin:32px 0 8px}\n",
+    "body.viz p{color:var(--ink2);margin:4px 0 12px}\n",
+    "body.viz figure{margin:0 0 20px}\n",
+    "body.viz svg{display:block;max-width:100%;height:auto}\n",
+    "body.viz .flag{color:var(--flag);font-weight:700}\n",
+);
+
+fn section(doc: &mut Doc, id: &str, heading: &str, note: &str) {
+    doc.open("section", &[("id", &id)]);
+    doc.nl();
+    doc.text_el("h2", &[], heading);
+    doc.text_el("p", &[], note);
+    doc.nl();
+}
+
+fn figure(doc: &mut Doc, svg: &str) {
+    doc.open("figure", &[]);
+    doc.raw(svg);
+    doc.close();
+    doc.nl();
+}
+
+/// The page of `r`.
+pub fn html(r: &Report) -> String {
+    let mut doc = Doc::new();
+    doc.raw("<!DOCTYPE html>\n");
+    doc.open("html", &[("lang", &"en")]);
+    doc.open("head", &[]);
+    doc.leaf("meta", &[("charset", &"utf-8")]);
+    doc.leaf(
+        "meta",
+        &[
+            ("name", &"viewport"),
+            ("content", &"width=device-width, initial-scale=1"),
+        ],
+    );
+    doc.text_el("title", &[], "Recant engine views");
+    doc.open("style", &[]);
+    doc.raw(&style());
+    doc.raw(PAGE_CSS);
+    doc.close();
+    doc.close();
+    doc.nl();
+    doc.open("body", &[("class", &"viz")]);
+    doc.open("main", &[]);
+    doc.text_el("h1", &[], "Recant engine views");
+    doc.text_el(
+        "p",
+        &[],
+        "Rendered by recant-viz from the analytic model (recant-sim) and the engine model (recant-engine): every plotted point carries its exact source value in data-source.",
+    );
+    doc.nl();
+    section(
+        &mut doc,
+        "clock",
+        "1 · Power clock",
+        "The 8 phases of the S2LAL power clock as the flat-top wave of recant_sim::waveform::flat_top.",
+    );
+    figure(&mut doc, &clock_view::svg(&r.clock));
+    doc.close();
+    section(
+        &mut doc,
+        "tank",
+        "2 · Tank-load trace per kernel (Gated)",
+        &format!(
+            "recant_engine::tank_trace::rows of each report kernel in Gated mode (Clocked is flat); the first {} cycles of each run.",
+            r.options.window
+        ),
+    );
+    for p in r.panels() {
+        figure(&mut doc, &tank_view::svg(&p));
+    }
+    doc.close();
+    let word = match !r.energy.is_empty() && r.energy.iter().all(|c| c.calibrated) {
+        true => CALIBRATED,
+        false => UNCALIBRATED,
+    };
+    section(
+        &mut doc,
+        "energy",
+        &format!("3 · Energy against Baseline A ({word})"),
+        "The engine's characterized 2LAL ledger per run against Baseline A's measured energy, at each stage-2 pick.",
+    );
+    if word == UNCALIBRATED {
+        doc.open("p", &[("class", &"flag"), ("data-calibration", &word)]);
+        doc.text(&format!(
+            "⚠ {word}: these figures come from stage-2 sets that are not calibrated (#23's gate). They are not calibrated energies."
+        ));
+        doc.close();
+        doc.nl();
+    }
+    for c in &r.energy {
+        figure(&mut doc, &energy_view::svg(c));
+    }
+    doc.finish() + "\n"
+}

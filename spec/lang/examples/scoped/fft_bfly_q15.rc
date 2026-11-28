@@ -1,0 +1,76 @@
+// One scaled Q15 radix-2 butterfly (#44 Stdlib v0), bit-exact with the
+// butterfly of `recant_workloads::fft::fft_q15`:
+//   x = sat16(floor((a * 2^15 + b * w + 2^15) / 2^16))
+//   y = sat16(floor((a * 2^15 - b * w + 2^15) / 2^16))
+// per real and imaginary part, with b * w the exact complex product.
+// Every Q15 value is a sign-extended word (`i16 as i32 as u32`), and the
+// twiddle (wr, wi) is an input, so the same code runs every stage.
+//
+// Supported domain: a, b any Q15 values (-32768..=32767 per part) and a
+// twiddle with both parts in -32767..=32767 (every `twiddle_q15` value),
+// so |t| <= 2^31 - 2^16 and the biased sum t + 2^31 + 2^15 is a word.
+//
+// Rounding and saturation in 32 unsigned bits (as `kernels::fft`): with
+// u = t + 2^31 + 2^15 (`bottom` reads 2^16 - u = 2^31 + 2^15 - t mod 2^32),
+// h = ((u >> 15) + a + 2^16) >> 1
+// is the rounded result plus 2^16, always in [2^14, 2^17). `emit` clamps
+// h to [2^15, 2^16 + 2^15 - 1] with two unsigned compares and adds
+// h - 2^16 into the output, so the sign-extended result lands in place.
+//
+// Store order: ar, ai, br, bi, wr, wi, xr, xi, yr, yi;
+//   slots: h, s, r, ur, ui.
+//
+// The run lines are each the last-stage butterfly k of a length-n
+// transform x, so `fft_q15` alone gives them: a and b are the k-th outputs
+// of the length-n/2 transforms of the even and odd inputs, w = W_n^k, and
+// the outputs are X[k] / n and X[k + n/2] / n. They are, in order: n = 2
+// (w = W_2^0 = (32767, 0)); k = 3 of the two length-8 clamp vectors of
+// `tests/engine/fft.rs` (w = W_8^3 = (-23170, -23170)), whose yi saturates
+// to -32768 and whose yr saturates to 32767; and k = 1 of the length-4
+// corner input (32767, -32768), (32767, -32768), (-32768, 32767),
+// (-32768, 32767) (w = W_4^1 = (0, -32767)).
+//
+// run: [1000, 4294966296, 500, 250, 32767, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [1000, 4294966296, 500, 250, 32767, 0, 750, 4294966921, 250, 4294966671, 0, 0, 0, 0, 0]
+// run: [0, 4294934529, 4294950913, 4294934529, 4294944126, 4294944126, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 4294934529, 4294950913, 4294934529, 4294944126, 4294944126, 4294961504, 993, 5793, 4294934528, 0, 0, 0, 0, 0]
+// run: [32767, 4294950913, 16383, 4294934529, 4294944126, 4294944126, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [32767, 4294950913, 16383, 4294934529, 4294944126, 4294944126, 4294966303, 4294964897, 32767, 4294953312, 0, 0, 0, 0, 0]
+// run: [32767, 4294934529, 32767, 4294934529, 0, 4294934529, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [32767, 4294934529, 32767, 4294934529, 0, 4294934529, 0, 4294934529, 32767, 0, 0, 0, 0, 0, 0]
+
+const BK = 0x80008000
+const K16 = 0x10000
+const LO = 0x8000
+const HI = 0x17FFF
+
+ar ai br bi wr wi xr xi yr yi
+
+procedure emit(s, y)
+  local h = s >> 1 do
+    y += h + (h < LO) * (LO - h) + (HI < h) * (HI - h) - K16
+  delocal h = s >> 1
+
+procedure top(a, u, y)
+  local s = u >> 15 do
+    s += a + K16;
+    call emit(s, y);
+    s -= a + K16
+  delocal s = u >> 15
+
+procedure bottom(a, u, y)
+  local r = (K16 - u) >> 15 do
+    r += a + K16;
+    call emit(r, y);
+    r -= a + K16
+  delocal r = (K16 - u) >> 15
+
+procedure main
+  local ur = BK do
+    ur += br * wr - bi * wi;
+    local ui = BK do
+      ui += br * wi + bi * wr;
+      call top(ar, ur, xr);
+      call top(ai, ui, xi);
+      call bottom(ar, ur, yr);
+      call bottom(ai, ui, yi);
+      ui -= br * wi + bi * wr
+    delocal ui = BK;
+    ur -= br * wr - bi * wi
+  delocal ur = BK

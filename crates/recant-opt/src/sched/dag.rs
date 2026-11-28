@@ -3,14 +3,22 @@
 //!
 //! Within a basic block (bounded by `If`/`Loop` control links), every SSA
 //! `Value` maps to its store variable slot (`crate::ancilla::slots`). Edges
-//! preserve RAW, WAR, and WAW on store slots, total ordering among `Instr::Mem`
-//! accesses, and full barriers at `Instr::Flag` and `Instr::Call`. Because
+//! preserve RAW, WAR, and WAW on store slots, total ordering among
+//! `Instr::Mem` accesses and `Instr::Call`s, and full barriers at
+//! `Instr::Flag` and at call sites without an exact callee footprint
+//! ([`crate::sched::calls`], issue #909). An exact call reads its callee's
+//! transitive `touch` slots and writes its transitive `writes` slots. Because
 //! every in-place R-MIR instruction satisfies `writes ⊆ reads` and its inverse
-//! touches the exact same slots, every topological sort of this DAG is
-//! guaranteed to preserve both SSA linearity (`wf::check`) and exact forward
-//! AND backward bijection semantics.
+//! touches the exact same slots, every topological sort of this DAG preserves
+//! exact forward AND backward bijection semantics on every slot word. SSA
+//! linearity (`wf::check`) holds for the sorted body as is when no
+//! instruction crosses an exact call; when one does, the call still consumes
+//! the crossing instruction's slot at the value level, so the sorted body is
+//! well formed only after [`crate::sched::calls::rethread`] renames each use
+//! to the live value of its slot.
 
 use crate::ancilla;
+use crate::sched::calls::Footprints;
 use recant_mir::ir::{BinOp, Block, Expr, Instr, UpdateOp};
 use std::fmt;
 use std::ops::Range;
@@ -32,7 +40,7 @@ pub enum Island {
     Logic,
     /// Register swap (`<=>`).
     Move,
-    /// Procedure call or park/wake/burn flag barrier.
+    /// Procedure call (a control transfer) or park/wake/burn flag barrier.
     Barrier,
 }
 
@@ -156,9 +164,12 @@ pub enum HazardKind {
     Waw,
     /// Total ordering between data-memory accesses (`Instr::Mem`).
     MemOrder,
+    /// Total ordering between an exact-footprint `Instr::Call` and another
+    /// call or data-memory access (either may stop the run).
+    CallOrder,
     /// Park/wake/burn flag barrier (`Instr::Flag`).
     FlagBarrier,
-    /// Procedure call barrier (`Instr::Call`).
+    /// Procedure call barrier (`Instr::Call` without an exact footprint).
     CallBarrier,
 }
 
@@ -198,6 +209,9 @@ pub struct Node {
     pub is_flag: bool,
     /// True for `Instr::Call`.
     pub is_call: bool,
+    /// True for an `Instr::Call` scheduled by its exact callee footprint
+    /// ([`Footprints::site`]); false for barrier calls and non-calls.
+    pub call_exact: bool,
     /// True if backend selection is likely to use a scratch temporary.
     pub uses_temp: bool,
     /// Immediate predecessors in the DAG (sorted, deduplicated).
@@ -209,9 +223,15 @@ pub struct Node {
 }
 
 impl Node {
-    /// True for `Instr::Flag` or `Instr::Call`.
+    /// True for `Instr::Flag` or an `Instr::Call` without an exact footprint.
     pub fn is_barrier(&self) -> bool {
-        self.is_flag || self.is_call
+        self.is_flag || (self.is_call && !self.call_exact)
+    }
+
+    /// True for nodes that may stop the run or touch data memory and so stay
+    /// totally ordered among themselves (`Instr::Mem` and `Instr::Call`).
+    pub fn is_ordered_effect(&self) -> bool {
+        self.is_mem || self.is_call
     }
 }
 
@@ -238,11 +258,13 @@ pub struct Dag {
 }
 
 impl Dag {
-    /// Build the exact dependence DAG for `block`.
+    /// Build the exact dependence DAG for `block`, using `calls` for exact
+    /// callee footprints ([`Footprints::opaque`] keeps every call a barrier).
     ///
     /// **Precondition:** `block` must come from a well-formed module
-    /// (`recant_mir::wf::check`), matching [`ancilla::slots`].
-    pub fn build(block: &Block) -> Dag {
+    /// (`recant_mir::wf::check`), matching [`ancilla::slots`], and `calls`
+    /// must be [`Footprints::of`] that module (or opaque).
+    pub fn build(block: &Block, calls: &Footprints) -> Dag {
         let vars = block.head.values().len();
         let slot = ancilla::slots(block);
         let n = block.body.len();
@@ -252,6 +274,7 @@ impl Dag {
             let mut reads = Vec::new();
             let mut writes = Vec::new();
             let (mut is_mem, mut is_flag, mut is_call) = (false, false, false);
+            let mut call_exact = false;
             match ins {
                 Instr::Update { src, e, .. } => {
                     if let Some(&s) = slot.get(src) {
@@ -293,8 +316,14 @@ impl Dag {
                 }
                 Instr::Call { .. } => {
                     is_call = true;
-                    reads.extend(0..vars);
-                    writes.extend(0..vars);
+                    if let Some(fp) = calls.site(ins, &slot, vars) {
+                        call_exact = true;
+                        reads.extend(&fp.reads);
+                        writes.extend(&fp.writes);
+                    } else {
+                        reads.extend(0..vars);
+                        writes.extend(0..vars);
+                    }
                 }
             }
             reads.sort_unstable();
@@ -309,6 +338,7 @@ impl Dag {
                 is_mem,
                 is_flag,
                 is_call,
+                call_exact,
                 uses_temp: likely_uses_temp(ins),
                 preds: Vec::new(),
                 succs: Vec::new(),
@@ -336,7 +366,7 @@ impl Dag {
         let n = self.nodes.len();
         let mut last_write: Vec<Option<usize>> = vec![None; self.vars];
         let mut reads_since: Vec<Vec<usize>> = vec![Vec::new(); self.vars];
-        let mut last_mem: Option<usize> = None;
+        let mut last_effect: Option<usize> = None;
         let mut last_barrier: Option<usize> = None;
         let mut seg_start: usize = 0;
 
@@ -352,7 +382,7 @@ impl Dag {
                 for rs in &mut reads_since {
                     rs.clear();
                 }
-                last_mem = None;
+                last_effect = None;
                 last_barrier = Some(i);
                 seg_start = i + 1;
                 continue;
@@ -390,12 +420,12 @@ impl Dag {
             for &s in &writes {
                 last_write[s] = Some(i);
             }
-            // Memory ordering: serialize all `Instr::Mem` accesses.
-            if self.nodes[i].is_mem {
-                if let Some(m) = last_mem {
+            // Effect ordering: serialize all `Instr::Mem` accesses and calls.
+            if self.nodes[i].is_ordered_effect() {
+                if let Some(m) = last_effect {
                     self.add_edge(m, i);
                 }
-                last_mem = Some(i);
+                last_effect = Some(i);
             }
         }
 
@@ -420,7 +450,7 @@ impl Dag {
     /// Direct hazard kind between `earlier` and `later` (`earlier < later`), if any.
     pub fn hazard_between(&self, earlier: usize, later: usize) -> Option<HazardKind> {
         let (a, b) = (&self.nodes[earlier], &self.nodes[later]);
-        if a.is_call || b.is_call {
+        if (a.is_call && !a.call_exact) || (b.is_call && !b.call_exact) {
             return Some(HazardKind::CallBarrier);
         }
         if a.is_flag || b.is_flag {
@@ -438,19 +468,27 @@ impl Dag {
         if a.is_mem && b.is_mem {
             return Some(HazardKind::MemOrder);
         }
+        if a.is_ordered_effect() && b.is_ordered_effect() {
+            return Some(HazardKind::CallOrder);
+        }
         None
     }
 
     /// Invariant-9 bidirectional disjointness and structural pairing rule,
     /// matching `recant-core-model/src/bundle.rs`:
-    /// `W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`, neither is a barrier,
-    /// and at most one is a data-memory access.
+    /// `W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`, neither is a barrier
+    /// or a call (a control transfer), and at most one is a data-memory access.
     pub fn can_pair(&self, a: usize, b: usize) -> bool {
         if a == b {
             return false;
         }
         let (na, nb) = (&self.nodes[a], &self.nodes[b]);
-        if na.is_barrier() || nb.is_barrier() || (na.is_mem && nb.is_mem) {
+        if na.is_barrier()
+            || nb.is_barrier()
+            || na.is_call
+            || nb.is_call
+            || (na.is_mem && nb.is_mem)
+        {
             return false;
         }
         !overlaps(&na.writes, &nb.reads)
@@ -484,7 +522,7 @@ impl Dag {
     }
 
     /// Verify that `order` is a valid topological ordering of the DAG (preserving
-    /// every RAW, WAR, WAW, memory, flag, and call edge).
+    /// every RAW, WAR, WAW, memory, call-order, flag, and call-barrier edge).
     pub fn verify_order(&self, order: &[usize]) -> Result<(), HazardError> {
         let n = self.nodes.len();
         if order.len() != n {

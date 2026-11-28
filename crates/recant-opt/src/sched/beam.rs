@@ -1,7 +1,16 @@
 //! Deterministic adiabatic beam/list scheduler over barrier-free segments of
-//! [`crate::sched::dag::Dag`] (issues #879, #27, #36).
+//! [`crate::sched::dag::Dag`] (issues #879, #909, #27, #36).
+//!
+//! **Call sites.** The backend lowers every `call`/`uncall` to
+//! `ADDI r31; SWAPBR r31; ADDI r31`: the two link fix-ups are adder ops on the
+//! reserved link register `r31`, which no block instruction touches, so each
+//! can dual-issue with the adjacent non-barrier, non-call instruction, while
+//! `SWAPBR` writes BR and issues alone. The greedy pairing walk models this
+//! ([`Open::Link`]), so back-to-back calls (whose fix-ups both write `r31`)
+//! score the pairs they lose on the dual-issue core.
 
 use crate::sched::SchedConfig;
+use crate::sched::calls::Footprints;
 use crate::sched::dag::{Dag, Island};
 use recant_mir::ir::Block;
 use std::cmp::Reverse;
@@ -24,6 +33,48 @@ pub struct ScheduleScore {
     pub heavy_collisions: usize,
 }
 
+/// A lane-0 slot waiting for a dual-issue partner in the greedy walk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Open {
+    /// A block instruction (original index).
+    Instr(usize),
+    /// The `ADDI r31` link fix-up after a call returns.
+    Link,
+}
+
+/// Functional sub-island of a call's `ADDI r31` link fix-ups.
+const LINK: Island = Island::Add;
+
+/// Can node `u` share a bundle with a call's `ADDI r31` link fix-up?
+fn links_with(dag: &Dag, u: usize) -> bool {
+    let n = &dag.nodes[u];
+    !n.is_barrier() && !n.is_call
+}
+
+/// Would issuing node `v` complete a bundle with `open`?
+fn joins(dag: &Dag, open: Open, v: usize) -> bool {
+    match open {
+        Open::Instr(u) if dag.nodes[v].is_call => links_with(dag, u),
+        Open::Instr(u) => dag.can_pair(u, v),
+        Open::Link => !dag.nodes[v].is_call && links_with(dag, v),
+    }
+}
+
+/// [`joins`] without a shared backend scratch temporary.
+fn joins_clean(dag: &Dag, open: Open, v: usize) -> bool {
+    match open {
+        Open::Instr(u) if !dag.nodes[v].is_call => dag.clean_pair(u, v),
+        _ => joins(dag, open, v),
+    }
+}
+
+fn open_island(dag: &Dag, open: Open) -> Island {
+    match open {
+        Open::Instr(u) => dag.nodes[u].island,
+        Open::Link => LINK,
+    }
+}
+
 impl ScheduleScore {
     /// Rank key where smaller tuples are strictly better.
     pub(crate) fn rank_key(self) -> (Reverse<usize>, Reverse<usize>, u32, usize, u64) {
@@ -44,32 +95,67 @@ impl ScheduleScore {
     /// Evaluate the greedy left-to-right dual-issue score of `order` on `dag`.
     pub fn of_order(dag: &Dag, order: &[usize]) -> ScheduleScore {
         let mut score = ScheduleScore::default();
-        let mut prev_heavy: Option<Island> = None;
-        let mut i = 0;
-        while i < order.len() {
-            let u = order[i];
-            if i + 1 < order.len() && dag.can_pair(u, order[i + 1]) {
-                let v = order[i + 1];
-                prev_heavy = score.record_pair(dag, u, v, prev_heavy);
-                i += 2;
-            } else {
-                prev_heavy = score.record_single(dag, u, prev_heavy);
-                i += 1;
-            }
+        let (mut open, mut prev_heavy) = (None, None);
+        for &g in order {
+            (open, prev_heavy) = score.step(dag, open, prev_heavy, g);
+        }
+        if let Some(o) = open {
+            score.close(dag, o, prev_heavy);
         }
         score
     }
 
-    fn record_pair(
+    /// Greedily issue node `g` after the pending lane-0 slot `open`,
+    /// returning the new pending slot and last heavy sub-island.
+    fn step(
         &mut self,
         dag: &Dag,
-        u: usize,
-        v: usize,
+        open: Option<Open>,
+        prev_heavy: Option<Island>,
+        g: usize,
+    ) -> (Option<Open>, Option<Island>) {
+        let ig = dag.nodes[g].island;
+        if dag.nodes[g].is_call {
+            // `ADDI r31` before the call, then `SWAPBR r31` alone.
+            let prev = match open {
+                Some(Open::Instr(u)) if links_with(dag, u) => {
+                    self.record_bundle(dag.nodes[u].island, LINK, true, prev_heavy)
+                }
+                Some(o) => {
+                    let p = self.close(dag, o, prev_heavy);
+                    self.record_one(LINK, p)
+                }
+                None => self.record_one(LINK, prev_heavy),
+            };
+            return (Some(Open::Link), self.record_one(ig, prev));
+        }
+        match open {
+            Some(o) if joins(dag, o, g) => {
+                let clean = joins_clean(dag, o, g);
+                (
+                    None,
+                    self.record_bundle(open_island(dag, o), ig, clean, prev_heavy),
+                )
+            }
+            Some(o) => (Some(Open::Instr(g)), self.close(dag, o, prev_heavy)),
+            None => (Some(Open::Instr(g)), prev_heavy),
+        }
+    }
+
+    /// Issue the pending slot `open` alone.
+    fn close(&mut self, dag: &Dag, open: Open, prev_heavy: Option<Island>) -> Option<Island> {
+        self.record_one(open_island(dag, open), prev_heavy)
+    }
+
+    fn record_bundle(
+        &mut self,
+        iu: Island,
+        iv: Island,
+        clean: bool,
         prev_heavy: Option<Island>,
     ) -> Option<Island> {
-        let (iu, iv) = (dag.nodes[u].island, dag.nodes[v].island);
         self.pairs += 1;
-        if dag.clean_pair(u, v) {
+        if clean {
             self.clean_pairs += 1;
         }
         let load = iu.weight() + iv.weight();
@@ -89,8 +175,7 @@ impl ScheduleScore {
         heaviest.is_heavy().then_some(heaviest)
     }
 
-    fn record_single(&mut self, dag: &Dag, u: usize, prev_heavy: Option<Island>) -> Option<Island> {
-        let iu = dag.nodes[u].island;
+    fn record_one(&mut self, iu: Island, prev_heavy: Option<Island>) -> Option<Island> {
         let load = iu.weight();
         if iu.is_heavy() && prev_heavy == Some(iu) {
             self.heavy_collisions += 1;
@@ -108,7 +193,7 @@ struct BeamState {
     order: Vec<usize>,
     done: Vec<bool>,
     in_deg: Vec<usize>,
-    open: Option<usize>,
+    open: Option<Open>,
     prev_heavy: Option<Island>,
     score: ScheduleScore,
 }
@@ -118,8 +203,8 @@ type BeamRank = (Reverse<usize>, Reverse<usize>, u32, usize, u64);
 impl BeamState {
     fn closed_score(&self, dag: &Dag) -> ScheduleScore {
         let mut s = self.score;
-        if let Some(u) = self.open {
-            s.record_single(dag, u, self.prev_heavy);
+        if let Some(o) = self.open {
+            s.close(dag, o, self.prev_heavy);
         }
         s
     }
@@ -136,8 +221,8 @@ impl BeamState {
             .filter(|(_, d)| !**d)
             .map(|(l, _)| dag.nodes[lo + l].island.weight())
             .collect();
-        if let Some(u) = self.open {
-            rem.push(dag.nodes[u].island.weight());
+        if let Some(o) = self.open {
+            rem.push(open_island(dag, o).weight());
         }
         rem.sort_unstable();
         let r = rem.len();
@@ -177,18 +262,7 @@ impl BeamState {
             in_deg[s] -= 1;
         }
         let mut score = self.score;
-        let mut prev_heavy = self.prev_heavy;
-        let open = match self.open {
-            Some(u) if dag.can_pair(u, g) => {
-                prev_heavy = score.record_pair(dag, u, g, prev_heavy);
-                None
-            }
-            Some(u) => {
-                prev_heavy = score.record_single(dag, u, prev_heavy);
-                Some(g)
-            }
-            None => Some(g),
-        };
+        let (open, prev_heavy) = score.step(dag, self.open, self.prev_heavy, g);
         BeamState {
             order,
             done,
@@ -209,15 +283,15 @@ fn pick_candidates(dag: &Dag, lo: usize, st: &BeamState, ready: &[usize]) -> Vec
     let mut ranked = ready.to_vec();
     let mut picked = Vec::with_capacity(BRANCH_LIMIT);
     match st.open {
-        Some(u) => {
-            let iu = dag.nodes[u].island;
+        Some(o) => {
+            let iu = open_island(dag, o);
             ranked.sort_by_key(|&l| {
                 let v = lo + l;
                 let iv = dag.nodes[v].island;
                 let same_heavy = iu == iv && iu.is_heavy();
                 (
-                    !dag.clean_pair(u, v),
-                    !dag.can_pair(u, v),
+                    !joins_clean(dag, o, v),
+                    !joins(dag, o, v),
                     same_heavy,
                     iu.weight() + iv.weight(),
                     Reverse(dag.nodes[v].height),
@@ -301,7 +375,7 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
                 next.push(st.advance(dag, lo, &local_succs, l));
             }
         }
-        let mut best_by_key: HashMap<(Vec<bool>, Option<usize>), usize> =
+        let mut best_by_key: HashMap<(Vec<bool>, Option<Open>), usize> =
             HashMap::with_capacity(next.len());
         let mut dedup: Vec<(BeamRank, BeamState)> = Vec::with_capacity(next.len());
         for cand in next {
@@ -345,12 +419,17 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
     }
 }
 
-/// Schedule one basic block, returning `(order, score_before, score_after)`.
+/// Schedule one basic block with exact callee footprints `calls`, returning
+/// `(order, score_before, score_after)`.
 ///
 /// The returned `order` is guaranteed to satisfy [`Dag::verify_order`] and is
 /// the identity `0..b.body.len()` whenever no strictly better order is found.
-pub fn schedule_block(b: &Block, cfg: &SchedConfig) -> (Vec<usize>, ScheduleScore, ScheduleScore) {
-    let dag = Dag::build(b);
+pub fn schedule_block(
+    b: &Block,
+    calls: &Footprints,
+    cfg: &SchedConfig,
+) -> (Vec<usize>, ScheduleScore, ScheduleScore) {
+    let dag = Dag::build(b, calls);
     let n = b.body.len();
     let orig: Vec<usize> = (0..n).collect();
     let before = ScheduleScore::of_order(&dag, &orig);

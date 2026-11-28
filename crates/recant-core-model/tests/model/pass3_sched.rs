@@ -1,4 +1,4 @@
-//! Pass 3, slice 1 (issues #879, #36, #27): 8-phase barrel-thread tank-load
+//! Pass 3, slices 1 and 2 (issues #879, #909, #36, #27): 8-phase barrel-thread tank-load
 //! analyzer (`recant_core_model::tank`) and launch-stagger search
 //! (`recant_core_model::sched`) combined with Pass 3 R-MIR DAG scheduling
 //! (`recant_opt::sched::schedule`) on `Core::with_dual_issue()`.
@@ -8,14 +8,17 @@
 //! strictly higher on parallel kernels) Invariant-9 dual-issue pairing, and
 //! strictly lower peak and dummy ballast capacitance (`UNCALIBRATED` / `[I]`
 //! via `recant_spice::bank_lock_ballast::Ballast::plan`) on real 5-thread
-//! barrel workloads.
+//! barrel workloads, including the #44 stdlib kernels whose procedures Pass 3
+//! slice 2 schedules across `call` sites by exact callee footprints.
 
 use crate::support::timing;
 
 use recant_backend::Compiled;
 use recant_core_model::lockstep::there_and_back_on;
 use recant_core_model::pipeline::{Core, UnFetch};
-use recant_core_model::sched::{StaggerConfig, compare_pass3, search_stagger};
+use recant_core_model::sched::{
+    Pass3Comparison, StaggerConfig, StaggerRun, compare_pass3, run_staggered, search_stagger,
+};
 use recant_core_model::tank::{self, CALIBRATION};
 use recant_emu::machine::{Dir, Machine};
 use recant_mir::wf;
@@ -31,19 +34,37 @@ const DOT_PRODUCT: &str = include_str!("../../../../spec/lang/examples/dot_produ
 const EXPRESSIONS: &str = include_str!("../../../../spec/lang/examples/expressions.rc");
 const ARX_HASH: &str = include_str!("../../../../spec/lang/examples/scoped/arx_hash.rc");
 
+// #44 Stdlib v0 kernels (Pass 3 slice 2, #909).
+const CRC32_BYTE: &str = include_str!("../../../../spec/lang/examples/scoped/crc32_byte.rc");
+const SIPHASH_ROUND: &str = include_str!("../../../../spec/lang/examples/scoped/siphash_round.rc");
+const PID_STRUCT: &str = include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc");
+const FIR_ARRAY: &str = include_str!("../../../../spec/lang/examples/scoped/fir_array.rc");
+const POPCOUNT: &str = include_str!("../../../../spec/lang/examples/scoped/popcount.rc");
+
+/// Two-lane ARX kernel with four pure `mix` calls and independent whitening
+/// chains after them (Pass 3 slice 2, #909): the end-to-end multi-call case.
+const MULTI_CALL_ARX: &str = include_str!("../../../recant-opt/tests/fixtures/multi_call_arx.rc");
+
 /// Two independent RFC 8439 ChaCha20 quarter rounds in one straight-line block.
 const DUAL_CHACHA_QR: &str = include_str!("../../../recant-opt/tests/fixtures/dual_chacha_qr.rc");
 
 /// Compile `src` both unscheduled (naive) and Pass 3 DAG-scheduled.
 fn compile_pair(src: &str) -> (Compiled, Compiled) {
+    let (a, b, _) = compile_pair_mem(src, 0);
+    (a, b)
+}
+
+/// [`compile_pair`] with `msize` data-memory words, plus the count of blocks
+/// Pass 3 changed.
+fn compile_pair_mem(src: &str, msize: u32) -> (Compiled, Compiled, usize) {
     let parsed = recant_syntax::parse(src).expect("parses");
     let orig = recant_mir::lower::lower(&parsed).expect("lowers");
-    let (sched_mod, _) = schedule(&orig);
+    let (sched_mod, rep) = schedule(&orig);
     let ca = wf::check(&orig).expect("orig wf");
     let cb = wf::check(&sched_mod).expect("sched wf");
-    let comp_a = recant_backend::compile(&ca).expect("orig compiles");
-    let comp_b = recant_backend::compile(&cb).expect("sched compiles");
-    (comp_a, comp_b)
+    let comp_a = recant_backend::compile_mem(&ca, msize).expect("orig compiles");
+    let comp_b = recant_backend::compile_mem(&cb, msize).expect("sched compiles");
+    (comp_a, comp_b, rep.blocks_changed)
 }
 
 /// Build 5 distinct start stores from `base` by perturbing `perturb_indices`
@@ -442,4 +463,227 @@ fn heterogeneous_5_thread_barrel_mix_staggers_cleanly_in_lockstep() {
     let lock = there_and_back_on(core_sched, LIMIT).expect("heterogeneous lockstep");
     assert_eq!(lock.events.passes, lock.emu_classes);
     assert_eq!(lock.events.mem_ticks, 5 * lock.emu_mem);
+}
+
+/// 5 barrel-thread start stores from the returning run vectors of `src`
+/// (variables then data memory), cycled.
+fn stdlib_stores(name: &str, src: &str) -> Vec<Vec<u32>> {
+    let starts: Vec<Vec<u32>> = recant_syntax::runs::runs(src)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .into_iter()
+        .filter(|r| matches!(r.want, recant_syntax::runs::Outcome::Ok(_)))
+        .map(|r| r.start)
+        .collect();
+    assert!(!starts.is_empty(), "{name}: run vectors");
+    (0..5).map(|k| starts[k % starts.len()].clone()).collect()
+}
+
+/// `(name, source, data-memory words, procedure-heavy, blocks Pass 3 changes)`
+/// of every #44 stdlib kernel plus the multi-call fixture.
+const SLICE2_KERNELS: [(&str, &str, u32, bool, usize); 6] = [
+    ("crc32_byte", CRC32_BYTE, 4, true, 0),
+    ("siphash_round", SIPHASH_ROUND, 0, true, 1),
+    ("pid_struct", PID_STRUCT, 8, true, 0),
+    ("fir_array", FIR_ARRAY, 8, false, 0),
+    ("popcount", POPCOUNT, 0, false, 0),
+    ("multi_call_arx", MULTI_CALL_ARX, 0, true, 1),
+];
+
+/// One kernel measured four ways on the 5-thread dual-issue core.
+struct Slice2Run {
+    naive_comp: Compiled,
+    sched_comp: Compiled,
+    stores: Vec<Vec<u32>>,
+    /// Naive and Pass 3 programs, both unstaggered (Pass 3 alone).
+    naive_flat: StaggerRun,
+    sched_flat: StaggerRun,
+    /// Naive programs at their own best launch stagger.
+    naive_best: StaggerRun,
+    /// Pass 3 programs at their best stagger vs naive unstaggered.
+    combined: Pass3Comparison,
+}
+
+fn measure_slice2(name: &str, src: &str, msize: u32, changed: usize) -> Slice2Run {
+    let t = timing();
+    let cfg = StaggerConfig::default();
+    let (naive_comp, sched_comp, blocks_changed) = compile_pair_mem(src, msize);
+    assert_eq!(blocks_changed, changed, "{name}: blocks Pass 3 changes");
+    let stores = stdlib_stores(name, src);
+    let naive_ms = load_all(&naive_comp, &stores);
+    let sched_ms = load_all(&sched_comp, &stores);
+    let zeros = vec![0u64; stores.len()];
+    let flat = |ms: &[Machine]| {
+        run_staggered(t, UnFetch::Carried, ms, &zeros, LIMIT, &cfg)
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let (naive_flat, sched_flat) = (flat(&naive_ms), flat(&sched_ms));
+    let naive_best = search_stagger(t, UnFetch::Carried, &naive_ms, LIMIT, &cfg)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .best;
+    let combined = compare_pass3(t, UnFetch::Carried, &naive_ms, &sched_ms, LIMIT, &cfg)
+        .unwrap_or_else(|e| panic!("{name}: compare_pass3 failed: {e}"));
+    for (what, r) in [
+        ("naive", &naive_flat),
+        ("sched", &sched_flat),
+        ("naive+stagger", &naive_best),
+        ("sched+stagger", &combined.scheduled),
+    ] {
+        assert_tank_valid(&format!("{name} {what}"), &r.tank, r.events.cycles);
+    }
+    Slice2Run {
+        naive_comp,
+        sched_comp,
+        stores,
+        naive_flat,
+        sched_flat,
+        naive_best,
+        combined,
+    }
+}
+
+/// Issue groups: single issues plus dual-issue bundles.
+fn issues(r: &StaggerRun) -> u64 {
+    r.events.retired - r.events.bundles
+}
+
+fn row(r: &StaggerRun) -> String {
+    format!(
+        "bundles {}, issues {}, cycles {}, peak {:.1} fF, ballast {:.1} fF, enable {:.3} pJ",
+        r.events.bundles,
+        issues(r),
+        r.events.cycles,
+        r.tank.peak_f() * 1e15,
+        r.tank.mean_ballast_f() * 1e15,
+        r.tank.enable_j() * 1e12,
+    )
+}
+
+/// The same program and offsets give the same run.
+fn same_run(a: &StaggerRun, b: &StaggerRun) -> bool {
+    a.events.bundles == b.events.bundles
+        && a.events.cycles == b.events.cycles
+        && a.tank.peak_stages() == b.tank.peak_stages()
+        && (a.tank.mean_ballast_f() - b.tank.mean_ballast_f()).abs() <= 1e-24
+}
+
+/// (a) Pass 3 alone, both unstaggered, and (b) both at their own best
+/// launch stagger, on every #44 stdlib kernel and the multi-call fixture
+/// (`UNCALIBRATED` / `[I]`). Only blocks Pass 3 changes can move a number in
+/// either comparison; kernels with 0 changed blocks must measure identically.
+#[test]
+fn pass3_slice2_alone_unstaggered_and_both_best_staggered_on_stdlib_and_multi_call_kernels() {
+    for (name, src, msize, _, changed) in SLICE2_KERNELS {
+        let m = measure_slice2(name, src, msize, changed);
+        println!(
+            "pass3-s2 (a) Pass 3 alone, unstaggered (UNCALIBRATED [I]) {name} [{changed} changed blocks]:\n  \
+             naive: {}\n  pass3: {}",
+            row(&m.naive_flat),
+            row(&m.sched_flat)
+        );
+        println!(
+            "pass3-s2 (b) both at best stagger (UNCALIBRATED [I]) {name}:\n  \
+             naive+stagger {:?}: {}\n  pass3+stagger {:?}: {}",
+            m.naive_best.offsets,
+            row(&m.naive_best),
+            m.combined.scheduled.offsets,
+            row(&m.combined.scheduled)
+        );
+        let (n, p) = (&m.naive_flat, &m.sched_flat);
+        // (a) Pass 3 alone never loses dual issue or raises tank load.
+        assert!(
+            p.events.bundles >= n.events.bundles,
+            "{name}: bundles regressed"
+        );
+        assert!(
+            p.tank.peak_f() <= n.tank.peak_f() + 1e-24
+                && p.tank.mean_ballast_f() <= n.tank.mean_ballast_f() + 1e-24,
+            "{name}: Pass 3 alone raised peak or ballast"
+        );
+        if changed == 0 {
+            assert!(
+                same_run(n, p),
+                "{name}: unchanged program measured differently"
+            );
+            assert!(
+                same_run(&m.naive_best, &m.combined.scheduled),
+                "{name}: unchanged program staggered differently"
+            );
+        }
+        match name {
+            // `sip_round`: equal pairs, lower slot-load variance.
+            "siphash_round" => {
+                assert_eq!(p.events.bundles, n.events.bundles);
+                assert!(
+                    p.tank.mean_ballast_f() < n.tank.mean_ballast_f(),
+                    "{name}: expected strictly lower unstaggered ballast"
+                );
+            }
+            // Updates interleaved with the calls' link fix-ups.
+            "multi_call_arx" => {
+                assert!(p.events.bundles > n.events.bundles, "{name}: more bundles");
+                assert!(issues(p) < issues(n), "{name}: fewer issue groups");
+                assert!(p.events.cycles < n.events.cycles, "{name}: fewer cycles");
+                assert!(
+                    p.tank.mean_ballast_f() < n.tank.mean_ballast_f(),
+                    "{name}: expected strictly lower unstaggered ballast"
+                );
+            }
+            _ => {}
+        }
+        assert_staggered_lockstep_and_end_parity(
+            name,
+            &m.naive_comp,
+            &m.sched_comp,
+            &m.stores,
+            &vec![0; m.stores.len()],
+        );
+        assert_staggered_lockstep_and_end_parity(
+            name,
+            &m.naive_comp,
+            &m.sched_comp,
+            &m.stores,
+            &m.combined.scheduled.offsets,
+        );
+    }
+}
+
+/// (c) Pass 3 plus the launch-stagger search (`compare_pass3`) against naive
+/// unstaggered execution (`UNCALIBRATED` / `[I]`). On kernels where Pass 3
+/// changes no block (`crc32_byte`, `pid_struct`, `fir_array`, `popcount`), the
+/// whole tank-load drop comes from the launch-stagger search, not from
+/// scheduling: (a) and (b) above isolate the schedule's share.
+#[test]
+fn pass3_plus_launch_stagger_search_cuts_tank_load_vs_naive_unstaggered() {
+    for (name, src, msize, heavy, changed) in SLICE2_KERNELS {
+        let m = measure_slice2(name, src, msize, changed);
+        let cmp = &m.combined;
+        let source = if changed == 0 {
+            "launch-stagger search only (0 changed blocks)"
+        } else {
+            "Pass 3 schedule + launch-stagger search"
+        };
+        println!(
+            "pass3-s2 (c) {source} vs naive unstaggered (UNCALIBRATED [I]) {name}:\n  \
+             naive: {}\n  pass3+stagger {:?}: {}",
+            row(&cmp.naive),
+            cmp.scheduled.offsets,
+            row(&cmp.scheduled)
+        );
+        assert!(
+            cmp.scheduled.events.bundles >= cmp.naive.events.bundles,
+            "{name}: dual-issue bundles regressed"
+        );
+        assert!(
+            cmp.peak_reduction_f() >= -1e-24 && cmp.ballast_reduction_f() >= -1e-24,
+            "{name}: peak {:e} or ballast {:e} regressed",
+            cmp.peak_reduction_f(),
+            cmp.ballast_reduction_f()
+        );
+        if heavy {
+            assert!(
+                cmp.peak_reduction_f() > 0.0 || cmp.ballast_reduction_f() > 0.0,
+                "{name}: expected strictly lower peak tank load or dummy ballast"
+            );
+        }
+    }
 }

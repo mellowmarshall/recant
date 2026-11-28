@@ -1,0 +1,30 @@
+// Two-lane ARX mixing through four calls of one pure in-place procedure
+// (`mix`, specialized per argument binding) with independent whitening
+// chains on `w` and `k` written after the calls (Pass 3 slice 2, #909).
+// Each chain is serial on its own word and touches no slot the calls do,
+// so only an exact-footprint scheduler can interleave it with the calls'
+// `ADDI r31` link fix-ups for dual issue. The chains are XOR/rotate
+// (light sub-islands), so the denser bundles do not raise the tank peak.
+//
+// run: [0x3020100, 0x7060504, 0xb0a0908, 0xf0e0d0c, 0x13579bdf, 0x2468ace0] -> [0x24201c18, 0xe6a25e19, 0x6722de9b, 0x9d94aca6, 0x7ae36bf2, 0x936fe419]
+// run: [0x1, 0x2, 0x3, 0x4, 0x5, 0x6] -> [0xa, 0xca, 0xea, 0x102a, 0x600, 0xc0d800]
+// run: [0xffffffff, 0x80000001, 0xdeadbeef, 0xbadf00d, 0x0, 0x5555aaaa] -> [0x6a5baefc, 0x1fe5af8d, 0x212e7161, 0xe350443e, 0xa1ffe1ff, 0xce953969]
+
+a0 a1 b0 b1 w k
+
+procedure mix(x, y)
+  x += y;
+  y rotl= 5;
+  y ^= x
+
+procedure main
+  call mix(a0, a1);
+  call mix(b0, b1);
+  w ^= k;
+  w rotl= 9;
+  w ^= k >> 3;
+  call mix(a0, b0);
+  call mix(a1, b1);
+  k ^= w;
+  k rotl= 13;
+  k ^= w << 2

@@ -1,16 +1,26 @@
-//! Pass 3, slice 1 (issues #879, #27, #36): opt-in intra-block reversible
-//! R-MIR DAG scheduler.
+//! Pass 3, slices 1 and 2 (issues #879, #909, #27, #36): opt-in intra-block
+//! reversible R-MIR DAG scheduler.
 //!
 //! Reorders instructions within barrier-free segments of each basic block
-//! (`Instr::Update`, `Instr::Swap`, `Instr::Mem`, stopping at `Instr::Flag`,
-//! `Instr::Call`, and `If`/`Loop` block boundaries) using a deterministic beam
-//! scheduler ([`beam`]) over the exact data-dependence DAG ([`dag::Dag`]).
+//! (`Instr::Update`, `Instr::Swap`, `Instr::Mem`, and exact-footprint
+//! `Instr::Call`s, stopping at `Instr::Flag`, barrier calls, and `If`/`Loop`
+//! block boundaries) using a deterministic beam scheduler ([`beam`]) over the
+//! exact data-dependence DAG ([`dag::Dag`]). Slice 2 replaces the blanket call
+//! barrier with exact callee register hazards from
+//! [`crate::call_ancilla::summarize`] ([`calls`]), keeping a full barrier for
+//! unknown, recursive, impure (`Mem`/`Flag`), or non-in-place call sites.
 //!
 //! **Exact bijection preservation.** Every topological ordering of
-//! [`dag::Dag`] preserves RAW, WAR, and WAW on all store slots, memory access
-//! order, flag barriers, and call order, so every scheduled block is an exact
-//! forward AND backward bijection on all 32-bit stores and data memories, with
-//! zero SSA value renaming.
+//! [`dag::Dag`] preserves RAW, WAR, and WAW on all store slots (including
+//! every slot a callee reads or writes), the total order of memory accesses
+//! and calls, and flag and call barriers, so every scheduled block is an
+//! exact forward AND backward bijection on all 32-bit stores and data
+//! memories. The order is applied with [`calls::rethread`]: an order that
+//! moves nothing across a call needs no SSA renaming (it is the identity
+//! there), and an update that crosses an exact call consumes and reads the
+//! live value of its slot at its new position (a call consumes one value per
+//! slot, even for slots its callee never touches, whose words it leaves
+//! unchanged), so the rethreaded block stays well formed (`wf::check`).
 //!
 //! **Adiabatic objective.** Schedules maximize greedy adjacent Invariant-9
 //! dual-issue pairs (`W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`,
@@ -22,15 +32,18 @@
 //!
 //! **Guards and opt-in status.** Every transformed module is guarded by
 //! `dag::Dag::verify_order`, `recant_mir::wf::check`, `recant_mir::park::check`,
-//! and forward + backward sampled interpreter agreement (`crate::sample`).
+//! and forward + backward sampled interpreter agreement (`crate::sample`;
+//! segments that contain calls run with the module's procedure table).
 //! This pass is opt-in and does NOT alter `crate::pipeline::optimize`.
 
 pub mod beam;
+pub mod calls;
 pub mod dag;
 
 use crate::ancilla;
 use crate::sample;
 pub use beam::{ScheduleScore, schedule_block};
+use calls::Footprints;
 use dag::Dag;
 use recant_mir::interp::run;
 use recant_mir::ir::{Block, Dir, Instr, Link, Module, Proc, Value};
@@ -103,11 +116,29 @@ pub struct SchedReport {
     pub blocks: Vec<BlockReport>,
 }
 
+/// Fuel for sampled runs of segments that contain calls (each call level
+/// costs one unit; callee loops get the remaining fuel as their budget).
+const CALL_FUEL: u32 = 64;
+
 /// Build a standalone single-block module for sampled segment verification.
-fn segment_module(inputs: &[Value], body: &[Instr], outputs: &[Value]) -> Module {
+/// A segment with calls takes the whole store and the procedure table of
+/// `ctx`; any other segment takes only its touched slots and no procedures.
+fn segment_module(
+    ctx: Option<&Module>,
+    inputs: &[Value],
+    body: &[Instr],
+    outputs: &[Value],
+) -> Module {
+    let (vars, procs) = match ctx {
+        Some(m) => (m.vars.clone(), m.procs.clone()),
+        None => (
+            (0..inputs.len()).map(|i| format!("s{i}")).collect(),
+            Vec::new(),
+        ),
+    };
     Module {
-        vars: (0..inputs.len()).map(|i| format!("s{i}")).collect(),
-        procs: Vec::new(),
+        vars,
+        procs,
         main: Proc {
             name: "sched_seg".to_string(),
             blocks: vec![Arc::new(Block {
@@ -189,26 +220,51 @@ fn advance_live(cur: &mut [Value], slot: &HashMap<Value, usize>, ins: &Instr) {
     }
 }
 
-/// Guard a reordered block by verifying every changed barrier-free segment
-/// against the original with `crate::sample::agrees` (when small and
-/// memory-free) plus forward and backward interpreter runs.
-fn verify_block_sampled(orig: &Block, new_body: &[Instr], order: &[usize]) -> bool {
-    let dag = Dag::build(orig);
-    let slot = ancilla::slots(orig);
-    let mut cur = orig.head.values().to_vec();
+/// Zero most slots of every other random call-segment sample so callee entry
+/// assertions (zero-bracketed locals, loop indices) also pass on real paths.
+fn zero_mask(stores: &mut [Vec<u32>], n_vars: usize) {
+    for (k, st) in stores.iter_mut().enumerate().skip(2) {
+        if k % 2 == 0 {
+            for (v, w) in st.iter_mut().take(n_vars).enumerate() {
+                if (k + v) % 3 != 0 {
+                    *w = 0;
+                }
+            }
+        }
+    }
+}
+
+/// Guard a reordered and rethreaded block `new` ([`calls::rethread`]) of
+/// module `m` by verifying every changed barrier-free segment against the
+/// original with `crate::sample::agrees` (when small, memory-free, call-free,
+/// and identically named) plus forward and backward interpreter runs.
+fn verify_block_sampled(
+    m: &Module,
+    calls: &Footprints,
+    orig: &Block,
+    new: &Block,
+    order: &[usize],
+) -> bool {
+    let dag = Dag::build(orig, calls);
+    let (slot_a, slot_b) = (ancilla::slots(orig), ancilla::slots(new));
+    let mut cur_a = orig.head.values().to_vec();
+    let mut cur_b = new.head.values().to_vec();
     let mut pos = 0usize;
+    let step = |cur_a: &mut Vec<Value>, cur_b: &mut Vec<Value>, k: usize| {
+        advance_live(cur_a, &slot_a, &orig.body[k]);
+        advance_live(cur_b, &slot_b, &new.body[k]);
+    };
 
     for seg in dag.segments() {
         while pos < seg.start {
-            advance_live(&mut cur, &slot, &orig.body[pos]);
+            step(&mut cur_a, &mut cur_b, pos);
             pos += 1;
         }
-        let seg_in = cur.clone();
+        let (in_a, in_b) = (cur_a.clone(), cur_b.clone());
         while pos < seg.end {
-            advance_live(&mut cur, &slot, &orig.body[pos]);
+            step(&mut cur_a, &mut cur_b, pos);
             pos += 1;
         }
-        let seg_out = cur.clone();
 
         let changed = (seg.start..seg.end).any(|i| order[i] != i);
         if !changed {
@@ -216,34 +272,43 @@ fn verify_block_sampled(orig: &Block, new_body: &[Instr], order: &[usize]) -> bo
         }
 
         let old_seg = &orig.body[seg.start..seg.end];
-        let new_seg = &new_body[seg.start..seg.end];
-        let mut touched: Vec<usize> = (seg.start..seg.end)
-            .flat_map(|i| {
-                dag.nodes[i]
-                    .reads
-                    .iter()
-                    .chain(&dag.nodes[i].writes)
-                    .copied()
-            })
-            .collect();
+        let new_seg = &new.body[seg.start..seg.end];
+        let has_call = old_seg.iter().any(|i| matches!(i, Instr::Call { .. }));
+        let mut touched: Vec<usize> = if has_call {
+            (0..dag.vars).collect()
+        } else {
+            (seg.start..seg.end)
+                .flat_map(|i| {
+                    dag.nodes[i]
+                        .reads
+                        .iter()
+                        .chain(&dag.nodes[i].writes)
+                        .copied()
+                })
+                .collect()
+        };
         touched.sort_unstable();
         touched.dedup();
         if touched.is_empty() {
             continue;
         }
-        let inputs: Vec<Value> = touched.iter().map(|&s| seg_in[s]).collect();
-        let outputs: Vec<Value> = touched.iter().map(|&s| seg_out[s]).collect();
+        let pick = |cur: &[Value]| -> Vec<Value> { touched.iter().map(|&s| cur[s]).collect() };
+        let (inputs_a, outputs_a) = (pick(&in_a), pick(&cur_a));
+        let (inputs_b, outputs_b) = (pick(&in_b), pick(&cur_b));
         let has_mem = old_seg.iter().any(|i| matches!(i, Instr::Mem { .. }));
 
-        let ma = segment_module(&inputs, old_seg, &outputs);
-        let mb = segment_module(&inputs, new_seg, &outputs);
+        let ctx = has_call.then_some(m);
+        let ma = segment_module(ctx, &inputs_a, old_seg, &outputs_a);
+        let mb = segment_module(ctx, &inputs_b, new_seg, &outputs_b);
         let (Ok(ca), Ok(cb)) = (wf::check(&ma), wf::check(&mb)) else {
             return false;
         };
 
         if !has_mem
+            && !has_call
+            && inputs_a == inputs_b
             && touched.len() <= 12
-            && !sample::agrees(&inputs, &outputs, old_seg, new_seg, &outputs)
+            && !sample::agrees(&inputs_a, &outputs_a, old_seg, new_seg, &outputs_b)
         {
             return false;
         }
@@ -254,7 +319,7 @@ fn verify_block_sampled(orig: &Block, new_body: &[Instr], order: &[usize]) -> bo
             for ins in old_seg {
                 if let Instr::Mem { addr, .. } = ins {
                     addr.each_value(&mut |v| {
-                        if let Some(&s) = slot.get(&v)
+                        if let Some(&s) = slot_a.get(&v)
                             && let Ok(pos) = touched.binary_search(&s)
                         {
                             addr_vars[pos] = true;
@@ -263,20 +328,26 @@ fn verify_block_sampled(orig: &Block, new_body: &[Instr], order: &[usize]) -> bo
                 }
             }
         }
-        let stores = sampled_stores(touched.len(), mem_words, &addr_vars, 24);
+        let mut stores = sampled_stores(touched.len(), mem_words, &addr_vars, 24);
+        let fuel = if has_call {
+            zero_mask(&mut stores, touched.len());
+            CALL_FUEL
+        } else {
+            1
+        };
         for st in &stores {
-            let fa = run(&ca, Dir::Forward, 1, 0, st);
-            let fb = run(&cb, Dir::Forward, 1, 0, st);
+            let fa = run(&ca, Dir::Forward, fuel, 0, st);
+            let fb = run(&cb, Dir::Forward, fuel, 0, st);
             if fa != fb {
                 return false;
             }
-            let ba = run(&ca, Dir::Backward, 1, 0, st);
-            let bb = run(&cb, Dir::Backward, 1, 0, st);
+            let ba = run(&ca, Dir::Backward, fuel, 0, st);
+            let bb = run(&cb, Dir::Backward, fuel, 0, st);
             if ba != bb {
                 return false;
             }
             if let Ok(end) = &fa
-                && run(&cb, Dir::Backward, 1, 0, end) != Ok(st.clone())
+                && run(&cb, Dir::Backward, fuel, 0, end) != Ok(st.clone())
             {
                 return false;
             }
@@ -285,11 +356,11 @@ fn verify_block_sampled(orig: &Block, new_body: &[Instr], order: &[usize]) -> bo
     true
 }
 
-fn unchanged_report(m: &Module) -> SchedReport {
+fn unchanged_report(m: &Module, calls: &Footprints) -> SchedReport {
     let mut rep = SchedReport::default();
     for p in m.procs.iter().chain([&m.main]) {
         for (bi, b) in p.blocks.iter().enumerate() {
-            let dag = Dag::build(b);
+            let dag = Dag::build(b, calls);
             let orig: Vec<usize> = (0..b.body.len()).collect();
             let s = ScheduleScore::of_order(&dag, &orig);
             rep.blocks_visited += 1;
@@ -320,21 +391,28 @@ fn unchanged_report(m: &Module) -> SchedReport {
 /// unchanged if `wf::check` or `park::check` fails.
 ///
 /// **Imprecise-trap note.** Independent register updates may move across a
-/// memory instruction within a barrier-free segment: R-MIR outcomes remain
-/// identical (`Err(Stop::Mem)` carries no state), though intermediate emulator
-/// register values at the exact trapping PC can differ on an out-of-bounds
-/// memory fault.
+/// memory instruction or an exact-footprint call within a barrier-free
+/// segment: R-MIR outcomes remain identical (a stop carries no state, and
+/// memory accesses and calls keep their relative order, so the first stop is
+/// the same), though intermediate emulator register values at the exact
+/// trapping PC can differ on an out-of-bounds memory fault or a stop inside
+/// a callee.
 pub fn schedule(m: &Module) -> (Module, SchedReport) {
     schedule_with(m, &SchedConfig::default())
 }
 
 /// Pass 3 intra-block reversible DAG scheduler with explicit [`SchedConfig`].
+///
+/// Call sites are scheduled by exact callee footprints
+/// ([`Footprints::of`]); a module that fails `wf::check` is reported with
+/// every call kept as a barrier ([`Footprints::opaque`]).
 pub fn schedule_with(m: &Module, cfg: &SchedConfig) -> (Module, SchedReport) {
     let Ok(checked) = wf::check(m) else {
-        return (m.clone(), unchanged_report(m));
+        return (m.clone(), unchanged_report(m, &Footprints::opaque()));
     };
+    let calls = Footprints::of(m);
     if park::check(&checked).is_err() {
-        return (m.clone(), unchanged_report(m));
+        return (m.clone(), unchanged_report(m, &calls));
     }
 
     let mut out = m.clone();
@@ -342,13 +420,13 @@ pub fn schedule_with(m: &Module, cfg: &SchedConfig) -> (Module, SchedReport) {
 
     for p in out.procs.iter_mut().chain([&mut out.main]) {
         for (bi, b) in p.blocks.iter_mut().enumerate() {
-            let (order, before, after) = schedule_block(b, cfg);
+            let (order, before, after) = schedule_block(b, &calls, cfg);
             let mut changed = order.iter().enumerate().any(|(i, &o)| i != o);
             let mut kept_score = before;
             if changed {
-                let new_body: Vec<Instr> = order.iter().map(|&i| b.body[i].clone()).collect();
-                if verify_block_sampled(b, &new_body, &order) {
-                    Arc::make_mut(b).body = new_body;
+                let new_block = calls::rethread(b, &order);
+                if verify_block_sampled(m, &calls, b, &new_block, &order) {
+                    *Arc::make_mut(b) = new_block;
                     kept_score = after;
                 } else {
                     changed = false;
@@ -383,7 +461,7 @@ pub fn schedule_with(m: &Module, cfg: &SchedConfig) -> (Module, SchedReport) {
 
     let ok = wf::check(&out).is_ok_and(|c| park::check(&c).is_ok());
     if !ok {
-        return (m.clone(), unchanged_report(m));
+        return (m.clone(), unchanged_report(m, &calls));
     }
     (out, rep)
 }

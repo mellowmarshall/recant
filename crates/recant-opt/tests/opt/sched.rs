@@ -7,9 +7,10 @@
 use crate::pebble_fixtures::{DOT_PRODUCT, lowered, step, two};
 use recant_backend::exec::Outcome;
 use recant_mir::interp::{State, run, run_state};
-use recant_mir::ir::{Dir, Module};
+use recant_mir::ir::{Dir, Instr, Module};
 use recant_mir::{park, wf};
 use recant_opt::pipeline;
+use recant_opt::sched::calls::{Footprints, rethread};
 use recant_opt::sched::dag::{Dag, HazardKind, Island};
 use recant_opt::sched::{SchedConfig, ScheduleScore, schedule, schedule_block, schedule_with};
 use recant_workloads::crc32::POLY;
@@ -23,6 +24,28 @@ const ARX_HASH: &str = include_str!("../../../../spec/lang/examples/scoped/arx_h
 const ARRAY_MIX: &str = include_str!("../../../../spec/lang/examples/scoped/array_mix_proc.rc");
 const PARK_WAKE: &str = include_str!("../../../../spec/lang/examples/memory/park_wake.rc");
 const PARK_STOPS: &str = include_str!("../../../../spec/lang/examples/memory/park_stops.rc");
+const CALL_MEMORY: &str = include_str!("../../../../spec/lang/examples/memory/call_memory.rc");
+const FIBONACCI: &str = include_str!("../../../../spec/lang/examples/fibonacci.rc");
+
+// #44 Stdlib v0 kernels (Pass 3 slice 2, #909).
+const CRC32_BYTE: &str = include_str!("../../../../spec/lang/examples/scoped/crc32_byte.rc");
+const SIPHASH_ROUND: &str = include_str!("../../../../spec/lang/examples/scoped/siphash_round.rc");
+const PID_STRUCT: &str = include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc");
+const FIR_ARRAY: &str = include_str!("../../../../spec/lang/examples/scoped/fir_array.rc");
+const POPCOUNT: &str = include_str!("../../../../spec/lang/examples/scoped/popcount.rc");
+
+/// Two-lane ARX kernel: four pure `mix` calls with independent XOR/rotate
+/// whitening chains after them (Pass 3 slice 2, #909, end-to-end case).
+const MULTI_CALL_ARX: &str = include_str!("../fixtures/multi_call_arx.rc");
+
+/// `(name, source, data-memory words, fuel)` of every #44 stdlib kernel.
+const STDLIB: [(&str, &str, u32, u32); 5] = [
+    ("crc32_byte", CRC32_BYTE, 4, 16),
+    ("siphash_round", SIPHASH_ROUND, 0, 8),
+    ("pid_struct", PID_STRUCT, 8, 8),
+    ("fir_array", FIR_ARRAY, 8, 8),
+    ("popcount", POPCOUNT, 0, 32),
+];
 
 const EMU_LIMIT: u64 = 200_000;
 
@@ -262,7 +285,7 @@ fn dag_rejects_raw_war_waw_memory_flag_and_call_hazard_violations() {
     // RAW violation on `chacha_quarter_round.rc`: swapping `d ^= a` (1) before `a += b` (0).
     let chacha = lowered(CHACHA_QR);
     let c_blk = &chacha.main.blocks[0];
-    let c_dag = Dag::build(c_blk);
+    let c_dag = Dag::build(c_blk, &Footprints::opaque());
     assert_eq!(c_dag.hazard_between(0, 1), Some(HazardKind::Raw));
     assert!(!c_dag.can_pair(0, 1));
     let mut bad_raw: Vec<usize> = (0..c_blk.body.len()).collect();
@@ -272,7 +295,7 @@ fn dag_rejects_raw_war_waw_memory_flag_and_call_hazard_violations() {
 
     // WAR violation: `b ^= a` (0) reads `a`, `a += 1` (1) writes `a`.
     let war_mod = lowered("a b\nprocedure main\n  b ^= a;\n  a += 1");
-    let w_dag = Dag::build(&war_mod.main.blocks[0]);
+    let w_dag = Dag::build(&war_mod.main.blocks[0], &Footprints::opaque());
     assert_eq!(w_dag.hazard_between(0, 1), Some(HazardKind::War));
     assert!(!w_dag.can_pair(0, 1));
     let err_war = w_dag.verify_order(&[1, 0]).expect_err("WAR must fail");
@@ -280,7 +303,7 @@ fn dag_rejects_raw_war_waw_memory_flag_and_call_hazard_violations() {
 
     // WAW violation on `dot_product.rc` `dot`: swapping two writes to `x6`.
     let dot = lowered(DOT_PRODUCT);
-    let d_dag = Dag::build(&dot.procs[0].blocks[0]);
+    let d_dag = Dag::build(&dot.procs[0].blocks[0], &Footprints::opaque());
     assert_eq!(d_dag.hazard_between(0, 1), Some(HazardKind::Waw));
     assert!(!d_dag.can_pair(0, 1));
     assert_eq!(d_dag.nodes[0].island, Island::Mul);
@@ -289,7 +312,7 @@ fn dag_rejects_raw_war_waw_memory_flag_and_call_hazard_violations() {
 
     // Memory ordering violation: two `Instr::Mem` accesses on disjoint regs.
     let mem_mod = lowered("a b i j\nprocedure main\n  a <=> m[i];\n  b ^= m[j]");
-    let m_dag = Dag::build(&mem_mod.main.blocks[0]);
+    let m_dag = Dag::build(&mem_mod.main.blocks[0], &Footprints::opaque());
     assert_eq!(m_dag.hazard_between(0, 1), Some(HazardKind::MemOrder));
     assert!(!m_dag.can_pair(0, 1), "two Mem ops cannot dual-issue");
     let err_mem = m_dag
@@ -299,13 +322,13 @@ fn dag_rejects_raw_war_waw_memory_flag_and_call_hazard_violations() {
 
     // Disjoint Update + Mem CAN pair (one Mem port + one ALU lane).
     let mem_alu = lowered("a b i\nprocedure main\n  a <=> m[i];\n  b += 1");
-    let ma_dag = Dag::build(&mem_alu.main.blocks[0]);
+    let ma_dag = Dag::build(&mem_alu.main.blocks[0], &Footprints::opaque());
     assert!(ma_dag.hazard_between(0, 1).is_none());
     assert!(ma_dag.can_pair(0, 1));
 
     // Flag barrier violation on `memory/park_wake.rc`.
     let park_mod = lowered(PARK_WAKE);
-    let p_dag = Dag::build(&park_mod.main.blocks[0]);
+    let p_dag = Dag::build(&park_mod.main.blocks[0], &Footprints::opaque());
     assert_eq!(p_dag.hazard_between(1, 2), Some(HazardKind::FlagBarrier));
     let mut bad_flag: Vec<usize> = (0..park_mod.main.blocks[0].body.len()).collect();
     bad_flag.swap(1, 2);
@@ -314,13 +337,24 @@ fn dag_rejects_raw_war_waw_memory_flag_and_call_hazard_violations() {
         .expect_err("Flag barrier must fail");
     assert_eq!(err_flag.kind, Some(HazardKind::FlagBarrier));
 
-    // Call barrier violation on `dot_product.rc` `main` (`call dot; x7 ^= x6; uncall dot`).
-    let call_dag = Dag::build(&dot.main.blocks[0]);
+    // Call barrier violation on `dot_product.rc` `main` (`call dot; x7 ^= x6; uncall dot`)
+    // without module context (opaque footprints).
+    let call_dag = Dag::build(&dot.main.blocks[0], &Footprints::opaque());
     assert_eq!(call_dag.hazard_between(0, 1), Some(HazardKind::CallBarrier));
     let err_call = call_dag
         .verify_order(&[1, 0, 2])
         .expect_err("Call barrier must fail");
     assert_eq!(err_call.kind, Some(HazardKind::CallBarrier));
+    // With exact footprints `dot` writes `x6`, which `x7 ^= x6` reads: RAW.
+    let exact_dag = Dag::build(&dot.main.blocks[0], &Footprints::of(&dot));
+    assert!(exact_dag.nodes[0].call_exact && !exact_dag.nodes[0].is_barrier());
+    assert_eq!(exact_dag.hazard_between(0, 1), Some(HazardKind::Raw));
+    assert_eq!(exact_dag.hazard_between(1, 2), Some(HazardKind::War));
+    assert_eq!(exact_dag.hazard_between(0, 2), Some(HazardKind::Waw));
+    let err_exact = exact_dag
+        .verify_order(&[1, 0, 2])
+        .expect_err("exact call RAW must fail");
+    assert_eq!(err_exact.kind, Some(HazardKind::Raw));
 
     // Non-permutation rejected cleanly.
     assert_eq!(d_dag.verify_order(&[0, 0, 2]).unwrap_err().kind, None);
@@ -343,9 +377,10 @@ fn park_faulting_module_is_left_unchanged_and_default_pipeline_is_untouched() {
         max_beam_segment: 32,
         large_beam_width: 2,
     };
-    let (order, before, after) = schedule_block(&chacha2.main.blocks[0], &cfg);
+    let fp = Footprints::of(&chacha2);
+    let (order, before, after) = schedule_block(&chacha2.main.blocks[0], &fp, &cfg);
     assert!(after.is_better_than(before));
-    let dag = Dag::build(&chacha2.main.blocks[0]);
+    let dag = Dag::build(&chacha2.main.blocks[0], &fp);
     assert!(dag.verify_order(&order).is_ok());
     assert_eq!(ScheduleScore::of_order(&dag, &order), after);
     let (m_cfg, r_cfg) = schedule_with(&chacha2, &cfg);
@@ -358,4 +393,370 @@ fn park_faulting_module_is_left_unchanged_and_default_pipeline_is_untouched() {
         opt_default, chacha2,
         "default pipeline::optimize must not run Pass 3"
     );
+}
+
+/// Run-vector start stores of `src` whose stated outcome is a returning run.
+fn ok_starts(name: &str, src: &str) -> Vec<Vec<u32>> {
+    let runs = recant_syntax::runs::runs(src).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let starts: Vec<Vec<u32>> = runs
+        .into_iter()
+        .filter(|r| matches!(r.want, recant_syntax::runs::Outcome::Ok(_)))
+        .map(|r| r.start)
+        .collect();
+    assert!(!starts.is_empty(), "{name}: expected run vectors");
+    starts
+}
+
+/// Sum of per-block scores of `m` under `calls` with every block scheduled
+/// in place by `schedule_block` (slice 1 = opaque, slice 2 = exact).
+fn block_totals(m: &Module, calls: &Footprints) -> (usize, usize, u32, u32) {
+    let cfg = SchedConfig::default();
+    let (mut pairs_before, mut pairs_after) = (0usize, 0usize);
+    let (mut peak_before, mut peak_after) = (0u32, 0u32);
+    for p in m.procs.iter().chain([&m.main]) {
+        for b in &p.blocks {
+            let (order, before, after) = schedule_block(b, calls, &cfg);
+            Dag::build(b, calls)
+                .verify_order(&order)
+                .unwrap_or_else(|e| panic!("{}: hazard in schedule: {e}", p.name));
+            pairs_before += before.pairs;
+            pairs_after += after.pairs;
+            peak_before = peak_before.max(before.peak_load);
+            peak_after = peak_after.max(after.peak_load);
+        }
+    }
+    (pairs_before, pairs_after, peak_before, peak_after)
+}
+
+#[test]
+fn stdlib_kernels_schedule_across_calls_hazard_free_with_forward_and_backward_parity() {
+    for (name, src, msize, fuel) in STDLIB {
+        let orig = lowered(src);
+        let calls = Footprints::of(&orig);
+        let (out, rep) = schedule(&orig);
+        assert_eq!(
+            schedule(&orig),
+            (out.clone(), rep.clone()),
+            "{name}: deterministic"
+        );
+        let (idem, idem_rep) = schedule(&out);
+        assert_eq!(idem_rep.blocks_changed, 0, "{name}: not idempotent");
+        assert_eq!(idem, out, "{name}: second pass mutated module");
+
+        // Hazard-free: every scheduled block is its original permuted by a
+        // topological order of the exact-footprint DAG and rethreaded.
+        let cfg = SchedConfig::default();
+        for (p, q) in orig
+            .procs
+            .iter()
+            .chain([&orig.main])
+            .zip(out.procs.iter().chain([&out.main]))
+        {
+            for (bi, (a, b)) in p.blocks.iter().zip(&q.blocks).enumerate() {
+                let (order, _, _) = schedule_block(a, &calls, &cfg);
+                Dag::build(a, &calls)
+                    .verify_order(&order)
+                    .unwrap_or_else(|e| panic!("{name} {} b{bi}: {e}", p.name));
+                assert_eq!(**b, rethread(a, &order), "{name} {} b{bi}", p.name);
+            }
+        }
+
+        // Dual-issue pairs never regress against the naive in-order schedule.
+        assert!(rep.pairs_after >= rep.pairs_before, "{name}: {rep:?}");
+        assert!(
+            rep.clean_pairs_after >= rep.clean_pairs_before,
+            "{name}: {rep:?}"
+        );
+        assert!(
+            rep.peak_load_after <= rep.peak_load_before,
+            "{name}: {rep:?}"
+        );
+
+        let (s1_before, s1_after, s1_peak_b, s1_peak_a) =
+            block_totals(&orig, &Footprints::opaque());
+        let (s2_before, s2_after, s2_peak_b, s2_peak_a) = block_totals(&orig, &calls);
+        println!(
+            "pass3-s2 {name} (UNCALIBRATED [I] weights): pairs naive {} -> slice1 {} -> slice2 {}, \
+             clean {} -> {}, peak slot load naive {} -> slice1 {} -> slice2 {}, blocks changed {}",
+            s2_before,
+            s1_after,
+            s2_after,
+            rep.clean_pairs_before,
+            rep.clean_pairs_after,
+            s2_peak_b,
+            s1_peak_a,
+            s2_peak_a,
+            rep.blocks_changed
+        );
+        assert_eq!(
+            (s1_before, s1_peak_b),
+            (s2_before, s2_peak_b),
+            "{name}: same naive baseline"
+        );
+        assert!(
+            s2_after >= s1_after,
+            "{name}: exact calls must not lose pairs"
+        );
+        if name == "siphash_round" {
+            // `sip_round`: 4 `arx_add` calls interleaved with 10 ARX updates,
+            // already paired with the calls' `ADDI r31` link fix-ups in source
+            // order. Slice 1 cannot move anything across the calls; slice 2
+            // keeps all 7 pairs and lowers the slot-load variance proxy.
+            assert_eq!((s1_before, s1_after, s2_after), (12, 12, 12), "{name}");
+            assert_eq!(rep.blocks_changed, 1, "{name}: only sip_round changes");
+            let blk = &orig.procs[4].blocks[0];
+            let cfg = SchedConfig::default();
+            let (o1, _, _) = schedule_block(blk, &Footprints::opaque(), &cfg);
+            assert!(
+                o1.iter().enumerate().all(|(k, &i)| k == i),
+                "slice 1 leaves sip_round"
+            );
+            let (o2, before, after) = schedule_block(blk, &calls, &cfg);
+            assert_eq!(o2, vec![0, 1, 2, 4, 5, 3, 6, 7, 8, 10, 11, 9, 12, 13]);
+            assert_eq!(
+                (before.pairs, after.pairs, before.peak_load, after.peak_load),
+                (7, 7, 12, 12)
+            );
+            assert_eq!((before.load_sq_sum, after.load_sq_sum), (1008, 936));
+        }
+
+        let starts = ok_starts(name, src);
+        assert_rmir_and_emu_bijection(name, &orig, &out, msize, fuel, &starts);
+    }
+}
+
+/// The first call instruction position of `b`.
+fn first_call(b: &recant_mir::ir::Block) -> usize {
+    b.body
+        .iter()
+        .position(|i| matches!(i, Instr::Call { .. }))
+        .expect("block has a call")
+}
+
+#[test]
+fn exact_call_footprints_fall_back_to_barriers_and_keep_uncall_and_ancilla_invariants() {
+    // Exact footprints on `siphash_round.rc`: `arx_add(st.v0, st.v1)` reads
+    // {v0, v1} and writes {v0}; `sip_round` reads and writes all four lanes.
+    let sip = lowered(SIPHASH_ROUND);
+    let fp = Footprints::of(&sip);
+    let arx = fp.proc(0).expect("arx_add is exact");
+    assert_eq!(
+        (arx.reads.as_slice(), arx.writes.as_slice()),
+        (&[0, 1][..], &[0][..])
+    );
+    let round = fp.proc(4).expect("sip_round is exact");
+    assert_eq!(round.writes, vec![0, 1, 2, 3]);
+    // `call arx_add(v0, v1); v1 rotl= 5; v1 ^= v0; v0 rotl= 16; call arx_add(v2, v3)`:
+    // WAR on v1, RAW on v0, WAW on v0, then the two calls stay ordered.
+    let rdag = Dag::build(&sip.procs[4].blocks[0], &fp);
+    assert!(rdag.nodes[0].call_exact && !rdag.nodes[0].is_barrier());
+    assert_eq!(rdag.hazard_between(0, 1), Some(HazardKind::War));
+    assert_eq!(rdag.hazard_between(0, 2), Some(HazardKind::Raw));
+    assert_eq!(rdag.hazard_between(0, 3), Some(HazardKind::Waw));
+    assert_eq!(rdag.hazard_between(0, 4), Some(HazardKind::CallOrder));
+    assert_eq!(
+        rdag.hazard_between(1, 4),
+        None,
+        "v1 rotl= 5 may cross call arx_add(v2, v3)"
+    );
+    assert!(!rdag.can_pair(0, 4), "calls never dual-issue");
+    let err = rdag
+        .verify_order(&[3, 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
+        .expect_err("moving v0 rotl= 16 above the call that writes v0 must fail");
+    assert_eq!(err.kind, Some(HazardKind::Waw));
+
+    // `uncall sip_round` (Dir::Backward) gets the same exact footprint.
+    let uncall_blk = sip
+        .main
+        .blocks
+        .iter()
+        .find(|b| {
+            b.body.iter().any(|i| {
+                matches!(
+                    i,
+                    Instr::Call {
+                        dir: Dir::Backward,
+                        ..
+                    }
+                )
+            })
+        })
+        .expect("siphash main uncalls sip_round");
+    let udag = Dag::build(uncall_blk, &fp);
+    let u = first_call(uncall_blk);
+    assert!(udag.nodes[u].call_exact);
+    assert_eq!(udag.nodes[u].writes, round.writes);
+
+    // Memory-bearing callee (`memory/call_memory.rc`): barrier fallback.
+    let cm = lowered(CALL_MEMORY);
+    let cm_fp = Footprints::of(&cm);
+    assert!(cm_fp.proc(0).is_none());
+    let cm_dag = Dag::build(&cm.main.blocks[0], &cm_fp);
+    assert!(cm_dag.nodes[first_call(&cm.main.blocks[0])].is_barrier());
+
+    // Flag-bearing callee (`pid_struct.rc` `pid_step` parks `gains.ki`): barrier.
+    let pid = lowered(PID_STRUCT);
+    let pid_fp = Footprints::of(&pid);
+    assert!(pid_fp.proc(0).is_none());
+    let pid_blk = pid
+        .main
+        .blocks
+        .iter()
+        .find(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })))
+        .expect("pid main calls pid_step");
+    let pid_dag = Dag::build(pid_blk, &pid_fp);
+    assert_eq!(
+        pid_dag.hazard_between(0, first_call(pid_blk)),
+        Some(HazardKind::CallBarrier)
+    );
+
+    // Recursive callee (`fibonacci.rc` `fib`): barrier, though pure in place.
+    let fib = lowered(FIBONACCI);
+    assert!(recant_opt::call_ancilla::summarize(&fib)[0].pure_inplace);
+    let fib_fp = Footprints::of(&fib);
+    assert!(fib_fp.proc(0).is_none());
+    let rec_blk = fib.procs[0]
+        .blocks
+        .iter()
+        .find(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })))
+        .expect("fib calls itself");
+    assert!(Dag::build(rec_blk, &fib_fp).nodes[first_call(rec_blk)].is_barrier());
+
+    // A call site that does not pass every slot in place is a barrier, even
+    // for an exact callee (here `arx_add` with `v0`/`v1` arguments exchanged).
+    let mut permuted = sip.procs[4].blocks[0].as_ref().clone();
+    if let Instr::Call { args, .. } = &mut permuted.body[0] {
+        args.swap(0, 1);
+    }
+    let perm_dag = Dag::build(&permuted, &fp);
+    assert!(perm_dag.nodes[0].is_barrier() && !perm_dag.nodes[0].call_exact);
+
+    // Call-site ancilla pairs (`ancilla::regions_in`) map one-to-one through
+    // every schedule: no footprint writer crosses a call or an uncall.
+    let mut pairs_checked = 0usize;
+    for (name, src) in [
+        ("dot_product", DOT_PRODUCT),
+        ("arx_hash", ARX_HASH),
+        ("chacha_qr_proc", CHACHA_QR_PROC),
+        ("siphash_round", SIPHASH_ROUND),
+        ("crc32_byte", CRC32_BYTE),
+    ] {
+        let m = lowered(src);
+        let sums = recant_opt::call_ancilla::summarize(&m);
+        let calls = Footprints::of(&m);
+        let (out, _) = schedule(&m);
+        let starts = ok_starts(name, src);
+        let zero: Vec<u32> = (0..m.vars.len())
+            .map(|s| {
+                if starts.iter().all(|st| st[s] == 0) {
+                    u32::MAX
+                } else {
+                    0
+                }
+            })
+            .collect();
+        for (p, q) in m
+            .procs
+            .iter()
+            .chain([&m.main])
+            .zip(out.procs.iter().chain([&out.main]))
+        {
+            for (bi, (a, b)) in p.blocks.iter().zip(&q.blocks).enumerate() {
+                let entry = std::ptr::eq(p, &m.main) && bi == 0;
+                let (_, before) = recant_opt::ancilla::regions_in(a, entry, &zero, &sums);
+                let (_, after) = recant_opt::ancilla::regions_in(b, entry, &zero, &sums);
+                let (order, _, _) = schedule_block(a, &calls, &SchedConfig::default());
+                let mut inv = vec![0usize; order.len()];
+                for (k, &i) in order.iter().enumerate() {
+                    inv[i] = k;
+                }
+                let mapped: Vec<_> = before
+                    .iter()
+                    .map(|c| (c.proc, inv[c.call], inv[c.uncall], c.slots.clone()))
+                    .collect();
+                let got: Vec<_> = after
+                    .iter()
+                    .map(|c| (c.proc, c.call, c.uncall, c.slots.clone()))
+                    .collect();
+                assert_eq!(
+                    mapped, got,
+                    "{name} {} b{bi}: call-ancilla pairs moved",
+                    p.name
+                );
+                pairs_checked += got.len();
+            }
+        }
+    }
+    assert!(
+        pairs_checked >= 1,
+        "expected a real call/uncall pair, got {pairs_checked}"
+    );
+}
+
+#[test]
+fn multi_call_kernel_gains_pairs_only_with_exact_call_footprints_and_keeps_parity() {
+    let name = "multi_call_arx";
+    let orig = lowered(MULTI_CALL_ARX);
+    let calls = Footprints::of(&orig);
+    let (out, rep) = schedule(&orig);
+    assert_eq!(rep.blocks_changed, 1, "{name}: main is rescheduled");
+
+    // Slice 1 (opaque calls) cannot move the chains; slice 2 interleaves them
+    // with the calls' `ADDI r31` link fix-ups.
+    let (s1_before, s1_after, _, _) = block_totals(&orig, &Footprints::opaque());
+    let (s2_before, s2_after, s2_peak_b, s2_peak_a) = block_totals(&orig, &calls);
+    println!(
+        "pass3-s2 {name} (UNCALIBRATED [I] weights): pairs naive {s2_before} -> slice1 {s1_after} \
+         -> slice2 {s2_after}, clean {} -> {}, peak slot load {s2_peak_b} -> {s2_peak_a}",
+        rep.clean_pairs_before, rep.clean_pairs_after
+    );
+    assert_eq!(
+        (s1_before, s1_after),
+        (s2_before, s2_before),
+        "slice 1 leaves {name}"
+    );
+    assert_eq!(
+        (s2_before, s2_after),
+        (3, 6),
+        "{name}: slice 2 doubles the pairs"
+    );
+    assert_eq!((rep.pairs_before, rep.pairs_after), (3, 6));
+
+    // Hazard-free and rethreaded: the scheduled main is its original
+    // permuted by a topological order of the exact-footprint DAG.
+    let main = &orig.main.blocks[0];
+    let (order, _, _) = schedule_block(main, &calls, &SchedConfig::default());
+    Dag::build(main, &calls)
+        .verify_order(&order)
+        .expect("hazard-free");
+    assert_eq!(*out.main.blocks[0], rethread(main, &order));
+    let mut pos = vec![0usize; order.len()];
+    for (k, &i) in order.iter().enumerate() {
+        pos[i] = k;
+    }
+    let is_call = |i: usize| matches!(main.body[i], Instr::Call { .. });
+    let crossings = (0..order.len())
+        .filter(|&i| !is_call(i))
+        .flat_map(|i| {
+            (0..order.len())
+                .filter(move |&j| is_call(j))
+                .map(move |j| (i, j))
+        })
+        .filter(|&(i, j)| (i < j) != (pos[i] < pos[j]))
+        .count();
+    assert!(crossings > 0, "{name}: an update crosses a call");
+
+    // Bit-exact: each stated run vector on both modules, then forward and
+    // backward R-MIR and recant-emu parity.
+    let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&out).expect("wf"));
+    for r in recant_syntax::runs::runs(MULTI_CALL_ARX).expect("runs") {
+        let recant_syntax::runs::Outcome::Ok(want) = &r.want else {
+            panic!("{name}: every run returns");
+        };
+        assert_eq!(run(&ca, Dir::Forward, 4, 4, &r.start).as_ref(), Ok(want));
+        assert_eq!(run(&cb, Dir::Forward, 4, 4, &r.start).as_ref(), Ok(want));
+        assert_eq!(run(&cb, Dir::Backward, 4, 4, want), Ok(r.start.clone()));
+    }
+    let starts = ok_starts(name, MULTI_CALL_ARX);
+    assert_rmir_and_emu_bijection(name, &orig, &out, 0, 4, &starts);
 }

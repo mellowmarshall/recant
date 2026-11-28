@@ -1,0 +1,100 @@
+// The scaled forward Q15 FFT of length 8 (#44 Stdlib v0), bit-exact with
+// `recant_workloads::fft::fft_q15`: X[k] / 8 for X[k] = sum x[n] e^(-2 pi i nk/8),
+// as three radix-2 decimation-in-time stages of the butterfly of
+// `fft_bfly_q15.rc` (same code, same domain, same sign-extended Q15
+// words). The bit-reversed input order costs nothing: stage 1 reads
+// x0, x4, x2, x6, x1, x5, x3, x7 by name.
+//
+// Every stage writes fresh words (p: stage 1, q: stage 2, y: the result):
+// a scaled butterfly rounds and saturates, so its inputs stay. The forward
+// twiddles W_8^j = (cos, -sin)(2 pi j / 8) are `twiddle_q15(512 j)` with
+// the sine negated; the twiddle locals (wr, wi) step W_8^0 -> W_8^2 ->
+// W_8^1 -> W_8^3 by XOR, and each butterfly runs as soon as its inputs and
+// its twiddle are there.
+//
+// Store order: x0r, x0i, ..., x7r, x7i (input), p0r..p7i (stage 1),
+// q0r..q7i (stage 2), y0r..y7i (X / 8); slots: h, s, r, ur, ui, wr, wi.
+//
+// The run lines include the two clamp vectors of `tests/engine/fft.rs`:
+// the first saturates y7i to -32768, the second y7r to 32767.
+//
+// run: [32767, 4294934528, 4294934528, 4294934528, 4294934528, 32767, 4294934528, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [32767, 4294934528, 4294934528, 4294934528, 4294934528, 32767, 4294934528, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 4294967295, 0, 4294934529, 4294967295, 32767, 4294934529, 0, 4294967295, 4294967295, 4294934529, 4294934529, 4294967295, 32767, 4294934529, 0, 16383, 16383, 0, 0, 16384, 4294950912, 0, 4294934529, 4294967295, 16383, 4294950913, 0, 0, 4294950912, 4294950913, 4294934529, 8191, 16383, 4294961504, 5792, 0, 4294959104, 4294961504, 993, 8192, 0, 5792, 4294961504, 16384, 4294959104, 5793, 4294934528, 0, 0, 0, 0, 0, 0, 0]
+// run: [32767, 32767, 32767, 4294934528, 4294934528, 4294934528, 4294934528, 4294934528, 4294934528, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [32767, 32767, 32767, 4294934528, 4294934528, 4294934528, 4294934528, 4294934528, 4294934528, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 0, 32767, 32767, 0, 4294967295, 4294967295, 4294934529, 4294934529, 32767, 4294967295, 0, 4294934529, 4294967295, 4294967295, 4294934529, 4294934529, 0, 16383, 0, 16383, 0, 16384, 32767, 4294950913, 16383, 4294967295, 4294950913, 0, 16384, 0, 16383, 4294934529, 8191, 8191, 4294961504, 13984, 0, 0, 4294966303, 4294964897, 4294959105, 8192, 5792, 2399, 0, 16384, 32767, 4294953312, 0, 0, 0, 0, 0, 0, 0]
+// run: [4294964296, 0, 4294965296, 4294966796, 4294966296, 1000, 0, 4294965796, 1000, 2000, 2000, 4294964796, 3000, 3000, 4000, 4294963796, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [4294964296, 0, 4294965296, 4294966796, 4294966296, 1000, 0, 4294965796, 1000, 2000, 2000, 4294964796, 3000, 3000, 4000, 4294963796, 4294966296, 1000, 4294965296, 4294966296, 1000, 2000, 4294965296, 4294966296, 0, 4294965796, 4294965296, 1000, 2000, 4294964796, 4294965296, 1000, 0, 1500, 4294965796, 500, 4294966296, 4294966796, 4294966796, 4294965796, 1000, 4294965296, 4294966796, 1500, 4294966296, 500, 4294965796, 4294966796, 500, 4294967046, 4294966900, 957, 4294967046, 250, 104, 4294967253, 4294966796, 1750, 4294966192, 4294966839, 4294966546, 4294966546, 4294966692, 4294965839, 0, 0, 0, 0, 0, 0, 0]
+
+const BK = 0x80008000
+const K16 = 0x10000
+const LO = 0x8000
+const HI = 0x17FFF
+const W0_RE = 32767
+const W0_IM = 0
+const W1_RE = 23170
+const W1_IM = 0xFFFFA57E
+const W2_RE = 0
+const W2_IM = 0xFFFF8001
+const W3_RE = 0xFFFFA57E
+const W3_IM = 0xFFFFA57E
+
+x0r x0i x1r x1i x2r x2i x3r x3i x4r x4i x5r x5i x6r x6i x7r x7i
+p0r p0i p1r p1i p2r p2i p3r p3i p4r p4i p5r p5i p6r p6i p7r p7i
+q0r q0i q1r q1i q2r q2i q3r q3i q4r q4i q5r q5i q6r q6i q7r q7i
+y0r y0i y1r y1i y2r y2i y3r y3i y4r y4i y5r y5i y6r y6i y7r y7i
+
+procedure emit(s, y)
+  local h = s >> 1 do
+    y += h + (h < LO) * (LO - h) + (HI < h) * (HI - h) - K16
+  delocal h = s >> 1
+
+procedure top(a, u, y)
+  local s = u >> 15 do
+    s += a + K16;
+    call emit(s, y);
+    s -= a + K16
+  delocal s = u >> 15
+
+procedure bottom(a, u, y)
+  local r = (K16 - u) >> 15 do
+    r += a + K16;
+    call emit(r, y);
+    r -= a + K16
+  delocal r = (K16 - u) >> 15
+
+procedure bfly(ar, ai, br, bi, wr, wi, xr, xi, yr, yi)
+  local ur = BK do
+    ur += br * wr - bi * wi;
+    local ui = BK do
+      ui += br * wi + bi * wr;
+      call top(ar, ur, xr);
+      call top(ai, ui, xi);
+      call bottom(ar, ur, yr);
+      call bottom(ai, ui, yi);
+      ui -= br * wi + bi * wr
+    delocal ui = BK;
+    ur -= br * wr - bi * wi
+  delocal ur = BK
+
+procedure main
+  local wr = W0_RE do
+    local wi = W0_IM do
+      // W_8^0 = W_4^0 = W_2^0: stage 1, then the j = 0 butterflies of stages 2 and 3
+      call bfly(x0r, x0i, x4r, x4i, wr, wi, p0r, p0i, p1r, p1i);
+      call bfly(x2r, x2i, x6r, x6i, wr, wi, p2r, p2i, p3r, p3i);
+      call bfly(x1r, x1i, x5r, x5i, wr, wi, p4r, p4i, p5r, p5i);
+      call bfly(x3r, x3i, x7r, x7i, wr, wi, p6r, p6i, p7r, p7i);
+      call bfly(p0r, p0i, p2r, p2i, wr, wi, q0r, q0i, q2r, q2i);
+      call bfly(p4r, p4i, p6r, p6i, wr, wi, q4r, q4i, q6r, q6i);
+      call bfly(q0r, q0i, q4r, q4i, wr, wi, y0r, y0i, y4r, y4i);
+      wr ^= W0_RE ^ W2_RE;
+      wi ^= W0_IM ^ W2_IM;
+      // W_8^2 = W_4^1: the j = 1 butterflies of stage 2, then j = 2 of stage 3
+      call bfly(p1r, p1i, p3r, p3i, wr, wi, q1r, q1i, q3r, q3i);
+      call bfly(p5r, p5i, p7r, p7i, wr, wi, q5r, q5i, q7r, q7i);
+      call bfly(q2r, q2i, q6r, q6i, wr, wi, y2r, y2i, y6r, y6i);
+      wr ^= W2_RE ^ W1_RE;
+      wi ^= W2_IM ^ W1_IM;
+      call bfly(q1r, q1i, q5r, q5i, wr, wi, y1r, y1i, y5r, y5i);
+      wr ^= W1_RE ^ W3_RE;
+      wi ^= W1_IM ^ W3_IM;
+      call bfly(q3r, q3i, q7r, q7i, wr, wi, y3r, y3i, y7r, y7i)
+    delocal wi = W3_IM
+  delocal wr = W3_RE

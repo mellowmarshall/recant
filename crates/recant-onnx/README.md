@@ -13,10 +13,10 @@ integer kernels wherever those accumulate exactly:
 
 - its S8S8 `QGemm`;
 - its VNNI and ARM paths;
-- on x86-64 AVX2 with no VNNI, its U8S8 `QGemm` when every weight lies in
-  [-64, 64] (`quantize_static(reduce_range=True)`).
+- on x86-64 AVX2 or AVX-512 with no VNNI, its U8S8 `QGemm` when every
+  weight lies in [-64, 64] (`quantize_static(reduce_range=True)`).
 
-With larger weights, that AVX2 kernel's `vpmaddubsw` int16 pair sums can
+With larger weights, that kernel's `vpmaddubsw` int16 pair sums can
 saturate, and ORT then differs from exact arithmetic. The importer follows
 the exact arithmetic. `data/tie_edges_ort.tsv` records both kernels.
 
@@ -74,6 +74,8 @@ These are refused by name (`ImportError`):
   batch of 2 (`IoShape`);
 - tensor data in a field its type does not use, a value outside its type's
   range, or data in two fields (`Tensor`);
+- a name, op or domain that is not UTF-8 (`Utf8`): a lossy reading would
+  give two different names the same text;
 - `external_data` or `data_location = EXTERNAL` (`ExternalData`);
 - graph-valued attributes `g` and `graphs` (`Subgraph`);
 - sparse initializers and sparse attributes (`SparseInitializer`);

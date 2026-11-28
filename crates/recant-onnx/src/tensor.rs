@@ -152,9 +152,11 @@ pub(crate) fn wire(message: &'static str) -> impl Fn(WireError) -> ImportError {
     move |error| ImportError::Wire { message, error }
 }
 
-/// A string field.
+/// A string field, refused unless it is UTF-8 (a lossy reading would give
+/// two different names the same text).
 pub(crate) fn text(f: &Field<'_>, message: &'static str) -> Result<String, ImportError> {
-    Ok(String::from_utf8_lossy(f.bytes().map_err(wire(message))?).into_owned())
+    let b = f.bytes().map_err(wire(message))?;
+    String::from_utf8(b.to_vec()).map_err(|_| ImportError::Utf8 { message, at: f.at })
 }
 
 /// An int64 or int32 field.

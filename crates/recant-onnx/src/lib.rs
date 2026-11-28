@@ -8,9 +8,9 @@
 //! input, can pass i32), then ONNX Runtime 1.32.0's requantization
 //! ([`requant`]). That equals ORT 1.32.0's integer kernels wherever they
 //! accumulate exactly: its S8S8 `QGemm`, its VNNI and ARM paths, and, on
-//! x86-64 AVX2 with no VNNI, its U8S8 `QGemm` when every weight lies in
-//! [-64, 64] (`quantize_static(reduce_range=True)`). With larger weights
-//! that AVX2 kernel's `vpmaddubsw` int16 pair sums can saturate, and ORT
+//! x86-64 AVX2 or AVX-512 with no VNNI, its U8S8 `QGemm` when every weight
+//! lies in [-64, 64] (`quantize_static(reduce_range=True)`). With larger
+//! weights that kernel's `vpmaddubsw` int16 pair sums can saturate, and ORT
 //! then differs from exact arithmetic; the importer follows the exact
 //! arithmetic (`data/tie_edges_ort.tsv` records both).
 //!
@@ -180,6 +180,13 @@ pub enum ImportError {
         /// Why.
         why: &'static str,
     },
+    /// A string field (a name, an op, a domain) that is not UTF-8.
+    Utf8 {
+        /// The message being read.
+        message: &'static str,
+        /// The byte offset of the field's tag in that message.
+        at: usize,
+    },
     /// The emitted program fails the toolchain's checks (a bug).
     Emit(String),
 }
@@ -249,6 +256,9 @@ impl std::fmt::Display for ImportError {
                 )
             }
             ImportError::IoShape { value, why } => write!(f, "graph value {value:?}: {why}"),
+            ImportError::Utf8 { message, at } => {
+                write!(f, "{message}: the string field at byte {at} is not UTF-8")
+            }
             ImportError::Emit(why) => write!(f, "emitted program refused: {why}"),
         }
     }

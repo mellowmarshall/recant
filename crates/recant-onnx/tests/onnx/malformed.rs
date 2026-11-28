@@ -208,6 +208,25 @@ fn data_in_the_wrong_field_is_refused() {
     );
 }
 
+/// Names that are not UTF-8 are refused: read lossily, `0xFE` and `0xFF`
+/// would both be U+FFFD, and an input could bind to an initializer it
+/// does not name.
+#[test]
+fn names_that_are_not_utf8_are_refused() {
+    let utf8 = |m: &Msg| match err(m) {
+        ImportError::Utf8 { message, .. } => message,
+        e => panic!("{e}"),
+    };
+    let init = tie_init("x_scale", |t| t.set(8, Raw::B(vec![0xff])));
+    assert_eq!(utf8(&init), "TensorProto");
+    let input = tie_graph(|g| g.edit(11, |_| true, |v| v.set(1, Raw::B(vec![0xfe]))));
+    assert_eq!(utf8(&input), "ValueInfoProto");
+    let node = tie_gemm(|n| n.set(1, Raw::B(vec![0xfe])));
+    assert_eq!(utf8(&node), "NodeProto");
+    let op = tie_gemm(|n| n.set(4, Raw::B(vec![0x47, 0xff])));
+    assert_eq!(utf8(&op), "NodeProto");
+}
+
 /// 600,000 empty nodes (1.2 MB) stop at the node cap, before they are
 /// stored.
 #[test]

@@ -95,15 +95,28 @@ impl State {
 
     /// Prove that store variable `v` holds 0 at the end of `steps`, using
     /// constant tracking or a mirrored `clean::kept` slice from `zero_at[v]`.
+    ///
+    /// At `msize == 0` (slice 11) the slice drops its trailing identity
+    /// updates of `v` itself (`clean::trim_identity`), so the `x ^= 0` of
+    /// `delocal x = 0` does not hide a clean zero-started `local x = 0`;
+    /// every other step, identity or not, is still mirrored exactly.
     pub(super) fn prove_zero(&mut self, v: usize, steps: &[Step]) -> bool {
         if self.known[v] == Some(0) {
             self.zero_at[v] = Some(steps.len());
             return true;
         }
-        if let Some(s0) = self.zero_at[v]
-            && (clean::kept(&steps[s0..], self.known.len(), self.mem)[v]
-                || (self.mem && clean::rmw_zero(&steps[s0..], v, self.known.len())))
-        {
+        if let Some(s0) = self.zero_at[v] {
+            let all = &steps[s0..];
+            let window = if self.mem {
+                all
+            } else {
+                clean::trim_identity(all, v + 1)
+            };
+            if !(clean::kept(window, self.known.len(), self.mem)[v]
+                || (self.mem && clean::rmw_zero(window, v, self.known.len())))
+            {
+                return false;
+            }
             self.known[v] = Some(0);
             self.zero_at[v] = Some(steps.len());
             return true;

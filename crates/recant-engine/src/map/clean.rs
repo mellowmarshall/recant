@@ -187,6 +187,18 @@ fn is_identity(s: &Step) -> bool {
     )
 }
 
+/// `steps` without its trailing algebraic identity updates of `cell`
+/// (`cell op= 0`, slice 11): the `x ^= 0` that `delocal x = 0` lowers to
+/// just before its zero assertion. Each is a no-op, so `cell` ends with
+/// the same value with or without them; the identity updates of other
+/// cells stay, so a `msize == 0` proof keeps its exact step sequence
+/// (issue #886) for every cell but the one it proves.
+pub(super) fn trim_identity(steps: &[Step], cell: usize) -> &[Step] {
+    let own = |s: &Step| is_identity(s) && matches!(s, Step::Update { d, .. } if *d == cell);
+    let keep = steps.iter().rposition(|s| !own(s)).map_or(0, |i| i + 1);
+    &steps[..keep]
+}
+
 /// Does `b`, in reverse order, mirror `a` step by step?
 ///
 /// When `strip_noop` is `true` (`msize > 0`), algebraic identity updates

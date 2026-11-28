@@ -35,8 +35,9 @@ pub const STEPS: usize = 255;
 
 /// `QuantizeLinear` of `x` (ORT 1.32.0, MLAS): `x / scale`, clamped to
 /// `[QMIN - zero, QMAX - zero]` (a NaN gives the low end), rounded half to
-/// even, plus `zero`.
+/// even, plus `zero`. `zero` is an int8 zero point (it is clamped to int8).
 pub fn quantize(x: f32, scale: f32, zero: i32) -> i32 {
+    let zero = zero.clamp(QMIN, QMAX);
     let v = (x / scale)
         .max((QMIN - zero) as f32)
         .min((QMAX - zero) as f32);
@@ -45,15 +46,22 @@ pub fn quantize(x: f32, scale: f32, zero: i32) -> i32 {
 
 /// `DequantizeLinear` of `q`: `f32(q - zero) * scale`.
 pub fn dequantize(q: i32, scale: f32, zero: i32) -> f32 {
-    (q - zero) as f32 * scale
+    (i64::from(q) - i64::from(zero)) as f32 * scale
 }
 
 /// The requantization golden: `round_half_even(f32(acc) * s) + zy`,
-/// clamped to int8, then to at least `zy` under a `Relu`.
+/// clamped to int8, and to at least `zy` under a `Relu`. As MLAS does, the
+/// product is clamped to `[lo - zy, QMAX - zy]` in `f32` before it is
+/// rounded (the same result, as the bounds are integers), so every `acc`
+/// and every scale, an infinite product included, gives an int8 value
+/// with no overflow. `zy` is an int8 zero point (it is clamped to int8).
 pub fn requant(acc: i32, s: f32, zy: i32, relu: bool) -> i32 {
-    let q = ((acc as f32 * s).round_ties_even() as i64 + i64::from(zy))
-        .clamp(QMIN.into(), QMAX.into()) as i32;
-    if relu { q.max(zy.clamp(QMIN, QMAX)) } else { q }
+    let zy = zy.clamp(QMIN, QMAX);
+    let lo = if relu { zy } else { QMIN };
+    let v = (acc as f32 * s)
+        .max((lo - zy) as f32)
+        .min((QMAX - zy) as f32);
+    v.round_ties_even() as i32 + zy
 }
 
 /// The exact accumulators of `l` on the int8 input `x`: `bias_j + sum_i
@@ -65,7 +73,7 @@ pub fn accumulate(l: &QLayer, x: &[i32]) -> Vec<i64> {
             let dot: i64 = row
                 .iter()
                 .zip(x)
-                .map(|(w, x)| i64::from(x - l.za) * i64::from(w - l.zw))
+                .map(|(w, x)| (i64::from(*x) - i64::from(l.za)) * (i64::from(*w) - i64::from(l.zw)))
                 .sum();
             i64::from(l.bias[j]) + dot
         })

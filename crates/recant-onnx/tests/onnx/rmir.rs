@@ -14,7 +14,7 @@ use recant_onnx::Imported;
 use recant_syntax::corebend::{Exec, exec_all};
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, MEMORY, Outcome, runs};
 
-fn module(src: &str) -> Module {
+pub(crate) fn module(src: &str) -> Module {
     let p = recant_syntax::parse_checked(src).expect("the emitted program checks");
     recant_mir::lower::lower(&p).expect("and lowers")
 }
@@ -29,7 +29,7 @@ fn run(c: &recant_mir::wf::Checked<'_>, dir: Dir, start: State) -> (State, u64) 
 /// Run row `r` forward and back on R-MIR: the output words are ORT's, the
 /// input and the ROM are kept, the hidden buffers and scratch words are 0,
 /// and the backward run gives back the start exactly. The forward steps.
-fn check(m: &Imported, c: &recant_mir::wf::Checked<'_>, r: &Row) -> u64 {
+pub(crate) fn check(m: &Imported, c: &recant_mir::wf::Checked<'_>, r: &Row) -> u64 {
     let lay = &m.layout;
     let start = lay.store(&r.q[0], &m.rom);
     let state = State::flat(lay.vars.len(), &start).expect("a store");

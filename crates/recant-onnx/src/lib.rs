@@ -1,19 +1,33 @@
 //! The ONNX QDQ importer (#47 slice 1, issue #934): a quantized model, as
 //! ONNX Runtime's `quantize_static` writes it in QDQ format, to native
-//! `.rc` source, a read-only ROM image and its layer table, bit-exact
-//! against ONNX Runtime 1.32.0's integer kernels (crate README).
+//! `.rc` source, a read-only ROM image and its layer table (crate README).
+//!
+//! **The contract.** The program computes one sample of the model with
+//! exact ONNX QDQ integer semantics: an exact int32 accumulation (the
+//! importer refuses a layer whose worst-case accumulator, over every int8
+//! input, can pass i32), then ONNX Runtime 1.32.0's requantization
+//! ([`requant`]). That equals ORT 1.32.0's integer kernels wherever they
+//! accumulate exactly: its S8S8 `QGemm`, its VNNI and ARM paths, and, on
+//! x86-64 AVX2 with no VNNI, its U8S8 `QGemm` when every weight lies in
+//! [-64, 64] (`quantize_static(reduce_range=True)`). With larger weights
+//! that AVX2 kernel's `vpmaddubsw` int16 pair sums can saturate, and ORT
+//! then differs from exact arithmetic; the importer follows the exact
+//! arithmetic (`data/tie_edges_ort.tsv` records both).
 //!
 //! [`import`] runs the stages: [`wire`] reads the protobuf encoding,
-//! [`proto`] decodes the ONNX messages, [`graph`] matches the QDQ chain,
-//! [`requant`] builds the step tables from the ORT golden, and [`emit`]
-//! writes the program and checks it through the toolchain (parse, check,
-//! lowering to R-MIR, well-formedness, park flags). It uses no third-party
-//! code.
+//! [`proto`] and [`tensor`] decode the ONNX messages, [`graph`] matches the
+//! QDQ chain, [`requant`] builds the step tables from the ORT golden, and
+//! [`emit`] writes the program and checks it through the toolchain (parse,
+//! check, lowering to R-MIR, well-formedness, park flags). It uses no
+//! third-party code.
 
 pub mod emit;
 pub mod graph;
 pub mod proto;
+mod qparams;
 pub mod requant;
+pub mod tensor;
+mod wellformed;
 pub mod wire;
 
 use emit::{Layout, Rom};
@@ -128,6 +142,44 @@ pub enum ImportError {
     },
     /// The ROM would pass [`emit::MAX_ROM_WORDS`] words.
     RomSize(usize),
+    /// More than a cap of the decoder allows (`proto`, `tensor` caps).
+    TooMany {
+        /// What there are too many of.
+        what: &'static str,
+        /// The cap.
+        limit: usize,
+    },
+    /// Two of a thing that must be unique: a graph, an initializer, an
+    /// attribute of one node, an opset domain, a value.
+    Duplicate {
+        /// What kind of thing.
+        what: &'static str,
+        /// Its name.
+        name: String,
+    },
+    /// A field the importer cannot read faithfully (model functions,
+    /// training graphs, node overloads, device configurations).
+    Unsupported {
+        /// The field.
+        field: &'static str,
+    },
+    /// A node with another input count than its op allows, a required
+    /// input left out, or other than exactly one output.
+    Arity {
+        /// The node.
+        node: String,
+        /// Its input count.
+        inputs: usize,
+        /// Its output count.
+        outputs: usize,
+    },
+    /// The graph input or output is not one sample of the chain's width.
+    IoShape {
+        /// The value.
+        value: String,
+        /// Why.
+        why: &'static str,
+    },
     /// The emitted program fails the toolchain's checks (a bug).
     Emit(String),
 }
@@ -181,6 +233,22 @@ impl std::fmt::Display for ImportError {
                 "{n} ROM words pass the {}-word limit",
                 emit::MAX_ROM_WORDS
             ),
+            ImportError::TooMany { what, limit } => write!(f, "more than {limit} {what}"),
+            ImportError::Duplicate { what, name } => write!(f, "two of {what} {name:?}"),
+            ImportError::Unsupported { field } => {
+                write!(f, "{field} is set, which the importer does not read")
+            }
+            ImportError::Arity {
+                node,
+                inputs,
+                outputs,
+            } => {
+                write!(
+                    f,
+                    "{node}: {inputs} inputs and {outputs} outputs do not fit its op"
+                )
+            }
+            ImportError::IoShape { value, why } => write!(f, "graph value {value:?}: {why}"),
             ImportError::Emit(why) => write!(f, "emitted program refused: {why}"),
         }
     }

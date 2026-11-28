@@ -32,6 +32,8 @@ pub enum WireError {
     Length(u64, usize),
     /// A field has a wire type its schema does not allow.
     Mismatch(u32, usize),
+    /// A repeated field holds more values than its cap.
+    TooMany(usize, usize),
 }
 
 impl std::fmt::Display for WireError {
@@ -46,6 +48,7 @@ impl std::fmt::Display for WireError {
             WireError::Mismatch(n, at) => {
                 write!(f, "field {n} at byte {at} has the wrong wire type")
             }
+            WireError::TooMany(cap, at) => write!(f, "more than {cap} values at byte {at}"),
         }
     }
 }
@@ -195,15 +198,25 @@ fn varint(buf: &[u8], pos: &mut usize) -> Result<u64, WireError> {
     Err(WireError::LongVarint(start))
 }
 
+/// Push `v` to `out` unless `out` already holds `cap` values.
+fn push<T>(out: &mut Vec<T>, v: T, cap: usize, at: usize) -> Result<(), WireError> {
+    if out.len() >= cap {
+        return Err(WireError::TooMany(cap, at));
+    }
+    out.push(v);
+    Ok(())
+}
+
 /// The values of a repeated varint field, packed (wire type 2) or not,
-/// appended to `out`.
-pub fn varints(f: &Field<'_>, out: &mut Vec<u64>) -> Result<(), WireError> {
+/// appended to `out`, which may hold at most `cap` values.
+pub fn varints(f: &Field<'_>, out: &mut Vec<u64>, cap: usize) -> Result<(), WireError> {
     match f.value {
-        Value::Varint(v) => out.push(v),
+        Value::Varint(v) => push(out, v, cap, f.at)?,
         Value::Bytes(b) => {
             let mut pos = 0;
             while pos < b.len() {
-                out.push(varint(b, &mut pos)?);
+                let v = varint(b, &mut pos)?;
+                push(out, v, cap, f.at)?;
             }
         }
         _ => return Err(WireError::Mismatch(f.number, f.at)),
@@ -211,11 +224,15 @@ pub fn varints(f: &Field<'_>, out: &mut Vec<u64>) -> Result<(), WireError> {
     Ok(())
 }
 
-/// The values of a repeated 32-bit field, packed or not, appended to `out`.
-pub fn fixed32s(f: &Field<'_>, out: &mut Vec<u32>) -> Result<(), WireError> {
+/// The values of a repeated 32-bit field, packed or not, appended to `out`,
+/// which may hold at most `cap` values.
+pub fn fixed32s(f: &Field<'_>, out: &mut Vec<u32>, cap: usize) -> Result<(), WireError> {
     match f.value {
-        Value::Fixed32(v) => out.push(v),
+        Value::Fixed32(v) => push(out, v, cap, f.at)?,
         Value::Bytes(b) if b.len() % 4 == 0 => {
+            if out.len() + b.len() / 4 > cap {
+                return Err(WireError::TooMany(cap, f.at));
+            }
             out.extend(b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)))
         }
         Value::Bytes(_) => return Err(WireError::Truncated(f.at)),

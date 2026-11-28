@@ -2,7 +2,9 @@
 //! 1.32.0 records (`data/*_ort.tsv`, tool output with their provenance in
 //! their headers; no Python runs here).
 
+mod edges;
 mod import;
+mod malformed;
 mod ort;
 mod rmir;
 

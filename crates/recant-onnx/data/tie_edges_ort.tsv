@@ -1,0 +1,26 @@
+# ONNX Runtime 1.32.0 on three edits of crates/recant-onnx/data/tie_probe_qdq.onnx (issue #934 review round 1).
+# A tool-output record, not a generated file (PLAYBOOK §4): no Python runs in CI. Each edit replaces initializers with onnx.numpy_helper.from_array of the value given (raw_data, scalar dims []), as the Rust test does.
+# tie model sha256 8917e6e98598691400568b5eec2d3b8a29676cc186752ccec57221472de58b93
+# tools: python 3.12.16, onnx 1.23.2, onnxruntime 1.32.0, numpy 2.5.5; host x86_64 Linux, AVX2, VNNI: none
+# sessions: CPUExecutionProvider, ORT_ENABLE_ALL, intra_op_num_threads 1; deployed = the edited model; probe = the edited model plus graph outputs xq and yq
+# tiny: y_scale = float32 1e-30 (requant scale 5e29); deployed nodes: QuantizeLinear com.microsoft.QGemm DequantizeLinear; probe nodes: QuantizeLinear com.microsoft.QGemm DequantizeLinear
+# huge: y_scale = float32 1e30 (requant scale 5e-31); deployed nodes: QuantizeLinear com.microsoft.QGemm DequantizeLinear; probe nodes: QuantizeLinear com.microsoft.QGemm DequantizeLinear
+# full8: w_q = int8 127 everywhere, b_q = int32 0, y_scale = float32 512 (requant scale 2^-10); deployed nodes: QuantizeLinear com.microsoft.QGemm DequantizeLinear; probe nodes: QuantizeLinear com.microsoft.QGemm DequantizeLinear
+# full8: the probe graph runs S8S8 QGemm, exact integer GEMM (66 at acc 64516); the deployed graph runs U8S8 QGemm, whose AVX2 vpmaddubsw int16 pair sums (255 * 127 * 2 > 32767) saturate on rows 0 and 2
+# columns: variant, id, x (4 float32), xq (probe, 4 int8), yq (probe, 4 int8), y (probe, 4 float32), y (deployed, 4 float32)
+variant	id	x	xq	yq	y_probe	y_deployed
+tiny	0	5e-01,1.5e+00,2.5e+00,-1.5e+00	1,3,5,-3	127,127,127,-128	1.24e-28,1.24e-28,1.24e-28,-1.31e-28	1.24e-28,1.24e-28,1.24e-28,-1.31e-28
+tiny	1	-5e-01,-1.5e+00,3.5e+00,5e-01	-1,-3,7,1	-128,-128,127,127	-1.31e-28,-1.31e-28,1.24e-28,1.24e-28	-1.31e-28,-1.31e-28,1.24e-28,1.24e-28
+tiny	2	2.5e-01,7.5e-01,-2.5e-01,1.25e+00	0,2,0,2	3,127,-128,127	0,1.24e-28,-1.31e-28,1.24e-28	0,1.24e-28,-1.31e-28,1.24e-28
+tiny	3	7.5e+00,-2.5e+00,5e-01,4.5e+00	15,-5,1,9	127,-128,127,-128	1.24e-28,-1.31e-28,1.24e-28,-1.31e-28	1.24e-28,-1.31e-28,1.24e-28,-1.31e-28
+tiny	4	1e+00,-3e+00,5e+00,2e+00	2,-6,10,4	127,-128,127,127	1.24e-28,-1.31e-28,1.24e-28,1.24e-28	1.24e-28,-1.31e-28,1.24e-28,1.24e-28
+tiny	5	-1.05e+01,6.5e+00,-7.5e-01,2.25e+00	-21,13,-2,4	-128,127,-128,127	-1.31e-28,1.24e-28,-1.31e-28,1.24e-28	-1.31e-28,1.24e-28,-1.31e-28,1.24e-28
+huge	0	5e-01,1.5e+00,2.5e+00,-1.5e+00	1,3,5,-3	3,3,3,3	0,0,0,0	0,0,0,0
+huge	1	-5e-01,-1.5e+00,3.5e+00,5e-01	-1,-3,7,1	3,3,3,3	0,0,0,0	0,0,0,0
+huge	2	2.5e-01,7.5e-01,-2.5e-01,1.25e+00	0,2,0,2	3,3,3,3	0,0,0,0	0,0,0,0
+huge	3	7.5e+00,-2.5e+00,5e-01,4.5e+00	15,-5,1,9	3,3,3,3	0,0,0,0	0,0,0,0
+huge	4	1e+00,-3e+00,5e+00,2e+00	2,-6,10,4	3,3,3,3	0,0,0,0	0,0,0,0
+huge	5	-1.05e+01,6.5e+00,-7.5e-01,2.25e+00	-21,13,-2,4	3,3,3,3	0,0,0,0	0,0,0,0
+full8	0	6.35e+01,6.35e+01,6.35e+01,6.35e+01	127,127,127,127	66,66,66,66	3.2256e+04,3.2256e+04,3.2256e+04,3.2256e+04	0,0,0,0
+full8	1	-6.4e+01,-6.4e+01,-6.4e+01,-6.4e+01	-128,-128,-128,-128	-61,-61,-61,-61	-3.2768e+04,-3.2768e+04,-3.2768e+04,-3.2768e+04	-3.2768e+04,-3.2768e+04,-3.2768e+04,-3.2768e+04
+full8	2	6.35e+01,-6.4e+01,1e+01,-3e+00	127,-128,20,-6	5,5,5,5	1.024e+03,1.024e+03,1.024e+03,1.024e+03	0,0,0,0

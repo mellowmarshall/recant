@@ -11,17 +11,21 @@ use recant_onnx::{ImportError, emit, graph, import, proto};
 
 /// A message as its raw fields, to edit and write back.
 #[derive(Clone, Debug, PartialEq)]
-struct Msg(Vec<(u32, Raw)>);
+pub(crate) struct Msg(pub(crate) Vec<(u32, Raw)>);
 
 #[derive(Clone, Debug, PartialEq)]
-enum Raw {
+pub(crate) enum Raw {
+    /// A varint.
     V(u64),
+    /// A 64-bit word.
     F64(u64),
+    /// Length-delimited bytes.
     B(Vec<u8>),
+    /// A 32-bit word.
     F32(u32),
 }
 
-fn decode(b: &[u8]) -> Msg {
+pub(crate) fn decode(b: &[u8]) -> Msg {
     let fields = Reader::new(b).expect("small").map(|f| {
         let f = f.expect("well-formed");
         let v = match f.value {
@@ -35,7 +39,7 @@ fn decode(b: &[u8]) -> Msg {
     Msg(fields.collect())
 }
 
-fn varint(mut v: u64, out: &mut Vec<u8>) {
+pub(crate) fn varint(mut v: u64, out: &mut Vec<u8>) {
     while v >= 0x80 {
         out.push(v as u8 | 0x80);
         v >>= 7;
@@ -43,7 +47,7 @@ fn varint(mut v: u64, out: &mut Vec<u8>) {
     out.push(v as u8);
 }
 
-fn encode(m: &Msg) -> Vec<u8> {
+pub(crate) fn encode(m: &Msg) -> Vec<u8> {
     let mut out = Vec::new();
     for (n, v) in &m.0 {
         let n = u64::from(*n) << 3;
@@ -61,20 +65,20 @@ fn encode(m: &Msg) -> Vec<u8> {
     out
 }
 
-fn text(s: &str) -> Raw {
+pub(crate) fn text(s: &str) -> Raw {
     Raw::B(s.as_bytes().to_vec())
 }
 
 impl Msg {
-    fn get(&self, n: u32) -> Option<&Raw> {
+    pub(crate) fn get(&self, n: u32) -> Option<&Raw> {
         self.0.iter().find(|f| f.0 == n).map(|f| &f.1)
     }
 
-    fn is(&self, n: u32, s: &str) -> bool {
+    pub(crate) fn is(&self, n: u32, s: &str) -> bool {
         self.get(n) == Some(&text(s))
     }
 
-    fn set(&mut self, n: u32, v: Raw) {
+    pub(crate) fn set(&mut self, n: u32, v: Raw) {
         match self.0.iter_mut().find(|f| f.0 == n) {
             Some(f) => f.1 = v,
             None => self.0.push((n, v)),
@@ -82,7 +86,7 @@ impl Msg {
     }
 
     /// Edit the first submessage `n` that `pick` chooses.
-    fn edit(&mut self, n: u32, pick: impl Fn(&Msg) -> bool, f: impl FnOnce(&mut Msg)) {
+    pub(crate) fn edit(&mut self, n: u32, pick: impl Fn(&Msg) -> bool, f: impl FnOnce(&mut Msg)) {
         for (k, v) in &mut self.0 {
             if let (true, Raw::B(b)) = (*k == n, &mut *v) {
                 let mut m = decode(b);
@@ -339,7 +343,7 @@ fn near_misses_of_the_real_model_are_refused_by_name() {
         e,
         ImportError::Dtype {
             tensor: "x_zero_point".into(),
-            dtype: proto::UINT8
+            dtype: recant_onnx::tensor::UINT8
         }
     );
     let ulp = |t: &mut Msg| {
@@ -357,12 +361,10 @@ fn near_misses_of_the_real_model_are_refused_by_name() {
         matches!(e, ImportError::Graph(ref why) if why.contains("bias")),
         "{e}"
     );
-    let alpha = encode(&Msg(vec![
-        (1, text("alpha")),
-        (2, Raw::F32(2.0f32.to_bits())),
-        (20, Raw::V(1)),
-    ]));
-    let e = err(&node_edit("Gemm", |n| n.0.push((5, Raw::B(alpha)))));
+    let alpha = |a: &mut Msg| a.set(2, Raw::F32(2.0f32.to_bits()));
+    let e = err(&node_edit("Gemm", |n| {
+        n.edit(5, |a| a.is(1, "alpha"), alpha)
+    }));
     assert!(
         matches!(e, ImportError::Attribute { ref attribute, .. } if attribute == "alpha"),
         "{e}"

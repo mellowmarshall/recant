@@ -7,8 +7,8 @@
 
 use crate::pebble_fixtures::{DOT_PRODUCT, lowered, step, two};
 use recant_backend::exec::Outcome;
-use recant_mir::interp::{State, run, run_state};
-use recant_mir::ir::{Dir, Instr, Link, Module, Proc, Value};
+use recant_mir::interp::{State, Stop, run, run_state};
+use recant_mir::ir::{Dir, Expr, Instr, Link, Module, Proc, Value};
 use recant_mir::{park, wf};
 use recant_opt::pipeline;
 use recant_opt::sched::calls::{Footprints, rethread};
@@ -17,6 +17,7 @@ use recant_opt::sched::guards::{self, Chain};
 use recant_opt::sched::{SchedConfig, ScheduleScore, schedule, schedule_block, schedule_with};
 use recant_workloads::crc32::POLY;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 const CHACHA_QR: &str = include_str!("../../../../spec/lang/examples/chacha_quarter_round.rc");
 const LINEAR_LAYER: &str = include_str!("../../../../spec/lang/examples/linear_layer.rc");
@@ -1024,4 +1025,179 @@ fn guard_nodes_refuse_moving_guarded_writes_and_memory_across_assertions() {
         [(1, 0), (1, 2), (1, 2), (1, 0)],
         "{old:?} -> {new:?}"
     );
+}
+
+/// `chain`'s blocks of `m`'s `main` (and their diamonds' arms) as a
+/// standalone `main`: first head as `begin`, last tail as `end`.
+fn chain_main(m: &Module, chain: &Chain) -> Module {
+    let mut blocks: Vec<_> = chain
+        .members
+        .iter()
+        .map(|&b| (*m.main.blocks[b]).clone())
+        .collect();
+    blocks[0].head = Link::Ends(blocks[0].head.values().to_vec());
+    let last = blocks.last_mut().expect("members");
+    last.tail = Link::Ends(last.tail.values().to_vec());
+    blocks.extend(
+        chain
+            .arms
+            .iter()
+            .flatten()
+            .map(|&a| (*m.main.blocks[a]).clone()),
+    );
+    Module {
+        vars: m.vars.clone(),
+        procs: m.procs.clone(),
+        main: Proc {
+            name: "chain".to_string(),
+            blocks: blocks.into_iter().map(Arc::new).collect(),
+        },
+    }
+}
+
+/// Forward and backward runs of `a` and `b` agree exactly (words or stop
+/// kind) from every store in `starts`.
+fn assert_same_runs(
+    what: &str,
+    a: &Module,
+    b: &Module,
+    (fuel, budget): (u32, u32),
+    starts: &[Vec<u32>],
+) {
+    let (ca, cb) = (wf::check(a).expect("wf"), wf::check(b).expect("wf"));
+    for st in starts {
+        for dir in [Dir::Forward, Dir::Backward] {
+            assert_eq!(
+                run(&ca, dir, fuel, budget, st),
+                run(&cb, dir, fuel, budget, st),
+                "{what}: {dir:?} from {st:x?}"
+            );
+        }
+    }
+}
+
+/// Pass 3 slice 3 (#920) regression: an R-MIR link may permute slots.
+/// Swapping `i` and `byte` on the `if 1` tail of the bounds-check diamond
+/// after `call crc32_byte(ctx, byte)` in `crc32_byte.rc`'s `main` (block 13)
+/// keeps the module well formed and park-clean; that diamond is not
+/// transparent, so the chain ends at block 13, and the scheduled module
+/// stops exactly as the original (forward `SAssert` from the review's
+/// input, not `SMem`), as a whole and on the original chain's extent.
+#[test]
+fn permuted_diamond_links_end_chains_and_keep_exact_stops() {
+    let clean = lowered(CRC32_BYTE);
+    let mut crc = clean.clone();
+    let (i_slot, byte_slot) = (4usize, 5usize);
+    let blk = Arc::make_mut(&mut crc.main.blocks[13]);
+    assert!(matches!(&blk.body[..], [Instr::Call { .. }]));
+    let Link::Fork(f) = &mut blk.tail else {
+        panic!("block 13 ends with the `if 1` entry test");
+    };
+    assert_eq!(f.cond, Expr::Lit(1));
+    f.values.swap(i_slot, byte_slot);
+    let ca = wf::check(&crc).expect("a permuting link is well formed");
+    park::check(&ca).expect("and park-clean");
+
+    // The permuted diamond is not matched: block 13 ends its chain, and its
+    // join starts a new one.
+    let wide = guards::chains(&clean.main)
+        .into_iter()
+        .find(|c| c.members.contains(&13))
+        .expect("the clean loop-body chain");
+    assert_eq!(wide.members, [4, 7, 10, 13, 16, 19, 22]);
+    let split = guards::chains(&crc.main);
+    let c13 = split
+        .iter()
+        .find(|c| c.members.contains(&13))
+        .expect("chain of 13");
+    assert_eq!(c13.members, [4, 7, 10, 13]);
+    assert!(split.iter().any(|c| c.members.first() == Some(&16)));
+
+    let calls = Footprints::of(&crc);
+    let (out, rep) = schedule(&crc);
+    assert!(rep.blocks_changed > 0, "the other chains still schedule");
+    let cb = wf::check(&out).expect("scheduled wf");
+    park::check(&cb).expect("scheduled park");
+    assert_chains_hazard_free("permuted crc32_byte", &crc.main, &out.main, &calls);
+    assert_eq!(
+        out.main.blocks[13], crc.main.blocks[13],
+        "the permuting link is kept"
+    );
+
+    let review = vec![0, 0, 0, 0, 0, 0, 49, 50, 51, 52];
+    assert_eq!(run(&ca, Dir::Forward, 16, 16, &review), Err(Stop::Assert));
+    assert_eq!(run(&cb, Dir::Forward, 16, 16, &review), Err(Stop::Assert));
+    let mut starts = vec![
+        review,
+        vec![0, 0, 0, 0, 0, 0, 97, 98, 99, 100],
+        vec![u32::MAX, 0, 0, 0, 0, 0, 49, 50, 51, 52],
+        vec![0x641c_1f5c, 4, 0x9be3_e0a3, 0, 0, 0, 49, 50, 51, 52],
+    ];
+    let mut z: u32 = 0x9e37_79b9;
+    for k in 0..12u32 {
+        let mut st: Vec<u32> = (0..10)
+            .map(|_| {
+                z ^= z << 13;
+                z ^= z >> 17;
+                z ^= z << 5;
+                z
+            })
+            .collect();
+        st[i_slot] %= 6;
+        if k % 2 == 0 {
+            st[3] = 0;
+            st[byte_slot] = 0;
+        }
+        starts.push(st);
+    }
+    assert_same_runs("permuted crc32_byte", &crc, &out, (16, 16), &starts);
+
+    // The review's extracted chain (the clean chain's extent).
+    let (xa, xb) = (chain_main(&crc, &wide), chain_main(&out, &wide));
+    let cx = wf::check(&xa).expect("chain wf");
+    let edge = vec![u32::MAX, 0, 0, 0, 0, 0, 49, 50, 51, 52];
+    assert_eq!(run(&cx, Dir::Forward, 64, 0, &edge), Err(Stop::Assert));
+    for budget in [0, 16] {
+        assert_same_runs("permuted chain", &xa, &xb, (64, budget), &starts);
+    }
+
+    // A permutation on a chain's last tail (block 22's loop exit test, not a
+    // diamond link) leaves the chain whole; re-emission renames each value
+    // to the live value of its own slot, so the permutation is kept.
+    let mut tail_perm = clean.clone();
+    let Link::Fork(f) = &mut Arc::make_mut(&mut tail_perm.main.blocks[22]).tail else {
+        panic!("block 22 ends with the loop exit test");
+    };
+    f.values.swap(0, 2);
+    let ct = wf::check(&tail_perm).expect("a permuting loop tail is well formed");
+    park::check(&ct).expect("and park-clean");
+    let chain = guards::chains(&tail_perm.main)
+        .into_iter()
+        .find(|c| c.members.contains(&13))
+        .expect("loop-body chain");
+    assert_eq!(chain.members, wide.members);
+    let (tout, trep) = schedule(&tail_perm);
+    assert!(
+        chain
+            .members
+            .iter()
+            .any(|&b| tout.main.blocks[b] != tail_perm.main.blocks[b]),
+        "the chain still schedules: {} blocks changed",
+        trep.blocks_changed
+    );
+    assert_chains_hazard_free(
+        "tail-permuted crc32_byte",
+        &tail_perm.main,
+        &tout.main,
+        &calls,
+    );
+    assert_same_runs(
+        "tail-permuted crc32_byte",
+        &tail_perm,
+        &tout,
+        (16, 16),
+        &starts,
+    );
+    let (ya, yb) = (chain_main(&tail_perm, &chain), chain_main(&tout, &chain));
+    assert_same_runs("tail-permuted chain", &ya, &yb, (64, 0), &starts);
 }

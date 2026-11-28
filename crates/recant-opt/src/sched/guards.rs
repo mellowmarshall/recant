@@ -9,6 +9,12 @@
 //! run into small blocks. A [`Chain`] is a maximal sequence of blocks joined
 //! by these diamonds; [`schedule_chain`] schedules it as one superblock.
 //!
+//! **Identity links only.** A link passes one value per store variable in
+//! store order, so it may permute slots. A diamond is transparent only when
+//! its `if 1` tail passes each slot's own live value in place and each arm
+//! passes its head values on unchanged; a diamond with any slot permutation
+//! is not matched, and the chain ends there.
+//!
 //! **Guard nodes.** The chain's blocks are flattened into one straight-line
 //! block (each join's head values renamed to the live values of their slots)
 //! and each exit assertion becomes a guard node of [`Dag`]: it reads every
@@ -24,9 +30,12 @@
 //!
 //! **Re-emission.** The scheduled order is rethreaded on the flat block
 //! ([`rethread`]) and cut at its guards: the instructions before guard `k`
-//! form block `k - 1`'s body, whose `if 1` tail passes the live values; each
-//! join keeps its head (and its assertion) unchanged, and the instructions
-//! after it read its head values. Arms, heads, and labels never change.
+//! form block `k - 1`'s body, whose `if 1` tail passes the live values in
+//! slot order (the identity it passed before); each join keeps its head
+//! (and its assertion) unchanged, the instructions after it read its head
+//! values, and the last block's tail keeps its order (each value renamed to
+//! the live value of its own slot). Arms, heads, labels, regions, and
+//! conditions never change.
 //!
 //! **Guards.** A changed chain is kept only after [`Dag::verify_order`] and
 //! forward, backward, and round-trip interpreter agreement on the chain as a
@@ -75,6 +84,16 @@ fn diamond(p: &Proc, at: &HashMap<Label, usize>, a: usize) -> Option<([usize; 2]
         return None;
     };
     if f.region != Region::If || f.cond != Expr::Lit(1) {
+        return None;
+    }
+    // A link may permute slots; only an identity pass (slot `s` passes its
+    // own live value) is transparent, which flattening and re-emission keep.
+    let slot = ancilla::slots(&p.blocks[a]);
+    if f.values
+        .iter()
+        .enumerate()
+        .any(|(s, v)| slot.get(v) != Some(&s))
+    {
         return None;
     }
     let arm = |l: Label| -> Option<(usize, Label)> {

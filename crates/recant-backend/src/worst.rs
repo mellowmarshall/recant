@@ -1,10 +1,13 @@
 //! The PISA-T worst case of a compiled program (#394, slice 2 of #24):
 //! for each target (`main`, a procedure, an inverted procedure), the most
-//! instructions of each kind that any run of its code retires, forward or
-//! backward, from any machine state its code starts in, its callees'
-//! included. The kinds are the caller's: `weigh` gives each instruction's
-//! counts (for example the Recant-Core model's EX classes, a memory
-//! access, and one retired instruction).
+//! instructions of each kind that any run of its code retires, and the
+//! word it stops on decodes, forward or backward, from any machine state
+//! its code starts in, its callees' included. The kinds are the caller's:
+//! `weigh` gives each instruction's counts when it retires (for example
+//! the Recant-Core model's EX classes, a memory access, one retired
+//! instruction, and its operand reads), and `stopped` its counts when a
+//! run stops on it: decoded, not retired (the core's ID operand reads),
+//! at most `weigh`'s.
 //!
 //! The rules are the R-MIR worst case's (`recant_mir::cost`, module doc),
 //! over the target's R-MIR code ([`Target::code`]) with each block's pass
@@ -23,6 +26,20 @@
 //! landing it does not take), so the count is an upper bound, and equal
 //! to a run's where every block's code runs whole: a program with one
 //! block per target.
+//!
+//! **The stop** (#940). A run that stops retires a prefix of a path
+//! (`recant_mir::cost`: an assertion has no events) and decodes one word
+//! more, the one it stops on. On the path that word's pass counts it
+//! already (its `weigh`, at least its `stopped`). Off the path it is the
+//! landing of a jump the rules cut, whose entry assertion is false (a
+//! loop's return past its bound, a literal entry's other way): a branch
+//! word, since each branch is a come-from the other way. So each
+//! target's worst case adds, once, the most `stopped` of each kind of a
+//! branch word of its code and its callees' code ([`stop`]); a callee's
+//! worst case in its caller's pass does not (a run stops once). The
+//! forward `HALT`, which stops a finished run, stays in its block's code.
+//! `step_even.rc` backward passes its loop twice, its bound, and stops on
+//! the third pass's landing `BNZ`: one operand read past its passes.
 
 use crate::{Compiled, Target};
 use recant_emu::encoding::decode;
@@ -36,14 +53,19 @@ use std::collections::HashMap;
 pub type Worst<const N: usize> = Result<[u64; N], Unbounded>;
 
 /// The worst case of every target of `c`, compiled from `m`, in compile
-/// order, with `weigh` each instruction's counts.
+/// order, with `weigh` each retired instruction's counts and `stopped`
+/// the counts of the word a run stops on (module doc).
 pub fn targets<const N: usize>(
     c: &Compiled,
     m: &Module,
     weigh: &dyn Fn(Instr) -> [u64; N],
+    stopped: &dyn Fn(Instr) -> [u64; N],
 ) -> Vec<(Target, Worst<N>)> {
     let (order, _, memo) = solved(c, m, weigh);
-    order.into_iter().map(|t| (t, memo[&t].clone())).collect()
+    order
+        .into_iter()
+        .map(|t| (t, memo[&t].clone().and_then(|w| stops(w, c, m, t, stopped))))
+        .collect()
 }
 
 /// The worst case of `main`'s runs in direction `dir` alone (its callees'
@@ -52,11 +74,80 @@ pub fn main_in<const N: usize>(
     c: &Compiled,
     m: &Module,
     weigh: &dyn Fn(Instr) -> [u64; N],
+    stopped: &dyn Fn(Instr) -> [u64; N],
     dir: Dir,
 ) -> Worst<N> {
     let (_, code, memo) = solved(c, m, weigh);
     let own = own(m, Target::Main, &code, &memo)?;
-    worst_dir(&m.main, None, &writes(m), &own, dir)
+    let w = worst_dir(&m.main, None, &writes(m), &own, dir)?;
+    stops(w, c, m, Target::Main, stopped)
+}
+
+/// Target `t`'s worst case `w` with its stop ([`stop`]) added:
+/// [`Unbounded::Overflow`] where a count reaches 2^64 − 1, a sum that
+/// saturated, as `worst_dir` reads one (at block 0's head: no loop to
+/// name).
+fn stops<const N: usize>(
+    w: [u64; N],
+    c: &Compiled,
+    m: &Module,
+    t: Target,
+    stopped: &dyn Fn(Instr) -> [u64; N],
+) -> Worst<N> {
+    let w = add(w, stop(c, m, t, stopped));
+    match w.contains(&u64::MAX) {
+        true => Err(Unbounded::Overflow {
+            site: Site::Head(0),
+        }),
+        false => Ok(w),
+    }
+}
+
+/// The most a run of target `t` counts for the word it stops on past its
+/// path (module doc, The stop): of each kind, the largest `stopped` of a
+/// branch word of `t`'s code or of a target it calls, directly or not.
+fn stop<const N: usize>(
+    c: &Compiled,
+    m: &Module,
+    t: Target,
+    stopped: &dyn Fn(Instr) -> [u64; N],
+) -> [u64; N] {
+    let mut reach = vec![t];
+    let mut at = 0;
+    while let Some(&p) = reach.get(at) {
+        for (_, q, _) in calls(m, p) {
+            if !reach.contains(&q) {
+                reach.push(q);
+            }
+        }
+        at += 1;
+    }
+    let prog = &c.program.machine.prog;
+    c.blocks
+        .iter()
+        .filter(|b| reach.contains(&b.target))
+        .flat_map(|b| &prog[b.start as usize..(b.start + b.len) as usize])
+        .map(|w| decode(*w))
+        .filter(|i| {
+            matches!(
+                i,
+                Instr::Bnz { .. }
+                    | Instr::Cbnz { .. }
+                    | Instr::Bgtz { .. }
+                    | Instr::Cbgtz { .. }
+                    | Instr::Bra { .. }
+                    | Instr::Cbra { .. }
+            )
+        })
+        .fold([0; N], |a, i| {
+            let x = stopped(i);
+            std::array::from_fn(|k| a[k].max(x[k]))
+        })
+}
+
+/// `a + b`, each kind saturating.
+fn add<const N: usize>(a: [u64; N], b: [u64; N]) -> [u64; N] {
+    std::array::from_fn(|k| a[k].saturating_add(b[k]))
 }
 
 /// Each target's code weighed by block, and every target solved.
@@ -80,10 +171,9 @@ fn solved<const N: usize>(
             order.push(b.target);
         }
         let words = &c.program.machine.prog[b.start as usize..(b.start + b.len) as usize];
-        let sum = words.iter().fold([0u64; N], |a, w| {
-            let x = weigh(decode(*w));
-            std::array::from_fn(|k| a[k].saturating_add(x[k]))
-        });
+        let sum = words
+            .iter()
+            .fold([0u64; N], |a, w| add(a, weigh(decode(*w))));
         code.insert((b.target, b.block), sum);
     }
     // a call site's `SWAPBR` runs twice: out to the callee, and again when
@@ -99,7 +189,7 @@ fn solved<const N: usize>(
             };
             let x = weigh(decode(c.program.machine.prog[at as usize]));
             let w = code.entry((b.target, b.block)).or_insert([0; N]);
-            *w = std::array::from_fn(|k| w[k].saturating_add(x[k]));
+            *w = add(*w, x);
         }
     }
     let writes = writes(m);
@@ -207,7 +297,7 @@ fn own<const N: usize>(
             Some(Err(_)) if q != p => return Err(Unbounded::Callee { site, callee }),
             _ => [0; N],
         };
-        own[b] = std::array::from_fn(|k| own[b][k].saturating_add(w[k]));
+        own[b] = add(own[b], w);
     }
     Ok(own)
 }

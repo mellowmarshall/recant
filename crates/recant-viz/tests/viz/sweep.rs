@@ -148,6 +148,28 @@ fn a_broken_sweep_is_refused_not_drawn() {
     let mut neg = energy.clone();
     neg[0].rows[3].clocked.0 = -1e-9;
     assert!(sweep(&neg, &prices).is_err());
+    // Later comparison's Baseline A mismatch (NaN or shifted) must be refused.
+    let mut bad_base_nan = energy.clone();
+    bad_base_nan[1].rows[0].baseline_j = f64::NAN;
+    assert!(sweep(&bad_base_nan, &prices).is_err());
+    let mut bad_base_2x = energy.clone();
+    bad_base_2x[1].rows[0].baseline_j *= 2.0;
+    assert!(sweep(&bad_base_2x, &prices).is_err());
+    // Reversed Clocked and Gated ranges (low > high) must be refused.
+    let mut rev_clocked = s.clone();
+    let (lo, hi) = rev_clocked.tracks[0].clocked[0];
+    assert!(lo < hi);
+    rev_clocked.tracks[0].clocked[0] = (hi, lo);
+    assert!(svg(&rev_clocked, 0).is_err());
+    let mut rev_gated = s.clone();
+    let (lo, hi) = rev_gated.tracks[0].gated[0];
+    assert!(lo < hi);
+    rev_gated.tracks[0].gated[0] = (hi, lo);
+    assert!(svg(&rev_gated, 0).is_err());
+    // Energy overflowing to +inf when scaled to nJ must be refused.
+    let mut huge = s.clone();
+    huge.tracks[0].clocked[0].1 = f64::MAX;
+    assert!(svg(&huge, 0).is_err());
 }
 
 #[test]

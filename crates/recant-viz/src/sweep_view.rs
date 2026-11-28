@@ -77,7 +77,7 @@ impl Sweep {
         if self.points.is_empty() {
             return Err("a sweep without operating points".into());
         }
-        if let Some(p) = self.points.iter().find(|p| !positive(p.hz)) {
+        if let Some(p) = self.points.iter().find(|p| !positive(p.hz / 1e6)) {
             return Err(format!(
                 "{}: clock {} Hz is not finite and positive",
                 p.set, p.hz
@@ -89,10 +89,22 @@ impl Sweep {
             if t.clocked.len() != n || t.gated.len() != n {
                 return Err(format!("{at}: not one figure per operating point"));
             }
+            if !positive(t.baseline_hz / 1e6) {
+                return Err(format!(
+                    "{at}: baseline clock {} Hz is not finite and positive",
+                    t.baseline_hz
+                ));
+            }
             let ends = t.clocked.iter().chain(&t.gated).flat_map(|e| [e.0, e.1]);
-            let mut all = [t.baseline_j, t.baseline_hz].into_iter().chain(ends);
-            if let Some(v) = all.find(|v| !positive(*v)) {
-                return Err(format!("{at}: {v} is not finite and positive"));
+            if let Some(v) = [t.baseline_j]
+                .into_iter()
+                .chain(ends)
+                .find(|v| !positive(*v * 1e9))
+            {
+                return Err(format!("{at}: {v} J is not finite and positive in nJ"));
+            }
+            if let Some(&(lo, hi)) = t.clocked.iter().chain(&t.gated).find(|&&(lo, hi)| lo > hi) {
+                return Err(format!("{at}: reversed energy range {lo}..{hi} J"));
             }
         }
         Ok(())
@@ -146,7 +158,9 @@ pub fn sweep(energy: &[Comparison], prices: &[Prices]) -> Result<Sweep, String> 
         };
         for c in energy {
             let o = &c.rows[i];
-            if (o.kernel, o.workload) != (r.kernel, r.workload) {
+            if (o.kernel, o.workload) != (r.kernel, r.workload)
+                || o.baseline_j.to_bits() != r.baseline_j.to_bits()
+            {
                 return Err(format!("{}: the sets' rows differ at {i}", c.set));
             }
             t.clocked.push(o.clocked);

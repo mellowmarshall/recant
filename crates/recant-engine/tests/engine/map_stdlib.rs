@@ -370,3 +370,30 @@ fn an_arm_that_changes_the_bits_its_condition_reads_is_still_refused() {
     assert!(add.contains("r += 0x6DB88320"), "the mutation applies");
     assert_eq!(mapped(&add), assert);
 }
+
+#[test]
+fn a_loop_invariant_zero_keeps_its_pre_slice11_record_width_at_msize_zero() {
+    // Issue #886: the loop-invariant pass proves `v` zero without refusing
+    // on failure, so its proof stays exact at msize == 0. The trailing
+    // `v += 0` breaks the mirror `v ^= x; v ^= x`, so `v` is sent, as on
+    // `main` before slice 11 (9 slots); only a refused zero check trims it.
+    let m = parse_rc(
+        "x v\nprocedure main\n  for i = 0 to 3 do\n    v ^= x;\n    v ^= x;\n    v += 0\n  rof",
+    );
+    let c = wf::check(&m).expect("wf");
+    let lanes = [
+        vec![vec![0], vec![7], vec![u32::MAX]],
+        vec![vec![0x1234_5678], vec![1], vec![42]],
+    ];
+    let golden = |s: &[u32]| Some(vec![s[0], 0, 0]);
+    let ((m1, _), (m2, _)) =
+        check_one_and_two_mem("loop_invariant_noop", &c, 0, &[0], &lanes, &golden);
+    let m0 = map(&c, &[0], &lanes).expect("map");
+    let m0_k2 = map_mem_on(&c, 0, &[0], &lanes, 2).expect("map_mem_on 2");
+    assert_eq!(m0.plan.config, m1.plan.config, "map == map_mem(_, 0)");
+    assert_eq!(m0.iteration, m1.iteration, "map iteration == map_mem(_, 0)");
+    assert_eq!(m0_k2.plan.config, m2.plan.config, "K=2 config");
+    assert_eq!(m0.sent, vec![0, 1], "x and v sent at msize == 0");
+    assert_eq!(m2.sent, vec![0, 1], "x and v sent on K=2");
+    assert_eq!(m0.iteration.len(), 9, "pre-slice-11 slot count");
+}

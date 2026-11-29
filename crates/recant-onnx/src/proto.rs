@@ -16,12 +16,13 @@
 //! - a second `graph`, two initializers or two attributes of one node with
 //!   the same name, two opset imports of one domain;
 //! - more than the caps below of nodes, initializers, graph values, node
-//!   inputs and outputs, attributes or opsets, each checked before its
-//!   value is stored, so memory stays a small multiple of the input.
+//!   inputs and outputs, attributes, attribute `ints` or opsets, each
+//!   checked before its value is stored, so memory stays a small multiple
+//!   of the input.
 
 use crate::ImportError;
 use crate::tensor::{MAX_DIMS, Tensor, int, tensor, text, wire};
-use crate::wire::Reader;
+use crate::wire::{Reader, varints};
 use std::collections::HashSet;
 
 /// The most nodes of a graph.
@@ -36,6 +37,9 @@ pub const MAX_NODE_VALUES: usize = 16;
 pub const MAX_ATTRS: usize = 32;
 /// The most opset imports.
 pub const MAX_OPSETS: usize = 64;
+/// The most values of an `ints` attribute: a begin and an end pad for
+/// each of [`MAX_DIMS`] dims.
+pub const MAX_ATTR_INTS: usize = 2 * MAX_DIMS;
 
 /// A `ModelProto`: its opsets and its graph.
 #[derive(Clone, Debug, Default)]
@@ -107,9 +111,13 @@ pub struct Attr {
     pub f: Option<f32>,
     /// `i` (3).
     pub i: Option<i64>,
-    /// Any other value field was set (`s`, `t`, `floats`, `ints`,
-    /// `strings`, `tensors`, `tp`, `type_protos`, `ref_attr_name`): the
-    /// matcher reads none of them.
+    /// `s` (4), refused unless UTF-8.
+    pub s: Option<String>,
+    /// `ints` (8), packed or not, at most [`MAX_ATTR_INTS`] values.
+    pub ints: Vec<i64>,
+    /// Any other value field was set (`t`, `floats`, `strings`,
+    /// `tensors`, `tp`, `type_protos`, `ref_attr_name`): the matcher reads
+    /// none of them.
     pub other: bool,
 }
 
@@ -349,6 +357,7 @@ fn node(buf: &[u8]) -> Result<Node, ImportError> {
 fn attr(buf: &[u8], node: &str) -> Result<Attr, ImportError> {
     const A: &str = "AttributeProto";
     let mut a = Attr::default();
+    let mut ints = Vec::new();
     let mut refused = None;
     for f in Reader::new(buf).map_err(wire(A))? {
         let f = f.map_err(wire(A))?;
@@ -356,9 +365,11 @@ fn attr(buf: &[u8], node: &str) -> Result<Attr, ImportError> {
             1 => a.name = text(&f, A)?,
             2 => a.f = Some(f32::from_bits(f.fixed32().map_err(wire(A))?)),
             3 => a.i = Some(int(&f, A)?),
+            4 => a.s = Some(text(&f, A)?),
+            8 => varints(&f, &mut ints, MAX_ATTR_INTS).map_err(wire(A))?,
             6 | 11 => refused = Some(true),
             22 | 23 => refused = Some(false),
-            4 | 5 | 7 | 8 | 9 | 10 | 14 | 15 | 21 => a.other = true,
+            5 | 7 | 9 | 10 | 14 | 15 | 21 => a.other = true,
             20 => match int(&f, A)? {
                 5 | 10 => refused = Some(true),
                 11 | 12 => refused = Some(false),
@@ -367,6 +378,7 @@ fn attr(buf: &[u8], node: &str) -> Result<Attr, ImportError> {
             _ => {}
         }
     }
+    a.ints = ints.into_iter().map(|v| v as i64).collect();
     match refused {
         Some(true) => Err(ImportError::Subgraph {
             node: node.to_string(),

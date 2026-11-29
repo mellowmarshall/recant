@@ -5,7 +5,7 @@
 //! per-channel scale, a 3-D weight, a uint8 zero point, a bias scale off
 //! by one ulp, a Gemm alpha, an old opset).
 
-use crate::{CHAIN, DIGITS, digits, tie};
+use crate::{CHAIN, DIGITS, digits, layers, tie};
 use recant_onnx::wire::{MAX_BYTES, Reader, Value, WireError};
 use recant_onnx::{ImportError, emit, graph, import, proto};
 
@@ -130,9 +130,7 @@ fn the_digits_model_imports_as_its_layer_table() {
         "the test's writer round-trips the file"
     );
     let m = digits();
-    let shape: Vec<_> = m
-        .net
-        .layers
+    let shape: Vec<_> = layers(&m)
         .iter()
         .map(|l| (l.n, l.k, l.za, l.zw, l.zy, l.relu))
         .collect();
@@ -155,7 +153,7 @@ fn the_digits_model_imports_as_its_layer_table() {
     assert_eq!(m.source.matches("\nprocedure ").count(), 32 + 10 + 2 + 2);
     let t = tie();
     assert_eq!(
-        (t.net.layers.len(), t.rom.words.len(), t.layout.vars.len()),
+        (t.net.stages.len(), t.rom.words.len(), t.layout.vars.len()),
         (1, 16 + 4 + 255, 10)
     );
 }
@@ -270,9 +268,9 @@ fn near_misses_of_the_real_model_are_refused_by_name() {
         matches!(e, ImportError::Domain { ref domain, .. } if domain == "com.microsoft"),
         "{e}"
     );
-    let e = err(&node_edit("Gemm", |n| n.set(4, text("Conv"))));
+    let e = err(&node_edit("Gemm", |n| n.set(4, text("ConvTranspose"))));
     assert!(
-        matches!(e, ImportError::Op { ref op, .. } if op == "Conv"),
+        matches!(e, ImportError::Op { ref op, .. } if op == "ConvTranspose"),
         "{e}"
     );
     let entry = encode(&Msg(vec![(1, text("location")), (2, text("w.bin"))]));

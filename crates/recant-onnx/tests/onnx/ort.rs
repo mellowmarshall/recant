@@ -5,14 +5,15 @@
 //! exact-tie probe, where ORT rounds half to even and TFLite's fixed-point
 //! double rounding (`recant_workloads::quant`) does not.
 
-use crate::{CHAIN_ORT, DIGITS_ORT, Row, TIE_ORT, chain, digits, rows, tie};
+use crate::{CHAIN_ORT, DIGITS_ORT, Row, TIE_ORT, chain, digits, layers, rows, tie};
 use recant_onnx::Imported;
-use recant_onnx::requant::{accumulate, dequantize, forward, quantize, requant, step};
+use recant_onnx::graph::Stage;
+use recant_onnx::requant::{accumulate, dequantize, quantize, requant, stage, step};
 use recant_workloads::quant::{Activation, Requant, requantize};
 
 /// Check one row through the golden and the step tables; the number of
 /// int8 values compared.
-fn check_row(m: &Imported, r: &Row) -> usize {
+pub(crate) fn check_row(m: &Imported, r: &Row) -> usize {
     let net = &m.net;
     let xq: Vec<i32> =
         r.x.iter()
@@ -20,15 +21,21 @@ fn check_row(m: &Imported, r: &Row) -> usize {
             .collect();
     assert_eq!(xq, r.q[0], "{} {}: QuantizeLinear", r.kind, r.id);
     let mut a = xq;
-    for (l, layer) in net.layers.iter().enumerate() {
-        let accs = accumulate(layer, &a);
-        let by_table: Vec<i32> = accs
-            .iter()
-            .map(|acc| step(&m.rom.tables[l], *acc as i32))
-            .collect();
-        a = forward(layer, &a);
-        assert_eq!(a, r.q[l + 1], "{} {}: layer {l}", r.kind, r.id);
-        assert_eq!(by_table, a, "{} {}: layer {l} step table", r.kind, r.id);
+    for (l, s) in net.stages.iter().enumerate() {
+        let by_table: Option<Vec<i32>> = match s {
+            Stage::Layer(layer) => Some(
+                accumulate(layer, &a)
+                    .iter()
+                    .map(|acc| step(&m.rom.tables[l], *acc as i32))
+                    .collect(),
+            ),
+            Stage::MaxPool(_) => None,
+        };
+        a = stage(s, &a);
+        assert_eq!(a, r.q[l + 1], "{} {}: stage {l}", r.kind, r.id);
+        if let Some(t) = by_table {
+            assert_eq!(t, a, "{} {}: stage {l} step table", r.kind, r.id);
+        }
     }
     let y: Vec<u32> = a
         .iter()
@@ -69,7 +76,7 @@ fn argmax(v: &[i32]) -> usize {
 #[test]
 fn golden_matches_ort_on_every_chain_row() {
     let m = chain();
-    let shape: Vec<_> = m.net.layers.iter().map(|l| (l.n, l.k, l.relu)).collect();
+    let shape: Vec<_> = layers(&m).iter().map(|l| (l.n, l.k, l.relu)).collect();
     assert_eq!(shape, [(5, 6, true), (3, 5, false)]);
     let rs = rows(CHAIN_ORT);
     let values: usize = rs.iter().map(|r| check_row(&m, r)).sum();
@@ -109,7 +116,7 @@ fn quantize_linear_ties_round_half_to_even_as_ort() {
 fn step_tables_equal_the_golden_on_every_reachable_accumulator() {
     let mut swept = 0u64;
     for m in [digits(), tie(), chain()] {
-        for (i, l) in m.net.layers.iter().enumerate() {
+        for (i, l) in layers(&m).into_iter().enumerate() {
             let (lo, hi) = recant_onnx::requant::acc_range(l, i).expect("in range");
             let t = &m.rom.tables[i];
             let g = |a: i32| requant(a, l.s_f32, l.zy, l.relu);
@@ -145,7 +152,7 @@ fn step_tables_equal_the_golden_on_every_reachable_accumulator() {
 #[test]
 fn exact_ties_follow_ort_half_even_where_tflite_rounds_away() {
     let m = tie();
-    let l = &m.net.layers[0];
+    let l = layers(&m)[0];
     assert_eq!((l.s_f32, l.zy, l.n, l.k), (0.5, 3, 4, 4));
     let rq = Requant::from_real(f64::from(l.s_f32));
     let (mut ties, mut differ) = (0, 0);

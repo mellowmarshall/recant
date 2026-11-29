@@ -8,10 +8,11 @@
 //!   input is a float tensor of rank 2 or more whose first dim, the batch,
 //!   is 1 or symbolic (a model of any batch size computes each sample
 //!   alone, so a symbolic batch is read as one sample; a fixed batch above
-//!   1 is refused), and whose other dims are fixed. A layer reads a 2-D
-//!   value of its input count; a `Flatten` (axis 1) or a `Reshape` to
-//!   `[1, w]`, `[1, -1]` or `[-1, w]` gives one; the graph output is a
-//!   float `[batch, n]` of the last layer's output count.
+//!   1 is refused), and whose other dims are fixed. A dense layer reads a
+//!   2-D value of its input count; a `Flatten` (axis 1) or a `Reshape` to
+//!   `[1, w]`, `[1, -1]` or `[-1, w]` gives one. A `Conv`, `QLinearConv` or
+//!   `MaxPool` reads a value of rank 3 or 4 (`crate::conv`); the graph
+//!   output is a float `[batch, n]` of the last stage's output count.
 
 use crate::ImportError;
 use crate::proto::{Dim, Graph, Value};
@@ -30,6 +31,9 @@ const OPS: &[(&str, usize, usize)] = &[
     ("Flatten", 1, 1),
     ("Reshape", 2, 2),
     ("QLinearMatMul", 8, 8),
+    ("Conv", 2, 3),
+    ("QLinearConv", 8, 9),
+    ("MaxPool", 1, 1),
 ];
 
 /// Check every node of `g` and that each value is given once.
@@ -93,12 +97,11 @@ fn batch(v: &Value, d: &Dim) -> Result<(), ImportError> {
     }
 }
 
-/// The width and rank of the value flowing down the chain.
+/// The shape of one sample of the value flowing down the chain: its dims
+/// after the batch (`[width]` for a 2-D value).
 pub(crate) struct Flow {
-    /// The values per sample.
-    pub(crate) width: usize,
-    /// The value is 2-D (`[1, width]`).
-    pub(crate) flat: bool,
+    /// The dims after the batch.
+    pub(crate) dims: Vec<usize>,
 }
 
 impl Flow {
@@ -114,34 +117,44 @@ impl Flow {
             return Err(shape_error(v, "it has rank 1, with no batch dim"));
         }
         batch(v, b)?;
-        let width = rest.iter().try_fold(1usize, |n, d| match d {
-            Dim::Fixed(d) if *d > 0 => n.checked_mul(*d as usize).filter(|n| *n <= MAX_ELEMENTS),
-            _ => None,
-        });
-        match width {
-            Some(width) => Ok(Flow {
-                width,
-                flat: rest.len() == 1,
-            }),
-            None => Err(shape_error(v, "a dim after the batch is not a fixed size")),
+        let mut dims: Vec<usize> = Vec::with_capacity(rest.len());
+        for d in rest {
+            let width: usize = dims.iter().product();
+            match d {
+                Dim::Fixed(d)
+                    if *d > 0
+                        && width
+                            .checked_mul(*d as usize)
+                            .is_some_and(|n| n <= MAX_ELEMENTS) =>
+                {
+                    dims.push(*d as usize)
+                }
+                _ => return Err(shape_error(v, "a dim after the batch is not a fixed size")),
+            }
         }
+        Ok(Flow { dims })
+    }
+
+    /// The values per sample.
+    pub(crate) fn width(&self) -> usize {
+        self.dims.iter().product()
     }
 
     /// A layer of `k` inputs and `n` outputs (node `node`).
     pub(crate) fn layer(&mut self, node: &str, k: usize, n: usize) -> Result<(), ImportError> {
-        if !self.flat {
+        if self.dims.len() != 1 {
             return refuse(format!("{node} reads a value of rank above 2"));
         }
-        if k != self.width {
-            return refuse(format!("{node} takes {k} values, given {}", self.width));
+        if k != self.width() {
+            return refuse(format!("{node} takes {k} values, given {}", self.width()));
         }
-        self.width = n;
+        self.dims = vec![n];
         Ok(())
     }
 
     /// A `Flatten` (axis 1): `[1, width]`.
     pub(crate) fn flatten(&mut self) {
-        self.flat = true;
+        self.dims = vec![self.width()];
     }
 
     /// A `Reshape` to the target `t`: `[1, w]`, `[1, -1]` or `[-1, w]`,
@@ -151,7 +164,7 @@ impl Flow {
             true => t.ints()?,
             false => Vec::new(),
         };
-        let w = self.width as i64;
+        let w = self.width() as i64;
         match dims.as_slice() {
             [1, b] | [-1, b] if *b == w => {}
             [1, -1] => {}
@@ -162,7 +175,7 @@ impl Flow {
                 });
             }
         }
-        self.flat = true;
+        self.flatten();
         Ok(())
     }
 
@@ -172,7 +185,7 @@ impl Flow {
             return Err(shape_error(v, "it is not a float tensor of known shape"));
         };
         match dims.as_slice() {
-            [b, Dim::Fixed(n)] if *n == self.width as i64 => batch(v, b),
+            [b, Dim::Fixed(n)] if self.dims == [*n as usize] => batch(v, b),
             _ => Err(shape_error(
                 v,
                 "it is not [batch, the last layer's output count]",

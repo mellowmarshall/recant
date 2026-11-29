@@ -16,12 +16,15 @@
 //!
 //! [`import`] runs the stages: [`wire`] reads the protobuf encoding,
 //! [`proto`] and [`tensor`] decode the ONNX messages, [`graph`] matches the
-//! QDQ chain, [`requant`] builds the step tables from the ORT golden, and
-//! [`emit`] writes the program and checks it through the toolchain (parse,
-//! check, lowering to R-MIR, well-formedness, park flags). It uses no
-//! third-party code.
+//! QDQ chain (with [`conv`] for the 1-D and 2-D `Conv`, `QLinearConv` and
+//! `MaxPool` windows of #947, slice 2), [`requant`] builds the step tables
+//! from the ORT golden, and [`emit`] writes the program and checks it
+//! through the toolchain (parse, check, lowering to R-MIR, well-formedness,
+//! park flags). It uses no third-party code.
 
+pub mod conv;
 pub mod emit;
+mod emit_conv;
 pub mod graph;
 pub mod proto;
 mod qparams;
@@ -106,7 +109,8 @@ pub enum ImportError {
         /// Its element count.
         len: usize,
     },
-    /// A weight, bias or reshape target of the wrong shape.
+    /// A weight, bias or reshape target of the wrong shape (a dense weight
+    /// is 2-D; a convolution's is checked against its window, by name).
     Shape {
         /// The tensor.
         tensor: String,
@@ -223,7 +227,7 @@ impl std::fmt::Display for ImportError {
                 )
             }
             ImportError::Shape { tensor, dims } => {
-                write!(f, "{tensor}: shape {dims:?} is not 2-D as needed")
+                write!(f, "{tensor}: shape {dims:?} is not the shape needed")
             }
             ImportError::Attribute {
                 node,

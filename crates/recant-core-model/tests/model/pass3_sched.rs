@@ -46,6 +46,10 @@ const POPCOUNT: &str = include_str!("../../../../spec/lang/examples/scoped/popco
 /// chains after them (Pass 3 slice 2, #909): the end-to-end multi-call case.
 const MULTI_CALL_ARX: &str = include_str!("../../../recant-opt/tests/fixtures/multi_call_arx.rc");
 
+/// #938's 32-sample signed closed-loop `pid_struct.rc` in core operators
+/// (the same R-MIR): the Pass 3 unstaggered peak regression #941.
+const SIGNED_PID_LOOP: &str = include_str!("../../../recant-opt/tests/fixtures/signed_pid_loop.rc");
+
 /// Two independent RFC 8439 ChaCha20 quarter rounds in one straight-line block.
 const DUAL_CHACHA_QR: &str = include_str!("../../../recant-opt/tests/fixtures/dual_chacha_qr.rc");
 
@@ -486,7 +490,7 @@ fn stdlib_stores(name: &str, src: &str) -> Vec<Vec<u32>> {
 const SLICE2_KERNELS: [(&str, &str, u32, bool, usize); 6] = [
     ("crc32_byte", CRC32_BYTE, 4, true, 4),
     ("siphash_round", SIPHASH_ROUND, 0, true, 1),
-    ("pid_struct", PID_STRUCT, 8, true, 17),
+    ("pid_struct", PID_STRUCT, 8, true, 15),
     ("fir_array", FIR_ARRAY, 8, false, 9),
     ("popcount", POPCOUNT, 0, false, 0),
     ("multi_call_arx", MULTI_CALL_ARX, 0, true, 1),
@@ -755,5 +759,52 @@ fn pass3_slice3_schedules_across_assertion_guards_alone_and_best_staggered() {
     for (what, t) in [("(a) unstaggered", flat), ("(b) best-stagger", best)] {
         assert!(t[1] > t[0], "{what}: bundles {} -> {}", t[0], t[1]);
         assert!(t[3] < t[2], "{what}: cycles {} -> {}", t[2], t[3]);
+    }
+}
+
+/// #941: on `signed_pid_loop.rc` (161 data words, 3 run lines), Pass 3 once
+/// raised the unstaggered peak from 9313.2 fF to 9348.4 fF: one issue group
+/// `SUB r17, r11 | SWAP r13, r5` (4 operand reads, `+34` stages on the ID
+/// read phase) reached ID while two `MAC | ROTL` bundles were in EX. Pass 3
+/// alone now keeps the unstaggered peak and the active peak, gains bundles
+/// and cycles, and at its best stagger cuts the peak below naive.
+#[test]
+fn pass3_keeps_unstaggered_peak_and_staggered_cuts_it_on_signed_closed_loop_pid() {
+    let name = "signed_pid_loop";
+    let m = measure_slice2(name, SIGNED_PID_LOOP, 161, 19);
+    let (n, p, best) = (&m.naive_flat, &m.sched_flat, &m.combined.scheduled);
+    println!(
+        "pass3 #941 {name} (UNCALIBRATED [I]):\n  naive: {}\n  pass3: {}\n  \
+         pass3+stagger {:?}: {}",
+        row(n),
+        row(p),
+        best.offsets,
+        row(best)
+    );
+    assert!(
+        p.tank.peak_f() <= n.tank.peak_f() + 1e-24,
+        "{name}: Pass 3 alone raised peak {:e} -> {:e}",
+        n.tank.peak_f(),
+        p.tank.peak_f()
+    );
+    assert!(
+        p.tank.active_peak_f() <= n.tank.active_peak_f() + 1e-24,
+        "{name}: Pass 3 alone raised the active peak"
+    );
+    assert!(p.events.bundles > n.events.bundles && p.events.cycles < n.events.cycles);
+    assert!(
+        best.tank.peak_f() < n.tank.peak_f(),
+        "{name}: staggered peak {:e} not below naive {:e}",
+        best.tank.peak_f(),
+        n.tank.peak_f()
+    );
+    for offsets in [vec![0; m.stores.len()], best.offsets.clone()] {
+        assert_staggered_lockstep_and_end_parity(
+            name,
+            &m.naive_comp,
+            &m.sched_comp,
+            &m.stores,
+            &offsets,
+        );
     }
 }

@@ -48,7 +48,7 @@ use crate::ancilla;
 use crate::emit::{rename_expr, rename_rest};
 use crate::sched::beam::{ScheduleScore, schedule_dag};
 use crate::sched::calls::{Footprints, rethread};
-use crate::sched::dag::{Dag, Island, Node};
+use crate::sched::dag::{Dag, Exit, Island, Node};
 use recant_mir::interp::{Cell, State, run_state};
 use recant_mir::ir::{Block, Dir, Expr, FlagOp, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_mir::wf;
@@ -186,6 +186,8 @@ fn guard_node(idx: usize, cond: &Expr, slot: &HashMap<Value, usize>) -> Node {
         call_exact: false,
         is_guard: true,
         uses_temp: has_lit(cond),
+        // The `BNZ`/`CBNZ` branches each read the condition register.
+        rf_reads: 1,
         preds: Vec::new(),
         succs: Vec::new(),
         height: 0,
@@ -237,6 +239,13 @@ fn flatten(p: &Proc, chain: &Chain, calls: &Footprints) -> Superblock {
 /// instructions (exact callee footprints from `calls`).
 pub fn dag(p: &Proc, chain: &Chain, calls: &Footprints) -> Dag {
     flatten(p, chain, calls).dag
+}
+
+/// [`flatten`] with the superblock DAG's procedure exit (its last member's).
+fn exited(m: &Module, p: &Proc, chain: &Chain, calls: &Footprints) -> Superblock {
+    let mut sb = flatten(p, chain, calls);
+    sb.dag.exit = Exit::of(m, p, &sb.flat.tail);
+    sb
 }
 
 /// The node indices of `order` between consecutive guards, one list per
@@ -295,8 +304,13 @@ fn reports(
 }
 
 /// The [`BlockReport`]s of `chain` left unchanged.
-pub(super) fn unchanged(p: &Proc, chain: &Chain, calls: &Footprints) -> Vec<BlockReport> {
-    let sb = flatten(p, chain, calls);
+pub(super) fn unchanged(
+    m: &Module,
+    p: &Proc,
+    chain: &Chain,
+    calls: &Footprints,
+) -> Vec<BlockReport> {
+    let sb = exited(m, p, chain, calls);
     let ident: Vec<usize> = (0..sb.items.len()).collect();
     reports(p, chain, &sb, &ident, None)
 }
@@ -478,7 +492,7 @@ pub(super) fn schedule_chain(
     calls: &Footprints,
     cfg: &SchedConfig,
 ) -> (Option<Vec<Block>>, Vec<BlockReport>) {
-    let sb = flatten(p, chain, calls);
+    let sb = exited(m, p, chain, calls);
     let ident: Vec<usize> = (0..sb.items.len()).collect();
     let (order, _, _) = schedule_dag(&sb.dag, cfg);
     let new = (order != ident && sb.dag.verify_order(&order).is_ok())

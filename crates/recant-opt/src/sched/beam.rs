@@ -1,28 +1,22 @@
 //! Deterministic adiabatic beam/list scheduler over barrier-free segments of
-//! [`crate::sched::dag::Dag`] (issues #879, #909, #920, #27, #36).
+//! [`crate::sched::dag::Dag`] (issues #879, #909, #920, #941, #27, #36). Each
+//! order is scored by the greedy pairing walk over the issue slots of
+//! `crate::sched::issue` (calls' link fix-ups, guards' entry tests and
+//! clear ops, and procedure exits).
 //!
-//! **Call sites.** The backend lowers every `call`/`uncall` to
-//! `ADDI r31; SWAPBR r31; ADDI r31`: the two link fix-ups are adder ops on the
-//! reserved link register `r31`, which no block instruction touches, so each
-//! can dual-issue with the adjacent non-barrier, non-call instruction, while
-//! `SWAPBR` writes BR and issues alone. The greedy pairing walk models this
-//! ([`Open::Link`]), so back-to-back calls (whose fix-ups both write `r31`)
-//! score the pairs they lose on the dual-issue core.
-//!
-//! **Assertion guards.** An assertion-only diamond (`crate::sched::guards`)
-//! lowers to `XORI r7, 1; BNZ` (the `if 1` entry test), the arm landing, the
-//! exit assertion's compute, `CBNZ`, and clear code. The leading `XORI r7, 1`
-//! writes only the condition register, so it pairs with the pending lane-0
-//! slot; the branches and come-froms issue alone; and the last clear op stays
-//! pending ([`Open::Trail`]). For an assertion with a literal operand that op
-//! rewrites a backend scratch temporary (`XORI r8, k`), so it pairs with the
-//! next instruction only when that one uses no temporary; otherwise it reads
-//! the asserted variables and pairs only with an instruction that writes none
-//! of them (UNCALIBRATED model of `recant-backend::flow`).
+//! **Register-file reads** (issue #941). `recant-core-model::tank` charges
+//! one `READ_SE` pulse per register operand that ID reads on the mid-cycle
+//! phase, where it adds to the EX loads of the other barrel threads. So each
+//! issue group's operand reads count ([`ScheduleScore::peak_reads`]), and a
+//! schedule may raise the original order's read peak only to gain pairs:
+//! the island weights alone rank a `SWAP` (two reads) below an `XORI` (one).
 
 use crate::sched::SchedConfig;
 use crate::sched::calls::Footprints;
-use crate::sched::dag::{Dag, Island};
+use crate::sched::dag::{Dag, Exit, Island};
+use crate::sched::issue::{
+    GUARD, LINK, Op, Open, exit_op, joins, joins_clean, links_with, node_op, open_op,
+};
 use recant_mir::ir::Block;
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -36,6 +30,9 @@ pub struct ScheduleScore {
     pub clean_pairs: usize,
     /// All greedy Invariant-9 dual-issue pairs.
     pub pairs: usize,
+    /// Peak register-file operand reads in any single issue group: the ID
+    /// stage's mid-cycle `READ_SE` pulse in `recant-core-model::tank`.
+    pub peak_reads: u32,
     /// Peak active capacitance weight in any single issue slot.
     pub peak_load: u32,
     /// Sum of squared per-slot active capacitance weights (variance proxy).
@@ -44,82 +41,26 @@ pub struct ScheduleScore {
     pub heavy_collisions: usize,
 }
 
-/// A lane-0 slot waiting for a dual-issue partner in the greedy walk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Open {
-    /// A block instruction (original index).
-    Instr(usize),
-    /// The `ADDI r31` link fix-up after a call returns.
-    Link,
-    /// The last clear op of guard node `g`'s exit assertion code.
-    Trail(usize),
-}
-
-/// Functional sub-island of a guard's `XORI r7, 1` entry test and clear ops.
-const GUARD: Island = Island::Logic;
-
-/// Can node `v` share a bundle with guard `g`'s last clear op?
-fn trails_with(dag: &Dag, g: usize, v: usize) -> bool {
-    let (gn, vn) = (&dag.nodes[g], &dag.nodes[v]);
-    links_with(dag, v)
-        && if gn.uses_temp {
-            !vn.uses_temp
-        } else {
-            !vn.writes.iter().any(|s| gn.reads.contains(s))
-        }
-}
-
-/// Functional sub-island of a call's `ADDI r31` link fix-ups.
-const LINK: Island = Island::Add;
-
-/// Can node `u` share a bundle with a call's `ADDI r31` link fix-up?
-fn links_with(dag: &Dag, u: usize) -> bool {
-    let n = &dag.nodes[u];
-    !n.is_barrier() && !n.is_call && !n.is_guard
-}
-
-/// Would issuing node `v` complete a bundle with `open`?
-fn joins(dag: &Dag, open: Open, v: usize) -> bool {
-    match open {
-        Open::Instr(u) if dag.nodes[v].is_call => links_with(dag, u),
-        Open::Instr(u) => dag.can_pair(u, v),
-        Open::Link => !dag.nodes[v].is_call && links_with(dag, v),
-        Open::Trail(_) if dag.nodes[v].is_call => true,
-        Open::Trail(g) => trails_with(dag, g, v),
-    }
-}
-
-/// [`joins`] without a shared backend scratch temporary.
-fn joins_clean(dag: &Dag, open: Open, v: usize) -> bool {
-    match open {
-        Open::Instr(u) if !dag.nodes[v].is_call => dag.clean_pair(u, v),
-        _ => joins(dag, open, v),
-    }
-}
-
-fn open_island(dag: &Dag, open: Open) -> Island {
-    match open {
-        Open::Instr(u) => dag.nodes[u].island,
-        Open::Link => LINK,
-        Open::Trail(_) => GUARD,
-    }
-}
-
 impl ScheduleScore {
-    /// Rank key where smaller tuples are strictly better.
-    pub(crate) fn rank_key(self) -> (Reverse<usize>, Reverse<usize>, u32, usize, u64) {
+    /// Rank key where smaller tuples are strictly better, against the
+    /// original order's ID-read peak `bound`: only reads above `bound` count,
+    /// so a schedule may raise the read peak only to gain pairs and never
+    /// wins on reads alone.
+    pub(crate) fn rank_key(self, bound: u32) -> BeamRank {
         (
             Reverse(self.clean_pairs),
             Reverse(self.pairs),
+            self.peak_reads.saturating_sub(bound),
             self.peak_load,
             self.heavy_collisions,
             self.load_sq_sum,
         )
     }
 
-    /// True when `self` is strictly better than `other`.
-    pub fn is_better_than(self, other: ScheduleScore) -> bool {
-        self.rank_key() < other.rank_key()
+    /// True when `self` is strictly better than the original order's score
+    /// `orig` ([`Self::rank_key`] against `orig`'s read peak).
+    pub fn is_better_than(self, orig: ScheduleScore) -> bool {
+        self.rank_key(orig.peak_reads) < orig.rank_key(orig.peak_reads)
     }
 
     /// Evaluate the greedy left-to-right dual-issue score of `order` on `dag`.
@@ -130,7 +71,7 @@ impl ScheduleScore {
             (open, prev_heavy) = score.step(dag, open, prev_heavy, g);
         }
         if let Some(o) = open {
-            score.close(dag, o, prev_heavy);
+            score.finish(dag, o, prev_heavy);
         }
         score
     }
@@ -148,7 +89,7 @@ impl ScheduleScore {
         if let Some(o) = open
             && !leaves_guard
         {
-            score.close(dag, o, prev_heavy);
+            score.finish(dag, o, prev_heavy);
         }
         score
     }
@@ -162,7 +103,7 @@ impl ScheduleScore {
         prev_heavy: Option<Island>,
         g: usize,
     ) -> (Option<Open>, Option<Island>) {
-        let ig = dag.nodes[g].island;
+        let ig = node_op(dag, g);
         if dag.nodes[g].is_guard {
             // `XORI r7, 1` with the pending slot, then the branches alone.
             let prev = match open {
@@ -170,7 +111,7 @@ impl ScheduleScore {
                     let p = self.close(dag, Open::Instr(u), prev_heavy);
                     self.record_one(GUARD, p)
                 }
-                Some(o) => self.record_bundle(open_island(dag, o), GUARD, true, prev_heavy),
+                Some(o) => self.record_bundle(open_op(dag, o), GUARD, true, prev_heavy),
                 None => self.record_one(GUARD, prev_heavy),
             };
             return (Some(Open::Trail(g)), self.record_one(ig, prev));
@@ -179,10 +120,10 @@ impl ScheduleScore {
             // `ADDI r31` before the call, then `SWAPBR r31` alone.
             let prev = match open {
                 Some(o @ Open::Instr(u)) if links_with(dag, u) => {
-                    self.record_bundle(open_island(dag, o), LINK, true, prev_heavy)
+                    self.record_bundle(open_op(dag, o), LINK, true, prev_heavy)
                 }
                 Some(o @ Open::Trail(_)) => {
-                    self.record_bundle(open_island(dag, o), LINK, true, prev_heavy)
+                    self.record_bundle(open_op(dag, o), LINK, true, prev_heavy)
                 }
                 Some(o) => {
                     let p = self.close(dag, o, prev_heavy);
@@ -197,7 +138,7 @@ impl ScheduleScore {
                 let clean = joins_clean(dag, o, g);
                 (
                     None,
-                    self.record_bundle(open_island(dag, o), ig, clean, prev_heavy),
+                    self.record_bundle(open_op(dag, o), ig, clean, prev_heavy),
                 )
             }
             Some(o) => (Some(Open::Instr(g)), self.close(dag, o, prev_heavy)),
@@ -205,15 +146,24 @@ impl ScheduleScore {
         }
     }
 
+    /// Issue the pending slot `open` at the end of the walk: with the
+    /// procedure epilogue's first op when they pair ([`Exit`]), else alone.
+    fn finish(&mut self, dag: &Dag, open: Open, prev_heavy: Option<Island>) {
+        match exit_op(dag, open) {
+            Some(e) => self.record_bundle(open_op(dag, open), e, true, prev_heavy),
+            None => self.close(dag, open, prev_heavy),
+        };
+    }
+
     /// Issue the pending slot `open` alone.
     fn close(&mut self, dag: &Dag, open: Open, prev_heavy: Option<Island>) -> Option<Island> {
-        self.record_one(open_island(dag, open), prev_heavy)
+        self.record_one(open_op(dag, open), prev_heavy)
     }
 
     fn record_bundle(
         &mut self,
-        iu: Island,
-        iv: Island,
+        u: Op,
+        v: Op,
         clean: bool,
         prev_heavy: Option<Island>,
     ) -> Option<Island> {
@@ -221,6 +171,8 @@ impl ScheduleScore {
         if clean {
             self.clean_pairs += 1;
         }
+        self.peak_reads = self.peak_reads.max(u.reads + v.reads);
+        let (iu, iv) = (u.island, v.island);
         let load = iu.weight() + iv.weight();
         if iu == iv && iu.is_heavy() {
             self.heavy_collisions += 1;
@@ -238,7 +190,9 @@ impl ScheduleScore {
         heaviest.is_heavy().then_some(heaviest)
     }
 
-    fn record_one(&mut self, iu: Island, prev_heavy: Option<Island>) -> Option<Island> {
+    fn record_one(&mut self, u: Op, prev_heavy: Option<Island>) -> Option<Island> {
+        self.peak_reads = self.peak_reads.max(u.reads);
+        let iu = u.island;
         let load = iu.weight();
         if iu.is_heavy() && prev_heavy == Some(iu) {
             self.heavy_collisions += 1;
@@ -261,21 +215,27 @@ struct BeamState {
     score: ScheduleScore,
 }
 
-type BeamRank = (Reverse<usize>, Reverse<usize>, u32, usize, u64);
+type BeamRank = (Reverse<usize>, Reverse<usize>, u32, u32, usize, u64);
 
 impl BeamState {
     fn closed_score(&self, dag: &Dag) -> ScheduleScore {
         let mut s = self.score;
-        if let Some(o) = self.open {
-            s.close(dag, o, self.prev_heavy);
+        let complete = self.order.len() == self.done.len();
+        match self.open {
+            Some(o) if complete => s.finish(dag, o, self.prev_heavy),
+            Some(o) => {
+                s.close(dag, o, self.prev_heavy);
+            }
+            None => {}
         }
         s
     }
 
-    /// Admissible lower bound on final `peak_load` given remaining unscheduled
-    /// instructions (and any open lane-0 slot), preventing the beam from
-    /// deferring heavy sub-islands (`Mul`, `Mem`) to the end of a segment.
-    fn beam_rank(&self, dag: &Dag, lo: usize) -> BeamRank {
+    /// Admissible lower bounds on final `peak_reads` and `peak_load` given
+    /// remaining unscheduled instructions (and any open lane-0 slot),
+    /// preventing the beam from deferring heavy sub-islands (`Mul`, `Mem`)
+    /// to the end of a segment.
+    fn beam_rank(&self, dag: &Dag, lo: usize, bound: u32) -> BeamRank {
         let s = self.closed_score(dag);
         let mut rem: Vec<u32> = self
             .done
@@ -285,7 +245,7 @@ impl BeamState {
             .map(|(l, _)| dag.nodes[lo + l].island.weight())
             .collect();
         if let Some(o) = self.open {
-            rem.push(open_island(dag, o).weight());
+            rem.push(open_op(dag, o).island.weight());
         }
         rem.sort_unstable();
         let r = rem.len();
@@ -305,9 +265,16 @@ impl BeamState {
             unpaired_heavy.max(paired)
         };
         let est_peak = self.score.peak_load.max(rem_peak);
+        // Every remaining node issues in some group that reads at least its
+        // own operands.
+        let est_reads = (0..self.done.len())
+            .filter(|&l| !self.done[l])
+            .map(|l| dag.nodes[lo + l].rf_reads)
+            .fold(s.peak_reads, u32::max);
         (
             Reverse(s.clean_pairs),
             Reverse(s.pairs),
+            est_reads.saturating_sub(bound),
             est_peak,
             s.heavy_collisions,
             s.load_sq_sum,
@@ -347,7 +314,7 @@ fn pick_candidates(dag: &Dag, lo: usize, st: &BeamState, ready: &[usize]) -> Vec
     let mut picked = Vec::with_capacity(BRANCH_LIMIT);
     match st.open {
         Some(o) => {
-            let iu = open_island(dag, o);
+            let iu = open_op(dag, o).island;
             ranked.sort_by_key(|&l| {
                 let v = lo + l;
                 let iv = dag.nodes[v].island;
@@ -399,6 +366,18 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
     if m <= 1 {
         return orig;
     }
+    // Only the last segment falls into the procedure exit; a barrier
+    // follows every other one.
+    let inner;
+    let dag = if hi < dag.nodes.len() && dag.exit != Exit::Opaque {
+        inner = Dag {
+            exit: Exit::Opaque,
+            ..dag.clone()
+        };
+        &inner
+    } else {
+        dag
+    };
 
     let mut init_in_deg = vec![0usize; m];
     let mut local_succs: Vec<Vec<usize>> = vec![Vec::new(); m];
@@ -412,6 +391,9 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
         }
     }
 
+    // The original order's ID-read peak: the beam may exceed it only to gain pairs.
+    let orig_score = ScheduleScore::of_order(dag, &orig);
+    let bound = orig_score.peak_reads;
     let width = if m <= cfg.max_beam_segment {
         cfg.beam_width.max(1)
     } else {
@@ -443,7 +425,7 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
         let mut dedup: Vec<(BeamRank, BeamState)> = Vec::with_capacity(next.len());
         for cand in next {
             let key = (cand.done.clone(), cand.open);
-            let rank = cand.beam_rank(dag, lo);
+            let rank = cand.beam_rank(dag, lo, bound);
             match best_by_key.get(&key).copied() {
                 Some(idx) => {
                     if (rank, &cand.order) < (dedup[idx].0, &dedup[idx].1.order) {
@@ -462,13 +444,12 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
         beam = dedup.into_iter().map(|(_, st)| st).collect();
     }
 
-    let orig_score = ScheduleScore::of_order(dag, &orig);
     let best = beam
         .into_iter()
         .min_by(|a, b| {
             ScheduleScore::of_order(dag, &a.order)
-                .rank_key()
-                .cmp(&ScheduleScore::of_order(dag, &b.order).rank_key())
+                .rank_key(bound)
+                .cmp(&ScheduleScore::of_order(dag, &b.order).rank_key(bound))
                 .then_with(|| a.order.cmp(&b.order))
         })
         .map(|s| s.order)

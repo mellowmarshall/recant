@@ -11,8 +11,9 @@ use recant_mir::interp::{State, Stop, run, run_state};
 use recant_mir::ir::{Dir, Expr, Instr, Link, Module, Proc, Value};
 use recant_mir::{park, wf};
 use recant_opt::pipeline;
+use recant_opt::sched::beam::schedule_dag;
 use recant_opt::sched::calls::{Footprints, rethread};
-use recant_opt::sched::dag::{Dag, HazardKind, Island};
+use recant_opt::sched::dag::{Dag, Exit, HazardKind, Island};
 use recant_opt::sched::guards::{self, Chain};
 use recant_opt::sched::{SchedConfig, ScheduleScore, schedule, schedule_block, schedule_with};
 use recant_workloads::crc32::POLY;
@@ -41,6 +42,10 @@ const POPCOUNT: &str = include_str!("../../../../spec/lang/examples/scoped/popco
 /// Two-lane ARX kernel: four pure `mix` calls with independent XOR/rotate
 /// whitening chains after them (Pass 3 slice 2, #909, end-to-end case).
 const MULTI_CALL_ARX: &str = include_str!("../fixtures/multi_call_arx.rc");
+
+/// #938's 32-sample signed closed-loop `pid_struct.rc` in core operators
+/// (the same R-MIR), the Pass 3 peak regression of #941.
+const SIGNED_PID_LOOP: &str = include_str!("../fixtures/signed_pid_loop.rc");
 
 /// `(name, source, data-memory words, fuel)` of every #44 stdlib kernel.
 const STDLIB: [(&str, &str, u32, u32); 5] = [
@@ -463,9 +468,10 @@ fn stdlib_kernels_schedule_across_calls_hazard_free_with_forward_and_backward_pa
                 if members.contains(&bi) {
                     continue;
                 }
-                let (order, _, _) = schedule_block(a, &calls, &cfg);
-                Dag::build(a, &calls)
-                    .verify_order(&order)
+                let mut dag = Dag::build(a, &calls);
+                dag.exit = Exit::of(&orig, p, &a.tail);
+                let (order, _, _) = schedule_dag(&dag, &cfg);
+                dag.verify_order(&order)
                     .unwrap_or_else(|e| panic!("{name} {} b{bi}: {e}", p.name));
                 assert_eq!(**b, rethread(a, &order), "{name} {} b{bi}", p.name);
             }
@@ -511,8 +517,9 @@ fn stdlib_kernels_schedule_across_calls_hazard_free_with_forward_and_backward_pa
             // `sip_round`: 4 `arx_add` calls interleaved with 10 ARX updates,
             // already paired with the calls' `ADDI r31` link fix-ups in source
             // order. Slice 1 cannot move anything across the calls; slice 2
-            // keeps all 7 pairs and lowers the slot-load variance proxy.
-            // Slice 3 also schedules `main`'s zero-check chains.
+            // keeps all 8 pairs (7 in the body, 1 with the return epilogue)
+            // and lowers the slot-load variance proxy without raising the
+            // ID-read peak. Slice 3 also schedules `main`'s zero-check chains.
             assert_eq!((s1_before, s1_after, s2_after), (12, 12, 12), "{name}");
             let sip_changed = rep.blocks.iter().filter(|b| b.changed);
             assert_eq!(
@@ -527,13 +534,27 @@ fn stdlib_kernels_schedule_across_calls_hazard_free_with_forward_and_backward_pa
                 o1.iter().enumerate().all(|(k, &i)| k == i),
                 "slice 1 leaves sip_round"
             );
-            let (o2, before, after) = schedule_block(blk, &calls, &cfg);
-            assert_eq!(o2, vec![0, 1, 2, 4, 5, 3, 6, 7, 8, 10, 11, 9, 12, 13]);
+            let mut dag = Dag::build(blk, &calls);
+            dag.exit = Exit::of(&orig, &orig.procs[4], &blk.tail);
+            assert_eq!(dag.exit, Exit::Restore, "sip_round calls");
+            let (o2, before, after) = schedule_dag(&dag, &cfg);
+            assert_eq!(o2, vec![0, 1, 2, 4, 5, 3, 6, 7, 8, 9, 10, 11, 12, 13]);
             assert_eq!(
                 (before.pairs, after.pairs, before.peak_load, after.peak_load),
-                (7, 7, 12, 12)
+                (8, 8, 20, 20)
             );
-            assert_eq!((before.load_sq_sum, after.load_sq_sum), (1008, 936));
+            assert_eq!((before.peak_reads, after.peak_reads), (3, 3));
+            assert_eq!((before.load_sq_sum, after.load_sq_sum), (1392, 1344));
+            // #941: moving update 9 between 11 and 12 reads 4 operands in
+            // one issue group (`XOR r4, r1 | XOR r2, r3`) without a pair
+            // gain; leaving it last loses the pair of the trailing update
+            // with the epilogue's `EXCH r31, [r30]`.
+            let score = |o: &[usize]| ScheduleScore::of_order(&dag, o);
+            let old = score(&[0, 1, 2, 4, 5, 3, 6, 7, 8, 10, 11, 9, 12, 13]);
+            assert_eq!((old.pairs, old.peak_reads, old.load_sq_sum), (8, 4, 1320));
+            assert!(!old.is_better_than(before), "reads rise without pairs");
+            let last = score(&[0, 1, 2, 4, 5, 3, 6, 7, 8, 10, 11, 12, 13, 9]);
+            assert_eq!((last.pairs, last.peak_reads), (7, 3));
         }
 
         let starts = ok_starts(name, src);
@@ -736,7 +757,11 @@ fn multi_call_kernel_gains_pairs_only_with_exact_call_footprints_and_keeps_parit
         (3, 6),
         "{name}: slice 2 doubles the pairs"
     );
-    assert_eq!((rep.pairs_before, rep.pairs_after), (3, 6));
+    // The module totals add the trailing update of each of the 4 `mix`
+    // instances (one per call site), each paired with its return
+    // epilogue's `ADDI r31` (#941), before and after.
+    assert_eq!(orig.procs.len(), 4, "{name}: one `mix` per call site");
+    assert_eq!((rep.pairs_before, rep.pairs_after), (7, 10));
 
     // Hazard-free and rethreaded: the scheduled main is its original
     // permuted by a topological order of the exact-footprint DAG.
@@ -1200,4 +1225,91 @@ fn permuted_diamond_links_end_chains_and_keep_exact_stops() {
     );
     let (ya, yb) = (chain_main(&tail_perm, &chain), chain_main(&tout, &chain));
     assert_same_runs("tail-permuted chain", &ya, &yb, (64, 0), &starts);
+}
+
+/// #941: in `pid_step`'s exit chain of `signed_pid_loop.rc`, moving
+/// `old_prev <=> s.prev` ahead of the `delocal err` zero check gains no pair
+/// and issues `SUB r17, r11 | SWAP r13, r5`: 4 register-file operand reads
+/// in one group against the original 3 (`SUB r17, r11 | XORI r16, 1`), which
+/// raised the unstaggered peak tank load. Pass 3 keeps the superblock's read
+/// peak, its run lines hold, and the scheduled module stays bit-exact.
+#[test]
+fn signed_pid_loop_exit_chain_never_raises_the_id_read_peak() {
+    let name = "signed_pid_loop";
+    let (msize, fuel) = (161, 32);
+    let orig = lowered(SIGNED_PID_LOOP);
+    let calls = Footprints::of(&orig);
+    let pid = orig
+        .procs
+        .iter()
+        .position(|p| p.name.starts_with("pid_step"));
+    let p = &orig.procs[pid.expect("pid_step")];
+    let chain = end_chain(p);
+    let mut dag = guards::dag(p, &chain, &calls);
+    let last = &p.blocks[*chain.members.last().expect("members")];
+    dag.exit = Exit::of(&orig, p, &last.tail);
+    assert_eq!(dag.exit, Exit::Return, "pid_step is a leaf");
+    let (order, before, after) = schedule_dag(&dag, &SchedConfig::default());
+    dag.verify_order(&order).expect("hazard-free");
+    assert_eq!(before.peak_reads, 3, "{name}: original read peak");
+    assert!(after.pairs >= before.pairs && after.peak_reads <= before.peak_reads);
+
+    // The zero check is the last guard; the swap follows it in source order.
+    let zero = dag.nodes.iter().rposition(|n| n.is_guard).expect("guard");
+    let swap = dag.nodes.iter().position(|n| n.island == Island::Move);
+    let swap = swap.expect("old_prev <=> s.prev");
+    assert_eq!((zero + 1, dag.nodes[zero - 1].island), (swap, Island::Add));
+    let at = |o: &[usize], i: usize| o.iter().position(|&k| k == i);
+    assert!(
+        at(&order, zero) < at(&order, swap),
+        "swap stays after the check"
+    );
+    // The move: blind to the epilogue, it keeps the pairs and lowers the
+    // island peak, so only the read bound refuses it; with the epilogue, it
+    // also loses `XOR r5, r10 | ADDI r31` (the trailing update's pair).
+    let mut moved: Vec<usize> = (0..dag.nodes.len()).collect();
+    moved.swap(zero, swap);
+    dag.verify_order(&moved)
+        .expect("the swap may cross the check");
+    let bad = ScheduleScore::of_order(&dag, &moved);
+    assert_eq!((bad.pairs, bad.peak_reads), (before.pairs - 1, 4));
+    let mut blind = dag.clone();
+    blind.exit = Exit::Opaque;
+    let ident: Vec<usize> = (0..dag.nodes.len()).collect();
+    let (b0, b1) = (
+        ScheduleScore::of_order(&blind, &ident),
+        ScheduleScore::of_order(&blind, &moved),
+    );
+    assert_eq!((b1.pairs, b0.peak_reads, b1.peak_reads), (b0.pairs, 3, 4));
+    assert!(
+        b1.peak_load < b0.peak_load,
+        "island weights favour the move"
+    );
+    assert!(!b1.is_better_than(b0), "{name}: reads rise without pairs");
+
+    // Its run lines hold, and Pass 3 keeps forward and backward parity.
+    let ca = wf::check(&orig).expect("wf");
+    let runs = recant_syntax::runs::runs(SIGNED_PID_LOOP).expect("runs");
+    assert_eq!(runs.len(), 3, "{name}: run lines");
+    for r in &runs {
+        let s0 = State::flat(orig.vars.len(), &r.start).expect("flat state");
+        let end = run_state(&ca, Dir::Forward, r.fuel, r.budget, s0).expect("runs");
+        let want = recant_syntax::runs::Outcome::Ok(end.words());
+        assert_eq!(r.want, want, "{name}: run line");
+    }
+    let (out, rep) = schedule(&orig);
+    assert!(rep.pairs_after > rep.pairs_before, "{name}: {rep:?}");
+    let q = &out.procs[pid.expect("pid_step")];
+    for &bi in &chain.members {
+        let n = q.blocks[bi].body.len();
+        assert_eq!(n, p.blocks[bi].body.len(), "{name}: b{bi} keeps its body");
+    }
+    assert_rmir_and_emu_bijection(
+        name,
+        &orig,
+        &out,
+        msize,
+        fuel,
+        &ok_starts(name, SIGNED_PID_LOOP),
+    );
 }

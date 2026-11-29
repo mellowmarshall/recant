@@ -1,4 +1,4 @@
-//! Pass 3, slices 1 to 3 (issues #879, #909, #920, #27, #36): opt-in
+//! Pass 3, slices 1 to 3 (issues #879, #909, #920, #941, #27, #36): opt-in
 //! intra-block reversible R-MIR DAG scheduler.
 //!
 //! Reorders instructions within barrier-free segments of each basic block
@@ -28,10 +28,13 @@
 //! **Adiabatic objective.** Schedules maximize greedy adjacent Invariant-9
 //! dual-issue pairs (`W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`,
 //! matching `recant-core-model::bundle`), prioritizing pairs that avoid shared
-//! backend temporary registers, and break ties by reducing peak per-slot
-//! capacitance weight, heavy functional sub-island collisions (`Mul`, `Mem`,
-//! `Add`, `Shift`), and sum-of-squares slot load variance (UNCALIBRATED `[I]`
-//! weights until `#23` closes).
+//! backend temporary registers, never raise the original order's peak
+//! register-file operand reads in one issue group except to gain pairs
+//! (#941), and break ties by reducing peak per-slot capacitance weight,
+//! heavy functional sub-island collisions (`Mul`, `Mem`, `Add`, `Shift`), and
+//! sum-of-squares slot load variance (UNCALIBRATED `[I]` weights until `#23`
+//! closes). A procedure's last block pairs its trailing slot with the
+//! return epilogue ([`dag::Exit`]).
 //!
 //! **Guards and opt-in status.** Every transformed module is guarded by
 //! `dag::Dag::verify_order`, `recant_mir::wf::check`, `recant_mir::park::check`,
@@ -43,12 +46,13 @@ pub mod beam;
 pub mod calls;
 pub mod dag;
 pub mod guards;
+mod issue;
 
 use crate::ancilla;
 use crate::sample;
 pub use beam::{ScheduleScore, schedule_block};
 use calls::Footprints;
-use dag::Dag;
+use dag::{Dag, Exit};
 use recant_mir::interp::run;
 use recant_mir::ir::{Block, Dir, Instr, Link, Module, Proc, Value};
 use recant_mir::{park, wf};
@@ -382,7 +386,7 @@ fn unchanged_report(m: &Module, calls: &Footprints) -> SchedReport {
     for p in m.procs.iter().chain([&m.main]) {
         let mut chained: Vec<Option<BlockReport>> = vec![None; p.blocks.len()];
         for chain in guards::chains(p) {
-            for r in guards::unchanged(p, &chain, calls) {
+            for r in guards::unchanged(m, p, &chain, calls) {
                 let bi = r.block;
                 chained[bi] = Some(r);
             }
@@ -392,7 +396,7 @@ fn unchanged_report(m: &Module, calls: &Footprints) -> SchedReport {
                 rep.add(r);
                 continue;
             }
-            let dag = Dag::build(b, calls);
+            let dag = block_dag(m, p, b, calls);
             let orig: Vec<usize> = (0..b.body.len()).collect();
             let s = ScheduleScore::of_order(&dag, &orig);
             rep.add(BlockReport {
@@ -408,6 +412,13 @@ fn unchanged_report(m: &Module, calls: &Footprints) -> SchedReport {
     rep
 }
 
+/// The DAG of block `b` of procedure `p` of `m`, with its procedure exit.
+fn block_dag(m: &Module, p: &Proc, b: &Block, calls: &Footprints) -> Dag {
+    let mut dag = Dag::build(b, calls);
+    dag.exit = Exit::of(m, p, &b.tail);
+    dag
+}
+
 /// Schedule block `bi` of procedure `p` alone, returning its report and its
 /// new block when the order changed and passed every guard.
 fn schedule_one(
@@ -418,7 +429,7 @@ fn schedule_one(
     cfg: &SchedConfig,
 ) -> (BlockReport, Option<Block>) {
     let b = &p.blocks[bi];
-    let (order, before, after) = schedule_block(b, calls, cfg);
+    let (order, before, after) = beam::schedule_dag(&block_dag(m, p, b, calls), cfg);
     let new = order
         .iter()
         .enumerate()

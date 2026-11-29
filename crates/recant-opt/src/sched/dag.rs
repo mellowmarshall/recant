@@ -27,7 +27,7 @@
 
 use crate::ancilla;
 use crate::sched::calls::Footprints;
-use recant_mir::ir::{BinOp, Block, Expr, Instr, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Block, Expr, Instr, Link, Module, Proc, UpdateOp, Value};
 use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
@@ -163,6 +163,57 @@ pub fn likely_uses_temp(i: &Instr) -> bool {
     }
 }
 
+/// Register-file operands that the issuing PISA op of `i` reads in ID
+/// (`recant-core-model::tank` charges one `READ_SE` pulse per operand on the
+/// mid-cycle phase of every issue group): 3 for the three-operand forms
+/// (`MAC`, `ANDX`, `ORX`, `SLTUX`), 1 for an immediate form, a flag op, or a
+/// call's `SWAPBR r31`, and 2 for a two-operand op (or the last op of a
+/// temporary's code), swap, or memory access (UNCALIBRATED model of
+/// `recant-backend` selection, like [`likely_uses_temp`]).
+pub fn issue_reads(i: &Instr) -> u32 {
+    match i {
+        Instr::Update {
+            e: Expr::Lit(_), ..
+        } => 1,
+        Instr::Update { op, e, .. } if !likely_uses_temp(i) => match (op, e) {
+            (UpdateOp::Xor, Expr::Bin(BinOp::And | BinOp::Or | BinOp::Lt, ..))
+            | (UpdateOp::Add | UpdateOp::Sub, Expr::Bin(BinOp::Mul, ..)) => 3,
+            _ => 2,
+        },
+        Instr::Flag { .. } | Instr::Call { .. } => 1,
+        Instr::Update { .. } | Instr::Swap { .. } | Instr::Mem { .. } => 2,
+    }
+}
+
+/// The code a block falls into after its last instruction, for the greedy
+/// pairing walk (UNCALIBRATED model of `recant-backend` procedure exits).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Exit {
+    /// Another block, `main`'s `HALT`, or unknown code: nothing pairs.
+    #[default]
+    Opaque,
+    /// A calling procedure's return: `EXCH r31, [r30]` restores its link
+    /// (a data-memory access on reserved registers, two operand reads).
+    Restore,
+    /// A leaf procedure's return: the `ADDI r31` exit fix-up (one read).
+    Return,
+}
+
+impl Exit {
+    /// The exit of a block of procedure `p` of `m` whose tail is `tail`.
+    pub fn of(m: &Module, p: &Proc, tail: &Link) -> Exit {
+        if std::ptr::eq(p, &m.main) || !matches!(tail, Link::Ends(_)) {
+            return Exit::Opaque;
+        }
+        let call = |i: &Instr| matches!(i, Instr::Call { .. });
+        if p.blocks.iter().any(|b| b.body.iter().any(call)) {
+            Exit::Restore
+        } else {
+            Exit::Return
+        }
+    }
+}
+
 /// Kind of dependence edge between two instructions (`earlier < later`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HazardKind {
@@ -230,6 +281,8 @@ pub struct Node {
     pub is_guard: bool,
     /// True if backend selection is likely to use a scratch temporary.
     pub uses_temp: bool,
+    /// Register-file operands its issuing op reads in ID ([`issue_reads`]).
+    pub rf_reads: u32,
     /// Immediate predecessors in the DAG (sorted, deduplicated).
     pub preds: Vec<usize>,
     /// Immediate successors in the DAG (sorted, deduplicated).
@@ -317,6 +370,7 @@ impl Node {
             call_exact,
             is_guard: false,
             uses_temp: likely_uses_temp(ins),
+            rf_reads: issue_reads(ins),
             preds: Vec::new(),
             succs: Vec::new(),
             height: 0,
@@ -344,6 +398,8 @@ pub struct Dag {
     pub vars: usize,
     /// One node per instruction in `block.body`, indexed by original position.
     pub nodes: Vec<Node>,
+    /// The code after the last instruction ([`Exit::Opaque`] unless set).
+    pub exit: Exit,
 }
 
 impl Dag {
@@ -369,7 +425,11 @@ impl Dag {
     /// `preds`, `succs`, and `height`, indexed by position) over `vars`
     /// store slots.
     pub fn from_nodes(vars: usize, nodes: Vec<Node>) -> Dag {
-        let mut dag = Dag { vars, nodes };
+        let mut dag = Dag {
+            vars,
+            nodes,
+            exit: Exit::Opaque,
+        };
         dag.connect_edges();
         dag.compute_heights();
         dag

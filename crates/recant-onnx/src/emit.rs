@@ -87,9 +87,10 @@ impl Layout {
     }
 }
 
-/// The most ROM words the emitter writes: 2^20 (the source holds about
-/// 40 bytes per weight or tap, so this and [`crate::conv::MAX_TAPS`]
-/// bound it near 40 MiB a stage).
+/// The most ROM words the emitter writes: 2^20. The source holds about
+/// 40 bytes per weight, tap or MaxPool compare, so this and
+/// [`crate::conv::MAX_TAPS`] (on a stage's taps, and on a MaxPool's
+/// compares) bound it near 40 MiB a stage.
 pub const MAX_ROM_WORDS: usize = 1 << 20;
 
 /// The ROM of `net`, or a refusal when a layer's accumulators can pass

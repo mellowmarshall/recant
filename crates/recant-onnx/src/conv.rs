@@ -18,7 +18,9 @@
 //! (a MaxPool must give it), `strides` of 1 or more, and pads of 0 or
 //! more. A MaxPool also needs `ceil_mode = 0` and `storage_order = 0`,
 //! each pad less than its kernel size (so no window lies wholly in the
-//! padding), and an output scale and zero point equal to its input's.
+//! padding), a window of at most [`MAX_POOL_WINDOW`] inputs, and an output
+//! scale and zero point equal to its input's. Each stage holds at most
+//! [`MAX_TAPS`] taps, and a MaxPool at most as many compares.
 //! Anything else is refused by name.
 
 use crate::ImportError;
@@ -32,10 +34,16 @@ use crate::wellformed::Flow;
 
 /// The most spatial dims a window reads: 2 (NCL and NCHW).
 pub const MAX_SPATIAL: usize = 2;
-/// The most taps (MACs, or compares' inputs) of one convolution or
-/// MaxPool, as [`MAX_ROM_WORDS`] bounds a dense layer's weights: the
-/// emitted source holds one statement per tap.
+/// The most taps of one convolution or MaxPool, and the most compares of
+/// one MaxPool, as [`MAX_ROM_WORDS`] bounds a dense layer's weights. A
+/// convolution's source holds one MAC statement per tap. A MaxPool output
+/// of `m` inputs holds `m` selections of `m - 1` compares each, so its
+/// stage's `sum m * (m - 1)` is held to this bound too.
 pub const MAX_TAPS: usize = MAX_ROM_WORDS;
+/// The most inputs of one MaxPool window (its `kernel_shape` product):
+/// the selection of one output emits `m * (m - 1)` compares, so a wide
+/// window is refused before any of its work is counted.
+pub const MAX_POOL_WINDOW: usize = 64;
 
 /// A convolution's or a MaxPool's window over a `[c_in, input..]` value,
 /// giving a `[c_out, output..]` value (both flattened channel-major, as
@@ -248,7 +256,20 @@ pub(crate) fn window(n: &Node, r: Reader<'_>, flow: &mut Flow) -> Result<Window,
         Reader::Pool if given.is_empty() => {
             return Err(attr(n, "kernel_shape", "a MaxPool must give it"));
         }
-        Reader::Pool => (*c_in, given),
+        Reader::Pool => {
+            let m = given
+                .iter()
+                .try_fold(1usize, |m, k| m.checked_mul(*k))
+                .filter(|m| *m <= MAX_POOL_WINDOW);
+            if m.is_none() {
+                return Err(attr(
+                    n,
+                    "kernel_shape",
+                    "a MaxPool window of more than 64 inputs",
+                ));
+            }
+            (*c_in, given)
+        }
     };
     let strides = match ints(n, "strides", rank, 1)? {
         s if s.is_empty() => vec![1; rank],
@@ -287,14 +308,31 @@ pub(crate) fn window(n: &Node, r: Reader<'_>, flow: &mut Flow) -> Result<Window,
         strides,
         pads: pads[..rank].to_vec(),
     };
-    let per_pair = w.output.iter().zip(0..rank).try_fold(1usize, |n, (o, d)| {
-        n.checked_mul((0..*o).map(|o| w.span(d, o)).map(|(a, b)| b - a).sum())
-    });
+    // per channel pair, sum m and sum m^2 over the output pixels, each
+    // the product over dims of that dim's sums (a pixel's taps are the
+    // product of its dims' in-input spans)
+    let sums = |power: u32| {
+        w.output.iter().zip(0..rank).try_fold(1usize, |n, (o, d)| {
+            let sum = (0..*o).try_fold(0usize, |s, o| {
+                let (a, b) = w.span(d, o);
+                s.checked_add((b - a).checked_pow(power)?)
+            })?;
+            n.checked_mul(sum)
+        })
+    };
     let channels = if pool { w.c_out } else { w.c_out * w.c_in };
-    let taps = per_pair.and_then(|t| t.checked_mul(channels));
-    if w.outputs() > MAX_ELEMENTS || taps.is_none_or(|t| t > MAX_TAPS) {
+    let taps = sums(1).and_then(|t| t.checked_mul(channels));
+    // a MaxPool's compares: sum m * (m - 1) = sum m^2 - sum m
+    let compares = match pool {
+        true => sums(2)
+            .zip(sums(1))
+            .and_then(|(q, t)| q.checked_sub(t)?.checked_mul(channels)),
+        false => Some(0),
+    };
+    let over = |v: Option<usize>| v.is_none_or(|v| v > MAX_TAPS);
+    if w.outputs() > MAX_ELEMENTS || over(taps) || over(compares) {
         return refuse(format!(
-            "{}: more than {MAX_ELEMENTS} outputs or {MAX_TAPS} taps",
+            "{}: more than {MAX_ELEMENTS} outputs, or {MAX_TAPS} taps or compares",
             label(n)
         ));
     }

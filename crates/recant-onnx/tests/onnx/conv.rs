@@ -474,7 +474,7 @@ fn one_edit_conv_and_maxpool_near_misses_are_refused_by_name() {
     let e = refused(&node_edit(CNN2D, conv, ints("kernel_shape", &[3, 2])));
     assert_eq!(attribute(&e), "kernel_shape", "{e}");
     // a pooling window larger than its padded input
-    let e = refused(&node_edit(CNN2D, pool, ints("kernel_shape", &[9, 9])));
+    let e = refused(&node_edit(CNN2D, pool, ints("kernel_shape", &[1, 9])));
     assert!(graph_why(&e).contains("passes the padded input"), "{e}");
     // a weight of rank 3 for a 2-D input (the same element count)
     let e = refused(&init_edit(CNN2D, "0.weight_quantized", |t| {
@@ -544,6 +544,71 @@ fn one_edit_conv_and_maxpool_near_misses_are_refused_by_name() {
         )
     }));
     assert!(graph_why(&e).contains("rank 5"), "{e}");
+}
+
+/// A MaxPool output of `m` inputs emits `m` selections of `m - 1`
+/// compares: a window of more than 64 inputs is refused at once, before
+/// its work is counted (a 1-D `kernel_shape` of 65 or 512), and so is a
+/// stage of more than 2^20 compares in all (the 2-D CNN's input made
+/// 64x64 and its MaxPool an 8x8 window at stride 1 with pads 7: 4 x 71 x
+/// 71 outputs of up to 64 inputs).
+#[test]
+fn oversized_maxpool_windows_are_refused_by_name() {
+    for k in [65, 512] {
+        let wide = |a: &mut Msg| {
+            a.0.retain(|f| f.0 != 8);
+            a.0.push((8, packed(&[k])));
+        };
+        let start = std::time::Instant::now();
+        let e = refused(&node_edit(crate::CNN1D, "/pool/MaxPool", |n| {
+            n.edit(5, |a| a.is(1, "kernel_shape"), wide)
+        }));
+        assert_eq!(attribute(&e), "kernel_shape", "{e}");
+        assert!(e.to_string().contains("more than 64 inputs"), "{e}");
+        assert!(start.elapsed().as_secs() < 1, "refused at once");
+    }
+    let big = graph_edit(CNN2D, |g| {
+        g.edit(
+            11,
+            |v| v.is(1, "x"),
+            |v| {
+                v.edit(
+                    2,
+                    |_| true,
+                    |t| {
+                        t.edit(
+                            1,
+                            |_| true,
+                            |tt| {
+                                tt.edit(
+                                    2,
+                                    |_| true,
+                                    |s| {
+                                        for (k, f) in s.0.iter_mut().enumerate() {
+                                            if k >= 2 {
+                                                f.1 = Raw::B(encode(&Msg(vec![(1, Raw::V(64))])));
+                                            }
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            },
+        );
+        g.edit(
+            1,
+            |n| n.is(3, "/2/MaxPool"),
+            |n| {
+                ints("kernel_shape", &[8, 8])(n);
+                ints("pads", &[7, 7, 7, 7])(n);
+                ints("strides", &[1, 1])(n);
+            },
+        );
+    });
+    let e = refused(&big);
+    assert!(graph_why(&e).contains("taps or compares"), "{e}");
 }
 
 /// A convolution whose accumulator can pass i32, found per output in

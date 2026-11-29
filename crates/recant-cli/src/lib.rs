@@ -11,6 +11,8 @@ macro_rules! warn {
 pub mod analyze;
 pub mod analyze_json;
 pub mod analyze_sites;
+pub mod apps_auv;
+pub mod apps_auv_tank;
 pub mod args;
 pub mod certify;
 pub mod cost;

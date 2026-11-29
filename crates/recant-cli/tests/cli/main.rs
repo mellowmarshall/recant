@@ -7,6 +7,7 @@
 
 mod analyze;
 mod analyze_lifted;
+mod apps_auv;
 mod bank;
 mod budgets;
 mod cert_trust;

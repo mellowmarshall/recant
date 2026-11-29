@@ -24,7 +24,8 @@
 //! the range's top. The emitted program searches the table in 8 steps.
 
 use crate::ImportError;
-use crate::graph::QLayer;
+use crate::conv::max_pool;
+use crate::graph::{QLayer, Stage};
 
 /// The least int8 value.
 pub const QMIN: i32 = -128;
@@ -64,16 +65,18 @@ pub fn requant(acc: i32, s: f32, zy: i32, relu: bool) -> i32 {
     v.round_ties_even() as i32 + zy
 }
 
-/// The exact accumulators of `l` on the int8 input `x`: `bias_j + sum_i
-/// (x_i - za) * (w_ji - zw)`, in i64.
+/// The exact accumulators of `l` on the int8 input `x`: `bias_j + sum
+/// (x_i - za) * (w_t - zw)` over output `j`'s taps `(i, t)`
+/// ([`QLayer::taps`]; a convolution's padded taps add 0), in i64.
 pub fn accumulate(l: &QLayer, x: &[i32]) -> Vec<i64> {
     (0..l.n)
         .map(|j| {
-            let row = &l.w[j * l.k..(j + 1) * l.k];
-            let dot: i64 = row
-                .iter()
-                .zip(x)
-                .map(|(w, x)| (i64::from(*x) - i64::from(l.za)) * (i64::from(*w) - i64::from(l.zw)))
+            let dot: i64 = l
+                .taps(j)
+                .into_iter()
+                .map(|(i, t)| {
+                    (i64::from(x[i]) - i64::from(l.za)) * (i64::from(l.w[t]) - i64::from(l.zw))
+                })
                 .sum();
             i64::from(l.bias[j]) + dot
         })
@@ -89,18 +92,23 @@ pub fn forward(l: &QLayer, x: &[i32]) -> Vec<i32> {
         .collect()
 }
 
+/// The golden stage: [`forward`] of a layer, [`max_pool`] of a MaxPool.
+pub fn stage(s: &Stage, x: &[i32]) -> Vec<i32> {
+    match s {
+        Stage::Layer(l) => forward(l, x),
+        Stage::MaxPool(w) => max_pool(w, x),
+    }
+}
+
 /// The ROM form of `l`'s weights, `w - zw`, and of its biases, with the
-/// input zero point folded in: `bias_j - za * sum_i (w_ji - zw)`. Then
-/// `acc_j = bias'_j + sum_i x_i * (w_ji - zw)` in wrapping 32-bit words
-/// (exact, since [`acc_range`] fits in i32).
+/// input zero point folded in over each output's taps: `bias_j - za * sum
+/// (w_t - zw)`. Then `acc_j = bias'_j + sum x_i * (w_t - zw)` in wrapping
+/// 32-bit words (exact, since [`acc_range`] fits in i32).
 pub fn folded(l: &QLayer) -> (Vec<i32>, Vec<i32>) {
     let w: Vec<i32> = l.w.iter().map(|w| w - l.zw).collect();
     let b = (0..l.n)
         .map(|j| {
-            let sum: i64 = w[j * l.k..(j + 1) * l.k]
-                .iter()
-                .map(|v| i64::from(*v))
-                .sum();
+            let sum: i64 = l.taps(j).iter().map(|(_, t)| i64::from(w[*t])).sum();
             (i64::from(l.bias[j]) - i64::from(l.za) * sum) as i32
         })
         .collect();
@@ -108,16 +116,17 @@ pub fn folded(l: &QLayer) -> (Vec<i32>, Vec<i32>) {
 }
 
 /// The least and greatest accumulator any int8 input reaches, over every
-/// output of `layer` (index `index`, for the refusal), refused when the
-/// range or a folded bias passes i32 (ORT's accumulator would overflow) or
-/// its top is `i32::MAX` (no room for the never-met threshold).
+/// output of `layer` (index `index`, for the refusal), each output's
+/// bound found exactly in i64 over its own taps; refused when the range or
+/// a folded bias passes i32 (ORT's accumulator would overflow) or its top
+/// is `i32::MAX` (no room for the never-met threshold).
 pub fn acc_range(l: &QLayer, index: usize) -> Result<(i32, i32), ImportError> {
     let (mut lo, mut hi) = (i64::MAX, i64::MIN);
     for j in 0..l.n {
         let (mut a, mut b) = (i64::from(l.bias[j]), i64::from(l.bias[j]));
         let mut fold = i64::from(l.bias[j]);
-        for w in &l.w[j * l.k..(j + 1) * l.k] {
-            let w = i64::from(w - l.zw);
+        for (_, t) in l.taps(j) {
+            let w = i64::from(l.w[t] - l.zw);
             let (p, q) = (i64::from(QMIN - l.za) * w, i64::from(QMAX - l.za) * w);
             a += p.min(q);
             b += p.max(q);

@@ -2,7 +2,7 @@
 //! ROM image.
 //!
 //! **Tiers.** The activations are store words (Tier 1): the input `x*`,
-//! one buffer `h<L>_*` per hidden layer, the output `y*`, and two scratch
+//! one buffer `h<L>_*` per hidden stage, the output `y*`, and two scratch
 //! words, `acc` and `t`. Each holds an int8 value as a two's-complement
 //! 32-bit word. The weights, folded biases and step tables are the data
 //! memory (Tier 2, [`Rom`]): the program only reads it, by `t ^= m[a]`
@@ -10,22 +10,26 @@
 //! and unload), and never writes it (no `<=> m[e]`).
 //!
 //! **One output.** `mac<L>_<j>` starts `acc` at the folded bias and adds
-//! `x_i * w'_ji` for each nonzero weight. The layer procedure calls it,
-//! requantizes `acc` into the zero output word by an 8-step binary search
+//! `x_i * w'_t` for each tap with a nonzero weight (the private
+//! `emit_conv` module: every input of a dense layer, the in-input window
+//! of a convolution). The layer procedure calls it, requantizes `acc`
+//! into the zero output word by an 8-step binary search
 //! of the layer's step table (the signed compare `T <= acc` is
 //! `!((acc ^ 0x80000000) < (T ^ 0x80000000))`; each step's exit assertion
 //! is the bit it may set), subtracts 128, and uncalls it, so `acc` is 0
-//! again.
+//! again. A MaxPool stage selects each output's greatest input into its
+//! zero output word by signed compares (the private `emit_conv` module).
 //!
-//! **Bennett.** `infer` calls each layer in order, then uncalls every
-//! layer but the last in reverse order: the hidden buffers are 0 again and
+//! **Bennett.** `infer` calls each stage in order, then uncalls every
+//! stage but the last in reverse order: the hidden buffers are 0 again and
 //! only `x` and `y` hold values. It parks every hidden buffer and both
 //! scratch words NullZero (`parkz`, which stops with `SNull` on a nonzero
 //! word), so its park summary states them zero. `main` runs `infer` and
 //! wakes them (`wakez`), as `main` must end with every word live.
 
 use crate::ImportError;
-use crate::graph::Net;
+use crate::emit_conv::{mac, select};
+use crate::graph::{Net, Stage};
 use crate::requant::{STEPS, acc_range, folded, thresholds};
 use std::fmt::Write;
 use std::ops::Range;
@@ -46,21 +50,23 @@ pub struct Bases {
 pub struct Rom {
     /// The words (i32 values as two's-complement words).
     pub words: Vec<u32>,
-    /// Each layer's bases.
-    pub layers: Vec<Bases>,
-    /// Each layer's step table, as signed thresholds.
+    /// Each stage's bases (`None` for a MaxPool, which reads no ROM).
+    pub stages: Vec<Option<Bases>>,
+    /// Each stage's step table, as signed thresholds (empty for a
+    /// MaxPool).
     pub tables: Vec<Vec<i32>>,
 }
 
 /// The store's layout: the variables in order, and where the input, the
-/// output, the hidden buffers and the scratch words are.
+/// output, the hidden buffers (of every stage but the last) and the
+/// scratch words are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     /// The variable names, in store order.
     pub vars: Vec<String>,
     /// The input words.
     pub input: Range<usize>,
-    /// The hidden buffers' words, all layers.
+    /// The hidden buffers' words, all stages.
     pub hidden: Range<usize>,
     /// The output words.
     pub output: Range<usize>,
@@ -82,22 +88,35 @@ impl Layout {
 }
 
 /// The most ROM words the emitter writes: 2^20 (the source holds about
-/// 40 bytes per weight, so this bounds it near 40 MiB).
+/// 40 bytes per weight or tap, so this and [`crate::conv::MAX_TAPS`]
+/// bound it near 40 MiB a stage).
 pub const MAX_ROM_WORDS: usize = 1 << 20;
 
 /// The ROM of `net`, or a refusal when a layer's accumulators can pass
 /// i32 or the ROM would pass [`MAX_ROM_WORDS`].
 pub fn rom(net: &Net) -> Result<Rom, ImportError> {
-    let words: usize = net.layers.iter().map(|l| l.w.len() + l.n + STEPS).sum();
+    let words: usize = net
+        .stages
+        .iter()
+        .map(|s| match s {
+            Stage::Layer(l) => l.w.len() + l.n + STEPS,
+            Stage::MaxPool(_) => 0,
+        })
+        .sum();
     if words > MAX_ROM_WORDS {
         return Err(ImportError::RomSize(words));
     }
     let mut r = Rom {
         words: Vec::new(),
-        layers: Vec::new(),
+        stages: Vec::new(),
         tables: Vec::new(),
     };
-    for (i, l) in net.layers.iter().enumerate() {
+    for (i, s) in net.stages.iter().enumerate() {
+        let Stage::Layer(l) = s else {
+            r.stages.push(None);
+            r.tables.push(Vec::new());
+            continue;
+        };
         let range = acc_range(l, i)?;
         let (w, b) = folded(l);
         let t = thresholds(l, range);
@@ -108,35 +127,34 @@ pub fn rom(net: &Net) -> Result<Rom, ImportError> {
         r.words.extend(b.iter().map(|v| *v as u32));
         let t_at = at(&r);
         r.words.extend(t.iter().map(|v| *v as u32));
-        r.layers.push(Bases {
+        r.stages.push(Some(Bases {
             w: w_at,
             b: b_at,
             t: t_at,
-        });
+        }));
         r.tables.push(t);
     }
     Ok(r)
 }
 
-/// The names of layer `l`'s inputs and outputs.
+/// The names of stage `l`'s inputs and outputs.
 fn names(net: &Net, l: usize) -> (Vec<String>, Vec<String>) {
-    let last = net.layers.len() - 1;
+    let last = net.stages.len() - 1;
+    let s = &net.stages[l];
     let ins = match l {
-        0 => (0..net.layers[0].k).map(|i| format!("x{i}")).collect(),
-        _ => (0..net.layers[l].k)
-            .map(|i| format!("h{}_{i}", l - 1))
-            .collect(),
+        0 => (0..s.inputs()).map(|i| format!("x{i}")).collect(),
+        _ => (0..s.inputs()).map(|i| format!("h{}_{i}", l - 1)).collect(),
     };
     let outs = match l == last {
-        true => (0..net.layers[l].n).map(|j| format!("y{j}")).collect(),
-        false => (0..net.layers[l].n).map(|j| format!("h{l}_{j}")).collect(),
+        true => (0..s.outputs()).map(|j| format!("y{j}")).collect(),
+        false => (0..s.outputs()).map(|j| format!("h{l}_{j}")).collect(),
     };
     (ins, outs)
 }
 
 /// The store layout of `net`.
 pub fn layout(net: &Net) -> Layout {
-    let last = net.layers.len() - 1;
+    let last = net.stages.len() - 1;
     let mut vars = names(net, 0).0;
     let input = 0..vars.len();
     for l in 0..last {
@@ -175,9 +193,15 @@ fn requant(o: &str, t: u32, body: &mut Vec<String>) {
 
 /// The `.rc` source of `net` over `rom`.
 pub fn source(net: &Net, rom: &Rom, lay: &Layout) -> String {
-    let dims: Vec<String> = std::iter::once(net.layers[0].k)
-        .chain(net.layers.iter().map(|l| l.n))
-        .map(|d| d.to_string())
+    let dims: Vec<String> = std::iter::once(net.stages[0].inputs().to_string())
+        .chain(net.stages.iter().map(|s| {
+            let kind = match s {
+                Stage::Layer(l) if l.conv.is_some() => "conv",
+                Stage::Layer(_) => "dense",
+                Stage::MaxPool(_) => "maxpool",
+            };
+            format!("{kind} {}", s.outputs())
+        }))
         .collect();
     let mut out = String::new();
     let _ = writeln!(
@@ -186,7 +210,7 @@ pub fn source(net: &Net, rom: &Rom, lay: &Layout) -> String {
     );
     let _ = writeln!(
         out,
-        "// Layers {}; int8 words are two's complement.",
+        "// Stages {}; int8 words are two's complement.",
         dims.join(" -> ")
     );
     let _ = writeln!(
@@ -194,42 +218,52 @@ pub fn source(net: &Net, rom: &Rom, lay: &Layout) -> String {
         "// Tier 2 ROM (data memory, {} words, read only by `^= m[a]`):",
         rom.words.len()
     );
-    for (i, b) in rom.layers.iter().enumerate() {
-        let _ = writeln!(
-            out,
-            "//   layer {i}: weights at {}, biases at {}, {STEPS}-step table at {}",
-            b.w, b.b, b.t
-        );
+    for (i, b) in rom.stages.iter().enumerate() {
+        if let Some(b) = b {
+            let _ = writeln!(
+                out,
+                "//   stage {i}: weights at {}, biases at {}, {STEPS}-step table at {}",
+                b.w, b.b, b.t
+            );
+        }
     }
     out.push('\n');
     for chunk in lay.vars.chunks(16) {
         let _ = writeln!(out, "{}", chunk.join(" "));
     }
     let mut layer_procs = Vec::new();
-    for (l, layer) in net.layers.iter().enumerate() {
+    for (l, (stage, b)) in net.stages.iter().zip(&rom.stages).enumerate() {
         let (ins, outs) = names(net, l);
-        let b = rom.layers[l];
-        let (w, _) = folded(layer);
         let mut body = Vec::new();
-        for (j, o) in outs.iter().enumerate() {
-            let mut mac = vec![format!("acc ^= m[{}]", b.b as usize + j)];
-            for (i, x) in ins.iter().enumerate() {
-                if w[j * layer.k + i] != 0 {
-                    let a = b.w as usize + j * layer.k + i;
-                    mac.push(format!("t ^= m[{a}]; acc += {x} * t; t ^= m[{a}]"));
+        match (stage, b) {
+            (Stage::Layer(layer), Some(b)) => {
+                let (w, _) = folded(layer);
+                for (j, o) in outs.iter().enumerate() {
+                    procedure(
+                        &mut out,
+                        &format!("mac{l}_{j}"),
+                        &mac(layer, j, &w, *b, &ins),
+                    );
+                    body.push(format!("call mac{l}_{j}"));
+                    requant(o, b.t, &mut body);
+                    body.push(format!("uncall mac{l}_{j}"));
                 }
             }
-            procedure(&mut out, &format!("mac{l}_{j}"), &mac);
-            body.push(format!("call mac{l}_{j}"));
-            requant(o, b.t, &mut body);
-            body.push(format!("uncall mac{l}_{j}"));
+            (Stage::MaxPool(win), _) => {
+                for (j, o) in outs.iter().enumerate() {
+                    let v: Vec<&str> = win.pool_taps(j).iter().map(|i| ins[*i].as_str()).collect();
+                    body.extend(select(o, &v));
+                }
+            }
+            // `rom` gives every layer its bases
+            (Stage::Layer(_), None) => {}
         }
         layer_procs.push((format!("layer{l}"), body));
     }
     for (name, body) in &layer_procs {
         procedure(&mut out, name, body);
     }
-    let last = net.layers.len() - 1;
+    let last = net.stages.len() - 1;
     let mut infer: Vec<String> = (0..=last).map(|l| format!("call layer{l}")).collect();
     infer.extend((0..last).rev().map(|l| format!("uncall layer{l}")));
     let parked = || {

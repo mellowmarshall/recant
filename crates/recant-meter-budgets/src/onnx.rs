@@ -18,4 +18,12 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Compile, 200_000),
         ],
     ),
+    (
+        "tier2_cnn2d_matches_ort_on_every_row",
+        &[(Interp, 3_200_000), (Parse, 1_300_000)],
+    ),
+    (
+        "tier2_every_cnn1d_row_matches_ort_on_rmir",
+        &[(Interp, 5_900_000), (Parse, 610_000)],
+    ),
 ];

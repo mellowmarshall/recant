@@ -7,7 +7,7 @@
 
 use crate::import::{Msg, Raw, decode, encode};
 use crate::rmir::{check, module};
-use crate::{Row, TIE, digits};
+use crate::{Row, TIE, digits, layers};
 use recant_onnx::requant::{
     QMAX, QMIN, acc_range, accumulate, dequantize, forward, quantize, requant, step,
 };
@@ -81,7 +81,7 @@ fn edited(variant: &str) -> Imported {
 /// The golden of one row: input quantization, layer output, dequantized
 /// output (bits), and the step table's output.
 fn golden(m: &Imported, r: &Row) -> (Vec<i32>, Vec<i32>, Vec<u32>, Vec<i32>) {
-    let (net, l) = (&m.net, &m.net.layers[0]);
+    let (net, l) = (&m.net, layers(m)[0]);
     let xq: Vec<i32> =
         r.x.iter()
             .map(|x| quantize(*x, net.input.scale, net.input.zero))
@@ -107,7 +107,7 @@ fn extreme_output_scales_match_ort_with_no_panic() {
     let rs = edges();
     for (variant, s) in [("tiny", 5e29f32), ("huge", 5e-31f32)] {
         let m = edited(variant);
-        assert_eq!(m.net.layers[0].s_f32, s, "{variant}");
+        assert_eq!(layers(&m)[0].s_f32, s, "{variant}");
         let md = module(&m.source);
         let c = recant_mir::wf::check(&md).expect("well-formed");
         let mine: Vec<&Edge> = rs.iter().filter(|e| e.variant == variant).collect();
@@ -129,7 +129,7 @@ fn extreme_output_scales_match_ort_with_no_panic() {
             assert_eq!(y, bits(&e.deployed), "{variant}: both ORT kernels agree");
             check(&m, &c, &e.row);
         }
-        let l = &m.net.layers[0];
+        let l = layers(&m)[0];
         let (lo, hi) = acc_range(l, 0).expect("in range");
         for a in lo..=hi {
             assert_eq!(step(&m.rom.tables[0], a), requant(a, l.s_f32, l.zy, l.relu));
@@ -177,7 +177,7 @@ fn requant_is_total_over_every_accumulator_and_scale() {
 #[test]
 fn full_range_weights_follow_exact_int32_not_avx2_saturation() {
     let m = edited("full8");
-    assert!(m.net.layers[0].w.iter().all(|w| *w == 127));
+    assert!(layers(&m)[0].w.iter().all(|w| *w == 127));
     let mut saturated = Vec::new();
     for e in edges().iter().filter(|e| e.variant == "full8") {
         let (xq, yq, y, table) = golden(&m, &e.row);
@@ -197,9 +197,9 @@ fn full_range_weights_follow_exact_int32_not_avx2_saturation() {
         [0, 2],
         "ORT AVX2 U8S8 differs where pair sums saturate"
     );
-    assert_eq!(accumulate(&m.net.layers[0], &[127; 4]), [64_516; 4]);
+    assert_eq!(accumulate(layers(&m)[0], &[127; 4]), [64_516; 4]);
     let digits = digits();
-    let all = digits.net.layers.iter().flat_map(|l| &l.w);
+    let all = layers(&digits).into_iter().flat_map(|l| &l.w);
     assert!(
         all.into_iter().all(|w| (-64..=64).contains(w)),
         "reduce_range keeps AVX2 pairs in int16"

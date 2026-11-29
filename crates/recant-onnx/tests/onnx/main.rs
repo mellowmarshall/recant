@@ -2,6 +2,7 @@
 //! 1.32.0 records (`data/*_ort.tsv`, tool output with their provenance in
 //! their headers; no Python runs here).
 
+mod conv;
 mod edges;
 mod import;
 mod malformed;
@@ -9,6 +10,7 @@ mod ort;
 mod rmir;
 
 use recant_onnx::Imported;
+use recant_onnx::graph::{QLayer, Stage};
 
 /// The committed QDQ digits MLP.
 pub const DIGITS: &[u8] = include_bytes!("../../data/digits_mlp_qdq.onnx");
@@ -24,12 +26,26 @@ pub const CHAIN: &[u8] = include_bytes!("../../data/chain_probe_qdq.onnx");
 /// ORT 1.32.0 on it.
 pub const CHAIN_ORT: &str = include_str!("../../data/chain_probe_qdq_ort.tsv");
 
+/// The committed QDQ digits 2-D CNN (NCHW).
+pub const CNN2D: &[u8] = include_bytes!("../../data/digits_cnn2d_qdq.onnx");
+/// ORT 1.32.0 on it.
+pub const CNN2D_ORT: &str = include_str!("../../data/digits_cnn2d_qdq_ort.tsv");
+/// The committed QDQ digits 1-D CNN (NCL, asymmetric pads).
+pub const CNN1D: &[u8] = include_bytes!("../../data/digits_cnn1d_qdq.onnx");
+/// ORT 1.32.0 on it.
+pub const CNN1D_ORT: &str = include_str!("../../data/digits_cnn1d_qdq_ort.tsv");
+/// The committed convolution tie probe (QDQ Conv + Relu, QDQ and int8
+/// MaxPool, QLinearConv with and without a bias).
+pub const CONV_TIE: &[u8] = include_bytes!("../../data/conv_tie_probe.onnx");
+/// ORT 1.32.0 on it.
+pub const CONV_TIE_ORT: &str = include_str!("../../data/conv_tie_probe_ort.tsv");
+
 /// One row of an ORT record: the float input, the int8 tensors ORT gave
 /// (the input's `QuantizeLinear`, then each layer's output) and the
 /// dequantized output.
 #[derive(Clone, Debug)]
 pub struct Row {
-    /// `test` or `probe` (the digits record), `tie`, `chain`.
+    /// `test` or `probe` (the digits records), `tie`, `chain`.
     pub kind: String,
     /// The row's id.
     pub id: usize,
@@ -37,7 +53,7 @@ pub struct Row {
     pub label: Option<usize>,
     /// The float input.
     pub x: Vec<f32>,
-    /// ORT's int8 tensors: input, then each layer's output.
+    /// ORT's int8 tensors: input, then each stage's output.
     pub q: Vec<Vec<i32>>,
     /// ORT's float output.
     pub y: Vec<f32>,
@@ -81,10 +97,32 @@ pub fn rows(tsv: &str) -> Vec<Row> {
                 q: vec![ints(c[2]), ints(c[3])],
                 y: floats(c[4]),
             },
+            // the convolution records: kind, id, label, x, the int8
+            // tensors (input, then each stage's output), the output
+            n if n >= 9 => Row {
+                kind: c[0].to_string(),
+                id: c[1].parse().expect("id"),
+                label: c[2].parse().ok(),
+                x: floats(c[3]),
+                q: c[4..n - 1].iter().map(|t| ints(t)).collect(),
+                y: floats(c[n - 1]),
+            },
             n => panic!("{n} columns in {l:?}"),
         }
     })
     .collect()
+}
+
+/// The requantizing layers of `m`, in order (its MaxPool stages left out).
+pub fn layers(m: &Imported) -> Vec<&QLayer> {
+    m.net
+        .stages
+        .iter()
+        .filter_map(|s| match s {
+            Stage::Layer(l) => Some(l),
+            Stage::MaxPool(_) => None,
+        })
+        .collect()
 }
 
 /// The digits model, imported.
@@ -95,6 +133,21 @@ pub fn digits() -> Imported {
 /// The tie probe model, imported.
 pub fn tie() -> Imported {
     recant_onnx::import(TIE).expect("the committed tie probe model imports")
+}
+
+/// The 2-D CNN, imported.
+pub fn cnn2d() -> Imported {
+    recant_onnx::import(CNN2D).expect("the committed 2-D CNN imports")
+}
+
+/// The 1-D CNN, imported.
+pub fn cnn1d() -> Imported {
+    recant_onnx::import(CNN1D).expect("the committed 1-D CNN imports")
+}
+
+/// The convolution tie probe, imported.
+pub fn conv_tie() -> Imported {
+    recant_onnx::import(CONV_TIE).expect("the committed convolution tie probe imports")
 }
 
 /// The chain probe model, imported.

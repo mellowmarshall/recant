@@ -1,7 +1,8 @@
-# recant-onnx: the ONNX QDQ importer, slice 1
+# recant-onnx: the ONNX QDQ importer, slices 1 and 2
 
-`recant-onnx` (issue #934, slice 1 of #47) imports a quantized model in the
-QDQ format that ONNX Runtime's `quantize_static` writes. It gives native
+`recant-onnx` (issue #934, slice 1 of #47; issue #947, slice 2: 1-D and
+2-D convolution and max pooling) imports a quantized model in the QDQ
+format that ONNX Runtime's `quantize_static` writes. It gives native
 `.rc` source, a read-only ROM image and the layer table. The crate uses no
 third-party code. It depends only on `recant-syntax` and `recant-mir`.
 
@@ -11,7 +12,8 @@ a layer whose worst-case accumulator, over every int8 input, can pass i32.
 The requantization is ONNX Runtime 1.32.0's. The results equal ORT 1.32.0's
 integer kernels wherever those accumulate exactly:
 
-- its S8S8 `QGemm`;
+- its S8S8 `QGemm`, and its `QLinearConv` and int8 `MaxPool`
+  (`NhwcMaxPool`), checked on every committed row;
 - its VNNI and ARM paths;
 - on x86-64 AVX2 or AVX-512 with no VNNI, its U8S8 `QGemm` when every
   weight lies in [-64, 64] (`quantize_static(reduce_range=True)`).
@@ -30,16 +32,19 @@ recant_onnx::import(&bytes) -> Result<Imported { source, rom, layout, net }, Imp
 | `proto` | The ONNX `ModelProto`, `GraphProto`, `ValueInfoProto` (with its tensor type and shape), `NodeProto` and `AttributeProto` (field numbers of `onnx.proto`, onnx 1.23.2), with caps on every repeated field |
 | `tensor` | The `TensorProto`: data read only from the field its type uses, at most 2^20 elements |
 | `graph` | The QDQ chain matcher: a refusal that names the node and the reason for anything else |
+| `conv` | The convolution and MaxPool window: ONNX's explicit pads and output size, the taps (compile-time im2col), the MaxPool golden, and the `Conv`, `QLinearConv` and `MaxPool` attributes |
 | `wellformed`, `qparams` | (private) The node, value and shape rules; the reading of each node's params and constants |
 | `requant` | The ORT golden and the 255-threshold step tables |
 | `emit` | The `.rc` program and its ROM, checked through parse, check, R-MIR lowering, well-formedness and park flags |
+| `emit_conv` | (private) A layer output's MACs over its taps, and a MaxPool output's reversible selection |
 
 ## What is read
 
 The `ai.onnx` domain only, at opset 13 or later. The chain is:
 
-- one graph input: a float tensor of rank 2 or more. Its first dim, the
-  batch, is 1 or symbolic, and its other dims are fixed. Each sample of a
+- one graph input: a float tensor of rank 2 or more (`[N, C, L]` and
+  `[N, C, H, W]` for a convolution). Its first dim, the batch, is 1 or
+  symbolic, and its other dims are fixed. Each sample of a
   model of any batch size is computed alone, so a symbolic batch is read as
   one sample. Then a `QuantizeLinear`;
 - layers of `DequantizeLinear` -> `Gemm` or `MatMul` (+ `Add`) -> optional
@@ -48,10 +53,23 @@ The `ai.onnx` domain only, at opset 13 or later. The chain is:
   with scale exactly `f32(s_a * s_w)` and zero point 0. A `Relu` is read
   only before a zero point of -128, where ORT fuses it away;
 - or one `QLinearMatMul` per layer;
+- convolution layers: `DequantizeLinear` -> `Conv` -> optional `Relu`
+  (zero point -128 only) -> `QuantizeLinear`, with the weight and bias
+  read as for `Gemm`; or one `QLinearConv`, with or without its bias. The
+  input has rank 3 (1-D) or 4 (2-D); the weight is
+  `[c_out, c_in, kernel..]`;
+- `MaxPool` stages: on the int8 value itself, or as
+  `DequantizeLinear -> MaxPool -> QuantizeLinear` with one scale and zero
+  point (ORT runs both as int8 `MaxPool`);
 - `Flatten` (axis 1) and `Reshape` to `[1, w]`, `[1, -1]` or `[-1, w]`
   pass through. Each layer reads a 2-D value of its input count;
 - a `DequantizeLinear` that gives the one graph output, a float
   `[batch, n]`.
+
+A window reads `strides` (1 or more), explicit `pads` (0 or more, the
+begin pads then the end pads, asymmetric allowed) and `kernel_shape`
+(absent or equal to the weight's spatial dims; a MaxPool must give it).
+Its output size is ONNX's `(in + p_begin + p_end - k) / stride + 1`.
 
 All activations are int8 and per-tensor, and all weights are int8. Every
 requantization scale is finite and positive. Every node must be on the
@@ -82,11 +100,21 @@ These are refused by name (`ImportError`):
 - other domains (`Domain`) and other ops (`Op`);
 - other data types (`Dtype`), for example uint8 activations;
 - per-channel scales and zero points (`PerChannel`);
-- weights and reshape targets that are not 2-D (`Shape`);
+- dense weights and reshape targets that are not 2-D (`Shape`), and
+  convolution weights whose rank or channels do not fit the input
+  (`Graph`);
+- `group` other than 1, a dilation other than 1, `auto_pad` other than
+  `NOTSET`, a `kernel_shape` that is not the weight's, and on a `MaxPool`
+  `ceil_mode` or `storage_order` other than 0 (`Attribute`);
+- a window larger than its padded input, a MaxPool pad as large as its
+  kernel, more than 2^20 outputs or taps in one stage, and an input of
+  rank other than 3 or 4 for a window (`Graph`);
+- a requantizing MaxPool, whose output scale or zero point is not its
+  input's (`Graph`);
 - Gemm `alpha`/`beta` other than 1 and `transA` (`Attribute`);
 - a `Relu` before a zero point other than -128 (`Graph`): ORT 1.32.0 then
-  runs the layer in float (`FusedGemm`), as the chain probe's header
-  records;
+  runs the layer in float (`FusedGemm`, `FusedConv`), as the chain probe's
+  and the convolution tie probe's headers record;
 - a requantization scale that is not finite and positive (`Graph`);
 - accumulators or folded biases that can pass i32 (`Range`);
 - a ROM larger than 2^20 words (`RomSize`).
@@ -110,6 +138,12 @@ each scale, the clamp, a `Relu`, and each exact half-way case. TFLite's
 fixed-point double rounding (`recant_workloads::quant`) gives a different
 result at these half-way cases.
 
+A convolution is a layer whose output `j` reads only its taps: the
+window's in-input pixels. ONNX pads a convolution with the input zero
+point `za`, so a padded pixel's `(x - za)` is 0 and adds nothing; it has
+no MAC, and the folded bias sums only the in-input taps. The worst-case
+accumulator is found per output, in i64, over that output's own taps.
+
 ## The program
 
 - **Tier 1 (store words):** the input `x*`, one buffer `h<L>_*` for each
@@ -123,14 +157,22 @@ result at these half-way cases.
   `acc` into the output word with an 8-step binary search of the table,
   with the signed compare `!((acc ^ 0x80000000) < (T ^ 0x80000000))`. Then
   it uncalls `mac<L>_<j>`, which sets `acc` to 0 again.
-- **Bennett:** `infer` calls each layer, then uncalls each layer but the
+- **Convolution:** the same, with fixed-index MACs over each output's
+  taps (compile-time im2col). The kernel is in the ROM once.
+- **MaxPool:** the output word is 0 on entry. For each input `v_i` of the
+  window, `if c_i then o += v_i else skip fi c_i`, where `c_i` says `v_i`
+  is the first greatest (`v_i >$ v_j` before it, `v_i >=$ v_j` after it).
+  `c_i` reads only the inputs, so the exit assertion is the entry
+  condition and the stage runs backward as `o -= v_i`. It reads no ROM
+  and needs no scratch word.
+- **Bennett:** `infer` calls each stage, then uncalls each stage but the
   last in reverse order. It then parks each hidden buffer and scratch word
   NullZero (`parkz`). `main` calls `infer` and wakes these words, because
   `main` must end with every word live.
 
 ## The records
 
-`data/` holds three models and four ORT 1.32.0 records. Each record is
+`data/` holds six models and seven ORT 1.32.0 records. Each record is
 tool output with a provenance header: tool versions, dataset, SHA-256 of the
 model, and the `optimized_model_filepath` node lists, which show that
 integer `QGemm` ran. These records are not generated files (PLAYBOOK §4).
@@ -158,6 +200,29 @@ No Python runs in a test or in CI.
   that covers the other forms: an int8 `Reshape`, a `DQ -> Flatten -> Q`
   pair, `MatMul` + `Add` + `Relu` (fused by ORT into `QGemm`) and a
   `QLinearMatMul`, on 40 random inputs.
+- `digits_cnn2d_qdq.onnx` (4,368 bytes): `Conv2d(1 -> 4, kernel 3,
+  pads 1) -> ReLU -> MaxPool2d(2, 2) -> Flatten -> Linear(64 -> 10)` on
+  the same `load_digits` split, NCHW `[1, 1, 8, 8]`, quantized as the MLP
+  (`reduce_range=True`). Test accuracy is 96.67% for float32 and 96.39%
+  for ORT int8. ORT runs `QLinearConv`, `NhwcMaxPool` and `QGemm`. The
+  record has the first 100 test images with the input, convolution,
+  MaxPool and output int8 tensors and the logits.
+- `digits_cnn1d_qdq.onnx` (4,358 bytes): each image's 64 pixels as one
+  NCL scanline `[1, 1, 64]`, `Conv1d(1 -> 4, kernel 5, stride 2,
+  pads [1, 2]) -> ReLU -> MaxPool1d(2, 2) -> Flatten -> Linear(64 -> 10)`.
+  The asymmetric pads were an exported float zero `Pad`, moved into the
+  `Conv` before quantization. Test accuracy is 95.00% for float32 and
+  95.28% for ORT int8, with the same kernels and record columns.
+- Each CNN int8 tensor is read from a copy of the model cut after it. ORT
+  fuses each cut into the same integer kernels; extra graph outputs on the
+  whole model stop the fusion, and ORT then runs float `Conv`.
+- `conv_tie_probe.onnx` (1,335 bytes): a graph built with `onnx.helper`
+  of a QDQ `Conv` + `Relu`, a QDQ `MaxPool` (asymmetric pads), a
+  `QLinearConv` with a bias (stride `[2, 1]`, pads `[1, 0, 2, 1]`), an
+  int8 `MaxPool` and a `QLinearConv` with no bias and weight zero point 2,
+  each requantization scale 0.5, on 40 random inputs. ORT's
+  `QLinearConv` rounds all 986 exact half-way cases half to even; TFLite
+  rounds 215 of them differently.
 - `tie_edges_ort.tsv`: three edits of the tie model. An output scale of
   1e-30 (requantization scale 5e29) and of 1e30 (5e-31) match the golden
   in both ORT kernels. With full-range int8 weights of 127, ORT's S8S8
@@ -168,7 +233,8 @@ No Python runs in a test or in CI.
 
 `cargo test -p recant-onnx`:
 
-- **Tier 1:** the golden against each ORT row, bit for bit. The step
+- **Tier 1:** the golden against each ORT row, bit for bit (the 2-D
+  CNN's rows in Tier 2: its program's toolchain check alone takes 3 s). The step
   tables against the golden on all 765,425 reachable accumulators of the
   three models. The tie probe against TFLite. The R-MIR forward and
   backward runs of one digit, every tie row and every chain row. The park
@@ -178,6 +244,17 @@ No Python runs in a test or in CI.
   and `requant` against an independent i64 reading at the extremes. Each
   refusal above, made by one edit of a committed model, including a graph
   of 600,000 empty nodes.
+- **Convolution (`tests/onnx/conv.rs`):** the golden on every CNN and
+  probe row; an independent padded-input convolution that equals ORT with
+  the pad value `za`, while the pad value 0 or a misread stride changes
+  the logits of 90 to 100 of 100 CNN rows; the probe's ties against ORT
+  and TFLite; the step tables on all 842,877 reachable accumulators of
+  the three models; one-edit refusals; the first 1-D CNN row and every
+  probe row on R-MIR, forward and backward (Tier 1); and in Tier 2 every
+  1-D CNN row and every fourth 2-D CNN row (25) on R-MIR. A 2-D row is
+  about 50,000 interpreter steps each way, a 1-D row about 23,250, a
+  probe row about 9,300. All 100 2-D rows would pass the Tier 2
+  interpreter limit; the golden checks every row.
 - **Tier 2:** each digits row on R-MIR, forward and backward. One row is
   28,795 to 28,900 interpreter steps, and the backward run takes the same
   number of steps and restores the start store. `// run:` lines through
@@ -193,4 +270,5 @@ No Python runs in a test or in CI.
   0. The tie program runs on PISA-T as emitted.
 - Bend's bracket-depth limit keeps the digits program off `core.bend`.
 - The importer reads only one sample, int8 values and per-tensor
-  quantization.
+  quantization; convolutions of `group` 1 and dilation 1, and 1-D and
+  2-D windows only.

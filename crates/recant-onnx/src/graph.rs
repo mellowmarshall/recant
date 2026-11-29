@@ -7,11 +7,15 @@
 //! integer kernels (`QGemm`, `QLinearMatMul`):
 //!
 //! - a head `QuantizeLinear` on the one graph input;
-//! - layers, each `DequantizeLinear` of the activation, then `Gemm` or
-//!   `MatMul` (+ `Add`) with a `DequantizeLinear`'d int8 weight and int32
-//!   bias (bias scale exactly `f32(s_a * s_w)`, zero point 0), an optional
-//!   `Relu` (only before a zero point of -128, which ORT fuses it into), and
-//!   a `QuantizeLinear`; or one `QLinearMatMul`;
+//! - layers, each `DequantizeLinear` of the activation, then `Gemm`,
+//!   `MatMul` (+ `Add`) or `Conv` with a `DequantizeLinear`'d int8 weight
+//!   and int32 bias (bias scale exactly `f32(s_a * s_w)`, zero point 0), an
+//!   optional `Relu` (only before a zero point of -128, which ORT fuses it
+//!   into), and a `QuantizeLinear`; or one `QLinearMatMul` or
+//!   `QLinearConv`;
+//! - `MaxPool` stages ([`Stage::MaxPool`]): on the int8 value itself, or
+//!   as `DequantizeLinear -> MaxPool -> QuantizeLinear` with one scale and
+//!   zero point (a requantizing MaxPool is refused);
 //! - `Flatten` and `Reshape` to `[1, w]` pass through, on either side of a
 //!   `DequantizeLinear` (a `DQ -> Reshape -> Q` pair must keep its scale
 //!   and zero point);
@@ -20,14 +24,16 @@
 //! Every activation is int8 with one scale and zero point; every weight is
 //! int8 with one scale; every requantization scale is finite and positive.
 //! Every node of the graph must be on the chain. The node, value and shape
-//! rules are the private `wellformed` module's; the reading of each node's params is
-//! the private `qparams` module's.
+//! rules are the private `wellformed` module's; the reading of each node's
+//! params is the private `qparams` module's; convolution and pooling
+//! windows are [`crate::conv`]'s.
 
 use crate::ImportError;
+use crate::conv::{Reader, Window, kernel, per_output, same_params, window};
 use crate::proto::{Model, Node};
 use crate::qparams::{Matcher, Rows, attr, bias, int8, label, output, refuse, weights};
 use crate::requant::QMIN;
-use crate::tensor::{INT8, INT32};
+use crate::tensor::{INT8, INT32, Tensor};
 use crate::wellformed::{Flow, nodes};
 
 /// A per-tensor quantization: real value = `scale * (q - zero)`.
@@ -39,17 +45,20 @@ pub struct QParams {
     pub zero: i32,
 }
 
-/// One integer layer: `y_j = requant(bias_j + sum_i (x_i - za) * (w_ji -
-/// zw))` ([`crate::requant::requant`]).
+/// One integer layer: `y_j = requant(bias_j + sum (x_i - za) * (w_t -
+/// zw))` over output `j`'s taps `(i, t)` ([`QLayer::taps`],
+/// [`crate::requant::requant`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct QLayer {
-    /// The weights, `n` rows of `k`, row `j` for output `j`.
+    /// The weights: `n` rows of `k` (row `j` for output `j`) for a dense
+    /// layer, the kernel `[c_out, c_in, kernel..]` for a convolution.
     pub w: Vec<i32>,
     /// The output count.
     pub n: usize,
     /// The input count.
     pub k: usize,
-    /// The int32 bias, one per output (0 for `QLinearMatMul`).
+    /// The int32 bias, one per output (a convolution's channel bias for
+    /// each of its pixels; 0 when there is none).
     pub bias: Vec<i32>,
     /// The input zero point.
     pub za: i32,
@@ -63,6 +72,35 @@ pub struct QLayer {
     pub s_f32: f32,
     /// A `Relu` before the output `QuantizeLinear`.
     pub relu: bool,
+    /// The convolution window; `None` for a dense layer.
+    pub conv: Option<Window>,
+}
+
+/// One stage of the chain.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stage {
+    /// A requantizing integer layer.
+    Layer(QLayer),
+    /// A MaxPool on the int8 value, with one scale and zero point.
+    MaxPool(Window),
+}
+
+impl Stage {
+    /// The values the stage reads.
+    pub fn inputs(&self) -> usize {
+        match self {
+            Stage::Layer(l) => l.k,
+            Stage::MaxPool(w) => w.inputs(),
+        }
+    }
+
+    /// The values the stage gives.
+    pub fn outputs(&self) -> usize {
+        match self {
+            Stage::Layer(l) => l.n,
+            Stage::MaxPool(w) => w.outputs(),
+        }
+    }
 }
 
 /// The matched chain.
@@ -70,8 +108,8 @@ pub struct QLayer {
 pub struct Net {
     /// The head `QuantizeLinear`.
     pub input: QParams,
-    /// The layers, in order.
-    pub layers: Vec<QLayer>,
+    /// The stages, in order.
+    pub stages: Vec<Stage>,
     /// The tail `DequantizeLinear`.
     pub output: QParams,
 }
@@ -79,11 +117,13 @@ pub struct Net {
 /// The quantized value after a step, and its params.
 type Quantized<'g> = (&'g str, QParams);
 
-/// A layer's weights and their params, and its bias.
+/// A layer's weights (`(w, n, k)`) and their params, its bias and its
+/// convolution window.
 struct Parts {
     rows: Rows,
     w: QParams,
     bias: Vec<i32>,
+    conv: Option<Window>,
 }
 
 /// Match `m`'s graph.
@@ -119,12 +159,16 @@ pub fn lower(m: &Model) -> Result<Net, ImportError> {
     }
     let input = mt.qdq(head)?;
     let mut cur: Quantized<'_> = (output(head)?, input);
-    let mut layers: Vec<QLayer> = Vec::new();
+    let mut stages: Vec<Stage> = Vec::new();
     let output = loop {
         let n = mt.sole(cur.0)?;
         match n.op.as_str() {
             "Flatten" | "Reshape" => cur.0 = pass(&mt, n, &mut flow)?,
-            "QLinearMatMul" => {
+            "MaxPool" => {
+                stages.push(Stage::MaxPool(window(n, Reader::Pool, &mut flow)?));
+                cur.0 = output(n)?;
+            }
+            "QLinearMatMul" | "QLinearConv" => {
                 let q = |i| mt.qdq_at(n, i);
                 let (a, w, y) = (q(1)?, q(4)?, q(6)?);
                 if a != cur.1 {
@@ -133,9 +177,28 @@ pub fn lower(m: &Model) -> Result<Net, ImportError> {
                         label(n)
                     ));
                 }
-                let rows = weights(int8(mt.init(mt.arg(n, 3)?)?)?, false)?;
-                let bias = vec![0; rows.1];
-                layers.push(layer(n, Parts { rows, w, bias }, a, y, false, &mut flow)?);
+                let t = int8(mt.init(mt.arg(n, 3)?)?)?;
+                let p = match n.op == "QLinearConv" {
+                    true => {
+                        let b = match n.inputs.get(8).filter(|s| !s.is_empty()) {
+                            Some(b) => Some(mt.init(b)?.clone()),
+                            None => None,
+                        };
+                        conv_parts(n, t, w, b, &mut flow)?
+                    }
+                    false => {
+                        let rows = weights(t, false)?;
+                        flow.layer(&label(n), rows.2, rows.1)?;
+                        let bias = vec![0; rows.1];
+                        Parts {
+                            rows,
+                            w,
+                            bias,
+                            conv: None,
+                        }
+                    }
+                };
+                stages.push(Stage::Layer(layer(n, p, a, y, false)?));
                 cur = (output(n)?, y);
             }
             "DequantizeLinear" => {
@@ -150,7 +213,7 @@ pub fn lower(m: &Model) -> Result<Net, ImportError> {
                     break cur.1;
                 }
                 let (l, q) = float_side(&mut mt, f, cur.1, &mut flow)?;
-                layers.extend(l);
+                stages.extend(l);
                 cur = q;
             }
             _ => return refuse(format!("{} is not on a QDQ chain", label(n))),
@@ -163,11 +226,11 @@ pub fn lower(m: &Model) -> Result<Net, ImportError> {
             label(&g.nodes[i])
         ));
     }
-    match layers.is_empty() {
+    match stages.is_empty() {
         true => refuse("no layer".to_string()),
         false => Ok(Net {
             input,
-            layers,
+            stages,
             output,
         }),
     }
@@ -191,18 +254,32 @@ fn pass<'g>(mt: &Matcher<'g>, n: &'g Node, flow: &mut Flow) -> Result<&'g str, I
     output(n)
 }
 
-/// The layer `n` (its weights and bias `p`) between the input params `a`
-/// and the output params `y`, checked against the flow.
-fn layer(
+/// A convolution's parts: its int8 kernel `t` (params `w`), its int32
+/// bias `b` (one per output channel) and its window, the flow advanced.
+fn conv_parts(
     n: &Node,
-    p: Parts,
-    a: QParams,
-    y: QParams,
-    relu: bool,
+    t: &Tensor,
+    w: QParams,
+    b: Option<Tensor>,
     flow: &mut Flow,
-) -> Result<QLayer, ImportError> {
+) -> Result<Parts, ImportError> {
+    let (kw, win) = kernel(n, t, flow)?;
+    let bias = match b {
+        Some(b) => per_output(&bias(&b, win.c_out)?, &win),
+        None => vec![0; win.outputs()],
+    };
+    Ok(Parts {
+        rows: (kw, win.outputs(), win.inputs()),
+        w,
+        bias,
+        conv: Some(win),
+    })
+}
+
+/// The layer `n` (its weights and bias `p`) between the input params `a`
+/// and the output params `y`.
+fn layer(n: &Node, p: Parts, a: QParams, y: QParams, relu: bool) -> Result<QLayer, ImportError> {
     let (w, nn, k) = p.rows;
-    flow.layer(&label(n), k, nn)?;
     let s_f32 = (a.scale * p.w.scale) / y.scale;
     if !(s_f32.is_finite() && s_f32 > 0.0) {
         return refuse(format!(
@@ -220,29 +297,42 @@ fn layer(
         zy: y.zero,
         s_f32,
         relu,
+        conv: p.conv,
     })
 }
 
 /// The float side after an activation `DequantizeLinear` with params `a`,
-/// from its output `f` to the next `QuantizeLinear`: a layer, or a
-/// pass-through (`None`); and the quantized value after it.
+/// from its output `f` to the next `QuantizeLinear`: a layer, a MaxPool,
+/// or a pass-through (`None`); and the quantized value after it.
 fn float_side<'g>(
     mt: &mut Matcher<'g>,
     f: &'g str,
     a: QParams,
     flow: &mut Flow,
-) -> Result<(Option<QLayer>, Quantized<'g>), ImportError> {
+) -> Result<(Option<Stage>, Quantized<'g>), ImportError> {
     let n = mt.sole(f)?;
-    let (mut v, w, b) = match n.op.as_str() {
-        "Flatten" | "Reshape" => {
-            let q = mt.sole(pass(mt, n, flow)?)?;
-            if q.op != "QuantizeLinear" || mt.qdq(q)? != a {
-                return refuse(format!(
-                    "{} is not wrapped by one scale and zero point",
-                    label(n)
-                ));
+    let (mut v, p) = match n.op.as_str() {
+        "Flatten" | "Reshape" | "MaxPool" => {
+            let (o, pool) = match n.op == "MaxPool" {
+                true => (output(n)?, Some(window(n, Reader::Pool, flow)?)),
+                false => (pass(mt, n, flow)?, None),
+            };
+            let q = mt.sole(o)?;
+            if q.op != "QuantizeLinear" {
+                return refuse(format!("{} does not end in QuantizeLinear", label(n)));
             }
-            return Ok((None, (output(q)?, a)));
+            let y = mt.qdq(q)?;
+            let Some(w) = pool else {
+                if y != a {
+                    return refuse(format!(
+                        "{} is not wrapped by one scale and zero point",
+                        label(n)
+                    ));
+                }
+                return Ok((None, (output(q)?, a)));
+            };
+            same_params(n, a, y)?;
+            return Ok((Some(Stage::MaxPool(w)), (output(q)?, a)));
         }
         "Gemm" => {
             for at in &n.attrs {
@@ -261,12 +351,11 @@ fn float_side<'g>(
                 .iter()
                 .any(|at| at.name == "transB" && at.i == Some(1));
             let w = mt.constant(mt.arg(n, 1)?, INT8)?;
-            let rows = weights(&w.0, tb)?;
-            let b = match n.inputs.get(2).filter(|s| !s.is_empty()) {
-                Some(b) => Some(mt.constant(b, INT32)?),
-                None => None,
-            };
-            (output(n)?, (rows, w.1, w.2), b)
+            let b = optional_bias(mt, n, 2, a, w.1)?;
+            (
+                output(n)?,
+                dense(n, weights(&w.0, tb)?, (w.1, w.2), b, flow)?,
+            )
         }
         "MatMul" => {
             let w = mt.constant(mt.arg(n, 1)?, INT8)?;
@@ -286,29 +375,25 @@ fn float_side<'g>(
                     .find(|s| s.as_str() != out)
                     .cloned()
                     .unwrap_or_default();
-                b = Some(mt.constant(&other, INT32)?);
+                b = Some(checked_bias(mt.constant(&other, INT32)?, a, w.1)?);
                 out = output(add)?;
             }
-            (out, (rows, w.1, w.2), b)
+            (out, dense(n, rows, (w.1, w.2), b, flow)?)
+        }
+        "Conv" => {
+            let w = mt.constant(mt.arg(n, 1)?, INT8)?;
+            let b = optional_bias(mt, n, 2, a, w.1)?;
+            let q = QParams {
+                scale: w.1,
+                zero: w.2,
+            };
+            (output(n)?, conv_parts(n, &w.0, q, b, flow)?)
         }
         _ => {
             return refuse(format!(
-                "{} is not Gemm, MatMul, Flatten or Reshape",
+                "{} is not Gemm, MatMul, Conv, MaxPool, Flatten or Reshape",
                 label(n)
             ));
-        }
-    };
-    let (rows, sw, zw) = w;
-    let bias = match b {
-        None => vec![0; rows.1],
-        Some((t, s, z)) => {
-            if z != 0 || s.to_bits() != (a.scale * sw).to_bits() {
-                return refuse(format!(
-                    "bias {:?} is not scale s_a * s_w with zero point 0",
-                    t.name
-                ));
-            }
-            bias(&t, rows.1)?
         }
     };
     let mut relu = false;
@@ -324,17 +409,62 @@ fn float_side<'g>(
     let y = mt.qdq(q)?;
     if relu && y.zero != QMIN {
         // ORT fuses a Relu away only into a zero point of -128; else it
-        // runs the layer in float (FusedGemm), which no golden fixes
+        // runs the layer in float (FusedGemm, FusedConv), which no golden
+        // fixes
         return refuse(format!(
             "{}: a Relu before zero point {}, not -128",
             label(n),
             y.zero
         ));
     }
-    let w = QParams {
-        scale: sw,
-        zero: zw,
+    let l = layer(n, p, a, y, relu)?;
+    Ok((Some(Stage::Layer(l)), (output(q)?, y)))
+}
+
+/// A dense layer's parts: its rows, weight params and bias, checked
+/// against the flow.
+fn dense(
+    n: &Node,
+    rows: Rows,
+    (scale, zero): (f32, i32),
+    b: Option<Tensor>,
+    flow: &mut Flow,
+) -> Result<Parts, ImportError> {
+    flow.layer(&label(n), rows.2, rows.1)?;
+    let bias = match b {
+        Some(t) => bias(&t, rows.1)?,
+        None => vec![0; rows.1],
     };
-    let l = layer(n, Parts { rows, w, bias }, a, y, relu, flow)?;
-    Ok((Some(l), (output(q)?, y)))
+    Ok(Parts {
+        rows,
+        w: QParams { scale, zero },
+        bias,
+        conv: None,
+    })
+}
+
+/// The `DequantizeLinear`'d int32 bias at input `i` of `n`, when given.
+fn optional_bias(
+    mt: &mut Matcher<'_>,
+    n: &Node,
+    i: usize,
+    a: QParams,
+    sw: f32,
+) -> Result<Option<Tensor>, ImportError> {
+    match n.inputs.get(i).filter(|s| !s.is_empty()) {
+        Some(b) => Ok(Some(checked_bias(mt.constant(b, INT32)?, a, sw)?)),
+        None => Ok(None),
+    }
+}
+
+/// A bias `DequantizeLinear`: refused unless its scale is exactly
+/// `f32(s_a * s_w)` and its zero point 0.
+fn checked_bias((t, s, z): (Tensor, f32, i32), a: QParams, sw: f32) -> Result<Tensor, ImportError> {
+    match z == 0 && s.to_bits() == (a.scale * sw).to_bits() {
+        true => Ok(t),
+        false => refuse(format!(
+            "bias {:?} is not scale s_a * s_w with zero point 0",
+            t.name
+        )),
+    }
 }

@@ -256,10 +256,10 @@ fn const_errors_duplicates_collisions_and_shadowing_are_refused() {
     );
     rejects(
         "scoped/pid_struct.rc",
-        "u_out += (acc + HALF) >> SHIFT",
-        "u_out += (acc + HALF) >> sp",
+        "u_out += (acc + HALF) >>$ SHIFT",
+        "u_out += (acc + HALF) >>$ sp",
         Code::InvalidConst,
-        At::Edit(0, 0, 36),
+        At::Edit(0, 0, 37),
         "sp",
         "`sp` is not a declared const",
     );

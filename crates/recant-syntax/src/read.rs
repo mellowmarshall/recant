@@ -18,6 +18,7 @@ use crate::grammar::Rule;
 use crate::lexer::{Kind, Token};
 use crate::params;
 use crate::scoped::Locals;
+use crate::signed::{self, At, Derived};
 use crate::span::Span;
 use crate::structs::ConstWord;
 use std::cell::{Cell, RefCell};
@@ -50,6 +51,7 @@ pub(crate) struct Reader<'a> {
 enum Operator {
     Bin(BinOp),
     Shift(ShiftOp),
+    Signed(Derived),
     Not,
     Complement,
 }
@@ -67,6 +69,7 @@ fn operator(n: &Cst) -> Option<Operator> {
     BinOp::from_rule(r)
         .map(Operator::Bin)
         .or(ShiftOp::from_rule(r).map(Operator::Shift))
+        .or(Derived::from_rule(r).map(Operator::Signed))
         .or((r == Rule::Not).then_some(Operator::Not))
         .or((r == Rule::Complement).then_some(Operator::Complement))
 }
@@ -168,6 +171,12 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// The amount of a shift: its `const word`'s value.
+    pub(crate) fn shift_amount(&self, n: &Cst) -> Result<u32, Diagnostic> {
+        let cw = self.const_word(n)?;
+        Ok(self.locals.borrow_mut().const_word(&cw).unwrap_or(0))
+    }
+
     /// An expression production: a number, a place, or operands and
     /// operators (punctuation, a production whose body is a terminal that
     /// is no operator, is skipped).
@@ -231,9 +240,27 @@ impl<'a> Reader<'a> {
                     ExprKind::Bin(b, Box::new(acc), Box::new(r))
                 }
                 Some(Operator::Shift(s)) => {
-                    let cw = self.const_word(rhs)?;
-                    let k = self.locals.borrow_mut().const_word(&cw).unwrap_or(0);
+                    let k = self.shift_amount(rhs)?;
                     ExprKind::Shift(s, Box::new(acc), k)
+                }
+                // a signed form: its core operators (crate::signed)
+                Some(Operator::Signed(d)) => {
+                    let at = At {
+                        op: self.span(op),
+                        whole: span,
+                    };
+                    depth += d.depth() - 1;
+                    match d {
+                        Derived::Compare(c) => {
+                            let (r, rd) = self.expr_depth(rhs)?;
+                            depth = depth.max(rd + d.depth() - 1);
+                            signed::compare(c, acc, r, at).kind
+                        }
+                        Derived::ShiftRight => {
+                            let k = self.shift_amount(rhs)?;
+                            signed::shift_right(acc, k, at).kind
+                        }
+                    }
                 }
                 _ => return Err(self.odd(op)),
             };

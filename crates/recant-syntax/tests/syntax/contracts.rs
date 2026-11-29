@@ -184,8 +184,9 @@ fn a_template_subject_names_its_parameter_words_apart() {
             "integ_excess"
         ]
     );
-    // the slots err, dy, acc, i, y, u, old_p, excess are zero at entry
-    assert_eq!(sub.zero, (6..14).collect::<Vec<_>>());
+    // the slots err, dy, acc, i, y, r, u, old_p, excess, _arr are zero at
+    // entry
+    assert_eq!(sub.zero, (5..15).collect::<Vec<_>>());
     lower(&sub.program).unwrap_or_else(|d| panic!("{d:?}"));
 }
 
@@ -289,10 +290,10 @@ fn old_in_a_requires_clause_is_misplaced() {
 fn old_of_a_const_is_misplaced() {
     expect(
         PID,
-        &[("!(INTEG_MAX < s.integ)", "!(old(INTEG_MAX) < s.integ)")],
+        &[("!(s.integ >$ INTEG_MAX)", "!(s.integ >$ old(INTEG_MAX))")],
         &[want(
             Code::MisplacedOld,
-            At::Edit(0, 0, 13),
+            At::Edit(0, 0, 24),
             "old(INTEG_MAX)",
             "no entry state",
         )],

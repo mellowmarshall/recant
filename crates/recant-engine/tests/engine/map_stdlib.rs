@@ -313,18 +313,23 @@ fn chacha_quarter_round_inverse_example_maps_bit_exact() {
 fn pid_struct_example_is_refused_with_park() {
     let (_, m) = example("scoped/pid_struct");
     let c = wf::check(&m).expect("wf");
-    // Store: g.kp, g.ki, g.kd, st.integ, st.prev, setpoint, 8 slots;
-    // memory: meas[0..2] at flat cells 14 and 15.
-    let recv = [0, 1, 2, 3, 4, 5, 14, 15];
-    let lanes = [vec![vec![131_072, 16_384, 98_304, 0, 0, 1000, 0, 200]]];
+    // Store: g.kp, g.ki, g.kd, st.integ, st.prev, 10 slots; memory:
+    // setpoint[0..32] at flat cells 15..47, then meas[0] at cell 47 (of
+    // 161 words). One record: Baseline A's gains, a new controller, its
+    // setpoint steps and y[0] = 0.
+    let recv: Vec<usize> = (0..5).chain(15..48).collect();
+    let mut record = vec![32_768, 8_192, 16_384, 0, 0];
+    record.extend((0..32).map(|n| if n < 16 { 16_384 } else { (-8_192i32) as u32 }));
+    record.push(0);
+    let lanes = [vec![record]];
     let park = Err(MapError::Unsupported(Unsupported::Park));
     assert_eq!(
-        map_mem(&c, 8, &recv, &lanes).map(|m| m.sent),
+        map_mem(&c, 161, &recv, &lanes).map(|m| m.sent),
         park,
         "one PE"
     );
     assert_eq!(
-        map_mem_on(&c, 8, &recv, &lanes, 2).map(|m| m.sent),
+        map_mem_on(&c, 161, &recv, &lanes, 2).map(|m| m.sent),
         park,
         "two PEs"
     );

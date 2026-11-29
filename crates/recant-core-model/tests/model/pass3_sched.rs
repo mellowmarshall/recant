@@ -490,7 +490,7 @@ fn stdlib_stores(name: &str, src: &str) -> Vec<Vec<u32>> {
 const SLICE2_KERNELS: [(&str, &str, u32, bool, usize); 6] = [
     ("crc32_byte", CRC32_BYTE, 4, true, 4),
     ("siphash_round", SIPHASH_ROUND, 0, true, 1),
-    ("pid_struct", PID_STRUCT, 8, true, 15),
+    ("pid_struct", PID_STRUCT, 161, true, 19),
     ("fir_array", FIR_ARRAY, 8, false, 9),
     ("popcount", POPCOUNT, 0, false, 0),
     ("multi_call_arx", MULTI_CALL_ARX, 0, true, 1),

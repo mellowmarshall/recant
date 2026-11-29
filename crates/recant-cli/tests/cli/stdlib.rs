@@ -21,7 +21,7 @@ use recant_workloads::{chacha20, iir, q16};
 
 /// One kernel: its lowered module, the backend's program for its data
 /// memory, and the fuel and budget its R-MIR runs need.
-struct Kernel {
+pub(crate) struct Kernel {
     file: &'static str,
     module: Module,
     emu: Compiled,
@@ -31,9 +31,19 @@ struct Kernel {
 
 impl Kernel {
     /// `scoped/FILE`, compiled for `msize` data words.
-    fn new(file: &'static str, msize: u32, fuel: u32, budget: u32) -> Kernel {
-        let src = example(&format!("scoped/{file}"));
-        let prog = recant_syntax::parse(&src).unwrap_or_else(|d| panic!("{file}: {d:?}"));
+    pub(crate) fn new(file: &'static str, msize: u32, fuel: u32, budget: u32) -> Kernel {
+        Kernel::of(
+            file,
+            &example(&format!("scoped/{file}")),
+            msize,
+            fuel,
+            budget,
+        )
+    }
+
+    /// The program `src`, named `file`, compiled for `msize` data words.
+    pub(crate) fn of(file: &'static str, src: &str, msize: u32, fuel: u32, budget: u32) -> Kernel {
+        let prog = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{file}: {d:?}"));
         let module = lower(&prog).unwrap_or_else(|d| panic!("{file}: {d:?}"));
         let c = wf::check(&module).unwrap_or_else(|e| panic!("{file}: {e:?}"));
         let emu = compile_mem(&c, msize).unwrap_or_else(|e| panic!("{file}: {e}"));
@@ -47,7 +57,7 @@ impl Kernel {
     }
 
     /// The store's variables (slots included) before the data memory.
-    fn vars(&self) -> usize {
+    pub(crate) fn vars(&self) -> usize {
         self.module.vars.len()
     }
 
@@ -68,7 +78,7 @@ impl Kernel {
 
     /// Forward from `start` on both engines to one result; backward from
     /// it on both to `start` again. The result.
-    fn both_ways(&self, start: &[u32]) -> Vec<u32> {
+    pub(crate) fn both_ways(&self, start: &[u32]) -> Vec<u32> {
         let name = format!("{} {start:x?}", self.file);
         let end = self
             .mir(Dir::Forward, start)

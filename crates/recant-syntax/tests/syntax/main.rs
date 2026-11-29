@@ -21,5 +21,6 @@ mod malformed;
 mod readme;
 mod recovery;
 mod scoped;
+mod signed;
 mod spans;
 mod structs;

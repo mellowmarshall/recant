@@ -234,6 +234,7 @@ pub mod s2lal_report_clocks;
 pub mod s2lal_static;
 pub mod s2lal_sweep;
 pub mod s2lal_tran;
+mod s2lal_tran_retry;
 pub mod steady_callers;
 pub mod steady_key;
 pub mod steady_lvt;

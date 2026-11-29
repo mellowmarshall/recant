@@ -204,7 +204,7 @@ impl Reader<'_> {
                             body,
                             span: self.span(p),
                         };
-                        self.record_contract(&raw, clauses, &layout);
+                        self.record_contract(&raw.name, clauses);
                         Ok(raw)
                     }
                     _ => Err(self.odd(p)),

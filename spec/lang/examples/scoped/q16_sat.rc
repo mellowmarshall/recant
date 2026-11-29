@@ -12,6 +12,15 @@
 // an i32 exactly when bits 47..63 of p + 2^15 agree. Inputs x and y are never
 // written, so the backward run returns every output to zero.
 //
+// Contracts (#946, proved by Z3 on each template, `mulhi_s` run, not
+// assumed): from a zero result, add and subtract set ovf exactly when the
+// operands' signs force a sign change, saturate toward the sign of a on
+// overflow and give the wrapped sum or difference otherwise; multiply sets
+// ovf to 0 or 1, saturates toward the sign of a ^ b on overflow, and
+// otherwise its low half is that of a * b + ROUND. Contract words are 32
+// bits, so the exact 64-bit Q16.16 values (`q16::{add, sub, mul}`) are
+// checked by `crates/recant-cli/tests/cli/stdlib.rs`, not stated here.
+//
 // Store order: x, y, sum__val, sum__ovf, diff__val, diff__ovf, prod__val,
 //   prod__ovf; slots: mid (mulhi_s), lo, hi (q16_mul).
 //
@@ -31,6 +40,8 @@ const I32_MAX = 0x7FFFFFFF
 const TOP17 = 0x1FFFF
 const TOP_SHIFT = 15
 const ROUND = 0x8000
+const I32_MIN = 0x80000000
+const HI_HALF = 0xFFFF0000
 
 struct Sat { val, ovf }
 
@@ -40,6 +51,13 @@ struct Sat diff
 struct Sat prod
 
 procedure q16_add(a, b, struct Sat r)
+  requires r.val == 0
+  requires r.ovf == 0
+  ensures r.ovf == (((a >> SIGN) == (b >> SIGN)) & !(((a + b) >> SIGN) == (a >> SIGN)))
+  ensures !r.ovf | ((a <$ 0) & (r.val == I32_MIN)) | (!(a <$ 0) & (r.val == I32_MAX))
+  ensures r.ovf | (r.val == a + b)
+  ensures a == old(a)
+  ensures b == old(b)
   r.ovf ^= ((a ^ (a + b)) & (b ^ (a + b))) >> SIGN;
   if r.ovf then
     r.val += I32_MAX + (a >> SIGN)
@@ -48,6 +66,13 @@ procedure q16_add(a, b, struct Sat r)
   fi r.ovf
 
 procedure q16_sub(a, b, struct Sat r)
+  requires r.val == 0
+  requires r.ovf == 0
+  ensures r.ovf == (!((a >> SIGN) == (b >> SIGN)) & !(((a - b) >> SIGN) == (a >> SIGN)))
+  ensures !r.ovf | ((a <$ 0) & (r.val == I32_MIN)) | (!(a <$ 0) & (r.val == I32_MAX))
+  ensures r.ovf | (r.val == a - b)
+  ensures a == old(a)
+  ensures b == old(b)
   r.ovf ^= ((a ^ b) & (a ^ (a - b))) >> SIGN;
   if r.ovf then
     r.val += I32_MAX + (a >> SIGN)
@@ -62,6 +87,13 @@ procedure mulhi_s(a, b, hi)
   hi -= (a >> SIGN) * b + (b >> SIGN) * a
 
 procedure q16_mul(a, b, struct Sat r)
+  requires r.val == 0
+  requires r.ovf == 0
+  ensures r.ovf < 2
+  ensures !r.ovf | (r.val == ((a ^ b) >> SIGN) + I32_MAX)
+  ensures r.ovf | ((r.val << HALF) == ((a * b + ROUND) & HI_HALF))
+  ensures a == old(a)
+  ensures b == old(b)
   local lo = a * b + ROUND do
     local hi = lo < ROUND do
       call mulhi_s(a, b, hi);

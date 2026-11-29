@@ -12,6 +12,7 @@
 
 use crate::ast::{BinOp, Expr, ExprKind, Name, Program, ShiftOp, Spelled};
 use crate::contracts::Found;
+use crate::contracts_template::{self, Expanded};
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
@@ -150,6 +151,8 @@ impl<'a> Reader<'a> {
             self.unscoped(n, &mut decl_errors).map_err(|d| vec![d])?;
         let (slots, struct_layout, suppressed, mut errors) = self.locals.take().finish();
         errors.extend(decl_errors);
+        // a contract's template is built from the procedures as read
+        let raw = (!self.contracts.borrow().list.is_empty()).then(|| raw_procs.clone());
         let expanded = params::expand(
             &vars,
             &slots,
@@ -164,11 +167,18 @@ impl<'a> Reader<'a> {
             return Err(errors);
         }
         vars.extend(slots);
-        Ok(Program {
-            vars,
-            procs: expanded.unwrap_or_default(),
-            span,
-        })
+        let procs = expanded.unwrap_or_default();
+        if let Some(raw) = raw {
+            let x = Expanded {
+                raw: &raw,
+                vars: &vars,
+                procs: &procs,
+                layout: &layout,
+                structs: &struct_layout,
+            };
+            contracts_template::build(&mut self.contracts.borrow_mut().list, &x);
+        }
+        Ok(Program { vars, procs, span })
     }
 
     /// The amount of a shift: its `const word`'s value.

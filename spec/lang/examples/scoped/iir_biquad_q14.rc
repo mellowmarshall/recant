@@ -17,6 +17,12 @@
 // outputs. Each step reads only words it keeps, so the backward run returns
 // ys[2..6] to zero in reverse order.
 //
+// Contract (#946, proved by Z3 on the template, `accumulate` and each
+// `acc_mac` run, not assumed): with every coefficient and input an i16, the
+// section adds an i16 to y and keeps its filter and inputs. The exact Q14
+// value needs the 64-bit accumulator, past a 32-bit contract word; it is
+// checked bit for bit by `crates/recant-cli/tests/cli/stdlib.rs`.
+//
 // Store order: c__b0, c__b1, c__b2, c__a1, c__a2; slots: lo, hi (biquad_q14),
 //   n, xn, xn1, xn2, yn1, yn2, yn (main).
 // Memory: xs[0..6] at m[0..6], ys[0..6] at m[6..12].
@@ -38,6 +44,7 @@ const Q14 = 14
 const Q15_MID = 0x8000
 const Q15_MAX = 0x7FFF
 const SIGN = 31
+const I16_SPAN = 0x10000
 
 struct BiquadQ14 { b0, b1, b2, a1, a2 }
 
@@ -57,6 +64,27 @@ procedure accumulate(struct BiquadQ14 f, x0, x1, x2, y1, y2, lo, hi)
   uncall acc_mac(lo, hi, f.a2, y2)
 
 procedure biquad_q14(struct BiquadQ14 f, x0, x1, x2, y1, y2, y)
+  requires f.b0 + Q15_MID < I16_SPAN
+  requires f.b1 + Q15_MID < I16_SPAN
+  requires f.b2 + Q15_MID < I16_SPAN
+  requires f.a1 + Q15_MID < I16_SPAN
+  requires f.a2 + Q15_MID < I16_SPAN
+  requires x0 + Q15_MID < I16_SPAN
+  requires x1 + Q15_MID < I16_SPAN
+  requires x2 + Q15_MID < I16_SPAN
+  requires y1 + Q15_MID < I16_SPAN
+  requires y2 + Q15_MID < I16_SPAN
+  ensures y - old(y) + Q15_MID < I16_SPAN
+  ensures f.b0 == old(f.b0)
+  ensures f.b1 == old(f.b1)
+  ensures f.b2 == old(f.b2)
+  ensures f.a1 == old(f.a1)
+  ensures f.a2 == old(f.a2)
+  ensures x0 == old(x0)
+  ensures x1 == old(x1)
+  ensures x2 == old(x2)
+  ensures y1 == old(y1)
+  ensures y2 == old(y2)
   local lo = BIAS do
     local hi = 0 do
       call accumulate(f, x0, x1, x2, y1, y2, lo, hi);

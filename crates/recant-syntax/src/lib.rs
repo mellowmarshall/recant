@@ -32,6 +32,7 @@ mod callgraph;
 pub mod check;
 pub mod contracts;
 mod contracts_read;
+mod contracts_template;
 pub mod corebend;
 pub mod diag;
 pub mod ebnf;

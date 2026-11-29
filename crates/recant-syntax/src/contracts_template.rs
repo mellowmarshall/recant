@@ -1,0 +1,282 @@
+//! The templates of parameterized procedures' contracts (#33 slice 2,
+//! issue #946; [`crate::contracts`]), and the slots a subject presumes
+//! zero at entry.
+//!
+//! - **Template.** A fresh store word for each scalar parameter and each
+//!   field of a struct parameter, and a stand-in struct for each struct
+//!   parameter, whose fields are those words (so a struct passed on to a
+//!   callee maps field by field). The body is specialized from that map by
+//!   the compiler's own per-call-site specializer
+//!   ([`Specializer::rewrite_body`]): each call with arguments becomes a
+//!   call of a specialized callee, emitted into the subject program, and a
+//!   `call` and an `uncall` with the same arguments name the same one. The
+//!   proof runs each callee's body; a callee's contract is never assumed.
+//! - **Names.** Template words, stand-in structs and specialized procedures
+//!   take names that no store word, struct, `const` or procedure of the
+//!   program has, nor each other.
+//! - **Aliasing.** L2 refuses a call that passes a word the callee reads,
+//!   directly or through the procedures it calls
+//!   (`CallGraph::reachable_globals`), and a call that passes one word
+//!   twice; so every call site is a renaming of the template.
+//! - **Refused.** A template with an array parameter or an array statement
+//!   (data memory under a template is not proved yet).
+
+use crate::arrays::{ArrayLayout, ParamKind};
+use crate::ast::StmtKind as K;
+use crate::ast::{Expr, ExprKind, Name, Procedure, Program, Stmt};
+use crate::check::MAIN;
+use crate::contracts::{Contract, Template};
+use crate::params::{RawProc, RawStmt};
+use crate::specialize::Specializer;
+use crate::structs::{StructLayout, StructVar};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+/// A checked program as its reading gives it, for building templates.
+pub(crate) struct Expanded<'a> {
+    /// The procedures before specialization.
+    pub(crate) raw: &'a [RawProc],
+    /// The store words: declared, then slots.
+    pub(crate) vars: &'a [Name],
+    /// The core procedures.
+    pub(crate) procs: &'a [Procedure],
+    pub(crate) layout: &'a ArrayLayout,
+    pub(crate) structs: &'a StructLayout,
+}
+
+/// Set the template of each contract in `list` (`None` for a procedure
+/// without parameters), or why it has none.
+pub(crate) fn build(list: &mut [Contract], x: &Expanded) {
+    let mut by_name: HashMap<&str, usize> = HashMap::new();
+    for (i, p) in x.raw.iter().enumerate() {
+        by_name.entry(p.name.text.as_str()).or_insert(i);
+    }
+    for c in list {
+        c.template = template(&c.proc.text, x, &by_name);
+    }
+}
+
+/// `stem`, or `stem_k` for the least `k` that `taken` has not; taken.
+fn fresh(taken: &mut HashSet<String>, stem: &str) -> String {
+    let (mut text, mut k) = (stem.to_string(), 0);
+    while taken.contains(&text) {
+        k += 1;
+        text = format!("{stem}_{k}");
+    }
+    taken.insert(text.clone());
+    text
+}
+
+/// Every name of the program a template's names must avoid.
+fn taken(x: &Expanded) -> HashSet<String> {
+    let s = x.structs;
+    (x.vars.iter().map(|v| &v.text))
+        .chain(x.procs.iter().map(|p| &p.name.text))
+        .chain(x.raw.iter().map(|p| &p.name.text))
+        .chain(s.vars.keys().chain(s.types.keys()).chain(s.consts.keys()))
+        .cloned()
+        .chain([MAIN.to_string()])
+        .collect()
+}
+
+fn template<'a>(
+    proc: &str,
+    x: &Expanded<'a>,
+    by_name: &'a HashMap<&'a str, usize>,
+) -> Result<Option<Template>, String> {
+    let p = (by_name.get(proc).and_then(|&i| x.raw.get(i)))
+        .ok_or_else(|| format!("no procedure `{proc}`"))?;
+    if p.params.is_empty() {
+        return Ok(None);
+    }
+    let mut taken = taken(x);
+    let mut structs = x.structs.clone();
+    let mut env = HashMap::new();
+    let mut words = Vec::new();
+    for q in &p.params {
+        let at = q.name.span;
+        let mut word = |taken: &mut HashSet<String>, key: String, stem: String| {
+            let text = fresh(taken, &stem);
+            env.insert(key, text.clone());
+            words.push(Name {
+                text: text.clone(),
+                span: at,
+            });
+            text
+        };
+        match &q.kind {
+            ParamKind::Scalar => {
+                word(&mut taken, q.name.text.clone(), q.name.text.clone());
+            }
+            ParamKind::Struct { type_name, .. } => {
+                let def = (structs.types.get(type_name).cloned())
+                    .ok_or_else(|| format!("no struct type `{type_name}`"))?;
+                let stand_in = fresh(&mut taken, &q.name.text);
+                let mut fields = HashMap::new();
+                let mut ordered_slots = Vec::new();
+                for f in &def.fields {
+                    let (key, stem) = (
+                        format!("{}.{f}", q.name.text),
+                        format!("{}__{f}", q.name.text),
+                    );
+                    let w = word(&mut taken, key, stem);
+                    fields.insert(f.clone(), w.clone());
+                    ordered_slots.push(w);
+                }
+                env.insert(q.name.text.clone(), stand_in.clone());
+                let type_name = type_name.clone();
+                let sv = StructVar {
+                    type_name,
+                    fields,
+                    ordered_slots,
+                };
+                structs.vars.insert(stand_in, sv);
+            }
+            ParamKind::Array { .. } => {
+                return Err(format!(
+                    "`{proc}` has the array parameter `{}`: no template over data memory is proved yet",
+                    q.name.text
+                ));
+            }
+        }
+    }
+    if has_array_statement(&p.body) {
+        return Err(format!(
+            "`{proc}` has an array statement: no template over data memory is proved yet"
+        ));
+    }
+    let mut sp = Specializer {
+        procs: x.raw,
+        by_name,
+        layout: x.layout,
+        structs: &structs,
+        taken,
+        cache: HashMap::new(),
+        specs: Vec::new(),
+    };
+    let mut errors = Vec::new();
+    let body = sp.rewrite_body(&p.body, &env, &mut errors);
+    let body = body.filter(|_| errors.is_empty()).ok_or_else(|| {
+        let why: Vec<&str> = errors.iter().map(|d| d.message.as_str()).collect();
+        format!(
+            "`{proc}`: the template does not specialize: {}",
+            why.join("; ")
+        )
+    })?;
+    Ok(Some(Template {
+        words,
+        env,
+        body,
+        procs: sp.specs,
+    }))
+}
+
+/// An array statement at any depth.
+fn has_array_statement(body: &[RawStmt]) -> bool {
+    body.iter().any(|s| match s {
+        RawStmt::Core(_) | RawStmt::Call { .. } => false,
+        RawStmt::ArrayAccess { .. } => true,
+        RawStmt::If { t, f, .. } => has_array_statement(t) || has_array_statement(f),
+        RawStmt::Loop { b, r, .. } => has_array_statement(b) || has_array_statement(r),
+    })
+}
+
+/// The slots (store indexes `slots`) of `program` that are zero when its
+/// `main`, the subject, starts: exactly those of `main` and the
+/// procedures it reaches, since a local's slot is zero outside its scope
+/// and no scope of theirs is open at the subject's entry, less those of a
+/// procedure that reaches `owner` (the subject procedure of a contract
+/// without parameters, whose recursive call may enter it inside a scope).
+/// A parameterized procedure is never recursive (`R-WF-013`): its owner
+/// is `None`.
+pub(crate) fn entry_zero(
+    program: &Program,
+    slots: Range<usize>,
+    owner: Option<&str>,
+) -> Vec<usize> {
+    let by: HashMap<&str, &Procedure> = (program.procs.iter())
+        .map(|p| (p.name.text.as_str(), p))
+        .collect();
+    let main = by.get(MAIN).map_or(&[][..], |p| &p.body[..]);
+    let (used, _) = closure(&by, main);
+    let mut open: HashSet<&str> = HashSet::new();
+    if let Some(q) = owner {
+        for p in program.procs.iter().filter(|p| p.name.text != MAIN) {
+            if closure(&by, &p.body).1.contains(q) {
+                names(&p.body, &mut open, &mut Vec::new());
+            }
+        }
+    }
+    slots
+        .filter(|&i| {
+            let w = program.vars[i].text.as_str();
+            used.contains(w) && !open.contains(w)
+        })
+        .collect()
+}
+
+/// The store words `body` and the procedures it reaches name, and the
+/// procedures it reaches.
+fn closure<'a>(
+    by: &HashMap<&str, &'a Procedure>,
+    body: &'a [Stmt],
+) -> (HashSet<&'a str>, HashSet<&'a str>) {
+    let (mut words, mut calls, mut seen) = (HashSet::new(), Vec::new(), HashSet::new());
+    names(body, &mut words, &mut calls);
+    while let Some(c) = calls.pop() {
+        if seen.insert(c)
+            && let Some(p) = by.get(c)
+        {
+            names(&p.body, &mut words, &mut calls);
+        }
+    }
+    (words, seen)
+}
+
+/// The store words `b` names into `words`, the procedures it calls into
+/// `calls`.
+fn names<'a>(b: &'a [Stmt], words: &mut HashSet<&'a str>, calls: &mut Vec<&'a str>) {
+    for s in b {
+        match &s.kind {
+            K::Skip => {}
+            K::Update { x, e, .. } | K::Mem { x, e, .. } => {
+                words.insert(&x.text);
+                expr_names(e, words);
+            }
+            K::Swap(x, y) => {
+                words.insert(&x.text);
+                words.insert(&y.text);
+            }
+            K::Park { x, .. } | K::Wake { x, .. } | K::Burn(x) => {
+                words.insert(&x.text);
+            }
+            K::If { c, t, f, d } => {
+                expr_names(c, words);
+                expr_names(d, words);
+                names(t, words, calls);
+                names(f, words, calls);
+            }
+            K::Loop { a, b, r, c } => {
+                expr_names(a, words);
+                expr_names(c, words);
+                names(b, words, calls);
+                names(r, words, calls);
+            }
+            K::Call(p) | K::Uncall(p) => calls.push(&p.text),
+        }
+    }
+}
+
+fn expr_names<'a>(e: &'a Expr, words: &mut HashSet<&'a str>) {
+    match &e.kind {
+        ExprKind::Lit(_) => {}
+        ExprKind::Var(x) => {
+            words.insert(&x.text);
+        }
+        ExprKind::Bin(_, a, b) => {
+            expr_names(a, words);
+            expr_names(b, words);
+        }
+        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => expr_names(a, words),
+    }
+}

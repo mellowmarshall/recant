@@ -32,12 +32,12 @@ use recant_syntax::contracts::{self, Side, Subject, Words};
 use recant_syntax::diag::Code;
 
 /// An annotated example and the run its certificate is for.
-struct Kernel {
-    file: &'static str,
+pub(crate) struct Kernel {
+    pub(crate) file: &'static str,
     /// Fuel and iteration budget (`None`: loop-free, the fuel it needs).
-    fuel: Option<(u32, u32)>,
+    pub(crate) fuel: Option<(u32, u32)>,
     /// The data memory's words (`None`: no data memory).
-    memory: Option<u32>,
+    pub(crate) memory: Option<u32>,
 }
 
 /// The kernels, with their run lines' fuel, budget and memory.
@@ -68,7 +68,7 @@ fn kernel(file: &str) -> &'static Kernel {
     KERNELS.iter().find(|k| k.file == file).expect("a kernel")
 }
 
-fn source(file: &str) -> String {
+pub(crate) fn source(file: &str) -> String {
     let path = format!(
         "{}/../../spec/lang/examples/scoped/{file}",
         env!("CARGO_MANIFEST_DIR")
@@ -85,14 +85,14 @@ fn subject(file: &str, src: &str) -> Subject {
     c.subject(k).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
-fn certificate(name: &str, sub: &Subject, k: &Kernel) -> Certificate {
+pub(crate) fn certificate(name: &str, sub: &Subject, k: &Kernel) -> Certificate {
     let cert = spec(sub, name, k.fuel, k.memory).unwrap_or_else(|e| panic!("{name}: {e}"));
     assert_eq!(cert.claim, Claim::Spec);
     cert
 }
 
 /// Decide `cert` by a live Z3 run: a fresh cache, removed after.
-fn decide(cert: &Certificate) -> (Outcome, f64) {
+pub(crate) fn decide(cert: &Certificate) -> (Outcome, f64) {
     let dir =
         std::env::temp_dir().join(format!("recant-spec-{}-{}", std::process::id(), cert.name));
     let cache = Cache::at(&dir, &solver::pin());
@@ -146,7 +146,7 @@ fn value(cex: &Cex, id: &str) -> u32 {
 /// Run the counterexample `cex` of `sub` on the R-MIR interpreter: its
 /// entry state meets the premises, and the run stops or its exit state
 /// fails an `ensures` clause. What it did, and the entry words.
-fn confirm(sub: &Subject, k: &Kernel, cex: &Cex) -> (String, Vec<u32>) {
+pub(crate) fn confirm(sub: &Subject, k: &Kernel, cex: &Cex) -> (String, Vec<u32>) {
     let names = &sub.program.vars;
     let n = names.len();
     let words: Vec<u32> = (0..n).map(|i| value(cex, &format!("x{i}"))).collect();
@@ -223,7 +223,7 @@ fn refuted(name: &str, src: &str, k: &Kernel) -> (String, Vec<u32>, Vec<String>)
 }
 
 /// The word named `x` of an entry state.
-fn word(words: &[u32], names: &[String], x: &str) -> u32 {
+pub(crate) fn word(words: &[u32], names: &[String], x: &str) -> u32 {
     words[names.iter().position(|n| n == x).expect("a word")]
 }
 

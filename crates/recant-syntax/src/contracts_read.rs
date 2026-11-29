@@ -1,19 +1,16 @@
 //! The reading of procedure contracts ([`crate::contracts`]): each clause
 //! of a procedure, read with its parameters open into a [`Term`] and
 //! checked (`R-WF-021` to `R-WF-024`), `old` and memory reads found in a
-//! body, and the record of a contract with its template.
+//! body, and the record of a contract.
 
-use crate::arrays::{ArrayLayout, Param, ParamKind};
-use crate::ast::{BinOp, Expr, ExprKind, ShiftOp, Spelled};
-use crate::contracts::{Clause, Contract, Side, Template, Term};
+use crate::ast::{BinOp, Expr, ExprKind, Name, ShiftOp, Spelled};
+use crate::contracts::{Clause, Contract, Side, Term};
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
-use crate::params::{RawProc, RawStmt};
 use crate::read::{Reader, kids, leaf, too_deep};
 use crate::signed::{self, At, Derived};
 use crate::span::Span;
-use crate::specialize::peel_proc;
 
 /// An operator node of an expression production.
 enum Op {
@@ -251,60 +248,17 @@ impl Reader<'_> {
         errors.push(err(code, self.span(n), m.to_string()));
     }
 
-    /// Record the contract of a procedure with `clauses`, if any.
-    pub(crate) fn record_contract(&self, p: &RawProc, clauses: Vec<Clause>, layout: &ArrayLayout) {
+    /// Record the contract of procedure `proc` with `clauses`, if any; its
+    /// template is built once the program expands
+    /// ([`crate::contracts_template::build`]).
+    pub(crate) fn record_contract(&self, proc: &Name, clauses: Vec<Clause>) {
         if clauses.is_empty() {
             return;
         }
-        let template = match p.params.is_empty() {
-            true => Ok(None),
-            false => self.template(p, layout).map(Some),
-        };
         self.contracts.borrow_mut().list.push(Contract {
-            proc: p.name.clone(),
+            proc: proc.clone(),
             clauses,
-            template,
+            template: Err(format!("`{}`: the program did not expand", proc.text)),
         });
     }
-
-    /// The template of parameterized `p`, or why slice 1 does not prove it.
-    fn template(&self, p: &RawProc, layout: &ArrayLayout) -> Result<Template, String> {
-        let l = self.locals.borrow();
-        let mut words = Vec::new();
-        for Param { name, kind } in &p.params {
-            match kind {
-                ParamKind::Scalar => words.push(name.text.clone()),
-                ParamKind::Struct { type_name, .. } => {
-                    let def = l.structs.types.get(type_name);
-                    let def = def.ok_or_else(|| format!("no struct type `{type_name}`"))?;
-                    words.extend(def.fields.iter().map(|f| format!("{}.{f}", name.text)));
-                }
-                ParamKind::Array { .. } => {
-                    return Err(format!(
-                        "`{}` has the array parameter `{}`",
-                        p.name.text, name.text
-                    ));
-                }
-            }
-        }
-        if !plain(&p.body) {
-            return Err(format!(
-                "`{}` has an array statement or a call with arguments",
-                p.name.text
-            ));
-        }
-        let body = peel_proc(p.clone(), layout).body;
-        Ok(Template { words, body })
-    }
-}
-
-/// No array statement and no call with arguments, at any depth.
-fn plain(body: &[RawStmt]) -> bool {
-    body.iter().all(|s| match s {
-        RawStmt::Core(_) => true,
-        RawStmt::ArrayAccess { .. } => false,
-        RawStmt::Call { args, .. } => args.is_empty(),
-        RawStmt::If { t, f, .. } => plain(t) && plain(f),
-        RawStmt::Loop { b, r, .. } => plain(b) && plain(r),
-    })
 }

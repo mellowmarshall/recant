@@ -1,8 +1,10 @@
-//! The `spec` certificate (#33 slice 1, issue #916): a procedure meets its
-//! `requires`/`ensures` contract (spec/lang/README.md, Contracts), on
-//! core.bend's `exec` ([`crate::core_exec`]) of the core terms of its
-//! subject ([`recant_syntax::contracts::Contracted::subject`]: the
-//! procedure as `main`, a parameterized one on its template).
+//! The `spec` certificate (#33 slices 1 and 2, issues #916 and #946): a
+//! procedure meets its `requires`/`ensures` contract (spec/lang/README.md,
+//! Contracts), on core.bend's `exec` ([`crate::core_exec`]) of the core
+//! terms of its subject ([`recant_syntax::contracts::Contracted::subject`]:
+//! the procedure as `main`, a parameterized one on its template, whose
+//! specialized callees are run like any procedure: no callee contract is
+//! assumed).
 //!
 //! **Claim.** For every entry state whose slots are zero, whose words
 //! satisfy every `requires` clause, and whose data memory has every word a

@@ -19,6 +19,9 @@
 //!   transitively, is refused by L2, where the R-MIR interpreter runs the
 //!   program the specializer would emit without the guard and shows the
 //!   call changing the word the proved template keeps.
+//! - A callee's array statement on a declared array: lowered with its
+//!   bounds check and proved against a free data memory; an index the
+//!   `requires` clauses let past the array is refuted by a stop.
 
 use crate::spec::{Kernel, certificate, confirm, decide, source, word};
 use recant_mir::interp::run;
@@ -243,4 +246,43 @@ fn a_global_read_by_a_helper_cannot_be_passed_to_its_caller() {
     let start = vec![7, 0];
     let end = run(&checked, Dir::Forward, 4, 0, &start).expect("the run ends");
     assert_eq!(end, [8, 0], "the aliased call changes `g` (`a`)");
+}
+
+/// The run of a loop-free template on a two-word data memory.
+const TWO_WORDS: Kernel = Kernel {
+    file: "",
+    fuel: None,
+    memory: Some(2),
+};
+
+/// `put` adds to the declared array `buf` (data memory `m[0..2]`) at an
+/// index `p` passes on; `p`'s contract is on its parameters alone.
+const CALLEE_ARRAY: &str = "array buf[2]\nw k0\n\nprocedure put(x, k)\n  buf[k] += x\n\nprocedure p(a, k)\n  requires k < 2\n  ensures a == old(a)\n  ensures k == old(k)\n  call put(a, k)\n\nprocedure main\n  call p(w, k0)\n";
+
+/// The template runs `put`'s bounds-checked access on a free memory: in
+/// range it is proved; with `k < 3` allowed, `k == 2` stops at the bounds
+/// check, which the R-MIR interpreter confirms.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_callee_array_statement_is_checked_against_the_memory() {
+    let sub = subject("callee-array", CALLEE_ARRAY, "p");
+    let cert = certificate("callee-array", &sub, &TWO_WORDS);
+    assert!(cert.query.starts_with("(set-logic QF_ABV)"));
+    let (outcome, secs) = decide(&cert);
+    assert_eq!(outcome, Outcome::Proved, "in range");
+    println!("spec: {:<44} proved in {secs:>7.3} s", "callee-array");
+    let src = CALLEE_ARRAY.replace("requires k < 2", "requires k < 3");
+    let sub = subject("callee-array-oob", &src, "p");
+    let (outcome, secs) = decide(&certificate("callee-array-oob", &sub, &TWO_WORDS));
+    let Outcome::Refuted(cex) = outcome else {
+        panic!("not refuted: {outcome:?}");
+    };
+    let (did, words) = confirm(&sub, &TWO_WORDS, &cex);
+    println!(
+        "spec: {:<44} refuted in {secs:>7.3} s; R-MIR {did}",
+        "callee-array-oob"
+    );
+    assert_eq!(did, "stops with SAssert");
+    let names: Vec<String> = sub.program.vars.iter().map(|n| n.text.clone()).collect();
+    assert_eq!(word(&words, &names, "k"), 2, "the index one past `buf`");
 }

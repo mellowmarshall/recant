@@ -23,7 +23,9 @@
 //!   parameter), each call with arguments specialized as the compiler
 //!   specializes it, and the specialized callees run, not assumed; L2
 //!   disjoint aliasing makes every call site a renaming of it. No template
-//!   with an array parameter or an array statement is proved yet.
+//!   with an array parameter, or an array statement in its own body, is
+//!   proved yet; a callee's array statements are lowered and proved
+//!   against a free data memory, bounds checks included.
 //! - **Zero slots.** The subject presumes zero at entry exactly the slots
 //!   of the procedures it runs ([`crate::contracts_template::entry_zero`]).
 

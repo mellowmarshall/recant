@@ -18,8 +18,10 @@
 //!   directly or through the procedures it calls
 //!   (`CallGraph::reachable_globals`), and a call that passes one word
 //!   twice; so every call site is a renaming of the template.
-//! - **Refused.** A template with an array parameter or an array statement
-//!   (data memory under a template is not proved yet).
+//! - **Refused.** A template with an array parameter, or an array
+//!   statement in its own body. A callee's array statements (on a declared
+//!   array) are lowered as the compiler lowers them, bounds checks
+//!   included, and proved against a free data memory of a stated size.
 
 use crate::arrays::{ArrayLayout, ParamKind};
 use crate::ast::StmtKind as K;

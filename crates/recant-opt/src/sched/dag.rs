@@ -174,7 +174,7 @@ pub fn issue_reads(i: &Instr) -> u32 {
     match i {
         Instr::Update {
             e: Expr::Lit(_), ..
-        } => 1,
+        } if !likely_uses_temp(i) => 1,
         Instr::Update { op, e, .. } if !likely_uses_temp(i) => match (op, e) {
             (UpdateOp::Xor, Expr::Bin(BinOp::And | BinOp::Or | BinOp::Lt, ..))
             | (UpdateOp::Add | UpdateOp::Sub, Expr::Bin(BinOp::Mul, ..)) => 3,

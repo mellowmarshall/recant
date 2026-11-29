@@ -211,15 +211,7 @@ impl Inference {
     /// The FIR of `cases` and every tile of [`Cnn::fixed`] on its input
     /// (module docs); refuses a result that is not bit-exact or reversible.
     pub fn run(cases: &[Case]) -> Result<Inference, String> {
-        let fir = cases
-            .iter()
-            .find(|c| c.name == FIR_KERNEL)
-            .ok_or_else(|| format!("no {FIR_KERNEL} case"))?;
-        let (end, start) = (fir.run.engine.state(), &fir.run.initial);
-        let clean = end.regs == start.regs && end.latches == start.latches;
-        if !(fir.matches_golden && clean && reverses(&fir.run)) {
-            return Err(format!("{FIR_KERNEL}: not bit-exact or not reversible"));
-        }
+        let fir = fir_run(cases)?;
         let cnn = Cnn::fixed();
         let x = qcnn::input();
         let tr = cnn.trace(&x, ConvPath::Im2col);
@@ -265,7 +257,7 @@ impl Inference {
             .map(|l| l.filter.data.len())
             .sum();
         Ok(Inference {
-            fir: fir.run.clone(),
+            fir,
             tiles,
             logits,
             weight_bytes,
@@ -289,20 +281,48 @@ impl Inference {
 
     /// Each part's ledger total at `p`, `eta`, `mode`, in [`KERNELS`] order.
     pub fn ledger(&self, p: &Prices, eta: f64, mode: Mode) -> Vec<(&'static str, Pair)> {
-        let mut parts: Vec<(&'static str, Pair)> = KERNELS.map(|k| (k, (0.0, 0.0))).to_vec();
-        for (name, run) in self.runs() {
-            let e = &run.engine;
-            let l = Ledger::of(e.counters(), &Shape::of(e.array().config()), p, eta, mode);
-            let (lo, hi) = l.total();
-            if let Some(x) = parts.iter_mut().find(|x| x.0 == name) {
-                x.1 = (x.1.0 + lo, x.1.1 + hi);
-            }
-        }
-        parts
+        price(&self.runs(), &KERNELS, p, eta, mode)
     }
 }
 
-fn sum(parts: &[(&'static str, Pair)]) -> Pair {
+/// The [`FIR_KERNEL`] case's run, refused unless it is bit-exact with its
+/// golden, leaves its registers and latches as configured and reverses.
+pub fn fir_run(cases: &[Case]) -> Result<Run, String> {
+    let fir = cases
+        .iter()
+        .find(|c| c.name == FIR_KERNEL)
+        .ok_or_else(|| format!("no {FIR_KERNEL} case"))?;
+    let (end, start) = (fir.run.engine.state(), &fir.run.initial);
+    let clean = end.regs == start.regs && end.latches == start.latches;
+    if !(fir.matches_golden && clean && reverses(&fir.run)) {
+        return Err(format!("{FIR_KERNEL}: not bit-exact or not reversible"));
+    }
+    Ok(fir.run.clone())
+}
+
+/// Each part's ledger total of `runs` at `p`, `eta`, `mode`: the sum of
+/// its runs' forward [`Ledger::of`] totals, in `kernels` order.
+pub fn price(
+    runs: &[(&'static str, &Run)],
+    kernels: &[&'static str],
+    p: &Prices,
+    eta: f64,
+    mode: Mode,
+) -> Vec<(&'static str, Pair)> {
+    let mut parts: Vec<(&'static str, Pair)> = kernels.iter().map(|&k| (k, (0.0, 0.0))).collect();
+    for &(name, run) in runs {
+        let e = &run.engine;
+        let l = Ledger::of(e.counters(), &Shape::of(e.array().config()), p, eta, mode);
+        let (lo, hi) = l.total();
+        if let Some(x) = parts.iter_mut().find(|x| x.0 == name) {
+            x.1 = (x.1.0 + lo, x.1.1 + hi);
+        }
+    }
+    parts
+}
+
+/// The parts' total, J (low..high).
+pub fn sum(parts: &[(&'static str, Pair)]) -> Pair {
     parts
         .iter()
         .fold((0.0, 0.0), |a, x| (a.0 + x.1.0, a.1 + x.1.1))
@@ -325,12 +345,23 @@ pub fn baseline_sums() -> Result<Vec<(Vec<&'static str>, f64)>, String> {
 
 /// The inference rows: every pick of `prices`, every η, both modes.
 pub fn rows(inf: &Inference, prices: &[Prices]) -> Result<Vec<VibRow>, String> {
+    rows_of(&inf.runs(), &KERNELS, prices)
+}
+
+/// The rows of an inference's `runs` (parts in `kernels` order): every
+/// pick of `prices`, every η, both modes, against both Baseline A sums.
+pub fn rows_of(
+    runs: &[(&'static str, &Run)],
+    kernels: &[&'static str],
+    prices: &[Prices],
+) -> Result<Vec<VibRow>, String> {
     let sums = baseline_sums()?;
+    let cycles = runs.iter().map(|r| r.1.engine.counters().cycles).sum();
     let mut out = Vec::new();
     for p in prices {
         for mode in Mode::ALL {
             for &eta in p.etas() {
-                let parts = inf.ledger(p, eta, mode);
+                let parts = price(runs, kernels, p, eta, mode);
                 let e = sum(&parts);
                 let baseline = sums
                     .iter()
@@ -347,7 +378,7 @@ pub fn rows(inf: &Inference, prices: &[Prices]) -> Result<Vec<VibRow>, String> {
                     eta,
                     parts,
                     energy_j: e,
-                    cycles: inf.cycles(),
+                    cycles,
                     baseline,
                 });
             }
@@ -358,16 +389,22 @@ pub fn rows(inf: &Inference, prices: &[Prices]) -> Result<Vec<VibRow>, String> {
 
 /// The tank profiles: every pick of `prices`, both modes (module docs).
 pub fn tank(inf: &Inference, prices: &[Prices]) -> Result<Vec<TankProfile>, String> {
-    let cfgs: Vec<_> = inf
-        .runs()
-        .iter()
-        .map(|r| r.1.engine.array().config())
-        .collect();
+    tank_of(&inf.runs(), &KERNELS, prices)
+}
+
+/// The tank profiles of an inference's `runs`, back to back at
+/// [`INFERENCE_HZ`]: every pick of `prices`, both modes.
+pub fn tank_of(
+    runs: &[(&'static str, &Run)],
+    kernels: &[&'static str],
+    prices: &[Prices],
+) -> Result<Vec<TankProfile>, String> {
+    let cfgs: Vec<_> = runs.iter().map(|r| r.1.engine.array().config()).collect();
     let mut out = Vec::new();
     for p in prices {
         for mode in Mode::ALL {
             let eta = mid_eta(p);
-            let e = sum(&inf.ledger(p, eta, mode));
+            let e = sum(&price(runs, kernels, p, eta, mode));
             out.push(apps_tank::profile(&cfgs, p, mode, INFERENCE_HZ, eta, e)?);
         }
     }

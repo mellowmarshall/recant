@@ -3,7 +3,8 @@
 //! results from the output ports; the tests compare them with
 //! `recant-workloads`' golden functions. The kernels: [`crc32`], [`chacha`]
 //! (quarter round, keystream blocks and encryption), [`fir`], [`fft`] (with its router,
-//! `fft_route`), [`gemm`] (with [`requant`]).
+//! `fft_route`), [`gemm`] (with [`requant`], TFLite's requantization, or
+//! [`requant_ort`], ONNX Runtime's).
 
 pub mod chacha;
 mod chacha_xor;
@@ -13,6 +14,7 @@ mod fft_route;
 pub mod fir;
 pub mod gemm;
 pub mod requant;
+pub mod requant_ort;
 
 use crate::array::{Fault, State};
 use crate::config::{Config, ConfigError};

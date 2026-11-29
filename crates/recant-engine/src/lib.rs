@@ -22,7 +22,9 @@
 //! the report kernels' ledgers through `recant-sim`'s orbital radiator
 //! and 3D-stack models. [`apps_grid`] (App 1, #45) and [`apps_vib`]
 //! (App 3, #48) price an app's kernels per grid cycle or inference
-//! against Baseline A, with the #18 bank tank of [`apps_tank`].
+//! against Baseline A, with the #18 bank tank of [`apps_tank`];
+//! [`apps_vib_onnx`] (#951) runs App 3 with a real ONNX QDQ model and
+//! ONNX Runtime's exact requantization.
 //! [`counters`] holds what a run did; [`stages`], [`prices`] and
 //! [`ledger`] price it from the measured tables of `recant-energy`.
 
@@ -32,6 +34,7 @@ pub mod apps_orbital;
 pub mod apps_stack3d;
 pub mod apps_tank;
 pub mod apps_vib;
+pub mod apps_vib_onnx;
 pub mod array;
 pub mod baseline;
 pub mod cases;

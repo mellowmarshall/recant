@@ -1,6 +1,7 @@
 //! Consolidated integration tests for `recant-engine`.
 
 mod apps;
+mod apps_onnx;
 mod array;
 mod fft;
 mod kernels;

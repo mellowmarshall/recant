@@ -115,6 +115,7 @@ mod slices_pad;
 mod slices_ptr;
 mod slices_ptr_near;
 mod spec;
+mod spec_calls;
 mod stores;
 mod stores_narrow_near;
 mod stores_poison;

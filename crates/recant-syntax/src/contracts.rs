@@ -1,6 +1,6 @@
-//! Procedure contracts (#33 slice 1, issue #916; spec/lang/README.md,
-//! Contracts): `requires e` and `ensures e` clauses between a procedure's
-//! header and its body.
+//! Procedure contracts (#33 slices 1 and 2, issues #916 and #946;
+//! spec/lang/README.md, Contracts): `requires e` and `ensures e` clauses
+//! between a procedure's header and its body.
 //!
 //! The reader (`crate::contracts_read`) reads each clause with the
 //! procedure's parameters in scope into a [`Term`] and checks it
@@ -18,17 +18,23 @@
 //!   core.bend's (`eval`).
 //! - **Subject.** A procedure without parameters is proved in the program
 //!   itself, as `main`. A parameterized procedure is proved once, on its
-//!   template: its body with a store word for each parameter word (a scalar
-//!   parameter, or each field of a struct parameter); L2 disjoint aliasing
-//!   makes every call site a renaming of it. Slice 1 proves no template
-//!   with an array parameter, an array statement, or a call with arguments.
+//!   template ([`crate::contracts_template`]): its body with a store word
+//!   for each parameter word (a scalar parameter, or each field of a struct
+//!   parameter), each call with arguments specialized as the compiler
+//!   specializes it, and the specialized callees run, not assumed; L2
+//!   disjoint aliasing makes every call site a renaming of it. No template
+//!   with an array parameter, or an array statement in its own body, is
+//!   proved yet; a callee's array statements are lowered and proved
+//!   against a free data memory, bounds checks included.
+//! - **Zero slots.** The subject presumes zero at entry exactly the slots
+//!   of the procedures it runs ([`crate::contracts_template::entry_zero`]).
 
-use crate::ast::StmtKind as K;
-use crate::ast::{BinOp, Expr, ExprKind, Name, Procedure, Program, ShiftOp, Stmt};
+use crate::ast::{BinOp, Name, Procedure, Program, ShiftOp, Stmt};
 use crate::check::{MAIN, check};
+use crate::contracts_template::entry_zero;
 use crate::diag::Diagnostic;
 use crate::span::Span;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A contract word (an expression of core.bend `Exp`, with `old` and
 /// memory reads).
@@ -70,11 +76,17 @@ pub struct Clause {
     pub span: Span,
 }
 
-/// A parameterized procedure's template: its parameter words and body.
+/// A parameterized procedure's template ([`crate::contracts_template`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Template {
-    pub(crate) words: Vec<String>,
+    /// The fresh store words of its parameter words, in parameter order.
+    pub(crate) words: Vec<Name>,
+    /// Each parameter word (`a`, `s.f`) to its store word.
+    pub(crate) env: HashMap<String, String>,
+    /// The specialized body.
     pub(crate) body: Vec<Stmt>,
+    /// The specialized callees the body calls.
+    pub(crate) procs: Vec<Procedure>,
 }
 
 /// The contract of one procedure.
@@ -85,7 +97,8 @@ pub struct Contract {
     /// Its clauses, in source order.
     pub clauses: Vec<Clause>,
     /// `None` for a procedure without parameters; why a template is not
-    /// proved in slice 1.
+    /// proved (set once the program expands,
+    /// [`crate::contracts_template::build`]).
     pub(crate) template: Result<Option<Template>, String>,
 }
 
@@ -112,8 +125,8 @@ pub struct Contracted {
 pub struct Subject {
     /// The program; its last store words are the parameter words.
     pub program: Program,
-    /// The store words that are slots (README.md, Derived forms): zero at
-    /// the procedure's entry.
+    /// The store words that are slots (README.md, Derived forms) of the
+    /// procedures the subject runs: zero at the procedure's entry.
     pub zero: Vec<usize>,
     /// The clauses, naming the program's store words.
     pub clauses: Vec<Clause>,
@@ -134,52 +147,37 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
 impl Contracted {
     /// The subject of `c` (module documentation), or why it has none.
     pub fn subject(&self, c: &Contract) -> Result<Subject, String> {
-        let zero = (self.declared..self.program.vars.len()).collect();
+        let slots = self.declared..self.program.vars.len();
         let Some(t) = c.template.clone()? else {
             let body = (self.program.procs.iter())
                 .find(|q| q.name.text == c.proc.text)
                 .ok_or_else(|| format!("no procedure `{}`", c.proc.text))?
                 .body
                 .clone();
+            let program = self.with_main(body, Vec::new(), Vec::new());
             return Ok(Subject {
-                program: self.with_main(body, Vec::new()),
-                zero,
+                zero: entry_zero(&program, slots, Some(&c.proc.text)),
+                program,
                 clauses: c.clauses.clone(),
             });
         };
-        let mut taken: HashSet<String> = self.program.vars.iter().map(|v| v.text.clone()).collect();
-        let mut env = HashMap::new();
-        let mut words = Vec::new();
-        for w in &t.words {
-            let stem = w.replace('.', "__");
-            let (mut text, mut k) = (stem.clone(), 0);
-            while taken.contains(&text) {
-                k += 1;
-                text = format!("{stem}_{k}");
-            }
-            taken.insert(text.clone());
-            env.insert(w.clone(), text.clone());
-            words.push(Name {
-                text,
-                span: c.proc.span,
-            });
-        }
         let clauses = (c.clauses.iter())
             .map(|cl| Clause {
-                term: cl.term.renamed(&env),
+                term: cl.term.renamed(&t.env),
                 ..cl.clone()
             })
             .collect();
+        let program = self.with_main(t.body, t.words, t.procs);
         Ok(Subject {
-            program: self.with_main(body(&t.body, &env), words),
-            zero,
+            zero: entry_zero(&program, slots, None),
+            program,
             clauses,
         })
     }
 
-    /// The program with `body` as `main` and `extra` store words after
-    /// the program's.
-    fn with_main(&self, body: Vec<Stmt>, extra: Vec<Name>) -> Program {
+    /// The program with `body` as `main`, `extra` store words after the
+    /// program's and the procedures `callees` before `main`.
+    fn with_main(&self, body: Vec<Stmt>, extra: Vec<Name>, callees: Vec<Procedure>) -> Program {
         let mut vars = self.program.vars.clone();
         vars.extend(extra);
         let main = Name {
@@ -190,6 +188,7 @@ impl Contracted {
             .filter(|q| q.name.text != MAIN)
             .cloned()
             .collect();
+        procs.extend(callees);
         procs.push(Procedure {
             name: main,
             body,
@@ -274,62 +273,4 @@ impl Term {
             Term::Shift(op, a, k) => Term::Shift(*op, r(a), *k),
         }
     }
-}
-
-/// `b` with each store name renamed by `env`.
-fn body(b: &[Stmt], env: &HashMap<String, String>) -> Vec<Stmt> {
-    let n = |x: &Name| Name {
-        text: env.get(&x.text).unwrap_or(&x.text).clone(),
-        span: x.span,
-    };
-    let e = |x: &Expr| expr(x, env);
-    let one = |s: &Stmt| Stmt {
-        kind: match &s.kind {
-            K::Update { op, x, e: v } => K::Update {
-                op: *op,
-                x: n(x),
-                e: e(v),
-            },
-            K::Swap(x, y) => K::Swap(n(x), n(y)),
-            K::Mem { op, x, e: v } => K::Mem {
-                op: *op,
-                x: n(x),
-                e: e(v),
-            },
-            K::Park { z, x } => K::Park { z: *z, x: n(x) },
-            K::Wake { z, x } => K::Wake { z: *z, x: n(x) },
-            K::Burn(x) => K::Burn(n(x)),
-            K::If { c, t, f, d } => K::If {
-                c: e(c),
-                t: body(t, env),
-                f: body(f, env),
-                d: e(d),
-            },
-            K::Loop { a, b, r, c } => K::Loop {
-                a: e(a),
-                b: body(b, env),
-                r: body(r, env),
-                c: e(c),
-            },
-            K::Skip | K::Call(_) | K::Uncall(_) => s.kind.clone(),
-        },
-        span: s.span,
-    };
-    b.iter().map(one).collect()
-}
-
-/// `x` with each store name renamed by `env`.
-fn expr(x: &Expr, env: &HashMap<String, String>) -> Expr {
-    let r = |a: &Expr| Box::new(expr(a, env));
-    let kind = match &x.kind {
-        ExprKind::Lit(w) => ExprKind::Lit(*w),
-        ExprKind::Var(v) => ExprKind::Var(Name {
-            text: env.get(&v.text).unwrap_or(&v.text).clone(),
-            span: v.span,
-        }),
-        ExprKind::Bin(op, a, b) => ExprKind::Bin(*op, r(a), r(b)),
-        ExprKind::Not(a) => ExprKind::Not(r(a)),
-        ExprKind::Shift(op, a, k) => ExprKind::Shift(*op, r(a), *k),
-    };
-    Expr { kind, span: x.span }
 }

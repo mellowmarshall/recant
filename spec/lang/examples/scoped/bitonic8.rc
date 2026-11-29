@@ -10,6 +10,15 @@
 // the exact input order and clear hist. Equal words never swap. A descending pair of the bitonic merge
 // is written as `cswap(hi, lo)`, so every stage puts the smaller word first.
 //
+// Contract (#946, proved by Z3 on the template, each `cswap` run, not
+// assumed): from hist == 0, the lanes end in signed ascending order and hist
+// holds 24 bits. That the lanes are the input's (their sum, their XOR, or a
+// permutation) is not stated: live Z3 5.3.3 does not decide lane sum or
+// lane XOR preservation through the 24 exchanges in 300 s (a bit-level
+// adder or parity miter over permuted words, undecided even with the swap
+// decisions free); the stated runs and `crates/recant-cli/tests/cli/stdlib.rs`
+// check the lanes bit for bit.
+//
 // Store order: v__l0 .. v__l7, hist.
 //
 // run: [5, 3, 7, 1, 8, 2, 6, 4, 0] -> [1, 2, 3, 4, 5, 6, 7, 8, 0x00A6F365]
@@ -34,6 +43,15 @@ procedure cswap(a, b, h)
   fi h & 1
 
 procedure bitonic8(struct Lanes s, h)
+  requires h == 0
+  ensures !(s.l0 >$ s.l1)
+  ensures !(s.l1 >$ s.l2)
+  ensures !(s.l2 >$ s.l3)
+  ensures !(s.l3 >$ s.l4)
+  ensures !(s.l4 >$ s.l5)
+  ensures !(s.l5 >$ s.l6)
+  ensures !(s.l6 >$ s.l7)
+  ensures h < (1 << 24)
   call cswap(s.l0, s.l1, h);
   call cswap(s.l3, s.l2, h);
   call cswap(s.l4, s.l5, h);

@@ -210,14 +210,17 @@ pub(crate) fn specialize_all(
     Some(plain)
 }
 
-struct Specializer<'a> {
-    procs: &'a [RawProc],
-    by_name: &'a HashMap<&'a str, usize>,
-    layout: &'a ArrayLayout,
-    structs: &'a StructLayout,
-    taken: HashSet<String>,
-    cache: HashMap<(usize, Vec<String>), String>,
-    specs: Vec<Procedure>,
+/// The specializer of one program (or one contract template,
+/// [`crate::contracts_template`]): `taken` holds every name a specialized
+/// procedure must avoid.
+pub(crate) struct Specializer<'a> {
+    pub(crate) procs: &'a [RawProc],
+    pub(crate) by_name: &'a HashMap<&'a str, usize>,
+    pub(crate) layout: &'a ArrayLayout,
+    pub(crate) structs: &'a StructLayout,
+    pub(crate) taken: HashSet<String>,
+    pub(crate) cache: HashMap<(usize, Vec<String>), String>,
+    pub(crate) specs: Vec<Procedure>,
 }
 
 impl Specializer<'_> {
@@ -278,7 +281,7 @@ impl Specializer<'_> {
         Some(spec_name)
     }
 
-    fn rewrite_body(
+    pub(crate) fn rewrite_body(
         &mut self,
         body: &[RawStmt],
         env: &HashMap<String, String>,

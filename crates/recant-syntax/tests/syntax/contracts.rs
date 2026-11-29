@@ -1,5 +1,5 @@
-//! Procedure contracts (#33 slice 1, issue #916; spec/lang/README.md,
-//! Contracts) on the real examples that carry them.
+//! Procedure contracts (#33 slices 1 and 2, issues #916 and #946;
+//! spec/lang/README.md, Contracts) on the real examples that carry them.
 //!
 //! - Every new code (`R-WF-021` to `R-WF-024`), and the older codes a
 //!   clause can give, from one mistake in a real contract or body.
@@ -8,11 +8,16 @@
 //! - The clauses read on the examples' stated runs (their run lines, and
 //!   the RFC 8439 section 2.1.1 vector for the quarter round) hold, and fail
 //!   on a run whose result is one bit off.
-//! - The subject of a template names its parameter words apart from the
-//!   program's words, and slice 1 refuses a template with array parameters.
+//! - The subject of a template names its parameter words, stand-in structs
+//!   and specialized callees apart from the program's names, presumes zero
+//!   exactly the slots of the procedures it runs, calls and uncalls one
+//!   specialized callee for one argument list, and no template with an
+//!   array parameter is proved.
+//! - The Stdlib v0 contracts (#946) hold on their kernels' stated runs.
 
 use crate::cases::{At, example, expect, want};
-use recant_syntax::contracts::{self, Contracted, Side, Words};
+use recant_syntax::ast::{Stmt, StmtKind};
+use recant_syntax::contracts::{self, Contracted, Side, Subject, Words};
 use recant_syntax::diag::Code;
 use recant_syntax::lower::lower;
 use recant_syntax::runs::{Outcome, runs};
@@ -184,14 +189,15 @@ fn a_template_subject_names_its_parameter_words_apart() {
             "integ_excess"
         ]
     );
-    // the slots err, dy, acc, i, y, r, u, old_p, excess, _arr are zero at
-    // entry
-    assert_eq!(sub.zero, (5..15).collect::<Vec<_>>());
+    // exactly pid_step's slots are zero at entry: not main's (i, y, r, u,
+    // old_p, excess, _arr), which are open around each call
+    let zero: Vec<&str> = sub.zero.iter().map(|&i| names[i]).collect();
+    assert_eq!(zero, ["err", "dy", "acc"]);
     lower(&sub.program).unwrap_or_else(|d| panic!("{d:?}"));
 }
 
 #[test]
-fn slice_one_proves_no_template_with_an_array_parameter() {
+fn no_template_with_an_array_parameter_is_proved() {
     let src = example("scoped/array_mix_proc.rc").replacen(
         "procedure mix(array dst[4], array src[4], key)\n",
         "procedure mix(array dst[4], array src[4], key)\n  ensures key == old(key)\n",
@@ -200,6 +206,7 @@ fn slice_one_proves_no_template_with_an_array_parameter() {
     let c = contracts::parse(&src).unwrap_or_else(|d| panic!("{d:?}"));
     let why = c.subject(&c.contracts[0]).expect_err("refused");
     assert!(why.contains("array parameter `dst`"), "{why}");
+    assert!(why.contains("over data memory"), "{why}");
 }
 
 #[test]
@@ -393,4 +400,218 @@ fn an_array_in_a_contract_is_not_a_word() {
             "is an array",
         )],
     );
+}
+
+const BITONIC: &str = "scoped/bitonic8.rc";
+const Q16: &str = "scoped/q16_sat.rc";
+const BIQUAD: &str = "scoped/iir_biquad_q14.rc";
+
+/// A contract's procedure, `requires` clauses and `ensures` clauses.
+type Counts = (&'static str, usize, usize);
+
+/// The Stdlib v0 contracts (#946): (file, the contracts' counts).
+const STDLIB: [(&str, &[Counts]); 3] = [
+    (BITONIC, &[("bitonic8", 1, 8)]),
+    (
+        Q16,
+        &[("q16_add", 2, 5), ("q16_sub", 2, 5), ("q16_mul", 2, 5)],
+    ),
+    (BIQUAD, &[("biquad_q14", 10, 11)]),
+];
+
+#[test]
+fn stdlib_clauses_are_read_then_erased() {
+    for (name, procs) in STDLIB {
+        let src = example(name);
+        let c = contracted(name);
+        let got: Vec<(&str, usize, usize)> = (c.contracts.iter())
+            .map(|k| {
+                let count = |s: Side| k.clauses.iter().filter(|c| c.side == s).count();
+                (
+                    k.proc.text.as_str(),
+                    count(Side::Requires),
+                    count(Side::Ensures),
+                )
+            })
+            .collect();
+        assert_eq!(got, procs, "{name}");
+        let plain = parse_checked(&erased(&src)).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+        assert_eq!(c.program.unspanned(), plain.unspanned(), "{name}: the tree");
+        assert_eq!(lower(&c.program), lower(&plain), "{name}: the core terms");
+    }
+}
+
+/// The subject of `proc`'s contract in `c`.
+fn subject_of(c: &Contracted, proc: &str) -> Subject {
+    let k = c
+        .contracts
+        .iter()
+        .find(|k| k.proc.text == proc)
+        .expect("a contract");
+    c.subject(k).unwrap_or_else(|e| panic!("{proc}: {e}"))
+}
+
+/// Whether every clause of `sub` holds from `entry` to `exit` (store words
+/// named as the subject's last ones).
+fn all_hold(sub: &Subject, entry: &[u32], exit: &[u32]) -> bool {
+    let names = &sub.program.vars[sub.program.vars.len() - entry.len()..];
+    let at = |words| Words {
+        names,
+        words,
+        mem: &[],
+    };
+    (sub.clauses.iter()).all(|k| k.holds(&at(entry), &at(exit)) == Some(true))
+}
+
+/// The stated runs that end, of `name`: (start, result).
+fn ended(name: &str) -> Vec<(Vec<u32>, Vec<u32>)> {
+    let runs = runs(&example(name)).expect("run lines");
+    let ok = runs.into_iter().filter_map(|r| match r.want {
+        Outcome::Ok(end) => Some((r.start, end)),
+        _ => None,
+    });
+    ok.collect()
+}
+
+/// Each stated run's lanes meet `bitonic8`'s contract, and fail it with
+/// the first lane past the second, or with hist past 24 bits.
+#[test]
+fn stated_runs_meet_the_bitonic8_contract() {
+    let sub = subject_of(&contracted(BITONIC), "bitonic8");
+    let runs = ended(BITONIC);
+    assert!(runs.len() >= 5);
+    for (start, end) in runs {
+        assert!(all_hold(&sub, &start, &end), "{start:x?}");
+        let mut off = end.clone();
+        off[0] = end[1] + 1;
+        assert!(!all_hold(&sub, &start, &off), "{off:x?}");
+        let mut off = end.clone();
+        off[8] |= 1 << 24;
+        assert!(!all_hold(&sub, &start, &off), "{off:x?}");
+    }
+}
+
+/// Each stated run's `sum`, `diff` and `prod` meet the contracts of
+/// `q16_add`, `q16_sub` and `q16_mul`, and fail them with the value one bit
+/// off.
+#[test]
+fn stated_runs_meet_the_q16_contracts() {
+    let c = contracted(Q16);
+    let runs = ended(Q16);
+    assert!(runs.len() >= 8);
+    for (k, proc) in ["q16_add", "q16_sub", "q16_mul"].into_iter().enumerate() {
+        let sub = subject_of(&c, proc);
+        for (start, end) in &runs {
+            let entry = [start[0], start[1], 0, 0];
+            let exit = [end[0], end[1], end[2 + 2 * k], end[3 + 2 * k]];
+            assert!(all_hold(&sub, &entry, &exit), "{proc}: {exit:x?}");
+            let off = [exit[0], exit[1], exit[2] ^ 1, exit[3]];
+            assert!(!all_hold(&sub, &entry, &off), "{proc}: {off:x?}");
+        }
+    }
+}
+
+/// Each output sample of each stated stream meets `biquad_q14`'s contract
+/// on the step's coefficients, inputs and output, and fails it with the
+/// output one past the i16 range.
+#[test]
+fn stated_runs_meet_the_biquad_contract() {
+    let c = contracted(BIQUAD);
+    let sub = subject_of(&c, "biquad_q14");
+    let n = c.program.vars.len();
+    let runs = ended(BIQUAD);
+    assert!(runs.len() >= 5);
+    for (_, end) in runs {
+        let (xs, ys) = (&end[n..n + 6], &end[n + 6..n + 12]);
+        for i in 2..6 {
+            let inputs = [xs[i], xs[i - 1], xs[i - 2], ys[i - 1], ys[i - 2]];
+            let entry = [&end[..5], &inputs, &[0]].concat();
+            let exit = [&end[..5], &inputs, &[ys[i]]].concat();
+            assert!(all_hold(&sub, &entry, &exit), "{exit:x?}");
+            let mut off = exit.clone();
+            off[10] ^= 1 << 16;
+            assert!(!all_hold(&sub, &entry, &off), "{off:x?}");
+        }
+    }
+}
+
+/// The procedures `b` calls and uncalls, at any depth.
+fn targets(b: &[Stmt], calls: &mut Vec<String>, uncalls: &mut Vec<String>) {
+    for s in b {
+        match &s.kind {
+            StmtKind::Call(p) => calls.push(p.text.clone()),
+            StmtKind::Uncall(p) => uncalls.push(p.text.clone()),
+            StmtKind::If { t, f, .. } => {
+                targets(t, calls, uncalls);
+                targets(f, calls, uncalls);
+            }
+            StmtKind::Loop { b, r, .. } => {
+                targets(b, calls, uncalls);
+                targets(r, calls, uncalls);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The names of the procedures `sub` adds to `c`'s program, and the
+/// procedures its `main` calls and uncalls.
+fn added(c: &Contracted, sub: &Subject) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let had: Vec<&str> = c
+        .program
+        .procs
+        .iter()
+        .map(|p| p.name.text.as_str())
+        .collect();
+    let new: Vec<String> = (sub.program.procs.iter())
+        .map(|p| p.name.text.clone())
+        .filter(|p| !had.contains(&p.as_str()))
+        .collect();
+    let main = sub.program.procs.last().expect("main");
+    let (mut calls, mut uncalls) = (Vec::new(), Vec::new());
+    targets(&main.body, &mut calls, &mut uncalls);
+    (new, calls, uncalls)
+}
+
+/// A `call` and the `uncall` that undoes it, with the same arguments, name
+/// one specialized callee, emitted into the subject.
+#[test]
+fn a_call_and_its_uncall_name_one_specialized_callee() {
+    let c = contracted(Q16);
+    let sub = subject_of(&c, "q16_mul");
+    let (new, calls, uncalls) = added(&c, &sub);
+    assert_eq!(new, ["mulhi_s__a_b_hi"]);
+    assert_eq!((calls, uncalls), (new.clone(), new));
+    let c = contracted(BIQUAD);
+    let sub = subject_of(&c, "biquad_q14");
+    let (new, calls, uncalls) = added(&c, &sub);
+    // accumulate once, acc_mac once for each of its five argument lists
+    assert_eq!(new.len(), 6, "{new:?}");
+    assert_eq!(calls, uncalls);
+    assert_eq!(calls.len(), 1);
+    assert!(
+        calls[0].starts_with("accumulate__f_x0_x1_x2_y1_y2_"),
+        "{calls:?}"
+    );
+    // the slots of biquad_q14 (lo, hi) are zero at entry; main's are not
+    let names: Vec<&str> = sub.program.vars.iter().map(|n| n.text.as_str()).collect();
+    let zero: Vec<&str> = sub.zero.iter().map(|&i| names[i]).collect();
+    assert_eq!(zero, ["lo", "hi"]);
+}
+
+/// A template's words, stand-in struct and specialized callees take names
+/// the program has not: the declared word `r__f` and the procedures
+/// `inc__a` and `r` push them on.
+#[test]
+fn a_template_takes_names_the_program_has_not() {
+    let src = "struct T { f }\nw r__f\nstruct T q\n\nprocedure inc(x)\n  x += 1\n\nprocedure p(a, struct T r)\n  ensures a == old(a) + 1\n  ensures r.f == old(r.f) + 1\n  call inc(a);\n  call inc(r.f)\n\nprocedure inc__a\n  skip\n\nprocedure r\n  skip\n\nprocedure main\n  call p(w, q);\n  call r;\n  call inc__a\n";
+    let c = contracts::parse(src).unwrap_or_else(|d| panic!("{d:?}"));
+    let sub = subject_of(&c, "p");
+    let names: Vec<&str> = sub.program.vars.iter().map(|n| n.text.as_str()).collect();
+    assert_eq!(names[c.program.vars.len()..], ["a", "r__f_1"]);
+    let (new, calls, uncalls) = added(&c, &sub);
+    assert_eq!(new, ["inc__a_1", "inc__r__f_1"]);
+    assert_eq!(calls, new);
+    assert!(uncalls.is_empty());
+    lower(&sub.program).unwrap_or_else(|d| panic!("{d:?}"));
 }

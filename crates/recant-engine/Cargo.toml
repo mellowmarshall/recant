@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 recant-energy = { path = "../recant-energy" }
 recant-mir = { path = "../recant-mir" }
+recant-onnx = { path = "../recant-onnx" }
 recant-sim = { path = "../recant-sim" }
 recant-spice = { path = "../recant-spice" }
 recant-workloads = { path = "../recant-workloads" }

@@ -32,14 +32,14 @@ pub const ACC: Reg = Reg::r(1);
 /// The result register (a sign-extended int8).
 pub const OUT: Reg = Reg::r(31);
 
-const BIAS: u32 = 0x8000_0000;
+pub(super) const BIAS: u32 = 0x8000_0000;
 // constants (parked) and live swap operands
-const M: Reg = Reg::r(4);
-const B: Reg = Reg::r(5);
+pub(super) const M: Reg = Reg::r(4);
+pub(super) const B: Reg = Reg::r(5);
 const M31: Reg = Reg::r(6);
 const MASK: Reg = Reg::r(7);
 const HALF: Reg = Reg::r(8);
-const KE: Reg = Reg::r(9);
+pub(super) const KE: Reg = Reg::r(9);
 const ZOUT: Reg = Reg::r(10);
 const LOB: Reg = Reg::r(11);
 const HIB: Reg = Reg::r(12);
@@ -49,7 +49,7 @@ const LOC: Reg = Reg::r(17);
 const HIC: Reg = Reg::r(18);
 // stage results
 const X: Reg = Reg::r(29);
-const R: Reg = Reg::r(30);
+pub(super) const R: Reg = Reg::r(30);
 
 /// The registers the stages use as temporaries (zero before and after).
 const T: [Reg; 10] = [
@@ -146,6 +146,15 @@ pub fn ops(rq: Requant) -> Vec<Op> {
         Op::Sub { d: sh, s: KE },
         Op::Add { d: sh, s: gt },
     ];
+    let mut out = bennett(&stage1, &[Op::Xor { d: X, s: f }]);
+    out.extend(bennett(&stage2, &[Op::Xor { d: R, s: sh }]));
+    out.extend(clamp());
+    out
+}
+
+/// Stage 3 alone: OUT = clamp(R + Z, min, max) with R left as it was
+/// (shared with [`super::requant_ort`], whose result is in R too).
+pub(super) fn clamp() -> Vec<Op> {
     let [f1, f2, ..] = T;
     let stage3 = [
         Op::Xor { d: R, s: B },
@@ -172,10 +181,23 @@ pub fn ops(rq: Requant) -> Vec<Op> {
         Op::Xor { d: R, s: B },
         Op::Add { d: R, s: ZOUT },
     ];
-    let mut out = bennett(&stage1, &[Op::Xor { d: X, s: f }]);
-    out.extend(bennett(&stage2, &[Op::Xor { d: R, s: sh }]));
-    out.extend(bennett(&stage3, &[Op::Xor { d: OUT, s: R }]));
-    out
+    bennett(&stage3, &[Op::Xor { d: OUT, s: R }])
+}
+
+/// The registers of [`clamp`] for the range `[min, max]` and output zero
+/// point `z` (`min - z` and `max - z` must not overflow): the bias 2³¹
+/// (parked), Z, the biased bounds (parked) and their live swap copies.
+pub(super) fn clamp_registers(min: i32, max: i32, z: i32) -> Vec<(Reg, u32, bool)> {
+    let biased = |v: i32| (v as u32) ^ BIAS;
+    let (lob, hib) = (biased(min - z), biased(max - z));
+    vec![
+        (B, BIAS, true),
+        (ZOUT, z as u32, true),
+        (LOB, lob, true),
+        (HIB, hib, true),
+        (LOC, lob, false),
+        (HIC, hib, false),
+    ]
 }
 
 /// The constants (parked) and live initial values the operations need:
@@ -183,27 +205,21 @@ pub fn ops(rq: Requant) -> Vec<Op> {
 pub fn registers(rq: Requant, zero_point: i8, act: Activation) -> Vec<(Reg, u32, bool)> {
     let right = (-rq.shift).max(0) as u32;
     let mask = ((1u64 << right) - 1) as u32;
-    let z = i32::from(zero_point);
-    let biased = |v: i32| (v as u32) ^ BIAS;
-    let (lob, hib) = (
-        biased(i32::from(act.min) - z),
-        biased(i32::from(act.max) - z),
-    );
-    vec![
+    let mut out = vec![
         (M, rq.multiplier as u32, true),
-        (B, BIAS, true),
         (M31, 0x7FFF_FFFF, true),
         (MASK, mask, true),
         (HALF, mask >> 1, true),
         (KE, (1u64 << (31 - right)) as u32, true),
-        (ZOUT, z as u32, true),
-        (LOB, lob, true),
-        (HIB, hib, true),
         (P, 1 << 30, false),
         (Q, 0xC000_0001, false),
-        (LOC, lob, false),
-        (HIC, hib, false),
-    ]
+    ];
+    out.extend(clamp_registers(
+        i32::from(act.min),
+        i32::from(act.max),
+        i32::from(zero_point),
+    ));
+    out
 }
 
 /// Whether the mapping supports `rq`.

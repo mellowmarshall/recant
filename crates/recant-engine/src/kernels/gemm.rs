@@ -11,7 +11,8 @@
 //! link latches start full with a zero word, so a PE's first iterations
 //! multiply zeros. The words leaving the east and south edges go back
 //! across the boundary. After the K + 6 iterations every PE requantizes
-//! its accumulator for channel j ([`super::requant`]; PE p starts p slots
+//! its accumulator for channel j ([`super::requant`], or any
+//! [`Requantizer`] through [`tile`]; PE p starts p slots
 //! late, so the multipliers take turns) and the results
 //! shift east along each row to the east ports: row i's port returns
 //! C[i][3], C[i][2], C[i][1], C[i][0] after the a stream.
@@ -29,6 +30,17 @@ const ZA: Reg = Reg::r(13);
 const ZW: Reg = Reg::r(14);
 const OUT: Reg = requant::OUT;
 
+/// One channel's requantization on a PE: its operations (ACC in, OUT the
+/// sign-extended int8 result) and its registers (register, value,
+/// parked). Every channel's schedule must have the same padded length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Requantizer {
+    /// The operations, not latency-padded.
+    pub ops: Vec<Op>,
+    /// The constants (parked) and live initial values.
+    pub registers: Vec<(Reg, u32, bool)>,
+}
+
 /// Map the tile C = requant(A·Wᵀ + bias) for a 4-row A and a 4-row W.
 pub fn plan(
     a: &QMatrix,
@@ -36,23 +48,48 @@ pub fn plan(
     bias: &[i32],
     out: &OutputQuant,
 ) -> Result<Plan, KernelError> {
+    let n = Topology::DEFAULT.cols;
+    let rq_ok = (out.requant.len() == 1 || out.requant.len() == n)
+        && (0..n).all(|j| requant::supported(out.channel(j)));
+    if !rq_ok {
+        return Err(KernelError::Map(format!(
+            "need 1 or {n} supported multipliers"
+        )));
+    }
+    let rqs: Vec<Requantizer> = (0..n)
+        .map(|j| Requantizer {
+            ops: requant::ops(out.channel(j)),
+            registers: requant::registers(out.channel(j), out.zero_point, out.act),
+        })
+        .collect();
+    tile(a, w, bias, &rqs)
+}
+
+/// Map the tile C = rq_j(A·Wᵀ + bias) for a 4-row A, a 4-row W and one
+/// requantizer per column.
+pub fn tile(
+    a: &QMatrix,
+    w: &QMatrix,
+    bias: &[i32],
+    rqs: &[Requantizer],
+) -> Result<Plan, KernelError> {
     let topo = Topology::DEFAULT;
     let (m, n, k) = (topo.rows, topo.cols, a.cols);
     let shape_ok = a.rows == m && w.rows == n && w.cols == k && k > 0 && bias.len() == n;
     let sizes_ok = a.data.len() == m * k && w.data.len() == n * k;
-    let rq_ok = (out.requant.len() == 1 || out.requant.len() == n)
-        && (0..n).all(|j| requant::supported(out.channel(j)));
+    let rq_len = rqs.first().map(|r| pad(&r.ops).len());
+    let rq_ok = rqs.len() == n && rqs.iter().all(|r| Some(pad(&r.ops).len()) == rq_len);
     if !(shape_ok && sizes_ok && rq_ok) {
         return Err(KernelError::Map(format!(
-            "need a {m}×K A, a {n}×K W and supported multipliers"
+            "need a {m}×K A, a {n}×K W and {n} requantizers of one schedule length"
         )));
     }
+    let rq_len = rq_len.unwrap_or(0);
     let iters = k + (m - 1) + (n - 1);
     let mut cfg = Config::new(topo);
     let mut body = SegmentBuilder::new(topo.pes());
     let mut drain = SegmentBuilder::new(topo.pes());
     let mut tail = SegmentBuilder::new(topo.pes());
-    let rq_len = pad(&requant::ops(out.channel(0))).len();
     for i in 0..m {
         for (j, &b) in bias.iter().enumerate() {
             let pe = topo.pe(i, j);
@@ -87,13 +124,7 @@ pub fn plan(
                     Op::Send { dir: Dir::S, s: W },
                 ],
             );
-            let rq = out.channel(j);
-            let ops = pad(&requant::ops(rq));
-            assert_eq!(
-                ops.len(),
-                rq_len,
-                "the requantization schedule is channel-independent"
-            );
+            let ops = pad(&rqs[j].ops);
             // staggered by one slot per PE, so the multipliers of the
             // requantization do not all run in the same cycle
             tail.place_all(pe, pe, &ops);
@@ -119,7 +150,7 @@ pub fn plan(
                 }
             }
             cfg.live.push((pe, ACC, b as u32));
-            for (reg, v, parked) in requant::registers(rq, out.zero_point, out.act) {
+            for &(reg, v, parked) in &rqs[j].registers {
                 if parked {
                     cfg.consts.push((pe, reg, v))
                 } else {

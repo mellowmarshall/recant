@@ -17,9 +17,10 @@
 //!   [`crate::apps_auv_tank`] (the lifted `PidQ15::step`, the mean of
 //!   Baseline A's 32-sample closed loop; `EkfQ16` is not priced on either
 //!   side here).
-//! - App 3, one inference: `recant_engine::apps_vib` (the Q15 FIR and the
-//!   `qcnn` GEMM tiles) and `recant_engine::apps_vib_onnx` (the FIR and the
-//!   committed ONNX CNNs `apps_report::ONNX_MODELS` and the residual
+//! - App 3, one inference: `recant_engine::apps_vib` (the Q15 FIR, the
+//!   `qcnn` GEMM tiles and its max-pooling runs) and
+//!   `recant_engine::apps_vib_onnx` (the FIR, the tiles and the pool and
+//!   `Add` runs of the committed ONNX CNNs `apps_report::ONNX_MODELS` and the residual
 //!   `apps_report::ONNX_RESIDUAL`, ORT record row `apps_report::ONNX_ROW`).
 //!
 //! Recant's figure per event at one stage-2 set is the envelope of every
@@ -67,7 +68,7 @@ use crate::apps_battery_power::SYSTEM;
 use crate::scorecard_entry_pid::PID_SAMPLES;
 
 /// The system work not priced in any table [I].
-pub const NOT_PRICED: &str = "radio / RF transmission of the log frames not priced [I] outside the Radio TX section (its payload bits only, a LOWER BOUND [I]); DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; App 2 on the engine array runs the scalar steady-state Q16.16 Kalman filter `ekf_1d_q16.rc` (fixed gain, no Jacobian, no matrix inverse) while Baseline A's `ekf_q16` runs the 4-state range-bearing `EkfQ16`, another filter [I]: that ratio compares two filters, not one filter on two machines [I]; the 6-DOF navigation EKF not priced on either side [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads and input streaming, controller-side im2col and pooling, `EkfQ16` on Recant)";
+pub const NOT_PRICED: &str = "radio / RF transmission of the log frames not priced [I] outside the Radio TX section (its payload bits only, a LOWER BOUND [I]); DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; App 2 on the engine array runs the scalar steady-state Q16.16 Kalman filter `ekf_1d_q16.rc` (fixed gain, no Jacobian, no matrix inverse) while Baseline A's `ekf_q16` runs the 4-state range-bearing `EkfQ16`, another filter [I]: that ratio compares two filters, not one filter on two machines [I]; the 6-DOF navigation EKF not priced on either side [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads and input streaming, controller-side im2col and the ONNX stages App 3 marks controller-side, `EkfQ16` on Recant)";
 
 /// The ADC samples of one App 1 grid cycle: the 64-point FFT's input [I].
 pub const GRID_ADC_SAMPLES: u32 = 64;
@@ -277,7 +278,7 @@ fn vib(cs: &[Case], p: &[Prices]) -> Result<Vec<Event>, String> {
     let tank = apps_vib::tank(&inf, p)?;
     let run = EngineRun {
         app: VIB_APP.into(),
-        unit: "one inference (Q15 FIR + the qcnn GEMM tiles)",
+        unit: "one inference (Q15 FIR + the qcnn GEMM tiles and max-pooling runs)",
         source: "`recant_engine::apps_vib` rows and tank",
         rows: rows
             .iter()
@@ -311,7 +312,7 @@ fn onnx(
     let logits = inf.outputs.last().map_or(0, Vec::len) as u32;
     let run = EngineRun {
         app: format!("App 3 on `{name}` (#48, {issue})"),
-        unit: "one inference (Q15 FIR + the ONNX CNN's GEMM tiles)",
+        unit: "one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs)",
         source: "`recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I])",
         rows: rows
             .iter()

@@ -4,7 +4,9 @@
 //! `recant-workloads`' golden functions. The kernels: [`crc32`], [`chacha`]
 //! (quarter round, keystream blocks and encryption), [`fir`], [`fft`] (with its router,
 //! `fft_route`), [`gemm`] (with [`requant`], TFLite's requantization, or
-//! [`requant_ort`], ONNX Runtime's).
+//! [`requant_ort`], ONNX Runtime's), and the one-output-per-PE [`lanes`]
+//! of [`pool`] (max and average pooling) and [`qadd`] (ONNX Runtime's
+//! residual `Add`).
 
 pub mod chacha;
 mod chacha_xor;
@@ -13,6 +15,9 @@ pub mod fft;
 mod fft_route;
 pub mod fir;
 pub mod gemm;
+pub mod lanes;
+pub mod pool;
+pub mod qadd;
 pub mod requant;
 pub mod requant_ort;
 

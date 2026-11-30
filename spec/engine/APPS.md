@@ -15,10 +15,10 @@ Price sets:
 | App A: orbital compute ledger | #42 | `apps_orbital` | one run of each report kernel | 28 | 0 | 1 | 1 | 3 |
 | App B: 3D-stack thermal ledger | #43 | `apps_stack3d` | one report kernel per tier | 56 | 0 | 2 | 2 | 2 |
 | App 1: grid_phasor_monitor | #45 | `apps_grid` | one grid cycle (Q15 FFT + ChaCha20 + CRC-32) | 12 | 4 | 3 | 3 | 3 |
-| App 3: infra_vibration_anomaly (`qcnn`) | #48 | `apps_vib` | one inference (Q15 FIR + the qcnn GEMM tiles) | 12 | 4 | 3 | 3 | 7 |
-| App 3 on `digits_cnn1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 3 | 3 | 9 |
-| App 3 on `digits_cnn2d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 3 | 3 | 9 |
-| App 3 on `digits_resnet1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 3 | 3 | 9 |
+| App 3: infra_vibration_anomaly (`qcnn`) | #48 | `apps_vib` | one inference (Q15 FIR + the qcnn GEMM tiles and max-pooling runs) | 12 | 4 | 3 | 3 | 7 |
+| App 3 on `digits_cnn1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | 12 | 4 | 3 | 3 | 10 |
+| App 3 on `digits_cnn2d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | 12 | 4 | 3 | 3 | 10 |
+| App 3 on `digits_resnet1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | 12 | 4 | 3 | 3 | 11 |
 
 ## App A: orbital compute ledger (#42)
 
@@ -203,164 +203,172 @@ Assumed: three kernels back to back on one tank, configuration load not priced [
 
 ## App 3: infra_vibration_anomaly (#48)
 
-One inference = the Q15 FIR + 73 qcnn GEMM tiles (conv1, conv2, fc; each bit-exact with `qcnn::Cnn::trace` and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + the whole network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every tile's A matrix, the fc tile's padding rows included) not priced [I]; controller-side 2×2 max pooling (pool1, pool2) and the flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I] (452 weight bytes).
+One inference = the Q15 FIR + 73 qcnn GEMM tiles (conv1, conv2, fc) + 18 max-pooling runs (pool1, pool2; one pooled output per PE, a biased `SLTUX` and `CSWAP` per tap, uncomputed), each bit-exact with `qcnn::Cnn::trace` and reversible, priced by the ledger at every η of the set; Baseline A = `fir` + the whole network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR, every tile and every pooling run) not priced [I]; controller-side im2col (every tile's A matrix, the fc tile's padding rows included) not priced [I]; the flatten (pool2's output read as the fc row, no arithmetic) not priced [I]; Tier-2 NVM boot load of the weights not priced [I] (452 weight bytes).
 
 ### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
-| Mode | η | Q15 FIR (nJ) | conv1 (nJ) | conv2 (nJ) | fc (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio |
-|---|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9455 | 182.264..241.509 | 1121.202..1485.647 | 270.635..358.605 | 31.413..41.624 | 1605.514..2127.385 | `fir + qcnn` | 14655.195 | 0.10955..0.14516 |
-| Clocked | 0.9455 | 182.264..241.509 | 1121.202..1485.647 | 270.635..358.605 | 31.413..41.624 | 1605.514..2127.385 | `fir + qcnn_im2col` | 10540.820 | 0.15231..0.20182 |
-| Clocked | 0.977 | 82.577..111.290 | 507.975..684.601 | 122.615..165.249 | 14.232..19.181 | 727.399..980.321 | `fir + qcnn` | 14655.195 | 0.04963..0.06689 |
-| Clocked | 0.977 | 82.577..111.290 | 507.975..684.601 | 122.615..165.249 | 14.232..19.181 | 727.399..980.321 | `fir + qcnn_im2col` | 10540.820 | 0.06901..0.09300 |
-| Clocked | 0.9836 | 61.690..84.006 | 379.489..516.763 | 91.601..124.736 | 10.632..14.478 | 543.413..739.983 | `fir + qcnn` | 14655.195 | 0.03708..0.05049 |
-| Clocked | 0.9836 | 61.690..84.006 | 379.489..516.763 | 91.601..124.736 | 10.632..14.478 | 543.413..739.983 | `fir + qcnn_im2col` | 10540.820 | 0.05155..0.07020 |
-| Gated | 0.9455 | 11.118..12.967 | 281.406..320.548 | 69.327..79.357 | 8.033..9.192 | 369.884..422.063 | `fir + qcnn` | 14655.195 | 0.02524..0.02880 |
-| Gated | 0.9455 | 11.118..12.967 | 281.406..320.548 | 69.327..79.357 | 8.033..9.192 | 369.884..422.063 | `fir + qcnn_im2col` | 10540.820 | 0.03509..0.04004 |
-| Gated | 0.977 | 5.249..6.113 | 130.446..148.434 | 32.070..36.695 | 3.717..4.251 | 171.482..195.493 | `fir + qcnn` | 14655.195 | 0.01170..0.01334 |
-| Gated | 0.977 | 5.249..6.113 | 130.446..148.434 | 32.070..36.695 | 3.717..4.251 | 171.482..195.493 | `fir + qcnn_im2col` | 10540.820 | 0.01627..0.01855 |
-| Gated | 0.9836 | 4.019..4.677 | 98.817..112.372 | 24.264..27.757 | 2.812..3.216 | 129.912..148.021 | `fir + qcnn` | 14655.195 | 0.00886..0.01010 |
-| Gated | 0.9836 | 4.019..4.677 | 98.817..112.372 | 24.264..27.757 | 2.812..3.216 | 129.912..148.021 | `fir + qcnn_im2col` | 10540.820 | 0.01232..0.01404 |
+| Mode | η | Q15 FIR (nJ) | conv1 (nJ) | pool1 (nJ) | conv2 (nJ) | pool2 (nJ) | fc (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9455 | 182.264..241.509 | 1121.202..1485.647 | 93.894..124.414 | 270.635..358.605 | 11.737..15.552 | 31.413..41.624 | 1711.145..2267.351 | `fir + qcnn` | 14655.195 | 0.11676..0.15471 |
+| Clocked | 0.9455 | 182.264..241.509 | 1121.202..1485.647 | 93.894..124.414 | 270.635..358.605 | 11.737..15.552 | 31.413..41.624 | 1711.145..2267.351 | `fir + qcnn_im2col` | 10540.820 | 0.16234..0.21510 |
+| Clocked | 0.977 | 82.577..111.290 | 507.975..684.601 | 42.540..57.331 | 122.615..165.249 | 5.317..7.166 | 14.232..19.181 | 775.256..1044.818 | `fir + qcnn` | 14655.195 | 0.05290..0.07129 |
+| Clocked | 0.977 | 82.577..111.290 | 507.975..684.601 | 42.540..57.331 | 122.615..165.249 | 5.317..7.166 | 14.232..19.181 | 775.256..1044.818 | `fir + qcnn_im2col` | 10540.820 | 0.07355..0.09912 |
+| Clocked | 0.9836 | 61.690..84.006 | 379.489..516.763 | 31.780..43.276 | 91.601..124.736 | 3.972..5.409 | 10.632..14.478 | 579.165..788.669 | `fir + qcnn` | 14655.195 | 0.03952..0.05381 |
+| Clocked | 0.9836 | 61.690..84.006 | 379.489..516.763 | 31.780..43.276 | 91.601..124.736 | 3.972..5.409 | 10.632..14.478 | 579.165..788.669 | `fir + qcnn_im2col` | 10540.820 | 0.05494..0.07482 |
+| Gated | 0.9455 | 11.118..12.967 | 281.406..320.548 | 12.138..13.096 | 69.327..79.357 | 1.517..1.637 | 8.033..9.192 | 383.539..436.796 | `fir + qcnn` | 14655.195 | 0.02617..0.02980 |
+| Gated | 0.9455 | 11.118..12.967 | 281.406..320.548 | 12.138..13.096 | 69.327..79.357 | 1.517..1.637 | 8.033..9.192 | 383.539..436.796 | `fir + qcnn_im2col` | 10540.820 | 0.03639..0.04144 |
+| Gated | 0.977 | 5.249..6.113 | 130.446..148.434 | 6.836..7.258 | 32.070..36.695 | 0.855..0.907 | 3.717..4.251 | 179.173..203.658 | `fir + qcnn` | 14655.195 | 0.01223..0.01390 |
+| Gated | 0.977 | 5.249..6.113 | 130.446..148.434 | 6.836..7.258 | 32.070..36.695 | 0.855..0.907 | 3.717..4.251 | 179.173..203.658 | `fir + qcnn_im2col` | 10540.820 | 0.01700..0.01932 |
+| Gated | 0.9836 | 4.019..4.677 | 98.817..112.372 | 5.725..6.035 | 24.264..27.757 | 0.716..0.754 | 2.812..3.216 | 136.353..154.810 | `fir + qcnn` | 14655.195 | 0.00930..0.01056 |
+| Gated | 0.9836 | 4.019..4.677 | 98.817..112.372 | 5.725..6.035 | 24.264..27.757 | 0.716..0.754 | 2.812..3.216 | 136.353..154.810 | `fir + qcnn_im2col` | 10540.820 | 0.01294..0.01469 |
 
 ### stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open))
 
-| Mode | η | Q15 FIR (nJ) | conv1 (nJ) | conv2 (nJ) | fc (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio |
-|---|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9624 | 106.795..134.898 | 656.954..829.824 | 158.575..200.302 | 18.406..23.249 | 940.730..1188.274 | `fir + qcnn` | 14655.195 | 0.06419..0.08108 |
-| Clocked | 0.9624 | 106.795..134.898 | 656.954..829.824 | 158.575..200.302 | 18.406..23.249 | 940.730..1188.274 | `fir + qcnn_im2col` | 10540.820 | 0.08925..0.11273 |
-| Clocked | 0.9768 | 73.590..91.553 | 452.687..563.191 | 109.269..135.943 | 12.683..15.779 | 648.229..806.466 | `fir + qcnn` | 14655.195 | 0.04423..0.05503 |
-| Clocked | 0.9768 | 73.590..91.553 | 452.687..563.191 | 109.269..135.943 | 12.683..15.779 | 648.229..806.466 | `fir + qcnn_im2col` | 10540.820 | 0.06150..0.07651 |
-| Clocked | 0.9826 | 60.215..74.095 | 370.413..455.797 | 89.410..110.020 | 10.378..12.770 | 530.416..652.682 | `fir + qcnn` | 14655.195 | 0.03619..0.04454 |
-| Clocked | 0.9826 | 60.215..74.095 | 370.413..455.797 | 89.410..110.020 | 10.378..12.770 | 530.416..652.682 | `fir + qcnn_im2col` | 10540.820 | 0.05032..0.06192 |
-| Gated | 0.9624 | 6.687..7.576 | 166.707..185.643 | 41.045..45.891 | 4.756..5.316 | 219.195..244.427 | `fir + qcnn` | 14655.195 | 0.01496..0.01668 |
-| Gated | 0.9624 | 6.687..7.576 | 166.707..185.643 | 41.045..45.891 | 4.756..5.316 | 219.195..244.427 | `fir + qcnn_im2col` | 10540.820 | 0.02079..0.02319 |
-| Gated | 0.9768 | 4.744..5.306 | 116.779..128.711 | 28.720..31.776 | 3.328..3.682 | 153.571..169.474 | `fir + qcnn` | 14655.195 | 0.01048..0.01156 |
-| Gated | 0.9768 | 4.744..5.306 | 116.779..128.711 | 28.720..31.776 | 3.328..3.682 | 153.571..169.474 | `fir + qcnn_im2col` | 10540.820 | 0.01457..0.01608 |
-| Gated | 0.9826 | 3.961..4.392 | 96.670..105.779 | 23.756..26.091 | 2.753..3.023 | 127.139..139.285 | `fir + qcnn` | 14655.195 | 0.00868..0.00950 |
-| Gated | 0.9826 | 3.961..4.392 | 96.670..105.779 | 23.756..26.091 | 2.753..3.023 | 127.139..139.285 | `fir + qcnn_im2col` | 10540.820 | 0.01206..0.01321 |
+| Mode | η | Q15 FIR (nJ) | conv1 (nJ) | pool1 (nJ) | conv2 (nJ) | pool2 (nJ) | fc (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9624 | 106.795..134.898 | 656.954..829.824 | 55.016..69.493 | 158.575..200.302 | 6.877..8.687 | 18.406..23.249 | 1002.623..1266.453 | `fir + qcnn` | 14655.195 | 0.06841..0.08642 |
+| Clocked | 0.9624 | 106.795..134.898 | 656.954..829.824 | 55.016..69.493 | 158.575..200.302 | 6.877..8.687 | 18.406..23.249 | 1002.623..1266.453 | `fir + qcnn_im2col` | 10540.820 | 0.09512..0.12015 |
+| Clocked | 0.9768 | 73.590..91.553 | 452.687..563.191 | 37.910..47.164 | 109.269..135.943 | 4.739..5.895 | 12.683..15.779 | 690.878..859.525 | `fir + qcnn` | 14655.195 | 0.04714..0.05865 |
+| Clocked | 0.9768 | 73.590..91.553 | 452.687..563.191 | 37.910..47.164 | 109.269..135.943 | 4.739..5.895 | 12.683..15.779 | 690.878..859.525 | `fir + qcnn_im2col` | 10540.820 | 0.06554..0.08154 |
+| Clocked | 0.9826 | 60.215..74.095 | 370.413..455.797 | 31.020..38.170 | 89.410..110.020 | 3.877..4.771 | 10.378..12.770 | 565.313..695.624 | `fir + qcnn` | 14655.195 | 0.03857..0.04747 |
+| Clocked | 0.9826 | 60.215..74.095 | 370.413..455.797 | 31.020..38.170 | 89.410..110.020 | 3.877..4.771 | 10.378..12.770 | 565.313..695.624 | `fir + qcnn_im2col` | 10540.820 | 0.05363..0.06599 |
+| Gated | 0.9624 | 6.687..7.576 | 166.707..185.643 | 7.547..8.017 | 41.045..45.891 | 0.943..1.002 | 4.756..5.316 | 227.685..253.446 | `fir + qcnn` | 14655.195 | 0.01554..0.01729 |
+| Gated | 0.9624 | 6.687..7.576 | 166.707..185.643 | 7.547..8.017 | 41.045..45.891 | 0.943..1.002 | 4.756..5.316 | 227.685..253.446 | `fir + qcnn_im2col` | 10540.820 | 0.02160..0.02404 |
+| Gated | 0.9768 | 4.744..5.306 | 116.779..128.711 | 5.796..6.090 | 28.720..31.776 | 0.725..0.761 | 3.328..3.682 | 160.092..176.325 | `fir + qcnn` | 14655.195 | 0.01092..0.01203 |
+| Gated | 0.9768 | 4.744..5.306 | 116.779..128.711 | 5.796..6.090 | 28.720..31.776 | 0.725..0.761 | 3.328..3.682 | 160.092..176.325 | `fir + qcnn_im2col` | 10540.820 | 0.01519..0.01673 |
+| Gated | 0.9826 | 3.961..4.392 | 96.670..105.779 | 5.091..5.313 | 23.756..26.091 | 0.636..0.664 | 2.753..3.023 | 132.867..145.263 | `fir + qcnn` | 14655.195 | 0.00907..0.00991 |
+| Gated | 0.9826 | 3.961..4.392 | 96.670..105.779 | 5.091..5.313 | 23.756..26.091 | 0.636..0.664 | 2.753..3.023 | 132.867..145.263 | `fir + qcnn_im2col` | 10540.820 | 0.01261..0.01378 |
 
 ### Continuous vs burst, one inference at 1 Hz [I]
 
-Assumed: the FIR and every tile back to back on one tank, configuration load not priced [I]. Tank: one #18 reference bank per rail, 8 rails (`recant_spice::bank::Design::new`, equal Q), trimmed for the burst's mean data load and ballast; stored energy, motional loss per cycle and the slowest harmonic's envelope τ from its steady state. Continuous = idle cycles × the banks' loss per cycle, a LOWER BOUND; burst = stored (drained, none recovered) + the 5-τ ring-up [I] cycles × the loss per cycle, an UPPER BOUND. Both bounds are of the banks' own loss; the rails' resistive loss in idle and ring-up cycles, the idle ballast and the array's idle energy are not priced in either. Both add the burst's ballast enables.
+Assumed: the FIR, every tile and every pooling run back to back on one tank, configuration load not priced [I]. Tank: one #18 reference bank per rail, 8 rails (`recant_spice::bank::Design::new`, equal Q), trimmed for the burst's mean data load and ballast; stored energy, motional loss per cycle and the slowest harmonic's envelope τ from its steady state. Continuous = idle cycles × the banks' loss per cycle, a LOWER BOUND; burst = stored (drained, none recovered) + the 5-τ ring-up [I] cycles × the loss per cycle, an UPPER BOUND. Both bounds are of the banks' own loss; the rails' resistive loss in idle and ring-up cycles, the idle ballast and the array's idle energy are not priced in either. Both add the burst's ballast enables.
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 18604 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14209.459 | 7.756 | 5448 | 727.399..980.321 | 14936.858..15189.780 | 735.155..988.077 |
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 18604 | 10000000 | 20.311 | 16.836 | 14 | 264.804 | 706.253 | 1036 | 5181 | yes | 7050.289 | 4.827 | 5556 | 171.482..195.493 | 7221.771..7245.782 | 176.309..200.320 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 18604 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1026.454 | 6.485 | 6201 | 648.229..806.466 | 1674.683..1832.920 | 654.714..812.951 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 18604 | 1000000 | 20.311 | 16.836 | 14 | 194.554 | 518.882 | 1196 | 5980 | yes | 509.892 | 3.961 | 6355 | 153.571..169.474 | 663.464..679.367 | 157.533..173.436 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 19828 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14207.717 | 7.756 | 5448 | 775.256..1044.818 | 14982.972..15252.535 | 783.012..1052.575 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 19828 | 10000000 | 20.311 | 16.345 | 14 | 264.804 | 706.253 | 1036 | 5181 | yes | 7049.498 | 4.900 | 5556 | 179.173..203.658 | 7228.670..7253.156 | 184.073..208.558 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 19828 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1025.174 | 6.485 | 6201 | 690.878..859.525 | 1716.051..1884.699 | 697.363..866.010 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 19828 | 1000000 | 20.311 | 16.345 | 14 | 194.554 | 518.882 | 1196 | 5980 | yes | 509.310 | 4.015 | 6355 | 160.092..176.325 | 669.403..685.636 | 164.107..180.340 |
 
 ## App 3 on `digits_cnn1d_qdq.onnx` (#48, #951)
 
-One inference = the Q15 FIR + 11 GEMM tiles of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool, AvgPool, residual skip Add (the held skip value included) and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (660 int8 weight bytes).
+One inference = the Q15 FIR + 11 GEMM tiles + 4 pool and Add runs of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR, every tile and every pool or Add run) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; the skip value held off the array between its two readers and the Flatten (a reading order) not priced [I]; each stage the stage table marks controller-side, with its reason, not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (660 int8 weight bytes).
 
 | Stage | Accumulators | ℓ | m | r |
 |---|---|---|---|---|
 | 0 | -22927..=49837 | 6 | 738153 | 1 |
 | 2 | -144899..=161325 | 6 | 451191 | 1 |
 
+| Stage | Op | Outputs | Runs | On the array |
+|---|---|---|---|---|
+| 1 | MaxPool | 64 | 4 | signed max: a biased `SLTUX` and `CSWAP` per tap |
+
 ### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
-| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
-|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9455 | 182.264..241.509 | 101.488..134.477 | 144.983..192.110 | 428.735..568.095 | `fir + qcnn` | 14655.195 | 0.02925..0.03876 |
-| Clocked | 0.9455 | 182.264..241.509 | 101.488..134.477 | 144.983..192.110 | 428.735..568.095 | `fir + qcnn_im2col` | 10540.820 | 0.04067..0.05389 |
-| Clocked | 0.977 | 82.577..111.290 | 45.980..61.968 | 65.686..88.526 | 194.244..261.784 | `fir + qcnn` | 14655.195 | 0.01325..0.01786 |
-| Clocked | 0.977 | 82.577..111.290 | 45.980..61.968 | 65.686..88.526 | 194.244..261.784 | `fir + qcnn_im2col` | 10540.820 | 0.01843..0.02484 |
-| Clocked | 0.9836 | 61.690..84.006 | 34.350..46.776 | 49.072..66.823 | 145.113..197.605 | `fir + qcnn` | 14655.195 | 0.00990..0.01348 |
-| Clocked | 0.9836 | 61.690..84.006 | 34.350..46.776 | 49.072..66.823 | 145.113..197.605 | `fir + qcnn_im2col` | 10540.820 | 0.01377..0.01875 |
-| Gated | 0.9455 | 11.118..12.967 | 21.851..25.172 | 31.591..36.701 | 64.559..74.839 | `fir + qcnn` | 14655.195 | 0.00441..0.00511 |
-| Gated | 0.9455 | 11.118..12.967 | 21.851..25.172 | 31.591..36.701 | 64.559..74.839 | `fir + qcnn_im2col` | 10540.820 | 0.00612..0.00710 |
-| Gated | 0.977 | 5.249..6.113 | 10.367..11.908 | 14.673..17.053 | 30.288..35.074 | `fir + qcnn` | 14655.195 | 0.00207..0.00239 |
-| Gated | 0.977 | 5.249..6.113 | 10.367..11.908 | 14.673..17.053 | 30.288..35.074 | `fir + qcnn_im2col` | 10540.820 | 0.00287..0.00333 |
-| Gated | 0.9836 | 4.019..4.677 | 7.960..9.129 | 11.128..12.936 | 23.107..26.743 | `fir + qcnn` | 14655.195 | 0.00158..0.00182 |
-| Gated | 0.9836 | 4.019..4.677 | 7.960..9.129 | 11.128..12.936 | 23.107..26.743 | `fir + qcnn_im2col` | 10540.820 | 0.00219..0.00254 |
+| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | MaxPool (nJ) | AvgPool (nJ) | Add (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9455 | 182.264..241.509 | 101.488..134.477 | 144.983..192.110 | 12.427..16.467 | 0.000..0.000 | 0.000..0.000 | 441.163..584.562 | `fir + qcnn` | 14655.195 | 0.03010..0.03989 |
+| Clocked | 0.9455 | 182.264..241.509 | 101.488..134.477 | 144.983..192.110 | 12.427..16.467 | 0.000..0.000 | 0.000..0.000 | 441.163..584.562 | `fir + qcnn_im2col` | 10540.820 | 0.04185..0.05546 |
+| Clocked | 0.977 | 82.577..111.290 | 45.980..61.968 | 65.686..88.526 | 5.630..7.588 | 0.000..0.000 | 0.000..0.000 | 199.874..269.372 | `fir + qcnn` | 14655.195 | 0.01364..0.01838 |
+| Clocked | 0.977 | 82.577..111.290 | 45.980..61.968 | 65.686..88.526 | 5.630..7.588 | 0.000..0.000 | 0.000..0.000 | 199.874..269.372 | `fir + qcnn_im2col` | 10540.820 | 0.01896..0.02556 |
+| Clocked | 0.9836 | 61.690..84.006 | 34.350..46.776 | 49.072..66.823 | 4.206..5.728 | 0.000..0.000 | 0.000..0.000 | 149.319..203.332 | `fir + qcnn` | 14655.195 | 0.01019..0.01387 |
+| Clocked | 0.9836 | 61.690..84.006 | 34.350..46.776 | 49.072..66.823 | 4.206..5.728 | 0.000..0.000 | 0.000..0.000 | 149.319..203.332 | `fir + qcnn_im2col` | 10540.820 | 0.01417..0.01929 |
+| Gated | 0.9455 | 11.118..12.967 | 21.851..25.172 | 31.591..36.701 | 1.578..1.662 | 0.000..0.000 | 0.000..0.000 | 66.137..76.502 | `fir + qcnn` | 14655.195 | 0.00451..0.00522 |
+| Gated | 0.9455 | 11.118..12.967 | 21.851..25.172 | 31.591..36.701 | 1.578..1.662 | 0.000..0.000 | 0.000..0.000 | 66.137..76.502 | `fir + qcnn_im2col` | 10540.820 | 0.00627..0.00726 |
+| Gated | 0.977 | 5.249..6.113 | 10.367..11.908 | 14.673..17.053 | 1.132..1.170 | 0.000..0.000 | 0.000..0.000 | 31.420..36.244 | `fir + qcnn` | 14655.195 | 0.00214..0.00247 |
+| Gated | 0.977 | 5.249..6.113 | 10.367..11.908 | 14.673..17.053 | 1.132..1.170 | 0.000..0.000 | 0.000..0.000 | 31.420..36.244 | `fir + qcnn_im2col` | 10540.820 | 0.00298..0.00344 |
+| Gated | 0.9836 | 4.019..4.677 | 7.960..9.129 | 11.128..12.936 | 0.939..1.008 | 0.000..0.000 | 0.000..0.000 | 24.046..27.750 | `fir + qcnn` | 14655.195 | 0.00164..0.00189 |
+| Gated | 0.9836 | 4.019..4.677 | 7.960..9.129 | 11.128..12.936 | 0.939..1.008 | 0.000..0.000 | 0.000..0.000 | 24.046..27.750 | `fir + qcnn_im2col` | 10540.820 | 0.00228..0.00263 |
 
 ### stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open))
 
-| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
-|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9624 | 106.795..134.898 | 59.466..75.113 | 84.951..107.305 | 251.212..317.316 | `fir + qcnn` | 14655.195 | 0.01714..0.02165 |
-| Clocked | 0.9624 | 106.795..134.898 | 59.466..75.113 | 84.951..107.305 | 251.212..317.316 | `fir + qcnn_im2col` | 10540.820 | 0.02383..0.03010 |
-| Clocked | 0.9768 | 73.590..91.553 | 40.976..50.978 | 58.537..72.826 | 173.103..215.358 | `fir + qcnn` | 14655.195 | 0.01181..0.01470 |
-| Clocked | 0.9768 | 73.590..91.553 | 40.976..50.978 | 58.537..72.826 | 173.103..215.358 | `fir + qcnn_im2col` | 10540.820 | 0.01642..0.02043 |
-| Clocked | 0.9826 | 60.215..74.095 | 33.529..41.257 | 47.898..58.939 | 141.642..174.292 | `fir + qcnn` | 14655.195 | 0.00966..0.01189 |
-| Clocked | 0.9826 | 60.215..74.095 | 33.529..41.257 | 47.898..58.939 | 141.642..174.292 | `fir + qcnn_im2col` | 10540.820 | 0.01344..0.01653 |
-| Gated | 0.9624 | 6.687..7.576 | 13.013..14.614 | 18.726..21.186 | 38.426..43.376 | `fir + qcnn` | 14655.195 | 0.00262..0.00296 |
-| Gated | 0.9624 | 6.687..7.576 | 13.013..14.614 | 18.726..21.186 | 38.426..43.376 | `fir + qcnn_im2col` | 10540.820 | 0.00365..0.00412 |
-| Gated | 0.9768 | 4.744..5.306 | 9.212..10.224 | 13.125..14.681 | 27.081..30.211 | `fir + qcnn` | 14655.195 | 0.00185..0.00206 |
-| Gated | 0.9768 | 4.744..5.306 | 9.212..10.224 | 13.125..14.681 | 27.081..30.211 | `fir + qcnn_im2col` | 10540.820 | 0.00257..0.00287 |
-| Gated | 0.9826 | 3.961..4.392 | 7.682..8.456 | 10.869..12.060 | 22.512..24.908 | `fir + qcnn` | 14655.195 | 0.00154..0.00170 |
-| Gated | 0.9826 | 3.961..4.392 | 7.682..8.456 | 10.869..12.060 | 22.512..24.908 | `fir + qcnn_im2col` | 10540.820 | 0.00214..0.00236 |
+| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | MaxPool (nJ) | AvgPool (nJ) | Add (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9624 | 106.795..134.898 | 59.466..75.113 | 84.951..107.305 | 7.282..9.198 | 0.000..0.000 | 0.000..0.000 | 258.493..326.513 | `fir + qcnn` | 14655.195 | 0.01764..0.02228 |
+| Clocked | 0.9624 | 106.795..134.898 | 59.466..75.113 | 84.951..107.305 | 7.282..9.198 | 0.000..0.000 | 0.000..0.000 | 258.493..326.513 | `fir + qcnn_im2col` | 10540.820 | 0.02452..0.03098 |
+| Clocked | 0.9768 | 73.590..91.553 | 40.976..50.978 | 58.537..72.826 | 5.017..6.242 | 0.000..0.000 | 0.000..0.000 | 178.120..221.600 | `fir + qcnn` | 14655.195 | 0.01215..0.01512 |
+| Clocked | 0.9768 | 73.590..91.553 | 40.976..50.978 | 58.537..72.826 | 5.017..6.242 | 0.000..0.000 | 0.000..0.000 | 178.120..221.600 | `fir + qcnn_im2col` | 10540.820 | 0.01690..0.02102 |
+| Clocked | 0.9826 | 60.215..74.095 | 33.529..41.257 | 47.898..58.939 | 4.106..5.052 | 0.000..0.000 | 0.000..0.000 | 145.748..179.344 | `fir + qcnn` | 14655.195 | 0.00995..0.01224 |
+| Clocked | 0.9826 | 60.215..74.095 | 33.529..41.257 | 47.898..58.939 | 4.106..5.052 | 0.000..0.000 | 0.000..0.000 | 145.748..179.344 | `fir + qcnn_im2col` | 10540.820 | 0.01383..0.01701 |
+| Gated | 0.9624 | 6.687..7.576 | 13.013..14.614 | 18.726..21.186 | 1.047..1.088 | 0.000..0.000 | 0.000..0.000 | 39.472..44.464 | `fir + qcnn` | 14655.195 | 0.00269..0.00303 |
+| Gated | 0.9624 | 6.687..7.576 | 13.013..14.614 | 18.726..21.186 | 1.047..1.088 | 0.000..0.000 | 0.000..0.000 | 39.472..44.464 | `fir + qcnn_im2col` | 10540.820 | 0.00374..0.00422 |
+| Gated | 0.9768 | 4.744..5.306 | 9.212..10.224 | 13.125..14.681 | 0.899..0.925 | 0.000..0.000 | 0.000..0.000 | 27.981..31.136 | `fir + qcnn` | 14655.195 | 0.00191..0.00212 |
+| Gated | 0.9768 | 4.744..5.306 | 9.212..10.224 | 13.125..14.681 | 0.899..0.925 | 0.000..0.000 | 0.000..0.000 | 27.981..31.136 | `fir + qcnn_im2col` | 10540.820 | 0.00265..0.00295 |
+| Gated | 0.9826 | 3.961..4.392 | 7.682..8.456 | 10.869..12.060 | 0.840..0.860 | 0.000..0.000 | 0.000..0.000 | 23.352..25.768 | `fir + qcnn` | 14655.195 | 0.00159..0.00176 |
+| Gated | 0.9826 | 3.961..4.392 | 7.682..8.456 | 10.869..12.060 | 0.840..0.860 | 0.000..0.000 | 0.000..0.000 | 23.352..25.768 | `fir + qcnn_im2col` | 10540.820 | 0.00222..0.00244 |
 
 ### Continuous vs burst, one inference at 1 Hz [I]
 
-Assumed: the FIR and every tile back to back on one tank, configuration load not priced [I]; the tank model of App 3 (`apps_tank`).
+Assumed: the FIR, every tile and every pool or Add run back to back on one tank, configuration load not priced [I]; the tank model of App 3 (`apps_tank`).
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 4968 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14228.871 | 7.756 | 5448 | 194.244..261.784 | 14423.115..14490.655 | 202.000..269.541 |
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 4968 | 10000000 | 16.597 | 10.239 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5959.818 | 3.778 | 5621 | 30.288..35.074 | 5990.106..5994.892 | 34.066..38.853 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 4968 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1040.716 | 6.485 | 6201 | 173.103..215.358 | 1213.819..1256.074 | 179.588..221.843 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 4968 | 1000000 | 16.597 | 10.239 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 436.190 | 3.120 | 6406 | 27.081..30.211 | 463.271..466.401 | 30.201..33.331 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 5112 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14228.666 | 7.756 | 5448 | 199.874..269.372 | 14428.541..14498.038 | 207.631..277.129 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 5112 | 10000000 | 16.597 | 10.110 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5959.742 | 3.788 | 5621 | 31.420..36.244 | 5991.162..5995.986 | 35.208..40.032 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 5112 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1040.566 | 6.485 | 6201 | 178.120..221.600 | 1218.686..1262.166 | 184.605..228.086 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 5112 | 1000000 | 16.597 | 10.110 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 436.134 | 3.127 | 6406 | 27.981..31.136 | 464.114..467.270 | 31.107..34.263 |
 
 ## App 3 on `digits_cnn2d_qdq.onnx` (#48, #951)
 
-One inference = the Q15 FIR + 19 GEMM tiles of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool, AvgPool, residual skip Add (the held skip value included) and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (676 int8 weight bytes).
+One inference = the Q15 FIR + 19 GEMM tiles + 4 pool and Add runs of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR, every tile and every pool or Add run) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; the skip value held off the array between its two readers and the Flatten (a reading order) not priced [I]; each stage the stage table marks controller-side, with its reason, not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (676 int8 weight bytes).
 
 | Stage | Accumulators | ℓ | m | r |
 |---|---|---|---|---|
 | 0 | -45202..=67817 | 3 | 4359437 | 1 |
 | 2 | -177443..=150997 | 4 | 2683351 | 1 |
 
+| Stage | Op | Outputs | Runs | On the array |
+|---|---|---|---|---|
+| 1 | MaxPool | 64 | 4 | signed max: a biased `SLTUX` and `CSWAP` per tap |
+
 ### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
-| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
-|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9455 | 182.264..241.509 | 241.638..320.183 | 144.983..192.110 | 568.886..753.801 | `fir + qcnn` | 14655.195 | 0.03882..0.05144 |
-| Clocked | 0.9455 | 182.264..241.509 | 241.638..320.183 | 144.983..192.110 | 568.886..753.801 | `fir + qcnn_im2col` | 10540.820 | 0.05397..0.07151 |
-| Clocked | 0.977 | 82.577..111.290 | 109.477..147.543 | 65.686..88.526 | 257.741..347.359 | `fir + qcnn` | 14655.195 | 0.01759..0.02370 |
-| Clocked | 0.977 | 82.577..111.290 | 109.477..147.543 | 65.686..88.526 | 257.741..347.359 | `fir + qcnn_im2col` | 10540.820 | 0.02445..0.03295 |
-| Clocked | 0.9836 | 61.690..84.006 | 81.786..111.371 | 49.072..66.823 | 192.549..262.200 | `fir + qcnn` | 14655.195 | 0.01314..0.01789 |
-| Clocked | 0.9836 | 61.690..84.006 | 81.786..111.371 | 49.072..66.823 | 192.549..262.200 | `fir + qcnn_im2col` | 10540.820 | 0.01827..0.02487 |
-| Gated | 0.9455 | 11.118..12.967 | 52.161..60.202 | 31.591..36.701 | 94.870..109.869 | `fir + qcnn` | 14655.195 | 0.00647..0.00750 |
-| Gated | 0.9455 | 11.118..12.967 | 52.161..60.202 | 31.591..36.701 | 94.870..109.869 | `fir + qcnn_im2col` | 10540.820 | 0.00900..0.01042 |
-| Gated | 0.977 | 5.249..6.113 | 24.633..28.368 | 14.673..17.053 | 44.554..51.534 | `fir + qcnn` | 14655.195 | 0.00304..0.00352 |
-| Gated | 0.977 | 5.249..6.113 | 24.633..28.368 | 14.673..17.053 | 44.554..51.534 | `fir + qcnn_im2col` | 10540.820 | 0.00423..0.00489 |
-| Gated | 0.9836 | 4.019..4.677 | 18.865..21.698 | 11.128..12.936 | 34.012..39.311 | `fir + qcnn` | 14655.195 | 0.00232..0.00268 |
-| Gated | 0.9836 | 4.019..4.677 | 18.865..21.698 | 11.128..12.936 | 34.012..39.311 | `fir + qcnn_im2col` | 10540.820 | 0.00323..0.00373 |
+| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | MaxPool (nJ) | AvgPool (nJ) | Add (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9455 | 182.264..241.509 | 241.638..320.183 | 144.983..192.110 | 23.473..31.103 | 0.000..0.000 | 0.000..0.000 | 592.359..784.905 | `fir + qcnn` | 14655.195 | 0.04042..0.05356 |
+| Clocked | 0.9455 | 182.264..241.509 | 241.638..320.183 | 144.983..192.110 | 23.473..31.103 | 0.000..0.000 | 0.000..0.000 | 592.359..784.905 | `fir + qcnn_im2col` | 10540.820 | 0.05620..0.07446 |
+| Clocked | 0.977 | 82.577..111.290 | 109.477..147.543 | 65.686..88.526 | 10.635..14.333 | 0.000..0.000 | 0.000..0.000 | 268.376..361.692 | `fir + qcnn` | 14655.195 | 0.01831..0.02468 |
+| Clocked | 0.977 | 82.577..111.290 | 109.477..147.543 | 65.686..88.526 | 10.635..14.333 | 0.000..0.000 | 0.000..0.000 | 268.376..361.692 | `fir + qcnn_im2col` | 10540.820 | 0.02546..0.03431 |
+| Clocked | 0.9836 | 61.690..84.006 | 81.786..111.371 | 49.072..66.823 | 7.945..10.819 | 0.000..0.000 | 0.000..0.000 | 200.494..273.019 | `fir + qcnn` | 14655.195 | 0.01368..0.01863 |
+| Clocked | 0.9836 | 61.690..84.006 | 81.786..111.371 | 49.072..66.823 | 7.945..10.819 | 0.000..0.000 | 0.000..0.000 | 200.494..273.019 | `fir + qcnn_im2col` | 10540.820 | 0.01902..0.02590 |
+| Gated | 0.9455 | 11.118..12.967 | 52.161..60.202 | 31.591..36.701 | 3.034..3.274 | 0.000..0.000 | 0.000..0.000 | 97.904..113.143 | `fir + qcnn` | 14655.195 | 0.00668..0.00772 |
+| Gated | 0.9455 | 11.118..12.967 | 52.161..60.202 | 31.591..36.701 | 3.034..3.274 | 0.000..0.000 | 0.000..0.000 | 97.904..113.143 | `fir + qcnn_im2col` | 10540.820 | 0.00929..0.01073 |
+| Gated | 0.977 | 5.249..6.113 | 24.633..28.368 | 14.673..17.053 | 1.709..1.815 | 0.000..0.000 | 0.000..0.000 | 46.263..53.349 | `fir + qcnn` | 14655.195 | 0.00316..0.00364 |
+| Gated | 0.977 | 5.249..6.113 | 24.633..28.368 | 14.673..17.053 | 1.709..1.815 | 0.000..0.000 | 0.000..0.000 | 46.263..53.349 | `fir + qcnn_im2col` | 10540.820 | 0.00439..0.00506 |
+| Gated | 0.9836 | 4.019..4.677 | 18.865..21.698 | 11.128..12.936 | 1.431..1.509 | 0.000..0.000 | 0.000..0.000 | 35.443..40.820 | `fir + qcnn` | 14655.195 | 0.00242..0.00279 |
+| Gated | 0.9836 | 4.019..4.677 | 18.865..21.698 | 11.128..12.936 | 1.431..1.509 | 0.000..0.000 | 0.000..0.000 | 35.443..40.820 | `fir + qcnn_im2col` | 10540.820 | 0.00336..0.00387 |
 
 ### stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open))
 
-| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
-|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9624 | 106.795..134.898 | 141.585..178.841 | 84.951..107.305 | 333.331..421.044 | `fir + qcnn` | 14655.195 | 0.02274..0.02873 |
-| Clocked | 0.9624 | 106.795..134.898 | 141.585..178.841 | 84.951..107.305 | 333.331..421.044 | `fir + qcnn_im2col` | 10540.820 | 0.03162..0.03994 |
-| Clocked | 0.9768 | 73.590..91.553 | 97.562..121.377 | 58.537..72.826 | 229.689..285.757 | `fir + qcnn` | 14655.195 | 0.01567..0.01950 |
-| Clocked | 0.9768 | 73.590..91.553 | 97.562..121.377 | 58.537..72.826 | 229.689..285.757 | `fir + qcnn_im2col` | 10540.820 | 0.02179..0.02711 |
-| Clocked | 0.9826 | 60.215..74.095 | 79.830..98.232 | 47.898..58.939 | 187.944..231.266 | `fir + qcnn` | 14655.195 | 0.01282..0.01578 |
-| Clocked | 0.9826 | 60.215..74.095 | 79.830..98.232 | 47.898..58.939 | 187.944..231.266 | `fir + qcnn_im2col` | 10540.820 | 0.01783..0.02194 |
-| Gated | 0.9624 | 6.687..7.576 | 31.032..34.907 | 18.726..21.186 | 56.445..63.669 | `fir + qcnn` | 14655.195 | 0.00385..0.00434 |
-| Gated | 0.9624 | 6.687..7.576 | 31.032..34.907 | 18.726..21.186 | 56.445..63.669 | `fir + qcnn_im2col` | 10540.820 | 0.00535..0.00604 |
-| Gated | 0.9768 | 4.744..5.306 | 21.922..24.370 | 13.125..14.681 | 39.790..44.357 | `fir + qcnn` | 14655.195 | 0.00272..0.00303 |
-| Gated | 0.9768 | 4.744..5.306 | 21.922..24.370 | 13.125..14.681 | 39.790..44.357 | `fir + qcnn_im2col` | 10540.820 | 0.00377..0.00421 |
-| Gated | 0.9826 | 3.961..4.392 | 18.252..20.126 | 10.869..12.060 | 33.082..36.578 | `fir + qcnn` | 14655.195 | 0.00226..0.00250 |
-| Gated | 0.9826 | 3.961..4.392 | 18.252..20.126 | 10.869..12.060 | 33.082..36.578 | `fir + qcnn_im2col` | 10540.820 | 0.00314..0.00347 |
+| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | MaxPool (nJ) | AvgPool (nJ) | Add (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9624 | 106.795..134.898 | 141.585..178.841 | 84.951..107.305 | 13.754..17.373 | 0.000..0.000 | 0.000..0.000 | 347.085..438.417 | `fir + qcnn` | 14655.195 | 0.02368..0.02992 |
+| Clocked | 0.9624 | 106.795..134.898 | 141.585..178.841 | 84.951..107.305 | 13.754..17.373 | 0.000..0.000 | 0.000..0.000 | 347.085..438.417 | `fir + qcnn_im2col` | 10540.820 | 0.03293..0.04159 |
+| Clocked | 0.9768 | 73.590..91.553 | 97.562..121.377 | 58.537..72.826 | 9.477..11.791 | 0.000..0.000 | 0.000..0.000 | 239.166..297.548 | `fir + qcnn` | 14655.195 | 0.01632..0.02030 |
+| Clocked | 0.9768 | 73.590..91.553 | 97.562..121.377 | 58.537..72.826 | 9.477..11.791 | 0.000..0.000 | 0.000..0.000 | 239.166..297.548 | `fir + qcnn_im2col` | 10540.820 | 0.02269..0.02823 |
+| Clocked | 0.9826 | 60.215..74.095 | 79.830..98.232 | 47.898..58.939 | 7.755..9.543 | 0.000..0.000 | 0.000..0.000 | 195.699..240.809 | `fir + qcnn` | 14655.195 | 0.01335..0.01643 |
+| Clocked | 0.9826 | 60.215..74.095 | 79.830..98.232 | 47.898..58.939 | 7.755..9.543 | 0.000..0.000 | 0.000..0.000 | 195.699..240.809 | `fir + qcnn_im2col` | 10540.820 | 0.01857..0.02285 |
+| Gated | 0.9624 | 6.687..7.576 | 31.032..34.907 | 18.726..21.186 | 1.887..2.004 | 0.000..0.000 | 0.000..0.000 | 58.332..65.673 | `fir + qcnn` | 14655.195 | 0.00398..0.00448 |
+| Gated | 0.9624 | 6.687..7.576 | 31.032..34.907 | 18.726..21.186 | 1.887..2.004 | 0.000..0.000 | 0.000..0.000 | 58.332..65.673 | `fir + qcnn_im2col` | 10540.820 | 0.00553..0.00623 |
+| Gated | 0.9768 | 4.744..5.306 | 21.922..24.370 | 13.125..14.681 | 1.449..1.522 | 0.000..0.000 | 0.000..0.000 | 41.239..45.879 | `fir + qcnn` | 14655.195 | 0.00281..0.00313 |
+| Gated | 0.9768 | 4.744..5.306 | 21.922..24.370 | 13.125..14.681 | 1.449..1.522 | 0.000..0.000 | 0.000..0.000 | 41.239..45.879 | `fir + qcnn_im2col` | 10540.820 | 0.00391..0.00435 |
+| Gated | 0.9826 | 3.961..4.392 | 18.252..20.126 | 10.869..12.060 | 1.273..1.328 | 0.000..0.000 | 0.000..0.000 | 34.355..37.907 | `fir + qcnn` | 14655.195 | 0.00234..0.00259 |
+| Gated | 0.9826 | 3.961..4.392 | 18.252..20.126 | 10.869..12.060 | 1.273..1.328 | 0.000..0.000 | 0.000..0.000 | 34.355..37.907 | `fir + qcnn_im2col` | 10540.820 | 0.00326..0.00360 |
 
 ### Continuous vs burst, one inference at 1 Hz [I]
 
-Assumed: the FIR and every tile back to back on one tank, configuration load not priced [I]; the tank model of App 3 (`apps_tank`).
+Assumed: the FIR, every tile and every pool or Add run back to back on one tank, configuration load not priced [I]; the tank model of App 3 (`apps_tank`).
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 6592 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14226.559 | 7.756 | 5448 | 257.741..347.359 | 14484.300..14573.919 | 265.497..355.116 |
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 6592 | 10000000 | 16.597 | 11.370 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5958.944 | 3.873 | 5621 | 44.554..51.534 | 6003.499..6010.478 | 48.427..55.407 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 6592 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1039.018 | 6.485 | 6201 | 229.689..285.757 | 1268.706..1324.775 | 236.174..292.242 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 6592 | 1000000 | 16.597 | 11.370 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 435.548 | 3.189 | 6406 | 39.790..44.357 | 475.338..479.905 | 42.980..47.546 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 6864 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14226.172 | 7.756 | 5448 | 268.376..361.692 | 14494.548..14587.864 | 276.132..369.449 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 6864 | 10000000 | 16.597 | 11.271 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5958.795 | 3.886 | 5621 | 46.263..53.349 | 6005.059..6012.144 | 50.149..57.234 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 6864 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1038.733 | 6.485 | 6201 | 239.166..297.548 | 1277.899..1336.281 | 245.651..304.033 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 6864 | 1000000 | 16.597 | 11.271 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 435.438 | 3.199 | 6406 | 41.239..45.879 | 476.678..481.317 | 44.438..49.078 |
 
 ## App 3 on `digits_resnet1d_qdq.onnx` (#48, #951)
 
-One inference = the Q15 FIR + 35 GEMM tiles of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool, AvgPool, residual skip Add (the held skip value included) and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (658 int8 weight bytes).
+One inference = the Q15 FIR + 35 GEMM tiles + 8 pool and Add runs of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR, every tile and every pool or Add run) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; the skip value held off the array between its two readers and the Flatten (a reading order) not priced [I]; each stage the stage table marks controller-side, with its reason, not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (658 int8 weight bytes).
 
 | Stage | Accumulators | ℓ | m | r |
 |---|---|---|---|---|
@@ -368,47 +376,52 @@ One inference = the Q15 FIR + 35 GEMM tiles of the ONNX model (each bit-exact wi
 | 1 | -28372..=42506 | 4 | 2396945 | 1 |
 | 4 | -151739..=168832 | 7 | 290695 | 1 |
 
+| Stage | Op | Outputs | Runs | On the array |
+|---|---|---|---|---|
+| 2 | Add | 128 | 8 | ℓ 3 m_a 1094223744 m_b 276362816 c -300042647040 r 1 (all 65,536 pairs) |
+| 3 | AvgPool | 64 | 0 | no: controller-side, not priced [I]: key (2, 2): ORT's f32 window sum at input scale 0.03854833 is not a function of the int8 window sum (82 of 511 sums give two outputs, first a + b = -121: (-128, 7) → -60, (-116, -5) → -61); it is symmetric in the taps, so no monotone map of a·α + b·β, which would be constant on each line a + b = s, is exact |
+
 ### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
-| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
-|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9455 | 182.264..241.509 | 396.287..525.100 | 144.983..192.110 | 723.534..958.718 | `fir + qcnn` | 14655.195 | 0.04937..0.06542 |
-| Clocked | 0.9455 | 182.264..241.509 | 396.287..525.100 | 144.983..192.110 | 723.534..958.718 | `fir + qcnn_im2col` | 10540.820 | 0.06864..0.09095 |
-| Clocked | 0.977 | 82.577..111.290 | 179.543..241.971 | 65.686..88.526 | 327.806..441.787 | `fir + qcnn` | 14655.195 | 0.02237..0.03015 |
-| Clocked | 0.977 | 82.577..111.290 | 179.543..241.971 | 65.686..88.526 | 327.806..441.787 | `fir + qcnn_im2col` | 10540.820 | 0.03110..0.04191 |
-| Clocked | 0.9836 | 61.690..84.006 | 134.130..182.649 | 49.072..66.823 | 244.892..333.478 | `fir + qcnn` | 14655.195 | 0.01671..0.02275 |
-| Clocked | 0.9836 | 61.690..84.006 | 134.130..182.649 | 49.072..66.823 | 244.892..333.478 | `fir + qcnn_im2col` | 10540.820 | 0.02323..0.03164 |
-| Gated | 0.9455 | 11.118..12.967 | 85.287..98.225 | 31.591..36.701 | 127.996..147.892 | `fir + qcnn` | 14655.195 | 0.00873..0.01009 |
-| Gated | 0.9455 | 11.118..12.967 | 85.287..98.225 | 31.591..36.701 | 127.996..147.892 | `fir + qcnn_im2col` | 10540.820 | 0.01214..0.01403 |
-| Gated | 0.977 | 5.249..6.113 | 40.491..46.496 | 14.673..17.053 | 60.413..69.662 | `fir + qcnn` | 14655.195 | 0.00412..0.00475 |
-| Gated | 0.977 | 5.249..6.113 | 40.491..46.496 | 14.673..17.053 | 60.413..69.662 | `fir + qcnn_im2col` | 10540.820 | 0.00573..0.00661 |
-| Gated | 0.9836 | 4.019..4.677 | 31.106..35.657 | 11.128..12.936 | 46.253..53.270 | `fir + qcnn` | 14655.195 | 0.00316..0.00363 |
-| Gated | 0.9836 | 4.019..4.677 | 31.106..35.657 | 11.128..12.936 | 46.253..53.270 | `fir + qcnn_im2col` | 10540.820 | 0.00439..0.00505 |
+| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | MaxPool (nJ) | AvgPool (nJ) | Add (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9455 | 182.264..241.509 | 396.287..525.100 | 144.983..192.110 | 0.000..0.000 | 0.000..0.000 | 71.111..94.225 | 794.645..1052.943 | `fir + qcnn` | 14655.195 | 0.05422..0.07185 |
+| Clocked | 0.9455 | 182.264..241.509 | 396.287..525.100 | 144.983..192.110 | 0.000..0.000 | 0.000..0.000 | 71.111..94.225 | 794.645..1052.943 | `fir + qcnn_im2col` | 10540.820 | 0.07539..0.09989 |
+| Clocked | 0.977 | 82.577..111.290 | 179.543..241.971 | 65.686..88.526 | 0.000..0.000 | 0.000..0.000 | 32.218..43.420 | 360.024..485.207 | `fir + qcnn` | 14655.195 | 0.02457..0.03311 |
+| Clocked | 0.977 | 82.577..111.290 | 179.543..241.971 | 65.686..88.526 | 0.000..0.000 | 0.000..0.000 | 32.218..43.420 | 360.024..485.207 | `fir + qcnn_im2col` | 10540.820 | 0.03416..0.04603 |
+| Clocked | 0.9836 | 61.690..84.006 | 134.130..182.649 | 49.072..66.823 | 0.000..0.000 | 0.000..0.000 | 24.069..32.775 | 268.961..366.253 | `fir + qcnn` | 14655.195 | 0.01835..0.02499 |
+| Clocked | 0.9836 | 61.690..84.006 | 134.130..182.649 | 49.072..66.823 | 0.000..0.000 | 0.000..0.000 | 24.069..32.775 | 268.961..366.253 | `fir + qcnn_im2col` | 10540.820 | 0.02552..0.03475 |
+| Gated | 0.9455 | 11.118..12.967 | 85.287..98.225 | 31.591..36.701 | 0.000..0.000 | 0.000..0.000 | 18.356..21.076 | 146.352..168.968 | `fir + qcnn` | 14655.195 | 0.00999..0.01153 |
+| Gated | 0.9455 | 11.118..12.967 | 85.287..98.225 | 31.591..36.701 | 0.000..0.000 | 0.000..0.000 | 18.356..21.076 | 146.352..168.968 | `fir + qcnn_im2col` | 10540.820 | 0.01388..0.01603 |
+| Gated | 0.977 | 5.249..6.113 | 40.491..46.496 | 14.673..17.053 | 0.000..0.000 | 0.000..0.000 | 8.541..9.799 | 68.954..79.461 | `fir + qcnn` | 14655.195 | 0.00471..0.00542 |
+| Gated | 0.977 | 5.249..6.113 | 40.491..46.496 | 14.673..17.053 | 0.000..0.000 | 0.000..0.000 | 8.541..9.799 | 68.954..79.461 | `fir + qcnn_im2col` | 10540.820 | 0.00654..0.00754 |
+| Gated | 0.9836 | 4.019..4.677 | 31.106..35.657 | 11.128..12.936 | 0.000..0.000 | 0.000..0.000 | 6.485..7.436 | 52.737..60.707 | `fir + qcnn` | 14655.195 | 0.00360..0.00414 |
+| Gated | 0.9836 | 4.019..4.677 | 31.106..35.657 | 11.128..12.936 | 0.000..0.000 | 0.000..0.000 | 6.485..7.436 | 52.737..60.707 | `fir + qcnn_im2col` | 10540.820 | 0.00500..0.00576 |
 
 ### stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open))
 
-| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
-|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9624 | 106.795..134.898 | 232.199..293.300 | 84.951..107.305 | 423.945..535.502 | `fir + qcnn` | 14655.195 | 0.02893..0.03654 |
-| Clocked | 0.9624 | 106.795..134.898 | 232.199..293.300 | 84.951..107.305 | 423.945..535.502 | `fir + qcnn_im2col` | 10540.820 | 0.04022..0.05080 |
-| Clocked | 0.9768 | 73.590..91.553 | 160.002..199.059 | 58.537..72.826 | 292.128..363.439 | `fir + qcnn` | 14655.195 | 0.01993..0.02480 |
-| Clocked | 0.9768 | 73.590..91.553 | 160.002..199.059 | 58.537..72.826 | 292.128..363.439 | `fir + qcnn_im2col` | 10540.820 | 0.02771..0.03448 |
-| Clocked | 0.9826 | 60.215..74.095 | 130.922..161.101 | 47.898..58.939 | 239.035..294.135 | `fir + qcnn` | 14655.195 | 0.01631..0.02007 |
-| Clocked | 0.9826 | 60.215..74.095 | 130.922..161.101 | 47.898..58.939 | 239.035..294.135 | `fir + qcnn_im2col` | 10540.820 | 0.02268..0.02790 |
-| Gated | 0.9624 | 6.687..7.576 | 50.801..57.038 | 18.726..21.186 | 76.213..85.799 | `fir + qcnn` | 14655.195 | 0.00520..0.00585 |
-| Gated | 0.9624 | 6.687..7.576 | 50.801..57.038 | 18.726..21.186 | 76.213..85.799 | `fir + qcnn_im2col` | 10540.820 | 0.00723..0.00814 |
-| Gated | 0.9768 | 4.744..5.306 | 35.976..39.916 | 13.125..14.681 | 53.845..59.903 | `fir + qcnn` | 14655.195 | 0.00367..0.00409 |
-| Gated | 0.9768 | 4.744..5.306 | 35.976..39.916 | 13.125..14.681 | 53.845..59.903 | `fir + qcnn_im2col` | 10540.820 | 0.00511..0.00568 |
-| Gated | 0.9826 | 3.961..4.392 | 30.005..33.019 | 10.869..12.060 | 44.835..49.472 | `fir + qcnn` | 14655.195 | 0.00306..0.00338 |
-| Gated | 0.9826 | 3.961..4.392 | 30.005..33.019 | 10.869..12.060 | 44.835..49.472 | `fir + qcnn_im2col` | 10540.820 | 0.00425..0.00469 |
+| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | MaxPool (nJ) | AvgPool (nJ) | Add (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9624 | 106.795..134.898 | 232.199..293.300 | 84.951..107.305 | 0.000..0.000 | 0.000..0.000 | 41.666..52.630 | 465.612..588.133 | `fir + qcnn` | 14655.195 | 0.03177..0.04013 |
+| Clocked | 0.9624 | 106.795..134.898 | 232.199..293.300 | 84.951..107.305 | 0.000..0.000 | 0.000..0.000 | 41.666..52.630 | 465.612..588.133 | `fir + qcnn_im2col` | 10540.820 | 0.04417..0.05580 |
+| Clocked | 0.9768 | 73.590..91.553 | 160.002..199.059 | 58.537..72.826 | 0.000..0.000 | 0.000..0.000 | 28.711..35.720 | 320.839..399.158 | `fir + qcnn` | 14655.195 | 0.02189..0.02724 |
+| Clocked | 0.9768 | 73.590..91.553 | 160.002..199.059 | 58.537..72.826 | 0.000..0.000 | 0.000..0.000 | 28.711..35.720 | 320.839..399.158 | `fir + qcnn_im2col` | 10540.820 | 0.03044..0.03787 |
+| Clocked | 0.9826 | 60.215..74.095 | 130.922..161.101 | 47.898..58.939 | 0.000..0.000 | 0.000..0.000 | 23.493..28.908 | 262.528..323.043 | `fir + qcnn` | 14655.195 | 0.01791..0.02204 |
+| Clocked | 0.9826 | 60.215..74.095 | 130.922..161.101 | 47.898..58.939 | 0.000..0.000 | 0.000..0.000 | 23.493..28.908 | 262.528..323.043 | `fir + qcnn_im2col` | 10540.820 | 0.02491..0.03065 |
+| Gated | 0.9624 | 6.687..7.576 | 50.801..57.038 | 18.726..21.186 | 0.000..0.000 | 0.000..0.000 | 10.880..12.193 | 87.093..97.992 | `fir + qcnn` | 14655.195 | 0.00594..0.00669 |
+| Gated | 0.9624 | 6.687..7.576 | 50.801..57.038 | 18.726..21.186 | 0.000..0.000 | 0.000..0.000 | 10.880..12.193 | 87.093..97.992 | `fir + qcnn_im2col` | 10540.820 | 0.00826..0.00930 |
+| Gated | 0.9768 | 4.744..5.306 | 35.976..39.916 | 13.125..14.681 | 0.000..0.000 | 0.000..0.000 | 7.633..8.461 | 61.477..68.364 | `fir + qcnn` | 14655.195 | 0.00419..0.00466 |
+| Gated | 0.9768 | 4.744..5.306 | 35.976..39.916 | 13.125..14.681 | 0.000..0.000 | 0.000..0.000 | 7.633..8.461 | 61.477..68.364 | `fir + qcnn_im2col` | 10540.820 | 0.00583..0.00649 |
+| Gated | 0.9826 | 3.961..4.392 | 30.005..33.019 | 10.869..12.060 | 0.000..0.000 | 0.000..0.000 | 6.325..6.958 | 51.160..56.430 | `fir + qcnn` | 14655.195 | 0.00349..0.00385 |
+| Gated | 0.9826 | 3.961..4.392 | 30.005..33.019 | 10.869..12.060 | 0.000..0.000 | 0.000..0.000 | 6.325..6.958 | 51.160..56.430 | `fir + qcnn_im2col` | 10540.820 | 0.00485..0.00535 |
 
 ### Continuous vs burst, one inference at 1 Hz [I]
 
-Assumed: the FIR and every tile back to back on one tank, configuration load not priced [I]; the tank model of App 3 (`apps_tank`).
+Assumed: the FIR, every tile and every pool or Add run back to back on one tank, configuration load not priced [I]; the tank model of App 3 (`apps_tank`).
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 8384 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14224.008 | 7.756 | 5448 | 327.806..441.787 | 14551.815..14665.795 | 335.563..449.544 |
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 8384 | 10000000 | 16.597 | 12.097 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5957.969 | 3.966 | 5621 | 60.413..69.662 | 6018.382..6027.631 | 64.379..73.628 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 8384 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1037.143 | 6.485 | 6201 | 292.128..363.439 | 1329.272..1400.582 | 298.613..369.924 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 8384 | 1000000 | 16.597 | 12.097 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 434.831 | 3.258 | 6406 | 53.845..59.903 | 488.676..494.734 | 57.102..63.160 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 9208 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14222.835 | 7.756 | 5448 | 360.024..485.207 | 14582.859..14708.042 | 367.780..492.963 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 9208 | 10000000 | 20.917 | 12.669 | 15 | 271.642 | 725.038 | 1035 | 5173 | yes | 7244.573 | 4.896 | 5548 | 68.954..79.461 | 7313.527..7324.033 | 73.850..84.356 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 9208 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1036.281 | 6.485 | 6201 | 320.839..399.158 | 1357.121..1435.440 | 327.324..405.643 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 9208 | 1000000 | 20.917 | 12.669 | 15 | 199.574 | 532.683 | 1195 | 5973 | yes | 528.420 | 4.023 | 6348 | 61.477..68.364 | 589.897..596.784 | 65.500..72.387 |

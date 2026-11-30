@@ -7,13 +7,20 @@
 //!
 //! - conv1: 64 tiles, M 256 · K 9 · N 4 (4 output pixels × 4 channels each);
 //! - conv2: 8 tiles, M 16 · K 36 · N 8 (4 pixels × 4 channels each);
-//! - fc: 1 tile, M 1 · K 32 · N 4, A padded to 4 rows with its zero point.
+//! - fc: 1 tile, M 1 · K 32 · N 4, A padded to 4 rows with its zero point;
 //!
-//! Each layer's A is the im2col of the array's own output of the layer
-//! before it, pooled and im2col'd on the controller ([`NOT_PRICED`]).
-//! Every tile must equal `Cnn::trace` (forward) bit for bit, and its full
-//! backward run must give back its initial state (registers, latches,
-//! port FIFOs) with the forward activity; the FIR must equal
+//! and both 2 × 2 max poolings on [`crate::kernels::pool`], one pooled
+//! output per PE ([`crate::apps_lanes`]):
+//!
+//! - pool1: 16 runs of 16 outputs (8 × 8 pixels × 4 channels);
+//! - pool2: 2 runs of 16 (2 × 2 pixels × 8 channels).
+//!
+//! Each layer's A is the im2col of the array's own pooled output of the
+//! layer before it, im2col'd on the controller ([`NOT_PRICED`]); each
+//! pooling reads the array's own output of its convolution. Every tile
+//! and pooling run must equal `Cnn::trace` (forward) bit for bit, and its
+//! full backward run must give back its initial state (registers,
+//! latches, port FIFOs) with the forward activity; the FIR must equal
 //! `recant_workloads::fir`, leave its registers and latches as configured
 //! and run back the same way. [`Inference::run`] refuses any other result.
 //!
@@ -36,10 +43,11 @@ use recant_spice::tank_schema::PHASES;
 use recant_workloads::qcnn::{
     self, CONV1_PARAMS, CONV1_QUANT, CONV2_PARAMS, CONV2_QUANT, Cnn, ConvPath, LOGIT_QUANT, Layer,
 };
-use recant_workloads::qconv::{Conv2dParams, QTensor, im2col, max_pool_2x2};
+use recant_workloads::qconv::{Conv2dParams, QTensor, im2col};
 use recant_workloads::qgemm::{OutputQuant, QMatrix};
 use recant_workloads::quant::Activation;
 
+use crate::apps_lanes::{self, LaneTile};
 use crate::apps_orbital::mid_eta;
 use crate::apps_tank::{self, STARTUP_TAUS, TankProfile, pair};
 use crate::baseline::{self, Baseline};
@@ -52,8 +60,9 @@ use crate::prices::Prices;
 /// The FIR of an inference, by [`Case::name`].
 pub const FIR_KERNEL: &str = "Q15 FIR";
 
-/// The parts of one inference: the FIR, then the classifier's layers.
-pub const KERNELS: [&str; 4] = [FIR_KERNEL, "conv1", "conv2", "fc"];
+/// The parts of one inference: the FIR, then the classifier's layers and
+/// poolings, in the order they run.
+pub const KERNELS: [&str; 6] = [FIR_KERNEL, "conv1", "pool1", "conv2", "pool2", "fc"];
 
 /// The inference rate, Hz [I]: one anomaly classification per second.
 pub const INFERENCE_HZ: f64 = 1.0;
@@ -62,7 +71,7 @@ pub const INFERENCE_HZ: f64 = 1.0;
 pub const BASELINE_SUMS: [[&str; 2]; 2] = [["fir", "qcnn"], ["fir", "qcnn_im2col"]];
 
 /// The work of an inference outside the array, not priced [I].
-pub const NOT_PRICED: &str = "the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every tile's A matrix, the fc tile's padding rows included) not priced [I]; controller-side 2×2 max pooling (pool1, pool2) and the flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]";
+pub const NOT_PRICED: &str = "the configuration load of each run (the FIR, every tile and every pooling run) not priced [I]; controller-side im2col (every tile's A matrix, the fc tile's padding rows included) not priced [I]; the flatten (pool2's output read as the fc row, no arithmetic) not priced [I]; Tier-2 NVM boot load of the weights not priced [I]";
 
 /// One GEMM tile of the classifier and its run.
 #[derive(Clone, Debug)]
@@ -86,6 +95,8 @@ pub struct Inference {
     pub fir: Run,
     /// The classifier's tiles in layer order.
     pub tiles: Vec<Tile>,
+    /// The pooling runs (pool1, then pool2).
+    pub pools: Vec<LaneTile>,
     /// The array's logits.
     pub logits: Vec<i8>,
     /// The weight bytes loaded from Tier-2 NVM at boot (not priced [I]).
@@ -233,7 +244,8 @@ impl Inference {
             CONV1_QUANT.1,
             &tr.conv1.data,
         ))?;
-        let p1 = max_pool_2x2(&QTensor::new(tr.conv1.shape, y1, CONV1_QUANT.1));
+        let y1 = QTensor::new(tr.conv1.shape, y1, CONV1_QUANT.1);
+        let (mut pools, p1) = apps_lanes::max_pool_2x2("pool1", &y1, &tr.pool1)?;
         let (t2, y2) = layer(&conv(
             &p1,
             "conv2",
@@ -242,7 +254,9 @@ impl Inference {
             CONV2_QUANT.1,
             &tr.conv2.data,
         ))?;
-        let p2 = max_pool_2x2(&QTensor::new(tr.conv2.shape, y2, CONV2_QUANT.1));
+        let y2 = QTensor::new(tr.conv2.shape, y2, CONV2_QUANT.1);
+        let (pools2, p2) = apps_lanes::max_pool_2x2("pool2", &y2, &tr.pool2)?;
+        pools.extend(pools2);
         let (t3, logits) = layer(&Gemm {
             name: "fc",
             a: &p2,
@@ -260,15 +274,29 @@ impl Inference {
         Ok(Inference {
             fir,
             tiles,
+            pools,
             logits,
             weight_bytes,
         })
     }
 
-    /// Every run with its part, in [`KERNELS`] order.
+    /// Every run with its part, in [`KERNELS`] order (the order they run).
     pub fn runs(&self) -> Vec<(&'static str, &Run)> {
         let mut r = vec![(FIR_KERNEL, &self.fir)];
-        r.extend(self.tiles.iter().map(|t| (t.layer, &t.run)));
+        for k in &KERNELS[1..] {
+            r.extend(
+                self.tiles
+                    .iter()
+                    .filter(|t| t.layer == *k)
+                    .map(|t| (t.layer, &t.run)),
+            );
+            r.extend(
+                self.pools
+                    .iter()
+                    .filter(|t| t.part == *k)
+                    .map(|t| (t.part, &t.run)),
+            );
+        }
         r
     }
 
@@ -415,8 +443,9 @@ pub fn tank_of(
 /// App 3's markdown section: the ledger table per set, then the tank.
 pub fn markdown(inf: &Inference, rows: &[VibRow], tank: &[TankProfile]) -> String {
     let mut s = format!(
-        "## App 3: infra_vibration_anomaly (#48)\n\nOne inference = the Q15 FIR + {} qcnn GEMM tiles (conv1, conv2, fc; each bit-exact with `qcnn::Cnn::trace` and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + the whole network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: {NOT_PRICED} ({} weight bytes).\n",
+        "## App 3: infra_vibration_anomaly (#48)\n\nOne inference = the Q15 FIR + {} qcnn GEMM tiles (conv1, conv2, fc) + {} max-pooling runs (pool1, pool2; one pooled output per PE, a biased `SLTUX` and `CSWAP` per tap, uncomputed), each bit-exact with `qcnn::Cnn::trace` and reversible, priced by the ledger at every η of the set; Baseline A = `fir` + the whole network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: {NOT_PRICED} ({} weight bytes).\n",
         inf.tiles.len(),
+        inf.pools.len(),
         inf.weight_bytes
     );
     let mut set = String::new();
@@ -425,10 +454,11 @@ pub fn markdown(inf: &Inference, rows: &[VibRow], tank: &[TankProfile]) -> Strin
             set.clone_from(&r.set);
             let _ = writeln!(
                 s,
-                "\n### {} ({})\n\n| Mode | η | {} | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio |\n|---|---|---|---|---|---|---|---|---|---|",
+                "\n### {} ({})\n\n| Mode | η | {} | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio |\n{}|",
                 r.set,
                 r.label,
-                KERNELS.map(|k| format!("{k} (nJ)")).join(" | ")
+                KERNELS.map(|k| format!("{k} (nJ)")).join(" | "),
+                "|---".repeat(KERNELS.len() + 6)
             );
         }
         let parts: Vec<String> = r.parts.iter().map(|x| pair(x.1, 1e9, 3)).collect();
@@ -448,7 +478,7 @@ pub fn markdown(inf: &Inference, rows: &[VibRow], tank: &[TankProfile]) -> Strin
     }
     let _ = writeln!(
         s,
-        "\n### Continuous vs burst, one inference at {INFERENCE_HZ} Hz [I]\n\nAssumed: the FIR and every tile back to back on one tank, configuration load not priced [I]. Tank: one #18 reference bank per rail, {PHASES} rails (`recant_spice::bank::Design::new`, equal Q), trimmed for the burst's mean data load and ballast; stored energy, motional loss per cycle and the slowest harmonic's envelope τ from its steady state. Continuous = idle cycles × the banks' loss per cycle, a LOWER BOUND; burst = stored (drained, none recovered) + the {STARTUP_TAUS}-τ ring-up [I] cycles × the loss per cycle, an UPPER BOUND. Both bounds are of the banks' own loss; the rails' resistive loss in idle and ring-up cycles, the idle ballast and the array's idle energy are not priced in either. Both add the burst's ballast enables.\n"
+        "\n### Continuous vs burst, one inference at {INFERENCE_HZ} Hz [I]\n\nAssumed: the FIR, every tile and every pooling run back to back on one tank, configuration load not priced [I]. Tank: one #18 reference bank per rail, {PHASES} rails (`recant_spice::bank::Design::new`, equal Q), trimmed for the burst's mean data load and ballast; stored energy, motional loss per cycle and the slowest harmonic's envelope τ from its steady state. Continuous = idle cycles × the banks' loss per cycle, a LOWER BOUND; burst = stored (drained, none recovered) + the {STARTUP_TAUS}-τ ring-up [I] cycles × the loss per cycle, an UPPER BOUND. Both bounds are of the banks' own loss; the rails' resistive loss in idle and ring-up cycles, the idle ballast and the array's idle energy are not priced in either. Both add the burst's ballast enables.\n"
     );
     apps_tank::table(&mut s, tank);
     s

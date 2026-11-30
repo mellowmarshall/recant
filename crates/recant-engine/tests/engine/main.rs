@@ -39,6 +39,7 @@ mod map_stdlib;
 mod map_stdlib_dsp;
 mod map_suite;
 mod parity;
+mod pool_add;
 mod requant;
 mod reversibility;
 mod tank_trace;

@@ -19,6 +19,7 @@ mod map_refuse;
 mod map_spread;
 mod map_spread_if;
 mod map_stdlib;
+mod map_stdlib_dsp;
 mod map_suite;
 mod parity;
 mod requant;

@@ -222,6 +222,9 @@ pub struct Func {
     /// 64-bit instruction and the 32-bit instructions in `blocks` that
     /// stand for it. Empty for every other reading.
     pub groups: Vec<crate::llvm_two64::Group>,
+    /// The groups of a four-word `i128` reading ([`crate::llvm_wide128`]):
+    /// each `i128` instruction and the 32-bit lines that stand for it.
+    pub wide: Vec<crate::llvm_wide128::Group>,
 }
 
 /// The symbol a `define` line defines.
@@ -507,6 +510,7 @@ pub(crate) fn read_at_gated(
                 slices: fn_slices,
                 memory,
                 groups: Vec::new(),
+                wide: b.wide,
             };
             return Ok(func);
         }

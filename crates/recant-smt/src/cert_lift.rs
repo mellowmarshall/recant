@@ -153,8 +153,10 @@ pub fn lift_with(
     div: Option<&crate::rmir_div::Chains>,
 ) -> Result<Certificate, LiftError> {
     let cert = lift_words(f, c, io, name, div)?;
-    // a two-word reading's group lemmas (`crate::lift_two64`)
-    crate::lift_two64::attach(f, cert).map_err(|m| LiftError::Refused(format!("{name}: {m}")))
+    let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+    // two-word `i64` and four-word `i128` group lemmas
+    let cert = crate::lift_two64::attach(f, cert).map_err(refused)?;
+    crate::lift_wide128::attach(&f.wide, cert).map_err(refused)
 }
 
 fn lift_words(

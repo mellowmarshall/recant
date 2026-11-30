@@ -34,8 +34,9 @@ fn both() -> (Func, Lifted, Vec<Group>) {
     (f, l, g)
 }
 
-/// The certificates of `clamp_r`: the group lemmas, `lift-struct`, the
-/// whole-run `lift` (the groups' lemmas attached), `lift-mem`, `lift-sim`.
+/// The certificates of `clamp_r`: the group lemmas, `lift-struct` and
+/// the whole-run `lift` (each attaching `f.wide`'s lemmas automatically),
+/// `lift-mem`, `lift-sim`.
 fn certificates(f: &Func, l: &Lifted, g: &[Group]) -> Vec<Certificate> {
     let name = "poly1305::clamp_r";
     let c = l.checked().expect("checked");
@@ -43,7 +44,7 @@ fn certificates(f: &Func, l: &Lifted, g: &[Group]) -> Vec<Certificate> {
     let mut out = lift_wide128::lemmas(g).expect("lift-wide128");
     out.extend([
         lift_struct::certificate(f, l, name).expect("lift-struct"),
-        lift_wide128::attach(g, whole).expect("attached"),
+        whole,
         lift_mem::wrapper(f, l, name).expect("lift-mem"),
         sim_lift::lift(f, l, name).expect("lift-sim"),
     ]);
@@ -55,8 +56,26 @@ fn clamp_r_reads_in_both_readers_with_its_three_groups() {
     let (f, l, g) = both();
     assert_eq!(f.rets, vec![32; 4], "four result words");
     assert_eq!(l.outputs.len(), 4);
-    let ops: Vec<&Op> = g.iter().map(|g| &g.op).collect();
+    assert_eq!(f.wide.len(), g.len(), "Func keeps its wide128 groups");
+    let ops: Vec<&Op> = f.wide.iter().map(|g| &g.op).collect();
     assert_eq!(ops, [&Op::Load, &Op::And(MASK), &Op::Store]);
+    let c = l.checked().expect("checked");
+    let whole = cert_lift::lift(&f, &c, &Io::of(&l), "poly1305::clamp_r").expect("whole");
+    let struc = lift_struct::certificate(&f, &l, "poly1305::clamp_r").expect("struct");
+    for n in [
+        "lift-wide128 load",
+        "lift-wide128 and",
+        "lift-wide128 store",
+    ] {
+        assert!(
+            whole.lemmas.iter().any(|x| x.name == n),
+            "cert_lift::lift attaches {n}"
+        );
+        assert!(
+            struc.lemmas.iter().any(|x| x.name == n),
+            "lift_struct::certificate attaches {n}"
+        );
+    }
     let names: Vec<String> = certificates(&f, &l, &g)
         .iter()
         .map(|c| c.name.clone())

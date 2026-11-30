@@ -27,6 +27,8 @@ pub(crate) struct Body {
     pub(crate) folded: Result<bool, String>,
     /// The lines to read after the local arrays' rewrite, or its refusal.
     pub(crate) alloca: Result<Lines, String>,
+    /// The groups of a four-word `i128` reading (`crate::llvm_wide128`).
+    pub(crate) wide: Vec<crate::llvm_wide128::Group>,
 }
 
 /// The passes on the function `fn_lines` (its `define` line at 0-based
@@ -43,11 +45,16 @@ pub(crate) fn read(
 ) -> Result<Body, String> {
     let mut lines = crate::llvm_inline::read(ir, fn_lines, at, noreturn, target)?;
     let mut numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
-    if wide {
-        numbered = crate::llvm_wide128::lanes(&numbered, target)?.0;
-        lines.truncate(1);
-        lines.extend(numbered.iter().map(|(_, l)| l.clone()));
-    }
+    let wide = match wide {
+        true => {
+            let (out, groups) = crate::llvm_wide128::lanes(&numbered, target)?;
+            numbered = out;
+            lines.truncate(1);
+            lines.extend(numbered.iter().map(|(_, l)| l.clone()));
+            groups
+        }
+        false => Vec::new(),
+    };
     let changed = lines.len() != fn_lines.len() || lines.iter().zip(fn_lines).any(|(a, b)| a != b);
     let head = lines[0].as_str();
     let fold = match target.bits() {
@@ -68,5 +75,6 @@ pub(crate) fn read(
         text,
         folded: fold.map(|f| f.is_some()),
         alloca,
+        wide,
     })
 }

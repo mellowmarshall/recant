@@ -140,6 +140,7 @@ mod tests {
             slices: Vec::new(),
             memory: None,
             groups: Vec::new(),
+            wide: Vec::new(),
         }
     }
 

@@ -6,6 +6,8 @@
 #   DRM      ASAP7 design rule manual asap7_drm_201207a.pdf (asap7_pdk_r1p7
 #            58d72c9d, docs/), by rule name
 #   LEF      ORFS flow/platforms/asap7/lef/asap7sc7p5t_28_R_1x_220121a.lef
+#   TLEF     ORFS flow/platforms/asap7/lef/asap7_tech_1x_201209.lef
+#   SETRC    ORFS flow/platforms/asap7/setRC.tcl (set_layer_rc; R in kOhm)
 #   TRACKS   ORFS flow/platforms/asap7/openRoad/make_tracks.tcl
 #   LYP      ORFS flow/platforms/asap7/KLayout/asap7.lyp (layer numbers)
 #   INVx1    INVx1_ASAP7_75t_R in ORFS gds/asap7sc7p5t_28_R_220121a.gds, as
@@ -89,9 +91,36 @@ m3_corner = 20              # DRM M3.S.6
 m3_track_offset = 9         # TRACKS: make_tracks M3 -x_offset 0.009
 m3_track_pitch = 36         # TRACKS: make_tracks M3 -x_pitch 0.036
 
+# upper metals: the slice's power-clock grid (crate::grid, issue #1003)
+v3_w = 18                   # DRM V3.W.1 (along M4; across it the V3 is m4_w, V3.M4.AUX.2)
+v3_space = 18               # DRM V3.S.1 (aligned)
+v3_corner = 30              # DRM V3.S.3 (corner, no end-cap)
+v3_m3_end = 5               # DRM V3.M3.EN.1
+v3_m4_end = 11              # DRM V3.M4.EN.2
+m4_w = 24                   # TLEF: LAYER M4 WIDTH 0.024 (DRM M4.W.1)
+m4_space = 24               # TLEF: LAYER M4 SPACING 0.024 (DRM M4.S.1)
+m4_pitch = 48               # TLEF: LAYER M4 PITCH 0.048 (horizontal)
+m4_tip_space = 40           # DRM M4.S.2-4 (end to end, same and adjacent tracks)
+m4_run = 44                 # DRM M4.W.5 (min length) and M4.S.5 (min parallel run)
+v4_w = 24                   # DRM V4.W.1
+v4_space = 33               # DRM V4.S.1-2-3
+v4_m4_end = 11              # DRM V4.M4.EN.1
+m5_w = 24                   # TLEF: LAYER M5 WIDTH 0.024 (DRM M5.W.1)
+m5_space = 24               # TLEF: LAYER M5 SPACING 0.024 (DRM M5.S.1)
+m5_pitch = 48               # TLEF: LAYER M5 PITCH 0.048 (vertical)
+
 # upper-metal capacitance per length (aF/um; not a length)
 m2_c_per_um_af = 174.942    # ORFS setRC.tcl: set_layer_rc -layer M2 -capacitance 1.74942E-01 (fF/um)
 m3_c_per_um_af = 155.554    # ORFS setRC.tcl: set_layer_rc -layer M3 -capacitance 1.55554E-01 (fF/um)
+m4_c_per_um_af = 178.475    # CHOICE: SETRC -layer M4 -capacitance 1.78475E-01 (fF/um)
+m5_c_per_um_af = 164.264    # CHOICE: SETRC -layer M5 -capacitance 1.64264E-01 (fF/um)
+
+# upper-metal resistance (ohm per um or per via; not lengths): no official
+# cell reaches M4, so no PEX fit (crate::rfit) covers them
+r_m4_per_um = 18.0365       # CHOICE: SETRC -layer M4 -resistance 1.80365E-02
+r_m5_per_um = 18.9935       # CHOICE: SETRC -layer M5 -resistance 1.89935E-02
+r_v3 = 17.2                 # CHOICE: SETRC -via V3 -resistance 1.72E-02
+r_v4 = 11.8                 # CHOICE: SETRC -via V4 -resistance 1.18E-02
 
 # resistance: generated into rules/asap7_r.rules (crate::rfit), read after this file
 
@@ -111,10 +140,16 @@ layer.m2 = 20/0             # LYP
 layer.v1 = 21/0             # LYP
 layer.m3 = 30/0             # LYP
 layer.v2 = 25/0             # LYP
+layer.v3 = 35/0             # LYP
+layer.m4 = 40/0             # LYP
+layer.v4 = 45/0             # LYP
+layer.m5 = 50/0             # LYP
 layer.sdt = 88/0            # INVx1 (SDT = LISD over ACTIVE)
 layer.boundary = 100/0      # INVx1
 layer.m1_pin = 19/251       # LYP (INVx1 labels its pins here)
 layer.m2_pin = 20/251       # LYP
+layer.m4_pin = 40/251       # LYP
+layer.m5_pin = 50/251       # LYP
 layer.lvt = 98/0            # INVx1_ASAP7_75t_L: whole cell
 layer.slvt = 97/0           # DRM: SLVT implant
 layer.sram = 110/0          # INVx1_ASAP7_75t_SRAM: whole cell

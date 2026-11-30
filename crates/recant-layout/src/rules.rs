@@ -53,6 +53,14 @@ pub struct Layers {
     pub m3: Layer,
     /// Via from M2 to M3.
     pub v2: Layer,
+    /// Via from M3 to M4.
+    pub v3: Layer,
+    /// Metal 4 (the slice's power-clock grid and stage wires).
+    pub m4: Layer,
+    /// Via from M4 to M5.
+    pub v4: Layer,
+    /// Metal 5 (the grid's spines).
+    pub m5: Layer,
     /// Source/drain trench (LISD over active).
     pub sdt: Layer,
     /// Cell boundary.
@@ -61,6 +69,10 @@ pub struct Layers {
     pub m1_pin: Layer,
     /// M2 pin labels.
     pub m2_pin: Layer,
+    /// M4 pin labels.
+    pub m4_pin: Layer,
+    /// M5 pin labels.
+    pub m5_pin: Layer,
     /// Low-VT implant.
     pub lvt: Layer,
     /// Super-low-VT implant.
@@ -71,7 +83,7 @@ pub struct Layers {
 
 impl Layers {
     /// Each layer with its rule file key (`layer.<key>`), in file order.
-    pub fn named(&self) -> [(&'static str, Layer); 22] {
+    pub fn named(&self) -> [(&'static str, Layer); 28] {
         [
             ("nwell", self.nwell),
             ("fin", self.fin),
@@ -88,10 +100,16 @@ impl Layers {
             ("v1", self.v1),
             ("m3", self.m3),
             ("v2", self.v2),
+            ("v3", self.v3),
+            ("m4", self.m4),
+            ("v4", self.v4),
+            ("m5", self.m5),
             ("sdt", self.sdt),
             ("boundary", self.boundary),
             ("m1_pin", self.m1_pin),
             ("m2_pin", self.m2_pin),
+            ("m4_pin", self.m4_pin),
+            ("m5_pin", self.m5_pin),
             ("lvt", self.lvt),
             ("slvt", self.slvt),
             ("sram", self.sram),
@@ -174,10 +192,38 @@ pub struct Rules {
     pub m3_corner: i64,
     pub m3_track_offset: i64,
     pub m3_track_pitch: i64,
+    pub v3_w: i64,
+    pub v3_space: i64,
+    pub v3_corner: i64,
+    pub v3_m3_end: i64,
+    pub v3_m4_end: i64,
+    pub m4_w: i64,
+    pub m4_space: i64,
+    pub m4_pitch: i64,
+    pub m4_tip_space: i64,
+    pub m4_run: i64,
+    pub v4_w: i64,
+    pub v4_space: i64,
+    pub v4_m4_end: i64,
+    pub m5_w: i64,
+    pub m5_space: i64,
+    pub m5_pitch: i64,
     /// aF per um (not a length).
     pub m2_c_per_um_af: f64,
     /// aF per um (not a length).
     pub m3_c_per_um_af: f64,
+    /// aF per um (not a length).
+    pub m4_c_per_um_af: f64,
+    /// aF per um (not a length).
+    pub m5_c_per_um_af: f64,
+    /// Ohm per um of M4 (not a length).
+    pub r_m4_per_um: f64,
+    /// Ohm per um of M5 (not a length).
+    pub r_m5_per_um: f64,
+    /// Ohm per V3 (not a length).
+    pub r_v3: f64,
+    /// Ohm per V4 (not a length).
+    pub r_v4: f64,
     /// Ohm per um of minimum-width gate (not a length).
     pub r_gate_per_um: f64,
     /// Ohm per um of LIG (not a length).
@@ -283,6 +329,11 @@ pub fn parse(text: &str) -> Result<Rules, String> {
             len($k, take($k)?)?
         };
     }
+    macro_rules! r {
+        ($k:literal) => {
+            real($k, take($k)?)?
+        };
+    }
     macro_rules! y {
         ($k:literal) => {
             layer(concat!("layer.", $k), take(concat!("layer.", $k))?)?
@@ -304,10 +355,16 @@ pub fn parse(text: &str) -> Result<Rules, String> {
         v1: y!("v1"),
         m3: y!("m3"),
         v2: y!("v2"),
+        v3: y!("v3"),
+        m4: y!("m4"),
+        v4: y!("v4"),
+        m5: y!("m5"),
         sdt: y!("sdt"),
         boundary: y!("boundary"),
         m1_pin: y!("m1_pin"),
         m2_pin: y!("m2_pin"),
+        m4_pin: y!("m4_pin"),
+        m5_pin: y!("m5_pin"),
         lvt: y!("lvt"),
         slvt: y!("slvt"),
         sram: y!("sram"),
@@ -381,8 +438,26 @@ pub fn parse(text: &str) -> Result<Rules, String> {
         m3_corner: l!("m3_corner"),
         m3_track_offset: l!("m3_track_offset"),
         m3_track_pitch: l!("m3_track_pitch"),
-        m2_c_per_um_af: real("m2_c_per_um_af", take("m2_c_per_um_af")?)?,
-        m3_c_per_um_af: real("m3_c_per_um_af", take("m3_c_per_um_af")?)?,
+        v3_w: l!("v3_w"),
+        v3_space: l!("v3_space"),
+        v3_corner: l!("v3_corner"),
+        v3_m3_end: l!("v3_m3_end"),
+        v3_m4_end: l!("v3_m4_end"),
+        m4_w: l!("m4_w"),
+        m4_space: l!("m4_space"),
+        m4_pitch: l!("m4_pitch"),
+        m4_tip_space: l!("m4_tip_space"),
+        m4_run: l!("m4_run"),
+        v4_w: l!("v4_w"),
+        v4_space: l!("v4_space"),
+        v4_m4_end: l!("v4_m4_end"),
+        m5_w: l!("m5_w"),
+        m5_space: l!("m5_space"),
+        m5_pitch: l!("m5_pitch"),
+        m2_c_per_um_af: r!("m2_c_per_um_af"),
+        m3_c_per_um_af: r!("m3_c_per_um_af"),
+        m4_c_per_um_af: r!("m4_c_per_um_af"),
+        m5_c_per_um_af: r!("m5_c_per_um_af"),
         r_gate_per_um: real("r_gate_per_um", take("r_gate_per_um")?)?,
         r_lig_per_um: real("r_lig_per_um", take("r_lig_per_um")?)?,
         r_m1_per_um: real("r_m1_per_um", take("r_m1_per_um")?)?,
@@ -391,6 +466,10 @@ pub fn parse(text: &str) -> Result<Rules, String> {
         r_v0: real("r_v0", take("r_v0")?)?,
         r_v1: real("r_v1", take("r_v1")?)?,
         r_v2: real("r_v2", take("r_v2")?)?,
+        r_m4_per_um: r!("r_m4_per_um"),
+        r_m5_per_um: r!("r_m5_per_um"),
+        r_v3: r!("r_v3"),
+        r_v4: r!("r_v4"),
         layers,
     };
     if let Some(k) = map.keys().next() {

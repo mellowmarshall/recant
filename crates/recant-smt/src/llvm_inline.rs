@@ -21,7 +21,10 @@
 //!   only state facts, and the caller holds fewer.
 //! - **Text**: each callee line on its gate tokens, printed as LLVM prints
 //!   them (`crate::llvm_gate::llvm_printed`; metadata attachments go):
-//!   a parameter is its argument, the entry label the caller's block, any
+//!   a parameter is its argument word for word (a local, or an `i32`
+//!   literal, #970: whole words, never a part of a name; the gate after
+//!   the inliner refuses a literal no production takes), the entry label
+//!   the caller's block, any
 //!   other name or label `L` is `inl.<site>.L` (a clash with a name of the
 //!   caller is refused). The entry block's lines, terminator too, stand in
 //!   place of the call. With one block the `ret void` goes. Otherwise the
@@ -252,7 +255,7 @@ fn replace(
     let n = f[k].0;
     let no = |why: &str| Err(format!("line {n}: {why}"));
     let call = words(&f[k].1, t).map(|w| w.1).unwrap_or_default();
-    let args = crate::llvm_gate_call::uses(&refs(&call));
+    let args = crate::llvm_gate_call::arguments(&refs(&call));
     let def = words(&callee[0].1, t).map(|w| w.1).unwrap_or_default();
     let g = def
         .iter()

@@ -6,6 +6,7 @@ mod cases;
 mod json;
 
 mod arrays;
+mod attrs;
 mod bend;
 mod cli;
 mod codes;

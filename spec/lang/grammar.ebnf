@@ -72,8 +72,19 @@ left brace = "{" ;
 right brace = "}" ;
 dot = "." ;
 
-procedure = "procedure", identifier, [ parameter list ], { contract clause },
-            statements ;
+procedure = { attribute }, "procedure", identifier, [ parameter list ],
+            { contract clause }, statements ;
+
+(* #[deny(thermodynamic_loss)]: an attribute of the procedure it comes
+   before (README.md, Attributes). The reader knows this one attribute; any
+   other name is R-SYN-001. Like a contract clause, it is read and then
+   erased before lowering: the core terms, R-MIR and PISA-T are those of
+   the same program without it. recant analyze and recant check refuse a
+   run in which a procedure under it is Tier B (R-NRG-004). *)
+attribute = hash, left bracket, identifier, left parenthesis, identifier,
+            right parenthesis, right bracket ;
+
+hash = "#" ;
 
 parameter list = left parenthesis, parameter, { comma, parameter }, right parenthesis ;
 

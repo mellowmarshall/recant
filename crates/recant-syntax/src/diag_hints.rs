@@ -98,6 +98,9 @@ impl Code {
             Code::OverBudget => {
                 "lower the events of the statement named here, or raise the budget in config/energy.budgets"
             }
+            Code::ThermodynamicLoss => {
+                "remove the `burn`s and the costly control named here (uncompute the word with `local ... delocal` or `uncall`), or run the procedure on CMOS; a Tier B procedure never pays"
+            }
             Code::TooMany => "fix the first diagnostics and check again",
         }
     }

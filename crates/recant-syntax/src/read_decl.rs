@@ -191,6 +191,7 @@ impl Reader<'_> {
                 ) {
                     ([name], [body]) => {
                         let name = self.name(name)?;
+                        self.attributes(p, &name, decl_errors)?;
                         self.check_proc_name(&name, decl_errors);
                         self.locals.borrow_mut().open_params(&params);
                         let clauses = self.clauses(p, decl_errors)?;
@@ -202,7 +203,7 @@ impl Reader<'_> {
                             params,
                             params_span,
                             body,
-                            span: self.span(p),
+                            span: self.proc_span(p),
                         };
                         self.record_contract(&raw.name, clauses);
                         Ok(raw)

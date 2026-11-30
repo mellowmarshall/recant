@@ -24,7 +24,7 @@ pub const ANALYZE_OPT_NEEDS_LIFT: &str = "`analyze --opt` needs `--lift`: a nati
 pub fn usage() -> String {
     format!(
         "usage:
-  recant check FILE.rc [--json] [--prove] [--budgets FILE [--params PARAMS]]
+  recant check FILE.rc [--json] [--prove] [--budgets FILE] [--params PARAMS]
   recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json]
   recant laws [--json]
@@ -37,7 +37,7 @@ pub fn usage() -> String {
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
   recant analyze FILE [--lift FUNC [--opt]] [--store W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--json] [--params PARAMS]
-                      [--cmos-ops N | --cmos-rv32 CRATE.rs]
+                      [--cmos-ops N | --cmos-rv32 CRATE.rs] [--deny-thermodynamic-loss]
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant --help
@@ -51,6 +51,10 @@ pub fn usage() -> String {
   --prove    check: prove each procedure's requires/ensures contract by the spec certificate with
              the pinned Z3 (RECANT_TOOLS); no Z3, or a contract refuted or undecided, fails the check
              (src/check_prove.rs states the run each claim is for)
+  --deny-thermodynamic-loss analyze: put every procedure under #[deny(thermodynamic_loss)]: a
+             procedure that is Tier B at PISA-T on the run (M below 1 at every eta of the set) is
+             refused with R-NRG-004, its M, eta* and erasure and costliest lines (exit 1);
+             check honors the attribute on each run line (src/analyze_deny.rs states the gate)
 {HARNESS_USAGE}  laws       the built-in laws L1 to L12, their status, passes and codes (--json: spec/lang/laws.json)
   mir        print the program's R-MIR
   build      print the PISA-T assembly, or write it to OUT.s with -o
@@ -99,7 +103,7 @@ pub fn usage() -> String {
   --energy   profile: instead, the energy figure against CMOS from the counts, per eta, as
              low-high ranges, labelled by the parameter set, with the tags that carry it (crates/recant-energy
              states the model; src/profile_energy.rs the --json schema)
-  --params P --energy, analyze, cost, check --budgets: the parameter set file (default {DEFAULT_PATH}: the stage-2
+  --params P --energy, analyze, cost, check --budgets or #[deny(thermodynamic_loss)]: the parameter set file (default {DEFAULT_PATH}: the stage-2
              set at the 10 MHz pick, CALIBRATED with the gate closed; crates/recant-energy/params/stage2_1mhz.params
              is the 1 MHz pick, UNCALIBRATED with the gate open)
   --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count
@@ -222,6 +226,8 @@ pub enum Cmd {
         json: bool,
         /// The parameter set and the CMOS count.
         energy: EnergyOpts,
+        /// `--deny-thermodynamic-loss` (`crate::analyze_deny`).
+        deny: bool,
     },
     /// `cost FILE ...`.
     Cost(CostCmd),
@@ -319,6 +325,7 @@ fn flags(cmd: &str) -> &'static [&'static str] {
             "--params=",
             "--cmos-ops=",
             "--cmos-rv32=",
+            "--deny-thermodynamic-loss",
         ],
         _ => &[
             "--opt",
@@ -391,9 +398,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return Err(format!("`-o {out}` would overwrite the input"));
     }
     Ok(Some(match cmd {
-        "check" if get("--params").is_some() && get("--budgets").is_none() => {
-            return Err("`--params` is for --budgets".into());
-        }
         "check" => Cmd::Check(CheckCmd {
             file,
             json: get("--json").is_some(),
@@ -465,6 +469,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                 cmos_ops: None,
                 cmos_rv32: None,
             }),
+            deny: get("--deny-thermodynamic-loss").is_some(),
         },
         _ => Cmd::Run {
             file,

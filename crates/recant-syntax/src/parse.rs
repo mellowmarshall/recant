@@ -8,8 +8,8 @@ use crate::contracts::Found;
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
 use crate::engine::{self, Expected, Rules, Special, Stream, SyntaxError};
 use crate::grammar::{
-    KW_DELOCAL, KW_ELSE, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP, KW_PROCEDURE, KW_ROF,
-    KW_UNTIL, Rule, SEMICOLON,
+    HASH, KW_DELOCAL, KW_ELSE, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP, KW_PROCEDURE,
+    KW_ROF, KW_UNTIL, Rule, SEMICOLON,
 };
 use crate::lexer::{Kind, Token, lex};
 use crate::read::{Reader, too_deep};
@@ -17,11 +17,11 @@ use crate::span::Span;
 
 /// The reading rules of recovery (spec/lang/README.md, Diagnostics): a
 /// broken statement is skipped to a statement boundary, a broken procedure
-/// to the next `procedure`.
+/// to the next `procedure` (or `#` attribute starting one).
 pub static RECOVERY: Rules = Rules {
     item: Rule::Statement,
     unit: Rule::Procedure,
-    unit_start: KW_PROCEDURE,
+    unit_starts: &[KW_PROCEDURE, HASH],
     separator: SEMICOLON,
     boundaries: &[
         SEMICOLON, KW_ELSE, KW_FI, KW_LOOP, KW_UNTIL, KW_DELOCAL, KW_ROF,

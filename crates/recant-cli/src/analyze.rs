@@ -476,14 +476,20 @@ pub struct ErasureSite {
 /// Every source line where an erasure (`Class::Burn`) ran, across `main`
 /// and all callees, sorted by highest step count first (line number on a tie).
 pub fn erasure_sites(a: &Analysis) -> Vec<ErasureSite> {
+    erasure_sites_of(a, None)
+}
+
+/// [`erasure_sites`] of procedure `p`'s inclusive steps: its own burns and
+/// those of the procedures it calls (`main`'s are the run's).
+pub fn erasure_sites_of(a: &Analysis, p: ProcId) -> Vec<ErasureSite> {
     let mut by_line: BTreeMap<u32, (u64, u64)> = BTreeMap::new();
-    for ((_, line), cs) in a.rmir.lines.range((None, 0)..=(None, u32::MAX)) {
+    for ((_, line), cs) in a.rmir.lines.range((p, 0)..=(p, u32::MAX)) {
         let b = cs[Class::Burn as usize];
         if b > 0 {
             by_line.entry(*line).or_default().0 += b;
         }
     }
-    for ((_, line), cs) in a.pisa.lines.range((None, 0)..=(None, u32::MAX)) {
+    for ((_, line), cs) in a.pisa.lines.range((p, 0)..=(p, u32::MAX)) {
         let b = cs[Class::Burn as usize];
         if b > 0 {
             by_line.entry(*line).or_default().1 += b;
@@ -502,7 +508,11 @@ pub fn erasure_sites(a: &Analysis) -> Vec<ErasureSite> {
     out
 }
 
-/// `recant analyze`: print the analysis as a table, or as JSON.
+/// `recant analyze`: print the analysis as a table, or as JSON. With
+/// `deny` (`--deny-thermodynamic-loss`), or with a native program that puts
+/// a procedure under `#[deny(thermodynamic_loss)]`, also the gate
+/// ([`crate::analyze_deny`]): a Tier B procedure it governs is refused
+/// (exit 1) when the run itself ended cleanly.
 pub fn command(
     file: &str,
     lift: Option<&str>,
@@ -510,13 +520,34 @@ pub fn command(
     o: &RunOpts,
     json: bool,
     e: &EnergyOpts,
+    deny: bool,
 ) -> Result<Exit, Exit> {
+    use crate::analyze_deny::{self as gate, Governed};
     let (ps, pfile) = crate::profile_energy::params(e)?;
+    let attribute = match lift {
+        Some(_) => Vec::new(),
+        None => gate::denied(&stages::read(file)?)
+            .into_iter()
+            .map(|n| n.text)
+            .collect(),
+    };
     let (a, exit) = analyze(file, lift, opt, o)?;
-    let text = match json {
-        true => crate::analyze_json::json(&a, &ps, &pfile, e),
-        false => crate::analyze_json::table(&a, &ps, &pfile, e),
+    let g = Governed {
+        flag: deny,
+        attribute,
+    };
+    let v = (g.flag || !g.attribute.is_empty()).then(|| gate::judge(&a, &ps, e, g));
+    let text = match (json, &v) {
+        (true, v) => {
+            let d = v.as_ref().map_or("null".to_string(), |v| v.json(&a));
+            crate::analyze_json::json_with(&a, &ps, &pfile, e, &d)
+        }
+        (false, None) => crate::analyze_json::table(&a, &ps, &pfile, e),
+        (false, Some(v)) => crate::analyze_json::table(&a, &ps, &pfile, e) + &v.human(&a),
     };
     stages::say(&text)?;
-    Ok(exit)
+    match v {
+        Some(v) if exit == Exit::Ok && !v.ok() => Ok(Exit::Diagnostics),
+        _ => Ok(exit),
+    }
 }

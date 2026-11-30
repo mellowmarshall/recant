@@ -2,14 +2,14 @@
 //! rules): a table for people, and JSON (`--json`). Every figure is
 //! labelled by its parameter set (`recant_energy::label`) with the tags
 //! that carry it, as `recant profile --energy` does. This is the one
-//! statement of the JSON schema, `recant-analyze/5` (2: each site's `rust`
+//! statement of the JSON schema, `recant-analyze/6` (2: each site's `rust`
 //! line and `cmos`, #266; 3: the set's own calibration, `"set"`, `"gate"`
 //! and `"omitted"`, #23; 4: `"opt"`, #344; 5: real `"erasure_sites"` array
-//! and per-procedure `"eta_breakeven"`, #52):
+//! and per-procedure `"eta_breakeven"`, #52; 6: `"deny"`, #1015):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-analyze/5",
+//!   "schema": "recant-analyze/6",
 //!   "calibration": "CALIBRATED" | "UNCALIBRATED", "set": STRING,   the set's calibration line
 //!   "gate": "open" | "closed", "omitted": STRING | null,             as in profile_energy's schema
 //!   "file": STRING, "lift": STRING | null,
@@ -18,6 +18,7 @@
 //!   "cmos": "measured" | "given" | "forward",   main's N_CMOS: --cmos-rv32, --cmos-ops, or none
 //!   "lines_of": STRING,                    the file whose lines the sites name
 //!   "erasure_sites": [ERASURE, ...],       source lines with burn steps ([] when 0 burn)
+//!   "deny": DENY | null,                   the thermodynamic-loss gate (crate::analyze_deny's DENY)
 //!   "levels": { "rmir": LEVEL, "pisa": LEVEL }
 //! }
 //! LEVEL = { "totals": CLASSES, "stopped": STRING | null, "procs": [PROC, ...] }
@@ -55,7 +56,7 @@ use recant_energy::{Breakeven, Estimate, EtaBreakeven, Params, eta_breakeven_of}
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-analyze/5";
+pub const SCHEMA: &str = "recant-analyze/6";
 
 /// How many cost sites the table shows per procedure.
 const SHOWN: usize = 5;
@@ -214,20 +215,7 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
                 carried.join(", ")
             );
             for s in pf.sites.iter().take(SHOWN) {
-                let l = a.texts.get(&s.line);
-                let text = l.map_or("", |l| l.text.as_str());
-                let rust = l.and_then(|l| l.rust.as_deref());
-                let rust = rust.map_or(String::new(), |r| format!(" ({r})"));
-                let at = match s.line {
-                    0 => "site (no line)".to_string(),
-                    n => format!("site line {n}{rust} `{text}`"),
-                };
-                o += &format!(
-                    "    {at}: {} {:.0}% ({})\n",
-                    s.kind,
-                    100.0 * share(s, f),
-                    counts_text(&s.counts)
-                );
+                o += &format!("    {}\n", site_text(a, s, f));
             }
         }
     }
@@ -257,30 +245,7 @@ fn proc_json(a: &Analysis, pf: &ProcFigure, ps: &Params) -> String {
     };
     let t = pf.figure.as_ref().ok().and_then(tier);
     let sites: Vec<String> = match &pf.figure {
-        Ok(f) => pf
-            .sites
-            .iter()
-            .map(|s| {
-                let cost: Vec<String> = s
-                    .cost
-                    .at
-                    .iter()
-                    .map(|x| format!("{{\"eta\":{},\"ratio\":[{},{}]}}", x.eta, x.ratio.lo, x.ratio.hi))
-                    .collect();
-                let l = a.texts.get(&s.line);
-                let text = l.map_or("", |l| l.text.as_str());
-                let rust = l.and_then(|l| l.rust.as_deref()).map_or("null".into(), string);
-                format!(
-                    "{{\"line\":{},\"text\":{},\"rust\":{rust},\"kind\":{},\"counts\":{},\"cost\":[{}],\"share\":{}}}",
-                    s.line,
-                    string(text),
-                    string(s.kind),
-                    counts_json(&s.counts),
-                    cost.join(","),
-                    share(s, f)
-                )
-            })
-            .collect(),
+        Ok(f) => pf.sites.iter().map(|s| site_json(a, s, f)).collect(),
         Err(_) => Vec::new(),
     };
     let eb = pf
@@ -301,8 +266,52 @@ fn proc_json(a: &Analysis, pf: &ProcFigure, ps: &Params) -> String {
     )
 }
 
+/// One cost site of a procedure whose figure is `f`, for people.
+pub(crate) fn site_text(a: &Analysis, s: &CostSite, f: &Estimate) -> String {
+    let l = a.texts.get(&s.line);
+    let text = l.map_or("", |l| l.text.as_str());
+    let rust = l.and_then(|l| l.rust.as_deref());
+    let rust = rust.map_or(String::new(), |r| format!(" ({r})"));
+    let at = match s.line {
+        0 => "site (no line)".to_string(),
+        n => format!("site line {n}{rust} `{text}`"),
+    };
+    format!(
+        "{at}: {} {:.0}% ({})",
+        s.kind,
+        100.0 * share(s, f),
+        counts_text(&s.counts)
+    )
+}
+
+/// One cost site of a procedure whose figure is `f`, as JSON (SITE).
+pub(crate) fn site_json(a: &Analysis, s: &CostSite, f: &Estimate) -> String {
+    let cost: Vec<String> = (s.cost.at.iter())
+        .map(|x| {
+            format!(
+                "{{\"eta\":{},\"ratio\":[{},{}]}}",
+                x.eta, x.ratio.lo, x.ratio.hi
+            )
+        })
+        .collect();
+    let l = a.texts.get(&s.line);
+    let text = l.map_or("", |l| l.text.as_str());
+    let rust = l
+        .and_then(|l| l.rust.as_deref())
+        .map_or("null".into(), string);
+    format!(
+        "{{\"line\":{},\"text\":{},\"rust\":{rust},\"kind\":{},\"counts\":{},\"cost\":[{}],\"share\":{}}}",
+        s.line,
+        string(text),
+        string(s.kind),
+        counts_json(&s.counts),
+        cost.join(","),
+        share(s, f)
+    )
+}
+
 /// Format one erasure site for people.
-fn erasure_text(a: &Analysis, es: &ErasureSite) -> String {
+pub(crate) fn erasure_text(a: &Analysis, es: &ErasureSite) -> String {
     let l = a.texts.get(&es.line);
     let text = l.map_or("", |l| l.text.as_str());
     let rust = l
@@ -325,7 +334,7 @@ fn eta_star_json(b: Breakeven) -> String {
 }
 
 /// An [`EtaBreakeven`] band as JSON.
-fn breakeven_json(b: EtaBreakeven) -> String {
+pub(crate) fn breakeven_json(b: EtaBreakeven) -> String {
     format!(
         "{{\"lo\":{},\"hi\":{},\"data_only_lo\":{},\"data_only_hi\":{}}}",
         eta_star_json(b.lo),
@@ -335,30 +344,42 @@ fn breakeven_json(b: EtaBreakeven) -> String {
     )
 }
 
+/// One erasure site as JSON (ERASURE).
+pub(crate) fn erasure_json(a: &Analysis, es: &ErasureSite) -> String {
+    let l = a.texts.get(&es.line);
+    let text = l.map_or("", |l| l.text.as_str());
+    let rust = (l.and_then(|l| l.rust.as_deref())).map_or("null".into(), string);
+    format!(
+        "{{\"line\":{},\"text\":{},\"rust\":{rust},\"rmir\":{},\"pisa\":{}}}",
+        es.line,
+        string(text),
+        es.rmir,
+        es.pisa
+    )
+}
+
 /// The erasure sites array as JSON.
 fn erasures_json(a: &Analysis) -> String {
-    let items: Vec<String> = erasure_sites(a)
-        .iter()
-        .map(|es| {
-            let l = a.texts.get(&es.line);
-            let text = l.map_or("", |l| l.text.as_str());
-            let rust = l
-                .and_then(|l| l.rust.as_deref())
-                .map_or("null".into(), string);
-            format!(
-                "{{\"line\":{},\"text\":{},\"rust\":{rust},\"rmir\":{},\"pisa\":{}}}",
-                es.line,
-                string(text),
-                es.rmir,
-                es.pisa
-            )
-        })
+    let items: Vec<String> = (erasure_sites(a).iter())
+        .map(|es| erasure_json(a, es))
         .collect();
     format!("[{}]", items.join(","))
 }
 
-/// The analysis as one JSON object (the module doc's schema).
+/// The analysis as one JSON object (the module doc's schema), with no
+/// thermodynamic-loss gate (`"deny": null`).
 pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
+    json_with(a, ps, file, e, "null")
+}
+
+/// [`json`] with `deny`, the gate's DENY object or `null`.
+pub(crate) fn json_with(
+    a: &Analysis,
+    ps: &Params,
+    file: &str,
+    e: &EnergyOpts,
+    deny: &str,
+) -> String {
     let p = &a.profile;
     let lv: Vec<String> = levels(a)
         .iter()
@@ -377,7 +398,7 @@ pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"gate\":{},\"omitted\":{},\"file\":{},\"lift\":{},\"opt\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"gate\":{},\"omitted\":{},\"file\":{},\"lift\":{},\"opt\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\"deny\":{deny},\n\"levels\":{{\n{}}}}}\n",
         string(SCHEMA),
         string(word(ps)),
         string(&ps.calibration.name),

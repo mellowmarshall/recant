@@ -180,6 +180,7 @@ pub fn candidate(f: &Func, l: &Lifted, c: &Checked, name: &str) -> Result<Certif
         inputs: llvm.params,
         refine: None,
     };
-    // a two-word reading's group lemmas (`crate::lift_two64`)
-    crate::lift_two64::attach(f, cert).map_err(refused)
+    // two-word `i64` and four-word `i128` group lemmas
+    let cert = crate::lift_two64::attach(f, cert).map_err(refused)?;
+    crate::lift_wide128::attach(&f.wide, cert).map_err(refused)
 }

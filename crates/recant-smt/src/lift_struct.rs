@@ -90,8 +90,9 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
     // the bound by steps where stated (`crate::lift_steps`)
     let mut found = check_unrolled(&crate::llvm_unroll::by(f, &l.unrolled)?, l)?;
     crate::lift_steps::attach(f, &l.unrolled, &mut found.lemmas);
-    // a two-word reading's group lemmas (`crate::lift_two64`)
+    // two-word `i64` and four-word `i128` group lemmas
     found.lemmas.extend(crate::lift_two64::lemmas(f)?);
+    found.lemmas.extend(crate::lift_wide128::lemmas(&f.wide)?);
     Ok(found)
 }
 

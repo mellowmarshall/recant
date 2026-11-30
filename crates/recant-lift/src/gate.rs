@@ -66,7 +66,7 @@ const NAMED: [&str; 7] = [
 pub(crate) type Production = (&'static str, bool, fn(&mut Cur) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 26] = [
+pub(crate) const PRODUCTIONS: [Production; 29] = [
     ("define", false, crate::gate_define::define),
     ("label", false, crate::gate_flow::label),
     ("end", false, crate::gate_flow::end),
@@ -79,6 +79,9 @@ pub(crate) const PRODUCTIONS: [Production; 26] = [
     ("phi", true, crate::gate_flow::phi),
     ("load", true, crate::gate_mem::load),
     ("store", true, crate::gate_mem::store),
+    ("load", true, crate::gate_wide128::load),
+    ("binary", true, crate::gate_wide128::and),
+    ("store", true, crate::gate_wide128::store),
     ("getelementptr", true, crate::gate_mem::getelementptr),
     ("alloca", true, crate::gate_mem::alloca),
     ("insertvalue", true, crate::gate_mem::insertvalue),
@@ -241,7 +244,7 @@ impl Cur<'_> {
 
 /// Is `n` an integer as LLVM prints one: `0`, or digits with no leading
 /// zero, after at most one `-` (never `-0`)?
-fn printed_int(n: &str) -> bool {
+pub(crate) fn printed_int(n: &str) -> bool {
     let d = n.strip_prefix('-').unwrap_or(n);
     !d.is_empty()
         && d.bytes().all(|b| b.is_ascii_digit())

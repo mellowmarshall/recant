@@ -6,7 +6,7 @@
 //! - `sha256::schedule_step`, `sha256::round` (`&mut [u32; 8]`)
 
 #[path = "../../../recant-lift/tests/support/beachhead_12_ir.rs"]
-mod beachhead_12_ir;
+pub(crate) mod beachhead_12_ir;
 
 use crate::support::{prove, z3};
 use beachhead_12_ir::{carry_near_misses, compile_workloads, find_symbol};

@@ -6,7 +6,8 @@
 //! (`crate::llvm_gate_call`); (2) and (3) every such call inlined
 //! (`crate::llvm_inline`, #766, each callee gated whole), the text
 //! numbered from the body's first line; (4) the gate again on the inlined
-//! text with no call taken; (5) loops with a constant trip count folded on
+//! text with no call taken, each `i128` line then as its four words in
+//! the four-word reading (`crate::llvm_wide128`, #964); (5) loops with a constant trip count folded on
 //! a 32-bit target (`crate::llvm_trip_fold`, #540, #722), then the local
 //! arrays rewritten (`crate::llvm_alloca`, #503) on the folded lines: the
 //! fold gives them the constant offsets they read.
@@ -26,6 +27,8 @@ pub(crate) struct Body {
     pub(crate) folded: Result<bool, String>,
     /// The lines to read after the local arrays' rewrite, or its refusal.
     pub(crate) alloca: Result<Lines, String>,
+    /// The groups of a four-word `i128` reading (`crate::llvm_wide128`).
+    pub(crate) wide: Vec<crate::llvm_wide128::Group>,
 }
 
 /// The passes on the function `fn_lines` (its `define` line at 0-based
@@ -38,12 +41,22 @@ pub(crate) fn read(
     (fn_lines, at): (&[&str], usize),
     noreturn: &[String],
     target: Target,
-    allow_64: bool,
+    (allow_64, wide): (bool, bool),
 ) -> Result<Body, String> {
-    let lines = crate::llvm_inline::read(ir, fn_lines, at, noreturn, target)?;
+    let mut lines = crate::llvm_inline::read(ir, fn_lines, at, noreturn, target)?;
+    let mut numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
+    let wide = match wide {
+        true => {
+            let (out, groups) = crate::llvm_wide128::lanes(&numbered, target)?;
+            numbered = out;
+            lines.truncate(1);
+            lines.extend(numbered.iter().map(|(_, l)| l.clone()));
+            groups
+        }
+        false => Vec::new(),
+    };
     let changed = lines.len() != fn_lines.len() || lines.iter().zip(fn_lines).any(|(a, b)| a != b);
     let head = lines[0].as_str();
-    let numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
     let fold = match target.bits() {
         32 => crate::llvm_trip_fold::fold(head, &numbered, allow_64),
         _ => Ok(None),
@@ -62,5 +75,6 @@ pub(crate) fn read(
         text,
         folded: fold.map(|f| f.is_some()),
         alloca,
+        wide,
     })
 }

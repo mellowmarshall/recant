@@ -18,6 +18,8 @@ mod aimed_meta_ir;
 mod aimed_meta_nodes_ir;
 #[path = "../support/beachhead_12_ir.rs"]
 mod beachhead_12_ir;
+#[path = "../support/clamp_r_ir.rs"]
+mod clamp_r_ir;
 #[path = "../support/edit.rs"]
 mod edit;
 #[path = "../support/grammar_ir.rs"]
@@ -98,4 +100,5 @@ mod trips_rem;
 mod two64;
 mod two64_div;
 mod two64_mul;
+mod wide128;
 mod xcorr_fft_len;

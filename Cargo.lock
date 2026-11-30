@@ -233,10 +233,14 @@ dependencies = [
 name = "recant-viz"
 version = "0.1.0"
 dependencies = [
+ "recant-backend",
+ "recant-emu",
  "recant-energy",
  "recant-engine",
+ "recant-mir",
  "recant-sim",
  "recant-spice",
+ "recant-syntax",
 ]
 
 [[package]]

@@ -49,6 +49,16 @@ fn the_page_carries_every_view_and_every_datum() {
                 let i = r.cases.iter().position(|c| c.key == key).unwrap();
                 check(s, &crate::ballast::expect(&r.traces[i], r.options.window));
             }
+            "charge" => {
+                let key = s.attr("data-program").unwrap();
+                let src = recant_viz::charge_run::PROGRAMS
+                    .iter()
+                    .find(|p| p.key == key)
+                    .unwrap();
+                crate::charge::check_svg(s, src, r.options.columns);
+            }
+            "restart" => check(s, &crate::spice::restart_expect()),
+            "gate3c" => crate::spice::check_gate3c(s),
             v => panic!("unknown view {v}"),
         }
     }
@@ -60,8 +70,25 @@ fn the_page_carries_every_view_and_every_datum() {
     );
     let count = |name: &str| views.iter().filter(|v| **v == name).count();
     assert_eq!((count("sweep"), count("tid"), count("ballast")), (5, 2, 6));
+    assert_eq!(
+        (count("charge"), count("restart"), count("gate3c")),
+        (2, 1, 1)
+    );
     let heads: Vec<String> = root.find("h2").iter().map(|h| h.all_text()).collect();
-    assert_eq!(heads.len(), 6);
+    assert_eq!(heads.len(), 8);
+    assert_eq!(heads[6], "7 · Register charge-state map (PISA-T emulator)");
+    assert_eq!(heads[7], "8 · SPICE verification records");
+    let ids: Vec<&str> = root
+        .find("section")
+        .iter()
+        .map(|s| s.attr("id").unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "clock", "tank", "energy", "sweep", "tid", "ballast", "charge", "spice"
+        ]
+    );
     assert_eq!(heads[2], "3 · Energy against Baseline A (UNCALIBRATED)");
     assert_eq!(
         heads[3],
@@ -97,6 +124,7 @@ fn renders_of_the_same_inputs_are_the_same_bytes() {
     let o = Options {
         samples: 32,
         window: 24,
+        columns: 40,
     };
     let a = Report::gather(o).unwrap();
     let b = Report::gather(o).unwrap();

@@ -1,4 +1,4 @@
-//! The self-contained HTML page: the six views' SVGs inline, one style
+//! The self-contained HTML page: the eight views' SVGs inline, one style
 //! sheet, no script and no external URL. The markup is also well-formed
 //! XML after its doctype (every element closed, void elements
 //! self-closed), so one parser checks the page and the SVGs.
@@ -9,7 +9,10 @@ use recant_energy::{CALIBRATED, UNCALIBRATED};
 use crate::markup::Doc;
 use crate::palette::style;
 use crate::report::Report;
-use crate::{ballast_view, clock_view, energy_view, sweep_view, tank_view, tid_view};
+use crate::spice_records::{README_PATH, RESTART_PATH};
+use crate::{
+    ballast_view, charge_view, clock_view, energy_view, spice_view, sweep_view, tank_view, tid_view,
+};
 
 const PAGE_CSS: &str = concat!(
     "body.viz{margin:0;padding:24px 16px;background:#f9f9f9;color:var(--ink);",
@@ -74,7 +77,7 @@ pub fn html(r: &Report) -> Result<String, String> {
     doc.text_el(
         "p",
         &[],
-        "Rendered by recant-viz from the analytic model (recant-sim) and the engine model (recant-engine): every plotted point carries its exact source value in data-source.",
+        "Rendered by recant-viz from the analytic model (recant-sim), the engine model (recant-engine), real compiled programs on the PISA-T emulator (recant-emu) and committed SPICE records (recant-spice): every plotted point carries its exact source value in data-source.",
     );
     doc.nl();
     section(
@@ -166,5 +169,26 @@ pub fn html(r: &Report) -> Result<String, String> {
     for p in r.panels() {
         figure(&mut doc, &ballast_view::svg(&p)?);
     }
+    doc.close();
+    section(
+        &mut doc,
+        "charge",
+        "7 · Register charge-state map (PISA-T emulator)",
+        "Each committed program compiled by recant-syntax, recant-mir and recant-backend and run on recant-emu from its first run line, then back from the forward end: per register and step, word 0, live, parked at the peak (PARK) or parked NullZero (PARKZ), read from the emulator's machine. A column shows a park if it lasts one step, else the state held longest.",
+    );
+    for c in &r.charge {
+        figure(&mut doc, &charge_view::svg(c, r.options.columns)?);
+    }
+    doc.close();
+    section(
+        &mut doc,
+        "spice",
+        "8 · SPICE verification records",
+        &format!(
+            "Committed ngspice records, read from their files: Criterion 4's 2LAL domain stop and restart runs ({RESTART_PATH}) and the Gate 3c Law (b) c1536 outcome ({README_PATH})."
+        ),
+    );
+    figure(&mut doc, &spice_view::restart_svg(&r.restart)?);
+    figure(&mut doc, &spice_view::gate3c_svg(&r.gate3c)?);
     Ok(doc.finish() + "\n")
 }

@@ -28,6 +28,11 @@ pub const RAMP_DARK: [&str; 7] = [
     "#2a2a2a", "#0f4a96", "#1b64be", "#257de0", "#519ced", "#84b9f3", "#b6d5f8",
 ];
 
+/// The charge-map fills `k0..k3` (word 0, live, parked at peak, parked
+/// NullZero): the neutral class, then series slots 0, 1 and 6, so the
+/// four states differ in hue and in lightness in both schemes.
+pub const CHARGE_FILLS: [&str; 4] = ["--q0", "--s0", "--s1", "--s6"];
+
 /// The number of heat-map classes above class 0.
 pub const RAMP_STEPS: usize = RAMP_LIGHT.len() - 1;
 
@@ -87,6 +92,9 @@ pub fn style() -> String {
     }
     for i in 0..RAMP_LIGHT.len() {
         let _ = writeln!(s, ".viz .q{i}{{fill:var(--q{i})}}");
+    }
+    for (i, v) in CHARGE_FILLS.iter().enumerate() {
+        let _ = writeln!(s, ".viz .k{i}{{fill:var({v})}}");
     }
     s
 }

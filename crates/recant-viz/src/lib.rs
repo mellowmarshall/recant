@@ -1,7 +1,7 @@
 //! Zero-dependency SVG and HTML views of real engine and analytic-model
-//! output (#55, slices 1 and 2).
+//! output (#55, slices 1 to 3).
 //!
-//! Six views, each a standalone SVG and together one self-contained
+//! Eight views, each a standalone SVG and together one self-contained
 //! HTML page ([`page::html`], the `recant-viz` binary):
 //!
 //! 1. [`clock_view`]: the 8 power-clock phases, the flat-top wave of
@@ -15,7 +15,13 @@
 //! 5. [`tid_view`]: the ASAP7 TID threshold-shift sweep against the
 //!    conduction rule `V_dd ≥ 2·max|V_t|`, from the committed #16 data;
 //! 6. [`ballast_view`]: `recant_sim::ballast::ballast_trace` overlaid on
-//!    a kernel's tank-load trace, with the flat total load.
+//!    a kernel's tank-load trace, with the flat total load;
+//! 7. [`charge_view`]: the register charge-state map (word 0, live,
+//!    parked at peak, parked NullZero) of real compiled `.rc` programs on
+//!    the PISA-T emulator, forward and back ([`charge_run`]);
+//! 8. [`spice_view`]: committed SPICE verification records, Criterion
+//!    4's restart break-even per corner and Gate 3c Law (b) `c1536`'s η
+//!    against its bars ([`spice_records`]).
 //!
 //! Every plotted datum carries `data-series`, `data-index` and
 //! `data-source`, the exact source value ([`markup::exact`]), so a reader
@@ -27,6 +33,8 @@
 //! [`palette`] are the drawing layers under the views.
 
 pub mod ballast_view;
+pub mod charge_run;
+pub mod charge_view;
 pub mod chart;
 pub mod clock_view;
 pub mod energy_view;
@@ -35,6 +43,8 @@ pub mod page;
 pub mod palette;
 pub mod report;
 pub mod scale;
+pub mod spice_records;
+pub mod spice_view;
 pub mod sweep_view;
 pub mod tank_view;
 pub mod tid_view;

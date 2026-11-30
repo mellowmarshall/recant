@@ -80,7 +80,11 @@ fn crc_step_emits_peak_park_and_nullzero_parkz_strictly_above_breakeven() {
 
     // 1. Default ParkPrice + cheap burn: emits burns, peak park/wake, AND
     // pre-write + post-burn NullZero parkz/wakez.
-    let cheap = PebbleCost { op: 64, bit: 1 };
+    let cheap = PebbleCost {
+        op: 64,
+        bit: 1,
+        ..PebbleCost::default()
+    };
     let default_park = ParkPrice::default();
     let (out, r) = pebble_with_park(&m, &STEP_ZERO, &cheap, &default_park);
     assert_clean(&out);
@@ -158,9 +162,23 @@ fn two_crc_steps_parks_safely_and_never_emits_unsound_parkz() {
         .collect();
 
     for (price, park_price) in [
-        (PebbleCost { op: 64, bit: 1 }, ParkPrice::default()),
+        (
+            PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
+            ParkPrice::default(),
+        ),
         (PebbleCost::default(), ParkPrice::default()),
-        (PebbleCost { op: 64, bit: 1 }, ParkPrice::uniform(1, 2)),
+        (
+            PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
+            ParkPrice::uniform(1, 2),
+        ),
     ] {
         let (out, r) = pebble_with_park(&m, &TWO_ZERO, &price, &park_price);
         assert_clean(&out);
@@ -363,7 +381,11 @@ fn bad_inputs_keep_sparked_and_existing_parks_are_never_double_parked() {
     let (o2, r2) = pebble_with_park(
         &bad,
         &[0, u32::MAX],
-        &PebbleCost { op: 64, bit: 1 },
+        &PebbleCost {
+            op: 64,
+            bit: 1,
+            ..PebbleCost::default()
+        },
         &ParkPrice::uniform(1, 0),
     );
     assert_eq!(o2, bad);
@@ -417,7 +439,11 @@ fn bad_inputs_keep_sparked_and_existing_parks_are_never_double_parked() {
 
 #[test]
 fn shared_zero_track_handles_swap_park_wake_in_pebble_and_extreme_prices() {
-    let cheap = PebbleCost { op: 64, bit: 1 };
+    let cheap = PebbleCost {
+        op: 64,
+        bit: 1,
+        ..PebbleCost::default()
+    };
 
     // 1. `swap(a, z)` transfers `known_zero` to `a`, so `pebble` burns `a`'s clean tail.
     let swap_chain = lowered(
@@ -470,6 +496,8 @@ fn shared_zero_track_handles_swap_park_wake_in_pebble_and_extreme_prices() {
     let max_pebble = PebbleCost {
         op: u64::MAX,
         bit: u64::MAX,
+        memory: u64::MAX,
+        control: u64::MAX,
     };
     let (om, rm) = pebble_with_park(
         &lowered(DOT_PRODUCT),

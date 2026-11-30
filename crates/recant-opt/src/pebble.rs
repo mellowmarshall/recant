@@ -33,10 +33,13 @@
 //!
 //! **The price** ([`PebbleCost`]) is `recant_mir::cost`'s event classes,
 //! weighted: `op` per `data` event (an update or a swap: one reversible
-//! operation, with each call in `main` priced at its callee's inferred worst
-//! case) and `bit` per `erased_bits` (32 for each burn). The default weighs
-//! each class 1, so a burn is 32 updates. No weight is calibrated (the
-//! pass reads no stage-2 set, #23); a caller sets them.
+//! operation, with each call in `main` priced at its own `control` event
+//! and its callee's inferred worst case), `bit` per `erased_bits` (32 for
+//! each burn), `memory` per `memory` event and `control` per `control`
+//! event. `fanouts` has no price (`recant_mir::cost`), and `parks` is
+//! `crate::park_opt::ParkPrice`'s. The default weighs `data` and
+//! `erased_bits` 1 and the rest 0, so a burn is 32 updates. [`calibrated`]
+//! derives every weight from a CALIBRATED stage-2 set (#1000).
 //!
 //! **Never worse.** The chosen set's cost is at most every other
 //! subset's searched, the empty one (all-recant) and the full one
@@ -45,6 +48,7 @@
 //! formed, or that the park-flag check refuses, is not taken: the module
 //! is given back as it is.
 
+pub mod calibrated;
 pub(crate) mod rewrite;
 
 use crate::ancilla::{self, Ancilla, CallAncilla};
@@ -68,12 +72,23 @@ pub struct PebbleCost {
     pub op: u64,
     /// The price of one erased bit (a burn erases [`WORD_BITS`]).
     pub bit: u64,
+    /// The price of one `memory` event (an `EXCH` or `MXOR`).
+    pub memory: u64,
+    /// The price of one `control` event (a `call`, an `uncall` or a block
+    /// end).
+    pub control: u64,
 }
 
 impl Default for PebbleCost {
-    /// Each class weighs 1: a burn is [`WORD_BITS`] updates.
+    /// `data` and `erased_bits` weigh 1, the rest 0: a burn is
+    /// [`WORD_BITS`] updates.
     fn default() -> PebbleCost {
-        PebbleCost { op: 1, bit: 1 }
+        PebbleCost {
+            op: 1,
+            bit: 1,
+            memory: 0,
+            control: 0,
+        }
     }
 }
 
@@ -84,6 +99,7 @@ impl PebbleCost {
         PebbleCost {
             op: WORD_BITS,
             bit: ratio,
+            ..PebbleCost::default()
         }
     }
 
@@ -92,11 +108,14 @@ impl PebbleCost {
         self.bit.saturating_mul(WORD_BITS)
     }
 
-    /// The weighted price of an event count (`data` and `erased_bits`).
+    /// The weighted price of an event count (`data`, `erased_bits`,
+    /// `memory` and `control`).
     pub fn events(&self, Events(e): Events) -> u64 {
         self.op
             .saturating_mul(e[0])
             .saturating_add(self.bit.saturating_mul(e[1]))
+            .saturating_add(self.memory.saturating_mul(e[4]))
+            .saturating_add(self.control.saturating_mul(e[5]))
     }
 
     /// The price of one instruction as it runs forward (a call's callee
@@ -106,10 +125,13 @@ impl PebbleCost {
     }
 
     /// The price of one instruction in `main`, pricing each call at its
-    /// callee's inferred worst-case events.
+    /// own `control` event and its callee's inferred worst-case events.
     fn instr_in(&self, i: &Instr, callees: &[Events]) -> u64 {
         match i {
-            Instr::Call { proc, .. } => callees.get(*proc).copied().map_or(0, |e| self.events(e)),
+            Instr::Call { proc, .. } => {
+                let callee = callees.get(*proc).copied().unwrap_or_default();
+                self.instr(i).saturating_add(self.events(callee))
+            }
             _ => self.instr(i),
         }
     }

@@ -206,8 +206,9 @@ pub fn priced<'a>(p: &'a Params, classes: &[&str]) -> Result<Vec<&'a Cost>, Stri
 }
 
 /// The cost of one step of `c` at η, in E_CMOS, with every input at its
-/// low (`hi` false) or high end: the model's E_c (module doc).
-fn per_step(p: &Params, c: &Cost, eta: f64, hi: bool) -> f64 {
+/// low (`hi` false) or high end: the model's E_c (module doc). Pass 2's
+/// calibrated price (`recant_opt::pebble::calibrated`) reads it too.
+pub fn per_step(p: &Params, c: &Cost, eta: f64, hi: bool) -> f64 {
     let at = |v: &Value| if hi { v.hi } else { v.lo };
     let e_rev = at(&p.e_cell) + (1.0 - eta) * at(&p.d);
     match c.base {

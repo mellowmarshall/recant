@@ -40,7 +40,15 @@ const REJECTED: &[(&str, &[Code])] = &[
 
 /// The diagnostics of `src` as `(line, code)`, in source order.
 fn diagnosed(name: &str, src: &str) -> Vec<(usize, Code)> {
-    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    diagnosed_with(name, None, src)
+}
+
+fn diagnosed_with(name: &str, path: Option<&std::path::Path>, src: &str) -> Vec<(usize, Code)> {
+    let parsed = match path {
+        Some(p) => recant_syntax::parse_file(p, src),
+        None => recant_syntax::parse(src),
+    };
+    let p = parsed.unwrap_or_else(|d| panic!("{name}: {d:?}"));
     let (m, map) = lower_mapped(&p).unwrap_or_else(|d| panic!("{name}: {d:?}"));
     let c = wf::check(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let lines = Lines::new(src);
@@ -65,7 +73,15 @@ fn summaries_hold(name: &str, c: &wf::Checked, accepted: bool) {
 /// Run `src` as each run line says, forward and (when it finishes) back,
 /// and say each outcome is the stated one and none is `SParked`.
 fn runs_hold(name: &str, src: &str) {
-    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    runs_hold_with(name, None, src);
+}
+
+fn runs_hold_with(name: &str, path: Option<&std::path::Path>, src: &str) {
+    let parsed = match path {
+        Some(p) => recant_syntax::parse_file(p, src),
+        None => recant_syntax::parse(src),
+    };
+    let p = parsed.unwrap_or_else(|d| panic!("{name}: {d:?}"));
     let (m, _) = lower_mapped(&p).unwrap_or_else(|d| panic!("{name}: {d:?}"));
     let c = wf::check(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     summaries_hold(name, &c, true);
@@ -91,7 +107,7 @@ fn every_example_is_accepted_but_the_parked_stops() {
         assert!(all.iter().any(|e| e.file == *file), "{file} is there");
     }
     for e in &all {
-        let got = diagnosed(&e.file, &e.src);
+        let got = diagnosed_with(&e.file, Some(&e.path), &e.src);
         match REJECTED.iter().find(|(f, _)| *f == e.file) {
             Some((_, codes)) => {
                 let got: Vec<Code> = got.iter().map(|(_, c)| *c).collect();
@@ -102,7 +118,7 @@ fn every_example_is_accepted_but_the_parked_stops() {
             }
             None => {
                 assert_eq!(got, [], "{}: accepted", e.file);
-                runs_hold(&e.file, &e.src);
+                runs_hold_with(&e.file, Some(&e.path), &e.src);
             }
         }
     }

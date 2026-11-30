@@ -307,6 +307,10 @@ spec/lang/examples/scoped/param_swap_rot.rc rot_step__y0_y1 4 0 5 0 0 5
 spec/lang/examples/scoped/pid_struct.rc main 769 0 1152 64 288 2437
 spec/lang/examples/scoped/pid_struct.rc pid_step__g_st_r_y_u_old_p_excess 12 0 24 2 0 17
 spec/lang/examples/scoped/popcount.rc main 97 0 32 0 0 69
+spec/lang/examples/scoped/q16_import.rc main 16 0 64 0 0 29
+spec/lang/examples/scoped/q16_import.rc mulhi_s__a_b_hi 4 0 23 0 0 5
+spec/lang/examples/scoped/q16_import.rc q16_add__ab__val_c_total 2 0 8 0 0 3
+spec/lang/examples/scoped/q16_import.rc q16_mul__a_b_ab 14 0 56 0 0 23
 spec/lang/examples/scoped/q16_sat.rc main 18 0 71 0 0 33
 spec/lang/examples/scoped/q16_sat.rc mulhi_s__x_y_hi 4 0 23 0 0 5
 spec/lang/examples/scoped/q16_sat.rc q16_add__x_y_sum 2 0 8 0 0 3

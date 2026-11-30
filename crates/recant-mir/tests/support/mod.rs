@@ -10,6 +10,8 @@ use std::path::PathBuf;
 pub struct Example {
     /// The file name.
     pub file: String,
+    /// Its path on disk.
+    pub path: PathBuf,
     /// Its source.
     pub src: String,
     /// Its run lines.
@@ -61,7 +63,12 @@ fn read(sub: &str) -> Vec<Example> {
                 .unwrap_or_default();
             let src = std::fs::read_to_string(&p).expect("readable");
             let runs = runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
-            Example { file, src, runs }
+            Example {
+                file,
+                path: p,
+                src,
+                runs,
+            }
         })
         .collect();
     out.sort_by(|a, b| a.file.cmp(&b.file));

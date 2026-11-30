@@ -25,7 +25,7 @@
 
 use crate::analyze_deny;
 use crate::args::{CheckCmd, EnergyOpts, HINT};
-use crate::check_prove::{Proofs, prove};
+use crate::check_prove::{Proofs, prove_file};
 use crate::cost::{self, counts, priced};
 use crate::energy_notes::{Note, words};
 use crate::exit::Exit;
@@ -60,11 +60,13 @@ pub(crate) struct Budgets {
 /// `recant check`.
 pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     let src = stages::read(&c.file)?;
-    let mut ds = stages::diagnose(&src)?.err().unwrap_or_default();
+    let mut ds = stages::diagnose_file(&c.file, &src)?
+        .err()
+        .unwrap_or_default();
     let clean = ds.is_empty();
-    // a program with no `#` has no attribute
-    let denied = match clean && src.contains('#') {
-        true => analyze_deny::denied(&src),
+    // a program with no `#` and no `import` has no attribute
+    let denied = match clean && (src.contains('#') || src.contains("import")) {
+        true => analyze_deny::denied_file(&c.file, &src),
         false => Vec::new(),
     };
     if clean && denied.is_empty() && c.params.is_some() && c.budgets.is_none() {
@@ -85,7 +87,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())]);
     }
     let lines = recant_syntax::runs::runs(&src).unwrap_or_default();
-    let proofs = (c.prove && clean).then(|| prove(&src, &lines));
+    let proofs = (c.prove && clean).then(|| prove_file(&c.file, &src, &lines));
     let budgets = match (&c.budgets, clean) {
         (Some(f), true) => Some(budgeted(&c.file, f, c.params.as_deref())?),
         _ => None,

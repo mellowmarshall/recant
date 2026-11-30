@@ -13,7 +13,17 @@ use crate::span::Span;
 use crate::structs::{self, ConstWord, TopDecl};
 use std::collections::HashSet;
 
-fn proc_has_array_param(p: &Cst) -> bool {
+pub(crate) fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
+    if n.rule == Rule::ModuleHeader {
+        return kids(n, r);
+    }
+    kids(n, Rule::ModuleHeader)
+        .into_iter()
+        .flat_map(|h| kids(h, r))
+        .collect()
+}
+
+pub(crate) fn proc_has_array_param(p: &Cst) -> bool {
     kids(p, Rule::ParameterList).into_iter().any(|pl| {
         kids(pl, Rule::Parameter)
             .into_iter()
@@ -82,7 +92,27 @@ impl Reader<'_> {
         }
     }
 
-    fn top_decl(&self, d: &Cst) -> Result<TopDecl, Diagnostic> {
+    pub(crate) fn import_decls(&self, n: &Cst) -> Result<Vec<(String, Span)>, Diagnostic> {
+        header_kids(n, Rule::ImportDeclaration)
+            .into_iter()
+            .map(|imp| {
+                let [lit] = kids(imp, Rule::StringLiteral)[..] else {
+                    return Err(self.odd(imp));
+                };
+                let Some(tok) = self.toks.get(lit.start) else {
+                    return Err(self.odd(lit));
+                };
+                let raw = tok
+                    .text
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .ok_or_else(|| self.odd(lit))?;
+                Ok((raw.to_string(), self.span(imp)))
+            })
+            .collect()
+    }
+
+    pub(crate) fn top_decl(&self, d: &Cst) -> Result<TopDecl, Diagnostic> {
         let [child] = d.kids.as_slice() else {
             return Err(self.odd(d));
         };
@@ -126,7 +156,10 @@ impl Reader<'_> {
         }
     }
 
-    fn collect_param_names(&self, procs: &[&Cst]) -> Result<HashSet<String>, Diagnostic> {
+    pub(crate) fn collect_param_names(
+        &self,
+        procs: &[&Cst],
+    ) -> Result<HashSet<String>, Diagnostic> {
         let mut out = HashSet::new();
         for p in procs {
             for pl in kids(p, Rule::ParameterList) {
@@ -153,18 +186,70 @@ impl Reader<'_> {
         Ok(out)
     }
 
+    pub(crate) fn read_proc(
+        &self,
+        p: &Cst,
+        record_contracts: bool,
+        decl_errors: &mut Vec<Diagnostic>,
+    ) -> Result<RawProc, Diagnostic> {
+        let param_lists = kids(p, Rule::ParameterList);
+        let (params, params_span) = match &param_lists[..] {
+            [] => (Vec::new(), None),
+            [pl] => (
+                kids(pl, Rule::Parameter)
+                    .into_iter()
+                    .map(|param| self.param(param))
+                    .collect::<Result<Vec<_>, _>>()?,
+                Some(self.span(pl)),
+            ),
+            _ => return Err(self.odd(p)),
+        };
+        match (
+            &kids(p, Rule::Identifier)[..],
+            &kids(p, Rule::Statements)[..],
+        ) {
+            ([name], [body]) => {
+                let name = self.name(name)?;
+                self.attributes(p, &name, decl_errors)?;
+                self.check_proc_name(&name, decl_errors);
+                self.locals.borrow_mut().open_params(&params);
+                let clauses = self.clauses(p, decl_errors)?;
+                self.stray_contract_forms(body, decl_errors);
+                let body = self.stmts(body)?;
+                self.locals.borrow_mut().close_params();
+                let raw = RawProc {
+                    name,
+                    params,
+                    params_span,
+                    body,
+                    span: self.proc_span(p),
+                };
+                if record_contracts {
+                    self.record_contract(&raw.name, clauses);
+                }
+                Ok(raw)
+            }
+            _ => Err(self.odd(p)),
+        }
+    }
+
     pub(crate) fn unscoped(
         &self,
         n: &Cst,
         decl_errors: &mut Vec<Diagnostic>,
     ) -> Result<(Vec<Name>, ArrayLayout, Vec<RawProc>, Span), Diagnostic> {
-        let decls: Vec<TopDecl> = kids(n, Rule::Declaration)
+        let decls: Vec<TopDecl> = header_kids(n, Rule::Declaration)
             .into_iter()
             .map(|d| self.top_decl(d))
             .collect::<Result<_, _>>()?;
         let proc_csts = kids(n, Rule::Procedure);
         let reserved = self.collect_param_names(&proc_csts)?;
-        let (vars, layout, struct_layout) = structs::build_decls(&decls, &reserved, decl_errors);
+        let (vars, layout, struct_layout) = structs::build_decls(
+            &decls,
+            &reserved,
+            structs::StructLayout::default(),
+            decl_errors,
+        );
         self.contracts.borrow_mut().declared = vars.len();
         self.has_arrays
             .set(!layout.arrays.is_empty() || proc_csts.iter().any(|p| proc_has_array_param(p)));
@@ -172,45 +257,7 @@ impl Reader<'_> {
             .replace(Locals::new(&layout.arrays, struct_layout));
         let procs = proc_csts
             .into_iter()
-            .map(|p| {
-                let param_lists = kids(p, Rule::ParameterList);
-                let (params, params_span) = match &param_lists[..] {
-                    [] => (Vec::new(), None),
-                    [pl] => (
-                        kids(pl, Rule::Parameter)
-                            .into_iter()
-                            .map(|param| self.param(param))
-                            .collect::<Result<Vec<_>, _>>()?,
-                        Some(self.span(pl)),
-                    ),
-                    _ => return Err(self.odd(p)),
-                };
-                match (
-                    &kids(p, Rule::Identifier)[..],
-                    &kids(p, Rule::Statements)[..],
-                ) {
-                    ([name], [body]) => {
-                        let name = self.name(name)?;
-                        self.attributes(p, &name, decl_errors)?;
-                        self.check_proc_name(&name, decl_errors);
-                        self.locals.borrow_mut().open_params(&params);
-                        let clauses = self.clauses(p, decl_errors)?;
-                        self.stray_contract_forms(body, decl_errors);
-                        let body = self.stmts(body)?;
-                        self.locals.borrow_mut().close_params();
-                        let raw = RawProc {
-                            name,
-                            params,
-                            params_span,
-                            body,
-                            span: self.proc_span(p),
-                        };
-                        self.record_contract(&raw.name, clauses);
-                        Ok(raw)
-                    }
-                    _ => Err(self.odd(p)),
-                }
-            })
+            .map(|p| self.read_proc(p, true, decl_errors))
             .collect::<Result<_, _>>()?;
         Ok((vars, layout, procs, self.span(n)))
     }

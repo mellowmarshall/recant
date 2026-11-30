@@ -24,11 +24,12 @@
                                                     no carriage return
        ? keyword ?   any terminal of the syntactic productions
    - Two levels. The syntactic productions are those reached from
-     "program" without entering "identifier" or "number"; they read tokens.
-     The lexical productions are those reached from "identifier", "number"
-     and "layout"; they read characters. The lexer skips "layout" before
-     each token and takes the longest token that matches at that point: a
-     terminal of the syntactic productions, an identifier or a number. So
+     "program" without entering "identifier", "number" or "string literal";
+     they read tokens. The lexical productions are those reached from
+     "identifier", "number", "string literal" and "layout"; they read
+     characters. The lexer skips "layout" before each token and takes the
+     longest token that matches at that point: a terminal of the syntactic
+     productions, an identifier, a number or a string literal. So
      "rotl=" is one token, and "iffy" is an identifier, not "if" then "fy".
      It also means that "rotl==" is "rotl=" then "=" (no token), so a
      variable named rotl needs a space before "==".
@@ -40,13 +41,18 @@
 (* Programs                                                          *)
 (* ---------------------------------------------------------------- *)
 
-(* The constants, struct types, scalar and struct variables, and fixed-length
-   word arrays of the store, in order (each scalar variable and each expanded
-   struct field s__f occupies a core store variable in declaration order; each
-   array a[N] occupies a contiguous slice m[base .. base + N] of core data
-   memory in declaration order), then the procedures. The procedure named
-   "main" is the program; the others form the procedure table, in order. *)
-program = { declaration }, procedure, { procedure } ;
+(* Optional file imports, then the constants, struct types, scalar and struct
+   variables, and fixed-length word arrays of the store, in order (each scalar
+   variable and each expanded struct field s__f occupies a core store variable
+   in declaration order; each array a[N] occupies a contiguous slice
+   m[base .. base + N] of core data memory in declaration order), then the
+   procedures. The procedure named "main" is the program; the others form the
+   procedure table, in order. *)
+program = module header, procedure, { procedure } ;
+
+module header = { import declaration }, { declaration } ;
+
+import declaration = "import", string literal ;
 
 declaration = const declaration
             | struct definition
@@ -342,6 +348,11 @@ comment = "//", { ? any character except a line end ? } ;
 identifier = name - ? keyword ? ;
 
 name = ( letter | "_" ), { letter | digit | "_" } ;
+
+(* A string literal is double-quoted text on a single line (used by import). *)
+string literal = '"', { string char }, '"' ;
+
+string char = ? any character except a line end ? - '"' ;
 
 (* A number is a 32-bit word: its value must be below 2^32. *)
 number = hex literal | decimal literal ;

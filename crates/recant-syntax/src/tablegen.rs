@@ -20,7 +20,7 @@ use std::fmt::Write;
 const START: &str = "program";
 /// The token classes: lexical productions the syntactic level reads as one
 /// token each.
-const CLASSES: [&str; 2] = ["identifier", "number"];
+const CLASSES: [&str; 3] = ["identifier", "number", "string literal"];
 /// The lexical production the lexer skips before each token.
 const LAYOUT: &str = "layout";
 
@@ -52,7 +52,7 @@ pub fn generate(src: &str, path: &str) -> Result<String, String> {
         }
     }
     let syntactic = reach(&by_name, &[START], &CLASSES);
-    let lexical = reach(&by_name, &[LAYOUT, CLASSES[0], CLASSES[1]], &[]);
+    let lexical = reach(&by_name, &[LAYOUT, CLASSES[0], CLASSES[1], CLASSES[2]], &[]);
     for p in &prods {
         match (
             syntactic.contains(p.name.as_str()),

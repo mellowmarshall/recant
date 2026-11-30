@@ -77,6 +77,9 @@ impl Code {
             Code::MemoryRead => {
                 "move the memory word into a zero `local` with `x ^= m[e]` or `x <=> a[e]`, then read the local"
             }
+            Code::Import => {
+                "use a relative path to a readable `.rc` file with no import cycle (at most 256 modules), and parse via a file path"
+            }
             Code::ParkedAccess => "`wake` (or `wakez`) the variable before the statement uses it",
             Code::WakeLive => "remove the `wake`, or `park` the variable before it",
             Code::WakeMode => {

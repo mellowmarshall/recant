@@ -152,6 +152,40 @@ pub(crate) fn expand(
     specialize_all(&procs, &table.by_name, layout, structs, errors)
 }
 
+/// Run call-level checks (arity, argument kind/size, L2 aliasing, `for` index
+/// writes, parameter recursion) on isolated imported procedures before their
+/// spans are re-anchored, returning `(proc_idx, diagnostic)` pairs.
+pub(crate) fn check_imported(
+    slots: &[Name],
+    structs: &StructLayout,
+    suppressed: &HashSet<String>,
+    procs: &[RawProc],
+) -> Vec<(usize, Diagnostic)> {
+    let empty_vars = Vec::new();
+    let empty_layout = ArrayLayout::default();
+    let mut table_errs = Vec::new();
+    let table = ProcTable::new(
+        &empty_vars,
+        slots,
+        &empty_layout,
+        structs,
+        suppressed,
+        procs,
+        &mut table_errs,
+    );
+    let mut out = Vec::new();
+    for (i, p) in procs.iter().enumerate() {
+        let mut proc_errs = Vec::new();
+        table.check_calls(i, &p.body, &mut proc_errs);
+        for d in proc_errs {
+            if !matches!(d.code, Code::UnknownProcedure | Code::Undeclared) {
+                out.push((i, d));
+            }
+        }
+    }
+    out
+}
+
 fn body_has_args(body: &[RawStmt]) -> bool {
     body.iter().any(|s| match s {
         RawStmt::Core(_) | RawStmt::ArrayAccess { .. } => false,

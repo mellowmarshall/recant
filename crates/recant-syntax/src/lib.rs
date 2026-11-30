@@ -44,6 +44,9 @@ pub mod engine;
 pub mod tablegen;
 #[rustfmt::skip]
 pub mod grammar;
+mod imports;
+mod imports_load;
+mod imports_span;
 pub mod laws;
 pub mod levels;
 pub mod lexer;
@@ -64,12 +67,23 @@ pub mod span;
 mod specialize;
 mod structs;
 
-pub use parse::parse;
+pub use parse::{parse, parse_file};
 
 /// Parse `src` and run the static check: the program, or every diagnostic.
 /// A program with a lexical or syntax error is not checked.
 pub fn parse_checked(src: &str) -> Result<ast::Program, Vec<diag::Diagnostic>> {
     let p = parse(src)?;
+    check::check(&p)?;
+    Ok(p)
+}
+
+/// Parse `src` as the file at `path` (resolving relative `import`s) and run
+/// the static check.
+pub fn parse_file_checked(
+    path: &std::path::Path,
+    src: &str,
+) -> Result<ast::Program, Vec<diag::Diagnostic>> {
+    let p = parse_file(path, src)?;
     check::check(&p)?;
     Ok(p)
 }

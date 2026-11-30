@@ -1,0 +1,33 @@
+// Multi-file import example (#1023): reuses Q16.16 saturating arithmetic
+// (`struct Sat`, `q16_mul`, transitive `mulhi_s`, and `q16_add`) directly from
+// `q16_sat.rc` without copying its definitions and without importing its
+// standalone test store or `main`. Root variables `a` and `b` intentionally
+// share names with `q16_mul`/`q16_add` parameters to exercise cross-module
+// hygiene.
+//
+// Store order: a, b, c, ab__val, ab__ovf, total__val, total__ovf;
+//   slots: mid (mulhi_s), lo, hi (q16_mul).
+//
+// run: [0x00018000, 0x00020000, 0x00008000, 0, 0, 0, 0, 0, 0, 0] -> [0x00018000, 0x00020000, 0x00008000, 0x00030000, 0, 0x00038000, 0, 0, 0, 0]
+// run: [0x7FFFFFFF, 0x00010000, 0x00010000, 0, 0, 0, 0, 0, 0, 0] -> [0x7FFFFFFF, 0x00010000, 0x00010000, 0x7FFFFFFF, 0, 0x7FFFFFFF, 1, 0, 0, 0]
+// run: [0x80000000, 0x00020000, 0xFFFF0000, 0, 0, 0, 0, 0, 0, 0] -> [0x80000000, 0x00020000, 0xFFFF0000, 0x80000000, 1, 0x80000000, 1, 0, 0, 0]
+
+import "q16_sat.rc"
+
+a b c
+struct Sat ab
+struct Sat total
+
+procedure main
+  requires ab.val == 0
+  requires ab.ovf == 0
+  requires total.val == 0
+  requires total.ovf == 0
+  ensures a == old(a)
+  ensures b == old(b)
+  ensures c == old(c)
+  ensures ab.ovf < 2
+  ensures total.ovf < 2
+  ensures total.ovf | (total.val == ab.val + c)
+  call q16_mul(a, b, ab);
+  call q16_add(ab.val, c, total)

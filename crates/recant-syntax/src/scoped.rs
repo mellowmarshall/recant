@@ -267,6 +267,26 @@ impl Locals {
         self.errors.push(Diagnostic::new(code, span, message));
     }
 
+    /// Reserve additional store names that newly allocated slots must avoid.
+    pub(crate) fn reserve_taken(&mut self, names: impl IntoIterator<Item = String>) {
+        self.taken.extend(names);
+    }
+
+    /// Free names read outside any local/parameter scope that are neither
+    /// allocated slots nor lowered struct fields nor already suppressed.
+    pub(crate) fn free_globals(&self) -> Vec<Name> {
+        let slots: HashSet<&str> = self.slots.iter().map(|s| s.text.as_str()).collect();
+        self.free
+            .iter()
+            .filter(|x| {
+                !slots.contains(x.text.as_str())
+                    && !self.structs.field_display.contains_key(&x.text)
+                    && !self.suppressed.contains(&x.text)
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Finish reading: return slots, struct layout, suppressed names, and
     /// every refusal in source order.
     pub(crate) fn finish(mut self) -> (Vec<Name>, StructLayout, HashSet<String>, Vec<Diagnostic>) {

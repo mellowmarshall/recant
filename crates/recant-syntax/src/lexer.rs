@@ -22,6 +22,8 @@ pub enum Kind {
     Identifier,
     /// A `number`, with its value.
     Number(u32),
+    /// A `string literal` (double-quoted path text in `text`).
+    String,
     /// Text with a lexical error. The parser reads it as a token of any
     /// class (an identifier or a number), so the error does not also give
     /// a syntax error.
@@ -133,7 +135,8 @@ impl Lexer<'_> {
         let ident = engine::run(input, Rule::Identifier, i).map_or(i, |c| c.end);
         let number = engine::run(input, Rule::Number, i).ok();
         let num_end = number.as_ref().map_or(i, |c| c.end);
-        let end = term.max(ident).max(num_end);
+        let str_end = engine::run(input, Rule::StringLiteral, i).map_or(i, |c| c.end);
+        let end = term.max(ident).max(num_end).max(str_end);
         let text: String = chars[i..end].iter().collect();
         if end == i {
             return Next::Bad(
@@ -141,6 +144,9 @@ impl Lexer<'_> {
                 i + 1,
                 format!("no token starts with {:?}", chars[i]),
             );
+        }
+        if end == str_end && end > term {
+            return Next::Token(Kind::String, end);
         }
         if let Some(n) = number.filter(|_| end == num_end && end > term) {
             let tail = engine::run(input, Rule::Name, end).map_or(end, |c| c.end);

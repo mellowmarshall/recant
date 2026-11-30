@@ -249,7 +249,8 @@ pub fn analyze(
     let src = stages::read(file)?;
     let lines = match lift {
         Some(_) => Lines::empty(),
-        None => Lines::native(&src).map_err(|e| fail(Exit::Internal, format!("{file}: {e}")))?,
+        None => Lines::native_file(file, &src)
+            .map_err(|e| fail(Exit::Internal, format!("{file}: {e}")))?,
     };
     let ll = match lift {
         Some(_) => src.as_str(),
@@ -526,7 +527,7 @@ pub fn command(
     let (ps, pfile) = crate::profile_energy::params(e)?;
     let attribute = match lift {
         Some(_) => Vec::new(),
-        None => gate::denied(&stages::read(file)?)
+        None => gate::denied_file(file, &stages::read(file)?)
             .into_iter()
             .map(|n| n.text)
             .collect(),

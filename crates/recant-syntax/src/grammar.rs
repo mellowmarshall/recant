@@ -10,6 +10,10 @@ use crate::engine::{Node, Special};
 pub enum Rule {
     /// `program`
     Program,
+    /// `module header`
+    ModuleHeader,
+    /// `import declaration`
+    ImportDeclaration,
     /// `declaration`
     Declaration,
     /// `const declaration`
@@ -216,6 +220,10 @@ pub enum Rule {
     Identifier,
     /// `name`
     Name,
+    /// `string literal`
+    StringLiteral,
+    /// `string char`
+    StringChar,
     /// `number`
     Number,
     /// `hex literal`
@@ -232,8 +240,10 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 110] = [
+    pub const ALL: [Rule; 114] = [
         Rule::Program,
+        Rule::ModuleHeader,
+        Rule::ImportDeclaration,
         Rule::Declaration,
         Rule::ConstDeclaration,
         Rule::ConstWord,
@@ -337,6 +347,8 @@ impl Rule {
         Rule::Comment,
         Rule::Identifier,
         Rule::Name,
+        Rule::StringLiteral,
+        Rule::StringChar,
         Rule::Number,
         Rule::HexLiteral,
         Rule::DecimalLiteral,
@@ -349,6 +361,8 @@ impl Rule {
     pub const fn name(self) -> &'static str {
         match self {
             Rule::Program => "program",
+            Rule::ModuleHeader => "module header",
+            Rule::ImportDeclaration => "import declaration",
             Rule::Declaration => "declaration",
             Rule::ConstDeclaration => "const declaration",
             Rule::ConstWord => "const word",
@@ -452,6 +466,8 @@ impl Rule {
             Rule::Comment => "comment",
             Rule::Identifier => "identifier",
             Rule::Name => "name",
+            Rule::StringLiteral => "string literal",
+            Rule::StringChar => "string char",
             Rule::Number => "number",
             Rule::HexLiteral => "hex literal",
             Rule::DecimalLiteral => "decimal literal",
@@ -465,6 +481,8 @@ impl Rule {
     pub fn body(self) -> &'static Node {
         match self {
             Rule::Program => &BODY_PROGRAM,
+            Rule::ModuleHeader => &BODY_MODULE_HEADER,
+            Rule::ImportDeclaration => &BODY_IMPORT_DECLARATION,
             Rule::Declaration => &BODY_DECLARATION,
             Rule::ConstDeclaration => &BODY_CONST_DECLARATION,
             Rule::ConstWord => &BODY_CONST_WORD,
@@ -568,6 +586,8 @@ impl Rule {
             Rule::Comment => &BODY_COMMENT,
             Rule::Identifier => &BODY_IDENTIFIER,
             Rule::Name => &BODY_NAME,
+            Rule::StringLiteral => &BODY_STRING_LITERAL,
+            Rule::StringChar => &BODY_STRING_CHAR,
             Rule::Number => &BODY_NUMBER,
             Rule::HexLiteral => &BODY_HEX_LITERAL,
             Rule::DecimalLiteral => &BODY_DECIMAL_LITERAL,
@@ -625,7 +645,9 @@ impl Rule {
     }
 }
 
-static BODY_PROGRAM: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::Declaration)), Node::Ref(Rule::Procedure), Node::Rep(&Node::Ref(Rule::Procedure))]);
+static BODY_PROGRAM: Node = Node::Seq(&[Node::Ref(Rule::ModuleHeader), Node::Ref(Rule::Procedure), Node::Rep(&Node::Ref(Rule::Procedure))]);
+static BODY_MODULE_HEADER: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::ImportDeclaration)), Node::Rep(&Node::Ref(Rule::Declaration))]);
+static BODY_IMPORT_DECLARATION: Node = Node::Seq(&[Node::Term("import"), Node::Ref(Rule::StringLiteral)]);
 static BODY_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ConstDeclaration), Node::Ref(Rule::StructDefinition), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]);
 static BODY_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord)]);
 static BODY_CONST_WORD: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::Identifier)]);
@@ -729,6 +751,8 @@ static BODY_WHITE_SPACE: Node = Node::Alt(&[Node::Term(" "), Node::Special(Speci
 static BODY_COMMENT: Node = Node::Seq(&[Node::Term("//"), Node::Rep(&Node::Special(Special::AnyExceptLineEnd))]);
 static BODY_IDENTIFIER: Node = Node::Except(&Node::Ref(Rule::Name), &Node::Special(Special::Keyword));
 static BODY_NAME: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Letter), Node::Term("_")]), Node::Rep(&Node::Alt(&[Node::Ref(Rule::Letter), Node::Ref(Rule::Digit), Node::Term("_")]))]);
+static BODY_STRING_LITERAL: Node = Node::Seq(&[Node::Term("\""), Node::Rep(&Node::Ref(Rule::StringChar)), Node::Term("\"")]);
+static BODY_STRING_CHAR: Node = Node::Except(&Node::Special(Special::AnyExceptLineEnd), &Node::Term("\""));
 static BODY_NUMBER: Node = Node::Alt(&[Node::Ref(Rule::HexLiteral), Node::Ref(Rule::DecimalLiteral)]);
 static BODY_HEX_LITERAL: Node = Node::Seq(&[Node::Term("0"), Node::Alt(&[Node::Term("x"), Node::Term("X")]), Node::Ref(Rule::HexDigit), Node::Rep(&Node::Ref(Rule::HexDigit))]);
 static BODY_DECIMAL_LITERAL: Node = Node::Seq(&[Node::Ref(Rule::Digit), Node::Rep(&Node::Ref(Rule::Digit))]);
@@ -737,11 +761,12 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 63] = [
+pub static TERMINALS: [&str; 64] = [
     "procedure",
     "requires",
     "delocal",
     "ensures",
+    "import",
     "struct",
     "uncall",
     "array",
@@ -922,6 +947,9 @@ pub const KW_FROM: &str = "from";
 
 /// The terminal `if`.
 pub const KW_IF: &str = "if";
+
+/// The terminal `import`.
+pub const KW_IMPORT: &str = "import";
 
 /// The terminal `local`.
 pub const KW_LOCAL: &str = "local";

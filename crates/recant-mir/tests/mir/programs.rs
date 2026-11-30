@@ -26,6 +26,11 @@ fn module(name: &str, src: &str) -> Module {
     lower(&p).unwrap_or_else(|ds| panic!("{name}: {ds:?}"))
 }
 
+fn module_file(name: &str, path: &std::path::Path, src: &str) -> Module {
+    let p = recant_syntax::parse_file(path, src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    lower(&p).unwrap_or_else(|ds| panic!("{name}: {ds:?}"))
+}
+
 /// The properties of the form that hold for every program.
 fn form_holds(name: &str, m: &Module) {
     let c = wf::check(m).unwrap_or_else(|e| panic!("{name}: {e:?}\n{}", print(m)));
@@ -100,7 +105,7 @@ fn burned(c: &wf::Checked, fuel: u32, budget: u32, start: &[u32]) -> bool {
 fn every_example_runs_to_its_stated_result_and_back() {
     let mut count = 0;
     for ex in all_examples() {
-        let m = module(&ex.file, &ex.src);
+        let m = module_file(&ex.file, &ex.path, &ex.src);
         form_holds(&ex.file, &m);
         let c = wf::check(&m).expect("checked");
         for r in &ex.runs {

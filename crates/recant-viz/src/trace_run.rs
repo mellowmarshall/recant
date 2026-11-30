@@ -182,7 +182,7 @@ pub fn trace_file(path: &Path, options: &TraceOptions) -> Result<TraceProgram, S
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "program.rc".to_string());
-    trace_source(&label, &source, options)
+    trace_with_path(Some(path), &label, &source, options)
 }
 
 /// Compile `source` and capture its forward and backward PISA-T execution trace.
@@ -191,8 +191,21 @@ pub fn trace_source(
     source: &str,
     options: &TraceOptions,
 ) -> Result<TraceProgram, String> {
+    trace_with_path(None, label, source, options)
+}
+
+fn trace_with_path(
+    path: Option<&Path>,
+    label: &str,
+    source: &str,
+    options: &TraceOptions,
+) -> Result<TraceProgram, String> {
     let at = |e: String| format!("{label}: {e}");
-    let ast = recant_syntax::parse(source).map_err(|d| at(format!("{d:?}")))?;
+    let parsed = match path {
+        Some(p) => recant_syntax::parse_file(p, source),
+        None => recant_syntax::parse(source),
+    };
+    let ast = parsed.map_err(|d| at(format!("{d:?}")))?;
     let module = recant_mir::lower::lower(&ast).map_err(|d| at(format!("{d:?}")))?;
     let checked = recant_mir::wf::check(&module).map_err(|d| at(format!("{d:?}")))?;
 

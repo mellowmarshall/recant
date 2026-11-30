@@ -6,7 +6,7 @@
 use crate::ast::Program;
 use crate::contracts::Found;
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
-use crate::engine::{self, Expected, Rules, Special, Stream, SyntaxError};
+use crate::engine::{self, Cst, Expected, Rules, Special, Stream, SyntaxError};
 use crate::grammar::{
     HASH, KW_DELOCAL, KW_ELSE, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP, KW_PROCEDURE,
     KW_ROF, KW_UNTIL, Rule, SEMICOLON,
@@ -14,6 +14,7 @@ use crate::grammar::{
 use crate::lexer::{Kind, Token, lex};
 use crate::read::{Reader, too_deep};
 use crate::span::Span;
+use std::path::Path;
 
 /// The reading rules of recovery (spec/lang/README.md, Diagnostics): a
 /// broken statement is skipped to a statement boundary, a broken procedure
@@ -53,6 +54,7 @@ impl Stream for Tokens<'_> {
         let want = |k: &Kind| match r {
             Rule::Identifier => Some(matches!(k, Kind::Identifier | Kind::Error)),
             Rule::Number => Some(matches!(k, Kind::Number(_) | Kind::Error)),
+            Rule::StringLiteral => Some(matches!(k, Kind::String | Kind::Error)),
             _ => None,
         };
         match self.toks.get(i) {
@@ -86,17 +88,38 @@ pub fn parse(src: &str) -> Result<Program, Vec<Diagnostic>> {
     parse_contracted(src).map(|(p, _)| p)
 }
 
+/// Parse `src` as the file at `path`, resolving relative `import "path.rc"`
+/// directives against `path`'s parent directory.
+pub fn parse_file(path: &Path, src: &str) -> Result<Program, Vec<Diagnostic>> {
+    parse_file_contracted(path, src).map(|(p, _)| p)
+}
+
 /// [`parse`], and the contracts the program erases ([`crate::contracts`]).
 pub(crate) fn parse_contracted(src: &str) -> Result<(Program, Found), Vec<Diagnostic>> {
+    run_on_parse_stack(src, None)
+}
+
+/// [`parse_file`], and the contracts the program erases ([`crate::contracts`]).
+pub(crate) fn parse_file_contracted(
+    path: &Path,
+    src: &str,
+) -> Result<(Program, Found), Vec<Diagnostic>> {
+    run_on_parse_stack(src, Some(path))
+}
+
+fn run_on_parse_stack(
+    src: &str,
+    root_path: Option<&Path>,
+) -> Result<(Program, Found), Vec<Diagnostic>> {
     // the bytes read, charged once (recant-meter, scripts/ship/tiers.md)
     recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
     std::thread::scope(|s| {
         match std::thread::Builder::new()
             .stack_size(PARSE_STACK)
-            .spawn_scoped(s, recant_meter::carry(|| parse_here(src)))
+            .spawn_scoped(s, recant_meter::carry(|| parse_here(src, root_path)))
         {
             Ok(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
-            Err(_) => parse_here(src),
+            Err(_) => parse_here(src, root_path),
         }
     })
 }
@@ -105,11 +128,25 @@ pub(crate) fn parse_contracted(src: &str) -> Result<(Program, Found), Vec<Diagno
 /// productions in a debug build, with a wide margin.
 pub const PARSE_STACK: usize = 64 << 20;
 
-fn parse_here(src: &str) -> Result<(Program, Found), Vec<Diagnostic>> {
+/// Lex and parse `src` into tokens and a concrete syntax tree. When
+/// `allow_header_only` is true (an imported library file), a file with only
+/// imports and declarations (`Rule::ModuleHeader`) is also accepted.
+pub(crate) fn parse_tokens(
+    src: &str,
+    allow_header_only: bool,
+) -> Result<(Vec<Token>, Cst), Vec<Diagnostic>> {
     let lexed = lex(src);
     let toks = &lexed.tokens;
+    let has_proc = toks
+        .iter()
+        .any(|t| t.kind == Kind::Terminal && (t.text == KW_PROCEDURE || t.text == HASH));
+    let start_rule = if allow_header_only && !has_proc {
+        Rule::ModuleHeader
+    } else {
+        Rule::Program
+    };
     let span_at = |k: usize| toks.get(k).map_or(Span::point(lexed.end), |t| t.span);
-    let r = engine::run_recovering(&Tokens { toks }, Rule::Program, &RECOVERY);
+    let r = engine::run_recovering(&Tokens { toks }, start_rule, &RECOVERY);
     let mut ds: Vec<Diagnostic> = r
         .errors
         .iter()
@@ -133,11 +170,7 @@ fn parse_here(src: &str) -> Result<(Program, Found), Vec<Diagnostic>> {
     }));
     ds.sort_by_key(|d| d.span.start);
     match (r.tree, ds.is_empty()) {
-        (Some(cst), true) => {
-            let reader = Reader::new(toks);
-            let p = reader.program(&cst).map_err(|ds| bound(ds, false))?;
-            Ok((p, reader.contracts.take()))
-        }
+        (Some(cst), true) => Ok((lexed.tokens, cst)),
         (None, true) => Err(vec![Diagnostic::new(
             Code::Syntax,
             Span::point(lexed.end),
@@ -145,6 +178,15 @@ fn parse_here(src: &str) -> Result<(Program, Found), Vec<Diagnostic>> {
         )]),
         _ => Err(bound(ds, r.too_many)),
     }
+}
+
+fn parse_here(src: &str, root_path: Option<&Path>) -> Result<(Program, Found), Vec<Diagnostic>> {
+    let (toks, cst) = parse_tokens(src, false)?;
+    let reader = Reader::new(&toks);
+    let p = reader
+        .program(&cst, root_path)
+        .map_err(|ds| bound(ds, false))?;
+    Ok((p, reader.contracts.take()))
 }
 
 /// The diagnostic of a syntax error: what could come where it was found,

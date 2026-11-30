@@ -1,0 +1,398 @@
+//! Filesystem import graph loader and topological `const`/`struct` export
+//! resolver for [`crate::imports`] (#1023).
+
+use crate::diag::{Code, Diagnostic};
+use crate::engine::Cst;
+use crate::grammar::Rule;
+use crate::imports_span::anchor;
+use crate::lexer::Token;
+use crate::parse::parse_tokens;
+use crate::read::Reader;
+use crate::read_decl::header_kids;
+use crate::span::Span;
+use crate::structs::{self, StructDef, StructLayout, TopDecl};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+
+/// Maximum distinct imported modules per compilation unit.
+const MAX_MODULES: usize = 256;
+
+/// One loaded imported module in topological post-order (dependencies first).
+pub(crate) struct LoadedModule {
+    pub(crate) display: String,
+    pub(crate) root_span: Span,
+    pub(crate) src: String,
+    pub(crate) tokens: Vec<Token>,
+    pub(crate) cst: Cst,
+    deps: Vec<usize>,
+    pub(crate) closure: HashSet<usize>,
+    own_consts: Vec<(String, u32, Span)>,
+    own_bad_consts: Vec<String>,
+    own_types: Vec<(String, StructDef, Span)>,
+    pub(crate) visible_layout: StructLayout,
+}
+
+/// Canonicalize `path` when possible, falling back to lexical normalization.
+fn normalize_key(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut out = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Format `target` as a clean normalized display path relative to `root_dir`
+/// (with `/` separators) so files with the same basename in different
+/// directories and multi-hop cycle chains stay unambiguous.
+fn display_rel(root_dir: &Path, target: &Path, fallback: &str) -> String {
+    let norm = |p: &Path| -> PathBuf {
+        let mut out = PathBuf::new();
+        for comp in p.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !matches!(
+                        out.components().next_back(),
+                        None | Some(Component::ParentDir)
+                    ) {
+                        out.pop();
+                    } else {
+                        out.push(comp.as_os_str());
+                    }
+                }
+                other => out.push(other.as_os_str()),
+            }
+        }
+        out
+    };
+    let rel = target
+        .strip_prefix(root_dir)
+        .map(norm)
+        .unwrap_or_else(|_| norm(target));
+    let s = rel.to_string_lossy().replace('\\', "/");
+    if s.is_empty() {
+        fallback.to_string()
+    } else {
+        s
+    }
+}
+
+/// Load the transitive import graph starting from `root_path` and
+/// `root_imports`, returning loaded modules in topological post-order and any
+/// load/parse/cycle errors.
+pub(crate) fn load_graph(
+    root_path: &Path,
+    root_imports: &[(String, Span)],
+) -> (Vec<LoadedModule>, Vec<Diagnostic>) {
+    let from_dir = root_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut loader = Loader::new(root_path, from_dir);
+    loader.load_many(from_dir, root_imports, None);
+    (loader.modules, loader.errors)
+}
+
+struct Loader {
+    root_dir: PathBuf,
+    modules: Vec<LoadedModule>,
+    by_key: HashMap<PathBuf, usize>,
+    visiting: Vec<(PathBuf, String)>,
+    errors: Vec<Diagnostic>,
+}
+
+impl Loader {
+    fn new(root_path: &Path, root_dir: &Path) -> Self {
+        let root_key = normalize_key(root_path);
+        let root_label = root_path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root_path.display().to_string());
+        Loader {
+            root_dir: root_dir.to_path_buf(),
+            modules: Vec::new(),
+            by_key: HashMap::new(),
+            visiting: vec![(root_key, root_label)],
+            errors: Vec::new(),
+        }
+    }
+
+    fn load_many(
+        &mut self,
+        from_dir: &Path,
+        imports: &[(String, Span)],
+        anchor_override: Option<Span>,
+    ) -> Vec<usize> {
+        let mut deps = Vec::new();
+        for (raw, span) in imports {
+            let root_span = anchor_override.unwrap_or(*span);
+            if let Some(id) = self.load_one(from_dir, raw, root_span)
+                && !deps.contains(&id)
+            {
+                deps.push(id);
+            }
+        }
+        deps
+    }
+
+    fn load_one(&mut self, from_dir: &Path, raw: &str, root_span: Span) -> Option<usize> {
+        if raw.is_empty() {
+            self.errors.push(Diagnostic::new(
+                Code::Import,
+                root_span,
+                "import path cannot be empty",
+            ));
+            return None;
+        }
+        let rel = Path::new(raw);
+        if rel.is_absolute() {
+            self.errors.push(Diagnostic::new(
+                Code::Import,
+                root_span,
+                format!("import path `{raw}` must be relative"),
+            ));
+            return None;
+        }
+        let target = from_dir.join(rel);
+        let display = display_rel(&self.root_dir, &target, raw);
+        let key = normalize_key(&target);
+        if let Some(pos) = self.visiting.iter().position(|(k, _)| k == &key) {
+            let mut chain: Vec<&str> = self.visiting[pos..]
+                .iter()
+                .map(|(_, l)| l.as_str())
+                .collect();
+            chain.push(display.as_str());
+            self.errors.push(Diagnostic::new(
+                Code::Import,
+                root_span,
+                format!("import cycle: {}", chain.join(" -> ")),
+            ));
+            return None;
+        }
+        if let Some(&id) = self.by_key.get(&key) {
+            return Some(id);
+        }
+        if self.modules.len() >= MAX_MODULES {
+            self.errors.push(Diagnostic::new(
+                Code::Import,
+                root_span,
+                format!("program imports more than {MAX_MODULES} modules"),
+            ));
+            return None;
+        }
+        let src = match std::fs::read_to_string(&target) {
+            Ok(s) => s,
+            Err(e) => {
+                self.errors.push(Diagnostic::new(
+                    Code::Import,
+                    root_span,
+                    format!("cannot read imported file `{display}`: {e}"),
+                ));
+                return None;
+            }
+        };
+        recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
+        let (tokens, cst) = match parse_tokens(&src, true) {
+            Ok(parsed) => parsed,
+            Err(ds) => {
+                for d in ds {
+                    self.errors.push(anchor(d, &display, &src, root_span));
+                }
+                return None;
+            }
+        };
+        let sub_reader = Reader::new(&tokens);
+        let sub_imports = match sub_reader.import_decls(&cst) {
+            Ok(list) => list,
+            Err(d) => {
+                self.errors.push(anchor(d, &display, &src, root_span));
+                return None;
+            }
+        };
+        self.visiting.push((key.clone(), display.clone()));
+        let child_dir = target.parent().unwrap_or(from_dir);
+        let deps = self.load_many(child_dir, &sub_imports, Some(root_span));
+        self.visiting.pop();
+
+        let id = self.modules.len();
+        self.by_key.insert(key, id);
+        self.modules.push(LoadedModule {
+            display,
+            root_span,
+            src,
+            tokens,
+            cst,
+            deps,
+            closure: HashSet::new(),
+            own_consts: Vec::new(),
+            own_bad_consts: Vec::new(),
+            own_types: Vec::new(),
+            visible_layout: StructLayout::default(),
+        });
+        Some(id)
+    }
+}
+
+/// Resolve each imported module's own `const` and `struct` type definitions in
+/// topological order and merge all exports into the root's initial layout.
+pub(crate) fn resolve_module_decls(
+    modules: &mut [LoadedModule],
+    errors: &mut Vec<Diagnostic>,
+) -> StructLayout {
+    let mut reported_dups: HashSet<(usize, String)> = HashSet::new();
+    for i in 0..modules.len() {
+        let mut closure = HashSet::new();
+        closure.insert(i);
+        let deps = modules[i].deps.clone();
+        for d in &deps {
+            closure.extend(modules[*d].closure.iter().copied());
+        }
+        let mut ordered_deps: Vec<usize> = closure.iter().copied().filter(|&id| id != i).collect();
+        ordered_deps.sort_unstable();
+
+        let mut base = StructLayout::default();
+        let mut origins: HashMap<String, String> = HashMap::new();
+        let mut mod_errors = Vec::new();
+        for &dep in &ordered_deps {
+            merge_exports(
+                dep,
+                &modules[dep],
+                &mut base,
+                &mut origins,
+                &mut reported_dups,
+                &mut mod_errors,
+            );
+        }
+
+        let reader = Reader::new(&modules[i].tokens);
+        let mut exported_decls = Vec::new();
+        for d in header_kids(&modules[i].cst, Rule::Declaration) {
+            match reader.top_decl(d) {
+                Ok(td @ (TopDecl::Const { .. } | TopDecl::StructDef { .. })) => {
+                    exported_decls.push(td);
+                }
+                Ok(_) => {}
+                Err(err) => mod_errors.push(err),
+            }
+        }
+        let reserved = HashSet::new();
+        let pre_consts: HashSet<String> = base.consts.keys().cloned().collect();
+        let pre_bad: HashSet<String> = base.bad_consts.iter().cloned().collect();
+        let pre_types: HashSet<String> = base.types.keys().cloned().collect();
+        let (_, _, layout) =
+            structs::build_decls(&exported_decls, &reserved, base, &mut mod_errors);
+
+        let mut own_consts = Vec::new();
+        let mut own_bad_consts = Vec::new();
+        let mut own_types = Vec::new();
+        for decl in &exported_decls {
+            match decl {
+                TopDecl::Const { name, .. } => {
+                    if !pre_consts.contains(&name.text)
+                        && let Some(&val) = layout.consts.get(&name.text)
+                    {
+                        own_consts.push((name.text.clone(), val, name.span));
+                    } else if !pre_bad.contains(&name.text)
+                        && layout.bad_consts.contains(&name.text)
+                    {
+                        own_bad_consts.push(name.text.clone());
+                    }
+                }
+                TopDecl::StructDef { name, .. } => {
+                    if !pre_types.contains(&name.text)
+                        && let Some(def) = layout.types.get(&name.text)
+                    {
+                        own_types.push((name.text.clone(), def.clone(), name.span));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let display = modules[i].display.clone();
+        let src = modules[i].src.clone();
+        let root_span = modules[i].root_span;
+        for err in mod_errors {
+            if err.span == root_span && err.message.starts_with("in imported file ") {
+                errors.push(err);
+            } else {
+                errors.push(anchor(err, &display, &src, root_span));
+            }
+        }
+        modules[i].closure = closure;
+        modules[i].own_consts = own_consts;
+        modules[i].own_bad_consts = own_bad_consts;
+        modules[i].own_types = own_types;
+        modules[i].visible_layout = layout;
+    }
+
+    let mut root_initial = StructLayout::default();
+    let mut origins = HashMap::new();
+    for (idx, m) in modules.iter().enumerate() {
+        merge_exports(
+            idx,
+            m,
+            &mut root_initial,
+            &mut origins,
+            &mut reported_dups,
+            errors,
+        );
+    }
+    root_initial
+}
+
+fn merge_exports(
+    mod_idx: usize,
+    m: &LoadedModule,
+    target: &mut StructLayout,
+    origins: &mut HashMap<String, String>,
+    reported_dups: &mut HashSet<(usize, String)>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    for (name, val, span) in &m.own_consts {
+        if let Some(prev) = origins.get(name) {
+            if reported_dups.insert((mod_idx, name.clone())) {
+                let d = Diagnostic::new(
+                    Code::Duplicate,
+                    *span,
+                    format!("const `{name}` is already imported from `{prev}`"),
+                );
+                errors.push(anchor(d, &m.display, &m.src, m.root_span));
+            }
+        } else {
+            origins.insert(name.clone(), m.display.clone());
+            target.consts.insert(name.clone(), *val);
+        }
+    }
+    for name in &m.own_bad_consts {
+        target.bad_consts.insert(name.clone());
+    }
+    for (name, def, span) in &m.own_types {
+        if let Some(prev) = origins.get(name) {
+            if reported_dups.insert((mod_idx, name.clone())) {
+                let d = Diagnostic::new(
+                    Code::Duplicate,
+                    *span,
+                    format!("struct type `{name}` is already imported from `{prev}`"),
+                );
+                errors.push(anchor(d, &m.display, &m.src, m.root_span));
+            }
+        } else {
+            origins.insert(name.clone(), m.display.clone());
+            target.types.insert(name.clone(), def.clone());
+        }
+    }
+}

@@ -16,6 +16,7 @@ use recant_mir::{lower::lower_mapped, park, wf};
 use recant_syntax::diag::Diagnostic;
 use recant_syntax::render::human_all;
 use recant_syntax::runs::Outcome;
+use std::path::Path;
 
 /// Say `msg` on stderr as `recant: MSG`, and fail with `exit`.
 pub fn fail(exit: Exit, msg: impl std::fmt::Display) -> Exit {
@@ -40,12 +41,25 @@ pub fn report(file: &str, ds: &[Diagnostic], src: &str) {
 /// (`recant_mir::park`, codes `R-CHG`); with none at all, the lowered
 /// module.
 pub fn diagnose(src: &str) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
-    diagnosed(src, true)
+    diagnosed(None, src, true)
+}
+
+/// [`diagnose`] for source read from `file`, resolving relative `import`s.
+pub fn diagnose_file(file: &str, src: &str) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
+    diagnosed(Some(file), src, true)
 }
 
 /// [`diagnose`]; the park flags only with `flags`.
-fn diagnosed(src: &str, flags: bool) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
-    let lowered = recant_syntax::parse(src).and_then(|p| lower_mapped(&p));
+fn diagnosed(
+    file: Option<&str>,
+    src: &str,
+    flags: bool,
+) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
+    let parsed = match file {
+        Some(f) => recant_syntax::parse_file(Path::new(f), src),
+        None => recant_syntax::parse(src),
+    };
+    let lowered = parsed.and_then(|p| lower_mapped(&p));
     let (m, map) = match lowered {
         Ok(x) => x,
         Err(ds) => return Ok(Err(ds)),
@@ -60,13 +74,13 @@ fn diagnosed(src: &str, flags: bool) -> Result<Result<Module, Vec<Diagnostic>>, 
 /// The checked program of `src`, lowered to R-MIR; with `opt`, optimized
 /// (`crate::certify::optimized`).
 pub fn module(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
-    finish(file, src, opt, diagnosed(src, true)?)
+    finish(file, src, opt, diagnosed(Some(file), src, true)?)
 }
 
 /// [`module`] without the park-flag check: `recant mir`, a view of the
 /// lowering, prints a program the check refuses too.
 pub fn lowered(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
-    finish(file, src, opt, diagnosed(src, false)?)
+    finish(file, src, opt, diagnosed(Some(file), src, false)?)
 }
 
 /// The module of a diagnosed program (optimized with `opt`), or its

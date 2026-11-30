@@ -3,29 +3,28 @@
 //! through their span-free view (`Program::unspanned`): the printed program
 //! has another layout, so other spans.
 
-use recant_syntax::{parse, parse_checked, print::print};
+use recant_syntax::{parse, parse_file, parse_file_checked, print::print};
 use std::path::PathBuf;
 
-fn examples() -> Vec<(String, String)> {
+fn examples() -> Vec<(String, PathBuf, String)> {
     // spec/lang/examples, its memory/ (#315) and its scoped/ (the derived
     // forms local, for and ~)
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples");
-    let mut out: Vec<(String, String)> = [dir.clone(), dir.join("memory"), dir.join("scoped")]
-        .iter()
-        .flat_map(|d| std::fs::read_dir(d).expect("spec/lang/examples exists"))
-        .map(|e| e.expect("directory entry").path())
-        .filter(|p| p.extension().is_some_and(|x| x == "rc"))
-        .map(|p| {
-            let name = p
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            (
-                name,
-                std::fs::read_to_string(&p).expect("example is readable"),
-            )
-        })
-        .collect();
+    let mut out: Vec<(String, PathBuf, String)> =
+        [dir.clone(), dir.join("memory"), dir.join("scoped")]
+            .iter()
+            .flat_map(|d| std::fs::read_dir(d).expect("spec/lang/examples exists"))
+            .map(|e| e.expect("directory entry").path())
+            .filter(|p| p.extension().is_some_and(|x| x == "rc"))
+            .map(|p| {
+                let name = p
+                    .file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let src = std::fs::read_to_string(&p).expect("example is readable");
+                (name, p, src)
+            })
+            .collect();
     out.sort();
     out
 }
@@ -34,8 +33,8 @@ fn examples() -> Vec<(String, String)> {
 fn every_example_parses_and_checks() {
     let all = examples();
     assert!(all.len() >= 8, "the examples are there: {}", all.len());
-    for (name, src) in &all {
-        if let Err(ds) = parse_checked(src) {
+    for (name, path, src) in &all {
+        if let Err(ds) = parse_file_checked(path, src) {
             let msgs: Vec<String> = ds.iter().map(ToString::to_string).collect();
             panic!("{name}: {}", msgs.join("; "));
         }
@@ -44,8 +43,8 @@ fn every_example_parses_and_checks() {
 
 #[test]
 fn every_example_round_trips() {
-    for (name, src) in examples() {
-        let tree = parse(&src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    for (name, path, src) in examples() {
+        let tree = parse_file(&path, &src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
         let text = print(&tree);
         let again = parse(&text).unwrap_or_else(|d| panic!("{name} printed:\n{text}\n{d:?}"));
         assert_eq!(
@@ -60,7 +59,7 @@ fn every_example_round_trips() {
 /// Each statement form and each operator occurs in some example.
 #[test]
 fn every_construct_has_an_example() {
-    let all: String = examples().into_iter().map(|(_, s)| s).collect();
+    let all: String = examples().into_iter().map(|(_, _, s)| s).collect();
     let code: String = all
         .lines()
         .map(|l| l.split("//").next().unwrap_or_default())

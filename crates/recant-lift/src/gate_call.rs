@@ -180,12 +180,14 @@ pub(crate) fn check(
     calls: bool,
 ) -> Result<(), (usize, String)> {
     for (k, (p, toks)) in gated.iter().enumerate() {
-        if *p != "call" {
+        // a pure scalar call (`crate::gate_scall`, #1026) is checked
+        // alike, and stays after the inliner
+        if *p != "call" && *p != "scall" {
             continue;
         }
         let at = first + k;
         let f = callee(toks).unwrap_or_default();
-        if !calls {
+        if !calls && *p == "call" {
             return Err((at, format!("{LEFT}: `@{f}`")));
         }
         let head = format!("@{f}(");

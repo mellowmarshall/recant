@@ -99,6 +99,25 @@ impl Script {
         if matches!(sort, Sort::Mem | Sort::Flags) && self.text.starts_with(EXACT_LOGIC) {
             self.text.replace_range(..EXACT_LOGIC.len(), ARRAY_LOGIC);
         }
+        let uf = UF_LOGICS[0].1;
+        if matches!(sort, Sort::Mem | Sort::Flags) && self.text.starts_with(uf) {
+            self.text.replace_range(..uf.len(), UF_LOGICS[1].1);
+        }
+    }
+
+    /// Declare an uninterpreted function, `decl` its whole
+    /// `(declare-fun ...)` command, once (a second declaration is
+    /// dropped): the logic line gains uninterpreted functions.
+    pub fn declare_fun(&mut self, decl: &str) {
+        if self.text.lines().any(|l| l == decl) {
+            return;
+        }
+        for (from, to) in UF_LOGICS {
+            if self.text.starts_with(from) {
+                self.text.replace_range(..from.len(), to);
+            }
+        }
+        let _ = writeln!(self.text, "{decl}");
     }
 
     /// Assert `term`.
@@ -146,6 +165,13 @@ const EXACT_LOGIC: &str = "(set-logic QF_BV)";
 
 /// The logic line of an exact query with a data memory.
 const ARRAY_LOGIC: &str = "(set-logic QF_ABV)";
+
+/// The logic lines of a query with uninterpreted functions
+/// ([`Script::declare_fun`]), without and with a data memory.
+const UF_LOGICS: [(&str, &str); 2] = [
+    (EXACT_LOGIC, "(set-logic QF_UFBV)"),
+    (ARRAY_LOGIC, "(set-logic QF_AUFBV)"),
+];
 
 /// The widths of the product functions every script defines.
 pub const MUL_WIDTHS: [u32; 6] = [1, 2, 8, 16, 32, 64];

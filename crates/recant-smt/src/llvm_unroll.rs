@@ -268,6 +268,7 @@ fn args(k: &Kind) -> Vec<&Arg> {
         Kind::Load { idx, .. } => vec![idx],
         Kind::Store { idx, val, .. } => vec![idx, val],
         Kind::Intrinsic(_, xs) => xs.iter().map(|(a, _)| a).collect(),
+        Kind::Call(_, xs) => xs.iter().map(|(_, a)| a).collect(),
     }
 }
 
@@ -304,6 +305,7 @@ fn renamed(k: &Kind, r: &dyn Fn(&Arg) -> Arg) -> Kind {
         Kind::Intrinsic(n, xs) => {
             Kind::Intrinsic(n.clone(), xs.iter().map(|(a, g)| (r(a), *g)).collect())
         }
+        Kind::Call(f, xs) => Kind::Call(f.clone(), xs.iter().map(|(w, a)| (*w, r(a))).collect()),
         Kind::Assume(a) => Kind::Assume(r(a)),
         Kind::NoPanic { c, on, callee } => Kind::NoPanic {
             c: r(c),

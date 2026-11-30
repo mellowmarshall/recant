@@ -193,6 +193,18 @@ pub(crate) fn parts(env: &HashMap<String, V>, i: &Ins) -> Result<(String, String
             let bits: Vec<&str> = vs.iter().map(|v| v.bits.as_str()).collect();
             (crate::llvm_ops::intrinsic(name, &bits, w)?, or(&p))
         }
+        // a pure scalar call (#1026): the callee's function, uninterpreted
+        // (`crate::llvm_scall::uf`), on its `noundef` arguments (a poison
+        // one is undefined behaviour: the result poison)
+        Kind::Call(f, args) => {
+            let vs = args
+                .iter()
+                .map(|(aw, a)| operand(env, a, *aw))
+                .collect::<Result<Vec<_>, _>>()?;
+            let bits: Vec<&str> = vs.iter().map(|v| v.bits.as_str()).collect();
+            let p: Vec<String> = vs.iter().map(|v| v.poison.clone()).collect();
+            (app(&crate::llvm_scall::uf(f), &bits), or(&p))
+        }
         Kind::Assume(_) => return Err("llvm.assume has no value".to_string()),
         Kind::NoPanic { .. } => return Err("a guarded panic has no value".to_string()),
         Kind::Store { .. } => return Err("a run-time store has no value".to_string()),

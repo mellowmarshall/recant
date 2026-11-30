@@ -166,14 +166,16 @@ pub(crate) fn check(
     calls: bool,
 ) -> Result<(), String> {
     for (n, (p, toks)) in (first..).zip(read) {
-        if *p != "call" {
+        // a pure scalar call (`crate::llvm_gate_scall`, #1026): the same
+        // rule, and it stays after the inliner
+        if !matches!(*p, "call" | "scall") {
             continue;
         }
         let f = toks
             .iter()
             .find(|t| t.0.starts_with('@'))
             .map_or("", |t| t.0.as_str());
-        if !calls {
+        if !calls && *p == "call" {
             return Err(format!("line {n}: {LEFT}: `{f}`"));
         }
         let head = format!("{f}(");

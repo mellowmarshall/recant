@@ -141,6 +141,7 @@ mod tests {
             memory: None,
             groups: Vec::new(),
             wide: Vec::new(),
+            callees: Vec::new(),
         }
     }
 

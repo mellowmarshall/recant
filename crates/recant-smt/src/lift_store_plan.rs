@@ -153,6 +153,7 @@ fn ins_args(k: &Kind) -> Vec<&Arg> {
         Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => vec![a],
         Kind::NoPanic { c, .. } => vec![c],
         Kind::Intrinsic(_, args) => args.iter().map(|(a, _)| a).collect(),
+        Kind::Call(_, args) => args.iter().map(|(_, a)| a).collect(),
         Kind::Load { idx, .. } => vec![idx],
         Kind::Store { idx, val, .. } => vec![idx, val],
     }

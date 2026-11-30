@@ -292,6 +292,7 @@ pub(super) fn operands(k: &mut llvm_ir::Kind) -> Vec<&mut Arg> {
         Kind::NoPanic { c, .. } | Kind::Load { idx: c, .. } => vec![c],
         Kind::Store { idx, val, .. } => vec![idx, val],
         Kind::Intrinsic(_, args) => args.iter_mut().map(|(a, _)| a).collect(),
+        Kind::Call(_, args) => args.iter_mut().map(|(_, a)| a).collect(),
     }
 }
 

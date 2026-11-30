@@ -22,6 +22,13 @@ impl Walk<'_> {
             }
             self.rules
                 .insert(inst.name.clone(), crate::rules::name(&inst.op));
+            if let Op::Call(callee, args) = &inst.op {
+                // a pure scalar call's site (`crate::scall`, #1026)
+                let n = out.len();
+                out.extend(self.call_site(&inst.name, (callee, args))?);
+                self.at.place_all(&mut out[n..], inst.line);
+                continue;
+            }
             if let Some(cc) = crate::rmw::ctpop_cmp(self.f, cur, i) {
                 for m in [cc.pop, &cc.cmp.name] {
                     self.rules.insert(m.to_string(), cc.rule);

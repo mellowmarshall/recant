@@ -95,6 +95,9 @@ pub enum Kind {
     Intrinsic(String, Vec<(Arg, Option<Range>)>),
     /// `call void @llvm.assume(i1 a)`.
     Assume(Arg),
+    /// A call of a pure scalar function the module defines (#1026,
+    /// [`crate::llvm_scall`]): its symbol, each argument with its width.
+    Call(String, Vec<(u32, Arg)>),
     /// Not LLVM: this reading of a branch to a panic block (a call of a
     /// `noreturn` function, `crate::llvm_panic`), at the end of the block
     /// that branches: the run panics when `c` is `on`. The block then
@@ -225,6 +228,9 @@ pub struct Func {
     /// The groups of a four-word `i128` reading ([`crate::llvm_wide128`]):
     /// each `i128` instruction and the 32-bit lines that stand for it.
     pub wide: Vec<crate::llvm_wide128::Group>,
+    /// Every function it calls, transitively, each once after its own
+    /// callees, read alone (`crate::llvm_scall`, #1026).
+    pub callees: Vec<Func>,
 }
 
 /// The symbol a `define` line defines.
@@ -393,6 +399,16 @@ pub fn read_with_gated(
     symbol_name: &str,
     slices: &[(&str, u32)],
 ) -> Result<Func, String> {
+    let f = read_alone(gated, symbol_name, slices)?;
+    crate::llvm_scall::with_callees(gated, f)
+}
+
+/// [`read_with_gated`] with no callee read (`crate::llvm_scall`).
+pub(crate) fn read_alone(
+    gated: &Gated<'_>,
+    symbol_name: &str,
+    slices: &[(&str, u32)],
+) -> Result<Func, String> {
     let checked = |f: Func| crate::llvm_slice::check_read(&f).map(|()| f);
     match read_at_gated(gated, symbol_name, slices, (!slices.is_empty(), false)).and_then(checked) {
         Err(e) if slices.is_empty() => {
@@ -511,6 +527,7 @@ pub(crate) fn read_at_gated(
                 memory,
                 groups: Vec::new(),
                 wide: b.wide,
+                callees: Vec::new(),
             };
             return Ok(func);
         }

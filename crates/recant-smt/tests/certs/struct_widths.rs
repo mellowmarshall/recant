@@ -87,6 +87,9 @@ fn uses(f: &mut Func) -> Vec<(&'static str, u32, &mut Arg)> {
                 }
                 Kind::Cast { from, a, .. } => out.push(("a cast's operand", *from, a)),
                 Kind::Freeze(a) => out.push(("a freeze's operand", w, a)),
+                Kind::Call(_, args) => {
+                    out.extend(args.iter_mut().map(|(aw, a)| ("a call's argument", *aw, a)))
+                }
                 Kind::Intrinsic(name, args) => {
                     let abs = name == "abs";
                     for (k, (a, _)) in args.iter_mut().enumerate() {

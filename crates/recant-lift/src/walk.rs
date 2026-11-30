@@ -113,6 +113,9 @@ pub enum RetVal {
 pub struct Walk<'f> {
     pub(crate) f: &'f Function,
     pub(crate) cfg: Cfg,
+    /// Each callee's copy, renamed into the store, by symbol
+    /// (`crate::scall`, #1026).
+    pub(crate) copies: HashMap<String, (UpdateOp, Expr)>,
     /// The ancillas in order of creation, with their roles.
     pub ancillas: Vec<(String, Role)>,
     /// The ancilla of each LLVM value (phi, instruction, store history, carrier).
@@ -218,6 +221,7 @@ impl<'f> Walk<'f> {
         Walk {
             f,
             cfg,
+            copies: HashMap::new(),
             ancillas: Vec::new(),
             var_of: HashMap::new(),
             aux_of: HashMap::new(),

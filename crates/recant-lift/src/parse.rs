@@ -131,6 +131,7 @@ pub(crate) fn read_gated(
         two64: mode.two64(),
         wide128: mode.wide128(),
         target,
+        sigs: crate::scall::signatures(ir, start),
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
@@ -403,6 +404,8 @@ pub(crate) struct Reader {
     pub(crate) wide128: bool,
     /// The module's target (`crate::target`, #511).
     pub(crate) target: crate::target::Target,
+    /// The signature of each function the module defines (`crate::scall`).
+    pub(crate) sigs: std::collections::HashMap<String, crate::scall::Sig>,
 }
 
 impl Reader {

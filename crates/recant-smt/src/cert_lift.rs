@@ -182,6 +182,15 @@ fn lift_words(
         claim(io.contract)
     ));
     let tables = crate::llvm_mem::declare(&mut s, f);
+    // each pure scalar call: its callee's function uninterpreted on both
+    // sides, each checked site run as its effect (`crate::rmir_scall`)
+    // (on the module encoded: the lift's own)
+    let calls = (io.lifted)
+        .filter(|l| c.module() == &l.module)
+        .and_then(|l| crate::rmir_scall::Sites::of(f, l));
+    if !f.callees.is_empty() && calls.is_none() {
+        return Err(refused("a call with no structurally checked site".into()));
+    }
     let llvm = llvm_walk::encode_poison(&mut s, f, "p").map_err(|e| match e {
         LlvmError::Loop(m) => LiftError::Loop(m),
         LlvmError::Unreachable(m) | LlvmError::Refused(m) => LiftError::Refused(m),
@@ -216,9 +225,15 @@ fn lift_words(
                         size: lit(32, u64::from(msize)),
                     },
                 };
-                crate::rmir_div::encode_machine(s, c, (Target::Main, dir), &start, div)
+                crate::rmir_div::encode_machine(
+                    s,
+                    c,
+                    (Target::Main, dir),
+                    &start,
+                    (div, calls.as_ref()),
+                )
             }
-            _ => crate::rmir_div::encode(s, c, (Target::Main, dir), words, div),
+            _ => crate::rmir_div::encode(s, c, (Target::Main, dir), words, (div, calls.as_ref())),
         }
         .map_err(encoded)
     };
@@ -231,7 +246,8 @@ fn lift_words(
     for (n, t) in llvm.pre.iter().chain(tables.iter().flatten()) {
         s.assert_named(n, t);
     }
-    let lemmas = crate::rmir_div::used(&mut s, div);
+    let mut lemmas = crate::rmir_div::used(&mut s, div);
+    lemmas.extend(calls.iter().flat_map(|c| c.lemmas.iter().cloned()));
     let premises = s.clone();
     // a run past a stated unrolling has no LLVM result here: it fails
     let mut goal = vec![run.ok.clone(), not(&llvm.beyond), not(&llvm.panic)];

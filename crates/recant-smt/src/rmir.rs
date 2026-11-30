@@ -159,7 +159,14 @@ pub fn encode(
     start: &[String],
 ) -> Result<Run, EncodeError> {
     let parks = vec![machine::live(); start.len()];
-    run(s, c, (target, dir), start, (Side::words(), parks), None)
+    run(
+        s,
+        c,
+        (target, dir),
+        start,
+        (Side::words(), parks),
+        (None, None),
+    )
 }
 
 /// Encode a run of `target` of `c` in direction `dir` from `start`, with
@@ -179,7 +186,7 @@ pub fn encode_machine(
         (target, dir),
         words,
         (side, start.parks.clone()),
-        None,
+        (None, None),
     )
 }
 
@@ -189,7 +196,10 @@ pub(crate) fn run(
     (target, dir): (Target, Dir),
     start: &[String],
     (side, parks): (Side, Vec<String>),
-    div: Option<&crate::rmir_div::Chains>,
+    (div, calls): (
+        Option<&crate::rmir_div::Chains>,
+        Option<&crate::rmir_scall::Sites>,
+    ),
 ) -> Result<Run, EncodeError> {
     let m = c.module();
     let (p, stack, code) = match target {
@@ -208,6 +218,7 @@ pub(crate) fn run(
         stack,
         known: Known::default(),
         div,
+        calls,
     };
     let at = Arrival {
         guard: "true".to_string(),
@@ -228,6 +239,8 @@ pub(crate) struct Enc<'a> {
     pub(crate) known: Known,
     /// The division chains run as their effect ([`crate::rmir_div`]).
     pub(crate) div: Option<&'a crate::rmir_div::Chains>,
+    /// The call sites run as their effect ([`crate::rmir_scall`]).
+    pub(crate) calls: Option<&'a crate::rmir_scall::Sites>,
 }
 
 /// What reaches a label: the guard, the words and flags passed, and the
@@ -412,7 +425,17 @@ impl<'p> Body<'p> {
             let (guard, mut env, mut side) = self.enter(e, &block.head, args)?;
             let mut slots = block.head.values().to_vec();
             let mut chains = crate::rmir_div::Block::new(e.div, &slots, &block.body);
+            let calls = crate::rmir_scall::Block::new(e.calls, &slots, &block.body);
             for (j, i) in block.body.iter().enumerate() {
+                if calls.starts(j) {
+                    let before = snap(&env, &side, &slots);
+                    let ev = calls.run(e, (&mut env, &mut side), (j, &block.body))?;
+                    self.stop(e, &guard, ev, (Some(&before), None));
+                }
+                if calls.taken(j) {
+                    advance(&mut slots, i);
+                    continue;
+                }
                 chains.before(e, (&self.p.name, &env, &slots), (j, i))?;
                 let before = snap(&env, &side, &slots);
                 self.instr(e, &guard, (&mut env, &mut side), (i, before))?;

@@ -482,8 +482,8 @@ fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Exp
 }
 
 /// The expression of `inst` on its operands `args` (in order), by its rule
-/// (`crate::rules`), or `None` for a division (`crate::divide`) or a
-/// load, which are no single expression.
+/// (`crate::rules`), or `None` for a division (`crate::divide`), a load,
+/// a store or a call (`crate::scall`), which are no single expression.
 pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
     match crate::rules::of(inst)?.form {
         crate::rules::Form::Expr(f) => Some(f(inst.width, inst.arg_width, args)),
@@ -496,9 +496,10 @@ pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
             args.get(2)?,
         )),
         crate::rules::Form::Ctlz => Some(ctlz(args.first()?)),
-        crate::rules::Form::Divide(_) | crate::rules::Form::Load | crate::rules::Form::Store => {
-            None
-        }
+        crate::rules::Form::Divide(_)
+        | crate::rules::Form::Load
+        | crate::rules::Form::Store
+        | crate::rules::Form::Call => None,
     }
 }
 

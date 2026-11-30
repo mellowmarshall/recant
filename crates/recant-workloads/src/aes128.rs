@@ -34,7 +34,9 @@ const fn ginv(a: u8) -> u8 {
     if a == 0 { 0 } else { result }
 }
 
-/// The AES S-box (FIPS-197 §5.1.1).
+/// The AES S-box (FIPS-197 §5.1.1). Never inlined (#1026): each caller
+/// calls one copy, which the lifter lifts once as a procedure.
+#[inline(never)]
 pub const fn sbox(a: u8) -> u8 {
     let b = ginv(a);
     b ^ b.rotate_left(1) ^ b.rotate_left(2) ^ b.rotate_left(3) ^ b.rotate_left(4) ^ 0x63

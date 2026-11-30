@@ -66,7 +66,7 @@ use recant_lift::ops;
 use recant_lift::{Contract, Lifted};
 use recant_syntax::ast::{Expr, Stmt, StmtKind};
 use recant_syntax::span::Span;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// What a check found.
 #[derive(Clone, Debug, Default)]
@@ -81,14 +81,22 @@ pub struct Found {
     /// Whether a chain has fewer steps than its width (#797,
     /// [`crate::lift_div::chosen`]).
     pub has_short_div: bool,
+    /// Each call site matched: its callee, its value's ancilla and what
+    /// it was checked against ([`crate::lift_call`], #1026).
+    pub(crate) calls: Vec<(String, String, crate::lift_call::Site)>,
 }
 
 /// Check the lifted `l` against `f` (the reading of the same function):
 /// the lemmas it rests on, or why it is refused.
 pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
+    check_in(f, l, &f.callees)
+}
+
+/// [`check`], each callee's reading in `table` (`crate::lift_call`).
+pub(crate) fn check_in(f: &Func, l: &Lifted, table: &[Func]) -> Result<Found, String> {
     // the loops the lifter states it unrolled, unrolled by the checker;
     // the bound by steps where stated (`crate::lift_steps`)
-    let mut found = check_unrolled(&crate::llvm_unroll::by(f, &l.unrolled)?, l)?;
+    let mut found = check_unrolled_in(&crate::llvm_unroll::by(f, &l.unrolled)?, l, table)?;
     crate::lift_steps::attach(f, &l.unrolled, &mut found.lemmas);
     // two-word `i64` and four-word `i128` group lemmas
     found.lemmas.extend(crate::lift_two64::lemmas(f)?);
@@ -98,6 +106,11 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
 
 /// [`check`] on `f` already unrolled as `l` states.
 pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
+    check_unrolled_in(f, l, &f.callees)
+}
+
+/// [`check_unrolled`], each callee's reading in `table`.
+fn check_unrolled_in(f: &Func, l: &Lifted, table: &[Func]) -> Result<Found, String> {
     // each use at its definition's width (`crate::lift_struct_widths`)
     crate::lift_struct_widths::check(f)?;
     let widths: Vec<u32> = f.params.iter().map(|p| p.width.min(32)).collect();
@@ -114,9 +127,9 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
         .map(|(i, b)| (b.label.as_str(), i))
         .collect();
     let ipdom = ipdoms(f, &index)?;
-    let [main] = l.program.procs.as_slice() else {
-        return Err("not one procedure".into());
-    };
+    // the callees, their procedures and variables (`crate::lift_call`)
+    let (sites, call_lemmas, own_n) = crate::lift_call::procs(f, l, table)?;
+    let main = l.program.procs.last().ok_or("no procedure")?;
     let n = l.inputs.len();
     let vars: Vec<&str> = l.program.vars.iter().map(|v| v.text.as_str()).collect();
     let k = match l.contract {
@@ -129,12 +142,17 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
         l,
         index,
         ipdom,
-        ancillas: vars.iter().skip(n + k).map(|v| v.to_string()).collect(),
+        ancillas: (vars.get(n + k..own_n).unwrap_or_default())
+            .iter()
+            .map(|v| v.to_string())
+            .collect(),
         scratch: HashSet::new(),
         value_vars: defined(f)
             .filter_map(|n| l.values.get(n).cloned())
             .collect(),
-        lemmas: BTreeMap::new(),
+        lemmas: (call_lemmas.into_iter())
+            .map(|c| (c.query.clone(), c))
+            .collect(),
         instances: 0,
         pure_nodes: 0,
         chains: Vec::new(),
@@ -148,6 +166,8 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
             .flat_map(|u| (0..u.times).map(|j| (label(&u.block, j), (u.block.clone(), j))))
             .collect(),
         seen: Vec::new(),
+        sites,
+        calls: Vec::new(),
     };
     let inputs = || f.params.iter().zip(&vars);
     let mut p = Path {
@@ -255,13 +275,14 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
         instances: st.instances,
         has_short_div: st.chains.iter().any(|c| c.bits < c.width),
         chains: st.chains,
+        calls: st.calls,
     })
 }
 
 /// `body` without positions: the spans the lifter puts on its statements
 /// and their conditions (recant-lift's `position`) are metadata that no
 /// lowering reads, so the check compares statements without them.
-fn bare(body: &[Stmt]) -> Vec<Stmt> {
+pub(crate) fn bare(body: &[Stmt]) -> Vec<Stmt> {
     let e = |x: &Expr| Expr {
         span: Span::default(),
         ..x.clone()

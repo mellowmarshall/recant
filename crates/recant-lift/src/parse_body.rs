@@ -7,7 +7,8 @@
 //! text numbered from the body's first line; (4) the gate again on the
 //! inlined text, in the module with the function's lines replaced by it,
 //! with no call taken, each `i128` line then as its four words in the
-//! four-word reading (`crate::wide128`, #964); (5) loops with a constant trip count folded
+//! four-word reading (`crate::wide128`, #964); (5) a function of fixed
+//! arrays walked on its constants (`crate::fixed`, #1031), else loops with a constant trip count folded
 //! (`crate::trip_fold`, #540, #722), then the local arrays and copies
 //! rewritten (`crate::local`, #503) on the folded lines, then in the
 //! four-word reading the `i128` arithmetic as its words
@@ -50,6 +51,10 @@ pub(crate) fn prepare(
     let mut numbered: Vec<(usize, String)> = (start + 2..).zip(lines).collect();
     if r.wide128 {
         numbered = crate::wide128::lanes(&numbered, target).map_err(refuse)?;
+    }
+    // fixed arrays walked on their constants (`crate::fixed`, #1031)
+    if let Some(walked) = crate::fixed::rewrite(head, &numbered, target).map_err(refuse)? {
+        numbered = walked;
     }
     let folding = crate::trip_fold::of(&numbered, head, target);
     let (folded, fold_refusal) = match folding {

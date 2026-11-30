@@ -1,0 +1,314 @@
+//! Fixed arrays walked on their constants (#1031): `aes128::expand_key`'s
+//! pointer iterators over its local `[176 x i8]` arrays (an `Option`
+//! niche compared with `null`, `select ptr null`, `llvm.memset` of 176
+//! bytes, a copy into its return slot, a guarded `slice_index_fail`) and
+//! `aes128::round`'s `&mut [u8; 16]` stored in a block that branches on
+//! `last`. The pass rewrites such a function's lines, before the fold and
+//! the local arrays' pass (`crate::parse_body`), into lines of the forms
+//! the reader already takes: the caller's words loaded once, integer code,
+//! `phi`s at the joins of branches on data, and every stored word stored
+//! once at the return. recant-smt rewrites apart (`llvm_fixed`); a test
+//! holds the two texts byte for byte equal.
+//!
+//! **Which functions.** One whose body has the word `null` (or `null,`)
+//! in an instruction, or, with no branch to a block at or before its own
+//! (text order: so no loop), a `store` in a block that ends in `br` into
+//! a pointer parameter itself or a `getelementptr` of one by a literal
+//! index (recursively). No function either reader took before has either
+//! (the gate refused `null`; the reading a store at a constant offset in a
+//! block that branches; a store at a run-time index, #387, is not one). A
+//! function whose lines do not parse into labelled blocks is not taken.
+//!
+//! **The walk.** From the entry block, block by block, with every value
+//! known: a constant, a pointer into an array (a parameter `ptr ...
+//! dereferenceable(N)` of `N` bytes, or `alloca [N x i8]`) at a byte
+//! offset, `null`, or a value of the text written. An instruction whose
+//! operands are all constants or pointers is evaluated (`crate::fixed_val`:
+//! a flag the constants violate refused by name); any other is written,
+//! its operands replaced by their texts, its value named `u<k>.<v>` on the
+//! `k`-th line the walk writes for `%v`, from 0 (`<v>` itself on the
+//! first, `crate::trip_fold::copy_name`). `getelementptr [inbounds] [nuw] i8|[S
+//! x i8], ptr P, IX K` moves a pointer by `K * S` bytes (a run-time `K`
+//! refused; `inbounds` inside `[0, N]`, `nuw` with `K >= 0`, else refused).
+//! `icmp eq|ne ptr P, null` is `P` being `null` (a pointer outside `[0, N]`
+//! refused); `select` on a constant picks; a `phi` takes the edge's value.
+//! A branch on a constant follows it; the walk ends at the one `ret`.
+//! `unreachable` and any call but the intrinsics below and a pure scalar
+//! call (`crate::scall`, written) are refused when the walk reaches them:
+//! a guarded panic is never reached. At most 4,096 blocks run and 16,384
+//! lines are written, else refused.
+//!
+//! **Memory** (`crate::fixed_mem`). `load iW` and `store iW` of `W / 8`
+//! bytes inside the array; `llvm.memset` (`i8 B`, constant length),
+//! `llvm.memcpy` between two arrays, `llvm.lifetime.start|end` of a local
+//! array (its bytes unset). A load of bytes the caller passed and the walk
+//! has not seen is written (`%v = load iW, ptr A, align 1`, `A` the
+//! parameter or a new `%fx.<k> = getelementptr inbounds nuw i8, ptr %p, IX
+//! off`); any other load is the bytes' value. At the `ret`, before it, the
+//! final stores (`fixed_mem::finals`).
+//!
+//! **Branches on data.** `br i1 %c` on a value of the text writes the
+//! branch; each arm is walked to the branch block's immediate
+//! post-dominator `J` (an arm that leaves for an outer arm's join or
+//! returns is refused), which ends with `br label %J'`; `J'` (a block
+//! label is `u<k>.<label>` on its `k`-th block written, from 0) starts with
+//! a `phi` per `phi` of `J` whose arms differ, then a `phi i8` per byte
+//! whose arms differ (`fixed_mem::merge`). New names are `fx.<k>`, `k` from
+//! 0 in the order made; a function that has a name `fx.*` or `u<digits>.*`
+//! (a value, a parameter or a label), or a quoted name, is refused.
+
+use crate::fixed_mem::{Array, Out};
+use crate::fixed_val::{Val, width};
+use crate::parse::{group, parts};
+use crate::target::Target;
+
+/// A block of the function: its label and its instructions (line, text).
+pub(crate) type Blk = (String, Vec<(usize, String)>);
+
+/// The parameters: the arrays and the integers' values by name.
+type Params = (Vec<Array>, Vec<(String, Val)>);
+
+/// Numbered lines.
+type Lines = Vec<(usize, String)>;
+
+/// The most blocks the walk runs.
+pub(crate) const MAX_VISITS: usize = 4_096;
+
+/// Does the pass take the function of `head` and body `blocks` (module
+/// doc)?
+fn taken(head: &str, blocks: &[Blk]) -> bool {
+    let lines = || blocks.iter().flat_map(|b| &b.1).map(|(_, t)| t.as_str());
+    if lines().any(|t| t.split_whitespace().any(|w| w == "null" || w == "null,")) {
+        return true;
+    }
+    let at = |l: &str| blocks.iter().position(|b| b.0 == l);
+    let back = blocks.iter().enumerate().any(|(i, b)| {
+        b.1.last()
+            .is_some_and(|(_, t)| targets(t).iter().any(|l| at(l).is_none_or(|j| j <= i)))
+    });
+    // a pointer at a constant offset of a pointer parameter: the
+    // parameter, or `getelementptr` of one by a literal index
+    let mut fixed: Vec<String> = params(head)
+        .map(|(arrays, _)| arrays.into_iter().map(|a| a.name).collect())
+        .unwrap_or_default();
+    for t in lines() {
+        let Some((d, rhs)) = t.split_once(" = ") else {
+            continue;
+        };
+        let ws: Vec<&str> = rhs.split_whitespace().collect();
+        let (Some(base), Some(ix)) = (ws.iter().position(|w| *w == "ptr"), ws.last()) else {
+            continue;
+        };
+        let base = ws.get(base + 1).map_or("", |b| b.trim_end_matches(','));
+        let literal = ix.parse::<i64>().is_ok();
+        if ws[0] == "getelementptr" && literal && fixed.iter().any(|f| base == format!("%{f}")) {
+            fixed.push(d.trim_start_matches('%').to_string());
+        }
+    }
+    let constant_store = |t: &str| {
+        let ws: Vec<&str> = t.split_whitespace().collect();
+        ws.first() == Some(&"store")
+            && ws.get(4).is_some_and(|p| {
+                fixed
+                    .iter()
+                    .any(|f| p.trim_end_matches(',') == format!("%{f}"))
+            })
+    };
+    !back
+        && blocks.iter().any(|b| {
+            b.1.last().is_some_and(|(_, t)| t.starts_with("br "))
+                && b.1.iter().any(|(_, t)| constant_store(t))
+        })
+}
+
+/// The labels terminator `t` branches to.
+pub(crate) fn targets(t: &str) -> Vec<String> {
+    let ws: Vec<&str> = t.split_whitespace().collect();
+    ws.windows(2)
+        .filter(|p| p[0] == "label")
+        .map(|p| {
+            p[1].trim_end_matches(',')
+                .trim_start_matches('%')
+                .to_string()
+        })
+        .collect()
+}
+
+/// The blocks of `lines` (after the `define` line, to its `}`); `None`
+/// when a line's tail is not attachments or an instruction comes before
+/// the entry block's label (the walk does not take such a function).
+fn blocks(lines: &[(usize, String)]) -> Option<Vec<Blk>> {
+    let mut out: Vec<Blk> = Vec::new();
+    for (n, raw) in lines {
+        let t = crate::line::text(raw).ok()?;
+        if t.trim().is_empty() {
+            continue;
+        }
+        if t == "}" {
+            break;
+        }
+        match t.strip_suffix(':') {
+            Some(l) if !t.starts_with(' ') => out.push((l.to_string(), Vec::new())),
+            _ => out.last_mut()?.1.push((*n, t.trim().to_string())),
+        }
+    }
+    Some(out)
+}
+
+/// A name the walk makes (`fx.*`, `u<digits>.*`) that `name` already is.
+fn reserved(name: &str) -> bool {
+    let copy = name
+        .strip_prefix('u')
+        .and_then(|r| r.split_once('.'))
+        .is_some_and(|(d, _)| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()));
+    name.starts_with("fx.") || copy
+}
+
+/// The parameters of `head`: the arrays (`ptr ... dereferenceable(N)`)
+/// and the integers (`iW ... %x`) as values.
+fn params(head: &str) -> Result<Params, String> {
+    let at = head.find('@').ok_or("no symbol")?;
+    let open = at + head[at..].find('(').ok_or("no parameters")?;
+    let (ps, _) = group(head, open).ok_or("no parameters")?;
+    let (mut arrays, mut ints) = (Vec::new(), Vec::new());
+    for p in parts(ps).into_iter().filter(|p| !p.is_empty()) {
+        let ws: Vec<&str> = p.split_whitespace().collect();
+        let name = ws
+            .last()
+            .and_then(|n| n.strip_prefix('%'))
+            .ok_or("a parameter with no name")?;
+        let deref = ws.iter().find_map(|w| {
+            w.strip_prefix("dereferenceable(")?
+                .strip_suffix(')')?
+                .parse::<u32>()
+                .ok()
+        });
+        match (ws[0], deref) {
+            ("ptr", Some(bytes)) => arrays.push(Array {
+                name: name.to_string(),
+                bytes,
+                local: false,
+                readonly: ws.contains(&"readonly"),
+                writeonly: ws.contains(&"writeonly"),
+                widths: Default::default(),
+            }),
+            ("ptr", None) => {
+                return Err(format!(
+                    "a pointer parameter `%{name}` with no `dereferenceable` size"
+                ));
+            }
+            (t, _) => {
+                let w = width(t).ok_or_else(|| format!("a parameter of type `{t}`"))?;
+                ints.push((name.to_string(), Val::Data(format!("%{name}"), w)));
+            }
+        }
+    }
+    Ok((arrays, ints))
+}
+
+/// Each block's immediate post-dominator (`None`: none but the exit).
+fn post_dominators(bs: &[Blk]) -> Vec<Option<usize>> {
+    let n = bs.len();
+    let at = |l: &str| bs.iter().position(|b| b.0 == l);
+    let succ: Vec<Vec<usize>> = bs
+        .iter()
+        .map(|b| {
+            b.1.last().map_or(Vec::new(), |(_, t)| {
+                targets(t).iter().filter_map(|l| at(l)).collect()
+            })
+        })
+        .collect();
+    let exit: Vec<bool> = bs
+        .iter()
+        .map(|b| b.1.last().is_some_and(|(_, t)| t.starts_with("ret")))
+        .collect();
+    let mut pd: Vec<Vec<bool>> = (0..n)
+        .map(|b| (0..n).map(|d| !exit[b] || d == b).collect())
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for b in (0..n).filter(|&b| !exit[b] && !succ[b].is_empty()) {
+            let mut next: Vec<bool> = (0..n).map(|d| succ[b].iter().all(|&s| pd[s][d])).collect();
+            next[b] = true;
+            if next != pd[b] {
+                pd[b] = next;
+                changed = true;
+            }
+        }
+    }
+    let size = |d: usize| pd[d].iter().filter(|x| **x).count();
+    (0..n)
+        .map(|b| {
+            (0..n)
+                .filter(|&d| d != b && pd[b][d] && size(d) < n)
+                .max_by_key(|&d| size(d))
+        })
+        .collect()
+}
+
+/// The function's lines after its `define` line `head`, rewritten by the
+/// walk when it takes the function (module doc), numbered from the first
+/// line's number; `Ok(None)` when it does not take it.
+pub(crate) fn rewrite(
+    head: &str,
+    lines: &[(usize, String)],
+    target: Target,
+) -> Result<Option<Lines>, (usize, String)> {
+    let first = lines.first().map_or(0, |l| l.0);
+    let Some(bs) = blocks(lines).filter(|bs| !bs.is_empty() && taken(head, bs)) else {
+        return Ok(None);
+    };
+    if let Some((n, _)) = bs.iter().flat_map(|b| &b.1).find(|(_, t)| t.contains('"')) {
+        return Err((
+            *n,
+            "a quoted name or string in a function the walk takes".into(),
+        ));
+    }
+    let made = |x: &str| format!("a name `%{x}` the walk would make");
+    for (n, t) in bs.iter().flat_map(|b| &b.1) {
+        if let Some(x) = crate::trip_fold::locals(t)
+            .into_iter()
+            .find(|x| reserved(&x.2))
+        {
+            return Err((*n, made(&x.2)));
+        }
+    }
+    let heads = crate::trip_fold::locals(head).into_iter().map(|x| x.2);
+    if let Some(x) = bs
+        .iter()
+        .map(|b| b.0.clone())
+        .chain(heads)
+        .find(|x| reserved(x))
+    {
+        return Err((first, made(&x)));
+    }
+    let (arrays, ints) = params(head).map_err(|e| (first, e))?;
+    let out = Out::new(target.index());
+    let mut w = crate::fixed_walk::Walk::new(&bs, post_dominators(&bs), arrays, out);
+    w.run(ints)?;
+    let mut text = Vec::new();
+    for (label, ls) in &w.out.blocks {
+        text.push(format!("{label}:"));
+        text.extend(ls.iter().map(|(_, l)| l.clone()));
+    }
+    text.push("}".to_string());
+    Ok(Some((first..).zip(text).collect()))
+}
+
+/// The text of function `@symbol` of module `ir` after the inliner and the
+/// walk, one line each, the `define` line first (`None`: the walk does not
+/// take it); `Err` at the line refused. recant-smt's walk writes the same
+/// text (the parity test).
+pub fn walked(ir: &str, symbol: &str) -> Result<Option<Vec<String>>, (usize, String)> {
+    let target = crate::gate_text::gate(ir)?.target();
+    let lines = crate::inline::inlined(ir, symbol)?;
+    let at = ir.lines().position(|l| l == lines[0]).unwrap_or(0);
+    let numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
+    let walked = rewrite(&lines[0], &numbered, target)?;
+    Ok(walked.map(|w| {
+        std::iter::once(lines[0].clone())
+            .chain(w.into_iter().map(|(_, l)| l))
+            .collect()
+    }))
+}

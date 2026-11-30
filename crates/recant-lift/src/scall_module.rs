@@ -8,8 +8,9 @@
 //! alone. A call of the function itself, or of a function on the chain of
 //! calls being lifted, is refused by name (`a recursive call of `@f``).
 //! A callee must lift alone under the copy contract, touch no array, have
-//! no guarded panic and no slice capacity, and return one word; the
-//! caller touches no array (its wrap, `crate::wrap`, takes `main` alone).
+//! no guarded panic and no slice capacity, and return one word. The
+//! caller may touch arrays (#1031): its wrap (`crate::wrap`) keeps the
+//! procedures, which touch none, before `main`.
 //!
 //! **The store.** The caller's own variables first (inputs, outputs,
 //! ancillas), then each callee's own inputs and ancillas in the list's
@@ -97,14 +98,6 @@ pub(crate) fn callees(
             proc: proc_name(&sym),
             symbol: sym,
             lifted: l,
-        });
-    }
-    if let (Some((sym, line)), Some(_)) = (called(f).first(), &f.memory) {
-        // the wrap (`crate::wrap`) takes `main` alone
-        return Err(Error::Unsupported {
-            func: f.name.clone(),
-            line: *line,
-            construct: format!("a call of `@{sym}` in a function that touches an array"),
         });
     }
     Ok(out)

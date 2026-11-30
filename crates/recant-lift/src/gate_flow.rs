@@ -42,7 +42,8 @@ pub(crate) fn phi(c: &mut Cur) -> bool {
         first = false;
         let value = |c: &mut Cur| match w {
             Some(w) => c.val(w) || c.w("poison"),
-            None => c.local(),
+            // a pointer or `null` (#1031, `crate::fixed`)
+            None => c.local() || c.w("null"),
         };
         if !(c.p('[') && value(c) && c.p(',') && c.local() && c.p(']')) {
             return false;

@@ -251,11 +251,12 @@ fn check_slice_near_misses() {
     let phi_null = format!(
         "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndefine i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  br label %m\nm:\n  %p = phi ptr [ %s.0, %start ], [ null, %start ]\n  %e = icmp eq i64 %s.1, 0\n  %r = zext i1 %e to i32\n  ret i32 %r\n}}\n"
     );
-    // `null` is no value token of a production (#509): the gate refuses it
+    // `null` is a value of `phi ptr` since #1031; the second edge from
+    // `%start` is no edge of `%m`
     refused(
         &phi_null,
         &[("s.0", 4)],
-        &["a line of no allowed shape: `%p = phi ptr [ %s.0, %start ], [ null, %start ]`"],
+        &["a block's phi entries are not its edges: `%p`"],
     );
 
     for (bad_line, sub) in [
@@ -267,11 +268,11 @@ fn check_slice_near_misses() {
             "  %c = icmp samesign eq ptr %s.0, %end\n  %r = zext i1 %c to i32",
             "flagged",
         ),
-        // `null` is no value token of a production (#509): the gate
-        // refuses the line before the slice pointers' reading sees it
+        // `icmp eq ptr .., null` passes the gate since #1031; the walk of
+        // fixed arrays it starts refuses a slice's pointer by name
         (
             "  %c = icmp eq ptr %s.0, null\n  %r = zext i1 %c to i32",
-            "a line of no allowed shape: `%c = icmp eq ptr %s.0, null`",
+            "a pointer parameter `%s.0` with no `dereferenceable` size",
         ),
         (
             "  %v = load i8, ptr %s.0, align 1\n  store i8 %v, ptr %end, align 1\n  %r = add i32 0, 0",

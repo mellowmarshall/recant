@@ -18,7 +18,11 @@
 //! site mutant has no checked site and is refused by name, and the loop
 //! caller is refused as every lifter-unrolled function is (its reading
 //! keeps its loop). On live Z3 every caller's and callee's `lift-struct`
-//! and every loop-free caller's whole-run `lift` proves.
+//! and every loop-free caller's whole-run `lift` proves, from a cold cache
+//! a guard removes when the test ends, failed or not. #1026's review
+//! probes are among the callers: a call on one arm of a branch
+//! (`cond_call`), one value for both parameters (`alias_mul`) and a call
+//! of a call's result (`sbox_twice`).
 
 #[path = "../../../recant-lift/tests/support/aes_call_ir.rs"]
 pub(crate) mod aes_call_ir;
@@ -35,11 +39,14 @@ use recant_syntax::ast::{ExprKind, Stmt, StmtKind};
 
 /// The callers, each with its callees' functions in the module's
 /// `calls`/`aes128` (in the lift's order).
-const CALLERS: [(&str, &[&str]); 4] = [
+const CALLERS: [(&str, &[&str]); 7] = [
     ("sub_word", &["sbox"]),
     ("rcon_chain", &["sbox"]),
     ("mix_row", &["mul"]),
     ("sub_mix", &["sbox", "mul", "sub_double"]),
+    ("cond_call", &["sbox"]),
+    ("alias_mul", &["mul"]),
+    ("sbox_twice", &["sbox"]),
 ];
 
 fn ir() -> &'static str {
@@ -125,7 +132,7 @@ fn certificates(ir: &str) -> Vec<Certificate> {
 #[test]
 fn lift_struct_certificates_are_built_the_same_twice() {
     let certs = certificates(ir());
-    assert_eq!(certs.len(), 7, "four callers, three callees");
+    assert_eq!(certs.len(), 10, "seven callers, three callees");
     for c in &certs {
         assert!(!c.lemmas.is_empty(), "{}: rule lemmas", c.name);
     }
@@ -226,8 +233,17 @@ fn lifted_mutants_at_call_sites_are_refused_by_lift_struct_by_name() {
     refused(&f, &body, "a procedure's literal", "compute half");
 }
 
-/// The loop-free callers, whose whole-run `lift` is built.
-const LOOP_FREE: [&str; 3] = ["sub_word", "mix_row", "sub_mix"];
+/// The loop-free callers, whose whole-run `lift` is built: a call on one
+/// arm of a branch, one value for both of a callee's parameters and a
+/// call's result the next call's argument among them (#1026's review).
+const LOOP_FREE: [&str; 6] = [
+    "sub_word",
+    "mix_row",
+    "sub_mix",
+    "cond_call",
+    "alias_mul",
+    "sbox_twice",
+];
 
 /// The whole-run `lift` certificate of `func`.
 fn whole(ir: &str, func: &str) -> Result<Certificate, String> {
@@ -274,13 +290,25 @@ fn whole_run_lift_runs_each_checked_site_as_its_effect() {
     );
 }
 
+/// A cold certificate cache, removed when the test ends (passed or not).
+struct Cold(std::path::PathBuf);
+
+impl Drop for Cold {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn call_certificates_prove_with_z3() {
     let ir = ir();
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("aes-call-cache-{}", std::process::id()));
-    let cache = Cache::at(&dir, &solver::pin());
+    let cold = Cold(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("aes-call-cache-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&cold.0);
+    let cache = Cache::at(&cold.0, &solver::pin());
     let z3 = z3();
     for c in certificates(ir) {
         let v = cert::prove_in(&z3, &cache, &c, solver::ATTEMPT_RLIMIT).expect("the solver runs");
@@ -318,5 +346,4 @@ fn call_certificates_prove_with_z3() {
             v.outcome
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

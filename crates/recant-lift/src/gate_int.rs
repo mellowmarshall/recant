@@ -55,24 +55,31 @@ pub(crate) fn binary(c: &mut Cur) -> bool {
         })
 }
 
-/// `%v = icmp [samesign] PRED iK a, b`, or `ptr %a, %b`.
+/// `%v = icmp [samesign] PRED iK a, b`, or `ptr %a, %b`, or `eq`/`ne`
+/// `ptr %a, null` (#1031: an `Option` niche, `crate::fixed`).
 pub(crate) fn icmp(c: &mut Cur) -> bool {
-    c.def()
-        && c.w("icmp")
-        && c.opt("samesign")
-        && PREDICATES.iter().any(|p| c.w(p))
-        && (c.attempt(|c| c.w("ptr") && c.local() && c.p(',') && c.local())
-            || c.ty_int().is_some_and(|w| c.val(w) && c.p(',') && c.val(w)))
+    if !(c.def() && c.w("icmp") && c.opt("samesign")) {
+        return false;
+    }
+    let Some(p) = PREDICATES.iter().position(|p| c.w(p)) else {
+        return false;
+    };
+    let null = p < 2 && c.attempt(|c| c.w("ptr") && c.local() && c.p(',') && c.w("null"));
+    null || c.attempt(|c| c.w("ptr") && c.local() && c.p(',') && c.local())
+        || c.ty_int().is_some_and(|w| c.val(w) && c.p(',') && c.val(w))
 }
 
-/// `%v = select i1 %c, iK a, iK b`.
+/// `%v = select i1 %c, iK a, iK b`, or `ptr a, ptr b` with each a local
+/// or `null` (#1031, `crate::fixed`).
 pub(crate) fn select(c: &mut Cur) -> bool {
+    let ptr = |c: &mut Cur| c.w("ptr") && (c.local() || c.w("null"));
     c.def()
         && c.w("select i1")
         && c.local()
         && c.p(',')
-        && c.ty_int()
-            .is_some_and(|w| c.val(w) && c.p(',') && c.ty_int() == Some(w) && c.val(w))
+        && (c.attempt(|c| ptr(c) && c.p(',') && ptr(c))
+            || c.ty_int()
+                .is_some_and(|w| c.val(w) && c.p(',') && c.ty_int() == Some(w) && c.val(w)))
 }
 
 /// `%v = CAST FLAGS iJ %a to iK`, `K` wider than `J` (`zext`, `sext`) or

@@ -275,3 +275,51 @@ fn aes128_callers_call_sbox_instead_of_inlining_it() {
         assert_eq!(aes128::SBOX[usize::from(b)], aes128::sbox(b));
     }
 }
+
+#[test]
+fn a_call_on_one_arm_an_aliased_pair_and_a_call_of_a_call_run_alike() {
+    let ir = ir();
+    let (sbox, mul) = (
+        recant_lift::scall::proc_name(&aes::sbox(ir)),
+        recant_lift::scall::proc_name(&aes::call_sym(ir, "mul")),
+    );
+    // `sbox(a)` on one arm of a branch on `c`
+    let l = lift(ir, &aes::call_sym(ir, "cond_call"));
+    assert_eq!(shape(&l), (vec![sbox.clone()], 2, 2));
+    // edge bytes: S-box fixed points' neighbours, the reduction bytes, the
+    // ends, then a splitmix byte
+    let edge: Vec<u32> = [
+        0x00, 0x01, 0x02, 0x1b, 0x36, 0x52, 0x63, 0x7f, 0x80, 0x8d, 0xfe, 0xff,
+    ]
+    .into_iter()
+    .chain(
+        crate::support::words(4, 0x1031)
+            .into_iter()
+            .map(|w| w & 0xff),
+    )
+    .collect();
+    let cases: Vec<Vec<u32>> = edge
+        .iter()
+        .flat_map(|&a| [vec![a, 0], vec![a, 1]])
+        .collect();
+    let steps = sweep(&l, (&cases, 3), |a| {
+        u32::from(native::cond_call(a[0] as u8, a[1] == 1))
+    });
+    print("calls::cond_call", &l, steps);
+    // one value for both of `mul`'s parameters
+    let l = lift(ir, &aes::call_sym(ir, "alias_mul"));
+    assert_eq!(shape(&l), (vec![mul], 2, 2));
+    let cases: Vec<Vec<u32>> = edge.iter().map(|&a| vec![a]).collect();
+    let steps = sweep(&l, (&cases, 3), |a| {
+        u32::from(native::alias_mul(a[0] as u8))
+    });
+    print("calls::alias_mul", &l, steps);
+    // the first site's value the second site's argument
+    let l = lift(ir, &aes::call_sym(ir, "sbox_twice"));
+    assert_eq!(shape(&l), (vec![sbox], 4, 4));
+    let steps = sweep(&l, (&cases, 3), |a| {
+        u32::from(native::sbox_twice(a[0] as u8))
+    });
+    assert_eq!(native::sbox_twice(0x00), aes128::sbox(0x63));
+    print("calls::sbox_twice", &l, steps);
+}

@@ -8,7 +8,9 @@
 //! numbered from the body's first line; (4) the gate again on the inlined
 //! text with no call taken, each `i128` line then as its four words in
 //! the four-word reading (`crate::llvm_wide128`, #964), its `i128`
-//! parameters as four words in the `define` line (#1011); (5) loops with a constant trip count folded on
+//! parameters as four words in the `define` line (#1011); (5) a function
+//! of fixed arrays walked on its constants (`crate::llvm_fixed`, #1031),
+//! else loops with a constant trip count folded on
 //! a 32-bit target (`crate::llvm_trip_fold`, #540, #722), then the local
 //! arrays rewritten (`crate::llvm_alloca`, #503) on the folded lines: the
 //! fold gives them the constant offsets they read; (6) in the four-word
@@ -62,6 +64,12 @@ pub(crate) fn read(
         }
         false => Vec::new(),
     };
+    // fixed arrays walked on their constants (`crate::llvm_fixed`, #1031)
+    if let Some(walked) = crate::llvm_fixed::rewrite(&lines[0], &numbered, target)? {
+        lines.truncate(1);
+        lines.extend(walked.iter().map(|(_, l)| l.clone()));
+        numbered = walked;
+    }
     let changed = lines.len() != fn_lines.len() || lines.iter().zip(fn_lines).any(|(a, b)| a != b);
     let head = lines[0].as_str();
     let fold = match target.bits() {

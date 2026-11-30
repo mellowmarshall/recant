@@ -1,9 +1,11 @@
-//! The 8-level 2LAL slice of issue #1003 (#39 slice 1, Gate G1): a
-//! [`recant_spice::lal2_chain::Chain`] of [`Op::Buf`] latch-pair stages,
-//! one per level 1..=8, each the placed [`Cell::Latch`] of #320 (20 CPP ×
-//! 4 rows, 24 FETs), abutted left to right (the even levels' upside down,
-//! [`grid::flipped`]), 192 FETs in all, on the power-clock grid of
-//! [`crate::grid`].
+//! The 8-level 2LAL slice of issues #1003 and #1009 (#39 slices 1–2,
+//! Gate G1): a [`recant_spice::lal2_chain::Chain`] of [`Op::Buf`]
+//! latch-pair stages, one per level 1..=8 in each of its bit rows, each
+//! the placed [`Cell::Latch`] of #320 (20 CPP × 4 rows, 24 FETs), abutted
+//! left to right (the even levels' upside down, [`grid::flipped`]) and the
+//! bit rows stacked bottom to top (192 FETs a row: 768 for 4 bits), on the
+//! power-clock grid of [`crate::grid`], with a tap column
+//! ([`crate::tapcell`]) left of each row.
 //!
 //! **Rotation.** The latch cell is the stage of level [`ACT`]: its forward
 //! gate on `φ_1` enabled by `φ_0`, its reverse gate on `φ_3` enabled by
@@ -15,9 +17,13 @@
 //! Bennett copy one level up), `q` to the stage's own wires, `f`/`rv` to
 //! its gates' outputs ([`internals`]).
 //!
+//! **Rows.** A bit row is the stages reached from one driven level-0
+//! signal through their forward inputs, one per level ([`stages`]).
+//!
 //! **Refusals.** Only latch-pair buffer stages are placed: any other
-//! function, a gated stage, a link, or a chain without exactly one stage
-//! per level 1..=8 is refused by name ([`stages`]).
+//! function, a gated stage, a link, a stage without one forward and one
+//! reverse input, or a chain whose stages do not make rows of exactly one
+//! stage per level 1..=8 is refused by name ([`stages`]).
 
 use recant_spice::asap7::Flavor;
 use recant_spice::clocks::{self, TICKS};
@@ -27,57 +33,70 @@ use recant_spice::s2lal::{ACT, Cell};
 
 use crate::geometry::Site;
 use crate::grid::{self, Grid};
+use crate::grid_route::{self, origin};
 use crate::rules::Rules;
 use crate::schematic::{Fet, Schematic, VDD, VSS};
 use crate::shapes::{Layout, Rect};
+use crate::tapcell;
 use crate::{Generated, generate_placed};
 
 /// The levels of the slice.
 pub const LEVELS: usize = 8;
 
-/// The signal of level `k` of [`chain`].
-pub fn signal(k: usize) -> String {
-    format!("s{k}_")
+/// The signal of level `k` of bit row `bit` of [`chain`] (bit 0: `s<k>_`,
+/// slice 1's names).
+pub fn signal(bit: usize, k: usize) -> String {
+    match bit {
+        0 => format!("s{k}_"),
+        b => format!("b{b}s{k}_"),
+    }
 }
 
-/// The 8-level buffer chain over the data `bits` (wave −1 first): `s0_`
-/// driven at level 0, the stages `s1_ … s8_` (each reading the stage
-/// before, its reverse gate the stage after), and `s9_` driven at level 9
-/// (the last stage's Bennett copy).
-pub fn chain(bits: &[bool]) -> Chain {
-    let values: Vec<Option<bool>> = bits.iter().map(|b| Some(*b)).collect();
+/// The 8-level buffer chain of `bits` rows over the data `data` (wave −1
+/// first; bit `b` carries it rotated by `b` waves): per row, level 0
+/// driven, the stages of levels 1..=8 (each reading the stage before, its
+/// reverse gate the stage after), and level 9 driven (the last stage's
+/// Bennett copy).
+pub fn chain(bits: usize, data: &[bool]) -> Chain {
     let mut signals = Vec::new();
-    for k in 0..=LEVELS + 1 {
-        let kind = if k == 0 || k == LEVELS + 1 {
-            Kind::Driven
-        } else {
-            Kind::Stage {
-                op: Op::Buf,
-                fwd: vec![signal(k - 1)],
-                rev: vec![signal(k + 1)],
-                gated: None,
-            }
-        };
-        signals.push(Signal {
-            name: signal(k),
-            level: k as isize,
-            kind,
-            values: values.clone(),
-        });
+    for b in 0..bits {
+        let values: Vec<Option<bool>> = (0..data.len())
+            .map(|i| Some(data[(i + b) % data.len()]))
+            .collect();
+        for k in 0..=LEVELS + 1 {
+            let kind = if k == 0 || k == LEVELS + 1 {
+                Kind::Driven
+            } else {
+                Kind::Stage {
+                    op: Op::Buf,
+                    fwd: vec![signal(b, k - 1)],
+                    rev: vec![signal(b, k + 1)],
+                    gated: None,
+                }
+            };
+            signals.push(Signal {
+                name: signal(b, k),
+                level: k as isize,
+                kind,
+                values: values.clone(),
+            });
+        }
     }
     Chain {
         signals,
-        cycles: bits.len().saturating_sub(1),
+        cycles: data.len().saturating_sub(1),
         ..Chain::default()
     }
 }
 
-/// One placed stage: the chain signal it drives, its level, and its
-/// forward and reverse inputs.
+/// One placed stage: the chain signal it drives, its bit row and level,
+/// and its forward and reverse inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stage {
     /// The signal (wire base).
     pub name: String,
+    /// The bit row, from 0 at the bottom.
+    pub bit: usize,
     /// The level, 1..=8.
     pub level: usize,
     /// The forward input (possibly `~x`).
@@ -123,9 +142,10 @@ impl Stage {
     }
 }
 
-/// The stages of `chain`, by level, or why it cannot be placed.
+/// The stages of `chain`, row by row and by level within a row, or why
+/// it cannot be placed (module notes).
 pub fn stages(chain: &Chain) -> Result<Vec<Stage>, String> {
-    let mut out: Vec<Stage> = Vec::new();
+    let mut all: Vec<Stage> = Vec::new();
     for s in &chain.signals {
         let (op, fwd, rev, gated) = match &s.kind {
             Kind::Driven => continue,
@@ -146,6 +166,14 @@ pub fn stages(chain: &Chain) -> Result<Vec<Stage>, String> {
         if gated.is_some() {
             return Err(format!("{}: gated clocks refused", s.name));
         }
+        let ([f], [v]) = (fwd.as_slice(), rev.as_slice()) else {
+            return Err(format!(
+                "{}: {} forward and {} reverse inputs, not one each",
+                s.name,
+                fwd.len(),
+                rev.len()
+            ));
+        };
         let level = usize::try_from(s.level)
             .ok()
             .filter(|k| (1..=LEVELS).contains(k))
@@ -153,23 +181,43 @@ pub fn stages(chain: &Chain) -> Result<Vec<Stage>, String> {
                 "{}: level {} outside 1..={LEVELS}",
                 s.name, s.level
             ))?;
-        if out.iter().any(|x| x.level == level) {
-            return Err(format!("{}: a second stage at level {level}", s.name));
-        }
-        out.push(Stage {
+        all.push(Stage {
             name: s.name.clone(),
+            bit: 0,
             level,
-            fwd: fwd[0].clone(),
-            rev: rev[0].clone(),
+            fwd: f.clone(),
+            rev: v.clone(),
         });
     }
-    if out.len() != LEVELS {
+    let roots = (chain.signals.iter()).filter(|s| s.kind == Kind::Driven && s.level == 0);
+    let mut out: Vec<Stage> = Vec::new();
+    for (bit, root) in roots.enumerate() {
+        let mut at = root.name.clone();
+        for level in 1..=LEVELS {
+            let next: Vec<&Stage> = (all.iter()).filter(|x| polarity(&x.fwd).0 == at).collect();
+            let [st] = next.as_slice() else {
+                return Err(format!(
+                    "{at}: read by {} stages, not one at level {level}",
+                    next.len()
+                ));
+            };
+            if st.level != level {
+                return Err(format!("{}: level {}, not {level}", st.name, st.level));
+            }
+            out.push(Stage {
+                bit,
+                ..(*st).clone()
+            });
+            at = st.name.clone();
+        }
+    }
+    if out.len() != all.len() || out.is_empty() {
         return Err(format!(
-            "{} stages, not one per level 1..={LEVELS}",
-            out.len()
+            "{} stages, not {LEVELS} per row of {} rows",
+            all.len(),
+            out.len() / LEVELS
         ));
     }
-    out.sort_by_key(|s| s.level);
     Ok(out)
 }
 
@@ -184,6 +232,8 @@ pub struct Slice {
     pub schematic: Schematic,
     /// The grid: pin drops, M4 tracks, M5 spines, straps.
     pub grid: Grid,
+    /// The bit rows.
+    pub bits: usize,
 }
 
 impl Slice {
@@ -192,50 +242,60 @@ impl Slice {
         let stages = stages(chain)?;
         let cell = generate_placed(r, Cell::Latch, flavor)?;
         let schematic = flat(&cell.schematic, &stages, flavor);
-        let grid = grid::route(r, &cell, &stages)?;
+        let grid = grid_route::route(r, &cell, &stages)?;
+        let bits = stages.iter().map(|s| s.bit + 1).max().unwrap_or(0);
         Ok(Slice {
             cell,
             stages,
             schematic,
             grid,
+            bits,
         })
     }
 
-    /// The x of stage `k`'s cell origin.
-    pub fn origin(&self, k: usize) -> i64 {
-        k as i64 * self.cell.layout.width
+    /// The origin of stage `st`'s cell.
+    pub fn origin(&self, st: &Stage) -> (i64, i64) {
+        origin(st, self.cell.layout.width, self.cell.layout.height)
     }
 
-    /// The stage whose cell holds `x` (database units).
-    pub fn stage_at(&self, x: i64) -> Option<&Stage> {
-        usize::try_from(x.div_euclid(self.cell.layout.width))
-            .ok()
-            .and_then(|k| self.stages.get(k))
+    /// The index of the stage whose cell holds `(x, y)` (µm, as the LVS
+    /// geometry gives device positions).
+    pub fn stage_at(&self, r: &Rules, x: f64, y: f64) -> Option<usize> {
+        let um = |v: i64| r.dbu.nm(v) * 1e-3;
+        let (w, h) = (um(self.cell.layout.width), um(self.cell.layout.height));
+        let (col, row) = ((x / w).floor(), (y / h).floor());
+        (self.stages.iter()).position(|s| (s.level - 1) as f64 == col && s.bit as f64 == row)
     }
 
-    /// The flat layout: the cells (with their rail labels only) and the
-    /// grid's shapes and labels.
+    /// The flat layout: the cells (with their rail labels only), a tap
+    /// column left of each bit row, and the grid's shapes and labels.
     pub fn layout(&self, r: &Rules) -> Layout {
         let c = &self.cell.layout;
         let mut out = Layout {
             name: self.schematic.name.clone(),
-            width: self.origin(self.stages.len()),
-            height: c.height,
+            width: self.grid.width,
+            height: self.grid.height,
             ..Layout::default()
         };
-        for (k, st) in self.stages.iter().enumerate() {
-            let (dx, flip) = (self.origin(k), grid::flipped(st.level));
-            let put = |x: &Rect| grid::place(x, dx, flip, c.height);
+        for st in &self.stages {
+            let ((dx, dy), flip) = (self.origin(st), grid::flipped(st.level));
+            let put = |x: &Rect| grid::place(x, (dx, dy), flip, c.height);
             out.rects.extend(c.rects.iter().map(|(l, x)| (*l, put(x))));
             out.labels.extend(
                 (c.labels.iter())
                     .filter(|l| l.layer == r.layers.m1_pin)
                     .map(|l| crate::shapes::Label {
                         x: l.x + dx,
-                        y: if flip { c.height - l.y } else { l.y },
+                        y: dy + if flip { c.height - l.y } else { l.y },
                         ..l.clone()
                     }),
             );
+        }
+        let t = self.cell.template(r);
+        for b in 0..self.bits as i64 {
+            let x0 = -tapcell::width(r);
+            let col = tapcell::column(r, &t, self.schematic.flavor, x0, b * c.height);
+            out.rects.extend(col);
         }
         let (rects, labels) = self.grid.shapes(r);
         out.rects.extend(rects);
@@ -243,14 +303,15 @@ impl Slice {
         out
     }
 
-    /// The schematic's devices where the layout puts them, for naming the
-    /// extracted nets ([`crate::geometry::map_nets`]).
-    pub fn sites(&self, r: &Rules) -> Vec<Site> {
-        let um = |k: usize| r.dbu.nm(self.origin(k)) * 1e-3;
+    /// The schematic's devices of bit row `bit` where the layout puts
+    /// them, for naming the extracted nets ([`crate::geometry::map_nets`],
+    /// which pairs devices by x alone: one row at a time).
+    pub fn sites(&self, r: &Rules, bit: usize) -> Vec<Site> {
+        let um = |v: i64| r.dbu.nm(v) * 1e-3;
         let mut out = Vec::new();
-        for (k, st) in self.stages.iter().enumerate() {
+        for st in self.stages.iter().filter(|s| s.bit == bit) {
             out.extend(self.cell.sites(r).into_iter().map(|s| Site {
-                x: s.x + um(k),
+                x: s.x + um(self.origin(st).0),
                 g: st.net(&s.g),
                 sd: [st.net(&s.sd[0]), st.net(&s.sd[1])],
                 ..s
@@ -308,17 +369,18 @@ mod tests {
     }
 
     /// The chain is valid, and a stage of any other function, a gated
-    /// stage or a missing level is refused by name.
+    /// stage, a stage with two reverse inputs, or a missing level is
+    /// refused by name.
     #[test]
     fn refuses_what_is_not_a_buffer_chain() {
-        let c = chain(&[true, false, true, true]);
+        let c = chain(1, &[true, false, true, true]);
         assert_eq!(c.check(), Ok(()));
         assert_eq!(stages(&c).expect("stages").len(), LEVELS);
         let mut and = c.clone();
         if let Kind::Stage { op, fwd, rev, .. } = &mut and.signals[3].kind {
             *op = Op::And;
-            fwd.push(signal(1));
-            rev.push(signal(3));
+            fwd.push(signal(0, 1));
+            rev.push(signal(0, 3));
         }
         let e = stages(&and).unwrap_err();
         assert!(
@@ -330,9 +392,48 @@ mod tests {
             *g = Some(["x".into(), "y".into()]);
         }
         assert!(stages(&gated).unwrap_err().contains("gated"));
+        let mut two = c.clone();
+        if let Kind::Stage { rev, .. } = &mut two.signals[5].kind {
+            rev.push(signal(0, 7));
+        }
+        let e = stages(&two).unwrap_err();
+        assert!(e.contains("s5_: 1 forward and 2 reverse"), "{e}");
         let mut short = c;
         short.signals.remove(4);
-        assert!(stages(&short).unwrap_err().contains("7 stages"));
+        let e = stages(&short).unwrap_err();
+        assert!(e.contains("s3_: read by 0 stages"), "{e}");
+    }
+
+    /// Four bit rows: the chain is valid, each row's stages are its own
+    /// (bit 0 keeps slice 1's names), each row carries its data a wave
+    /// later than the row below, and the flat schematic is 768 FETs with
+    /// the 16 grid nets shared by every row and 20 wires a row; a stage
+    /// that reads another row's signal breaks the rows.
+    #[test]
+    fn bit_rows_walk_from_their_drivers() {
+        let data = [true, false, false, true, true];
+        let c = chain(4, &data);
+        assert_eq!(c.check(), Ok(()));
+        let st = stages(&c).expect("stages");
+        assert_eq!(st.len(), 4 * LEVELS);
+        for (i, s) in st.iter().enumerate() {
+            assert_eq!((s.bit, s.level), (i / LEVELS, i % LEVELS + 1));
+            assert_eq!(s.name, signal(s.bit, s.level));
+        }
+        assert_eq!((st[0].name.as_str(), st[9].name.as_str()), ("s1_", "b1s2_"));
+        let v = |b: usize| c.get(&signal(b, 3)).expect("signal").values.clone();
+        assert_eq!(v(1)[..4], v(0)[1..]);
+        let r = Rules::asap7();
+        let cell = Schematic::lal2(&r, Cell::Latch, Flavor::Sram);
+        let f = flat(&cell, &st, Flavor::Sram);
+        assert_eq!(f.fets.len(), 768);
+        assert_eq!(f.ports.len(), 4 * 20 + 16 + 2);
+        let mut crossed = c;
+        if let Kind::Stage { fwd, .. } = &mut crossed.signals[13].kind {
+            *fwd = vec![signal(0, 2)];
+        }
+        let e = stages(&crossed).unwrap_err();
+        assert!(e.contains("s2_: read by 2 stages"), "{e}");
     }
 
     /// Each level rotates the latch cell's phase ports, so the flat
@@ -341,7 +442,7 @@ mod tests {
     /// by 4 and 2 stages.
     #[test]
     fn rotation_gives_the_chains_netlist() {
-        let st = stages(&chain(&[true, false])).expect("stages");
+        let st = stages(&chain(1, &[true, false])).expect("stages");
         let s8 = &st[7];
         assert_eq!(
             ["ph0", "ph1", "ph3", "ph4", "cl1", "cl3"].map(|p| s8.net(p)),
@@ -355,7 +456,7 @@ mod tests {
         let cell = Schematic::lal2(&r, Cell::Latch, Flavor::Sram);
         let flat = flat(&cell, &st, Flavor::Sram);
         assert_eq!(flat.fets.len(), 192);
-        let c = chain(&[true, false]);
+        let c = chain(1, &[true, false]);
         let b = c.build(&pair(), None);
         let untap = |x: &str| {
             let x = st.iter().fold(x.to_string(), |x, s| {

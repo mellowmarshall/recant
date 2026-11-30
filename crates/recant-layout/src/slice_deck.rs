@@ -1,9 +1,10 @@
-//! The three decks of the slice (issue #1003), one chain and one deck
+//! The three decks of the slice (issues #1003, #1009), one chain and one deck
 //! body of [`recant_spice::lal2_chain_run`] each, at the same clocks,
 //! sources and `.nodeset`:
 //! - **bare**: the chain's schematic devices, rails metered per unit;
 //! - **wired**: the same with #17's wires ([`Wiring`]);
-//! - **post-layout**: the devices LVS extracted from the slice (192 FETs),
+//! - **post-layout**: the devices LVS extracted from the slice (192 FETs a
+//!   bit row), each on the stage whose cell holds it ([`Slice::stage_at`]),
 //!   the extracted C of every net ([`crate::extract`]) with each net's R
 //!   ([`crate::resist`]) and its M4 ([`crate::ladder::wire_rc`]), and the
 //!   grid's π-ladders ([`crate::ladder`]) from ideal φ/č sources at the
@@ -137,10 +138,10 @@ pub fn post(
         }
     }
     let p = relocate(s, &p, &grid);
-    let cell_um = r.dbu.nm(s.cell.layout.width) * 1e-3;
     let mut dev = geo.clone();
     for d in &mut dev.devices {
-        let k = ((d.x / cell_um).floor().max(0.0) as usize).min(s.stages.len() - 1);
+        let k = (s.stage_at(r, d.x, d.y))
+            .ok_or(format!("device at ({:.4}, {:.4}) µm: in no cell", d.x, d.y))?;
         for n in [&mut d.s, &mut d.g, &mut d.d] {
             if grid.contains_key(n.as_str()) {
                 *n = s.stages[k].tap(n);

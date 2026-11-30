@@ -1,23 +1,26 @@
-//! The grid's RC (issue #1003): each grid net of [`crate::grid`] as a
-//! distributed π-ladder from its spine port (where the ideal φ/č source
-//! sits) to its taps, from the drawn lengths and the rule file's M4/M5
-//! and V3/V4 values (ORFS `setRC.tcl`, `rules/asap7.rules`).
+//! The grid's RC (issues #1003, #1009): each grid net of [`crate::grid`]
+//! as a distributed π-ladder tree from its spine port (where the ideal
+//! φ/č source sits) to its taps in every bit row, from the drawn lengths
+//! and the rule file's M4/M5 and V3/V4 values (ORFS `setRC.tcl`,
+//! `rules/asap7.rules`).
 //!
-//! **Ladder.** The port ([`port`]) is the M5 spine's top end, behind the
-//! net's one meter from its ideal source; the spine runs down to
-//! the V4 on the net's track (`R_m5·l`, its C half at each end; the spine
-//! below the track hangs on the V4 node), the V4 joins the track, and the
-//! track runs from the spine past every tap in order of distance, one π
-//! section (`R_m4·Δx`, `C_m4·Δx` halved at its ends) per gap; the track
-//! beyond the last tap hangs on it. Each tap is a V3 to the cell's drop
-//! (the drop's M3 is part of the cell net the LVS geometry extracts).
+//! **Tree.** The port ([`port`]) is the M5 spine's top end, behind the
+//! net's one meter from its ideal source. The spine runs down past the V4
+//! on the net's track in each bit row, top row first, one π section
+//! (`R_m5·Δy`, its C half at each end) per gap; the spine below the
+//! lowest track hangs on that row's V4 node. At each V4 node a branch:
+//! the V4 joins the row's track, and the track runs from the spine past
+//! every tap in order of distance, one π section (`R_m4·Δx`, `C_m4·Δx`
+//! halved at its ends) per gap; the track beyond the last tap hangs on
+//! it. Each tap is a V3 to the cell's drop (the drop's M3 is part of the
+//! cell net the LVS geometry extracts). One row is slice 1's ladder.
 //!
 //! **Elmore.** `τ` at a tap is `Σ R_e·C_e` over the resistors `e` from the
 //! port, `C_e` the capacitance beyond `e`. [`Ladder::check`] reads the
 //! ladder back from its netlist and must find the same `τ` at every tap:
 //! a netlist that lost the grid's resistance fails it.
 
-use crate::grid::{Grid, Spine, track_y};
+use crate::grid::{Grid, PLAN, Spine};
 use crate::rules::Rules;
 
 /// A grid net's RC tree (node 0: the port).
@@ -212,27 +215,47 @@ impl Ladder {
     }
 }
 
-/// The ladder of the grid net `net` of `g` (module notes).
+/// The ladder tree of the grid net `net` of `g` (module notes).
 pub fn ladder(r: &Rules, g: &Grid, net: &str) -> Result<Ladder, String> {
-    let j = g.lane_of(net)?;
-    let (Some(side), Some(s)) = (g.lanes[j].spine, g.spine_x(r, j)) else {
+    let mut lanes = g.lanes_of(net);
+    let j0 = *lanes.first().ok_or(format!("{net}: on no M4 lane"))?;
+    let (Some(side), Some(s)) = (g.lanes[j0].spine, g.spine_x(r, j0)) else {
         return Err(format!("{net}: not a grid net"));
     };
-    let (x0, x1) = g.extent(r, j, net).ok_or(format!("{net}: no track"))?;
     let um = |v: i64| r.dbu.nm(v) * 1e-3;
-    let (c4, c5) = (r.m4_c_per_um_af * 1e-18, r.m5_c_per_um_af * 1e-18);
-    let y = track_y(r, j);
-    let (up, down) = (um(g.height - y), um(y));
-    let mut lad = Ladder::root(net, c5 * up / 2.0);
-    let v4 = lad.add(
-        format!("{net}_v4"),
-        0,
-        r.r_m5_per_um * up,
-        c5 * (up / 2.0 + down),
-    );
+    let c5 = r.m5_c_per_um_af * 1e-18;
+    lanes.sort_by_key(|j| std::cmp::Reverse(g.track(r, *j)));
+    let mut lad = Ladder::root(net, 0.0);
+    let (mut at, mut y) = (0, g.height);
+    for j in &lanes {
+        let yt = g.track(r, *j);
+        let dy = um(y - yt);
+        lad.cap[at] += c5 * dy / 2.0;
+        let name = format!("{net}_v4_{}", j / PLAN.len());
+        at = lad.add(name, at, r.r_m5_per_um * dy, c5 * dy / 2.0);
+        branch(r, g, &mut lad, (*j, at), (side, s))?;
+        y = yt;
+    }
+    lad.cap[at] += c5 * um(y);
+    Ok(lad)
+}
+
+/// The branch of `lad` at its V4 node `v4` onto lane `j`'s track, from
+/// the spine at `s` on `side` (module notes).
+fn branch(
+    r: &Rules,
+    g: &Grid,
+    lad: &mut Ladder,
+    (j, v4): (usize, usize),
+    (side, s): (Spine, i64),
+) -> Result<(), String> {
+    let net = lad.net.clone();
+    let (x0, x1) = g.extent(r, j, &net).ok_or(format!("{net}: no track"))?;
+    let um = |v: i64| r.dbu.nm(v) * 1e-3;
+    let c4 = r.m4_c_per_um_af * 1e-18;
     let outer = if side == Spine::Left { s - x0 } else { x1 - s };
-    let mut at = lad.add(format!("{net}_s"), v4, r.r_v4, c4 * um(outer));
-    let mut drops: Vec<_> = g.drops.iter().filter(|d| d.net == net).collect();
+    let mut at = lad.add(format!("{net}_s{j}"), v4, r.r_v4, c4 * um(outer));
+    let mut drops: Vec<_> = g.drops.iter().filter(|d| d.lane == j).collect();
     drops.sort_by_key(|d| (d.x - s).abs());
     let mut x = s;
     for d in &drops {
@@ -244,19 +267,22 @@ pub fn ladder(r: &Rules, g: &Grid, net: &str) -> Result<Ladder, String> {
             r.r_m4_per_um * dl,
             c4 * dl / 2.0,
         );
-        let t = lad.add(tap_node(net, d.cell), at, r.r_v3, 0.0);
+        let t = lad.add(tap_node(&net, d.cell), at, r.r_v3, 0.0);
         lad.taps.push((d.cell, t));
         x = d.x;
     }
     let far = if side == Spine::Left { x1 - x } else { x - x0 };
     lad.cap[at] += c4 * um(far);
-    Ok(lad)
+    Ok(())
 }
 
 /// The M4 resistance and capacitance of the stage wire `net` (its span
 /// and its V3s), ohms and farads.
 pub fn wire_rc(r: &Rules, g: &Grid, net: &str) -> Result<(f64, f64), String> {
-    let j = g.lane_of(net)?;
+    let j = *g
+        .lanes_of(net)
+        .first()
+        .ok_or(format!("{net}: on no M4 lane"))?;
     let (x0, x1) = g.extent(r, j, net).ok_or(format!("{net}: no M4"))?;
     let l = r.dbu.nm(x1 - x0) * 1e-3;
     let vias = g.drops.iter().filter(|d| d.net == net).count() as f64;

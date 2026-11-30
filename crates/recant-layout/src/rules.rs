@@ -136,6 +136,11 @@ pub struct Rules {
     pub active_fin_ext: i64,
     pub active_gate_ext: i64,
     pub active_break_space: i64,
+    pub gate_active_space: i64,
+    /// Fin index (not a length).
+    pub tap_fin: i64,
+    /// Fin count (not a length).
+    pub tap_fins: i64,
     pub select_split: i64,
     pub fin_w_per_fin: i64,
     pub gate_l: i64,
@@ -382,6 +387,9 @@ pub fn parse(text: &str) -> Result<Rules, String> {
         active_fin_ext: l!("active_fin_ext"),
         active_gate_ext: l!("active_gate_ext"),
         active_break_space: l!("active_break_space"),
+        gate_active_space: l!("gate_active_space"),
+        tap_fin: int("tap_fin", take("tap_fin")?)?,
+        tap_fins: int("tap_fins", take("tap_fins")?)?,
         select_split: l!("select_split"),
         fin_w_per_fin: l!("fin_w_per_fin"),
         gate_l: l!("gate_l"),

@@ -3,6 +3,7 @@
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 
+use crate::args_onnx::{self, OnnxCmd};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::DEFAULT_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
@@ -35,6 +36,7 @@ pub fn usage() -> String {
                       [--steps N] [--json] [--params PARAMS]
                       [--cmos-ops N | --cmos-rv32 CRATE.rs]
   recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
+  recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
@@ -75,6 +77,15 @@ pub fn usage() -> String {
              no bound is proven), priced in aJ by the parameter set and labelled by it
              (UNCALIBRATED while the gate is open), each statement's events as R-NRG-001 notes
              and the budgets' refusals (src/cost.rs states the --json schema)
+  onnx       import a QDQ-quantized ONNX model (recant-onnx): its input and output quantization,
+             its stages, ROM and store, and its R-MIR checked well formed; --json: one object
+             (src/onnx_json.rs states the schema); exit 1 when a check against the record fails
+  --emit-rc P onnx: write the emitted reversible .rc source to P, after it parses, checks and
+             lowers to well-formed R-MIR
+  --verify-ort R onnx: R is an ONNX Runtime record (crates/recant-onnx/data/*_ort.tsv): the golden
+             on every row against ORT's int8 tensors and float outputs, bit for bit; and row N
+             (--row N, the data row from 0, default 0) run on R-MIR forward, then backward to
+             its start store, with every hidden and scratch word 0 and parked NullZero
   --lift F   profile, analyze, cost: FILE is LLVM IR and F a function in it, lifted by
              recant-lift; --store then gives F's arguments; with --opt, optimized under the
              lifter's entry contract and proved by the lift or lift-mem-opt certificate, a whole run with no
@@ -209,6 +220,8 @@ pub enum Cmd {
     },
     /// `cost FILE ...`.
     Cost(CostCmd),
+    /// `onnx FILE.onnx ...` (`crate::onnx`).
+    Onnx(OnnxCmd),
 }
 
 /// `check FILE ...` (`crate::check_gate`).
@@ -273,6 +286,7 @@ fn flags(cmd: &str) -> &'static [&'static str] {
         "mir" => &["--opt"],
         "build" => &["-o=", "--opt", "--msize=", "--budgets="],
         "cost" => &["--lift=", "--json", "--budgets=", "--params="],
+        "onnx" => args_onnx::FLAGS,
         "profile" => &[
             "--lift=",
             "--store=",
@@ -321,7 +335,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
         "laws" => return laws(rest),
-        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" => {}
+        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
     let mut file = None;
@@ -362,16 +376,10 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     let file = file.ok_or("no input file")?.to_string();
     let get = |f: &str| seen.iter().find(|(g, _)| *g == f).map(|(_, v)| *v);
     let val = |f: &str| get(f).flatten();
-    if let Some(out) = val("-o") {
-        let same = |a: &str, b: &str| {
-            a == b
-                || std::fs::canonicalize(a)
-                    .ok()
-                    .is_some_and(|p| Some(p) == std::fs::canonicalize(b).ok())
-        };
-        if same(out, &file) || Path::new(out) == Path::new(&file) {
-            return Err(format!("`-o {out}` would overwrite the input"));
-        }
+    if let Some(out) = val("-o")
+        && same_file(out, &file)
+    {
+        return Err(format!("`-o {out}` would overwrite the input"));
     }
     Ok(Some(match cmd {
         "check" if get("--params").is_some() && get("--budgets").is_none() => {
@@ -397,6 +405,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                 .transpose()?,
             budgets: val("--budgets").map(String::from),
         },
+        "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
         "cost" => Cmd::Cost(CostCmd {
             file,
             lift: val("--lift").map(String::from),
@@ -448,6 +457,16 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             opt: get("--opt").is_some(),
         },
     }))
+}
+
+/// Whether the paths `a` and `b` name one file (spelled alike, or the
+/// same file once both exist).
+pub(crate) fn same_file(a: &str, b: &str) -> bool {
+    a == b
+        || Path::new(a) == Path::new(b)
+        || std::fs::canonicalize(a)
+            .ok()
+            .is_some_and(|p| Some(p) == std::fs::canonicalize(b).ok())
 }
 
 /// `laws [--json]`: no file, and no other flag.

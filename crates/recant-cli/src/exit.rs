@@ -38,7 +38,7 @@ pub const EXITS: [(Exit, &str); 9] = [
     ),
     (
         Exit::Diagnostics,
-        "the program has diagnostics (R-* codes, spec/lang/DIAGNOSTICS.md); `check --prove` or `--budgets`: a contract is not proved (or there is no Z3) or an entry point is over its budget",
+        "the program has diagnostics (R-* codes, spec/lang/DIAGNOSTICS.md); `check --prove` or `--budgets`: a contract is not proved (or there is no Z3) or an entry point is over its budget; `onnx`: the model is refused, or it does not match the ONNX Runtime record (src/onnx.rs)",
     ),
     (
         Exit::Usage,

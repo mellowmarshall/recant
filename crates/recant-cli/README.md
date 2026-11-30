@@ -50,6 +50,16 @@ the synopsis, the flags with their defaults and the exit codes
 - `recant laws [--json]`: the built-in laws L1 to L12
   (`recant_syntax::laws`): status, passes and codes; with `--json`,
   exactly spec/lang/laws.json.
+- `recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort
+  RECORD.tsv [--row N]]` (#977, slice 4 of #47): import a QDQ-quantized
+  ONNX model with `recant_onnx::import`, check the emitted program's R-MIR
+  well formed, and report its input and output quantization, its stages,
+  ROM and store (`src/onnx.rs`; `src/onnx_json.rs` states the `--json`
+  schema). `--emit-rc` writes the checked `.rc`; `--verify-ort` checks the
+  golden on every row of an ONNX Runtime record (`crates/recant-onnx/data`)
+  bit for bit, and row N on R-MIR forward and back, with every hidden and
+  scratch word 0 and parked NullZero (`src/onnx_verify.rs`); a miss is
+  exit 1.
 - `recant mir FILE.rc [--opt]`: print the R-MIR of the program (`recant_mir::print`).
 - `recant build FILE.rc [-o OUT.s] [--opt]`: the PISA-T v0.1 assembly of the
   program, on stdout or in `OUT.s`; `recant-emu` assembles and runs it.
@@ -262,6 +272,10 @@ error; a closed stderr loses the message, never the exit code.
   a line, an unbounded entry point, a path spelled two ways, the budget
   file at the program's root with a warning for a program it does not
   have), and `recant cost --json`'s notes.
+- `onnx.rs`: `onnx` on the four committed digits models and their ORT
+  records: strict, repeatable JSON, the emitted `.rc` clean under `check`,
+  every row through the golden and row 0 on R-MIR; a tampered record's
+  misses, and the read, refusal and usage exits.
 - `usage.rs`: usage errors, the help text and the exit-code table.
 - `tiers.rs`: the workspace's test tiers (scripts/ship/tiers.md), read
   from every crate's sources and from `ci()`: every ignored test is a

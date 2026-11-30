@@ -169,8 +169,12 @@ impl Lifted {
 /// The most instructions (phis and terminators counted) an unrolled
 /// function may have: the stated relation holds every store variable at
 /// every iteration's top, so its size grows with the square of the
-/// unrolling's (the crate README gives the suite's `gcd`, refused by it).
-pub const MAX_UNROLLED: usize = 4_000;
+/// unrolling's (the crate README gives the suite's `gcd` with both loops
+/// unrolled, refused by it). It is 7,000, not 4,000, for `poly1305::mac`
+/// at Baseline A's 34-byte message (#962 S5): its three block iterations
+/// and each one's byte loop unroll to 6,796 instructions (2,582 at 16
+/// bytes); `gaps::refused_nested`'s 7,991 stay refused.
+pub const MAX_UNROLLED: usize = 7_000;
 
 /// What the bound rules are, for a refusal (`crate::bound`).
 const RULES: &str = "a constant trip count, a word shifted to zero, a Newton step for the square root, a Euclid step, or a counter up to a slice length";

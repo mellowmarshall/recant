@@ -180,7 +180,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // `pid::PidQ15::step` lifts whole on its `&mut PidQ15` struct and
     // runs once per sample of Baseline A's 32-sample closed loop, chaining
     // the controller state (#781): 5,664 R-MIR and 36,640 PISA-T steps
-    // (43,648 before #795); whole-entry coverage 4/12
+    // (43,648 before #795);
+    // `poly1305::mac` lifts whole with its message slice at Baseline A's
+    // 34 bytes (#962 S5: three block iterations, 6,796 unrolled
+    // instructions) and runs once, RFC 8439 §2.5.2's tag on both levels:
+    // 6,173 R-MIR and 61,331 PISA-T steps; whole-entry coverage 5/12
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(
         md.contains("| pid | `pid::PidQ15::step` | lifted (fixed struct) | 32 samples | 32 | 5664 (2688/2528/416/32/0) | 36640 (15136/15424/6048/32/0) | 0 |"),
@@ -210,6 +214,18 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A | 11.53-19.98x |"),
         "{md}"
     );
+    assert!(md.contains("lifted at cap 34 (`poly1305::mac`)"), "{md}");
+    assert!(
+        md.contains("| poly1305 | `poly1305::mac` | lifted at cap 34 | 34 | 1 | 6173 (2900/2896/76/301/0) | 61331 (20597/23578/15277/1879/0) | 0 |"),
+        "{md}"
+    );
+    // mac's PISA-T against the same-algorithm `poly1305` row: Tier B
+    // (61,331 PISA-T steps against 1,759 retired), never profitable on all
+    // classes at the three etas
+    assert!(
+        md.contains("| `poly1305::mac` (cap 34) | `poly1305` | same algorithm: upper bound on own `N_CMOS` | 1759 | Tier B | 0.33-0.75x |"),
+        "{md}"
+    );
     assert!(
         md.contains("| crc32 | `crc32::checksum` | lifted at cap 43 | 9 + 43 | 2 | 1960 (1784/10/52/114/0) | 2838 (2648/24/52/114/0) | 0 |"),
         "{md}"
@@ -237,7 +253,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("**Whole-entry coverage**: 4/12 beachhead top-level entries"),
+        md.contains("**Whole-entry coverage**: 5/12 beachhead top-level entries"),
         "{md}"
     );
 
@@ -269,6 +285,14 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     assert!(json.contains("\"whole_baseline_check\":{"), "{json}");
     assert!(
         json.contains("\"whole\":{\"capacity\":43,\"input_lens\":[9,43],\"calls\":2,\"erasure_sites\":0,\"rmir\":{\"steps\":1960,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"whole\":{\"capacity\":34,\"input_lens\":[34],\"calls\":1,\"erasure_sites\":0,\"rmir\":{\"steps\":6173,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"baseline_label\":\"poly1305\",\"reads_as\":\"same algorithm: upper bound on own `N_CMOS`\",\"n_cmos_whole\":1759,\"pisa\":{\"n_cmos\":1759,\"tier\":\"B\","),
         "{json}"
     );
     assert!(

@@ -1,7 +1,7 @@
 //! `poly1305::mac` (#1017, slice S4 of #962) in the RV32IM IR of the whole
 //! `recant-workloads` library (`key_gen_ir::ir`), read at the message's
-//! capacity [`CAP`]: its symbol, its one-line near misses and its IR
-//! mutants. Shared between `recant-lift/tests/lift/mac.rs` (the inputs,
+//! capacity [`CAP`], and at Baseline A's [`RFC_CAP`] (slice S5): its
+//! symbol, its one-line near misses and its IR mutants. Shared between `recant-lift/tests/lift/mac.rs` (the inputs,
 //! against the native function) and `recant-smt/tests/certs/mac.rs`.
 
 use super::key_gen_ir;
@@ -11,6 +11,13 @@ pub const CAP: u32 = 16;
 
 /// The slice capacities both readers read `mac` with.
 pub const SLICES: [(&str, u32); 1] = [("msg.0", CAP)];
+
+/// RFC 8439 §2.5.2's 34-byte message, Baseline A's `poly1305` input:
+/// three iterations of the block loop, the last a 2-byte block.
+pub const RFC_CAP: u32 = 34;
+
+/// The slice capacities both readers read `mac` with at [`RFC_CAP`].
+pub const RFC_SLICES: [(&str, u32); 1] = [("msg.0", RFC_CAP)];
 
 /// The IR of the whole library, once per test binary.
 pub fn ir(manifest_dir: &str, tmp_dir: &str) -> &'static str {

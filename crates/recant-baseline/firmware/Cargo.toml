@@ -18,6 +18,11 @@ publish = false
 # the golden kernels themselves, without `std` (#135)
 recant-workloads = { path = "../../recant-workloads", default-features = false }
 
+[features]
+# Baseline B's image (#49): the CORE-V SIMD kernels of recant-workloads
+# (`xcv`), for CV32E40P with COREV_PULP=1. Baseline A's image never sets it.
+xcv = ["recant-workloads/xcv"]
+
 [[bin]]
 name = "workloads"
 path = "src/main.rs"

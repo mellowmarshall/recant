@@ -10,6 +10,8 @@
 //!                                           WHO reads the table (the header names it)
 //!
 //! OPTIONS: --work DIR        the work directory
+//!          --core NAME       the core (core::CORES: picorv32, the default, or
+//!                            cv32e40p, Baseline B, #49)
 //!          --design NAME     only this design option (design::DESIGNS)
 //!          --workload NAME   only these workloads (suite::NAMES; repeatable)
 //!          --validate NAME   also sample this short workload (repeatable)
@@ -18,9 +20,11 @@
 //!
 //! The work directory defaults to `/data/Dev/recant/scratch/baseline/run`;
 //! the tools come from `RECANT_TOOLS` (`scripts/baseline/setup.sh`). The
-//! report is also written to `summary.md` in the work directory. The exit
-//! status is non-zero when a step fails or a check fails.
+//! report is also written to `summary.md` in the core's directory of the
+//! work directory. The exit status is non-zero when a step fails or a
+//! check fails.
 
+use recant_baseline::core::Core;
 use recant_baseline::design::Gating;
 use recant_baseline::flow::{Flow, STEPS};
 use recant_baseline::summary::Summary;
@@ -30,16 +34,23 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn report(flow: &Flow) -> Result<bool, String> {
-    let s = Summary::read(flow)?;
-    let failures = s.failures();
-    let mut text = s.markdown();
+    let (failures, mut text) = match flow.core {
+        Core::PicoRV32 => {
+            let s = Summary::read(flow)?;
+            (s.failures(), s.markdown())
+        }
+        Core::Cv32e40p => {
+            let r = recant_baseline::report_b::ReportB::read(flow)?;
+            (r.failures(), r.markdown())
+        }
+    };
     if !failures.is_empty() {
         text.push_str("\n## Failed checks\n\n");
         for f in &failures {
             text.push_str(&format!("- {f}\n"));
         }
     }
-    std::fs::write(flow.work.join("summary.md"), &text).map_err(|e| e.to_string())?;
+    std::fs::write(flow.root().join("summary.md"), &text).map_err(|e| e.to_string())?;
     print!("{text}");
     Ok(failures.is_empty())
 }
@@ -90,6 +101,7 @@ fn energy_tsv(out: &str, mut reports: &[String]) -> Result<bool, String> {
 /// Read the options; the remaining arguments are the command.
 fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
     let mut flow = Flow::all(
+        Core::PicoRV32,
         Tools::from_env(),
         PathBuf::from("/data/Dev/recant/scratch/baseline/run"),
     );
@@ -101,6 +113,12 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
             .ok_or(format!("{opt} needs a value"))?;
         match opt.as_str() {
             "--work" => flow.work = PathBuf::from(value),
+            "--core" => {
+                flow.core = Core::from_name(&value).ok_or(format!("no core {value:?}"))?;
+                if !chosen {
+                    flow.workloads = flow.core.workloads();
+                }
+            }
             "--design" => {
                 flow.designs =
                     vec![Gating::from_name(&value).ok_or(format!("no design {value:?}"))?];
@@ -136,7 +154,7 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
 }
 
 fn main() -> ExitCode {
-    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | wires RUN OUT.tsv | energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...";
+    let usage = "usage: recant-baseline [--work DIR] [--core NAME] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | wires RUN OUT.tsv | energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...";
     let result = parse(std::env::args().skip(1).collect()).and_then(|(flow, args)| {
         match args.first().map(String::as_str) {
             Some("run") => {

@@ -6,10 +6,11 @@
 //! products, rounding ties, values that saturate on both sides).
 
 use recant_engine::array::Array;
-use recant_engine::cases::{Lcg, baseline_fft_input};
+use recant_engine::cases::baseline_fft_input;
 use recant_engine::config::{Config, SegmentBuilder, Topology};
 use recant_engine::kernels::{KernelError, fft, word16};
 use recant_workloads::fft::{Cq15, fft_q15, twiddle_q15};
+use recant_workloads::qgemm::Lcg;
 
 const M: i16 = i16::MAX;
 const N_: i16 = i16::MIN;

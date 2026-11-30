@@ -7,7 +7,6 @@
 use recant_emu::isa::{Instr, Reg as EReg};
 use recant_emu::machine::Machine;
 use recant_engine::array::{Array, FaultKind};
-use recant_engine::cases::Lcg;
 use recant_engine::config::{Config, SegmentBuilder, Topology};
 use recant_engine::controller::{self, Engine};
 use recant_engine::counters::Activity;
@@ -15,6 +14,7 @@ use recant_engine::image::{MAGIC, MAGIC_V2, decode, encode, from_image, to_image
 use recant_engine::kernels::crc32;
 use recant_engine::op::{Dir, Op, Reg};
 use recant_engine::timing::{HOP_TICKS, TICKS_PER_CYCLE, latency, tick};
+use recant_workloads::qgemm::Lcg;
 
 const T: Topology = Topology::DEFAULT;
 

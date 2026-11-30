@@ -291,7 +291,11 @@ mod tests {
     /// place-and-route directory, and the Liberty set is the flow's.
     #[test]
     fn the_power_inputs_of_a_design_are_its_files() {
-        let flow = Flow::all(crate::tools::Tools::from_env(), PathBuf::from("w"));
+        let flow = Flow::all(
+            crate::core::Core::PicoRV32,
+            crate::tools::Tools::from_env(),
+            PathBuf::from("w"),
+        );
         for g in [Gating::Gated, Gating::Ungated] {
             let i = PowerInputs::of(&flow, g);
             let pnr = flow.design_dir(g, "pnr");

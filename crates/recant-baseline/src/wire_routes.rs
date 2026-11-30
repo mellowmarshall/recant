@@ -41,7 +41,7 @@ pub fn run(tools: &Tools, run: &Path) -> Result<(Vec<Row>, Skipped), String> {
         &pnr.join("wires.tcl"),
         &def_script(&pnr.join(crate::pnr::files::ODB), &def),
     )?;
-    let mut c = tools.openroad();
+    let mut c = tools.openroad(crate::tools::OPENROAD_THREADS);
     c.arg("wires.tcl").current_dir(&pnr);
     flow_run(c, &pnr.join("wires.log"))?;
     let routes = crate::def_routes::parse(&read(&def)?)?;

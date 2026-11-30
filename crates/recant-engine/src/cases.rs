@@ -8,36 +8,8 @@ use crate::cases_baseline::{
 };
 use crate::kernels::{KernelError, Run, chacha, crc32, fft, fir, gemm};
 use recant_workloads::fft::{Cq15, fft_q15};
-use recant_workloads::qgemm::{self, OutputQuant, QMatrix};
-use recant_workloads::quant::{Activation, Requant};
+use recant_workloads::qgemm::GemmInput;
 use recant_workloads::{chacha20, crc32 as golden_crc, fir as golden_fir};
-
-/// The Numerical Recipes LCG, s ← 1664525·s + 1013904223 (mod 2³²).
-#[derive(Clone, Debug)]
-pub struct Lcg(pub u32);
-
-impl Lcg {
-    /// The next state.
-    pub fn next_u32(&mut self) -> u32 {
-        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        self.0
-    }
-
-    /// The top 16 bits as an `i16`.
-    pub fn next_i16(&mut self) -> i16 {
-        (self.next_u32() >> 16) as u16 as i16
-    }
-
-    /// The top 8 bits as an `i8`.
-    pub fn next_i8(&mut self) -> i8 {
-        (self.next_u32() >> 24) as u8 as i8
-    }
-
-    /// `n` bytes.
-    pub fn bytes(&mut self, n: usize) -> Vec<u8> {
-        (0..n).map(|_| (self.next_u32() >> 24) as u8).collect()
-    }
-}
 
 /// One kernel instance and its run.
 #[derive(Clone, Debug)]
@@ -73,80 +45,12 @@ pub fn rfc8439_key_nonce() -> ([u8; 32], [u8; 12]) {
     (key, nonce)
 }
 
-/// The GEMM instance: A 4 × K, W 4 × K, bias, per-channel multipliers.
-pub struct GemmInput {
-    /// A's elements.
-    pub a: Vec<i8>,
-    /// W's elements.
-    pub w: Vec<i8>,
-    /// Inner dimension.
-    pub k: usize,
-    /// A's zero point.
-    pub za: i8,
-    /// W's zero point.
-    pub zw: i8,
-    /// One bias per channel.
-    pub bias: Vec<i32>,
-    /// One multiplier per channel.
-    pub requant: Vec<Requant>,
-    /// Output zero point.
-    pub zout: i8,
-    /// The activation clamp.
-    pub act: Activation,
-}
-
-impl GemmInput {
-    /// A pseudo-random instance (seed `seed`).
-    pub fn random(seed: u32, k: usize, zw: i8, relu: bool) -> GemmInput {
-        let mut g = Lcg(seed);
-        let a = (0..4 * k).map(|_| g.next_i8()).collect();
-        let w = (0..4 * k).map(|_| g.next_i8()).collect();
-        let bias = (0..4)
-            .map(|_| (g.next_u32() % 4001) as i32 - 2000)
-            .collect();
-        let scales: Vec<f32> = (0..4)
-            .map(|_| 0.002 + (g.next_u32() % 100) as f32 * 1e-4)
-            .collect();
-        let zout = g.next_i8() / 4;
-        GemmInput {
-            a,
-            w,
-            k,
-            za: g.next_i8() / 2,
-            zw,
-            bias,
-            requant: Requant::per_channel(0.05, &scales, 0.1),
-            zout,
-            act: if relu {
-                Activation::relu(zout)
-            } else {
-                Activation::NONE
-            },
-        }
-    }
-
-    /// Run on the array and with the golden `qgemm`: (array, golden, run).
-    pub fn run(&self) -> Result<(Vec<i8>, Vec<i8>, Run), KernelError> {
-        let a = QMatrix {
-            data: &self.a,
-            rows: 4,
-            cols: self.k,
-            zero_point: self.za,
-        };
-        let w = QMatrix {
-            data: &self.w,
-            rows: 4,
-            cols: self.k,
-            zero_point: self.zw,
-        };
-        let out = OutputQuant {
-            requant: &self.requant,
-            zero_point: self.zout,
-            act: self.act,
-        };
-        let (c, run) = gemm::run(&a, &w, &self.bias, &out)?;
-        Ok((c, qgemm::qgemm(&a, &w, &self.bias, &out), run))
-    }
+/// The GEMM tile ([`GemmInput::tile`]) on the array and with the golden
+/// `qgemm`: (array, golden, run).
+pub fn gemm_tile(input: &GemmInput) -> Result<(Vec<i8>, Vec<i8>, Run), KernelError> {
+    let (a, w, out) = input.operands();
+    let (c, run) = gemm::run(&a, &w, &input.bias, &out)?;
+    Ok((c, input.qgemm(), run))
 }
 
 /// Every instance of the report.
@@ -202,8 +106,7 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
         run,
     });
 
-    let input = GemmInput::random(84, 16, 0, true);
-    let (c, golden, run) = input.run()?;
+    let (c, golden, run) = gemm_tile(&GemmInput::tile())?;
     out.push(Case {
         name: "INT8 GEMM tile",
         key: "gemm",

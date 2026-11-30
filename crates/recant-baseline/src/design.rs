@@ -1,28 +1,10 @@
-//! The design points of Baseline A: the core's configuration, the ASAP7
-//! library selection and the physical-design targets, and the two clocking
-//! options of slice 2 (#109), ungated and clock-gated, both measured from
-//! the same flow.
+//! The design points of the baselines: the ASAP7 library selection and
+//! the physical-design targets, and the two clocking options of slice 2
+//! (#109), ungated and clock-gated, both measured from the same flow. The
+//! cores and their configurations are [`crate::core`].
 
 /// The clock period: 2000 ps (500 MHz).
 pub const PERIOD_PS: u32 = 2000;
-
-/// PicoRV32 parameters, RV32IM with the smallest reasonable options. The
-/// rest keep their defaults: all 32 registers, dual-port register file,
-/// two-stage shifter, sequential multiplier (`picorv32_pcpi_mul`) and
-/// divider, no compressed ISA, no PCPI port, no IRQs. The counters are
-/// off (the run counts instructions in simulation instead), and so are
-/// the misalignment and illegal-instruction traps.
-pub const CORE_PARAMS: [(&str, u32); 6] = [
-    ("ENABLE_COUNTERS", 0),
-    ("ENABLE_COUNTERS64", 0),
-    ("CATCH_MISALIGN", 0),
-    ("CATCH_ILLINSN", 0),
-    ("ENABLE_MUL", 1),
-    ("ENABLE_DIV", 1),
-];
-
-/// The top module.
-pub const TOP: &str = "picorv32";
 
 /// The ASAP7 7.5-track RVT libraries at the TT corner (0.7 V, 25 C), as
 /// named in the ORFS platform's `lib/NLDM`; a `.gz` one is unpacked first.
@@ -113,9 +95,18 @@ pub const FILL_CELLS: [&str; 7] = [
     "DECAPx10_ASAP7_75t_R",
 ];
 
-/// Floorplan core utilization, percent.
+/// Floorplan core utilization, percent (PicoRV32).
 pub const UTILIZATION: u32 = 45;
-/// Global placement target density (the ORFS ASAP7 default).
+/// Global placement target density (the ORFS ASAP7 default; PicoRV32).
 pub const PLACE_DENSITY: f64 = 0.60;
+/// CV32E40P's floorplan utilization, percent: at PicoRV32's 45 % its
+/// detailed routing does not converge (tens of DRC markers left after
+/// hours of stubborn-tile iterations).
+pub const CV32E40P_UTILIZATION: u32 = 30;
+/// CV32E40P's placement padding, sites on each side of every cell (the
+/// ORFS ASAP7 `CELL_PAD`).
+pub const CV32E40P_CELL_PAD: u32 = 2;
+/// CV32E40P's global placement target density.
+pub const CV32E40P_PLACE_DENSITY: f64 = 0.50;
 /// Input and output delays, as a fraction of the period.
 pub const IO_DELAY: f64 = 0.2;

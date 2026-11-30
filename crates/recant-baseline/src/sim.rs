@@ -349,10 +349,10 @@ pub fn base_defines(image: &std::path::Path, max_cycles: u64) -> Vec<String> {
     ]
 }
 
-/// The RTL run's `PARAMS` define: the core's parameters
-/// ([`crate::design::CORE_PARAMS`]).
+/// The RTL run's `PARAMS` define: PicoRV32's parameters
+/// ([`crate::core::PICORV32_PARAMS`]).
 pub fn rtl_params() -> String {
-    let params: Vec<String> = crate::design::CORE_PARAMS
+    let params: Vec<String> = crate::core::PICORV32_PARAMS
         .iter()
         .map(|(k, v)| format!(".{k}({v})"))
         .collect();

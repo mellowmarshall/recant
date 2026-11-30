@@ -17,13 +17,13 @@
 use crate::map::{example, lifted, records};
 use crate::map_if::{BRANCHES, FIX16, FIX16_MUL, X, swap_golden, swap_lanes};
 use crate::map_spread::{Native, Regs, SUITE, forced, one_out};
-use recant_engine::cases::Lcg;
 use recant_engine::map::map_on;
 use recant_lift::Lifted;
 use recant_lift_kernels as k;
 use recant_lift_suite::bits;
 use recant_mir::ir::Module;
 use recant_mir::wf::{self, Checked};
+use recant_workloads::qgemm::Lcg;
 
 /// One forced `K`: the per-site registers, slots and forward link words.
 type Row = (usize, Regs, usize, u64);

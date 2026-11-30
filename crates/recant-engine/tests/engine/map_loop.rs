@@ -9,13 +9,13 @@
 
 use crate::map::{example, lifted};
 use crate::map_spread::SUITE;
-use recant_engine::cases::Lcg;
 use recant_engine::counters::Activity;
 use recant_engine::map::{MapError, Mapped, Unsupported, map, map_on};
 use recant_lift::Lifted;
 use recant_lift_suite::checksum;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf::{self, Checked};
+use recant_workloads::qgemm::Lcg;
 use recant_workloads::{chacha20, crc32};
 
 /// Clang-emitted RV32IM C99 kernels fixture (`crates/recant-lift/tests/data/clang_c99/`).

@@ -2,13 +2,13 @@
 //! schedule-activity parity for multi-segment mapped loop programs (issue #850).
 
 use crate::map::{example, lifted};
-use recant_engine::cases::Lcg;
 use recant_engine::controller::{self, Engine};
 use recant_engine::counters::Activity;
 use recant_engine::image::{MAGIC, MAGIC_V2, from_image, to_image};
 use recant_engine::kernels::Plan;
 use recant_engine::map::{map, map_on};
 use recant_mir::wf;
+use recant_workloads::qgemm::Lcg;
 
 #[test]
 fn popcount_1000_record_batch_one_pe_and_cluster_stays_constant_size() {

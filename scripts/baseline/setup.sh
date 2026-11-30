@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch the Baseline A tools for crates/recant-baseline (#101).
+# Fetch the Baseline A and B tools for crates/recant-baseline (#101, #49).
 #
 # Everything goes to RECANT_TOOLS (default in config/tools-dir), outside
 # the repository. Every download is pinned (release, package version or git
@@ -17,6 +17,8 @@
 #                       the commit scripts/spice/setup.sh also uses
 #   asap7sc7p5t_28      e5bd25da: cell Verilog models (RVT, TT)
 #   PicoRV32            ef203c2b (YosysHQ/picorv32)
+#   CV32E40P            cv32e40p_v1.8.3, 360d2728 (openhwgroup/cv32e40p):
+#                       Baseline B, read by the OSS CAD Suite's yosys-slang
 #   Rust target         riscv32im-unknown-none-elf (rustup, for the firmware)
 #
 # Usage: scripts/baseline/setup.sh
@@ -41,6 +43,9 @@ CELLS=https://raw.githubusercontent.com/The-OpenROAD-Project/asap7sc7p5t_28/e5bd
 PICO_REPO=https://github.com/YosysHQ/picorv32.git
 PICO_COMMIT=ef203c2b0a3fb793280f5114941416c425c5b461
 PICO_SHA=0836050971b3c6cdd28ac3b1e5719a67fb645161912bef1e472e63995ceb0622
+CV32_REPO=https://github.com/openhwgroup/cv32e40p.git
+CV32_COMMIT=360d272898d81806be3377193870dbf83a3ea79f
+CV32_TREE=f4e8d249527994dabcb687130b39298755dfee18
 
 # fetch URL DEST SHA256: download unless DEST already has the right hash
 fetch() {
@@ -121,6 +126,13 @@ fi
 git -C "$T/src/picorv32" checkout -q "$PICO_COMMIT"
 echo "$PICO_SHA  $T/src/picorv32/picorv32.v" | sha256sum -c --quiet -
 
+# CV32E40P
+if [ ! -d "$T/src/cv32e40p/.git" ]; then
+  git clone -q "$CV32_REPO" "$T/src/cv32e40p"
+fi
+git -C "$T/src/cv32e40p" checkout -q "$CV32_COMMIT"
+[ "$(git -C "$T/src/cv32e40p" rev-parse "HEAD^{tree}")" = "$CV32_TREE" ]
+
 (cd "$here/../.." && rustup target add riscv32im-unknown-none-elf)
 
 {
@@ -129,5 +141,6 @@ echo "$PICO_SHA  $T/src/picorv32/picorv32.v" | sha256sum -c --quiet -
   echo "OpenROAD $("$T/bin/openroad" -version)"
   echo "OpenSTA $(LD_LIBRARY_PATH=$OR_LIBS "$T/bin/host-env" "$T/prefix/openroad/usr/bin/sta" -version)"
   echo "ORFS $ORFS_COMMIT, PicoRV32 $PICO_COMMIT"
+  echo "CV32E40P $CV32_COMMIT (tree $CV32_TREE)"
 } | tee "$T/baseline-versions.txt"
-echo "Baseline A tools ready in $T"
+echo "Baseline A and B tools ready in $T"

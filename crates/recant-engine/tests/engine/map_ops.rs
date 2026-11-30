@@ -12,9 +12,9 @@
 //! Each row also pins the measured length of one padded iteration.
 
 use crate::map::check;
-use recant_engine::cases::Lcg;
 use recant_engine::map::Mapped;
 use recant_lift_kernels as k;
+use recant_workloads::qgemm::Lcg;
 
 #[allow(dead_code)] // its loops are refused (`map_refuse.rs`), not run
 #[path = "../../../recant-lift-kernels/src/gaps.rs"]

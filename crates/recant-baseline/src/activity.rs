@@ -88,7 +88,7 @@ impl Flow {
             &dir.join("power.tcl"),
             &pnr::power_script(&d.inputs, vcd, &dir),
         )?;
-        let mut c = self.tools.openroad();
+        let mut c = self.tools.openroad(crate::tools::OPENROAD_THREADS);
         c.arg("power.tcl").current_dir(&dir);
         crate::flow::run(c, &dir.join("power.log"))?;
         let report = dir.join(POWER);

@@ -7,11 +7,11 @@
 
 use crate::map::{QR, example};
 use crate::map_loop::parse_rc;
-use recant_engine::cases::Lcg;
 use recant_engine::counters::Activity;
 use recant_engine::map::{MapError, Mapped, Unsupported, map, map_mem, map_mem_on};
 use recant_mir::ir::Dir;
 use recant_mir::wf::{self, Checked};
+use recant_workloads::qgemm::Lcg;
 
 const FUEL: u32 = 64;
 const BUDGET: u32 = 1 << 12;

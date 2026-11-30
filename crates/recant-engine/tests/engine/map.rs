@@ -10,7 +10,6 @@
 //! `chacha::quarter_round_plan`; the CRC-32 steps map to `CSWAP`s and
 //! shifts, with no multiplier and no adder.
 
-use recant_engine::cases::Lcg;
 use recant_engine::config::Topology;
 use recant_engine::counters::Activity;
 use recant_engine::kernels::{Run, chacha};
@@ -18,6 +17,7 @@ use recant_engine::map::{Mapped, map};
 use recant_engine::op::Class;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf::{self, Checked};
+use recant_workloads::qgemm::Lcg;
 use recant_workloads::{chacha20, crc32};
 
 /// The lifter's fixture, compiled for a 32-bit target.

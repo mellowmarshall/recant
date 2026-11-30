@@ -10,12 +10,22 @@ repository.workspace = true
 [dependencies]
 recant-meter = { path = "../recant-meter", optional = true }
 
-[lints]
-workspace = true
+# A copy of the root Cargo.toml's [workspace.lints] with unsafe_code deny,
+# not forbid: only the `xcv` module allows it, for its inline assembly
+# (built with the `xcv` feature on riscv32 only). Change the two together.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
 
 [features]
 default = ["std"]
 std = ["dep:recant-meter"]
+# The CORE-V SIMD kernels (`xcv`) of the Baseline B firmware (#49); they
+# build on riscv32 only. The host golden models and Baseline A never set it.
+xcv = []
 
 [dev-dependencies]
 recant-meter-budgets = { path = "../recant-meter-budgets" }

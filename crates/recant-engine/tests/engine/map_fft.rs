@@ -14,13 +14,13 @@
 
 use crate::map::example;
 use crate::map_loop::{check_one_and_two, parse_rc, verify_loop};
-use recant_engine::cases::Lcg;
 use recant_engine::kernels::word16;
 use recant_engine::map::{MapError, Mapped, map, map_on};
 use recant_mir::ir::Dir;
 use recant_mir::wf;
 use recant_syntax::runs::{Outcome, runs};
 use recant_workloads::fft::{Cq15, MAX_LEN, fft_q15, twiddle_q15};
+use recant_workloads::qgemm::Lcg;
 use std::collections::BTreeMap;
 
 const M: i16 = i16::MAX;

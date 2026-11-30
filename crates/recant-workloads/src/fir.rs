@@ -76,6 +76,10 @@ impl Fir {
 /// The block form: filter `x` from rest; the output has the length of `x`.
 pub fn filter(taps: &[i16], x: &[i16]) -> Vec<i16> {
     check_taps(taps);
+    #[cfg(all(feature = "xcv", target_arch = "riscv32"))]
+    if let Some(y) = crate::xcv::fir_filter(taps, x) {
+        return y;
+    }
     (0..x.len())
         .map(|n| {
             let acc: i64 = taps

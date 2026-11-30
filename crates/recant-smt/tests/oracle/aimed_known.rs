@@ -295,10 +295,13 @@ pub(super) fn known_d(prod: &str, kind: &str) -> bool {
                 | "memcpy:add tail"
                 | "memcpy:drop tail"
         ),
+        // `tail` on a panic call (#991): a hint no reader reads, as on
+        // `memcpy`; the panic ends the run with or without it
         "panic" => {
             matches!(
                 kind,
-                "panic:drop argument"
+                "panic:drop tail"
+                    | "panic:drop argument"
                     | "panic:double argument"
                     | "panic:global argument->another"
                     | "panic:extra argument"

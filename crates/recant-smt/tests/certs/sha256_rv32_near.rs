@@ -113,6 +113,14 @@ pub(crate) fn near_misses(ir: &str) -> Vec<NearMiss> {
             &swap("i32 4", "i32 %spec.select63"),
             "a control value of the loop read after it: `%spec.select63`",
         ),
+        // the fill's byte and length swapped (#991): LLVM wraps `i8 256`
+        // to 0 and reads a fill of no bytes; both readers refuse the line
+        one(
+            "a fill byte of 256 and a fill of no bytes",
+            "i8 0, i32 256, i1 false",
+            &swap("i8 0, i32 256,", "i8 256, i32 0,"),
+            "i8 256, i32 0, i1 false)` (intrinsic `llvm.memset`)",
+        ),
     ]
 }
 
@@ -122,7 +130,7 @@ fn check_near_misses(step: usize) {
     let ir = rv32_ir();
     let s = sym(ir);
     let misses = near_misses(ir);
-    assert_eq!(misses.len(), 13);
+    assert_eq!(misses.len(), 14);
     let last = misses.len() - 1;
     for (_, nm) in misses
         .into_iter()

@@ -228,3 +228,41 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
         },
     ]
 }
+
+/// The `declare` of `@llvm.lifetime.start.p0` and its attribute group in
+/// `ir`, each one module line changed (#991): `PidQ15::step`'s panic block
+/// (`core::cmp::Ord::clamp`'s, inlined) holds the lifetime markers the
+/// panic pass drops before the gate, and `llvm-as` rejects each line.
+/// (what, the module, the text both refusals hold).
+pub fn lifetime_near_misses(ir: &str) -> Vec<(&'static str, String, &'static str)> {
+    let decl = ir
+        .lines()
+        .find(|l| l.starts_with("declare void @llvm.lifetime.start.p0("))
+        .expect("the lifetime declaration");
+    let group = decl.rsplit(' ').next().expect("its group");
+    let attrs = ir
+        .lines()
+        .find(|l| l.starts_with(&format!("attributes {group} = {{ ")))
+        .expect("its attribute group");
+    let with = |from: &str, to: &str| ir.replacen(from, to, 1);
+    vec![
+        (
+            "the lifetime declaration with no parameter",
+            with(
+                decl,
+                &format!("declare void @llvm.lifetime.start.p0() {group}"),
+            ),
+            "the declaration of `@llvm.lifetime.start.p0`: a line of no allowed shape",
+        ),
+        (
+            "the lifetime declaration with an `i32` parameter",
+            with(decl, &decl.replacen("(ptr ", "(i32 ", 1)),
+            "the declaration of `@llvm.lifetime.start.p0`: a line of no allowed shape",
+        ),
+        (
+            "the lifetime declaration's group `returns_twice`",
+            with(attrs, &attrs.replacen(" }", " returns_twice }", 1)),
+            "of `@llvm.lifetime.start.p0`: a line of no allowed shape: `attributes",
+        ),
+    ]
+}

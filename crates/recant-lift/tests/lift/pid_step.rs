@@ -252,3 +252,19 @@ fn pid_step_near_misses_are_refused_by_name() {
             .expect_err(&format!("expected lift refusal for `{}`", nm.what));
     }
 }
+
+/// The lifetime markers of `PidQ15::step`'s panic block are dropped before
+/// the gate, and their `declare` and attribute group are still checked
+/// (#991): the lifter refuses each line `llvm-as` rejects, by name.
+#[test]
+fn pid_step_dropped_lifetime_declarations_are_checked() {
+    let ir = ir_rv32(0);
+    let sym = step_symbol(ir);
+    recant_lift::lift(ir, &sym).expect("PidQ15::step as rustc wrote it");
+    let nms = pid_step_ir::lifetime_near_misses(ir);
+    assert_eq!(nms.len(), 3);
+    for (what, text, want) in nms {
+        let err = recant_lift::lift(&text, &sym).expect_err(what).to_string();
+        assert!(err.contains(want), "{what}: {err}");
+    }
+}

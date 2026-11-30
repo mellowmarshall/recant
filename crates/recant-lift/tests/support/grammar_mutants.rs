@@ -294,9 +294,14 @@ pub fn line_mutants(module: &str, at: usize) -> Vec<Mutant> {
                 .collect();
             add(Edit::Expression, words, "");
         }
+        // two integer literals are no swap of types: LLVM reads a literal
+        // at the type before it, wrapped to its width (LLVM 23 reads
+        // `i8 256, i32 0` as `i8 0, i32 0`, #991), so the swap is a change
+        // of two constants (`sha256_rv32_near` pins `memset`'s)
+        let literal = |k: usize| w[k].parse::<i64>().is_ok();
         for (a, (i, ti)) in types.iter().enumerate() {
             for (j, tj) in &types[a + 1..] {
-                if ti != tj && w[*i] != w[*j] {
+                if ti != tj && w[*i] != w[*j] && !(literal(*i) && literal(*j)) {
                     let mut words = w.clone();
                     words.swap(*i, *j);
                     add(Edit::Swap, words, "");

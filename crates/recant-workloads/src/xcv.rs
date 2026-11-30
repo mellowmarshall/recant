@@ -104,12 +104,11 @@ fn sdotsp_h(acc: i32, x: u32, y: u32) -> i32 {
 /// The packed bytes of 0x01 (a byte sum as a dot product).
 const ONES: u32 = 0x0101_0101;
 
-/// (Σ a[i]·w[i], Σ w[i]) over two int8 slices of one length, wrapping;
-/// the sum only when `SUM` (else 0).
-fn dot_i8<const SUM: bool>(a: &[i8], w: &[i8]) -> (i32, i32) {
+/// Σ a[i]·w[i] over two int8 slices of one length, wrapping.
+fn dot_i8(a: &[i8], w: &[i8]) -> i32 {
     debug_assert_eq!(a.len(), w.len());
     let words = a.len() / 4;
-    let (mut dot, mut sum) = (0i32, 0i32);
+    let mut dot = 0i32;
     for k in 0..words {
         // SAFETY: 4k + 4 ≤ len for both slices.
         let (x, y) = unsafe {
@@ -119,17 +118,10 @@ fn dot_i8<const SUM: bool>(a: &[i8], w: &[i8]) -> (i32, i32) {
             )
         };
         dot = sdotsp_b(dot, x, y);
-        if SUM {
-            sum = sdotsp_b(sum, y, ONES);
-        }
     }
-    for k in 4 * words..a.len() {
-        dot = dot.wrapping_add(i32::from(a[k]) * i32::from(w[k]));
-        if SUM {
-            sum = sum.wrapping_add(i32::from(w[k]));
-        }
-    }
-    (dot, sum)
+    (4 * words..a.len()).fold(dot, |d, k| {
+        d.wrapping_add(i32::from(a[k]) * i32::from(w[k]))
+    })
 }
 
 /// Σ a[i] over an int8 slice, wrapping.
@@ -173,7 +165,7 @@ pub fn accumulate(a: &QMatrix, w: &QMatrix, bias: &[i32]) -> Option<Vec<i32>> {
         let ai = row(a, i, k);
         let a_sum = sum_i8(ai);
         for (j, &b) in bias.iter().enumerate() {
-            let (dot, _) = dot_i8::<false>(ai, row(w, j, k));
+            let dot = dot_i8(ai, row(w, j, k));
             out.push(
                 b.wrapping_add(dot)
                     .wrapping_sub(zw.wrapping_mul(a_sum))
@@ -188,8 +180,12 @@ pub fn accumulate(a: &QMatrix, w: &QMatrix, bias: &[i32]) -> Option<Vec<i32>> {
 /// The direct convolution's accumulators, in output order (NHWC), with
 /// `cv.sdotsp.b` (module docs): each kernel row's in-image taps are one
 /// contiguous run of input and filter bytes, and a padded tap adds
-/// exactly 0. `None` if an accumulator could leave the `i32` range. The
-/// shapes are checked by the caller.
+/// exactly 0. The term Z_a·Σw of a run depends on the output column only
+/// through its in-image taps j0..j1, so it is summed once per (j0..j1, o,
+/// i) for each distinct j0..j1 before the loop, not once per output
+/// pixel; the rows in the image (i0..i1) depend only on the output row.
+/// `None` if an accumulator could leave the `i32` range or the kernel has
+/// no row. The shapes are checked by the caller.
 pub fn conv2d_acc(
     input: &QTensor,
     filter: &Filter,
@@ -198,32 +194,62 @@ pub fn conv2d_acc(
 ) -> Option<Vec<i32>> {
     let [batch, h, w, cin] = input.shape;
     let [cout, kh, kw, _] = filter.shape;
-    if !fits(bias, kh * kw * cin) {
+    if kh == 0 || !fits(bias, kh * kw * cin) {
         return None;
     }
     let [ho, wo] = p.output_size(h, w, kh, kw);
     let zp = i32::from(input.zero_point);
+    // the in-image taps j0..j1 of every output column
+    let taps = |x: usize| {
+        let x0 = (x * p.stride[1]) as isize - p.pad[2] as isize;
+        let j0 = (-x0).max(0) as usize;
+        let j1 = ((w as isize - x0).min(kw as isize)).max(j0 as isize) as usize;
+        (x0, j0, j1)
+    };
+    let mut spans: Vec<(usize, usize)> = (0..wo).map(|x| (taps(x).1, taps(x).2)).collect();
+    spans.sort_unstable();
+    spans.dedup();
+    // Z_a·Σw per (span, o, i), and each column's taps and span
+    let zw: Vec<i32> = spans
+        .iter()
+        .flat_map(|&(j0, j1)| {
+            (0..cout * kh).map(move |oi| {
+                if j0 == j1 {
+                    return 0;
+                }
+                let f = (oi * kw + j0) * cin;
+                zp.wrapping_mul(sum_i8(&filter.data[f..f + (j1 - j0) * cin]))
+            })
+        })
+        .collect();
+    let cols: Vec<(isize, usize, usize, &[i32])> = (0..wo)
+        .map(|x| {
+            let (x0, j0, j1) = taps(x);
+            let s = spans.partition_point(|&t| t < (j0, j1)) * cout * kh;
+            (x0, j0, j1, &zw[s..s + cout * kh])
+        })
+        .collect();
     let mut out = Vec::with_capacity(batch * ho * wo * cout);
     for b in 0..batch {
         for y in 0..ho {
-            for x in 0..wo {
-                // the in-image taps j0..j1 of every kernel row
-                let x0 = (x * p.stride[1]) as isize - p.pad[2] as isize;
-                let j0 = (-x0).max(0) as usize;
-                let j1 = ((w as isize - x0).min(kw as isize)).max(0) as usize;
-                for (o, &bias_o) in bias.iter().enumerate() {
+            // the kernel rows i0..i1 in the image
+            let y0 = (y * p.stride[0]) as isize - p.pad[0] as isize;
+            let i0 = (-y0).max(0) as usize;
+            let i1 = ((h as isize - y0).min(kh as isize)).max(i0 as isize) as usize;
+            for &(x0, j0, j1, zw_x) in &cols {
+                if j0 == j1 {
+                    out.extend_from_slice(bias);
+                    continue;
+                }
+                let n = (j1 - j0) * cin;
+                for ((o, &bias_o), zw_o) in bias.iter().enumerate().zip(zw_x.chunks_exact(kh)) {
                     let mut acc = bias_o;
-                    for i in 0..kh {
-                        let iy = (y * p.stride[0] + i) as isize - p.pad[0] as isize;
-                        if iy < 0 || iy as usize >= h || j0 >= j1 {
-                            continue;
-                        }
-                        let src = ((b * h + iy as usize) * w + (x0 + j0 as isize) as usize) * cin;
+                    for (i, &zwi) in (i0..i1).zip(&zw_o[i0..i1]) {
+                        let iy = (y0 + i as isize) as usize;
+                        let src = ((b * h + iy) * w + (x0 + j0 as isize) as usize) * cin;
                         let f = ((o * kh + i) * kw + j0) * cin;
-                        let n = (j1 - j0) * cin;
-                        let (dot, sum) =
-                            dot_i8::<true>(&input.data[src..src + n], &filter.data[f..f + n]);
-                        acc = acc.wrapping_add(dot).wrapping_sub(zp.wrapping_mul(sum));
+                        let dot = dot_i8(&input.data[src..src + n], &filter.data[f..f + n]);
+                        acc = acc.wrapping_add(dot).wrapping_sub(zwi);
                     }
                     out.push(acc);
                 }

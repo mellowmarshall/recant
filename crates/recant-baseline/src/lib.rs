@@ -26,10 +26,11 @@
 //!   OpenROAD scripts and the testbenches (PicoRV32's, and CV32E40P's
 //!   with its OBI ports), written at run time; [`sdf`] adapts the SDF for
 //!   Icarus.
-//! - [`flow`]: the steps, with the simulations in [`flow_sim`]; [`summary`] reads their outputs and checks them,
+//! - [`flow`]: the steps, with the simulations in [`flow_sim`] and
+//!   CV32E40P's gate-level runs in [`flow_gate_b`]; [`summary`] reads their outputs and checks them,
 //!   with [`reports`], [`netlist`], [`vcd`], [`spef`] and [`energy`];
 //!   [`markdown`] writes the tables. [`report_b`] reads and checks
-//!   Baseline B's runs.
+//!   Baseline B's runs, with their energy in [`report_b_energy`].
 //! - [`mix`]: the instruction mix of each RTL run, and which workloads are
 //!   short enough for gate-level simulation; [`model`] fits the
 //!   instruction-level energy model to the gate-level runs (with
@@ -58,6 +59,7 @@ pub mod elf;
 pub mod energy;
 pub mod energy_tsv;
 pub mod flow;
+pub mod flow_gate_b;
 pub mod flow_sim;
 pub mod glitch;
 pub mod kernel;
@@ -73,6 +75,7 @@ pub mod nnls;
 pub mod pnr;
 pub mod provenance;
 pub mod report_b;
+pub mod report_b_energy;
 pub mod reports;
 pub mod sample;
 pub mod sample_report;

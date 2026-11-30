@@ -16,8 +16,8 @@ pub const OSS_CAD_SUITE: &str = "oss-cad-suite-20261101";
 pub const OPENROAD_THREADS: &str = "4";
 
 /// CV32E40P's place-and-route thread count: its detailed routing is
-/// about ten times PicoRV32's.
-pub const CV32E40P_PNR_THREADS: &str = "8";
+/// about ten times PicoRV32's, so it takes most of a 16-core host.
+pub const CV32E40P_PNR_THREADS: &str = "12";
 
 /// The lowest scheduling priority: every tool runs under `nice -n 19`.
 const NICE: &str = "19";

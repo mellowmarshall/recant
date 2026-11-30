@@ -1,8 +1,8 @@
-//! Baseline B's report (#49, slice 1): CV32E40P's RTL runs of each
-//! workload on both images, B-simd (the CORE-V kernels) and B-scalar (the
-//! RV32IM image of Baseline A), checked against the golden values, and
-//! each design's synthesis and place-and-route figures. Its gate-level
-//! power is the next slice's.
+//! Baseline B's report (#49): CV32E40P's RTL runs of each workload on
+//! both images, B-simd (the CORE-V kernels) and B-scalar (the RV32IM
+//! image of Baseline A), checked against the golden values, each
+//! design's synthesis and place-and-route figures, and the energy of
+//! every run at gate level ([`crate::report_b_energy`], slice 2, #1027).
 //!
 //! The checks: every run's results equal the golden values; it ran the
 //! workload selected and loaded its image (`IMAGE` line); it counted
@@ -14,6 +14,7 @@ use crate::core::{SCALAR, SIMD};
 use crate::design::Gating;
 use crate::flow::Flow;
 use crate::netlist::ClockTree;
+use crate::report_b_energy::EnergyB;
 use crate::reports::{self, Slack};
 use crate::sim::SimRun;
 use crate::{pnr, sample, suite, workload};
@@ -54,7 +55,7 @@ pub struct DesignB {
     pub slack: Slack,
 }
 
-/// Everything slice 1 measures on CV32E40P.
+/// Everything the flow measures on CV32E40P.
 #[derive(Debug)]
 pub struct ReportB {
     /// The RTL runs, in workload order.
@@ -63,6 +64,8 @@ pub struct ReportB {
     pub designs: Vec<DesignB>,
     /// Each RTL log, the image hash it loaded and its image's hash.
     pub images: Vec<(String, Option<u64>, u64)>,
+    /// The gate-level runs of each routed design option.
+    pub energy: Vec<EnergyB>,
 }
 
 impl ReportB {
@@ -92,7 +95,9 @@ impl ReportB {
             });
         }
         let mut designs = Vec::new();
+        let mut energy = Vec::new();
         for &g in &flow.designs {
+            energy.push(EnergyB::read(flow, g)?);
             let pnr_dir = flow.design_dir(g, "pnr");
             designs.push(DesignB {
                 gating: g,
@@ -108,6 +113,7 @@ impl ReportB {
             rtl,
             designs,
             images,
+            energy,
         })
     }
 
@@ -156,6 +162,9 @@ impl ReportB {
                     d.clock.gates
                 ));
             }
+        }
+        for (e, d) in self.energy.iter().zip(&self.designs) {
+            e.failures(d.clock.nets.len(), &mut f);
         }
         f
     }
@@ -212,6 +221,20 @@ impl ReportB {
                 d.drc,
             );
         }
+        for e in &self.energy {
+            s += &e.markdown();
+        }
         s
+    }
+
+    /// `baseline_b.tsv` of the gated design, with the tool versions of
+    /// `versions`; `None` without a gated design.
+    pub fn tsv(&self, versions: &str) -> Option<String> {
+        let (e, d) = self
+            .energy
+            .iter()
+            .zip(&self.designs)
+            .find(|(e, _)| e.gating == Gating::Gated)?;
+        Some(crate::report_b_energy::tsv(e, d, versions))
     }
 }

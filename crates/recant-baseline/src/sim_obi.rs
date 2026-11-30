@@ -21,6 +21,13 @@
 //! (`mhpmevent_minstret_i` of its CSR unit, one pulse per instruction
 //! that leaves decode), by hierarchical name into the RTL netlist that
 //! yosys-slang elaborates ([`elab_script`]): the RTL run only.
+//!
+//! The gate-level runs ([`crate::flow_gate_b`]) compile the same
+//! testbench on the post-route netlist with [`crate::sim`]'s defines:
+//! `NETLIST` (the netlist key, printed; no retired count, which comes
+//! from the RTL run), `SDF` (annotate the post-route delays) and `VCD`
+//! (dump the core's nets and its cells' pins, depth 2, from reset
+//! release to the end). Their `HASH` line must equal the RTL run's.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -53,6 +60,10 @@ module tb;
     .data_we(data_we), .data_be(data_be), .data_addr(data_addr),
     .data_wdata(data_wdata), .data_rdata(data_rdata));
 
+`ifdef SDF
+  initial $sdf_annotate(`SDF, dut);
+`endif
+
   reg [31:0] mem [0:WORDS-1];
   reg [31:0] result [0:RESULT_WORDS-1];
   integer cycles = 0, fetches = 0, retired = 0, start_ps = 0, i;
@@ -67,6 +78,9 @@ module tb;
     $readmemh(`IMAGE, mem);
     for (i = 0; i < WORDS; i = i + 1) image_hash = (image_hash ^ {32'b0, mem[i]}) * 64'h100000001b3;
     $display("IMAGE hash=%h", image_hash);
+`ifdef NETLIST
+    $display("NETLIST hash=%h", `NETLIST);
+`endif
     if (!$value$plusargs("workload=%d", workload)) begin
       $display("ERROR no +workload=N argument");
       $finish;
@@ -77,7 +91,9 @@ module tb;
     instr_rvalid <= #(`IN_DELAY) 1'b0;
     data_rvalid <= #(`IN_DELAY) 1'b0;
     if (running) cycles <= cycles + 1;
+`ifndef NETLIST
     if (running && dut.@MINSTRET@) retired <= retired + 1;
+`endif
     if (resetn && instr_req) begin
       if (instr_addr >= 4*WORDS) begin
         $display("ERROR fetch outside the RAM at %08x, cycle %0d (a trap)", instr_addr, cycles);
@@ -125,6 +141,10 @@ module tb;
     resetn = 1'b1;
     running = 1'b1;
     start_ps = $time;
+`ifdef VCD
+    $dumpfile(`VCD);
+    $dumpvars(2, dut);
+`endif
     repeat (`MAX_CYCLES) @(posedge clk);
     $display("ERROR timeout after %0d cycles", `MAX_CYCLES);
     $finish;

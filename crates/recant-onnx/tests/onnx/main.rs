@@ -7,6 +7,7 @@ mod edges;
 mod import;
 mod malformed;
 mod ort;
+mod residual;
 mod rmir;
 
 use recant_onnx::Imported;
@@ -39,6 +40,18 @@ pub const CNN1D_ORT: &str = include_str!("../../data/digits_cnn1d_qdq_ort.tsv");
 pub const CONV_TIE: &[u8] = include_bytes!("../../data/conv_tie_probe.onnx");
 /// ORT 1.32.0 on it.
 pub const CONV_TIE_ORT: &str = include_str!("../../data/conv_tie_probe_ort.tsv");
+
+/// The committed QDQ digits residual 1-D CNN (Conv, skip Add, AveragePool
+/// of 2 taps, Flatten, Gemm).
+pub const RESNET: &[u8] = include_bytes!("../../data/digits_resnet1d_qdq.onnx");
+/// ORT 1.32.0 on it.
+pub const RESNET_ORT: &str = include_str!("../../data/digits_resnet1d_qdq_ort.tsv");
+/// The committed pool, residual and layout probe (AveragePool and
+/// GlobalAveragePool 1-D and 2-D, a skip Add of distinct scales, Reshape,
+/// Squeeze, Unsqueeze, Flatten).
+pub const POOLS: &[u8] = include_bytes!("../../data/pool_view_probe.onnx");
+/// ORT 1.32.0 on it.
+pub const POOLS_ORT: &str = include_str!("../../data/pool_view_probe_ort.tsv");
 
 /// One row of an ORT record: the float input, the int8 tensors ORT gave
 /// (the input's `QuantizeLinear`, then each layer's output) and the
@@ -113,14 +126,14 @@ pub fn rows(tsv: &str) -> Vec<Row> {
     .collect()
 }
 
-/// The requantizing layers of `m`, in order (its MaxPool stages left out).
+/// The requantizing layers of `m`, in order (its other stages left out).
 pub fn layers(m: &Imported) -> Vec<&QLayer> {
     m.net
         .stages
         .iter()
         .filter_map(|s| match s {
             Stage::Layer(l) => Some(l),
-            Stage::MaxPool(_) => None,
+            _ => None,
         })
         .collect()
 }
@@ -148,6 +161,27 @@ pub fn cnn1d() -> Imported {
 /// The convolution tie probe, imported.
 pub fn conv_tie() -> Imported {
     recant_onnx::import(CONV_TIE).expect("the committed convolution tie probe imports")
+}
+
+/// The pool, residual and layout probe, imported.
+pub fn pools() -> Imported {
+    recant_onnx::import(POOLS).expect("the committed pool probe imports")
+}
+
+/// `bytes` matched and given its ROM and layout, with no source: the
+/// import without its toolchain check (which takes seconds for the
+/// residual CNN), for the golden and the tables.
+pub fn lowered(bytes: &[u8]) -> Imported {
+    let model = recant_onnx::proto::model(bytes).expect("decodes");
+    let net = recant_onnx::graph::lower(&model).expect("matches");
+    let rom = recant_onnx::emit::rom(&net).expect("a ROM");
+    let layout = recant_onnx::emit::layout(&net);
+    Imported {
+        source: String::new(),
+        rom,
+        layout,
+        net,
+    }
 }
 
 /// The chain probe model, imported.

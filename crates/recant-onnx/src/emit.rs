@@ -19,9 +19,21 @@
 //! is the bit it may set), subtracts 128, and uncalls it, so `acc` is 0
 //! again. A MaxPool stage selects each output's greatest input into its
 //! zero output word by signed compares (the private `emit_conv` module).
+//! An average pool sums its window into `acc` and searches its step table
+//! the same way, or reads a window of 1 or 2 taps from its table by the
+//! taps; a residual `Add` reads each output from its 65,536-word table by
+//! both inputs (the private `emit_pool` module).
+//!
+//! **Values.** Value 0 is the input `x*`, value `v` stage `v - 1`'s
+//! output: a buffer `h<v-1>_*`, or `y*` for the last stage. A stage reads
+//! the value before it, and a residual `Add` an earlier one too, so a
+//! skip's buffer has two readers; the layout ops have no stage and no
+//! word (`crate::view`).
 //!
 //! **Bennett.** `infer` calls each stage in order, then uncalls every
-//! stage but the last in reverse order: the hidden buffers are 0 again and
+//! stage but the last in reverse order: each stage's inputs are unchanged
+//! until its own uncall (a skip's buffer stays until the stage that wrote
+//! it is uncalled, after the `Add`), so the hidden buffers are 0 again and
 //! only `x` and `y` hold values. It parks every hidden buffer and both
 //! scratch words NullZero (`parkz`, which stops with `SNull` on a nonzero
 //! word), so its park summary states them zero. `main` runs `infer` and
@@ -29,19 +41,23 @@
 
 use crate::ImportError;
 use crate::emit_conv::{mac, select};
+use crate::emit_pool::{lut2, pool_body};
 use crate::graph::{Net, Stage};
 use crate::requant::{STEPS, acc_range, folded, thresholds};
+use crate::residual::TABLE;
 use std::fmt::Write;
 use std::ops::Range;
 
-/// Where one layer's data sits in the ROM.
+/// Where one stage's data sits in the ROM. A pool or a residual `Add`
+/// has no weights or biases: its `w` and `b` equal its `t`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bases {
     /// The first of `n * k` weights `w - zw`, row-major.
     pub w: u32,
     /// The first of `n` folded biases.
     pub b: u32,
-    /// The first of the 255 step-table thresholds.
+    /// The first of the 255 step-table thresholds (of a pool, its first
+    /// block; of an `Add`, its 65,536-word table).
     pub t: u32,
 }
 
@@ -52,8 +68,9 @@ pub struct Rom {
     pub words: Vec<u32>,
     /// Each stage's bases (`None` for a MaxPool, which reads no ROM).
     pub stages: Vec<Option<Bases>>,
-    /// Each stage's step table, as signed thresholds (empty for a
-    /// MaxPool).
+    /// Each stage's tables as signed words: a layer's 255 thresholds, a
+    /// pool's blocks one after another (`crate::pool::AvgPool::blocks`),
+    /// an `Add`'s 65,536 outputs; empty for a MaxPool.
     pub tables: Vec<Vec<i32>>,
 }
 
@@ -96,14 +113,15 @@ pub const MAX_ROM_WORDS: usize = 1 << 20;
 /// The ROM of `net`, or a refusal when a layer's accumulators can pass
 /// i32 or the ROM would pass [`MAX_ROM_WORDS`].
 pub fn rom(net: &Net) -> Result<Rom, ImportError> {
-    let words: usize = net
-        .stages
-        .iter()
-        .map(|s| match s {
+    let mut words = 0usize;
+    for (i, s) in net.stages.iter().enumerate() {
+        words += match s {
             Stage::Layer(l) => l.w.len() + l.n + STEPS,
             Stage::MaxPool(_) => 0,
-        })
-        .sum();
+            Stage::AvgPool(p) => p.blocks(i)?.iter().map(Vec::len).sum(),
+            Stage::Add(_) => TABLE,
+        };
+    }
     if words > MAX_ROM_WORDS {
         return Err(ImportError::RomSize(words));
     }
@@ -113,11 +131,25 @@ pub fn rom(net: &Net) -> Result<Rom, ImportError> {
         tables: Vec::new(),
     };
     for (i, s) in net.stages.iter().enumerate() {
-        let Stage::Layer(l) = s else {
-            r.stages.push(None);
-            r.tables.push(Vec::new());
-            continue;
+        let at = r.words.len() as u32;
+        let words = match s {
+            Stage::Layer(_) => None,
+            Stage::MaxPool(_) => Some(Vec::new()),
+            Stage::AvgPool(p) => Some(p.blocks(i)?.concat()),
+            Stage::Add(a) => Some(a.table()),
         };
+        if let Some(t) = words {
+            r.words.extend(t.iter().map(|v| *v as u32));
+            let b = Bases {
+                w: at,
+                b: at,
+                t: at,
+            };
+            r.stages.push((!t.is_empty()).then_some(b));
+            r.tables.push(t);
+            continue;
+        }
+        let Stage::Layer(l) = s else { continue };
         let range = acc_range(l, i)?;
         let (w, b) = folded(l);
         let t = thresholds(l, range);
@@ -138,19 +170,21 @@ pub fn rom(net: &Net) -> Result<Rom, ImportError> {
     Ok(r)
 }
 
-/// The names of stage `l`'s inputs and outputs.
+/// The word names of value `v`: the input `x*` (0), a hidden buffer
+/// `h<v-1>_*`, or the output `y*` (the last stage's).
+fn value(net: &Net, v: usize) -> Vec<String> {
+    let last = net.stages.len();
+    let (prefix, n) = match v {
+        0 => ("x".to_string(), net.stages[0].inputs()),
+        v if v == last => ("y".to_string(), net.stages[v - 1].outputs()),
+        v => (format!("h{}_", v - 1), net.stages[v - 1].outputs()),
+    };
+    (0..n).map(|i| format!("{prefix}{i}")).collect()
+}
+
+/// The names of stage `l`'s input (the value before it) and outputs.
 fn names(net: &Net, l: usize) -> (Vec<String>, Vec<String>) {
-    let last = net.stages.len() - 1;
-    let s = &net.stages[l];
-    let ins = match l {
-        0 => (0..s.inputs()).map(|i| format!("x{i}")).collect(),
-        _ => (0..s.inputs()).map(|i| format!("h{}_{i}", l - 1)).collect(),
-    };
-    let outs = match l == last {
-        true => (0..s.outputs()).map(|j| format!("y{j}")).collect(),
-        false => (0..s.outputs()).map(|j| format!("h{l}_{j}")).collect(),
-    };
-    (ins, outs)
+    (value(net, l), value(net, l + 1))
 }
 
 /// The store layout of `net`.
@@ -181,7 +215,7 @@ fn procedure(out: &mut String, name: &str, body: &[String]) {
 }
 
 /// The requantization of `acc` into the zero word `o` by the table at `t`.
-fn requant(o: &str, t: u32, body: &mut Vec<String>) {
+pub(crate) fn requant(o: &str, t: u32, body: &mut Vec<String>) {
     for s in (0..8).rev().map(|s| 1u32 << s) {
         let load = format!("t ^= m[{o} + {}]", t + s - 1);
         body.push(load.clone());
@@ -200,6 +234,9 @@ pub fn source(net: &Net, rom: &Rom, lay: &Layout) -> String {
                 Stage::Layer(l) if l.conv.is_some() => "conv",
                 Stage::Layer(_) => "dense",
                 Stage::MaxPool(_) => "maxpool",
+                Stage::AvgPool(p) if p.global => "globalavgpool",
+                Stage::AvgPool(_) => "avgpool",
+                Stage::Add(_) => "add",
             };
             format!("{kind} {}", s.outputs())
         }))
@@ -220,12 +257,19 @@ pub fn source(net: &Net, rom: &Rom, lay: &Layout) -> String {
         rom.words.len()
     );
     for (i, b) in rom.stages.iter().enumerate() {
-        if let Some(b) = b {
-            let _ = writeln!(
-                out,
-                "//   stage {i}: weights at {}, biases at {}, {STEPS}-step table at {}",
-                b.w, b.b, b.t
-            );
+        match (b, &net.stages[i]) {
+            (Some(b), Stage::Layer(_)) => {
+                let _ = writeln!(
+                    out,
+                    "//   stage {i}: weights at {}, biases at {}, {STEPS}-step table at {}",
+                    b.w, b.b, b.t
+                );
+            }
+            (Some(b), _) => {
+                let words = rom.tables[i].len();
+                let _ = writeln!(out, "//   stage {i}: {words}-word table at {}", b.t);
+            }
+            (None, _) => {}
         }
     }
     out.push('\n');
@@ -256,8 +300,21 @@ pub fn source(net: &Net, rom: &Rom, lay: &Layout) -> String {
                     body.extend(select(o, &v));
                 }
             }
-            // `rom` gives every layer its bases
-            (Stage::Layer(_), None) => {}
+            (Stage::AvgPool(p), Some(b)) => {
+                let (procs, stage) = pool_body(p, l, *b, &ins, &outs);
+                for (name, sum) in procs {
+                    procedure(&mut out, &name, &sum);
+                }
+                body = stage;
+            }
+            (Stage::Add(t), Some(b)) => {
+                let [a, c] = t.inputs.map(|(v, _)| value(net, v));
+                for (j, o) in outs.iter().enumerate() {
+                    body.push(lut2(o, b.t, &a[j], &c[j]));
+                }
+            }
+            // `rom` gives every layer, pool and Add its bases
+            (_, None) => {}
         }
         layer_procs.push((format!("layer{l}"), body));
     }

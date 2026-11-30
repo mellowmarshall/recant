@@ -25,7 +25,7 @@
 
 use crate::ImportError;
 use crate::conv::max_pool;
-use crate::graph::{QLayer, Stage};
+use crate::graph::{Net, QLayer, Stage};
 
 /// The least int8 value.
 pub const QMIN: i32 = -128;
@@ -92,12 +92,37 @@ pub fn forward(l: &QLayer, x: &[i32]) -> Vec<i32> {
         .collect()
 }
 
-/// The golden stage: [`forward`] of a layer, [`max_pool`] of a MaxPool.
-pub fn stage(s: &Stage, x: &[i32]) -> Vec<i32> {
+/// The golden stage on the values so far (`vals[0]` the int8 input,
+/// `vals[v]` stage `v - 1`'s output): [`forward`] of a layer, [`max_pool`]
+/// of a MaxPool, [`crate::pool::AvgPool::forward`] of an average pool on
+/// the last value, and [`crate::residual::QAdd::value`] of a residual
+/// `Add` on its two values, elementwise.
+pub fn stage(s: &Stage, vals: &[Vec<i32>]) -> Vec<i32> {
+    let x = vals.last().map_or(&[][..], Vec::as_slice);
     match s {
         Stage::Layer(l) => forward(l, x),
         Stage::MaxPool(w) => max_pool(w, x),
+        Stage::AvgPool(p) => p.forward(x),
+        Stage::Add(a) => {
+            let [(i, _), (k, _)] = a.inputs;
+            vals[i]
+                .iter()
+                .zip(&vals[k])
+                .map(|(x, y)| a.value(*x, *y))
+                .collect()
+        }
     }
+}
+
+/// The golden values of `net` on the int8 input `x`: `x`, then each
+/// stage's output.
+pub fn values(net: &Net, x: &[i32]) -> Vec<Vec<i32>> {
+    let mut vals = vec![x.to_vec()];
+    for s in &net.stages {
+        let v = stage(s, &vals);
+        vals.push(v);
+    }
+    vals
 }
 
 /// The ROM form of `l`'s weights, `w - zw`, and of its biases, with the
@@ -156,8 +181,13 @@ pub fn acc_range(l: &QLayer, index: usize) -> Result<(i32, i32), ImportError> {
 /// accumulator in the range whose [`requant`] is at least `QMIN + k + 1`;
 /// `i32::MIN` when `lo` already reaches it, `hi + 1` when no accumulator in
 /// the range does. Ascending.
-pub fn thresholds(l: &QLayer, (lo, hi): (i32, i32)) -> Vec<i32> {
-    let g = |a: i32| requant(a, l.s_f32, l.zy, l.relu);
+pub fn thresholds(l: &QLayer, range: (i32, i32)) -> Vec<i32> {
+    thresholds_by(|a| requant(a, l.s_f32, l.zy, l.relu), range)
+}
+
+/// The 255 thresholds of the monotone int8 map `g` over `[lo, hi]`, as
+/// [`thresholds`] finds them.
+pub fn thresholds_by(g: impl Fn(i32) -> i32, (lo, hi): (i32, i32)) -> Vec<i32> {
     (0..STEPS as i32)
         .map(|k| {
             let want = QMIN + k + 1;

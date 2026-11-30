@@ -254,6 +254,12 @@ impl OnnxModel {
                     .map(Some)
                     .map_err(|e| format!("stage {i}: {e}")),
                 Stage::MaxPool(_) => Ok(None),
+                Stage::AvgPool(_) => Err(format!(
+                    "stage {i}: AvgPool is not supported by the engine ledger"
+                )),
+                Stage::Add(_) => Err(format!(
+                    "stage {i}: residual Add is not supported by the engine ledger"
+                )),
             })
             .collect::<Result<_, _>>()?;
         let weight_bytes = m
@@ -262,7 +268,7 @@ impl OnnxModel {
             .iter()
             .map(|s| match s {
                 Stage::Layer(l) => l.w.len(),
-                Stage::MaxPool(_) => 0,
+                Stage::MaxPool(_) | Stage::AvgPool(_) | Stage::Add(_) => 0,
             })
             .sum();
         Ok(OnnxModel {
@@ -290,17 +296,18 @@ impl OnnxModel {
                 self.net.stages.len()
             ));
         }
-        let (mut x, mut tiles, mut outputs) = (xq.to_vec(), Vec::new(), Vec::new());
+        let (mut vals, mut tiles, mut outputs) = (vec![xq.to_vec()], Vec::new(), Vec::new());
         for (i, (s, rec)) in self.net.stages.iter().zip(ort).enumerate() {
-            let y = stage(s, &x);
+            let y = stage(s, &vals);
             if &y != rec {
                 return Err(format!("stage {i}: the golden differs from ORT's record"));
             }
             if let (Stage::Layer(l), Some(t)) = (s, &self.requants[i]) {
-                tiles.extend(self::tiles(i, l, t, &x, &y)?);
+                let x = vals.last().expect("vals starts with the input");
+                tiles.extend(self::tiles(i, l, t, x, &y)?);
             }
             outputs.push(y.clone());
-            x = y;
+            vals.push(y);
         }
         Ok(OnnxInference {
             fir,

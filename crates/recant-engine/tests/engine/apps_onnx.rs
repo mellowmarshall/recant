@@ -48,7 +48,7 @@ fn layers(bytes: &[u8]) -> Vec<(usize, QLayer)> {
         .enumerate()
         .filter_map(|(i, s)| match s {
             Stage::Layer(l) => Some((i, l)),
-            Stage::MaxPool(_) => None,
+            Stage::MaxPool(_) | Stage::AvgPool(_) | Stage::Add(_) => None,
         })
         .collect()
 }
@@ -313,7 +313,9 @@ fn onnx_cnn_inference_is_bit_exact_with_ort_on_every_row_and_reverses() {
                 let y = &r.q[1 + t.stage];
                 let rows = match &m.net.stages[t.stage] {
                     Stage::Layer(l) => l.n / channels(l),
-                    Stage::MaxPool(_) => unreachable!("a tile is a layer"),
+                    Stage::MaxPool(_) | Stage::AvgPool(_) | Stage::Add(_) => {
+                        unreachable!("a tile is a layer")
+                    }
                 };
                 let (r0, c0) = t.at;
                 let mut k = 0;

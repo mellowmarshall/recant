@@ -1,7 +1,8 @@
-# recant-onnx: the ONNX QDQ importer, slices 1 and 2
+# recant-onnx: the ONNX QDQ importer, slices 1 to 3
 
 `recant-onnx` (issue #934, slice 1 of #47; issue #947, slice 2: 1-D and
-2-D convolution and max pooling) imports a quantized model in the QDQ
+2-D convolution and max pooling; issue #968, slice 3: average pooling,
+residual skip connections and the layout ops) imports a quantized model in the QDQ
 format that ONNX Runtime's `quantize_static` writes. It gives native
 `.rc` source, a read-only ROM image and the layer table. The crate uses no
 third-party code. It depends only on `recant-syntax` and `recant-mir`.
@@ -14,6 +15,13 @@ integer kernels wherever those accumulate exactly:
 
 - its S8S8 `QGemm`, and its `QLinearConv` and int8 `MaxPool`
   (`NhwcMaxPool`), checked on every committed row;
+- its `QLinearAdd`, `QLinearGlobalAveragePool` and `QLinearAveragePool`
+  (slice 3), as ORT runs them with int8 kept (the session config
+  `session.qdqisint8allowed = 1`, the default on ARM64), checked on every
+  committed row. With its default x86-64 config, ORT's `QDQS8ToU8`
+  rewrite moves every int8 activation to uint8 but a value read twice, so
+  a residual block mixes the two types and ORT runs it in float
+  (`data/digits_resnet1d_qdq_ort.tsv` header);
 - its VNNI and ARM paths;
 - on x86-64 AVX2 or AVX-512 with no VNNI, its U8S8 `QGemm` when every
   weight lies in [-64, 64] (`quantize_static(reduce_range=True)`).
@@ -37,6 +45,10 @@ recant_onnx::import(&bytes) -> Result<Imported { source, rom, layout, net }, Imp
 | `requant` | The ORT golden and the 255-threshold step tables |
 | `emit` | The `.rc` program and its ROM, checked through parse, check, R-MIR lowering, well-formedness and park flags |
 | `emit_conv` | (private) A layer output's MACs over its taps, and a MaxPool output's reversible selection |
+| `pool` | `AveragePool` and `GlobalAveragePool`: the ORT goldens and the exact ROM tables (slice 3) |
+| `residual` | The skip `Add`: the `QLinearAdd` golden, its 65,536-word table and the skip matcher (slice 3) |
+| `view` | (private) `Flatten`, `Reshape`, `Squeeze` and `Unsqueeze`: the shape rules of one sample (slice 3) |
+| `emit_pool` | (private) A pool output's window sum or table read, and an `Add` output's table read (slice 3) |
 
 ## What is read
 
@@ -61,8 +73,19 @@ The `ai.onnx` domain only, at opset 13 or later. The chain is:
 - `MaxPool` stages: on the int8 value itself, or as
   `DequantizeLinear -> MaxPool -> QuantizeLinear` with one scale and zero
   point (ORT runs both as int8 `MaxPool`);
-- `Flatten` (axis 1) and `Reshape` to `[1, w]`, `[1, -1]` or `[-1, w]`
-  pass through. Each layer reads a 2-D value of its input count;
+- `AveragePool` (1-D and 2-D) and `GlobalAveragePool` stages, as
+  `DequantizeLinear -> op -> QuantizeLinear`;
+- residual `Add` stages: an earlier int8 value read again through a
+  `DequantizeLinear` of its params (shared with the next stage's, or its
+  own) and added to the chain's value of the same shape, then a
+  `QuantizeLinear`; each input has its own scale and zero point;
+- `Flatten` (`axis` in `[-rank, rank]`), `Reshape` (a constant int64
+  shape with at most one `-1` and `0` copies, `allowzero` 0 or 1),
+  `Squeeze` and `Unsqueeze` (opset 13 constant int64 `axes`) pass
+  through, on the int8 value or between a `DequantizeLinear` and a
+  `QuantizeLinear` of one scale and zero point. Each one keeps the
+  values' order and must keep the batch dim at 1, so it has no stage and
+  no store word. Each layer reads a 2-D value of its input count;
 - a `DequantizeLinear` that gives the one graph output, a float
   `[batch, n]`.
 
@@ -74,6 +97,8 @@ Its output size is ONNX's `(in + p_begin + p_end - k) / stride + 1`.
 All activations are int8 and per-tensor, and all weights are int8. Every
 requantization scale is finite and positive. Every node must be on the
 chain, and every node has its op's input count and exactly one output.
+Every value has one reader, but a residual skip, which has the next
+stage and the `Add`.
 
 These are refused by name (`ImportError`):
 
@@ -111,6 +136,23 @@ These are refused by name (`ImportError`):
   rank other than 3 or 4 for a window (`Graph`);
 - a requantizing MaxPool, whose output scale or zero point is not its
   input's (`Graph`);
+- on an `AveragePool`, `ceil_mode` other than 0, `count_include_pad`
+  other than 0 or 1, `storage_order`, and a window of more than 64
+  inputs (`Attribute`); a `GlobalAveragePool` with an attribute
+  (`Attribute`), or of `2^24` or more pixels or a scale outside MLAS's
+  `[2^-32, 256)` (`Graph`); an `AveragePool` window of more than 2 taps
+  whose `f32` sum is inexact (`Graph`, below);
+- a residual `Add` of two shapes, of a value that is not an earlier
+  int8 value, of a value read by a third node, with an attribute, not
+  followed by a `QuantizeLinear` (a `Relu` there), or with a
+  requantization ratio that is not finite and positive (`Graph`,
+  `Attribute`);
+- a layout op whose output batch dim is not 1, a `Reshape` with two
+  `-1`s, a dim below -1, a zero dim, a `0` past the input's rank or
+  another element count, and a `Squeeze` or `Unsqueeze` axis out of
+  range, given twice, of a dim other than 1, or past rank 8 (`View`); a
+  `Flatten` axis out of range and an `axes` attribute (`Attribute`); a
+  shape or axes that is not a 1-D int64 constant (`Shape`);
 - Gemm `alpha`/`beta` other than 1 and `transA` (`Attribute`);
 - a `Relu` before a zero point other than -128 (`Graph`): ORT 1.32.0 then
   runs the layer in float (`FusedGemm`, `FusedConv`), as the chain probe's
@@ -137,6 +179,32 @@ golden on the layer's whole reachable accumulator range. This is true for
 each scale, the clamp, a `Relu`, and each exact half-way case. TFLite's
 fixed-point double rounding (`recant_workloads::quant`) gives a different
 result at these half-way cases.
+
+**Slice 3** (each measured against live ORT on every int8 input of
+hundreds of scale sets before the records were made):
+
+- `QLinearAdd` (MLAS): `r_a = s_a / s_y`, `r_b = s_b / s_y`, the fixed
+  part `f = f32(z_y) - fma(r_a, z_a, f32(r_b * z_b))`, then `fma(a, r_a,
+  fma(b, r_b, f))` rounded half to even (`cvtps2dq`: a NaN or a value
+  outside i32 gives `i32::MIN`) and saturated: no difference on 557 full
+  256 x 256 grids of `(a, b)`. The zero point is inside the rounding.
+- `QLinearGlobalAveragePool` (MLAS): the exact sum `K = sum (x - zx)`,
+  then `requant::requant(K, sx / (sy * N))`: rounding, then `zy`.
+- `QLinearAveragePool` (float): `d_i = sx * f32(x_i - zx)` summed in
+  `f32` from 0, divided by the count, divided by `sy`, plus `f32(zy)`,
+  rounded half to even: the zero point is inside the rounding, unlike
+  ONNX's `QuantizeLinear`. `quantize_static` gives an AveragePool one
+  scale and zero point on both sides, so its exact average `K / count`
+  is often a half-way case, where the `f32` roundings of the sum can move
+  the output by one step, by the order of the window's values. So the
+  importer reads an `AveragePool` key `(m taps, count)` exactly or not at
+  all: when `M * 255 * m < 2^24` (`M` the odd part of `sx`'s
+  significand) every `d_i` and partial sum is exact, and a 255-step table
+  over the window sum is exact; else a window of 1 or 2 taps reads a
+  table of ORT's chain over its ordered int8 taps (256 or 65,536 words;
+  `0 + d_1` is exact and `f32` addition commutes, so the order cannot
+  matter); else it is refused. A trained 2-D variant with 2x2 windows
+  showed the order effect on a real image (the record's header).
 
 A convolution is a layer whose output `j` reads only its taps: the
 window's in-input pixels. ONNX pads a convolution with the input zero
@@ -165,6 +233,15 @@ accumulator is found per output, in i64, over that output's own taps.
   `c_i` reads only the inputs, so the exit assertion is the entry
   condition and the stage runs backward as `o -= v_i`. It reads no ROM
   and needs no scratch word.
+- **Average pool:** a step-table key sums its window into `acc`
+  (`acc += x_i`) and searches the table as a layer does; a table key of 1
+  or 2 taps reads its output from the ROM by its taps (`o ^= m[base +
+  32896 + a * 256 + b]`), its own inverse.
+- **Residual `Add`:** each output reads its 65,536-word table by both
+  inputs, `o ^= m[base + 32896 + a * 256 + b]`. The skip's buffer is read
+  by two stages; it stays until the stage that wrote it is uncalled,
+  after the `Add`. The layout ops have no stage and no word: the next
+  stage reads the same words under the new shape.
 - **Bennett:** `infer` calls each stage, then uncalls each stage but the
   last in reverse order. It then parks each hidden buffer and scratch word
   NullZero (`parkz`). `main` calls `infer` and wakes these words, because
@@ -172,7 +249,7 @@ accumulator is found per output, in i64, over that output's own taps.
 
 ## The records
 
-`data/` holds six models and seven ORT 1.32.0 records. Each record is
+`data/` holds eight models and nine ORT 1.32.0 records. Each record is
 tool output with a provenance header: tool versions, dataset, SHA-256 of the
 model, and the `optimized_model_filepath` node lists, which show that
 integer `QGemm` ran. These records are not generated files (PLAYBOOK §4).
@@ -223,6 +300,24 @@ No Python runs in a test or in CI.
   each requantization scale 0.5, on 40 random inputs. ORT's
   `QLinearConv` rounds all 986 exact half-way cases half to even; TFLite
   rounds 215 of them differently.
+- `digits_resnet1d_qdq.onnx` (6,179 bytes, slice 3): `h = relu(Conv1d(1
+  -> 2, kernel 3, pads 1)(x)); h = relu(Conv1d(2 -> 2, kernel 3, pads
+  1)(h) + h)` (the skip) `-> AvgPool1d(2, 2) -> Flatten -> Linear(64 ->
+  10)` on the `load_digits` scanlines, quantized as the CNNs. Test
+  accuracy is 95.83% for float32 and for ORT int8. ORT runs `QLinearConv`,
+  `QLinearAdd`, `QLinearAveragePool` and `QGemm`; the pool keeps one scale
+  and zero point, so its average of two is a half-way case at each odd
+  sum. The record has the first 100 test images with the input, both
+  convolutions, the `Add`, the pool and the output int8 tensors and the
+  logits.
+- `pool_view_probe.onnx` (2,689 bytes, slice 3): a graph built with
+  `onnx.helper` of a QDQ `Conv` 1-D, `AveragePool` 1-D (`count_include_pad
+  = 0`, pads `[2, 1]`) and 2-D (`count_include_pad = 1`, odd output zero
+  point), int8 `Reshape`s with `0` and `-1`, a residual `Add` of distinct
+  scales around a 2-D `Conv`, `GlobalAveragePool` 2-D and 1-D, an int8
+  `Unsqueeze`, QDQ `Squeeze` and `Flatten(axis -1)`, and a `Gemm`, on 48
+  inputs. Its scales make half-way cases frequent: ORT's pools and `Add`
+  round all 535 in the record as the goldens do.
 - `tie_edges_ort.tsv`: three edits of the tie model. An output scale of
   1e-30 (requantization scale 5e29) and of 1e30 (5e-31) match the golden
   in both ORT kernels. With full-range int8 weights of 127, ORT's S8S8
@@ -255,6 +350,14 @@ No Python runs in a test or in CI.
   about 50,000 interpreter steps each way, a 1-D row about 23,250, a
   probe row about 9,300. All 100 2-D rows would pass the Tier 2
   interpreter limit; the golden checks every row.
+- **Slice 3 (`tests/onnx/residual.rs`):** the golden and the program's
+  ROM tables on every row of the residual CNN and the probe; the
+  half-way cases (the pools' and the `Add`'s zero point inside the
+  rounding, the global pool's outside it); every probe row on R-MIR and
+  every twentieth residual CNN row (5 images, about 41,000 steps each
+  way), forward and backward, with the skip buffer parked NullZero at the
+  end; one-edit refusals of each layout, pool and `Add` rule, including a
+  3-tap pool of the real model and a non-UTF-8 `Add` name.
 - **Tier 2:** each digits row on R-MIR, forward and backward. One row is
   28,795 to 28,900 interpreter steps, and the backward run takes the same
   number of steps and restores the start store. `// run:` lines through
@@ -272,3 +375,9 @@ No Python runs in a test or in CI.
 - The importer reads only one sample, int8 values and per-tensor
   quantization; convolutions of `group` 1 and dilation 1, and 1-D and
   2-D windows only.
+- An `AveragePool` of more than 2 taps a window is read only when its
+  `f32` sum is exact (a power-of-2-like input scale); a typical
+  `quantize_static` 2x2 average pool is refused.
+- The residual CNN's 100 rows all pass on R-MIR (about 25 s); Tier 1
+  runs 5 of them, as a Tier 2 test needs a budget in
+  `recant-meter-budgets`.

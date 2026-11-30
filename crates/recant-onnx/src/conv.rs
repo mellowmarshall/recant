@@ -1,7 +1,8 @@
-//! Convolution and max pooling over 1-D (`[N, C, L]`) and 2-D
+//! Convolution and pooling over 1-D (`[N, C, L]`) and 2-D
 //! (`[N, C, H, W]`) values: the window geometry ([`Window`]), its taps
 //! (compile-time im2col), the MaxPool golden ([`max_pool`]), and the
-//! matcher's reading of `Conv`, `QLinearConv` and `MaxPool` nodes.
+//! matcher's reading of `Conv`, `QLinearConv`, `MaxPool` and `AveragePool`
+//! nodes (an average's arithmetic is [`crate::pool`]'s).
 //!
 //! **Geometry.** ONNX's explicit padding: per spatial dim `d`, a begin pad
 //! `b_d` and an end pad `e_d` (`pads = [b_1.., e_1..]`), and the output
@@ -16,11 +17,12 @@
 //! **What is read.** `group = 1`, every dilation 1, `auto_pad` `NOTSET`
 //! (or absent), `kernel_shape` absent or equal to the weight's spatial dims
 //! (a MaxPool must give it), `strides` of 1 or more, and pads of 0 or
-//! more. A MaxPool also needs `ceil_mode = 0` and `storage_order = 0`,
-//! each pad less than its kernel size (so no window lies wholly in the
-//! padding), a window of at most [`MAX_POOL_WINDOW`] inputs, and an output
-//! scale and zero point equal to its input's. Each stage holds at most
-//! [`MAX_TAPS`] taps, and a MaxPool at most as many compares.
+//! more. A MaxPool or an AveragePool also needs `ceil_mode = 0`, each pad
+//! less than its kernel size (so no window lies wholly in the padding) and
+//! a window of at most [`MAX_POOL_WINDOW`] inputs; a MaxPool
+//! `storage_order = 0` and an output scale and zero point equal to its
+//! input's; an AveragePool `count_include_pad` 0 or 1. Each stage holds at
+//! most [`MAX_TAPS`] taps, and a MaxPool at most as many compares.
 //! Anything else is refused by name.
 
 use crate::ImportError;
@@ -40,9 +42,11 @@ pub const MAX_SPATIAL: usize = 2;
 /// of `m` inputs holds `m` selections of `m - 1` compares each, so its
 /// stage's `sum m * (m - 1)` is held to this bound too.
 pub const MAX_TAPS: usize = MAX_ROM_WORDS;
-/// The most inputs of one MaxPool window (its `kernel_shape` product):
-/// the selection of one output emits `m * (m - 1)` compares, so a wide
-/// window is refused before any of its work is counted.
+/// The most inputs of one MaxPool or AveragePool window (its
+/// `kernel_shape` product): the selection of one MaxPool output emits
+/// `m * (m - 1)` compares, and the importer checks every window sum of an
+/// AveragePool (`crate::pool`), so a wide window is refused before any of
+/// its work is counted.
 pub const MAX_POOL_WINDOW: usize = 64;
 
 /// A convolution's or a MaxPool's window over a `[c_in, input..]` value,
@@ -185,12 +189,14 @@ pub fn max_pool(w: &Window, x: &[i32]) -> Vec<i32> {
 }
 
 /// What reads the window: a convolution with its weight dims
-/// `[c_out, c_in, kernel..]`, or a MaxPool.
+/// `[c_out, c_in, kernel..]`, a MaxPool or an AveragePool.
 pub(crate) enum Reader<'a> {
     /// A `Conv` or `QLinearConv`.
     Conv(&'a [i64]),
     /// A `MaxPool`.
-    Pool,
+    MaxPool,
+    /// An `AveragePool`.
+    AvgPool,
 }
 
 /// An `ints` attribute of `want` positive (or, for pads, non-negative)
@@ -221,12 +227,15 @@ pub(crate) fn window(n: &Node, r: Reader<'_>, flow: &mut Flow) -> Result<Window,
             rank + 2
         ));
     }
-    let pool = matches!(r, Reader::Pool);
+    let pool = !matches!(r, Reader::Conv(_));
+    let max = matches!(r, Reader::MaxPool);
     for a in &n.attrs {
         let ok = match a.name.as_str() {
             "auto_pad" => a.s.as_deref() == Some("NOTSET"),
             "group" => !pool && a.i == Some(1),
-            "ceil_mode" | "storage_order" => pool && a.i == Some(0),
+            "ceil_mode" => pool && a.i == Some(0),
+            "storage_order" => max && a.i == Some(0),
+            "count_include_pad" => pool && !max && matches!(a.i, Some(0 | 1)),
             "dilations" => a.ints.iter().all(|d| *d == 1),
             "kernel_shape" | "pads" | "strides" => true,
             _ => false,
@@ -253,10 +262,10 @@ pub(crate) fn window(n: &Node, r: Reader<'_>, flow: &mut Flow) -> Result<Window,
             }
             (dims[0] as usize, k)
         }
-        Reader::Pool if given.is_empty() => {
-            return Err(attr(n, "kernel_shape", "a MaxPool must give it"));
+        _ if given.is_empty() => {
+            return Err(attr(n, "kernel_shape", "a pooling node must give it"));
         }
-        Reader::Pool => {
+        _ => {
             let m = given
                 .iter()
                 .try_fold(1usize, |m, k| m.checked_mul(*k))
@@ -265,7 +274,7 @@ pub(crate) fn window(n: &Node, r: Reader<'_>, flow: &mut Flow) -> Result<Window,
                 return Err(attr(
                     n,
                     "kernel_shape",
-                    "a MaxPool window of more than 64 inputs",
+                    "a pooling window of more than 64 inputs",
                 ));
             }
             (*c_in, given)
@@ -323,7 +332,7 @@ pub(crate) fn window(n: &Node, r: Reader<'_>, flow: &mut Flow) -> Result<Window,
     let channels = if pool { w.c_out } else { w.c_out * w.c_in };
     let taps = sums(1).and_then(|t| t.checked_mul(channels));
     // a MaxPool's compares: sum m * (m - 1) = sum m^2 - sum m
-    let compares = match pool {
+    let compares = match max {
         true => sums(2)
             .zip(sums(1))
             .and_then(|(q, t)| q.checked_sub(t)?.checked_mul(channels)),
@@ -348,6 +357,7 @@ fn why(name: &str) -> &'static str {
         "dilations" => "only dilation 1 is read",
         "ceil_mode" => "only ceil_mode 0 is read",
         "storage_order" => "only storage_order 0 is read",
+        "count_include_pad" => "only count_include_pad 0 or 1 is read",
         _ => "not read for this op",
     }
 }

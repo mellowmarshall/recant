@@ -11,6 +11,55 @@ use recant_onnx::graph::Stage;
 use recant_onnx::requant::{accumulate, dequantize, quantize, requant, stage, step};
 use recant_workloads::quant::{Activation, Requant, requantize};
 
+/// Stage `l` of `m` on the values so far by the program's ROM tables, as
+/// the emitted program reads them: a layer's and a pool's step tables over
+/// the accumulator or the window sum, an `Add`'s table by both inputs
+/// (`None` for a MaxPool, which has none).
+pub(crate) fn by_table(m: &Imported, l: usize, vals: &[Vec<i32>]) -> Option<Vec<i32>> {
+    let (t, a) = (&m.rom.tables[l], vals.last().expect("a value"));
+    match &m.net.stages[l] {
+        Stage::Layer(layer) => Some(
+            accumulate(layer, a)
+                .iter()
+                .map(|acc| step(t, *acc as i32))
+                .collect(),
+        ),
+        Stage::AvgPool(p) => {
+            let (keys, key) = p.keys();
+            let blocks = p.blocks(l).expect("the ROM was built");
+            let mut at = vec![0];
+            at.extend(
+                blocks
+                    .iter()
+                    .scan(0, |a, b| Some((*a + b.len(), *a += b.len()).0)),
+            );
+            let out = (0..p.window.outputs()).map(|j| {
+                let (k, taps) = (key[j], p.taps(j).0);
+                let t = &t[at[k]..at[k + 1]];
+                let v: Vec<i32> = taps.iter().map(|i| a[*i]).collect();
+                match (p.lut(keys[k], l).expect("built"), v.as_slice()) {
+                    (true, [x]) => t[(x + 128) as usize],
+                    (true, [x, y]) => t[((x + 128) * 256 + y + 128) as usize],
+                    _ => step(t, v.iter().sum()),
+                }
+            });
+            Some(out.collect())
+        }
+        Stage::Add(add) => {
+            let [(i, _), (k, _)] = add.inputs;
+            let at = |x: i32, y: i32| t[((x + 128) * 256 + y + 128) as usize];
+            Some(
+                vals[i]
+                    .iter()
+                    .zip(&vals[k])
+                    .map(|(x, y)| at(*x, *y))
+                    .collect(),
+            )
+        }
+        Stage::MaxPool(_) => None,
+    }
+}
+
 /// Check one row through the golden and the step tables; the number of
 /// int8 values compared.
 pub(crate) fn check_row(m: &Imported, r: &Row) -> usize {
@@ -20,23 +69,17 @@ pub(crate) fn check_row(m: &Imported, r: &Row) -> usize {
             .map(|x| quantize(*x, net.input.scale, net.input.zero))
             .collect();
     assert_eq!(xq, r.q[0], "{} {}: QuantizeLinear", r.kind, r.id);
-    let mut a = xq;
+    let mut vals = vec![xq];
     for (l, s) in net.stages.iter().enumerate() {
-        let by_table: Option<Vec<i32>> = match s {
-            Stage::Layer(layer) => Some(
-                accumulate(layer, &a)
-                    .iter()
-                    .map(|acc| step(&m.rom.tables[l], *acc as i32))
-                    .collect(),
-            ),
-            Stage::MaxPool(_) => None,
-        };
-        a = stage(s, &a);
-        assert_eq!(a, r.q[l + 1], "{} {}: stage {l}", r.kind, r.id);
-        if let Some(t) = by_table {
-            assert_eq!(t, a, "{} {}: stage {l} step table", r.kind, r.id);
+        let tabled = by_table(m, l, &vals);
+        let out = stage(s, &vals);
+        assert_eq!(out, r.q[l + 1], "{} {}: stage {l}", r.kind, r.id);
+        if let Some(t) = tabled {
+            assert_eq!(t, out, "{} {}: stage {l} table", r.kind, r.id);
         }
+        vals.push(out);
     }
+    let a = vals.pop().expect("an output");
     let y: Vec<u32> = a
         .iter()
         .map(|q| dequantize(*q, net.output.scale, net.output.zero).to_bits())

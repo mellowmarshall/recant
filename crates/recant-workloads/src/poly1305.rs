@@ -76,12 +76,22 @@ pub fn mac(key: &[u8; 32], msg: &[u8]) -> [u8; 16] {
     let s = u128::from_le_bytes(key[16..].try_into().expect("16 bytes"));
 
     let mut h = [0u64; 5];
-    for chunk in msg.chunks(16) {
+    let mut off = 0;
+    while off < msg.len() {
         // The block as a little-endian number with one more byte 0x01 just
         // past its end: 2^(8·len) is added, at bit 128 for a full block.
+        let len = if msg.len() - off < 16 {
+            msg.len() - off
+        } else {
+            16
+        };
         let mut b = [0u8; 17];
-        b[..chunk.len()].copy_from_slice(chunk);
-        b[chunk.len()] = 1;
+        let mut j = 0;
+        while j < len {
+            b[j] = msg[off + j];
+            j += 1;
+        }
+        b[len] = 1;
         let n = limbs(
             u128::from_le_bytes(b[..16].try_into().expect("16 bytes")),
             u64::from(b[16]),
@@ -90,6 +100,7 @@ pub fn mac(key: &[u8; 32], msg: &[u8]) -> [u8; 16] {
             h[i] += n[i];
         }
         h = mul_mod(&h, &r);
+        off += 16;
     }
 
     // Full reduction. Three carry passes leave every limb below 2^26 and

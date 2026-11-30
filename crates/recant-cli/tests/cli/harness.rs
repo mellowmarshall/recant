@@ -66,10 +66,11 @@ fn vectors_of(tag: &str, src: &str) -> Temp {
 }
 
 /// A budget file naming the program `file` by the id `recant cost` gives
-/// a file outside any repository: its absolute path.
+/// it (`energy_budget::locate`: repo-relative inside a git checkout, else
+/// its canonical path).
 fn budget_for(tag: &str, file: &Path, limits: &str) -> Temp {
-    let id = std::fs::canonicalize(file).expect("the candidate exists");
-    Temp::with(tag, &format!("{} main {limits}\n", id.display()))
+    let (id, _) = recant_cli::energy_budget::locate(&file.display().to_string());
+    Temp::with(tag, &format!("{id} main {limits}\n"))
 }
 
 /// `text` is one strict JSON value (`python3 -I -m json.tool`).

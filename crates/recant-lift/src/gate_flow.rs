@@ -202,12 +202,14 @@ pub(crate) fn debug(c: &mut Cur) -> bool {
         && c.p(')')
 }
 
-/// `br i1 %c, label %a, label %b`, or `br label %a`.
+/// `br i1 %c, label %a, label %b` (`%c` also `true` or `false`: an
+/// inlined `i1` argument, #1025, which `crate::fixed` walks), or `br
+/// label %a`.
 pub(crate) fn br(c: &mut Cur) -> bool {
     c.w("br")
         && (c.attempt(|c| {
             c.w("i1")
-                && c.local()
+                && (c.local() || c.w("true") || c.w("false"))
                 && c.p(',')
                 && c.w("label")
                 && c.local()

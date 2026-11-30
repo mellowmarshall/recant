@@ -7,14 +7,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A value: a constant (value, width), a value of the text (operand,
-/// width), a pointer (array, byte offset), or `null`.
+/// width), a pointer (array, byte offset), `null`, or `undef` (a picked
+/// `select` arm, #1025: every use refused).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum V {
     K(u64, u32),
     T(String, u32),
     P(usize, i64),
     Nul,
+    U,
 }
+
+/// Why a use of `undef` is refused (the lifter's words).
+pub(crate) const UNDEF: &str = "a use of `undef` (a `select` arm the walk picked)";
 
 /// A byte: unset, a constant, or byte `k` of a value of width `w` loaded
 /// from the caller (`Read`) or stored (`Put`). A byte with no entry is
@@ -64,6 +69,7 @@ pub(crate) fn spelled(v: &V) -> Result<String, String> {
     match v {
         V::K(x, w) => Ok(lit(*x, *w)),
         V::T(t, _) => Ok(t.clone()),
+        V::U => Err(UNDEF.into()),
         _ => Err("a pointer as an operand of an integer instruction".into()),
     }
 }
@@ -116,7 +122,7 @@ impl Text {
             .unwrap_or_default()
     }
 
-    fn addr(&mut self, a: &Arr, off: u32) -> Result<String, String> {
+    pub(crate) fn addr(&mut self, a: &Arr, off: u32) -> Result<String, String> {
         if off == 0 {
             return Ok(format!("%{}", a.name));
         }

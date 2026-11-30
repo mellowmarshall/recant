@@ -109,20 +109,22 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
     (
         2,
         &[
-            (Emu, 460_000_000),
-            (Interp, 79_000_000),
+            // #1025 S3 raised Emu, Interp, Lift, LiftIr and SmtIr by its
+            // new and raised budgets alone (whole `aes128::encrypt_block`)
+            (Emu, 610_000_000),
+            (Interp, 106_000_000),
             (Query, 2_600_000_000),
             (Egraph, 2_800_000),
             (Parse, 37_000_000),
             (Compile, 310_000_000),
-            (Lift, 430_000),
+            (Lift, 501_000),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),
             (Core, 30_000_000),
             (Route, 110_000_000),
             (Sweep, 27_000_000),
-            (LiftIr, 500_000_000),
-            (SmtIr, 420_000_000),
+            (LiftIr, 720_000_000),
+            (SmtIr, 550_000_000),
             (Bank, 1_200_000),
             (Deck, 150_000_000),
             (DeckScan, 45_000_000),

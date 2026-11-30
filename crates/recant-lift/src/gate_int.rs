@@ -69,8 +69,9 @@ pub(crate) fn icmp(c: &mut Cur) -> bool {
         || c.ty_int().is_some_and(|w| c.val(w) && c.p(',') && c.val(w))
 }
 
-/// `%v = select i1 %c, iK a, iK b`, or `ptr a, ptr b` with each a local
-/// or `null` (#1031, `crate::fixed`).
+/// `%v = select i1 %c, iK a, iK b` (an arm also `undef`, #1025:
+/// `aes128::encrypt_block`'s `i1 undef`; `crate::fixed` walks it), or
+/// `ptr a, ptr b` with each a local or `null` (#1031, `crate::fixed`).
 pub(crate) fn select(c: &mut Cur) -> bool {
     let ptr = |c: &mut Cur| c.w("ptr") && (c.local() || c.w("null"));
     c.def()
@@ -78,8 +79,10 @@ pub(crate) fn select(c: &mut Cur) -> bool {
         && c.local()
         && c.p(',')
         && (c.attempt(|c| ptr(c) && c.p(',') && ptr(c))
-            || c.ty_int()
-                .is_some_and(|w| c.val(w) && c.p(',') && c.ty_int() == Some(w) && c.val(w)))
+            || c.ty_int().is_some_and(|w| {
+                let arm = |c: &mut Cur| c.val(w) || c.w("undef");
+                arm(c) && c.p(',') && c.ty_int() == Some(w) && arm(c)
+            }))
 }
 
 /// `%v = CAST FLAGS iJ %a to iK`, `K` wider than `J` (`zext`, `sext`) or

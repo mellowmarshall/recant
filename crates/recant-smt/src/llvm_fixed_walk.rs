@@ -64,6 +64,7 @@ impl<'a> Walker<'a> {
                 .cloned()
                 .ok_or(format!("`%{n}`, which no line the walk ran defines")),
             (Opnd::Null, None) => Ok(V::Nul),
+            (Opnd::Undef, Some(_)) => Ok(V::U),
             (Opnd::Lit(k), Some(w)) => Ok(V::K(*k as u64 & mask(w), w)),
             _ => Err(format!("an operand `{o:?}` the walk does not read")),
         }
@@ -188,6 +189,7 @@ impl<'a> Walker<'a> {
                         b = j;
                         continue;
                     }
+                    V::U => return Err(e(m::UNDEF.into())),
                     _ => return Err(e("a branch on a pointer".into())),
                 },
                 Ok(_) => return Err(e(format!("the walk reaches `{}`", tail.1))),

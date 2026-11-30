@@ -16,6 +16,9 @@ pub(crate) enum Val {
     Ptr(usize, i64),
     /// `null`.
     Null,
+    /// `undef` (#1025): a `select` arm the walk picked, refused where
+    /// any line uses it.
+    Undef,
 }
 
 /// The values by name.
@@ -69,6 +72,7 @@ pub(crate) fn operand(o: &str, w: Option<u32>, env: &Env) -> Result<Val, String>
     }
     match (o, w) {
         ("null", None) => Ok(Val::Null),
+        ("undef", Some(_)) => Ok(Val::Undef),
         ("true", Some(1)) => Ok(Val::Int(1, 1)),
         ("false", Some(1)) => Ok(Val::Int(0, 1)),
         (_, Some(w)) => match o.parse::<i128>() {
@@ -80,14 +84,18 @@ pub(crate) fn operand(o: &str, w: Option<u32>, env: &Env) -> Result<Val, String>
 }
 
 /// The text a value is written as in a line of the text: a constant's
-/// literal or the value's operand; a pointer is refused.
+/// literal or the value's operand; a pointer or `undef` is refused.
 pub(crate) fn text(v: &Val) -> Result<String, String> {
     match v {
         Val::Int(k, w) => Ok(literal(*k, *w)),
         Val::Data(t, _) => Ok(t.clone()),
+        Val::Undef => Err(UNDEF.into()),
         Val::Ptr(..) | Val::Null => Err("a pointer as an operand of an integer instruction".into()),
     }
 }
+
+/// Why a use of `undef` is refused (#1025).
+pub(crate) const UNDEF: &str = "a use of `undef` (a `select` arm the walk picked)";
 
 /// The refusal of flag `f` that the constants violate.
 fn poison(f: &str) -> String {

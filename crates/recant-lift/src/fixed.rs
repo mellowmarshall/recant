@@ -11,12 +11,15 @@
 //! holds the two texts byte for byte equal.
 //!
 //! **Which functions.** One whose body has the word `null` (or `null,`)
-//! in an instruction, or, with no branch to a block at or before its own
+//! in an instruction, a `select` with an arm `undef` (#1025; not a debug
+//! record's `undef`), or a branch on `true` or `false` (an inlined `i1`
+//! argument, #1025), or, with no branch to a block at or before its own
 //! (text order: so no loop), a `store` in a block that ends in `br` into
 //! a pointer parameter itself or a `getelementptr` of one by a literal
-//! index (recursively). No function either reader took before has either
-//! (the gate refused `null`; the reading a store at a constant offset in a
-//! block that branches; a store at a run-time index, #387, is not one). A
+//! index (recursively). No function either reader took before has any
+//! (the gate refused `null`, and before #1025 an `undef` arm and a branch
+//! on a constant; the reading a store at a constant offset in a block that
+//! branches; a store at a run-time index, #387, is not one). A
 //! function whose lines do not parse into labelled blocks is not taken.
 //!
 //! **The walk.** From the entry block, block by block, with every value
@@ -30,8 +33,12 @@
 //! first, `crate::trip_fold::copy_name`). `getelementptr [inbounds] [nuw] i8|[S
 //! x i8], ptr P, IX K` moves a pointer by `K * S` bytes (a run-time `K`
 //! refused; `inbounds` inside `[0, N]`, `nuw` with `K >= 0`, else refused).
-//! `icmp eq|ne ptr P, null` is `P` being `null` (a pointer outside `[0, N]`
-//! refused); `select` on a constant picks; a `phi` takes the edge's value.
+//! `icmp eq|ne ptr P, Q` (`Q` also `null`) compares the two, each `null`
+//! or a pointer inside `[0, N]` of its array (one outside refused; #1025:
+//! two pointers into one array compare their offsets, into two arrays are
+//! refused by name); `select` on a constant picks, an `undef` arm too
+//! (#1025: a value whose every use is refused; a `select` of `undef` on a
+//! value of the text is refused); a `phi` takes the edge's value.
 //! A branch on a constant follows it; the walk ends at the one `ret`.
 //! `unreachable` and any call but the intrinsics below and a pure scalar
 //! call (`crate::scall`, written) are refused when the walk reaches them:
@@ -40,7 +47,8 @@
 //!
 //! **Memory** (`crate::fixed_mem`). `load iW` and `store iW` of `W / 8`
 //! bytes inside the array; `llvm.memset` (`i8 B`, constant length),
-//! `llvm.memcpy` between two arrays, `llvm.lifetime.start|end` of a local
+//! `llvm.memcpy` between two arrays (a caller's byte the walk has not
+//! seen read by a `load i8` there, #1025), `llvm.lifetime.start|end` of a local
 //! array (its bytes unset). A load of bytes the caller passed and the walk
 //! has not seen is written (`%v = load iW, ptr A, align 1`, `A` the
 //! parameter or a new `%fx.<k> = getelementptr inbounds nuw i8, ptr %p, IX
@@ -78,7 +86,12 @@ pub(crate) const MAX_VISITS: usize = 4_096;
 /// doc)?
 fn taken(head: &str, blocks: &[Blk]) -> bool {
     let lines = || blocks.iter().flat_map(|b| &b.1).map(|(_, t)| t.as_str());
-    if lines().any(|t| t.split_whitespace().any(|w| w == "null" || w == "null,")) {
+    let flag = |t: &str| t.starts_with("br i1 true,") || t.starts_with("br i1 false,");
+    let undef = |t: &str| {
+        t.contains(" = select ") && t.split_whitespace().any(|w| w == "undef" || w == "undef,")
+    };
+    let null = |w: &str| w == "null" || w == "null,";
+    if lines().any(|t| t.split_whitespace().any(null) || undef(t) || flag(t)) {
         return true;
     }
     let at = |l: &str| blocks.iter().position(|b| b.0 == l);

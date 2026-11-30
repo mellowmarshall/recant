@@ -55,6 +55,7 @@ pub mod profile_trace;
 pub mod profile_watch;
 pub mod scorecard;
 mod scorecard_entry;
+mod scorecard_entry_aes;
 mod scorecard_entry_chacha;
 mod scorecard_entry_md;
 mod scorecard_entry_pid;

@@ -9,6 +9,7 @@ extern crate alloc;
 // published algorithms' tests, the solver suite's longest (#288), are in
 // the module whose name sorts first, so they start first (before #288
 // they started last and ran alone at the end of the suite).
+mod aes_encrypt;
 mod aes_round_expand;
 mod algorithms;
 // #1026's tests sort after the published algorithms' (a module name
@@ -63,6 +64,7 @@ mod inv_sbox;
 mod invert_memory;
 mod joins;
 mod key_gen;
+pub(crate) use aes_round_expand::aes_round_expand_ir;
 pub(crate) use key_gen::key_gen_ir;
 mod lift_checker;
 mod lift_checker_cases;

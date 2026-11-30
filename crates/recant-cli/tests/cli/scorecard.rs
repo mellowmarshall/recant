@@ -184,8 +184,25 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // `poly1305::mac` lifts whole with its message slice at Baseline A's
     // 34 bytes (#962 S5: three block iterations, 6,796 unrolled
     // instructions) and runs once, RFC 8439 §2.5.2's tag on both levels:
-    // 6,173 R-MIR and 61,331 PISA-T steps; whole-entry coverage 5/12
+    // 6,173 R-MIR and 61,331 PISA-T steps;
+    // `aes128::encrypt_block` lifts whole with `expand_key` and its ten
+    // `round`s inlined, each of its 200 S-boxes a call of one `sbox`
+    // procedure (#1025 S3), and runs once on Baseline A's FIPS-197
+    // Appendix C.1 block, its ciphertext on both levels: 1,303,223 R-MIR
+    // and 11,915,548 PISA-T steps; whole-entry coverage 6/12 (5/5 Crypto)
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
+    assert!(md.contains("| lifted (`aes128::encrypt_block`) |"), "{md}");
+    assert!(
+        md.contains("| aes128 | `aes128::encrypt_block` | lifted (fixed arrays) | 16 | 1 | 1303223 (226551/676955/20/399697/0) | 11915548 (1392840/4199882/3906909/2415917/0) | 0 |"),
+        "{md}"
+    );
+    // encrypt_block's PISA-T against the same-algorithm `aes128` row: Tier
+    // B (11,915,548 PISA-T steps against 282,201 retired; the S-box is
+    // computed, not looked up, on both), never profitable on all classes
+    assert!(
+        md.contains("| `aes128::encrypt_block` (1 calls) | `aes128` | same algorithm: upper bound on own `N_CMOS` | 282201 | Tier B | 0.10-0.12x | never / 0.9161..0.9867 |"),
+        "{md}"
+    );
     assert!(
         md.contains("| pid | `pid::PidQ15::step` | lifted (fixed struct) | 32 samples | 32 | 5664 (2688/2528/416/32/0) | 36640 (15136/15424/6048/32/0) | 0 |"),
         "{md}"
@@ -253,7 +270,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("**Whole-entry coverage**: 5/12 beachhead top-level entries"),
+        md.contains("**Whole-entry coverage**: 6/12 beachhead top-level entries"),
         "{md}"
     );
 
@@ -289,6 +306,14 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
     assert!(
         json.contains("\"whole\":{\"capacity\":34,\"input_lens\":[34],\"calls\":1,\"erasure_sites\":0,\"rmir\":{\"steps\":6173,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"whole\":{\"capacity\":null,\"input_lens\":[16],\"calls\":1,\"erasure_sites\":0,\"rmir\":{\"steps\":1303223,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"baseline_label\":\"aes128\",\"reads_as\":\"same algorithm: upper bound on own `N_CMOS`\",\"n_cmos_whole\":282201,\"pisa\":{\"n_cmos\":282201,\"tier\":\"B\","),
         "{json}"
     );
     assert!(

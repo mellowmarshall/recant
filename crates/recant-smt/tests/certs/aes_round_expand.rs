@@ -38,7 +38,7 @@ fn both(ir: &str, func: &str) -> (Func, Lifted) {
 }
 
 /// Both walks' texts of `@sym` in `ir`, equal byte for byte.
-fn walked(ir: &str, sym: &str) -> Vec<String> {
+pub(crate) fn walked(ir: &str, sym: &str) -> Vec<String> {
     let lifter = recant_lift::fixed::walked(ir, sym).map_err(|(n, e)| format!("line {n}: {e}"));
     let checker = recant_smt::llvm_fixed::walked(ir, sym);
     assert_eq!(lifter, checker, "{sym}");
@@ -150,81 +150,90 @@ fn update_of(s: &StmtKind) -> Option<&str> {
     }
 }
 
+/// The lifted programs of `func` (read `f`, lifted `l`) mutated at a
+/// call site of `sbox` (two sites' bytes exchanged, a copy dropped, a copy
+/// into another ancilla) or in the procedure (a literal of its compute
+/// half), each refused by `lift-struct` by name. #1025 S3 runs it on
+/// `encrypt_block` too.
+pub(crate) fn site_mutants_are_refused(f: &Func, l: &Lifted, func: &str) {
+    let refused = |m: &Lifted, what: &str, names: &str| {
+        let e = lift_struct::certificate(f, m, what).expect_err(what);
+        assert!(e.contains(names), "{func}, {what}: {e}");
+    };
+    let call = |b: &[Stmt]| {
+        b.iter()
+            .position(|s| matches!(s.kind, StmtKind::Call(_)))
+            .expect("a call")
+    };
+    // two sites' arguments into the procedure exchanged
+    let swapped = mutant(l, |b| {
+        let first = call(b);
+        let second = first + 1 + call(&b[first + 1..]);
+        let (StmtKind::Update { e: a, .. }, StmtKind::Update { e: c, .. }) =
+            (b[first - 1].kind.clone(), b[second - 1].kind.clone())
+        else {
+            panic!("two argument copies")
+        };
+        assert_ne!(a, c);
+        for (at, e) in [(first - 1, c), (second - 1, a)] {
+            if let StmtKind::Update { e: x, .. } = &mut b[at].kind {
+                *x = e;
+            }
+        }
+    });
+    refused(
+        &swapped,
+        "two sites' bytes exchanged",
+        "not its call site of",
+    );
+    let dropped = mutant(l, |b| drop(b.remove(call(b) + 1)));
+    refused(&dropped, "the copy dropped", "not its call site of");
+    let other = mutant(l, |b| {
+        let k = call(b) + 1;
+        let to = update_of(&b[k].kind).expect("the copy").to_string();
+        let first = b
+            .iter()
+            .find_map(|s| update_of(&s.kind).filter(|x| x.starts_with('t') && *x != to));
+        let first = first.expect("another ancilla").to_string();
+        if let StmtKind::Update { x, .. } = &mut b[k].kind {
+            x.text = first;
+        }
+    });
+    refused(
+        &other,
+        "the copy into another ancilla",
+        "not its call site of",
+    );
+    let mut body = l.clone();
+    let lit = body.program.procs[0]
+        .body
+        .iter_mut()
+        .find_map(|s| match &mut s.kind {
+            StmtKind::Update { e, .. } => match &mut e.kind {
+                ExprKind::Bin(_, _, b) => match &mut b.kind {
+                    ExprKind::Lit(v) => Some(v),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        });
+    *lit.expect("a literal operand") ^= 1;
+    body.module = recant_mir::lower::lower(&body.program).expect("lowers");
+    refused(&body, "the S-box procedure's literal", "compute half");
+}
+
 #[test]
 fn lifted_mutants_are_refused_by_lift_struct_by_name() {
     let ir = ir();
     for func in ["round", "expand_key"] {
         let (f, l) = both(ir, func);
-        let refused = |m: &Lifted, what: &str, names: &str| {
-            let e = lift_struct::certificate(&f, m, what).expect_err(what);
-            assert!(e.contains(names), "{func}, {what}: {e}");
-        };
-        let call = |b: &[Stmt]| {
-            b.iter()
-                .position(|s| matches!(s.kind, StmtKind::Call(_)))
-                .expect("a call")
-        };
-        // two sites' arguments into the procedure exchanged
-        let swapped = mutant(&l, |b| {
-            let first = call(b);
-            let second = first + 1 + call(&b[first + 1..]);
-            let (StmtKind::Update { e: a, .. }, StmtKind::Update { e: c, .. }) =
-                (b[first - 1].kind.clone(), b[second - 1].kind.clone())
-            else {
-                panic!("two argument copies")
-            };
-            assert_ne!(a, c);
-            for (at, e) in [(first - 1, c), (second - 1, a)] {
-                if let StmtKind::Update { e: x, .. } = &mut b[at].kind {
-                    *x = e;
-                }
-            }
-        });
-        refused(
-            &swapped,
-            "two sites' bytes exchanged",
-            "not its call site of",
-        );
-        let dropped = mutant(&l, |b| drop(b.remove(call(b) + 1)));
-        refused(&dropped, "the copy dropped", "not its call site of");
-        let other = mutant(&l, |b| {
-            let k = call(b) + 1;
-            let to = update_of(&b[k].kind).expect("the copy").to_string();
-            let first = b
-                .iter()
-                .find_map(|s| update_of(&s.kind).filter(|x| x.starts_with('t') && *x != to));
-            let first = first.expect("another ancilla").to_string();
-            if let StmtKind::Update { x, .. } = &mut b[k].kind {
-                x.text = first;
-            }
-        });
-        refused(
-            &other,
-            "the copy into another ancilla",
-            "not its call site of",
-        );
-        let mut body = l.clone();
-        let lit = body.program.procs[0]
-            .body
-            .iter_mut()
-            .find_map(|s| match &mut s.kind {
-                StmtKind::Update { e, .. } => match &mut e.kind {
-                    ExprKind::Bin(_, _, b) => match &mut b.kind {
-                        ExprKind::Lit(v) => Some(v),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            });
-        *lit.expect("a literal operand") ^= 1;
-        body.module = recant_mir::lower::lower(&body.program).expect("lowers");
-        refused(&body, "the S-box procedure's literal", "compute half");
+        site_mutants_are_refused(&f, &l, func);
     }
 }
 
 /// A cold certificate cache, removed when the test ends (passed or not).
-struct Cold(std::path::PathBuf);
+pub(crate) struct Cold(pub(crate) std::path::PathBuf);
 
 impl Drop for Cold {
     fn drop(&mut self) {

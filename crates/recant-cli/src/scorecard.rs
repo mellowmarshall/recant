@@ -34,7 +34,6 @@ use crate::scorecard_types::{
 };
 use recant_baseline::kernel::{self, Call};
 use recant_baseline::tools::Tools;
-use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::{
     BASELINE_A_CRC32_TABLE_TSV, BASELINE_A_TSV, Params, Reference, estimate, eta_breakeven_of,
     measured::Table,
@@ -46,6 +45,10 @@ use std::process::Command;
 const SCORECARD_FUEL: u32 = 100_000;
 /// High R-MIR loop budget so 20-round ChaCha20 runs to completion.
 const SCORECARD_BUDGET: u32 = 1_000;
+/// PISA-T step limit (the emulator's default is 1,000,000): whole
+/// `aes128::encrypt_block` (#1025) runs 11,915,575 steps on FIPS-197
+/// Appendix C.1, its 200 S-boxes computed, not looked up.
+const SCORECARD_STEPS: u64 = 16_000_000;
 
 /// Temporary directory owning freshly emitted `recant_workloads` RV32IM IR
 /// (and, when `--cmos-rv32` is enabled, its co-built [`kernel::BuiltRlib`]).
@@ -416,7 +419,7 @@ pub fn build(
         engine: Engine::Mir,
         fuel: SCORECARD_FUEL,
         budget: SCORECARD_BUDGET,
-        steps: DEFAULT_STEPS,
+        steps: SCORECARD_STEPS,
     };
     let tools = opts.measure_rv32.then(Tools::from_env);
     let ctx = BuildCtx {

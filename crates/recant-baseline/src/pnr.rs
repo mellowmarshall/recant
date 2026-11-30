@@ -39,6 +39,8 @@ pub mod files {
     pub const DRC: &str = "route_drc.rpt";
     /// The P&R log (it has the detailed-route violation count).
     pub const LOG: &str = "pnr.log";
+    /// The clock's insertion delay (CV32E40P only).
+    pub const LATENCY: &str = "clock_latency.rpt";
 }
 
 fn read_libs(s: &mut String, libs: &[&Path]) {
@@ -91,6 +93,21 @@ fn tie_fanout(s: &mut String) {
     }
 }
 
+/// Rename every instance whose name has a `.` (`.` becomes `__`; an
+/// existing name is an error): CV32E40P's flattened hierarchy leaves its
+/// clock gate `core_i.sleep_unit_i.core_clock_gate_i.icg` and the clock
+/// buffers CTS names after the net `core_i.clk`, 45 in all, and Icarus's
+/// SDF annotation finds no instance of such a name (as `a\.b` or any
+/// other spelling) and aborts. Instances only: the SDF names no net.
+const RENAME_DOTTED: &str = "foreach inst [[ord::get_db_block] getInsts] {
+  set name [$inst getName]
+  if {[string first . $name] < 0} continue
+  set new [string map {. __} $name]
+  if {[[ord::get_db_block] findInst $new] != \"NULL\"} { error \"rename $name: $new exists\" }
+  $inst rename $new
+}
+";
+
 /// The place-and-route script for the netlist of `core` (its top module
 /// and floorplan, [`Core::floorplan`]); run it in the P&R directory. Clock-tree synthesis builds the tree through
 /// the clock gates of the gated design (each gated clock gets its own
@@ -123,7 +140,18 @@ pub fn script(
         s,
         "set_input_delay {io} -clock clk [delete_from_list [all_inputs] [get_ports {clk}]]"
     );
-    let _ = writeln!(s, "set_output_delay {io} -clock clk [all_outputs]");
+    if core == Core::Cv32e40p {
+        // the SRAMs' capture clock (design::CV32E40P_SRAM_CLOCK_LATENCY_PS)
+        let _ = writeln!(
+            s,
+            "create_clock -name sram_clk -period {period}\n\
+             set_clock_latency -source {} [get_clocks sram_clk]\n\
+             set_output_delay {io} -clock sram_clk [all_outputs]",
+            design::CV32E40P_SRAM_CLOCK_LATENCY_PS
+        );
+    } else {
+        let _ = writeln!(s, "set_output_delay {io} -clock clk [all_outputs]");
+    }
     let _ = writeln!(s, "set_dont_use {{{}}}", gating.dont_use().join(" "));
     let _ = writeln!(s, "source {p}/setRC.tcl");
     let _ = writeln!(
@@ -162,13 +190,23 @@ pub fn script(
     if core == Core::Cv32e40p {
         tie_fanout(&mut s);
     }
-    s.push_str(
+    // CV32E40P repairs to a margin: a repair that stops at zero slack
+    // leaves the routed design a few ps either side of it
+    let repair = match core {
+        Core::PicoRV32 => "repair_timing -setup -hold".to_string(),
+        Core::Cv32e40p => format!(
+            "repair_timing -setup -hold -setup_margin {}",
+            design::CV32E40P_SETUP_MARGIN_PS
+        ),
+    };
+    let _ = write!(
+        s,
         "detailed_placement\n\
          clock_tree_synthesis -sink_clustering_enable -repair_clock_nets\n\
          set_propagated_clock [all_clocks]\nestimate_parasitics -placement\n\
-         repair_timing -setup -hold\ndetailed_placement\ncheck_placement -verbose\n\
+         {repair}\ndetailed_placement\ncheck_placement -verbose\n\
          global_route -congestion_iterations 30\nestimate_parasitics -global_routing\n\
-         repair_timing -setup -hold\n",
+         {repair}\n",
     );
     if core == Core::Cv32e40p {
         // the repair's new and resized cells overlap their neighbours until
@@ -178,6 +216,9 @@ pub fn script(
     s.push_str("global_route -congestion_iterations 30\n");
     let _ = writeln!(s, "detailed_route -output_drc {} -verbose 1", files::DRC);
     let _ = writeln!(s, "filler_placement {{{fill}}}");
+    if core == Core::Cv32e40p {
+        s.push_str(RENAME_DOTTED);
+    }
     s.push_str("define_process_corner -ext_model_index 0 X\n");
     let _ = writeln!(
         s,
@@ -198,6 +239,13 @@ pub fn script(
         files::SDF
     );
     timing_reports(&mut s);
+    if core == Core::Cv32e40p {
+        report(
+            &mut s,
+            files::LATENCY,
+            "report_clock_latency -clocks clk -digits 3",
+        );
+    }
     report(&mut s, files::AREA, "report_design_area");
     report(&mut s, files::CELLS, "report_cell_usage -verbose");
     s

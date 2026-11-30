@@ -1,0 +1,41 @@
+# Baseline B (issues #49, #1027): energy per workload, gated CV32E40P v1.8.3 (COREV_PULP=1, FPU=0),
+# ASAP7 RVT TT 0.7 V 25 C, 500 MHz, full timed gate-level runs (post-route SDF, Icarus) with OpenSTA
+# report_power on each run's VCD. Images: B-simd (the firmware's `xcv` feature, CORE-V SIMD kernels)
+# and B-scalar (the RV32IM image of Baseline A). Every run's results equal the golden values and its
+# bus-transaction HASH equals the RTL run's; retired instructions come from the RTL run (minstret).
+# Rows: the workloads whose RTL run took at most 300 000 cycles (Baseline A's gate-level limit,
+# crates/recant-baseline/src/mix.rs); qcnn and qcnn_im2col (0.35 to 0.95 million cycles) are not
+# simulated at gate level yet (#1033; Icarus runs this netlist at 12 to 25 cycles a second).
+# Written by `recant-baseline --core cv32e40p --design gated run` (report step) from the tool's own
+# outputs; the run directories are not kept, so this table is the record. It is the source of its
+# facts in the repo: no committed input reproduces it, so it is not a generated file (PLAYBOOK §4);
+# a new run is a new measurement. Columns: crates/recant-baseline/src/report_b_energy.rs.
+# tool: Yosys 0.70+286 (git sha1 63eecf3dd, Release, Clang /usr/bin/clang++ 21.1.8)
+# tool: Icarus Verilog version 14.0 (devel) (s20260301-794-gdfc800afd-dirty)
+# tool: OpenROAD 26Q2-1164-g08f67ee5ec
+# tool: OpenSTA 3.1.0
+# tool: ORFS 202c7fccbce32e86db899c54b0a0f0484f869cc3, PicoRV32 ef203c2b0a3fb793280f5114941416c425c5b461
+# tool: CV32E40P 360d272898d81806be3377193870dbf83a3ea79f (tree f4e8d249527994dabcb687130b39298755dfee18)
+# keys: netlist 67f90e3b97bc8007, power aa0d298b14e15d08 (crates/recant-baseline/src/provenance.rs)
+design	gated
+clock_hz	500000000
+cells	118117
+flops	2469
+clock_gates	77
+gated_flops	2467
+cell_area_um2	4400.00
+utilization_pct	27.0
+setup_wns_ps	7.453
+hold_wns_ps	41.230
+setup_tns_ps	0.000
+drc	0
+leakage_uw	4.6810
+wire_cap_data_pf	39.024
+wire_cap_clock_pf	1.890
+workload	image	cycles	retired	energy_nj	pj_per_instr	alpha_cmos	sequential_nj	combinational_nj	clock_nj	leakage_nj	power_uw
+fir	B-simd	9014	6954	59.973	8.62	0.04664	7.610	36.485	15.878	0.0844	3326.861
+fft	B-simd	14978	13064	101.359	7.76	0.04661	12.793	61.677	26.888	0.1363	3383.705
+qgemm	B-simd	5664	4603	37.901	8.23	0.04579	4.713	23.190	9.999	0.0509	3346.107
+fir	B-scalar	22723	15797	151.353	9.58	0.04638	18.105	94.674	38.574	0.2138	3330.463
+fft	B-scalar	45563	36624	307.305	8.39	0.04671	37.432	190.035	79.838	0.4282	3372.350
+qgemm	B-scalar	10543	8154	69.121	8.48	0.04472	8.538	42.254	18.329	0.0980	3278.184

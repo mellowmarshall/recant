@@ -101,12 +101,33 @@ pub const UTILIZATION: u32 = 45;
 pub const PLACE_DENSITY: f64 = 0.60;
 /// CV32E40P's floorplan utilization, percent: at PicoRV32's 45 % its
 /// detailed routing does not converge (tens of DRC markers left after
-/// hours of stubborn-tile iterations).
-pub const CV32E40P_UTILIZATION: u32 = 30;
+/// hours of stubborn-tile iterations), and at 30 % it still leaves
+/// ~2 000 markers after its second iteration. At 25 % (27 % with the
+/// repairs' cells) it reaches 0 in six iterations.
+pub const CV32E40P_UTILIZATION: u32 = 25;
 /// CV32E40P's placement padding, sites on each side of every cell (the
 /// ORFS ASAP7 `CELL_PAD`).
 pub const CV32E40P_CELL_PAD: u32 = 2;
-/// CV32E40P's global placement target density.
-pub const CV32E40P_PLACE_DENSITY: f64 = 0.50;
+/// CV32E40P's global placement target density: low, so that the
+/// padded cells spread over the whole core area.
+pub const CV32E40P_PLACE_DENSITY: f64 = 0.40;
 /// Input and output delays, as a fraction of the period.
 pub const IO_DELAY: f64 = 0.2;
+/// The source latency of the clock that captures CV32E40P's outputs, ps:
+/// the instruction and data SRAMs, clocked from a leaf of the same tree
+/// as the core, see the clock edge one insertion delay late. On the
+/// routed core the 2 469 flops' clock pins see it 266 to 302 ps after
+/// the clock port, 287 ps on average (`clock_latency.rpt` has the
+/// extremes of every clock pin, clock gates included); the SRAMs get
+/// about the average. Without it the output delay is checked against an
+/// ideal capture edge, and the prefetcher's branch-target adder to the
+/// combinational `instr_addr` outputs (≈1 590 ps after the launch flop's
+/// clock pin, at ABC's fastest mapping) misses 500 MHz by 106 to 153 ps.
+/// Inputs keep the ideal edge.
+pub const CV32E40P_SRAM_CLOCK_LATENCY_PS: u32 = 285;
+/// The setup slack CV32E40P's timing repairs aim for, ps. Repaired to
+/// zero, detailed routing moved the `instr_addr` paths by up to 35 ps
+/// and the routed design missed by 0.7 to 35 ps; with this margin the
+/// repairs reach +8.5 ps after global routing (the most they can) and
+/// the routed design meets +7.5 ps.
+pub const CV32E40P_SETUP_MARGIN_PS: u32 = 20;

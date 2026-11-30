@@ -21,7 +21,8 @@
 //! The work directory defaults to `/data/Dev/recant/scratch/baseline/run`;
 //! the tools come from `RECANT_TOOLS` (`scripts/baseline/setup.sh`). The
 //! report is also written to `summary.md` in the core's directory of the
-//! work directory. The exit status is non-zero when a step fails or a
+//! work directory, and for CV32E40P its gated design's energy table to
+//! `baseline_b.tsv` there. The exit status is non-zero when a step fails or a
 //! check fails.
 
 use recant_baseline::core::Core;
@@ -41,6 +42,13 @@ fn report(flow: &Flow) -> Result<bool, String> {
         }
         Core::Cv32e40p => {
             let r = recant_baseline::report_b::ReportB::read(flow)?;
+            let versions = flow.tools.root().join("baseline-versions.txt");
+            let versions = std::fs::read_to_string(&versions)
+                .map_err(|e| format!("{}: {e}", versions.display()))?;
+            if let Some(tsv) = r.tsv(&versions) {
+                let out = flow.root().join("baseline_b.tsv");
+                std::fs::write(&out, tsv).map_err(|e| format!("{}: {e}", out.display()))?;
+            }
             (r.failures(), r.markdown())
         }
     };

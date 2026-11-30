@@ -104,17 +104,20 @@ pub fn timing_drive(core: Core) -> TimingDrive {
     }
 }
 
-/// ABC's speed script (`{D}` is the delay target, which yosys fills
-/// in): three delay-oriented mapping rounds (`&dch`, `&syn2`/`&synch2`
-/// choices, `&nf`), then buffering and sizing with ABC's load-aware
-/// timing (`buffer`, `upsize`, `dnsize`). A file: yosys scripts split
-/// commands at `;`.
+/// ABC's speed script: three delay-oriented mapping rounds (`&dch`,
+/// `&syn2`/`&synch2` choices, `&nf`), then buffering and sizing with
+/// ABC's load-aware timing (`buffer`, `upsize`, `dnsize`), each for the
+/// best delay it can reach (≈1 475 ps on CV32E40P). It gives no delay
+/// target: yosys fills in `{D}` only in its own script string, which runs
+/// this file with `source`, and a real target below the reachable delay
+/// makes `&nf` map for area instead (2 063 ps at `-D 1200`). A file:
+/// yosys scripts split commands at `;`.
 pub const ABC_SPEED: &str = "strash
 dretime
 &get -n
 &st
 &dch
-&nf {D}
+&nf
 &put
 &get -n
 &st
@@ -122,18 +125,18 @@ dretime
 &if -g
 &st
 &synch2
-&nf {D}
+&nf
 &put
 &get -n
 &st
 &dch
-&nf {D}
+&nf
 &put
 buffer -c
 topo
 stime -c
-upsize -c {D}
-dnsize -c {D}
+upsize -c
+dnsize -c
 stime -p
 ";
 

@@ -15,6 +15,8 @@
 //! - `smax` (`smin`): `a` when its high word is greater (less), signed, or
 //!   the high words are equal and its low word is greater (less),
 //!   unsigned; then a `select` per word.
+//! - `or` (#1011): `lo = a.lo | b.lo`, `hi = a.hi | b.hi` (`disjoint` only
+//!   adds poison).
 //! - `sext i32 a`: `lo = freeze a`, `hi = 0 - (a >> 31)` (the term the
 //!   lifted program writes too: the sign word feeds the product).
 //! - `mul`: the four products of the 16-bit halves of `a.lo` and `b.lo`,
@@ -167,6 +169,10 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
                 ("and", _) => {
                     g.bin("lo", "and", al, bl);
                     g.bin("hi", "and", ah, bh);
+                }
+                ("or", _) => {
+                    g.bin("lo", "or", al, bl);
+                    g.bin("hi", "or", ah, bh);
                 }
                 ("shl", Arg::Int(k @ 1..=31)) => {
                     g.bin("lo", "shl", al.clone(), Arg::Int(*k));

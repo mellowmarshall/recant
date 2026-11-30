@@ -8,7 +8,8 @@
 //! [`range(iK lo, hi)`] `iK`, `K` 8, 16 or 32, the range's type the
 //! result's. P: `iK` [`noundef`] [`zeroext`, `i1`; `zeroext` or
 //! `signext`, `i8` and `i16` on RV32IM] [`range(iK lo,
-//! hi)`] `%v` (`K` 1 to 64), or `ptr`, then each attribute of
+//! hi)`] `%v` (`K` 1 to 64), or `i128 noundef %v` (#1011,
+//! `crate::llvm_gate_wide128::param`), or `ptr`, then each attribute of
 //! [`POINTER`] at most once in that order (`readonly` and `writeonly` not
 //! both), then `%v`.
 
@@ -45,6 +46,9 @@ fn pattern<'a, 'b>(t: &'a [&'b str], p: &str) -> Option<&'a [&'b str]> {
 }
 
 fn param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
+    if let Some(rest) = crate::llvm_gate_wide128::param(t) {
+        return Some(rest);
+    }
     if let Some(mut t) = lit(t, "ptr") {
         let mut readonly = false;
         for p in POINTER {

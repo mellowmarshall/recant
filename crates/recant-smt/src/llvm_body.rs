@@ -7,7 +7,8 @@
 //! (`crate::llvm_inline`, #766, each callee gated whole), the text
 //! numbered from the body's first line; (4) the gate again on the inlined
 //! text with no call taken, each `i128` line then as its four words in
-//! the four-word reading (`crate::llvm_wide128`, #964); (5) loops with a constant trip count folded on
+//! the four-word reading (`crate::llvm_wide128`, #964), its `i128`
+//! parameters as four words in the `define` line (#1011); (5) loops with a constant trip count folded on
 //! a 32-bit target (`crate::llvm_trip_fold`, #540, #722), then the local
 //! arrays rewritten (`crate::llvm_alloca`, #503) on the folded lines: the
 //! fold gives them the constant offsets they read.
@@ -47,9 +48,13 @@ pub(crate) fn read(
     let mut numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
     let wide = match wide {
         true => {
-            let (out, groups) = crate::llvm_wide128::lanes(&numbered, target)?;
+            let (out, mut groups) = crate::llvm_wide128::lanes(&numbered, target)?;
             numbered = out;
             lines.truncate(1);
+            if let Some((head, params)) = crate::llvm_wide128_two::head(&lines[0]) {
+                lines[0] = head;
+                groups.splice(0..0, params);
+            }
             lines.extend(numbered.iter().map(|(_, l)| l.clone()));
             groups
         }

@@ -61,9 +61,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "lshr i128 %.sroa.0.0.copyload, %.sroa.0.0.copyload",
         ),
         with(
-            "a constant shift (`mac`'s form)",
-            "`lshr i128`",
-            "lshr i128 %.sroa.0.0.copyload, 52",
+            "a constant left shift",
+            "`shl i128`",
+            "shl i128 %.sroa.0.0.copyload, 52",
         ),
         with("a product", "`mul i128`", "mul i128 %.sroa.0.0.copyload, 5"),
         with(

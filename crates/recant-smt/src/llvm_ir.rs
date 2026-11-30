@@ -446,7 +446,7 @@ pub(crate) fn read_at_gated(
     let ret_range = range(&head[..sym_at])?;
     let open =
         sym_at + 1 + symbol_name.len() + usize::from(head[sym_at + 1..].starts_with('"')) * 2;
-    let params_text = split_top(parens(head, open)?);
+    let params_text = split_top(parens(&b.lines[0], open)?);
     let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
     let two = allow_64 && slices.is_empty();
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));

@@ -170,9 +170,9 @@ pub fn carry_near_misses(ir: &str) -> Vec<NearMiss> {
             checker: "outside the two-word form",
         },
         NearMiss {
-            what: "or i64 instead of and i64",
+            what: "xor i64 instead of and i64",
             ir: edit_line_containing(ir, &sym, "= and i64 %0, 67108863", |line| {
-                line.replace("and i64", "or i64")
+                line.replace("and i64", "xor i64")
             }),
             lifter: "type `i64`",
             checker: "outside the two-word form",

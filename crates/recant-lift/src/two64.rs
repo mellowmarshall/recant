@@ -3,7 +3,7 @@
 //!
 //! **The form.** An `i64` value is a parameter `i64 noundef %v`, or the
 //! result of `sext i32 a to i64`, `add i64 a, b`, `sub i64 a, b` (#536:
-//! RV32IM's split of `srem i64`), `mul i64 a, b`, `ashr
+//! RV32IM's split of `srem i64`), `mul i64 a, b`, `or i64 a, b` (#1011), `ashr
 //! i64 a, k` (a constant `k` from 1 to 31, or 63), `sdiv i64 a, 2^k` (`k`
 //! from 1 to 31), `sdiv` or `srem i64 a, d` (#498: a constant `d` from 3
 //! to `2^31 - 1` that is no power of two, `crate::two64_div`), `select i1 c, i64 a, i64 b` (`a`, `b` constants), or `call i64 @llvm.smax.i64(a, b)`
@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 /// What the refusals of the form say it is (shared by `recant-smt`'s independent
 /// `llvm_two64` reader as the single authoritative diagnostic text).
-pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `shl` by 1 to 31, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
+pub const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, constant-offset `load i64`, `zext i16`, `sext i16`, `sext i32`, `add`, `sub`, `mul`, `and`, `or`, `shl` by 1 to 31, `lshr` by 1 to 31, `ashr` by 1 to 31 or 63, `sdiv` by 2^1 to 2^31, `sdiv` or `srem` by 3 to 2^31 - 1 not a power of two, `select`, `smax` or `smin`, read by those, by constant-offset `store i64`, by `icmp sgt`, by `icmp slt` or by `trunc` to 32 bits or fewer";
 
 /// Read function `name` of `ir` as two-word `i64` values: the reading,
 /// or why the form does not hold on it.
@@ -56,7 +56,7 @@ pub fn read(ir: &str, name: &str) -> Result<Function, Error> {
 /// Read function `name` of the gated IR `gated` as two-word `i64` values:
 /// the reading, or why the form does not hold on it.
 pub fn read_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Function, Error> {
-    let f = crate::parse::read_gated(gated, name, &[], crate::parse::Mode::Two)?;
+    let f = crate::parse::read_gated(gated, name, &[], crate::parse_mode::Mode::Two)?;
     check(&f)?;
     Ok(f)
 }
@@ -138,6 +138,11 @@ impl Reader {
         line: usize,
         p: &str,
     ) -> Result<Option<Vec<(String, u32)>>, Error> {
+        if self.wide128
+            && let Some(words) = crate::wide128_two::param(p)
+        {
+            return Ok(Some(words));
+        }
         let toks: Vec<&str> = p.split_whitespace().collect();
         if toks.first() != Some(&"i64") {
             return Ok(None);
@@ -182,7 +187,7 @@ impl Reader {
         };
         let narrow = |t: &str, w: u32| self.operand(line, t.split_whitespace().last(), w);
         let groups = match op {
-            "add" | "sub" | "mul" | "and" | "shl" | "lshr" | "ashr" | "sdiv" | "srem"
+            "add" | "sub" | "mul" | "and" | "or" | "shl" | "lshr" | "ashr" | "sdiv" | "srem"
                 if ty(rest) == Some("i64") =>
             {
                 let [a, c] = parts(rest)[..] else {
@@ -194,6 +199,7 @@ impl Reader {
                     ("sub", _) => g::sub(name, &a, &c),
                     ("mul", _) => g::mul(name, &a, &c),
                     ("and", _) => g::and(name, &a, &c),
+                    ("or", _) => g::or(name, &a, &c),
                     ("shl", Wide::Const(k @ 1..=31)) => g::shl(name, &a, *k as u32),
                     ("lshr", Wide::Const(k @ 1..=31)) => g::lshr(name, &a, *k as u32),
                     ("ashr", Wide::Const(k @ 1..=31)) => g::ashr(name, &a, *k as u32),

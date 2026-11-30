@@ -7,9 +7,13 @@
 //! `%v.w3` (bits 96 to 127). The gate takes three `i128` lines only
 //! (`crate::llvm_gate_wide128`, the lines of `poly1305::clamp_r`): `%v =
 //! load i128, ptr %p, align N`, `%v = and i128 %a, C` with a constant
-//! `C`, and `store i128 %v, ptr %p, align N`; no other line defines or
-//! reads an `i128` value (a shift, `or`, `add`, `sub`, `mul`, a cast, an
-//! `icmp`, a `phi`, a parameter or a return of `i128` is refused there).
+//! `C`, and `store i128 %v, ptr %p, align N`; #1011 adds `lshr i128` by a
+//! constant (`crate::llvm_wide128_shift`), and `trunc` to `i64` and an
+//! `i128 noundef` parameter beside two-word `i64` values
+//! (`crate::llvm_wide128_two`). No other line defines or reads an `i128`
+//! value (a shift by a value or by 128 or more, `ashr`, `or`, `add`,
+//! `sub`, `mul`, another cast, an `icmp`, a `phi` or a return of `i128`
+//! is refused there).
 //! Each such line, after the gate and the inliner, becomes its [`Group`]
 //! of 32-bit lines of the same line number, which the 32-bit reading then
 //! reads as it reads any other:
@@ -39,6 +43,12 @@ pub enum Op {
     And(u128),
     /// `store i128 %v, ptr %p`.
     Store,
+    /// `%v = lshr i128 %a, K` (#1011, `crate::llvm_wide128_shift`).
+    Lshr(u32),
+    /// `%v = trunc i128 %a to i64` (#1011, `crate::llvm_wide128_two`).
+    Trunc,
+    /// A parameter `i128 noundef %v` (#1011, `crate::llvm_wide128_two`).
+    Param,
 }
 
 /// One of a group's 32-bit lines.
@@ -46,11 +56,14 @@ pub enum Op {
 pub struct Word {
     /// The word it defines (a load, an `and`) or stores (a store).
     pub name: String,
-    /// An `and`'s operand word; the pointer of a load or store.
+    /// An `and`'s, an `lshr`'s or a `trunc`'s operand word; the pointer of
+    /// a load or store.
     pub from: String,
-    /// A load's or store's byte offset from `%p`.
+    /// A load's or store's byte offset from `%p`; an `lshr` word's shift
+    /// right of `from` (32: the word is 0).
     pub off: u32,
-    /// An `and`'s constant.
+    /// An `and`'s constant; an `lshr` word's shift left of the operand's
+    /// next word after `from` (0: none).
     pub c: u32,
 }
 
@@ -93,6 +106,12 @@ fn group(p: &str, t: &[&str]) -> Option<Group> {
             let (v, ptr) = (name(v)?, name(ptr)?);
             (Op::Store, v.clone(), ptr.clone(), words(&v, &ptr, "to"))
         }
+        ("binary", [v, "=", "lshr", "i128", a, ",", k]) => {
+            return crate::llvm_wide128_shift::group(name(v)?, name(a)?, k.parse().ok()?);
+        }
+        ("cast", [v, "=", "trunc", .., "i128", a, "to", "i64"]) => {
+            return Some(crate::llvm_wide128_two::trunc(name(v)?, name(a)?));
+        }
         ("binary", [v, "=", "and", "i128", a, ",", c]) => {
             let (v, a, c) = (name(v)?, name(a)?, c.parse::<i128>().ok()? as u128);
             let ws = (0..4u32)
@@ -118,6 +137,11 @@ fn group(p: &str, t: &[&str]) -> Option<Group> {
 /// The 32-bit lines of group `g` at alignment `align` in a module of
 /// `target`.
 fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
+    match g.op {
+        Op::Lshr(_) => return crate::llvm_wide128_shift::lines(g),
+        Op::Trunc | Op::Param => return crate::llvm_wide128_two::lines(g),
+        Op::Load | Op::Store | Op::And(_) => {}
+    }
     let mut out = Vec::new();
     for w in &g.words {
         if w.off > 0 {
@@ -132,7 +156,7 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
         out.push(match g.op {
             Op::Load => format!("  %{} = load i32, ptr %{}, align {align}", w.name, w.from),
             Op::Store => format!("  store i32 %{}, ptr %{}, align {align}", w.name, w.from),
-            Op::And(_) => format!("  %{} = and i32 %{}, {}", w.name, w.from, w.c as i32),
+            _ => format!("  %{} = and i32 %{}, {}", w.name, w.from, w.c as i32),
         });
     }
     out
@@ -179,6 +203,7 @@ pub fn read_gated(
     symbol: &str,
 ) -> Result<crate::llvm_ir::Func, String> {
     crate::llvm_ir::read_at_gated(gated, symbol, &[], (false, true))
+        .or_else(|_| crate::llvm_wide128_two::read_gated(gated, symbol))
 }
 
 /// The groups of function `@symbol` of `ir` read as four-word `i128`
@@ -186,6 +211,8 @@ pub fn read_gated(
 pub fn groups(ir: &str, symbol: &str) -> Result<Vec<Group>, String> {
     let target = crate::llvm_ir::gate(ir)?.target();
     let text = crate::llvm_inline::inlined(ir, symbol)?;
+    let params = crate::llvm_wide128_two::head(&text[0]).map(|(_, p)| p);
     let numbered: Vec<(usize, String)> = (1..).zip(text.into_iter().skip(1)).collect();
-    lanes(&numbered, target).map(|(_, g)| g)
+    let (_, groups) = lanes(&numbered, target)?;
+    Ok(params.into_iter().flatten().chain(groups).collect())
 }

@@ -142,9 +142,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "64-bit instruction `%_3` outside the two-word form",
         ),
         one(
-            "or",
+            "xor",
             add,
-            "%_4 = or i64 %acc, 16384",
+            "%_4 = xor i64 %acc, 16384",
             "type `i64`",
             "64-bit instruction `%_4` outside the two-word form",
         ),

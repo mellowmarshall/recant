@@ -5,6 +5,7 @@
 
 use crate::error::Error;
 use crate::llvm::{Block, Function, Inst, Operand, Phi, Term};
+use crate::parse_mode::Mode;
 
 /// The symbol of `define` line `l` when it is the function `name`: the
 /// symbol `@name` itself, or for a Rust path `a::b` the legacy mangling
@@ -95,19 +96,6 @@ pub fn function_with_gated(
         .or_else(|_| crate::wide128::read_gated(gated, name, refusal))
 }
 
-/// How a reading reads `i64`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mode {
-    /// Only values proven `< 2^32` with slice capacities (`crate::slice`).
-    Plain,
-    /// As low words (`crate::low64`).
-    Low,
-    /// As two words (`crate::two64`).
-    Two,
-    /// `i128` as four words (`crate::wide128`).
-    Wide,
-}
-
 pub(crate) fn read_gated(
     gated: &crate::Gated<'_>,
     name: &str,
@@ -140,8 +128,8 @@ pub(crate) fn read_gated(
         ret: crate::parse_ret::Shape::Word(32),
         allow_i64: mode == Mode::Low || !slices.is_empty(),
         low64: mode == Mode::Low,
-        two64: mode == Mode::Two,
-        wide128: mode == Mode::Wide,
+        two64: mode.two64(),
+        wide128: mode.wide128(),
         target,
     };
     // the return shape first (the body's result writes need it); a

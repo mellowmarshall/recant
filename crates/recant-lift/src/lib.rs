@@ -65,6 +65,7 @@ mod panic_alloca_check;
 pub mod parse;
 mod parse_body;
 pub mod parse_inst;
+mod parse_mode;
 pub mod parse_ret;
 pub mod position;
 pub(crate) mod pure;
@@ -91,6 +92,8 @@ mod walk_inst;
 mod walk_read;
 mod walk_steps;
 pub(crate) mod wide128;
+mod wide128_shift;
+pub mod wide128_two;
 pub mod wrap;
 
 pub use bound::Steps;

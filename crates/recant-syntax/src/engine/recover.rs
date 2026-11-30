@@ -36,12 +36,12 @@ pub struct Rules {
     pub item: Rule,
     /// The procedure production.
     pub unit: Rule,
-    /// The terminal that starts a procedure; every skip stops at it.
-    pub unit_start: &'static str,
+    /// The terminals that can start a procedure; every skip stops at them.
+    pub unit_starts: &'static [&'static str],
     /// The terminal between two statements.
     pub separator: &'static str,
     /// The terminals that can follow a statement (other than
-    /// `unit_start` and the end): the skip of a broken statement stops at
+    /// `unit_starts` and the end): the skip of a broken statement stops at
     /// them outside blocks.
     pub boundaries: &'static [&'static str],
     /// The blocks: an opening terminal and its closing one.
@@ -190,7 +190,7 @@ impl<S: Stream> Engine<'_, S> {
             if self.halted() {
                 return None;
             }
-            if nested || at >= self.input.size() || self.is(at, rules.unit_start) {
+            if nested || at >= self.input.size() || self.is_unit_start(rules, at) {
                 return Some(at);
             }
             let from = kids
@@ -206,7 +206,9 @@ impl<S: Stream> Engine<'_, S> {
                 false => BTreeSet::new(),
             };
             if found == at {
-                expected.insert(Expected::Term(rules.unit_start));
+                for &t in rules.unit_starts {
+                    expected.insert(Expected::Term(t));
+                }
                 expected.insert(Expected::End);
             }
             let resume = self.skip_to(rules, found, &[rules.separator]);
@@ -243,6 +245,10 @@ impl<S: Stream> Engine<'_, S> {
 
     fn is(&self, k: usize, t: &str) -> bool {
         self.input.terminal(k, t).is_some()
+    }
+
+    fn is_unit_start(&self, rules: &Rules, k: usize) -> bool {
+        rules.unit_starts.iter().any(|t| self.is(k, t))
     }
 
     /// Follow the blocks at token `k`: an opening terminal opens one, the
@@ -293,7 +299,7 @@ impl<S: Stream> Engine<'_, S> {
         stops: &[&str],
     ) -> usize {
         let mut k = at;
-        while k < self.input.size() && !self.is(k, rules.unit_start) {
+        while k < self.input.size() && !self.is_unit_start(rules, k) {
             if open.is_empty() && stops.iter().any(|t| self.is(k, t)) {
                 break;
             }

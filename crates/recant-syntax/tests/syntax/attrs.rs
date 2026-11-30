@@ -137,3 +137,38 @@ fn a_malformed_or_misplaced_attribute_is_a_syntax_error() {
     assert_eq!(ds[0].code, Code::Syntax, "{ds:?}");
     assert!(ds[0].message.contains("found `#`"), "{ds:?}");
 }
+
+#[test]
+fn attribute_works_on_a_later_procedure_and_stops_recovery() {
+    let dir = format!("{}/../../spec/lang/examples", env!("CARGO_MANIFEST_DIR"));
+    for rel in ["rec_in_loop.rc", "memory/call_memory.rc"] {
+        let plain = std::fs::read_to_string(format!("{dir}/{rel}")).expect(rel);
+        let src = plain.replacen(
+            "\n\nprocedure main\n",
+            &format!("\n{DENY_LOSS}\nprocedure main\n"),
+            1,
+        );
+        assert_ne!(src, plain, "{rel}");
+        let c = contracts::parse(&src).expect(rel);
+        let names: Vec<&str> = c.denied.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(names, ["main"], "{rel}");
+        assert_eq!(&src[c.denied[0].span.start..c.denied[0].span.end], "main");
+        assert_eq!(
+            c.program.unspanned(),
+            parse_checked(&plain).expect("plain").unspanned(),
+            "{rel}"
+        );
+    }
+    // recovery skips a broken statement in the earlier procedure and stops
+    // at `#` so the attributed later procedure still parses cleanly
+    let cm = std::fs::read_to_string(format!("{dir}/memory/call_memory.rc")).expect("call_memory");
+    let broken = cm.replacen("  t <=> m[a]", "  t <=>", 1).replacen(
+        "\n\nprocedure main\n",
+        &format!("\n{DENY_LOSS}\nprocedure main\n"),
+        1,
+    );
+    let ds = parse(&broken).expect_err("broken earlier procedure");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::Syntax);
+    assert!(ds[0].message.contains("found `#`"), "{ds:?}");
+}

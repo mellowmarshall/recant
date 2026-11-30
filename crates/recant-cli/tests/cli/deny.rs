@@ -304,6 +304,35 @@ fn lifted_quarter_round_passes_and_lifted_sbox_is_refused_at_its_rust_lines() {
     }
 }
 
+#[test]
+fn attribute_on_a_later_procedure_works_in_analyze_and_check() {
+    for (rel, name) in [
+        ("memory/call_memory.rc", "call_memory_denied.rc"),
+        ("rec_in_loop.rc", "rec_in_loop_denied.rc"),
+    ] {
+        let src = example(rel);
+        let with = src.replacen(
+            "\n\nprocedure main\n",
+            &format!("\n{DENY_LOSS}\nprocedure main\n"),
+            1,
+        );
+        assert_ne!(with, src, "{rel}");
+        let t = Temp::with(name, &with);
+        let f = path(t.path());
+        let a = recant(&["analyze", &f]);
+        assert!(
+            a.out
+                .contains("thermodynamic loss (#[deny(thermodynamic_loss)] on main):"),
+            "{rel}: {a:?}"
+        );
+        assert!(a.out.contains("1 governed,"), "{rel}: {a:?}");
+        assert!(!a.err.contains("R-SYN-001"), "{rel}: {a:?}");
+        let c = recant(&["check", &f]);
+        assert!(!c.err.contains("R-SYN-001"), "{rel}: {c:?}");
+        assert!(!c.out.contains("R-SYN-001"), "{rel}: {c:?}");
+    }
+}
+
 /// A file of the workspace, from this crate.
 fn example_text(rel: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).expect(rel)

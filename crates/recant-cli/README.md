@@ -140,7 +140,8 @@ the synopsis, the flags with their defaults and the exit codes
   (issue #52): reproducible Beachhead Crypto & DSP profitability scorecard
   covering all 12 beachhead workloads (`src/scorecard.rs`, `src/scorecard_spec.rs`,
   `src/scorecard_types.rs`, `src/scorecard_md.rs`, `src/scorecard_entry.rs`,
-  `src/scorecard_entry_md.rs`),
+  `src/scorecard_entry_md.rs`, and per entry `src/scorecard_entry_chacha.rs`,
+  `src/scorecard_entry_pid.rs`, `src/scorecard_entry_poly.rs`),
   pairing measured Baseline A CMOS rows with live RV32IM lift status,
   R-MIR/PISA-T counts, erasure sites, tiers and closed-form `eta*`. A
   slice entry (`crc32::checksum`, #704) is lifted whole at the longest
@@ -165,6 +166,11 @@ chacha20::block    2 calls   4,886 ->  4,808  M 8.63-13.02x Tier A
 crc32::checksum    cap 43    3,046 ->  2,838  Tier A vs crc32_table
 pid::PidQ15::step 32 calls  43,648 -> 36,640  M 0.32-0.42x  Tier B
 ```
+
+`poly1305::mac` (#962) is lifted whole at Baseline A's 34-byte message
+(`lifted at cap 34`, compiled under its entry contract from the first):
+61,331 PISA-T steps, `M` 0.33-0.75x, Tier B against the same-algorithm
+`poly1305` row (1,759 retired).
 
 `recant profile`, `recant analyze` and the locks keep the plain compile.
 

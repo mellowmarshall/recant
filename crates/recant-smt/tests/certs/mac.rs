@@ -26,6 +26,14 @@
 //! group, rule and loop-bound lemmas it rests on, is the whole-function
 //! certificate, and `lift-mem` covers the moves to and from the arrays.
 //!
+//! At Baseline A's capacity 34 (#962 S5: RFC 8439 §2.5.2's 34-byte
+//! message, three iterations of the block loop) both readers read `mac`
+//! again and, on live Z3 (Tier 3, a cold cache of its own), every
+//! `lift-wide128` and two-word lemma, `lift-struct` and `lift-mem` prove.
+//! The whole-run `lift` and `lift-sim` stand as at capacity 16: `lift`
+//! takes no loop, and `lift-sim` (three times the block loop's products)
+//! is not run.
+//!
 //! **Trusted, not a lemma:** the local arrays' reading across blocks
 //! (`llvm_alloca_region`), the byte cells (`llvm_alloca_cells`) and the
 //! two-word `phi` (`llvm_two64_phi`) are the checker's reading of the
@@ -53,11 +61,14 @@ fn ir() -> &'static str {
 
 /// The checker's reading and the lifted program of `mac` in `ir`.
 fn both(ir: &str) -> (Func, Lifted) {
+    both_at(ir, &mac_ir::SLICES)
+}
+
+/// [`both`] at the slice capacities `slices`.
+fn both_at(ir: &str, slices: &[(&str, u32)]) -> (Func, Lifted) {
     let sym = mac_ir::symbol(ir);
-    let f =
-        llvm_ir::read_with(ir, &sym, &mac_ir::SLICES).unwrap_or_else(|e| panic!("checker: {e}"));
-    let l =
-        recant_lift::lift_with(ir, &sym, &mac_ir::SLICES).unwrap_or_else(|e| panic!("lifter: {e}"));
+    let f = llvm_ir::read_with(ir, &sym, slices).unwrap_or_else(|e| panic!("checker: {e}"));
+    let l = recant_lift::lift_with(ir, &sym, slices).unwrap_or_else(|e| panic!("lifter: {e}"));
     (f, l)
 }
 
@@ -301,6 +312,50 @@ fn mac_certificates_prove_with_z3() {
         );
         (c.name.clone(), v.outcome)
     });
+    for (name, outcome) in verdicts {
+        assert!(matches!(outcome, Outcome::Proved), "{name}: {outcome:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn mac_at_capacity_34_certificates_prove_with_z3() {
+    let (f, l) = both_at(ir(), &mac_ir::RFC_SLICES);
+    assert_eq!(f.params.len(), 9, "the length, then the key's eight words");
+    assert_eq!(f.rets, [32; 4], "the tag's four words");
+    assert_eq!(l.inputs, [32; 9], "the length, then the key's eight words");
+    let w = l.memory.as_ref().expect("`mac` reads `%key` and `%msg.0`");
+    let arrays: Vec<(&str, u32)> = w
+        .memory
+        .arrays
+        .iter()
+        .map(|a| (a.param.as_str(), a.bytes))
+        .collect();
+    assert_eq!(arrays, [("key", 32), ("msg.0", mac_ir::RFC_CAP)]);
+    let e = cert_lift::lift(&f, &l.checked().expect("checked"), &Io::of(&l), NAME)
+        .expect_err("the whole-run `lift` takes no loop");
+    assert!(format!("{e:?}").contains("no cut point breaks"), "{e:?}");
+    let cache = ColdCache::new("proved34");
+    let certs = certificates(&f, &l);
+    let start = std::time::Instant::now();
+    let verdicts = recant_smt::cert_par::each(&certs, |c| {
+        let v = live(&cache.0, c);
+        println!(
+            "{NAME} at 34 {:?} {} ({} lemmas): {:?} in {:.3} s, rlimit {}",
+            c.claim,
+            c.name,
+            c.lemmas.len(),
+            v.outcome,
+            v.secs,
+            v.rlimit
+        );
+        (c.name.clone(), v.outcome)
+    });
+    println!(
+        "{NAME} at 34: {} certificates in {:.1} s",
+        certs.len(),
+        start.elapsed().as_secs_f64()
+    );
     for (name, outcome) in verdicts {
         assert!(matches!(outcome, Outcome::Proved), "{name}: {outcome:?}");
     }

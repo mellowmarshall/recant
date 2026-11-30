@@ -12,6 +12,14 @@
 //! one-line near misses are refused by name, and each IR mutant lifts to
 //! a program the inputs catch. recant-smt's twin proves its parts for
 //! all inputs.
+//!
+//! At Baseline A's capacity 34 (#962 S5: three iterations of the block
+//! loop, the last a 2-byte block, and each one's byte loop unrolled: 6,796
+//! instructions, under `embed::MAX_UNROLLED`) the lifted program gives RFC 8439
+//! §2.5.2's tag on its 34-byte message, and the native tag on that key's
+//! message cut at 0, 15, 16, 17, 32, 33 and 34 bytes, on A.3's 16-byte
+//! vectors (A.3's other vectors are 48 bytes and longer) and on all-ones
+//! and `r = 1` keys up to 34 bytes, forward and backward on both levels.
 
 use crate::mac_ir;
 use recant_backend::exec::Outcome;
@@ -29,6 +37,11 @@ fn ir() -> &'static str {
 fn lifted(ir: &str) -> Lifted {
     recant_lift::lift_with(ir, &mac_ir::symbol(ir), &mac_ir::SLICES)
         .unwrap_or_else(|e| panic!("mac: {e}"))
+}
+
+fn lifted_rfc(ir: &str) -> Lifted {
+    recant_lift::lift_with(ir, &mac_ir::symbol(ir), &mac_ir::RFC_SLICES)
+        .unwrap_or_else(|e| panic!("mac at capacity 34: {e}"))
 }
 
 fn bytes(hex: &str) -> Vec<u8> {
@@ -90,13 +103,18 @@ pub(crate) fn cases() -> Vec<([u8; 32], Vec<u8>)> {
 /// run giving back the start) and, when `pisa`, the same run on PISA-T
 /// both ways.
 pub(crate) fn tag(l: &Lifted, (key, msg): (&[u8; 32], &[u8]), pisa: bool) -> [u8; 16] {
+    tag_at(l, mac_ir::CAP, (key, msg), pisa)
+}
+
+/// [`tag`] of `l` lifted at the message capacity `cap`.
+fn tag_at(l: &Lifted, cap: u32, (key, msg): (&[u8; 32], &[u8]), pisa: bool) -> [u8; 16] {
     let w = l.memory.as_ref().expect("`mac` reads `%key` and `%msg.0`");
     let arrays = &w.memory.arrays;
     let named: Vec<(&str, u32, bool)> = arrays
         .iter()
         .map(|a| (a.param.as_str(), a.bytes, a.slice))
         .collect();
-    assert_eq!(named, [("key", 32, false), ("msg.0", 16, true)]);
+    assert_eq!(named, [("key", 32, false), ("msg.0", cap, true)]);
     let mut mem = vec![0u32; w.msize() as usize];
     for (k, word) in key.chunks(4).enumerate() {
         mem[arrays[0].base as usize + k] = u32::from_le_bytes(word.try_into().expect("4"));
@@ -146,6 +164,45 @@ fn mac_lifts_and_matches_native_forward_and_backward() {
     for (n, (k, m)) in cases.iter().enumerate() {
         let want = poly1305::mac(k, m);
         assert_eq!(tag(&l, (k, m), true), want, "case {n}: {} bytes", m.len());
+    }
+}
+
+/// The inputs at capacity 34: RFC 8439 §2.5.2's key on its message cut
+/// at the block edges, A.3's 16-byte vectors, and the all-ones and
+/// `r = 1` keys on lengths past one block.
+fn rfc_cases() -> Vec<([u8; 32], Vec<u8>)> {
+    let mut out: Vec<([u8; 32], Vec<u8>)> = A3.iter().map(|(k, m, _)| (key(k), bytes(m))).collect();
+    for n in [0, 15, 16, 17, 32, 33, 34] {
+        out.push((key(KEY), MSG[..n].to_vec()));
+    }
+    let ones = [0xff; 32];
+    let mut one = [0u8; 32];
+    one[0] = 1;
+    for n in [1, 17, 18, 31, 33, 34] {
+        out.push((ones, vec![0xff; n]));
+        out.push((
+            one,
+            (0..n as u8).map(|b| b.wrapping_mul(37) ^ 0x5a).collect(),
+        ));
+    }
+    out
+}
+
+#[test]
+fn mac_at_capacity_34_gives_rfc_8439_tag_forward_and_backward() {
+    let l = lifted_rfc(ir());
+    assert_eq!(l.inputs, [32; 9], "the length, then the key's eight words");
+    let tag34 = bytes("a8061dc1305136c6c22b8baf0c0127a9");
+    assert_eq!(MSG.len(), mac_ir::RFC_CAP as usize);
+    assert_eq!(poly1305::mac(&key(KEY), MSG).to_vec(), tag34, "RFC 8439");
+    let rfc = tag_at(&l, mac_ir::RFC_CAP, (&key(KEY), MSG), true);
+    assert_eq!(rfc.to_vec(), tag34, "RFC 8439 §2.5.2 lifted");
+    let cases = rfc_cases();
+    assert_eq!(cases.len(), 3 + 7 + 12);
+    for (n, (k, m)) in cases.iter().enumerate() {
+        let want = poly1305::mac(k, m);
+        let got = tag_at(&l, mac_ir::RFC_CAP, (k, m), true);
+        assert_eq!(got, want, "case {n}: {} bytes", m.len());
     }
 }
 

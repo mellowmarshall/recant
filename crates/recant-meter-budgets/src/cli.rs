@@ -84,15 +84,17 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos",
         &[
-            // 190_000 before #781's 32 `pid::PidQ15::step` whole-entry
-            // calls (188_614 spent × 1.25)
-            (Emu, 240_000),
-            // 36_000 before #781 (44_756 spent × 1.25)
-            (Interp, 56_000),
-            // 280_000 before #781 compiles each whole entry once for all
-            // its calls (153_038 spent × 1.25)
-            (Compile, 200_000),
-            (Lift, 27_000),
+            // 240_000 before #962 S5's whole `poly1305::mac` at cap 34
+            // (289_844 spent × 1.25); 190_000 before #781's 32
+            // `pid::PidQ15::step` whole-entry calls
+            (Emu, 362_305),
+            // 56_000 before #962 S5 (57_102 spent × 1.25); 36_000 before #781
+            (Interp, 71_378),
+            // 200_000 before #962 S5 (329_934 spent × 1.25); 280_000 before
+            // #781 compiles each whole entry once for all its calls
+            (Compile, 412_418),
+            // 27_000 before #962 S5 (30_076 spent × 1.25)
+            (Lift, 37_595),
             (LiftIr, 20_000_000),
             (Child, 4),
         ],

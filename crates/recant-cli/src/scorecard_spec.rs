@@ -8,6 +8,9 @@ use crate::scorecard_entry_pid::{
     BASELINE_A_PID_FINAL_INTEG, BASELINE_A_PID_OUTPUTS, PID_GAINS_Q16, PID_OUTPUT, PID_PLANT_SHIFT,
     PID_SETPOINTS, PidClosedLoop,
 };
+use crate::scorecard_entry_poly::{
+    BASELINE_A_POLY1305_KEY, BASELINE_A_POLY1305_MSG, Poly1305Mac, RFC_8439_TAG,
+};
 
 /// How to look up a function or inherent method in the LLVM IR.
 #[derive(Clone, Copy)]
@@ -95,6 +98,8 @@ pub(crate) enum EntryProfileSpec {
     Chacha20Blocks(Chacha20Blocks),
     /// One `pid::PidQ15::step` call per closed-loop sample (#781).
     PidClosedLoop(PidClosedLoop),
+    /// One `poly1305::mac` call, the message slice at its length (#962).
+    Poly1305Mac(Poly1305Mac),
 }
 
 /// A whole entry profiled on Baseline A's exact inputs and checked against
@@ -256,7 +261,18 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("poly1305", false)],
         entry: EntryTarget::Path("recant_workloads::poly1305::mac"),
-        entry_profile: None,
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::Poly1305Mac(Poly1305Mac {
+                key: BASELINE_A_POLY1305_KEY,
+                message: BASELINE_A_POLY1305_MSG,
+                capacity: 34,
+                tag: RFC_8439_TAG,
+            }),
+            baseline_rows: &[EntryBaselineRow {
+                row: "poly1305",
+                reads_as: "same algorithm: upper bound on own `N_CMOS`",
+            }],
+        }),
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::poly1305::carry"),
             whole_baseline_row: None,

@@ -442,7 +442,7 @@ fn nested_loops_past_the_size_limit_are_refused() {
     };
     assert!(
         msg.starts_with(
-            "the unrolled function has 7991 instructions, more than the lifter's limit of 4000"
+            "the unrolled function has 7991 instructions, more than the lifter's limit of 7000"
         ),
         "{e}"
     );

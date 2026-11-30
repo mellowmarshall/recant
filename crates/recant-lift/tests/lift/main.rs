@@ -79,6 +79,7 @@ mod erase;
 #[path = "gaps.rs"]
 mod gaps_tests;
 mod grammar;
+mod inv_sbox;
 mod kernels;
 mod key_gen;
 mod llvm_as;

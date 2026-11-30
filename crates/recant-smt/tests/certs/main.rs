@@ -56,6 +56,7 @@ mod folds;
 mod gaps;
 mod grammar;
 mod inline_near;
+mod inv_sbox;
 mod invert_memory;
 mod joins;
 mod key_gen;

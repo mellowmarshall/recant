@@ -141,7 +141,15 @@ fn arx_hash_refuses_live_inputs_and_burns_when_h_k_are_clean_ancillas() {
     let m = lowered(ARX_HASH);
     // Live h, k (only loop index r is zero): MUST NOT replace uncall mix with burn!
     let live_zero = [0, 0, 0, u32::MAX];
-    let (kept, rk) = pebble(&m, &live_zero, &PebbleCost { op: 64, bit: 1 });
+    let (kept, rk) = pebble(
+        &m,
+        &live_zero,
+        &PebbleCost {
+            op: 64,
+            bit: 1,
+            ..PebbleCost::default()
+        },
+    );
     assert_eq!((rk.regions, rk.burns), (0, 0), "{rk:?}");
     assert_eq!(kept, m);
     let _ = agree(
@@ -176,7 +184,11 @@ fn arx_hash_refuses_live_inputs_and_burns_when_h_k_are_clean_ancillas() {
 
 #[test]
 fn unsound_call_pairs_are_never_replaced_with_burn() {
-    let cheap = PebbleCost { op: 64, bit: 1 };
+    let cheap = PebbleCost {
+        op: 64,
+        bit: 1,
+        ..PebbleCost::default()
+    };
 
     // 1. Callee mutates live variable `x` AND clean ancilla `acc`.
     let dirty_live = lowered(

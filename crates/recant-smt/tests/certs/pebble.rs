@@ -96,14 +96,22 @@ fn pebble_certificates_generate_balanced_qf_bv_queries_for_all_four_kernels() {
             "crc-step",
             recant_mir::parse::parse(&step_src).expect("step"),
             &STEP_ZERO,
-            PebbleCost { op: 64, bit: 1 },
+            PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
             7,
         ),
         (
             "two-crc",
             recant_mir::parse::parse(&two_src).expect("two"),
             &TWO_ZERO,
-            PebbleCost { op: 64, bit: 1 },
+            PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
             4,
         ),
         (
@@ -201,7 +209,15 @@ fn pebbled_crc_step_and_two_prove_forward_equiv_in_z3() {
         ("two-crc", two_src.as_str(), &TWO_ZERO[..], 4),
     ] {
         let orig = recant_mir::parse::parse(src).expect("parses");
-        let (peb, r) = pebble(&orig, zero, &PebbleCost { op: 64, bit: 1 });
+        let (peb, r) = pebble(
+            &orig,
+            zero,
+            &PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
+        );
         assert_eq!(r.burns, want_burns, "{name}: {r:?}");
         let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&peb).expect("wf"));
         let cert = forward_equiv(&ca, &cb, zero, name).expect("cert");
@@ -247,7 +263,15 @@ fn mutated_and_unsound_pebblings_are_refuted_by_z3_with_counterexamples() {
 
     // 1. Flip 1 bit of the CRC polynomial literal in pebbled `step` -> SAT.
     let step_orig = recant_mir::parse::parse(&step(POLY)).expect("step");
-    let (step_peb, _) = pebble(&step_orig, &STEP_ZERO, &PebbleCost { op: 64, bit: 1 });
+    let (step_peb, _) = pebble(
+        &step_orig,
+        &STEP_ZERO,
+        &PebbleCost {
+            op: 64,
+            bit: 1,
+            ..PebbleCost::default()
+        },
+    );
     let step_bad = flip_first_lit(&step_peb, POLY);
     let (ca, cb) = (
         wf::check(&step_orig).unwrap(),
@@ -344,7 +368,11 @@ fn parked_cases() -> [ParkedCase; 5] {
             "crc-step-park",
             recant_mir::parse::parse(&step_src).expect("step"),
             &STEP_ZERO,
-            PebbleCost { op: 64, bit: 1 },
+            PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
             ParkPrice::default(),
             true,
             true,
@@ -353,7 +381,11 @@ fn parked_cases() -> [ParkedCase; 5] {
             "two-crc-park",
             recant_mir::parse::parse(&two_src).expect("two"),
             &TWO_ZERO,
-            PebbleCost { op: 64, bit: 1 },
+            PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
             ParkPrice::uniform(1, 2),
             true,
             true,

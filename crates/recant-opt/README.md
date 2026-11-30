@@ -37,7 +37,7 @@ This file is the crate's documentation (the crate root includes it).
 | `ancilla` | Clean-ancilla regions: a variable from a known 0 back to it through updates or pure `call`/`uncall` pairs |
 | `call_ancilla` | Pure in-place procedure summaries and clean-ancilla `call`/`uncall` pair analysis (#26, slice 2) |
 | `park_opt` | Break-even idle-register `park`/`wake` and `parkz`/`wakez` pass over `main` blocks and pure callees (#26, slice 3) |
-| `pebble` | Pass 2 (#26, opt-in): per ancilla (update chain or `call`/`uncall` pair), keep the uncompute or burn it, plus break-even parking (`pebble_with_park`), never worse than all-recant or all-burn |
+| `pebble` | Pass 2 (#26, opt-in): per ancilla (update chain or `call`/`uncall` pair), keep the uncompute or burn it, plus break-even parking (`pebble_with_park`), never worse than all-recant or all-burn; `pebble::calibrated` prices it from the CALIBRATED stage-2 set (#1000) |
 | `sched` | Pass 3, slice 1 (#879, #27, opt-in): intra-block reversible R-MIR DAG scheduler (`sched::dag`, `sched::beam`) maximizing Invariant-9 dual-issue pairs and spreading heavy sub-islands |
 
 ## Regions
@@ -205,8 +205,10 @@ audit). The candidate's well-formedness is checked on its changed blocks
 only (`Costed::check`, `recant_mir::wf::Kept`, #189), with the whole
 check's verdict and result; the same test compares the two.
 
-Energy for the adiabatic target is not a cost here. The passes read no
-stage-2 set (#23), so no energy figure, CALIBRATED or not, is a target.
+Energy for the adiabatic target is not a cost here. The passes of `--opt`
+read no stage-2 set (#23), so no energy figure, CALIBRATED or not, is a
+target. Pass 2 (`pebble`, opt-in) is priced in energy: `pebble::calibrated`
+derives its weights from the CALIBRATED `stage2-10MHz` set (#1000).
 
 ## Certificates
 

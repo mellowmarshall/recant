@@ -194,7 +194,15 @@ mod tests {
                uncall p",
         );
         let zero = [0, !0xff, u32::MAX, 0];
-        let (peb, r) = pebble(&orig, &zero, &PebbleCost { op: 64, bit: 1 });
+        let (peb, r) = pebble(
+            &orig,
+            &zero,
+            &PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
+        );
         assert_eq!(r.burns, 1);
         let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&peb).expect("wf"));
         let cert = forward_equiv(&ca, &cb, &zero, "unit-p").expect("cert");

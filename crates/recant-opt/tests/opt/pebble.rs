@@ -77,7 +77,11 @@ fn a_cheap_burn_replaces_every_uncompute_of_the_lifted_crc_step() {
     let m = recant_mir::parse::parse(&pebble_fixtures::step(POLY)).expect("parses");
     // an update at 64, a burn at 32: each ancilla's tail (one update,
     // after the copy out) is dearer than its burn
-    let price = PebbleCost { op: 64, bit: 1 };
+    let price = PebbleCost {
+        op: 64,
+        bit: 1,
+        ..PebbleCost::default()
+    };
     let (o, r) = pebble(&m, &STEP_ZERO, &price);
     never_worse(&r);
     assert_eq!(r.regions, 7, "{r:?}");
@@ -106,7 +110,15 @@ fn a_dear_burn_keeps_every_uncompute_of_the_lifted_crc_step() {
 #[test]
 fn off_the_contract_no_ancilla_is_clean() {
     let m = recant_mir::parse::parse(&pebble_fixtures::step(POLY)).expect("parses");
-    let (o, r) = pebble(&m, &[], &PebbleCost { op: 64, bit: 1 });
+    let (o, r) = pebble(
+        &m,
+        &[],
+        &PebbleCost {
+            op: 64,
+            bit: 1,
+            ..PebbleCost::default()
+        },
+    );
     assert_eq!((r.regions, r.burns), (0, 0), "{r:?}");
     assert_eq!(o, m);
 }
@@ -122,7 +134,15 @@ fn chained_clean_ancillas_of_two_crc_bit_steps_burn_by_price() {
         .chain(samples().into_iter().map(|[c, w]| (c, w)))
         .map(|(crc, w)| vec![crc, 0, 0, 0, w])
         .collect();
-    let cheap = pebble(&m, &TWO_ZERO, &PebbleCost { op: 64, bit: 1 });
+    let cheap = pebble(
+        &m,
+        &TWO_ZERO,
+        &PebbleCost {
+            op: 64,
+            bit: 1,
+            ..PebbleCost::default()
+        },
+    );
     let dear = pebble(&m, &TWO_ZERO, &PebbleCost::default());
     for (o, r) in [&cheap, &dear] {
         never_worse(r);
@@ -181,7 +201,15 @@ fn the_passes_run_on_programs_that_burn_or_park_and_keep_their_runs() {
         assert!(ends.iter().any(Result::is_ok), "{f}");
     }
     let m = recant_mir::parse::parse(&pebble_fixtures::step(POLY)).expect("parses");
-    let (p, _) = pebble(&m, &STEP_ZERO, &PebbleCost { op: 64, bit: 1 });
+    let (p, _) = pebble(
+        &m,
+        &STEP_ZERO,
+        &PebbleCost {
+            op: 64,
+            bit: 1,
+            ..PebbleCost::default()
+        },
+    );
     for (o, rep) in [
         pipeline::optimize_under(&p, &STEP_ZERO),
         pipeline::optimize(&p),
@@ -239,7 +267,15 @@ begin(%0, %1, %2)
     let c = wf::check(&m).expect("wf");
     assert!(recant_mir::park::check(&c).is_err());
     assert_eq!(run(&c, Dir::Forward, 4, 4, &[0, 7, 9]), Err(Stop::Parked));
-    let (o, r) = pebble(&m, &[u32::MAX, 0, 0], &PebbleCost { op: 64, bit: 1 });
+    let (o, r) = pebble(
+        &m,
+        &[u32::MAX, 0, 0],
+        &PebbleCost {
+            op: 64,
+            bit: 1,
+            ..PebbleCost::default()
+        },
+    );
     assert_eq!(o, m);
     assert_eq!((r.regions, r.burns), (0, 0), "{r:?}");
     let c_out = wf::check(&o).expect("wf");
@@ -273,8 +309,16 @@ begin(%0, %1, %2, %3)
         .collect();
     let m = recant_mir::parse::parse(COUPLED).expect("parses");
     for price in [
-        PebbleCost { op: 64, bit: 1 },
-        PebbleCost { op: 20, bit: 1 },
+        PebbleCost {
+            op: 64,
+            bit: 1,
+            ..PebbleCost::default()
+        },
+        PebbleCost {
+            op: 20,
+            bit: 1,
+            ..PebbleCost::default()
+        },
         PebbleCost::default(),
     ] {
         let (o, r) = pebble(&m, &[u32::MAX, u32::MAX, 0, 0], &price);
@@ -302,7 +346,14 @@ begin(%0, %1, %2, %3)
         .collect();
     let mg = recant_mir::parse::parse(&src).expect("parses");
     for (price, expect_burns) in [
-        (PebbleCost { op: 64, bit: 1 }, true),
+        (
+            PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
+            true,
+        ),
         (PebbleCost::default(), false),
     ] {
         let (out, r) = pebble(&mg, &[u32::MAX, 0, 0], &price);

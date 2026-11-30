@@ -134,3 +134,109 @@ pub const MULTI_CALL_PARK_ZERO: [u32; 5] = [0, 0, u32::MAX, u32::MAX, u32::MAX];
 pub fn lowered(src: &str) -> recant_mir::ir::Module {
     recant_mir::lower::lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
 }
+
+/// The stdlib v0 kernels (`spec/lang/examples/scoped`) Pass 2 is priced on
+/// under the CALIBRATED `stage2-10MHz` set (#1000).
+pub const STDLIB: [(&str, &str); 11] = [
+    (
+        "crc32_byte",
+        include_str!("../../../../spec/lang/examples/scoped/crc32_byte.rc"),
+    ),
+    (
+        "pid_struct",
+        include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc"),
+    ),
+    (
+        "siphash_round",
+        include_str!("../../../../spec/lang/examples/scoped/siphash_round.rc"),
+    ),
+    (
+        "fft_bfly_q15",
+        include_str!("../../../../spec/lang/examples/scoped/fft_bfly_q15.rc"),
+    ),
+    (
+        "iir_biquad_q14",
+        include_str!("../../../../spec/lang/examples/scoped/iir_biquad_q14.rc"),
+    ),
+    (
+        "chacha20_block",
+        include_str!("../../../../spec/lang/examples/scoped/chacha20_block.rc"),
+    ),
+    (
+        "q16_sat",
+        include_str!("../../../../spec/lang/examples/scoped/q16_sat.rc"),
+    ),
+    (
+        "bitonic8",
+        include_str!("../../../../spec/lang/examples/scoped/bitonic8.rc"),
+    ),
+    (
+        "ekf_1d_q16",
+        include_str!("../../../../spec/lang/examples/scoped/ekf_1d_q16.rc"),
+    ),
+    (
+        "fir",
+        include_str!("../../../../spec/lang/examples/scoped/fir.rc"),
+    ),
+    (
+        "fir_array",
+        include_str!("../../../../spec/lang/examples/scoped/fir_array.rc"),
+    ),
+];
+
+/// One kernel, lowered, with its entry contract and the `// run:` lines
+/// whose starts meet it.
+pub struct Kernel {
+    /// The file's name.
+    pub name: &'static str,
+    /// The lowered module.
+    pub module: recant_mir::ir::Module,
+    /// The entry contract.
+    pub zero: Vec<u32>,
+    /// The stated runs from starts that meet the contract.
+    pub runs: Vec<recant_syntax::runs::Run>,
+}
+
+/// `src` as a [`Kernel`] under `zero`, or, when `zero` is `None`, under
+/// the contract of its run lines: each variable 0 in every start is a
+/// clean ancilla.
+pub fn kernel(name: &'static str, src: &str, zero: Option<&[u32]>) -> Kernel {
+    let module = lowered(src);
+    let runs = recant_syntax::runs::runs(src).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let zero: Vec<u32> = match zero {
+        Some(z) => z.to_vec(),
+        None => (0..module.vars.len())
+            .map(|i| match runs.iter().all(|r| r.start[i] == 0) {
+                true => u32::MAX,
+                false => 0,
+            })
+            .collect(),
+    };
+    let meets = |r: &recant_syntax::runs::Run| zero.iter().zip(&r.start).all(|(z, w)| z & w == 0);
+    let runs: Vec<_> = runs.into_iter().filter(meets).collect();
+    assert!(!runs.is_empty(), "{name}: no run line meets the contract");
+    Kernel {
+        name,
+        module,
+        zero,
+        runs,
+    }
+}
+
+/// Every kernel of [`STDLIB`], under its run lines' contract.
+pub fn stdlib() -> Vec<Kernel> {
+    STDLIB
+        .iter()
+        .map(|&(n, src)| kernel(n, src, None))
+        .collect()
+}
+
+/// The examples whose `call`/`uncall` pairs in `main` Pass 2 prices, under
+/// the contracts of their pebbling certificates.
+pub fn call_pairs() -> Vec<Kernel> {
+    vec![
+        kernel("dot_product", DOT_PRODUCT, Some(&DOT_PRODUCT_ZERO)),
+        kernel("nested_locals", NESTED_LOCALS, Some(&NESTED_LOCALS_ZERO)),
+        kernel("arx_hash", ARX_HASH, Some(&[u32::MAX; 4])),
+    ]
+}

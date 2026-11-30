@@ -6,6 +6,7 @@ mod pebble_fixtures;
 mod contract;
 mod order;
 mod pebble;
+mod pebble_calibrated;
 mod pebble_calls;
 mod pebble_park;
 mod reading;

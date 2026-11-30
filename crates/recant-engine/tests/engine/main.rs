@@ -2,6 +2,7 @@
 
 mod apps;
 mod apps_onnx;
+mod apps_report;
 mod array;
 mod fft;
 mod kernels;

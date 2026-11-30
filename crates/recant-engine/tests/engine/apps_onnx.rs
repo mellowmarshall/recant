@@ -11,7 +11,9 @@
 use recant_engine::apps_orbital::mid_eta;
 use recant_engine::apps_tank::TankProfile;
 use recant_engine::apps_vib::{BASELINE_SUMS, FIR_KERNEL, INFERENCE_HZ, VibRow};
-use recant_engine::apps_vib_onnx::{self, KERNELS, NOT_PRICED, OnnxInference, OnnxModel};
+use recant_engine::apps_vib_onnx::{
+    self, KERNELS, NOT_PRICED, OnnxInference, OnnxModel, OrtRecord,
+};
 use recant_engine::array::Array;
 use recant_engine::baseline::Baseline;
 use recant_engine::cases::{self, Case};
@@ -34,27 +36,8 @@ const MLP: &[u8] = include_bytes!("../../../recant-onnx/data/digits_mlp_qdq.onnx
 const CONV_TIE: &[u8] = include_bytes!("../../../recant-onnx/data/conv_tie_probe.onnx");
 const CONV_TIE_ORT: &str = include_str!("../../../recant-onnx/data/conv_tie_probe_ort.tsv");
 
-/// One record row: its true digit and ORT's int8 tensors (the input's
-/// `QuantizeLinear`, then each stage's output).
-struct Record {
-    label: Option<usize>,
-    q: Vec<Vec<i32>>,
-}
-
-fn records(tsv: &str) -> Vec<Record> {
-    let ints = |s: &str| -> Vec<i32> { s.split(',').map(|v| v.parse().expect("int")).collect() };
-    tsv.lines()
-        .filter(|l| !l.starts_with('#'))
-        .skip(1)
-        .map(|l| {
-            let c: Vec<&str> = l.split('\t').collect();
-            assert!(c.len() >= 9, "{l}");
-            Record {
-                label: c[2].parse().ok(),
-                q: c[4..c.len() - 1].iter().map(|t| ints(t)).collect(),
-            }
-        })
-        .collect()
+fn records(tsv: &str) -> Vec<OrtRecord> {
+    apps_vib_onnx::ort_records(tsv).expect("ORT record")
 }
 
 fn layers(bytes: &[u8]) -> Vec<(usize, QLayer)> {

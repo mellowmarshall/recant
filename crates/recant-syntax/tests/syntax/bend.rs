@@ -10,7 +10,7 @@
 
 use recant_syntax::corebend::{Exec, exec_all};
 use recant_syntax::runs::{Outcome, Run, runs};
-use recant_syntax::{lower::lower, parse};
+use recant_syntax::{lower::lower, parse_file};
 use std::path::{Path, PathBuf};
 
 /// The run lines of every example, with the example's name and core terms.
@@ -30,7 +30,7 @@ fn examples(dir: &Path) -> Vec<(String, Run, Exec)> {
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_default();
         let src = std::fs::read_to_string(&path).expect("readable");
-        let p = parse(&src).unwrap_or_else(|d| panic!("{file}: {d:?}"));
+        let p = parse_file(&path, &src).unwrap_or_else(|d| panic!("{file}: {d:?}"));
         let t = lower(&p).unwrap_or_else(|ds| panic!("{file}: {ds:?}"));
         for r in runs(&src).unwrap_or_else(|e| panic!("{file}: {e}")) {
             let x = Exec {

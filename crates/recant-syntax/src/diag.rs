@@ -81,6 +81,9 @@ pub enum Code {
     MisplacedOld,
     /// `m[e]` read as a value in a statement's expression.
     MemoryRead,
+    /// An `import "path.rc"` that cannot be resolved (missing file, cycle,
+    /// empty or non-relative path, or parsed without a source file path).
+    Import,
     /// A statement reads or writes a parked variable (R-PARK, design
     /// point 5; R-EXCH, R-MXOR, R-BURN).
     ParkedAccess,
@@ -408,6 +411,14 @@ pub const CODES: &[CodeInfo] = &[
         "memory-read",
         "`m[e]` or an array element `a[e]` read as a value in a statement's expression: only a contract clause reads a data-memory word as a value; a statement moves one with `x <=> m[e]`, `x ^= m[e]`, `x <=> a[e]` or `x ^= a[e]`",
         "R-EXCH, R-MXOR",
+    ),
+    row(
+        Code::Import,
+        Kind::WellFormed,
+        25,
+        "import",
+        "an `import \"path.rc\"` whose path is empty, non-relative or unreadable, forms an import cycle, exceeds the 256-module limit, or is parsed without a source file path",
+        "",
     ),
     row(
         Code::ParkedAccess,

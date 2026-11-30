@@ -65,6 +65,12 @@ pub fn denied(src: &str) -> Vec<Name> {
     recant_syntax::contracts::parse(src).map_or_else(|_| Vec::new(), |c| c.denied)
 }
 
+/// [`denied`] for source read from `file`, resolving relative `import`s.
+pub fn denied_file(file: &str, src: &str) -> Vec<Name> {
+    recant_syntax::contracts::parse_file(std::path::Path::new(file), src)
+        .map_or_else(|_| Vec::new(), |c| c.denied)
+}
+
 /// What the gate governs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Governed {

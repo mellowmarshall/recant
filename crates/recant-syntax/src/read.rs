@@ -10,6 +10,7 @@
 //! Declaration and procedure-header reading live in [`crate::read_decl`];
 //! statement reading lives in [`crate::read_stmt`].
 
+use crate::arrays::ArrayLayout;
 use crate::ast::{BinOp, Expr, ExprKind, Name, Program, ShiftOp, Spelled};
 use crate::contracts::Found;
 use crate::contracts_template::{self, Expanded};
@@ -17,12 +18,14 @@ use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
 use crate::grammar::Rule;
 use crate::lexer::{Kind, Token};
-use crate::params;
+use crate::params::{self, RawProc};
 use crate::scoped::Locals;
 use crate::signed::{self, At, Derived};
 use crate::span::Span;
-use crate::structs::ConstWord;
+use crate::structs::{ConstWord, StructLayout};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::path::Path;
 
 /// The diagnostic of an expression that chains more than [`MAX_DEPTH`]
 /// operators, or of a program that nests deeper (`nesting`).
@@ -145,12 +148,59 @@ impl<'a> Reader<'a> {
     }
 
     /// The program of `n`, or every diagnostic of its reading.
-    pub(crate) fn program(&self, n: &Cst) -> Result<Program, Vec<Diagnostic>> {
+    pub(crate) fn program(
+        &self,
+        n: &Cst,
+        root_path: Option<&Path>,
+    ) -> Result<Program, Vec<Diagnostic>> {
+        let imports = self.import_decls(n).map_err(|d| vec![d])?;
+        if !imports.is_empty() {
+            let Some(path) = root_path else {
+                let ds = imports
+                    .into_iter()
+                    .map(|(raw, span)| {
+                        Diagnostic::new(
+                            Code::Import,
+                            span,
+                            format!(
+                                "cannot resolve `import \"{raw}\"` without a source file path (use `parse_file`)"
+                            ),
+                        )
+                    })
+                    .collect();
+                return Err(ds);
+            };
+            return crate::imports::build_program(self, n, &imports, path);
+        }
         let mut decl_errors = Vec::new();
-        let (mut vars, layout, raw_procs, span) =
+        let (vars, layout, raw_procs, span) =
             self.unscoped(n, &mut decl_errors).map_err(|d| vec![d])?;
         let (slots, struct_layout, suppressed, mut errors) = self.locals.take().finish();
         errors.extend(decl_errors);
+        self.finish_program(
+            vars,
+            slots,
+            layout,
+            struct_layout,
+            suppressed,
+            raw_procs,
+            span,
+            errors,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_program(
+        &self,
+        mut vars: Vec<Name>,
+        slots: Vec<Name>,
+        layout: ArrayLayout,
+        struct_layout: StructLayout,
+        suppressed: HashSet<String>,
+        raw_procs: Vec<RawProc>,
+        span: Span,
+        mut errors: Vec<Diagnostic>,
+    ) -> Result<Program, Vec<Diagnostic>> {
         // a contract's template is built from the procedures as read
         let raw = (!self.contracts.borrow().list.is_empty()).then(|| raw_procs.clone());
         let expanded = params::expand(

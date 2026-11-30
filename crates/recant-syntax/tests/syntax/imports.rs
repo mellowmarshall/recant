@@ -1,0 +1,497 @@
+//! Real-file integration tests for multi-file `import "path.rc"` (#1023).
+
+use recant_syntax::contracts;
+use recant_syntax::diag::Code;
+use recant_syntax::print::print;
+use recant_syntax::render::{human_all, json_all};
+use recant_syntax::{parse, parse_file_checked};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("recant-imports-{tag}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        TempDir { path: dir }
+    }
+
+    fn write(&self, rel: &str, content: &str) -> PathBuf {
+        let full = self.path.join(rel);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        std::fs::write(&full, content).expect("write temp rc file");
+        full
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn parse_temp(
+    path: &Path,
+) -> Result<recant_syntax::ast::Program, Vec<recant_syntax::diag::Diagnostic>> {
+    let src = std::fs::read_to_string(path).expect("read temp file");
+    parse_file_checked(path, &src)
+}
+
+#[test]
+fn real_q16_import_example_reuses_stdlib_and_prunes_unused() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/lang/examples/scoped/q16_import.rc");
+    let src = std::fs::read_to_string(&path).expect("read q16_import.rc");
+    let c = contracts::parse_file(&path, &src).expect("q16_import.rc parses and checks");
+    let vars: Vec<&str> = c.program.vars.iter().map(|v| v.text.as_str()).collect();
+    // 7 root words + 3 reachable imported slots (mid, lo, hi); q16_sat.rc's
+    // test globals (x, y, sum, diff, prod) are NOT imported.
+    assert_eq!(
+        vars,
+        [
+            "a",
+            "b",
+            "c",
+            "ab__val",
+            "ab__ovf",
+            "total__val",
+            "total__ovf",
+            "mid",
+            "lo",
+            "hi"
+        ]
+    );
+    // q16_sub was never called so it is pruned.
+    let proc_names: Vec<&str> = c
+        .program
+        .procs
+        .iter()
+        .map(|p| p.name.text.as_str())
+        .collect();
+    assert!(
+        proc_names.iter().any(|p| p.starts_with("q16_mul__")),
+        "{proc_names:?}"
+    );
+    assert!(
+        proc_names.iter().any(|p| p.starts_with("q16_add__")),
+        "{proc_names:?}"
+    );
+    assert!(
+        !proc_names.iter().any(|p| p.starts_with("q16_sub")),
+        "{proc_names:?}"
+    );
+    // Only root file's contract (`main`) is recorded, and its Subject builds cleanly.
+    assert_eq!(c.contracts.len(), 1);
+    assert_eq!(c.contracts[0].proc.text, "main");
+    let sub = c.subject(&c.contracts[0]).expect("subject builds");
+    assert_eq!(sub.zero, vec![7, 8, 9]);
+
+    // Printed core output is standalone and round-trips through string-only `parse`.
+    let printed = print(&c.program);
+    let reparsed = parse(&printed).expect("printed core program reparses");
+    assert_eq!(c.program.unspanned(), reparsed.unspanned());
+}
+
+#[test]
+fn pure_header_library_with_no_procedures() {
+    let dir = TempDir::new("header");
+    dir.write(
+        "defs.rc",
+        "const WIDTH = 4\nconst SHIFT = 2\nstruct Pair { lo, hi }\n",
+    );
+    let app = dir.write(
+        "app.rc",
+        "import \"defs.rc\"\n\
+         struct Pair p\n\
+         array buf[WIDTH]\n\
+         procedure main\n\
+           for i = 0 to SHIFT do\n\
+             p.lo ^= buf[i]\n\
+           rof;\n\
+           p.hi += p.lo << SHIFT\n",
+    );
+    let prog = parse_temp(&app).expect("header-only library parses");
+    let vars: Vec<&str> = prog.vars.iter().map(|v| v.text.as_str()).collect();
+    assert_eq!(vars, ["p__lo", "p__hi", "i"]);
+}
+
+#[test]
+fn transitive_nested_relative_and_diamond_imports() {
+    let dir = TempDir::new("diamond");
+    dir.write(
+        "common/base.rc",
+        "const K = 3\n\
+         struct Box { v }\n\
+         procedure bump(struct Box b)\n\
+           b.v += K\n",
+    );
+    dir.write(
+        "sub/left.rc",
+        "import \"../common/base.rc\"\n\
+         const K_LEFT = K\n\
+         procedure add_left(struct Box b)\n\
+           call bump(b);\n\
+           b.v += K_LEFT\n",
+    );
+    dir.write(
+        "sub/right.rc",
+        "import \"../common/base.rc\"\n\
+         procedure add_right(struct Box b)\n\
+           call bump(b)\n",
+    );
+    let app = dir.write(
+        "app.rc",
+        "import \"sub/left.rc\"\n\
+         import \"sub/right.rc\"\n\
+         import \"./common/base.rc\"\n\
+         struct Box out\n\
+         procedure main\n\
+           call add_left(out);\n\
+           call add_right(out)\n",
+    );
+    let prog = parse_temp(&app).expect("diamond imports deduplicate cleanly");
+    assert_eq!(prog.vars.len(), 1);
+    assert_eq!(prog.vars[0].text, "out__v");
+}
+
+#[test]
+fn hygiene_avoids_cross_module_param_and_local_collisions_and_prunes_dead_slots() {
+    let dir = TempDir::new("hygiene");
+    dir.write(
+        "lib.rc",
+        "priv_global\n\
+         procedure used(a, b)\n\
+           local tmp = a + 1 do\n\
+             b += tmp\n\
+           delocal tmp = a + 1\n\
+         procedure unused_with_slot(z)\n\
+           local dead_slot = z do\n\
+             z += 1\n\
+           delocal dead_slot = z - 1\n\
+         procedure unused_global_touch\n\
+           priv_global += 1\n\
+         procedure main\n\
+           priv_global += 2\n",
+    );
+    let app = dir.write(
+        "app.rc",
+        "import \"lib.rc\"\n\
+         a b tmp\n\
+         procedure main\n\
+           local tmp_inner = tmp do\n\
+             call used(a, b)\n\
+           delocal tmp_inner = tmp\n",
+    );
+    let prog = parse_temp(&app).expect("hygienic import succeeds");
+    let vars: Vec<&str> = prog.vars.iter().map(|v| v.text.as_str()).collect();
+    // `lib.rc`'s `tmp` gets `tmp_1` (avoiding root's `tmp`); `dead_slot` is pruned.
+    assert_eq!(vars, ["a", "b", "tmp", "tmp_1", "tmp_inner"]);
+}
+
+#[test]
+fn imported_deny_attribute_is_preserved() {
+    let dir = TempDir::new("attrs");
+    dir.write(
+        "lib.rc",
+        "#[deny(thermodynamic_loss)]\n\
+         procedure guarded(x)\n\
+           x += 1\n",
+    );
+    let app = dir.write(
+        "app.rc",
+        "import \"lib.rc\"\n\
+         v\n\
+         procedure main\n\
+           call guarded(v)\n",
+    );
+    let src = std::fs::read_to_string(&app).expect("read app");
+    let c = contracts::parse_file(&app, &src).expect("parses");
+    assert_eq!(c.denied.len(), 1);
+    assert_eq!(c.denied[0].text, "guarded");
+}
+
+#[test]
+fn string_only_parse_rejects_import_with_code_import() {
+    let src = "import \"q16_sat.rc\"\nx\nprocedure main\n  x += 1\n";
+    let ds = parse(src).expect_err("parse without file path fails");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::Import);
+    assert!(ds[0].message.contains("parse_file"), "{}", ds[0]);
+    assert!(human_all(&ds, src).contains("1:1: R-WF-025 import:"));
+    assert!(json_all(&ds, src).contains("\"R-WF-025\""));
+}
+
+#[test]
+fn rejects_empty_absolute_missing_and_cyclic_imports() {
+    let dir = TempDir::new("errors");
+
+    let empty = dir.write("empty.rc", "import \"\"\nx\nprocedure main\n  skip\n");
+    let ds = parse_temp(&empty).expect_err("empty path rejected");
+    assert_eq!(ds[0].code, Code::Import);
+    assert!(ds[0].message.contains("cannot be empty"), "{}", ds[0]);
+
+    let abs = dir.write(
+        "abs.rc",
+        "import \"/etc/hosts\"\nx\nprocedure main\n  skip\n",
+    );
+    let ds = parse_temp(&abs).expect_err("absolute path rejected");
+    assert_eq!(ds[0].code, Code::Import);
+    assert!(ds[0].message.contains("must be relative"), "{}", ds[0]);
+
+    let missing = dir.write("miss.rc", "import \"nope.rc\"\nx\nprocedure main\n  skip\n");
+    let ds = parse_temp(&missing).expect_err("missing file rejected");
+    assert_eq!(ds[0].code, Code::Import);
+    assert!(
+        ds[0].message.contains("cannot read imported file"),
+        "{}",
+        ds[0]
+    );
+
+    let self_cyc = dir.write("self.rc", "import \"self.rc\"\nx\nprocedure main\n  skip\n");
+    let ds = parse_temp(&self_cyc).expect_err("self-import cycle rejected");
+    assert_eq!(ds[0].code, Code::Import);
+    assert!(ds[0].message.contains("import cycle"), "{}", ds[0]);
+
+    dir.write("b.rc", "import \"c.rc\"\nconst B = 1\n");
+    dir.write("c.rc", "import \"a.rc\"\nconst C = 2\n");
+    let a = dir.write("a.rc", "import \"b.rc\"\nx\nprocedure main\n  skip\n");
+    let ds = parse_temp(&a).expect_err("indirect cycle rejected");
+    assert_eq!(ds[0].code, Code::Import);
+    assert!(ds[0].message.contains("import cycle"), "{}", ds[0]);
+}
+
+#[test]
+fn rejects_imported_global_capture_sibling_leak_and_body_errors() {
+    let dir = TempDir::new("isolation");
+
+    // 1. Imported procedure cannot capture root's global variable.
+    dir.write("leak.rc", "procedure touch(x)\n  x += secret\n");
+    let app1 = dir.write(
+        "app1.rc",
+        "import \"leak.rc\"\nsecret y\nprocedure main\n  call touch(y)\n",
+    );
+    let ds = parse_temp(&app1).expect_err("global capture rejected");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::Undeclared);
+    assert!(
+        ds[0].message.contains("in imported file `leak.rc` (2:8)"),
+        "{}",
+        ds[0]
+    );
+
+    // 2. Sibling module cannot call another sibling's procedure without importing it.
+    dir.write("s1.rc", "procedure helper(x)\n  x += 1\n");
+    dir.write("s2.rc", "procedure caller(x)\n  call helper(x)\n");
+    let app2 = dir.write(
+        "app2.rc",
+        "import \"s1.rc\"\nimport \"s2.rc\"\ny\nprocedure main\n  call caller(y)\n",
+    );
+    let ds = parse_temp(&app2).expect_err("sibling leak rejected");
+    assert_eq!(ds[0].code, Code::UnknownProcedure);
+    assert!(
+        ds[0].message.contains("in imported file `s2.rc` (2:8)"),
+        "{}",
+        ds[0]
+    );
+
+    // 3. Self-update inside imported procedure reports imported file's line:col once.
+    dir.write("bad.rc", "procedure self_upd(x)\n  x += x\n");
+    let app3 = dir.write(
+        "app3.rc",
+        "import \"bad.rc\"\ny\nprocedure main\n  call self_upd(y)\n",
+    );
+    let ds = parse_temp(&app3).expect_err("imported self-update rejected");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::SelfUpdate);
+    assert!(
+        ds[0].message.contains("in imported file `bad.rc` (2:8)"),
+        "{}",
+        ds[0]
+    );
+
+    // 4. Syntax error inside imported file reports imported file's line:col anchored to root.
+    dir.write("syn.rc", "procedure broken(x)\n  x +=\n");
+    let app4 = dir.write(
+        "app4.rc",
+        "import \"syn.rc\"\ny\nprocedure main\n  call broken(y)\n",
+    );
+    let src4 = std::fs::read_to_string(&app4).expect("read app4");
+    let ds = parse_file_checked(&app4, &src4).expect_err("imported syntax error rejected");
+    assert_eq!(ds[0].code, Code::Syntax);
+    assert!(
+        ds[0].message.contains("in imported file `syn.rc`"),
+        "{}",
+        ds[0]
+    );
+    assert!(human_all(&ds, &src4).starts_with("1:1: R-SYN-001 syntax:"));
+}
+
+#[test]
+fn rejects_duplicate_exports_across_modules_and_root() {
+    let dir = TempDir::new("dups");
+    dir.write(
+        "m1.rc",
+        "const DUP = 1\nstruct S { a }\nprocedure p(x)\n  x += 1\n",
+    );
+    dir.write(
+        "m2.rc",
+        "const DUP = 2\nstruct S { b }\nprocedure p(x)\n  x += 2\n",
+    );
+    let app = dir.write(
+        "app.rc",
+        "import \"m1.rc\"\nimport \"m2.rc\"\ny\nprocedure main\n  call p(y)\n",
+    );
+    let ds = parse_temp(&app).expect_err("cross-module duplicates rejected");
+    assert_eq!(ds.len(), 3, "{ds:?}");
+    assert!(ds.iter().all(|d| d.code == Code::Duplicate));
+
+    let collide = dir.write(
+        "collide.rc",
+        "import \"m1.rc\"\nconst DUP = 9\ny\nprocedure p(x)\n  x += 3\nprocedure main\n  call p(y)\n",
+    );
+    let ds = parse_temp(&collide).expect_err("root/import duplicates rejected");
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    assert!(ds.iter().all(|d| d.code == Code::Duplicate));
+}
+
+#[test]
+fn validates_imported_contracts_calls_header_errors_and_relative_paths() {
+    let dir = TempDir::new("round1");
+
+    // M1: malformed contract in a reachable imported procedure is diagnosed with file:line:col.
+    dir.write(
+        "lib/bad_contract.rc",
+        "procedure inc(x)\n  requires x = 5\n  x += 1\n",
+    );
+    let c_app = dir.write(
+        "c_app.rc",
+        "import \"lib/bad_contract.rc\"\nv\nprocedure main\n  call inc(v)\n",
+    );
+    let ds = parse_temp(&c_app).expect_err("imported contract error rejected");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::ContractEffect);
+    assert!(
+        ds[0]
+            .message
+            .contains("in imported file `lib/bad_contract.rc` (2:12)"),
+        "{}",
+        ds[0]
+    );
+
+    // M2: arity and L2 aliasing errors inside imported procedures carry imported file and line:col.
+    dir.write(
+        "lib/ar.rc",
+        "procedure other(x)\n  x += 1\nprocedure bad(a)\n  call other(a, a)\n",
+    );
+    let ar_app = dir.write(
+        "ar_app.rc",
+        "import \"lib/ar.rc\"\nv\nprocedure main\n  call bad(v)\n",
+    );
+    let ds = parse_temp(&ar_app).expect_err("imported arity error rejected");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::WrongArity);
+    assert!(
+        ds[0].message.contains("in imported file `lib/ar.rc` (4:3)"),
+        "{}",
+        ds[0]
+    );
+
+    dir.write(
+        "lib/alias.rc",
+        "procedure pair(x, y)\n  x += y\nprocedure bad_alias(a)\n  call pair(a, a)\n",
+    );
+    let al_app = dir.write(
+        "al_app.rc",
+        "import \"lib/alias.rc\"\nv\nprocedure main\n  call bad_alias(v)\n",
+    );
+    let ds = parse_temp(&al_app).expect_err("imported aliasing error rejected");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::AliasedArgument);
+    assert!(
+        ds[0]
+            .message
+            .contains("in imported file `lib/alias.rc` (4:16)"),
+        "{}",
+        ds[0]
+    );
+
+    // Undeclared call argument inside an imported procedure reports one R-WF-003, not two.
+    dir.write(
+        "lib/undef_arg.rc",
+        "procedure two(x, y)\n  x += y\nprocedure bad_arg(a)\n  call two(a, zz)\n",
+    );
+    let ua_app = dir.write(
+        "ua_app.rc",
+        "import \"lib/undef_arg.rc\"\nv\nprocedure main\n  call bad_arg(v)\n",
+    );
+    let ds = parse_temp(&ua_app).expect_err("undeclared call arg rejected once");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::Undeclared);
+    assert!(
+        ds[0]
+            .message
+            .contains("in imported file `lib/undef_arg.rc` (4:15)"),
+        "{}",
+        ds[0]
+    );
+
+    // Minor #1: broken declaration-only header library gives exact syntax/lex diagnostics.
+    dir.write("lib/broken_hdr.rc", "const A = 1\nconst B =\n");
+    let hdr_app = dir.write(
+        "hdr_app.rc",
+        "import \"lib/broken_hdr.rc\"\nv\nprocedure main\n  v += 1\n",
+    );
+    let ds = parse_temp(&hdr_app).expect_err("broken header rejected");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::Syntax);
+    assert!(
+        ds[0]
+            .message
+            .contains("in imported file `lib/broken_hdr.rc`")
+            && ds[0].message.contains("expected identifier or number"),
+        "{}",
+        ds[0]
+    );
+
+    dir.write("lib/bad_lex_hdr.rc", "const A = 0x1z\n");
+    let lex_app = dir.write(
+        "lex_app.rc",
+        "import \"lib/bad_lex_hdr.rc\"\nv\nprocedure main\n  v += 1\n",
+    );
+    let ds = parse_temp(&lex_app).expect_err("header lexical error rejected");
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].code, Code::BadLiteral);
+    assert!(
+        ds[0]
+            .message
+            .contains("in imported file `lib/bad_lex_hdr.rc` (1:11)"),
+        "{}",
+        ds[0]
+    );
+
+    // Minor #5: cycle chains and same-basename files across directories are disambiguated.
+    dir.write("cyc/ca.rc", "import \"cb.rc\"\nconst CA = 1\n");
+    dir.write("cyc/cb.rc", "import \"ca.rc\"\nconst CB = 2\n");
+    let cyc_app = dir.write(
+        "cyc_app.rc",
+        "import \"cyc/ca.rc\"\nv\nprocedure main\n  v += 1\n",
+    );
+    let ds = parse_temp(&cyc_app).expect_err("nested cycle rejected");
+    assert_eq!(ds[0].code, Code::Import);
+    assert!(
+        ds[0]
+            .message
+            .contains("cyc/ca.rc -> cyc/cb.rc -> cyc/ca.rc"),
+        "{}",
+        ds[0]
+    );
+}

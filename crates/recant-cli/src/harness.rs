@@ -28,7 +28,7 @@
 
 use crate::args_harness::HarnessCmd;
 use crate::check_gate::{Budgets, budgeted};
-use crate::check_prove::{Proofs, prove};
+use crate::check_prove::{Proofs, prove_file};
 use crate::energy_budget;
 use crate::exit::Exit;
 use crate::harness_json::{human, json};
@@ -68,7 +68,7 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
     let lines = harness_vectors::read(&c.vectors)?;
     let text = stages::read(&c.budgets)?;
     energy_budget::parse(&text, &c.budgets).map_err(|e| fail(Exit::Usage, e))?;
-    let (ds, m) = match stages::diagnose(&src)? {
+    let (ds, m) = match stages::diagnose_file(&c.candidate, &src)? {
         Ok(m) => (Vec::new(), Some(m)),
         Err(ds) => (ds, None),
     };
@@ -91,7 +91,7 @@ pub fn command(c: &HarnessCmd) -> Result<Exit, Exit> {
         v.vectors = Some(harness_vectors::gate(&c.vectors, m, &lines)?);
         passes.push(BY_EMU);
         if c.prove {
-            v.proofs = Some(prove(&src, &lines));
+            v.proofs = Some(prove_file(&c.candidate, &src, &lines));
             passes.push(BY_SPEC);
         }
         v.budgets = Some(budgeted(&c.candidate, &c.budgets, c.params.as_deref())?);

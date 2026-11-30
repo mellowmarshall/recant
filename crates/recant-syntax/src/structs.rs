@@ -147,11 +147,11 @@ pub(crate) fn resolve_const(
 pub(crate) fn build_decls(
     decls: &[TopDecl],
     reserved_store: &HashSet<String>,
+    mut layout: StructLayout,
     errors: &mut Vec<Diagnostic>,
 ) -> (Vec<Name>, ArrayLayout, StructLayout) {
     let mut vars = Vec::new();
     let mut arrays: HashMap<String, ArrayInfo> = HashMap::new();
-    let mut layout = StructLayout::default();
     let mut taken_store: HashSet<String> = reserved_store.clone();
     taken_store.extend(decls.iter().filter_map(|d| match d {
         TopDecl::Scalar(v) | TopDecl::Array { name: v, .. } => Some(v.text.clone()),

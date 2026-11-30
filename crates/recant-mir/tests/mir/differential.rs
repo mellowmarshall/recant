@@ -28,6 +28,7 @@ const BATCH: usize = 100;
 /// A program with its runs.
 struct Job {
     name: String,
+    path: Option<std::path::PathBuf>,
     src: String,
     fuel: u32,
     budget: u32,
@@ -35,10 +36,18 @@ struct Job {
     other: Vec<u32>,
 }
 
+fn parse_job(j: &Job) -> recant_syntax::ast::Program {
+    let parsed = match &j.path {
+        Some(p) => recant_syntax::parse_file(p, &j.src),
+        None => recant_syntax::parse(&j.src),
+    };
+    parsed.unwrap_or_else(|d| panic!("{}: {d:?}", j.name))
+}
+
 /// The R-MIR outcomes of a job, each with the park flags of its store:
 /// forward, backward after it, backward from the other store.
 fn mir(j: &Job) -> Vec<(Outcome, Parks)> {
-    let p = recant_syntax::parse(&j.src).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
+    let p = parse_job(j);
     let m = lower(&p).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
     let c = wf::check(&m).unwrap_or_else(|e| panic!("{}: {e:?}", j.name));
     let (f, b) = (j.fuel, j.budget);
@@ -63,7 +72,7 @@ fn mir(j: &Job) -> Vec<(Outcome, Parks)> {
 
 /// The core.bend runs of a job.
 fn execs(j: &Job) -> [Exec; 2] {
-    let p = recant_syntax::parse(&j.src).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
+    let p = parse_job(j);
     let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
     let exec = |inverse, and_back, start: &[u32]| Exec {
         procs: t.procs.clone(),
@@ -86,6 +95,7 @@ fn interpreter_equals_core_bend() {
         for (i, r) in ex.runs.iter().enumerate() {
             jobs.push(Job {
                 name: format!("{} run {i}", ex.file),
+                path: Some(ex.path.clone()),
                 src: ex.src.clone(),
                 fuel: r.fuel,
                 budget: r.budget,
@@ -98,6 +108,7 @@ fn interpreter_equals_core_bend() {
     for (i, case) in programs(0xd1ff_0113, PROGRAMS).into_iter().enumerate() {
         jobs.push(Job {
             name: format!("program {i}:\n{}", case.src),
+            path: None,
             src: case.src,
             fuel: case.fuel,
             budget: case.budget,
@@ -109,6 +120,7 @@ fn interpreter_equals_core_bend() {
     for (i, case) in cases.into_iter().enumerate() {
         jobs.push(Job {
             name: format!("memory program {i}:\n{}", case.src),
+            path: None,
             src: case.src,
             fuel: case.fuel,
             budget: case.budget,

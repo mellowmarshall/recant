@@ -37,6 +37,7 @@ use crate::contracts_template::entry_zero;
 use crate::diag::Diagnostic;
 use crate::span::Span;
 use std::collections::HashMap;
+use std::path::Path;
 
 /// A contract word (an expression of core.bend `Exp`, with `old` and
 /// memory reads).
@@ -166,6 +167,20 @@ pub struct Subject {
 /// and what it erases.
 pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
     let (program, found) = crate::parse::parse_contracted(src)?;
+    check(&program)?;
+    Ok(Contracted {
+        program,
+        contracts: found.list,
+        denied: found.denied,
+        declared: found.declared,
+        arrays: found.arrays,
+    })
+}
+
+/// Parse and check `src` as the file at `path` (resolving relative `import`s),
+/// keeping its contracts and attributes.
+pub fn parse_file(path: &Path, src: &str) -> Result<Contracted, Vec<Diagnostic>> {
+    let (program, found) = crate::parse::parse_file_contracted(path, src)?;
     check(&program)?;
     Ok(Contracted {
         program,

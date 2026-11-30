@@ -112,6 +112,7 @@ pub const LAWS: &[Law] = &[
             Code::UnknownStruct,
             Code::UnknownField,
             Code::StructKind,
+            Code::Import,
         ],
     },
     Law {

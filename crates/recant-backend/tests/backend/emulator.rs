@@ -25,6 +25,11 @@ fn module(name: &str, src: &str) -> Module {
     lower(&p).unwrap_or_else(|ds| panic!("{name}: {ds:?}"))
 }
 
+fn module_file(name: &str, path: &std::path::Path, src: &str) -> Module {
+    let p = recant_syntax::parse_file(path, src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    lower(&p).unwrap_or_else(|ds| panic!("{name}: {ds:?}"))
+}
+
 fn build(name: &str, m: &Module) -> Compiled {
     let checked = wf::check(m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     compile(&checked).unwrap_or_else(|e| panic!("{name}: {e}"))
@@ -111,7 +116,7 @@ impl Runs for Compiled {
 fn every_example_run_line_holds_on_the_emulator() {
     let (mut finished, mut asserts, mut fuel) = (0, 0, 0);
     for ex in examples() {
-        let m = module(&ex.file, &ex.src);
+        let m = module_file(&ex.file, &ex.path, &ex.src);
         let b = build(&ex.file, &m);
         let c = wf::check(&m).expect("checked");
         for r in &ex.runs {
@@ -147,7 +152,7 @@ fn every_example_run_line_holds_on_the_emulator() {
 fn the_examples_use_the_stated_instructions() {
     let asm = |file: &str| {
         let ex = examples().into_iter().find(|e| e.file == file).expect(file);
-        build(file, &module(file, &ex.src)).asm
+        build(file, &module_file(file, &ex.path, &ex.src)).asm
     };
     let dot = asm("dot_product.rc");
     assert!(dot.contains("MAC r7, r1, r4"), "{dot}");

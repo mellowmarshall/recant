@@ -78,7 +78,7 @@ pub fn costed(file: &str, lift: Option<&str>) -> Result<(Costed, Option<PathBuf>
     let (id, root) = energy_budget::locate(file);
     let Some(func) = lift else {
         let m = stages::module(file, &src, false)?;
-        let p = recant_syntax::parse(&src).map_err(|_| Exit::Internal)?;
+        let p = recant_syntax::parse_file(Path::new(file), &src).map_err(|_| Exit::Internal)?;
         let (_, map) = lower_mapped(&p).map_err(|_| Exit::Internal)?;
         return Ok((Costed::new(id, m, Some((src, map))), root));
     };

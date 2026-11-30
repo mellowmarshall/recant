@@ -161,7 +161,7 @@ impl Costed {
 /// refuses it.
 pub fn native(id: &str, file: &Path) -> Result<Option<Costed>, String> {
     let src = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let Ok(p) = recant_syntax::parse(&src) else {
+    let Ok(p) = recant_syntax::parse_file(file, &src) else {
         return Ok(None);
     };
     let Ok((m, map)) = lower_mapped(&p) else {

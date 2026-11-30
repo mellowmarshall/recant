@@ -200,3 +200,16 @@ fn cli_trace_mode_writes_html_and_refuses_bad_flags() {
         assert_eq!(out.status.code(), Some(2), "{bad:?}");
     }
 }
+
+#[test]
+fn q16_import_traces_imported_stdlib_forward_and_backward() {
+    let tr = trace_file(&example("scoped/q16_import.rc"), &TraceOptions::default())
+        .expect("traces q16_import.rc");
+    assert_eq!(tr.forward_outcome, TraceOutcome::Done);
+    assert_eq!(tr.backward_outcome, Some(TraceOutcome::Done));
+    assert_eq!(tr.back_store.as_deref(), Some(tr.start_store.as_slice()));
+    // 1.5 * 2.0 + 0.5 = 3.5 -> ab.val = 0x30000, total.val = 0x38000
+    let end = tr.end_store.expect("forward end store");
+    assert_eq!(end[3], 0x0003_0000);
+    assert_eq!(end[5], 0x0003_8000);
+}

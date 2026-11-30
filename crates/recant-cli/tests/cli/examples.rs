@@ -365,7 +365,10 @@ fn scoped_examples_run_forward_and_backward_on_both_engines() {
     let mut lines = 0usize;
     for path in files {
         let src = std::fs::read_to_string(&path).expect("readable");
-        let nvars = recant_syntax::parse(&src).expect("parses").vars.len();
+        let nvars = recant_syntax::parse_file(&path, &src)
+            .expect("parses")
+            .vars
+            .len();
         let store_arg = |ws: &[u32]| -> String {
             match ws.len() > nvars {
                 true => format!("{} m {}", csv(&ws[..nvars]), csv(&ws[nvars..])),
@@ -527,4 +530,32 @@ fn array_out_of_bounds_stops_with_assert_forward_and_backward_on_both_engines() 
             );
         }
     }
+}
+
+/// Multi-file `import "path.rc"` (#1023) works end-to-end across `recant check`,
+/// `recant mir`, `recant build`, `recant cost`, `recant analyze`, and reports
+/// `R-WF-025` cleanly on missing imports.
+#[test]
+fn multi_file_import_works_across_cli_commands() {
+    let path = crate::support::examples_dir().join("scoped/q16_import.rc");
+    let p = path.to_str().expect("UTF-8 path");
+
+    for args in [
+        &["check", p][..],
+        &["mir", p],
+        &["build", p],
+        &["cost", p],
+        &["analyze", p],
+    ] {
+        let r = recant(args);
+        assert_eq!(r.code, Exit::Ok, "{args:?}: {r:?}");
+    }
+
+    let missing = Temp::with(
+        "bad_import.rc",
+        "import \"does_not_exist.rc\"\nx\nprocedure main\n  x += 1\n",
+    );
+    let r = recant(&["check", missing.path().to_str().expect("UTF-8")]);
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    assert!(r.err.contains("R-WF-025"), "{r:?}");
 }

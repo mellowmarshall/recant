@@ -8,9 +8,10 @@ use crate::support::{Temp, example, examples, recant};
 use recant_cli::exit::Exit;
 use recant_mir::{lower::lower_mapped, park, wf};
 use recant_syntax::diag::{CODES, Code, Diagnostic, Kind};
-use recant_syntax::parse_checked;
 use recant_syntax::render::{human_all, json_all};
+use recant_syntax::{parse_file, parse_file_checked};
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// A case: its tag, the example, and the edits.
 type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
@@ -31,11 +32,11 @@ fn edited(name: &str, edits: &[(&str, &str)]) -> String {
 
 /// The diagnostics of `src`, from the libraries: recant-syntax's, else
 /// the park-flag check's on the lowered program.
-fn library(src: &str) -> Vec<Diagnostic> {
-    let Ok(()) = parse_checked(src).map(drop) else {
-        return parse_checked(src).err().unwrap_or_default();
+fn library(path: &Path, src: &str) -> Vec<Diagnostic> {
+    let Ok(()) = parse_file_checked(path, src).map(drop) else {
+        return parse_file_checked(path, src).err().unwrap_or_default();
     };
-    let p = recant_syntax::parse(src).expect("parses");
+    let p = parse_file(path, src).expect("parses");
     let (m, map) = lower_mapped(&p).expect("lowers");
     park::diagnostics(&wf::check(&m).expect("well formed"), &map)
 }
@@ -45,7 +46,7 @@ fn malformed() -> Vec<(String, String)> {
     let deep = format!("x1 += {}1{}", "(".repeat(1200), ")".repeat(1200));
     let many: String = (0..120).map(|_| "x9 += 1; ").collect();
     let wake = "memory/park_wake.rc";
-    let cases: [Case; 50] = [
+    let cases: [Case; 51] = [
         ("character", "sum_loop.rc", &[("x1 += x0", "x1 += x0 @")]),
         (
             "literal",
@@ -241,6 +242,11 @@ fn malformed() -> Vec<(String, String)> {
             "scoped/fir_array.rc",
             &[("y += sx * sh;", "y += x[i] * sh;")],
         ),
+        (
+            "import-missing",
+            "call_swap.rc",
+            &[("x0 x1", "import \"no_such_module.rc\"\nx0 x1")],
+        ),
     ];
     cases
         .iter()
@@ -252,10 +258,10 @@ fn malformed() -> Vec<(String, String)> {
 fn check_json_is_the_library_json_for_every_code() {
     let mut seen = BTreeSet::new();
     for (tag, src) in malformed() {
-        let ds = library(&src);
+        let f = Temp::with(&format!("{tag}.rc"), &src);
+        let ds = library(f.path(), &src);
         assert!(!ds.is_empty(), "{tag}");
         seen.extend(ds.iter().map(|d| d.code));
-        let f = Temp::with(&format!("{tag}.rc"), &src);
         let r = recant(&["check", "--json", f.path().to_str().expect("UTF-8")]);
         assert_eq!(r.code, Exit::Diagnostics, "{tag}: {r:?}");
         assert_eq!(r.err, "", "{tag}");
@@ -274,8 +280,8 @@ fn check_json_is_the_library_json_for_every_code() {
 #[test]
 fn every_stage_reports_the_diagnostics_for_people() {
     for (tag, src) in malformed() {
-        let ds = library(&src);
         let f = Temp::with(&format!("human-{tag}.rc"), &src);
+        let ds = library(f.path(), &src);
         let p = f.path().to_str().expect("UTF-8");
         let want: String = human_all(&ds, &src)
             .lines()

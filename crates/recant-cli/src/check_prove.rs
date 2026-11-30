@@ -32,6 +32,7 @@ use recant_syntax::check::MAIN;
 use recant_syntax::contracts::{self, Contracted, Subject};
 use recant_syntax::render::string;
 use recant_syntax::runs::{Outcome as Want, Run};
+use std::path::Path;
 
 /// The verdict of one contract.
 #[derive(Clone, Debug, PartialEq)]
@@ -124,13 +125,26 @@ impl Proof {
 /// The verdicts of the contracts of the clean program `src`, each run
 /// that needs one taken from the run lines `lines`.
 pub fn prove(src: &str, lines: &[Run]) -> Proofs {
+    prove_in_file(None, src, lines)
+}
+
+/// [`prove`] for source read from `file`, resolving relative `import`s.
+pub fn prove_file(file: &str, src: &str, lines: &[Run]) -> Proofs {
+    prove_in_file(Some(file), src, lines)
+}
+
+fn prove_in_file(file: Option<&str>, src: &str, lines: &[Run]) -> Proofs {
     let mut out = Proofs {
         solver: None,
         error: None,
         contract_count: 0,
         results: Vec::new(),
     };
-    let c = match contracts::parse(src) {
+    let parsed = match file {
+        Some(f) => contracts::parse_file(Path::new(f), src),
+        None => contracts::parse(src),
+    };
+    let c = match parsed {
         Ok(c) => c,
         Err(ds) => {
             out.error = Some(format!("the contracts do not read: {ds:?}"));

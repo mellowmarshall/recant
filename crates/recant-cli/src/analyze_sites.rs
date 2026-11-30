@@ -57,6 +57,14 @@ impl Lines {
         Ok(Lines::of(m, &map, src))
     }
 
+    /// The map of the native program read from `file` (resolving relative `import`s).
+    pub fn native_file(file: &str, src: &str) -> Result<Lines, String> {
+        let p = recant_syntax::parse_file(std::path::Path::new(file), src)
+            .map_err(|_| "does not parse".to_string())?;
+        let (m, map) = lower_mapped(&p).map_err(|_| "does not check".to_string())?;
+        Ok(Lines::of(m, &map, src))
+    }
+
     /// The map of a lifted program `p`, whose statements carry the spans
     /// of their LLVM lines in `ll`, the IR it was lifted from
     /// (`recant_lift::position`); it must lower to `m`, the module the

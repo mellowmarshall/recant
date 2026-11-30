@@ -1,4 +1,4 @@
-//! Procedure contracts (#33 slices 1 and 2, issues #916 and #946;
+//! Procedure contracts (#33 slices 1 to 3, issues #916, #946 and #957;
 //! spec/lang/README.md, Contracts) on the real examples that carry them.
 //!
 //! - Every new code (`R-WF-021` to `R-WF-024`), and the older codes a
@@ -11,13 +11,14 @@
 //! - The subject of a template names its parameter words, stand-in structs
 //!   and specialized callees apart from the program's names, presumes zero
 //!   exactly the slots of the procedures it runs, calls and uncalls one
-//!   specialized callee for one argument list, and no template with an
-//!   array parameter is proved.
-//! - The Stdlib v0 contracts (#946) hold on their kernels' stated runs.
+//!   specialized callee for one argument list, and gives each array
+//!   parameter its own region of data memory past every other array.
+//! - The Stdlib v0 contracts (#946) and the array contracts (#957) hold on
+//!   their kernels' stated runs; `old(a[e])` reads `e` at entry.
 
 use crate::cases::{At, example, expect, want};
 use recant_syntax::ast::{Stmt, StmtKind};
-use recant_syntax::contracts::{self, Contracted, Side, Subject, Words};
+use recant_syntax::contracts::{self, Contracted, Region, Side, Subject, Words};
 use recant_syntax::diag::Code;
 use recant_syntax::lower::lower;
 use recant_syntax::runs::{Outcome, runs};
@@ -27,14 +28,18 @@ const POPCOUNT: &str = "scoped/popcount.rc";
 const FIR: &str = "scoped/fir.rc";
 const CHACHA: &str = "scoped/chacha_qr_proc.rc";
 const PID: &str = "scoped/pid_struct.rc";
+const FIR_ARRAY: &str = "scoped/fir_array.rc";
+const MIX: &str = "scoped/array_mix_proc.rc";
 
 /// The examples that carry contracts: (file, procedure, requires clauses,
 /// ensures clauses).
-const ANNOTATED: [(&str, &str, usize, usize); 4] = [
+const ANNOTATED: [(&str, &str, usize, usize); 6] = [
     (POPCOUNT, "main", 0, 4),
     (FIR, "main", 0, 1),
     (CHACHA, "qr", 0, 4),
     (PID, "pid_step", 3, 5),
+    (FIR_ARRAY, "main", 1, 11),
+    (MIX, "mix", 0, 9),
 ];
 
 fn contracted(name: &str) -> Contracted {
@@ -100,12 +105,14 @@ fn holds_on_runs(name: &str, flip: usize) {
             names,
             words: &r.start[..n],
             mem: &r.start[n..],
+            arrays: &sub.arrays,
         };
         let all = |end: &[u32]| {
             let exit = Words {
                 names,
                 words: &end[..n],
                 mem: &end[n..],
+                arrays: &sub.arrays,
             };
             sub.clauses
                 .iter()
@@ -124,6 +131,7 @@ fn holds_on_runs(name: &str, flip: usize) {
 fn stated_runs_meet_main_contracts() {
     holds_on_runs(POPCOUNT, 1);
     holds_on_runs(FIR, 0);
+    holds_on_runs(FIR_ARRAY, 0);
 }
 
 /// The quarter round's contract on the RFC 8439 section 2.1.1 vector (the
@@ -147,12 +155,14 @@ fn rfc_vector_meets_the_quarter_round_contract() {
         names,
         words: &start,
         mem: &[],
+        arrays: &sub.arrays,
     };
     let holds = |end: &[u32]| {
         let exit = Words {
             names,
             words: end,
             mem: &[],
+            arrays: &sub.arrays,
         };
         sub.clauses
             .iter()
@@ -196,17 +206,193 @@ fn a_template_subject_names_its_parameter_words_apart() {
     lower(&sub.program).unwrap_or_else(|d| panic!("{d:?}"));
 }
 
+/// The regions of `sub`: (array, base, length).
+fn regions(sub: &Subject) -> Vec<(&str, u32, u32)> {
+    (sub.arrays.iter())
+        .map(|r| (r.name.as_str(), r.base, r.len))
+        .collect()
+}
+
+/// `mix`'s template: a region for each array parameter past the declared
+/// arrays `a` (m[0..4]) and `b` (m[4..8]), so no two share a word; its
+/// scalar parameter a store word; exactly its slots zero at entry.
 #[test]
-fn no_template_with_an_array_parameter_is_proved() {
-    let src = example("scoped/array_mix_proc.rc").replacen(
-        "procedure mix(array dst[4], array src[4], key)\n",
-        "procedure mix(array dst[4], array src[4], key)\n  ensures key == old(key)\n",
+fn a_template_gives_each_array_parameter_its_own_region() {
+    let c = contracted(MIX);
+    let sub = subject_of(&c, "mix");
+    let got = regions(&sub);
+    assert_eq!(
+        got,
+        [("a", 0, 4), ("b", 4, 4), ("dst", 8, 4), ("src", 12, 4)]
+    );
+    for (k, &(_, base, len)) in got.iter().enumerate() {
+        let next = got.get(k + 1).map_or(16, |r| r.1);
+        assert_eq!(base + len, next, "the regions are disjoint and adjacent");
+    }
+    let names: Vec<&str> = sub.program.vars.iter().map(|n| n.text.as_str()).collect();
+    assert_eq!(names[c.program.vars.len()..], ["key"]);
+    let zero: Vec<&str> = sub.zero.iter().map(|&i| names[i]).collect();
+    assert_eq!(zero, ["i", "t", "_arr", "_arr_1"]);
+    lower(&sub.program).unwrap_or_else(|d| panic!("{d:?}"));
+}
+
+/// A template array takes a name the program has not: the procedure
+/// `dst` pushes the region of `dst` to `dst_1`, and the clauses follow.
+#[test]
+fn a_template_array_takes_a_name_the_program_has_not() {
+    let src = example(MIX).replacen(
+        "procedure main",
+        "procedure dst\n  skip\n\nprocedure main",
         1,
     );
     let c = contracts::parse(&src).unwrap_or_else(|d| panic!("{d:?}"));
-    let why = c.subject(&c.contracts[0]).expect_err("refused");
-    assert!(why.contains("array parameter `dst`"), "{why}");
-    assert!(why.contains("over data memory"), "{why}");
+    let sub = subject_of(&c, "mix");
+    let got = regions(&sub);
+    assert_eq!(
+        got,
+        [("a", 0, 4), ("b", 4, 4), ("dst_1", 8, 4), ("src", 12, 4)]
+    );
+    let text = format!("{:?}", sub.clauses);
+    assert!(text.contains("Elem(\"dst_1\""), "{text}");
+    assert!(!text.contains("Elem(\"dst\""), "{text}");
+}
+
+/// Each stated run's last call, `mix(b, a, k)`, meets `mix`'s contract
+/// on `b` and `a`, and fails it with `b[3]` or `a[0]` one bit off.
+#[test]
+fn stated_runs_meet_the_mix_contract() {
+    let c = contracted(MIX);
+    let sub = subject_of(&c, "mix");
+    let n = c.program.vars.len();
+    let names = &sub.program.vars[n..];
+    let region = |name: &str, base| Region {
+        name: name.to_string(),
+        base,
+        len: 4,
+    };
+    let arrays = [region("dst", 4), region("src", 0)];
+    let runs = ended(MIX);
+    assert!(runs.len() >= 2);
+    for (start, end) in runs {
+        let holds = |exit: &[u32]| {
+            let at = |w: &[u32]| (vec![w[0]], w[n..].to_vec());
+            let ((ew, em), (xw, xm)) = (at(&start), at(exit));
+            let entry = Words {
+                names,
+                words: &ew,
+                mem: &em,
+                arrays: &arrays,
+            };
+            let exit = Words {
+                names,
+                words: &xw,
+                mem: &xm,
+                arrays: &arrays,
+            };
+            (sub.clauses.iter()).all(|k| k.holds(&entry, &exit) == Some(true))
+        };
+        assert!(holds(&end), "{end:x?}");
+        for w in [n + 7, n] {
+            let mut off = end.clone();
+            off[w] ^= 1;
+            assert!(!holds(&off), "word {w} one bit off");
+        }
+    }
+}
+
+/// `old(a[k])` reads `a` and `k` at entry: after `k += 1` it is `a[0]`,
+/// not `a[1]`; `a[k]` reads them at exit, and past the array it has no
+/// word.
+#[test]
+fn old_reads_an_element_and_its_index_at_entry() {
+    let src = "k\narray a[2]\n\nprocedure main\n  requires k == 0\n  ensures old(a[k]) == a[0]\n  ensures a[k] == 9\n  k += 1\n";
+    let c = contracts::parse(src).unwrap_or_else(|d| panic!("{d:?}"));
+    let sub = c.subject(&c.contracts[0]).expect("a subject");
+    let names = &sub.program.vars;
+    let mem = [7, 9];
+    let at = |words: &'static [u32]| Words {
+        names,
+        words,
+        mem: &mem,
+        arrays: &sub.arrays,
+    };
+    let entry = at(&[0]);
+    let holds = |k: &'static [u32]| {
+        (sub.clauses.iter())
+            .map(|c| c.holds(&entry, &at(k)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(holds(&[1]), [Some(true), Some(true), Some(true)]);
+    assert_eq!(holds(&[2]), [Some(true), Some(true), None]);
+    assert_eq!(holds(&[0]), [Some(true), Some(true), Some(false)]);
+}
+
+#[test]
+fn an_array_element_in_a_statement_is_refused() {
+    expect(
+        FIR_ARRAY,
+        &[("y += sx * sh;", "y += x[i] * sh;")],
+        &[want(
+            Code::MemoryRead,
+            At::Edit(0, 0, 14),
+            "x[i]",
+            "`a[e]` is not a value in a statement",
+        )],
+    );
+}
+
+#[test]
+fn old_of_an_element_in_a_requires_clause_is_misplaced() {
+    expect(
+        FIR_ARRAY,
+        &[("requires tap < 4", "requires old(x[tap]) < 4")],
+        &[want(
+            Code::MisplacedOld,
+            At::Edit(0, 0, 12),
+            "old(x[tap])",
+            "entry state already",
+        )],
+    );
+}
+
+#[test]
+fn an_element_of_a_scalar_or_undeclared_name_is_refused() {
+    expect(
+        FIR_ARRAY,
+        &[("ensures tap == old(tap)", "ensures tap == y[0]")],
+        &[want(
+            Code::ArrayKind,
+            At::Edit(0, 0, 18),
+            "y",
+            "is a scalar variable, not an array",
+        )],
+    );
+    expect(
+        FIR_ARRAY,
+        &[("ensures tap == old(tap)", "ensures tap == q[0]")],
+        &[want(
+            Code::ContractScope,
+            At::Edit(0, 0, 18),
+            "q",
+            "neither a parameter",
+        )],
+    );
+}
+
+/// A parameterized procedure's contract cannot read an element of a
+/// declared array: a call may pass the array as an argument.
+#[test]
+fn a_declared_array_is_out_of_a_parameterized_contract() {
+    expect(
+        MIX,
+        &[("ensures key == old(key)", "ensures key == a[0]")],
+        &[want(
+            Code::ContractScope,
+            At::Edit(0, 0, 18),
+            "a",
+            "a call may pass it",
+        )],
+    );
 }
 
 #[test]
@@ -459,6 +645,7 @@ fn all_hold(sub: &Subject, entry: &[u32], exit: &[u32]) -> bool {
         names,
         words,
         mem: &[],
+        arrays: &sub.arrays,
     };
     (sub.clauses.iter()).all(|k| k.holds(&at(entry), &at(exit)) == Some(true))
 }

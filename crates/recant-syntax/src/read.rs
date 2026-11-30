@@ -176,7 +176,9 @@ impl<'a> Reader<'a> {
                 layout: &layout,
                 structs: &struct_layout,
             };
-            contracts_template::build(&mut self.contracts.borrow_mut().list, &x);
+            let mut found = self.contracts.borrow_mut();
+            found.arrays = contracts_template::regions(&layout);
+            contracts_template::build(&mut found.list, &x);
         }
         Ok(Program { vars, procs, span })
     }
@@ -204,6 +206,7 @@ impl<'a> Reader<'a> {
         match n.rule {
             Rule::Number => return Ok((at(ExprKind::Lit(self.number(n)?)), 1)),
             Rule::Place => return Ok((self.read_place(n)?, 1)),
+            Rule::ArrayRead => return Ok((at(ExprKind::Lit(0)), 1)),
             _ => {}
         }
         let parts: Vec<&Cst> = n

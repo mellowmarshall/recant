@@ -100,19 +100,19 @@ fn array_size_zero_overflow_and_length_mismatch_are_refused() {
         &[
             want(
                 Code::ArraySize,
-                At::Edit(0, 14, 12),
+                At::Edit(0, 23, 12),
                 "a",
                 "has length 8, expected `array[4]` for parameter `dst` of `mix`",
             ),
             want(
                 Code::ArraySize,
-                At::Edit(0, 16, 14),
+                At::Edit(0, 25, 14),
                 "a",
                 "has length 8, expected `array[4]` for parameter `dst` of `mix`",
             ),
             want(
                 Code::ArraySize,
-                At::Edit(0, 17, 15),
+                At::Edit(0, 26, 15),
                 "a",
                 "has length 8, expected `array[4]` for parameter `src` of `mix`",
             ),

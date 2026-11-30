@@ -161,6 +161,7 @@ pub(crate) fn confirm(sub: &Subject, k: &Kernel, cex: &Cex) -> (String, Vec<u32>
         names,
         words: &words,
         mem: &mem,
+        arrays: &sub.arrays,
     };
     let side = |s: Side| sub.clauses.iter().filter(move |c| c.side == s);
     for c in side(Side::Requires) {
@@ -183,6 +184,7 @@ pub(crate) fn confirm(sub: &Subject, k: &Kernel, cex: &Cex) -> (String, Vec<u32>
                 names,
                 words: &end[..n],
                 mem: &end[n..],
+                arrays: &sub.arrays,
             };
             let failed: Vec<String> = side(Side::Ensures)
                 // a word past the memory fails the clause too

@@ -196,6 +196,8 @@ pub enum Rule {
     OldValue,
     /// `memory read`
     MemoryRead,
+    /// `array read`
+    ArrayRead,
     /// `left parenthesis`
     LeftParenthesis,
     /// `right parenthesis`
@@ -226,7 +228,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 107] = [
+    pub const ALL: [Rule; 108] = [
         Rule::Program,
         Rule::Declaration,
         Rule::ConstDeclaration,
@@ -321,6 +323,7 @@ impl Rule {
         Rule::Primary,
         Rule::OldValue,
         Rule::MemoryRead,
+        Rule::ArrayRead,
         Rule::LeftParenthesis,
         Rule::RightParenthesis,
         Rule::Layout,
@@ -433,6 +436,7 @@ impl Rule {
             Rule::Primary => "primary",
             Rule::OldValue => "old value",
             Rule::MemoryRead => "memory read",
+            Rule::ArrayRead => "array read",
             Rule::LeftParenthesis => "left parenthesis",
             Rule::RightParenthesis => "right parenthesis",
             Rule::Layout => "layout",
@@ -546,6 +550,7 @@ impl Rule {
             Rule::Primary => &BODY_PRIMARY,
             Rule::OldValue => &BODY_OLD_VALUE,
             Rule::MemoryRead => &BODY_MEMORY_READ,
+            Rule::ArrayRead => &BODY_ARRAY_READ,
             Rule::LeftParenthesis => &BODY_LEFT_PARENTHESIS,
             Rule::RightParenthesis => &BODY_RIGHT_PARENTHESIS,
             Rule::Layout => &BODY_LAYOUT,
@@ -700,9 +705,10 @@ static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator
 static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement)]);
 static BODY_NOT: Node = Node::Term("!");
 static BODY_COMPLEMENT: Node = Node::Term("~");
-static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::OldValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
-static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Ref(Rule::RightParenthesis)]);
+static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::OldValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ArrayRead), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
+static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MEMORY_READ: Node = Node::Ref(Rule::MemoryWord);
+static BODY_ARRAY_READ: Node = Node::Ref(Rule::ArrayElement);
 static BODY_LEFT_PARENTHESIS: Node = Node::Term("(");
 static BODY_RIGHT_PARENTHESIS: Node = Node::Term(")");
 static BODY_LAYOUT: Node = Node::Rep(&Node::Alt(&[Node::Ref(Rule::WhiteSpace), Node::Ref(Rule::Comment)]));

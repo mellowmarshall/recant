@@ -21,6 +21,7 @@ mod limits;
 mod malformed;
 mod readme;
 mod recovery;
+mod runs;
 mod scoped;
 mod signed;
 mod spans;

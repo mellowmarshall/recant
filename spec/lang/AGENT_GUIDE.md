@@ -102,6 +102,21 @@ Expressions only read. Loosest first: `==` `<` `<$` `<=$` `>$` `>=$`, then `|`, 
 - `m[e]`, `a[e]` and `old(...)` are values only in contracts. In a statement, move an element into a zero `local` with `t <=> a[i]` (R-WF-024).
 - `rotl==` lexes as `rotl=` then `=`: put a space in `rotl == 1`.
 
+To rotate a word in place, use `x rotl= k`. To use a rotated value in an expression, write the rotate as two shifts: `((v << k) | (v >> (32 - k)))`, for `0 < k < 32`. The amount of a shift cannot be an expression, so write `32 - k` as its own number or `const`:
+
+```recant
+// run: [0x12345678, 0] -> [0x12345678, 0x1A2B3C09]
+// run: [0x80000001, 0] -> [0x80000001, 0xC0]
+const K = 7
+const KC = 25
+x h
+
+procedure main
+  h ^= (x << K) | (x >> KC)
+```
+
+`KC` is `32 - K`. `h` gets `x` rotated left by 7, and `x` does not change.
+
 ## Arrays, loops and signed compares
 
 ```recant
@@ -152,10 +167,26 @@ The cost inference cannot bound this loop (its count depends on `n`), so a budge
 A run line is `// run: START -> RESULT [with fuel N] [with budget N] [with horizon]`, at the start of a line.
 
 - A store lists every variable in declaration order (a `struct` gives its fields in field order), then one slot per `local`, per `for` and per array update `a[e] op= rhs`, in source order. Slots are zero at the start and at the end.
+- **A `for` loop has a slot for its index.** When you write vectors for a kernel with a `for`, put a `0` for each loop index in the start store and in the end store (see the example below).
 - A program with arrays or `m[e]` adds its data memory after ` m `: `[0, 0, 0] m [5, 6, 7, 8]`. Arrays are laid out in declaration order.
 - RESULT is the end store, or `stop REASON` (`SAssert`, `SFuel`, `SMem`, `SNull`, `SParked`, `SHorizon`, `SCheck`).
 - Fuel (default 4) bounds call depth; the budget (default 0) bounds how often a loop in `main` returns to its top. A loop of `for i = lo to hi` returns `hi - lo` times. A loop in a called procedure takes its budget from the fuel instead: a call gives its body one unit of fuel less.
 - `with horizon` states that the run passes a `burn`, so the backward run stops with `SHorizon`.
+- A run line is read strictly. Each `[` must have its `]`, and after RESULT only `with fuel N`, `with budget N` and `with horizon` can follow, each one time. Other text, for example `(fuel 64, budget 64)`, is an error that names these options.
+
+The slot of a `for` index is the slot that vectors most often leave out:
+
+```recant
+// run: [3, 0, 0] -> [3, 12, 0] with budget 3
+x acc
+
+procedure main
+  for i = 0 to 3 do
+    acc += x
+  rof
+```
+
+The store is `x`, `acc`, then the slot of `i`. The vector `// run: [3, 0] -> [3, 12] with budget 3` leaves out the slot, so `recant harness` refuses it (`"engine":"store"`, `"got":"3 variables (x acc i)"`).
 
 `recant run FILE --store 0,0,0 m 5,6,7,8 --budget 3` takes the same store (commas, no brackets).
 

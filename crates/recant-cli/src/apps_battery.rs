@@ -1,7 +1,7 @@
-//! App 4, `system_battery_analyzer` (#54, slice 1): the whole-system energy
-//! of a CR2032 sensor node, with or without an ambient harvester, across
-//! event rates, for the compute of App 1, App 2 and App 3 on Recant
-//! against Baseline A.
+//! App 4, `system_battery_analyzer` (#54): the whole-system energy of a
+//! CR2032 sensor node, with or without an ambient harvester, across event
+//! rates, for the compute of App 1, App 2 and App 3 on Recant against
+//! Baseline A.
 //!
 //! **Compute per event.** Every figure is the live run of its app's own
 //! module, never a number written here:
@@ -9,29 +9,34 @@
 //! - App 1, one grid cycle: `recant_engine::apps_grid` rows and tank (the
 //!   64-point Q15 FFT, the 114-byte ChaCha20 packet and its CRC-32 on the
 //!   engine array).
-//! - App 2, one control tick: [`crate::apps_auv`] rows and
+//! - App 2 on the engine array, one 12-step stream of the native scalar
+//!   Q16.16 Kalman filter `ekf_1d_q16.rc` on 4 PEs
+//!   ([`crate::apps_battery_ekf`]), against Baseline A's `ekf_q16` (the
+//!   4-state range-bearing `EkfQ16`, another filter [I]) over 12 steps.
+//! - App 2 on Recant-Core, one control tick: [`crate::apps_auv`] rows and
 //!   [`crate::apps_auv_tank`] (the lifted `PidQ15::step`, the mean of
-//!   Baseline A's 32-sample closed loop on Recant-Core; the EKF is not
-//!   priced on either side here).
+//!   Baseline A's 32-sample closed loop; `EkfQ16` is not priced on either
+//!   side here).
 //! - App 3, one inference: `recant_engine::apps_vib` (the Q15 FIR and the
 //!   `qcnn` GEMM tiles) and `recant_engine::apps_vib_onnx` (the FIR and the
-//!   committed `digits_cnn1d_qdq` / `digits_cnn2d_qdq` ONNX CNNs, ORT
-//!   record row `apps_report::ONNX_ROW`).
+//!   committed ONNX CNNs `apps_report::ONNX_MODELS` and the residual
+//!   `apps_report::ONNX_RESIDUAL`, ORT record row `apps_report::ONNX_ROW`).
 //!
 //! Recant's figure per event at one stage-2 set is the envelope of every
-//! ledger row of the set (every η, every mode; for App 2 the core figure
-//! and the restated core), each mode's row plus its burst tank (stored
-//! energy, ring-up and ballast enables: the tank's UPPER BOUND, the cost
-//! of one wake from a stopped tank). Its active time is the busy cycles
-//! plus the ring-up at the set's clock. Baseline A's figure is its
+//! ledger row of the set (every η, every mode; for App 2 on the core the
+//! core figure and the restated core), each mode's row plus its burst tank
+//! (stored energy, ring-up and ballast enables: the tank's UPPER BOUND,
+//! the cost of one wake from a stopped tank). Its active time is the busy
+//! cycles plus the ring-up at the set's clock. Baseline A's figure is its
 //! cheapest measured row of each part, over its run time at its clock;
-//! App 2's is `pid` / 32. Every event carries its set's label,
-//! UNCALIBRATED while #23 is open.
+//! App 2's is `pid` / 32 on the core and `ekf_q16` × 12 / 8 on the engine.
+//! Every event carries its set's label, UNCALIBRATED while #23 is open.
 //!
 //! **The system.** [`crate::apps_battery_power`] (the cell, the
 //! harvesters, the wake overhead) and [`crate::apps_battery_nvm`] (the log
-//! endurance); [`crate::apps_battery_md`] renders the tables: [`render`]
-//! for the engine apps at the committed tables, [`render_auv`] for App 2,
+//! endurance); [`crate::apps_battery_md`] renders the tables:
+//! [`crate::apps_battery_report`] for the engine apps at the committed
+//! tables (spec/engine/BATTERY.md), [`render_auv`] for App 2 on the core,
 //! whose tick needs `recant-workloads`' RV32IM IR.
 
 use std::thread::{self, ScopedJoinHandle};
@@ -41,24 +46,25 @@ use recant_core_model::energy::{
 };
 use recant_energy::calibrate::Pair;
 use recant_engine::apps_grid::{self, GRID_KERNELS};
-use recant_engine::apps_report::{ONNX_MODELS, ONNX_ROW};
+use recant_engine::apps_report::{ONNX_MODELS, ONNX_RESIDUAL, ONNX_ROW};
 use recant_engine::apps_tank::TankProfile;
 use recant_engine::apps_vib::{self, BASELINE_SUMS, FIR_KERNEL, Inference};
 use recant_engine::apps_vib_onnx::{self, OnnxModel, ort_records};
 use recant_engine::baseline::{self, Baseline};
 use recant_engine::cases::{self, Case};
 use recant_engine::ledger::Mode;
-use recant_engine::prices::{Prices, Tables};
+use recant_engine::prices::Prices;
 
-use crate::apps_auv::{self, Tick, TickRow};
+use crate::apps_auv::{self, EKF_STEPS, Tick, TickRow};
 use crate::apps_auv_tank::{self, TickTank};
+use crate::apps_battery_ekf::{self, STREAM_STEPS};
 use crate::apps_battery_md::markdown;
 use crate::apps_battery_nvm::FRAME_HEADER_BYTES;
 use crate::apps_battery_power::SYSTEM;
 use crate::scorecard_entry_pid::PID_SAMPLES;
 
 /// The system work not priced in any table [I].
-pub const NOT_PRICED: &str = "radio / RF transmission of the log frames not priced [I]; DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads, controller-side im2col and pooling, the EKF)";
+pub const NOT_PRICED: &str = "radio / RF transmission of the log frames not priced [I]; DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; App 2 on the engine array runs the scalar steady-state Q16.16 Kalman filter `ekf_1d_q16.rc` (fixed gain, no Jacobian, no matrix inverse) while Baseline A's `ekf_q16` runs the 4-state range-bearing `EkfQ16`, another filter [I]: that ratio compares two filters, not one filter on two machines [I]; the 6-DOF navigation EKF not priced on either side [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads and input streaming, controller-side im2col and pooling, `EkfQ16` on Recant)";
 
 /// The ADC samples of one App 1 grid cycle: the 64-point FFT's input [I].
 pub const GRID_ADC_SAMPLES: u32 = 64;
@@ -74,6 +80,16 @@ pub const GRID_PAYLOAD_BYTES: u32 = 118;
 
 /// App 2's log payload: the setpoint, the measurement and `u[n]`, Q15 [I].
 pub const AUV_PAYLOAD_BYTES: u32 = 6;
+
+/// The ADC samples of one App 2 stream on the engine: one `z` per step [I].
+pub const STREAM_ADC_SAMPLES: u32 = STREAM_STEPS as u32;
+
+/// The log payload of one App 2 stream: each step's estimate and variance,
+/// Q16.16 [I].
+pub const STREAM_PAYLOAD_BYTES: u32 = 8 * STREAM_STEPS as u32;
+
+/// App 2's stream on the engine array, by its app name.
+pub const STREAM_APP: &str = "App 2 on the engine: `ekf_1d_q16.rc` (#46, #976)";
 
 /// One app's event at one stage-2 set, Recant against Baseline A.
 #[derive(Clone, Debug, PartialEq)]
@@ -226,6 +242,29 @@ fn grid(cs: &[Case], p: &[Prices]) -> Result<Vec<Event>, String> {
     engine_events(&run, &grid_arm()?, p)
 }
 
+fn stream(p: &[Prices]) -> Result<Vec<Event>, String> {
+    let s = apps_battery_ekf::run()?;
+    let tank = s.tank(p)?;
+    let run = EngineRun {
+        app: STREAM_APP.into(),
+        unit: "one 12-step stream of the scalar Q16.16 Kalman filter on 4 PEs",
+        source: "`recant_cli::apps_battery_ekf` rows and tank (Baseline A runs `EkfQ16`, another filter [I])",
+        rows: s.rows(p),
+        tank: &tank,
+        adc_samples: STREAM_ADC_SAMPLES,
+        frame_bytes: FRAME_HEADER_BYTES + STREAM_PAYLOAD_BYTES,
+    };
+    let b = apps_battery_ekf::baseline()?;
+    let arm = Arm {
+        workloads: format!(
+            "`ekf_q16` × {STREAM_STEPS} / {EKF_STEPS} (`EkfQ16`, another filter [I])"
+        ),
+        energy_j: b.energy,
+        seconds: b.seconds(),
+    };
+    engine_events(&run, &arm, p)
+}
+
 fn vib(cs: &[Case], p: &[Prices]) -> Result<Vec<Event>, String> {
     let inf = Inference::run(cs)?;
     let rows = apps_vib::rows(&inf, p)?;
@@ -246,7 +285,7 @@ fn vib(cs: &[Case], p: &[Prices]) -> Result<Vec<Event>, String> {
 }
 
 fn onnx(
-    name: &str,
+    (name, issue): (&str, &str),
     bytes: &[u8],
     tsv: &str,
     cs: &[Case],
@@ -265,7 +304,7 @@ fn onnx(
     let tank = apps_vib_onnx::tank(&inf, p)?;
     let logits = inf.outputs.last().map_or(0, Vec::len) as u32;
     let run = EngineRun {
-        app: format!("App 3 on `{name}` (#48, #951)"),
+        app: format!("App 3 on `{name}` (#48, {issue})"),
         unit: "one inference (Q15 FIR + the ONNX CNN's GEMM tiles)",
         source: "`recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I])",
         rows: rows
@@ -284,25 +323,32 @@ fn join<T>(h: ScopedJoinHandle<'_, Result<T, String>>) -> Result<T, String> {
         .unwrap_or_else(|_| Err("an app 4 workload panicked".into()))
 }
 
-/// The engine apps' events at `prices`: App 1, then App 3 on `qcnn` and
-/// on each committed ONNX CNN, or why one cannot be run (a kernel that
-/// differs from its golden, a run that does not reverse, a missing row).
+/// The engine apps' events at `prices`: App 1, App 2's stream, then App 3
+/// on `qcnn`, on each committed ONNX CNN and on the residual CNN, or why
+/// one cannot be run (a kernel or a record that differs from its golden, a
+/// run that does not reverse, a missing row).
 pub fn engine(prices: &[Prices]) -> Result<Vec<Event>, String> {
     let cs = cases::all().map_err(|e| format!("{e:?}"))?;
     if let Some(c) = cs.iter().find(|c| !c.matches_golden) {
         return Err(format!("{} differs from its golden output", c.name));
     }
     let cs = &cs;
-    let (app1, app3, nets) = thread::scope(|sc| {
-        let nets = ONNX_MODELS.map(|(name, bytes, tsv)| {
-            sc.spawn(recant_meter::carry(move || {
-                onnx(name, bytes, tsv, cs, prices)
-            }))
-        });
+    let (app1, app2, app3, nets) = thread::scope(|sc| {
+        let nets = ONNX_MODELS.map(|m| (m, "#951")).into_iter();
+        let nets: Vec<_> = (nets.chain([(ONNX_RESIDUAL, "#986")]))
+            .map(|((name, bytes, tsv), issue)| {
+                sc.spawn(recant_meter::carry(move || {
+                    onnx((name, issue), bytes, tsv, cs, prices)
+                }))
+            })
+            .collect();
+        let app2 = sc.spawn(recant_meter::carry(|| stream(prices)));
         let app3 = sc.spawn(recant_meter::carry(|| vib(cs, prices)));
-        (grid(cs, prices), join(app3), nets.map(join))
+        let nets: Vec<_> = nets.into_iter().map(join).collect();
+        (grid(cs, prices), join(app2), join(app3), nets)
     });
     let mut out = app1?;
+    out.extend(app2?);
     out.extend(app3?);
     for n in nets {
         out.extend(n?);
@@ -333,9 +379,9 @@ pub fn auv(
             let lo = rs.iter().map(|r| r.core.0).fold(f64::INFINITY, f64::min);
             let hi = rs.iter().map(|r| r.core.1.max(r.restated.1)).fold(0.0, f64::max);
             Ok(Event {
-                app: "App 2: auv_drone_kalman_pid (#46)".into(),
+                app: "App 2 on the core: auv_drone_kalman_pid (#46)".into(),
                 unit: "one control tick (the PidQ15::step part)",
-                source: "`recant_cli::apps_auv` rows and `apps_auv_tank` (the EKF not priced on either side [I])",
+                source: "`recant_cli::apps_auv` rows and `apps_auv_tank` (`EkfQ16` not priced on either side [I])",
                 set: p.name.clone(),
                 label: p.label(),
                 rows: rs.len(),
@@ -349,13 +395,6 @@ pub fn auv(
             })
         })
         .collect()
-}
-
-/// App 4's section for the engine apps (App 1, App 3) at the committed
-/// tables (module docs).
-pub fn render() -> Result<String, String> {
-    let events = engine(&Prices::all(&Tables::committed()?)?)?;
-    Ok(markdown(&SYSTEM, &events))
 }
 
 /// App 4's section for App 2 from its checked `tick` ([`apps_auv::run`])

@@ -1,19 +1,32 @@
 //! App 4, `system_battery_analyzer` (`recant_cli::apps_battery`, #54): the
 //! CR2032 / harvester / ADC-IO / Tier-2 NVM system ledger on the live runs
-//! of App 1 (`apps_grid`) and App 3 (`apps_vib`, `apps_vib_onnx`) on the
-//! engine array against Baseline A's measured rows; App 2 joins it in the
-//! Tier 2 AUV test ([`check_with_auv`]).
+//! of App 1 (`apps_grid`), App 2's native `ekf_1d_q16.rc` stream
+//! (`apps_battery_ekf`) and App 3 (`apps_vib`, `apps_vib_onnx` on every
+//! committed ONNX CNN and the residual CNN) on the engine array against
+//! Baseline A's measured rows, and spec/engine/BATTERY.md, their committed
+//! render; App 2's `PidQ15::step` on Recant-Core joins it in the Tier 2
+//! AUV test ([`check_with_auv`]).
 
 use recant_cli::apps_auv::Tick;
-use recant_cli::apps_battery::{self, Event, NOT_PRICED};
+use recant_cli::apps_battery::{
+    self, Event, NOT_PRICED, STREAM_ADC_SAMPLES, STREAM_APP, STREAM_PAYLOAD_BYTES,
+};
+use recant_cli::apps_battery_ekf::{self, STREAM_PES, STREAM_STEPS};
 use recant_cli::apps_battery_md::{self, apps};
 use recant_cli::apps_battery_nvm::{FRAME_HEADER_BYTES, MISSION_YEARS, NVMS};
 use recant_cli::apps_battery_power::{
     CR2032, DUTY_HZ, HARVESTERS, SYSTEM, Status, System, Wake, YEAR_S,
 };
+use recant_cli::apps_battery_report;
+use recant_engine::apps_report::{ONNX_MODELS, ONNX_RESIDUAL};
 use recant_engine::apps_vib::Inference;
+use recant_engine::baseline::Baseline;
+use recant_engine::ledger::Mode;
 use recant_engine::prices::{Prices, Tables};
 use recant_engine::{apps_grid, apps_vib, cases};
+
+/// spec/engine/BATTERY.md as committed.
+const BATTERY_MD: &str = include_str!("../../../../spec/engine/BATTERY.md");
 
 type Engine = Result<Vec<Event>, String>;
 
@@ -41,9 +54,24 @@ fn close(a: f64, b: f64) -> bool {
 fn battery_events_are_the_live_engine_apps_against_baseline_a() {
     let p = prices();
     let ev = events();
-    let (app1, app3) = ev.split_at(p.len());
-    assert_eq!(app1.len(), p.len());
-    assert_eq!(app3.len(), 3 * p.len());
+    let (app1, rest) = ev.split_at(p.len());
+    let (app2, app3) = rest.split_at(p.len());
+    assert!(app2.iter().all(|e| e.app == STREAM_APP), "{app2:?}");
+    assert_eq!(app3.len(), 4 * p.len());
+    let nets: Vec<&str> = ONNX_MODELS.iter().map(|m| m.0).collect();
+    for (i, want) in ["`qcnn`"].into_iter().chain(nets).enumerate() {
+        for e in &app3[i * p.len()..(i + 1) * p.len()] {
+            assert!(e.app.contains(want), "{want}: {}", e.app);
+        }
+    }
+    let resnet = &app3[3 * p.len()..];
+    assert_eq!(ONNX_RESIDUAL.0, "digits_resnet1d_qdq.onnx");
+    for (e, q) in resnet.iter().zip(&p) {
+        assert_eq!(e.app, "App 3 on `digits_resnet1d_qdq.onnx` (#48, #986)");
+        assert_eq!(e.set, q.name);
+        assert_eq!(e.rows, Mode::ALL.len() * q.etas().len());
+        assert!(e.source.contains("another network [I]"), "{e:?}");
+    }
     let cs = cases::all().expect("the report kernels");
     let grid = apps_grid::rows(&cs, &p).expect("App 1 rows");
     let tank = apps_grid::tank(&cs, &p).expect("App 1 tank");
@@ -81,12 +109,70 @@ fn battery_events_are_the_live_engine_apps_against_baseline_a() {
     }
 }
 
-/// A second live run of every engine app renders the same section, byte
-/// for byte.
+/// App 2's stream: every run line of `ekf_1d_q16.rc` maps onto 4 PEs and
+/// is checked there and back; each event is the envelope of the records'
+/// ledger rows plus the burst tank, against `ekf_q16` × 12 / 8, labelled
+/// another filter [I].
 #[test]
-fn battery_ledger_is_deterministic() {
-    let md = apps_battery::render().expect("App 4's section");
-    assert_eq!(md, apps_battery_md::markdown(&SYSTEM, &events()));
+fn battery_stream_is_ekf_1d_q16_on_four_pes_against_ekf_q16() {
+    let p = prices();
+    let s = apps_battery_ekf::run().expect("App 2's stream");
+    assert_eq!((s.records, s.pes, s.forward.len()), (5, STREAM_PES, 5));
+    assert!(
+        s.forward
+            .iter()
+            .all(|k| k.cycles == s.cycles && s.cycles > 0)
+    );
+    let tank = s.tank(&p).expect("its tank");
+    let rows = s.rows(&p);
+    let a = Baseline::row(recant_energy::BASELINE_A_TSV, "ekf_q16").expect("ekf_q16");
+    let k = STREAM_STEPS as f64 / 8.0;
+    let ev: Vec<Event> = events()
+        .into_iter()
+        .filter(|e| e.app == STREAM_APP)
+        .collect();
+    assert_eq!(ev.len(), p.len());
+    for (e, q) in ev.iter().zip(&p) {
+        assert_eq!(
+            (e.set.as_str(), e.label.clone()),
+            (q.name.as_str(), q.label())
+        );
+        let mut lo = f64::INFINITY;
+        let mut n = 0;
+        for (set, mode, j) in rows.iter().filter(|r| r.0 == q.name) {
+            let t = tank.iter().find(|t| t.set == *set && t.mode == *mode);
+            lo = lo.min(j.0 + t.expect("its tank").burst_j);
+            assert!(0.0 < j.0 && j.0 <= j.1, "{j:?}");
+            n += 1;
+        }
+        assert_eq!((e.rows, e.recant_j.0), (n, lo));
+        assert!(close(e.baseline_j, a.energy * k), "{e:?}");
+        assert!(close(e.baseline_s, a.seconds() * k), "{e:?}");
+        assert_eq!(e.adc_samples, STREAM_ADC_SAMPLES);
+        assert_eq!(e.frame_bytes, FRAME_HEADER_BYTES + STREAM_PAYLOAD_BYTES);
+        assert!(e.baseline.contains("another filter [I]"), "{}", e.baseline);
+        assert!(e.ratio().1 < 1.0, "{e:?}");
+    }
+    assert!(NOT_PRICED.contains("`EkfQ16`, another filter [I]"));
+    check_invariants(&ev);
+}
+
+/// spec/engine/BATTERY.md is the live render, byte for byte, of every
+/// engine app's events; it carries App 2's stream per step and the labels.
+#[test]
+fn battery_md_is_the_committed_live_render() {
+    let md = apps_battery_report::render().expect("BATTERY.md");
+    assert_eq!(md, BATTERY_MD, "spec/engine/BATTERY.md is stale");
+    let p = prices();
+    let ev = events();
+    assert_eq!(apps_battery_report::markdown(&p, &ev), md);
+    assert!(md.starts_with("<!-- GENERATED from crates/recant-cli by recant-battery-report"));
+    assert!(md.contains("## App 2 on the engine: per stream and per step"));
+    for q in &p {
+        assert!(md.contains(&format!("- `{}`: {}", q.name, q.label())));
+    }
+    assert!(md.contains("digits_resnet1d_qdq.onnx"));
+    check_markdown(&md, &ev);
 }
 
 /// The shared overhead puts the system ratio strictly between the compute

@@ -123,7 +123,7 @@ pub const LAWS: &[Law] = &[
         id: "L5",
         name: "Cost soundness",
         status: Status::Partial,
-        summary: "each procedure's worst-case event counts are inferred from the R-MIR with no run, and an entry point over its budget is refused; the attojoule figures are labelled by the parameter set (UNCALIBRATED until the simulation gate, #23)",
+        summary: "each procedure's worst-case event counts are inferred from the R-MIR with no run, and an entry point over its budget is refused; the attojoule figures are labelled by the parameter set: the default `stage2-10MHz` is CALIBRATED gate-closed (#23, PR #995) with its [I] inputs listed, `stage2-1MHz` stays UNCALIBRATED gate-open",
         enforced_by: &[BY_COST, BY_BUDGET],
         codes: &[Code::Unbounded, Code::OverBudget],
     },

@@ -375,19 +375,24 @@ fn every_output_is_labelled_and_tagged() {
     assert!(rows.iter().all(|l| l.ends_with(" CALIBRATED")), "{t}");
     let omitted = "\nomitted from every figure: instruction fetch and decode";
     assert!(t.contains(omitted), "{t}");
-    let names = recant_energy::calibrate::ASSUMPTIONS.map(|(n, _)| format!("assume {n}"));
+    // the 10 MHz set adds the measured memory class's assume lines (#996)
+    let composition = recant_energy::calibrate::ASSUMPTIONS;
+    let names: Vec<String> = composition
+        .iter()
+        .chain(&recant_energy::exch::ASSUMPTIONS)
+        .map(|(n, _)| format!("assume {n}"))
+        .collect();
     let assumes: String = names.iter().map(|n| format!(", {n}")).collect();
+    let assumes_1: String = composition
+        .iter()
+        .map(|(n, _)| format!(", assume {n}"))
+        .collect();
     let tagged: String = names.iter().map(|n| format!(", {n} [I]")).collect();
     let label = "  label: CALIBRATED (stage2-10MHz, sim inputs; gate closed); [I]: class forward";
-    let (label_r, label_p) = (
-        format!("{label}, class control{assumes}\n"),
-        format!("{label}, class memory, class control{assumes}\n"),
-    );
-    assert_eq!(
-        (t.matches(&label_r).count(), t.matches(&label_p).count()),
-        (1, 1),
-        "{t}"
-    );
+    // the measured memory class is [SIM on I]: no row's label names it
+    let label_10 = format!("{label}, class control{assumes}\n");
+    assert_eq!(t.matches(&label_10).count(), 2, "{t}");
+    assert!(!t.contains("class memory, class control"), "{t}");
     let one = parse(include_str!(
         "../../../recant-energy/params/stage2_1mhz.params"
     ))
@@ -402,7 +407,7 @@ fn every_output_is_labelled_and_tagged() {
     let label_1 = "  label: UNCALIBRATED (stage2-1MHz, sim inputs; gate open); [I]: class forward";
     assert!(
         m.contains(&format!(
-            "{label_1}, class memory, class control{assumes}\n"
+            "{label_1}, class memory, class control{assumes_1}\n"
         )),
         "{m}"
     );
@@ -417,7 +422,8 @@ fn every_output_is_labelled_and_tagged() {
     );
     let inputs = "E_cell/E_CMOS [SIM on I], D/E_CMOS [SIM on I], eta [SIM on I], class forward [I]";
     let want_r = format!("  carried by: {inputs}, class control [I]{tagged}\n");
-    let want_p = format!("  carried by: {inputs}, class memory [I], class control [I]{tagged}\n");
+    let want_p =
+        format!("  carried by: {inputs}, class memory [SIM on I], class control [I]{tagged}\n");
     assert!(
         t.contains(&format!(
             "counts: forward 4, uncompute 0, burn 0, park 0, memory 0, control 5\n{}",
@@ -468,6 +474,7 @@ fn every_output_is_labelled_and_tagged() {
         let names = ["E_cell/E_CMOS", "D/E_CMOS", "eta"].map(sim).join(",");
         let assumed: String = recant_energy::calibrate::ASSUMPTIONS
             .iter()
+            .chain(&recant_energy::exch::ASSUMPTIONS)
             .map(|(n, _)| format!(",{}", tag(&format!("assume {n}"))))
             .collect();
         format!(
@@ -478,7 +485,7 @@ fn every_output_is_labelled_and_tagged() {
     };
     assert!(j.contains(&carried("")), "{j}");
     assert!(
-        j.contains(&carried(&format!(",{}", tag("class memory")))),
+        j.contains(&carried(&format!(",{}", sim("class memory")))),
         "{j}"
     );
     let store = csv(&r.start);

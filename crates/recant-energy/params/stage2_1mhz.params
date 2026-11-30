@@ -1,4 +1,4 @@
-# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/model/bank_eta.tsv and crates/recant-energy/params/assumed.params by crates/recant-energy (recant-calibrate); do not edit
+# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/model/bank_eta.tsv and crates/recant-energy/params/assumed.params and crates/recant-energy/data/lal2_exch_hier.tsv by crates/recant-energy (recant-calibrate); do not edit
 # crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.
 # The format: crates/recant-energy/src/params.rs.
 

@@ -50,13 +50,13 @@ fn table(w: &Both, prices: &[Prices]) -> Vec<[(f64, f64); 11]> {
          second lane [I]). Baseline A: {:.3} nJ, {} instructions per run.\n\n\
          Core only, nJ per run and M, UNCALIBRATED; MEM and IMEM apart on both sides, as #401's rows: Baseline \
          A's figure is the PicoRV32 netlist alone. The dual-issue figures carry the second lane's [I] prices \
-         (its latches, ports and bundle check as held bits, its EX clocked every cycle). `+ MEM [I]`: the MEM \
-         accesses added at the [I] `memory` class (an upper bound), the same count single and dual. `pays at`: the \
+         (its latches, ports and bundle check as held bits, its EX clocked every cycle). `+ MEM`: the MEM \
+         accesses added at the `memory` class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz) (an upper bound), the same count single and dual. `pays at`: the \
          pairing rate ρ* = 2·(1 − e₁/e₂), e the configuration's core energy per cycle single (e₁) and dual \
          (e₂) as this run has it, at which a lone thread's cycles, 1 − ρ/2 of single issue's, pay for the \
          second lane; above 1 dual issue never pays, even with every instruction paired.\n\n\
          | pick | η | configuration | single nJ | single M | dual [I] nJ | dual [I] M | dual / single | \
-         single + MEM [I] M | dual [I] + MEM [I] M | pays at ρ* [I] |\n|---|---|---|---|---|---|---|---|---|---|---|",
+         single + MEM M | dual [I] + MEM M | pays at ρ* [I] |\n|---|---|---|---|---|---|---|---|---|---|---|",
         w.name,
         w.how,
         a.retired,
@@ -158,11 +158,11 @@ fn table(w: &Both, prices: &[Prices]) -> Vec<[(f64, f64); 11]> {
         }
     }
     println!(
-        "\nApart from the core, nJ per run, clocked, all contexts held: MEM accesses and IMEM reads at the [I] \
-         `memory` class (an upper bound; dual issue reads a second IMEM word per slot, issued or not), the data \
+        "\nApart from the core, nJ per run, clocked, all contexts held: MEM accesses and IMEM reads at the \
+         `memory` class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz) (an upper bound; dual issue reads a second IMEM word per slot, issued or not), the data \
          banks' words held every cycle of the run [I]; and dual less single: the core as run [I], the banks held \
          [I] (fewer cycles: they fall) and the IMEM reads [I] (a second word per slot: they rise).\n\n\
-         | pick | η | MEM [I], {} accesses | IMEM reads [I], single ({}) | IMEM reads [I], dual ({}) | banks held \
+         | pick | η | MEM, {} accesses | IMEM reads [I], single ({}) | IMEM reads [I], dual ({}) | banks held \
          [I], single | banks held [I], dual | Δ core, dual − single [I] | Δ banks held [I] | Δ IMEM reads [I] \
          |\n|---|---|---|---|---|---|---|---|---|---|\n{apart}\n\
          Sensitivity [I], as run: the second EX pulsed only for a bundle (gated, against 2LAL clocking every \
@@ -435,7 +435,7 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
             (0.7947339811816898, 0.8018014015577624),
             (20.48467339222973, 23.110365358094533),
             (0.0, 0.0),
-            (48.4649568, 141.99494400000003),
+            (0.906607530653489, 2.248628513657),
             (1.1830594983445724, 1.1806499893244589),
             (0.3667650865355736, 0.3634319274354678),
         ],
@@ -448,7 +448,7 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
             (0.7922703032679212, 0.8001836282607813),
             (9.477498317489905, 10.673937035231075),
             (0.0, 0.0),
-            (48.4649568, 141.99494400000003),
+            (0.906607530653489, 2.248628513657),
             (1.183334586857526, 1.1806884869326197),
             (0.36714476289138953, 0.36348528948403835),
         ],
@@ -461,7 +461,7 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
             (0.7908046566006717, 0.7992161152906339),
             (7.171233063734865, 8.068209196154903),
             (0.0, 0.0),
-            (48.4649568, 141.99494400000003),
+            (0.906607530653489, 2.248628513657),
             (1.183498116836237, 1.1807115703157922),
             (0.3673703828381931, 0.3635172840008025),
         ],
@@ -515,7 +515,7 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
             (0.7923282433643155, 0.7994632018948808),
             (3.83751305812322, 4.644849669173228),
             (-66.44671865339859, -71.44719305417607),
-            (22.8171912, 66.850896),
+            (0.4268287590897126, 1.0586491791504822),
             (1.0315087699939711, 1.0297620195176174),
             (0.36876282386898396, 0.365995811432666),
         ],
@@ -528,7 +528,7 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
             (0.7897285120206525, 0.7977197868444639),
             (1.7600922948047086, 2.14306135011521),
             (-30.91391252195685, -33.024204470908835),
-            (22.8171912, 66.850896),
+            (0.4268287590897126, 1.0586491791504822),
             (1.031708192775554, 1.0297899279897715),
             (0.36907813187696825, 0.36604009479489097),
         ],
@@ -541,7 +541,7 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
             (0.7881843800428943, 0.7966786201687204),
             (1.3248231824903567, 1.6188771308839975),
             (-23.468943618226124, -24.973673529652746),
-            (22.8171912, 66.850896),
+            (0.4268287590897126, 1.0586491791504822),
             (1.031826742266686, 1.0298066620672188),
             (0.3692655131006002, 0.36606664619779616),
         ],
@@ -595,7 +595,7 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
             (0.6698612378486388, 0.6794130400824243),
             (14.41163506481509, 16.502292069987764),
             (-3.8622059046822157, -4.1528577554927155),
-            (74.18176079999999, 217.341264),
+            (1.3876777659361457, 3.4418110226843965),
             (1.111775086589092, 1.1098387649983439),
             (0.3684820034896914, 0.36563551477261935),
         ],
@@ -608,7 +608,7 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
             (0.6678298582247859, 0.6784034836789066),
             (6.655859809196523, 7.620146925906556),
             (-1.7968666910690947, -1.9195271051726084),
-            (74.18176079999999, 217.341264),
+            (1.3876777659361457, 3.4418110226843965),
             (1.1119961523010493, 1.1098697023176283),
             (0.36880635055395383, 0.36568107224283497),
         ],
@@ -621,7 +621,7 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
             (0.666621638187817, 0.6777993725928708),
             (5.030840231828804, 5.759126038575243),
             (-1.3641289510739587, -1.4515911593912494),
-            (74.18176079999999, 217.341264),
+            (1.3876777659361457, 3.4418110226843965),
             (1.1121275677163354, 1.1098882525089127),
             (0.36899910181475915, 0.3657083875411644),
         ],

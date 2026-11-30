@@ -238,7 +238,7 @@ Parameters are scalars, `struct T s` or `array a[N]`. A call is specialized per 
 
 ## Energy budgets (L4, L5)
 
-`recant cost FILE --json` gives each procedure's worst-case event counts with no run. The classes are `data`, `erased_bits`, `fanouts`, `parks`, `memory` and `control`. A budget file has lines `PROGRAM PROCEDURE CLASS<=N [CLASS<=N ...]`, `#` comments allowed. PROGRAM is the program's path from its repository root (the nearest directory above it that holds `config/energy.budgets`), or its absolute path when there is none. An entry point over a limit is R-NRG-003; one with no worst case is R-NRG-002. The aJ figures carry the label of the parameter set, `UNCALIBRATED` while the calibration gate is open.
+`recant cost FILE --json` gives each procedure's worst-case event counts with no run. The classes are `data`, `erased_bits`, `fanouts`, `parks`, `memory` and `control`. A budget file has lines `PROGRAM PROCEDURE CLASS<=N [CLASS<=N ...]`, `#` comments allowed. PROGRAM is the program's path from its repository root (the nearest directory above it that holds `config/energy.budgets`), or its absolute path when there is none. An entry point over a limit is R-NRG-003; one with no worst case is R-NRG-002. The aJ figures carry the label of the parameter set and its [I] inputs: the default `stage2-10MHz` is `CALIBRATED` with the gate closed (#23, PR #995); `stage2-1MHz` stays `UNCALIBRATED` with the gate open.
 
 ## The acceptance harness
 

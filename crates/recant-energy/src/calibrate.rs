@@ -1,7 +1,8 @@
 //! The stage-2 parameter sets (issue #23): the model inputs of [`crate`]
 //! (E_cell/E_CMOS, D/E_CMOS, η) computed from the measured tables
 //! ([`crate::measured`]) at one clock pick, with the [I] class costs of
-//! `params/assumed.params` copied in. `recant-calibrate` writes one set
+//! `params/assumed.params` copied in, but for the `memory` class at a pick
+//! with a measured EXCH-RAM bank slice ([`crate::exch`], #996). `recant-calibrate` writes one set
 //! per pick ([`PICKS`]); scripts/generate/all.sh runs it (`--check` fails
 //! on a stale set), so no value is written by hand. Each pick has its own
 //! gate state ([`gate_closed`]): the 10 MHz set is CALIBRATED with
@@ -9,7 +10,7 @@
 //! ([`CRITERIA`]); the 1 MHz set is UNCALIBRATED with `gate-open`, as
 //! criterion 3's power-clock lock ran at 10 MHz only (#24's rule). A
 //! CALIBRATED set keeps every [I] input of the composition: its `assume`
-//! lines and its class costs stay [I], and every label names them.
+//! lines and its [I] class costs stay [I], and every label names them.
 //!
 //! **The operation.** One data operation is one PISA-T step: one cycle of a
 //! Recant-Core datapath, against one retired RV32 instruction of Baseline A
@@ -46,6 +47,7 @@
 //!   highest of the main (gcd) runs. [SIM on I]
 
 use crate::WORD_BITS;
+use crate::exch::{self, Word};
 use crate::measured::{Row, Table};
 
 /// The picks with a set: clock (Hz), the set's name and file.
@@ -71,16 +73,22 @@ pub fn gate_closed(hz: f64) -> bool {
 }
 
 /// The calibration line of the set `name` at pick `hz`: its word, its gate
-/// state and why.
-fn calibration(hz: f64, name: &str) -> String {
+/// state and why; `memory` when its memory class is measured.
+fn calibration(hz: f64, name: &str, memory: bool) -> String {
     let mhz = hz / 1e6;
+    let stays = match memory {
+        true => {
+            "every assume line and every class cost below but memory ([SIM on I], #996) stays [I]"
+        }
+        false => "every assume line and class cost below stays [I]",
+    };
     let head = format!(
         "stage 2 of the simulation gate (#23) at the {mhz} MHz pick: E_cell, D and eta from our simulations"
     );
     match gate_closed(hz) {
         true => format!(
             "calibration  CALIBRATED  {name}  gate-closed  {head}; CALIBRATED as all four #2 §2 criteria pass \
-             at TT 25 °C / {mhz} MHz: {CRITERIA}; every assume line and class cost below stays [I]"
+             at TT 25 °C / {mhz} MHz: {CRITERIA}; {stays}"
         ),
         false => format!(
             "calibration  UNCALIBRATED  {name}  gate-open  {head}; UNCALIBRATED as criterion 3 is open at this pick: \
@@ -149,6 +157,8 @@ pub struct Inputs<'a> {
     pub bank: &'a Table,
     /// The text of `params/assumed.params`.
     pub assumed: &'a str,
+    /// `data/lal2_exch_hier.tsv`.
+    pub exch: &'a Table,
 }
 
 /// A low–high pair.
@@ -184,6 +194,8 @@ pub struct Pick {
     pub eta: [f64; 3],
     /// The slice per bit with copies, median and p90 wire.
     pub slice: Pair,
+    /// The measured memory step, where the pick has a bank slice.
+    pub memory: Option<Word>,
 }
 
 fn n(x: f64) -> String {
@@ -294,6 +306,11 @@ pub fn pick(i: &Inputs, hz: f64) -> Result<Pick, String> {
         span(i.bank, "eta_drive_hi", &[("pick_hz", &h), ("kind", "main")])?.1,
     );
     let round = |x: f64| (x * 1e4).round() / 1e4;
+    let eta = [round(low), round(main.0), round(main.1)];
+    let ends = (
+        eta.iter().copied().fold(f64::INFINITY, f64::min),
+        eta.iter().copied().fold(0.0, f64::max),
+    );
     Ok(Pick {
         hz,
         e_cell: e,
@@ -306,15 +323,26 @@ pub fn pick(i: &Inputs, hz: f64) -> Result<Pick, String> {
         d: (r.0 * dlv.0, r.1 * dlv.1),
         cmos: (pj.0 * 1e-12, pj.1 * 1e-12),
         hot: rising(hot.0 / e.0, hot.1 / e.1),
-        eta: [round(low), round(main.0), round(main.1)],
+        eta,
         slice,
+        memory: exch::word(i.exch, hz, ends, r)?,
     })
 }
 
 /// What no figure of the set at `p` includes.
 pub fn omitted(p: &Pick) -> String {
+    let memory = match &p.memory {
+        Some(w) => format!(
+            "the data memory beyond one bank slice's word EXCH: the bank's standing hold ({:.1}..{:.1} aJ per held bit and cycle \
+             with its bank share at the memory class's ends, PR #745; a stopped sub-column pays only #301's stop and restart), \
+             its bank select and the routing between slices",
+            w.hold.0 * 1e18,
+            w.hold.1 * 1e18
+        ),
+        None => "the data memory beyond its [I] class cost".to_string(),
+    };
     format!(
-        "instruction fetch and decode and the control logic; the data memory beyond its [I] class cost; \
+        "instruction fetch and decode and the control logic; {memory}; \
          every corner but TT 25 °C (at SS 125 °C E_cell is {:.1}..{:.1}x); the 100 MHz pick (no bank run, no p90 pick)",
         p.hot.0, p.hot.1
     )
@@ -331,17 +359,34 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
             etas.push(s);
         }
     }
+    let measured = match &p.memory {
+        Some(_) => &exch::ASSUMPTIONS[..],
+        None => &[],
+    };
     let assumes: String = ASSUMPTIONS
         .iter()
+        .chain(measured)
         .map(|(a, s)| format!("assume  {a}  {s}\n"))
         .collect();
+    let eta = (
+        p.eta.iter().copied().fold(f64::INFINITY, f64::min),
+        p.eta.iter().copied().fold(0.0, f64::max),
+    );
+    let memory = p
+        .memory
+        .as_ref()
+        .map(|w| exch::class_line(w, p.cmos, eta, p.r, mhz));
     let classes: Vec<&str> = i
         .assumed
         .lines()
         .filter(|l| l.starts_with("class "))
+        .map(|l| match (&memory, l.starts_with("class memory ")) {
+            (Some(m), true) => m.as_str(),
+            _ => l,
+        })
         .collect();
     Ok(format!(
-        "# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/model/bank_eta.tsv and crates/recant-energy/params/assumed.params by crates/recant-energy (recant-calibrate); do not edit\n\
+        "# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/model/bank_eta.tsv and crates/recant-energy/params/assumed.params and crates/recant-energy/data/lal2_exch_hier.tsv by crates/recant-energy (recant-calibrate); do not edit\n\
          # crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.\n\
          # The format: crates/recant-energy/src/params.rs.\n\n\
          {}\n\n\
@@ -354,7 +399,7 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
          eta  {}  [SIM on I]  the #18 bank at {mhz} MHz (PR #296, #142's basis): lowest locked run {} (Q models, alternating trace), \
          main gcd runs {}..{} (class-cost ends, driver efficiency 0.5..0.8 [I])\n\n\
          omitted  {}\n\n{assumes}\n{}\n",
-        calibration(hz, name),
+        calibration(hz, name, p.memory.is_some()),
         n(p.e_cell.0 / p.cmos.1),
         n(p.e_cell.1 / p.cmos.0),
         fj(p.e_cell),

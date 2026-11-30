@@ -278,11 +278,11 @@ fn figures(
 ) -> Figures {
     let ev = w.events;
     println!(
-        "\nApart from the core, nJ per run, clocked. MEM accesses and the move's bank accesses at the [I] `memory` \
-         class (an upper bound; Baseline A prices no memory either: its figure is the netlist alone); the data \
+        "\nApart from the core, nJ per run, clocked. MEM accesses and the move's bank accesses at the `memory` \
+         class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz) (an upper bound; Baseline A prices no memory either: its figure is the netlist alone); the data \
          banks [I] held every cycle (`Ledger::hold_mem` for every word): the 16 state words per block, and every \
          bank word the run reaches ({} words: the state and the rounds' spill frame).\n\n\
-         | pick | η | core: as run | idle stopped | full barrel | MEM [I], {} accesses | move [I], {move_acc} \
+         | pick | η | core: as run | idle stopped | full barrel | MEM, {} accesses | move [I], {move_acc} \
          accesses | state banks held [I] | all banks held [I] |\n|---|---|---|---|---|---|---|---|---|",
         all.iter().sum::<usize>(),
         ev.mem_accesses,
@@ -337,14 +337,14 @@ fn print_m(got: &Figures) {
     println!(
         "\nM against Baseline A's measured chacha20 row, whole run against whole run. UNCALIBRATED. Core only: MEM \
          and IMEM apart on both sides (Baseline A's figure is the PicoRV32 netlist alone, no memory). Then, each \
-         added to the core alone: the MEM accesses at the [I] `memory` class (an upper bound); the host's move \
+         added to the core alone: the MEM accesses at the `memory` class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz) (an upper bound); the host's move \
          between the programs as PISA-T at the configuration's mean core energy per instruction (its bank \
          accesses apart, with MEM); the 16 state words per block held in the data banks [I] (the rounds' spill \
          frame left out, which favours Recant); every bank word the run reaches [I] (the state and the rounds' \
          spill frame, which the finish's words reuse). The banks are held as each configuration holds its \
          contexts: as run, every cycle; idle stopped, each thread's bank until its context is released (its stop \
          charge left out); full barrel, N banks of the run's mean size per thread, one cycle per instruction.\n\n\
-         | pick | η | configuration | core only | + MEM [I] | move, nJ | + move | state banks held [I], nJ | \
+         | pick | η | configuration | core only | + MEM | move, nJ | + move | state banks held [I], nJ | \
          + state banks [I] | all banks held [I], nJ | + all banks [I] |\n|---|---|---|---|---|---|---|---|---|---|---|"
     );
     for (name, eta, row) in got {
@@ -389,21 +389,21 @@ const RATIO: f64 = 0.8028;
 const LAYOUT: (usize, usize, u32, u32) = (35, 21, 17, 30);
 /// The move's bound per run: PISA-T, bank accesses.
 const MOVE: (u64, u64) = (236, 118);
-/// By pick and η: core nJ per run (clocked); MEM [I] nJ; the move's bank
+/// By pick and η: core nJ per run (clocked); MEM nJ; the move's bank
 /// accesses [I] nJ; then for each configuration (as run, idle stopped, full
 /// barrel): M core only, the state banks nJ, M with them, all banks nJ, M
 /// with them, M with MEM, the move's PISA-T nJ, M with them.
 const PINNED: [[(f64, f64); 27]; 6] = [
     [
         (98.45477102831275, 107.1002044035058),
-        (6.8693208, 20.126064000000007),
-        (2.0366328, 5.967024000000001),
+        (0.12850064002852163, 0.3187158648274523),
+        (0.03809817970694862, 0.09449364836592805),
         (0.9824444368339204, 1.0687140795822052),
         (14.280449664374071, 15.355130618158714),
         (0.8592520691841212, 0.933337419783183),
         (41.50255683708715, 44.62584835902376),
         (0.6934867024101826, 0.7518005781104399),
-        (0.8270304656447868, 0.9990116997307471),
+        (0.9795294882610966, 1.0673210395571608),
         (4.327682243002758, 4.707701292461794),
         (0.9410783552830184, 1.0237155920208492),
         (1.8541321113599198, 2.0377651751625097),
@@ -411,7 +411,7 @@ const PINNED: [[(f64, f64); 27]; 6] = [
         (1.4603868871199044, 1.5975192834630931),
         (41.3596040931534, 44.47213764914304),
         (1.0395069915325956, 1.1314635263205537),
-        (1.3687156826393188, 1.798499714462623),
+        (1.8437770076010556, 2.0327065114716314),
         (2.269670225709939, 2.4944581439036093),
         (1.7760633908816075, 1.9519645362082985),
         (2.4677306155973646, 2.684425046981862),
@@ -419,20 +419,20 @@ const PINNED: [[(f64, f64); 27]; 6] = [
         (1.8166061607919541, 1.970054711128707),
         (41.307138450674934, 44.415723683745846),
         (1.2086738366784748, 1.307022071699757),
-        (1.676427250271367, 2.2841242081879467),
+        (2.4494215296003072, 2.6756532593695557),
         (1.7229219904109305, 1.8742138691403951),
         (2.363826168624844, 2.571396623951047),
     ],
     [
         (45.74517393683661, 49.494446831157596),
-        (6.8693208, 20.126064000000007),
-        (2.0366328, 5.967024000000001),
+        (0.12850064002852163, 0.3187158648274523),
+        (0.03809817970694862, 0.09449364836592805),
         (2.1258950596809627, 2.3001333462035634),
         (6.6438882257143375, 7.097423307128043),
         (1.8592776620190958, 2.0084345024831154),
         (19.308800155982297, 20.626886486340876),
         (1.5005419181574922, 1.6174261675370099),
-        (1.511336224682086, 1.999829144540527),
+        (2.1122931029729775, 2.29369024763201),
         (2.0107768763444667, 2.175580080490444),
         (2.0363836887470277, 2.2032856263634133),
         (4.003986375821023, 4.380534642043223),
@@ -440,7 +440,7 @@ const PINNED: [[(f64, f64); 27]; 6] = [
         (3.1549304874561925, 3.4340574089263938),
         (19.242292302617958, 20.555838573953043),
         (2.2466272650676076, 2.432146792555877),
-        (2.267434201450881, 3.4063663771053956),
+        (3.9560069527117556, 4.3572245464760915),
         (1.0558197395963684, 1.155112558070723),
         (3.8353974757864533, 4.1960910781677185),
         (5.339880941489564, 5.777537401173635),
@@ -448,20 +448,20 @@ const PINNED: [[(f64, f64); 27]; 6] = [
         (3.9307301421898573, 4.2385518483799105),
         (19.21788299671306, 20.529763003330146),
         (2.6151801323547184, 2.811129511557232),
-        (2.6416860097123753, 4.195168667308742),
+        (5.254884617514493, 5.737057544612236),
         (0.8005235836492246, 0.8661344692387061),
         (5.1150438492163195, 5.5342726684926395),
     ],
     [
         (34.70125835576533, 37.42466905409405),
-        (6.8693208, 20.126064000000007),
-        (2.0366328, 5.967024000000001),
+        (0.12850064002852163, 0.3187158648274523),
+        (0.03809817970694862, 0.09449364836592805),
         (2.811514507928281, 3.032166699007287),
         (5.0438467814237145, 5.367237013388268),
         (2.4588762144427343, 2.647370025486405),
         (14.658679708512668, 15.598532570159653),
         (1.9844143087706458, 2.1316882501550007),
-        (1.8282999089012446, 2.5311170095980553),
+        (2.7877732806961664, 3.0209798469379785),
         (1.5253300376160588, 1.6450403979821564),
         (2.693134949699722, 2.90449652220698),
         (5.288873224781633, 5.770577029501213),
@@ -469,7 +469,7 @@ const PINNED: [[(f64, f64); 27]; 6] = [
         (4.168328790391589, 4.52368990864661),
         (14.608188879839066, 15.544804482008429),
         (2.9690117885977845, 3.203817805446089),
-        (2.6291419997170355, 4.191497627671949),
+        (5.205480272967839, 5.730194307905884),
         (0.8014891615535229, 0.8744877686581163),
         (5.066183825843459, 5.527605365101162),
         (7.062038490206891, 7.61627865576686),
@@ -477,7 +477,7 @@ const PINNED: [[(f64, f64); 27]; 6] = [
         (5.198271004380471, 5.586336156650571),
         (14.589658044454344, 15.525085527433482),
         (3.4584008542807254, 3.704302998059143),
-        (3.0041017578584257, 5.086909036142783),
+        (6.914136701378016, 7.546089219533342),
         (0.6072591555658179, 0.6549178330688268),
         (6.764689501145548, 7.295593238681939),
     ],

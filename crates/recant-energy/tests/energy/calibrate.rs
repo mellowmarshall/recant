@@ -6,13 +6,15 @@
 //! CALIBRATED with the gate closed and the 1 MHz set UNCALIBRATED with the
 //! gate open (each pick's own gate state); both state every composition
 //! assumption,
-//! and their class costs are the assumed set's, [I], exactly.
+//! and their class costs are the assumed set's, [I], exactly, but for the
+//! 10 MHz `memory` class: the measured EXCH-RAM word (#996), [SIM on I],
+//! with its own assumptions.
 
 use recant_energy::calibrate::{
     ASSUMPTIONS, Inputs, PICKS, REGISTERS, SLICE_LEVELS, WORD_LEVELS, gate_closed, pick, stage2,
 };
 use recant_energy::measured::Table;
-use recant_energy::{ASSUMED, Params, Tag, WORD_BITS, assumed, parse};
+use recant_energy::{ASSUMED, Base, Params, Tag, WORD_BITS, assumed, exch, parse};
 
 const DIR: &str = env!("CARGO_MANIFEST_DIR");
 
@@ -28,6 +30,7 @@ struct Data {
     datapath: Table,
     baseline: Table,
     bank: Table,
+    exch: Table,
 }
 
 fn data() -> Data {
@@ -35,6 +38,7 @@ fn data() -> Data {
         datapath: table("data/lal2_datapath.tsv", "unit"),
         baseline: table("data/baseline_a.tsv", "workload"),
         bank: table("model/bank_eta.tsv", "kind"),
+        exch: table("data/lal2_exch_hier.tsv", "point"),
     }
 }
 
@@ -51,6 +55,7 @@ fn every_set_is_fresh() {
         baseline: &d.baseline,
         bank: &d.bank,
         assumed: ASSUMED,
+        exch: &d.exch,
     };
     for (hz, name, file) in PICKS {
         let want = stage2(&i, hz, name).expect(name);
@@ -112,7 +117,7 @@ fn each_pick_takes_its_own_measurements() {
 }
 
 /// E_cell, D and η are simulation on assumed inputs; every class cost is
-/// the assumed set's line, [I], unchanged.
+/// the assumed set's line, [I], unchanged, but the 10 MHz memory class.
 #[test]
 fn the_tags_say_what_is_measured() {
     let costs = assumed();
@@ -140,7 +145,8 @@ fn the_tags_say_what_is_measured() {
             assert!(p.calibration.source.contains(w), "{file}: {w}");
         }
         let names: Vec<&str> = p.assumptions.iter().map(|(n, _)| n.as_str()).collect();
-        let want: Vec<&str> = ASSUMPTIONS.iter().map(|(n, _)| *n).collect();
+        let memory = if closed { &exch::ASSUMPTIONS[..] } else { &[] };
+        let want: Vec<&str> = ASSUMPTIONS.iter().chain(memory).map(|(n, _)| *n).collect();
         assert_eq!(names, want, "{file}");
         assert!(
             p.omitted
@@ -151,7 +157,19 @@ fn the_tags_say_what_is_measured() {
         for v in [&p.e_cell, &p.d, &p.eta.1] {
             assert_eq!(v.tag, Tag::SimOnI, "{file}: {}", v.source);
         }
-        assert_eq!(p.costs, costs, "{file}");
+        for (got, want) in p.costs.iter().zip(&costs) {
+            match (closed, got.class.as_str()) {
+                (true, "memory") => {
+                    assert_eq!(
+                        (got.data, got.base, got.k.tag),
+                        (false, Base::Cmos, Tag::SimOnI)
+                    );
+                    assert!(got.k.hi < want.k.lo, "{file}: {:?}", got.k);
+                }
+                _ => assert_eq!(got, want, "{file}"),
+            }
+        }
+        assert_eq!(p.costs.len(), costs.len(), "{file}");
     }
 }
 
@@ -167,6 +185,7 @@ fn the_10mhz_row_by_literal_values() {
         baseline: &d.baseline,
         bank: &d.bank,
         assumed: ASSUMED,
+        exch: &d.exch,
     };
     let p = pick(&i, 10e6).expect("10 MHz");
     let close = |x: f64, want: f64| (x - want).abs() <= 5e-4 * want;
@@ -192,4 +211,40 @@ fn the_10mhz_row_by_literal_values() {
         set.e_cell
     );
     assert_eq!(set.eta.0, [0.9455, 0.977, 0.9836]);
+    // the memory class (#996): the S4xN8 M8 slice's word EXCH, median wire
+    // at η 0.9836 and r 3.4504 .. p90 at η 0.9455 and r 3.7311:
+    // 32 x 5552.6 aJ + 1.662 fJ + 0.0164 x 3.4504 x (32 x 75151.6 aJ +
+    // 131.44 fJ) = 0.3229 pJ; 32 x 6748.8 aJ + 3.315 fJ + 0.0545 x 3.7311 x
+    // (32 x 83964.4 aJ + 172.92 fJ) = 0.8008 pJ; over 39.20 / 15.14 pJ
+    let w = p.memory.as_ref().expect("a bank slice at 10 MHz");
+    assert!(
+        close(w.price.0, 0.3229e-12) && close(w.price.1, 0.8008e-12),
+        "{:?}",
+        w.price
+    );
+    let m = set
+        .costs
+        .iter()
+        .find(|c| c.class == "memory")
+        .expect("memory");
+    assert!(
+        close(m.k.lo, 8.2364e-3) && close(m.k.hi, 5.2893e-2),
+        "{:?}",
+        m.k
+    );
+    assert!(m.k.source.contains("PR #745") && m.k.source.contains("S4xN8/l4g8/M8"));
+    // the standing hold, omitted: 104.3 aJ + 0.0164 x 3.4504 x 6596.8 aJ ..
+    // 192.4 aJ + 0.0545 x 3.7311 x 8720.9 aJ per bit and cycle
+    assert!(
+        close(w.hold.0, 477.6e-18) && close(w.hold.1, 1965.7e-18),
+        "{:?}",
+        w.hold
+    );
+    assert!(
+        set.omitted
+            .as_deref()
+            .is_some_and(|o| o.contains("standing hold (477.6..1965.7 aJ"))
+    );
+    // no bank slice at 1 MHz: the [I] class, exactly
+    assert!(pick(&i, 1e6).expect("1 MHz").memory.is_none());
 }

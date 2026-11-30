@@ -354,16 +354,16 @@ fn tier2_crc32_table_on_core_against_baseline_a() {
 }
 
 /// Apart from the core figure, at every pick and η (nJ per run, low and
-/// high): the MEM accesses at the [I] memory class; the data banks' words
+/// high): the MEM accesses at the memory class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz); the data banks' words
 /// if held every cycle (`Ledger::hold_mem`, the same at every hold); and
 /// the banks over the core in each configuration: clocked with every
 /// context held, idle stopped, and a full barrel. Printed as a table.
 fn apart_rows(w: &Workload, prices: &[Prices]) -> Vec<[(f64, f64); 5]> {
     let (ev, bits) = (w.events, &w.bits);
     println!(
-        "\napart from the core figure ({} MEM accesses at the [I] memory class; data banks of {} bits held), nJ \
+        "\napart from the core figure ({} MEM accesses at the memory class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz); data banks of {} bits held), nJ \
          per run, and the banks over the core\n\n\
-         | pick | η | MEM [I] | data banks held | banks / core, clocked | idle stopped | full barrel |\n\
+         | pick | η | MEM | data banks held | banks / core, clocked | idle stopped | full barrel |\n\
          |---|---|---|---|---|---|---|",
         ev.mem_accesses, bits.mem,
     );
@@ -406,21 +406,21 @@ const PER_INPUT: [u64; 2] = [364, 1_656];
 /// [`apart_rows`], pinned, by pick and η as [`AGAINST_TABLE`].
 const APART: [[(f64, f64); 5]; 6] = [
     [
-        (2.6924976, 7.888608000000001),
+        (0.05036708503630496, 0.12492380631427777),
         (418.74065207658856, 450.2531474068115),
         (6.9214036080169885, 6.841514852993841),
         (17.19431356806843, 16.71418050796893),
         (28.394886980018207, 28.067145339980176),
     ],
     [
-        (2.6924976, 7.888608000000001),
+        (0.05036708503630496, 0.12492380631427777),
         (194.8164205851379, 208.11527182541553),
         (6.930524337027583, 6.842791264894215),
         (17.170835177846172, 16.65111762593933),
         (28.43230454502356, 28.072381788207107),
     ],
     [
-        (2.6924976, 7.888608000000001),
+        (0.05036708503630496, 0.12492380631427777),
         (147.8989625583574, 157.3816217035988),
         (6.935946274152182, 6.8435566086750335),
         (17.15693767963474, 16.613543652301036),

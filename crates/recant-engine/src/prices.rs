@@ -42,6 +42,8 @@ pub struct Tables {
     pub restart: Table,
     /// The #419 front-end decks.
     pub front: Table,
+    /// The #740 EXCH-RAM bank slices.
+    pub exch: Table,
 }
 
 impl Tables {
@@ -53,6 +55,7 @@ impl Tables {
             bank: Table::parse(BANK_ETA_TSV, "kind")?,
             restart: Table::parse(recant_energy::RESTART_TSV, "clock_hz")?,
             front: Table::parse(recant_energy::FRONT_TSV, "unit")?,
+            exch: Table::parse(recant_energy::EXCH_HIER_TSV, "point")?,
         })
     }
 
@@ -63,6 +66,7 @@ impl Tables {
             baseline: &self.baseline,
             bank: &self.bank,
             assumed: recant_energy::ASSUMED,
+            exch: &self.exch,
         }
     }
 }

@@ -162,16 +162,30 @@ fn the_report_labels_the_region_and_its_reads() {
         "- **Read-only region** (#392; its place in the data memory [I]): 4 ROM word reads"
     ));
     assert!(text.contains(
-        "each read at the [I] memory class, apart; its leakage left out (no figure exists)"
+        "each read at the memory class (standing in [I] for a ROM read), apart; its leakage left out (no figure exists)"
     ));
-    let lines = text.matches("ROM word reads (the read-only region, its place in the data memory [I]; its words not held, its leakage left out: no figure exists) at the [I] memory class (an upper bound)").count();
-    assert_eq!(lines, prices.len(), "one line per pick");
+    // one line per pick, with its memory class's tag: the measured EXCH-RAM
+    // word at 10 MHz (#996), the [I] class at 1 MHz
+    let line = |tag: &str| {
+        format!(
+            "ROM word reads (the read-only region, its place in the data memory [I]; its words not held, its leakage left out: no figure exists) at the [{tag}] memory class (standing in [I] for a ROM read)"
+        )
+    };
+    assert_eq!(
+        (
+            text.matches(&line("SIM on I")).count(),
+            text.matches(&line("I")).count()
+        ),
+        (1, 1),
+        "one line per pick"
+    );
+    assert_eq!(prices.len(), 2);
     let a = assumptions(&prices);
     assert!(a.contains(
         "a read-only data region, in a run that has one (#392): its place in the data memory"
     ));
     assert!(a.contains(
-        "each read costs the `memory` class (K·E_CMOS, an upper bound); its leakage is left out"
+        "each read costs the `memory` class, which stands for a ROM read; its leakage is left out"
     ));
     // a run with no ROM read has neither line
     let banked = run(0..0).expect("equal");
@@ -193,7 +207,10 @@ fn rom_reads_are_priced_at_the_memory_class_and_the_break_even_is_computed() {
     let rom = run(2..4).expect("equal");
     let e = &rom.events;
     let bits = Bits::of(&timing(), 32, &[2], 8);
-    let class = |n: u64| (n as f64 * 1.14 * 15.14e-12, n as f64 * 1.29 * 39.20e-12);
+    // the measured EXCH-RAM word at 10 MHz (#996), as literals
+    // (crates/recant-core-model/tests/model/energy.rs states the sum)
+    let word = (3.2286592971990357e-13, 8.007936302197293e-13);
+    let class = |n: u64| (n as f64 * word.0, n as f64 * word.1);
     let eq = |a: (f64, f64), b: (f64, f64)| {
         let c = |x: f64, y: f64| (x - y).abs() <= 1e-9 * y.abs();
         c(a.0, b.0) && c(a.1, b.1)
@@ -332,9 +349,9 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
         "crc32 by table (#388) with its tables in the read-only region (#392; its place in the data memory, \
          addresses {}..{} of each thread, [I]): {} ROM word reads and {} data-bank MXORs per run (#388: {} \
          MXORs, all from the banks); data banks {} bits (the input's words), #388's {} bits\n\n\
-         Apart from the core, nJ per run. MEM and ROM reads at the [I] `memory` class (an upper bound), \
+         Apart from the core, nJ per run. MEM and ROM reads at the `memory` class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz) (an upper bound), \
          clocked; the banks held every cycle, as `Ledger::hold_mem`.\n\n\
-         | pick | η | core: as run | idle stopped | full barrel | MEM [I], {} reads | ROM reads [I], {n} | \
+         | pick | η | core: as run | idle stopped | full barrel | MEM, {} reads | ROM reads [I], {n} | \
          banks held: the input | #388's banks held (both tables) |\n|---|---|---|---|---|---|---|---|---|",
         TABLES.start,
         TABLES.end,
@@ -385,7 +402,7 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
     println!(
         "\nM against #341's measured row, on the whole run / on #341's loop basis (Recant's whole run against \
          RV32's byte loop at its run's mean energy per instruction). UNCALIBRATED, core only, plus as stated: \
-         core only (#388's rows); with the ROM reads at the [I] `memory` class (an upper bound; the region's \
+         core only (#388's rows); with the ROM reads at the `memory` class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz) (an upper bound; the region's \
          place [I], its leakage left out); with the input's words held in the data banks (the tables in the \
          region; no ROM read priced, so these M hold at any read energy and fall with every pJ of it); with \
          #388's banks held (the tables in 2LAL data banks). The banks are held as each configuration holds its \
@@ -475,7 +492,7 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
     println!(
         "\nThe break-even ROM read energy, pJ per word read: the largest at which the table form's core with its \
          {n} ROM reads per run still has M ≥ 1 (whole run / #341's loop basis); none where the core alone \
-         loses. Beside it: the [I] `memory` class used now (K·E_CMOS, an upper bound); and the read energy at \
+         loses. Beside it: the `memory` class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz) used now (K·E_CMOS, an upper bound); and the read energy at \
          which the table form with the ROM costs what the step form (#338, no data memory; its rows pinned in \
          `tier2_crc32_optimized_on_core_against_baseline_a`) costs on the core, the same on either basis. The \
          region's place in the data memory is [I]; its leakage is left out, so the break-even assumes a ROM \
@@ -484,7 +501,7 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
          committed: #20's register-file row measured the read of a 4-bit 2LAL row of live rings, with no \
          address decode or long bitline (quoted in PR #294's body, not committed data; only its hold energy is \
          in `lal2_datapath.tsv`), so no committed read figure is set beside it.\n\n\
-         | pick | η | [I] memory class | as run | idle stopped | full barrel | = step form: as run | idle \
+         | pick | η | memory class | as run | idle stopped | full barrel | = step form: as run | idle \
          stopped | full barrel |\n|---|---|---|---|---|---|---|---|---|"
     );
     let mut got_be = Vec::new();
@@ -497,8 +514,15 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
         for i in 0..3 {
             let whole = w.rom_break_even(&tb, &r[i]).expect("it reads the ROM");
             if i == 1 {
-                // idle stopped: under the [I] class's low end everywhere
-                assert!(whole.1 < pr.memory_class().0, "{whole:?}");
+                // idle stopped: under the [I] class's low end at every pick
+                // that has it; with the measured EXCH-RAM word at 10 MHz
+                // (#996) either the core alone loses (a break-even below 0)
+                // or the break-even is above the word's high end
+                let measured = whole.1 < 0.0 || whole.0 > pr.memory_class().1;
+                match pr.memory_tag {
+                    recant_energy::Tag::I => assert!(whole.1 < pr.memory_class().0, "{whole:?}"),
+                    _ => assert!(measured, "{whole:?}"),
+                }
             }
             let looped = w.rom_break_even(&lb, &rl[i]).expect("it reads the ROM");
             cells.push(format!("{} / {}", be(whole), be(looped)));
@@ -554,33 +578,44 @@ fn check(apart: &[[(f64, f64); 4]], m: &[Vec<[(f64, f64); 4]>], be: &[Vec<(f64, 
     assert_eq!([some(3), some(4)], [top, [false; 6]]);
     assert_eq!(some(6), [false, true, true, true, true, true]);
     assert_eq!(some(7), [false, true, true, false, true, true]);
-    // with the ROM reads at the [I] class, no win at the class's high end
-    // (M's low end); with #388's banks held, none at all
-    for c in M_ROM_BANKED.iter().flatten() {
-        assert!(c[0].0 < 1.0 && c[1].0 < 1.0 && c[2].1 < 1.0 && c[3].1 < 1.0);
+    // with the ROM reads at the [I] class (1 MHz), no win at the class's
+    // high end (M's low end); at the measured EXCH-RAM word (10 MHz, #996)
+    // a win at its high end where the core keeps a wide one: a full barrel
+    // at the two upper η (both bases), idle stopped at the top η (the whole
+    // run); with #388's banks held, none at all
+    for (k, row) in M_ROM_BANKED.iter().enumerate() {
+        for (cfg, c) in row.iter().enumerate() {
+            assert!(c[2].1 < 1.0 && c[3].1 < 1.0, "{k} {cfg}");
+            let want = match (k, cfg) {
+                (1, 2) | (2, 2) => [true, true],
+                (2, 1) => [true, false],
+                _ => [false, false],
+            };
+            assert_eq!([c[0].0 > 1.0, c[1].0 > 1.0], want, "{k} {cfg}");
+        }
     }
 }
 
 /// Apart from the core, nJ per run, low and high, by pick (stage2-10MHz,
 /// then stage2-1MHz) and η in the sets' order, clocked: the data-bank
-/// MXORs at the [I] memory class; the ROM reads at the [I] memory class;
+/// MXORs at the memory class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz); the ROM reads at the memory class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz);
 /// the banks held (the input's words); #388's banks held (both tables).
 const APART: [[(f64, f64); 4]; 6] = [
     [
-        (0.8974991999999999, 2.6295360000000003),
-        (1.7949983999999999, 5.259072000000001),
+        (0.016789028345434984, 0.041641268771425925),
+        (0.03357805669086997, 0.08328253754285185),
         (14.259668571042964, 15.332785635333464),
         (418.74065207658856, 450.2531474068115),
     ],
     [
-        (0.8974991999999999, 2.6295360000000003),
-        (1.7949983999999999, 5.259072000000001),
+        (0.016789028345434984, 0.041641268771425925),
+        (0.03357805669086997, 0.08328253754285185),
         (6.634219954438226, 7.087095045790181),
         (194.8164205851379, 208.11527182541553),
     ],
     [
-        (0.8974991999999999, 2.6295360000000003),
-        (1.7949983999999999, 5.259072000000001),
+        (0.016789028345434984, 0.041641268771425925),
+        (0.03357805669086997, 0.08328253754285185),
         (5.036506910959125, 5.359426541314432),
         (147.8989625583574, 157.3816217035988),
     ],
@@ -605,65 +640,65 @@ const APART: [[(f64, f64); 4]; 6] = [
 ];
 
 /// By pick and η as [`APART`], in `CONFIGS`' order, M low and high: with
-/// the ROM reads at the [I] memory class, whole run then loop basis; with
+/// the ROM reads at the memory class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz), whole run then loop basis; with
 /// #388's banks held, whole run then loop basis.
 const M_ROM_BANKED: [[[(f64, f64); 4]; 3]; 6] = [
     [
         [
-            (0.1384672052258883, 0.15797572238049193),
-            (0.11197969940507296, 0.12775641623305725),
+            (0.1493432205125549, 0.16257258404789168),
+            (0.12077523276287487, 0.13147394044308502),
             (0.019069301230947567, 0.020534594914794826),
             (0.015421518880393054, 0.016606515327672332),
         ],
         [
-            (0.30564518941914665, 0.3763513730452402),
-            (0.24717806920366447, 0.3043588086835535),
+            (0.36418912403765563, 0.4035344018747238),
+            (0.29452308631350066, 0.3263419735223272),
             (0.03251019835681638, 0.03504385079992956),
             (0.026291295716243415, 0.02834028369512188),
         ],
         [
-            (0.46199552629730617, 0.5949083958135036),
-            (0.3736200212668728, 0.4811078784183855),
+            (0.6102838779154997, 0.6658041765031303),
+            (0.49354217187567617, 0.5384419467832469),
             (0.033885295986919424, 0.036458592088065137),
             (0.027403349787244322, 0.02948439795613355),
         ],
     ],
     [
         [
-            (0.2758679068513381, 0.3290764051367252),
-            (0.22309690756251294, 0.2661271083531837),
+            (0.3226866244616139, 0.34967235464501334),
+            (0.2609596340902632, 0.28278324170358776),
             (0.041257025837372854, 0.044144628142084814),
             (0.033364935358373066, 0.03570016583807792),
         ],
         [
-            (0.5541837284735855, 0.7488905119706792),
-            (0.44817346626168664, 0.6056346286543595),
+            (0.782157848494234, 0.8648119581631544),
+            (0.6325382289533462, 0.699381365855117),
             (0.07031145347739126, 0.07531472463915623),
             (0.05686151758669277, 0.060907708883921045),
         ],
         [
-            (0.7765575513423931, 1.138090791700783),
-            (0.6280092172597892, 0.9203844660721727),
+            (1.3126922979438698, 1.4292317784105784),
+            (1.0615863062687594, 1.1558328534580105),
             (0.07331090235727537, 0.0783701514158826),
             (0.05928719941801429, 0.06337866055405747),
         ],
     ],
     [
         [
-            (0.34827849281264484, 0.4256756070574436),
-            (0.28165601285003933, 0.3442477693155065),
+            (0.4263803163730578, 0.46078303569414625),
+            (0.3448176742052722, 0.37263946899060035),
             (0.05455744762790525, 0.058154202661667695),
             (0.044121108501571894, 0.04702983730026003),
         ],
         [
-            (0.6679942085645885, 0.9448547561997024),
-            (0.5402130458065101, 0.7641127110790751),
+            (1.029783870275437, 1.137170273800562),
+            (0.8327956649194824, 0.9196400347998324),
             (0.09295832884710171, 0.0991995677082839),
             (0.07517625349998894, 0.08022360063500408),
         ],
         [
-            (0.9057753718574547, 1.4073197359762366),
-            (0.732508854379279, 1.138112383682182),
+            (1.729849206335442, 1.8811750630411075),
+            (1.3989449258078224, 1.5213235346522174),
             (0.09694405509291068, 0.10323563733341526),
             (0.07839954688695731, 0.08348760717476816),
         ],

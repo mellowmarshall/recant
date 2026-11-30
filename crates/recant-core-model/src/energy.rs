@@ -15,13 +15,17 @@
 //!   energy;
 //! - the clock loss of each: (1 − η)·r·delivered, with r (C_T·V² per
 //!   delivered energy) and η from the #18 bank [SIM on I];
-//! - a MEM access: the set's `memory` class, K·E_CMOS [I] (an upper bound:
-//!   no simulation of an EXCH-RAM access exists), kept apart;
+//! - a MEM access: the set's `memory` class ([`Prices::memory`]), kept
+//!   apart: at 10 MHz one measured 32-bit word EXCH of the #740 bank slice
+//!   [SIM on I] (`recant_energy::exch`, #996; an MXOR priced as an EXCH, an
+//!   upper bound), in joules as measured; at 1 MHz K·E_CMOS [I] (an upper
+//!   bound: no EXCH-RAM bank was simulated at that pick);
 //! - a ROM word read (an MXOR from the read-only region, #392,
-//!   [`crate::mem::Rom`]): the same `memory` class [I] as an IMEM read, an
-//!   upper bound (no simulation of a ROM read exists), kept apart. The
-//!   region's words are not held bits and its leakage is left out (no
-//!   figure exists); its place in the data memory is [I].
+//!   [`crate::mem::Rom`]): the same `memory` class as an IMEM read (no
+//!   simulation of a ROM or an IMEM read exists: an EXCH-RAM word EXCH
+//!   stands for it [I]), kept apart. The region's words are not held bits
+//!   and its leakage is left out (no figure exists); its place in the data
+//!   memory is [I].
 //!
 //! - one logic stage (SE) per cycle, the unit of the front end (#410,
 //!   [`crate::front`]): the #20 prefix slice per stage with its copies'
@@ -45,7 +49,7 @@
 //! ([`Lines::lane1`]).
 //!
 //! **Not in either figure** (no simulation exists): IF (IMEM read; given
-//! apart at the [I] memory class), WB un-fetch beyond the word every stage
+//! apart at the memory class, standing in [I] for an IMEM read), WB un-fetch beyond the word every stage
 //! latch holds (the IMEM re-read is not priced), the word and bit lines
 //! beyond the slice's stage wire, the write port's switches and the gated
 //! clock cells (ideal in the decks), EX's result select and its non-adder
@@ -110,8 +114,11 @@ pub struct Prices {
     pub hold_dlv: f64,
     /// r, C_T·V² per delivered energy.
     pub r: Pair,
-    /// The memory class factor K (on E_CMOS).
-    pub memory_k: Pair,
+    /// One step of the set's memory class, joules: the measured word EXCH
+    /// where the pick has an EXCH-RAM bank slice, else K·E_CMOS.
+    pub memory: Pair,
+    /// The memory class's tag.
+    pub memory_tag: Tag,
     /// E_CMOS: Baseline A's energy per instruction, lowest and highest.
     pub cmos: Pair,
     /// #301's domain stop and restart (the switches [I]).
@@ -137,6 +144,8 @@ pub struct Tables {
     /// The #419 front-end decks ([`crate::front_measured`]); read only by
     /// [`crate::front_measured::FrontPrices::at`], never by [`Prices::at`].
     pub front: Table,
+    /// The #740 EXCH-RAM bank slices.
+    pub exch: Table,
 }
 
 /// The #18 bank's η per locked run: crates/recant-energy/model/bank_eta.tsv,
@@ -154,6 +163,7 @@ impl Tables {
             bank: Table::parse(BANK_ETA_TSV, "kind")?,
             restart: Table::parse(recant_energy::RESTART_TSV, "clock_hz")?,
             front: Table::parse(recant_energy::FRONT_TSV, "unit")?,
+            exch: Table::parse(recant_energy::EXCH_HIER_TSV, "point")?,
         })
     }
 
@@ -163,6 +173,7 @@ impl Tables {
             baseline: &self.baseline,
             bank: &self.bank,
             assumed: recant_energy::ASSUMED,
+            exch: &self.exch,
         }
     }
 }
@@ -222,7 +233,11 @@ impl Prices {
             hold: p.hold_bit,
             hold_dlv: rf.num("clocks_delivered_j")?,
             r: p.r,
-            memory_k: (mem.k.lo, mem.k.hi),
+            memory: match &p.memory {
+                Some(w) => w.price,
+                None => (mem.k.lo * p.cmos.0, mem.k.hi * p.cmos.1),
+            },
+            memory_tag: mem.k.tag,
             cmos: p.cmos,
             restart: Restart::at(
                 &t.restart,
@@ -281,10 +296,10 @@ impl Prices {
         )
     }
 
-    /// One access at the set's `memory` class, K·E_CMOS [I] (an upper
-    /// bound): a MEM access, an IMEM read or a ROM word read.
+    /// One access at the set's `memory` class ([`Prices::memory`]): a MEM
+    /// access, an IMEM read or a ROM word read.
     pub fn memory_class(&self) -> Pair {
-        (self.memory_k.0 * self.cmos.0, self.memory_k.1 * self.cmos.1)
+        self.memory
     }
 
     /// One held bit for one cycle at `eta`, clock loss included.
@@ -325,12 +340,13 @@ pub struct Ledger {
     pub hold_core: Pair,
     /// The data banks' live words, held every cycle.
     pub hold_mem: Pair,
-    /// The MEM accesses at the [I] memory class (upper bound), apart.
+    /// The MEM accesses at the set's memory class, apart.
     pub memory: Pair,
-    /// The ROM word reads (the read-only region, its place [I]) at the [I]
-    /// memory class (upper bound), apart: not in the core.
+    /// The ROM word reads (the read-only region, its place [I]) at the
+    /// memory class (standing in [I] for a ROM read), apart: not in the core.
     pub rom_reads: Pair,
-    /// The IMEM reads (IF) at the [I] memory class, apart: not in the core.
+    /// The IMEM reads (IF) at the memory class (standing in [I] for an
+    /// IMEM read), apart: not in the core.
     pub imem_reads: Pair,
     /// The IMEM words if they were held bits (IMEM is taken as an
     /// unclocked ROM), apart.

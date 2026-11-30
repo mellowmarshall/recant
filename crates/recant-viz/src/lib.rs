@@ -31,7 +31,19 @@
 //!
 //! [`report`] gathers the inputs; [`markup`], [`scale`], [`chart`] and
 //! [`palette`] are the drawing layers under the views.
+//!
+//! Architecture DAG mode (`recant-viz --arch`): [`arch_scan`],
+//! [`arch_layout`], [`arch_view`] and [`arch_page`] scan the Cargo
+//! workspace directly and render the workspace crate DAG plus per-crate
+//! internal module sub-DAGs.
 
+mod arch_assets;
+pub mod arch_layout;
+pub mod arch_lex;
+pub mod arch_page;
+pub mod arch_rust;
+pub mod arch_scan;
+pub mod arch_view;
 pub mod ballast_view;
 pub mod charge_run;
 pub mod charge_view;

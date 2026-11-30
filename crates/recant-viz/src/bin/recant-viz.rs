@@ -1,24 +1,46 @@
 //! `recant-viz [-o OUT.html] [--cycles N] [--samples N] [--columns N]`
+//! `recant-viz --arch [--root DIR] [--crate NAME] [--unclustered] [-o OUT.html]`
 //!
-//! Runs the report kernels on the engine model, prices them, runs the
-//! charge-map programs on the emulator, reads the SPICE records, and writes
-//! the self-contained HTML page of `recant_viz::page::html` to OUT.html,
-//! or to stdout without `-o`. `--cycles` is the most cycles of a tank
-//! trace drawn (default 64), `--samples` the clock-wave samples per cycle
-//! (default 64), `--columns` the charge map's columns per run direction
-//! (default 64).
+//! Default mode runs the report kernels on the engine model, prices them,
+//! runs the charge-map programs on the emulator, reads the SPICE records,
+//! and writes the self-contained HTML page of `recant_viz::page::html` to
+//! OUT.html, or to stdout without `-o`.
+//!
+//! `--arch` mode scans a Cargo workspace's crates and internal Rust module
+//! trees directly and writes the self-contained code architecture DAG page
+//! (`recant_viz::arch_page::html`, or `crate_html` with `--crate NAME`).
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+use recant_viz::arch_page;
+use recant_viz::arch_scan::{find_workspace_root, scan_workspace};
 use recant_viz::report::{Options, Report};
 
-const USAGE: &str = "usage: recant-viz [-o OUT.html] [--cycles N] [--samples N] [--columns N]";
+const USAGE: &str = concat!(
+    "usage: recant-viz [-o OUT.html] [--cycles N] [--samples N] [--columns N]\n",
+    "       recant-viz --arch [--root DIR] [--crate NAME] [--unclustered] [-o OUT.html]",
+);
 
-/// The parsed command line: options and the output path.
-fn parse(args: &[String]) -> Result<(Options, Option<String>), String> {
+enum Mode {
+    Report(Options),
+    Arch {
+        root: Option<PathBuf>,
+        krate: Option<String>,
+        unclustered: bool,
+    },
+}
+
+/// The parsed command line: execution mode and output path.
+fn parse(args: &[String]) -> Result<(Mode, Option<String>), String> {
     let mut o = Options::default();
     let mut out = None;
+    let mut arch = false;
+    let mut root = None;
+    let mut krate = None;
+    let mut unclustered = false;
+    let mut report_flags = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().ok_or(format!("{a} needs a value"));
@@ -28,13 +50,43 @@ fn parse(args: &[String]) -> Result<(Options, Option<String>), String> {
         };
         match a.as_str() {
             "-o" => out = Some(value()?.clone()),
-            "--cycles" => o.window = count(value()?)?,
-            "--samples" => o.samples = count(value()?)?,
-            "--columns" => o.columns = count(value()?)?,
+            "--cycles" => {
+                o.window = count(value()?)?;
+                report_flags = true;
+            }
+            "--samples" => {
+                o.samples = count(value()?)?;
+                report_flags = true;
+            }
+            "--columns" => {
+                o.columns = count(value()?)?;
+                report_flags = true;
+            }
+            "--arch" => arch = true,
+            "--root" => root = Some(PathBuf::from(value()?)),
+            "--crate" => krate = Some(value()?.clone()),
+            "--unclustered" => unclustered = true,
             _ => return Err(format!("unknown argument {a}")),
         }
     }
-    Ok((o, out))
+    if arch {
+        if report_flags {
+            return Err("--cycles/--samples/--columns cannot be combined with --arch".to_string());
+        }
+        Ok((
+            Mode::Arch {
+                root,
+                krate,
+                unclustered,
+            },
+            out,
+        ))
+    } else {
+        if root.is_some() || krate.is_some() || unclustered {
+            return Err("--root/--crate/--unclustered require --arch".to_string());
+        }
+        Ok((Mode::Report(o), out))
+    }
 }
 
 fn main() -> ExitCode {
@@ -43,14 +95,36 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let (options, out) = match parse(&args) {
+    let (mode, out) = match parse(&args) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("recant-viz: {e}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
-    let html = match Report::gather(options).and_then(|r| recant_viz::page::html(&r)) {
+    let html_res = match mode {
+        Mode::Report(options) => Report::gather(options).and_then(|r| recant_viz::page::html(&r)),
+        Mode::Arch {
+            root,
+            krate,
+            unclustered,
+        } => {
+            let ws_root = match root {
+                Some(dir) => Ok(dir),
+                None => std::env::current_dir()
+                    .map_err(|e| format!("current dir: {e}"))
+                    .and_then(|d| find_workspace_root(&d)),
+            };
+            ws_root.and_then(|r| {
+                let arch = scan_workspace(&r, unclustered)?;
+                match krate {
+                    Some(name) => arch_page::crate_html(&arch, &name),
+                    None => arch_page::html(&arch),
+                }
+            })
+        }
+    };
+    let html = match html_res {
         Ok(h) => h,
         Err(e) => {
             eprintln!("recant-viz: {e}");

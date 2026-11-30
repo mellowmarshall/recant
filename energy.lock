@@ -164,6 +164,10 @@ spec/lang/examples/scoped/chacha_qr_proc.rc qr__a0_b0_c0_d0 12 0 8 0 0 1
 spec/lang/examples/scoped/chacha_qr_proc.rc qr__a1_b1_c1_d1 12 0 8 0 0 1
 spec/lang/examples/scoped/crc32_byte.rc crc32_byte__ctx_byte 27 0 1 0 0 37
 spec/lang/examples/scoped/crc32_byte.rc main 123 0 13 0 8 213
+spec/lang/examples/scoped/ekf_1d_q16.rc ekf_step__est_u_z_nxt 9 0 18 0 0 17
+spec/lang/examples/scoped/ekf_1d_q16.rc kf_estimate__est__x_u_z_nxt__x 4 0 10 0 0 5
+spec/lang/examples/scoped/ekf_1d_q16.rc kf_variance__est__p_nxt__p 5 0 8 0 0 9
+spec/lang/examples/scoped/ekf_1d_q16.rc main 169 0 336 0 120 821
 spec/lang/examples/scoped/fft8_q15.rc bfly__p0r_p0i_p2r_p2i_wr_wi_q0r_q0i_q2r_q2i 36 0 60 0 0 57
 spec/lang/examples/scoped/fft8_q15.rc bfly__p1r_p1i_p3r_p3i_wr_wi_q1r_q1i_q3r_q3i 36 0 60 0 0 57
 spec/lang/examples/scoped/fft8_q15.rc bfly__p4r_p4i_p6r_p6i_wr_wi_q4r_q4i_q6r_q6i 36 0 60 0 0 57

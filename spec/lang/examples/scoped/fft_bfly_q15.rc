@@ -17,6 +17,12 @@
 // h to [2^15, 2^16 + 2^15 - 1] with two unsigned compares and adds
 // h - 2^16 into the output, so the sign-extended result lands in place.
 //
+// Contract of main (proved by Z3 in the program, `recant check --prove`):
+// from zero outputs, with the inputs in the supported domain, every output
+// is a Q15 word (the saturation is total); when b or w is zero, both
+// outputs are a / 2 rounded half up, (a + 1) >>$ 1, per part; and the
+// inputs are kept.
+//
 // Store order: ar, ai, br, bi, wr, wi, xr, xi, yr, yi;
 //   slots: h, s, r, ur, ui.
 //
@@ -39,6 +45,8 @@ const BK = 0x80008000
 const K16 = 0x10000
 const LO = 0x8000
 const HI = 0x17FFF
+const W_MAX = 0x7FFF
+const W_SPAN = 0xFFFF
 
 ar ai br bi wr wi xr xi yr yi
 
@@ -62,6 +70,28 @@ procedure bottom(a, u, y)
   delocal r = (K16 - u) >> 15
 
 procedure main
+  requires ar + LO < K16
+  requires ai + LO < K16
+  requires br + LO < K16
+  requires bi + LO < K16
+  requires wr + W_MAX < W_SPAN
+  requires wi + W_MAX < W_SPAN
+  requires xr == 0
+  requires xi == 0
+  requires yr == 0
+  requires yi == 0
+  ensures xr + LO < K16
+  ensures xi + LO < K16
+  ensures yr + LO < K16
+  ensures yi + LO < K16
+  ensures !(((br | bi) == 0) | ((wr | wi) == 0))
+    | ((xr == (ar + 1) >>$ 1) & (yr == xr) & (xi == (ai + 1) >>$ 1) & (yi == xi))
+  ensures ar == old(ar)
+  ensures ai == old(ai)
+  ensures br == old(br)
+  ensures bi == old(bi)
+  ensures wr == old(wr)
+  ensures wi == old(wi)
   local ur = BK do
     ur += br * wr - bi * wi;
     local ui = BK do

@@ -1,0 +1,123 @@
+// A scalar Q16.16 Kalman filter (#44 Stdlib v0, #46 App 2), zero heap and
+// out of place: `ekf_step` reads the state `s = { x, p }` (estimate and
+// variance), the control input u and the measurement z, and adds the next
+// state into `n`, which starts at zero. With the steady-state gain K of the
+// process noise Q = 1/64 and the measurement noise R = 1/4 (the Riccati
+// fixed point: K = 0.220696 = 14464 / 2^16), one step is
+//   predict  x' = x + u,              p' = p + Q
+//   update   n.x = x' + mulq(K, z - x')
+//            n.p = mulq(1 - K, mulq(1 - K, p')) + KKR
+// with mulq(c, v) = floor(c * v / 2^16) and KKR = mulq(K, mulq(K, R)) = 798:
+// the Joseph form (1 - K)^2 p' + K^2 R, which is the variance of the
+// filter's error for any gain. Its fixed point P_FIX = 3612 is the Q16.16
+// steady-state variance. x and the innovation are signed (i32) words, the
+// variance an unsigned one. A gain c in [0, 2^16] makes mulq exact in 32
+// bits without a 64-bit product: c * (v >>$ 16) + ((c * (v & 0xFFFF)) >> 16),
+// with `>>` for the unsigned variance.
+//
+// main runs STEPS = 12 steps over a stream: xs[0] and ps[0] hold the
+// state before the stream, us and zs the inputs, and xs[1..13] and ps[1..13]
+// (zero on entry) receive each step's state, so every step reads only
+// words it keeps and the backward run returns them to zero.
+//
+// Contracts (proved by Z3 on each template, `recant check --prove`):
+// `kf_estimate`, from a zero nx, with x, u and z in (-8192.0, 8192.0): a
+// zero innovation keeps the prediction, and the estimate lies between the
+// prediction and the measurement (the gain is in [0, 1]); `kf_variance`,
+// from a zero np, with p below 16384.0: the variance moves toward P_FIX and
+// never past it, from above and from below, and stays below 16384.0, so the
+// next step is in the contract's domain. Both keep their inputs.
+//
+// Store order: est__x, est__p, nxt__x, nxt__p; slots: nu (kf_estimate),
+//   pp, h (kf_variance), i, u, z (main).
+// Memory: xs[0..13] at m[0..13], ps[0..13] at m[13..26], us[0..12] at
+//   m[26..38], zs[0..12] at m[38..50].
+//
+// The run lines, in order: zero innovation at the steady state (z is the
+// prediction at each step, so x moves by u and p stays at P_FIX); a
+// positive innovation toward z = 2.0 from x = 0, p = 1.0; a negative
+// innovation toward z = -1.5 from x = 3.0 with u = 0.125; the variance
+// from p = 0 up toward P_FIX (3604 after 12 steps), with z = -1.0 +- 1/16;
+// and the signed boundary x = u = -8192.0, z = 8192.0 - 2^-16,
+// p = 16384.0 - 2^-16.
+//
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3612, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 98304, 131072, 163840, 196608, 229376, 262144, 294912, 327680, 360448, 393216, 425984, 458752] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [65536, 98304, 131072, 163840, 196608, 229376, 262144, 294912, 327680, 360448, 393216, 425984, 458752, 3612, 3612, 3612, 3612, 3612, 3612, 3612, 3612, 3612, 3612, 3612, 3612, 3612, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768, 98304, 131072, 163840, 196608, 229376, 262144, 294912, 327680, 360448, 393216, 425984, 458752] with budget 11
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 28928, 51471, 69039, 82729, 93398, 101712, 108191, 113240, 117175, 120242, 122632, 124494, 65536, 41220, 26452, 17483, 12037, 8729, 6720, 5500, 4759, 4309, 4035, 3869, 3769, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072, 131072] with budget 11
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [196608, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16384, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [196608, 137904, 92156, 56504, 28721, 7070, 4294957493, 4294944344, 4294934097, 4294926112, 4294919889, 4294915039, 4294911260, 16384, 11369, 8323, 6474, 5351, 4669, 4254, 4003, 3850, 3757, 3700, 3666, 3645, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992, 4294868992] with budget 11
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [4294901760, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4294897664, 4294901760, 4294905856, 4294897664, 4294901760, 4294905856, 4294897664, 4294901760, 4294905856, 4294897664, 4294901760, 4294905856] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [4294901760, 4294900856, 4294901055, 4294902114, 4294901131, 4294901269, 4294902281, 4294901262, 4294901371, 4294902360, 4294901323, 4294901419, 4294902398, 0, 1419, 2281, 2804, 3122, 3315, 3432, 3503, 3546, 3573, 3589, 3598, 3604, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4294897664, 4294901760, 4294905856, 4294897664, 4294901760, 4294905856, 4294897664, 4294901760, 4294905856, 4294897664, 4294901760, 4294905856] with budget 11
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [3758096384, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1073741823, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3758096384, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [3758096384, 3576692735, 3853707263, 4069583819, 4237815744, 73951061, 176118918, 255738010, 317784919, 366137882, 403819195, 433184124, 456068121, 1073741823, 652088715, 396017256, 240504132, 146060449, 88704458, 53871957, 32718053, 19871211, 12069277, 7331134, 4453643, 2706133, 3758096384, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911, 536870911] with budget 11
+
+const STEPS = 12
+const LEN = 13
+const LAST = 11
+const K = 14464
+const OMK = 51072
+const Q = 1024
+const KKR = 798
+const P_FIX = 3612
+const P_MAX = 0x40000000
+const HALF_SPAN = 0x20000000
+const SPAN = 0x40000000
+const LO16 = 0xFFFF
+const FRAC = 16
+
+struct Kf { x, p }
+
+struct Kf est
+struct Kf nxt
+array xs[LEN]
+array ps[LEN]
+array us[STEPS]
+array zs[STEPS]
+
+procedure kf_estimate(x, u, z, nx)
+  requires nx == 0
+  requires x + HALF_SPAN < SPAN
+  requires u + HALF_SPAN < SPAN
+  requires z + HALF_SPAN < SPAN
+  ensures !(z == x + u) | (nx == x + u)
+  ensures (z - x - u <$ 0) | (!(nx - x - u <$ 0) & !(z - nx <$ 0))
+  ensures !(z - x - u <$ 0) | (!(0 <$ nx - x - u) & !(0 <$ z - nx))
+  ensures x == old(x)
+  ensures u == old(u)
+  ensures z == old(z)
+  nx += x + u;
+  local nu = z - x - u do
+    nx += K * (nu >>$ FRAC) + (K * (nu & LO16) >> FRAC)
+  delocal nu = z - x - u
+
+procedure kf_variance(p, np)
+  requires np == 0
+  requires p < P_MAX
+  ensures (p < P_FIX) | (!(np < P_FIX) & !(p < np))
+  ensures (P_FIX < p) | (!(np < p) & !(P_FIX < np))
+  ensures np < P_MAX
+  ensures p == old(p)
+  local pp = p + Q do
+    local h = OMK * (pp >> FRAC) + (OMK * (pp & LO16) >> FRAC) do
+      np += OMK * (h >> FRAC) + (OMK * (h & LO16) >> FRAC) + KKR
+    delocal h = OMK * (pp >> FRAC) + (OMK * (pp & LO16) >> FRAC)
+  delocal pp = p + Q
+
+procedure ekf_step(struct Kf s, u, z, struct Kf n)
+  call kf_estimate(s.x, u, z, n.x);
+  call kf_variance(s.p, n.p)
+
+procedure main
+  for i = 0 to LAST do
+    est.x ^= xs[i];
+    est.p ^= ps[i];
+    local u = 0 do
+      u ^= us[i];
+      local z = 0 do
+        z ^= zs[i];
+        call ekf_step(est, u, z, nxt);
+        nxt.x <=> xs[i + 1];
+        nxt.p <=> ps[i + 1];
+        z ^= zs[i]
+      delocal z = 0;
+      u ^= us[i]
+    delocal u = 0;
+    est.x ^= xs[i];
+    est.p ^= ps[i]
+  rof

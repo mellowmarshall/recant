@@ -19,7 +19,7 @@ One event is one 12-step stream of `spec/lang/examples/scoped/ekf_1d_q16.rc` on 
 
 ## App 4: system_battery_analyzer (#54)
 
-A CR2032 sensor node that wakes once per event, samples its ADC, runs one event of an app's compute and logs a frame to Tier-2 NVM, with or without an ambient harvester. Compute per event: the live runs of App 1: grid_phasor_monitor (#45); App 2 on the engine: `ekf_1d_q16.rc` (#46, #976); App 3: infra_vibration_anomaly, `qcnn` (#48); App 3 on `digits_cnn1d_qdq.onnx` (#48, #951); App 3 on `digits_cnn2d_qdq.onnx` (#48, #951); App 3 on `digits_resnet1d_qdq.onnx` (#48, #986), Recant against Baseline A; Recant's figure is the envelope of every ledger row of the set plus each mode's burst tank (an UPPER BOUND of one wake's tank cost), Baseline A's its cheapest measured rows. Every energy carries its set's label below: CALIBRATED at `stage2-10MHz` (#23's gate closed at 10 MHz), UNCALIBRATED at `stage2-1MHz` (gate open at 1 MHz); every [I] input stays [I]. Not priced: radio / RF transmission of the log frames not priced [I]; DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; App 2 on the engine array runs the scalar steady-state Q16.16 Kalman filter `ekf_1d_q16.rc` (fixed gain, no Jacobian, no matrix inverse) while Baseline A's `ekf_q16` runs the 4-state range-bearing `EkfQ16`, another filter [I]: that ratio compares two filters, not one filter on two machines [I]; the 6-DOF navigation EKF not priced on either side [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads and input streaming, controller-side im2col and pooling, `EkfQ16` on Recant).
+A CR2032 sensor node that wakes once per event, samples its ADC, runs one event of an app's compute and logs a frame to Tier-2 NVM, with or without an ambient harvester. Compute per event: the live runs of App 1: grid_phasor_monitor (#45); App 2 on the engine: `ekf_1d_q16.rc` (#46, #976); App 3: infra_vibration_anomaly, `qcnn` (#48); App 3 on `digits_cnn1d_qdq.onnx` (#48, #951); App 3 on `digits_cnn2d_qdq.onnx` (#48, #951); App 3 on `digits_resnet1d_qdq.onnx` (#48, #986), Recant against Baseline A; Recant's figure is the envelope of every ledger row of the set plus each mode's burst tank (an UPPER BOUND of one wake's tank cost), Baseline A's its cheapest measured rows. Every energy carries its set's label below: CALIBRATED at `stage2-10MHz` (#23's gate closed at 10 MHz), UNCALIBRATED at `stage2-1MHz` (gate open at 1 MHz); every [I] input stays [I]. Not priced: radio / RF transmission of the log frames not priced [I] outside the Radio TX section (its payload bits only, a LOWER BOUND [I]); DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; App 2 on the engine array runs the scalar steady-state Q16.16 Kalman filter `ekf_1d_q16.rc` (fixed gain, no Jacobian, no matrix inverse) while Baseline A's `ekf_q16` runs the 4-state range-bearing `EkfQ16`, another filter [I]: that ratio compares two filters, not one filter on two machines [I]; the 6-DOF navigation EKF not priced on either side [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads and input streaming, controller-side im2col and pooling, `EkfQ16` on Recant).
 
 ### The system [I]
 
@@ -431,3 +431,177 @@ The same on both sides: the frame and the rate set the wear.
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | 18 | MRAM / FRAM | 1 | 5 | 1.578e8 | 8.307e7 | PASS | PASS |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | 18 | MRAM / FRAM | 10 | 5 | 1.578e9 | 8.307e6 | PASS | PASS |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | 18 | MRAM / FRAM | 100 | 5 | 1.578e10 | 830684.209 | PASS | PASS |
+
+### Radio TX [I]
+
+Each event sends one frame: nRF52-class BLE at 1 Mbps and 0 dBm, DC/DC on, 14..32 nJ per payload bit [I], the same for Recant and Baseline A. Only the payload's bits are priced (BLE preamble, access address, header, MIC and CRC, connection events, receive windows and the radio's start not priced [I]), so each radio figure is a LOWER BOUND. TX: the logged frame (App 3's is its verdict) or the raw frame, the 8-byte header and every ADC sample of the event at 2 bytes (Q15) [I]. With the radio the system ratio is (Recant + overhead + radio) / (Baseline A + overhead + radio) at the rate; each band spans the compute's ends and the radio's ends.
+
+#### Frame size against the advantage
+
+Each app at its first set: the system ratio without and with the radio at the top rates. A frame whose radio energy is far above Baseline A's compute takes the ratio to 1 (no system advantage); a short verdict keeps it.
+
+| App | Set | TX | Bytes on air | Compute ratio | no radio at 10 Hz | no radio at 100 Hz | with radio at 10 Hz | with radio at 100 Hz |
+|---|---|---|---|---|---|---|---|---|
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 0.0280..0.8622 | 0.3645..0.9099 | 0.3439..0.9070 | 0.9467..0.9965 | 0.9466..0.9965 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 0.0280..0.8622 | 0.3645..0.9099 | 0.3439..0.9070 | 0.9503..0.9968 | 0.9502..0.9968 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 104 | 0.0002..0.0119 | 0.0105..0.0220 | 0.0091..0.0206 | 0.2986..0.4956 | 0.2979..0.4952 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 32 | 0.0002..0.0119 | 0.0105..0.0220 | 0.0091..0.0206 | 0.1215..0.2412 | 0.1204..0.2404 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 12 | 0.0128..0.2026 | 0.0529..0.2350 | 0.0494..0.2322 | 0.1562..0.4021 | 0.1534..0.4004 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | raw frame | 136 | 0.0128..0.2026 | 0.0529..0.2350 | 0.0494..0.2322 | 0.6031..0.8165 | 0.6025..0.8163 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 18 | 0.0026..0.0546 | 0.0431..0.0931 | 0.0396..0.0897 | 0.1915..0.3610 | 0.1889..0.3594 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 136 | 0.0026..0.0546 | 0.0431..0.0931 | 0.0396..0.0897 | 0.5990..0.7824 | 0.5984..0.7822 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 18 | 0.0036..0.0722 | 0.0441..0.1100 | 0.0406..0.1067 | 0.1923..0.3730 | 0.1898..0.3713 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 136 | 0.0036..0.0722 | 0.0441..0.1100 | 0.0406..0.1067 | 0.5994..0.7865 | 0.5988..0.7863 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | logged frame | 18 | 0.0048..0.0917 | 0.0453..0.1286 | 0.0417..0.1254 | 0.1933..0.3861 | 0.1907..0.3845 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | raw frame | 136 | 0.0048..0.0917 | 0.0453..0.1286 | 0.0417..0.1254 | 0.5999..0.7910 | 0.5993..0.7908 |
+
+#### Per event
+
+Compute + sensor = compute plus the wake, ADC and IO overhead. Neutral = the piezo vibration harvest's (50 µW) energy-neutral rate with the radio in the event.
+
+| App | Set | TX | Bytes on air | Radio (nJ) [I] | Recant compute + sensor (nJ) | Baseline A compute + sensor (nJ) | Radio / Recant compute + sensor | Recant neutral with radio (Hz) | Baseline A neutral with radio (Hz) |
+|---|---|---|---|---|---|---|---|---|---|
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 14112.0..32256.0 | 425.643..1129.824 | 1246.181 | 12.490..75.782 | 1.484..3.408 | 1.479..3.226 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 425.643..1129.824 | 1246.181 | 13.482..81.796 | 1.378..3.165 | 1.374..3.007 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 126 | 14112.0..32256.0 | 424.691..810.687 | 1246.181 | 17.407..75.952 | 1.498..3.409 | 1.479..3.226 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 424.691..810.687 | 1246.181 | 18.789..81.980 | 1.391..3.165 | 1.374..3.007 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 104 | 11648.0..26624.0 | 252.505..578.970 | 28310.059 | 20.118..105.440 | 1.821..4.164 | 0.902..1.240 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 32 | 3584.0..8192.0 | 252.505..578.970 | 28310.059 | 6.190..32.443 | 5.649..12.915 | 1.357..1.554 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 104 | 11648.0..26624.0 | 252.071..434.137 | 28310.059 | 26.830..105.621 | 1.831..4.164 | 0.902..1.240 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 32 | 3584.0..8192.0 | 252.071..434.137 | 28310.059 | 8.255..32.499 | 5.744..12.917 | 1.357..1.554 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 12 | 1344.0..3072.0 | 536.739..2537.141 | 10942.820 | 0.530..5.723 | 8.834..26.346 | 3.536..4.033 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 536.739..2537.141 | 10942.820 | 6.004..64.866 | 1.327..3.142 | 1.083..1.893 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | logged frame | 12 | 1344.0..3072.0 | 533.101..1596.759 | 10942.820 | 0.842..5.763 | 10.613..26.397 | 3.536..4.033 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 533.101..1596.759 | 10942.820 | 9.539..65.308 | 1.361..3.143 | 1.083..1.893 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 18 | 2016.0..4608.0 | 428.886..977.852 | 10942.820 | 2.062..10.744 | 8.871..20.267 | 3.186..3.824 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 428.886..977.852 | 10942.820 | 15.577..81.178 | 1.384..3.164 | 1.083..1.893 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 18 | 2016.0..4608.0 | 427.632..725.801 | 10942.820 | 2.778..10.776 | 9.290..20.277 | 3.186..3.824 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 427.632..725.801 | 10942.820 | 20.986..81.416 | 1.394..3.164 | 1.083..1.893 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 18 | 2016.0..4608.0 | 439.885..1163.558 | 10942.820 | 1.733..10.475 | 8.585..20.176 | 3.186..3.824 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 439.885..1163.558 | 10942.820 | 13.091..79.148 | 1.377..3.162 | 1.083..1.893 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 18 | 2016.0..4608.0 | 438.271..829.529 | 10942.820 | 2.430..10.514 | 9.113..20.189 | 3.186..3.824 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 438.271..829.529 | 10942.820 | 18.362..79.439 | 1.390..3.162 | 1.083..1.893 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | logged frame | 18 | 2016.0..4608.0 | 452.219..1368.475 | 10942.820 | 1.473..10.190 | 8.291..20.075 | 3.186..3.824 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 452.219..1368.475 | 10942.820 | 11.131..76.989 | 1.369..3.159 | 1.083..1.893 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 18 | 2016.0..4608.0 | 450.093..943.988 | 10942.820 | 2.136..10.238 | 8.925..20.093 | 3.186..3.824 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 450.093..943.988 | 10942.820 | 16.136..77.353 | 1.386..3.160 | 1.083..1.893 |
+
+#### Radio-inclusive system by rate
+
+Battery only (no harvester): the CR2032 lifetime with the radio in each side's event.
+
+| App | Set | TX | Rate (Hz) | System ratio, no radio | System ratio, with radio | Recant with radio (years) | Recant | Baseline A with radio (years) | Baseline A |
+|---|---|---|---|---|---|---|---|---|---|
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 0.1 | 0.8572..0.9798 | 0.9587..0.9969 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 1 | 0.5162..0.9314 | 0.9481..0.9966 | 2.225..4.887 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 10 | 0.3645..0.9099 | 0.9467..0.9965 | 0.230..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 100 | 0.3439..0.9070 | 0.9466..0.9965 | 0.023..0.053 | BATTERY-LIMITED | 0.023..0.050 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 0.1 | 0.8572..0.9798 | 0.9609..0.9971 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 1 | 0.5162..0.9314 | 0.9515..0.9968 | 2.072..4.562 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 10 | 0.3645..0.9099 | 0.9503..0.9968 | 0.213..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 100 | 0.3439..0.9070 | 0.9502..0.9968 | 0.021..0.049 | BATTERY-LIMITED | 0.021..0.047 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 0.1 | 0.8570..0.9242 | 0.9586..0.9885 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 1 | 0.5157..0.7433 | 0.9480..0.9872 | 2.246..4.887 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 10 | 0.3638..0.6627 | 0.9467..0.9870 | 0.232..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 100 | 0.3432..0.6518 | 0.9465..0.9870 | — | INFEASIBLE | 0.023..0.050 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 0.1 | 0.8570..0.9242 | 0.9608..0.9893 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 1 | 0.5157..0.7433 | 0.9515..0.9881 | 2.090..4.563 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 10 | 0.3638..0.6627 | 0.9503..0.9879 | 0.215..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 100 | 0.3432..0.6518 | 0.9502..0.9879 | — | INFEASIBLE | 0.021..0.047 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 0.1 | 0.1448..0.1548 | 0.3689..0.5334 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 1 | 0.0244..0.0358 | 0.3056..0.4993 | 2.709..5.869 | BATTERY-LIMITED | 1.371..1.870 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 10 | 0.0105..0.0220 | 0.2986..0.4956 | 0.282..0.640 | BATTERY-LIMITED | 0.140..0.192 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 100 | 0.0091..0.0206 | 0.2979..0.4952 | 0.028..0.065 | BATTERY-LIMITED | — | INFEASIBLE |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 0.1 | 0.1448..0.1548 | 0.2291..0.3237 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 1 | 0.0244..0.0358 | 0.1325..0.2495 | 7.707..10.000 | BATTERY-LIMITED | 2.041..2.325 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 10 | 0.0105..0.0220 | 0.1215..0.2412 | 0.866..1.945 | BATTERY-LIMITED | 0.210..0.241 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 100 | 0.0091..0.0206 | 0.1204..0.2404 | 0.088..0.200 | BATTERY-LIMITED | — | INFEASIBLE |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 0.1 | 0.1448..0.1504 | 0.3689..0.5310 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 1 | 0.0244..0.0307 | 0.3056..0.4967 | 2.723..5.869 | BATTERY-LIMITED | 1.371..1.870 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 10 | 0.0105..0.0169 | 0.2986..0.4930 | 0.283..0.641 | BATTERY-LIMITED | 0.140..0.192 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 100 | 0.0091..0.0155 | 0.2979..0.4926 | 0.028..0.065 | BATTERY-LIMITED | — | INFEASIBLE |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 0.1 | 0.1448..0.1504 | 0.2291..0.3201 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 1 | 0.0244..0.0307 | 0.1325..0.2456 | 7.821..10.000 | BATTERY-LIMITED | 2.041..2.325 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 10 | 0.0105..0.0169 | 0.1215..0.2373 | 0.880..1.945 | BATTERY-LIMITED | 0.210..0.241 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 100 | 0.0091..0.0155 | 0.1204..0.2364 | 0.089..0.200 | BATTERY-LIMITED | — | INFEASIBLE |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 0.1 | 0.3262..0.4557 | 0.3801..0.5460 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 1 | 0.0866..0.2622 | 0.1830..0.4189 | 10.000 | BATTERY-LIMITED | 5.054..5.701 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 10 | 0.0529..0.2350 | 0.1562..0.4021 | 1.344..3.845 | BATTERY-LIMITED | 0.545..0.621 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 100 | 0.0494..0.2322 | 0.1534..0.4004 | 0.137..0.407 | BATTERY-LIMITED | 0.055..0.063 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | raw frame | 0.1 | 0.3262..0.4557 | 0.6608..0.8328 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | raw frame | 1 | 0.0866..0.2622 | 0.6092..0.8181 | 1.996..4.533 | BATTERY-LIMITED | 1.639..2.811 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | raw frame | 10 | 0.0529..0.2350 | 0.6031..0.8165 | 0.205..0.485 | BATTERY-LIMITED | 0.168..0.293 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | raw frame | 100 | 0.0494..0.2322 | 0.6025..0.8163 | 0.021..0.049 | BATTERY-LIMITED | 0.017..0.029 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | logged frame | 0.1 | 0.3259..0.3948 | 0.3799..0.4952 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | logged frame | 1 | 0.0863..0.1797 | 0.1827..0.3539 | 10.000 | BATTERY-LIMITED | 5.054..5.701 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | logged frame | 10 | 0.0526..0.1494 | 0.1559..0.3353 | 1.607..3.852 | BATTERY-LIMITED | 0.545..0.621 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | logged frame | 100 | 0.0491..0.1463 | 0.1531..0.3333 | — | INFEASIBLE | 0.055..0.063 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | raw frame | 0.1 | 0.3259..0.3948 | 0.6606..0.8140 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | raw frame | 1 | 0.0863..0.1797 | 0.6090..0.7977 | 2.046..4.534 | BATTERY-LIMITED | 1.639..2.811 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | raw frame | 10 | 0.0526..0.1494 | 0.6030..0.7960 | 0.211..0.485 | BATTERY-LIMITED | 0.168..0.293 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | raw frame | 100 | 0.0491..0.1463 | 0.6024..0.7958 | — | INFEASIBLE | 0.017..0.029 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 0.1 | 0.3192..0.3547 | 0.3978..0.5030 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 1 | 0.0771..0.1253 | 0.2159..0.3772 | 10.000 | BATTERY-LIMITED | 4.591..5.431 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 10 | 0.0431..0.0931 | 0.1915..0.3610 | 1.349..3.000 | BATTERY-LIMITED | 0.491..0.589 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 100 | 0.0396..0.0897 | 0.1889..0.3594 | 0.138..0.313 | BATTERY-LIMITED | 0.049..0.059 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 0.1 | 0.3192..0.3547 | 0.6572..0.8017 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 1 | 0.0771..0.1253 | 0.6051..0.7843 | 2.080..4.561 | BATTERY-LIMITED | 1.639..2.811 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 10 | 0.0431..0.0931 | 0.5990..0.7824 | 0.214..0.488 | BATTERY-LIMITED | 0.168..0.293 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 100 | 0.0396..0.0897 | 0.5984..0.7822 | 0.022..0.049 | BATTERY-LIMITED | 0.017..0.029 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 0.1 | 0.3191..0.3384 | 0.3977..0.4904 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 1 | 0.0770..0.1032 | 0.2158..0.3615 | 10.000 | BATTERY-LIMITED | 4.591..5.431 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 10 | 0.0430..0.0702 | 0.1914..0.3449 | 1.411..3.001 | BATTERY-LIMITED | 0.491..0.589 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 100 | 0.0395..0.0667 | 0.1889..0.3432 | — | INFEASIBLE | 0.049..0.059 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 0.1 | 0.3191..0.3384 | 0.6572..0.7967 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 1 | 0.0770..0.1032 | 0.6051..0.7789 | 2.095..4.562 | BATTERY-LIMITED | 1.639..2.811 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 10 | 0.0430..0.0702 | 0.5990..0.7769 | 0.216..0.488 | BATTERY-LIMITED | 0.168..0.293 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 100 | 0.0395..0.0667 | 0.5983..0.7767 | — | INFEASIBLE | 0.017..0.029 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 0.1 | 0.3199..0.3667 | 0.3984..0.5123 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 1 | 0.0781..0.1416 | 0.2167..0.3888 | 10.000 | BATTERY-LIMITED | 4.591..5.431 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 10 | 0.0441..0.1100 | 0.1923..0.3730 | 1.307..2.987 | BATTERY-LIMITED | 0.491..0.589 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 100 | 0.0406..0.1067 | 0.1898..0.3713 | 0.133..0.312 | BATTERY-LIMITED | 0.049..0.059 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 0.1 | 0.3199..0.3667 | 0.6576..0.8054 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 1 | 0.0781..0.1416 | 0.6055..0.7884 | 2.070..4.559 | BATTERY-LIMITED | 1.639..2.811 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 10 | 0.0441..0.1100 | 0.5994..0.7865 | 0.213..0.488 | BATTERY-LIMITED | 0.168..0.293 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 100 | 0.0406..0.1067 | 0.5988..0.7863 | 0.021..0.049 | BATTERY-LIMITED | 0.017..0.029 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 0.1 | 0.3198..0.3451 | 0.3983..0.4956 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 1 | 0.0780..0.1123 | 0.2166..0.3680 | 10.000 | BATTERY-LIMITED | 4.591..5.431 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 10 | 0.0440..0.0796 | 0.1922..0.3515 | 1.385..2.989 | BATTERY-LIMITED | 0.491..0.589 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 100 | 0.0404..0.0762 | 0.1897..0.3499 | — | INFEASIBLE | 0.049..0.059 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 0.1 | 0.3198..0.3451 | 0.6576..0.7988 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 1 | 0.0780..0.1123 | 0.6055..0.7811 | 2.089..4.559 | BATTERY-LIMITED | 1.639..2.811 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 10 | 0.0440..0.0796 | 0.5994..0.7792 | 0.215..0.488 | BATTERY-LIMITED | 0.168..0.293 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 100 | 0.0404..0.0762 | 0.5987..0.7790 | — | INFEASIBLE | 0.017..0.029 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | logged frame | 0.1 | 0.3207..0.3800 | 0.3991..0.5225 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | logged frame | 1 | 0.0792..0.1596 | 0.2176..0.4016 | 10.000 | BATTERY-LIMITED | 4.591..5.431 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | logged frame | 10 | 0.0453..0.1286 | 0.1933..0.3861 | 1.263..2.973 | BATTERY-LIMITED | 0.491..0.589 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | logged frame | 100 | 0.0417..0.1254 | 0.1907..0.3845 | 0.129..0.310 | BATTERY-LIMITED | 0.049..0.059 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | raw frame | 0.1 | 0.3207..0.3800 | 0.6580..0.8095 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | raw frame | 1 | 0.0792..0.1596 | 0.6060..0.7928 | 2.059..4.555 | BATTERY-LIMITED | 1.639..2.811 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | raw frame | 10 | 0.0453..0.1286 | 0.5999..0.7910 | 0.212..0.487 | BATTERY-LIMITED | 0.168..0.293 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | raw frame | 100 | 0.0417..0.1254 | 0.5993..0.7908 | 0.021..0.049 | BATTERY-LIMITED | 0.017..0.029 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 0.1 | 0.3205..0.3525 | 0.3990..0.5013 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 1 | 0.0790..0.1224 | 0.2175..0.3751 | 10.000 | BATTERY-LIMITED | 4.591..5.431 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 10 | 0.0451..0.0900 | 0.1931..0.3589 | 1.357..2.975 | BATTERY-LIMITED | 0.491..0.589 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 100 | 0.0415..0.0866 | 0.1906..0.3572 | — | INFEASIBLE | 0.049..0.059 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | raw frame | 0.1 | 0.3205..0.3525 | 0.6579..0.8011 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | raw frame | 1 | 0.0790..0.1224 | 0.6059..0.7836 | 2.082..4.556 | BATTERY-LIMITED | 1.639..2.811 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | raw frame | 10 | 0.0451..0.0900 | 0.5998..0.7817 | 0.215..0.487 | BATTERY-LIMITED | 0.168..0.293 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | raw frame | 100 | 0.0415..0.0866 | 0.5992..0.7815 | — | INFEASIBLE | 0.017..0.029 | BATTERY-LIMITED |
+
+## EXCH-RAM standing hold against App 3's window [SIM on I]
+
+A working set held in the #740 EXCH-RAM bank, priced at each set whose pick has a bank slice (the sets without one keep the [I] memory class and are not shown). Held: every bit pays the bank's standing hold every cycle; stopped: every bit pays #301's stopped cycles and one restart. The bank's select and routing between slices are not priced [I] (as the set's `omitted` line states).
+
+#### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
+
+Hold 477.6..1965.7 aJ per held bit per cycle with its bank share (the set's `omitted` standing hold, from crates/recant-energy/data/lal2_exch_hier.tsv) [SIM on I]; stopped 0.867 aJ per bit per cycle, restart 0.155 aJ and switches 15155.5 aJ per stop (#301, `lal2_restart.tsv`; switches [I]). App 3 window: 23785 cycles (busy and ring-up) = 2.3785 ms at 10 MHz; App 3 compute 134.739..2135.141 nJ.
+
+| Working set (KiB) | Bits | Held per window (nJ) | Held / App 3 compute | Held continuous (mW) | Stopped per window (nJ) | Stopped continuous (µW) |
+|---|---|---|---|---|---|---|
+| 1 | 8192 | 93.1..383.0 | 0.044..2.843 | 0.039..0.161 | 0.293 | 0.071 |
+| 4 | 32768 | 372.2..1532.1 | 0.174..11.371 | 0.156..0.644 | 1.173 | 0.284 |
+| 16 | 131072 | 1488.9..6128.3 | 0.697..45.483 | 0.626..2.577 | 4.691 | 1.137 |
+| 64 | 524288 | 5955.7..24513.1 | 2.789..181.930 | 2.504..10.306 | 18.763 | 4.548 |
+
+Cap: held unstopped, a working set of 0.35..22.94 KiB costs one App 3 window as much as App 3's whole compute, and 0.31..1.28 KiB held continuously draws the whole piezo vibration harvest (50 µW). A larger working set held unstopped costs more than the compute it serves: it must stop its idle sub-columns (#301).

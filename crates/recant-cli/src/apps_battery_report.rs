@@ -1,7 +1,8 @@
 //! Renders spec/engine/BATTERY.md, App 4 (`system_battery_analyzer`, #54)
 //! on the engine apps: App 1, App 2's native stream on the array and App 3
 //! on `qcnn`, the committed ONNX CNNs and the residual CNN, each from the
-//! live runs of [`crate::apps_battery::engine`] at the committed tables.
+//! live runs of [`crate::apps_battery::engine`] at the committed tables,
+//! then the EXCH-RAM standing hold ([`crate::apps_battery_hold`]).
 //! App 2's `PidQ15::step` on Recant-Core is rendered by its Tier 2 test
 //! ([`crate::apps_battery::render_auv`]): its tick needs the RV32IM IR of
 //! `recant-workloads`, a cross build of its own, not a generator's.
@@ -13,6 +14,7 @@ use recant_engine::prices::{Prices, Tables};
 use crate::apps_auv::pair;
 use crate::apps_battery::{Event, STREAM_APP, engine};
 use crate::apps_battery_ekf::{STREAM_FILE, STREAM_PES, STREAM_STEPS};
+use crate::apps_battery_hold;
 use crate::apps_battery_md::markdown as section;
 use crate::apps_battery_power::SYSTEM;
 
@@ -49,7 +51,8 @@ fn per_step(s: &mut String, events: &[Event]) {
 }
 
 /// BATTERY.md of `events` at the price sets `prices`: the header, the
-/// sets' labels, App 2's stream per step, then App 4's section.
+/// sets' labels, App 2's stream per step, App 4's section, then the
+/// standing hold.
 pub fn markdown(prices: &[Prices], events: &[Event]) -> String {
     let mut s = String::from(HEADER);
     let _ = writeln!(
@@ -68,6 +71,8 @@ pub fn markdown(prices: &[Prices], events: &[Event]) -> String {
     per_step(&mut s, events);
     s.push('\n');
     s.push_str(section(&SYSTEM, events).trim_end());
+    s.push('\n');
+    s.push_str(apps_battery_hold::section(prices, events).trim_end());
     s.push('\n');
     s
 }

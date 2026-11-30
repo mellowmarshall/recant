@@ -314,6 +314,19 @@ fn constant_multiplier_groups_prove_and_near_misses_are_refuted() {
         .expect("z3")
         .outcome;
     assert!(matches!(v, Outcome::Refuted(_)), "bad mul_u16: {v:?}");
+    // the high word's product of the low word (`t10 = vl * k`, #1006)
+    let low_u16 = edit(of(&f_u16, "r"), "t10", &|k| {
+        if let Kind::Bin {
+            a: Arg::Local(n), ..
+        } = k
+        {
+            *n = n.replace(".hi", ".lo");
+        }
+    });
+    let v = prove(&z3, &lift_two64::lemma(&low_u16).expect("lemma"))
+        .expect("z3")
+        .outcome;
+    assert!(matches!(v, Outcome::Refuted(_)), "mul_u16 t10 of vl: {v:?}");
 
     // 2. `mul_const_wide` (`khi == 0`, `k = 0xdead_beef`): corrupt `t18` carry.
     let lo_ir = const_mul_cases()

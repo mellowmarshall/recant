@@ -4,7 +4,7 @@
 //! emulator), and with `infer` alone, whose end parks the zeroed buffers
 //! NullZero.
 
-use crate::{CHAIN_ORT, DIGITS_ORT, Row, TIE_ORT, chain, conv_tie, digits, rows, tie};
+use crate::{CHAIN_ORT, DIGITS_ORT, Row, TIE_ORT, chain, conv_tie, digits, pools, rows, tie};
 use recant_backend::exec::Outcome as Pisa;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp::{self, State};
@@ -78,10 +78,10 @@ pub(crate) fn check(m: &Imported, c: &recant_mir::wf::Checked<'_>, r: &Row) -> u
 
 /// `infer` parks every hidden buffer and scratch word NullZero, needing
 /// each live; every other word it keeps live (the convolution probe's
-/// MaxPool buffers too).
+/// MaxPool buffers, and the pool probe's skip buffer, read by two stages).
 #[test]
 fn infer_parks_its_zeroed_buffers_null_zero() {
-    for m in [digits(), tie(), chain(), conv_tie()] {
+    for m in [digits(), tie(), chain(), conv_tie(), pools()] {
         let md = module(&m.source);
         let c = recant_mir::wf::check(&md).expect("well-formed");
         let (sums, _) = summaries(&c);

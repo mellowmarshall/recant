@@ -7,7 +7,7 @@ use crate::ImportError;
 use crate::graph::QParams;
 use crate::proto::{Graph, Node};
 use crate::tensor::{INT8, INT32, Tensor, UINT8};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Weights as `n` rows of `k`: `(w, n, k)`.
 pub(crate) type Rows = (Vec<i32>, usize, usize);
@@ -53,6 +53,9 @@ pub(crate) struct Matcher<'g> {
     pub(crate) users: HashMap<&'g str, Vec<usize>>,
     /// The nodes the chain has taken.
     pub(crate) used: Vec<bool>,
+    /// The edges put aside: a value and a node reading it, which the chain
+    /// takes later from the node's other input (a residual `Add`'s skip).
+    deferred: HashSet<(String, usize)>,
 }
 
 impl<'g> Matcher<'g> {
@@ -73,7 +76,22 @@ impl<'g> Matcher<'g> {
                 .collect(),
             users,
             used: vec![false; g.nodes.len()],
+            deferred: HashSet::new(),
         }
+    }
+
+    /// The nodes reading `value`, but for the edges put aside.
+    pub(crate) fn live(&self, value: &str) -> Vec<usize> {
+        let all = self.users.get(value).map_or(&[][..], Vec::as_slice);
+        all.iter()
+            .copied()
+            .filter(|i| !self.deferred.contains(&(value.to_string(), *i)))
+            .collect()
+    }
+
+    /// Put aside node `node`'s reading of `value`.
+    pub(crate) fn defer(&mut self, value: &str, node: usize) {
+        self.deferred.insert((value.to_string(), node));
     }
 
     /// The initializer `name`.
@@ -84,14 +102,15 @@ impl<'g> Matcher<'g> {
         }
     }
 
-    /// The one node reading `value`, marked taken.
+    /// The one node reading `value` (the edges put aside left out), marked
+    /// taken.
     pub(crate) fn sole(&mut self, value: &str) -> Result<&'g Node, ImportError> {
-        match self.users.get(value).map(Vec::as_slice) {
-            Some(&[i]) if !self.used[i] => {
+        match self.live(value).as_slice() {
+            &[i] if !self.used[i] => {
                 self.used[i] = true;
                 Ok(&self.g.nodes[i])
             }
-            Some(us) if us.len() > 1 => refuse(format!("{value:?} has {} readers", us.len())),
+            us if us.len() > 1 => refuse(format!("{value:?} has {} readers", us.len())),
             _ => refuse(format!("nothing reads {value:?}")),
         }
     }

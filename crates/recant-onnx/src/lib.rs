@@ -16,20 +16,27 @@
 //!
 //! [`import`] runs the stages: [`wire`] reads the protobuf encoding,
 //! [`proto`] and [`tensor`] decode the ONNX messages, [`graph`] matches the
-//! QDQ chain (with [`conv`] for the 1-D and 2-D `Conv`, `QLinearConv` and
-//! `MaxPool` windows of #947, slice 2), [`requant`] builds the step tables
-//! from the ORT golden, and [`emit`] writes the program and checks it
-//! through the toolchain (parse, check, lowering to R-MIR, well-formedness,
-//! park flags). It uses no third-party code.
+//! QDQ graph (with [`conv`] for the 1-D and 2-D `Conv`, `QLinearConv` and
+//! `MaxPool` windows of #947, slice 2; and, for #968, slice 3, [`pool`] for
+//! `AveragePool` and `GlobalAveragePool`, [`residual`] for the skip `Add`,
+//! and the private `view` module for `Flatten`, `Reshape`, `Squeeze` and
+//! `Unsqueeze`), [`requant`] builds the step tables from the ORT golden,
+//! and [`emit`] writes the program and checks it through the toolchain
+//! (parse, check, lowering to R-MIR, well-formedness, park flags). It uses
+//! no third-party code.
 
 pub mod conv;
 pub mod emit;
 mod emit_conv;
+mod emit_pool;
 pub mod graph;
+pub mod pool;
 pub mod proto;
 mod qparams;
 pub mod requant;
+pub mod residual;
 pub mod tensor;
+mod view;
 mod wellformed;
 pub mod wire;
 
@@ -135,6 +142,14 @@ pub enum ImportError {
     },
     /// The graph is not a QDQ chain.
     Graph(String),
+    /// A `Flatten`, `Reshape`, `Squeeze` or `Unsqueeze` whose output is not
+    /// one sample of the same values.
+    View {
+        /// The node.
+        node: String,
+        /// Why.
+        why: &'static str,
+    },
     /// A layer's accumulators or folded biases can pass i32.
     Range {
         /// The layer.
@@ -236,6 +251,7 @@ impl std::fmt::Display for ImportError {
             } => write!(f, "{node}: attribute {attribute}: {why}"),
             ImportError::Tensor { tensor, why } => write!(f, "tensor {tensor:?}: {why}"),
             ImportError::Graph(why) => write!(f, "not a QDQ chain: {why}"),
+            ImportError::View { node, why } => write!(f, "{node}: {why}"),
             ImportError::Range { layer, lo, hi } => {
                 write!(f, "layer {layer}: accumulators {lo}..={hi} pass i32")
             }

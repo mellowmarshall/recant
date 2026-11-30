@@ -9,15 +9,17 @@
 //!   is 1 or symbolic (a model of any batch size computes each sample
 //!   alone, so a symbolic batch is read as one sample; a fixed batch above
 //!   1 is refused), and whose other dims are fixed. A dense layer reads a
-//!   2-D value of its input count; a `Flatten` (axis 1) or a `Reshape` to
-//!   `[1, w]`, `[1, -1]` or `[-1, w]` gives one. A `Conv`, `QLinearConv` or
-//!   `MaxPool` reads a value of rank 3 or 4 (`crate::conv`); the graph
-//!   output is a float `[batch, n]` of the last stage's output count.
+//!   2-D value of its input count; the layout ops (`crate::view`) give
+//!   one. A `Conv`, `QLinearConv`, `MaxPool`, `AveragePool` or
+//!   `GlobalAveragePool` reads a value of rank 3 or 4 (`crate::conv`,
+//!   `crate::pool`); a residual `Add` reads two values of one shape
+//!   (`crate::residual`); the graph output is a float `[batch, n]` of the
+//!   last stage's output count.
 
 use crate::ImportError;
 use crate::proto::{Dim, Graph, Value};
 use crate::qparams::{label, refuse};
-use crate::tensor::{FLOAT, INT64, MAX_ELEMENTS, Tensor};
+use crate::tensor::{FLOAT, MAX_ELEMENTS};
 use std::collections::HashSet;
 
 /// Each op the matcher knows, with its least and greatest input count.
@@ -30,6 +32,10 @@ const OPS: &[(&str, usize, usize)] = &[
     ("Relu", 1, 1),
     ("Flatten", 1, 1),
     ("Reshape", 2, 2),
+    ("Squeeze", 1, 2),
+    ("Unsqueeze", 2, 2),
+    ("AveragePool", 1, 1),
+    ("GlobalAveragePool", 1, 1),
     ("QLinearMatMul", 8, 8),
     ("Conv", 2, 3),
     ("QLinearConv", 8, 9),
@@ -149,33 +155,6 @@ impl Flow {
             return refuse(format!("{node} takes {k} values, given {}", self.width()));
         }
         self.dims = vec![n];
-        Ok(())
-    }
-
-    /// A `Flatten` (axis 1): `[1, width]`.
-    pub(crate) fn flatten(&mut self) {
-        self.dims = vec![self.width()];
-    }
-
-    /// A `Reshape` to the target `t`: `[1, w]`, `[1, -1]` or `[-1, w]`,
-    /// `w` the width.
-    pub(crate) fn reshape(&mut self, t: &Tensor) -> Result<(), ImportError> {
-        let dims = match t.dtype == INT64 {
-            true => t.ints()?,
-            false => Vec::new(),
-        };
-        let w = self.width() as i64;
-        match dims.as_slice() {
-            [1, b] | [-1, b] if *b == w => {}
-            [1, -1] => {}
-            _ => {
-                return Err(ImportError::Shape {
-                    tensor: t.name.clone(),
-                    dims,
-                });
-            }
-        }
-        self.flatten();
         Ok(())
     }
 

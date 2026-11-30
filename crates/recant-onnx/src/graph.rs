@@ -16,24 +16,33 @@
 //! - `MaxPool` stages ([`Stage::MaxPool`]): on the int8 value itself, or
 //!   as `DequantizeLinear -> MaxPool -> QuantizeLinear` with one scale and
 //!   zero point (a requantizing MaxPool is refused);
-//! - `Flatten` and `Reshape` to `[1, w]` pass through, on either side of a
-//!   `DequantizeLinear` (a `DQ -> Reshape -> Q` pair must keep its scale
-//!   and zero point);
+//! - `AveragePool` and `GlobalAveragePool` stages ([`Stage::AvgPool`],
+//!   [`crate::pool`]) as `DequantizeLinear -> op -> QuantizeLinear`;
+//! - residual `Add` stages ([`Stage::Add`], [`crate::residual`]): an
+//!   earlier int8 value, read again through a `DequantizeLinear`, added to
+//!   the chain's value, then a `QuantizeLinear`;
+//! - `Flatten`, `Reshape`, `Squeeze` and `Unsqueeze` pass through (the
+//!   private `view` module), on either side of a `DequantizeLinear` (a
+//!   `DQ -> op -> Q` pair must keep its scale and zero point);
 //! - a tail `DequantizeLinear` whose output is the one graph output.
 //!
 //! Every activation is int8 with one scale and zero point; every weight is
 //! int8 with one scale; every requantization scale is finite and positive.
-//! Every node of the graph must be on the chain. The node, value and shape
+//! Every node of the graph must be on the chain, and every value but a
+//! residual skip has one reader. The node, value and shape
 //! rules are the private `wellformed` module's; the reading of each node's
 //! params is the private `qparams` module's; convolution and pooling
 //! windows are [`crate::conv`]'s.
 
 use crate::ImportError;
 use crate::conv::{Reader, Window, kernel, per_output, same_params, window};
+use crate::pool::{self, AvgPool};
 use crate::proto::{Model, Node};
 use crate::qparams::{Matcher, Rows, attr, bias, int8, label, output, refuse, weights};
 use crate::requant::QMIN;
+use crate::residual::{self, QAdd, Skips};
 use crate::tensor::{INT8, INT32, Tensor};
+use crate::view::{VIEWS, view};
 use crate::wellformed::{Flow, nodes};
 
 /// A per-tensor quantization: real value = `scale * (q - zero)`.
@@ -83,14 +92,20 @@ pub enum Stage {
     Layer(QLayer),
     /// A MaxPool on the int8 value, with one scale and zero point.
     MaxPool(Window),
+    /// An `AveragePool` or `GlobalAveragePool`.
+    AvgPool(AvgPool),
+    /// A residual `Add` of two values.
+    Add(QAdd),
 }
 
 impl Stage {
-    /// The values the stage reads.
+    /// The values the stage reads (from each input of an `Add`).
     pub fn inputs(&self) -> usize {
         match self {
             Stage::Layer(l) => l.k,
             Stage::MaxPool(w) => w.inputs(),
+            Stage::AvgPool(p) => p.window.inputs(),
+            Stage::Add(a) => a.n,
         }
     }
 
@@ -99,6 +114,8 @@ impl Stage {
         match self {
             Stage::Layer(l) => l.n,
             Stage::MaxPool(w) => w.outputs(),
+            Stage::AvgPool(p) => p.window.outputs(),
+            Stage::Add(a) => a.n,
         }
     }
 }
@@ -160,12 +177,17 @@ pub fn lower(m: &Model) -> Result<Net, ImportError> {
     let input = mt.qdq(head)?;
     let mut cur: Quantized<'_> = (output(head)?, input);
     let mut stages: Vec<Stage> = Vec::new();
+    let mut skips = Skips::default();
     let output = loop {
+        skips.scan(&mut mt, cur.0, (stages.len(), cur.1), &flow.dims)?;
         let n = mt.sole(cur.0)?;
         match n.op.as_str() {
-            "Flatten" | "Reshape" => cur.0 = pass(&mt, n, &mut flow)?,
+            op if VIEWS.contains(&op) => {
+                view(&mt, n, &mut flow)?;
+                cur.0 = output(n)?;
+            }
             "MaxPool" => {
-                stages.push(Stage::MaxPool(window(n, Reader::Pool, &mut flow)?));
+                stages.push(Stage::MaxPool(window(n, Reader::MaxPool, &mut flow)?));
                 cur.0 = output(n)?;
             }
             "QLinearMatMul" | "QLinearConv" => {
@@ -209,10 +231,19 @@ pub fn lower(m: &Model) -> Result<Net, ImportError> {
                     ));
                 }
                 let f = output(n)?;
-                if f == out.name.as_str() && !mt.users.contains_key(f) {
+                if f == out.name.as_str() && mt.live(f).is_empty() {
                     break cur.1;
                 }
-                let (l, q) = float_side(&mut mt, f, cur.1, &mut flow)?;
+                let next = mt.sole(f)?;
+                let (l, q) = match next.op == "Add" {
+                    true => {
+                        let at = (f, stages.len(), cur.1);
+                        let (t, q) = residual::add(&mut mt, &skips, next, at, &flow.dims)?;
+                        let y = t.y;
+                        (Some(Stage::Add(t)), (output(q)?, y))
+                    }
+                    false => float_side(&mut mt, next, cur.1, &mut flow)?,
+                };
                 stages.extend(l);
                 cur = q;
             }
@@ -234,24 +265,6 @@ pub fn lower(m: &Model) -> Result<Net, ImportError> {
             output,
         }),
     }
-}
-
-/// A `Flatten` (axis 1) or a `Reshape` to `[1, w]`: its output.
-fn pass<'g>(mt: &Matcher<'g>, n: &'g Node, flow: &mut Flow) -> Result<&'g str, ImportError> {
-    match n.op.as_str() {
-        "Flatten" => {
-            if let Some(a) = n
-                .attrs
-                .iter()
-                .find(|a| a.name == "axis" && a.i.unwrap_or(1) != 1)
-            {
-                return Err(attr(n, &a.name, "only axis 1 keeps one row"));
-            }
-            flow.flatten();
-        }
-        _ => flow.reshape(mt.init(mt.arg(n, 1)?)?)?,
-    }
-    output(n)
 }
 
 /// A convolution's parts: its int8 kernel `t` (params `w`), its int32
@@ -302,37 +315,42 @@ fn layer(n: &Node, p: Parts, a: QParams, y: QParams, relu: bool) -> Result<QLaye
 }
 
 /// The float side after an activation `DequantizeLinear` with params `a`,
-/// from its output `f` to the next `QuantizeLinear`: a layer, a MaxPool,
-/// or a pass-through (`None`); and the quantized value after it.
+/// from the node `n` reading its output to the next `QuantizeLinear`: a
+/// layer, a pool, or a pass-through (`None`); and the quantized value after
+/// it.
 fn float_side<'g>(
     mt: &mut Matcher<'g>,
-    f: &'g str,
+    n: &'g Node,
     a: QParams,
     flow: &mut Flow,
 ) -> Result<(Option<Stage>, Quantized<'g>), ImportError> {
-    let n = mt.sole(f)?;
     let (mut v, p) = match n.op.as_str() {
-        "Flatten" | "Reshape" | "MaxPool" => {
-            let (o, pool) = match n.op == "MaxPool" {
-                true => (output(n)?, Some(window(n, Reader::Pool, flow)?)),
-                false => (pass(mt, n, flow)?, None),
+        op if VIEWS.contains(&op) || op.ends_with("Pool") => {
+            let (max, avg) = match op {
+                "MaxPool" => (Some(window(n, Reader::MaxPool, flow)?), None),
+                "AveragePool" | "GlobalAveragePool" => (None, Some(pool::read(n, flow)?)),
+                _ => {
+                    view(mt, n, flow)?;
+                    (None, None)
+                }
             };
-            let q = mt.sole(o)?;
+            let q = mt.sole(output(n)?)?;
             if q.op != "QuantizeLinear" {
                 return refuse(format!("{} does not end in QuantizeLinear", label(n)));
             }
             let y = mt.qdq(q)?;
-            let Some(w) = pool else {
-                if y != a {
+            let stage = match (max, avg) {
+                (Some(w), _) => same_params(n, a, y).map(|_| Stage::MaxPool(w))?,
+                (_, Some(r)) => Stage::AvgPool(AvgPool::new(r, a, y)?),
+                _ if y != a => {
                     return refuse(format!(
                         "{} is not wrapped by one scale and zero point",
                         label(n)
                     ));
                 }
-                return Ok((None, (output(q)?, a)));
+                _ => return Ok((None, (output(q)?, a))),
             };
-            same_params(n, a, y)?;
-            return Ok((Some(Stage::MaxPool(w)), (output(q)?, a)));
+            return Ok((Some(stage), (output(q)?, y)));
         }
         "Gemm" => {
             for at in &n.attrs {
@@ -391,7 +409,7 @@ fn float_side<'g>(
         }
         _ => {
             return refuse(format!(
-                "{} is not Gemm, MatMul, Conv, MaxPool, Flatten or Reshape",
+                "{} is not Gemm, MatMul, Conv, a pool, a residual Add or a layout op",
                 label(n)
             ));
         }

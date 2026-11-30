@@ -31,7 +31,7 @@ fn argmax(v: &[i32]) -> usize {
 }
 
 /// The stages' shapes: `(kind, outputs, inputs)`.
-fn shape(m: &Imported) -> Vec<(&'static str, usize, usize)> {
+pub(crate) fn shape(m: &Imported) -> Vec<(&'static str, usize, usize)> {
     m.net
         .stages
         .iter()
@@ -40,6 +40,9 @@ fn shape(m: &Imported) -> Vec<(&'static str, usize, usize)> {
                 Stage::Layer(l) if l.conv.is_some() => "conv",
                 Stage::Layer(_) => "dense",
                 Stage::MaxPool(_) => "maxpool",
+                Stage::AvgPool(p) if p.global => "gap",
+                Stage::AvgPool(_) => "avgpool",
+                Stage::Add(_) => "add",
             };
             (kind, s.outputs(), s.inputs())
         })
@@ -194,7 +197,7 @@ fn qlinear_conv_ties_round_half_to_even_where_tflite_rounds_up() {
                     }
                 }
             }
-            a = stage(s, &a);
+            a = stage(s, std::slice::from_ref(&a));
         }
     }
     assert_eq!(
@@ -293,7 +296,7 @@ fn misses(
         for (l, s) in m.net.stages.iter().enumerate() {
             a = match (l == at, s) {
                 (true, Stage::Layer(layer)) => f(layer, &a),
-                _ => stage(s, &a),
+                _ => stage(s, std::slice::from_ref(&a)),
             };
             if l == at {
                 values_off += a.iter().zip(&r.q[l + 1]).filter(|(x, y)| x != y).count();
@@ -380,23 +383,23 @@ fn tier2_every_cnn1d_row_matches_ort_on_rmir() {
 }
 
 /// The model `bytes` with its graph edited by `f`.
-fn graph_edit(bytes: &[u8], f: impl FnOnce(&mut Msg)) -> Vec<u8> {
+pub(crate) fn graph_edit(bytes: &[u8], f: impl FnOnce(&mut Msg)) -> Vec<u8> {
     let mut m = decode(bytes);
     m.edit(7, |_| true, f);
     encode(&m)
 }
 
 /// The model `bytes` with its node `name` edited.
-fn node_edit(bytes: &[u8], name: &str, f: impl FnOnce(&mut Msg)) -> Vec<u8> {
+pub(crate) fn node_edit(bytes: &[u8], name: &str, f: impl FnOnce(&mut Msg)) -> Vec<u8> {
     graph_edit(bytes, |g| g.edit(1, |n| n.is(3, name), f))
 }
 
 /// The model `bytes` with its initializer `name` edited.
-fn init_edit(bytes: &[u8], name: &str, f: impl FnOnce(&mut Msg)) -> Vec<u8> {
+pub(crate) fn init_edit(bytes: &[u8], name: &str, f: impl FnOnce(&mut Msg)) -> Vec<u8> {
     graph_edit(bytes, |g| g.edit(5, |t| t.is(8, name), f))
 }
 
-fn packed(v: &[u64]) -> Raw {
+pub(crate) fn packed(v: &[u64]) -> Raw {
     let mut b = Vec::new();
     for x in v {
         varint(*x, &mut b);
@@ -405,7 +408,7 @@ fn packed(v: &[u64]) -> Raw {
 }
 
 /// Set attribute `name` of a node to the ints `v`.
-fn ints(name: &'static str, v: &'static [u64]) -> impl FnOnce(&mut Msg) {
+pub(crate) fn ints(name: &'static str, v: &'static [u64]) -> impl FnOnce(&mut Msg) {
     move |n| {
         n.edit(
             5,
@@ -419,22 +422,22 @@ fn ints(name: &'static str, v: &'static [u64]) -> impl FnOnce(&mut Msg) {
 }
 
 /// Add a new attribute to a node.
-fn add_attr(fields: Vec<(u32, Raw)>) -> impl FnOnce(&mut Msg) {
+pub(crate) fn add_attr(fields: Vec<(u32, Raw)>) -> impl FnOnce(&mut Msg) {
     move |n| n.0.push((5, Raw::B(encode(&Msg(fields)))))
 }
 
-fn refused(bytes: &[u8]) -> ImportError {
+pub(crate) fn refused(bytes: &[u8]) -> ImportError {
     import(bytes).expect_err("refused")
 }
 
-fn attribute(e: &ImportError) -> &str {
+pub(crate) fn attribute(e: &ImportError) -> &str {
     match e {
         ImportError::Attribute { attribute, .. } => attribute,
         e => panic!("{e}"),
     }
 }
 
-fn graph_why(e: &ImportError) -> &str {
+pub(crate) fn graph_why(e: &ImportError) -> &str {
     match e {
         ImportError::Graph(why) => why,
         e => panic!("{e}"),

@@ -292,6 +292,38 @@ fn argmem_allows_write(toks: &[Tok]) -> bool {
     matches!(inner.first(), Some(Tok::Word(m)) if m == "write" || m == "readwrite")
 }
 
+/// Check the declaration and attribute group of each intrinsic the panic
+/// pass drops with its line (`crate::panic_alloca`: a panic block's
+/// lifetime markers, #991): `body` the function's lines as written, `kept`
+/// its lines after the pass, one for one. `llvm-as` reads a dropped line's
+/// `declare` as it reads a kept one's, so the gate does too.
+pub(crate) fn dropped(
+    ir: &str,
+    first: usize,
+    body: &[&str],
+    kept: &[String],
+    target: Target,
+) -> Result<(), (usize, String)> {
+    let mut gated: Vec<Gated> = Vec::new();
+    for (k, (raw, now)) in body.iter().zip(kept).enumerate() {
+        if now == raw {
+            continue;
+        }
+        let (_, toks) = crate::line::text(raw)
+            .and_then(crate::lex::lex)
+            .map_err(|e| (first + k, e))?;
+        let intrinsics: Vec<Tok> = toks
+            .into_iter()
+            .filter(|t| matches!(t, Tok::Global(n) if n.starts_with("llvm.")))
+            .collect();
+        if !intrinsics.is_empty() {
+            gated.push(("lifetime", intrinsics));
+        }
+    }
+    let lines: Vec<&str> = ir.lines().collect();
+    check(&lines, first, &gated, target, &crate::gate_module::MODULE)
+}
+
 /// Check every declaration and attribute group `gated` depends on (#583).
 pub(crate) fn check(
     lines: &[&str],

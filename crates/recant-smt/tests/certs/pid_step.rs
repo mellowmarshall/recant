@@ -245,3 +245,20 @@ fn pid_step_certificates_prove_with_z3() {
         "corrupted select group must be refuted, got {out:?}"
     );
 }
+
+/// The checker's half of the lifter's `pid_step` test of #991: the lifetime
+/// markers its panic-setup pass drops from `PidQ15::step`'s panic block
+/// leave their `declare` and attribute group checked; it refuses each line
+/// `llvm-as` rejects, by name.
+#[test]
+fn pid_step_dropped_lifetime_declarations_are_checked() {
+    let ir = ir_rv32(0);
+    let sym = step_symbol(ir);
+    llvm_ir::read(ir, &sym).expect("PidQ15::step as rustc wrote it");
+    let nms = pid_step_ir::lifetime_near_misses(ir);
+    assert_eq!(nms.len(), 3);
+    for (what, text, want) in nms {
+        let err = llvm_ir::read(&text, &sym).expect_err(what);
+        assert!(err.contains(want), "{what}: {err}");
+    }
+}

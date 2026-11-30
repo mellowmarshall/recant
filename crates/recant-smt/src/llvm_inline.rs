@@ -88,6 +88,7 @@ pub(crate) fn read(
     };
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
     crate::llvm_gate::function(ir, at + 1, &refs, target, true)?;
+    crate::llvm_gate_decl::dropped(ir, at + 1, fn_lines, &lines, target)?;
     if !refs.iter().any(|l| production(l, target) == "call") {
         return Ok(lines);
     }

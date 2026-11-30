@@ -99,6 +99,7 @@ pub(crate) fn stages(
     };
     let refs: Vec<&str> = gated.iter().map(String::as_str).collect();
     crate::gate::function(ir, start + 1, &refs, target, true)?;
+    crate::gate_decl::dropped(ir, start + 1, body, &gated, target)?;
     let Some(text) = inline(ir, start + 1, &refs, target, noreturn)? else {
         return Ok(gated);
     };

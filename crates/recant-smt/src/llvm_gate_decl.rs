@@ -283,6 +283,44 @@ fn effective_argmem_writable(toks: &[Token]) -> bool {
 }
 
 /// Check every declaration and attribute group `read` depends on (#583).
+/// The declarations and attribute groups of the intrinsics on the lines
+/// the panic-setup pass (`crate::llvm_panic_alloca`) drops from
+/// `fn_lines` (`after` the lines it leaves, line for line), checked as a
+/// gated line's: a panic block's `@llvm.lifetime.*` markers (#991), whose
+/// `declare` `llvm-as` reads although no reader reads the marker.
+pub(crate) fn dropped(
+    ir: &str,
+    first: usize,
+    fn_lines: &[&str],
+    after: &[String],
+    target: Target,
+) -> Result<(), String> {
+    let mut read: Vec<(&str, Vec<Token>)> = Vec::new();
+    for (n, (was, now)) in (first..).zip(fn_lines.iter().zip(after)) {
+        if was == now {
+            continue;
+        }
+        let (_, toks) = crate::llvm_tail::text(was)
+            .and_then(crate::llvm_lex::tokens)
+            .map_err(|e| format!("line {n}: {e}"))?;
+        let named: Vec<Token> = toks
+            .into_iter()
+            .filter(|t| t.0.starts_with("@llvm."))
+            .collect();
+        if !named.is_empty() {
+            read.push(("lifetime", named));
+        }
+    }
+    let lines: Vec<&str> = ir.lines().collect();
+    check(
+        &lines,
+        first,
+        &read,
+        target,
+        &crate::llvm_gate_module::MODULE,
+    )
+}
+
 pub(crate) fn check(
     lines: &[&str],
     first: usize,

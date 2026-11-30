@@ -8,13 +8,14 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            // 82_775 before #938 made pid_struct.rc a 32-sample closed loop
-            // and added scoped/signed.rc (73_290 spent × 1.25; 66_220 before)
-            (Parse, 91_613),
+            // 91_613 before #976 added scoped/ekf_1d_q16.rc and contracts
+            // (90_354 spent × 1.25; 73_290 before)
+            (Parse, 112_943),
             // 85_087 before #938 (69_250 spent × 1.25; 68_069 before)
             (Compile, 86_563),
-            // 4_383_138 before #938 (3_527_796 spent × 1.25; 3_506_510 before)
-            (Core, 4_409_745),
+            // 4_409_745 before #976 added scoped/ekf_1d_q16.rc (5 runs)
+            // (4_510_705 spent × 1.25; 3_527_796 before)
+            (Core, 5_638_381),
         ],
     ),
     (

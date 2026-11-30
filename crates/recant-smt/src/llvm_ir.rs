@@ -448,6 +448,7 @@ pub(crate) fn read_at_gated(
         sym_at + 1 + symbol_name.len() + usize::from(head[sym_at + 1..].starts_with('"')) * 2;
     let params_text = split_top(parens(head, open)?);
     let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
+    let two = allow_64 && slices.is_empty();
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
     let body = b.text.as_deref().unwrap_or(function_text(ir, at));
     let mut mem =
@@ -560,7 +561,7 @@ pub(crate) fn read_at_gated(
             continue;
         }
         if writes
-            .line((&shape, target), name, op, tail)
+            .line((&shape, target, two), name, op, tail)
             .map_err(line_err)?
         {
             continue;

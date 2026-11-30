@@ -159,7 +159,11 @@ pub fn fold(
         return Ok(None);
     };
     let mut folded = false;
-    while let Some(f) = (0..bs.len()).find_map(|k| plan(head, &bs, k, allow_64).transpose()) {
+    let any = |bs: &[Blk], k: usize| match plan(head, bs, k, allow_64) {
+        Ok(None) => crate::llvm_trip_fold_region::plan(head, bs, k, allow_64),
+        other => other,
+    };
+    while let Some(f) = (0..bs.len()).find_map(|k| any(&bs, k).transpose()) {
         bs = crate::llvm_trip_fold_text::merge(bs, &f?)?;
         folded = true;
     }
@@ -180,7 +184,7 @@ pub(crate) fn is_phi(text: &str) -> bool {
 }
 
 /// The edges of `phi` line `text` as written: (value, label) pairs.
-fn edges(text: &str) -> Vec<(String, String)> {
+pub(crate) fn edges(text: &str) -> Vec<(String, String)> {
     let Some(at) = text.find('[') else {
         return Vec::new();
     };
@@ -329,10 +333,12 @@ fn plan(head: &str, bs: &[Blk], k: usize, allow_64: bool) -> Result<Option<Fold>
         .filter_map(|l| defined(&l.text))
         .map(String::from)
         .collect();
+    let run = crate::llvm_trip_fold_text::copied(&blk.lines[..blk.lines.len() - 1], &ctl);
     Ok(Some(Fold {
         e,
-        l: k,
+        blocks: vec![k],
         x,
+        runs: vec![run; copies.len()],
         ctl,
         data,
         mine,

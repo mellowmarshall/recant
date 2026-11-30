@@ -47,7 +47,8 @@ pub fn carry(h: &mut [u64; 5]) {
 }
 
 /// `h · r mod p`, partly reduced (limbs at most a little over 26 bits).
-fn mul_mod(h: &[u64; 5], r: &[u64; 5]) -> [u64; 5] {
+#[inline(never)]
+pub fn mul_mod(h: &[u64; 5], r: &[u64; 5]) -> [u64; 5] {
     let mut t = [0u64; 5];
     for i in 0..5 {
         for j in 0..5 {

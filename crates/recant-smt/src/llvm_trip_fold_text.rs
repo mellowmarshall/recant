@@ -22,17 +22,20 @@ pub(crate) struct Blk {
     pub(crate) lines: Vec<Ln>,
 }
 
-/// A loop to fold: the indexes of `E`, `L` and `X`; the control's names;
-/// each data `phi` (its value from `E` and from `L`); the values `L`
-/// defines; the control's values in each iteration.
+/// A loop to fold: the indexes of `E`, of the loop's blocks and of `X`;
+/// the control's names; each data `phi` (its value from `E` and from the
+/// back edge); the values the loop defines; the control's values in each
+/// iteration; and each iteration's run, the lines it copies (its blocks'
+/// lines that are neither phis, control nor terminators, in order).
 pub(crate) struct Fold {
     pub(crate) e: usize,
-    pub(crate) l: usize,
+    pub(crate) blocks: Vec<usize>,
     pub(crate) x: usize,
     pub(crate) ctl: HashSet<String>,
     pub(crate) data: HashMap<String, (String, String)>,
     pub(crate) mine: HashSet<String>,
     pub(crate) copies: Vec<HashMap<String, (u64, u32)>>,
+    pub(crate) runs: Vec<Vec<Ln>>,
 }
 
 impl Fold {
@@ -81,18 +84,12 @@ impl Fold {
 /// read after the loop.
 pub(crate) fn merge(mut bs: Vec<Blk>, f: &Fold) -> Result<Vec<Blk>, String> {
     let (x_label, e_label) = (bs[f.x].label.clone(), bs[f.e].label.clone());
-    let loop_lines = std::mem::take(&mut bs[f.l].lines);
     let exit_lines = std::mem::take(&mut bs[f.x].lines);
-    let body: Vec<&Ln> = loop_lines[..loop_lines.len().saturating_sub(1)]
-        .iter()
-        .filter(|l| !is_phi(&l.text))
-        .filter(|l| defined(&l.text).is_none_or(|v| !f.ctl.contains(v)))
-        .collect();
     let entry = &mut bs[f.e].lines;
     entry.pop();
     let e_prefix = entry.len();
-    for j in 0..f.copies.len() {
-        for l in &body {
+    for (j, run) in f.runs.iter().enumerate() {
+        for l in run {
             let cut = l.raw.split(';').next().unwrap_or(&l.raw).trim_end();
             entry.push(Ln {
                 n: l.n,
@@ -103,7 +100,7 @@ pub(crate) fn merge(mut bs: Vec<Blk>, f: &Fold) -> Result<Vec<Blk>, String> {
     }
     let after = entry.len();
     entry.extend(exit_lines);
-    let drop = [f.l, f.x];
+    let drop: Vec<usize> = f.blocks.iter().copied().chain([f.x]).collect();
     let kept: Vec<(usize, Blk)> = bs
         .into_iter()
         .enumerate()
@@ -145,6 +142,14 @@ pub(crate) fn merge(mut bs: Vec<Blk>, f: &Fold) -> Result<Vec<Blk>, String> {
         out.push(b);
     }
     Ok(out)
+}
+
+/// The lines of `lines` an iteration copies: no phi, no control value.
+pub(crate) fn copied(lines: &[Ln], ctl: &HashSet<String>) -> Vec<Ln> {
+    let kept = lines
+        .iter()
+        .filter(|l| !is_phi(&l.text) && defined(&l.text).is_none_or(|v| !ctl.contains(v)));
+    kept.cloned().collect()
 }
 
 /// The folded function's lines after its `define` line: each block's

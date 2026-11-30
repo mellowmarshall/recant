@@ -79,6 +79,7 @@ pub mod table;
 pub mod target;
 pub mod trip_fold;
 mod trip_fold_eval;
+mod trip_fold_region;
 mod trip_fold_text;
 pub mod trips;
 pub mod two64;

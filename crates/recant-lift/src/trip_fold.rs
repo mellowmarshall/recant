@@ -167,7 +167,11 @@ pub fn fold(head: &str, lines: &[(usize, String)]) -> Folding {
     let mut any = false;
     'next: loop {
         for li in 0..bs.len() {
-            if let Some(plan) = analyze(head, &bs, li)? {
+            let plan = match analyze(head, &bs, li)? {
+                Some(p) => Some(p),
+                None => crate::trip_fold_region::analyze(head, &bs, li)?,
+            };
+            if let Some(plan) = plan {
                 bs = crate::trip_fold_text::merge(bs, &plan)?;
                 any = true;
                 continue 'next;
@@ -347,10 +351,12 @@ fn analyze(head: &str, bs: &[Block], li: usize) -> Result<Option<Plan>, (usize, 
             return Err((term, format!("the copy's name `%{u}` is taken")));
         }
     }
+    let copied: Vec<Line> = control_free(&body[..body.len() - 1], &ctl);
     Ok(Some(Plan {
         entry: ei,
-        body: li,
+        blocks: vec![li],
         exit: xi,
+        paths: vec![copied; iterations.len()],
         ctl,
         own,
         data,
@@ -358,12 +364,20 @@ fn analyze(head: &str, bs: &[Block], li: usize) -> Result<Option<Plan>, (usize, 
     }))
 }
 
+/// The lines of `lines` an iteration copies: neither phis nor control.
+pub(crate) fn control_free(lines: &[Line], ctl: &HashSet<String>) -> Vec<Line> {
+    let copied = lines
+        .iter()
+        .filter(|l| phi(&l.ins).is_none() && !defines(&l.ins).is_some_and(|v| ctl.contains(v)));
+    copied.cloned().collect()
+}
+
 /// The values the control value `seed` reads, closed under "an operand
 /// that the loop `label` defines" and "a phi's value from the loop", past
 /// those of `known`; `None` when one is defined outside the loop, is
 /// `poison` or `undef`, or is a phi with a value from outside that is no
 /// constant.
-fn closure(
+pub(crate) fn closure(
     seed: &str,
     defs: &HashMap<&str, &Line>,
     label: &str,

@@ -16,8 +16,13 @@
 //! Every field must be set exactly once and the slot covered exactly (no
 //! gap, padding or overlap), all in the block that returns; any other use
 //! of an aggregate or of the slot is refused.
+//!
+//! When `i64` is read (with no slice), a `store i64 V` into the slot is a
+//! 64-bit result word (#998, `poly1305::mul_mod`'s `[40 x i8]`): the
+//! two-word form (`crate::llvm_two64`) splits it into `V`'s low word and
+//! its high word; the low-word form refuses it (a 64-bit return word).
 
-use crate::llvm_ir::{Arg, Term, arg, split_top, width};
+use crate::llvm_ir::{Arg, Term, arg, split_top, width, width_with};
 use std::collections::HashMap;
 
 /// How a function returns.
@@ -104,7 +109,7 @@ impl Writes {
     /// write under `shape`: `true` when it is one.
     pub(crate) fn line(
         &mut self,
-        (shape, target): (&Shape, crate::llvm_target::Target),
+        (shape, target, two): (&Shape, crate::llvm_target::Target, bool),
         name: Option<&str>,
         op: &str,
         tail: &str,
@@ -160,8 +165,8 @@ impl Writes {
                     return Err("store form".to_string());
                 };
                 let (ty, v) = v.trim().split_once(' ').ok_or("store operand")?;
-                let w = width(ty)?;
                 let at = self.at(p, slot)?;
+                let w = width_with(ty, two)?;
                 self.stores.push((at, w, arg(v, w)?));
                 Ok(true)
             }

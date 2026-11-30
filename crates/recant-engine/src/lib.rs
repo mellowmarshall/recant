@@ -24,13 +24,15 @@
 //! (App 3, #48) price an app's kernels per grid cycle or inference
 //! against Baseline A, with the #18 bank tank of [`apps_tank`];
 //! [`apps_vib_onnx`] (#951) runs App 3 with a real ONNX QDQ model and
-//! ONNX Runtime's exact requantization.
+//! ONNX Runtime's exact requantization; [`apps_report`] renders all of
+//! them into spec/engine/APPS.md.
 //! [`counters`] holds what a run did; [`stages`], [`prices`] and
 //! [`ledger`] price it from the measured tables of `recant-energy`.
 
 pub mod alu;
 pub mod apps_grid;
 pub mod apps_orbital;
+pub mod apps_report;
 pub mod apps_stack3d;
 pub mod apps_tank;
 pub mod apps_vib;

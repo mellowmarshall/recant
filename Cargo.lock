@@ -93,6 +93,7 @@ dependencies = [
  "recant-lift",
  "recant-lift-kernels",
  "recant-lift-suite",
+ "recant-meter",
  "recant-mir",
  "recant-onnx",
  "recant-sim",

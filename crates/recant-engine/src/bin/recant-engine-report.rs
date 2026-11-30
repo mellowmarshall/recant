@@ -1,12 +1,15 @@
 //! `recant-engine-report OUT.md [--check]`
+//! `recant-engine-report --apps OUT.md [--check]`
 //! `recant-engine-report --tank-trace KERNEL OUT.tsv`
 //!
 //! Runs the report's kernel instances on the engine model, checks each
 //! against its golden function, and writes spec/engine/MODEL.md. With
-//! `--check` it writes nothing and fails if OUT.md differs from what it
-//! would write. With `--tank-trace` it writes the Gated per-cycle tank
-//! load of kernel KERNEL (`crc32`, `chacha20-qr`, `chacha20`, `fir`,
-//! `fft`, `gemm`) as TSV (`recant_engine::tank_trace`).
+//! `--apps` it writes the engine applications of spec/engine/APPS.md
+//! (`recant_engine::apps_report`) instead. With `--check` it writes
+//! nothing and fails if OUT.md differs from what it would write. With
+//! `--tank-trace` it writes the Gated per-cycle tank load of kernel
+//! KERNEL (`crc32`, `chacha20-qr`, `chacha20`, `fir`, `fft`, `gemm`) as
+//! TSV (`recant_engine::tank_trace`).
 
 use std::process::ExitCode;
 
@@ -36,14 +39,22 @@ fn main() -> ExitCode {
         };
     }
     let check = args.iter().any(|a| a == "--check");
-    let files: Vec<&String> = args.iter().filter(|a| *a != "--check").collect();
+    let apps = args.iter().any(|a| a == "--apps");
+    let files: Vec<&String> = args
+        .iter()
+        .filter(|a| *a != "--check" && *a != "--apps")
+        .collect();
     let [out] = files[..] else {
         eprintln!(
-            "usage: recant-engine-report OUT.md [--check] | recant-engine-report --tank-trace KERNEL OUT.tsv"
+            "usage: recant-engine-report [--apps] OUT.md [--check] | recant-engine-report --tank-trace KERNEL OUT.tsv"
         );
         return ExitCode::from(2);
     };
-    let text = match recant_engine::report::render() {
+    let rendered = match apps {
+        true => recant_engine::apps_report::render(),
+        false => recant_engine::report::render(),
+    };
+    let text = match rendered {
         Ok(t) => t,
         Err(e) => {
             eprintln!("recant-engine-report: {e}");

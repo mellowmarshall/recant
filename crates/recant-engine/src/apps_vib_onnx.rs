@@ -87,6 +87,41 @@ pub struct OnnxInference {
     pub outputs: Vec<Vec<i32>>,
 }
 
+/// One row of a committed ONNX Runtime record (`recant-onnx/data/*_ort.tsv`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrtRecord {
+    /// The row's true digit.
+    pub label: Option<usize>,
+    /// ORT's int8 tensors: the input's `QuantizeLinear`, then each stage's output.
+    pub q: Vec<Vec<i32>>,
+}
+
+/// Every data row of the ORT record `tsv` (its `#` lines and header skipped).
+pub fn ort_records(tsv: &str) -> Result<Vec<OrtRecord>, String> {
+    let ints = |s: &str| -> Result<Vec<i32>, String> {
+        s.split(',')
+            .map(|v| v.parse().map_err(|_| format!("{v} is not an int")))
+            .collect()
+    };
+    tsv.lines()
+        .filter(|l| !l.starts_with('#'))
+        .skip(1)
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            if c.len() < 9 {
+                return Err(format!("{} columns, not 9 or more: {l}", c.len()));
+            }
+            Ok(OrtRecord {
+                label: c[2].parse().ok(),
+                q: c[4..c.len() - 1]
+                    .iter()
+                    .map(|t| ints(t))
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .collect()
+}
+
 /// A layer as a GEMM: its rows (output pixels), K, its channels, A
 /// (row-major) and the channel biases. Output (row p, channel c) is the
 /// layer's flat output c · rows + p.

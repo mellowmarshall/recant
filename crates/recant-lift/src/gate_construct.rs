@@ -5,7 +5,9 @@
 //! (`llvm_gate_construct`). The name is read from the line's tokens alone:
 //!
 //! - an indented line: after `%v =` and `tail`/`musttail`/`notail`, its
-//!   opcode: `a call` (no intrinsic), `intrinsic `llvm.NAME`` (its type
+//!   opcode: `a call` (no intrinsic; a `call void` line with no `tail`
+//!   by its first argument of no production, `crate::gate_call::refused`),
+//!   `intrinsic `llvm.NAME`` (its type
 //!   suffixes dropped), a debug record by its word, `a line that starts
 //!   with `W`` when `W` begins no instruction of LLVM 23 (a continuation
 //!   line such as `to label ...`), `instruction `OP`` when no production
@@ -113,7 +115,7 @@ fn group(t: &[Tok], at: usize) -> &[Tok] {
 /// The construct a line of no production holds (module doc).
 pub(crate) fn construct(t: &[Tok], indented: bool, target: Target) -> String {
     match t.first() {
-        _ if indented => instruction(t),
+        _ if indented => instruction(t, target),
         Some(Tok::Word(w)) if w == "define" => define(target, &t[1..]),
         Some(Tok::Global(_)) => "a global's line".to_string(),
         Some(Tok::Word(w)) if w == "declare" || w == "attributes" => format!("a `{w}` line"),
@@ -122,7 +124,7 @@ pub(crate) fn construct(t: &[Tok], indented: bool, target: Target) -> String {
 }
 
 /// An indented line's construct.
-fn instruction(t: &[Tok]) -> String {
+fn instruction(t: &[Tok], target: Target) -> String {
     let mut at = if matches!(t.first(), Some(Tok::Local(_))) && t.get(1) == Some(&Tok::Punct('=')) {
         2
     } else {
@@ -149,6 +151,7 @@ fn instruction(t: &[Tok]) -> String {
                 }
                 format!("intrinsic `{}`", parts.join("."))
             }
+            _ if at == 0 => crate::gate_call::refused(t, target).unwrap_or("a call".into()),
             _ => "a call".to_string(),
         };
     }
@@ -341,6 +344,14 @@ mod tests {
             (
                 "  tail call void @_RNvXs0_NtCsgFX3jaOk65H_5alloc5sliceSRSxINtB5_6ConcatxE6concat(ptr noalias nofree noundef sret([24 x i8]) align 8 %v)",
                 "a call",
+            ),
+            (
+                "  call void @f(ptr noalias nofree noundef sret([64 x i8]) align 4 captures(address) dereferenceable(64) %o, i32 noundef poison) #50",
+                "a call argument `i32 noundef poison`",
+            ),
+            (
+                "  call void @f(ptr noalias nofree noundef sret([64 x i8]) align 4 dereferenceable(64) %o, i32 noundef 0, ptr null) #50",
+                "a call argument `ptr null`",
             ),
             (
                 "  call void @llvm.assume(i1 true) [ \"nonnull\"(ptr %1) ]",

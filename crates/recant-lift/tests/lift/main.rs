@@ -20,10 +20,14 @@ mod aimed_meta_nodes_ir;
 mod beachhead_12_ir;
 #[path = "../support/clamp_r_ir.rs"]
 mod clamp_r_ir;
+#[path = "../support/const_args_edge.rs"]
+mod const_args_edge;
 #[path = "../support/edit.rs"]
 mod edit;
 #[path = "../support/grammar_ir.rs"]
 mod grammar_ir;
+#[path = "../support/key_gen_ir.rs"]
+mod key_gen_ir;
 #[path = "../support/locals_ir.rs"]
 mod locals_ir;
 #[path = "../support/locals_mutants.rs"]
@@ -76,6 +80,7 @@ mod erase;
 mod gaps_tests;
 mod grammar;
 mod kernels;
+mod key_gen;
 mod llvm_as;
 mod locals;
 mod low64;

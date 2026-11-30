@@ -58,6 +58,7 @@ mod grammar;
 mod inline_near;
 mod invert_memory;
 mod joins;
+mod key_gen;
 mod lift_checker;
 mod lift_checker_cases;
 mod lift_ctpop;

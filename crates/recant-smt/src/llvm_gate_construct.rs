@@ -4,7 +4,9 @@
 //! can rank the real functions by their first refusal. Read from the
 //! line's token texts alone:
 //!
-//! - indented: past `%v =` and the call markers, the opcode: `a call`, an
+//! - indented: past `%v =` and the call markers, the opcode: `a call`
+//!   (a `call void` line with no marker by its first argument of no
+//!   production, `crate::llvm_gate_call::refused`), an
 //!   `intrinsic `llvm.NAME`` (type suffixes such as `.i64`, `.p0` cut), `a
 //!   debug record `#dbg_X``, `a line that starts with `W`` (`W` begins no
 //!   LLVM 23 instruction: a continuation such as `to label ...`),
@@ -159,6 +161,7 @@ fn opcode(w: &[&str]) -> String {
                 }
                 format!("intrinsic `llvm.{cut}`")
             }
+            None if at == 0 => crate::llvm_gate_call::refused(w).unwrap_or("a call".into()),
             None => "a call".to_string(),
         };
     }
@@ -318,6 +321,14 @@ mod tests {
             (
                 "  tail call void @_RNvXs0_NtCsgFX3jaOk65H_5alloc5sliceSRSxINtB5_6ConcatxE6concat(ptr noalias nofree noundef sret([24 x i8]) align 8 %v)",
                 "a call",
+            ),
+            (
+                "  call void @f(ptr noalias nofree noundef sret([64 x i8]) align 4 captures(address) dereferenceable(64) %o, i32 noundef poison) #50",
+                "a call argument `i32 noundef poison`",
+            ),
+            (
+                "  call void @f(ptr noalias nofree noundef sret([64 x i8]) align 4 dereferenceable(64) %o, i32 noundef 0, ptr null) #50",
+                "a call argument `ptr null`",
             ),
             (
                 "  call void @llvm.assume(i1 true) [ \"nonnull\"(ptr %1) ]",

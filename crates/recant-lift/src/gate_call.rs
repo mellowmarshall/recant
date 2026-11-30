@@ -12,11 +12,14 @@
 //!   attributes in LLVM's order, each at most once (the whole
 //!   `recant_workloads` crate's `block` passes its `sret` slot with
 //!   `captures(address)`); or
-//! - `i32 noundef %v`.
+//! - `i32 noundef V`, `V` a local `%v` or an `i32` as LLVM prints it
+//!   (`crate::gate::Cur::int_of`: in `-2^31..2^31`, no leading zero, no
+//!   `-0`; #970: `poly1305::key_gen` passes counter `0`).
 //!
-//! A constant argument, another width, `byval`, `inalloca`,
-//! `preallocated`, `writeonly`, `musttail` and an indirect callee match
-//! no production. The module check ([`check`]): `@f` is a `define` of the
+//! `poison`, `undef`, a pointer constant (`ptr null`), another width,
+//! `byval`, `inalloca`, `preallocated`, `writeonly`, `musttail` and an
+//! indirect callee match no production; the gate's refusal of such a
+//! line names its first argument of no production ([`refused`]). The module check ([`check`]): `@f` is a `define` of the
 //! module (never a `declare`), and group `#N` is `{ nounwind }` alone.
 //! After the inliner, a `call` line left is refused ([`LEFT`]).
 
@@ -54,7 +57,69 @@ fn pointer(c: &mut Cur) -> bool {
 
 /// One argument of the module doc.
 fn argument(c: &mut Cur) -> bool {
-    c.attempt(pointer) || c.attempt(|c| c.w("i32 noundef") && c.local())
+    c.attempt(pointer) || c.attempt(|c| c.w("i32 noundef") && c.val(32))
+}
+
+/// The arguments of a `call` line's tokens `t`: each argument's tokens,
+/// split at the commas outside brackets, to the `)` that closes the list.
+fn split(t: &[Tok]) -> Vec<&[Tok]> {
+    let Some(open) = t.iter().position(|x| *x == Tok::Punct('(')) else {
+        return Vec::new();
+    };
+    let (mut depth, mut from, mut out) = (0usize, open + 1, Vec::new());
+    for (k, x) in t.iter().enumerate().skip(open + 1) {
+        match x {
+            Tok::Punct('(' | '[') => depth += 1,
+            Tok::Punct(')') if depth == 0 => {
+                out.push(&t[from..k]);
+                break;
+            }
+            Tok::Punct(')' | ']') => depth -= 1,
+            Tok::Punct(',') if depth == 0 => {
+                out.push(&t[from..k]);
+                from = k + 1;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The name of a `call void @f(...)` line `t` of no production (no
+/// `tail`, `@f` no intrinsic) by its first argument of no production:
+/// `` a call argument `A` ``, `A` as LLVM prints it. recant-smt names it
+/// in the same words (`llvm_gate_call::refused`).
+pub(crate) fn refused(t: &[Tok], target: Target) -> Option<String> {
+    let mut c = Cur { t, i: 0, target };
+    let callee = |t: &Tok| matches!(t, Tok::Global(n) if !n.starts_with("llvm."));
+    if !(c.w("call void") && c.next(callee) && c.p('(')) {
+        return None;
+    }
+    split(t)
+        .into_iter()
+        .filter(|a| !a.is_empty())
+        .find_map(|a| {
+            let mut c = Cur { t: a, i: 0, target };
+            let ok = argument(&mut c) && c.end();
+            (!ok).then(|| format!("a call argument `{}`", crate::gate::printed("", a, false)))
+        })
+}
+
+/// Each argument of a `call` line's tokens `t` the inliner substitutes:
+/// its value token (a local or an integer) and its first token's word
+/// (`ptr` or `i32`).
+pub(crate) fn arguments(t: &[Tok]) -> Vec<(Tok, String)> {
+    let word = |a: &[Tok]| match a.first() {
+        Some(Tok::Word(w)) => w.clone(),
+        _ => String::new(),
+    };
+    split(t)
+        .into_iter()
+        .filter_map(|a| match a.last() {
+            Some(v @ (Tok::Local(_) | Tok::Int(_))) => Some((v.clone(), word(a))),
+            _ => None,
+        })
+        .collect()
 }
 
 /// `call void @f(P, ...) #N` (module doc).
@@ -172,9 +237,21 @@ mod tests {
         // the whole `recant_workloads` crate's `sret` slot
         let whole = CALL.replacen("captures(none)", "captures(address)", 1);
         assert_eq!(gate(&whole, r).map(|g| g.0), Ok("call"));
+        // `poly1305::key_gen`'s counter (#970) and the ends of `i32`
+        for v in ["0", "7", "-1", "2147483647", "-2147483648"] {
+            let line = CALL.replacen("%counter)", &format!("{v})"), 1);
+            assert_eq!(gate(&line, r).map(|g| g.0), Ok("call"), "{line}");
+        }
         for (from, to) in [
             ("  call void", "  tail call void"),
-            ("%counter)", "7)"),
+            ("%counter)", "poison)"),
+            ("%counter)", "undef)"),
+            ("%counter)", "2147483648)"),
+            ("%counter)", "-2147483649)"),
+            ("%counter)", "07)"),
+            ("%counter)", "-0)"),
+            ("i32 noundef %counter", "i64 noundef 0"),
+            ("i32 noundef %counter", "ptr null"),
             ("i32 noundef %counter", "i16 noundef %counter"),
             ("align 4 captures(none)", "captures(none) align 4"),
             ("noundef sret", "noundef writeonly sret"),

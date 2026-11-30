@@ -21,9 +21,12 @@
 //!
 //! **The text.** Every callee line is read on its gate tokens and printed
 //! as LLVM prints them (`crate::gate::printed`; its metadata attachments
-//! are dropped): a parameter becomes its argument, the entry label the
-//! caller's block, every other local name or label `L` becomes
-//! `inl.<s>.L` (a clash with a caller name is refused). The entry block's
+//! are dropped): a parameter becomes its argument token for token (a
+//! local, or an `i32` literal, #970; a whole token, so no name is cut
+//! inside another, and the gate after the inliner refuses a literal where
+//! no production takes one), the entry label the caller's block, every
+//! other local name or label `L` becomes `inl.<s>.L` (a clash with a
+//! caller name is refused). The entry block's
 //! lines (its terminator too) replace the call in the caller's block. A
 //! callee of one block ends there, its `ret void` dropped. Otherwise its
 //! other blocks follow under their new labels, and the `ret void` of its
@@ -302,13 +305,13 @@ fn splice(
     let n = body[i].0;
     let fail = |w: String| Err((n, w));
     let call = tokens(&body[i].1, target).map(|g| g.1).unwrap_or_default();
-    let args = crate::gate_call::uses(&call);
+    let args = crate::gate_call::arguments(&call);
     let def = tokens(&callee[0].1, target)
         .map(|g| g.1)
         .unwrap_or_default();
     let ps = params(&def);
-    let types = |v: &[(String, String)]| v.iter().map(|x| x.1.clone()).collect::<Vec<_>>();
-    if types(&args) != types(&ps) {
+    let types = |v: Vec<&String>| v.into_iter().cloned().collect::<Vec<_>>();
+    if types(args.iter().map(|x| &x.1).collect()) != types(ps.iter().map(|x| &x.1).collect()) {
         return fail("arguments that are not the callee's parameters in number and type".into());
     }
     let caller_blk = body[..i].iter().rev().find_map(|(_, l)| label(l));
@@ -361,7 +364,7 @@ fn splice(
     let mut rename = |t: &Tok| -> Tok {
         match t {
             Tok::Local(v) => match ps.iter().position(|p| p.0 == *v) {
-                Some(k) => Tok::Local(args[k].0.clone()),
+                Some(k) => args[k].0.clone(),
                 None if *v == entry => Tok::Local(caller_blk.clone()),
                 None => {
                     let x = format!("{prefix}{v}");

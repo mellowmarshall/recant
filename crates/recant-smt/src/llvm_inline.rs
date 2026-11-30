@@ -14,10 +14,10 @@
 //!   most [`DEPTH`] calls deep and [`LINES`] lines in all; no `#dbg_`
 //!   record, nothing `crate::llvm_panic_alloca` would drop, no `noreturn`
 //!   group; an entry block with a label; one `ret void` and no other
-//!   return; each `alloca` in its entry block, and a callee with one only
-//!   called from the caller's entry block as written (checked before the
-//!   call is replaced); arguments the parameters in number and first word
-//!   (`ptr`, `i32`). The callee's attributes do not enter the caller: they
+//!   return; each `alloca` in its entry block (called from a later block
+//!   of the caller as written, they go to the caller's entry block,
+//!   `crate::llvm_inline_hoist`, #1017); arguments the parameters in number and first word
+//!   (`ptr`, `i32`, `i64`, `i128`). The callee's attributes do not enter the caller: they
 //!   only state facts, and the caller holds fewer.
 //! - **Text**: each callee line on its gate tokens, printed as LLVM prints
 //!   them (`crate::llvm_gate::llvm_printed`; metadata attachments go):
@@ -296,9 +296,10 @@ fn replace(
     if late_alloca {
         return no("a callee `alloca` outside its entry block");
     }
-    if any_alloca && !in_entry {
-        return no("a callee with an `alloca` called outside the caller's entry block");
-    }
+    // called from a later block, the callee's `alloca`s go to the
+    // caller's entry block (`crate::llvm_inline_hoist`)
+    let lift_allocas = any_alloca && !in_entry;
+    let mut moved: Vec<Numbered> = Vec::new();
     let pre = format!("inl.{site}.");
     let taken: std::collections::BTreeSet<String> = f
         .iter()
@@ -357,6 +358,7 @@ fn replace(
         for line in lines {
             match production(&line.1, t) {
                 "ret" => mid.extend(f[k + 1..stop].iter().cloned()),
+                "alloca" if lift_allocas => moved.extend(print(line)),
                 _ => mid.extend(print(line)),
             }
         }
@@ -384,5 +386,5 @@ fn replace(
     let mut out: Vec<Numbered> = f[..k].iter().map(relabel).collect();
     out.extend(mid);
     out.extend(f[stop..].iter().map(relabel));
-    Ok(out)
+    Ok(crate::llvm_inline_hoist::hoisted(out, moved, t))
 }

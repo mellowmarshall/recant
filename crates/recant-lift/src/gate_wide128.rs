@@ -1,13 +1,15 @@
-//! The gate's `i128` productions (`crate::gate`, #964, #1011): the line
-//! shapes of `i128` that rustc writes in `poly1305::clamp_r` at
-//! `opt-level=1` (`u128::from_le_bytes(*r) & C`) and in `poly1305::limbs`
-//! (`(v >> s) as u64`), and no other: a `load`, an `and` with a constant,
-//! a `store`, an `lshr` by a constant from 0 to 127, a `trunc` to `i64`,
-//! and a parameter `i128 noundef %v` (`crate::gate_define`). Every other
-//! line of `i128` (a shift by a value or by 128 or more, `ashr`, `or`,
-//! `mul`, `sub`, `add`, another cast, an `icmp`, a `phi`, a return)
-//! matches no production and is refused by the gate with its construct's
-//! name. Each is a production of its kind's name (`load`, `binary`,
+//! The gate's `i128` productions (`crate::gate`, #964, #1011, #1017): the
+//! line shapes of `i128` that rustc writes in `poly1305::clamp_r` at
+//! `opt-level=1` (`u128::from_le_bytes(*r) & C`), in `poly1305::limbs`
+//! (`(v >> s) as u64`) and in `poly1305::mac` (`u128::from(h[i]) << 26i`
+//! folded with `|`, then `wrapping_add(s)`), and no other: a `load`, an
+//! `and` with a constant, a `store`, an `lshr` or a `shl [nuw] [nsw]` by a
+//! constant from 0 to 127, a `trunc` to `i64`, a `zext` of an `i64`, an
+//! `or [disjoint]` and an `add` of two values, and a parameter `i128
+//! noundef %v` (`crate::gate_define`). Every other line of `i128` (a shift
+//! by a value or by 128 or more, `ashr`, `mul`, `sub`, an `add` with
+//! flags, another cast, an `icmp`, a `phi`, a return) matches no
+//! production and is refused by the gate with its construct's name. Each is a production of its kind's name (`load`, `binary`,
 //! `cast`, `store`), so the metadata and name rules of those kinds hold
 //! on it too. The lifter reads these
 //! lines as four 32-bit words (`crate::wide128`). recant-smt reads the
@@ -41,10 +43,43 @@ pub(crate) fn store(c: &mut Cur) -> bool {
     c.w("store i128") && c.local() && at(c)
 }
 
+/// A shift amount `K` from 0 to 127 as LLVM prints it.
+fn shift(c: &mut Cur) -> bool {
+    c.next(
+        |t| matches!(t, Tok::Int(n) if printed_int(n) && n.parse::<u32>().is_ok_and(|k| k < 128)),
+    )
+}
+
 /// `%v = lshr i128 %a, K`, `K` from 0 to 127.
 pub(crate) fn lshr(c: &mut Cur) -> bool {
-    let shift = |t: &Tok| matches!(t, Tok::Int(n) if printed_int(n) && n.parse::<u32>().is_ok_and(|k| k < 128));
-    c.def() && c.w("lshr i128") && c.local() && c.p(',') && c.next(shift)
+    c.def() && c.w("lshr i128") && c.local() && c.p(',') && shift(c)
+}
+
+/// `%v = shl [nuw] [nsw] i128 %a, K`, `K` from 0 to 127.
+pub(crate) fn shl(c: &mut Cur) -> bool {
+    c.def()
+        && c.w("shl")
+        && c.opt("nuw")
+        && c.opt("nsw")
+        && c.w("i128")
+        && c.local()
+        && c.p(',')
+        && shift(c)
+}
+
+/// `%v = or [disjoint] i128 %a, %b`.
+pub(crate) fn or(c: &mut Cur) -> bool {
+    c.def() && c.w("or") && c.opt("disjoint") && c.w("i128") && c.local() && c.p(',') && c.local()
+}
+
+/// `%v = add i128 %a, %b`.
+pub(crate) fn add(c: &mut Cur) -> bool {
+    c.def() && c.w("add i128") && c.local() && c.p(',') && c.local()
+}
+
+/// `%v = zext i64 %a to i128`.
+pub(crate) fn zext(c: &mut Cur) -> bool {
+    c.def() && c.w("zext i64") && c.local() && c.w("to i128")
 }
 
 /// `%v = trunc [nuw] [nsw] i128 %a to i64`.

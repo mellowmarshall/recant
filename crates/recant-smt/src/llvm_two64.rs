@@ -62,7 +62,7 @@ pub fn read_gated(gated: &crate::llvm_ir::Gated<'_>, symbol: &str) -> Result<Fun
     )?)
 }
 
-fn wide(i: &Ins) -> bool {
+fn is_wide(i: &Ins) -> bool {
     i.width > 32
         || matches!(
             i.kind,
@@ -76,11 +76,30 @@ fn wide(i: &Ins) -> bool {
 /// The 32-bit function of `f` (read at 64 bits), each 64-bit instruction
 /// as its group.
 pub fn expand(f: &Func) -> Result<Func, String> {
+    expand_with(f, false)
+}
+
+/// [`expand`]; with `wide` (#1017, the reading beside four-word `i128`
+/// values, `crate::llvm_wide128_two`), a 64-bit `phi` is its two word
+/// phis (`crate::llvm_two64_phi`), `zext i8` is a group as `zext i16` is,
+/// and a function with slice parameters whose run-time indexed accesses
+/// are all loads of 32 bits or fewer is read.
+pub(crate) fn expand_with(f: &Func, wide: bool) -> Result<Func, String> {
     let refuse = |what: String| format!("{REFUSED}{what} ({FORM})");
+    let sliced = wide && !f.slices.is_empty();
+    let narrow = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .all(|i| match i.kind {
+            Kind::Load { .. } => i.width <= 32,
+            Kind::Store { .. } => false,
+            _ => true,
+        });
     if let Some(m) = &f.memory
-        && (m.indexed
+        && ((m.indexed && !(sliced && narrow))
             || m.written()
-            || !f.slices.is_empty()
+            || (!f.slices.is_empty() && !sliced)
             || m.arrays.iter().any(|a| a.init.is_some()))
     {
         return Err(refuse(
@@ -141,16 +160,28 @@ pub fn expand(f: &Func) -> Result<Func, String> {
     }
     let (mut blocks, mut groups) = (Vec::new(), Vec::new());
     for b in &f.blocks {
-        if let Some(p) = b.phis.iter().find(|p| p.width > 32) {
-            return Err(refuse(format!("64-bit phi `%{}`", p.name)));
+        let mut phis = Vec::with_capacity(b.phis.len());
+        for p in &b.phis {
+            match (p.width > 32, wide) {
+                (false, _) => phis.push(p.clone()),
+                (true, true) => phis.extend(
+                    crate::llvm_two64_phi::split(p)
+                        .ok_or_else(|| refuse(format!("64-bit phi `%{}`", p.name)))?,
+                ),
+                (true, false) => return Err(refuse(format!("64-bit phi `%{}`", p.name))),
+            }
         }
         let mut insts = Vec::new();
         for i in &b.insts {
-            if !wide(i) {
+            if !is_wide(i) {
                 insts.push(i.clone());
                 continue;
             }
-            let words = crate::llvm_two64_groups::group(i).ok_or_else(|| {
+            let byte = matches!(&i.kind, Kind::Cast { op, from: 8, .. } if op == "zext");
+            let group = (wide || !byte)
+                .then(|| crate::llvm_two64_groups::group(i))
+                .flatten();
+            let words = group.ok_or_else(|| {
                 refuse(format!(
                     "64-bit instruction `%{}` outside the two-word form",
                     i.name.as_deref().unwrap_or_default()
@@ -181,6 +212,7 @@ pub fn expand(f: &Func) -> Result<Func, String> {
             t => t.clone(),
         };
         blocks.push(Blk {
+            phis,
             insts,
             term,
             ..b.clone()

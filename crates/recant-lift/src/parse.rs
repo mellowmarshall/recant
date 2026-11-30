@@ -83,7 +83,7 @@ pub fn function_with_gated(
 ) -> Result<Function, Error> {
     let e = match read_gated(gated, name, slices, Mode::Plain) {
         Err(e) if slices.is_empty() => e,
-        read => return read,
+        read => return crate::wide128_two::or_slices(read, gated, name, slices),
     };
     let refusal = match read_gated(gated, name, slices, Mode::Low) {
         Ok(f) => match crate::low64::check(&f) {
@@ -126,7 +126,7 @@ pub(crate) fn read_gated(
         sym: sym.to_string(),
         noreturn: crate::panic::noreturn(ir),
         ret: crate::parse_ret::Shape::Word(32),
-        allow_i64: mode == Mode::Low || !slices.is_empty(),
+        allow_i64: mode == Mode::Low || (!slices.is_empty() && !mode.two64()),
         low64: mode == Mode::Low,
         two64: mode.two64(),
         wide128: mode.wide128(),

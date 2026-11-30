@@ -61,9 +61,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "lshr i128 %.sroa.0.0.copyload, %.sroa.0.0.copyload",
         ),
         with(
-            "a constant left shift",
+            "a left shift by a value",
             "`shl i128`",
-            "shl i128 %.sroa.0.0.copyload, 52",
+            "shl i128 %.sroa.0.0.copyload, %.sroa.0.0.copyload",
         ),
         with("a product", "`mul i128`", "mul i128 %.sroa.0.0.copyload, 5"),
         with(
@@ -72,9 +72,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "sub i128 %.sroa.0.0.copyload, 1",
         ),
         with(
-            "an `or` of two values",
+            "an `or` with a constant",
             "`or i128`",
-            "or i128 %.sroa.0.0.copyload, %.sroa.0.0.copyload",
+            "or i128 %.sroa.0.0.copyload, 7",
         ),
         with(
             "an `and` of two values",

@@ -10,10 +10,12 @@
 //! `C`, and `store i128 %v, ptr %p, align N`; #1011 adds `lshr i128` by a
 //! constant (`crate::llvm_wide128_shift`), and `trunc` to `i64` and an
 //! `i128 noundef` parameter beside two-word `i64` values
-//! (`crate::llvm_wide128_two`). No other line defines or reads an `i128`
-//! value (a shift by a value or by 128 or more, `ashr`, `or`, `add`,
-//! `sub`, `mul`, another cast, an `icmp`, a `phi` or a return of `i128`
-//! is refused there).
+//! (`crate::llvm_wide128_two`); #1017 adds `poly1305::mac`'s tag, a
+//! `zext` of an `i64`, a `shl` by a constant, an `or` and an `add`
+//! (`crate::llvm_wide128_arith`, after the local arrays' rewrite). No
+//! other line defines or reads an `i128` value (a shift by a value or by
+//! 128 or more, `ashr`, `sub`, `mul`, an `add` with flags, another cast,
+//! an `icmp`, a `phi` or a return of `i128` is refused there).
 //! Each such line, after the gate and the inliner, becomes its [`Group`]
 //! of 32-bit lines of the same line number, which the 32-bit reading then
 //! reads as it reads any other:
@@ -49,6 +51,14 @@ pub enum Op {
     Trunc,
     /// A parameter `i128 noundef %v` (#1011, `crate::llvm_wide128_two`).
     Param,
+    /// `%v = zext i64 %a to i128` (#1017, `crate::llvm_wide128_arith`).
+    Zext,
+    /// `%v = shl i128 %a, K` (#1017).
+    Shl(u32),
+    /// `%v = or i128 %a, %b`, the second operand `%b` (#1017).
+    Or(String),
+    /// `%v = add i128 %a, %b`, the second operand `%b` (#1017).
+    Add(String),
 }
 
 /// One of a group's 32-bit lines.
@@ -140,6 +150,9 @@ fn lines(g: &Group, align: u64, target: Target) -> Vec<String> {
     match g.op {
         Op::Lshr(_) => return crate::llvm_wide128_shift::lines(g),
         Op::Trunc | Op::Param => return crate::llvm_wide128_two::lines(g),
+        Op::Zext | Op::Shl(_) | Op::Or(_) | Op::Add(_) => {
+            return crate::llvm_wide128_arith::lines(g);
+        }
         Op::Load | Op::Store | Op::And(_) => {}
     }
     let mut out = Vec::new();
@@ -203,7 +216,7 @@ pub fn read_gated(
     symbol: &str,
 ) -> Result<crate::llvm_ir::Func, String> {
     crate::llvm_ir::read_at_gated(gated, symbol, &[], (false, true))
-        .or_else(|_| crate::llvm_wide128_two::read_gated(gated, symbol))
+        .or_else(|_| crate::llvm_wide128_two::read_gated(gated, symbol, &[]))
 }
 
 /// The groups of function `@symbol` of `ir` read as four-word `i128`

@@ -9,9 +9,12 @@
 //! with no call taken, each `i128` line then as its four words in the
 //! four-word reading (`crate::wide128`, #964); (5) loops with a constant trip count folded
 //! (`crate::trip_fold`, #540, #722), then the local arrays and copies
-//! rewritten (`crate::local`, #503) on the folded lines. The order is the
-//! passes' contract: the fold gives the local arrays' pass the constant
-//! offsets it reads.
+//! rewritten (`crate::local`, #503) on the folded lines, then in the
+//! four-word reading the `i128` arithmetic as its words
+//! (`crate::wide128_arith`, #1017) on the forwarded loads. The order is
+//! the passes' contract: the fold gives the local arrays' pass the
+//! constant offsets it reads, and that pass gives a `zext` the stored
+//! value it reads.
 
 use crate::error::Error;
 use crate::parse::Reader;
@@ -53,7 +56,14 @@ pub(crate) fn prepare(
         Ok(f) => (f, None),
         Err(refused) => (None, Some(refused)),
     };
-    let local = crate::local::rewrite(head, folded.as_ref().unwrap_or(&numbered), target);
+    let mut local = crate::local::rewrite(head, folded.as_ref().unwrap_or(&numbered), target);
+    if r.wide128 && local.refused.is_none() {
+        // the `i128` arithmetic on the forwarded words (`crate::wide128_arith`)
+        match crate::wide128_arith::lanes(&local.lines) {
+            Ok(lines) => local.lines = lines,
+            Err(refused) => local.refused = Some(refused),
+        }
+    }
     let text = match &folded {
         Some(f) => std::iter::once(head.to_string())
             .chain(f.iter().map(|(_, l)| l.clone()))

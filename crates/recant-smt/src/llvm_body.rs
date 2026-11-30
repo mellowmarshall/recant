@@ -11,7 +11,9 @@
 //! parameters as four words in the `define` line (#1011); (5) loops with a constant trip count folded on
 //! a 32-bit target (`crate::llvm_trip_fold`, #540, #722), then the local
 //! arrays rewritten (`crate::llvm_alloca`, #503) on the folded lines: the
-//! fold gives them the constant offsets they read.
+//! fold gives them the constant offsets they read; (6) in the four-word
+//! reading, the `i128` arithmetic as its groups' words
+//! (`crate::llvm_wide128_arith`, #1017) on the forwarded loads.
 
 use crate::llvm_alloca::Lines;
 use crate::llvm_target::Target;
@@ -67,7 +69,21 @@ pub(crate) fn read(
         _ => Ok(None),
     };
     let folded = fold.as_ref().ok().and_then(Option::as_ref);
-    let alloca = crate::llvm_alloca::rewrite(head, folded.unwrap_or(&numbered), target);
+    let mut alloca = crate::llvm_alloca::rewrite(head, folded.unwrap_or(&numbered), target);
+    let mut wide = wide;
+    // the `i128` arithmetic on the forwarded words (`crate::llvm_wide128_arith`)
+    let arith = match (&alloca, wide.is_empty()) {
+        (Ok((lines, _)), false) => Some(crate::llvm_wide128_arith::lanes(lines)),
+        _ => None,
+    };
+    match (arith, &mut alloca) {
+        (Some(Ok((out, groups))), Ok((lines, _))) => {
+            *lines = out;
+            wide.extend(groups);
+        }
+        (Some(Err(e)), _) => alloca = Err(e),
+        _ => {}
+    }
     let text = match folded {
         Some(f) => {
             let body: Vec<&str> = f.iter().map(|(_, l)| l.as_str()).collect();

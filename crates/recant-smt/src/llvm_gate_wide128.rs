@@ -1,13 +1,15 @@
 //! The checker's `i128` productions (`crate::llvm_gate`, #964), written
 //! apart from the lifter's (`recant_lift::gate_wide128`). Trusted code:
-//! the `i128` line shapes of `poly1305::clamp_r` and `poly1305::limbs` at
-//! `opt-level=1` (#1011) (a `load`, an `and` with a constant, a `store`,
-//! an `lshr` by a constant from 0 to 127, a `trunc` to `i64`), each a
-//! production of its kind's name (`load`, `binary`, `cast`, `store`) so
-//! that kind's metadata and name rules hold on it, and the parameter
-//! `i128 noundef %v` (`crate::llvm_gate_define`). Every other `i128` line
-//! (a shift by a value or by 128 or more, `ashr`, `mul`, a return, ...)
-//! matches no production.
+//! the `i128` line shapes of `poly1305::clamp_r`, `poly1305::limbs`
+//! (#1011) and `poly1305::mac` (#1017) at `opt-level=1` (a `load`, an
+//! `and` with a constant, a `store`, an `lshr` or a `shl [nuw] [nsw]` by a
+//! constant from 0 to 127, a `trunc` to `i64`, a `zext` of an `i64`, an
+//! `or [disjoint]` or an `add` of two locals), each a production of its
+//! kind's name (`load`, `binary`, `cast`, `store`) so that kind's metadata
+//! and name rules hold on it, and the parameter `i128 noundef %v`
+//! (`crate::llvm_gate_define`). Every other `i128` line (a shift by a
+//! value or by 128 or more, `ashr`, `mul`, `sub`, an `add` with flags, a
+//! return, ...) matches no production.
 
 use crate::llvm_gate::{def, lit, local, nat, one, opt, pow2, whole};
 use crate::llvm_target::Target;
@@ -43,10 +45,44 @@ pub(crate) fn store(t: &[&str], _: Target) -> bool {
     at(lit(t, "store i128").and_then(|t| one(t, local)))
 }
 
+/// A shift amount from 0 to 127 as LLVM prints it.
+fn shift(s: &str) -> bool {
+    nat(s) && s.parse::<u32>().is_ok_and(|k| k < 128)
+}
+
 /// `%v = lshr i128 %a, K`, `K` from 0 to 127 as LLVM prints it.
 pub(crate) fn lshr(t: &[&str], _: Target) -> bool {
-    let shift = |s: &str| nat(s) && s.parse::<u32>().is_ok_and(|k| k < 128);
     let read = || one(lit(one(lit(def(t)?, "lshr i128")?, local)?, ",")?, shift);
+    whole(read())
+}
+
+/// `%v = shl [nuw] [nsw] i128 %a, K`, `K` from 0 to 127.
+pub(crate) fn shl(t: &[&str], _: Target) -> bool {
+    let read = || {
+        let t = opt(opt(lit(def(t)?, "shl")?, "nuw"), "nsw");
+        one(lit(one(lit(t, "i128")?, local)?, ",")?, shift)
+    };
+    whole(read())
+}
+
+/// `%v = or [disjoint] i128 %a, %b`.
+pub(crate) fn or(t: &[&str], _: Target) -> bool {
+    let read = || {
+        let t = opt(lit(def(t)?, "or")?, "disjoint");
+        one(lit(one(lit(t, "i128")?, local)?, ",")?, local)
+    };
+    whole(read())
+}
+
+/// `%v = add i128 %a, %b`, no flags.
+pub(crate) fn add(t: &[&str], _: Target) -> bool {
+    let read = || one(lit(one(lit(def(t)?, "add i128")?, local)?, ",")?, local);
+    whole(read())
+}
+
+/// `%v = zext i64 %a to i128`.
+pub(crate) fn zext(t: &[&str], _: Target) -> bool {
+    let read = || lit(one(lit(def(t)?, "zext i64")?, local)?, "to i128");
     whole(read())
 }
 

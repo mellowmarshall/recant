@@ -14,7 +14,10 @@
 //!   `captures(address)`); or
 //! - `i32 noundef V`, `V` a local `%v` or an `i32` as LLVM prints it
 //!   (`crate::gate::Cur::int_of`: in `-2^31..2^31`, no leading zero, no
-//!   `-0`; #970: `poly1305::key_gen` passes counter `0`).
+//!   `-0`; #970: `poly1305::key_gen` passes counter `0`); or
+//! - `i64 noundef V` (`V` a local or an `i64` as LLVM prints it) or
+//!   `i128 noundef %v` (a local only), #1017: `poly1305::mac` calls
+//!   `limbs(v, 0)`.
 //!
 //! `poison`, `undef`, a pointer constant (`ptr null`), another width,
 //! `byval`, `inalloca`, `preallocated`, `writeonly`, `musttail` and an
@@ -57,7 +60,10 @@ fn pointer(c: &mut Cur) -> bool {
 
 /// One argument of the module doc.
 fn argument(c: &mut Cur) -> bool {
-    c.attempt(pointer) || c.attempt(|c| c.w("i32 noundef") && c.val(32))
+    c.attempt(pointer)
+        || c.attempt(|c| c.w("i32 noundef") && c.val(32))
+        || c.attempt(|c| c.w("i64 noundef") && c.val(64))
+        || c.attempt(|c| c.w("i128 noundef") && c.local())
 }
 
 /// The arguments of a `call` line's tokens `t`: each argument's tokens,
@@ -242,6 +248,11 @@ mod tests {
             let line = CALL.replacen("%counter)", &format!("{v})"), 1);
             assert_eq!(gate(&line, r).map(|g| g.0), Ok("call"), "{line}");
         }
+        // `poly1305::mac`'s calls of `limbs(v, 0)` (#1017)
+        for to in ["i64 noundef 0", "i64 noundef %top", "i128 noundef %v"] {
+            let line = CALL.replacen("i32 noundef %counter", to, 1);
+            assert_eq!(gate(&line, r).map(|g| g.0), Ok("call"), "{line}");
+        }
         for (from, to) in [
             ("  call void", "  tail call void"),
             ("%counter)", "poison)"),
@@ -250,7 +261,10 @@ mod tests {
             ("%counter)", "-2147483649)"),
             ("%counter)", "07)"),
             ("%counter)", "-0)"),
-            ("i32 noundef %counter", "i64 noundef 0"),
+            ("i32 noundef %counter", "i64 noundef poison"),
+            ("i32 noundef %counter", "i64 noundef 9223372036854775808"),
+            ("i32 noundef %counter", "i128 noundef 0"),
+            ("i32 noundef %counter", "i128 %v"),
             ("i32 noundef %counter", "ptr null"),
             ("i32 noundef %counter", "i16 noundef %counter"),
             ("align 4 captures(none)", "captures(none) align 4"),

@@ -203,10 +203,11 @@ pub(crate) fn minmax(v: &str, f: Intrinsic, a: &Wide, b: &Wide) -> Option<Vec<In
     g.done()
 }
 
-/// `zext i16 a to i64`: `lo = zext i16 a to i32`, `hi = 0`.
-pub(crate) fn zext16(v: &str, a: Operand) -> Option<Vec<Inst>> {
+/// `zext iW a to i64` (`W` 16, or 8 #1017): `lo = zext iW a to i32`,
+/// `hi = 0`.
+pub(crate) fn zext(v: &str, a: Operand, w: u32) -> Option<Vec<Inst>> {
     let mut g = G::new(v);
-    g.push("lo", 32, 16, Op::Zext(a));
+    g.push("lo", 32, w, Op::Zext(a));
     g.push("hi", 32, 32, Op::Freeze(Operand::Const(0)));
     g.done()
 }

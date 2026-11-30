@@ -1,12 +1,13 @@
-//! The slice's flow and report (issue #1003): layout, KLayout DRC and
+//! The slice's flow and report (issues #1003, #1009): layout, KLayout DRC and
 //! LVS, extraction, the grid's ladders, and the three 10 MHz ngspice runs
 //! of [`crate::slice_deck`] at the calibrated `stage2-10MHz` pick
 //! ([`PICKS`]`[0]`: SRAM 0.70 V, 10 ns ramps, TT), compared.
 //!
 //! **Figures per run.** `E/op`: the net energy of every source per cycle
-//! (one wave through the 8 levels per cycle): what the slice dissipates,
-//! grid included. `E_in/op`: the energy the sources deliver per cycle,
-//! most of it recovered. `used`: the chain run's worst fraction of its
+//! (one wave through the 8 levels of every bit row per cycle): what the
+//! slice dissipates, grid included. `E_in/op`: the energy the sources
+//! deliver per cycle, most of it recovered. The report also gives both
+//! per bit row. `used`: the chain run's worst fraction of its
 //! tolerances ([`Outcome::used`], functional at ≤ 1), with `track`, the
 //! worst deviation from the expected waveform. The 50% stage lag: each
 //! stage wire's 50% rising crossing after its expected waveform's, mean
@@ -28,7 +29,7 @@ use recant_spice::asap7::Flavor;
 use recant_spice::clocks::{TICKS, Timing};
 use recant_spice::energy::{Table, interp};
 use recant_spice::lal2::Family;
-use recant_spice::lal2_chain::{Chain, wire};
+use recant_spice::lal2_chain::{Chain, Kind, wire};
 use recant_spice::lal2_chain_jobs;
 use recant_spice::lal2_chain_run::Outcome;
 use recant_spice::lal2_prefix::PICKS;
@@ -41,7 +42,7 @@ use crate::extract::Model;
 use crate::geometry::{self, Geometry};
 use crate::klayout::Tools;
 use crate::rules::Rules;
-use crate::slice::{LEVELS, Slice, signal};
+use crate::slice::Slice;
 use crate::slice_deck::{self, Post};
 
 /// Largest relative distance of the post-layout run's added delivered
@@ -103,6 +104,8 @@ pub struct Report {
     pub split: Split,
     /// The temperature, °C.
     pub temp: f64,
+    /// The bit rows.
+    pub bits: usize,
 }
 
 impl Report {
@@ -133,8 +136,8 @@ impl Report {
     /// The report as text.
     pub fn text(&self) -> String {
         let mut s = format!(
-            "DRC {:?}; LVS {} ({} FETs); {} °C\n",
-            self.drc, self.lvs, self.fets, self.temp
+            "{} bit rows; DRC {:?}; LVS {} ({} FETs); {} °C\n",
+            self.bits, self.drc, self.lvs, self.fets, self.temp
         );
         for (n, r, c, tau, load) in &self.grid {
             s += &format!(
@@ -147,11 +150,14 @@ impl Report {
         for (n, r, c) in &self.nets {
             s += &format!("net {n}: R {r:.1} Ω, C {:.4} fF\n", c * 1e15);
         }
+        let per = self.bits.max(1) as f64;
         for (name, f) in ["bare", "wired", "post-layout"].iter().zip(&self.runs) {
             s += &format!(
-                "{name}: E/op {:.4} aJ, E_in/op {:.4} fJ, used {:.3}, track {:.4}, lag {:.3}/{:.3} ns\n",
+                "{name}: E/op {:.4} aJ ({:.4} aJ/bit), E_in/op {:.4} fJ ({:.4} fJ/bit), used {:.3}, track {:.4}, lag {:.3}/{:.3} ns\n",
                 f.e_op * 1e18,
+                f.e_op * 1e18 / per,
                 f.e_in * 1e15,
+                f.e_in * 1e15 / per,
                 f.used,
                 f.track,
                 f.lag.0 * 1e9,
@@ -160,8 +166,9 @@ impl Report {
         }
         let p = &self.split;
         s + &format!(
-            "ΔE_in {:.4} aJ vs predicted {:.4} aJ (signal C {:.4}, grid C {:.4}, grid I²R {:.3e}): {:.3}x\n",
+            "ΔE_in {:.4} aJ ({:.4} aJ/bit) vs predicted {:.4} aJ (signal C {:.4}, grid C {:.4}, grid I²R {:.3e}): {:.3}x\n",
             self.delta() * 1e18,
+            self.delta() * 1e18 / per,
             p.total() * 1e18,
             p.signal * 1e18,
             p.grid * 1e18,
@@ -201,8 +208,7 @@ pub fn lag(tab: &Table, t: &Timing, chain: &Chain) -> Result<(f64, f64), String>
     let dt = t.tick() / 400.0;
     let xs: Vec<f64> = (0..(end / dt) as usize).map(|i| i as f64 * dt).collect();
     let mut lags = Vec::new();
-    for k in 1..=LEVELS {
-        let s = chain.get(&signal(k)).ok_or("no stage")?;
+    for s in (chain.signals.iter()).filter(|s| matches!(s.kind, Kind::Stage { .. })) {
         for l in 0..2u8 {
             let v = col(tab, &format!("v({})", wire(&s.name, l)))?;
             let want = rises(&xs, &|i| chain.level_at(t, s, l, xs[i]), t.vdd / 2.0);
@@ -225,17 +231,18 @@ pub fn lag(tab: &Table, t: &Timing, chain: &Chain) -> Result<(f64, f64), String>
 /// wire's or gate output's pulses (its stage's tick, `+2` for the reverse
 /// gate's), 1 for anything else.
 pub fn activity(chain: &Chain, net: &str) -> f64 {
-    let parse = || -> Option<(usize, usize, u8)> {
-        let (k, rest) = net.strip_prefix('s')?.split_once('_')?;
-        let k: usize = k.parse().ok()?;
-        let l = rest.strip_suffix('h')?.chars().last()?.to_digit(10)? as u8;
-        let tick = k + if rest.starts_with('v') { 2 } else { 0 };
-        Some((k, tick, l))
-    };
-    let Some((k, tick, l)) = parse() else {
-        return 1.0;
-    };
-    let Some(s) = chain.get(&signal(k)) else {
+    let found = chain.signals.iter().find_map(|s| {
+        let rest = net.strip_prefix(s.name.as_str())?.strip_suffix('h')?;
+        let (kind, l) = rest.split_at(rest.len().checked_sub(1)?);
+        let l = l.parse::<u8>().ok().filter(|l| *l < 2)?;
+        let extra = match kind {
+            "" | "f" => 0,
+            "v" => 2,
+            _ => return None,
+        };
+        Some((s, usize::try_from(s.level).ok()? + extra, l))
+    });
+    let Some((s, tick, l)) = found else {
         return 1.0;
     };
     let cycles = chain.waves();
@@ -271,13 +278,29 @@ pub fn split(chain: &Chain, post: &Post, t: &Timing, dev_c: f64) -> Split {
     Split { signal, grid, i2r }
 }
 
-/// The LVS geometry of `s` with its nets named as the schematic's.
+/// The LVS geometry of `s` with its nets named as the schematic's,
+/// mapped one bit row at a time ([`Slice::sites`]).
 pub fn named(r: &Rules, s: &Slice, g: &Geometry) -> Result<Geometry, String> {
-    let seed = (g.nets().into_iter())
+    let seed: BTreeMap<String, String> = (g.nets().into_iter())
         .filter(|n| s.schematic.is_port(n))
         .map(|n| (n.clone(), n))
         .collect();
-    let map = geometry::map_nets(&s.sites(r), &calibrate::sites(g), &seed, 0.002)?;
+    let mut map = seed.clone();
+    for bit in 0..s.bits {
+        let mine: Vec<_> = (calibrate::sites(g).into_iter().zip(&g.devices))
+            .filter(|(_, d)| {
+                s.stage_at(r, d.x, d.y)
+                    .is_some_and(|k| s.stages[k].bit == bit)
+            })
+            .map(|(x, _)| x)
+            .collect();
+        for (k, v) in geometry::map_nets(&s.sites(r, bit), &mine, &seed, 0.002)? {
+            if map.get(&k).is_some_and(|x| *x != v) {
+                return Err(format!("net {k}: mapped to {} and {v}", map[&k]));
+            }
+            map.insert(k, v);
+        }
+    }
     Ok(g.renamed(&map))
 }
 
@@ -370,5 +393,6 @@ pub fn run(
         runs,
         split: split(chain, &post, &t, dev_c),
         temp: b.setup.temp,
+        bits: s.bits,
     })
 }

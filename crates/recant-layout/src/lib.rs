@@ -28,6 +28,7 @@ pub mod fit;
 pub mod gds;
 pub mod geometry;
 pub mod grid;
+pub mod grid_route;
 pub mod klayout;
 pub mod ladder;
 pub mod negotiate;
@@ -44,6 +45,7 @@ pub mod shapes;
 pub mod slice;
 pub mod slice_deck;
 pub mod slice_report;
+pub mod tapcell;
 pub mod template;
 
 use recant_spice::asap7::Flavor;

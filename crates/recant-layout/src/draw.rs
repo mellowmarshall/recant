@@ -6,14 +6,13 @@ use recant_spice::asap7::Flavor;
 
 use crate::place::{Plan, Row};
 use crate::route::{self, Routing};
-use crate::rules::Layer;
+use crate::rules::{Layer, Layers};
 use crate::schematic::Schematic;
 use crate::shapes::{Label, Layout, Rect};
 use crate::template::Template;
 
 /// The VT implant layer of `flavor` (none for RVT).
-fn vt(t: &Template, flavor: Flavor) -> Option<Layer> {
-    let l = &t.r.layers;
+pub fn vt(l: &Layers, flavor: Flavor) -> Option<Layer> {
     match flavor {
         Flavor::Rvt => None,
         Flavor::Lvt => Some(l.lvt),
@@ -50,7 +49,7 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
     if n0 < h {
         put(l.nselect, Rect::new(0, n0, w, h));
     }
-    if let Some(v) = vt(t, s.flavor) {
+    if let Some(v) = vt(l, s.flavor) {
         put(v, Rect::new(0, 0, w, h));
     }
     let mut y = r.fin_y0;

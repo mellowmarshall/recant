@@ -35,6 +35,8 @@ fn the_cli_writes_the_page_to_stdout_and_to_a_file() {
             "16",
             "--samples",
             "32",
+            "--columns",
+            "24",
         ])
         .status()
         .unwrap();
@@ -44,17 +46,26 @@ fn the_cli_writes_the_page_to_stdout_and_to_a_file() {
     let o = Options {
         samples: 32,
         window: 16,
+        columns: 24,
     };
     assert_eq!(file, html(&Report::gather(o).unwrap()).unwrap());
     let root = parse(&file).unwrap();
-    // clock, 6 tank, 2 energy, 5 sweep, 2 TID, 6 ballast.
-    assert_eq!(root.find("svg").len(), 1 + 6 + 2 + 5 + 2 + 6);
+    // clock, 6 tank, 2 energy, 5 sweep, 2 TID, 6 ballast, 2 charge, 2 SPICE.
+    assert_eq!(root.find("svg").len(), 1 + 6 + 2 + 5 + 2 + 6 + 2 + 2);
+    let bins: Vec<&str> = root
+        .find("svg")
+        .iter()
+        .filter_map(|s| s.attr("data-bin"))
+        .collect();
+    let pid = recant_viz::charge_run::ChargeRun::of(&recant_viz::charge_run::PROGRAMS[0]).unwrap();
+    assert_eq!(bins[0], pid.bin(24).to_string());
 }
 
 #[test]
 fn the_cli_refuses_bad_arguments() {
     for args in [
         &["--cycles", "0"][..],
+        &["--columns", "0"],
         &["--samples", "x"],
         &["--cycles"],
         &["--bogus"],

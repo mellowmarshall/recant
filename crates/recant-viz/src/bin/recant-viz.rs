@@ -1,9 +1,11 @@
-//! `recant-viz [-o OUT.html] [--cycles N] [--samples N]`
+//! `recant-viz [-o OUT.html] [--cycles N] [--samples N] [--columns N]`
 //!
-//! Runs the report kernels on the engine model, prices them, and writes
+//! Runs the report kernels on the engine model, prices them, runs the
+//! charge-map programs on the emulator, reads the SPICE records, and writes
 //! the self-contained HTML page of `recant_viz::page::html` to OUT.html,
 //! or to stdout without `-o`. `--cycles` is the most cycles of a tank
 //! trace drawn (default 64), `--samples` the clock-wave samples per cycle
+//! (default 64), `--columns` the charge map's columns per run direction
 //! (default 64).
 
 use std::io::Write;
@@ -11,7 +13,7 @@ use std::process::ExitCode;
 
 use recant_viz::report::{Options, Report};
 
-const USAGE: &str = "usage: recant-viz [-o OUT.html] [--cycles N] [--samples N]";
+const USAGE: &str = "usage: recant-viz [-o OUT.html] [--cycles N] [--samples N] [--columns N]";
 
 /// The parsed command line: options and the output path.
 fn parse(args: &[String]) -> Result<(Options, Option<String>), String> {
@@ -28,6 +30,7 @@ fn parse(args: &[String]) -> Result<(Options, Option<String>), String> {
             "-o" => out = Some(value()?.clone()),
             "--cycles" => o.window = count(value()?)?,
             "--samples" => o.samples = count(value()?)?,
+            "--columns" => o.columns = count(value()?)?,
             _ => return Err(format!("unknown argument {a}")),
         }
     }

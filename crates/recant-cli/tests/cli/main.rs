@@ -27,6 +27,7 @@ mod energy_budgets;
 mod energy_lock;
 mod examples;
 mod fleet_reads;
+mod harness;
 mod lifted_opt;
 mod lifted_opt_mem;
 mod lifted_store_mixed;

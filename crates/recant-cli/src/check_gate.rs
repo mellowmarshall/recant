@@ -30,21 +30,21 @@ use recant_syntax::laws::{BY_BUDGET, BY_CHECK, BY_COST, BY_PARK, BY_SPEC, checke
 use recant_syntax::render::{json_all, string};
 
 /// One budgeted entry point's verdict.
-struct Entry {
-    procedure: String,
+pub(crate) struct Entry {
+    pub(crate) procedure: String,
     limits: Vec<(usize, u64)>,
-    worst: Option<Events>,
+    pub(crate) worst: Option<Events>,
     aj: Option<Range>,
-    ok: bool,
+    pub(crate) ok: bool,
 }
 
 /// The budget verdict of a program.
-struct Budgets {
-    file: String,
-    program: String,
-    label: Option<String>,
-    entries: Vec<Entry>,
-    refusals: Vec<Note>,
+pub(crate) struct Budgets {
+    pub(crate) file: String,
+    pub(crate) program: String,
+    pub(crate) label: Option<String>,
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) refusals: Vec<Note>,
 }
 
 /// `recant check`.
@@ -61,7 +61,8 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     if !gate {
         return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!clean)]);
     }
-    let proofs = (c.prove && clean).then(|| prove(&src));
+    let lines = recant_syntax::runs::runs(&src).unwrap_or_default();
+    let proofs = (c.prove && clean).then(|| prove(&src, &lines));
     let budgets = match (&c.budgets, clean) {
         (Some(f), true) => Some(budgeted(&c.file, f, c.params.as_deref())?),
         _ => None,
@@ -99,7 +100,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
 
 /// The budget verdict of the native program `file` under the budget file
 /// `budgets` (`recant cost`'s inference and refusals).
-fn budgeted(file: &str, budgets: &str, params: Option<&str>) -> Result<Budgets, Exit> {
+pub(crate) fn budgeted(file: &str, budgets: &str, params: Option<&str>) -> Result<Budgets, Exit> {
     let (params, _) = profile_energy::params(&EnergyOpts {
         params: params.map(String::from),
         cmos_ops: None,
@@ -146,7 +147,9 @@ fn budgeted(file: &str, budgets: &str, params: Option<&str>) -> Result<Budgets, 
     Ok(out)
 }
 
-fn budgets_json(b: &Budgets) -> String {
+/// The budget verdict as one JSON object (the module documentation's
+/// `budgets`).
+pub(crate) fn budgets_json(b: &Budgets) -> String {
     let entries: Vec<String> = (b.entries.iter())
         .map(|e| {
             let limits: Vec<String> = (e.limits.iter())

@@ -1,7 +1,8 @@
 //! App 4's markdown section (#54): the system [I], the compute per event,
 //! the Amdahl table (compute-only against whole-system ratio), the CR2032
 //! lifetime with each harvester, the energy-neutral break-even and the
-//! Tier-2 NVM write endurance, from [`crate::apps_battery`]'s events.
+//! Tier-2 NVM write endurance, from [`crate::apps_battery`]'s events, then
+//! the same system with the radio ([`crate::apps_battery_radio`]).
 
 use std::fmt::Write;
 
@@ -13,6 +14,7 @@ use crate::apps_battery_nvm::{
     FRAME_HEADER_BYTES, LOG_REGION_BYTES, MISSION_YEARS, NVMS, WEAR_LEVELING,
 };
 use crate::apps_battery_power::{DAY_S, DUTY_HZ, HARVESTERS, Status, System, YEAR_S};
+use crate::apps_battery_radio as radio;
 
 /// `x` in 4 significant figures, in exponent form past 1e6 or under 1e-3.
 pub fn sig(x: f64) -> String {
@@ -23,7 +25,7 @@ pub fn sig(x: f64) -> String {
 }
 
 /// `x` as `low..high` in [`sig`] form, or one value when both ends agree.
-fn band(x: Pair) -> String {
+pub fn band(x: Pair) -> String {
     let (a, b) = (sig(x.0), sig(x.1));
     match a == b {
         true => a,
@@ -145,7 +147,7 @@ fn amdahl(s: &mut String, sys: &System, events: &[Event]) {
 
 /// One arm's lifetime cells at `hz` and harvest `w`: days, years, status
 /// (the band from its high-energy end to its low-energy end).
-fn life(sys: &System, e: &Event, j: Pair, active_s: f64, hz: f64, w: f64) -> [String; 3] {
+pub fn life(sys: &System, e: &Event, j: Pair, active_s: f64, hz: f64, w: f64) -> [String; 3] {
     let st = |x: f64| sys.status(x, active_s, e.adc_samples, hz, w);
     let (hi, lo) = (st(j.1), st(j.0));
     if hi == Status::Infeasible {
@@ -252,5 +254,6 @@ pub fn markdown(sys: &System, events: &[Event]) -> String {
     lifetime(&mut s, sys, events);
     neutral(&mut s, sys, events);
     nvm(&mut s, events);
+    radio::section(&mut s, sys, events);
     s
 }

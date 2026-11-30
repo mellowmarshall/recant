@@ -13,6 +13,8 @@
 //! - r (C_T·V² per delivered energy) and the η points: the #18 bank
 //!   (`bank_eta.tsv`) through the stage-2 set [SIM on I];
 //! - #301's domain stop and restart (`lal2_restart.tsv`; `switches_j` [I]);
+//! - the #740 EXCH-RAM memory step and its bank's standing hold, where the
+//!   pick has a bank slice (`calibrate::pick`'s `memory`) [SIM on I];
 //! - the front sensitivity's units (`lal2_front.tsv`): `dec5_31` and the
 //!   5-port ring hold `rf_hold_p5_ring` + `_arms` + `_sense` [SIM].
 //!
@@ -22,6 +24,7 @@
 //! ([`Prices::assumed`]) stay [I] either way.
 
 use recant_energy::calibrate::{Inputs, PICKS, Pair, SLICE_LEVELS, WORD_LEVELS, pick, stage2};
+use recant_energy::exch::Word;
 use recant_energy::measured::{Row, Table};
 use recant_energy::{Params, Tag, WORD_BITS};
 use recant_spice::tank_schema::ADDER_SE;
@@ -115,6 +118,9 @@ pub struct Prices {
     pub dec: Cost,
     /// One stored bit's 5-port ring hold per cycle, ring + arms + sense.
     pub ring_p5: Cost,
+    /// The measured memory step, where the pick has a bank slice: its
+    /// `hold` is the set's `omitted` standing hold.
+    pub memory: Option<Word>,
 }
 
 fn key<'a>(unit: &'a str, hz: &'a str, wire: &'a str) -> [(&'a str, &'a str); 5] {
@@ -217,6 +223,7 @@ impl Prices {
                 own: (ring.0, ring.0),
                 dlv: (ring.1, ring.1),
             },
+            memory: p.memory,
             params,
         })
     }

@@ -38,7 +38,9 @@
 //! endurance); [`crate::apps_battery_md`] renders the tables:
 //! [`crate::apps_battery_report`] for the engine apps at the committed
 //! tables (spec/engine/BATTERY.md), [`render_auv`] for App 2 on the core,
-//! whose tick needs `recant-workloads`' RV32IM IR.
+//! whose tick needs `recant-workloads`' RV32IM IR. [`crate::apps_battery_radio`]
+//! adds the radio to each event; [`crate::apps_battery_hold`] prices the
+//! EXCH-RAM bank's standing hold against App 3's window.
 
 use std::thread::{self, ScopedJoinHandle};
 
@@ -65,7 +67,7 @@ use crate::apps_battery_power::SYSTEM;
 use crate::scorecard_entry_pid::PID_SAMPLES;
 
 /// The system work not priced in any table [I].
-pub const NOT_PRICED: &str = "radio / RF transmission of the log frames not priced [I]; DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; App 2 on the engine array runs the scalar steady-state Q16.16 Kalman filter `ekf_1d_q16.rc` (fixed gain, no Jacobian, no matrix inverse) while Baseline A's `ekf_q16` runs the 4-state range-bearing `EkfQ16`, another filter [I]: that ratio compares two filters, not one filter on two machines [I]; the 6-DOF navigation EKF not priced on either side [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads and input streaming, controller-side im2col and pooling, `EkfQ16` on Recant)";
+pub const NOT_PRICED: &str = "radio / RF transmission of the log frames not priced [I] outside the Radio TX section (its payload bits only, a LOWER BOUND [I]); DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; App 2 on the engine array runs the scalar steady-state Q16.16 Kalman filter `ekf_1d_q16.rc` (fixed gain, no Jacobian, no matrix inverse) while Baseline A's `ekf_q16` runs the 4-state range-bearing `EkfQ16`, another filter [I]: that ratio compares two filters, not one filter on two machines [I]; the 6-DOF navigation EKF not priced on either side [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads and input streaming, controller-side im2col and pooling, `EkfQ16` on Recant)";
 
 /// The ADC samples of one App 1 grid cycle: the 64-point FFT's input [I].
 pub const GRID_ADC_SAMPLES: u32 = 64;
@@ -88,6 +90,9 @@ pub const STREAM_ADC_SAMPLES: u32 = STREAM_STEPS as u32;
 /// The log payload of one App 2 stream: each step's estimate and variance,
 /// Q16.16 [I].
 pub const STREAM_PAYLOAD_BYTES: u32 = 8 * STREAM_STEPS as u32;
+
+/// App 3 on `qcnn`, by its app name.
+pub const VIB_APP: &str = "App 3: infra_vibration_anomaly, `qcnn` (#48)";
 
 /// App 2's stream on the engine array, by its app name.
 pub const STREAM_APP: &str = "App 2 on the engine: `ekf_1d_q16.rc` (#46, #976)";
@@ -271,7 +276,7 @@ fn vib(cs: &[Case], p: &[Prices]) -> Result<Vec<Event>, String> {
     let rows = apps_vib::rows(&inf, p)?;
     let tank = apps_vib::tank(&inf, p)?;
     let run = EngineRun {
-        app: "App 3: infra_vibration_anomaly, `qcnn` (#48)".into(),
+        app: VIB_APP.into(),
         unit: "one inference (Q15 FIR + the qcnn GEMM tiles)",
         source: "`recant_engine::apps_vib` rows and tank",
         rows: rows

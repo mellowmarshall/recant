@@ -5,18 +5,22 @@
 //! committed ONNX CNN and the residual CNN) on the engine array against
 //! Baseline A's measured rows, and spec/engine/BATTERY.md, their committed
 //! render; App 2's `PidQ15::step` on Recant-Core joins it in the Tier 2
-//! AUV test ([`check_with_auv`]).
+//! AUV test ([`check_with_auv`]). The radio (`apps_battery_radio`) and the
+//! EXCH-RAM standing hold (`apps_battery_hold`, from the stage-2 set's own
+//! `memory`) are checked on the same events.
 
 use recant_cli::apps_auv::Tick;
 use recant_cli::apps_battery::{
-    self, Event, NOT_PRICED, STREAM_ADC_SAMPLES, STREAM_APP, STREAM_PAYLOAD_BYTES,
+    self, Event, NOT_PRICED, STREAM_ADC_SAMPLES, STREAM_APP, STREAM_PAYLOAD_BYTES, VIB_APP,
 };
 use recant_cli::apps_battery_ekf::{self, STREAM_PES, STREAM_STEPS};
+use recant_cli::apps_battery_hold::{self, KIB_BITS, WORKING_KIB, cap_kib, held_j, stopped_j};
 use recant_cli::apps_battery_md::{self, apps};
 use recant_cli::apps_battery_nvm::{FRAME_HEADER_BYTES, MISSION_YEARS, NVMS};
 use recant_cli::apps_battery_power::{
     CR2032, DUTY_HZ, HARVESTERS, SYSTEM, Status, System, Wake, YEAR_S,
 };
+use recant_cli::apps_battery_radio::{self as radio, CONTRAST_HZ, RADIO, piezo, txs};
 use recant_cli::apps_battery_report;
 use recant_engine::apps_report::{ONNX_MODELS, ONNX_RESIDUAL};
 use recant_engine::apps_vib::Inference;
@@ -173,6 +177,27 @@ fn battery_md_is_the_committed_live_render() {
     }
     assert!(md.contains("digits_resnet1d_qdq.onnx"));
     check_markdown(&md, &ev);
+    let hold = md
+        .find("## EXCH-RAM standing hold against App 3's window [SIM on I]")
+        .expect("the hold section");
+    assert_eq!(
+        &md[hold..],
+        apps_battery_hold::section(&p, &ev).trim_start()
+    );
+    for want in [
+        "#### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))",
+        "Hold 477.6..1965.7 aJ per held bit per cycle",
+        "App 3 window: 23785 cycles (busy and ring-up) = 2.3785 ms at 10 MHz",
+        "| 64 | 524288 | 5955.7..24513.1 | 2.789..181.930 | 2.504..10.306 |",
+        "must stop its idle sub-columns (#301)",
+    ] {
+        assert!(md[hold..].contains(want), "{want}");
+    }
+    assert!(!md[hold..].contains("#### stage2-1MHz"));
+    assert_eq!(
+        table_rows(&md[hold..], "#### stage2-10MHz"),
+        WORKING_KIB.len()
+    );
 }
 
 /// The shared overhead puts the system ratio strictly between the compute
@@ -361,6 +386,13 @@ fn check_markdown(md: &str, ev: &[Event]) {
         "PASS",
         "FAIL",
         "radio / RF transmission",
+        "outside the Radio TX section",
+        "### Radio TX [I]",
+        "14..32 nJ per payload bit [I]",
+        "LOWER BOUND",
+        "#### Frame size against the advantage",
+        "#### Per event",
+        "#### Radio-inclusive system by rate",
         "DC-DC converter",
         "harvester intermittency",
     ] {
@@ -372,22 +404,31 @@ fn check_markdown(md: &str, ev: &[Event]) {
     for e in ev {
         assert!(md.contains(&e.label) && md.contains(&e.app), "{e:?}");
     }
-    let lines = |head: &str| {
-        let at = md.find(head).expect(head);
-        md[at..]
-            .lines()
-            .skip_while(|l| !l.starts_with('|'))
-            .skip(2)
-            .take_while(|l| l.starts_with('|'))
-            .count()
-    };
+    let lines = |head: &str| table_rows(md, head);
     let n = DUTY_HZ.len() * ev.len();
     assert_eq!(lines("### Amdahl"), n);
     assert_eq!(lines("### CR2032 lifetime"), n * HARVESTERS.len());
+    assert_eq!(
+        lines("#### Frame size against the advantage"),
+        2 * apps(ev).len()
+    );
+    assert_eq!(lines("#### Per event"), 2 * ev.len());
+    assert_eq!(lines("#### Radio-inclusive system by rate"), 2 * n);
     for e in ev {
         assert!(md.contains(&e.label), "{}", e.label);
     }
     assert!(md.contains("CALIBRATED (stage2-10MHz") && md.contains("UNCALIBRATED (stage2-1MHz"));
+}
+
+/// The rows of the first table after `head` in `md`.
+fn table_rows(md: &str, head: &str) -> usize {
+    let at = md.find(head).expect(head);
+    md[at..]
+        .lines()
+        .skip_while(|l| !l.starts_with('|'))
+        .skip(2)
+        .take_while(|l| l.starts_with('|'))
+        .count()
 }
 
 /// The section carries the system, every table, the labels and every
@@ -433,4 +474,175 @@ pub fn check_with_auv(tick: &Tick) {
     assert_eq!(md, apps_battery_md::markdown(&SYSTEM, &ev));
     check_markdown(&md, &ev);
     println!("{md}");
+}
+
+/// The event of `app` at set `set`.
+fn event<'a>(ev: &'a [Event], app: &str, set: &str) -> &'a Event {
+    ev.iter()
+        .find(|e| e.app.starts_with(app) && e.set == set)
+        .unwrap_or_else(|| panic!("{app} at {set}"))
+}
+
+/// The radio is 14..32 nJ per payload bit [I] on each app's own frame:
+/// App 1's 126-byte frame, App 2's 104-byte stream, App 3's 12-byte
+/// verdict, and every raw frame of 8 + 2 bytes per ADC sample.
+#[test]
+fn battery_radio_prices_each_apps_own_frame() {
+    assert_eq!(RADIO.j_per_bit, (14e-9, 32e-9));
+    let ev = events();
+    let a1 = event(&ev, "App 1", "stage2-10MHz");
+    let a2 = event(&ev, STREAM_APP, "stage2-10MHz");
+    let a3 = event(&ev, VIB_APP, "stage2-10MHz");
+    let bytes = |e: &Event| txs(e).map(|t| t.bytes);
+    assert_eq!(bytes(a1), [126, 136]);
+    assert_eq!(bytes(a2), [104, 32]);
+    assert_eq!(bytes(a3), [12, 136]);
+    let (lo, hi) = RADIO.energy_j(126);
+    assert!(close(lo, 1008.0 * 14e-9) && close(hi, 1008.0 * 32e-9));
+    let (lo, hi) = RADIO.energy_j(12);
+    assert!(close(lo, 1344e-9) && close(hi, 3072e-9));
+    for e in &ev {
+        for t in txs(e) {
+            let x = RADIO.energy_j(t.bytes);
+            assert!(close(x.1 / x.0, 32.0 / 14.0), "{e:?}");
+            assert!(t.bytes > FRAME_HEADER_BYTES, "{e:?}");
+        }
+    }
+}
+
+/// The radio is the same on both sides: it pulls every system ratio
+/// toward 1, shortens every lifetime and lowers every neutral rate; with
+/// no radio energy the ratio is the existing system ratio.
+#[test]
+fn battery_radio_moves_the_system_toward_one() {
+    let h = piezo();
+    assert_eq!((h.name, h.watts), ("piezo vibration", 50e-6));
+    for e in &events() {
+        for hz in DUTY_HZ {
+            let bare = radio::ratio(&SYSTEM, e, (0.0, 0.0), hz);
+            let r = |j: f64| SYSTEM.ratio(j, e.baseline_j, e.adc_samples, hz);
+            assert!(close(bare.0, r(e.recant_j.0).min(r(e.recant_j.1))), "{e:?}");
+            assert!(close(bare.1, r(e.recant_j.0).max(r(e.recant_j.1))), "{e:?}");
+            for t in txs(e) {
+                let x = RADIO.energy_j(t.bytes);
+                let with = radio::ratio(&SYSTEM, e, x, hz);
+                assert!(with.0 <= with.1, "{e:?}");
+                for (b, w) in [(bare.0, with.0), (bare.1, with.1)] {
+                    assert!((w - 1.0).abs() < (b - 1.0).abs(), "{e:?} {hz} {t:?}");
+                }
+                for j in [e.recant_j.0, e.recant_j.1, e.baseline_j] {
+                    for xj in [x.0, x.1] {
+                        let life =
+                            |c: f64| SYSTEM.lifetime_s(SYSTEM.load_w(c, e.adc_samples, hz), 0.0);
+                        assert!(life(j + xj) <= life(j), "{e:?}");
+                        let f = |c: f64| SYSTEM.neutral_hz(c, e.adc_samples, h.watts);
+                        assert!(f(j + xj) < f(j), "{e:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// App 1's 126-byte frame swamps its compute: with the radio its system
+/// ratio is near 1 at 10 and 100 Hz. App 3's 12-byte verdict keeps a
+/// strong advantage there, and sending App 3's raw frame instead loses
+/// most of it.
+#[test]
+fn battery_radio_verdict_keeps_app3_advantage_where_app1_frame_loses_it() {
+    let ev = events();
+    let a1 = event(&ev, "App 1", "stage2-10MHz");
+    let a3 = event(&ev, VIB_APP, "stage2-10MHz");
+    let [frame1, _] = txs(a1).map(|t| RADIO.energy_j(t.bytes));
+    let [verdict, raw] = txs(a3).map(|t| RADIO.energy_j(t.bytes));
+    assert_eq!(CONTRAST_HZ, [10.0, 100.0]);
+    for hz in CONTRAST_HZ {
+        let one = radio::ratio(&SYSTEM, a1, frame1, hz);
+        let three = radio::ratio(&SYSTEM, a3, verdict, hz);
+        let three_raw = radio::ratio(&SYSTEM, a3, raw, hz);
+        assert!(0.94 < one.0 && one.1 < 1.0, "App 1 at {hz}: {one:?}");
+        assert!(radio::ratio(&SYSTEM, a1, (0.0, 0.0), hz).0 < 0.37, "{hz}");
+        assert!(0.15 < three.0 && three.1 < 0.41, "App 3 at {hz}: {three:?}");
+        assert!(
+            0.60 < three_raw.0 && three_raw.1 < 0.82,
+            "{hz}: {three_raw:?}"
+        );
+        assert!(three.1 < 0.45 * one.0, "{hz}: {three:?} {one:?}");
+        let years = |e: &Event, j: f64, x: f64| {
+            SYSTEM.lifetime_s(SYSTEM.load_w(j + x, e.adc_samples, hz), 0.0) / YEAR_S
+        };
+        let gain3 = years(a3, a3.recant_j.1, verdict.1) / years(a3, a3.baseline_j, verdict.1);
+        let gain1 = years(a1, a1.recant_j.0, frame1.0) / years(a1, a1.baseline_j, frame1.0);
+        assert!(gain3 > 2.3 && gain1 < 1.07, "{hz}: {gain3} {gain1}");
+    }
+}
+
+/// The standing hold is the stage-2 set's own: the `memory` of
+/// `calibrate::pick` at the 10 MHz pick, 477.6..1965.7 aJ per held bit
+/// and cycle as the set's `omitted` line states; the 1 MHz pick has none.
+#[test]
+fn battery_hold_is_the_stage2_sets_omitted_standing_hold() {
+    let t = Tables::committed().expect("tables");
+    for p in prices() {
+        let m = recant_energy::calibrate::pick(&t.inputs(), p.hz)
+            .expect("pick")
+            .memory;
+        assert_eq!(p.memory, m, "{}", p.name);
+        let omitted = p.params.omitted.as_deref().expect("omitted");
+        match &p.memory {
+            Some(w) => {
+                assert_eq!(p.name, "stage2-10MHz");
+                let want = format!(
+                    "{:.1}..{:.1} aJ per held bit",
+                    w.hold.0 * 1e18,
+                    w.hold.1 * 1e18
+                );
+                assert!(omitted.contains(&want), "{omitted}");
+                assert_eq!(want, "477.6..1965.7 aJ per held bit");
+                assert!(recant_energy::DEFAULT.contains(&want));
+            }
+            None => assert_eq!(p.name, "stage2-1MHz"),
+        }
+    }
+}
+
+/// Held unstopped through App 3's 23785-cycle window, 64 KiB costs more
+/// than App 3's whole compute and draws 2.5..10.3 mW at 10 MHz; held
+/// stopped (#301) it costs less than the compute's low end. The caps are
+/// a few KiB.
+#[test]
+fn battery_hold_caps_unstopped_sram_to_a_few_kib() {
+    let ev = events();
+    let p = prices()
+        .into_iter()
+        .find(|p| p.memory.is_some())
+        .expect("a bank pick");
+    let h = p.memory.as_ref().expect("memory").hold;
+    let e = event(&ev, VIB_APP, &p.name);
+    let n = apps_battery_hold::window(&p, e);
+    assert_eq!(n, 23785.0);
+    for kib in WORKING_KIB {
+        let bits = f64::from(kib) * KIB_BITS;
+        let held = held_j(h, bits, n);
+        assert!(close(held.0, bits * h.0 * n) && close(held.1, bits * h.1 * n));
+        let r = &p.restart;
+        let stopped = stopped_j(&p, bits, n);
+        assert!(close(
+            stopped,
+            bits * (r.stopped * n + r.restart + r.switches)
+        ));
+        assert!(stopped < held.0 / 300.0, "{kib}");
+    }
+    let bits = 64.0 * KIB_BITS;
+    let mw = held_j(h, bits, p.hz);
+    assert!((2.50e-3..2.51e-3).contains(&mw.0) && (10.30e-3..10.31e-3).contains(&mw.1));
+    assert!(held_j(h, bits, n).0 > e.recant_j.1);
+    assert!(stopped_j(&p, bits, n) < e.recant_j.0);
+    let window = cap_kib(h, e.recant_j, n);
+    assert!(close(held_j(h, window.0 * KIB_BITS, n).1, e.recant_j.0));
+    assert!(window.0 < 1.0 && window.1 < 32.0, "{window:?}");
+    let w = piezo().watts;
+    let cont = cap_kib(h, (w, w), p.hz);
+    assert!(close(held_j(h, cont.1 * KIB_BITS, p.hz).0, w));
+    assert!(cont.0 < 0.5 && cont.1 < 2.0, "{cont:?}");
 }

@@ -137,13 +137,11 @@ pub fn infer_alone(md: &Module) -> Option<Module> {
 }
 
 /// A store word's name: its variable, or `m[i]` for a ROM word.
-fn word_name(m: &Imported, i: usize) -> String {
-    let n = m.layout.vars.len();
-    m.layout
-        .vars
-        .get(i)
+fn word_name(vars: &[String], i: usize) -> String {
+    let n = vars.len();
+    vars.get(i)
         .cloned()
-        .unwrap_or(format!("m[{}]", i - n))
+        .unwrap_or_else(|| format!("m[{}]", i - n))
 }
 
 /// Run `c` from `start` in `dir`; its end state and steps, or a miss
@@ -167,8 +165,16 @@ fn run(
     })
 }
 
-/// Push the first store word where `got` differs from `want`.
-fn words(m: &Imported, out: &mut Vec<Miss>, at: (usize, &'static str), want: &[u32], got: &[u32]) {
+/// Push the first store word where `got` differs from `want`, with
+/// indices offset by `base` in the flat store.
+fn words_from(
+    vars: &[String],
+    out: &mut Vec<Miss>,
+    at: (usize, &'static str),
+    base: usize,
+    want: &[u32],
+    got: &[u32],
+) {
     let n = want.len().max(got.len());
     let differs = |i: &usize| want.get(*i) != got.get(*i);
     if let Some(i) = (0..n).find(differs) {
@@ -176,13 +182,18 @@ fn words(m: &Imported, out: &mut Vec<Miss>, at: (usize, &'static str), want: &[u
         out.push(Miss {
             row: at.0,
             check: at.1,
-            what: word_name(m, i),
-            index: i,
+            what: word_name(vars, base + i),
+            index: base + i,
             want: show(want.get(i)),
             got: show(got.get(i)),
             count: (0..n).filter(differs).count(),
         });
     }
+}
+
+/// Push the first store word where `got` differs from `want`.
+fn words(m: &Imported, out: &mut Vec<Miss>, at: (usize, &'static str), want: &[u32], got: &[u32]) {
+    words_from(&m.layout.vars, out, at, 0, want, got);
 }
 
 /// Row `r` on R-MIR: `main` (`c`) and `infer` alone (`alone`), each
@@ -210,11 +221,15 @@ fn on_rmir(
     let want: Vec<i32> = row.q.last().cloned().unwrap_or_default();
     let got: Vec<i32> = w[lay.output.clone()].iter().map(|v| *v as i32).collect();
     diff(out, (r, "rmir_output"), "output", &want, &got, int);
-    let mut kept = start[lay.input.clone()].to_vec();
-    kept.extend(&m.rom.words);
-    let mut now = w[lay.input.clone()].to_vec();
-    now.extend(&w[n..]);
-    words(m, out, (r, "rmir_kept"), &kept, &now);
+    words_from(
+        &lay.vars,
+        out,
+        (r, "rmir_kept"),
+        lay.input.start,
+        &start[lay.input.clone()],
+        &w[lay.input.clone()],
+    );
+    words_from(&lay.vars, out, (r, "rmir_kept"), n, &m.rom.words, &w[n..]);
     let zeroed: Vec<usize> = lay.hidden.clone().chain(lay.scratch.clone()).collect();
     let zero_words = |w: &[u32]| zeroed.iter().map(|i| w[*i]).collect::<Vec<_>>();
     let nonzero = zeroed.iter().find(|i| w[**i] != 0);
@@ -223,7 +238,7 @@ fn on_rmir(
         out.push(Miss {
             row: r,
             check: "rmir_zero",
-            what: word_name(m, *i),
+            what: word_name(&lay.vars, *i),
             index: *i,
             want: "0".into(),
             got: w[*i].to_string(),
@@ -286,7 +301,7 @@ fn parked(
     let mut ms = Vec::new();
     diff(&mut ms, (r, "rmir_park"), "parks", &want, &got, park);
     for mut miss in ms {
-        miss.what = word_name(m, miss.index);
+        miss.what = word_name(&lay.vars, miss.index);
         out.push(miss);
     }
     if let Ok((back, _)) = run(alone, Dir::Backward, end, (r, "rmir_park")).map_err(|e| out.push(e))
@@ -328,5 +343,32 @@ pub fn verify(
         row,
         steps,
         misses,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{word_name, words_from};
+
+    #[test]
+    fn word_name_handles_var_and_rom_indices_without_underflow() {
+        let vars = vec!["x0".into(), "y0".into(), "acc".into()];
+        assert_eq!(word_name(&vars, 0), "x0");
+        assert_eq!(word_name(&vars, 2), "acc");
+        assert_eq!(word_name(&vars, 3), "m[0]");
+        assert_eq!(word_name(&vars, 6), "m[3]");
+    }
+
+    #[test]
+    fn words_from_names_var_and_rom_misses_at_flat_store_index() {
+        let vars = vec!["x0".into(), "y0".into(), "acc".into()];
+        let mut misses = Vec::new();
+        words_from(&vars, &mut misses, (0, "rmir_kept"), 0, &[10], &[11]);
+        words_from(&vars, &mut misses, (0, "rmir_kept"), 3, &[5, 6], &[5, 9]);
+        assert_eq!(misses.len(), 2);
+        assert_eq!(misses[0].what, "x0");
+        assert_eq!(misses[0].index, 0);
+        assert_eq!(misses[1].what, "m[1]");
+        assert_eq!(misses[1].index, 4);
     }
 }

@@ -16,6 +16,15 @@ mod aimed_meta_di_ir;
 mod aimed_meta_ir;
 #[path = "../support/aimed_meta_nodes_ir.rs"]
 mod aimed_meta_nodes_ir;
+/// `aes_call_src.rs`'s `crate::aes128`: the workloads' own, so its callers
+/// run natively as written (#1026).
+mod aes128 {
+    pub use recant_workloads::aes128::{gmul, sbox};
+}
+#[path = "../support/aes_call_ir.rs"]
+mod aes_call_ir;
+#[path = "../support/aes_call_src.rs"]
+mod aes_call_src;
 #[path = "../support/beachhead_12_ir.rs"]
 mod beachhead_12_ir;
 #[path = "../support/clamp_r_ir.rs"]
@@ -77,6 +86,7 @@ mod two64_ir;
 #[path = "../support/xcorr_ir.rs"]
 mod xcorr_ir;
 
+mod aes_call;
 mod arrays;
 mod beachhead_12;
 mod default_target;

@@ -371,7 +371,7 @@ pub(crate) fn check(
                     }
                 }
             }
-            "call" => {
+            "call" | "scall" => {
                 let cal = gs.next().unwrap_or_default();
                 if let Some(cg) = toks.iter().map(|t| t.0.as_str()).find(|s| group(s)) {
                     group_jobs.push((

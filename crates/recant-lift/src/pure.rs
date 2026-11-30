@@ -174,7 +174,7 @@ fn consumer_accepts_pure(consumer: &Op, name: &str, sz: usize) -> bool {
 /// `Bind::Pure` folding (matching `recant-smt::lift_struct_match`).
 pub(crate) fn is_pure_foldable(op: &Op) -> bool {
     match op {
-        Op::Div(..) | Op::Load(..) | Op::Store(..) => false,
+        Op::Div(..) | Op::Load(..) | Op::Store(..) | Op::Call(..) => false,
         Op::Bin(Bin::Shl | Bin::Lshr | Bin::Ashr, _, Operand::Local(_)) => false,
         Op::Intrinsic(Intrinsic::Fshl | Intrinsic::Fshr, args)
             if matches!(args.get(2), Some(Operand::Local(_))) =>

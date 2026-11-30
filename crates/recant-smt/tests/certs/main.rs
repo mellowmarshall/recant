@@ -10,6 +10,8 @@ extern crate alloc;
 // the module whose name sorts first, so they start first (before #288
 // they started last and ran alone at the end of the suite).
 mod algorithms;
+// #1026's tests sort after the published algorithms' (a module name
+// after `algorithms`), and `-- aes_call` still selects them
 mod arrays;
 mod backend;
 mod backend_andn;
@@ -109,6 +111,8 @@ mod refused;
 mod ret_reader;
 mod rewrite;
 mod rules;
+#[path = "aes_call.rs"]
+mod scall_aes_call;
 mod sched;
 mod segments;
 mod select_cswap;

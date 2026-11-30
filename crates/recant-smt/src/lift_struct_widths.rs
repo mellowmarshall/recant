@@ -99,6 +99,9 @@ pub fn check(f: &Func) -> Result<(), String> {
                 }
                 Kind::Cast { from, a, .. } => at(a, *from, "a cast's operand")?,
                 Kind::Freeze(a) => at(a, w, "a freeze's operand")?,
+                Kind::Call(_, args) => args
+                    .iter()
+                    .try_for_each(|(aw, a)| at(a, *aw, "a call's argument"))?,
                 Kind::Intrinsic(f, args) => {
                     for (k, (a, _)) in args.iter().enumerate() {
                         match (f.as_str(), k) {

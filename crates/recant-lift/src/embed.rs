@@ -120,6 +120,10 @@ pub struct Lifted {
     /// arrays (`crate::memory`, `crate::wrap`): then [`Lifted::module`] is
     /// the scalar program on the words it touches.
     pub memory: Option<crate::wrap::Wrapped>,
+    /// The pure scalar functions it calls, each lifted once, each after
+    /// its own callees (#1026, `crate::scall`): their procedures come
+    /// before `main`, their variables after its own.
+    pub callees: Vec<crate::scall::Callee>,
 }
 
 impl Lifted {
@@ -243,7 +247,19 @@ fn lift_as(
     slices: &[(&str, u32)],
     most: Contract,
 ) -> Result<Lifted, Error> {
+    lift_in(gated, (name, slices), most, &[])
+}
+
+/// [`lift_as`] with the lifts of `stack` under way (`crate::scall_module`).
+fn lift_in(
+    gated: &crate::Gated<'_>,
+    (name, slices): (&str, &[(&str, u32)]),
+    most: Contract,
+    stack: &[String],
+) -> Result<Lifted, Error> {
     let f = parse::function_with_gated(gated, name, slices)?;
+    let lift = |c: &str, s: &[String]| lift_in(gated, (c, &[]), Contract::Copy, s);
+    let callees = crate::scall_module::callees(&f, stack, &lift)?;
     let pos = Positions::of(gated.ir());
     let mut plan = Vec::new();
     // the loops of more than one block, the outermost first: unrolling a
@@ -277,7 +293,7 @@ fn lift_as(
         let insts = sized(&g, &f.name)?;
         recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
         let walk = |preserve: bool, down: Option<(String, String)>| {
-            build(&pos, &g, plan.clone(), most, (preserve, down))
+            build((&pos, &callees), &g, plan.clone(), most, (preserve, down))
         };
         let (e, at) = match walk(false, None) {
             // (erased here when the first walk changed no input:
@@ -382,7 +398,7 @@ fn sized(g: &Function, func: &str) -> Result<usize, Error> {
 /// (`crate::inplace`); whether a walk with the inputs kept may erase it,
 /// or on a failure the loop block whose in-place lift failed, if one did.
 fn build(
-    pos: &Positions,
+    (pos, callees): (&Positions, &[crate::scall::Callee]),
     f: &Function,
     unrolled: Vec<Unrolled>,
     most: Contract,
@@ -396,6 +412,7 @@ fn build(
         .map(|(i, (p, _))| format!("in{i}_{}", ident(p)))
         .collect();
     let mut w = Walk::new(f, cfg, &inputs);
+    w.copies = crate::scall_module::copies(callees);
     w.at = pos;
     w.preserve_inputs = preserve;
     w.down = down;
@@ -429,7 +446,9 @@ fn build(
         .as_ref()
         .filter(|m| m.arrays.iter().any(|a| a.shadow.is_some()));
     let consume = match (most, written) {
-        (Contract::Consume, None) => crate::consume::outputs(&w, &inputs, &ret),
+        (Contract::Consume, None) if callees.is_empty() => {
+            crate::consume::outputs(&w, &inputs, &ret)
+        }
         _ => None,
     };
     let results = f.rets.len();
@@ -481,10 +500,19 @@ fn build(
         .map(String::as_str)
         .chain(w.ancillas.iter().map(|(v, _)| v.as_str()))
         .collect();
-    let headers: Vec<_> = w.tops.iter().map(|t| t.header(&store)).collect();
+    // each callee's variables and procedure (`crate::scall_module`): the
+    // relations state the whole store
+    let (their, mut procs) = crate::scall_module::procs(callees);
+    let all: Vec<&str> = store
+        .iter()
+        .copied()
+        .chain(their.iter().map(String::as_str))
+        .collect();
+    let headers: Vec<_> = w.tops.iter().map(|t| t.header(&all)).collect();
     let trips = crate::trips::state(f, &headers);
     let whole = crate::trips::whole(f, &trips);
-    let one = crate::erase::eligible(f, w.tops.len(), &trips).filter(|_| unrolled.is_empty());
+    let one = crate::erase::eligible(f, w.tops.len(), &trips)
+        .filter(|_| unrolled.is_empty() && callees.is_empty());
     let erase = match (consuming, one) {
         (false, Some(trip)) => crate::erase::build(&crate::erase::Input {
             params: f.params.iter().map(|(p, _)| p.clone()).collect(),
@@ -514,17 +542,18 @@ fn build(
     let mut body = compute.clone();
     body.extend(copies);
     body.extend(uncompute.iter().cloned());
-    let vars: Vec<Name> = store.iter().copied().map(name_of).collect();
+    let vars: Vec<Name> = all.iter().copied().map(name_of).collect();
+    procs.push(Procedure {
+        name: Name {
+            text: MAIN.to_string(),
+            span: pos.line(f.line),
+        },
+        body,
+        span: Span::default(),
+    });
     let program = Program {
         vars,
-        procs: vec![Procedure {
-            name: Name {
-                text: MAIN.to_string(),
-                span: pos.line(f.line),
-            },
-            body,
-            span: Span::default(),
-        }],
+        procs,
         span: Span::default(),
     };
     let module = lower(&program).map_err(|d| (Error::Internal(format!("{d:?}")), None))?;
@@ -564,6 +593,7 @@ fn build(
         slices: f.slices.clone(),
         stats,
         memory: None,
+        callees: callees.to_vec(),
     };
     if let Some(m) = f.memory.clone() {
         l.memory = Some(crate::wrap::wrap(&l, m).map_err(|e| (Error::Internal(e), None))?);

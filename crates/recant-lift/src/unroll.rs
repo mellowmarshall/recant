@@ -453,7 +453,7 @@ fn rename_op(op: &mut crate::llvm::Op, ren: &dyn Fn(&Operand) -> Operand) {
             *x = ren(x);
             *v = ren(v);
         }
-        Op::Intrinsic(_, args) => args.iter_mut().for_each(|a| *a = ren(a)),
+        Op::Intrinsic(_, args) | Op::Call(_, args) => args.iter_mut().for_each(|a| *a = ren(a)),
     }
 }
 

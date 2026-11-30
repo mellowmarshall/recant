@@ -131,7 +131,7 @@ pub fn forward_equiv(
         (Target::Main, Dir::Forward),
         &x,
         (Side::machine(&[], &[], mem.clone()), live.clone()),
-        None,
+        (None, None),
     )?;
     let r_peb = rmir::run(
         &mut s,
@@ -139,7 +139,7 @@ pub fn forward_equiv(
         (Target::Main, Dir::Forward),
         &x,
         (Side::machine(&[], &[], mem), live),
-        None,
+        (None, None),
     )?;
     let mut premises = s.clone();
     premises.assert_named("orig_can_end", &r_orig.ok);

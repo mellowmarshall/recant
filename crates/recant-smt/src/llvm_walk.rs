@@ -96,6 +96,8 @@ pub(crate) fn params(s: &mut Script, f: &Func, prefix: &str) -> Result<Params, L
 }
 
 fn reading(s: &mut Script, f: &Func, prefix: &str, poison: bool) -> Result<Reading, LlvmError> {
+    // each callee's function, uninterpreted (`crate::llvm_scall`)
+    crate::llvm_scall::declare(s, f);
     let (env, mut pre, params) = params(s, f, prefix)?;
     let reached = reach(f, 0, &BTreeSet::new())?;
     if let Some(b) = (0..f.blocks.len()).find(|b| !reached.contains(b)) {

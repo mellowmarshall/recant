@@ -470,10 +470,17 @@ pub fn encode(
     c: &Checked,
     (target, dir): (Target, Dir),
     start: &[String],
-    div: Option<&Chains>,
+    (div, calls): (Option<&Chains>, Option<&crate::rmir_scall::Sites>),
 ) -> Result<Run, EncodeError> {
     let parks = vec![crate::machine::live(); start.len()];
-    crate::rmir::run(s, c, (target, dir), start, (Side::words(), parks), div)
+    crate::rmir::run(
+        s,
+        c,
+        (target, dir),
+        start,
+        (Side::words(), parks),
+        (div, calls),
+    )
 }
 
 /// [`crate::rmir::encode_machine`], each chain of `div` run as its effect.
@@ -482,11 +489,18 @@ pub fn encode_machine(
     c: &Checked,
     (target, dir): (Target, Dir),
     start: &Start,
-    div: Option<&Chains>,
+    (div, calls): (Option<&Chains>, Option<&crate::rmir_scall::Sites>),
 ) -> Result<Run, EncodeError> {
     let side = Side::machine(&[], &[], Some(start.mem.clone()));
     let parks = start.parks.clone();
-    crate::rmir::run(s, c, (target, dir), &start.words, (side, parks), div)
+    crate::rmir::run(
+        s,
+        c,
+        (target, dir),
+        &start.words,
+        (side, parks),
+        (div, calls),
+    )
 }
 
 /// One block's run in an encoder ([`crate::rmir`]'s `Body`): its

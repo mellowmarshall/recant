@@ -43,6 +43,10 @@ pub(crate) struct St<'a> {
     /// Each in-place loop met, for a closed-form erase
     /// ([`crate::lift_struct_erase`]).
     pub(crate) seen: Vec<crate::lift_struct_erase::Seen>,
+    /// Each callee's call site, by symbol ([`crate::lift_call`], #1026).
+    pub(crate) sites: HashMap<String, crate::lift_call::Site>,
+    /// Each call site matched: its callee and its value's ancilla.
+    pub(crate) calls: Vec<(String, String, crate::lift_call::Site)>,
 }
 
 /// Upper bound on AST nodes in any single cached [`Loc::Pure`] expression so
@@ -443,6 +447,8 @@ start:
             bounds: HashMap::new(),
             marks: HashMap::new(),
             seen: Vec::new(),
+            sites: HashMap::new(),
+            calls: Vec::new(),
         };
         let mut p = Path {
             env: HashMap::from([("a".into(), Loc::Var("x0".into()))]),

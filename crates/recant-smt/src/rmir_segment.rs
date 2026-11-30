@@ -53,6 +53,7 @@ pub fn segment(
         stack: vec![],
         known: Known::default(),
         div,
+        calls: None,
     };
     let mut b = Body::new(p);
     b.cuts.clone_from(cuts);

@@ -48,6 +48,10 @@ impl St<'_> {
         at: &mut usize,
     ) -> Result<usize, String> {
         let i = &self.f.blocks[b].insts[k];
+        if let Kind::Call(g, _) = &i.kind {
+            self.call(p, (i, g), stmts, at)?; // `crate::lift_call`
+            return Ok(1);
+        }
         if let Kind::NoPanic { c, on, callee } = &i.kind {
             crate::llvm_panic::stated(self.l, &self.f.blocks[b].label, (c, *on), callee)?;
             return Ok(1);

@@ -184,6 +184,12 @@ impl Walk<'_> {
                 // no certificate covers it yet (`crate::store`, #51)
                 return Err(crate::store::in_loop(&self.f.name, inst.line));
             }
+            if let Op::Call(callee, _) = &inst.op {
+                // a call site is no update in place: the loop is unrolled
+                // when its trips are bounded (`crate::scall`, #1026)
+                let msg = format!("the call `%{}` of `@{callee}` is not in place", inst.name);
+                return Err(self.not_in_place(b, inst.line, msg));
+            }
             self.rules
                 .insert(inst.name.clone(), crate::rules::name(&inst.op));
             if self.skip_direct((b, i), &mut ctx, &byte) {

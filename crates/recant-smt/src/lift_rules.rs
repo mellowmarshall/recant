@@ -103,6 +103,7 @@ fn shape(i: &Ins) -> Result<Shape, String> {
             let vs = args.iter().take(n).map(|(a, _)| (a.clone(), w)).collect();
             (name.clone(), vs, w)
         }
+        Kind::Call(..) => ("call".into(), Vec::new(), w),
         Kind::Assume(_) => return Err("llvm.assume has no rule".into()),
         Kind::NoPanic { .. } => return Err("a guarded panic has no rule".into()),
         Kind::Load { idx, from, .. } => ("load".into(), vec![(idx.clone(), *from)], *from),
@@ -154,6 +155,11 @@ pub fn matched_in(
         Form::Store => {
             return Err(format!(
                 "`{name}`: a store's template is `crate::lift_store`'s"
+            ));
+        }
+        Form::Call => {
+            return Err(format!(
+                "`{name}`: a call's template is its site's (`crate::lift_call`)"
             ));
         }
     };
@@ -452,5 +458,6 @@ pub(crate) fn rename_operands(k: &mut Kind) {
             f(val);
         }
         Kind::Intrinsic(_, args) => args.iter_mut().for_each(|(a, _)| f(a)),
+        Kind::Call(_, args) => args.iter_mut().for_each(|(_, a)| f(a)),
     }
 }

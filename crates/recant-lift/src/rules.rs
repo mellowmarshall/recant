@@ -58,6 +58,10 @@ pub enum Form {
     /// A store at a run-time index (#387, `crate::store`): an exchange into
     /// a history word, no expression.
     Store,
+    /// A call of a pure scalar function of the module (#1026,
+    /// `crate::scall`): the arguments copied into the callee's inputs,
+    /// `call`, the result copied out, `uncall`, the inputs cleared.
+    Call,
 }
 
 /// One rule.
@@ -181,6 +185,11 @@ pub const RULES: &[Rule] = &[
         form: Form::Store,
         pre: &[],
     },
+    Rule {
+        name: "call",
+        form: Form::Call,
+        pre: &[],
+    },
 ];
 
 /// The rule named `name`.
@@ -238,6 +247,7 @@ pub fn name(op: &Op) -> &'static str {
         Op::Div(Div::Urem, _, _) => "urem",
         Op::Load(..) => "load",
         Op::Store(..) => "store",
+        Op::Call(..) => "call",
     }
 }
 

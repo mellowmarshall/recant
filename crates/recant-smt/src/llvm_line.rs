@@ -96,7 +96,7 @@ pub(crate) fn line_with(text: &str, allow_64: bool) -> Result<Line, String> {
     }
 }
 
-fn ins(name: Option<String>, width: u32, kind: Kind) -> Result<Line, String> {
+pub(crate) fn ins(name: Option<String>, width: u32, kind: Kind) -> Result<Line, String> {
     Ok(Line::Ins(Ins { name, width, kind }))
 }
 
@@ -221,6 +221,10 @@ fn call(name: Option<String>, rest: &str, allow_64: bool) -> Result<Line, String
         return Ok(Line::Call(callee.trim_matches('"').to_string()));
     }
     let ret = rest[..at].split_whitespace().last().unwrap_or_default();
+    if name.is_some() && !callee.starts_with("llvm.") {
+        // a pure scalar function of the module (`crate::llvm_scall`)
+        return crate::llvm_scall::line(name, (callee, ret), parens(rest, open)?);
+    }
     let args = split_top(parens(rest, open)?).into_iter().map(
         |a| -> Result<(u32, Arg, Option<Range>), String> {
             let toks: Vec<&str> = a.split_whitespace().collect();

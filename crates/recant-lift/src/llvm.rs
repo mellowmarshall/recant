@@ -193,6 +193,11 @@ pub enum Op {
     /// statements `h ^= v; h <=> m[s + k + x]` on the array's shadow `s`,
     /// `h` the history word.
     Store(usize, u32, Operand, Operand),
+    /// A call of a pure scalar function the module defines (#1026,
+    /// `crate::scall`): its symbol and arguments, each of its parameter's
+    /// width. Not one expression either: the call site's statements, the
+    /// callee lifted once as a procedure of its own.
+    Call(String, Vec<Operand>),
 }
 
 impl Op {
@@ -202,7 +207,7 @@ impl Op {
             Op::Bin(_, a, b) | Op::Icmp(_, a, b) | Op::Div(_, a, b) => vec![a, b],
             Op::Select(c, a, b) => vec![c, a, b],
             Op::Zext(a) | Op::Sext(a) | Op::Trunc(a) | Op::Freeze(a) | Op::Load(_, _, a) => vec![a],
-            Op::Intrinsic(_, args) => args.iter().collect(),
+            Op::Intrinsic(_, args) | Op::Call(_, args) => args.iter().collect(),
             Op::Store(_, _, x, v) => vec![x, v],
         }
     }

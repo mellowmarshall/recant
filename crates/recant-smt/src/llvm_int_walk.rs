@@ -248,6 +248,7 @@ fn operands(k: &Kind) -> Vec<&Arg> {
         Kind::Select(c, a, b) => vec![c, a, b],
         Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => vec![a],
         Kind::Intrinsic(_, args) => args.iter().map(|(a, _)| a).collect(),
+        Kind::Call(_, args) => args.iter().map(|(_, a)| a).collect(),
         Kind::NoPanic { c, .. } => vec![c],
         Kind::Load { idx, .. } => vec![idx],
         Kind::Store { idx, val, .. } => vec![idx, val],

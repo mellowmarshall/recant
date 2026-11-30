@@ -212,6 +212,10 @@ impl Reader {
             b.panic = Some(callee.to_string());
             return Ok(());
         }
+        if !callee.starts_with("llvm.") {
+            // a pure scalar function of the module (`crate::scall`, #1026)
+            return self.scall(line, (name, callee), (args, ret), b);
+        }
         let base = match callee.split('.').collect::<Vec<_>>()[..] {
             ["llvm", "usub", "sat", ..] => "llvm.usub.sat".to_string(),
             ["llvm", f, ..] => format!("llvm.{f}"),

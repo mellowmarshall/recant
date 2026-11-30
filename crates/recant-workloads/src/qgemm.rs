@@ -97,6 +97,10 @@ pub fn accumulate(a: &QMatrix, w: &QMatrix, bias: &[i32]) -> Vec<i32> {
     w.check();
     assert_eq!(a.cols, w.cols, "inner dimensions differ");
     assert_eq!(bias.len(), w.rows, "one bias per output channel");
+    #[cfg(all(feature = "xcv", target_arch = "riscv32"))]
+    if let Some(out) = crate::xcv::accumulate(a, w, bias) {
+        return out;
+    }
     let mut out = Vec::with_capacity(a.rows * w.rows);
     for i in 0..a.rows {
         for (j, &b) in bias.iter().enumerate() {
@@ -119,4 +123,173 @@ pub fn qgemm(a: &QMatrix, w: &QMatrix, bias: &[i32], out: &OutputQuant) -> Vec<i
         .enumerate()
         .map(|(idx, &acc)| out.apply(acc, idx % w.rows))
         .collect()
+}
+
+/// The Numerical Recipes LCG, s ← 1664525·s + 1013904223 (mod 2³²): the
+/// inputs of the GEMM tile and of other kernel instances.
+#[derive(Clone, Debug)]
+pub struct Lcg(pub u32);
+
+impl Lcg {
+    /// The next state.
+    pub fn next_u32(&mut self) -> u32 {
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        self.0
+    }
+
+    /// The top 16 bits as an `i16`.
+    pub fn next_i16(&mut self) -> i16 {
+        (self.next_u32() >> 16) as u16 as i16
+    }
+
+    /// The top 8 bits as an `i8`.
+    pub fn next_i8(&mut self) -> i8 {
+        (self.next_u32() >> 24) as u8 as i8
+    }
+
+    /// `n` bytes.
+    pub fn bytes(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| (self.next_u32() >> 24) as u8).collect()
+    }
+}
+
+/// A GEMM instance: A 4 × K, W 4 × K, bias, per-channel multipliers. The
+/// engine's GEMM tile (recant-engine) and the baselines' `qgemm`
+/// workload are [`GemmInput::tile`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GemmInput {
+    /// A's elements.
+    pub a: Vec<i8>,
+    /// W's elements.
+    pub w: Vec<i8>,
+    /// Inner dimension.
+    pub k: usize,
+    /// A's zero point.
+    pub za: i8,
+    /// W's zero point.
+    pub zw: i8,
+    /// One bias per channel.
+    pub bias: Vec<i32>,
+    /// One multiplier per channel.
+    pub requant: Vec<Requant>,
+    /// Output zero point.
+    pub zout: i8,
+    /// The activation clamp.
+    pub act: Activation,
+}
+
+/// The tile's seed, inner dimension, W zero point and ReLU.
+pub const TILE: (u32, usize, i8, bool) = (84, 16, 0, true);
+
+/// The tile's multipliers: [`Requant::per_channel`] of its drawn weight
+/// scales, as integers, so a core without an FPU need not compute them
+/// (`GemmInput::tile() == GemmInput::random(TILE)`, a test).
+pub const TILE_REQUANT: [Requant; 4] = [
+    Requant {
+        multiplier: 2_144_047_616,
+        shift: -9,
+    },
+    Requant {
+        multiplier: 1_209_462_784,
+        shift: -9,
+    },
+    Requant {
+        multiplier: 1_676_755_200,
+        shift: -8,
+    },
+    Requant {
+        multiplier: 1_209_462_784,
+        shift: -8,
+    },
+];
+
+impl GemmInput {
+    /// A pseudo-random instance (seed `seed`): its multipliers are
+    /// [`Requant::per_channel`]`(0.05, scales, 0.1)` of drawn weight scales
+    /// 0.002 + d·10⁻⁴, d < 100.
+    pub fn random(seed: u32, k: usize, zw: i8, relu: bool) -> GemmInput {
+        Self::draw(seed, k, zw, relu, |d| {
+            let scales = d.map(|d| 0.002 + d as f32 * 1e-4);
+            Requant::per_channel(0.05, &scales, 0.1)
+        })
+    }
+
+    /// The tile, `random` with [`TILE`], its multipliers [`TILE_REQUANT`].
+    pub fn tile() -> GemmInput {
+        let (seed, k, zw, relu) = TILE;
+        Self::draw(seed, k, zw, relu, |_| TILE_REQUANT.to_vec())
+    }
+
+    /// The instance of `seed`, with the multipliers `requant` makes of the
+    /// four scale draws.
+    fn draw(
+        seed: u32,
+        k: usize,
+        zw: i8,
+        relu: bool,
+        requant: impl FnOnce([u32; 4]) -> Vec<Requant>,
+    ) -> GemmInput {
+        let mut g = Lcg(seed);
+        let a = (0..4 * k).map(|_| g.next_i8()).collect();
+        let w = (0..4 * k).map(|_| g.next_i8()).collect();
+        let bias = (0..4)
+            .map(|_| (g.next_u32() % 4001) as i32 - 2000)
+            .collect();
+        let requant = requant(core::array::from_fn(|_| g.next_u32() % 100));
+        let zout = g.next_i8() / 4;
+        GemmInput {
+            a,
+            w,
+            k,
+            za: g.next_i8() / 2,
+            zw,
+            bias,
+            requant,
+            zout,
+            act: if relu {
+                Activation::relu(zout)
+            } else {
+                Activation::NONE
+            },
+        }
+    }
+
+    /// A, W and the output quantization, as [`qgemm`] takes them.
+    pub fn operands(&self) -> (QMatrix<'_>, QMatrix<'_>, OutputQuant<'_>) {
+        let a = QMatrix {
+            data: &self.a,
+            rows: 4,
+            cols: self.k,
+            zero_point: self.za,
+        };
+        let w = QMatrix {
+            data: &self.w,
+            rows: 4,
+            cols: self.k,
+            zero_point: self.zw,
+        };
+        let out = OutputQuant {
+            requant: &self.requant,
+            zero_point: self.zout,
+            act: self.act,
+        };
+        (a, w, out)
+    }
+
+    /// The golden product C = [`qgemm`] of the instance, 4 × 4 row-major.
+    pub fn qgemm(&self) -> Vec<i8> {
+        let (a, w, out) = self.operands();
+        qgemm(&a, &w, &self.bias, &out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tile_requant_is_per_channel_of_the_drawn_scales() {
+        let (seed, k, zw, relu) = TILE;
+        assert_eq!(GemmInput::tile(), GemmInput::random(seed, k, zw, relu));
+    }
 }

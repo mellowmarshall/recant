@@ -32,20 +32,25 @@ pub fn firmware_dir() -> PathBuf {
 pub const TARGET: &str = recant_lift::llvm::RUSTC_TARGET;
 
 /// Build the firmware (`firmware` profile of the root workspace, for
-/// [`TARGET`]) into `target`, and write its memory image as `$readmemh`
-/// text to `hex`. Returns the ELF's path, as cargo reports it (the
-/// firmware crate's one binary).
-pub fn build(target: &Path, hex: &Path) -> Result<PathBuf, String> {
-    let out = Command::new("cargo")
-        .args([
-            "build",
-            "--locked",
-            "--profile",
-            "firmware",
-            "--target",
-            TARGET,
-            "--message-format=json-render-diagnostics",
-        ])
+/// [`TARGET`]) with the Cargo `features` (the CORE-V image's `xcv`,
+/// [`crate::core::SIMD`]) into `target`, and write its memory image as
+/// `$readmemh` text to `hex`. Returns the ELF's path, as cargo reports it
+/// (the firmware crate's one binary).
+pub fn build(target: &Path, hex: &Path, features: &[&str]) -> Result<PathBuf, String> {
+    let mut c = Command::new("cargo");
+    c.args([
+        "build",
+        "--locked",
+        "--profile",
+        "firmware",
+        "--target",
+        TARGET,
+        "--message-format=json-render-diagnostics",
+    ]);
+    if !features.is_empty() {
+        c.args(["--features", &features.join(",")]);
+    }
+    let out = c
         .arg("--manifest-path")
         .arg(firmware_dir().join("Cargo.toml"))
         .current_dir(firmware_dir())

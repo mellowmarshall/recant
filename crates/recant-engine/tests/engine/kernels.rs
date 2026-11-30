@@ -7,11 +7,12 @@
 //! low-pass and saturating random taps on noise, a square wave and
 //! extremes, one and two taps per PE) and INT8 GEMM tiles (several K, zero
 //! points, per-tensor and per-channel multipliers, ReLU and none).
-//! Pseudo-random inputs come from `cases::Lcg`.
+//! Pseudo-random inputs come from `qgemm::Lcg`.
 
-use recant_engine::cases::{self, GemmInput, Lcg};
+use recant_engine::cases::{self, gemm_tile};
 use recant_engine::cases_baseline::{CHACHA20_KEY, CHACHA20_NONCE, FIR_TAPS};
 use recant_engine::kernels::{KernelError, chacha, crc32, fir};
+use recant_workloads::qgemm::{GemmInput, Lcg};
 use recant_workloads::quant::{Activation, Requant};
 use recant_workloads::{chacha20, crc32 as golden_crc, fir as golden_fir};
 
@@ -214,7 +215,7 @@ fn gemm_matches_golden() {
         (4, 40, -3, true),
         (5, 3, 0, true),
     ] {
-        let (c, golden, _) = GemmInput::random(seed, k, zw, relu).run().expect("runs");
+        let (c, golden, _) = gemm_tile(&GemmInput::random(seed, k, zw, relu)).expect("runs");
         assert_eq!(c, golden, "seed {seed} K {k}");
     }
 }
@@ -227,7 +228,7 @@ fn gemm_per_tensor_and_shifts() {
     for real in [1.7, 0.25, 3.1e-5, 0.9] {
         input.requant = vec![Requant::from_real(real)];
         input.act = Activation::NONE;
-        let (c, golden, _) = input.run().expect("runs");
+        let (c, golden, _) = gemm_tile(&input).expect("runs");
         assert_eq!(c, golden, "multiplier {real}");
     }
 }

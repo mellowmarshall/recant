@@ -21,13 +21,13 @@ use crate::map::example;
 use crate::map_fft::check_each_record;
 use crate::map_loop::parse_rc;
 use crate::map_mem::{check_one_and_two_mem, verify_mem};
-use recant_engine::cases::Lcg;
 use recant_engine::counters::Activity;
 use recant_engine::map::{MapError, Mapped, map_mem, map_mem_on};
 use recant_mir::interp::{self, Stop};
 use recant_mir::ir::Dir;
 use recant_mir::wf::{self, Checked};
 use recant_syntax::runs::{Outcome, runs};
+use recant_workloads::qgemm::Lcg;
 
 const FUEL: u32 = 64;
 const BUDGET: u32 = 1 << 12;

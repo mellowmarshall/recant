@@ -33,7 +33,7 @@ pub type Workload = fn(Emit);
 /// name and body. Each body keeps its inputs opaque with `black_box`, so
 /// the compiler cannot fold the results at build time.
 /// A new workload goes at the end, so the others keep their index.
-pub const WORKLOADS: [(&str, Workload); 26] = [
+pub const WORKLOADS: [(&str, Workload); 27] = [
     ("crc32", checksum::crc32),
     ("adler32", checksum::adler32),
     ("pid", control::pid),
@@ -60,6 +60,7 @@ pub const WORKLOADS: [(&str, Workload); 26] = [
     ("qcnn", ml::qcnn),
     ("qcnn_im2col", ml::qcnn_im2col),
     ("crc32_table", checksum::crc32_table),
+    ("qgemm", ml::qgemm),
 ];
 
 /// The workloads' names, as [`WORKLOADS`]. The bare-metal build runs the

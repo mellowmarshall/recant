@@ -12,7 +12,6 @@
 //! variables and slots.
 
 use crate::map::{QR, crc_records, example, lifted, qr_golden, records, verify};
-use recant_engine::cases::Lcg;
 use recant_engine::config::Topology;
 use recant_engine::counters::Activity;
 use recant_engine::map::{Mapped, map, map_on};
@@ -21,6 +20,7 @@ use recant_lift::Lifted;
 use recant_lift_suite::{arith, hash};
 use recant_mir::wf::{self, Checked};
 use recant_workloads::crc32;
+use recant_workloads::qgemm::Lcg;
 
 /// The suite, compiled for a 32-bit target.
 pub(crate) const SUITE: &str = include_str!("../../../recant-lift-kernels/ir32/suite.ll");

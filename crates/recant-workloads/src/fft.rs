@@ -245,6 +245,10 @@ fn q15_twiddle(j: usize, len: usize, inverse: bool) -> (i16, i16) {
 
 /// The scaled forward Q15 FFT: X[k]/N (module docs).
 pub fn fft_q15(x: &[Cq15]) -> Vec<Cq15> {
+    #[cfg(all(feature = "xcv", target_arch = "riscv32"))]
+    if let Some(y) = crate::xcv::fft_q15(x, false) {
+        return y;
+    }
     dit(x, |a, b, j, len| {
         butterfly_q15(a, b, q15_twiddle(j, len, false))
     })
@@ -252,6 +256,10 @@ pub fn fft_q15(x: &[Cq15]) -> Vec<Cq15> {
 
 /// The scaled inverse Q15 FFT: (1/N)·Σ X[k]·e^(+2πi·nk/N) (module docs).
 pub fn ifft_q15(x: &[Cq15]) -> Vec<Cq15> {
+    #[cfg(all(feature = "xcv", target_arch = "riscv32"))]
+    if let Some(y) = crate::xcv::fft_q15(x, true) {
+        return y;
+    }
     dit(x, |a, b, j, len| {
         butterfly_q15(a, b, q15_twiddle(j, len, true))
     })

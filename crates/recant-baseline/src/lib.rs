@@ -13,19 +13,23 @@
 //! α_CMOS. `scripts/baseline/setup.sh` fetches the tools; the flow writes
 //! everything under a work directory outside the repository.
 //!
-//! - [`design`]: the core configuration, libraries, targets and the
+//! - [`core`]: the cores (Baseline A's PicoRV32, Baseline B's CV32E40P,
+//!   #49) and their configuration and firmware images; [`cv32_wrap`]:
+//!   CV32E40P's top module. [`design`]: the libraries, targets and the
 //!   clocking options.
 //! - [`tools`]: where the tools are and how to run them.
 //! - [`memory_map`], [`suite`]: the ports and memory size, and the
 //!   workloads with their inputs, shared with the firmware;
 //!   [`workload`]: golden results and the firmware build; [`elf`] turns
 //!   the firmware into a memory image.
-//! - [`synth`], [`pnr`], [`sim`]: the yosys script, the OpenROAD scripts
-//!   and the testbench, written at run time; [`sdf`] adapts the SDF for
+//! - [`synth`], [`pnr`], [`sim`], [`sim_obi`]: the yosys script, the
+//!   OpenROAD scripts and the testbenches (PicoRV32's, and CV32E40P's
+//!   with its OBI ports), written at run time; [`sdf`] adapts the SDF for
 //!   Icarus.
-//! - [`flow`]: the steps; [`summary`] reads their outputs and checks them,
+//! - [`flow`]: the steps, with the simulations in [`flow_sim`]; [`summary`] reads their outputs and checks them,
 //!   with [`reports`], [`netlist`], [`vcd`], [`spef`] and [`energy`];
-//!   [`markdown`] writes the tables.
+//!   [`markdown`] writes the tables. [`report_b`] reads and checks
+//!   Baseline B's runs.
 //! - [`mix`]: the instruction mix of each RTL run, and which workloads are
 //!   short enough for gate-level simulation; [`model`] fits the
 //!   instruction-level energy model to the gate-level runs (with
@@ -46,12 +50,15 @@
 //!   ([`spef_nets`]).
 
 pub mod activity;
+pub mod core;
+pub mod cv32_wrap;
 pub mod def_routes;
 pub mod design;
 pub mod elf;
 pub mod energy;
 pub mod energy_tsv;
 pub mod flow;
+pub mod flow_sim;
 pub mod glitch;
 pub mod kernel;
 pub mod kernel_harness;
@@ -65,11 +72,13 @@ pub mod netlist;
 pub mod nnls;
 pub mod pnr;
 pub mod provenance;
+pub mod report_b;
 pub mod reports;
 pub mod sample;
 pub mod sample_report;
 pub mod sdf;
 pub mod sim;
+pub mod sim_obi;
 pub mod spef;
 pub mod spef_nets;
 #[path = "../firmware/src/suite.rs"]

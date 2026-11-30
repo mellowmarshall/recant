@@ -153,7 +153,7 @@ fn check_shapes(input: &QTensor, filter: &Filter, bias: &[i32], out: &OutputQuan
 }
 
 /// The direct convolution: a 7-deep loop nest over (b, y, x, o, i, j, c)
-/// (module docs).
+/// for the accumulators, then the requantization (module docs).
 pub fn conv2d(
     input: &QTensor,
     filter: &Filter,
@@ -162,11 +162,35 @@ pub fn conv2d(
     out: &OutputQuant,
 ) -> QTensor {
     check_shapes(input, filter, bias, out);
-    let [batch, h, w, cin] = input.shape;
+    let [batch, h, w, _] = input.shape;
     let [cout, kh, kw, _] = filter.shape;
     let [ho, wo] = p.output_size(h, w, kh, kw);
+    let data = direct_acc(input, filter, bias, p)
+        .iter()
+        .enumerate()
+        .map(|(idx, &acc)| {
+            let rq = match out.requant {
+                [one] => *one,
+                many => many[idx % cout],
+            };
+            requantize(acc, rq, out.zero_point, out.act)
+        })
+        .collect();
+    QTensor::new([batch, ho, wo, cout], data, out.zero_point)
+}
+
+/// The direct convolution's exact int32 accumulators, in output (NHWC)
+/// order.
+fn direct_acc(input: &QTensor, filter: &Filter, bias: &[i32], p: &Conv2dParams) -> Vec<i32> {
+    #[cfg(all(feature = "xcv", target_arch = "riscv32"))]
+    if let Some(acc) = crate::xcv::conv2d_acc(input, filter, bias, p) {
+        return acc;
+    }
+    let [batch, h, w, cin] = input.shape;
+    let [_, kh, kw, _] = filter.shape;
+    let [ho, wo] = p.output_size(h, w, kh, kw);
     let zp = i64::from(input.zero_point);
-    let mut data = Vec::with_capacity(batch * ho * wo * cout);
+    let mut data = Vec::with_capacity(batch * ho * wo * bias.len());
     for b in 0..batch {
         for y in 0..ho {
             for x in 0..wo {
@@ -181,17 +205,12 @@ pub fn conv2d(
                             }
                         }
                     }
-                    let acc = i32::try_from(acc).expect("accumulator overflows int32");
-                    let rq = match out.requant {
-                        [one] => *one,
-                        many => many[o],
-                    };
-                    data.push(requantize(acc, rq, out.zero_point, out.act));
+                    data.push(i32::try_from(acc).expect("accumulator overflows int32"));
                 }
             }
         }
     }
-    QTensor::new([batch, ho, wo, cout], data, out.zero_point)
+    data
 }
 
 /// The im2col matrix of `input` for a K_h × K_w kernel: one row per output

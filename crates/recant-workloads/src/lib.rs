@@ -46,6 +46,10 @@
 //! the f64 oracles (`ekf`, `ekf_nav`, `matrix`, the f64 FFT and D4
 //! filter banks) and the conversions of f64 model constants to fixed point.
 //! The Q15 FFT's twiddle table is evaluated on the host by the build script.
+//!
+//! The `xcv` feature, on `riscv32` only, adds [`xcv`]: CORE-V SIMD paths
+//! of the FIR, the FFT, the GEMM and the direct convolution for Baseline
+//! B (#49), which give the golden bits or decline to the golden code.
 #![no_std]
 
 extern crate alloc;
@@ -85,4 +89,6 @@ pub mod sha256;
 pub mod wavelet;
 pub mod x25519;
 pub mod xcorr;
+#[cfg(all(feature = "xcv", target_arch = "riscv32"))]
+pub mod xcv;
 pub mod zlib;

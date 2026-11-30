@@ -13,9 +13,9 @@
 use crate::map::{QR, example};
 use crate::map_loop::parse_rc;
 use crate::map_mem::{check_one_and_two_mem, verify_mem};
-use recant_engine::cases::Lcg;
 use recant_engine::map::{MapError, Mapped, Unsupported, map, map_mem, map_mem_on};
 use recant_mir::wf;
+use recant_workloads::qgemm::Lcg;
 use recant_workloads::{chacha20, crc32};
 
 /// Pin `(per-site regs, slots, cycles)` of the one-PE and two-PE mappings.

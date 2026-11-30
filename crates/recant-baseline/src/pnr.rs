@@ -5,6 +5,7 @@
 //! placement, CTS, hold and setup repair, global and detailed routing,
 //! fillers, RC extraction with OpenRCX).
 
+use crate::core::Core;
 use crate::design::{self, Gating};
 use crate::provenance::PowerInputs;
 use std::fmt::Write as _;
@@ -74,11 +75,36 @@ fn timing_reports(s: &mut String) {
     report(s, files::SKEW, "report_clock_skew -digits 3");
 }
 
-/// The place-and-route script; run it in the P&R directory. Clock-tree
-/// synthesis builds the tree through the clock gates of the gated design
-/// (each gated clock gets its own subtree).
-pub fn script(gating: Gating, platform: &Path, libs: &[&Path], netlist: &Path) -> String {
+/// Give every tied pin its own tie cell (ORFS's `repair_tie_fanout`):
+/// CV32E40P ties the set input of each of its ~2 400 asynchronous-reset
+/// flops (`DFFASRHQNx1`) high, and synthesis's one tie cell per constant
+/// (`hilomap -singleton`) leaves a net of ~2 500 pins that detailed
+/// routing cannot finish. PicoRV32's flow does not run it, so Baseline
+/// A's layout does not change.
+fn tie_fanout(s: &mut String) {
+    for (cell, port) in [(design::TIE_HI, "H"), (design::TIE_LO, "L")] {
+        let _ = writeln!(
+            s,
+            "repair_tie_fanout -separation 0 \
+             [get_name [get_property [lindex [get_lib_cells {cell}] 0] library]]/{cell}/{port}"
+        );
+    }
+}
+
+/// The place-and-route script for the netlist of `core` (its top module
+/// and floorplan, [`Core::floorplan`]); run it in the P&R directory. Clock-tree synthesis builds the tree through
+/// the clock gates of the gated design (each gated clock gets its own
+/// subtree).
+pub fn script(
+    gating: Gating,
+    core: Core,
+    platform: &Path,
+    libs: &[&Path],
+    netlist: &Path,
+) -> String {
     let p = platform.display();
+    let top = core.top();
+    let (utilization, density) = core.floorplan();
     let period = design::PERIOD_PS;
     let io = design::IO_DELAY * f64::from(period);
     let fill = design::FILL_CELLS.join(" ");
@@ -87,12 +113,7 @@ pub fn script(gating: Gating, platform: &Path, libs: &[&Path], netlist: &Path) -
     let _ = writeln!(s, "read_lef {p}/lef/asap7sc7p5t_28_R_1x_220121a.lef");
     read_libs(&mut s, libs);
     let _ = writeln!(s, "source {p}/liberty_suppressions.tcl");
-    let _ = writeln!(
-        s,
-        "read_verilog {}\nlink_design {}",
-        netlist.display(),
-        design::TOP
-    );
+    let _ = writeln!(s, "read_verilog {}\nlink_design {top}", netlist.display(),);
     let clk = crate::netlist::CLOCK_PORT;
     let _ = writeln!(
         s,
@@ -108,7 +129,7 @@ pub fn script(gating: Gating, platform: &Path, libs: &[&Path], netlist: &Path) -
     let _ = writeln!(
         s,
         "initialize_floorplan -utilization {} -aspect_ratio 1 -core_space 2 -site asap7sc7p5t",
-        design::UTILIZATION
+        utilization
     );
     let _ = writeln!(s, "source {p}/openRoad/make_tracks.tcl");
     s.push_str("remove_buffers\nplace_pins -hor_layers M4 -ver_layers M5\n");
@@ -123,19 +144,38 @@ pub fn script(gating: Gating, platform: &Path, libs: &[&Path], netlist: &Path) -
     );
     s.push_str("set_routing_layers -signal M2-M7 -clock M4-M7\n");
     s.push_str("set_global_routing_layer_adjustment M2-M7 0.25\n");
+    if core == Core::Cv32e40p {
+        // ORFS's ASAP7 cell padding (CELL_PAD 2): abutting cells leave
+        // CV32E40P's M1/M2 pin access unroutable even at low utilization
+        let _ = writeln!(
+            s,
+            "set_placement_padding -global -left {0} -right {0}",
+            design::CV32E40P_CELL_PAD
+        );
+    }
     let _ = writeln!(
         s,
         "global_placement -density {} -timing_driven -routability_driven",
-        design::PLACE_DENSITY
+        density
     );
+    s.push_str("estimate_parasitics -placement\nrepair_design\n");
+    if core == Core::Cv32e40p {
+        tie_fanout(&mut s);
+    }
     s.push_str(
-        "estimate_parasitics -placement\nrepair_design\ndetailed_placement\n\
+        "detailed_placement\n\
          clock_tree_synthesis -sink_clustering_enable -repair_clock_nets\n\
          set_propagated_clock [all_clocks]\nestimate_parasitics -placement\n\
          repair_timing -setup -hold\ndetailed_placement\ncheck_placement -verbose\n\
          global_route -congestion_iterations 30\nestimate_parasitics -global_routing\n\
-         repair_timing -setup -hold\nglobal_route -congestion_iterations 30\n",
+         repair_timing -setup -hold\n",
     );
+    if core == Core::Cv32e40p {
+        // the repair's new and resized cells overlap their neighbours until
+        // legalized (PicoRV32 keeps the script it was measured with)
+        s.push_str("detailed_placement\ncheck_placement -verbose\n");
+    }
+    s.push_str("global_route -congestion_iterations 30\n");
     let _ = writeln!(s, "detailed_route -output_drc {} -verbose 1", files::DRC);
     let _ = writeln!(s, "filler_placement {{{fill}}}");
     s.push_str("define_process_corner -ext_model_index 0 X\n");

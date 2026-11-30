@@ -8,9 +8,10 @@
 //! link and port words, latch word-cycles).
 
 use recant_engine::array::FaultKind;
-use recant_engine::cases::{self, Lcg};
+use recant_engine::cases;
 use recant_engine::cases_baseline::{CHACHA20_KEY, CHACHA20_NONCE};
 use recant_engine::kernels::{Run, chacha, crc32, fir};
+use recant_workloads::qgemm::Lcg;
 
 fn restore(name: &str, run: &mut Run) {
     let e = &mut run.engine;

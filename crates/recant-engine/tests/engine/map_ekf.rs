@@ -12,11 +12,11 @@
 use crate::map::example;
 use crate::map_fft::check_each_record;
 use crate::map_mem::verify_mem;
-use recant_engine::cases::Lcg;
 use recant_engine::counters::Activity;
 use recant_engine::map::{MapError, Mapped, map_mem, map_mem_on};
 use recant_mir::wf;
 use recant_syntax::runs::{Outcome, runs};
+use recant_workloads::qgemm::Lcg;
 
 const NAME: &str = "scoped/ekf_1d_q16";
 /// Store words: est, nxt (2 each), the slots nu, pp, h, i, u, z.

@@ -7,10 +7,10 @@
 //! never land on these cases.
 
 use recant_engine::array::Array;
-use recant_engine::cases::Lcg;
 use recant_engine::config::{Config, SegmentBuilder, Topology};
 use recant_engine::kernels::requant;
 use recant_engine::sched::pad;
+use recant_workloads::qgemm::Lcg;
 use recant_workloads::quant::{Activation, Requant, requantize};
 
 /// Requantize `accs` (one per PE) on the array; the OUT registers.

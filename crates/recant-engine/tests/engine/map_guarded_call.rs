@@ -8,10 +8,10 @@
 
 use crate::map::{QR, example};
 use crate::map_loop::{check_one_and_two, parse_rc};
-use recant_engine::cases::Lcg;
 use recant_engine::map::{MapError, Unsupported, map, map_on};
 use recant_mir::wf;
 use recant_workloads::chacha20;
+use recant_workloads::qgemm::Lcg;
 
 fn rot_step_ref(u: &mut u32, v: &mut u32) {
     let t = (*v << 3) ^ (*v >> 5);

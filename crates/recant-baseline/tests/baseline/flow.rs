@@ -8,6 +8,7 @@
 //! It writes to `RECANT_BASELINE_WORK`, or a scratch directory under the
 //! target directory.
 
+use recant_baseline::core::Core;
 use recant_baseline::flow::{Flow, STEPS};
 use recant_baseline::summary::Summary;
 use recant_baseline::tools::Tools;
@@ -20,7 +21,7 @@ fn flow_matches_golden_and_reconciles() {
         || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("baseline"),
         PathBuf::from,
     );
-    let flow = Flow::all(Tools::from_env(), work);
+    let flow = Flow::all(Core::PicoRV32, Tools::from_env(), work);
     for s in STEPS {
         flow.step(s).unwrap_or_else(|e| panic!("step {s}: {e}"));
     }
@@ -58,12 +59,12 @@ fn pid_measured_on_the_current_firmware() {
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pid-current-firmware");
     std::fs::create_dir_all(&tmp).unwrap();
     let hex = tmp.join("image.hex");
-    workload::build(&tmp.join("target"), &hex).unwrap();
+    workload::build(&tmp.join("target"), &hex, &[]).unwrap();
     let words = sample::hex_words(&std::fs::read_to_string(&hex).unwrap()).unwrap();
     let current = sample::image_hash(&words);
     let pid = workload::index("pid").unwrap();
     let golden = workload::golden(pid);
-    let flow = Flow::all(Tools::from_env(), work);
+    let flow = Flow::all(Core::PicoRV32, Tools::from_env(), work);
     let mut logs = vec![flow.rtl_log(pid)];
     for (name, _) in recant_baseline::flow::GATE_RUNS {
         logs.push(
@@ -100,7 +101,7 @@ fn pid_measured_on_the_current_firmware() {
 fn gzip_checkpoints_fill_every_stratum() {
     use recant_baseline::{sample::HashLine, sample_report, sim::SimRun, workload};
     let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gzip-strata");
-    let mut flow = Flow::all(Tools::from_env(), work);
+    let mut flow = Flow::all(Core::PicoRV32, Tools::from_env(), work);
     flow.workloads = vec![workload::index("gzip").unwrap()];
     for s in ["firmware", "rtl", "rtl"] {
         flow.step(s).unwrap_or_else(|e| panic!("step {s}: {e}"));
@@ -131,7 +132,7 @@ fn fft_windows_measure_glitches_on_the_current_netlist() {
         PathBuf::from,
     );
     let fft = workload::index("fft").unwrap();
-    let mut flow = Flow::all(Tools::from_env(), work);
+    let mut flow = Flow::all(Core::PicoRV32, Tools::from_env(), work);
     flow.designs = vec![Gating::Gated];
     flow.workloads = vec![fft];
     flow.validate = vec![fft];
@@ -182,7 +183,7 @@ fn a_power_report_of_another_spef_or_sdc_is_refused() {
         || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("baseline"),
         PathBuf::from,
     );
-    let flow = Flow::all(Tools::from_env(), work);
+    let flow = Flow::all(Core::PicoRV32, Tools::from_env(), work);
     let window = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/netlist_window");
     let read = |name: &str, keys: Keys| {
         activity::read(

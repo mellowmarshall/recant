@@ -14,6 +14,7 @@
 //! `/data/Dev/recant/scratch-135/run/gated/pnr`); then
 //! `RECANT_BASELINE_WORK=<work> cargo test --release -p recant-baseline --test wires -- --ignored --nocapture`.
 
+use recant_baseline::core::Core;
 use recant_baseline::design::Gating;
 use recant_baseline::flow::Flow;
 use recant_baseline::tools::Tools;
@@ -30,7 +31,7 @@ fn routed_nets_reproduce_the_committed_summary() {
         || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("baseline"),
         PathBuf::from,
     );
-    let flow = Flow::all(Tools::from_env(), work);
+    let flow = Flow::all(Core::PicoRV32, Tools::from_env(), work);
     let run = flow.design_dir(Gating::Gated, "");
     let (rows, skipped) = wire_routes::run(&flow.tools, &run).expect("summary");
     println!("{skipped:?}");

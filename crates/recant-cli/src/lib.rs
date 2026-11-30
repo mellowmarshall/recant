@@ -18,6 +18,7 @@ pub mod apps_battery_md;
 pub mod apps_battery_nvm;
 pub mod apps_battery_power;
 pub mod args;
+pub mod args_harness;
 pub mod args_onnx;
 pub mod certify;
 pub mod check_gate;
@@ -28,6 +29,9 @@ pub mod energy_lock;
 pub mod energy_notes;
 pub mod energy_programs;
 pub mod exit;
+pub mod harness;
+mod harness_json;
+pub mod harness_vectors;
 pub mod onnx;
 mod onnx_fields;
 pub mod onnx_json;
@@ -142,6 +146,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             analyze::command(&file, lift.as_deref(), opt, &opts, json, &energy)
         }
         Cmd::Onnx(c) => onnx::command(&c),
+        Cmd::Harness(c) => harness::command(&c),
         Cmd::Cost(c) => {
             let (params, _) = profile_energy::params(&args::EnergyOpts {
                 params: c.params.clone(),

@@ -3,6 +3,7 @@
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 
+use crate::args_harness::{self, HarnessCmd, USAGE as HARNESS_USAGE};
 use crate::args_onnx::{self, OnnxCmd};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::DEFAULT_PATH;
@@ -24,6 +25,8 @@ pub fn usage() -> String {
     format!(
         "usage:
   recant check FILE.rc [--json] [--prove] [--budgets FILE [--params PARAMS]]
+  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
+                 [--prove] [--json]
   recant laws [--json]
   recant mir FILE.rc [--opt]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
@@ -48,7 +51,7 @@ pub fn usage() -> String {
   --prove    check: prove each procedure's requires/ensures contract by the spec certificate with
              the pinned Z3 (RECANT_TOOLS); no Z3, or a contract refuted or undecided, fails the check
              (src/check_prove.rs states the run each claim is for)
-  laws       the built-in laws L1 to L12, their status, passes and codes (--json: spec/lang/laws.json)
+{HARNESS_USAGE}  laws       the built-in laws L1 to L12, their status, passes and codes (--json: spec/lang/laws.json)
   mir        print the program's R-MIR
   build      print the PISA-T assembly, or write it to OUT.s with -o
   --budgets F build, cost, check: the entry-point budgets (default config/energy.budgets at the program's
@@ -222,6 +225,8 @@ pub enum Cmd {
     Cost(CostCmd),
     /// `onnx FILE.onnx ...` (`crate::onnx`).
     Onnx(OnnxCmd),
+    /// `harness CANDIDATE.rc ...` (`crate::harness`).
+    Harness(HarnessCmd),
 }
 
 /// `check FILE ...` (`crate::check_gate`).
@@ -287,6 +292,7 @@ fn flags(cmd: &str) -> &'static [&'static str] {
         "build" => &["-o=", "--opt", "--msize=", "--budgets="],
         "cost" => &["--lift=", "--json", "--budgets=", "--params="],
         "onnx" => args_onnx::FLAGS,
+        "harness" => args_harness::FLAGS,
         "profile" => &[
             "--lift=",
             "--store=",
@@ -335,7 +341,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
         "laws" => return laws(rest),
-        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" => {}
+        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness" => {
+        }
         _ => return Err(format!("unknown command `{cmd}`")),
     }
     let mut file = None;
@@ -406,6 +413,12 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             budgets: val("--budgets").map(String::from),
         },
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
+        "harness" => Cmd::Harness(args_harness::harness(
+            file,
+            get("--prove").is_some(),
+            get("--json").is_some(),
+            &val,
+        )?),
         "cost" => Cmd::Cost(CostCmd {
             file,
             lift: val("--lift").map(String::from),

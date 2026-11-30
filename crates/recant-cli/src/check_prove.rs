@@ -8,7 +8,8 @@
 //! **The run of each claim.** A loop-free subject is run with the fuel it
 //! needs (`fuel: None`). When the certificate is refused that way (the
 //! subject has a loop or a recursive call), it is made again for the run
-//! of the program's first `// run:` line that ends with a store, fuel F and
+//! of the first run line that ends with a store (`recant check`: the
+//! program's own `// run:` lines; `recant harness`: the task's vectors), fuel F and
 //! budget B, and the claim is for that run: `main`'s contract with F and B;
 //! another procedure's, run as `main`, with what a call from `main` gives
 //! its body (core.bend: one unit of fuel less, and a budget equal to that
@@ -30,7 +31,7 @@ use recant_smt::spec_cert::spec;
 use recant_syntax::check::MAIN;
 use recant_syntax::contracts::{self, Contracted, Subject};
 use recant_syntax::render::string;
-use recant_syntax::runs::{self, Outcome as Want, Run};
+use recant_syntax::runs::{Outcome as Want, Run};
 
 /// The verdict of one contract.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,8 +121,9 @@ impl Proof {
     }
 }
 
-/// The verdicts of the contracts of the clean program `src`.
-pub fn prove(src: &str) -> Proofs {
+/// The verdicts of the contracts of the clean program `src`, each run
+/// that needs one taken from the run lines `lines`.
+pub fn prove(src: &str, lines: &[Run]) -> Proofs {
     let mut out = Proofs {
         solver: None,
         error: None,
@@ -144,10 +146,9 @@ pub fn prove(src: &str) -> Proofs {
         }
     };
     out.solver = Some(format!("z3 {}", solver::version()));
-    let lines = runs::runs(src).unwrap_or_default();
     let cache = Cache::standard();
     for k in &c.contracts {
-        out.results.push(one(&z3, &cache, &c, k, &lines));
+        out.results.push(one(&z3, &cache, &c, k, lines));
     }
     out
 }

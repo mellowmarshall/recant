@@ -177,7 +177,7 @@ fn budgets_pass_a_real_budget_and_refuse_a_tight_one() {
 
 /// A tools directory whose only entry is the pinned Z3 of the real one:
 /// its certificate cache starts empty, so every answer is a live run.
-fn fresh_tools(t: &Temp) -> PathBuf {
+pub(crate) fn fresh_tools(t: &Temp) -> PathBuf {
     let z3 = format!("z3-{}", solver::version());
     std::fs::create_dir_all(t.path()).expect("a tools directory");
     let real = solver::tools_dir().join(&z3);

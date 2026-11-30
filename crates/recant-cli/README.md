@@ -17,6 +17,7 @@ calls them; every rule, table and message is in its stage crate:
 | Analyze (`analyze`) | `crates/recant-mir`, `crates/recant-backend`, `crates/recant-energy` | `lower::lower_mapped` (where each piece comes from), `interp::Seen` (procedure, depth, site), `Target` labels, `estimate` |
 | Worst-case cost (`cost`), `energy.lock`, budgets (codes `R-NRG`) | `crates/recant-mir`, `crates/recant-lift`, `crates/recant-energy` | `cost::infer`, `cost::statements`, `cost::over`, `lift`, `estimate`, `label` |
 | Contracts (`check --prove`) | `crates/recant-syntax`, `crates/recant-smt` | `contracts::parse`, `Contracted::subject`, `spec_cert::spec`, `cert::prove_in` |
+| Acceptance (`harness`) | `crates/recant-syntax`, `crates/recant-mir`, `crates/recant-backend`, `crates/recant-emu`, `crates/recant-smt` | `runs::runs`, `interp::run`, `compile_mem`, `Compiled::run`, `spec_cert::spec` |
 | The laws (`laws`, `check`) | `crates/recant-syntax` | `laws::LAWS`, `laws::laws_json`, `laws::checked_by` |
 | Run lines, words, stores | `crates/recant-syntax` | `runs::store`, `runs::word`, `runs::Outcome`, `runs::DEFAULT_FUEL`, `runs::DEFAULT_BUDGET` |
 
@@ -47,6 +48,17 @@ the synopsis, the flags with their defaults and the exit codes
   each priced and labelled by the parameter set. A program with diagnostics
   is neither proved nor costed. With `--json`, stdout is one verdict object
   (`src/check_gate.rs`); the exit is 0 only when every check passes.
+- `recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt
+  [--params PARAMS] [--prove] [--json]` (#980, slice 3 of #34): the
+  acceptance runner of an agent's task (spec/lang/AGENT_GUIDE.md). The
+  candidate is accepted only when it has no diagnostic, every task vector
+  (read from VECTORS.txt, never from the candidate) runs forward and
+  backward on R-MIR and PISA-T to its exact stores
+  (`src/harness_vectors.rs`), with `--prove` at least one contract is
+  stated and every one is proved by live Z3, and at least one budget
+  names it and every one is met (`src/harness.rs`). With `--json`, stdout
+  is one verdict object (`src/harness_json.rs`); the exit is 0 only when
+  the candidate is accepted.
 - `recant laws [--json]`: the built-in laws L1 to L12
   (`recant_syntax::laws`): status, passes and codes; with `--json`,
   exactly spec/lang/laws.json.

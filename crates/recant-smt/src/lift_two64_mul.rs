@@ -35,6 +35,14 @@
 //! are `bvmul` by a literal, never a product function: Z3 normalizes the
 //! ring identities with them, and does not with `bvshl` (#496: both
 //! identities `unknown` at the limit with shifts).
+//!
+//! **Instances, not assumptions (#1006).** Each instance is its lemma at
+//! the group's operand terms, its 32-bit products the products of those
+//! terms (`mul32 t1 t3`, `mul32 a.hi b.lo`), never the group's own
+//! product values: the premises are checked only to be satisfiable, so an
+//! instance that named the group's `t22` would assume the group right (a
+//! group whose `t22` is `a.hi * b.hi` proved). The group's products then
+//! equal the instances' only when they multiply the same words.
 
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::llvm_bv::{self, V};
@@ -406,7 +414,7 @@ pub fn instances_u16(
     let c64 = z(&c32);
     for (p, a) in [("t3", "t1"), ("t4", "t2")] {
         let ta = t(a)?;
-        let tp = t(p)?;
+        let tp = mul(32, &ta, &c32);
         let small = and(&[
             app("bvult", &[&ta, &lit(32, K16)]),
             app("bvult", &[&c32, &lit(32, K16)]),
@@ -431,7 +439,7 @@ pub fn instances_u16(
     s.assert_named("plan_words_lo", &words);
     s.assert_named(
         "plan_low_t10",
-        &eq(&extract(31, 0, &m(&xh, &c64)), &t("t10")?),
+        &eq(&extract(31, 0, &m(&xh, &c64)), &mul(32, v.1, &c32)),
     );
     if const_is_lhs {
         s.assert_named("plan_comm", &eq(&m(&c64, &full), &m(&full, &c64)));
@@ -468,7 +476,7 @@ pub fn instances_const(s: &mut Script, v: (&str, &str), k: u64, const_is_lhs: bo
 
 /// The instances of the plan as premises of `s`: `x` and `y` the 32-bit
 /// words (low, high) of the two operands, `t` the group's values by name
-/// (`t1`..`t24`).
+/// (its halves `t1`..`t4`, the operands of its products).
 pub fn instances(
     s: &mut Script,
     x: (&str, &str),
@@ -488,7 +496,7 @@ pub fn instances(
             app("bvult", &[&ta, &lit(32, K16)]),
             app("bvult", &[&tb, &lit(32, K16)]),
         ]);
-        let exact = eq(&z(&t(p)?), &m(&z(&ta), &z(&tb)));
+        let exact = eq(&z(&mul(32, &ta, &tb)), &m(&z(&ta), &z(&tb)));
         s.assert_named(&format!("plan_exact_{p}"), &app("=>", &[&small, &exact]));
     }
     let (a0, a1, b0, b1) = (z(&t("t1")?), z(&t("t2")?), z(&t("t3")?), z(&t("t4")?));
@@ -518,11 +526,11 @@ pub fn instances(
     s.assert_named("plan_words", &words);
     s.assert_named(
         "plan_low_t22",
-        &eq(&extract(31, 0, &m(&xh, &yl)), &t("t22")?),
+        &eq(&extract(31, 0, &m(&xh, &yl)), &mul(32, x.1, y.0)),
     );
     s.assert_named(
         "plan_low_t23",
-        &eq(&extract(31, 0, &m(&xl, &yh)), &t("t23")?),
+        &eq(&extract(31, 0, &m(&xl, &yh)), &mul(32, x.0, y.1)),
     );
     Ok(())
 }

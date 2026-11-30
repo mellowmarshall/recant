@@ -9,8 +9,8 @@
 //! deterministic. On live Z3 the two-word lemmas (the run-time product's
 //! with its plan), `lift-struct` and `lift-mem` prove; each IR mutant is
 //! refuted by `lift-sim`, and each group with one instruction changed
-//! (the product's cross terms or column carry, the wrap's `* 5`, a sum's
-//! carry) is refuted.
+//! (the product's cross terms, its products of other words or halves, its
+//! column carry, the wrap's `* 5`, a sum's carry) is refuted.
 //!
 //! **Bounded, not proved:** the real program's whole-run `lift` (as one
 //! query, and by its parts: part 3 of 327) and `lift-sim` (as one query,
@@ -20,12 +20,11 @@
 //! `lift-struct`, proved from the group lemmas, is its whole-function
 //! certificate.
 //!
-//! **Not caught by the product's lemma:** a group whose `t5`..`t8`, `t22`
-//! or `t23` is another product (`a.hi * b.hi` for `t22`'s `a.hi * b.lo`)
-//! still proves, since the plan's instances
-//! (`lift_two64_mul::instances`) equate those words of the group itself
-//! to the canonical products in the abstract form. The changed groups
-//! here are those the lemma refutes.
+//! **Products of other words (#1006):** a group whose `t22` is
+//! `a.hi * b.hi` (for `a.hi * b.lo`) once proved, since the plan's
+//! instances named the group's own products; they now name the products
+//! of the operand words (`lift_two64_mul::instances`), and such groups
+//! are refuted.
 
 #[path = "../../../recant-lift/tests/support/mul_mod_ir.rs"]
 mod mul_mod_ir;
@@ -161,8 +160,34 @@ fn wrong(f: &Func, pick: &dyn Fn(&Group) -> bool, word: &str, change: &dyn Fn(&m
     g
 }
 
-/// Groups of `mul_mod` with one instruction changed (none of the words
-/// the product's plan instances: the module documentation).
+/// `k` with its operand `which` (0 or 1) the other word of the same value.
+fn other_word(which: usize) -> impl Fn(&mut Kind) {
+    move |k: &mut Kind| {
+        if let Kind::Bin { a, b, .. } = k
+            && let Arg::Local(n) = [a, b][which]
+        {
+            *n = match (n.strip_suffix(".lo"), n.strip_suffix(".hi")) {
+                (Some(v), _) => format!("{v}.hi"),
+                (_, Some(v)) => format!("{v}.lo"),
+                _ => panic!("`{n}` is not a word"),
+            };
+        }
+    }
+}
+
+/// `k` with its operand `which` the value `to`.
+fn operand(which: usize, to: &'static str) -> impl Fn(&mut Kind) {
+    move |k: &mut Kind| {
+        if let Kind::Bin { a, b, .. } = k
+            && let Arg::Local(n) = [a, b][which]
+        {
+            let v = n.rsplit_once('.').map_or("", |(v, _)| v);
+            *n = format!("{v}.{to}");
+        }
+    }
+}
+
+/// Groups of `mul_mod` with one instruction changed.
 fn wrong_groups(f: &Func) -> Vec<(&'static str, Group)> {
     let by_five =
         |g: &Group| matches!(&g.wide.kind, Kind::Bin { op, b: Arg::Int(5), .. } if op == "mul");
@@ -184,6 +209,26 @@ fn wrong_groups(f: &Func) -> Vec<(&'static str, Group)> {
             }),
         ),
         (
+            "a.hi * b.hi for the cross term a.hi * b.lo",
+            wrong(f, &runtime_mul, "t22", &other_word(1)),
+        ),
+        (
+            "a.hi * b.hi for the cross term a.lo * b.hi",
+            wrong(f, &runtime_mul, "t23", &other_word(0)),
+        ),
+        (
+            "a.lo * b.lo for the cross term a.hi * b.lo",
+            wrong(f, &runtime_mul, "t22", &other_word(0)),
+        ),
+        (
+            "a.hi for a.lo in the low halves",
+            wrong(f, &runtime_mul, "t1", &other_word(0)),
+        ),
+        (
+            "the halves' product t1 * t4 for t1 * t3",
+            wrong(f, &runtime_mul, "t5", &operand(1, "t4")),
+        ),
+        (
             "a product without its column's carry",
             wrong(f, &runtime_mul, "t18", &op("shl")),
         ),
@@ -202,18 +247,23 @@ fn wrong_groups(f: &Func) -> Vec<(&'static str, Group)> {
     ]
 }
 
-/// Decide `c` on live Z3, with a cache of its own (no kept answer).
-fn live(c: &Certificate) -> cert::Verdict {
+/// A cache of the test `test`'s own (no kept answer).
+fn cache(test: &str) -> Cache {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("mul-mod-cache-{}", std::process::id()));
-    let cache = Cache::at(&dir, &solver::pin());
-    cert::prove_in(&z3(), &cache, c, solver::ATTEMPT_RLIMIT).expect("the solver runs")
+        .join(format!("mul-mod-cache-{test}-{}", std::process::id()));
+    Cache::at(&dir, &solver::pin())
+}
+
+/// Decide `c` on live Z3 in `cache`.
+fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
+    cert::prove_in(&z3(), cache, c, solver::ATTEMPT_RLIMIT).expect("the solver runs")
 }
 
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn mul_mod_certificates_prove_with_z3() {
     let (f, l) = both(ir());
+    let cache = cache("proved");
     let bounded = [Claim::Lift, Claim::LiftSim];
     let proved = certificates(&f, &l)
         .into_iter()
@@ -222,7 +272,7 @@ fn mul_mod_certificates_prove_with_z3() {
         .into_iter()
         .chain(proved)
     {
-        let v = live(&c);
+        let v = live(&cache, &c);
         println!(
             "{NAME} {:?} {}: {:?} in {:.3} s, rlimit {}",
             c.claim, c.name, v.outcome, v.secs, v.rlimit
@@ -234,6 +284,7 @@ fn mul_mod_certificates_prove_with_z3() {
             v.outcome
         );
     }
+    let _ = std::fs::remove_dir_all(cache.dir());
 }
 
 #[test]
@@ -243,7 +294,7 @@ fn mul_mod_mutants_are_refused_by_lift_struct() {
     let want = [
         "`%u4._24.1.t3`: not its rule mul's instance",
         "`%p.3.t1`: not its rule and's instance",
-        "not its rule",
+        "`%u1.14.lo`: not its rule add's instance",
     ];
     for ((what, m), want) in mul_mod_ir::mutants(ir).into_iter().zip(want) {
         let (_, l) = both(&m);
@@ -252,15 +303,12 @@ fn mul_mod_mutants_are_refused_by_lift_struct() {
     }
 }
 
-/// Refute `c` on live Z3: as one query, else one check per claim
-/// (`cert_split`), with a cache of its own.
-fn refuted(what: &str, c: &Certificate) {
-    let mut v = live(c);
+/// Refute `c` on live Z3 in `cache`: as one query, else one check per
+/// claim (`cert_split`).
+fn refuted(cache: &Cache, what: &str, c: &Certificate) {
+    let mut v = live(cache, c);
     if !matches!(v.outcome, Outcome::Refuted(_)) {
-        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("mul-mod-cache-{}", std::process::id()));
-        let cache = Cache::at(&dir, &solver::pin());
-        v = recant_smt::cert_split::prove_in(&z3(), &cache, c, solver::ATTEMPT_RLIMIT)
+        v = recant_smt::cert_split::prove_in(&z3(), cache, c, solver::ATTEMPT_RLIMIT)
             .expect("one check per claim");
     }
     let shown: String = format!("{:?}", v.outcome).chars().take(48).collect();
@@ -277,11 +325,14 @@ fn refuted(what: &str, c: &Certificate) {
 fn mul_mod_mutants_and_wrong_groups_are_refuted_with_z3() {
     let ir = ir();
     let (f, _) = both(ir);
+    let cache = cache("refuted");
     for (what, m) in mul_mod_ir::mutants(ir) {
         let (_, l) = both(&m);
-        refuted(what, &sim_lift::lift(&f, &l, what).expect("lift-sim built"));
+        let c = sim_lift::lift(&f, &l, what).expect("lift-sim built");
+        refuted(&cache, what, &c);
     }
     for (what, g) in wrong_groups(&f) {
-        refuted(what, &lift_two64::lemma(&g).expect("built"));
+        refuted(&cache, what, &lift_two64::lemma(&g).expect("built"));
     }
+    let _ = std::fs::remove_dir_all(cache.dir());
 }

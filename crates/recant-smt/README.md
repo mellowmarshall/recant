@@ -3855,7 +3855,11 @@ fixture's copy and `kernels::refused_wide`, which inlines it).
   of the `mul` group's lemma (8 instances), whose products are the
   scripts' `mul32`/`mul64`; its abstract form (every product
   uninterpreted) decides it: rlimit 32,311,209. Sound, as every abstract
-  form here: each instance holds of `bvmul` by its lemma.
+  form here: each instance holds of `bvmul` by its lemma. Each instance
+  names the products of the group's operand terms (`mul32 a.hi b.lo`),
+  never the group's own product values: an instance on `t22` would assume
+  the group right, and a group whose `t22` is `a.hi * b.hi` proved
+  (#1006); it is now refuted, as each group of other words or halves is.
 - **The whole-run certificates** read the 32-bit function as they read any
   other. `lift` carries the group lemmas (proved only when each one is);
   `lift-sim` proves the program against the two-word reading and carries

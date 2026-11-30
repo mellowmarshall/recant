@@ -14,10 +14,11 @@
 //! [`MAX_INLINE_DEPTH`] calls deep and [`MAX_INLINE_LINES`] lines in all;
 //! no `#dbg_` record, nothing `crate::panic_alloca` would rewrite, no
 //! `noreturn` group; a labeled entry block; exactly one `ret void`; every
-//! `alloca` in its entry block, and a callee with one called from the
-//! caller's entry block as written (checked before the call is replaced).
+//! `alloca` in its entry block. Called from a later block of the caller
+//! (as written), its `alloca`s go to the caller's entry block
+//! (`crate::inline_hoist`, #1017).
 //! The arguments match the parameters in number and first token (`ptr`,
-//! `i32`). No attribute of the callee enters the caller.
+//! `i32`, `i64`, `i128`). No attribute of the callee enters the caller.
 //!
 //! **The text.** Every callee line is read on its gate tokens and printed
 //! as LLVM prints them (`crate::gate::printed`; its metadata attachments
@@ -354,9 +355,10 @@ fn splice(
     if allocas.iter().any(|&b| b != 0) {
         return fail("a callee `alloca` outside its entry block".into());
     }
-    if !allocas.is_empty() && !in_entry {
-        return fail("a callee with an `alloca` called outside the caller's entry block".into());
-    }
+    // a callee `alloca` called outside the caller's entry block goes to
+    // that block (`crate::inline_hoist`)
+    let hoist = !allocas.is_empty() && !in_entry;
+    let mut hoisted: Vec<Line> = Vec::new();
     // the names: parameters to arguments, the entry label to the caller's
     // block, every other callee name to `inl.<site>.<name>`
     let prefix = format!("inl.{site}.");
@@ -398,6 +400,8 @@ fn splice(
         for (m, l) in ls {
             if is(l, "ret") {
                 out.extend(rest.take().unwrap_or_default().iter().cloned());
+            } else if hoist && is(l, "alloca") {
+                hoisted.extend(renamed(*m, l));
             } else {
                 out.extend(renamed(*m, l));
             }
@@ -407,9 +411,10 @@ fn splice(
         return fail(format!("an inlined name `%{x}` the caller has"));
     }
     let tail = &body[j..];
+    let place = |out| Ok(crate::inline_hoist::place(out, hoisted, target));
     if *r == 0 {
         out.extend(tail.iter().cloned());
-        return Ok(out);
+        return place(out);
     }
     // the caller's terminator is in the return block now
     let moved = format!("{prefix}{}", blocks[*r].0);
@@ -429,11 +434,13 @@ fn splice(
     let (before, spliced) = out.split_at(i);
     let before: Vec<Line> = before.iter().map(fix).collect();
     let spliced = spliced.to_vec();
-    Ok(before
-        .into_iter()
-        .chain(spliced)
-        .chain(tail.iter().map(fix))
-        .collect())
+    place(
+        before
+            .into_iter()
+            .chain(spliced)
+            .chain(tail.iter().map(fix))
+            .collect(),
+    )
 }
 
 /// The local names and labels line `raw` names.

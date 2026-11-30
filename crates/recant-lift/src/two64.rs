@@ -64,20 +64,31 @@ pub fn read_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Function, Erro
 /// Whether the two-word reading `f` holds: constant-offset memory only, every value read is
 /// defined, and no name is defined twice (a group's name taken).
 pub fn check(f: &Function) -> Result<(), Error> {
+    check_with(f, false)
+}
+
+/// [`check`]; with `sliced` (#1017, `crate::wide128_two`), a function with
+/// slice parameters whose run-time indexed accesses are all loads of 32
+/// bits or fewer holds too.
+pub(crate) fn check_with(f: &Function, sliced: bool) -> Result<(), Error> {
     let refuse = |what: String| Error::Unsupported {
         func: f.name.clone(),
         line: f.line,
         construct: format!("{what} ({FORM})"),
     };
     if let Some(m) = &f.memory {
-        let dynamic = !f.slices.is_empty()
+        let narrow = |i: &crate::llvm::Inst| match i.op {
+            Op::Load(_, w, _) => sliced && w <= 32,
+            _ => false,
+        };
+        let dynamic = (!f.slices.is_empty() && !sliced)
             || m.arrays
                 .iter()
                 .any(|a| a.shadow.is_some() || a.init.is_some())
             || f.blocks.iter().any(|b| {
                 b.insts
                     .iter()
-                    .any(|i| matches!(i.op, Op::Load(..) | Op::Store(..)))
+                    .any(|i| matches!(i.op, Op::Load(..) | Op::Store(..)) && !narrow(i))
             });
         if dynamic {
             return Err(refuse(
@@ -170,6 +181,9 @@ impl Reader {
         b: &mut Open,
     ) -> Result<bool, Error> {
         let (op, rest) = rhs.split_once(' ').unwrap_or((rhs, ""));
+        if op == "phi" && self.wide128 {
+            return self.two_phi(line, name, rest, b);
+        }
         let refuse = |op: &str| {
             self.unsupported(
                 line,
@@ -218,7 +232,10 @@ impl Reader {
             "zext" | "sext" | "trunc" => {
                 let (from, to) = rest.split_once(" to ").ok_or_else(|| refuse(op))?;
                 match (op, ty(from), to.trim()) {
-                    ("zext", Some("i16"), "i64") => g::zext16(name, narrow(from, 16)?),
+                    ("zext", Some("i16"), "i64") => g::zext(name, narrow(from, 16)?, 16),
+                    ("zext", Some("i8"), "i64") if self.wide128 => {
+                        g::zext(name, narrow(from, 8)?, 8)
+                    }
                     ("zext", _, "i64") => return Err(refuse(op)),
                     ("sext", Some("i16"), "i64") => g::sext16(name, narrow(from, 16)?),
                     ("sext", Some("i32"), "i64") => g::sext(name, narrow(from, 32)?),

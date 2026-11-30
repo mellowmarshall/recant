@@ -407,7 +407,7 @@ pub fn read_with_gated(
                 .or_else(|_| crate::llvm_wide128::read_gated(gated, symbol_name))
                 .map_err(|_| refusal)
         }
-        read => read,
+        read => crate::llvm_wide128_two::or_slices(read, gated, symbol_name, slices),
     }
 }
 
@@ -448,11 +448,10 @@ pub(crate) fn read_at_gated(
         sym_at + 1 + symbol_name.len() + usize::from(head[sym_at + 1..].starts_with('"')) * 2;
     let params_text = split_top(parens(&b.lines[0], open)?);
     let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
-    let two = allow_64 && slices.is_empty();
+    let two = allow_64 && (slices.is_empty() || wide);
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
     let body = b.text.as_deref().unwrap_or(function_text(ir, at));
-    let mut mem =
-        crate::llvm_mem::Reader::new(ir, body, slices, target, allow_64 && slices.is_empty());
+    let mut mem = crate::llvm_mem::Reader::new(ir, body, slices, target, two);
     mem.folded = b.folded == Ok(true);
     let mut params = Vec::new();
     let ps = &params_text[usize::from(slot)..];

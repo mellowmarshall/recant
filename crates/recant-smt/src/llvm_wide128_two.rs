@@ -14,22 +14,45 @@
 //!   (`crate::llvm_two64`); the flags only add poison.
 //!
 //! The function is read at 64 bits on those lines, then each `i64` value
-//! as two words (`crate::llvm_two64::expand`). Tried only when the
-//! four-word reading alone refuses. `crate::lift_wide128_two` proves each
-//! group against its wide reading.
+//! as two words (`crate::llvm_two64::expand_with`). Tried only when the
+//! four-word reading alone refuses, or (#1017, [`or_slices`]) with slice
+//! capacities on a 32-bit target when the plain reading refuses a
+//! function with `i128` lines (`poly1305::mac` at its message's
+//! capacity). `crate::lift_wide128_two` proves each group against its
+//! wide reading.
 
 use crate::llvm_ir::{Func, Gated};
 use crate::llvm_wide128::{Group, Op, Word};
 
 /// Read function `@symbol` of `gated` with four-word `i128` and two-word
 /// `i64` values: the 32-bit function, or why the form does not hold.
-pub fn read_gated(gated: &Gated<'_>, symbol: &str) -> Result<Func, String> {
-    crate::llvm_two64::expand(&crate::llvm_ir::read_at_gated(
-        gated,
-        symbol,
-        &[],
-        (true, true),
-    )?)
+pub fn read_gated(gated: &Gated<'_>, symbol: &str, slices: &[(&str, u32)]) -> Result<Func, String> {
+    let f = crate::llvm_ir::read_at_gated(gated, symbol, slices, (true, true))?;
+    crate::llvm_two64::expand_with(&f, true)
+}
+
+/// The reading with slice capacities `slices` (#1017): `read`, or, when it
+/// refuses on a 32-bit target (where a slice's length is an `i32`, never a
+/// two-word value) and the function holds an `i128` line, this reading
+/// with the capacities, whose refusal then stands (`poly1305::mac` at its
+/// message's capacity).
+pub(crate) fn or_slices(
+    read: Result<Func, String>,
+    gated: &Gated<'_>,
+    symbol: &str,
+    slices: &[(&str, u32)],
+) -> Result<Func, String> {
+    match read {
+        Err(e) if !slices.is_empty() && gated.target().bits() == 32 => {
+            read_gated(gated, symbol, slices).map_err(|w| {
+                match w.contains(&format!("{}no `i128` value", crate::llvm_wide128::REFUSED)) {
+                    true => e,
+                    false => w,
+                }
+            })
+        }
+        read => read,
+    }
 }
 
 /// The group of `%v = trunc i128 %a to i64`.

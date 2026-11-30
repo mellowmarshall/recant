@@ -91,6 +91,7 @@ mod long_calls;
 mod low64;
 mod lower;
 mod lower_memory;
+mod mac;
 mod mem_reader;
 mod mul_mod;
 mod names;

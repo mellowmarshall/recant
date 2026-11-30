@@ -348,9 +348,12 @@ pub(crate) fn group(i: &Ins) -> Option<Vec<Ins>> {
             g.put("hi", 32, Kind::Select(c.clone(), a.1, b.1));
         }
         Kind::Cast {
-            op, from: 16, a, ..
+            op,
+            from: from @ (8 | 16),
+            a,
+            ..
         } if op == "zext" && i.width == 64 => {
-            g.cast("lo", "zext", 32, 16, a.clone());
+            g.cast("lo", "zext", 32, *from, a.clone());
             g.put("hi", 32, Kind::Freeze(Arg::Int(0)));
         }
         Kind::Cast {

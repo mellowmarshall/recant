@@ -1,0 +1,180 @@
+//! The four-word reading's arithmetic (#1017, `crate::wide128`): the
+//! `i128` lines of `poly1305::mac`'s tag, `(h0 | h1 << 26 | h2 << 52 | h3
+//! << 78 | h4 << 104) + s` of its five `i64` limbs `hi`. They are read
+//! after the local arrays' pass (`crate::local`), which forwards the loads
+//! of `%h`'s words: a `zext` then reads the two words of the value stored.
+//!
+//! With `%a.wj` word `j` of an `i128` value and `%a.lo`, `%a.hi` the words
+//! of an `i64` value (`crate::two64`), each line is these 32-bit lines (the
+//! flags `nuw`, `nsw` and `disjoint` only add poison, and go):
+//!
+//! ```text
+//! %v = zext i64 %a to i128:  %v.w0 = freeze i32 %a.lo
+//!                            %v.w1 = freeze i32 %a.hi
+//!                            %v.w2 = and i32 %a.hi, 0;  %v.w3 the same
+//! %v = shl i128 %a, K:       K = 32q + r; word j (in order):
+//!   j < q:                   %v.wj = and i32 %a.w0, 0
+//!   r = 0:                   %v.wj = freeze i32 %a.w(j-q)
+//!   j = q, r > 0:            %v.wj = shl i32 %a.w0, r
+//!   j > q, r > 0:            %v.wj.t1 = shl i32 %a.w(j-q), r
+//!                            %v.wj.t2 = lshr i32 %a.w(j-q-1), 32 - r
+//!                            %v.wj = or i32 %v.wj.t1, %v.wj.t2
+//! %v = or i128 %a, %b:       %v.wj = or i32 %a.wj, %b.wj
+//! %v = add i128 %a, %b:      %v.w0 = add i32 %a.w0, %b.w0
+//!                            %v.w0.c = icmp ult i32 %v.w0, %a.w0
+//!                            %v.w0.z = zext i1 %v.w0.c to i32
+//!   j = 1, 2:                %v.wj.t1 = add i32 %a.wj, %b.wj
+//!                            %v.wj = add i32 %v.wj.t1, %v.w(j-1).z
+//!                            %v.wj.t2 = icmp ult i32 %v.wj.t1, %a.wj
+//!                            %v.wj.t3 = icmp ult i32 %v.wj, %v.wj.t1
+//!                            %v.wj.c = or i1 %v.wj.t2, %v.wj.t3
+//!                            %v.wj.z = zext i1 %v.wj.c to i32
+//!   j = 3:                   %v.w3.t1 = add i32 %a.w3, %b.w3
+//!                            %v.w3 = add i32 %v.w3.t1, %v.w2.z
+//! ```
+//!
+//! The carry out of word `j` is 1 exactly when the sum of its words and
+//! the carry in wraps: the two sums of a word cannot both wrap. An operand
+//! that is a constant after the pass (a forwarded fill's 0) is refused by
+//! name. recant-smt writes the same lines apart (`llvm_wide128_arith`) and
+//! proves each line's words against its 128-bit reading
+//! (`lift_wide128_arith`).
+
+use crate::wide128::word;
+
+/// The flags the lines drop.
+const FLAGS: [&str; 3] = ["nuw", "nsw", "disjoint"];
+
+/// A local operand `%a` (unquoted) of the line, or why not.
+fn local(t: &str) -> Result<&str, String> {
+    t.strip_prefix('%')
+        .filter(|n| !n.starts_with('"'))
+        .ok_or_else(|| format!("an `i128` line of operand `{t}`, no value"))
+}
+
+/// The 32-bit lines of `%v = shl i128 %a, k` (`k < 128`).
+fn shl(v: &str, a: &str, k: u32) -> Vec<String> {
+    let (q, r) = (k / 32, k % 32);
+    let mut out = Vec::new();
+    for j in 0..4 {
+        let to = word(v, j);
+        match j.checked_sub(q) {
+            None => out.push(format!("  %{to} = and i32 %{}, 0", word(a, 0))),
+            Some(s) if r == 0 => out.push(format!("  %{to} = freeze i32 %{}", word(a, s))),
+            Some(0) => out.push(format!("  %{to} = shl i32 %{}, {r}", word(a, 0))),
+            Some(s) => {
+                out.push(format!("  %{to}.t1 = shl i32 %{}, {r}", word(a, s)));
+                out.push(format!(
+                    "  %{to}.t2 = lshr i32 %{}, {}",
+                    word(a, s - 1),
+                    32 - r
+                ));
+                out.push(format!("  %{to} = or i32 %{to}.t1, %{to}.t2"));
+            }
+        }
+    }
+    out
+}
+
+/// The 32-bit lines of `%v = add i128 %a, %b`.
+fn add(v: &str, a: &str, b: &str) -> Vec<String> {
+    let (w, x, y) = (|j| word(v, j), |j| word(a, j), |j| word(b, j));
+    let mut out = vec![
+        format!("  %{} = add i32 %{}, %{}", w(0), x(0), y(0)),
+        format!("  %{}.c = icmp ult i32 %{}, %{}", w(0), w(0), x(0)),
+        format!("  %{}.z = zext i1 %{}.c to i32", w(0), w(0)),
+    ];
+    for j in 1..4 {
+        let t = w(j);
+        out.push(format!("  %{t}.t1 = add i32 %{}, %{}", x(j), y(j)));
+        out.push(format!("  %{t} = add i32 %{t}.t1, %{}.z", w(j - 1)));
+        if j < 3 {
+            out.push(format!("  %{t}.t2 = icmp ult i32 %{t}.t1, %{}", x(j)));
+            out.push(format!("  %{t}.t3 = icmp ult i32 %{t}, %{t}.t1"));
+            out.push(format!("  %{t}.c = or i1 %{t}.t2, %{t}.t3"));
+            out.push(format!("  %{t}.z = zext i1 %{t}.c to i32"));
+        }
+    }
+    out
+}
+
+/// The 32-bit lines of line `text`, `None` when it is no such `i128`
+/// line, or why it is refused.
+fn expand(text: &str) -> Result<Option<Vec<String>>, String> {
+    let Some((v, rhs)) = crate::line::assignment(text) else {
+        return Ok(None);
+    };
+    let rhs = rhs.replace(',', " ");
+    let w: Vec<&str> = rhs
+        .split_whitespace()
+        .filter(|t| !FLAGS.contains(t))
+        .collect();
+    let lines = match w[..] {
+        ["zext", "i64", a, "to", "i128"] => {
+            let a = local(a)?;
+            let mut out = vec![
+                format!("  %{} = freeze i32 %{a}.lo", word(&v, 0)),
+                format!("  %{} = freeze i32 %{a}.hi", word(&v, 1)),
+            ];
+            out.extend((2..4).map(|j| format!("  %{} = and i32 %{a}.hi, 0", word(&v, j))));
+            out
+        }
+        ["shl", "i128", a, k] => match k.parse::<u32>() {
+            Ok(k) if k < 128 => shl(&v, local(a)?, k),
+            _ => return Err(format!("an `i128` shift by `{k}`")),
+        },
+        ["or", "i128", a, b] => {
+            let (a, b) = (local(a)?, local(b)?);
+            (0..4)
+                .map(|j| {
+                    format!(
+                        "  %{} = or i32 %{}, %{}",
+                        word(&v, j),
+                        word(a, j),
+                        word(b, j)
+                    )
+                })
+                .collect()
+        }
+        ["add", "i128", a, b] => add(&v, local(a)?, local(b)?),
+        _ => return Ok(None),
+    };
+    Ok(Some(lines))
+}
+
+/// The lines `numbered` after the local arrays' pass, each `i128` line of
+/// the module docs as its 32-bit lines of the same number; `Err` at the
+/// first line refused.
+pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<Vec<(usize, String)>, (usize, String)> {
+    let mut out = Vec::with_capacity(numbered.len());
+    for (n, raw) in numbered {
+        let text = crate::line::text(raw).unwrap_or_default();
+        match expand(text.trim()).map_err(|e| (*n, e))? {
+            Some(ls) => out.extend(ls.into_iter().map(|l| (*n, l))),
+            None => out.push((*n, raw.clone())),
+        }
+    }
+    Ok(out)
+}
+
+/// The body lines of function `symbol` of `ir` after every pass before
+/// the four-word reading reads them (#1017): the inliner, the four-word
+/// lines (`crate::wide128::lanes`), the fold (`crate::trip_fold`), the
+/// local arrays' pass (`crate::local`), then this module's lines,
+/// numbered from the `define` line's next; `Err` at the line refused.
+/// recant-smt writes the same lines apart (`llvm_wide128_arith::lowered`).
+pub fn lowered(ir: &str, symbol: &str) -> Result<Vec<(usize, String)>, (usize, String)> {
+    let target = crate::gate_text::gate(ir)?.target();
+    let lines = crate::inlined(ir, symbol)?;
+    let numbered: Vec<(usize, String)> = (2..).zip(lines[1..].iter().cloned()).collect();
+    let numbered = crate::wide128::lanes(&numbered, target)?;
+    let folded = crate::trip_fold::of(&numbered, &lines[0], target)?;
+    let local = crate::local::rewrite(&lines[0], folded.as_ref().unwrap_or(&numbered), target);
+    if let Some(refused) = local.refused {
+        return Err(refused);
+    }
+    if let Some((n, why)) = local.why.iter().min_by_key(|(n, _)| **n) {
+        return Err((*n, why.clone()));
+    }
+    lanes(&local.lines)
+}

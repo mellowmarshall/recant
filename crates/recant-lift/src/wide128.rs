@@ -8,10 +8,13 @@
 //! `store i128 %v, ptr %p`. #1011 adds `poly1305::limbs`' lines: an
 //! `lshr i128` by a constant (`crate::wide128_shift`), and, beside two-word
 //! `i64` values, a `trunc` to `i64` and an `i128 noundef` parameter
-//! (`crate::wide128_two`). These are the `i128` productions of the gate
-//! (`crate::gate_wide128`); every other `i128` line (a shift by a value or
-//! by 128 or more, `ashr`, `or`, `add`, `sub`, `mul`, another cast, an
-//! `icmp`, a `phi`, a return) is refused there by name.
+//! (`crate::wide128_two`). #1017 adds `poly1305::mac`'s tag: a `zext` of
+//! an `i64`, a `shl` by a constant, an `or` and an `add` of two values
+//! (`crate::wide128_arith`, read after the local arrays' pass). These are
+//! the `i128` productions of the gate (`crate::gate_wide128`); every other
+//! `i128` line (a shift by a value or by 128 or more, `ashr`, `sub`,
+//! `mul`, an `add` with flags, another cast, an `icmp`, a `phi`, a return)
+//! is refused there by name.
 //!
 //! **The reading.** Each `i128` value `%v` is the four words `%v.w0` (bits
 //! 0 to 31) to `%v.w3` (bits 96 to 127), and each `i128` line is four
@@ -46,7 +49,7 @@ use crate::target::Target;
 pub(crate) const FORM: &str = "a four-word `i128` value is an `i128 noundef` parameter, a `load i128`, an `and i128` with a constant or an `lshr i128` by 0 to 127, read by those, by `store i128` or by `trunc` to `i64`";
 
 /// Why the reading does not apply: the function holds no `i128` line.
-const NONE: &str = "no `i128` value";
+pub(crate) const NONE: &str = "no `i128` value";
 
 /// Read function `name` of the gated IR `gated` as four-word `i128`
 /// values: the reading, or `refusal` (the first reading's) when it does
@@ -57,7 +60,7 @@ pub(crate) fn read_gated(
     refusal: Error,
 ) -> Result<Function, Error> {
     crate::parse::read_gated(gated, name, &[], crate::parse_mode::Mode::Wide)
-        .or_else(|_| crate::wide128_two::read_gated(gated, name))
+        .or_else(|_| crate::wide128_two::read_gated(gated, name, &[]))
         .map_err(|_| refusal)
 }
 
@@ -113,8 +116,10 @@ fn expand(p: &str, t: &[Tok], target: Target) -> Option<Vec<String>> {
         ("binary", [Local(v), _, Word(op), w, Local(a), _, Int(k)]) if i128(w) && op == "lshr" => {
             Some(crate::wide128_shift::lshr(v, a, k.parse().ok()?))
         }
-        ("cast", [Local(v), _, Word(op), .., Local(a), Word(to), Word(_)])
-            if op == "trunc" && to == "to" =>
+        // the source type `i128` stated (#1011 R1): the gate's `trunc`
+        // production takes no other, and the lanes read none
+        ("cast", [Local(v), _, Word(op), .., w, Local(a), Word(to), Word(_)])
+            if op == "trunc" && to == "to" && i128(w) =>
         {
             Some(crate::wide128_two::trunc(v, a))
         }

@@ -93,15 +93,6 @@ fn both_inliners_refuse_each_near_miss_by_name() {
             "outside its entry block",
         ),
         (
-            "a callee with an `alloca` called past the caller's entry block",
-            module(
-                (&gp, &format!("start:\n{alloca}\n  ret void")),
-                &format!("start:\n  br label %bb1\nbb1:\n{}\n  ret void", call()),
-                "",
-            ),
-            "outside the caller's entry block",
-        ),
-        (
             "one argument too few",
             module((&format!("{P} %p, i32 noundef %y"), &one), &caller, ""),
             "parameters in number and type",
@@ -216,23 +207,46 @@ fn both_inliners_write_the_same_text_and_relabel_a_phi() {
 }
 
 #[test]
-fn a_local_array_read_in_another_block_is_refused_by_both_readers() {
+fn a_local_array_read_in_another_block_reads_through_its_predecessors() {
+    // #1017: the word set in `start` is read in `bb1` (#766 refused it);
+    // both readers forward it, with no `phi` (one predecessor)
     let f = "start:\n  %a = alloca [4 x i8], align 4\n  store i32 7, ptr %a, align 4\n  br label %bb1\nbb1:\n  %v = load i32, ptr %a, align 4\n  store i32 %v, ptr %q, align 4\n  ret void";
     let ir = module((&format!("{P} %p"), "start:\n  ret void"), f, "");
+    recant_lift::lift(&ir, "f").expect("lifter reads it");
+    recant_smt::llvm_ir::read(&ir, "f").expect("checker reads it");
+    // a lifetime marker on the way unsets it: both refuse the read
+    let marked = f.replace(
+        "  br label %bb1\n",
+        "  call void @llvm.lifetime.end.p0(ptr nonnull %a)\n  br label %bb1\n",
+    );
+    let ir = module((&format!("{P} %p"), "start:\n  ret void"), &marked, "");
     let l = recant_lift::lift(&ir, "f").map(|_| ()).expect_err("lifter");
     let c = recant_smt::llvm_ir::read(&ir, "f")
         .map(|_| ())
         .expect_err("checker");
     let why = "a load of byte 0 before a store or a fill sets it";
     assert!(l.to_string().contains(why) && c.contains(why), "{l}\n{c}");
-    // the same load in the block that set it is read
-    let same = f
-        .replace("  br label %bb1\nbb1:\n  %v = load", "  %v = load")
-        .replace(
-            "  store i32 %v, ptr %q, align 4\n  ret void",
-            "  br label %bb1\nbb1:\n  store i32 %v, ptr %q, align 4\n  ret void",
-        );
-    let ir = module((&format!("{P} %p"), "start:\n  ret void"), &same, "");
-    recant_lift::lift(&ir, "f").expect("lifter reads it");
-    recant_smt::llvm_ir::read(&ir, "f").expect("checker reads it");
+}
+
+#[test]
+fn both_inliners_move_a_late_callees_alloca_to_the_entry_block() {
+    // #1017: a callee with an `alloca` called past the caller's entry
+    // block (`poly1305::mac`'s call of `mul_mod`): its `alloca` goes to
+    // the caller's entry block, the same text in both inliners
+    let gp = format!("{P} %p");
+    let alloca = "  %a = alloca [4 x i8], align 4";
+    let ir = module(
+        (&gp, &format!("start:\n{alloca}\n  ret void")),
+        &format!("start:\n  br label %bb1\nbb1:\n{}\n  ret void", call()),
+        "",
+    );
+    let (l, c) = both(&ir);
+    assert_eq!(l, c);
+    let text = c.expect("inlines").join("\n");
+    assert!(
+        text.contains(
+            "start:\n  %inl.0.a = alloca [4 x i8], align 4\n  br label %bb1\nbb1:\n  ret void"
+        ),
+        "{text}"
+    );
 }

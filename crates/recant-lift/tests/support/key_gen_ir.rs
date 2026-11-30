@@ -136,9 +136,9 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "i32 noundef undef,",
         ),
         arg(
-            "an `i64`",
-            "a call argument `i64 noundef 0`",
-            "i64 noundef 0,",
+            "a poison `i64`",
+            "a call argument `i64 noundef poison`",
+            "i64 noundef poison,",
         ),
         arg("a null pointer", "a call argument `ptr null`", "ptr null,"),
         arg(

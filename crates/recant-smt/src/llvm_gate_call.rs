@@ -12,7 +12,9 @@
 //! `sret` slot with `captures(address)`),
 //! then `dereferenceable(N) %v`; or `i32 noundef V`, `V` a local or an
 //! `i32` as LLVM prints it (`crate::llvm_gate::int_of`; #970: the counter
-//! `0` `poly1305::key_gen` passes). No `poison`, `undef` or pointer
+//! `0` `poly1305::key_gen` passes); or `i64 noundef V` (`V` a local or an
+//! `i64` as LLVM prints it) or `i128 noundef %v` (a local alone), #1017:
+//! `poly1305::mac` calls `limbs(v, 0)`. No `poison`, `undef` or pointer
 //! constant (`ptr null`), no other width, no `byval`, `inalloca`,
 //! `preallocated`, `writeonly` or `musttail`, no indirect callee; a line
 //! refused for an argument is named by it ([`refused`]). The module rule
@@ -46,6 +48,12 @@ fn pattern<'a, 'b>(t: &'a [&'b str], p: &str) -> Option<&'a [&'b str]> {
 fn argument<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
     if let Some(t) = lit(t, "i32 noundef") {
         return value(t, 32);
+    }
+    if let Some(t) = lit(t, "i64 noundef") {
+        return value(t, 64);
+    }
+    if let Some(t) = lit(t, "i128 noundef") {
+        return one(t, local);
     }
     let mut t = lit(t, "ptr noalias nofree noundef")?;
     for a in OPTIONAL {
@@ -121,7 +129,7 @@ pub(crate) fn arguments(w: &[&str]) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|a| {
             let (first, last) = (a.first()?, a.last()?);
-            (local(last) || crate::llvm_gate::int_of(last, 32))
+            (local(last) || crate::llvm_gate::int_of(last, 64))
                 .then(|| (last.to_string(), first.to_string()))
         })
         .collect()
@@ -204,6 +212,11 @@ mod tests {
             let line = CALL.replacen("%counter)", &format!("{v})"), 1);
             assert_eq!(gate(&line, r).map(|g| g.0), Ok("call"), "{line}");
         }
+        // `poly1305::mac`'s calls of `limbs(v, 0)` (#1017)
+        for to in ["i64 noundef 0", "i64 noundef %top", "i128 noundef %v"] {
+            let line = CALL.replacen("i32 noundef %counter", to, 1);
+            assert_eq!(gate(&line, r).map(|g| g.0), Ok("call"), "{line}");
+        }
         for (from, to) in [
             ("  call void", "  tail call void"),
             ("%counter)", "poison)"),
@@ -212,7 +225,10 @@ mod tests {
             ("%counter)", "-2147483649)"),
             ("%counter)", "07)"),
             ("%counter)", "-0)"),
-            ("i32 noundef %counter", "i64 noundef 0"),
+            ("i32 noundef %counter", "i64 noundef poison"),
+            ("i32 noundef %counter", "i64 noundef 9223372036854775808"),
+            ("i32 noundef %counter", "i128 noundef 0"),
+            ("i32 noundef %counter", "i128 %v"),
             ("i32 noundef %counter", "ptr null"),
             ("i32 noundef %counter", "i8 noundef %counter"),
             ("align 4 captures(none)", "captures(none) align 4"),

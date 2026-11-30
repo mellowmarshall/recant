@@ -18,7 +18,12 @@
 //!
 //! **Where it applies.** When the four-word reading alone refuses the
 //! function (`crate::wide128::read_gated`); a refusal of this reading
-//! leaves the first refusal as it was.
+//! leaves the first refusal as it was. With slice capacities on a 32-bit
+//! target (#1017, [`or_slices`]), when the plain reading refuses a
+//! function with `i128` lines: `poly1305::mac` at its message's capacity.
+//! There `crate::two64::check_with` takes the slice's run-time loads of
+//! 32 bits or fewer, and `i64` phis (`crate::two64_phi`) and `zext i8`
+//! are read.
 
 use crate::error::Error;
 use crate::llvm::Function;
@@ -27,10 +32,41 @@ use crate::wide128::word;
 
 /// Read function `name` of the gated IR `gated` with four-word `i128` and
 /// two-word `i64` values: the reading, or why the form does not hold.
-pub(crate) fn read_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Function, Error> {
-    let f = crate::parse::read_gated(gated, name, &[], Mode::WideTwo)?;
-    crate::two64::check(&f)?;
+pub(crate) fn read_gated(
+    gated: &crate::Gated<'_>,
+    name: &str,
+    slices: &[(&str, u32)],
+) -> Result<Function, Error> {
+    let f = crate::parse::read_gated(gated, name, slices, Mode::WideTwo)?;
+    crate::two64::check_with(&f, !slices.is_empty())?;
     Ok(f)
+}
+
+/// The plain reading `read` of function `name` with slice capacities
+/// `slices` (#1017), or when it refuses and the function holds `i128`
+/// lines, this reading with the capacities (`poly1305::mac` at its
+/// message's capacity): its refusal then stands for the function. Only on
+/// a 32-bit target, where a slice's length is an `i32`: on x86-64 it is an
+/// `i64` that the slice reading bounds below `2^32` (`crate::slice`), no
+/// two-word value.
+pub(crate) fn or_slices(
+    read: Result<Function, Error>,
+    gated: &crate::Gated<'_>,
+    name: &str,
+    slices: &[(&str, u32)],
+) -> Result<Function, Error> {
+    let Err(e) = read else {
+        return read;
+    };
+    if slices.is_empty() || gated.target().index_bits() != 32 {
+        return Err(e);
+    }
+    read_gated(gated, name, slices).map_err(|w| {
+        match w.to_string().contains(crate::wide128::NONE) {
+            true => e,
+            false => w,
+        }
+    })
 }
 
 /// The two 32-bit lines of `%v = trunc i128 %a to i64`.

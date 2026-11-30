@@ -24,12 +24,14 @@
 //! multiple of 4 bytes. In a block the lines run in order, so a copy out
 //! of the array moves the words set last before it in that block, and the
 //! array's lines are dropped. Memory from `alloca` holds `undef` until it
-//! is stored, and a lifetime marker makes it so again; this reading also
-//! forgets every word at each block label (#766: a word is read only in
-//! the block that set it, while a pointer into the array, a constant
-//! offset from the `alloca`, holds in every block): a copy of a word not
-//! set is refused, so no `undef` word enters a claim, and nothing is
-//! waived for it. The array has no data word: the
+//! is stored, and a lifetime marker makes it so again; a pointer into the
+//! array, a constant offset from the `alloca`, holds in every block. A
+//! load of a word its block did not set reads it through the blocks
+//! before it (#1017, `crate::llvm_alloca_region`; #766 refused it): a word
+//! not set on some path, and a copy of one, is refused, so no `undef` word
+//! enters a claim, and nothing is waived for it. An array stored at a
+//! run-time index is read as byte cells (#1017,
+//! `crate::llvm_alloca_cells`). The array has no data word: the
 //! program never reads or writes it. A fill, a store and a load of its
 //! words are `crate::llvm_alloca_word`'s (#722, after the trip fold).
 //!
@@ -48,12 +50,20 @@ pub(crate) type Lines = (Vec<(usize, String)>, BTreeMap<usize, String>);
 /// One local array.
 #[derive(Default)]
 pub(crate) struct Arr {
-    name: String,
+    pub(crate) name: String,
     at: usize,
     pub(crate) bytes: u32,
     pub(crate) set: BTreeMap<u32, String>,
     /// Its 64-bit words set (#998, `crate::llvm_alloca_word`).
     pub(crate) wide: BTreeMap<u32, String>,
+    /// #1017 (`crate::llvm_alloca_region`): whether bytes this block has
+    /// neither set nor unset hold their value on its entry, and the byte
+    /// ranges it set or unset.
+    pub(crate) open: bool,
+    pub(crate) hit: Vec<(u32, u32)>,
+    /// #1017 (`crate::llvm_alloca_cells`): read as byte cells, each set.
+    pub(crate) cell: bool,
+    pub(crate) cells: BTreeMap<u32, String>,
 }
 
 /// A reason a local array is refused (the array, when the line names one).
@@ -105,14 +115,21 @@ pub(crate) fn rewrite(
         target: Some(target),
         ..State::default()
     };
+    st.cell_arrs = crate::llvm_alloca_cells::cell_arrays(body);
     let mut refused = None;
-    for (n, raw) in body {
-        if let Err(No(a, why)) = st.read(*n, raw) {
+    let last = body.last().map_or(0, |(n, _)| *n);
+    let lines = body.iter().map(|(n, l)| (*n, Some(l.as_str())));
+    for (n, raw) in lines.chain([(last, None)]) {
+        let step = match raw {
+            Some(raw) => st.read(n, raw),
+            None => st.end_region(),
+        };
+        if let Err(No(a, why)) = step {
             let why = match a {
                 Some(a) => format!("a local array `%{}`: {why}", st.arrs[a].name),
                 None => why,
             };
-            let at = st.arrs.iter().map(|a| a.at).chain([*n]);
+            let at = st.arrs.iter().map(|a| a.at).chain([n]);
             refused = Some((keep(), at.map(|l| (l, why.clone())).collect()));
             break;
         }
@@ -129,7 +146,7 @@ pub(crate) fn rewrite(
     if let Some(r) = refused {
         return Ok(r);
     }
-    let out = st.forwarded();
+    let out = st.region_out();
     Ok((out, st.left))
 }
 
@@ -160,7 +177,7 @@ pub(crate) struct State {
     pub(crate) arrs: Vec<Arr>,
     /// Pointer name to (array, byte offset).
     pub(crate) into: HashMap<String, (usize, u32)>,
-    defs: HashSet<String>,
+    pub(crate) defs: HashSet<String>,
     /// The bytes the function's copies moved so far.
     moved: u32,
     pub(crate) out: Vec<(usize, String)>,
@@ -174,6 +191,13 @@ pub(crate) struct State {
     /// rules, or a fill of one met, taken or refused (else #503's shapes
     /// hold).
     pub(crate) words_touched: bool,
+    /// The blocks read and the values read across them (#1017).
+    pub(crate) region: crate::llvm_alloca_region::Region,
+    /// Each pointer at a run-time index of a cell array: the array, the
+    /// index's type and value (#1017, `crate::llvm_alloca_cells`).
+    pub(crate) into_cells: HashMap<String, (usize, String, String)>,
+    /// The arrays read as byte cells.
+    pub(crate) cell_arrs: HashSet<String>,
 }
 
 impl State {
@@ -196,11 +220,10 @@ impl State {
     fn read(&mut self, n: usize, raw: &str) -> Result<(), No> {
         let text = clean(raw);
         if !raw.starts_with(char::is_whitespace) {
-            if text.ends_with(':') {
-                // another block: the words set in the one before are not read
-                for a in &mut self.arrs {
-                    a.forget();
-                }
+            if let Some(label) = text.strip_suffix(':') {
+                // another block: a word set in a block before it is read
+                // through its predecessors (`crate::llvm_alloca_region`)
+                self.begin_block(label.trim_matches('"'), n);
             }
             self.out.push((n, raw.to_string()));
             return Ok(());
@@ -229,14 +252,21 @@ impl State {
                 name: d.clone(),
                 at: n,
                 bytes,
+                cell: self.cell_arrs.contains(d),
                 ..Arr::default()
             });
             return Ok(());
         }
         let through = args.get(1).and_then(|p| self.ptr(p));
+        let at_run_time = args.get(1).and_then(|p| self.cell_ptr(p));
         match (op, &def, through) {
+            ("store", None, None) if at_run_time.is_some() => self.cell_store_at(n, &args),
+            ("br", None, _) => {
+                self.region.br(tail);
+                self.other(n, raw, rhs)
+            }
             ("getelementptr", Some(d), Some(at)) => self.gep(d, at, &args),
-            ("load", Some(d), Some(at)) if self.load(d, at, &args)? => Ok(()),
+            ("load", Some(d), Some(at)) if self.load(n, d, at, &args)? => Ok(()),
             ("store", None, Some(at)) if self.store(at, &args)? => Ok(()),
             _ => self.other(n, raw, rhs),
         }
@@ -247,9 +277,10 @@ impl State {
         let text = clean(raw);
         let locals = names(text).unwrap_or_default().into_iter();
         for x in locals.filter(|(sigil, _)| *sigil == '%').map(|(_, x)| x) {
-            if let Some((a, _)) = self.into.get(&x) {
+            let arr = self.into.get(&x).map(|p| p.0);
+            if let Some(a) = arr.or_else(|| self.into_cells.get(&x).map(|p| p.0)) {
                 let head: Vec<&str> = text.split_whitespace().take(3).collect();
-                return Err(No(Some(*a), format!("`%{x}` used by `{}`", head.join(" "))));
+                return Err(No(Some(a), format!("`%{x}` used by `{}`", head.join(" "))));
             }
         }
         Ok(())

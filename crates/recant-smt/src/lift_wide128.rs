@@ -209,6 +209,10 @@ fn rule(g: &Group) -> &'static str {
         Op::Lshr(_) => "lshr",
         Op::Trunc => "trunc",
         Op::Param => "param",
+        Op::Zext => "zext",
+        Op::Shl(_) => "shl",
+        Op::Or(_) => "or",
+        Op::Add(_) => "add",
     }
 }
 
@@ -226,6 +230,9 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::Lshr(k) => crate::lift_wide128_shift::lemma(&mut s, g, k)?,
         Op::Trunc => crate::lift_wide128_two::trunc(&mut s, g)?,
         Op::Param => crate::lift_wide128_two::param(&mut s, g)?,
+        Op::Zext => crate::lift_wide128_arith::zext_lemma(&mut s, g)?,
+        Op::Shl(k) => crate::lift_wide128_arith::shl(&mut s, g, k)?,
+        Op::Or(_) | Op::Add(_) => crate::lift_wide128_arith::pair(&mut s, g)?,
     };
     let premises = s.clone();
     s.assert_named("group_differs", &not(&claim));

@@ -36,6 +36,8 @@ mod locals_ir;
 mod locals_mutants;
 #[path = "../support/low64_ir.rs"]
 mod low64_ir;
+#[path = "../support/mac_ir.rs"]
+mod mac_ir;
 #[path = "../support/mul_mod_ir.rs"]
 mod mul_mod_ir;
 #[path = "../support/names_ir.rs"]
@@ -91,6 +93,7 @@ mod llvm_as;
 mod locals;
 mod low64;
 mod lowerings;
+mod mac;
 mod mul_mod;
 mod names;
 mod pid_fft;

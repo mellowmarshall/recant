@@ -31,10 +31,10 @@
 //!   Mixed widths (half of a 64-bit word read as 32 bits, two 32-bit words
 //!   read as 64) are refused by name.
 //!
-//! A block runs in order and each block label forgets the words
-//! (`crate::llvm_alloca`, #766), so a load reads the word last set before
-//! it in its block. An access of another width stays a use of the array,
-//! refused as before.
+//! A block runs in order, so a load reads the word last set before it in
+//! its block, or, when its block set none, the word on the block's entry
+//! (`crate::llvm_alloca_region`, #1017). An access of another width stays
+//! a use of the array, refused as before.
 
 use crate::llvm_alloca::{Arr, No, State};
 
@@ -46,6 +46,8 @@ impl Arr {
     pub(crate) fn forget(&mut self) {
         self.set.clear();
         self.wide.clear();
+        self.cells.clear();
+        self.open = false;
     }
 }
 
@@ -62,6 +64,9 @@ impl State {
 
     /// `%d = getelementptr` with operands `args`, from array byte `(a, off)`.
     pub(crate) fn gep(&mut self, d: &str, (a, off): (usize, u32), args: &[&str]) -> Result<(), No> {
+        if self.arrs[a].cell {
+            return self.cell_gep(d, (a, off), args);
+        }
         let (flagged, elem) = match args[0].strip_prefix("inbounds nuw ") {
             Some(e) => (true, e),
             None => (false, args[0]),
@@ -109,6 +114,9 @@ impl State {
     pub(crate) fn memset(&mut self, (a, off): (usize, u32), args: &[&str]) -> Result<(), No> {
         // a fill, taken or refused: none of #503's shapes holds one
         self.words_touched = true;
+        if self.arrs[a].cell {
+            return self.cell_fill((a, off), args);
+        }
         let bytes = self.arrs[a].bytes;
         let usize_ty = self.target.map(|t| t.usize_type()).unwrap_or_default();
         let fill = args
@@ -143,6 +151,7 @@ impl State {
     /// every word it overlaps forgotten.
     pub(crate) fn put(&mut self, a: usize, b: u32, size: u32, v: String) {
         let arr = &mut self.arrs[a];
+        arr.hit.push((b, size));
         let apart = |at: u32, n: u32| at + n <= b || b + size <= at;
         arr.set.retain(|at, _| apart(*at, 4));
         arr.wide.retain(|at, _| apart(*at, 8));
@@ -153,7 +162,7 @@ impl State {
     }
 
     /// The 64-bit word at byte `b` of array `a` (`what` a load or a copy).
-    fn wide_word(&self, a: usize, b: u32, what: &str) -> Result<String, No> {
+    fn wide_word(&mut self, a: usize, b: u32, what: &str) -> Result<String, No> {
         let arr = &self.arrs[a];
         if !b.is_multiple_of(4) || u64::from(b) + 8 > u64::from(arr.bytes) {
             return Err(No(
@@ -169,6 +178,10 @@ impl State {
             return Ok("0".to_string());
         }
         let why = format!("{what} of 64 bits at byte {b} before a 64-bit store or a fill sets it");
+        let unset = !arr.set.contains_key(&b) && !arr.set.contains_key(&(b + 4));
+        if what == "a load" && unset {
+            return self.on_entry(a, b, crate::llvm_alloca_region::Width::W64, why);
+        }
         Err(No(Some(a), why))
     }
 
@@ -225,6 +238,9 @@ impl State {
     /// `store` with operands `args` into array byte `at`: `true` when it
     /// sets a word (`i32` of a value that is no array's pointer).
     pub(crate) fn store(&mut self, at: (usize, u32), args: &[&str]) -> Result<bool, No> {
+        if self.arrs[at.0].cell {
+            return self.cell_store(at, args);
+        }
         let (size, v) = match (args[0].strip_prefix("i32 "), args[0].strip_prefix("i64 ")) {
             (Some(v), _) => (4, v.trim()),
             (_, Some(v)) => (8, v.trim()),
@@ -263,7 +279,16 @@ impl State {
 
     /// `%d = load` with operands `args` from array byte `at`: `true` when it
     /// reads a word (`i32`), which later lines read for `%d`.
-    pub(crate) fn load(&mut self, d: &str, at: (usize, u32), args: &[&str]) -> Result<bool, No> {
+    pub(crate) fn load(
+        &mut self,
+        n: usize,
+        d: &str,
+        at: (usize, u32),
+        args: &[&str],
+    ) -> Result<bool, No> {
+        if self.arrs[at.0].cell {
+            return self.cell_load(n, d, at, args);
+        }
         if args[0] == "i64" && args.len() == 3 {
             let v = self.wide_word(at.0, at.1, "a load")?;
             self.forward.insert(d.to_string(), v);
@@ -274,9 +299,12 @@ impl State {
             return Ok(false);
         }
         let b = self.word(at, "a load")?;
-        let Some(v) = self.arrs[at.0].set.get(&b).cloned() else {
-            let why = format!("a load of byte {b} before a store or a fill sets it");
-            return Err(No(Some(at.0), why));
+        let v = match self.arrs[at.0].set.get(&b).cloned() {
+            Some(v) => v,
+            None => {
+                let why = format!("a load of byte {b} before a store or a fill sets it");
+                self.on_entry(at.0, b, crate::llvm_alloca_region::Width::W32, why)?
+            }
         };
         self.forward.insert(d.to_string(), v);
         self.words_touched = true;

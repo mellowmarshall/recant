@@ -202,7 +202,7 @@ pub fn conv2d_acc(
     // the in-image taps j0..j1 of every output column
     let taps = |x: usize| {
         let x0 = (x * p.stride[1]) as isize - p.pad[2] as isize;
-        let j0 = (-x0).max(0) as usize;
+        let j0 = ((-x0).max(0) as usize).min(kw);
         let j1 = ((w as isize - x0).min(kw as isize)).max(j0 as isize) as usize;
         (x0, j0, j1)
     };
@@ -234,7 +234,7 @@ pub fn conv2d_acc(
         for y in 0..ho {
             // the kernel rows i0..i1 in the image
             let y0 = (y * p.stride[0]) as isize - p.pad[0] as isize;
-            let i0 = (-y0).max(0) as usize;
+            let i0 = ((-y0).max(0) as usize).min(kh);
             let i1 = ((h as isize - y0).min(kh as isize)).max(i0 as isize) as usize;
             for &(x0, j0, j1, zw_x) in &cols {
                 if j0 == j1 {

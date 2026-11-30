@@ -10,6 +10,7 @@ use recant_baseline::provenance::Keys;
 use recant_baseline::report_b::DesignB;
 use recant_baseline::report_b_energy::{COLUMNS, EnergyB, GateB, label, tsv};
 use recant_baseline::reports::{Power, Slack};
+use recant_baseline::sample::HashLine;
 use recant_baseline::sim::SimRun;
 use recant_baseline::spef::Parasitics;
 use std::collections::HashMap;
@@ -291,4 +292,88 @@ fn cv32e40p_outputs_are_captured_by_the_sram_clock_and_picorv32s_are_not() {
     assert!(!pico.contains("sram_clk") && !pico.contains("report_clock_latency"));
     assert!(!pico.contains("rename"));
     assert!(!pico.contains("set_placement_padding") && !pico.contains("repair_tie_fanout"));
+}
+
+#[test]
+fn energy_b_failures_flags_each_gate_level_defect() {
+    let fir = recant_baseline::workload::index("fir").unwrap();
+    let hash = HashLine {
+        k: 0,
+        start: 1,
+        cycles: 9_014,
+        fetches: 6_954,
+        hash: 0xdead_beef,
+    };
+    let make = |mutate: &dyn Fn(&mut GateB)| {
+        let mut r = recorded_run(fir, SIMD);
+        r.sim.results = recant_baseline::workload::golden(fir).to_vec();
+        r.sim.workload = Some(fir as u64);
+        r.rtl = r.sim.clone();
+        r.hash = (Some(hash.clone()), Some(hash.clone()));
+        r.image_hash = (Some(0x1234), 0x1234);
+        let clocks = r.run.toggles.clock_nets as usize;
+        mutate(&mut r);
+        let e = EnergyB {
+            gating: Gating::Gated,
+            runs: vec![r],
+            long: Vec::new(),
+            interconnects: 100,
+            sdf_edits: String::new(),
+            rc: Parasitics::default(),
+            keys: Keys {
+                netlist: 1,
+                power: 2,
+            },
+        };
+        let mut f = Vec::new();
+        e.failures(clocks, &mut f);
+        f
+    };
+
+    assert!(make(&|_| {}).is_empty(), "clean run has no failures");
+    assert!(
+        make(&|r| r.sim.results[0] ^= 1)
+            .iter()
+            .any(|m| m.contains("!= golden"))
+    );
+    assert!(
+        make(&|r| r.sim.workload = Some(fir as u64 + 1))
+            .iter()
+            .any(|m| m.contains("selected"))
+    );
+    assert!(
+        make(&|r| r.image_hash.0 = Some(0x9999))
+            .iter()
+            .any(|m| m.contains("loaded image"))
+    );
+    assert!(
+        make(&|r| r.sim.cycles += 1)
+            .iter()
+            .any(|m| m.contains("cycles"))
+    );
+    assert!(
+        make(&|r| r.hash.0.as_mut().unwrap().hash ^= 1)
+            .iter()
+            .any(|m| m.contains("HASH"))
+    );
+    assert!(
+        make(&|r| r.run.toggles.clock_nets += 1)
+            .iter()
+            .any(|m| m.contains("clock nets"))
+    );
+    assert!(
+        make(&|r| r.run.power.groups.retain(|(g, _)| g != "Sequential"))
+            .iter()
+            .any(|m| m.contains("no Sequential group"))
+    );
+    assert!(
+        make(&|r| r.run.power.total.total *= 2.0)
+            .iter()
+            .any(|m| m.contains("reconcile"))
+    );
+    assert!(
+        make(&|r| r.messages.push(("SDF ERROR: bad delay".into(), 1)))
+            .iter()
+            .any(|m| m.contains("Icarus message not allowed"))
+    );
 }

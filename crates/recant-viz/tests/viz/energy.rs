@@ -44,14 +44,13 @@ fn the_energy_view_is_labelled_with_its_set_word() {
         assert!(root.find("title")[0].text.ends_with(&format!("— {word}")));
         let desc = &root.find("desc")[0].text;
         assert!(!c.assumed.is_empty() && c.assumed == p.assumed());
-        for a in [
-            "class forward",
-            "class memory",
-            "class control",
-            "assume levels-7/4",
-        ] {
+        for a in ["class forward", "class control", "assume levels-7/4"] {
             assert!(c.assumed.iter().any(|x| x == a), "{a}");
         }
+        // the 10 MHz memory class is measured (#996), with its own [I] lines
+        let has = |a: &str| c.assumed.iter().any(|x| x == a);
+        assert_eq!(has("class memory"), !closed, "{}", p.name);
+        assert_eq!(has("assume exch-bank-slice"), closed, "{}", p.name);
         assert!(
             desc.contains(&format!("[I]: {}", c.assumed.join(", "))),
             "{desc}"

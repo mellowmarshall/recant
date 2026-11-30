@@ -36,13 +36,13 @@
 //! **Energy** ([`energy`]): [`events`] counts what each stage does each
 //! cycle; the ledger prices the datapath passes and the held bits from the
 //! stage-2 composition (CALIBRATED at 10 MHz, gate closed; UNCALIBRATED at
-//! 1 MHz, gate open), and keeps the [I] memory
-//! class apart. The restated core adds the front end (#410, [`front`]):
+//! 1 MHz, gate open), and keeps the memory class apart (the measured
+//! EXCH-RAM word EXCH at 10 MHz, #996; [I] at 1 MHz). The restated core adds the front end (#410, [`front`]):
 //! ID, the register file's ports and the control logic, priced [I] from
 //! the #20 slice per stage. A run may take a range of data addresses as a read-only
 //! region for constant tables (#392, [`mem::Rom`]; its place [I]): its
-//! words are not held bits and each read is priced at the [I] memory
-//! class, apart, as IMEM's are. [`stop`] stops idle contexts with #301's
+//! words are not held bits and each read is priced at the memory
+//! class (standing in [I] for a ROM read), apart, as IMEM's are. [`stop`] stops idle contexts with #301's
 //! stop and restart. The measured front end (#419, [`front_measured`],
 //! [`report_front`]) replaces the register file's [I] port counts with the
 //! committed front-end SPICE rows, beside the restated core, never in it.

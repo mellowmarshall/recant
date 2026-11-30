@@ -67,6 +67,9 @@ Assumptions [I] (the sets' and the engine's):
 - `assume bank-controller`: the bank's controller, 302 pJ per update every 4096 cycles
 - `assume bank-class-loads`: the bank's class to rail-load mapping (the factors of params/assumed.params)
 - `assume ideal-drivers`: the #20 decks' ideal drivers and stage loads, not counted
+- `assume exch-bank-slice`: one memory step priced as one 32-bit word EXCH of the #740 S4xN8 M8 bank slice (32 words, PR #745): a larger memory is several such slices, its bank select and the routing between slices not measured
+- `assume exch-ideal-periphery`: the EXCH-RAM decks' ideal sources: the decoded selects' and write enables' drive across a word's 32 slices, the write switches' controls, the periphery's data and the address generation, not counted
+- `assume exch-wire-pitch`: the global bit lines S·N row pitches long, without each sub-column's local periphery (about 20% more length)
 - `assume bank-engine-transfer`: r and eta are the #18 bank's on the PISA-T traces of the suite kernels (bank_eta.tsv), transferred to the engine array's loads and schedule
 - `assume unit-levels`: a class's latency is the level count of its unit in stages.rs (one level one tick of the 8-phase 2LAL clock, timing.rs); the multipliers, the hop and the port are not simulated
 - `assume pe-units`: each PE has one unit per class with the SE counts of stages.rs (adder one measured pass, 504 SE; one multiplier of MULHX's size for MAC, MSUB and MULHX; a move unit of 64 SE), not designed

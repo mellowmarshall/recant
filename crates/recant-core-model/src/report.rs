@@ -392,10 +392,13 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
     }
     s += &restated(w, b, p);
     s += &stopped(w, p);
-    s += "\nNot in the core figure (clocked, all contexts held), nJ per run; none compared with Baseline A but the PC \
-          add, which the restated M prices per cycle and compares:\n\n\
-          | η | data banks held | [I] MEM accesses | [I] IMEM reads (IF) | IMEM if held | ID PC add per decode (share of core) |\n\
-          |---|---|---|---|---|---|\n";
+    s += &format!(
+        "\nNot in the core figure (clocked, all contexts held), nJ per run; none compared with Baseline A but the PC \
+         add, which the restated M prices per cycle and compares:\n\n\
+         | η | data banks held | [{}] MEM accesses | [I] IMEM reads (IF) | IMEM if held | ID PC add per decode (share of core) |\n\
+         |---|---|---|---|---|---|\n",
+        p.memory_tag.name()
+    );
     for &eta in p.etas() {
         let l = Ledger::of(e, &w.bits, p, eta, Gating::Clocked, Hold::All);
         let core = l.core();
@@ -410,8 +413,11 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
         );
     }
     if w.rom_reads_per_run() > 0.0 {
-        s += "\nROM word reads (the read-only region, its place in the data memory [I]; its words not held, its \
-              leakage left out: no figure exists) at the [I] memory class (an upper bound), nJ per run:";
+        s += &format!(
+            "\nROM word reads (the read-only region, its place in the data memory [I]; its words not held, its \
+             leakage left out: no figure exists) at the [{}] memory class (standing in [I] for a ROM read), nJ per run:",
+            p.memory_tag.name()
+        );
         for &eta in p.etas() {
             let l = Ledger::of(e, &w.bits, p, eta, Gating::Clocked, Hold::All);
             s += &format!(" η {eta}: {};", r(per(l.rom_reads, w.runs), 1e9, 2));
@@ -512,7 +518,7 @@ fn rom_line(w: &Workload) -> String {
     match n > 0.0 {
         true => format!(
             "- **Read-only region** (#392; its place in the data memory [I]): {n:.0} ROM word reads per run, \
-             not in the EXCH/MXOR count; its words are not held bits; each read at the [I] memory class, apart; \
+             not in the EXCH/MXOR count; its words are not held bits; each read at the memory class (standing in [I] for a ROM read), apart; \
              its leakage left out (no figure exists).\n"
         ),
         false => String::new(),
@@ -638,10 +644,12 @@ pub fn assumptions(prices: &[Prices]) -> String {
          (word, PC, three operand copies, two results);\n\
          - IMEM is an unclocked ROM (its words are not held bits);\n\
          - each barrel thread has a private data bank (a modelling choice, not a #2 decision);\n\
-         - a MEM access and an IMEM read cost the stage-2 `memory` class (K·E_CMOS, an upper bound);\n\
+         - a MEM access and an IMEM read cost the stage-2 `memory` class: at a pick with a measured EXCH-RAM bank \
+         slice one 32-bit word EXCH (#996; an MXOR priced as one, an upper bound), else K·E_CMOS (an upper bound); \
+         an EXCH-RAM word EXCH stands for an IMEM read;\n\
          - a read-only data region, in a run that has one (#392): its place in the data memory; its words are \
-         not held bits (an unclocked ROM, as IMEM); each read costs the `memory` class (K·E_CMOS, an upper \
-         bound); its leakage is left out (no figure exists);\n\
+         not held bits (an unclocked ROM, as IMEM); each read costs the `memory` class, which stands for a ROM \
+         read; its leakage is left out (no figure exists);\n\
          - `idle stopped`: only an idle context whose state is released (no thread loaded, or its result taken \
          by the host) stops; with its state kept its bits are rings that keep running, as in the clocked row; one \
          held bit's ring is one #301 domain (8 stages), its switches' gate energy per stop [I] (their resistance, \

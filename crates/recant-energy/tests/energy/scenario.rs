@@ -16,11 +16,13 @@ fn repo_inputs() -> (Table, Table, Table) {
 #[test]
 fn calibrated_scenarios_pin_ss125_3d_tid_and_seu_values() {
     let (dp, base, bank) = repo_inputs();
+    let exch = Table::parse(recant_energy::EXCH_HIER_TSV, "point").expect("exch tsv");
     let inp = Inputs {
         datapath: &dp,
         baseline: &base,
         bank: &bank,
         assumed: recant_energy::ASSUMED,
+        exch: &exch,
     };
     let b = baseline_summary(&inp).expect("baseline summary");
     assert!((b.clock_hz - 500e6).abs() < 1.0);

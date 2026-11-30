@@ -60,6 +60,7 @@
 
 pub mod breakeven;
 pub mod calibrate;
+pub mod exch;
 pub mod headline;
 pub mod measured;
 pub mod params;
@@ -106,6 +107,10 @@ pub const RESTART_TSV: &str = include_str!("../data/lal2_restart.tsv");
 /// (the row select in the arm a design choice [I]). No stage-2 set reads
 /// it yet: wiring it into the core model is a follow-up.
 pub const FRONT_TSV: &str = include_str!("../data/lal2_front.tsv");
+
+/// The #740 hierarchical EXCH-RAM bank slices at 10 MHz (PR #745): the
+/// `memory` class of a stage-2 set at a pick that has them ([`exch`]).
+pub const EXCH_HIER_TSV: &str = include_str!("../data/lal2_exch_hier.tsv");
 
 /// A low–high range.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -263,6 +268,10 @@ pub fn estimate(
         .collect();
     let mut carried_by = Vec::new();
     let rev = stepped.iter().any(|c| c.base == Base::Rev);
+    let composed = rev
+        || stepped
+            .iter()
+            .any(|c| matches!(c.k.tag, Tag::Sim | Tag::SimOnI));
     if rev {
         for (name, v) in [
             (params::E_CELL, &p.e_cell),
@@ -279,7 +288,7 @@ pub fn estimate(
         name: format!("class {}", c.class),
         tag: c.k.tag,
     }));
-    if rev {
+    if composed {
         carried_by.extend(p.assumptions.iter().map(|(n, _)| Carrier {
             name: format!("assume {n}"),
             tag: Tag::I,

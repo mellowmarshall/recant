@@ -1,7 +1,8 @@
 //! `recant-calibrate CRATE_DIR [--check | --headline | --scenarios]` (issues
 //! #23, #40): write the stage-2 parameter sets of
 //! `recant_energy::calibrate::PICKS` under CRATE_DIR (crates/recant-energy)
-//! from its measured tables (`data/*.tsv`), the generated bank table
+//! from its measured tables (`data/*.tsv`, the EXCH-RAM bank slices of
+//! `data/lal2_exch_hier.tsv` among them), the generated bank table
 //! (`model/bank_eta.tsv`) and `params/assumed.params`. With `--check`, write
 //! nothing and fail if a set is stale (scripts/generate/all.sh runs it so).
 //! With `--headline`, write nothing and print the gate report's comparisons
@@ -28,11 +29,13 @@ fn run(dir: &Path, mode: Option<&str>) -> Result<bool, String> {
     let baseline = table(dir, "data/baseline_a.tsv", "workload")?;
     let bank = table(dir, "model/bank_eta.tsv", "kind")?;
     let assumed = read(dir, "params/assumed.params")?;
+    let exch = table(dir, "data/lal2_exch_hier.tsv", "point")?;
     let i = Inputs {
         datapath: &datapath,
         baseline: &baseline,
         bank: &bank,
         assumed: &assumed,
+        exch: &exch,
     };
     if mode == Some("--headline") {
         print!("{}", recant_energy::headline::headline(&i)?);

@@ -12,8 +12,8 @@
 //! the run: an EXCH into it stops the run
 //! ([`crate::invariants::Invariant::ReadOnly`]). Its words are not held
 //! bits (an unclocked ROM, as IMEM); each MXOR from it is one ROM word read
-//! (`Events::rom_reads`), priced at the set's `memory` class [I], an upper
-//! bound, and kept apart as MEM is. Its leakage is left out: no figure for
+//! (`Events::rom_reads`), priced at the set's `memory` class (standing
+//! in [I] for a ROM read), and kept apart as MEM is. Its leakage is left out: no figure for
 //! it exists.
 
 use std::ops::Range;

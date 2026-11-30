@@ -186,10 +186,12 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         md.contains("| pid | `pid::PidQ15::step` | lifted (fixed struct) | 32 samples | 32 | 5664 (2688/2528/416/32/0) | 36640 (15136/15424/6048/32/0) | 0 |"),
         "{md}"
     );
-    // step's PISA-T against the whole `pid` row is an upper bound only,
-    // and Tier B even so (#801: XORI r29 reclassified out of Memory)
+    // step's PISA-T against the whole `pid` row is an upper bound only
+    // (#801: XORI r29 reclassified out of Memory): Tier B at 0.32-0.42x with
+    // the [I] CMOS-priced memory class, depends with the measured EXCH-RAM
+    // word (#996)
     assert!(
-        md.contains("| `pid::PidQ15::step` (32 calls) | `pid` | upper bound on own `N_CMOS`: the row runs the closed-loop plant and harness around `PidQ15::step` | 3079 | Tier B | 0.32-0.42x |"),
+        md.contains("| `pid::PidQ15::step` (32 calls) | `pid` | upper bound on own `N_CMOS`: the row runs the closed-loop plant and harness around `PidQ15::step` | 3079 | depends | 1.42-7.05x |"),
         "{md}"
     );
     assert!(
@@ -205,7 +207,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // block's PISA-T against the whole `chacha20` row reads as an upper
     // bound only: the row also runs `encrypt`'s `Vec` and XOR
     assert!(
-        md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A | 8.63-13.02x |"),
+        md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A | 11.53-19.98x |"),
         "{md}"
     );
     assert!(
@@ -219,18 +221,19 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // compress's PISA-T against the whole `sha256` row reads as an upper
     // bound only: the row also runs `digest`'s padding, `Vec` and output
     assert!(
-        md.contains("| `sha256::compress` (3 calls) | `sha256` | upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress` | 17446 | Tier A | 2.80-3.78x |"),
+        md.contains("| `sha256::compress` (3 calls) | `sha256` | upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress` | 17446 | Tier A | 11.59-60.02x |"),
         "{md}"
     );
     assert!(
-        md.contains("| `crc32::checksum` (cap 43) | `crc32` | same algorithm: upper bound on own `N_CMOS` | 3201 | Tier A | 9.42-16.57x |"),
+        md.contains("| `crc32::checksum` (cap 43) | `crc32` | same algorithm: upper bound on own `N_CMOS` | 3201 | Tier A | 11.62-23.83x |"),
         "{md}"
     );
     assert!(
-        // #795's entry contract: Tier A, `M` 1.89-3.33x (depends and
+        // the measured EXCH-RAM word (#996): Tier A, `M` 2.33-4.79x (1.89-3.33x
+        // with the [I] memory class); #795's entry contract: Tier A (depends and
         // 1.83-3.29x before; 1.42-2.25x before #791's threaded back edge,
         // 0.97-1.36x before #787's countdown)
-        md.contains("| `crc32::checksum` (cap 43) | `crc32_table` | faster CMOS program of the same function | 643 | Tier A | 1.89-3.33x |"),
+        md.contains("| `crc32::checksum` (cap 43) | `crc32_table` | faster CMOS program of the same function | 643 | Tier A | 2.33-4.79x |"),
         "{md}"
     );
     assert!(

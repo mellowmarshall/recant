@@ -391,3 +391,37 @@ fn pin(runs: &[(hr::Point, Result<hr::Figures, String>)], singles: &[(Quantile, 
         }
     }
 }
+
+/// `recant_energy::EXCH_HIER_TSV` (#996) is the record of [`ENERGY`]: one
+/// row per functional point, per bit in joules, and its decoder columns
+/// exactly the report's decoders over the access's cycles.
+#[test]
+fn exch_hier_tsv_is_the_measured_record() {
+    use recant_energy::measured::Table;
+    use recant_spice::lal2_exch_hier_report as hrep;
+    let t = Table::parse(recant_energy::EXCH_HIER_TSV, "point").unwrap();
+    let plan = hr::plan().unwrap();
+    assert_eq!(t.rows.len(), ENERGY.len());
+    for (label, e, _) in ENERGY {
+        let row = t.one(&[("point", label)]).unwrap();
+        let p = plan.iter().find(|p| p.label() == label).unwrap();
+        let (pk, cell) = (p.pick(), |c: &str| row.cell(c).unwrap().to_string());
+        assert_eq!(cell("clock_hz"), format!("{}", pk.hz));
+        assert_eq!(cell("flavor"), pk.flavor.lib());
+        assert_eq!(cell("vdd_v"), format!("{:.2}", pk.vdd));
+        assert_eq!([cell("wire"), cell("corner")], [p.q.name(), "TT"]);
+        assert_eq!(cell("temp_c"), "25");
+        assert_eq!(row.num("words").unwrap(), p.bank.words() as f64);
+        let cols = ["exch_own_j", "exch_dlv_j", "hold_own_j", "hold_dlv_j"];
+        for (c, want) in cols.iter().zip(e) {
+            let got = row.num(c).unwrap();
+            assert!((got - want * 1e-18).abs() < 1e-9 * got, "{label} {c}");
+        }
+        let [l, u] = hrep::decoders(p)
+            .unwrap()
+            .map(|d| d.times(rep::DECODE_CYCLES));
+        let d = l + u;
+        assert_eq!(row.num("decoders_own_j").unwrap(), d.own, "{label}");
+        assert_eq!(row.num("decoders_dlv_j").unwrap(), d.dlv, "{label}");
+    }
+}

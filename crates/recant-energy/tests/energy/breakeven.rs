@@ -249,8 +249,9 @@ fn real_kernels_hit_always_at_and_never_regimes_on_default_stage2_10mhz() {
     assert!(matches!(b_qr.hi, Breakeven::At(e) if e > 0.0 && e < 0.5));
     assert!(b_qr.range_text().starts_with("<=0.."));
 
-    // chacha20::rounds PISA-T (14,883 CMOS-priced memory steps) is Never even at Baseline A N_CMOS = 6688,
-    // while data-only (ignoring memory/control) is Always.
+    // chacha20::rounds PISA-T (14,883 memory steps): Never with the [I] CMOS-priced memory class; with
+    // the measured EXCH-RAM word (#996) it pays at Baseline A N_CMOS = 6688 from eta <=0..0.1018, and
+    // data-only (ignoring memory/control) is Always.
     let rounds_pisa = [
         ("forward", 1042),
         ("uncompute", 1026),
@@ -266,11 +267,11 @@ fn real_kernels_hit_always_at_and_never_regimes_on_default_stage2_10mhz() {
         Some((6688, Reference::Measured)),
     )
     .unwrap();
-    assert_eq!(b_rounds.lo, Breakeven::Never);
-    assert_eq!(b_rounds.hi, Breakeven::Never);
+    assert_eq!(b_rounds.lo, Breakeven::Always);
+    assert!(matches!(b_rounds.hi, Breakeven::At(e) if (e - 0.1018).abs() < 5e-5));
     assert_eq!(b_rounds.data_only_lo, Breakeven::Always);
     assert_eq!(b_rounds.data_only_hi, Breakeven::Always);
-    assert_eq!(b_rounds.range_text(), "never");
+    assert_eq!(b_rounds.range_text(), "<=0..0.1018");
     assert_eq!(b_rounds.data_only_text(), "<=0");
 
     // burn.rc ([3, 0] R-MIR: 1 forward, 1 burn, 1 control, N_CMOS = 1):

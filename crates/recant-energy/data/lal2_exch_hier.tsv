@@ -1,0 +1,10 @@
+# 2LAL hierarchical EXCH-RAM bank slices of issue #740 (PR #745): the measured record of real ngspice runs (the ASAP7 tools of scripts/spice/setup.sh), the source of its facts in the repo (not a generated file).
+# The run cache is not committed, so no committed input reproduces this file (PLAYBOOK §4). To measure again: the ignored `exch_bank_real_runs` of crates/recant-spice/tests/spice/lal2_exch_hier.rs, then review the diff against its pins.
+# Not written by a writer: each row is a functional point's energy pins (ENERGY in that test file, MSIGaming 2026-11-23) per bit, in joules, recorded to 0.1 aJ; the decoder columns are crates/recant-spice/src/lal2_exch_hier_report.rs's decoders of one word access (the local 3→8 with its level-4 copies and the upper decoder, 2 cycles, each #419's dec5_31 per stage from lal2_front.tsv). The test `exch_hier_tsv_is_the_measured_record` there checks every row against those pins and those decoders.
+# Columns: exch_* the mean EXCH above hold per bit slice; hold_* a held bit with its bank share per cycle; decoders_* one word access's decoders; own and the clocks' delivered energy each. crates/recant-energy/src/exch.rs reads this file.
+point	clock_hz	flavor	vdd_v	wire	corner	temp_c	words	exch_own_j	exch_dlv_j	hold_own_j	hold_dlv_j	decoders_own_j	decoders_dlv_j
+S4xN8/median/l4g8/M6	10000000	SRAM	0.70	median	TT	25	32	1.35615e-14	1.081814e-13	1.043e-16	6.5968e-15	1.661890107048571e-15	1.314382014326012e-13
+S4xN8/median/l4g8/M8	10000000	SRAM	0.70	median	TT	25	32	5.5526e-15	7.51516e-14	1.043e-16	6.5968e-15	1.661890107048571e-15	1.314382014326012e-13
+S4xN8/p90/l4g8/M8	10000000	SRAM	0.70	p90	TT	25	32	6.7488e-15	8.39644e-14	1.924e-16	8.7209e-15	3.314903124644465e-15	1.7291549011975674e-13
+S8xN8/median/l4g16/M8	10000000	SRAM	0.70	median	TT	25	64	1.25829e-14	1.335517e-13	9.93e-17	6.5875e-15	1.661890107048571e-15	1.314382014326012e-13
+S8xN8/p90/l4g16/M8	10000000	SRAM	0.70	p90	TT	25	64	1.69799e-14	1.49889e-13	1.786e-16	8.7042e-15	3.314903124644465e-15	1.7291549011975674e-13

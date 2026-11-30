@@ -53,7 +53,7 @@ pub(crate) struct PidClosedLoop {
 
 impl PidClosedLoop {
     /// The setpoint of sample `n`.
-    fn setpoint(&self, n: usize) -> i16 {
+    pub(crate) fn setpoint(&self, n: usize) -> i16 {
         self.setpoints
             .iter()
             .rev()
@@ -62,7 +62,7 @@ impl PidClosedLoop {
     }
 
     /// The plant's next measurement after output `u` at measurement `y`.
-    fn plant(&self, u: i16, y: i16) -> i16 {
+    pub(crate) fn plant(&self, u: i16, y: i16) -> i16 {
         let step = (i32::from(u) - i32::from(y)) >> self.plant_shift;
         (i32::from(y) + step) as i16
     }
@@ -88,18 +88,18 @@ const PID_WORDS: [(u32, u32, bool); 9] = [
 const READ_ONLY: [usize; 5] = [4, 6, 8, 10, 11];
 
 /// A 16-bit value as its slot word.
-fn half(v: i16) -> u32 {
+pub(crate) fn half(v: i16) -> u32 {
     u32::from(v as u16)
 }
 
 /// The integrator held in slots 0 (low) and 2 (high).
-fn integ_of(mem: &[u32]) -> i64 {
+pub(crate) fn integ_of(mem: &[u32]) -> i64 {
     ((u64::from(mem[2]) << 32) | u64::from(mem[0])) as i64
 }
 
 /// The data-memory slot of `PidQ15`'s first word in a run's words, after
 /// checking the lifted layout is [`PID_WORDS`].
-fn layout(name: &str, lifted: &recant_lift::Lifted) -> Result<usize, String> {
+pub(crate) fn layout(name: &str, lifted: &recant_lift::Lifted) -> Result<usize, String> {
     let w = lifted
         .memory
         .as_ref()
@@ -133,6 +133,58 @@ fn layout(name: &str, lifted: &recant_lift::Lifted) -> Result<usize, String> {
     Ok(w.module.vars.len() + w.memory.arrays[0].base as usize)
 }
 
+/// The `PidQ15` words before the first sample: `pc`'s gains and output
+/// range, a zero integrator and no previous measurement.
+pub(crate) fn initial_mem(pc: &PidClosedLoop) -> [u32; 16] {
+    let [kp, ki, kd] = pc.gains_q16;
+    let mut mem = [0u32; 16];
+    (mem[4], mem[6], mem[8]) = (kp as u32, ki as u32, kd as u32);
+    (mem[10], mem[11]) = (half(pc.output.0), half(pc.output.1));
+    mem
+}
+
+/// Check one step of entry `name` from `mem` at measurement `y` (`what`
+/// names it): `u_word` is the native `want`, the gains and limits stay in
+/// `next`, and `next` holds `prev_meas = Some(y)`.
+pub(crate) fn check_step(
+    name: &str,
+    what: &str,
+    (want, y): (i16, i16),
+    mem: &[u32; 16],
+    (u_word, next): (u32, &[u32; 16]),
+) -> Result<(), String> {
+    if u_word != half(want) {
+        let u = u_word as u16 as i16;
+        return Err(format!(
+            "whole entry `{name}` {what}: u = {u} ({u_word:#x}), not the native {want}"
+        ));
+    }
+    if let Some(&s) = READ_ONLY.iter().find(|&&s| next[s] != mem[s]) {
+        return Err(format!(
+            "whole entry `{name}` {what}: read-only slot {s} changed"
+        ));
+    }
+    if (next[12], next[13]) != (1, half(y)) {
+        return Err(format!(
+            "whole entry `{name}` {what}: `prev_meas` is ({}, {:#x}), not Some({y})",
+            next[12], next[13]
+        ));
+    }
+    Ok(())
+}
+
+/// Check the integrator of `mem` after the last sample is `pc`'s native one.
+pub(crate) fn check_integ(name: &str, pc: &PidClosedLoop, mem: &[u32]) -> Result<i64, String> {
+    let integ = integ_of(mem);
+    if integ != pc.final_integ {
+        return Err(format!(
+            "whole entry `{name}`: the integrator ends at {integ}, not the native {}",
+            pc.final_integ
+        ));
+    }
+    Ok(integ)
+}
+
 /// Profile `step` on every sample of `pc`'s closed loop, chaining the
 /// controller state: R-MIR and PISA-T agree on `u[n]` and the state after
 /// each step, `u[n]` is the native output, the gains and limits stay, the
@@ -144,10 +196,7 @@ pub(crate) fn profile_pid(pc: &PidClosedLoop, call: &mut Call<'_>) -> Result<Tot
     let u_at = w
         .var(lifted, lifted.outputs[0])
         .ok_or_else(|| format!("whole entry `{name}`: the result word dropped"))?;
-    let [kp, ki, kd] = pc.gains_q16;
-    let mut mem = [0u32; 16];
-    (mem[4], mem[6], mem[8]) = (kp as u32, ki as u32, kd as u32);
-    (mem[10], mem[11]) = (half(pc.output.0), half(pc.output.1));
+    let mut mem = initial_mem(pc);
     let samples = pc.outputs.len();
     let mut totals = Totals::new(EntryShape::FixedStruct, Vec::new(), Some(samples));
     let mut y = 0i16;
@@ -173,34 +222,12 @@ pub(crate) fn profile_pid(pc: &PidClosedLoop, call: &mut Call<'_>) -> Result<Tot
                 ));
             }
         };
-        let u = u_word as u16 as i16;
-        if u_word != half(want) {
-            return Err(format!(
-                "whole entry `{name}` {what}: u = {u} ({u_word:#x}), not the native {want}"
-            ));
-        }
-        if let Some(&s) = READ_ONLY.iter().find(|&&s| next[s] != mem[s]) {
-            return Err(format!(
-                "whole entry `{name}` {what}: read-only slot {s} changed"
-            ));
-        }
-        if (next[12], next[13]) != (1, half(y)) {
-            return Err(format!(
-                "whole entry `{name}` {what}: `prev_meas` is ({}, {:#x}), not Some({y})",
-                next[12], next[13]
-            ));
-        }
+        check_step(name, &what, (want, y), &mem, (u_word, &next))?;
         mem = next;
-        y = pc.plant(u, y);
+        y = pc.plant(u_word as u16 as i16, y);
         totals.add(an);
     }
-    let integ = integ_of(&mem);
-    if integ != pc.final_integ {
-        return Err(format!(
-            "whole entry `{name}`: the integrator ends at {integ}, not the native {}",
-            pc.final_integ
-        ));
-    }
+    check_integ(name, pc, &mem)?;
     Ok(totals)
 }
 

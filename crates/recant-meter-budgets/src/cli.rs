@@ -97,6 +97,19 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a",
+        // 32 `PidQ15::step` calls on the core model, each in lockstep
+        // there and back, traced forward and run back (spent × 1.25)
+        &[
+            (Emu, 91_600),
+            (Compile, 1_431),
+            (Lift, 230),
+            (Core, 916_000),
+            (LiftIr, 9_280_459),
+            (Child, 2),
+        ],
+    ),
+    (
         "tier2_lifted_array_kernels_profile_and_analyze_with_data_memory",
         &[
             (Emu, 23_000),

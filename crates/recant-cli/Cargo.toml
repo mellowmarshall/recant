@@ -30,6 +30,7 @@ path = "src/bin/recant-scorecard.rs"
 recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }
 recant-baseline = { path = "../recant-baseline" }
+recant-core-model = { path = "../recant-core-model" }
 recant-energy = { path = "../recant-energy" }
 recant-lift = { path = "../recant-lift" }
 recant-meter = { path = "../recant-meter" }
@@ -41,7 +42,6 @@ recant-syntax = { path = "../recant-syntax" }
 
 [dev-dependencies]
 recant-meter-budgets = { path = "../recant-meter-budgets" }
-recant-core-model = { path = "../recant-core-model" }
 recant-workloads = { path = "../recant-workloads" }
 
 [lints]

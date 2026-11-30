@@ -16,6 +16,8 @@ calls them; every rule, table and message is in its stage crate:
 | Energy figure (`profile --energy`) | `crates/recant-energy` | `parse`, `priced`, `estimate`, `label`, `DEFAULT` |
 | Analyze (`analyze`) | `crates/recant-mir`, `crates/recant-backend`, `crates/recant-energy` | `lower::lower_mapped` (where each piece comes from), `interp::Seen` (procedure, depth, site), `Target` labels, `estimate` |
 | Worst-case cost (`cost`), `energy.lock`, budgets (codes `R-NRG`) | `crates/recant-mir`, `crates/recant-lift`, `crates/recant-energy` | `cost::infer`, `cost::statements`, `cost::over`, `lift`, `estimate`, `label` |
+| Contracts (`check --prove`) | `crates/recant-syntax`, `crates/recant-smt` | `contracts::parse`, `Contracted::subject`, `spec_cert::spec`, `cert::prove_in` |
+| The laws (`laws`, `check`) | `crates/recant-syntax` | `laws::LAWS`, `laws::laws_json`, `laws::checked_by` |
 | Run lines, words, stores | `crates/recant-syntax` | `runs::store`, `runs::word`, `runs::Outcome`, `runs::DEFAULT_FUEL`, `runs::DEFAULT_BUDGET` |
 
 This file is the crate's documentation (the library root includes it;
@@ -36,7 +38,18 @@ the synopsis, the flags with their defaults and the exit codes
   no source: a park-flag fault names its procedure and R-MIR site, with no
   line, and the command exits as for diagnostics. With `--json`, stdout gets exactly
   `recant_syntax::render::json_all` of the diagnostics (`[]` for a clean
-  file) and stderr nothing.
+  file; each with its fix hint and the laws its code reports) and stderr nothing.
+- `recant check FILE.rc [--json] [--prove] [--budgets FILE [--params PARAMS]]`
+  (#973): one gate over the static checks, the contracts and the budgets.
+  `--prove` proves each procedure's `requires`/`ensures` contract by the
+  `spec` certificate with the pinned Z3 (`src/check_prove.rs`); `--budgets`
+  checks the entry points against the budget file (`src/energy_budget.rs`),
+  each priced and labelled by the parameter set. A program with diagnostics
+  is neither proved nor costed. With `--json`, stdout is one verdict object
+  (`src/check_gate.rs`); the exit is 0 only when every check passes.
+- `recant laws [--json]`: the built-in laws L1 to L12
+  (`recant_syntax::laws`): status, passes and codes; with `--json`,
+  exactly spec/lang/laws.json.
 - `recant mir FILE.rc [--opt]`: print the R-MIR of the program (`recant_mir::print`).
 - `recant build FILE.rc [-o OUT.s] [--opt]`: the PISA-T v0.1 assembly of the
   program, on stdout or in `OUT.s`; `recant-emu` assembles and runs it.

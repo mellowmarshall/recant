@@ -4,6 +4,7 @@
 //! [`Lines`]; nothing else computes them.
 
 use crate::diag::{CODES, Diagnostic};
+use crate::laws::{laws_of, strings};
 use crate::span::Lines;
 
 /// The severity every diagnostic has.
@@ -29,13 +30,15 @@ pub fn human_all(ds: &[Diagnostic], src: &str) -> String {
 
 /// One diagnostic as a JSON object, on one line:
 /// `{"code", "name", "severity", "message", "span": {"start", "end"},
-/// "line", "column", "expected"}`. `line` and `column` are those of
-/// `span.start`; `expected` is empty except for a syntax error.
+/// "line", "column", "expected", "hint", "laws"}`. `line` and `column` are
+/// those of `span.start`; `expected` is empty except for a syntax error;
+/// `hint` is the code's fix hint and `laws` the laws that list the code
+/// (`crate::laws`).
 pub fn json(d: &Diagnostic, lines: &Lines<'_>) -> String {
     let p = lines.pos(d.span.start);
     let expected: Vec<String> = d.expected.iter().map(|e| string(e)).collect();
     format!(
-        "{{\"code\":{},\"name\":{},\"severity\":{},\"message\":{},\"span\":{{\"start\":{},\"end\":{}}},\"line\":{},\"column\":{},\"expected\":[{}]}}",
+        "{{\"code\":{},\"name\":{},\"severity\":{},\"message\":{},\"span\":{{\"start\":{},\"end\":{}}},\"line\":{},\"column\":{},\"expected\":[{}],\"hint\":{},\"laws\":{}}}",
         string(&d.code.id()),
         string(d.code.name()),
         string(SEVERITY),
@@ -44,7 +47,9 @@ pub fn json(d: &Diagnostic, lines: &Lines<'_>) -> String {
         d.span.end,
         p.line,
         p.col,
-        expected.join(",")
+        expected.join(","),
+        string(d.code.hint()),
+        strings(&laws_of(d.code))
     )
 }
 
@@ -90,17 +95,21 @@ pub fn codes_markdown() -> String {
          R-NRG-001 for each statement and R-NRG-002 for a procedure with no worst case; R-NRG-002 for an entry \
          point with a budget, and R-NRG-003, are errors, reported by `recant build` and `recant cost`. The reference (README.md, Diagnostics) describes \
          the renderings and the recovery.\n\n\
-         | Code | Name | Family | Meaning | Core rule |\n\
-         |---|---|---|---|---|\n",
+         The laws are those of spec/lang/laws.json (`crates/recant-syntax/src/laws.rs`) that list the code; \
+         the hint says what to change so the diagnostic goes away, and the JSON rendering carries both.\n\n\
+         | Code | Name | Family | Meaning | Core rule | Laws | Hint |\n\
+         |---|---|---|---|---|---|---|\n",
     );
     for c in CODES {
         o += &format!(
-            "| `{}` | `{}` | {} | {} | {} |\n",
+            "| `{}` | `{}` | {} | {} | {} | {} | {} |\n",
             c.code.id(),
             c.name,
             c.kind.title(),
             c.meaning,
-            c.rule
+            c.rule,
+            laws_of(c.code).join(", "),
+            c.code.hint()
         );
     }
     o

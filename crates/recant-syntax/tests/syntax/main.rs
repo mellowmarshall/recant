@@ -15,6 +15,7 @@ mod examples;
 mod expressions;
 mod fuzz;
 mod grammar;
+mod laws;
 mod lexical;
 mod limits;
 mod malformed;

@@ -38,7 +38,7 @@ pub const EXITS: [(Exit, &str); 9] = [
     ),
     (
         Exit::Diagnostics,
-        "the program has diagnostics (R-* codes, spec/lang/DIAGNOSTICS.md)",
+        "the program has diagnostics (R-* codes, spec/lang/DIAGNOSTICS.md); `check --prove` or `--budgets`: a contract is not proved (or there is no Z3) or an entry point is over its budget",
     ),
     (
         Exit::Usage,

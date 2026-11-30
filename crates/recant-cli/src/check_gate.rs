@@ -1,0 +1,208 @@
+//! `recant check` (#973, slice 2 of #34): the diagnostics of a program, and
+//! with `--prove` or `--budgets` one gate over three kinds of check: the
+//! static checks (syntax, well-formedness, park flags), the proofs of its
+//! contracts ([`crate::check_prove`]) and its entry-point budgets
+//! ([`crate::energy_budget`]). A program with diagnostics is not proved or
+//! costed. `laws_checked` are the laws (`recant_syntax::laws`) that one of
+//! the passes run enforces.
+//!
+//! **The JSON form** (`--json` with `--prove` or `--budgets`): `{"ok",
+//! "file", "laws_checked": [ID, ...], "diagnostics": [DIAGNOSTIC, ...],
+//! "proofs": null | {"solver", "error", "contract_count", "results":
+//! [{"procedure", "outcome", "detail", "fuel": [F, B] | null, "memory",
+//! "clauses"}]}, "budgets": null | {"file", "program", "label", "entries":
+//! [{"procedure", "limits": {CLASS: N}, "worst": {CLASS: N} | null, "aj":
+//! {"lo", "hi"} | null, "ok"}], "refusals": [NOTE, ...]}}`; `proofs` and
+//! `budgets` are null when not asked for or when the program has
+//! diagnostics. Without either flag, `--json` is the diagnostics array
+//! alone. The exit is 0 when `ok`, else 1.
+
+use crate::args::{CheckCmd, EnergyOpts};
+use crate::check_prove::{Proofs, prove};
+use crate::cost::{self, counts, priced};
+use crate::energy_notes::{Note, words};
+use crate::exit::Exit;
+use crate::profile_energy;
+use crate::stages;
+use recant_energy::Range;
+use recant_mir::cost::{CLASSES, Events};
+use recant_syntax::laws::{BY_BUDGET, BY_CHECK, BY_COST, BY_PARK, BY_SPEC, checked_by, strings};
+use recant_syntax::render::{json_all, string};
+
+/// One budgeted entry point's verdict.
+struct Entry {
+    procedure: String,
+    limits: Vec<(usize, u64)>,
+    worst: Option<Events>,
+    aj: Option<Range>,
+    ok: bool,
+}
+
+/// The budget verdict of a program.
+struct Budgets {
+    file: String,
+    program: String,
+    label: Option<String>,
+    entries: Vec<Entry>,
+    refusals: Vec<Note>,
+}
+
+/// `recant check`.
+pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
+    let src = stages::read(&c.file)?;
+    let ds = stages::diagnose(&src)?.err().unwrap_or_default();
+    let gate = c.prove || c.budgets.is_some();
+    if c.json && !gate {
+        stages::say(&format!("{}\n", json_all(&ds, &src)))?;
+    } else {
+        stages::report(&c.file, &ds, &src);
+    }
+    let clean = ds.is_empty();
+    if !gate {
+        return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!clean)]);
+    }
+    let proofs = (c.prove && clean).then(|| prove(&src));
+    let budgets = match (&c.budgets, clean) {
+        (Some(f), true) => Some(budgeted(&c.file, f, c.params.as_deref())?),
+        _ => None,
+    };
+    let ok = clean
+        && proofs.as_ref().is_none_or(Proofs::ok)
+        && budgets.as_ref().is_none_or(|b| b.refusals.is_empty());
+    let mut passes = vec![BY_CHECK, BY_PARK];
+    if proofs.is_some() {
+        passes.push(BY_SPEC);
+    }
+    if budgets.is_some() {
+        passes.extend([BY_COST, BY_BUDGET]);
+    }
+    let laws = checked_by(&passes);
+    if let Some(e) = proofs.as_ref().and_then(|p| p.error.as_ref()) {
+        warn!("recant: {}: --prove: {e}", c.file);
+    }
+    let text = match c.json {
+        true => {
+            let ds = json_all(&ds, &src).replace('\n', "");
+            let proofs = proofs.as_ref().map_or("null".to_string(), Proofs::json);
+            let budgets = budgets.as_ref().map_or("null".to_string(), budgets_json);
+            format!(
+                "{{\"ok\":{ok},\"file\":{},\"laws_checked\":{},\"diagnostics\":{ds},\"proofs\":{proofs},\"budgets\":{budgets}}}\n",
+                string(&c.file),
+                strings(&laws)
+            )
+        }
+        false => human(&c.file, ok, &laws, proofs.as_ref(), budgets.as_ref()),
+    };
+    stages::say(&text)?;
+    Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ok)])
+}
+
+/// The budget verdict of the native program `file` under the budget file
+/// `budgets` (`recant cost`'s inference and refusals).
+fn budgeted(file: &str, budgets: &str, params: Option<&str>) -> Result<Budgets, Exit> {
+    let (params, _) = profile_energy::params(&EnergyOpts {
+        params: params.map(String::from),
+        cmos_ops: None,
+        cmos_rv32: None,
+    })?;
+    let (c, root) = cost::costed(file, None)?;
+    let bs = cost::budgets(Some(budgets), root.as_deref())?;
+    let refusals = cost::refused(&c, &bs)?;
+    let mut out = Budgets {
+        file: budgets.to_string(),
+        program: c.id.clone(),
+        label: None,
+        entries: Vec::new(),
+        refusals,
+    };
+    for b in bs.iter().filter(|b| b.program == c.id) {
+        let Some((p, _)) = c.procs().find(|(_, n)| *n == b.proc) else {
+            continue;
+        };
+        let worst = c.costs.of(p).as_ref().ok().copied();
+        let aj = match &worst {
+            Some(e) => {
+                let (r, l) = priced(&params, e).map_err(|e| stages::fail(Exit::Usage, e))?;
+                out.label = Some(l);
+                Some(r)
+            }
+            None => None,
+        };
+        let ok = !out.refusals.iter().any(|n| n.proc == b.proc);
+        out.entries.push(Entry {
+            procedure: b.proc.clone(),
+            limits: b.limits.clone(),
+            worst,
+            aj,
+            ok,
+        });
+    }
+    if out.entries.is_empty() {
+        warn!(
+            "recant: {budgets}: no budget names `{}`: no entry point is checked",
+            c.id
+        );
+    }
+    Ok(out)
+}
+
+fn budgets_json(b: &Budgets) -> String {
+    let entries: Vec<String> = (b.entries.iter())
+        .map(|e| {
+            let limits: Vec<String> = (e.limits.iter())
+                .map(|(k, n)| format!("{}:{n}", string(CLASSES[*k])))
+                .collect();
+            let worst = e.worst.as_ref().map_or("null".to_string(), counts);
+            let aj = e.aj.map_or("null".to_string(), |r| {
+                format!("{{\"lo\":{:e},\"hi\":{:e}}}", r.lo, r.hi)
+            });
+            format!(
+                "{{\"procedure\":{},\"limits\":{{{}}},\"worst\":{worst},\"aj\":{aj},\"ok\":{}}}",
+                string(&e.procedure),
+                limits.join(","),
+                e.ok
+            )
+        })
+        .collect();
+    let refusals: Vec<String> = b.refusals.iter().map(Note::json).collect();
+    format!(
+        "{{\"file\":{},\"program\":{},\"label\":{},\"entries\":[{}],\"refusals\":[{}]}}",
+        string(&b.file),
+        string(&b.program),
+        b.label.as_deref().map_or("null".to_string(), string),
+        entries.join(","),
+        refusals.join(",")
+    )
+}
+
+fn human(
+    file: &str,
+    ok: bool,
+    laws: &[&str],
+    proofs: Option<&Proofs>,
+    budgets: Option<&Budgets>,
+) -> String {
+    let mut o = String::new();
+    if let Some(p) = proofs {
+        let solver = p.solver.as_deref().unwrap_or("no solver");
+        o += &format!("{file}: prove: {solver}: contracts: {}\n", p.contract_count);
+        for r in &p.results {
+            o += &format!("  {}\n", r.human());
+        }
+    }
+    if let Some(b) = budgets {
+        let label = b.label.as_deref().unwrap_or("no entry point priced");
+        o += &format!("{file}: budgets: {} (aJ {label})\n", b.file);
+        for e in &b.entries {
+            let verdict = ["over its budget", "within its budget"][usize::from(e.ok)];
+            let worst = e.worst.as_ref().map_or("unbounded".to_string(), words);
+            o += &format!("  {}  {verdict}: {worst}\n", e.procedure);
+        }
+        for n in &b.refusals {
+            o += &format!("  {}\n", n.human());
+        }
+    }
+    let verdict = ["FAILED", "ok"][usize::from(ok)];
+    o += &format!("{file}: {verdict} (laws checked: {})\n", laws.join(", "));
+    o
+}

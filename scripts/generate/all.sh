@@ -4,7 +4,7 @@
 #   scripts/generate/all.sh          regenerate every generated file
 #   scripts/generate/all.sh --check  write nothing; fail if any is stale
 #
-# emits: [spec/isa/DEFS.bend, spec/isa/DEFS_PROOF.bend, crates/recant-sim/src/presets_asap7.rs, crates/recant-sim/src/presets_tgate.rs, crates/recant-baseline/firmware/link.x, crates/recant-syntax/src/grammar.rs, spec/lang/DIAGNOSTICS.md, spec/engine/MODEL.md, spec/engine/APPS.md, crates/recant-energy/model/bank_eta.tsv, crates/recant-energy/params/stage2_10mhz.params, crates/recant-energy/params/stage2_1mhz.params, crates/recant-layout/rules/asap7_r.rules, energy.lock, certs.lock, crates/recant-lift-kernels/ir32/kernels.ll, crates/recant-lift-kernels/ir32/suite.ll, crates/recant-lift-kernels/ir32/gaps.ll, crates/recant-lift-kernels/ir32/outputs.ll, crates/recant-lift/tests/data/clang_c99/kernels_rv32im.ll, crates/recant-lift/tests/data/clang_c99/refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/refused_rv32imf.ll, crates/recant-lift/tests/data/clang_c99/refused_dbg.ll, crates/recant-lift/tests/data/clang_c99/refused_x86_64.ll, crates/recant-lift/tests/data/clang_c99/arrays_rv32im.ll, crates/recant-lift/tests/data/clang_c99/arrays_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/structs_rv32im.ll, crates/recant-lift/tests/data/clang_c99/structs_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/tables_rv32im.ll, crates/recant-lift/tests/data/clang_c99/tables_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/loops_rv32im.ll, crates/recant-lift/tests/data/clang_c99/loops_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/arrays_golden.tsv, crates/recant-lift/tests/data/clang_c99/structs_golden.tsv, crates/recant-lift/tests/data/clang_c99/tables_golden.tsv, crates/recant-lift/tests/data/clang_c99/loops_golden.tsv]
+# emits: [spec/isa/DEFS.bend, spec/isa/DEFS_PROOF.bend, crates/recant-sim/src/presets_asap7.rs, crates/recant-sim/src/presets_tgate.rs, crates/recant-baseline/firmware/link.x, crates/recant-syntax/src/grammar.rs, spec/lang/DIAGNOSTICS.md, spec/lang/laws.json, spec/engine/MODEL.md, spec/engine/APPS.md, crates/recant-energy/model/bank_eta.tsv, crates/recant-energy/params/stage2_10mhz.params, crates/recant-energy/params/stage2_1mhz.params, crates/recant-layout/rules/asap7_r.rules, energy.lock, certs.lock, crates/recant-lift-kernels/ir32/kernels.ll, crates/recant-lift-kernels/ir32/suite.ll, crates/recant-lift-kernels/ir32/gaps.ll, crates/recant-lift-kernels/ir32/outputs.ll, crates/recant-lift/tests/data/clang_c99/kernels_rv32im.ll, crates/recant-lift/tests/data/clang_c99/refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/refused_rv32imf.ll, crates/recant-lift/tests/data/clang_c99/refused_dbg.ll, crates/recant-lift/tests/data/clang_c99/refused_x86_64.ll, crates/recant-lift/tests/data/clang_c99/arrays_rv32im.ll, crates/recant-lift/tests/data/clang_c99/arrays_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/structs_rv32im.ll, crates/recant-lift/tests/data/clang_c99/structs_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/tables_rv32im.ll, crates/recant-lift/tests/data/clang_c99/tables_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/loops_rv32im.ll, crates/recant-lift/tests/data/clang_c99/loops_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/arrays_golden.tsv, crates/recant-lift/tests/data/clang_c99/structs_golden.tsv, crates/recant-lift/tests/data/clang_c99/tables_golden.tsv, crates/recant-lift/tests/data/clang_c99/loops_golden.tsv]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -77,6 +77,7 @@ print(next(iter(dirs)))
   run_bg "$bin_dir/recant-link-script" crates/recant-baseline/firmware/link.x "$@"
   run_bg "$bin_dir/recant-grammar" spec/lang/grammar.ebnf crates/recant-syntax/src/grammar.rs "$@"
   run_bg "$bin_dir/recant-codes" spec/lang/DIAGNOSTICS.md "$@"
+  run_bg "$bin_dir/recant-codes" --laws spec/lang/laws.json "$@"
   run_bg "$bin_dir/recant-engine-report" spec/engine/MODEL.md "$@"
   run_bg "$bin_dir/recant-engine-report" --apps spec/engine/APPS.md "$@"
   # recant-bank: the frozen traces of bank_traces.tsv (#798), not the suite.
@@ -111,6 +112,7 @@ else
   cargo run --quiet --locked -p recant-baseline --bin recant-link-script -- crates/recant-baseline/firmware/link.x "$@" || status=1
   cargo run --quiet --locked -p recant-syntax --bin recant-grammar -- spec/lang/grammar.ebnf crates/recant-syntax/src/grammar.rs "$@" || status=1
   cargo run --quiet --locked -p recant-syntax --bin recant-codes -- spec/lang/DIAGNOSTICS.md "$@" || status=1
+  cargo run --quiet --locked -p recant-syntax --bin recant-codes -- --laws spec/lang/laws.json "$@" || status=1
   # recant-spice is compiled at opt-level=2 in [profile.dev.package.recant-spice],
   # so dev recant-bank finishes in ~7 s without building a separate release tree.
   # recant-bank reads the frozen traces of

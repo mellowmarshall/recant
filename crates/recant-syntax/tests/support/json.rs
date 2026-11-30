@@ -3,6 +3,7 @@
 //! diagnostics (included by the tests that use it).
 
 use recant_syntax::diag::Diagnostic;
+use recant_syntax::laws::laws_of;
 use recant_syntax::render::{SEVERITY, json_all};
 use recant_syntax::span::Lines;
 use std::collections::BTreeMap;
@@ -213,6 +214,11 @@ pub fn assert_json(ds: &[Diagnostic], src: &str) {
             (
                 "expected",
                 Value::Arr(d.expected.iter().map(|e| text(e)).collect()),
+            ),
+            ("hint", text(d.code.hint())),
+            (
+                "laws",
+                Value::Arr(laws_of(d.code).into_iter().map(text).collect()),
             ),
         ]
         .into_iter()

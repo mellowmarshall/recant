@@ -2,6 +2,12 @@
 //! [`Op::Xor`], [`Op::Mux`]) over [`Bit`]s, with constants folded and the
 //! NOT of a dual-rail signal free (a complemented [`Bit`] reads the
 //! signal's two wires swapped).
+//!
+//! **Sharing.** A gate of the same function on the same inputs as an
+//! earlier node is that node (issue #1013): the reverse half's
+//! recomputation of a forward value is the forward value itself, so its
+//! uncompute `x ⊕ x` folds to 0 (`d ^= a & b` from `d = 0` undoes to
+//! wiring, not to an XOR of two ANDs).
 
 use recant_spice::lal2_chain::Op;
 
@@ -97,7 +103,14 @@ impl Default for Graph {
 }
 
 impl Graph {
+    /// A new node of `gate`, or the earlier node of the same gate
+    /// (module notes).
     fn push(&mut self, gate: Gate) -> Bit {
+        if let Gate::Op { .. } = gate
+            && let Some(id) = self.nodes.iter().position(|n| n.gate == gate)
+        {
+            return Bit::Node { id, inv: false };
+        }
         self.nodes.push(Node {
             gate,
             half: self.half,
@@ -262,5 +275,24 @@ mod tests {
                 assert!(ins.iter().all(|b| matches!(b, Bit::Node { .. })));
             }
         }
+    }
+
+    /// A gate of the same function on the same inputs is the earlier
+    /// node, so `x ⊕ x` of a recomputed AND folds to 0; other inputs or
+    /// another function make a new node.
+    #[test]
+    fn equal_gates_are_one_node() {
+        let mut g = Graph::default();
+        let (a, b) = (g.input(0, 0), g.input(1, 0));
+        let x = g.and(a, b);
+        g.half = Half::Reverse;
+        assert_eq!(g.and(a, b), x);
+        assert_eq!(g.xor(x, g.clone().and(a, b)), Bit::Const(false));
+        let n = g.nodes.len();
+        assert_ne!(g.and(b, a), x);
+        assert_ne!(g.and(a, !b), x);
+        assert_ne!(g.xor(a, b), x);
+        assert_eq!(g.nodes.len(), n + 3);
+        assert_eq!(g.nodes[n].half, Half::Reverse);
     }
 }

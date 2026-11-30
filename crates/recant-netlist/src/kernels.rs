@@ -4,7 +4,8 @@
 //! `kernels/butterfly4.rc`) and the complex one with W₄¹ = −j
 //! ([`BUTTERFLY_J`], `kernels/butterfly4_j.rc`), each with the vectors of
 //! its SPICE runs, the inputs of its Boolean check, its deck size and its
-//! conditions.
+//! conditions; and the AND kernel of issue #1013 ([`AND4`],
+//! `kernels/and4.rc`), the first one placed in post-layout.
 
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
@@ -133,6 +134,33 @@ pub const BUTTERFLY_J: Kernel = Kernel {
     conds: &[CONDS[0]],
 };
 
+/// Four `(a, b, 0)` whose bit `i` in vector `w` is the pair `w + i`
+/// (mod 4) of `(0, 0), (0, 1), (1, 0), (1, 1)`: every bit sees every pair.
+fn and_vectors() -> Vec<Vec<u32>> {
+    (0..4)
+        .map(|w| {
+            let pair = |i: u32| (w + i) % 4;
+            let word = |f: &dyn Fn(u32) -> bool| (0..4).map(|i| u32::from(f(i)) << i).sum();
+            vec![word(&|i| pair(i) >> 1 == 1), word(&|i| pair(i) & 1 == 1), 0]
+        })
+        .collect()
+}
+
+/// The AND kernel: `d ^= a & b` from `d = 0` at 4 bits (one AND a bit),
+/// the vectors of [`and_vectors`]; placed in post-layout by
+/// `recant-layout`'s slice 3 (#39), from its chain's text form
+/// (`kernels/and4.chain`).
+pub const AND4: Kernel = Kernel {
+    name: "and4",
+    source: include_str!("../kernels/and4.rc"),
+    width: 4,
+    zero: &["d"],
+    vectors: and_vectors,
+    every: every_triple,
+    deck: 4,
+    conds: &[CONDS[0]],
+};
+
 /// The kernels.
 pub const KERNELS: [Kernel; 3] = [ADDER, BUTTERFLY, BUTTERFLY_J];
 
@@ -176,7 +204,7 @@ mod tests {
     /// Each kernel's run lines hold in the interpreter, forward and back.
     #[test]
     fn the_kernels_run_as_stated() {
-        for k in KERNELS {
+        for k in KERNELS.into_iter().chain([AND4]) {
             let m = k.module().unwrap();
             let c = checked(&m).unwrap();
             let rs = runs(k.source).unwrap();
@@ -201,8 +229,18 @@ mod tests {
             p.len()
         };
         assert_eq!((pairs(0, 3), pairs(1, 2)), (256, 256));
+        // each bit of the AND kernel's vectors sees every pair
+        let v = (AND4.vectors)();
+        for i in 0..4 {
+            let mut p: Vec<u32> = v
+                .iter()
+                .map(|x| (x[0] >> i & 1) * 2 + (x[1] >> i & 1))
+                .collect();
+            p.sort();
+            assert_eq!(p, [0, 1, 2, 3], "bit {i}");
+        }
         // each SPICE vector is in the Boolean check's inputs
-        for k in KERNELS {
+        for k in KERNELS.into_iter().chain([AND4]) {
             let every = (k.every)();
             assert!(
                 (k.vectors)().iter().all(|v| every.contains(v)),

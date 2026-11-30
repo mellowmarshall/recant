@@ -39,6 +39,7 @@ dependencies = [
  "recant-core-model",
  "recant-emu",
  "recant-energy",
+ "recant-engine",
  "recant-lift",
  "recant-meter",
  "recant-meter-budgets",

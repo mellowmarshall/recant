@@ -109,4 +109,6 @@ fn tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
         assert!(md.contains(want), "{want}:\n{md}");
     }
     assert_eq!(md, apps_auv::markdown(&tick, &rows, &tank), "deterministic");
+
+    crate::apps_battery::check_with_auv(&tick);
 }

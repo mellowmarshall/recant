@@ -1,0 +1,347 @@
+//! App 4, `system_battery_analyzer` (`recant_cli::apps_battery`, #54): the
+//! CR2032 / harvester / ADC-IO / Tier-2 NVM system ledger on the live runs
+//! of App 1 (`apps_grid`) and App 3 (`apps_vib`, `apps_vib_onnx`) on the
+//! engine array against Baseline A's measured rows; App 2 joins it in the
+//! Tier 2 AUV test ([`check_with_auv`]).
+
+use recant_cli::apps_auv::Tick;
+use recant_cli::apps_battery::{self, Event, NOT_PRICED};
+use recant_cli::apps_battery_md::{self, apps};
+use recant_cli::apps_battery_nvm::{FRAME_HEADER_BYTES, MISSION_YEARS, NVMS};
+use recant_cli::apps_battery_power::{
+    CR2032, DUTY_HZ, HARVESTERS, SYSTEM, Status, System, Wake, YEAR_S,
+};
+use recant_engine::apps_vib::Inference;
+use recant_engine::prices::{Prices, Tables};
+use recant_engine::{apps_grid, apps_vib, cases};
+
+type Engine = Result<Vec<Event>, String>;
+
+static ENGINE: recant_meter::Once<Engine> = recant_meter::Once::new();
+
+fn prices() -> Vec<Prices> {
+    Prices::all(&Tables::committed().expect("tables")).expect("prices")
+}
+
+/// The live engine apps' events, run once for the binary.
+fn events() -> Vec<Event> {
+    ENGINE
+        .get_or_init(|| apps_battery::engine(&prices()))
+        .clone()
+        .expect("the engine apps")
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-12 * a.abs().max(b.abs())
+}
+
+/// Each event is its app's own rows and tank, against the cheapest
+/// Baseline A sum, with its set's label.
+#[test]
+fn battery_events_are_the_live_engine_apps_against_baseline_a() {
+    let p = prices();
+    let ev = events();
+    let (app1, app3) = ev.split_at(p.len());
+    assert_eq!(app1.len(), p.len());
+    assert_eq!(app3.len(), 3 * p.len());
+    let cs = cases::all().expect("the report kernels");
+    let grid = apps_grid::rows(&cs, &p).expect("App 1 rows");
+    let tank = apps_grid::tank(&cs, &p).expect("App 1 tank");
+    let a1 = apps_grid::baseline_sums().expect("App 1 sums");
+    let a3 = apps_vib::baseline_sums().expect("App 3 sums");
+    let min = |s: &[(Vec<&str>, f64)]| s.iter().map(|x| x.1).fold(f64::INFINITY, f64::min);
+    for (e, q) in app1.iter().zip(&p) {
+        assert_eq!(
+            (e.set.as_str(), e.label.clone()),
+            (q.name.as_str(), q.label())
+        );
+        let rs: Vec<_> = grid.iter().filter(|r| r.set == q.name).collect();
+        assert_eq!(e.rows, rs.len());
+        let mut lo = f64::INFINITY;
+        for r in &rs {
+            let k = tank.iter().find(|k| k.set == r.set && k.mode == r.mode);
+            lo = lo.min(r.energy_j.0 + k.expect("its tank").burst_j);
+        }
+        assert_eq!(e.recant_j.0, lo);
+        assert!(close(e.baseline_j, min(&a1)), "{e:?}");
+        assert!(e.recant_s > 0.0 && e.baseline_s > 0.0);
+    }
+    let inf = Inference::run(&cs).expect("App 3 inference");
+    for e in app3 {
+        assert!(close(e.baseline_j, min(&a3)), "{e:?}");
+        assert!(e.frame_bytes > FRAME_HEADER_BYTES);
+    }
+    assert_eq!(
+        app3[0].frame_bytes,
+        FRAME_HEADER_BYTES + inf.logits.len() as u32
+    );
+    for e in &ev {
+        assert!(e.label.contains("UNCALIBRATED"), "{}", e.label);
+        assert!(0.0 < e.recant_j.0 && e.recant_j.0 <= e.recant_j.1, "{e:?}");
+    }
+}
+
+/// A second live run of every engine app renders the same section, byte
+/// for byte.
+#[test]
+fn battery_ledger_is_deterministic() {
+    let md = apps_battery::render().expect("App 4's section");
+    assert_eq!(md, apps_battery_md::markdown(&SYSTEM, &events()));
+}
+
+/// The shared overhead puts the system ratio strictly between the compute
+/// ratio and 1, nearer 1 the larger it is; with none it is the compute
+/// ratio.
+fn amdahl(ev: &[Event]) {
+    for e in ev {
+        for hz in DUTY_HZ {
+            for j in [e.recant_j.0, e.recant_j.1] {
+                let c = j / e.baseline_j;
+                let s = SYSTEM.ratio(j, e.baseline_j, e.adc_samples, hz);
+                assert!(
+                    (c < s && s < 1.0) || (1.0 < s && s < c),
+                    "{e:?} {hz}: {c} {s}"
+                );
+                let mut gap = (s - 1.0).abs();
+                for k in 1..=6 {
+                    let x = 10f64.powi(k);
+                    let w = Wake {
+                        wake_j: SYSTEM.wake.wake_j * x,
+                        adc_sample_j: SYSTEM.wake.adc_sample_j * x,
+                        io_j: SYSTEM.wake.io_j * x,
+                        sleep_w: SYSTEM.wake.sleep_w,
+                    };
+                    let sys = System { wake: w, ..SYSTEM };
+                    let g = (sys.ratio(j, e.baseline_j, e.adc_samples, hz) - 1.0).abs();
+                    assert!(g < gap, "{e:?} {hz} ×{x}");
+                    gap = g;
+                }
+                assert!(gap < 1e-3 * (c - 1.0).abs(), "{e:?} {hz}: {gap}");
+                let bare = System {
+                    wake: Wake {
+                        wake_j: 0.0,
+                        adc_sample_j: 0.0,
+                        io_j: 0.0,
+                        sleep_w: 0.0,
+                    },
+                    ..SYSTEM
+                };
+                assert!(close(bare.ratio(j, e.baseline_j, e.adc_samples, hz), c));
+            }
+        }
+    }
+}
+
+/// Lifetime falls as the rate rises and grows with the harvest; a
+/// self-powered node lasts its shelf life.
+fn lifetime(ev: &[Event]) {
+    assert_eq!(CR2032.energy_j(), 2430.0);
+    let shelf = CR2032.shelf_years * YEAR_S;
+    for e in ev {
+        for j in [e.recant_j.0, e.recant_j.1, e.baseline_j] {
+            for h in HARVESTERS {
+                let t: Vec<f64> = DUTY_HZ
+                    .iter()
+                    .map(|&hz| SYSTEM.lifetime_s(SYSTEM.load_w(j, e.adc_samples, hz), h.watts))
+                    .collect();
+                assert!(
+                    t.windows(2).all(|w| w[0] >= w[1]),
+                    "{e:?} {}: {t:?}",
+                    h.name
+                );
+                assert!(t.iter().all(|&x| 0.0 < x && x <= shelf));
+            }
+            for hz in DUTY_HZ {
+                let load = SYSTEM.load_w(j, e.adc_samples, hz);
+                let t: Vec<f64> = HARVESTERS
+                    .iter()
+                    .map(|h| SYSTEM.lifetime_s(load, h.watts))
+                    .collect();
+                assert!(t.windows(2).all(|w| w[0] <= w[1]), "{e:?} {hz}: {t:?}");
+                let alone = CR2032.energy_j() / (load + CR2032.self_discharge_w());
+                assert!(close(t[0], alone.min(shelf)), "{e:?} {hz}");
+                for h in HARVESTERS.iter().filter(|h| h.watts >= load) {
+                    assert_eq!(SYSTEM.lifetime_s(load, h.watts), shelf);
+                }
+            }
+        }
+    }
+}
+
+/// At the break-even rate the load is the harvest exactly: self-powered at
+/// it, battery-limited just past it; the cheaper event carries the higher
+/// rate.
+fn neutral(ev: &[Event]) {
+    for e in ev {
+        for h in HARVESTERS.iter().filter(|h| h.watts > SYSTEM.wake.sleep_w) {
+            let f = |j: f64| SYSTEM.neutral_hz(j, e.adc_samples, h.watts);
+            for (j, active) in [
+                (e.recant_j.0, e.recant_s),
+                (e.recant_j.1, e.recant_s),
+                (e.baseline_j, e.baseline_s),
+            ] {
+                let hz = f(j);
+                assert!(hz > 0.0);
+                assert!(close(SYSTEM.load_w(j, e.adc_samples, hz), h.watts), "{e:?}");
+                let st = |hz| SYSTEM.status(j, active, e.adc_samples, hz, h.watts);
+                if hz * active <= 1.0 {
+                    assert_eq!(st(hz * (1.0 - 1e-9)), Status::SelfPowered);
+                    assert_eq!(st(hz * (1.0 + 1e-9)), Status::BatteryLimited);
+                } else {
+                    assert_eq!(st(hz), Status::Infeasible);
+                }
+            }
+            let (lo, hi, a) = (f(e.recant_j.1), f(e.recant_j.0), f(e.baseline_j));
+            assert!(lo <= hi);
+            assert_eq!(e.recant_j.1 < e.baseline_j, lo > a, "{e:?}");
+        }
+        assert_eq!(SYSTEM.neutral_hz(e.baseline_j, e.adc_samples, 0.0), 0.0);
+    }
+}
+
+/// Wear-out grows with endurance per page: NOR Flash fails where ReRAM or
+/// MRAM / FRAM pass, and every class fails or passes in rate order.
+fn nvm(ev: &[Event]) {
+    let mut flash_fails_reram_passes = false;
+    for e in apps(ev) {
+        let f = e.frame_bytes;
+        for hz in DUTY_HZ {
+            let y: Vec<f64> = NVMS.iter().map(|n| n.years_to_wearout(f, hz)).collect();
+            assert!(y.windows(2).all(|w| w[0] < w[1]), "{}: {y:?}", e.app);
+            for n in NVMS {
+                let pages = f64::from(f.div_ceil(n.page_bytes));
+                assert!(close(n.writes_per_year(f, hz), hz * YEAR_S * pages));
+            }
+            for m in MISSION_YEARS {
+                let p: Vec<bool> = NVMS.iter().map(|n| n.passes(f, hz, m)).collect();
+                assert!(p.windows(2).all(|w| !w[0] || w[1]), "{} {hz} {m}", e.app);
+                flash_fails_reram_passes |= !p[0] && p[1];
+            }
+            assert!(NVMS[2].passes(f, hz, MISSION_YEARS[1]), "{} {hz}", e.app);
+        }
+        let top = DUTY_HZ[DUTY_HZ.len() - 1];
+        assert!(!NVMS[0].passes(f, top, MISSION_YEARS[0]), "{}", e.app);
+        let y: Vec<f64> = DUTY_HZ
+            .iter()
+            .map(|&hz| NVMS[0].years_to_wearout(f, hz))
+            .collect();
+        assert!(y.windows(2).all(|w| w[0] > w[1]));
+    }
+    assert!(flash_fails_reram_passes);
+}
+
+/// Every system invariant on the events `ev`.
+fn check_invariants(ev: &[Event]) {
+    amdahl(ev);
+    lifetime(ev);
+    neutral(ev);
+    nvm(ev);
+}
+
+#[test]
+fn battery_system_ratio_obeys_amdahl() {
+    amdahl(&events());
+}
+
+#[test]
+fn battery_lifetime_is_monotone_in_rate_and_harvest() {
+    lifetime(&events());
+}
+
+#[test]
+fn battery_neutral_rate_is_exactly_where_load_meets_harvest() {
+    neutral(&events());
+}
+
+#[test]
+fn battery_nvm_endurance_passes_and_fails_by_class_and_rate() {
+    nvm(&events());
+}
+
+fn check_markdown(md: &str, ev: &[Event]) {
+    for want in [
+        "## App 4: system_battery_analyzer (#54)",
+        NOT_PRICED,
+        "### The system [I]",
+        "### Compute per event",
+        "### Amdahl: compute-only against whole-system ratio",
+        "### CR2032 lifetime",
+        "### Energy-neutral break-even",
+        "### Tier-2 NVM write endurance",
+        "2430.0 J usable",
+        "0.770 µW",
+        "SELF-POWERED",
+        "BATTERY-LIMITED",
+        "PASS",
+        "FAIL",
+        "radio / RF transmission",
+        "DC-DC converter",
+        "harvester intermittency",
+    ] {
+        assert!(md.contains(want), "{want}:\n{md}");
+    }
+    for h in HARVESTERS {
+        assert!(md.contains(h.name), "{}", h.name);
+    }
+    for e in ev {
+        assert!(md.contains(&e.label) && md.contains(&e.app), "{e:?}");
+    }
+    let lines = |head: &str| {
+        let at = md.find(head).expect(head);
+        md[at..]
+            .lines()
+            .skip_while(|l| !l.starts_with('|'))
+            .skip(2)
+            .take_while(|l| l.starts_with('|'))
+            .count()
+    };
+    let n = DUTY_HZ.len() * ev.len();
+    assert_eq!(lines("### Amdahl"), n);
+    assert_eq!(lines("### CR2032 lifetime"), n * HARVESTERS.len());
+    assert!(md.matches("UNCALIBRATED").count() >= ev.len());
+}
+
+/// The section carries the system, every table, the labels and every
+/// boundary not priced.
+#[test]
+fn battery_markdown_carries_provenance_and_not_priced() {
+    let ev = events();
+    let md = apps_battery_md::markdown(&SYSTEM, &ev);
+    check_markdown(&md, &ev);
+    println!("{md}");
+}
+
+/// App 4 for App 2 (the Tier 2 AUV test's checked `tick`): its events are
+/// the tick's rows and tank against Baseline A's `pid` / 32, with the
+/// core-model sets' labels, and [`apps_battery::render_auv`] renders them.
+pub fn check_with_auv(tick: &Tick) {
+    use recant_cli::{apps_auv, apps_auv_tank};
+    use recant_core_model::energy::{Prices as CorePrices, Tables as CoreTables};
+    let ct = CoreTables::committed().expect("the core tables");
+    let cp = CorePrices::all(&ct).expect("the core prices");
+    let rows = apps_auv::rows(tick, &ct, &cp).expect("App 2 rows");
+    let tank = apps_auv_tank::tank(tick, &cp).expect("App 2 tank");
+    let ev = apps_battery::auv(&rows, &tank, &ct, &cp).expect("App 2 events");
+    let (pid_a, _) = apps_auv::baseline(&ct).expect("Baseline A per tick");
+    assert_eq!(ev.len(), cp.len());
+    for (e, p) in ev.iter().zip(&cp) {
+        assert_eq!(e.label, p.label());
+        assert!(e.label.contains("UNCALIBRATED"));
+        assert_eq!(e.baseline_j, pid_a);
+        let k = tank.iter().find(|k| k.set == p.name).expect("its tank");
+        let rs: Vec<_> = rows.iter().filter(|r| r.set == p.name).collect();
+        let lo = rs.iter().map(|r| r.core.0).fold(f64::INFINITY, f64::min);
+        let hi = rs
+            .iter()
+            .map(|r| r.core.1.max(r.restated.1))
+            .fold(0.0, f64::max);
+        assert_eq!(e.rows, rs.len());
+        assert_eq!(e.recant_j, (lo + k.burst_j, hi + k.burst_j));
+        assert_eq!(e.recant_s, (k.busy_cycles + k.startup_cycles) / p.hz);
+    }
+    check_invariants(&ev);
+    let md = apps_battery::render_auv(tick).expect("App 4's App 2 section");
+    assert_eq!(md, apps_battery_md::markdown(&SYSTEM, &ev));
+    check_markdown(&md, &ev);
+    println!("{md}");
+}

@@ -32,6 +32,7 @@ recant-emu = { path = "../recant-emu" }
 recant-baseline = { path = "../recant-baseline" }
 recant-core-model = { path = "../recant-core-model" }
 recant-energy = { path = "../recant-energy" }
+recant-engine = { path = "../recant-engine" }
 recant-lift = { path = "../recant-lift" }
 recant-meter = { path = "../recant-meter" }
 recant-mir = { path = "../recant-mir" }

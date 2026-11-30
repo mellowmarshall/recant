@@ -19,6 +19,10 @@ name = "recant-bank"
 path = "src/bin/recant-bank.rs"
 
 [[bin]]
+name = "recant-battery-report"
+path = "src/bin/recant-battery-report.rs"
+
+[[bin]]
 name = "recant-energy-lock"
 path = "src/bin/recant-energy-lock.rs"
 

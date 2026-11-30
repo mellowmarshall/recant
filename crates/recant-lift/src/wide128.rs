@@ -5,10 +5,13 @@
 //! at `opt-level=1` is `u128::from_le_bytes(*r) & C` stored into its
 //! return slot: an `i128` value is the result of `load i128, ptr %p` or of
 //! `and i128 %a, C` (`C` a constant), read only by that `and` and by
-//! `store i128 %v, ptr %p`. These are the three `i128` productions of the
-//! gate (`crate::gate_wide128`); every other `i128` line (a shift by a
-//! constant or by a value, `or`, `add`, `sub`, `mul`, a cast, an `icmp`, a
-//! `phi`, a parameter, a return) is refused there by name.
+//! `store i128 %v, ptr %p`. #1011 adds `poly1305::limbs`' lines: an
+//! `lshr i128` by a constant (`crate::wide128_shift`), and, beside two-word
+//! `i64` values, a `trunc` to `i64` and an `i128 noundef` parameter
+//! (`crate::wide128_two`). These are the `i128` productions of the gate
+//! (`crate::gate_wide128`); every other `i128` line (a shift by a value or
+//! by 128 or more, `ashr`, `or`, `add`, `sub`, `mul`, another cast, an
+//! `icmp`, a `phi`, a return) is refused there by name.
 //!
 //! **The reading.** Each `i128` value `%v` is the four words `%v.w0` (bits
 //! 0 to 31) to `%v.w3` (bits 96 to 127), and each `i128` line is four
@@ -40,7 +43,7 @@ use crate::llvm::Function;
 use crate::target::Target;
 
 /// What the refusals of the form say it is.
-pub(crate) const FORM: &str = "a four-word `i128` value is a `load i128` or an `and i128` with a constant, read by that `and` or by `store i128`";
+pub(crate) const FORM: &str = "a four-word `i128` value is an `i128 noundef` parameter, a `load i128`, an `and i128` with a constant or an `lshr i128` by 0 to 127, read by those, by `store i128` or by `trunc` to `i64`";
 
 /// Why the reading does not apply: the function holds no `i128` line.
 const NONE: &str = "no `i128` value";
@@ -53,11 +56,13 @@ pub(crate) fn read_gated(
     name: &str,
     refusal: Error,
 ) -> Result<Function, Error> {
-    crate::parse::read_gated(gated, name, &[], crate::parse::Mode::Wide).map_err(|_| refusal)
+    crate::parse::read_gated(gated, name, &[], crate::parse_mode::Mode::Wide)
+        .or_else(|_| crate::wide128_two::read_gated(gated, name))
+        .map_err(|_| refusal)
 }
 
 /// The words `%v.w0` to `%v.w3` of `i128` value `%v`.
-fn word(v: &str, j: u32) -> String {
+pub(crate) fn word(v: &str, j: u32) -> String {
     format!("{v}.w{j}")
 }
 
@@ -105,7 +110,15 @@ fn expand(p: &str, t: &[Tok], target: Target) -> Option<Vec<String>> {
             |j| format!("{}.to", word(v, j)),
             |j, at, m| format!("  store i32 %{}, ptr %{at}, align {m}", word(v, j)),
         ),
-        ("binary", [Local(v), _, _, w, Local(a), _, Int(c)]) if i128(w) => {
+        ("binary", [Local(v), _, Word(op), w, Local(a), _, Int(k)]) if i128(w) && op == "lshr" => {
+            Some(crate::wide128_shift::lshr(v, a, k.parse().ok()?))
+        }
+        ("cast", [Local(v), _, Word(op), .., Local(a), Word(to), Word(_)])
+            if op == "trunc" && to == "to" =>
+        {
+            Some(crate::wide128_two::trunc(v, a))
+        }
+        ("binary", [Local(v), _, Word(op), w, Local(a), _, Int(c)]) if i128(w) && op == "and" => {
             let c = c.parse::<i128>().ok()? as u128;
             let line = |j: u32| {
                 let cj = (c >> (32 * j)) as u32 as i32;

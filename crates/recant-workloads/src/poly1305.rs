@@ -14,7 +14,8 @@ const MASK26: u64 = (1 << 26) - 1;
 
 /// Split a number below 2^130 (low 128 bits `v`, bits 128 and 129 in `top`)
 /// into five 26-bit limbs.
-fn limbs(v: u128, top: u64) -> [u64; 5] {
+#[inline(never)]
+pub fn limbs(v: u128, top: u64) -> [u64; 5] {
     let l = |shift: u32| ((v >> shift) as u64) & MASK26;
     [l(0), l(26), l(52), l(78), ((v >> 104) as u64) | (top << 24)]
 }

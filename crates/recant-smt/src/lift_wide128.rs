@@ -15,6 +15,9 @@
 //!   `32K` to `32K + 31` of the value, at its offset, in order) are the
 //!   bytes after the 128-bit store.
 //!
+//! - **`lshr`, `trunc`, a parameter** (#1011): `crate::lift_wide128_shift`
+//!   and `crate::lift_wide128_two`.
+//!
 //! Each word's place in the value is the one its name gives (`.wJ`), so a
 //! word at the wrong offset, of the wrong operand word, or with the wrong
 //! constant is refuted. With the 32-bit reading of the group's lines (each
@@ -49,7 +52,7 @@ pub fn attach(groups: &[Group], mut c: Certificate) -> Result<Certificate, Strin
 }
 
 /// The word `K` that name `n` is of value `v` (`v.wK`, `K` from 0 to 3).
-fn place(n: &str, v: &str) -> Result<u32, String> {
+pub(crate) fn place(n: &str, v: &str) -> Result<u32, String> {
     n.strip_prefix(v)
         .and_then(|s| s.strip_prefix(".w"))
         .and_then(|k| k.parse::<u32>().ok())
@@ -58,7 +61,7 @@ fn place(n: &str, v: &str) -> Result<u32, String> {
 }
 
 /// Bits `32k` to `32k + 31` of the 128-bit term `t`.
-fn bits(k: u32, t: &str) -> String {
+pub(crate) fn bits(k: u32, t: &str) -> String {
     extract(32 * k + 31, 32 * k, t)
 }
 
@@ -80,7 +83,7 @@ fn word_at(b: &[String], off: u32) -> Result<String, String> {
 }
 
 /// Each word of `ws` by its place in `v`: every place exactly once.
-fn by_place<'g>(ws: &'g [Word], v: &str) -> Result<Vec<&'g Word>, String> {
+pub(crate) fn by_place<'g>(ws: &'g [Word], v: &str) -> Result<Vec<&'g Word>, String> {
     let mut out: Vec<Option<&Word>> = vec![None; 4];
     for w in ws {
         let k = place(&w.name, v)? as usize;
@@ -94,7 +97,24 @@ fn by_place<'g>(ws: &'g [Word], v: &str) -> Result<Vec<&'g Word>, String> {
         .collect()
 }
 
-fn and_lemma(s: &mut Script, g: &Group, c: u128) -> Result<(String, Vec<String>), String> {
+/// A 128-bit operand in a lemma: bits `x` with a poison flag `p`, and its
+/// words `x_wK` with poison flags `q_wK`.
+pub(crate) struct Operand {
+    /// The bits.
+    pub(crate) x: String,
+    /// Its poison flag.
+    pub(crate) p: String,
+    /// Its words, least significant first.
+    pub(crate) xs: Vec<String>,
+    /// The words' poison flags.
+    pub(crate) qs: Vec<String>,
+    /// The lemma's inputs: `x`, then the words.
+    pub(crate) inputs: Vec<String>,
+}
+
+/// The operand of a lemma, asserted: when `x` is not poison, each word
+/// `x_wK` is not poison and is bits `32K` to `32K + 31` of `x`.
+pub(crate) fn operand(s: &mut Script) -> Operand {
     let x = s.declare("x", Sort::Bv(128));
     let p = s.declare("p", Sort::Bool);
     let mut held = Vec::new();
@@ -110,6 +130,23 @@ fn and_lemma(s: &mut Script, g: &Group, c: u128) -> Result<(String, Vec<String>)
         qs.push(qk);
     }
     s.assert_named("operand", &app("=>", &[&not(&p), &and(&held)]));
+    Operand {
+        x,
+        p,
+        xs,
+        qs,
+        inputs,
+    }
+}
+
+fn and_lemma(s: &mut Script, g: &Group, c: u128) -> Result<(String, Vec<String>), String> {
+    let Operand {
+        x,
+        p,
+        xs,
+        qs,
+        inputs,
+    } = operand(s);
     let want = app("bvand", &[&x, &format!("(_ bv{c} 128)")]);
     let mut gives = Vec::new();
     for (j, w) in by_place(&g.words, &g.value)?.into_iter().enumerate() {
@@ -169,6 +206,9 @@ fn rule(g: &Group) -> &'static str {
         Op::Load => "load",
         Op::And(_) => "and",
         Op::Store => "store",
+        Op::Lshr(_) => "lshr",
+        Op::Trunc => "trunc",
+        Op::Param => "param",
     }
 }
 
@@ -183,6 +223,9 @@ pub fn lemma(g: &Group) -> Result<Certificate, String> {
         Op::And(c) => and_lemma(&mut s, g, c)?,
         Op::Load => load_lemma(&mut s, g)?,
         Op::Store => store_lemma(&mut s, g)?,
+        Op::Lshr(k) => crate::lift_wide128_shift::lemma(&mut s, g, k)?,
+        Op::Trunc => crate::lift_wide128_two::trunc(&mut s, g)?,
+        Op::Param => crate::lift_wide128_two::param(&mut s, g)?,
     };
     let premises = s.clone();
     s.assert_named("group_differs", &not(&claim));

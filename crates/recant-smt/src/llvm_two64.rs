@@ -7,7 +7,7 @@
 //! 32 to 63). The values of the form: an `i64 noundef` parameter (the two
 //! parameters `%v.lo`, `%v.hi`), and `sext i32 a to i64`, `add i64 a, b`,
 //! `sub i64 a, b` (#536: RV32IM's `srem i64` is `sdiv`, `mul` and `sub`),
-//! `mul i64 a, b`, `ashr i64 a, k` (a constant `k` from 1 to 31, or 63),
+//! `mul i64 a, b`, `or i64 a, b` (#1011), `ashr i64 a, k` (a constant `k` from 1 to 31, or 63),
 //! `sdiv i64 a, 2^k` (`k` from 1 to 31), `sdiv` and `srem i64 a, d` (#498:
 //! a constant `d` from 3 to `2^31 - 1` that is no power of two), `select i1
 //! c, i64 a, i64 b` (both arms constants),

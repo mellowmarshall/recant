@@ -28,6 +28,8 @@ mod edit;
 mod grammar_ir;
 #[path = "../support/key_gen_ir.rs"]
 mod key_gen_ir;
+#[path = "../support/limbs_ir.rs"]
+mod limbs_ir;
 #[path = "../support/locals_ir.rs"]
 mod locals_ir;
 #[path = "../support/locals_mutants.rs"]
@@ -84,6 +86,7 @@ mod grammar;
 mod inv_sbox;
 mod kernels;
 mod key_gen;
+mod limbs;
 mod llvm_as;
 mod locals;
 mod low64;

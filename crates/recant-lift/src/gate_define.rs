@@ -13,7 +13,8 @@
 //! - P is an integer parameter `iK` [`noundef`] [`zeroext`, `K` = 1; on
 //!   RV32IM `zeroext` or `signext`, `K` = 8 or 16 too (its calling
 //!   convention extends a narrow argument)] [`range(iK lo, hi)`] `%v`, `K`
-//!   1, 8, 16, 32 or 64, or a pointer
+//!   1, 8, 16, 32 or 64, or `i128 noundef %v` (#1011,
+//!   `crate::gate_wide128::param`), or a pointer
 //!   parameter `ptr`, then the attributes of [`PTR_ATTRIBUTES`] in that
 //!   order, each at most once, then `%v`.
 
@@ -60,6 +61,9 @@ fn ptr_attribute(c: &mut Cur, a: &str) -> bool {
 
 /// A parameter of the `define` line.
 fn param(c: &mut Cur) -> bool {
+    if c.attempt(crate::gate_wide128::param) {
+        return true;
+    }
     if c.w("ptr") {
         let mut readonly = false;
         for a in PTR_ATTRIBUTES {

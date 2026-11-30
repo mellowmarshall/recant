@@ -17,6 +17,7 @@
 //! smax (smin: slt, ult):  v.t1 = icmp sgt a.hi, b.hi;  v.t2 = icmp eq a.hi, b.hi
 //!        v.t3 = icmp ugt a.lo, b.lo;  v.t4 = and v.t2, v.t3;  v.t5 = or v.t1, v.t4
 //!        v.lo = select v.t5, a.lo, b.lo;  v.hi = select v.t5, a.hi, b.hi
+//! or (#1011):  v.lo = or a.lo, b.lo;  v.hi = or a.hi, b.hi
 //! sext i32 a:  v.lo = freeze a;  v.t1 = lshr a, 31;  v.hi = sub 0, v.t1
 //! mul:   the 16-bit halves of a.lo and b.lo and their four products
 //!        (t1..t8), the low word (t9..t15, lo), the high word of the
@@ -147,6 +148,14 @@ pub(crate) fn and(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
     let mut g = G::new(v);
     g.bin("lo", Bin::And, a.lo(), b.lo());
     g.bin("hi", Bin::And, a.hi(), b.hi());
+    g.done()
+}
+
+/// `or i64 a, b` (#1011; `disjoint` only adds poison).
+pub(crate) fn or(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("lo", Bin::Or, a.lo(), b.lo());
+    g.bin("hi", Bin::Or, a.hi(), b.hi());
     g.done()
 }
 

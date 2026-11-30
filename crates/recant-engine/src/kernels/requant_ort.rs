@@ -17,7 +17,7 @@
 //! **The solver.** [`solve`] finds a tuple that equals the golden on every
 //! accumulator of [`acc_range`], or refuses by name ([`Refusal`]). Both
 //! functions are monotone step functions of acc, so they are equal on the
-//! range when they have the same 255 steps ([`thresholds`]): the PE output
+//! range when they have the same 255 steps ([`thresholds_by`]): the PE output
 //! must reach each step's value at its threshold and not one below it. For
 //! x = m · 2^(ℓ − 32 − r) each such condition is a half-line on x with the
 //! rational end (2n − 1) / 2a, open or closed by the parity of n (a tie
@@ -29,16 +29,26 @@
 //! interval then excludes s itself and the tuple follows ORT, not the
 //! real scale. When no x fits every condition, or none of the tuple's
 //! form does, the layer is refused: nothing is approximated.
+//!
+//! **Any monotone step function.** [`solve_steps`] is the same solver over
+//! any monotone int8 map of an i32 range (a pool's window sum, #48): its
+//! thresholds come from [`thresholds_by`]. With `early` set the zero
+//! point is added before the rounding, as `QLinearAveragePool` adds it in
+//! `f32`: the PE adds `zy · 2^(32 + r)` to P (`zy << r` to hi), so the
+//! result is `clamp(rhe((acc << ℓ) · m / 2^(32 + r) + zy), lo, 127)` and a
+//! tie goes to the even output, not to the even step above `zy`.
 
 use super::requant::{self, ACC, B, BIAS, KE, M, R};
 use crate::alu::mulh;
 use crate::op::{Op, Reg};
 use crate::sched::bennett;
 use recant_onnx::graph::QLayer;
-use recant_onnx::requant::{QMAX, QMIN, acc_range, requant as golden, thresholds};
+use recant_onnx::requant::{QMAX, QMIN, acc_range, requant as golden, thresholds_by};
 
 /// 2^(r−1) − 1 (parked).
-const KH: Reg = Reg::r(8);
+pub(super) const KH: Reg = Reg::r(8);
+/// `zy << r`, an early zero point (parked).
+const ZH: Reg = Reg::r(29);
 /// The stage's temporaries (zero before and after).
 const T: [Reg; 8] = [
     Reg::r(19),
@@ -64,6 +74,8 @@ pub struct OrtRequant {
     pub zy: i32,
     /// The clamp's low end (zy under a `Relu`, else −128).
     pub lo: i32,
+    /// The zero point is added before the rounding (module docs).
+    pub early: bool,
     /// The accumulator range the tuple is proved on.
     pub range: (i32, i32),
 }
@@ -190,7 +202,7 @@ fn condition(
     a: i32,
     want: i32,
     at_least: bool,
-    (zy, lo): (i32, i32),
+    (zy, lo, early): (i32, i32, bool),
 ) -> Result<(), Refusal> {
     let empty = Refusal::Empty { low: a, high: a };
     if want <= lo {
@@ -204,7 +216,8 @@ fn condition(
             Err(empty)
         };
     }
-    let even = n % 2 == 0;
+    // a tie rounds to the even step: of rhe(a x), or of rhe(a x + zy)
+    let even = if early { want % 2 == 0 } else { n % 2 == 0 };
     let (num, den) = match a > 0 {
         true => (2 * n - 1, 2 * i128::from(a)),
         false => (1 - 2 * n, -2 * i128::from(a)),
@@ -228,9 +241,25 @@ fn condition(
 /// Find the exact tuple of layer `l` (index `index`, for the range
 /// refusal), checked on every accumulator of its range (module docs).
 pub fn solve(l: &QLayer, index: usize) -> Result<OrtRequant, Refusal> {
-    let (lo_acc, hi_acc) = acc_range(l, index).map_err(|e| Refusal::Range(e.to_string()))?;
+    let range = acc_range(l, index).map_err(|e| Refusal::Range(e.to_string()))?;
     let zy = l.zy.clamp(QMIN, QMAX);
     let lo = if l.relu { zy } else { QMIN };
+    let g = |acc| golden(acc, l.s_f32, l.zy, l.relu);
+    solve_steps(&g, range, (zy, lo, false))
+}
+
+/// Find the exact tuple of the monotone int8 map `g` on `[lo_acc,
+/// hi_acc]` for the zero point `zy`, the clamp's low end `lo` and the
+/// zero point's place (`early`), checked on every accumulator of the
+/// range (module docs).
+pub fn solve_steps(
+    g: &dyn Fn(i32) -> i32,
+    (lo_acc, hi_acc): (i32, i32),
+    (zy, lo, early): (i32, i32, bool),
+) -> Result<OrtRequant, Refusal> {
+    if hi_acc == i32::MAX || lo_acc > hi_acc {
+        return Err(Refusal::Range(format!("{lo_acc}..={hi_acc}")));
+    }
     let mut iv = Interval {
         lower: Bound {
             num: 0,
@@ -240,13 +269,13 @@ pub fn solve(l: &QLayer, index: usize) -> Result<OrtRequant, Refusal> {
         },
         upper: None,
     };
-    for (k, &t) in thresholds(l, (lo_acc, hi_acc)).iter().enumerate() {
+    for (k, &t) in thresholds_by(g, (lo_acc, hi_acc)).iter().enumerate() {
         let want = QMIN + k as i32 + 1;
         if t > lo_acc && t != i32::MIN {
-            condition(&mut iv, t - 1, want, false, (zy, lo))?;
+            condition(&mut iv, t - 1, want, false, (zy, lo, early))?;
         }
         if t <= hi_acc {
-            condition(&mut iv, t.max(lo_acc), want, true, (zy, lo))?;
+            condition(&mut iv, t.max(lo_acc), want, true, (zy, lo, early))?;
         }
     }
     if let Some(u) = iv.upper {
@@ -274,10 +303,11 @@ pub fn solve(l: &QLayer, index: usize) -> Result<OrtRequant, Refusal> {
         r: (e + shl - 32) as u8,
         zy,
         lo,
+        early,
         range: (lo_acc, hi_acc),
     };
     for acc in lo_acc..=hi_acc {
-        let (want, got) = (golden(acc, l.s_f32, l.zy, l.relu), t.eval(acc));
+        let (want, got) = (g(acc), t.eval(acc));
         if want != got {
             return Err(Refusal::Mismatch { acc, want, got });
         }
@@ -285,34 +315,83 @@ pub fn solve(l: &QLayer, index: usize) -> Result<OrtRequant, Refusal> {
     Ok(t)
 }
 
+/// rhe(P / 2^(32 + r)) of the 64-bit P = (hi, lo), word for word as
+/// [`round`] computes it (module docs).
+pub(super) fn round_eval(hi: u32, lo: u32, r: u8) -> i32 {
+    let (kh, ke) = ((1u32 << (r - 1)) - 1, 1u32 << (31 - r));
+    let b = (hi << (31 - r)) >> 31;
+    let h = hi.wrapping_add(kh).wrapping_add(b | u32::from(lo != 0));
+    ((h ^ BIAS) >> r).wrapping_sub(ke) as i32
+}
+
+/// The operations of rhe((hi, lo) / 2^(32 + r)) into `q` (the last of the
+/// zero temporaries `t1, b, nz, t, q`), with KH = 2^(r−1) − 1, KE =
+/// 2^(31−r) and B = 2³¹ parked; hi ends as it began, the others are
+/// garbage for a Bennett uncompute.
+pub(super) fn round(hi: Reg, lo: Reg, r: u8, [t1, b, nz, t, q]: [Reg; 5]) -> Vec<Op> {
+    vec![
+        Op::Sllx {
+            d: t1,
+            a: hi,
+            sh: 31 - r,
+        },
+        Op::Srlx {
+            d: b,
+            a: t1,
+            sh: 31,
+        },
+        Op::Sltux {
+            d: nz,
+            a: Reg::ZERO,
+            b: lo,
+        },
+        Op::Orx { d: t, a: b, b: nz },
+        Op::Add { d: hi, s: KH },
+        Op::Add { d: hi, s: t },
+        Op::Xor { d: hi, s: B },
+        Op::Srlx { d: q, a: hi, sh: r },
+        Op::Xor { d: hi, s: B },
+        Op::Sub { d: q, s: KE },
+    ]
+}
+
+/// KH and KE of shift `r` (parked).
+pub(super) fn round_registers(r: u8) -> [(Reg, u32, bool); 2] {
+    [
+        (KH, (1u32 << (r - 1)) - 1, true),
+        (KE, 1u32 << (31 - r), true),
+    ]
+}
+
 impl OrtRequant {
-    fn kh(&self) -> u32 {
-        (1u32 << (self.r - 1)) - 1
+    /// `zy << r`, added to hi when the zero point is early.
+    fn zh(&self) -> u32 {
+        (self.zy as u32) << self.r
     }
 
-    fn ke(&self) -> u32 {
-        1u32 << (31 - self.r)
+    /// The zero point the clamp adds after the rounding.
+    fn late_zy(&self) -> i32 {
+        if self.early { 0 } else { self.zy }
     }
 
     /// The PE's result for `acc`, word for word as [`OrtRequant::ops`]
     /// computes it.
     pub fn eval(&self, acc: i32) -> i32 {
         let s = (acc as u32) << self.shl;
-        let (hi, lo) = (mulh(s, self.m), s.wrapping_mul(self.m));
-        let b = (hi << (31 - self.r)) >> 31;
-        let h = hi
-            .wrapping_add(self.kh())
-            .wrapping_add(b | u32::from(lo != 0));
-        let q = ((h ^ BIAS) >> self.r).wrapping_sub(self.ke()) as i32;
-        q.clamp(self.lo - self.zy, QMAX - self.zy) + self.zy
+        let mut hi = mulh(s, self.m);
+        if self.early {
+            hi = hi.wrapping_add(self.zh());
+        }
+        let q = round_eval(hi, s.wrapping_mul(self.m), self.r);
+        let z = self.late_zy();
+        q.clamp(self.lo - z, QMAX - z) + z
     }
 
     /// The operations, stage order (not latency-padded): ACC in, OUT the
     /// sign-extended int8 result; R keeps the unclamped value.
     pub fn ops(&self) -> Vec<Op> {
         let [s, hi, lo, t1, b, nz, t, q] = T;
-        let r = self.r;
-        let stage1 = [
+        let mut stage1 = vec![
             Op::Sllx {
                 d: s,
                 a: ACC,
@@ -320,29 +399,11 @@ impl OrtRequant {
             },
             Op::Mulhx { d: hi, a: s, b: M },
             Op::Mac { d: lo, a: s, b: M },
-            Op::Sllx {
-                d: t1,
-                a: hi,
-                sh: 31 - r,
-            },
-            Op::Srlx {
-                d: b,
-                a: t1,
-                sh: 31,
-            },
-            Op::Sltux {
-                d: nz,
-                a: Reg::ZERO,
-                b: lo,
-            },
-            Op::Orx { d: t, a: b, b: nz },
-            Op::Add { d: hi, s: KH },
-            Op::Add { d: hi, s: t },
-            Op::Xor { d: hi, s: B },
-            Op::Srlx { d: q, a: hi, sh: r },
-            Op::Xor { d: hi, s: B },
-            Op::Sub { d: q, s: KE },
         ];
+        if self.early {
+            stage1.push(Op::Add { d: hi, s: ZH });
+        }
+        stage1.extend(round(hi, lo, self.r, [t1, b, nz, t, q]));
         let mut out = bennett(&stage1, &[Op::Xor { d: R, s: q }]);
         out.extend(requant::clamp());
         out
@@ -351,12 +412,12 @@ impl OrtRequant {
     /// The constants (parked) and live initial values: (register, value,
     /// parked).
     pub fn registers(&self) -> Vec<(Reg, u32, bool)> {
-        let mut out = vec![
-            (M, self.m, true),
-            (KH, self.kh(), true),
-            (KE, self.ke(), true),
-        ];
-        out.extend(requant::clamp_registers(self.lo, QMAX, self.zy));
+        let mut out = vec![(M, self.m, true)];
+        out.extend(round_registers(self.r));
+        if self.early {
+            out.push((ZH, self.zh(), true));
+        }
+        out.extend(requant::clamp_registers(self.lo, QMAX, self.late_zy()));
         out
     }
 }

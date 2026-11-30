@@ -77,11 +77,23 @@ fn apps_md_is_the_live_render_with_every_disclosure() {
             .contains(&format!("Not priced: {QCNN_NOT_PRICED}"))
     );
     for what in [
-        "controller-side MaxPool, AvgPool, residual skip Add",
-        "Flatten not priced [I]",
+        "every pool or Add run",
+        "the skip value held off the array",
+        "Flatten (a reading order) not priced [I]",
+        "each stage the stage table marks controller-side",
     ] {
         assert!(ONNX_NOT_PRICED.contains(what), "{what}");
     }
+    assert!(vib.markdown.contains("+ 18 max-pooling runs (pool1, pool2"));
+    for s in [cnn1d, cnn2d] {
+        assert!(s.markdown.contains("| 1 | MaxPool | 64 | 4 |"), "{}", s.app);
+    }
+    assert!(resnet.markdown.contains("| 2 | Add | 128 | 8 |"));
+    assert!(
+        resnet
+            .markdown
+            .contains("| 3 | AvgPool | 64 | 0 | no: controller-side")
+    );
     for s in [cnn1d, cnn2d, resnet] {
         assert!(
             s.markdown
@@ -91,7 +103,7 @@ fn apps_md_is_the_live_render_with_every_disclosure() {
     assert!(
         resnet
             .markdown
-            .contains("Q15 FIR + 35 GEMM tiles of the ONNX model")
+            .contains("Q15 FIR + 35 GEMM tiles + 8 pool and Add runs of the ONNX model")
     );
     assert_eq!((resnet.ledger_rows, resnet.tank_rows), (12, 4));
     for s in [vib, cnn1d, cnn2d, resnet] {

@@ -187,8 +187,8 @@ fn battery_md_is_the_committed_live_render() {
     for want in [
         "#### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))",
         "Hold 477.6..1965.7 aJ per held bit per cycle",
-        "App 3 window: 23785 cycles (busy and ring-up) = 2.3785 ms at 10 MHz",
-        "| 64 | 524288 | 5955.7..24513.1 | 2.789..181.930 | 2.504..10.306 |",
+        "App 3 window: 25009 cycles (busy and ring-up) = 2.5009 ms at 10 MHz",
+        "| 64 | 524288 | 6262.2..25774.6 | 2.752..182.471 | 2.504..10.306 |",
         "must stop its idle sub-columns (#301)",
     ] {
         assert!(md[hold..].contains(want), "{want}");
@@ -545,8 +545,8 @@ fn battery_radio_moves_the_system_toward_one() {
 }
 
 /// App 1's 126-byte frame swamps its compute: with the radio its system
-/// ratio is near 1 at 10 and 100 Hz. App 3's 12-byte verdict keeps a
-/// strong advantage there, and sending App 3's raw frame instead loses
+/// ratio is near 1 at 10 and 100 Hz. App 3's 12-byte verdict (its max
+/// pooling priced on the array since #48) keeps a strong advantage there, and sending App 3's raw frame instead loses
 /// most of it.
 #[test]
 fn battery_radio_verdict_keeps_app3_advantage_where_app1_frame_loses_it() {
@@ -562,7 +562,7 @@ fn battery_radio_verdict_keeps_app3_advantage_where_app1_frame_loses_it() {
         let three_raw = radio::ratio(&SYSTEM, a3, raw, hz);
         assert!(0.94 < one.0 && one.1 < 1.0, "App 1 at {hz}: {one:?}");
         assert!(radio::ratio(&SYSTEM, a1, (0.0, 0.0), hz).0 < 0.37, "{hz}");
-        assert!(0.15 < three.0 && three.1 < 0.41, "App 3 at {hz}: {three:?}");
+        assert!(0.15 < three.0 && three.1 < 0.42, "App 3 at {hz}: {three:?}");
         assert!(
             0.60 < three_raw.0 && three_raw.1 < 0.82,
             "{hz}: {three_raw:?}"
@@ -606,7 +606,8 @@ fn battery_hold_is_the_stage2_sets_omitted_standing_hold() {
     }
 }
 
-/// Held unstopped through App 3's 23785-cycle window, 64 KiB costs more
+/// Held unstopped through App 3's 25009-cycle window (its max pooling on
+/// the array since #48), 64 KiB costs more
 /// than App 3's whole compute and draws 2.5..10.3 mW at 10 MHz; held
 /// stopped (#301) it costs less than the compute's low end. The caps are
 /// a few KiB.
@@ -620,7 +621,7 @@ fn battery_hold_caps_unstopped_sram_to_a_few_kib() {
     let h = p.memory.as_ref().expect("memory").hold;
     let e = event(&ev, VIB_APP, &p.name);
     let n = apps_battery_hold::window(&p, e);
-    assert_eq!(n, 23785.0);
+    assert_eq!(n, 25009.0);
     for kib in WORKING_KIB {
         let bits = f64::from(kib) * KIB_BITS;
         let held = held_j(h, bits, n);

@@ -6,9 +6,10 @@
 //! at every exact tie of the convolution tie probe (where TFLite's
 //! half-away rounding differs) and refused by name where no tuple exists;
 //! then the three CNNs end to end on the engine against the committed ORT
-//! records on every test row, forward and backward, priced by the ledger
-//! and the tank of App 3; the residual CNN's AvgPool and skip `Add` refused
-//! where they differ from ORT's record.
+//! records on every test row (their MaxPools and the residual skip `Add`
+//! on the array too), forward and backward, priced by the ledger and the
+//! tank of App 3; the residual CNN's `f32` AvgPool on the controller,
+//! named, and every stage refused where it differs from ORT's record.
 
 use recant_engine::apps_orbital::mid_eta;
 use recant_engine::apps_tank::TankProfile;
@@ -16,10 +17,12 @@ use recant_engine::apps_vib::{BASELINE_SUMS, FIR_KERNEL, INFERENCE_HZ, VibRow};
 use recant_engine::apps_vib_onnx::{
     self, KERNELS, NOT_PRICED, OnnxInference, OnnxModel, OrtRecord,
 };
+use recant_engine::apps_vib_onnx_stages::PeStage;
 use recant_engine::array::Array;
 use recant_engine::baseline::Baseline;
 use recant_engine::cases::{self, Case};
 use recant_engine::config::{Config, SegmentBuilder, Topology};
+use recant_engine::kernels::lanes::{KEPT, TAPS};
 use recant_engine::kernels::requant::{ACC, OUT};
 use recant_engine::kernels::requant_ort::{self, OrtRequant, Refusal};
 use recant_engine::ledger::{Ledger, Mode, Shape};
@@ -301,24 +304,34 @@ fn app() -> App {
     }
 }
 
-/// (name, model, record, tiles, argmax hits of ORT on its 100 rows).
-const CNNS: [(&str, &[u8], &str, usize, usize); 3] = [
-    ("cnn1d", CNN1D, CNN1D_ORT, 11, 94),
-    ("cnn2d", CNN2D, CNN2D_ORT, 19, 97),
-    ("resnet", RESNET, RESNET_ORT, 35, 95),
+/// (name, model, record, tiles, pool and `Add` runs, argmax hits of ORT
+/// on its 100 rows).
+type Cnn = (
+    &'static str,
+    &'static [u8],
+    &'static str,
+    usize,
+    usize,
+    usize,
+);
+
+const CNNS: [Cnn; 3] = [
+    ("cnn1d", CNN1D, CNN1D_ORT, 11, 4, 94),
+    ("cnn2d", CNN2D, CNN2D_ORT, 19, 4, 97),
+    ("resnet", RESNET, RESNET_ORT, 35, 8, 95),
 ];
 
 #[test]
 fn onnx_cnn_inference_is_bit_exact_with_ort_on_every_row_and_reverses() {
     let a = app();
-    for (name, bytes, tsv, count, hits) in CNNS {
+    for (name, bytes, tsv, count, lanes, hits) in CNNS {
         let m = OnnxModel::new(bytes).expect("model");
         let rs = records(tsv);
         assert_eq!(rs.len(), 100);
         let mut right = 0;
         for (n, r) in rs.iter().enumerate() {
             let inf = m.infer(&a.cases, &r.q[0], &r.q[1..]).expect("bit-exact");
-            assert_eq!(inf.tiles.len(), count, "{name}");
+            assert_eq!((inf.tiles.len(), inf.lanes.len()), (count, lanes), "{name}");
             assert_eq!(inf.outputs, r.q[1..], "{name} row {n}");
             let logits = inf.outputs.last().expect("logits");
             let top = (0..logits.len()).max_by_key(|&j| (logits[j], -(j as i32)));
@@ -345,6 +358,15 @@ fn onnx_cnn_inference_is_bit_exact_with_ort_on_every_row_and_reverses() {
                 }
                 assert_eq!(k, t.want.len());
             }
+            for t in &inf.lanes {
+                let y = &r.q[1 + t.stage][t.at..t.at + t.out.len()];
+                assert_eq!(
+                    (&t.out[..], &t.want[..]),
+                    (y, y),
+                    "{name} row {n} stage {}",
+                    t.stage
+                );
+            }
             if n == 0 {
                 every_run_reverses(&inf);
             }
@@ -358,9 +380,15 @@ fn channels(l: &QLayer) -> usize {
 }
 
 /// Forward, back to the initial state, forward again, for every run; the
-/// requantizer's temporaries are clean after every tile.
+/// requantizer's temporaries are clean after every tile, and every lane
+/// keeps only its taps, ACC and R.
 fn every_run_reverses(inf: &OnnxInference) {
     for (name, run) in inf.runs() {
+        let lane = matches!(name, "MaxPool" | "AvgPool" | "Add");
+        let kept = |r: usize| match lane {
+            true => TAPS.iter().chain(&KEPT).any(|k| k.index() == r),
+            false => r == ACC.index() || r == 30,
+        };
         let mut e = run.engine.clone();
         let fwd = e.state().clone();
         let n = e.counters().cycles;
@@ -369,7 +397,7 @@ fn every_run_reverses(inf: &OnnxInference) {
         assert!(fwd.outputs.iter().any(|o| !o.is_empty()), "{name}");
         if name != FIR_KERNEL {
             for pe in 0..fwd.regs.len() {
-                for r in (0..32).filter(|&r| r != ACC.index() && r != 30) {
+                for r in (0..32).filter(|&r| !kept(r)) {
                     assert_eq!(
                         fwd.regs[pe][r], run.initial.regs[pe][r],
                         "{name} PE {pe} r{r}"
@@ -430,6 +458,9 @@ fn onnx_inference_is_the_sum_of_its_runs_ledgers_and_the_real_tank() {
     for (_, bytes, tsv, ..) in CNNS {
         let (_, p) = priced(&a, bytes, tsv, 0);
         let (_, last) = priced(&a, bytes, tsv, 99);
+        let mut order: Vec<&str> = p.inf.runs().iter().map(|r| r.0).collect();
+        order.dedup();
+        assert!(order.iter().all(|k| KERNELS.contains(k)), "{order:?}");
         assert_eq!(p.rows, last.rows, "the ledger is the same on every row");
         let points: usize = a.prices.iter().map(|p| p.etas().len()).sum();
         assert_eq!(p.rows.len(), points * Mode::ALL.len());
@@ -492,18 +523,24 @@ fn onnx_tables_are_uncalibrated_and_mark_what_is_not_priced() {
     let a = app();
     let (m, p) = priced(&a, CNN1D, CNN1D_ORT, 0);
     let md = apps_vib_onnx::markdown("digits_cnn1d_qdq.onnx", &m, &p.inf, &p.rows, &p.tank);
-    assert!(NOT_PRICED.matches("not priced [I]").count() == 4 && NOT_PRICED.ends_with("[I]"));
+    assert!(NOT_PRICED.matches("not priced [I]").count() == 5 && NOT_PRICED.ends_with("[I]"));
     for what in [
         "configuration load",
+        "every pool or Add run",
         "im2col",
-        "MaxPool, AvgPool, residual skip Add (the held skip value included) and Flatten not priced [I]",
+        "the skip value held off the array between its two readers and the Flatten (a reading order) not priced [I]",
+        "each stage the stage table marks controller-side, with its reason, not priced [I]",
         "Tier-2",
         "model-architecture comparison",
     ] {
         assert!(NOT_PRICED.contains(what), "{what}");
     }
+    assert!(!NOT_PRICED.contains("controller-side MaxPool"));
     assert!(md.contains(&format!("Not priced: {NOT_PRICED} (660 int8 weight bytes)")));
-    assert!(md.contains("Q15 FIR + 11 GEMM tiles of the ONNX model"));
+    assert!(md.contains("Q15 FIR + 11 GEMM tiles + 4 pool and Add runs of the ONNX model"));
+    assert!(
+        md.contains("| 1 | MaxPool | 64 | 4 | signed max: a biased `SLTUX` and `CSWAP` per tap |")
+    );
     assert!(md.contains("| 0 | -22927..=49837 | 6 | 738153 | 1 |"));
     assert!(md.contains("| 2 | -144899..=161325 | 6 | 451191 | 1 |"));
     for pr in &a.prices {
@@ -525,7 +562,7 @@ fn onnx_tables_are_uncalibrated_and_mark_what_is_not_priced() {
     let (m, p) = priced(&a, RESNET, RESNET_ORT, 0);
     let md = apps_vib_onnx::markdown("digits_resnet1d_qdq.onnx", &m, &p.inf, &p.rows, &p.tank);
     assert!(md.contains(&format!("Not priced: {NOT_PRICED} (658 int8 weight bytes)")));
-    assert!(md.contains("Q15 FIR + 35 GEMM tiles of the ONNX model"));
+    assert!(md.contains("Q15 FIR + 35 GEMM tiles + 8 pool and Add runs of the ONNX model"));
     for tuple in [
         "| 0 | -17331..=32279 | 4 | 4253071 | 1 |",
         "| 1 | -28372..=42506 | 4 | 2396945 | 1 |",
@@ -533,14 +570,17 @@ fn onnx_tables_are_uncalibrated_and_mark_what_is_not_priced() {
     ] {
         assert!(md.contains(tuple), "{tuple}");
     }
-    assert!(!md.contains("| 2 | ") && !md.contains("| 3 | "));
+    assert!(md.contains(
+        "| 2 | Add | 128 | 8 | ℓ 3 m_a 1094223744 m_b 276362816 c -300042647040 r 1 (all 65,536 pairs) |"
+    ));
+    assert!(md.contains("| 3 | AvgPool | 64 | 0 | no: controller-side, not priced [I]: key (2, 2): ORT's f32 window sum at input scale 0.03854833 is not a function of the int8 window sum (82 of 511 sums give two outputs, first a + b = -121: (-128, 7) → -60, (-116, -5) → -61)"));
     for pr in &a.prices {
         assert!(md.contains(&format!("### {} ({})", pr.name, pr.label())));
     }
 }
 
 #[test]
-fn resnet_runs_its_avgpool_and_skip_add_on_the_controller_checked_against_ort() {
+fn resnet_runs_its_skip_add_on_the_array_and_its_f32_avgpool_on_the_controller() {
     let a = app();
     let m = OnnxModel::new(RESNET).expect("model");
     let kinds: Vec<&str> = m
@@ -556,19 +596,31 @@ fn resnet_runs_its_avgpool_and_skip_add_on_the_controller_checked_against_ort() 
         })
         .collect();
     assert_eq!(kinds, ["Conv", "Conv", "Add", "AvgPool", "Gemm"]);
-    let solved: Vec<bool> = m.requants.iter().map(Option::is_some).collect();
-    assert_eq!(solved, [true, true, false, false, true]);
+    let pe: Vec<&str> =
+        m.pe.iter()
+            .map(|k| match k {
+                PeStage::Layer(_) => "Layer",
+                PeStage::MaxPool => "MaxPool",
+                PeStage::AvgPool(_) => "AvgPool",
+                PeStage::Add(_) => "Add",
+                PeStage::Controller(_) => "controller",
+            })
+            .collect();
+    assert_eq!(pe, ["Layer", "Layer", "Add", "controller", "Layer"]);
     let Stage::Add(add) = &m.net.stages[2] else {
         panic!("stage 2 is the skip Add")
     };
     assert_eq!(add.inputs.map(|i| i.0), [2, 1], "c2 + the skip c1");
     let r = &records(RESNET_ORT)[0];
     let inf = m.infer(&a.cases, &r.q[0], &r.q[1..]).expect("bit-exact");
-    let mut per_stage = [0usize; 5];
+    let (mut per_stage, mut lanes) = ([0usize; 5], [0usize; 5]);
     for t in &inf.tiles {
         per_stage[t.stage] += 1;
     }
-    assert_eq!(per_stage, [16, 16, 0, 0, 3]);
+    for t in &inf.lanes {
+        lanes[t.stage] += 1;
+    }
+    assert_eq!((per_stage, lanes), ([16, 16, 0, 0, 3], [0, 0, 8, 0, 0]));
     // a one-step change in ORT's record of the Add, the AvgPool or a tile
     // stage is refused at that stage
     for stage in 0..5 {
@@ -598,36 +650,36 @@ fn onnx_inference_energies_and_tank_are_pinned() {
             "cnn1d",
             CNN1D,
             CNN1D_ORT,
-            4968,
+            4968 + 4 * 36,
             [
-                (194.244, 261.784),
-                (30.288, 35.074),
-                (173.103, 215.358),
-                (27.081, 30.211),
+                (199.874, 269.372),
+                (31.420, 36.244),
+                (178.120, 221.600),
+                (27.981, 31.136),
             ],
         ),
         (
             "cnn2d",
             CNN2D,
             CNN2D_ORT,
-            6592,
+            6592 + 4 * 68,
             [
-                (257.741, 347.359),
-                (44.554, 51.534),
-                (229.689, 285.757),
-                (39.790, 44.357),
+                (268.376, 361.692),
+                (46.263, 53.349),
+                (239.166, 297.548),
+                (41.239, 45.879),
             ],
         ),
         (
             "resnet",
             RESNET,
             RESNET_ORT,
-            8384,
+            8384 + 8 * 103,
             [
-                (327.806, 441.787),
-                (60.413, 69.662),
-                (292.128, 363.439),
-                (53.845, 59.903),
+                (360.024, 485.207),
+                (68.954, 79.461),
+                (320.839, 399.158),
+                (61.477, 68.364),
             ],
         ),
     ];
@@ -651,12 +703,21 @@ fn onnx_inference_energies_and_tank_are_pinned() {
     }
     // against Baseline A's `fir + qcnn` and `fir + qcnn_im2col` [I], and the
     // tank at 10 MHz Clocked and 1 MHz Gated
+    // (model, ratios, 10 MHz Clocked continuous, 1 MHz Gated burst, its
+    // ballast bits: the residual Add's multipliers need one more)
     let tank_pins = [
-        (CNN1D, CNN1D_ORT, (0.017863, 0.024835), 14228.871, 3.120),
-        (CNN2D, CNN2D_ORT, (0.023702, 0.032954), 14226.559, 3.189),
-        (RESNET, RESNET_ORT, (0.030145, 0.041912), 14224.008, 3.258),
+        (CNN1D, CNN1D_ORT, (0.018381, 0.025555), 14228.666, 3.127, 14),
+        (CNN2D, CNN2D_ORT, (0.024680, 0.034313), 14226.172, 3.199, 14),
+        (
+            RESNET,
+            RESNET_ORT,
+            (0.033108, 0.046031),
+            14222.835,
+            4.023,
+            15,
+        ),
     ];
-    for (bytes, tsv, (q, qi), cont, burst) in tank_pins {
+    for (bytes, tsv, (q, qi), cont, burst, bits) in tank_pins {
         let (_, p) = priced(&a, bytes, tsv, 0);
         let r = row(&p, "stage2-10MHz", Mode::Clocked, 0.977);
         assert!(
@@ -689,6 +750,6 @@ fn onnx_inference_energies_and_tank_are_pinned() {
             "{}",
             one.burst_j * 1e9
         );
-        assert_eq!(one.ballast_bits, 14);
+        assert_eq!(one.ballast_bits, bits);
     }
 }

@@ -10,9 +10,10 @@
 //! is the exact sum of its kernels' ledgers, costs less than Baseline A's
 //! sum at every operating point, falls with η and gating, and a burst
 //! tank (the #18 reference bank on the real tank traces) costs less than
-//! a continuous one. App 3 (#48, `infra_vibration_anomaly`): the FIR
-//! and every qcnn GEMM tile, bit-exact and reversible, priced against
-//! both Baseline A `fir + qcnn` sums on the same bank physics.
+//! a continuous one. App 3 (#48, `infra_vibration_anomaly`): the FIR,
+//! every qcnn GEMM tile and both 2 × 2 max poolings on the array, each
+//! bit-exact and reversible, priced against both Baseline A `fir + qcnn`
+//! sums on the same bank physics.
 
 use recant_engine::apps_grid::{self, GRID_HZ, GRID_KERNELS, GridRow, HARMONIC_DETECTOR};
 use recant_engine::apps_orbital::{self, OrbitalRow};
@@ -568,6 +569,27 @@ fn vib_every_tile_is_bit_exact_with_the_qcnn_trace_and_the_fir_with_its_golden()
         seen += tiles.len();
     }
     assert_eq!(seen, v.inf.tiles.len());
+    // (pooling, runs, golden output): one pooled output per PE, 16 a run
+    let pools = [("pool1", 16, &tr.pool1.data), ("pool2", 2, &tr.pool2.data)];
+    let mut seen = 0;
+    for (name, count, want) in pools {
+        let runs: Vec<_> = v.inf.pools.iter().filter(|t| t.part == name).collect();
+        assert_eq!((runs.len(), runs.len() * 16), (count, want.len()), "{name}");
+        for (k, t) in runs.iter().enumerate() {
+            let gold: Vec<i32> = want[16 * k..16 * k + 16]
+                .iter()
+                .map(|&v| v.into())
+                .collect();
+            assert_eq!(
+                (t.at, &t.out, &t.want),
+                (16 * k, &gold, &gold),
+                "{name} run {k}"
+            );
+            assert_eq!(t.run.engine.counters().cycles, 68, "{name}: 4 taps a PE");
+        }
+        seen += runs.len();
+    }
+    assert_eq!(seen, v.inf.pools.len());
     assert_eq!(v.inf.logits, cnn.forward(&x, ConvPath::Direct));
     let shapes = [&cnn.conv1, &cnn.conv2, &cnn.fc].map(|l| l.filter.shape);
     assert_eq!(shapes, [[4, 3, 3, 1], [8, 3, 3, 4], [4, 1, 1, 32]]);
@@ -583,11 +605,10 @@ fn vib_every_tile_is_bit_exact_with_the_qcnn_trace_and_the_fir_with_its_golden()
 fn vib_every_run_reverses_to_its_clean_initial_state() {
     let v = vib();
     let runs = v.inf.runs();
-    assert_eq!(runs.len(), 1 + 64 + 8 + 1);
-    assert_eq!(
-        runs.iter().map(|r| r.0).collect::<Vec<_>>()[..2],
-        KERNELS[..2]
-    );
+    assert_eq!(runs.len(), 1 + 64 + 16 + 8 + 2 + 1);
+    let mut order: Vec<&str> = runs.iter().map(|r| r.0).collect();
+    order.dedup();
+    assert_eq!(order, KERNELS, "the parts in the order they run");
     let fir = &v.inf.fir;
     assert_eq!(fir.engine.state().regs, fir.initial.regs, "FIR registers");
     assert_eq!(
@@ -760,12 +781,14 @@ fn vib_tables_carry_their_set_labels_and_mark_what_is_not_priced() {
     }
     assert!(v.rows.iter().all(|r| r.label == crate::want_label(&r.set)));
     assert!(v.tank.iter().all(|t| t.label == crate::want_label(&t.set)));
-    assert!(NOT_PRICED.contains("pooling") && NOT_PRICED.contains("flatten"));
+    assert!(NOT_PRICED.contains("every pooling run") && NOT_PRICED.contains("flatten"));
+    assert!(!NOT_PRICED.contains("max pooling") && !NOT_PRICED.contains("controller-side 2×2"));
     assert!(NOT_PRICED.starts_with("the configuration load of each run"));
     assert!(NOT_PRICED.contains("controller-side im2col (every tile's A matrix"));
     assert!(NOT_PRICED.contains("Tier-2") && NOT_PRICED.matches("not priced [I]").count() == 4);
     assert!(md.contains(&format!("Not priced: {NOT_PRICED} (452 weight bytes)")));
-    assert!(md.contains("Q15 FIR + 73 qcnn GEMM tiles"));
+    assert!(md.contains("Q15 FIR + 73 qcnn GEMM tiles (conv1, conv2, fc) + 18 max-pooling runs"));
+    assert!(md.contains("| pool1 (nJ) |") && md.contains("| pool2 (nJ) |"));
     let mut head = 0;
     let (mut ledger, mut tank) = (0, 0);
     for line in md.lines().filter(|l| l.starts_with('|')) {
@@ -787,7 +810,9 @@ fn vib_tables_carry_their_set_labels_and_mark_what_is_not_priced() {
     assert_eq!(tank, v.tank.len());
     assert!(md.contains("LOWER BOUND") && md.contains("UPPER BOUND"));
     assert!(md.contains("5-τ ring-up [I]"));
-    assert!(md.contains("every tile back to back on one tank, configuration load not priced [I]"));
+    assert!(md.contains(
+        "every tile and every pooling run back to back on one tank, configuration load not priced [I]"
+    ));
     assert!(md.contains("one inference at 1 Hz [I]"));
     assert_eq!(
         md,
@@ -799,13 +824,13 @@ fn vib_tables_carry_their_set_labels_and_mark_what_is_not_priced() {
 #[test]
 fn vib_inference_energies_baseline_a_ratios_and_tank_are_pinned() {
     let v = vib();
-    assert_eq!(v.inf.cycles(), 18604);
-    // The set's middle η, nJ (low, high), UNCALIBRATED.
+    assert_eq!(v.inf.cycles(), 18604 + 18 * 68);
+    // The set's middle η, nJ (low, high).
     let pins = [
-        ("stage2-10MHz", Mode::Clocked, 0.977, (727.399, 980.321)),
-        ("stage2-10MHz", Mode::Gated, 0.977, (171.482, 195.493)),
-        ("stage2-1MHz", Mode::Clocked, 0.9768, (648.229, 806.466)),
-        ("stage2-1MHz", Mode::Gated, 0.9768, (153.571, 169.474)),
+        ("stage2-10MHz", Mode::Clocked, 0.977, (775.256, 1044.818)),
+        ("stage2-10MHz", Mode::Gated, 0.977, (179.173, 203.658)),
+        ("stage2-1MHz", Mode::Clocked, 0.9768, (690.878, 859.525)),
+        ("stage2-1MHz", Mode::Gated, 0.9768, (160.092, 176.325)),
     ];
     for (set, mode, eta, (lo, hi)) in pins {
         let r = vib_row(&v, set, mode, eta);
@@ -818,15 +843,18 @@ fn vib_inference_energies_baseline_a_ratios_and_tank_are_pinned() {
     let r = vib_row(&v, "stage2-10MHz", Mode::Clocked, 0.977);
     let conv1 = r.parts[1].1;
     assert!(close(conv1.0 * 1e9, 507.975, 2e-5) && close(conv1.1 * 1e9, 684.601, 2e-5));
-    assert!(close(r.baseline[0].ratio.1, 0.06689, 1e-4));
-    assert!(close(r.baseline[1].ratio.1, 0.09300, 1e-4));
+    let [pool1, pool2] = [2, 4].map(|i| r.parts[i].1);
+    assert!(close(pool1.0 * 1e9, 42.540, 2e-5) && close(pool1.1 * 1e9, 57.331, 2e-5));
+    assert!(close(pool2.0 * 1e9, 5.317, 2e-4) && close(pool2.1 * 1e9, 7.166, 2e-4));
+    assert!(close(r.baseline[0].ratio.1, 0.071293, 1e-4));
+    assert!(close(r.baseline[1].ratio.1, 0.099121, 1e-4));
     // The worst: 10 MHz Clocked at the lowest η against `fir + qcnn_im2col`.
     let worst = v
         .rows
         .iter()
         .flat_map(|r| r.baseline.iter().map(|b| b.ratio.1))
         .fold(0.0, f64::max);
-    assert!(close(worst, 0.20182, 1e-4) && worst < 1.0, "{worst}");
+    assert!(close(worst, 0.21510, 1e-4) && worst < 1.0, "{worst}");
     let at = |set: &str, mode: Mode| {
         v.tank
             .iter()
@@ -834,14 +862,14 @@ fn vib_inference_energies_baseline_a_ratios_and_tank_are_pinned() {
             .expect("profile")
     };
     let ten = at("stage2-10MHz", Mode::Clocked);
-    assert_eq!((ten.busy_cycles, ten.period_cycles), (18604, 10_000_000));
+    assert_eq!((ten.busy_cycles, ten.period_cycles), (19828, 10_000_000));
     assert!(close(ten.stored_j * 1e12, 524.657, 1e-5));
-    assert!(close(ten.continuous_j * 1e9, 14209.459, 1e-5));
+    assert!(close(ten.continuous_j * 1e9, 14207.717, 1e-5));
     assert!(close(ten.burst_j * 1e9, 7.756, 1e-3));
     let one = at("stage2-1MHz", Mode::Gated);
     assert_eq!(one.ballast_bits, 14);
     assert!(close(one.stored_j * 1e12, 194.554, 1e-5));
-    assert!(close(one.continuous_j * 1e9, 509.892, 1e-5));
-    assert!(close(one.burst_j * 1e9, 3.961, 1e-3));
+    assert!(close(one.continuous_j * 1e9, 509.310, 1e-5));
+    assert!(close(one.burst_j * 1e9, 4.0145, 1e-3));
     assert!(close(one.breakeven_idle_cycles, 6355.0, 1e-4));
 }

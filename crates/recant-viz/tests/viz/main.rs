@@ -18,4 +18,5 @@ mod spice;
 mod sweep;
 mod tank;
 mod tid;
+mod trace;
 mod xml;

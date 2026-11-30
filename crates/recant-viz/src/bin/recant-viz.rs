@@ -1,5 +1,6 @@
 //! `recant-viz [-o OUT.html] [--cycles N] [--samples N] [--columns N]`
 //! `recant-viz --arch [--root DIR] [--crate NAME] [--unclustered] [-o OUT.html]`
+//! `recant-viz --trace FILE.rc [--store W,W,...] [--max-steps N] [-o OUT.html]`
 //!
 //! Default mode runs the report kernels on the engine model, prices them,
 //! runs the charge-map programs on the emulator, reads the SPICE records,
@@ -9,6 +10,10 @@
 //! `--arch` mode scans a Cargo workspace's crates and internal Rust module
 //! trees directly and writes the self-contained code architecture DAG page
 //! (`recant_viz::arch_page::html`, or `crate_html` with `--crate NAME`).
+//!
+//! `--trace` mode compiles a `.rc` program, captures its forward and
+//! backward PISA-T execution on `recant-emu`, and writes the self-contained
+//! interactive time-travel debugger (`recant_viz::trace_page::html`).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -17,10 +22,13 @@ use std::process::ExitCode;
 use recant_viz::arch_page;
 use recant_viz::arch_scan::{find_workspace_root, scan_workspace};
 use recant_viz::report::{Options, Report};
+use recant_viz::trace_page;
+use recant_viz::trace_run::{TraceOptions, parse_store, trace_file};
 
 const USAGE: &str = concat!(
     "usage: recant-viz [-o OUT.html] [--cycles N] [--samples N] [--columns N]\n",
-    "       recant-viz --arch [--root DIR] [--crate NAME] [--unclustered] [-o OUT.html]",
+    "       recant-viz --arch [--root DIR] [--crate NAME] [--unclustered] [-o OUT.html]\n",
+    "       recant-viz --trace FILE.rc [--store W,W,...] [--max-steps N] [-o OUT.html]",
 );
 
 enum Mode {
@@ -29,6 +37,10 @@ enum Mode {
         root: Option<PathBuf>,
         krate: Option<String>,
         unclustered: bool,
+    },
+    Trace {
+        file: PathBuf,
+        options: TraceOptions,
     },
 }
 
@@ -40,6 +52,9 @@ fn parse(args: &[String]) -> Result<(Mode, Option<String>), String> {
     let mut root = None;
     let mut krate = None;
     let mut unclustered = false;
+    let mut trace: Option<PathBuf> = None;
+    let mut store: Option<Vec<u32>> = None;
+    let mut max_steps: Option<usize> = None;
     let mut report_flags = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -66,12 +81,21 @@ fn parse(args: &[String]) -> Result<(Mode, Option<String>), String> {
             "--root" => root = Some(PathBuf::from(value()?)),
             "--crate" => krate = Some(value()?.clone()),
             "--unclustered" => unclustered = true,
+            "--trace" => trace = Some(PathBuf::from(value()?)),
+            "--store" => store = Some(parse_store(value()?)?),
+            "--max-steps" => max_steps = Some(count(value()?)?),
             _ => return Err(format!("unknown argument {a}")),
         }
     }
+    let arch_flags = root.is_some() || krate.is_some() || unclustered;
+    let trace_flags = store.is_some() || max_steps.is_some();
+
+    if arch && trace.is_some() {
+        return Err("--arch and --trace cannot be combined".to_string());
+    }
     if arch {
-        if report_flags {
-            return Err("--cycles/--samples/--columns cannot be combined with --arch".to_string());
+        if report_flags || trace_flags {
+            return Err("--arch cannot be combined with report or --trace flags".to_string());
         }
         Ok((
             Mode::Arch {
@@ -81,9 +105,24 @@ fn parse(args: &[String]) -> Result<(Mode, Option<String>), String> {
             },
             out,
         ))
+    } else if let Some(file) = trace {
+        if report_flags || arch_flags {
+            return Err("--trace cannot be combined with report or --arch flags".to_string());
+        }
+        let mut options = TraceOptions {
+            store,
+            ..TraceOptions::default()
+        };
+        if let Some(m) = max_steps {
+            options.max_steps = m;
+        }
+        Ok((Mode::Trace { file, options }, out))
     } else {
-        if root.is_some() || krate.is_some() || unclustered {
+        if arch_flags {
             return Err("--root/--crate/--unclustered require --arch".to_string());
+        }
+        if trace_flags {
+            return Err("--store/--max-steps require --trace".to_string());
         }
         Ok((Mode::Report(o), out))
     }
@@ -122,6 +161,9 @@ fn main() -> ExitCode {
                     None => arch_page::html(&arch),
                 }
             })
+        }
+        Mode::Trace { file, options } => {
+            trace_file(&file, &options).and_then(|t| trace_page::html(&t))
         }
     };
     let html = match html_res {

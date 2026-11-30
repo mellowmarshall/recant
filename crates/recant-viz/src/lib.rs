@@ -37,6 +37,11 @@
 //! [`arch_layout`], [`arch_view`] and [`arch_page`] scan the Cargo
 //! workspace directly and render the workspace crate DAG plus per-crate
 //! internal module sub-DAGs.
+//!
+//! Time-travel debugger mode (`recant-viz --trace FILE.rc`): [`trace_run`]
+//! and [`trace_page`] compile a `.rc` program through the real pipeline,
+//! capture forward and backward PISA-T emulator steps, and emit a
+//! self-contained interactive debugger page.
 
 mod arch_assets;
 pub mod arch_layout;
@@ -61,3 +66,6 @@ pub mod spice_view;
 pub mod sweep_view;
 pub mod tank_view;
 pub mod tid_view;
+mod trace_assets;
+pub mod trace_page;
+pub mod trace_run;

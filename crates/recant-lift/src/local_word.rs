@@ -9,13 +9,24 @@
 //!   i8], ptr %q, IX K` with `K` a constant, the byte `off + S K` inside
 //!   the array or at its end (rustc's `%w` at `[4 x i8] 16`, then `i8
 //!   -64`: no flags, so a negative `K` is no poison; with `nuw` it is, and
-//!   refused). Any other offset is refused by name, as before.
+//!   refused). With no flags the byte may also lie past the end (#998:
+//!   `poly1305::mul_mod`'s `[8 x i8] 6`, then `i8 -40`): LLVM's pointer
+//!   arithmetic without `inbounds` is no poison, and every access through
+//!   such a pointer is checked inside the array as before. Any other
+//!   offset is refused by name, as before.
 //! - **A store** `store i32 V, ptr %p` of a 32-bit word at a byte that is a
 //!   multiple of 4 strictly inside the array sets that word to `V`.
 //! - **A load** `%v = load i32, ptr %p` of such a word reads it: the line
 //!   is dropped and every later line reads `V` (the stored operand, or 0)
 //!   in place of `%v`. A load of a word nothing has set (or that a
 //!   lifetime marker unset) is refused by name, so no claim reads `undef`.
+//! - **A 64-bit word** (#998, `poly1305::mul_mod`'s `%t`): `store i64 V`
+//!   at a byte that is a multiple of 4 with 8 bytes inside sets it (and
+//!   unsets every 32-bit or 64-bit word it overlaps); `load i64` there
+//!   reads `V`, or 0 when a fill set both of its 32-bit words; a copy out
+//!   of it moves `V` as one `store i64` (both of its words in the copy).
+//!   Any other mix of widths (a 32-bit load of half of a 64-bit word, a
+//!   64-bit load of a stored pair of 32-bit words) is refused by name.
 //!
 //! The lines of a block run in order, and every block label unsets the
 //! words (`crate::local`, #766), so each load reads the last word set
@@ -61,12 +72,16 @@ impl Pass {
             .and_then(|k| self.target.after_index(k))
             .and_then(|k| k.trim().parse::<i64>().ok())
             .filter(|k| !nuw || *k >= 0);
+        let end = match ps[0].starts_with("inbounds ") {
+            true => i64::from(self.locals[l].bytes),
+            false => i64::from(u32::MAX),
+        };
         let at = stride
             .zip(k)
             .filter(|_| ps.len() == 3)
             .and_then(|(s, k)| s.checked_mul(k))
             .and_then(|d| d.checked_add(i64::from(off)))
-            .filter(|e| (0..=i64::from(self.locals[l].bytes)).contains(e));
+            .filter(|e| (0..=end).contains(e));
         match at {
             Some(e) => {
                 self.ptrs.insert(v, (l, e as u32));
@@ -104,9 +119,53 @@ impl Pass {
             return Err((Some(l), why));
         }
         for k in 0..len / 4 {
-            self.locals[l].words.insert(off + 4 * k, "0".into());
+            self.set_word(l, off + 4 * k, "0".into());
         }
         Ok(())
+    }
+
+    /// Word `at` of local `l` set to the 32-bit `v`.
+    pub(crate) fn set_word(&mut self, l: usize, at: u32, v: String) {
+        self.set(l, at, 4);
+        self.locals[l].words.insert(at, v);
+    }
+
+    /// The 64-bit word `at` of local `l` set to `v`.
+    pub(crate) fn set_wide(&mut self, l: usize, at: u32, v: String) {
+        self.set(l, at, 8);
+        self.locals[l].wide.insert(at, v);
+    }
+
+    /// Unset every word of local `l` that `size` bytes at `off` overlap.
+    fn set(&mut self, l: usize, off: u32, size: u32) {
+        let local = &mut self.locals[l];
+        local.words.retain(|w, _| *w + 4 <= off || *w >= off + size);
+        local.wide.retain(|w, _| *w + 8 <= off || *w >= off + size);
+    }
+
+    /// The 64-bit word of local `l` at byte `off` (8 bytes inside, at a
+    /// multiple of 4) a load reads: its `i64`, or 0 when a fill set both
+    /// of its 32-bit words.
+    pub(crate) fn wide_at(&self, l: usize, off: u32, what: &str) -> Result<String, Fail> {
+        let local = &self.locals[l];
+        let bytes = local.bytes;
+        if !off.is_multiple_of(4) || off.checked_add(8).is_none_or(|end| end > bytes) {
+            return Err((
+                Some(l),
+                format!("{what} of 64 bits at byte {off} of {bytes}"),
+            ));
+        }
+        if let Some(v) = local.wide.get(&off) {
+            return Ok(v.clone());
+        }
+        let zero = |w: u32| local.words.get(&w).is_some_and(|v| v == "0");
+        match zero(off) && zero(off + 4) {
+            true => Ok("0".into()),
+            false => Err((
+                Some(l),
+                format!("{what} of 64 bits at byte {off} before a 64-bit store or a fill sets it"),
+            )),
+        }
     }
 
     /// `store ...` `ps` into a local: `true` when it sets a word (`i32`).
@@ -116,12 +175,26 @@ impl Pass {
         let value_local = named
             .iter()
             .any(|(s, n)| *s == '%' && self.ptrs.contains_key(n));
+        if ps[0].starts_with("i64 ") && !value_local && ps.len() == 3 {
+            let (l, off) = at;
+            let bytes = self.locals[l].bytes;
+            if !off.is_multiple_of(4) || off.checked_add(8).is_none_or(|end| end > bytes) {
+                return Err((
+                    Some(l),
+                    format!("a store of 64 bits at byte {off} of {bytes}"),
+                ));
+            }
+            let v = self.operand_of(ps[0]);
+            self.set_wide(l, off, v);
+            self.touched_word = true;
+            return Ok(true);
+        }
         if !ps[0].starts_with("i32 ") || value_local || ps.len() != 3 {
             return Ok(false);
         }
         let off = self.word_at(at, "a store")?;
         let v = self.operand_of(ps[0]);
-        self.locals[at.0].words.insert(off, v);
+        self.set_word(at.0, off, v);
         self.touched_word = true;
         Ok(true)
     }
@@ -130,6 +203,12 @@ impl Pass {
     /// (`i32`), which every later line reads in place of `%v`.
     pub(crate) fn load(&mut self, v: &str, ps: &[&str]) -> Result<bool, Fail> {
         let at = self.at(ps[1]).unwrap_or_default();
+        if ps[0] == "i64" && ps.len() == 3 {
+            let word = self.wide_at(at.0, at.1, "a load")?;
+            self.forward.insert(v.to_string(), word);
+            self.touched_word = true;
+            return Ok(true);
+        }
         if ps[0] != "i32" || ps.len() != 3 {
             return Ok(false);
         }

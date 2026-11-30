@@ -111,7 +111,20 @@ impl Pass {
             self.out.push((n, raw.to_string()));
             return Ok(());
         }
-        for k in 0..len / 4 {
+        let mut k = 0;
+        while k < len / 4 {
+            // a 64-bit word of a local side moves whole (`crate::local_word`)
+            let wide = sl.and_then(|(l, off)| {
+                let at = off.checked_add(4 * k)?;
+                let v = self.locals[l].wide.get(&at).filter(|_| k + 1 < len / 4)?;
+                Some((v.clone(), at))
+            });
+            if let Some((v, at)) = wide {
+                self.wide_at(sl.map(|x| x.0).unwrap_or_default(), at, "a copy")?;
+                self.move_wide(n, (d.as_str(), dl), k, v)?;
+                k += 2;
+                continue;
+            }
             let word = match sl {
                 Some((l, off)) => {
                     let at = self.byte(l, off, k)?;
@@ -137,7 +150,7 @@ impl Pass {
                 Some((l, off)) => {
                     let at = self.byte(l, off, k)?;
                     self.word((l, at))?;
-                    self.locals[l].words.insert(at, word);
+                    self.set_word(l, at, word);
                 }
                 None => {
                     self.out.push((n, format!("  %\"memcpy.{n}.{k}.dst\" = getelementptr inbounds nuw i8, ptr {d}, {} {}", self.target.index(), 4 * k)));
@@ -146,6 +159,46 @@ impl Pass {
                         format!("  store i32 {word}, ptr %\"memcpy.{n}.{k}.dst\", align 1"),
                     ));
                 }
+            }
+            k += 1;
+        }
+        Ok(())
+    }
+
+    /// Words `k` and `k + 1` of a copy on line `n` as the 64-bit word `v`,
+    /// into the destination `d` (a local side `dl`, or a store's lines).
+    fn move_wide(
+        &mut self,
+        n: usize,
+        (d, dl): (&str, Option<(usize, u32)>),
+        k: u32,
+        v: String,
+    ) -> Result<(), Fail> {
+        match dl {
+            Some((l, off)) => {
+                let at = self.byte(l, off, k)?;
+                let bytes = self.locals[l].bytes;
+                if !at.is_multiple_of(4) || at.checked_add(8).is_none_or(|e| e > bytes) {
+                    return Err((
+                        Some(l),
+                        format!("a copy's 64-bit word at byte {at} of {bytes}"),
+                    ));
+                }
+                self.set_wide(l, at, v);
+            }
+            None => {
+                self.out.push((
+                    n,
+                    format!(
+                        "  %\"memcpy.{n}.{k}.dst\" = getelementptr inbounds nuw i8, ptr {d}, {} {}",
+                        self.target.index(),
+                        4 * k
+                    ),
+                ));
+                self.out.push((
+                    n,
+                    format!("  store i64 {v}, ptr %\"memcpy.{n}.{k}.dst\", align 1"),
+                ));
             }
         }
         Ok(())

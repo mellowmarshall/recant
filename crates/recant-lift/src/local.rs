@@ -70,12 +70,22 @@ impl Rewritten {
 }
 
 /// A local array: its bytes, its words set so far in the current block
-/// (byte offset to the moved word's operand).
+/// (byte offset to the moved word's operand), and its 64-bit words set so
+/// far (#998, `crate::local_word`: byte offset to the stored `i64`).
 pub(crate) struct Local {
     name: String,
     line: usize,
     pub(crate) bytes: u32,
     pub(crate) words: HashMap<u32, String>,
+    pub(crate) wide: HashMap<u32, String>,
+}
+
+impl Local {
+    /// Every word unset (a new block, a lifetime marker).
+    fn unset(&mut self) {
+        self.words.clear();
+        self.wide.clear();
+    }
 }
 
 /// The rewriting of one function, line by line.
@@ -264,7 +274,7 @@ impl Pass {
         if !raw.starts_with(char::is_whitespace) {
             if text.ends_with(':') {
                 // a new block: no word set in another block is read here
-                self.locals.iter_mut().for_each(|l| l.words.clear());
+                self.locals.iter_mut().for_each(Local::unset);
             }
             self.out.push((n, raw.to_string()));
             return Ok(());
@@ -289,6 +299,7 @@ impl Pass {
                             line: n,
                             bytes,
                             words: HashMap::new(),
+                            wide: HashMap::new(),
                         };
                         self.locals.push(local);
                         Ok(())
@@ -357,7 +368,7 @@ impl Pass {
             if off != 0 || !matches!(c, "llvm.lifetime.start.p0" | "llvm.lifetime.end.p0") {
                 return Err((Some(l), format!("`@{c}` at byte {off}")));
             }
-            self.locals[l].words.clear();
+            self.locals[l].unset();
             return Ok(());
         }
         if callee == Some(self.target.memcpy()) && rhs.starts_with("call void ") {

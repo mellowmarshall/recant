@@ -52,6 +52,8 @@ pub(crate) struct Arr {
     at: usize,
     pub(crate) bytes: u32,
     pub(crate) set: BTreeMap<u32, String>,
+    /// Its 64-bit words set (#998, `crate::llvm_alloca_word`).
+    pub(crate) wide: BTreeMap<u32, String>,
 }
 
 /// A reason a local array is refused (the array, when the line names one).
@@ -197,7 +199,7 @@ impl State {
             if text.ends_with(':') {
                 // another block: the words set in the one before are not read
                 for a in &mut self.arrs {
-                    a.set.clear();
+                    a.forget();
                 }
             }
             self.out.push((n, raw.to_string()));
@@ -296,7 +298,7 @@ impl State {
                 {
                     return Err(No(Some(a), format!("`@{callee}` at byte {off}")));
                 }
-                self.arrs[a].set.clear();
+                self.arrs[a].forget();
                 return Ok(());
             }
         }
@@ -393,7 +395,12 @@ impl State {
             self.out.push((n, raw.to_string()));
             return Ok(());
         }
-        for k in 0..len / 4 {
+        let mut k = 0;
+        while k < len / 4 {
+            if self.memcpy_wide(n, (s, d), (k, len / 4), (&dst, ix))? {
+                k += 2;
+                continue;
+            }
             let v = if let Some((a, off)) = s {
                 let b = word_at(a, off, k)?;
                 self.at(a, b)?;
@@ -420,7 +427,7 @@ impl State {
             if let Some((a, off)) = d {
                 let b = word_at(a, off, k)?;
                 self.at(a, b)?;
-                self.arrs[a].set.insert(b, v);
+                self.put(a, b, 4, v);
             } else {
                 let g = format!("%\"memcpy.{n}.{k}.dst\"");
                 self.out.push((
@@ -433,6 +440,7 @@ impl State {
                 self.out
                     .push((n, format!("  store i32 {v}, ptr {g}, align 1")));
             }
+            k += 1;
         }
         Ok(())
     }

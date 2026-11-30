@@ -9,6 +9,11 @@
 //!   into the slot at a constant byte offset (`%_0`, or a
 //!   `getelementptr inbounds nuw i8, ptr %_0, i64 K`), and `ret void`.
 //!
+//! In the two-word reading (`crate::two64`, #998) a `store i64` into the
+//! slot at a multiple of 8 bytes writes two words: its low word at the
+//! byte, its high word 4 bytes on (`poly1305::mul_mod`'s `[40 x i8]`
+//! result).
+//!
 //! Either way the result words are the [`Term::Ret`] operands in field
 //! (byte offset) order, and [`crate::llvm::Function::rets`] their widths.
 //! The writes are values only: no other memory operation is read, the
@@ -21,6 +26,7 @@
 use crate::error::Error;
 use crate::llvm::{Operand, Term};
 use crate::parse::{Open, Reader, last_two, parts};
+use crate::two64_groups::Wide;
 use std::collections::HashMap;
 
 /// How the signature returns.
@@ -168,6 +174,24 @@ impl Reader {
             let [v, p, ..] = ps.as_slice() else {
                 return Err(self.syntax(line, "malformed `store`"));
             };
+            if self.two64 && v.trim_start().starts_with("i64 ") {
+                // a two-word `i64` (#998): its low word, then its high word
+                let tok = v.split_whitespace().last().unwrap_or_default();
+                let wide = match tok.strip_prefix('%') {
+                    Some(n) => Some(Wide::Local(n.trim_matches('"').to_string())),
+                    None => tok.parse::<i64>().ok().map(|k| Wide::Const(k as u64)),
+                };
+                let wide = wide
+                    .ok_or_else(|| self.unsupported(line, format!("64-bit store operand `{v}`")))?;
+                let at = ptr(p)?;
+                if at % 8 != 0 {
+                    let why = format!("a 64-bit return slot word at byte {at} (misaligned)");
+                    return Err(self.unsupported(line, why));
+                }
+                b.writes.stores.push((at, 32, wide.lo()));
+                b.writes.stores.push((at + 4, 32, wide.hi()));
+                return Ok(true);
+            }
             let (w, v) = self.typed(line, v)?;
             let at = ptr(p)?;
             b.writes.stores.push((at, w, v));

@@ -91,6 +91,7 @@ mod low64;
 mod lower;
 mod lower_memory;
 mod mem_reader;
+mod mul_mod;
 mod names;
 mod ops_signed_lemmas;
 mod ops_signed_split;

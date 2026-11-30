@@ -20,8 +20,10 @@
 //! 32-bit function, which every certificate reads as it is; each group is
 //! a lemma proved against the 64-bit reading (`crate::lift_two64`): when
 //! the 64-bit instruction is not poison, its words are the group's words,
-//! not poison. Refused: any other 64-bit instruction, a 64-bit `phi` or
-//! return word, a 64-bit parameter other than `i64 noundef %v`, an array,
+//! not poison. A 64-bit result word, a `store i64` into the return slot
+//! (#998, `crate::llvm_ret`; the reading takes no `ret i64`), is its two
+//! words. Refused: any other 64-bit instruction, a 64-bit `phi`, a 64-bit
+//! parameter other than `i64 noundef %v`, an array,
 //! a read of a value no instruction defines (a 64-bit value is read only
 //! through its words), and a name defined twice (a group's name taken).
 
@@ -84,14 +86,6 @@ pub fn expand(f: &Func) -> Result<Func, String> {
         return Err(refuse(
             "a two-word `i64` value in a function with run-time indexed arrays".into(),
         ));
-    }
-    let stored_count = f
-        .memory
-        .as_ref()
-        .map_or(0, |m| m.words.iter().filter(|w| w.stored).count());
-    let fn_rets = f.rets.len().saturating_sub(stored_count);
-    if f.rets[..fn_rets].iter().any(|w| *w > 32) {
-        return Err(refuse("a 64-bit return word".into()));
     }
     let memory = f.memory.as_ref().map(|m| {
         let mut words = Vec::with_capacity(m.words.len());

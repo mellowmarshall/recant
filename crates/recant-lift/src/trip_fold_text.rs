@@ -3,7 +3,7 @@
 //! the later reads of the loop's values renamed to their last copies, and
 //! the function's lines written again, numbered as a text of their own.
 
-use crate::trip_fold::{copy_name, defines, locals, phi};
+use crate::trip_fold::{copy_name, locals, phi};
 use crate::trip_fold_eval::literal;
 use std::collections::{HashMap, HashSet};
 
@@ -22,17 +22,20 @@ pub(crate) type Block = (String, Vec<Line>);
 /// The values of the control in one iteration: value and width by name.
 pub(crate) type Values = HashMap<String, (u64, u32)>;
 
-/// A loop to fold: the blocks `E`, `L` and `X` (indexes), its control
-/// values, the values it defines, its data phis (name to value from `E`
-/// and value from `L`), and the control's values in each iteration.
+/// A loop to fold: the blocks `E`, the loop's and `X` (indexes), its
+/// control values, the values it defines, its data phis (name to value
+/// from `E` and value from the back edge), the control's values in each
+/// iteration, and the lines each iteration copies (neither phis, control
+/// nor terminators, of the blocks it runs, in order).
 pub(crate) struct Plan {
     pub(crate) entry: usize,
-    pub(crate) body: usize,
+    pub(crate) blocks: Vec<usize>,
     pub(crate) exit: usize,
     pub(crate) ctl: HashSet<String>,
     pub(crate) own: HashSet<String>,
     pub(crate) data: HashMap<String, (String, String)>,
     pub(crate) iterations: Vec<Values>,
+    pub(crate) paths: Vec<Vec<Line>>,
 }
 
 impl Plan {
@@ -77,20 +80,15 @@ impl Plan {
 /// later read of a value of the loop reads its last copy (a control value
 /// read after the loop is refused), and `X` as a phi's predecessor is `E`.
 pub(crate) fn merge(mut bs: Vec<Block>, plan: &Plan) -> Result<Vec<Block>, (usize, String)> {
-    let body = bs[plan.body].1.clone();
     let x_label = bs[plan.exit].0.clone();
     let x_lines = bs[plan.exit].1.clone();
     let e_label = bs[plan.entry].0.clone();
     let last = plan.iterations.len() - 1;
-    let copied: Vec<&Line> = body[..body.len() - 1]
-        .iter()
-        .filter(|l| phi(&l.ins).is_none() && !defines(&l.ins).is_some_and(|v| plan.ctl.contains(v)))
-        .collect();
     let mut merged: Vec<Line> = bs[plan.entry].1.clone();
     merged.pop();
     let e_prefix = merged.len();
-    for j in 0..plan.iterations.len() {
-        for l in &copied {
+    for (j, copied) in plan.paths.iter().enumerate() {
+        for l in copied {
             let src = l.raw.split(';').next().unwrap_or(&l.raw).trim_end();
             let raw = plan.copy(src, j);
             let ins = plan.copy(&l.ins, j);
@@ -100,9 +98,11 @@ pub(crate) fn merge(mut bs: Vec<Block>, plan: &Plan) -> Result<Vec<Block>, (usiz
     merged.extend(x_lines);
     bs[plan.entry].1 = merged;
     let start = bs[plan.entry].1.len() - bs[plan.exit].1.len();
-    let (lo, hi) = (plan.body.max(plan.exit), plan.body.min(plan.exit));
-    bs.remove(lo);
-    bs.remove(hi);
+    let mut gone: Vec<usize> = plan.blocks.iter().copied().chain([plan.exit]).collect();
+    gone.sort_unstable();
+    for k in gone.into_iter().rev() {
+        bs.remove(k);
+    }
     let entry = bs.iter().position(|b| b.0 == e_label).unwrap_or_default();
     // later reads: `E`'s own phis (if an outer loop jumps back from `X`),
     // `X`'s lines after the copies, and every other block's lines

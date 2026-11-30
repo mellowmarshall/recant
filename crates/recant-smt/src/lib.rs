@@ -127,6 +127,7 @@ mod llvm_tail;
 pub mod llvm_target;
 pub mod llvm_trip_fold;
 mod llvm_trip_fold_eval;
+mod llvm_trip_fold_region;
 mod llvm_trip_fold_text;
 pub mod llvm_two64;
 pub(crate) mod llvm_two64_div;

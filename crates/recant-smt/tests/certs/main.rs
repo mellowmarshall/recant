@@ -138,5 +138,6 @@ mod two64;
 mod two64_div;
 mod two64_mul;
 mod two64_whole;
+mod wide128;
 mod words;
 mod xcorr_fft_len;

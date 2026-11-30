@@ -54,7 +54,9 @@ fn slot(name: &str) -> Option<u64> {
 /// The type a word names, if it is one of the gate's value types.
 fn ty(t: &Tok) -> Option<&str> {
     match t {
-        Tok::Word(w) if ["i1", "i8", "i16", "i32", "i64", "ptr", "label"].contains(&w.as_str()) => {
+        Tok::Word(w)
+            if ["i1", "i8", "i16", "i32", "i64", "i128", "ptr", "label"].contains(&w.as_str()) =>
+        {
             Some(w)
         }
         Tok::Punct('}') => Some("{ i32, i32 }"),

@@ -54,7 +54,7 @@ fn slot_number(name: &str) -> Option<u64> {
 /// The value type word `w` names, if any (`}` ends `{ i32, i32 }`).
 fn type_of(w: &str) -> Option<&str> {
     match w {
-        "i1" | "i8" | "i16" | "i32" | "i64" | "ptr" | "label" => Some(w),
+        "i1" | "i8" | "i16" | "i32" | "i64" | "i128" | "ptr" | "label" => Some(w),
         "}" => Some("{ i32, i32 }"),
         _ => None,
     }

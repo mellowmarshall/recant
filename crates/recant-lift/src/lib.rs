@@ -40,6 +40,7 @@ pub(crate) mod gate_names;
 pub(crate) mod gate_phi;
 pub(crate) mod gate_text;
 pub(crate) mod gate_touched;
+pub(crate) mod gate_wide128;
 pub(crate) mod gate_words;
 pub(crate) mod index_phi;
 pub mod index_zext;
@@ -88,6 +89,7 @@ pub mod walk;
 mod walk_inst;
 mod walk_read;
 mod walk_steps;
+pub(crate) mod wide128;
 pub mod wrap;
 
 pub use bound::Steps;

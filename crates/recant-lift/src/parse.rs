@@ -59,8 +59,10 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
 /// low-word `i64` reading (`crate::low64`, #488) is tried: it is taken only
 /// when it reads the function and its check holds. Else the two-word `i64`
 /// reading (`crate::two64`, #496) is tried, on the same terms. Else the
-/// first refusal stands, with the low-word check's reason after it when
-/// that reading read the function (the two-word reading adds nothing).
+/// four-word `i128` reading (`crate::wide128`, #964). Else the first
+/// refusal stands, with the low-word check's reason after it when that
+/// reading read the function (the two-word and four-word readings add
+/// nothing).
 pub fn function_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Function, Error> {
     let g = crate::gate_text::gate(ir).map_err(|e| crate::gate_text::error(name, e))?;
     function_with_gated(&g, name, slices)
@@ -89,7 +91,8 @@ pub fn function_with_gated(
         },
         Err(_) => e,
     };
-    crate::two64::read_gated(gated, name).map_err(|_| refusal)
+    crate::two64::read_gated(gated, name)
+        .or_else(|_| crate::wide128::read_gated(gated, name, refusal))
 }
 
 /// How a reading reads `i64`.
@@ -101,6 +104,8 @@ pub(crate) enum Mode {
     Low,
     /// As two words (`crate::two64`).
     Two,
+    /// `i128` as four words (`crate::wide128`).
+    Wide,
 }
 
 pub(crate) fn read_gated(
@@ -136,6 +141,7 @@ pub(crate) fn read_gated(
         allow_i64: mode == Mode::Low || !slices.is_empty(),
         low64: mode == Mode::Low,
         two64: mode == Mode::Two,
+        wide128: mode == Mode::Wide,
         target,
     };
     // the return shape first (the body's result writes need it); a
@@ -405,6 +411,8 @@ pub(crate) struct Reader {
     pub(crate) low64: bool,
     /// Whether `i64` values are read as two words (`crate::two64`).
     pub(crate) two64: bool,
+    /// Whether `i128` values are read as four words (`crate::wide128`).
+    pub(crate) wide128: bool,
     /// The module's target (`crate::target`, #511).
     pub(crate) target: crate::target::Target,
 }

@@ -6,7 +6,8 @@
 //! (`crate::inline`, #766: each callee gated whole there), the inlined
 //! text numbered from the body's first line; (4) the gate again on the
 //! inlined text, in the module with the function's lines replaced by it,
-//! with no call taken; (5) loops with a constant trip count folded
+//! with no call taken, each `i128` line then as its four words in the
+//! four-word reading (`crate::wide128`, #964); (5) loops with a constant trip count folded
 //! (`crate::trip_fold`, #540, #722), then the local arrays and copies
 //! rewritten (`crate::local`, #503) on the folded lines. The order is the
 //! passes' contract: the fold gives the local arrays' pass the constant
@@ -43,7 +44,10 @@ pub(crate) fn prepare(
     let gated = crate::inline::stages(ir, start, body, target, &r.noreturn).map_err(refuse)?;
     let head = gated[0].as_str();
     let lines = gated[1..].iter().cloned();
-    let numbered: Vec<(usize, String)> = (start + 2..).zip(lines).collect();
+    let mut numbered: Vec<(usize, String)> = (start + 2..).zip(lines).collect();
+    if r.wide128 {
+        numbered = crate::wide128::lanes(&numbered, target).map_err(refuse)?;
+    }
     let folding = crate::trip_fold::of(&numbered, head, target);
     let (folded, fold_refusal) = match folding {
         Ok(f) => (f, None),
@@ -54,7 +58,9 @@ pub(crate) fn prepare(
         Some(f) => std::iter::once(head.to_string())
             .chain(f.iter().map(|(_, l)| l.clone()))
             .collect(),
-        None => gated.clone(),
+        None => std::iter::once(head.to_string())
+            .chain(numbered.iter().map(|(_, l)| l.clone()))
+            .collect(),
     };
     Ok(Prepared {
         text,

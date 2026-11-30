@@ -52,7 +52,12 @@ pub fn read(ir: &str, symbol: &str) -> Result<Func, String> {
 /// values: the 32-bit function, its groups in [`Func::groups`], or why the
 /// form does not hold.
 pub fn read_gated(gated: &crate::llvm_ir::Gated<'_>, symbol: &str) -> Result<Func, String> {
-    expand(&crate::llvm_ir::read_at_gated(gated, symbol, &[], true)?)
+    expand(&crate::llvm_ir::read_at_gated(
+        gated,
+        symbol,
+        &[],
+        (true, false),
+    )?)
 }
 
 fn wide(i: &Ins) -> bool {

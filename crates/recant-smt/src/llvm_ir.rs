@@ -371,9 +371,10 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
 /// with `i64` (#488): taken only when the low-word form holds on it
 /// (`crate::llvm_low64`, checked at the end of the reading). Else it is
 /// read as two-word `i64` values (#496, `crate::llvm_two64`), on the same
-/// terms. Else the first refusal stands, with the low-word check's reason
-/// after it when that reading read the function (the two-word reading
-/// adds nothing).
+/// terms. Else it is read as four-word `i128` values (#964,
+/// `crate::llvm_wide128`). Else the first refusal stands, with the
+/// low-word check's reason after it when that reading read the function
+/// (the two-word and four-word readings add nothing).
 pub fn read_with(ir: &str, symbol_name: &str, slices: &[(&str, u32)]) -> Result<Func, String> {
     read_with_gated(&gate(ir)?, symbol_name, slices)
 }
@@ -390,26 +391,31 @@ pub fn read_with_gated(
     slices: &[(&str, u32)],
 ) -> Result<Func, String> {
     let checked = |f: Func| crate::llvm_slice::check_read(&f).map(|()| f);
-    match read_at_gated(gated, symbol_name, slices, !slices.is_empty()).and_then(checked) {
+    match read_at_gated(gated, symbol_name, slices, (!slices.is_empty(), false)).and_then(checked) {
         Err(e) if slices.is_empty() => {
-            let refusal = match read_at_gated(gated, symbol_name, slices, true).and_then(checked) {
+            let refusal = match read_at_gated(gated, symbol_name, slices, (true, false))
+                .and_then(checked)
+            {
                 Err(low) if low.starts_with(crate::llvm_low64::REFUSED) => format!("{e}; {low}"),
                 Err(_) => e,
                 read => return read,
             };
-            crate::llvm_two64::read_gated(gated, symbol_name).map_err(|_| refusal)
+            crate::llvm_two64::read_gated(gated, symbol_name)
+                .or_else(|_| crate::llvm_wide128::read_gated(gated, symbol_name))
+                .map_err(|_| refusal)
         }
         read => read,
     }
 }
 
-/// The reading of `@symbol` in `gated`, `i64` read when `allow_64`, before
+/// The reading of `@symbol` in `gated`, `i64` read when `allow_64` and
+/// `i128` as four words when `wide` (`crate::llvm_wide128`), before
 /// the checks of its 64-bit values (`crate::llvm_slice::check_read`).
 pub(crate) fn read_at_gated(
     gated: &Gated<'_>,
     symbol_name: &str,
     slices: &[(&str, u32)],
-    allow_64: bool,
+    (allow_64, wide): (bool, bool),
 ) -> Result<Func, String> {
     let (ir, target) = (gated.ir(), gated.target());
     let lines: Vec<&str> = ir.lines().collect();
@@ -425,7 +431,13 @@ pub(crate) fn read_at_gated(
     // the lines read (`crate::llvm_body`): panic setup dropped, the gate,
     // loops folded and the local arrays rewritten, before any reading
     let noreturn = crate::llvm_panic::noreturn(ir);
-    let b = crate::llvm_body::read(ir, (&lines[at..end], at), &noreturn, target, allow_64)?;
+    let b = crate::llvm_body::read(
+        ir,
+        (&lines[at..end], at),
+        &noreturn,
+        target,
+        (allow_64, wide),
+    )?;
     let fn_lines: Vec<&str> = b.lines.iter().map(String::as_str).collect();
     let sym_at = head.find('@').ok_or("no symbol")?;
     let ret_range = range(&head[..sym_at])?;

@@ -21,6 +21,7 @@ mod cost_recur;
 mod cost_recur_facts;
 mod cost_recur_more;
 mod cost_recur_tight;
+mod deny;
 mod diagnostics;
 mod energy;
 mod energy_budgets;

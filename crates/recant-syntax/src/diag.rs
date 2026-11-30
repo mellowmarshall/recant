@@ -108,6 +108,8 @@ pub enum Code {
     Unbounded,
     /// An entry point over its budget (#390).
     OverBudget,
+    /// A procedure under `#[deny(thermodynamic_loss)]` that is Tier B (#52).
+    ThermodynamicLoss,
     /// More than [`MAX_DIAGNOSTICS`] diagnostics: the rest are not reported.
     TooMany,
 }
@@ -493,6 +495,14 @@ pub const CODES: &[CodeInfo] = &[
         3,
         "over-budget",
         "an entry point's worst case is over its budget in config/energy.budgets: the statement or call that takes the count over, with the count, the budget and the worst case; the program does not build",
+        "",
+    ),
+    row(
+        Code::ThermodynamicLoss,
+        Kind::Energy,
+        4,
+        "thermodynamic-loss",
+        "a procedure under `#[deny(thermodynamic_loss)]` (or every procedure, with `recant analyze --deny-thermodynamic-loss`) is Tier B on a measured run: its highest multiplier M over every eta, E_cell and D of the parameter set is below 1, so it loses energy against CMOS on the whole calibrated range; the diagnostic names its M range, its breakeven eta*, the set, and its erasure and most costly source lines",
         "",
     ),
     row(

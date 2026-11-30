@@ -6,6 +6,12 @@
 //! costed. `laws_checked` are the laws (`recant_syntax::laws`) that one of
 //! the passes run enforces.
 //!
+//! A clean program that puts a procedure under `#[deny(thermodynamic_loss)]`
+//! also passes the thermodynamic-loss gate ([`crate::analyze_deny`]) on
+//! each of its `// run:` lines, under the default set or `--params`: each
+//! refusal is one more diagnostic (`R-NRG-004`), so a program whose
+//! governed procedures pass prints what it would without the attribute.
+//!
 //! **The JSON form** (`--json` with `--prove` or `--budgets`): `{"ok",
 //! "file", "laws_checked": [ID, ...], "diagnostics": [DIAGNOSTIC, ...],
 //! "proofs": null | {"solver", "error", "contract_count", "results":
@@ -17,7 +23,8 @@
 //! diagnostics. Without either flag, `--json` is the diagnostics array
 //! alone. The exit is 0 when `ok`, else 1.
 
-use crate::args::{CheckCmd, EnergyOpts};
+use crate::analyze_deny;
+use crate::args::{CheckCmd, EnergyOpts, HINT};
 use crate::check_prove::{Proofs, prove};
 use crate::cost::{self, counts, priced};
 use crate::energy_notes::{Note, words};
@@ -26,7 +33,10 @@ use crate::profile_energy;
 use crate::stages;
 use recant_energy::Range;
 use recant_mir::cost::{CLASSES, Events};
-use recant_syntax::laws::{BY_BUDGET, BY_CHECK, BY_COST, BY_PARK, BY_SPEC, checked_by, strings};
+use recant_syntax::attrs::DENY_LOSS;
+use recant_syntax::laws::{
+    BY_BUDGET, BY_CHECK, BY_COST, BY_DENY, BY_PARK, BY_SPEC, checked_by, strings,
+};
 use recant_syntax::render::{json_all, string};
 
 /// One budgeted entry point's verdict.
@@ -50,16 +60,29 @@ pub(crate) struct Budgets {
 /// `recant check`.
 pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     let src = stages::read(&c.file)?;
-    let ds = stages::diagnose(&src)?.err().unwrap_or_default();
+    let mut ds = stages::diagnose(&src)?.err().unwrap_or_default();
+    let clean = ds.is_empty();
+    // a program with no `#` has no attribute
+    let denied = match clean && src.contains('#') {
+        true => analyze_deny::denied(&src),
+        false => Vec::new(),
+    };
+    if clean && denied.is_empty() && c.params.is_some() && c.budgets.is_none() {
+        let why = format!("`--params` is for --budgets or a program with {DENY_LOSS} {HINT}");
+        return Err(stages::fail(Exit::Usage, why));
+    }
+    if !denied.is_empty() {
+        let set = c.params.as_deref();
+        ds.extend(analyze_deny::diagnostics(&c.file, &src, &denied, set)?);
+    }
     let gate = c.prove || c.budgets.is_some();
     if c.json && !gate {
         stages::say(&format!("{}\n", json_all(&ds, &src)))?;
     } else {
         stages::report(&c.file, &ds, &src);
     }
-    let clean = ds.is_empty();
     if !gate {
-        return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!clean)]);
+        return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())]);
     }
     let lines = recant_syntax::runs::runs(&src).unwrap_or_default();
     let proofs = (c.prove && clean).then(|| prove(&src, &lines));
@@ -67,10 +90,13 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         (Some(f), true) => Some(budgeted(&c.file, f, c.params.as_deref())?),
         _ => None,
     };
-    let ok = clean
+    let ok = ds.is_empty()
         && proofs.as_ref().is_none_or(Proofs::ok)
         && budgets.as_ref().is_none_or(|b| b.refusals.is_empty());
     let mut passes = vec![BY_CHECK, BY_PARK];
+    if !denied.is_empty() {
+        passes.push(BY_DENY);
+    }
     if proofs.is_some() {
         passes.push(BY_SPEC);
     }

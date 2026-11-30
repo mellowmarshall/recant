@@ -34,6 +34,10 @@ pub enum Rule {
     Dot,
     /// `procedure`
     Procedure,
+    /// `attribute`
+    Attribute,
+    /// `hash`
+    Hash,
     /// `parameter list`
     ParameterList,
     /// `parameter`
@@ -228,7 +232,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 108] = [
+    pub const ALL: [Rule; 110] = [
         Rule::Program,
         Rule::Declaration,
         Rule::ConstDeclaration,
@@ -242,6 +246,8 @@ impl Rule {
         Rule::RightBrace,
         Rule::Dot,
         Rule::Procedure,
+        Rule::Attribute,
+        Rule::Hash,
         Rule::ParameterList,
         Rule::Parameter,
         Rule::Comma,
@@ -355,6 +361,8 @@ impl Rule {
             Rule::RightBrace => "right brace",
             Rule::Dot => "dot",
             Rule::Procedure => "procedure",
+            Rule::Attribute => "attribute",
+            Rule::Hash => "hash",
             Rule::ParameterList => "parameter list",
             Rule::Parameter => "parameter",
             Rule::Comma => "comma",
@@ -469,6 +477,8 @@ impl Rule {
             Rule::RightBrace => &BODY_RIGHT_BRACE,
             Rule::Dot => &BODY_DOT,
             Rule::Procedure => &BODY_PROCEDURE,
+            Rule::Attribute => &BODY_ATTRIBUTE,
+            Rule::Hash => &BODY_HASH,
             Rule::ParameterList => &BODY_PARAMETER_LIST,
             Rule::Parameter => &BODY_PARAMETER,
             Rule::Comma => &BODY_COMMA,
@@ -573,6 +583,7 @@ impl Rule {
             Rule::LeftBrace => Some("{"),
             Rule::RightBrace => Some("}"),
             Rule::Dot => Some("."),
+            Rule::Hash => Some("#"),
             Rule::Comma => Some(","),
             Rule::Semicolon => Some(";"),
             Rule::SkipStatement => Some("skip"),
@@ -626,7 +637,9 @@ static BODY_VARIABLE_DECLARATION: Node = Node::Ref(Rule::Identifier);
 static BODY_LEFT_BRACE: Node = Node::Term("{");
 static BODY_RIGHT_BRACE: Node = Node::Term("}");
 static BODY_DOT: Node = Node::Term(".");
-static BODY_PROCEDURE: Node = Node::Seq(&[Node::Term("procedure"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ParameterList)), Node::Rep(&Node::Ref(Rule::ContractClause)), Node::Ref(Rule::Statements)]);
+static BODY_PROCEDURE: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::Attribute)), Node::Term("procedure"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ParameterList)), Node::Rep(&Node::Ref(Rule::ContractClause)), Node::Ref(Rule::Statements)]);
+static BODY_ATTRIBUTE: Node = Node::Seq(&[Node::Ref(Rule::Hash), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Identifier), Node::Ref(Rule::RightParenthesis), Node::Ref(Rule::RightBracket)]);
+static BODY_HASH: Node = Node::Term("#");
 static BODY_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Parameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Parameter)])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::Identifier)]);
 static BODY_COMMA: Node = Node::Term(",");
@@ -724,7 +737,7 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 62] = [
+pub static TERMINALS: [&str; 63] = [
     "procedure",
     "requires",
     "delocal",
@@ -768,6 +781,7 @@ pub static TERMINALS: [&str; 62] = [
     "if",
     "to",
     "!",
+    "#",
     "&",
     "(",
     ")",
@@ -791,6 +805,9 @@ pub static TERMINALS: [&str; 62] = [
 
 /// The terminal `!`.
 pub const NOT: &str = "!";
+
+/// The terminal `#`.
+pub const HASH: &str = "#";
 
 /// The terminal `&`.
 pub const AND: &str = "&";

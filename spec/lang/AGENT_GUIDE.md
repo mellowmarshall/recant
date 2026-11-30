@@ -240,6 +240,10 @@ Parameters are scalars, `struct T s` or `array a[N]`. A call is specialized per 
 
 `recant cost FILE --json` gives each procedure's worst-case event counts with no run. The classes are `data`, `erased_bits`, `fanouts`, `parks`, `memory` and `control`. A budget file has lines `PROGRAM PROCEDURE CLASS<=N [CLASS<=N ...]`, `#` comments allowed. PROGRAM is the program's path from its repository root (the nearest directory above it that holds `config/energy.budgets`), or its absolute path when there is none. An entry point over a limit is R-NRG-003; one with no worst case is R-NRG-002. The aJ figures carry the label of the parameter set and its [I] inputs: the default `stage2-10MHz` is `CALIBRATED` with the gate closed (#23, PR #995); `stage2-1MHz` stays `UNCALIBRATED` with the gate open.
 
+## Thermodynamic loss (L5)
+
+Write `#[deny(thermodynamic_loss)]` on the line before a `procedure` to require that it never loses energy against CMOS. `recant check` then runs each `// run:` line (or the all-zero store) and refuses a run where the procedure is Tier B at PISA-T: M below 1 at every eta of the parameter set. The refusal is R-NRG-004. It names M, eta*, the set, and the lines of the `burn`s and of the most costly steps. Tier A and `depends` pass. `recant analyze FILE --deny-thermodynamic-loss` puts every procedure under it, a lifted function's too. `deny` and `thermodynamic_loss` are not keywords; any other attribute is R-SYN-001.
+
 ## The acceptance harness
 
 ```text
@@ -273,3 +277,5 @@ The vector file holds `// run:` lines, each ending with a store. The `--json` ve
 | `for i ... do i += 1 rof` | R-WF-009 index-write | copy `i` into a `local` and change the copy |
 | `local x = 0 do ... delocal x = 0` with `x` declared | R-WF-007 shadow | give the local a new name |
 | `ensures x = 1` | R-WF-022 contract-effect | `ensures x == 1` |
+| `#[warn(thermodynamic_loss)]` | R-SYN-001 | `#[deny(thermodynamic_loss)]`, the one attribute |
+| `burn x` in a procedure under `#[deny(thermodynamic_loss)]` | R-NRG-004 thermodynamic-loss, when the run is Tier B | uncompute `x` (`local ... delocal`, `uncall`) |

@@ -4,7 +4,7 @@
 // Expressions). `ext` is the sign extension of a's low 16 bits,
 // `a << 16 >>$ 16`; `fill` is a's sign fill, `a >>$ 40` (a shift by 31 or
 // more).
-//
+// main is under #[deny(thermodynamic_loss)] (#52): Tier A on every run.
 // Store order: a, b, lt, le, gt, ge, sar, ext, fill.
 //
 // run: [0xFFFFFFFF, 1, 0, 0, 0, 0, 0, 0, 0] -> [0xFFFFFFFF, 1, 1, 1, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF]
@@ -15,7 +15,7 @@
 // run: [0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 1, 0, 1, 0, 0, 0]
 
 a b lt le gt ge sar ext fill
-
+#[deny(thermodynamic_loss)]
 procedure main
   lt ^= a <$ b;
   le ^= a <=$ b;

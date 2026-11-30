@@ -55,6 +55,9 @@ pub const BY_PARK: &str = "recant_mir::park";
 pub const BY_COST: &str = "recant_mir::cost";
 /// The entry-point budgets (`R-NRG-002`, `R-NRG-003`).
 pub const BY_BUDGET: &str = "recant_cli::energy_budget";
+/// The thermodynamic-loss gate of `#[deny(thermodynamic_loss)]`
+/// (`R-NRG-004`, #52).
+pub const BY_DENY: &str = "recant_cli::analyze_deny";
 /// The `spec` certificate of a procedure's contract (live Z3).
 pub const BY_SPEC: &str = "recant_smt::spec_cert";
 
@@ -123,9 +126,9 @@ pub const LAWS: &[Law] = &[
         id: "L5",
         name: "Cost soundness",
         status: Status::Partial,
-        summary: "each procedure's worst-case event counts are inferred from the R-MIR with no run, and an entry point over its budget is refused; the attojoule figures are labelled by the parameter set: the default `stage2-10MHz` is CALIBRATED gate-closed (#23, PR #995) with its [I] inputs listed, `stage2-1MHz` stays UNCALIBRATED gate-open",
-        enforced_by: &[BY_COST, BY_BUDGET],
-        codes: &[Code::Unbounded, Code::OverBudget],
+        summary: "each procedure's worst-case event counts are inferred from the R-MIR with no run, and an entry point over its budget is refused; a procedure under `#[deny(thermodynamic_loss)]` that is Tier B on a measured run is refused; the attojoule figures are labelled by the parameter set: the default `stage2-10MHz` is CALIBRATED gate-closed (#23, PR #995) with its [I] inputs listed, `stage2-1MHz` stays UNCALIBRATED gate-open",
+        enforced_by: &[BY_COST, BY_BUDGET, BY_DENY],
+        codes: &[Code::Unbounded, Code::OverBudget, Code::ThermodynamicLoss],
     },
     Law {
         id: "L6",

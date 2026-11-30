@@ -25,10 +25,12 @@
 //! `// run:` lines) and [`corebend`] runs lowered programs on core.bend's
 //! `exec` in Bend 2, for the real-tool tests. [`contracts`] reads a
 //! procedure's `requires`/`ensures` clauses and erases them from the
-//! program, keeping them for the prover.
+//! program, keeping them for the prover; [`attrs`] does the same for a
+//! procedure's `#[deny(thermodynamic_loss)]`.
 
 mod arrays;
 pub mod ast;
+pub mod attrs;
 mod callgraph;
 pub mod check;
 pub mod contracts;

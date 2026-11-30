@@ -9,6 +9,7 @@ macro_rules! warn {
 }
 
 pub mod analyze;
+pub mod analyze_deny;
 pub mod analyze_json;
 pub mod analyze_sites;
 pub mod apps_auv;
@@ -145,9 +146,10 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             opts,
             json,
             energy,
+            deny,
         } => {
             let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
-            analyze::command(&file, lift.as_deref(), opt, &opts, json, &energy)
+            analyze::command(&file, lift.as_deref(), opt, &opts, json, &energy, deny)
         }
         Cmd::Onnx(c) => onnx::command(&c),
         Cmd::Harness(c) => harness::command(&c),

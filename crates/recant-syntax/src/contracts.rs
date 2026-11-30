@@ -123,13 +123,15 @@ pub struct Contract {
     pub(crate) template: Result<Option<Template>, String>,
 }
 
-/// What one reading finds: the declared store words (before the slots)
-/// and the contracts.
+/// What one reading finds: the declared store words (before the slots),
+/// the contracts and the procedures under `#[deny(thermodynamic_loss)]`
+/// ([`crate::attrs`]).
 #[derive(Debug, Default)]
 pub(crate) struct Found {
     pub(crate) declared: usize,
     pub(crate) arrays: Vec<Region>,
     pub(crate) list: Vec<Contract>,
+    pub(crate) denied: Vec<Name>,
 }
 
 /// A checked program and its contracts.
@@ -139,6 +141,9 @@ pub struct Contracted {
     pub program: Program,
     /// The contracts, in procedure order.
     pub contracts: Vec<Contract>,
+    /// The procedures under `#[deny(thermodynamic_loss)]`, in source
+    /// order ([`crate::attrs`]).
+    pub denied: Vec<Name>,
     declared: usize,
     arrays: Vec<Region>,
 }
@@ -165,6 +170,7 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
     Ok(Contracted {
         program,
         contracts: found.list,
+        denied: found.denied,
         declared: found.declared,
         arrays: found.arrays,
     })

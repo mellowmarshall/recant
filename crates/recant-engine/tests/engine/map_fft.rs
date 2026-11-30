@@ -144,7 +144,7 @@ fn run_lines(src: &str) -> Vec<(Vec<u32>, Vec<u32>)> {
 /// After every record every register is back at its configured value
 /// (the constants, 0 elsewhere) and every latch is empty; a backward run
 /// of the whole configuration gives back the initial state.
-fn check_each_record(name: &str, m: &Mapped) {
+pub(crate) fn check_each_record(name: &str, m: &Mapped) {
     let mut e = m.plan.engine().unwrap_or_else(|f| panic!("{name}: {f:?}"));
     let initial = e.state().clone();
     let cfg = &m.plan.config;

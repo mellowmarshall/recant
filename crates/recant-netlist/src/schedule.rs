@@ -231,8 +231,11 @@ pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernels::{ADDER, KERNELS};
+    use crate::gates::Gate;
+    use crate::kernels::{ADDER, AND4, KERNELS};
     use crate::netlist::of_kernel;
+    use crate::report::{plan, waves};
+    use recant_spice::lal2_chain_text;
 
     /// Every kernel's chain follows the timing rule and the values (the
     /// reverse gates read Bennett copies one level after the stage); the
@@ -276,5 +279,40 @@ mod tests {
             rev[0] = fwd[0].clone();
         }
         assert!(bad.check().unwrap_err().contains("reverse input"));
+    }
+
+    /// The AND kernel (#1013) on the real lowering: checked against the
+    /// interpreter, forward and reverse, on all 256 `(a, b)`; one AND a
+    /// bit and no other gate in either half (the reverse half's AND is the
+    /// forward one, its XOR folded); a chain of 4 AND stages at level 1
+    /// and its drivers, whose text without the test bench's loads is the
+    /// slice's fixture `kernels/and4.chain`.
+    #[test]
+    fn the_and_kernel_is_and_stages_only() {
+        let (m, net) = of_kernel(&AND4).unwrap();
+        net.verify(&m, &(AND4.every)()).unwrap();
+        let gates: Vec<(Op, Half)> = (net.graph.nodes.iter())
+            .filter_map(|n| match &n.gate {
+                Gate::Op { op, .. } => Some((*op, n.half)),
+                Gate::Input { .. } => None,
+            })
+            .collect();
+        assert_eq!(gates, [(Op::And, Half::Forward); 4]);
+        assert!(net.end[2].iter().all(|b| *b == Bit::Const(false)));
+        let p = plan(&AND4).unwrap();
+        let mut c = chain(&p.net, &p.sched, &waves(&(AND4.vectors)(), 0, 4, &p.sched));
+        c.check().unwrap();
+        let ops: Vec<(Op, isize)> = (c.signals.iter())
+            .filter_map(|x| match &x.kind {
+                Kind::Stage { op, .. } => Some((*op, x.level)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ops, [(Op::And, 1); 4]);
+        assert_eq!((c.signals.len(), c.loads.len(), c.cycles), (20, 4, 6));
+        c.loads.clear();
+        let text = lal2_chain_text::write(&c).unwrap();
+        assert_eq!(text, include_str!("../kernels/and4.chain"));
+        assert_eq!(lal2_chain_text::parse(&text), Ok(c));
     }
 }

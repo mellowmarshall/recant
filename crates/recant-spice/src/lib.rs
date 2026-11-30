@@ -170,6 +170,7 @@ pub mod lal2_chain_logic;
 pub mod lal2_chain_rot;
 pub mod lal2_chain_run;
 pub mod lal2_chain_stage;
+pub mod lal2_chain_text;
 pub mod lal2_clampgen;
 pub mod lal2_clampgen_report;
 pub mod lal2_compare;

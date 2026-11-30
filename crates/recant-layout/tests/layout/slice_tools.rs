@@ -1,11 +1,13 @@
-//! The 8-level slices of issues #1003 (1 bit row, 192 FETs) and #1009
-//! (4 bit rows, 768 FETs) on the real tools: KLayout 0.30.13 DRC (the
-//! ORFS ASAP7 deck: no violation at all, the tap columns meeting
-//! `ACTIVE.LUP.1`) and flat LVS on the 16-net power-clock grid, the
-//! grid's Elmore check, both mutants (two phase taps swapped: LVS fails;
-//! the grid's R dropped: the Elmore check fails on every grid net), and
-//! the three 10 MHz ngspice runs (bare, #17-wired, post-layout) at the
-//! `stage2-10MHz` pick.
+//! The slices on the real tools: the 8-level buffer slices of issues
+//! #1003 (1 bit row, 192 FETs) and #1009 (4 bit rows, 768 FETs), and the
+//! AND kernel of `recant-netlist` of #1013 (`d ^= a & b`, 4 AND stage
+//! cells, 184 FETs, from its chain's text form `kernels/and4.chain`; its
+//! bit 0 alone, one cell, first): KLayout 0.30.13 DRC (the ORFS ASAP7
+//! deck: no violation at all, the tap columns meeting `ACTIVE.LUP.1`) and
+//! flat LVS on the power-clock grid, the grid's Elmore check, both mutants
+//! (two phase taps swapped: LVS fails; the grid's R dropped: the Elmore
+//! check fails on every grid net), and the three 10 MHz ngspice runs
+//! (bare, #17-wired, post-layout) at the `stage2-10MHz` pick.
 
 use std::path::PathBuf;
 
@@ -16,6 +18,8 @@ use recant_layout::slice::{self, LEVELS, Slice};
 use recant_layout::slice_deck::grid_nets;
 use recant_layout::{gds, slice_report};
 use recant_spice::asap7::{self, Flavor};
+use recant_spice::lal2_chain::{Chain, Kind};
+use recant_spice::lal2_chain_text;
 
 /// The data through the chain, wave −1 first: both values, repeats and
 /// changes.
@@ -27,20 +31,56 @@ fn dir(name: &str) -> PathBuf {
     d
 }
 
-/// The whole flow of the `bits`-row slice, both mutants on its top row.
+/// The AND kernel's chain (#1013) with its first `bits` stages and the
+/// drivers they read.
+fn and_kernel(bits: usize) -> Chain {
+    let text = include_str!("../../../recant-netlist/kernels/and4.chain");
+    let mut c = lal2_chain_text::parse(text).expect("chain");
+    let stages: Vec<_> = (c.signals.iter())
+        .filter(|s| matches!(s.kind, Kind::Stage { .. }))
+        .take(bits)
+        .cloned()
+        .collect();
+    let read = |n: &str| {
+        stages.iter().any(|s| match &s.kind {
+            Kind::Stage { fwd, rev, .. } => fwd.iter().chain(rev).any(|x| x == n),
+            _ => false,
+        })
+    };
+    c.signals
+        .retain(|s| stages.contains(s) || (s.kind == Kind::Driven && read(&s.name)));
+    assert_eq!(c.check(), Ok(()));
+    c
+}
+
+/// The whole flow of the `bits`-row buffer slice, both mutants on its top
+/// row.
 fn slice_flow(bits: usize) {
+    let chain = slice::chain(bits, &BITS);
+    flow(
+        &format!("flow{bits}"),
+        &chain,
+        192 * bits,
+        16,
+        (bits - 1) * LEVELS,
+    );
+}
+
+/// The whole flow of `chain` placed: `fets` FETs on `grid` grid nets,
+/// mutant 1 on cell `swap`.
+fn flow(name: &str, chain: &Chain, fets: usize, grid: usize, swap: usize) {
     let t = asap7::tools_dir();
     let tools = Tools::locate(&t).expect("tools");
     let r = Rules::asap7();
-    let chain = slice::chain(bits, &BITS);
-    let s = Slice::new(&r, &chain, Flavor::Sram).expect("slice");
-    let d = dir(&format!("flow{bits}"));
-    let rep = slice_report::run(&tools, &t, &chain, &s, &d).expect("flow");
+    let s = Slice::new(&r, chain, Flavor::Sram).expect("slice");
+    let (w, rows) = (s.cell.layout.width / r.cpp, s.cell.rows);
+    eprintln!("{name}: {} cells of {w} CPP x {rows} rows", s.stages.len());
+    let d = dir(name);
+    let rep = slice_report::run(&tools, &t, chain, &s, &d).expect("flow");
     eprintln!("{}", rep.text());
     // DRC: the ORFS deck finds nothing, latch-up included
     assert!(rep.drc.is_empty(), "DRC {:?}", rep.drc);
     // LVS: every FET, and every grid net and stage wire by name
-    let fets = 192 * bits;
     assert!(
         rep.lvs && rep.fets == fets,
         "LVS {} with {} FETs, not {fets}",
@@ -48,18 +88,15 @@ fn slice_flow(bits: usize) {
         rep.fets
     );
     assert_eq!(rep.missing, Vec::<String>::new());
-    assert_eq!(rep.grid.len(), 16);
+    assert_eq!(rep.grid.len(), grid);
     assert!(rep.grid.iter().all(|g| g.3 > 0.0 && g.4 > g.3));
     assert_eq!(rep.verdict(), Ok(()));
 
     // mutant 1: the top row's first cell's φ0 and φ1 taps swapped: LVS
     // fails
     let mut m = s.clone();
-    m.grid = s
-        .grid
-        .swapped((bits - 1) * LEVELS, "ph0", "ph1")
-        .expect("swap");
-    let md = dir(&format!("swap{bits}"));
+    m.grid = s.grid.swapped(swap, "ph0", "ph1").expect("swap");
+    let md = dir(&format!("swap-{name}"));
     let (g, sp) = (md.join("swap.gds"), md.join("swap.sp"));
     std::fs::write(&g, gds::write(&m.layout(&r), r.dbu)).expect("gds");
     std::fs::write(&sp, m.schematic.spice(&r)).expect("sp");
@@ -105,4 +142,16 @@ fn slice_is_clean_and_matches_at_10_mhz() {
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn four_bit_slice_is_clean_and_matches_at_10_mhz() {
     slice_flow(4);
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn and_stage_cell_is_clean_and_matches_at_10_mhz() {
+    flow("and1", &and_kernel(1), 46, 6, 0);
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn and_kernel_slice_is_clean_and_matches_at_10_mhz() {
+    flow("and4", &and_kernel(4), 4 * 46, 6, 3);
 }

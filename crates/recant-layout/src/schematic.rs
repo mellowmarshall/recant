@@ -46,6 +46,29 @@ pub struct Schematic {
     pub flavor: Flavor,
 }
 
+/// The devices of `n` (ground: [`VSS`]).
+pub fn fets(n: &Netlist) -> Vec<Fet> {
+    let net = |x: &String| if x == "0" { VSS.to_string() } else { x.clone() };
+    n.devices()
+        .iter()
+        .map(|[d, g, s, b]| Fet {
+            nmos: b == "0",
+            d: net(d),
+            g: net(g),
+            s: net(s),
+        })
+        .collect()
+}
+
+/// The clock phases the devices of `n` use, in phase order.
+pub fn phases(n: &Netlist) -> Vec<String> {
+    let used: Vec<&str> = n.devices().iter().flatten().map(String::as_str).collect();
+    (0..clocks::TICKS)
+        .map(clocks::hat)
+        .filter(|ph| used.contains(&ph.as_str()))
+        .collect()
+}
+
 /// The bench node name of a net (ground is `0`).
 pub fn bench_node(net: &str) -> &str {
     if net == VSS { "0" } else { net }
@@ -74,17 +97,7 @@ impl Schematic {
     pub fn lal2(r: &Rules, cell: Cell, flavor: Flavor) -> Schematic {
         let mut n = Netlist::new(&pair(r, flavor), false).of_family(Family::Lal2);
         cell.build(&mut n);
-        let net = |x: &String| if x == "0" { VSS.to_string() } else { x.clone() };
-        let fets = n
-            .devices()
-            .iter()
-            .map(|[d, g, s, b]| Fet {
-                nmos: b == "0",
-                d: net(d),
-                g: net(g),
-                s: net(s),
-            })
-            .collect();
+        let fets = fets(&n);
         let fam = Family::Lal2;
         let mut ports = Vec::new();
         for inp in cell.inputs() {
@@ -97,13 +110,7 @@ impl Schematic {
                 ports.extend(fam.wires(o, l).into_iter().map(|w| w.0));
             }
         }
-        let used: Vec<&str> = n.devices().iter().flatten().map(String::as_str).collect();
-        for i in 0..clocks::TICKS {
-            let ph = clocks::hat(i);
-            if used.contains(&ph.as_str()) {
-                ports.push(ph);
-            }
-        }
+        ports.extend(phases(&n));
         for &a in cell.stages() {
             ports.push(lal2::clamp(a));
         }

@@ -20,6 +20,7 @@
 //! Dependency direction: `recant-layout` reads `recant-spice` (the cell
 //! netlists, flavors, benches); `recant-spice` knows nothing of layout.
 
+pub mod and_stage;
 pub mod calibrate;
 pub mod connect;
 pub mod draw;
@@ -45,6 +46,7 @@ pub mod shapes;
 pub mod slice;
 pub mod slice_deck;
 pub mod slice_report;
+pub mod slice_stage;
 pub mod tapcell;
 pub mod template;
 
@@ -187,7 +189,8 @@ pub fn generate(r: &Rules, cell: Cell, flavor: Flavor) -> Result<Generated, Stri
 
 /// Generate `cell` `rows` rows tall (a tall cell).
 pub fn generate_in(r: &Rules, cell: Cell, flavor: Flavor, rows: i64) -> Result<Generated, String> {
-    generate_on(Template::new(r, rows), cell, flavor, &route::SEARCHES)
+    let s = Schematic::lal2(r, cell, flavor);
+    generate_on(Template::new(r, rows), s, &route::SEARCHES)
 }
 
 /// The heights a placed cell tries, in rows (even: VSS at both edges).
@@ -196,9 +199,10 @@ pub const PLACED_ROWS: [i64; 2] = [2, 4];
 /// Generate `cell` as a placed cell (VSS–VDD–VSS…, abutting ASAP7 rows)
 /// in the fewest of [`PLACED_ROWS`] that route.
 pub fn generate_placed(r: &Rules, cell: Cell, flavor: Flavor) -> Result<Generated, String> {
+    let s = Schematic::lal2(r, cell, flavor);
     let mut errors = Vec::new();
     for rows in PLACED_ROWS {
-        match generate_on(Template::placed(r, rows), cell, flavor, &route::SEARCHES) {
+        match place_schematic_in(r, &s, rows) {
             Ok(g) => return Ok(g),
             Err(e) => errors.push(format!("{rows} rows: {e}")),
         }
@@ -206,16 +210,19 @@ pub fn generate_placed(r: &Rules, cell: Cell, flavor: Flavor) -> Result<Generate
     Err(errors.join("; "))
 }
 
-/// Generate `cell` on `t`, routed with the depth-first `searches` first
-/// ([`route::route_with`]).
+/// Generate the cell of schematic `s` as a placed cell `rows` rows tall.
+pub fn place_schematic_in(r: &Rules, s: &Schematic, rows: i64) -> Result<Generated, String> {
+    generate_on(Template::placed(r, rows), s.clone(), &route::SEARCHES)
+}
+
+/// Generate the cell of `schematic` on `t`, routed with the depth-first
+/// `searches` first ([`route::route_with`]).
 fn generate_on(
     t: Template,
-    cell: Cell,
-    flavor: Flavor,
+    schematic: Schematic,
     searches: &[search::Mode],
 ) -> Result<Generated, String> {
     let r = &t.r;
-    let schematic = Schematic::lal2(r, cell, flavor);
     let plan = place::place(&schematic, r.break_cols());
     let w = draw::width(&t, &plan);
     let routing = route::route_with(&t, &schematic, &plan, w, searches)?;
@@ -353,7 +360,8 @@ mod tests {
         let r = Rules::asap7();
         for cell in [Cell::Buffer, Cell::Inverter] {
             let t = Template::placed(&r, 2);
-            let g = generate_on(t, cell, Flavor::Sram, &[]).expect("negotiated");
+            let s = Schematic::lal2(&r, cell, Flavor::Sram);
+            let g = generate_on(t, s, &[]).expect("negotiated");
             assert_eq!((g.rows, g.layout.width / r.cpp), (2, 8), "{}", cell.name());
             assert!(!g.routing.bridges.is_empty(), "{}", cell.name());
             assert_eq!(g.clashes(&r), [], "{}", cell.name());

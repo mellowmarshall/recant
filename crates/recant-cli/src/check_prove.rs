@@ -1,0 +1,267 @@
+//! `recant check --prove` (#973, slice 2 of #34): the contract of every
+//! procedure of a clean program (`recant_syntax::contracts`), proved by
+//! the `spec` certificate (`recant_smt::spec_cert`) with the pinned Z3
+//! (`Z3::from_env`). Answers are those of the standard certificate cache
+//! (`Cache::standard`), each a live Z3 run's the first time its query was
+//! asked.
+//!
+//! **The run of each claim.** A loop-free subject is run with the fuel it
+//! needs (`fuel: None`). When the certificate is refused that way (the
+//! subject has a loop or a recursive call), it is made again for the run
+//! of the program's first `// run:` line that ends with a store, fuel F and
+//! budget B, and the claim is for that run: `main`'s contract with F and B;
+//! another procedure's, run as `main`, with what a call from `main` gives
+//! its body (core.bend: one unit of fuel less, and a budget equal to that
+//! fuel), F - 1 and F - 1. A subject that uses the data memory
+//! (its R-MIR exchanges or XORs with it) has a free memory of as many words
+//! as its arrays reach, or as the first run line's memory when it has no
+//! array; one that does not has none.
+//!
+//! **No silent pass.** Without the pinned Z3 there is no verdict and the
+//! check fails; a claim refuted, vacuous, undecided or not made fails it.
+//! A program with no contract has `contract_count: 0` and no results.
+
+use recant_mir::lower::lower;
+use recant_smt::cert::{Outcome, prove_in};
+use recant_smt::cert_cache::Cache;
+use recant_smt::model::Val;
+use recant_smt::solver::{self, Z3};
+use recant_smt::spec_cert::spec;
+use recant_syntax::check::MAIN;
+use recant_syntax::contracts::{self, Contracted, Subject};
+use recant_syntax::render::string;
+use recant_syntax::runs::{self, Outcome as Want, Run};
+
+/// The verdict of one contract.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Proof {
+    /// The procedure.
+    pub procedure: String,
+    /// `proved`, `refuted`, `vacuous`, `undecided` or `error`.
+    pub outcome: &'static str,
+    /// Why it is not proved: the counterexample, the solver's answer or
+    /// the error; `None` when proved.
+    pub detail: Option<String>,
+    /// The run's fuel and budget; `None`: the fuel a loop-free run needs.
+    pub fuel: Option<(u32, u32)>,
+    /// The data memory's words; `None`: no data memory.
+    pub memory: Option<u32>,
+    /// The contract's clauses.
+    pub clauses: usize,
+    /// The solver's wall-clock time (0 for a kept answer).
+    pub secs: f64,
+}
+
+/// The verdicts of a program's contracts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Proofs {
+    /// The solver, `z3 VERSION`; `None` when it is not there.
+    pub solver: Option<String>,
+    /// Why there is no solver or no contract table.
+    pub error: Option<String>,
+    /// The program's contracts.
+    pub contract_count: usize,
+    /// One per contract, in procedure order.
+    pub results: Vec<Proof>,
+}
+
+impl Proofs {
+    /// Is every contract proved?
+    pub fn ok(&self) -> bool {
+        self.error.is_none() && self.results.iter().all(|p| p.outcome == "proved")
+    }
+
+    /// As one JSON object.
+    pub fn json(&self) -> String {
+        let opt = |s: &Option<String>| s.as_deref().map_or("null".to_string(), string);
+        let results: Vec<String> = self.results.iter().map(Proof::json).collect();
+        format!(
+            "{{\"solver\":{},\"error\":{},\"contract_count\":{},\"results\":[{}]}}",
+            opt(&self.solver),
+            opt(&self.error),
+            self.contract_count,
+            results.join(",")
+        )
+    }
+}
+
+impl Proof {
+    fn json(&self) -> String {
+        let fuel = self
+            .fuel
+            .map_or("null".to_string(), |(f, b)| format!("[{f},{b}]"));
+        let memory = self.memory.map_or("null".to_string(), |n| n.to_string());
+        let detail = self.detail.as_deref().map_or("null".to_string(), string);
+        format!(
+            "{{\"procedure\":{},\"outcome\":{},\"detail\":{detail},\"fuel\":{fuel},\"memory\":{memory},\"clauses\":{}}}",
+            string(&self.procedure),
+            string(self.outcome),
+            self.clauses
+        )
+    }
+
+    /// One line for people.
+    pub fn human(&self) -> String {
+        let run = match self.fuel {
+            Some((f, b)) => format!("fuel {f}, budget {b}"),
+            None => "the fuel it needs".to_string(),
+        };
+        let mem = self.memory.map_or("no data memory".to_string(), |n| {
+            format!("{n} memory words")
+        });
+        let why = self
+            .detail
+            .as_deref()
+            .map_or(String::new(), |d| format!(": {d}"));
+        format!(
+            "{}  {} ({} clauses; {run}; {mem}; {:.3} s){why}",
+            self.procedure, self.outcome, self.clauses, self.secs
+        )
+    }
+}
+
+/// The verdicts of the contracts of the clean program `src`.
+pub fn prove(src: &str) -> Proofs {
+    let mut out = Proofs {
+        solver: None,
+        error: None,
+        contract_count: 0,
+        results: Vec::new(),
+    };
+    let c = match contracts::parse(src) {
+        Ok(c) => c,
+        Err(ds) => {
+            out.error = Some(format!("the contracts do not read: {ds:?}"));
+            return out;
+        }
+    };
+    out.contract_count = c.contracts.len();
+    let z3 = match Z3::from_env() {
+        Ok(z3) => z3,
+        Err(why) => {
+            out.error = Some(format!("no Z3, so no contract is proved: {why}"));
+            return out;
+        }
+    };
+    out.solver = Some(format!("z3 {}", solver::version()));
+    let lines = runs::runs(src).unwrap_or_default();
+    let cache = Cache::standard();
+    for k in &c.contracts {
+        out.results.push(one(&z3, &cache, &c, k, &lines));
+    }
+    out
+}
+
+/// The fuel and budget of the procedure `proc` on the first run line that
+/// ends with a store (module documentation).
+fn run_fuel(lines: &[Run], proc: &str) -> Option<(u32, u32)> {
+    let r = lines.iter().find(|r| matches!(r.want, Want::Ok(_)))?;
+    Some(match proc == MAIN {
+        true => (r.fuel, r.budget),
+        false => (r.fuel.saturating_sub(1), r.fuel.saturating_sub(1)),
+    })
+}
+
+/// The data memory of `sub` (module documentation).
+fn memory(sub: &Subject, lines: &[Run], words: usize) -> Result<Option<u32>, String> {
+    let m = lower(&sub.program).map_err(|d| format!("the subject does not lower: {d:?}"))?;
+    if !crate::stages::uses_memory(&m) {
+        return Ok(None);
+    }
+    let reach = sub
+        .arrays
+        .iter()
+        .map(|r| r.base.saturating_add(r.len))
+        .max();
+    let stated = (lines.first())
+        .and_then(|r| r.start.len().checked_sub(words))
+        .filter(|n| *n > 0)
+        .and_then(|n| u32::try_from(n).ok());
+    match reach.or(stated) {
+        Some(n) => Ok(Some(n)),
+        None => Err(
+            "the procedure uses the data memory: state its size with a `// run:` line".to_string(),
+        ),
+    }
+}
+
+/// The verdict of the contract `k` of `c`.
+fn one(z3: &Z3, cache: &Cache, c: &Contracted, k: &contracts::Contract, lines: &[Run]) -> Proof {
+    let mut p = Proof {
+        procedure: k.proc.text.clone(),
+        outcome: "error",
+        detail: None,
+        fuel: None,
+        memory: None,
+        clauses: k.clauses.len(),
+        secs: 0.0,
+    };
+    let sub = match c.subject(k) {
+        Ok(s) => s,
+        Err(e) => {
+            p.detail = Some(e);
+            return p;
+        }
+    };
+    p.memory = match memory(&sub, lines, c.program.vars.len()) {
+        Ok(m) => m,
+        Err(e) => {
+            p.detail = Some(e);
+            return p;
+        }
+    };
+    let name = &k.proc.text;
+    let cert = match (spec(&sub, name, None, p.memory), run_fuel(lines, name)) {
+        (Ok(cert), _) => cert,
+        (Err(_), Some(fb)) => {
+            p.fuel = Some(fb);
+            match spec(&sub, name, Some(fb), p.memory) {
+                Ok(cert) => cert,
+                Err(e) => {
+                    p.detail = Some(e.to_string());
+                    return p;
+                }
+            }
+        }
+        (Err(e), None) => {
+            p.detail = Some(format!("{e} (with a `// run:` line)"));
+            return p;
+        }
+    };
+    let v = match prove_in(z3, cache, &cert, solver::LONG_RLIMIT) {
+        Ok(v) => v,
+        Err(e) => {
+            p.detail = Some(e);
+            return p;
+        }
+    };
+    p.secs = v.secs;
+    (p.outcome, p.detail) = match v.outcome {
+        Outcome::Proved => ("proved", None),
+        Outcome::Refuted(cex) => ("refuted", Some(counterexample(&sub, &cex))),
+        Outcome::Vacuous => (
+            "vacuous",
+            Some("no entry state meets the requires clauses".to_string()),
+        ),
+        Outcome::Unknown(why) => ("undecided", Some(why)),
+    };
+    p
+}
+
+/// A counterexample's entry words, by the store's names.
+fn counterexample(sub: &Subject, cex: &[(String, Val)]) -> String {
+    let names = &sub.program.vars;
+    let words: Vec<String> = (cex.iter())
+        .map(|(id, v)| {
+            let name = (id.strip_prefix('x'))
+                .and_then(|i| i.parse::<usize>().ok())
+                .and_then(|i| names.get(i))
+                .map_or(id.as_str(), |n| n.text.as_str());
+            match v {
+                Val::Bv(w) => format!("{name}={w:#x}"),
+                Val::Bool(b) => format!("{name}={b}"),
+            }
+        })
+        .collect();
+    format!("counterexample: {}", words.join(", "))
+}

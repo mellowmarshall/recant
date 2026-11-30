@@ -174,7 +174,9 @@ fn quote_and_backslash() {
         json_all(&ds, &src),
         "[\n{\"code\":\"R-LEX-001\",\"name\":\"bad-character\",\"severity\":\"error\",\
          \"message\":\"no token starts with '\\\"'\",\"span\":{\"start\":507,\"end\":509},\
-         \"line\":15,\"column\":12,\"expected\":[]}\n]"
+         \"line\":15,\"column\":12,\"expected\":[],\
+         \"hint\":\"remove the character, or write it inside a `//` comment; names are letters, digits and `_`\",\
+         \"laws\":[]}\n]"
     );
 }
 

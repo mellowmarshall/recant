@@ -1,0 +1,104 @@
+//! The fix hint of every code of [`crate::diag::CODES`]: one line that says
+//! what to change so the diagnostic goes away. The match is exhaustive, so a
+//! new code does not compile without its hint; the JSON rendering
+//! ([`crate::render::json`]) and spec/lang/DIAGNOSTICS.md carry it.
+
+use crate::diag::Code;
+
+impl Code {
+    /// What to change so the diagnostic goes away, in one line.
+    pub const fn hint(self) -> &'static str {
+        match self {
+            Code::BadCharacter => {
+                "remove the character, or write it inside a `//` comment; names are letters, digits and `_`"
+            }
+            Code::BadLiteral => {
+                "write the number below 2^32 (decimal or 0x hex), and put a space or an operator after it"
+            }
+            Code::Syntax => {
+                "write one of the expected tokens here; an `if` ends with `fi COND`, a `from` loop with `until COND`"
+            }
+            Code::TooDeep => {
+                "split the expression or the nesting into a `local` word or a helper procedure"
+            }
+            Code::Duplicate => "rename one of the two declarations, or remove one",
+            Code::NoMain => "add `procedure main`: the entry point every program runs",
+            Code::Undeclared => {
+                "declare the variable on the program's first line, or fix the spelling of its name"
+            }
+            Code::SelfUpdate => {
+                "use a `local` copy of the variable in the expression, or swap its value into another word first"
+            }
+            Code::SelfSwap => "remove the swap: `x <=> x` changes nothing and is refused",
+            Code::UnknownProcedure => {
+                "define the procedure, or fix the spelling of its name in the `call` or `uncall`"
+            }
+            Code::Shadow => "give the `local`, `for` or parameter name a new name in its scope",
+            Code::UnmatchedDelocal => {
+                "name the same word in `delocal` as in its `local`, with the expression that uncomputes it"
+            }
+            Code::IndexWrite => {
+                "copy the index into a `local` word and change the copy; the loop alone writes its index"
+            }
+            Code::ForBounds => "swap the bounds: `for i = lo to hi` needs `lo <= hi`",
+            Code::WrongArity => {
+                "pass one argument per parameter of the procedure; `main` takes no parameters"
+            }
+            Code::AliasedArgument => {
+                "pass distinct words; to use a global the callee reads, pass it as a parameter instead"
+            }
+            Code::ParamRecursion => {
+                "remove the recursive call: only a procedure with no parameters may call itself"
+            }
+            Code::ArraySize => {
+                "give the array a length of 1 or more, keep the total below 2^32 words, or pass an array of the parameter's length"
+            }
+            Code::RawMemoryMix => "read and write the data memory through the declared arrays only",
+            Code::ArrayKind => {
+                "index an array as `a[e]` and pass it whole where an array parameter is expected"
+            }
+            Code::InvalidConst => {
+                "use a `const` word where a constant is required, and a variable where a word is written"
+            }
+            Code::UnknownStruct => "define `struct T { ... }` before its use, or fix the type name",
+            Code::UnknownField => {
+                "use a field the struct type defines, or add the field to the type"
+            }
+            Code::StructKind => {
+                "access a struct's words as `s.f`, and pass a struct of the parameter's type"
+            }
+            Code::ContractScope => {
+                "name only the procedure's parameters, or declared words in a procedure with no parameters"
+            }
+            Code::ContractEffect => {
+                "write a pure condition: `x == e` in place of `x = e`, and no update or swap"
+            }
+            Code::MisplacedOld => "use `old(x)` only in an `ensures` clause, and not of a `const`",
+            Code::MemoryRead => {
+                "move the memory word into a zero `local` with `x ^= m[e]` or `x <=> a[e]`, then read the local"
+            }
+            Code::ParkedAccess => "`wake` (or `wakez`) the variable before the statement uses it",
+            Code::WakeLive => "remove the `wake`, or `park` the variable before it",
+            Code::WakeMode => {
+                "use `wakez` for a word parked with `parkz`, and `wake` for one parked with `park`"
+            }
+            Code::ParkParked => "remove the second `park`, or `wake` the variable between the two",
+            Code::JoinFlags => "park and wake the same variables in both arms of the `if`",
+            Code::LoopFlags => "make the loop body leave each variable's park flag as it found it",
+            Code::CallFlags => {
+                "park or wake the variables before the call so their flags match the procedure's start"
+            }
+            Code::EndParked => "`wake` every parked variable before `main` ends",
+            Code::StatementEvents => {
+                "a note: to lower the cost, rewrite the statements with the most events first"
+            }
+            Code::Unbounded => {
+                "bound the loop with `for i = lo to hi` or an exit the cost inference proves, or remove the cycle of calls"
+            }
+            Code::OverBudget => {
+                "lower the events of the statement named here, or raise the budget in config/energy.budgets"
+            }
+            Code::TooMany => "fix the first diagnostics and check again",
+        }
+    }
+}

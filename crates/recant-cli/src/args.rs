@@ -22,7 +22,8 @@ pub const ANALYZE_OPT_NEEDS_LIFT: &str = "`analyze --opt` needs `--lift`: a nati
 pub fn usage() -> String {
     format!(
         "usage:
-  recant check FILE.rc [--json]
+  recant check FILE.rc [--json] [--prove] [--budgets FILE [--params PARAMS]]
+  recant laws [--json]
   recant mir FILE.rc [--opt]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
@@ -39,13 +40,20 @@ pub fn usage() -> String {
   After `--` every argument is a file; `-` is a file named `-`.
 
   check      parse and check; diagnostics to stderr as FILE:LINE:COL: ID NAME: MESSAGE
-  --json     instead, the diagnostics as recant-syntax's JSON array on stdout ([] when clean)
+  --json     instead, the diagnostics as recant-syntax's JSON array on stdout ([] when clean),
+             each with its fix hint and laws; with --prove or --budgets, one verdict object
+             (src/check_gate.rs states it); the exit is 0 only when every check passes
+  --prove    check: prove each procedure's requires/ensures contract by the spec certificate with
+             the pinned Z3 (RECANT_TOOLS); no Z3, or a contract refuted or undecided, fails the check
+             (src/check_prove.rs states the run each claim is for)
+  laws       the built-in laws L1 to L12, their status, passes and codes (--json: spec/lang/laws.json)
   mir        print the program's R-MIR
   build      print the PISA-T assembly, or write it to OUT.s with -o
-  --budgets F build, cost: the entry-point budgets (default config/energy.budgets at the program's
+  --budgets F build, cost, check: the entry-point budgets (default config/energy.budgets at the program's
              repository root, the nearest directory above it that holds one; programs are named
              by their path from that root; src/energy_budget.rs states the format); an entry point over
-             its budget, or with a budget and no worst case, is refused (exit 1, R-NRG codes)
+             its budget, or with a budget and no worst case, is refused (exit 1, R-NRG codes);
+             check: F is required, and the verdict names each budgeted entry point
   --msize N  build: the data memory's size, words 0 .. N, below the frame and stack;
              required for a program that uses the data memory (recant-backend README,
              The data memory); run --engine emu takes it from --store
@@ -76,7 +84,7 @@ pub fn usage() -> String {
   --energy   profile: instead, the energy figure against CMOS from the counts, per eta, as
              low-high ranges, labelled by the parameter set, with the tags that carry it (crates/recant-energy
              states the model; src/profile_energy.rs the --json schema)
-  --params P --energy, analyze: the parameter set file (default {DEFAULT_PATH}: the stage-2
+  --params P --energy, analyze, cost, check --budgets: the parameter set file (default {DEFAULT_PATH}: the stage-2
              set at the 10 MHz pick, UNCALIBRATED while the gate is open; crates/recant-energy/params/stage2_1mhz.params is the 1 MHz pick)
   --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count
              of each level; analyze: main's); with --lift, this or --cmos-rv32 is required:
@@ -131,11 +139,11 @@ pub struct RunOpts {
 /// A command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    /// `check FILE [--json]`.
-    Check {
-        /// The file.
-        file: String,
-        /// Diagnostics as JSON on stdout.
+    /// `check FILE ...` (`crate::check_gate`).
+    Check(CheckCmd),
+    /// `laws [--json]`.
+    Laws {
+        /// As spec/lang/laws.json.
         json: bool,
     },
     /// `mir FILE [--opt]`.
@@ -203,6 +211,21 @@ pub enum Cmd {
     Cost(CostCmd),
 }
 
+/// `check FILE ...` (`crate::check_gate`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckCmd {
+    /// The file.
+    pub file: String,
+    /// As JSON on stdout.
+    pub json: bool,
+    /// Prove the contracts (`crate::check_prove`).
+    pub prove: bool,
+    /// The budget file to check the entry points against.
+    pub budgets: Option<String>,
+    /// The parameter set file; `None` is the default set.
+    pub params: Option<String>,
+}
+
 /// `cost FILE ...` (`crate::cost`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CostCmd {
@@ -246,7 +269,7 @@ impl EnergyOpts {
 /// The flags each command takes; those that take a value end in `=`.
 fn flags(cmd: &str) -> &'static [&'static str] {
     match cmd {
-        "check" => &["--json"],
+        "check" => &["--json", "--prove", "--budgets=", "--params="],
         "mir" => &["--opt"],
         "build" => &["-o=", "--opt", "--msize=", "--budgets="],
         "cost" => &["--lift=", "--json", "--budgets=", "--params="],
@@ -297,6 +320,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     match cmd {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
+        "laws" => return laws(rest),
         "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
@@ -350,10 +374,16 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         }
     }
     Ok(Some(match cmd {
-        "check" => Cmd::Check {
+        "check" if get("--params").is_some() && get("--budgets").is_none() => {
+            return Err("`--params` is for --budgets".into());
+        }
+        "check" => Cmd::Check(CheckCmd {
             file,
             json: get("--json").is_some(),
-        },
+            prove: get("--prove").is_some(),
+            budgets: val("--budgets").map(String::from),
+            params: val("--params").map(String::from),
+        }),
         "mir" => Cmd::Mir {
             file,
             opt: get("--opt").is_some(),
@@ -418,6 +448,16 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             opt: get("--opt").is_some(),
         },
     }))
+}
+
+/// `laws [--json]`: no file, and no other flag.
+fn laws(rest: &[String]) -> Result<Option<Cmd>, String> {
+    match rest {
+        [] => Ok(Some(Cmd::Laws { json: false })),
+        [j] if j == "--json" => Ok(Some(Cmd::Laws { json: true })),
+        [j, ..] if j == "--json" => Err("`laws` takes only `--json`, once".into()),
+        [a, ..] => Err(format!("`laws` takes no argument `{a}`")),
+    }
 }
 
 /// The options of `profile --energy` from its flag values; `--params`

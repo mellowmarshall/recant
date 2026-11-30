@@ -15,8 +15,9 @@
 //! procedure boundaries and reports every independent error
 //! (`engine/recover.rs`). Every token and AST node has a byte [`span`];
 //! every diagnostic has a stable code from the one table
-//! [`diag::CODES`], and [`render`] writes diagnostics for people and as
-//! JSON.
+//! [`diag::CODES`], with a fix hint, and [`render`] writes diagnostics for
+//! people and as JSON. [`laws`] is the table of the built-in laws L1 to L12
+//! and the codes that report a break of each.
 //!
 //! [`check`] is core.bend's static well-formedness `wf` on the named
 //! program, reporting every violation, [`print`](mod@print) writes a program back as source, and [`lower`] writes
@@ -35,11 +36,13 @@ mod contracts_read;
 mod contracts_template;
 pub mod corebend;
 pub mod diag;
+mod diag_hints;
 pub mod ebnf;
 pub mod engine;
 pub mod tablegen;
 #[rustfmt::skip]
 pub mod grammar;
+pub mod laws;
 pub mod levels;
 pub mod lexer;
 pub mod lower;

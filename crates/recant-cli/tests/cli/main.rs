@@ -12,6 +12,7 @@ mod apps_battery;
 mod bank;
 mod budgets;
 mod cert_trust;
+mod check_gate;
 mod cost;
 mod cost_contract;
 mod cost_loops;

@@ -119,6 +119,7 @@ run_tier3 -p recant-smt --test certs -- --ignored \
 pids+=("$!")
 
 run_tier3 -p recant-cli --test cli -- --ignored --exact \
+  check_gate::with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract \
   opt::with_the_solver_every_kept_rewrite_is_proved \
   opt::with_the_solver_a_rewrite_that_does_not_prove_is_refused \
   lifted_opt::lifted_tier_runs_under_the_contract \

@@ -73,7 +73,7 @@ pub fn priced(p: &Params, e: &Events) -> Result<(Range, String), String> {
 
 /// The program `file` (`lift`: a function of LLVM IR `file`), with its
 /// id from its repository root (`energy_budget::locate`), and that root.
-fn costed(file: &str, lift: Option<&str>) -> Result<(Costed, Option<PathBuf>), Exit> {
+pub fn costed(file: &str, lift: Option<&str>) -> Result<(Costed, Option<PathBuf>), Exit> {
     let src = stages::read(file)?;
     let (id, root) = energy_budget::locate(file);
     let Some(func) = lift else {
@@ -181,7 +181,7 @@ type Row = (
 );
 
 /// The JSON object of `e`'s counts.
-fn counts(e: &Events) -> String {
+pub fn counts(e: &Events) -> String {
     let kv: Vec<String> = recant_mir::cost::CLASSES
         .iter()
         .zip(e.0)

@@ -171,7 +171,7 @@ pub fn start(m: &Module, o: &RunOpts) -> Result<Vec<u32>, Exit> {
 }
 
 /// Does any procedure of `m` exchange or xor with the data memory?
-fn uses_memory(m: &Module) -> bool {
+pub fn uses_memory(m: &Module) -> bool {
     m.procs.iter().chain([&m.main]).any(|p| {
         p.blocks
             .iter()

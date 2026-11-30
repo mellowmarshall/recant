@@ -19,6 +19,8 @@ pub mod apps_battery_nvm;
 pub mod apps_battery_power;
 pub mod args;
 pub mod certify;
+pub mod check_gate;
+pub mod check_prove;
 pub mod cost;
 pub mod energy_budget;
 pub mod energy_lock;
@@ -50,7 +52,6 @@ pub mod stages;
 
 use args::{Cmd, HINT};
 use exit::Exit;
-use recant_syntax::render::json_all;
 use std::ffi::OsString;
 
 /// Run `recant` with `args` (without the program name) and say how it
@@ -74,15 +75,14 @@ pub fn main_with(args: Vec<OsString>) -> Exit {
 /// Run one command; `Err` is a failed stage, already reported.
 fn command(cmd: Cmd) -> Result<Exit, Exit> {
     match cmd {
-        Cmd::Check { file, json } => {
-            let src = stages::read(&file)?;
-            let ds = stages::diagnose(&src)?.err().unwrap_or_default();
-            if json {
-                stages::say(&format!("{}\n", json_all(&ds, &src)))?;
-            } else {
-                stages::report(&file, &ds, &src);
-            }
-            Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())])
+        Cmd::Check(c) => check_gate::command(&c),
+        Cmd::Laws { json } => {
+            let text = match json {
+                true => recant_syntax::laws::laws_json(),
+                false => recant_syntax::laws::laws_table(),
+            };
+            stages::say(&text)?;
+            Ok(Exit::Ok)
         }
         Cmd::Mir { file, opt } => {
             let m = stages::lowered(&file, &stages::read(&file)?, opt)?;

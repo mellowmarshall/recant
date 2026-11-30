@@ -36,6 +36,7 @@ recant-engine = { path = "../recant-engine" }
 recant-lift = { path = "../recant-lift" }
 recant-meter = { path = "../recant-meter" }
 recant-mir = { path = "../recant-mir" }
+recant-onnx = { path = "../recant-onnx" }
 recant-opt = { path = "../recant-opt" }
 recant-smt = { path = "../recant-smt" }
 recant-spice = { path = "../recant-spice" }

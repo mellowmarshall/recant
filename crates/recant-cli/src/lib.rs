@@ -18,6 +18,7 @@ pub mod apps_battery_md;
 pub mod apps_battery_nvm;
 pub mod apps_battery_power;
 pub mod args;
+pub mod args_onnx;
 pub mod certify;
 pub mod check_gate;
 pub mod check_prove;
@@ -27,6 +28,11 @@ pub mod energy_lock;
 pub mod energy_notes;
 pub mod energy_programs;
 pub mod exit;
+pub mod onnx;
+mod onnx_fields;
+pub mod onnx_json;
+mod onnx_record;
+pub mod onnx_verify;
 pub mod profile;
 pub mod profile_cmos;
 pub mod profile_energy;
@@ -135,6 +141,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
             analyze::command(&file, lift.as_deref(), opt, &opts, json, &energy)
         }
+        Cmd::Onnx(c) => onnx::command(&c),
         Cmd::Cost(c) => {
             let (params, _) = profile_energy::params(&args::EnergyOpts {
                 params: c.params.clone(),

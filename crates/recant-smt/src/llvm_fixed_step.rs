@@ -8,6 +8,7 @@ use crate::llvm_fixed_ins::{Ins, Op, Opnd};
 use crate::llvm_fixed_mem::{Arr, B, V, spelled, sx, within};
 use crate::llvm_fixed_walk::{At, Walker};
 use crate::llvm_trip_fold::copy_name;
+use std::collections::btree_map::Entry;
 
 pub(crate) fn mask(w: u32) -> u64 {
     if w >= 64 { u64::MAX } else { (1 << w) - 1 }
@@ -190,6 +191,7 @@ impl Walker<'_> {
             let b = match &x {
                 V::K(c, _) => B::K((c >> (8 * i)) as u8),
                 V::T(t, _) => B::Put(t.clone(), w, i as u32),
+                V::U => return Err(crate::llvm_fixed_mem::UNDEF.into()),
                 _ => return Err("a store of a pointer".into()),
             };
             at.mem.insert((k, o), b);
@@ -263,8 +265,21 @@ impl Walker<'_> {
                     return Err(format!("a copy into `%{}`, which is `readonly`", da.name));
                 }
                 let (from, to) = (within(sa, soff, n)?, within(da, doff, n)?);
-                let mut bytes = Vec::new();
+                let (mut bytes, mut read) = (Vec::new(), false);
                 for o in from {
+                    // a caller's byte not read yet: read here (#1025)
+                    if let Entry::Vacant(cell) = at.mem.entry((s, o)) {
+                        let sa = &self.arrs[s];
+                        if sa.wo {
+                            return Err(format!("a load of `%{}`, which is `writeonly`", sa.name));
+                        }
+                        let p = self.text.addr(sa, o)?;
+                        let v = self.text.fresh();
+                        self.text.put(format!("%{v} = load i8, ptr {p}, align 1"))?;
+                        cell.insert(B::Read(format!("%{v}"), 8, 0));
+                        read = true;
+                    }
+                    let sa = &self.arrs[s];
                     bytes.push(match at.mem.get(&(s, o)) {
                         None | Some(B::Unset) => {
                             return Err(format!(
@@ -279,6 +294,9 @@ impl Walker<'_> {
                 for (o, b) in to.zip(bytes) {
                     at.mem.insert((d, o), b);
                 }
+                if read {
+                    self.text.widths.entry(s).or_default().insert(8);
+                }
                 Ok(())
             }
             _ => Err(format!("a call of `@{c}` that the walk reaches")),
@@ -288,13 +306,17 @@ impl Walker<'_> {
     /// An integer instruction: evaluated on constants, else written.
     fn int(&mut self, at: &At, d: &str, op: &Op, rhs: &str) -> Result<V, String> {
         if op.code == "icmp" && op.width.is_none() {
-            return self.null(at, op);
+            return self.pointers(at, op);
         }
         if op.code == "select" {
+            let undef = |k: usize| self.val(&op.args[k], op.width, at) == Ok(V::U);
             return match self.val(&op.args[0], Some(1), at)? {
                 V::K(c, _) => self.val(&op.args[if c == 1 { 1 } else { 2 }], op.width, at),
                 _ if op.width.is_none() => {
                     Err("a `select` of pointers on a value of the text".into())
+                }
+                _ if undef(1) || undef(2) => {
+                    Err("a `select` of `undef` on a value of the text".into())
                 }
                 _ => self.write(at, d, op.result, rhs),
             };
@@ -312,31 +334,45 @@ impl Walker<'_> {
         self.write(at, d, op.result, rhs)
     }
 
-    fn null(&self, at: &At, op: &Op) -> Result<V, String> {
+    /// `icmp eq|ne ptr a, b`: each `null` or inside its array; two
+    /// arrays refused (#1025).
+    fn pointers(&self, at: &At, op: &Op) -> Result<V, String> {
         let shown = |o: &Opnd| match o {
             Opnd::Local(n) => format!("%{n}"),
             Opnd::Null => "null".into(),
+            Opnd::Undef => "undef".into(),
             Opnd::Lit(k) => k.to_string(),
         };
-        if op.args[1] != Opnd::Null || !["eq", "ne"].contains(&op.pred.as_str()) {
+        if !["eq", "ne"].contains(&op.pred.as_str()) {
             let (a, b) = (shown(&op.args[0]), shown(&op.args[1]));
             return Err(format!(
-                "a pointer compare `icmp {} ptr {a}, {b}`, not `eq`/`ne` with `null`",
+                "a pointer compare `icmp {} ptr {a}, {b}`, not `eq`/`ne`",
                 op.pred
             ));
         }
-        let is_null = match self.val(&op.args[0], None, at)? {
-            V::Nul => true,
-            V::P(k, off) if (0..=i64::from(self.arrs[k].size)).contains(&off) => false,
-            V::P(k, off) => {
-                return Err(format!(
-                    "a pointer at offset {off} of `%{}` compared with `null`",
+        let place = |o: &Opnd| -> Result<Option<(usize, i64)>, String> {
+            match self.val(o, None, at)? {
+                V::Nul => Ok(None),
+                V::P(k, off) if (0..=i64::from(self.arrs[k].size)).contains(&off) => {
+                    Ok(Some((k, off)))
+                }
+                V::P(k, off) => Err(format!(
+                    "a pointer at offset {off} of `%{}` in a compare",
                     self.arrs[k].name
-                ));
+                )),
+                _ => Err("a pointer compare of no pointer".into()),
             }
-            _ => return Err("a compare with `null` of no pointer".into()),
         };
-        Ok(V::K(u64::from(is_null == (op.pred == "eq")), 1))
+        let (p, q) = (place(&op.args[0])?, place(&op.args[1])?);
+        if let (Some((j, _)), Some((k, _))) = (p, q)
+            && j != k
+        {
+            return Err(format!(
+                "a compare of pointers into two arrays `%{}` and `%{}`",
+                self.arrs[j].name, self.arrs[k].name
+            ));
+        }
+        Ok(V::K(u64::from((p == q) == (op.pred == "eq")), 1))
     }
 
     fn write(&mut self, at: &At, d: &str, w: u32, rhs: &str) -> Result<V, String> {

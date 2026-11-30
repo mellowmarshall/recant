@@ -5,8 +5,9 @@
 //! keystream block (`crate::scorecard_entry_chacha`, #766), and of
 //! `pid::PidQ15::step`, one call per closed-loop sample
 //! (`crate::scorecard_entry_pid`, #781), and of `poly1305::mac`, its
-//! message slice at capacity 34 (`crate::scorecard_entry_poly`, #962). All
-//! calls of one entry share one [`LiftedSession`].
+//! message slice at capacity 34 (`crate::scorecard_entry_poly`, #962), and
+//! of `aes128::encrypt_block`, one call (`crate::scorecard_entry_aes`,
+//! #1025). All calls of one entry share one [`LiftedSession`].
 
 use crate::analyze::{self, Analysis, LiftedSession};
 use crate::args::RunOpts;
@@ -94,6 +95,10 @@ pub(crate) fn build_entry(
         },
         EntryProfileSpec::PidClosedLoop(pc) => match recant_lift::lift_gated(ctx.gated, &sym) {
             Ok(l) => crate::scorecard_entry_pid::profile_pid(pc, &mut call(&l))?,
+            Err(e) => return refuse(e),
+        },
+        EntryProfileSpec::Aes128Block(ab) => match recant_lift::lift_gated(ctx.gated, &sym) {
+            Ok(l) => crate::scorecard_entry_aes::profile_aes128(ab, &mut call(&l))?,
             Err(e) => return refuse(e),
         },
         EntryProfileSpec::Poly1305Mac(pm) => {
@@ -411,7 +416,7 @@ mod tests {
             .iter()
             .filter(|w| w.entry_profile.is_some())
             .count();
-        assert_eq!(profiled, 5);
+        assert_eq!(profiled, 6);
         assert_eq!(
             input_store(b"123456789", 12).expect("within capacity"),
             [9, 49, 50, 51, 52, 53, 54, 55, 56, 57, 0, 0, 0]

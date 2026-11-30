@@ -179,6 +179,7 @@ impl<'a> Walk<'a> {
                             at = j;
                             continue;
                         }
+                        Val::Undef => return Err((tn, crate::fixed_val::UNDEF.into())),
                         _ => return Err((tn, "a branch on a pointer".into())),
                     }
                 }

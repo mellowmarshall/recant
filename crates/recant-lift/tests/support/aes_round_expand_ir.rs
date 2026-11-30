@@ -34,7 +34,8 @@ pub fn edit(ir: &str, func: &str, needle: &str, (from, to): (&str, &str)) -> Str
 }
 
 /// The near misses of the walk (#1031): a pointer iterator run past
-/// `deref(176)`, a pointer compared with no `null`, a fill past the array,
+/// `deref(176)`, a pointer into `%w` compared with one into `%key`
+/// (#1025: two arrays), a fill past the array,
 /// a run-time index, a store into a `readonly` parameter, a compare of
 /// pointers the gate refuses, and a callee no function of the module.
 /// Both readers refuse each by name.
@@ -65,10 +66,10 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             "an access of 4 bytes at offset 176 of `%w`, past its 176 bytes",
         ),
         nm(
-            "a pointer compared with `%w`, not `null`",
+            "a pointer into `%w` compared with `%key`, not `null`",
             "expand_key",
-            edit(ir, "expand_key", null, ("null", "%w")),
-            "a pointer compare `icmp eq ptr %_0.sroa.0.0.i.i, %w`, not `eq`/`ne` with `null`",
+            edit(ir, "expand_key", null, ("null", "%key")),
+            "a compare of pointers into two arrays `%w` and `%key`",
         ),
         nm(
             "`%w` filled for 180 bytes",

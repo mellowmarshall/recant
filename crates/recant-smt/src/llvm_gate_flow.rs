@@ -183,10 +183,13 @@ pub(crate) fn debug(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `br i1 %c, label %a, label %b`, or `br label %a`.
+/// `br i1 %c, label %a, label %b` (`%c` also `true` or `false`: an
+/// inlined `i1` argument, #1025, which `crate::llvm_fixed` walks), or
+/// `br label %a`.
 pub(crate) fn br(t: &[&str], _: Target) -> bool {
     let two = || {
-        let t = one(lit(t, "br i1")?, local)?;
+        let flag = |s: &str| local(s) || matches!(s, "true" | "false");
+        let t = one(lit(t, "br i1")?, flag)?;
         let t = one(lit(t, ", label")?, local)?;
         one(lit(t, ", label")?, local)
     };

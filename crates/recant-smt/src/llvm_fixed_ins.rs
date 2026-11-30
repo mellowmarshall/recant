@@ -4,11 +4,13 @@
 //! apart from the lifter's (`recant_lift::fixed_walk` reads each line as
 //! it runs it).
 
-/// An operand as written: a local `%x`, `null`, or a literal.
+/// An operand as written: a local `%x`, `null`, `undef` (a `select`
+/// arm, #1025), or a literal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Opnd {
     Local(String),
     Null,
+    Undef,
     Lit(i128),
 }
 
@@ -68,6 +70,7 @@ pub(crate) fn opnd(t: &str) -> Result<Opnd, String> {
     }
     match t {
         "null" => Ok(Opnd::Null),
+        "undef" => Ok(Opnd::Undef),
         "true" => Ok(Opnd::Lit(1)),
         "false" => Ok(Opnd::Lit(0)),
         _ => t

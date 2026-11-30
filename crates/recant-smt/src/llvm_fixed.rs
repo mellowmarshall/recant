@@ -79,9 +79,20 @@ fn takes(head: &str, bs: &[Raw]) -> bool {
         .iter()
         .flat_map(|b| b.1.iter().map(|l| l.1.as_str()))
         .collect();
+    let null = |t: &str| t.split_whitespace().any(|w| ["null", "null,"].contains(&w));
+    // a `select` arm `undef` (#1025), never a debug record's
+    let undef = |t: &str| {
+        let w: Vec<&str> = t.split_whitespace().collect();
+        w.get(2) == Some(&"select") && w.iter().any(|x| *x == "undef" || *x == "undef,")
+    };
+    let constant_branch = |t: &str| {
+        ["br i1 true,", "br i1 false,"]
+            .iter()
+            .any(|b| t.starts_with(b))
+    };
     if texts
         .iter()
-        .any(|t| t.split_whitespace().any(|w| w == "null" || w == "null,"))
+        .any(|t| null(t) || undef(t) || constant_branch(t))
     {
         return true;
     }

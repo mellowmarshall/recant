@@ -17,7 +17,10 @@
 //!   `-0`; #970: `poly1305::key_gen` passes counter `0`); or
 //! - `i64 noundef V` (`V` a local or an `i64` as LLVM prints it) or
 //!   `i128 noundef %v` (a local only), #1017: `poly1305::mac` calls
-//!   `limbs(v, 0)`.
+//!   `limbs(v, 0)`; or
+//! - `i1 noundef zeroext V`, `V` a local, `true` or `false` (#1025:
+//!   `aes128::encrypt_block` calls `round(.., last)` with `false` and
+//!   with a flag it computes).
 //!
 //! `poison`, `undef`, a pointer constant (`ptr null`), another width,
 //! `byval`, `inalloca`, `preallocated`, `writeonly`, `musttail` and an
@@ -64,6 +67,7 @@ fn argument(c: &mut Cur) -> bool {
         || c.attempt(|c| c.w("i32 noundef") && c.val(32))
         || c.attempt(|c| c.w("i64 noundef") && c.val(64))
         || c.attempt(|c| c.w("i128 noundef") && c.local())
+        || c.attempt(|c| c.w("i1 noundef zeroext") && (c.local() || c.w("true") || c.w("false")))
 }
 
 /// The arguments of a `call` line's tokens `t`: each argument's tokens,
@@ -112,8 +116,8 @@ pub(crate) fn refused(t: &[Tok], target: Target) -> Option<String> {
 }
 
 /// Each argument of a `call` line's tokens `t` the inliner substitutes:
-/// its value token (a local or an integer) and its first token's word
-/// (`ptr` or `i32`).
+/// its value token (a local, an integer, `true` or `false`) and its first
+/// token's word (`ptr`, `i32`, `i1`, ...).
 pub(crate) fn arguments(t: &[Tok]) -> Vec<(Tok, String)> {
     let word = |a: &[Tok]| match a.first() {
         Some(Tok::Word(w)) => w.clone(),
@@ -123,6 +127,7 @@ pub(crate) fn arguments(t: &[Tok]) -> Vec<(Tok, String)> {
         .into_iter()
         .filter_map(|a| match a.last() {
             Some(v @ (Tok::Local(_) | Tok::Int(_))) => Some((v.clone(), word(a))),
+            Some(v @ Tok::Word(w)) if w == "true" || w == "false" => Some((v.clone(), word(a))),
             _ => None,
         })
         .collect()
@@ -250,6 +255,15 @@ mod tests {
             let line = CALL.replacen("%counter)", &format!("{v})"), 1);
             assert_eq!(gate(&line, r).map(|g| g.0), Ok("call"), "{line}");
         }
+        // `aes128::encrypt_block`'s calls of `round(.., last)` (#1025)
+        for to in ["false", "true", "%last"] {
+            let line = CALL.replacen(
+                "i32 noundef %counter",
+                &format!("i1 noundef zeroext {to}"),
+                1,
+            );
+            assert_eq!(gate(&line, r).map(|g| g.0), Ok("call"), "{line}");
+        }
         // `poly1305::mac`'s calls of `limbs(v, 0)` (#1017)
         for to in ["i64 noundef 0", "i64 noundef %top", "i128 noundef %v"] {
             let line = CALL.replacen("i32 noundef %counter", to, 1);
@@ -269,6 +283,10 @@ mod tests {
             ("i32 noundef %counter", "i128 %v"),
             ("i32 noundef %counter", "ptr null"),
             ("i32 noundef %counter", "i16 noundef %counter"),
+            ("i32 noundef %counter", "i1 noundef zeroext 1"),
+            ("i32 noundef %counter", "i1 noundef zeroext undef"),
+            ("i32 noundef %counter", "i1 noundef %last"),
+            ("i32 noundef %counter", "i1 zeroext %last"),
             ("align 4 captures(none)", "captures(none) align 4"),
             ("noundef sret", "noundef writeonly sret"),
             ("noundef sret", "noundef byval([64 x i8]) sret"),

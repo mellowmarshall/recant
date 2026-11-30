@@ -415,4 +415,17 @@ pub(super) const ENTRIES: &[Entry] = &[
             (SmtIr, 24_000_000),
         ],
     ),
+    (
+        "tier2_aes128_encrypt_near_misses_and_mutants_in_both_readers",
+        &[(LiftIr, 110_000_000), (SmtIr, 110_000_000)],
+    ),
+    (
+        "tier2_aes128_encrypt_certificates_and_lifted_mutants",
+        &[
+            (Query, 67_000_000),
+            (Lift, 15_000),
+            (LiftIr, 20_000_000),
+            (SmtIr, 20_000_000),
+        ],
+    ),
 ];

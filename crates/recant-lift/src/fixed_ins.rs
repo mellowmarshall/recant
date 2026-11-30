@@ -101,7 +101,7 @@ impl Walk<'_> {
                 let (fl, i) = val::flags(ws, 1, &["samesign"]);
                 let (pred, ty) = (ws[i], ws[i + 1]);
                 if ty == "ptr" {
-                    return self.null_test(env, pred, (ws[i + 2], ws[i + 3])).map(Some);
+                    return self.ptr_test(env, pred, (ws[i + 2], ws[i + 3])).map(Some);
                 }
                 let w = width(ty).ok_or("a type")?;
                 let (a, b) = (
@@ -126,6 +126,12 @@ impl Walk<'_> {
                 match operand(ws[2], Some(1), env)? {
                     Val::Int(c, _) => Ok(Some(operand(ws[if c == 1 { 4 } else { 6 }], w, env)?)),
                     _ if w.is_none() => Err("a `select` of pointers on a value of the text".into()),
+                    _ if [ws[4], ws[6]]
+                        .iter()
+                        .any(|o| operand(o, w, env) == Ok(Val::Undef)) =>
+                    {
+                        Err("a `select` of `undef` on a value of the text".into())
+                    }
                     _ => Ok(None),
                 }
             }
@@ -134,25 +140,35 @@ impl Walk<'_> {
         }
     }
 
-    /// `icmp pred ptr a, null` (module doc).
-    fn null_test(&self, env: &Env, pred: &str, (a, b): (&str, &str)) -> Result<Val, String> {
-        if b != "null" || !matches!(pred, "eq" | "ne") {
+    /// `icmp eq|ne ptr a, b` (module doc): `null` or a pointer into an
+    /// array inside `[0, N]` each; two pointers into two arrays refused.
+    fn ptr_test(&self, env: &Env, pred: &str, (a, b): (&str, &str)) -> Result<Val, String> {
+        if !matches!(pred, "eq" | "ne") {
             return Err(format!(
-                "a pointer compare `icmp {pred} ptr {a} {b}`, not `eq`/`ne` with `null`"
+                "a pointer compare `icmp {pred} ptr {a} {b}`, not `eq`/`ne`"
             ));
         }
-        let null = match operand(a, None, env)? {
-            Val::Null => true,
-            Val::Ptr(k, off) if (0..=i64::from(self.arrays[k].bytes)).contains(&off) => false,
-            Val::Ptr(k, off) => {
+        let at = |o: &str| match operand(o, None, env)? {
+            Val::Null => Ok(None),
+            Val::Ptr(k, off) if (0..=i64::from(self.arrays[k].bytes)).contains(&off) => {
+                Ok(Some((k, off)))
+            }
+            Val::Ptr(k, off) => Err(format!(
+                "a pointer at offset {off} of `%{}` in a compare",
+                self.arrays[k].name
+            )),
+            _ => Err("a pointer compare of no pointer".to_string()),
+        };
+        let same = match (at(a)?, at(b)?) {
+            (Some((j, _)), Some((k, _))) if j != k => {
+                let (x, y) = (&self.arrays[j].name, &self.arrays[k].name);
                 return Err(format!(
-                    "a pointer at offset {off} of `%{}` compared with `null`",
-                    self.arrays[k].name
+                    "a compare of pointers into two arrays `%{x}` and `%{y}`"
                 ));
             }
-            _ => return Err("a compare with `null` of no pointer".into()),
+            (x, y) => x == y,
         };
-        Ok(Val::Int(u64::from(null == (pred == "eq")), 1))
+        Ok(Val::Int(u64::from(same == (pred == "eq")), 1))
     }
 
     /// `getelementptr` (module doc).
@@ -305,7 +321,8 @@ impl Walk<'_> {
             c if c.starts_with("llvm.memcpy.p0.p0.") => {
                 let (dst, src) = (ptr(last(0), st)?, ptr(last(1), st)?);
                 let len = u32::try_from(int(2, st)?).map_err(|_| fail("a copy's length".into()))?;
-                mem::copy((&mut st.cells, &self.arrays), (dst, src), len).map_err(fail)
+                let at = (&mut self.out, n);
+                mem::copy(at, (&mut st.cells, &mut self.arrays), (dst, src), len).map_err(fail)
             }
             c => Err(fail(format!("a call of `@{c}` that the walk reaches"))),
         }

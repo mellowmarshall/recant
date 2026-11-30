@@ -1,5 +1,8 @@
 //! Static beachhead workload catalog and symbol/reason helpers for the scorecard (#52).
 
+use crate::scorecard_entry_aes::{
+    Aes128Block, BASELINE_A_AES128_KEY, BASELINE_A_AES128_PLAINTEXT, FIPS_197_C1_CIPHERTEXT,
+};
 use crate::scorecard_entry_chacha::{
     BASELINE_A_CHACHA20_KEY, BASELINE_A_CHACHA20_NONCE, BASELINE_A_SUNSCREEN, Chacha20Blocks,
     RFC_8439_CIPHERTEXT, RFC_8439_KEYSTREAM,
@@ -100,6 +103,8 @@ pub(crate) enum EntryProfileSpec {
     PidClosedLoop(PidClosedLoop),
     /// One `poly1305::mac` call, the message slice at its length (#962).
     Poly1305Mac(Poly1305Mac),
+    /// One `aes128::encrypt_block` call (#1025).
+    Aes128Block(Aes128Block),
 }
 
 /// A whole entry profiled on Baseline A's exact inputs and checked against
@@ -184,7 +189,17 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         domain: "Crypto",
         baseline_rows: &[("aes128", false)],
         entry: EntryTarget::Path("recant_workloads::aes128::encrypt_block"),
-        entry_profile: None,
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::Aes128Block(Aes128Block {
+                key: BASELINE_A_AES128_KEY,
+                plaintext: BASELINE_A_AES128_PLAINTEXT,
+                ciphertext: FIPS_197_C1_CIPHERTEXT,
+            }),
+            baseline_rows: &[EntryBaselineRow {
+                row: "aes128",
+                reads_as: "same algorithm: upper bound on own `N_CMOS`",
+            }],
+        }),
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::aes128::sub_bytes_table"),

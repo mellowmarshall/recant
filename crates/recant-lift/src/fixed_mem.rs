@@ -258,6 +258,7 @@ pub(crate) fn store(
             Val::Int(x, _) => Byte::Const((x >> (8 * i)) as u8),
             Val::Data(t, _) => Byte::Part(t.clone(), w, i as u32),
             Val::Ptr(..) | Val::Null => return Err("a store of a pointer".into()),
+            Val::Undef => return Err(crate::fixed_val::UNDEF.into()),
         });
     }
     Ok(())
@@ -280,10 +281,14 @@ pub(crate) fn fill(
 }
 
 /// `llvm.memcpy`: `len` bytes from `src` to `dst` (array, offset), two
-/// arrays; each byte copied must be known (a value read from the caller is
-/// then a stored byte of the destination).
+/// arrays; each byte copied must be set (a value read from the caller is
+/// then a stored byte of the destination). A caller's byte the walk has
+/// not read (#1025: `encrypt_block` copies `%plaintext` into its state)
+/// is read here, in offset order, by `%fx.<j> = load i8, ptr A, align 1`
+/// (`A` as a load's), and is that value's byte in both arrays.
 pub(crate) fn copy(
-    (cells, arrays): (&mut Cells, &[Array]),
+    (out, n): (&mut Out, usize),
+    (cells, arrays): (&mut Cells, &mut [Array]),
     (dst, src): ((usize, i64), (usize, i64)),
     len: u32,
 ) -> Result<(), String> {
@@ -296,9 +301,19 @@ pub(crate) fn copy(
     }
     let from = inside(s, src.1, len)?;
     let to = inside(d, dst.1, len)?;
-    let mut bytes = Vec::new();
-    for c in &cells[src.0][from] {
-        match c {
+    let (mut bytes, mut read) = (Vec::new(), false);
+    for at in from {
+        if cells[src.0][at].is_none() {
+            read = true;
+            if s.writeonly {
+                return Err(format!("a load of `%{}`, which is `writeonly`", s.name));
+            }
+            let p = out.address(n, s, at as u32)?;
+            let v = out.name();
+            out.emit(n, format!("%{v} = load i8, ptr {p}, align 1"))?;
+            cells[src.0][at] = Some(Byte::In(format!("%{v}"), 8, 0));
+        }
+        match &cells[src.0][at] {
             None | Some(Byte::Unset) => {
                 return Err(format!(
                     "a copy of a byte of `%{}` the walk does not know",
@@ -311,6 +326,9 @@ pub(crate) fn copy(
     }
     for (c, b) in cells[dst.0][to].iter_mut().zip(bytes) {
         *c = Some(b);
+    }
+    if read {
+        arrays[src.0].widths.insert(8);
     }
     Ok(())
 }

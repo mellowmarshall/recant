@@ -81,8 +81,9 @@ pub(crate) fn icmp(t: &[&str], _: Target) -> bool {
     whole(read())
 }
 
-/// `%v = select i1 %c, iK a, iK b`, or `ptr a, ptr b`, each a local or
-/// `null` (#1031, `crate::llvm_fixed`).
+/// `%v = select i1 %c, iK a, iK b` (an arm also `undef`, #1025, which
+/// `crate::llvm_fixed` walks), or `ptr a, ptr b`, each a local or `null`
+/// (#1031, `crate::llvm_fixed`).
 pub(crate) fn select(t: &[&str], _: Target) -> bool {
     fn pointer<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
         let t = lit(t, "ptr")?;
@@ -94,10 +95,11 @@ pub(crate) fn select(t: &[&str], _: Target) -> bool {
             return pointer(lit(rest, ",")?);
         }
         let (w, t) = width(t)?;
-        let t = lit(value(t, w)?, ",")?;
+        let arm = |t| value(t, w).or_else(|| lit(t, "undef"));
+        let t = lit(arm(t)?, ",")?;
         let (v, t) = width(t)?;
         (v == w).then_some(())?;
-        value(t, w)
+        arm(t)
     };
     whole(read())
 }

@@ -14,7 +14,9 @@
 //! `i32` as LLVM prints it (`crate::llvm_gate::int_of`; #970: the counter
 //! `0` `poly1305::key_gen` passes); or `i64 noundef V` (`V` a local or an
 //! `i64` as LLVM prints it) or `i128 noundef %v` (a local alone), #1017:
-//! `poly1305::mac` calls `limbs(v, 0)`. No `poison`, `undef` or pointer
+//! `poly1305::mac` calls `limbs(v, 0)`; or `i1 noundef zeroext V`, `V` a
+//! local, `true` or `false` (#1025: `aes128::encrypt_block` passes
+//! `round` its `last` flag, `false` and computed). No `poison`, `undef` or pointer
 //! constant (`ptr null`), no other width, no `byval`, `inalloca`,
 //! `preallocated`, `writeonly` or `musttail`, no indirect callee; a line
 //! refused for an argument is named by it ([`refused`]). The module rule
@@ -54,6 +56,9 @@ fn argument<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
     }
     if let Some(t) = lit(t, "i128 noundef") {
         return one(t, local);
+    }
+    if let Some(t) = lit(t, "i1 noundef zeroext") {
+        return one(t, |s| local(s) || matches!(s, "true" | "false"));
     }
     let mut t = lit(t, "ptr noalias nofree noundef")?;
     for a in OPTIONAL {
@@ -129,7 +134,8 @@ pub(crate) fn arguments(w: &[&str]) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|a| {
             let (first, last) = (a.first()?, a.last()?);
-            (local(last) || crate::llvm_gate::int_of(last, 64))
+            let flag = matches!(*last, "true" | "false");
+            (local(last) || flag || crate::llvm_gate::int_of(last, 64))
                 .then(|| (last.to_string(), first.to_string()))
         })
         .collect()
@@ -214,6 +220,15 @@ mod tests {
             let line = CALL.replacen("%counter)", &format!("{v})"), 1);
             assert_eq!(gate(&line, r).map(|g| g.0), Ok("call"), "{line}");
         }
+        // `aes128::encrypt_block`'s `round(.., last)` (#1025)
+        for v in ["false", "true", "%last"] {
+            let line = CALL.replacen(
+                "i32 noundef %counter",
+                &format!("i1 noundef zeroext {v}"),
+                1,
+            );
+            assert_eq!(gate(&line, r).map(|g| g.0), Ok("call"), "{line}");
+        }
         // `poly1305::mac`'s calls of `limbs(v, 0)` (#1017)
         for to in ["i64 noundef 0", "i64 noundef %top", "i128 noundef %v"] {
             let line = CALL.replacen("i32 noundef %counter", to, 1);
@@ -233,6 +248,10 @@ mod tests {
             ("i32 noundef %counter", "i128 %v"),
             ("i32 noundef %counter", "ptr null"),
             ("i32 noundef %counter", "i8 noundef %counter"),
+            ("i32 noundef %counter", "i1 noundef zeroext 0"),
+            ("i32 noundef %counter", "i1 noundef zeroext poison"),
+            ("i32 noundef %counter", "i1 noundef %last"),
+            ("i32 noundef %counter", "i1 zeroext %last"),
             ("align 4 captures(none)", "captures(none) align 4"),
             ("noundef sret", "noundef writeonly sret"),
             ("noundef sret", "noundef inalloca([64 x i8]) sret"),

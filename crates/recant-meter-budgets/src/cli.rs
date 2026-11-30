@@ -84,17 +84,22 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos",
         &[
-            // 240_000 before #962 S5's whole `poly1305::mac` at cap 34
-            // (289_844 spent × 1.25); 190_000 before #781's 32
-            // `pid::PidQ15::step` whole-entry calls
-            (Emu, 362_305),
-            // 56_000 before #962 S5 (57_102 spent × 1.25); 36_000 before #781
-            (Interp, 71_378),
-            // 200_000 before #962 S5 (329_934 spent × 1.25); 280_000 before
-            // #781 compiles each whole entry once for all its calls
-            (Compile, 412_418),
-            // 27_000 before #962 S5 (30_076 spent × 1.25)
-            (Lift, 37_595),
+            // 362_305 before #1025 S3's whole `aes128::encrypt_block`
+            // (24_120_940 spent × 1.25: its 11.9M PISA-T steps, run in the
+            // Markdown and the JSON pass); 240_000 before #962 S5's whole
+            // `poly1305::mac` at cap 34 (289_844 spent × 1.25); 190_000
+            // before #781's 32 `pid::PidQ15::step` whole-entry calls
+            (Emu, 30_151_175),
+            // 71_378 before #1025 S3 (2_663_548 spent × 1.25); 56_000
+            // before #962 S5 (57_102 spent × 1.25); 36_000 before #781
+            (Interp, 3_329_435),
+            // 412_418 before #1025 S3 (515_864 spent × 1.25); 200_000
+            // before #962 S5 (329_934 spent × 1.25); 280_000 before #781
+            // compiles each whole entry once for all its calls
+            (Compile, 644_830),
+            // 37_595 before #1025 S3 (44_800 spent × 1.25); 27_000 before
+            // #962 S5 (30_076 spent × 1.25)
+            (Lift, 56_000),
             (LiftIr, 20_000_000),
             (Child, 4),
         ],

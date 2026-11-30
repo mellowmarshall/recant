@@ -98,9 +98,12 @@ pub fn sections(t: &Tables, p: &[Prices]) -> Result<Vec<Section>, String> {
     }
     let cs = &cs;
     let (stack, onnx, rest) = thread::scope(|sc| {
-        let stack = sc.spawn(|| apps_stack3d::rows(cs, p));
-        let onnx = ONNX_MODELS
-            .map(|(name, bytes, tsv)| sc.spawn(move || onnx_section(name, bytes, tsv, cs, p)));
+        let stack = sc.spawn(recant_meter::carry(|| apps_stack3d::rows(cs, p)));
+        let onnx = ONNX_MODELS.map(|(name, bytes, tsv)| {
+            sc.spawn(recant_meter::carry(move || {
+                onnx_section(name, bytes, tsv, cs, p)
+            }))
+        });
         let rest = (|| -> Result<_, String> {
             let inf = Inference::run(cs)?;
             Ok((

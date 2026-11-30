@@ -357,7 +357,7 @@ mod tests {
             });
             assert!(!pair, "deck: number pair in {line:?}");
         }
-        assert_eq!(calls, 19);
+        assert_eq!(calls, 25);
     }
 
     #[test]

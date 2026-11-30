@@ -6,7 +6,8 @@
 # PSELECT and WELL, the flavor from the VT implant (LVT, SLVT, SRAM;
 # none = RVT), W = the channel's edge along the source/drain
 # (27 nm per fin) and L = the gate width. Conductors: ACTIVE source/drain ->
-# LISD, gate -> LIG, LIG <-> LISD, LIG/LISD -> V0 -> M1 -> V1 -> M2 -> V2 -> M3. Bodies
+# LISD, gate -> LIG, LIG <-> LISD, LIG/LISD -> V0 -> M1 -> V1 -> M2 -> V2 -> M3
+# -> V3 -> M4 -> V4 -> M5 (the upper metals: a slice's grid, crate::grid). Bodies
 # go to the global nets vss (NMOS) and vdd (well), as the cells' schematics
 # put them; ASAP7 cells have no taps (tap cells do).
 #
@@ -54,11 +55,17 @@ m2      = input(*layer.("m2"))
 v1      = input(*layer.("v1"))
 v2      = input(*layer.("v2"))
 m3      = input(*layer.("m3"))
+v3      = input(*layer.("v3"))
+m4      = input(*layer.("m4"))
+v4      = input(*layer.("v4"))
+m5      = input(*layer.("m5"))
 slvt    = input(*layer.("slvt"))
 lvt     = input(*layer.("lvt"))
 sram    = input(*layer.("sram"))
 m1_lbl  = labels(*layer.("m1_pin"))
 m2_lbl  = labels(*layer.("m2_pin"))
+m4_lbl  = labels(*layer.("m4_pin"))
+m5_lbl  = labels(*layer.("m5_pin"))
 
 poly  = gate - gcut
 chan  = active & poly
@@ -90,8 +97,14 @@ connect(m1, v1)
 connect(v1, m2)
 connect(m2, v2)
 connect(v2, m3)
+connect(m3, v3)
+connect(v3, m4)
+connect(m4, v4)
+connect(v4, m5)
 connect(m1, m1_lbl)
 connect(m2, m2_lbl)
+connect(m4, m4_lbl)
+connect(m5, m5_lbl)
 connect_global(bulk, "body_vss")
 connect_global(nwell, "body_vdd")
 

@@ -1,4 +1,4 @@
-//! Procedure contracts (#33 slices 1 and 2, issues #916 and #946;
+//! Procedure contracts (#33 slices 1 to 3, issues #916, #946 and #957;
 //! spec/lang/README.md, Contracts): `requires e` and `ensures e` clauses
 //! between a procedure's header and its body.
 //!
@@ -15,17 +15,19 @@
 //!   the exit state; `old(x)` (ensures only) reads `x` at entry. `m[e]`
 //!   reads data-memory word `e` of the clause's state. A clause holds when
 //!   its word is not zero (core.bend `truth`), and the operators are
-//!   core.bend's (`eval`).
+//!   core.bend's (`eval`). `a[e]` reads element `e` of the array `a`
+//!   (data-memory word `base + e` of its [`Region`]), defined only for `e`
+//!   below its length; `old(a[e])` reads it, `e` included, at entry.
 //! - **Subject.** A procedure without parameters is proved in the program
 //!   itself, as `main`. A parameterized procedure is proved once, on its
 //!   template ([`crate::contracts_template`]): its body with a store word
 //!   for each parameter word (a scalar parameter, or each field of a struct
 //!   parameter), each call with arguments specialized as the compiler
 //!   specializes it, and the specialized callees run, not assumed; L2
-//!   disjoint aliasing makes every call site a renaming of it. No template
-//!   with an array parameter, or an array statement in its own body, is
-//!   proved yet; a callee's array statements are lowered and proved
-//!   against a free data memory, bounds checks included.
+//!   disjoint aliasing makes every call site a renaming of it. An array
+//!   parameter is a fresh region of data memory past every other array;
+//!   array statements are lowered with their bounds checks and proved
+//!   against a free data memory.
 //! - **Zero slots.** The subject presumes zero at entry exactly the slots
 //!   of the procedures it runs ([`crate::contracts_template::entry_zero`]).
 
@@ -48,12 +50,28 @@ pub enum Term {
     Old(String),
     /// `m[e]`: a data-memory word on the clause's state.
     Mem(Box<Term>),
+    /// `a[e]`: an element of an array on the clause's state.
+    Elem(String, Box<Term>),
+    /// `old(a[e])`: an element of an array, its index too, on the entry
+    /// state.
+    OldElem(String, Box<Term>),
     /// `a op b`.
     Bin(BinOp, Box<Term>, Box<Term>),
     /// `!a`.
     Not(Box<Term>),
     /// `a << k`, `a >> k`.
     Shift(ShiftOp, Box<Term>, u32),
+}
+
+/// The data memory `m[base .. base + len]` of an array.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Region {
+    /// The array.
+    pub name: String,
+    /// Its first word.
+    pub base: u32,
+    /// Its length.
+    pub len: u32,
 }
 
 /// The state a clause is read on.
@@ -81,8 +99,11 @@ pub struct Clause {
 pub(crate) struct Template {
     /// The fresh store words of its parameter words, in parameter order.
     pub(crate) words: Vec<Name>,
-    /// Each parameter word (`a`, `s.f`) to its store word.
+    /// Each parameter word (`a`, `s.f`) and array to its store word or
+    /// region.
     pub(crate) env: HashMap<String, String>,
+    /// The regions of its array parameters, in parameter order.
+    pub(crate) arrays: Vec<Region>,
     /// The specialized body.
     pub(crate) body: Vec<Stmt>,
     /// The specialized callees the body calls.
@@ -107,6 +128,7 @@ pub struct Contract {
 #[derive(Debug, Default)]
 pub(crate) struct Found {
     pub(crate) declared: usize,
+    pub(crate) arrays: Vec<Region>,
     pub(crate) list: Vec<Contract>,
 }
 
@@ -118,6 +140,7 @@ pub struct Contracted {
     /// The contracts, in procedure order.
     pub contracts: Vec<Contract>,
     declared: usize,
+    arrays: Vec<Region>,
 }
 
 /// The program a contract is about: the procedure as `main`.
@@ -128,8 +151,10 @@ pub struct Subject {
     /// The store words that are slots (README.md, Derived forms) of the
     /// procedures the subject runs: zero at the procedure's entry.
     pub zero: Vec<usize>,
-    /// The clauses, naming the program's store words.
+    /// The clauses, naming the program's store words and arrays.
     pub clauses: Vec<Clause>,
+    /// The arrays, declared then parameters, in data-memory order.
+    pub arrays: Vec<Region>,
 }
 
 /// Parse and check `src`, keeping its contracts: [`crate::parse_checked`]
@@ -141,6 +166,7 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
         program,
         contracts: found.list,
         declared: found.declared,
+        arrays: found.arrays,
     })
 }
 
@@ -159,6 +185,7 @@ impl Contracted {
                 zero: entry_zero(&program, slots, Some(&c.proc.text)),
                 program,
                 clauses: c.clauses.clone(),
+                arrays: self.arrays.clone(),
             });
         };
         let clauses = (c.clauses.iter())
@@ -172,6 +199,7 @@ impl Contracted {
             zero: entry_zero(&program, slots, None),
             program,
             clauses,
+            arrays: [self.arrays.clone(), t.arrays].concat(),
         })
     }
 
@@ -211,12 +239,20 @@ pub struct Words<'a> {
     pub words: &'a [u32],
     /// The data memory.
     pub mem: &'a [u32],
+    /// The arrays in it.
+    pub arrays: &'a [Region],
 }
 
 impl Words<'_> {
     fn word(&self, x: &str) -> Option<u32> {
         let i = self.names.iter().position(|n| n.text == x)?;
         self.words.get(i).copied()
+    }
+
+    fn elem(&self, a: &str, i: u32) -> Option<u32> {
+        let r = self.arrays.iter().find(|r| r.name == a)?;
+        let at = r.base.checked_add(i).filter(|_| i < r.len)?;
+        self.mem.get(usize::try_from(at).ok()?).copied()
     }
 }
 
@@ -241,6 +277,8 @@ impl Term {
             Term::Var(x) => now.word(x)?,
             Term::Old(x) => entry.word(x)?,
             Term::Mem(a) => *now.mem.get(usize::try_from(v(a)?).ok()?)?,
+            Term::Elem(a, i) => now.elem(a, v(i)?)?,
+            Term::OldElem(a, i) => entry.elem(a, i.value(entry, entry)?)?,
             Term::Bin(op, a, b) => {
                 let (a, b) = (v(a)?, v(b)?);
                 match op {
@@ -268,6 +306,8 @@ impl Term {
             Term::Var(x) => Term::Var(name(x)),
             Term::Old(x) => Term::Old(name(x)),
             Term::Mem(a) => Term::Mem(r(a)),
+            Term::Elem(a, i) => Term::Elem(name(a), r(i)),
+            Term::OldElem(a, i) => Term::OldElem(name(a), r(i)),
             Term::Bin(op, a, b) => Term::Bin(*op, r(a), r(b)),
             Term::Not(a) => Term::Not(r(a)),
             Term::Shift(op, a, k) => Term::Shift(*op, r(a), *k),

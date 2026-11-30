@@ -1,4 +1,4 @@
-//! The `spec` certificate (#33 slices 1 and 2, issues #916 and #946): a
+//! The `spec` certificate (#33 slices 1 to 3, issues #916, #946 and #957): a
 //! procedure meets its `requires`/`ensures` contract (spec/lang/README.md,
 //! Contracts), on core.bend's `exec` ([`crate::core_exec`]) of the core
 //! terms of its subject ([`recant_syntax::contracts::Contracted::subject`]:
@@ -22,15 +22,19 @@
 //! - **State.** The entry words are free (`x0`, `x1`, ..., in store
 //!   order), every park flag live. With `memory: Some(n)` the data memory
 //!   has exactly `n` words, each free (`mw0`, ...), and the query is
-//!   `QF_ABV`; with `None` the store has no data memory and the query is
-//!   `QF_BV`.
+//!   `QF_ABV`, and every array of the subject (declared, or a template's
+//!   array parameter) must lie in it; with `None` the store has no data
+//!   memory and the query is `QF_BV`.
 //! - **Clauses.** A clause's word is core.bend's `eval`
 //!   ([`crate::core_word::eval`]) on its atoms: a store word of the
 //!   clause's state, an entry word (`old`), or a memory word of the
-//!   clause's state, whose address is in range: a premise for a
-//!   `requires` clause, part of the claim for an `ensures` clause (so a
-//!   postcondition cannot leave out a run that fails). A clause holds
-//!   when its word is not zero (`truth`).
+//!   clause's state, whose address is in range, or an element `a[e]`,
+//!   the memory word `base + e` of `a`'s region, whose index `e` is below
+//!   its length (`old(a[e])`: the index and the element on the entry
+//!   state). Each range is a premise for a `requires` clause and part of
+//!   the claim for an `ensures` clause (so a postcondition cannot leave out
+//!   a run that fails, nor read past its array into the next). A clause
+//!   holds when its word is not zero (`truth`).
 
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::core_exec::{self, Exec, ExecError, Out};
@@ -39,7 +43,7 @@ use crate::core_word::{eval, truth};
 use crate::machine::{self, Mem};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_syntax::ast::{BinOp, Name, ShiftOp};
-use recant_syntax::contracts::{Side, Subject, Term};
+use recant_syntax::contracts::{Region, Side, Subject, Term};
 use std::fmt;
 
 /// Why a `spec` certificate is not made.
@@ -69,6 +73,7 @@ struct State<'a> {
     names: &'a [Name],
     words: &'a [String],
     mem: Option<&'a Mem>,
+    arrays: &'a [Region],
 }
 
 impl State<'_> {
@@ -78,6 +83,22 @@ impl State<'_> {
         w.cloned().ok_or_else(|| {
             SpecError::Shape(format!("a clause reads `{x}`, which the store has not"))
         })
+    }
+
+    /// The memory word of element `i` of the array `a`, and its index in
+    /// range.
+    fn elem(&self, a: &str, i: &str) -> Result<(String, String), SpecError> {
+        let shape = |m: String| SpecError::Shape(m);
+        let r = (self.arrays.iter().find(|r| r.name == a))
+            .ok_or_else(|| shape(format!("a clause reads `{a}[e]`, which is no array")))?;
+        let m = (self.mem).ok_or_else(|| {
+            shape(format!(
+                "a clause reads `{a}[e]` in a store with no data memory"
+            ))
+        })?;
+        let addr = app("bvadd", &[&lit(32, u64::from(r.base)), i]);
+        let in_range = app("bvult", &[i, &lit(32, u64::from(r.len))]);
+        Ok((app("select", &[&m.array, &addr]), in_range))
     }
 }
 
@@ -94,6 +115,15 @@ pub fn spec(
     let terms = recant_syntax::lower::lower(&sub.program).map_err(|d| shape(format!("{d:?}")))?;
     let core = read(&terms).map_err(|e| shape(e.to_string()))?;
     let names = &sub.program.vars;
+    if let Some(n) = memory
+        && let Some(r) =
+            (sub.arrays.iter()).find(|r| r.base.checked_add(r.len).is_none_or(|e| e > n))
+    {
+        return Err(shape(format!(
+            "the array `{}` (m[{} .. {} + {}]) is not in a data memory of {n} words",
+            r.name, r.base, r.base, r.len
+        )));
+    }
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt spec certificate: {name}\nclaim: for every entry state whose slots are zero, whose words satisfy every requires clause and whose memory has every word a requires clause reads, core.bend's exec of the procedure ends and its exit state has every word an ensures clause reads and satisfies every ensures clause\nthe first check-sat (the premises) must be sat, the second unsat"
@@ -136,11 +166,13 @@ pub fn spec(
         names,
         words: &x,
         mem: mem.as_ref(),
+        arrays: &sub.arrays,
     };
     let exit = State {
         names,
         words: &o.store,
         mem: o.mem.as_ref(),
+        arrays: &sub.arrays,
     };
     let mut pre: Vec<String> = sub.zero.iter().map(|&i| eq(&x[i], &lit(32, 0))).collect();
     let mut post = vec![o.ok.clone()];
@@ -201,6 +233,18 @@ fn exp(
             })?;
             reads.push(app("bvult", &[&addr, &m.size]));
             atom(app("select", &[&m.array, &addr]), atoms)
+        }
+        Term::Elem(a, i) => {
+            let i = value(&*sub(i, atoms)?, atoms)?;
+            let (w, in_range) = at.elem(a, &i)?;
+            reads.push(in_range);
+            atom(w, atoms)
+        }
+        Term::OldElem(a, i) => {
+            let i = value(&exp(i, entry, entry, reads, atoms)?, atoms)?;
+            let (w, in_range) = entry.elem(a, &i)?;
+            reads.push(in_range);
+            atom(w, atoms)
         }
         Term::Bin(op, a, b) => {
             let a = sub(a, atoms)?;

@@ -14,6 +14,18 @@ array x[4]
 array h[4]
 
 procedure main
+  requires tap < 4
+  ensures y == old(y) + old(x[0]) * old(h[0]) + old(x[1]) * old(h[1]) + old(x[2]) * old(h[2]) + old(x[3]) * old(h[3])
+  ensures out == old(out) ^ x[tap]
+  ensures tap == old(tap)
+  ensures x[0] == old(x[0])
+  ensures x[1] == old(x[1])
+  ensures x[2] == old(x[2])
+  ensures x[3] == old(x[3])
+  ensures h[0] == old(h[0])
+  ensures h[1] == old(h[1])
+  ensures h[2] == old(h[2])
+  ensures h[3] == old(h[3])
   for i = 0 to 3 do
     local sx = 0 do
       sx ^= x[i];

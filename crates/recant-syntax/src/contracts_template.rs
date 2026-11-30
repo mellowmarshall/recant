@@ -1,34 +1,36 @@
-//! The templates of parameterized procedures' contracts (#33 slice 2,
-//! issue #946; [`crate::contracts`]), and the slots a subject presumes
-//! zero at entry.
+//! The templates of parameterized procedures' contracts (#33 slices 2 and
+//! 3, issues #946 and #957; [`crate::contracts`]), and the slots a subject
+//! presumes zero at entry.
 //!
 //! - **Template.** A fresh store word for each scalar parameter and each
 //!   field of a struct parameter, and a stand-in struct for each struct
 //!   parameter, whose fields are those words (so a struct passed on to a
-//!   callee maps field by field). The body is specialized from that map by
+//!   callee maps field by field), and a fresh region of data memory for
+//!   each array parameter, past every declared array and every earlier
+//!   region, so no two arrays share a word. The body is specialized from that map by
 //!   the compiler's own per-call-site specializer
 //!   ([`Specializer::rewrite_body`]): each call with arguments becomes a
 //!   call of a specialized callee, emitted into the subject program, and a
 //!   `call` and an `uncall` with the same arguments name the same one. The
 //!   proof runs each callee's body; a callee's contract is never assumed.
-//! - **Names.** Template words, stand-in structs and specialized procedures
-//!   take names that no store word, struct, `const` or procedure of the
-//!   program has, nor each other.
+//! - **Names.** Template words, stand-in structs, arrays and specialized
+//!   procedures take names that no store word, struct, array, `const` or
+//!   procedure of the program has, nor each other.
 //! - **Aliasing.** L2 refuses a call that passes a word the callee reads,
 //!   directly or through the procedures it calls
-//!   (`CallGraph::reachable_globals`), and a call that passes one word
-//!   twice; so every call site is a renaming of the template.
-//! - **Refused.** A template with an array parameter, or an array
-//!   statement in its own body. A callee's array statements (on a declared
-//!   array) are lowered as the compiler lowers them, bounds checks
-//!   included, and proved against a free data memory of a stated size.
+//!   (`CallGraph::reachable_globals`), and a call that passes one word or
+//!   array twice; so every call site is a renaming of the template. Array
+//!   statements, the template's and its callees', are lowered as the
+//!   compiler lowers them, bounds checks included, and proved against a
+//!   free data memory of a stated size; a program with an array has no raw
+//!   `m[e]` (`R-WF-015`), so no statement reads past the regions.
 
-use crate::arrays::{ArrayLayout, ParamKind};
+use crate::arrays::{ArrayInfo, ArrayLayout, ParamKind};
 use crate::ast::StmtKind as K;
 use crate::ast::{Expr, ExprKind, Name, Procedure, Program, Stmt};
 use crate::check::MAIN;
-use crate::contracts::{Contract, Template};
-use crate::params::{RawProc, RawStmt};
+use crate::contracts::{Contract, Region, Template};
+use crate::params::RawProc;
 use crate::specialize::Specializer;
 use crate::structs::{StructLayout, StructVar};
 use std::collections::{HashMap, HashSet};
@@ -58,6 +60,19 @@ pub(crate) fn build(list: &mut [Contract], x: &Expanded) {
     }
 }
 
+/// The regions of `layout`, in data-memory order.
+pub(crate) fn regions(layout: &ArrayLayout) -> Vec<Region> {
+    let mut out: Vec<Region> = (layout.arrays.iter())
+        .map(|(name, i)| Region {
+            name: name.clone(),
+            base: i.base,
+            len: i.len,
+        })
+        .collect();
+    out.sort_by_key(|r| r.base);
+    out
+}
+
 /// `stem`, or `stem_k` for the least `k` that `taken` has not; taken.
 fn fresh(taken: &mut HashSet<String>, stem: &str) -> String {
     let (mut text, mut k) = (stem.to_string(), 0);
@@ -76,6 +91,7 @@ fn taken(x: &Expanded) -> HashSet<String> {
         .chain(x.procs.iter().map(|p| &p.name.text))
         .chain(x.raw.iter().map(|p| &p.name.text))
         .chain(s.vars.keys().chain(s.types.keys()).chain(s.consts.keys()))
+        .chain(x.layout.arrays.keys())
         .cloned()
         .chain([MAIN.to_string()])
         .collect()
@@ -93,8 +109,13 @@ fn template<'a>(
     }
     let mut taken = taken(x);
     let mut structs = x.structs.clone();
+    let mut layout = x.layout.clone();
+    let mut next = (layout.arrays.values())
+        .map(|i| i.base.saturating_add(i.len))
+        .max()
+        .unwrap_or(0);
     let mut env = HashMap::new();
-    let mut words = Vec::new();
+    let (mut words, mut arrays) = (Vec::new(), Vec::new());
     for q in &p.params {
         let at = q.name.span;
         let mut word = |taken: &mut HashSet<String>, key: String, stem: String| {
@@ -134,23 +155,22 @@ fn template<'a>(
                 };
                 structs.vars.insert(stand_in, sv);
             }
-            ParamKind::Array { .. } => {
-                return Err(format!(
-                    "`{proc}` has the array parameter `{}`: no template over data memory is proved yet",
-                    q.name.text
-                ));
+            &ParamKind::Array { len, .. } => {
+                let name = fresh(&mut taken, &q.name.text);
+                let base = next;
+                next = (base.checked_add(len)).ok_or_else(|| {
+                    format!("`{proc}`: its arrays do not fit a 32-bit data memory")
+                })?;
+                env.insert(q.name.text.clone(), name.clone());
+                layout.arrays.insert(name.clone(), ArrayInfo { base, len });
+                arrays.push(Region { name, base, len });
             }
         }
-    }
-    if has_array_statement(&p.body) {
-        return Err(format!(
-            "`{proc}` has an array statement: no template over data memory is proved yet"
-        ));
     }
     let mut sp = Specializer {
         procs: x.raw,
         by_name,
-        layout: x.layout,
+        layout: &layout,
         structs: &structs,
         taken,
         cache: HashMap::new(),
@@ -168,19 +188,10 @@ fn template<'a>(
     Ok(Some(Template {
         words,
         env,
+        arrays,
         body,
         procs: sp.specs,
     }))
-}
-
-/// An array statement at any depth.
-fn has_array_statement(body: &[RawStmt]) -> bool {
-    body.iter().any(|s| match s {
-        RawStmt::Core(_) | RawStmt::Call { .. } => false,
-        RawStmt::ArrayAccess { .. } => true,
-        RawStmt::If { t, f, .. } => has_array_statement(t) || has_array_statement(f),
-        RawStmt::Loop { b, r, .. } => has_array_statement(b) || has_array_statement(r),
-    })
 }
 
 /// The slots (store indexes `slots`) of `program` that are zero when its

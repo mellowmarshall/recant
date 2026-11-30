@@ -294,17 +294,26 @@ complement = "~" ;
 primary = number
         | old value
         | memory read
+        | array read
         | place
         | left parenthesis, expression, right parenthesis ;
 
-(* old(x): the word of x when the procedure was entered; only in an ensures
+(* old(x), old(a[e]): the word of x, or of element e of a with e also read
+   on the entry state, when the procedure was entered; only in an ensures
    clause (R-WF-023 misplaced-old). *)
-old value = "old", left parenthesis, place, right parenthesis ;
+old value = "old", left parenthesis, ( array element | place ),
+            right parenthesis ;
 
 (* m[e]: data-memory word e as a value; only in a contract clause, as a
    statement moves a memory word with x <=> m[e] or x ^= m[e] (R-WF-024
    memory-read). *)
 memory read = memory word ;
+
+(* a[e]: element e of the array a as a value, defined only for e below the
+   length of a; only in a contract clause, as a statement moves an element
+   with x <=> a[e] or x ^= a[e] (R-WF-024 memory-read). It comes before
+   place, which shares its leading identifier. *)
+array read = array element ;
 
 left parenthesis = "(" ;
 right parenthesis = ")" ;

@@ -396,7 +396,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         23,
         "misplaced-old",
-        "`old(x)` outside an `ensures` clause (in a `requires` clause or a statement), or `old` of a `const`: only a postcondition has an entry state to read, and a `const` has no state",
+        "`old(x)` or `old(a[e])` outside an `ensures` clause (in a `requires` clause or a statement), or `old` of a `const`: only a postcondition has an entry state to read, and a `const` has no state",
         "",
     ),
     row(
@@ -404,7 +404,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::WellFormed,
         24,
         "memory-read",
-        "`m[e]` read as a value in a statement's expression: only a contract clause reads a data-memory word as a value; a statement moves one with `x <=> m[e]` or `x ^= m[e]`",
+        "`m[e]` or an array element `a[e]` read as a value in a statement's expression: only a contract clause reads a data-memory word as a value; a statement moves one with `x <=> m[e]`, `x ^= m[e]`, `x <=> a[e]` or `x ^= a[e]`",
         "R-EXCH, R-MXOR",
     ),
     row(

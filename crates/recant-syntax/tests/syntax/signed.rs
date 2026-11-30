@@ -199,6 +199,7 @@ fn signed_forms_in_clauses_evaluate_to_the_i32_results_on_every_corner() {
             names,
             words: &start,
             mem: &[],
+            arrays: &[],
         };
         for (i, k) in clauses.iter().enumerate() {
             let holds = |words: &[u32]| {
@@ -206,6 +207,7 @@ fn signed_forms_in_clauses_evaluate_to_the_i32_results_on_every_corner() {
                     names,
                     words,
                     mem: &[],
+                    arrays: &[],
                 };
                 k.holds(&entry, &exit)
             };

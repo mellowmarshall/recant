@@ -1,7 +1,7 @@
 //! The reading of procedure contracts ([`crate::contracts`]): each clause
 //! of a procedure, read with its parameters open into a [`Term`] and
-//! checked (`R-WF-021` to `R-WF-024`), `old` and memory reads found in a
-//! body, and the record of a contract.
+//! checked (`R-WF-021` to `R-WF-024`), `old`, memory and array reads
+//! found in a body, and the record of a contract.
 
 use crate::ast::{BinOp, Expr, ExprKind, Name, ShiftOp, Spelled};
 use crate::contracts::{Clause, Contract, Side, Term};
@@ -95,6 +95,13 @@ impl Reader<'_> {
                 let (a, d) = self.term(e, side, errors)?;
                 return Ok((Term::Mem(Box::new(a)), d + 1));
             }
+            Rule::ArrayRead => {
+                let [el] = kids(n, Rule::ArrayElement)[..] else {
+                    return Err(self.odd(n));
+                };
+                let (a, i, d) = self.elem(el, side, errors)?;
+                return Ok((Term::Elem(a, Box::new(i)), d + 1));
+            }
             _ => {}
         }
         let parts: Vec<&Cst> = (n.kids.iter())
@@ -155,10 +162,9 @@ impl Reader<'_> {
         Ok((acc, depth))
     }
 
-    /// A place in a clause: a parameter, declared word or `const`, or
-    /// `None` (diagnosed) for any other name.
-    fn word(&self, n: &Cst, errors: &mut Vec<Diagnostic>) -> Result<Option<Term>, Diagnostic> {
-        let (base, field) = self.place(n)?;
+    /// Whether a clause may read the name `base`; `false` (diagnosed) for
+    /// a name out of the contract's scope.
+    fn in_scope(&self, base: &Name, errors: &mut Vec<Diagnostic>) -> bool {
         let (known, global) = {
             let l = self.locals.borrow();
             let (s, x) = (&l.structs, base.text.as_str());
@@ -184,7 +190,7 @@ impl Reader<'_> {
                 base.text
             );
             errors.push(err(Code::ContractScope, base.span, m));
-            return Ok(None);
+            return false;
         }
         if global {
             // L2 checks a call's arguments against the words the callee's
@@ -195,6 +201,16 @@ impl Reader<'_> {
                 base.text
             );
             errors.push(err(Code::ContractScope, base.span, m));
+            return false;
+        }
+        true
+    }
+
+    /// A place in a clause: a parameter, declared word or `const`, or
+    /// `None` (diagnosed) for any other name.
+    fn word(&self, n: &Cst, errors: &mut Vec<Diagnostic>) -> Result<Option<Term>, Diagnostic> {
+        let (base, field) = self.place(n)?;
+        if !self.in_scope(&base, errors) {
             return Ok(None);
         }
         let e: Expr = self.locals.borrow_mut().read_place(base, field);
@@ -205,17 +221,44 @@ impl Reader<'_> {
         }
     }
 
-    /// `old(x)`: only in an `ensures` clause, and not of a `const`.
-    fn old(&self, n: &Cst, side: Side, errors: &mut Vec<Diagnostic>) -> Result<Term, Diagnostic> {
-        let [place] = kids(n, Rule::Place)[..] else {
+    /// An array element `a[e]` in a clause: the array, its index and the
+    /// index's depth (an array in the contract's scope, diagnosed if not).
+    fn elem(
+        &self,
+        n: &Cst,
+        side: Side,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Result<(String, Term, usize), Diagnostic> {
+        let ([a], [e]) = (
+            &kids(n, Rule::Identifier)[..],
+            &kids(n, Rule::Expression)[..],
+        ) else {
             return Err(self.odd(n));
         };
+        let a = self.name(a)?;
+        if self.in_scope(&a, errors) {
+            self.locals.borrow_mut().array(a.clone());
+        }
+        let (i, d) = self.term(e, side, errors)?;
+        Ok((a.text, i, d))
+    }
+
+    /// `old(x)`, `old(a[e])`: only in an `ensures` clause, and not of a
+    /// `const`.
+    fn old(&self, n: &Cst, side: Side, errors: &mut Vec<Diagnostic>) -> Result<Term, Diagnostic> {
         let span = self.span(n);
-        let word = self.word(place, errors)?;
         if side == Side::Requires {
             let m = "`old` in a `requires` clause: the clause is read on the entry state already; `old` belongs in an `ensures` clause".to_string();
             errors.push(err(Code::MisplacedOld, span, m));
         }
+        if let [el] = kids(n, Rule::ArrayElement)[..] {
+            let (a, i, _) = self.elem(el, side, errors)?;
+            return Ok(Term::OldElem(a, Box::new(i)));
+        }
+        let [place] = kids(n, Rule::Place)[..] else {
+            return Err(self.odd(n));
+        };
+        let word = self.word(place, errors)?;
         Ok(match word {
             Some(Term::Var(x)) if side == Side::Ensures => Term::Old(x),
             Some(Term::Lit(w)) => {
@@ -227,7 +270,8 @@ impl Reader<'_> {
         })
     }
 
-    /// Diagnose `old(x)` and `m[e]` read as a value in a procedure body.
+    /// Diagnose `old(x)`, `m[e]` and `a[e]` read as a value in a procedure
+    /// body.
     pub(crate) fn stray_contract_forms(&self, n: &Cst, errors: &mut Vec<Diagnostic>) {
         let (code, m) = match n.rule {
             Rule::OldValue => (
@@ -237,6 +281,10 @@ impl Reader<'_> {
             Rule::MemoryRead => (
                 Code::MemoryRead,
                 "`m[e]` is not a value in a statement: move the word with `x <=> m[e]` (or `x ^= m[e]`), use it, and move it back",
+            ),
+            Rule::ArrayRead => (
+                Code::MemoryRead,
+                "`a[e]` is not a value in a statement: move the element with `x <=> a[e]` (or `x ^= a[e]`), use it, and move it back",
             ),
             _ => {
                 n.kids

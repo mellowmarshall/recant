@@ -5,6 +5,7 @@
 //! charge-map program, the committed SPICE records), the UNCALIBRATED label,
 //! determinism, and the CLI.
 
+mod arch;
 mod ballast;
 mod charge;
 mod cli;

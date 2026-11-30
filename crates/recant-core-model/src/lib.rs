@@ -35,7 +35,8 @@
 //!
 //! **Energy** ([`energy`]): [`events`] counts what each stage does each
 //! cycle; the ledger prices the datapath passes and the held bits from the
-//! stage-2 composition (UNCALIBRATED, gate open), and keeps the [I] memory
+//! stage-2 composition (CALIBRATED at 10 MHz, gate closed; UNCALIBRATED at
+//! 1 MHz, gate open), and keeps the [I] memory
 //! class apart. The restated core adds the front end (#410, [`front`]):
 //! ID, the register file's ports and the control logic, priced [I] from
 //! the #20 slice per stage. A run may take a range of data addresses as a read-only

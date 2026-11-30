@@ -2,7 +2,7 @@
 # crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.
 # The format: crates/recant-energy/src/params.rs.
 
-calibration  UNCALIBRATED  stage2-1MHz  gate-open  stage 2 of the simulation gate (#23) at the 1 MHz pick: E_cell, D and eta from our simulations; UNCALIBRATED until the gate closes (#24), its criteria 3 and 4 being open
+calibration  UNCALIBRATED  stage2-1MHz  gate-open  stage 2 of the simulation gate (#23) at the 1 MHz pick: E_cell, D and eta from our simulations; UNCALIBRATED as criterion 3 is open at this pick: the c1536 power-clock lock (#774, PR #952) ran at 10 MHz only; criterion 4 passes at 1 MHz too (#301, PR #303)
 
 E_cell/E_CMOS  4.2613e-3..2.0003e-2  [SIM on I]  one PISA-T step at 1 MHz, TT 25 °C: E_cell 167.0..302.8 fJ = slice 540.0 aJ (median wire) .. 598.6 aJ (p90 wire; = median where the pick has none) per bit with copies x W 32 x L 7/4 = 30.2..33.5 fJ; held bits 992..1953 x hold 137.9 aJ per bit per cycle = 136.8..269.3 fJ (#20 PR #294); over E_CMOS 15.14..39.20 pJ per RV32 instruction, the lowest and highest of Baseline A's 25 workloads (gated PicoRV32 at 500 MHz, #22 PRs #277/#279); the low end divides the low E_cell by the high E_CMOS
 

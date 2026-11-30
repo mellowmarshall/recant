@@ -8,8 +8,8 @@
 //! η of its set) and both modes, against the exact sum of the matching
 //! Baseline A rows ([`crate::baseline::rows_for`]). CRC-32 has two
 //! Baseline A rows (`crc32`, `crc32_table`), so each row carries two
-//! Baseline A sums. Every row carries its set's label ([`Prices::label`]),
-//! UNCALIBRATED while #23 is open.
+//! Baseline A sums. Every row carries its set's label ([`Prices::label`]):
+//! CALIBRATED at 10 MHz, UNCALIBRATED at 1 MHz (#23's gate state at each pick).
 //!
 //! **Continuous vs burst.** The three kernels' tank over one grid period
 //! at [`GRID_HZ`] [I] is [`apps_tank::profile`]: the #18 reference bank on

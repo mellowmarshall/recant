@@ -2,7 +2,7 @@
 //! `data-source` checked bit for bit against the model that made it
 //! (`recant-sim`, `recant-engine`, `recant-energy`, the committed
 //! MODEL.md and the #40 scenario report, a fresh emulator run of each
-//! charge-map program, the committed SPICE records), the UNCALIBRATED label,
+//! charge-map program, the committed SPICE records), each set's calibration label,
 //! determinism, and the CLI.
 
 mod arch;

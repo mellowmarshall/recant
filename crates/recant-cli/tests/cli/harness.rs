@@ -161,7 +161,12 @@ fn stdlib_candidates_pass_every_gate_with_the_same_bytes_twice() {
             r.out
         );
         assert!(r.out.contains("\"proofs\":null"), "{}", r.out);
-        assert!(r.out.contains(",\"label\":\"UNCALIBRATED"), "{}", r.out);
+        assert!(
+            r.out
+                .contains(",\"label\":\"CALIBRATED (stage2-10MHz, sim inputs; gate closed); [I]: "),
+            "{}",
+            r.out
+        );
         assert!(r.out.ends_with("\"refusals\":[]},\"rejections\":[]}\n"));
         assert!(
             r.out.contains(

@@ -1,6 +1,7 @@
 //! spec/engine/APPS.md (#963): the committed file is the live render of
 //! every Track 5 app section byte for byte, each section carries its
-//! UNCALIBRATED labels and its [I] disclosures, the index counts its rows,
+//! sets' labels (CALIBRATED at 10 MHz, UNCALIBRATED at 1 MHz) and its [I]
+//! disclosures, the index counts its rows,
 //! and MODEL.md is still the live render of `report::render`.
 
 use recant_engine::apps_report::{self, ONNX_MODELS, ONNX_RESIDUAL};
@@ -45,19 +46,20 @@ fn apps_md_is_the_live_render_with_every_disclosure() {
         at += i;
         for p in &prices {
             let label = p.label();
-            assert!(label.starts_with("UNCALIBRATED ("), "{label}");
+            assert_eq!(label, crate::want_label(&p.name), "{label}");
             assert!(s.markdown.contains(&label), "{head}: {label}");
         }
         assert!(s.markdown.contains("[I]"), "{head}");
         assert!(s.ledger_rows > 0, "{head}");
         let index = format!(
-            "| {} | {} | `{}` | {} | {} | {} | {} | {} |",
+            "| {} | {} | `{}` | {} | {} | {} | {} | {} | {} |",
             s.app,
             s.issue,
             s.module,
             s.unit,
             s.ledger_rows,
             s.tank_rows,
+            s.markdown.matches("CALIBRATED").count() - s.markdown.matches("UNCALIBRATED").count(),
             s.markdown.matches("UNCALIBRATED").count(),
             s.markdown.matches("[I]").count()
         );

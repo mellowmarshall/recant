@@ -33,8 +33,8 @@ use std::fmt;
 use std::ops::Range;
 
 /// Functional sub-island class of an R-MIR instruction, used to spread heavy
-/// active capacitance across cycles (UNCALIBRATED `[I]` relative weights until
-/// `#23` closes, matching `recant-core-model::uop::Class`).
+/// active capacitance across cycles (UNCALIBRATED `[I]` relative weights: no
+/// `#23` gate criterion covers them; matching `recant-core-model::uop::Class`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Island {
     /// Multiply / MAC (`*`): heaviest active capacitance.

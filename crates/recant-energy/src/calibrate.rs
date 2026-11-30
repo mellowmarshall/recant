@@ -3,9 +3,13 @@
 //! ([`crate::measured`]) at one clock pick, with the [I] class costs of
 //! `params/assumed.params` copied in. `recant-calibrate` writes one set
 //! per pick ([`PICKS`]); scripts/generate/all.sh runs it (`--check` fails
-//! on a stale set), so no value is written by hand. Every set is
-//! UNCALIBRATED with `gate-open` ([`GATE`]): its model inputs come from our
-//! simulations, but the gate is not closed (#24's rule).
+//! on a stale set), so no value is written by hand. Each pick has its own
+//! gate state ([`gate_closed`]): the 10 MHz set is CALIBRATED with
+//! `gate-closed`, as the four criteria of #2 §2 pass at TT 25 °C / 10 MHz
+//! ([`CRITERIA`]); the 1 MHz set is UNCALIBRATED with `gate-open`, as
+//! criterion 3's power-clock lock ran at 10 MHz only (#24's rule). A
+//! CALIBRATED set keeps every [I] input of the composition: its `assume`
+//! lines and its class costs stay [I], and every label names them.
 //!
 //! **The operation.** One data operation is one PISA-T step: one cycle of a
 //! Recant-Core datapath, against one retired RV32 instruction of Baseline A
@@ -50,10 +54,40 @@ pub const PICKS: [(f64, &str, &str); 2] = [
     (1e6, "stage2-1MHz", "params/stage2_1mhz.params"),
 ];
 
-/// The gate's state when the sets are made: criteria 3 (the power clock,
-/// model-level only, #295) and 4 (the restart of a stopped retention
-/// domain) of #2 §2 are open (#23).
-pub const GATE: &str = "gate-open";
+/// The picks at which the simulation gate (#2 §2, #23) is closed (#994).
+pub const GATE_CLOSED_HZ: [f64; 1] = [10e6];
+
+/// The four criteria of #2 §2 and their passes at TT 25 °C / 10 MHz, the
+/// evidence of a `gate-closed` set's calibration line.
+pub const CRITERIA: &str = "criterion 1, cells and wires (#15/#16/#17, PR #298); \
+    criterion 2, the datapath slice (#20, PR #298); \
+    criterion 3, the power clock: c1536 CRITERION 3 PRIMARY PASS on LOOP eta 0.98267/0.98791..0.98598/0.99122 \
+    and 4x-real eta 0.98192/0.98717..0.98561/0.99085, 8/8 rails locked within 0.15 mV mean dV0 on all 7 windows, 36/36 units logic true \
+    (#18/#774, PR #952); criterion 4, the 2LAL stop and restart at all 15 corners (#301, PR #303)";
+
+/// Whether the simulation gate is closed at pick `hz` ([`GATE_CLOSED_HZ`]).
+pub fn gate_closed(hz: f64) -> bool {
+    GATE_CLOSED_HZ.contains(&hz)
+}
+
+/// The calibration line of the set `name` at pick `hz`: its word, its gate
+/// state and why.
+fn calibration(hz: f64, name: &str) -> String {
+    let mhz = hz / 1e6;
+    let head = format!(
+        "stage 2 of the simulation gate (#23) at the {mhz} MHz pick: E_cell, D and eta from our simulations"
+    );
+    match gate_closed(hz) {
+        true => format!(
+            "calibration  CALIBRATED  {name}  gate-closed  {head}; CALIBRATED as all four #2 §2 criteria pass \
+             at TT 25 °C / {mhz} MHz: {CRITERIA}; every assume line and class cost below stays [I]"
+        ),
+        false => format!(
+            "calibration  UNCALIBRATED  {name}  gate-open  {head}; UNCALIBRATED as criterion 3 is open at this pick: \
+             the c1536 power-clock lock (#774, PR #952) ran at 10 MHz only; criterion 4 passes at {mhz} MHz too (#301, PR #303)"
+        ),
+    }
+}
 
 /// The 2LAL rail load per phase of one data step, and the bank's total
 /// static capacitance: #142's C_L = C₀ = 20 pF (comment 6618463133, the
@@ -310,8 +344,7 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
         "# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/model/bank_eta.tsv and crates/recant-energy/params/assumed.params by crates/recant-energy (recant-calibrate); do not edit\n\
          # crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.\n\
          # The format: crates/recant-energy/src/params.rs.\n\n\
-         calibration  UNCALIBRATED  {name}  {GATE}  stage 2 of the simulation gate (#23) at the {mhz} MHz pick: E_cell, D and eta from our simulations; \
-         UNCALIBRATED until the gate closes (#24), its criteria 3 and 4 being open\n\n\
+         {}\n\n\
          E_cell/E_CMOS  {}..{}  [SIM on I]  one PISA-T step at {mhz} MHz, TT 25 °C: E_cell {} = slice {:.1} aJ (median wire) .. {:.1} aJ \
          (p90 wire; = median where the pick has none) per bit with copies x W {WORD_BITS} x L {WORD_LEVELS}/{SLICE_LEVELS} = {}; held bits {}..{} \
          x hold {:.1} aJ per bit per cycle = {} (#20 PR #294); over E_CMOS {:.2}..{:.2} pJ per RV32 instruction, the lowest and highest of \
@@ -321,6 +354,7 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
          eta  {}  [SIM on I]  the #18 bank at {mhz} MHz (PR #296, #142's basis): lowest locked run {} (Q models, alternating trace), \
          main gcd runs {}..{} (class-cost ends, driver efficiency 0.5..0.8 [I])\n\n\
          omitted  {}\n\n{assumes}\n{}\n",
+        calibration(hz, name),
         n(p.e_cell.0 / p.cmos.1),
         n(p.e_cell.1 / p.cmos.0),
         fj(p.e_cell),

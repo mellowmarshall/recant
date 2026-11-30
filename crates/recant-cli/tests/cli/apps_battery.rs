@@ -104,7 +104,7 @@ fn battery_events_are_the_live_engine_apps_against_baseline_a() {
         FRAME_HEADER_BYTES + inf.logits.len() as u32
     );
     for e in &ev {
-        assert!(e.label.contains("UNCALIBRATED"), "{}", e.label);
+        assert_eq!(e.label, crate::support::want_label(&e.set));
         assert!(0.0 < e.recant_j.0 && e.recant_j.0 <= e.recant_j.1, "{e:?}");
     }
 }
@@ -384,7 +384,10 @@ fn check_markdown(md: &str, ev: &[Event]) {
     let n = DUTY_HZ.len() * ev.len();
     assert_eq!(lines("### Amdahl"), n);
     assert_eq!(lines("### CR2032 lifetime"), n * HARVESTERS.len());
-    assert!(md.matches("UNCALIBRATED").count() >= ev.len());
+    for e in ev {
+        assert!(md.contains(&e.label), "{}", e.label);
+    }
+    assert!(md.contains("CALIBRATED (stage2-10MHz") && md.contains("UNCALIBRATED (stage2-1MHz"));
 }
 
 /// The section carries the system, every table, the labels and every
@@ -412,7 +415,7 @@ pub fn check_with_auv(tick: &Tick) {
     assert_eq!(ev.len(), cp.len());
     for (e, p) in ev.iter().zip(&cp) {
         assert_eq!(e.label, p.label());
-        assert!(e.label.contains("UNCALIBRATED"));
+        assert_eq!(e.label, crate::support::want_label(&p.name));
         assert_eq!(e.baseline_j, pid_a);
         let k = tank.iter().find(|k| k.set == p.name).expect("its tank");
         let rs: Vec<_> = rows.iter().filter(|r| r.set == p.name).collect();

@@ -97,8 +97,8 @@ the synopsis, the flags with their defaults and the exit codes
   run's, else the emulator's; a level that stopped has no u.
   With `--energy [--params PARAMS] [--cmos-ops N]` (issue #262), instead
   the energy figure of each level against CMOS, per η, as low–high
-  ranges, every figure labelled by its parameter set (UNCALIBRATED
-  while the simulation gate is open, with the [I] inputs that carry it) and with its tags
+  ranges, every figure labelled by its parameter set (CALIBRATED
+  where the simulation gate is closed at the set's pick, else UNCALIBRATED; with the [I] inputs that carry it either way) and with its tags
   (with `--lift`, `--cmos-ops` is required: a lifted forward count is not
   the CMOS count, so no figure rests on it):
   `crates/recant-energy` states the model, N_CMOS and the parameter

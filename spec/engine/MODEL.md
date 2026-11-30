@@ -53,7 +53,7 @@ A run's counters times per-event energies made in memory from the committed meas
 
 | Set | Label | SE own (aJ) | SE delivered (fJ) | Held bit own (aJ) | Held bit delivered (fJ) | r | η points | #301 stopped / restart / switches [I] (aJ) |
 |---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | 27.75..53.39 | 2.917..3.679 | 77.34 | 5.088 | 3.450..3.731 | 0.9455, 0.977, 0.9836 | 0.867 / 0.155 / 15156 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 27.75..53.39 | 2.917..3.679 | 77.34 | 5.088 | 3.450..3.731 | 0.9455, 0.977, 0.9836 | 0.867 / 0.155 / 15156 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 60.00..66.51 | 2.127..2.679 | 137.90 | 3.666 | 3.456..3.737 | 0.9624, 0.9768, 0.9826 | 3.464 / 0.333 / 11135 |
 
 Assumptions [I] (the sets' and the engine's):
@@ -71,7 +71,7 @@ Assumptions [I] (the sets' and the engine's):
 - `assume unit-levels`: a class's latency is the level count of its unit in stages.rs (one level one tick of the 8-phase 2LAL clock, timing.rs); the multipliers, the hop and the port are not simulated
 - `assume pe-units`: each PE has one unit per class with the SE counts of stages.rs (adder one measured pass, 504 SE; one multiplier of MULHX's size for MAC, MSUB and MULHX; a move unit of 64 SE), not designed
 
-### Against Baseline A at stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+### Against Baseline A at stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
 M = E_A / E_engine (low..high); η* = `eta_breakeven_point(fixed / E_A, dynamic / E_A)`, low..high end; run time = cycles / 10 MHz beside Baseline A's cycles / 500 MHz.
 
@@ -127,7 +127,7 @@ M = E_A / E_engine (low..high); η* = `eta_breakeven_point(fixed / E_A, dynamic 
 | INT8 GEMM tile | no Baseline A row | 0.9768 | 8.781..10.924 | 2.282..2.519 | – | – | – | – | 252.0 | – | – |
 | INT8 GEMM tile | no Baseline A row | 0.9826 | 7.185..8.841 | 1.889..2.070 | – | – | – | – | 252.0 | – | – |
 
-### Ledger lines at stage2-10MHz, η = 0.977 (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+### Ledger lines at stage2-10MHz, η = 0.977 (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
 The lines sum to the totals above.
 
@@ -194,7 +194,7 @@ The lines sum to the totals above.
 | INT8 GEMM tile | Gated | link latches | [SIM] | 0.030..0.030 | 0.156..0.169 |
 | INT8 GEMM tile | Gated | NullZero break-even: 31.6..29.5 cycles against 252 | | | |
 
-### Stated apart, never compared with Baseline A (stage2-10MHz, η = 0.977; UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+### Stated apart, never compared with Baseline A (stage2-10MHz, η = 0.977; CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
 - CMOS side of a boundary word [I], a LOWER BOUND: 32 Baseline A flop-cycles (1.047 fJ per bit, its lowest measured sequential energy per flop-cycle); no FIFO depth, control or converter. The adiabatic side is in the ledger (a port word's 64 SE).
 - Configuration load: every image word across a port, the CMOS side [I] and a port word's SE [SIM on I]; once per configuration.

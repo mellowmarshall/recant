@@ -56,7 +56,7 @@ fn prices_are_the_stage2_composition() {
         };
         assert!((p.se.own.0 / per(&med) - 1.0).abs() < 1e-12);
         assert!((p.se.own.1 / per(&p90) - 1.0).abs() < 1e-12);
-        assert!(p.label().starts_with("UNCALIBRATED (") && p.label().ends_with("; gate open)"));
+        assert_eq!(p.label(), crate::want_label(&p.name));
         let dec = t.front.one(&key("dec5_31", "p90")).expect("dec5_31 p90");
         let dec_own = dec.num("own_j").unwrap() + dec.num("copies_j").unwrap();
         assert_eq!(p.dec.own.1, dec_own);

@@ -28,7 +28,7 @@
 //! stage-2 point and both modes, against both Baseline A sums, and the
 //! continuous vs burst tank of [`crate::apps_tank`] at
 //! [`crate::apps_vib::INFERENCE_HZ`] [I]. Every row carries its set's
-//! UNCALIBRATED label. Baseline A runs `recant_workloads::qcnn`, not this
+//! label (CALIBRATED at 10 MHz, UNCALIBRATED at 1 MHz). Baseline A runs `recant_workloads::qcnn`, not this
 //! model: the ratio compares two architectures [I].
 
 use std::fmt::Write;

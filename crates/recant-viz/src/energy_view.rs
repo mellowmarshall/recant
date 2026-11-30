@@ -4,9 +4,10 @@
 //! (`recant_engine::baseline::rows_for`), at one stage-2 pick and its
 //! middle η point, the point of MODEL.md's headline tables.
 //!
-//! Every figure carries the set's label (`Prices::label`); while the set
-//! is uncalibrated (#23's gate open) the chart says **UNCALIBRATED** in a
-//! banner above the plot. Kernels without a Baseline A row are named, not
+//! Every figure carries the set's label (`Prices::label`, with the [I]
+//! inputs of the set); the banner above the plot says the set's own word:
+//! **CALIBRATED** at a pick whose gate is closed (#23, stage2-10MHz),
+//! **UNCALIBRATED** at one whose gate is open (stage2-1MHz). Kernels without a Baseline A row are named, not
 //! compared.
 
 use std::fmt::Display;
@@ -45,6 +46,8 @@ pub struct Comparison {
     pub label: String,
     /// Whether the set is calibrated.
     pub calibrated: bool,
+    /// The set's [I] inputs (`Prices::assumed`), CALIBRATED or not.
+    pub assumed: Vec<String>,
     /// The η point.
     pub eta: f64,
     /// The compared rows.
@@ -113,6 +116,7 @@ pub fn comparison(cases: &[Case], p: &Prices) -> Result<Comparison, String> {
         set: p.name.clone(),
         label: p.label(),
         calibrated: p.params.calibration.calibrated,
+        assumed: p.assumed(),
         eta,
         rows,
         unrowed,
@@ -213,8 +217,10 @@ pub fn svg(c: &Comparison) -> Result<String, String> {
             c.word()
         ),
         &format!(
-            "{}: the engine's characterized 2LAL ledger, Clocked and Gated (low..high end), against Baseline A's measured energy per run, at η = {}.",
-            c.label, c.eta
+            "{}; [I]: {}: the engine's characterized 2LAL ledger, Clocked and Gated (low..high end), against Baseline A's measured energy per run, at η = {}.",
+            c.label,
+            c.assumed.join(", "),
+            c.eta
         ),
     );
     doc.text_el(

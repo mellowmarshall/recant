@@ -141,7 +141,7 @@ fn budgets_pass_a_real_budget_and_refuse_a_tight_one() {
     );
     assert!(
         r.out
-            .contains("\"program\":\"spec/lang/examples/dot_product.rc\",\"label\":\"UNCALIBRATED")
+            .contains("\"program\":\"spec/lang/examples/dot_product.rc\",\"label\":\"CALIBRATED (stage2-10MHz, sim inputs; gate closed); [I]: class forward")
     );
     let entry =
         format!("{{\"procedure\":\"main\",\"limits\":{{\"data\":12,\"erased_bits\":0}},{worst},");

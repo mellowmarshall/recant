@@ -243,7 +243,7 @@ fn nvm(s: &mut String, events: &[Event]) {
 pub fn markdown(sys: &System, events: &[Event]) -> String {
     let names: Vec<&str> = apps(events).iter().map(|e| e.app.as_str()).collect();
     let mut s = format!(
-        "## App 4: system_battery_analyzer (#54)\n\nA CR2032 sensor node that wakes once per event, samples its ADC, runs one event of an app's compute and logs a frame to Tier-2 NVM, with or without an ambient harvester. Compute per event: the live runs of {}, Recant against Baseline A; Recant's figure is the envelope of every ledger row of the set plus each mode's burst tank (an UPPER BOUND of one wake's tank cost), Baseline A's its cheapest measured rows. Every energy is UNCALIBRATED while #23 is open (each set's label below). Not priced: {NOT_PRICED}.\n\n",
+        "## App 4: system_battery_analyzer (#54)\n\nA CR2032 sensor node that wakes once per event, samples its ADC, runs one event of an app's compute and logs a frame to Tier-2 NVM, with or without an ambient harvester. Compute per event: the live runs of {}, Recant against Baseline A; Recant's figure is the envelope of every ledger row of the set plus each mode's burst tank (an UPPER BOUND of one wake's tank cost), Baseline A's its cheapest measured rows. Every energy carries its set's label below: CALIBRATED at `stage2-10MHz` (#23's gate closed at 10 MHz), UNCALIBRATED at `stage2-1MHz` (gate open at 1 MHz); every [I] input stays [I]. Not priced: {NOT_PRICED}.\n\n",
         names.join("; ")
     );
     system(&mut s, sys);

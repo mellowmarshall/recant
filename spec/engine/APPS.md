@@ -1,30 +1,30 @@
 <!-- GENERATED from crates/recant-engine by recant-engine-report --apps; do not edit -->
 # Engine applications (Track 5): generated numbers
 
-The engine applications of `crates/recant-engine`, each section rendered from live runs of the report kernels (every result equal to its golden function), the ONNX CNNs (bit-exact with ONNX Runtime's record, row 0) and the committed tables. `scripts/generate/all.sh` writes this file; `--check` fails if it is stale. Every energy is UNCALIBRATED while #23 is open; [I] marks an input or assumption, `not priced [I]` work outside the ledger.
+The engine applications of `crates/recant-engine`, each section rendered from live runs of the report kernels (every result equal to its golden function), the ONNX CNNs (bit-exact with ONNX Runtime's record, row 0) and the committed tables. `scripts/generate/all.sh` writes this file; `--check` fails if it is stale. Every energy carries its price set's label: CALIBRATED where #23's gate is closed at the set's pick (`stage2-10MHz`), UNCALIBRATED where it is open (`stage2-1MHz`); a CALIBRATED set keeps every [I] input, each set's listed below; [I] marks an input or assumption, `not priced [I]` work outside the ledger.
 
 Price sets:
 
-- `stage2-10MHz`: UNCALIBRATED (stage2-10MHz, sim inputs; gate open)
-- `stage2-1MHz`: UNCALIBRATED (stage2-1MHz, sim inputs; gate open)
+- `stage2-10MHz`: CALIBRATED (stage2-10MHz, sim inputs; gate closed); [I]: class forward, class uncompute, class burn, class park, class memory, class control, assume levels-7/4, assume held-bits, assume adder-per-step, assume step-per-cycle, assume bank-20pF, assume bank-driver, assume bank-controller, assume bank-class-loads, assume ideal-drivers
+- `stage2-1MHz`: UNCALIBRATED (stage2-1MHz, sim inputs; gate open); [I]: class forward, class uncompute, class burn, class park, class memory, class control, assume levels-7/4, assume held-bits, assume adder-per-step, assume step-per-cycle, assume bank-20pF, assume bank-driver, assume bank-controller, assume bank-class-loads, assume ideal-drivers
 
 ## Index
 
-| App | Issue | Module | Unit of work | Ledger rows | Tank rows | UNCALIBRATED labels | [I] marks |
-|---|---|---|---|---|---|---|---|
-| App A: orbital compute ledger | #42 | `apps_orbital` | one run of each report kernel | 28 | 0 | 2 | 3 |
-| App B: 3D-stack thermal ledger | #43 | `apps_stack3d` | one report kernel per tier | 56 | 0 | 4 | 2 |
-| App 1: grid_phasor_monitor | #45 | `apps_grid` | one grid cycle (Q15 FFT + ChaCha20 + CRC-32) | 12 | 4 | 6 | 3 |
-| App 3: infra_vibration_anomaly (`qcnn`) | #48 | `apps_vib` | one inference (Q15 FIR + the qcnn GEMM tiles) | 12 | 4 | 6 | 7 |
-| App 3 on `digits_cnn1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 6 | 9 |
-| App 3 on `digits_cnn2d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 6 | 9 |
-| App 3 on `digits_resnet1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 6 | 9 |
+| App | Issue | Module | Unit of work | Ledger rows | Tank rows | CALIBRATED labels | UNCALIBRATED labels | [I] marks |
+|---|---|---|---|---|---|---|---|---|
+| App A: orbital compute ledger | #42 | `apps_orbital` | one run of each report kernel | 28 | 0 | 1 | 1 | 3 |
+| App B: 3D-stack thermal ledger | #43 | `apps_stack3d` | one report kernel per tier | 56 | 0 | 2 | 2 | 2 |
+| App 1: grid_phasor_monitor | #45 | `apps_grid` | one grid cycle (Q15 FFT + ChaCha20 + CRC-32) | 12 | 4 | 3 | 3 | 3 |
+| App 3: infra_vibration_anomaly (`qcnn`) | #48 | `apps_vib` | one inference (Q15 FIR + the qcnn GEMM tiles) | 12 | 4 | 3 | 3 | 7 |
+| App 3 on `digits_cnn1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 3 | 3 | 9 |
+| App 3 on `digits_cnn2d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 3 | 3 | 9 |
+| App 3 on `digits_resnet1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 3 | 3 | 9 |
 
 ## App A: orbital compute ledger (#42)
 
 Radiator flux 413.37 W/m² (ε = 0.9, T = 300 K, 1 face) [I]; radiator mass at 5 kg/m² [I]. Area ratio = the array's radiator over Baseline A's at Baseline A's run rate (E_engine / E_A); below 1 the array needs less radiator. `none` where no Baseline A workload does the work.
 
-### stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open)), η = 0.977
+### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed)), η = 0.977
 
 | Kernel | Mode | Energy (nJ) | Runs/(s·m²) | Radiator (cm²) | Radiator (mg) | LEO upsets/day | Baseline A | Baseline A runs/(s·m²) | Matched radiator (cm²) | Baseline A radiator (cm²) | Area ratio |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -71,7 +71,7 @@ Assumptions [I]:
 
 One copy of the kernel's array per tier; thermal limit 100 W/cm² of footprint [I]; up to 256 tiers. Throughput ratio = the array's stacked runs/(s·cm²) over Baseline A's. `none` where no Baseline A workload does the work.
 
-### stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open)), hybrid bonds, η = 0.977
+### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed)), hybrid bonds, η = 0.977
 
 | Kernel | Mode | Tier load (pF) | W/cm² per tier | Max tiers | Limit | η_3d | Stacked runs/(s·cm²) | Baseline A | Baseline A W/cm² per tier | Baseline A tiers | Baseline A runs/(s·cm²) | Throughput ratio |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -90,7 +90,7 @@ One copy of the kernel's array per tier; thermal limit 100 W/cm² of footprint [
 | Q15 FFT | Gated | 17.447 | 0.0558..0.0620 | 113..113 | skew | 0.9548 | 2.8522e8..2.8522e8 | `fft` | 37.424 | 2 | 1.0265e8 | 2.778..2.778 |
 | INT8 GEMM tile | Gated | 20.311 | 0.0754..0.0860 | 105..105 | skew | 0.9542 | 3.1056e9..3.1056e9 | none | – | – | – | – |
 
-### stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open)), TSV array, η = 0.977
+### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed)), TSV array, η = 0.977
 
 | Kernel | Mode | Tier load (pF) | W/cm² per tier | Max tiers | Limit | η_3d | Stacked runs/(s·cm²) | Baseline A | Baseline A W/cm² per tier | Baseline A tiers | Baseline A runs/(s·cm²) | Throughput ratio |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -156,7 +156,7 @@ Assumptions [I]:
 
 One grid cycle = Q15 FFT + ChaCha20 + CRC-32 once each, priced by the ledger at every η of the set; Baseline A = the exact sum of the matching Baseline A rows (one sum per CRC-32 row). Ratio = the array's energy over Baseline A's. Harmonic detector: not measured (no golden reference).
 
-### stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
 | Mode | η | Q15 FFT (nJ) | ChaCha20 (nJ) | CRC-32 (nJ) | Grid cycle (nJ) | Baseline A | Baseline A (nJ) | Ratio | Harmonic detector |
 |---|---|---|---|---|---|---|---|---|---|
@@ -196,8 +196,8 @@ Assumed: three kernels back to back on one tank, configuration load not priced [
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Clocked | 0.977 | 6297 | 200000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 275.754 | 7.756 | 5448 | 246.207..331.815 | 521.961..607.569 | 253.963..339.571 |
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Gated | 0.977 | 6297 | 200000 | 17.447 | 8.142 | 14 | 233.584 | 620.608 | 1045 | 5227 | yes | 120.355 | 3.619 | 5604 | 26.259..29.019 | 146.614..149.374 | 29.878..32.638 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 6297 | 200000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 275.754 | 7.756 | 5448 | 246.207..331.815 | 521.961..607.569 | 253.963..339.571 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 6297 | 200000 | 17.447 | 8.142 | 14 | 233.584 | 620.608 | 1045 | 5227 | yes | 120.355 | 3.619 | 5604 | 26.259..29.019 | 146.614..149.374 | 29.878..32.638 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 6297 | 20000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 14.332 | 6.485 | 6201 | 219.410..272.969 | 233.742..287.301 | 225.895..279.454 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 6297 | 20000 | 17.447 | 8.142 | 14 | 171.615 | 455.959 | 1203 | 6017 | yes | 6.352 | 3.019 | 6393 | 23.632..25.513 | 29.983..31.865 | 26.650..28.532 |
 
@@ -205,7 +205,7 @@ Assumed: three kernels back to back on one tank, configuration load not priced [
 
 One inference = the Q15 FIR + 73 qcnn GEMM tiles (conv1, conv2, fc; each bit-exact with `qcnn::Cnn::trace` and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + the whole network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every tile's A matrix, the fc tile's padding rows included) not priced [I]; controller-side 2×2 max pooling (pool1, pool2) and the flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I] (452 weight bytes).
 
-### stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
 | Mode | η | Q15 FIR (nJ) | conv1 (nJ) | conv2 (nJ) | fc (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio |
 |---|---|---|---|---|---|---|---|---|---|
@@ -245,8 +245,8 @@ Assumed: the FIR and every tile back to back on one tank, configuration load not
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Clocked | 0.977 | 18604 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14209.459 | 7.756 | 5448 | 727.399..980.321 | 14936.858..15189.780 | 735.155..988.077 |
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Gated | 0.977 | 18604 | 10000000 | 20.311 | 16.836 | 14 | 264.804 | 706.253 | 1036 | 5181 | yes | 7050.289 | 4.827 | 5556 | 171.482..195.493 | 7221.771..7245.782 | 176.309..200.320 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 18604 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14209.459 | 7.756 | 5448 | 727.399..980.321 | 14936.858..15189.780 | 735.155..988.077 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 18604 | 10000000 | 20.311 | 16.836 | 14 | 264.804 | 706.253 | 1036 | 5181 | yes | 7050.289 | 4.827 | 5556 | 171.482..195.493 | 7221.771..7245.782 | 176.309..200.320 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 18604 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1026.454 | 6.485 | 6201 | 648.229..806.466 | 1674.683..1832.920 | 654.714..812.951 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 18604 | 1000000 | 20.311 | 16.836 | 14 | 194.554 | 518.882 | 1196 | 5980 | yes | 509.892 | 3.961 | 6355 | 153.571..169.474 | 663.464..679.367 | 157.533..173.436 |
 
@@ -259,7 +259,7 @@ One inference = the Q15 FIR + 11 GEMM tiles of the ONNX model (each bit-exact wi
 | 0 | -22927..=49837 | 6 | 738153 | 1 |
 | 2 | -144899..=161325 | 6 | 451191 | 1 |
 
-### stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
 | Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
 |---|---|---|---|---|---|---|---|---|
@@ -299,8 +299,8 @@ Assumed: the FIR and every tile back to back on one tank, configuration load not
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Clocked | 0.977 | 4968 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14228.871 | 7.756 | 5448 | 194.244..261.784 | 14423.115..14490.655 | 202.000..269.541 |
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Gated | 0.977 | 4968 | 10000000 | 16.597 | 10.239 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5959.818 | 3.778 | 5621 | 30.288..35.074 | 5990.106..5994.892 | 34.066..38.853 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 4968 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14228.871 | 7.756 | 5448 | 194.244..261.784 | 14423.115..14490.655 | 202.000..269.541 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 4968 | 10000000 | 16.597 | 10.239 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5959.818 | 3.778 | 5621 | 30.288..35.074 | 5990.106..5994.892 | 34.066..38.853 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 4968 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1040.716 | 6.485 | 6201 | 173.103..215.358 | 1213.819..1256.074 | 179.588..221.843 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 4968 | 1000000 | 16.597 | 10.239 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 436.190 | 3.120 | 6406 | 27.081..30.211 | 463.271..466.401 | 30.201..33.331 |
 
@@ -313,7 +313,7 @@ One inference = the Q15 FIR + 19 GEMM tiles of the ONNX model (each bit-exact wi
 | 0 | -45202..=67817 | 3 | 4359437 | 1 |
 | 2 | -177443..=150997 | 4 | 2683351 | 1 |
 
-### stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
 | Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
 |---|---|---|---|---|---|---|---|---|
@@ -353,8 +353,8 @@ Assumed: the FIR and every tile back to back on one tank, configuration load not
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Clocked | 0.977 | 6592 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14226.559 | 7.756 | 5448 | 257.741..347.359 | 14484.300..14573.919 | 265.497..355.116 |
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Gated | 0.977 | 6592 | 10000000 | 16.597 | 11.370 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5958.944 | 3.873 | 5621 | 44.554..51.534 | 6003.499..6010.478 | 48.427..55.407 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 6592 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14226.559 | 7.756 | 5448 | 257.741..347.359 | 14484.300..14573.919 | 265.497..355.116 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 6592 | 10000000 | 16.597 | 11.370 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5958.944 | 3.873 | 5621 | 44.554..51.534 | 6003.499..6010.478 | 48.427..55.407 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 6592 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1039.018 | 6.485 | 6201 | 229.689..285.757 | 1268.706..1324.775 | 236.174..292.242 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 6592 | 1000000 | 16.597 | 11.370 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 435.548 | 3.189 | 6406 | 39.790..44.357 | 475.338..479.905 | 42.980..47.546 |
 
@@ -368,7 +368,7 @@ One inference = the Q15 FIR + 35 GEMM tiles of the ONNX model (each bit-exact wi
 | 1 | -28372..=42506 | 4 | 2396945 | 1 |
 | 4 | -151739..=168832 | 7 | 290695 | 1 |
 
-### stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
 | Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
 |---|---|---|---|---|---|---|---|---|
@@ -408,7 +408,7 @@ Assumed: the FIR and every tile back to back on one tank, configuration load not
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Clocked | 0.977 | 8384 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14224.008 | 7.756 | 5448 | 327.806..441.787 | 14551.815..14665.795 | 335.563..449.544 |
-| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Gated | 0.977 | 8384 | 10000000 | 16.597 | 12.097 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5957.969 | 3.966 | 5621 | 60.413..69.662 | 6018.382..6027.631 | 64.379..73.628 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 8384 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14224.008 | 7.756 | 5448 | 327.806..441.787 | 14551.815..14665.795 | 335.563..449.544 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 8384 | 10000000 | 16.597 | 12.097 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5957.969 | 3.966 | 5621 | 60.413..69.662 | 6018.382..6027.631 | 64.379..73.628 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 8384 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1037.143 | 6.485 | 6201 | 292.128..363.439 | 1329.272..1400.582 | 298.613..369.924 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 8384 | 1000000 | 16.597 | 12.097 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 434.831 | 3.258 | 6406 | 53.845..59.903 | 488.676..494.734 | 57.102..63.160 |

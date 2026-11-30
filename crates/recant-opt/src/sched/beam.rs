@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 /// Adiabatic dual-issue and capacitance-spreading score of a block or segment
-/// schedule (UNCALIBRATED `[I]` capacitance weights until `#23` closes).
+/// schedule (UNCALIBRATED `[I]` capacitance weights: no `#23` gate criterion covers them).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScheduleScore {
     /// Greedy Invariant-9 pairs without shared backend scratch temporaries.

@@ -28,26 +28,42 @@ fn every_energy_datum_is_the_ledger_or_baseline_a() {
 }
 
 #[test]
-fn the_energy_view_is_labelled_uncalibrated() {
+fn the_energy_view_is_labelled_with_its_set_word() {
     let cs = cases::all().unwrap();
     for p in Prices::all(&Tables::committed().unwrap()).unwrap() {
-        // The committed stage-2 sets are uncalibrated (#23's gate open).
-        assert!(!p.params.calibration.calibrated);
-        assert!(p.label().starts_with(recant_energy::UNCALIBRATED));
+        // #23's gate is closed at 10 MHz and open at 1 MHz.
+        let closed = p.name == "stage2-10MHz";
+        let word = if closed { "CALIBRATED" } else { "UNCALIBRATED" };
+        assert_eq!(p.params.calibration.calibrated, closed);
+        assert!(p.label().starts_with(&format!("{word} (")));
         let c = comparison(&cs, &p).unwrap();
-        assert_eq!(c.word(), "UNCALIBRATED");
+        assert_eq!(c.word(), word);
         let text = svg(&c).unwrap();
         let root = parse(&text).unwrap();
-        assert_eq!(root.attr("data-calibration"), Some("UNCALIBRATED"));
-        assert!(root.find("title")[0].text.contains("UNCALIBRATED"));
+        assert_eq!(root.attr("data-calibration"), Some(word));
+        assert!(root.find("title")[0].text.ends_with(&format!("— {word}")));
+        let desc = &root.find("desc")[0].text;
+        assert!(!c.assumed.is_empty() && c.assumed == p.assumed());
+        for a in [
+            "class forward",
+            "class memory",
+            "class control",
+            "assume levels-7/4",
+        ] {
+            assert!(c.assumed.iter().any(|x| x == a), "{a}");
+        }
+        assert!(
+            desc.contains(&format!("[I]: {}", c.assumed.join(", "))),
+            "{desc}"
+        );
         let banner = root
             .find("g")
             .into_iter()
             .find(|g| g.attr("class") == Some("banner"))
             .expect("no banner");
-        assert_eq!(banner.attr("data-calibration"), Some("UNCALIBRATED"));
+        assert_eq!(banner.attr("data-calibration"), Some(word));
         let words = banner.all_text();
-        assert!(words.contains("⚠ UNCALIBRATED"), "{words}");
+        assert_eq!(words.contains("⚠ UNCALIBRATED"), !closed, "{words}");
         assert!(words.contains(&p.label()), "{words}");
         let all = root.all_text();
         assert!(

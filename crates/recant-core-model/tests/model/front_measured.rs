@@ -401,7 +401,8 @@ pub fn ab(w: &Workload, b: &recant_core_model::energy::Baseline, t: &Tables) -> 
         .collect();
     let text = measured_markdown(w, b, &prices).expect("the measured report");
     assert!(
-        text.contains("UNCALIBRATED") && text.contains("gate open"),
+        text.contains("CALIBRATED (stage2-10MHz, sim inputs; gate closed)")
+            && text.contains("UNCALIBRATED (stage2-1MHz, sim inputs; gate open)"),
         "{text}"
     );
     assert!(

@@ -3,8 +3,9 @@
 //!
 //! **Calibration status (`UNCALIBRATED` / `[I]`).** Every stage-equivalent count
 //! and capacitance figure reported here is `UNCALIBRATED` (`[I]` model
-//! assumptions over the #18 bank's carrying stage) until the simulation gate
-//! `#23` closes.
+//! assumptions over the #18 bank's carrying stage): no criterion of the
+//! simulation gate `#23` covers them, so they stay `UNCALIBRATED` at every
+//! pick, the gate-closed 10 MHz pick included.
 //!
 //! **Single-source reuse (Playbook §4).** Rail stage capacitance (`stage.c`),
 //! ballast enable gate capacitance (`stage.c_gate`), and per-cycle binary
@@ -32,7 +33,7 @@ use crate::pipeline::{Core, CycleSnap};
 use crate::timing::{EX_LEVELS, TICKS};
 use crate::uop::Class;
 
-/// Calibration tag attached to every [`TankTrace`] while `#23` is open.
+/// Calibration tag attached to every [`TankTrace`] (its `[I]` stage model).
 pub const CALIBRATION: &str = UNCALIBRATED;
 
 /// Active 2LAL stage-equivalents of one 5-ramp MEM access `[I]`.
@@ -81,7 +82,7 @@ pub struct TankRow {
 /// Per-cycle 8-phase resonant tank trace of a `Core` run (`UNCALIBRATED` / `[I]`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TankTrace {
-    /// Calibration label (`UNCALIBRATED` while `#23` is open).
+    /// Calibration label (`UNCALIBRATED`: the `[I]` stage model).
     pub label: &'static str,
     /// Per-cycle rows.
     pub rows: Vec<TankRow>,

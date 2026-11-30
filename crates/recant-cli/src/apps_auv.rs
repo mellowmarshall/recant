@@ -24,8 +24,8 @@
 //! and the restated core (#410, the front end priced [I]). Baseline A is
 //! `ekf_q16` / [`EKF_STEPS`] + `pid` / 32 from `baseline_a.tsv`; the ratio
 //! is against the `pid` part only, whose row runs the plant and harness
-//! too [I]. Every row carries its set's label, UNCALIBRATED while #23 is
-//! open.
+//! too [I]. Every row carries its set's label: CALIBRATED at 10 MHz,
+//! UNCALIBRATED at 1 MHz (#23's gate state at each pick).
 //!
 //! **Continuous vs burst.** The tick's tank at [`TICK_HZ`] [I] is
 //! [`crate::apps_auv_tank`], from the core model's own tank traces.

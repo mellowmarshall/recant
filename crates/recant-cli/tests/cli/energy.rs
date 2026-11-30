@@ -4,8 +4,8 @@
 //! own counts and the set's own values; #142 stage 2's multiplier table
 //! reproduced from data-only pricing; what pricing control and memory does
 //! to a loop kernel; a changed parameter; the [SIM]-only mark; the
-//! set's label (CALIBRATED for the default stage-2 set, UNCALIBRATED for
-//! #142's stage-1 inputs) with its [I] inputs and the tags in both outputs;
+//! set's label (CALIBRATED for the default 10 MHz stage-2 set, UNCALIBRATED
+//! for the 1 MHz set and #142's stage-1 inputs) with its [I] inputs and the tags in both outputs;
 //! and the usage errors.
 
 use crate::profile::{LIFT_BUDGET, opts, suite_ir};
@@ -340,13 +340,14 @@ fn a_sim_only_input_is_marked() {
     assert!(f.sim_only.is_empty(), "{:?}", f.sim_only);
 }
 
-/// Every output of the default set is labelled UNCALIBRATED (stage2-10MHz,
-/// sim inputs; gate open), each η row and each figure, names the [I]
+/// Every output of the default set is labelled CALIBRATED (stage2-10MHz,
+/// sim inputs; gate closed), each η row and each figure, names the [I]
 /// inputs that still carry it (class costs and composition assumptions),
 /// states the set's omitted costs,
 /// and lists exactly the inputs that carry it, each with its tag: a
 /// spilled program's memory cost, a loop's control cost, never a class with
-/// no steps. #142's set is labelled UNCALIBRATED. The binary prints the
+/// no steps. The 1 MHz set and #142's set are labelled UNCALIBRATED. The
+/// binary prints the
 /// library's outputs.
 #[test]
 fn every_output_is_labelled_and_tagged() {
@@ -362,7 +363,7 @@ fn every_output_is_labelled_and_tagged() {
     let t = table(&pr, &p, DEFAULT_PATH, &DEFAULT);
     assert!(
         t.starts_with(&format!(
-            "energy of {file}: UNCALIBRATED (stage2-10MHz; gate open;"
+            "energy of {file}: CALIBRATED (stage2-10MHz; gate closed;"
         )),
         "{t}"
     );
@@ -371,13 +372,13 @@ fn every_output_is_labelled_and_tagged() {
         .filter(|l| l.starts_with("  0."))
         .collect::<Vec<_>>();
     assert_eq!(rows.len(), 2 * p.eta.0.len(), "{t}");
-    assert!(rows.iter().all(|l| l.ends_with(" UNCALIBRATED")), "{t}");
+    assert!(rows.iter().all(|l| l.ends_with(" CALIBRATED")), "{t}");
     let omitted = "\nomitted from every figure: instruction fetch and decode";
     assert!(t.contains(omitted), "{t}");
     let names = recant_energy::calibrate::ASSUMPTIONS.map(|(n, _)| format!("assume {n}"));
     let assumes: String = names.iter().map(|n| format!(", {n}")).collect();
     let tagged: String = names.iter().map(|n| format!(", {n} [I]")).collect();
-    let label = "  label: UNCALIBRATED (stage2-10MHz, sim inputs; gate open); [I]: class forward";
+    let label = "  label: CALIBRATED (stage2-10MHz, sim inputs; gate closed); [I]: class forward";
     let (label_r, label_p) = (
         format!("{label}, class control{assumes}\n"),
         format!("{label}, class memory, class control{assumes}\n"),
@@ -386,6 +387,24 @@ fn every_output_is_labelled_and_tagged() {
         (t.matches(&label_r).count(), t.matches(&label_p).count()),
         (1, 1),
         "{t}"
+    );
+    let one = parse(include_str!(
+        "../../../recant-energy/params/stage2_1mhz.params"
+    ))
+    .expect("1 MHz");
+    let m = table(&pr, &one, "stage2_1mhz.params", &DEFAULT);
+    assert!(
+        m.starts_with(&format!(
+            "energy of {file}: UNCALIBRATED (stage2-1MHz; gate open;"
+        )),
+        "{m}"
+    );
+    let label_1 = "  label: UNCALIBRATED (stage2-1MHz, sim inputs; gate open); [I]: class forward";
+    assert!(
+        m.contains(&format!(
+            "{label_1}, class memory, class control{assumes}\n"
+        )),
+        "{m}"
     );
     let u = table(&pr, &stage1_142(), "142.params", &DEFAULT);
     assert!(
@@ -437,11 +456,11 @@ fn every_output_is_labelled_and_tagged() {
     let j = json(&pr, &p, DEFAULT_PATH, &DEFAULT);
     assert!(
         j.starts_with(&format!(
-            "{{\"schema\":\"{SCHEMA}\",\"calibration\":\"UNCALIBRATED\",\"set\":\"stage2-10MHz\",\"gate\":\"open\",\"omitted\":\"instruction fetch"
+            "{{\"schema\":\"{SCHEMA}\",\"calibration\":\"CALIBRATED\",\"set\":\"stage2-10MHz\",\"gate\":\"closed\",\"omitted\":\"instruction fetch"
         )),
         "{j}"
     );
-    let fig = "\"figure\":{\"calibration\":\"UNCALIBRATED\",\"assumed\":[\"class forward\",";
+    let fig = "\"figure\":{\"calibration\":\"CALIBRATED\",\"assumed\":[\"class forward\",";
     assert_eq!(j.matches(fig).count(), 2, "{j}");
     let tag = |n: &str| format!("{{\"name\":\"{n}\",\"tag\":\"I\"}}");
     let sim = |n: &str| format!("{{\"name\":\"{n}\",\"tag\":\"SIM on I\"}}");

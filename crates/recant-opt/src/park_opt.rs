@@ -29,8 +29,8 @@
 //! work-step length `L` is parked ONLY when strictly above break-even:
 //! `L * idle_step > park*_cost + wake*_cost`. Static loop-body span lengths
 //! and `park`/`wake` transitions inside loops are each counted once per
-//! reachable block (not weighted by trip counts) until calibrated energy prices
-//! land (#23). Both input and output are strictly guarded by `wf::check` and
+//! reachable block (not weighted by trip counts): the pass reads no stage-2
+//! prices (#23). Both input and output are strictly guarded by `wf::check` and
 //! `park::trace_main` (the exact same check as `park::check`), so ill-formed
 //! or park-faulting modules are returned unchanged (preserving `SParked` stops
 //! identically), and total idle/park cost strictly drops whenever any span is
@@ -64,7 +64,7 @@ pub struct ParkPrice {
 }
 
 impl Default for ParkPrice {
-    /// Sensible adiabatic defaults (UNCALIBRATED until #23 closes): NullZero
+    /// Sensible adiabatic defaults (UNCALIBRATED `[I]`, no stage-2 set): NullZero
     /// `parkz`/`wakez` breaks even above 4 idle steps (`2 + 2`) and peak
     /// `park`/`wake` breaks even above 8 idle steps (`4 + 4`).
     fn default() -> ParkPrice {
@@ -132,7 +132,7 @@ impl ParkPrice {
     /// Total idle-refresh + park/wake transition cost of `m`'s `main`.
     ///
     /// Static loop-body span lengths and `park`/`wake` transitions are each
-    /// counted once per reachable block until calibrated prices land (#23).
+    /// counted once per reachable block: the pass reads no stage-2 prices (#23).
     pub fn total(&self, m: &Module) -> u64 {
         let callees = pebble::callee_events(m);
         self.main_total(m, &callees)

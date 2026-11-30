@@ -188,26 +188,34 @@ pub fn markdown(prices: &[Prices], secs: &[Section]) -> String {
     let mut s = String::from(HEADER);
     let _ = writeln!(
         s,
-        "# Engine applications (Track 5): generated numbers\n\nThe engine applications of `crates/recant-engine`, each section rendered from live runs of the report kernels (every result equal to its golden function), the ONNX CNNs (bit-exact with ONNX Runtime's record, row {ONNX_ROW}) and the committed tables. `scripts/generate/all.sh` writes this file; `--check` fails if it is stale. Every energy is UNCALIBRATED while #23 is open; [I] marks an input or assumption, `not priced [I]` work outside the ledger.\n\nPrice sets:\n"
+        "# Engine applications (Track 5): generated numbers\n\nThe engine applications of `crates/recant-engine`, each section rendered from live runs of the report kernels (every result equal to its golden function), the ONNX CNNs (bit-exact with ONNX Runtime's record, row {ONNX_ROW}) and the committed tables. `scripts/generate/all.sh` writes this file; `--check` fails if it is stale. Every energy carries its price set's label: CALIBRATED where #23's gate is closed at the set's pick (`stage2-10MHz`), UNCALIBRATED where it is open (`stage2-1MHz`); a CALIBRATED set keeps every [I] input, each set's listed below; [I] marks an input or assumption, `not priced [I]` work outside the ledger.\n\nPrice sets:\n"
     );
     for p in prices {
-        let _ = writeln!(s, "- `{}`: {}", p.name, p.label());
+        let _ = writeln!(
+            s,
+            "- `{}`: {}; [I]: {}",
+            p.name,
+            p.label(),
+            p.assumed().join(", ")
+        );
     }
     let _ = writeln!(
         s,
-        "\n## Index\n\n| App | Issue | Module | Unit of work | Ledger rows | Tank rows | UNCALIBRATED labels | [I] marks |\n|---|---|---|---|---|---|---|---|"
+        "\n## Index\n\n| App | Issue | Module | Unit of work | Ledger rows | Tank rows | CALIBRATED labels | UNCALIBRATED labels | [I] marks |\n|---|---|---|---|---|---|---|---|---|"
     );
     for x in secs {
+        let uncal = x.markdown.matches("UNCALIBRATED").count();
         let _ = writeln!(
             s,
-            "| {} | {} | `{}` | {} | {} | {} | {} | {} |",
+            "| {} | {} | `{}` | {} | {} | {} | {} | {} | {} |",
             x.app,
             x.issue,
             x.module,
             x.unit,
             x.ledger_rows,
             x.tank_rows,
-            x.markdown.matches("UNCALIBRATED").count(),
+            x.markdown.matches("CALIBRATED").count() - uncal,
+            uncal,
             x.markdown.matches("[I]").count()
         );
     }

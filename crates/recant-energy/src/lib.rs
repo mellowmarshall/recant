@@ -1,11 +1,12 @@
 //! The energy cost model (issue #262, part of #24; #142's reference
 //! design): a real program's measured step counts, by class, turned into
 //! an energy figure against CMOS, every input tagged by its source. A
-//! figure is labelled by its parameter set ([`label`]): UNCALIBRATED until
-//! the simulation gate (#23) closes (#24's rule), whether or not the set's
-//! model inputs (E_cell, D, η) come from our simulations; the label says
-//! which, and lists the [I] inputs (class costs and composition
-//! assumptions) that carry the figure.
+//! figure is labelled by its parameter set ([`label`]): UNCALIBRATED unless
+//! the simulation gate (#23) is closed at the set's pick (#24's rule),
+//! whether or not the set's model inputs (E_cell, D, η) come from our
+//! simulations; the label says which, and lists the [I] inputs (class
+//! costs and composition assumptions) that carry the figure, CALIBRATED
+//! or not.
 //!
 //! This doc is the one statement of the model. The parameter set and its
 //! format are in [`params`]; the default set is the generated data file
@@ -73,7 +74,8 @@ pub use params::{Base, CALIBRATED, Calibration, Cost, Params, Tag, UNCALIBRATED,
 /// Width of one architectural machine word, in bits.
 pub const WORD_BITS: u64 = 32;
 
-/// The default parameter set: the stage-2 set at the 10 MHz pick (UNCALIBRATED, gate open).
+/// The default parameter set: the stage-2 set at the 10 MHz pick (CALIBRATED, gate closed;
+/// its [I] inputs stay [I]).
 pub const DEFAULT: &str = include_str!("../params/stage2_10mhz.params");
 
 /// Where the default parameter set is, for the outputs.
@@ -315,8 +317,27 @@ pub fn assumed_inputs(e: &Estimate) -> Vec<&str> {
     i.map(|c| c.name.as_str()).collect()
 }
 
-/// The label of a figure of `e` under `p`, e.g. `UNCALIBRATED
-/// (stage2-10MHz, sim inputs; gate open); [I]: ...`: the set's word and
+/// Every [I] input of the set `p`, named as [`label`] names them: its
+/// model inputs that are [I], its [I] class costs, then its `assume` lines.
+pub fn set_assumed(p: &Params) -> Vec<String> {
+    let model = [
+        (params::E_CELL, &p.e_cell),
+        (params::D, &p.d),
+        (params::ETA, &p.eta.1),
+    ];
+    let mut v: Vec<String> = model
+        .iter()
+        .filter(|(_, v)| v.tag == Tag::I)
+        .map(|(n, _)| n.to_string())
+        .collect();
+    let classes = p.costs.iter().filter(|c| c.k.tag == Tag::I);
+    v.extend(classes.map(|c| format!("class {}", c.class)));
+    v.extend(p.assumptions.iter().map(|(n, _)| format!("assume {n}")));
+    v
+}
+
+/// The label of a figure of `e` under `p`, e.g. `CALIBRATED
+/// (stage2-10MHz, sim inputs; gate closed); [I]: ...`: the set's word and
 /// name, whether its model inputs (E_cell, D, η) all come from our
 /// simulation, whether the gate is open, then the [I] inputs that carry
 /// the figure.

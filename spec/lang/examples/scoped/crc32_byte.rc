@@ -7,6 +7,13 @@
 // ancillas. Outputs match `recant_workloads::crc32::checksum` bit for bit on
 // 4-byte messages ("1234" -> 0x9be3e0a3, "abcd" -> 0xed82cd11).
 //
+// Contract of crc32_byte (proved by Z3 on its template, `recant check
+// --prove`, with the first run line's fuel): the bitwise update is the
+// table-driven (Sarwate) one, reg' = (reg >> 8) ^ T[(reg ^ byte) & 0xFF],
+// with the table written by its linear basis: T[i] is the XOR of T[2^j]
+// over the bits j of i (T1 .. T128 are T[2^0] .. T[2^7]). count gains 1,
+// and byte is kept.
+//
 // Store order: ctx__reg, ctx__count, out; slots: b, i, byte.
 // Memory: array msg[4] at m[0..4].
 //
@@ -20,6 +27,14 @@ const LAST_BIT = 7
 const INIT = 0xFFFFFFFF
 const MSG_LEN = 4
 const LAST_BYTE = 3
+const T1 = 0x77073096
+const T2 = 0xEE0E612C
+const T4 = 0x076DC419
+const T8 = 0x0EDB8832
+const T16 = 0x1DB71064
+const T32 = 0x3B6E20C8
+const T64 = 0x76DC4190
+const T128 = 0xEDB88320
 
 struct Crc32 { reg, count }
 
@@ -28,6 +43,17 @@ out
 array msg[MSG_LEN]
 
 procedure crc32_byte(struct Crc32 st, byte)
+  ensures st.reg == (old(st.reg) >> 8)
+    ^ (((old(st.reg) ^ byte) >> 0 & 1) * T1)
+    ^ (((old(st.reg) ^ byte) >> 1 & 1) * T2)
+    ^ (((old(st.reg) ^ byte) >> 2 & 1) * T4)
+    ^ (((old(st.reg) ^ byte) >> 3 & 1) * T8)
+    ^ (((old(st.reg) ^ byte) >> 4 & 1) * T16)
+    ^ (((old(st.reg) ^ byte) >> 5 & 1) * T32)
+    ^ (((old(st.reg) ^ byte) >> 6 & 1) * T64)
+    ^ (((old(st.reg) ^ byte) >> 7 & 1) * T128)
+  ensures st.count == old(st.count) + 1
+  ensures byte == old(byte)
   st.reg ^= byte & BYTE_MASK;
   for b = 0 to LAST_BIT do
     st.reg rotr= 1;

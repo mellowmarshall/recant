@@ -8,6 +8,7 @@ mod fft;
 mod kernels;
 mod ledger;
 mod map;
+mod map_ekf;
 mod map_fft;
 mod map_guarded_call;
 mod map_if;

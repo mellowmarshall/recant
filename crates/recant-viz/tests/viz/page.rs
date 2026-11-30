@@ -89,10 +89,11 @@ fn the_page_carries_every_view_and_every_datum() {
             "clock", "tank", "energy", "sweep", "tid", "ballast", "charge", "spice"
         ]
     );
-    assert_eq!(heads[2], "3 · Energy against Baseline A (UNCALIBRATED)");
+    let mixed = "stage2-10MHz CALIBRATED; stage2-1MHz UNCALIBRATED";
+    assert_eq!(heads[2], format!("3 · Energy against Baseline A ({mixed})"));
     assert_eq!(
         heads[3],
-        "4 · Operating-point sweep against Baseline A (UNCALIBRATED)"
+        format!("4 · Operating-point sweep against Baseline A ({mixed})")
     );
     assert_eq!(heads[4], "5 · ASAP7 TID conduction sweep (UNCALIBRATED)");
     let flag = root
@@ -101,6 +102,34 @@ fn the_page_carries_every_view_and_every_datum() {
         .find(|p| p.attr("data-calibration") == Some("UNCALIBRATED"))
         .expect("no UNCALIBRATED note");
     assert!(flag.all_text().starts_with("⚠ UNCALIBRATED"));
+    let flags: Vec<String> = root
+        .find("p")
+        .into_iter()
+        .filter(|p| p.attr("data-calibration") == Some("UNCALIBRATED"))
+        .map(|p| p.all_text())
+        .collect();
+    assert!(
+        flags
+            .iter()
+            .any(|f| f.contains("the figures of stage2-1MHz come"))
+    );
+    assert!(
+        flags.iter().all(|f| !f.contains("stage2-10MHz")),
+        "{flags:?}"
+    );
+    let assumed: Vec<String> = root
+        .find("p")
+        .into_iter()
+        .filter(|p| p.attr("data-assumed") == Some("I"))
+        .map(|p| p.all_text())
+        .collect();
+    assert_eq!(assumed.len(), 2, "{assumed:?}");
+    assert!(assumed[0].starts_with(
+        "stage2-10MHz: CALIBRATED (stage2-10MHz, sim inputs; gate closed); [I]: class forward"
+    ));
+    assert!(assumed[1].starts_with(
+        "stage2-1MHz: UNCALIBRATED (stage2-1MHz, sim inputs; gate open); [I]: class forward"
+    ));
 }
 
 #[test]

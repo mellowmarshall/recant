@@ -9,7 +9,8 @@
 //! 2. [`tank_view`]: a kernel's per-cycle, per-phase tank load,
 //!    `recant_engine::tank_trace`;
 //! 3. [`energy_view`]: the engine's energy ledger against Baseline A,
-//!    labelled **UNCALIBRATED** while the stage-2 sets are;
+//!    each figure labelled with its own set's word (CALIBRATED at a pick
+//!    whose gate is closed, UNCALIBRATED at one whose gate is open);
 //! 4. [`sweep_view`]: that ledger at every stage-2 pick on a clock axis,
 //!    against Baseline A at its own clock, labelled the same way;
 //! 5. [`tid_view`]: the ASAP7 TID threshold-shift sweep against the

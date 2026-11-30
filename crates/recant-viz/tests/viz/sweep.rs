@@ -91,7 +91,9 @@ fn every_sweep_datum_is_the_ledger_or_baseline_a_at_its_clock() {
 }
 
 #[test]
-fn the_sweep_is_labelled_uncalibrated_with_every_set_label() {
+fn the_mixed_sweep_is_labelled_uncalibrated_with_every_set_label() {
+    // stage2-10MHz is CALIBRATED, stage2-1MHz is not: the figure, of both,
+    // says UNCALIBRATED and carries each set's own label.
     let (_, prices, _, s) = real();
     assert_eq!(s.word(), "UNCALIBRATED");
     for i in 0..s.tracks.len() {

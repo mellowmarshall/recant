@@ -1,8 +1,8 @@
 //! The energy ledger: the model's event counts times per-event energies
 //! made from the measured tables by the stage-2 composition
 //! (`recant_energy::calibrate`), never copied by hand, at each stage-2
-//! clock pick. Every figure is UNCALIBRATED while #23's gate is open; the
-//! label is the stage-2 set's own.
+//! clock pick. Every figure's label is the stage-2 set's own: CALIBRATED
+//! at 10 MHz (#23's gate closed), UNCALIBRATED at 1 MHz (gate open).
 //!
 //! **Per-event energies** (joules; low end median wire, high end p90 wire,
 //! as the stage-2 sets):

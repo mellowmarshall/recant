@@ -28,7 +28,15 @@ fn calibrated_scenarios_pin_ss125_3d_tid_and_seu_values() {
     assert!((b.median_j_per_instr * 1e12 - 19.22).abs() < 0.05);
 
     let md = report(&inp).expect("scenario report");
-    assert!(md.contains("UNCALIBRATED (gate-open)"));
+    let (ten, one) = md.split_once("## 3. `stage2-1MHz`").expect("1 MHz section");
+    let ten = ten
+        .split_once("## 2. `stage2-10MHz`")
+        .expect("10 MHz section")
+        .1;
+    assert!(ten.contains("_Calibration: `CALIBRATED (gate-closed)`._"));
+    assert!(!ten.contains("UNCALIBRATED (gate-open)"));
+    assert!(one.contains("_Calibration: `UNCALIBRATED (gate-open)`._"));
+    assert!(md.contains("§1's TID sweep is `UNCALIBRATED`"));
     assert!(md.contains("[SIM on I]"));
     assert!(md.contains("[Baseline A]"));
     assert!(md.contains("## 2. `stage2-10MHz`"));

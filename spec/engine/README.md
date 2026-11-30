@@ -71,7 +71,7 @@ A PE's units are counted in 2LAL logic stages (SE): one stage per bit per level,
 - **Clocked** (the headline, 2LAL as simulated: it has no idle state): every PE clocks one unit per class every cycle, one multiplier of `MULHX`'s size (`assume pe-units`), and holds its 31 writable registers; every link latch is held.
 - **Gated** (not a bound): only the issued operations; Live and Peak registers and the link latches held; NullZero registers stopped for the run with one #301 stop and restart per bit, when the run is longer than the break-even.
 
-The clock supply loss of each line is (1 − η)·r·delivered at the η points of each set (the #18 bank on PISA-T traces, `assume bank-engine-transfer`). Every figure carries its set's label (UNCALIBRATED while #23's gate is open).
+The clock supply loss of each line is (1 − η)·r·delivered at the η points of each set (the #18 bank on PISA-T traces, `assume bank-engine-transfer`). Every figure carries its set's label (CALIBRATED at 10 MHz, where #23's gate is closed; UNCALIBRATED at 1 MHz, where it is open).
 
 ## 3. Interconnect
 
@@ -133,7 +133,7 @@ The tank capacitance must stay constant to inside the injection-lock window, so 
 
 **The clocks must be quasi-trapezoidal.** #88 measured that S2LAL fails with sinusoidal ω + 3ω clocks: an input still changes while the clock it gates leaves its rest level, a crowbar current, and the energy grows with the cycle time instead of falling (report on #15, PR #121; #18 research note). Every stage price this spec uses is a trapezoid measurement. So the engine's resonators must make flat-topped waveforms (several harmonics, or stepwise charging), not #2 §5's single-tone default (open point 20).
 
-**The clock supply decides the result.** A stage's clocks circulate far more energy than it dissipates, so the clock loss, (1 − η)·r·delivered, is most of every Clocked figure. `MODEL.md` gives, per kernel against its Baseline A row, the multiplier M at each η point of the bank, the breakeven η* in closed form (`recant_energy::eta_breakeven_point`) and the run time beside Baseline A's at 500 MHz. The figures are UNCALIBRATED: the gate (#23) is open.
+**The clock supply decides the result.** A stage's clocks circulate far more energy than it dissipates, so the clock loss, (1 − η)·r·delivered, is most of every Clocked figure. `MODEL.md` gives, per kernel against its Baseline A row, the multiplier M at each η point of the bank, the breakeven η* in closed form (`recant_energy::eta_breakeven_point`) and the run time beside Baseline A's at 500 MHz. The 10 MHz figures are CALIBRATED (#23's gate closed at that pick, every [I] input still listed); the 1 MHz figures are UNCALIBRATED (gate open).
 
 ## 8. Reversibility
 

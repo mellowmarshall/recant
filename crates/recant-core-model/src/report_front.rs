@@ -1,7 +1,8 @@
 //! The measured front end's figures (#419 on #36) against Baseline A, as
 //! markdown: each M beside #410's restated M (`#410 restated → #419
 //! measured`), as run, idle stopped and with a full barrel, every figure
-//! with its stage-2 set's label (UNCALIBRATED while #23's gate is open).
+//! with its stage-2 set's label (CALIBRATED at 10 MHz, UNCALIBRATED at
+//! 1 MHz: #23's gate state at each pick).
 //!
 //! **Wire ends.** `dec5_31` and `eq5` low end median, high end p90; the
 //! median-only units (`rf_hold_*`, `ts_row_*`, `bl_*`) median at both ends,

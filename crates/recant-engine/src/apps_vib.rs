@@ -22,7 +22,8 @@
 //! modes, against both Baseline A sums [`BASELINE_SUMS`] (`fir + qcnn`,
 //! `fir + qcnn_im2col`: Baseline A runs the whole network on the core,
 //! pooling and its multipliers' set-up included). Every row carries its
-//! set's label ([`Prices::label`]), UNCALIBRATED while #23 is open.
+//! set's label ([`Prices::label`]): CALIBRATED at 10 MHz, UNCALIBRATED at
+//! 1 MHz (#23's gate state at each pick).
 //!
 //! **Continuous vs burst.** The inference's tank at [`INFERENCE_HZ`] [I]
 //! is [`apps_tank::profile`] on the runs' real tank traces, every tile

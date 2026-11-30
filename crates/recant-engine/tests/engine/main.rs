@@ -1,5 +1,20 @@
 //! Consolidated integration tests for `recant-engine`.
 
+/// The label of every figure at the stage-2 set `name`: CALIBRATED with
+/// the gate closed at 10 MHz, UNCALIBRATED with it open at 1 MHz (#23).
+pub fn want_label(name: &str) -> String {
+    match name {
+        "stage2-10MHz" => format!("CALIBRATED ({name}, sim inputs; gate closed)"),
+        _ => format!("UNCALIBRATED ({name}, sim inputs; gate open)"),
+    }
+}
+
+/// Whether a `| stage2-… |` table line carries its own set's label.
+pub fn line_has_label(line: &str) -> bool {
+    let name = line.split('|').nth(1).unwrap_or("").trim();
+    line.contains(&format!("| {} ", want_label(name)))
+}
+
 mod apps;
 mod apps_onnx;
 mod apps_report;

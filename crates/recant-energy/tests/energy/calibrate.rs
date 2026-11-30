@@ -2,12 +2,14 @@
 //! committed set is what `recant-calibrate` writes now (no hand edit); each
 //! pick's E_cell, D and η come from that pick's own rows, recomputed here
 //! from the tables by the composition `crates/recant-energy/src/calibrate.rs`
-//! states, and one 10 MHz row against literal values; the sets are
-//! UNCALIBRATED with the gate open, state every composition assumption,
+//! states, and one 10 MHz row against literal values; the 10 MHz set is
+//! CALIBRATED with the gate closed and the 1 MHz set UNCALIBRATED with the
+//! gate open (each pick's own gate state); both state every composition
+//! assumption,
 //! and their class costs are the assumed set's, [I], exactly.
 
 use recant_energy::calibrate::{
-    ASSUMPTIONS, Inputs, PICKS, REGISTERS, SLICE_LEVELS, WORD_LEVELS, pick, stage2,
+    ASSUMPTIONS, Inputs, PICKS, REGISTERS, SLICE_LEVELS, WORD_LEVELS, gate_closed, pick, stage2,
 };
 use recant_energy::measured::Table;
 use recant_energy::{ASSUMED, Params, Tag, WORD_BITS, assumed, parse};
@@ -115,12 +117,28 @@ fn each_pick_takes_its_own_measurements() {
 fn the_tags_say_what_is_measured() {
     let costs = assumed();
     assert!(costs.iter().all(|c| c.k.tag == Tag::I));
-    for (_, _, file) in PICKS {
+    for (hz, _, file) in PICKS {
         let p = parse(&text(file)).expect(file);
-        assert!(
-            !p.calibration.calibrated && !p.calibration.gate_closed,
-            "{file}: UNCALIBRATED while the gate is open (#24)"
+        let closed = hz == 10e6;
+        assert_eq!(gate_closed(hz), closed, "{file}");
+        assert_eq!(
+            (p.calibration.calibrated, p.calibration.gate_closed),
+            (closed, closed),
+            "{file}: CALIBRATED with the gate closed at 10 MHz only (#24)"
         );
+        let why = match closed {
+            true => [
+                "CRITERION 3 PRIMARY PASS",
+                "PR #952",
+                "PR #303",
+                "stays [I]",
+            ]
+            .as_slice(),
+            false => ["criterion 3 is open", "10 MHz only"].as_slice(),
+        };
+        for w in why {
+            assert!(p.calibration.source.contains(w), "{file}: {w}");
+        }
         let names: Vec<&str> = p.assumptions.iter().map(|(n, _)| n.as_str()).collect();
         let want: Vec<&str> = ASSUMPTIONS.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, want, "{file}");

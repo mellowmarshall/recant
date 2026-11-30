@@ -18,8 +18,8 @@
 //! `Arc`), so a kept candidate becomes the next base with no copy, and
 //! with the value indices of its check updated on its changed blocks
 //! only (`wf::Kept::next`, issue #192). Energy for the adiabatic target
-//! is not a cost here: until the simulation gate (#23) closes, any energy
-//! figure is UNCALIBRATED.
+//! is not a cost here: the pass reads no stage-2 set (#23), so no energy
+//! figure, CALIBRATED or not, is a target.
 //!
 //! The order search (`crate::synth`) needs the cost of one step before any
 //! module exists: [`estimate`] asks the backend's own instruction

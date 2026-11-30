@@ -435,7 +435,7 @@ fn onnx_inference_is_the_sum_of_its_runs_ledgers_and_the_real_tank() {
         assert_eq!(p.rows.len(), points * Mode::ALL.len());
         for r in &p.rows {
             let pr = a.prices.iter().find(|x| x.name == r.set).expect("set");
-            assert!(r.label.starts_with("UNCALIBRATED (") && r.label == pr.label());
+            assert!(r.label == crate::want_label(&r.set) && r.label == pr.label());
             let mut want = KERNELS.map(|k| (k, (0.0, 0.0)));
             for (name, run) in p.inf.runs() {
                 let e = &run.engine;
@@ -482,7 +482,7 @@ fn onnx_inference_is_the_sum_of_its_runs_ledgers_and_the_real_tank() {
             let burst = t.stored_j + t.startup_cycles * t.loss_per_cycle_j;
             assert!(close(t.burst_j, burst + t.enable_j, 1e-12));
             assert!(t.stored_j > 0.0 && t.tau_cycles > 0.0 && t.burst_fits);
-            assert!(t.burst_j < t.continuous_j && t.label.starts_with("UNCALIBRATED"));
+            assert!(t.burst_j < t.continuous_j && t.label == crate::want_label(&t.set));
         }
     }
 }
@@ -515,7 +515,7 @@ fn onnx_tables_are_uncalibrated_and_mark_what_is_not_priced() {
     assert_eq!(ledger.count(), 2 * p.rows.len());
     let tank = md
         .lines()
-        .filter(|l| l.starts_with("| stage2-") && l.contains("| UNCALIBRATED ("));
+        .filter(|l| l.starts_with("| stage2-") && crate::line_has_label(l));
     assert_eq!(tank.count(), p.tank.len());
     assert!(md.contains("one inference at 1 Hz [I]") && md.contains("Ratio [I]"));
     assert_eq!(

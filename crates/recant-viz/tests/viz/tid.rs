@@ -98,7 +98,11 @@ fn the_tid_view_is_labelled_uncalibrated_and_the_same_bytes() {
             .into_iter()
             .find(|g| g.attr("class") == Some("banner"))
             .expect("no banner");
-        assert!(banner.all_text().contains("⚠ UNCALIBRATED (gate-open)"));
+        assert!(
+            banner
+                .all_text()
+                .contains("⚠ UNCALIBRATED (outside the gate)")
+        );
         let all = root.all_text();
         for w in [
             "SLVT [SIM]",

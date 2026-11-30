@@ -6,8 +6,8 @@
 //!
 //! **Attojoules only here, in the report.** Each worst case is priced by
 //! the recant-energy parameter set (`--params`, default the stage-2 set)
-//! and labelled by it (`recant_energy::label`: UNCALIBRATED until the
-//! simulation gate, #23). The counts map to the set's classes: `data` to
+//! and labelled by it (`recant_energy::label`: CALIBRATED where the
+//! simulation gate, #23, is closed at the set's pick, else UNCALIBRATED). The counts map to the set's classes: `data` to
 //! `forward` (the set prices `uncompute` the same), `erased_bits / 32`
 //! to `burn`, `parks` to `park`, `memory` and `control` to theirs;
 //! `fanouts` has no class and no price (#417; crates/recant-mir/src/cost.rs

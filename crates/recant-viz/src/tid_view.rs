@@ -14,10 +14,10 @@
 //! a hollow one breaks it, and a diamond on the zero line is the flavor's
 //! largest shift (`max_tid_shift_v`, negative when the unirradiated
 //! flavor already breaks the rule). Like the scenario report (#40), the
-//! figure says **UNCALIBRATED** while #23's gate is open.
+//! figure says **UNCALIBRATED** at every pick: the shift is swept, not
+//! simulated, and no criterion of #23's gate covers it.
 
 use recant_energy::UNCALIBRATED;
-use recant_energy::calibrate::GATE;
 use recant_energy::scenario::{TID_REPORT_VDDS_V, asap7_tid_sweeps};
 use recant_sim::scenario::{FlavorVt, TidPoint, max_tid_shift_v, tid_conduction_sweep};
 
@@ -142,7 +142,7 @@ fn banner(doc: &mut Doc) {
             ("rx", &"4"),
         ],
     );
-    let flag = format!("⚠ {UNCALIBRATED} ({GATE})");
+    let flag = format!("⚠ {UNCALIBRATED} (outside the gate)");
     doc.text_el(
         "text",
         &[("class", &"flag"), ("x", &"36"), ("y", &"87")],
@@ -151,7 +151,7 @@ fn banner(doc: &mut Doc) {
     doc.text_el(
         "text",
         &[("class", &"ink"), ("x", &"380"), ("y", &"86")],
-        "as the #40 scenario report, until #23's gate closes",
+        "as the #40 scenario report: no #23 gate criterion covers the TID shift",
     );
     doc.close();
     doc.nl();

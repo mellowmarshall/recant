@@ -1,8 +1,8 @@
 //! End-to-end checks of `recant-scorecard` (#52): covers all 12 beachhead
 //! Crypto & DSP workloads, pairs them with measured Baseline A CMOS rows,
-//! preserves `UNCALIBRATED / gate open` and `[I]` tags, refuses to fabricate
-//! kernel `N_CMOS` when unmeasured, refuses `--ir` combined with `--cmos-rv32`,
-//! and (opt-in with Icarus Verilog) measures real PicoRV32 RV32IM `N_CMOS` via
+//! preserves the default set's `CALIBRATED / gate closed` word and `[I]`
+//! tags, refuses to fabricate kernel `N_CMOS` when unmeasured, refuses
+//! `--ir` combined with `--cmos-rv32`, and (opt-in with Icarus Verilog) measures real PicoRV32 RV32IM `N_CMOS` via
 //! `--cmos-rv32`, and (opt-in with Z3) reports `--opt` figures only when Z3
 //! proves them (#714).
 
@@ -90,8 +90,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     let md = String::from_utf8(md_out.stdout).expect("utf-8 markdown");
 
     // Calibration & evidence honesty
-    assert!(md.contains("UNCALIBRATED"), "{md}");
-    assert!(md.contains("gate open"), "{md}");
+    assert!(
+        md.contains("CALIBRATED") && !md.contains("UNCALIBRATED"),
+        "{md}"
+    );
+    assert!(md.contains("gate closed"), "{md}");
     assert!(md.contains("[I]"), "{md}");
     assert!(md.contains("[SIM on I]"), "{md}");
     assert!(md.contains("Omitted from every figure"), "{md}");
@@ -255,8 +258,8 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
     let json = String::from_utf8(json_out.stdout).expect("utf-8 json");
     assert!(json.contains("\"schema\":\"recant-scorecard/1\""), "{json}");
-    assert!(json.contains("\"calibration\":\"UNCALIBRATED\""), "{json}");
-    assert!(json.contains("\"gate\":\"open\""), "{json}");
+    assert!(json.contains("\"calibration\":\"CALIBRATED\""), "{json}");
+    assert!(json.contains("\"gate\":\"closed\""), "{json}");
     assert!(json.contains("\"measured_rv32\":false"), "{json}");
     assert!(json.contains("\"status\":\"not_requested\""), "{json}");
     assert!(json.contains("\"profitability\":null"), "{json}");

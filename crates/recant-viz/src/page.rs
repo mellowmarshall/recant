@@ -3,7 +3,6 @@
 //! XML after its doctype (every element closed, void elements
 //! self-closed), so one parser checks the page and the SVGs.
 
-use recant_energy::calibrate::GATE;
 use recant_energy::{CALIBRATED, UNCALIBRATED};
 
 use crate::markup::Doc;
@@ -41,6 +40,39 @@ fn flag(doc: &mut Doc, word: &str, text: &str) {
     doc.text(&format!("⚠ {word}: {text}"));
     doc.close();
     doc.nl();
+}
+
+/// A section's calibration: the one word when every set says it, else
+/// each set's own word; and the sets that are not calibrated.
+fn words(sets: &[(&str, bool)]) -> (String, Vec<String>) {
+    let word = |c: bool| if c { CALIBRATED } else { UNCALIBRATED };
+    let open: Vec<String> = sets.iter().filter(|s| !s.1).map(|s| s.0.into()).collect();
+    let head = match (sets.is_empty(), open.len()) {
+        (true, _) => UNCALIBRATED.to_string(),
+        (false, 0) => CALIBRATED.to_string(),
+        (false, n) if n == sets.len() => UNCALIBRATED.to_string(),
+        _ => sets
+            .iter()
+            .map(|(n, c)| format!("{n} {}", word(*c)))
+            .collect::<Vec<_>>()
+            .join("; "),
+    };
+    (head, open)
+}
+
+/// The UNCALIBRATED note of a section whose sets `open` are not
+/// calibrated, if any.
+fn open_flag(doc: &mut Doc, open: &[String], what: &str) {
+    if !open.is_empty() {
+        flag(
+            doc,
+            UNCALIBRATED,
+            &format!(
+                "{what} {} come from stage-2 sets that are not calibrated (#23's gate open at their pick). They are not calibrated energies; each figure carries its own set's label.",
+                open.join(", ")
+            ),
+        );
+    }
 }
 
 fn figure(doc: &mut Doc, svg: &str) {
@@ -101,41 +133,44 @@ pub fn html(r: &Report) -> Result<String, String> {
         figure(&mut doc, &tank_view::svg(&p)?);
     }
     doc.close();
-    let word = match !r.energy.is_empty() && r.energy.iter().all(|c| c.calibrated) {
-        true => CALIBRATED,
-        false => UNCALIBRATED,
-    };
+    let sets: Vec<(&str, bool)> = r
+        .energy
+        .iter()
+        .map(|c| (c.set.as_str(), c.calibrated))
+        .collect();
+    let (word, open) = words(&sets);
     section(
         &mut doc,
         "energy",
         &format!("3 · Energy against Baseline A ({word})"),
         "The engine's characterized 2LAL ledger per run against Baseline A's measured energy, at each stage-2 pick.",
     );
-    if word == UNCALIBRATED {
-        flag(
-            &mut doc,
-            word,
-            "these figures come from stage-2 sets that are not calibrated (#23's gate). They are not calibrated energies.",
-        );
-    }
+    open_flag(&mut doc, &open, "the figures of");
     for c in &r.energy {
+        let assumed = format!("{}: {}; [I]: {}", c.set, c.label, c.assumed.join(", "));
+        doc.text_el(
+            "p",
+            &[("data-set", &c.set), ("data-assumed", &"I")],
+            &assumed,
+        );
+        doc.nl();
         figure(&mut doc, &energy_view::svg(c)?);
     }
     doc.close();
-    let word = r.sweep.word();
+    let sets: Vec<(&str, bool)> = r
+        .sweep
+        .points
+        .iter()
+        .map(|p| (p.set.as_str(), p.calibrated))
+        .collect();
+    let (word, open) = words(&sets);
     section(
         &mut doc,
         "sweep",
         &format!("4 · Operating-point sweep against Baseline A ({word})"),
         "The same ledger at every stage-2 pick on a log clock axis, against Baseline A's measured energy per run at its own clock; one figure per Baseline A row.",
     );
-    if word == UNCALIBRATED {
-        flag(
-            &mut doc,
-            word,
-            "every engine point comes from a stage-2 set that is not calibrated (#23's gate).",
-        );
-    }
+    open_flag(&mut doc, &open, "the engine points of");
     for i in 0..r.sweep.tracks.len() {
         figure(&mut doc, &sweep_view::svg(&r.sweep, i)?);
     }
@@ -150,7 +185,7 @@ pub fn html(r: &Report) -> Result<String, String> {
         &mut doc,
         UNCALIBRATED,
         &format!(
-            "the #40 scenario report labels every figure {UNCALIBRATED} ({GATE}) until #23's gate closes."
+            "the TID shift is swept, not simulated, and no criterion of #23's gate covers it, so the #40 scenario report labels this sweep {UNCALIBRATED} at every pick."
         ),
     );
     for t in &r.tid {

@@ -156,7 +156,9 @@ fn cost_blames_each_statement_and_its_events_add_up() {
     );
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
     assert!(
-        r.out.contains("\"label\":\"UNCALIBRATED (stage2-10MHz"),
+        r.out.contains(
+            "\"label\":\"CALIBRATED (stage2-10MHz, sim inputs; gate closed); [I]: class forward"
+        ),
         "{}",
         r.out
     );

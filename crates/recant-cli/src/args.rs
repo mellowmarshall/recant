@@ -72,13 +72,14 @@ pub fn usage() -> String {
   analyze    profile's runs, each step given to the procedure it runs in: per procedure,
              the energy figure of its steps with its callees', its tier (A: pays over the
              parameters' ranges, B: never, or depends on eta) and, for B and depends, the
-             source lines that carry its cost; labelled by the parameter set (UNCALIBRATED while
-             the gate is open, with its [I] inputs; src/analyze.rs states the rules,
+             source lines that carry its cost; labelled by the parameter set (CALIBRATED where the
+             gate is closed at its pick, else UNCALIBRATED; with its [I] inputs either way; src/analyze.rs states the rules,
              src/analyze_json.rs the --json schema)
   cost       each procedure's worst-case event counts, inferred from the R-MIR with no run
              (crates/recant-mir/src/cost.rs states the classes; unbounded, with the reason, where
              no bound is proven), priced in aJ by the parameter set and labelled by it
-             (UNCALIBRATED while the gate is open), each statement's events as R-NRG-001 notes
+             (CALIBRATED where the gate is closed at its pick, else UNCALIBRATED), each statement's
+             events as R-NRG-001 notes
              and the budgets' refusals (src/cost.rs states the --json schema)
   onnx       import a QDQ-quantized ONNX model (recant-onnx): its input and output quantization,
              its stages, ROM and store, and its R-MIR checked well formed; --json: one object
@@ -99,7 +100,8 @@ pub fn usage() -> String {
              low-high ranges, labelled by the parameter set, with the tags that carry it (crates/recant-energy
              states the model; src/profile_energy.rs the --json schema)
   --params P --energy, analyze, cost, check --budgets: the parameter set file (default {DEFAULT_PATH}: the stage-2
-             set at the 10 MHz pick, UNCALIBRATED while the gate is open; crates/recant-energy/params/stage2_1mhz.params is the 1 MHz pick)
+             set at the 10 MHz pick, CALIBRATED with the gate closed; crates/recant-energy/params/stage2_1mhz.params
+             is the 1 MHz pick, UNCALIBRATED with the gate open)
   --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count
              of each level; analyze: main's); with --lift, this or --cmos-rv32 is required:
              a lifted forward count is not the CMOS count

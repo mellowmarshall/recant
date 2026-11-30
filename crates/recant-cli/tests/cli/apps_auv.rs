@@ -72,7 +72,7 @@ fn tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
     let etas: usize = prices.iter().map(|p| p.etas().len()).sum();
     assert_eq!(rows.len(), MODES.len() * etas);
     for r in &rows {
-        assert!(r.label.contains("UNCALIBRATED"), "{}", r.label);
+        assert_eq!(r.label, crate::support::want_label(&r.set));
         let (rc, rr) = r.ratios();
         assert!(rc.0 > 0.0 && rc.0 <= rc.1 && rr.0 >= rc.0, "{r:?}");
         assert!(r.ekf_a > r.pid_a, "{r:?}");
@@ -101,7 +101,8 @@ fn tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
         NOT_PRICED,
         "refused: ",
         "not priced [I]",
-        "UNCALIBRATED",
+        "CALIBRATED (stage2-10MHz",
+        "UNCALIBRATED (stage2-1MHz",
         "Continuous vs burst, one control tick at 100 Hz [I]",
         "LOWER BOUND",
         "UPPER BOUND",

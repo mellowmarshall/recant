@@ -3,15 +3,18 @@
 //!
 //! Renders the structured outputs computed by [`crate::scenario`] into the
 //! tagged markdown report printed by `recant-calibrate CRATE_DIR --scenarios`.
-//! Every output is labelled `UNCALIBRATED (gate-open)` until the simulation
-//! gate (#23) closes, and every `[I]` scenario assumption is rendered from its
-//! single constant in [`crate::scenario`] alongside `[SIM]`, `[SIM on I]`, and
-//! `[Baseline A]` tags.
+//! Each pick's section carries its set's gate state
+//! ([`crate::calibrate::gate_closed`]): `CALIBRATED (gate-closed)` at
+//! 10 MHz, `UNCALIBRATED (gate-open)` at 1 MHz; the TID sweep, which no
+//! criterion of the gate covers, is `UNCALIBRATED`. Every `[I]` scenario
+//! assumption is rendered from its single constant in [`crate::scenario`]
+//! alongside `[SIM]`, `[SIM on I]`, and `[Baseline A]` tags, calibrated
+//! pick or not.
 
 use recant_sim::presets::ASAP7;
 use recant_sim::scenario::TidPoint;
 
-use crate::calibrate::{GATE, Inputs, PICKS};
+use crate::calibrate::{Inputs, PICKS, gate_closed};
 use crate::scenario::{
     RADIATOR_EMISSIVITY, RADIATOR_FACES, RADIATOR_TEMP_K, RECANT_CORE_AREA_SCALE,
     SEU_COLLECT_DEPTH_UM, SEU_DATA_BITS, SEU_FLUX_GEO_SAA_PER_CM2_S, SEU_FLUX_LEO_PER_CM2_S,
@@ -21,6 +24,14 @@ use crate::scenario::{
     STACK_TIER_LOAD_F, TID_REPORT_SHIFTS_V, TID_REPORT_VDDS_V, asap7_tid_sweeps,
     baseline_a_core_area_cm2, baseline_summary, compute_pick, format_ms,
 };
+
+/// The label of the figures at pick `hz`.
+fn word(hz: f64) -> &'static str {
+    match gate_closed(hz) {
+        true => "CALIBRATED (gate-closed)",
+        false => "UNCALIBRATED (gate-open)",
+    }
+}
 
 fn margin_at(pts: &[TidPoint], shift_v: f64) -> Result<f64, String> {
     pts.iter()
@@ -37,7 +48,9 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
     let flux_1 = recant_sim::thermal::radiator_flux_w_per_m2(RADIATOR_EMISSIVITY, RADIATOR_TEMP_K);
     let mut s = format!(
         "# Orbital & 3D-Stack Scenario Models (#40, #2 §4.6)\n\n\
-         - **Calibration**: `UNCALIBRATED ({GATE})`: calibrated ASAP7 SPICE (`data/lal2_datapath.tsv` `[SIM]`, \
+         - **Calibration**, per pick (each section states its own): `stage2-10MHz` `{}`, `stage2-1MHz` `{}`; \
+         §1's TID sweep is `UNCALIBRATED` (no gate criterion covers it); every `[I]` below stays `[I]` at both picks. \
+         The inputs: calibrated ASAP7 SPICE (`data/lal2_datapath.tsv` `[SIM]`, \
          `model/bank_eta.tsv` `[SIM on I]`, #16 `V_t` sweeps `[SIM]` / SRAM `[SIM/I]`) and Baseline A \
          (`data/baseline_a.tsv` `[Baseline A]`, gated PicoRV32 at {:.0} MHz, median-energy workload `{}`: \
          {:.2} pJ/instr, {:.1} MIPS; OpenROAD core area {:.1} µm² `[Baseline A]`).\n\
@@ -51,6 +64,8 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
          area `{:.1}×` Baseline A core area.\n\
            - **3D delivery `[I]`**: `Q_tank = {:.0}`, `{:.0} pF/tier` phase load, `{:.0} pF` inter-tier `C_t`, \
          `{:.0} pF` package `C_t`, package path `{:.2} Ω` / `{:.1} nH`, reference phase margin `{:.1}°`.\n",
+        word(10e6),
+        word(1e6),
         base.clock_hz / 1e6,
         base.median_workload,
         base.median_j_per_instr * 1e12,
@@ -134,7 +149,12 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
 
     for (idx, (hz, name, _)) in PICKS.iter().enumerate() {
         let sc = compute_pick(i, &base, *hz, name)?;
-        s += &format!("\n## {}. `{name}` ({:.0} MHz)\n\n", idx + 2, hz / 1e6);
+        s += &format!(
+            "\n## {}. `{name}` ({:.0} MHz)\n\n_Calibration: `{}`._\n\n",
+            idx + 2,
+            hz / 1e6,
+            word(*hz)
+        );
 
         s += "### Orbital SEU & Parked Dynamic Node vs. Static 2LAL Retention Ring\n\n";
         s += &format!(

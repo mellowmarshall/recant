@@ -7,7 +7,7 @@
 //! across threads, lowering peak capacitance and mean dummy ballast capacitance
 //! (never regressing either relative to the unstaggered baseline, while breaking
 //! ties on ballast enable switching energy and total cycles; `crate::tank`,
-//! `UNCALIBRATED` / `[I]` until `#23` closes) and preserving 0 invariant
+//! `UNCALIBRATED` / `[I]`: no `#23` gate criterion covers it) and preserving 0 invariant
 //! violations and bit-exact lockstep parity with `recant-emu`.
 //!
 //! **Capacitance vs. enable-switching trade-off.** Desynchronizing bursts across

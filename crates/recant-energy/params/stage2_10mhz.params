@@ -2,7 +2,7 @@
 # crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.
 # The format: crates/recant-energy/src/params.rs.
 
-calibration  UNCALIBRATED  stage2-10MHz  gate-open  stage 2 of the simulation gate (#23) at the 10 MHz pick: E_cell, D and eta from our simulations; UNCALIBRATED until the gate closes (#24), its criteria 3 and 4 being open
+calibration  CALIBRATED  stage2-10MHz  gate-closed  stage 2 of the simulation gate (#23) at the 10 MHz pick: E_cell, D and eta from our simulations; CALIBRATED as all four #2 §2 criteria pass at TT 25 °C / 10 MHz: criterion 1, cells and wires (#15/#16/#17, PR #298); criterion 2, the datapath slice (#20, PR #298); criterion 3, the power clock: c1536 CRITERION 3 PRIMARY PASS on LOOP eta 0.98267/0.98791..0.98598/0.99122 and 4x-real eta 0.98192/0.98717..0.98561/0.99085, 8/8 rails locked within 0.15 mV mean dV0 on all 7 windows, 36/36 units logic true (#18/#774, PR #952); criterion 4, the 2LAL stop and restart at all 15 corners (#301, PR #303); every assume line and class cost below stays [I]
 
 E_cell/E_CMOS  2.3138e-3..1.1753e-2  [SIM on I]  one PISA-T step at 10 MHz, TT 25 °C: E_cell 90.7..177.9 fJ = slice 249.7 aJ (median wire) .. 480.5 aJ (p90 wire; = median where the pick has none) per bit with copies x W 32 x L 7/4 = 14.0..26.9 fJ; held bits 992..1953 x hold 77.3 aJ per bit per cycle = 76.7..151.0 fJ (#20 PR #294); over E_CMOS 15.14..39.20 pJ per RV32 instruction, the lowest and highest of Baseline A's 25 workloads (gated PicoRV32 at 500 MHz, #22 PRs #277/#279); the low end divides the low E_cell by the high E_CMOS
 

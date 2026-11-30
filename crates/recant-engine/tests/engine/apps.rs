@@ -4,7 +4,8 @@
 //! FIR and FFT) need less radiator and stack taller than Baseline A,
 //! CRC-32 needs more radiator and loses stacked throughput in Clocked
 //! mode, the kernels without a Baseline A row report none, and every
-//! figure carries the set's UNCALIBRATED label. App 1 (#45,
+//! figure carries its own set's label (CALIBRATED at 10 MHz, UNCALIBRATED
+//! at 1 MHz). App 1 (#45,
 //! `grid_phasor_monitor`): one grid cycle (Q15 FFT + ChaCha20 + CRC-32)
 //! is the exact sum of its kernels' ledgers, costs less than Baseline A's
 //! sum at every operating point, falls with η and gating, and a burst
@@ -187,23 +188,23 @@ fn stack_derating_reprices_the_ledger() {
 }
 
 #[test]
-fn every_rendered_table_carries_the_uncalibrated_label() {
+fn every_rendered_table_carries_its_set_label() {
     let a = apps();
     let orbital = apps_orbital::markdown(&a.orbital);
     let stack = apps_stack3d::markdown(&a.stack);
     for p in &a.prices {
         let label = p.label();
-        assert!(label.starts_with("UNCALIBRATED (") && label.ends_with("; gate open)"));
+        assert_eq!(label, crate::want_label(&p.name));
         assert!(
             orbital.contains(&label) && stack.contains(&label),
             "{label}"
         );
     }
     for r in &a.orbital {
-        assert!(r.label.starts_with("UNCALIBRATED"));
+        assert_eq!(r.label, crate::want_label(&r.set));
     }
     for r in &a.stack {
-        assert!(r.label.starts_with("UNCALIBRATED"));
+        assert_eq!(r.label, crate::want_label(&r.set));
     }
     for md in [&orbital, &stack] {
         assert!(md.contains("| INT8 GEMM tile |") && md.contains("none |"));
@@ -444,7 +445,7 @@ fn grid_burst_beats_continuous_on_the_real_bank_and_tank_trace() {
             .find(|t| t.set == set && t.mode == mode)
             .expect("profile")
     };
-    // Pinned (UNCALIBRATED): 10 MHz Clocked and 1 MHz Gated.
+    // Pinned: 10 MHz Clocked (CALIBRATED) and 1 MHz Gated (UNCALIBRATED).
     let ten = at("stage2-10MHz", Mode::Clocked);
     assert!(close(ten.stored_j * 1e12, 524.657, 1e-5));
     assert!(close(ten.loss_per_cycle_j * 1e15, 1423.594, 1e-5));
@@ -460,17 +461,17 @@ fn grid_burst_beats_continuous_on_the_real_bank_and_tank_trace() {
 }
 
 #[test]
-fn grid_tables_are_uncalibrated_and_the_harmonic_detector_not_measured() {
+fn grid_tables_carry_their_set_labels_and_the_harmonic_detector_not_measured() {
     let g = grid();
     let md = apps_grid::markdown(&g.rows, &g.tank);
     assert!(HARMONIC_DETECTOR.starts_with("not measured"));
     for p in &g.prices {
         let label = p.label();
-        assert!(label.starts_with("UNCALIBRATED (") && label.ends_with("; gate open)"));
+        assert_eq!(label, crate::want_label(&p.name));
         assert!(md.contains(&format!("### {} ({label})", p.name)), "{label}");
     }
-    assert!(g.rows.iter().all(|r| r.label.starts_with("UNCALIBRATED")));
-    assert!(g.tank.iter().all(|t| t.label.starts_with("UNCALIBRATED")));
+    assert!(g.rows.iter().all(|r| r.label == crate::want_label(&r.set)));
+    assert!(g.tank.iter().all(|t| t.label == crate::want_label(&t.set)));
     assert!(md.contains(&format!("Harmonic detector: {HARMONIC_DETECTOR}")));
     let mut head = 0;
     let (mut ledger, mut tank) = (0, 0);
@@ -488,7 +489,7 @@ fn grid_tables_are_uncalibrated_and_the_harmonic_detector_not_measured() {
             ledger += 1;
         }
         if line.starts_with("| stage2-") {
-            assert!(line.contains("| UNCALIBRATED ("), "{line}");
+            assert!(crate::line_has_label(line), "{line}");
             tank += 1;
         }
     }
@@ -749,16 +750,16 @@ fn vib_tank_is_the_real_bank_physics_and_a_burst_beats_ringing_on() {
 }
 
 #[test]
-fn vib_tables_are_uncalibrated_and_mark_what_is_not_priced() {
+fn vib_tables_carry_their_set_labels_and_mark_what_is_not_priced() {
     let v = vib();
     let md = apps_vib::markdown(&v.inf, &v.rows, &v.tank);
     for p in &v.prices {
         let label = p.label();
-        assert!(label.starts_with("UNCALIBRATED (") && label.ends_with("; gate open)"));
+        assert_eq!(label, crate::want_label(&p.name));
         assert!(md.contains(&format!("### {} ({label})", p.name)), "{label}");
     }
-    assert!(v.rows.iter().all(|r| r.label.starts_with("UNCALIBRATED")));
-    assert!(v.tank.iter().all(|t| t.label.starts_with("UNCALIBRATED")));
+    assert!(v.rows.iter().all(|r| r.label == crate::want_label(&r.set)));
+    assert!(v.tank.iter().all(|t| t.label == crate::want_label(&t.set)));
     assert!(NOT_PRICED.contains("pooling") && NOT_PRICED.contains("flatten"));
     assert!(NOT_PRICED.starts_with("the configuration load of each run"));
     assert!(NOT_PRICED.contains("controller-side im2col (every tile's A matrix"));
@@ -778,7 +779,7 @@ fn vib_tables_are_uncalibrated_and_mark_what_is_not_priced() {
             ledger += 1;
         }
         if line.starts_with("| stage2-") {
-            assert!(line.contains("| UNCALIBRATED ("), "{line}");
+            assert!(crate::line_has_label(line), "{line}");
             tank += 1;
         }
     }

@@ -16,8 +16,10 @@
 //! - the front sensitivity's units (`lal2_front.tsv`): `dec5_31` and the
 //!   5-port ring hold `rf_hold_p5_ring` + `_arms` + `_sense` [SIM].
 //!
-//! The label of every figure is the stage-2 set's own
-//! (`UNCALIBRATED (…; gate open)` while #23's gate is open).
+//! The label of every figure is the stage-2 set's own: `CALIBRATED (…;
+//! gate closed)` at a pick where #23's gate is closed (10 MHz),
+//! `UNCALIBRATED (…; gate open)` where it is open (1 MHz); its [I] inputs
+//! ([`Prices::assumed`]) stay [I] either way.
 
 use recant_energy::calibrate::{Inputs, PICKS, Pair, SLICE_LEVELS, WORD_LEVELS, pick, stage2};
 use recant_energy::measured::{Row, Table};
@@ -233,6 +235,12 @@ impl Prices {
             false => "assumed inputs",
         };
         format!("{word} ({}, {inputs}; {gate})", c.name)
+    }
+
+    /// The set's [I] inputs (`recant_energy::set_assumed`), listed with
+    /// every label.
+    pub fn assumed(&self) -> Vec<String> {
+        recant_energy::set_assumed(&self.params)
     }
 
     /// The η points of the set.

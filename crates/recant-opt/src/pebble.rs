@@ -35,8 +35,8 @@
 //! weighted: `op` per `data` event (an update or a swap: one reversible
 //! operation, with each call in `main` priced at its callee's inferred worst
 //! case) and `bit` per `erased_bits` (32 for each burn). The default weighs
-//! each class 1, so a burn is 32 updates. Until the simulation gate (#23)
-//! closes no weight is calibrated; a caller sets them.
+//! each class 1, so a burn is 32 updates. No weight is calibrated (the
+//! pass reads no stage-2 set, #23); a caller sets them.
 //!
 //! **Never worse.** The chosen set's cost is at most every other
 //! subset's searched, the empty one (all-recant) and the full one

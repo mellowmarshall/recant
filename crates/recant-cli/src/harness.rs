@@ -19,7 +19,7 @@
 //!    (`crate::check_gate`'s verdict, programs named as `recant cost`
 //!    names them); at least one entry must name the candidate, and every
 //!    one must be met. The aJ figures carry the parameter set's label
-//!    (UNCALIBRATED while the gate is open).
+//!    (CALIBRATED where #23's gate is closed at its pick, else UNCALIBRATED).
 //!
 //! Gates 2 to 4 all run on a clean candidate, so one verdict names every
 //! refusal. The exit is 0 when the candidate is accepted, 1 when a gate

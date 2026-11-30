@@ -205,9 +205,8 @@ audit). The candidate's well-formedness is checked on its changed blocks
 only (`Costed::check`, `recant_mir::wf::Kept`, #189), with the whole
 check's verdict and result; the same test compares the two.
 
-Energy for the adiabatic target is not a cost here. Until the simulation
-gate (#23) closes, every energy figure is UNCALIBRATED, and none is a
-target.
+Energy for the adiabatic target is not a cost here. The passes read no
+stage-2 set (#23), so no energy figure, CALIBRATED or not, is a target.
 
 ## Certificates
 
@@ -402,7 +401,7 @@ and exact forward and backward bijection semantics with no value renaming.
 `sched::beam` runs a deterministic beam scheduler maximizing greedy adjacent
 Invariant-9 dual-issue pairs (`W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅`,
 matching `recant-core-model::bundle`) and spreading heavy functional
-sub-islands (`Mul`, `Mem`, `Add`, `Shift`; UNCALIBRATED `[I]` weights until
-`#23` closes). Every transformed module is guarded by `Dag::verify_order`,
+sub-islands (`Mul`, `Mem`, `Add`, `Shift`; UNCALIBRATED `[I]` weights: no
+`#23` gate criterion covers them). Every transformed module is guarded by `Dag::verify_order`,
 `wf::check`, `park::check`, and forward and backward sampled interpreter
 agreement (`sample`). Pass 3 is opt-in and does not alter `pipeline::optimize`.

@@ -1,7 +1,8 @@
 //! Markdown and JSON renderers for [`crate::scorecard_types::Scorecard`] (#52).
 //!
 //! Every energy figure preserves the active parameter set's calibration
-//! word (`UNCALIBRATED` while the #23 simulation gate is open), dynamic
+//! word (`CALIBRATED` where the #23 simulation gate is closed at the set's
+//! pick, else `UNCALIBRATED`), dynamic
 //! input source label (`sim inputs` vs `assumed inputs`), `omitted` line,
 //! and `[I]` / `[SIM on I]` evidence tags. All diagnostic statements are
 //! computed dynamically from the [`Scorecard`] data.

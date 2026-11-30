@@ -197,3 +197,12 @@ fn temps_with_one_tag_do_not_share_a_path() {
     drop(b);
     assert_eq!(std::fs::read_to_string(a.path()).expect("a stays"), "a");
 }
+
+/// The label of every figure at the stage-2 set `name`: CALIBRATED with
+/// the gate closed at 10 MHz, UNCALIBRATED with it open at 1 MHz (#23).
+pub fn want_label(name: &str) -> String {
+    match name {
+        "stage2-10MHz" => format!("CALIBRATED ({name}, sim inputs; gate closed)"),
+        _ => format!("UNCALIBRATED ({name}, sim inputs; gate open)"),
+    }
+}

@@ -32,8 +32,8 @@
 //! register-file operand reads in one issue group except to gain pairs
 //! (#941), and break ties by reducing peak per-slot capacitance weight,
 //! heavy functional sub-island collisions (`Mul`, `Mem`, `Add`, `Shift`), and
-//! sum-of-squares slot load variance (UNCALIBRATED `[I]` weights until `#23`
-//! closes). A procedure's last block pairs its trailing slot with the
+//! sum-of-squares slot load variance (UNCALIBRATED `[I]` weights: no `#23` gate
+//! criterion covers them). A procedure's last block pairs its trailing slot with the
 //! return epilogue ([`dag::Exit`]).
 //!
 //! **Guards and opt-in status.** Every transformed module is guarded by

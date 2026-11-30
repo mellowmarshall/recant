@@ -54,10 +54,16 @@ pub fn markdown(prices: &[Prices], events: &[Event]) -> String {
     let mut s = String::from(HEADER);
     let _ = writeln!(
         s,
-        "# App 4 on the engine apps: generated numbers\n\nApp 4 (`system_battery_analyzer`, #54) on the live runs of App 1, App 2's native Kalman stream and App 3 (`crates/recant-cli/src/apps_battery.rs`) at the committed tables, against Baseline A's measured rows. `scripts/generate/all.sh` writes this file; `--check` fails if it is stale. App 2's `PidQ15::step` on Recant-Core is not in this file: its Tier 2 test renders it, as its tick needs the RV32IM IR of `recant-workloads` [I]. Every energy is UNCALIBRATED while #23 is open; [I] marks an input or assumption, `not priced [I]` work outside the ledger.\n\nPrice sets:\n"
+        "# App 4 on the engine apps: generated numbers\n\nApp 4 (`system_battery_analyzer`, #54) on the live runs of App 1, App 2's native Kalman stream and App 3 (`crates/recant-cli/src/apps_battery.rs`) at the committed tables, against Baseline A's measured rows. `scripts/generate/all.sh` writes this file; `--check` fails if it is stale. App 2's `PidQ15::step` on Recant-Core is not in this file: its Tier 2 test renders it, as its tick needs the RV32IM IR of `recant-workloads` [I]. Every energy carries its price set's label: CALIBRATED where #23's gate is closed at the set's pick (`stage2-10MHz`), UNCALIBRATED where it is open (`stage2-1MHz`); a CALIBRATED set keeps every [I] input, each set's listed below; [I] marks an input or assumption, `not priced [I]` work outside the ledger.\n\nPrice sets:\n"
     );
     for p in prices {
-        let _ = writeln!(s, "- `{}`: {}", p.name, p.label());
+        let _ = writeln!(
+            s,
+            "- `{}`: {}; [I]: {}",
+            p.name,
+            p.label(),
+            p.assumed().join(", ")
+        );
     }
     per_step(&mut s, events);
     s.push('\n');

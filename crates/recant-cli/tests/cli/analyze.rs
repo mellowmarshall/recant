@@ -279,8 +279,8 @@ fn attribution_adds_up_to_the_profile() {
 
 /// The JSON schema (src/analyze_json.rs) of sum_loop.rc: the binary
 /// prints the library's analysis; the keys come in the schema's order;
-/// every figure says UNCALIBRATED with the default set's name and the
-/// gate's state; and `--lift` without `--cmos-ops` is
+/// every figure says CALIBRATED with the default set's name and the
+/// gate's state (closed at 10 MHz), with its [I] inputs; and `--lift` without `--cmos-ops` is
 /// a usage error.
 #[test]
 fn json_schema() {
@@ -296,7 +296,7 @@ fn json_schema() {
     let keys = [
         "{\"schema\":",
         SCHEMA,
-        "\"calibration\":\"UNCALIBRATED\",\"set\":\"stage2-10MHz\",\"gate\":\"open\",\"omitted\":\"instruction fetch",
+        "\"calibration\":\"CALIBRATED\",\"set\":\"stage2-10MHz\",\"gate\":\"closed\",\"omitted\":\"instruction fetch",
         "\"file\":",
         "\"lift\":null",
         "\"params\":",
@@ -307,7 +307,7 @@ fn json_schema() {
         "\"stopped\":null,\"procs\":[",
         "{\"name\":\"main\",\"own\":{",
         "\"inclusive\":{",
-        "\"figure\":{\"calibration\":\"UNCALIBRATED\",\"assumed\":[\"class forward\",\"class control\",\"assume levels-7/4\",",
+        "\"figure\":{\"calibration\":\"CALIBRATED\",\"assumed\":[\"class forward\",\"class control\",\"assume levels-7/4\",",
         "\"n_cmos\":10,",
         "\"why_none\":null,\"tier\":\"B\",\"m_low\":",
         "\"m_high\":",

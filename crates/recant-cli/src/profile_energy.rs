@@ -2,9 +2,9 @@
 //! ([`crate::profile`]) against CMOS, at each level, under a parameter
 //! set. crates/recant-energy states the model, N_CMOS and the parameter
 //! format; this file prints it, as a table and as JSON. Every figure is
-//! labelled by its parameter set (`recant_energy::label`: UNCALIBRATED while
-//! the gate is open, the set's name, whether its model inputs come from our
-//! simulations, and the [I] inputs that carry it), with the tags that carry
+//! labelled by its parameter set (`recant_energy::label`: CALIBRATED where
+//! the gate is closed at the set's pick, else UNCALIBRATED; the set's name,
+//! whether its model inputs come from our simulations, and the [I] inputs that carry it), with the tags that carry
 //! it, and with the set's omitted costs; a level that stopped has no figure
 //! (a part of a run is not a measurement). This is the one statement of
 //! the JSON schema, `recant-energy/4` (2: `"measured"`, #266; 3: the set's

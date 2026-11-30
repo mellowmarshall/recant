@@ -30,7 +30,8 @@
 //! cycles plus the ring-up at the set's clock. Baseline A's figure is its
 //! cheapest measured row of each part, over its run time at its clock;
 //! App 2's is `pid` / 32 on the core and `ekf_q16` × 12 / 8 on the engine.
-//! Every event carries its set's label, UNCALIBRATED while #23 is open.
+//! Every event carries its set's label: CALIBRATED at 10 MHz, UNCALIBRATED
+//! at 1 MHz (#23's gate state at each pick).
 //!
 //! **The system.** [`crate::apps_battery_power`] (the cell, the
 //! harvesters, the wake overhead) and [`crate::apps_battery_nvm`] (the log

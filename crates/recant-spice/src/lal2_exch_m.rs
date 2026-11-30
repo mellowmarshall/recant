@@ -57,6 +57,10 @@ pub const CRC32: Workload = Workload {
     e_cmos: 19.13e-12,
 };
 
+/// The pre-#996 CMOS-priced `[I]` memory bound (`1.14..1.29 × E_CMOS`, #730)
+/// used as the `"CMOS-priced memory"` comparison baseline when `word` is `None`.
+const CMOS_MEMORY_K: [f64; 2] = [1.14, 1.29];
+
 /// The standing banks charged, words: 16, 64 and 384 (12,288 bits,
 /// sized to `sha256::compress`'s 397-variable frame). Charged on top of
 /// the core's 992 held register bits (`r1–r31`, already in `E_cell`/`D`),
@@ -82,9 +86,9 @@ impl Workload {
         ]
     }
 
-    /// E_sys/E_CMOS at [`ETA`] with the memory class as the set prices it
-    /// (`None`) or replaced by `word` joules per memory step, and `hold`
-    /// joules per cycle: `[low, high]`.
+    /// E_sys/E_CMOS at [`ETA`] with the #730 CMOS-priced `[I]` memory baseline
+    /// (`1.14..1.29 × E_CMOS`, `None`) or replaced by `word` joules per memory
+    /// step, and `hold` joules per cycle: `[low, high]`.
     pub fn ratio(&self, word: Option<[f64; 2]>, hold: [f64; 2]) -> Result<[f64; 2], String> {
         let counts = self.counts();
         let e = estimate(
@@ -102,7 +106,9 @@ impl Workload {
         let per = |x: f64| x / self.e_cmos / n;
         let cyc = self.cycles() as f64;
         let end = |i: usize, all: f64, class: f64| {
-            let m = word.map_or(class, |w| per(self.steps[2] as f64 * w[i]));
+            let m = word.map_or(self.steps[2] as f64 * CMOS_MEMORY_K[i] / n, |w| {
+                per(self.steps[2] as f64 * w[i])
+            });
             all - class + m + per(cyc * hold[i])
         };
         let c = at.by_class[mem];

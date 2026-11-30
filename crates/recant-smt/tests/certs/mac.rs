@@ -191,7 +191,10 @@ fn mac_byte_loop_with_no_counter_is_read_by_the_checker_and_refused_by_the_lifte
     let e = recant_lift::lift_with(&ir, &sym, &mac_ir::SLICES)
         .expect_err("no bound")
         .to_string();
-    assert!(e.contains("with no trip-count bound the lifter can state"), "{e}");
+    assert!(
+        e.contains("with no trip-count bound the lifter can state"),
+        "{e}"
+    );
 }
 
 #[test]

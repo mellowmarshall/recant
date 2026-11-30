@@ -1,12 +1,14 @@
 //! App 3 on the real committed ONNX models (#951, #48 slice 2): ONNX
 //! Runtime 1.32.0's requantization on one PE (`kernels::requant_ort`),
 //! checked on every reachable accumulator of every layer of the digits
-//! 1-D CNN, 2-D CNN and MLP, on the array simulator at every step edge,
+//! 1-D CNN, 2-D CNN, residual 1-D CNN and MLP, on the array simulator at
+//! every step edge,
 //! at every exact tie of the convolution tie probe (where TFLite's
 //! half-away rounding differs) and refused by name where no tuple exists;
-//! then both CNNs end to end on the engine against the committed ORT
+//! then the three CNNs end to end on the engine against the committed ORT
 //! records on every test row, forward and backward, priced by the ledger
-//! and the tank of App 3.
+//! and the tank of App 3; the residual CNN's AvgPool and skip `Add` refused
+//! where they differ from ORT's record.
 
 use recant_engine::apps_orbital::mid_eta;
 use recant_engine::apps_tank::TankProfile;
@@ -32,6 +34,8 @@ const CNN1D: &[u8] = include_bytes!("../../../recant-onnx/data/digits_cnn1d_qdq.
 const CNN1D_ORT: &str = include_str!("../../../recant-onnx/data/digits_cnn1d_qdq_ort.tsv");
 const CNN2D: &[u8] = include_bytes!("../../../recant-onnx/data/digits_cnn2d_qdq.onnx");
 const CNN2D_ORT: &str = include_str!("../../../recant-onnx/data/digits_cnn2d_qdq_ort.tsv");
+const RESNET: &[u8] = include_bytes!("../../../recant-onnx/data/digits_resnet1d_qdq.onnx");
+const RESNET_ORT: &str = include_str!("../../../recant-onnx/data/digits_resnet1d_qdq_ort.tsv");
 const MLP: &[u8] = include_bytes!("../../../recant-onnx/data/digits_mlp_qdq.onnx");
 const CONV_TIE: &[u8] = include_bytes!("../../../recant-onnx/data/conv_tie_probe.onnx");
 const CONV_TIE_ORT: &str = include_str!("../../../recant-onnx/data/conv_tie_probe_ort.tsv");
@@ -127,19 +131,28 @@ fn ort_requant_is_exact_on_every_reachable_accumulator_of_every_real_layer() {
     // (model, stage, accumulator range, (ℓ, m, r), TFLite differs, the
     // exact f32 scale differs): every count over the whole range.
     type Pin = (&'static str, usize, (i32, i32), (u8, u32, u8), usize, usize);
-    let pins: [Pin; 6] = [
+    let pins: [Pin; 9] = [
         ("cnn1d", 0, (-22927, 49837), (6, 738153, 1), 182, 1),
         ("cnn1d", 2, (-144899, 161325), (6, 451191, 1), 150, 0),
         ("cnn2d", 0, (-45202, 67817), (3, 4359437, 1), 244, 0),
         ("cnn2d", 2, (-177443, 150997), (4, 2683351, 1), 203, 0),
+        ("resnet", 0, (-17331, 32279), (4, 4253071, 1), 251, 0),
+        ("resnet", 1, (-28372, 42506), (4, 2396945, 1), 215, 0),
+        ("resnet", 4, (-151739, 168832), (7, 290695, 1), 218, 0),
         ("mlp", 0, (-187268, 244789), (5, 723063, 1), 186, 0),
         ("mlp", 1, (-130806, 96477), (5, 830311, 1), 157, 0),
     ];
     let mut all = Vec::new();
-    for (name, bytes) in [("cnn1d", CNN1D), ("cnn2d", CNN2D), ("mlp", MLP)] {
+    let models = [
+        ("cnn1d", CNN1D),
+        ("cnn2d", CNN2D),
+        ("resnet", RESNET),
+        ("mlp", MLP),
+    ];
+    for (name, bytes) in models {
         all.extend(layers(bytes).into_iter().map(|(i, l)| (name, i, l)));
     }
-    assert_eq!(all.len(), pins.len(), "every layer of the three models");
+    assert_eq!(all.len(), pins.len(), "every layer of the four models");
     let mut checked = 0usize;
     for ((name, i, l), pin) in all.iter().zip(pins) {
         let t = requant_ort::solve(l, *i).expect("an exact tuple");
@@ -174,7 +187,7 @@ fn ort_requant_is_exact_on_every_reachable_accumulator_of_every_real_layer() {
         edges.dedup();
         array_matches(l, &t, &edges);
     }
-    assert_eq!(checked, 1_479_793, "every reachable accumulator");
+    assert_eq!(checked, 1_920_855, "every reachable accumulator");
     // The one accumulator where ORT's f32 product rounds otherwise than
     // the exact product of the f32 scale: the tuple follows ORT.
     let (i, l) = &layers(CNN1D)[0];
@@ -289,9 +302,10 @@ fn app() -> App {
 }
 
 /// (name, model, record, tiles, argmax hits of ORT on its 100 rows).
-const CNNS: [(&str, &[u8], &str, usize, usize); 2] = [
+const CNNS: [(&str, &[u8], &str, usize, usize); 3] = [
     ("cnn1d", CNN1D, CNN1D_ORT, 11, 94),
     ("cnn2d", CNN2D, CNN2D_ORT, 19, 97),
+    ("resnet", RESNET, RESNET_ORT, 35, 95),
 ];
 
 #[test]
@@ -482,7 +496,7 @@ fn onnx_tables_are_uncalibrated_and_mark_what_is_not_priced() {
     for what in [
         "configuration load",
         "im2col",
-        "MaxPool and Flatten",
+        "MaxPool, AvgPool, residual skip Add (the held skip value included) and Flatten not priced [I]",
         "Tier-2",
         "model-architecture comparison",
     ] {
@@ -508,6 +522,64 @@ fn onnx_tables_are_uncalibrated_and_mark_what_is_not_priced() {
         md,
         apps_vib_onnx::markdown("digits_cnn1d_qdq.onnx", &m, &p.inf, &p.rows, &p.tank)
     );
+    let (m, p) = priced(&a, RESNET, RESNET_ORT, 0);
+    let md = apps_vib_onnx::markdown("digits_resnet1d_qdq.onnx", &m, &p.inf, &p.rows, &p.tank);
+    assert!(md.contains(&format!("Not priced: {NOT_PRICED} (658 int8 weight bytes)")));
+    assert!(md.contains("Q15 FIR + 35 GEMM tiles of the ONNX model"));
+    for tuple in [
+        "| 0 | -17331..=32279 | 4 | 4253071 | 1 |",
+        "| 1 | -28372..=42506 | 4 | 2396945 | 1 |",
+        "| 4 | -151739..=168832 | 7 | 290695 | 1 |",
+    ] {
+        assert!(md.contains(tuple), "{tuple}");
+    }
+    assert!(!md.contains("| 2 | ") && !md.contains("| 3 | "));
+    for pr in &a.prices {
+        assert!(md.contains(&format!("### {} ({})", pr.name, pr.label())));
+    }
+}
+
+#[test]
+fn resnet_runs_its_avgpool_and_skip_add_on_the_controller_checked_against_ort() {
+    let a = app();
+    let m = OnnxModel::new(RESNET).expect("model");
+    let kinds: Vec<&str> = m
+        .net
+        .stages
+        .iter()
+        .map(|s| match s {
+            Stage::Layer(l) if l.conv.is_some() => "Conv",
+            Stage::Layer(_) => "Gemm",
+            Stage::MaxPool(_) => "MaxPool",
+            Stage::AvgPool(_) => "AvgPool",
+            Stage::Add(_) => "Add",
+        })
+        .collect();
+    assert_eq!(kinds, ["Conv", "Conv", "Add", "AvgPool", "Gemm"]);
+    let solved: Vec<bool> = m.requants.iter().map(Option::is_some).collect();
+    assert_eq!(solved, [true, true, false, false, true]);
+    let Stage::Add(add) = &m.net.stages[2] else {
+        panic!("stage 2 is the skip Add")
+    };
+    assert_eq!(add.inputs.map(|i| i.0), [2, 1], "c2 + the skip c1");
+    let r = &records(RESNET_ORT)[0];
+    let inf = m.infer(&a.cases, &r.q[0], &r.q[1..]).expect("bit-exact");
+    let mut per_stage = [0usize; 5];
+    for t in &inf.tiles {
+        per_stage[t.stage] += 1;
+    }
+    assert_eq!(per_stage, [16, 16, 0, 0, 3]);
+    // a one-step change in ORT's record of the Add, the AvgPool or a tile
+    // stage is refused at that stage
+    for stage in 0..5 {
+        let mut ort = r.q[1..].to_vec();
+        ort[stage][7] += if ort[stage][7] < 127 { 1 } else { -1 };
+        let e = m.infer(&a.cases, &r.q[0], &ort).expect_err("refused");
+        assert_eq!(
+            e,
+            format!("stage {stage}: the golden differs from ORT's record")
+        );
+    }
 }
 
 #[test]
@@ -521,7 +593,7 @@ fn onnx_inference_energies_and_tank_are_pinned() {
         u64,
         [(f64, f64); 4],
     );
-    let pins: [Pin; 2] = [
+    let pins: [Pin; 3] = [
         (
             "cnn1d",
             CNN1D,
@@ -544,6 +616,18 @@ fn onnx_inference_energies_and_tank_are_pinned() {
                 (44.554, 51.534),
                 (229.689, 285.757),
                 (39.790, 44.357),
+            ],
+        ),
+        (
+            "resnet",
+            RESNET,
+            RESNET_ORT,
+            8384,
+            [
+                (327.806, 441.787),
+                (60.413, 69.662),
+                (292.128, 363.439),
+                (53.845, 59.903),
             ],
         ),
     ];
@@ -570,6 +654,7 @@ fn onnx_inference_energies_and_tank_are_pinned() {
     let tank_pins = [
         (CNN1D, CNN1D_ORT, (0.017863, 0.024835), 14228.871, 3.120),
         (CNN2D, CNN2D_ORT, (0.023702, 0.032954), 14226.559, 3.189),
+        (RESNET, RESNET_ORT, (0.030145, 0.041912), 14224.008, 3.258),
     ];
     for (bytes, tsv, (q, qi), cont, burst) in tank_pins {
         let (_, p) = priced(&a, bytes, tsv, 0);
@@ -591,8 +676,11 @@ fn onnx_inference_energies_and_tank_are_pinned() {
                 .expect("profile")
         };
         let ten = t("stage2-10MHz", Mode::Clocked);
+        assert!(close(ten.stored_j * 1e12, 524.657, 1e-5));
         assert!(
-            close(ten.stored_j * 1e12, 524.657, 1e-5) && close(ten.continuous_j * 1e9, cont, 1e-5)
+            close(ten.continuous_j * 1e9, cont, 1e-5),
+            "{}",
+            ten.continuous_j * 1e9
         );
         assert!(close(ten.burst_j * 1e9, 7.756, 1e-3));
         let one = t("stage2-1MHz", Mode::Gated);

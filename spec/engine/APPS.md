@@ -18,6 +18,7 @@ Price sets:
 | App 3: infra_vibration_anomaly (`qcnn`) | #48 | `apps_vib` | one inference (Q15 FIR + the qcnn GEMM tiles) | 12 | 4 | 6 | 7 |
 | App 3 on `digits_cnn1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 6 | 9 |
 | App 3 on `digits_cnn2d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 6 | 9 |
+| App 3 on `digits_resnet1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles) | 12 | 4 | 6 | 9 |
 
 ## App A: orbital compute ledger (#42)
 
@@ -251,7 +252,7 @@ Assumed: the FIR and every tile back to back on one tank, configuration load not
 
 ## App 3 on `digits_cnn1d_qdq.onnx` (#48, #951)
 
-One inference = the Q15 FIR + 11 GEMM tiles of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (660 int8 weight bytes).
+One inference = the Q15 FIR + 11 GEMM tiles of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool, AvgPool, residual skip Add (the held skip value included) and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (660 int8 weight bytes).
 
 | Stage | Accumulators | ℓ | m | r |
 |---|---|---|---|---|
@@ -305,7 +306,7 @@ Assumed: the FIR and every tile back to back on one tank, configuration load not
 
 ## App 3 on `digits_cnn2d_qdq.onnx` (#48, #951)
 
-One inference = the Q15 FIR + 19 GEMM tiles of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (676 int8 weight bytes).
+One inference = the Q15 FIR + 19 GEMM tiles of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool, AvgPool, residual skip Add (the held skip value included) and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (676 int8 weight bytes).
 
 | Stage | Accumulators | ℓ | m | r |
 |---|---|---|---|---|
@@ -356,3 +357,58 @@ Assumed: the FIR and every tile back to back on one tank, configuration load not
 | stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Gated | 0.977 | 6592 | 10000000 | 16.597 | 11.370 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5958.944 | 3.873 | 5621 | 44.554..51.534 | 6003.499..6010.478 | 48.427..55.407 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 6592 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1039.018 | 6.485 | 6201 | 229.689..285.757 | 1268.706..1324.775 | 236.174..292.242 |
 | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 6592 | 1000000 | 16.597 | 11.370 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 435.548 | 3.189 | 6406 | 39.790..44.357 | 475.338..479.905 | 42.980..47.546 |
+
+## App 3 on `digits_resnet1d_qdq.onnx` (#48, #951)
+
+One inference = the Q15 FIR + 35 GEMM tiles of the ONNX model (each bit-exact with `recant_onnx` and ONNX Runtime 1.32.0, and reversible), priced by the ledger at every η of the set; Baseline A = `fir` + its own network (`qcnn` or `qcnn_im2col`). Ratio = the array's energy over Baseline A's. Not priced: the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool, AvgPool, residual skip Add (the held skip value included) and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I] (658 int8 weight bytes).
+
+| Stage | Accumulators | ℓ | m | r |
+|---|---|---|---|---|
+| 0 | -17331..=32279 | 4 | 4253071 | 1 |
+| 1 | -28372..=42506 | 4 | 2396945 | 1 |
+| 4 | -151739..=168832 | 7 | 290695 | 1 |
+
+### stage2-10MHz (UNCALIBRATED (stage2-10MHz, sim inputs; gate open))
+
+| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
+|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9455 | 182.264..241.509 | 396.287..525.100 | 144.983..192.110 | 723.534..958.718 | `fir + qcnn` | 14655.195 | 0.04937..0.06542 |
+| Clocked | 0.9455 | 182.264..241.509 | 396.287..525.100 | 144.983..192.110 | 723.534..958.718 | `fir + qcnn_im2col` | 10540.820 | 0.06864..0.09095 |
+| Clocked | 0.977 | 82.577..111.290 | 179.543..241.971 | 65.686..88.526 | 327.806..441.787 | `fir + qcnn` | 14655.195 | 0.02237..0.03015 |
+| Clocked | 0.977 | 82.577..111.290 | 179.543..241.971 | 65.686..88.526 | 327.806..441.787 | `fir + qcnn_im2col` | 10540.820 | 0.03110..0.04191 |
+| Clocked | 0.9836 | 61.690..84.006 | 134.130..182.649 | 49.072..66.823 | 244.892..333.478 | `fir + qcnn` | 14655.195 | 0.01671..0.02275 |
+| Clocked | 0.9836 | 61.690..84.006 | 134.130..182.649 | 49.072..66.823 | 244.892..333.478 | `fir + qcnn_im2col` | 10540.820 | 0.02323..0.03164 |
+| Gated | 0.9455 | 11.118..12.967 | 85.287..98.225 | 31.591..36.701 | 127.996..147.892 | `fir + qcnn` | 14655.195 | 0.00873..0.01009 |
+| Gated | 0.9455 | 11.118..12.967 | 85.287..98.225 | 31.591..36.701 | 127.996..147.892 | `fir + qcnn_im2col` | 10540.820 | 0.01214..0.01403 |
+| Gated | 0.977 | 5.249..6.113 | 40.491..46.496 | 14.673..17.053 | 60.413..69.662 | `fir + qcnn` | 14655.195 | 0.00412..0.00475 |
+| Gated | 0.977 | 5.249..6.113 | 40.491..46.496 | 14.673..17.053 | 60.413..69.662 | `fir + qcnn_im2col` | 10540.820 | 0.00573..0.00661 |
+| Gated | 0.9836 | 4.019..4.677 | 31.106..35.657 | 11.128..12.936 | 46.253..53.270 | `fir + qcnn` | 14655.195 | 0.00316..0.00363 |
+| Gated | 0.9836 | 4.019..4.677 | 31.106..35.657 | 11.128..12.936 | 46.253..53.270 | `fir + qcnn_im2col` | 10540.820 | 0.00439..0.00505 |
+
+### stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open))
+
+| Mode | η | Q15 FIR (nJ) | Conv (nJ) | Gemm (nJ) | Inference (nJ) | Baseline A | Baseline A (nJ) | Ratio [I] |
+|---|---|---|---|---|---|---|---|---|
+| Clocked | 0.9624 | 106.795..134.898 | 232.199..293.300 | 84.951..107.305 | 423.945..535.502 | `fir + qcnn` | 14655.195 | 0.02893..0.03654 |
+| Clocked | 0.9624 | 106.795..134.898 | 232.199..293.300 | 84.951..107.305 | 423.945..535.502 | `fir + qcnn_im2col` | 10540.820 | 0.04022..0.05080 |
+| Clocked | 0.9768 | 73.590..91.553 | 160.002..199.059 | 58.537..72.826 | 292.128..363.439 | `fir + qcnn` | 14655.195 | 0.01993..0.02480 |
+| Clocked | 0.9768 | 73.590..91.553 | 160.002..199.059 | 58.537..72.826 | 292.128..363.439 | `fir + qcnn_im2col` | 10540.820 | 0.02771..0.03448 |
+| Clocked | 0.9826 | 60.215..74.095 | 130.922..161.101 | 47.898..58.939 | 239.035..294.135 | `fir + qcnn` | 14655.195 | 0.01631..0.02007 |
+| Clocked | 0.9826 | 60.215..74.095 | 130.922..161.101 | 47.898..58.939 | 239.035..294.135 | `fir + qcnn_im2col` | 10540.820 | 0.02268..0.02790 |
+| Gated | 0.9624 | 6.687..7.576 | 50.801..57.038 | 18.726..21.186 | 76.213..85.799 | `fir + qcnn` | 14655.195 | 0.00520..0.00585 |
+| Gated | 0.9624 | 6.687..7.576 | 50.801..57.038 | 18.726..21.186 | 76.213..85.799 | `fir + qcnn_im2col` | 10540.820 | 0.00723..0.00814 |
+| Gated | 0.9768 | 4.744..5.306 | 35.976..39.916 | 13.125..14.681 | 53.845..59.903 | `fir + qcnn` | 14655.195 | 0.00367..0.00409 |
+| Gated | 0.9768 | 4.744..5.306 | 35.976..39.916 | 13.125..14.681 | 53.845..59.903 | `fir + qcnn_im2col` | 10540.820 | 0.00511..0.00568 |
+| Gated | 0.9826 | 3.961..4.392 | 30.005..33.019 | 10.869..12.060 | 44.835..49.472 | `fir + qcnn` | 14655.195 | 0.00306..0.00338 |
+| Gated | 0.9826 | 3.961..4.392 | 30.005..33.019 | 10.869..12.060 | 44.835..49.472 | `fir + qcnn_im2col` | 10540.820 | 0.00425..0.00469 |
+
+### Continuous vs burst, one inference at 1 Hz [I]
+
+Assumed: the FIR and every tile back to back on one tank, configuration load not priced [I]; the tank model of App 3 (`apps_tank`).
+
+| Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Clocked | 0.977 | 8384 | 10000000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 14224.008 | 7.756 | 5448 | 327.806..441.787 | 14551.815..14665.795 | 335.563..449.544 |
+| stage2-10MHz | UNCALIBRATED (stage2-10MHz, sim inputs; gate open) | Gated | 0.977 | 8384 | 10000000 | 16.597 | 12.097 | 14 | 224.687 | 596.235 | 1049 | 5244 | yes | 5957.969 | 3.966 | 5621 | 60.413..69.662 | 6018.382..6027.631 | 64.379..73.628 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 8384 | 1000000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 1037.143 | 6.485 | 6201 | 292.128..363.439 | 1329.272..1400.582 | 298.613..369.924 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 8384 | 1000000 | 16.597 | 12.097 | 14 | 165.076 | 438.052 | 1206 | 6029 | yes | 434.831 | 3.258 | 6406 | 53.845..59.903 | 488.676..494.734 | 57.102..63.160 |

@@ -3,7 +3,7 @@
 //! UNCALIBRATED labels and its [I] disclosures, the index counts its rows,
 //! and MODEL.md is still the live render of `report::render`.
 
-use recant_engine::apps_report::{self, ONNX_MODELS};
+use recant_engine::apps_report::{self, ONNX_MODELS, ONNX_RESIDUAL};
 use recant_engine::apps_vib::NOT_PRICED as QCNN_NOT_PRICED;
 use recant_engine::apps_vib_onnx::NOT_PRICED as ONNX_NOT_PRICED;
 use recant_engine::prices::{Prices, Tables};
@@ -29,9 +29,15 @@ fn apps_md_is_the_live_render_with_every_disclosure() {
         "## App 3: infra_vibration_anomaly (#48)",
         "## App 3 on `digits_cnn1d_qdq.onnx` (#48, #951)",
         "## App 3 on `digits_cnn2d_qdq.onnx` (#48, #951)",
+        "## App 3 on `digits_resnet1d_qdq.onnx` (#48, #951)",
     ];
     assert_eq!(secs.len(), heads.len());
-    assert_eq!(ONNX_MODELS.len(), 2);
+    assert_eq!(
+        ONNX_MODELS.len(),
+        2,
+        "App 4's battery ledger runs these two"
+    );
+    assert_eq!(ONNX_RESIDUAL.0, "digits_resnet1d_qdq.onnx");
     let mut at = 0;
     for (s, head) in secs.iter().zip(heads) {
         assert!(s.markdown.starts_with(head), "{head}");
@@ -57,8 +63,8 @@ fn apps_md_is_the_live_render_with_every_disclosure() {
         );
         assert!(md.contains(&index), "{index}");
     }
-    let [orbital, stack, grid, vib, cnn1d, cnn2d] = &secs[..] else {
-        panic!("six sections");
+    let [orbital, stack, grid, vib, cnn1d, cnn2d, resnet] = &secs[..] else {
+        panic!("seven sections");
     };
     assert!(orbital.markdown.contains("`assume radiator-areal-density`"));
     assert!(stack.markdown.contains("`assume stack-thermal-limit`"));
@@ -68,13 +74,25 @@ fn apps_md_is_the_live_render_with_every_disclosure() {
         vib.markdown
             .contains(&format!("Not priced: {QCNN_NOT_PRICED}"))
     );
-    for s in [cnn1d, cnn2d] {
+    for what in [
+        "controller-side MaxPool, AvgPool, residual skip Add",
+        "Flatten not priced [I]",
+    ] {
+        assert!(ONNX_NOT_PRICED.contains(what), "{what}");
+    }
+    for s in [cnn1d, cnn2d, resnet] {
         assert!(
             s.markdown
                 .contains(&format!("Not priced: {ONNX_NOT_PRICED}"))
         );
     }
-    for s in [vib, cnn1d, cnn2d] {
+    assert!(
+        resnet
+            .markdown
+            .contains("Q15 FIR + 35 GEMM tiles of the ONNX model")
+    );
+    assert_eq!((resnet.ledger_rows, resnet.tank_rows), (12, 4));
+    for s in [vib, cnn1d, cnn2d, resnet] {
         assert!(s.markdown.contains("not priced [I]"), "{}", s.app);
         assert!(
             s.markdown.contains("one inference at 1 Hz [I]"),

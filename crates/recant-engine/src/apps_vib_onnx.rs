@@ -1,5 +1,6 @@
-//! App 3 on a real ONNX model (#48 slice 2, #951): one inference of the
-//! vibration monitor with a committed `quantize_static` QDQ model
+//! App 3 on a real ONNX model (#48 slices 2 and 3, #951, #986): one
+//! inference of the vibration monitor with a committed `quantize_static`
+//! QDQ model
 //! (`recant-onnx/data/`) as the classifier. [`OnnxModel::new`] imports it
 //! with [`recant_onnx::import`] and solves every layer's exact PE
 //! requantization ([`requant_ort::solve`], proved on every reachable
@@ -13,10 +14,12 @@
 //! - a dense layer is one row of A (the flat input) against its `n` rows;
 //! - rows and channels past a multiple of 4 are padding: A rows of `za`,
 //!   W rows of `zw` with bias 0, their results dropped;
-//! - `MaxPool` and `Flatten` run on the controller ([`NOT_PRICED`]).
+//! - `MaxPool`, `AveragePool`, the residual skip `Add` (with the skip
+//!   value it holds) and `Flatten` run on the controller ([`NOT_PRICED`]).
 //!
-//! Every real tile output must equal [`recant_onnx::requant::stage`] and
-//! the ONNX Runtime 1.32.0 record of that stage's output, and every run's
+//! Every stage's output must equal [`recant_onnx::requant::stage`] and the
+//! ONNX Runtime 1.32.0 record of that stage's output, every real tile
+//! output must equal both, and every run's
 //! full backward run must give back its initial state (registers, latches,
 //! port FIFOs) with the forward activity; anything else is refused.
 //!
@@ -46,14 +49,15 @@ use crate::prices::Prices;
 pub const KERNELS: [&str; 3] = [FIR_KERNEL, "Conv", "Gemm"];
 
 /// The work of an inference outside the array, not priced [I].
-pub const NOT_PRICED: &str = "the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I]";
+pub const NOT_PRICED: &str = "the configuration load of each run (the FIR and every tile) not priced [I]; controller-side im2col (every Conv tile's A matrix) and the padding rows and channels of every tile not priced [I]; controller-side MaxPool, AvgPool, residual skip Add (the held skip value included) and Flatten not priced [I]; Tier-2 NVM boot load of the weights not priced [I]; the model-architecture comparison (this ONNX model on the array against Baseline A's `qcnn`) [I]";
 
 /// An imported model with its layers' exact requantizations.
 #[derive(Clone, Debug)]
 pub struct OnnxModel {
     /// The matched chain.
     pub net: Net,
-    /// Each stage's tuple (`None` for a MaxPool).
+    /// Each stage's tuple (`None` for a controller-side stage: a MaxPool,
+    /// an AvgPool or a residual `Add`).
     pub requants: Vec<Option<OrtRequant>>,
     /// The int8 weight bytes loaded from Tier-2 NVM at boot (not priced [I]).
     pub weight_bytes: usize,
@@ -83,7 +87,8 @@ pub struct OnnxInference {
     pub fir: Run,
     /// The tiles in stage order.
     pub tiles: Vec<OnnxTile>,
-    /// Each stage's output (the array's, or the controller's MaxPool).
+    /// Each stage's output (the array's, or the controller's MaxPool,
+    /// AvgPool or residual `Add`).
     pub outputs: Vec<Vec<i32>>,
 }
 
@@ -253,13 +258,7 @@ impl OnnxModel {
                 Stage::Layer(l) => requant_ort::solve(l, i)
                     .map(Some)
                     .map_err(|e| format!("stage {i}: {e}")),
-                Stage::MaxPool(_) => Ok(None),
-                Stage::AvgPool(_) => Err(format!(
-                    "stage {i}: AvgPool is not supported by the engine ledger"
-                )),
-                Stage::Add(_) => Err(format!(
-                    "stage {i}: residual Add is not supported by the engine ledger"
-                )),
+                Stage::MaxPool(_) | Stage::AvgPool(_) | Stage::Add(_) => Ok(None),
             })
             .collect::<Result<_, _>>()?;
         let weight_bytes = m

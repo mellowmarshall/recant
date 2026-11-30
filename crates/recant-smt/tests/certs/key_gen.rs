@@ -13,7 +13,7 @@
 //! A call of `-1` and `42` for parameters `%x` and `%x1` inlines alike.
 
 #[path = "../../../recant-lift/tests/support/key_gen_ir.rs"]
-mod key_gen_ir;
+pub(crate) mod key_gen_ir;
 
 use crate::support::z3;
 use key_gen_ir::COUNTER;

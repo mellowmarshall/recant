@@ -265,12 +265,42 @@ fn aes128_decrypt_fips197() {
         aes128::decrypt_block(&key, &ct).to_vec(),
         hex("00112233445566778899aabbccddeeff")
     );
-    for x in 0..=255u8 {
-        assert_eq!(aes128::inv_sbox(aes128::sbox(x)), x);
-    }
+    let key: [u8; 16] = hex("2b7e151628aed2a6abf7158809cf4f3c")
+        .try_into()
+        .expect("16 bytes");
+    let ct: [u8; 16] = hex("3925841d02dc09fbdc118597196a0b32")
+        .try_into()
+        .expect("16 bytes");
+    assert_eq!(
+        aes128::decrypt_block(&key, &ct).to_vec(),
+        hex("3243f6a8885a308d313198a2e0370734")
+    );
     let pt: [u8; 16] = core::array::from_fn(|i| (i * 17 + 5) as u8);
     assert_eq!(
         aes128::decrypt_block(&key, &aes128::encrypt_block(&key, &pt)),
         pt
     );
+}
+
+/// The inverse S-box (FIPS-197 §5.3.2, Figure 14) from its definition:
+/// table entries, and both compositions with the S-box the identity on
+/// all 256 bytes.
+#[test]
+fn aes_inv_sbox_fips197() {
+    for (a, want) in [
+        (0x63, 0x00),
+        (0x00, 0x52),
+        (0x01, 0x09),
+        (0x16, 0xff),
+        (0xca, 0x10),
+        (0x7c, 0x01),
+        (0xed, 0x53),
+        (0xff, 0x7d),
+    ] {
+        assert_eq!(aes128::inv_sbox(a), want, "{a:#04x}");
+    }
+    for x in 0..=255u8 {
+        assert_eq!(aes128::inv_sbox(aes128::sbox(x)), x, "{x:#04x}");
+        assert_eq!(aes128::sbox(aes128::inv_sbox(x)), x, "{x:#04x}");
+    }
 }

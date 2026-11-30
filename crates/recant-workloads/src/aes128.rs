@@ -142,11 +142,10 @@ pub fn encrypt_block(key: &[u8; 16], plaintext: &[u8; 16]) -> [u8; 16] {
     s
 }
 
-/// The inverse S-box: the S-box's permutation inverted.
-pub fn inv_sbox(a: u8) -> u8 {
-    (0..=255u8)
-        .find(|&x| sbox(x) == a)
-        .expect("the S-box is a permutation")
+/// The inverse S-box (FIPS-197 §5.3.2): the inverse of [`sbox`]'s affine
+/// map, then the multiplicative inverse in GF(2^8).
+pub const fn inv_sbox(a: u8) -> u8 {
+    ginv(a.rotate_left(1) ^ a.rotate_left(3) ^ a.rotate_left(6) ^ 0x05)
 }
 
 fn inv_sub_bytes(s: &mut [u8; 16]) {

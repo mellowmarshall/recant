@@ -43,7 +43,8 @@ pub(crate) fn phi(t: &[&str], _: Target) -> bool {
             let rest = lit(t, "[")?;
             let rest = match w {
                 Some(w) => value(rest, w).or_else(|| lit(rest, "poison"))?,
-                None => one(rest, local)?,
+                // a pointer or `null` (#1031, `crate::llvm_fixed`)
+                None => lit(rest, "null").or_else(|| one(rest, local))?,
             };
             t = lit(one(lit(rest, ",")?, local)?, "]")?;
         }

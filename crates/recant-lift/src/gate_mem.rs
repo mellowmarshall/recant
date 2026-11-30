@@ -94,10 +94,11 @@ pub(crate) fn lifetime(c: &mut Cur) -> bool {
 
 /// `call void @llvm.memset.p0.IX(ptr noundef nonnull align N
 /// dereferenceable(N) %v, i8 B, IX N, i1 false)` (#722), `IX` the target's
-/// index type (`Target::memset`).
+/// index type (`Target::memset`) or `i64` on every target (#1031: rustc
+/// zeroes `expand_key`'s `[[u8; 16]; 11]` so on RV32IM).
 pub(crate) fn memset(c: &mut Cur) -> bool {
-    c.w("call void")
-        && c.global_is(c.target.memset())
+    let wide = c.attempt(|c| c.w("call void") && c.global_is("llvm.memset.p0.i64"));
+    (wide || (c.w("call void") && c.global_is(c.target.memset())))
         && c.p('(')
         && c.w("ptr noundef nonnull align")
         && c.pow2()
@@ -107,7 +108,7 @@ pub(crate) fn memset(c: &mut Cur) -> bool {
         && c.w("i8")
         && c.int_of(8)
         && c.p(',')
-        && c.index()
+        && (if wide { c.w("i64") } else { c.index() })
         && c.nat()
         && c.p(',')
         && c.w("i1 false")

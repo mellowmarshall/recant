@@ -89,6 +89,10 @@ fn panic_param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]
     )
 }
 
+/// `llvm.memset.p0.i64`'s declaration, on every target (#1031).
+const MEMSET_I64: &str =
+    "@llvm.memset.p0.i64 ( ptr writeonly captures ( none ) , i8 , i64 , i1 immarg )";
+
 fn intrinsic_after_declare<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
     if let Some(vt) = lit(t, "void") {
         let memcpy_pat = format!(
@@ -106,7 +110,8 @@ fn intrinsic_after_declare<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&
             .or_else(|| lit(vt, "@llvm.lifetime.start.p0 ( ptr captures ( none ) )"))
             .or_else(|| lit(vt, "@llvm.lifetime.end.p0 ( ptr captures ( none ) )"))
             .or_else(|| lit(vt, &memcpy_pat))
-            .or_else(|| lit(vt, &memset_pat))?;
+            .or_else(|| lit(vt, &memset_pat))
+            .or_else(|| lit(vt, MEMSET_I64))?;
         return one(tail, group);
     }
     if let Some(rt) = lit(t, "range (") {

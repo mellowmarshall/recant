@@ -49,3 +49,19 @@ pub fn sub_double(a: u8) -> u8 {
 pub fn sub_mix(a: u8, b: u8) -> u8 {
     sub_double(a) ^ sub_double(b) ^ sbox(a ^ b)
 }
+
+/// A call on one arm of a branch (#1026's first review): `sbox(a)` when
+/// `c`, else `a`.
+pub fn cond_call(a: u8, c: bool) -> u8 {
+    if c { sbox(a) } else { a }
+}
+
+/// One value for both of [`mul`]'s parameters: `a` squared in GF(2^8).
+pub fn alias_mul(a: u8) -> u8 {
+    mul(a, a)
+}
+
+/// A call's result the next call's argument.
+pub fn sbox_twice(a: u8) -> u8 {
+    sbox(sbox(a))
+}

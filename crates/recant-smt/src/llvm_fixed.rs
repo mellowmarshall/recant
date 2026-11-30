@@ -1,0 +1,314 @@
+//! Fixed arrays walked on their constants (#1031): trusted code, written
+//! apart from the lifter's walk (`recant_lift::fixed`, whose module
+//! documentation states the rules both keep). `aes128::expand_key`'s
+//! pointer iterators over local `[176 x i8]` arrays (a `null` niche,
+//! `select ptr null`, `llvm.memset`, a copy into its return slot, a
+//! guarded `slice_index_fail`) and `aes128::round`'s stores in a block
+//! that branches on `last` are rewritten, before the fold and the local
+//! arrays' pass (`crate::llvm_body`), into lines the reading takes: the
+//! caller's words loaded once, integer code, `phi`s at the joins of
+//! branches on data, each stored word stored once at the return. The two
+//! readers' texts are equal byte for byte (the parity test,
+//! `tests/certs/aes_round_expand.rs`).
+//!
+//! Here: which functions the walk takes, their blocks parsed
+//! ([`crate::llvm_fixed_ins`]), each block's immediate post-dominator
+//! (the join of a branch on data), the parameters as arrays and values,
+//! and the text written ([`crate::llvm_fixed_walk`],
+//! [`crate::llvm_fixed_mem`]).
+
+use crate::llvm_fixed_mem::{Arr, Text, V};
+use crate::llvm_fixed_walk::{Block, Walker};
+use crate::llvm_target::Target;
+use std::collections::{BTreeSet, HashMap};
+
+/// Numbered lines.
+pub type Lines = Vec<(usize, String)>;
+
+/// A block as read: its label and its lines (number, text).
+type Raw = (String, Vec<(usize, String)>);
+
+/// The labels of terminator text `t` (each word after `label`).
+fn labels_of(t: &str) -> Vec<&str> {
+    let w: Vec<&str> = t.split_whitespace().collect();
+    (1..w.len())
+        .filter(|&i| w[i - 1] == "label")
+        .map(|i| w[i].trim_end_matches(',').trim_start_matches('%'))
+        .collect()
+}
+
+/// `fx.*` or `u<digits>.*`: a name the walk makes.
+fn made(name: &str) -> bool {
+    if name.starts_with("fx.") {
+        return true;
+    }
+    match name
+        .strip_prefix('u')
+        .and_then(|r| r.find('.').map(|d| &r[..d]))
+    {
+        Some(d) => !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()),
+        None => false,
+    }
+}
+
+/// The blocks of `lines`, each line with its text (after the tail);
+/// `None` when a tail is not attachments or a line comes before the first
+/// label (the walk does not take the function then).
+fn read_blocks(lines: &[(usize, String)]) -> Option<Vec<Raw>> {
+    let mut out: Vec<Raw> = Vec::new();
+    for (n, raw) in lines {
+        let t = crate::llvm_tail::text(raw).ok()?;
+        if t.trim().is_empty() {
+            continue;
+        }
+        if t == "}" {
+            break;
+        }
+        match (!t.starts_with(' ')).then(|| t.strip_suffix(':')).flatten() {
+            Some(l) => out.push((l.to_string(), Vec::new())),
+            None => out.last_mut()?.1.push((*n, t.trim().to_string())),
+        }
+    }
+    Some(out)
+}
+
+/// Does the walk take these blocks of the function of `head` (the
+/// lifter's module documentation)?
+fn takes(head: &str, bs: &[Raw]) -> bool {
+    let texts: Vec<&str> = bs
+        .iter()
+        .flat_map(|b| b.1.iter().map(|l| l.1.as_str()))
+        .collect();
+    if texts
+        .iter()
+        .any(|t| t.split_whitespace().any(|w| w == "null" || w == "null,"))
+    {
+        return true;
+    }
+    let index: HashMap<&str, usize> = bs
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.0.as_str(), i))
+        .collect();
+    for (i, b) in bs.iter().enumerate() {
+        let end = b.1.last().map_or("", |l| l.1.as_str());
+        if labels_of(end)
+            .iter()
+            .any(|l| index.get(l).is_none_or(|&j| j <= i))
+        {
+            return false;
+        }
+    }
+    // the pointer parameters, then each `getelementptr` of one of these by
+    // a literal index, in text order
+    let mut at_constant: BTreeSet<String> = match params(head) {
+        Ok((arrs, _)) => arrs.into_iter().map(|a| format!("%{}", a.name)).collect(),
+        Err(_) => BTreeSet::new(),
+    };
+    for t in &texts {
+        let Some((d, rhs)) = t.split_once(" = ") else {
+            continue;
+        };
+        let w: Vec<&str> = rhs.split_whitespace().collect();
+        if w.first() != Some(&"getelementptr") {
+            continue;
+        }
+        let base = w
+            .iter()
+            .skip_while(|x| **x != "ptr")
+            .nth(1)
+            .map(|b| b.trim_end_matches(','));
+        let literal = w.last().is_some_and(|i| i.parse::<i64>().is_ok());
+        if literal && base.is_some_and(|b| at_constant.contains(b)) {
+            at_constant.insert(d.trim().to_string());
+        }
+    }
+    bs.iter().any(|b| {
+        b.1.last().is_some_and(|l| l.1.starts_with("br "))
+            && b.1.iter().any(|(_, t)| {
+                let w: Vec<&str> = t.split_whitespace().collect();
+                w.first() == Some(&"store")
+                    && w.get(4)
+                        .is_some_and(|p| at_constant.contains(p.trim_end_matches(',')))
+            })
+    })
+}
+
+/// Each block's immediate post-dominator, by sets over the blocks that
+/// end in `ret` (a block that reaches none post-dominates by every block).
+fn joins(bs: &[Raw]) -> Vec<Option<usize>> {
+    let n = bs.len();
+    let index: HashMap<&str, usize> = bs
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.0.as_str(), i))
+        .collect();
+    let ends: Vec<&str> = bs
+        .iter()
+        .map(|b| b.1.last().map_or("", |l| l.1.as_str()))
+        .collect();
+    let next: Vec<Vec<usize>> = ends
+        .iter()
+        .map(|t| {
+            labels_of(t)
+                .iter()
+                .filter_map(|l| index.get(l).copied())
+                .collect()
+        })
+        .collect();
+    let all: BTreeSet<usize> = (0..n).collect();
+    let mut set: Vec<BTreeSet<usize>> = (0..n)
+        .map(|b| {
+            if ends[b].starts_with("ret") {
+                BTreeSet::from([b])
+            } else {
+                all.clone()
+            }
+        })
+        .collect();
+    let mut moved = true;
+    while moved {
+        moved = false;
+        for b in (0..n).filter(|&b| !ends[b].starts_with("ret") && !next[b].is_empty()) {
+            let mut s = next[b]
+                .iter()
+                .skip(1)
+                .fold(set[next[b][0]].clone(), |acc, &x| &acc & &set[x]);
+            s.insert(b);
+            if s != set[b] {
+                set[b] = s;
+                moved = true;
+            }
+        }
+    }
+    (0..n)
+        .map(|b| {
+            let mut best: Option<usize> = None;
+            for &d in set[b].iter().filter(|&&d| d != b && set[d].len() < n) {
+                if best.is_none_or(|x| set[d].len() > set[x].len()) {
+                    best = Some(d);
+                }
+            }
+            best
+        })
+        .collect()
+}
+
+/// The parameters of `head`: arrays and integer values.
+fn params(head: &str) -> Result<(Vec<Arr>, HashMap<String, V>), String> {
+    let at = head.find('@').ok_or("no symbol")?;
+    let open = at + head[at..].find('(').ok_or("no parameters")?;
+    let inner = crate::llvm_ir::parens(head, open)?;
+    let (mut arrs, mut vals) = (Vec::new(), HashMap::new());
+    for p in crate::llvm_ir::split_top(inner) {
+        let w: Vec<&str> = p.split_whitespace().collect();
+        let name = w
+            .last()
+            .and_then(|x| x.strip_prefix('%'))
+            .ok_or("a parameter with no name")?
+            .to_string();
+        let size = w.iter().find_map(|x| {
+            x.strip_prefix("dereferenceable(")
+                .and_then(|r| r.strip_suffix(')'))
+        });
+        if w[0] == "ptr" {
+            let size = size.and_then(|s| s.parse().ok()).ok_or_else(|| {
+                format!("a pointer parameter `%{name}` with no `dereferenceable` size")
+            })?;
+            let (ro, wo) = (w.contains(&"readonly"), w.contains(&"writeonly"));
+            arrs.push(Arr {
+                name,
+                size,
+                local: false,
+                ro,
+                wo,
+            });
+            continue;
+        }
+        let bits = crate::llvm_fixed_ins::int_type(w[0])
+            .ok_or_else(|| format!("a parameter of type `{}`", w[0]))?;
+        vals.insert(name.clone(), V::T(format!("%{name}"), bits));
+    }
+    Ok((arrs, vals))
+}
+
+/// The lines after the `define` line `head` rewritten by the walk, from
+/// the first line's number; `Ok(None)` when the walk does not take them.
+pub fn rewrite(
+    head: &str,
+    lines: &[(usize, String)],
+    target: Target,
+) -> Result<Option<Lines>, String> {
+    let first = lines.first().map_or(0, |l| l.0);
+    let Some(raw) = read_blocks(lines).filter(|r| !r.is_empty() && takes(head, r)) else {
+        return Ok(None);
+    };
+    if let Some((n, _)) = raw.iter().flat_map(|b| &b.1).find(|l| l.1.contains('"')) {
+        return Err(format!(
+            "line {n}: a quoted name or string in a function the walk takes"
+        ));
+    }
+    let named = |x: &str| format!("a name `%{x}` the walk would make");
+    for (n, t) in raw.iter().flat_map(|b| &b.1) {
+        if let Some((_, _, x)) = crate::llvm_trip_fold::names(t)
+            .into_iter()
+            .find(|x| made(x.2))
+        {
+            return Err(format!("line {n}: {}", named(x)));
+        }
+    }
+    let heads: Vec<&str> = crate::llvm_trip_fold::names(head)
+        .into_iter()
+        .map(|x| x.2)
+        .collect();
+    if let Some(x) = raw
+        .iter()
+        .map(|b| b.0.as_str())
+        .chain(heads)
+        .find(|x| made(x))
+    {
+        return Err(format!("line {first}: {}", named(x)));
+    }
+    let (arrs, mut vals) = params(head).map_err(|e| format!("line {first}: {e}"))?;
+    for (k, a) in arrs.iter().enumerate() {
+        vals.insert(a.name.clone(), V::P(k, 0));
+    }
+    let join = joins(&raw);
+    let blocks: Vec<Block> = raw
+        .into_iter()
+        .map(|(label, ls)| Block {
+            label,
+            lines: ls
+                .into_iter()
+                .map(|(n, t)| {
+                    let ins = crate::llvm_fixed_ins::parse(&t);
+                    (n, t, ins)
+                })
+                .collect(),
+        })
+        .collect();
+    let mut w = Walker::new(&blocks, join, arrs, Text::new(target.usize_type()));
+    w.start(vals)?;
+    let mut out = Vec::new();
+    for (label, ls) in &w.text.blocks {
+        out.push(format!("{label}:"));
+        out.extend(ls.iter().cloned());
+    }
+    out.push("}".into());
+    Ok(Some((first..).zip(out).collect()))
+}
+
+/// The text of `@symbol` in `ir` after the inliner and the walk, one line
+/// each, the `define` line first (`None`: the walk does not take it): the
+/// lifter's walk writes the same (`recant_lift::fixed::walked`).
+pub fn walked(ir: &str, symbol: &str) -> Result<Option<Vec<String>>, String> {
+    let target = crate::llvm_gate_text::gate(ir)?.target();
+    let lines = crate::llvm_inline::inlined(ir, symbol)?;
+    let at = ir.lines().position(|l| l == lines[0]).unwrap_or(0);
+    let numbered: Lines = (at + 2..).zip(lines[1..].iter().cloned()).collect();
+    Ok(rewrite(&lines[0], &numbered, target)?.map(|w| {
+        std::iter::once(lines[0].clone())
+            .chain(w.into_iter().map(|(_, l)| l))
+            .collect()
+    }))
+}

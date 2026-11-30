@@ -209,6 +209,21 @@ fn match_store_through(
     })
 }
 
+/// Do `w` and `l` have the same procedures but `main`, in the same
+/// order, `main` last in `w`? The callees' procedures (#1026), which touch
+/// no array: the wrap keeps them as the scalar program has them (#1031),
+/// so its `main`'s calls run the scalar program's.
+fn same_procedures(w: &recant_syntax::ast::Program, l: &recant_syntax::ast::Program) -> bool {
+    let others = |p: &recant_syntax::ast::Program| -> Vec<recant_syntax::ast::Procedure> {
+        p.procs
+            .iter()
+            .filter(|q| q.name.text != MAIN)
+            .cloned()
+            .collect()
+    };
+    w.procs.last().is_some_and(|m| m.name.text == MAIN) && others(w) == others(l)
+}
+
 /// The layout and shape rules checked before building any SMT query.
 pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
     let (Some(m), Some(w)) = (&f.memory, &l.memory) else {
@@ -272,7 +287,7 @@ pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
         && main[..load_len].iter().all(is_mem)
         && main[load_len + core.len()..].iter().all(is_mem)
         && w.program.vars == l.program.vars
-        && w.program.procs.len() == 1;
+        && same_procedures(&w.program, &l.program);
     let shape = if classic {
         Shape::Classic {
             load: main[..load_len].to_vec(),

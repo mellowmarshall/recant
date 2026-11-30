@@ -156,4 +156,24 @@ pub(super) const ENTRIES: &[Entry] = &[
             (LiftIr, 160_000),
         ],
     ),
+    (
+        "tier2_aes128_round_runs_fips_197_appendix_b_and_c1_on_both_engines",
+        &[
+            (Emu, 57_000_000),
+            (Interp, 6_200_000),
+            (Compile, 1_900_000),
+            (Lift, 5_600),
+            (LiftIr, 10_000_000),
+        ],
+    ),
+    (
+        "tier2_aes128_expand_key_runs_fips_197_appendix_a1_and_c1_on_both_engines",
+        &[
+            (Emu, 35_000_000),
+            (Interp, 3_800_000),
+            (Compile, 500_000),
+            (Lift, 7_000),
+            (LiftIr, 10_000_000),
+        ],
+    ),
 ];

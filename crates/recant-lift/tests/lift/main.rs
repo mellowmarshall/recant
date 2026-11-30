@@ -25,6 +25,8 @@ mod aes128 {
 mod aes_call_ir;
 #[path = "../support/aes_call_src.rs"]
 mod aes_call_src;
+#[path = "../support/aes_round_expand_ir.rs"]
+mod aes_round_expand_ir;
 #[path = "../support/beachhead_12_ir.rs"]
 mod beachhead_12_ir;
 #[path = "../support/clamp_r_ir.rs"]
@@ -87,6 +89,7 @@ mod two64_ir;
 mod xcorr_ir;
 
 mod aes_call;
+mod aes_round_expand;
 mod arrays;
 mod beachhead_12;
 mod default_target;

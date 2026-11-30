@@ -299,7 +299,10 @@ fn near_misses_of_the_memory_rules_are_refused() {
         &hand(
             "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %t, label %done\nt:\n  store i32 %y, ptr %a, align 4\n  br label %done\ndone:\n  ret void\n",
         ),
-        "a store outside the block that returns",
+        // the walk of fixed arrays takes a store at a constant offset in a
+        // block that branches (#1031): `%a`'s word is the caller's on the
+        // other arm
+        "a byte of `%a` stored on one arm of a branch only",
     );
     hand_refused(
         &hand(&format!(

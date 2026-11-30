@@ -349,11 +349,11 @@ fn pointer_iterator_widths_predicates_and_provenance_refusals() {
             "  %c = icmp samesign eq ptr %s.0, %end\n  %r = zext i1 %c to i32",
             "flagged",
         ),
-        // `null` is no value token of a production (#509): the gate
-        // refuses the line before the slice pointers' reading sees it
+        // `icmp eq ptr .., null` passes the gate since #1031; the walk of
+        // fixed arrays it starts refuses a slice's pointer by name
         (
             "  %c = icmp eq ptr %s.0, null\n  %r = zext i1 %c to i32",
-            "a line of no allowed shape: `%c = icmp eq ptr %s.0, null`",
+            "a pointer parameter `%s.0` with no `dereferenceable` size",
         ),
         (
             "  %v = load i8, ptr %s.0, align 1\n  store i8 %v, ptr %end, align 1\n  %r = add i32 0, 0",

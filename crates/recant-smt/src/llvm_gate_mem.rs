@@ -78,19 +78,19 @@ pub(crate) fn lifetime(t: &[&str], _: Target) -> bool {
 
 /// `call void @llvm.memset.p0.iP(ptr noundef nonnull align N
 /// dereferenceable(N) %v, i8 B, iP N, i1 false)` (#722), `iP` the
-/// target's `usize`.
+/// target's `usize`, or `llvm.memset.p0.i64` with an `i64` length on every
+/// target (#1031: `expand_key`'s `[[u8; 16]; 11]` on RV32IM).
 pub(crate) fn memset(t: &[&str], target: Target) -> bool {
-    let (call, len) = (
-        format!("call void @{} ( ptr noundef nonnull align", target.memset()),
-        format!(", {}", target.usize_type()),
-    );
-    let read = || {
+    let ours = (target.memset(), target.usize_type());
+    let read = |(name, ty): (&str, &str)| {
+        let call = format!("call void @{name} ( ptr noundef nonnull align");
+        let len = format!(", {ty}");
         let t = one(lit(t, &call)?, pow2)?;
         let t = one(lit(one(lit(t, "dereferenceable (")?, nat)?, ")")?, local)?;
         let t = one(lit(t, ", i8")?, |s| int_of(s, 8))?;
         lit(one(lit(t, &len)?, nat)?, ", i1 false )")
     };
-    whole(read())
+    whole(read(ours)) || whole(read(("llvm.memset.p0.i64", "i64")))
 }
 
 /// A copy's side: `ptr noundef nonnull align N dereferenceable(N) %v|@g`.

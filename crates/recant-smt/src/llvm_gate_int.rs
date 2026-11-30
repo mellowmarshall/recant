@@ -59,23 +59,40 @@ pub(crate) fn binary(t: &[&str], _: Target) -> bool {
     )
 }
 
-/// `%v = icmp [samesign] PRED iK a, b`, or `ptr %a, %b`.
+/// `%v = icmp [samesign] PRED iK a, b`, `ptr %a, %b`, or `eq`/`ne` `ptr
+/// %a, null`.
 pub(crate) fn icmp(t: &[&str], _: Target) -> bool {
     let read = || {
         let t = opt(lit(def(t)?, "icmp")?, "samesign");
+        let pred = t.first().copied()?;
         let t = one(t, |s| PREDICATES.contains(&s))?;
         match lit(t, "ptr") {
-            Some(t) => one(lit(one(t, local)?, ",")?, local),
+            // `eq`/`ne` against `null` (#1031, `crate::llvm_fixed`)
+            Some(t) => {
+                let t = lit(one(t, local)?, ",")?;
+                match lit(t, "null") {
+                    Some(rest) if pred == "eq" || pred == "ne" => Some(rest),
+                    _ => one(t, local),
+                }
+            }
             None => pair(t),
         }
     };
     whole(read())
 }
 
-/// `%v = select i1 %c, iK a, iK b`.
+/// `%v = select i1 %c, iK a, iK b`, or `ptr a, ptr b`, each a local or
+/// `null` (#1031, `crate::llvm_fixed`).
 pub(crate) fn select(t: &[&str], _: Target) -> bool {
+    fn pointer<'a, 'b>(t: &'a [&'b str]) -> Option<&'a [&'b str]> {
+        let t = lit(t, "ptr")?;
+        lit(t, "null").or_else(|| one(t, local))
+    }
     let read = || {
         let t = lit(one(lit(def(t)?, "select i1")?, local)?, ",")?;
+        if let Some(rest) = pointer(t) {
+            return pointer(lit(rest, ",")?);
+        }
         let (w, t) = width(t)?;
         let t = lit(value(t, w)?, ",")?;
         let (v, t) = width(t)?;

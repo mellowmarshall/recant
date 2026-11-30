@@ -86,7 +86,9 @@ fn intrinsic_declare(c: &mut Cur) -> bool {
                     && c.w("i1 immarg")
                     && c.p(')')
             }) || c.attempt(|c| {
-                c.global_is(c.target.memset())
+                // `llvm.memset.p0.i64` on every target (#1031)
+                let wide = c.attempt(|c| c.global_is("llvm.memset.p0.i64"));
+                (wide || c.global_is(c.target.memset()))
                     && c.p('(')
                     && c.w("ptr writeonly captures")
                     && c.p('(')
@@ -95,7 +97,7 @@ fn intrinsic_declare(c: &mut Cur) -> bool {
                     && c.p(',')
                     && c.w("i8")
                     && c.p(',')
-                    && c.index()
+                    && (if wide { c.w("i64") } else { c.index() })
                     && c.p(',')
                     && c.w("i1 immarg")
                     && c.p(')')

@@ -4,7 +4,9 @@
 //! inputs, the words stored results) wrapped inline in moves between the data
 //! memory and the store.
 //!
-//! Two inline forms exist, both with no helper procedures or calls:
+//! Two inline forms exist, both with no helper procedures but the
+//! callees' (#1026, kept before `main`; #1031 lets a function with
+//! arrays call them):
 //!
 //! - **Classic** (`Contract::Consume`, `#387` written arrays, `< 2` stored
 //!   words, or a scalar body with run-time memory reads in `C`/`inv(C)`):
@@ -66,7 +68,8 @@ pub struct Wrapped {
     pub outputs: Vec<usize>,
     /// The program as a core syntax tree.
     pub program: Program,
-    /// The program in R-MIR: `main` alone, with the load and store moves
+    /// The program in R-MIR: the callees' procedures, then `main` with the
+    /// load and store moves
     /// inlined around the scalar body (or streamed through one scratch
     /// variable at the copy point).
     pub module: Module,
@@ -317,12 +320,22 @@ pub fn wrap(l: &Lifted, memory: Memory) -> Result<Wrapped, String> {
         main.extend(save);
         (l.program.vars.clone(), main, outputs)
     };
+    // the callees' procedures (#1026) first, as the scalar program has
+    // them: they touch no array (`crate::scall_module`)
+    let mut procs: Vec<Procedure> = l
+        .program
+        .procs
+        .iter()
+        .filter(|p| p.name.text != MAIN)
+        .cloned()
+        .collect();
+    procs.push(Procedure {
+        body: main,
+        ..lifted.clone()
+    });
     let program = Program {
         vars: prog_vars,
-        procs: vec![Procedure {
-            body: main,
-            ..lifted.clone()
-        }],
+        procs,
         span: Span::default(),
     };
     let module = lower(&program).map_err(|d| format!("{d:?}"))?;

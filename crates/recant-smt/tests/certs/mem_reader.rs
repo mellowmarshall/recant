@@ -65,7 +65,9 @@ fn near_misses_of_the_memory_rules_are_refused() {
         &arrays(
             "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %t, label %done\nt:\n  store i32 %y, ptr %a, align 4\n  br label %done\ndone:\n  ret void\n",
         ),
-        "a store into an array in a block that branches",
+        // the walk of fixed arrays takes it (#1031): `%a`'s word is the
+        // caller's on the other arm
+        "a byte of `%a` stored on one arm of a branch only",
     );
     // a panic block's store (a[1] = 7) never reaches the return that
     // stores a[0]: it must not be read as that return's result

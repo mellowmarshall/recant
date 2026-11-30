@@ -2,7 +2,8 @@
 //! ([`crate::apps_orbital`], #42), App B ([`crate::apps_stack3d`], #43),
 //! App 1 ([`crate::apps_grid`], #45), App 3 on `qcnn`
 //! ([`crate::apps_vib`], #48 slice 1) and App 3 on the committed ONNX
-//! CNNs ([`crate::apps_vib_onnx`], #951), each section its module's own
+//! CNNs ([`crate::apps_vib_onnx`], #951) and residual CNN
+//! ([`ONNX_RESIDUAL`], #986), each section its module's own
 //! markdown from live runs of the report kernels ([`crate::cases::all`])
 //! and the committed tables. The ONNX inferences run [`ONNX_ROW`] of each
 //! model's ORT record (the ledger is the same on every row).
@@ -35,6 +36,15 @@ pub const ONNX_MODELS: [(&str, &[u8], &str); 2] = [
         include_str!("../../recant-onnx/data/digits_cnn2d_qdq_ort.tsv"),
     ),
 ];
+
+/// The committed residual ONNX CNN of App 3 slice 3 (#986): (file, model,
+/// ORT record). Its own entry, not in [`ONNX_MODELS`], which App 4's
+/// battery ledger also runs.
+pub const ONNX_RESIDUAL: (&str, &[u8], &str) = (
+    "digits_resnet1d_qdq.onnx",
+    include_bytes!("../../recant-onnx/data/digits_resnet1d_qdq.onnx"),
+    include_str!("../../recant-onnx/data/digits_resnet1d_qdq_ort.tsv"),
+);
 
 /// One rendered app section with its index entry.
 pub struct Section {
@@ -99,11 +109,15 @@ pub fn sections(t: &Tables, p: &[Prices]) -> Result<Vec<Section>, String> {
     let cs = &cs;
     let (stack, onnx, rest) = thread::scope(|sc| {
         let stack = sc.spawn(recant_meter::carry(|| apps_stack3d::rows(cs, p)));
-        let onnx = ONNX_MODELS.map(|(name, bytes, tsv)| {
-            sc.spawn(recant_meter::carry(move || {
-                onnx_section(name, bytes, tsv, cs, p)
-            }))
-        });
+        let onnx: Vec<_> = ONNX_MODELS
+            .into_iter()
+            .chain([ONNX_RESIDUAL])
+            .map(|(name, bytes, tsv)| {
+                sc.spawn(recant_meter::carry(move || {
+                    onnx_section(name, bytes, tsv, cs, p)
+                }))
+            })
+            .collect();
         let rest = (|| -> Result<_, String> {
             let inf = Inference::run(cs)?;
             Ok((
@@ -113,7 +127,8 @@ pub fn sections(t: &Tables, p: &[Prices]) -> Result<Vec<Section>, String> {
                 inf,
             ))
         })();
-        (join(stack), onnx.map(join), rest)
+        let onnx: Vec<_> = onnx.into_iter().map(join).collect();
+        (join(stack), onnx, rest)
     });
     let (stack, (orbital, (grid, grid_tank), (vib, vib_tank), inf)) = (stack?, rest?);
     let mut out = vec![

@@ -46,7 +46,9 @@
 //!   blocks emitted again at or before it are emitted under the registers
 //!   too, in emission order, and the first that does not fit is the new
 //!   one; when all of them fit, it is the old one, unless the old one is
-//!   among them (then the next one is not known).
+//!   among them (then the next one is not known). A program in the
+//!   scratch layout, or a spilled one that may take it (#1046,
+//!   [`crate::scratch`]), takes the whole compile.
 //! - **The far labels.** The recount runs the target's far fixpoint
 //!   ([`crate::far::fixpoint_by`]) again: each pass adds the labels that
 //!   its pairs, with the new counts, put out of reach
@@ -147,6 +149,15 @@ impl Sizes {
                 Err((Error::TooManyTemporaries { .. }, at)) => first_spill = Some(at),
                 Err((e, _)) => return Err(e),
             }
+            // the scratch layout (#1046): the whole compile decides whether
+            // it takes it ([`crate::scratch`])
+            if crate::scratch::layout(m, 0).is_some()
+                && let Ok(p) = compile(c)
+                && p.layout.is_scratch()
+            {
+                let parts = parts(&targets, p.layout, None).map_err(|(e, _)| e)?;
+                return Sizes::checked(p.layout, parts, None, None, c);
+            }
         }
         let spill = SpillModel::of(m);
         // the first emission only counts the slots, which the far forms do
@@ -239,6 +250,12 @@ impl Sizes {
         };
         if m.vars.len() != self.layout.vars() {
             return Err(Whole::Vars);
+        }
+        // whether a compile takes the scratch layout (#1046) is the whole
+        // compile's to say: a scratch program, or a spilled one it may fit
+        let may_scratch = self.layout.is_spilled() && crate::scratch::layout(m, 0).is_some();
+        if self.layout.is_scratch() || may_scratch {
+            return Err(Whole::Spill);
         }
         let parks = crate::parks(m);
         let stops = crate::has_mem_or_flag(m);

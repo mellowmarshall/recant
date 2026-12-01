@@ -1,8 +1,9 @@
 //! #732 Stage 1: the register-resident RFC 8439 ChaCha20 block written in
 //! reversible R-MIR (`vetted`; recant-core-model's
 //! `tests/support/chacha_reg_src.rs`, shared by `#[path]`), compiled by
-//! `recant-backend` (the spilled layout: 21 variables in registers, 7
-//! inputs in the frame). Tier 1: the structural check passes, and the
+//! `recant-backend` (all 28 variables in registers, r29 the constant adds'
+//! one temporary: the scratch layout, #1046; #1042 spilled 7 inputs to the
+//! frame). Tier 1: the structural check passes, and the
 //! `backend` and `backend-back` certificates and their simulation forms
 //! (`backend-sim`, `backend-back-sim`) are built, each the same text twice.
 //! Tier 3 (Z3): all four prove, the simulation forms with no fallback,
@@ -50,8 +51,8 @@ fn certificates(c: &Checked, p: &Compiled) -> [Certificate; 4] {
 }
 
 /// The structural check passes and the four certificates are built, each
-/// the same query twice; the layout is the spilled one the constant adds
-/// force. The program is the one the certificates are about: on RFC 8439
+/// the same query twice; the layout keeps every variable in its register
+/// and r29 as a temporary, with no memory instruction. The program is the one the certificates are about: on RFC 8439
 /// §2.3.2's inputs it gives `block_words` (the native ChaCha20) and runs
 /// back to its start, and both mutants give other words.
 #[test]
@@ -82,10 +83,17 @@ fn register_resident_chacha20_certificates_are_built() {
             "{mutant:?}"
         );
     }
+    let l = p.layout;
     assert_eq!(
-        (p.layout.is_spilled(), p.layout.resident_vars()),
-        (true, 21)
+        (
+            l.is_scratch(),
+            l.is_spilled(),
+            l.resident_vars(),
+            l.first_temp()
+        ),
+        (true, false, 28, 29)
     );
+    assert!(!p.uses_memory() && recant_backend::scratch::plain(&p.program));
     backend_struct::check(&c, &p).unwrap_or_else(|e| panic!("{e}"));
     let (a, b) = (certificates(&c, &p), certificates(&c, &p));
     for (x, y) in a.iter().zip(&b) {

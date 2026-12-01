@@ -3,7 +3,8 @@
 //! and in place (`support::chacha_reg_src`), compiled by `recant-backend`.
 //! Tier 1: what the backend makes of it (the 960 quarter-round steps each
 //! one register instruction, no erasure, no park, no data-memory statement;
-//! the spill frame the four 32-bit constant adds force, counted); the RFC
+//! all 28 words in registers, r29 the four 32-bit constant adds' one
+//! temporary, #1046: no spill, no `EXCH`, no memory access); the RFC
 //! 8439 §2.3.2 and A.1 blocks forward and back on R-MIR and PISA-T; Baseline
 //! A's two blocks XORed into the §2.4.2 message give the RFC's ciphertext;
 //! two mutants refused by §2.3.2; Baseline A's two blocks on the core in
@@ -141,10 +142,12 @@ fn per_statement(asm: &str) -> Vec<Vec<String>> {
 /// quarter-round statements each one register instruction (`ADD`, `XOR`
 /// or `ROTL`), no `BURN`, park, wake, `MXOR` or branch; the four 32-bit
 /// constant adds of the feedforward need a temporary, which the 28
-/// variables leave none of (r1..r28, the condition register r29, r30 and
-/// r31 the calling convention's), so the backend spills: 21 variables stay
-/// in registers, 7 inputs live in the frame, and the only data-memory
-/// instructions are their `EXCH`es in the copy in and the feedforward.
+/// variables leave none of in the registers-only layout (r1..r28, the
+/// condition register r29, r30 and r31 the calling convention's). With no
+/// branch there is no condition, so the backend takes r29 as that
+/// temporary (the scratch layout, #1046; #1042 spilled 7 inputs to the
+/// frame, 18 `EXCH` a block): every variable stays in its register, and
+/// the program has no data-memory instruction at all.
 #[test]
 fn the_block_compiles_to_one_register_instruction_per_quarter_round_step() {
     let (m, p) = program();
@@ -167,15 +170,16 @@ fn the_block_compiles_to_one_register_instruction_per_quarter_round_step() {
         mix(p)
     );
     assert!(
-        l.is_spilled(),
-        "the constant adds' temporary forces the spill"
+        l.is_scratch() && !l.is_spilled(),
+        "r29 holds the constant adds' temporary"
     );
-    assert_eq!((l.vars(), l.resident_vars()), (VARS, 21));
-    assert_eq!(spilled, SPILLED);
+    assert_eq!(
+        (l.vars(), l.resident_vars(), l.temp_regs()),
+        (VARS, VARS, 1)
+    );
+    assert_eq!((spilled.len(), l.frame()), (0, 0), "no frame");
     assert_eq!(mix(p), MIX);
-    for x in &spilled {
-        assert!(!x.starts_with('x'), "every state word stays in a register");
-    }
+    assert!(recant_backend::scratch::plain(&p.program));
     let st = per_statement(&p.asm);
     assert_eq!(st.len(), STATEMENTS);
     let rounds = &st[16..16 + 80 * QR_STATEMENTS];
@@ -195,11 +199,15 @@ fn the_block_compiles_to_one_register_instruction_per_quarter_round_step() {
         .flatten()
         .filter(|i| i.starts_with("EXCH"))
         .count();
-    assert_eq!(
-        (exch, edges),
-        (EXCH, EXCH),
-        "EXCH only in the copy in and the feedforward"
-    );
+    assert_eq!((exch, edges), (EXCH, EXCH), "no EXCH");
+    // the four 32-bit constant adds, and only they, name r29
+    let r29 = |i: &String| {
+        i.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == "r29")
+    };
+    let named: Vec<usize> = (0..STATEMENTS).filter(|&j| st[j].iter().any(r29)).collect();
+    let feedforward = 16 + 80 * QR_STATEMENTS;
+    assert_eq!(named, (feedforward..feedforward + 4).collect::<Vec<_>>());
 }
 
 /// The RFC 8439 blocks forward on PISA-T (the emulator) and R-MIR: `x` is
@@ -375,123 +383,124 @@ fn near(x: (f64, f64), want: (f64, f64)) -> bool {
     close(x.0, want.0) && close(x.1, want.1)
 }
 
-/// The variables the backend keeps in its frame (by name).
-const SPILLED: [&str; 7] = ["k5", "k6", "k7", "counter", "n0", "n1", "n2"];
-/// The program's instructions by mnemonic (`HALT` included).
-const MIX: [(&str, usize); 7] = [
+/// The program's instructions by mnemonic (`HALT` included): 1,037
+/// (#1042's spilled layout: 1,070, with 18 `EXCH` and 15 more `XORI`
+/// moving r29 between frame words).
+const MIX: [(&str, usize); 6] = [
     ("ADD", 336),
-    ("EXCH", 18),
     ("HALT", 1),
     ("ROTL", 332),
     ("ROTR", 12),
     ("XOR", 332),
-    ("XORI", 39),
+    ("XORI", 24),
 ];
-/// The `EXCH`es of one block (all in the copy in and the feedforward).
-const EXCH: usize = 18;
-/// PISA-T retired per block forward on the core (the `HALT` left out),
-/// and per call of the lifted `chacha20::block` under its contract (2,404
-/// with its `HALT`: the scorecard's 4,808 for the two calls).
-const RETIRED: u64 = 1_069;
+/// The `EXCH`es of one block (#1042: 18).
+const EXCH: usize = 0;
+/// PISA-T retired per block forward on the core (the `HALT` left out;
+/// #1042: 1,069), and per call of the lifted `chacha20::block` under its
+/// contract (2,404 with its `HALT`: the scorecard's 4,808 for the two
+/// calls).
+const RETIRED: u64 = 1_036;
 const LIFTED: u64 = 2_403;
-/// MEM accesses per run on the core: register-resident, lifted.
-const MEM: (u64, u64) = (36, 158);
+/// MEM accesses per run on the core: register-resident (#1042: 36),
+/// lifted.
+const MEM: (u64, u64) = (0, 158);
 /// M per run by pick, η and configuration: register-resident, lifted.
 const PINNED: [((f64, f64), (f64, f64)); 24] = [
     (
-        (2.476031709052934, 2.693455069565617),
+        (2.554810195746674, 2.7791511911387614),
         (1.1021750000118333, 1.1989583293607535),
     ),
     (
-        (4.658171846234025, 5.118742221623827),
+        (4.806033824089455, 5.2811864328278535),
         (2.0761224599214807, 2.281678528639196),
     ),
     (
-        (6.197027911666161, 6.741196481405808),
+        (6.394423588389117, 6.95592571295638),
         (2.7568134987811588, 2.998892650279987),
     ),
     (
-        (2.554033494048174, 2.7593646484832774),
+        (2.6352956919957475, 2.8471594332640198),
         (1.1376363876205782, 1.2289179724139554),
     ),
     (
-        (5.35784353856428, 5.796972212091431),
+        (5.528310986281809, 5.981411166004868),
         (2.3849780197036408, 2.5804507367857292),
     ),
     (
-        (10.046992574863461, 10.98892983907591),
+        (10.365049907000406, 11.336641794680297),
         (4.484382871673896, 4.906051117042992),
     ),
     (
-        (13.409644890017525, 14.50869892745615),
+        (13.836786088251674, 14.970848603716819),
         (5.96542254990792, 6.454348378464679),
     ),
     (
-        (5.526024219434398, 5.934206742867079),
+        (5.701846829388152, 6.123015454387019),
         (2.4614366081424723, 2.642830590539922),
     ),
     (
-        (7.085794179390917, 7.641898729735054),
+        (7.311238845723254, 7.88503665692485),
         (3.154153951744513, 3.401697038749877),
     ),
     (
-        (13.261400622781283, 14.46449442136249),
+        (13.680539949607196, 14.921382563955099),
         (5.924227319778184, 6.463775808357745),
     ),
     (
-        (17.73437074551955, 19.12619275154924),
+        (18.299268655367182, 19.73542476004453),
         (7.889322649588181, 8.508489409657152),
     ),
     (
-        (7.307734053602366, 7.819193916318297),
+        (7.540245667011308, 8.067977191683413),
         (3.2550524951495197, 3.482285646339594),
     ),
     (
-        (4.228813353322964, 4.537555025913184),
+        (4.363359092485767, 4.681923822534023),
         (1.8824041472116453, 2.0198366977507236),
     ),
     (
-        (7.940332147842987, 8.586303300892624),
+        (8.19222990933957, 8.858629067710918),
         (3.5400819029114743, 3.8285670390565256),
     ),
     (
-        (10.58390096053844, 11.356621582629304),
+        (10.921032940941691, 11.71836725080186),
         (4.708360435628627, 5.052113388194226),
     ),
     (
-        (4.354347249545405, 4.646716977562864),
+        (4.492890198700454, 4.794561658911243),
         (1.9394725724445188, 2.069456575068657),
     ),
     (
-        (6.069089973276057, 6.460882909621288),
+        (6.262186742576201, 6.666445131003378),
         (2.7015806045254287, 2.875982401579196),
     ),
     (
-        (11.374781363363455, 12.194563840050783),
+        (11.735177498988678, 12.58081722880013),
         (5.0747222151827565, 5.441339598561683),
     ),
     (
-        (15.189756991113276, 16.170338844426343),
+        (15.673600601834064, 16.68541720530093),
         (6.757324271119472, 7.193546493837603),
     ),
     (
-        (6.243334436326936, 6.612469527471215),
+        (6.441979437671595, 6.822858498104186),
         (2.7807915355722668, 2.9448856851573537),
     ),
     (
-        (7.358962103965605, 7.7910009432232075),
+        (7.593097998133428, 8.038882770379365),
         (3.275751286774807, 3.4680680515088085),
     ),
     (
-        (13.774496319134654, 14.679177626302364),
+        (14.21053911133632, 15.14370400504256),
         (6.148241084284043, 6.553217051483459),
     ),
     (
-        (18.418057164789502, 19.499366719919262),
+        (19.0047327308494, 20.12048554400935),
         (8.193467794074065, 8.67449980174519),
     ),
     (
-        (7.565216886303766, 7.9705911383710895),
+        (7.805920270601374, 8.22419138960488),
         (3.3695126766674655, 3.5496995913955898),
     ),
 ];

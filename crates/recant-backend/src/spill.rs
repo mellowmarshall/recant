@@ -91,7 +91,9 @@ pub(crate) struct AssignedStretch {
 fn fixed(l: Layout, v: V) -> Option<Reg> {
     match v {
         V::Zero => Some(Reg::ZERO),
-        V::Cond => Some(l.cond()),
+        // a scratch layout has no condition register: code that names one
+        // does not fit it (#1046)
+        V::Cond => (!l.is_scratch()).then(|| l.cond()),
         V::Var(i) => match l.home(i) {
             Home::Reg(r) => Some(r),
             Home::Word(_) => None,

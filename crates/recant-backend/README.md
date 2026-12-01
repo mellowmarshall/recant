@@ -17,6 +17,7 @@ This file is the crate's documentation (the crate root includes it).
 | `regs` | The register and frame layout (where each variable lives) |
 | `select` | Instruction selection for updates and expressions |
 | `spill` | Register assignment of straight-line code, with reversible spilling |
+| `scratch` | When a branch-free module takes the condition register as a temporary (#1046) |
 | `op` | Straight-line operations and their static inverses |
 | `flow` | Block layout, branch/come-from pairs, calls; `flow::mem` the memory and park-flag statements |
 | `far` | Long branches: the far forms of the `BNZ` and `CBNZ` pairs |
@@ -40,6 +41,12 @@ of its store position, an update keeps it, a swap is one `SWAP`.
   register, then the expression temporaries up to r29, and r30, r31 for
   the calling convention. `compile` uses it when the variables and every
   statement's temporaries fit.
+- **Registers only, no condition register** (`regs::Layout::scratch`,
+  #1046), when they do not but nothing in the module names a condition
+  register (`scratch`: one block per procedure, only updates and swaps, no
+  data memory; and the code it emits has no branch, `CSWAP`, memory or
+  flag instruction): the temporaries take r(n + 1)..r29, so 28 variables
+  keep r29 as one temporary (RFC 8439 ChaCha20 in 28 registers, #732).
 - **Spilled** (`regs::Layout::spilled`), else: the first
   `regs::MAX_RESIDENT` (21) variables in r1..r21, the condition register
   r22, the pool r23..r28, and r29 the address register (fewer variables:

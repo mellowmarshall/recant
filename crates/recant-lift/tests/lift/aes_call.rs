@@ -53,13 +53,14 @@ fn shape(l: &Lifted) -> (Vec<String>, usize, usize) {
 fn sweep(
     l: &Lifted,
     (cases, stride): (&[Vec<u32>], usize),
-    want: impl Fn(&[u32]) -> u32,
+    want: impl Fn(&[u32]) -> u32 + Sync,
 ) -> [(u64, u64); 2] {
     let c = l.checked().expect("checked");
     let p = recant_backend::compile(&c).expect("compiles");
     let fuel = l.fuel();
-    let (mut rmir, mut pisa) = ((u64::MAX, 0), (u64::MAX, 0));
-    for (k, args) in cases.iter().enumerate() {
+    let idx: Vec<usize> = (0..cases.len()).collect();
+    let stats = recant_meter::par::each(&idx, |&k| {
+        let args = &cases[k];
         let start = l.store(args);
         let (end, w) = recant_meter::measure(|| run(&c, Dir::Forward, fuel, 64, &start));
         let end = end.unwrap_or_else(|e| panic!("{args:x?}: {e:?}"));
@@ -72,24 +73,30 @@ fn sweep(
             .collect();
         assert!(dirty.is_empty(), "{args:x?}: nonzero {dirty:?}");
         assert_eq!(run(&c, Dir::Backward, fuel, 64, &end), Ok(start.clone()));
-        let w = w.get(recant_meter::Unit::Interp);
-        rmir = (rmir.0.min(w), rmir.1.max(w));
-        if k % stride != 0 {
-            continue;
+        let r = w.get(recant_meter::Unit::Interp);
+        let mut e = None;
+        if k % stride == 0 {
+            for (from, to, dir) in [
+                (&start[..], &end[..], EmuDir::Forward),
+                (&end[..], &start[..], EmuDir::Backward),
+            ] {
+                let (o, w) = recant_meter::measure(|| p.run(p.load(from, dir), 50_000_000));
+                match o {
+                    Outcome::Done(m) => assert_eq!(m, to, "PISA-T {dir:?} on {args:x?}"),
+                    o => panic!("PISA-T {dir:?} on {args:x?}: {o:?}"),
+                }
+                if dir == EmuDir::Forward {
+                    e = Some(w.get(recant_meter::Unit::Emu));
+                }
+            }
         }
-        for (from, to, dir) in [
-            (&start[..], &end[..], EmuDir::Forward),
-            (&end[..], &start[..], EmuDir::Backward),
-        ] {
-            let (o, w) = recant_meter::measure(|| p.run(p.load(from, dir), 50_000_000));
-            match o {
-                Outcome::Done(m) => assert_eq!(m, to, "PISA-T {dir:?} on {args:x?}"),
-                o => panic!("PISA-T {dir:?} on {args:x?}: {o:?}"),
-            }
-            if dir == EmuDir::Forward {
-                let w = w.get(recant_meter::Unit::Emu);
-                pisa = (pisa.0.min(w), pisa.1.max(w));
-            }
+        (r, e)
+    });
+    let (mut rmir, mut pisa) = ((u64::MAX, 0), (u64::MAX, 0));
+    for (r, e) in stats {
+        rmir = (rmir.0.min(r), rmir.1.max(r));
+        if let Some(w) = e {
+            pisa = (pisa.0.min(w), pisa.1.max(w));
         }
     }
     [(rmir.0, pisa.0), (rmir.1, pisa.1)]

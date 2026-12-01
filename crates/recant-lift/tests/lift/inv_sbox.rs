@@ -39,14 +39,14 @@ fn sweep(l: &Lifted) -> (Vec<u8>, [(u64, u64); 2]) {
     assert_eq!((l.inputs.as_slice(), l.outputs.len()), (&[8][..], 1));
     let c = l.checked().expect("checked");
     let p = recant_backend::compile(&c).expect("compiles");
-    let (mut out, mut rmir, mut pisa) = (Vec::new(), (u64::MAX, 0), (u64::MAX, 0));
-    for x in 0..=255u32 {
+    let xs: Vec<u32> = (0..=255u32).collect();
+    let results = recant_meter::par::each(&xs, |&x| {
         let start = l.store(&[x]);
         let (end, w) = recant_meter::measure(|| run(&c, Dir::Forward, FUEL, 64, &start));
         let end = end.expect("runs forward");
         assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
-        let w = w.get(recant_meter::Unit::Interp);
-        rmir = (rmir.0.min(w), rmir.1.max(w));
+        let r = w.get(recant_meter::Unit::Interp);
+        let mut e = 0;
         for (from, to, dir) in [
             (&start[..], &end[..], EmuDir::Forward),
             (&end[..], &start[..], EmuDir::Backward),
@@ -57,11 +57,16 @@ fn sweep(l: &Lifted) -> (Vec<u8>, [(u64, u64); 2]) {
                 o => panic!("PISA-T {dir:?} on {x:#04x}: {o:?}"),
             }
             if dir == EmuDir::Forward {
-                let w = w.get(recant_meter::Unit::Emu);
-                pisa = (pisa.0.min(w), pisa.1.max(w));
+                e = w.get(recant_meter::Unit::Emu);
             }
         }
-        out.push(u8::try_from(end[l.outputs[0]]).expect("a byte"));
+        (u8::try_from(end[l.outputs[0]]).expect("a byte"), r, e)
+    });
+    let (mut out, mut rmir, mut pisa) = (Vec::with_capacity(256), (u64::MAX, 0), (u64::MAX, 0));
+    for (b, r, e) in results {
+        out.push(b);
+        rmir = (rmir.0.min(r), rmir.1.max(r));
+        pisa = (pisa.0.min(e), pisa.1.max(e));
     }
     (out, [(rmir.0, pisa.0), (rmir.1, pisa.1)])
 }

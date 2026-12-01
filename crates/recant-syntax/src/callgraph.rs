@@ -110,9 +110,8 @@ impl<'a> Direct<'a, '_> {
         match &e.kind {
             ExprKind::Lit(_) => {}
             ExprKind::Var(x) => {
-                if !self.param_idx.contains_key(x.text.as_str())
-                    && self.declared.contains(x.text.as_str())
-                {
+                let root = x.text.split('.').next().unwrap_or(x.text.as_str());
+                if !self.param_idx.contains_key(root) && self.declared.contains(x.text.as_str()) {
                     self.globals.insert(x.text.as_str());
                 }
             }
@@ -178,9 +177,14 @@ impl<'a> Direct<'a, '_> {
                                 self.globals.insert(arg.name.text.as_str());
                             }
                             VarKind::GlobalStruct(_) => {
-                                if let Some(sv) = self.structs.vars.get(arg.name.text.as_str()) {
-                                    for slot in &sv.ordered_slots {
+                                if let Some(inst) =
+                                    self.structs.instances.get(arg.name.text.as_str())
+                                {
+                                    for slot in &inst.ordered_slots {
                                         self.globals.insert(slot.as_str());
+                                    }
+                                    for arr_key in &inst.ordered_arrays {
+                                        self.globals.insert(arr_key.as_str());
                                     }
                                 }
                             }
@@ -191,7 +195,8 @@ impl<'a> Direct<'a, '_> {
                 RawStmt::ArrayAccess {
                     kind, array, index, ..
                 } => {
-                    if !self.param_idx.contains_key(array.text.as_str())
+                    let root = array.text.split('.').next().unwrap_or(array.text.as_str());
+                    if !self.param_idx.contains_key(root)
                         && self.declared_arrays.contains(array.text.as_str())
                     {
                         self.globals.insert(array.text.as_str());

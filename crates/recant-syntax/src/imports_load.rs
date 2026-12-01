@@ -29,6 +29,7 @@ pub(crate) struct LoadedModule {
     own_consts: Vec<(String, u32, Span)>,
     own_bad_consts: Vec<String>,
     own_types: Vec<(String, StructDef, Span)>,
+    own_bad_types: Vec<String>,
     pub(crate) visible_layout: StructLayout,
 }
 
@@ -240,6 +241,7 @@ impl Loader {
             own_consts: Vec::new(),
             own_bad_consts: Vec::new(),
             own_types: Vec::new(),
+            own_bad_types: Vec::new(),
             visible_layout: StructLayout::default(),
         });
         Some(id)
@@ -292,12 +294,14 @@ pub(crate) fn resolve_module_decls(
         let pre_consts: HashSet<String> = base.consts.keys().cloned().collect();
         let pre_bad: HashSet<String> = base.bad_consts.iter().cloned().collect();
         let pre_types: HashSet<String> = base.types.keys().cloned().collect();
+        let pre_bad_types: HashSet<String> = base.bad_types.iter().cloned().collect();
         let (_, _, layout) =
             structs::build_decls(&exported_decls, &reserved, base, &mut mod_errors);
 
         let mut own_consts = Vec::new();
         let mut own_bad_consts = Vec::new();
         let mut own_types = Vec::new();
+        let mut own_bad_types = Vec::new();
         for decl in &exported_decls {
             match decl {
                 TopDecl::Const { name, .. } => {
@@ -316,6 +320,10 @@ pub(crate) fn resolve_module_decls(
                         && let Some(def) = layout.types.get(&name.text)
                     {
                         own_types.push((name.text.clone(), def.clone(), name.span));
+                    } else if !pre_bad_types.contains(&name.text)
+                        && layout.bad_types.contains(&name.text)
+                    {
+                        own_bad_types.push(name.text.clone());
                     }
                 }
                 _ => {}
@@ -336,6 +344,7 @@ pub(crate) fn resolve_module_decls(
         modules[i].own_consts = own_consts;
         modules[i].own_bad_consts = own_bad_consts;
         modules[i].own_types = own_types;
+        modules[i].own_bad_types = own_bad_types;
         modules[i].visible_layout = layout;
     }
 
@@ -394,5 +403,8 @@ fn merge_exports(
             origins.insert(name.clone(), m.display.clone());
             target.types.insert(name.clone(), def.clone());
         }
+    }
+    for name in &m.own_bad_types {
+        target.bad_types.insert(name.clone());
     }
 }

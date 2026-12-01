@@ -62,12 +62,15 @@ mod read_decl;
 mod read_stmt;
 pub mod render;
 mod resolve;
+mod resolve_path;
 pub mod runs;
 mod scoped;
 mod signed;
 pub mod span;
 mod specialize;
 mod structs;
+mod structs_args;
+mod structs_instance;
 
 pub use parse::{parse, parse_file};
 

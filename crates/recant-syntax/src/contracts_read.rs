@@ -172,7 +172,7 @@ impl Reader<'_> {
             let declared = l.arrays.contains_key(x)
                 || s.scalar_vars.contains(x)
                 || s.types.contains_key(x)
-                || s.vars.contains_key(x)
+                || s.vars.contains(x)
                 || s.bad_vars.contains(x);
             let parameterized = !l.scalar_params.is_empty()
                 || !l.array_params.is_empty()
@@ -209,11 +209,11 @@ impl Reader<'_> {
     /// A place in a clause: a parameter, declared word or `const`, or
     /// `None` (diagnosed) for any other name.
     fn word(&self, n: &Cst, errors: &mut Vec<Diagnostic>) -> Result<Option<Term>, Diagnostic> {
-        let (base, field) = self.place(n)?;
-        if !self.in_scope(&base, errors) {
+        let path = self.place(n)?;
+        if !self.in_scope(&path[0], errors) {
             return Ok(None);
         }
-        let e: Expr = self.locals.borrow_mut().read_place(base, field);
+        let e: Expr = self.locals.borrow_mut().read_place(path);
         match e.kind {
             ExprKind::Lit(w) => Ok(Some(Term::Lit(w))),
             ExprKind::Var(x) => Ok(Some(Term::Var(x.text))),
@@ -221,26 +221,25 @@ impl Reader<'_> {
         }
     }
 
-    /// An array element `a[e]` in a clause: the array, its index and the
-    /// index's depth (an array in the contract's scope, diagnosed if not).
+    /// An array element `a[e]` or `s.data[e]` in a clause: the array key, its
+    /// index and the index's depth (an array in the contract's scope, diagnosed if not).
     fn elem(
         &self,
         n: &Cst,
         side: Side,
         errors: &mut Vec<Diagnostic>,
     ) -> Result<(String, Term, usize), Diagnostic> {
-        let ([a], [e]) = (
-            &kids(n, Rule::Identifier)[..],
-            &kids(n, Rule::Expression)[..],
-        ) else {
+        let ([p], [e]) = (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) else {
             return Err(self.odd(n));
         };
-        let a = self.name(a)?;
-        if self.in_scope(&a, errors) {
-            self.locals.borrow_mut().array(a.clone());
-        }
+        let path = self.place(p)?;
+        let key = if self.in_scope(&path[0], errors) {
+            self.locals.borrow_mut().array_place(path).text
+        } else {
+            crate::resolve_path::path_text(&path)
+        };
         let (i, d) = self.term(e, side, errors)?;
-        Ok((a.text, i, d))
+        Ok((key, i, d))
     }
 
     /// `old(x)`, `old(a[e])`: only in an `ensures` clause, and not of a

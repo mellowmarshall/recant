@@ -81,7 +81,7 @@ pub(crate) fn build_program(
     for pname in &reachable {
         let ip = &imported_index[pname];
         let m = &modules[ip.mod_idx];
-        has_imported_array_param |= proc_has_array_param(ip.cst);
+        has_imported_array_param |= proc_has_array_param(ip.cst, &m.tokens, &m.visible_layout);
         let sub = Reader::new(&m.tokens);
         if let Ok(names) = sub.collect_param_names(&[ip.cst]) {
             reserved.extend(names);
@@ -97,7 +97,9 @@ pub(crate) fn build_program(
         structs::build_decls(&root_decls, &reserved, initial_layout, &mut errors);
     let program_has_arrays = !layout.arrays.is_empty()
         || has_imported_array_param
-        || root_proc_csts.iter().any(|p| proc_has_array_param(p));
+        || root_proc_csts
+            .iter()
+            .any(|p| proc_has_array_param(p, root.toks, &struct_layout));
     root.contracts.borrow_mut().declared = vars.len();
     root.has_arrays.set(program_has_arrays);
 
@@ -106,7 +108,7 @@ pub(crate) fn build_program(
     shared_taken.extend(layout.arrays.keys().cloned());
     shared_taken.extend(struct_layout.consts.keys().cloned());
     shared_taken.extend(struct_layout.types.keys().cloned());
-    shared_taken.extend(struct_layout.vars.keys().cloned());
+    shared_taken.extend(struct_layout.instances.keys().cloned());
 
     let mut imported_slots: Vec<Name> = Vec::new();
     let mut unanchored_imported: Vec<(usize, RawProc)> = Vec::new();
@@ -390,9 +392,9 @@ fn read_one_imported(
                 ..
             } => {
                 sup_check.insert(param.name.text.clone());
-                if *valid_type && let Some(def) = m.visible_layout.types.get(type_name) {
-                    for f in &def.fields {
-                        known.insert(format!("{}.{f}", param.name.text));
+                if *valid_type {
+                    for rel in m.visible_layout.leaf_scalars(type_name) {
+                        known.insert(format!("{}.{rel}", param.name.text));
                     }
                 }
             }

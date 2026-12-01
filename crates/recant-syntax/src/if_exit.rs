@@ -277,9 +277,9 @@ fn collect_body_writes(
                         }
                         (Some(field), VarKind::GlobalStruct(_)) => {
                             if let Some(slot) = structs
-                                .vars
+                                .instances
                                 .get(&arg.name.text)
-                                .and_then(|sv| sv.fields.get(field))
+                                .and_then(|inst| inst.scalars.get(field))
                             {
                                 out.insert(slot.clone());
                             }

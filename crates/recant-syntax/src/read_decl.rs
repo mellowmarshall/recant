@@ -6,11 +6,12 @@ use crate::ast::Name;
 use crate::diag::{Code, Diagnostic};
 use crate::engine::Cst;
 use crate::grammar::Rule;
+use crate::lexer::Token;
 use crate::params::RawProc;
 use crate::read::{Reader, kids};
 use crate::scoped::Locals;
 use crate::span::Span;
-use crate::structs::{self, ConstWord, TopDecl};
+use crate::structs::{self, ConstWord, FieldDecl, StructLayout, TopDecl};
 use std::collections::HashSet;
 
 pub(crate) fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
@@ -23,11 +24,18 @@ pub(crate) fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
         .collect()
 }
 
-pub(crate) fn proc_has_array_param(p: &Cst) -> bool {
+pub(crate) fn proc_has_array_param(p: &Cst, toks: &[Token], structs: &StructLayout) -> bool {
     kids(p, Rule::ParameterList).into_iter().any(|pl| {
-        kids(pl, Rule::Parameter)
-            .into_iter()
-            .any(|param| param.kids.iter().any(|k| k.rule == Rule::ArrayDeclaration))
+        kids(pl, Rule::Parameter).into_iter().any(|param| {
+            param.kids.iter().any(|k| match k.rule {
+                Rule::ArrayDeclaration => true,
+                Rule::StructDeclaration => kids(k, Rule::Identifier)
+                    .first()
+                    .and_then(|id| toks.get(id.start))
+                    .is_some_and(|t| structs.type_has_arrays(&t.text)),
+                _ => false,
+            })
+        })
     })
 }
 
@@ -46,6 +54,24 @@ impl Reader<'_> {
         match &kids(n, Rule::Identifier)[..] {
             [type_name, name] => Ok((self.name(type_name)?, self.name(name)?)),
             _ => Err(self.odd(n)),
+        }
+    }
+
+    fn field_decl(&self, n: &Cst) -> Result<FieldDecl, Diagnostic> {
+        let [child] = n.kids.as_slice() else {
+            return Err(self.odd(n));
+        };
+        match child.rule {
+            Rule::ArrayDeclaration => {
+                let (name, size) = self.array_decl(child)?;
+                Ok(FieldDecl::Array { name, size })
+            }
+            Rule::StructDeclaration => {
+                let (type_name, name) = self.struct_decl(child)?;
+                Ok(FieldDecl::Struct { type_name, name })
+            }
+            Rule::Identifier => Ok(FieldDecl::Scalar(self.name(child)?)),
+            _ => Err(self.odd(child)),
         }
     }
 
@@ -132,9 +158,9 @@ impl Reader<'_> {
                 &kids(child, Rule::FieldList)[..],
             ) {
                 ([name], [fl]) => {
-                    let fields = kids(fl, Rule::Identifier)
+                    let fields = kids(fl, Rule::FieldDeclaration)
                         .into_iter()
-                        .map(|f| self.name(f))
+                        .map(|fd| self.field_decl(fd))
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(TopDecl::StructDef {
                         name: self.name(name)?,
@@ -251,8 +277,12 @@ impl Reader<'_> {
             decl_errors,
         );
         self.contracts.borrow_mut().declared = vars.len();
-        self.has_arrays
-            .set(!layout.arrays.is_empty() || proc_csts.iter().any(|p| proc_has_array_param(p)));
+        self.has_arrays.set(
+            !layout.arrays.is_empty()
+                || proc_csts
+                    .iter()
+                    .any(|p| proc_has_array_param(p, self.toks, &struct_layout)),
+        );
         self.locals
             .replace(Locals::new(&layout.arrays, struct_layout));
         let procs = proc_csts
@@ -272,7 +302,9 @@ impl Reader<'_> {
                 name.span,
                 format!("procedure `{}` has the name of a declared const", name.text),
             ));
-        } else if locals.structs.types.contains_key(&name.text) {
+        } else if locals.structs.types.contains_key(&name.text)
+            || locals.structs.bad_types.contains(&name.text)
+        {
             errors.push(Diagnostic::new(
                 Code::Duplicate,
                 name.span,

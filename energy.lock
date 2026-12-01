@@ -291,6 +291,10 @@ spec/lang/examples/scoped/fft_bfly_q15.rc top__ai_ui_xi 7 0 11 0 0 11
 spec/lang/examples/scoped/fft_bfly_q15.rc top__ar_ur_xr 7 0 11 0 0 11
 spec/lang/examples/scoped/fir.rc main 17 0 16 0 8 29
 spec/lang/examples/scoped/fir_array.rc main 25 0 25 0 17 113
+spec/lang/examples/scoped/frame_struct.rc main 8 0 8 0 8 51
+spec/lang/examples/scoped/frame_struct.rc process_frame__f_key 8 0 8 0 8 49
+spec/lang/examples/scoped/frame_struct.rc seal_header__f__hdr_key 2 0 4 0 4 17
+spec/lang/examples/scoped/frame_struct.rc xor_fold__f__payload_f__hdr__checksum 5 0 4 0 4 29
 spec/lang/examples/scoped/iir_biquad_q14.rc acc_mac__lo_hi_c__a1_yn1 2 0 7 0 0 1
 spec/lang/examples/scoped/iir_biquad_q14.rc acc_mac__lo_hi_c__a2_yn2 2 0 7 0 0 1
 spec/lang/examples/scoped/iir_biquad_q14.rc acc_mac__lo_hi_c__b0_xn 2 0 7 0 0 1

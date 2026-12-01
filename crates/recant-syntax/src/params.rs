@@ -23,7 +23,8 @@ use crate::check::MAIN;
 use crate::diag::{Code, Diagnostic};
 use crate::span::Span;
 use crate::specialize::{check_template_body, peel_proc, specialize_all};
-use crate::structs::{self, StructLayout};
+use crate::structs::StructLayout;
+use crate::structs_args;
 use std::collections::{HashMap, HashSet};
 
 /// How a call argument resolved in its enclosing scope.
@@ -275,7 +276,7 @@ impl<'a> ProcTable<'a> {
             .collect();
         let mut base_suppressed = self.suppressed.clone();
         base_suppressed.extend(self.layout.arrays.keys().cloned());
-        base_suppressed.extend(self.structs.vars.keys().cloned());
+        base_suppressed.extend(self.structs.vars.iter().cloned());
         for (i, p) in self.procs.iter().enumerate() {
             self.check_calls(i, &p.body, errors);
             if !p.params.is_empty() {
@@ -295,9 +296,9 @@ impl<'a> ProcTable<'a> {
                             ..
                         } => {
                             sup.insert(param.name.text.clone());
-                            if *valid_type && let Some(def) = self.structs.types.get(type_name) {
-                                for f in &def.fields {
-                                    known.insert(format!("{}.{f}", param.name.text));
+                            if *valid_type {
+                                for rel in self.structs.leaf_scalars(type_name) {
+                                    known.insert(format!("{}.{rel}", param.name.text));
                                 }
                             }
                         }
@@ -340,7 +341,7 @@ impl<'a> ProcTable<'a> {
         for arg in args {
             if arg.kind == VarKind::Free
                 && !self.slots.contains(arg.name.text.as_str())
-                && !self.structs.field_slots.contains(&arg.name.text)
+                && !self.structs.field_display.contains_key(&arg.name.text)
             {
                 errors.push(Diagnostic::new(
                     Code::Undeclared,
@@ -410,7 +411,7 @@ impl<'a> ProcTable<'a> {
         let callee = &self.procs[callee_idx];
         let mut seen: HashMap<String, &str> = HashMap::new();
         for (k, arg) in args.iter().enumerate() {
-            if !structs::check_arg_kind(&callee.params[k], arg, &callee.name.text, errors) {
+            if !structs_args::check_arg_kind(&callee.params[k], arg, &callee.name.text, errors) {
                 continue;
             }
             if matches!(arg.kind, VarKind::Local { index: true })
@@ -463,10 +464,19 @@ impl<'a> ProcTable<'a> {
             .find(|key| self.graph.reachable_globals[callee_idx].contains(key.as_str()))?;
         let callee = &self.procs[callee_idx].name.text;
         Some(match arg.kind {
-            VarKind::GlobalArray(_) => format!(
-                "argument `{}` aliases declared array `{}` referenced in `{callee}` (L2 aliasing)",
-                arg.source, arg.name.text
-            ),
+            VarKind::GlobalArray(_) => {
+                if let Some(disp) = self.structs.field_display.get(hit) {
+                    format!(
+                        "argument `{}` aliases struct field `{disp}` referenced in `{callee}` (L2 aliasing)",
+                        arg.source
+                    )
+                } else {
+                    format!(
+                        "argument `{}` aliases declared array `{}` referenced in `{callee}` (L2 aliasing)",
+                        arg.source, arg.name.text
+                    )
+                }
+            }
             VarKind::Global => format!(
                 "argument `{}` aliases global variable `{}` referenced in `{callee}` (L2 aliasing)",
                 arg.source, arg.name.text

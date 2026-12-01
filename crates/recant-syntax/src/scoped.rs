@@ -60,6 +60,7 @@ impl Locals {
     pub(crate) fn new(declared_arrays: &HashMap<String, ArrayInfo>, structs: StructLayout) -> Self {
         let arrays: HashMap<String, u32> = declared_arrays
             .iter()
+            .filter(|(k, _)| !structs.array_field_slots.contains(k.as_str()))
             .map(|(k, v)| (k.clone(), v.len))
             .collect();
         let mut taken = structs.scalar_vars.clone();
@@ -67,9 +68,11 @@ impl Locals {
         taken.extend(structs.consts.keys().cloned());
         taken.extend(structs.bad_consts.iter().cloned());
         taken.extend(structs.types.keys().cloned());
-        taken.extend(structs.vars.keys().cloned());
+        taken.extend(structs.vars.iter().cloned());
+        taken.extend(structs.instances.keys().cloned());
         taken.extend(structs.bad_vars.iter().cloned());
         taken.extend(structs.field_slots.iter().cloned());
+        taken.extend(structs.array_field_slots.iter().cloned());
         Locals {
             arrays,
             structs,
@@ -102,9 +105,9 @@ impl Locals {
             Some("declared array")
         } else if self.structs.consts.contains_key(name) || self.structs.bad_consts.contains(name) {
             Some("declared const")
-        } else if self.structs.types.contains_key(name) {
+        } else if self.structs.types.contains_key(name) || self.structs.bad_types.contains(name) {
             Some("declared struct type")
-        } else if self.structs.vars.contains_key(name) || self.structs.bad_vars.contains(name) {
+        } else if self.structs.vars.contains(name) || self.structs.bad_vars.contains(name) {
             Some("declared struct")
         } else {
             None
@@ -133,11 +136,13 @@ impl Locals {
                     type_name,
                     valid_type: false,
                     type_span,
-                } => self.refuse(
-                    Code::UnknownStruct,
-                    *type_span,
-                    format!("unknown struct type `{type_name}`"),
-                ),
+                } if !self.structs.bad_types.contains(type_name) => {
+                    self.refuse(
+                        Code::UnknownStruct,
+                        *type_span,
+                        format!("unknown struct type `{type_name}`"),
+                    );
+                }
                 _ => {}
             }
             if self.is_param(&p.name.text) {

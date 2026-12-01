@@ -66,7 +66,9 @@ const word = number | identifier ;
 
 struct definition = "struct", identifier, left brace, field list, right brace ;
 
-field list = identifier, { comma, identifier } ;
+field list = field declaration, { comma, field declaration } ;
+
+field declaration = array declaration | struct declaration | identifier ;
 
 struct declaration = "struct", identifier, identifier ;
 
@@ -145,8 +147,8 @@ statement = skip statement
 
 skip statement = "skip" ;
 
-(* A scalar variable or struct field reference (s.f, derived form). *)
-place = identifier, [ dot, identifier ] ;
+(* A scalar variable or nested struct field path (s.f, s.hdr.len, derived form). *)
+place = identifier, { dot, identifier } ;
 
 (* x op= e: core SUpd{op, x, e} *)
 update = place, update operator, expression ;
@@ -188,7 +190,7 @@ array xor = place, xor assign, array element ;
 
 array update = array element, update operator, expression ;
 
-array element = identifier, left bracket, expression, right bracket ;
+array element = place, left bracket, expression, right bracket ;
 
 (* park x, parkz x: core SPark{False, x}, SPark{True, x}; wake x, wakez x:
    core SWake{False, x}, SWake{True, x} (PISA-T PARK, PARKZ, WAKE, WAKEZ) *)

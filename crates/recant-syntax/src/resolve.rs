@@ -1,9 +1,11 @@
-//! Place, scalar, array, `const`, and `struct` field resolution on
-//! [`crate::scoped::Locals`].
+//! Place, scalar, array, `const`, and nested `struct` resolution on
+//! [`crate::scoped::Locals`] (dotted field path resolution lives in
+//! [`crate::resolve_path`]).
 
 use crate::ast::{Expr, ExprKind, Name};
 use crate::diag::Code;
 use crate::params::{Arg, VarKind};
+use crate::resolve_path::{PathTarget, path_span, path_text};
 use crate::scoped::Locals;
 use crate::span::Span;
 
@@ -12,7 +14,14 @@ impl Locals {
         self.struct_params
             .get(name)
             .map(String::as_str)
-            .or_else(|| self.structs.vars.get(name).map(|sv| sv.type_name.as_str()))
+            .or_else(|| {
+                self.structs
+                    .vars
+                    .contains(name)
+                    .then(|| self.structs.instances.get(name))
+                    .flatten()
+                    .map(|sv| sv.type_name.as_str())
+            })
     }
 
     fn resolve_scalar(&mut self, x: Name) -> (Name, bool) {
@@ -54,7 +63,7 @@ impl Locals {
             self.suppressed.insert(x.text.clone());
             return (x, false);
         }
-        if self.structs.types.contains_key(&x.text) {
+        if self.structs.types.contains_key(&x.text) || self.structs.bad_types.contains(&x.text) {
             self.suppressed.insert(x.text.clone());
             self.refuse(
                 Code::StructKind,
@@ -67,120 +76,50 @@ impl Locals {
         (x, false)
     }
 
-    fn resolve_field(&mut self, base: Name, field: Name) -> (Name, Option<VarKind>) {
-        let full = base.span.to(field.span);
-        let key = format!("{}.{}", base.text, field.text);
-        let invalid = Name {
-            text: key.clone(),
-            span: full,
-        };
-        if self.open.iter().any(|o| o.source == base.text) {
-            self.suppressed.insert(key);
-            self.refuse(
-                Code::StructKind,
-                base.span,
-                format!("`{}` is a scalar variable, not a struct", base.text),
-            );
-            return (invalid, None);
-        }
-        if let Some(ty) = self.struct_params.get(&base.text).cloned() {
-            if self
-                .structs
-                .types
-                .get(&ty)
-                .is_some_and(|d| d.fields.contains(&field.text))
-            {
-                return (invalid, Some(VarKind::ParamField));
-            }
-            self.suppressed.insert(key);
-            self.refuse(
-                Code::UnknownField,
-                field.span,
-                format!("struct `{ty}` has no field `{}`", field.text),
-            );
-            return (invalid, None);
-        }
-        if self.bad_struct_params.contains(&base.text) {
-            self.suppressed.insert(key);
-            return (invalid, None);
-        }
-        if let Some(what) = if self.scalar_params.contains(&base.text) {
-            Some("a scalar variable")
-        } else if self.array_params.contains_key(&base.text) {
-            Some("an array")
-        } else {
-            None
-        } {
-            self.suppressed.insert(key);
-            self.refuse(
-                Code::StructKind,
-                base.span,
-                format!("`{}` is {what}, not a struct", base.text),
-            );
-            return (invalid, None);
-        }
-        if self.structs.bad_vars.contains(&base.text) {
-            self.suppressed.insert(key);
-            return (invalid, None);
-        }
-        if let Some(sv) = self.structs.vars.get(&base.text) {
-            if let Some(slot) = sv.fields.get(&field.text) {
-                return (
-                    Name {
-                        text: slot.clone(),
-                        span: full,
-                    },
-                    Some(VarKind::GlobalField),
+    fn expect_scalar_path(&mut self, path: &[Name]) -> Name {
+        let source = path_text(path);
+        let full = path_span(path);
+        match self.resolve_path(path) {
+            PathTarget::Scalar { name, .. } => name,
+            PathTarget::Array { name, .. } => {
+                self.suppressed.insert(name.text.clone());
+                self.refuse(
+                    Code::ArrayKind,
+                    full,
+                    format!(
+                        "`{source}` is an array and cannot be used as a scalar variable; index it with `{source}[e]`"
+                    ),
                 );
+                name
             }
-            let ty = sv.type_name.clone();
-            self.suppressed.insert(key);
-            self.refuse(
-                Code::UnknownField,
-                field.span,
-                format!("struct `{ty}` has no field `{}`", field.text),
-            );
-            return (invalid, None);
+            PathTarget::Struct {
+                name, type_name, ..
+            } => {
+                self.suppressed.insert(name.text.clone());
+                self.refuse(
+                    Code::StructKind,
+                    full,
+                    format!(
+                        "`{source}` is a struct of type `{type_name}` and cannot be used as a scalar variable; access a field with `{source}.<field>`"
+                    ),
+                );
+                name
+            }
+            PathTarget::Invalid(name) => name,
         }
-        self.suppressed.insert(key);
-        let non_struct = if self.structs.scalar_vars.contains(&base.text) {
-            Some("a scalar variable")
-        } else if self.arrays.contains_key(&base.text) {
-            Some("an array")
-        } else if self.structs.consts.contains_key(&base.text)
-            || self.structs.bad_consts.contains(&base.text)
-        {
-            Some("a const")
-        } else if self.structs.types.contains_key(&base.text) {
-            Some("a struct type")
-        } else {
-            None
-        };
-        match non_struct {
-            Some(what) => self.refuse(
-                Code::StructKind,
-                base.span,
-                format!("`{}` is {what}, not a struct", base.text),
-            ),
-            None => self.refuse(
-                Code::Undeclared,
-                base.span,
-                format!("variable `{}` is not declared (R-BND)", base.text),
-            ),
-        }
-        (invalid, None)
     }
 
-    /// Read a place (`x`, `const`, or `s.f`) as an expression.
-    pub(crate) fn read_place(&mut self, base: Name, field: Option<Name>) -> Expr {
-        if let Some(f) = field {
-            let (name, _) = self.resolve_field(base, f);
+    /// Read a place (`x`, `const`, or `s.f` / `s.a.b`) as an expression.
+    pub(crate) fn read_place(&mut self, mut path: Vec<Name>) -> Expr {
+        if path.len() > 1 {
+            let name = self.expect_scalar_path(&path);
             let span = name.span;
             return Expr {
                 kind: ExprKind::Var(name),
                 span,
             };
         }
+        let base = path.pop().expect("non-empty place");
         if !self.open.iter().any(|o| o.source == base.text) && !self.is_param(&base.text) {
             if let Some(&val) = self.structs.consts.get(&base.text) {
                 return Expr {
@@ -203,11 +142,12 @@ impl Locals {
         }
     }
 
-    /// Write target for a place (`x` or `s.f`).
-    pub(crate) fn write_place(&mut self, base: Name, field: Option<Name>) -> Name {
-        if let Some(f) = field {
-            return self.resolve_field(base, f).0;
+    /// Write target for a place (`x` or `s.f` / `s.a.b`).
+    pub(crate) fn write_place(&mut self, mut path: Vec<Name>) -> Name {
+        if path.len() > 1 {
+            return self.expect_scalar_path(&path);
         }
+        let base = path.pop().expect("non-empty place");
         if !self.open.iter().any(|o| o.source == base.text)
             && !self.is_param(&base.text)
             && (self.structs.consts.contains_key(&base.text)
@@ -233,9 +173,45 @@ impl Locals {
         name
     }
 
-    /// An array name in an indexed array statement (`a[e]`).
-    pub(crate) fn array(&mut self, a: Name) -> Name {
+    /// An array place in an indexed array statement or contract (`a[e]`, `s.data[e]`, `s.hdr.tag[e]`).
+    pub(crate) fn array_place(&mut self, mut path: Vec<Name>) -> Name {
+        if path.len() > 1 {
+            let source = path_text(&path);
+            let full = path_span(&path);
+            return match self.resolve_path(&path) {
+                PathTarget::Array { name, .. } => name,
+                PathTarget::Scalar { name, .. } => {
+                    self.refuse(
+                        Code::ArrayKind,
+                        full,
+                        format!("`{source}` is a scalar variable, not an array"),
+                    );
+                    name
+                }
+                PathTarget::Struct { name, .. } => {
+                    self.refuse(
+                        Code::ArrayKind,
+                        full,
+                        format!("`{source}` is a struct, not an array"),
+                    );
+                    name
+                }
+                PathTarget::Invalid(name) => name,
+            };
+        }
+        let a = path.pop().expect("non-empty place");
         if self.array_params.contains_key(&a.text) || self.arrays.contains_key(&a.text) {
+            return a;
+        }
+        if let Some(disp) = self.structs.field_display.get(&a.text).cloned() {
+            self.refuse(
+                Code::Undeclared,
+                a.span,
+                format!(
+                    "array `{}` is not declared: it names a lowered struct field; access it via `{disp}` (R-BND)",
+                    a.text
+                ),
+            );
             return a;
         }
         let non_array = if self.open.iter().any(|o| o.source == a.text)
@@ -252,7 +228,9 @@ impl Locals {
             || self.structs.bad_consts.contains(&a.text)
         {
             Some("a const")
-        } else if self.structs.types.contains_key(&a.text) {
+        } else if self.structs.types.contains_key(&a.text)
+            || self.structs.bad_types.contains(&a.text)
+        {
             Some("a struct type")
         } else {
             None
@@ -272,17 +250,22 @@ impl Locals {
         a
     }
 
-    /// A variable, array, struct, or struct field passed as a call argument.
-    pub(crate) fn arg_place(&mut self, base: Name, field: Option<Name>) -> Arg {
-        if let Some(f) = field {
-            let source = format!("{}.{}", base.text, f.text);
-            let (name, ok_kind) = self.resolve_field(base, f);
-            return Arg {
-                name,
-                source,
-                kind: ok_kind.unwrap_or(VarKind::Invalid),
+    /// A variable, array, struct, or nested field passed as a call argument.
+    pub(crate) fn arg_place(&mut self, mut path: Vec<Name>) -> Arg {
+        if path.len() > 1 {
+            let source = path_text(&path);
+            return match self.resolve_path(&path) {
+                PathTarget::Scalar { name, kind }
+                | PathTarget::Array { name, kind }
+                | PathTarget::Struct { name, kind, .. } => Arg { name, source, kind },
+                PathTarget::Invalid(name) => Arg {
+                    name,
+                    source,
+                    kind: VarKind::Invalid,
+                },
             };
         }
+        let base = path.pop().expect("non-empty place");
         let source = base.text.clone();
         if let Some(o) = self.open.iter().rev().find(|o| o.source == base.text) {
             return Arg {
@@ -306,8 +289,10 @@ impl Locals {
             VarKind::Global
         } else if let Some(&len) = self.arrays.get(&base.text) {
             VarKind::GlobalArray(len)
-        } else if let Some(sv) = self.structs.vars.get(&base.text) {
-            VarKind::GlobalStruct(sv.type_name.clone())
+        } else if self.structs.vars.contains(&base.text)
+            && let Some(inst) = self.structs.instances.get(&base.text)
+        {
+            VarKind::GlobalStruct(inst.type_name.clone())
         } else if self.structs.bad_vars.contains(&base.text) {
             VarKind::Invalid
         } else if self.structs.consts.contains_key(&base.text)
@@ -322,7 +307,9 @@ impl Locals {
                 ),
             );
             VarKind::Invalid
-        } else if self.structs.types.contains_key(&base.text) {
+        } else if self.structs.types.contains_key(&base.text)
+            || self.structs.bad_types.contains(&base.text)
+        {
             self.refuse(
                 Code::StructKind,
                 base.span,

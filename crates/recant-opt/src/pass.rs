@@ -236,7 +236,8 @@ pub fn optimize_under_checked(
 
 /// [`optimize_under_checked`] for `crate::pipeline` (#26): a module with
 /// a park flag is rewritten too, while the park-flag check finds no fault
-/// in it and in each candidate kept (`crate::pipeline::parks_safe`).
+/// in it (`crate::pipeline::parks_safe`), and each candidate kept has the
+/// same park flags at every barrier (`crate::pipeline::flags_kept`).
 pub(crate) fn optimize_parked(
     m: &Module,
     zero: &[u32],
@@ -329,7 +330,9 @@ fn run(
                 |(k, _)| k.cost,
                 &before,
                 &mut |(_, c)| sample::agrees_under(i, o, old, &c.code, &c.ends, &r.zero),
-                &mut |(_, c)| (!flagged || pipeline::parks_safe(&c.module)) && accept(&cur, c),
+                &mut |(_, c)| {
+                    (!flagged || pipeline::flags_kept(&cur, &c.module)) && accept(&cur, c)
+                },
             );
             log.push(Rewrite {
                 proc: place.of(&cur).name.clone(),

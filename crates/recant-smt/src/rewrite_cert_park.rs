@@ -1,0 +1,225 @@
+//! The `rewrite` certificate of a module that parks, wakes or burns
+//! (issue #1049, #462's first item): `crate::rewrite_cert` with the park
+//! flags and the data memory (`crate::rmir_state`), forward and backward.
+//!
+//! **Why not words alone.** A block of a module that parks may be entered
+//! with a parked value, and may hold `park`, `wake` and `burn` itself; a
+//! run of words alone does not encode a flag instruction, and would take
+//! `a += b ^ b` for nothing although it stops with `SParked` when `b` is
+//! parked. So every block that differs in such a module is read with its
+//! flags: from free words, a free park flag per head value, a free data
+//! memory (array and `msize`) and, for a conditional entry, a free label.
+//!
+//! **What the park-flag check gives.** Both modules must pass the
+//! park-flag check (`recant_mir::park::check`, calls, joins, loops and
+//! inverses included), or no certificate is made. A module that passes it
+//! never stops with `SParked`, forward or backward, from a store with
+//! every variable live; the runs of the two modules agree up to the
+//! block's entry, so the entries a real run makes are entries from which
+//! neither block stops with `SParked`. The certificate assumes exactly
+//! that (`park_checked`), and claims the rest:
+//!
+//! - each call `k` is reached by both blocks or by neither, and when
+//!   reached gets the same words, park flags and memory (its outcome is
+//!   shared, as in `crate::rewrite_cert`, with a free stop code, free
+//!   result flags and a free memory);
+//! - both blocks stop or neither does, and when they stop, with the same
+//!   code (`SNull` of `parkz`/`wakez`, `SMem`, `SHorizon` of `unburn`, a
+//!   callee's stop);
+//! - when neither stops, they leave by the same label, and pass the same
+//!   words, the same park flags and the same memory.
+//!
+//! **Backward.** The same claim of the two inverted blocks
+//! (`recant_mir::invert::block`, the code the interpreter runs backward,
+//! `burn` as `unburn`): a backward stop is not a function of the forward
+//! claim (a forward run's image does not fix which stop a backward run
+//! from outside it makes), so it is proved on its own.
+
+use crate::cert::{Certificate, Claim, two_checks};
+use crate::machine::{self, CODE, Code, Mem, PARK};
+use crate::rmir::EncodeError;
+use crate::rmir_block::{Blocks, Called, Calls, Exit, Outcome, Ran, Via};
+use crate::rmir_state::Side;
+use crate::smtlib::{Script, Sort, and, eq, not, or};
+use recant_mir::ir::{Block, Dir, Instr, Link, Module, Proc};
+use recant_mir::wf::Checked;
+use recant_mir::{invert, park};
+
+/// Does any procedure of `m` (the table or `main`) park, wake or burn?
+pub(crate) fn parks(m: &Module) -> bool {
+    m.procs.iter().chain([&m.main]).any(|p| {
+        p.blocks
+            .iter()
+            .any(|b| b.body.iter().any(|i| matches!(i, Instr::Flag { .. })))
+    })
+}
+
+/// `Ok` when the park-flag check finds no fault in either module.
+pub(crate) fn checked(before: &Checked, after: &Checked) -> Result<(), EncodeError> {
+    for (c, which) in [(before, "first"), (after, "rewritten")] {
+        if let Err(faults) = park::check(c) {
+            let first = faults.first().map(ToString::to_string).unwrap_or_default();
+            return Err(EncodeError::Malformed {
+                proc: c.module().main.name.clone(),
+                msg: format!("the park-flag check finds a fault in the {which} module: {first}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The forward and backward certificates that block `y` equals block `x`
+/// of procedure `p`, named `name` and `<name> backward`.
+pub(crate) fn both(
+    p: &Proc,
+    x: &Block,
+    y: &Block,
+    name: &str,
+) -> Result<[Certificate; 2], EncodeError> {
+    let back = format!("{name} backward");
+    let (bx, by) = (invert::block(x), invert::block(y));
+    Ok([block(p, x, y, name)?, block(p, &bx, &by, &back)?])
+}
+
+/// Call `k` of both blocks gets the same free outcome; what each block
+/// gives each call (words, flags, memory) is kept.
+#[derive(Default)]
+struct Shared {
+    outcomes: Vec<Called>,
+    ins: Vec<Vec<String>>,
+}
+
+impl Calls for Shared {
+    fn call(
+        &mut self,
+        s: &mut Script,
+        _dir: Dir,
+        _proc: usize,
+        (args, parks, side): (&[String], &[String], &Side),
+    ) -> Result<Called, EncodeError> {
+        let k = self.ins.len();
+        let mut ins = [args, parks].concat();
+        ins.extend(side.mem.as_ref().map(|m| m.array.clone()));
+        self.ins.push(ins);
+        if let Some(c) = self.outcomes.get(k) {
+            return Ok(c.clone());
+        }
+        let each = |s: &mut Script, what: &str, sort: Sort| -> Vec<String> {
+            (0..args.len())
+                .map(|i| s.declare(&format!("call{k}_{what}{i}"), sort))
+                .collect()
+        };
+        let c = Called {
+            ok: s.declare(&format!("call{k}_ends"), Sort::Bool),
+            assert: s.declare(&format!("call{k}_asserts"), Sort::Bool),
+            results: each(s, "r", Sort::Bv(32)),
+            machine: Some(Outcome {
+                stop: s.declare(&format!("call{k}_stop"), CODE),
+                parks: each(s, "p", PARK),
+                mem: side
+                    .mem
+                    .as_ref()
+                    .map(|_| s.declare(&format!("call{k}_mem"), Sort::Mem)),
+            }),
+        };
+        self.outcomes.push(c.clone());
+        Ok(c)
+    }
+}
+
+/// `a` implies `b`.
+fn implies(a: &str, b: &str) -> String {
+    or(&[not(a), b.to_string()])
+}
+
+/// The `Bool` that run `r` reaches its call `k` (no stop event before it).
+fn reaches(r: &Ran, k: usize) -> String {
+    let before: Vec<String> = r.events[..r.call_events[k]]
+        .iter()
+        .map(|(c, _)| c.clone())
+        .collect();
+    not(&machine::any(&before))
+}
+
+/// The pairwise equalities of `a` and `b`.
+fn same(a: &[String], b: &[String]) -> Vec<String> {
+    a.iter().zip(b).map(|(u, v)| eq(u, v)).collect()
+}
+
+/// The certificate that block `y` equals block `x` of procedure `p` (the
+/// module documentation's claim), in one direction.
+fn block(p: &Proc, x: &Block, y: &Block, name: &str) -> Result<Certificate, EncodeError> {
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt rewrite certificate (park flags and memory): {name}\nclaim: from every entry that passes the block's entry assertion and from which neither block stops with SParked (both modules pass the park-flag check), the blocks reach the same calls with the same words, flags and memory, stop alike with the same code, and otherwise leave by the same label with the same words, flags and memory\nthe first check-sat (the block can be entered) must be sat, the second unsat"
+    ));
+    let n = x.head.values().len();
+    let words: Vec<String> = (0..n)
+        .map(|i| s.declare(&format!("h{i}"), Sort::Bv(32)))
+        .collect();
+    let flags: Vec<String> = (0..n).map(|i| s.declare(&format!("f{i}"), PARK)).collect();
+    let mem = Mem {
+        array: s.declare("mem", Sort::Mem),
+        size: s.declare("msize", Sort::Bv(32)),
+    };
+    let mut inputs = [words.clone(), flags.clone(), vec![mem.size.clone()]].concat();
+    let via = match &x.head {
+        Link::Ends(_) => Via::Begin,
+        Link::Jump(l, _) => Via::Label(*l),
+        Link::Fork(_) => {
+            inputs.push(s.declare("first", Sort::Bool));
+            Via::First("first".to_string())
+        }
+    };
+    let mut blocks = Blocks::default();
+    let entry = blocks.entry(&mut s, &p.name, (&x.head, &via), &words, &flags)?;
+    let stops: Vec<String> = entry.into_iter().map(|(c, _)| c).collect();
+    s.assert_named("entered", &not(&machine::any(&stops)));
+    let side = |b: &Block| Side::machine(b.head.values(), &flags, Some(mem.clone()));
+    let mut shared = Shared::default();
+    let one = blocks.run_in(&mut s, &mut shared, &p.name, x, &words, side(x))?;
+    let first_ins = std::mem::take(&mut shared.ins);
+    let two = blocks.run_in(&mut s, &mut shared, &p.name, y, &words, side(y))?;
+    let ((stop1, code1), (stop2, code2)) =
+        (machine::first(&one.events), machine::first(&two.events));
+    let parked = Code::Parked.lit();
+    let sparked = |stop: &str, code: &str| and(&[stop.to_string(), eq(code, &parked)]);
+    s.assert_named(
+        "park_checked",
+        &and(&[not(&sparked(&stop1, &code1)), not(&sparked(&stop2, &code2))]),
+    );
+    let mut claims = Vec::new();
+    for (k, (u, v)) in first_ins.iter().zip(&shared.ins).enumerate() {
+        let (r1, r2) = (reaches(&one, k), reaches(&two, k));
+        claims.push(eq(&r1, &r2));
+        claims.push(implies(&r1, &and(&same(u, v))));
+    }
+    let mut ends = [same(&one.words, &two.words), same(&one.parks, &two.parks)].concat();
+    if let (Some(a), Some(b)) = (&one.mem, &two.mem) {
+        ends.push(eq(a, b));
+    }
+    match (&one.exit, &two.exit) {
+        (Exit::Fork { first: f, .. }, Exit::Fork { first: g, .. }) => ends.push(eq(f, g)),
+        (Exit::End, Exit::End) => {}
+        (Exit::Jump(l), Exit::Jump(m)) if l == m => {}
+        _ => {
+            return Err(EncodeError::Malformed {
+                proc: p.name.clone(),
+                msg: format!("{name}: the two blocks leave differently"),
+            });
+        }
+    }
+    claims.push(eq(&stop1, &stop2));
+    claims.push(implies(&stop1, &eq(&code1, &code2)));
+    claims.push(or(&[stop1, and(&ends)]));
+    let premises = s.clone();
+    s.assert_named("rewrite_differs", &not(&and(&claims)));
+    Ok(Certificate {
+        lemmas: Vec::new(),
+        claim: Claim::Rewrite,
+        name: name.to_string(),
+        query: two_checks(&premises, &s),
+        inputs,
+        refine: None,
+    })
+}

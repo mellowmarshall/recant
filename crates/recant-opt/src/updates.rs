@@ -215,7 +215,8 @@ pub fn optimize_checked(
 
 /// [`optimize_checked`] for `crate::pipeline` (#26): a module with a park
 /// flag is rewritten too, while the park-flag check finds no fault in it
-/// and in each candidate kept (`crate::pipeline::parks_safe`).
+/// (`crate::pipeline::parks_safe`), and each candidate kept has the same
+/// park flags at every barrier (`crate::pipeline::flags_kept`, #1049).
 pub(crate) fn optimize_parked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
@@ -329,7 +330,7 @@ fn run(
                     let verdict = verdict(&before, agrees, Some(&after));
                     entry.after = Some(after.cost);
                     entry.accepted = verdict.is_ok()
-                        && (!flagged || pipeline::parks_safe(&c.module))
+                        && (!flagged || pipeline::flags_kept(&cur, &c.module))
                         && accept(&cur, &c.module);
                     if entry.accepted {
                         cur = c.module;

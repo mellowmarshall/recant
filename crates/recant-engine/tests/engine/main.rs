@@ -17,6 +17,7 @@ pub fn line_has_label(line: &str) -> bool {
 
 mod apps;
 mod apps_onnx;
+mod apps_qgemm;
 mod apps_report;
 mod array;
 mod fft;

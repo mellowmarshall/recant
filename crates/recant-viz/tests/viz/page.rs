@@ -69,7 +69,7 @@ fn the_page_carries_every_view_and_every_datum() {
         prices.len()
     );
     let count = |name: &str| views.iter().filter(|v| **v == name).count();
-    assert_eq!((count("sweep"), count("tid"), count("ballast")), (5, 2, 6));
+    assert_eq!((count("sweep"), count("tid"), count("ballast")), (6, 2, 6));
     assert_eq!(
         (count("charge"), count("restart"), count("gate3c")),
         (2, 1, 1)

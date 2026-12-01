@@ -72,8 +72,8 @@ fn every_sweep_datum_is_the_ledger_or_baseline_a_at_its_clock() {
     let (cs, prices, _, s) = real();
     assert!(prices.len() >= 2);
     assert_eq!(s.points.len(), prices.len());
-    // CRC-32 twice (crc32, crc32_table), ChaCha20, the FIR, the FFT.
-    assert_eq!(s.tracks.len(), 5);
+    // CRC-32 twice (crc32, crc32_table), ChaCha20, the FIR, the FFT, the GEMM tile.
+    assert_eq!(s.tracks.len(), 6);
     for (i, t) in s.tracks.iter().enumerate() {
         let root = parse(&svg(&s, i).unwrap()).unwrap();
         assert_eq!(root.attr("data-view"), Some("sweep"));
@@ -115,9 +115,7 @@ fn the_mixed_sweep_is_labelled_uncalibrated_with_every_set_label() {
         }
         let all = root.all_text();
         assert!(all.contains("clock (MHz, log scale)"));
-        assert!(
-            all.contains("No Baseline A row, not compared: ChaCha20 quarter round, INT8 GEMM tile")
-        );
+        assert!(all.contains("No Baseline A row, not compared: ChaCha20 quarter round"));
         assert_eq!(text, svg(&real().3, i).unwrap());
     }
 }

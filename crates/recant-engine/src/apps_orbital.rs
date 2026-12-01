@@ -14,10 +14,20 @@
 //!   `recant_energy::scenario::compute_pick` (its LEO case).
 //!
 //! A kernel without a Baseline A row ([`crate::baseline::rows_for`]: the
-//! INT8 GEMM tile and the lone quarter round) has `baseline: None` and is
-//! priced at its own run rate; no Baseline A number stands in for it.
+//! lone quarter round) has `baseline: None` and is priced at its own run
+//! rate; no Baseline A number stands in for it. The INT8 GEMM tile is
+//! Baseline A's `qgemm` (#26) and also has a Baseline B row
+//! ([`crate::baseline::rows_b_for`], the CV32E40P's SIMD image), a
+//! sensitivity priced the same way at Baseline B's run rate and core.
 //! Every row carries its set's label ([`Prices::label`]); the η is the
 //! set's middle point, the report's headline η.
+//!
+//! #42 names GEMM and compression. Compression (`inflate`, `deflate`,
+//! `zlib`: LZ77 and Huffman coding) is not mapped on the array [I]: its
+//! data-dependent, irregular control flow stays on the controller, so App
+//! A prices no compression run and gives no ratio for it; only Baseline A
+//! measures it (`baseline_a.tsv`). The array-mapped work priced here is
+//! the GEMM, the DSP kernels, ChaCha20 and CRC-32 ([`COMPRESSION_SCOPE`]).
 
 use std::fmt::Write;
 
@@ -30,7 +40,7 @@ use recant_energy::scenario::{
 use recant_sim::scenario::{ThermalInputs, compare_thermal};
 use recant_sim::thermal::radiator_flux_w_per_m2;
 
-use crate::baseline::{self, Baseline};
+use crate::baseline::{self, BASELINE_B_IMAGE, Baseline};
 use crate::cases::Case;
 use crate::counters::Counters;
 use crate::ledger::{Ledger, Mode, Shape};
@@ -39,6 +49,9 @@ use crate::prices::{Prices, Tables};
 /// Deployable radiator panel areal density, kg/m² [I] (panel, heat pipes
 /// and coating; no structure or pumped loop).
 pub const RADIATOR_AREAL_DENSITY_KG_PER_M2: f64 = 5.0;
+
+/// App A's scope statement for compression (module docs) [I].
+pub const COMPRESSION_SCOPE: &str = "Compression (`inflate`, `deflate`, `zlib`: LZ77 and Huffman coding) is not mapped on the array [I]: its data-dependent, irregular control flow stays on the controller, so App A prices no compression run and gives no ratio for it; only Baseline A measures it (`baseline_a.tsv`). The array-mapped work priced here is the GEMM (`qgemm`), the Q15 DSP kernels, ChaCha20 and CRC-32.";
 
 /// The engine's [I] inputs of App A and App B on top of the ledger's.
 pub const APP_ASSUMPTIONS: [(&str, &str); 3] = [
@@ -83,6 +96,8 @@ pub fn run_seconds(k: &Counters, p: &Prices) -> f64 {
 pub struct OrbitalBaseline {
     /// The Baseline A workload.
     pub workload: &'static str,
+    /// Its energy per run, J.
+    pub energy_j: f64,
     /// Baseline A runs per second per m² of radiator.
     pub runs_per_s_per_m2: f64,
     /// Baseline A's radiator at its own run rate, cm².
@@ -121,6 +136,9 @@ pub struct OrbitalRow {
     pub leo_upsets_per_day: f64,
     /// Baseline A; `None` where no Baseline A workload does this work.
     pub baseline: Option<OrbitalBaseline>,
+    /// Baseline B ([`BASELINE_B_IMAGE`]) at its own run rate and core, on
+    /// the kernel's first row only; empty where it has no row.
+    pub baseline_b: Vec<OrbitalBaseline>,
 }
 
 fn radiator_flux() -> f64 {
@@ -136,13 +154,13 @@ fn versus(
     area: f64,
     p: &Prices,
     e: Pair,
-    b: &Baseline,
+    (b, b_area): (&Baseline, f64),
 ) -> Result<OrbitalBaseline, String> {
     let at = |e_engine: f64| {
         compare_thermal(&ThermalInputs {
             cmos_j_per_op: b.energy,
             cmos_ops_per_s: 1.0 / b.seconds(),
-            cmos_core_area_cm2: baseline_a_core_area_cm2()?,
+            cmos_core_area_cm2: b_area,
             recant_j_per_cmos_op: e_engine,
             recant_steps_per_cmos_op: k.cycles as f64,
             recant_clock_hz: p.hz,
@@ -158,6 +176,7 @@ fn versus(
     let cm2 = |w: f64| w / lo.radiator_flux_w_per_m2 * 1e4;
     Ok(OrbitalBaseline {
         workload: b.workload,
+        energy_j: b.energy,
         runs_per_s_per_m2: lo.cmos_ops_per_s_per_m2,
         radiator_cm2: cm2(lo.cmos_power_w),
         matched_radiator_cm2: (cm2(lo.recant_power_w), cm2(hi.recant_power_w)),
@@ -175,6 +194,10 @@ pub fn rows(t: &Tables, cases: &[Case], prices: &[Prices]) -> Result<Vec<Orbital
     let i = t.inputs();
     let base = baseline_summary(&i)?;
     let flux = radiator_flux();
+    let (a_area, b_area) = (
+        baseline_a_core_area_cm2()?,
+        baseline::baseline_b_core_area_cm2()?,
+    );
     let mut out = Vec::new();
     for p in prices {
         let name: &'static str = recant_energy::calibrate::PICKS
@@ -196,10 +219,15 @@ pub fn rows(t: &Tables, cases: &[Case], prices: &[Prices]) -> Result<Vec<Orbital
             let rate = 1.0 / run_seconds(k, p);
             let held = ((sh.regs() + sh.link_latches) * WORD_BITS) as f64;
             let rows = baseline::rows_for(c.name)?;
+            let rows_b = baseline::rows_b_for(c.name)?;
             for mode in Mode::ALL {
                 let e = Ledger::of(k, &sh, p, eta, mode).total();
+                let mut b_side = rows_b
+                    .iter()
+                    .map(|b| versus(k, area, p, e, (b, b_area)))
+                    .collect::<Result<Vec<_>, String>>()?;
                 let cm2 = (e.0 * rate / flux * 1e4, e.1 * rate / flux * 1e4);
-                let row = |baseline| OrbitalRow {
+                let mut row = |baseline| OrbitalRow {
                     kernel: c.name,
                     set: p.name.clone(),
                     label: p.label(),
@@ -211,12 +239,13 @@ pub fn rows(t: &Tables, cases: &[Case], prices: &[Prices]) -> Result<Vec<Orbital
                     radiator_g: (grams(cm2.0), grams(cm2.1)),
                     leo_upsets_per_day: held * leo,
                     baseline,
+                    baseline_b: std::mem::take(&mut b_side),
                 };
                 if rows.is_empty() {
                     out.push(row(None));
                 }
                 for b in &rows {
-                    out.push(row(Some(versus(k, area, p, e, b)?)));
+                    out.push(row(Some(versus(k, area, p, e, (b, a_area))?)));
                 }
             }
         }
@@ -232,7 +261,7 @@ fn pair(x: Pair, scale: f64, prec: usize) -> String {
 pub fn markdown(rows: &[OrbitalRow]) -> String {
     let flux = radiator_flux();
     let mut s = format!(
-        "## App A: orbital compute ledger (#42)\n\nRadiator flux {flux:.2} W/m² (ε = {RADIATOR_EMISSIVITY}, T = {RADIATOR_TEMP_K} K, {RADIATOR_FACES} face) [I]; radiator mass at {RADIATOR_AREAL_DENSITY_KG_PER_M2} kg/m² [I]. Area ratio = the array's radiator over Baseline A's at Baseline A's run rate (E_engine / E_A); below 1 the array needs less radiator. `none` where no Baseline A workload does the work.\n"
+        "## App A: orbital compute ledger (#42)\n\nRadiator flux {flux:.2} W/m² (ε = {RADIATOR_EMISSIVITY}, T = {RADIATOR_TEMP_K} K, {RADIATOR_FACES} face) [I]; radiator mass at {RADIATOR_AREAL_DENSITY_KG_PER_M2} kg/m² [I]. Area ratio = the array's radiator over Baseline A's at Baseline A's run rate (E_engine / E_A); below 1 the array needs less radiator. `none` where no Baseline A workload does the work. The INT8 GEMM tile is Baseline A's `qgemm` (#26). {COMPRESSION_SCOPE}\n"
     );
     let mut set = String::new();
     for r in rows {
@@ -268,9 +297,44 @@ pub fn markdown(rows: &[OrbitalRow]) -> String {
             r.leo_upsets_per_day
         );
     }
+    markdown_b(&mut s, rows);
     let _ = writeln!(s, "\nAssumptions [I]:\n");
     for (a, t) in [APP_ASSUMPTIONS[0], APP_ASSUMPTIONS[1]] {
         let _ = writeln!(s, "- `assume {a}`: {t}");
     }
     s
+}
+
+/// The Baseline B sensitivity table: every row with a Baseline B side.
+fn markdown_b(s: &mut String, rows: &[OrbitalRow]) {
+    let _ = writeln!(
+        s,
+        "\n### Baseline B sensitivity (CV32E40P `{BASELINE_B_IMAGE}`, #49)\n\nBaseline B (`baseline_b.tsv`: the gated CV32E40P with the CORE-V SIMD kernels, 500 MHz, ASAP7 RVT TT, full timed gate-level runs) on the same work, at its own run rate; its core is its cell area over its utilization. A sensitivity, not the reference: B / A is Baseline B's energy over Baseline A's; area ratio = the array's radiator over Baseline B's at Baseline B's run rate (E_engine / E_B).\n\n| Set | Label | Kernel | Mode | Energy (nJ) | Baseline A | Baseline B | Baseline B (nJ) | B / A | Baseline B runs/(s·m²) | Matched radiator (cm²) | Baseline B radiator (cm²) | Area ratio vs B |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    );
+    for r in rows {
+        for b in &r.baseline_b {
+            let a = r.baseline.as_ref();
+            let _ = writeln!(
+                s,
+                "| {} | {} | {} | {} | {} | {} | `{}` | {:.3} | {} | {:.4e} | {} | {:.4} | {} |",
+                r.set,
+                r.label,
+                r.kernel,
+                r.mode.name(),
+                pair(r.energy_j, 1e9, 3),
+                a.map_or("none".into(), |a| format!(
+                    "`{}` {:.3}",
+                    a.workload,
+                    a.energy_j * 1e9
+                )),
+                b.workload,
+                b.energy_j * 1e9,
+                a.map_or("–".into(), |a| format!("{:.3}", b.energy_j / a.energy_j)),
+                b.runs_per_s_per_m2,
+                pair(b.matched_radiator_cm2, 1.0, 4),
+                b.radiator_cm2,
+                pair(b.area_ratio, 1.0, 3)
+            );
+        }
+    }
 }

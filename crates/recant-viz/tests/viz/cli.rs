@@ -50,8 +50,8 @@ fn the_cli_writes_the_page_to_stdout_and_to_a_file() {
     };
     assert_eq!(file, html(&Report::gather(o).unwrap()).unwrap());
     let root = parse(&file).unwrap();
-    // clock, 6 tank, 2 energy, 5 sweep, 2 TID, 6 ballast, 2 charge, 2 SPICE.
-    assert_eq!(root.find("svg").len(), 1 + 6 + 2 + 5 + 2 + 6 + 2 + 2);
+    // clock, 6 tank, 2 energy, 6 sweep, 2 TID, 6 ballast, 2 charge, 2 SPICE.
+    assert_eq!(root.find("svg").len(), 1 + 6 + 2 + 6 + 2 + 6 + 2 + 2);
     let bins: Vec<&str> = root
         .find("svg")
         .iter()

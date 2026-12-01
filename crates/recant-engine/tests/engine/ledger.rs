@@ -157,7 +157,8 @@ fn only_kernels_with_baseline_a_work_are_compared() {
     assert_eq!(of("ChaCha20"), ["chacha20"]);
     assert_eq!(of("Q15 FIR"), ["fir"]);
     assert_eq!(of("Q15 FFT"), ["fft"]);
-    assert!(of("INT8 GEMM tile").is_empty(), "never against qcnn");
+    assert_eq!(of("INT8 GEMM tile"), ["qgemm"], "the same tile, never qcnn");
+    assert!(of("ChaCha20 quarter round").is_empty());
     let table = recant_engine::baseline::rows_for("CRC-32").expect("rows");
     assert!((table[1].energy * 1e9 - 9.841).abs() < 1e-9);
 }

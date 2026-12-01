@@ -34,7 +34,7 @@ Every result below equals the golden function of `recant-workloads` on the same 
 | ChaCha20 | Baseline A's 114-byte encryption, 2 blocks (RFC 8439 §2.4.2) | 8 | 460 | 3680 | 46.8% | 93.7% | 61 / 61 | 656 | 672 | 1612 |
 | Q15 FIR | Baseline A's 16-tap low-pass, 2 taps per PE, 64 samples | 9 | 2112 | 16896 | 21.9% | 38.9% | 88 / 264 | 1408 | 5192 | 452 |
 | Q15 FFT | 64 points, Baseline A's input | 16 | 2953 | 23624 | 47.8% | 47.8% | 512 / 1280 | 960 | 17604 | 47352 |
-| INT8 GEMM tile | 4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU | 16 | 252 | 2016 | 78.8% | 78.8% | 176 / 192 | 576 | 1116 | 2204 |
+| INT8 GEMM tile | Baseline A's `qgemm`: 4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU, uncomputed | 16 | 482 | 3856 | 81.4% | 81.4% | 352 / 368 | 1128 | 2220 | 3538 |
 
 ### Op mix (share of executed operations by class)
 
@@ -45,7 +45,7 @@ Every result below equals the golden function of `recant-workloads` on the same 
 | ChaCha20 | 20.3% (701) | – | 18.6% (640) | – | 19.5% (672) | – | – | 41.6% (1434) |
 | Q15 FIR | 6.0% (440) | – | 19.0% (1408) | 4.8% (352) | 8.3% (616) | 19.0% (1408) | – | 42.9% (3168) |
 | Q15 FFT | 23.8% (5376) | – | 2.0% (448) | 13.6% (3072) | 37.4% (8448) | 6.8% (1536) | – | 16.4% (3712) |
-| INT8 GEMM tile | 13.6% (432) | 3.0% (96) | – | 3.0% (96) | 18.6% (592) | 12.1% (384) | 1.0% (32) | 48.6% (1544) |
+| INT8 GEMM tile | 14.0% (880) | 3.1% (192) | – | 3.1% (192) | 18.9% (1184) | 12.2% (768) | 1.0% (64) | 47.8% (3000) |
 
 ## Energy (characterized 2LAL ledger)
 
@@ -98,9 +98,9 @@ M = E_A / E_engine (low..high); η* = `eta_breakeven_point(fixed / E_A, dynamic 
 | Q15 FFT | `fft` 728.928 | 0.9455 | 254.842..337.678 | 47.663..53.129 | 2.159..2.860 | 13.720..15.293 | 0.8384..0.8778 | 0.1054..0.1999 | 295.3 | 580.860 | 0.51 |
 | Q15 FFT | `fft` 728.928 | 0.977 | 115.459..155.606 | 22.119..24.579 | 4.684..6.313 | 29.656..32.955 | 0.8384..0.8778 | 0.1054..0.1999 | 295.3 | 580.860 | 0.51 |
 | Q15 FFT | `fft` 728.928 | 0.9836 | 86.255..117.457 | 16.767..18.597 | 6.206..8.451 | 39.195..43.474 | 0.8384..0.8778 | 0.1054..0.1999 | 295.3 | 580.860 | 0.51 |
-| INT8 GEMM tile | no Baseline A row | 0.9455 | 21.747..28.816 | 5.504..6.282 | – | – | – | – | 25.2 | – | – |
-| INT8 GEMM tile | no Baseline A row | 0.977 | 9.853..13.279 | 2.549..2.907 | – | – | – | – | 25.2 | – | – |
-| INT8 GEMM tile | no Baseline A row | 0.9836 | 7.361..10.023 | 1.930..2.200 | – | – | – | – | 25.2 | – | – |
+| INT8 GEMM tile | `qgemm` 182.821 | 0.9455 | 41.596..55.117 | 10.616..12.143 | 3.317..4.395 | 15.055..17.221 | 0.7500..0.8101 | <=0..0.1221 | 48.2 | 150.290 | 0.32 |
+| INT8 GEMM tile | `qgemm` 182.821 | 0.977 | 18.846..25.399 | 4.910..5.614 | 7.198..9.701 | 32.566..37.235 | 0.7500..0.8101 | <=0..0.1221 | 48.2 | 150.290 | 0.32 |
+| INT8 GEMM tile | `qgemm` 182.821 | 0.9836 | 14.079..19.172 | 3.714..4.246 | 9.536..12.985 | 43.060..49.221 | 0.7500..0.8101 | <=0..0.1221 | 48.2 | 150.290 | 0.32 |
 
 ### Against Baseline A at stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open))
 
@@ -126,9 +126,9 @@ M = E_A / E_engine (low..high); η* = `eta_breakeven_point(fixed / E_A, dynamic 
 | Q15 FFT | `fft` 728.928 | 0.9624 | 149.321..188.614 | 28.292..30.956 | 3.865..4.882 | 23.547..25.764 | 0.7826..0.8340 | <=0 | 2953.0 | 580.860 | 5.08 |
 | Q15 FFT | `fft` 728.928 | 0.9768 | 102.893..128.010 | 19.852..21.521 | 5.694..7.084 | 33.870..36.718 | 0.7826..0.8340 | <=0 | 2953.0 | 580.860 | 5.08 |
 | Q15 FFT | `fft` 728.928 | 0.9826 | 84.193..103.600 | 16.452..17.721 | 7.036..8.658 | 41.133..44.306 | 0.7826..0.8340 | <=0 | 2953.0 | 580.860 | 5.08 |
-| INT8 GEMM tile | no Baseline A row | 0.9624 | 12.743..16.096 | 3.260..3.636 | – | – | – | – | 252.0 | – | – |
-| INT8 GEMM tile | no Baseline A row | 0.9768 | 8.781..10.924 | 2.282..2.519 | – | – | – | – | 252.0 | – | – |
-| INT8 GEMM tile | no Baseline A row | 0.9826 | 7.185..8.841 | 1.889..2.070 | – | – | – | – | 252.0 | – | – |
+| INT8 GEMM tile | `qgemm` 182.821 | 0.9624 | 24.373..30.786 | 6.285..7.023 | 5.938..7.501 | 26.031..29.088 | 0.6613..0.7411 | <=0 | 482.0 | 150.290 | 3.21 |
+| INT8 GEMM tile | `qgemm` 182.821 | 0.9768 | 16.795..20.894 | 4.398..4.863 | 8.750..10.886 | 37.595..41.574 | 0.6613..0.7411 | <=0 | 482.0 | 150.290 | 3.21 |
+| INT8 GEMM tile | `qgemm` 182.821 | 0.9826 | 13.742..16.910 | 3.637..3.993 | 10.811..13.304 | 45.787..50.263 | 0.6613..0.7411 | <=0 | 482.0 | 150.290 | 3.21 |
 
 ### Ledger lines at stage2-10MHz, η = 0.977 (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
@@ -186,16 +186,16 @@ The lines sum to the totals above.
 | Q15 FFT | Gated | NullZero stop switches | [I] | 0.057..0.057 | 0.000..0.000 |
 | Q15 FFT | Gated | link latches | [SIM] | 0.351..0.351 | 1.831..1.980 |
 | Q15 FFT | Gated | NullZero break-even: 31.6..29.5 cycles against 2953 | | | |
-| INT8 GEMM tile | Clocked | PE units | [SIM on I] | 0.829..1.595 | 6.914..9.430 |
-| INT8 GEMM tile | Clocked | registers | [SIM] | 0.309..0.309 | 1.615..1.746 |
-| INT8 GEMM tile | Clocked | link latches | [SIM] | 0.030..0.030 | 0.156..0.169 |
-| INT8 GEMM tile | Gated | issued operations | [SIM on I] | 0.056..0.107 | 0.464..0.633 |
-| INT8 GEMM tile | Gated | Live and Peak registers | [SIM] | 0.294..0.294 | 1.537..1.662 |
+| INT8 GEMM tile | Clocked | PE units | [SIM on I] | 1.585..3.050 | 13.224..18.036 |
+| INT8 GEMM tile | Clocked | registers | [SIM] | 0.592..0.592 | 3.089..3.340 |
+| INT8 GEMM tile | Clocked | link latches | [SIM] | 0.057..0.057 | 0.299..0.323 |
+| INT8 GEMM tile | Gated | issued operations | [SIM on I] | 0.111..0.214 | 0.928..1.266 |
+| INT8 GEMM tile | Gated | Live and Peak registers | [SIM] | 0.563..0.563 | 2.939..3.179 |
 | INT8 GEMM tile | Gated | NullZero registers held | [SIM] | 0.000..0.000 | 0.000..0.000 |
 | INT8 GEMM tile | Gated | NullZero registers stopped (stopped + restart) | [SIM] | 0.000..0.000 | 0.000..0.000 |
 | INT8 GEMM tile | Gated | NullZero stop switches | [I] | 0.012..0.012 | 0.000..0.000 |
-| INT8 GEMM tile | Gated | link latches | [SIM] | 0.030..0.030 | 0.156..0.169 |
-| INT8 GEMM tile | Gated | NullZero break-even: 31.6..29.5 cycles against 252 | | | |
+| INT8 GEMM tile | Gated | link latches | [SIM] | 0.057..0.057 | 0.299..0.323 |
+| INT8 GEMM tile | Gated | NullZero break-even: 31.6..29.5 cycles against 482 | | | |
 
 ### Stated apart, never compared with Baseline A (stage2-10MHz, η = 0.977; CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
@@ -212,7 +212,7 @@ The lines sum to the totals above.
 | ChaCha20 | 0.0041 | 0.081..0.092 | 14.227 | 20.240..26.749 |
 | Q15 FIR | 0.0118 | 0.023..0.026 | 29.176 | 92.929..122.814 |
 | Q15 FFT | 0.0600 | 2.371..2.704 | 125.960 | 129.933..171.719 |
-| INT8 GEMM tile | 0.0123 | 0.110..0.126 | 13.525 | 11.088..14.654 |
+| INT8 GEMM tile | 0.0241 | 0.177..0.202 | 26.048 | 21.208..28.029 |
 
 ## Tank-load trace
 
@@ -230,8 +230,8 @@ Per cycle, each operation's SE spread over its latency ticks on phases 0–7 (a 
 | Q15 FIR | Gated | 2112 | 4.20 | 4.02 | 10 | 0.210 |
 | Q15 FFT | Clocked | 2953 | 39.61 | 39.61 | 0 | 1.980 |
 | Q15 FFT | Gated | 2953 | 17.45 | 14.72 | 12 | 0.872 |
-| INT8 GEMM tile | Clocked | 252 | 39.61 | 39.61 | 0 | 1.980 |
-| INT8 GEMM tile | Gated | 252 | 20.31 | 18.49 | 12 | 1.016 |
+| INT8 GEMM tile | Clocked | 482 | 39.61 | 39.61 | 0 | 1.980 |
+| INT8 GEMM tile | Gated | 482 | 20.31 | 18.55 | 12 | 1.016 |
 
 The carrying stage `Stage::of_data().c` = 1.036 fF (the bank model's wire and gate load). The C_eq the #20 decks' delivered energy implies at stage2-10MHz (0.7 V), 2·delivered/V², not reconciled with it: 11.90..15.02 fF per SE (prefix slice), 2.60 fF per held-bit stage (`rf` row over its 8 stages).
 

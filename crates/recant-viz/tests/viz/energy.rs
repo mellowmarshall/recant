@@ -21,8 +21,8 @@ fn every_energy_datum_is_the_ledger_or_baseline_a() {
         assert_eq!(root.attr("data-view"), Some("energy"));
         assert_eq!(root.attr("data-set"), Some(p.name.as_str()));
         let want = expect::energy(&cs, p);
-        // CRC-32 twice (crc32, crc32_table), ChaCha20, the FIR, the FFT.
-        assert_eq!(want.len(), 5 * 5);
+        // CRC-32 twice (crc32, crc32_table), ChaCha20, the FIR, the FFT, the GEMM tile.
+        assert_eq!(want.len(), 6 * 5);
         check(&root, &want);
     }
 }
@@ -65,9 +65,7 @@ fn the_energy_view_is_labelled_with_its_set_word() {
         assert_eq!(words.contains("⚠ UNCALIBRATED"), !closed, "{words}");
         assert!(words.contains(&p.label()), "{words}");
         let all = root.all_text();
-        assert!(
-            all.contains("No Baseline A row, not compared: ChaCha20 quarter round, INT8 GEMM tile")
-        );
+        assert!(all.contains("No Baseline A row, not compared: ChaCha20 quarter round"));
         assert_eq!(text, svg(&comparison(&cs, &p).unwrap()).unwrap());
     }
 }

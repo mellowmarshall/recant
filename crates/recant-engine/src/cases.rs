@@ -1,12 +1,14 @@
 //! The kernel instances of the generated report (spec/engine/MODEL.md):
 //! fixed inputs, each run on the array and compared with
 //! `recant-workloads`' golden function. CRC-32, ChaCha20, the FIR and the
-//! FFT run on Baseline A's inputs ([`crate::cases_baseline`]).
+//! FFT run on Baseline A's inputs ([`crate::cases_baseline`]); the INT8
+//! GEMM tile is Baseline A's `qgemm` workload ([`GemmInput::tile`], the
+//! instance the suite runs), uncomputed ([`gemm_clean`]).
 
 use crate::cases_baseline::{
     CHACHA20_COUNTER, CHACHA20_KEY, CHACHA20_NONCE, CRC32, FIR_TAPS, LEN, SIGNAL, SUNSCREEN,
 };
-use crate::kernels::{KernelError, Run, chacha, crc32, fft, fir, gemm};
+use crate::kernels::{KernelError, Run, chacha, crc32, fft, fir, gemm_clean};
 use recant_workloads::fft::{Cq15, fft_q15};
 use recant_workloads::qgemm::GemmInput;
 use recant_workloads::{chacha20, crc32 as golden_crc, fir as golden_fir};
@@ -45,11 +47,11 @@ pub fn rfc8439_key_nonce() -> ([u8; 32], [u8; 12]) {
     (key, nonce)
 }
 
-/// The GEMM tile ([`GemmInput::tile`]) on the array and with the golden
-/// `qgemm`: (array, golden, run).
+/// A GEMM tile on the array with its uncompute ([`gemm_clean`]) and with
+/// the golden `qgemm`: (array, golden, run).
 pub fn gemm_tile(input: &GemmInput) -> Result<(Vec<i8>, Vec<i8>, Run), KernelError> {
     let (a, w, out) = input.operands();
-    let (c, run) = gemm::run(&a, &w, &input.bias, &out)?;
+    let (c, run) = gemm_clean::run(&a, &w, &input.bias, &out)?;
     Ok((c, input.qgemm(), run))
 }
 
@@ -110,7 +112,9 @@ pub fn all() -> Result<Vec<Case>, KernelError> {
     out.push(Case {
         name: "INT8 GEMM tile",
         key: "gemm",
-        instance: "4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU".into(),
+        instance:
+            "Baseline A's `qgemm`: 4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU, uncomputed"
+                .into(),
         matches_golden: c == golden,
         run,
     });

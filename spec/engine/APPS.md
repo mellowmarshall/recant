@@ -12,8 +12,8 @@ Price sets:
 
 | App | Issue | Module | Unit of work | Ledger rows | Tank rows | CALIBRATED labels | UNCALIBRATED labels | [I] marks |
 |---|---|---|---|---|---|---|---|---|
-| App A: orbital compute ledger | #42 | `apps_orbital` | one run of each report kernel | 28 | 0 | 1 | 1 | 3 |
-| App B: 3D-stack thermal ledger | #43 | `apps_stack3d` | one report kernel per tier | 56 | 0 | 2 | 2 | 2 |
+| App A: orbital compute ledger | #42 | `apps_orbital` | one run of each report kernel | 28 | 0 | 3 | 3 | 4 |
+| App B: 3D-stack thermal ledger | #43 | `apps_stack3d` | one report kernel per tier | 56 | 0 | 6 | 6 | 2 |
 | App 1: grid_phasor_monitor | #45 | `apps_grid` | one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32) | 12 | 4 | 3 | 3 | 6 |
 | App 3: infra_vibration_anomaly (`qcnn`) | #48 | `apps_vib` | one inference (Q15 FIR + the qcnn GEMM tiles and max-pooling runs) | 12 | 4 | 3 | 3 | 7 |
 | App 3 on `digits_cnn1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | 12 | 4 | 3 | 3 | 10 |
@@ -22,7 +22,7 @@ Price sets:
 
 ## App A: orbital compute ledger (#42)
 
-Radiator flux 413.37 W/m² (ε = 0.9, T = 300 K, 1 face) [I]; radiator mass at 5 kg/m² [I]. Area ratio = the array's radiator over Baseline A's at Baseline A's run rate (E_engine / E_A); below 1 the array needs less radiator. `none` where no Baseline A workload does the work.
+Radiator flux 413.37 W/m² (ε = 0.9, T = 300 K, 1 face) [I]; radiator mass at 5 kg/m² [I]. Area ratio = the array's radiator over Baseline A's at Baseline A's run rate (E_engine / E_A); below 1 the array needs less radiator. `none` where no Baseline A workload does the work. The INT8 GEMM tile is Baseline A's `qgemm` (#26). Compression (`inflate`, `deflate`, `zlib`: LZ77 and Huffman coding) is not mapped on the array [I]: its data-dependent, irregular control flow stays on the controller, so App A prices no compression run and gives no ratio for it; only Baseline A measures it (`baseline_a.tsv`). The array-mapped work priced here is the GEMM (`qgemm`), the Q15 DSP kernels, ChaCha20 and CRC-32.
 
 ### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed)), η = 0.977
 
@@ -40,8 +40,8 @@ Radiator flux 413.37 W/m² (ε = 0.9, T = 300 K, 1 face) [I]; radiator mass at 5
 | Q15 FIR | Gated | 5.249..6.113 | 6.7622e10..7.8757e10 | 0.0006..0.0007 | 0.301..0.350 | 1.504e-3 | `fir` | 1.0228e9 | 0.0004..0.0004 | 0.0289 | 0.013..0.015 |
 | Q15 FFT | Clocked | 115.459..155.606 | 2.6565e9..3.5802e9 | 0.0095..0.0127 | 4.729..6.374 | 1.504e-3 | `fft` | 5.6709e8 | 0.0048..0.0065 | 0.0304 | 0.158..0.213 |
 | Q15 FFT | Gated | 22.119..24.579 | 1.6818e10..1.8688e10 | 0.0018..0.0020 | 0.906..1.007 | 1.504e-3 | `fft` | 5.6709e8 | 0.0009..0.0010 | 0.0304 | 0.030..0.034 |
-| INT8 GEMM tile | Clocked | 9.853..13.279 | 3.1130e10..4.1954e10 | 0.0095..0.0127 | 4.729..6.374 | 1.504e-3 | none | – | – | – | – |
-| INT8 GEMM tile | Gated | 2.549..2.907 | 1.4219e11..1.6216e11 | 0.0024..0.0028 | 1.224..1.395 | 1.504e-3 | none | – | – | – | – |
+| INT8 GEMM tile | Clocked | 18.846..25.399 | 1.6275e10..2.1934e10 | 0.0095..0.0127 | 4.729..6.374 | 1.504e-3 | `qgemm` | 2.2611e9 | 0.0030..0.0041 | 0.0294 | 0.103..0.139 |
+| INT8 GEMM tile | Gated | 4.910..5.614 | 7.3635e10..8.4191e10 | 0.0025..0.0028 | 1.232..1.409 | 1.504e-3 | `qgemm` | 2.2611e9 | 0.0008..0.0009 | 0.0294 | 0.027..0.031 |
 
 ### stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open)), η = 0.9768
 
@@ -59,8 +59,19 @@ Radiator flux 413.37 W/m² (ε = 0.9, T = 300 K, 1 face) [I]; radiator mass at 5
 | Q15 FIR | Gated | 4.744..5.306 | 7.7902e10..8.7142e10 | 0.0001..0.0001 | 0.027..0.030 | 1.504e-3 | `fir` | 1.0228e9 | 0.0003..0.0004 | 0.0289 | 0.012..0.013 |
 | Q15 FFT | Clocked | 102.893..128.010 | 3.2292e9..4.0175e9 | 0.0008..0.0010 | 0.421..0.524 | 1.504e-3 | `fft` | 5.6709e8 | 0.0043..0.0053 | 0.0304 | 0.141..0.176 |
 | Q15 FFT | Gated | 19.852..21.521 | 1.9208e10..2.0823e10 | 0.0002..0.0002 | 0.081..0.088 | 1.504e-3 | `fft` | 5.6709e8 | 0.0008..0.0009 | 0.0304 | 0.027..0.030 |
-| INT8 GEMM tile | Clocked | 8.781..10.924 | 3.7841e10..4.7078e10 | 0.0008..0.0010 | 0.421..0.524 | 1.504e-3 | none | – | – | – | – |
-| INT8 GEMM tile | Gated | 2.282..2.519 | 1.6407e11..1.8112e11 | 0.0002..0.0002 | 0.110..0.121 | 1.504e-3 | none | – | – | – | – |
+| INT8 GEMM tile | Clocked | 16.795..20.894 | 1.9784e10..2.4613e10 | 0.0008..0.0010 | 0.421..0.524 | 1.504e-3 | `qgemm` | 2.2611e9 | 0.0027..0.0034 | 0.0294 | 0.092..0.114 |
+| INT8 GEMM tile | Gated | 4.398..4.863 | 8.5005e10..9.4000e10 | 0.0002..0.0002 | 0.110..0.122 | 1.504e-3 | `qgemm` | 2.2611e9 | 0.0007..0.0008 | 0.0294 | 0.024..0.027 |
+
+### Baseline B sensitivity (CV32E40P `B-simd`, #49)
+
+Baseline B (`baseline_b.tsv`: the gated CV32E40P with the CORE-V SIMD kernels, 500 MHz, ASAP7 RVT TT, full timed gate-level runs) on the same work, at its own run rate; its core is its cell area over its utilization. A sensitivity, not the reference: B / A is Baseline B's energy over Baseline A's; area ratio = the array's radiator over Baseline B's at Baseline B's run rate (E_engine / E_B).
+
+| Set | Label | Kernel | Mode | Energy (nJ) | Baseline A | Baseline B | Baseline B (nJ) | B / A | Baseline B runs/(s·m²) | Matched radiator (cm²) | Baseline B radiator (cm²) | Area ratio vs B |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | INT8 GEMM tile | Clocked | 18.846..25.399 | `qgemm` 182.821 | `qgemm` | 38.073 | 0.208 | 1.0857e10 | 0.0402..0.0542 | 0.0813 | 0.495..0.667 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | INT8 GEMM tile | Gated | 4.910..5.614 | `qgemm` 182.821 | `qgemm` | 38.073 | 0.208 | 1.0857e10 | 0.0105..0.0120 | 0.0813 | 0.129..0.147 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | INT8 GEMM tile | Clocked | 16.795..20.894 | `qgemm` 182.821 | `qgemm` | 38.073 | 0.208 | 1.0857e10 | 0.0359..0.0446 | 0.0813 | 0.441..0.549 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | INT8 GEMM tile | Gated | 4.398..4.863 | `qgemm` 182.821 | `qgemm` | 38.073 | 0.208 | 1.0857e10 | 0.0094..0.0104 | 0.0813 | 0.116..0.128 |
 
 Assumptions [I]:
 
@@ -81,14 +92,14 @@ One copy of the kernel's array per tier; thermal limit 100 W/cm² of footprint [
 | ChaCha20 | Clocked | 39.608 | 0.2914..0.3928 | 75..75 | skew | 0.9522 | 1.2152e9..1.2152e9 | `chacha20` | 42.041 | 2 | 7.9937e8 | 1.520..1.520 |
 | Q15 FIR | Clocked | 39.608 | 0.2914..0.3928 | 75..75 | skew | 0.9522 | 2.6468e8..2.6468e8 | `fir` | 35.638 | 2 | 1.7636e8 | 1.501..1.501 |
 | Q15 FFT | Clocked | 39.608 | 0.2914..0.3928 | 75..75 | skew | 0.9522 | 1.8930e8..1.8930e8 | `fft` | 37.414 | 2 | 1.0265e8 | 1.844..1.844 |
-| INT8 GEMM tile | Clocked | 39.608 | 0.2914..0.3928 | 75..75 | skew | 0.9522 | 2.2183e9..2.2183e9 | none | – | – | – | – |
+| INT8 GEMM tile | Clocked | 39.608 | 0.2914..0.3928 | 75..75 | skew | 0.9522 | 1.1598e9..1.1598e9 | `qgemm` | 36.267 | 2 | 3.9675e8 | 2.923..2.923 |
 | CRC-32 | Gated | 2.056 | 0.0077..0.0082 | 256..256 | tier cap | 0.9704 | 6.6161e8..6.6161e8 | `crc32` | 38.929 | 2 | 1.2709e9 | 0.521..0.521 |
 | CRC-32 | Gated | 2.056 | 0.0077..0.0082 | 256..256 | tier cap | 0.9704 | 6.6161e8..6.6161e8 | `crc32_table` | 43.313 | 2 | 8.8025e9 | 0.075..0.075 |
 | ChaCha20 quarter round | Gated | 1.799 | 0.0627..0.0671 | 256..256 | tier cap | 0.9727 | 9.5405e10..9.5405e10 | none | – | – | – | – |
 | ChaCha20 | Gated | 4.576 | 0.0190..0.0207 | 220..220 | skew | 0.9590 | 3.5647e9..3.5647e9 | `chacha20` | 42.041 | 2 | 7.9937e8 | 4.459..4.459 |
 | Q15 FIR | Gated | 4.198 | 0.0185..0.0216 | 230..230 | skew | 0.9593 | 8.1170e8..8.1170e8 | `fir` | 35.638 | 2 | 1.7636e8 | 4.603..4.603 |
 | Q15 FFT | Gated | 17.447 | 0.0558..0.0620 | 113..113 | skew | 0.9548 | 2.8522e8..2.8522e8 | `fft` | 37.414 | 2 | 1.0265e8 | 2.778..2.778 |
-| INT8 GEMM tile | Gated | 20.311 | 0.0754..0.0860 | 105..105 | skew | 0.9542 | 3.1056e9..3.1056e9 | none | – | – | – | – |
+| INT8 GEMM tile | Gated | 20.311 | 0.0759..0.0868 | 105..105 | skew | 0.9542 | 1.6237e9..1.6237e9 | `qgemm` | 36.267 | 2 | 3.9675e8 | 4.092..4.092 |
 
 ### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed)), TSV array, η = 0.977
 
@@ -100,14 +111,14 @@ One copy of the kernel's array per tier; thermal limit 100 W/cm² of footprint [
 | ChaCha20 | Clocked | 39.608 | 0.2914..0.3928 | 17..17 | skew | 0.9585 | 2.7546e8..2.7546e8 | `chacha20` | 42.041 | 2 | 7.9937e8 | 0.345..0.345 |
 | Q15 FIR | Clocked | 39.608 | 0.2914..0.3928 | 17..17 | skew | 0.9585 | 5.9995e7..5.9995e7 | `fir` | 35.638 | 2 | 1.7636e8 | 0.340..0.340 |
 | Q15 FFT | Clocked | 39.608 | 0.2914..0.3928 | 17..17 | skew | 0.9585 | 4.2909e7..4.2909e7 | `fft` | 37.414 | 2 | 1.0265e8 | 0.418..0.418 |
-| INT8 GEMM tile | Clocked | 39.608 | 0.2914..0.3928 | 17..17 | skew | 0.9585 | 5.0282e8..5.0282e8 | none | – | – | – | – |
+| INT8 GEMM tile | Clocked | 39.608 | 0.2914..0.3928 | 17..17 | skew | 0.9585 | 2.6288e8..2.6288e8 | `qgemm` | 36.267 | 2 | 3.9675e8 | 0.663..0.663 |
 | CRC-32 | Gated | 2.056 | 0.0077..0.0082 | 74..74 | skew | 0.9641 | 1.9125e8..1.9125e8 | `crc32` | 38.929 | 2 | 1.2709e9 | 0.150..0.150 |
 | CRC-32 | Gated | 2.056 | 0.0077..0.0082 | 74..74 | skew | 0.9641 | 1.9125e8..1.9125e8 | `crc32_table` | 43.313 | 2 | 8.8025e9 | 0.022..0.022 |
 | ChaCha20 quarter round | Gated | 1.799 | 0.0627..0.0671 | 79..79 | skew | 0.9650 | 2.9441e10..2.9441e10 | none | – | – | – | – |
 | ChaCha20 | Gated | 4.576 | 0.0190..0.0207 | 49..49 | skew | 0.9615 | 7.9396e8..7.9396e8 | `chacha20` | 42.041 | 2 | 7.9937e8 | 0.993..0.993 |
 | Q15 FIR | Gated | 4.198 | 0.0185..0.0216 | 51..51 | skew | 0.9618 | 1.7999e8..1.7999e8 | `fir` | 35.638 | 2 | 1.7636e8 | 1.021..1.021 |
 | Q15 FFT | Gated | 17.447 | 0.0558..0.0620 | 25..25 | skew | 0.9597 | 6.3101e7..6.3101e7 | `fft` | 37.414 | 2 | 1.0265e8 | 0.615..0.615 |
-| INT8 GEMM tile | Gated | 20.311 | 0.0754..0.0860 | 23..23 | skew | 0.9599 | 6.8028e8..6.8028e8 | none | – | – | – | – |
+| INT8 GEMM tile | Gated | 20.311 | 0.0759..0.0868 | 23..23 | skew | 0.9599 | 3.5566e8..3.5566e8 | `qgemm` | 36.267 | 2 | 3.9675e8 | 0.896..0.896 |
 
 ### stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open)), hybrid bonds, η = 0.9768
 
@@ -119,14 +130,14 @@ One copy of the kernel's array per tier; thermal limit 100 W/cm² of footprint [
 | ChaCha20 | Clocked | 39.608 | 0.0260..0.0323 | 237..237 | skew | 0.9566 | 3.8402e8..3.8402e8 | `chacha20` | 42.041 | 2 | 7.9937e8 | 0.480..0.480 |
 | Q15 FIR | Clocked | 39.608 | 0.0260..0.0323 | 237..237 | skew | 0.9566 | 8.3640e7..8.3640e7 | `fir` | 35.638 | 2 | 1.7636e8 | 0.474..0.474 |
 | Q15 FFT | Clocked | 39.608 | 0.0260..0.0323 | 237..237 | skew | 0.9566 | 5.9820e7..5.9820e7 | `fft` | 37.414 | 2 | 1.0265e8 | 0.583..0.583 |
-| INT8 GEMM tile | Clocked | 39.608 | 0.0260..0.0323 | 237..237 | skew | 0.9566 | 7.0098e8..7.0098e8 | none | – | – | – | – |
+| INT8 GEMM tile | Clocked | 39.608 | 0.0260..0.0323 | 237..237 | skew | 0.9566 | 3.6649e8..3.6649e8 | `qgemm` | 36.267 | 2 | 3.9675e8 | 0.924..0.924 |
 | CRC-32 | Gated | 2.056 | 0.0007..0.0007 | 256..256 | tier cap | 0.9768 | 6.6161e7..6.6161e7 | `crc32` | 38.929 | 2 | 1.2709e9 | 0.052..0.052 |
 | CRC-32 | Gated | 2.056 | 0.0007..0.0007 | 256..256 | tier cap | 0.9768 | 6.6161e7..6.6161e7 | `crc32_table` | 43.313 | 2 | 8.8025e9 | 0.008..0.008 |
 | ChaCha20 quarter round | Gated | 1.799 | 0.0056..0.0059 | 256..256 | tier cap | 0.9768 | 9.5405e9..9.5405e9 | none | – | – | – | – |
 | ChaCha20 | Gated | 4.576 | 0.0017..0.0018 | 256..256 | tier cap | 0.9766 | 4.1480e8..4.1480e8 | `chacha20` | 42.041 | 2 | 7.9937e8 | 0.519..0.519 |
 | Q15 FIR | Gated | 4.198 | 0.0017..0.0019 | 256..256 | tier cap | 0.9768 | 9.0345e7..9.0345e7 | `fir` | 35.638 | 2 | 1.7636e8 | 0.512..0.512 |
 | Q15 FFT | Gated | 17.447 | 0.0050..0.0054 | 256..256 | tier cap | 0.9670 | 6.4616e7..6.4616e7 | `fft` | 37.414 | 2 | 1.0265e8 | 0.629..0.629 |
-| INT8 GEMM tile | Gated | 20.311 | 0.0068..0.0075 | 256..256 | tier cap | 0.9652 | 7.5718e8..7.5718e8 | none | – | – | – | – |
+| INT8 GEMM tile | Gated | 20.311 | 0.0068..0.0075 | 256..256 | tier cap | 0.9652 | 3.9587e8..3.9587e8 | `qgemm` | 36.267 | 2 | 3.9675e8 | 0.998..0.998 |
 
 ### stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open)), TSV array, η = 0.9768
 
@@ -138,14 +149,29 @@ One copy of the kernel's array per tier; thermal limit 100 W/cm² of footprint [
 | ChaCha20 | Clocked | 39.608 | 0.0260..0.0323 | 53..53 | skew | 0.9588 | 8.5877e7..8.5877e7 | `chacha20` | 42.041 | 2 | 7.9937e8 | 0.107..0.107 |
 | Q15 FIR | Clocked | 39.608 | 0.0260..0.0323 | 53..53 | skew | 0.9588 | 1.8704e7..1.8704e7 | `fir` | 35.638 | 2 | 1.7636e8 | 0.106..0.106 |
 | Q15 FFT | Clocked | 39.608 | 0.0260..0.0323 | 53..53 | skew | 0.9588 | 1.3377e7..1.3377e7 | `fft` | 37.414 | 2 | 1.0265e8 | 0.130..0.130 |
-| INT8 GEMM tile | Clocked | 39.608 | 0.0260..0.0323 | 53..53 | skew | 0.9588 | 1.5676e8..1.5676e8 | none | – | – | – | – |
+| INT8 GEMM tile | Clocked | 39.608 | 0.0260..0.0323 | 53..53 | skew | 0.9588 | 8.1958e7..8.1958e7 | `qgemm` | 36.267 | 2 | 3.9675e8 | 0.207..0.207 |
 | CRC-32 | Gated | 2.056 | 0.0007..0.0007 | 232..232 | skew | 0.9643 | 5.9959e7..5.9959e7 | `crc32` | 38.929 | 2 | 1.2709e9 | 0.047..0.047 |
 | CRC-32 | Gated | 2.056 | 0.0007..0.0007 | 232..232 | skew | 0.9643 | 5.9959e7..5.9959e7 | `crc32_table` | 43.313 | 2 | 8.8025e9 | 0.007..0.007 |
 | ChaCha20 quarter round | Gated | 1.799 | 0.0056..0.0059 | 249..249 | skew | 0.9650 | 9.2796e9..9.2796e9 | none | – | – | – | – |
 | ChaCha20 | Gated | 4.576 | 0.0017..0.0018 | 156..156 | skew | 0.9610 | 2.5277e8..2.5277e8 | `chacha20` | 42.041 | 2 | 7.9937e8 | 0.316..0.316 |
 | Q15 FIR | Gated | 4.198 | 0.0017..0.0019 | 163..163 | skew | 0.9612 | 5.7525e7..5.7525e7 | `fir` | 35.638 | 2 | 1.7636e8 | 0.326..0.326 |
 | Q15 FFT | Gated | 17.447 | 0.0050..0.0054 | 80..80 | skew | 0.9591 | 2.0192e7..2.0192e7 | `fft` | 37.414 | 2 | 1.0265e8 | 0.197..0.197 |
-| INT8 GEMM tile | Gated | 20.311 | 0.0068..0.0075 | 74..74 | skew | 0.9591 | 2.1887e8..2.1887e8 | none | – | – | – | – |
+| INT8 GEMM tile | Gated | 20.311 | 0.0068..0.0075 | 74..74 | skew | 0.9591 | 1.1443e8..1.1443e8 | `qgemm` | 36.267 | 2 | 3.9675e8 | 0.288..0.288 |
+
+### Baseline B sensitivity (CV32E40P `B-simd`, #49)
+
+Baseline B (`baseline_b.tsv`: the gated CV32E40P with the CORE-V SIMD kernels, 500 MHz, ASAP7 RVT TT) on the same work, stacked under the same limit on its own core (its cell area over its utilization). A sensitivity, not the reference: throughput ratio = the array's stacked runs/(s·cm²) over Baseline B's.
+
+| Set | Label | Interconnect | Kernel | Mode | W/cm² per tier | Max tiers | Baseline B | Baseline B W/cm² per tier | Baseline B tiers | Baseline B runs/(s·cm²) | Throughput ratio vs B |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | hybrid bonds | INT8 GEMM tile | Clocked | 0.2914..0.3928 | 75..75 | `qgemm` | 20.540 | 4 | 2.1580e9 | 0.537..0.537 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | hybrid bonds | INT8 GEMM tile | Gated | 0.0759..0.0868 | 105..105 | `qgemm` | 20.540 | 4 | 2.1580e9 | 0.752..0.752 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | TSV array | INT8 GEMM tile | Clocked | 0.2914..0.3928 | 17..17 | `qgemm` | 20.540 | 4 | 2.1580e9 | 0.122..0.122 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | TSV array | INT8 GEMM tile | Gated | 0.0759..0.0868 | 23..23 | `qgemm` | 20.540 | 4 | 2.1580e9 | 0.165..0.165 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | hybrid bonds | INT8 GEMM tile | Clocked | 0.0260..0.0323 | 237..237 | `qgemm` | 20.540 | 4 | 2.1580e9 | 0.170..0.170 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | hybrid bonds | INT8 GEMM tile | Gated | 0.0068..0.0075 | 256..256 | `qgemm` | 20.540 | 4 | 2.1580e9 | 0.183..0.183 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | TSV array | INT8 GEMM tile | Clocked | 0.0260..0.0323 | 53..53 | `qgemm` | 20.540 | 4 | 2.1580e9 | 0.038..0.038 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | TSV array | INT8 GEMM tile | Gated | 0.0068..0.0075 | 74..74 | `qgemm` | 20.540 | 4 | 2.1580e9 | 0.053..0.053 |
 
 Assumptions [I]:
 

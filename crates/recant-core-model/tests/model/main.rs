@@ -3,6 +3,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod arx256;
 mod bundle;
 mod chacha;
 mod chacha_reg;

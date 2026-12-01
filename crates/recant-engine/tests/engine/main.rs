@@ -20,6 +20,7 @@ mod apps_onnx;
 mod apps_qgemm;
 mod apps_report;
 mod array;
+mod arx256;
 mod fft;
 mod grid_harmonic;
 mod kernels;

@@ -6,8 +6,11 @@
 //! `fft_route`), [`gemm`] (with [`requant`], TFLite's requantization, or
 //! [`requant_ort`], ONNX Runtime's; [`gemm_clean`] uncomputes it), and the one-output-per-PE [`lanes`]
 //! of [`pool`] (max and average pooling), [`qadd`] (ONNX Runtime's
-//! residual `Add`) and [`harmonic`] (the IEEE 519 harmonic detector).
+//! residual `Add`) and [`harmonic`] (the IEEE 519 harmonic detector); and
+//! [`arx256`], the research-only ARX-256 permutation in CTR mode, issued
+//! staggered (`stagger`) for a constant rail load (#1056).
 
+pub mod arx256;
 pub mod chacha;
 mod chacha_xor;
 pub mod crc32;
@@ -22,6 +25,7 @@ pub mod pool;
 pub mod qadd;
 pub mod requant;
 pub mod requant_ort;
+mod stagger;
 
 use crate::array::{Fault, State};
 use crate::config::{Config, ConfigError};

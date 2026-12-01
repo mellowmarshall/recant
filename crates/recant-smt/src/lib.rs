@@ -40,6 +40,8 @@ pub mod core_terms;
 mod core_terms_read;
 mod core_terms_wf;
 pub mod core_word;
+pub mod differential;
+pub mod differential_pair;
 pub(crate) mod lift_call;
 pub mod lift_cfg;
 pub mod lift_div;

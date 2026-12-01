@@ -1,6 +1,7 @@
-//! Baseline B's energy (#49, #1027): CV32E40P's full timed gate-level runs
-//! ([`crate::flow_gate_b`]) of the short workloads on both images, B-simd
-//! and B-scalar, each with OpenSTA's power report on its VCD, read back
+//! Baseline B's energy (#49, #1027, #1033): CV32E40P's full timed
+//! gate-level runs ([`crate::flow_gate_b`]) of every workload on both
+//! images, B-simd and B-scalar, each with OpenSTA's power report on its
+//! VCD, read back
 //! through [`crate::activity::read`] (which refuses a log, report or
 //! toggle file of another netlist or power input), checked, and written
 //! as a table and as `baseline_b.tsv` ([`tsv`]).
@@ -77,12 +78,8 @@ impl GateB {
 pub struct EnergyB {
     /// The design option.
     pub gating: Gating,
-    /// The runs: each short workload of the flow on B-simd, then on
-    /// B-scalar ([`Flow::runs_b`]).
+    /// The runs: each workload of the flow on B-simd, then on B-scalar.
     pub runs: Vec<GateB>,
-    /// The RTL runs too long for gate-level simulation: image, workload
-    /// and RTL cycles.
-    pub long: Vec<(Image, usize, u64)>,
     /// `INTERCONNECT` entries of the SDF Icarus read.
     pub interconnects: usize,
     /// What the SDF adaptation for Icarus changed.
@@ -105,18 +102,12 @@ impl EnergyB {
         let clock = crate::netlist::ClockTree::trace(&read(&pnr_dir.join(pnr::files::NETLIST))?)?;
         let keys = crate::provenance::current(flow, g)?;
         let mut runs = Vec::new();
-        let mut long = Vec::new();
-        let short = flow.runs_b()?;
         for &image in flow.core.images() {
             let words = sample::hex_words(&read(&flow.image_hex(image))?)?;
             let file_hash = sample::image_hash(&words);
             for &w in &flow.workloads {
                 let rtl_text = read(&flow.rtl_log_of(image, w))?;
                 let rtl = SimRun::parse(&rtl_text)?;
-                if !short.contains(&(image, w)) {
-                    long.push((image, w, rtl.cycles));
-                    continue;
-                }
                 let log = flow.gate_log_b(g, image, w);
                 let dir = flow.gate_dir_b(g, image, w).join("power").join(RUN);
                 let (text, power, toggles) = crate::activity::read(&log, &dir, keys)?;
@@ -142,7 +133,6 @@ impl EnergyB {
         Ok(EnergyB {
             gating: g,
             runs,
-            long,
             interconnects: read(&gate_dir.join(sdf::ICARUS))?
                 .matches("(INTERCONNECT ")
                 .count(),
@@ -251,18 +241,6 @@ impl EnergyB {
                 r.run.power.total.leakage * r.run.seconds() * 1e9,
             );
         }
-        if !self.long.is_empty() {
-            s += "\nNot simulated at gate level (RTL run above the gate-level limit; #1033):";
-            for (image, w, cycles) in &self.long {
-                let _ = write!(
-                    s,
-                    " {} {} ({cycles} cycles);",
-                    suite::NAMES[*w],
-                    label(*image)
-                );
-            }
-            s.push('\n');
-        }
         s
     }
 }
@@ -288,14 +266,13 @@ pub const COLUMNS: [&str; 12] = [
 /// rows), then one row per run.
 pub fn tsv(e: &EnergyB, d: &crate::report_b::DesignB, versions: &str) -> String {
     let mut s = String::from(
-        "# Baseline B (issues #49, #1027): energy per workload, gated CV32E40P v1.8.3 (COREV_PULP=1, FPU=0),\n\
+        "# Baseline B (issues #49, #1027, #1033): energy per workload, gated CV32E40P v1.8.3 (COREV_PULP=1, FPU=0),\n\
          # ASAP7 RVT TT 0.7 V 25 C, 500 MHz, full timed gate-level runs (post-route SDF, Icarus) with OpenSTA\n\
          # report_power on each run's VCD. Images: B-simd (the firmware's `xcv` feature, CORE-V SIMD kernels)\n\
          # and B-scalar (the RV32IM image of Baseline A). Every run's results equal the golden values and its\n\
          # bus-transaction HASH equals the RTL run's; retired instructions come from the RTL run (minstret).\n\
-         # Rows: the workloads whose RTL run took at most 300 000 cycles (Baseline A's gate-level limit,\n\
-         # crates/recant-baseline/src/mix.rs); qcnn and qcnn_im2col (0.35 to 0.95 million cycles) are not\n\
-         # simulated at gate level yet (#1033; Icarus runs this netlist at 12 to 25 cycles a second).\n\
+         # Rows: every workload of the core on both images, each run in full (none sampled), all on one\n\
+         # routed netlist (#1033: the SRAM clock, 285 ps late, launches the inputs and captures the outputs).\n\
          # Written by `recant-baseline --core cv32e40p --design gated run` (report step) from the tool's own\n\
          # outputs; the run directories are not kept, so this table is the record. It is the source of its\n\
          # facts in the repo: no committed input reproduces it, so it is not a generated file (PLAYBOOK §4);\n\

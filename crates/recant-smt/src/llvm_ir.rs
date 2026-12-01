@@ -517,6 +517,7 @@ pub(crate) fn read_at_gated(
             if rets.is_empty() {
                 return Err("a function that returns nothing".to_string());
             }
+            crate::llvm_ptr_use::check(&params_text, &rewritten)?;
             let func = Func {
                 name: symbol_name.to_string(),
                 params,

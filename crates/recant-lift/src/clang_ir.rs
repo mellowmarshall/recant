@@ -5,8 +5,8 @@
 //! `crates/recant-lift/tests/data/clang_c99/`, requires exact pinned
 //! `Ubuntu clang version 21.1.8 (6ubuntu1)` unconditionally in both write and
 //! `--check` modes (failing closed if clang is missing or any other version),
-//! and emits or byte-for-byte verifies all thirteen committed `.ll` fixtures and
-//! all four committed `*_golden.tsv` fixtures with line-1 Playbook §4 markers:
+//! and emits or byte-for-byte verifies all fifteen committed `.ll` fixtures and
+//! all five committed `*_golden.tsv` fixtures with line-1 Playbook §4 markers:
 //!
 //! `; GENERATED from crates/recant-lift/tests/data/clang_c99/<src> (sha256=<64-hex>, body_sha256=<64-hex>, flags=<flags>) by crates/recant-lift (recant-clang-ir); do not edit`
 
@@ -34,7 +34,7 @@ struct Fixture {
     flags: &'static [&'static str],
 }
 
-const FIXTURES: [Fixture; 13] = [
+const FIXTURES: [Fixture; 15] = [
     Fixture {
         out: "kernels_rv32im.ll",
         src: "kernels.c",
@@ -98,6 +98,16 @@ const FIXTURES: [Fixture; 13] = [
     Fixture {
         out: "loops_refused_rv32im.ll",
         src: "loops_refused.c",
+        flags: &["--target=riscv32", "-march=rv32im"],
+    },
+    Fixture {
+        out: "scalars_rv32im.ll",
+        src: "scalars.c",
+        flags: &["--target=riscv32", "-march=rv32im"],
+    },
+    Fixture {
+        out: "scalars_refused_rv32im.ll",
+        src: "scalars_refused.c",
         flags: &["--target=riscv32", "-march=rv32im"],
     },
 ];
@@ -350,7 +360,7 @@ fn run_selection(
 }
 
 /// Generate (`check == false`) or byte-for-byte verify (`check == true`) all
-/// thirteen committed `.ll` fixtures and all four committed `*_golden.tsv`
+/// fifteen committed `.ll` fixtures and all five committed `*_golden.tsv`
 /// fixtures in `dir` using `clang_bin()`. Unconditionally fails closed if
 /// pinned `Ubuntu clang version 21.1.8 (6ubuntu1)` is absent.
 pub fn run(dir: &Path, check: bool) -> Result<(), (u8, Vec<String>)> {

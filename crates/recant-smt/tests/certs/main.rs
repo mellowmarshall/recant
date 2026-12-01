@@ -101,6 +101,7 @@ mod lower_memory;
 mod mac;
 mod mem_reader;
 mod mul_mod;
+mod mut_scalars;
 mod names;
 mod ops_signed_lemmas;
 mod ops_signed_split;

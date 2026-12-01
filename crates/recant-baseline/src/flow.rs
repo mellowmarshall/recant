@@ -17,9 +17,10 @@
 //! | `windows` | Icarus, OpenSTA | per D, sampled W and window k | `C/D/W/window_k/window_{sdf,zero}.log`, `C/D/W/window_k/power/{sdf,zero}/` |
 //!
 //! The table's `gate`, `power` and `windows` rows are PicoRV32's
-//! (Baseline A). CV32E40P (Baseline B) runs the short workloads of both
-//! its images at gate level, timed only, in `C/D/I/W`
-//! ([`crate::flow_gate_b`]), and samples none. The RTL steps are in [`crate::flow_sim`].
+//! (Baseline A). CV32E40P (Baseline B) runs every workload of both its
+//! images at gate level in full, timed only, in `C/D/I/W`, each run's
+//! power analysis right after it ([`crate::flow_gate_b`]), and samples
+//! none. The RTL steps are in [`crate::flow_sim`].
 //!
 //! One firmware image holds every workload; the testbench tells it which
 //! one to run (`+workload=N`), so each simulation is compiled once (`rtl/`,
@@ -249,7 +250,7 @@ impl Flow {
             "rtl" => self.rtl(),
             "gate" if self.core == Core::Cv32e40p => each_design(&|g| self.gate_b(g)),
             "power" if self.core == Core::Cv32e40p => each_design(&|g| self.power_b(g)),
-            // CV32E40P's long runs are not sampled (crate::flow_gate_b)
+            // CV32E40P runs every workload in full (crate::flow_gate_b)
             "windows" if self.core == Core::Cv32e40p => Ok(()),
             "gate" => {
                 let short = self.gate_workloads()?;

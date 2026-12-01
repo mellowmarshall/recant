@@ -113,9 +113,10 @@ pub const CV32E40P_CELL_PAD: u32 = 2;
 pub const CV32E40P_PLACE_DENSITY: f64 = 0.40;
 /// Input and output delays, as a fraction of the period.
 pub const IO_DELAY: f64 = 0.2;
-/// The source latency of the clock that captures CV32E40P's outputs, ps:
-/// the instruction and data SRAMs, clocked from a leaf of the same tree
-/// as the core, see the clock edge one insertion delay late. On the
+/// The source latency of the clock that launches CV32E40P's inputs and
+/// captures its outputs, ps: the instruction and data SRAMs, clocked from
+/// a leaf of the same tree as the core, see the clock edge one insertion
+/// delay late. On the
 /// routed core the 2 469 flops' clock pins see it 266 to 302 ps after
 /// the clock port, 287 ps on average (`clock_latency.rpt` has the
 /// extremes of every clock pin, clock gates included); the SRAMs get
@@ -123,11 +124,16 @@ pub const IO_DELAY: f64 = 0.2;
 /// ideal capture edge, and the prefetcher's branch-target adder to the
 /// combinational `instr_addr` outputs (≈1 590 ps after the launch flop's
 /// clock pin, at ABC's fastest mapping) misses 500 MHz by 106 to 153 ps.
-/// Inputs keep the ideal edge.
+/// The SRAMs' read data leaves them on the same late edge, so the input
+/// delay is on it too (#1033): on the ideal edge the inputs had about
+/// this much more time than the SRAMs give them.
 pub const CV32E40P_SRAM_CLOCK_LATENCY_PS: u32 = 285;
-/// The setup slack CV32E40P's timing repairs aim for, ps. Repaired to
-/// zero, detailed routing moved the `instr_addr` paths by up to 35 ps
-/// and the routed design missed by 0.7 to 35 ps; with this margin the
-/// repairs reach +8.5 ps after global routing (the most they can) and
-/// the routed design meets +7.5 ps.
-pub const CV32E40P_SETUP_MARGIN_PS: u32 = 20;
+/// The setup slack CV32E40P's timing repairs aim for, ps. Detailed
+/// routing and extraction move the worst paths by up to about 50 ps from
+/// their global-route estimate: repaired to 20 ps, the routed design
+/// with the SRAM clock on its inputs (#1033) missed by 29.4 ps, and
+/// repaired to 50 ps without the repair of slew on the global routes
+/// ([`crate::pnr::script`]) it missed by 11.3 ps. With both the repairs
+/// reach +36.9 ps after global routing and the routed design meets
+/// +8.2 ps.
+pub const CV32E40P_SETUP_MARGIN_PS: u32 = 50;

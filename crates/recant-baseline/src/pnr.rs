@@ -136,20 +136,20 @@ pub fn script(
         s,
         "create_clock -name clk -period {period} [get_ports {clk}]"
     );
-    let _ = writeln!(
-        s,
-        "set_input_delay {io} -clock clk [delete_from_list [all_inputs] [get_ports {clk}]]"
-    );
+    let inputs = format!("[delete_from_list [all_inputs] [get_ports {clk}]]");
     if core == Core::Cv32e40p {
-        // the SRAMs' capture clock (design::CV32E40P_SRAM_CLOCK_LATENCY_PS)
+        // the SRAMs' clock launches the inputs and captures the outputs
+        // (design::CV32E40P_SRAM_CLOCK_LATENCY_PS)
         let _ = writeln!(
             s,
             "create_clock -name sram_clk -period {period}\n\
              set_clock_latency -source {} [get_clocks sram_clk]\n\
+             set_input_delay {io} -clock sram_clk {inputs}\n\
              set_output_delay {io} -clock sram_clk [all_outputs]",
             design::CV32E40P_SRAM_CLOCK_LATENCY_PS
         );
     } else {
+        let _ = writeln!(s, "set_input_delay {io} -clock clk {inputs}");
         let _ = writeln!(s, "set_output_delay {io} -clock clk [all_outputs]");
     }
     let _ = writeln!(s, "set_dont_use {{{}}}", gating.dont_use().join(" "));
@@ -199,6 +199,13 @@ pub fn script(
             design::CV32E40P_SETUP_MARGIN_PS
         ),
     };
+    // CV32E40P also repairs slew and load on the global routes (ORFS's
+    // global route step): the long nets of its sparse floorplan leave
+    // drivers too weak for their routed wire otherwise
+    let grt_design = match core {
+        Core::PicoRV32 => "",
+        Core::Cv32e40p => "repair_design\n",
+    };
     let _ = write!(
         s,
         "detailed_placement\n\
@@ -206,7 +213,7 @@ pub fn script(
          set_propagated_clock [all_clocks]\nestimate_parasitics -placement\n\
          {repair}\ndetailed_placement\ncheck_placement -verbose\n\
          global_route -congestion_iterations 30\nestimate_parasitics -global_routing\n\
-         {repair}\n",
+         {grt_design}{repair}\n",
     );
     if core == Core::Cv32e40p {
         // the repair's new and resized cells overlap their neighbours until

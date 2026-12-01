@@ -1,11 +1,10 @@
-# Baseline B (issues #49, #1027): energy per workload, gated CV32E40P v1.8.3 (COREV_PULP=1, FPU=0),
+# Baseline B (issues #49, #1027, #1033): energy per workload, gated CV32E40P v1.8.3 (COREV_PULP=1, FPU=0),
 # ASAP7 RVT TT 0.7 V 25 C, 500 MHz, full timed gate-level runs (post-route SDF, Icarus) with OpenSTA
 # report_power on each run's VCD. Images: B-simd (the firmware's `xcv` feature, CORE-V SIMD kernels)
 # and B-scalar (the RV32IM image of Baseline A). Every run's results equal the golden values and its
 # bus-transaction HASH equals the RTL run's; retired instructions come from the RTL run (minstret).
-# Rows: the workloads whose RTL run took at most 300 000 cycles (Baseline A's gate-level limit,
-# crates/recant-baseline/src/mix.rs); qcnn and qcnn_im2col (0.35 to 0.95 million cycles) are not
-# simulated at gate level yet (#1033; Icarus runs this netlist at 12 to 25 cycles a second).
+# Rows: every workload of the core on both images, each run in full (none sampled), all on one
+# routed netlist (#1033: the SRAM clock, 285 ps late, launches the inputs and captures the outputs).
 # Written by `recant-baseline --core cv32e40p --design gated run` (report step) from the tool's own
 # outputs; the run directories are not kept, so this table is the record. It is the source of its
 # facts in the repo: no committed input reproduces it, so it is not a generated file (PLAYBOOK §4);
@@ -16,26 +15,30 @@
 # tool: OpenSTA 3.1.0
 # tool: ORFS 202c7fccbce32e86db899c54b0a0f0484f869cc3, PicoRV32 ef203c2b0a3fb793280f5114941416c425c5b461
 # tool: CV32E40P 360d272898d81806be3377193870dbf83a3ea79f (tree f4e8d249527994dabcb687130b39298755dfee18)
-# keys: netlist 67f90e3b97bc8007, power aa0d298b14e15d08 (crates/recant-baseline/src/provenance.rs)
+# keys: netlist 3ebef36e4f4dd913, power a61012c2a9c83e38 (crates/recant-baseline/src/provenance.rs)
 design	gated
 clock_hz	500000000
-cells	118117
+cells	118514
 flops	2469
 clock_gates	77
 gated_flops	2467
-cell_area_um2	4400.00
+cell_area_um2	4418.00
 utilization_pct	27.0
-setup_wns_ps	7.453
-hold_wns_ps	41.230
+setup_wns_ps	8.200
+hold_wns_ps	53.739
 setup_tns_ps	0.000
 drc	0
-leakage_uw	4.6810
-wire_cap_data_pf	39.024
-wire_cap_clock_pf	1.890
+leakage_uw	4.7142
+wire_cap_data_pf	39.206
+wire_cap_clock_pf	1.909
 workload	image	cycles	retired	energy_nj	pj_per_instr	alpha_cmos	sequential_nj	combinational_nj	clock_nj	leakage_nj	power_uw
-fir	B-simd	9014	6954	59.973	8.62	0.04664	7.610	36.485	15.878	0.0844	3326.861
-fft	B-simd	14978	13064	101.359	7.76	0.04661	12.793	61.677	26.888	0.1363	3383.705
-qgemm	B-simd	5664	4603	37.901	8.23	0.04579	4.713	23.190	9.999	0.0509	3346.107
-fir	B-scalar	22723	15797	151.353	9.58	0.04638	18.105	94.674	38.574	0.2138	3330.463
-fft	B-scalar	45563	36624	307.305	8.39	0.04671	37.432	190.035	79.838	0.4282	3372.350
-qgemm	B-scalar	10543	8154	69.121	8.48	0.04472	8.538	42.254	18.329	0.0980	3278.184
+fir	B-simd	9014	6954	60.346	8.68	0.04774	7.677	37.127	15.541	0.0850	3347.535
+fft	B-simd	14978	13064	102.905	7.88	0.04836	12.842	63.693	26.369	0.1374	3435.311
+qgemm	B-simd	5664	4603	38.073	8.27	0.04684	4.723	23.552	9.799	0.0513	3361.304
+qcnn	B-simd	549113	438129	3674.269	8.39	0.04656	462.551	2255.750	955.968	5.1269	3345.643
+qcnn_im2col	B-simd	351250	286961	2456.522	8.56	0.05025	301.497	1545.520	609.507	3.1312	3496.834
+fir	B-scalar	22723	15797	152.716	9.67	0.04745	18.157	96.829	37.730	0.2155	3360.452
+fft	B-scalar	45563	36624	309.091	8.44	0.04776	37.581	193.309	78.201	0.4317	3391.940
+qgemm	B-scalar	10543	8154	69.642	8.54	0.04582	8.557	43.125	17.960	0.0988	3302.938
+qcnn	B-scalar	951293	782024	6341.127	8.11	0.04648	789.202	3899.213	1652.714	8.9050	3332.901
+qcnn_im2col	B-scalar	619843	481347	4265.212	8.86	0.04919	516.316	2691.528	1057.375	5.7909	3440.561

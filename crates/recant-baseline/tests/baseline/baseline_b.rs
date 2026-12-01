@@ -1,4 +1,4 @@
-//! Baseline B (#49, #1027): the committed `data/baseline_b.tsv` (schema,
+//! Baseline B (#49, #1027, #1033): the committed `data/baseline_b.tsv` (schema,
 //! provenance, closure, SIMD vs scalar), the table writer on recorded tool
 //! outputs, and CV32E40P's place-and-route constraints.
 
@@ -17,10 +17,6 @@ use std::collections::HashMap;
 use std::path::Path;
 
 const BASELINE_B: &str = include_str!("../../data/baseline_b.tsv");
-
-/// The workloads of [`SIMD_WORKLOADS`] whose RTL runs on both images are
-/// short enough for gate-level simulation (`mix::GATE_MAX_CYCLES`).
-const SHORT: [&str; 3] = ["fir", "fft", "qgemm"];
 
 /// A table of [`tsv`]: its comment lines, its `name value` rows and its
 /// rows by column name.
@@ -83,6 +79,8 @@ fn committed_table_has_its_provenance_and_closed_design() {
     let head = t.comments.join("\n");
     for needle in [
         "#1027",
+        "#1033",
+        "none sampled",
         "CV32E40P v1.8.3 (COREV_PULP=1",
         "not a generated file",
         "report_b_energy.rs",
@@ -113,12 +111,11 @@ fn committed_table_has_its_provenance_and_closed_design() {
 }
 
 #[test]
-fn committed_table_has_both_images_of_every_short_simd_workload() {
+fn committed_table_has_both_images_of_every_simd_workload() {
     let t = parse(BASELINE_B);
-    assert!(SHORT.iter().all(|w| SIMD_WORKLOADS.contains(w)));
     let mut want = Vec::new();
     for image in ["B-simd", "B-scalar"] {
-        for w in SHORT {
+        for w in SIMD_WORKLOADS {
             want.push((w.to_string(), image.to_string()));
         }
     }
@@ -170,7 +167,7 @@ fn simd_takes_fewer_cycles_and_less_energy_than_scalar() {
             .find(|r| r["workload"] == w && r["image"] == i)
             .unwrap_or_else(|| panic!("no {w} {i}"))
     };
-    for w in SHORT {
+    for w in SIMD_WORKLOADS {
         let (simd, scalar) = (get(w, "B-simd"), get(w, "B-scalar"));
         for k in ["cycles", "retired", "energy_nj"] {
             assert!(num(simd, k) < num(scalar, k), "{w}: {k}");
@@ -210,11 +207,6 @@ fn writer_tables_recorded_runs_with_their_design() {
     let e = EnergyB {
         gating: Gating::Gated,
         runs: vec![recorded_run(fir, SIMD), recorded_run(fir, SCALAR)],
-        long: vec![(
-            SIMD,
-            recant_baseline::workload::index("qcnn").unwrap(),
-            400_000,
-        )],
         interconnects: 1,
         sdf_edits: String::new(),
         rc: Parasitics::default(),
@@ -262,11 +254,10 @@ fn writer_tables_recorded_runs_with_their_design() {
     let seq = r.group_energy("Sequential").unwrap() * 1e9;
     assert_eq!(row["sequential_nj"], format!("{seq:.3}"));
     assert!(e.markdown().contains("| fir | B-simd |"));
-    assert!(e.markdown().contains("qcnn B-simd (400000 cycles);"));
 }
 
 #[test]
-fn cv32e40p_outputs_are_captured_by_the_sram_clock_and_picorv32s_are_not() {
+fn cv32e40p_io_is_timed_on_the_sram_clock_and_picorv32s_is_not() {
     let libs: [&Path; 0] = [];
     let script = |core| {
         recant_baseline::pnr::script(
@@ -280,15 +271,20 @@ fn cv32e40p_outputs_are_captured_by_the_sram_clock_and_picorv32s_are_not() {
     let cv = script(Core::Cv32e40p);
     let latency = design::CV32E40P_SRAM_CLOCK_LATENCY_PS;
     assert!(cv.contains(&format!(
-        "create_clock -name sram_clk -period 2000\nset_clock_latency -source {latency} [get_clocks sram_clk]\nset_output_delay 400 -clock sram_clk [all_outputs]\n"
+        "create_clock -name sram_clk -period 2000\nset_clock_latency -source {latency} [get_clocks sram_clk]\nset_input_delay 400 -clock sram_clk [delete_from_list [all_inputs] [get_ports clk]]\nset_output_delay 400 -clock sram_clk [all_outputs]\n"
     )));
-    assert!(cv.contains("set_input_delay 400 -clock clk "));
+    assert!(
+        !cv.contains("-clock clk "),
+        "no I/O delay on the ideal clock"
+    );
     assert!(cv.contains("report_clock_latency -clocks clk"));
     // dotted instances renamed before extraction and the written outputs
     let rename = cv.find("$inst rename $new").expect("rename");
     assert!(rename < cv.find("extract_parasitics").unwrap());
     let pico = script(Core::PicoRV32);
-    assert!(pico.contains("set_output_delay 400 -clock clk [all_outputs]\n"));
+    assert!(pico.contains(
+        "set_input_delay 400 -clock clk [delete_from_list [all_inputs] [get_ports clk]]\nset_output_delay 400 -clock clk [all_outputs]\n"
+    ));
     assert!(!pico.contains("sram_clk") && !pico.contains("report_clock_latency"));
     assert!(!pico.contains("rename"));
     assert!(!pico.contains("set_placement_padding") && !pico.contains("repair_tie_fanout"));
@@ -316,7 +312,6 @@ fn energy_b_failures_flags_each_gate_level_defect() {
         let e = EnergyB {
             gating: Gating::Gated,
             runs: vec![r],
-            long: Vec::new(),
             interconnects: 100,
             sdf_edits: String::new(),
             rc: Parasitics::default(),

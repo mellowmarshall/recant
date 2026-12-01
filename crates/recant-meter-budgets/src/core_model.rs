@@ -47,6 +47,17 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_register_resident_chacha20_against_lifted_block_and_baseline_a",
+        &[
+            (Emu, 27_000),
+            (Parse, 18_000),
+            (Compile, 24_000),
+            (Lift, 5_900),
+            (Core, 66_000),
+            (LiftIr, 45_000_000),
+        ],
+    ),
+    (
         "tier2_dual_issue_energy_against_baseline_a",
         &[
             (Emu, 95_000),

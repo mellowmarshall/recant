@@ -46,6 +46,7 @@ mod beachhead_12;
 mod cache;
 mod cert_lock;
 mod chacha20_block_rv32;
+mod chacha20_reg;
 mod checker;
 mod clauses;
 mod constant;

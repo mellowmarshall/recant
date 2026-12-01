@@ -100,9 +100,11 @@ fn tier2_at_most_max_vars_compile() {
 }
 
 /// `(v1 + v2) * (v3 + v4)` holds two temporaries at once: with 26
-/// variables r28 and r29 hold them; with 27 only r29 is left, so the
-/// program spills, and runs as in R-MIR, as an update and as an `if`
-/// condition.
+/// variables r28 and r29 hold them; with 27 only r29 is left past the
+/// condition register r28, so as an `if` condition the program spills; as
+/// an update, which names no condition, r28 and r29 hold them again (the
+/// scratch layout, #1046), and with 28 variables (r29 alone) it spills.
+/// Each runs as in R-MIR.
 #[test]
 fn temporaries_past_r29_spill() {
     let body = "v0 += (v1 + v2) * (v3 + v4)";
@@ -113,13 +115,14 @@ fn temporaries_past_r29_spill() {
     let start: Vec<u32> = (0..26).map(|i| 3 * i + 1).collect();
     agrees_both_ways(&checked, &c, &start);
     let cond = "if (v1 + v2) * (v3 + v4) == 0 then v0 += 1 else skip fi v0 == 1";
-    for body in [body, cond] {
-        let m = module(&program(27, body));
+    for (n, body, spills) in [(27, body, false), (27, cond, true), (28, body, true)] {
+        let m = module(&program(n, body));
         let checked = wf::check(&m).expect("checked");
-        let c = compile(&checked).expect("spills");
-        assert!(c.layout.is_spilled(), "{body}");
+        let c = compile(&checked).expect("compiles");
+        assert_eq!(c.layout.is_spilled(), spills, "{n}: {body}");
+        assert_eq!(c.layout.is_scratch(), !spills, "{n}: {body}");
         for k in [0, 1, 0xffff_fffe] {
-            let mut start: Vec<u32> = (0..27u32).map(|i| (3 * i).wrapping_add(k)).collect();
+            let mut start: Vec<u32> = (0..n as u32).map(|i| (3 * i).wrapping_add(k)).collect();
             start[0] = 0;
             agrees_both_ways(&checked, &c, &start);
         }

@@ -10,6 +10,7 @@ pub mod op;
 pub mod ranges;
 pub mod regs;
 pub mod rules;
+pub mod scratch;
 pub mod select;
 pub mod size;
 pub mod spill;
@@ -436,6 +437,15 @@ pub(crate) fn compile_ranged(
             Err(Error::TooManyTemporaries { .. }) => {}
             Err(e) => return Err(e),
             Ok(e) => return finish(l, e),
+        }
+        // out of temporaries: with no branch, the condition register's
+        // too (#1046, [`scratch`]); any error there spills as before
+        if let Some(l) = scratch::layout(m, msize) {
+            let c = mem(l).and_then(|l| emit(m, l, ranged).and_then(|e| finish(l, e)));
+            match c {
+                Ok(c) if scratch::plain(&c.program) => return Ok(c),
+                _ => {}
+            }
         }
     }
     // the first emission only counts the slots, which the far forms do

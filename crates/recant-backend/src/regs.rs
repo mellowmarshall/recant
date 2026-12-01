@@ -15,6 +15,18 @@
 //! | r30 | the stack pointer (PISA-T calling convention) |
 //! | r31 | the link register (PISA-T calling convention) |
 //!
+//! **Registers only, no condition register** ([`Layout::scratch`], #1046),
+//! when the registers-only layout's temporaries do not fit and the module
+//! has nothing that names a condition register ([`crate::scratch`]): the
+//! same, but r(n + 1) is the first temporary, so the temporaries are
+//! r(n + 1) ..= r29. At 28 variables r29 is the one temporary (RFC 8439
+//! ChaCha20's 32-bit constant adds, #732), 0 between statements as every
+//! temporary is (so at entry and at exit, either way). [`Layout::cond`] is
+//! then r0, which no code may name as a condition: [`Layout::is_cond_reg`]
+//! holds for no register, selection gives the condition no register
+//! ([`crate::spill`]), and a compile takes the layout only when the code
+//! it emits has no branch ([`crate::scratch`]).
+//!
 //! **Spilled** ([`Layout::spilled_for`], or index-order [`Layout::spilled`]),
 //! when they do not: up to k ≤ min(n, [`MAX_RESIDENT`]) resident variables
 //! (chosen by loop-weighted activity in [`Layout::spilled_for`], which also
@@ -137,6 +149,9 @@ pub struct Layout {
     /// so [`crate::select::Sel::names`] emits `XORI v, 0` stop checks for
     /// resident operands (simulation certificates quantify over free park flags).
     stops: bool,
+    /// A registers-only layout with no condition register: r(n + 1) is the
+    /// first temporary ([`Layout::scratch`]).
+    scratch: bool,
 }
 
 impl Layout {
@@ -153,9 +168,24 @@ impl Layout {
                 msize: 0,
                 parks: false,
                 stops: false,
+                scratch: false,
             }),
             false => Err(Error::TooManyVariables { vars }),
         }
+    }
+
+    /// The registers-only layout for `vars` variables with no condition
+    /// register (module doc): r(`vars` + 1) ..= r29 are the temporaries.
+    /// Only for a module that [`crate::scratch::free`] passes, with no data
+    /// memory.
+    pub fn scratch(vars: usize) -> Result<Layout, Error> {
+        Layout::registers(vars).map(|l| Layout { scratch: true, ..l })
+    }
+
+    /// Is this a registers-only layout with no condition register
+    /// ([`Layout::scratch`])?
+    pub fn is_scratch(self) -> bool {
+        self.scratch
     }
 
     /// The identity spilled layout for `vars` variables with `slots` temporary
@@ -244,6 +274,7 @@ impl Layout {
             msize: 0,
             parks: false,
             stops: false,
+            scratch: false,
         };
         match l.frame() <= MAX_FRAME {
             true => Ok(l),
@@ -328,21 +359,28 @@ impl Layout {
         }
     }
 
-    /// The condition register.
+    /// The condition register; r0 in a [`Layout::scratch`] layout, which
+    /// has none (module doc).
     pub fn cond(self) -> Reg {
-        Reg::from_bits(self.resident as u32 + 1)
+        match self.scratch {
+            true => Reg::ZERO,
+            false => Reg::from_bits(self.resident as u32 + 1),
+        }
     }
 
     /// Whether `r` may hold a branch/come-from condition: the dedicated
     /// condition register [`Layout::cond`], or any resident variable
-    /// register `r1..=r{resident}` (#692; in memory modules too, #784).
+    /// register `r1..=r{resident}` (#692; in memory modules too, #784);
+    /// none in a [`Layout::scratch`] layout.
     pub fn is_cond_reg(self, r: Reg) -> bool {
         r.bits() >= 1 && r.bits() <= self.cond().bits()
     }
 
-    /// The first temporary register (the first of the pool).
+    /// The first temporary register (the first of the pool): the one after
+    /// the condition register, or after the variables in a
+    /// [`Layout::scratch`] layout.
     pub fn first_temp(self) -> u32 {
-        self.resident as u32 + 2
+        self.resident as u32 + 2 - u32::from(self.scratch)
     }
 
     /// The temporaries that fit without spilling: the registers from the
@@ -399,6 +437,13 @@ impl fmt::Display for Layout {
         let (k, c) = (self.resident, self.cond().bits());
         if self.msize > 0 {
             write!(f, "program memory in data words 0..{}, ", self.msize)?;
+        }
+        if self.scratch {
+            return write!(
+                f,
+                "variables in r1..r{k}, no condition register (no branch), temporaries r{}..r{LAST_FREE}, r30 stack pointer, r31 link",
+                self.first_temp()
+            );
         }
         if !self.spilled {
             return write!(

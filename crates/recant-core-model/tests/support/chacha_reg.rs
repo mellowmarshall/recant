@@ -18,7 +18,8 @@ use recant_mir::ir::Module;
 use super::{core, ir, timing};
 
 /// The register-resident block with `mutant`, lowered and compiled
-/// (registers-only when it fits, else the backend's spilled layout).
+/// (registers-only when it fits, with r29 a temporary when nothing
+/// branches, #1046; else the backend's spilled layout).
 pub fn compile(mutant: Mutant) -> (Module, Compiled) {
     let text = src::source(mutant);
     let p = recant_syntax::parse(&text).unwrap_or_else(|d| panic!("{d:?}"));

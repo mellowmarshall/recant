@@ -8,6 +8,7 @@ mod disjoint_or;
 mod emulator;
 mod far;
 mod limits;
+mod scratch;
 mod select_cswap;
 mod size;
 mod spill_cache;

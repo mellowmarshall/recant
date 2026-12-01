@@ -99,72 +99,91 @@ pub(crate) fn cases() -> Vec<([u8; 32], Vec<u8>)> {
     out
 }
 
-/// Lifted `l` on `(key, msg)`: the tag, from R-MIR forward (the backward
-/// run giving back the start) and, when `pisa`, the same run on PISA-T
-/// both ways.
-pub(crate) fn tag(l: &Lifted, (key, msg): (&[u8; 32], &[u8]), pisa: bool) -> [u8; 16] {
-    tag_at(l, mac_ir::CAP, (key, msg), pisa)
+/// Checked and optionally compiled lifted `poly1305::mac`, built once per
+/// lifted module instead of on every test vector.
+struct MacRunner<'a> {
+    l: &'a Lifted,
+    c: recant_mir::wf::Checked<'a>,
+    p: Option<recant_backend::Compiled>,
 }
 
-/// [`tag`] of `l` lifted at the message capacity `cap`.
-fn tag_at(l: &Lifted, cap: u32, (key, msg): (&[u8; 32], &[u8]), pisa: bool) -> [u8; 16] {
-    let w = l.memory.as_ref().expect("`mac` reads `%key` and `%msg.0`");
-    let arrays = &w.memory.arrays;
-    let named: Vec<(&str, u32, bool)> = arrays
-        .iter()
-        .map(|a| (a.param.as_str(), a.bytes, a.slice))
-        .collect();
-    assert_eq!(named, [("key", 32, false), ("msg.0", cap, true)]);
-    let mut mem = vec![0u32; w.msize() as usize];
-    for (k, word) in key.chunks(4).enumerate() {
-        mem[arrays[0].base as usize + k] = u32::from_le_bytes(word.try_into().expect("4"));
+impl<'a> MacRunner<'a> {
+    fn new(l: &'a Lifted, cap: u32, pisa: bool) -> Self {
+        let w = l.memory.as_ref().expect("`mac` reads `%key` and `%msg.0`");
+        let named: Vec<(&str, u32, bool)> = w
+            .memory
+            .arrays
+            .iter()
+            .map(|a| (a.param.as_str(), a.bytes, a.slice))
+            .collect();
+        assert_eq!(named, [("key", 32, false), ("msg.0", cap, true)]);
+        assert_eq!(l.outputs.len(), 4, "four result words");
+        let c = recant_mir::wf::check(&w.module).expect("checked");
+        let p = pisa.then(|| recant_backend::compile_mem(&c, w.msize()).expect("compiles"));
+        Self { l, c, p }
     }
-    for (k, b) in msg.iter().enumerate() {
-        mem[arrays[1].base as usize + k] = u32::from(*b);
-    }
-    let vars = w.module.vars.len();
-    let mut start = w.store(l, &[msg.len() as u32]);
-    start.extend_from_slice(&mem);
-    let c = recant_mir::wf::check(&w.module).expect("checked");
-    let end = run(&c, Dir::Forward, FUEL, 64, &start).expect("runs forward");
-    assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
-    assert_eq!(end[vars..], start[vars..], "the inputs stay");
-    if pisa {
-        let p = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
-        for (from, to, dir) in [
-            (&start[..], &end[..], EmuDir::Forward),
-            (&end[..], &start[..], EmuDir::Backward),
-        ] {
-            match p.run(p.load(from, dir), 20_000_000) {
-                Outcome::Done(m) => assert_eq!(m, to, "PISA-T {dir:?}"),
-                o => panic!("PISA-T {dir:?}: {o:?}"),
+
+    fn tag(&self, (key, msg): (&[u8; 32], &[u8])) -> [u8; 16] {
+        let w = self
+            .l
+            .memory
+            .as_ref()
+            .expect("`mac` reads `%key` and `%msg.0`");
+        let arrays = &w.memory.arrays;
+        let mut mem = vec![0u32; w.msize() as usize];
+        for (k, word) in key.chunks(4).enumerate() {
+            mem[arrays[0].base as usize + k] = u32::from_le_bytes(word.try_into().expect("4"));
+        }
+        for (k, b) in msg.iter().enumerate() {
+            mem[arrays[1].base as usize + k] = u32::from(*b);
+        }
+        let vars = w.module.vars.len();
+        let mut start = w.store(self.l, &[msg.len() as u32]);
+        start.extend_from_slice(&mem);
+        let end = run(&self.c, Dir::Forward, FUEL, 64, &start).expect("runs forward");
+        assert_eq!(
+            run(&self.c, Dir::Backward, FUEL, 64, &end),
+            Ok(start.clone())
+        );
+        assert_eq!(end[vars..], start[vars..], "the inputs stay");
+        if let Some(p) = &self.p {
+            for (from, to, dir) in [
+                (&start[..], &end[..], EmuDir::Forward),
+                (&end[..], &start[..], EmuDir::Backward),
+            ] {
+                match p.run(p.load(from, dir), 20_000_000) {
+                    Outcome::Done(m) => assert_eq!(m, to, "PISA-T {dir:?}"),
+                    o => panic!("PISA-T {dir:?}: {o:?}"),
+                }
             }
         }
+        let mut out = [0u8; 16];
+        for (k, &o) in self.l.outputs.iter().enumerate() {
+            let v = w.var(self.l, o).expect("a result word");
+            out[4 * k..4 * k + 4].copy_from_slice(&end[v].to_le_bytes());
+        }
+        out
     }
-    assert_eq!(l.outputs.len(), 4, "four result words");
-    let mut out = [0u8; 16];
-    for (k, &o) in l.outputs.iter().enumerate() {
-        let v = w.var(l, o).expect("a result word");
-        out[4 * k..4 * k + 4].copy_from_slice(&end[v].to_le_bytes());
-    }
-    out
 }
 
 #[test]
 fn mac_lifts_and_matches_native_forward_and_backward() {
     let l = lifted(ir());
     assert_eq!(l.inputs, [32; 9], "the length, then the key's eight words");
-    for (k, m, t) in A3 {
+    let r = MacRunner::new(&l, mac_ir::CAP, true);
+    recant_meter::par::each(&A3, |&(k, m, t)| {
         let (k, m) = (key(k), bytes(m));
         assert_eq!(poly1305::mac(&k, &m).to_vec(), bytes(t), "RFC 8439 A.3");
-        assert_eq!(tag(&l, (&k, &m), true).to_vec(), bytes(t), "A.3 lifted");
-    }
+        assert_eq!(r.tag((&k, &m)).to_vec(), bytes(t), "A.3 lifted");
+    });
     let cases = cases();
     assert_eq!(cases.len(), 3 + 5 + 22);
-    for (n, (k, m)) in cases.iter().enumerate() {
+    let idx: Vec<usize> = (0..cases.len()).collect();
+    recant_meter::par::each(&idx, |&n| {
+        let (k, m) = &cases[n];
         let want = poly1305::mac(k, m);
-        assert_eq!(tag(&l, (k, m), true), want, "case {n}: {} bytes", m.len());
-    }
+        assert_eq!(r.tag((k, m)), want, "case {n}: {} bytes", m.len());
+    });
 }
 
 /// The inputs at capacity 34: RFC 8439 §2.5.2's key on its message cut
@@ -192,18 +211,21 @@ fn rfc_cases() -> Vec<([u8; 32], Vec<u8>)> {
 fn mac_at_capacity_34_gives_rfc_8439_tag_forward_and_backward() {
     let l = lifted_rfc(ir());
     assert_eq!(l.inputs, [32; 9], "the length, then the key's eight words");
+    let r = MacRunner::new(&l, mac_ir::RFC_CAP, true);
     let tag34 = bytes("a8061dc1305136c6c22b8baf0c0127a9");
     assert_eq!(MSG.len(), mac_ir::RFC_CAP as usize);
     assert_eq!(poly1305::mac(&key(KEY), MSG).to_vec(), tag34, "RFC 8439");
-    let rfc = tag_at(&l, mac_ir::RFC_CAP, (&key(KEY), MSG), true);
+    let rfc = r.tag((&key(KEY), MSG));
     assert_eq!(rfc.to_vec(), tag34, "RFC 8439 §2.5.2 lifted");
     let cases = rfc_cases();
     assert_eq!(cases.len(), 3 + 7 + 12);
-    for (n, (k, m)) in cases.iter().enumerate() {
+    let idx: Vec<usize> = (0..cases.len()).collect();
+    recant_meter::par::each(&idx, |&n| {
+        let (k, m) = &cases[n];
         let want = poly1305::mac(k, m);
-        let got = tag_at(&l, mac_ir::RFC_CAP, (k, m), true);
+        let got = r.tag((k, m));
         assert_eq!(got, want, "case {n}: {} bytes", m.len());
-    }
+    });
 }
 
 #[test]
@@ -220,13 +242,16 @@ fn mac_near_misses_are_refused_by_name_by_the_lifter() {
 
 #[test]
 fn mac_mutants_lift_to_programs_the_inputs_catch() {
-    for (what, m) in mac_ir::mutants(ir()) {
-        let l = lifted(&m);
-        let caught = cases()
+    let mutants = mac_ir::mutants(ir());
+    let cases = cases();
+    recant_meter::par::each(&mutants, |(what, m)| {
+        let l = lifted(m);
+        let r = MacRunner::new(&l, mac_ir::CAP, false);
+        let caught = cases
             .iter()
-            .any(|(k, msg)| tag(&l, (k, msg), false) != poly1305::mac(k, msg));
+            .any(|(k, msg)| r.tag((k, msg)) != poly1305::mac(k, msg));
         assert!(caught, "{what}: no input tells it apart");
-    }
+    });
 }
 
 #[test]

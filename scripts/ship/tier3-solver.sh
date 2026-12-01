@@ -126,6 +126,7 @@ run_tier3 -p recant-cli --test cli -- --ignored --exact \
   lifted_opt::lifted_tier_runs_under_the_contract \
   lifted_opt::with_the_solver_a_wrong_candidate_is_refused \
   lifted_opt_mem::with_the_solver_memory_wrappers_are_proved_and_near_misses_refused \
+  opt_certs_z3::every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted \
   scorecard::with_the_solver_scorecard_opt_shows_only_proved_figures >"$out/02-cli.log" 2>&1 &
 pids+=("$!")
 

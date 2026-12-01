@@ -140,4 +140,19 @@ pub(super) const ENTRIES: &[Entry] = &[
             (LiftIr, 1_100_000),
         ],
     ),
+    (
+        "tier2_opt_lowers_calibrated_energy_on_every_lifted_kernel_it_rewrites",
+        &[
+            // #25: `--opt` on the 21 lifted kernels of opt_corpus.rs, both
+            // modules on every run (spent × 1.25, two significant digits up)
+            (Emu, 610_000),
+            (Interp, 6_200_000),
+            (Query, 17_000_000),
+            (Egraph, 500_000),
+            (Compile, 1_500_000),
+            (Lift, 2_500),
+            (Core, 760_000),
+            (LiftIr, 5_500_000),
+        ],
+    ),
 ];

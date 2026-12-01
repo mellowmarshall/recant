@@ -16,7 +16,7 @@ impl Code {
                 "write the number below 2^32 (decimal or 0x hex), and put a space or an operator after it"
             }
             Code::Syntax => {
-                "write one of the expected tokens here; an `if` ends with `fi COND`, a `from` loop with `until COND`"
+                "write one of the expected tokens here; an `if` ends with `fi` (or `fi COND`), a `from` loop with `until COND`"
             }
             Code::TooDeep => {
                 "split the expression or the nesting into a `local` word or a helper procedure"
@@ -79,6 +79,9 @@ impl Code {
             }
             Code::Import => {
                 "use a relative path to a readable `.rc` file with no import cycle (at most 256 modules), and parse via a file path"
+            }
+            Code::IfConditionWrite => {
+                "write an explicit `fi COND` exit assertion, or leave the variables read by the `if` condition unchanged in both branches"
             }
             Code::ParkedAccess => "`wake` (or `wakez`) the variable before the statement uses it",
             Code::WakeLive => "remove the `wake`, or `park` the variable before it",

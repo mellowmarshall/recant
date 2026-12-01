@@ -198,13 +198,37 @@ impl Reader<'_> {
                 kind: StmtKind::Burn(self.write_place(x)?),
                 span,
             }),
-            (Rule::IfStatement, [c, d], [t, f], [], []) => RawStmt::If {
-                c: self.expr(c)?,
-                t: self.stmts(t)?,
-                f: self.stmts(f)?,
-                d: self.expr(d)?,
-                span,
-            },
+            (Rule::IfStatement, [c, rest @ ..], [t, else_rest @ ..], [], [])
+                if rest.len() <= 1 && else_rest.len() <= 1 =>
+            {
+                let c = self.expr(c)?;
+                let t = self.stmts(t)?;
+                let f = match else_rest {
+                    [f] => self.stmts(f)?,
+                    _ => vec![RawStmt::Core(Stmt {
+                        kind: StmtKind::Skip,
+                        span,
+                    })],
+                };
+                let (d, fi_span) = match rest {
+                    [d] => (Some(self.expr(d)?), span),
+                    _ => {
+                        let fi_span = self
+                            .toks
+                            .get(s.end.wrapping_sub(1))
+                            .map_or(span, |tok| tok.span);
+                        (None, fi_span)
+                    }
+                };
+                RawStmt::If {
+                    c,
+                    t,
+                    f,
+                    d,
+                    fi_span,
+                    span,
+                }
+            }
             (Rule::CallStatement | Rule::UncallStatement, [], [], [p], []) => {
                 let arg_lists = kids(s, Rule::ArgumentList);
                 let args = match &arg_lists[..] {

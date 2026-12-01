@@ -162,7 +162,9 @@ impl Scope<'_> {
                 self.expr(c, out);
                 self.stmts(t, out);
                 self.stmts(f, out);
-                self.expr(d, out);
+                if d != c {
+                    self.expr(d, out);
+                }
             }
             StmtKind::Call(p) | StmtKind::Uncall(p) => self.proc(p, out),
             StmtKind::Loop { a, b, r, c } => {

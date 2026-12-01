@@ -184,6 +184,7 @@ impl<'a> Reader<'a> {
             struct_layout,
             suppressed,
             raw_procs,
+            0,
             span,
             errors,
         )
@@ -198,9 +199,11 @@ impl<'a> Reader<'a> {
         struct_layout: StructLayout,
         suppressed: HashSet<String>,
         raw_procs: Vec<RawProc>,
+        imported_count: usize,
         span: Span,
         mut errors: Vec<Diagnostic>,
     ) -> Result<Program, Vec<Diagnostic>> {
+        crate::if_exit::check_from(&raw_procs, imported_count, &struct_layout, &mut errors);
         // a contract's template is built from the procedures as read
         let raw = (!self.contracts.borrow().list.is_empty()).then(|| raw_procs.clone());
         let expanded = params::expand(

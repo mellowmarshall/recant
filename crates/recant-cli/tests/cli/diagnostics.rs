@@ -46,7 +46,7 @@ fn malformed() -> Vec<(String, String)> {
     let deep = format!("x1 += {}1{}", "(".repeat(1200), ")".repeat(1200));
     let many: String = (0..120).map(|_| "x9 += 1; ").collect();
     let wake = "memory/park_wake.rc";
-    let cases: [Case; 51] = [
+    let cases: [Case; 52] = [
         ("character", "sum_loop.rc", &[("x1 += x0", "x1 += x0 @")]),
         (
             "literal",
@@ -246,6 +246,11 @@ fn malformed() -> Vec<(String, String)> {
             "import-missing",
             "call_swap.rc",
             &[("x0 x1", "import \"no_such_module.rc\"\nx0 x1")],
+        ),
+        (
+            "if-condition-write",
+            "fibonacci.rc",
+            &[("  fi x1 == x2", "  fi")],
         ),
     ];
     cases

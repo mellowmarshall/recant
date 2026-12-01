@@ -441,3 +441,29 @@ procedure main
     let bc = wf::check(&bm).expect("checked");
     assert_eq!(park::trace_main(&bc), Err(park::check(&bc).unwrap_err()));
 }
+
+#[test]
+fn omitted_fi_park_wake_is_checked_by_park_pass() {
+    let ok = "x y\nprocedure main\n  if x == 1 then\n    park x;\n    y += 1;\n    wake x\n  fi\n";
+    let p = recant_syntax::parse_checked(ok).expect("parses");
+    let (m, _) = lower_mapped(&p).expect("lowers");
+    let c = wf::check(&m).expect("wf");
+    park::check(&c).expect("balanced park/wake passes");
+    let fwd = run(&c, Dir::Forward, 8, 8, &[1, 0]).expect("forward");
+    assert_eq!(fwd, vec![1, 1]);
+    assert_eq!(
+        run(&c, Dir::Backward, 8, 8, &fwd).expect("backward"),
+        vec![1, 0]
+    );
+
+    let bad = "x\nprocedure main\n  if x == 1 then\n    park x\n  fi\n";
+    let bp = recant_syntax::parse_checked(bad).expect("syntax accepts");
+    let (bm, map) = lower_mapped(&bp).expect("lowers");
+    let bc = wf::check(&bm).expect("wf");
+    let ds = park::diagnostics(&bc, &map);
+    assert!(
+        ds.iter()
+            .any(|d| matches!(d.code, Code::JoinFlags | Code::ParkedAccess)),
+        "expected JoinFlags or ParkedAccess, got {ds:?}"
+    );
+}

@@ -210,9 +210,11 @@ wake zero = "wakez" ;
    BURN). Its inverse stops with SHorizon and has no surface form. *)
 burn statement = "burn", place ;
 
-(* if c then t else f fi d: core SIf{c, t, f, d} *)
+(* if c then t [else f] fi [d]: core SIf{c, t, f, d}; omitted else defaults
+   to skip; omitted fi assertion reuses c when neither branch modifies any
+   variable read by c (R-WF-026 if-condition-write otherwise). *)
 if statement = "if", expression, "then", statements,
-               "else", statements, "fi", expression ;
+               [ "else", statements ], "fi", [ expression ] ;
 
 (* call p, uncall p: core SCall{p}, SUncall{p}; with arguments, a derived
    form specialized per call site under L2 disjoint aliasing *)

@@ -706,12 +706,12 @@ fn onnx_inference_energies_and_tank_are_pinned() {
     // (model, ratios, 10 MHz Clocked continuous, 1 MHz Gated burst, its
     // ballast bits: the residual Add's multipliers need one more)
     let tank_pins = [
-        (CNN1D, CNN1D_ORT, (0.018381, 0.025555), 14228.666, 3.127, 14),
-        (CNN2D, CNN2D_ORT, (0.024680, 0.034313), 14226.172, 3.199, 14),
+        (CNN1D, CNN1D_ORT, (0.018569, 0.025555), 14228.666, 3.127, 14),
+        (CNN2D, CNN2D_ORT, (0.024933, 0.034313), 14226.172, 3.199, 14),
         (
             RESNET,
             RESNET_ORT,
-            (0.033108, 0.046031),
+            (0.033447, 0.046031),
             14222.835,
             4.023,
             15,

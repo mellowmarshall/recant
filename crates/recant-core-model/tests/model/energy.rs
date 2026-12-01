@@ -47,7 +47,7 @@ fn the_ledger_parts_add_up_from_events_prices_and_bits() {
     let p1 = Prices::at(&t, 1e6, "stage2-1MHz").expect("the 1 MHz prices");
     assert_eq!(p1.memory_tag, recant_energy::Tag::I);
     assert!(eq2(p1.memory, (1.14 * p1.cmos.0, 1.29 * p1.cmos.1)));
-    assert!(eq2(p.cmos, (15.14e-12, 39.20e-12)), "{:?}", p.cmos);
+    assert!(eq2(p.cmos, (15.15e-12, 39.19e-12)), "{:?}", p.cmos);
     // a held bit per cycle at η 0.985: the RF row's hold 77.336 aJ plus
     // (1 − η)·r·delivered, r 3.4546..3.6667 (the #18 bank), as numbers
     let h = p.hold_at(0.985);

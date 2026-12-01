@@ -4,9 +4,9 @@
 
 calibration  UNCALIBRATED  stage2-1MHz  gate-open  stage 2 of the simulation gate (#23) at the 1 MHz pick: E_cell, D and eta from our simulations; UNCALIBRATED as criterion 3 is open at this pick: the c1536 power-clock lock (#774, PR #952) ran at 10 MHz only; criterion 4 passes at 1 MHz too (#301, PR #303)
 
-E_cell/E_CMOS  4.2613e-3..2.0003e-2  [SIM on I]  one PISA-T step at 1 MHz, TT 25 °C: E_cell 167.0..302.8 fJ = slice 540.0 aJ (median wire) .. 598.6 aJ (p90 wire; = median where the pick has none) per bit with copies x W 32 x L 7/4 = 30.2..33.5 fJ; held bits 992..1953 x hold 137.9 aJ per bit per cycle = 136.8..269.3 fJ (#20 PR #294); over E_CMOS 15.14..39.20 pJ per RV32 instruction, the lowest and highest of Baseline A's 25 workloads (gated PicoRV32 at 500 MHz, #22 PRs #277/#279); the low end divides the low E_cell by the high E_CMOS
+E_cell/E_CMOS  4.2624e-3..1.9990e-2  [SIM on I]  one PISA-T step at 1 MHz, TT 25 °C: E_cell 167.0..302.8 fJ = slice 540.0 aJ (median wire) .. 598.6 aJ (p90 wire; = median where the pick has none) per bit with copies x W 32 x L 7/4 = 30.2..33.5 fJ; held bits 992..1953 x hold 137.9 aJ per bit per cycle = 136.8..269.3 fJ (#20 PR #294); over E_CMOS 15.15..39.19 pJ per RV32 instruction, the lowest and highest of Baseline A's 27 workloads (gated PicoRV32 at 500 MHz, #22, the #960 run); the low end divides the low E_cell by the high E_CMOS
 
-D/E_CMOS  4.1511e-1..2.1004e0  [SIM on I]  the C_T·V² per step: clocks' delivered energy 4709.0..8510.6 fJ (#20 decks) x C_T·V² per delivered 3.456..3.737 (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF) = 16.27..31.80 pJ; over the same E_CMOS
+D/E_CMOS  4.1521e-1..2.0991e0  [SIM on I]  the C_T·V² per step: clocks' delivered energy 4709.0..8510.6 fJ (#20 decks) x C_T·V² per delivered 3.456..3.737 (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF) = 16.27..31.80 pJ; over the same E_CMOS
 
 eta  0.9624,0.9768,0.9826  [SIM on I]  the #18 bank at 1 MHz (PR #296, #142's basis): lowest locked run 0.9624 (Q models, alternating trace), main gcd runs 0.9768..0.9826 (class-cost ends, driver efficiency 0.5..0.8 [I])
 

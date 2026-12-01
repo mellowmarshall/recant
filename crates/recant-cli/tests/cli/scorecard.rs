@@ -197,10 +197,10 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     // encrypt_block's PISA-T against the same-algorithm `aes128` row: Tier
-    // B (11,915,548 PISA-T steps against 282,201 retired; the S-box is
+    // B (11,915,548 PISA-T steps against 282,683 retired; the S-box is
     // computed, not looked up, on both), never profitable on all classes
     assert!(
-        md.contains("| `aes128::encrypt_block` (1 calls) | `aes128` | same algorithm: upper bound on own `N_CMOS` | 282201 | Tier B | 0.10-0.12x | never / 0.9161..0.9867 |"),
+        md.contains("| `aes128::encrypt_block` (1 calls) | `aes128` | same algorithm: upper bound on own `N_CMOS` | 282683 | Tier B | 0.10-0.12x | never / 0.9159..0.9866 |"),
         "{md}"
     );
     assert!(
@@ -228,7 +228,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // block's PISA-T against the whole `chacha20` row reads as an upper
     // bound only: the row also runs `encrypt`'s `Vec` and XOR
     assert!(
-        md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A | 11.53-19.98x |"),
+        md.contains("| `chacha20::block` (2 calls) | `chacha20` | upper bound on own `N_CMOS`: the row runs `encrypt` (`Vec`, the XOR, output) and harness work around `block` | 6688 | Tier A | 11.54-19.98x |"),
         "{md}"
     );
     assert!(md.contains("lifted at cap 34 (`poly1305::mac`)"), "{md}");
@@ -236,11 +236,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         md.contains("| poly1305 | `poly1305::mac` | lifted at cap 34 | 34 | 1 | 6173 (2900/2896/76/301/0) | 61331 (20597/23578/15277/1879/0) | 0 |"),
         "{md}"
     );
-    // mac's PISA-T against the same-algorithm `poly1305` row: Tier B
-    // (61,331 PISA-T steps against 1,759 retired), never profitable on all
-    // classes at the three etas
+    // mac's PISA-T against the same-algorithm `poly1305` row: depends
+    // (61,331 PISA-T steps against 3,602 retired), profitable on all classes
+    // only above eta 0.9336..0.9969
     assert!(
-        md.contains("| `poly1305::mac` (cap 34) | `poly1305` | same algorithm: upper bound on own `N_CMOS` | 1759 | Tier B | 0.33-0.75x |"),
+        md.contains("| `poly1305::mac` (cap 34) | `poly1305` | same algorithm: upper bound on own `N_CMOS` | 3602 | depends | 0.68-1.54x | 0.9336..0.9969 / 0.8619..0.9760 |"),
         "{md}"
     );
     assert!(
@@ -254,11 +254,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // compress's PISA-T against the whole `sha256` row reads as an upper
     // bound only: the row also runs `digest`'s padding, `Vec` and output
     assert!(
-        md.contains("| `sha256::compress` (3 calls) | `sha256` | upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress` | 17446 | Tier A | 11.59-60.02x |"),
+        md.contains("| `sha256::compress` (3 calls) | `sha256` | upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress` | 17446 | Tier A | 11.60-60.00x |"),
         "{md}"
     );
     assert!(
-        md.contains("| `crc32::checksum` (cap 43) | `crc32` | same algorithm: upper bound on own `N_CMOS` | 3201 | Tier A | 11.62-23.83x |"),
+        md.contains("| `crc32::checksum` (cap 43) | `crc32` | same algorithm: upper bound on own `N_CMOS` | 3201 | Tier A | 11.62-23.82x |"),
         "{md}"
     );
     assert!(
@@ -313,11 +313,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{json}"
     );
     assert!(
-        json.contains("\"baseline_label\":\"aes128\",\"reads_as\":\"same algorithm: upper bound on own `N_CMOS`\",\"n_cmos_whole\":282201,\"pisa\":{\"n_cmos\":282201,\"tier\":\"B\","),
+        json.contains("\"baseline_label\":\"aes128\",\"reads_as\":\"same algorithm: upper bound on own `N_CMOS`\",\"n_cmos_whole\":282683,\"pisa\":{\"n_cmos\":282683,\"tier\":\"B\","),
         "{json}"
     );
     assert!(
-        json.contains("\"baseline_label\":\"poly1305\",\"reads_as\":\"same algorithm: upper bound on own `N_CMOS`\",\"n_cmos_whole\":1759,\"pisa\":{\"n_cmos\":1759,\"tier\":\"B\","),
+        json.contains("\"baseline_label\":\"poly1305\",\"reads_as\":\"same algorithm: upper bound on own `N_CMOS`\",\"n_cmos_whole\":3602,\"pisa\":{\"n_cmos\":3602,\"tier\":\"depends\","),
         "{json}"
     );
     assert!(

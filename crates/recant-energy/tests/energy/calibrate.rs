@@ -176,7 +176,7 @@ fn the_tags_say_what_is_measured() {
 /// One 10 MHz row against literal values, worked by hand from the tables:
 /// E_cell = 32 x 7/4 x (154.86 + 94.88) aJ + 992 x 77.34 aJ = 90.7 fJ (median)
 /// and 32 x 7/4 x (269.97 + 210.57) aJ + 1953 x 77.34 aJ = 177.9 fJ (p90);
-/// D = r x E_dlv = 22.49 / 43.94 pJ; over E_CMOS 39.20 / 15.14 pJ.
+/// D = r x E_dlv = 22.49 / 43.94 pJ; over E_CMOS 39.19 / 15.15 pJ.
 #[test]
 fn the_10mhz_row_by_literal_values() {
     let d = data();
@@ -201,12 +201,12 @@ fn the_10mhz_row_by_literal_values() {
     );
     let set = parse(&text("params/stage2_10mhz.params")).expect("set");
     assert!(
-        close(set.d.lo, 0.57364) && close(set.d.hi, 2.9057),
+        close(set.d.lo, 0.57379) && close(set.d.hi, 2.9037),
         "D/E_CMOS {:?}",
         set.d
     );
     assert!(
-        close(set.e_cell.lo, 2.314e-3) && close(set.e_cell.hi, 1.1753e-2),
+        close(set.e_cell.lo, 2.3144e-3) && close(set.e_cell.hi, 1.1746e-2),
         "{:?}",
         set.e_cell
     );
@@ -215,7 +215,7 @@ fn the_10mhz_row_by_literal_values() {
     // at η 0.9836 and r 3.4504 .. p90 at η 0.9455 and r 3.7311:
     // 32 x 5552.6 aJ + 1.662 fJ + 0.0164 x 3.4504 x (32 x 75151.6 aJ +
     // 131.44 fJ) = 0.3229 pJ; 32 x 6748.8 aJ + 3.315 fJ + 0.0545 x 3.7311 x
-    // (32 x 83964.4 aJ + 172.92 fJ) = 0.8008 pJ; over 39.20 / 15.14 pJ
+    // (32 x 83964.4 aJ + 172.92 fJ) = 0.8008 pJ; over 39.19 / 15.15 pJ
     let w = p.memory.as_ref().expect("a bank slice at 10 MHz");
     assert!(
         close(w.price.0, 0.3229e-12) && close(w.price.1, 0.8008e-12),
@@ -228,7 +228,7 @@ fn the_10mhz_row_by_literal_values() {
         .find(|c| c.class == "memory")
         .expect("memory");
     assert!(
-        close(m.k.lo, 8.2364e-3) && close(m.k.hi, 5.2893e-2),
+        close(m.k.lo, 8.2385e-3) && close(m.k.hi, 5.2858e-2),
         "{:?}",
         m.k
     );

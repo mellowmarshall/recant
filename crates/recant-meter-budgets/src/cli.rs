@@ -128,4 +128,16 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 15),
         ],
     ),
+    (
+        "tier2_diff_eta_report_covers_every_algorithm_of_both_suites",
+        &[
+            // #53: 101 algorithms of the differential suites, 4,748 golden
+            // calls (spent × 1.25, two significant digits up)
+            (Emu, 27_000_000),
+            (Interp, 2_800_000),
+            (Compile, 510_000),
+            (Lift, 6_600),
+            (LiftIr, 1_100_000),
+        ],
+    ),
 ];

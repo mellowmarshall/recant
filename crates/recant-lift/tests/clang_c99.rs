@@ -112,15 +112,11 @@ fn words(n: usize, seed: u64) -> Vec<u32> {
 fn check(l: &Lifted, name: &str, args: &[u32], want: u32) {
     let c = l.checked().expect("a checked module");
     assert_eq!(recant_mir::park::check(&c), Ok(()), "{name}: park flags");
-    let start = l.store(args);
+    let (start, expect) =
+        recant_lift::clang_golden_rows::scalar_start_and_expect(l, name, args, want)
+            .unwrap_or_else(|e| panic!("{e}"));
     let end = run(&c, Dir::Forward, FUEL, 1 << 20, &start)
         .unwrap_or_else(|s| panic!("{name}{args:x?}: forward stopped: {s}"));
-    let mut expect = match l.contract {
-        Contract::Copy => start.clone(),
-        Contract::Consume => vec![0; start.len()],
-    };
-    assert_eq!(l.outputs.len(), 1, "{name}: one result word");
-    expect[l.outputs[0]] = mask(want, l.out_widths[0]);
     assert_eq!(end, expect, "{name}{args:x?}: forward end");
     let back = run(&c, Dir::Backward, FUEL, 1 << 20, &end)
         .unwrap_or_else(|s| panic!("{name}{args:x?}: backward stopped: {s}"));

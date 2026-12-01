@@ -13,6 +13,7 @@ mod clang_fold_emit;
 mod clang_fold_loop;
 mod clang_gep;
 pub mod clang_golden;
+pub mod clang_golden_rows;
 pub mod clang_golden_suites;
 pub mod clang_ir;
 mod clang_local;

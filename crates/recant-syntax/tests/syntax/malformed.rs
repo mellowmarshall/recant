@@ -35,15 +35,28 @@ fn missing_fi() {
 }
 
 #[test]
-fn missing_exit_assertion() {
+fn omitted_fi_modifies_condition() {
     rejects(
-        "call_swap.rc",
-        "  fi x0 == 12",
+        "fibonacci.rc",
+        "  fi x1 == x2",
         "  fi",
+        Code::IfConditionWrite,
+        At::Edit(0, 0, 3),
+        "fi",
+        "omitted `fi` exit assertion cannot reuse condition: `n` is modified in the `else` branch",
+    );
+}
+
+#[test]
+fn missing_until_condition() {
+    rejects(
+        "sum_loop.rc",
+        "  until x0 == x2",
+        "  until",
         Code::Syntax,
-        At::Edit(0, 2, 1),
-        "procedure",
-        "expected \"!\", \"(\", \"m\", \"old\", \"~\", identifier or number, found `procedure`",
+        At::Edit(0, 0, 8),
+        "",
+        "expected \"!\", \"(\", \"m\", \"old\", \"~\", identifier or number, found the end of input",
     );
 }
 

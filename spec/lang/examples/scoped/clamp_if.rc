@@ -1,0 +1,59 @@
+// Reversible signed upper-clamp and conditional shift using ergonomic `if`
+// forms (#1053): optional `else` (desugars to `skip`) and optional `fi`
+// exit assertion (reuses entry condition when unmodified by both branches).
+//
+// `clamp_step` clamps signed `s.val` to at most `HI` (= 100), recording any
+// positive excess in `s.excess`, sets `s.clipped` via a helper call on `s`
+// (verifying field-level condition invariance), and accumulates `s.val` when
+// clipped or `(s.val + 1) >>$ 1` when unclamped.
+//
+// Store order (struct fields + scalar): s__val, s__excess, s__clipped, out.
+// No extra ancilla slots are allocated for omitted `else` or omitted `fi`.
+//
+// run: [120, 0, 0, 0] -> [100, 20, 1, 100]
+// run: [100, 0, 0, 0] -> [100, 0, 0, 50]
+// run: [41, 0, 0, 0] -> [41, 0, 0, 21]
+// run: [0xFFFFFFF6, 0, 0, 0] -> [0xFFFFFFF6, 0, 0, 0xFFFFFFFB]
+
+const HI = 100
+const ROUND = 1
+const SHIFT = 1
+
+struct Sample { val, excess, clipped }
+
+struct Sample s
+out
+
+procedure mark_clipped(struct Sample r)
+  r.clipped ^= 1
+
+procedure clamp_step(struct Sample r, y)
+  requires r.excess == 0
+  requires r.clipped == 0
+  requires y == 0
+  ensures !(r.val >$ HI)
+  ensures r.val + r.excess == old(r.val)
+  ensures r.clipped == (old(r.val) >$ HI)
+  ensures !r.clipped | ((r.val == HI) & (y == HI))
+  ensures r.clipped | ((r.excess == 0) & (y == ((r.val + ROUND) >>$ SHIFT)))
+  if r.val >$ HI then
+    r.excess += r.val - HI;
+    r.val -= r.excess
+  fi r.excess;
+  if r.excess then
+    call mark_clipped(r)
+  fi;
+  if r.clipped then
+    y += r.val
+  else
+    y += (r.val + ROUND) >>$ SHIFT
+  fi
+
+procedure main
+  requires s.excess == 0
+  requires s.clipped == 0
+  requires out == 0
+  ensures !(s.val >$ HI)
+  ensures s.val + s.excess == old(s.val)
+  ensures s.clipped == (old(s.val) >$ HI)
+  call clamp_step(s, out)

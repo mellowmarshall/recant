@@ -38,12 +38,14 @@ mod contracts_read;
 mod contracts_template;
 pub mod corebend;
 pub mod diag;
+mod diag_codes;
 mod diag_hints;
 pub mod ebnf;
 pub mod engine;
 pub mod tablegen;
 #[rustfmt::skip]
 pub mod grammar;
+mod if_exit;
 mod imports;
 mod imports_load;
 mod imports_span;

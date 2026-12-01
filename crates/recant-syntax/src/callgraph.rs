@@ -147,7 +147,9 @@ impl<'a> Direct<'a, '_> {
                 },
                 RawStmt::If { c, t, f, d, .. } => {
                     self.expr(c);
-                    self.expr(d);
+                    if let Some(d) = d {
+                        self.expr(d);
+                    }
                     self.body(t);
                     self.body(f);
                 }

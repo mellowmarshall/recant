@@ -346,7 +346,8 @@ fn zero(x: &Name, span: Span) -> RawStmt {
         c: expr(ExprKind::Lit(1), span),
         t: skip(),
         f: skip(),
-        d: equals(x, 0, span),
+        d: Some(equals(x, 0, span)),
+        fi_span: span,
         span,
     }
 }

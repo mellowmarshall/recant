@@ -74,6 +74,7 @@ pub const LAWS: &[Law] = &[
             Code::SelfSwap,
             Code::UnmatchedDelocal,
             Code::IndexWrite,
+            Code::IfConditionWrite,
         ],
     },
     Law {

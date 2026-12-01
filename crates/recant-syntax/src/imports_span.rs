@@ -47,13 +47,17 @@ fn reanchor_stmts(body: &mut [RawStmt], span: Span) {
                 t,
                 f,
                 d,
+                fi_span,
                 span: sp,
             } => {
                 *sp = span;
+                *fi_span = span;
                 reanchor_expr(c, span);
                 reanchor_stmts(t, span);
                 reanchor_stmts(f, span);
-                reanchor_expr(d, span);
+                if let Some(d) = d {
+                    reanchor_expr(d, span);
+                }
             }
             RawStmt::Loop {
                 a,

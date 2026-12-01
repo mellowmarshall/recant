@@ -16,6 +16,7 @@ mod examples;
 mod expressions;
 mod fuzz;
 mod grammar;
+mod if_exit;
 mod imports;
 mod laws;
 mod lexical;

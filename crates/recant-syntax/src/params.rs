@@ -70,12 +70,13 @@ pub(crate) struct Arg {
 pub(crate) enum RawStmt {
     /// A core statement with no nested bodies or call arguments.
     Core(Stmt),
-    /// `if c then t else f fi d`
+    /// `if c then t [else f] fi [d]` (`d == None` reuses `c` when unmodified)
     If {
         c: Expr,
         t: Vec<RawStmt>,
         f: Vec<RawStmt>,
-        d: Expr,
+        d: Option<Expr>,
+        fi_span: Span,
         span: Span,
     },
     /// `from a do b loop r until c`

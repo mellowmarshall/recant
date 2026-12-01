@@ -300,7 +300,7 @@ fn a_lexical_error_then_a_syntax_error_in_the_same_block() {
         "call_swap.rc",
         &[
             ("    x1 += 1", "    x1 += 99999999999"),
-            ("  fi x0 == 12", "  fi"),
+            ("  fi x0 == 12", "  x0 == 12"),
         ],
         &[
             want(
@@ -309,12 +309,7 @@ fn a_lexical_error_then_a_syntax_error_in_the_same_block() {
                 "99999999999",
                 "below 2^32",
             ),
-            want(
-                Code::Syntax,
-                At::Edit(1, 2, 1),
-                "procedure",
-                "found `procedure`",
-            ),
+            want(Code::Syntax, At::Edit(1, 0, 3), "x0", "found `x0`"),
         ],
     );
 }

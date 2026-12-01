@@ -162,6 +162,9 @@ spec/lang/examples/scoped/chacha20_block.rc qr__x__w3_x__w7_x__w11_x__w15 12 0 8
 spec/lang/examples/scoped/chacha_qr_proc.rc main 37 0 25 0 0 7
 spec/lang/examples/scoped/chacha_qr_proc.rc qr__a0_b0_c0_d0 12 0 8 0 0 1
 spec/lang/examples/scoped/chacha_qr_proc.rc qr__a1_b1_c1_d1 12 0 8 0 0 1
+spec/lang/examples/scoped/clamp_if.rc clamp_step__s_out 4 0 3 0 0 9
+spec/lang/examples/scoped/clamp_if.rc main 4 0 3 0 0 11
+spec/lang/examples/scoped/clamp_if.rc mark_clipped__s 1 0 0 0 0 1
 spec/lang/examples/scoped/crc32_byte.rc crc32_byte__ctx_byte 27 0 1 0 0 37
 spec/lang/examples/scoped/crc32_byte.rc main 123 0 13 0 8 213
 spec/lang/examples/scoped/ekf_1d_q16.rc ekf_step__est_u_z_nxt 9 0 18 0 0 17

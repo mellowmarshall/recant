@@ -149,6 +149,11 @@ pub(crate) fn build_program(
         let m = &modules[unanchored_imported[idx].0];
         errors.push(anchor(d, &m.display, &m.src, m.root_span));
     }
+    for (idx, d) in crate::if_exit::check_imported(&check_raw) {
+        had_import_errors = true;
+        let m = &modules[unanchored_imported[idx].0];
+        errors.push(anchor(d, &m.display, &m.src, m.root_span));
+    }
     let mut imported_procs: Vec<RawProc> = Vec::with_capacity(unanchored_imported.len());
     for (mod_idx, mut raw) in unanchored_imported {
         reanchor_proc(&mut raw, modules[mod_idx].root_span);
@@ -173,6 +178,7 @@ pub(crate) fn build_program(
 
     let mut all_slots = imported_slots;
     all_slots.extend(root_slots);
+    let imported_count = imported_procs.len();
     let mut all_procs = imported_procs;
     all_procs.extend(root_procs);
 
@@ -183,6 +189,7 @@ pub(crate) fn build_program(
         struct_layout,
         suppressed,
         all_procs,
+        imported_count,
         root.span(root_cst),
         errors,
     )

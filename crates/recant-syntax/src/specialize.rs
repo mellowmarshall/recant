@@ -32,15 +32,20 @@ fn peel_body(body: Vec<RawStmt>, layout: &ArrayLayout) -> Vec<Stmt> {
     for s in body {
         match s {
             RawStmt::Core(st) => out.push(st),
-            RawStmt::If { c, t, f, d, span } => out.push(Stmt {
-                kind: StmtKind::If {
-                    c,
-                    t: peel_body(t, layout),
-                    f: peel_body(f, layout),
-                    d,
-                },
-                span,
-            }),
+            RawStmt::If {
+                c, t, f, d, span, ..
+            } => {
+                let d = d.unwrap_or_else(|| c.clone());
+                out.push(Stmt {
+                    kind: StmtKind::If {
+                        c,
+                        t: peel_body(t, layout),
+                        f: peel_body(f, layout),
+                        d,
+                    },
+                    span,
+                });
+            }
             RawStmt::Loop { a, b, r, c, span } => out.push(Stmt {
                 kind: StmtKind::Loop {
                     a,
@@ -129,7 +134,9 @@ pub(crate) fn check_template_body(
                 check_scalar_expr(c, known, suppressed, errors);
                 check_template_body(t, known, suppressed, errors);
                 check_template_body(f, known, suppressed, errors);
-                check_scalar_expr(d, known, suppressed, errors);
+                if let Some(d) = d {
+                    check_scalar_expr(d, known, suppressed, errors);
+                }
             }
             RawStmt::Loop { a, b, r, c, .. } => {
                 check_scalar_expr(a, known, suppressed, errors);
@@ -302,15 +309,24 @@ impl Specializer<'_> {
     ) -> Option<Vec<Stmt>> {
         Some(match s {
             RawStmt::Core(st) => vec![subst_core(st, env)],
-            RawStmt::If { c, t, f, d, span } => vec![Stmt {
-                kind: StmtKind::If {
-                    c: subst_expr(c, env),
-                    t: self.rewrite_body(t, env, errors)?,
-                    f: self.rewrite_body(f, env, errors)?,
-                    d: subst_expr(d, env),
-                },
-                span: *span,
-            }],
+            RawStmt::If {
+                c, t, f, d, span, ..
+            } => {
+                let c_rw = subst_expr(c, env);
+                let d_rw = match d {
+                    Some(d) => subst_expr(d, env),
+                    None => c_rw.clone(),
+                };
+                vec![Stmt {
+                    kind: StmtKind::If {
+                        c: c_rw,
+                        t: self.rewrite_body(t, env, errors)?,
+                        f: self.rewrite_body(f, env, errors)?,
+                        d: d_rw,
+                    },
+                    span: *span,
+                }]
+            }
             RawStmt::Loop { a, b, r, c, span } => vec![Stmt {
                 kind: StmtKind::Loop {
                     a: subst_expr(a, env),

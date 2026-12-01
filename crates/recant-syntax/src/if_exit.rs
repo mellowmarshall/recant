@@ -1,0 +1,337 @@
+//! Static verification of omitted `fi` exit assertions on `if` statements
+//! (`if c then t [else f] fi`, issue #1053).
+//!
+//! When an `if` omits its trailing exit assertion `d`, the front end reuses
+//! the entry condition `c` (`fi c`) with zero extra ancillae, provided no
+//! variable or struct field read by `c` is modified directly or transitively
+//! by either branch. If a branch modifies a variable read by `c`, this pass
+//! reports [`Code::IfConditionWrite`] (`R-WF-026`, Law L1).
+
+use crate::arrays::ArrayAccessKind;
+use crate::ast::{Expr, ExprKind, Stmt, StmtKind};
+use crate::check::MAIN;
+use crate::diag::{Code, Diagnostic};
+use crate::params::{RawProc, RawStmt, VarKind};
+use crate::span::Span;
+use crate::structs::StructLayout;
+use std::collections::{HashMap, HashSet};
+
+/// Transitive value-write summary for one procedure.
+#[derive(Default)]
+struct ProcWrites {
+    /// Concrete store names (globals, lowered global struct fields `s__f`, and
+    /// local slots) written directly or transitively by the procedure.
+    globals: HashSet<String>,
+    /// Parameter writes: `(param_idx, None)` for a scalar parameter, or
+    /// `(param_idx, Some(field))` for a field of a struct parameter.
+    param_fields: HashSet<(usize, Option<String>)>,
+}
+
+/// Check omitted `fi` assertions in `procs[check_from..]`, using the full
+/// procedure slice `procs` to compute transitive call writes.
+pub(crate) fn check_from(
+    procs: &[RawProc],
+    check_from: usize,
+    structs: &StructLayout,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let by_name = index_procs(procs);
+    let writes = compute_writes(procs, &by_name, structs);
+    for p in procs.iter().skip(check_from) {
+        check_body(&p.body, structs, &by_name, procs, &writes, errors);
+    }
+}
+
+/// Check omitted `fi` assertions in unanchored imported procedures before
+/// span re-anchoring, returning `(proc_idx, diagnostic)` pairs.
+pub(crate) fn check_imported(procs: &[RawProc]) -> Vec<(usize, Diagnostic)> {
+    let empty_structs = StructLayout::default();
+    let by_name = index_procs(procs);
+    let writes = compute_writes(procs, &by_name, &empty_structs);
+    let mut out = Vec::new();
+    for (i, p) in procs.iter().enumerate() {
+        let mut proc_errs = Vec::new();
+        check_body(
+            &p.body,
+            &empty_structs,
+            &by_name,
+            procs,
+            &writes,
+            &mut proc_errs,
+        );
+        for d in proc_errs {
+            out.push((i, d));
+        }
+    }
+    out
+}
+
+fn index_procs(procs: &[RawProc]) -> HashMap<&str, usize> {
+    let mut by_name = HashMap::new();
+    for (i, p) in procs.iter().enumerate() {
+        by_name.entry(p.name.text.as_str()).or_insert(i);
+    }
+    by_name
+}
+
+fn compute_writes(
+    procs: &[RawProc],
+    by_name: &HashMap<&str, usize>,
+    structs: &StructLayout,
+) -> Vec<ProcWrites> {
+    let param_maps: Vec<HashMap<&str, usize>> = procs
+        .iter()
+        .map(|p| {
+            p.params
+                .iter()
+                .enumerate()
+                .map(|(k, param)| (param.name.text.as_str(), k))
+                .collect()
+        })
+        .collect();
+    let mut writes: Vec<ProcWrites> = (0..procs.len()).map(|_| ProcWrites::default()).collect();
+    loop {
+        let mut changed = false;
+        for (i, p) in procs.iter().enumerate() {
+            let mut body_written = HashSet::new();
+            collect_body_writes(&p.body, structs, by_name, procs, &writes, &mut body_written);
+            let pmap = &param_maps[i];
+            for name in body_written {
+                if let Some(&k) = pmap.get(name.as_str()) {
+                    changed |= writes[i].param_fields.insert((k, None));
+                } else if let Some((base, field)) = name.split_once('.')
+                    && let Some(&k) = pmap.get(base)
+                {
+                    changed |= writes[i].param_fields.insert((k, Some(field.to_string())));
+                } else {
+                    changed |= writes[i].globals.insert(name);
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    writes
+}
+
+fn check_body(
+    body: &[RawStmt],
+    structs: &StructLayout,
+    by_name: &HashMap<&str, usize>,
+    procs: &[RawProc],
+    writes: &[ProcWrites],
+    errors: &mut Vec<Diagnostic>,
+) {
+    for s in body {
+        match s {
+            RawStmt::If {
+                c,
+                t,
+                f,
+                d,
+                fi_span,
+                ..
+            } => {
+                if d.is_none() {
+                    check_omitted_fi(c, t, f, *fi_span, structs, by_name, procs, writes, errors);
+                }
+                check_body(t, structs, by_name, procs, writes, errors);
+                check_body(f, structs, by_name, procs, writes, errors);
+            }
+            RawStmt::Loop { b, r, .. } => {
+                check_body(b, structs, by_name, procs, writes, errors);
+                check_body(r, structs, by_name, procs, writes, errors);
+            }
+            RawStmt::Core(_) | RawStmt::Call { .. } | RawStmt::ArrayAccess { .. } => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_omitted_fi(
+    c: &Expr,
+    t: &[RawStmt],
+    f: &[RawStmt],
+    fi_span: Span,
+    structs: &StructLayout,
+    by_name: &HashMap<&str, usize>,
+    procs: &[RawProc],
+    writes: &[ProcWrites],
+    errors: &mut Vec<Diagnostic>,
+) {
+    let mut reads = Vec::new();
+    let mut seen_reads = HashSet::new();
+    collect_expr_reads(c, &mut reads, &mut seen_reads);
+    if reads.is_empty() {
+        return;
+    }
+    let mut writes_t = HashSet::new();
+    let mut writes_f = HashSet::new();
+    collect_body_writes(t, structs, by_name, procs, writes, &mut writes_t);
+    collect_body_writes(f, structs, by_name, procs, writes, &mut writes_f);
+
+    let mut modified_t = false;
+    let mut modified_f = false;
+    let mut hits = Vec::new();
+    for var in reads {
+        let in_t = writes_t.contains(&var);
+        let in_f = writes_f.contains(&var);
+        if in_t || in_f {
+            modified_t |= in_t;
+            modified_f |= in_f;
+            let disp = structs
+                .field_display
+                .get(&var)
+                .map_or(var.as_str(), String::as_str);
+            hits.push(format!("`{disp}`"));
+        }
+    }
+    if hits.is_empty() {
+        return;
+    }
+    let branch = match (modified_t, modified_f) {
+        (true, true) if hits.len() == 1 => "both branches",
+        (true, true) => "the `then` and `else` branches",
+        (true, false) => "the `then` branch",
+        (false, true) => "the `else` branch",
+        (false, false) => unreachable!(),
+    };
+    let verb = if hits.len() == 1 { "is" } else { "are" };
+    errors.push(Diagnostic::new(
+        Code::IfConditionWrite,
+        fi_span,
+        format!(
+            "omitted `fi` exit assertion cannot reuse condition: {} {verb} modified in {branch}; write an explicit `fi <expr>`",
+            hits.join(", ")
+        ),
+    ));
+}
+
+fn collect_expr_reads(e: &Expr, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    match &e.kind {
+        ExprKind::Lit(_) => {}
+        ExprKind::Var(x) => {
+            if seen.insert(x.text.clone()) {
+                out.push(x.text.clone());
+            }
+        }
+        ExprKind::Bin(_, a, b) => {
+            collect_expr_reads(a, out, seen);
+            collect_expr_reads(b, out, seen);
+        }
+        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => collect_expr_reads(a, out, seen),
+    }
+}
+
+fn collect_body_writes(
+    body: &[RawStmt],
+    structs: &StructLayout,
+    by_name: &HashMap<&str, usize>,
+    procs: &[RawProc],
+    writes: &[ProcWrites],
+    out: &mut HashSet<String>,
+) {
+    for s in body {
+        match s {
+            RawStmt::Core(st) => collect_core_writes(st, by_name, writes, out),
+            RawStmt::If { t, f, .. } => {
+                collect_body_writes(t, structs, by_name, procs, writes, out);
+                collect_body_writes(f, structs, by_name, procs, writes, out);
+            }
+            RawStmt::Loop { b, r, .. } => {
+                collect_body_writes(b, structs, by_name, procs, writes, out);
+                collect_body_writes(r, structs, by_name, procs, writes, out);
+            }
+            RawStmt::ArrayAccess { kind, .. } => match kind {
+                ArrayAccessKind::Mem { x, .. } => {
+                    out.insert(x.text.clone());
+                }
+                ArrayAccessKind::Update { slot, .. } => {
+                    out.insert(slot.text.clone());
+                }
+            },
+            RawStmt::Call { proc, args, .. } => {
+                if proc.text == MAIN {
+                    continue;
+                }
+                let Some(&dst) = by_name.get(proc.text.as_str()) else {
+                    continue;
+                };
+                out.extend(writes[dst].globals.iter().cloned());
+                if args.len() != procs[dst].params.len() {
+                    continue;
+                }
+                for (k, field_opt) in &writes[dst].param_fields {
+                    let arg = &args[*k];
+                    match (field_opt, &arg.kind) {
+                        (
+                            None,
+                            VarKind::Global
+                            | VarKind::GlobalField
+                            | VarKind::Local { .. }
+                            | VarKind::Param
+                            | VarKind::ParamField,
+                        ) => {
+                            out.insert(arg.name.text.clone());
+                        }
+                        (Some(field), VarKind::GlobalStruct(_)) => {
+                            if let Some(slot) = structs
+                                .vars
+                                .get(&arg.name.text)
+                                .and_then(|sv| sv.fields.get(field))
+                            {
+                                out.insert(slot.clone());
+                            }
+                        }
+                        (Some(field), VarKind::StructParam(_)) => {
+                            out.insert(format!("{}.{field}", arg.name.text));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn collect_core_writes(
+    st: &Stmt,
+    by_name: &HashMap<&str, usize>,
+    writes: &[ProcWrites],
+    out: &mut HashSet<String>,
+) {
+    match &st.kind {
+        StmtKind::Skip | StmtKind::Park { .. } | StmtKind::Wake { .. } => {}
+        StmtKind::Update { x, .. } | StmtKind::Mem { x, .. } | StmtKind::Burn(x) => {
+            out.insert(x.text.clone());
+        }
+        StmtKind::Swap(x, y) => {
+            out.insert(x.text.clone());
+            out.insert(y.text.clone());
+        }
+        StmtKind::If { t, f, .. } => {
+            for s in t {
+                collect_core_writes(s, by_name, writes, out);
+            }
+            for s in f {
+                collect_core_writes(s, by_name, writes, out);
+            }
+        }
+        StmtKind::Loop { b, r, .. } => {
+            for s in b {
+                collect_core_writes(s, by_name, writes, out);
+            }
+            for s in r {
+                collect_core_writes(s, by_name, writes, out);
+            }
+        }
+        StmtKind::Call(p) | StmtKind::Uncall(p) => {
+            if p.text != MAIN
+                && let Some(&dst) = by_name.get(p.text.as_str())
+            {
+                out.extend(writes[dst].globals.iter().cloned());
+            }
+        }
+    }
+}

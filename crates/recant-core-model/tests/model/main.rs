@@ -5,6 +5,7 @@ mod support;
 
 mod bundle;
 mod chacha;
+mod chacha_reg;
 mod dual;
 mod emulator;
 mod energy;

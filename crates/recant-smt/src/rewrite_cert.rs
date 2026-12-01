@@ -26,8 +26,15 @@
 //! The words and operators are `crate::rmir_word`'s, shared by every R-MIR
 //! certificate and checked against the interpreter; none of it reads the
 //! pass's linear reading.
+//!
+//! **A module that parks** (`park`, `wake`, `burn` anywhere in it) is read
+//! with its park flags and data memory instead, forward and backward
+//! (`crate::rewrite_cert_park`, #1049). A module with no flag keeps the
+//! reading of words alone above, so its certificates are the same text as
+//! before; a memory instruction in it is still not encoded.
 
 use crate::cert::{Certificate, Claim, two_checks};
+use crate::rewrite_cert_park as park;
 use crate::rmir::EncodeError;
 use crate::rmir_block::{Blocks, Called, Calls, Exit, Via};
 use crate::rmir_state::Side;
@@ -97,7 +104,11 @@ fn shape(
 
 /// The rewrite certificates of `after` against `before`: one per block
 /// that differs, named `<name> <procedure> b<k>`; refused when the two
-/// differ in anything but blocks' bodies and tail values.
+/// differ in anything but blocks' bodies and tail values. When either
+/// module parks, wakes or burns, two per block that differs (forward,
+/// then `<name> <procedure> b<k> backward`), with park flags and memory
+/// (`crate::rewrite_cert_park`), and refused unless the park-flag check
+/// finds no fault in either module.
 pub fn rewrite(
     before: &Checked,
     after: &Checked,
@@ -113,6 +124,12 @@ pub fn rewrite(
             &a.main.name,
             "changed the store or the procedure table",
         ));
+    }
+    // a module that parks: the reading with flags and memory, both ways
+    // (`crate::rewrite_cert_park`), once the park-flag check passes both
+    let parks = park::parks(a) || park::parks(b);
+    if parks {
+        park::checked(before, after)?;
     }
     let pairs = a.procs.iter().zip(&b.procs).chain([(&a.main, &b.main)]);
     let mut out = Vec::new();
@@ -130,7 +147,11 @@ pub fn rewrite(
                     &format!("changed block {k}'s head, tail labels or calls"),
                 ));
             }
-            out.push(block(p, x, y, &format!("{name} {} b{k}", p.name))?);
+            let at = format!("{name} {} b{k}", p.name);
+            match parks {
+                true => out.extend(park::both(p, x, y, &at)?),
+                false => out.push(block(p, x, y, &at)?),
+            }
         }
     }
     Ok(out)

@@ -18,17 +18,24 @@
 //! or add one. A module with a park-flag instruction ([`Instr::Flag`]:
 //! `park`, `wake`, `burn`) is rewritten only when the park-flag check
 //! (`recant_mir::park::check`, over the whole module, calls and inverses
-//! included) finds no fault in it, and each candidate is kept only when
-//! the check finds none in it either ([`parks_safe`], which each pass
-//! asks at its start and of each candidate on the pipeline's entry; each
-//! pass's own entries still give such a module back as it is). Such a
+//! included) finds no fault in it ([`parks_safe`], which each pass asks
+//! at its start on the pipeline's entry; each pass's own entries still
+//! give such a module back as it is), and each candidate is kept only
+//! when the check finds none in it either and it has the same park flags
+//! at every barrier ([`flags_kept`], #1049: procedure summaries, and in
+//! `main` each block's entry, end, flag instructions and calls). Such a
 //! module never stops with `SParked` from a store with every variable
-//! live, before or after, so
-//! every value an update reads is live and its word is what the passes
-//! model. A flag instruction ends a linear region (`crate::region`) and
-//! is no update of the e-graph pass, so the passes rewrite the
+//! live, before or after, so every value an update reads is live and its
+//! word is what the passes model. A flag instruction ends a linear region
+//! (`crate::region`) and is no update of the e-graph pass, whose rewrites
+//! read only values the update's operand reads and carry no fact from one
+//! instruction to the next; the linear pass's zero bits hold only for a
+//! head value, which no flag instruction leaves. So the passes rewrite the
 //! straight-line code between flags and leave the flags as they are. A
-//! module the check refuses is given back as it is.
+//! module the check refuses is given back as it is. With the solver,
+//! `--opt` proves each rewrite of such a module by the `rewrite`
+//! certificate with park flags and memory, forward and backward
+//! (`recant_smt::rewrite_cert`, #1049).
 
 use crate::pass::{self, Rewrite};
 use crate::updates::{self, Saturated};
@@ -83,6 +90,43 @@ fn both(
 /// and the park-flag check finds no fault in it.
 pub fn parks_safe(m: &Module) -> bool {
     !has_flags(m) || wf::check(m).is_ok_and(|c| park::check(&c).is_ok())
+}
+
+/// May the passes keep `after`, a rewrite of `before` (#1049)? A module
+/// with no flag always; else [`parks_safe`], and the same park flags at
+/// every barrier: the summaries of every procedure for `call` and
+/// `uncall`, and in each block of `main`, the flags at its entry, after
+/// each flag instruction and each call, and at its end (`park::trace_main`;
+/// so at every join, loop top and call too). The passes leave flag
+/// instructions and calls where they are, so these line up.
+pub fn flags_kept(before: &Module, after: &Module) -> bool {
+    if !has_flags(before) && !has_flags(after) {
+        return true;
+    }
+    match (barriers(before), barriers(after)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The flags at the barriers of each block of `main` (`None`: one the
+/// run does not reach), in store order.
+type Barriers = Vec<Option<Vec<Vec<park::Flag>>>>;
+
+/// The barrier flags of [`flags_kept`], or `None` when `m` is not well
+/// formed or the park-flag check finds a fault.
+fn barriers(m: &Module) -> Option<(park::Sums, Barriers)> {
+    let t = park::trace_main(&wf::check(m).ok()?).ok()?;
+    let blocks = t.blocks.iter().zip(&m.main.blocks).map(|(s, b)| {
+        let s = s.as_ref()?;
+        let after = b.body.iter().zip(&s[1..]);
+        let at = after.filter(|(i, _)| matches!(i, Instr::Flag { .. } | Instr::Call { .. }));
+        let mut out = vec![s[0].clone()];
+        out.extend(at.map(|(_, f)| f.clone()));
+        out.extend(s.last().cloned());
+        Some(out)
+    });
+    Some((t.sums, blocks.collect()))
 }
 
 /// Does any procedure of `m` (the table or `main`) park, wake or burn?

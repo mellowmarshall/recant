@@ -170,6 +170,7 @@ pub mod pisa_state;
 mod pisa_step;
 pub mod pisa_word;
 pub mod rewrite_cert;
+mod rewrite_cert_park;
 pub mod rmir;
 mod rmir_block;
 mod rmir_call;

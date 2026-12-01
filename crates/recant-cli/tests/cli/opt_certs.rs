@@ -261,7 +261,7 @@ fn check_forms(bs: &[Built]) {
 /// [`SAMPLE`]).
 const TIER1_COUNTS: [([usize; 5], &str); 15] = [
     ([4, 4, 4, 4, 0], "crc32_byte"),
-    ([12, 12, 12, 4, 0], "pid_struct"),
+    ([13, 26, 26, 4, 0], "pid_struct"),
     ([5, 5, 5, 3, 5], "siphash_round"),
     ([0, 0, 0, 0, 0], "fft_bfly_q15"),
     ([4, 4, 1, 2, 1], "fft8_q15"),

@@ -42,6 +42,8 @@ mod opt_corpus;
 mod opt_energy;
 mod opt_energy_lifted;
 mod opt_energy_pins;
+mod opt_park;
+mod opt_park_z3;
 mod profile;
 mod scorecard;
 mod ship_select;

@@ -4,9 +4,11 @@
 //! (`recant_smt::solver::Z3::from_env`: under `RECANT_TOOLS`, its SHA-256
 //! and version checked), each rewrite must be proved by the `rewrite`
 //! certificate (`recant_smt::rewrite_cert`), and one that is not is
-//! refused, with a line on stderr. Without Z3, the rewrites have only the
-//! passes' sampled check (`recant_opt::sample`), and a warning on stderr
-//! says that they are not certified.
+//! refused, with a line on stderr. A module that parks, wakes or burns is
+//! certified with its park flags and data memory, forward and backward,
+//! once the park-flag check passes both modules (#1049). Without Z3, the
+//! rewrites have only the passes' sampled check (`recant_opt::sample`),
+//! and a warning on stderr says that they are not certified.
 
 use recant_mir::ir::Module;
 use recant_mir::wf;

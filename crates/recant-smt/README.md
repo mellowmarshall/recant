@@ -75,6 +75,7 @@ it).
 | `lower_cert`, `sim_lower`, `sim_lower_calls` | The `lower` certificates: loop-free procedures whole, every procedure by simulation; its call sites |
 | `lower_pairing` | The labels the lowering states for each `if` and loop, and the check the fuel argument needs |
 | `rewrite_cert` | The `rewrite` certificate: a rewritten block against the block it replaces |
+| `rewrite_cert_park` | The `rewrite` certificate of a module that parks: flags and memory, forward and backward (#1049) |
 | `rule_cert` | The `rule` certificate: a rewrite rule of the e-graph is an identity of words under its conditions |
 | `solver` | The pinned Z3 binary, run with time and memory limits |
 | `model` | Reading the solver's answers and models (bit-vector values up to 128 bits, #500) |
@@ -1911,6 +1912,27 @@ original (Tests, `rewrite`). The e-graph pass (issue #152) rewrites
 one update's operand, or removes an update that leaves its target as it
 is; the same certificate proves each of its candidates (Tests,
 `egraph_certs`).
+
+**A module that parks** (`rewrite_cert_park`, issue #1049). A block of a
+module with `park`, `wake` or `burn` may be entered with a parked value
+and may hold flag and memory instructions, which a run of words alone
+does not encode; and it would take `a += b ^ b` for nothing although that
+stops with `SParked` when `b` is parked. So when either module parks,
+every block that differs has two queries, forward and backward (the
+inverted blocks, `recant_mir::invert::block`: `burn` runs as `unburn`),
+each read with `rmir_state`'s park flags and data memory: free words, a
+free flag per head value, a free memory (array and `msize`). The
+certificate is refused unless the park-flag check
+(`recant_mir::park::check`) finds no fault in either module. A module
+that passes it never stops with `SParked`, forward or backward, from a
+store with every variable live, so the query assumes that neither block
+stops with `SParked` (`park_checked`) and claims the rest: each call is
+reached by both blocks or neither, and then gets the same words, flags
+and memory (its outcome shared: free stop code, result flags and
+memory); both stop or neither, with the same code (`SNull`, `SMem`,
+`SHorizon`, a callee's); when neither stops, the same label, words, flags
+and memory. A module with no flag keeps the words-alone query above, the
+same text as before, so a memory instruction there is still not encoded.
 
 ## The rule certificate (`rule_cert`, issue #152)
 

@@ -22,8 +22,9 @@ and after at the calibrated stage2-10MHz set (and the UNCALIBRATED 1 MHz
 one) by `recant_energy::estimate` and the core model's ledger. Rewrites
 fire on 9 of the 12 stdlib kernels; `fft_bfly_q15`, `chacha20_block` and
 `bitonic8` are left as they are. The core energy at 10 MHz, η 0.977,
-clocked (low end) is 3,024.11 → 2,983.23 nJ (−1.35 %) summed over the
-stdlib kernels' run lines, and 1,054.87 → 989.27 nJ (−6.22 %) over the
+clocked (low end) is 3,024.11 → 2,979.97 nJ (−1.46 %) summed over the
+stdlib kernels' run lines (2,983.23 before #1049 certified `pid_struct`'s
+rewrite of a `main` block with memory, a module that parks), and 1,054.87 → 989.27 nJ (−6.22 %) over the
 lifted kernels' runs. No kernel's energy rises at any point; the
 kernels whose runs reach a rewrite drop at every point.
 `opt_certs_z3.rs` proves each kept rewrite live in Z3 (the PR of #25
@@ -47,7 +48,7 @@ has the tables).
 | `saturate` | Matching the rules, and saturation within its bounds |
 | `extract` | The cheapest operand of a class, by the backend's selection |
 | `updates` | The e-graph pass over every update's operand |
-| `pipeline` | The passes of `--opt`, in order; modules that burn or park when the park-flag check passes |
+| `pipeline` | The passes of `--opt`, in order; modules that burn or park when the park-flag check passes, each candidate with the same flags at every barrier (#1049) |
 | `ancilla` | Clean-ancilla regions: a variable from a known 0 back to it through updates or pure `call`/`uncall` pairs |
 | `call_ancilla` | Pure in-place procedure summaries and clean-ancilla `call`/`uncall` pair analysis (#26, slice 2) |
 | `park_opt` | Break-even idle-register `park`/`wake` and `parkz`/`wakez` pass over `main` blocks and pure callees (#26, slice 3) |

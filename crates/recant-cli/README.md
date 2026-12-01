@@ -267,6 +267,20 @@ error; a closed stderr loses the message, never the exit code.
   and, `#[ignore]`d, with the pinned Z3: every example's kept rewrites
   prove, and a rewrite with a wrong constant is refused (a linear one and
   an e-graph one).
+- `opt_corpus.rs`, `opt_energy.rs`, `opt_energy_pins.rs`,
+  `opt_energy_lifted.rs`, `opt_certs.rs` and `opt_certs_z3.rs`: #25's
+  measurement. `--opt` (each rewrite kept only when its `rewrite`
+  certificate is made, but the candidates the pinned Z3 leaves undecided)
+  on every Stdlib v0 kernel of `scoped/` and 21 lifted kernels, each run
+  unoptimized and optimized bit-exact forward and backward on R-MIR,
+  PISA-T and the core model. Both are priced by `recant_energy::estimate`
+  (stage2-10MHz CALIBRATED, stage2-1MHz UNCALIBRATED) and by the core
+  model's ledger (clocked and gated) at η 0.90, 0.95, 0.977 and 0.99.
+  Optimized is never above unoptimized, and is strictly below wherever
+  the run's PISA-T steps drop; the counts and nJ are pinned. Every
+  certificate is made and checked in form (Tier 1). Tier 3 proves each
+  kept rewrite, each program against its original and its simulation
+  certificates in a cold cache, and checks the wrong rewrites' verdicts.
 - `lifted_opt.rs`: `--lift --opt` (#344): without Z3, the label and the
   dropped halves on `crc32_step` (52 PISA-T steps as lifted, 17
   optimized), a program with no rewrite run as lifted, `analyze --opt`

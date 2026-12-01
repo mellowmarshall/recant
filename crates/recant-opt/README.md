@@ -15,6 +15,20 @@ certificate (`recant_smt::rule_cert`). On any other file, `recant ...
 it, the only check is sampling, which proves nothing (Integration).
 This file is the crate's documentation (the crate root includes it).
 
+**Measured energy (#25).** `crates/recant-cli/tests/cli/opt_energy*.rs`
+run both passes, with the CLI's certified acceptance, on every Stdlib v0
+kernel and 21 lifted kernels. They price each kernel's real runs before
+and after at the calibrated stage2-10MHz set (and the UNCALIBRATED 1 MHz
+one) by `recant_energy::estimate` and the core model's ledger. Rewrites
+fire on 9 of the 12 stdlib kernels; `fft_bfly_q15`, `chacha20_block` and
+`bitonic8` are left as they are. The core energy at 10 MHz, η 0.977,
+clocked (low end) is 3,024.11 → 2,983.23 nJ (−1.35 %) summed over the
+stdlib kernels' run lines, and 1,054.87 → 989.27 nJ (−6.22 %) over the
+lifted kernels' runs. No kernel's energy rises at any point; the
+kernels whose runs reach a rewrite drop at every point.
+`opt_certs_z3.rs` proves each kept rewrite live in Z3 (the PR of #25
+has the tables).
+
 | Module | Role |
 |---|---|
 | `gf2` | Bit vectors and bit matrices over GF(2); 32 × 32 word maps (rotations) |

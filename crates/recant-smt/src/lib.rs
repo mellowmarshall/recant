@@ -130,6 +130,7 @@ mod llvm_ops;
 mod llvm_panic;
 mod llvm_panic_alloca;
 mod llvm_panic_alloca_check;
+mod llvm_ptr_use;
 pub mod llvm_ret;
 pub mod llvm_scall;
 pub mod llvm_slice;

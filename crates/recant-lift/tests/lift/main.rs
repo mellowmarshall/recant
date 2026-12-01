@@ -53,6 +53,8 @@ mod low64_ir;
 mod mac_ir;
 #[path = "../support/mul_mod_ir.rs"]
 mod mul_mod_ir;
+#[path = "../support/mut_scalars_ir.rs"]
+mod mut_scalars_ir;
 #[path = "../support/names_ir.rs"]
 mod names_ir;
 #[path = "../support/passes.rs"]
@@ -111,6 +113,7 @@ mod low64;
 mod lowerings;
 mod mac;
 mod mul_mod;
+mod mut_scalars;
 mod names;
 mod pid_fft;
 mod pid_step;

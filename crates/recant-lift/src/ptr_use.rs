@@ -1,0 +1,154 @@
+//! What a function does through its pointer parameters, against what
+//! their attributes promise (#51: results written through `&mut`
+//! scalars, `&mut [T; N]` arrays and C's `T p[static restrict N]`).
+//!
+//! The memory reading (`crate::memory`) holds a `noalias`
+//! `dereferenceable` pointer parameter as an array only this function
+//! reaches: its loaded words are inputs and its stored words results.
+//! LLVM makes a store through a `readonly` pointer parameter, and a load
+//! through a `writeonly` one, undefined behaviour: a reading of such a
+//! function would give meaning to code that has none. Each is refused by
+//! name, on the lines the reading reads:
+//!
+//! - a `store` through a pointer that reaches a `readonly` parameter;
+//! - a `load` through a pointer that reaches a `writeonly` parameter.
+//!
+//! A pointer reaches the parameter its `getelementptr` chain starts from.
+//! No other pointer value reaches these lines: a copy or a fill
+//! (`@llvm.memcpy`, `@llvm.memset`) is already its loads and stores
+//! through `getelementptr`s (`crate::local`, `crate::fixed`), and a
+//! pointer `phi` or `select` is refused (type `ptr` is outside the
+//! subset). The checker reads the same rules on its own (recant-smt
+//! `llvm_ptr_use`).
+//!
+//! **Escapes are refused by use, not by attribute.** A pointer outlives
+//! the call only through a use: stored as a value (`store ptr`),
+//! converted (`ptrtoint`), compared or selected as a value, or passed to
+//! a call. The gate and the readers refuse each such line by name, so no
+//! lifted function lets a parameter escape. `captures(none)` is not
+//! required: rustc leaves it off `aes128::round`'s `%state` (#1031),
+//! whose every use is a load or a store.
+
+use crate::parse::{group, parts};
+use std::collections::HashMap;
+
+/// A pointer parameter: its name, `readonly` and `writeonly`.
+type Param = (String, bool, bool);
+
+/// The pointer parameters of `def`, the `define` line of `@sym`.
+fn params(def: &str, sym: &str) -> Vec<Param> {
+    let Some(at) = def.find(&format!("@{sym}(")) else {
+        return Vec::new();
+    };
+    let Some((args, _)) = group(def, at + sym.len() + 1) else {
+        return Vec::new();
+    };
+    parts(args)
+        .into_iter()
+        .filter(|p| p.starts_with("ptr "))
+        .filter_map(|p| {
+            let words: Vec<&str> = p.split_whitespace().collect();
+            let name = words.last()?.strip_prefix('%')?.trim_matches('"');
+            Some((
+                name.to_string(),
+                words.contains(&"readonly"),
+                words.contains(&"writeonly"),
+            ))
+        })
+        .collect()
+}
+
+/// The first `ptr %name` operand of `text`.
+fn first_ptr(text: &str) -> Option<&str> {
+    let (i, m) = text.match_indices("ptr %").next()?;
+    let t = &text[i + m.len()..];
+    let end = t.find([',', ' ', ')']).unwrap_or(t.len());
+    Some(t[..end].trim_matches('"'))
+}
+
+/// How an instruction uses a pointer.
+enum Use<'a> {
+    /// `%q = getelementptr ..., ptr %p, ...`: `q` from `p`.
+    Step(&'a str, &'a str),
+    /// A `store` through `p`.
+    Store(&'a str),
+    /// A `load` through `p`.
+    Load(&'a str),
+}
+
+fn classify(text: &str) -> Option<Use<'_>> {
+    let text = text.trim();
+    if text.starts_with("store ") {
+        // the pointer stored through is the last operand
+        let i = text.rfind(", ptr %")?;
+        return first_ptr(&text[i + 2..]).map(Use::Store);
+    }
+    let (lhs, rhs) = text.split_once(" = ")?;
+    if rhs.starts_with("load ") {
+        first_ptr(rhs).map(Use::Load)
+    } else if rhs.starts_with("getelementptr ") {
+        let q = lhs.trim().strip_prefix('%')?.trim_matches('"');
+        first_ptr(rhs).map(|p| Use::Step(q, p))
+    } else {
+        None
+    }
+}
+
+/// Check the pointer parameters of `def` (the `define` line of `@sym`)
+/// against the body `lines` that the reading reads: the line and
+/// construct of the first refusal.
+pub(crate) fn check(
+    def: &str,
+    sym: &str,
+    lines: &[(usize, String)],
+) -> Result<(), (usize, String)> {
+    let ps = params(def, sym);
+    let uses: Vec<(usize, Use)> = lines
+        .iter()
+        .filter_map(|(n, raw)| Some((*n, classify(crate::line::text(raw).ok()?)?)))
+        .collect();
+    // each pointer's parameter (an index of `ps`), to a fixed point: a
+    // block that defines a step may be printed after one that uses it
+    let mut root: HashMap<&str, usize> = ps
+        .iter()
+        .enumerate()
+        .map(|(k, p)| (p.0.as_str(), k))
+        .collect();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (_, u) in &uses {
+            if let Use::Step(q, p) = u
+                && !root.contains_key(q)
+                && let Some(&k) = root.get(p)
+            {
+                root.insert(q, k);
+                grew = true;
+            }
+        }
+    }
+    for (n, u) in &uses {
+        match *u {
+            Use::Step(..) => {}
+            Use::Store(p) => {
+                if let Some(&k) = root.get(p).filter(|&&k| ps[k].1) {
+                    let p = &ps[k].0;
+                    return Err((
+                        *n,
+                        format!("a store through `readonly` pointer parameter `%{p}`"),
+                    ));
+                }
+            }
+            Use::Load(p) => {
+                if let Some(&k) = root.get(p).filter(|&&k| ps[k].2) {
+                    let p = &ps[k].0;
+                    return Err((
+                        *n,
+                        format!("a load through `writeonly` pointer parameter `%{p}`"),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}

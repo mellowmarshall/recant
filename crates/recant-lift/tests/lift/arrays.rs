@@ -41,7 +41,7 @@ fn lifted(name: &str) -> Lifted {
     recant_lift::lift(ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-fn wrapped(l: &Lifted) -> &Wrapped {
+pub(crate) fn wrapped(l: &Lifted) -> &Wrapped {
     l.memory.as_ref().expect("a program with the data memory")
 }
 
@@ -51,7 +51,13 @@ fn wrapped(l: &Lifted) -> &Wrapped {
 /// outputs and, under the copy contract, each touched word in its input
 /// variable. Both directions run on the interpreter, the backend and the
 /// emulator; the backward run from the end gives the start back.
-fn check(l: &Lifted, args: &[u32], mem: &[u32], rets: &[u32], stored: &[u32]) -> Vec<u32> {
+pub(crate) fn check(
+    l: &Lifted,
+    args: &[u32],
+    mem: &[u32],
+    rets: &[u32],
+    stored: &[u32],
+) -> Vec<u32> {
     let w = wrapped(l);
     assert_eq!(mem.len() as u32, w.msize());
     let mut start = w.store(l, args);

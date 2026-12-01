@@ -5,8 +5,8 @@
 //! (quarter round, keystream blocks and encryption), [`fir`], [`fft`] (with its router,
 //! `fft_route`), [`gemm`] (with [`requant`], TFLite's requantization, or
 //! [`requant_ort`], ONNX Runtime's), and the one-output-per-PE [`lanes`]
-//! of [`pool`] (max and average pooling) and [`qadd`] (ONNX Runtime's
-//! residual `Add`).
+//! of [`pool`] (max and average pooling), [`qadd`] (ONNX Runtime's
+//! residual `Add`) and [`harmonic`] (the IEEE 519 harmonic detector).
 
 pub mod chacha;
 mod chacha_xor;
@@ -15,6 +15,7 @@ pub mod fft;
 mod fft_route;
 pub mod fir;
 pub mod gemm;
+pub mod harmonic;
 pub mod lanes;
 pub mod pool;
 pub mod qadd;

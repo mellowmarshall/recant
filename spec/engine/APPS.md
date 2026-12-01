@@ -14,7 +14,7 @@ Price sets:
 |---|---|---|---|---|---|---|---|---|
 | App A: orbital compute ledger | #42 | `apps_orbital` | one run of each report kernel | 28 | 0 | 1 | 1 | 3 |
 | App B: 3D-stack thermal ledger | #43 | `apps_stack3d` | one report kernel per tier | 56 | 0 | 2 | 2 | 2 |
-| App 1: grid_phasor_monitor | #45 | `apps_grid` | one grid cycle (Q15 FFT + ChaCha20 + CRC-32) | 12 | 4 | 3 | 3 | 3 |
+| App 1: grid_phasor_monitor | #45 | `apps_grid` | one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32) | 12 | 4 | 3 | 3 | 6 |
 | App 3: infra_vibration_anomaly (`qcnn`) | #48 | `apps_vib` | one inference (Q15 FIR + the qcnn GEMM tiles and max-pooling runs) | 12 | 4 | 3 | 3 | 7 |
 | App 3 on `digits_cnn1d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | 12 | 4 | 3 | 3 | 10 |
 | App 3 on `digits_cnn2d_qdq.onnx` | #48, #951 | `apps_vib_onnx` | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | 12 | 4 | 3 | 3 | 10 |
@@ -154,52 +154,67 @@ Assumptions [I]:
 
 ## App 1: grid_phasor_monitor (#45)
 
-One grid cycle = Q15 FFT + ChaCha20 + CRC-32 once each, priced by the ledger at every η of the set; Baseline A = the exact sum of the matching Baseline A rows (one sum per CRC-32 row). Ratio = the array's energy over Baseline A's. Harmonic detector: not measured (no golden reference).
+One grid cycle = Q15 FFT + Harmonic detector + ChaCha20 + CRC-32 once each, priced by the ledger at every η of the set; Baseline A = the exact sum of the matching Baseline A rows of Q15 FFT + ChaCha20 + CRC-32 (one sum per CRC-32 row). Ratio = the array's energy over Baseline A's. Harmonic detector: IEEE 519-2014 Table 1 on the FFT stage's own array output (Baseline A's FFT input; the runs are straight-line, so their price does not depend on the data), harmonics 1..=10 of bin 1 [I] (THD to the 10th, not the 50th: at most the standard's), class V ≤ 1.0 kV [I] (den·P > num·P_1 in exact 64-bit integers: individual 1/400, THD 4/625): one run of 10 power lanes (re² + im²) and one decision lane, each bit-exact with `recant_workloads::harmonic::detect`, reversible and clean (574 cycles). Baseline A has no harmonic detector row: the grid cycle includes the detector and Baseline A's sum does not, so every ratio is conservative against the array [I].
 
 ### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))
 
-| Mode | η | Q15 FFT (nJ) | ChaCha20 (nJ) | CRC-32 (nJ) | Grid cycle (nJ) | Baseline A | Baseline A (nJ) | Ratio | Harmonic detector |
+| Mode | η | Q15 FFT (nJ) | Harmonic detector (nJ) | ChaCha20 (nJ) | CRC-32 (nJ) | Grid cycle (nJ) | Baseline A | Baseline A (nJ) | Ratio |
 |---|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9455 | 254.842..337.678 | 39.698..52.601 | 248.888..329.788 | 543.427..720.068 | `fft + chacha20 + crc32` | 895.566 | 0.6068..0.8040 | not measured (no golden reference) |
-| Clocked | 0.9455 | 254.842..337.678 | 39.698..52.601 | 248.888..329.788 | 543.427..720.068 | `fft + chacha20 + crc32_table` | 844.181 | 0.6437..0.8530 | not measured (no golden reference) |
-| Clocked | 0.977 | 115.459..155.606 | 17.986..24.239 | 112.762..151.970 | 246.207..331.815 | `fft + chacha20 + crc32` | 895.566 | 0.2749..0.3705 | not measured (no golden reference) |
-| Clocked | 0.977 | 115.459..155.606 | 17.986..24.239 | 112.762..151.970 | 246.207..331.815 | `fft + chacha20 + crc32_table` | 844.181 | 0.2917..0.3931 | not measured (no golden reference) |
-| Clocked | 0.9836 | 86.255..117.457 | 13.436..18.297 | 84.240..114.713 | 183.932..250.466 | `fft + chacha20 + crc32` | 895.566 | 0.2054..0.2797 | not measured (no golden reference) |
-| Clocked | 0.9836 | 86.255..117.457 | 13.436..18.297 | 84.240..114.713 | 183.932..250.466 | `fft + chacha20 + crc32_table` | 844.181 | 0.2179..0.2967 | not measured (no golden reference) |
-| Gated | 0.9455 | 47.663..53.129 | 2.286..2.521 | 6.066..6.523 | 56.016..62.173 | `fft + chacha20 + crc32` | 895.566 | 0.0625..0.0694 | not measured (no golden reference) |
-| Gated | 0.9455 | 47.663..53.129 | 2.286..2.521 | 6.066..6.523 | 56.016..62.173 | `fft + chacha20 + crc32_table` | 844.181 | 0.0664..0.0736 | not measured (no golden reference) |
-| Gated | 0.977 | 22.119..24.579 | 1.173..1.278 | 2.967..3.162 | 26.259..29.019 | `fft + chacha20 + crc32` | 895.566 | 0.0293..0.0324 | not measured (no golden reference) |
-| Gated | 0.977 | 22.119..24.579 | 1.173..1.278 | 2.967..3.162 | 26.259..29.019 | `fft + chacha20 + crc32_table` | 844.181 | 0.0311..0.0344 | not measured (no golden reference) |
-| Gated | 0.9836 | 16.767..18.597 | 0.939..1.018 | 2.318..2.458 | 20.024..22.073 | `fft + chacha20 + crc32` | 895.566 | 0.0224..0.0246 | not measured (no golden reference) |
-| Gated | 0.9836 | 16.767..18.597 | 0.939..1.018 | 2.318..2.458 | 20.024..22.073 | `fft + chacha20 + crc32_table` | 844.181 | 0.0237..0.0261 | not measured (no golden reference) |
+| Clocked | 0.9455 | 254.842..337.678 | 49.536..65.637 | 39.698..52.601 | 248.888..329.788 | 592.963..785.705 | `fft + chacha20 + crc32` | 895.566 | 0.6621..0.8773 |
+| Clocked | 0.9455 | 254.842..337.678 | 49.536..65.637 | 39.698..52.601 | 248.888..329.788 | 592.963..785.705 | `fft + chacha20 + crc32_table` | 844.181 | 0.7024..0.9307 |
+| Clocked | 0.977 | 115.459..155.606 | 22.443..30.246 | 17.986..24.239 | 112.762..151.970 | 268.650..362.061 | `fft + chacha20 + crc32` | 895.566 | 0.3000..0.4043 |
+| Clocked | 0.977 | 115.459..155.606 | 22.443..30.246 | 17.986..24.239 | 112.762..151.970 | 268.650..362.061 | `fft + chacha20 + crc32_table` | 844.181 | 0.3182..0.4289 |
+| Clocked | 0.9836 | 86.255..117.457 | 16.766..22.831 | 13.436..18.297 | 84.240..114.713 | 200.698..273.297 | `fft + chacha20 + crc32` | 895.566 | 0.2241..0.3052 |
+| Clocked | 0.9836 | 86.255..117.457 | 16.766..22.831 | 13.436..18.297 | 84.240..114.713 | 200.698..273.297 | `fft + chacha20 + crc32_table` | 844.181 | 0.2377..0.3237 |
+| Gated | 0.9455 | 47.663..53.129 | 2.351..2.634 | 2.286..2.521 | 6.066..6.523 | 58.367..64.807 | `fft + chacha20 + crc32` | 895.566 | 0.0652..0.0724 |
+| Gated | 0.9455 | 47.663..53.129 | 2.351..2.634 | 2.286..2.521 | 6.066..6.523 | 58.367..64.807 | `fft + chacha20 + crc32_table` | 844.181 | 0.0691..0.0768 |
+| Gated | 0.977 | 22.119..24.579 | 1.333..1.464 | 1.173..1.278 | 2.967..3.162 | 27.592..30.483 | `fft + chacha20 + crc32` | 895.566 | 0.0308..0.0340 |
+| Gated | 0.977 | 22.119..24.579 | 1.333..1.464 | 1.173..1.278 | 2.967..3.162 | 27.592..30.483 | `fft + chacha20 + crc32_table` | 844.181 | 0.0327..0.0361 |
+| Gated | 0.9836 | 16.767..18.597 | 1.095..1.207 | 0.939..1.018 | 2.318..2.458 | 21.119..23.280 | `fft + chacha20 + crc32` | 895.566 | 0.0236..0.0260 |
+| Gated | 0.9836 | 16.767..18.597 | 1.095..1.207 | 0.939..1.018 | 2.318..2.458 | 21.119..23.280 | `fft + chacha20 + crc32_table` | 844.181 | 0.0250..0.0276 |
 
 ### stage2-1MHz (UNCALIBRATED (stage2-1MHz, sim inputs; gate open))
 
-| Mode | η | Q15 FFT (nJ) | ChaCha20 (nJ) | CRC-32 (nJ) | Grid cycle (nJ) | Baseline A | Baseline A (nJ) | Ratio | Harmonic detector |
+| Mode | η | Q15 FFT (nJ) | Harmonic detector (nJ) | ChaCha20 (nJ) | CRC-32 (nJ) | Grid cycle (nJ) | Baseline A | Baseline A (nJ) | Ratio |
 |---|---|---|---|---|---|---|---|---|---|
-| Clocked | 0.9624 | 149.321..188.614 | 23.260..29.381 | 145.832..184.207 | 318.414..402.202 | `fft + chacha20 + crc32` | 895.566 | 0.3555..0.4491 | not measured (no golden reference) |
-| Clocked | 0.9624 | 149.321..188.614 | 23.260..29.381 | 145.832..184.207 | 318.414..402.202 | `fft + chacha20 + crc32_table` | 844.181 | 0.3772..0.4764 | not measured (no golden reference) |
-| Clocked | 0.9768 | 102.893..128.010 | 16.028..19.941 | 100.489..125.019 | 219.410..272.969 | `fft + chacha20 + crc32` | 895.566 | 0.2450..0.3048 | not measured (no golden reference) |
-| Clocked | 0.9768 | 102.893..128.010 | 16.028..19.941 | 100.489..125.019 | 219.410..272.969 | `fft + chacha20 + crc32_table` | 844.181 | 0.2599..0.3234 | not measured (no golden reference) |
-| Clocked | 0.9826 | 84.193..103.600 | 13.115..16.138 | 82.225..101.179 | 179.533..220.917 | `fft + chacha20 + crc32` | 895.566 | 0.2005..0.2467 | not measured (no golden reference) |
-| Clocked | 0.9826 | 84.193..103.600 | 13.115..16.138 | 82.225..101.179 | 179.533..220.917 | `fft + chacha20 + crc32_table` | 844.181 | 0.2127..0.2617 | not measured (no golden reference) |
-| Gated | 0.9624 | 28.292..30.956 | 1.403..1.517 | 3.767..3.994 | 33.462..36.467 | `fft + chacha20 + crc32` | 895.566 | 0.0374..0.0407 | not measured (no golden reference) |
-| Gated | 0.9624 | 28.292..30.956 | 1.403..1.517 | 3.767..3.994 | 33.462..36.467 | `fft + chacha20 + crc32_table` | 844.181 | 0.0396..0.0432 | not measured (no golden reference) |
-| Gated | 0.9768 | 19.852..21.521 | 1.035..1.107 | 2.745..2.885 | 23.632..25.513 | `fft + chacha20 + crc32` | 895.566 | 0.0264..0.0285 | not measured (no golden reference) |
-| Gated | 0.9768 | 19.852..21.521 | 1.035..1.107 | 2.745..2.885 | 23.632..25.513 | `fft + chacha20 + crc32_table` | 844.181 | 0.0280..0.0302 | not measured (no golden reference) |
-| Gated | 0.9826 | 16.452..17.721 | 0.887..0.941 | 2.333..2.438 | 19.672..21.101 | `fft + chacha20 + crc32` | 895.566 | 0.0220..0.0236 | not measured (no golden reference) |
-| Gated | 0.9826 | 16.452..17.721 | 0.887..0.941 | 2.333..2.438 | 19.672..21.101 | `fft + chacha20 + crc32_table` | 844.181 | 0.0233..0.0250 | not measured (no golden reference) |
+| Clocked | 0.9624 | 149.321..188.614 | 29.025..36.662 | 23.260..29.381 | 145.832..184.207 | 347.439..438.864 | `fft + chacha20 + crc32` | 895.566 | 0.3880..0.4900 |
+| Clocked | 0.9624 | 149.321..188.614 | 29.025..36.662 | 23.260..29.381 | 145.832..184.207 | 347.439..438.864 | `fft + chacha20 + crc32_table` | 844.181 | 0.4116..0.5199 |
+| Clocked | 0.9768 | 102.893..128.010 | 20.000..24.882 | 16.028..19.941 | 100.489..125.019 | 239.410..297.851 | `fft + chacha20 + crc32` | 895.566 | 0.2673..0.3326 |
+| Clocked | 0.9768 | 102.893..128.010 | 20.000..24.882 | 16.028..19.941 | 100.489..125.019 | 239.410..297.851 | `fft + chacha20 + crc32_table` | 844.181 | 0.2836..0.3528 |
+| Clocked | 0.9826 | 84.193..103.600 | 16.365..20.138 | 13.115..16.138 | 82.225..101.179 | 195.898..241.055 | `fft + chacha20 + crc32` | 895.566 | 0.2187..0.2692 |
+| Clocked | 0.9826 | 84.193..103.600 | 16.365..20.138 | 13.115..16.138 | 82.225..101.179 | 195.898..241.055 | `fft + chacha20 + crc32_table` | 844.181 | 0.2321..0.2855 |
+| Gated | 0.9624 | 28.292..30.956 | 1.481..1.618 | 1.403..1.517 | 3.767..3.994 | 34.943..38.085 | `fft + chacha20 + crc32` | 895.566 | 0.0390..0.0425 |
+| Gated | 0.9624 | 28.292..30.956 | 1.481..1.618 | 1.403..1.517 | 3.767..3.994 | 34.943..38.085 | `fft + chacha20 + crc32_table` | 844.181 | 0.0414..0.0451 |
+| Gated | 0.9768 | 19.852..21.521 | 1.144..1.231 | 1.035..1.107 | 2.745..2.885 | 24.776..26.743 | `fft + chacha20 + crc32` | 895.566 | 0.0277..0.0299 |
+| Gated | 0.9768 | 19.852..21.521 | 1.144..1.231 | 1.035..1.107 | 2.745..2.885 | 24.776..26.743 | `fft + chacha20 + crc32_table` | 844.181 | 0.0293..0.0317 |
+| Gated | 0.9826 | 16.452..17.721 | 1.009..1.075 | 0.887..0.941 | 2.333..2.438 | 20.681..22.175 | `fft + chacha20 + crc32` | 895.566 | 0.0231..0.0248 |
+| Gated | 0.9826 | 16.452..17.721 | 1.009..1.075 | 0.887..0.941 | 2.333..2.438 | 20.681..22.175 | `fft + chacha20 + crc32_table` | 844.181 | 0.0245..0.0263 |
+
+### Harmonic detector on the test waveforms
+
+Each `harmonic::TEST_WAVEFORMS` grid cycle (64 samples from the FFT's own cosine table; harmonics in % of a 0.8 full-scale fundamental) through the array's FFT (equal to `fft_q15`) and the detector's two runs at the first two classes, every flags word equal to the golden one (bit 0 the THD trip, bit h harmonic h's). THD (%) = 100·√(P_H/P_1), for reading only: the detector compares integers.
+
+| Waveform | Class | P_1 | P_H (h = 2..=10) | THD (%) | Over the individual limit | Over the THD limit | Flags |
+|---|---|---|---|---|---|---|---|
+| clean | V ≤ 1.0 kV | 171767236 | 0 | 0.000 | none | no | `0x0000` |
+| clean | 1 kV < V ≤ 69 kV | 171767236 | 0 | 0.000 | none | no | `0x0000` |
+| 5th 6 % | V ≤ 1.0 kV | 171767236 | 618272 | 6.000 | h5 | no | `0x0020` |
+| 5th 6 % | 1 kV < V ≤ 69 kV | 171767236 | 618272 | 6.000 | h5 | yes | `0x0021` |
+| 3rd 2.5 %, 5th 4 %, 7th 2.5 % | V ≤ 1.0 kV | 171767236 | 489047 | 5.336 | none | no | `0x0000` |
+| 3rd 2.5 %, 5th 4 %, 7th 2.5 % | 1 kV < V ≤ 69 kV | 171767236 | 489047 | 5.336 | h5 | yes | `0x0021` |
+| 3rd 4 %, 5th 6 %, 7th 4 %, 9th 0.5 % | V ≤ 1.0 kV | 171767236 | 1172892 | 8.263 | h5 | yes | `0x0021` |
+| 3rd 4 %, 5th 6 %, 7th 4 %, 9th 0.5 % | 1 kV < V ≤ 69 kV | 171767236 | 1172892 | 8.263 | h3, h5, h7 | yes | `0x00a9` |
 
 ### Continuous vs burst, one grid period at 50 Hz [I]
 
-Assumed: three kernels back to back on one tank, configuration load not priced [I]. Tank: one #18 reference bank per rail, 8 rails (`recant_spice::bank::Design::new`, equal Q), trimmed for the burst's mean data load and ballast; stored energy, motional loss per cycle and the slowest harmonic's envelope τ from its steady state. Continuous = idle cycles × the banks' loss per cycle, a LOWER BOUND; burst = stored (drained, none recovered) + the 5-τ ring-up [I] cycles × the loss per cycle, an UPPER BOUND. Both bounds are of the banks' own loss; the rails' resistive loss in idle and ring-up cycles, the idle ballast and the array's idle energy are not priced in either. Both add the burst's ballast enables.
+Assumed: the four stages' runs (the FFT, the detector's two lane runs, ChaCha20, CRC-32) back to back on one tank, configuration load not priced [I]. Tank: one #18 reference bank per rail, 8 rails (`recant_spice::bank::Design::new`, equal Q), trimmed for the burst's mean data load and ballast; stored energy, motional loss per cycle and the slowest harmonic's envelope τ from its steady state. Continuous = idle cycles × the banks' loss per cycle, a LOWER BOUND; burst = stored (drained, none recovered) + the 5-τ ring-up [I] cycles × the loss per cycle, an UPPER BOUND. Both bounds are of the banks' own loss; the rails' resistive loss in idle and ring-up cycles, the idle ballast and the array's idle energy are not priced in either. Both add the burst's ballast enables.
 
 | Set | Label | Mode | η | Busy cycles | Period cycles | Peak load (pF) | Mean load (pF) | Ballast bits | Stored (pJ) | Loss/cycle (fJ) | τ (cycles) | Ring-up (cycles) | Fits | Continuous (nJ) | Burst (nJ) | Break-even idle cycles | Ledger (nJ) | Continuous total (nJ) | Burst total (nJ) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 6297 | 200000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 275.754 | 7.756 | 5448 | 246.207..331.815 | 521.961..607.569 | 253.963..339.571 |
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 6297 | 200000 | 17.447 | 8.142 | 14 | 233.584 | 620.608 | 1045 | 5227 | yes | 120.355 | 3.619 | 5604 | 26.259..29.019 | 146.614..149.374 | 29.878..32.638 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 6297 | 20000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 14.332 | 6.485 | 6201 | 219.410..272.969 | 233.742..287.301 | 225.895..279.454 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 6297 | 20000 | 17.447 | 8.142 | 14 | 171.615 | 455.959 | 1203 | 6017 | yes | 6.352 | 3.019 | 6393 | 23.632..25.513 | 29.983..31.865 | 26.650..28.532 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Clocked | 0.977 | 6871 | 200000 | 39.608 | 39.608 | 0 | 524.657 | 1423.594 | 1016 | 5080 | yes | 274.937 | 7.756 | 5448 | 268.650..362.061 | 543.587..636.998 | 276.406..369.817 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | Gated | 0.977 | 6872 | 200000 | 17.447 | 7.689 | 14 | 233.584 | 620.608 | 1045 | 5227 | yes | 120.030 | 3.651 | 5604 | 27.592..30.483 | 147.622..150.513 | 31.243..34.134 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Clocked | 0.9768 | 6871 | 20000 | 39.608 | 39.608 | 0 | 385.463 | 1045.912 | 1166 | 5832 | yes | 13.732 | 6.485 | 6201 | 239.410..297.851 | 253.142..311.583 | 245.895..304.337 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | Gated | 0.9768 | 6872 | 20000 | 17.447 | 7.689 | 14 | 171.615 | 455.959 | 1203 | 6017 | yes | 6.113 | 3.042 | 6393 | 24.776..26.743 | 30.889..32.856 | 27.818..29.786 |
 
 ## App 3: infra_vibration_anomaly (#48)
 

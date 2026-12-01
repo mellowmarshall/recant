@@ -45,8 +45,8 @@ A CR2032 sensor node that wakes once per event, samples its ADC, runs one event 
 
 | App | Unit | Set | Label | Ledger rows | Recant (nJ) | Recant active (ms) | Baseline A | Baseline A (nJ) | Baseline A active (ms) | Compute ratio | ADC samples | Wake + ADC + IO (nJ) | Frame (bytes) | Source |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | one grid cycle (Q15 FFT + ChaCha20 + CRC-32) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 23.643..727.824 | 1.1524 | `fft + chacha20 + crc32_table` | 844.181 | 0.6622 | 0.0280..0.8622 | 64 | 402.0 | 126 | `recant_engine::apps_grid` rows and tank |
-| App 1: grid_phasor_monitor (#45) | one grid cycle (Q15 FFT + ChaCha20 + CRC-32) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 22.691..408.687 | 12.3138 | `fft + chacha20 + crc32_table` | 844.181 | 0.6622 | 0.0269..0.4841 | 64 | 402.0 | 126 | `recant_engine::apps_grid` rows and tank |
+| App 1: grid_phasor_monitor (#45) | one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 24.770..793.462 | 1.2099 | `fft + chacha20 + crc32_table` | 844.181 | 0.6622 | 0.0293..0.9399 | 64 | 402.0 | 126 | `recant_engine::apps_grid` rows and tank (Baseline A has no harmonic detector row: the ratio is conservative against Recant [I]) |
+| App 1: grid_phasor_monitor (#45) | one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 23.723..445.349 | 12.8888 | `fft + chacha20 + crc32_table` | 844.181 | 0.6622 | 0.0281..0.5276 | 64 | 402.0 | 126 | `recant_engine::apps_grid` rows and tank (Baseline A has no harmonic detector row: the ratio is conservative against Recant [I]) |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | one 12-step stream of the scalar Q16.16 Kalman filter on 4 PEs | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 6.505..332.970 | 0.8694 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28064.059 | 22.7089 | 0.0002..0.0119 | 12 | 246.0 | 104 | `recant_cli::apps_battery_ekf` rows and tank (Baseline A runs `EkfQ16`, another filter [I]) |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | one 12-step stream of the scalar Q16.16 Kalman filter on 4 PEs | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 6.071..188.137 | 9.1600 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28064.059 | 22.7089 | 0.0002..0.0067 | 12 | 246.0 | 104 | `recant_cli::apps_battery_ekf` rows and tank (Baseline A runs `EkfQ16`, another filter [I]) |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | one inference (Q15 FIR + the qcnn GEMM tiles and max-pooling runs) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 141.253..2275.107 | 2.5009 | `fir + qcnn_im2col` | 10540.820 | 8.5847 | 0.0134..0.2158 | 64 | 402.0 | 12 | `recant_engine::apps_vib` rows and tank |
@@ -64,14 +64,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 
 | App | Set | Rate (Hz) | Fits | Compute ratio | System ratio | Recant load (µW) | Baseline A load (µW) |
 |---|---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 0.1 | both | 0.0280..0.8622 | 0.8572..0.9798 | 0.493..0.563 | 0.575 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | both | 0.0280..0.8622 | 0.5162..0.9314 | 0.876..1.580 | 1.696 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | both | 0.0280..0.8622 | 0.3645..0.9099 | 4.706..11.748 | 12.912 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | both | 0.0280..0.8622 | 0.3439..0.9070 | 43.014..113.432 | 125.068 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | both | 0.0269..0.4841 | 0.8570..0.9242 | 0.492..0.531 | 0.575 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | both | 0.0269..0.4841 | 0.5157..0.7433 | 0.875..1.261 | 1.696 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | both | 0.0269..0.4841 | 0.3638..0.6627 | 4.697..8.557 | 12.912 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0269..0.4841 | 0.3432..0.6518 | 42.919..81.519 | 125.068 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 0.1 | both | 0.0293..0.9399 | 0.8574..0.9912 | 0.493..0.570 | 0.575 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | both | 0.0293..0.9399 | 0.5169..0.9701 | 0.877..1.645 | 1.696 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | both | 0.0293..0.9399 | 0.3654..0.9607 | 4.718..12.405 | 12.912 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | both | 0.0293..0.9399 | 0.3448..0.9594 | 43.127..119.996 | 125.068 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | both | 0.0281..0.5276 | 0.8572..0.9306 | 0.493..0.535 | 0.575 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | both | 0.0281..0.5276 | 0.5163..0.7649 | 0.876..1.297 | 1.696 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | both | 0.0281..0.5276 | 0.3646..0.6911 | 4.707..8.923 | 12.912 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0281..0.5276 | 0.3440..0.6811 | 43.022..85.185 | 125.068 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 0.1 | both | 0.0002..0.0119 | 0.1448..0.1548 | 0.475..0.508 | 3.281 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 1 | both | 0.0002..0.0119 | 0.0244..0.0358 | 0.703..1.029 | 28.760 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | both | 0.0002..0.0119 | 0.0105..0.0220 | 2.975..6.240 | 283.551 |
@@ -125,14 +125,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | none (battery only) | 2246.717..3652.500 | 6.151..10.000 | BATTERY-LIMITED | 2055.646 | 5.628 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | none (battery only) | 2134.784..3652.500 | 5.845..10.000 | BATTERY-LIMITED | 2055.646 | 5.628 | BATTERY-LIMITED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | none (battery only) | 246.273..642.353 | 0.674..1.759 | BATTERY-LIMITED | 223.501 | 0.612 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | indoor photovoltaic | 298.559..1182.501 | 0.817..3.238 | BATTERY-LIMITED | 265.736 | 0.728 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | wearable TEG | 334.016..2040.360 | 0.914..5.586 | BATTERY-LIMITED | 293.464 | 0.803 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | piezo vibration | 438.067..3652.500 | 1.199..10.000 | BATTERY-LIMITED..SELF-POWERED | 370.856 | 1.015 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | none (battery only) | 232.888..640.704 | 0.638..1.754 | BATTERY-LIMITED | 223.501 | 0.612 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | indoor photovoltaic | 279.111..1176.924 | 0.764..3.222 | BATTERY-LIMITED | 265.736 | 0.728 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | wearable TEG | 309.862..2023.813 | 0.848..5.541 | BATTERY-LIMITED | 293.464 | 0.803 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | piezo vibration | 397.436..3652.500 | 1.088..10.000 | BATTERY-LIMITED..SELF-POWERED | 370.856 | 1.015 | BATTERY-LIMITED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 3652.500 | 10.000 | BATTERY-LIMITED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
@@ -141,7 +141,7 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | none (battery only) | 3015.475..3652.500 | 8.256..10.000 | BATTERY-LIMITED | 2055.646 | 5.628 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | none (battery only) | 2901.425..3652.500 | 7.944..10.000 | BATTERY-LIMITED | 2055.646 | 5.628 | BATTERY-LIMITED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
@@ -316,12 +316,12 @@ The highest event rate each harvester carries with no drain on the cell but its 
 
 | App | Set | Harvester | Recant neutral (Hz) | Baseline A neutral (Hz) | Recant max rate (Hz) | Baseline A max rate (Hz) |
 |---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | indoor photovoltaic | 17.304..45.930 | 15.688 | 867.737 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | wearable TEG | 26.155..69.424 | 23.712 | 867.737 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | piezo vibration | 43.856..116.412 | 39.761 | 867.737 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | indoor photovoltaic | 24.115..46.033 | 15.688 | 81.210 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | wearable TEG | 36.451..69.580 | 23.712 | 81.210 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | piezo vibration | 61.121..116.673 | 39.761 | 81.210 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | indoor photovoltaic | 16.354..45.809 | 15.688 | 826.499 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | wearable TEG | 24.718..69.241 | 23.712 | 826.499 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | piezo vibration | 41.448..116.105 | 39.761 | 826.499 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | indoor photovoltaic | 23.072..45.922 | 15.688 | 77.587 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | wearable TEG | 34.873..69.411 | 23.712 | 77.587 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | piezo vibration | 58.476..116.390 | 39.761 | 77.587 | 1510.054 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | indoor photovoltaic | 33.767..77.424 | 0.691 | 1150.255 | 44.036 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | wearable TEG | 51.039..117.028 | 1.044 | 1150.255 | 44.036 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | piezo vibration | 85.583..196.234 | 1.750 | 1150.255 | 44.036 |
@@ -442,8 +442,8 @@ Each app at its first set: the system ratio without and with the radio at the to
 
 | App | Set | TX | Bytes on air | Compute ratio | no radio at 10 Hz | no radio at 100 Hz | with radio at 10 Hz | with radio at 100 Hz |
 |---|---|---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 0.0280..0.8622 | 0.3645..0.9099 | 0.3439..0.9070 | 0.9467..0.9965 | 0.9466..0.9965 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 0.0280..0.8622 | 0.3645..0.9099 | 0.3439..0.9070 | 0.9503..0.9968 | 0.9502..0.9968 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 0.0293..0.9399 | 0.3654..0.9607 | 0.3448..0.9594 | 0.9468..0.9985 | 0.9467..0.9985 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 0.0293..0.9399 | 0.3654..0.9607 | 0.3448..0.9594 | 0.9504..0.9986 | 0.9503..0.9986 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 104 | 0.0002..0.0119 | 0.0105..0.0220 | 0.0091..0.0206 | 0.2986..0.4956 | 0.2979..0.4952 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 32 | 0.0002..0.0119 | 0.0105..0.0220 | 0.0091..0.0206 | 0.1215..0.2412 | 0.1204..0.2404 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 12 | 0.0134..0.2158 | 0.0535..0.2477 | 0.0500..0.2450 | 0.1567..0.4121 | 0.1539..0.4104 |
@@ -461,10 +461,10 @@ Compute + sensor = compute plus the wake, ADC and IO overhead. Neutral = the pie
 
 | App | Set | TX | Bytes on air | Radio (nJ) [I] | Recant compute + sensor (nJ) | Baseline A compute + sensor (nJ) | Radio / Recant compute + sensor | Recant neutral with radio (Hz) | Baseline A neutral with radio (Hz) |
 |---|---|---|---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 14112.0..32256.0 | 425.643..1129.824 | 1246.181 | 12.490..75.782 | 1.484..3.408 | 1.479..3.226 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 425.643..1129.824 | 1246.181 | 13.482..81.796 | 1.378..3.165 | 1.374..3.007 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 126 | 14112.0..32256.0 | 424.691..810.687 | 1246.181 | 17.407..75.952 | 1.498..3.409 | 1.479..3.226 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 424.691..810.687 | 1246.181 | 18.789..81.980 | 1.391..3.165 | 1.374..3.007 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 14112.0..32256.0 | 426.770..1195.462 | 1246.181 | 11.805..75.582 | 1.481..3.408 | 1.479..3.226 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 426.770..1195.462 | 1246.181 | 12.742..81.580 | 1.376..3.164 | 1.374..3.007 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 126 | 14112.0..32256.0 | 425.723..847.349 | 1246.181 | 16.654..75.768 | 1.497..3.408 | 1.479..3.226 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 425.723..847.349 | 1246.181 | 17.976..81.781 | 1.389..3.165 | 1.374..3.007 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 104 | 11648.0..26624.0 | 252.505..578.970 | 28310.059 | 20.118..105.440 | 1.821..4.164 | 0.902..1.240 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 32 | 3584.0..8192.0 | 252.505..578.970 | 28310.059 | 6.190..32.443 | 5.649..12.915 | 1.357..1.554 |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 104 | 11648.0..26624.0 | 252.071..434.137 | 28310.059 | 26.830..105.621 | 1.831..4.164 | 0.902..1.240 |
@@ -492,22 +492,22 @@ Battery only (no harvester): the CR2032 lifetime with the radio in each side's e
 
 | App | Set | TX | Rate (Hz) | System ratio, no radio | System ratio, with radio | Recant with radio (years) | Recant | Baseline A with radio (years) | Baseline A |
 |---|---|---|---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 0.1 | 0.8572..0.9798 | 0.9587..0.9969 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 1 | 0.5162..0.9314 | 0.9481..0.9966 | 2.225..4.887 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 10 | 0.3645..0.9099 | 0.9467..0.9965 | 0.230..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 100 | 0.3439..0.9070 | 0.9466..0.9965 | 0.023..0.053 | BATTERY-LIMITED | 0.023..0.050 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 0.1 | 0.8572..0.9798 | 0.9609..0.9971 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 1 | 0.5162..0.9314 | 0.9515..0.9968 | 2.072..4.562 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 10 | 0.3645..0.9099 | 0.9503..0.9968 | 0.213..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 100 | 0.3439..0.9070 | 0.9502..0.9968 | 0.021..0.049 | BATTERY-LIMITED | 0.021..0.047 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 0.1 | 0.8570..0.9242 | 0.9586..0.9885 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 1 | 0.5157..0.7433 | 0.9480..0.9872 | 2.246..4.887 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 10 | 0.3638..0.6627 | 0.9467..0.9870 | 0.232..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 100 | 0.3432..0.6518 | 0.9465..0.9870 | — | INFEASIBLE | 0.023..0.050 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 0.1 | 0.8570..0.9242 | 0.9608..0.9893 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 1 | 0.5157..0.7433 | 0.9515..0.9881 | 2.090..4.563 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 10 | 0.3638..0.6627 | 0.9503..0.9879 | 0.215..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 100 | 0.3432..0.6518 | 0.9502..0.9879 | — | INFEASIBLE | 0.021..0.047 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 0.1 | 0.8574..0.9912 | 0.9587..0.9987 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 1 | 0.5169..0.9701 | 0.9482..0.9985 | 2.221..4.886 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 10 | 0.3654..0.9607 | 0.9468..0.9985 | 0.229..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 100 | 0.3448..0.9594 | 0.9467..0.9985 | 0.023..0.053 | BATTERY-LIMITED | 0.023..0.050 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 0.1 | 0.8574..0.9912 | 0.9609..0.9987 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 1 | 0.5169..0.9701 | 0.9516..0.9986 | 2.068..4.562 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 10 | 0.3654..0.9607 | 0.9504..0.9986 | 0.213..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 100 | 0.3448..0.9594 | 0.9503..0.9986 | 0.021..0.049 | BATTERY-LIMITED | 0.021..0.047 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 0.1 | 0.8572..0.9306 | 0.9587..0.9895 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 1 | 0.5163..0.7649 | 0.9481..0.9883 | 2.243..4.887 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 10 | 0.3646..0.6911 | 0.9467..0.9881 | 0.232..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 100 | 0.3440..0.6811 | 0.9466..0.9881 | — | INFEASIBLE | 0.023..0.050 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 0.1 | 0.8572..0.9306 | 0.9609..0.9902 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 1 | 0.5163..0.7649 | 0.9515..0.9891 | 2.088..4.562 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 10 | 0.3646..0.6911 | 0.9503..0.9890 | 0.215..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 100 | 0.3440..0.6811 | 0.9502..0.9889 | — | INFEASIBLE | 0.021..0.047 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 0.1 | 0.1448..0.1548 | 0.3689..0.5334 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 1 | 0.0244..0.0358 | 0.3056..0.4993 | 2.709..5.869 | BATTERY-LIMITED | 1.371..1.870 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 10 | 0.0105..0.0220 | 0.2986..0.4956 | 0.282..0.640 | BATTERY-LIMITED | 0.140..0.192 | BATTERY-LIMITED |

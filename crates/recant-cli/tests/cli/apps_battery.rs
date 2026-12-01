@@ -89,6 +89,13 @@ fn battery_events_are_the_live_engine_apps_against_baseline_a() {
         );
         let rs: Vec<_> = grid.iter().filter(|r| r.set == q.name).collect();
         assert_eq!(e.rows, rs.len());
+        // Recant's side includes the harmonic detector, Baseline A's
+        // (`apps_grid::BASELINED`) cannot: disclosed, conservative.
+        assert!(e.unit.contains("harmonic detector"), "{e:?}");
+        assert!(
+            e.source.contains("conservative against Recant [I]"),
+            "{e:?}"
+        );
         let mut lo = f64::INFINITY;
         for r in &rs {
             let k = tank.iter().find(|k| k.set == r.set && k.mode == r.mode);

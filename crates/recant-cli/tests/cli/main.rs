@@ -23,6 +23,7 @@ mod cost_recur_more;
 mod cost_recur_tight;
 mod deny;
 mod diagnostics;
+mod diff_eta;
 mod energy;
 mod energy_budgets;
 mod energy_lock;

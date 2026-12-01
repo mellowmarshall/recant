@@ -112,7 +112,9 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // #1025 S3 raised Emu, Interp, Lift, LiftIr and SmtIr by its
             // new and raised budgets alone (whole `aes128::encrypt_block`)
             (Emu, 610_000_000),
-            (Interp, 106_000_000),
+            // #53 raised Interp by its differential η report's budget
+            // alone (2_800_000)
+            (Interp, 108_800_000),
             (Query, 2_600_000_000),
             (Egraph, 2_800_000),
             (Parse, 37_000_000),

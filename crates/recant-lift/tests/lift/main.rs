@@ -121,6 +121,7 @@ mod shifts;
 mod slices;
 mod slices_ptr;
 mod stores;
+mod suite_golden;
 mod suite_tests;
 mod tables;
 mod target32;

@@ -170,15 +170,16 @@ pid::PidQ15::step 32 calls  43,648 -> 36,640  M 0.32-0.42x  Tier B
 
 `poly1305::mac` (#962) is lifted whole at Baseline A's 34-byte message
 (`lifted at cap 34`, compiled under its entry contract from the first):
-61,331 PISA-T steps, `M` 0.33-0.75x, Tier B against the same-algorithm
-`poly1305` row (1,759 retired).
+61,331 PISA-T steps, `M` 0.68-1.54x, depends against the same-algorithm
+`poly1305` row (3,602 retired; profitable on all classes above η
+0.9336..0.9969).
 
 `aes128::encrypt_block` (#1025) is lifted whole (`expand_key` and its ten
 `round`s inlined, each of its 200 S-boxes a call of one `sbox`
 procedure) and called once on Baseline A's FIPS-197 Appendix C.1 block:
 1,303,223 R-MIR and 11,915,548 PISA-T steps (the scorecard's PISA-T
 step limit is 16,000,000), `M` 0.10-0.12x, Tier B against the
-same-algorithm `aes128` row (282,201 retired). Whole-entry coverage is
+same-algorithm `aes128` row (282,683 retired). Whole-entry coverage is
 6/12: all 5 Crypto entries and `pid::PidQ15::step`.
 
 `recant profile`, `recant analyze` and the locks keep the plain compile.

@@ -393,7 +393,7 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
          E_cell/E_CMOS  {}..{}  [SIM on I]  one PISA-T step at {mhz} MHz, TT 25 °C: E_cell {} = slice {:.1} aJ (median wire) .. {:.1} aJ \
          (p90 wire; = median where the pick has none) per bit with copies x W {WORD_BITS} x L {WORD_LEVELS}/{SLICE_LEVELS} = {}; held bits {}..{} \
          x hold {:.1} aJ per bit per cycle = {} (#20 PR #294); over E_CMOS {:.2}..{:.2} pJ per RV32 instruction, the lowest and highest of \
-         Baseline A's {} workloads (gated PicoRV32 at 500 MHz, #22 PRs #277/#279); the low end divides the low E_cell by the high E_CMOS\n\n\
+         Baseline A's {} workloads (gated PicoRV32 at 500 MHz, #22, the #960 run); the low end divides the low E_cell by the high E_CMOS\n\n\
          D/E_CMOS  {}..{}  [SIM on I]  the C_T·V² per step: clocks' delivered energy {} (#20 decks) x C_T·V² per delivered {:.3}..{:.3} \
          (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF) = {}; over the same E_CMOS\n\n\
          eta  {}  [SIM on I]  the #18 bank at {mhz} MHz (PR #296, #142's basis): lowest locked run {} (Q models, alternating trace), \

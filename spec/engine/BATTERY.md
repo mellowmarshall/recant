@@ -14,8 +14,8 @@ One event is one 12-step stream of `spec/lang/examples/scoped/ekf_1d_q16.rc` on 
 
 | Set | Label | Ledger rows | Recant per stream (nJ) | Recant per step (nJ) | Baseline A | Baseline A per stream (nJ) | Baseline A per step (nJ) | Compute ratio |
 |---|---|---|---|---|---|---|---|---|
-| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 6.505..332.970 | 0.542..27.748 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28064.059 | 2338.672 | 0.0002..0.0119 |
-| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 6.071..188.137 | 0.506..15.678 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28064.059 | 2338.672 | 0.0002..0.0067 |
+| stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 6.505..332.970 | 0.542..27.748 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28055.646 | 2337.970 | 0.0002..0.0119 |
+| stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 6.071..188.137 | 0.506..15.678 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28055.646 | 2337.970 | 0.0002..0.0067 |
 
 ## App 4: system_battery_analyzer (#54)
 
@@ -45,18 +45,18 @@ A CR2032 sensor node that wakes once per event, samples its ADC, runs one event 
 
 | App | Unit | Set | Label | Ledger rows | Recant (nJ) | Recant active (ms) | Baseline A | Baseline A (nJ) | Baseline A active (ms) | Compute ratio | ADC samples | Wake + ADC + IO (nJ) | Frame (bytes) | Source |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 24.770..793.462 | 1.2099 | `fft + chacha20 + crc32_table` | 844.181 | 0.6622 | 0.0293..0.9399 | 64 | 402.0 | 126 | `recant_engine::apps_grid` rows and tank (Baseline A has no harmonic detector row: the ratio is conservative against Recant [I]) |
-| App 1: grid_phasor_monitor (#45) | one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 23.723..445.349 | 12.8888 | `fft + chacha20 + crc32_table` | 844.181 | 0.6622 | 0.0281..0.5276 | 64 | 402.0 | 126 | `recant_engine::apps_grid` rows and tank (Baseline A has no harmonic detector row: the ratio is conservative against Recant [I]) |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | one 12-step stream of the scalar Q16.16 Kalman filter on 4 PEs | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 6.505..332.970 | 0.8694 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28064.059 | 22.7089 | 0.0002..0.0119 | 12 | 246.0 | 104 | `recant_cli::apps_battery_ekf` rows and tank (Baseline A runs `EkfQ16`, another filter [I]) |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | one 12-step stream of the scalar Q16.16 Kalman filter on 4 PEs | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 6.071..188.137 | 9.1600 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28064.059 | 22.7089 | 0.0002..0.0067 | 12 | 246.0 | 104 | `recant_cli::apps_battery_ekf` rows and tank (Baseline A runs `EkfQ16`, another filter [I]) |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | one inference (Q15 FIR + the qcnn GEMM tiles and max-pooling runs) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 141.253..2275.107 | 2.5009 | `fir + qcnn_im2col` | 10540.820 | 8.5847 | 0.0134..0.2158 | 64 | 402.0 | 12 | `recant_engine::apps_vib` rows and tank |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | one inference (Q15 FIR + the qcnn GEMM tiles and max-pooling runs) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 136.882..1272.938 | 25.8081 | `fir + qcnn_im2col` | 10540.820 | 8.5847 | 0.0130..0.1208 | 64 | 402.0 | 12 | `recant_engine::apps_vib` rows and tank |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 27.834..592.318 | 1.0356 | `fir + qcnn_im2col` | 10540.820 | 8.5847 | 0.0026..0.0562 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 26.479..332.999 | 11.1410 | `fir + qcnn_im2col` | 10540.820 | 8.5847 | 0.0025..0.0316 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 39.329..792.661 | 1.2108 | `fir + qcnn_im2col` | 10540.820 | 8.5847 | 0.0037..0.0752 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 37.554..444.902 | 12.8930 | `fir + qcnn_im2col` | 10540.820 | 8.5847 | 0.0036..0.0422 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 57.633..1060.700 | 1.4381 | `fir + qcnn_im2col` | 10540.820 | 8.5847 | 0.0055..0.1006 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 55.183..594.618 | 15.1811 | `fir + qcnn_im2col` | 10540.820 | 8.5847 | 0.0052..0.0564 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
+| App 1: grid_phasor_monitor (#45) | one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 24.770..793.462 | 1.2099 | `fft + chacha20 + crc32_table` | 843.954 | 0.6622 | 0.0294..0.9402 | 64 | 402.0 | 126 | `recant_engine::apps_grid` rows and tank (Baseline A has no harmonic detector row: the ratio is conservative against Recant [I]) |
+| App 1: grid_phasor_monitor (#45) | one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 23.723..445.349 | 12.8888 | `fft + chacha20 + crc32_table` | 843.954 | 0.6622 | 0.0281..0.5277 | 64 | 402.0 | 126 | `recant_engine::apps_grid` rows and tank (Baseline A has no harmonic detector row: the ratio is conservative against Recant [I]) |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | one 12-step stream of the scalar Q16.16 Kalman filter on 4 PEs | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 6.505..332.970 | 0.8694 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28055.646 | 22.7092 | 0.0002..0.0119 | 12 | 246.0 | 104 | `recant_cli::apps_battery_ekf` rows and tank (Baseline A runs `EkfQ16`, another filter [I]) |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | one 12-step stream of the scalar Q16.16 Kalman filter on 4 PEs | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 6.071..188.137 | 9.1600 | `ekf_q16` × 12 / 8 (`EkfQ16`, another filter [I]) | 28055.646 | 22.7092 | 0.0002..0.0067 | 12 | 246.0 | 104 | `recant_cli::apps_battery_ekf` rows and tank (Baseline A runs `EkfQ16`, another filter [I]) |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | one inference (Q15 FIR + the qcnn GEMM tiles and max-pooling runs) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 141.253..2275.107 | 2.5009 | `fir + qcnn_im2col` | 10540.758 | 8.5847 | 0.0134..0.2158 | 64 | 402.0 | 12 | `recant_engine::apps_vib` rows and tank |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | one inference (Q15 FIR + the qcnn GEMM tiles and max-pooling runs) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 136.882..1272.938 | 25.8081 | `fir + qcnn_im2col` | 10540.758 | 8.5847 | 0.0130..0.1208 | 64 | 402.0 | 12 | `recant_engine::apps_vib` rows and tank |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 27.834..592.318 | 1.0356 | `fir + qcnn_im2col` | 10540.758 | 8.5847 | 0.0026..0.0562 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 26.479..332.999 | 11.1410 | `fir + qcnn_im2col` | 10540.758 | 8.5847 | 0.0025..0.0316 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 39.329..792.661 | 1.2108 | `fir + qcnn_im2col` | 10540.758 | 8.5847 | 0.0037..0.0752 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 37.554..444.902 | 12.8930 | `fir + qcnn_im2col` | 10540.758 | 8.5847 | 0.0036..0.0422 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-10MHz | CALIBRATED (stage2-10MHz, sim inputs; gate closed) | 6 | 57.633..1060.700 | 1.4381 | `fir + qcnn_im2col` | 10540.758 | 8.5847 | 0.0055..0.1006 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | one inference (Q15 FIR + the ONNX CNN's GEMM tiles and pool and Add runs) | stage2-1MHz | UNCALIBRATED (stage2-1MHz, sim inputs; gate open) | 6 | 55.183..594.618 | 15.1811 | `fir + qcnn_im2col` | 10540.758 | 8.5847 | 0.0052..0.0564 | 64 | 402.0 | 18 | `recant_engine::apps_vib_onnx` rows and tank (Baseline A runs `qcnn`, another network [I]) |
 
 ### Amdahl: compute-only against whole-system ratio
 
@@ -64,54 +64,54 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 
 | App | Set | Rate (Hz) | Fits | Compute ratio | System ratio | Recant load (µW) | Baseline A load (µW) |
 |---|---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 0.1 | both | 0.0293..0.9399 | 0.8574..0.9912 | 0.493..0.570 | 0.575 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | both | 0.0293..0.9399 | 0.5169..0.9701 | 0.877..1.645 | 1.696 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | both | 0.0293..0.9399 | 0.3654..0.9607 | 4.718..12.405 | 12.912 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | both | 0.0293..0.9399 | 0.3448..0.9594 | 43.127..119.996 | 125.068 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | both | 0.0281..0.5276 | 0.8572..0.9306 | 0.493..0.535 | 0.575 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | both | 0.0281..0.5276 | 0.5163..0.7649 | 0.876..1.297 | 1.696 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | both | 0.0281..0.5276 | 0.3646..0.6911 | 4.707..8.923 | 12.912 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0281..0.5276 | 0.3440..0.6811 | 43.022..85.185 | 125.068 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 0.1 | both | 0.0002..0.0119 | 0.1448..0.1548 | 0.475..0.508 | 3.281 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 1 | both | 0.0002..0.0119 | 0.0244..0.0358 | 0.703..1.029 | 28.760 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | both | 0.0002..0.0119 | 0.0105..0.0220 | 2.975..6.240 | 283.551 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 100 | Baseline A INFEASIBLE | 0.0002..0.0119 | 0.0091..0.0206 | 25.700..58.347 | 2831.456 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 0.1 | both | 0.0002..0.0067 | 0.1448..0.1504 | 0.475..0.493 | 3.281 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 1 | both | 0.0002..0.0067 | 0.0244..0.0307 | 0.702..0.884 | 28.760 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | both | 0.0002..0.0067 | 0.0105..0.0169 | 2.971..4.791 | 283.551 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 100 | Baseline A INFEASIBLE | 0.0002..0.0067 | 0.0091..0.0155 | 25.657..43.864 | 2831.456 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 0.1 | both | 0.0294..0.9402 | 0.8574..0.9912 | 0.493..0.570 | 0.575 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | both | 0.0294..0.9402 | 0.5170..0.9702 | 0.877..1.645 | 1.696 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | both | 0.0294..0.9402 | 0.3654..0.9609 | 4.718..12.405 | 12.910 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | both | 0.0294..0.9402 | 0.3449..0.9596 | 43.127..119.996 | 125.045 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | both | 0.0281..0.5277 | 0.8573..0.9306 | 0.493..0.535 | 0.575 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | both | 0.0281..0.5277 | 0.5164..0.7650 | 0.876..1.297 | 1.696 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | both | 0.0281..0.5277 | 0.3646..0.6912 | 4.707..8.923 | 12.910 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0281..0.5277 | 0.3441..0.6812 | 43.022..85.185 | 125.045 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 0.1 | both | 0.0002..0.0119 | 0.1449..0.1548 | 0.475..0.508 | 3.280 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 1 | both | 0.0002..0.0119 | 0.0244..0.0358 | 0.703..1.029 | 28.752 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | both | 0.0002..0.0119 | 0.0105..0.0220 | 2.975..6.240 | 283.466 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 100 | Baseline A INFEASIBLE | 0.0002..0.0119 | 0.0091..0.0206 | 25.700..58.347 | 2830.615 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 0.1 | both | 0.0002..0.0067 | 0.1449..0.1504 | 0.475..0.493 | 3.280 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 1 | both | 0.0002..0.0067 | 0.0244..0.0308 | 0.702..0.884 | 28.752 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | both | 0.0002..0.0067 | 0.0105..0.0169 | 2.971..4.791 | 283.466 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 100 | Baseline A INFEASIBLE | 0.0002..0.0067 | 0.0091..0.0155 | 25.657..43.864 | 2830.615 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 0.1 | both | 0.0134..0.2158 | 0.3266..0.4648 | 0.504..0.718 | 1.544 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 1 | both | 0.0134..0.2158 | 0.0872..0.2745 | 0.993..3.127 | 11.393 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 10 | both | 0.0134..0.2158 | 0.0535..0.2477 | 5.883..27.221 | 109.878 |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 100 | both | 0.0134..0.2158 | 0.0500..0.2450 | 54.775..268.161 | 1094.732 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 100 | both | 0.0134..0.2158 | 0.0500..0.2450 | 54.775..268.161 | 1094.726 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 0.1 | both | 0.0130..0.1208 | 0.3263..0.3999 | 0.504..0.617 | 1.544 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 1 | both | 0.0130..0.1208 | 0.0868..0.1865 | 0.989..2.125 | 11.393 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 10 | both | 0.0130..0.1208 | 0.0531..0.1565 | 5.839..17.199 | 109.878 |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0130..0.1208 | 0.0496..0.1534 | 54.338..167.944 | 1094.732 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0130..0.1208 | 0.0496..0.1534 | 54.338..167.944 | 1094.726 |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 0.1 | both | 0.0026..0.0562 | 0.3192..0.3558 | 0.493..0.549 | 1.544 |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | both | 0.0026..0.0562 | 0.0772..0.1268 | 0.880..1.444 | 11.393 |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | both | 0.0026..0.0562 | 0.0432..0.0946 | 4.748..10.393 | 109.878 |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | both | 0.0026..0.0562 | 0.0397..0.0912 | 43.433..99.882 | 1094.732 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | both | 0.0026..0.0562 | 0.0397..0.0912 | 43.433..99.882 | 1094.726 |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 0.1 | both | 0.0025..0.0316 | 0.3191..0.3390 | 0.493..0.523 | 1.544 |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | both | 0.0025..0.0316 | 0.0771..0.1040 | 0.878..1.185 | 11.393 |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | both | 0.0025..0.0316 | 0.0431..0.0710 | 4.735..7.800 | 109.878 |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0025..0.0316 | 0.0396..0.0676 | 43.298..73.950 | 1094.732 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0025..0.0316 | 0.0396..0.0676 | 43.298..73.950 | 1094.726 |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 0.1 | both | 0.0037..0.0752 | 0.3200..0.3688 | 0.494..0.569 | 1.544 |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | both | 0.0037..0.0752 | 0.0782..0.1444 | 0.891..1.645 | 11.393 |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | both | 0.0037..0.0752 | 0.0443..0.1128 | 4.863..12.397 | 109.878 |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | both | 0.0037..0.0752 | 0.0407..0.1095 | 44.583..119.916 | 1094.732 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | both | 0.0037..0.0752 | 0.0407..0.1095 | 44.583..119.916 | 1094.726 |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 0.1 | both | 0.0036..0.0422 | 0.3199..0.3462 | 0.494..0.535 | 1.544 |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | both | 0.0036..0.0422 | 0.0781..0.1138 | 0.890..1.297 | 11.393 |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | both | 0.0036..0.0422 | 0.0441..0.0812 | 4.846..8.919 | 109.878 |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0036..0.0422 | 0.0406..0.0778 | 44.405..85.140 | 1094.732 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0036..0.0422 | 0.0406..0.0778 | 44.405..85.140 | 1094.726 |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 0.1 | both | 0.0055..0.1006 | 0.3212..0.3861 | 0.496..0.596 | 1.544 |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 1 | both | 0.0055..0.1006 | 0.0798..0.1679 | 0.910..1.913 | 11.393 |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 10 | both | 0.0055..0.1006 | 0.0459..0.1372 | 5.046..15.077 | 109.878 |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 100 | both | 0.0055..0.1006 | 0.0424..0.1340 | 46.413..146.720 | 1094.732 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 100 | both | 0.0055..0.1006 | 0.0424..0.1340 | 46.413..146.720 | 1094.726 |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 0.1 | both | 0.0052..0.0564 | 0.3210..0.3559 | 0.496..0.550 | 1.544 |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 1 | both | 0.0052..0.0564 | 0.0796..0.1270 | 0.907..1.447 | 11.393 |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 10 | both | 0.0052..0.0564 | 0.0457..0.0948 | 5.022..10.416 | 109.878 |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0052..0.0564 | 0.0422..0.0914 | 46.168..100.112 | 1094.732 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 100 | Recant INFEASIBLE | 0.0052..0.0564 | 0.0422..0.0914 | 46.168..100.112 | 1094.726 |
 
 ### CR2032 lifetime
 
@@ -125,14 +125,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | none (battery only) | 2134.784..3652.500 | 5.845..10.000 | BATTERY-LIMITED | 2055.646 | 5.628 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | none (battery only) | 2134.784..3652.500 | 5.845..10.000 | BATTERY-LIMITED | 2055.987 | 5.629 | BATTERY-LIMITED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | none (battery only) | 232.888..640.704 | 0.638..1.754 | BATTERY-LIMITED | 223.501 | 0.612 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | indoor photovoltaic | 279.111..1176.924 | 0.764..3.222 | BATTERY-LIMITED | 265.736 | 0.728 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | wearable TEG | 309.862..2023.813 | 0.848..5.541 | BATTERY-LIMITED | 293.464 | 0.803 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | piezo vibration | 397.436..3652.500 | 1.088..10.000 | BATTERY-LIMITED..SELF-POWERED | 370.856 | 1.015 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | none (battery only) | 232.888..640.704 | 0.638..1.754 | BATTERY-LIMITED | 223.542 | 0.612 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | indoor photovoltaic | 279.111..1176.924 | 0.764..3.222 | BATTERY-LIMITED | 265.793 | 0.728 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | wearable TEG | 309.862..2023.813 | 0.848..5.541 | BATTERY-LIMITED | 293.533 | 0.804 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | 100 | piezo vibration | 397.436..3652.500 | 1.088..10.000 | BATTERY-LIMITED..SELF-POWERED | 370.967 | 1.016 | BATTERY-LIMITED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 3652.500 | 10.000 | BATTERY-LIMITED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
@@ -141,26 +141,26 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | none (battery only) | 2901.425..3652.500 | 7.944..10.000 | BATTERY-LIMITED | 2055.646 | 5.628 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | none (battery only) | 2901.425..3652.500 | 7.944..10.000 | BATTERY-LIMITED | 2055.987 | 5.629 | BATTERY-LIMITED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 1: grid_phasor_monitor (#45) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | none (battery only) | — | — | INFEASIBLE | 223.501 | 0.612 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | indoor photovoltaic | — | — | INFEASIBLE | 265.736 | 0.728 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | wearable TEG | — | — | INFEASIBLE | 293.464 | 0.803 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | piezo vibration | — | — | INFEASIBLE | 370.856 | 1.015 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | none (battery only) | — | — | INFEASIBLE | 223.542 | 0.612 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | indoor photovoltaic | — | — | INFEASIBLE | 265.793 | 0.728 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | wearable TEG | — | — | INFEASIBLE | 293.533 | 0.804 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | 100 | piezo vibration | — | — | INFEASIBLE | 370.967 | 1.016 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 0.1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 3652.500 | 10.000 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 952.419 | 2.608 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 2951.182 | 8.080 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 952.690 | 2.608 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 2953.790 | 8.087 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 98.920 | 0.271 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 106.405 | 0.291 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 110.589 | 0.303 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 120.028 | 0.329 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 98.949 | 0.271 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 106.439 | 0.291 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 110.625 | 0.303 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 120.071 | 0.329 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 100 | none (battery only) | 475.751..1062.505 | 1.303..2.909 | BATTERY-LIMITED | — | — | INFEASIBLE |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 100 | indoor photovoltaic | 718.996..3652.500 | 1.969..10.000 | BATTERY-LIMITED | — | — | INFEASIBLE |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | 100 | wearable TEG | 965.928..3652.500 | 2.645..10.000 | BATTERY-LIMITED..SELF-POWERED | — | — | INFEASIBLE |
@@ -169,14 +169,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 952.419 | 2.608 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 2951.182 | 8.080 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 952.690 | 2.608 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 2953.790 | 8.087 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 98.920 | 0.271 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 106.405 | 0.291 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 110.589 | 0.303 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 120.028 | 0.329 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 98.949 | 0.271 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 106.439 | 0.291 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 110.625 | 0.303 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 120.071 | 0.329 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 100 | none (battery only) | 630.129..1064.247 | 1.725..2.914 | BATTERY-LIMITED | — | — | INFEASIBLE |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 100 | indoor photovoltaic | 1141.728..3652.500 | 3.126..10.000 | BATTERY-LIMITED | — | — | INFEASIBLE |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | 100 | wearable TEG | 1921.931..3652.500 | 5.262..10.000 | BATTERY-LIMITED..SELF-POWERED | — | — | INFEASIBLE |
@@ -185,14 +185,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.371 | 6.331 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.383 | 6.331 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 10 | none (battery only) | 1004.784..3652.500 | 2.751..10.000 | BATTERY-LIMITED | 254.184 | 0.696 | BATTERY-LIMITED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 10 | indoor photovoltaic | 3519.545..3652.500 | 9.636..10.000 | BATTERY-LIMITED..SELF-POWERED | 310.265 | 0.849 | BATTERY-LIMITED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.737 | 0.955 | BATTERY-LIMITED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.740 | 1.270 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 10 | none (battery only) | 1004.784..3652.500 | 2.751..10.000 | BATTERY-LIMITED | 254.185 | 0.696 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 10 | indoor photovoltaic | 3519.545..3652.500 | 9.636..10.000 | BATTERY-LIMITED..SELF-POWERED | 310.267 | 0.849 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.739 | 0.955 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.745 | 1.270 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 100 | none (battery only) | 104.581..506.343 | 0.286..1.386 | BATTERY-LIMITED | 25.673 | 0.070 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 100 | indoor photovoltaic | 112.983..791.243 | 0.309..2.166 | BATTERY-LIMITED | 26.151 | 0.072 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | 100 | wearable TEG | 117.712..1100.985 | 0.322..3.014 | BATTERY-LIMITED | 26.396 | 0.072 | BATTERY-LIMITED |
@@ -201,14 +201,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.371 | 6.331 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.383 | 6.331 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 10 | none (battery only) | 1565.161..3652.500 | 4.285..10.000 | BATTERY-LIMITED | 254.184 | 0.696 | BATTERY-LIMITED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.265 | 0.849 | BATTERY-LIMITED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.737 | 0.955 | BATTERY-LIMITED |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.740 | 1.270 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 10 | none (battery only) | 1565.161..3652.500 | 4.285..10.000 | BATTERY-LIMITED | 254.185 | 0.696 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.267 | 0.849 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.739 | 0.955 | BATTERY-LIMITED |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.745 | 1.270 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 100 | none (battery only) | — | — | INFEASIBLE | 25.673 | 0.070 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 100 | indoor photovoltaic | — | — | INFEASIBLE | 26.151 | 0.072 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | 100 | wearable TEG | — | — | INFEASIBLE | 26.396 | 0.072 | BATTERY-LIMITED |
@@ -217,14 +217,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.371 | 6.331 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.383 | 6.331 | BATTERY-LIMITED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | none (battery only) | 2519.438..3652.500 | 6.898..10.000 | BATTERY-LIMITED | 254.184 | 0.696 | BATTERY-LIMITED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.265 | 0.849 | BATTERY-LIMITED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.737 | 0.955 | BATTERY-LIMITED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.740 | 1.270 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | none (battery only) | 2519.438..3652.500 | 6.898..10.000 | BATTERY-LIMITED | 254.185 | 0.696 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.267 | 0.849 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.739 | 0.955 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.745 | 1.270 | BATTERY-LIMITED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | none (battery only) | 279.429..636.263 | 0.765..1.742 | BATTERY-LIMITED | 25.673 | 0.070 | BATTERY-LIMITED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | indoor photovoltaic | 348.721..1162.026 | 0.955..3.181 | BATTERY-LIMITED | 26.151 | 0.072 | BATTERY-LIMITED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | wearable TEG | 398.079..1980.158 | 1.090..5.421 | BATTERY-LIMITED | 26.396 | 0.072 | BATTERY-LIMITED |
@@ -233,14 +233,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.371 | 6.331 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.383 | 6.331 | BATTERY-LIMITED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | none (battery only) | 3281.794..3652.500 | 8.985..10.000 | BATTERY-LIMITED | 254.184 | 0.696 | BATTERY-LIMITED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.265 | 0.849 | BATTERY-LIMITED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.737 | 0.955 | BATTERY-LIMITED |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.740 | 1.270 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | none (battery only) | 3281.794..3652.500 | 8.985..10.000 | BATTERY-LIMITED | 254.185 | 0.696 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.267 | 0.849 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.739 | 0.955 | BATTERY-LIMITED |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.745 | 1.270 | BATTERY-LIMITED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | none (battery only) | — | — | INFEASIBLE | 25.673 | 0.070 | BATTERY-LIMITED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | indoor photovoltaic | — | — | INFEASIBLE | 26.151 | 0.072 | BATTERY-LIMITED |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | wearable TEG | — | — | INFEASIBLE | 26.396 | 0.072 | BATTERY-LIMITED |
@@ -249,14 +249,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.371 | 6.331 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.383 | 6.331 | BATTERY-LIMITED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | none (battery only) | 2136.081..3652.500 | 5.848..10.000 | BATTERY-LIMITED | 254.184 | 0.696 | BATTERY-LIMITED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.265 | 0.849 | BATTERY-LIMITED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.737 | 0.955 | BATTERY-LIMITED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.740 | 1.270 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | none (battery only) | 2136.081..3652.500 | 5.848..10.000 | BATTERY-LIMITED | 254.185 | 0.696 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.267 | 0.849 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.739 | 0.955 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.745 | 1.270 | BATTERY-LIMITED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | none (battery only) | 233.042..620.136 | 0.638..1.698 | BATTERY-LIMITED | 25.673 | 0.070 | BATTERY-LIMITED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | indoor photovoltaic | 279.333..1109.338 | 0.765..3.037 | BATTERY-LIMITED | 26.151 | 0.072 | BATTERY-LIMITED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | 100 | wearable TEG | 310.136..1831.895 | 0.849..5.015 | BATTERY-LIMITED | 26.396 | 0.072 | BATTERY-LIMITED |
@@ -265,14 +265,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.371 | 6.331 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.383 | 6.331 | BATTERY-LIMITED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | none (battery only) | 2902.763..3652.500 | 7.947..10.000 | BATTERY-LIMITED | 254.184 | 0.696 | BATTERY-LIMITED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.265 | 0.849 | BATTERY-LIMITED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.737 | 0.955 | BATTERY-LIMITED |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.740 | 1.270 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | none (battery only) | 2902.763..3652.500 | 7.947..10.000 | BATTERY-LIMITED | 254.185 | 0.696 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.267 | 0.849 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.739 | 0.955 | BATTERY-LIMITED |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.745 | 1.270 | BATTERY-LIMITED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | none (battery only) | — | — | INFEASIBLE | 25.673 | 0.070 | BATTERY-LIMITED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | indoor photovoltaic | — | — | INFEASIBLE | 26.151 | 0.072 | BATTERY-LIMITED |
 | App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | 100 | wearable TEG | — | — | INFEASIBLE | 26.396 | 0.072 | BATTERY-LIMITED |
@@ -281,14 +281,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.371 | 6.331 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.383 | 6.331 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 10 | none (battery only) | 1774.782..3652.500 | 4.859..10.000 | BATTERY-LIMITED | 254.184 | 0.696 | BATTERY-LIMITED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.265 | 0.849 | BATTERY-LIMITED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.737 | 0.955 | BATTERY-LIMITED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.740 | 1.270 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 10 | none (battery only) | 1774.782..3652.500 | 4.859..10.000 | BATTERY-LIMITED | 254.185 | 0.696 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.267 | 0.849 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.739 | 0.955 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.745 | 1.270 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 100 | none (battery only) | 190.691..596.079 | 0.522..1.632 | BATTERY-LIMITED | 25.673 | 0.070 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 100 | indoor photovoltaic | 220.606..1034.641 | 0.604..2.833 | BATTERY-LIMITED | 26.151 | 0.072 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | 100 | wearable TEG | 239.382..1636.760 | 0.655..4.481 | BATTERY-LIMITED | 26.396 | 0.072 | BATTERY-LIMITED |
@@ -297,14 +297,14 @@ The system ratio is Recant's load over Baseline A's at the rate; the wake, ADC, 
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 0.1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 0.1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 0.1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.371 | 6.331 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 1 | none (battery only) | 3652.500 | 10.000 | BATTERY-LIMITED | 2312.383 | 6.331 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 1 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 1 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 1 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 3652.500 | 10.000 | SELF-POWERED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 10 | none (battery only) | 2514.258..3652.500 | 6.884..10.000 | BATTERY-LIMITED | 254.184 | 0.696 | BATTERY-LIMITED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.265 | 0.849 | BATTERY-LIMITED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.737 | 0.955 | BATTERY-LIMITED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.740 | 1.270 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 10 | none (battery only) | 2514.258..3652.500 | 6.884..10.000 | BATTERY-LIMITED | 254.185 | 0.696 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 10 | indoor photovoltaic | 3652.500 | 10.000 | SELF-POWERED | 310.267 | 0.849 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 10 | wearable TEG | 3652.500 | 10.000 | SELF-POWERED | 348.739 | 0.955 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 10 | piezo vibration | 3652.500 | 10.000 | SELF-POWERED | 463.745 | 1.270 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 100 | none (battery only) | — | — | INFEASIBLE | 25.673 | 0.070 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 100 | indoor photovoltaic | — | — | INFEASIBLE | 26.151 | 0.072 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | 100 | wearable TEG | — | — | INFEASIBLE | 26.396 | 0.072 | BATTERY-LIMITED |
@@ -316,18 +316,18 @@ The highest event rate each harvester carries with no drain on the cell but its 
 
 | App | Set | Harvester | Recant neutral (Hz) | Baseline A neutral (Hz) | Recant max rate (Hz) | Baseline A max rate (Hz) |
 |---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | indoor photovoltaic | 16.354..45.809 | 15.688 | 826.499 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | wearable TEG | 24.718..69.241 | 23.712 | 826.499 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | piezo vibration | 41.448..116.105 | 39.761 | 826.499 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | indoor photovoltaic | 23.072..45.922 | 15.688 | 77.587 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | wearable TEG | 34.873..69.411 | 23.712 | 77.587 | 1510.054 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | piezo vibration | 58.476..116.390 | 39.761 | 77.587 | 1510.054 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | indoor photovoltaic | 33.767..77.424 | 0.691 | 1150.255 | 44.036 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | wearable TEG | 51.039..117.028 | 1.044 | 1150.255 | 44.036 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | piezo vibration | 85.583..196.234 | 1.750 | 1150.255 | 44.036 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | indoor photovoltaic | 45.032..77.557 | 0.691 | 109.170 | 44.036 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | wearable TEG | 68.066..117.229 | 1.044 | 109.170 | 44.036 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | piezo vibration | 114.134..196.572 | 1.750 | 109.170 | 44.036 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | indoor photovoltaic | 16.354..45.809 | 15.691 | 826.499 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | wearable TEG | 24.718..69.241 | 23.717 | 826.499 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | piezo vibration | 41.448..116.105 | 39.769 | 826.499 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | indoor photovoltaic | 23.072..45.922 | 15.691 | 77.587 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | wearable TEG | 34.873..69.411 | 23.717 | 77.587 | 1510.054 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | piezo vibration | 58.476..116.390 | 39.769 | 77.587 | 1510.054 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | indoor photovoltaic | 33.767..77.424 | 0.691 | 1150.255 | 44.035 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | wearable TEG | 51.039..117.028 | 1.044 | 1150.255 | 44.035 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | piezo vibration | 85.583..196.234 | 1.751 | 1150.255 | 44.035 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | indoor photovoltaic | 45.032..77.557 | 0.691 | 109.170 | 44.035 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | wearable TEG | 68.066..117.229 | 1.044 | 109.170 | 44.035 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | piezo vibration | 114.134..196.572 | 1.751 | 109.170 | 44.035 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | indoor photovoltaic | 7.303..35.987 | 1.787 | 399.853 | 116.486 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | wearable TEG | 11.038..54.395 | 2.700 | 399.853 | 116.486 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | piezo vibration | 18.509..91.210 | 4.528 | 399.853 | 116.486 |
@@ -442,10 +442,10 @@ Each app at its first set: the system ratio without and with the radio at the to
 
 | App | Set | TX | Bytes on air | Compute ratio | no radio at 10 Hz | no radio at 100 Hz | with radio at 10 Hz | with radio at 100 Hz |
 |---|---|---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 0.0293..0.9399 | 0.3654..0.9607 | 0.3448..0.9594 | 0.9468..0.9985 | 0.9467..0.9985 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 0.0293..0.9399 | 0.3654..0.9607 | 0.3448..0.9594 | 0.9504..0.9986 | 0.9503..0.9986 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 104 | 0.0002..0.0119 | 0.0105..0.0220 | 0.0091..0.0206 | 0.2986..0.4956 | 0.2979..0.4952 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 32 | 0.0002..0.0119 | 0.0105..0.0220 | 0.0091..0.0206 | 0.1215..0.2412 | 0.1204..0.2404 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 0.0294..0.9402 | 0.3654..0.9609 | 0.3449..0.9596 | 0.9468..0.9985 | 0.9467..0.9985 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 0.0294..0.9402 | 0.3654..0.9609 | 0.3449..0.9596 | 0.9504..0.9986 | 0.9503..0.9986 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 104 | 0.0002..0.0119 | 0.0105..0.0220 | 0.0091..0.0206 | 0.2987..0.4957 | 0.2980..0.4953 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 32 | 0.0002..0.0119 | 0.0105..0.0220 | 0.0091..0.0206 | 0.1216..0.2413 | 0.1204..0.2404 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 12 | 0.0134..0.2158 | 0.0535..0.2477 | 0.0500..0.2450 | 0.1567..0.4121 | 0.1539..0.4104 |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | raw frame | 136 | 0.0134..0.2158 | 0.0535..0.2477 | 0.0500..0.2450 | 0.6034..0.8195 | 0.6028..0.8194 |
 | App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 18 | 0.0026..0.0562 | 0.0432..0.0946 | 0.0397..0.0912 | 0.1915..0.3621 | 0.1890..0.3604 |
@@ -461,30 +461,30 @@ Compute + sensor = compute plus the wake, ADC and IO overhead. Neutral = the pie
 
 | App | Set | TX | Bytes on air | Radio (nJ) [I] | Recant compute + sensor (nJ) | Baseline A compute + sensor (nJ) | Radio / Recant compute + sensor | Recant neutral with radio (Hz) | Baseline A neutral with radio (Hz) |
 |---|---|---|---|---|---|---|---|---|---|
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 14112.0..32256.0 | 426.770..1195.462 | 1246.181 | 11.805..75.582 | 1.481..3.408 | 1.479..3.226 |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 426.770..1195.462 | 1246.181 | 12.742..81.580 | 1.376..3.164 | 1.374..3.007 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 126 | 14112.0..32256.0 | 425.723..847.349 | 1246.181 | 16.654..75.768 | 1.497..3.408 | 1.479..3.226 |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 425.723..847.349 | 1246.181 | 17.976..81.781 | 1.389..3.165 | 1.374..3.007 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 104 | 11648.0..26624.0 | 252.505..578.970 | 28310.059 | 20.118..105.440 | 1.821..4.164 | 0.902..1.240 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 32 | 3584.0..8192.0 | 252.505..578.970 | 28310.059 | 6.190..32.443 | 5.649..12.915 | 1.357..1.554 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 104 | 11648.0..26624.0 | 252.071..434.137 | 28310.059 | 26.830..105.621 | 1.831..4.164 | 0.902..1.240 |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 32 | 3584.0..8192.0 | 252.071..434.137 | 28310.059 | 8.255..32.499 | 5.744..12.917 | 1.357..1.554 |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 12 | 1344.0..3072.0 | 543.253..2677.107 | 10942.820 | 0.502..5.655 | 8.619..26.255 | 3.536..4.033 |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 543.253..2677.107 | 10942.820 | 5.690..64.088 | 1.322..3.141 | 1.083..1.893 |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | logged frame | 12 | 1344.0..3072.0 | 538.882..1674.938 | 10942.820 | 0.802..5.701 | 10.438..26.316 | 3.536..4.033 |
-| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 538.882..1674.938 | 10942.820 | 9.094..64.608 | 1.358..3.142 | 1.083..1.893 |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 18 | 2016.0..4608.0 | 429.834..994.318 | 10942.820 | 2.028..10.720 | 8.845..20.259 | 3.186..3.824 |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 429.834..994.318 | 10942.820 | 15.319..80.999 | 1.384..3.164 | 1.083..1.893 |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 18 | 2016.0..4608.0 | 428.479..734.999 | 10942.820 | 2.743..10.754 | 9.274..20.270 | 3.186..3.824 |
-| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 428.479..734.999 | 10942.820 | 20.724..81.255 | 1.394..3.164 | 1.083..1.893 |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 18 | 2016.0..4608.0 | 441.329..1194.661 | 10942.820 | 1.688..10.441 | 8.539..20.164 | 3.186..3.824 |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 441.329..1194.661 | 10942.820 | 12.750..78.889 | 1.376..3.161 | 1.083..1.893 |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 18 | 2016.0..4608.0 | 439.554..846.902 | 10942.820 | 2.380..10.483 | 9.084..20.179 | 3.186..3.824 |
-| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 439.554..846.902 | 10942.820 | 17.986..79.208 | 1.389..3.162 | 1.083..1.893 |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | logged frame | 18 | 2016.0..4608.0 | 459.633..1462.700 | 10942.820 | 1.378..10.025 | 8.162..20.015 | 3.186..3.824 |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 459.633..1462.700 | 10942.820 | 10.414..75.747 | 1.366..3.158 | 1.083..1.893 |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 18 | 2016.0..4608.0 | 457.183..996.618 | 10942.820 | 2.023..10.079 | 8.841..20.035 | 3.186..3.824 |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 457.183..996.618 | 10942.820 | 15.284..76.153 | 1.384..3.158 | 1.083..1.893 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 126 | 14112.0..32256.0 | 426.770..1195.462 | 1245.954 | 11.805..75.582 | 1.481..3.408 | 1.479..3.226 |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 426.770..1195.462 | 1245.954 | 12.742..81.580 | 1.376..3.164 | 1.374..3.007 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 126 | 14112.0..32256.0 | 425.723..847.349 | 1245.954 | 16.654..75.768 | 1.497..3.408 | 1.479..3.226 |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 425.723..847.349 | 1245.954 | 17.976..81.781 | 1.389..3.165 | 1.374..3.007 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 104 | 11648.0..26624.0 | 252.505..578.970 | 28301.646 | 20.118..105.440 | 1.821..4.164 | 0.902..1.240 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 32 | 3584.0..8192.0 | 252.505..578.970 | 28301.646 | 6.190..32.443 | 5.649..12.915 | 1.358..1.554 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 104 | 11648.0..26624.0 | 252.071..434.137 | 28301.646 | 26.830..105.621 | 1.831..4.164 | 0.902..1.240 |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 32 | 3584.0..8192.0 | 252.071..434.137 | 28301.646 | 8.255..32.499 | 5.744..12.917 | 1.358..1.554 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 12 | 1344.0..3072.0 | 543.253..2677.107 | 10942.758 | 0.502..5.655 | 8.619..26.255 | 3.536..4.033 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 543.253..2677.107 | 10942.758 | 5.690..64.088 | 1.322..3.141 | 1.083..1.893 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | logged frame | 12 | 1344.0..3072.0 | 538.882..1674.938 | 10942.758 | 0.802..5.701 | 10.438..26.316 | 3.536..4.033 |
+| App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 538.882..1674.938 | 10942.758 | 9.094..64.608 | 1.358..3.142 | 1.083..1.893 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 18 | 2016.0..4608.0 | 429.834..994.318 | 10942.758 | 2.028..10.720 | 8.845..20.259 | 3.186..3.824 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 429.834..994.318 | 10942.758 | 15.319..80.999 | 1.384..3.164 | 1.083..1.893 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 18 | 2016.0..4608.0 | 428.479..734.999 | 10942.758 | 2.743..10.754 | 9.274..20.270 | 3.186..3.824 |
+| App 3 on `digits_cnn1d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 428.479..734.999 | 10942.758 | 20.724..81.255 | 1.394..3.164 | 1.083..1.893 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | logged frame | 18 | 2016.0..4608.0 | 441.329..1194.661 | 10942.758 | 1.688..10.441 | 8.539..20.164 | 3.186..3.824 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 441.329..1194.661 | 10942.758 | 12.750..78.889 | 1.376..3.161 | 1.083..1.893 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | logged frame | 18 | 2016.0..4608.0 | 439.554..846.902 | 10942.758 | 2.380..10.483 | 9.084..20.179 | 3.186..3.824 |
+| App 3 on `digits_cnn2d_qdq.onnx` (#48, #951) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 439.554..846.902 | 10942.758 | 17.986..79.208 | 1.389..3.162 | 1.083..1.893 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | logged frame | 18 | 2016.0..4608.0 | 459.633..1462.700 | 10942.758 | 1.378..10.025 | 8.162..20.015 | 3.186..3.824 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | raw frame | 136 | 15232.0..34816.0 | 459.633..1462.700 | 10942.758 | 10.414..75.747 | 1.366..3.158 | 1.083..1.893 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 18 | 2016.0..4608.0 | 457.183..996.618 | 10942.758 | 2.023..10.079 | 8.841..20.035 | 3.186..3.824 |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | raw frame | 136 | 15232.0..34816.0 | 457.183..996.618 | 10942.758 | 15.284..76.153 | 1.384..3.158 | 1.083..1.893 |
 
 #### Radio-inclusive system by rate
 
@@ -493,37 +493,37 @@ Battery only (no harvester): the CR2032 lifetime with the radio in each side's e
 | App | Set | TX | Rate (Hz) | System ratio, no radio | System ratio, with radio | Recant with radio (years) | Recant | Baseline A with radio (years) | Baseline A |
 |---|---|---|---|---|---|---|---|---|---|
 | App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 0.1 | 0.8574..0.9912 | 0.9587..0.9987 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 1 | 0.5169..0.9701 | 0.9482..0.9985 | 2.221..4.886 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 10 | 0.3654..0.9607 | 0.9468..0.9985 | 0.229..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 100 | 0.3448..0.9594 | 0.9467..0.9985 | 0.023..0.053 | BATTERY-LIMITED | 0.023..0.050 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 0.1 | 0.8574..0.9912 | 0.9609..0.9987 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 1 | 0.5169..0.9701 | 0.9516..0.9986 | 2.068..4.562 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 10 | 0.3654..0.9607 | 0.9504..0.9986 | 0.213..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 100 | 0.3448..0.9594 | 0.9503..0.9986 | 0.021..0.049 | BATTERY-LIMITED | 0.021..0.047 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 0.1 | 0.8572..0.9306 | 0.9587..0.9895 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 1 | 0.5163..0.7649 | 0.9481..0.9883 | 2.243..4.887 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 10 | 0.3646..0.6911 | 0.9467..0.9881 | 0.232..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 100 | 0.3440..0.6811 | 0.9466..0.9881 | — | INFEASIBLE | 0.023..0.050 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 0.1 | 0.8572..0.9306 | 0.9609..0.9902 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 1 | 0.5163..0.7649 | 0.9515..0.9891 | 2.088..4.562 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 10 | 0.3646..0.6911 | 0.9503..0.9890 | 0.215..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
-| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 100 | 0.3440..0.6811 | 0.9502..0.9889 | — | INFEASIBLE | 0.021..0.047 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 0.1 | 0.1448..0.1548 | 0.3689..0.5334 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 1 | 0.0244..0.0358 | 0.3056..0.4993 | 2.709..5.869 | BATTERY-LIMITED | 1.371..1.870 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 10 | 0.0105..0.0220 | 0.2986..0.4956 | 0.282..0.640 | BATTERY-LIMITED | 0.140..0.192 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 100 | 0.0091..0.0206 | 0.2979..0.4952 | 0.028..0.065 | BATTERY-LIMITED | — | INFEASIBLE |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 0.1 | 0.1448..0.1548 | 0.2291..0.3237 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 1 | 0.0244..0.0358 | 0.1325..0.2495 | 7.707..10.000 | BATTERY-LIMITED | 2.041..2.325 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 10 | 0.0105..0.0220 | 0.1215..0.2412 | 0.866..1.945 | BATTERY-LIMITED | 0.210..0.241 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 1 | 0.5170..0.9702 | 0.9482..0.9985 | 2.221..4.886 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 10 | 0.3654..0.9609 | 0.9468..0.9985 | 0.229..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | logged frame | 100 | 0.3449..0.9596 | 0.9467..0.9985 | 0.023..0.053 | BATTERY-LIMITED | 0.023..0.050 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 0.1 | 0.8574..0.9912 | 0.9610..0.9988 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 1 | 0.5170..0.9702 | 0.9516..0.9986 | 2.068..4.562 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 10 | 0.3654..0.9609 | 0.9504..0.9986 | 0.213..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-10MHz | raw frame | 100 | 0.3449..0.9596 | 0.9503..0.9986 | 0.021..0.049 | BATTERY-LIMITED | 0.021..0.047 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 0.1 | 0.8573..0.9306 | 0.9587..0.9895 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 1 | 0.5164..0.7650 | 0.9481..0.9883 | 2.243..4.887 | BATTERY-LIMITED | 2.218..4.645 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 10 | 0.3646..0.6912 | 0.9467..0.9881 | 0.232..0.525 | BATTERY-LIMITED | 0.229..0.497 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | logged frame | 100 | 0.3441..0.6812 | 0.9466..0.9881 | — | INFEASIBLE | 0.023..0.050 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 0.1 | 0.8573..0.9306 | 0.9609..0.9902 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 1 | 0.5164..0.7650 | 0.9515..0.9891 | 2.088..4.562 | BATTERY-LIMITED | 2.065..4.351 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 10 | 0.3646..0.6912 | 0.9504..0.9890 | 0.215..0.488 | BATTERY-LIMITED | 0.213..0.464 | BATTERY-LIMITED |
+| App 1: grid_phasor_monitor (#45) | stage2-1MHz | raw frame | 100 | 0.3441..0.6812 | 0.9502..0.9889 | — | INFEASIBLE | 0.021..0.047 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 0.1 | 0.1449..0.1548 | 0.3690..0.5335 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 1 | 0.0244..0.0358 | 0.3057..0.4994 | 2.709..5.869 | BATTERY-LIMITED | 1.371..1.870 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 10 | 0.0105..0.0220 | 0.2987..0.4957 | 0.282..0.640 | BATTERY-LIMITED | 0.140..0.192 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | logged frame | 100 | 0.0091..0.0206 | 0.2980..0.4953 | 0.028..0.065 | BATTERY-LIMITED | — | INFEASIBLE |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 0.1 | 0.1449..0.1548 | 0.2291..0.3237 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 1 | 0.0244..0.0358 | 0.1326..0.2496 | 7.707..10.000 | BATTERY-LIMITED | 2.042..2.326 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 10 | 0.0105..0.0220 | 0.1216..0.2413 | 0.866..1.945 | BATTERY-LIMITED | 0.210..0.241 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-10MHz | raw frame | 100 | 0.0091..0.0206 | 0.1204..0.2404 | 0.088..0.200 | BATTERY-LIMITED | — | INFEASIBLE |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 0.1 | 0.1448..0.1504 | 0.3689..0.5310 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 1 | 0.0244..0.0307 | 0.3056..0.4967 | 2.723..5.869 | BATTERY-LIMITED | 1.371..1.870 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 10 | 0.0105..0.0169 | 0.2986..0.4930 | 0.283..0.641 | BATTERY-LIMITED | 0.140..0.192 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 100 | 0.0091..0.0155 | 0.2979..0.4926 | 0.028..0.065 | BATTERY-LIMITED | — | INFEASIBLE |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 0.1 | 0.1448..0.1504 | 0.2291..0.3201 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 1 | 0.0244..0.0307 | 0.1325..0.2456 | 7.821..10.000 | BATTERY-LIMITED | 2.041..2.325 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 0.1 | 0.1449..0.1504 | 0.3690..0.5311 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 1 | 0.0244..0.0308 | 0.3057..0.4968 | 2.723..5.869 | BATTERY-LIMITED | 1.371..1.870 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 10 | 0.0105..0.0169 | 0.2987..0.4930 | 0.283..0.641 | BATTERY-LIMITED | 0.140..0.192 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | logged frame | 100 | 0.0091..0.0155 | 0.2980..0.4927 | 0.028..0.065 | BATTERY-LIMITED | — | INFEASIBLE |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 0.1 | 0.1449..0.1504 | 0.2291..0.3202 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 1 | 0.0244..0.0308 | 0.1325..0.2457 | 7.821..10.000 | BATTERY-LIMITED | 2.042..2.326 | BATTERY-LIMITED |
 | App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 10 | 0.0105..0.0169 | 0.1215..0.2373 | 0.880..1.945 | BATTERY-LIMITED | 0.210..0.241 | BATTERY-LIMITED |
-| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 100 | 0.0091..0.0155 | 0.1204..0.2364 | 0.089..0.200 | BATTERY-LIMITED | — | INFEASIBLE |
+| App 2 on the engine: `ekf_1d_q16.rc` (#46, #976) | stage2-1MHz | raw frame | 100 | 0.0091..0.0155 | 0.1204..0.2365 | 0.089..0.200 | BATTERY-LIMITED | — | INFEASIBLE |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 0.1 | 0.3266..0.4648 | 0.3805..0.5536 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 1 | 0.0872..0.2745 | 0.1835..0.4286 | 10.000 | BATTERY-LIMITED | 5.054..5.701 | BATTERY-LIMITED |
 | App 3: infra_vibration_anomaly, `qcnn` (#48) | stage2-10MHz | logged frame | 10 | 0.0535..0.2477 | 0.1567..0.4121 | 1.312..3.832 | BATTERY-LIMITED | 0.545..0.621 | BATTERY-LIMITED |
@@ -582,7 +582,7 @@ Battery only (no harvester): the CR2032 lifetime with the radio in each side's e
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-10MHz | raw frame | 100 | 0.0424..0.1340 | 0.5996..0.7928 | 0.021..0.049 | BATTERY-LIMITED | 0.017..0.029 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 0.1 | 0.3210..0.3559 | 0.3994..0.5040 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 1 | 0.0796..0.1270 | 0.2180..0.3784 | 10.000 | BATTERY-LIMITED | 4.591..5.431 | BATTERY-LIMITED |
-| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 10 | 0.0457..0.0948 | 0.1936..0.3623 | 1.345..2.967 | BATTERY-LIMITED | 0.491..0.589 | BATTERY-LIMITED |
+| App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 10 | 0.0457..0.0948 | 0.1937..0.3623 | 1.345..2.967 | BATTERY-LIMITED | 0.491..0.589 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | logged frame | 100 | 0.0422..0.0914 | 0.1911..0.3606 | — | INFEASIBLE | 0.049..0.059 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | raw frame | 0.1 | 0.3210..0.3559 | 0.6582..0.8021 | 10.000 | BATTERY-LIMITED | 10.000 | BATTERY-LIMITED |
 | App 3 on `digits_resnet1d_qdq.onnx` (#48, #986) | stage2-1MHz | raw frame | 1 | 0.0796..0.1270 | 0.6062..0.7848 | 2.079..4.554 | BATTERY-LIMITED | 1.639..2.811 | BATTERY-LIMITED |

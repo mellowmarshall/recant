@@ -284,7 +284,7 @@ fn grid_cycle_is_the_sum_of_its_runs_ledgers_at_every_operating_point() {
     );
     let bitwise = a("Q15 FFT", "fft") + a("ChaCha20", "chacha20") + a("CRC-32", "crc32");
     let table = a("Q15 FFT", "fft") + a("ChaCha20", "chacha20") + a("CRC-32", "crc32_table");
-    assert!(close(bitwise, 895.566e-9, 1e-12) && close(table, 844.181e-9, 1e-12));
+    assert!(close(bitwise, 895.375e-9, 1e-12) && close(table, 843.954e-9, 1e-12));
     for p in &g.prices {
         for mode in Mode::ALL {
             for &eta in p.etas() {
@@ -360,10 +360,10 @@ fn grid_cycle_energies_and_baseline_a_ratios_are_pinned() {
         .iter()
         .flat_map(|r| r.baseline.iter().map(|b| b.ratio.1))
         .fold(0.0, f64::max);
-    assert!(close(worst, 0.930731, 1e-5) && worst < 1.0, "{worst}");
+    assert!(close(worst, 0.930981, 1e-5) && worst < 1.0, "{worst}");
     let r = grid_row(&g, "stage2-10MHz", Mode::Gated, 0.977);
-    assert!(close(r.baseline[0].ratio.0, 0.0308099, 1e-5));
-    assert!(close(r.baseline[1].ratio.1, 0.0361098, 1e-5));
+    assert!(close(r.baseline[0].ratio.0, 0.0308165, 1e-5));
+    assert!(close(r.baseline[1].ratio.1, 0.0361195, 1e-5));
 }
 
 #[test]
@@ -691,7 +691,7 @@ fn vib_inference_is_the_sum_of_its_runs_ledgers_against_both_baseline_a_sums() {
             .energy
     };
     let sums = [a("fir") + a("qcnn"), a("fir") + a("qcnn_im2col")];
-    assert!(close(sums[0], 14655.195e-9, 1e-12) && close(sums[1], 10540.820e-9, 1e-12));
+    assert!(close(sums[0], 14506.470e-9, 1e-12) && close(sums[1], 10540.758e-9, 1e-12));
     for p in &v.prices {
         for mode in Mode::ALL {
             for &eta in p.etas() {
@@ -884,8 +884,8 @@ fn vib_inference_energies_baseline_a_ratios_and_tank_are_pinned() {
     let [pool1, pool2] = [2, 4].map(|i| r.parts[i].1);
     assert!(close(pool1.0 * 1e9, 42.540, 2e-5) && close(pool1.1 * 1e9, 57.331, 2e-5));
     assert!(close(pool2.0 * 1e9, 5.317, 2e-4) && close(pool2.1 * 1e9, 7.166, 2e-4));
-    assert!(close(r.baseline[0].ratio.1, 0.071293, 1e-4));
-    assert!(close(r.baseline[1].ratio.1, 0.099121, 1e-4));
+    assert!(close(r.baseline[0].ratio.1, 0.072024, 1e-4));
+    assert!(close(r.baseline[1].ratio.1, 0.099122, 1e-4));
     // The worst: 10 MHz Clocked at the lowest η against `fir + qcnn_im2col`.
     let worst = v
         .rows

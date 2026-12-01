@@ -6,16 +6,18 @@
 //! mode, the kernels without a Baseline A row report none, and every
 //! figure carries its own set's label (CALIBRATED at 10 MHz, UNCALIBRATED
 //! at 1 MHz). App 1 (#45,
-//! `grid_phasor_monitor`): one grid cycle (Q15 FFT + ChaCha20 + CRC-32)
-//! is the exact sum of its kernels' ledgers, costs less than Baseline A's
-//! sum at every operating point, falls with η and gating, and a burst
+//! `grid_phasor_monitor`): one grid cycle (Q15 FFT + harmonic detector +
+//! ChaCha20 + CRC-32) is the exact sum of its runs' ledgers, costs less
+//! than Baseline A's three-stage sum (no detector row) at every operating
+//! point, falls with η and gating, and a burst
 //! tank (the #18 reference bank on the real tank traces) costs less than
 //! a continuous one. App 3 (#48, `infra_vibration_anomaly`): the FIR,
 //! every qcnn GEMM tile and both 2 × 2 max poolings on the array, each
 //! bit-exact and reversible, priced against both Baseline A `fir + qcnn`
 //! sums on the same bank physics.
 
-use recant_engine::apps_grid::{self, GRID_HZ, GRID_KERNELS, GridRow, HARMONIC_DETECTOR};
+use recant_engine::apps_grid::{self, BASELINED, GRID_HZ, GRID_KERNELS, GridRow, GridRuns};
+use recant_engine::apps_grid_harmonic::{self as det, HARMONIC_DETECTOR, Verdict};
 use recant_engine::apps_orbital::{self, OrbitalRow};
 use recant_engine::apps_stack3d::{self, STACK_THERMAL_LIMIT_W_PER_CM2, StackRow};
 use recant_engine::apps_tank::{STARTUP_TAUS, TankProfile};
@@ -25,7 +27,7 @@ use recant_engine::apps_vib::{
 use recant_engine::cases;
 use recant_engine::cases_baseline::{FIR_TAPS, SIGNAL};
 use recant_engine::kernels::fir;
-use recant_engine::ledger::{Ledger, Mode};
+use recant_engine::ledger::{Ledger, Mode, Shape};
 use recant_engine::prices::{Prices, Tables};
 use recant_engine::{baseline, tank_trace};
 use recant_sim::stack_3d::MAX_STACK_TIERS;
@@ -219,9 +221,10 @@ fn every_rendered_table_carries_its_set_label() {
 
 struct Grid {
     prices: Vec<Prices>,
-    cases: Vec<cases::Case>,
+    runs: GridRuns,
     rows: Vec<GridRow>,
     tank: Vec<TankProfile>,
+    verdicts: Vec<Verdict>,
 }
 
 fn grid() -> Grid {
@@ -232,10 +235,14 @@ fn grid() -> Grid {
     Grid {
         rows: apps_grid::rows(&cs, &prices).expect("App 1"),
         tank: apps_grid::tank(&cs, &prices).expect("App 1 tank"),
-        cases: cs,
+        runs: GridRuns::of(&cs).expect("App 1 runs"),
+        verdicts: det::verdicts().expect("App 1 verdicts"),
         prices,
     }
 }
+
+/// The harmonic detector's two runs' cycles.
+const DETECTOR_CYCLES: u64 = 574;
 
 fn close(x: f64, want: f64, rel: f64) -> bool {
     (x / want - 1.0).abs() < rel
@@ -249,19 +256,18 @@ fn grid_row<'a>(g: &'a Grid, set: &str, mode: Mode, eta: f64) -> &'a GridRow {
 }
 
 #[test]
-fn grid_cycle_is_the_sum_of_its_kernels_ledgers_at_every_operating_point() {
+fn grid_cycle_is_the_sum_of_its_runs_ledgers_at_every_operating_point() {
     let g = grid();
     let points: usize = g.prices.iter().map(|p| p.etas().len()).sum();
     assert_eq!(g.rows.len(), points * Mode::ALL.len());
-    let kernels: Vec<&cases::Case> = GRID_KERNELS
-        .iter()
-        .map(|n| g.cases.iter().find(|c| c.name == *n).expect("kernel"))
-        .collect();
-    let cycles: u64 = kernels
-        .iter()
-        .map(|c| apps_orbital::run_of(c).0.cycles)
-        .sum();
-    assert_eq!(cycles, 6297);
+    let runs = g.runs.runs();
+    let names: Vec<&str> = runs.iter().map(|r| r.0).collect();
+    // The FFT, the detector's power and decision runs, ChaCha20, CRC-32.
+    let d = HARMONIC_DETECTOR;
+    assert_eq!(names, ["Q15 FFT", d, d, "ChaCha20", "CRC-32"]);
+    let cycles: u64 = runs.iter().map(|r| r.1.engine.counters().cycles).sum();
+    let detector = g.runs.detector.cycles();
+    assert_eq!((cycles - detector, detector), (6297, DETECTOR_CYCLES));
     // Baseline A's committed rows (`baseline_a*.tsv`), summed by hand.
     let a = |n: &str, w: &str| {
         baseline::rows_for(n)
@@ -271,6 +277,11 @@ fn grid_cycle_is_the_sum_of_its_kernels_ledgers_at_every_operating_point() {
             .expect("row")
             .energy
     };
+    assert!(
+        baseline::rows_for(HARMONIC_DETECTOR)
+            .expect("none")
+            .is_empty()
+    );
     let bitwise = a("Q15 FFT", "fft") + a("ChaCha20", "chacha20") + a("CRC-32", "crc32");
     let table = a("Q15 FFT", "fft") + a("ChaCha20", "chacha20") + a("CRC-32", "crc32_table");
     assert!(close(bitwise, 895.566e-9, 1e-12) && close(table, 844.181e-9, 1e-12));
@@ -279,16 +290,21 @@ fn grid_cycle_is_the_sum_of_its_kernels_ledgers_at_every_operating_point() {
             for &eta in p.etas() {
                 let r = grid_row(&g, &p.name, mode, eta);
                 assert_eq!((r.cycles, r.label.clone()), (cycles, p.label()));
+                assert_eq!(r.detector_cycles, detector);
                 let mut sum = (0.0, 0.0);
-                for (c, (name, e)) in kernels.iter().zip(&r.parts) {
-                    let (k, sh) = apps_orbital::run_of(c);
-                    assert_eq!(
-                        (*name, *e),
-                        (c.name, Ledger::of(k, &sh, p, eta, mode).total())
-                    );
+                for (k, (name, e)) in GRID_KERNELS.iter().zip(&r.parts) {
+                    let mut want = (0.0, 0.0);
+                    for (_, run) in runs.iter().filter(|x| x.0 == *k) {
+                        let en = &run.engine;
+                        let sh = Shape::of(en.array().config());
+                        let l = Ledger::of(en.counters(), &sh, p, eta, mode).total();
+                        want = (want.0 + l.0, want.1 + l.1);
+                    }
+                    assert_eq!((*name, *e), (*k, want));
+                    assert!(e.0 > 0.0);
                     sum = (sum.0 + e.0, sum.1 + e.1);
                 }
-                // total == FFT64 + ChaCha20 + CRC-32, both ends.
+                // total == FFT64 + detector + ChaCha20 + CRC-32, both ends.
                 assert_eq!(r.energy_j, sum, "{} {mode:?} {eta}", p.name);
                 assert!(r.energy_j.0 > 0.0 && r.energy_j.0 < r.energy_j.1);
                 let want = [
@@ -307,6 +323,7 @@ fn grid_cycle_is_the_sum_of_its_kernels_ledgers_at_every_operating_point() {
             }
         }
     }
+    assert_eq!(BASELINED.len() + 1, GRID_KERNELS.len());
 }
 
 #[test]
@@ -314,10 +331,10 @@ fn grid_cycle_energies_and_baseline_a_ratios_are_pinned() {
     let g = grid();
     // The set's middle η, nJ (low, high), UNCALIBRATED.
     let pins = [
-        ("stage2-10MHz", Mode::Clocked, 0.977, (246.207, 331.815)),
-        ("stage2-10MHz", Mode::Gated, 0.977, (26.259, 29.019)),
-        ("stage2-1MHz", Mode::Clocked, 0.9768, (219.410, 272.969)),
-        ("stage2-1MHz", Mode::Gated, 0.9768, (23.632, 25.513)),
+        ("stage2-10MHz", Mode::Clocked, 0.977, (268.650, 362.061)),
+        ("stage2-10MHz", Mode::Gated, 0.977, (27.592, 30.483)),
+        ("stage2-1MHz", Mode::Clocked, 0.9768, (239.410, 297.851)),
+        ("stage2-1MHz", Mode::Gated, 0.9768, (24.776, 26.743)),
     ];
     for (set, mode, eta, (lo, hi)) in pins {
         let r = grid_row(&g, set, mode, eta);
@@ -327,19 +344,26 @@ fn grid_cycle_energies_and_baseline_a_ratios_are_pinned() {
             "{set} {mode:?} {e:?}"
         );
     }
-    let fft = grid_row(&g, "stage2-10MHz", Mode::Clocked, 0.977).parts[0].1;
+    let r = grid_row(&g, "stage2-10MHz", Mode::Clocked, 0.977);
+    let (fft, det) = (r.parts[0].1, r.parts[1].1);
     assert!(close(fft.0 * 1e9, 115.459, 2e-5) && close(fft.1 * 1e9, 155.606, 2e-5));
-    // The grid cycle costs less than Baseline A at every operating point;
-    // the worst is 10 MHz Clocked at the lowest η against `crc32_table`.
+    // The harmonic detector: 574 cycles, about 8 % of the Clocked cycle.
+    assert_eq!(r.parts[1].0, HARMONIC_DETECTOR);
+    assert!(close(det.0 * 1e9, 22.443, 5e-5) && close(det.1 * 1e9, 30.246, 5e-5));
+    let gd = grid_row(&g, "stage2-10MHz", Mode::Gated, 0.977).parts[1].1;
+    assert!(close(gd.0 * 1e9, 1.333, 5e-4) && close(gd.1 * 1e9, 1.464, 5e-4));
+    // The grid cycle, detector included, costs less than Baseline A's
+    // three stages at every operating point; the worst is 10 MHz Clocked
+    // at the lowest η against `crc32_table`.
     let worst = g
         .rows
         .iter()
         .flat_map(|r| r.baseline.iter().map(|b| b.ratio.1))
         .fold(0.0, f64::max);
-    assert!(close(worst, 0.85298, 1e-4) && worst < 1.0, "{worst}");
+    assert!(close(worst, 0.930731, 1e-5) && worst < 1.0, "{worst}");
     let r = grid_row(&g, "stage2-10MHz", Mode::Gated, 0.977);
-    assert!(close(r.baseline[0].ratio.0, 0.029321, 1e-4));
-    assert!(close(r.baseline[1].ratio.1, 0.034376, 1e-4));
+    assert!(close(r.baseline[0].ratio.0, 0.0308099, 1e-5));
+    assert!(close(r.baseline[1].ratio.1, 0.0361098, 1e-5));
 }
 
 #[test]
@@ -375,15 +399,12 @@ fn grid_cycle_falls_with_eta_and_with_gating() {
 fn grid_burst_beats_continuous_on_the_real_bank_and_tank_trace() {
     let g = grid();
     assert_eq!(g.tank.len(), g.prices.len() * Mode::ALL.len());
-    let kernels: Vec<&cases::Case> = GRID_KERNELS
-        .iter()
-        .map(|n| g.cases.iter().find(|c| c.name == *n).expect("kernel"))
-        .collect();
+    let runs = g.runs.runs();
     for t in &g.tank {
         let p = g.prices.iter().find(|p| p.name == t.set).expect("set");
-        let traces: Vec<tank_trace::Trace> = kernels
+        let traces: Vec<tank_trace::Trace> = runs
             .iter()
-            .map(|c| tank_trace::rows(c.run.engine.array().config(), t.mode).expect("trace"))
+            .map(|r| tank_trace::rows(r.1.engine.array().config(), t.mode).expect("trace"))
             .collect();
         let data: Vec<f64> = traces
             .iter()
@@ -452,20 +473,20 @@ fn grid_burst_beats_continuous_on_the_real_bank_and_tank_trace() {
     assert!(close(ten.loss_per_cycle_j * 1e15, 1423.594, 1e-5));
     assert!(close(ten.tau_cycles, 1015.985, 1e-5));
     assert!(close(ten.breakeven_idle_cycles, 5448.466, 1e-5));
-    assert!(close(ten.continuous_j * 1e9, 275.754, 1e-5));
+    assert!(close(ten.continuous_j * 1e9, 274.937356, 1e-6));
+    assert_eq!(ten.busy_cycles, 6297 + DETECTOR_CYCLES);
     assert!(close(ten.burst_j * 1e9, 7.75641, 1e-5));
     let one = at("stage2-1MHz", Mode::Gated);
     assert!(close(one.stored_j * 1e12, 171.615, 1e-5));
     assert!(close(one.breakeven_idle_cycles, 6393.208, 1e-5));
-    assert!(close(one.continuous_j * 1e9, 6.35168, 1e-5));
-    assert!(close(one.burst_j * 1e9, 3.01872, 1e-5));
+    assert!(close(one.continuous_j * 1e9, 6.113042, 1e-6));
+    assert!(close(one.burst_j * 1e9, 3.042256, 1e-6));
 }
 
 #[test]
-fn grid_tables_carry_their_set_labels_and_the_harmonic_detector_not_measured() {
+fn grid_tables_carry_their_set_labels_and_the_harmonic_detector_disclosures() {
     let g = grid();
-    let md = apps_grid::markdown(&g.rows, &g.tank);
-    assert!(HARMONIC_DETECTOR.starts_with("not measured"));
+    let md = apps_grid::markdown(&g.rows, &g.tank, &g.verdicts);
     for p in &g.prices {
         let label = p.label();
         assert_eq!(label, crate::want_label(&p.name));
@@ -473,37 +494,54 @@ fn grid_tables_carry_their_set_labels_and_the_harmonic_detector_not_measured() {
     }
     assert!(g.rows.iter().all(|r| r.label == crate::want_label(&r.set)));
     assert!(g.tank.iter().all(|t| t.label == crate::want_label(&t.set)));
-    assert!(md.contains(&format!("Harmonic detector: {HARMONIC_DETECTOR}")));
+    assert!(
+        md.contains("One grid cycle = Q15 FFT + Harmonic detector + ChaCha20 + CRC-32 once each")
+    );
+    assert!(md.contains("Baseline A rows of Q15 FFT + ChaCha20 + CRC-32"));
+    assert!(md.contains("so every ratio is conservative against the array [I]"));
+    assert!(md.contains("harmonics 1..=10 of bin 1 [I]"));
+    assert!(md.contains("class V ≤ 1.0 kV [I]"));
+    assert!(md.contains(&format!("clean ({DETECTOR_CYCLES} cycles)")));
+    assert!(!md.contains("not measured"));
     let mut head = 0;
-    let (mut ledger, mut tank) = (0, 0);
+    let (mut ledger, mut tank, mut verdicts) = (0, 0, 0);
     for line in md.lines().filter(|l| l.starts_with('|')) {
         let cells = line.matches('|').count();
-        if line.starts_with("| Mode |") || line.starts_with("| Set |") {
+        if ["| Mode |", "| Set |", "| Waveform |"]
+            .iter()
+            .any(|h| line.starts_with(h))
+        {
             head = cells;
         }
         assert_eq!(cells, head, "{line}");
         if line.starts_with("| Clocked |") || line.starts_with("| Gated |") {
-            assert!(
-                line.ends_with(&format!("| {HARMONIC_DETECTOR} |")),
-                "{line}"
-            );
             ledger += 1;
         }
         if line.starts_with("| stage2-") {
             assert!(crate::line_has_label(line), "{line}");
             tank += 1;
         }
+        if line.ends_with("` |") && line.contains("| `0x") {
+            verdicts += 1;
+        }
     }
     assert_eq!(ledger, 2 * g.rows.len());
     assert_eq!(tank, g.tank.len());
+    assert_eq!(verdicts, g.verdicts.len());
+    assert!(md.contains("| 3rd 4 %, 5th 6 %, 7th 4 %, 9th 0.5 % | V ≤ 1.0 kV |"));
+    assert!(md.contains("| h3, h5, h7 | yes | `0x00a9` |"));
     assert!(md.contains("LOWER BOUND") && md.contains("UPPER BOUND"));
     // Every assumption of the tank is marked [I] where it is rendered.
     assert!(md.contains("5-τ ring-up [I]"));
-    assert!(
-        md.contains("three kernels back to back on one tank, configuration load not priced [I]")
-    );
+    assert!(md.contains(
+        "the four stages' runs (the FFT, the detector's two lane runs, ChaCha20, CRC-32) back to back on one tank, configuration load not priced [I]"
+    ));
     assert!(md.contains("one grid period at 50 Hz [I]"));
-    assert_eq!(md, apps_grid::markdown(&g.rows, &g.tank), "deterministic");
+    assert_eq!(
+        md,
+        apps_grid::markdown(&g.rows, &g.tank, &g.verdicts),
+        "deterministic"
+    );
 }
 
 struct Vib {

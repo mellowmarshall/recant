@@ -15,7 +15,7 @@ use crate::apps_vib::Inference;
 use crate::apps_vib_onnx::{self, OnnxModel, ort_records};
 use crate::cases::{self, Case};
 use crate::prices::{Prices, Tables};
-use crate::{apps_grid, apps_orbital, apps_stack3d, apps_vib};
+use crate::{apps_grid, apps_grid_harmonic, apps_orbital, apps_stack3d, apps_vib};
 
 const HEADER: &str =
     "<!-- GENERATED from crates/recant-engine by recant-engine-report --apps; do not edit -->\n";
@@ -122,7 +122,11 @@ pub fn sections(t: &Tables, p: &[Prices]) -> Result<Vec<Section>, String> {
             let inf = Inference::run(cs)?;
             Ok((
                 apps_orbital::rows(t, cs, p)?,
-                (apps_grid::rows(cs, p)?, apps_grid::tank(cs, p)?),
+                (
+                    apps_grid::rows(cs, p)?,
+                    apps_grid::tank(cs, p)?,
+                    apps_grid_harmonic::verdicts()?,
+                ),
                 (apps_vib::rows(&inf, p)?, apps_vib::tank(&inf, p)?),
                 inf,
             ))
@@ -130,7 +134,7 @@ pub fn sections(t: &Tables, p: &[Prices]) -> Result<Vec<Section>, String> {
         let onnx: Vec<_> = onnx.into_iter().map(join).collect();
         (join(stack), onnx, rest)
     });
-    let (stack, (orbital, (grid, grid_tank), (vib, vib_tank), inf)) = (stack?, rest?);
+    let (stack, (orbital, (grid, grid_tank, verdicts), (vib, vib_tank), inf)) = (stack?, rest?);
     let mut out = vec![
         Section {
             app: "App A: orbital compute ledger".into(),
@@ -154,10 +158,10 @@ pub fn sections(t: &Tables, p: &[Prices]) -> Result<Vec<Section>, String> {
             app: "App 1: grid_phasor_monitor".into(),
             issue: "#45",
             module: "apps_grid",
-            unit: "one grid cycle (Q15 FFT + ChaCha20 + CRC-32)",
+            unit: "one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32)",
             ledger_rows: grid.len(),
             tank_rows: grid_tank.len(),
-            markdown: apps_grid::markdown(&grid, &grid_tank),
+            markdown: apps_grid::markdown(&grid, &grid_tank, &verdicts),
         },
         Section {
             app: "App 3: infra_vibration_anomaly (`qcnn`)".into(),

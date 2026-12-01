@@ -27,6 +27,7 @@ mod deflate_malformed_stream;
 mod deflate_roundtrip;
 mod dsp_fft;
 mod dsp_fir;
+mod dsp_harmonic;
 mod dsp_iir;
 mod dsp_wavelet;
 mod dsp_xcorr;

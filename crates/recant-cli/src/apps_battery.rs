@@ -7,8 +7,10 @@
 //! module, never a number written here:
 //!
 //! - App 1, one grid cycle: `recant_engine::apps_grid` rows and tank (the
-//!   64-point Q15 FFT, the 114-byte ChaCha20 packet and its CRC-32 on the
-//!   engine array).
+//!   64-point Q15 FFT, the IEEE 519 harmonic detector on its output, the
+//!   114-byte ChaCha20 packet and its CRC-32 on the engine array), against
+//!   Baseline A's FFT, ChaCha20 and CRC-32 (`apps_grid::BASELINED`;
+//!   Baseline A has no detector row, so the ratio is conservative [I]).
 //! - App 2 on the engine array, one 12-step stream of the native scalar
 //!   Q16.16 Kalman filter `ekf_1d_q16.rc` on 4 PEs
 //!   ([`crate::apps_battery_ekf`]), against Baseline A's `ekf_q16` (the
@@ -49,7 +51,7 @@ use recant_core_model::energy::{
     Baseline as CoreBaseline, Prices as CorePrices, Tables as CoreTables,
 };
 use recant_energy::calibrate::Pair;
-use recant_engine::apps_grid::{self, GRID_KERNELS};
+use recant_engine::apps_grid::{self, BASELINED};
 use recant_engine::apps_report::{ONNX_MODELS, ONNX_RESIDUAL, ONNX_ROW};
 use recant_engine::apps_tank::TankProfile;
 use recant_engine::apps_vib::{self, BASELINE_SUMS, FIR_KERNEL, Inference};
@@ -164,7 +166,7 @@ fn cheapest(rows: Vec<Baseline>, what: &str) -> Result<Baseline, String> {
 }
 
 fn grid_arm() -> Result<Arm, String> {
-    let rows = GRID_KERNELS
+    let rows = BASELINED
         .iter()
         .map(|k| cheapest(baseline::rows_for(k)?, k))
         .collect::<Result<Vec<_>, String>>()?;
@@ -236,8 +238,8 @@ fn grid(cs: &[Case], p: &[Prices]) -> Result<Vec<Event>, String> {
     let tank = apps_grid::tank(cs, p)?;
     let run = EngineRun {
         app: "App 1: grid_phasor_monitor (#45)".into(),
-        unit: "one grid cycle (Q15 FFT + ChaCha20 + CRC-32)",
-        source: "`recant_engine::apps_grid` rows and tank",
+        unit: "one grid cycle (Q15 FFT + harmonic detector + ChaCha20 + CRC-32)",
+        source: "`recant_engine::apps_grid` rows and tank (Baseline A has no harmonic detector row: the ratio is conservative against Recant [I])",
         rows: rows
             .iter()
             .map(|r| (r.set.as_str(), r.mode, r.energy_j))

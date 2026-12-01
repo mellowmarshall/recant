@@ -10,8 +10,9 @@
 //! schedule against the tick latencies of [`timing`]; [`controller::Engine`]
 //! is the RISC-V controller's interface (configure, stream in, run, stream
 //! out, counters, the memory map); [`image`] is the configuration format.
-//! [`kernels`] maps CRC-32, ChaCha20, a Q15 FIR, a Q15 FFT and an INT8 GEMM
-//! tile from `recant-workloads` onto the array, and [`report`] renders the
+//! [`kernels`] maps CRC-32, ChaCha20, a Q15 FIR, a Q15 FFT, an INT8 GEMM
+//! tile and an IEEE 519 harmonic detector from `recant-workloads` onto
+//! the array, and [`report`] renders the
 //! generated numbers of spec/engine/MODEL.md (per-kernel op mix and
 //! utilisation, the timing, the characterized 2LAL energy ledger of
 //! [`ledger`] against Baseline A, and the tank-load trace of
@@ -20,7 +21,8 @@
 //! of neighbouring edge PEs a lane (slices 1 to 5 of the mapper, #32).
 //! [`apps_orbital`] (App A, #42) and [`apps_stack3d`] (App B, #43) put
 //! the report kernels' ledgers through `recant-sim`'s orbital radiator
-//! and 3D-stack models. [`apps_grid`] (App 1, #45) and [`apps_vib`]
+//! and 3D-stack models. [`apps_grid`] (App 1, #45, with the IEEE 519
+//! harmonic detector of [`apps_grid_harmonic`]) and [`apps_vib`]
 //! (App 3, #48) price an app's kernels per grid cycle or inference
 //! against Baseline A, with the #18 bank tank of [`apps_tank`];
 //! [`apps_vib_onnx`] (#951) runs App 3 with a real ONNX QDQ model and
@@ -32,6 +34,7 @@
 
 pub mod alu;
 pub mod apps_grid;
+pub mod apps_grid_harmonic;
 pub mod apps_lanes;
 pub mod apps_orbital;
 pub mod apps_report;

@@ -70,7 +70,15 @@ fn apps_md_is_the_live_render_with_every_disclosure() {
     };
     assert!(orbital.markdown.contains("`assume radiator-areal-density`"));
     assert!(stack.markdown.contains("`assume stack-thermal-limit`"));
-    assert!(grid.markdown.contains("Harmonic detector: not measured"));
+    assert!(
+        grid.markdown
+            .contains("Harmonic detector: IEEE 519-2014 Table 1")
+    );
+    assert!(
+        grid.markdown
+            .contains("so every ratio is conservative against the array [I]")
+    );
+    assert!(!grid.markdown.contains("not measured"));
     assert!(grid.markdown.contains("LOWER BOUND") && grid.markdown.contains("UPPER BOUND"));
     assert!(
         vib.markdown

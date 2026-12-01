@@ -20,6 +20,7 @@ mod apps_onnx;
 mod apps_report;
 mod array;
 mod fft;
+mod grid_harmonic;
 mod kernels;
 mod ledger;
 mod map;

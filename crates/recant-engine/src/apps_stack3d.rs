@@ -15,8 +15,11 @@
 //!   phase margin and its η above 0, up to `MAX_STACK_TIERS`.
 //!
 //! Baseline A stacks at its measured `W/cm²` per tier under the same
-//! limit (no power clock). A kernel without a Baseline A row has
-//! `baseline: None`. Every row carries its set's label.
+//! limit (no power clock). A kernel without a Baseline A row (the lone
+//! quarter round) has `baseline: None`. The INT8 GEMM tile is Baseline
+//! A's `qgemm` (#26) and also stacks against Baseline B's SIMD `qgemm`
+//! ([`crate::baseline::rows_b_for`]) on Baseline B's own core, a
+//! sensitivity. Every row carries its set's label.
 
 use std::fmt::Write;
 
@@ -29,7 +32,7 @@ use recant_sim::delivery::Segment;
 use recant_sim::stack_3d::{MAX_STACK_TIERS, Stack3dInputs, analyze_3d_stack};
 
 use crate::apps_orbital::{APP_ASSUMPTIONS, array_area_cm2, mid_eta, run_of, run_seconds};
-use crate::baseline::{self, Baseline};
+use crate::baseline::{self, BASELINE_B_IMAGE, Baseline};
 use crate::cases::Case;
 use crate::counters::Counters;
 use crate::ledger::{Ledger, Mode, Shape};
@@ -117,6 +120,9 @@ pub struct StackRow {
     pub runs_per_s_per_cm2: Pair,
     /// Baseline A; `None` where no Baseline A workload does this work.
     pub baseline: Option<StackBaseline>,
+    /// Baseline B ([`BASELINE_B_IMAGE`]) on its own core, on the kernel's
+    /// first row only; empty where it has no row.
+    pub baseline_b: Vec<StackBaseline>,
 }
 
 struct Kernel<'a> {
@@ -188,8 +194,7 @@ fn grow(
     Ok((best, limit.unwrap_or(Limit::Cap), eta_top))
 }
 
-fn versus(b: &Baseline, ours: Pair) -> Result<StackBaseline, String> {
-    let area = baseline_a_core_area_cm2()?;
+fn versus(b: &Baseline, area: f64, ours: Pair) -> Result<StackBaseline, String> {
     let w = b.energy / b.seconds() / area;
     let n = (STACK_THERMAL_LIMIT_W_PER_CM2 / w)
         .floor()
@@ -209,6 +214,10 @@ fn versus(b: &Baseline, ours: Pair) -> Result<StackBaseline, String> {
 /// `baseline: None` where the kernel has none).
 pub fn rows(cases: &[Case], prices: &[Prices]) -> Result<Vec<StackRow>, String> {
     let mut out = Vec::new();
+    let (a_area, b_area) = (
+        baseline_a_core_area_cm2()?,
+        baseline::baseline_b_core_area_cm2()?,
+    );
     for p in prices {
         for (ic, hop) in INTERCONNECTS {
             for mode in Mode::ALL {
@@ -226,7 +235,11 @@ pub fn rows(cases: &[Case], prices: &[Prices]) -> Result<Vec<StackRow>, String> 
                     let e = Ledger::of(k, &kn.sh, p, eta, mode).total();
                     let rate = 1.0 / kn.seconds / kn.area;
                     let runs = (f64::from(max_tiers.0) * rate, f64::from(max_tiers.1) * rate);
-                    let row = |baseline| StackRow {
+                    let mut b_side = baseline::rows_b_for(c.name)?
+                        .iter()
+                        .map(|b| versus(b, b_area, runs))
+                        .collect::<Result<Vec<_>, String>>()?;
+                    let mut row = |baseline| StackRow {
                         kernel: c.name,
                         set: p.name.clone(),
                         label: p.label(),
@@ -243,13 +256,14 @@ pub fn rows(cases: &[Case], prices: &[Prices]) -> Result<Vec<StackRow>, String> 
                         eta_3d,
                         runs_per_s_per_cm2: runs,
                         baseline,
+                        baseline_b: std::mem::take(&mut b_side),
                     };
                     let bs = baseline::rows_for(c.name)?;
                     if bs.is_empty() {
                         out.push(row(None));
                     }
                     for b in &bs {
-                        out.push(row(Some(versus(b, runs)?)));
+                        out.push(row(Some(versus(b, a_area, runs)?)));
                     }
                 }
             }
@@ -309,9 +323,41 @@ pub fn markdown(rows: &[StackRow]) -> String {
             r.runs_per_s_per_cm2.0
         );
     }
+    markdown_b(&mut s, rows);
     let _ = writeln!(s, "\nAssumptions [I]:\n");
     for (a, t) in [APP_ASSUMPTIONS[0], APP_ASSUMPTIONS[2]] {
         let _ = writeln!(s, "- `assume {a}`: {t}");
     }
     s
+}
+
+/// The Baseline B sensitivity table: every row with a Baseline B side.
+fn markdown_b(s: &mut String, rows: &[StackRow]) {
+    let _ = writeln!(
+        s,
+        "\n### Baseline B sensitivity (CV32E40P `{BASELINE_B_IMAGE}`, #49)\n\nBaseline B (`baseline_b.tsv`: the gated CV32E40P with the CORE-V SIMD kernels, 500 MHz, ASAP7 RVT TT) on the same work, stacked under the same limit on its own core (its cell area over its utilization). A sensitivity, not the reference: throughput ratio = the array's stacked runs/(s·cm²) over Baseline B's.\n\n| Set | Label | Interconnect | Kernel | Mode | W/cm² per tier | Max tiers | Baseline B | Baseline B W/cm² per tier | Baseline B tiers | Baseline B runs/(s·cm²) | Throughput ratio vs B |\n|---|---|---|---|---|---|---|---|---|---|---|---|"
+    );
+    for r in rows {
+        for b in &r.baseline_b {
+            let _ = writeln!(
+                s,
+                "| {} | {} | {} | {} | {} | {:.4}..{:.4} | {}..{} | `{}` | {:.3} | {} | {:.4e} | {}..{} |",
+                r.set,
+                r.label,
+                r.interconnect,
+                r.kernel,
+                r.mode.name(),
+                r.w_per_cm2_per_tier.0,
+                r.w_per_cm2_per_tier.1,
+                r.max_tiers.1,
+                r.max_tiers.0,
+                b.workload,
+                b.w_per_cm2_per_tier,
+                b.max_tiers,
+                b.runs_per_s_per_cm2,
+                ratio(b.throughput_ratio.1),
+                ratio(b.throughput_ratio.0)
+            );
+        }
+    }
 }

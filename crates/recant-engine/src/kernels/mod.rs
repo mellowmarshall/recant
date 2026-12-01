@@ -4,7 +4,7 @@
 //! `recant-workloads`' golden functions. The kernels: [`crc32`], [`chacha`]
 //! (quarter round, keystream blocks and encryption), [`fir`], [`fft`] (with its router,
 //! `fft_route`), [`gemm`] (with [`requant`], TFLite's requantization, or
-//! [`requant_ort`], ONNX Runtime's), and the one-output-per-PE [`lanes`]
+//! [`requant_ort`], ONNX Runtime's; [`gemm_clean`] uncomputes it), and the one-output-per-PE [`lanes`]
 //! of [`pool`] (max and average pooling), [`qadd`] (ONNX Runtime's
 //! residual `Add`) and [`harmonic`] (the IEEE 519 harmonic detector).
 
@@ -15,6 +15,7 @@ pub mod fft;
 mod fft_route;
 pub mod fir;
 pub mod gemm;
+pub mod gemm_clean;
 pub mod harmonic;
 pub mod lanes;
 pub mod pool;

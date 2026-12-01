@@ -1,9 +1,10 @@
 //! App A (#42, orbital) and App B (#43, 3D stack) on the report's real
 //! kernels (`cases::all`), the committed tables and `recant-sim`'s
 //! physics: the winners of the 10 MHz Clocked ledger (ChaCha20, the Q15
-//! FIR and FFT) need less radiator and stack taller than Baseline A,
-//! CRC-32 needs more radiator and loses stacked throughput in Clocked
-//! mode, the kernels without a Baseline A row report none, and every
+//! FIR and FFT, the INT8 GEMM tile against `qgemm`) need less radiator
+//! and stack taller than Baseline A, CRC-32 needs more radiator and loses
+//! stacked throughput in Clocked mode, the kernel without a Baseline A
+//! row reports none, and every
 //! figure carries its own set's label (CALIBRATED at 10 MHz, UNCALIBRATED
 //! at 1 MHz). App 1 (#45,
 //! `grid_phasor_monitor`): one grid cycle (Q15 FFT + harmonic detector +
@@ -55,8 +56,8 @@ fn apps() -> Apps {
     }
 }
 
-const WINNERS: [&str; 3] = ["ChaCha20", "Q15 FIR", "Q15 FFT"];
-const NO_BASELINE: [&str; 2] = ["INT8 GEMM tile", "ChaCha20 quarter round"];
+const WINNERS: [&str; 4] = ["ChaCha20", "Q15 FIR", "Q15 FFT", "INT8 GEMM tile"];
+const NO_BASELINE: [&str; 1] = ["ChaCha20 quarter round"];
 
 fn ten_clocked<T>(rows: &[T], set: impl Fn(&T) -> (&str, Mode)) -> Vec<&T> {
     rows.iter()
@@ -121,7 +122,7 @@ fn orbital_winners_need_less_radiator_and_crc32_more() {
     }
     assert!(
         rows.iter()
-            .any(|r| r.kernel == "INT8 GEMM tile" && r.baseline.is_none())
+            .any(|r| r.kernel == "ChaCha20 quarter round" && r.baseline.is_none())
     );
 }
 
@@ -210,7 +211,8 @@ fn every_rendered_table_carries_its_set_label() {
         assert_eq!(r.label, crate::want_label(&r.set));
     }
     for md in [&orbital, &stack] {
-        assert!(md.contains("| INT8 GEMM tile |") && md.contains("none |"));
+        assert!(md.contains("| INT8 GEMM tile |") && md.contains("`qgemm`"));
+        assert!(md.contains("| ChaCha20 quarter round |") && md.contains("none |"));
     }
     assert!(
         orbital.contains("`assume pe-area`") && orbital.contains("`assume radiator-areal-density`")

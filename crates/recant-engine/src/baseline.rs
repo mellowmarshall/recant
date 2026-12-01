@@ -6,10 +6,19 @@
 //! The rows: CRC-32 against `crc32` (`baseline_a.tsv`) and against the
 //! table-driven `crc32_table` (`baseline_a_crc32_table.tsv`); ChaCha20
 //! against `chacha20`; the Q15 FIR against `fir`; the Q15 FFT against
-//! `fft`. The GEMM tile and the lone quarter round have no row: no
-//! Baseline A workload does their work. `qcnn` and `qcnn_im2col` are a
-//! whole network, not a tile: [`crate::apps_vib`] (App 3) compares them,
-//! each plus `fir`, with a whole inference (the FIR and every qcnn tile).
+//! `fft`; the INT8 GEMM tile against `qgemm` (#26: the same tile,
+//! [`recant_workloads::qgemm::GemmInput::tile`]). The lone quarter round
+//! has no row: no Baseline A workload does its work. `qcnn` and
+//! `qcnn_im2col` are a whole network, not a tile: [`crate::apps_vib`]
+//! (App 3) compares them, each plus `fir`, with a whole inference (the
+//! FIR and every qcnn tile).
+//!
+//! Baseline B (#49, `baseline_b.tsv`: the gated CV32E40P at 500 MHz,
+//! ASAP7 RVT TT, full timed gate-level runs) is a sensitivity, not the
+//! reference: [`rows_b_for`] gives its `B-simd` image's row (the CORE-V
+//! SIMD kernels) for the GEMM tile, and [`baseline_b_core_area_cm2`] its
+//! core area. The table is read where `recant-baseline` writes it, so
+//! the figures cannot drift from the record.
 
 use recant_energy::measured::Table;
 
@@ -30,8 +39,16 @@ impl Baseline {
     /// Workload `name`'s row of the table `text` (`recant-baseline
     /// energy-tsv`'s format).
     pub fn row(text: &str, name: &'static str) -> Result<Baseline, String> {
+        Baseline::row_of(text, name, &[])
+    }
+
+    /// Workload `name`'s row of `text` among the rows that also match
+    /// `want` (Baseline B's `image`).
+    fn row_of(text: &str, name: &'static str, want: &[(&str, &str)]) -> Result<Baseline, String> {
         let t = Table::parse(text, "workload")?;
-        let r = t.one(&[("workload", name)])?;
+        let mut key = vec![("workload", name)];
+        key.extend_from_slice(want);
+        let r = t.one(&key)?;
         Ok(Baseline {
             workload: name,
             energy: r.num("energy_nj")? * 1e-9,
@@ -58,8 +75,37 @@ pub fn rows_for(case: &str) -> Result<Vec<Baseline>, String> {
         "ChaCha20" => vec![Baseline::row(a, "chacha20")?],
         "Q15 FIR" => vec![Baseline::row(a, "fir")?],
         "Q15 FFT" => vec![Baseline::row(a, "fft")?],
+        "INT8 GEMM tile" => vec![Baseline::row(a, "qgemm")?],
         _ => Vec::new(),
     })
+}
+
+/// `baseline_b.tsv` (#49), as `recant-baseline` committed it.
+pub const BASELINE_B_TSV: &str = include_str!("../../recant-baseline/data/baseline_b.tsv");
+
+/// Baseline B's image the apps compare with: the CORE-V SIMD kernels.
+pub const BASELINE_B_IMAGE: &str = "B-simd";
+
+/// The Baseline B rows ([`BASELINE_B_IMAGE`]) the report kernel `case` is
+/// compared with as a sensitivity (module docs); empty for the others.
+pub fn rows_b_for(case: &str) -> Result<Vec<Baseline>, String> {
+    let row = |w| Baseline::row_of(BASELINE_B_TSV, w, &[("image", BASELINE_B_IMAGE)]);
+    Ok(match case {
+        "INT8 GEMM tile" => vec![row("qgemm")?],
+        _ => Vec::new(),
+    })
+}
+
+/// Baseline B's core area, cm²: its placed cell area over its
+/// utilization (`baseline_b.tsv`'s `cell_area_um2`, `utilization_pct`).
+pub fn baseline_b_core_area_cm2() -> Result<f64, String> {
+    let t = Table::parse(BASELINE_B_TSV, "workload")?;
+    let cells = t.named_num("cell_area_um2")?;
+    let used = t.named_num("utilization_pct")? / 100.0;
+    match cells > 0.0 && used > 0.0 {
+        true => Ok(cells / used * 1e-8),
+        false => Err("Baseline B: no positive core area".into()),
+    }
 }
 
 /// The CMOS side of one boundary bit [I], a LOWER BOUND: one Baseline A

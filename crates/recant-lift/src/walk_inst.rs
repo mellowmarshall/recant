@@ -42,7 +42,10 @@ impl Walk<'_> {
                 continue;
             }
             if let Some(r) = crate::rmw::triple(self.f, cur, i) {
-                if self.iterations.contains_key(&blk.label) {
+                if self.iterations.contains_key(&blk.label)
+                    && !matches!(blk.insts[i + 2].op, Op::Store(a, ..)
+                        if self.f.memory.as_ref().is_some_and(|m| m.arrays[a].slice))
+                {
                     return Err(crate::store::in_loop(&self.f.name, inst.line));
                 }
                 let n = out.len();
@@ -52,9 +55,9 @@ impl Walk<'_> {
                 continue;
             }
             if let Op::Store(a, k, x, v) = &inst.op {
-                if self.iterations.contains_key(&blk.label) {
-                    // an unrolled loop's copy: no certificate covers
-                    // it yet (`crate::store`, #51)
+                if self.iterations.contains_key(&blk.label)
+                    && !self.f.memory.as_ref().is_some_and(|m| m.arrays[*a].slice)
+                {
                     return Err(crate::store::in_loop(&self.f.name, inst.line));
                 }
                 let n = out.len();

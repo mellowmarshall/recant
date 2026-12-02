@@ -62,6 +62,26 @@ pub fn read_gated(gated: &crate::llvm_ir::Gated<'_>, symbol: &str) -> Result<Fun
     )?)
 }
 
+pub(crate) fn or_slices(
+    read: Result<Func, String>,
+    gated: &crate::llvm_ir::Gated<'_>,
+    symbol: &str,
+    slices: &[(&str, u32)],
+) -> Result<Func, String> {
+    if read.is_err()
+        && !slices.is_empty()
+        && gated.target().bits() == 32
+        && let Ok(f) = crate::llvm_ir::read_at_gated(gated, symbol, slices, (true, false))
+        && f.memory
+            .as_ref()
+            .is_some_and(|m| m.arrays.iter().any(|a| a.slice && a.shadow.is_some()))
+        && let Ok(words) = expand_with(&f, true)
+    {
+        return Ok(words);
+    }
+    crate::llvm_wide128_two::or_slices(read, gated, symbol, slices)
+}
+
 fn is_wide(i: &Ins) -> bool {
     i.width > 32
         || matches!(
@@ -93,12 +113,16 @@ pub(crate) fn expand_with(f: &Func, wide: bool) -> Result<Func, String> {
         .flat_map(|b| &b.insts)
         .all(|i| match i.kind {
             Kind::Load { .. } => i.width <= 32,
-            Kind::Store { .. } => false,
+            Kind::Store { array, .. } => {
+                i.width <= 32 && f.memory.as_ref().is_some_and(|m| m.arrays[array].slice)
+            }
             _ => true,
         });
     if let Some(m) = &f.memory
         && ((m.indexed && !(sliced && narrow))
-            || m.written()
+            || m.arrays
+                .iter()
+                .any(|a| a.shadow.is_some() && !(sliced && a.slice))
             || (!f.slices.is_empty() && !sliced)
             || m.arrays.iter().any(|a| a.init.is_some()))
     {

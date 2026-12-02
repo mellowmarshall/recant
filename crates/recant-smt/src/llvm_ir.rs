@@ -423,7 +423,7 @@ pub(crate) fn read_alone(
                 .or_else(|_| crate::llvm_wide128::read_gated(gated, symbol_name))
                 .map_err(|_| refusal)
         }
-        read => crate::llvm_wide128_two::or_slices(read, gated, symbol_name, slices),
+        read => crate::llvm_two64::or_slices(read, gated, symbol_name, slices),
     }
 }
 

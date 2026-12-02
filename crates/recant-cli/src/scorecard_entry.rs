@@ -107,6 +107,13 @@ pub(crate) fn build_entry(
                 Err(e) => return refuse(e),
             }
         }
+        EntryProfileSpec::WaveletD4 => {
+            use crate::scorecard_entry_wavelet::{SLICES, profile_wavelet};
+            match recant_lift::lift_with_gated(ctx.gated, &sym, &SLICES) {
+                Ok(l) => profile_wavelet(&mut call(&l))?,
+                Err(e) => return refuse(e),
+            }
+        }
     };
     Ok(lifted(Some(totals.finish(
         ctx,

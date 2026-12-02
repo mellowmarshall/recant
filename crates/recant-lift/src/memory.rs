@@ -234,6 +234,9 @@ impl Memory {
     /// else by `len() - k`.
     pub(crate) fn load_mask_len(&self, a: usize, k: u32, const_idx: bool) -> u32 {
         let arr = &self.arrays[a];
+        if arr.shadow.is_some() && arr.slice {
+            return arr.len() - k;
+        }
         if arr.slice {
             if k == 0 && !const_idx {
                 let slots = arr.slot_len().expect("slot_len checked by layout");
@@ -305,6 +308,7 @@ pub(crate) struct Reading<'a> {
     slice_opts: &'a [(&'a str, u32)],
     /// Placed read-only slice parameters.
     slices: Vec<crate::slice::Slice>,
+    writable_slices: Vec<usize>,
 }
 
 impl<'a> Reading<'a> {
@@ -381,6 +385,9 @@ impl<'a> Reading<'a> {
         let (true, Some(bytes)) = (p.split_whitespace().any(|t| t == "noalias"), bytes) else {
             match crate::slice::read_param(r, line, &name, p, next, self.slice_opts) {
                 Ok((sl, bytes, w)) => {
+                    if !p.split_whitespace().any(|a| a == "readonly") {
+                        self.writable_slices.push(self.arrays.len());
+                    }
                     self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
                     self.arrays.push((name, bytes, Some(w), None));
                     self.slices.push(sl);
@@ -603,7 +610,7 @@ impl<'a> Reading<'a> {
                     .strip_prefix("ptr %")
                     .and_then(|q| self.dynamic.get(q.trim_matches('"')).cloned())
                 {
-                    if self.is_slice(at.array) {
+                    if self.is_slice(at.array) && !self.writable_slices.contains(&at.array) {
                         return Err(self.store_slice(r, line, at.array));
                     }
                     let (w, v) = r.typed(line, v)?;
@@ -614,7 +621,7 @@ impl<'a> Reading<'a> {
                             format!("a store into constant global `{}`", self.arrays[at.array].0),
                         ));
                     }
-                    if w != at.stride * 8 || at.max >= left {
+                    if w != at.stride * 8 || (!self.is_slice(at.array) && at.max >= left) {
                         return Err(self.unbounded(r, line, &at, w, left));
                     }
                     self.written.push((at.array, line));

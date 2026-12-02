@@ -130,7 +130,7 @@ pub(crate) fn place(
     sp: SliceParam,
     cap: u32,
 ) -> Result<(Slice, u32, u32), Error> {
-    if !sp.readonly {
+    if !sp.readonly && (r.target.index_bits() != 32 || sp.elem_bytes != Some(4)) {
         return Err(r.unsupported(
             line,
             format!(

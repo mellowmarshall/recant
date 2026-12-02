@@ -83,7 +83,18 @@ pub fn function_with_gated(
 ) -> Result<Function, Error> {
     let e = match read_gated(gated, name, slices, Mode::Plain) {
         Err(e) if slices.is_empty() => e,
-        read => return crate::wide128_two::or_slices(read, gated, name, slices),
+        Err(e) if gated.target().index_bits() == 32 => {
+            if let Ok(f) = read_gated(gated, name, slices, Mode::Two)
+                && f.memory
+                    .as_ref()
+                    .is_some_and(|m| m.arrays.iter().any(|a| a.slice && a.shadow.is_some()))
+                && crate::two64::check_with(&f, true).is_ok()
+            {
+                return Ok(f);
+            }
+            return crate::wide128_two::or_slices(Err(e), gated, name, slices);
+        }
+        read => return read,
     };
     let refusal = match read_gated(gated, name, slices, Mode::Low) {
         Ok(f) => match crate::low64::check(&f) {

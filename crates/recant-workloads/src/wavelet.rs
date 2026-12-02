@@ -151,20 +151,49 @@ fn d4_predict_term(s1: &[i64], n: usize) -> i64 {
 
 /// Integer D4 lifting analysis: (approximation s2, detail d1), module docs.
 pub fn d4_forward_int(x: &[i32]) -> (Vec<i32>, Vec<i32>) {
-    let (e, o) = split_int(x, 4);
-    let h = e.len();
-    let s1: Vec<i32> = e
+    check_len(x.len(), 4);
+    assert!(
+        x.iter().all(|v| v.unsigned_abs() <= MAX_INT_INPUT as u32),
+        "integer wavelet input out of range"
+    );
+    let mut coeffs = x.to_vec();
+    d4_forward_int_inplace(&mut coeffs);
+    coeffs
+        .as_chunks::<2>()
+        .0
         .iter()
-        .zip(&o)
-        .map(|(&a, &b)| d4_step1_int(a as i32, b as i32))
-        .collect();
-    let d1: Vec<i32> = (0..h)
-        .map(|n| (o[n] as i32).wrapping_sub(d4_predict_int(s1[n], s1[(n + h - 1) % h])))
-        .collect();
-    let s2: Vec<i32> = (0..h)
-        .map(|n| s1[n].wrapping_sub(d1[(n + 1) % h]))
-        .collect();
-    (s2, d1)
+        .map(|&[s, d]| (s, d))
+        .unzip()
+}
+
+#[doc = "Apply one integer D4 step in place with interleaved approximation and detail."]
+#[doc = "Lengths below four and odd lengths leave the signal as it was."]
+pub fn d4_forward_int_inplace(x: &mut [i32]) {
+    let len = x.len();
+    if len < 4 || !len.is_multiple_of(2) {
+        return;
+    }
+
+    let mut i = 0;
+    while i < len {
+        x[i] = d4_step1_int(x[i], x[i + 1]);
+        i += 2;
+    }
+
+    let mut i = 0;
+    let mut prev = len - 2;
+    while i < len {
+        x[i + 1] = x[i + 1].wrapping_sub(d4_predict_int(x[i], x[prev]));
+        prev = i;
+        i += 2;
+    }
+
+    let mut i = 0;
+    while i < len {
+        let next = if i + 2 == len { 0 } else { i + 2 };
+        x[i] = x[i].wrapping_sub(x[next + 1]);
+        i += 2;
+    }
 }
 
 /// Integer D4 lifting synthesis, the exact inverse of [`d4_forward_int`].

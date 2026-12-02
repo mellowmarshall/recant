@@ -71,6 +71,9 @@ pub(crate) fn mask_len(f: &Func, i: &Ins) -> u32 {
         return *len;
     };
     let a = &mem.arrays[*array];
+    if a.slice && a.shadow.is_some() {
+        return *len;
+    }
     if a.slice {
         if *off == 0 && !matches!(idx, Arg::Int(_)) {
             let slots = a.slot_len().expect("slot_len checked by layout");
@@ -199,6 +202,11 @@ pub(crate) fn value(i: &Ins, is_slice: bool, eff_len: u32) -> Result<Certificate
 /// store.
 pub(crate) fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
     let (_, len, idx, from) = parts(i)?;
+    if matches!(i.kind, Kind::Store { array, .. }
+        if f.memory.as_ref().is_some_and(|m| m.arrays[array].slice))
+    {
+        return cfg_bound(f, true);
+    }
     let access = match i.kind {
         Kind::Store { .. } => "store",
         _ => "load",
@@ -298,22 +306,35 @@ fn defined(s: &mut Script, d: &Ins) -> Result<V, String> {
 fn cfg_bound(f: &Func, is_slice: bool) -> Result<Certificate, String> {
     let g = crate::llvm_summary::summarized(f);
     let mut s = Script::new();
-    let (label, claim_tail, fail_name) = if is_slice {
+    let writes_slice = is_slice
+        && f.memory
+            .as_ref()
+            .is_some_and(|m| m.arrays.iter().any(|a| a.slice && a.shadow.is_some()));
+    let (label, access, claim_tail, fail_name) = if writes_slice {
+        (
+            "slice access bound",
+            "load or store",
+            "at or past the slice length, or at or past the placed capacity",
+            "slice_bound_fails",
+        )
+    } else if is_slice {
         (
             "slice load bound",
+            "load",
             "at or past the slice length, or at or past the placed capacity",
             "slice_bound_fails",
         )
     } else {
         (
             "cfg load bound",
+            "load",
             "or at or past the array length",
             "cfg_bound_fails",
         )
     };
     s.comment(&format!(
         "recant-smt lift-rule lemma: {label} of {}
-claim: on every input meeting the preconditions no run reaches a load whose index is poison, {claim_tail}",
+claim: on every input meeting the preconditions no run reaches a {access} whose index is poison, {claim_tail}",
         f.name
     ));
     let tables = crate::llvm_mem::declare(&mut s, &g);

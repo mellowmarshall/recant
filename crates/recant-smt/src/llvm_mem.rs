@@ -304,6 +304,7 @@ pub(crate) struct Reader<'a> {
     slice_opts: &'a [(&'a str, u32)],
     /// Placed read-only slice parameters.
     slices: Vec<crate::llvm_slice::Slice>,
+    mutable_slices: Vec<usize>,
     /// The module's target (#511): the type of an index.
     pub(super) target: Option<Target>,
 }
@@ -380,6 +381,9 @@ impl<'a> Reader<'a> {
                 let target = self.target.ok_or("a reader with no target")?;
                 let (sl, b, w) =
                     crate::llvm_slice::read_param(&name, p, after, (self.slice_opts, target))?;
+                if !toks.contains(&"readonly") {
+                    self.mutable_slices.push(self.arrays.len());
+                }
                 self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
                 self.arrays.push((name, b, Some(w), None));
                 self.slices.push(sl);
@@ -575,7 +579,7 @@ impl<'a> Reader<'a> {
     /// never into a constant global.
     fn store_at(&mut self, v: &str, at: (usize, u32, u32, Arg, u32)) -> Result<bool, String> {
         let a = at.0;
-        if self.is_slice(a) {
+        if self.is_slice(a) && !self.mutable_slices.contains(&a) {
             return Err(format!("a store into slice `%{}`", self.arrays[a].0));
         }
         if self.arrays[a].3.is_some() {

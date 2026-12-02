@@ -79,12 +79,13 @@ pub(crate) fn check_with(f: &Function, sliced: bool) -> Result<(), Error> {
     if let Some(m) = &f.memory {
         let narrow = |i: &crate::llvm::Inst| match i.op {
             Op::Load(_, w, _) => sliced && w <= 32,
+            Op::Store(a, ..) => sliced && m.arrays[a].slice && i.width <= 32,
             _ => false,
         };
         let dynamic = (!f.slices.is_empty() && !sliced)
             || m.arrays
                 .iter()
-                .any(|a| a.shadow.is_some() || a.init.is_some())
+                .any(|a| (a.shadow.is_some() && !(sliced && a.slice)) || a.init.is_some())
             || f.blocks.iter().any(|b| {
                 b.insts
                     .iter()

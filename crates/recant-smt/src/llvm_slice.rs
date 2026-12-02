@@ -100,7 +100,7 @@ pub(crate) fn read_param(
             sp.len
         ));
     };
-    if !sp.readonly {
+    if !sp.readonly && (target.bits() != 32 || sp.elem_bytes != Some(4)) {
         return Err(format!(
             "mutable slice parameter `%{name}` (`&mut [T]`): only read-only `&[T]` slices are placed with a capacity"
         ));

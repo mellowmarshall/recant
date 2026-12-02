@@ -54,6 +54,7 @@ mod ship_select;
 mod signed;
 mod stdlib;
 mod support;
+mod test_runner;
 mod tier_targets;
 mod tiers;
 mod usage;

@@ -7,8 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::place::Row;
-use crate::route::{Routing, Sites};
+use crate::route::{Routing, Sites, Tie, rail_of};
 use crate::schematic::{VDD, VSS};
 use crate::shapes::Rect;
 use crate::template::{Site, Template};
@@ -45,7 +44,7 @@ fn joined(a: (Layer, Rect), b: (Layer, Rect)) -> bool {
 
 /// Each net of `want` has one access per site, no other net has one, and
 /// the rail ties are the schematic's.
-fn complete(routing: &Routing, want: &(Sites, Vec<(Row, usize)>)) -> Result<(), String> {
+fn complete(routing: &Routing, want: &(Sites, Vec<Tie>)) -> Result<(), String> {
     let mut got: BTreeMap<&str, Vec<Site>> = BTreeMap::new();
     for a in &routing.accesses {
         got.entry(a.net.as_str()).or_default().push(a.site);
@@ -89,7 +88,7 @@ pub fn check(
     t: &Template,
     routing: &Routing,
     w: i64,
-    want: &(Sites, Vec<(Row, usize)>),
+    want: &(Sites, Vec<Tie>),
 ) -> Result<(), String> {
     complete(routing, want)?;
     let mut shapes: Vec<(&str, Layer, Rect)> = Vec::new();
@@ -113,13 +112,10 @@ pub fn check(
     for (y, net) in t.rails() {
         shapes.push((net, Layer::M1, t.rail(y, w)));
     }
-    for &(row, k) in &routing.rail_ties {
-        let net = if row == Row::N { VSS } else { VDD };
-        shapes.push((
-            net,
-            Layer::V0,
-            Rect::square(t.x_sd(k), t.tie_y(row), t.r.v0_w),
-        ));
+    for &(band, row, k) in &routing.rail_ties {
+        let y = t.tie_y(row) + t.lift(band);
+        let v0 = Rect::square(t.x_sd(k), y, t.r.v0_w);
+        shapes.push((rail_of(row), Layer::V0, v0));
     }
     let mut parent: Vec<usize> = (0..shapes.len()).collect();
     for i in 0..shapes.len() {
@@ -226,7 +222,7 @@ mod tests {
             .routing
             .accesses
             .iter_mut()
-            .find(|a| matches!(a.site, Site::Sd(Row::N, _)))
+            .find(|a| matches!(a.site, Site::Sd(_, crate::place::Row::N, _)))
             .expect("an NMOS access");
         a.shapes.m1.y0 = 0;
         let e = to_rail.connected(&r).expect_err("shorted to VSS");

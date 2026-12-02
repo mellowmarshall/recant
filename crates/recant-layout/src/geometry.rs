@@ -129,22 +129,25 @@ impl Geometry {
     }
 }
 
-/// A device for net mapping: type, gate x (µm), row (NMOS or PMOS), gate
-/// net and source/drain nets.
+/// A device for net mapping: type, gate x and channel y (µm), gate net
+/// and source/drain nets.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Site {
     /// NMOS.
     pub nmos: bool,
     /// Gate centre x, µm.
     pub x: f64,
+    /// Channel centre y, µm.
+    pub y: f64,
     /// Gate net.
     pub g: String,
     /// Source/drain nets.
     pub sd: [String; 2],
 }
 
-/// Map the nets of `b` onto the nets of `a` through devices at the same
-/// gate position and type (within `tol` µm), starting from `seed` (nets
+/// Map the nets of `b` onto the nets of `a` through devices of the same
+/// type at the same position (within `tol` µm in x and in y; the nearest
+/// in x, then y), starting from `seed` (nets
 /// known by name on both sides); devices without a partner are skipped.
 /// A gate maps its gate nets; a device with
 /// one source/drain net mapped maps the other. Every pair must agree on
@@ -153,7 +156,7 @@ pub fn map_nets(
     a: &[Site],
     b: &[Site],
     seed: &BTreeMap<String, String>,
-    tol: f64,
+    (tol, tol_y): (f64, f64),
 ) -> Result<BTreeMap<String, String>, String> {
     let mut map = seed.clone();
     let mut pairs = Vec::new();
@@ -163,7 +166,12 @@ pub fn map_nets(
         let Some(da) = a
             .iter()
             .filter(|da| da.nmos == db.nmos && (da.x - db.x).abs() <= tol)
-            .min_by(|p, q| (p.x - db.x).abs().total_cmp(&(q.x - db.x).abs()))
+            .filter(|da| (da.y - db.y).abs() <= tol_y)
+            .min_by(|p, q| {
+                let d = |s: &Site| ((s.x - db.x).abs(), (s.y - db.y).abs());
+                let (dp, dq) = (d(p), d(q));
+                dp.0.total_cmp(&dq.0).then(dp.1.total_cmp(&dq.1))
+            })
         else {
             continue;
         };
@@ -240,6 +248,7 @@ mod tests {
         let site = |g: &str, s: &str, d: &str| Site {
             nmos: true,
             x: 0.081,
+            y: 0.0675,
             g: g.into(),
             sd: [s.into(), d.into()],
         };
@@ -248,7 +257,7 @@ mod tests {
             &[site("a", "x", "vss")],
             &[site("A", "VSS", "$3")],
             &seed,
-            0.002,
+            (0.002, 0.135),
         )
         .expect("map");
         assert_eq!(m["$3"], "x");
@@ -267,8 +276,19 @@ mod tests {
             &[site("a", "x", "vss"), other],
             &[site("A", "VSS", "$3"), twin],
             &seed,
-            0.002,
+            (0.002, 0.135),
         );
         assert!(err.is_err(), "{err:?}");
+        // two devices at one x, two rows apart (a dual-band cell's two
+        // bands): each pairs with its own, whichever comes first
+        let up = |s: Site| Site { y: s.y + 0.54, ..s };
+        let m = map_nets(
+            &[up(site("u", "x", "vss")), site("a", "x", "vss")],
+            &[site("A", "VSS", "$3"), up(site("U", "VSS", "$3"))],
+            &seed,
+            (0.002, 0.135),
+        )
+        .expect("map by row");
+        assert_eq!((m["A"].as_str(), m["U"].as_str()), ("a", "u"));
     }
 }

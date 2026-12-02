@@ -134,6 +134,7 @@ pub fn pex(text: &str, cell: &str) -> Result<Pex, String> {
         p.sites.push(Site {
             nmos: w[5].starts_with("nmos"),
             x: x + l * 1e6 / 2.0,
+            y: 0.0,
             g: net_of(w[2]),
             sd: [net_of(w[1]), net_of(w[3])],
         });
@@ -174,6 +175,7 @@ pub fn sites(g: &Geometry) -> Vec<Site> {
         .map(|d| Site {
             nmos: d.nmos(),
             x: d.x,
+            y: d.y,
             g: d.g.clone(),
             sd: [d.s.clone(), d.d.clone()],
         })
@@ -201,7 +203,8 @@ pub fn case(name: &str, g: &Geometry, pex: Pex) -> Result<Case, String> {
         .map(|n| (n.clone(), n))
         .collect();
     // PEX -> layout, then invert to rename the layout's nets
-    let map = map_nets(&sites(g), &pex.sites, &seed, 0.002)?;
+    // the PEX gives no device y: one row of each type, paired by x
+    let map = map_nets(&sites(g), &pex.sites, &seed, (0.002, f64::INFINITY))?;
     let inv: BTreeMap<String, String> = map.into_iter().map(|(p, l)| (l, p)).collect();
     Ok(Case {
         name: name.to_string(),

@@ -219,13 +219,14 @@ impl Search<'_> {
     /// [`Mode::tracks`] to its own height, the tracks its net's accesses
     /// `start..` already use first (fewer segments), then nearest first.
     fn choices(&self, site: Site, start: usize) -> Vec<i64> {
-        let natural = match site {
-            Site::Sd(row, _) => self.t.band_centre(row),
-            Site::Gate(_, h) => {
-                let (lo, hi) = self.t.lig_range(h);
-                (lo + hi) / 2
-            }
-        };
+        let natural = self.t.lift(site.band())
+            + match site {
+                Site::Sd(_, row, _) => self.t.band_centre(row),
+                Site::Gate(_, _, h) => {
+                    let (lo, hi) = self.t.lig_range(h);
+                    (lo + hi) / 2
+                }
+            };
         let mut order = self.tracks.clone();
         order.sort_by_key(|y| (y - natural).abs());
         order.truncate(self.mode.tracks);

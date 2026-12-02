@@ -4,7 +4,7 @@
 
 use recant_spice::asap7::Flavor;
 
-use crate::place::{Plan, Row};
+use crate::place::{Band, Plan, Row};
 use crate::route::{self, Routing};
 use crate::rules::{Layer, Layers};
 use crate::schematic::Schematic;
@@ -66,28 +66,33 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
     for y in t.gate_cuts() {
         put(l.gcut, Rect::new(0, y - r.gcut_rail, w, y + r.gcut_rail));
     }
-    // middle cuts over runs of cut stripes
-    let (c0, c1) = t.mid_cut();
-    let reach = r.gate_w / 2 + r.gcut_gate_ext;
-    let mut c = 0;
-    while c < plan.cols() {
-        if !route::cut(plan, c) {
-            c += 1;
-            continue;
+    // middle cuts over runs of cut stripes, in each band
+    for band in plan.bands() {
+        let up = t.lift(band);
+        let (c0, c1) = t.mid_cut();
+        let reach = r.gate_w / 2 + r.gcut_gate_ext;
+        let mut c = 0;
+        while c < plan.cols() {
+            if !route::cut(plan, band, c) {
+                c += 1;
+                continue;
+            }
+            let first = c;
+            while c < plan.cols() && route::cut(plan, band, c) {
+                c += 1;
+            }
+            let (x0, x1) = (t.x_gate(first) - reach, t.x_gate(c - 1) + reach);
+            put(l.gcut, Rect::new(x0, c0 + up, x1, c1 + up));
         }
-        let first = c;
-        while c < plan.cols() && route::cut(plan, c) {
-            c += 1;
-        }
-        put(
-            l.gcut,
-            Rect::new(t.x_gate(first) - reach, c0, t.x_gate(c - 1) + reach, c1),
-        );
     }
+    let rows: Vec<(Band, Row)> = (plan.bands().into_iter())
+        .flat_map(|b| [(b, Row::N), (b, Row::P)])
+        .collect();
     // actives: one per run of each row
-    for row in [Row::N, Row::P] {
+    for &(band, row) in &rows {
         let (y0, y1) = t.band(row);
-        let devs = plan.row(row);
+        let (y0, y1) = (y0 + t.lift(band), y1 + t.lift(band));
+        let devs = plan.row(band, row);
         let mut c = 0;
         while c < devs.len() {
             if devs[c].is_none() {
@@ -108,30 +113,31 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
     // LISD (and SDT under it) on every contacted source/drain region and
     // on both ends of every run (ACTIVE.S.2A: the actives facing across a
     // diffusion break carry LISD, as INVx1 draws them)
-    let mut contacted: Vec<(Row, usize)> = routing.rail_ties.clone();
+    let mut contacted: Vec<route::Tie> = routing.rail_ties.clone();
     for a in &routing.accesses {
-        if let crate::template::Site::Sd(row, k) = a.site {
-            contacted.push((row, k));
+        if let crate::template::Site::Sd(band, row, k) = a.site {
+            contacted.push((band, row, k));
         }
     }
-    for row in [Row::N, Row::P] {
-        let devs = plan.row(row);
+    for &(band, row) in &rows {
+        let devs = plan.row(band, row);
         for k in 0..=devs.len() {
             let left = k.checked_sub(1).is_some_and(|i| devs[i].is_some());
             let right = devs.get(k).is_some_and(Option::is_some);
             if left != right {
-                contacted.push((row, k));
+                contacted.push((band, row, k));
             }
         }
     }
-    contacted.sort_by_key(|(row, k)| (*row == Row::P, *k));
+    contacted.sort();
     contacted.dedup();
-    for (row, k) in contacted {
-        let x = t.x_sd(k);
+    for (band, row, k) in contacted {
+        let (x, up) = (t.x_sd(k), t.lift(band));
         let (y0, y1) = t.band(row);
-        let tie = routing.rail_ties.contains(&(row, k));
+        let (y0, y1) = (y0 + up, y1 + up);
+        let tie = routing.rail_ties.contains(&(band, row, k));
         // a rail tie's LISD reaches past the rail's V0 (V0.LISD.EN.2)
-        let (ty, past) = (t.tie_y(row), t.tie_reach());
+        let (ty, past) = (t.tie_y(row) + up, t.tie_reach());
         let (ly0, ly1) = if tie {
             (y0.min(ty - past), y1.max(ty + past))
         } else {

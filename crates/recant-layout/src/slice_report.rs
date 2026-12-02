@@ -294,7 +294,8 @@ pub fn named(r: &Rules, s: &Slice, g: &Geometry) -> Result<Geometry, String> {
             })
             .map(|(x, _)| x)
             .collect();
-        for (k, v) in geometry::map_nets(&s.sites(r, bit), &mine, &seed, 0.002)? {
+        let tol = crate::Generated::site_tol(r);
+        for (k, v) in geometry::map_nets(&s.sites(r, bit), &mine, &seed, tol)? {
             if map.get(&k).is_some_and(|x| *x != v) {
                 return Err(format!("net {k}: mapped to {} and {v}", map[&k]));
             }

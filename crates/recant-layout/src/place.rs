@@ -17,6 +17,10 @@
 //! offset and orientation where most of its gates share a column with an
 //! NMOS of the same gate net (so that column's gate stripe is not cut),
 //! nearest the leaf's own columns. Cells up to the latch are one leaf.
+//!
+//! A dual-band plan ([`place_dual`]) puts the two halves of the first
+//! bisection in two bands of a 4-row cell: each half placed as above, the
+//! lower band about the lower VDD rail, the upper band about the upper.
 
 use std::collections::BTreeMap;
 
@@ -37,13 +41,28 @@ pub struct Placed {
     pub gate: String,
 }
 
-/// The placement: per column, the NMOS and the PMOS on it.
+/// The device rows of a band: NMOS, then PMOS, one entry per column.
+pub type Rows = [Vec<Option<Placed>>; 2];
+
+/// The placement: per column, the NMOS and the PMOS on it, in one band or
+/// two.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     /// NMOS row, one entry per column.
     pub n: Vec<Option<Placed>>,
     /// PMOS row, one entry per column.
     pub p: Vec<Option<Placed>>,
+    /// The upper band's rows (a dual-band plan), as wide.
+    pub upper: Option<Rows>,
+}
+
+/// A band of a placed cell: an NMOS row and a PMOS row about one VDD rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Band {
+    /// Rows 0 and 1 (every cell's devices).
+    Lower,
+    /// Rows 2 and 3 (a dual-band cell's second half).
+    Upper,
 }
 
 /// A row.
@@ -61,18 +80,35 @@ impl Plan {
         self.n.len()
     }
 
-    /// The row's devices.
-    pub fn row(&self, row: Row) -> &[Option<Placed>] {
-        match row {
-            Row::N => &self.n,
-            Row::P => &self.p,
+    /// Its bands, low to high.
+    pub fn bands(&self) -> Vec<Band> {
+        match self.upper {
+            None => vec![Band::Lower],
+            Some(_) => vec![Band::Lower, Band::Upper],
         }
     }
 
+    /// The devices of `row` of `band` (none past the plan's bands).
+    pub fn row(&self, band: Band, row: Row) -> &[Option<Placed>] {
+        match (band, row, &self.upper) {
+            (Band::Lower, Row::N, _) => &self.n,
+            (Band::Lower, Row::P, _) => &self.p,
+            (Band::Upper, _, None) => &[],
+            (Band::Upper, Row::N, Some([n, _])) => n,
+            (Band::Upper, Row::P, Some([_, p])) => p,
+        }
+    }
+
+    /// Every row of every band.
+    fn rows(&self) -> impl Iterator<Item = &[Option<Placed>]> {
+        (self.bands().into_iter()).flat_map(|b| [Row::N, Row::P].map(|row| self.row(b, row)))
+    }
+
     /// The net of the source/drain region at boundary `k` (between columns
-    /// `k − 1` and `k`) of `row`, if a device of that row is next to it.
-    pub fn sd(&self, row: Row, k: usize) -> Option<&str> {
-        let r = self.row(row);
+    /// `k − 1` and `k`) of `row` of `band`, if a device of that row is next
+    /// to it.
+    pub fn sd(&self, band: Band, row: Row, k: usize) -> Option<&str> {
+        let r = self.row(band, row);
         let left = k
             .checked_sub(1)
             .and_then(|i| r.get(i))
@@ -85,12 +121,19 @@ impl Plan {
         }
     }
 
-    /// The number of source/drain regions of `row` on `net` (a region
-    /// shared by two devices counts once).
-    pub fn regions(&self, row: Row, net: &str) -> usize {
-        (0..=self.cols())
-            .filter(|k| self.sd(row, *k) == Some(net))
-            .count()
+    /// The number of source/drain regions on `net` over every row (a
+    /// region shared by two devices counts once).
+    pub fn regions(&self, net: &str) -> usize {
+        let rows = self
+            .bands()
+            .into_iter()
+            .flat_map(|b| [(b, Row::N), (b, Row::P)]);
+        rows.map(|(b, row)| {
+            (0..=self.cols())
+                .filter(|k| self.sd(b, row, *k) == Some(net))
+                .count()
+        })
+        .sum()
     }
 }
 
@@ -171,22 +214,82 @@ fn reversed(run: &[Placed]) -> Vec<Placed> {
 /// the fewest nets over a column ([`crowd`]), then the fewest columns
 /// (the first on a tie).
 pub fn place(s: &Schematic, breaks: usize) -> Plan {
-    let plans = partition::trees(s).map(|mut tree| {
-        let mut best = place_leaves(s, breaks, &tree.leaves());
-        for k in 0..tree.splits() {
-            tree.flip(k);
-            let plan = place_leaves(s, breaks, &tree.leaves());
-            if span(&plan) < span(&best) {
-                best = plan;
-            } else {
-                tree.flip(k);
-            }
-        }
-        best
-    });
+    let plans = partition::trees(s).map(|tree| flipped(s, breaks, tree));
     let key = |p: &Plan| (crowd(p), p.cols());
     let [a, b] = plans;
     if key(&b) < key(&a) { b } else { a }
+}
+
+/// The leaves of `tree` placed with each split's halves in the order that
+/// gives the shorter nets ([`span`]).
+fn flipped(s: &Schematic, breaks: usize, mut tree: partition::Tree) -> Plan {
+    let mut best = place_leaves(s, breaks, &tree.leaves());
+    for k in 0..tree.splits() {
+        tree.flip(k);
+        let plan = place_leaves(s, breaks, &tree.leaves());
+        if span(&plan) < span(&best) {
+            best = plan;
+        } else {
+            tree.flip(k);
+        }
+    }
+    best
+}
+
+/// Place `s` in two bands (module notes): of each bisection tree
+/// ([`partition::trees`]), its first split's halves placed alone
+/// ([`flipped`]), either in the lower band, the upper band as placed and
+/// mirrored ([`stacked`]); of these, the fewest nets over a column
+/// ([`crowd`]), then the fewest columns, then the shortest nets
+/// ([`span`]). A tree with no split gives one band.
+pub fn place_dual(s: &Schematic, breaks: usize) -> Plan {
+    let key = |p: &Plan| (crowd(p), p.cols(), span(p));
+    let mut plans = Vec::new();
+    for tree in partition::trees(s) {
+        let partition::Tree::Split(a, b) = tree else {
+            plans.push(flipped(s, breaks, tree));
+            continue;
+        };
+        let (a, b) = (flipped(s, breaks, *a), flipped(s, breaks, *b));
+        plans.extend(stacked(&a, &b));
+        plans.extend(stacked(&b, &a));
+    }
+    let first = plans.remove(0);
+    plans
+        .into_iter()
+        .fold(first, |best, p| if key(&p) < key(&best) { p } else { best })
+}
+
+/// `lo` in the lower band under `hi`, as wide (the narrower padded on the
+/// right), `hi` as placed and mirrored.
+fn stacked(lo: &Plan, hi: &Plan) -> [Plan; 2] {
+    let cols = lo.cols().max(hi.cols());
+    let pad = |v: &[Option<Placed>]| {
+        let mut v = v.to_vec();
+        v.resize(cols, None);
+        v
+    };
+    [false, true].map(|mirror| Plan {
+        n: pad(&lo.n),
+        p: pad(&lo.p),
+        upper: Some([&hi.n, &hi.p].map(|v| match mirror {
+            false => pad(v),
+            true => mirrored(&pad(v)),
+        })),
+    })
+}
+
+/// A row read right to left: each device's left and right swapped.
+fn mirrored(row: &[Option<Placed>]) -> Vec<Option<Placed>> {
+    (row.iter().rev())
+        .map(|d| {
+            d.as_ref().map(|p| Placed {
+                left: p.right.clone(),
+                right: p.left.clone(),
+                ..p.clone()
+            })
+        })
+        .collect()
 }
 
 /// The summed column span of every non-rail net over the devices on it
@@ -212,7 +315,7 @@ pub fn crowd(plan: &Plan) -> usize {
 /// Each non-rail net's first and last column.
 fn ends(plan: &Plan) -> BTreeMap<&str, (usize, usize)> {
     let mut ends: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-    for row in [&plan.n, &plan.p] {
+    for row in plan.rows() {
         for (c, d) in row.iter().enumerate() {
             let Some(d) = d else { continue };
             for n in [&d.left, &d.right, &d.gate] {
@@ -265,7 +368,7 @@ fn place_leaves(s: &Schematic, breaks: usize, leaves: &[Vec<usize>]) -> Plan {
     let cols = n.len().max(p.len()) + 1;
     n.resize(cols, None);
     p.resize(cols, None);
-    Plan { n, p }
+    Plan { n, p, upper: None }
 }
 
 /// The runs of three cut stripes in a row (NMOS and PMOS on different
@@ -344,16 +447,11 @@ mod tests {
 
     /// Every device is placed once, and neighbours in a row share a net.
     fn sound(s: &Schematic, plan: &Plan) {
-        let mut seen: Vec<usize> = plan
-            .n
-            .iter()
-            .chain(&plan.p)
-            .flatten()
-            .map(|p| p.fet)
-            .collect();
+        let mut seen: Vec<usize> = plan.rows().flatten().flatten().map(|p| p.fet).collect();
         seen.sort();
         assert_eq!(seen, (0..s.fets.len()).collect::<Vec<_>>());
-        for row in [&plan.n, &plan.p] {
+        for row in plan.rows() {
+            assert_eq!(row.len(), plan.cols());
             assert!(row[0].is_none() && row[row.len() - 1].is_none());
             for w in row.windows(2) {
                 if let [Some(a), Some(b)] = w {
@@ -420,7 +518,7 @@ mod tests {
             let plan = place(&s, 2);
             sound(&s, &plan);
             assert_eq!((crowd(&plan), plan.cols()), want, "{op:?}");
-            let cut = |c: usize| crate::route::cut(&plan, c);
+            let cut = |c: usize| crate::route::cut(&plan, Band::Lower, c);
             assert!((0..plan.cols() - 2).all(|c| !(cut(c) && cut(c + 1) && cut(c + 2))));
             let side = |i: usize| {
                 let f = &s.fets[i];
@@ -437,5 +535,35 @@ mod tests {
                 assert!(!(fwd && rev), "{op:?}: {half:?}");
             }
         }
+    }
+
+    /// The AND stage cell in two bands: its forward and its reverse gate
+    /// in different bands (the enables, on `q`, aside), both bands as
+    /// wide, 24 columns (one band: 40), and no three cut stripes in a row
+    /// in either band.
+    #[test]
+    fn and_stage_cell_places_in_two_bands() {
+        use recant_spice::lal2_chain::Op;
+        let s = crate::stage_cell::schematic(&Rules::asap7(), Op::And, Flavor::Sram);
+        let plan = place_dual(&s, 2);
+        sound(&s, &plan);
+        assert_eq!(plan.bands(), [Band::Lower, Band::Upper]);
+        assert_eq!((plan.cols(), place(&s, 2).cols()), (24, 40));
+        let mut sides = Vec::new();
+        for band in plan.bands() {
+            let cut = |c: usize| crate::route::cut(&plan, band, c);
+            assert!((0..plan.cols() - 2).all(|c| !(cut(c) && cut(c + 1) && cut(c + 2))));
+            let has = |f: &Fet, p: &str| [&f.d, &f.g, &f.s].iter().any(|n| n.starts_with(p));
+            let fets: Vec<&Fet> = [Row::N, Row::P]
+                .iter()
+                .flat_map(|&row| plan.row(band, row).iter().flatten())
+                .map(|d| &s.fets[d.fet])
+                .filter(|f| !has(f, "q0h") && !has(f, "q1h"))
+                .collect();
+            let on = |p: &str| fets.iter().any(|f| has(f, p));
+            sides.push((on("qf"), on("qv")));
+        }
+        sides.sort();
+        assert_eq!(sides, [(false, true), (true, false)]);
     }
 }

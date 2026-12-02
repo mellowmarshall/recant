@@ -105,6 +105,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-fmt"
+version = "0.1.0"
+dependencies = [
+ "recant-mir",
+ "recant-syntax",
+]
+
+[[package]]
 name = "recant-lawgen"
 version = "0.1.0"
 

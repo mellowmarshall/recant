@@ -67,13 +67,13 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     // a program with no `#` and no `import` has no attribute
     let denied = match clean && (src.contains('#') || src.contains("import")) {
         true => analyze_deny::denied_file(&c.file, &src),
-        false => Vec::new(),
+        false => analyze_deny::Denied::default(),
     };
-    if clean && denied.is_empty() && c.params.is_some() && c.budgets.is_none() {
+    if clean && denied.names.is_empty() && c.params.is_some() && c.budgets.is_none() {
         let why = format!("`--params` is for --budgets or a program with {DENY_LOSS} {HINT}");
         return Err(stages::fail(Exit::Usage, why));
     }
-    if !denied.is_empty() {
+    if !denied.names.is_empty() {
         let set = c.params.as_deref();
         ds.extend(analyze_deny::diagnostics(&c.file, &src, &denied, set)?);
     }
@@ -86,8 +86,14 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     if !gate {
         return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())]);
     }
-    let lines = recant_syntax::runs::runs(&src).unwrap_or_default();
-    let proofs = (c.prove && clean).then(|| prove_file(&c.file, &src, &lines));
+    let proofs = match c.prove && clean {
+        true => {
+            let lines = recant_syntax::runs::runs(&src)
+                .map_err(|e| stages::fail(Exit::Usage, format!("{}: {e}", c.file)))?;
+            Some(prove_file(&c.file, &src, &lines))
+        }
+        false => None,
+    };
     let budgets = match (&c.budgets, clean) {
         (Some(f), true) => Some(budgeted(&c.file, f, c.params.as_deref())?),
         _ => None,
@@ -96,7 +102,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         && proofs.as_ref().is_none_or(Proofs::ok)
         && budgets.as_ref().is_none_or(|b| b.refusals.is_empty());
     let mut passes = vec![BY_CHECK, BY_PARK];
-    if !denied.is_empty() {
+    if !denied.names.is_empty() {
         passes.push(BY_DENY);
     }
     if proofs.is_some() {
@@ -157,7 +163,7 @@ pub(crate) fn budgeted(file: &str, budgets: &str, params: Option<&str>) -> Resul
             }
             None => None,
         };
-        let ok = !out.refusals.iter().any(|n| n.proc == b.proc);
+        let ok = worst.is_some_and(|w| b.limits.iter().all(|&(k, limit)| w.0[k] <= limit));
         out.entries.push(Entry {
             procedure: b.proc.clone(),
             limits: b.limits.clone(),

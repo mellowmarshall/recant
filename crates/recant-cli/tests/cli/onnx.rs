@@ -304,3 +304,21 @@ fn onnx_usage_errors_say_one_line() {
         help.out
     );
 }
+
+#[test]
+fn emit_rc_refuses_hard_link_to_input_model() {
+    let bytes = std::fs::read(model("tie_probe_qdq")).expect("tie_probe_qdq");
+    let copy = Temp::new("hardlink_model.onnx");
+    std::fs::write(copy.path(), &bytes).expect("write copy");
+    let link = Temp::new("hardlink_out.rc");
+    std::fs::hard_link(copy.path(), link.path()).expect("hard link");
+    let r = recant(&[
+        std::path::Path::new("onnx"),
+        copy.path(),
+        std::path::Path::new("--emit-rc"),
+        link.path(),
+    ]);
+    assert_eq!((r.code, r.out.as_str()), (Exit::Usage, ""), "{r:?}");
+    assert!(r.err.contains("would overwrite the model"), "{r:?}");
+    assert_eq!(std::fs::read(copy.path()).expect("read back"), bytes);
+}

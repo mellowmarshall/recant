@@ -134,7 +134,7 @@ pub(crate) fn expand(
     suppressed: &HashSet<String>,
     procs: Vec<RawProc>,
     errors: &mut Vec<Diagnostic>,
-) -> Option<Vec<Procedure>> {
+) -> Option<(Vec<Procedure>, HashMap<String, String>)> {
     let uses_params = procs
         .iter()
         .any(|p| !p.params.is_empty() || body_has_args(&p.body));
@@ -149,9 +149,12 @@ pub(crate) fn expand(
                 arrays::check_body_accesses(&p.body, &known_scalars, &sup, errors);
             }
         }
-        return errors
-            .is_empty()
-            .then(|| procs.into_iter().map(|p| peel_proc(p, layout)).collect());
+        return errors.is_empty().then(|| {
+            (
+                procs.into_iter().map(|p| peel_proc(p, layout)).collect(),
+                HashMap::new(),
+            )
+        });
     }
     let table = ProcTable::new(vars, slots, layout, structs, suppressed, &procs, errors);
     table.check_all(errors);

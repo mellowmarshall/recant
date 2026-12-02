@@ -176,14 +176,16 @@ fn check_upd(
 }
 
 /// Specialize all reachable parameterized procedure calls into 0-arg core
-/// procedures, memoized by `(callee_idx, resolved_arg_names)`.
+/// procedures, memoized by `(callee_idx, resolved_arg_names)`, returning the
+/// core procedures and a map from each specialized name to its source
+/// procedure name.
 pub(crate) fn specialize_all(
     procs: &[RawProc],
     by_name: &HashMap<&str, usize>,
     layout: &ArrayLayout,
     structs: &StructLayout,
     errors: &mut Vec<Diagnostic>,
-) -> Option<Vec<Procedure>> {
+) -> Option<(Vec<Procedure>, HashMap<String, String>)> {
     let mut taken: HashSet<String> = procs.iter().map(|p| p.name.text.clone()).collect();
     taken.insert(MAIN.to_string());
     let mut sp = Specializer {
@@ -211,11 +213,16 @@ pub(crate) fn specialize_all(
             plain.push(proc);
         }
     }
+    let origins: HashMap<String, String> = sp
+        .cache
+        .into_iter()
+        .map(|((callee_idx, _), spec_name)| (spec_name, procs[callee_idx].name.text.clone()))
+        .collect();
     plain.extend(sp.specs);
     if let Some(m) = main {
         plain.push(m);
     }
-    Some(plain)
+    Some((plain, origins))
 }
 
 /// The specializer of one program (or one contract template,

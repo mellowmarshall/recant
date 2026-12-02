@@ -85,9 +85,14 @@ pub fn direct(x: &[i16], y: &[i16]) -> Correlation<i64> {
     let first_lag = -(y.len() as isize - 1);
     let values = (first_lag..x.len() as isize)
         .map(|l| {
-            (0..y.len() as isize)
-                .filter(|&n| (0..x.len() as isize).contains(&(n + l)))
-                .map(|n| i64::from(x[(n + l) as usize]) * i64::from(y[n as usize]))
+            let (xs, ys) = if l < 0 {
+                (x, &y[l.unsigned_abs()..])
+            } else {
+                (&x[l as usize..], y)
+            };
+            xs.iter()
+                .zip(ys)
+                .map(|(&a, &b)| i64::from(a) * i64::from(b))
                 .sum()
         })
         .collect();

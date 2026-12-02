@@ -110,6 +110,7 @@ impl Query<'_> {
         let sides = crate::sim_inverse::sides(on, self.mode, ci, k);
         let (p, blk) = (sides.proc, &sides.proc.blocks[k]);
         let code_entry = self.rel.codes[ci].entry;
+        let target = self.rel.codes[ci].target;
         let tag = format!("c{ci}_b{k}");
         let words: Vec<String> = (0..blk.head.values().len())
             .map(|i| self.declare(w, format!("{tag}_x{i}"), Sort::Bv(32)))
@@ -150,7 +151,7 @@ impl Query<'_> {
             .collect();
         // the range contract (#793): each block reached meets its facts
         zero_claims.extend(goes.iter().filter_map(|(g, x)| match x {
-            Goes::Reach(j, ws) => crate::sim_range::reach(self.compiled, ci, (g, *j, ws)),
+            Goes::Reach(j, ws) => crate::sim_range::reach(self.compiled, target, (g, *j, ws)),
             _ => None,
         }));
         // the PISA-T side
@@ -232,7 +233,8 @@ impl Query<'_> {
                 });
         }
         // the claims
-        let runs = self.premise(w, &tag, &goes, st.as_ref().map(|_| &ran.events));
+        let stuck = crate::sim_range::stuck(p, k);
+        let runs = self.premise(w, (&tag, stuck), &goes, st.as_ref().map(|_| &ran.events));
         let claims = match self.mode {
             Mode::Forward | Mode::Inverse => {
                 self.forward(w, ci, (&ends, made), (goes, &state), (entry, body.as_ref()))?
@@ -260,16 +262,23 @@ impl Query<'_> {
                 .filter_map(|i| words.get(*i))
                 .map(|x| crate::sim_zero::is_zero(x)),
         );
-        // the range contract (#793): `begin` its premise, others their facts
-        let range = crate::sim_range::assumed(self.compiled, ci, k, begin, &words);
+        // the range facts (#793, #1063): `main`'s `begin` its premise, a
+        // called code's nothing, others their facts
+        let range = crate::sim_range::assumed(self.compiled, target, k, begin, &words);
         assumed.extend(range);
-        claims.extend(crate::sim_range::begun(self.compiled, ci, k, begin, &words));
+        claims.extend(crate::sim_range::begun(
+            self.compiled,
+            target,
+            k,
+            begin,
+            &words,
+        ));
         // each call that returns: the callee's exit relation (#449)
         assumed.extend(returned);
         let assumed = and(&assumed);
         self.claims.push(app("=>", &[&assumed, &and(&claims)]));
         // a block no run reaches (#921) need not run: claimed at its edges
-        if !crate::sim_range::dead(self.compiled, ci, k) {
+        if !crate::sim_range::dead(self.compiled, target, k) {
             self.runs.push(and(&[assumed, or(&runs)]));
         }
         Ok(())

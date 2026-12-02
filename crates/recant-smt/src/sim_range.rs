@@ -33,22 +33,55 @@
 //!   reaches it; its segment assumes `false`, claims nothing, and is left
 //!   out of the premise that every segment can run (`begin` is never
 //!   one: the structural check).
+//! - **A block that only stops** ([`stuck`], #1063): each way out of it
+//!   is one no run takes, so its run stops at the next block's entry (or
+//!   before); its segment's premise is that it can stop, not that it can
+//!   reach a cut, so the premise that every segment can run is not
+//!   vacuous where an inverted procedure or a constant index has one.
+//! - **Called codes** (#1063, `Compiled::called`). A called code's facts
+//!   are as `main`'s asserted ones, by its own blocks: each segment of the
+//!   code assumes its block's facts, and claims those of each block it
+//!   reaches; its `begin` segment assumes nothing (no caller's premise)
+//!   and claims its own. So they hold at every block start of every
+//!   activation, at every call depth, and each of its accesses' spans
+//!   claims its index below its bound where it runs, forward and
+//!   backward, as `main`'s. The `claim:` header lists them in its own
+//!   sentence; a program with none keeps its header byte for byte.
 
 use crate::backend_struct::Span;
 use crate::pisa::Mach;
 use crate::smtlib::{and, app, eq, lit, not};
-use recant_backend::Compiled;
 use recant_backend::ranges::Fact;
 use recant_backend::regs::Home;
+use recant_backend::{Compiled, Target};
+use recant_mir::ir::{Fork, Link, Proc};
 
-/// Is `p` under a range contract (bits or unmasked accesses)?
+/// Is `p` under a range contract (bits or unmasked accesses, in `main`
+/// or a called code)?
 pub(crate) fn under(p: &Compiled) -> bool {
+    main_under(p) || !p.called.is_empty()
+}
+
+/// Is `main` under a range contract (bits or unmasked accesses)?
+fn main_under(p: &Compiled) -> bool {
     !p.bits.is_empty() || !p.unmasked.is_empty()
 }
 
 /// The `claim:` header's words on the range contract: empty with none.
 pub(crate) fn claim_text(p: &Compiled) -> String {
-    match (under(p), p.bits.is_empty()) {
+    let called = match p.called.is_empty() {
+        true => String::new(),
+        false => format!(
+            " Under the called codes' asserted range facts (#1063): each block of each called code {:?} starts with its range facts (claimed at each edge of the code's own segments; its begin block assumes nothing and claims its own, so no caller's premise), and each of its accesses that leaves out its bounds guard reads at an index below its asserted bound, so below msize, claimed where it runs.",
+            p.called
+        ),
+    };
+    main_text(p) + &called
+}
+
+/// The `claim:` header's words on `main`'s range contract.
+fn main_text(p: &Compiled) -> String {
+    match (main_under(p), p.bits.is_empty()) {
         (false, _) => String::new(),
         (true, false) => format!(
             " Under the range contract (#793): every run starts at main's entry with the bits {:?} of each (variable, mask) 0, a premise; each block of main starts with its range facts (claimed at each edge), and each unmasked access {:?} reads below its mask's bound, claimed where it runs.",
@@ -82,69 +115,100 @@ fn fact(f: &Fact, ws: &[String]) -> Option<String> {
     })
 }
 
-/// Does no run reach code `ci`'s block `k` ([`Fact::Dead`], claimed at
+/// Does no run reach code `t`'s block `k` ([`Fact::Dead`], claimed at
 /// each edge into it)? Its segment then claims nothing and is left out
 /// of the premise that every segment can run.
-pub(crate) fn dead(p: &Compiled, ci: usize, k: usize) -> bool {
-    ci == 0 && p.facts.get(k).is_some_and(|f| f.contains(&Fact::Dead))
+pub(crate) fn dead(p: &Compiled, t: Target, k: usize) -> bool {
+    p.ranged(t)
+        .0
+        .get(k)
+        .is_some_and(|f| f.contains(&Fact::Dead))
 }
 
-/// Block `k`'s facts of the words `ws` (code `ci`: `main` only).
-fn facts(p: &Compiled, ci: usize, k: usize, ws: &[String]) -> Vec<String> {
-    match ci {
-        0 => p
-            .facts
-            .get(k)
-            .into_iter()
-            .flatten()
-            .filter_map(|f| fact(f, ws))
-            .collect(),
-        _ => Vec::new(),
-    }
+/// Is label `i` of `link` one no run takes: a fork on a closed condition
+/// (`1`, `0 < 2`) whose tail never goes there, or whose head stops a run
+/// that comes in by it?
+fn never(link: &Link, i: usize) -> bool {
+    let closed = |f: &Fork| recant_mir::eval::eval(&f.cond, &|_| None);
+    matches!(link, Link::Fork(f) if closed(f).is_some_and(|c| i == usize::from(c != 0)))
 }
 
-/// What a segment of code `ci`'s block `k` assumes of its entry words
-/// `ws` (`begin`: the premise).
+/// Does every run of block `k` of `p` stop before the next block: does
+/// its tail go on, and is each way out one no run takes (#1063: the arm
+/// of `if (i < n) skip skip fi 1`, an inverted procedure's array access,
+/// or of `if 1 skip skip fi (0 < n)`, an access at a constant index)?
+/// Its segment's premise is then that it can stop (module doc).
+pub(crate) fn stuck(p: &Proc, k: usize) -> bool {
+    let tail = &p.blocks[k].tail;
+    let into = |l| {
+        let at = p.blocks.iter().find_map(|b| {
+            let h = b.head.labels().iter().position(|x| *x == l)?;
+            Some((&b.head, h))
+        });
+        at.is_some_and(|(head, h)| never(head, h))
+    };
+    let ls = tail.labels();
+    !ls.is_empty()
+        && ls
+            .iter()
+            .enumerate()
+            .all(|(t, l)| never(tail, t) || into(*l))
+}
+
+/// Code `t`'s block `k`'s facts of the words `ws`.
+fn facts(p: &Compiled, t: Target, k: usize, ws: &[String]) -> Vec<String> {
+    let fs = p.ranged(t).0.get(k);
+    fs.into_iter()
+        .flatten()
+        .filter_map(|f| fact(f, ws))
+        .collect()
+}
+
+/// What a segment of code `t`'s block `k` assumes of its entry words
+/// `ws`: at `begin`, `main` the premise and a called code nothing (it
+/// claims its own facts, [`begun`]); elsewhere its facts.
 pub(crate) fn assumed(
     p: &Compiled,
-    ci: usize,
+    t: Target,
     k: usize,
     begin: bool,
     ws: &[String],
 ) -> Vec<String> {
-    match (ci, begin) {
-        (0, true) => premise(p, ws),
-        _ => facts(p, ci, k, ws),
+    match (t, begin) {
+        (Target::Main, true) => premise(p, ws),
+        (_, true) => Vec::new(),
+        _ => facts(p, t, k, ws),
     }
 }
 
 /// What a `begin` segment claims of its entry words: its own facts.
 pub(crate) fn begun(
     p: &Compiled,
-    ci: usize,
+    t: Target,
     k: usize,
     begin: bool,
     ws: &[String],
 ) -> Option<String> {
     let fs = match begin {
-        true => facts(p, ci, k, ws),
+        true => facts(p, t, k, ws),
         false => Vec::new(),
     };
     (!fs.is_empty()).then(|| and(&fs))
 }
 
-/// The claim that a run of code `ci` that reaches block `j` with the
+/// The claim that a run of code `t` that reaches block `j` with the
 /// words `ws` under guard `g` meets `j`'s facts.
 pub(crate) fn reach(
     p: &Compiled,
-    ci: usize,
+    t: Target,
     (g, j, ws): (&str, usize, &[String]),
 ) -> Option<String> {
-    let fs = facts(p, ci, j, ws);
+    let fs = facts(p, t, j, ws);
     (!fs.is_empty()).then(|| app("=>", &[g, &and(&fs)]))
 }
 
-/// The unmasked access `sp`'s bound of `m` at its start: `i < 2^k`.
+/// The unmasked or asserted access `sp`'s bound of `m` at its start:
+/// `i < 2^k` (`i < n`), in any code.
 pub(crate) fn span_below(m: &Mach, sp: &Span, (homes, first): (&[Home], u32)) -> Option<String> {
     let (i, k) = sp.below?;
     let v = match sp.in_cache.place(homes, i, first) {

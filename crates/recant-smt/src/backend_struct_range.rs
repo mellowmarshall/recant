@@ -27,11 +27,19 @@
 //!   records `(i, n)`, which the simulation certificates claim of where it
 //!   runs. A listed access with neither form, or no such fact, is
 //!   checked as any unguarded one: refused.
+//! - **A called code's asserted accesses** (#1063, `Compiled::called`).
+//!   Only with no partial mask; each entry is a procedure in either
+//!   direction, named once, whose code the program has; its accesses are sorted, unique,
+//!   not empty, and each an access of its code with the asserted address
+//!   form (never a mask); its facts are one list per block of its code,
+//!   each a `Below` (positions below the variable count, bound above 0)
+//!   or `Dead`, and no `Dead` at `begin`. Each access is then checked as an
+//!   asserted access of `main` is, against its own code's facts.
 
 use super::Check;
-use recant_backend::ranges::{Fact, indexed, masked};
+use recant_backend::ranges::{Called, Fact, indexed, masked};
 use recant_backend::{At, Compiled, Step, Target};
-use recant_mir::ir::{Expr, Instr, Link, MemOp, Module, Value};
+use recant_mir::ir::{Expr, Instr, Link, MemOp, Module, Proc, Value};
 
 /// Verify `p`'s range lists against `m` (module doc, The lists).
 pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
@@ -74,22 +82,28 @@ pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
             _ => return Err(format!("unmasked ({b}, {s}): no mask below msize")),
         }
     }
-    if p.facts.len() != m.main.blocks.len() {
+    facts(&m.main, &p.facts, n)
+}
+
+/// Verify `facts` as code `code`'s (module doc, The lists): one list per
+/// block, no `Dead` at `begin`, each fact's positions below `n` and each
+/// bound above 0.
+fn facts(code: &Proc, facts: &[Vec<Fact>], n: usize) -> Result<(), String> {
+    if facts.len() != code.blocks.len() {
         return Err(format!(
             "{} fact lists for {} blocks",
-            p.facts.len(),
-            m.main.blocks.len()
+            facts.len(),
+            code.blocks.len()
         ));
     }
-    let begin = m
-        .main
+    let begin = code
         .blocks
         .iter()
         .position(|b| matches!(b.head, Link::Ends(_)));
-    if let Some(b) = begin.filter(|b| p.facts[*b].contains(&Fact::Dead)) {
+    if let Some(b) = begin.filter(|b| facts[*b].contains(&Fact::Dead)) {
         return Err(format!("range fact Dead at the begin block {b}"));
     }
-    for f in p.facts.iter().flatten() {
+    for f in facts.iter().flatten() {
         let ok = match *f {
             Fact::Below(x, k) => x < n && k > 0,
             Fact::NonZero(x) => x < n,
@@ -104,6 +118,54 @@ pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
     Ok(())
 }
 
+/// Verify `p`'s called codes' asserted lists against `m` (module doc, A
+/// called code's asserted accesses).
+pub(super) fn verify_called(m: &Module, p: &Compiled) -> Result<(), String> {
+    if !p.called.is_empty() && !p.bits.is_empty() {
+        return Err("called asserted accesses under a partial mask".into());
+    }
+    for (i, c) in p.called.iter().enumerate() {
+        let t = c.target.prefix();
+        if c.target == Target::Main || p.called[..i].iter().any(|d| d.target == c.target) {
+            return Err(format!("called {t}: main, or named twice"));
+        }
+        let emitted = p.program.labels.contains_key(&c.target.entry());
+        let code = c.target.code(m).filter(|_| emitted);
+        let code = code.ok_or_else(|| format!("called {t}: no code"))?;
+        verify_one(&code, c, m.vars.len()).map_err(|e| format!("called {t}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Verify one called code's lists against its code, of `n` variables.
+fn verify_one(code: &Proc, c: &Called, n: usize) -> Result<(), String> {
+    let sorted = c.unmasked.windows(2).all(|w| w[0] < w[1]);
+    if c.unmasked.is_empty() || !sorted {
+        return Err(format!(
+            "unmasked {:?}: not sorted, unique, not empty",
+            c.unmasked
+        ));
+    }
+    for &(b, s) in &c.unmasked {
+        let i = code.blocks.get(b).and_then(|blk| blk.body.get(s));
+        let Some(Instr::Mem { addr, .. }) = i else {
+            return Err(format!("unmasked ({b}, {s}): not an access"));
+        };
+        if masked(addr).is_some() || indexed(addr).is_none() {
+            return Err(format!("unmasked ({b}, {s}): not an asserted address"));
+        }
+    }
+    if let Some(f) = c
+        .facts
+        .iter()
+        .flatten()
+        .find(|f| !matches!(f, Fact::Below(..) | Fact::Dead))
+    {
+        return Err(format!("range fact {f:?}: not an asserted one"));
+    }
+    facts(code, &c.facts, n)
+}
+
 /// A listed access's bound and the address its code takes.
 pub(super) type Below = ((usize, u32), Expr);
 
@@ -113,20 +175,19 @@ impl Check<'_> {
     /// takes (module doc, The access, An asserted access).
     pub(super) fn unmasked(&self, s: &Step, addr: &Expr, slots: &[Value]) -> Option<Below> {
         let At::Stmt(j) = s.at else { return None };
-        let listed = self.p.unmasked.binary_search(&(s.block, j)).is_ok();
-        if s.target != Target::Main || !listed {
+        let (facts, unmasked) = self.p.ranged(s.target);
+        if unmasked.binary_search(&(s.block, j)).is_err() {
             return None;
         }
         let at = |v: Value| slots.iter().position(|w| *w == v);
-        if let Some((v, k)) = masked(addr) {
+        // a mask is left out only in `main`, under the contract
+        if let (Target::Main, Some((v, k))) = (s.target, masked(addr)) {
             return Some(((at(v)?, k), Expr::Val(v)));
         }
         let (v, b) = indexed(addr)?;
         let x = at(v)?;
         let msize = u64::from(self.p.layout.msize());
-        let n = self
-            .p
-            .facts
+        let n = facts
             .get(s.block)?
             .iter()
             .filter_map(|f| match *f {

@@ -252,17 +252,24 @@ impl Query<'_> {
     /// the code's end without a stop, unless it must stop
     /// (`machine::must_stop`, or an access with `msize` 0; the query names
     /// it), when it stops with a park or horizon code (or `SMem`, with
-    /// `msize` 0); of words alone, any place it goes.
+    /// `msize` 0), or its block is `stuck` (no way out of it is one a run
+    /// takes, [`crate::sim_range::stuck`]; the query names it), when it
+    /// stops; of words alone, any place it goes.
     pub(crate) fn premise(
         &self,
         w: &mut Words,
-        tag: &str,
+        (tag, stuck): (&str, bool),
         goes: &[(String, Goes)],
         events: Option<&Vec<crate::machine::Event>>,
     ) -> Vec<String> {
         let Some(events) = events else {
             return goes.iter().map(|(g, _)| g.clone()).collect();
         };
+        if stuck {
+            w.s.comment(&format!("stops before the next block: {tag}"));
+            let stops = goes.iter().filter(|(_, go)| matches!(go, Goes::Stop(..)));
+            return stops.map(|(g, _)| g.clone()).collect();
+        }
         // with msize 0 every access stops with `SMem`: a certain stop too
         let mem = Code::Mem.lit();
         let empty = self.msize == Some(0) && events.iter().any(|(_, k)| *k == mem);

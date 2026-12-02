@@ -154,6 +154,13 @@ pub const BUTTERFLY: Kernel = Kernel {
     conds: &[CONDS[0]],
 };
 
+#[doc = "The four Q3 input vectors for the placed butterfly."]
+pub fn butterfly4_placed() -> Vec<Vec<u32>> {
+    [(-8, -8), (-8, 7), (7, -8), (3, 2)]
+        .map(|(a, b)| vec![w4(a), w4(b), 0])
+        .into()
+}
+
 /// The complex butterfly with W₄¹ = −j: `(a, b) → (a − j b, a + j b)` on
 /// complex 4-bit Q3 words, the 32 vectors of [`q3_complex`].
 pub const BUTTERFLY_J: Kernel = Kernel {

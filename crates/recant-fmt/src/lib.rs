@@ -16,11 +16,14 @@ pub fn format_str(source: &str) -> Result<String, Vec<Diagnostic>> {
     thread::scope(|scope| {
         let worker = thread::Builder::new()
             .stack_size(PARSE_STACK)
-            .spawn_scoped(scope, || {
-                let (tokens, tree) = syntax::parse(source)?;
-                let layout = layout::Layout::new(source, &tokens, &tree);
-                Ok(format::write(source, &tokens, &layout))
-            })
+            .spawn_scoped(
+                scope,
+                recant_meter::carry(|| {
+                    let (tokens, tree) = syntax::parse(source)?;
+                    let layout = layout::Layout::new(source, &tokens, &tree);
+                    Ok(format::write(source, &tokens, &layout))
+                }),
+            )
             .map_err(|error| {
                 vec![syntax::error(
                     0,

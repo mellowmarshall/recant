@@ -108,6 +108,7 @@ dependencies = [
 name = "recant-fmt"
 version = "0.1.0"
 dependencies = [
+ "recant-meter",
  "recant-mir",
  "recant-syntax",
 ]

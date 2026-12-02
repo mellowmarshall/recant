@@ -143,7 +143,12 @@ fn holds(e: &Expect, m: &Machine) -> Result<(), String> {
         Expect::Run(..) | Expect::Back(..) => return Ok(()),
         Expect::Reg(r, v) => (format!("{r}"), m.reg(*r), *v),
         Expect::Park(r, v) => (format!("park {r}"), m.park_flag(*r), *v),
-        Expect::Mem(a, v) => (format!("mem[{a}]"), m.mem.get(*a).copied().unwrap_or(0), *v),
+        Expect::Mem(a, v) => {
+            let Some(&got) = m.mem.get(*a) else {
+                return Err(format!("mem[{a}] is out of bounds (len {})", m.mem.len()));
+            };
+            (format!("mem[{a}]"), got, *v)
+        }
         Expect::Pc(v) => ("pc".into(), m.pc, *v),
         Expect::Br(v) => ("br".into(), m.br, *v),
         Expect::Out(v) if m.output == *v => return Ok(()),
@@ -157,6 +162,29 @@ fn holds(e: &Expect, m: &Machine) -> Result<(), String> {
             got
         ))
     }
+}
+
+fn matches_with_dir(got: &Machine, want: &Machine, dir: Dir) -> bool {
+    let Machine {
+        pc,
+        br,
+        dir: _,
+        regs,
+        park,
+        mem,
+        prog,
+        input,
+        output,
+    } = want;
+    got.dir == dir
+        && got.pc == *pc
+        && got.br == *br
+        && got.regs == *regs
+        && got.park == *park
+        && got.mem == *mem
+        && got.prog == *prog
+        && got.input == *input
+        && got.output == *output
 }
 
 /// Run a program, back-run it, and check every expectation (see module
@@ -178,7 +206,7 @@ pub fn check(p: &Program, limit: u64) -> Result<Report, String> {
     let n = run.1 as usize;
     let back = run_to_stop(&mut b, limit, &mut executed, step, |j, x| {
         match n.checked_sub(j as usize) {
-            Some(k) if *x != traj[k].with_dir(dir) => Err(format!(
+            Some(k) if !matches_with_dir(x, &traj[k], dir) => Err(format!(
                 "back step {j} gives {x:?}, but the run had {:?} there",
                 traj[k]
             )),
@@ -231,5 +259,20 @@ mod tests {
         assert_eq!(r, Err("step 1 ran past the program end".to_string()));
         assert_ne!(m, start);
         assert!(executed.is_empty());
+    }
+
+    #[test]
+    fn expect_mem_out_of_bounds_is_rejected() {
+        let p = crate::asm::assemble(".expect mem 99 0\n  HALT\n").expect("assembles");
+        let err = check(&p, 10).expect_err("out-of-bounds .expect mem must fail");
+        assert!(err.contains("out of bounds"), "{err}");
+    }
+
+    #[test]
+    fn check_respects_backward_initial_direction() {
+        let mut p = crate::asm::assemble("  ADDI r1, 1\n  HALT\n").expect("assembles");
+        p.machine.dir = Dir::Backward;
+        let r = check(&p, 10).expect("backward from pc 0 stops cleanly with TPc");
+        assert_eq!(r.run, (Trap::TPc, 0));
     }
 }

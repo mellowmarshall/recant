@@ -146,6 +146,48 @@ fn clang_c99_loop_kernels_lift_and_match_compiled_c() {
 }
 
 #[test]
+fn clang_c99_bounded_loop_preserves_shared_exit_icmp_for_data_users() {
+    let ir = r#"target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"
+target triple = "riscv32-unknown-unknown"
+
+define dso_local i32 @last(ptr noalias noundef readonly align 4 dereferenceable(32) %0, i32 noundef %1) local_unnamed_addr {
+  %3 = tail call i32 @llvm.umin.i32(i32 %1, i32 8)
+  %4 = icmp eq i32 %1, 0
+  br i1 %4, label %5, label %7
+
+5:
+  %6 = phi i32 [ 0, %2 ], [ %16, %7 ]
+  ret i32 %6
+
+7:
+  %8 = phi i32 [ %12, %7 ], [ 0, %2 ]
+  %9 = phi i32 [ %16, %7 ], [ 0, %2 ]
+  %10 = getelementptr inbounds nuw i32, ptr %0, i32 %8
+  %11 = load i32, ptr %10, align 4
+  %12 = add nuw nsw i32 %8, 1
+  %13 = icmp eq i32 %12, %3
+  %14 = zext i1 %13 to i32
+  %15 = xor i32 %11, %14
+  %16 = add i32 %15, %9
+  br i1 %13, label %5, label %7
+}
+
+declare i32 @llvm.umin.i32(i32, i32) #1
+
+attributes #1 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+"#;
+    let l = lift_clang(ir, "last").expect("shared-icmp bounded loop lifts");
+    let zeros = [0u32; 8];
+    check_mem(&l, "last", &[0], &zeros, &[0], &[]);
+    check_mem(&l, "last", &[1], &zeros, &[1], &[]);
+    check_mem(&l, "last", &[3], &zeros, &[1], &[]);
+    check_mem(&l, "last", &[8], &zeros, &[1], &[]);
+    let vals = [10u32, 20, 30, 40, 50, 60, 70, 80];
+    check_mem(&l, "last", &[3], &vals, &[10 + 20 + (30 ^ 1)], &[]);
+    check_mem(&l, "last", &[1], &vals, &[10 ^ 1], &[]);
+}
+
+#[test]
 fn clang_c99_loop_published_check_values_and_workloads() {
     // CRC-32/ISO-HDLC check value: CRC-32("123456789") == 0xCBF43926.
     let crc = lift_clang(LOOPS_IR, "crc32_len16").expect("crc32_len16 lifts");

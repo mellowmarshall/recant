@@ -32,7 +32,7 @@ use crate::rmir_word::update;
 use crate::smtlib::{Script, Sort, lit};
 use recant_lift::llvm::{Bin, Intrinsic};
 use recant_lift::ops::{self, Arg};
-use recant_lift::rules::{Form, ctlz_steps, funnel_steps, shift_steps};
+use recant_lift::rules::{Form, ctlz_steps, funnel_rotate_steps, funnel_steps, shift_steps};
 use recant_mir::ir::Value;
 use recant_syntax::ast::{Expr, Stmt, StmtKind};
 use std::collections::HashMap;
@@ -47,6 +47,11 @@ pub fn template(op: Bin, w: u32, a: &Arg, n: &Arg) -> Vec<Stmt> {
 /// width `w`, on the placeholders `s0` (`m`) and `s1` (`t`, the result).
 pub fn funnel_template(f: Intrinsic, w: u32, a: &Arg, b: &Arg, n: &Arg) -> Vec<Stmt> {
     funnel_steps(f, w, a, b, n, &scratch(0), &scratch(1))
+}
+
+/// The steps of a 32-bit funnel shift with identical data operands on `s1` (`t`).
+pub fn funnel_rotate_template(f: Intrinsic, a: &Arg, n: &Arg) -> Vec<Stmt> {
+    funnel_rotate_steps(f, a, n, &scratch(1))
 }
 
 /// The steps of `llvm.ctlz.i32(a, false)` on placeholders `s0, s2, s3, s4`
@@ -72,7 +77,11 @@ pub(crate) fn chosen(mut m: Matched, w: u32, next: Option<&Stmt>, expr: &Stmt) -
             m.template = Template::Shift(template(op, w, &xs[0], &xs[1]));
         }
         Form::Funnel(f) if matches!(m.args.get(2), Some((LArg::Local(_), _))) => {
-            m.template = Template::Shift(funnel_template(f, w, &xs[0], &xs[1], &xs[2]));
+            let steps = match w >= 32 && m.args.first() == m.args.get(1) {
+                true => funnel_rotate_template(f, &xs[0], &xs[2]),
+                false => funnel_template(f, w, &xs[0], &xs[1], &xs[2]),
+            };
+            m.template = Template::Shift(steps);
         }
         Form::Ctlz if matches!(m.args.first(), Some((LArg::Local(_), _))) => {
             m.template = Template::Shift(ctlz_template(&xs[0]));

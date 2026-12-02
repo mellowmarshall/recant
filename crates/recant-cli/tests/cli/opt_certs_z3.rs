@@ -44,13 +44,12 @@ const SIM_UNPROVED: [(&str, &str, usize); 1] = [("suite::arith::fix16_div", "Inv
 /// shows each changes a run): `refuted`, or `undecided` within
 /// `solver::ATTEMPT_RLIMIT`, which `--opt` refuses all the same (it keeps
 /// only proved rewrites).
-const WRONG: [(&str, &str); 19] = [
+const WRONG: [(&str, &str); 18] = [
     ("siphash_round", "refuted"),
     ("fft8_q15", "refuted"),
     ("q16_sat", "refuted"),
     ("ekf_1d_q16", "refuted"),
     ("kernels::ops_signed", "undecided"),
-    ("kernels::ops_inplace", "refuted"),
     ("kernels::ops_unsigned", "refuted"),
     ("kernels::refused_wide", "refuted"),
     ("kernels::qr_b", "refuted"),

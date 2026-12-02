@@ -163,6 +163,18 @@ fn binary_traces_and_checks() {
         String::from_utf8(chk.stdout).unwrap().trim(),
         "ok: run stops with THalt after 21 steps; back run stops with TPc after 21 steps"
     );
+
+    let back_chk = std::process::Command::new(exe)
+        .args(["--backward", "--check"])
+        .arg(&file)
+        .output()
+        .expect("run recant-emu");
+    assert!(
+        !back_chk.status.success(),
+        "--backward --check must fail expectations for forward program"
+    );
+    let err = String::from_utf8(back_chk.stderr).unwrap();
+    assert!(err.contains("at the run's stop"), "{err}");
 }
 
 /// The disassembly listing of every program assembles back to its words.

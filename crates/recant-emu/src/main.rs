@@ -64,10 +64,13 @@ fn parse(args: &[String]) -> Result<Opts, String> {
 
 fn main_inner(o: &Opts) -> Result<(), String> {
     let src = std::fs::read_to_string(&o.file).map_err(|e| format!("{}: {e}", o.file))?;
-    let p = assemble(&src).map_err(|e| format!("{}: {e}", o.file))?;
+    let mut p = assemble(&src).map_err(|e| format!("{}: {e}", o.file))?;
     if o.disasm {
         print!("{}", disassemble(&p.machine.prog));
         return Ok(());
+    }
+    if o.backward {
+        p.machine.dir = Dir::Backward;
     }
     if o.check {
         let r = check(&p, o.steps).map_err(|e| format!("{}: {e}", o.file))?;
@@ -78,9 +81,6 @@ fn main_inner(o: &Opts) -> Result<(), String> {
         return Ok(());
     }
     let mut m = p.machine;
-    if o.backward {
-        m.dir = Dir::Backward;
-    }
     let mut n = 0;
     let stop = loop {
         if n == o.steps {

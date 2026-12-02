@@ -380,7 +380,21 @@ fn instance(i: &Ins, m: &Matched, step: Option<Step>, even: bool) -> Result<Cert
             crate::rmir_word::update(t.op, &at(t.u), &at(t.e))
         }
         (Template::Expr(e), None) => word(e, &words)?,
-        (Template::Shift(steps), None) => crate::lift_shift::word(&mut s, steps, &words)?,
+        (Template::Shift(steps), None) => {
+            if matches!(m.rule.form, Form::Funnel(_))
+                && i.width >= 32
+                && m.args.first() == m.args.get(1)
+                && matches!(m.args.first(), Some((LArg::Local(_), _)))
+            {
+                for v in ["b", "p", "x"] {
+                    s.assert_named(
+                        &format!("same_{v}1"),
+                        &eq(&format!("{v}1"), &format!("{v}0")),
+                    );
+                }
+            }
+            crate::lift_shift::word(&mut s, steps, &words)?
+        }
         (Template::Divide(..) | Template::Load(_), None) => {
             return Err(format!(
                 "{}: a division's lemmas are lift_div's, a load's lift_load's",

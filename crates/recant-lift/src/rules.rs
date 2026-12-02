@@ -528,6 +528,22 @@ pub fn shift_steps(op: Bin, w: u32, a: &Arg, n: &Arg, m: &str, t: &str) -> Vec<S
 /// (a ^ b) = a`). For `fshr`, `0 - m` masks bits `k..31` (`0..31` at `k =
 /// 0`) from `b` and `0..k - 1` from `a` before turning right by `k`. Below
 /// 32 bits (`w` in `{1, 8, 16}`), `(a << w) | b` fits in one 32-bit word.
+/// The steps of a 32-bit funnel shift whose two data operands are identical
+/// (`llvm.fshl.i32(a, a, n)` or `llvm.fshr.i32(a, a, n)`): a single rotation
+/// into `t` with no power-of-two scratch ancilla.
+pub fn funnel_rotate_steps(f: Intrinsic, a: &Arg, n: &Arg, t: &str) -> Vec<Stmt> {
+    let op = match f {
+        Intrinsic::Fshl => UpdateOp::Rotl,
+        _ => UpdateOp::Rotr,
+    };
+    vec![
+        update(UpdateOp::Xor, t, a.e.clone()),
+        update(op, t, n.e.clone()),
+    ]
+}
+
+/// The steps of a general funnel shift `llvm.fshl`/`llvm.fshr(a, b, n)` at
+/// width `w`, using shift mask ancilla `m` and output ancilla `t`.
 pub fn funnel_steps(
     f: Intrinsic,
     w: u32,

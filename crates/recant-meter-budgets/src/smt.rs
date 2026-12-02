@@ -301,7 +301,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Query, 9_000_000),
             (Parse, 15_000),
-            (Compile, 24_000),
+            (Compile, 18_000),
             (Lift, 2_100),
             (LiftIr, 420_000),
         ],
@@ -329,7 +329,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Emu, 6_900_000),
             (Query, 2_600_000),
             (Parse, 15_000),
-            (Compile, 30_000),
+            (Compile, 22_000),
             (Lift, 2_100),
             (LiftIr, 420_000),
         ],
@@ -348,7 +348,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Query, 41_000_000),
             (Parse, 44_000),
-            (Compile, 30_000),
+            (Compile, 22_000),
             (Lift, 6_100),
             (LiftIr, 1_300_000),
         ],

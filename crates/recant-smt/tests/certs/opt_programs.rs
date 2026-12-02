@@ -56,10 +56,10 @@ pub fn real_programs() -> Vec<Real> {
 }
 
 /// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 536;
+pub const LINEAR_REGIONS: usize = 532;
 /// The candidate rewrites it makes of them (by slots, and PMH for the
 /// word-aligned ones).
-pub const CANDIDATES: usize = 713;
+pub const CANDIDATES: usize = 705;
 /// The rewrites it keeps (the module's cost drops).
 pub const KEPT: usize = 10;
 /// The real programs it changes.
@@ -71,24 +71,25 @@ pub const RULES: usize = 84;
 pub const CONDITIONS: usize = 13;
 /// The update operands of the real programs that the e-graph pass
 /// saturates (every update whose operand is not a value alone).
-pub const OPERANDS: usize = 1468;
+pub const OPERANDS: usize = 1456;
 /// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 219;
+pub const EGRAPH_CANDIDATES: usize = 213;
 /// The rewrites it keeps (the module's cost drops).
-pub const EGRAPH_KEPT: usize = 213;
+pub const EGRAPH_KEPT: usize = 207;
 /// The real programs it changes.
-pub const EGRAPH_CHANGED: usize = 8;
+pub const EGRAPH_CHANGED: usize = 6;
 /// How often saturation stops on the real programs' operands: saturated,
 /// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
-pub const STOPS: [usize; 4] = [1458, 8, 0, 2];
+pub const STOPS: [usize; 4] = [1448, 6, 0, 2];
 /// The real programs both passes of `--opt` change.
-pub const PIPELINE_CHANGED: usize = 14;
+pub const PIPELINE_CHANGED: usize = 13;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after (15,150
 /// and 14,198 before #770 defers `until a == b` return parts; 15,249 and
 /// 14,297 before #769 branches on `a ^ b`).
-pub const EGRAPH_COUNTS: [usize; 4] = [1899, 1892, 14_955, 14_003];
+pub const EGRAPH_COUNTS: [usize; 4] = [1883, 1880, 14_755, 13_853];
 /// Summed over the real programs after all `--opt` passes: R-MIR word
-/// operations, PISA-T instructions (1874, 13,995 before #1075 block-local fold;
-/// 14,190 before #770; 14,289 before #769).
-pub const PIPELINE_COUNTS: [usize; 2] = [1870, 13_945];
+/// operations, PISA-T instructions (1870, 13,945 before #1076 direct 32-bit
+/// self-rotate lifting; 1874, 13,995 before #1075; 14,190 before #770;
+/// 14,289 before #769).
+pub const PIPELINE_COUNTS: [usize; 2] = [1862, 13_845];

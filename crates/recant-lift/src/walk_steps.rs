@@ -56,6 +56,10 @@ impl Walk<'_> {
         (a, b, n): (&Operand, &Operand, &Operand),
         v: &str,
     ) -> Result<Vec<Stmt>, Error> {
+        if w >= 32 && a == b {
+            let (a, n) = (self.read(a, None)?, self.read(n, None)?);
+            return Ok(crate::rules::funnel_rotate_steps(f, &a, &n, v));
+        }
         let (a, b, n) = (
             self.read(a, None)?,
             self.read(b, None)?,

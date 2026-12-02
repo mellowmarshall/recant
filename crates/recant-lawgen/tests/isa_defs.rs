@@ -73,4 +73,48 @@ fn unsupported_syntax_is_an_error() {
         e.starts_with("get: the pattern field i shadows a name in scope"),
         "{e}"
     );
+    // Pattern field shadowing the scrutinee itself (`match s: case WCons{h, s}:`)
+    let self_shadowed = ISA.replacen(
+        "    case WCons{h, t}:\n      match i:\n        case 0n:\n          h\n        case 1n+p:\n          get(t, p)",
+        "    case WCons{h, s}:\n      match i:\n        case 0n:\n          h\n        case 1n+p:\n          get(s, p)",
+        1,
+    );
+    assert_ne!(self_shadowed, ISA);
+    let e = recant_lawgen::generate(&self_shadowed, "I", "Defs", &["main"])
+        .expect_err("scrutinee shadowing");
+    assert!(
+        e.starts_with("get: the pattern field s shadows a name in scope"),
+        "{e}"
+    );
+    // Nested match field shadowing an outer scrutinee (`n` bound by outer `match n: case 1n+p:`)
+    let nested_shadow = ISA.replacen(
+        "        case WCon{b, t}:\n          Bool.or(b, nonzero(p, t))",
+        "        case WCon{n, t}:\n          Bool.or(n, nonzero(p, t))",
+        1,
+    );
+    assert_ne!(nested_shadow, ISA);
+    let e = recant_lawgen::generate(&nested_shadow, "I", "Defs", &["main"])
+        .expect_err("nested scrutinee shadowing");
+    assert!(
+        e.starts_with("nonzero: the pattern field n shadows a name in scope"),
+        "{e}"
+    );
+    // Unsupported nested/literal constructor field patterns must be refused
+    for (pat, bad) in [
+        ("WCon{False{}, t}", "False{}"),
+        ("WCon{WCon{a, b}, t}", "WCon{a, b}"),
+    ] {
+        let nested_ctor = ISA.replacen(
+            "        case WCon{b, t}:",
+            &format!("        case {pat}:"),
+            1,
+        );
+        assert_ne!(nested_ctor, ISA);
+        let e = recant_lawgen::generate(&nested_ctor, "I", "Defs", &["main"])
+            .expect_err("non-identifier pattern field");
+        assert!(
+            e.contains("unsupported pattern field") && e.contains(bad),
+            "{e}"
+        );
+    }
 }

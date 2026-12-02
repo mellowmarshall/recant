@@ -60,7 +60,7 @@ impl Out {
     }
 
     /// `ROk` of this state's store (its words, flags and memory).
-    fn fresh(&self) -> Out {
+    pub(crate) fn fresh(&self) -> Out {
         Out::with(self.store.clone(), self.parks.clone(), self.mem.clone())
     }
 }
@@ -115,15 +115,24 @@ impl<'c, 's> Exec<'c, 's> {
         Ok(self.s.define("c", sort, &term))
     }
 
-    fn word(&mut self, term: String) -> Result<String, ExecError> {
+    /// The script the encoder writes into.
+    pub(crate) fn script(&mut self) -> &mut Script {
+        self.s
+    }
+
+    pub(crate) fn word(&mut self, term: String) -> Result<String, ExecError> {
         self.define(Sort::Bv(32), term)
     }
 
-    fn bool(&mut self, term: String) -> Result<String, ExecError> {
+    pub(crate) fn bool(&mut self, term: String) -> Result<String, ExecError> {
         self.define(Sort::Bool, term)
     }
 
-    fn eval(&self, e: &crate::core_terms::Exp, store: &[String]) -> Result<String, ExecError> {
+    pub(crate) fn eval(
+        &self,
+        e: &crate::core_terms::Exp,
+        store: &[String],
+    ) -> Result<String, ExecError> {
         eval(e, store).ok_or_else(|| ExecError::Unchecked(format!("{e:?} reads past the store")))
     }
 
@@ -136,7 +145,7 @@ impl<'c, 's> Exec<'c, 's> {
     }
 
     /// `ite(g, a, b)` of two states.
-    fn choose(&mut self, g: &str, a: &Out, b: &Out) -> Result<Out, ExecError> {
+    pub(crate) fn choose(&mut self, g: &str, a: &Out, b: &Out) -> Result<Out, ExecError> {
         let mut store = Vec::new();
         for (x, y) in a.store.iter().zip(&b.store) {
             store.push(self.pick(Sort::Bv(32), g, x, y)?);
@@ -162,7 +171,7 @@ impl<'c, 's> Exec<'c, 's> {
     }
 
     /// `st` when it is stopped, else `r` (which ran on `st`'s store).
-    fn after(&mut self, st: &Out, r: Out) -> Result<Out, ExecError> {
+    pub(crate) fn after(&mut self, st: &Out, r: Out) -> Result<Out, ExecError> {
         if st.ok == "true" {
             return Ok(r);
         }
@@ -184,7 +193,7 @@ impl<'c, 's> Exec<'c, 's> {
 
     /// The state `st` after the stop events `events` (in order), when none
     /// holds `then`.
-    fn gate(&mut self, st: &Out, events: &[Event], then: Out) -> Result<Out, ExecError> {
+    pub(crate) fn gate(&mut self, st: &Out, events: &[Event], then: Out) -> Result<Out, ExecError> {
         let (stops, code) = machine::first(events);
         if stops == "false" {
             return Ok(then);
@@ -295,7 +304,7 @@ impl<'c, 's> Exec<'c, 's> {
     }
 
     /// The events of a check of `e` on `st` (`crate::core_state::check`).
-    fn check(
+    pub(crate) fn check(
         &self,
         e: &crate::core_terms::Exp,
         st: &Out,
@@ -308,7 +317,7 @@ impl<'c, 's> Exec<'c, 's> {
 
     /// core.bend `exit(expect, d, r)`: after a branch, the exit assertion
     /// reads no parked variable and must have the value `expect`.
-    fn exit(
+    pub(crate) fn exit(
         &mut self,
         expect: bool,
         d: &crate::core_terms::Exp,

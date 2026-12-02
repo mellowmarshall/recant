@@ -452,6 +452,7 @@ pub(crate) fn for_loop(
         b,
         r: vec![update(UpdateOp::Add, i, one, span)],
         c: equals(i, hi, bounds),
+        spec: None,
         span,
     }];
     let lit = |v| expr(ExprKind::Lit(v), bounds);

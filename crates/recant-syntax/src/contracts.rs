@@ -30,11 +30,19 @@
 //!   against a free data memory.
 //! - **Zero slots.** The subject presumes zero at entry exactly the slots
 //!   of the procedures it runs ([`crate::contracts_template::entry_zero`]).
+//! - **Loop specifications** (#1102). `from a invariant i decreases v do
+//!   ...`: each `from` loop's clauses ([`LoopSpec`]), read in the scope of
+//!   the loop (its enclosing `local` and `for` words too) and erased like a
+//!   clause. The subject carries them per procedure, per loop
+//!   ([`Subject::loops`], [`crate::loop_spec`]), renamed as the compiler
+//!   specializes each body. A procedure with an annotated loop has a
+//!   contract even with no clause.
 
 use crate::ast::{BinOp, Name, Procedure, Program, ShiftOp, Stmt};
 use crate::check::{MAIN, check};
 use crate::contracts_template::entry_zero;
 use crate::diag::Diagnostic;
+use crate::loop_spec::{Loops, aligned};
 use crate::span::Span;
 use std::collections::HashMap;
 use std::path::Path;
@@ -95,6 +103,37 @@ pub struct Clause {
     pub span: Span,
 }
 
+/// The specification of one `from` loop (spec/lang/README.md, Loop
+/// specifications): its `invariant` clauses, conjoined, and its
+/// `decreases` word, each read on the state at the loop's head (`old` on
+/// the procedure's entry state). A loop with neither has no spec.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoopSpec {
+    /// The `invariant` clauses, in source order.
+    pub invariants: Vec<Term>,
+    /// The `decreases` word.
+    pub decreases: Option<Term>,
+    /// The slots of the `local`, `for` and `let` words scoped inside the
+    /// loop's body and return part: each is opened and closed there, so
+    /// it is back to its head value on every return (the prover keeps it,
+    /// and shows it).
+    pub scoped: Vec<String>,
+    /// The loop's source text.
+    pub span: Span,
+}
+
+impl LoopSpec {
+    /// The spec with each word and array renamed by `env`.
+    pub(crate) fn renamed(&self, env: &HashMap<String, String>) -> LoopSpec {
+        LoopSpec {
+            invariants: self.invariants.iter().map(|t| t.renamed(env)).collect(),
+            decreases: self.decreases.as_ref().map(|t| t.renamed(env)),
+            scoped: self.scoped.clone(),
+            span: self.span,
+        }
+    }
+}
+
 /// A parameterized procedure's template ([`crate::contracts_template`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Template {
@@ -109,6 +148,8 @@ pub(crate) struct Template {
     pub(crate) body: Vec<Stmt>,
     /// The specialized callees the body calls.
     pub(crate) procs: Vec<Procedure>,
+    /// The loop specs of the body (as `main`) and of each callee.
+    pub(crate) loops: Loops,
 }
 
 /// The contract of one procedure.
@@ -134,6 +175,7 @@ pub(crate) struct Found {
     pub(crate) list: Vec<Contract>,
     pub(crate) denied: Vec<Name>,
     pub(crate) origins: HashMap<String, String>,
+    pub(crate) loops: Loops,
 }
 
 /// A checked program and its contracts.
@@ -150,6 +192,7 @@ pub struct Contracted {
     pub origins: HashMap<String, String>,
     declared: usize,
     arrays: Vec<Region>,
+    loops: Loops,
 }
 
 /// The program a contract is about: the procedure as `main`.
@@ -164,6 +207,11 @@ pub struct Subject {
     pub clauses: Vec<Clause>,
     /// The arrays, declared then parameters, in data-memory order.
     pub arrays: Vec<Region>,
+    /// The loop specs: for each procedure of `program.procs`, in order,
+    /// one entry per `from` loop of its body, in the order core terms
+    /// number their forms (a loop before the loops inside it); `None` for a
+    /// loop without a spec.
+    pub loops: Vec<Vec<Option<LoopSpec>>>,
 }
 
 /// Parse and check `src`, keeping its contracts: [`crate::parse_checked`]
@@ -178,6 +226,7 @@ pub fn parse(src: &str) -> Result<Contracted, Vec<Diagnostic>> {
         origins: found.origins,
         declared: found.declared,
         arrays: found.arrays,
+        loops: found.loops,
     })
 }
 
@@ -193,6 +242,7 @@ pub fn parse_file(path: &Path, src: &str) -> Result<Contracted, Vec<Diagnostic>>
         origins: found.origins,
         declared: found.declared,
         arrays: found.arrays,
+        loops: found.loops,
     })
 }
 
@@ -207,8 +257,12 @@ impl Contracted {
                 .body
                 .clone();
             let program = self.with_main(body, Vec::new(), Vec::new());
+            let mut table = self.loops.clone();
+            let own = self.loops.get(&c.proc.text).cloned().unwrap_or_default();
+            table.insert(MAIN.to_string(), own);
             return Ok(Subject {
                 zero: entry_zero(&program, slots, Some(&c.proc.text)),
+                loops: aligned(&program, &table),
                 program,
                 clauses: c.clauses.clone(),
                 arrays: self.arrays.clone(),
@@ -221,8 +275,11 @@ impl Contracted {
             })
             .collect();
         let program = self.with_main(t.body, t.words, t.procs);
+        let mut table = self.loops.clone();
+        table.extend(t.loops);
         Ok(Subject {
             zero: entry_zero(&program, slots, None),
+            loops: aligned(&program, &table),
             program,
             clauses,
             arrays: [self.arrays.clone(), t.arrays].concat(),
@@ -324,7 +381,7 @@ impl Term {
         })
     }
 
-    fn renamed(&self, env: &HashMap<String, String>) -> Term {
+    pub(crate) fn renamed(&self, env: &HashMap<String, String>) -> Term {
         let r = |t: &Term| Box::new(t.renamed(env));
         let name = |x: &String| env.get(x).unwrap_or(x).clone();
         match self {

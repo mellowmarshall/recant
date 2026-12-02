@@ -17,8 +17,14 @@
 //!
 //! - **Run.** With `fuel: None` the fuel a loop-free subject needs
 //!   ([`Exec::need`]: one, plus one per level of calls) and no iteration
-//!   budget; a subject with a loop is given its fuel and budget (the run
-//!   lines' are the natural choice), and the claim is for those.
+//!   budget. A subject with a loop is given its fuel and budget (the run
+//!   lines' are the natural choice), and the claim is for those; or, with
+//!   `fuel: None`, when each loop it reaches has an `invariant` and a
+//!   `decreases` clause and it has no recursive call, it is run unbounded
+//!   ([`crate::spec_induct`]): the claim is then for every fuel and budget
+//!   large enough, and with it each loop's obligations (its clauses hold at
+//!   entry and on every return to its head, its measure falls, its body
+//!   and exit condition do not stop), each on the paths the run takes.
 //! - **State.** The entry words are free (`x0`, `x1`, ..., in store
 //!   order), every park flag live. With `memory: Some(n)` the data memory
 //!   has exactly `n` words, each free (`mw0`, ...), and the query is
@@ -42,6 +48,7 @@ use crate::core_terms::{Bin, Exp, read};
 use crate::core_word::{eval, truth};
 use crate::machine::{self, Mem};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
+use crate::spec_induct;
 use recant_syntax::ast::{BinOp, Name, ShiftOp};
 use recant_syntax::contracts::{Region, Side, Subject, Term};
 use std::fmt;
@@ -67,13 +74,19 @@ impl fmt::Display for SpecError {
 
 impl std::error::Error for SpecError {}
 
+impl From<ExecError> for SpecError {
+    fn from(e: ExecError) -> Self {
+        SpecError::Exec(e)
+    }
+}
+
 /// A state a clause is read on: the store's names, its word terms and its
 /// data memory.
-struct State<'a> {
-    names: &'a [Name],
-    words: &'a [String],
-    mem: Option<&'a Mem>,
-    arrays: &'a [Region],
+pub(crate) struct State<'a> {
+    pub(crate) names: &'a [Name],
+    pub(crate) words: &'a [String],
+    pub(crate) mem: Option<&'a Mem>,
+    pub(crate) arrays: &'a [Region],
 }
 
 impl State<'_> {
@@ -152,21 +165,29 @@ pub fn spec(
             size: lit(32, u64::from(n)),
         }
     });
-    let (k, it) = match fuel {
-        Some(fb) => fb,
-        None => {
-            let need = Exec::new(&core, &mut s).need(&core.main);
-            let why = "the procedure has a loop or a recursive call: give its fuel and budget";
-            (need.ok_or_else(|| shape(why.to_string()))?, 0)
-        }
+    let need = match fuel {
+        Some(fb) => Some(fb),
+        None => Exec::new(&core, &mut s).need(&core.main).map(|k| (k, 0)),
     };
     let start = Out::with(x.clone(), vec![machine::live(); x.len()], mem.clone());
-    let o = core_exec::run(&mut s, &core, (k, it), &core.main, start).map_err(SpecError::Exec)?;
     let entry = State {
         names,
         words: &x,
         mem: mem.as_ref(),
         arrays: &sub.arrays,
+    };
+    let (o, valid, obligations) = match need {
+        Some(fb) => (
+            core_exec::run(&mut s, &core, fb, &core.main, start)?,
+            None,
+            Vec::new(),
+        ),
+        None => {
+            s.comment("unbounded: each loop by its invariant and decreases clauses (spec_induct); the claim is for every fuel and budget large enough, with each loop's obligations");
+            let r = spec_induct::run(&mut s, &core, sub, &entry, start)
+                .map_err(|e| shape(e.to_string()))?;
+            (r.out, Some(r.valid), r.obligations)
+        }
     };
     let exit = State {
         names,
@@ -191,7 +212,15 @@ pub fn spec(
     let mut premises = s.clone();
     premises.assert_named("requires", &and(&pre));
     s.assert_named("requires", &and(&pre));
-    s.assert_named("contract_fails", &not(&and(&post)));
+    let claim = match valid {
+        None => and(&post),
+        Some(v) => {
+            let mut all = obligations;
+            all.push(app("=>", &[&v, &and(&post)]));
+            and(&all)
+        }
+    };
+    s.assert_named("contract_fails", &not(&claim));
     Ok(Certificate {
         claim: Claim::Spec,
         name: name.to_string(),
@@ -203,14 +232,14 @@ pub fn spec(
 }
 
 /// The word of `e` on `atoms` (core.bend `eval`).
-fn value(e: &Exp, atoms: &[String]) -> Result<String, SpecError> {
+pub(crate) fn value(e: &Exp, atoms: &[String]) -> Result<String, SpecError> {
     eval(e, atoms).ok_or_else(|| SpecError::Shape(format!("{e:?} reads past its atoms")))
 }
 
 /// `t` as a core expression whose variables are `atoms`: each store,
 /// entry or memory word it reads, read on `at` (`old` on `entry`); each
 /// memory read's address in range into `reads`.
-fn exp(
+pub(crate) fn exp(
     t: &Term,
     at: &State,
     entry: &State,

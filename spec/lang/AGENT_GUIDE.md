@@ -51,7 +51,7 @@ The store is `x`, `y`, `out.sum`, `out.diff`, then the slot of the `local t`. Ev
 - Then one or more `procedure name` or `procedure name([T] p, struct T s, array [T] a[N])`. The procedure `main` is the program. It takes no parameters, and nothing can call it.
 - A body is one or more statements separated by `;`. There is no `;` after the last statement, and none before `else`, `fi`, `loop`, `until`, `delocal` or `rof`.
 - Comments start with `//`. Numbers are decimal, `0x` hex or `0b` binary, below 2^32, with `_` allowed between two digits (`1_000_000`, `0xDEAD_BEEF`, `0b1010_0101`; not `1__0` or `12_`). `-1` is the negation of `1`, the word `0xFFFFFFFF`.
-- Keywords cannot be names: `import const struct array bool i8 u8 i16 u16 i32 u32 procedure skip assert if then else fi call uncall from do loop until m park parkz wake wakez burn local delocal for to rof with let end secret declassify requires ensures old`.
+- Keywords cannot be names: `import const struct array bool i8 u8 i16 u16 i32 u32 procedure skip assert if then else fi call uncall from do loop until m park parkz wake wakez burn local delocal for to rof with let end secret declassify requires ensures old invariant decreases`.
 
 ## Statements
 
@@ -249,7 +249,8 @@ Parameters are scalars, `struct T s` or `array a[N]`. A call is specialized per 
 `requires e` and `ensures e` come between the procedure header and its body. They are proved, never run, and erased before compilation.
 
 - A clause is a pure condition: write `x == e`, never `x = e` or an update (R-WF-022).
-- `old(x)` and `old(a[i])` are entry values, only in `ensures` (R-WF-023).
+- `old(x)` and `old(a[i])` are entry values, only in `ensures` and loop clauses (R-WF-023).
+- A `from` loop may state `invariant e` clauses and one `decreases v` between `from a` and `do` (README.md, Loop specifications). With both on every loop, `--prove` proves the contract for every input with no `// run:` line; without them, a loop needs a run line's fuel and budget.
 - The contract of a procedure with parameters names only its parameters and `const`s. The contract of one without parameters names declared words (R-WF-021).
 - The prover runs the real body, callees included; a callee's contract is never assumed. It asks two questions: are the `requires` satisfiable (else `vacuous`), and can any entry state that satisfies them fail an `ensures` or stop (else `proved`; otherwise `refuted` with a counterexample).
 - A procedure with a loop is proved for the fuel and budget of the first run line that ends with a store; `recant harness` takes that line from the task's vectors.

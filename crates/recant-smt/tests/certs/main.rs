@@ -135,6 +135,7 @@ mod slices_ptr_near;
 mod spec;
 mod spec_arrays;
 mod spec_calls;
+mod spec_loops;
 mod stores;
 mod stores_narrow_near;
 mod stores_poison;

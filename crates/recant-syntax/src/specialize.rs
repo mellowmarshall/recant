@@ -12,6 +12,7 @@ use crate::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind};
 use crate::check::MAIN;
 use crate::diag::{Code, Diagnostic};
 use crate::engine::MAX_DEPTH;
+use crate::loop_spec::{Loops, raw_loops};
 use crate::params::{RawProc, RawStmt};
 use crate::span::Span;
 use crate::structs::StructLayout;
@@ -46,7 +47,9 @@ fn peel_body(body: Vec<RawStmt>, layout: &ArrayLayout) -> Vec<Stmt> {
                     span,
                 });
             }
-            RawStmt::Loop { a, b, r, c, span } => out.push(Stmt {
+            RawStmt::Loop {
+                a, b, r, c, span, ..
+            } => out.push(Stmt {
                 kind: StmtKind::Loop {
                     a,
                     b: peel_body(b, layout),
@@ -177,15 +180,16 @@ fn check_upd(
 
 /// Specialize all reachable parameterized procedure calls into 0-arg core
 /// procedures, memoized by `(callee_idx, resolved_arg_names)`, returning the
-/// core procedures and a map from each specialized name to its source
-/// procedure name.
+/// core procedures, a map from each specialized name to its source
+/// procedure name, and each core procedure's loop specs
+/// ([`crate::loop_spec`]).
 pub(crate) fn specialize_all(
     procs: &[RawProc],
     by_name: &HashMap<&str, usize>,
     layout: &ArrayLayout,
     structs: &StructLayout,
     errors: &mut Vec<Diagnostic>,
-) -> Option<(Vec<Procedure>, HashMap<String, String>)> {
+) -> Option<(Vec<Procedure>, HashMap<String, String>, Loops)> {
     let mut taken: HashSet<String> = procs.iter().map(|p| p.name.text.clone()).collect();
     taken.insert(MAIN.to_string());
     let mut sp = Specializer {
@@ -196,12 +200,14 @@ pub(crate) fn specialize_all(
         taken,
         cache: HashMap::new(),
         specs: Vec::new(),
+        loops: Loops::new(),
     };
     let empty = HashMap::new();
     let mut plain = Vec::new();
     let mut main = None;
     for p in procs.iter().filter(|p| p.params.is_empty()) {
         let body = sp.rewrite_body(&p.body, &empty, errors)?;
+        (sp.loops).insert(p.name.text.clone(), raw_loops(&p.body, &empty));
         let proc = Procedure {
             name: p.name.clone(),
             body,
@@ -222,7 +228,7 @@ pub(crate) fn specialize_all(
     if let Some(m) = main {
         plain.push(m);
     }
-    Some((plain, origins))
+    Some((plain, origins, sp.loops))
 }
 
 /// The specializer of one program (or one contract template,
@@ -236,6 +242,8 @@ pub(crate) struct Specializer<'a> {
     pub(crate) taken: HashSet<String>,
     pub(crate) cache: HashMap<(usize, Vec<String>), String>,
     pub(crate) specs: Vec<Procedure>,
+    /// Each specialized procedure's loop specs, renamed as its body is.
+    pub(crate) loops: Loops,
 }
 
 impl Specializer<'_> {
@@ -291,6 +299,7 @@ impl Specializer<'_> {
             }
         }
         let body = self.rewrite_body(&callee.body, &env, errors)?;
+        (self.loops).insert(spec_name.clone(), raw_loops(&callee.body, &env));
         self.specs.push(Procedure {
             name: Name {
                 text: spec_name.clone(),
@@ -341,7 +350,9 @@ impl Specializer<'_> {
                     span: *span,
                 }]
             }
-            RawStmt::Loop { a, b, r, c, span } => vec![Stmt {
+            RawStmt::Loop {
+                a, b, r, c, span, ..
+            } => vec![Stmt {
                 kind: StmtKind::Loop {
                     a: subst_expr(a, env),
                     b: self.rewrite_body(b, env, errors)?,

@@ -156,6 +156,12 @@ pub enum Rule {
     ArgumentList,
     /// `loop statement`
     LoopStatement,
+    /// `loop clause`
+    LoopClause,
+    /// `invariant clause`
+    InvariantClause,
+    /// `decreases clause`
+    DecreasesClause,
     /// `local statement`
     LocalStatement,
     /// `assign`
@@ -290,7 +296,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 139] = [
+    pub const ALL: [Rule; 142] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::ImportDeclaration,
@@ -365,6 +371,9 @@ impl Rule {
         Rule::UncallStatement,
         Rule::ArgumentList,
         Rule::LoopStatement,
+        Rule::LoopClause,
+        Rule::InvariantClause,
+        Rule::DecreasesClause,
         Rule::LocalStatement,
         Rule::Assign,
         Rule::ForStatement,
@@ -509,6 +518,9 @@ impl Rule {
             Rule::UncallStatement => "uncall statement",
             Rule::ArgumentList => "argument list",
             Rule::LoopStatement => "loop statement",
+            Rule::LoopClause => "loop clause",
+            Rule::InvariantClause => "invariant clause",
+            Rule::DecreasesClause => "decreases clause",
             Rule::LocalStatement => "local statement",
             Rule::Assign => "assign",
             Rule::ForStatement => "for statement",
@@ -654,6 +666,9 @@ impl Rule {
             Rule::UncallStatement => &BODY_UNCALL_STATEMENT,
             Rule::ArgumentList => &BODY_ARGUMENT_LIST,
             Rule::LoopStatement => &BODY_LOOP_STATEMENT,
+            Rule::LoopClause => &BODY_LOOP_CLAUSE,
+            Rule::InvariantClause => &BODY_INVARIANT_CLAUSE,
+            Rule::DecreasesClause => &BODY_DECREASES_CLAUSE,
             Rule::LocalStatement => &BODY_LOCAL_STATEMENT,
             Rule::Assign => &BODY_ASSIGN,
             Rule::ForStatement => &BODY_FOR_STATEMENT,
@@ -858,7 +873,10 @@ static BODY_IF_STATEMENT: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::E
 static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Place)])), Node::Ref(Rule::RightParenthesis)]);
-static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::Statements)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
+static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Rep(&Node::Ref(Rule::LoopClause)), Node::Term("do"), Node::Ref(Rule::Statements), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::Statements)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
+static BODY_LOOP_CLAUSE: Node = Node::Alt(&[Node::Ref(Rule::InvariantClause), Node::Ref(Rule::DecreasesClause)]);
+static BODY_INVARIANT_CLAUSE: Node = Node::Seq(&[Node::Term("invariant"), Node::Ref(Rule::ContractCondition)]);
+static BODY_DECREASES_CLAUSE: Node = Node::Seq(&[Node::Term("decreases"), Node::Ref(Rule::ContractCondition)]);
 static BODY_LOCAL_STATEMENT: Node = Node::Seq(&[Node::Term("local"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_ASSIGN: Node = Node::Term("=");
 static BODY_FOR_STATEMENT: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord), Node::Term("to"), Node::Ref(Rule::ConstWord), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("rof")]);
@@ -926,8 +944,10 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 84] = [
+pub static TERMINALS: [&str; 86] = [
     "declassify",
+    "decreases",
+    "invariant",
     "procedure",
     "requires",
     "delocal",
@@ -1136,6 +1156,9 @@ pub const KW_CONST: &str = "const";
 /// The terminal `declassify`.
 pub const KW_DECLASSIFY: &str = "declassify";
 
+/// The terminal `decreases`.
+pub const KW_DECREASES: &str = "decreases";
+
 /// The terminal `delocal`.
 pub const KW_DELOCAL: &str = "delocal";
 
@@ -1174,6 +1197,9 @@ pub const KW_IF: &str = "if";
 
 /// The terminal `import`.
 pub const KW_IMPORT: &str = "import";
+
+/// The terminal `invariant`.
+pub const KW_INVARIANT: &str = "invariant";
 
 /// The terminal `let`.
 pub const KW_LET: &str = "let";

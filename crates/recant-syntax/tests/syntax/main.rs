@@ -22,6 +22,7 @@ mod imports;
 mod laws;
 mod lexical;
 mod limits;
+mod loop_specs;
 mod malformed;
 mod nested_structs;
 mod readme;

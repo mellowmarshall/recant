@@ -24,6 +24,12 @@
 //!   row, the rotated Toffoli's AND outputs into the next row's XOR): one
 //!   M5 channel ([`m5_channel`]), its trunk placed from a first routing and
 //!   the drops routed again around the M4 that runs on to it.
+//! - An irregular chain (#1089: the ripple-carry adder's buffers, ANDs,
+//!   XORs and muxes mixed in its levels, its levels of different sizes,
+//!   its stages read by several): each level's column as wide as its
+//!   widest cell, [`SPACER`] gate pitches apart, the gaps filled
+//!   ([`crate::filler`]), on the lanes,
+//!   trunks and drop windows of [`dag_lanes`], routed once.
 use recant_spice::asap7::Flavor;
 use recant_spice::lal2_chain::{Chain, Kind, Op, Signal};
 
@@ -33,11 +39,16 @@ use crate::grid::{self, Grid};
 use crate::rules::Rules;
 use crate::schematic::{Fet, Schematic, VDD, VSS};
 use crate::shapes::{Layout, Rect};
+use crate::slice_stage::regular;
 use crate::slice_stage::{Stage, stages};
-use crate::{grid_route, lane_plan, m5_channel, stage_cell, tapcell};
+use crate::{dag_lanes, filler, grid_route, lane_plan, m5_channel, stage_cell, tapcell};
 
 /// The levels of the slice.
 pub const LEVELS: usize = 8;
+
+/// The gate pitches between an irregular slice's columns (#1089): two,
+/// so every column's M3 columns stay on the 36 nm M3 grid.
+pub const SPACER: i64 = 2;
 
 /// The signal of level `k` of bit row `bit` of [`chain`] (bit 0: `s<k>_`,
 /// slice 1's names).
@@ -105,20 +116,33 @@ impl Slice {
     pub fn new(r: &Rules, chain: &Chain, flavor: Flavor) -> Result<Slice, String> {
         let stages = stages(chain)?;
         let bits = stages.iter().map(|s| s.bit + 1).max().unwrap_or(0);
-        let cols = Columns::new(&stages, &|op| stage_cell::generate(r, op, flavor))?;
-        let lanes = match cols.col.len() {
-            _ if stages.iter().all(|s| s.op == Op::Buf) => grid::lanes(bits),
-            1 => lane_plan::port_lanes(r, &cols, &stages)?,
-            _ => lane_plan::level_lanes(r, &cols, &stages)?,
-        };
+        let space = if regular(&stages) { 0 } else { SPACER * r.cpp };
+        let cols = Columns::new(&stages, space, &|op| stage_cell::generate(r, op, flavor))?;
         let cells: Vec<(Op, &Schematic)> = (cols.cells.iter())
             .map(|(op, c)| (*op, &c.schematic))
             .collect();
         let schematic = flat(&cells, &stages, flavor);
-        let mut grid = grid_route::route(r, &cols, &stages, lanes.clone(), Vec::new())?;
+        if !regular(&stages) {
+            let p = dag_lanes::plan(r, &cols, &stages)?;
+            let grid = grid_route::route(r, &cols, &stages, (p.lanes, p.trunks), p.windows)?;
+            return Ok(Slice {
+                cols,
+                stages,
+                schematic,
+                grid,
+                bits,
+            });
+        }
+        let lanes = match cols.levels() {
+            _ if stages.iter().all(|s| s.op == Op::Buf) => grid::lanes(bits),
+            1 => lane_plan::port_lanes(r, &cols, &stages)?,
+            _ => lane_plan::level_lanes(r, &cols, &stages)?,
+        };
+        let none = Default::default;
+        let mut grid = grid_route::route(r, &cols, &stages, (lanes.clone(), Vec::new()), none())?;
         let trunks = m5_channel::plan(r, &grid)?;
         if !trunks.is_empty() {
-            grid = grid_route::route(r, &cols, &stages, lanes, trunks)?;
+            grid = grid_route::route(r, &cols, &stages, (lanes, trunks), none())?;
         }
         Ok(Slice {
             cols,
@@ -130,12 +154,15 @@ impl Slice {
     }
 
     /// The index of the stage whose cell holds `(x, y)` (µm, as the LVS
-    /// geometry gives device positions).
+    /// geometry gives device positions; none in a gap).
     pub fn stage_at(&self, r: &Rules, x: f64, y: f64) -> Option<usize> {
         let um = |v: i64| r.dbu.nm(v) * 1e-3;
         let level = self.cols.level_at(x, &um)?;
         let row = (y / um(self.cols.height())).floor();
-        (self.stages.iter()).position(|s| s.level == level && s.bit as f64 == row)
+        (self.stages.iter()).position(|s| {
+            let end = self.cols.x[level - 1] + self.cols.cell(s.op).layout.width;
+            s.level == level && s.bit as f64 == row && x < um(end)
+        })
     }
 
     /// The flat layout: the cells (with their rail labels only), a tap
@@ -148,7 +175,7 @@ impl Slice {
             ..Layout::default()
         };
         for st in &self.stages {
-            let c = &self.cols.cell(st.level).layout;
+            let c = &self.cols.cell(st.op).layout;
             let ((dx, dy), flip) = (self.cols.origin(st), grid::flipped(st.level));
             let put = |x: &Rect| grid::place(x, (dx, dy), flip, c.height);
             out.rects.extend(c.rects.iter().map(|(l, x)| (*l, put(x))));
@@ -162,7 +189,14 @@ impl Slice {
                     }),
             );
         }
-        let t = self.cols.cell(1).template(r);
+        for g in self.cols.gaps(&self.stages, self.bits) {
+            let (t, h) = (g.cell.template(r), self.cols.height());
+            let at = (g.x, g.bit as i64 * h);
+            let shapes = filler::shapes(r, &t, self.schematic.flavor, g.w);
+            let put = |x: &Rect| grid::place(x, at, grid::flipped(g.level), h);
+            out.rects.extend(shapes.iter().map(|(l, x)| (*l, put(x))));
+        }
+        let t = self.cols.cells[0].1.template(r);
         for b in 0..self.bits as i64 {
             let x0 = -tapcell::width(r);
             let col = tapcell::column(r, &t, self.schematic.flavor, x0, b * self.cols.height());
@@ -184,7 +218,7 @@ impl Slice {
         let mut out = Vec::new();
         for st in self.stages.iter().filter(|s| s.bit == bit) {
             let ((dx, dy), flip) = (self.cols.origin(st), grid::flipped(st.level));
-            out.extend(self.cols.cell(st.level).sites(r).into_iter().map(|s| Site {
+            out.extend(self.cols.cell(st.op).sites(r).into_iter().map(|s| Site {
                 x: s.x + um(dx),
                 y: um(dy) + if flip { h - s.y } else { s.y },
                 g: st.net(&s.g),
@@ -250,9 +284,10 @@ mod tests {
     }
 
     /// The chain is valid; a stage of another function on the stage
-    /// below is a row of mixed functions (#1083), but one that also reads
-    /// a stage two levels down breaks the row, and a gated stage, a stage
-    /// with two reverse inputs, or a missing level is refused by name.
+    /// below is a row of mixed functions (#1083), one that also reads a
+    /// stage two levels down a stage read by two (#1089: irregular), and a
+    /// row missing a stage keeps the others in place; a gated stage or a
+    /// stage with two reverse inputs is refused by name.
     #[test]
     fn refuses_what_is_not_a_chain_of_rows() {
         let c = chain(1, &[true, false, true, true]);
@@ -274,8 +309,8 @@ mod tests {
             fwd.push(signal(0, 1));
             rev.push(signal(0, 3));
         }
-        let e = stages(&and).unwrap_err();
-        assert!(e.contains("s1_: read by 2 stages"), "{e}");
+        let st = stages(&and).expect("fanout");
+        assert_eq!((st.len(), regular(&st)), (LEVELS, false));
         let mut gated = c.clone();
         if let Kind::Stage { gated: g, .. } = &mut gated.signals[2].kind {
             *g = Some(["x".into(), "y".into()]);
@@ -289,15 +324,15 @@ mod tests {
         assert!(e.contains("s5_: 1 forward and 2 reverse"), "{e}");
         let mut short = c;
         short.signals.remove(4);
-        let e = stages(&short).unwrap_err();
-        assert!(e.contains("s3_: read by 0 stages"), "{e}");
+        let st = stages(&short).expect("short");
+        assert_eq!((st.len(), regular(&st)), (LEVELS - 1, false));
     }
 
     /// Four bit rows: the chain is valid, each row's stages are its own
     /// (bit 0 keeps slice 1's names), each row carries its data a wave
     /// later than the row below, and the flat schematic is 768 FETs with
     /// the 16 grid nets shared by every row and 20 wires a row; a stage
-    /// that reads another row's signal breaks the rows.
+    /// that reads another row's signal too makes it irregular (#1089).
     #[test]
     fn bit_rows_walk_from_their_drivers() {
         let data = [true, false, false, true, true];
@@ -321,8 +356,7 @@ mod tests {
         if let Kind::Stage { fwd, .. } = &mut crossed.signals[13].kind {
             *fwd = vec![signal(0, 2)];
         }
-        let e = stages(&crossed).unwrap_err();
-        assert!(e.contains("s2_: read by 2 stages"), "{e}");
+        assert!(regular(&st) && !regular(&stages(&crossed).expect("crossed")));
     }
 
     /// Each level rotates the latch cell's phase ports, so the flat
@@ -465,7 +499,7 @@ driven t_l3_ 3 100
             assert_eq!(cells.collect::<Vec<_>>(), [0, 1]);
         }
         let ports: usize = (s.stages.iter())
-            .map(|st| s.cols.cell(st.level).schematic.ports.len() - 2)
+            .map(|st| s.cols.cell(st.op).schematic.ports.len() - 2)
             .sum();
         assert_eq!(s.grid.drops.len(), ports);
         assert_eq!(s.stage_at(&r, 0.01, 0.01), Some(0));

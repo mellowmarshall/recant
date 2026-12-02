@@ -255,7 +255,9 @@ fn branch(
     let c4 = r.m4_c_per_um_af * 1e-18;
     let outer = if side == Spine::Left { s - x0 } else { x1 - s };
     let mut at = lad.add(format!("{net}_s{j}"), v4, r.r_v4, c4 * um(outer));
-    let mut drops: Vec<_> = g.drops.iter().filter(|d| d.lane == j).collect();
+    let mut drops: Vec<_> = (g.drops.iter())
+        .filter(|d| d.lane == j && d.net == net)
+        .collect();
     drops.sort_by_key(|d| (d.x - s).abs());
     let mut x = s;
     for d in &drops {

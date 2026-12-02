@@ -1,6 +1,8 @@
 //! The grid's pin-drop router (issues #1003, #1009; [`crate::grid`]):
 //! each cell's ports, cell by cell and bit row by bit row, the port with
-//! the fewest fitting drops first and its shortest drop. A drop keeps the
+//! the fewest fitting drops first and its shortest drop, the next
+//! shortest when a later port of the cell finds none (a bounded
+//! backtracking search, #1089). A drop keeps the
 //! M3 spacing model ([`Spacing::m3`]) from every M3 of another net (the
 //! cells' own bridges, every row's, first) and the via spacing from every
 //! V2 and V3; it may run along a bridge of its own net. A stage wire's M4
@@ -8,14 +10,16 @@
 //! from a wire on the next track the tip-to-tip spacing or a full parallel
 //! run, its M4 running on to its M5 channel's V4 (#1086, [`Grid::span`]),
 //! a net's wires of several bit rows each judged in its own row. Each
-//! level's cells are its column's ([`Columns`], #1083); the
-//! lanes are [`crate::grid::lanes`] or [`crate::lane_plan`]'s.
+//! stage's cell is its function's ([`Columns`], #1083); the lanes are
+//! [`crate::grid::lanes`] or [`crate::lane_plan`]'s. On an irregular slice
+//! (#1089, [`crate::dag_lanes`]) each drop keeps inside its wire's window
+//! and the M4 is the plan's, clear by construction.
 
 use std::collections::BTreeMap;
 
 use crate::Generated;
 use crate::columns::Columns;
-use crate::grid::{Drop, Grid, Lane, PLAN, flipped, place, v3_reach};
+use crate::grid::{Drop, Grid, Lane, PLAN, Window, flipped, place, v3_reach};
 use crate::m5_channel::Trunk;
 use crate::rules::Rules;
 use crate::schematic::{VDD, VSS};
@@ -93,6 +97,10 @@ impl Grid {
             return None;
         }
         let lane = &self.lanes[d.lane];
+        if self.trimmed() {
+            // an irregular slice's M4 is its plan's, clear by construction
+            return Some(!shared);
+        }
         if lane.spine.is_none() {
             // a wire with ports in cells still to route runs on right
             let row = d.lane / PLAN.len();
@@ -140,6 +148,7 @@ pub(crate) fn options(
     let (w, h) = (cell.layout.width, cell.layout.height);
     let edge = r.v2_w / 2 + r.v2_m2_end;
     let yt = g.track(r, lane);
+    let window = g.windows.get(&(lane / PLAN.len(), net.to_string()));
     let mut opts = Vec::new();
     for seg in cell.routing.segments.get(p).into_iter().flatten() {
         let seg = place(seg, (0, dy), flip, h);
@@ -147,6 +156,9 @@ pub(crate) fn options(
         for c in 0..w / r.m3_track_pitch {
             let x = dx + r.m3_track_offset + c * r.m3_track_pitch;
             if x - dx < seg.x0 + edge || x - dx > seg.x1 - edge {
+                continue;
+            }
+            if window.is_some_and(|w| x < w.drops.0 || x > w.drops.1) {
                 continue;
             }
             let mut d = Drop {
@@ -172,7 +184,7 @@ pub(crate) fn options(
 pub(crate) fn bridges(cols: &Columns, stages: &[Stage]) -> Board {
     let mut b = Board::default();
     for st in stages {
-        let cell = cols.cell(st.level);
+        let cell = cols.cell(st.op);
         let h = cell.layout.height;
         let put = |x: &Rect| place(x, cols.origin(st), flipped(st.level), h);
         for (net, bs) in &cell.routing.bridges {
@@ -186,19 +198,20 @@ pub(crate) fn bridges(cols: &Columns, stages: &[Stage]) -> Board {
 }
 
 /// Route the drops of every port of each stage of `stages`, its
-/// column's cell of `cols`, onto `lanes`, the nets of several bit rows
-/// on `trunks` (module notes).
+/// function's cell of `cols`, onto `lanes`, the nets of several bit rows
+/// on `trunks`, each drop inside its net's window of `windows` (module
+/// notes).
 pub fn route(
     r: &Rules,
     cols: &Columns,
     stages: &[Stage],
-    lanes: Vec<Lane>,
-    trunks: Vec<Trunk>,
+    (lanes, trunks): (Vec<Lane>, Vec<Trunk>),
+    windows: BTreeMap<(usize, String), Window>,
 ) -> Result<Grid, String> {
     let h = cols.height();
     let mut b = bridges(cols, stages);
     for (k, st) in stages.iter().enumerate() {
-        for p in &cols.cell(st.level).schematic.ports {
+        for p in &cols.cell(st.op).schematic.ports {
             b.last.insert((st.bit, st.net(p)), k);
         }
     }
@@ -219,36 +232,114 @@ pub fn route(
         row_h: h,
         rails,
         trunks,
+        windows,
     };
     for (k, st) in stages.iter().enumerate() {
-        let cell = cols.cell(st.level);
+        let cell = cols.cell(st.op);
         let (dx, dy) = cols.origin(st);
         let mut pins: Vec<&String> = (cell.schematic.ports.iter())
             .filter(|p| *p != VSS && *p != VDD)
             .collect();
-        while !pins.is_empty() {
-            let mut best: Option<(usize, usize, Drop)> = None;
-            for (i, p) in pins.iter().enumerate() {
-                let net = st.net(p);
-                let lane = g.lane_of(st.bit, &net)?;
-                let yt = g.track(r, lane);
-                let at = (k, dx, dy, flipped(st.level));
-                let opts = options(&g, r, &b, cell, at, (p, &net, lane));
-                let Some(d) = opts.iter().min_by_key(|d| (d.y - yt).abs()) else {
-                    return Err(format!("cell {k} port {p} ({net}): no drop fits"));
-                };
-                if best.as_ref().is_none_or(|x| opts.len() < x.1) {
-                    best = Some((i, opts.len(), d.clone()));
-                }
-            }
-            let Some((i, _, d)) = best else { break };
-            let (m3, v2, v3) = d.shapes(r);
-            b.m3.push((d.net.clone(), m3));
-            b.v2.push((d.net.clone(), v2));
-            b.v3.push(v3);
-            g.drops.push(d);
-            pins.remove(i);
+        let at = (k, dx, dy, flipped(st.level));
+        let mut c = Cell {
+            g: &mut g,
+            b: &mut b,
+            budget: CELL_BUDGET,
+            stuck: None,
+        };
+        if !c.place(r, (cell, st, at), &mut pins)? {
+            let (p, net) = c.stuck.unwrap_or_default();
+            return Err(format!("cell {k} port {p} ({net}): no drop fits"));
         }
     }
     Ok(g)
+}
+
+/// Whether the drops of `pins` of stage `st` (stage `k` of a slice of
+/// `cols`) fit `g`'s lanes beside its cell's own bridges alone (the
+/// search of [`route`], within `budget` drops).
+pub(crate) fn cell_fits(
+    r: &Rules,
+    g: &mut Grid,
+    (cols, st, k): (&Columns, &Stage, usize),
+    mut pins: Vec<&String>,
+    budget: usize,
+) -> Result<bool, String> {
+    let mut b = bridges(cols, std::slice::from_ref(st));
+    let (dx, dy) = cols.origin(st);
+    let n = g.drops.len();
+    let mut c = Cell {
+        g,
+        b: &mut b,
+        budget,
+        stuck: None,
+    };
+    let at = (k, dx, dy, flipped(st.level));
+    let ok = c.place(r, (cols.cell(st.op), st, at), &mut pins)?;
+    g.drops.truncate(n);
+    Ok(ok)
+}
+
+/// The most drops one cell's search places before it gives up.
+const CELL_BUDGET: usize = 1 << 12;
+
+/// One cell's drops being placed: the grid and board they go on, the
+/// search's budget left, and the first port found with no drop.
+struct Cell<'a> {
+    g: &'a mut Grid,
+    b: &'a mut Board,
+    budget: usize,
+    stuck: Option<(String, String)>,
+}
+
+impl Cell<'_> {
+    /// Place the drops of `pins` of `cell` (stage `st` at `at`): the port
+    /// with the fewest fitting drops first and its shortest drop, the next
+    /// shortest when a later port finds none (module notes).
+    fn place(
+        &mut self,
+        r: &Rules,
+        (cell, st, at): (&Generated, &Stage, (usize, i64, i64, bool)),
+        pins: &mut Vec<&String>,
+    ) -> Result<bool, String> {
+        let mut best: Option<(usize, Vec<Drop>)> = None;
+        for (i, p) in pins.iter().enumerate() {
+            let net = st.net(p);
+            let lane = self.g.lane_of(st.bit, &net)?;
+            let yt = self.g.track(r, lane);
+            let mut opts = options(self.g, r, self.b, cell, at, (p, &net, lane));
+            if opts.is_empty() {
+                self.stuck.get_or_insert(((*p).clone(), net));
+                return Ok(false);
+            }
+            opts.sort_by_key(|d| (d.y - yt).abs());
+            if best.as_ref().is_none_or(|x| opts.len() < x.1.len()) {
+                best = Some((i, opts));
+            }
+        }
+        let Some((i, opts)) = best else {
+            return Ok(true);
+        };
+        let p = pins.remove(i);
+        for d in opts {
+            if self.budget == 0 {
+                break;
+            }
+            self.budget -= 1;
+            let (m3, v2, v3) = d.shapes(r);
+            self.b.m3.push((d.net.clone(), m3));
+            self.b.v2.push((d.net.clone(), v2));
+            self.b.v3.push(v3);
+            self.g.drops.push(d);
+            if self.place(r, (cell, st, at), pins)? {
+                return Ok(true);
+            }
+            self.g.drops.pop();
+            self.b.m3.pop();
+            self.b.v2.pop();
+            self.b.v3.pop();
+        }
+        pins.insert(i, p);
+        Ok(false)
+    }
 }

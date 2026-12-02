@@ -23,8 +23,10 @@
 pub mod calibrate;
 pub mod columns;
 pub mod connect;
+pub mod dag_lanes;
 pub mod draw;
 pub mod extract;
+pub mod filler;
 pub mod fit;
 pub mod gds;
 pub mod geometry;

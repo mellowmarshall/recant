@@ -60,10 +60,10 @@ pub struct Post {
 /// The grid nets of `s`, each with the cells its drops are in.
 pub fn grid_nets(s: &Slice) -> BTreeMap<String, Vec<usize>> {
     let mut m: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for l in s.grid.lanes.iter().filter(|l| l.spine.is_some()) {
-        for n in &l.nets {
-            let cells = s.grid.drops.iter().filter(|d| d.net == *n).map(|d| d.cell);
-            m.insert(n.clone(), cells.collect());
+    for j in 0..s.grid.lanes.len() {
+        if let Some(n) = s.grid.grid_net(j) {
+            let cells = s.grid.drops.iter().filter(|d| d.net == n).map(|d| d.cell);
+            m.insert(n.to_string(), cells.collect());
         }
     }
     m
@@ -127,8 +127,7 @@ pub fn post(
     let mut p = model.extract(geo);
     let incell = p.total();
     let mut wires = BTreeMap::new();
-    let lanes = s.grid.lanes.iter().filter(|l| l.spine.is_none());
-    for n in lanes.flat_map(|l| &l.nets) {
+    for n in (s.grid.lanes.iter().flat_map(|l| &l.nets)).filter(|n| !grid.contains_key(*n)) {
         if wires.contains_key(n) || !s.grid.drops.iter().any(|d| d.net == *n) {
             continue;
         }

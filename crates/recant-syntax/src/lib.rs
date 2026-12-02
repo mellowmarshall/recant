@@ -62,6 +62,7 @@ pub mod print;
 mod read;
 mod read_decl;
 mod read_stmt;
+mod read_with;
 pub mod render;
 mod resolve;
 mod resolve_path;
@@ -77,6 +78,8 @@ mod typecheck;
 mod typecheck_cmp;
 mod typecheck_stmt;
 mod types;
+mod with_invert;
+mod with_uncompute;
 
 pub use parse::{parse, parse_file};
 

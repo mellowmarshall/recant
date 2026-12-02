@@ -160,6 +160,12 @@ pub enum Rule {
     Assign,
     /// `for statement`
     ForStatement,
+    /// `with statement`
+    WithStatement,
+    /// `let statement`
+    LetStatement,
+    /// `colon`
+    Colon,
     /// `expression`
     Expression,
     /// `logical or`
@@ -280,7 +286,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 134] = [
+    pub const ALL: [Rule; 137] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::ImportDeclaration,
@@ -357,6 +363,9 @@ impl Rule {
         Rule::LocalStatement,
         Rule::Assign,
         Rule::ForStatement,
+        Rule::WithStatement,
+        Rule::LetStatement,
+        Rule::Colon,
         Rule::Expression,
         Rule::LogicalOr,
         Rule::Conjunction,
@@ -496,6 +505,9 @@ impl Rule {
             Rule::LocalStatement => "local statement",
             Rule::Assign => "assign",
             Rule::ForStatement => "for statement",
+            Rule::WithStatement => "with statement",
+            Rule::LetStatement => "let statement",
+            Rule::Colon => "colon",
             Rule::Expression => "expression",
             Rule::LogicalOr => "logical or",
             Rule::Conjunction => "conjunction",
@@ -636,6 +648,9 @@ impl Rule {
             Rule::LocalStatement => &BODY_LOCAL_STATEMENT,
             Rule::Assign => &BODY_ASSIGN,
             Rule::ForStatement => &BODY_FOR_STATEMENT,
+            Rule::WithStatement => &BODY_WITH_STATEMENT,
+            Rule::LetStatement => &BODY_LET_STATEMENT,
+            Rule::Colon => &BODY_COLON,
             Rule::Expression => &BODY_EXPRESSION,
             Rule::LogicalOr => &BODY_LOGICAL_OR,
             Rule::Conjunction => &BODY_CONJUNCTION,
@@ -728,6 +743,7 @@ impl Rule {
             Rule::Wake => Some("wake"),
             Rule::WakeZero => Some("wakez"),
             Rule::Assign => Some("="),
+            Rule::Colon => Some(":"),
             Rule::LogicalOr => Some("||"),
             Rule::LogicalAnd => Some("&&"),
             Rule::Equal => Some("=="),
@@ -794,7 +810,7 @@ static BODY_CONTRACT_CONDITION: Node = Node::Alt(&[Node::Ref(Rule::Update), Node
 static BODY_CONTRACT_ASSIGNMENT: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Ref(Rule::Statement)]))]);
 static BODY_SEMICOLON: Node = Node::Term(";");
-static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement)]);
+static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement), Node::Ref(Rule::WithStatement), Node::Ref(Rule::LetStatement)]);
 static BODY_SKIP_STATEMENT: Node = Node::Term("skip");
 static BODY_PLACE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]);
 static BODY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
@@ -834,6 +850,9 @@ static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rul
 static BODY_LOCAL_STATEMENT: Node = Node::Seq(&[Node::Term("local"), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_ASSIGN: Node = Node::Term("=");
 static BODY_FOR_STATEMENT: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord), Node::Term("to"), Node::Ref(Rule::ConstWord), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("rof")]);
+static BODY_WITH_STATEMENT: Node = Node::Seq(&[Node::Term("with"), Node::Ref(Rule::Statements), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("end")]);
+static BODY_LET_STATEMENT: Node = Node::Seq(&[Node::Term("let"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ScalarType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
+static BODY_COLON: Node = Node::Term(":");
 static BODY_EXPRESSION: Node = Node::Seq(&[Node::Ref(Rule::Conjunction), Node::Rep(&Node::Seq(&[Node::Ref(Rule::LogicalOr), Node::Ref(Rule::Conjunction)]))]);
 static BODY_LOGICAL_OR: Node = Node::Term("||");
 static BODY_CONJUNCTION: Node = Node::Seq(&[Node::Ref(Rule::Comparison), Node::Rep(&Node::Seq(&[Node::Ref(Rule::LogicalAnd), Node::Ref(Rule::Comparison)]))]);
@@ -894,7 +913,7 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 78] = [
+pub static TERMINALS: [&str; 82] = [
     "procedure",
     "requires",
     "delocal",
@@ -921,13 +940,16 @@ pub static TERMINALS: [&str; 78] = [
     "skip",
     "then",
     "wake",
+    "with",
     "<=$",
     "<=>",
     ">=$",
     ">>$",
+    "end",
     "for",
     "i16",
     "i32",
+    "let",
     "old",
     "rof",
     "u16",
@@ -961,6 +983,7 @@ pub static TERMINALS: [&str; 78] = [
     ",",
     "-",
     ".",
+    ":",
     ";",
     "<",
     "=",
@@ -1016,6 +1039,9 @@ pub const SUBTRACT_ASSIGN: &str = "-=";
 
 /// The terminal `.`.
 pub const DOT: &str = ".";
+
+/// The terminal `:`.
+pub const COLON: &str = ":";
 
 /// The terminal `;`.
 pub const SEMICOLON: &str = ";";
@@ -1101,6 +1127,9 @@ pub const KW_DO: &str = "do";
 /// The terminal `else`.
 pub const KW_ELSE: &str = "else";
 
+/// The terminal `end`.
+pub const KW_END: &str = "end";
+
 /// The terminal `ensures`.
 pub const KW_ENSURES: &str = "ensures";
 
@@ -1127,6 +1156,9 @@ pub const KW_IF: &str = "if";
 
 /// The terminal `import`.
 pub const KW_IMPORT: &str = "import";
+
+/// The terminal `let`.
+pub const KW_LET: &str = "let";
 
 /// The terminal `local`.
 pub const KW_LOCAL: &str = "local";
@@ -1193,6 +1225,9 @@ pub const WAKE: &str = "wake";
 
 /// The terminal `wakez`.
 pub const WAKE_ZERO: &str = "wakez";
+
+/// The terminal `with`.
+pub const KW_WITH: &str = "with";
 
 /// The terminal `{`.
 pub const LEFT_BRACE: &str = "{";

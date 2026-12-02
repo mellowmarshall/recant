@@ -106,11 +106,14 @@ impl Reader<'_> {
                 self.locals.borrow_mut().close();
                 scoped::for_loop(&slot, lo.unwrap_or(0), hi.unwrap_or(0), b, bounds, span)
             }
+            // with s do b end (crate::read_with)
+            (Rule::WithStatement, [], [_, _], []) => self.with_stmt(s, span)?,
+            (Rule::LetStatement, ..) => self.misplaced_let(span),
             _ => return Ok(None),
         }))
     }
 
-    fn stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
+    pub(crate) fn stmt(&self, n: &Cst) -> Result<Vec<RawStmt>, Diagnostic> {
         let [s] = n.kids.as_slice() else {
             return Err(self.odd(n));
         };
@@ -220,6 +223,7 @@ impl Reader<'_> {
                     kind: ArrayAccessKind::Mem { op, x },
                     array,
                     index,
+                    inverted: false,
                     span,
                 }
             }
@@ -247,6 +251,7 @@ impl Reader<'_> {
                     kind: ArrayAccessKind::Update { op, slot, rhs },
                     array,
                     index,
+                    inverted: false,
                     span,
                 }
             }

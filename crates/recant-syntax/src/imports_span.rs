@@ -89,6 +89,7 @@ fn reanchor_stmts(body: &mut [RawStmt], span: Span) {
                 array,
                 index,
                 span: sp,
+                ..
             } => {
                 *sp = span;
                 array.span = span;

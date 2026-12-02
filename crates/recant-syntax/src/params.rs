@@ -26,6 +26,7 @@ use crate::specialize::{check_template_body, peel_proc, specialize_all};
 use crate::structs::StructLayout;
 use crate::structs_args;
 use crate::types::ScalarType;
+use crate::with_uncompute::WithBlock;
 use std::collections::{HashMap, HashSet};
 
 /// How a call argument resolved in its enclosing scope.
@@ -96,11 +97,14 @@ pub(crate) enum RawStmt {
         args: Vec<Arg>,
         span: Span,
     },
-    /// Bounds-checked array operation lowered onto core `m[base + index]`.
+    /// Bounds-checked array operation lowered onto core `m[base + index]`;
+    /// `inverted`, core.bend's `inv` of that lowering (the uncomputation of
+    /// a `with` setup, [`crate::with_invert`]).
     ArrayAccess {
         kind: ArrayAccessKind,
         array: Name,
         index: Expr,
+        inverted: bool,
         span: Span,
     },
 }
@@ -113,6 +117,8 @@ pub(crate) struct RawProc {
     pub(crate) params_span: Option<Span>,
     pub(crate) body: Vec<RawStmt>,
     pub(crate) span: Span,
+    /// Its `with`s, for the L6 check ([`crate::with_uncompute`]).
+    pub(crate) withs: Vec<WithBlock>,
 }
 
 /// Expand parameterized procedures and named arrays into core 0-arg procedures.

@@ -51,7 +51,7 @@ The store is `x`, `y`, `out.sum`, `out.diff`, then the slot of the `local t`. Ev
 - Then one or more `procedure name` or `procedure name([T] p, struct T s, array [T] a[N])`. The procedure `main` is the program. It takes no parameters, and nothing can call it.
 - A body is one or more statements separated by `;`. There is no `;` after the last statement, and none before `else`, `fi`, `loop`, `until`, `delocal` or `rof`.
 - Comments start with `//`. Numbers are decimal, `0x` hex or `0b` binary, below 2^32, with `_` allowed between two digits (`1_000_000`, `0xDEAD_BEEF`, `0b1010_0101`; not `1__0` or `12_`). `-1` is the negation of `1`, the word `0xFFFFFFFF`.
-- Keywords cannot be names: `import const struct array bool i8 u8 i16 u16 i32 u32 procedure skip assert if then else fi call uncall from do loop until m park parkz wake wakez burn local delocal for to rof requires ensures old`.
+- Keywords cannot be names: `import const struct array bool i8 u8 i16 u16 i32 u32 procedure skip assert if then else fi call uncall from do loop until m park parkz wake wakez burn local delocal for to rof with let end requires ensures old`.
 
 ## Statements
 
@@ -69,6 +69,8 @@ The store is `x`, `y`, `out.sum`, `out.diff`, then the slot of the `local t`. Ev
 | `assert e` | stop with `SAssert` when `e` is 0, forward and backward; else nothing | writes no word |
 | `for i = lo to hi do b rof` | `b` for `i = lo .. hi`, inclusive | `lo <= hi` are constants; `b` cannot write `i` (R-WF-009) |
 | `local x = e do b delocal x = d` | a zero word set to `e`, then `b`; `x` must equal `d` at the end, and is zero again | `x` is a new name (R-WF-007); the `delocal` names the same `x` (R-WF-008) |
+| `with s1; ...; sn do b end` | the setup `s1; ...; sn`, then `b`, then the setup's exact inverse, written by the compiler (L6) | the setup holds no `burn`, `park` or `wake`, even in a procedure it calls; `b` writes nothing the setup reads or writes (R-WF-028); `b` may read it |
+| `let x = e`, `let x: T = e` | in a `with` setup only: a zero word set to `e`, in scope to `end`, zero again after it | as a `local`: `x` new (R-WF-007), `e` reads neither `x` nor a later `let` (R-WF-003), typed (R-WF-027); elsewhere R-SYN-001 |
 | `call p`, `uncall p`, `call p(a, b)` | run `p`, or its inverse | one argument per parameter (R-WF-011) |
 | `park x`, `parkz x`, `wake x`, `wakez x` | park a word; wake it in the same mode | see Charge |
 | `burn x` | the priced erasure `x := 0` | its inverse stops with `SHorizon` |
@@ -225,6 +227,8 @@ procedure main
 
 Every scratch word is a `local`. Its `delocal` must state the value that brings it back to 0, and the run asserts that at the end of the scope (`SAssert` when it is wrong). Each `local` name is new in its scope: it cannot reuse a variable, an array, a parameter or an enclosing local (R-WF-007).
 
+Prefer `with` when scratch words are computed, used, then uncomputed (L6): write the computation once as the setup and let the compiler write its inverse. `with let t = a * b; t rotl= 3 do out ^= t end` is `local t = 0 do t ^= a * b; t rotl= 3; out ^= t; t rotr= 3; t ^= a * b delocal t = 0`. The body copies results out (`out ^= t`); it must not change `t`, `a`, `b`, or anything else the setup touched (R-WF-028).
+
 ## Procedures and aliasing (L2)
 
 Parameters are scalars, `struct T s` or `array a[N]`. A call is specialized per argument tuple. The arguments of one call must be distinct words, and none may be a global that the callee (or a procedure it calls) reads: pass such a word as a parameter instead (R-WF-012). A parameterized procedure cannot recurse (R-WF-013).
@@ -257,7 +261,7 @@ The task owns the vectors and the budgets. The candidate's own `// run:` lines a
 
 | Gate | Passes when | Laws |
 |---|---|---|
-| `static` | no diagnostic; with one, no later gate runs | L1, L2, L3, L7, L10 |
+| `static` | no diagnostic; with one, no later gate runs | L1, L2, L3, L6, L7, L10 |
 | `vectors` | every vector, forward and backward, on R-MIR and on the PISA-T emulator, gives exactly its end store and then its start store | L1, L9 |
 | `contracts` (with `--prove`) | at least one contract, every one `proved` by Z3 | L3, L10 |
 | `budgets` | at least one budget line names the candidate, and every one is met | L4, L5 |
@@ -274,7 +278,9 @@ The vector file holds `// run:` lines, each ending with a store. The `--json` ve
 | `x += 1 && y` meaning a branch | `y` is always evaluated; `x` gets 0 or 1 | `if y then x += 1 fi` |
 | `const K = x + 1` with `x` a variable | R-WF-017 invalid-const | a `const` reads only numbers and earlier `const`s |
 | `1__000`, `0xff_` | R-LEX-002 bad-literal | `1_000`, `0xff` |
-| `y += a[i]` | R-WF-024 memory-read | `local t = 0 do t <=> a[i]; y += t; t <=> a[i] delocal t = 0` |
+| `y += a[i]` | R-WF-024 memory-read | `with let t = 0; t <=> a[i] do y += t end` |
+| `with let t = a * b do t += 1; out ^= t end` | R-WF-028 with-uncompute | change a copy: `with let t = a * b do out ^= t; out += 1 end` |
+| `let t = e` outside a `with` setup | R-SYN-001 | `with let t = e do ... end`, or `local t = e do ... delocal t = d` |
 | `park x` with no `wake x` | R-CHG-008 end-parked | `wake x` before `main` ends |
 | `call p(x, x)` | R-WF-012 aliased-argument | pass distinct words |
 | `for i ... do i += 1 rof` | R-WF-009 index-write | copy `i` into a `local` and change the copy |

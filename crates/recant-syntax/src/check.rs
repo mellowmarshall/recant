@@ -68,7 +68,7 @@ pub fn check(p: &Program) -> Result<Scope<'_>, Vec<Diagnostic>> {
     if out.is_empty() {
         Ok(scope)
     } else {
-        Err(bound(out, false))
+        Err(bound(crate::diag::unique(out), false))
     }
 }
 

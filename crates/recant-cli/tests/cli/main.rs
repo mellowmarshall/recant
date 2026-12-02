@@ -55,3 +55,4 @@ mod support;
 mod tier_targets;
 mod tiers;
 mod usage;
+mod with_uncompute;

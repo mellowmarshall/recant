@@ -6,17 +6,14 @@
 //! V2 and V3; it may run along a bridge of its own net. A stage wire's M4
 //! keeps the M4 end-to-end spacing from the other wires of its lane, and
 //! from a wire on the next track the tip-to-tip spacing or a full parallel
-//! run.
-//!
-//! **Port lanes** (#1013, [`port_lanes`]): a slice of one level gives each
-//! port of its cell a lane of its own, the same in every row: the tracks
-//! each port's drops reach past the cell's own bridges, matched to the
-//! ports (augmenting paths, the ports with the fewest tracks first).
+//! run. Each level's cells are its column's ([`Columns`], #1083); the
+//! lanes are [`crate::grid::lanes`] or [`crate::lane_plan`]'s.
 
 use std::collections::BTreeMap;
 
 use crate::Generated;
-use crate::grid::{Drop, Grid, Lane, PLAN, Spine, flipped, place, v3_reach};
+use crate::columns::Columns;
+use crate::grid::{Drop, Grid, Lane, flipped, place, v3_reach};
 use crate::rules::Rules;
 use crate::schematic::{VDD, VSS};
 use crate::shapes::{Rect, Spacing};
@@ -24,7 +21,7 @@ use crate::slice_stage::Stage;
 
 /// The shapes a drop must keep clear of.
 #[derive(Default)]
-struct Board {
+pub(crate) struct Board {
     m3: Vec<(String, Rect)>,
     v2: Vec<(String, Rect)>,
     v3: Vec<Rect>,
@@ -115,7 +112,7 @@ impl Grid {
 /// The drops of `cell`'s port `p` (slice net `net`) in cell `k` at
 /// `(dx, dy)`, flipped when `flip`, onto lane `lane` that keep clear of
 /// `b`.
-fn options(
+pub(crate) fn options(
     g: &Grid,
     r: &Rules,
     b: &Board,
@@ -153,12 +150,14 @@ fn options(
     opts
 }
 
-/// The board of `cell`'s bridges, placed once per stage of `stages`.
-fn bridges(cell: &Generated, stages: &[Stage]) -> Board {
-    let (w, h) = (cell.layout.width, cell.layout.height);
+/// The board of the bridges of every stage of `stages`, each its
+/// column's cell placed.
+pub(crate) fn bridges(cols: &Columns, stages: &[Stage]) -> Board {
     let mut b = Board::default();
     for st in stages {
-        let put = |x: &Rect| place(x, origin(st, w, h), flipped(st.level), h);
+        let cell = cols.cell(st.level);
+        let h = cell.layout.height;
+        let put = |x: &Rect| place(x, cols.origin(st), flipped(st.level), h);
         for (net, bs) in &cell.routing.bridges {
             for br in bs {
                 b.m3.push((st.net(net), put(&br.m3)));
@@ -169,152 +168,41 @@ fn bridges(cell: &Generated, stages: &[Stage]) -> Board {
     b
 }
 
-/// The lane of a grid net's spine side, by its name.
-fn spine(net: &str) -> Option<Spine> {
-    match () {
-        _ if net.starts_with("ph") => Some(Spine::Left),
-        _ if net.starts_with("cl") => Some(Spine::Right),
-        _ => None,
-    }
-}
-
-/// The port lanes of a one-level slice of `cell` placing `stages`, one
-/// stage a row (module notes), or why there are none.
-pub fn port_lanes(r: &Rules, cell: &Generated, stages: &[Stage]) -> Result<Vec<Lane>, String> {
-    let level = stages.first().map_or(1, |s| s.level);
-    if let Some(s) = stages.iter().find(|s| s.level != level) {
-        return Err(format!(
-            "{}: level {}, not {level}: an Op::{:?} slice places one level (more: not placed yet)",
-            s.name, s.level, s.op
-        ));
-    }
-    let ports: Vec<&String> = (cell.schematic.ports.iter())
-        .filter(|p| *p != VSS && *p != VDD)
-        .collect();
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    for (i, st) in stages.iter().enumerate() {
-        let mine: Vec<String> = ports.iter().map(|p| st.net(p)).collect();
-        if let Some((n, o)) = (mine.iter())
-            .filter(|n| spine(n).is_none())
-            .find_map(|n| rows.iter().position(|row| row.contains(n)).map(|o| (n, o)))
-        {
-            return Err(format!(
-                "{n}: in bit rows {o} and {i}: a net across rows needs M5 channels (not placed yet)"
-            ));
-        }
-        rows.push(mine);
-    }
-    let alone = Stage {
-        level,
-        bit: 0,
-        ..stages[0].clone()
-    };
-    let b = bridges(cell, std::slice::from_ref(&alone));
-    let lane = |net: &str| Lane {
-        nets: vec![net.to_string()],
-        spine: Some(Spine::Left),
-    };
-    let probe = Grid {
-        lanes: (0..PLAN.len()).map(|_| lane("")).collect(),
-        drops: Vec::new(),
-        width: cell.layout.width,
-        height: cell.layout.height,
-        row_h: cell.layout.height,
-        rails: Vec::new(),
-    };
-    let at = (0, 0, 0, flipped(level));
-    let reach: Vec<Vec<usize>> = (ports.iter())
-        .map(|p| {
-            (0..PLAN.len())
-                .filter(|j| !options(&probe, r, &b, cell, at, (p, p, *j)).is_empty())
-                .collect()
-        })
-        .collect();
-    let mut order: Vec<usize> = (0..ports.len()).collect();
-    order.sort_by_key(|i| reach[*i].len());
-    let mut owner: Vec<Option<usize>> = vec![None; PLAN.len()];
-    for i in order {
-        let mut seen = vec![false; PLAN.len()];
-        if !augment(i, &reach, &mut owner, &mut seen) {
-            return Err(format!(
-                "port {}: none of the tracks {:?} is free",
-                ports[i], reach[i]
-            ));
-        }
-    }
-    Ok((0..rows.len())
-        .flat_map(|row| {
-            let (rows, ports) = (&rows, &ports);
-            owner.iter().map(move |o| match o {
-                None => Lane {
-                    nets: Vec::new(),
-                    spine: None,
-                },
-                Some(i) => Lane {
-                    nets: vec![rows[row][*i].clone()],
-                    spine: spine(ports[*i]),
-                },
-            })
-        })
-        .collect())
-}
-
-/// Kuhn's augmenting path from port `i` over the tracks it `reach`es.
-fn augment(i: usize, reach: &[Vec<usize>], owner: &mut [Option<usize>], seen: &mut [bool]) -> bool {
-    for &j in &reach[i] {
-        if seen[j] {
-            continue;
-        }
-        seen[j] = true;
-        if owner[j].is_none_or(|o| augment(o, reach, owner, seen)) {
-            owner[j] = Some(i);
-            return true;
-        }
-    }
-    false
-}
-
-/// The origin of stage `st`'s cell, `w` wide and `h` tall: its level's
-/// column and its bit's row.
-pub fn origin(st: &Stage, w: i64, h: i64) -> (i64, i64) {
-    ((st.level as i64 - 1) * w, st.bit as i64 * h)
-}
-
-/// Route the drops of every port of `cell`, placed once per stage of
-/// `stages`, onto `lanes` (module notes).
+/// Route the drops of every port of each stage of `stages`, its
+/// column's cell of `cols`, onto `lanes` (module notes).
 pub fn route(
     r: &Rules,
-    cell: &Generated,
+    cols: &Columns,
     stages: &[Stage],
     lanes: Vec<Lane>,
 ) -> Result<Grid, String> {
-    let (w, h) = (cell.layout.width, cell.layout.height);
-    let mut b = bridges(cell, stages);
+    let h = cols.height();
+    let mut b = bridges(cols, stages);
     for (k, st) in stages.iter().enumerate() {
-        for p in &cell.schematic.ports {
+        for p in &cols.cell(st.level).schematic.ports {
             b.last.insert(st.net(p), k);
         }
     }
     let rows = stages.iter().map(|s| s.bit + 1).max().unwrap_or(0);
     let mut rails = Vec::new();
     for row in 0..rows as i64 {
-        for (y, n) in cell.template(r).rails() {
+        for (y, n) in cols.cells.iter().flat_map(|c| c.1.template(r).rails()) {
             if !rails.contains(&(y + row * h, n)) {
                 rails.push((y + row * h, n));
             }
         }
     }
-    let top = stages.iter().map(|s| s.level).max().unwrap_or(0);
     let mut g = Grid {
         lanes,
         drops: Vec::new(),
-        width: top as i64 * w,
+        width: cols.width(),
         height: rows as i64 * h,
         row_h: h,
         rails,
     };
     for (k, st) in stages.iter().enumerate() {
-        let (dx, dy) = origin(st, w, h);
+        let cell = cols.cell(st.level);
+        let (dx, dy) = cols.origin(st);
         let mut pins: Vec<&String> = (cell.schematic.ports.iter())
             .filter(|p| *p != VSS && *p != VDD)
             .collect();

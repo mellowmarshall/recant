@@ -21,6 +21,7 @@
 //! netlists, flavors, benches); `recant-spice` knows nothing of layout.
 
 pub mod calibrate;
+pub mod columns;
 pub mod connect;
 pub mod draw;
 pub mod extract;
@@ -31,6 +32,7 @@ pub mod grid;
 pub mod grid_route;
 pub mod klayout;
 pub mod ladder;
+pub mod lane_plan;
 pub mod negotiate;
 pub mod negotiate_net;
 pub mod partition;

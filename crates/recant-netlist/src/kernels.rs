@@ -6,7 +6,8 @@
 //! its SPICE runs, the inputs of its Boolean check, its deck size and its
 //! conditions; and the one-gate kernels placed in post-layout: AND (issue
 //! #1013, [`AND4`], `kernels/and4.rc`), XOR and mux (issue #1055,
-//! [`XOR4`], [`MUX4`]: `kernels/xor4.rc`, `kernels/mux4.rc`).
+//! [`XOR4`], [`MUX4`]: `kernels/xor4.rc`, `kernels/mux4.rc`); and the
+//! two-level Toffoli (issue #1083, [`TOFFOLI4`], `kernels/toffoli4.rc`).
 
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
@@ -204,6 +205,39 @@ pub const MUX4: Kernel = Kernel {
     conds: &[CONDS[0]],
 };
 
+/// Eight `(a, b, c)` whose bit `i` in vector `w` is the triple `w + i`
+/// (mod 8) of `(a, b, c)`: every bit sees every triple.
+fn toffoli_vectors() -> Vec<Vec<u32>> {
+    (mux_vectors().into_iter())
+        .map(|mut v| {
+            v.pop();
+            v
+        })
+        .collect()
+}
+
+/// Every `(a, b, c)` of 4 bits.
+fn every_toffoli() -> Vec<Vec<u32>> {
+    (0..4096)
+        .map(|x| vec![x & 15, x >> 4 & 15, x >> 8])
+        .collect()
+}
+
+/// The Toffoli kernel: `c ^= a & b` at 4 bits, `c` an input (an AND and
+/// an XOR a bit, on two levels), the vectors of [`toffoli_vectors`];
+/// placed by `recant-layout`'s slice 7 (#39), from
+/// `kernels/toffoli4.chain`.
+pub const TOFFOLI4: Kernel = Kernel {
+    name: "toffoli4",
+    source: include_str!("../kernels/toffoli4.rc"),
+    width: 4,
+    zero: &[],
+    vectors: toffoli_vectors,
+    every: every_toffoli,
+    deck: 8,
+    conds: &[CONDS[0]],
+};
+
 /// The kernels.
 pub const KERNELS: [Kernel; 3] = [ADDER, BUTTERFLY, BUTTERFLY_J];
 
@@ -247,7 +281,7 @@ mod tests {
     /// Each kernel's run lines hold in the interpreter, forward and back.
     #[test]
     fn the_kernels_run_as_stated() {
-        for k in KERNELS.into_iter().chain([AND4, XOR4, MUX4]) {
+        for k in KERNELS.into_iter().chain([AND4, XOR4, MUX4, TOFFOLI4]) {
             let m = k.module().unwrap();
             let c = checked(&m).unwrap();
             let rs = runs(k.source).unwrap();
@@ -291,8 +325,18 @@ mod tests {
             p.sort();
             assert_eq!(p, [0, 1, 2, 3, 4, 5, 6, 7], "bit {i}");
         }
+        // and of the Toffoli kernel's, every triple, with no ancilla
+        let v = (TOFFOLI4.vectors)();
+        for i in 0..4 {
+            let mut p: Vec<u32> = (v.iter())
+                .map(|x| (0..3).map(|k| (x[k] >> i & 1) << (2 - k)).sum())
+                .collect();
+            p.sort();
+            assert_eq!(p, [0, 1, 2, 3, 4, 5, 6, 7], "bit {i}");
+        }
+        assert_eq!((v[0].len(), (TOFFOLI4.every)().len()), (3, 4096));
         // each SPICE vector is in the Boolean check's inputs
-        for k in KERNELS.into_iter().chain([AND4, XOR4, MUX4]) {
+        for k in KERNELS.into_iter().chain([AND4, XOR4, MUX4, TOFFOLI4]) {
             let every = (k.every)();
             assert!(
                 (k.vectors)().iter().all(|v| every.contains(v)),

@@ -176,8 +176,9 @@ mod tests {
             let g = n.graph.nodes.iter().filter(|x| x.half == h);
             g.filter(|x| matches!(x.gate, Gate::Op { .. })).count()
         };
-        // forward: 4 p, 3 sums, c1, c2, c3; reverse the same
-        assert_eq!((ops(Half::Forward), ops(Half::Reverse)), (10, 10));
+        // forward: 4 p, 3 sums, c1, c2, c3; reverse the same but bit 0's
+        // `(a0 ⊕ b0) ⊕ a0`, which folds to `b0` (#1083)
+        assert_eq!((ops(Half::Forward), ops(Half::Reverse)), (10, 9));
     }
 
     /// `verify` refuses a netlist whose reverse half does not give the

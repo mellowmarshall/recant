@@ -1,0 +1,16 @@
+// The Toffoli kernel of issue #1083 (#39 slice 7): c ^= a & b on 4-bit
+// words, the reversible bitwise Toffoli, c an arbitrary input (no
+// ancilla). Its netlist is two gates a bit: the AND t = a & b at level 1
+// and the XOR c ^ t at level 2, c entering one level before its reader;
+// the inverse's recomputed AND and XOR are the same gates, so the reverse
+// half is wiring. R-MIR words are 32 bits; the netlist computes their low
+// 4 bits.
+//
+// run: [12, 10, 0] -> [12, 10, 8]
+// run: [12, 10, 15] -> [12, 10, 7]
+// run: [3, 5, 6] -> [3, 5, 7]
+
+a b c
+
+procedure main
+  c ^= a & b

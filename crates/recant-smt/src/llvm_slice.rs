@@ -100,7 +100,7 @@ pub(crate) fn read_param(
             sp.len
         ));
     };
-    if !sp.readonly {
+    if !sp.readonly && (target.bits() != 32 || sp.elem_bytes != Some(4)) {
         return Err(format!(
             "mutable slice parameter `%{name}` (`&mut [T]`): only read-only `&[T]` slices are placed with a capacity"
         ));
@@ -503,9 +503,15 @@ fn topo_without_self_loops(f: &Func) -> Result<Vec<usize>, String> {
     Ok(out)
 }
 
-/// Constant-offset load from read-only slice `array` as an indexed [`Kind::Load`]
-/// at index `0` (`from: 64`) so `oob` checks `byte_off / (w / 8) < slice_len`.
-pub(crate) fn const_load(name: &str, w: u32, array: usize, byte_off: u32) -> crate::llvm_ir::Ins {
+/// Constant-offset load from slice `array` as an indexed [`Kind::Load`]
+/// at index `0` (`from` = target index bits) so `oob` checks `byte_off / (w / 8) < slice_len`.
+pub(crate) fn const_load(
+    name: &str,
+    w: u32,
+    array: usize,
+    byte_off: u32,
+    from: u32,
+) -> crate::llvm_ir::Ins {
     crate::llvm_ir::Ins {
         name: Some(name.to_string()),
         width: w,
@@ -515,7 +521,7 @@ pub(crate) fn const_load(name: &str, w: u32, array: usize, byte_off: u32) -> cra
             base: 0,
             len: 0,
             idx: Arg::Int(0),
-            from: 64,
+            from,
         },
     }
 }

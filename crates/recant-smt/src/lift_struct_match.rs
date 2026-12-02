@@ -62,10 +62,14 @@ impl St<'_> {
         }
         let rmw = crate::lift_rmw::triple(self.f, b, k);
         if matches!(i.kind, Kind::Store { .. }) || rmw.is_some() {
-            if self.f.blocks[b].label.contains('~') {
-                // an unrolled iteration's copy (`<label>~<j>`,
-                // `crate::llvm_unroll`): no history word per iteration yet
-                // (#423); the lifter refuses it too
+            let store = if rmw.is_some() {
+                &self.f.blocks[b].insts[k + 2]
+            } else {
+                i
+            };
+            let slice_store = matches!(&store.kind, Kind::Store { array, .. }
+                if self.f.memory.as_ref().is_some_and(|m| m.arrays[*array].slice));
+            if self.f.blocks[b].label.contains('~') && !slice_store {
                 return Err("a store in an unrolled loop's iteration".into());
             }
             if rmw.is_some() {

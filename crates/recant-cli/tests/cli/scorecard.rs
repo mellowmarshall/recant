@@ -189,7 +189,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     // `round`s inlined, each of its 200 S-boxes a call of one `sbox`
     // procedure (#1025 S3), and runs once on Baseline A's FIPS-197
     // Appendix C.1 block, its ciphertext on both levels: 1,303,223 R-MIR
-    // and 11,915,548 PISA-T steps; whole-entry coverage 6/12 (5/5 Crypto)
+    // and 11,915,548 PISA-T steps.
     assert!(md.contains("lifted at cap 43 (`crc32::checksum`)"), "{md}");
     assert!(md.contains("| lifted (`aes128::encrypt_block`) |"), "{md}");
     assert!(
@@ -270,7 +270,11 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("**Whole-entry coverage**: 6/12 beachhead top-level entries"),
+        md.contains("**Whole-entry coverage**: 7/12 beachhead top-level entries"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| wavelet | `wavelet::d4_forward_int_inplace` | lifted at cap 64 | 64 samples | 1 | 4991 (1629/1629/960/773/0) | 40332 (11746/13814/10143/4629/0) | 0 |"),
         "{md}"
     );
 
@@ -363,6 +367,14 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
     assert!(
         json.contains("\"baseline_label\":\"sha256\",\"reads_as\":\"upper bound on own `N_CMOS`: the row runs `digest` (padding, `Vec`, output) and harness work around `compress`\",\"n_cmos_whole\":17446,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"name\":\"recant_workloads::wavelet::d4_forward_int_inplace\",\"lifted\":true,\"reason\":null,\"whole\":{\"capacity\":64,\"input_lens\":[64],\"calls\":1,\"erasure_sites\":0,\"rmir\":{\"steps\":4991,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"baseline_label\":\"wavelet_d4\",\"reads_as\":\"measured allocating D4 analysis on the same signal, including channel output and harness work\",\"n_cmos_whole\":5241,\"pisa\":{\"n_cmos\":5241,\"tier\":\"depends\","),
         "{json}"
     );
     // Every one of the 12 beachhead workloads has at least one lifted kernel

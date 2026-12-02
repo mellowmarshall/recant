@@ -67,6 +67,7 @@ mod scorecard_entry_chacha;
 mod scorecard_entry_md;
 mod scorecard_entry_pid;
 mod scorecard_entry_poly;
+mod scorecard_entry_wavelet;
 pub mod scorecard_md;
 pub mod scorecard_opt;
 mod scorecard_opt_md;

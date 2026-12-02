@@ -180,8 +180,14 @@ impl Walk<'_> {
                     ),
                 ));
             }
-            if let Op::Store(..) = inst.op {
-                // no certificate covers it yet (`crate::store`, #51)
+            if let Op::Store(a, ..) = inst.op {
+                if self.f.memory.as_ref().is_some_and(|m| m.arrays[a].slice) {
+                    return Err(self.not_in_place(
+                        b,
+                        inst.line,
+                        "a store into a mutable slice".into(),
+                    ));
+                }
                 return Err(crate::store::in_loop(&self.f.name, inst.line));
             }
             if let Op::Call(callee, _) = &inst.op {

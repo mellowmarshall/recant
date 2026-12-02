@@ -135,5 +135,6 @@ mod trips_rem;
 mod two64;
 mod two64_div;
 mod two64_mul;
+mod wavelet;
 mod wide128;
 mod xcorr_fft_len;

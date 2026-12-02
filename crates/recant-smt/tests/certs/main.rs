@@ -95,6 +95,7 @@ mod lift_steps;
 mod lift_summary;
 mod lift_trips;
 mod lift_trips_whole;
+mod lift_wavelet;
 mod limbs;
 mod locals;
 mod long_calls;

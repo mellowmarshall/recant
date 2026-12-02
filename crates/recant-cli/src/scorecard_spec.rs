@@ -105,6 +105,7 @@ pub(crate) enum EntryProfileSpec {
     Poly1305Mac(Poly1305Mac),
     /// One `aes128::encrypt_block` call (#1025).
     Aes128Block(Aes128Block),
+    WaveletD4,
 }
 
 /// A whole entry profiled on Baseline A's exact inputs and checked against
@@ -382,8 +383,14 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         name: "wavelet",
         domain: "DSP",
         baseline_rows: &[("wavelet_d4", false), ("wavelet_haar", false)],
-        entry: EntryTarget::Path("recant_workloads::wavelet::d4_forward_int"),
-        entry_profile: None,
+        entry: EntryTarget::Path("recant_workloads::wavelet::d4_forward_int_inplace"),
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::WaveletD4,
+            baseline_rows: &[EntryBaselineRow {
+                row: "wavelet_d4",
+                reads_as: "measured allocating D4 analysis on the same signal, including channel output and harness work",
+            }],
+        }),
         kernels: &[
             KernelSpec {
                 target: EntryTarget::Path("recant_workloads::wavelet::haar_step_int"),

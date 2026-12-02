@@ -62,6 +62,26 @@ pub fn read_gated(gated: &crate::llvm_ir::Gated<'_>, symbol: &str) -> Result<Fun
     )?)
 }
 
+pub(crate) fn or_slices(
+    read: Result<Func, String>,
+    gated: &crate::llvm_ir::Gated<'_>,
+    symbol: &str,
+    slices: &[(&str, u32)],
+) -> Result<Func, String> {
+    if read.is_err()
+        && !slices.is_empty()
+        && gated.target().bits() == 32
+        && let Ok(f) = crate::llvm_ir::read_at_gated(gated, symbol, slices, (true, false))
+        && f.memory
+            .as_ref()
+            .is_some_and(|m| m.arrays.iter().any(|a| a.slice && a.shadow.is_some()))
+        && let Ok(words) = expand_with(&f, false, true)
+    {
+        return Ok(words);
+    }
+    crate::llvm_wide128_two::or_slices(read, gated, symbol, slices)
+}
+
 fn is_wide(i: &Ins) -> bool {
     i.width > 32
         || matches!(
@@ -76,29 +96,34 @@ fn is_wide(i: &Ins) -> bool {
 /// The 32-bit function of `f` (read at 64 bits), each 64-bit instruction
 /// as its group.
 pub fn expand(f: &Func) -> Result<Func, String> {
-    expand_with(f, false)
+    expand_with(f, false, false)
 }
 
 /// [`expand`]; with `wide` (#1017, the reading beside four-word `i128`
 /// values, `crate::llvm_wide128_two`), a 64-bit `phi` is its two word
-/// phis (`crate::llvm_two64_phi`), `zext i8` is a group as `zext i16` is,
-/// and a function with slice parameters whose run-time indexed accesses
-/// are all loads of 32 bits or fewer is read.
-pub(crate) fn expand_with(f: &Func, wide: bool) -> Result<Func, String> {
+/// phis (`crate::llvm_two64_phi`) and `zext i8` is a group as `zext i16`
+/// is; with `sliced`, a function with slice parameters whose run-time
+/// indexed accesses are 32 bits or fewer (stores on slice arrays only)
+/// is read.
+pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, String> {
     let refuse = |what: String| format!("{REFUSED}{what} ({FORM})");
-    let sliced = wide && !f.slices.is_empty();
+    let sliced = sliced && !f.slices.is_empty();
     let narrow = f
         .blocks
         .iter()
         .flat_map(|b| &b.insts)
         .all(|i| match i.kind {
             Kind::Load { .. } => i.width <= 32,
-            Kind::Store { .. } => false,
+            Kind::Store { array, .. } => {
+                i.width <= 32 && f.memory.as_ref().is_some_and(|m| m.arrays[array].slice)
+            }
             _ => true,
         });
     if let Some(m) = &f.memory
         && ((m.indexed && !(sliced && narrow))
-            || m.written()
+            || m.arrays
+                .iter()
+                .any(|a| a.shadow.is_some() && !(sliced && a.slice))
             || (!f.slices.is_empty() && !sliced)
             || m.arrays.iter().any(|a| a.init.is_some()))
     {

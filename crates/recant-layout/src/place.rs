@@ -236,46 +236,77 @@ fn flipped(s: &Schematic, breaks: usize, mut tree: partition::Tree) -> Plan {
     best
 }
 
-/// Place `s` in two bands (module notes): of each bisection tree
-/// ([`partition::trees`]), its first split's halves placed alone
-/// ([`flipped`]), either in the lower band, the upper band as placed and
-/// mirrored ([`stacked`]); of these, the fewest nets over a column
-/// ([`crowd`]), then the fewest columns, then the shortest nets
-/// ([`span`]). A tree with no split gives one band.
+/// Place `s` in two bands (module notes): of each bisection tree split
+/// at its root ([`partition::bands`]), the root's halves placed alone
+/// ([`flipped`]), either in the lower band, each band as placed or
+/// mirrored ([`stacked`]); of these, first those that read as a slice
+/// stage ([`leads`]), then the shortest nets ([`span`]), the fewest nets
+/// over a column ([`crowd`]) and the fewest columns. Both bands hold
+/// devices: a dual-band template's gate cuts assume it.
 pub fn place_dual(s: &Schematic, breaks: usize) -> Plan {
-    let key = |p: &Plan| (crowd(p), p.cols(), span(p));
+    let key = |p: &Plan| (!leads(s, p), span(p), crowd(p), p.cols());
     let mut plans = Vec::new();
-    for tree in partition::trees(s) {
+    for tree in partition::bands(s) {
         let partition::Tree::Split(a, b) = tree else {
-            plans.push(flipped(s, breaks, tree));
-            continue;
+            unreachable!("partition::bands splits at the root")
         };
         let (a, b) = (flipped(s, breaks, *a), flipped(s, breaks, *b));
         plans.extend(stacked(&a, &b));
         plans.extend(stacked(&b, &a));
     }
     let first = plans.remove(0);
-    plans
-        .into_iter()
-        .fold(first, |best, p| if key(&p) < key(&best) { p } else { best })
+    let plan =
+        (plans.into_iter()).fold(first, |best, p| if key(&p) < key(&best) { p } else { best });
+    let held = |b: Band| {
+        [Row::N, Row::P]
+            .iter()
+            .any(|&r| plan.row(b, r).iter().any(Option::is_some))
+    };
+    assert!(
+        held(Band::Lower) && held(Band::Upper),
+        "{}: a band with no device",
+        s.name
+    );
+    plan
+}
+
+/// Whether the devices `s`'s first port gates (a stage cell's first
+/// forward input) are all in the lower band and, on average, left of the
+/// upper band's devices: a slice stage's forward gate in rows 0–1 and its
+/// reverse inputs, read from the stage to its right, on the right
+/// (issue #1079: the 8-level buffer slice's pin drops fit no other
+/// latch).
+fn leads(s: &Schematic, plan: &Plan) -> bool {
+    let first = s.ports.first().map(String::as_str);
+    let cols = |band: Band, gated: bool| -> Vec<usize> {
+        [Row::N, Row::P]
+            .iter()
+            .flat_map(|&row| plan.row(band, row).iter().enumerate())
+            .filter_map(|(c, d)| d.as_ref().map(|d| (c, Some(d.gate.as_str()) == first)))
+            .filter(|(_, g)| !gated || *g)
+            .map(|(c, _)| c)
+            .collect()
+    };
+    let (fwd, up) = (cols(Band::Lower, true), cols(Band::Upper, false));
+    let sum = |v: &[usize]| v.iter().sum::<usize>();
+    !fwd.is_empty()
+        && cols(Band::Upper, true).is_empty()
+        && sum(&fwd) * up.len() < sum(&up) * fwd.len()
 }
 
 /// `lo` in the lower band under `hi`, as wide (the narrower padded on the
-/// right), `hi` as placed and mirrored.
-fn stacked(lo: &Plan, hi: &Plan) -> [Plan; 2] {
+/// right), each band as placed or mirrored.
+fn stacked(lo: &Plan, hi: &Plan) -> [Plan; 4] {
     let cols = lo.cols().max(hi.cols());
-    let pad = |v: &[Option<Placed>]| {
+    let pad = |v: &[Option<Placed>], mirror: bool| {
         let mut v = v.to_vec();
         v.resize(cols, None);
-        v
+        if mirror { mirrored(&v) } else { v }
     };
-    [false, true].map(|mirror| Plan {
-        n: pad(&lo.n),
-        p: pad(&lo.p),
-        upper: Some([&hi.n, &hi.p].map(|v| match mirror {
-            false => pad(v),
-            true => mirrored(&pad(v)),
-        })),
+    [(false, false), (false, true), (true, false), (true, true)].map(|(ml, mh)| Plan {
+        n: pad(&lo.n, ml),
+        p: pad(&lo.p, ml),
+        upper: Some([pad(&hi.n, mh), pad(&hi.p, mh)]),
     })
 }
 

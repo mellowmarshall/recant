@@ -20,7 +20,6 @@
 //! Dependency direction: `recant-layout` reads `recant-spice` (the cell
 //! netlists, flavors, benches); `recant-spice` knows nothing of layout.
 
-pub mod and_stage;
 pub mod calibrate;
 pub mod connect;
 pub mod draw;
@@ -33,6 +32,7 @@ pub mod grid_route;
 pub mod klayout;
 pub mod ladder;
 pub mod negotiate;
+pub mod negotiate_net;
 pub mod partition;
 pub mod place;
 pub mod postlayout;
@@ -47,6 +47,7 @@ pub mod slice;
 pub mod slice_deck;
 pub mod slice_report;
 pub mod slice_stage;
+pub mod stage_cell;
 pub mod tapcell;
 pub mod template;
 

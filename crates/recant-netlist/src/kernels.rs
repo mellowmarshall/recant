@@ -4,8 +4,9 @@
 //! `kernels/butterfly4.rc`) and the complex one with W₄¹ = −j
 //! ([`BUTTERFLY_J`], `kernels/butterfly4_j.rc`), each with the vectors of
 //! its SPICE runs, the inputs of its Boolean check, its deck size and its
-//! conditions; and the AND kernel of issue #1013 ([`AND4`],
-//! `kernels/and4.rc`), the first one placed in post-layout.
+//! conditions; and the one-gate kernels placed in post-layout: AND (issue
+//! #1013, [`AND4`], `kernels/and4.rc`), XOR and mux (issue #1055,
+//! [`XOR4`], [`MUX4`]: `kernels/xor4.rc`, `kernels/mux4.rc`).
 
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
@@ -161,6 +162,48 @@ pub const AND4: Kernel = Kernel {
     conds: &[CONDS[0]],
 };
 
+/// The XOR kernel: `d ^= a ^ b` from `d = 0` at 4 bits (one XOR a bit),
+/// every pair at every bit ([`and_vectors`]); placed by `recant-layout`'s
+/// slice 4 (#39), from `kernels/xor4.chain`.
+pub const XOR4: Kernel = Kernel {
+    name: "xor4",
+    source: include_str!("../kernels/xor4.rc"),
+    ..AND4
+};
+
+/// Eight `(s, a, b, 0)` whose bit `i` in vector `w` is the triple
+/// `w + i` (mod 8) of `(s, a, b)`: every bit sees every triple.
+fn mux_vectors() -> Vec<Vec<u32>> {
+    (0..8)
+        .map(|w| {
+            let word = |k: u32| (0..4).map(|i| (((w + i) % 8) >> k & 1) << i).sum();
+            vec![word(2), word(1), word(0), 0]
+        })
+        .collect()
+}
+
+/// Every `(s, a, b, 0)` of 4 bits.
+fn every_select() -> Vec<Vec<u32>> {
+    (0..4096)
+        .map(|x| vec![x & 15, x >> 4 & 15, x >> 8, 0])
+        .collect()
+}
+
+/// The mux kernel: `d ^= (s & a) | ((s ^ 15) & b)` from `d = 0` at 4 bits (one
+/// mux a bit, the select of [`crate::gates`]), the vectors of
+/// [`mux_vectors`]; placed by `recant-layout`'s slice 4 (#39), from
+/// `kernels/mux4.chain`.
+pub const MUX4: Kernel = Kernel {
+    name: "mux4",
+    source: include_str!("../kernels/mux4.rc"),
+    width: 4,
+    zero: &["d"],
+    vectors: mux_vectors,
+    every: every_select,
+    deck: 8,
+    conds: &[CONDS[0]],
+};
+
 /// The kernels.
 pub const KERNELS: [Kernel; 3] = [ADDER, BUTTERFLY, BUTTERFLY_J];
 
@@ -204,7 +247,7 @@ mod tests {
     /// Each kernel's run lines hold in the interpreter, forward and back.
     #[test]
     fn the_kernels_run_as_stated() {
-        for k in KERNELS.into_iter().chain([AND4]) {
+        for k in KERNELS.into_iter().chain([AND4, XOR4, MUX4]) {
             let m = k.module().unwrap();
             let c = checked(&m).unwrap();
             let rs = runs(k.source).unwrap();
@@ -239,8 +282,17 @@ mod tests {
             p.sort();
             assert_eq!(p, [0, 1, 2, 3], "bit {i}");
         }
+        // and of the mux kernel's, every triple
+        let v = (MUX4.vectors)();
+        for i in 0..4 {
+            let mut p: Vec<u32> = (v.iter())
+                .map(|x| (0..3).map(|k| (x[k] >> i & 1) << (2 - k)).sum())
+                .collect();
+            p.sort();
+            assert_eq!(p, [0, 1, 2, 3, 4, 5, 6, 7], "bit {i}");
+        }
         // each SPICE vector is in the Boolean check's inputs
-        for k in KERNELS.into_iter().chain([AND4]) {
+        for k in KERNELS.into_iter().chain([AND4, XOR4, MUX4]) {
             let every = (k.every)();
             assert!(
                 (k.vectors)().iter().all(|v| every.contains(v)),

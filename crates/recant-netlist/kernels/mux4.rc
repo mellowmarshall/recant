@@ -1,0 +1,15 @@
+// The mux kernel of issue #1055 (#39 slice 4): d ^= (s & a) | (~s & b) on
+// 4-bit words, the Fredkin select of a and b by s, d an ancilla that
+// starts at 0 (~s as s ^ 15: the low 4 bits complemented). Its netlist is
+// one mux per bit: the OR of two ANDs on complementary selects is the mux
+// s ? a : b, and the inverse's recomputed mux is the same gate, so the
+// reverse half undoes d to the constant 0 (wiring, no gate). R-MIR words
+// are 32 bits; the netlist computes their low 4 bits.
+//
+// run: [12, 10, 5, 0] -> [12, 10, 5, 9]
+// run: [0, 15, 6, 0] -> [0, 15, 6, 6]
+
+s a b d
+
+procedure main
+  d ^= (s & a) | ((s ^ 15) & b)

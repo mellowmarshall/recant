@@ -279,10 +279,12 @@ fn attempt(
     // a placed cell's nets cross rails no M1 crosses: negotiate their
     // bridges (a tall cell keeps the search's routing or none)
     if t.stack == Stack::Placed {
+        let ports: Vec<bool> = nets.iter().map(|(n, _)| s.is_port(n)).collect();
         let negotiation = Negotiation {
             t,
             models: &models,
             nets: &nets,
+            ports: &ports,
             base: &base,
         };
         match negotiation.route(work) {

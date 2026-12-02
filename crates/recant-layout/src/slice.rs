@@ -1,4 +1,4 @@
-//! The 2LAL slices of issues #1003, #1009 and #1013 (#39 slices 1–3,
+//! The 2LAL slices of issues #1003, #1009, #1013 and #1055 (#39 slices 1–4,
 //! Gate G1): a [`recant_spice::lal2_chain::Chain`] of latch-pair stages
 //! of one function ([`crate::slice_stage`]), one cell per stage, abutted
 //! left to right by level (the even levels' upside down,
@@ -9,10 +9,11 @@
 //! - [`Op::Buf`]: the placed [`Cell::Latch`] of #320 (20 CPP × 4 rows, 24
 //!   FETs), on the lane plan of [`grid::PLAN`]: the 8-level buffer chains
 //!   of [`chain`] (192 FETs a row: 768 for 4 bits).
-//! - [`Op::And`]: the placed AND stage of [`crate::and_stage`] (46 FETs, 4
-//!   rows tall as the latch), on a lane per port matched to the tracks
-//!   its drops reach ([`grid_route::port_lanes`]): one level, a stage a
-//!   row (the AND kernel of `recant-netlist`, #1013).
+//! - [`Op::And`], [`Op::Xor`], [`Op::Mux`]: the placed stage of
+//!   [`crate::stage_cell`] (46, 96 and 96 FETs, 4 rows tall as the latch),
+//!   on a lane per port matched to the tracks its drops reach
+//!   ([`grid_route::port_lanes`]): one level, a stage a row (the AND, XOR
+//!   and mux kernels of `recant-netlist`, #1013, #1055).
 use recant_spice::asap7::Flavor;
 use recant_spice::lal2_chain::{Chain, Kind, Op, Signal};
 use recant_spice::s2lal::Cell;
@@ -24,7 +25,7 @@ use crate::rules::Rules;
 use crate::schematic::{Fet, Schematic, VDD, VSS};
 use crate::shapes::{Layout, Rect};
 use crate::slice_stage::{Stage, stages};
-use crate::{Generated, and_stage, generate_placed, tapcell};
+use crate::{Generated, generate_placed, stage_cell, tapcell};
 
 /// The levels of the slice.
 pub const LEVELS: usize = 8;
@@ -98,7 +99,7 @@ impl Slice {
         let (cell, lanes) = match stages[0].op {
             Op::Buf => (generate_placed(r, Cell::Latch, flavor)?, grid::lanes(bits)),
             op => {
-                let cell = and_stage::generate(r, op, flavor)?;
+                let cell = stage_cell::generate(r, op, flavor)?;
                 let lanes = grid_route::port_lanes(r, &cell, &stages)?;
                 (cell, lanes)
             }

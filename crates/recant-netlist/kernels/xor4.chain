@@ -1,0 +1,21 @@
+cycles 6
+driven a_0_ 0 1001100
+driven a_1_ 0 0011001
+driven a_2_ 0 0110011
+driven a_3_ 0 1100110
+driven b_0_ 0 1010101
+driven b_1_ 0 0101010
+driven b_2_ 0 1010101
+driven b_3_ 0 0101010
+stage g8_ 1 xor a_0_,b_0_ a_0l2_,b_0l2_ 0011001
+stage g9_ 1 xor a_1_,b_1_ a_1l2_,b_1l2_ 0110011
+stage g10_ 1 xor a_2_,b_2_ a_2l2_,b_2l2_ 1100110
+stage g11_ 1 xor a_3_,b_3_ a_3l2_,b_3l2_ 1001100
+driven a_0l2_ 2 1001100
+driven a_1l2_ 2 0011001
+driven a_2l2_ 2 0110011
+driven a_3l2_ 2 1100110
+driven b_0l2_ 2 1010101
+driven b_1l2_ 2 0101010
+driven b_2l2_ 2 1010101
+driven b_3l2_ 2 0101010

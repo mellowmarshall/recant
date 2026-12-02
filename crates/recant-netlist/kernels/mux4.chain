@@ -1,0 +1,29 @@
+cycles 10
+driven s_0_ 0 10000111100
+driven s_1_ 0 00001111000
+driven s_2_ 0 00011110000
+driven s_3_ 0 00111100001
+driven a_0_ 0 10011001100
+driven a_1_ 0 00110011001
+driven a_2_ 0 01100110011
+driven a_3_ 0 11001100110
+driven b_0_ 0 10101010101
+driven b_1_ 0 01010101010
+driven b_2_ 0 10101010101
+driven b_3_ 0 01010101010
+stage g20_ 1 mux s_0_,a_0_,b_0_ s_0l2_,a_0l2_,b_0l2_ 10101001101
+stage g21_ 1 mux s_1_,a_1_,b_1_ s_1l2_,a_1l2_,b_1l2_ 01010011010
+stage g22_ 1 mux s_2_,a_2_,b_2_ s_2l2_,a_2l2_,b_2l2_ 10100110101
+stage g23_ 1 mux s_3_,a_3_,b_3_ s_3l2_,a_3l2_,b_3l2_ 01001101010
+driven s_0l2_ 2 10000111100
+driven s_1l2_ 2 00001111000
+driven s_2l2_ 2 00011110000
+driven s_3l2_ 2 00111100001
+driven a_0l2_ 2 10011001100
+driven a_1l2_ 2 00110011001
+driven a_2l2_ 2 01100110011
+driven a_3l2_ 2 11001100110
+driven b_0l2_ 2 10101010101
+driven b_1l2_ 2 01010101010
+driven b_2l2_ 2 10101010101
+driven b_3l2_ 2 01010101010

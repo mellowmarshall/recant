@@ -184,7 +184,7 @@ pub fn port_lanes(r: &Rules, cell: &Generated, stages: &[Stage]) -> Result<Vec<L
     let level = stages.first().map_or(1, |s| s.level);
     if let Some(s) = stages.iter().find(|s| s.level != level) {
         return Err(format!(
-            "{}: level {}, not {level}: an Op::{:?} slice places one level (more: slice 4)",
+            "{}: level {}, not {level}: an Op::{:?} slice places one level (more: not placed yet)",
             s.name, s.level, s.op
         ));
     }
@@ -199,7 +199,7 @@ pub fn port_lanes(r: &Rules, cell: &Generated, stages: &[Stage]) -> Result<Vec<L
             .find_map(|n| rows.iter().position(|row| row.contains(n)).map(|o| (n, o)))
         {
             return Err(format!(
-                "{n}: in bit rows {o} and {i}: a net across rows needs M5 channels (slice 4)"
+                "{n}: in bit rows {o} and {i}: a net across rows needs M5 channels (not placed yet)"
             ));
         }
         rows.push(mine);

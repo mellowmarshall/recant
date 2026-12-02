@@ -166,20 +166,27 @@ fn reversed(run: &[Placed]) -> Vec<Placed> {
 
 /// Place `s` with `breaks` empty columns between runs of a row (see the
 /// module notes): its leaves ([`crate::partition`]) left to right, each
-/// split's halves in the order that gives the shorter nets ([`span`]).
+/// split's halves in the order that gives the shorter nets ([`span`]);
+/// of the two bisection trees ([`partition::trees`]), the placement with
+/// the fewest nets over a column ([`crowd`]), then the fewest columns
+/// (the first on a tie).
 pub fn place(s: &Schematic, breaks: usize) -> Plan {
-    let mut tree = partition::tree(s);
-    let mut best = place_leaves(s, breaks, &tree.leaves());
-    for k in 0..tree.splits() {
-        tree.flip(k);
-        let plan = place_leaves(s, breaks, &tree.leaves());
-        if span(&plan) < span(&best) {
-            best = plan;
-        } else {
+    let plans = partition::trees(s).map(|mut tree| {
+        let mut best = place_leaves(s, breaks, &tree.leaves());
+        for k in 0..tree.splits() {
             tree.flip(k);
+            let plan = place_leaves(s, breaks, &tree.leaves());
+            if span(&plan) < span(&best) {
+                best = plan;
+            } else {
+                tree.flip(k);
+            }
         }
-    }
-    best
+        best
+    });
+    let key = |p: &Plan| (crowd(p), p.cols());
+    let [a, b] = plans;
+    if key(&b) < key(&a) { b } else { a }
 }
 
 /// The summed column span of every non-rail net over the devices on it
@@ -261,9 +268,31 @@ fn place_leaves(s: &Schematic, breaks: usize, leaves: &[Vec<usize>]) -> Plan {
     Plan { n, p }
 }
 
+/// The runs of three cut stripes in a row (NMOS and PMOS on different
+/// gates) that `cand` placed at `start` in `p` over `n` makes: no
+/// routing contacts all three NMOS halves when their source/drain
+/// regions are contacted. Each NMOS half's contact must rise to the top
+/// of its LIG range, clear of the NMOS strips on its column's boundaries,
+/// and two such LIGs on neighbouring stripes clash unless they face
+/// apart, which the middle one of three cannot.
+fn cut_triples(n: &[Option<Placed>], p: &[Option<Placed>], start: usize, cand: &[Placed]) -> usize {
+    let gate = |c: usize| match c.checked_sub(start).and_then(|j| cand.get(j)) {
+        Some(d) => Some(&d.gate),
+        None => p.get(c).and_then(Option::as_ref).map(|d| &d.gate),
+    };
+    let cut = |c: usize| {
+        let n = n.get(c).and_then(Option::as_ref).map(|d| &d.gate);
+        matches!((n, gate(c)), (Some(a), Some(b)) if a != b)
+    };
+    (start.saturating_sub(2)..start + cand.len())
+        .filter(|&c| cut(c) && cut(c + 1) && cut(c + 2))
+        .count()
+}
+
 /// Put a PMOS `run` at the free offset and orientation where most of its
 /// gates share a column with an NMOS of the same gate net, nearest its
-/// leaf's columns `[lo, hi)`.
+/// leaf's columns `[lo, hi)`, making no three cut stripes in a row
+/// ([`cut_triples`]) where it can.
 fn put_p(
     p: &mut Vec<Option<Placed>>,
     n: &[Option<Placed>],
@@ -290,7 +319,8 @@ fn put_p(
                 .count() as i64;
             let overhang = (start + len).saturating_sub(n.len()) as i64;
             let away = (lo.saturating_sub(start) + (start + len).saturating_sub(hi)) as i64;
-            let score = 4 * matches - 4 * overhang - away;
+            let triples = cut_triples(n, p, start, &cand) as i64;
+            let score = 4 * matches - 4 * overhang - away - 4 * triples;
             if best.as_ref().is_none_or(|b| score > b.0) {
                 best = Some((score, start, cand.clone()));
             }
@@ -374,5 +404,38 @@ mod tests {
         let plan = place(&s, 2);
         sound(&s, &plan);
         assert_eq!((crowd(&plan), plan.cols()), (12, 70));
+    }
+
+    /// The 96-FET XOR and mux stage cells keep their forward gates apart
+    /// from their reverse gates (the first bisection puts no `qf` gate
+    /// device with a `qv` one; the enables join `q` to both): at most 11
+    /// and 13 nets span one column (the builder-order bisection gave 18
+    /// and 14), with no three cut stripes in a row.
+    #[test]
+    fn stage_cells_keep_forward_and_reverse_apart() {
+        use recant_spice::lal2_chain::Op;
+        let r = Rules::asap7();
+        for (op, want) in [(Op::Xor, (11, 74)), (Op::Mux, (13, 78))] {
+            let s = crate::stage_cell::schematic(&r, op, Flavor::Sram);
+            let plan = place(&s, 2);
+            sound(&s, &plan);
+            assert_eq!((crowd(&plan), plan.cols()), want, "{op:?}");
+            let cut = |c: usize| crate::route::cut(&plan, c);
+            assert!((0..plan.cols() - 2).all(|c| !(cut(c) && cut(c + 1) && cut(c + 2))));
+            let side = |i: usize| {
+                let f = &s.fets[i];
+                let on = |p: &str| [&f.d, &f.g, &f.s].iter().any(|n| n.starts_with(p));
+                let gate = !on("q0h") && !on("q1h");
+                (gate && on("qf"), gate && on("qv"))
+            };
+            let [_, partition::Tree::Split(a, b)] = partition::trees(&s) else {
+                panic!("{op:?}: no split");
+            };
+            for half in [a.leaves().concat(), b.leaves().concat()] {
+                let fwd = half.iter().any(|&i| side(i).0);
+                let rev = half.iter().any(|&i| side(i).1);
+                assert!(!(fwd && rev), "{op:?}: {half:?}");
+            }
+        }
     }
 }

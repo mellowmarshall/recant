@@ -723,3 +723,39 @@ fn rpc_errors_and_exit_status_preserve_session_boundaries() {
     let mut eof = Client::start();
     eof.wait(0);
 }
+
+#[test]
+fn oversized_content_length_is_rejected_immediately() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(b"Content-Length: 10000000000\r\n\r\nhello")
+        .unwrap();
+    stdin.flush().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "recant-lsp stalled on oversized Content-Length"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    drop(stdin);
+    assert!(!status.success());
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert!(err.contains("Content-Length exceeds limit"), "{err}");
+}

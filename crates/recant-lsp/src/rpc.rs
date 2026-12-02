@@ -3,6 +3,7 @@ use crate::json::{self, Json, number, object, string};
 use std::io::{self, BufRead, Read, Write};
 
 const MAX_HEADER: usize = 8192;
+const MAX_BODY: u64 = 16 * 1024 * 1024;
 
 pub(crate) fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<u8> {
     let mut session = Session::default();
@@ -115,6 +116,9 @@ fn read(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
         }
     }
     let length = length.ok_or_else(|| invalid("Missing Content-Length"))?;
+    if length > MAX_BODY {
+        return Err(invalid("Content-Length exceeds limit"));
+    }
     let mut body = Vec::new();
     input.take(length).read_to_end(&mut body)?;
     if body.len() as u64 != length {

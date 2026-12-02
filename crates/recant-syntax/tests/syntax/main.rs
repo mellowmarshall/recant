@@ -22,6 +22,7 @@ mod laws;
 mod lexical;
 mod limits;
 mod malformed;
+mod nested_structs;
 mod readme;
 mod recovery;
 mod runs;

@@ -1,0 +1,62 @@
+// Packet frame combining nested `struct` and fixed-length `array` fields (#1058):
+//   struct Header { id, checksum, array tag[2] }
+//   struct Frame  { struct Header hdr, array payload[4], done }
+//
+// `struct Frame f` lowers in declaration order to:
+//   - core store words: f__hdr__id, f__hdr__checksum, f__done (followed by `key`
+//     and local/array temp slots `i`, `_arr`, `_arr_1`)
+//   - core data memory: f.hdr.tag at m[0..2], f.payload at m[2..6]
+//
+// `process_frame` folds `fr.payload` into `fr.hdr.checksum` via an array
+// parameter (`xor_fold`), seals `fr.hdr` via a nested struct parameter
+// (`seal_header`, updating `h.tag[0..2]` in place), and flips `fr.done`.
+//
+// run: [7, 0, 0, 10, 0, 0, 0] m [0, 0, 1, 2, 4, 8] -> [7, 15, 1, 10, 0, 0, 0] m [17, 25, 1, 2, 4, 8] with fuel 8 with budget 4
+// run: [3, 255, 1, 5, 0, 0, 0] m [16, 32, 0xAA, 0x55, 0x0F, 0xF0] -> [3, 255, 0, 5, 0, 0, 0] m [24, 292, 0xAA, 0x55, 0x0F, 0xF0] with fuel 8 with budget 4
+
+const TAG_LEN = 2
+const PAYLOAD_LEN = 4
+const LAST_WORD = 3
+
+struct Header { id, checksum, array tag[TAG_LEN] }
+struct Frame { struct Header hdr, array payload[PAYLOAD_LEN], done }
+
+struct Frame f
+key
+
+procedure xor_fold(array buf[PAYLOAD_LEN], acc)
+  for i = 0 to LAST_WORD do
+    acc ^= buf[i]
+  rof
+
+procedure seal_header(struct Header h, seed)
+  ensures h.id == old(h.id)
+  ensures h.checksum == old(h.checksum)
+  ensures seed == old(seed)
+  ensures h.tag[0] == (old(h.tag[0]) ^ (h.id + seed))
+  ensures h.tag[1] == (old(h.tag[1]) ^ (h.checksum + seed))
+  h.tag[0] ^= h.id + seed;
+  h.tag[1] ^= h.checksum + seed
+
+procedure process_frame(struct Frame fr, seed)
+  ensures fr.hdr.id == old(fr.hdr.id)
+  ensures fr.hdr.checksum == (old(fr.hdr.checksum) ^ old(fr.payload[0]) ^ old(fr.payload[1]) ^ old(fr.payload[2]) ^ old(fr.payload[3]))
+  ensures fr.hdr.tag[0] == (old(fr.hdr.tag[0]) ^ (old(fr.hdr.id) + seed))
+  ensures fr.hdr.tag[1] == (old(fr.hdr.tag[1]) ^ (fr.hdr.checksum + seed))
+  ensures fr.payload[0] == old(fr.payload[0])
+  ensures fr.payload[1] == old(fr.payload[1])
+  ensures fr.payload[2] == old(fr.payload[2])
+  ensures fr.payload[3] == old(fr.payload[3])
+  ensures fr.done == (old(fr.done) ^ 1)
+  ensures seed == old(seed)
+  call xor_fold(fr.payload, fr.hdr.checksum);
+  call seal_header(fr.hdr, seed);
+  fr.done ^= 1
+
+procedure main
+  ensures f.hdr.id == old(f.hdr.id)
+  ensures f.hdr.checksum == (old(f.hdr.checksum) ^ old(f.payload[0]) ^ old(f.payload[1]) ^ old(f.payload[2]) ^ old(f.payload[3]))
+  ensures f.hdr.tag[0] == (old(f.hdr.tag[0]) ^ (old(f.hdr.id) + key))
+  ensures f.hdr.tag[1] == (old(f.hdr.tag[1]) ^ (f.hdr.checksum + key))
+  ensures f.done == (old(f.done) ^ 1)
+  call process_frame(f, key)

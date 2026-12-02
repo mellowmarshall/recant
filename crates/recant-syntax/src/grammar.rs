@@ -24,6 +24,8 @@ pub enum Rule {
     StructDefinition,
     /// `field list`
     FieldList,
+    /// `field declaration`
+    FieldDeclaration,
     /// `struct declaration`
     StructDeclaration,
     /// `array declaration`
@@ -240,7 +242,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 114] = [
+    pub const ALL: [Rule; 115] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::ImportDeclaration,
@@ -249,6 +251,7 @@ impl Rule {
         Rule::ConstWord,
         Rule::StructDefinition,
         Rule::FieldList,
+        Rule::FieldDeclaration,
         Rule::StructDeclaration,
         Rule::ArrayDeclaration,
         Rule::VariableDeclaration,
@@ -368,6 +371,7 @@ impl Rule {
             Rule::ConstWord => "const word",
             Rule::StructDefinition => "struct definition",
             Rule::FieldList => "field list",
+            Rule::FieldDeclaration => "field declaration",
             Rule::StructDeclaration => "struct declaration",
             Rule::ArrayDeclaration => "array declaration",
             Rule::VariableDeclaration => "variable declaration",
@@ -488,6 +492,7 @@ impl Rule {
             Rule::ConstWord => &BODY_CONST_WORD,
             Rule::StructDefinition => &BODY_STRUCT_DEFINITION,
             Rule::FieldList => &BODY_FIELD_LIST,
+            Rule::FieldDeclaration => &BODY_FIELD_DECLARATION,
             Rule::StructDeclaration => &BODY_STRUCT_DECLARATION,
             Rule::ArrayDeclaration => &BODY_ARRAY_DECLARATION,
             Rule::VariableDeclaration => &BODY_VARIABLE_DECLARATION,
@@ -652,7 +657,8 @@ static BODY_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ConstDeclaration), N
 static BODY_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord)]);
 static BODY_CONST_WORD: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::Identifier)]);
 static BODY_STRUCT_DEFINITION: Node = Node::Seq(&[Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Ref(Rule::FieldList), Node::Ref(Rule::RightBrace)]);
-static BODY_FIELD_LIST: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)]))]);
+static BODY_FIELD_LIST: Node = Node::Seq(&[Node::Ref(Rule::FieldDeclaration), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::FieldDeclaration)]))]);
+static BODY_FIELD_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::Identifier)]);
 static BODY_STRUCT_DECLARATION: Node = Node::Seq(&[Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Identifier)]);
 static BODY_ARRAY_DECLARATION: Node = Node::Seq(&[Node::Term("array"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
 static BODY_VARIABLE_DECLARATION: Node = Node::Ref(Rule::Identifier);
@@ -674,7 +680,7 @@ static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep
 static BODY_SEMICOLON: Node = Node::Term(";");
 static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement)]);
 static BODY_SKIP_STATEMENT: Node = Node::Term("skip");
-static BODY_PLACE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]);
+static BODY_PLACE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]);
 static BODY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
 static BODY_UPDATE_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign), Node::Ref(Rule::RotateLeftAssign), Node::Ref(Rule::RotateRightAssign)]);
 static BODY_ADD_ASSIGN: Node = Node::Term("+=");
@@ -693,7 +699,7 @@ static BODY_RIGHT_BRACKET: Node = Node::Term("]");
 static BODY_ARRAY_EXCHANGE: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::SwapOperator), Node::Ref(Rule::ArrayElement)]);
 static BODY_ARRAY_XOR: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::XorAssign), Node::Ref(Rule::ArrayElement)]);
 static BODY_ARRAY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
-static BODY_ARRAY_ELEMENT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
+static BODY_ARRAY_ELEMENT: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
 static BODY_PARK_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::ParkOperator), Node::Ref(Rule::Place)]);
 static BODY_PARK_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Park), Node::Ref(Rule::ParkZero)]);
 static BODY_PARK: Node = Node::Term("park");

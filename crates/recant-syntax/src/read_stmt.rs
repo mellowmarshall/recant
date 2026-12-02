@@ -12,31 +12,28 @@ use crate::scoped;
 use crate::span::Span;
 
 impl Reader<'_> {
-    /// A place (`x`, `const`, or `s.f`) read in an expression.
+    /// A place (`x`, `const`, or `s.f` / `s.a.b`) read in an expression.
     pub(crate) fn read_place(&self, n: &Cst) -> Result<Expr, Diagnostic> {
-        let (base, field) = self.place(n)?;
-        Ok(self.locals.borrow_mut().read_place(base, field))
+        let path = self.place(n)?;
+        Ok(self.locals.borrow_mut().read_place(path))
     }
 
-    /// A place (`x` or `s.f`) written by a statement.
+    /// A place (`x` or `s.f` / `s.a.b`) written by a statement.
     fn write_place(&self, n: &Cst) -> Result<Name, Diagnostic> {
-        let (base, field) = self.place(n)?;
-        Ok(self.locals.borrow_mut().write_place(base, field))
+        let path = self.place(n)?;
+        Ok(self.locals.borrow_mut().write_place(path))
     }
 
-    /// A place (`x`, `a`, `s`, or `s.f`) passed as a `call` or `uncall` argument.
+    /// A place (`x`, `a`, `s`, or nested field) passed as a `call` or `uncall` argument.
     fn arg_place(&self, n: &Cst) -> Result<Arg, Diagnostic> {
-        let (base, field) = self.place(n)?;
-        Ok(self.locals.borrow_mut().arg_place(base, field))
+        let path = self.place(n)?;
+        Ok(self.locals.borrow_mut().arg_place(path))
     }
 
     fn array_element(&self, n: &Cst) -> Result<(Name, Expr), Diagnostic> {
-        match (
-            &kids(n, Rule::Identifier)[..],
-            &kids(n, Rule::Expression)[..],
-        ) {
-            ([a], [e]) => {
-                let array = self.locals.borrow_mut().array(self.name(a)?);
+        match (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) {
+            ([p], [e]) => {
+                let array = self.locals.borrow_mut().array_place(self.place(p)?);
                 Ok((array, self.expr(e)?))
             }
             _ => Err(self.odd(n)),

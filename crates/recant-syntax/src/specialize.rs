@@ -269,10 +269,16 @@ impl Specializer<'_> {
         for (p, a) in callee.params.iter().zip(&key.1) {
             env.insert(p.name.text.clone(), a.clone());
             if let ParamKind::Struct { .. } = &p.kind
-                && let Some(sv) = self.structs.vars.get(a)
+                && let Some(inst) = self.structs.instances.get(a)
             {
-                for (field, slot) in &sv.fields {
-                    env.insert(format!("{}.{field}", p.name.text), slot.clone());
+                for (rel, slot) in &inst.scalars {
+                    env.insert(format!("{}.{rel}", p.name.text), slot.clone());
+                }
+                for (rel, (arr_key, _)) in &inst.arrays {
+                    env.insert(format!("{}.{rel}", p.name.text), arr_key.clone());
+                }
+                for (rel, sub_key) in &inst.sub_structs {
+                    env.insert(format!("{}.{rel}", p.name.text), sub_key.clone());
                 }
             }
         }

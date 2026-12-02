@@ -31,8 +31,9 @@ use crate::ast::{Expr, ExprKind, Name, Procedure, Program, Stmt};
 use crate::check::MAIN;
 use crate::contracts::{Contract, Region, Template};
 use crate::params::RawProc;
+use crate::span::Span;
 use crate::specialize::Specializer;
-use crate::structs::{StructLayout, StructVar};
+use crate::structs::{FieldKind, StructInstance, StructLayout};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -90,7 +91,12 @@ fn taken(x: &Expanded) -> HashSet<String> {
     (x.vars.iter().map(|v| &v.text))
         .chain(x.procs.iter().map(|p| &p.name.text))
         .chain(x.raw.iter().map(|p| &p.name.text))
-        .chain(s.vars.keys().chain(s.types.keys()).chain(s.consts.keys()))
+        .chain(
+            s.instances
+                .keys()
+                .chain(s.types.keys())
+                .chain(s.consts.keys()),
+        )
         .chain(x.layout.arrays.keys())
         .cloned()
         .chain([MAIN.to_string()])
@@ -118,42 +124,28 @@ fn template<'a>(
     let (mut words, mut arrays) = (Vec::new(), Vec::new());
     for q in &p.params {
         let at = q.name.span;
-        let mut word = |taken: &mut HashSet<String>, key: String, stem: String| {
-            let text = fresh(taken, &stem);
-            env.insert(key, text.clone());
-            words.push(Name {
-                text: text.clone(),
-                span: at,
-            });
-            text
-        };
         match &q.kind {
             ParamKind::Scalar => {
-                word(&mut taken, q.name.text.clone(), q.name.text.clone());
+                let text = fresh(&mut taken, &q.name.text);
+                env.insert(q.name.text.clone(), text.clone());
+                words.push(Name { text, span: at });
             }
             ParamKind::Struct { type_name, .. } => {
-                let def = (structs.types.get(type_name).cloned())
-                    .ok_or_else(|| format!("no struct type `{type_name}`"))?;
-                let stand_in = fresh(&mut taken, &q.name.text);
-                let mut fields = HashMap::new();
-                let mut ordered_slots = Vec::new();
-                for f in &def.fields {
-                    let (key, stem) = (
-                        format!("{}.{f}", q.name.text),
-                        format!("{}__{f}", q.name.text),
-                    );
-                    let w = word(&mut taken, key, stem);
-                    fields.insert(f.clone(), w.clone());
-                    ordered_slots.push(w);
+                if !structs.types.contains_key(type_name) {
+                    return Err(format!("no struct type `{type_name}`"));
                 }
-                env.insert(q.name.text.clone(), stand_in.clone());
-                let type_name = type_name.clone();
-                let sv = StructVar {
-                    type_name,
-                    fields,
-                    ordered_slots,
+                let mut ctx = TplCtx {
+                    proc,
+                    at,
+                    taken: &mut taken,
+                    structs: &mut structs,
+                    layout: &mut layout,
+                    next: &mut next,
+                    env: &mut env,
+                    words: &mut words,
+                    arrays: &mut arrays,
                 };
-                structs.vars.insert(stand_in, sv);
+                ctx.alloc_struct(type_name, &q.name.text, &q.name.text)?;
             }
             &ParamKind::Array { len, .. } => {
                 let name = fresh(&mut taken, &q.name.text);
@@ -192,6 +184,107 @@ fn template<'a>(
         body,
         procs: sp.specs,
     }))
+}
+
+struct TplCtx<'a> {
+    proc: &'a str,
+    at: Span,
+    taken: &'a mut HashSet<String>,
+    structs: &'a mut StructLayout,
+    layout: &'a mut ArrayLayout,
+    next: &'a mut u32,
+    env: &'a mut HashMap<String, String>,
+    words: &'a mut Vec<Name>,
+    arrays: &'a mut Vec<Region>,
+}
+
+impl TplCtx<'_> {
+    fn alloc_struct(
+        &mut self,
+        type_name: &str,
+        param_path: &str,
+        stem: &str,
+    ) -> Result<(String, StructInstance), String> {
+        let fields = self
+            .structs
+            .types
+            .get(type_name)
+            .map(|d| d.fields.clone())
+            .ok_or_else(|| format!("no struct type `{type_name}`"))?;
+        let stand_in = fresh(self.taken, stem);
+        let mut scalars = HashMap::new();
+        let mut arrays = HashMap::new();
+        let mut sub_structs = HashMap::new();
+        let mut ordered_slots = Vec::new();
+        let mut ordered_arrays = Vec::new();
+
+        for f in &fields {
+            let rel_path = format!("{param_path}.{}", f.name);
+            let field_stem = format!("{stem}__{}", f.name);
+            match &f.kind {
+                FieldKind::Scalar => {
+                    let w = fresh(self.taken, &field_stem);
+                    self.env.insert(rel_path, w.clone());
+                    self.words.push(Name {
+                        text: w.clone(),
+                        span: self.at,
+                    });
+                    scalars.insert(f.name.clone(), w.clone());
+                    ordered_slots.push(w);
+                }
+                FieldKind::Array { len } => {
+                    let name = fresh(self.taken, &field_stem);
+                    let base = *self.next;
+                    *self.next = base.checked_add(*len).ok_or_else(|| {
+                        format!(
+                            "`{}`: its arrays do not fit a 32-bit data memory",
+                            self.proc
+                        )
+                    })?;
+                    self.env.insert(rel_path, name.clone());
+                    self.layout
+                        .arrays
+                        .insert(name.clone(), ArrayInfo { base, len: *len });
+                    self.arrays.push(Region {
+                        name: name.clone(),
+                        base,
+                        len: *len,
+                    });
+                    arrays.insert(f.name.clone(), (name.clone(), *len));
+                    ordered_arrays.push(name);
+                }
+                FieldKind::Struct { type_name: sub_ty } => {
+                    let (sub_key, child) = self.alloc_struct(sub_ty, &rel_path, &field_stem)?;
+                    for (rel, slot) in &child.scalars {
+                        scalars.insert(format!("{}.{rel}", f.name), slot.clone());
+                    }
+                    for (rel, info) in &child.arrays {
+                        arrays.insert(format!("{}.{rel}", f.name), info.clone());
+                    }
+                    sub_structs.insert(f.name.clone(), sub_key.clone());
+                    for (rel, k) in &child.sub_structs {
+                        sub_structs.insert(format!("{}.{rel}", f.name), k.clone());
+                    }
+                    ordered_slots.extend(child.ordered_slots.iter().cloned());
+                    ordered_arrays.extend(child.ordered_arrays.iter().cloned());
+                }
+                FieldKind::Invalid => {}
+            }
+        }
+        self.env.insert(param_path.to_string(), stand_in.clone());
+        let inst = StructInstance {
+            type_name: type_name.to_string(),
+            scalars,
+            arrays,
+            sub_structs,
+            ordered_slots,
+            ordered_arrays,
+        };
+        self.structs
+            .instances
+            .insert(stand_in.clone(), inst.clone());
+        Ok((stand_in, inst))
+    }
 }
 
 /// The slots (store indexes `slots`) of `program` that are zero when its

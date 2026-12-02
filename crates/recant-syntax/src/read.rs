@@ -139,12 +139,12 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn place(&self, n: &Cst) -> Result<(Name, Option<Name>), Diagnostic> {
-        match &kids(n, Rule::Identifier)[..] {
-            [base] => Ok((self.name(base)?, None)),
-            [base, field] => Ok((self.name(base)?, Some(self.name(field)?))),
-            _ => Err(self.odd(n)),
+    pub(crate) fn place(&self, n: &Cst) -> Result<Vec<Name>, Diagnostic> {
+        let ids = kids(n, Rule::Identifier);
+        if ids.is_empty() {
+            return Err(self.odd(n));
         }
+        ids.into_iter().map(|id| self.name(id)).collect()
     }
 
     /// The program of `n`, or every diagnostic of its reading.

@@ -1,0 +1,37 @@
+cycles 10
+driven a_0_ 0 10000111100
+driven a_1_ 0 00001111000
+driven a_2_ 0 00011110000
+driven a_3_ 0 00111100001
+driven b_0_ 0 10011001100
+driven b_1_ 0 00110011001
+driven b_2_ 0 01100110011
+driven b_3_ 0 11001100110
+driven c_0_ 1 10101010101
+driven c_1_ 1 01010101010
+driven c_2_ 1 10101010101
+driven c_3_ 1 01010101010
+stage g12_ 1 and a_0_,b_0_ a_0l2_,b_0l2_ 10000001100
+stage g13_ 1 and a_1_,b_1_ a_1l2_,b_1l2_ 00000011000
+stage g14_ 1 and a_2_,b_2_ a_2l2_,b_2l2_ 00000110000
+stage g15_ 1 and a_3_,b_3_ a_3l2_,b_3l2_ 00001100000
+driven a_0l2_ 2 10000111100
+driven a_1l2_ 2 00001111000
+driven a_2l2_ 2 00011110000
+driven a_3l2_ 2 00111100001
+driven b_0l2_ 2 10011001100
+driven b_1l2_ 2 00110011001
+driven b_2l2_ 2 01100110011
+driven b_3l2_ 2 11001100110
+stage g16_ 2 xor c_0_,g15_ c_0l3_,g15l3_ 10100110101
+stage g17_ 2 xor c_1_,g12_ c_1l3_,g12l3_ 11010100110
+stage g18_ 2 xor c_2_,g13_ c_2l3_,g13l3_ 10101001101
+stage g19_ 2 xor c_3_,g14_ c_3l3_,g14l3_ 01010011010
+driven c_0l3_ 3 10101010101
+driven c_1l3_ 3 01010101010
+driven c_2l3_ 3 10101010101
+driven c_3l3_ 3 01010101010
+driven g12l3_ 3 10000001100
+driven g13l3_ 3 00000011000
+driven g14l3_ 3 00000110000
+driven g15l3_ 3 00001100000

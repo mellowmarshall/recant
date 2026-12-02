@@ -1,0 +1,17 @@
+// The broadcast-select kernel of issue #1086 (#39 slice 8): d ^= s_0 ? a
+// : b on 4-bit words, one select bit for all four bits, d an ancilla that
+// starts at 0. `0 - (s & 1)` is bit 0 of s in every bit (wiring, no gate),
+// so its netlist is one mux a bit, all four on the one select s_0: the
+// slice's bit rows share it on vertical M5 channels. The inverse's
+// recomputed mux is the same gate, so the reverse half undoes d to the
+// constant 0 (wiring). R-MIR words are 32 bits; the netlist computes
+// their low 4 bits.
+//
+// run: [1, 10, 5, 0] -> [1, 10, 5, 10]
+// run: [6, 10, 5, 0] -> [6, 10, 5, 5]
+// run: [13, 3, 12, 0] -> [13, 3, 12, 3]
+
+s a b d
+
+procedure main
+  d ^= ((0 - (s & 1)) & a) | (((0 - (s & 1)) ^ 15) & b)

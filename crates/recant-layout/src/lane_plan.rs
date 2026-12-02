@@ -4,7 +4,8 @@
 //! **Port lanes** (#1013, [`port_lanes`]): a slice of one level gives each
 //! port of its cell a lane of its own, the same in every row: the reached
 //! tracks matched to the ports (augmenting paths, the ports with the
-//! fewest tracks first).
+//! fewest tracks first). A net on the ports of several rows (the
+//! broadcast select of #1086) is on that lane in each.
 //!
 //! **Level lanes** (#1083, [`level_lanes`]): a slice of several levels
 //! gives each net of a bit row a lane its drops reach in every cell it is
@@ -14,7 +15,9 @@
 //! last; nets whose lives do not overlap share a lane, left to right (a
 //! wire between two levels, as the Toffoli's AND output into its XOR, has
 //! one lane both cells reach; a wire of one level shares its lane with a
-//! wire of another). The nets are placed the fewest tracks first, the
+//! wire of another). A net in several bit rows (#1086) shares no lane, in
+//! any of them: its M4 runs on to its M5 channel ([`crate::m5_channel`]).
+//! The nets are placed the fewest tracks first, the
 //! longest lived first among equals, each on a shared lane before an
 //! empty one and the lowest track first, by a bounded backtracking
 //! search: the same rows give the same lanes.
@@ -65,6 +68,7 @@ pub fn reach(r: &Rules, cols: &Columns, st: &Stage) -> (Vec<String>, Vec<Vec<usi
         height: cols.height(),
         row_h: cols.height(),
         rails: Vec::new(),
+        trunks: Vec::new(),
     };
     let at = (0, cols.origin(&alone).0, 0, flipped(st.level));
     let reach = (ports.iter())
@@ -75,11 +79,6 @@ pub fn reach(r: &Rules, cols: &Columns, st: &Stage) -> (Vec<String>, Vec<Vec<usi
         })
         .collect();
     (ports, reach)
-}
-
-/// The error of a signal net `n` in bit rows `o` and `i`.
-fn across(n: &str, o: usize, i: usize) -> String {
-    format!("{n}: in bit rows {o} and {i}: a net across rows needs M5 channels (not placed yet)")
 }
 
 /// The port lanes of a one-level slice of `cols` placing `stages`, one
@@ -93,17 +92,9 @@ pub fn port_lanes(r: &Rules, cols: &Columns, stages: &[Stage]) -> Result<Vec<Lan
         ));
     }
     let (ports, reach) = reach(r, cols, &stages[0]);
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    for (i, st) in stages.iter().enumerate() {
-        let mine: Vec<String> = ports.iter().map(|p| st.net(p)).collect();
-        if let Some((n, o)) = (mine.iter())
-            .filter(|n| spine(n).is_none())
-            .find_map(|n| rows.iter().position(|row| row.contains(n)).map(|o| (n, o)))
-        {
-            return Err(across(n, o, i));
-        }
-        rows.push(mine);
-    }
+    let rows: Vec<Vec<String>> = (stages.iter())
+        .map(|st| ports.iter().map(|p| st.net(p)).collect())
+        .collect();
     let mut order: Vec<usize> = (0..ports.len()).collect();
     order.sort_by_key(|i| reach[*i].len());
     let mut owner: Vec<Option<usize>> = vec![None; PLAN.len()];
@@ -149,19 +140,22 @@ fn augment(i: usize, reach: &[Vec<usize>], owner: &mut [Option<usize>], seen: &m
 }
 
 /// One net of a bit row: its name, the tracks every port of it reaches,
-/// the first and last level it is in, and whether it is a grid net.
+/// the first and last level it is in, and whether it is a grid net or a
+/// net of other bit rows too (on an M5 channel).
 #[derive(Debug, Clone)]
 struct Net {
     name: String,
     tracks: BTreeSet<usize>,
     life: (usize, usize),
     grid: bool,
+    cross: bool,
 }
 
 impl Net {
     /// Whether `self` may share a lane with `o`.
     fn shares(&self, o: &Net) -> bool {
-        !self.grid && !o.grid && (self.life.1 < o.life.0 || o.life.1 < self.life.0)
+        let alone = |n: &Net| n.grid || n.cross;
+        !alone(self) && !alone(o) && (self.life.1 < o.life.0 || o.life.1 < self.life.0)
     }
 }
 
@@ -181,6 +175,7 @@ fn nets(row: &[&Stage], reach: &[(Vec<String>, Vec<Vec<usize>>)]) -> Vec<Net> {
                 }
                 None => out.push(Net {
                     grid: spine(&name).is_some(),
+                    cross: false,
                     name,
                     tracks: t,
                     life: (st.level, st.level),
@@ -228,16 +223,18 @@ pub fn level_lanes(r: &Rules, cols: &Columns, stages: &[Stage]) -> Result<Vec<La
         })
         .collect::<Result<_, _>>()?;
     let rows = stages.iter().map(|s| s.bit + 1).max().unwrap_or(0);
+    let each: Vec<Vec<Net>> = (0..rows)
+        .map(|bit| {
+            let row: Vec<&Stage> = stages.iter().filter(|s| s.bit == bit).collect();
+            nets(&row, &reached)
+        })
+        .collect();
     let mut out: Vec<Lane> = Vec::new();
-    let mut seen: Vec<(String, usize)> = Vec::new();
-    for bit in 0..rows {
-        let row: Vec<&Stage> = stages.iter().filter(|s| s.bit == bit).collect();
-        let nets = nets(&row, &reached);
-        for n in nets.iter().filter(|n| !n.grid) {
-            if let Some((_, o)) = seen.iter().find(|(x, _)| *x == n.name) {
-                return Err(across(&n.name, *o, bit));
-            }
-            seen.push((n.name.clone(), bit));
+    for (bit, mine) in each.iter().enumerate() {
+        let mut nets = mine.clone();
+        for n in nets.iter_mut().filter(|n| !n.grid) {
+            n.cross = (each.iter().enumerate())
+                .any(|(b, o)| b != bit && o.iter().any(|x| x.name == n.name));
         }
         if let Some(n) = nets.iter().find(|n| n.tracks.is_empty()) {
             return Err(format!(
@@ -297,13 +294,14 @@ mod tests {
             tracks: tracks.iter().copied().collect(),
             life,
             grid: spine(name).is_some(),
+            cross: false,
         }
     }
 
     /// Nets of disjoint levels share a lane, the shared lane before an
-    /// empty one, in either order; a net of both levels, or a grid net,
-    /// keeps its lane; too few tracks, or too small a budget, place
-    /// nothing.
+    /// empty one, in either order; a net of both levels, a grid net, or a
+    /// net of several bit rows keeps its lane; too few tracks, or too
+    /// small a budget, place nothing.
     #[test]
     fn disjoint_lives_share_a_lane() {
         let nets = [
@@ -325,5 +323,12 @@ mod tests {
         assert!(!pack(&tight, &[0, 1], &mut vec![Vec::new(); 4], &mut 64));
         let mut lanes = vec![Vec::new(); 4];
         assert!(!pack(&nets, &order, &mut lanes, &mut 2));
+        // a net of several bit rows (on an M5 channel) shares no lane
+        let mut cross = nets.clone();
+        cross[3].cross = true;
+        assert!(!cross[2].shares(&cross[3]) && !cross[3].shares(&cross[2]));
+        let mut lanes = vec![Vec::new(); 4];
+        assert!(pack(&cross, &order, &mut lanes, &mut 64));
+        assert_eq!(lanes, [vec![0], vec![1], vec![3], vec![2]]);
     }
 }

@@ -6,11 +6,16 @@
 //! XOR and mux kernels of #1055 (`d ^= a ^ b` and `d ^= (s & a) | (~s &
 //! b)`, 4 stage cells of 96 FETs each), and the two-level Toffoli kernel
 //! of #1083 (`c ^= a & b`: an AND then a flipped XOR a row, 142 FETs a
-//! row): KLayout 0.30.13 DRC (the ORFS ASAP7
+//! row), and the kernels of #1086 whose bit rows share signals on M5
+//! channels: the broadcast-select mux (`d ^= s_0 ? a : b`, 4 mux stage
+//! cells on one select, 384 FETs, 4 trunks) and the rotated Toffoli (`c
+//! ^= rotl4(a & b, 1)`: each row's AND into the next row's XOR, 568 FETs,
+//! 8 trunks): KLayout 0.30.13 DRC (the ORFS ASAP7
 //! deck: no violation at all, the tap columns meeting `ACTIVE.LUP.1`) and
 //! flat LVS on the power-clock grid, the grid's Elmore check, both mutants
 //! (two phase taps swapped: LVS fails; the grid's R dropped: the Elmore
-//! check fails on every grid net), and the three 10 MHz ngspice runs
+//! check fails on every grid net; on a slice with M5 channels, the
+//! channels dropped: LVS fails), and the three 10 MHz ngspice runs
 //! (bare, #17-wired, post-layout) at the `stage2-10MHz` pick.
 
 use std::path::PathBuf;
@@ -39,6 +44,8 @@ const AND4: &str = include_str!("../../../recant-netlist/kernels/and4.chain");
 const XOR4: &str = include_str!("../../../recant-netlist/kernels/xor4.chain");
 const MUX4: &str = include_str!("../../../recant-netlist/kernels/mux4.chain");
 const TOFFOLI4: &str = include_str!("../../../recant-netlist/kernels/toffoli4.chain");
+const BCAST_MUX4: &str = include_str!("../../../recant-netlist/kernels/bcast_mux4.chain");
+const ROT_TOFFOLI4: &str = include_str!("../../../recant-netlist/kernels/rot_toffoli4.chain");
 
 /// A kernel's chain (its text form `text`) with the stages of its first
 /// `bits` bit rows and the drivers they read.
@@ -68,19 +75,19 @@ fn slice_flow(bits: usize) {
     flow(
         &format!("flow{bits}"),
         &chain,
-        192 * bits,
-        16,
+        (192 * bits, 16, 0),
         (bits - 1) * LEVELS,
     );
 }
 
-/// The whole flow of `chain` placed: `fets` FETs on `grid` grid nets,
-/// mutant 1 on cell `swap`.
-fn flow(name: &str, chain: &Chain, fets: usize, grid: usize, swap: usize) {
+/// The whole flow of `chain` placed: `fets` FETs on `grid` grid nets and
+/// `trunks` M5 channels, mutant 1 on cell `swap`.
+fn flow(name: &str, chain: &Chain, (fets, grid, trunks): (usize, usize, usize), swap: usize) {
     let t = asap7::tools_dir();
     let tools = Tools::locate(&t).expect("tools");
     let r = Rules::asap7();
     let s = Slice::new(&r, chain, Flavor::Sram).expect("slice");
+    assert_eq!(s.grid.trunks.len(), trunks, "{name}: M5 channels");
     let w: Vec<i64> = (s.cols.x.windows(2))
         .map(|x| (x[1] - x[0]) / r.cpp)
         .collect();
@@ -119,6 +126,18 @@ fn flow(name: &str, chain: &Chain, fets: usize, grid: usize, swap: usize) {
         !lvs.matched,
         "LVS matched a slice with two phase taps swapped"
     );
+
+    // mutant 3: the M5 channels dropped (each row's M4 alone, still
+    // labelled): LVS fails
+    if !s.grid.trunks.is_empty() {
+        let mut m = s.clone();
+        m.grid.trunks.clear();
+        let (g, sp) = (md.join("open.gds"), md.join("open.sp"));
+        std::fs::write(&g, gds::write(&m.layout(&r), r.dbu)).expect("gds");
+        std::fs::write(&sp, m.schematic.spice(&r)).expect("sp");
+        let lvs = tools.lvs(&g, &sp, &[], &md).expect("lvs run");
+        assert!(!lvs.matched, "LVS matched a slice without its M5 channels");
+    }
 
     // mutant 2: the grid's netlist with its R dropped fails the Elmore
     // check on every grid net
@@ -161,37 +180,37 @@ fn four_bit_slice_is_clean_and_matches_at_10_mhz() {
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn and_stage_cell_is_clean_and_matches_at_10_mhz() {
-    flow("and1", &kernel(AND4, 1), 46, 6, 0);
+    flow("and1", &kernel(AND4, 1), (46, 6, 0), 0);
 }
 
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn and_kernel_slice_is_clean_and_matches_at_10_mhz() {
-    flow("and4", &kernel(AND4, 4), 4 * 46, 6, 3);
+    flow("and4", &kernel(AND4, 4), (4 * 46, 6, 0), 3);
 }
 
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn xor_stage_cell_is_clean_and_matches_at_10_mhz() {
-    flow("xor1", &kernel(XOR4, 1), 96, 6, 0);
+    flow("xor1", &kernel(XOR4, 1), (96, 6, 0), 0);
 }
 
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn xor_kernel_slice_is_clean_and_matches_at_10_mhz() {
-    flow("xor4", &kernel(XOR4, 4), 4 * 96, 6, 3);
+    flow("xor4", &kernel(XOR4, 4), (4 * 96, 6, 0), 3);
 }
 
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn mux_stage_cell_is_clean_and_matches_at_10_mhz() {
-    flow("mux1", &kernel(MUX4, 1), 96, 6, 0);
+    flow("mux1", &kernel(MUX4, 1), (96, 6, 0), 0);
 }
 
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn mux_kernel_slice_is_clean_and_matches_at_10_mhz() {
-    flow("mux4", &kernel(MUX4, 4), 4 * 96, 6, 3);
+    flow("mux4", &kernel(MUX4, 4), (4 * 96, 6, 0), 3);
 }
 
 /// The Toffoli kernel's first `bits` rows, each row's XOR `c ^ (a & b)`
@@ -222,11 +241,99 @@ fn toffoli(bits: usize) -> Chain {
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn toffoli_row_is_clean_and_matches_at_10_mhz() {
-    flow("toffoli1", &toffoli(1), 46 + 96, 10, 0);
+    flow("toffoli1", &toffoli(1), (46 + 96, 10, 0), 0);
 }
 
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn toffoli_kernel_slice_is_clean_and_matches_at_10_mhz() {
-    flow("toffoli4", &toffoli(4), 4 * (46 + 96), 10, 3 * 2);
+    flow("toffoli4", &toffoli(4), (4 * (46 + 96), 10, 0), 3 * 2);
+}
+
+/// The values of `c`'s signal `n`, every wave.
+fn values(c: &Chain, n: &str) -> Vec<bool> {
+    let v = &c.get(n).expect("signal").values;
+    v.iter().map(|x| x.expect("value")).collect()
+}
+
+/// Every stage of level `level` of `c`'s rows, its output against
+/// `want` of its forward inputs' values in every wave, and every row
+/// seeing all 8 values of those inputs over the run.
+fn every_row(c: &Chain, level: usize, want: &dyn Fn(&[bool]) -> bool) {
+    let rows = slice_stage::stages(c).expect("rows");
+    for st in rows.iter().filter(|s| s.level == level) {
+        let ins: Vec<Vec<bool>> = st.fwd.iter().map(|f| values(c, f)).collect();
+        let out = values(c, &st.name);
+        let mut seen = Vec::new();
+        for (w, o) in out.iter().enumerate() {
+            let x: Vec<bool> = ins.iter().map(|i| i[w]).collect();
+            assert_eq!(*o, want(&x), "{} wave {w}", st.name);
+            seen.push(x);
+        }
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), 8, "{}", st.name);
+    }
+}
+
+/// The broadcast-select kernel: each row's mux `s_0 ? a_i : b_i`, all on
+/// one select, every row seeing every `(s_0, a_i, b_i)`.
+fn bcast() -> Chain {
+    let c = kernel(BCAST_MUX4, 4);
+    let rows = slice_stage::stages(&c).expect("rows");
+    assert!(
+        rows.iter()
+            .all(|s| s.fwd[0] == "s_0_" && s.rev[0] == "s_0l2_")
+    );
+    every_row(&c, 1, &|x| if x[0] { x[1] } else { x[2] });
+    c
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn bcast_mux_slice_is_clean_and_matches_at_10_mhz() {
+    flow("bcast_mux4", &bcast(), (4 * 96, 6, 4), 3);
+}
+
+/// The rotated Toffoli kernel: row `i`'s XOR `c_i ^ g` of row `i − 1`'s
+/// AND `g = a_{i−1} & b_{i−1}` (mod 4) in every wave, every row seeing
+/// every `(a_{i−1}, b_{i−1}, c_i)`.
+fn rot_toffoli() -> Chain {
+    let c = kernel(ROT_TOFFOLI4, 4);
+    let rows = slice_stage::stages(&c).expect("rows");
+    let mut xors = Vec::new();
+    for st in rows.iter().filter(|s| s.level == 2) {
+        let and = (rows.iter())
+            .find(|x| x.level == 1 && st.fwd.contains(&x.name))
+            .expect("and");
+        assert_eq!(and.bit, (st.bit + 3) % 4, "{}", st.name);
+        let cin = st.fwd.iter().find(|f| **f != and.name).expect("c");
+        let (a, b, cv) = (
+            values(&c, &and.fwd[0]),
+            values(&c, &and.fwd[1]),
+            values(&c, cin),
+        );
+        let out = values(&c, &st.name);
+        let mut seen: Vec<_> = (0..out.len()).map(|w| (a[w], b[w], cv[w])).collect();
+        for (w, (a, b, cv)) in seen.iter().enumerate() {
+            assert_eq!(out[w], cv ^ (a & b), "{} wave {w}", st.name);
+        }
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), 8, "{}", st.name);
+        xors.push(st.bit);
+    }
+    assert_eq!(xors, [0, 1, 2, 3]);
+    c
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn rot_toffoli_slice_is_clean_and_matches_at_10_mhz() {
+    flow(
+        "rot_toffoli4",
+        &rot_toffoli(),
+        (4 * (46 + 96), 10, 8),
+        3 * 2,
+    );
 }

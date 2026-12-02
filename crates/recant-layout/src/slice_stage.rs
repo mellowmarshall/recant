@@ -14,12 +14,16 @@
 //! ([`internals`]), and a gate's inner node (`<wire>_x`, `<wire>_y`) to
 //! the same node of the stage's gate.
 //!
-//! **Rows.** A bit row starts at a stage of level 1 and runs up one
-//! stage a level to the chain's top level: the stage of level `k` is the
-//! one stage that reads the row's stage of level `k − 1` on any of its
-//! forward inputs, and reads no other stage of level `k − 1` (the Toffoli
-//! of #1083: its XOR reads the AND below and `c`, in either order)
-//! ([`stages`]).
+//! **Rows.** Each stage of level `k ≥ 2` reads exactly one stage of
+//! level `k − 1` on its forward inputs, and each stage below the top is
+//! read by exactly one stage, of the level above: the levels are as many
+//! stages each, a stage per bit row. A stage's bit row is its place among
+//! its level's stages in the chain (the netlist's bit order), so a stage
+//! may read the stage below in another row (the rotated Toffoli of #1086:
+//! bit `i`'s XOR reads bit `i − 1`'s AND), the wire between them on an M5
+//! channel ([`crate::m5_channel`]); a chain whose levels list their bits
+//! in the order of the stages they read (the buffer slices, the Toffoli
+//! of #1083) keeps each row's stages reading their own row's ([`stages`]).
 //!
 //! **Refusals.** Only latch-pair [`Op::Buf`], [`Op::And`], [`Op::Xor`]
 //! and [`Op::Mux`] stages are placed, mixed across levels (#1083) but one
@@ -155,18 +159,13 @@ pub fn stages(chain: &Chain) -> Result<Vec<Stage>, String> {
     }
     let top = all.iter().map(|x| x.level).max().unwrap_or(0);
     let reads = |x: &Stage, n: &str| x.fwd.iter().any(|f| polarity(f).0 == n);
-    let mut out: Vec<Stage> = Vec::new();
-    for (bit, seed) in all.iter().filter(|x| x.level == 1).enumerate() {
-        out.push(Stage {
-            bit,
-            ..seed.clone()
-        });
-        let mut at = seed.name.clone();
-        for level in 2..=top {
-            let next: Vec<&Stage> = all.iter().filter(|x| reads(x, &at)).collect();
+    for level in 2..=top {
+        for x in all.iter().filter(|x| x.level == level - 1) {
+            let next: Vec<&Stage> = all.iter().filter(|y| reads(y, &x.name)).collect();
             let [st] = next.as_slice() else {
                 return Err(format!(
-                    "{at}: read by {} stages, not one at level {level}",
+                    "{}: read by {} stages, not one at level {level}",
+                    x.name,
                     next.len()
                 ));
             };
@@ -184,21 +183,21 @@ pub fn stages(chain: &Chain) -> Result<Vec<Stage>, String> {
                     level - 1
                 ));
             }
-            out.push(Stage {
-                bit,
-                ..(*st).clone()
-            });
-            at = st.name.clone();
         }
     }
-    let placed = |x: &Stage| out.iter().filter(|o| o.name == x.name).count();
-    if out.len() != all.len() || out.is_empty() || all.iter().any(|x| placed(x) != 1) {
+    let at = |k: usize| all.iter().filter(move |x| x.level == k);
+    let rows = at(1).count();
+    if all.is_empty() || (1..=top).any(|k| at(k).count() != rows) {
         return Err(format!(
-            "{} stages, not {top} per row of {} rows",
-            all.len(),
-            out.len() / top.max(1)
+            "{} stages, not {top} per row of {rows} rows",
+            all.len()
         ));
     }
+    let mut out: Vec<Stage> = (1..=top)
+        .flat_map(|k| at(k).enumerate())
+        .map(|(bit, x)| Stage { bit, ..x.clone() })
+        .collect();
+    out.sort_by_key(|x| (x.bit, x.level));
     for x in &out {
         if let Some(o) = out.iter().find(|o| o.level == x.level && o.op != x.op) {
             return Err(format!(
@@ -356,5 +355,48 @@ mod tests {
         assert!(e.contains("g12_: read by 2 stages"), "{e}");
         let e = xor("g16_", ["g13_", "g12_"]);
         assert!(e.contains("g16_: reads 2 stages of level 1"), "{e}");
+    }
+
+    /// The kernels of #1086 (their text forms): the rotated Toffoli's XOR
+    /// of bit `i`, reading bit `i − 1`'s AND, is in bit row `i` (its
+    /// place among its level's stages), not its AND's; the broadcast
+    /// mux's four rows read `s`'s bit 0 on `a` forward and its copy on `r`;
+    /// a chain missing one XOR is refused by name.
+    #[test]
+    fn rows_follow_each_levels_bit_order() {
+        let text = include_str!("../../recant-netlist/kernels/rot_toffoli4.chain");
+        let c = lal2_chain_text::parse(text).expect("chain");
+        let st = stages(&c).expect("stages");
+        let rows: Vec<(&str, usize, usize)> = (st.iter())
+            .map(|s| (s.name.as_str(), s.bit, s.level))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("g12_", 0, 1),
+                ("g16_", 0, 2),
+                ("g13_", 1, 1),
+                ("g17_", 1, 2),
+                ("g14_", 2, 1),
+                ("g18_", 2, 2),
+                ("g15_", 3, 1),
+                ("g19_", 3, 2)
+            ]
+        );
+        assert_eq!(
+            ["a1h", "b0h", "s1h"].map(|p| st[1].net(p)),
+            ["c_0_1h", "g15_0h", "g15l3_1h"]
+        );
+        let mut short = c.clone();
+        short.signals.retain(|s| s.name != "g19_");
+        let e = stages(&short).unwrap_err();
+        assert!(e.contains("g14_: read by 0 stages"), "{e}");
+        let text = include_str!("../../recant-netlist/kernels/bcast_mux4.chain");
+        let c = lal2_chain_text::parse(text).expect("chain");
+        let st = stages(&c).expect("stages");
+        assert_eq!(st.iter().map(|s| s.bit).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        for s in &st {
+            assert_eq!([s.net("a1h"), s.net("r0h")], ["s_0_1h", "s_0l2_0h"]);
+        }
     }
 }

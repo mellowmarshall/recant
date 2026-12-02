@@ -7,7 +7,10 @@
 //! conditions; and the one-gate kernels placed in post-layout: AND (issue
 //! #1013, [`AND4`], `kernels/and4.rc`), XOR and mux (issue #1055,
 //! [`XOR4`], [`MUX4`]: `kernels/xor4.rc`, `kernels/mux4.rc`); and the
-//! two-level Toffoli (issue #1083, [`TOFFOLI4`], `kernels/toffoli4.rc`).
+//! two-level Toffoli (issue #1083, [`TOFFOLI4`], `kernels/toffoli4.rc`);
+//! and the kernels whose bit rows share signals (issue #1086): the
+//! broadcast-select mux ([`BCAST_MUX4`], `kernels/bcast_mux4.rc`) and the
+//! rotated Toffoli ([`ROT_TOFFOLI4`], `kernels/rot_toffoli4.rc`).
 
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
@@ -238,6 +241,43 @@ pub const TOFFOLI4: Kernel = Kernel {
     conds: &[CONDS[0]],
 };
 
+/// Eight `(s, a, b, 0)`: `s`'s bit 0 is 1 in the last four (its other
+/// bits vary, unread), and bit `i` of `(a, b)` in vector `w` is the pair
+/// `w + i` (mod 4): every bit sees every `(s_0, a_i, b_i)`.
+fn bcast_vectors() -> Vec<Vec<u32>> {
+    let pairs = and_vectors();
+    (0..8)
+        .map(|w: u32| {
+            let p = &pairs[w as usize % 4];
+            vec![w >> 2 | (w << 1 & 14), p[0], p[1], 0]
+        })
+        .collect()
+}
+
+/// The broadcast-select kernel: `d ^= s_0 ? a : b` from `d = 0` at 4
+/// bits (one mux a bit, all on `s`'s bit 0), the vectors of
+/// [`bcast_vectors`]; placed by `recant-layout`'s slice 8 (#39, #1086),
+/// its select on M5 channels across the bit rows, from
+/// `kernels/bcast_mux4.chain`.
+pub const BCAST_MUX4: Kernel = Kernel {
+    name: "bcast_mux4",
+    source: include_str!("../kernels/bcast_mux4.rc"),
+    vectors: bcast_vectors,
+    ..MUX4
+};
+
+/// The rotated Toffoli kernel: `c ^= rotl4(a & b, 1)` at 4 bits, `c` an
+/// input (an AND a bit, then an XOR of the bit below's AND), the vectors
+/// of [`toffoli_vectors`] (bit `i`'s XOR sees every `(a_{i−1}, b_{i−1},
+/// c_i)`); placed by `recant-layout`'s slice 8 (#39, #1086), each AND's
+/// output on an M5 channel one bit row up, from
+/// `kernels/rot_toffoli4.chain`.
+pub const ROT_TOFFOLI4: Kernel = Kernel {
+    name: "rot_toffoli4",
+    source: include_str!("../kernels/rot_toffoli4.rc"),
+    ..TOFFOLI4
+};
+
 /// The kernels.
 pub const KERNELS: [Kernel; 3] = [ADDER, BUTTERFLY, BUTTERFLY_J];
 
@@ -278,10 +318,12 @@ mod tests {
     use super::*;
     use recant_syntax::runs::{Outcome, runs};
 
+    const PLACED: [Kernel; 6] = [AND4, XOR4, MUX4, TOFFOLI4, BCAST_MUX4, ROT_TOFFOLI4];
+
     /// Each kernel's run lines hold in the interpreter, forward and back.
     #[test]
     fn the_kernels_run_as_stated() {
-        for k in KERNELS.into_iter().chain([AND4, XOR4, MUX4, TOFFOLI4]) {
+        for k in KERNELS.into_iter().chain(PLACED) {
             let m = k.module().unwrap();
             let c = checked(&m).unwrap();
             let rs = runs(k.source).unwrap();
@@ -335,8 +377,27 @@ mod tests {
             assert_eq!(p, [0, 1, 2, 3, 4, 5, 6, 7], "bit {i}");
         }
         assert_eq!((v[0].len(), (TOFFOLI4.every)().len()), (3, 4096));
+        // the broadcast mux's: every (s_0, a_i, b_i) at every bit
+        let v = (BCAST_MUX4.vectors)();
+        for i in 0..4 {
+            let mut p: Vec<u32> = (v.iter())
+                .map(|x| (x[0] & 1) << 2 | (x[1] >> i & 1) << 1 | (x[2] >> i & 1))
+                .collect();
+            p.sort();
+            assert_eq!(p, [0, 1, 2, 3, 4, 5, 6, 7], "bit {i}");
+        }
+        // the rotated Toffoli's: every (a_{i-1}, b_{i-1}, c_i) at every bit
+        let v = (ROT_TOFFOLI4.vectors)();
+        for i in 0..4 {
+            let j = (i + 3) % 4;
+            let mut p: Vec<u32> = (v.iter())
+                .map(|x| (x[0] >> j & 1) << 2 | (x[1] >> j & 1) << 1 | (x[2] >> i & 1))
+                .collect();
+            p.sort();
+            assert_eq!(p, [0, 1, 2, 3, 4, 5, 6, 7], "bit {i}");
+        }
         // each SPICE vector is in the Boolean check's inputs
-        for k in KERNELS.into_iter().chain([AND4, XOR4, MUX4, TOFFOLI4]) {
+        for k in KERNELS.into_iter().chain(PLACED) {
             let every = (k.every)();
             assert!(
                 (k.vectors)().iter().all(|v| every.contains(v)),

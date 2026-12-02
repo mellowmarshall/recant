@@ -232,7 +232,7 @@ pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
 mod tests {
     use super::*;
     use crate::gates::Gate;
-    use crate::kernels::{ADDER, AND4, KERNELS, MUX4, TOFFOLI4, XOR4};
+    use crate::kernels::{ADDER, AND4, BCAST_MUX4, KERNELS, MUX4, ROT_TOFFOLI4, TOFFOLI4, XOR4};
     use crate::netlist::of_kernel;
     use crate::report::{plan, waves};
     use recant_spice::lal2_chain_text;
@@ -399,5 +399,69 @@ mod tests {
         let t = lal2_chain_text::write(&c).unwrap();
         assert_eq!(t, include_str!("../kernels/toffoli4.chain"));
         assert_eq!(lal2_chain_text::parse(&t), Ok(c));
+    }
+
+    /// The kernels whose bit rows share signals (#1086) on the real
+    /// lowering: each checked against the interpreter, forward and
+    /// reverse, on all 4096 inputs, its live gates all forward; the
+    /// broadcast mux a mux a bit at level 1, every one reading `s`'s bit 0
+    /// forward and its copy in reverse; the rotated Toffoli an AND a bit
+    /// at level 1 and an XOR a bit at level 2, bit `i`'s XOR reading `c_i`
+    /// and bit `i − 1`'s AND (mod 4); each text without the test bench's
+    /// loads its fixture `kernels/<name>.chain`.
+    #[test]
+    fn the_cross_row_kernels_share_signals_across_bits() {
+        type Row<'a> = (&'a str, Op, isize, &'a [String], &'a [String]);
+        for (k, text) in [
+            (BCAST_MUX4, include_str!("../kernels/bcast_mux4.chain")),
+            (ROT_TOFFOLI4, include_str!("../kernels/rot_toffoli4.chain")),
+        ] {
+            let (m, net) = of_kernel(&k).unwrap();
+            net.verify(&m, &(k.every)()).unwrap();
+            let p = plan(&k).unwrap();
+            let live = (net.graph.nodes.iter()).zip(&p.sched.live);
+            let gates = live.filter(|(n, l)| **l && matches!(n.gate, Gate::Op { .. }));
+            assert!(gates.clone().all(|(n, _)| n.half == Half::Forward));
+            let w = waves(&(k.vectors)(), 0, (k.vectors)().len(), &p.sched);
+            let mut c = chain(&p.net, &p.sched, &w);
+            c.check().unwrap();
+            let st: Vec<Row> = (c.signals.iter())
+                .filter_map(|x| match &x.kind {
+                    Kind::Stage { op, fwd, rev, .. } => {
+                        Some((x.name.as_str(), *op, x.level, &fwd[..], &rev[..]))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(st.len(), gates.count(), "{}", k.name);
+            let bit = |v: &str, i: usize| format!("{v}_{i}_");
+            if k.name == BCAST_MUX4.name {
+                assert_eq!(st.len(), 4);
+                for (i, (_, op, level, fwd, rev)) in st.iter().enumerate() {
+                    assert_eq!((*op, *level), (Op::Mux, 1));
+                    assert_eq!(fwd, &[bit("s", 0), bit("a", i), bit("b", i)]);
+                    assert_eq!(rev[0], "s_0l2_");
+                }
+            } else {
+                assert_eq!((st.len(), p.sched.depth()), (8, 3));
+                for (i, (_, op, level, fwd, _)) in st.iter().enumerate() {
+                    let b = i % 4;
+                    match i < 4 {
+                        true => {
+                            assert_eq!((*op, *level), (Op::And, 1));
+                            assert_eq!(fwd, &[bit("a", b), bit("b", b)]);
+                        }
+                        false => {
+                            assert_eq!((*op, *level), (Op::Xor, 2));
+                            assert_eq!(fwd, &[bit("c", b), st[(b + 3) % 4].0.to_string()]);
+                        }
+                    }
+                }
+            }
+            c.loads.clear();
+            let t = lal2_chain_text::write(&c).unwrap();
+            assert_eq!(t, text, "{}", k.name);
+            assert_eq!(lal2_chain_text::parse(&t), Ok(c));
+        }
     }
 }

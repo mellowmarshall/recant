@@ -114,6 +114,7 @@ pub const LAWS: &[Law] = &[
             Code::UnknownField,
             Code::StructKind,
             Code::Import,
+            Code::TypeMismatch,
         ],
     },
     Law {
@@ -122,7 +123,7 @@ pub const LAWS: &[Law] = &[
         status: Status::Partial,
         summary: "every operation that costs energy (burn, fan-out, park, memory, control) is a statement in the source, with no overloading, exception or implicit conversion; `recant cost` gives each statement's events, but the I/O horizon has no syntax yet",
         enforced_by: &["recant_syntax::grammar", BY_COST],
-        codes: &[Code::StatementEvents],
+        codes: &[Code::StatementEvents, Code::TypeMismatch],
     },
     Law {
         id: "L5",

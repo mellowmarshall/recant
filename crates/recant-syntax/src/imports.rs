@@ -380,7 +380,7 @@ fn read_one_imported(
     let mut known: HashSet<String> = slots.iter().map(|s| s.text.clone()).collect();
     for param in &raw.params {
         match &param.kind {
-            ParamKind::Scalar => {
+            ParamKind::Scalar(_) => {
                 known.insert(param.name.text.clone());
             }
             ParamKind::Array { .. } => {

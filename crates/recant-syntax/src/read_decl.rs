@@ -8,10 +8,11 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::lexer::Token;
 use crate::params::RawProc;
-use crate::read::{Reader, kids};
+use crate::read::{Reader, kids, leaf};
 use crate::scoped::Locals;
 use crate::span::Span;
 use crate::structs::{self, ConstWord, FieldDecl, StructLayout, TopDecl};
+use crate::types::ScalarType;
 use std::collections::HashSet;
 
 pub(crate) fn header_kids(n: &Cst, r: Rule) -> Vec<&Cst> {
@@ -40,12 +41,31 @@ pub(crate) fn proc_has_array_param(p: &Cst, toks: &[Token], structs: &StructLayo
 }
 
 impl Reader<'_> {
-    fn array_decl(&self, n: &Cst) -> Result<(Name, ConstWord), Diagnostic> {
+    pub(crate) fn scalar_type(&self, n: &Cst) -> Result<Option<ScalarType>, Diagnostic> {
+        match &kids(n, Rule::ScalarType)[..] {
+            [] => Ok(None),
+            [st] => ScalarType::from_rule(leaf(st).rule)
+                .map(Some)
+                .ok_or_else(|| self.odd(st)),
+            _ => Err(self.odd(n)),
+        }
+    }
+
+    fn var_decl(&self, n: &Cst) -> Result<(Name, ScalarType), Diagnostic> {
+        let ty = self.scalar_type(n)?.unwrap_or_default();
+        match &kids(n, Rule::Identifier)[..] {
+            [name] => Ok((self.name(name)?, ty)),
+            _ => Err(self.odd(n)),
+        }
+    }
+
+    fn array_decl(&self, n: &Cst) -> Result<(Name, ScalarType, ConstWord), Diagnostic> {
+        let elem_ty = self.scalar_type(n)?.unwrap_or_default();
         match (
             &kids(n, Rule::Identifier)[..],
             &kids(n, Rule::ConstWord)[..],
         ) {
-            ([name], [size]) => Ok((self.name(name)?, self.const_word(size)?)),
+            ([name], [size]) => Ok((self.name(name)?, elem_ty, self.const_word(size)?)),
             _ => Err(self.odd(n)),
         }
     }
@@ -63,14 +83,21 @@ impl Reader<'_> {
         };
         match child.rule {
             Rule::ArrayDeclaration => {
-                let (name, size) = self.array_decl(child)?;
-                Ok(FieldDecl::Array { name, size })
+                let (name, elem_ty, size) = self.array_decl(child)?;
+                Ok(FieldDecl::Array {
+                    name,
+                    elem_ty,
+                    size,
+                })
             }
             Rule::StructDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
                 Ok(FieldDecl::Struct { type_name, name })
             }
-            Rule::Identifier => Ok(FieldDecl::Scalar(self.name(child)?)),
+            Rule::VariableDeclaration => {
+                let (name, ty) = self.var_decl(child)?;
+                Ok(FieldDecl::Scalar { name, ty })
+            }
             _ => Err(self.odd(child)),
         }
     }
@@ -81,13 +108,14 @@ impl Reader<'_> {
         };
         match child.rule {
             Rule::ArrayDeclaration => {
-                let (name, size) = self.array_decl(child)?;
+                let (name, elem_ty, size) = self.array_decl(child)?;
                 let size_span = size.span();
                 let resolved = self.locals.borrow_mut().const_word(&size);
                 Ok(Param {
                     name,
                     kind: ParamKind::Array {
                         len: resolved.unwrap_or(0),
+                        elem_ty,
                         valid_size: resolved.is_some(),
                         size_span,
                     },
@@ -110,10 +138,13 @@ impl Reader<'_> {
                     },
                 })
             }
-            Rule::Identifier => Ok(Param {
-                name: self.name(child)?,
-                kind: ParamKind::Scalar,
-            }),
+            Rule::VariableDeclaration => {
+                let (name, ty) = self.var_decl(child)?;
+                Ok(Param {
+                    name,
+                    kind: ParamKind::Scalar(ty),
+                })
+            }
             _ => Err(self.odd(child)),
         }
     }
@@ -174,10 +205,17 @@ impl Reader<'_> {
                 Ok(TopDecl::StructVar { type_name, name })
             }
             Rule::ArrayDeclaration => {
-                let (name, size) = self.array_decl(child)?;
-                Ok(TopDecl::Array { name, size })
+                let (name, elem_ty, size) = self.array_decl(child)?;
+                Ok(TopDecl::Array {
+                    name,
+                    elem_ty,
+                    size,
+                })
             }
-            Rule::VariableDeclaration => Ok(TopDecl::Scalar(self.name(child)?)),
+            Rule::VariableDeclaration => {
+                let (name, ty) = self.var_decl(child)?;
+                Ok(TopDecl::Scalar { name, ty })
+            }
             _ => Err(self.odd(child)),
         }
     }
@@ -194,15 +232,16 @@ impl Reader<'_> {
                         return Err(self.odd(param));
                     };
                     let name = match child.rule {
-                        Rule::ArrayDeclaration => kids(child, Rule::Identifier)
-                            .first()
-                            .ok_or_else(|| self.odd(child))
-                            .and_then(|n| self.name(n))?,
+                        Rule::ArrayDeclaration | Rule::VariableDeclaration => {
+                            kids(child, Rule::Identifier)
+                                .first()
+                                .ok_or_else(|| self.odd(child))
+                                .and_then(|n| self.name(n))?
+                        }
                         Rule::StructDeclaration => {
                             let (_, name) = self.struct_decl(child)?;
                             name
                         }
-                        Rule::Identifier => self.name(child)?,
                         _ => return Err(self.odd(child)),
                     };
                     out.insert(name.text);

@@ -267,11 +267,11 @@ fn collect_body_writes(
                     match (field_opt, &arg.kind) {
                         (
                             None,
-                            VarKind::Global
-                            | VarKind::GlobalField
+                            VarKind::Global(_)
+                            | VarKind::GlobalField(_)
                             | VarKind::Local { .. }
-                            | VarKind::Param
-                            | VarKind::ParamField,
+                            | VarKind::Param(_)
+                            | VarKind::ParamField(_),
                         ) => {
                             out.insert(arg.name.text.clone());
                         }

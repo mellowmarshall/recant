@@ -245,6 +245,14 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         "R-IF",
     ),
     row(
+        Code::TypeMismatch,
+        Kind::WellFormed,
+        27,
+        "type-mismatch",
+        "a value, operand, literal, shift amount, or call argument does not match the required scalar or array element type, signedness, or bit width",
+        "L3, L4",
+    ),
+    row(
         Code::ParkedAccess,
         Kind::Charge,
         1,

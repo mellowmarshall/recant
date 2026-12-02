@@ -1,0 +1,92 @@
+// Typed telemetry packet (#1061): explicit integer and boolean scalar types
+// (`bool`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`) across top-level
+// declarations, nested struct fields, fixed-length arrays, procedure
+// parameters, and `local` bindings. Checked statically for signedness, shift
+// widths, literal ranges, and operator discipline, then erased to 32-bit words
+// with zero hidden mask or sign-extend instructions (Law L4; run-time
+// arithmetic remains 32-bit modular and contracts constrain domain values).
+//
+// Store order:
+//   [pkt.hdr.ver, pkt.hdr.seq, pkt.hdr.valid,
+//    pkt.body.trim, pkt.body.delta, pkt.body.accum, pkt.body.crc,
+//    out_seq, out_half, alert,
+//    slots: mask, s, i, b]
+// Data memory (2 words): [pkt.body.raw[0], pkt.body.raw[1]]
+//
+// run: [1, 10, 1, 0xfffffffc, 0xfffffff6, 500, 0, 0, 0, 0, 0, 0, 0, 0] m [42, 200] -> [1, 11, 1, 0xfffffffc, 0xfffffff6, 1500, 0xd193caa9, 11, 0xfffffffb, 1, 0, 0, 0, 0] m [42, 200] with fuel 6
+// run: [1, 10, 0, 0xfffffffc, 0xfffffff6, 500, 0, 0, 0, 0, 0, 0, 0, 0] m [42, 200] -> [1, 10, 0, 0xfffffffc, 0xfffffff6, 500, 0, 0, 0, 0, 0, 0, 0, 0] m [42, 200] with fuel 6
+// run: [2, 0, 1, 5, 16, 0, 0x100, 0, 0, 0, 0, 0, 0, 0] m [10, 20] -> [2, 1, 1, 5, 16, 1000, 0x36712d4f, 1, 8, 0, 0, 0, 0, 0] m [10, 20] with fuel 6
+
+const RAW_LEN = 2
+const MASK_LO = 0x13572468
+const MASK_HI = 0x24681357
+
+struct Header { u8 ver, u16 seq, bool valid }
+
+struct Sample {
+  i8 trim,
+  i16 delta,
+  i32 accum,
+  u32 crc,
+  array u8 raw[RAW_LEN]
+}
+
+struct Packet { struct Header hdr, struct Sample body }
+
+struct Packet pkt
+u16 out_seq
+i16 out_half
+bool alert
+
+procedure mix_crc(u32 crc, u8 tag)
+  ensures tag == old(tag)
+  local u32 mask = 0 do
+    if tag < 128 then
+      mask ^= MASK_LO
+    else
+      mask ^= MASK_HI
+    fi;
+    crc ^= mask;
+    crc rotl= 5;
+    if tag < 128 then
+      mask ^= MASK_LO
+    else
+      mask ^= MASK_HI
+    fi
+  delocal mask = 0
+
+procedure apply_packet(struct Packet p, u16 seq_out, i16 half_out, bool flag_out)
+  requires (p.hdr.valid == 0) | (p.hdr.valid == 1)
+  requires seq_out == 0
+  requires half_out == 0
+  requires flag_out == 0
+  ensures p.hdr.ver == old(p.hdr.ver)
+  ensures p.body.trim == old(p.body.trim)
+  ensures p.body.delta == old(p.body.delta)
+  ensures p.body.raw[0] == old(p.body.raw[0])
+  ensures p.body.raw[1] == old(p.body.raw[1])
+  ensures flag_out == (p.hdr.valid & (p.body.trim <$ 0))
+  ensures !p.hdr.valid | (half_out == (p.body.delta >>$ 1))
+  ensures !p.hdr.valid | (seq_out == old(p.hdr.seq) + 1)
+  ensures !p.hdr.valid | (p.body.accum == old(p.body.accum) + 1000)
+  if p.hdr.valid then
+    local i8 s = p.body.trim do
+      if s <$ 0 then
+        flag_out ^= 1
+      fi
+    delocal s = p.body.trim;
+    half_out += p.body.delta >>$ 1;
+    p.body.accum += 1000;
+    p.hdr.seq += 1;
+    seq_out += p.hdr.seq;
+    for i = 0 to 1 do
+      local u8 b = 0 do
+        b ^= p.body.raw[i];
+        call mix_crc(p.body.crc, b);
+        b ^= p.body.raw[i]
+      delocal b = 0
+    rof
+  fi
+
+procedure main
+  call apply_packet(pkt, out_seq, out_half, alert)

@@ -6,15 +6,18 @@ use crate::params::VarKind;
 use crate::scoped::Locals;
 use crate::span::Span;
 use crate::structs::FieldKind;
+use crate::types::ScalarType;
 
 /// Result of resolving a dotted struct field path `base.f1.f2...`.
 pub(crate) enum PathTarget {
     Scalar {
         name: Name,
+        ty: ScalarType,
         kind: VarKind,
     },
     Array {
         name: Name,
+        elem_ty: ScalarType,
         kind: VarKind,
     },
     Struct {
@@ -114,7 +117,7 @@ impl Locals {
                         cur_ty = type_name;
                         continue;
                     }
-                    FieldKind::Scalar => {
+                    FieldKind::Scalar(_) => {
                         let prefix = path_text(&path[..=i + 1]);
                         self.suppressed.insert(key);
                         self.refuse(
@@ -142,11 +145,12 @@ impl Locals {
             }
 
             return match field.kind {
-                FieldKind::Scalar => {
+                FieldKind::Scalar(ty) => {
                     if is_param {
                         PathTarget::Scalar {
                             name: invalid,
-                            kind: VarKind::ParamField,
+                            ty,
+                            kind: VarKind::ParamField(ty),
                         }
                     } else if let Some(slot) = self
                         .structs
@@ -159,20 +163,22 @@ impl Locals {
                                 text: slot.clone(),
                                 span: full,
                             },
-                            kind: VarKind::GlobalField,
+                            ty,
+                            kind: VarKind::GlobalField(ty),
                         }
                     } else {
                         self.suppressed.insert(key);
                         PathTarget::Invalid(invalid)
                     }
                 }
-                FieldKind::Array { len } => {
+                FieldKind::Array { len, elem_ty } => {
                     if is_param {
                         PathTarget::Array {
                             name: invalid,
-                            kind: VarKind::ArrayParam(len),
+                            elem_ty,
+                            kind: VarKind::ArrayParam(len, elem_ty),
                         }
-                    } else if let Some((arr_key, arr_len)) = self
+                    } else if let Some((arr_key, arr_len, arr_ty)) = self
                         .structs
                         .instances
                         .get(&base.text)
@@ -183,7 +189,8 @@ impl Locals {
                                 text: arr_key.clone(),
                                 span: full,
                             },
-                            kind: VarKind::GlobalArray(*arr_len),
+                            elem_ty: *arr_ty,
+                            kind: VarKind::GlobalArray(*arr_len, *arr_ty),
                         }
                     } else {
                         self.suppressed.insert(key);
@@ -227,7 +234,7 @@ impl Locals {
     }
 
     fn non_struct_base(&self, name: &str) -> Option<&'static str> {
-        if self.scalar_params.contains(name) || self.structs.scalar_vars.contains(name) {
+        if self.scalar_params.contains_key(name) || self.structs.scalar_vars.contains(name) {
             Some("a scalar variable")
         } else if self.array_params.contains_key(name) || self.arrays.contains_key(name) {
             Some("an array")

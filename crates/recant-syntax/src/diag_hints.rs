@@ -83,6 +83,9 @@ impl Code {
             Code::IfConditionWrite => {
                 "write an explicit `fi COND` exit assertion, or leave the variables read by the `if` condition unchanged in both branches"
             }
+            Code::TypeMismatch => {
+                "match scalar and array element types, use `<$`/`>>$` for signed types (`i8`/`i16`/`i32`) and `<`/`>>` for unsigned types (`u8`/`u16`/`u32`), and keep literals and shifts within the type's width"
+            }
             Code::ParkedAccess => "`wake` (or `wakez`) the variable before the statement uses it",
             Code::WakeLive => "remove the `wake`, or `park` the variable before it",
             Code::WakeMode => {

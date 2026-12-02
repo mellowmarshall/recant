@@ -24,6 +24,9 @@ use crate::scoped::Locals;
 use crate::signed::{self, At};
 use crate::span::Span;
 use crate::structs::{ConstWord, StructLayout};
+use crate::typecheck;
+use crate::typecheck_cmp;
+use crate::types::ExprType;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::Path;
@@ -243,24 +246,28 @@ impl<'a> Reader<'a> {
         Ok(self.locals.borrow_mut().const_word(&cw).unwrap_or(0))
     }
 
-    /// An expression production: a number, a place, or operands and
-    /// operators (punctuation, a production whose body is a terminal that
-    /// is no operator, is skipped).
-    pub(crate) fn expr(&self, n: &Cst) -> Result<Expr, Diagnostic> {
-        self.expr_depth(n).map(|(e, _)| e)
+    /// An expression production and its static type.
+    pub(crate) fn expr_typed(&self, n: &Cst) -> Result<(Expr, ExprType), Diagnostic> {
+        self.expr_depth(n).map(|(e, ty, _)| (e, ty))
     }
 
-    /// The expression of `n` and the depth of its tree. A chain of
-    /// left-grouped operators nests one level per operator, so a long flat
-    /// chain is refused here at [`MAX_DEPTH`], as the engine refuses deep
-    /// nesting: every pass walks expressions recursively.
-    fn expr_depth(&self, n: &Cst) -> Result<(Expr, usize), Diagnostic> {
+    /// The expression of `n`, its inferred [`ExprType`], and the depth of its
+    /// tree. A chain of left-grouped operators nests one level per operator, so
+    /// a long flat chain is refused here at [`MAX_DEPTH`], as the engine
+    /// refuses deep nesting: every pass walks expressions recursively.
+    fn expr_depth(&self, n: &Cst) -> Result<(Expr, ExprType, usize), Diagnostic> {
         let span = self.span(n);
         let at = |kind| Expr { kind, span };
         match n.rule {
-            Rule::Number => return Ok((at(ExprKind::Lit(self.number(n)?)), 1)),
-            Rule::Place => return Ok((self.read_place(n)?, 1)),
-            Rule::ArrayRead => return Ok((at(ExprKind::Lit(0)), 1)),
+            Rule::Number => {
+                let v = self.number(n)?;
+                return Ok((at(ExprKind::Lit(v)), ExprType::Literal(v), 1));
+            }
+            Rule::Place => {
+                let (e, ty) = self.read_place(n)?;
+                return Ok((e, ty, 1));
+            }
+            Rule::ArrayRead => return Ok((at(ExprKind::Lit(0)), ExprType::Error, 1)),
             _ => {}
         }
         let parts: Vec<&Cst> = n
@@ -273,37 +280,42 @@ impl<'a> Reader<'a> {
         };
         match (operator(first), rest) {
             (Some(Operator::Not), [a]) => {
-                let (a, d) = self.expr_depth(a)?;
-                return Ok((at(ExprKind::Not(Box::new(a))), d + 1));
+                let (a, ty, d) = self.expr_depth(a)?;
+                let out_ty = typecheck::check_not(ty, span, &mut self.locals.borrow_mut().errors);
+                return Ok((at(ExprKind::Not(Box::new(a))), out_ty, d + 1));
             }
             // -a: 0 - a (crate::derived_ops); an operand never starts a
             // binary production, so a `-` first is the prefix
             (Some(Operator::Bin(BinOp::Sub)), [a]) => {
-                let (a, d) = self.expr_depth(a)?;
+                let (a, ty, d) = self.expr_depth(a)?;
+                let out_ty =
+                    typecheck::check_negate(ty, span, &mut self.locals.borrow_mut().errors);
                 let at = At {
                     op: span,
                     whole: span,
                 };
-                return Ok((derived_ops::negate(a, at), d + 1));
+                return Ok((derived_ops::negate(a, at), out_ty, d + 1));
             }
             // ~a: a ^ 0xFFFFFFFF, the literal at the `~`
             (Some(Operator::Complement), [a]) => {
-                let (a, d) = self.expr_depth(a)?;
+                let (a, ty, d) = self.expr_depth(a)?;
+                let out_ty =
+                    typecheck::check_complement(ty, span, &mut self.locals.borrow_mut().errors);
                 let ones = Expr {
                     kind: ExprKind::Lit(u32::MAX),
                     span: self.span(first),
                 };
                 let kind = ExprKind::Bin(BinOp::Xor, Box::new(a), Box::new(ones));
-                return Ok((at(kind), d + 1));
+                return Ok((at(kind), out_ty, d + 1));
             }
             _ => {}
         }
-        let (mut acc, mut depth) = self.expr_depth(first)?;
+        let (mut acc, mut acc_ty, mut depth) = self.expr_depth(first)?;
         if rest.is_empty() {
             // one operand: the expression of `n` itself, with the
             // parentheses `n` writes around it
             acc.span = span;
-            return Ok((acc, depth));
+            return Ok((acc, acc_ty, depth));
         }
         for pair in rest.chunks(2) {
             let [op, rhs] = pair else {
@@ -312,12 +324,27 @@ impl<'a> Reader<'a> {
             let span = acc.span.to(self.span(rhs));
             let kind = match operator(op) {
                 Some(Operator::Bin(b)) => {
-                    let (r, d) = self.expr_depth(rhs)?;
+                    let (r, r_ty, d) = self.expr_depth(rhs)?;
                     depth = depth.max(d);
+                    acc_ty = typecheck::check_bin(
+                        b,
+                        acc_ty,
+                        r_ty,
+                        span,
+                        &mut self.locals.borrow_mut().errors,
+                    );
                     ExprKind::Bin(b, Box::new(acc), Box::new(r))
                 }
                 Some(Operator::Shift(s)) => {
                     let k = self.shift_amount(rhs)?;
+                    acc_ty = typecheck::check_shift(
+                        s,
+                        false,
+                        acc_ty,
+                        k,
+                        span,
+                        &mut self.locals.borrow_mut().errors,
+                    );
                     ExprKind::Shift(s, Box::new(acc), k)
                 }
                 // a derived form: its core operators (crate::derived_ops)
@@ -329,12 +356,27 @@ impl<'a> Reader<'a> {
                     depth += d.depth() - 1;
                     match d {
                         Derived::Binary(b) => {
-                            let (r, rd) = self.expr_depth(rhs)?;
+                            let (r, r_ty, rd) = self.expr_depth(rhs)?;
                             depth = depth.max(rd + d.depth() - 1);
+                            acc_ty = typecheck_cmp::check_derived_bin(
+                                b,
+                                acc_ty,
+                                r_ty,
+                                span,
+                                &mut self.locals.borrow_mut().errors,
+                            );
                             b.apply(acc, r, at).kind
                         }
                         Derived::ShiftRight => {
                             let k = self.shift_amount(rhs)?;
+                            acc_ty = typecheck::check_shift(
+                                ShiftOp::Right,
+                                true,
+                                acc_ty,
+                                k,
+                                span,
+                                &mut self.locals.borrow_mut().errors,
+                            );
                             signed::shift_right(acc, k, at).kind
                         }
                     }
@@ -347,6 +389,6 @@ impl<'a> Reader<'a> {
                 return Err(too_deep(self.span(op), false));
             }
         }
-        Ok((acc, depth))
+        Ok((acc, acc_ty, depth))
     }
 }

@@ -1,13 +1,157 @@
-//! Recursive instantiation of top-level `struct` variables (expanding nested
-//! `struct` fields and fixed-length `array` fields in declaration order) for
-//! [`crate::structs`].
+//! Struct type definition validation and recursive instantiation of top-level
+//! `struct` variables (expanding nested `struct` fields and fixed-length
+//! `array` fields in declaration order) for [`crate::structs`].
 
 use crate::arrays::ArrayInfo;
 use crate::ast::Name;
 use crate::diag::{Code, Diagnostic};
 use crate::span::Span;
-use crate::structs::{FieldKind, StructInstance, StructLayout};
+use crate::structs::{
+    FieldDecl, FieldKind, MAX_STRUCT_DEPTH, MAX_STRUCT_LEAVES, StructDef, StructField,
+    StructInstance, StructLayout, existing_kind, resolve_const,
+};
 use std::collections::{HashMap, HashSet};
+
+/// Validate and register `struct Type { ... }` in `layout`.
+pub(crate) fn define_struct(
+    name: &Name,
+    fields: &[FieldDecl],
+    layout: &mut StructLayout,
+    arrays: &HashMap<String, ArrayInfo>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    if let Some(what) = existing_kind(&name.text, layout, arrays) {
+        let msg = if what == "struct type" {
+            format!("struct type `{}` is declared twice", name.text)
+        } else {
+            format!(
+                "struct type `{}` has the name of a declared {what}",
+                name.text
+            )
+        };
+        errors.push(Diagnostic::new(Code::Duplicate, name.span, msg));
+        return;
+    }
+    let mut seen_fields = HashSet::new();
+    let mut resolved_fields = Vec::with_capacity(fields.len());
+    let mut leaf_count = 0usize;
+    let mut depth = 1usize;
+    let mut has_arrays = false;
+    let mut has_invalid = false;
+    for f in fields {
+        let fname = match f {
+            FieldDecl::Scalar { name: n, .. }
+            | FieldDecl::Array { name: n, .. }
+            | FieldDecl::Struct { name: n, .. } => n,
+        };
+        if !seen_fields.insert(fname.text.as_str()) {
+            errors.push(Diagnostic::new(
+                Code::Duplicate,
+                fname.span,
+                format!(
+                    "field `{}` is declared twice in struct `{}`",
+                    fname.text, name.text
+                ),
+            ));
+            continue;
+        }
+        let kind = match f {
+            FieldDecl::Scalar { ty, .. } => {
+                leaf_count = leaf_count.saturating_add(1);
+                FieldKind::Scalar(*ty)
+            }
+            FieldDecl::Array {
+                name: fnm,
+                elem_ty,
+                size,
+            } => {
+                leaf_count = leaf_count.saturating_add(1);
+                has_arrays = true;
+                let resolved = resolve_const(size, &layout.consts, &layout.bad_consts, errors);
+                if resolved == Some(0) {
+                    errors.push(Diagnostic::new(
+                        Code::ArraySize,
+                        size.span(),
+                        format!(
+                            "array field `{}` in struct `{}` must have length at least 1",
+                            fnm.text, name.text
+                        ),
+                    ));
+                }
+                FieldKind::Array {
+                    len: resolved.unwrap_or(0),
+                    elem_ty: *elem_ty,
+                }
+            }
+            FieldDecl::Struct { type_name, .. } => {
+                if let Some(sub) = layout.types.get(&type_name.text) {
+                    leaf_count = leaf_count.saturating_add(sub.leaf_count);
+                    depth = depth.max(sub.depth.saturating_add(1));
+                    has_arrays |= sub.has_arrays;
+                    FieldKind::Struct {
+                        type_name: type_name.text.clone(),
+                    }
+                } else if layout.bad_types.contains(&type_name.text) {
+                    has_invalid = true;
+                    FieldKind::Invalid
+                } else {
+                    let msg = if type_name.text == name.text {
+                        format!(
+                            "struct `{}` cannot contain itself (recursive struct types are not allowed)",
+                            name.text
+                        )
+                    } else {
+                        format!("unknown struct type `{}`", type_name.text)
+                    };
+                    errors.push(Diagnostic::new(Code::UnknownStruct, type_name.span, msg));
+                    has_invalid = true;
+                    FieldKind::Invalid
+                }
+            }
+        };
+        resolved_fields.push(StructField {
+            name: fname.text.clone(),
+            kind,
+        });
+    }
+    if has_invalid {
+        layout.bad_types.insert(name.text.clone());
+        return;
+    }
+    if depth > MAX_STRUCT_DEPTH {
+        errors.push(Diagnostic::new(
+            Code::TooDeep,
+            name.span,
+            format!(
+                "struct `{}` nests more than {MAX_STRUCT_DEPTH} levels deep",
+                name.text
+            ),
+        ));
+        layout.bad_types.insert(name.text.clone());
+        return;
+    }
+    if leaf_count > MAX_STRUCT_LEAVES {
+        errors.push(Diagnostic::new(
+            Code::TooDeep,
+            name.span,
+            format!(
+                "struct `{}` expands to more than {MAX_STRUCT_LEAVES} leaf fields",
+                name.text
+            ),
+        ));
+        layout.bad_types.insert(name.text.clone());
+        return;
+    }
+    layout.types.insert(
+        name.text.clone(),
+        StructDef {
+            fields: resolved_fields,
+            leaf_count,
+            depth,
+            has_arrays,
+        },
+    );
+}
 
 /// Instantiate top-level `struct` variable `var_name` of type `type_name`,
 /// allocating core store words for leaf scalar fields, contiguous core memory
@@ -67,9 +211,10 @@ impl InstCtx<'_> {
         for f in &fields {
             let disp = format!("{disp_prefix}.{}", f.name);
             match &f.kind {
-                FieldKind::Scalar => {
+                FieldKind::Scalar(ty) => {
                     let slot = fresh_field_slot(key_prefix, &f.name, self.taken_store);
                     self.layout.field_slots.insert(slot.clone());
+                    self.layout.scalar_types.insert(slot.clone(), *ty);
                     self.layout.field_display.insert(slot.clone(), disp);
                     self.vars.push(Name {
                         text: slot.clone(),
@@ -78,7 +223,7 @@ impl InstCtx<'_> {
                     scalars.insert(f.name.clone(), slot.clone());
                     ordered_slots.push(slot);
                 }
-                FieldKind::Array { len } => {
+                FieldKind::Array { len, elem_ty } => {
                     let arr_key = fresh_field_slot(key_prefix, &f.name, self.taken_store);
                     self.layout.array_field_slots.insert(arr_key.clone());
                     self.layout
@@ -97,9 +242,15 @@ impl InstCtx<'_> {
                             )),
                         }
                     }
-                    self.arrays
-                        .insert(arr_key.clone(), ArrayInfo { base, len: *len });
-                    arrays.insert(f.name.clone(), (arr_key.clone(), *len));
+                    self.arrays.insert(
+                        arr_key.clone(),
+                        ArrayInfo {
+                            base,
+                            len: *len,
+                            elem_ty: *elem_ty,
+                        },
+                    );
+                    arrays.insert(f.name.clone(), (arr_key.clone(), *len, *elem_ty));
                     ordered_arrays.push(arr_key);
                 }
                 FieldKind::Struct { type_name: sub_ty } => {

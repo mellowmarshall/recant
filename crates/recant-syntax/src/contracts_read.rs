@@ -12,6 +12,10 @@ use crate::grammar::Rule;
 use crate::read::{Reader, kids, leaf, too_deep};
 use crate::signed::{self, At};
 use crate::span::Span;
+use crate::typecheck;
+use crate::typecheck_cmp;
+use crate::typecheck_stmt;
+use crate::types::{ExprType, ScalarType};
 
 /// An operator node of an expression production.
 enum Op {
@@ -68,40 +72,63 @@ impl Reader<'_> {
                 errors.push(err(Code::ContractEffect, span, m));
                 continue;
             }
-            let term = self.term(form, side, errors)?.0;
+            let (term, term_ty, _) = self.term(form, side, errors)?;
+            typecheck_stmt::check_cond(term_ty, span, errors);
             out.push(Clause { side, term, span });
         }
         Ok(out)
     }
 
-    /// The term of an expression production `n` and its depth (the
-    /// reading of [`Reader::expr`], with `old` and memory reads).
+    /// The term of an expression production `n`, its inferred [`ExprType`],
+    /// and its depth (the reading of [`Reader::expr_typed`], with `old` and
+    /// memory reads).
     fn term(
         &self,
         n: &Cst,
         side: Side,
         errors: &mut Vec<Diagnostic>,
-    ) -> Result<(Term, usize), Diagnostic> {
+    ) -> Result<(Term, ExprType, usize), Diagnostic> {
+        let span = self.span(n);
         match n.rule {
-            Rule::Number => return Ok((Term::Lit(self.number(n)?), 1)),
-            Rule::Place => return Ok((self.word(n, errors)?.unwrap_or(Term::Lit(0)), 1)),
-            Rule::OldValue => return Ok((self.old(n, side, errors)?, 1)),
+            Rule::Number => {
+                let v = self.number(n)?;
+                return Ok((Term::Lit(v), ExprType::Literal(v), 1));
+            }
+            Rule::Place => {
+                let (t, ty) = self
+                    .word(n, errors)?
+                    .unwrap_or((Term::Lit(0), ExprType::Error));
+                return Ok((t, ty, 1));
+            }
+            Rule::OldValue => {
+                let (t, ty) = self.old(n, side, errors)?;
+                return Ok((t, ty, 1));
+            }
             Rule::MemoryRead => {
                 let e = n.kids.iter().flat_map(|w| kids(w, Rule::Expression)).next();
                 let e = e.ok_or_else(|| self.odd(n))?;
                 if self.has_arrays.get() {
                     let m = "raw `m[e]` in a program that declares an `array`: declared arrays own the data memory".to_string();
-                    errors.push(err(Code::RawMemoryMix, self.span(n), m));
+                    errors.push(err(Code::RawMemoryMix, span, m));
                 }
-                let (a, d) = self.term(e, side, errors)?;
-                return Ok((Term::Mem(Box::new(a)), d + 1));
+                let (a, idx_ty, d) = self.term(e, side, errors)?;
+                typecheck_stmt::check_array_index(idx_ty, self.span(e), errors);
+                return Ok((
+                    Term::Mem(Box::new(a)),
+                    ExprType::Known(ScalarType::Word),
+                    d + 1,
+                ));
             }
             Rule::ArrayRead => {
                 let [el] = kids(n, Rule::ArrayElement)[..] else {
                     return Err(self.odd(n));
                 };
-                let (a, i, d) = self.elem(el, side, errors)?;
-                return Ok((Term::Elem(a, Box::new(i)), d + 1));
+                let (a, i, elem_ty, d) = self.elem(el, side, errors)?;
+                return Ok((
+                    Term::Elem(a, Box::new(i)),
+                    elem_ty.map_or(ExprType::Error, ExprType::Known),
+                    d + 1,
+                ));
             }
             _ => {}
         }
@@ -113,64 +140,85 @@ impl Reader<'_> {
         };
         match (op(first), rest) {
             (Some(Op::Not), [a]) => {
-                let (a, d) = self.term(a, side, errors)?;
-                return Ok((Term::Not(Box::new(a)), d + 1));
+                let (a, ty, d) = self.term(a, side, errors)?;
+                let out_ty = typecheck::check_not(ty, span, errors);
+                return Ok((Term::Not(Box::new(a)), out_ty, d + 1));
             }
             // -a: 0 - a, as in a statement
             (Some(Op::Bin(BinOp::Sub)), [a]) => {
-                let (a, d) = self.term(a, side, errors)?;
-                let span = self.span(n);
+                let (a, ty, d) = self.term(a, side, errors)?;
+                let out_ty = typecheck::check_negate(ty, span, errors);
                 let at = At {
                     op: span,
                     whole: span,
                 };
-                return Ok((derived_ops::negate(a, at), d + 1));
+                return Ok((derived_ops::negate(a, at), out_ty, d + 1));
             }
             (Some(Op::Complement), [a]) => {
-                let (a, d) = self.term(a, side, errors)?;
+                let (a, ty, d) = self.term(a, side, errors)?;
+                let out_ty = typecheck::check_complement(ty, span, errors);
                 let t = Term::Bin(BinOp::Xor, Box::new(a), Box::new(Term::Lit(u32::MAX)));
-                return Ok((t, d + 1));
+                return Ok((t, out_ty, d + 1));
             }
             _ => {}
         }
-        let (mut acc, mut depth) = self.term(first, side, errors)?;
+        let (mut acc, mut acc_ty, mut depth) = self.term(first, side, errors)?;
+        let mut acc_span = self.span(first);
         for pair in rest.chunks(2) {
             let [o, rhs] = pair else {
                 return Err(self.odd(n));
             };
+            let op_span = acc_span.to(self.span(rhs));
             acc = match op(o) {
                 Some(Op::Bin(b)) => {
-                    let (r, d) = self.term(rhs, side, errors)?;
+                    let (r, r_ty, d) = self.term(rhs, side, errors)?;
                     depth = depth.max(d);
+                    acc_ty = typecheck::check_bin(b, acc_ty, r_ty, op_span, errors);
                     Term::Bin(b, Box::new(acc), Box::new(r))
                 }
-                Some(Op::Shift(s)) => Term::Shift(s, Box::new(acc), self.shift_amount(rhs)?),
+                Some(Op::Shift(s)) => {
+                    let k = self.shift_amount(rhs)?;
+                    acc_ty = typecheck::check_shift(s, false, acc_ty, k, op_span, errors);
+                    Term::Shift(s, Box::new(acc), k)
+                }
                 // a derived form: its core operators, as in a statement
                 Some(Op::Derived(d)) => {
                     let at = At {
                         op: self.span(o),
-                        whole: self.span(n),
+                        whole: op_span,
                     };
                     depth += d.depth() - 1;
                     match d {
                         Derived::Binary(b) => {
-                            let (r, rd) = self.term(rhs, side, errors)?;
+                            let (r, r_ty, rd) = self.term(rhs, side, errors)?;
                             depth = depth.max(rd + d.depth() - 1);
+                            acc_ty =
+                                typecheck_cmp::check_derived_bin(b, acc_ty, r_ty, op_span, errors);
                             b.apply(acc, r, at)
                         }
                         Derived::ShiftRight => {
-                            signed::shift_right(acc, self.shift_amount(rhs)?, at)
+                            let k = self.shift_amount(rhs)?;
+                            acc_ty = typecheck::check_shift(
+                                ShiftOp::Right,
+                                true,
+                                acc_ty,
+                                k,
+                                op_span,
+                                errors,
+                            );
+                            signed::shift_right(acc, k, at)
                         }
                     }
                 }
                 _ => return Err(self.odd(o)),
             };
+            acc_span = op_span;
             depth += 1;
             if depth > MAX_DEPTH {
                 return Err(too_deep(self.span(o), false));
             }
         }
-        Ok((acc, depth))
+        Ok((acc, acc_ty, depth))
     }
 
     /// Whether a clause may read the name `base`; `false` (diagnosed) for
@@ -219,64 +267,79 @@ impl Reader<'_> {
 
     /// A place in a clause: a parameter, declared word or `const`, or
     /// `None` (diagnosed) for any other name.
-    fn word(&self, n: &Cst, errors: &mut Vec<Diagnostic>) -> Result<Option<Term>, Diagnostic> {
+    fn word(
+        &self,
+        n: &Cst,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Result<Option<(Term, ExprType)>, Diagnostic> {
         let path = self.place(n)?;
         if !self.in_scope(&path[0], errors) {
             return Ok(None);
         }
-        let e: Expr = self.locals.borrow_mut().read_place(path);
+        let (e, ty): (Expr, ExprType) = self.locals.borrow_mut().read_place(path);
         match e.kind {
-            ExprKind::Lit(w) => Ok(Some(Term::Lit(w))),
-            ExprKind::Var(x) => Ok(Some(Term::Var(x.text))),
+            ExprKind::Lit(w) => Ok(Some((Term::Lit(w), ty))),
+            ExprKind::Var(x) => Ok(Some((Term::Var(x.text), ty))),
             _ => Err(self.odd(n)),
         }
     }
 
     /// An array element `a[e]` or `s.data[e]` in a clause: the array key, its
-    /// index and the index's depth (an array in the contract's scope, diagnosed if not).
+    /// index, element type, and the index's depth (an array in the contract's
+    /// scope, diagnosed if not).
     fn elem(
         &self,
         n: &Cst,
         side: Side,
         errors: &mut Vec<Diagnostic>,
-    ) -> Result<(String, Term, usize), Diagnostic> {
+    ) -> Result<(String, Term, Option<ScalarType>, usize), Diagnostic> {
         let ([p], [e]) = (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) else {
             return Err(self.odd(n));
         };
         let path = self.place(p)?;
-        let key = if self.in_scope(&path[0], errors) {
-            self.locals.borrow_mut().array_place(path).text
+        let (key, elem_ty) = if self.in_scope(&path[0], errors) {
+            let (name, et) = self.locals.borrow_mut().array_place(path);
+            (name.text, et)
         } else {
-            crate::resolve_path::path_text(&path)
+            (crate::resolve_path::path_text(&path), None)
         };
-        let (i, d) = self.term(e, side, errors)?;
-        Ok((key, i, d))
+        let (i, idx_ty, d) = self.term(e, side, errors)?;
+        typecheck_stmt::check_array_index(idx_ty, self.span(e), errors);
+        Ok((key, i, elem_ty, d))
     }
 
     /// `old(x)`, `old(a[e])`: only in an `ensures` clause, and not of a
     /// `const`.
-    fn old(&self, n: &Cst, side: Side, errors: &mut Vec<Diagnostic>) -> Result<Term, Diagnostic> {
+    fn old(
+        &self,
+        n: &Cst,
+        side: Side,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Result<(Term, ExprType), Diagnostic> {
         let span = self.span(n);
         if side == Side::Requires {
             let m = "`old` in a `requires` clause: the clause is read on the entry state already; `old` belongs in an `ensures` clause".to_string();
             errors.push(err(Code::MisplacedOld, span, m));
         }
         if let [el] = kids(n, Rule::ArrayElement)[..] {
-            let (a, i, _) = self.elem(el, side, errors)?;
-            return Ok(Term::OldElem(a, Box::new(i)));
+            let (a, i, elem_ty, _) = self.elem(el, side, errors)?;
+            return Ok((
+                Term::OldElem(a, Box::new(i)),
+                elem_ty.map_or(ExprType::Error, ExprType::Known),
+            ));
         }
         let [place] = kids(n, Rule::Place)[..] else {
             return Err(self.odd(n));
         };
         let word = self.word(place, errors)?;
         Ok(match word {
-            Some(Term::Var(x)) if side == Side::Ensures => Term::Old(x),
-            Some(Term::Lit(w)) => {
+            Some((Term::Var(x), ty)) if side == Side::Ensures => (Term::Old(x), ty),
+            Some((Term::Lit(w), _)) => {
                 let m = "`old` of a `const`: a `const` has no entry state".to_string();
                 errors.push(err(Code::MisplacedOld, span, m));
-                Term::Lit(w)
+                (Term::Lit(w), ExprType::Error)
             }
-            other => other.unwrap_or(Term::Lit(0)),
+            other => other.unwrap_or((Term::Lit(0), ExprType::Error)),
         })
     }
 

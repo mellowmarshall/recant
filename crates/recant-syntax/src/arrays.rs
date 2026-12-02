@@ -8,6 +8,7 @@ use crate::ast::{BinOp, Expr, ExprKind, MemOp, Name, Stmt, StmtKind, UpdateOp};
 use crate::diag::{Code, Diagnostic};
 use crate::params::RawStmt;
 use crate::span::Span;
+use crate::types::ScalarType;
 use std::collections::{HashMap, HashSet};
 
 /// Static memory slice assigned to a declared array `m[base .. base + len]`.
@@ -15,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct ArrayInfo {
     pub(crate) base: u32,
     pub(crate) len: u32,
+    pub(crate) elem_ty: ScalarType,
 }
 
 /// Static layout of all declared top-level arrays in a program.
@@ -23,12 +25,13 @@ pub(crate) struct ArrayLayout {
     pub(crate) arrays: HashMap<String, ArrayInfo>,
 }
 
-/// Parameter kind in a procedure header (`x`, `array a[N]`, or `struct T s`).
+/// Parameter kind in a procedure header (`[T] x`, `array [T] a[N]`, or `struct T s`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ParamKind {
-    Scalar,
+    Scalar(ScalarType),
     Array {
         len: u32,
+        elem_ty: ScalarType,
         valid_size: bool,
         size_span: Span,
     },

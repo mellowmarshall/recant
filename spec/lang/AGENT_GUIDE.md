@@ -47,11 +47,11 @@ The store is `x`, `y`, `out.sum`, `out.diff`, then the slot of the `local t`. Ev
 
 ## Program shape
 
-- First the declarations, in any order: bare names are scalar variables (`x y`); `const NAME = e`, where `e` is a constant expression of numbers, earlier `const`s and operators (`const MASK = (1 << 8) - 1`), folded to one word; `struct Type { f1, f2 }` defines a type (before its use) and `struct Type s` declares one; `array a[N]` declares `N` words (`N` a number or `const`, at least 1).
-- Then one or more `procedure name` or `procedure name(p, struct T s, array a[N])`. The procedure `main` is the program. It takes no parameters, and nothing can call it.
+- First the declarations, in any order: bare names (`x y`) or typed declarations (`bool b`, `i8 s`, `u8 x`, `i16 a`, `u16 b`, `i32 c`, `u32 d`) are scalar variables. Types are checked statically at read time for signedness, operator choice, shift widths, literal/`const` ranges, and exact parameter matching (`R-WF-027`), then erased to 32-bit words with zero hidden masks or conversions (arithmetic stays 32-bit modular and run-time ranges are enforced by contracts/`assert`, not implicit wrapping; `for` indices and untyped `local x = <lit>` bindings have type `word`). `const NAME = e`, where `e` is a constant expression of numbers, earlier `const`s and operators (`const MASK = (1 << 8) - 1`), folds to one word; `struct Type { f1, f2 }` defines a type (before its use) and `struct Type s` declares one; `array [T] a[N]` declares `N` words (`N` a number or `const`, at least 1).
+- Then one or more `procedure name` or `procedure name([T] p, struct T s, array [T] a[N])`. The procedure `main` is the program. It takes no parameters, and nothing can call it.
 - A body is one or more statements separated by `;`. There is no `;` after the last statement, and none before `else`, `fi`, `loop`, `until`, `delocal` or `rof`.
 - Comments start with `//`. Numbers are decimal, `0x` hex or `0b` binary, below 2^32, with `_` allowed between two digits (`1_000_000`, `0xDEAD_BEEF`, `0b1010_0101`; not `1__0` or `12_`). `-1` is the negation of `1`, the word `0xFFFFFFFF`.
-- Keywords cannot be names: `const struct array procedure skip assert if then else fi call uncall from do loop until m park parkz wake wakez burn local delocal for to rof requires ensures old`.
+- Keywords cannot be names: `import const struct array bool i8 u8 i16 u16 i32 u32 procedure skip assert if then else fi call uncall from do loop until m park parkz wake wakez burn local delocal for to rof requires ensures old`.
 
 ## Statements
 

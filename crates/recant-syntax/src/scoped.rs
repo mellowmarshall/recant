@@ -13,6 +13,7 @@ use crate::diag::{Code, Diagnostic};
 use crate::params::RawStmt;
 use crate::span::Span;
 use crate::structs::{self, ConstWord, StructLayout};
+use crate::types::ScalarType;
 use std::collections::{HashMap, HashSet};
 
 /// A local in scope.
@@ -23,20 +24,22 @@ pub(crate) struct Open {
     pub(crate) slot: String,
     /// Whether it is a `for` index.
     pub(crate) index: bool,
+    /// Static scalar type of this local or `for` index.
+    pub(crate) ty: ScalarType,
 }
 
 /// The scopes of one reading.
 #[derive(Default)]
 pub(crate) struct Locals {
-    /// Declared top-level arrays and their fixed lengths.
-    pub(crate) arrays: HashMap<String, u32>,
+    /// Declared top-level arrays and their `(length, element_type)`.
+    pub(crate) arrays: HashMap<String, (u32, ScalarType)>,
     /// Declared `const` words, `struct` definitions, `struct` variables, and
     /// user-declared scalar variable names.
     pub(crate) structs: StructLayout,
-    /// Scalar parameters of the procedure currently being read.
-    pub(crate) scalar_params: HashSet<String>,
-    /// Array parameters of the procedure currently being read, with lengths.
-    pub(crate) array_params: HashMap<String, u32>,
+    /// Scalar parameters of the procedure currently being read (`name -> type`).
+    pub(crate) scalar_params: HashMap<String, ScalarType>,
+    /// Array parameters of the procedure currently being read (`name -> (len, elem_ty)`).
+    pub(crate) array_params: HashMap<String, (u32, ScalarType)>,
     /// Struct parameters of the procedure currently being read (`name -> type`).
     pub(crate) struct_params: HashMap<String, String>,
     /// Struct parameters whose type was undefined (suppresses cascades).
@@ -58,10 +61,10 @@ pub(crate) struct Locals {
 impl Locals {
     /// The scopes of a program with declared arrays and struct/const layout.
     pub(crate) fn new(declared_arrays: &HashMap<String, ArrayInfo>, structs: StructLayout) -> Self {
-        let arrays: HashMap<String, u32> = declared_arrays
+        let arrays: HashMap<String, (u32, ScalarType)> = declared_arrays
             .iter()
             .filter(|(k, _)| !structs.array_field_slots.contains(k.as_str()))
-            .map(|(k, v)| (k.clone(), v.len))
+            .map(|(k, v)| (k.clone(), (v.len, v.elem_ty)))
             .collect();
         let mut taken = structs.scalar_vars.clone();
         taken.extend(arrays.keys().cloned());
@@ -92,7 +95,7 @@ impl Locals {
     }
 
     pub(crate) fn is_param(&self, name: &str) -> bool {
-        self.scalar_params.contains(name)
+        self.scalar_params.contains_key(name)
             || self.array_params.contains_key(name)
             || self.struct_params.contains_key(name)
             || self.bad_struct_params.contains(name)
@@ -124,6 +127,7 @@ impl Locals {
                     len: 0,
                     valid_size: true,
                     size_span,
+                    ..
                 } => self.refuse(
                     Code::ArraySize,
                     *size_span,
@@ -161,11 +165,12 @@ impl Locals {
                 );
             }
             match &p.kind {
-                ParamKind::Scalar => {
-                    self.scalar_params.insert(p.name.text.clone());
+                ParamKind::Scalar(ty) => {
+                    self.scalar_params.insert(p.name.text.clone(), *ty);
                 }
-                ParamKind::Array { len, .. } => {
-                    self.array_params.insert(p.name.text.clone(), *len);
+                ParamKind::Array { len, elem_ty, .. } => {
+                    self.array_params
+                        .insert(p.name.text.clone(), (*len, *elem_ty));
                 }
                 ParamKind::Struct {
                     type_name,
@@ -208,7 +213,7 @@ impl Locals {
     }
 
     /// Open the scope of local `x` (a `for` index when `index`): its slot.
-    pub(crate) fn open(&mut self, x: &Name, index: bool) -> Name {
+    pub(crate) fn open(&mut self, x: &Name, index: bool, ty: ScalarType) -> Name {
         let what = if index { "`for` index" } else { "local" };
         if let Some(kind) = self.declared_shadow_kind(&x.text) {
             self.refuse(
@@ -237,6 +242,7 @@ impl Locals {
             source: x.text.clone(),
             slot: name.text.clone(),
             index,
+            ty,
         });
         name
     }

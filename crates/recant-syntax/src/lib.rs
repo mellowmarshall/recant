@@ -73,6 +73,10 @@ mod specialize;
 mod structs;
 mod structs_args;
 mod structs_instance;
+mod typecheck;
+mod typecheck_cmp;
+mod typecheck_stmt;
+mod types;
 
 pub use parse::{parse, parse_file};
 

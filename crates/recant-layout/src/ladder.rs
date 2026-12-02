@@ -276,19 +276,26 @@ fn branch(
     Ok(())
 }
 
-/// The M4 resistance and capacitance of the stage wire `net` (its span
-/// and its V3s), ohms and farads.
+/// The resistance and capacitance of the stage wire `net`: its M4 in each
+/// bit row it is in (its span and its V3s) and its M5 channel's trunk and
+/// V4s ([`crate::m5_channel`]), ohms and farads.
 pub fn wire_rc(r: &Rules, g: &Grid, net: &str) -> Result<(f64, f64), String> {
-    let j = *g
-        .lanes_of(net)
-        .first()
-        .ok_or(format!("{net}: on no M4 lane"))?;
-    let (x0, x1) = g.extent(r, j, net).ok_or(format!("{net}: no M4"))?;
-    let l = r.dbu.nm(x1 - x0) * 1e-3;
+    let um = |x: i64| r.dbu.nm(x) * 1e-3;
+    let lanes = g.lanes_of(net);
+    if lanes.is_empty() {
+        return Err(format!("{net}: on no M4 lane"));
+    }
+    let mut m4 = 0.0;
+    for j in &lanes {
+        let (x0, x1) = g.extent(r, *j, net).ok_or(format!("{net}: no M4"))?;
+        m4 += um(x1 - x0);
+    }
     let vias = g.drops.iter().filter(|d| d.net == net).count() as f64;
+    let (m5, v4) =
+        (g.trunk_y(r, net)).map_or((0.0, 0.0), |(y0, y1)| (um(y1 - y0), lanes.len() as f64));
     Ok((
-        r.r_m4_per_um * l + r.r_v3 * vias,
-        r.m4_c_per_um_af * 1e-18 * l,
+        r.r_m4_per_um * m4 + r.r_v3 * vias + r.r_m5_per_um * m5 + r.r_v4 * v4,
+        r.m4_c_per_um_af * 1e-18 * m4 + r.m5_c_per_um_af * 1e-18 * m5,
     ))
 }
 

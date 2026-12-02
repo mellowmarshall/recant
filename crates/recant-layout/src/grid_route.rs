@@ -6,14 +6,17 @@
 //! V2 and V3; it may run along a bridge of its own net. A stage wire's M4
 //! keeps the M4 end-to-end spacing from the other wires of its lane, and
 //! from a wire on the next track the tip-to-tip spacing or a full parallel
-//! run. Each level's cells are its column's ([`Columns`], #1083); the
+//! run, its M4 running on to its M5 channel's V4 (#1086, [`Grid::span`]),
+//! a net's wires of several bit rows each judged in its own row. Each
+//! level's cells are its column's ([`Columns`], #1083); the
 //! lanes are [`crate::grid::lanes`] or [`crate::lane_plan`]'s.
 
 use std::collections::BTreeMap;
 
 use crate::Generated;
 use crate::columns::Columns;
-use crate::grid::{Drop, Grid, Lane, flipped, place, v3_reach};
+use crate::grid::{Drop, Grid, Lane, PLAN, flipped, place, v3_reach};
+use crate::m5_channel::Trunk;
 use crate::rules::Rules;
 use crate::schematic::{VDD, VSS};
 use crate::shapes::{Rect, Spacing};
@@ -25,8 +28,8 @@ pub(crate) struct Board {
     m3: Vec<(String, Rect)>,
     v2: Vec<(String, Rect)>,
     v3: Vec<Rect>,
-    /// The last cell each net has a port in.
-    last: BTreeMap<String, usize>,
+    /// The last cell each net has a port in, by bit row.
+    last: BTreeMap<(usize, String), usize>,
 }
 
 fn near(a: &Rect, b: &Rect, d: i64) -> bool {
@@ -34,16 +37,29 @@ fn near(a: &Rect, b: &Rect, d: i64) -> bool {
 }
 
 impl Grid {
-    /// The M4 extent of stage wire `net` from its drops, plus `extra` (a
-    /// column x not yet drawn): at least `m4_run` long.
-    pub(crate) fn span(&self, r: &Rules, net: &str, extra: Option<i64>) -> Option<(i64, i64)> {
-        let xs: Vec<i64> = (self.drops.iter().filter(|d| d.net == net).map(|d| d.x))
+    /// The M4 extent of stage wire `net` on lane `lane` from its drops
+    /// there and its M5 channel's V4, plus `extra` (a column x not yet
+    /// drawn): at least `m4_run` long.
+    pub(crate) fn span(
+        &self,
+        r: &Rules,
+        lane: usize,
+        net: &str,
+        extra: Option<i64>,
+    ) -> Option<(i64, i64)> {
+        let xs: Vec<i64> = (self.drops.iter())
+            .filter(|d| d.net == net && d.lane == lane)
+            .map(|d| d.x)
             .chain(extra)
             .collect();
-        let (lo, hi) = (
+        let (mut lo, mut hi) = (
             *xs.iter().min()? - v3_reach(r),
             *xs.iter().max()? + v3_reach(r),
         );
+        if let Some(x) = self.trunk(net) {
+            let v4 = r.v4_w / 2 + r.v4_m4_end;
+            (lo, hi) = (lo.min(x - v4), hi.max(x + v4));
+        }
         let pad = (r.m4_run - (hi - lo)).max(0);
         Some((lo - pad / 2, hi + pad - pad / 2))
     }
@@ -79,13 +95,14 @@ impl Grid {
         let lane = &self.lanes[d.lane];
         if lane.spine.is_none() {
             // a wire with ports in cells still to route runs on right
+            let row = d.lane / PLAN.len();
             let open = |n: &str, (lo, hi): (i64, i64)| {
-                let more = b.last.get(n).is_some_and(|c| *c > d.cell);
+                let more = (b.last.get(&(row, n.to_string()))).is_some_and(|c| *c > d.cell);
                 (lo, if more { i64::MAX / 2 } else { hi })
             };
-            let me = open(&d.net, self.span(r, &d.net, Some(d.x))?);
+            let me = open(&d.net, self.span(r, d.lane, &d.net, Some(d.x))?);
             for n in lane.nets.iter().filter(|n| **n != d.net) {
-                if let Some(o) = self.span(r, n, None).map(|o| open(n, o))
+                if let Some(o) = self.span(r, d.lane, n, None).map(|o| open(n, o))
                     && (o.0 - me.1).max(me.0 - o.1) < r.m4_tip_space
                 {
                     return None;
@@ -94,9 +111,9 @@ impl Grid {
             // a wire on the next track down or up: tips `m4_tip_space`
             // apart, or a parallel run of `m4_run` (M4.S.3–5)
             let next = [d.lane.wrapping_sub(1), d.lane + 1];
-            for l in next.iter().filter_map(|j| self.lanes.get(*j)) {
+            for (j, l) in next.iter().filter_map(|j| Some((*j, self.lanes.get(*j)?))) {
                 for n in l.nets.iter().filter(|_| l.spine.is_none()) {
-                    if let Some(o) = self.span(r, n, None).map(|o| open(n, o)) {
+                    if let Some(o) = self.span(r, j, n, None).map(|o| open(n, o)) {
                         let gap = (o.0 - me.1).max(me.0 - o.1);
                         if -r.m4_run < gap && gap < r.m4_tip_space {
                             return None;
@@ -169,18 +186,20 @@ pub(crate) fn bridges(cols: &Columns, stages: &[Stage]) -> Board {
 }
 
 /// Route the drops of every port of each stage of `stages`, its
-/// column's cell of `cols`, onto `lanes` (module notes).
+/// column's cell of `cols`, onto `lanes`, the nets of several bit rows
+/// on `trunks` (module notes).
 pub fn route(
     r: &Rules,
     cols: &Columns,
     stages: &[Stage],
     lanes: Vec<Lane>,
+    trunks: Vec<Trunk>,
 ) -> Result<Grid, String> {
     let h = cols.height();
     let mut b = bridges(cols, stages);
     for (k, st) in stages.iter().enumerate() {
         for p in &cols.cell(st.level).schematic.ports {
-            b.last.insert(st.net(p), k);
+            b.last.insert((st.bit, st.net(p)), k);
         }
     }
     let rows = stages.iter().map(|s| s.bit + 1).max().unwrap_or(0);
@@ -199,6 +218,7 @@ pub fn route(
         height: rows as i64 * h,
         row_h: h,
         rails,
+        trunks,
     };
     for (k, st) in stages.iter().enumerate() {
         let cell = cols.cell(st.level);

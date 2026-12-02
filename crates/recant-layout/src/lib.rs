@@ -33,6 +33,7 @@ pub mod grid_route;
 pub mod klayout;
 pub mod ladder;
 pub mod lane_plan;
+pub mod m5_channel;
 pub mod negotiate;
 pub mod negotiate_net;
 pub mod partition;

@@ -20,6 +20,10 @@
 //!   Toffoli kernel `c ^= a & b`: an AND, 24 CPP, then an XOR, 74 CPP
 //!   flipped, a row, #1083) on a lane per net, nets of disjoint levels
 //!   sharing one ([`lane_plan::level_lanes`]).
+//! - A net in several bit rows (#1086: the broadcast select of a mux a
+//!   row, the rotated Toffoli's AND outputs into the next row's XOR): one
+//!   M5 channel ([`m5_channel`]), its trunk placed from a first routing and
+//!   the drops routed again around the M4 that runs on to it.
 use recant_spice::asap7::Flavor;
 use recant_spice::lal2_chain::{Chain, Kind, Op, Signal};
 
@@ -30,7 +34,7 @@ use crate::rules::Rules;
 use crate::schematic::{Fet, Schematic, VDD, VSS};
 use crate::shapes::{Layout, Rect};
 use crate::slice_stage::{Stage, stages};
-use crate::{grid_route, lane_plan, stage_cell, tapcell};
+use crate::{grid_route, lane_plan, m5_channel, stage_cell, tapcell};
 
 /// The levels of the slice.
 pub const LEVELS: usize = 8;
@@ -111,7 +115,11 @@ impl Slice {
             .map(|(op, c)| (*op, &c.schematic))
             .collect();
         let schematic = flat(&cells, &stages, flavor);
-        let grid = grid_route::route(r, &cols, &stages, lanes)?;
+        let mut grid = grid_route::route(r, &cols, &stages, lanes.clone(), Vec::new())?;
+        let trunks = m5_channel::plan(r, &grid)?;
+        if !trunks.is_empty() {
+            grid = grid_route::route(r, &cols, &stages, lanes, trunks)?;
+        }
         Ok(Slice {
             cols,
             stages,

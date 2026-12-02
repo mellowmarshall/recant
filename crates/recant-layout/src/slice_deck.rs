@@ -6,7 +6,8 @@
 //! - **post-layout**: the devices LVS extracted from the slice (192 FETs a
 //!   bit row), each on the stage whose cell holds it ([`Slice::stage_at`]),
 //!   the extracted C of every net ([`crate::extract`]) with each net's R
-//!   ([`crate::resist`]) and its M4 ([`crate::ladder::wire_rc`]), and the
+//!   ([`crate::resist`]) and its M4 and M5 channel, once a net
+//!   ([`crate::ladder::wire_rc`]), and the
 //!   grid's π-ladders ([`crate::ladder`]) from ideal φ/č sources at the
 //!   spine ports to the units' tap nodes ([`post`]).
 //!
@@ -126,16 +127,14 @@ pub fn post(
     let mut p = model.extract(geo);
     let incell = p.total();
     let mut wires = BTreeMap::new();
-    for l in s.grid.lanes.iter().filter(|l| l.spine.is_none()) {
-        for n in l
-            .nets
-            .iter()
-            .filter(|n| s.grid.drops.iter().any(|d| d.net == **n))
-        {
-            let (wr, wc) = ladder::wire_rc(r, &s.grid, n)?;
-            *p.ground.entry(n.clone()).or_insert(0.0) += wc;
-            wires.insert(n.clone(), (wr, wc));
+    let lanes = s.grid.lanes.iter().filter(|l| l.spine.is_none());
+    for n in lanes.flat_map(|l| &l.nets) {
+        if wires.contains_key(n) || !s.grid.drops.iter().any(|d| d.net == *n) {
+            continue;
         }
+        let (wr, wc) = ladder::wire_rc(r, &s.grid, n)?;
+        *p.ground.entry(n.clone()).or_insert(0.0) += wc;
+        wires.insert(n.clone(), (wr, wc));
     }
     let p = relocate(s, &p, &grid);
     let mut dev = geo.clone();

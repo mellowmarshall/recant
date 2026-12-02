@@ -16,7 +16,9 @@
 //! **Width.** The netlist computes the low `width` bits of every word.
 //! For `+ - ^ & |` and `<<` these are exactly the low bits of R-MIR's
 //! 32-bit results; a rotation or a right shift moves high bits down, so it
-//! needs `width` = 32 ([`expand`] refuses it otherwise).
+//! needs `width` = 32 ([`expand`] refuses it otherwise), but for a right
+//! shift of a word whose bits from `width` up are 0 (`narrow`: an AND
+//! with a literal below `2^width`, as `(x & 15) >> 3` at 4 bits, #1086).
 
 use std::collections::HashMap;
 
@@ -53,6 +55,17 @@ pub fn ripple(g: &mut Graph, x: &[Bit], y: &[Bit], cin: bool) -> Word {
 pub fn rotl(x: &[Bit], k: usize) -> Word {
     let n = x.len();
     (0..n).map(|i| x[(i + n - k % n) % n]).collect()
+}
+
+/// Whether every bit of `e` from `width` up is 0 in R-MIR: a literal
+/// below `2^width`, an AND with such a word, or its right shift.
+fn narrow(e: &Expr, width: usize) -> bool {
+    match e {
+        Expr::Lit(v) => width >= 32 || v >> width == 0,
+        Expr::Bin(BinOp::And, a, b) => narrow(a, width) || narrow(b, width),
+        Expr::Shift(ShiftOp::Right, a, _) => narrow(a, width),
+        _ => false,
+    }
 }
 
 fn shift(x: &[Bit], op: ShiftOp, k: u32) -> Word {
@@ -106,7 +119,7 @@ impl Expand<'_> {
                 }
             }
             Expr::Shift(op, a, k) => {
-                if *op == ShiftOp::Right {
+                if *op == ShiftOp::Right && !narrow(a, self.width) {
                     self.full("a right shift")?;
                 }
                 shift(&self.expr(a)?, *op, *k)

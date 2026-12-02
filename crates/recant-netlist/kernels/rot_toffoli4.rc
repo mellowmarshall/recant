@@ -1,0 +1,19 @@
+// The rotated Toffoli kernel of issue #1086 (#39 slice 8): c ^= rotl4(a &
+// b, 1) on 4-bit words, c an input (no ancilla). The AND of bit i feeds
+// the XOR of bit i + 1 (mod 4): `(a & b & 15) >> 3`, its high bits 0 by
+// the mask, moves bit 3 to bit 0 at the netlist's width. Its netlist is
+// an AND a bit at level 1 and an XOR a bit at level 2, each XOR reading
+// the AND of the bit below, so the slice carries each AND's output up one
+// bit row (bit 3's down to bit 0) on vertical M5 channels. The inverse's
+// recomputed AND and XOR are the same gates, so the reverse half is
+// wiring. R-MIR words are 32 bits; the netlist computes their low 4 bits.
+//
+// run: [12, 10, 0] -> [12, 10, 1]
+// run: [9, 9, 0] -> [9, 9, 3]
+// run: [3, 5, 6] -> [3, 5, 4]
+// run: [15, 15, 15] -> [15, 15, 0]
+
+a b c
+
+procedure main
+  c ^= (((a & b) << 1) | ((a & b & 15) >> 3)) & 15

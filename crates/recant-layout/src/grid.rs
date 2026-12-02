@@ -17,10 +17,15 @@
 //! on a V2 the net already has), the M3 from there to its lane's track. A
 //! stage wire's M4 runs between its drops.
 //!
+//! **Channels.** A signal net in several bit rows has an M5 trunk inside
+//! the cells' width, a V4 onto its track in each of its rows
+//! ([`crate::m5_channel`], #1086).
+//!
 //! **Straps.** The M1 rails run on past both ends of the cells, where an
 //! M3 strap per rail net (VSS, VDD) joins all its rails, every row's,
 //! through V1/M2/V2: one slice-wide VSS and one VDD.
 
+use crate::m5_channel::Trunk;
 use crate::rules::{Layer, Rules};
 use crate::schematic::{VDD, VSS};
 use crate::shapes::{Label, Rect};
@@ -141,6 +146,9 @@ pub struct Grid {
     pub row_h: i64,
     /// The M1 rails, every row's: (centre y, net).
     pub rails: Vec<(i64, &'static str)>,
+    /// The M5 channels of the nets in several bit rows
+    /// ([`crate::m5_channel`]).
+    pub trunks: Vec<Trunk>,
 }
 
 /// The track centre of lane `j` of a row, from the row's bottom.
@@ -225,7 +233,7 @@ impl Grid {
         match (self.lanes[j].spine, self.spine_x(r, j)) {
             (Some(Spine::Left), Some(s)) => Some((s - reach, hi.max(self.width))),
             (Some(Spine::Right), Some(s)) => Some((lo.min(0), s + reach)),
-            _ => self.span(r, net, None),
+            _ => self.span(r, j, net, None),
         }
     }
 
@@ -283,6 +291,7 @@ impl Grid {
                 }
             }
         }
+        out.extend(self.trunk_shapes(r));
         let pad = r.m2_long / 2 + r.v2_w / 2;
         let [(lv, ld), (rv, rd)] = self.straps(r);
         for (y, _) in &self.rails {
@@ -394,6 +403,7 @@ mod tests {
             height: 4 * h,
             row_h: h,
             rails: Vec::new(),
+            trunks: Vec::new(),
         };
         assert_eq!(g.lanes.len(), 4 * PLAN.len());
         let ph1 = g.lanes_of("ph1");

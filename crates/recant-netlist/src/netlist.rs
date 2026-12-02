@@ -213,6 +213,24 @@ mod tests {
         let n = generate(&m, 32, &[]).unwrap();
         agrees(&m, &n, &[vec![0x1234_5678, 0x8000_0003]]);
     }
+
+    /// A right shift of a word masked below `2^width` is exact at that
+    /// width (#1086): `(y & 15) >> 3` and `(y & 6) >> 1` at 4 bits on all
+    /// 256 inputs; a mask that reaches bit 4, or an OR or XOR with the
+    /// mask, stays refused.
+    #[test]
+    fn masked_right_shifts_expand_at_their_width() {
+        let every: Vec<Vec<u32>> = (0..256).map(|v| vec![v & 15, v >> 4]).collect();
+        for e in ["(y & 15) >> 3", "(6 & y) >> 1"] {
+            let m = module(&format!("x y\n\nprocedure main\n  x ^= {e}\n"));
+            agrees(&m, &generate(&m, 4, &[]).unwrap(), &every);
+        }
+        for e in ["(y & 31) >> 3", "(y | 15) >> 3", "((y & 15) ^ y) >> 1"] {
+            let m = module(&format!("x y\n\nprocedure main\n  x ^= {e}\n"));
+            let err = generate(&m, 4, &[]).unwrap_err();
+            assert!(err.contains("width 32"), "{e}: {err}");
+        }
+    }
     /// The ChaCha quarter round of spec/lang/examples at 32 bits: adds,
     /// XORs and rotations by 16, 12, 8 and 7, as wiring, against its run
     /// line; at 4 bits the rotations are refused.

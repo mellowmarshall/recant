@@ -38,7 +38,9 @@ pub(crate) fn write(source: &str, tokens: &[Token], layout: &Layout<'_>) -> Stri
         end = token.span.end;
     }
     out.trivia(end, source.len(), out.depth);
-    out.text.push('\n');
+    if !out.text.is_empty() {
+        out.text.push('\n');
+    }
     out.text
 }
 

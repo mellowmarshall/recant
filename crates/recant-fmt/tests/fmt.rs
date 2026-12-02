@@ -367,3 +367,49 @@ fn cli_rejects_broken_source_before_rewriting() {
     }
     status(&cli().arg("--unknown").output().unwrap(), 2);
 }
+
+#[test]
+fn formats_empty_and_comment_only_modules_idempotently() {
+    for (input, expected) in [
+        ("", ""),
+        ("   \r\n\t\n", ""),
+        ("  // just a comment\r\n", "// just a comment\n"),
+        ("// run: [0] -> [0]\r\n", "// run: [0] -> [0]\n"),
+        ("  // run: [0] -> [0]\n", "  // run: [0] -> [0]\n"),
+    ] {
+        let formatted = format_str(input).unwrap();
+        assert_eq!(formatted, expected);
+        assert_eq!(format_str(&formatted).unwrap(), formatted);
+        let output = stdin(&["-"], input);
+        status(&output, 0);
+        assert_eq!(output.stdout, formatted.as_bytes());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_refuses_explicit_symlinks_and_skips_symlink_loops() {
+    use std::os::unix::fs::symlink;
+
+    let temp = Temp::new();
+    let real_rc = example("memory/burn.rc");
+    let raw = format!("  {real_rc}");
+    let target_txt = temp.put(Path::new("real.txt"), &raw);
+    let sneaky_rc = temp.0.join("sneaky.rc");
+    symlink(&target_txt, &sneaky_rc).unwrap();
+    status(&cli().arg(&sneaky_rc).output().unwrap(), 2);
+    assert_eq!(fs::read_to_string(&target_txt).unwrap(), raw);
+
+    let excluded = temp.put(Path::new("target/inner.rc"), &raw);
+    let symdir = temp.0.join("symdir");
+    symlink(excluded.parent().unwrap(), &symdir).unwrap();
+    status(&cli().arg("--check").arg(&symdir).output().unwrap(), 2);
+
+    let walked = temp.put(Path::new("walk/ok.rc"), &real_rc);
+    let walk_dir = walked.parent().unwrap();
+    symlink(walk_dir, walk_dir.join("loop")).unwrap();
+    symlink(&target_txt, walk_dir.join("link.rc")).unwrap();
+    let output = cli().arg("--stdout").arg(walk_dir).output().unwrap();
+    status(&output, 0);
+    assert_eq!(output.stdout, format_str(&real_rc).unwrap().as_bytes());
+}

@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn collect(path: &Path, files: &mut BTreeSet<PathBuf>) -> io::Result<()> {
-    let metadata = fs::metadata(path)?;
+    let metadata = fs::symlink_metadata(path)?;
     if metadata.is_dir() {
         directory(path, files)
     } else if metadata.is_file() && is_recant(path) {

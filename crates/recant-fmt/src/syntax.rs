@@ -38,10 +38,9 @@ impl Stream for Tokens<'_> {
 pub(crate) fn parse(source: &str) -> Result<(Vec<Token>, Cst), Vec<Diagnostic>> {
     let lexed = lex(source);
     let tokens = lexed.tokens;
-    let header_only = !tokens.is_empty()
-        && !tokens.iter().any(|token| {
-            token.kind == Kind::Terminal && matches!(token.text.as_str(), KW_PROCEDURE | HASH)
-        });
+    let header_only = !tokens.iter().any(|token| {
+        token.kind == Kind::Terminal && matches!(token.text.as_str(), KW_PROCEDURE | HASH)
+    });
     let rule = if header_only {
         Rule::ModuleHeader
     } else {

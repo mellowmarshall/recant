@@ -211,6 +211,7 @@ pub mod plan;
 mod preserves;
 pub mod recur;
 mod summary;
+mod window;
 
 use crate::interp::Site;
 use crate::invert::Oriented;

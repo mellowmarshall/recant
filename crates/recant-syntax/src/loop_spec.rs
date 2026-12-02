@@ -61,6 +61,7 @@ impl Reader<'_> {
                 (Rule::InvariantClause, Some((term, ty, span))) => {
                     typecheck_stmt::check_cond(ty, span, &mut errors);
                     spec.invariants.push(term);
+                    spec.invariant_spans.push(span);
                 }
                 (Rule::DecreasesClause, read) => {
                     let at = self.span(c);
@@ -75,6 +76,7 @@ impl Reader<'_> {
                     if let Some((term, ty, span)) = read {
                         check_measure(ty, span, &mut errors);
                         spec.decreases.get_or_insert(term);
+                        spec.decreases_span.get_or_insert(span);
                     }
                 }
                 (Rule::InvariantClause, None) => {}

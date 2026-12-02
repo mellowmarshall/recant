@@ -26,6 +26,7 @@
 //! check fails; a claim refuted, vacuous, undecided or not made fails it.
 //! A program with no contract has `contract_count: 0` and no results.
 
+use crate::check_explain::{self, Counterexample};
 use recant_mir::ir::{Instr, Module};
 use recant_mir::lower::lower;
 use recant_smt::cert::{Outcome, prove_in};
@@ -33,10 +34,12 @@ use recant_smt::cert_cache::Cache;
 use recant_smt::model::Val;
 use recant_smt::solver::{self, Z3};
 use recant_smt::spec_cert::spec;
+use recant_smt::spec_explain::witness;
 use recant_syntax::check::MAIN;
 use recant_syntax::contracts::{self, Contracted, Subject, Term};
 use recant_syntax::render::string;
 use recant_syntax::runs::{Outcome as Want, Run};
+use recant_syntax::span::Lines;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -58,6 +61,7 @@ pub struct Proof {
     pub clauses: usize,
     /// The solver's wall-clock time (0 for a kept answer).
     pub secs: f64,
+    pub(crate) counterexample: Option<Counterexample>,
 }
 
 /// The verdicts of a program's contracts.
@@ -81,8 +85,12 @@ impl Proofs {
 
     /// As one JSON object.
     pub fn json(&self) -> String {
+        self.json_explained(false)
+    }
+
+    pub(crate) fn json_explained(&self, explain: bool) -> String {
         let opt = |s: &Option<String>| s.as_deref().map_or("null".to_string(), string);
-        let results: Vec<String> = self.results.iter().map(Proof::json).collect();
+        let results: Vec<String> = self.results.iter().map(|p| p.json(explain)).collect();
         format!(
             "{{\"solver\":{},\"error\":{},\"contract_count\":{},\"results\":[{}]}}",
             opt(&self.solver),
@@ -94,14 +102,23 @@ impl Proofs {
 }
 
 impl Proof {
-    fn json(&self) -> String {
+    fn json(&self, explain: bool) -> String {
         let fuel = self
             .fuel
             .map_or("null".to_string(), |(f, b)| format!("[{f},{b}]"));
         let memory = self.memory.map_or("null".to_string(), |n| n.to_string());
         let detail = self.detail.as_deref().map_or("null".to_string(), string);
+        let explanation = if explain {
+            let cex = self
+                .counterexample
+                .as_ref()
+                .map_or_else(|| "null".into(), Counterexample::json);
+            format!(",\"counterexample\":{cex}")
+        } else {
+            String::new()
+        };
         format!(
-            "{{\"procedure\":{},\"outcome\":{},\"detail\":{detail},\"fuel\":{fuel},\"memory\":{memory},\"clauses\":{}}}",
+            "{{\"procedure\":{},\"outcome\":{},\"detail\":{detail},\"fuel\":{fuel},\"memory\":{memory},\"clauses\":{}{explanation}}}",
             string(&self.procedure),
             string(self.outcome),
             self.clauses
@@ -131,15 +148,19 @@ impl Proof {
 /// The verdicts of the contracts of the clean program `src`, each run
 /// that needs one taken from the run lines `lines`.
 pub fn prove(src: &str, lines: &[Run]) -> Proofs {
-    prove_in_file(None, src, lines)
+    prove_in_file(None, src, lines, false)
 }
 
 /// [`prove`] for source read from `file`, resolving relative `import`s.
 pub fn prove_file(file: &str, src: &str, lines: &[Run]) -> Proofs {
-    prove_in_file(Some(file), src, lines)
+    prove_in_file(Some(file), src, lines, false)
 }
 
-fn prove_in_file(file: Option<&str>, src: &str, lines: &[Run]) -> Proofs {
+pub(crate) fn prove_explained(file: &str, src: &str, lines: &[Run]) -> Proofs {
+    prove_in_file(Some(file), src, lines, true)
+}
+
+fn prove_in_file(file: Option<&str>, src: &str, lines: &[Run], explain: bool) -> Proofs {
     let mut out = Proofs {
         solver: None,
         error: None,
@@ -167,8 +188,10 @@ fn prove_in_file(file: Option<&str>, src: &str, lines: &[Run]) -> Proofs {
     };
     out.solver = Some(format!("z3 {}", solver::version()));
     let cache = Cache::standard();
+    let source = explain.then(|| Lines::new(src));
     for k in &c.contracts {
-        out.results.push(one(&z3, &cache, &c, k, lines));
+        out.results
+            .push(one(&z3, &cache, &c, k, lines, source.as_ref()));
     }
     out
 }
@@ -250,7 +273,14 @@ fn memory(sub: &Subject, lines: &[Run], words: usize) -> Result<Option<u32>, Str
 }
 
 /// The verdict of the contract `k` of `c`.
-fn one(z3: &Z3, cache: &Cache, c: &Contracted, k: &contracts::Contract, lines: &[Run]) -> Proof {
+fn one(
+    z3: &Z3,
+    cache: &Cache,
+    c: &Contracted,
+    k: &contracts::Contract,
+    lines: &[Run],
+    source: Option<&Lines<'_>>,
+) -> Proof {
     let mut p = Proof {
         procedure: k.proc.text.clone(),
         outcome: "error",
@@ -259,6 +289,7 @@ fn one(z3: &Z3, cache: &Cache, c: &Contracted, k: &contracts::Contract, lines: &
         memory: None,
         clauses: k.clauses.len(),
         secs: 0.0,
+        counterexample: None,
     };
     let sub = match c.subject(k) {
         Ok(s) => s,
@@ -302,7 +333,21 @@ fn one(z3: &Z3, cache: &Cache, c: &Contracted, k: &contracts::Contract, lines: &
     p.secs = v.secs;
     (p.outcome, p.detail) = match v.outcome {
         Outcome::Proved => ("proved", None),
-        Outcome::Refuted(cex) => ("refuted", Some(counterexample(&sub, &cex))),
+        Outcome::Refuted(cex) => {
+            let detail = match source {
+                Some(lines) => match witness(z3, &sub, name, p.fuel, p.memory, &cex)
+                    .and_then(|w| check_explain::explain(&sub, lines, k.proc.span, w))
+                {
+                    Ok(example) => {
+                        p.counterexample = Some(example);
+                        None
+                    }
+                    Err(e) => Some(format!("counterexample unavailable: {e}")),
+                },
+                None => Some(counterexample(&sub, &cex)),
+            };
+            ("refuted", detail)
+        }
         Outcome::Vacuous => (
             "vacuous",
             Some("no entry state meets the requires clauses".to_string()),

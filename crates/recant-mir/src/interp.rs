@@ -168,6 +168,29 @@ pub fn run_seen(
     start: State,
     seen: impl FnMut(Seen<'_>),
 ) -> Result<State, Stop> {
+    run_located(c, dir, fuel, budget, start, seen).map_err(|at| at.stop)
+}
+
+#[doc = "A stop and its location in the procedure table."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StopAt {
+    #[doc = "The runtime stop code."]
+    pub stop: Stop,
+    #[doc = "The procedure table index, or None for main."]
+    pub proc: Option<usize>,
+    #[doc = "The instruction or block link that stopped."]
+    pub site: Site,
+}
+
+#[doc = "Run with a step callback and report the site when execution stops."]
+pub fn run_located(
+    c: &Checked,
+    dir: Dir,
+    fuel: u32,
+    budget: u32,
+    start: State,
+    seen: impl FnMut(Seen<'_>),
+) -> Result<State, StopAt> {
     run_with(c, dir, fuel, budget, start, seen, &mut None)
 }
 
@@ -183,7 +206,8 @@ pub fn run_before_stop(
     start: State,
 ) -> Result<State, (Stop, Box<Before>)> {
     let mut b = Before::new(c.module);
-    run_with(c, dir, fuel, budget, start, |_| {}, &mut Some(&mut b)).map_err(|e| (e, Box::new(b)))
+    run_with(c, dir, fuel, budget, start, |_| {}, &mut Some(&mut b))
+        .map_err(|at| (at.stop, Box::new(b)))
 }
 
 /// [`run_seen`], keeping the store before each step of `main` in `snap`
@@ -196,19 +220,28 @@ fn run_with(
     start: State,
     mut seen: impl FnMut(Seen<'_>),
     snap: &mut Option<&mut Before>,
-) -> Result<State, Stop> {
+) -> Result<State, StopAt> {
+    let at_start = |stop| StopAt {
+        stop,
+        proc: None,
+        site: match dir {
+            Dir::Forward => Site::Head(c.main.begin),
+            Dir::Backward => Site::Tail(c.main.end),
+        },
+    };
     if start.vars.len() != c.module.vars.len() {
-        return Err(Stop::Check);
+        return Err(at_start(Stop::Check));
     }
     let mut mem = start.mem;
-    let main = Act::start(&c.module.main, &c.main, dir, fuel, budget, start.vars)?;
+    let main =
+        Act::start(&c.module.main, &c.main, dir, fuel, budget, start.vars).map_err(at_start)?;
     let mut stack = vec![main];
     // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
     let mut steps = 0u64;
     let r = loop {
         let depth = stack.len().saturating_sub(1);
         let Some(act) = stack.last_mut() else {
-            break Err(Stop::Check);
+            break Err(at_start(Stop::Check));
         };
         let under = act.uncalled;
         let mut here = match depth {
@@ -219,7 +252,13 @@ fn run_with(
             seen(Seen { depth, ..s })
         }) {
             Ok(s) => s,
-            Err(e) => break Err(e),
+            Err((stop, site)) => {
+                break Err(StopAt {
+                    stop,
+                    site,
+                    proc: act.proc,
+                });
+            }
         };
         match step {
             Step::Call(mut callee) => {
@@ -240,7 +279,11 @@ fn run_with(
                     Some(caller) => {
                         let results = std::mem::take(&mut caller.waiting);
                         if let Err(e) = caller.put_all(&results, ws) {
-                            break Err(e);
+                            break Err(StopAt {
+                                stop: e,
+                                proc: caller.proc,
+                                site: caller.last_instr(),
+                            });
                         }
                     }
                     None => {
@@ -439,7 +482,7 @@ impl<'c, 'm> Act<'c, 'm> {
         steps: &mut u64,
         snap: &mut Option<&mut Before>,
         seen: &mut impl FnMut(Seen<'_>),
-    ) -> Result<Step<'c, 'm>, Stop> {
+    ) -> Result<Step<'c, 'm>, (Stop, Site)> {
         loop {
             *steps += 1;
             let block = &self.p.blocks[self.block];
@@ -461,7 +504,10 @@ impl<'c, 'm> Act<'c, 'm> {
                     depth: 0,
                     site: Site::Instr(self.block, k),
                 });
-                if let Some(callee) = self.instr(c, mem, i)? {
+                if let Some(callee) = self
+                    .instr(c, mem, i)
+                    .map_err(|e| (e, Site::Instr(self.block, k)))?
+                {
                     return Ok(Step::Call(callee));
                 }
                 continue;
@@ -470,39 +516,58 @@ impl<'c, 'm> Act<'c, 'm> {
             if let Some(b) = snap.as_deref_mut() {
                 b.keep(&self.env, mem, None);
             }
+            let site = match self.dir {
+                Dir::Forward => Site::Tail(self.block),
+                Dir::Backward => Site::Head(self.block),
+            };
+            let at = |err| (err, site);
             seen(Seen {
                 ran: Ran::End(tail),
                 uncalled: self.uncalled,
                 proc: self.proc,
                 depth: 0,
-                site: match self.dir {
-                    Dir::Forward => Site::Tail(self.block),
-                    Dir::Backward => Site::Head(self.block),
-                },
+                site,
             });
             let label = match tail {
-                Link::Ends(vs) => return self.take_all(vs).map(Step::Return),
+                Link::Ends(vs) => return self.take_all(vs).map(Step::Return).map_err(at),
                 Link::Jump(l, _) => *l,
                 Link::Fork(f) => {
-                    let cond = self.truth(&f.cond)?;
+                    let cond = self.truth(&f.cond).map_err(at)?;
                     if f.region == Region::Loop {
                         match (cond, self.loops.last_mut()) {
                             (true, _) => drop(self.loops.pop()),
-                            (false, Some(Frame { left: 0, .. }) | None) => return Err(Stop::Fuel),
+                            (false, Some(Frame { left: 0, .. }) | None) => {
+                                return Err(at(Stop::Fuel));
+                            }
                             (false, Some(l)) => l.left -= 1,
                         }
                     }
                     f.labels[usize::from(!cond)]
                 }
             };
-            let ws = self.take_all(tail.values())?;
+            let ws = self.take_all(tail.values()).map_err(at)?;
             let next = match self.dir {
                 Dir::Forward => self.info.heads.get(&label),
                 Dir::Backward => self.info.tails.get(&label),
             };
-            self.block = *next.ok_or(Stop::Check)?;
-            self.enter(Some(label), ws)?;
+            self.block = *next.ok_or_else(|| at(Stop::Check))?;
+            let site = match self.dir {
+                Dir::Forward => Site::Head(self.block),
+                Dir::Backward => Site::Tail(self.block),
+            };
+            self.enter(Some(label), ws).map_err(|e| (e, site))?;
         }
+    }
+
+    fn last_instr(&self) -> Site {
+        let body_len = self.p.blocks[self.block].body.len();
+        Site::Instr(
+            self.block,
+            match self.dir {
+                Dir::Forward => self.pc - 1,
+                Dir::Backward => body_len - self.pc,
+            },
+        )
     }
 
     /// The value of `e` for an instruction that consumes `src` (core.bend

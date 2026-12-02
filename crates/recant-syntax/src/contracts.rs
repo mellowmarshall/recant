@@ -112,8 +112,14 @@ pub struct Clause {
 pub struct LoopSpec {
     /// The `invariant` clauses, in source order.
     pub invariants: Vec<Term>,
+    #[doc = "Source spans of the invariant expressions, in the same order."]
+    pub invariant_spans: Vec<Span>,
     /// The `decreases` word.
     pub decreases: Option<Term>,
+    #[doc = "Source span of the decreases expression."]
+    pub decreases_span: Option<Span>,
+    #[doc = "Source spans of the from assertion and until condition, in that order."]
+    pub guards: [Span; 2],
     /// The slots of the `local`, `for` and `let` words scoped inside the
     /// loop's body and return part: each is opened and closed there, so
     /// it is back to its head value on every return (the prover keeps it,
@@ -129,6 +135,9 @@ impl LoopSpec {
         LoopSpec {
             invariants: self.invariants.iter().map(|t| t.renamed(env)).collect(),
             decreases: self.decreases.as_ref().map(|t| t.renamed(env)),
+            invariant_spans: self.invariant_spans.clone(),
+            decreases_span: self.decreases_span,
+            guards: self.guards,
             scoped: self.scoped.clone(),
             span: self.span,
         }

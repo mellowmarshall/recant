@@ -28,6 +28,7 @@ pub mod args_harness;
 pub mod args_onnx;
 pub mod args_test;
 pub mod certify;
+mod check_explain;
 pub mod check_gate;
 pub mod check_prove;
 pub mod cost;

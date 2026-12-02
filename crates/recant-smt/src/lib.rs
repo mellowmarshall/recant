@@ -214,4 +214,6 @@ mod sim_zero;
 pub mod smtlib;
 pub mod solver;
 pub mod spec_cert;
+#[doc = "Concrete model states for a refuted specification certificate."]
+pub mod spec_explain;
 mod spec_induct;

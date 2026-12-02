@@ -14,6 +14,7 @@ mod bank;
 mod budgets;
 mod cert_trust;
 mod chacha_reg;
+mod check_explain;
 mod check_gate;
 mod check_prove_loops;
 mod cost;

@@ -25,7 +25,7 @@ pub const ANALYZE_OPT_NEEDS_LIFT: &str = "`analyze --opt` needs `--lift`: a nati
 pub fn usage() -> String {
     format!(
         "usage:
-  recant check FILE.rc [--json] [--prove] [--budgets FILE] [--params PARAMS]
+  recant check FILE.rc [--json] [--prove [--explain]] [--budgets FILE] [--params PARAMS]
 {TEST_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json]
   recant laws [--json]
@@ -53,6 +53,7 @@ pub fn usage() -> String {
   --prove    check: prove each procedure's requires/ensures contract by the spec certificate with
              the pinned Z3 (RECANT_TOOLS); no Z3, or a contract refuted or undecided, fails the check
              (src/check_prove.rs states the run each claim is for)
+  --explain  check: show the counterexample for a refuted contract. Requires --prove.
   --deny-thermodynamic-loss analyze: put every procedure under #[deny(thermodynamic_loss)]: a
              procedure that is Tier B at PISA-T on the run (M below 1 at every eta of the set) is
              refused with R-NRG-004, its M, eta* and erasure and costliest lines (exit 1);
@@ -256,6 +257,8 @@ pub struct CheckCmd {
     pub json: bool,
     /// Prove the contracts (`crate::check_prove`).
     pub prove: bool,
+    #[doc = "Explain refuted contracts."]
+    pub explain: bool,
     /// The budget file to check the entry points against.
     pub budgets: Option<String>,
     /// The parameter set file; `None` is the default set.
@@ -311,6 +314,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     let cmd = cmd.as_str();
     match cmd {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
+        "check" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
         "laws" => return listing(cmd, rest).map(|json| Some(Cmd::Laws { json })),
         "editions" => return listing(cmd, rest).map(|json| Some(Cmd::Editions { json })),
@@ -372,6 +376,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             file,
             json: get("--json").is_some(),
             prove: get("--prove").is_some(),
+            explain: get("--explain").is_some(),
             budgets: val("--budgets").map(String::from),
             params: val("--params").map(String::from),
         }),

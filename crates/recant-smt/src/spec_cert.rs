@@ -48,6 +48,7 @@ use crate::core_terms::{Bin, Exp, read};
 use crate::core_word::{eval, truth};
 use crate::machine::{self, Mem};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
+use crate::spec_explain::{Evidence, Obligation, Phase};
 use crate::spec_induct;
 use recant_syntax::ast::{BinOp, Name, ShiftOp};
 use recant_syntax::contracts::{Region, Side, Subject, Term};
@@ -124,6 +125,16 @@ pub fn spec(
     fuel: Option<(u32, u32)>,
     memory: Option<u32>,
 ) -> Result<Certificate, SpecError> {
+    build(sub, name, fuel, memory, false).map(|(cert, _)| cert)
+}
+
+pub(crate) fn build<'a>(
+    sub: &'a Subject,
+    name: &str,
+    fuel: Option<(u32, u32)>,
+    memory: Option<u32>,
+    explain: bool,
+) -> Result<(Certificate, Evidence<'a>), SpecError> {
     let shape = |m: String| SpecError::Shape(format!("{name}: {m}"));
     let terms = recant_syntax::lower::lower(&sub.program).map_err(|d| shape(format!("{d:?}")))?;
     let core = read(&terms).map_err(|e| shape(e.to_string()))?;
@@ -176,17 +187,18 @@ pub fn spec(
         mem: mem.as_ref(),
         arrays: &sub.arrays,
     };
-    let (o, valid, obligations) = match need {
+    let (o, valid, obligations, mut witnesses) = match need {
         Some(fb) => (
             core_exec::run(&mut s, &core, fb, &core.main, start)?,
             None,
             Vec::new(),
+            Vec::new(),
         ),
         None => {
             s.comment("unbounded: each loop by its invariant and decreases clauses (spec_induct); the claim is for every fuel and budget large enough, with each loop's obligations");
-            let r = spec_induct::run(&mut s, &core, sub, &entry, start)
+            let r = spec_induct::run(&mut s, &core, sub, &entry, start, explain)
                 .map_err(|e| shape(e.to_string()))?;
-            (r.out, Some(r.valid), r.obligations)
+            (r.out, Some(r.valid), r.obligations, r.witnesses)
         }
     };
     let exit = State {
@@ -216,19 +228,34 @@ pub fn spec(
         None => and(&post),
         Some(v) => {
             let mut all = obligations;
-            all.push(app("=>", &[&v, &and(&post)]));
+            let holds = app("=>", &[&v, &and(&post)]);
+            if explain {
+                witnesses.push(Obligation {
+                    holds: holds.clone(),
+                    phase: Phase::Exit,
+                    start: None,
+                    end: o,
+                    guard: None,
+                    stability: None,
+                });
+            }
+            all.push(holds);
             and(&all)
         }
     };
     s.assert_named("contract_fails", &not(&claim));
-    Ok(Certificate {
+    let cert = Certificate {
         claim: Claim::Spec,
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs,
         lemmas: Vec::new(),
         refine: None,
-    })
+    };
+    Ok((
+        cert,
+        need.map_or(Evidence::Induction(witnesses), Evidence::Replay),
+    ))
 }
 
 /// The word of `e` on `atoms` (core.bend `eval`).

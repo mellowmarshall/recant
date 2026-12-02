@@ -2,7 +2,7 @@ use crate::{args_harness, args_onnx, args_test};
 
 pub(crate) fn flags(cmd: &str) -> &'static [&'static str] {
     match cmd {
-        "check" => &["--json", "--prove", "--budgets=", "--params="],
+        "check" => &["--json", "--prove", "--explain", "--budgets=", "--params="],
         "mir" => &["--opt"],
         "build" => &["-o=", "--opt", "--msize=", "--budgets="],
         "cost" => &["--lift=", "--json", "--budgets=", "--params="],

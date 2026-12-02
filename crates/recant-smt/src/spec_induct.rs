@@ -45,6 +45,7 @@ use crate::core_word::truth;
 use crate::machine::{self, Mem};
 use crate::smtlib::{Script, Sort, and, app, eq, ite, not};
 use crate::spec_cert::{SpecError, State, exp, value};
+use crate::spec_explain::{Obligation, Phase};
 use recant_syntax::check::MAIN;
 use recant_syntax::contracts::{LoopSpec, Subject, Term};
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,21 +55,23 @@ type Forms<'a> = BTreeMap<u32, Option<&'a LoopSpec>>;
 
 /// What the unbounded run gives: the exit state, its validity, and the
 /// obligations of its loops.
-pub(crate) struct Run {
+pub(crate) struct Run<'a> {
     pub(crate) out: Out,
     pub(crate) valid: String,
     pub(crate) obligations: Vec<String>,
+    pub(crate) witnesses: Vec<Obligation<'a>>,
 }
 
 /// The unbounded run of `core`'s `main` from `start`, with the loop specs
 /// of `sub`; `entry` is the state `old` reads.
-pub(crate) fn run(
+pub(crate) fn run<'a>(
     s: &mut Script,
     core: &Core,
-    sub: &Subject,
+    sub: &'a Subject,
     entry: &State,
     start: Out,
-) -> Result<Run, SpecError> {
+    explain: bool,
+) -> Result<Run<'a>, SpecError> {
     let shape = |m: &str| SpecError::Shape(m.to_string());
     if (0..core.procs.len()).any(|p| calls(core, &core.procs[p], p, &mut Vec::new())) {
         return Err(shape(
@@ -93,6 +96,7 @@ pub(crate) fn run(
             .collect(),
         entry,
         obligations: Vec::new(),
+        witnesses: explain.then(Vec::new),
         heads: 0,
     };
     let (out, valid) = x.run(None, &core.main, &start, "true".to_string())?;
@@ -100,6 +104,7 @@ pub(crate) fn run(
         out,
         valid,
         obligations: x.obligations,
+        witnesses: x.witnesses.unwrap_or_default(),
     })
 }
 
@@ -147,13 +152,14 @@ fn forms<'a>(body: &Stmt, list: &'a [Option<LoopSpec>]) -> Forms<'a> {
     out
 }
 
-struct Induct<'c, 's, 'a> {
+struct Induct<'c, 's, 'a, 'e> {
     x: Exec<'c, 's>,
     core: &'c Core,
     main: Forms<'a>,
     procs: Vec<Forms<'a>>,
-    entry: &'a State<'a>,
+    entry: &'e State<'e>,
     obligations: Vec<String>,
+    witnesses: Option<Vec<Obligation<'a>>>,
     heads: usize,
 }
 
@@ -162,7 +168,7 @@ fn implies(a: &str, b: &str) -> String {
     app("=>", &[a, b])
 }
 
-impl<'a> Induct<'_, '_, 'a> {
+impl<'a> Induct<'_, '_, 'a, '_> {
     /// The state after `c` (in body `at`: `None` for `main`) from `st` on
     /// a path of validity `valid`, and the validity out.
     fn run(
@@ -269,25 +275,45 @@ impl<'a> Induct<'_, '_, 'a> {
     }
 
     /// Does `e` read no parked word and, with `want`, have that truth?
-    fn passes(&mut self, e: &Exp, st: &Out, want: Option<bool>) -> Result<String, SpecError> {
+    fn passes(
+        &mut self,
+        e: &Exp,
+        st: &Out,
+        want: Option<bool>,
+    ) -> Result<(String, String), SpecError> {
         let events = self.x.check(e, st, want)?;
-        Ok(self.x.bool(not(&machine::first(&events).0))?)
+        let (stops, code) = machine::first(&events);
+        Ok((self.x.bool(not(&stops))?, code))
     }
 
     fn loop_(
         &mut self,
         at: Option<usize>,
         (a, b, r, c): (&Exp, &Stmt, &Stmt, &Exp),
-        spec: &LoopSpec,
+        spec: &'a LoopSpec,
         st: &Out,
         valid: String,
     ) -> Result<(Out, String), SpecError> {
         let reach = self.x.bool(and(&[valid.clone(), st.ok.clone()]))?;
         // entry
-        let a_in = self.passes(a, &st.fresh(), Some(true))?;
+        let (a_in, a_code) = self.passes(a, &st.fresh(), Some(true))?;
         let [i_in, r_in, _] = self.clauses(spec, st)?;
-        self.obligations
-            .push(implies(&reach, &and(&[a_in, i_in, r_in])));
+        let guard = self
+            .witnesses
+            .as_ref()
+            .map(|_| (a_in.clone(), a_code, spec.guards[0]));
+        let holds = implies(&reach, &and(&[a_in, i_in, r_in]));
+        if let Some(witnesses) = &mut self.witnesses {
+            witnesses.push(Obligation {
+                holds: holds.clone(),
+                phase: Phase::Entry(spec),
+                start: Some(st.clone()),
+                end: st.clone(),
+                guard,
+                stability: None,
+            });
+        }
+        self.obligations.push(holds);
         // the head
         let (mut vars, mut mem) = (BTreeSet::new(), false);
         for s in [b, r] {
@@ -320,10 +346,20 @@ impl<'a> Induct<'_, '_, 'a> {
         let go = self.x.bool(and(&[reach, i_h, r_h]))?;
         let (body, vb) = self.run(at, b, &head, go)?;
         let y = body.fresh();
-        let c_ok = self.passes(c, &y, None)?;
+        let (c_ok, c_code) = self.passes(c, &y, None)?;
         let done = self.x.bool(truth(&self.x.eval(c, &y.store)?))?;
-        self.obligations
-            .push(implies(&vb, &and(&[body.ok.clone(), c_ok.clone()])));
+        let holds = implies(&vb, &and(&[body.ok.clone(), c_ok.clone()]));
+        if let Some(witnesses) = &mut self.witnesses {
+            witnesses.push(Obligation {
+                holds: holds.clone(),
+                phase: Phase::Body(spec),
+                start: Some(head.clone()),
+                end: body.clone(),
+                guard: Some((c_ok.clone(), c_code, spec.guards[1])),
+                stability: None,
+            });
+        }
+        self.obligations.push(holds);
         // the back edge
         let ran = [vb.clone(), body.ok.clone(), c_ok.clone()];
         let go = self
@@ -331,14 +367,30 @@ impl<'a> Induct<'_, '_, 'a> {
             .bool(and(&[ran.to_vec(), vec![not(&done)]].concat()))?;
         let (back, vr) = self.run(at, r, &y, go)?;
         let z = back.fresh();
-        let a_back = self.passes(a, &z, Some(false))?;
+        let (a_back, a_code) = self.passes(a, &z, Some(false))?;
         let parks = (z.parks.iter().zip(&head.parks)).map(|(p, q)| eq(p, q));
         let [i_b, r_b, v_b] = self.clauses(spec, &z)?;
+        let guard = self
+            .witnesses
+            .as_ref()
+            .map(|_| (a_back.clone(), a_code, spec.guards[0]));
         let mut step = vec![back.ok.clone(), a_back];
         step.extend(parks);
         step.extend(kept.iter().map(|&v| eq(&z.store[v], &head.store[v])));
+        let stability = self.witnesses.as_ref().map(|_| and(&step[2..]));
         step.extend([i_b, r_b, app("bvult", &[&v_b, &v_h])]);
-        self.obligations.push(implies(&vr, &and(&step)));
+        let holds = implies(&vr, &and(&step));
+        if let Some(witnesses) = &mut self.witnesses {
+            witnesses.push(Obligation {
+                holds: holds.clone(),
+                phase: Phase::Back(spec),
+                start: Some(head),
+                end: back,
+                guard,
+                stability,
+            });
+        }
+        self.obligations.push(holds);
         // the exit
         let exits = self.x.bool(and(&[ran.to_vec(), vec![done]].concat()))?;
         let v = self.x.bool(ite(&st.ok, &exits, &valid))?;

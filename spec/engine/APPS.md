@@ -80,7 +80,7 @@ Assumptions [I]:
 
 ## App B: 3D-stack thermal ledger (#43)
 
-One copy of the kernel's array per tier; thermal limit 100 W/cm² of footprint [I]; up to 256 tiers. Throughput ratio = the array's stacked runs/(s·cm²) over Baseline A's. `none` where no Baseline A workload does the work.
+One copy of the kernel's array per tier; thermal limit 100 W/cm² of footprint [I]; up to 256 tiers. In Gated mode, each endpoint fixes its `NullZero` hold/stop policy at its single-tier η and the table displays the high endpoint's tier load. Throughput ratio = the array's stacked runs/(s·cm²) over Baseline A's. `none` where no Baseline A workload does the work.
 
 ### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed)), hybrid bonds, η = 0.977
 

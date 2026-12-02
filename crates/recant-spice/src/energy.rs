@@ -132,6 +132,9 @@ pub fn integrate(t: &[f64], v: &[f64], i: &[f64], sign: f64, t0: f64, t1: f64) -
 /// consecutive time points: each step `[ta, tb]` contributes
 /// `(tb - ta) * (ia² + ia * ib + ib²) / 3`.
 pub fn integrate_sq(t: &[f64], i: &[f64], t0: f64, t1: f64) -> f64 {
+    if t.is_empty() || i.len() < t.len() || !(t0.is_finite() && t1.is_finite()) || t1 <= t0 {
+        return 0.0;
+    }
     let mut pts: Vec<(f64, f64)> = vec![(t0, interp(t, i, t0))];
     let lo = t.partition_point(|&x| x <= t0);
     let hi = t.partition_point(|&x| x < t1);
@@ -140,7 +143,8 @@ pub fn integrate_sq(t: &[f64], i: &[f64], t0: f64, t1: f64) -> f64 {
     pts.windows(2)
         .map(|w| {
             let ((ta, ia), (tb, ib)) = (w[0], w[1]);
-            (tb - ta) * (ia * ia + ia * ib + ib * ib) / 3.0
+            let dt = (tb - ta) / 3.0;
+            (dt * ia) * ia + (dt * ia) * ib + (dt * ib) * ib
         })
         .sum()
 }
@@ -279,6 +283,14 @@ mod tests {
         assert!((integrate_sq(&t, &constant, 0.0, 1.0) - 9.0).abs() < 1e-12);
         let ramp = [0.0, 3.0];
         assert!((integrate_sq(&t, &ramp, 0.0, 1.0) - 3.0).abs() < 1e-12);
+        assert_eq!(integrate_sq(&[], &[], 0.0, 1.0), 0.0);
+        assert_eq!(integrate_sq(&t, &[1.0], 0.0, 1.0), 0.0);
+        assert_eq!(integrate_sq(&t, &ramp, 1.0, 0.5), 0.0);
+        let huge = integrate_sq(&[0.0, 1e-200], &[1e200, 1e200], 0.0, 1e-200);
+        assert!(
+            huge.is_finite() && (huge / 1e200 - 1.0).abs() < 1e-12,
+            "got {huge}"
+        );
     }
 
     #[test]

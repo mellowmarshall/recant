@@ -105,7 +105,8 @@ pub struct StackRow {
     pub interconnect: &'static str,
     /// The single-tier η (the set's middle point).
     pub eta: f64,
-    /// A tier's power-clock load, F.
+    /// A tier's power-clock load at the high energy endpoint, F (in [`Mode::Gated`],
+    /// each endpoint fixes its `NullZero` hold/stop policy at its single-tier η).
     pub tier_load_f: f64,
     /// One tier's `W/cm²`, low..high energy end.
     pub w_per_cm2_per_tier: Pair,
@@ -171,7 +172,10 @@ fn grow_end(
             limit = Some(Limit::Delivery);
             break;
         };
-        let eta_3d = s.eta_3d_for_ct_per_delivered(eta, r_end);
+        let Ok(eta_3d) = s.eta_3d_for_ct_per_delivered(eta, r_end) else {
+            limit = Some(Limit::Delivery);
+            break;
+        };
         if eta_3d <= 0.0 {
             limit = Some(Limit::Delivery);
             break;
@@ -301,7 +305,7 @@ fn ratio(x: f64) -> String {
 /// [`rows`]'s order.
 pub fn markdown(rows: &[StackRow]) -> String {
     let mut s = format!(
-        "## App B: 3D-stack thermal ledger (#43)\n\nOne copy of the kernel's array per tier; thermal limit {STACK_THERMAL_LIMIT_W_PER_CM2} W/cm² of footprint [I]; up to {MAX_STACK_TIERS} tiers. Throughput ratio = the array's stacked runs/(s·cm²) over Baseline A's. `none` where no Baseline A workload does the work.\n"
+        "## App B: 3D-stack thermal ledger (#43)\n\nOne copy of the kernel's array per tier; thermal limit {STACK_THERMAL_LIMIT_W_PER_CM2} W/cm² of footprint [I]; up to {MAX_STACK_TIERS} tiers. In Gated mode, each endpoint fixes its `NullZero` hold/stop policy at its single-tier η and the table displays the high endpoint's tier load. Throughput ratio = the array's stacked runs/(s·cm²) over Baseline A's. `none` where no Baseline A workload does the work.\n"
     );
     let mut head = (String::new(), "");
     for r in rows {

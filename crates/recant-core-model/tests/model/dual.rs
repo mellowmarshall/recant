@@ -691,4 +691,21 @@ fn dual_issue_use_threads_counts_occupied_issue_slots_not_bundles_twice() {
         w.use_threads()
     );
     assert!((events.per_slot() - 1.5).abs() < 1e-12);
+    let interrupted = Events {
+        cycles: 6,
+        retired: 0,
+        bundles: 1,
+        ..Default::default()
+    };
+    let w_interrupted = recant_core_model::report::Workload {
+        events: &interrupted,
+        ..w
+    };
+    assert_eq!(w_interrupted.use_threads(), 0.0);
+    let fresh = Events::default();
+    let w_fresh = recant_core_model::report::Workload {
+        events: &fresh,
+        ..w
+    };
+    assert_eq!(w_fresh.use_threads(), 0.0);
 }

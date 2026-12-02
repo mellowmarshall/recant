@@ -1,8 +1,10 @@
 //! The slices on the real tools: the 8-level buffer slices of issues
 //! #1003 (1 bit row, 192 FETs) and #1009 (4 bit rows, 768 FETs), and the
-//! AND kernel of `recant-netlist` of #1013 (`d ^= a & b`, 4 AND stage
-//! cells, 184 FETs, from its chain's text form `kernels/and4.chain`; its
-//! bit 0 alone, one cell, first): KLayout 0.30.13 DRC (the ORFS ASAP7
+//! one-gate kernels of `recant-netlist`, each from its chain's text form
+//! `kernels/<name>.chain` (its bit 0 alone, one cell, first): the AND
+//! kernel of #1013 (`d ^= a & b`, 4 AND stage cells, 184 FETs), and the
+//! XOR and mux kernels of #1055 (`d ^= a ^ b` and `d ^= (s & a) | (~s &
+//! b)`, 4 stage cells of 96 FETs each): KLayout 0.30.13 DRC (the ORFS ASAP7
 //! deck: no violation at all, the tap columns meeting `ACTIVE.LUP.1`) and
 //! flat LVS on the power-clock grid, the grid's Elmore check, both mutants
 //! (two phase taps swapped: LVS fails; the grid's R dropped: the Elmore
@@ -31,10 +33,13 @@ fn dir(name: &str) -> PathBuf {
     d
 }
 
-/// The AND kernel's chain (#1013) with its first `bits` stages and the
-/// drivers they read.
-fn and_kernel(bits: usize) -> Chain {
-    let text = include_str!("../../../recant-netlist/kernels/and4.chain");
+const AND4: &str = include_str!("../../../recant-netlist/kernels/and4.chain");
+const XOR4: &str = include_str!("../../../recant-netlist/kernels/xor4.chain");
+const MUX4: &str = include_str!("../../../recant-netlist/kernels/mux4.chain");
+
+/// A one-gate kernel's chain (its text form `text`) with its first `bits`
+/// stages and the drivers they read.
+fn kernel(text: &str, bits: usize) -> Chain {
     let mut c = lal2_chain_text::parse(text).expect("chain");
     let stages: Vec<_> = (c.signals.iter())
         .filter(|s| matches!(s.kind, Kind::Stage { .. }))
@@ -147,11 +152,35 @@ fn four_bit_slice_is_clean_and_matches_at_10_mhz() {
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn and_stage_cell_is_clean_and_matches_at_10_mhz() {
-    flow("and1", &and_kernel(1), 46, 6, 0);
+    flow("and1", &kernel(AND4, 1), 46, 6, 0);
 }
 
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn and_kernel_slice_is_clean_and_matches_at_10_mhz() {
-    flow("and4", &and_kernel(4), 4 * 46, 6, 3);
+    flow("and4", &kernel(AND4, 4), 4 * 46, 6, 3);
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn xor_stage_cell_is_clean_and_matches_at_10_mhz() {
+    flow("xor1", &kernel(XOR4, 1), 96, 6, 0);
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn xor_kernel_slice_is_clean_and_matches_at_10_mhz() {
+    flow("xor4", &kernel(XOR4, 4), 4 * 96, 6, 3);
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn mux_stage_cell_is_clean_and_matches_at_10_mhz() {
+    flow("mux1", &kernel(MUX4, 1), 96, 6, 0);
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn mux_kernel_slice_is_clean_and_matches_at_10_mhz() {
+    flow("mux4", &kernel(MUX4, 4), 4 * 96, 6, 3);
 }

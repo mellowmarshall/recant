@@ -8,6 +8,10 @@
 //! recomputation of a forward value is the forward value itself, so its
 //! uncompute `x ⊕ x` folds to 0 (`d ^= a & b` from `d = 0` undoes to
 //! wiring, not to an XOR of two ANDs).
+//!
+//! **Select.** The OR of two ANDs on complementary selects, `(s ∧ x) ∨
+//! (¬s ∧ y)`, is the mux `s ? x : y` (issue #1055), one gate where the
+//! ANDs it reads are left unread (not live).
 
 use recant_spice::lal2_chain::Op;
 
@@ -164,9 +168,34 @@ impl Graph {
         }
     }
 
-    /// `a ∨ b` (De Morgan: the complement of an AND of complements).
+    /// `a ∨ b` (De Morgan: the complement of an AND of complements), or
+    /// the mux of a select (module notes).
     pub fn or(&mut self, a: Bit, b: Bit) -> Bit {
+        if let Some([s, x, y]) = self.select(a, b) {
+            return self.mux(s, x, y);
+        }
         !self.and(!a, !b)
+    }
+
+    /// `[s, x, y]` when `a` is `s ∧ x` and `b` is `¬s ∧ y` (either input
+    /// of either AND the select).
+    fn select(&self, a: Bit, b: Bit) -> Option<[Bit; 3]> {
+        let and = |b: Bit| match b {
+            Bit::Node { id, inv: false } => match &self.nodes[id].gate {
+                Gate::Op { op: Op::And, ins } => Some([ins[0], ins[1]]),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (p, q) = (and(a)?, and(b)?);
+        for i in 0..2 {
+            for j in 0..2 {
+                if p[i] == !q[j] {
+                    return Some([p[i], p[1 - i], q[1 - j]]);
+                }
+            }
+        }
+        None
     }
 
     /// `s ? x : y`.
@@ -275,6 +304,34 @@ mod tests {
                 assert!(ins.iter().all(|b| matches!(b, Bit::Node { .. })));
             }
         }
+    }
+
+    /// The OR of two ANDs on complementary selects is one mux, whatever
+    /// the order of each AND's inputs; on selects that are not
+    /// complements it stays an OR.
+    #[test]
+    fn an_or_of_selects_is_a_mux() {
+        let mut g = Graph::default();
+        let (s, x, y, t) = (g.input(0, 0), g.input(1, 0), g.input(2, 0), g.input(3, 0));
+        let (sx, ys) = (g.and(s, x), g.and(y, !s));
+        let m = g.or(sx, ys);
+        let Bit::Node { id, inv: false } = m else {
+            panic!("{m:?}")
+        };
+        let want = Gate::Op {
+            op: Op::Mux,
+            ins: vec![s, x, y],
+        };
+        assert_eq!(g.nodes[id].gate, want);
+        let tx = g.and(t, x);
+        let o = g.or(tx, ys);
+        for v in 0..16u32 {
+            let vals = g.eval(&|var, _| v >> var & 1 == 1);
+            let [s, x, y, t] = [0, 1, 2, 3].map(|i| v >> i & 1 == 1);
+            assert_eq!(m.value(&vals), if s { x } else { y }, "{v}");
+            assert_eq!(o.value(&vals), t && x || !s && y, "{v}");
+        }
+        assert!(!g.nodes.iter().skip(id + 1).any(|n| n.gate == want));
     }
 
     /// A gate of the same function on the same inputs is the earlier

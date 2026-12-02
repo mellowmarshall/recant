@@ -232,7 +232,7 @@ pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
 mod tests {
     use super::*;
     use crate::gates::Gate;
-    use crate::kernels::{ADDER, AND4, KERNELS};
+    use crate::kernels::{ADDER, AND4, KERNELS, MUX4, XOR4};
     use crate::netlist::of_kernel;
     use crate::report::{plan, waves};
     use recant_spice::lal2_chain_text;
@@ -281,38 +281,49 @@ mod tests {
         assert!(bad.check().unwrap_err().contains("reverse input"));
     }
 
-    /// The AND kernel (#1013) on the real lowering: checked against the
-    /// interpreter, forward and reverse, on all 256 `(a, b)`; one AND a
-    /// bit and no other gate in either half (the reverse half's AND is the
-    /// forward one, its XOR folded); a chain of 4 AND stages at level 1
-    /// and its drivers, whose text without the test bench's loads is the
-    /// slice's fixture `kernels/and4.chain`.
+    /// The one-gate kernels on the real lowering, AND (#1013), XOR and mux
+    /// (#1055): each checked against the interpreter, forward and reverse,
+    /// on every input; one gate a bit and no other gate in either half
+    /// (the reverse half's gate is the forward one, its XOR folded); a
+    /// chain of 4 stages of that gate at level 1 and its drivers, whose
+    /// text without the test bench's loads is the slice's fixture
+    /// `kernels/<name>.chain`.
     #[test]
-    fn the_and_kernel_is_and_stages_only() {
-        let (m, net) = of_kernel(&AND4).unwrap();
-        net.verify(&m, &(AND4.every)()).unwrap();
-        let gates: Vec<(Op, Half)> = (net.graph.nodes.iter())
-            .filter_map(|n| match &n.gate {
-                Gate::Op { op, .. } => Some((*op, n.half)),
-                Gate::Input { .. } => None,
-            })
-            .collect();
-        assert_eq!(gates, [(Op::And, Half::Forward); 4]);
-        assert!(net.end[2].iter().all(|b| *b == Bit::Const(false)));
-        let p = plan(&AND4).unwrap();
-        let mut c = chain(&p.net, &p.sched, &waves(&(AND4.vectors)(), 0, 4, &p.sched));
-        c.check().unwrap();
-        let ops: Vec<(Op, isize)> = (c.signals.iter())
-            .filter_map(|x| match &x.kind {
-                Kind::Stage { op, .. } => Some((*op, x.level)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(ops, [(Op::And, 1); 4]);
-        assert_eq!((c.signals.len(), c.loads.len(), c.cycles), (20, 4, 6));
-        c.loads.clear();
-        let text = lal2_chain_text::write(&c).unwrap();
-        assert_eq!(text, include_str!("../kernels/and4.chain"));
-        assert_eq!(lal2_chain_text::parse(&text), Ok(c));
+    fn the_one_gate_kernels_are_one_stage_a_bit() {
+        for (k, op, ins, text) in [
+            (AND4, Op::And, 2, include_str!("../kernels/and4.chain")),
+            (XOR4, Op::Xor, 2, include_str!("../kernels/xor4.chain")),
+            (MUX4, Op::Mux, 3, include_str!("../kernels/mux4.chain")),
+        ] {
+            let (m, net) = of_kernel(&k).unwrap();
+            net.verify(&m, &(k.every)()).unwrap();
+            let p = plan(&k).unwrap();
+            let gates: Vec<(Op, Half)> = (net.graph.nodes.iter())
+                .zip(&p.sched.live)
+                .filter_map(|(n, live)| match &n.gate {
+                    Gate::Op { op, .. } if *live => Some((*op, n.half)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(gates, [(op, Half::Forward); 4], "{}", k.name);
+            let zero = net.vars.iter().position(|v| v == "d").unwrap();
+            assert!(net.end[zero].iter().all(|b| *b == Bit::Const(false)));
+            let w = waves(&(k.vectors)(), 0, (k.vectors)().len(), &p.sched);
+            let mut c = chain(&p.net, &p.sched, &w);
+            c.check().unwrap();
+            let ops: Vec<(Op, isize)> = (c.signals.iter())
+                .filter_map(|x| match &x.kind {
+                    Kind::Stage { op, .. } => Some((*op, x.level)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ops, [(op, 1); 4], "{}", k.name);
+            let n = c.signals.len();
+            assert_eq!((n, c.loads.len()), (4 + 2 * 4 * ins, 4), "{}", k.name);
+            c.loads.clear();
+            let t = lal2_chain_text::write(&c).unwrap();
+            assert_eq!(t, text, "{}", k.name);
+            assert_eq!(lal2_chain_text::parse(&t), Ok(c));
+        }
     }
 }

@@ -75,13 +75,12 @@ impl Board {
             .all(|(n, o)| !blocks(sp, l, net, r, *n, o))
     }
 
-    /// The net of every shape on `l` that blocks `r` of net `net` (one
-    /// entry per shape).
-    pub fn blockers(&self, sp: &Models, l: Lay, net: usize, r: &Rect) -> Vec<usize> {
+    /// Every shape on `l` that blocks `r` of net `net`, with its net.
+    pub fn blockers(&self, sp: &Models, l: Lay, net: usize, r: &Rect) -> Vec<(usize, Rect)> {
         self.on[l as usize]
             .iter()
             .filter(|(n, o)| blocks(sp, l, net, r, *n, o))
-            .map(|(n, _)| *n)
+            .copied()
             .collect()
     }
 

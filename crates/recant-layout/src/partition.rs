@@ -83,8 +83,11 @@ fn nets(s: &Schematic) -> Vec<Vec<usize>> {
     on.into_values().filter(|v| v.len() > 1).collect()
 }
 
-/// The bisection tree of `s`'s devices.
-pub fn tree(s: &Schematic) -> Tree {
+/// The bisection trees of `s`'s devices: each split from the builder's
+/// order alone, then each from several starts ([`bisect`]). The fewest
+/// cuts per split need not give the fewest nets over a column, so the
+/// placement keeps the better of the two ([`crate::place::place`]).
+pub fn trees(s: &Schematic) -> [Tree; 2] {
     let nets = nets(s);
     let mut of: Vec<Vec<usize>> = vec![Vec::new(); s.fets.len()];
     for (k, n) in nets.iter().enumerate() {
@@ -92,16 +95,18 @@ pub fn tree(s: &Schematic) -> Tree {
             of[d].push(k);
         }
     }
-    split(&(0..s.fets.len()).collect::<Vec<_>>(), &nets, &of)
+    let all: Vec<usize> = (0..s.fets.len()).collect();
+    [false, true].map(|walks| split(&all, &nets, &of, walks))
 }
 
-fn split(cells: &[usize], nets: &[Vec<usize>], of: &[Vec<usize>]) -> Tree {
+fn split(cells: &[usize], nets: &[Vec<usize>], of: &[Vec<usize>], walks: bool) -> Tree {
     if cells.len() <= LEAF {
         return Tree::Leaf(cells.to_vec());
     }
-    let side = bisect(cells, nets, of);
+    let side = bisect(cells, nets, of, walks);
     let (a, b): (Vec<usize>, Vec<usize>) = cells.iter().partition(|c| !side[c]);
-    Tree::Split(Box::new(split(&a, nets, of)), Box::new(split(&b, nets, of)))
+    let half = |h: &[usize]| Box::new(split(h, nets, of, walks));
+    Tree::Split(half(&a), half(&b))
 }
 
 /// The cut of a side assignment: nets of `cells` on both sides.
@@ -116,16 +121,73 @@ fn cut(side: &BTreeMap<usize, bool>, nets: &[Vec<usize>]) -> usize {
 }
 
 /// Split `cells` in two (each side within a third of half), minimising
-/// the nets cut: Fiduccia–Mattheyses passes from the halves in index
-/// order (the builder's order), each pass moving every cell once by best
-/// gain and keeping the best prefix. `true` = the second half.
-fn bisect(cells: &[usize], nets: &[Vec<usize>], of: &[Vec<usize>]) -> BTreeMap<usize, bool> {
+/// the nets cut: Fiduccia–Mattheyses ([`refine`]) from the halves in
+/// index order (the builder's order), and with `walks` from more starts,
+/// the split of fewest cuts kept (the first on a tie): the first half of
+/// a breadth-first walk over the nets from every `n / 8`-th cell. A walk
+/// keeps the devices of a local net together where the builder's order
+/// may not: a stage's builder emits wire 0's gates before wire 1's, and
+/// its two forward gates share inputs and clocks the two reverse gates
+/// do not. `true` = the second half.
+fn bisect(
+    cells: &[usize],
+    nets: &[Vec<usize>],
+    of: &[Vec<usize>],
+    walks: bool,
+) -> BTreeMap<usize, bool> {
     let n = cells.len();
-    let mut side: BTreeMap<usize, bool> = cells
-        .iter()
-        .enumerate()
-        .map(|(k, &c)| (c, k >= n / 2))
-        .collect();
+    let halves = |order: &[usize]| -> BTreeMap<usize, bool> {
+        (order.iter().enumerate())
+            .map(|(k, &c)| (c, k >= n / 2))
+            .collect()
+    };
+    let mut best = refine(cells, nets, of, halves(cells));
+    let mut fewest = cut(&best, nets);
+    for k in (0..n).step_by((n / 8).max(1)).filter(|_| walks) {
+        let side = refine(cells, nets, of, halves(&walk(cells, nets, of, k)));
+        let c = cut(&side, nets);
+        if c < fewest {
+            (best, fewest) = (side, c);
+        }
+    }
+    best
+}
+
+/// `cells` in breadth-first order over the nets from `cells[k]` (the
+/// next unvisited cell in index order starts each further component).
+fn walk(cells: &[usize], nets: &[Vec<usize>], of: &[Vec<usize>], k: usize) -> Vec<usize> {
+    let mut seen: BTreeMap<usize, bool> = cells.iter().map(|&c| (c, false)).collect();
+    let mut order = Vec::with_capacity(cells.len());
+    let starts = std::iter::once(cells[k]).chain(cells.iter().copied());
+    for s in starts {
+        if seen[&s] {
+            continue;
+        }
+        seen.insert(s, true);
+        let mut queue = std::collections::VecDeque::from([s]);
+        while let Some(c) = queue.pop_front() {
+            order.push(c);
+            for d in of[c].iter().flat_map(|&e| &nets[e]) {
+                if seen.get(d) == Some(&false) {
+                    seen.insert(*d, true);
+                    queue.push_back(*d);
+                }
+            }
+        }
+    }
+    order
+}
+
+/// Fiduccia–Mattheyses passes from `side`, each pass moving every cell
+/// once by best gain and keeping the best prefix, until a pass cuts no
+/// fewer nets.
+fn refine(
+    cells: &[usize],
+    nets: &[Vec<usize>],
+    of: &[Vec<usize>],
+    mut side: BTreeMap<usize, bool>,
+) -> BTreeMap<usize, bool> {
+    let n = cells.len();
     let (lo, hi) = (n / 3, n - n / 3);
     let gain = |side: &BTreeMap<usize, bool>, c: usize| -> i64 {
         let me = side[&c];
@@ -203,10 +265,12 @@ mod tests {
         let r = Rules::asap7();
         for c in [Cell::Buffer, Cell::And, Cell::Latch] {
             let s = Schematic::lal2(&r, c, Flavor::Sram);
-            assert_eq!(tree(&s).leaves().len(), 1, "{}", s.name);
+            for t in trees(&s) {
+                assert_eq!(t.leaves().len(), 1, "{}", s.name);
+            }
         }
         let s = Schematic::lal2(&r, Cell::Cswap, Flavor::Sram);
-        let t = tree(&s);
+        let [t, _] = trees(&s);
         let leaves = t.leaves();
         assert!(leaves.len() >= 4 && leaves.iter().all(|l| l.len() <= LEAF));
         let local = |n: &str| ["ao", "bo", "co"].iter().any(|p| n.starts_with(p));

@@ -14,6 +14,10 @@ pub mod asm;
 pub mod asm_operand;
 pub mod check;
 pub mod code;
+#[doc = "Reversible debugging sessions for the PISA-T emulator."]
+pub mod debug;
+mod debug_cmd;
+mod debug_fmt;
 pub mod disasm;
 pub mod encoding;
 pub mod isa;

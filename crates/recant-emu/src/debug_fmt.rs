@@ -1,0 +1,160 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::{self, Write};
+
+use crate::debug::{Change, RunReport, Session, StepDiff, Stop, Watch};
+use crate::disasm::word_text;
+use crate::machine::{Dir, LIVE, NULL_ZERO, PEAK};
+
+impl fmt::Display for Watch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Reg(reg) => write!(f, "r{reg}"),
+            Self::Mem(addr) => write!(f, "mem[{addr}]"),
+            Self::Park(reg) => write!(f, "park[r{reg}]"),
+        }
+    }
+}
+
+fn park_name(word: u32) -> String {
+    match word {
+        LIVE => "Live".into(),
+        PEAK => "Peak".into(),
+        NULL_ZERO => "NullZero".into(),
+        _ => format!("Invalid({word})"),
+    }
+}
+
+impl fmt::Display for Change {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            target,
+            before,
+            after,
+        } = *self;
+        if matches!(target, Watch::Park(_)) {
+            write!(f, "{target}: {} -> {}", park_name(before), park_name(after))
+        } else {
+            write!(f, "{target}: {} -> {}", before as i32, after as i32)
+        }
+    }
+}
+
+pub(crate) fn step(out: &mut impl Write, diff: StepDiff) -> io::Result<()> {
+    let direction = match diff.direction {
+        Dir::Forward => 'F',
+        Dir::Backward => 'B',
+    };
+    let instruction = diff.instruction.as_deref().unwrap_or("-");
+    write!(out, "{direction} pc={} {instruction}", diff.pc)?;
+    if let Some(trap) = diff.trap {
+        return writeln!(out, " | {trap}");
+    }
+    write!(out, " | pc={}", diff.next_pc)?;
+    if let Some((before, after)) = diff.br {
+        write!(out, " | br: {} -> {}", before as i32, after as i32)?;
+    }
+    for change in diff.changes {
+        write!(out, " | {change}")?;
+    }
+    if let Some(word) = diff.input {
+        write!(out, " | in: {}", word as i32)?;
+    }
+    if let Some(word) = diff.output {
+        write!(out, " | out: {}", word as i32)?;
+    }
+    writeln!(out)
+}
+
+pub(crate) fn location(session: &Session, pc: u32) -> String {
+    let labels = session
+        .labels()
+        .iter()
+        .filter_map(|(label, &at)| (at == pc).then_some(label.as_str()))
+        .collect::<Vec<_>>();
+    if labels.is_empty() {
+        format!("pc={pc}")
+    } else {
+        format!("pc={pc} ({})", labels.join(", "))
+    }
+}
+
+pub(crate) fn stop(out: &mut impl Write, session: &Session, report: RunReport) -> io::Result<()> {
+    let at = location(session, session.machine().pc);
+    let steps = report.steps;
+    match report.stop {
+        Stop::Completed => writeln!(out, "stepped {steps} at {at}"),
+        Stop::Limit => writeln!(out, "step limit reached after {steps} steps at {at}"),
+        Stop::Start => writeln!(out, "start reached after {steps} steps at {at}"),
+        Stop::Breakpoint(_) => writeln!(out, "breakpoint at {at} after {steps} steps"),
+        Stop::Watchpoint(hits) => {
+            for (index, change) in hits {
+                writeln!(
+                    out,
+                    "watchpoint {index} at {at} after {steps} steps | {change}"
+                )?;
+            }
+            Ok(())
+        }
+        Stop::Trap { pc, trap } => {
+            let attempted = location(session, pc);
+            writeln!(
+                out,
+                "stopped: {trap} at {attempted} after {steps} steps | machine {at}"
+            )
+        }
+    }
+}
+
+pub(crate) fn regs(out: &mut impl Write, session: &Session) -> io::Result<()> {
+    for (i, &word) in session.machine().regs.iter().take(32).enumerate() {
+        let value = if i == 0 { 0 } else { word as i32 };
+        writeln!(out, "r{i}={value}")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn flags(out: &mut impl Write, session: &Session) -> io::Result<()> {
+    for (i, &word) in session.machine().park.iter().take(32).enumerate() {
+        writeln!(out, "park[r{i}]={}", park_name(word))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn mem(out: &mut impl Write, start: usize, words: &[u32]) -> io::Result<()> {
+    if words.is_empty() {
+        writeln!(out, "no data words")?;
+    }
+    for (i, &word) in words.iter().enumerate() {
+        writeln!(out, "mem[{}]={}", start + i, word as i32)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn disasm(out: &mut impl Write, session: &Session, window: usize) -> io::Result<()> {
+    let machine = session.machine();
+    let pc = machine.pc as usize;
+    let start = pc.saturating_sub(window);
+    let end = pc
+        .saturating_add(window)
+        .saturating_add(1)
+        .min(machine.prog.len());
+    if pc >= machine.prog.len() {
+        writeln!(out, "pc={pc} is outside program memory")?;
+    }
+    let mut labels = BTreeMap::<usize, Vec<&str>>::new();
+    for (label, &at) in session.labels() {
+        let at = at as usize;
+        if (start..end).contains(&at) {
+            labels.entry(at).or_default().push(label);
+        }
+    }
+    for (i, &word) in machine.prog.iter().enumerate().take(end).skip(start) {
+        if let Some(names) = labels.get(&i) {
+            writeln!(out, "  {}:", names.join(": "))?;
+        }
+        let marker = if i == pc { '>' } else { ' ' };
+        writeln!(out, "{marker} {i}: {}", word_text(word))?;
+    }
+    Ok(())
+}

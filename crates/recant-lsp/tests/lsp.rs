@@ -334,9 +334,16 @@ fn feistel_outline_hover_definition_and_completion() {
         );
     }
     let round = outline_entry(&outline, "round");
+    let range_start = span(
+        &text,
+        "#[budget(erased_bits <= 0, data <= 38, control <= 45)]",
+    );
     let start = span(&text, "procedure round(");
     let end = span(&text, "s.l <=> s.r") + "s.l <=> s.r".len();
-    assert_eq!(field(round, "range"), &range(&text, start, end - start));
+    assert_eq!(
+        field(round, "range"),
+        &range(&text, range_start, end - range_start)
+    );
     assert_eq!(field(round, "selectionRange"), &range(&text, start + 10, 5));
 
     let call = span(&text, "call round(b, kw)");

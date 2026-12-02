@@ -89,8 +89,6 @@ if isinstance(pkgs, list) and pkgs:
   setup_log="$work/setup.log"
   tools="$ci_data_root/recant-tools"
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-  # Keep workers * test_threads <= cores so multi-binary runs saturate CPU
-  # without oversubscribing RAM into swap on 12 GB WSL2 CI workers (#1091).
   t1_workers=$((cores >= 12 ? 4 : 2))
   t1_threads=$((cores / t1_workers))
   [ "$t1_threads" -lt 1 ] && t1_threads=1
@@ -143,7 +141,7 @@ if isinstance(pkgs, list) and pkgs:
     t2_pid=$!
   fi
   if [ "$need_t3" -eq 1 ]; then
-    runlog --ci-suite tier3 -- runlog --name tier3 -- nice -n 19 timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$heavy_threads" "${pkg_args[@]}" &
+    runlog --ci-suite tier3 -- runlog --name tier3 -- nice -n 19 timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$heavy_budget" "${pkg_args[@]}" &
     t3_pid=$!
   fi
 

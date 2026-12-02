@@ -68,6 +68,7 @@ mod resolve;
 mod resolve_path;
 pub mod runs;
 mod scoped;
+mod secret;
 mod signed;
 pub mod span;
 mod specialize;

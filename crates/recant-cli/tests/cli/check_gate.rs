@@ -89,7 +89,7 @@ fn a_program_with_diagnostics_is_not_proved_or_costed() {
     );
     assert!(
         r.out
-            .contains("\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L10\"]")
+            .contains("\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L8\",\"L10\"]")
     );
 }
 
@@ -115,7 +115,7 @@ fn prove_without_z3_fails_and_names_why() {
     assert_eq!(h.code, Exit::Diagnostics);
     assert!(
         h.out
-            .ends_with(": FAILED (laws checked: L1, L2, L3, L6, L7, L10)\n"),
+            .ends_with(": FAILED (laws checked: L1, L2, L3, L6, L7, L8, L10)\n"),
         "{}",
         h.out
     );
@@ -135,11 +135,9 @@ fn budgets_pass_a_real_budget_and_refuse_a_tight_one() {
     let r = recant(&["check", &f, "--budgets", &b, "--json"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     assert!(r.out.starts_with("{\"ok\":true,"), "{}", r.out);
-    assert!(
-        r.out.contains(
-            "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L6\",\"L7\",\"L10\"]"
-        )
-    );
+    assert!(r.out.contains(
+        "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L6\",\"L7\",\"L8\",\"L10\"]"
+    ));
     assert!(
         r.out
             .contains("\"program\":\"spec/lang/examples/dot_product.rc\",\"label\":\"CALIBRATED (stage2-10MHz, sim inputs; gate closed); [I]: class forward")

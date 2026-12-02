@@ -51,20 +51,24 @@ impl ConstWord {
     }
 }
 
-/// One parsed field inside `struct Type { ... }`.
+/// One parsed field inside `struct Type { ... }`; `secret` when the field
+/// is declared `secret` (Law L8, [`crate::secret`]).
 pub(crate) enum FieldDecl {
     Scalar {
         name: Name,
         ty: ScalarType,
+        secret: bool,
     },
     Array {
         name: Name,
         elem_ty: ScalarType,
         size: ConstWord,
+        secret: bool,
     },
     Struct {
         type_name: Name,
         name: Name,
+        secret: bool,
     },
 }
 
@@ -81,15 +85,18 @@ pub(crate) enum TopDecl {
     StructVar {
         type_name: Name,
         name: Name,
+        secret: bool,
     },
     Array {
         name: Name,
         elem_ty: ScalarType,
         size: ConstWord,
+        secret: bool,
     },
     Scalar {
         name: Name,
         ty: ScalarType,
+        secret: bool,
     },
 }
 
@@ -113,6 +120,8 @@ pub(crate) enum FieldKind {
 pub(crate) struct StructField {
     pub(crate) name: String,
     pub(crate) kind: FieldKind,
+    /// Declared `secret`: every leaf word under it is secret (Law L8).
+    pub(crate) secret: bool,
 }
 
 /// A named struct type definition: unique fields in declaration order.
@@ -308,7 +317,9 @@ pub(crate) fn build_decls(
             TopDecl::StructDef { name, fields } => {
                 define_struct(name, fields, &mut layout, &arrays, errors);
             }
-            TopDecl::StructVar { type_name, name } => {
+            TopDecl::StructVar {
+                type_name, name, ..
+            } => {
                 if let Some(what) = existing_kind(&name.text, &layout, &arrays) {
                     let msg = if what == "struct" {
                         format!("struct `{}` is declared twice", name.text)
@@ -363,6 +374,7 @@ pub(crate) fn build_decls(
                 name,
                 elem_ty,
                 size,
+                ..
             } => {
                 declare_top_array(
                     name,
@@ -374,7 +386,7 @@ pub(crate) fn build_decls(
                     errors,
                 );
             }
-            TopDecl::Scalar { name: v, ty } => {
+            TopDecl::Scalar { name: v, ty, .. } => {
                 if let Some(what) = non_scalar_kind(&v.text, &layout, &arrays) {
                     errors.push(Diagnostic::new(
                         Code::Duplicate,

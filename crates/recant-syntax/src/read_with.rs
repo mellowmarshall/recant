@@ -143,15 +143,21 @@ impl Reader<'_> {
             return Err(self.odd(l));
         };
         let explicit = self.scalar_type(l)?;
-        let (e, init_ty) = self.expr_typed(e_cst)?;
+        let (e, init_ty, taint) = self.expr_typed(e_cst)?;
         let x = self.name(x)?;
+        let mut locals = self.locals.borrow_mut();
         let ty = typecheck_stmt::check_local_init(
             explicit,
             init_ty,
             self.span(e_cst),
-            &mut self.locals.borrow_mut().errors,
+            &mut locals.errors,
         );
-        let slot = (self.locals.borrow_mut()).open_as(&x, false, ty, "`let` temporary");
+        let slot = locals.open_as(&x, false, ty, "`let` temporary");
+        if self.secret(l) {
+            locals.mark_secret(&slot);
+        }
+        locals.secret_init(&slot, "this `let`", [&taint, &None]);
+        drop(locals);
         let kind = StmtKind::Update {
             op: UpdateOp::Xor,
             x: slot.clone(),

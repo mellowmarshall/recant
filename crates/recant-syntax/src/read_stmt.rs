@@ -29,19 +29,22 @@ impl Reader<'_> {
     /// A place (`x`, `a`, `s`, or nested field) passed as a `call` or `uncall` argument.
     fn arg_place(&self, n: &Cst) -> Result<Arg, Diagnostic> {
         let path = self.place(n)?;
-        Ok(self.locals.borrow_mut().arg_place(path))
+        let mut locals = self.locals.borrow_mut();
+        let mut arg = locals.arg_place(path);
+        arg.secret = locals.arg_leaves(&arg);
+        Ok(arg)
     }
 
+    /// `a[e]`: the array, its element type and the index, whose taint is an
+    /// address (`R-SEC-002`).
     fn array_element(&self, n: &Cst) -> Result<(Name, Option<ScalarType>, Expr), Diagnostic> {
         match (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) {
             ([p], [e]) => {
                 let (array, elem_ty) = self.locals.borrow_mut().array_place(self.place(p)?);
-                let (index, idx_ty) = self.expr_typed(e)?;
-                typecheck_stmt::check_array_index(
-                    idx_ty,
-                    self.span(e),
-                    &mut self.locals.borrow_mut().errors,
-                );
+                let (index, idx_ty, taint) = self.expr_typed(e)?;
+                let mut locals = self.locals.borrow_mut();
+                typecheck_stmt::check_array_index(idx_ty, self.span(e), &mut locals.errors);
+                locals.secret_address(&taint, "an array element");
                 Ok((array, elem_ty, index))
             }
             _ => Err(self.odd(n)),
@@ -66,7 +69,7 @@ impl Reader<'_> {
         Ok(Some(match (s.rule, &exprs[..], &bodies[..], &names[..]) {
             (Rule::LocalStatement, [e_cst, d_cst], [b], [x, y]) => {
                 let explicit = self.scalar_type(s)?;
-                let (e, init_ty) = self.expr_typed(e_cst)?;
+                let (e, init_ty, e_taint) = self.expr_typed(e_cst)?;
                 let (x, y) = (self.name(x)?, self.name(y)?);
                 let ty = typecheck_stmt::check_local_init(
                     explicit,
@@ -75,16 +78,17 @@ impl Reader<'_> {
                     &mut self.locals.borrow_mut().errors,
                 );
                 let slot = self.locals.borrow_mut().open(&x, false, ty);
+                if self.secret(s) {
+                    self.locals.borrow_mut().mark_secret(&slot);
+                }
                 let b = self.stmts(b)?;
                 self.locals.borrow_mut().delocal(&x, &y);
-                let (d, delocal_ty) = self.expr_typed(d_cst)?;
-                typecheck_stmt::check_assign(
-                    ty,
-                    delocal_ty,
-                    self.span(d_cst),
-                    &mut self.locals.borrow_mut().errors,
-                );
-                self.locals.borrow_mut().close();
+                let (d, delocal_ty, d_taint) = self.expr_typed(d_cst)?;
+                let mut locals = self.locals.borrow_mut();
+                typecheck_stmt::check_assign(ty, delocal_ty, self.span(d_cst), &mut locals.errors);
+                locals.secret_init(&slot, "this `local`", [&e_taint, &d_taint]);
+                locals.close();
+                drop(locals);
                 scoped::local(&slot, e, b, d, span)
             }
             (Rule::ForStatement, [], [b], [i]) => {
@@ -136,16 +140,13 @@ impl Reader<'_> {
                     .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
                 let (x, tx) = self.write_place(x)?;
-                let (e, te) = self.expr_typed(e_cst)?;
+                let (e, te, taint) = self.expr_typed(e_cst)?;
+                let mut locals = self.locals.borrow_mut();
                 if let Some(tx) = tx {
-                    typecheck_stmt::check_update(
-                        op,
-                        tx,
-                        te,
-                        span,
-                        &mut self.locals.borrow_mut().errors,
-                    );
+                    typecheck_stmt::check_update(op, tx, te, span, &mut locals.errors);
                 }
+                locals.secret_update(op, &x, &taint, false);
+                drop(locals);
                 RawStmt::Core(Stmt {
                     kind: StmtKind::Update { op, x, e },
                     span,
@@ -154,15 +155,12 @@ impl Reader<'_> {
             (Rule::Swap, [], [], [], [x, y]) => {
                 let (x, tx) = self.write_place(x)?;
                 let (y, ty) = self.write_place(y)?;
+                let mut locals = self.locals.borrow_mut();
                 if let (Some(tx), Some(ty)) = (tx, ty) {
-                    typecheck_stmt::check_same_type(
-                        "swap",
-                        tx,
-                        ty,
-                        span,
-                        &mut self.locals.borrow_mut().errors,
-                    );
+                    typecheck_stmt::check_same_type("swap", tx, ty, span, &mut locals.errors);
                 }
+                locals.secret_move(&x, &y, false, span);
+                drop(locals);
                 RawStmt::Core(Stmt {
                     kind: StmtKind::Swap(x, y),
                     span,
@@ -180,23 +178,22 @@ impl Reader<'_> {
                     return Err(self.odd(w));
                 };
                 let (x, tx) = self.write_place(x)?;
-                let (e, idx_ty) = self.expr_typed(e_cst)?;
+                let (e, idx_ty, taint) = self.expr_typed(e_cst)?;
+                let op = match s.rule {
+                    Rule::MemoryExchange => MemOp::Exch,
+                    _ => MemOp::Xor,
+                };
                 {
                     let mut locals = self.locals.borrow_mut();
                     if let Some(tx) = tx {
                         typecheck_stmt::check_raw_mem_target(tx, x.span, &mut locals.errors);
                     }
                     typecheck_stmt::check_array_index(idx_ty, self.span(e_cst), &mut locals.errors);
+                    locals.secret_address(&taint, "a data-memory word `m[e]`");
+                    locals.secret_memory(op, &x, span);
                 }
                 RawStmt::Core(Stmt {
-                    kind: StmtKind::Mem {
-                        op: match s.rule {
-                            Rule::MemoryExchange => MemOp::Exch,
-                            _ => MemOp::Xor,
-                        },
-                        x,
-                        e,
-                    },
+                    kind: StmtKind::Mem { op, x, e },
                     span,
                 })
             }
@@ -210,15 +207,12 @@ impl Reader<'_> {
                     Rule::ArrayExchange => (MemOp::Exch, "exchange"),
                     _ => (MemOp::Xor, "xor"),
                 };
+                let mut locals = self.locals.borrow_mut();
                 if let (Some(tx), Some(et)) = (tx, elem_ty) {
-                    typecheck_stmt::check_same_type(
-                        what,
-                        tx,
-                        et,
-                        span,
-                        &mut self.locals.borrow_mut().errors,
-                    );
+                    typecheck_stmt::check_same_type(what, tx, et, span, &mut locals.errors);
                 }
+                locals.secret_move(&x, &array, op == MemOp::Xor, span);
+                drop(locals);
                 RawStmt::ArrayAccess {
                     kind: ArrayAccessKind::Mem { op, x },
                     array,
@@ -236,17 +230,14 @@ impl Reader<'_> {
                     .first()
                     .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
-                let (rhs, rhs_ty) = self.expr_typed(rhs_cst)?;
+                let (rhs, rhs_ty, taint) = self.expr_typed(rhs_cst)?;
+                let mut locals = self.locals.borrow_mut();
                 if let Some(et) = elem_ty {
-                    typecheck_stmt::check_update(
-                        op,
-                        et,
-                        rhs_ty,
-                        span,
-                        &mut self.locals.borrow_mut().errors,
-                    );
+                    typecheck_stmt::check_update(op, et, rhs_ty, span, &mut locals.errors);
                 }
-                let slot = self.locals.borrow_mut().fresh_temp("_arr", span);
+                locals.secret_update(op, &array, &taint, true);
+                let slot = locals.fresh_temp("_arr", span);
+                drop(locals);
                 RawStmt::ArrayAccess {
                     kind: ArrayAccessKind::Update { op, slot, rhs },
                     array,
@@ -267,29 +258,31 @@ impl Reader<'_> {
                 };
                 RawStmt::Core(Stmt { kind, span })
             }
-            (Rule::BurnStatement, [], [], [], [x]) => RawStmt::Core(Stmt {
-                kind: StmtKind::Burn(self.write_place(x)?.0),
-                span,
-            }),
+            (Rule::BurnStatement, [], [], [], [x]) => {
+                let x = self.write_place(x)?.0;
+                self.locals.borrow_mut().secret_burn(&x);
+                RawStmt::Core(Stmt {
+                    kind: StmtKind::Burn(x),
+                    span,
+                })
+            }
             // assert e: if 1 then skip else skip fi e (crate::scoped)
             (Rule::AssertStatement, [e_cst], [], [], []) => {
-                let (e, e_ty) = self.expr_typed(e_cst)?;
-                typecheck_stmt::check_cond(
-                    e_ty,
-                    self.span(e_cst),
-                    &mut self.locals.borrow_mut().errors,
-                );
+                let (e, e_ty, taint) = self.expr_typed(e_cst)?;
+                let mut locals = self.locals.borrow_mut();
+                typecheck_stmt::check_cond(e_ty, self.span(e_cst), &mut locals.errors);
+                locals.secret_control(&taint, "this `assert`");
+                drop(locals);
                 scoped::assert(e, span)
             }
             (Rule::IfStatement, [c_cst, rest @ ..], [t, else_rest @ ..], [], [])
                 if rest.len() <= 1 && else_rest.len() <= 1 =>
             {
-                let (c, c_ty) = self.expr_typed(c_cst)?;
-                typecheck_stmt::check_cond(
-                    c_ty,
-                    self.span(c_cst),
-                    &mut self.locals.borrow_mut().errors,
-                );
+                let (c, c_ty, taint) = self.expr_typed(c_cst)?;
+                let mut locals = self.locals.borrow_mut();
+                typecheck_stmt::check_cond(c_ty, self.span(c_cst), &mut locals.errors);
+                locals.secret_control(&taint, "the condition of this `if`");
+                drop(locals);
                 let t = self.stmts(t)?;
                 let f = match else_rest {
                     [f] => self.stmts(f)?,
@@ -300,12 +293,10 @@ impl Reader<'_> {
                 };
                 let (d, fi_span) = match rest {
                     [d_cst] => {
-                        let (d_expr, d_ty) = self.expr_typed(d_cst)?;
-                        typecheck_stmt::check_cond(
-                            d_ty,
-                            self.span(d_cst),
-                            &mut self.locals.borrow_mut().errors,
-                        );
+                        let (d_expr, d_ty, taint) = self.expr_typed(d_cst)?;
+                        let mut locals = self.locals.borrow_mut();
+                        typecheck_stmt::check_cond(d_ty, self.span(d_cst), &mut locals.errors);
+                        locals.secret_control(&taint, "the `fi` assertion of this `if`");
                         (Some(d_expr), span)
                     }
                     _ => {
@@ -344,12 +335,11 @@ impl Reader<'_> {
             }
             // an omitted loop part is `loop skip`
             (Rule::LoopStatement, [a_cst, c_cst], [b, r @ ..], [], []) if r.len() <= 1 => {
-                let (a, a_ty) = self.expr_typed(a_cst)?;
-                typecheck_stmt::check_cond(
-                    a_ty,
-                    self.span(a_cst),
-                    &mut self.locals.borrow_mut().errors,
-                );
+                let (a, a_ty, taint) = self.expr_typed(a_cst)?;
+                let mut locals = self.locals.borrow_mut();
+                typecheck_stmt::check_cond(a_ty, self.span(a_cst), &mut locals.errors);
+                locals.secret_control(&taint, "the `from` assertion of this loop");
+                drop(locals);
                 let b = self.stmts(b)?;
                 let r = match r {
                     [r] => self.stmts(r)?,
@@ -358,12 +348,11 @@ impl Reader<'_> {
                         span,
                     })],
                 };
-                let (c, c_ty) = self.expr_typed(c_cst)?;
-                typecheck_stmt::check_cond(
-                    c_ty,
-                    self.span(c_cst),
-                    &mut self.locals.borrow_mut().errors,
-                );
+                let (c, c_ty, taint) = self.expr_typed(c_cst)?;
+                let mut locals = self.locals.borrow_mut();
+                typecheck_stmt::check_cond(c_ty, self.span(c_cst), &mut locals.errors);
+                locals.secret_control(&taint, "the `until` condition of this loop");
+                drop(locals);
                 RawStmt::Loop { a, b, r, c, span }
             }
             _ => return Err(self.odd(s)),

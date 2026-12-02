@@ -21,6 +21,7 @@ use crate::grammar::Rule;
 use crate::lexer::{Kind, Token};
 use crate::params::{self, RawProc};
 use crate::scoped::Locals;
+use crate::secret::Taint;
 use crate::signed::{self, At};
 use crate::span::Span;
 use crate::structs::{ConstWord, StructLayout};
@@ -258,28 +259,40 @@ impl<'a> Reader<'a> {
         Ok(self.locals.borrow_mut().const_word(&cw).unwrap_or(0))
     }
 
-    /// An expression production and its static type.
-    pub(crate) fn expr_typed(&self, n: &Cst) -> Result<(Expr, ExprType), Diagnostic> {
-        self.expr_depth(n).map(|(e, ty, _)| (e, ty))
+    /// An expression production, its static type, and the first secret word
+    /// it reads outside a `declassify` (Law L8, [`crate::secret`]).
+    pub(crate) fn expr_typed(&self, n: &Cst) -> Result<(Expr, ExprType, Taint), Diagnostic> {
+        self.expr_depth(n).map(|(e, ty, _, taint)| (e, ty, taint))
     }
 
-    /// The expression of `n`, its inferred [`ExprType`], and the depth of its
-    /// tree. A chain of left-grouped operators nests one level per operator, so
-    /// a long flat chain is refused here at [`MAX_DEPTH`], as the engine
-    /// refuses deep nesting: every pass walks expressions recursively.
-    fn expr_depth(&self, n: &Cst) -> Result<(Expr, ExprType, usize), Diagnostic> {
+    /// The expression of `n`, its inferred [`ExprType`], the depth of its
+    /// tree and its taint. A chain of left-grouped operators nests one level
+    /// per operator, so a long flat chain is refused here at [`MAX_DEPTH`], as
+    /// the engine refuses deep nesting: every pass walks expressions
+    /// recursively. Any operator over a secret operand is secret;
+    /// `declassify(e)` is `e`, public.
+    fn expr_depth(&self, n: &Cst) -> Result<(Expr, ExprType, usize, Taint), Diagnostic> {
         let span = self.span(n);
         let at = |kind| Expr { kind, span };
         match n.rule {
             Rule::Number => {
                 let v = self.number(n)?;
-                return Ok((at(ExprKind::Lit(v)), ExprType::Literal(v), 1));
+                return Ok((at(ExprKind::Lit(v)), ExprType::Literal(v), 1, None));
             }
             Rule::Place => {
                 let (e, ty) = self.read_place(n)?;
-                return Ok((e, ty, 1));
+                let taint = self.place_taint(n, &e)?;
+                return Ok((e, ty, 1, taint));
             }
-            Rule::ArrayRead => return Ok((at(ExprKind::Lit(0)), ExprType::Error, 1)),
+            Rule::ArrayRead => return Ok((at(ExprKind::Lit(0)), ExprType::Error, 1, None)),
+            Rule::DeclassifyValue => {
+                let [inner] = kids(n, Rule::Expression)[..] else {
+                    return Err(self.odd(n));
+                };
+                let (mut e, ty, d, _) = self.expr_depth(inner)?;
+                e.span = span;
+                return Ok((e, ty, d + 1, None));
+            }
             _ => {}
         }
         let parts: Vec<&Cst> = n
@@ -292,25 +305,25 @@ impl<'a> Reader<'a> {
         };
         match (operator(first), rest) {
             (Some(Operator::Not), [a]) => {
-                let (a, ty, d) = self.expr_depth(a)?;
+                let (a, ty, d, t) = self.expr_depth(a)?;
                 let out_ty = typecheck::check_not(ty, span, &mut self.locals.borrow_mut().errors);
-                return Ok((at(ExprKind::Not(Box::new(a))), out_ty, d + 1));
+                return Ok((at(ExprKind::Not(Box::new(a))), out_ty, d + 1, t));
             }
             // -a: 0 - a (crate::derived_ops); an operand never starts a
             // binary production, so a `-` first is the prefix
             (Some(Operator::Bin(BinOp::Sub)), [a]) => {
-                let (a, ty, d) = self.expr_depth(a)?;
+                let (a, ty, d, t) = self.expr_depth(a)?;
                 let out_ty =
                     typecheck::check_negate(ty, span, &mut self.locals.borrow_mut().errors);
                 let at = At {
                     op: span,
                     whole: span,
                 };
-                return Ok((derived_ops::negate(a, at), out_ty, d + 1));
+                return Ok((derived_ops::negate(a, at), out_ty, d + 1, t));
             }
             // ~a: a ^ 0xFFFFFFFF, the literal at the `~`
             (Some(Operator::Complement), [a]) => {
-                let (a, ty, d) = self.expr_depth(a)?;
+                let (a, ty, d, t) = self.expr_depth(a)?;
                 let out_ty =
                     typecheck::check_complement(ty, span, &mut self.locals.borrow_mut().errors);
                 let ones = Expr {
@@ -318,16 +331,16 @@ impl<'a> Reader<'a> {
                     span: self.span(first),
                 };
                 let kind = ExprKind::Bin(BinOp::Xor, Box::new(a), Box::new(ones));
-                return Ok((at(kind), out_ty, d + 1));
+                return Ok((at(kind), out_ty, d + 1, t));
             }
             _ => {}
         }
-        let (mut acc, mut acc_ty, mut depth) = self.expr_depth(first)?;
+        let (mut acc, mut acc_ty, mut depth, mut taint) = self.expr_depth(first)?;
         if rest.is_empty() {
             // one operand: the expression of `n` itself, with the
             // parentheses `n` writes around it
             acc.span = span;
-            return Ok((acc, acc_ty, depth));
+            return Ok((acc, acc_ty, depth, taint));
         }
         for pair in rest.chunks(2) {
             let [op, rhs] = pair else {
@@ -336,8 +349,9 @@ impl<'a> Reader<'a> {
             let span = acc.span.to(self.span(rhs));
             let kind = match operator(op) {
                 Some(Operator::Bin(b)) => {
-                    let (r, r_ty, d) = self.expr_depth(rhs)?;
+                    let (r, r_ty, d, t) = self.expr_depth(rhs)?;
                     depth = depth.max(d);
+                    taint = taint.or(t);
                     acc_ty = typecheck::check_bin(
                         b,
                         acc_ty,
@@ -368,8 +382,9 @@ impl<'a> Reader<'a> {
                     depth += d.depth() - 1;
                     match d {
                         Derived::Binary(b) => {
-                            let (r, r_ty, rd) = self.expr_depth(rhs)?;
+                            let (r, r_ty, rd, t) = self.expr_depth(rhs)?;
                             depth = depth.max(rd + d.depth() - 1);
+                            taint = taint.or(t);
                             acc_ty = typecheck_cmp::check_derived_bin(
                                 b,
                                 acc_ty,
@@ -401,6 +416,6 @@ impl<'a> Reader<'a> {
                 return Err(too_deep(self.span(op), false));
             }
         }
-        Ok((acc, acc_ty, depth))
+        Ok((acc, acc_ty, depth, taint))
     }
 }

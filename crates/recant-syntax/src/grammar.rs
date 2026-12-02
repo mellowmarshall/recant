@@ -32,6 +32,8 @@ pub enum Rule {
     ArrayDeclaration,
     /// `variable declaration`
     VariableDeclaration,
+    /// `secret qualifier`
+    SecretQualifier,
     /// `scalar type`
     ScalarType,
     /// `type bool`
@@ -244,6 +246,8 @@ pub enum Rule {
     Primary,
     /// `old value`
     OldValue,
+    /// `declassify value`
+    DeclassifyValue,
     /// `memory read`
     MemoryRead,
     /// `array read`
@@ -286,7 +290,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 137] = [
+    pub const ALL: [Rule; 139] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::ImportDeclaration,
@@ -299,6 +303,7 @@ impl Rule {
         Rule::StructDeclaration,
         Rule::ArrayDeclaration,
         Rule::VariableDeclaration,
+        Rule::SecretQualifier,
         Rule::ScalarType,
         Rule::TypeBool,
         Rule::TypeI8,
@@ -405,6 +410,7 @@ impl Rule {
         Rule::Complement,
         Rule::Primary,
         Rule::OldValue,
+        Rule::DeclassifyValue,
         Rule::MemoryRead,
         Rule::ArrayRead,
         Rule::LeftParenthesis,
@@ -441,6 +447,7 @@ impl Rule {
             Rule::StructDeclaration => "struct declaration",
             Rule::ArrayDeclaration => "array declaration",
             Rule::VariableDeclaration => "variable declaration",
+            Rule::SecretQualifier => "secret qualifier",
             Rule::ScalarType => "scalar type",
             Rule::TypeBool => "type bool",
             Rule::TypeI8 => "type i8",
@@ -547,6 +554,7 @@ impl Rule {
             Rule::Complement => "complement",
             Rule::Primary => "primary",
             Rule::OldValue => "old value",
+            Rule::DeclassifyValue => "declassify value",
             Rule::MemoryRead => "memory read",
             Rule::ArrayRead => "array read",
             Rule::LeftParenthesis => "left parenthesis",
@@ -584,6 +592,7 @@ impl Rule {
             Rule::StructDeclaration => &BODY_STRUCT_DECLARATION,
             Rule::ArrayDeclaration => &BODY_ARRAY_DECLARATION,
             Rule::VariableDeclaration => &BODY_VARIABLE_DECLARATION,
+            Rule::SecretQualifier => &BODY_SECRET_QUALIFIER,
             Rule::ScalarType => &BODY_SCALAR_TYPE,
             Rule::TypeBool => &BODY_TYPE_BOOL,
             Rule::TypeI8 => &BODY_TYPE_I8,
@@ -690,6 +699,7 @@ impl Rule {
             Rule::Complement => &BODY_COMPLEMENT,
             Rule::Primary => &BODY_PRIMARY,
             Rule::OldValue => &BODY_OLD_VALUE,
+            Rule::DeclassifyValue => &BODY_DECLASSIFY_VALUE,
             Rule::MemoryRead => &BODY_MEMORY_READ,
             Rule::ArrayRead => &BODY_ARRAY_READ,
             Rule::LeftParenthesis => &BODY_LEFT_PARENTHESIS,
@@ -715,6 +725,7 @@ impl Rule {
     /// The terminal that is the whole body of the production, if one is.
     pub const fn terminal(self) -> Option<&'static str> {
         match self {
+            Rule::SecretQualifier => Some("secret"),
             Rule::TypeBool => Some("bool"),
             Rule::TypeI8 => Some("i8"),
             Rule::TypeU8 => Some("u8"),
@@ -783,9 +794,10 @@ static BODY_CONST_WORD: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Ru
 static BODY_STRUCT_DEFINITION: Node = Node::Seq(&[Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Ref(Rule::FieldList), Node::Ref(Rule::RightBrace)]);
 static BODY_FIELD_LIST: Node = Node::Seq(&[Node::Ref(Rule::FieldDeclaration), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::FieldDeclaration)]))]);
 static BODY_FIELD_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);
-static BODY_STRUCT_DECLARATION: Node = Node::Seq(&[Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Identifier)]);
-static BODY_ARRAY_DECLARATION: Node = Node::Seq(&[Node::Term("array"), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
-static BODY_VARIABLE_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier)]);
+static BODY_STRUCT_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Identifier)]);
+static BODY_ARRAY_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Term("array"), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
+static BODY_VARIABLE_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier)]);
+static BODY_SECRET_QUALIFIER: Node = Node::Term("secret");
 static BODY_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::TypeBool), Node::Ref(Rule::TypeI8), Node::Ref(Rule::TypeU8), Node::Ref(Rule::TypeI16), Node::Ref(Rule::TypeU16), Node::Ref(Rule::TypeI32), Node::Ref(Rule::TypeU32)]);
 static BODY_TYPE_BOOL: Node = Node::Term("bool");
 static BODY_TYPE_I8: Node = Node::Term("i8");
@@ -847,11 +859,11 @@ static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rul
 static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Place)])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::Statements)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
-static BODY_LOCAL_STATEMENT: Node = Node::Seq(&[Node::Term("local"), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
+static BODY_LOCAL_STATEMENT: Node = Node::Seq(&[Node::Term("local"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("delocal"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_ASSIGN: Node = Node::Term("=");
 static BODY_FOR_STATEMENT: Node = Node::Seq(&[Node::Term("for"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ConstWord), Node::Term("to"), Node::Ref(Rule::ConstWord), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("rof")]);
 static BODY_WITH_STATEMENT: Node = Node::Seq(&[Node::Term("with"), Node::Ref(Rule::Statements), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("end")]);
-static BODY_LET_STATEMENT: Node = Node::Seq(&[Node::Term("let"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ScalarType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
+static BODY_LET_STATEMENT: Node = Node::Seq(&[Node::Term("let"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ScalarType)])), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_COLON: Node = Node::Term(":");
 static BODY_EXPRESSION: Node = Node::Seq(&[Node::Ref(Rule::Conjunction), Node::Rep(&Node::Seq(&[Node::Ref(Rule::LogicalOr), Node::Ref(Rule::Conjunction)]))]);
 static BODY_LOGICAL_OR: Node = Node::Term("||");
@@ -890,8 +902,9 @@ static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator
 static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement), Node::Ref(Rule::Minus)]);
 static BODY_NOT: Node = Node::Term("!");
 static BODY_COMPLEMENT: Node = Node::Term("~");
-static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::OldValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ArrayRead), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
+static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ArrayRead), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
 static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
+static BODY_DECLASSIFY_VALUE: Node = Node::Seq(&[Node::Term("declassify"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MEMORY_READ: Node = Node::Ref(Rule::MemoryWord);
 static BODY_ARRAY_READ: Node = Node::Ref(Rule::ArrayElement);
 static BODY_LEFT_PARENTHESIS: Node = Node::Term("(");
@@ -913,13 +926,15 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 82] = [
+pub static TERMINALS: [&str; 84] = [
+    "declassify",
     "procedure",
     "requires",
     "delocal",
     "ensures",
     "assert",
     "import",
+    "secret",
     "struct",
     "uncall",
     "array",
@@ -1118,6 +1133,9 @@ pub const KW_CALL: &str = "call";
 /// The terminal `const`.
 pub const KW_CONST: &str = "const";
 
+/// The terminal `declassify`.
+pub const KW_DECLASSIFY: &str = "declassify";
+
 /// The terminal `delocal`.
 pub const KW_DELOCAL: &str = "delocal";
 
@@ -1192,6 +1210,9 @@ pub const ROTATE_LEFT_ASSIGN: &str = "rotl=";
 
 /// The terminal `rotr=`.
 pub const ROTATE_RIGHT_ASSIGN: &str = "rotr=";
+
+/// The terminal `secret`.
+pub const SECRET_QUALIFIER: &str = "secret";
 
 /// The terminal `skip`.
 pub const SKIP_STATEMENT: &str = "skip";

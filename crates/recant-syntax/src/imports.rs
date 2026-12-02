@@ -192,7 +192,9 @@ pub(crate) fn build_program(
         imported_procs.push(raw);
     }
 
+    let secret = crate::secret::globals(&root_decls, &struct_layout);
     let mut root_locals = Locals::new(&layout.arrays, struct_layout);
+    root_locals.secret = secret;
     root_locals.reserve_taken(shared_taken);
     root_locals.reserve_foreign_slots(imported_slots.iter().map(|s| s.text.clone()));
     root.locals.replace(root_locals);

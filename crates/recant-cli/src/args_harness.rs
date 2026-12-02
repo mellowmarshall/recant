@@ -8,7 +8,7 @@ pub const FLAGS: &[&str] = &["--vectors=", "--budgets=", "--params=", "--prove",
 
 /// The synopsis and flags of `harness` in `recant --help`.
 pub const USAGE: &str = "  harness    accept a candidate kernel only when every gate passes (src/harness.rs states them):
-             its static checks (L1, L2, L3, L6, L7, L10), each task vector forward and backward on R-MIR
+             its static checks (L1, L2, L3, L6, L7, L8, L10), each task vector forward and backward on R-MIR
              and PISA-T, with --prove at least one contract and every contract proved by live Z3, and at
              least one budget of --budgets naming it, every one met; --json: one verdict object
              (src/harness_json.rs states it); the exit is 0 only when the candidate is accepted

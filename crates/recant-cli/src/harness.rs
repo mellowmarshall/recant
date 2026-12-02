@@ -4,7 +4,7 @@
 //! candidate `.rc` kernel; the harness accepts the candidate only when
 //! every gate passes:
 //!
-//! 1. **Static checks** (L1, L2, L3, L6, L7, L10): syntax, well-formedness and
+//! 1. **Static checks** (L1, L2, L3, L6, L7, L8, L10): syntax, well-formedness and
 //!    the park flags (`crate::stages::diagnose`). A candidate with a
 //!    diagnostic is refused, and no later gate runs.
 //! 2. **Golden vectors**: each task vector forward and backward on R-MIR

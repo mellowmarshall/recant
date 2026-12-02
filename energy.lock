@@ -327,6 +327,10 @@ spec/lang/examples/scoped/q16_sat.rc mulhi_s__x_y_hi 4 0 23 0 0 5
 spec/lang/examples/scoped/q16_sat.rc q16_add__x_y_sum 2 0 8 0 0 3
 spec/lang/examples/scoped/q16_sat.rc q16_mul__x_y_prod 14 0 56 0 0 23
 spec/lang/examples/scoped/q16_sat.rc q16_sub__x_y_diff 2 0 7 0 0 3
+spec/lang/examples/scoped/secret_arx_mac.rc absorb__st_keys 77 0 48 0 8 101
+spec/lang/examples/scoped/secret_arx_mac.rc main 80 0 52 0 8 105
+spec/lang/examples/scoped/secret_arx_mac.rc release__st_tag 1 0 2 0 0 1
+spec/lang/examples/scoped/secret_arx_mac.rc round__st_kw 14 0 10 0 0 9
 spec/lang/examples/scoped/signed.rc main 7 0 11 0 0 1
 spec/lang/examples/scoped/siphash_round.rc arx_add__st__v0_st__v1 1 0 1 0 0 1
 spec/lang/examples/scoped/siphash_round.rc arx_add__st__v0_st__v3 1 0 1 0 0 1

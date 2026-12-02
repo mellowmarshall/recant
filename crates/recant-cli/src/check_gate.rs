@@ -33,7 +33,7 @@
 
 use crate::analyze_deny;
 use crate::args::{CheckCmd, EnergyOpts, HINT};
-use crate::check_prove::{Proofs, prove_file};
+use crate::check_prove::{Proofs, prove_explained, prove_file};
 use crate::cost::{self, counts, priced};
 use crate::energy_notes::{Note, words};
 use crate::exit::Exit;
@@ -70,6 +70,12 @@ pub(crate) struct Budgets {
 
 /// `recant check`.
 pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
+    if c.explain && !c.prove {
+        return Err(stages::fail(
+            Exit::Usage,
+            format!("`--explain` needs `--prove` {HINT}"),
+        ));
+    }
     let src = stages::read(&c.file)?;
     let mut ds = stages::diagnose_file(&c.file, &src)?
         .err()
@@ -106,7 +112,12 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         true => {
             let lines = recant_syntax::runs::runs(&src)
                 .map_err(|e| stages::fail(Exit::Usage, format!("{}: {e}", c.file)))?;
-            Some(prove_file(&c.file, &src, &lines))
+            let prove = if c.explain {
+                prove_explained
+            } else {
+                prove_file
+            };
+            Some(prove(&c.file, &src, &lines))
         }
         false => None,
     };
@@ -134,7 +145,9 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     let text = match c.json {
         true => {
             let ds = json_all(&ds, &src).replace('\n', "");
-            let proofs = proofs.as_ref().map_or("null".to_string(), Proofs::json);
+            let proofs = proofs
+                .as_ref()
+                .map_or("null".to_string(), |p| p.json_explained(c.explain));
             let budgets = budgets.as_ref().map_or("null".to_string(), budgets_json);
             format!(
                 "{{\"ok\":{ok},\"file\":{},\"laws_checked\":{},\"diagnostics\":{ds},\"proofs\":{proofs},\"budgets\":{budgets}}}\n",
@@ -252,6 +265,9 @@ fn human(
         o += &format!("{file}: prove: {solver}: contracts: {}\n", p.contract_count);
         for r in &p.results {
             o += &format!("  {}\n", r.human());
+            if let Some(example) = &r.counterexample {
+                o += &example.human();
+            }
         }
     }
     if let Some(b) = budgets {

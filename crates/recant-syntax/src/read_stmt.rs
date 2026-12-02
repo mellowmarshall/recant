@@ -356,6 +356,7 @@ impl Reader<'_> {
                 locals.secret_control(&taint, "the `until` condition of this loop");
                 if let Some(spec) = spec.as_mut() {
                     spec.scoped = locals.slots_since(from).map(String::from).collect();
+                    spec.guards = [a.span, c.span];
                 }
                 drop(locals);
                 RawStmt::Loop {

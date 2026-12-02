@@ -119,6 +119,10 @@ run_tier3 -p recant-smt --test certs -- --ignored \
 pids+=("$!")
 
 run_tier3 -p recant-cli --test cli -- --ignored --exact \
+  check_explain::feistel_counterexample_replays_on_the_cli \
+  check_explain::loop_free_counterexample_replays_on_the_cli \
+  check_explain::assertion_counterexample_replays_on_the_cli \
+  check_explain::induction_names_failed_obligations_and_reports_model_states \
   check_gate::with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract \
   check_prove_loops::annotated_loops_are_proved_with_no_fuel_and_no_run_line \
   derived_ops::with_the_solver_check_prove_proves_the_frame_codec_and_refutes_a_broken_one \

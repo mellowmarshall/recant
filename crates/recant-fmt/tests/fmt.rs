@@ -107,6 +107,9 @@ fn assert_contracts(before: &Contracted, after: &Contracted, file: &str) {
                 for loops in [&mut left.loops, &mut right.loops] {
                     for spec in loops.iter_mut().flatten().flatten() {
                         spec.span = Default::default();
+                        spec.invariant_spans.fill(Default::default());
+                        spec.decreases_span = spec.decreases_span.map(|_| Default::default());
+                        spec.guards = Default::default();
                     }
                 }
                 assert_eq!(left.loops, right.loops, "{file}: loop contracts");

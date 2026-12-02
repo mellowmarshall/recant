@@ -27,6 +27,7 @@ use crate::structs::{ConstWord, StructLayout};
 use crate::typecheck;
 use crate::typecheck_cmp;
 use crate::types::ExprType;
+use crate::with_uncompute::WithBlock;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::Path;
@@ -53,6 +54,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) has_arrays: Cell<bool>,
     /// The contracts read, which the program erases ([`crate::contracts`]).
     pub(crate) contracts: RefCell<Found>,
+    /// The `with`s of the procedure being read ([`crate::with_uncompute`]).
+    pub(crate) withs: RefCell<Vec<WithBlock>>,
 }
 
 /// An operator node of an expression production.
@@ -94,6 +97,7 @@ impl<'a> Reader<'a> {
             locals: RefCell::default(),
             has_arrays: Cell::new(false),
             contracts: RefCell::default(),
+            withs: RefCell::default(),
         }
     }
 
@@ -208,6 +212,14 @@ impl<'a> Reader<'a> {
         mut errors: Vec<Diagnostic>,
     ) -> Result<Program, Vec<Diagnostic>> {
         crate::if_exit::check_from(&raw_procs, imported_count, &struct_layout, &mut errors);
+        let slot_names: HashSet<&str> = slots.iter().map(|s| s.text.as_str()).collect();
+        crate::with_uncompute::check_from(
+            &raw_procs,
+            imported_count,
+            &struct_layout,
+            &slot_names,
+            &mut errors,
+        );
         // a contract's template is built from the procedures as read
         let raw = (!self.contracts.borrow().list.is_empty()).then(|| raw_procs.clone());
         let expanded = params::expand(
@@ -220,8 +232,7 @@ impl<'a> Reader<'a> {
             &mut errors,
         );
         if !errors.is_empty() {
-            errors.sort_by_key(|d| d.span.start);
-            return Err(errors);
+            return Err(crate::diag::sorted_unique(errors));
         }
         vars.extend(slots);
         let procs = expanded.unwrap_or_default();

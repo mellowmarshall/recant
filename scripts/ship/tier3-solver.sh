@@ -129,7 +129,8 @@ run_tier3 -p recant-cli --test cli -- --ignored --exact \
   lifted_opt_mem::with_the_solver_memory_wrappers_are_proved_and_near_misses_refused \
   opt_certs_z3::every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted \
   opt_park_z3::with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted \
-  scorecard::with_the_solver_scorecard_opt_shows_only_proved_figures >"$out/02-cli.log" 2>&1 &
+  scorecard::with_the_solver_scorecard_opt_shows_only_proved_figures \
+  with_uncompute::with_the_solver_check_prove_proves_the_feistel_cipher_and_refutes_a_broken_round >"$out/02-cli.log" 2>&1 &
 pids+=("$!")
 
 run_tier3 -p recant-core-model --test model -- --ignored --exact \

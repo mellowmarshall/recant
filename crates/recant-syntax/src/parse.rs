@@ -8,8 +8,8 @@ use crate::contracts::Found;
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, bound};
 use crate::engine::{self, Cst, Expected, Rules, Special, Stream, SyntaxError};
 use crate::grammar::{
-    HASH, KW_DELOCAL, KW_ELSE, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP, KW_PROCEDURE,
-    KW_ROF, KW_UNTIL, Rule, SEMICOLON,
+    HASH, KW_DELOCAL, KW_DO, KW_ELSE, KW_END, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP,
+    KW_PROCEDURE, KW_ROF, KW_UNTIL, KW_WITH, Rule, SEMICOLON,
 };
 use crate::lexer::{Kind, Token, lex};
 use crate::read::{Reader, too_deep};
@@ -25,13 +25,14 @@ pub static RECOVERY: Rules = Rules {
     unit_starts: &[KW_PROCEDURE, HASH],
     separator: SEMICOLON,
     boundaries: &[
-        SEMICOLON, KW_ELSE, KW_FI, KW_LOOP, KW_UNTIL, KW_DELOCAL, KW_ROF,
+        SEMICOLON, KW_ELSE, KW_FI, KW_LOOP, KW_UNTIL, KW_DELOCAL, KW_ROF, KW_DO, KW_END,
     ],
     blocks: &[
         (KW_IF, KW_FI),
         (KW_FROM, KW_UNTIL),
         (KW_LOCAL, KW_DELOCAL),
         (KW_FOR, KW_ROF),
+        (KW_WITH, KW_END),
     ],
     max_errors: MAX_DIAGNOSTICS,
 };

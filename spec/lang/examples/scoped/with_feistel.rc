@@ -1,0 +1,73 @@
+// Law L6, safe automatic uncomputation (#1067): a four-round Feistel
+// cipher over two u32 halves. Each round computes its round function into
+// scoped `let` temporaries in the setup of a `with`, mixes it into the
+// left half in the body, and the reader runs the setup's exact inverse
+// after the body, so every temporary is zero again at `end` with no
+// hand-written uncomputation. `encrypt` borrows each round key from the
+// array `keys` into a typed `let` with an exchange, so the key goes back
+// into the array by the same mechanism.
+//
+// round(s, k) computes, with T = (s.r + k) rotl ROT:
+//   f = T * MUL                (a nested `with` in the setup, whose
+//                               untyped `let p` is inferred u32)
+//   f += k when T is odd       (`let odd: bool`, an `if` with omitted `fi`,
+//                               and the helper `add_to`)
+//   f += T, twice              (a `for` in the setup)
+// and maps (l, r) to (r, l ^ f). Its `ensures` clauses state it exactly.
+// Run backward, `main` decrypts.
+//
+// Store order: b__l, b__r, then the slots t, odd, f, p, j (round) and i,
+// kw (encrypt), each zero outside its scope; keys[0..4] is m[0..4]. The
+// cipher's four rounds need fuel 5; a nonzero `let kw` slot on entry stops
+// at its zero assertion.
+//
+// run: [0x01234567, 0x89ABCDEF, 0, 0, 0, 0, 0, 0, 0] m [0x0F1E2D3C, 0x4B5A6978, 0x8796A5B4, 0xC3D2E1F0] -> [0x45E6BE50, 0x6E565634, 0, 0, 0, 0, 0, 0, 0] m [0x0F1E2D3C, 0x4B5A6978, 0x8796A5B4, 0xC3D2E1F0] with fuel 5
+// run: [1, 2, 0, 0, 0, 0, 0, 0, 0] m [3, 4, 5, 6] -> [0xF8164B75, 0x73C1219D, 0, 0, 0, 0, 0, 0, 0] m [3, 4, 5, 6] with fuel 5
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0] m [0xDEADBEEF, 0, 0xFFFFFFFF, 1] -> [0xE6D04254, 0xE517C7A1, 0, 0, 0, 0, 0, 0, 0] m [0xDEADBEEF, 0, 0xFFFFFFFF, 1] with fuel 5
+// run: [1, 2, 0, 0, 0, 0, 0, 0, 9] m [3, 4, 5, 6] -> stop SAssert with fuel 5
+
+const ROT = 5
+const UNROT = 27
+const MUL = 0x9E3779B9
+
+struct Block { u32 l, u32 r }
+
+struct Block b
+array u32 keys[4]
+
+procedure add_to(u32 x, u32 acc)
+  acc += x
+
+procedure round(struct Block s, u32 k)
+  ensures k == old(k)
+  ensures s.l == old(s.r)
+  ensures s.r == old(s.l) ^ ((((old(s.r) + k) << ROT) | ((old(s.r) + k) >> UNROT)) * MUL + k * ((((old(s.r) + k) << ROT) | ((old(s.r) + k) >> UNROT)) & 1) + (((old(s.r) + k) << ROT) | ((old(s.r) + k) >> UNROT)) + (((old(s.r) + k) << ROT) | ((old(s.r) + k) >> UNROT)))
+  with
+    let t: u32 = s.r + k;
+    t rotl= ROT;
+    let odd: bool = (t & 1) == 1;
+    let f: u32 = 0;
+    with let p = t * MUL do f ^= p end;
+    if odd then call add_to(k, f) fi;
+    for j = 1 to 2 do f += t rof
+  do
+    s.l ^= f
+  end;
+  s.l <=> s.r
+
+procedure encrypt
+  for i = 0 to 3 do
+    with
+      let kw: u32 = 0;
+      kw <=> keys[i]
+    do
+      call round(b, kw)
+    end
+  rof
+
+procedure main
+  ensures keys[0] == old(keys[0])
+  ensures keys[1] == old(keys[1])
+  ensures keys[2] == old(keys[2])
+  ensures keys[3] == old(keys[3])
+  call encrypt

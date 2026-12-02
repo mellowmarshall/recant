@@ -69,10 +69,11 @@ fn peel_body(body: Vec<RawStmt>, layout: &ArrayLayout) -> Vec<Stmt> {
                 kind,
                 array,
                 index,
+                inverted,
                 span,
             } => {
                 if let Some(&info) = layout.arrays.get(&array.text) {
-                    out.extend(arrays::lower_access(kind, info, index, span));
+                    out.extend(arrays::lower_access(kind, info, index, inverted, span));
                 }
             }
         }
@@ -379,6 +380,7 @@ impl Specializer<'_> {
                 kind,
                 array,
                 index,
+                inverted,
                 span,
             } => {
                 let concrete = env
@@ -396,7 +398,7 @@ impl Specializer<'_> {
                         rhs: subst_expr(rhs, env),
                     },
                 };
-                arrays::lower_access(subst_kind, info, subst_expr(index, env), *span)
+                arrays::lower_access(subst_kind, info, subst_expr(index, env), *inverted, *span)
             }
         })
     }

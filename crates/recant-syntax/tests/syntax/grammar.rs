@@ -30,8 +30,8 @@ fn refuses(from: &str, to: &str, says: &str) {
 fn an_inline_symbol_needs_a_name() {
     refuses(
         "requires clause = \"requires\", contract condition ;",
-        "requires clause = \"requires\", \":\", contract condition ;",
-        "the terminal \":\" needs a production of its own",
+        "requires clause = \"requires\", \"@\", contract condition ;",
+        "the terminal \"@\" needs a production of its own",
     );
 }
 

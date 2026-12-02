@@ -156,6 +156,17 @@ pub(crate) fn build_program(
         let m = &modules[unanchored_imported[idx].0];
         errors.push(anchor(d, &m.display, &m.src, m.root_span));
     }
+    let imported_slot_names: HashSet<&str> =
+        imported_slots.iter().map(|s| s.text.as_str()).collect();
+    for (idx, d) in crate::with_uncompute::check_imported(
+        &check_raw,
+        &imported_types_only,
+        &imported_slot_names,
+    ) {
+        had_import_errors = true;
+        let m = &modules[unanchored_imported[idx].0];
+        errors.push(anchor(d, &m.display, &m.src, m.root_span));
+    }
     let mut imported_procs: Vec<RawProc> = Vec::with_capacity(unanchored_imported.len());
     for (mod_idx, mut raw) in unanchored_imported {
         reanchor_proc(&mut raw, modules[mod_idx].root_span);
@@ -174,8 +185,7 @@ pub(crate) fn build_program(
     errors.extend(loc_errs);
     suppressed.extend(imported_suppressed);
     if had_import_errors {
-        errors.sort_by_key(|d| d.span.start);
-        return Err(errors);
+        return Err(crate::diag::sorted_unique(errors));
     }
 
     let mut all_slots = imported_slots;

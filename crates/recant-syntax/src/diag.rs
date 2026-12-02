@@ -90,6 +90,10 @@ pub enum Code {
     /// A value, operand, literal, shift count, or call argument does not match
     /// the required scalar or array element type, signedness, or bit width.
     TypeMismatch,
+    /// A `with` whose setup cannot be uncomputed automatically (Law L6): the
+    /// setup burns, parks or wakes, directly or through a call, or the body
+    /// writes a word, field, array or memory the setup reads or writes.
+    WithUncompute,
     /// A statement reads or writes a parked variable (R-PARK, design
     /// point 5; R-EXCH, R-MXOR, R-BURN).
     ParkedAccess,
@@ -258,6 +262,26 @@ impl fmt::Display for Diagnostic {
             self.message
         )
     }
+}
+
+/// `ds` in source order, each diagnostic once ([`unique`]).
+pub(crate) fn sorted_unique(mut ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    ds.sort_by_key(|d| d.span.start);
+    unique(ds)
+}
+
+/// `ds` in their order, each diagnostic once: a `with` setup is read once
+/// but stands twice in the lowered program (as itself and as its inverse,
+/// [`crate::with_invert`]), so a check after the reading can find the same
+/// fault at the same span twice.
+pub(crate) fn unique(ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut out: Vec<Diagnostic> = Vec::with_capacity(ds.len());
+    for d in ds {
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
 }
 
 /// Bound `ds` to [`MAX_DIAGNOSTICS`]: when there are more, or when the

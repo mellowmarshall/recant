@@ -136,10 +136,10 @@ pub const LAWS: &[Law] = &[
     Law {
         id: "L6",
         name: "Safe automatic uncomputation",
-        status: Status::Planned,
-        summary: "not implemented: the compiler synthesizes no uncomputation; it is written by hand (`local ... delocal`, `uncall`) and checked by L1 and L7",
-        enforced_by: &[],
-        codes: &[],
+        status: Status::Enforced,
+        summary: "`with s do b end` runs the setup `s`, the body `b`, then the exact structural inverse of `s`, which the compiler synthesizes, with each `let x = e` of the setup a scoped temporary that is zero again at `end`; the setup holds no `burn`, `park` or `wake` (directly or through a call), and the body writes no variable, temporary, struct field, array or memory word that the setup reads or writes (Bennett disjointness)",
+        enforced_by: &[BY_CHECK],
+        codes: &[Code::WithUncompute],
     },
     Law {
         id: "L7",

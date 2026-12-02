@@ -1,0 +1,103 @@
+//! Reading `with s do b end` and its `let x [: T] = e` temporaries (Law L6;
+//! the lowering is [`crate::with_invert`], the check
+//! [`crate::with_uncompute`]).
+//!
+//! A `let` stands only at the top level of a `with` setup: it is a local
+//! slot opened where it stands (so `e` reads neither `x` nor a later `let`,
+//! `R-WF-003`, and `x` is new in its scope, `R-WF-007`), typed as a `local`
+//! is (`R-WF-027`), in scope for the rest of the setup and the body, and
+//! closed at `end`.
+
+use crate::ast::{Name, Stmt, StmtKind, UpdateOp};
+use crate::diag::{Code, Diagnostic};
+use crate::engine::Cst;
+use crate::grammar::Rule;
+use crate::params::RawStmt;
+use crate::read::{Reader, kids};
+use crate::span::Span;
+use crate::typecheck_stmt;
+use crate::with_invert;
+use crate::with_uncompute::WithBlock;
+
+impl Reader<'_> {
+    /// `with s do b end` as its core statements; the block is kept for the
+    /// L6 check.
+    pub(crate) fn with_stmt(&self, s: &Cst, span: Span) -> Result<Vec<RawStmt>, Diagnostic> {
+        let [setup_cst, body_cst] = kids(s, Rule::Statements)[..] else {
+            return Err(self.odd(s));
+        };
+        let first_slot = self.locals.borrow().slot_count();
+        let mut setup = Vec::new();
+        let mut lets = Vec::new();
+        for item in kids(setup_cst, Rule::Statement) {
+            match item.kids.as_slice() {
+                [l] if l.rule == Rule::LetStatement => {
+                    let (slot, update) = self.let_binding(l)?;
+                    lets.push(slot);
+                    setup.push(update);
+                }
+                _ => setup.extend(self.stmt(item)?),
+            }
+        }
+        let body = self.stmts(body_cst)?;
+        let block = {
+            let mut locals = self.locals.borrow_mut();
+            let lets_text: Vec<String> = lets.iter().map(|x| x.text.clone()).collect();
+            let inner = (locals.slots_since(first_slot))
+                .filter(|x| !lets_text.iter().any(|l| l == x))
+                .map(str::to_string)
+                .collect();
+            let sources = (locals.open_sources())
+                .map(|(slot, src)| (slot.to_string(), src.to_string()))
+                .collect();
+            lets.iter().for_each(|_| locals.close());
+            WithBlock {
+                setup: setup.clone(),
+                body: body.clone(),
+                lets: lets_text,
+                inner,
+                sources,
+                span,
+            }
+        };
+        self.withs.borrow_mut().push(block);
+        Ok(with_invert::lower(&lets, setup, body, span))
+    }
+
+    /// `let x [: T] = e` in a setup: the slot of `x`, and `x ^= e`.
+    fn let_binding(&self, l: &Cst) -> Result<(Name, RawStmt), Diagnostic> {
+        let ([x], [e_cst]) = (
+            &kids(l, Rule::Identifier)[..],
+            &kids(l, Rule::Expression)[..],
+        ) else {
+            return Err(self.odd(l));
+        };
+        let explicit = self.scalar_type(l)?;
+        let (e, init_ty) = self.expr_typed(e_cst)?;
+        let x = self.name(x)?;
+        let ty = typecheck_stmt::check_local_init(
+            explicit,
+            init_ty,
+            self.span(e_cst),
+            &mut self.locals.borrow_mut().errors,
+        );
+        let slot = (self.locals.borrow_mut()).open_as(&x, false, ty, "`let` temporary");
+        let kind = StmtKind::Update {
+            op: UpdateOp::Xor,
+            x: slot.clone(),
+            e,
+        };
+        let span = self.span(l);
+        Ok((slot, RawStmt::Core(Stmt { kind, span })))
+    }
+
+    /// A `let` anywhere but the top level of a `with` setup.
+    pub(crate) fn misplaced_let(&self, span: Span) -> Vec<RawStmt> {
+        self.locals.borrow_mut().refuse(
+            Code::Syntax,
+            span,
+            "a `let` temporary stands only at the top level of a `with` setup: `with let x = e do ... end` (use `local x = e do ... delocal x = d` elsewhere)".to_string(),
+        );
+        Vec::new()
+    }
+}

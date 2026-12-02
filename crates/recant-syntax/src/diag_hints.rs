@@ -86,6 +86,9 @@ impl Code {
             Code::TypeMismatch => {
                 "match scalar and array element types, use `<$`/`>>$` for signed types (`i8`/`i16`/`i32`) and `<`/`>>` for unsigned types (`u8`/`u16`/`u32`), and keep literals and shifts within the type's width"
             }
+            Code::WithUncompute => {
+                "keep the setup to reversible computation (no `burn`, `park` or `wake`), and have the body write only words the setup neither reads nor writes: copy a `let` temporary out with `out ^= t` instead of changing it"
+            }
             Code::ParkedAccess => "`wake` (or `wakez`) the variable before the statement uses it",
             Code::WakeLive => "remove the `wake`, or `park` the variable before it",
             Code::WakeMode => {

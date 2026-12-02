@@ -163,7 +163,9 @@ statement = skip statement
           | uncall statement
           | loop statement
           | local statement
-          | for statement ;
+          | for statement
+          | with statement
+          | let statement ;
 
 skip statement = "skip" ;
 
@@ -273,6 +275,23 @@ assign = "=" ;
    i += 1 until i == hi delocal i = hi. *)
 for statement = "for", identifier, assign, const word, "to", const word, "do",
                 statements, "rof" ;
+
+(* with s do b end: safe automatic uncomputation (Law L6), a derived form
+   (README.md, Derived forms). The setup s runs, then the body b, then the
+   setup's exact structural inverse inv(s), which the reader synthesizes.
+   A let statement "let x [: T] = e" is a scoped zero-initialized
+   temporary: it stands only at the top level of a with setup (the reader
+   refuses it anywhere else, R-SYN-001), x ^= e is its update, and x is
+   in scope for the rest of the setup and the body and zero again after
+   the end: the reader writes local x = 0 do s; b; inv(s) delocal x = 0
+   for each let, the first outermost. The setup holds no burn, park or
+   wake, directly or through a call, and the body writes no word, field,
+   array or memory the setup reads or writes (R-WF-028 with-uncompute). *)
+with statement = "with", statements, "do", statements, "end" ;
+
+let statement = "let", identifier, [ colon, scalar type ], assign, expression ;
+
+colon = ":" ;
 
 (* ---------------------------------------------------------------- *)
 (* Expressions (core Exp), loosest binding first                     *)

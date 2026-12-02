@@ -9,6 +9,7 @@ use crate::diag::{Code, Diagnostic};
 use crate::params::RawStmt;
 use crate::span::Span;
 use crate::types::ScalarType;
+use crate::with_invert;
 use std::collections::{HashMap, HashSet};
 
 /// Static memory slice assigned to a declared array `m[base .. base + len]`.
@@ -222,7 +223,8 @@ fn offset_addr(base: u32, index: Expr, span: Span) -> Expr {
     }
 }
 
-/// Lower one bounds-checked array statement onto core memory `m[base + index]`.
+/// Lower one bounds-checked array statement onto core memory `m[base + index]`,
+/// or, when `inverted`, core.bend's `inv` of that lowering.
 ///
 /// Wrapping the access with `bounds_assert` on both entry and exit guarantees
 /// an out-of-bounds index stops with `SAssert` before touching data memory in
@@ -231,8 +233,17 @@ pub(crate) fn lower_access(
     kind: ArrayAccessKind,
     info: ArrayInfo,
     index: Expr,
+    inverted: bool,
     span: Span,
 ) -> Vec<Stmt> {
+    let forward = lower_forward(kind, info, index, span);
+    match inverted {
+        true => with_invert::invert_core_seq(&forward),
+        false => forward,
+    }
+}
+
+fn lower_forward(kind: ArrayAccessKind, info: ArrayInfo, index: Expr, span: Span) -> Vec<Stmt> {
     let addr = offset_addr(info.base, index.clone(), span);
     match kind {
         ArrayAccessKind::Mem { op, x } => vec![

@@ -337,6 +337,10 @@ spec/lang/examples/scoped/siphash_round.rc sip_round__st 14 0 8 0 0 9
 spec/lang/examples/scoped/typed_packet.rc apply_packet__pkt_out_seq_out_half_alert 26 0 10 0 4 61
 spec/lang/examples/scoped/typed_packet.rc main 26 0 10 0 4 63
 spec/lang/examples/scoped/typed_packet.rc mix_crc__pkt__body__crc_b 6 0 1 0 0 9
+spec/lang/examples/scoped/with_feistel.rc add_to__kw_f 1 0 1 0 0 1
+spec/lang/examples/scoped/with_feistel.rc encrypt 173 0 84 0 8 245
+spec/lang/examples/scoped/with_feistel.rc main 173 0 84 0 8 247
+spec/lang/examples/scoped/with_feistel.rc round__b_kw 38 0 19 0 0 45
 spec/lang/examples/shift_rotate.rc main 4 0 3 0 0 1
 spec/lang/examples/spill_call.rc inc 1 0 2 0 0 1
 spec/lang/examples/spill_call.rc main 4 0 5 0 0 5

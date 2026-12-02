@@ -3,8 +3,8 @@
 //!
 //! A local is a word of the store of its own (a *slot*): the slots come
 //! after the declared variables (and expanded struct field words), one for
-//! each `local`, `for`, and indexed array update of the program, in source
-//! order. Name and place resolution methods on [`Locals`] live in
+//! each `local`, `for`, `let` of a `with` ([`crate::read_with`]), and
+//! indexed array update of the program, in source order. Name and place resolution methods on [`Locals`] live in
 //! [`crate::resolve`].
 
 use crate::arrays::{ArrayInfo, Param, ParamKind};
@@ -215,6 +215,11 @@ impl Locals {
     /// Open the scope of local `x` (a `for` index when `index`): its slot.
     pub(crate) fn open(&mut self, x: &Name, index: bool, ty: ScalarType) -> Name {
         let what = if index { "`for` index" } else { "local" };
+        self.open_as(x, index, ty, what)
+    }
+
+    /// Open the scope of `x`, named `what` in a refusal: its slot.
+    pub(crate) fn open_as(&mut self, x: &Name, index: bool, ty: ScalarType, what: &str) -> Name {
         if let Some(kind) = self.declared_shadow_kind(&x.text) {
             self.refuse(
                 Code::Shadow,
@@ -250,6 +255,23 @@ impl Locals {
     /// Close the innermost scope.
     pub(crate) fn close(&mut self) {
         self.open.pop();
+    }
+
+    /// How many slots are allocated so far.
+    pub(crate) fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// The slots allocated since there were `from` of them.
+    pub(crate) fn slots_since(&self, from: usize) -> impl Iterator<Item = &str> {
+        self.slots[from..].iter().map(|s| s.text.as_str())
+    }
+
+    /// Each local in scope: its slot and its name in the source.
+    pub(crate) fn open_sources(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.open
+            .iter()
+            .map(|o| (o.slot.as_str(), o.source.as_str()))
     }
 
     /// A `delocal` name `y` for the innermost local `x`.

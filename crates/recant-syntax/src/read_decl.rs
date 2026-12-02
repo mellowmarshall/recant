@@ -288,6 +288,7 @@ impl Reader<'_> {
                     params_span,
                     body,
                     span: self.proc_span(p),
+                    withs: self.withs.take(),
                 };
                 if record_contracts {
                     self.record_contract(&raw.name, clauses);

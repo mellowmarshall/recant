@@ -110,10 +110,11 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
         2,
         &[
             // #732 raised Emu, Parse, Compile, Lift, Core and LiftIr by its
-            // register-resident ChaCha20 comparison's budget alone
+            // register-resident ChaCha20 comparison's budget alone, and
+            // #1056 by its research-only ARX-256 comparison's budget alone
             // #1025 S3 raised Emu, Interp, Lift, LiftIr and SmtIr by its
             // new and raised budgets alone (whole `aes128::encrypt_block`)
-            (Emu, 610_637_000),
+            (Emu, 610_669_000),
             // #53 raised Interp by its differential η report's budget
             // alone (2_800_000)
             // #25 raised Emu, Interp, Query, Egraph, Compile, Lift, Core and
@@ -121,15 +122,15 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Interp, 115_000_000),
             (Query, 2_617_000_000),
             (Egraph, 3_300_000),
-            (Parse, 37_018_000),
-            (Compile, 311_524_000),
-            (Lift, 509_400),
+            (Parse, 37_042_000),
+            (Compile, 311_548_000),
+            (Lift, 515_300),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),
-            (Core, 30_826_000),
+            (Core, 30_898_000),
             (Route, 110_000_000),
             (Sweep, 27_000_000),
-            (LiftIr, 770_500_000),
+            (LiftIr, 815_500_000),
             (SmtIr, 550_000_000),
             (Bank, 1_200_000),
             (Deck, 150_000_000),

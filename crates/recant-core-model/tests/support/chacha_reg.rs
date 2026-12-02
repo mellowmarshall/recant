@@ -109,24 +109,29 @@ pub fn lifted_keystream(end: &[u32]) -> [u32; 16] {
     core::array::from_fn(|i| end[lifted().out[i]])
 }
 
-/// A two-block run on the core: its forward events and bits, PISA-T
-/// retired forward and back by block, the MEM accesses of one leg, each
-/// thread's data-bank words, and each block's keystream words.
-pub struct OnCore {
+/// A run of blocks on the core, a thread each: its forward events and
+/// bits, PISA-T retired forward and back by block, the MEM accesses of one
+/// leg, each thread's data-bank words, and each block's `N` result words
+/// (ChaCha20's 16; ARX-256's 8, `arx256_reg`).
+pub struct OnCore<const N: usize = 16> {
     pub events: Events,
     pub bits: Bits,
     pub retired: Vec<u64>,
     pub back: Vec<u64>,
     pub mem: u64,
     pub touched: Vec<usize>,
-    pub keystream: Vec<[u32; 16]>,
+    pub keystream: Vec<[u32; N]>,
 }
 
 /// `starts` on `p`, each a thread of a core of shape `timing()`: every
 /// thread halts with the emulator's machine, and then the threads run there
 /// and back in lockstep with the emulator to their starts; `keystream`
 /// reads the result words of an end store.
-pub fn on_core(p: &Compiled, starts: &[Vec<u32>], keystream: fn(&[u32]) -> [u32; 16]) -> OnCore {
+pub fn on_core<const N: usize>(
+    p: &Compiled,
+    starts: &[Vec<u32>],
+    keystream: fn(&[u32]) -> [u32; N],
+) -> OnCore<N> {
     let t = timing();
     let ms: Vec<Machine> = starts.iter().map(|s| p.load(s, Dir::Forward)).collect();
     let mut c = core(t, ms.clone(), false);

@@ -2,9 +2,16 @@
 
 #![allow(dead_code)] // each test binary uses part of it
 
+pub mod arx256_reg;
+/// ARX-256 (research-only, #1056) and the cipher provenance labels:
+/// recant-engine's sources, std only.
+#[path = "../../../recant-engine/src/arx256.rs"]
+pub mod arx256_src;
 pub mod chacha;
 pub mod chacha_reg;
 pub mod chacha_reg_src;
+#[path = "../../../recant-engine/src/cipher.rs"]
+pub mod cipher;
 pub mod configs;
 pub mod crc_table;
 pub mod dual;

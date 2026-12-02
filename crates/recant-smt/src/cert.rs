@@ -92,6 +92,10 @@ pub enum Claim {
     /// A procedure meets its `requires`/`ensures` contract
     /// ([`crate::spec_cert::spec`]).
     Spec,
+    /// Every differential characteristic of a straight-line ARX program
+    /// with a nonzero input difference has at least so many active
+    /// additions, or so much weight ([`crate::differential`]).
+    Differential,
 }
 
 /// A certificate's query, before it is proved.
@@ -286,6 +290,41 @@ pub fn invert_cases(
         refine: None,
     };
     Ok((cert, cases))
+}
+
+/// The certificate that `b`'s `main` inverts `a`'s, two modules on the
+/// same store (an inverse written by hand, not made by
+/// [`recant_mir::invert`]): for every store `x`, if `a`'s forward run from
+/// `x` ends, `b`'s forward run from its end ends with `x`; and the same
+/// with `a` and `b` swapped. Its claim is [`Claim::Invert`].
+pub fn compose(a: &Checked, b: &Checked, name: &str) -> Result<Certificate, EncodeError> {
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt inverse certificate: {name}\nclaim: for every store x, if the first module's forward run from x ends, the second's forward run from its end ends with x; and the same with the two swapped\nthe first check-sat (both runs can end) must be sat, the second unsat"
+    ));
+    let x: Vec<String> = (0..a.module().vars.len())
+        .map(|i| s.declare(&format!("x{i}"), Sort::Bv(32)))
+        .collect();
+    let (mut claims, mut ends) = (Vec::new(), Vec::new());
+    for (first, then) in [(a, b), (b, a)] {
+        let one = rmir::encode(&mut s, first, Target::Main, Dir::Forward, &x)?;
+        let two = rmir::encode(&mut s, then, Target::Main, Dir::Forward, &one.store)?;
+        let mut back = vec![two.ok];
+        back.extend(two.store.iter().zip(&x).map(|(p, q)| eq(p, q)));
+        claims.push(implies(&one.ok, &and(&back)));
+        ends.push(one.ok);
+    }
+    let mut premises = s.clone();
+    premises.assert_named("both_runs_can_end", &and(&ends));
+    s.assert_named("inverse_fails", &not(&and(&claims)));
+    Ok(Certificate {
+        lemmas: Vec::new(),
+        claim: Claim::Invert,
+        name: name.to_string(),
+        query: two_checks(&premises, &s),
+        inputs: x,
+        refine: None,
+    })
 }
 
 /// Decide `cert` with the standard cache ([`Cache::standard`]) and the

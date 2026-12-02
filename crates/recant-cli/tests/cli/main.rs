@@ -9,6 +9,7 @@ mod analyze;
 mod analyze_lifted;
 mod apps_auv;
 mod apps_battery;
+mod arx256;
 mod bank;
 mod budgets;
 mod cert_trust;

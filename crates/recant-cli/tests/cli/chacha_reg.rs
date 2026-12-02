@@ -22,7 +22,8 @@ use recant_workloads::chacha20::block_words;
 use src::Mutant;
 
 /// The 1 MHz pick's parameter set (UNCALIBRATED, gate open).
-const STAGE2_1MHZ: &str = include_str!("../../../recant-energy/params/stage2_1mhz.params");
+pub(crate) const STAGE2_1MHZ: &str =
+    include_str!("../../../recant-energy/params/stage2_1mhz.params");
 
 /// The scorecard's whole-entry row of the lifted `chacha20::block`, two
 /// calls: PISA-T steps (forward/uncompute/memory/control/burn), and its M
@@ -75,7 +76,7 @@ fn profiled(mutant: Mutant) -> (Vec<Level>, Vec<[u32; 16]>, Vec<u64>) {
 }
 
 /// The class counts of `levels`, summed, by `CLASSES`' names.
-fn counts(levels: &[Level]) -> Vec<(&'static str, u64)> {
+pub(crate) fn counts(levels: &[Level]) -> Vec<(&'static str, u64)> {
     CLASSES
         .iter()
         .map(|(c, n)| (*n, levels.iter().map(|l| l.get(*c)).sum()))
@@ -83,14 +84,14 @@ fn counts(levels: &[Level]) -> Vec<(&'static str, u64)> {
 }
 
 /// The figure of `counts` under `p` at N_CMOS `n` (measured), and η*.
-fn figure(p: &Params, counts: &[(&str, u64)], n: u64) -> (Estimate, EtaBreakeven) {
+pub(crate) fn figure(p: &Params, counts: &[(&str, u64)], n: u64) -> (Estimate, EtaBreakeven) {
     let e = estimate(p, counts, "forward", Some((n, Reference::Measured))).expect("an estimate");
     let b = eta_breakeven_of(p, &e).expect("a breakeven");
     (e, b)
 }
 
 /// M at every η of `e`, low to high.
-fn ms(e: &Estimate) -> Vec<(f64, Range)> {
+pub(crate) fn ms(e: &Estimate) -> Vec<(f64, Range)> {
     e.at.iter()
         .map(|a| (a.eta, a.ratio.inverse().expect("a finite ratio")))
         .collect()
@@ -172,14 +173,14 @@ fn register_resident_chacha20_figure_against_the_scorecards_lifted_block() {
 }
 
 /// η* as a number: 0 when the program always pays, 1 when it never does.
-fn eta_of(b: recant_energy::breakeven::Breakeven) -> f64 {
+pub(crate) fn eta_of(b: recant_energy::breakeven::Breakeven) -> f64 {
     b.eta().unwrap_or(1.0)
 }
 
 /// The register-resident block's PISA-T classes, two blocks: every word
 /// in a register, r29 the constant adds' temporary (#1046; #1042's spilled
 /// layout: forward 2,102, memory 36).
-const REG: [(&str, u64); 6] = [
+pub(crate) const REG: [(&str, u64); 6] = [
     ("forward", 2072),
     ("uncompute", 0),
     ("burn", 0),

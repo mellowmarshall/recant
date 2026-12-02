@@ -29,6 +29,9 @@
 //! ONNX Runtime's exact requantization; [`apps_lanes`] runs both apps'
 //! pooling and residual `Add` stages on the array; [`apps_report`]
 //! renders all of them into spec/engine/APPS.md.
+//! [`arx256`] is a research-only ARX block permutation (#1056) made for
+//! a constant rail load, its provenance marked by [`cipher`] beside RFC
+//! 8439 ChaCha20's (`vetted`).
 //! [`counters`] holds what a run did; [`stages`], [`prices`] and
 //! [`ledger`] price it from the measured tables of `recant-energy`.
 
@@ -44,9 +47,11 @@ pub mod apps_vib;
 pub mod apps_vib_onnx;
 pub mod apps_vib_onnx_stages;
 pub mod array;
+pub mod arx256;
 pub mod baseline;
 pub mod cases;
 pub mod cases_baseline;
+pub mod cipher;
 pub mod config;
 pub mod controller;
 pub mod counters;

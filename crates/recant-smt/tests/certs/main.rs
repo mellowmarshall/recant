@@ -15,6 +15,7 @@ mod algorithms;
 // #1026's tests sort after the published algorithms' (a module name
 // after `algorithms`), and `-- aes_call` still selects them
 mod arrays;
+mod arx256;
 mod backend;
 mod backend_andn;
 mod backend_backward_ends;

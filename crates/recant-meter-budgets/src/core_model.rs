@@ -47,6 +47,17 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_research_only_arx256_against_chacha20_and_baseline_a",
+        &[
+            (Emu, 32_000),
+            (Parse, 24_000),
+            (Compile, 24_000),
+            (Lift, 5_900),
+            (Core, 72_000),
+            (LiftIr, 45_000_000),
+        ],
+    ),
+    (
         "tier2_register_resident_chacha20_against_lifted_block_and_baseline_a",
         &[
             (Emu, 27_000),

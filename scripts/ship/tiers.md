@@ -9,7 +9,10 @@ selected test binaries first when any test tier is selected so a tier's time
 is its tests, and runs each selected suite in parallel through
 `runlog --ci-suite <name>` alongside `playbook check --ship` (`ci.always`,
 started concurrently with the test tiers) with fail-fast cancellation across
-sibling suites on the first failure or timeout. When `ci_select.py` returns
+sibling suites on the first failure or timeout. Tier 1 runs at normal CPU
+priority with full host threads while Tier 2, Tier 3 (`nice -n 19`), and
+`playbook` (`nice -n 10`) yield CPU so heavy/solver tracks do not starve
+Tier 1's 300 s hang guard. When `ci_select.py` returns
 a scoped package list that omits `recant-cli`, Stage 1 still pre-builds
 `recant-cli --test cli` and Tier 1 runs the workspace-wide invariants
 (`tiers::`, `budgets::`, `cert_trust::`, `fleet_reads::`, `ship_select::`)

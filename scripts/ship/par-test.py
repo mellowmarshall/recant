@@ -32,10 +32,11 @@ PRIORITY: dict[str, int] = {
     "recant-lift::lift": 1,
     "recant-layout::recant_layout": 2,
     "recant-cli::cli": 3,
-    "recant-smt::backend_audit": 4,
-    "recant-core-model::model": 5,
-    "recant-backend::backend": 6,
-    "recant-workloads::workloads": 7,
+    "recant-engine::engine": 4,
+    "recant-smt::backend_audit": 5,
+    "recant-core-model::model": 6,
+    "recant-backend::backend": 7,
+    "recant-workloads::workloads": 8,
 }
 
 # Binary targets that contain unit #[test]s (no [lib] target).

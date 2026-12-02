@@ -26,7 +26,8 @@ body() { # BODYFILE
 }
 
 ci() (
-  local rc=0 ci_data_root tools work manifest cores active track_threads track_workers
+  local rc=0 ci_data_root tools work manifest cores
+  local t1_threads t1_workers heavy_active heavy_threads heavy_workers
   local sel_json sel_suites sel_packages suite need_t1=0 need_t2=0 need_t3=0
   local setup_log
   local setup_pid="" t1_pid="" t2_pid="" t3_pid="" pb_pid=""
@@ -88,10 +89,12 @@ if isinstance(pkgs, list) and pkgs:
   setup_log="$work/setup.log"
   tools="$ci_data_root/recant-tools"
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-  active=$((need_t1 + need_t2 + need_t3))
-  [ "$active" -lt 1 ] && active=1
-  track_threads=$((cores > active ? cores / active : 1))
-  track_workers=$((track_threads > 3 ? track_threads / 2 : 2))
+  t1_threads="$cores"
+  t1_workers=$((cores > 3 ? cores / 2 : 2))
+  heavy_active=$((need_t2 + need_t3))
+  [ "$heavy_active" -lt 1 ] && heavy_active=1
+  heavy_threads=$((cores > heavy_active ? cores / heavy_active : 1))
+  heavy_workers=$((heavy_threads > 3 ? heavy_threads / 2 : 2))
 
   # Stage 1 (when at least one test tier is selected): overlap Z3 setup (only
   # if Tier 3 is selected) with scoped test-binary compilation.
@@ -119,24 +122,28 @@ if isinstance(pkgs, list) and pkgs:
     fi
   fi
 
-  # Stage 2 (PLAYBOOK §15 measured parallel suites, #750, #887): start each
-  # selected suite and `playbook check --ship` concurrently as direct
-  # background `runlog --ci-suite` jobs. Each timeout is a hang guard (§15:
-  # 5x the 60 s, 3 min, and 5 min targets), never the tier's bound.
+  # Stage 2 (PLAYBOOK §15 measured parallel suites, #750, #887, #1087): start
+  # each selected suite and `playbook check --ship` concurrently as direct
+  # background `runlog --ci-suite` jobs so the queue's parallel judge sees full
+  # overlap. Run Tier 1 at normal priority with full host threads while lowering
+  # Tier 2, Tier 3 (`nice -n 19`), and `playbook` (`nice -n 10`) so heavy/solver
+  # tracks yield CPU to Tier 1's 300 s hang guard and then saturate the host
+  # once Tier 1 finishes. Each timeout is a hang guard (§15: 5x the 60 s, 3 min,
+  # and 5 min targets), never the tier's bound.
   if [ "$need_t1" -eq 1 ]; then
-    runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$track_workers" --test-threads "$track_threads" "${pkg_args[@]}" &
+    runlog --ci-suite tier1 -- runlog --name tier1 -- timeout 300 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t1_workers" --test-threads "$t1_threads" "${pkg_args[@]}" &
     t1_pid=$!
   fi
   if [ "$need_t2" -eq 1 ]; then
-    runlog --ci-suite tier2 -- runlog --name tier2 -- timeout 900 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$track_workers" --test-threads "$track_threads" "${pkg_args[@]}" -- --ignored tier2_ &
+    runlog --ci-suite tier2 -- runlog --name tier2 -- nice -n 19 timeout 900 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$heavy_workers" --test-threads "$heavy_threads" "${pkg_args[@]}" -- --ignored tier2_ &
     t2_pid=$!
   fi
   if [ "$need_t3" -eq 1 ]; then
-    runlog --ci-suite tier3 -- runlog --name tier3 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$track_threads" "${pkg_args[@]}" &
+    runlog --ci-suite tier3 -- runlog --name tier3 -- nice -n 19 timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$heavy_threads" "${pkg_args[@]}" &
     t3_pid=$!
   fi
 
-  runlog --ci-suite playbook -- playbook check --ship &
+  runlog --ci-suite playbook -- nice -n 10 playbook check --ship &
   pb_pid=$!
 
   # Fail fast: wait for suites as they finish; on any non-zero exit, abort all

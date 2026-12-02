@@ -254,6 +254,53 @@ class CiSelectPureTests(unittest.TestCase):
         self.assertIn("recant-smt", sel_lib["packages"])
         self.assertIn("recant-spice", sel_lib["packages"])
 
+    def test_spec_and_tier3_solver_scope_to_seed_closures(self) -> None:
+        manifests = dict(self.manifests)
+        manifests["crates/recant-engine"] = '[package]\nname = "recant-engine"\n'
+        manifests["crates/recant-viz"] = '[package]\nname = "recant-viz"\n'
+        manifests["crates/recant-syntax"] = '[package]\nname = "recant-syntax"\n'
+        manifests["crates/recant-core-model"] = '[package]\nname = "recant-core-model"\n'
+        manifests["crates/recant-layout"] = '[package]\nname = "recant-layout"\n'
+        rs = dict(self.rs_sources)
+        rs["crates/recant-engine/src/lib.rs"] = "#[test]\nfn e() {}\n"
+        rs["crates/recant-viz/src/lib.rs"] = "#[test]\nfn v() {}\n"
+        rs["crates/recant-syntax/src/lib.rs"] = "#[test]\nfn sy() {}\n"
+        rs["crates/recant-core-model/src/lib.rs"] = "#[test]\nfn cm() {}\n"
+        rs["crates/recant-layout/src/lib.rs"] = "#[test]\nfn la() {}\n"
+
+        eng = ci_select.select_paths(
+            ["spec/engine/APPS.md", "crates/recant-engine/src/lib.rs"],
+            manifests,
+            rs,
+        )
+        self.assertEqual(eng["packages"], ["recant-cli", "recant-engine", "recant-viz"])
+        self.assertNotIn("recant-smt", eng["packages"])
+        self.assertNotIn("recant-layout", eng["packages"])
+
+        t3 = ci_select.select_paths(
+            ["scripts/ship/tier3-solver.sh", "spec/lang/README.md"],
+            manifests,
+            rs,
+        )
+        self.assertEqual(
+            t3["packages"],
+            ["recant-cli", "recant-core-model", "recant-smt", "recant-syntax"],
+        )
+        self.assertNotIn("recant-layout", t3["packages"])
+        self.assertNotIn("recant-spice", t3["packages"])
+
+        # Missing seed manifest must fail closed to packages=None.
+        missing = ci_select.select_paths(
+            ["scripts/ship/tier3-solver.sh"], self.manifests, self.rs_sources
+        )
+        self.assertIsNone(missing["packages"])
+        self.assertEqual(missing["suites"], ["tier1", "tier2", "tier3"])
+
+        # Other scripts/ship files still select all packages.
+        steps = ci_select.select_paths(["scripts/ship/ship-steps.sh"], manifests, rs)
+        self.assertIsNone(steps["packages"])
+        self.assertEqual(steps["suites"], ["tier1", "tier2", "tier3"])
+
 
 class CiSelectRepoTests(unittest.TestCase):
     def test_self_diff_against_head_is_empty(self) -> None:
@@ -313,6 +360,47 @@ class CiSelectRepoTests(unittest.TestCase):
             sel2 = ci_select.select_from_repo(td, base_sha)
             self.assertEqual(sel2["suites"], ["tier1"])
             self.assertFalse(sel2["full"])
+
+    def test_spec_and_tier3_seeds_cover_every_repo_reader(self) -> None:
+        import posixpath
+        import re
+
+        root = Path(REPO_ROOT)
+        tree_raw = ci_select._git(REPO_ROOT, ["ls-tree", "-r", "-z", "--name-only", "HEAD", "crates"])
+        tracked = [x.decode("utf-8", errors="replace") for x in tree_raw.split(b"\0") if x]
+        manifest_paths = [p for p in tracked if posixpath.basename(p) == "Cargo.toml"]
+        rs_paths = [p for p in tracked if p.endswith(".rs")]
+        blobs = ci_select._read_head_files(REPO_ROOT, manifest_paths + rs_paths)
+        manifests = {posixpath.dirname(p): blobs[p] for p in manifest_paths}
+        rs_sources = {p: blobs[p] for p in rs_paths}
+        rev_deps, _, _ = ci_select.build_graph(manifests, rs_sources)
+        manifest_dirs = set(manifests)
+
+        # Every `-p <pkg>` invoked by tier3-solver.sh must be in TIER3_SOLVER_SEEDS.
+        t3_text = (root / "scripts/ship/tier3-solver.sh").read_text(encoding="utf-8")
+        t3_pkgs = set(re.findall(r"\brun_tier3\b[^\n]*?-p\s+([a-z0-9_-]+)", t3_text))
+        t3_seed_pkgs = {
+            ci_select._package_name(manifests[d], d)
+            for d in ci_select.TIER3_SOLVER_SEEDS
+        }
+        self.assertTrue(t3_pkgs.issubset(t3_seed_pkgs), f"missing tier3 seeds: {t3_pkgs - t3_seed_pkgs}")
+
+        # Every Rust file with a non-comment reference to spec/<area>/ must lie in
+        # the reverse-dependency closure of SPEC_SEEDS["spec/<area>/"].
+        for prefix, seeds in ci_select.SPEC_SEEDS.items():
+            covered = ci_select._closure_dirs(list(seeds), rev_deps)
+            for path, text in rs_sources.items():
+                owner = ci_select._longest_manifest(path, manifest_dirs)
+                if owner is None or owner in covered:
+                    continue
+                for line in text.splitlines():
+                    stripped = line.lstrip()
+                    if stripped.startswith("//"):
+                        continue
+                    if prefix in stripped:
+                        self.fail(
+                            f"{path} references {prefix!r} outside SPEC_SEEDS[{prefix!r}] closure"
+                        )
 
 
 if __name__ == "__main__":

@@ -43,6 +43,7 @@ pub mod diag;
 mod diag_codes;
 mod diag_hints;
 pub mod ebnf;
+pub mod edition;
 pub mod engine;
 pub mod tablegen;
 #[rustfmt::skip]

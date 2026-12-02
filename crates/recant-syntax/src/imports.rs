@@ -57,6 +57,9 @@ pub(crate) fn build_program(
     root_path: &Path,
 ) -> Result<Program, Vec<Diagnostic>> {
     let (mut modules, mut errors) = load_graph(root_path, root_imports);
+    if errors.iter().any(|d| d.code == Code::UnknownEdition) {
+        return Err(crate::diag::sorted_unique(errors));
+    }
     let initial_layout = resolve_module_decls(&mut modules, &mut errors);
 
     let (imported_index, proc_origins) = index_imported_procs(&modules, &mut errors);

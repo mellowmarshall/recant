@@ -31,9 +31,9 @@
 // run: [3, 1, 7, 9, 0, 0, 0, 7, 0, 0, 1, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0] m [9, 9, 9, 9, 9, 9, 9, 9] -> [3, 7, 7, 9, 0, 7, 0, 7, 0, 0, 1, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0] m [9, 9, 9, 9, 9, 9, 9, 9] with fuel 12
 // run: [10, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0] -> stop SFuel
 //
-// The run lines need fuel 12: a call's body has one unit less, and its
-// loops a budget of 11 returns (sum_to's 10 for n = 10); with the default
-// fuel 4, n = 10 stops with SFuel. The proofs need no fuel.
+// The run lines need fuel 12: a call's loops have 11 returns (sum_to needs 10 for n = 10).
+// With the default fuel 4, n = 10 stops with SFuel. The proofs need no fuel.
+edition "2026"
 
 struct Band { lo, hi }
 

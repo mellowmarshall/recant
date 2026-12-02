@@ -112,6 +112,15 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             stages::say(&text)?;
             Ok(Exit::Ok)
         }
+        Cmd::Editions { json } => {
+            let text = if json {
+                recant_syntax::edition::editions_json()
+            } else {
+                recant_syntax::edition::editions_table()
+            };
+            stages::say(&text)?;
+            Ok(Exit::Ok)
+        }
         Cmd::Mir { file, opt } => {
             let m = stages::lowered(&file, &stages::read(&file)?, opt)?;
             stages::checked(&m, |_| Ok(()))?;

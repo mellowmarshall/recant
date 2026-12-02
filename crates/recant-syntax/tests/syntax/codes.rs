@@ -26,13 +26,13 @@ fn rows_are_in_code_order_and_identifiers_are_distinct() {
         Kind::Charge,
         Kind::Energy,
         Kind::Limit,
+        Kind::Edition,
     ] {
-        let mut numbers: Vec<u16> = CODES
+        let numbers: Vec<u16> = CODES
             .iter()
             .filter(|r| r.kind == kind)
             .map(|r| r.number)
             .collect();
-        numbers.sort_unstable();
         let want: Vec<u16> = (1..=u16::try_from(numbers.len()).unwrap_or_default()).collect();
         assert_eq!(numbers, want, "{kind:?}");
     }

@@ -28,6 +28,7 @@ mod deny;
 mod derived_ops;
 mod diagnostics;
 mod diff_eta;
+mod editions;
 mod energy;
 mod energy_budgets;
 mod energy_lock;

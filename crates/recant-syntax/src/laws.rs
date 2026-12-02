@@ -49,6 +49,8 @@ pub struct Law {
 
 /// The static check of the syntax tree (`R-LEX`, `R-SYN`, `R-WF`).
 pub const BY_CHECK: &str = "recant_syntax::check";
+#[doc = "The module edition check (R-EDT)."]
+pub const BY_EDITION: &str = "recant_syntax::edition";
 /// The park-flag check on R-MIR (`R-CHG`).
 pub const BY_PARK: &str = "recant_mir::park";
 /// The worst-case event counts (`R-NRG`).
@@ -198,10 +200,10 @@ pub const LAWS: &[Law] = &[
     Law {
         id: "L12",
         name: "Edition stability",
-        status: Status::Planned,
-        summary: "not implemented: there are no editions yet; the stable diagnostic codes (a number is never reused) are the first part",
-        enforced_by: &[],
-        codes: &[],
+        status: Status::Enforced,
+        summary: "each module may declare edition \"2026\" and defaults to it when omitted; an unsupported edition is rejected with R-EDT-001; diagnostic codes are permanent and their numbers are never reused",
+        enforced_by: &[BY_EDITION],
+        codes: &[Code::UnknownEdition],
     },
 ];
 

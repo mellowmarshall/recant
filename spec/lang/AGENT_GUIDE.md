@@ -12,6 +12,8 @@ This guide is for an agent that has only this file and the `recant` binary, and 
 
 `recant laws --json` prints the laws (L1 to L12), their status and their codes. `recant --help` prints every flag and exit code.
 
+Use `recant editions --json` to find the default and supported editions. A file can start with `edition "2026"` before imports, or omit the declaration to use `"2026"`. Each imported file selects its own edition. If a file reports `R-EDT-001`, use a supported edition.
+
 A diagnostic, from `x += x + y`:
 
 ```json

@@ -396,6 +396,14 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         "more than 100 diagnostics: the first 99 are reported, then this one, and reading stops",
         "",
     ),
+    row(
+        Code::UnknownEdition,
+        Kind::Edition,
+        1,
+        "unknown-edition",
+        "the module declares an edition this compiler does not support",
+        "",
+    ),
 ];
 
 #[rustfmt::skip]
@@ -403,5 +411,4 @@ const fn row(code: Code, kind: Kind, number: u16, name: &'static str, meaning: &
     CodeInfo { code, kind, number, name, meaning, rule }
 }
 
-// every code has its row (TooMany is the last code)
-const _: () = assert!(TABLE.len() == Code::TooMany as usize + 1);
+const _: () = assert!(TABLE.len() == Code::UnknownEdition as usize + 1);

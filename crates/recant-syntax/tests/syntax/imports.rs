@@ -10,12 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-struct TempDir {
+pub(super) struct TempDir {
     path: PathBuf,
 }
 
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir =
             std::env::temp_dir().join(format!("recant-imports-{tag}-{}-{n}", std::process::id()));
@@ -23,7 +23,7 @@ impl TempDir {
         TempDir { path: dir }
     }
 
-    fn write(&self, rel: &str, content: &str) -> PathBuf {
+    pub(super) fn write(&self, rel: &str, content: &str) -> PathBuf {
         let full = self.path.join(rel);
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent).expect("create parent dirs");

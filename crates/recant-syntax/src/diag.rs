@@ -136,6 +136,8 @@ pub enum Code {
     ThermodynamicLoss,
     /// More than [`MAX_DIAGNOSTICS`] diagnostics: the rest are not reported.
     TooMany,
+    #[doc = "An edition declaration names an unsupported edition."]
+    UnknownEdition,
 }
 
 /// The family of a code: the phase that reports it.
@@ -158,6 +160,8 @@ pub enum Kind {
     Energy,
     /// The bound on the number of diagnostics (`R-LIM`).
     Limit,
+    #[doc = "The edition declaration check (R-EDT)."]
+    Edition,
 }
 
 impl Kind {
@@ -171,6 +175,7 @@ impl Kind {
             Kind::Charge => "CHG",
             Kind::Energy => "NRG",
             Kind::Limit => "LIM",
+            Kind::Edition => "EDT",
         }
     }
 
@@ -184,6 +189,7 @@ impl Kind {
             Kind::Charge => "charge",
             Kind::Energy => "energy",
             Kind::Limit => "limit",
+            Kind::Edition => "edition",
         }
     }
 }

@@ -57,11 +57,6 @@ fn the_laws_are_l1_to_l12_and_list_only_codes_of_the_table() {
             }
         }
     }
-    let planned: Vec<&str> = (LAWS.iter())
-        .filter(|l| l.status == Status::Planned)
-        .map(|l| l.id)
-        .collect();
-    assert_eq!(planned, ["L12"]);
 }
 
 /// A pass `recant_x::m` is the module `m` of the crate `recant-x`; a pass

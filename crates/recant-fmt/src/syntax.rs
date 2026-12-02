@@ -1,4 +1,5 @@
 use recant_syntax::diag::{Code, Diagnostic};
+use recant_syntax::edition;
 use recant_syntax::engine::{self, Cst, Special, Stream};
 use recant_syntax::grammar::{HASH, KW_PROCEDURE, Rule};
 use recant_syntax::lexer::{Kind, Token, lex};
@@ -13,7 +14,7 @@ impl Stream for Tokens<'_> {
 
     fn terminal(&self, at: usize, text: &str) -> Option<usize> {
         let token = self.0.get(at)?;
-        (token.kind == Kind::Terminal && token.text == text).then_some(at + 1)
+        token.matches_terminal(text).then_some(at + 1)
     }
 
     fn class(&self, at: usize, rule: Rule) -> Option<bool> {
@@ -38,6 +39,7 @@ impl Stream for Tokens<'_> {
 pub(crate) fn parse(source: &str) -> Result<(Vec<Token>, Cst), Vec<Diagnostic>> {
     let lexed = lex(source);
     let tokens = lexed.tokens;
+    edition::check_leading(&tokens).map_err(|d| vec![d])?;
     let header_only = !tokens.iter().any(|token| {
         token.kind == Kind::Terminal && matches!(token.text.as_str(), KW_PROCEDURE | HASH)
     });
@@ -50,6 +52,7 @@ pub(crate) fn parse(source: &str) -> Result<(Vec<Token>, Cst), Vec<Diagnostic>> 
         && let Ok(tree) = engine::run(&Tokens(&tokens), rule, 0)
         && tree.end == tokens.len()
     {
+        edition::declared(&tokens, &tree).map_err(|d| vec![d])?;
         return Ok((tokens, tree));
     }
     Err(recant_syntax::parse(source).err().unwrap_or_else(|| {

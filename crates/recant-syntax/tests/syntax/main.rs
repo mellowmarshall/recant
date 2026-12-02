@@ -14,6 +14,7 @@ mod codes;
 mod contracts;
 mod core_terms;
 mod derived_ops;
+mod edition;
 mod examples;
 mod expressions;
 mod fuzz;

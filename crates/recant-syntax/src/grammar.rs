@@ -12,6 +12,8 @@ pub enum Rule {
     Program,
     /// `module header`
     ModuleHeader,
+    /// `edition declaration`
+    EditionDeclaration,
     /// `import declaration`
     ImportDeclaration,
     /// `declaration`
@@ -300,9 +302,10 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 144] = [
+    pub const ALL: [Rule; 145] = [
         Rule::Program,
         Rule::ModuleHeader,
+        Rule::EditionDeclaration,
         Rule::ImportDeclaration,
         Rule::Declaration,
         Rule::ConstDeclaration,
@@ -452,6 +455,7 @@ impl Rule {
         match self {
             Rule::Program => "program",
             Rule::ModuleHeader => "module header",
+            Rule::EditionDeclaration => "edition declaration",
             Rule::ImportDeclaration => "import declaration",
             Rule::Declaration => "declaration",
             Rule::ConstDeclaration => "const declaration",
@@ -602,6 +606,7 @@ impl Rule {
         match self {
             Rule::Program => &BODY_PROGRAM,
             Rule::ModuleHeader => &BODY_MODULE_HEADER,
+            Rule::EditionDeclaration => &BODY_EDITION_DECLARATION,
             Rule::ImportDeclaration => &BODY_IMPORT_DECLARATION,
             Rule::Declaration => &BODY_DECLARATION,
             Rule::ConstDeclaration => &BODY_CONST_DECLARATION,
@@ -811,7 +816,8 @@ impl Rule {
 }
 
 static BODY_PROGRAM: Node = Node::Seq(&[Node::Ref(Rule::ModuleHeader), Node::Ref(Rule::Procedure), Node::Rep(&Node::Ref(Rule::Procedure))]);
-static BODY_MODULE_HEADER: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::ImportDeclaration)), Node::Rep(&Node::Ref(Rule::Declaration))]);
+static BODY_MODULE_HEADER: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::EditionDeclaration)), Node::Rep(&Node::Ref(Rule::ImportDeclaration)), Node::Rep(&Node::Ref(Rule::Declaration))]);
+static BODY_EDITION_DECLARATION: Node = Node::Seq(&[Node::Term("edition"), Node::Ref(Rule::StringLiteral)]);
 static BODY_IMPORT_DECLARATION: Node = Node::Seq(&[Node::Term("import"), Node::Ref(Rule::StringLiteral)]);
 static BODY_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ConstDeclaration), Node::Ref(Rule::StructDefinition), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]);
 static BODY_CONST_DECLARATION: Node = Node::Seq(&[Node::Term("const"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
@@ -956,13 +962,14 @@ static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Te
 static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 86] = [
+pub static TERMINALS: [&str; 87] = [
     "declassify",
     "decreases",
     "invariant",
     "procedure",
     "requires",
     "delocal",
+    "edition",
     "ensures",
     "assert",
     "import",
@@ -1176,6 +1183,9 @@ pub const KW_DELOCAL: &str = "delocal";
 
 /// The terminal `do`.
 pub const KW_DO: &str = "do";
+
+/// The terminal `edition`.
+pub const KW_EDITION: &str = "edition";
 
 /// The terminal `else`.
 pub const KW_ELSE: &str = "else";

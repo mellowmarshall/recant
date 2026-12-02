@@ -5,7 +5,7 @@ use crate::utf16::Lines;
 use recant_mir::{interp::Site, lower, park, wf};
 use recant_syntax::diag::{Code, Diagnostic};
 use recant_syntax::engine::Cst;
-use recant_syntax::grammar::Rule;
+use recant_syntax::grammar::{KW_EDITION, Rule};
 use recant_syntax::lexer::Kind;
 use recant_syntax::span::Span;
 
@@ -143,6 +143,12 @@ impl Analysis {
         let tokens = &self.graph.files[file].tokens;
         let token = tokens.get(index)?;
         if token.kind != Kind::Identifier {
+            return None;
+        }
+        if index == 0
+            && token.matches_terminal(KW_EDITION)
+            && tokens.get(1).is_some_and(|next| next.kind == Kind::String)
+        {
             return None;
         }
         if let Some(symbol) = self.indexes[file]

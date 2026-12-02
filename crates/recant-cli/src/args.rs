@@ -29,6 +29,7 @@ pub fn usage() -> String {
 {TEST_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json]
   recant laws [--json]
+  recant editions [--json]
   recant mir FILE.rc [--opt]
   recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
@@ -57,6 +58,7 @@ pub fn usage() -> String {
              refused with R-NRG-004, its M, eta* and erasure and costliest lines (exit 1);
              check honors the attribute on each run line (src/analyze_deny.rs states the gate)
 {HARNESS_USAGE}  laws       the built-in laws L1 to L12, their status, passes and codes (--json: spec/lang/laws.json)
+  editions   the supported language editions and the default edition
   mir        print the program's R-MIR
   build      print the PISA-T assembly, or write it to OUT.s with -o
   --budgets F build, cost, check: the entry-point budgets (default config/energy.budgets at the program's
@@ -165,6 +167,11 @@ pub enum Cmd {
     /// `laws [--json]`.
     Laws {
         /// As spec/lang/laws.json.
+        json: bool,
+    },
+    #[doc = "The edition registry listing."]
+    Editions {
+        #[doc = "Write JSON output."]
         json: bool,
     },
     /// `mir FILE [--opt]`.
@@ -305,7 +312,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     match cmd {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
-        "laws" => return laws(rest),
+        "laws" => return listing(cmd, rest).map(|json| Some(Cmd::Laws { json })),
+        "editions" => return listing(cmd, rest).map(|json| Some(Cmd::Editions { json })),
         "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness"
         | "test" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
@@ -461,13 +469,12 @@ pub(crate) fn same_file(a: &str, b: &str) -> bool {
     false
 }
 
-/// `laws [--json]`: no file, and no other flag.
-fn laws(rest: &[String]) -> Result<Option<Cmd>, String> {
+fn listing(cmd: &str, rest: &[String]) -> Result<bool, String> {
     match rest {
-        [] => Ok(Some(Cmd::Laws { json: false })),
-        [j] if j == "--json" => Ok(Some(Cmd::Laws { json: true })),
-        [j, ..] if j == "--json" => Err("`laws` takes only `--json`, once".into()),
-        [a, ..] => Err(format!("`laws` takes no argument `{a}`")),
+        [] => Ok(false),
+        [j] if j == "--json" => Ok(true),
+        [j, ..] if j == "--json" => Err(format!("`{cmd}` takes only `--json`, once")),
+        [a, ..] => Err(format!("`{cmd}` takes no argument `{a}`")),
     }
 }
 

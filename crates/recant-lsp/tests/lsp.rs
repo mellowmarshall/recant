@@ -766,3 +766,68 @@ fn oversized_content_length_is_rejected_immediately() {
         .unwrap();
     assert!(err.contains("Content-Length exceeds limit"), "{err}");
 }
+
+#[test]
+fn edition_header_preserves_imports_outline_hover_and_diagnostics() {
+    let mut client = Client::start();
+    client.initialize();
+    let (_, uri, base) = source("scoped/q16_import.rc");
+    let (_, imported_uri, imported) = source("scoped/q16_sat.rc");
+    let text = format!("edition \"2026\"\n{base}");
+    assert!(client.open(&uri, &text).is_empty());
+
+    let hover = client.at("textDocument/hover", &uri, &text, 0);
+    assert!(hover_text(&hover).contains("**edition**"));
+    assert!(hover_text(&hover).contains("L12"));
+
+    let outline = client.result(
+        "textDocument/documentSymbol",
+        object([("textDocument", object([("uri", string(&uri))]))]),
+    );
+    let names: Vec<&str> = outline
+        .array()
+        .unwrap()
+        .iter()
+        .map(|item| field(item, "name").str().unwrap())
+        .collect();
+    assert!(names.contains(&"ab"), "{names:?}");
+    assert!(names.contains(&"main"), "{names:?}");
+
+    let import_jump = client.at(
+        "textDocument/definition",
+        &uri,
+        &text,
+        span(&text, "\"q16_sat.rc\"") + 2,
+    );
+    expect_definition(&import_jump, &imported_uri, &imported, 0, 0);
+
+    let call = span(&text, "call q16_mul(") + 5;
+    let jump = client.at("textDocument/definition", &uri, &text, call);
+    expect_definition(
+        &jump,
+        &imported_uri,
+        &imported,
+        span(&imported, "procedure q16_mul(") + 10,
+        7,
+    );
+
+    let bad = format!("edition \"2099\"\n{base}");
+    let diagnostics = client.change(&uri, &bad, 2);
+    let unknown = diagnostic(&diagnostics, "R-EDT-001");
+    assert!(field(unknown, "message").str().unwrap().contains("L12"));
+
+    let shadowed = "edition \"2026\"\nedition\nprocedure main\n  edition += 1\n";
+    assert!(client.change(&uri, shadowed, 3).is_empty());
+    let header_hover = client.at("textDocument/hover", &uri, shadowed, 0);
+    assert!(hover_text(&header_hover).contains("**edition**"));
+    assert!(hover_text(&header_hover).contains("L12"));
+    assert_eq!(
+        client.at("textDocument/definition", &uri, shadowed, 0),
+        Json::Null
+    );
+    let var_use = span(shadowed, "edition += 1");
+    let var_decl = span(shadowed, "\nedition\n") + 1;
+    let var_jump = client.at("textDocument/definition", &uri, shadowed, var_use);
+    expect_definition(&var_jump, &uri, shadowed, var_decl, "edition".len());
+    client.shutdown();
+}

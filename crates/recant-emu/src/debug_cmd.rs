@@ -1,0 +1,211 @@
+use std::error::Error;
+use std::io::{self, BufRead, Write};
+
+use crate::asm_operand::{Labels, eval, reg};
+use crate::debug::{Session, Watch};
+use crate::{debug_fmt, trace};
+
+const HELP: &str = "\
+s, step [N]           step forward (default 1)
+sb, step-back [N]     step backward (default 1)
+c, cont              continue forward
+rc, rcont            continue backward, stopping on return to the start
+b, break PC|LABEL     set a breakpoint at a machine PC
+db, delete PC|LABEL   remove a breakpoint
+bl, breaks           list breakpoints
+w, watch TARGET      watch rN, mem[ADDR], or park[rN]
+dw, unwatch INDEX    remove a watch by its zero-based index
+wl, watches          list watches
+regs                 show registers
+mem [START [LEN]]    show data words (default first 16)
+flags                show park flags
+state                show machine state
+disasm [WINDOW]      show words within WINDOW of the PC (default 4)
+reset                restore initial state and keep breakpoints and watches
+help                 show commands
+q, quit              exit debugger
+
+Execution skips the breakpoint at the starting PC and checks where each step lands.
+Step commands select an ISA direction for the command and preserve the machine's dir field.
+";
+
+#[doc = "Read debugger commands from a terminal, pipe or script. Terminal command errors are printed and the prompt resumes. Batch command errors include the source and line number."]
+pub fn run_commands(
+    session: &mut Session,
+    input: impl BufRead,
+    mut output: impl Write,
+    source: &str,
+    interactive: bool,
+) -> Result<(), String> {
+    let io_error = |error| format!("{source}: {error}");
+    let mut lines = input.lines().enumerate();
+    loop {
+        if interactive {
+            write!(output, "recant-emu> ").map_err(io_error)?;
+            output.flush().map_err(io_error)?;
+        }
+        let Some((line, text)) = lines.next() else {
+            return Ok(());
+        };
+        let text = text.map_err(io_error)?;
+        let command = text.split([';', '#']).next().unwrap_or_default();
+        let tokens: Vec<_> = command.split_whitespace().collect();
+        match execute(session, &mut output, &tokens) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(error) if interactive && !error.is::<io::Error>() => {
+                writeln!(output, "error: {error}").map_err(io_error)?;
+            }
+            Err(error) => return Err(format!("{source}:{}: {error}", line + 1)),
+        }
+    }
+}
+
+fn execute(
+    session: &mut Session,
+    out: &mut impl Write,
+    tokens: &[&str],
+) -> Result<bool, Box<dyn Error>> {
+    match tokens {
+        [] => {}
+        ["q" | "quit"] => return Ok(true),
+        ["s" | "step" | "sb" | "step-back", count @ ..] if count.len() <= 1 => {
+            let count = count
+                .first()
+                .map(|n| decimal::<u64>(n, "step count"))
+                .transpose()?
+                .unwrap_or(1);
+            let each = |diff| debug_fmt::step(out, diff);
+            let report = if matches!(tokens[0], "s" | "step") {
+                session.step(count, each)?
+            } else {
+                session.step_back(count, each)?
+            };
+            debug_fmt::stop(out, session, report)?;
+        }
+        ["c" | "cont"] => {
+            let report = session.cont();
+            debug_fmt::stop(out, session, report)?;
+        }
+        ["rc" | "rcont"] => {
+            let report = session.rcont();
+            debug_fmt::stop(out, session, report)?;
+        }
+        ["b" | "break", at] => {
+            let pc = breakpoint_pc(session, at)?;
+            session.add_break(pc)?;
+            writeln!(out, "breakpoint at {}", debug_fmt::location(session, pc))?;
+        }
+        ["db" | "delete", at] => {
+            let pc = breakpoint_pc(session, at)?;
+            if !session.delete_break(pc) {
+                return Err(format!("no breakpoint at pc={pc}").into());
+            }
+            writeln!(
+                out,
+                "deleted breakpoint at {}",
+                debug_fmt::location(session, pc)
+            )?;
+        }
+        ["bl" | "breaks"] => {
+            if session.breaks().is_empty() {
+                writeln!(out, "no breakpoints")?;
+            }
+            for &pc in session.breaks() {
+                writeln!(out, "breakpoint at {}", debug_fmt::location(session, pc))?;
+            }
+        }
+        ["w" | "watch", spec] => {
+            let target = watch(spec)?;
+            let index = session.add_watch(target)?;
+            writeln!(out, "watchpoint {index}: {target}")?;
+        }
+        ["dw" | "unwatch", index] => {
+            let index = decimal(index, "watch index")?;
+            let target = session
+                .unwatch(index)
+                .ok_or_else(|| format!("no watchpoint {index}"))?;
+            writeln!(out, "removed watchpoint {index}: {target}")?;
+        }
+        ["wl" | "watches"] => {
+            if session.watches().is_empty() {
+                writeln!(out, "no watchpoints")?;
+            }
+            for (index, target) in session.watches().iter().enumerate() {
+                writeln!(out, "watchpoint {index}: {target}")?;
+            }
+        }
+        ["regs"] => debug_fmt::regs(out, session)?,
+        ["flags"] => debug_fmt::flags(out, session)?,
+        ["mem", args @ ..] if args.len() <= 2 => {
+            let words = &session.machine().mem;
+            let start = args.first().map(|n| address(n)).transpose()?.unwrap_or(0) as usize;
+            let remaining = words
+                .len()
+                .checked_sub(start)
+                .ok_or("memory start is out of bounds")?;
+            let len = args
+                .get(1)
+                .map(|n| decimal::<usize>(n, "memory length"))
+                .transpose()?
+                .unwrap_or(remaining.min(16));
+            if len > remaining {
+                return Err("memory range is out of bounds".into());
+            }
+            debug_fmt::mem(out, start, &words[start..start + len])?;
+        }
+        ["state"] => write!(out, "{}", trace::state(session.machine()))?,
+        ["disasm", window @ ..] if window.len() <= 1 => {
+            let window = window
+                .first()
+                .map(|n| decimal(n, "window"))
+                .transpose()?
+                .unwrap_or(4);
+            debug_fmt::disasm(out, session, window)?;
+        }
+        ["reset"] => {
+            session.reset();
+            writeln!(
+                out,
+                "reset to {}",
+                debug_fmt::location(session, session.machine().pc)
+            )?;
+        }
+        ["help"] => write!(out, "{HELP}")?,
+        [name, ..] => {
+            return Err(format!("invalid command or arguments for '{name}' (see help)").into());
+        }
+    }
+    Ok(false)
+}
+
+fn decimal<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
+    text.parse().map_err(|_| format!("invalid {what} '{text}'"))
+}
+
+fn breakpoint_pc(session: &Session, text: &str) -> Result<u32, String> {
+    let pc = session.labels().get(text).copied();
+    let Some(pc) = pc else {
+        let pc = eval(text, session.labels())?;
+        return u32::try_from(pc).map_err(|_| format!("PC {pc} is outside program memory"));
+    };
+    Ok(pc)
+}
+
+fn address(text: &str) -> Result<u32, String> {
+    let addr = eval(text, &Labels::new())?;
+    u32::try_from(addr).map_err(|_| format!("invalid memory address '{text}'"))
+}
+
+fn watch(text: &str) -> Result<Watch, String> {
+    let bracket = |prefix| text.strip_prefix(prefix).and_then(|t| t.strip_suffix(']'));
+    if let Some(addr) = bracket("mem[") {
+        address(addr).map(Watch::Mem)
+    } else if let Some(r) = bracket("park[") {
+        reg(r).map(|r| Watch::Park(r.bits() as u8))
+    } else {
+        reg(text)
+            .map(|r| Watch::Reg(r.bits() as u8))
+            .map_err(|_| format!("invalid watch '{text}': expected rN, mem[ADDR], or park[rN]"))
+    }
+}

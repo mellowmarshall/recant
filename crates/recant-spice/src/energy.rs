@@ -143,8 +143,14 @@ pub fn integrate_sq(t: &[f64], i: &[f64], t0: f64, t1: f64) -> f64 {
     pts.windows(2)
         .map(|w| {
             let ((ta, ia), (tb, ib)) = (w[0], w[1]);
-            let dt = (tb - ta) / 3.0;
-            (dt * ia) * ia + (dt * ia) * ib + (dt * ib) * ib
+            let m = ia.abs().max(ib.abs());
+            if m == 0.0 {
+                0.0
+            } else {
+                let a = ia / m;
+                let b = ib / m;
+                ((tb - ta) * m) * m * ((a * a + a * b + b * b) / 3.0)
+            }
         })
         .sum()
 }
@@ -290,6 +296,17 @@ mod tests {
         assert!(
             huge.is_finite() && (huge / 1e200 - 1.0).abs() < 1e-12,
             "got {huge}"
+        );
+        let sub = integrate_sq(
+            &[0.0, f64::from_bits(1)],
+            &[1e150, 1e150],
+            0.0,
+            f64::from_bits(1),
+        );
+        let want_sub = (f64::from_bits(1) * 1e150) * 1e150;
+        assert!(
+            sub > 0.0 && (sub / want_sub - 1.0).abs() < 1e-12,
+            "got {sub:e}, want {want_sub:e}"
         );
     }
 

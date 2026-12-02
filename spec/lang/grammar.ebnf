@@ -77,13 +77,23 @@ struct definition = "struct", identifier, left brace, field list, right brace ;
 
 field list = field declaration, { comma, field declaration } ;
 
-field declaration = array declaration | struct declaration | identifier ;
+field declaration = array declaration | struct declaration | variable declaration ;
 
 struct declaration = "struct", identifier, identifier ;
 
-array declaration = "array", identifier, left bracket, const word, right bracket ;
+array declaration = "array", [ scalar type ], identifier, left bracket, const word, right bracket ;
 
-variable declaration = identifier ;
+variable declaration = [ scalar type ], identifier ;
+
+scalar type = type bool | type i8 | type u8 | type i16 | type u16 | type i32 | type u32 ;
+
+type bool = "bool" ;
+type i8 = "i8" ;
+type u8 = "u8" ;
+type i16 = "i16" ;
+type u16 = "u16" ;
+type i32 = "i32" ;
+type u32 = "u32" ;
 
 left brace = "{" ;
 right brace = "}" ;
@@ -105,7 +115,7 @@ hash = "#" ;
 
 parameter list = left parenthesis, parameter, { comma, parameter }, right parenthesis ;
 
-parameter = array declaration | struct declaration | identifier ;
+parameter = array declaration | struct declaration | variable declaration ;
 
 comma = "," ;
 
@@ -252,7 +262,7 @@ loop statement = "from", expression, "do", statements,
    assert x == 0, each assert an if with a constant entry condition. x
    is fresh (no declared variable and no enclosing local of the same
    name), and the delocal names the same x. *)
-local statement = "local", identifier, assign, expression, "do", statements,
+local statement = "local", [ scalar type ], identifier, assign, expression, "do", statements,
                   "delocal", identifier, assign, expression ;
 
 assign = "=" ;

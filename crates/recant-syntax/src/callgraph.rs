@@ -173,7 +173,9 @@ impl<'a> Direct<'a, '_> {
                     }
                     for arg in args {
                         match &arg.kind {
-                            VarKind::Global | VarKind::GlobalArray(_) | VarKind::GlobalField => {
+                            VarKind::Global(_)
+                            | VarKind::GlobalArray(_, _)
+                            | VarKind::GlobalField(_) => {
                                 self.globals.insert(arg.name.text.as_str());
                             }
                             VarKind::GlobalStruct(_) => {

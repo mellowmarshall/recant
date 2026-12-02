@@ -36,9 +36,10 @@ fn keywords_and_symbols_are_the_grammars_terminals() {
     let list = &line[..line.find(". The word").expect("keyword list ends")];
     let keywords: BTreeSet<String> = backticked(list).into_iter().collect();
     let symbols: BTreeSet<String> = line_items("- **Symbols.**").into_iter().collect();
-    let (kw, sym): (Vec<&str>, Vec<&str>) = TERMINALS
-        .iter()
-        .partition(|t| t.chars().all(|c| c.is_ascii_alphabetic()));
+    let (kw, sym): (Vec<&str>, Vec<&str>) = TERMINALS.iter().partition(|t| {
+        t.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && t.chars().all(|c| c.is_ascii_alphanumeric())
+    });
     let kw: BTreeSet<String> = kw.into_iter().map(String::from).collect();
     let sym: BTreeSet<String> = sym.into_iter().map(String::from).collect();
     assert_eq!(keywords, kw, "README keywords vs grammar");

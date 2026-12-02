@@ -30,7 +30,7 @@ pub(crate) fn reanchor_proc(p: &mut RawProc, span: Span) {
     for param in &mut p.params {
         param.name.span = span;
         match &mut param.kind {
-            ParamKind::Scalar => {}
+            ParamKind::Scalar(_) => {}
             ParamKind::Array { size_span, .. } => *size_span = span,
             ParamKind::Struct { type_span, .. } => *type_span = span,
         }

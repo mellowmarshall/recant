@@ -125,7 +125,7 @@ fn template<'a>(
     for q in &p.params {
         let at = q.name.span;
         match &q.kind {
-            ParamKind::Scalar => {
+            ParamKind::Scalar(_) => {
                 let text = fresh(&mut taken, &q.name.text);
                 env.insert(q.name.text.clone(), text.clone());
                 words.push(Name { text, span: at });
@@ -147,14 +147,16 @@ fn template<'a>(
                 };
                 ctx.alloc_struct(type_name, &q.name.text, &q.name.text)?;
             }
-            &ParamKind::Array { len, .. } => {
+            &ParamKind::Array { len, elem_ty, .. } => {
                 let name = fresh(&mut taken, &q.name.text);
                 let base = next;
                 next = (base.checked_add(len)).ok_or_else(|| {
                     format!("`{proc}`: its arrays do not fit a 32-bit data memory")
                 })?;
                 env.insert(q.name.text.clone(), name.clone());
-                layout.arrays.insert(name.clone(), ArrayInfo { base, len });
+                layout
+                    .arrays
+                    .insert(name.clone(), ArrayInfo { base, len, elem_ty });
                 arrays.push(Region { name, base, len });
             }
         }
@@ -222,7 +224,7 @@ impl TplCtx<'_> {
             let rel_path = format!("{param_path}.{}", f.name);
             let field_stem = format!("{stem}__{}", f.name);
             match &f.kind {
-                FieldKind::Scalar => {
+                FieldKind::Scalar(_) => {
                     let w = fresh(self.taken, &field_stem);
                     self.env.insert(rel_path, w.clone());
                     self.words.push(Name {
@@ -232,7 +234,7 @@ impl TplCtx<'_> {
                     scalars.insert(f.name.clone(), w.clone());
                     ordered_slots.push(w);
                 }
-                FieldKind::Array { len } => {
+                FieldKind::Array { len, elem_ty } => {
                     let name = fresh(self.taken, &field_stem);
                     let base = *self.next;
                     *self.next = base.checked_add(*len).ok_or_else(|| {
@@ -242,15 +244,20 @@ impl TplCtx<'_> {
                         )
                     })?;
                     self.env.insert(rel_path, name.clone());
-                    self.layout
-                        .arrays
-                        .insert(name.clone(), ArrayInfo { base, len: *len });
+                    self.layout.arrays.insert(
+                        name.clone(),
+                        ArrayInfo {
+                            base,
+                            len: *len,
+                            elem_ty: *elem_ty,
+                        },
+                    );
                     self.arrays.push(Region {
                         name: name.clone(),
                         base,
                         len: *len,
                     });
-                    arrays.insert(f.name.clone(), (name.clone(), *len));
+                    arrays.insert(f.name.clone(), (name.clone(), *len, *elem_ty));
                     ordered_arrays.push(name);
                 }
                 FieldKind::Struct { type_name: sub_ty } => {

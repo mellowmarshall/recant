@@ -25,29 +25,30 @@ use crate::span::Span;
 use crate::specialize::{check_template_body, peel_proc, specialize_all};
 use crate::structs::StructLayout;
 use crate::structs_args;
+use crate::types::ScalarType;
 use std::collections::{HashMap, HashSet};
 
 /// How a call argument resolved in its enclosing scope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum VarKind {
     /// A declared global scalar variable of the program.
-    Global,
-    /// A declared top-level array of the given length.
-    GlobalArray(u32),
+    Global(ScalarType),
+    /// A declared top-level array of the given length and element type.
+    GlobalArray(u32, ScalarType),
     /// A declared top-level struct of the given type name.
     GlobalStruct(String),
     /// A field of a declared top-level struct (lowered to its core word).
-    GlobalField,
+    GlobalField(ScalarType),
     /// A scalar parameter of the enclosing procedure.
-    Param,
-    /// An array parameter of the enclosing procedure, with its length.
-    ArrayParam(u32),
+    Param(ScalarType),
+    /// An array parameter of the enclosing procedure, with length and element type.
+    ArrayParam(u32, ScalarType),
     /// A struct parameter of the enclosing procedure, with its type name.
     StructParam(String),
     /// A field of a struct parameter (`s.f`) of the enclosing procedure.
-    ParamField,
+    ParamField(ScalarType),
     /// An in-scope `local` or `for` slot (`index` is true for a `for` index).
-    Local { index: bool },
+    Local { index: bool, ty: ScalarType },
     /// Not in scope (undeclared).
     Free,
     /// Already diagnosed during reading (suppresses cascade errors).
@@ -284,7 +285,7 @@ impl<'a> ProcTable<'a> {
                 let mut sup = base_suppressed.clone();
                 for param in &p.params {
                     match &param.kind {
-                        ParamKind::Scalar => {
+                        ParamKind::Scalar(_) => {
                             known.insert(param.name.text.clone());
                         }
                         ParamKind::Array { .. } => {
@@ -414,7 +415,7 @@ impl<'a> ProcTable<'a> {
             if !structs_args::check_arg_kind(&callee.params[k], arg, &callee.name.text, errors) {
                 continue;
             }
-            if matches!(arg.kind, VarKind::Local { index: true })
+            if matches!(arg.kind, VarKind::Local { index: true, .. })
                 && self.graph.writes_param[callee_idx][k]
             {
                 errors.push(Diagnostic::new(
@@ -452,10 +453,10 @@ impl<'a> ProcTable<'a> {
     fn global_alias(&self, callee_idx: usize, arg: &Arg, footprint: &[String]) -> Option<String> {
         if !matches!(
             arg.kind,
-            VarKind::Global
-                | VarKind::GlobalArray(_)
+            VarKind::Global(_)
+                | VarKind::GlobalArray(_, _)
                 | VarKind::GlobalStruct(_)
-                | VarKind::GlobalField
+                | VarKind::GlobalField(_)
         ) {
             return None;
         }
@@ -464,7 +465,7 @@ impl<'a> ProcTable<'a> {
             .find(|key| self.graph.reachable_globals[callee_idx].contains(key.as_str()))?;
         let callee = &self.procs[callee_idx].name.text;
         Some(match arg.kind {
-            VarKind::GlobalArray(_) => {
+            VarKind::GlobalArray(_, _) => {
                 if let Some(disp) = self.structs.field_display.get(hit) {
                     format!(
                         "argument `{}` aliases struct field `{disp}` referenced in `{callee}` (L2 aliasing)",
@@ -477,11 +478,11 @@ impl<'a> ProcTable<'a> {
                     )
                 }
             }
-            VarKind::Global => format!(
+            VarKind::Global(_) => format!(
                 "argument `{}` aliases global variable `{}` referenced in `{callee}` (L2 aliasing)",
                 arg.source, arg.name.text
             ),
-            VarKind::GlobalStruct(_) | VarKind::GlobalField => {
+            VarKind::GlobalStruct(_) | VarKind::GlobalField(_) => {
                 let disp = self
                     .structs
                     .field_display

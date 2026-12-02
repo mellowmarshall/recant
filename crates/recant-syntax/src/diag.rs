@@ -87,6 +87,9 @@ pub enum Code {
     /// An `if` that omits its `fi` exit assertion modifies a variable read by
     /// its entry condition, directly or through a called procedure (R-IF).
     IfConditionWrite,
+    /// A value, operand, literal, shift count, or call argument does not match
+    /// the required scalar or array element type, signedness, or bit width.
+    TypeMismatch,
     /// A statement reads or writes a parked variable (R-PARK, design
     /// point 5; R-EXCH, R-MXOR, R-BURN).
     ParkedAccess,

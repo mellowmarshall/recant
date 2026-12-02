@@ -10,16 +10,18 @@ use crate::params::{Arg, RawStmt};
 use crate::read::{Reader, kids, leaf};
 use crate::scoped;
 use crate::span::Span;
+use crate::typecheck_stmt;
+use crate::types::{ExprType, ScalarType};
 
 impl Reader<'_> {
     /// A place (`x`, `const`, or `s.f` / `s.a.b`) read in an expression.
-    pub(crate) fn read_place(&self, n: &Cst) -> Result<Expr, Diagnostic> {
+    pub(crate) fn read_place(&self, n: &Cst) -> Result<(Expr, ExprType), Diagnostic> {
         let path = self.place(n)?;
         Ok(self.locals.borrow_mut().read_place(path))
     }
 
     /// A place (`x` or `s.f` / `s.a.b`) written by a statement.
-    fn write_place(&self, n: &Cst) -> Result<Name, Diagnostic> {
+    fn write_place(&self, n: &Cst) -> Result<(Name, Option<ScalarType>), Diagnostic> {
         let path = self.place(n)?;
         Ok(self.locals.borrow_mut().write_place(path))
     }
@@ -30,11 +32,17 @@ impl Reader<'_> {
         Ok(self.locals.borrow_mut().arg_place(path))
     }
 
-    fn array_element(&self, n: &Cst) -> Result<(Name, Expr), Diagnostic> {
+    fn array_element(&self, n: &Cst) -> Result<(Name, Option<ScalarType>, Expr), Diagnostic> {
         match (&kids(n, Rule::Place)[..], &kids(n, Rule::Expression)[..]) {
             ([p], [e]) => {
-                let array = self.locals.borrow_mut().array_place(self.place(p)?);
-                Ok((array, self.expr(e)?))
+                let (array, elem_ty) = self.locals.borrow_mut().array_place(self.place(p)?);
+                let (index, idx_ty) = self.expr_typed(e)?;
+                typecheck_stmt::check_array_index(
+                    idx_ty,
+                    self.span(e),
+                    &mut self.locals.borrow_mut().errors,
+                );
+                Ok((array, elem_ty, index))
             }
             _ => Err(self.odd(n)),
         }
@@ -56,13 +64,26 @@ impl Reader<'_> {
         let names = kids(s, Rule::Identifier);
         let consts = kids(s, Rule::ConstWord);
         Ok(Some(match (s.rule, &exprs[..], &bodies[..], &names[..]) {
-            (Rule::LocalStatement, [e, d], [b], [x, y]) => {
-                let e = self.expr(e)?;
+            (Rule::LocalStatement, [e_cst, d_cst], [b], [x, y]) => {
+                let explicit = self.scalar_type(s)?;
+                let (e, init_ty) = self.expr_typed(e_cst)?;
                 let (x, y) = (self.name(x)?, self.name(y)?);
-                let slot = self.locals.borrow_mut().open(&x, false);
+                let ty = typecheck_stmt::check_local_init(
+                    explicit,
+                    init_ty,
+                    self.span(e_cst),
+                    &mut self.locals.borrow_mut().errors,
+                );
+                let slot = self.locals.borrow_mut().open(&x, false, ty);
                 let b = self.stmts(b)?;
                 self.locals.borrow_mut().delocal(&x, &y);
-                let d = self.expr(d)?;
+                let (d, delocal_ty) = self.expr_typed(d_cst)?;
+                typecheck_stmt::check_assign(
+                    ty,
+                    delocal_ty,
+                    self.span(d_cst),
+                    &mut self.locals.borrow_mut().errors,
+                );
                 self.locals.borrow_mut().close();
                 scoped::local(&slot, e, b, d, span)
             }
@@ -77,7 +98,10 @@ impl Reader<'_> {
                 if let (Some(lo), Some(hi)) = (lo, hi) {
                     self.locals.borrow_mut().bounds(lo, hi, bounds);
                 }
-                let slot = self.locals.borrow_mut().open(&self.name(i)?, true);
+                let slot = self
+                    .locals
+                    .borrow_mut()
+                    .open(&self.name(i)?, true, ScalarType::Word);
                 let b = self.stmts(b)?;
                 self.locals.borrow_mut().close();
                 scoped::for_loop(&slot, lo.unwrap_or(0), hi.unwrap_or(0), b, bounds, span)
@@ -103,24 +127,44 @@ impl Reader<'_> {
                 kind: StmtKind::Skip,
                 span,
             }),
-            (Rule::Update, [e], [], [], [x]) => {
+            (Rule::Update, [e_cst], [], [], [x]) => {
                 let op = kids(s, Rule::UpdateOperator)
                     .first()
                     .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
-                RawStmt::Core(Stmt {
-                    kind: StmtKind::Update {
+                let (x, tx) = self.write_place(x)?;
+                let (e, te) = self.expr_typed(e_cst)?;
+                if let Some(tx) = tx {
+                    typecheck_stmt::check_update(
                         op,
-                        x: self.write_place(x)?,
-                        e: self.expr(e)?,
-                    },
+                        tx,
+                        te,
+                        span,
+                        &mut self.locals.borrow_mut().errors,
+                    );
+                }
+                RawStmt::Core(Stmt {
+                    kind: StmtKind::Update { op, x, e },
                     span,
                 })
             }
-            (Rule::Swap, [], [], [], [x, y]) => RawStmt::Core(Stmt {
-                kind: StmtKind::Swap(self.write_place(x)?, self.write_place(y)?),
-                span,
-            }),
+            (Rule::Swap, [], [], [], [x, y]) => {
+                let (x, tx) = self.write_place(x)?;
+                let (y, ty) = self.write_place(y)?;
+                if let (Some(tx), Some(ty)) = (tx, ty) {
+                    typecheck_stmt::check_same_type(
+                        "swap",
+                        tx,
+                        ty,
+                        span,
+                        &mut self.locals.borrow_mut().errors,
+                    );
+                }
+                RawStmt::Core(Stmt {
+                    kind: StmtKind::Swap(x, y),
+                    span,
+                })
+            }
             (Rule::MemoryExchange | Rule::MemoryXor, [], [], [], [x]) => {
                 let word = kids(s, Rule::MemoryWord);
                 let [w] = word.as_slice() else {
@@ -129,17 +173,26 @@ impl Reader<'_> {
                 if self.has_arrays.get() {
                     self.locals.borrow_mut().raw_memory_mix(self.span(w));
                 }
-                let [e] = kids(w, Rule::Expression)[..] else {
+                let [e_cst] = kids(w, Rule::Expression)[..] else {
                     return Err(self.odd(w));
                 };
+                let (x, tx) = self.write_place(x)?;
+                let (e, idx_ty) = self.expr_typed(e_cst)?;
+                {
+                    let mut locals = self.locals.borrow_mut();
+                    if let Some(tx) = tx {
+                        typecheck_stmt::check_raw_mem_target(tx, x.span, &mut locals.errors);
+                    }
+                    typecheck_stmt::check_array_index(idx_ty, self.span(e_cst), &mut locals.errors);
+                }
                 RawStmt::Core(Stmt {
                     kind: StmtKind::Mem {
                         op: match s.rule {
                             Rule::MemoryExchange => MemOp::Exch,
                             _ => MemOp::Xor,
                         },
-                        x: self.write_place(x)?,
-                        e: self.expr(e)?,
+                        x,
+                        e,
                     },
                     span,
                 })
@@ -148,12 +201,21 @@ impl Reader<'_> {
                 let [el] = kids(s, Rule::ArrayElement)[..] else {
                     return Err(self.odd(s));
                 };
-                let x = self.write_place(x)?;
-                let (array, index) = self.array_element(el)?;
-                let op = match s.rule {
-                    Rule::ArrayExchange => MemOp::Exch,
-                    _ => MemOp::Xor,
+                let (x, tx) = self.write_place(x)?;
+                let (array, elem_ty, index) = self.array_element(el)?;
+                let (op, what) = match s.rule {
+                    Rule::ArrayExchange => (MemOp::Exch, "exchange"),
+                    _ => (MemOp::Xor, "xor"),
                 };
+                if let (Some(tx), Some(et)) = (tx, elem_ty) {
+                    typecheck_stmt::check_same_type(
+                        what,
+                        tx,
+                        et,
+                        span,
+                        &mut self.locals.borrow_mut().errors,
+                    );
+                }
                 RawStmt::ArrayAccess {
                     kind: ArrayAccessKind::Mem { op, x },
                     array,
@@ -161,16 +223,25 @@ impl Reader<'_> {
                     span,
                 }
             }
-            (Rule::ArrayUpdate, [rhs], [], [], []) => {
+            (Rule::ArrayUpdate, [rhs_cst], [], [], []) => {
                 let [el] = kids(s, Rule::ArrayElement)[..] else {
                     return Err(self.odd(s));
                 };
-                let (array, index) = self.array_element(el)?;
+                let (array, elem_ty, index) = self.array_element(el)?;
                 let op = kids(s, Rule::UpdateOperator)
                     .first()
                     .and_then(|o| UpdateOp::from_rule(leaf(o).rule))
                     .ok_or_else(|| self.odd(s))?;
-                let rhs = self.expr(rhs)?;
+                let (rhs, rhs_ty) = self.expr_typed(rhs_cst)?;
+                if let Some(et) = elem_ty {
+                    typecheck_stmt::check_update(
+                        op,
+                        et,
+                        rhs_ty,
+                        span,
+                        &mut self.locals.borrow_mut().errors,
+                    );
+                }
                 let slot = self.locals.borrow_mut().fresh_temp("_arr", span);
                 RawStmt::ArrayAccess {
                     kind: ArrayAccessKind::Update { op, slot, rhs },
@@ -184,7 +255,7 @@ impl Reader<'_> {
                     .iter()
                     .flat_map(|r| kids(s, *r))
                     .any(|o| matches!(leaf(o).rule, Rule::ParkZero | Rule::WakeZero));
-                let x = self.write_place(x)?;
+                let (x, _) = self.write_place(x)?;
                 let kind = match s.rule {
                     Rule::ParkStatement => StmtKind::Park { z, x },
                     _ => StmtKind::Wake { z, x },
@@ -192,15 +263,28 @@ impl Reader<'_> {
                 RawStmt::Core(Stmt { kind, span })
             }
             (Rule::BurnStatement, [], [], [], [x]) => RawStmt::Core(Stmt {
-                kind: StmtKind::Burn(self.write_place(x)?),
+                kind: StmtKind::Burn(self.write_place(x)?.0),
                 span,
             }),
             // assert e: if 1 then skip else skip fi e (crate::scoped)
-            (Rule::AssertStatement, [e], [], [], []) => scoped::assert(self.expr(e)?, span),
-            (Rule::IfStatement, [c, rest @ ..], [t, else_rest @ ..], [], [])
+            (Rule::AssertStatement, [e_cst], [], [], []) => {
+                let (e, e_ty) = self.expr_typed(e_cst)?;
+                typecheck_stmt::check_cond(
+                    e_ty,
+                    self.span(e_cst),
+                    &mut self.locals.borrow_mut().errors,
+                );
+                scoped::assert(e, span)
+            }
+            (Rule::IfStatement, [c_cst, rest @ ..], [t, else_rest @ ..], [], [])
                 if rest.len() <= 1 && else_rest.len() <= 1 =>
             {
-                let c = self.expr(c)?;
+                let (c, c_ty) = self.expr_typed(c_cst)?;
+                typecheck_stmt::check_cond(
+                    c_ty,
+                    self.span(c_cst),
+                    &mut self.locals.borrow_mut().errors,
+                );
                 let t = self.stmts(t)?;
                 let f = match else_rest {
                     [f] => self.stmts(f)?,
@@ -210,7 +294,15 @@ impl Reader<'_> {
                     })],
                 };
                 let (d, fi_span) = match rest {
-                    [d] => (Some(self.expr(d)?), span),
+                    [d_cst] => {
+                        let (d_expr, d_ty) = self.expr_typed(d_cst)?;
+                        typecheck_stmt::check_cond(
+                            d_ty,
+                            self.span(d_cst),
+                            &mut self.locals.borrow_mut().errors,
+                        );
+                        (Some(d_expr), span)
+                    }
                     _ => {
                         let fi_span = self
                             .toks
@@ -246,19 +338,29 @@ impl Reader<'_> {
                 }
             }
             // an omitted loop part is `loop skip`
-            (Rule::LoopStatement, [a, c], [b, r @ ..], [], []) if r.len() <= 1 => RawStmt::Loop {
-                a: self.expr(a)?,
-                b: self.stmts(b)?,
-                r: match r {
+            (Rule::LoopStatement, [a_cst, c_cst], [b, r @ ..], [], []) if r.len() <= 1 => {
+                let (a, a_ty) = self.expr_typed(a_cst)?;
+                typecheck_stmt::check_cond(
+                    a_ty,
+                    self.span(a_cst),
+                    &mut self.locals.borrow_mut().errors,
+                );
+                let b = self.stmts(b)?;
+                let r = match r {
                     [r] => self.stmts(r)?,
                     _ => vec![RawStmt::Core(Stmt {
                         kind: StmtKind::Skip,
                         span,
                     })],
-                },
-                c: self.expr(c)?,
-                span,
-            },
+                };
+                let (c, c_ty) = self.expr_typed(c_cst)?;
+                typecheck_stmt::check_cond(
+                    c_ty,
+                    self.span(c_cst),
+                    &mut self.locals.borrow_mut().errors,
+                );
+                RawStmt::Loop { a, b, r, c, span }
+            }
             _ => return Err(self.odd(s)),
         };
         Ok(vec![raw])

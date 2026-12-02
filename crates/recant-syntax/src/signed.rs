@@ -40,6 +40,18 @@ pub(crate) enum Signed {
     GreaterEqual,
 }
 
+impl Signed {
+    /// Surface operator spelling for diagnostics.
+    pub(crate) const fn symbol(self) -> &'static str {
+        match self {
+            Signed::Less => "<$",
+            Signed::LessEqual => "<=$",
+            Signed::Greater => ">$",
+            Signed::GreaterEqual => ">=$",
+        }
+    }
+}
+
 /// Where a derived form is written: its operator token (the place of the
 /// literals it adds) and its whole text (the place of the operators).
 #[derive(Clone, Copy, Debug)]

@@ -274,7 +274,7 @@ impl Specializer<'_> {
                 for (rel, slot) in &inst.scalars {
                     env.insert(format!("{}.{rel}", p.name.text), slot.clone());
                 }
-                for (rel, (arr_key, _)) in &inst.arrays {
+                for (rel, (arr_key, _, _)) in &inst.arrays {
                     env.insert(format!("{}.{rel}", p.name.text), arr_key.clone());
                 }
                 for (rel, sub_key) in &inst.sub_structs {

@@ -11,13 +11,13 @@ impl StructLayout {
     /// aliasing (expanding nested structs to all leaf scalars and leaf arrays).
     pub(crate) fn arg_footprint(&self, arg: &Arg) -> Vec<String> {
         match &arg.kind {
-            VarKind::Global
-            | VarKind::Param
+            VarKind::Global(_)
+            | VarKind::Param(_)
             | VarKind::Local { .. }
-            | VarKind::GlobalArray(_)
-            | VarKind::ArrayParam(_)
-            | VarKind::GlobalField
-            | VarKind::ParamField => vec![arg.name.text.clone()],
+            | VarKind::GlobalArray(_, _)
+            | VarKind::ArrayParam(_, _)
+            | VarKind::GlobalField(_)
+            | VarKind::ParamField(_) => vec![arg.name.text.clone()],
             VarKind::GlobalStruct(_) => self
                 .instances
                 .get(&arg.name.text)
@@ -51,14 +51,31 @@ pub(crate) fn check_arg_kind(
     match (&param.kind, &arg.kind) {
         (_, VarKind::Free | VarKind::Invalid) => false,
         (
-            ParamKind::Scalar,
-            VarKind::Global
-            | VarKind::Param
-            | VarKind::Local { .. }
-            | VarKind::GlobalField
-            | VarKind::ParamField,
-        ) => true,
-        (ParamKind::Scalar, VarKind::GlobalArray(_) | VarKind::ArrayParam(_)) => {
+            ParamKind::Scalar(want_ty),
+            VarKind::Global(got_ty)
+            | VarKind::Param(got_ty)
+            | VarKind::Local { ty: got_ty, .. }
+            | VarKind::GlobalField(got_ty)
+            | VarKind::ParamField(got_ty),
+        ) => {
+            if want_ty == got_ty {
+                true
+            } else {
+                errors.push(Diagnostic::new(
+                    Code::TypeMismatch,
+                    arg.name.span,
+                    format!(
+                        "argument `{}` has type `{}`, expected `{}` for parameter `{}` of `{callee}`",
+                        arg.source,
+                        got_ty.name(),
+                        want_ty.name(),
+                        param.name.text
+                    ),
+                ));
+                false
+            }
+        }
+        (ParamKind::Scalar(_), VarKind::GlobalArray(_, _) | VarKind::ArrayParam(_, _)) => {
             errors.push(Diagnostic::new(
                 Code::ArrayKind,
                 arg.name.span,
@@ -69,7 +86,7 @@ pub(crate) fn check_arg_kind(
             ));
             false
         }
-        (ParamKind::Scalar, VarKind::GlobalStruct(ty) | VarKind::StructParam(ty)) => {
+        (ParamKind::Scalar(_), VarKind::GlobalStruct(ty) | VarKind::StructParam(ty)) => {
             errors.push(Diagnostic::new(
                 Code::StructKind,
                 arg.name.span,
@@ -81,47 +98,76 @@ pub(crate) fn check_arg_kind(
             false
         }
         (
-            ParamKind::Array { len: want, .. },
-            VarKind::GlobalArray(got) | VarKind::ArrayParam(got),
+            ParamKind::Array {
+                len: want,
+                elem_ty: want_ty,
+                ..
+            },
+            VarKind::GlobalArray(got, got_ty) | VarKind::ArrayParam(got, got_ty),
         ) => {
-            if want == got {
-                true
-            } else if *want == 0 || *got == 0 {
+            if *want == 0 || *got == 0 {
                 false
-            } else {
+            } else if want != got {
                 errors.push(Diagnostic::new(
                     Code::ArraySize,
                     arg.name.span,
                     format!(
-                        "argument `{}` has length {got}, expected `array[{want}]` for parameter `{}` of `{callee}`",
-                        arg.source, param.name.text
+                        "argument `{}` has length {got}, expected `{}` for parameter `{}` of `{callee}`",
+                        arg.source,
+                        want_ty.array_desc(*want),
+                        param.name.text
                     ),
                 ));
                 false
+            } else if want_ty != got_ty {
+                errors.push(Diagnostic::new(
+                    Code::TypeMismatch,
+                    arg.name.span,
+                    format!(
+                        "argument `{}` has type `{}`, expected `{}` for parameter `{}` of `{callee}`",
+                        arg.source,
+                        got_ty.array_desc(*got),
+                        want_ty.array_desc(*want),
+                        param.name.text
+                    ),
+                ));
+                false
+            } else {
+                true
             }
         }
         (
-            ParamKind::Array { len: want, .. },
-            VarKind::Global
-            | VarKind::Param
+            ParamKind::Array {
+                len: want,
+                elem_ty: want_ty,
+                ..
+            },
+            VarKind::Global(_)
+            | VarKind::Param(_)
             | VarKind::Local { .. }
-            | VarKind::GlobalField
-            | VarKind::ParamField,
+            | VarKind::GlobalField(_)
+            | VarKind::ParamField(_),
         ) => {
             if *want != 0 {
                 errors.push(Diagnostic::new(
                     Code::ArrayKind,
                     arg.name.span,
                     format!(
-                        "argument `{}` is a scalar variable, expected `array[{want}]` for parameter `{}` of `{callee}`",
-                        arg.source, param.name.text
+                        "argument `{}` is a scalar variable, expected `{}` for parameter `{}` of `{callee}`",
+                        arg.source,
+                        want_ty.array_desc(*want),
+                        param.name.text
                     ),
                 ));
             }
             false
         }
         (
-            ParamKind::Array { len: want, .. },
+            ParamKind::Array {
+                len: want,
+                elem_ty: want_ty,
+                ..
+            },
             VarKind::GlobalStruct(ty) | VarKind::StructParam(ty),
         ) => {
             if *want != 0 {
@@ -129,8 +175,10 @@ pub(crate) fn check_arg_kind(
                     Code::ArrayKind,
                     arg.name.span,
                     format!(
-                        "argument `{}` is a struct of type `{ty}`, expected `array[{want}]` for parameter `{}` of `{callee}`",
-                        arg.source, param.name.text
+                        "argument `{}` is a struct of type `{ty}`, expected `{}` for parameter `{}` of `{callee}`",
+                        arg.source,
+                        want_ty.array_desc(*want),
+                        param.name.text
                     ),
                 ));
             }
@@ -166,7 +214,7 @@ pub(crate) fn check_arg_kind(
                 valid_type,
                 ..
             },
-            VarKind::GlobalArray(_) | VarKind::ArrayParam(_),
+            VarKind::GlobalArray(_, _) | VarKind::ArrayParam(_, _),
         ) => {
             if *valid_type {
                 errors.push(Diagnostic::new(
@@ -186,11 +234,11 @@ pub(crate) fn check_arg_kind(
                 valid_type,
                 ..
             },
-            VarKind::Global
-            | VarKind::Param
+            VarKind::Global(_)
+            | VarKind::Param(_)
             | VarKind::Local { .. }
-            | VarKind::GlobalField
-            | VarKind::ParamField,
+            | VarKind::GlobalField(_)
+            | VarKind::ParamField(_),
         ) => {
             if *valid_type {
                 errors.push(Diagnostic::new(

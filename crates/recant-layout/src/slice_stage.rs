@@ -2,10 +2,10 @@
 //! each placed cell drives, its bit row and level, its inputs, and the
 //! slice net on each of its cell's ports.
 //!
-//! **Rotation.** A stage cell (the latch of [`Cell::Latch`] or a stage of
-//! [`crate::stage_cell`]) is the stage of level [`ACT`]: its forward gate
-//! on `φ_1` enabled by `φ_0`, its reverse gate on `φ_3` enabled by `φ_4`,
-//! its clamps `č_1` (`cl1`) and `č_3`. The stage of level `k` is the same
+//! **Rotation.** A stage cell (a stage of [`crate::stage_cell`], the
+//! latch's that of [`Cell::Latch`]) is the stage of level [`ACT`]: its
+//! forward gate on `φ_1` enabled by `φ_0`, its reverse gate on `φ_3`
+//! enabled by `φ_4`, its clamps `č_1` (`cl1`) and `č_3`. The stage of level `k` is the same
 //! cell with every phase port `ph<j>`/`cl<j>` on the slice net
 //! `ph<(j + k − 1) mod 8>`/`cl<…>` ([`Stage::net`]). Its data ports go to
 //! the chain's signals: `a`, `b` and `c` to the forward inputs, `r`, `s`

@@ -88,6 +88,17 @@ fn nets(s: &Schematic) -> Vec<Vec<usize>> {
 /// cuts per split need not give the fewest nets over a column, so the
 /// placement keeps the better of the two ([`crate::place::place`]).
 pub fn trees(s: &Schematic) -> [Tree; 2] {
+    trees_of(s, false)
+}
+
+/// The bisection trees of [`trees`], each split at its root even when
+/// all of `s` fits one leaf (the latch): the two halves of a dual-band
+/// placement ([`crate::place::place_dual`]).
+pub fn bands(s: &Schematic) -> [Tree; 2] {
+    trees_of(s, true)
+}
+
+fn trees_of(s: &Schematic, root: bool) -> [Tree; 2] {
     let nets = nets(s);
     let mut of: Vec<Vec<usize>> = vec![Vec::new(); s.fets.len()];
     for (k, n) in nets.iter().enumerate() {
@@ -96,16 +107,23 @@ pub fn trees(s: &Schematic) -> [Tree; 2] {
         }
     }
     let all: Vec<usize> = (0..s.fets.len()).collect();
-    [false, true].map(|walks| split(&all, &nets, &of, walks))
+    [false, true].map(|walks| split(&all, &nets, &of, (walks, root)))
 }
 
-fn split(cells: &[usize], nets: &[Vec<usize>], of: &[Vec<usize>], walks: bool) -> Tree {
-    if cells.len() <= LEAF {
+/// `cells` split down to leaves of at most [`LEAF`] (or, with `root`, at
+/// least once).
+fn split(
+    cells: &[usize],
+    nets: &[Vec<usize>],
+    of: &[Vec<usize>],
+    (walks, root): (bool, bool),
+) -> Tree {
+    if !root && cells.len() <= LEAF {
         return Tree::Leaf(cells.to_vec());
     }
     let side = bisect(cells, nets, of, walks);
     let (a, b): (Vec<usize>, Vec<usize>) = cells.iter().partition(|c| !side[c]);
-    let half = |h: &[usize]| Box::new(split(h, nets, of, walks));
+    let half = |h: &[usize]| Box::new(split(h, nets, of, (walks, false)));
     Tree::Split(half(&a), half(&b))
 }
 

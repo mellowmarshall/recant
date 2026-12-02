@@ -46,16 +46,18 @@ pub struct Lane {
 }
 
 /// The lane plan, bottom to top (`w<l><e|o>`: wire `l` of the even or
-/// odd levels; empty: a spare track). Two ports fix it: a latch's `ph3`
-/// rises only to the 8 lowest tracks and its `r1h` to the 3 lowest (their
-/// columns run under other nets' bridges), so the odd levels' cells
-/// (upright) take the phases their `ph3` carries (`φ1, φ3, φ5, φ7`) and
-/// the even levels' wire 1 low, the even levels' cells (flipped,
-/// [`flipped`]) the others high. A wire lane serves levels `k` and `k + 2`
-/// end to end.
+/// odd levels; empty: a spare track), for the dual-band latch of
+/// [`crate::stage_cell`] (#1079). One port fixes it: an upright latch's
+/// `q0h` rises only to the 8 lowest tracks (its columns run under other
+/// nets' bridges), so the odd levels' wire 0 is low and, the flipped
+/// cells ([`flipped`]) being the upright one's mirror image, the even
+/// levels' wire 0 high; the odd phases low, the clamps between, the even
+/// phases high (#1003's order), no two wire lanes adjacent. A wire lane
+/// serves levels `k` and `k + 2` end to end, so a cell's forward input
+/// drops left of its reverse input ([`crate::place::place_dual`]).
 pub const PLAN: [&str; 22] = [
-    "ph1", "w1e", "ph3", "ph5", "ph7", "cl0", "cl1", "w0e", "cl2", "cl3", "cl4", "cl5", "w0o",
-    "cl6", "cl7", "", "ph0", "ph2", "ph4", "ph6", "w1o", "",
+    "w0o", "ph1", "w1e", "ph3", "ph5", "ph7", "w1o", "", "cl0", "cl1", "cl2", "cl3", "cl4", "cl5",
+    "cl6", "w0e", "cl7", "", "ph0", "ph2", "ph4", "ph6",
 ];
 
 /// Whether the cell of `level` is flipped upside down (its rails stay on
@@ -359,25 +361,19 @@ mod tests {
         assert_eq!(wires.len(), 2 * (LEVELS + 2));
         let wires = |l: &Lane| l.spine.is_none() && !l.nets.is_empty();
         assert!(ls.windows(2).all(|w| !(wires(&w[0]) && wires(&w[1]))));
-        // the ports that rise only so far: the upright cells' `ph3`
-        // (φ1, φ3, φ5, φ7) on the 8 lowest tracks, the even levels' wire 1
-        // on the 3 lowest; the flipped cells' mirror image
+        // the port that rises only so far: the upright cells' `q0h` (the
+        // odd levels' wire 0) on the 8 lowest tracks; the flipped cells'
+        // (the even levels' wire 0) on the 8 highest
         for (k, n) in ls
             .iter()
             .enumerate()
             .flat_map(|(k, l)| l.nets.iter().map(move |n| (k, n)))
         {
-            if ["ph1", "ph3", "ph5", "ph7"].contains(&n.as_str()) {
+            if n == "s3_0h" {
                 assert!(k < 8, "{n}");
             }
-            if ["ph0", "ph2", "ph4", "ph6"].contains(&n.as_str()) {
+            if n == "s4_0h" {
                 assert!(k >= 14, "{n}");
-            }
-            if n == "s4_1h" {
-                assert!(k < 3);
-            }
-            if n == "s5_1h" {
-                assert!(k >= 19);
             }
         }
         assert_eq!(r.dbu.nm(track_y(&r, 21) + r.m4_w / 2), 1044.0);
@@ -408,7 +404,7 @@ mod tests {
             assert_eq!(g.lane_of(b, "ph1"), Ok(*j));
             assert_eq!(g.track(&r, *j), b as i64 * h + g.track(&r, ph1[0]));
         }
-        assert_eq!(g.lanes_of(&wire(&signal(2, 4), 1)), [2 * PLAN.len() + 1]);
+        assert_eq!(g.lanes_of(&wire(&signal(2, 4), 1)), [2 * PLAN.len() + 2]);
         assert!(g.lane_of(1, &wire(&signal(2, 4), 1)).is_err());
     }
 }

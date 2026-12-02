@@ -20,15 +20,17 @@
 //! `cl1`, `cl3`), so a slice rotates it as the latch.
 //!
 //! The cell is on the latch's 4-row VSS–VDD–VSS–VDD–VSS template (its
-//! height and rails, and the slice grid's 22 M4 tracks). The AND's is
-//! placed in two bands ([`crate::place_dual`], issue #1072): its first
-//! bisection's halves (the forward gate and the reverse gate, the enables
-//! joining `q` to both) one in rows 0–1 and one in rows 2–3, 24 CPP
-//! against 40 in one band. The XOR's and the mux's are placed as the latch
-//! ([`crate::place_schematic_in`]), in rows 0–1 with rows 2–3 for spines
-//! (74 and 78 CPP): in two bands (about 40 CPP) 15 to 19 nets cross a
-//! column on the 11 M2 tracks clear of the followpins in each band, and no
-//! negotiation routes them.
+//! height and rails, and the slice grid's 22 M4 tracks). The AND's and
+//! the latch's ([`Op::Buf`]) are placed in two bands ([`crate::place_dual`],
+//! issues #1072, #1079): their first bisection's halves (the forward gate
+//! and the reverse gate, the enables joining `q` to one of them) one in
+//! rows 0–1 and one in rows 2–3, 24 CPP against 40 in one band (the AND)
+//! and 12 against 20 (the latch, [`Cell::Latch`] placed by
+//! [`crate::generate_placed`]). The XOR's and the mux's are placed in one
+//! band ([`crate::place_schematic_in`]), in rows 0–1 with rows 2–3 for
+//! spines (74 and 78 CPP): in two bands (about 40 CPP) 15 to 19 nets cross
+//! a column on the 11 M2 tracks clear of the followpins in each band, and
+//! no negotiation routes them.
 //!
 //! [`Cell::Latch`]: recant_spice::s2lal::Cell::Latch
 
@@ -100,7 +102,7 @@ pub const ROWS: i64 = 4;
 
 /// Whether the stage cell of `op` is placed in two bands (module notes).
 pub fn dual(op: Op) -> bool {
-    matches!(op, Op::And)
+    matches!(op, Op::And | Op::Buf)
 }
 
 /// The placed stage cell of `op` in `flavor` under `r`, [`ROWS`] tall.
@@ -246,5 +248,34 @@ mod tests {
         assert_eq!(g.near_followpins(&r), []);
         assert_eq!(g.connected(&r), Ok(()));
         assert!(!dual(Op::Xor) && !dual(Op::Mux));
+    }
+
+    /// The dual-band latch stage cell routes in 12 CPP (the one-band
+    /// latch: 20): the reverse gate in rows 2–3, the forward gate and the
+    /// enables in rows 0–1 under it, each net one piece, the spacing model
+    /// kept, clear of the M2 followpins.
+    #[test]
+    fn latch_stage_cell_routes_in_two_bands() {
+        use crate::place::{Band, Row};
+        let r = Rules::asap7();
+        let g = generate(&r, Op::Buf, Flavor::Sram).expect("routed");
+        assert_eq!((g.stack, g.layout.width / r.cpp), (Stack::Dual, 12));
+        let gates = |band: Band| -> Vec<String> {
+            [Row::N, Row::P]
+                .iter()
+                .flat_map(|&row| g.plan.row(band, row).iter().flatten())
+                .map(|d| d.gate.clone())
+                .collect()
+        };
+        let (lo, hi) = (gates(Band::Lower), gates(Band::Upper));
+        assert_eq!((lo.len(), hi.len()), (16, 8));
+        assert!(
+            hi.iter()
+                .all(|n| ["r0h", "r1h", "cl3"].contains(&n.as_str()))
+        );
+        assert!(lo.iter().any(|n| n == "a0h") && lo.iter().any(|n| n == "ph0"));
+        assert_eq!(g.clashes(&r), []);
+        assert_eq!(g.near_followpins(&r), []);
+        assert_eq!(g.connected(&r), Ok(()));
     }
 }

@@ -6,9 +6,10 @@
 //! power-clock grid of [`crate::grid`], with a tap column
 //! ([`crate::tapcell`]) left of each row.
 //!
-//! - [`Op::Buf`]: the placed [`Cell::Latch`] of #320 (20 CPP × 4 rows, 24
-//!   FETs), on the lane plan of [`grid::PLAN`]: the 8-level buffer chains
-//!   of [`chain`] (192 FETs a row: 768 for 4 bits).
+//! - [`Op::Buf`]: the latch stage of [`crate::stage_cell`] in two bands
+//!   (12 CPP × 4 rows, 24 FETs; #320's one-band latch was 20 CPP, #1079),
+//!   on the lane plan of [`grid::PLAN`]: the 8-level buffer chains of
+//!   [`chain`] (192 FETs a row: 768 for 4 bits).
 //! - [`Op::And`], [`Op::Xor`], [`Op::Mux`]: the placed stage of
 //!   [`crate::stage_cell`] (46, 96 and 96 FETs, 4 rows tall as the latch;
 //!   the AND's in two bands, 24 CPP, #1072),
@@ -17,7 +18,6 @@
 //!   and mux kernels of `recant-netlist`, #1013, #1055).
 use recant_spice::asap7::Flavor;
 use recant_spice::lal2_chain::{Chain, Kind, Op, Signal};
-use recant_spice::s2lal::Cell;
 
 use crate::geometry::Site;
 use crate::grid::{self, Grid};
@@ -26,7 +26,7 @@ use crate::rules::Rules;
 use crate::schematic::{Fet, Schematic, VDD, VSS};
 use crate::shapes::{Layout, Rect};
 use crate::slice_stage::{Stage, stages};
-use crate::{Generated, generate_placed, stage_cell, tapcell};
+use crate::{Generated, stage_cell, tapcell};
 
 /// The levels of the slice.
 pub const LEVELS: usize = 8;
@@ -97,13 +97,10 @@ impl Slice {
     pub fn new(r: &Rules, chain: &Chain, flavor: Flavor) -> Result<Slice, String> {
         let stages = stages(chain)?;
         let bits = stages.iter().map(|s| s.bit + 1).max().unwrap_or(0);
-        let (cell, lanes) = match stages[0].op {
-            Op::Buf => (generate_placed(r, Cell::Latch, flavor)?, grid::lanes(bits)),
-            op => {
-                let cell = stage_cell::generate(r, op, flavor)?;
-                let lanes = grid_route::port_lanes(r, &cell, &stages)?;
-                (cell, lanes)
-            }
+        let cell = stage_cell::generate(r, stages[0].op, flavor)?;
+        let lanes = match stages[0].op {
+            Op::Buf => grid::lanes(bits),
+            _ => grid_route::port_lanes(r, &cell, &stages)?,
         };
         let schematic = flat(&cell.schematic, &stages, flavor);
         let grid = grid_route::route(r, &cell, &stages, lanes)?;
@@ -293,7 +290,7 @@ mod tests {
         let v = |b: usize| c.get(&signal(b, 3)).expect("signal").values.clone();
         assert_eq!(v(1)[..4], v(0)[1..]);
         let r = Rules::asap7();
-        let cell = Schematic::lal2(&r, Cell::Latch, Flavor::Sram);
+        let cell = stage_cell::schematic(&r, Op::Buf, Flavor::Sram);
         let f = flat(&cell, &st, Flavor::Sram);
         assert_eq!(f.fets.len(), 768);
         assert_eq!(f.ports.len(), 4 * 20 + 16 + 2);
@@ -322,7 +319,7 @@ mod tests {
             ["s2_0h", "s4_1h", "s3_0h", "s3_v1h"]
         );
         let r = Rules::asap7();
-        let cell = Schematic::lal2(&r, Cell::Latch, Flavor::Sram);
+        let cell = stage_cell::schematic(&r, Op::Buf, Flavor::Sram);
         let flat = flat(&cell, &st, Flavor::Sram);
         assert_eq!(flat.fets.len(), 192);
         let c = chain(1, &[true, false]);

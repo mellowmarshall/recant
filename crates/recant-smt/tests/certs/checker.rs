@@ -533,4 +533,15 @@ fn term_range_bounds_folded_sums_and_non_monotonic_and() {
             "{expr_src} at {small_msize}: {err}"
         );
     }
+
+    // Deep alternating And/Mul tree stays linear-time in single-pass term_bounds.
+    let mut deep = T::Atom(0);
+    for i in 1..=20u32 {
+        let b = T::Atom(i);
+        let c = T::Atom(100 + i);
+        deep = bin(BinOp::And, &deep, &b);
+        deep = bin(BinOp::Mul, &deep, &c);
+    }
+    let (lo, hi) = term_range(&deep);
+    assert!(lo <= hi);
 }

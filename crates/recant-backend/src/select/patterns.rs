@@ -231,7 +231,7 @@ pub(super) fn match_bool_and_lt<'a>(a: &'a Expr, b: &'a Expr) -> Option<BoolAndL
 /// short-circuit (which simplifies `u32::MAX | b` to `u32::MAX` instead of
 /// `u32::MAX ^ b`). The `*` rule is weaker than the term side for the same
 /// subset invariant: `u32::MAX * z` scales into a sum there.
-pub(crate) fn possible_bits(e: &Expr) -> u32 {
+pub(super) fn possible_bits(e: &Expr) -> u32 {
     match e {
         Expr::Lit(k) => *k,
         Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => 1,

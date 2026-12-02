@@ -73,7 +73,7 @@
 //! never the update's target or the condition register (core R-CHK), so
 //! their inverse gives every temporary back its 0 and leaves the result.
 
-pub(crate) mod patterns;
+mod patterns;
 
 pub(crate) use patterns::{is_nonzero_eq, is_zero_eq, match_branch_ne};
 

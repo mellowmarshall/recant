@@ -38,65 +38,77 @@ fn bit_mask(m: u32) -> u32 {
 
 /// Conservative unsigned `(min, max)` interval of `e` on every store.
 pub fn expr_range(e: &Expr) -> (u32, u32) {
-    let (lo, hi) = expr_range_raw(e);
-    let hi = hi.min(crate::select::patterns::possible_bits(e));
-    (lo.min(hi), hi)
+    let (lo, hi, _) = expr_bounds(e);
+    (lo, hi)
 }
 
-fn expr_range_raw(e: &Expr) -> (u32, u32) {
-    match e {
-        Expr::Lit(k) => (*k, *k),
-        Expr::Val(_) => (0, u32::MAX),
-        Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => (0, 1),
-        Expr::Shift(_, _, 32..) => (0, 0),
+fn expr_bounds(e: &Expr) -> (u32, u32, u32) {
+    let (lo, hi, s_bits) = match e {
+        Expr::Lit(k) => (*k, *k, *k),
+        Expr::Val(_) => (0, u32::MAX, u32::MAX),
+        Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => (0, 1, 1),
+        Expr::Shift(_, _, 32..) => (0, 0, 0),
         Expr::Shift(ShiftOp::Right, a, k) => {
-            let (lo, hi) = expr_range(a);
-            (lo >> k, hi >> k)
+            let (lo, hi, ba) = expr_bounds(a);
+            (lo >> k, hi >> k, ba >> *k)
         }
         Expr::Shift(ShiftOp::Left, a, k) => {
-            let (lo, hi) = expr_range(a);
+            let (lo, hi, ba) = expr_bounds(a);
             let max = u64::from(hi) << k;
-            if max <= u64::from(u32::MAX) {
+            let (rlo, rhi) = if max <= u64::from(u32::MAX) {
                 (lo << k, max as u32)
             } else {
                 (0, u32::MAX)
-            }
+            };
+            (rlo, rhi, ba << *k)
         }
         Expr::Bin(BinOp::And, a, b) => {
-            let ((_, ma), (_, mb)) = (expr_range(a), expr_range(b));
-            (0, (bit_mask(ma) & bit_mask(mb)).min(ma).min(mb))
+            let ((_, ma, ba), (_, mb, bb)) = (expr_bounds(a), expr_bounds(b));
+            (0, (bit_mask(ma) & bit_mask(mb)).min(ma).min(mb), ba & bb)
         }
         Expr::Bin(BinOp::Or | BinOp::Xor, a, b) => {
-            let ((_, ma), (_, mb)) = (expr_range(a), expr_range(b));
-            (0, bit_mask(ma) | bit_mask(mb))
+            let ((_, ma, ba), (_, mb, bb)) = (expr_bounds(a), expr_bounds(b));
+            (0, bit_mask(ma) | bit_mask(mb), ba | bb)
         }
         Expr::Bin(BinOp::Add, a, b) => {
-            let ((la, ha), (lb, hb)) = (expr_range(a), expr_range(b));
+            let ((la, ha, _), (lb, hb, _)) = (expr_bounds(a), expr_bounds(b));
             let hi = u64::from(ha) + u64::from(hb);
             if hi <= u64::from(u32::MAX) {
-                (la + lb, hi as u32)
+                (la + lb, hi as u32, u32::MAX)
             } else {
-                (0, u32::MAX)
+                (0, u32::MAX, u32::MAX)
             }
         }
         Expr::Bin(BinOp::Sub, a, b) => {
-            let ((la, ha), (lb, hb)) = (expr_range(a), expr_range(b));
+            let ((la, ha, _), (lb, hb, _)) = (expr_bounds(a), expr_bounds(b));
             if la >= hb {
-                (la - hb, ha - lb)
+                (la - hb, ha - lb, u32::MAX)
             } else {
-                (0, u32::MAX)
+                (0, u32::MAX, u32::MAX)
             }
         }
         Expr::Bin(BinOp::Mul, a, b) => {
-            let ((la, ha), (lb, hb)) = (expr_range(a), expr_range(b));
+            let ((la, ha, ba), (lb, hb, bb)) = (expr_bounds(a), expr_bounds(b));
             let hi = u64::from(ha) * u64::from(hb);
-            if hi <= u64::from(u32::MAX) {
+            let (rlo, rhi) = if hi <= u64::from(u32::MAX) {
                 ((u64::from(la) * u64::from(lb)) as u32, hi as u32)
             } else {
                 (0, u32::MAX)
-            }
+            };
+            let sb = if ba <= 1 {
+                bb
+            } else if bb <= 1 {
+                ba
+            } else {
+                u32::MAX
+            };
+            (rlo, rhi, sb)
         }
-    }
+    };
+    let bits = s_bits & bit_mask(hi);
+    let hi = hi.min(bits);
+    let bits = bits & bit_mask(hi);
+    (lo.min(hi), hi, bits)
 }
 
 /// Is the address `e` proven below `msize` (module doc)?

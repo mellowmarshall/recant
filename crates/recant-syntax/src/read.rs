@@ -236,8 +236,10 @@ impl<'a> Reader<'a> {
             return Err(crate::diag::sorted_unique(errors));
         }
         vars.extend(slots);
-        let (procs, origins) = expanded.unwrap_or_default();
-        self.contracts.borrow_mut().origins = origins;
+        let (procs, origins, loops) = expanded.unwrap_or_default();
+        let mut found = self.contracts.borrow_mut();
+        (found.origins, found.loops) = (origins, loops);
+        drop(found);
         if let Some(raw) = raw {
             let x = Expanded {
                 raw: &raw,

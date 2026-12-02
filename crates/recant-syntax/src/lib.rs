@@ -54,6 +54,7 @@ mod imports_span;
 pub mod laws;
 pub mod levels;
 pub mod lexer;
+mod loop_spec;
 pub mod lower;
 mod params;
 pub mod parse;

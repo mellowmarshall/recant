@@ -340,6 +340,8 @@ impl Reader<'_> {
                 typecheck_stmt::check_cond(a_ty, self.span(a_cst), &mut locals.errors);
                 locals.secret_control(&taint, "the `from` assertion of this loop");
                 drop(locals);
+                let mut spec = self.loop_spec(s)?;
+                let from = self.locals.borrow().slot_count();
                 let b = self.stmts(b)?;
                 let r = match r {
                     [r] => self.stmts(r)?,
@@ -352,8 +354,18 @@ impl Reader<'_> {
                 let mut locals = self.locals.borrow_mut();
                 typecheck_stmt::check_cond(c_ty, self.span(c_cst), &mut locals.errors);
                 locals.secret_control(&taint, "the `until` condition of this loop");
+                if let Some(spec) = spec.as_mut() {
+                    spec.scoped = locals.slots_since(from).map(String::from).collect();
+                }
                 drop(locals);
-                RawStmt::Loop { a, b, r, c, span }
+                RawStmt::Loop {
+                    a,
+                    b,
+                    r,
+                    c,
+                    spec,
+                    span,
+                }
             }
             _ => return Err(self.odd(s)),
         };

@@ -264,8 +264,22 @@ argument list = left parenthesis, place, { comma, place }, right parenthesis ;
 
 (* from a do b [loop r] until c: core SLoop{a, b, r, c}; an omitted loop
    part is loop skip *)
-loop statement = "from", expression, "do", statements,
+loop statement = "from", expression, { loop clause }, "do", statements,
                  [ "loop", statements ], "until", expression ;
+
+(* invariant e, decreases v: the loop's specification (README.md, Loop
+   specifications). An invariant clause is a condition on the state at the
+   loop's head, each time the run reaches it; a decreases clause is a word
+   that each return to the head makes strictly smaller (unsigned). Both may
+   read the procedure's entry state as old(x), and every word in scope at
+   the loop. Like a contract clause they are proved, never run, and erased
+   before lowering: the same contract condition, so an update, a swap or
+   "x = e" is R-WF-022 contract-effect. At most one decreases clause. *)
+loop clause = invariant clause | decreases clause ;
+
+invariant clause = "invariant", contract condition ;
+
+decreases clause = "decreases", contract condition ;
 
 (* local x = e do b delocal x = d: a scoped ancilla, a derived form
    (README.md, Derived forms). x is a new store word, zero on entry and

@@ -30,6 +30,7 @@ use crate::ast::StmtKind as K;
 use crate::ast::{Expr, ExprKind, Name, Procedure, Program, Stmt};
 use crate::check::MAIN;
 use crate::contracts::{Contract, Region, Template};
+use crate::loop_spec::{Loops, raw_loops};
 use crate::params::RawProc;
 use crate::span::Span;
 use crate::specialize::Specializer;
@@ -169,6 +170,7 @@ fn template<'a>(
         taken,
         cache: HashMap::new(),
         specs: Vec::new(),
+        loops: Loops::new(),
     };
     let mut errors = Vec::new();
     let body = sp.rewrite_body(&p.body, &env, &mut errors);
@@ -179,12 +181,16 @@ fn template<'a>(
             why.join("; ")
         )
     })?;
+    // the body's loops, as `main` (crate::loop_spec)
+    let mut loops = sp.loops;
+    loops.insert(MAIN.to_string(), raw_loops(&p.body, &env));
     Ok(Some(Template {
         words,
         env,
         arrays,
         body,
         procs: sp.specs,
+        loops,
     }))
 }
 

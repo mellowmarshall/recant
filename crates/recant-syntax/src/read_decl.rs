@@ -312,7 +312,8 @@ impl Reader<'_> {
                     withs: self.withs.take(),
                 };
                 if record_contracts {
-                    self.record_contract(&raw.name, clauses);
+                    let specs = crate::loop_spec::has_spec(&raw.body);
+                    self.record_contract(&raw.name, clauses, specs);
                 }
                 Ok(raw)
             }

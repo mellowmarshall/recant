@@ -54,29 +54,44 @@ impl Reader<'_> {
                 [k] if k.rule == Rule::EnsuresClause => Side::Ensures,
                 _ => return Err(self.odd(c)),
             };
-            let cond = c.kids.iter().flat_map(|k| kids(k, Rule::ContractCondition));
-            let Some(form) = cond.flat_map(|k| k.kids.first()).next() else {
-                return Err(self.odd(c));
-            };
-            let span = self.span(form);
-            let what = match form.rule {
-                Rule::Expression => None,
-                Rule::ContractAssignment => {
-                    Some("`x = e` would assign `x`; write `x == e` for the equality")
-                }
-                Rule::Swap => Some("a swap would write both its words"),
-                _ => Some("an update would write its word"),
-            };
-            if let Some(what) = what {
-                let m = format!("a contract clause is a condition, proved and never run: {what}");
-                errors.push(err(Code::ContractEffect, span, m));
+            let Some((term, term_ty, span)) = self.condition(c, side, errors)? else {
                 continue;
-            }
-            let (term, term_ty, _) = self.term(form, side, errors)?;
+            };
             typecheck_stmt::check_cond(term_ty, span, errors);
             out.push(Clause { side, term, span });
         }
         Ok(out)
+    }
+
+    /// The `contract condition` of the clause `c` (a contract clause or a
+    /// loop clause, [`crate::loop_spec`]): its term, type and span, or
+    /// `None` (diagnosed `R-WF-022`) for a statement form.
+    pub(crate) fn condition(
+        &self,
+        c: &Cst,
+        side: Side,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Result<Option<(Term, ExprType, Span)>, Diagnostic> {
+        let cond = c.kids.iter().flat_map(|k| kids(k, Rule::ContractCondition));
+        let Some(form) = cond.flat_map(|k| k.kids.first()).next() else {
+            return Err(self.odd(c));
+        };
+        let span = self.span(form);
+        let what = match form.rule {
+            Rule::Expression => None,
+            Rule::ContractAssignment => {
+                Some("`x = e` would assign `x`; write `x == e` for the equality")
+            }
+            Rule::Swap => Some("a swap would write both its words"),
+            _ => Some("an update would write its word"),
+        };
+        if let Some(what) = what {
+            let m = format!("a contract clause is a condition, proved and never run: {what}");
+            errors.push(err(Code::ContractEffect, span, m));
+            return Ok(None);
+        }
+        let (term, term_ty, _) = self.term(form, side, errors)?;
+        Ok(Some((term, term_ty, span)))
     }
 
     /// The term of an expression production `n`, its inferred [`ExprType`],
@@ -241,14 +256,17 @@ impl Reader<'_> {
                 || s.types.contains_key(x)
                 || s.vars.contains(x)
                 || s.bad_vars.contains(x);
+            // a loop clause reads the `local` and `for` words in scope
+            // (none is open at a procedure's contract)
+            let local = l.open.iter().any(|o| o.source == x);
             let parameterized = !l.scalar_params.is_empty()
                 || !l.array_params.is_empty()
                 || !l.struct_params.is_empty()
                 || !l.bad_struct_params.is_empty();
             let param = l.is_param(x);
             (
-                param || constant || declared,
-                parameterized && declared && !param,
+                param || local || constant || declared,
+                parameterized && declared && !param && !local,
             )
         };
         if !known {
@@ -316,8 +334,8 @@ impl Reader<'_> {
         Ok((key, i, elem_ty, d))
     }
 
-    /// `old(x)`, `old(a[e])`: only in an `ensures` clause, and not of a
-    /// `const`.
+    /// `old(x)`, `old(a[e])`: only in an `ensures` clause or a loop clause
+    /// (read as an `ensures` one), and not of a `const`.
     fn old(
         &self,
         n: &Cst,
@@ -355,6 +373,8 @@ impl Reader<'_> {
     /// body.
     pub(crate) fn stray_contract_forms(&self, n: &Cst, errors: &mut Vec<Diagnostic>) {
         let (code, m) = match n.rule {
+            // a loop's clauses are read as contract clauses (crate::loop_spec)
+            Rule::LoopClause => return,
             Rule::OldValue => (
                 Code::MisplacedOld,
                 "`old` in a statement: only an `ensures` clause has an entry state to read",
@@ -377,11 +397,11 @@ impl Reader<'_> {
         errors.push(err(code, self.span(n), m.to_string()));
     }
 
-    /// Record the contract of procedure `proc` with `clauses`, if any; its
-    /// template is built once the program expands
-    /// ([`crate::contracts_template::build`]).
-    pub(crate) fn record_contract(&self, proc: &Name, clauses: Vec<Clause>) {
-        if clauses.is_empty() {
+    /// Record the contract of procedure `proc` with `clauses`, if any or
+    /// if its body has a loop spec (`specs`); its template is built once
+    /// the program expands ([`crate::contracts_template::build`]).
+    pub(crate) fn record_contract(&self, proc: &Name, clauses: Vec<Clause>, specs: bool) {
+        if clauses.is_empty() && !specs {
             return;
         }
         self.contracts.borrow_mut().list.push(Contract {

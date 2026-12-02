@@ -20,7 +20,9 @@ use crate::arrays::{self, ArrayAccessKind, ArrayLayout, Param, ParamKind};
 use crate::ast::{Expr, Name, Procedure, Stmt};
 use crate::callgraph::CallGraph;
 use crate::check::MAIN;
+use crate::contracts::LoopSpec;
 use crate::diag::{Code, Diagnostic};
+use crate::loop_spec::{Loops, raw_loops};
 use crate::secret;
 use crate::span::Span;
 use crate::specialize::{check_template_body, peel_proc, specialize_all};
@@ -87,12 +89,14 @@ pub(crate) enum RawStmt {
         fi_span: Span,
         span: Span,
     },
-    /// `from a do b loop r until c`
+    /// `from a do b loop r until c`, and its spec, erased before the
+    /// core program ([`crate::loop_spec`])
     Loop {
         a: Expr,
         b: Vec<RawStmt>,
         r: Vec<RawStmt>,
         c: Expr,
+        spec: Option<Box<LoopSpec>>,
         span: Span,
     },
     /// `call p(...)` or `uncall p(...)` (empty `args` for 0-arg calls).
@@ -139,7 +143,7 @@ pub(crate) fn expand(
     suppressed: &HashSet<String>,
     procs: Vec<RawProc>,
     errors: &mut Vec<Diagnostic>,
-) -> Option<(Vec<Procedure>, HashMap<String, String>)> {
+) -> Option<(Vec<Procedure>, HashMap<String, String>, Loops)> {
     let uses_params = procs
         .iter()
         .any(|p| !p.params.is_empty() || body_has_args(&p.body));
@@ -154,10 +158,15 @@ pub(crate) fn expand(
                 arrays::check_body_accesses(&p.body, &known_scalars, &sup, errors);
             }
         }
+        let empty = HashMap::new();
+        let loops: Loops = (procs.iter())
+            .map(|p| (p.name.text.clone(), raw_loops(&p.body, &empty)))
+            .collect();
         return errors.is_empty().then(|| {
             (
                 procs.into_iter().map(|p| peel_proc(p, layout)).collect(),
                 HashMap::new(),
+                loops,
             )
         });
     }

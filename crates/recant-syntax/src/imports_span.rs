@@ -64,8 +64,12 @@ fn reanchor_stmts(body: &mut [RawStmt], span: Span) {
                 b,
                 r,
                 c,
+                spec,
                 span: sp,
             } => {
+                // an imported procedure's loop specs are dropped, as its
+                // contract is (crate::loop_spec)
+                *spec = None;
                 *sp = span;
                 reanchor_expr(a, span);
                 reanchor_stmts(b, span);

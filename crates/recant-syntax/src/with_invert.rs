@@ -54,11 +54,16 @@ fn invert_stmt(s: &RawStmt) -> RawStmt {
             fi_span: *fi_span,
             span: *span,
         },
-        RawStmt::Loop { a, b, r, c, span } => RawStmt::Loop {
+        // the inverse loop has no spec: its head states are not the
+        // forward loop's
+        RawStmt::Loop {
+            a, b, r, c, span, ..
+        } => RawStmt::Loop {
             a: c.clone(),
             b: invert(b),
             r: invert(r),
             c: a.clone(),
+            spec: None,
             span: *span,
         },
         RawStmt::Call {

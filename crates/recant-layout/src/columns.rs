@@ -1,6 +1,6 @@
 //! The columns of a slice (issues #1083, #1089): one per level, left to
 //! right, each as wide as the widest stage cell of its level (the
-//! Toffoli's: the AND's 24 CPP, then the XOR's 74, flipped; the adder's
+//! Toffoli's: the AND's 24 CPP, then the XOR's 48, flipped; the adder's
 //! levels mix buffers, ANDs, XORs and muxes). The bit rows stack them
 //! bottom to top, one cell height apart. A cell narrower than its column,
 //! and a row's empty place in a column, leave a gap the slice fills

@@ -270,6 +270,40 @@ pub fn place_dual(s: &Schematic, breaks: usize) -> Plan {
     plan
 }
 
+pub(crate) fn compact_dual(
+    shape: &Schematic,
+    s: &Schematic,
+    breaks: usize,
+) -> Result<Plan, String> {
+    let partition::Tree::Split(a, b) = partition::compact_bands(shape) else {
+        unreachable!("compact_bands splits at the root")
+    };
+    let (a, b) = (flipped(shape, breaks, *a), flipped(shape, breaks, *b));
+    let [_, _, _, mut plan] = stacked(&a, &b);
+    if shape.fets.len() != s.fets.len() {
+        return Err(format!(
+            "{}: compact placement device count differs",
+            s.name
+        ));
+    }
+    for d in [&mut plan.n, &mut plan.p]
+        .into_iter()
+        .chain(plan.upper.iter_mut().flatten())
+        .flat_map(|row| row.iter_mut().flatten())
+    {
+        let f = &s.fets[d.fet];
+        let same_diffusion = (d.left == f.d && d.right == f.s) || (d.left == f.s && d.right == f.d);
+        if !same_diffusion || f.nmos != shape.fets[d.fet].nmos {
+            return Err(format!(
+                "{}: compact placement differs at FET {}",
+                s.name, d.fet
+            ));
+        }
+        d.gate.clone_from(&f.g);
+    }
+    Ok(plan)
+}
+
 /// Whether the devices `s`'s first port gates (a stage cell's first
 /// forward input) are all in the lower band and, on average, left of the
 /// upper band's devices: a slice stage's forward gate in rows 0–1 and its
@@ -437,7 +471,7 @@ fn put_p(
     let mut best: Option<(i64, usize, Vec<Placed>)> = None;
     for cand in [run.clone(), reversed(&run)] {
         let len = cand.len();
-        for start in 1..n.len() + len + breaks + 1 {
+        for start in 1..n.len().max(p.len()) + len + breaks + 1 {
             let free = |c: usize| p.get(c).is_none_or(Option::is_none);
             if !(start.saturating_sub(breaks)..start + len + breaks).all(free) {
                 continue;

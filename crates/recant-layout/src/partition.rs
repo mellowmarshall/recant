@@ -99,6 +99,18 @@ pub fn bands(s: &Schematic) -> [Tree; 2] {
 }
 
 fn trees_of(s: &Schematic, root: bool) -> [Tree; 2] {
+    let (nets, of) = incidence(s);
+    let all: Vec<usize> = (0..s.fets.len()).collect();
+    [false, true].map(|walks| split(&all, &nets, &of, (walks, root, LEAF)))
+}
+
+pub(crate) fn compact_bands(s: &Schematic) -> Tree {
+    let (nets, of) = incidence(s);
+    let all: Vec<usize> = (0..s.fets.len()).collect();
+    split(&all, &nets, &of, (false, true, LEAF / 2))
+}
+
+fn incidence(s: &Schematic) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
     let nets = nets(s);
     let mut of: Vec<Vec<usize>> = vec![Vec::new(); s.fets.len()];
     for (k, n) in nets.iter().enumerate() {
@@ -106,24 +118,21 @@ fn trees_of(s: &Schematic, root: bool) -> [Tree; 2] {
             of[d].push(k);
         }
     }
-    let all: Vec<usize> = (0..s.fets.len()).collect();
-    [false, true].map(|walks| split(&all, &nets, &of, (walks, root)))
+    (nets, of)
 }
 
-/// `cells` split down to leaves of at most [`LEAF`] (or, with `root`, at
-/// least once).
 fn split(
     cells: &[usize],
     nets: &[Vec<usize>],
     of: &[Vec<usize>],
-    (walks, root): (bool, bool),
+    (walks, root, leaf): (bool, bool, usize),
 ) -> Tree {
-    if !root && cells.len() <= LEAF {
+    if !root && cells.len() <= leaf {
         return Tree::Leaf(cells.to_vec());
     }
     let side = bisect(cells, nets, of, walks);
     let (a, b): (Vec<usize>, Vec<usize>) = cells.iter().partition(|c| !side[c]);
-    let half = |h: &[usize]| Box::new(split(h, nets, of, (walks, false)));
+    let half = |h: &[usize]| Box::new(split(h, nets, of, (walks, false, leaf)));
     Tree::Split(half(&a), half(&b))
 }
 

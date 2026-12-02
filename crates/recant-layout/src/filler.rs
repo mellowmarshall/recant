@@ -1,6 +1,6 @@
 //! The rail and well filler of an irregular slice (issue #1089): the gap
 //! right of a stage cell narrower than its column (a 12-CPP buffer or a
-//! 24-CPP AND beside a 74-CPP XOR), and a row's empty place in a column.
+//! 24-CPP AND beside a 48-CPP XOR), and a row's empty place in a column.
 //!
 //! A filler is the cell drawing of [`crate::draw`] with no device: the
 //! template's boundary, selects, well and VT layer, fins, gate stripes

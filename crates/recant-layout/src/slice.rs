@@ -17,7 +17,7 @@
 //!   AND, XOR and mux kernels of `recant-netlist`, #1013, #1055), on a lane
 //!   per port matched to the tracks its drops reach
 //!   ([`lane_plan::port_lanes`]); several levels of mixed functions (the
-//!   Toffoli kernel `c ^= a & b`: an AND, 24 CPP, then an XOR, 74 CPP
+//!   Toffoli kernel `c ^= a & b`: an AND, 24 CPP, then an XOR, 48 CPP
 //!   flipped, a row, #1083) on a lane per net, nets of disjoint levels
 //!   sharing one ([`lane_plan::level_lanes`]).
 //! - A net in several bit rows (#1086: the broadcast select of a mux a

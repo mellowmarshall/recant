@@ -257,15 +257,24 @@ fn generate_on(
     };
     let w = draw::width(&t, &plan);
     let routing = route::route_with(&t, &schematic, &plan, w, searches)?;
-    let layout = draw::draw(&t, &schematic, &plan, &routing);
-    Ok(Generated {
+    Ok(draw_placed(&t, schematic, plan, routing))
+}
+
+fn draw_placed(
+    t: &Template,
+    schematic: Schematic,
+    plan: place::Plan,
+    routing: route::Routing,
+) -> Generated {
+    let layout = draw::draw(t, &schematic, &plan, &routing);
+    Generated {
         schematic,
         layout,
         routing,
         rows: t.rows,
         stack: t.stack,
         plan,
-    })
+    }
 }
 
 #[cfg(test)]

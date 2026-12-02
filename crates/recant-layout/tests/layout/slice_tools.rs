@@ -27,9 +27,9 @@ use recant_layout::ladder;
 use recant_layout::rules::Rules;
 use recant_layout::slice::{self, LEVELS, Slice};
 use recant_layout::slice_deck::grid_nets;
-use recant_layout::{gds, slice_report, slice_stage};
+use recant_layout::{gds, slice_report, slice_stage, template::Stack};
 use recant_spice::asap7::{self, Flavor};
-use recant_spice::lal2_chain::{Chain, Kind};
+use recant_spice::lal2_chain::{Chain, Kind, Op};
 use recant_spice::lal2_chain_text;
 
 /// The data through the chain, wave −1 first: both values, repeats and
@@ -92,6 +92,12 @@ fn flow(name: &str, chain: &Chain, (fets, grid, trunks): (usize, usize, usize), 
     let r = Rules::asap7();
     let s = Slice::new(&r, chain, Flavor::Sram).expect("slice");
     assert_eq!(s.grid.trunks.len(), trunks, "{name}: M5 channels");
+    for (op, cell) in &s.cols.cells {
+        if matches!(op, Op::Xor | Op::Mux) {
+            assert_eq!((cell.stack, cell.rows), (Stack::Dual, 4), "{op:?}");
+            assert!(cell.layout.width <= 50 * r.cpp, "{op:?}: exceeds 50 CPP");
+        }
+    }
     let w: Vec<i64> = (s.cols.x.windows(2))
         .map(|x| (x[1] - x[0]) / r.cpp)
         .collect();

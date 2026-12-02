@@ -165,7 +165,7 @@ type DropPlace = (i64, Vec<(Lay, Rect)>, Cost);
 
 /// One state of the beam: its estimated cost, its ways (site index, way)
 /// and its accesses' shapes.
-type State<'a> = (Cost, Vec<(usize, &'a Opt)>, Board);
+type State<'a> = (Cost, usize, Vec<(usize, &'a Opt)>, Board);
 
 /// Net `i` routed alone against `others`, where a shape clashing with
 /// one of net `j` costs `weight[j]` and the pair's [`Weights`] (a rail's
@@ -302,7 +302,7 @@ impl<'a> NetRoute<'a> {
         spines.sort();
         let mut best: Option<(Score, Pick)> = None;
         for (_, _, spine) in spines {
-            for (_, chosen, _) in self.beam(&opts, spine) {
+            for (_, _, chosen, _) in self.beam(&opts, spine) {
                 let Some(p) = self.assemble(spine, &chosen) else {
                     continue;
                 };
@@ -377,28 +377,30 @@ impl<'a> NetRoute<'a> {
         }
         let mut order: Vec<usize> = (0..self.sites.len()).collect();
         order.sort_by_key(|&j| self.t.access_x(self.sites[j], Side::Left));
-        let mut states: Vec<State<'o>> = vec![((0, 0), Vec::new(), Board::default())];
+        let mut states: Vec<State<'o>> = vec![((0, 0), 0, Vec::new(), Board::default())];
         for j in order {
             let mut next = Vec::new();
-            for (paid, chosen, own) in &states {
+            for (parent, (paid, off, _, own)) in states.iter().enumerate() {
                 for &(c, o) in &ways[j] {
                     self.tries += 1;
-                    if !own.fits_access(self.models, self.i, &o.shapes) {
-                        continue;
+                    if own.fits_access(self.models, self.i, &o.shapes) {
+                        next.push((plus(*paid, c), off + usize::from(o.y != spine), parent, o));
                     }
+                }
+            }
+            next.sort_by_key(|&(cost, off, _, _)| (cost, off));
+            states = next
+                .into_iter()
+                .take(BEAM)
+                .map(|(cost, off, parent, o)| {
+                    let (_, _, chosen, own) = &states[parent];
                     let mut own = own.clone();
                     own.add_access(self.i, &o.shapes);
                     let mut chosen = chosen.clone();
                     chosen.push((j, o));
-                    next.push((plus(*paid, c), chosen, own));
-                }
-            }
-            next.sort_by_key(|s| {
-                let off = s.1.iter().filter(|(_, o)| o.y != spine).count();
-                (s.0, off)
-            });
-            next.truncate(BEAM);
-            states = next;
+                    (cost, off, chosen, own)
+                })
+                .collect();
         }
         states
     }

@@ -83,8 +83,13 @@ impl Table {
         Ok(self
             .rows
             .iter()
-            .filter(|r| keys.iter().all(|(k, v)| r[*k] == *v))
-            .map(|r| Row { t: self, cells: r })
+            .enumerate()
+            .filter(|(_, r)| keys.iter().all(|(k, v)| r[*k] == *v))
+            .map(|(index, r)| Row {
+                t: self,
+                cells: r,
+                index,
+            })
             .collect())
     }
 
@@ -97,12 +102,17 @@ impl Table {
         }
     }
 
-    /// The named value `key`, as a number.
+    /// The named value `key`, as a finite number.
     pub fn named_num(&self, key: &str) -> Result<f64, String> {
         let v = self.named.iter().find(|(k, _)| k == key);
         let v = v.ok_or(format!("no `{key}` line"))?;
-        v.1.parse()
-            .map_err(|_| format!("`{key}`: `{}` is not a number", v.1))
+        let x: f64 =
+            v.1.parse()
+                .map_err(|_| format!("`{key}`: `{}` is not a number", v.1))?;
+        if !x.is_finite() {
+            return Err(format!("`{key}`: `{}` is not finite", v.1));
+        }
+        Ok(x)
     }
 }
 
@@ -111,6 +121,7 @@ impl Table {
 pub struct Row<'a> {
     t: &'a Table,
     cells: &'a [String],
+    index: usize,
 }
 
 impl<'a> Row<'a> {
@@ -119,10 +130,55 @@ impl<'a> Row<'a> {
         Ok(self.cells[self.t.col(name)?].as_str())
     }
 
-    /// The cell of column `name`, as a number.
+    /// The cell of column `name`, as a finite number.
     pub fn num(&self, name: &str) -> Result<f64, String> {
         let c = &self.cells[self.t.col(name)?];
-        c.parse()
-            .map_err(|_| format!("column `{name}`: `{c}` is not a number"))
+        let x: f64 = c
+            .parse()
+            .map_err(|_| format!("row {} column `{name}`: `{c}` is not a number", self.index))?;
+        if !x.is_finite() {
+            return Err(format!(
+                "row {} column `{name}`: `{c}` is not finite",
+                self.index
+            ));
+        }
+        Ok(x)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nonfinite_cells_and_named_values_are_rejected() {
+        let t = Table::parse(
+            "bad_inf\tinf\n\
+             k\teta\n\
+             a\tNaN\n\
+             b\t-inf\n\
+             c\t0.95\n",
+            "k",
+        )
+        .expect("parses");
+        let e_named = t.named_num("bad_inf").unwrap_err();
+        assert!(
+            e_named.contains("bad_inf") && e_named.contains("finite"),
+            "{e_named}"
+        );
+        let r0 = t.one(&[("k", "a")]).expect("row 0");
+        let e0 = r0.num("eta").unwrap_err();
+        assert!(
+            e0.contains("row 0") && e0.contains("eta") && e0.contains("finite"),
+            "{e0}"
+        );
+        let r1 = t.one(&[("k", "b")]).expect("row 1");
+        let e1 = r1.num("eta").unwrap_err();
+        assert!(
+            e1.contains("row 1") && e1.contains("eta") && e1.contains("finite"),
+            "{e1}"
+        );
+        let r2 = t.one(&[("k", "c")]).expect("row 2");
+        assert_eq!(r2.num("eta").expect("finite"), 0.95);
     }
 }

@@ -68,14 +68,19 @@ fn calibrated_scenarios_pin_ss125_3d_tid_and_seu_values() {
     assert!(sc10.ring_total_w_per_bit > 3.0 * sc10.ring_cell_only_w_per_bit);
     assert!((sc10.seu_cases[0].1.let_threshold_mev_cm2_per_mg - 0.386).abs() < 0.002);
 
-    // Pin 10 MHz TSV 8-tier skew, gain, and eta_3d.
+    // Pin 10 MHz TSV 8-tier skew, gain, solver eta_3d (C_L basis), and ledger eta_3d (C_T basis).
     let tsv8 = &sc10.stack_rows[7].1;
+    let tsv8_eta_ledger = sc10.stack_eta_3d[7].1;
     assert_eq!(tsv8.tiers, 8);
     assert!((tsv8.max_tier_skew_deg - 0.2016).abs() < 0.002);
     assert!(
         (tsv8.eta_3d - 0.9820).abs() < 0.0005,
-        "eta_3d {}",
+        "solver eta_3d {}",
         tsv8.eta_3d
+    );
+    assert!(
+        (tsv8_eta_ledger - 0.9828).abs() < 0.0005,
+        "ledger eta_3d {tsv8_eta_ledger}"
     );
     assert!(tsv8.per_tier[7].voltage_gain > 0.99);
 

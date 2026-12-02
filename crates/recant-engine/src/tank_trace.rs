@@ -128,8 +128,16 @@ fn spread(ops: &mut Vec<[f64; PHASES]>, t0: u64, n: u64, lat: u64) {
     }
 }
 
-/// The trace of `cfg` in `mode` (module docs).
+/// The trace of `cfg` in `mode` (module docs), assuming `NullZero` registers
+/// are stopped in [`Mode::Gated`].
 pub fn rows(cfg: &Config, mode: Mode) -> Result<Trace, String> {
+    rows_with_null_stopped(cfg, mode, true)
+}
+
+/// Like [`rows`], choosing whether [`Mode::Gated`] stops `NullZero` registers
+/// (`true`) or keeps them clocked (`false`, matching [`crate::ledger::Ledger`]
+/// below its break-even cycle count).
+pub fn rows_with_null_stopped(cfg: &Config, mode: Mode, stop_null: bool) -> Result<Trace, String> {
     let stage = Stage::of_data()?;
     let vdd = recant_spice::bank::PICKS[0].vdd;
     let s = Shape::of(cfg);
@@ -155,7 +163,11 @@ pub fn rows(cfg: &Config, mode: Mode) -> Result<Trace, String> {
                     spread(&mut ops, c * TICKS_PER_CYCLE, n, ticks(op.class(), n)?);
                 }
             }
-            s.held_regs + s.link_latches
+            if stop_null {
+                s.held_regs + s.link_latches
+            } else {
+                s.regs() + s.link_latches
+            }
         }
     };
     let hold = held * WORD_BITS;

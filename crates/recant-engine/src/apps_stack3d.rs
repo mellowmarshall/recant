@@ -35,7 +35,7 @@ use crate::apps_orbital::{APP_ASSUMPTIONS, array_area_cm2, mid_eta, run_of, run_
 use crate::baseline::{self, BASELINE_B_IMAGE, Baseline};
 use crate::cases::Case;
 use crate::counters::Counters;
-use crate::ledger::{Ledger, Mode, Shape};
+use crate::ledger::{Ledger, Mode, Shape, null_stop_decision};
 use crate::prices::Prices;
 use crate::tank_trace;
 
@@ -105,7 +105,8 @@ pub struct StackRow {
     pub interconnect: &'static str,
     /// The single-tier η (the set's middle point).
     pub eta: f64,
-    /// A tier's power-clock load, F.
+    /// A tier's power-clock load at the high energy endpoint, F (in [`Mode::Gated`],
+    /// each endpoint fixes its `NullZero` hold/stop policy at its single-tier η).
     pub tier_load_f: f64,
     /// One tier's `W/cm²`, low..high energy end.
     pub w_per_cm2_per_tier: Pair,
@@ -132,24 +133,31 @@ struct Kernel<'a> {
     seconds: f64,
 }
 
-/// The tallest sustainable stack per end, what stops the high end, and
-/// its `eta_3d`.
-fn grow(
+/// The tallest sustainable stack for one energy endpoint (`0` low, `1` high),
+/// what stops it, its `eta_3d`, and its consistent tier load.
+fn grow_end(
     kn: &Kernel<'_>,
     p: &Prices,
     mode: Mode,
-    load: f64,
+    loads: (f64, f64),
     hop: Segment,
-) -> Result<((u32, u32), Limit, f64), String> {
+    end_idx: usize,
+) -> (u32, Limit, f64, f64) {
     let eta = mid_eta(p);
+    let cycles = (kn.k.cycles + kn.k.backward_cycles) as f64;
+    let stop_null = mode == Mode::Gated && null_stop_decision(cycles, p, eta).0[end_idx];
+    let load = if stop_null { loads.1 } else { loads.0 };
+    let r_end = if end_idx == 0 { p.r.0 } else { p.r.1 };
     let pkg = [Segment {
         ohm: STACK_PKG_OHM,
         henry: STACK_PKG_H,
         parallel: 1,
     }];
-    let (mut best, mut ok, mut limit, mut eta_top) = ((0, 0), (true, true), None, eta);
+    let mut best = 0u32;
+    let mut limit = None;
+    let mut eta_top = eta;
     for n in 1..=MAX_STACK_TIERS {
-        let s = analyze_3d_stack(&Stack3dInputs {
+        let Ok(s) = analyze_3d_stack(&Stack3dInputs {
             tiers: n,
             frequency_hz: p.hz,
             q_tank: STACK_Q_TANK,
@@ -160,38 +168,48 @@ fn grow(
             package_path: &pkg,
             vertical_hop: hop,
             phase_margin_deg: STACK_PHASE_MARGIN_DEG,
-        });
-        let stop = match &s {
-            Ok(s) if s.eta_3d <= 0.0 => Some(Limit::Delivery),
-            Ok(s) if !s.skew_within_margin => Some(Limit::Skew),
-            Ok(_) => None,
-            Err(_) => Some(Limit::Delivery),
+        }) else {
+            limit = Some(Limit::Delivery);
+            break;
         };
-        let s = match (stop, s) {
-            (None, Ok(s)) => s,
-            (why, _) => {
-                limit = limit.or(why);
-                break;
-            }
+        let Ok(eta_3d) = s.eta_3d_for_ct_per_delivered(eta, r_end) else {
+            limit = Some(Limit::Delivery);
+            break;
         };
-        let e = Ledger::of(kn.k, &kn.sh, p, s.eta_3d, mode).total();
-        let fits =
-            |j: f64| f64::from(n) * j / kn.seconds / kn.area <= STACK_THERMAL_LIMIT_W_PER_CM2;
-        ok = (ok.0 && fits(e.0), ok.1 && fits(e.1));
-        if ok.0 {
-            best.0 = n;
+        if eta_3d <= 0.0 {
+            limit = Some(Limit::Delivery);
+            break;
         }
-        if ok.1 {
-            best.1 = n;
-            eta_top = s.eta_3d;
+        if !s.skew_within_margin {
+            limit = Some(Limit::Skew);
+            break;
+        }
+        let e = Ledger::of_with_null_stop(kn.k, &kn.sh, p, eta_3d, mode, [stop_null, stop_null])
+            .total();
+        let j = if end_idx == 0 { e.0 } else { e.1 };
+        if f64::from(n) * j / kn.seconds / kn.area <= STACK_THERMAL_LIMIT_W_PER_CM2 {
+            best = n;
+            eta_top = eta_3d;
         } else {
-            limit = limit.or(Some(Limit::Thermal));
-        }
-        if !ok.0 {
+            limit = Some(Limit::Thermal);
             break;
         }
     }
-    Ok((best, limit.unwrap_or(Limit::Cap), eta_top))
+    (best, limit.unwrap_or(Limit::Cap), eta_top, load)
+}
+
+/// The tallest sustainable stack per end, what stops the high end, its
+/// `eta_3d`, and its consistent tier load.
+fn grow(
+    kn: &Kernel<'_>,
+    p: &Prices,
+    mode: Mode,
+    loads: (f64, f64),
+    hop: Segment,
+) -> ((u32, u32), Limit, f64, f64) {
+    let (lo, _, _, _) = grow_end(kn, p, mode, loads, hop, 0);
+    let (hi, limit, eta_top, load_top) = grow_end(kn, p, mode, loads, hop, 1);
+    ((lo, hi), limit, eta_top, load_top)
 }
 
 fn versus(b: &Baseline, area: f64, ours: Pair) -> Result<StackBaseline, String> {
@@ -229,8 +247,12 @@ pub fn rows(cases: &[Case], prices: &[Prices]) -> Result<Vec<StackRow>, String> 
                         seconds: run_seconds(k, p),
                         sh,
                     };
-                    let load = tank_trace::rows(c.run.engine.array().config(), mode)?.peak_f();
-                    let (max_tiers, limit, eta_3d) = grow(&kn, p, mode, load, hop)?;
+                    let cfg = c.run.engine.array().config();
+                    let loads = (
+                        tank_trace::rows_with_null_stopped(cfg, mode, false)?.peak_f(),
+                        tank_trace::rows_with_null_stopped(cfg, mode, true)?.peak_f(),
+                    );
+                    let (max_tiers, limit, eta_3d, load) = grow(&kn, p, mode, loads, hop);
                     let eta = mid_eta(p);
                     let e = Ledger::of(k, &kn.sh, p, eta, mode).total();
                     let rate = 1.0 / kn.seconds / kn.area;
@@ -283,7 +305,7 @@ fn ratio(x: f64) -> String {
 /// [`rows`]'s order.
 pub fn markdown(rows: &[StackRow]) -> String {
     let mut s = format!(
-        "## App B: 3D-stack thermal ledger (#43)\n\nOne copy of the kernel's array per tier; thermal limit {STACK_THERMAL_LIMIT_W_PER_CM2} W/cm² of footprint [I]; up to {MAX_STACK_TIERS} tiers. Throughput ratio = the array's stacked runs/(s·cm²) over Baseline A's. `none` where no Baseline A workload does the work.\n"
+        "## App B: 3D-stack thermal ledger (#43)\n\nOne copy of the kernel's array per tier; thermal limit {STACK_THERMAL_LIMIT_W_PER_CM2} W/cm² of footprint [I]; up to {MAX_STACK_TIERS} tiers. In Gated mode, each endpoint fixes its `NullZero` hold/stop policy at its single-tier η and the table displays the high endpoint's tier load. Throughput ratio = the array's stacked runs/(s·cm²) over Baseline A's. `none` where no Baseline A workload does the work.\n"
     );
     let mut head = (String::new(), "");
     for r in rows {

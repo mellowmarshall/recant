@@ -395,7 +395,8 @@ pub fn check(tab: &Table, t: &Timing, chain: &Chain, built: &Built) -> Result<Ou
         }
         for l in 0..2u8 {
             let v = col(tab, &format!("v({})", wire(&s.name, l)))?;
-            let want = |x: f64| chain.level_at(t, s, l, x);
+            let active = chain.active(s, l);
+            let want = |x: f64| crate::lal2_chain::expected(t, s.level, &active, x);
             start = start.max((v[0] - want(0.0)).abs() / t.vdd);
             for c in 0..=cycles {
                 for at in centres(t, s.level) {

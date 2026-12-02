@@ -151,3 +151,19 @@ fn tank_trace_flag_writes_the_tsv() {
         assert_eq!(data, r.data_f);
     }
 }
+
+#[test]
+fn cases_one_matches_all_and_refuses_unknown() {
+    assert!(cases::one("no-such-kernel").expect("ok").is_none());
+    let single = cases::one("chacha20-qr")
+        .expect("runs")
+        .expect("chacha20-qr");
+    let t_one = tank_trace::rows(single.run.engine.array().config(), Mode::Gated).expect("trace");
+    let full = cases::all()
+        .expect("all")
+        .into_iter()
+        .find(|c| c.key == "chacha20-qr")
+        .expect("chacha20-qr");
+    let t_all = tank_trace::rows(full.run.engine.array().config(), Mode::Gated).expect("trace");
+    assert_eq!(t_one.tsv(), t_all.tsv());
+}

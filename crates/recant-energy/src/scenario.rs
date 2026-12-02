@@ -221,6 +221,9 @@ pub struct PickScenarios {
     /// 3D stack delivery + thermal rows:
     /// `(interconnect_label, Stack3dResult, ThermalComparison_low_step, ThermalComparison_high_step)`.
     pub stack_rows: Vec<(String, Stack3dResult, ThermalComparison, ThermalComparison)>,
+    /// Derated 3D ledger efficiencies `(eta_lo, eta_hi)` for each entry of [`Self::stack_rows`],
+    /// converted from `C_L·V²` delivery loss to the pick's `C_T·V²` basis (`r.0` and `r.1`).
+    pub stack_eta_3d: Vec<(f64, f64)>,
     /// Orbital radiator & 1-tier thermal sensitivity:
     /// `(case_label, evidence_tag, ThermalComparison_low_step, ThermalComparison_high_step)`.
     pub orbital_thermal: Vec<(String, &'static str, ThermalComparison, ThermalComparison)>,
@@ -379,6 +382,7 @@ pub fn compute_pick(
     };
 
     let mut stack_rows = Vec::new();
+    let mut stack_eta_3d = Vec::new();
     for (ic_label, hop) in &interconnects {
         for tiers in STACK_TIERS {
             let s = analyze_3d_stack(&Stack3dInputs {
@@ -394,8 +398,16 @@ pub fn compute_pick(
                 phase_margin_deg: STACK_PHASE_MARGIN_DEG,
             })
             .map_err(|e| format!("{name} 3D {ic_label} {tiers}T: {e}"))?;
-            let (t_lo, t_hi) = thermal_pair(e_tt, d_tt, s.eta_3d, 1.0, tiers)?;
+            let eta_lo_3d = s
+                .eta_3d_for_ct_per_delivered(eta_hi, p.r.0)
+                .map_err(|e| format!("{name} 3D {ic_label} {tiers}T lo: {e}"))?;
+            let eta_hi_3d = s
+                .eta_3d_for_ct_per_delivered(eta_hi, p.r.1)
+                .map_err(|e| format!("{name} 3D {ic_label} {tiers}T hi: {e}"))?;
+            let (t_lo, _) = thermal_pair(e_tt, d_tt, eta_lo_3d, 1.0, tiers)?;
+            let (_, t_hi) = thermal_pair(e_tt, d_tt, eta_hi_3d, 1.0, tiers)?;
             stack_rows.push((ic_label.clone(), s, t_lo, t_hi));
+            stack_eta_3d.push((eta_lo_3d, eta_hi_3d));
         }
     }
 
@@ -460,6 +472,7 @@ pub fn compute_pick(
         ring_total_w_per_bit: ring_total_j * hz,
         seu_cases,
         stack_rows,
+        stack_eta_3d,
         orbital_thermal,
     })
 }

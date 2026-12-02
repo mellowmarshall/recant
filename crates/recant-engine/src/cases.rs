@@ -55,68 +55,90 @@ pub fn gemm_tile(input: &GemmInput) -> Result<(Vec<i8>, Vec<i8>, Run), KernelErr
     Ok((c, input.qgemm(), run))
 }
 
+/// The report's kernel keys, in report order.
+pub const KEYS: [&str; 6] = ["crc32", "chacha20-qr", "chacha20", "fir", "fft", "gemm"];
+
+/// Run one report instance by its short key (`None` if unknown).
+pub fn one(key: &str) -> Result<Option<Case>, KernelError> {
+    match key {
+        "crc32" => {
+            let (sums, run) = crc32::run(&CRC32)?;
+            let golden: Vec<u32> = CRC32.iter().map(|s| golden_crc::checksum(s)).collect();
+            Ok(Some(Case {
+                name: "CRC-32",
+                key: "crc32",
+                instance: "Baseline A's 9 and 43 bytes, 2 streams".into(),
+                run,
+                matches_golden: sums == golden,
+            }))
+        }
+        "chacha20-qr" => {
+            let words = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
+            let run = chacha::quarter_round_plan(words).execute()?;
+            let (a, b, c, d) = chacha20::quarter_round(words[0], words[1], words[2], words[3]);
+            Ok(Some(Case {
+                name: "ChaCha20 quarter round",
+                key: "chacha20-qr",
+                instance: "RFC 8439 §2.1.1 vector, 1 PE".into(),
+                matches_golden: run.engine.output(0) == [a, b, c, d],
+                run,
+            }))
+        }
+        "chacha20" => {
+            let (key, ctr, nonce) = (&CHACHA20_KEY, CHACHA20_COUNTER, &CHACHA20_NONCE);
+            let (ct, run) = chacha::encrypt(key, ctr, nonce, SUNSCREEN)?;
+            Ok(Some(Case {
+                name: "ChaCha20",
+                key: "chacha20",
+                instance: "Baseline A's 114-byte encryption, 2 blocks (RFC 8439 §2.4.2)".into(),
+                matches_golden: ct == chacha20::encrypt(key, ctr, nonce, SUNSCREEN),
+                run,
+            }))
+        }
+        "fir" => {
+            let (y, run) = fir::run(&FIR_TAPS, &SIGNAL)?;
+            Ok(Some(Case {
+                name: "Q15 FIR",
+                key: "fir",
+                instance: "Baseline A's 16-tap low-pass, 2 taps per PE, 64 samples".into(),
+                matches_golden: y == golden_fir::filter(&FIR_TAPS, &SIGNAL),
+                run,
+            }))
+        }
+        "fft" => {
+            let x = baseline_fft_input();
+            let (y, run) = fft::run(&x)?;
+            Ok(Some(Case {
+                name: "Q15 FFT",
+                key: "fft",
+                instance: "64 points, Baseline A's input".into(),
+                matches_golden: y == fft_q15(&x),
+                run,
+            }))
+        }
+        "gemm" => {
+            let (c, golden, run) = gemm_tile(&GemmInput::tile())?;
+            Ok(Some(Case {
+                name: "INT8 GEMM tile",
+                key: "gemm",
+                instance:
+                    "Baseline A's `qgemm`: 4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU, uncomputed"
+                        .into(),
+                matches_golden: c == golden,
+                run,
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Every instance of the report.
 pub fn all() -> Result<Vec<Case>, KernelError> {
-    let mut out = Vec::new();
-    let (sums, run) = crc32::run(&CRC32)?;
-    let golden: Vec<u32> = CRC32.iter().map(|s| golden_crc::checksum(s)).collect();
-    out.push(Case {
-        name: "CRC-32",
-        key: "crc32",
-        instance: "Baseline A's 9 and 43 bytes, 2 streams".into(),
-        run,
-        matches_golden: sums == golden,
-    });
-
-    let words = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
-    let run = chacha::quarter_round_plan(words).execute()?;
-    let (a, b, c, d) = chacha20::quarter_round(words[0], words[1], words[2], words[3]);
-    out.push(Case {
-        name: "ChaCha20 quarter round",
-        key: "chacha20-qr",
-        instance: "RFC 8439 §2.1.1 vector, 1 PE".into(),
-        matches_golden: run.engine.output(0) == [a, b, c, d],
-        run,
-    });
-
-    let (key, ctr, nonce) = (&CHACHA20_KEY, CHACHA20_COUNTER, &CHACHA20_NONCE);
-    let (ct, run) = chacha::encrypt(key, ctr, nonce, SUNSCREEN)?;
-    out.push(Case {
-        name: "ChaCha20",
-        key: "chacha20",
-        instance: "Baseline A's 114-byte encryption, 2 blocks (RFC 8439 §2.4.2)".into(),
-        matches_golden: ct == chacha20::encrypt(key, ctr, nonce, SUNSCREEN),
-        run,
-    });
-
-    let (y, run) = fir::run(&FIR_TAPS, &SIGNAL)?;
-    out.push(Case {
-        name: "Q15 FIR",
-        key: "fir",
-        instance: "Baseline A's 16-tap low-pass, 2 taps per PE, 64 samples".into(),
-        matches_golden: y == golden_fir::filter(&FIR_TAPS, &SIGNAL),
-        run,
-    });
-
-    let x = baseline_fft_input();
-    let (y, run) = fft::run(&x)?;
-    out.push(Case {
-        name: "Q15 FFT",
-        key: "fft",
-        instance: "64 points, Baseline A's input".into(),
-        matches_golden: y == fft_q15(&x),
-        run,
-    });
-
-    let (c, golden, run) = gemm_tile(&GemmInput::tile())?;
-    out.push(Case {
-        name: "INT8 GEMM tile",
-        key: "gemm",
-        instance:
-            "Baseline A's `qgemm`: 4 × 16 · (4 × 16)ᵀ, per-channel requantization, ReLU, uncomputed"
-                .into(),
-        matches_golden: c == golden,
-        run,
-    });
+    let mut out = Vec::with_capacity(KEYS.len());
+    for key in KEYS {
+        if let Some(c) = one(key)? {
+            out.push(c);
+        }
+    }
     Ok(out)
 }

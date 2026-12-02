@@ -273,7 +273,7 @@ fn measure_tank(
     let supply = source_flow(tab, &format!("v{TANK_SUPPLY}"), TANK_SUPPLY, t0, t1)?.net() / cycles;
     let (_, pulses) = gate_flows(tab, gates, t0, t1, cycles)?;
     let i = col(tab, &sense(TANK))?;
-    let r_loss = tank.cell.r(tank.half) * energy::integrate(time, i, i, 1.0, t0, t1).net() / cycles;
+    let r_loss = tank.cell.r(tank.half) * energy::integrate_sq(time, i, t0, t1) / cycles;
     let [gn, gp] = transfer_gates(MAIN);
     let vg = col(tab, &format!("v({gn})"))?;
     let vp = col(tab, &format!("v({gp})"))?;

@@ -666,3 +666,46 @@ const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
         ],
     ],
 ];
+
+#[test]
+fn dual_issue_use_threads_counts_occupied_issue_slots_not_bundles_twice() {
+    let events = Events {
+        cycles: 16,
+        retired: 15,
+        bundles: 5,
+        ..Default::default()
+    };
+    let mut bits = Bits::of(&timing(), 32, &[0; 5], 1);
+    bits.contexts = 5;
+    let w = recant_core_model::report::Workload {
+        name: "op_neg",
+        how: "dual",
+        runs: 5.0,
+        units: (1.0, "op"),
+        events: &events,
+        bits,
+    };
+    assert!(
+        (w.use_threads() - 3.125).abs() < 1e-12,
+        "got {}",
+        w.use_threads()
+    );
+    assert!((events.per_slot() - 1.5).abs() < 1e-12);
+    let interrupted = Events {
+        cycles: 6,
+        retired: 0,
+        bundles: 1,
+        ..Default::default()
+    };
+    let w_interrupted = recant_core_model::report::Workload {
+        events: &interrupted,
+        ..w
+    };
+    assert_eq!(w_interrupted.use_threads(), 0.0);
+    let fresh = Events::default();
+    let w_fresh = recant_core_model::report::Workload {
+        events: &fresh,
+        ..w
+    };
+    assert_eq!(w_fresh.use_threads(), 0.0);
+}

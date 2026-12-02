@@ -83,6 +83,33 @@ pub struct Stack3dResult {
     pub skew_within_margin: bool,
 }
 
+impl Stack3dResult {
+    /// Derated 3D recovery efficiency converted from this solver's `C_L·V²`
+    /// delivery-loss basis to a clock-efficiency basis normalized to
+    /// `C_T·V² = ct_per_delivered · E_dlv` (with `E_dlv = C_L·V² / 2`, so
+    /// `C_L / C_T = 2 / ct_per_delivered`). When `ct_per_delivered == 2.0`
+    /// (`C_T == C_L`), this equals [`Self::eta_3d`].
+    pub fn eta_3d_for_ct_per_delivered(
+        &self,
+        base_eta: f64,
+        ct_per_delivered: f64,
+    ) -> Result<f64, &'static str> {
+        if !(base_eta.is_finite() && (0.0..=1.0).contains(&base_eta))
+            || !(ct_per_delivered.is_finite() && ct_per_delivered > 0.0)
+        {
+            return Err("invalid base_eta or ct_per_delivered");
+        }
+        if self.added_delivery_loss_frac == 0.0 {
+            return Ok(base_eta);
+        }
+        let loss = (self.added_delivery_loss_frac * 2.0) / ct_per_delivered;
+        if !loss.is_finite() {
+            return Ok(0.0);
+        }
+        Ok((base_eta - loss).clamp(0.0, base_eta))
+    }
+}
+
 /// Models tier-to-tier power-clock delivery for an `N`-tier 3D stack (#2 §4.6).
 pub fn analyze_3d_stack(inp: &Stack3dInputs<'_>) -> Result<Stack3dResult, &'static str> {
     if inp.tiers == 0
@@ -159,27 +186,56 @@ pub fn analyze_3d_stack(inp: &Stack3dInputs<'_>) -> Result<Stack3dResult, &'stat
         i_branch = c_add(i_branch, c_mul(y_tier, v_tiers[k]));
     }
     let v_tank = c_add(v_tiers[0], c_mul(i_branch, z_pkg));
-    let per_tier: Vec<TierDelivery> = v_tiers
-        .iter()
-        .enumerate()
-        .map(|(idx, &vk)| {
-            let ratio = c_div(vk, v_tank);
-            TierDelivery {
-                tier: (idx + 1) as u32,
-                voltage_gain: ratio.0.hypot(ratio.1),
-                phase_deg: ratio.1.atan2(ratio.0).to_degrees(),
+    if !(v_tank.0.is_finite() && v_tank.1.is_finite()) || v_tank.0.hypot(v_tank.1) == 0.0 {
+        return Err("non-finite or zero tank voltage in 3D ladder");
+    }
+    let mut per_tier: Vec<TierDelivery> = Vec::with_capacity(v_tiers.len());
+    let mut unwrapped_prev: Option<f64> = None;
+    let mut min_phase = f64::INFINITY;
+    let mut max_phase = f64::NEG_INFINITY;
+    for (idx, &vk) in v_tiers.iter().enumerate() {
+        if !(vk.0.is_finite() && vk.1.is_finite()) {
+            return Err("non-finite tier voltage in 3D ladder");
+        }
+        let ratio = c_div(vk, v_tank);
+        let voltage_gain = ratio.0.hypot(ratio.1);
+        let phase_deg = ratio.1.atan2(ratio.0).to_degrees();
+        if !(ratio.0.is_finite()
+            && ratio.1.is_finite()
+            && voltage_gain.is_finite()
+            && voltage_gain > 0.0
+            && phase_deg.is_finite())
+        {
+            return Err("non-finite or zero tier delivery ratio or phase");
+        }
+        let unwrapped = match unwrapped_prev {
+            None => phase_deg,
+            Some(prev) => {
+                let mut delta = (phase_deg - prev) % 360.0;
+                if delta > 180.0 {
+                    delta -= 360.0;
+                } else if delta <= -180.0 {
+                    delta += 360.0;
+                }
+                prev + delta
             }
-        })
-        .collect();
-    let min_phase = per_tier
-        .iter()
-        .map(|t| t.phase_deg)
-        .fold(f64::INFINITY, f64::min);
-    let max_phase = per_tier
-        .iter()
-        .map(|t| t.phase_deg)
-        .fold(f64::NEG_INFINITY, f64::max);
+        };
+        if !unwrapped.is_finite() {
+            return Err("non-finite unwrapped tier phase");
+        }
+        unwrapped_prev = Some(unwrapped);
+        min_phase = min_phase.min(unwrapped);
+        max_phase = max_phase.max(unwrapped);
+        per_tier.push(TierDelivery {
+            tier: (idx + 1) as u32,
+            voltage_gain,
+            phase_deg,
+        });
+    }
     let max_tier_skew_deg = max_phase - min_phase;
+    if !max_tier_skew_deg.is_finite() {
+        return Err("non-finite tier phase skew");
+    }
 
     Ok(Stack3dResult {
         tiers: inp.tiers,
@@ -303,5 +359,135 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn stack_3d_unwraps_tier_phase_across_branch_cut() {
+        let s = analyze_3d_stack(&Stack3dInputs {
+            tiers: 2,
+            frequency_hz: 1.0e9,
+            q_tank: 100.0,
+            base_eta: 0.98,
+            tier_load_f: 20.0e-12,
+            inter_tier_cap_f: 0.0,
+            package_cap_f: 1.0e-12,
+            package_path: &[Segment {
+                ohm: 0.1,
+                henry: 2.0e-9,
+                parallel: 1,
+            }],
+            vertical_hop: Segment {
+                ohm: 0.5,
+                henry: 10.0e-12,
+                parallel: 1,
+            },
+            phase_margin_deg: 10.0,
+        })
+        .expect("2-tier 1 GHz stack");
+        assert!(
+            s.per_tier[0].phase_deg < -170.0 && s.per_tier[1].phase_deg > 170.0,
+            "expected phases straddling +-180 deg, got {:?}",
+            s.per_tier
+        );
+        assert!(
+            s.max_tier_skew_deg > 0.0 && s.max_tier_skew_deg < 10.0,
+            "expected unwrapped skew < 10 deg, got {}",
+            s.max_tier_skew_deg
+        );
+        assert!(s.skew_within_margin);
+        assert!(
+            (s.eta_3d_for_ct_per_delivered(0.98, 2.0).expect("r=2") - s.eta_3d).abs() < 1e-15,
+            "r=2 must match C_L basis"
+        );
+        let r = 3.5;
+        let eta_ct = s.eta_3d_for_ct_per_delivered(0.98, r).expect("r=3.5");
+        let booked_per_cl_v2 = (0.98 - eta_ct) * (r / 2.0);
+        assert!(
+            (booked_per_cl_v2 - s.added_delivery_loss_frac).abs() < 1e-12,
+            "C_T conversion must preserve exact joules: {booked_per_cl_v2} vs {}",
+            s.added_delivery_loss_frac
+        );
+        for bad_r in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                s.eta_3d_for_ct_per_delivered(0.98, bad_r).is_err(),
+                "expected Err for ct_per_delivered={bad_r}"
+            );
+        }
+        let s1 = analyze_3d_stack(&Stack3dInputs {
+            tiers: 1,
+            frequency_hz: 10.0e6,
+            q_tank: 200.0,
+            base_eta: 0.98,
+            tier_load_f: 20.0e-12,
+            inter_tier_cap_f: 0.0,
+            package_cap_f: 5.0e-12,
+            package_path: &[Segment {
+                ohm: 0.05,
+                henry: 0.5e-9,
+                parallel: 1,
+            }],
+            vertical_hop: Segment {
+                ohm: 0.5,
+                henry: 50.0e-12,
+                parallel: 100,
+            },
+            phase_margin_deg: 2.0,
+        })
+        .expect("1-tier stack");
+        assert_eq!(
+            s1.eta_3d_for_ct_per_delivered(0.98, f64::from_bits(1))
+                .expect("subnormal r with zero loss"),
+            0.98
+        );
+    }
+
+    #[test]
+    fn stack_3d_rejects_zero_tier_voltage_and_overflowing_ladder_phases() {
+        let w = 2.0 * PI * 1.0e9;
+        let null_err = analyze_3d_stack(&Stack3dInputs {
+            tiers: 2,
+            frequency_hz: 1.0e9,
+            q_tank: 100.0,
+            base_eta: 0.98,
+            tier_load_f: 1.0 / w,
+            inter_tier_cap_f: 0.0,
+            package_cap_f: 1.0e-12,
+            package_path: &[Segment {
+                ohm: 0.001,
+                henry: 0.0,
+                parallel: 1,
+            }],
+            vertical_hop: Segment {
+                ohm: 0.0,
+                henry: 1.0 / w,
+                parallel: 1,
+            },
+            phase_margin_deg: 91.0,
+        });
+        assert_eq!(
+            null_err,
+            Err("non-finite or zero tier delivery ratio or phase")
+        );
+        let err = analyze_3d_stack(&Stack3dInputs {
+            tiers: 128,
+            frequency_hz: 1.0e9,
+            q_tank: 100.0,
+            base_eta: 0.98,
+            tier_load_f: 20.0e-12,
+            inter_tier_cap_f: 0.0,
+            package_cap_f: 1.0e-12,
+            package_path: &[Segment {
+                ohm: 0.1,
+                henry: 2.0e-9,
+                parallel: 1,
+            }],
+            vertical_hop: Segment {
+                ohm: 0.5,
+                henry: 30.0e-9,
+                parallel: 1,
+            },
+            phase_margin_deg: 10.0,
+        });
+        assert!(err.is_err(), "overflowed ladder phases must be rejected");
     }
 }

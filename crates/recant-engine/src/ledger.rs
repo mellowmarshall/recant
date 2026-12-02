@@ -202,10 +202,34 @@ fn end(x: Pair, i: usize) -> f64 {
     if i == 0 { x.0 } else { x.1 }
 }
 
+/// Whether [`Mode::Gated`] stops `NullZero` registers for a run of `cycles`
+/// total cycles at `p` and `eta` (low and high end), and the break-even pair.
+pub fn null_stop_decision(cycles: f64, p: &Prices, eta: f64) -> ([bool; 2], Pair) {
+    let rs = p.restart;
+    let price = p.at_eta(p.hold, eta);
+    let be = ends(|i| breakeven(rs.restart + rs.switches, end(price, i) - rs.stopped));
+    ([cycles > be.0, cycles > be.1], be)
+}
+
 impl Ledger {
     /// The ledger of the run `k` of a configuration of shape `s` at `p`,
     /// `eta` and `mode`. Forward and backward cycles are both priced.
     pub fn of(k: &Counters, s: &Shape, p: &Prices, eta: f64, mode: Mode) -> Ledger {
+        let cycles = (k.cycles + k.backward_cycles) as f64;
+        let (stop_flags, _) = null_stop_decision(cycles, p, eta);
+        Self::of_with_null_stop(k, s, p, eta, mode, stop_flags)
+    }
+
+    /// Like [`Ledger::of`], using explicit `NullZero` stop flags `[low, high]`
+    /// in [`Mode::Gated`] so coupled load/energy models stay consistent.
+    pub fn of_with_null_stop(
+        k: &Counters,
+        s: &Shape,
+        p: &Prices,
+        eta: f64,
+        mode: Mode,
+        stop_flags: [bool; 2],
+    ) -> Ledger {
         let cycles = (k.cycles + k.backward_cycles) as f64;
         let bits = |regs: u64| (regs * WORD_BITS) as f64 * cycles;
         let latches = line(
@@ -231,9 +255,11 @@ impl Ledger {
         }
         let issued = (issued_se(&k.forward) + issued_se(&k.backward)) as f64;
         let rs = p.restart;
-        let price = p.at_eta(p.hold, eta);
-        let be = ends(|i| breakeven(rs.restart + rs.switches, end(price, i) - rs.stopped));
-        let stop = ends(|i| f64::from(u8::from(cycles > end(be, i))));
+        let (_, be) = null_stop_decision(cycles, p, eta);
+        let stop = (
+            f64::from(u8::from(stop_flags[0])),
+            f64::from(u8::from(stop_flags[1])),
+        );
         let null = (s.null_regs * WORD_BITS) as f64;
         let keep = |x: Pair| (x.0 * (1.0 - stop.0), x.1 * (1.0 - stop.1));
         let c = line(

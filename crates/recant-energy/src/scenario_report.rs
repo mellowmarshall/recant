@@ -204,14 +204,15 @@ pub fn report(i: &Inputs<'_>) -> Result<String, String> {
             "| Interconnect | Tiers | Loaded `Q` `[I]` | `η_3d` `[SIM on I]` | Top-Tier Gain `[I]` | Max Skew (°) `[I]` | Within {STACK_PHASE_MARGIN_DEG:.1}°? | CMOS Stack (W/cm²) `[Baseline A]` | Recant / Tier (W/cm²) `[SIM on I]` | Recant Stack (W/cm²) `[SIM on I]` |\n"
         );
         s += "| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |\n";
-        for (ic, st, lo, hi) in &sc.stack_rows {
+        for (idx, (ic, st, lo, hi)) in sc.stack_rows.iter().enumerate() {
             let top_gain = st.per_tier.last().map_or(1.0, |t| t.voltage_gain);
+            let eta_hi_3d = sc.stack_eta_3d[idx].1;
             s += &format!(
                 "| {} | {} | {:.1} | {:.4} | {:.5} | {:.4} | {} | {:.1} | {:.3}–{:.3} | {:.3}–{:.3} |\n",
                 ic,
                 st.tiers,
                 st.stack_loaded_q,
-                st.eta_3d,
+                eta_hi_3d,
                 top_gain,
                 st.max_tier_skew_deg,
                 if st.skew_within_margin { "yes" } else { "NO" },

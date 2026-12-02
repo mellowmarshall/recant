@@ -100,8 +100,8 @@ const DIFFER: [(&str, &str, Stats, Stats); 16] = [
     (
         "kernels",
         "7kernels12ops_unsigned(",
-        [21, 10, 19, 39],
-        [18, 9, 17, 35],
+        [21, 8, 14, 29],
+        [18, 7, 12, 25],
     ),
     (
         "kernels",

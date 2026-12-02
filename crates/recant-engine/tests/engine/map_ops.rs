@@ -173,7 +173,7 @@ fn the_variable_rotations_map() {
         (
             "kernels::ops_inplace",
             |a| vec![k::ops_inplace(a[0], a[1])],
-            238,
+            125,
         ),
         (
             "kernels::ops_shift8",
@@ -193,7 +193,7 @@ fn the_variable_rotations_map() {
         (
             "kernels::ops_unsigned",
             |a| vec![k::ops_unsigned(a[0], a[1], a[2])],
-            522,
+            302,
         ),
         (
             "kernels::ops_narrow",

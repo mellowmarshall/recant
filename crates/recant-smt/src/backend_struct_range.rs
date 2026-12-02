@@ -37,9 +37,9 @@
 //!   asserted access of `main` is, against its own code's facts.
 
 use super::Check;
-use recant_backend::ranges::{Called, Fact, indexed, masked};
+use recant_backend::ranges::{Called, Fact, masked};
 use recant_backend::{At, Compiled, Step, Target};
-use recant_mir::ir::{Expr, Instr, Link, MemOp, Module, Proc, Value};
+use recant_mir::ir::{BinOp, Expr, Instr, Link, MemOp, Module, Proc, Value};
 
 /// Verify `p`'s range lists against `m` (module doc, The lists).
 pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
@@ -68,7 +68,7 @@ pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
         };
         // an asserted access needs no contract (its facts are claimed),
         // and is listed only with no partial mask
-        if p.bits.is_empty() && masked(addr).is_none() && indexed(addr).is_some() {
+        if p.bits.is_empty() && masked(addr).is_none() && linear(addr).is_some() {
             continue;
         }
         if p.zero.is_empty() && p.bits.is_empty() {
@@ -105,7 +105,7 @@ fn facts(code: &Proc, facts: &[Vec<Fact>], n: usize) -> Result<(), String> {
     }
     for f in facts.iter().flatten() {
         let ok = match *f {
-            Fact::Below(x, k) => x < n && k > 0,
+            Fact::Below(x, k) | Fact::OffsetBelow(x, _, k) => x < n && k > 0,
             Fact::NonZero(x) => x < n,
             Fact::Sum(a, b, c) => a < n && b < n && c < n,
             Fact::Le(a, b) => a < n && b < n,
@@ -151,7 +151,7 @@ fn verify_one(code: &Proc, c: &Called, n: usize) -> Result<(), String> {
         let Some(Instr::Mem { addr, .. }) = i else {
             return Err(format!("unmasked ({b}, {s}): not an access"));
         };
-        if masked(addr).is_some() || indexed(addr).is_none() {
+        if masked(addr).is_some() || linear(addr).is_none() {
             return Err(format!("unmasked ({b}, {s}): not an asserted address"));
         }
     }
@@ -159,7 +159,7 @@ fn verify_one(code: &Proc, c: &Called, n: usize) -> Result<(), String> {
         .facts
         .iter()
         .flatten()
-        .find(|f| !matches!(f, Fact::Below(..) | Fact::Dead))
+        .find(|f| !matches!(f, Fact::Below(..) | Fact::OffsetBelow(..) | Fact::Dead))
     {
         return Err(format!("range fact {f:?}: not an asserted one"));
     }
@@ -167,7 +167,28 @@ fn verify_one(code: &Proc, c: &Called, n: usize) -> Result<(), String> {
 }
 
 /// A listed access's bound and the address its code takes.
-pub(super) type Below = ((usize, u32), Expr);
+pub(super) type Below = ((usize, u32, u32), Expr);
+
+fn linear(mut addr: &Expr) -> Option<(Value, u32)> {
+    let mut base = 0u32;
+    loop {
+        match addr {
+            Expr::Val(v) => return Some((*v, base)),
+            Expr::Bin(op, a, b) => match (op, a.as_ref(), b.as_ref()) {
+                (BinOp::Add, Expr::Lit(n), x) | (BinOp::Add, x, Expr::Lit(n)) => {
+                    base = base.wrapping_add(*n);
+                    addr = x;
+                }
+                (BinOp::Sub, x, Expr::Lit(n)) => {
+                    base = base.wrapping_sub(*n);
+                    addr = x;
+                }
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+}
 
 impl Check<'_> {
     /// The unmasked or asserted access of step `s` with the R-MIR address
@@ -182,19 +203,24 @@ impl Check<'_> {
         let at = |v: Value| slots.iter().position(|w| *w == v);
         // a mask is left out only in `main`, under the contract
         if let (Target::Main, Some((v, k))) = (s.target, masked(addr)) {
-            return Some(((at(v)?, k), Expr::Val(v)));
+            return Some(((at(v)?, 0, k), Expr::Val(v)));
         }
-        let (v, b) = indexed(addr)?;
+        let (v, b) = linear(addr)?;
         let x = at(v)?;
         let msize = u64::from(self.p.layout.msize());
-        let n = facts
+        let (offset, n) = facts
             .get(s.block)?
             .iter()
-            .filter_map(|f| match *f {
-                Fact::Below(y, n) if y == x && u64::from(b) + u64::from(n) <= msize => Some(n),
-                _ => None,
+            .filter_map(|f| {
+                let (y, delta, n) = match *f {
+                    Fact::Below(y, n) => (y, 0, n),
+                    Fact::OffsetBelow(y, offset, n) => (y, offset, n),
+                    _ => return None,
+                };
+                let base = u64::from(b.wrapping_sub(delta));
+                (x == y && base + u64::from(n) <= msize).then_some((delta, n))
             })
             .min()?;
-        Some(((x, n), addr.clone()))
+        Some(((x, offset, n), addr.clone()))
     }
 }

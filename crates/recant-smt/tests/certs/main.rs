@@ -67,6 +67,7 @@ mod inv_sbox;
 mod invert_memory;
 mod joins;
 mod key_gen;
+mod ranges_path;
 pub(crate) use aes_round_expand::aes_round_expand_ir;
 pub(crate) use key_gen::key_gen_ir;
 mod lift_checker;

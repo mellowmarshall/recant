@@ -588,10 +588,9 @@ pub(crate) fn guarded(p: &Compiled) -> usize {
 #[test]
 fn native_array_kernels_leave_out_asserted_guards() {
     // listed accesses of main, of the called codes (#1063) and the
-    // guarded ones left: pid_struct's plant write `meas[i + 1]` keeps its
-    // two guards; array_mix_proc's `mix` (6 accesses) is called, uncalled
+    // guarded ones left; array_mix_proc's `mix` (6 accesses) is called, uncalled
     // (its inverse, 6) and called again on swapped arrays (6)
-    let want = [(5, 0, 0), (7, 0, 2), (2, 0, 0), (1, 18, 0), (0, 1, 0)];
+    let want = [(5, 0, 0), (9, 0, 0), (2, 0, 0), (1, 18, 0), (0, 1, 0)];
     for ((name, src, msize), want) in KERNELS.into_iter().zip(want) {
         let m = native_module(src);
         let c = wf::check(&m).expect("checked");

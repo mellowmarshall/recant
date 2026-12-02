@@ -151,7 +151,7 @@ pub struct Span {
     pub zero_out: Vec<usize>,
     /// An unmasked access's `i` and `2^k` (#793; [`range`]): the
     /// simulation certificates claim `i`'s word is below `2^k` there.
-    pub below: Option<(usize, u32)>,
+    pub below: Option<(usize, u32, u32)>,
 }
 
 /// Where a statement's code may stop, in a module with memory or park

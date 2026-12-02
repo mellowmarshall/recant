@@ -29,6 +29,8 @@
 //! ([`assertion`]); a called code's are in [`Called`].
 
 pub mod assertion;
+mod counted;
+mod path;
 
 pub use assertion::{Called, asserted, indexed};
 
@@ -52,6 +54,8 @@ pub enum Fact {
     /// takes, or comes from such a block. Its words have no fact to meet,
     /// and its segment claims nothing.
     Dead,
+    #[doc = "The unsigned word at a position plus a modular offset is below the bound."]
+    OffsetBelow(usize, u32, u32),
 }
 
 /// The mask of an address `Val(v) & Lit(2^k - 1)`: `(v, 2^k)`.

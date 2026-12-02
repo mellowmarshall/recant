@@ -27,8 +27,16 @@
 //! the PMOS band. A 4-row cell's upper two rows hold no devices: their M2
 //! tracks are spines, reached from the device rows over M3
 //! ([`crate::negotiate`]), since no M1 strip crosses a rail.
+//!
+//! A **dual-band** cell ([`Stack::Dual`]) is a 4-row placed cell with
+//! devices in both bands ([`Band`]): the upper band (rows 2 and 3, about
+//! the upper VDD rail) is the lower band's geometry lifted by two rows
+//! ([`Template::lift`]), its gates cut at the middle VSS rail and the top
+//! edge. The lower band's gate contacts above its PMOS band keep
+//! `lig_lisd_space` from the upper band's VSS ties, as from an abutting
+//! row's.
 
-use crate::place::Row;
+use crate::place::{Band, Row};
 use crate::rules::Rules;
 use crate::schematic::{VDD, VSS};
 use crate::shapes::Rect;
@@ -40,6 +48,8 @@ pub enum Stack {
     Tall,
     /// VSS–VDD–VSS(–VDD–VSS), 2 or 4 rows: fits abutting ASAP7 rows.
     Placed,
+    /// VSS–VDD–VSS–VDD–VSS, 4 rows, devices in both bands.
+    Dual,
 }
 
 /// Which side of a gate its contact's V0 sits on.
@@ -65,10 +75,19 @@ pub enum Half {
 /// Where an access lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Site {
-    /// The source/drain region at boundary `k` of a row.
-    Sd(Row, usize),
-    /// The gate stripe of column `c`.
-    Gate(usize, Half),
+    /// The source/drain region at boundary `k` of a row of a band.
+    Sd(Band, Row, usize),
+    /// The gate stripe of column `c` of a band.
+    Gate(Band, usize, Half),
+}
+
+impl Site {
+    /// Its band.
+    pub fn band(&self) -> Band {
+        match *self {
+            Site::Sd(b, ..) | Site::Gate(b, ..) => b,
+        }
+    }
 }
 
 /// The shapes of one access, given its net's track.
@@ -117,27 +136,46 @@ impl Template {
         }
     }
 
+    /// The dual-band template of `r`: 4 placed rows, devices in both
+    /// bands.
+    pub fn dual(r: &Rules) -> Template {
+        Template {
+            r: r.clone(),
+            rows: 4,
+            stack: Stack::Dual,
+        }
+    }
+
+    /// How far `band`'s geometry sits above the lower band's.
+    pub fn lift(&self, band: Band) -> i64 {
+        match band {
+            Band::Lower => 0,
+            Band::Upper => 2 * self.r.row_height,
+        }
+    }
+
     /// The M1 rails: (centre y, net).
     pub fn rails(&self) -> Vec<(i64, &'static str)> {
         match self.stack {
             Stack::Tall => vec![(0, VSS), (self.height(), VDD)],
-            Stack::Placed => (0..=self.rows)
+            Stack::Placed | Stack::Dual => (0..=self.rows)
                 .map(|k| (k * self.r.row_height, if k % 2 == 0 { VSS } else { VDD }))
                 .collect(),
         }
     }
 
     /// The heights of the gate cuts across the cell: at its edges, and at
-    /// every rail of a placed cell but the VDD its gates cross.
+    /// every rail of a placed cell but the VDD its gates cross (each band's
+    /// in a dual-band cell).
     pub fn gate_cuts(&self) -> Vec<i64> {
+        let rails = self.rails().into_iter();
         match self.stack {
             Stack::Tall => vec![0, self.height()],
-            Stack::Placed => self
-                .rails()
-                .into_iter()
+            Stack::Placed => rails
                 .map(|(y, _)| y)
                 .filter(|y| *y != self.r.row_height)
                 .collect(),
+            Stack::Dual => rails.filter(|(_, n)| *n != VDD).map(|(y, _)| y).collect(),
         }
     }
 
@@ -162,7 +200,7 @@ impl Template {
         match (row, self.stack) {
             (Row::N, _) => 0,
             (Row::P, Stack::Tall) => self.height(),
-            (Row::P, Stack::Placed) => self.r.row_height,
+            (Row::P, Stack::Placed | Stack::Dual) => self.r.row_height,
         }
     }
 
@@ -172,7 +210,7 @@ impl Template {
         let s = self.r.select_split;
         match self.stack {
             Stack::Tall => vec![(self.rows * s, self.height())],
-            Stack::Placed => self
+            Stack::Placed | Stack::Dual => self
                 .rails()
                 .into_iter()
                 .filter(|(_, net)| *net == VDD)
@@ -192,7 +230,7 @@ impl Template {
     pub fn gate_band(&self) -> (i64, i64) {
         let hi = match self.stack {
             Stack::Tall => self.band(Row::P).0,
-            Stack::Placed => self.tie_y(Row::P) - self.tie_reach(),
+            Stack::Placed | Stack::Dual => self.tie_y(Row::P) - self.tie_reach(),
         };
         (self.band(Row::N).1, hi)
     }
@@ -201,7 +239,7 @@ impl Template {
     /// edge's gate cut).
     pub fn upper_lig(&self) -> Option<(i64, i64)> {
         let r = &self.r;
-        (self.stack == Stack::Placed).then(|| {
+        (self.stack != Stack::Tall).then(|| {
             (
                 self.band(Row::P).1 + self.lig_band_space() + r.lig_w / 2,
                 2 * r.row_height - r.gcut_rail - r.lig_gcut_space - r.lig_w / 2,
@@ -241,7 +279,7 @@ impl Template {
                 let per_row = self.r.row_height / self.r.fin_pitch;
                 let fin = match self.stack {
                     Stack::Tall => self.r.p_fin + (self.rows - 1) * per_row,
-                    Stack::Placed => per_row + (per_row - 1 - self.r.p_fin),
+                    Stack::Placed | Stack::Dual => per_row + (per_row - 1 - self.r.p_fin),
                 };
                 self.r.active_span(fin)
             }
@@ -268,12 +306,17 @@ impl Template {
         self.r.lig_lisd_space.max(self.r.lig_lisd_corner)
     }
 
-    /// The middle cut over gate column `c` alone (the drawn cut covers a
-    /// run of cut stripes: these pieces, abutting).
-    pub fn mid_cut_at(&self, c: usize) -> Rect {
+    /// The middle cut over gate column `c` of `band` alone (the drawn cut
+    /// covers a run of cut stripes: these pieces, abutting).
+    pub fn mid_cut_at(&self, band: Band, c: usize) -> Rect {
         let (c0, c1) = self.mid_cut();
-        let reach = self.r.gate_w / 2 + self.r.gcut_gate_ext;
-        Rect::new(self.x_gate(c) - reach, c0, self.x_gate(c) + reach, c1)
+        let (reach, up) = (self.r.gate_w / 2 + self.r.gcut_gate_ext, self.lift(band));
+        Rect::new(
+            self.x_gate(c) - reach,
+            c0 + up,
+            self.x_gate(c) + reach,
+            c1 + up,
+        )
     }
 
     /// The allowed range of LIG centres on a stripe part.
@@ -301,21 +344,35 @@ impl Template {
     /// The x of the M1 strip of an access at `site` (`side` for gates).
     pub fn access_x(&self, site: Site, side: Side) -> i64 {
         match site {
-            Site::Sd(_, k) => self.x_sd(k),
-            Site::Gate(c, _) => match side {
+            Site::Sd(_, _, k) => self.x_sd(k),
+            Site::Gate(_, c, _) => match side {
                 Side::Left => self.x_sd(c) + self.gate_v0_offset(),
                 Side::Right => self.x_sd(c + 1) - self.gate_v0_offset(),
             },
         }
     }
 
-    /// The shapes of an access at `site` on the M2 track at `y_track`.
+    /// The shapes of an access at `site` on the M2 track at `y_track`: an
+    /// upper band's, the lower band's access lifted ([`Template::lift`]).
     pub fn access(&self, site: Site, side: Side, y_track: i64) -> AccessShapes {
+        let up = self.lift(site.band());
+        let a = self.lower_access(site, side, y_track - up);
+        let lift = |s: Rect| Rect::new(s.x0, s.y0 + up, s.x1, s.y1 + up);
+        AccessShapes {
+            m1: lift(a.m1),
+            v0: lift(a.v0),
+            v1: lift(a.v1),
+            lig: a.lig.map(lift),
+        }
+    }
+
+    /// The shapes of an access at `site` in the lower band's frame.
+    fn lower_access(&self, site: Site, side: Side, y_track: i64) -> AccessShapes {
         let r = &self.r;
         let x = self.access_x(site, side);
         let (y_v0, lig) = match site {
-            Site::Sd(row, _) => (self.band_centre(row), None),
-            Site::Gate(c, half) => {
+            Site::Sd(_, row, _) => (self.band_centre(row), None),
+            Site::Gate(_, c, half) => {
                 let (lo, hi) = match self.upper_lig() {
                     Some(up) if half != Half::N && y_track > self.band(Row::P).1 => up,
                     _ => self.lig_range(half),
@@ -404,7 +461,11 @@ mod tests {
         assert!(lo <= hi && nm(hi) == 113.5);
         // a gate contact from the left column: LIG far end 17 nm from the
         // previous gate, V0 inside the LIG
-        let a = t.access(Site::Gate(1, Half::Whole), Side::Left, t.r.du(117.0));
+        let a = t.access(
+            Site::Gate(Band::Lower, 1, Half::Whole),
+            Side::Left,
+            t.r.du(117.0),
+        );
         let lig = a.lig.expect("lig");
         let prev_gate_right = t.x_gate(0) + t.r.gate_w / 2;
         assert_eq!(nm(lig.x0 - prev_gate_right), 17.0);
@@ -441,6 +502,29 @@ mod tests {
         assert_eq!(p4.p_spans()[1], (5 * rh / 2, 7 * rh / 2));
         assert_eq!(p4.gate_cuts(), [0, 2 * rh, 3 * rh, 4 * rh]);
         assert_eq!(p4.upper_lig(), p.upper_lig());
+        // dual-band: gates cut at the VSS rails only; the upper band's
+        // access is the lower band's two rows up; the lower band's
+        // highest gate contact keeps LIG.LISD.S.7 from the upper band's
+        // VSS tie
+        let d = Template::dual(&t.r);
+        assert_eq!(d.gate_cuts(), [0, 2 * rh, 4 * rh]);
+        assert_eq!((d.rails(), d.p_spans()), (p4.rails(), p4.p_spans()));
+        let (lo, up) = (
+            Site::Gate(Band::Lower, 3, Half::P),
+            Site::Gate(Band::Upper, 3, Half::P),
+        );
+        let (a, b) = (
+            d.access(lo, Side::Right, 9 * rh / 5),
+            d.access(up, Side::Right, 19 * rh / 5),
+        );
+        assert_eq!(
+            b.lig.map(|g| g.y0 - a.lig.map_or(0, |h| h.y0)),
+            Some(2 * rh)
+        );
+        assert_eq!((b.m1.x0, b.v0.y0 - a.v0.y0), (a.m1.x0, 2 * rh));
+        let top = d.upper_lig().map_or(0, |u| u.1) + d.r.lig_w / 2;
+        assert_eq!(nm(2 * rh - d.tie_reach() - top), 15.0);
+        assert!(2 * rh - d.tie_reach() - top >= d.lig_band_space());
         assert!(t2.must_connect().is_empty());
         // the placed buffer: 8 CPP (6 device columns and 2 dummies), 2 rows
         use recant_spice::{asap7::Flavor, s2lal::Cell};

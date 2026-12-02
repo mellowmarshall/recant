@@ -10,7 +10,8 @@
 //!   FETs), on the lane plan of [`grid::PLAN`]: the 8-level buffer chains
 //!   of [`chain`] (192 FETs a row: 768 for 4 bits).
 //! - [`Op::And`], [`Op::Xor`], [`Op::Mux`]: the placed stage of
-//!   [`crate::stage_cell`] (46, 96 and 96 FETs, 4 rows tall as the latch),
+//!   [`crate::stage_cell`] (46, 96 and 96 FETs, 4 rows tall as the latch;
+//!   the AND's in two bands, 24 CPP, #1072),
 //!   on a lane per port matched to the tracks its drops reach
 //!   ([`grid_route::port_lanes`]): one level, a stage a row (the AND, XOR
 //!   and mux kernels of `recant-netlist`, #1013, #1055).
@@ -166,14 +167,18 @@ impl Slice {
     }
 
     /// The schematic's devices of bit row `bit` where the layout puts
-    /// them, for naming the extracted nets ([`crate::geometry::map_nets`],
-    /// which pairs devices by x alone: one row at a time).
+    /// them (each cell's sites moved and flipped as its cell), for naming
+    /// the extracted nets ([`crate::geometry::map_nets`]: one row at a
+    /// time).
     pub fn sites(&self, r: &Rules, bit: usize) -> Vec<Site> {
         let um = |v: i64| r.dbu.nm(v) * 1e-3;
+        let h = um(self.cell.layout.height);
         let mut out = Vec::new();
         for st in self.stages.iter().filter(|s| s.bit == bit) {
+            let ((dx, dy), flip) = (self.origin(st), grid::flipped(st.level));
             out.extend(self.cell.sites(r).into_iter().map(|s| Site {
-                x: s.x + um(self.origin(st).0),
+                x: s.x + um(dx),
+                y: um(dy) + if flip { h - s.y } else { s.y },
                 g: st.net(&s.g),
                 sd: [st.net(&s.sd[0]), st.net(&s.sd[1])],
                 ..s

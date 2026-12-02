@@ -19,9 +19,16 @@
 //! (mux). Its phase ports are the latch's (`ph0`, `ph1`, `ph3`, `ph4`,
 //! `cl1`, `cl3`), so a slice rotates it as the latch.
 //!
-//! The cell is placed as the latch ([`crate::place_schematic_in`]): on
-//! the VSS–VDD–VSS template, 4 rows tall (the latch's height and rails, and
-//! the slice grid's 22 M4 tracks).
+//! The cell is on the latch's 4-row VSS–VDD–VSS–VDD–VSS template (its
+//! height and rails, and the slice grid's 22 M4 tracks). The AND's is
+//! placed in two bands ([`crate::place_dual`], issue #1072): its first
+//! bisection's halves (the forward gate and the reverse gate, the enables
+//! joining `q` to both) one in rows 0–1 and one in rows 2–3, 24 CPP
+//! against 40 in one band. The XOR's and the mux's are placed as the latch
+//! ([`crate::place_schematic_in`]), in rows 0–1 with rows 2–3 for spines
+//! (74 and 78 CPP): in two bands (about 40 CPP) 15 to 19 nets cross a
+//! column on the 11 M2 tracks clear of the followpins in each band, and no
+//! negotiation routes them.
 //!
 //! [`Cell::Latch`]: recant_spice::s2lal::Cell::Latch
 
@@ -34,7 +41,7 @@ use recant_spice::s2lal_gates::Netlist;
 
 use crate::rules::Rules;
 use crate::schematic::{Schematic, VDD, VSS, fets, pair, phases};
-use crate::{Generated, place_schematic_in};
+use crate::{Generated, place_dual, place_schematic_in};
 
 /// The stage's output signal.
 pub const OUT: &str = "q";
@@ -91,14 +98,24 @@ pub fn schematic(r: &Rules, op: Op, flavor: Flavor) -> Schematic {
 /// The rows of the placed stage cell (the latch's).
 pub const ROWS: i64 = 4;
 
+/// Whether the stage cell of `op` is placed in two bands (module notes).
+pub fn dual(op: Op) -> bool {
+    matches!(op, Op::And)
+}
+
 /// The placed stage cell of `op` in `flavor` under `r`, [`ROWS`] tall.
 pub fn generate(r: &Rules, op: Op, flavor: Flavor) -> Result<Generated, String> {
-    place_schematic_in(r, &schematic(r, op, flavor), ROWS)
+    let s = schematic(r, op, flavor);
+    match dual(op) {
+        true => place_dual(r, &s),
+        false => place_schematic_in(r, &s, ROWS),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::template::Stack;
     use recant_spice::lal2_chain::internals;
 
     fn nets(s: &Schematic) -> Vec<&str> {
@@ -214,5 +231,20 @@ mod tests {
             assert_eq!(got, want, "{op:?}");
             assert_eq!(flat.ports.len(), 4 * wires + 6 + 2, "{op:?}");
         }
+    }
+
+    /// The dual-band AND stage cell routes in 24 CPP: each net one piece,
+    /// the spacing model kept on every routed layer, clear of the M2
+    /// followpins; the XOR stays one band, 74 CPP.
+    #[test]
+    fn and_stage_cell_routes_in_two_bands() {
+        let r = Rules::asap7();
+        let g = generate(&r, Op::And, Flavor::Sram).expect("routed");
+        assert_eq!((g.stack, g.layout.width / r.cpp), (Stack::Dual, 24));
+        assert!(!g.routing.bridges.is_empty());
+        assert_eq!(g.clashes(&r), []);
+        assert_eq!(g.near_followpins(&r), []);
+        assert_eq!(g.connected(&r), Ok(()));
+        assert!(!dual(Op::Xor) && !dual(Op::Mux));
     }
 }

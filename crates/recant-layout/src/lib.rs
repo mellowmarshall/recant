@@ -87,6 +87,7 @@ impl Generated {
         match self.stack {
             template::Stack::Tall => Template::new(r, self.rows),
             template::Stack::Placed => Template::placed(r, self.rows),
+            template::Stack::Dual => Template::dual(r),
         }
     }
 
@@ -138,24 +139,37 @@ impl Generated {
             .collect()
     }
 
-    /// The schematic's devices where the layout puts them, for naming the
-    /// extracted nets.
+    /// The schematic's devices where the layout puts them (gate x and
+    /// channel y, µm), for naming the extracted nets.
     pub fn sites(&self, r: &Rules) -> Vec<geometry::Site> {
         let t = self.template(r);
+        let um = |v: i64| r.dbu.nm(v) * 1e-3;
         let mut out = Vec::new();
-        for (row, nmos) in [(place::Row::N, true), (place::Row::P, false)] {
-            for (c, d) in self.plan.row(row).iter().enumerate() {
-                if let Some(d) = d {
-                    out.push(geometry::Site {
-                        nmos,
-                        x: r.dbu.nm(t.x_gate(c)) * 1e-3,
-                        g: d.gate.clone(),
-                        sd: [d.left.clone(), d.right.clone()],
-                    });
+        for band in self.plan.bands() {
+            for (row, nmos) in [(place::Row::N, true), (place::Row::P, false)] {
+                let y = um(t.band_centre(row) + t.lift(band));
+                for (c, d) in self.plan.row(band, row).iter().enumerate() {
+                    if let Some(d) = d {
+                        out.push(geometry::Site {
+                            nmos,
+                            x: um(t.x_gate(c)),
+                            y,
+                            g: d.gate.clone(),
+                            sd: [d.left.clone(), d.right.clone()],
+                        });
+                    }
                 }
             }
         }
         out
+    }
+
+    /// How near an extracted device must be to a site to pair with it
+    /// ([`geometry::map_nets`]), µm: in x, the gate column; in y, within a
+    /// row (a dual-band cell has an NMOS and a PMOS at each x in each
+    /// band).
+    pub fn site_tol(r: &Rules) -> (f64, f64) {
+        (0.002, r.dbu.nm(r.row_height) * 1e-3 / 2.0)
     }
 
     /// The extracted geometry `g` with its nets named as the schematic's
@@ -167,7 +181,8 @@ impl Generated {
             .filter(|n| self.schematic.is_port(n))
             .map(|n| (n.clone(), n))
             .collect();
-        let map = geometry::map_nets(&self.sites(r), &calibrate::sites(g), &seed, 0.002)?;
+        let tol = Generated::site_tol(r);
+        let map = geometry::map_nets(&self.sites(r), &calibrate::sites(g), &seed, tol)?;
         Ok(g.renamed(&map))
     }
 }
@@ -216,15 +231,25 @@ pub fn place_schematic_in(r: &Rules, s: &Schematic, rows: i64) -> Result<Generat
     generate_on(Template::placed(r, rows), s.clone(), &route::SEARCHES)
 }
 
-/// Generate the cell of `schematic` on `t`, routed with the depth-first
-/// `searches` first ([`route::route_with`]).
+/// Generate the cell of schematic `s` as a dual-band placed cell
+/// ([`Template::dual`], [`place::place_dual`]).
+pub fn place_dual(r: &Rules, s: &Schematic) -> Result<Generated, String> {
+    generate_on(Template::dual(r), s.clone(), &route::SEARCHES)
+}
+
+/// Generate the cell of `schematic` on `t` (in two bands on a dual-band
+/// template), routed with the depth-first `searches` first
+/// ([`route::route_with`]).
 fn generate_on(
     t: Template,
     schematic: Schematic,
     searches: &[search::Mode],
 ) -> Result<Generated, String> {
     let r = &t.r;
-    let plan = place::place(&schematic, r.break_cols());
+    let plan = match t.stack {
+        template::Stack::Dual => place::place_dual(&schematic, r.break_cols()),
+        _ => place::place(&schematic, r.break_cols()),
+    };
     let w = draw::width(&t, &plan);
     let routing = route::route_with(&t, &schematic, &plan, w, searches)?;
     let layout = draw::draw(&t, &schematic, &plan, &routing);

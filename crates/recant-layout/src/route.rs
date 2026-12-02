@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use crate::negotiate::Negotiation;
-use crate::place::{Plan, Row};
+use crate::place::{Band, Plan, Row};
 use crate::schematic::{Schematic, VDD, VSS};
 use crate::search::{Board, Lay, Mode, Models, Search};
 use crate::shapes::Rect;
@@ -63,55 +63,65 @@ pub struct Routing {
     pub segments: BTreeMap<String, Vec<Rect>>,
     /// The bridges of nets on more than one track.
     pub bridges: BTreeMap<String, Vec<Bridge>>,
-    /// Source/drain regions tied to a rail: (row, boundary).
-    pub rail_ties: Vec<(Row, usize)>,
+    /// Source/drain regions tied to a rail: (band, row, boundary).
+    pub rail_ties: Vec<Tie>,
     /// The router's work spent finding it ([`route_with`]).
     pub work: u64,
 }
 
-/// Whether a stripe is cut: its NMOS and PMOS gates differ.
-pub fn cut(plan: &Plan, c: usize) -> bool {
-    matches!((&plan.n[c], &plan.p[c]), (Some(a), Some(b)) if a.gate != b.gate)
+/// A source/drain region tied to its row's rail: band, row, boundary.
+pub type Tie = (Band, Row, usize);
+
+/// The rail a row's ties reach.
+pub fn rail_of(row: Row) -> &'static str {
+    match row {
+        Row::N => VSS,
+        Row::P => VDD,
+    }
+}
+
+/// Whether stripe `c` of `band` is cut: its NMOS and PMOS gates differ.
+pub fn cut(plan: &Plan, band: Band, c: usize) -> bool {
+    let (n, p) = (plan.row(band, Row::N), plan.row(band, Row::P));
+    matches!((&n[c], &p[c]), (Some(a), Some(b)) if a.gate != b.gate)
 }
 
 /// The access sites of each net.
 pub type Sites = BTreeMap<String, Vec<Site>>;
 
 /// The access sites of every net (rail nets excluded), and the rail ties.
-pub fn sites(s: &Schematic, plan: &Plan) -> (Sites, Vec<(Row, usize)>) {
+pub fn sites(s: &Schematic, plan: &Plan) -> (Sites, Vec<Tie>) {
     let mut out: BTreeMap<String, Vec<Site>> = BTreeMap::new();
     let mut ties = Vec::new();
     let gate_nets: Vec<&str> = s.fets.iter().map(|f| f.g.as_str()).collect();
-    for row in [Row::N, Row::P] {
-        for k in 0..=plan.cols() {
-            let Some(net) = plan.sd(row, k) else { continue };
-            let rail = match row {
-                Row::N => VSS,
-                Row::P => VDD,
-            };
-            if net == rail {
-                ties.push((row, k));
-                continue;
-            }
-            let regions = plan.regions(Row::N, net) + plan.regions(Row::P, net);
-            if s.is_port(net) || regions > 1 || gate_nets.contains(&net) {
-                out.entry(net.to_string())
-                    .or_default()
-                    .push(Site::Sd(row, k));
+    for band in plan.bands() {
+        for row in [Row::N, Row::P] {
+            for k in 0..=plan.cols() {
+                let Some(net) = plan.sd(band, row, k) else {
+                    continue;
+                };
+                if net == rail_of(row) {
+                    ties.push((band, row, k));
+                    continue;
+                }
+                if s.is_port(net) || plan.regions(net) > 1 || gate_nets.contains(&net) {
+                    let at = Site::Sd(band, row, k);
+                    out.entry(net.to_string()).or_default().push(at);
+                }
             }
         }
-    }
-    for c in 0..plan.cols() {
-        let (n, p) = (&plan.n[c], &plan.p[c]);
-        if cut(plan, c) {
-            for (d, half) in [(n, Half::N), (p, Half::P)] {
-                let g = &d.as_ref().expect("cut stripe has both").gate;
-                out.entry(g.clone()).or_default().push(Site::Gate(c, half));
+        for c in 0..plan.cols() {
+            let (n, p) = (&plan.row(band, Row::N)[c], &plan.row(band, Row::P)[c]);
+            if cut(plan, band, c) {
+                for (d, half) in [(n, Half::N), (p, Half::P)] {
+                    let g = &d.as_ref().expect("cut stripe has both").gate;
+                    let at = Site::Gate(band, c, half);
+                    out.entry(g.clone()).or_default().push(at);
+                }
+            } else if let Some(d) = n.as_ref().or(p.as_ref()) {
+                let at = Site::Gate(band, c, Half::Whole);
+                out.entry(d.gate.clone()).or_default().push(at);
             }
-        } else if let Some(d) = n.as_ref().or(p.as_ref()) {
-            out.entry(d.gate.clone())
-                .or_default()
-                .push(Site::Gate(c, Half::Whole));
         }
     }
     (out, ties)
@@ -145,8 +155,8 @@ pub const SEARCHES: [Mode; 3] = [
 pub fn crossing(sites: &Sites) -> usize {
     // positions in half columns: boundary k at 2k, gate column c at 2c + 1
     let pos = |s: &Site| match s {
-        Site::Sd(_, k) => 2 * k,
-        Site::Gate(c, _) => 2 * c + 1,
+        Site::Sd(_, _, k) => 2 * k,
+        Site::Gate(_, c, _) => 2 * c + 1,
     };
     let spans: Vec<(usize, usize)> = sites
         .values()
@@ -225,13 +235,14 @@ fn attempt(
     }
     // a middle cut reaches past its stripe, where a neighbour's LIG may
     // sit (LIG.GCUT.S.11)
-    for c in (0..plan.cols()).filter(|c| cut(plan, *c)) {
-        base.put(Lay::Gcut, rail(VSS), t.mid_cut_at(c));
+    for band in plan.bands() {
+        for c in (0..plan.cols()).filter(|c| cut(plan, band, *c)) {
+            base.put(Lay::Gcut, rail(VSS), t.mid_cut_at(band, c));
+        }
     }
-    for &(row, k) in &ties {
-        let net = if row == Row::N { VSS } else { VDD };
-        let v0 = Rect::square(t.x_sd(k), t.tie_y(row), r.v0_w);
-        base.put(Lay::V0, rail(net), v0);
+    for &(band, row, k) in &ties {
+        let v0 = Rect::square(t.x_sd(k), t.tie_y(row) + t.lift(band), r.v0_w);
+        base.put(Lay::V0, rail(rail_of(row)), v0);
     }
     let mut tried = Vec::new();
     let n = t.tracks().len();
@@ -278,7 +289,7 @@ fn attempt(
     }
     // a placed cell's nets cross rails no M1 crosses: negotiate their
     // bridges (a tall cell keeps the search's routing or none)
-    if t.stack == Stack::Placed {
+    if t.stack != Stack::Tall {
         let ports: Vec<bool> = nets.iter().map(|(n, _)| s.is_port(n)).collect();
         let negotiation = Negotiation {
             t,
@@ -338,12 +349,16 @@ mod tests {
     #[test]
     fn crossing_bounds_the_tracks() {
         let mut toy = Sites::new();
-        toy.insert("a".into(), vec![Site::Sd(Row::N, 1), Site::Sd(Row::N, 3)]);
+        let (lo, up) = (Band::Lower, Band::Upper);
+        toy.insert(
+            "a".into(),
+            vec![Site::Sd(lo, Row::N, 1), Site::Sd(up, Row::N, 3)],
+        );
         toy.insert(
             "b".into(),
-            vec![Site::Gate(1, Half::Whole), Site::Sd(Row::P, 3)],
+            vec![Site::Gate(up, 1, Half::Whole), Site::Sd(lo, Row::P, 3)],
         );
-        toy.insert("c".into(), vec![Site::Sd(Row::N, 2)]);
+        toy.insert("c".into(), vec![Site::Sd(lo, Row::N, 2)]);
         assert_eq!(crossing(&toy), 2);
         let r = Rules::asap7();
         let s = Schematic::lal2(&r, Cell::And, Flavor::Sram);

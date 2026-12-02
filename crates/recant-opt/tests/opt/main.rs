@@ -4,6 +4,7 @@
 mod pebble_fixtures;
 
 mod contract;
+mod fold;
 mod order;
 mod pebble;
 mod pebble_calibrated;

@@ -580,8 +580,9 @@ fn build(
         fell_back: std::cell::Cell::new(Fallbacks::default()),
     };
     let mut w = Words::new(&mut s);
-    for ci in 0..rel.codes.len() {
+    for (ci, code) in rel.codes.iter().enumerate() {
         q.code(&mut w, ci)?;
+        crate::sim_range::inverse::claims(w.s, &mut q.claims, code, p)?;
     }
     // the stack holds what the README says: DATA_WORDS words from main's
     // stack start to the end of the memory

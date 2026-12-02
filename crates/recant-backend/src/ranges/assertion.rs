@@ -33,6 +33,7 @@
 //! simulation certificates claim them at each edge of the callee's own
 //! segments, for every call depth.
 
+use super::path::{Bound, offset};
 use super::{Fact, Ranged, pos, writes};
 use crate::{Compiled, Target};
 use recant_mir::ir::{BinOp, Expr, Fork, Instr, Link, Proc, Value};
@@ -41,10 +42,10 @@ use std::collections::{BTreeSet, HashMap};
 
 /// An edge of a procedure: `(pred, tail label index, succ, head label
 /// index)`.
-type Edge = (usize, usize, usize, usize);
+pub(super) type Edge = (usize, usize, usize, usize);
 
 /// Every edge of `p`, with the labels' indices.
-fn labelled(p: &Proc) -> Vec<Edge> {
+pub(super) fn labelled(p: &Proc) -> Vec<Edge> {
     let mut heads: HashMap<_, (usize, usize)> = HashMap::new();
     for (k, b) in p.blocks.iter().enumerate() {
         for (h, l) in b.head.labels().iter().enumerate() {
@@ -61,15 +62,19 @@ fn labelled(p: &Proc) -> Vec<Edge> {
 }
 
 /// A fork's condition `Val(i) < Lit(n)`, `n > 0`: `(i's position, n)`.
-fn asserts(link: &Link) -> Option<(usize, u32)> {
+fn asserts(link: &Link) -> Option<Bound> {
     let Link::Fork(f) = link else { return None };
     let Expr::Bin(BinOp::Lt, a, b) = &f.cond else {
         return None;
     };
-    match (a.as_ref(), b.as_ref()) {
-        (Expr::Val(v), Expr::Lit(n)) if *n > 0 => Some((pos(&f.values, *v)?, *n)),
-        _ => None,
-    }
+    let Expr::Lit(limit) = **b else { return None };
+    let (v, offset) = offset(a)?;
+    let slot = pos(&f.values, v)?;
+    (limit > 0).then_some(Bound {
+        slot,
+        offset,
+        limit,
+    })
 }
 
 /// Is label `i` of `link` one no run takes: a fork on a closed condition
@@ -81,13 +86,13 @@ fn never(link: &Link, i: usize) -> bool {
 }
 
 /// Does no run take edge `e`, either way (module doc, Asserted accesses)?
-fn dead(p: &Proc, &(a, t, s, h): &Edge) -> bool {
+pub(super) fn dead(p: &Proc, &(a, t, s, h): &Edge) -> bool {
     never(&p.blocks[a].tail, t) || never(&p.blocks[s].head, h)
 }
 
 /// The asserted bounds edge `e` gives, either way: its head's assertion
 /// on its true label, its tail's test on its true label.
-fn gives(p: &Proc, &(a, t, s, h): &Edge) -> impl Iterator<Item = (usize, u32)> {
+fn gives(p: &Proc, &(a, t, s, h): &Edge) -> impl Iterator<Item = Bound> {
     let head = asserts(&p.blocks[s].head).filter(|_| h == 0);
     head.into_iter()
         .chain(asserts(&p.blocks[a].tail).filter(|_| t == 0))
@@ -96,16 +101,34 @@ fn gives(p: &Proc, &(a, t, s, h): &Edge) -> impl Iterator<Item = (usize, u32)> {
 /// The positions statements `range` of block `b` write (`None`: a call).
 fn written_in(p: &Proc, b: usize, range: std::ops::Range<usize>) -> Option<BTreeSet<usize>> {
     let ws = writes(p, b)?;
-    Some(ws[range].iter().flat_map(|w| w.0.clone()).collect())
+    let block = &p.blocks[b];
+    let mut dropped: BTreeSet<_> = ws[range.clone()]
+        .iter()
+        .flat_map(|w| w.0.iter().copied())
+        .collect();
+    if range.end == block.body.len() {
+        let mut slots = block.head.values().to_vec();
+        for instr in &block.body {
+            crate::zeros::step_slots(instr, &mut slots);
+        }
+        dropped.extend(
+            slots
+                .iter()
+                .zip(block.tail.values())
+                .enumerate()
+                .filter_map(|(i, (a, b))| (a != b).then_some(i)),
+        );
+    }
+    Some(dropped)
 }
 
 /// `facts` without those of a position in `w` (`None`: all of them).
-fn kill(facts: &BTreeSet<(usize, u32)>, w: Option<&BTreeSet<usize>>) -> BTreeSet<(usize, u32)> {
+fn kill(facts: &BTreeSet<Bound>, w: Option<&BTreeSet<usize>>) -> BTreeSet<Bound> {
     match w {
         None => BTreeSet::new(),
         Some(w) => facts
             .iter()
-            .filter(|f| !w.contains(&f.0))
+            .filter(|f| !w.contains(&f.slot))
             .copied()
             .collect(),
     }
@@ -136,7 +159,7 @@ fn unreached(p: &Proc, es: &[Edge]) -> Vec<bool> {
 /// The asserted bounds `(position, n)` of each block of `p`: at its start
 /// (`forward`, edges from the blocks `gone` left out) or at its end
 /// (module doc, Asserted accesses).
-fn bounds(p: &Proc, es: &[Edge], forward: bool, gone: &[bool]) -> Vec<BTreeSet<(usize, u32)>> {
+fn bounds(p: &Proc, es: &[Edge], forward: bool, gone: &[bool]) -> Vec<BTreeSet<Bound>> {
     let n = p.blocks.len();
     let all: BTreeSet<_> = es.iter().flat_map(|e| gives(p, e)).collect();
     let through: Vec<_> = (0..n)
@@ -195,18 +218,12 @@ pub fn indexed(addr: &Expr) -> Option<(Value, u32)> {
     }
 }
 
-/// Is every address `b + i` with `i < n` below `msize` (in 64 bits)?
-fn fits(b: u32, n: u32, msize: u32) -> bool {
-    u64::from(b) + u64::from(n) <= u64::from(msize)
-}
-
-/// The least bound of position `x` in `facts` under which `b + x` fits.
-fn least(facts: &BTreeSet<(usize, u32)>, x: usize, b: u32, msize: u32) -> Option<u32> {
+fn least(facts: &BTreeSet<Bound>, x: usize, bias: u32, msize: u32) -> Option<Bound> {
     facts
         .iter()
-        .filter(|(y, n)| *y == x && fits(b, *n, msize))
-        .map(|f| f.1)
-        .min()
+        .filter(|f| f.fits(x, bias, msize))
+        .min_by_key(|f| (f.offset != 0, f.limit))
+        .copied()
 }
 
 /// The asserted accesses of code `p` (`main`, or a called code: module
@@ -218,13 +235,13 @@ pub fn asserted(p: &Proc, msize: u32) -> Ranged {
     let gone = unreached(p, &es);
     let fwd = bounds(p, &es, true, &gone);
     let bwd = bounds(p, &es, false, &gone);
-    let mut need: BTreeSet<(usize, (usize, u32))> = BTreeSet::new();
+    let mut need: BTreeSet<(usize, Bound)> = BTreeSet::new();
     let mut at = Vec::new();
     for (k, blk) in p.blocks.iter().enumerate() {
         let Some(ws) = writes(p, k) else { continue };
         for (j, s) in blk.body.iter().enumerate() {
             let Instr::Mem { addr, .. } = s else { continue };
-            let Some((v, b)) = indexed(addr) else {
+            let Some((v, b)) = offset(addr) else {
                 continue;
             };
             let Some(x) = pos(&ws[j].1, v) else { continue };
@@ -233,7 +250,7 @@ pub fn asserted(p: &Proc, msize: u32) -> Ranged {
             let fw = least(&kill(&fwd[k], before.as_ref()), x, b, msize);
             let bw = least(&kill(&bwd[k], after.as_ref()), x, b, msize);
             if let (Some(n), Some(_)) = (fw, bw) {
-                need.insert((k, (x, n)));
+                need.insert((k, n));
                 at.push((k, j));
             }
         }
@@ -263,11 +280,17 @@ pub fn asserted(p: &Proc, msize: u32) -> Ranged {
         }
     }
     let mut facts = vec![Vec::new(); p.blocks.len()];
-    for (k, (x, n)) in need {
-        facts[k].push(Fact::Below(x, n));
+    for (k, bound) in need {
+        facts[k].push(bound.fact());
     }
     for k in dead_at {
         facts[k].push(Fact::Dead);
+    }
+    super::counted::extend(p, msize, &mut facts, &mut at);
+    at.sort_unstable();
+    for fs in &mut facts {
+        fs.sort_unstable();
+        fs.dedup();
     }
     (facts, at)
 }

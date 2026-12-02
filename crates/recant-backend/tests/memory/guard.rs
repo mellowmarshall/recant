@@ -325,7 +325,7 @@ fn cswap_select_and_rotv_respect_parked_operands() {
 /// The #44 native `.rc` array kernels (#921) and the #1058 nested-struct
 /// frame: name, source, `msize`, and the PISA-T steps each finished
 /// forward run saves against every guard: 8 per asserted access it runs
-/// (fir_array 17, pid_struct 224: 7 per sample of its 32, crc32_byte 8;
+/// (fir_array 17, pid_struct 288: 9 per sample of its 32, crc32_byte 8;
 /// in called procedures too, #1063: array_mix_proc 1 in `main` and 72 in
 /// `mix`, its inverse and `mix` again, 6 each of 4 rounds; frame_struct 4
 /// in `xor_fold`).
@@ -340,7 +340,7 @@ const KERNELS: [(&str, &str, u32, u64); 5] = [
         "pid_struct",
         include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc"),
         161,
-        1_792,
+        2_304,
     ),
     (
         "crc32_byte",

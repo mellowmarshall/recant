@@ -112,7 +112,10 @@ fn called_assertion_mutants_keep_their_guard() {
         ("before weakened", (BEFORE, "(%54 < 5)")),
         ("after removed", (AFTER, "(0 < 1)")),
     ] {
-        let m = edited(FRAME, &[to]);
+        let four = compiled(&edited(FRAME, &[to]), 6);
+        assert_eq!(guarded(&four), 0, "{what}: four iterations fit");
+        let five = FRAME.replace("const LAST_WORD = 3", "const LAST_WORD = 4");
+        let m = edited(&five, &[to]);
         let p = compiled(&m, 6);
         assert!(p.called.is_empty() && guarded(&p) == 1, "{what}");
     }

@@ -76,7 +76,16 @@ pub(crate) fn claim_text(p: &Compiled) -> String {
             p.called
         ),
     };
-    main_text(p) + &called
+    let mut text = main_text(p) + &called;
+    if p.facts
+        .iter()
+        .chain(p.called.iter().flat_map(|c| &c.facts))
+        .flatten()
+        .any(|f| matches!(f, Fact::OffsetBelow(..)))
+    {
+        text.push_str(" The offset bounds use 32-bit addition. Independent inverse edge and access claims start at each affected code's end with free words and bound the address before each listed access.");
+    }
+    text
 }
 
 /// The `claim:` header's words on `main`'s range contract.
@@ -108,6 +117,7 @@ fn fact(f: &Fact, ws: &[String]) -> Option<String> {
     let w = |i: usize| ws.get(i).cloned();
     Some(match *f {
         Fact::Below(x, k) => app("bvult", &[&w(x)?, &lit(32, u64::from(k))]),
+        Fact::OffsetBelow(x, delta, k) => below(&w(x)?, delta, k),
         Fact::NonZero(x) => not(&eq(&w(x)?, &lit(32, 0))),
         Fact::Sum(a, b, c) => eq(&app("bvadd", &[&w(a)?, &w(b)?]), &w(c)?),
         Fact::Le(a, b) => app("bvule", &[&w(a)?, &w(b)?]),
@@ -210,10 +220,21 @@ pub(crate) fn reach(
 /// The unmasked or asserted access `sp`'s bound of `m` at its start:
 /// `i < 2^k` (`i < n`), in any code.
 pub(crate) fn span_below(m: &Mach, sp: &Span, (homes, first): (&[Home], u32)) -> Option<String> {
-    let (i, k) = sp.below?;
+    let (i, offset, k) = sp.below?;
     let v = match sp.in_cache.place(homes, i, first) {
         Home::Reg(r) => m.regs[r.index()].clone(),
         Home::Word(a) => m.word(a),
     };
-    Some(app("bvult", &[&v.term(), &lit(32, u64::from(k))]))
+    Some(below(&v.term(), offset, k))
 }
+
+fn below(word: &str, offset: u32, bound: u32) -> String {
+    let index = match offset {
+        0 => word.to_string(),
+        n => app("bvadd", &[word, &lit(32, u64::from(n))]),
+    };
+    app("bvult", &[&index, &lit(32, u64::from(bound))])
+}
+
+#[path = "sim_range_inverse.rs"]
+pub(crate) mod inverse;

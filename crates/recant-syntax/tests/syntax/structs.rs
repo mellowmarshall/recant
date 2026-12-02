@@ -153,20 +153,18 @@ fn struct_field_slot_avoids_user_scalar_name_collision_and_hides_lowered_name() 
 
 #[test]
 fn struct_field_slot_reserves_declared_array_and_array_param_names() {
-    let b0 = "if 1 then skip else skip fi 0 < 1";
     // top-level `array s__f[1]` after `struct T s`: `s.f` gets `s__f_1`,
-    // so passing `(s.f, s__f)` to `(scalar, array)` has disjoint footprints
+    // so passing `(s.f, s__f)` to `(scalar, array)` has disjoint footprints;
+    // static literal `a[0]` omits the tautological `0 < 1` bounds guards
     same(
         "struct T { f }\n\
          struct T s\n\
          array s__f[1]\n\
          procedure load(v, array a[1])\n  v ^= a[0]\n\
          procedure main\n  call load(s.f, s__f)",
-        &format!(
-            "s__f_1\n\
-             procedure load__s__f_1_s__f\n  {b0}; s__f_1 ^= m[0]; {b0}\n\
-             procedure main\n  call load__s__f_1_s__f"
-        ),
+        "s__f_1\n\
+         procedure load__s__f_1_s__f\n  s__f_1 ^= m[0]\n\
+         procedure main\n  call load__s__f_1_s__f",
     );
     // reversed declaration order (`array s__f[1]` before `struct T s`)
     let rev = parse_checked(
@@ -198,11 +196,9 @@ fn struct_field_slot_reserves_declared_array_and_array_param_names() {
          array a[1]\n\
          procedure load(array s__f[1])\n  s.f ^= s__f[0]\n\
          procedure main\n  call load(a)",
-        &format!(
-            "s__f_1\n\
-             procedure load__a\n  {b0}; s__f_1 ^= m[0]; {b0}\n\
-             procedure main\n  call load__a"
-        ),
+        "s__f_1\n\
+         procedure load__a\n  s__f_1 ^= m[0]\n\
+         procedure main\n  call load__a",
     );
 }
 

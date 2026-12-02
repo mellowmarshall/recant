@@ -385,3 +385,22 @@ fn undeclared_condition_in_omitted_fi_reports_once() {
     );
     assert_eq!(ds[0].code, Code::Undeclared);
 }
+
+#[test]
+fn callee_private_local_does_not_falsely_trigger_omitted_fi() {
+    let src = "\
+x
+procedure helper
+  local flag = 0 do
+    flag += 1;
+    flag -= 1
+  delocal flag = 0
+procedure test(flag)
+  if flag then
+    call helper
+  fi
+procedure main
+  call test(x)
+";
+    parse_checked(src).expect("callee private local named `flag` must not taint caller param");
+}

@@ -37,8 +37,8 @@ fn each_derived_operator_reads_to_its_stated_core_operators() {
         ("y ^= x > s", "y ^= s < x"),
         ("y ^= x <= s", "y ^= !(s < x)"),
         ("y ^= x >= s", "y ^= !(x < s)"),
-        // neither operand 0 or 1: De Morgan
-        ("y ^= x || s", "y ^= !(!x & !s)"),
+        // neither operand 0 or 1: `||` uses `!!(a | b)`, `&&` uses De Morgan
+        ("y ^= x || s", "y ^= !!(x | s)"),
         ("y ^= x && s", "y ^= !(!x | !s)"),
         // both 0 or 1 already: the bitwise operator, as written by hand
         ("y ^= x == 1 && s < 3", "y ^= (x == 1) & (s < 3)"),
@@ -79,7 +79,7 @@ fn each_derived_operator_reads_to_its_stated_core_operators() {
         ("y ^= x<=s", "y ^= !(s < x)"),
         ("y ^= x!=s", "y ^= !(x == s)"),
         ("y ^= x&&s", "y ^= !(!x | !s)"),
-        ("y ^= x||s", "y ^= !(!x & !s)"),
+        ("y ^= x||s", "y ^= !!(x | s)"),
     ];
     for (form, written) in cases {
         assert_eq!(tree(form), tree(written), "{form}");
@@ -209,7 +209,7 @@ fn a_clause_reads_a_derived_form_as_its_core_operators() {
     };
     assert_eq!(term("a != b"), term("!(a == b)"));
     assert_eq!(term("a >= b && b > 0"), term("!(a < b) & (0 < b)"));
-    assert_eq!(term("a || b"), term("!(!a & !b)"));
+    assert_eq!(term("a || b"), term("!!(a | b)"));
     assert_eq!(term("-a == b"), term("0 - a == b"));
 }
 

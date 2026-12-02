@@ -295,9 +295,9 @@ spec/lang/examples/scoped/frame_codec.rc decode__r_rx 8 0 8 0 0 7
 spec/lang/examples/scoped/frame_codec.rc encode__h_w 4 0 4 0 0 5
 spec/lang/examples/scoped/frame_codec.rc encode__r_rx 4 0 4 0 0 5
 spec/lang/examples/scoped/frame_codec.rc main 4294967310 0 19 0 0 8589934610
-spec/lang/examples/scoped/frame_struct.rc main 8 0 8 0 8 51
-spec/lang/examples/scoped/frame_struct.rc process_frame__f_key 8 0 8 0 8 49
-spec/lang/examples/scoped/frame_struct.rc seal_header__f__hdr_key 2 0 4 0 4 17
+spec/lang/examples/scoped/frame_struct.rc main 8 0 8 0 8 43
+spec/lang/examples/scoped/frame_struct.rc process_frame__f_key 8 0 8 0 8 41
+spec/lang/examples/scoped/frame_struct.rc seal_header__f__hdr_key 2 0 4 0 4 9
 spec/lang/examples/scoped/frame_struct.rc xor_fold__f__payload_f__hdr__checksum 5 0 4 0 4 29
 spec/lang/examples/scoped/iir_biquad_q14.rc acc_mac__lo_hi_c__a1_yn1 2 0 7 0 0 1
 spec/lang/examples/scoped/iir_biquad_q14.rc acc_mac__lo_hi_c__a2_yn2 2 0 7 0 0 1

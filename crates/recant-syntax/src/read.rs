@@ -211,8 +211,14 @@ impl<'a> Reader<'a> {
         span: Span,
         mut errors: Vec<Diagnostic>,
     ) -> Result<Program, Vec<Diagnostic>> {
-        crate::if_exit::check_from(&raw_procs, imported_count, &struct_layout, &mut errors);
         let slot_names: HashSet<&str> = slots.iter().map(|s| s.text.as_str()).collect();
+        crate::if_exit::check_from(
+            &raw_procs,
+            imported_count,
+            &struct_layout,
+            &slot_names,
+            &mut errors,
+        );
         crate::with_uncompute::check_from(
             &raw_procs,
             imported_count,

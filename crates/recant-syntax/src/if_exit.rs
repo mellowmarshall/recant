@@ -33,10 +33,11 @@ pub(crate) fn check_from(
     procs: &[RawProc],
     check_from: usize,
     structs: &StructLayout,
+    slots: &HashSet<&str>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let by_name = index_procs(procs);
-    let writes = compute_writes(procs, &by_name, structs);
+    let writes = compute_writes(procs, &by_name, structs, slots);
     for p in procs.iter().skip(check_from) {
         check_body(&p.body, structs, &by_name, procs, &writes, errors);
     }
@@ -44,10 +45,10 @@ pub(crate) fn check_from(
 
 /// Check omitted `fi` assertions in unanchored imported procedures before
 /// span re-anchoring, returning `(proc_idx, diagnostic)` pairs.
-pub(crate) fn check_imported(procs: &[RawProc]) -> Vec<(usize, Diagnostic)> {
+pub(crate) fn check_imported(procs: &[RawProc], slots: &HashSet<&str>) -> Vec<(usize, Diagnostic)> {
     let empty_structs = StructLayout::default();
     let by_name = index_procs(procs);
-    let writes = compute_writes(procs, &by_name, &empty_structs);
+    let writes = compute_writes(procs, &by_name, &empty_structs, slots);
     let mut out = Vec::new();
     for (i, p) in procs.iter().enumerate() {
         let mut proc_errs = Vec::new();
@@ -78,6 +79,7 @@ fn compute_writes(
     procs: &[RawProc],
     by_name: &HashMap<&str, usize>,
     structs: &StructLayout,
+    slots: &HashSet<&str>,
 ) -> Vec<ProcWrites> {
     let param_maps: Vec<HashMap<&str, usize>> = procs
         .iter()
@@ -103,7 +105,7 @@ fn compute_writes(
                     && let Some(&k) = pmap.get(base)
                 {
                     changed |= writes[i].param_fields.insert((k, Some(field.to_string())));
-                } else {
+                } else if !slots.contains(name.as_str()) {
                     changed |= writes[i].globals.insert(name);
                 }
             }

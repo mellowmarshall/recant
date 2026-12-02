@@ -9,7 +9,7 @@
 //!   `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`.
 //! - The signed comparisons and `>>$` ([`crate::signed`]).
 //! - The logical connectives, pure words with no control flow (both
-//!   operands are always evaluated): `a || b` is `!(!a & !b)` and
+//!   operands are always evaluated): `a || b` is `!!(a | b)` and
 //!   `a && b` is `!(!a | !b)`, each exactly 0 or 1 for any words. When both
 //!   operands are already 0 or 1 (a comparison, a `!`, a literal 0 or 1)
 //!   they are `a | b` and `a & b`, the words a program would write by hand;
@@ -137,9 +137,9 @@ fn truth<W: Core>(w: W, at: At) -> W {
 
 /// The core form of the logical connective `a op b`.
 fn logic<W: Core>(op: Logic, a: W, b: W, at: At) -> W {
-    let (word, dual) = match op {
-        Logic::Or => (BinOp::Or, BinOp::And),
-        Logic::And => (BinOp::And, BinOp::Or),
+    let word = match op {
+        Logic::Or => BinOp::Or,
+        Logic::And => BinOp::And,
     };
     if let (Some(x), Some(y)) = (a.value(), b.value()) {
         let (x, y) = (x != 0, y != 0);
@@ -154,8 +154,12 @@ fn logic<W: Core>(op: Logic, a: W, b: W, at: At) -> W {
         (true, true) => W::bin(word, a, b, at),
         // one is: the other made 0 or 1
         (true, false) | (false, true) => W::bin(word, truth(a, at), truth(b, at), at),
-        // De Morgan: one `!` on each side and one outside
-        (false, false) => not(W::bin(dual, not(a, at), not(b, at), at), at),
+        // neither is: `a | b` is zero iff both are zero, so `||` needs only `!!`;
+        // `&&` uses De Morgan `!(!a | !b)`.
+        (false, false) => match op {
+            Logic::Or => not(not(W::bin(BinOp::Or, a, b, at), at), at),
+            Logic::And => not(W::bin(BinOp::Or, not(a, at), not(b, at), at), at),
+        },
     }
 }
 

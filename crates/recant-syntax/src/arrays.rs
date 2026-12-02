@@ -214,6 +214,8 @@ fn zero_assert(slot: &Name, span: Span) -> Stmt {
 fn offset_addr(base: u32, index: Expr, span: Span) -> Expr {
     if base == 0 {
         index
+    } else if let ExprKind::Lit(k) = index.kind {
+        expr(ExprKind::Lit(base.wrapping_add(k)), span)
     } else {
         let base_lit = expr(ExprKind::Lit(base), span);
         expr(
@@ -226,9 +228,11 @@ fn offset_addr(base: u32, index: Expr, span: Span) -> Expr {
 /// Lower one bounds-checked array statement onto core memory `m[base + index]`,
 /// or, when `inverted`, core.bend's `inv` of that lowering.
 ///
-/// Wrapping the access with `bounds_assert` on both entry and exit guarantees
-/// an out-of-bounds index stops with `SAssert` before touching data memory in
-/// both forward and backward directions.
+/// Wrapping dynamic or out-of-bounds accesses with `bounds_assert` on both
+/// entry and exit guarantees an out-of-bounds index stops with `SAssert`
+/// before touching data memory in both forward and backward directions.
+/// Constant indices statically proven `< info.len` omit the tautological
+/// entry/exit `bounds_assert` pairs.
 pub(crate) fn lower_access(
     kind: ArrayAccessKind,
     info: ArrayInfo,
@@ -244,45 +248,50 @@ pub(crate) fn lower_access(
 }
 
 fn lower_forward(kind: ArrayAccessKind, info: ArrayInfo, index: Expr, span: Span) -> Vec<Stmt> {
+    let statically_in_bounds = matches!(index.kind, ExprKind::Lit(k) if k < info.len);
     let addr = offset_addr(info.base, index.clone(), span);
+    let mut out = Vec::with_capacity(7);
+    if !statically_in_bounds {
+        out.push(bounds_assert(index.clone(), info.len, span));
+    }
     match kind {
-        ArrayAccessKind::Mem { op, x } => vec![
-            bounds_assert(index.clone(), info.len, span),
-            Stmt {
+        ArrayAccessKind::Mem { op, x } => {
+            out.push(Stmt {
                 kind: StmtKind::Mem { op, x, e: addr },
                 span,
-            },
-            bounds_assert(index, info.len, span),
-        ],
-        ArrayAccessKind::Update { op, slot, rhs } => vec![
-            bounds_assert(index.clone(), info.len, span),
-            zero_assert(&slot, span),
-            Stmt {
+            });
+        }
+        ArrayAccessKind::Update { op, slot, rhs } => {
+            out.push(zero_assert(&slot, span));
+            out.push(Stmt {
                 kind: StmtKind::Mem {
                     op: MemOp::Exch,
                     x: slot.clone(),
                     e: addr.clone(),
                 },
                 span,
-            },
-            Stmt {
+            });
+            out.push(Stmt {
                 kind: StmtKind::Update {
                     op,
                     x: slot.clone(),
                     e: rhs,
                 },
                 span,
-            },
-            Stmt {
+            });
+            out.push(Stmt {
                 kind: StmtKind::Mem {
                     op: MemOp::Exch,
                     x: slot.clone(),
                     e: addr,
                 },
                 span,
-            },
-            zero_assert(&slot, span),
-            bounds_assert(index, info.len, span),
-        ],
+            });
+            out.push(zero_assert(&slot, span));
+        }
     }
+    if !statically_in_bounds {
+        out.push(bounds_assert(index, info.len, span));
+    }
+    out
 }

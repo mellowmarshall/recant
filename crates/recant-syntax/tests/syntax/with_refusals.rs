@@ -272,3 +272,14 @@ fn an_imported_procedures_with_is_checked_in_its_own_file() {
     assert!(ds[0].message.contains("lib.rc"), "{}", ds[0].message);
     assert!(ds[0].message.contains("writes `a`"), "{}", ds[0].message);
 }
+
+#[test]
+fn deeply_nested_with_setups_are_bounded_with_too_deep() {
+    let mut body = String::from("x += 1");
+    for _ in 0..16 {
+        body = format!("with {body} do skip end");
+    }
+    let src = format!("x\nprocedure main\n  {body}\n");
+    let ds = parse_checked(&src).expect_err("exponential nested with refused");
+    assert_eq!(ds[0].code, Code::TooDeep, "{ds:?}");
+}

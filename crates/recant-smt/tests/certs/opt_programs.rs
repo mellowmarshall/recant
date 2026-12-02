@@ -88,7 +88,7 @@ pub const PIPELINE_CHANGED: usize = 14;
 /// and 14,198 before #770 defers `until a == b` return parts; 15,249 and
 /// 14,297 before #769 branches on `a ^ b`).
 pub const EGRAPH_COUNTS: [usize; 4] = [1899, 1892, 14_955, 14_003];
-/// Summed over the real programs after both passes: R-MIR word
-/// operations, PISA-T instructions (14,190 before #770; 14,289 before
-/// #769).
-pub const PIPELINE_COUNTS: [usize; 2] = [1874, 13_995];
+/// Summed over the real programs after all `--opt` passes: R-MIR word
+/// operations, PISA-T instructions (1874, 13,995 before #1075 block-local fold;
+/// 14,190 before #770; 14,289 before #769).
+pub const PIPELINE_COUNTS: [usize; 2] = [1870, 13_945];

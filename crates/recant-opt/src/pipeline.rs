@@ -37,6 +37,7 @@
 //! certificate with park flags and memory, forward and backward
 //! (`recant_smt::rewrite_cert`, #1049).
 
+use crate::fold;
 use crate::pass::{self, Rewrite};
 use crate::updates::{self, Saturated};
 use recant_mir::ir::{Instr, Module};
@@ -47,6 +48,8 @@ use recant_mir::{park, wf};
 pub struct Report {
     /// The e-graph pass, per update.
     pub updates: Vec<Saturated>,
+    /// Accepted block-local fold/cancel rewrites.
+    pub folds: usize,
     /// The linear-region pass, per region.
     pub regions: Vec<Rewrite>,
 }
@@ -82,7 +85,15 @@ fn both(
 ) -> (Module, Report) {
     let (a, updates) = updates::optimize_parked(m, accept);
     let (b, regions) = pass::optimize_parked(&a, zero, &mut |before, c| accept(before, &c.module));
-    (b, Report { updates, regions })
+    let (c, folds) = fold::optimize_parked(&b, accept);
+    (
+        c,
+        Report {
+            updates,
+            folds,
+            regions,
+        },
+    )
 }
 
 /// May the passes rewrite `m`, or keep `m` as a candidate (module doc)?

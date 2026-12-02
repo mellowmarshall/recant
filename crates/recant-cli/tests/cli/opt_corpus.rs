@@ -144,9 +144,20 @@ pub fn certified(name: &str, m: &Module) -> Certified {
     });
     let e = report.updates.iter().filter(|u| u.accepted).count();
     let l = report.regions.iter().filter(|r| r.accepted).count();
-    assert_eq!(kept.len(), e + l, "{name}: every certified candidate kept");
+    let f = report.folds;
+    assert_eq!(
+        kept.len(),
+        e + l + f,
+        "{name}: every certified candidate kept"
+    );
     for (i, k) in kept.iter_mut().enumerate() {
-        k.pass = if i < e { "e-graph" } else { "linear" };
+        k.pass = if i < e {
+            "e-graph"
+        } else if i < e + l {
+            "linear"
+        } else {
+            "fold"
+        };
     }
     Certified {
         module,

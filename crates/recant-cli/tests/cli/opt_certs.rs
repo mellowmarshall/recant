@@ -272,7 +272,7 @@ const TIER1_COUNTS: [([usize; 5], &str); 15] = [
     ([6, 6, 6, 4, 6], "ekf_1d_q16"),
     ([1, 1, 1, 3, 0], "fir"),
     ([5, 5, 5, 3, 0], "fir_array"),
-    ([5, 5, 1, 3, 1], "kernels::ops_unsigned"),
+    ([9, 9, 1, 3, 1], "kernels::ops_unsigned"),
     ([1, 1, 1, 3, 1], "kernels::qr_b"),
     ([1, 1, 1, 3, 1], "kernels::qr_d"),
 ];

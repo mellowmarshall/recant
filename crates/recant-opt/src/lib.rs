@@ -6,6 +6,7 @@ pub mod cost;
 pub mod egraph;
 pub mod emit;
 pub mod extract;
+pub mod fold;
 pub mod gf2;
 pub mod linear;
 pub mod onebit;

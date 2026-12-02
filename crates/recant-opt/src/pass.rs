@@ -128,15 +128,31 @@ fn max_value(p: &Proc) -> u32 {
 /// Not guarded against park flags: it makes what it is asked for, and
 /// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
 /// refuse a module that parks.
-pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[Step]) -> Candidate {
+pub fn rewrite(
+    m: &Module,
+    place: Place,
+    r: &Region,
+    method: Method,
+    steps: &[Step],
+) -> Option<Candidate> {
     let mut out = m.clone();
     let p = place.of_mut(&mut out);
     let mut next = max_value(p);
-    let mut fresh = || {
-        next += 1;
-        Value(next)
+    let mut overflow = false;
+    let mut fresh = || match next.checked_add(1) {
+        Some(v) => {
+            next = v;
+            Value(v)
+        }
+        None => {
+            overflow = true;
+            Value(u32::MAX)
+        }
     };
     let (code, ends) = emit::instrs(steps, &r.inputs, &mut fresh);
+    if overflow {
+        return None;
+    }
     let map: HashMap<Value, Value> = r
         .outputs
         .iter()
@@ -149,12 +165,12 @@ pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[St
     let at = r.start + code.len();
     b.body.splice(r.start..r.end, code.iter().cloned());
     emit::rename_rest(b, at, &map);
-    Candidate {
+    Some(Candidate {
         method,
         module: Arc::new(out),
         code,
         ends,
-    }
+    })
 }
 
 /// The candidates for region `r` of `place` in `m`.
@@ -165,14 +181,20 @@ pub fn candidates(m: &Module, place: Place, r: &Region) -> Vec<Candidate> {
     let n = r.slots.len();
     let est: synth::Estimate = &cost::estimate;
     let mut out = Vec::new();
-    if let Some(steps) = synth::by_slots(&r.map, n, est) {
-        out.push(rewrite(m, place, r, Method::Slots, &steps));
+    if let Some(steps) = synth::by_slots(&r.map, n, est)
+        && let Some(c) = rewrite(m, place, r, Method::Slots, &steps)
+    {
+        out.push(c);
     }
-    if let Some(steps) = (n <= 64).then(|| synth::pmh(&r.map, n)).flatten() {
-        out.push(rewrite(m, place, r, Method::Pmh, &steps));
+    if let Some(steps) = (n <= 64).then(|| synth::pmh(&r.map, n)).flatten()
+        && let Some(c) = rewrite(m, place, r, Method::Pmh, &steps)
+    {
+        out.push(c);
     }
     for steps in serial::steps(&r.map, &r.zero, est) {
-        out.push(rewrite(m, place, r, Method::Serial, &steps));
+        if let Some(c) = rewrite(m, place, r, Method::Serial, &steps) {
+            out.push(c);
+        }
     }
     out
 }

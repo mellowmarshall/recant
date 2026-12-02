@@ -1,0 +1,279 @@
+use crate::analysis::Analysis;
+use crate::features::{self, SHOW_HINT};
+use crate::imports::{Buffer, Buffers, path_key};
+use crate::json::{Json, number, object, string};
+use crate::utf16::{Position, file_path};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum State {
+    #[default]
+    BeforeInitialize,
+    Running,
+    Shutdown,
+}
+
+#[derive(Default)]
+pub(crate) struct Session {
+    state: State,
+    buffers: Buffers,
+    analyses: BTreeMap<String, Analysis>,
+    pub(crate) exit: Option<u8>,
+}
+
+pub(crate) struct Fault(pub(crate) i32, pub(crate) &'static str);
+
+const INVALID_PARAMS: Fault = Fault(-32602, "Invalid params");
+
+impl Session {
+    pub(crate) fn request(
+        &mut self,
+        method: &str,
+        params: &Json,
+        notices: &mut Vec<Json>,
+    ) -> Result<Json, Fault> {
+        if self.state == State::Shutdown {
+            return Err(Fault(-32600, "Server has shut down"));
+        }
+        if method == "initialize" {
+            if self.state != State::BeforeInitialize {
+                return Err(Fault(-32600, "Server is already initialized"));
+            }
+            if !matches!(params, Json::Object(_)) {
+                return Err(INVALID_PARAMS);
+            }
+            self.state = State::Running;
+            return Ok(capabilities());
+        }
+        if self.state == State::BeforeInitialize {
+            return Err(Fault(-32002, "Server not initialized"));
+        }
+        if !matches!(params, Json::Object(_) | Json::Array(_) | Json::Null) {
+            return Err(INVALID_PARAMS);
+        }
+        match method {
+            "shutdown" => {
+                self.state = State::Shutdown;
+                Ok(Json::Null)
+            }
+            "textDocument/documentSymbol" => {
+                Ok(self.document(params)?.map_or_else(empty, features::outline))
+            }
+            "textDocument/hover" => self.at(params, features::hover, Json::Null),
+            "textDocument/definition" => self.at(params, features::definition, Json::Null),
+            "textDocument/completion" => self.at(params, features::completion, empty()),
+            "textDocument/codeAction" => {
+                let range = features::action_range(params).ok_or(INVALID_PARAMS)?;
+                Ok(self
+                    .document(params)?
+                    .map_or_else(empty, |doc| features::actions(doc, params, range)))
+            }
+            "workspace/executeCommand" => {
+                let hint = params
+                    .get("arguments")
+                    .and_then(Json::array)
+                    .and_then(|args| args.first())
+                    .and_then(Json::str)
+                    .ok_or(INVALID_PARAMS)?;
+                if params.get("command").and_then(Json::str) != Some(SHOW_HINT) {
+                    return Err(INVALID_PARAMS);
+                }
+                notices.push(notification(
+                    "window/showMessage",
+                    object([("type", number(3)), ("message", string(hint))]),
+                ));
+                Ok(Json::Null)
+            }
+            _ => Err(Fault(-32601, "Method not found")),
+        }
+    }
+
+    fn at(
+        &self,
+        params: &Json,
+        feature: fn(&Analysis, usize) -> Json,
+        fallback: Json,
+    ) -> Result<Json, Fault> {
+        let position = params
+            .get("position")
+            .and_then(Position::read)
+            .ok_or(INVALID_PARAMS)?;
+        let Some(doc) = self.document(params)? else {
+            return Ok(fallback);
+        };
+        let offset = doc.lines[0]
+            .offset(&doc.graph.files[0].text, position)
+            .ok_or(INVALID_PARAMS)?;
+        Ok(feature(doc, offset))
+    }
+
+    fn document(&self, params: &Json) -> Result<Option<&Analysis>, Fault> {
+        let uri = text_document(params).and_then(uri).ok_or(INVALID_PARAMS)?;
+        Ok(self.analyses.get(uri))
+    }
+
+    pub(crate) fn notify(&mut self, method: &str, params: &Json, notices: &mut Vec<Json>) {
+        if method == "exit" {
+            self.exit = Some(u8::from(self.state != State::Shutdown));
+            return;
+        }
+        if self.state != State::Running {
+            return;
+        }
+        let Some(document) = text_document(params) else {
+            return;
+        };
+        let Some(uri) = uri(document) else { return };
+        match method {
+            "textDocument/didOpen" => {
+                let Some(text) = document.get("text").and_then(Json::str) else {
+                    return;
+                };
+                let Some(version) = version(document) else {
+                    return;
+                };
+                self.buffers.insert(
+                    uri.into(),
+                    Buffer {
+                        text: text.into(),
+                        version,
+                    },
+                );
+            }
+            "textDocument/didChange" => {
+                let Some(buffer) = self.buffers.get_mut(uri) else {
+                    return;
+                };
+                let Some(version) = version(document).filter(|version| *version > buffer.version)
+                else {
+                    return;
+                };
+                let Some(changes) = params.get("contentChanges").and_then(Json::array) else {
+                    return;
+                };
+                if changes.iter().any(|change| {
+                    change.get("range").is_some()
+                        || change.get("text").and_then(Json::str).is_none()
+                }) {
+                    return;
+                }
+                let Some(text) = changes
+                    .last()
+                    .and_then(|change| change.get("text"))
+                    .and_then(Json::str)
+                else {
+                    return;
+                };
+                *buffer = Buffer {
+                    text: text.into(),
+                    version,
+                };
+            }
+            "textDocument/didClose" => {
+                self.buffers.remove(uri);
+                self.analyses.remove(uri);
+                notices.push(publish(uri, None, Vec::new()));
+            }
+            _ => return,
+        }
+        self.refresh(uri, notices);
+    }
+
+    fn refresh(&mut self, uri: &str, notices: &mut Vec<Json>) {
+        let mut refresh = Vec::new();
+        if self.buffers.contains_key(uri) {
+            refresh.push(uri.to_owned());
+        }
+        if let Some(path) = file_path(uri) {
+            let key = path_key(&path);
+            refresh.extend(
+                self.analyses
+                    .iter()
+                    .filter(|(other, analysis)| {
+                        other.as_str() != uri && analysis.graph.depends_on(&key)
+                    })
+                    .map(|(uri, _)| uri.clone()),
+            );
+        }
+        for uri in refresh {
+            let analysis = Analysis::new(&uri, &self.buffers);
+            let diagnostics = analysis
+                .diagnostics
+                .iter()
+                .map(|d| features::diagnostic(&analysis, d))
+                .collect();
+            notices.push(publish(&uri, Some(self.buffers[&uri].version), diagnostics));
+            self.analyses.insert(uri, analysis);
+        }
+    }
+}
+
+fn capabilities() -> Json {
+    let supported = Json::Bool(true);
+    object([
+        (
+            "capabilities",
+            object([
+                ("positionEncoding", string("utf-16")),
+                ("textDocumentSync", number(1)),
+                ("hoverProvider", supported.clone()),
+                ("definitionProvider", supported.clone()),
+                ("documentSymbolProvider", supported.clone()),
+                ("codeActionProvider", supported),
+                (
+                    "completionProvider",
+                    object([("triggerCharacters", Json::Array(vec![string(".")]))]),
+                ),
+                (
+                    "executeCommandProvider",
+                    object([("commands", Json::Array(vec![string(SHOW_HINT)]))]),
+                ),
+            ]),
+        ),
+        (
+            "serverInfo",
+            object([
+                ("name", string("recant-lsp")),
+                ("version", string(env!("CARGO_PKG_VERSION"))),
+            ]),
+        ),
+    ])
+}
+
+fn text_document(params: &Json) -> Option<&Json> {
+    params.get("textDocument")
+}
+
+fn uri(document: &Json) -> Option<&str> {
+    document.get("uri")?.str()
+}
+
+fn version(document: &Json) -> Option<i32> {
+    document.get("version")?.integer()
+}
+
+fn empty() -> Json {
+    Json::Array(Vec::new())
+}
+
+fn notification(method: &str, params: Json) -> Json {
+    object([
+        ("jsonrpc", string("2.0")),
+        ("method", string(method)),
+        ("params", params),
+    ])
+}
+
+fn publish(uri: &str, version: Option<i32>, diagnostics: Vec<Json>) -> Json {
+    let uri = string(uri);
+    let diagnostics = Json::Array(diagnostics);
+    let params = match version {
+        Some(version) => object([
+            ("uri", uri),
+            ("version", number(version)),
+            ("diagnostics", diagnostics),
+        ]),
+        None => object([("uri", uri), ("diagnostics", diagnostics)]),
+    };
+    notification("textDocument/publishDiagnostics", params)
+}

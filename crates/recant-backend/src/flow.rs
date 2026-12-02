@@ -88,8 +88,8 @@ pub struct ProcCode<'a> {
     block: usize,
     /// Each block's entry-zero set ([`crate::zeros`]; `main` only).
     zeros: &'a [Vec<usize>],
-    /// The accesses `(block, statement)` that leave out their mask
-    /// ([`crate::ranges`]; `main` only).
+    /// The accesses `(block, statement)` that leave out their mask or
+    /// guard ([`crate::ranges`]; a called code's are asserted ones).
     unmasked: &'a [(usize, usize)],
     /// The variables still 0 in the block being emitted.
     live_zero: Vec<usize>,

@@ -12,12 +12,13 @@
 //! `i`, unguarded: the range contract keeps `i < 2^k <= msize` there
 //! ([`crate::ranges`]), which the simulation certificates prove.
 //!
-//! **When an assertion keeps the index in bounds** (#921). Any other
-//! access of `main` in [`crate::Compiled::unmasked`] is an asserted one
-//! at `m[i]` or `m[b + i]`: an assertion keeps `i < n` there, both ways,
-//! with `b + n <= msize` ([`crate::ranges::asserted`]), which the
-//! simulation certificates prove. It keeps its address and leaves out
-//! its guard.
+//! **When an assertion keeps the index in bounds** (#921, #1063). Any
+//! other access of `main` in [`crate::Compiled::unmasked`], and every
+//! access of a called code in [`crate::Compiled::called`], is an asserted
+//! one at `m[i]` or `m[b + i]`: its code's own assertions keep `i < n`
+//! there, both ways, with `b + n <= msize` ([`crate::ranges::asserted`]),
+//! which the simulation certificates prove. It keeps its address and
+//! leaves out its guard.
 
 use super::ProcCode;
 use crate::op::Op;

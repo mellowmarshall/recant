@@ -290,6 +290,10 @@ pub struct Compiled {
     /// The accesses of `main` that leave out their mask, `(block,
     /// statement)`, sorted ([`ranges`]).
     pub unmasked: Vec<(usize, usize)>,
+    /// Each called code with an access that leaves out its bounds guard,
+    /// in emission order (#1063, `ranges::assertion::called`): its
+    /// asserted range facts and accesses; empty under a partial mask.
+    pub called: Vec<ranges::Called>,
 }
 
 impl Compiled {
@@ -389,32 +393,42 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
 /// mask ([`Compiled::unmasked`]). An empty contract compiles as
 /// [`compile_mem`], and so does a registers-only layout with no unmasked
 /// access (no spill move to skip): its `zero`, `zeros` and `cancels` are
-/// empty, so it keeps the backward form and takes any store.
+/// empty, so it keeps the backward form and takes any store. With no
+/// partial mask, each code `main` reaches leaves out the bounds guard of
+/// each access its own assertions keep in bounds ([`ranges::asserted`],
+/// [`Compiled::unmasked`] and [`Compiled::called`]).
 pub fn compile_mem_under(c: &Checked, msize: u32, zero: &[u32]) -> Result<Compiled, Error> {
     compile_ranged(c, msize, zero, None)
 }
 
-/// [`compile_mem_under`], with the range facts and unmasked accesses
-/// `forged` in place of [`ranges::facts`]' when given ([`ranges::forged`]).
+/// [`compile_mem_under`], with `main`'s range facts and unmasked accesses
+/// and the called codes' asserted ones `forged` in place of
+/// [`ranges::facts`]' and `ranges::assertion::called`'s when given
+/// ([`ranges::forged`]).
 pub(crate) fn compile_ranged(
     c: &Checked,
     msize: u32,
     zero: &[u32],
-    forged: Option<ranges::Ranged>,
+    forged: Option<(ranges::Ranged, Vec<ranges::Called>)>,
 ) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();
     let bits = zeros::bits(zero, n);
     let zero = zeros::normalize(zero, n);
     let zs = zeros::must_zero(&m.main, &zero);
-    let found = forged.unwrap_or_else(|| ranges::facts(&m.main, &bits, &zs, msize));
+    let codes = reached(m);
+    let (found, called) = forged.unwrap_or_else(|| {
+        let main = ranges::facts(&m.main, &bits, &zs, msize);
+        (main, ranges::assertion::called(&codes, &bits, msize))
+    });
     let unmasked = &found.1;
-    let ranged = (&zs[..], &unmasked[..]);
+    let ranged = (&zs[..], &unmasked[..], &called[..]);
     let zs = &zs;
     let finish = |l: Layout, e: (emitted::Emitted, long::Long)| {
         let mut cancels = e.0.cancels.clone();
         cancels.sort_unstable();
         let (bits, (facts, unmasked)) = ranges::kept(&bits, &found);
+        let called = called.clone();
         finish(l, e).map(|c| match l.is_spilled() || !unmasked.is_empty() {
             true => Compiled {
                 zero: zero.clone(),
@@ -423,9 +437,10 @@ pub(crate) fn compile_ranged(
                 bits,
                 facts,
                 unmasked,
+                called,
                 ..c
             },
-            false => c,
+            false => Compiled { called, ..c },
         })
     };
     let parks = parks(m);
@@ -433,7 +448,7 @@ pub(crate) fn compile_ranged(
     let mem = |l: Layout| Ok(l.with_memory(msize, parks)?.with_stops(stops));
     if let Ok(l) = Layout::registers(n) {
         let l = mem(l)?;
-        match emit(m, l, ranged) {
+        match emit(&codes, l, ranged) {
             Err(Error::TooManyTemporaries { .. }) => {}
             Err(e) => return Err(e),
             Ok(e) => return finish(l, e),
@@ -441,7 +456,7 @@ pub(crate) fn compile_ranged(
         // out of temporaries: with no branch, the condition register's
         // too (#1046, [`scratch`]); any error there spills as before
         if let Some(l) = scratch::layout(m, msize) {
-            let c = mem(l).and_then(|l| emit(m, l, ranged).and_then(|e| finish(l, e)));
+            let c = mem(l).and_then(|l| emit(&codes, l, ranged).and_then(|e| finish(l, e)));
             match c {
                 Ok(c) if scratch::plain(&c.program) => return Ok(c),
                 _ => {}
@@ -452,9 +467,9 @@ pub(crate) fn compile_ranged(
     // or long calls do not change (they add no temporaries)
     let try_spilled = |min_res: usize| -> Result<Compiled, Error> {
         let first_l = mem(Layout::spilled_for_min(m, 0, min_res)?)?;
-        let first = emit_with(m, first_l, (&far::Far::new(), long::NONE), ranged)?;
+        let first = emit_with(&codes, first_l, (&far::Far::new(), long::NONE), ranged)?;
         let l = mem(Layout::spilled_for_min(m, first.slots, min_res)?)?;
-        let second = emit(m, l, ranged)?;
+        let second = emit(&codes, l, ranged)?;
         // the slots' addresses do not change the code, so neither its slots
         assert_eq!(second.0.slots, first.slots, "the frame changed the code");
         finish(l, second)
@@ -480,46 +495,59 @@ pub fn compile_far(c: &Checked, msize: u32, far: &far::Far) -> Result<Compiled, 
     let l = Layout::registers(m.vars.len())?
         .with_memory(msize, parks(m))?
         .with_stops(msize > 0 || has_mem_or_flag(m));
-    let e = emit_with(m, l, (far, long::NONE), (&[], &[]))?;
+    let e = emit_with(&reached(m), l, (far, long::NONE), (&[], &[], &[]))?;
     finish(l, (e, long::Long::new()))
 }
 
-/// The emitted code of every target, in the order they are found from
-/// `main`, with the far labels and long calls [`long::fixpoint`] chooses.
-fn emit(
-    m: &Module,
-    layout: Layout,
-    ranged: ranges::Under<'_>,
-) -> Result<(emitted::Emitted, long::Long), Error> {
-    long::fixpoint(|far, long| emit_with(m, layout, (far, long), ranged))
-}
-
-/// The emitted code of every target, with the labels in `far` in the far
-/// form and the calls in `long` long; `main`'s blocks under the
-/// entry-zero sets and unmasked accesses `ranged`.
-fn emit_with(
-    m: &Module,
-    layout: Layout,
-    far: (&far::Far, &long::Long),
-    ranged: ranges::Under<'_>,
-) -> Result<emitted::Emitted, Error> {
+/// Every target `main` reaches with its code, in the order they are found
+/// from `main`: the emission order.
+fn reached(m: &Module) -> Vec<(Target, Cow<'_, Proc>)> {
     let mut found = vec![Target::Main];
-    let mut all = emitted::Emitted::default();
+    let mut out = Vec::new();
     let mut k = 0;
     while let Some(&t) = found.get(k) {
         k += 1;
         let Some(code) = t.code(m) else {
             continue;
         };
-        all.text += &format!("; {} ({})\n", t.prefix(), code.name);
-        let none: ranges::Under<'_> = (&[], &[]);
-        let zs = if t == Target::Main { ranged } else { none };
-        all.push(flow::ProcCode::emit_under(&code, t, layout, far, zs)?);
         for c in callees(&code) {
             if !found.contains(&c) {
                 found.push(c);
             }
         }
+        out.push((t, code));
+    }
+    out
+}
+
+/// The emitted code of the targets `codes` ([`reached`]), with the far
+/// labels and long calls [`long::fixpoint`] chooses.
+fn emit(
+    codes: &[(Target, Cow<'_, Proc>)],
+    layout: Layout,
+    ranged: ranges::Under<'_>,
+) -> Result<(emitted::Emitted, long::Long), Error> {
+    long::fixpoint(|far, long| emit_with(codes, layout, (far, long), ranged))
+}
+
+/// The emitted code of the targets `codes`, with the labels in `far` in
+/// the far form and the calls in `long` long; `main`'s blocks under the
+/// entry-zero sets and unmasked accesses `ranged`, and each called code's
+/// under its asserted accesses there.
+fn emit_with(
+    codes: &[(Target, Cow<'_, Proc>)],
+    layout: Layout,
+    far: (&far::Far, &long::Long),
+    (zeros, unmasked, called): ranges::Under<'_>,
+) -> Result<emitted::Emitted, Error> {
+    let mut all = emitted::Emitted::default();
+    for (t, code) in codes {
+        all.text += &format!("; {} ({})\n", t.prefix(), code.name);
+        let zs = match t {
+            Target::Main => (zeros, unmasked),
+            _ => (&[][..], ranges::assertion::listed(called, *t)),
+        };
+        all.push(flow::ProcCode::emit_under(code, *t, layout, far, zs)?);
     }
     Ok(all)
 }
@@ -560,5 +588,6 @@ fn finish(layout: Layout, (e, long): (emitted::Emitted, long::Long)) -> Result<C
         bits: Vec::new(),
         facts: Vec::new(),
         unmasked: Vec::new(),
+        called: Vec::new(),
     })
 }

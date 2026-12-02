@@ -325,6 +325,7 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
     zero::verify(m, p)?;
     zero::verify_cancels(m, p)?;
     range::verify(m, p)?;
+    range::verify_called(m, p)?;
     let targets = targets(m, p);
     for &t in &targets {
         let code = t.code(m).ok_or_else(|| format!("{t:?}: no code"))?;

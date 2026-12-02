@@ -319,11 +319,14 @@ fn cswap_select_and_rotv_respect_parked_operands() {
     }
 }
 
-/// The #44 native `.rc` array kernels (#921): name, source, `msize`, and
-/// the PISA-T steps each finished forward run saves against every guard:
-/// 8 per asserted access it runs (fir_array 17, pid_struct 224: 7 per
-/// sample of its 32, crc32_byte 8, array_mix_proc 1).
-const KERNELS: [(&str, &str, u32, u64); 4] = [
+/// The #44 native `.rc` array kernels (#921) and the #1058 nested-struct
+/// frame: name, source, `msize`, and the PISA-T steps each finished
+/// forward run saves against every guard: 8 per asserted access it runs
+/// (fir_array 17, pid_struct 224: 7 per sample of its 32, crc32_byte 8;
+/// in called procedures too, #1063: array_mix_proc 1 in `main` and 72 in
+/// `mix`, its inverse and `mix` again, 6 each of 4 rounds; frame_struct 4
+/// in `xor_fold`).
+const KERNELS: [(&str, &str, u32, u64); 5] = [
     (
         "fir_array",
         include_str!("../../../../spec/lang/examples/scoped/fir_array.rc"),
@@ -346,13 +349,20 @@ const KERNELS: [(&str, &str, u32, u64); 4] = [
         "array_mix_proc",
         include_str!("../../../../spec/lang/examples/scoped/array_mix_proc.rc"),
         8,
-        8,
+        584,
+    ),
+    (
+        "frame_struct",
+        include_str!("../../../../spec/lang/examples/scoped/frame_struct.rc"),
+        6,
+        32,
     ),
 ];
 
 /// Each run line's start of `src`, and each again with its first array
 /// index word set past every array (`4`: the out-of-bounds stores of the
-/// examples' `stop SAssert` lines).
+/// examples' `stop SAssert` lines; frame_struct indexes only with its
+/// procedures' loop counters, so there it is one more start).
 fn starts(src: &str) -> Vec<Vec<u32>> {
     let runs = recant_syntax::runs::runs(src).expect("run lines");
     let mut out: Vec<Vec<u32>> = runs.iter().map(|r| r.start.clone()).collect();
@@ -375,7 +385,8 @@ fn steps(p: &recant_backend::Compiled, start: &[u32]) -> Option<u64> {
 }
 
 /// Each native array kernel leaves out the guard of each access of `main`
-/// its assertions keep in bounds, and runs as R-MIR does from every run
+/// or of a called procedure (#1063) its own code's assertions keep in
+/// bounds, and runs as R-MIR does from every run
 /// line's start and from an out-of-bounds index, forward and backward
 /// (a backward run from a start is from a store no forward run ends at)
 /// and from each finished end back, stops included, with no access past
@@ -386,10 +397,12 @@ fn asserted_accesses_leave_out_their_guard_and_run_as_r_mir_both_ways() {
     for (name, src, msize, saved) in KERNELS {
         let m = module(name, src);
         let b = build(name, &m, msize);
-        assert!(!b.p.unmasked.is_empty(), "{name}: guards left out");
+        let left_out = b.p.unmasked.len() + b.p.called.len();
+        assert!(left_out > 0, "{name}: guards left out");
         let c = wf::check(&m).expect("checked");
         let none = (Vec::new(), Vec::new());
-        let plain = recant_backend::ranges::forged(&c, msize, &[], none).expect("compiles");
+        let plain =
+            recant_backend::ranges::forged(&c, msize, &[], none, Vec::new()).expect("compiles");
         let (mut runs, mut seen) = (0, Vec::new());
         for start in starts(src) {
             let s = State::flat(m.vars.len(), &start).expect("a store");

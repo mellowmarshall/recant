@@ -40,6 +40,7 @@ mod backend_memory_sim;
 mod backend_memory_sim_near;
 mod backend_memory_stop;
 mod backend_range;
+mod backend_range_called;
 mod backend_split;
 mod backend_zero;
 mod backend_zero_kernels;

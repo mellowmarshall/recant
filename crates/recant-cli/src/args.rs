@@ -5,6 +5,7 @@
 
 use crate::args_harness::{self, HarnessCmd, USAGE as HARNESS_USAGE};
 use crate::args_onnx::{self, OnnxCmd};
+use crate::args_test::{self, TestCmd, USAGE as TEST_USAGE};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::DEFAULT_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
@@ -25,7 +26,7 @@ pub fn usage() -> String {
     format!(
         "usage:
   recant check FILE.rc [--json] [--prove] [--budgets FILE] [--params PARAMS]
-  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
+{TEST_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json]
   recant laws [--json]
   recant mir FILE.rc [--opt]
@@ -235,6 +236,8 @@ pub enum Cmd {
     Onnx(OnnxCmd),
     /// `harness CANDIDATE.rc ...` (`crate::harness`).
     Harness(HarnessCmd),
+    #[doc = "Run the tests in the selected files and directories."]
+    Test(TestCmd),
 }
 
 /// `check FILE ...` (`crate::check_gate`).
@@ -292,53 +295,6 @@ impl EnergyOpts {
     }
 }
 
-/// The flags each command takes; those that take a value end in `=`.
-fn flags(cmd: &str) -> &'static [&'static str] {
-    match cmd {
-        "check" => &["--json", "--prove", "--budgets=", "--params="],
-        "mir" => &["--opt"],
-        "build" => &["-o=", "--opt", "--msize=", "--budgets="],
-        "cost" => &["--lift=", "--json", "--budgets=", "--params="],
-        "onnx" => args_onnx::FLAGS,
-        "harness" => args_harness::FLAGS,
-        "profile" => &[
-            "--lift=",
-            "--store=",
-            "--fuel=",
-            "--budget=",
-            "--steps=",
-            "--opt",
-            "--json",
-            "--energy",
-            "--params=",
-            "--cmos-ops=",
-            "--cmos-rv32=",
-        ],
-        "analyze" => &[
-            "--lift=",
-            "--opt",
-            "--store=",
-            "--fuel=",
-            "--budget=",
-            "--steps=",
-            "--json",
-            "--params=",
-            "--cmos-ops=",
-            "--cmos-rv32=",
-            "--deny-thermodynamic-loss",
-        ],
-        _ => &[
-            "--opt",
-            "--store=",
-            "--backward",
-            "--engine=",
-            "--fuel=",
-            "--budget=",
-            "--steps=",
-        ],
-    }
-}
-
 /// Read the arguments (without the program name); `None` asks for the
 /// help.
 pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
@@ -350,11 +306,11 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
         "laws" => return laws(rest),
-        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness" => {
-        }
+        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness"
+        | "test" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
-    let mut file = None;
+    let mut files = Vec::new();
     let mut seen: Vec<(&str, Option<&str>)> = Vec::new();
     let mut files_only = false;
     let mut it = rest.iter();
@@ -365,16 +321,19 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             continue;
         }
         if files_only || !a.starts_with('-') || a == "-" {
-            if file.replace(a).is_some() {
+            if cmd != "test" && !files.is_empty() {
                 return Err(format!("a second file `{a}`"));
             }
+            files.push(a.to_owned());
             continue;
         }
-        let takes = flags(cmd).iter().find_map(|f| match f.strip_suffix('=') {
-            Some(f) if f == a => Some(true),
-            None if *f == a => Some(false),
-            _ => None,
-        });
+        let takes = crate::args_flags::flags(cmd)
+            .iter()
+            .find_map(|f| match f.strip_suffix('=') {
+                Some(f) if f == a => Some(true),
+                None if *f == a => Some(false),
+                _ => None,
+            });
         let value = match takes {
             None => return Err(format!("`{cmd}` takes no flag `{a}`")),
             Some(true) => Some(
@@ -389,9 +348,12 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         }
         seen.push((a, value));
     }
-    let file = file.ok_or("no input file")?.to_string();
     let get = |f: &str| seen.iter().find(|(g, _)| *g == f).map(|(_, v)| *v);
     let val = |f: &str| get(f).flatten();
+    if cmd == "test" {
+        return args_test::test(files, &get).map(|c| Some(Cmd::Test(c)));
+    }
+    let file = files.pop().ok_or("no input file")?;
     if let Some(out) = val("-o")
         && same_file(out, &file)
     {

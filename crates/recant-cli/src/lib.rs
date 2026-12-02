@@ -23,8 +23,10 @@ pub mod apps_battery_power;
 pub mod apps_battery_radio;
 pub mod apps_battery_report;
 pub mod args;
+mod args_flags;
 pub mod args_harness;
 pub mod args_onnx;
+pub mod args_test;
 pub mod certify;
 pub mod check_gate;
 pub mod check_prove;
@@ -71,6 +73,8 @@ mod scorecard_opt_md;
 mod scorecard_spec;
 pub mod scorecard_types;
 pub mod stages;
+pub mod test_runner;
+mod test_runner_json;
 
 use args::{Cmd, HINT};
 use exit::Exit;
@@ -160,6 +164,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         }
         Cmd::Onnx(c) => onnx::command(&c),
         Cmd::Harness(c) => harness::command(&c),
+        Cmd::Test(c) => test_runner::command(&c),
         Cmd::Cost(c) => {
             let (params, _) = profile_energy::params(&args::EnergyOpts {
                 params: c.params.clone(),

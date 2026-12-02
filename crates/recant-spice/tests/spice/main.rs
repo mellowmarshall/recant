@@ -16,6 +16,8 @@ mod bank_burst;
 mod bank_call_site_keys;
 mod bank_card_key;
 mod bank_cosim;
+mod bank_drift;
+mod bank_drift_live;
 mod bank_end_effect;
 mod bank_even;
 mod bank_gate_drives;

@@ -86,10 +86,32 @@ pub struct Window {
 
 /// Run `s`'s deck over `run` in ngspice on `tools` and read its span.
 pub fn measure(s: &SusBench, tools: &Tools, run: Run) -> Result<SusTrace, String> {
+    let table = run_deck(&s.deck(tools, run))?;
+    SusTrace::read(&table, s, run)
+}
+
+pub(crate) fn run_deck(deck: &str) -> Result<BTreeMap<String, Vec<f64>>, String> {
     let t = asap7::tools_dir();
     let (bin, lib) = (t.join("bin/ngspice"), t.join("prefix/usr/share/ngspice"));
-    let out = ngspice::run(&bin, &lib, &s.deck(tools, run)).map_err(|e| e.to_string())?;
-    SusTrace::read(&ngspice::table(&out)?, s, run)
+    let out = ngspice::run(&bin, &lib, deck).map_err(|e| e.to_string())?;
+    ngspice::table(&out)
+}
+
+pub(crate) fn column(
+    table: &BTreeMap<String, Vec<f64>>,
+    name: &str,
+    rows: usize,
+) -> Result<Vec<f64>, String> {
+    let c = table
+        .get(name)
+        .ok_or_else(|| format!("no {name} in the ngspice output"))?;
+    if c.len() != rows || c.iter().any(|x| !x.is_finite()) {
+        return Err(format!(
+            "{name}: {} samples, expected {rows} finite samples",
+            c.len()
+        ));
+    }
+    Ok(c.clone())
 }
 
 impl SusTrace {
@@ -101,15 +123,7 @@ impl SusTrace {
         run: Run,
     ) -> Result<SusTrace, String> {
         let rows = run.span * SAMPLES + 1;
-        let col = |name: &str| -> Result<Vec<f64>, String> {
-            let c = table
-                .get(name)
-                .ok_or(format!("no {name} in the ngspice output"))?;
-            if c.len() != rows {
-                return Err(format!("{name}: {} samples, not {rows}", c.len()));
-            }
-            Ok(c.clone())
-        };
+        let col = |name: &str| column(table, name, rows);
         let time = col("time")?;
         let (t0, h) = (run.start() as f64 * s.period(), s.period() / SAMPLES as f64);
         if let Some(j) = (0..rows).find(|&j| (time[j] - t0 - j as f64 * h).abs() > 1e-3 * h) {
@@ -155,12 +169,24 @@ impl SusTrace {
 
     /// The steady window: means over the last `window` cycles.
     pub fn window(&self, s: &SusBench, window: usize) -> Window {
+        self.window_with(s, window, 0.0, 0.0)
+    }
+
+    pub(crate) fn window_with(
+        &self,
+        s: &SusBench,
+        window: usize,
+        extra_loss: f64,
+        extra_stored_change: f64,
+    ) -> Window {
         let n = self.v.len() / SAMPLES;
         let w = window as f64;
-        let e = self.over(s, n - window, n);
+        let mut e = self.over(s, n - window, n);
+        e[5] += extra_loss;
         let first = self.over(s, 0, window);
         let drawn = |x: &[f64]| x[0] + x[1];
-        let stored = self.stored(s, n * SAMPLES) - self.stored(s, (n - window) * SAMPLES);
+        let stored = self.stored(s, n * SAMPLES) - self.stored(s, (n - window) * SAMPLES)
+            + extra_stored_change;
         let rail = self.rail(s, (n - 1) * SAMPLES);
         let at = (n - 1) * SAMPLES..n * SAMPLES;
         Window {

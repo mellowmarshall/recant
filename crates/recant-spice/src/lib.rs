@@ -88,6 +88,10 @@ pub mod bank_cosim_rot;
 pub mod bank_cosim_run;
 pub mod bank_cosim_sched;
 pub mod bank_cosim_wire;
+#[doc = "Energy and waveform summaries of the sustainer perturbation bench."]
+pub mod bank_drift_summary;
+#[doc = "Differential resonator detuning and reference jitter under real sustainers."]
+pub mod bank_drift_trace;
 pub mod bank_end_effect;
 pub mod bank_eta_tsv;
 pub mod bank_even;
@@ -97,6 +101,8 @@ pub mod bank_g3_pass2b_run;
 pub mod bank_g3_replay;
 pub mod bank_g3_replay_mc;
 pub mod bank_gate_drives;
+#[doc = "Cycle-varying load capacitance on the harmonic reference bank."]
+pub mod bank_load_trace;
 pub mod bank_lock;
 pub mod bank_lock_account;
 pub mod bank_lock_ballast;

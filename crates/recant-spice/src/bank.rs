@@ -371,9 +371,13 @@ impl Design {
     /// The same bank after a temperature change: every series resonance
     /// moved by `ppm` (parts per million), Q kept.
     pub fn shifted(&self, ppm: f64) -> Design {
+        self.shifted_by(|_| ppm)
+    }
+
+    pub(crate) fn shifted_by(&self, ppm: impl Fn(usize) -> f64) -> Design {
         let mut d = self.clone();
-        let s = 1.0 + ppm * 1e-6;
         for r in &mut d.res {
+            let s = 1.0 + ppm(r.k) * 1e-6;
             r.lm /= s * s;
             r.rm = (r.lm / r.cm).sqrt() / self.qm.q(r.k, self.pick.f);
         }

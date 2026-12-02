@@ -35,8 +35,10 @@
 //! node `v(n) i_s`, the motional loss `Σ R_m i_m²` (as `(v(n) − v(a_m))² /
 //! R_m`), the data load's and `∫ i_s²`.
 
-use crate::bank::{Cx, ramp_fraction};
+use crate::bank::{Cx, Design, ramp_fraction};
 use crate::bank_burst::Bench;
+use crate::bank_drift_trace::Circuit;
+use crate::bank_load_trace::VECTORS;
 use crate::bank_pkg::{Package, PkgBench};
 use crate::deck::{GMIN, Tools};
 use crate::devices::Pair;
@@ -157,7 +159,7 @@ pub struct Integral {
 pub const QUANTITIES: [&str; 7] = ["sup", "gate", "gnet", "del", "bank", "load", "isq"];
 
 /// fJ per J.
-const FJ: f64 = 1e15;
+pub(crate) const FJ: f64 = 1e15;
 /// `(µA)² ns` per `A² s`.
 const ISQ: f64 = 1e21;
 
@@ -180,8 +182,12 @@ impl SusBench {
     /// The reference bank detuned by `ppm`, its ideal sustainer's currents
     /// (`J_k = T_k Y_node(kω)`) holding the target wave.
     pub fn held(b: &Bench, ppm: f64) -> PkgBench {
+        Self::held_design(b, b.d.shifted(ppm))
+    }
+
+    pub(crate) fn held_design(b: &Bench, design: Design) -> PkgBench {
         let mut p = PkgBench::fixed(b, Package::NONE);
-        p.d = b.d.shifted(ppm);
+        p.d = design;
         p.j =
             p.d.bank
                 .harmonics()
@@ -296,6 +302,10 @@ impl SusBench {
 
     /// The driver's lines, its output on node `d`.
     pub fn driver(&self) -> String {
+        self.driver_with(None)
+    }
+
+    fn driver_with(&self, gates: Option<&[String; 2]>) -> String {
         let vdd = self.vdd();
         let mut s = String::new();
         let devices = |s: &mut String| {
@@ -314,8 +324,15 @@ impl SusBench {
             Topology::Zvs(_) => {
                 let _ = writeln!(s, "VDD vdd 0 {vdd:e}");
                 devices(&mut s);
-                s.push_str(&self.pulse_chain("gp", -vdd, 0.0));
-                s.push_str(&self.pulse_chain("gn", vdd, 0.5));
+                if let Some([p, n]) = gates {
+                    s.push_str(&self.pulse_chain("gp", "gpbase", -vdd, 0.0));
+                    s.push_str(&self.pulse_chain("gn", "gnbase", vdd, 0.5));
+                    s.push_str(p);
+                    s.push_str(n);
+                } else {
+                    s.push_str(&self.pulse_chain("gp", "gpx", -vdd, 0.0));
+                    s.push_str(&self.pulse_chain("gn", "gnx", vdd, 0.5));
+                }
             }
             Topology::Linear(v) => {
                 let _ = writeln!(s, "VDD vdd 0 {vdd:e}");
@@ -336,19 +353,25 @@ CC{g} c{g} 0 {c:e} IC={at:e}\nBG{g} {g}x 0 V=v(c{g})\n"
         s
     }
 
+    pub(crate) fn pulse_timing(&self, (a, b): (f64, f64), shift: f64) -> (f64, f64) {
+        let t = self.period();
+        let (a, b) = (a / (2.0 * PI) * t, b / (2.0 * PI) * t);
+        let delay = ((a + shift * t).rem_euclid(t) - EDGE / 2.0).max(0.0);
+        (delay, b - a - EDGE)
+    }
+
     /// The series chain of `PULSE` sources from the gate's off level to
     /// node `<gate>x`, one per window, each stepping by `step`, shifted by
     /// `shift` cycles.
-    fn pulse_chain(&self, gate: &str, step: f64, shift: f64) -> String {
+    fn pulse_chain(&self, gate: &str, output: &str, step: f64, shift: f64) -> String {
         let t = self.period();
         let off = if step < 0.0 { -step } else { 0.0 };
         let mut s = format!("V{gate}0 {gate}0 0 {off:e}\n");
         let w = self.windows();
-        for (i, (a, b)) in w.iter().enumerate() {
-            let (a, b) = (a / (2.0 * PI) * t, b / (2.0 * PI) * t);
-            let td = ((a + shift * t).rem_euclid(t) - EDGE / 2.0).max(0.0);
+        for (i, &window) in w.iter().enumerate() {
+            let (td, width) = self.pulse_timing(window, shift);
             let next = if i + 1 == w.len() {
-                format!("{gate}x")
+                output.to_string()
             } else {
                 format!("{gate}{}", i + 1)
             };
@@ -356,7 +379,7 @@ CC{g} c{g} 0 {c:e} IC={at:e}\nBG{g} {g}x 0 V=v(c{g})\n"
                 s,
                 "V{gate}{} {next} {gate}{i} PULSE(0 {step:e} {td:e} {EDGE:e} {EDGE:e} {:e} {t:e})",
                 i + 1,
-                b - a - EDGE
+                width
             );
         }
         s
@@ -364,6 +387,10 @@ CC{g} c{g} 0 {c:e} IC={at:e}\nBG{g} {g}x 0 V=v(c{g})\n"
 
     /// The deck over `run` with `tools`' cards and model.
     pub fn deck(&self, tools: &Tools, run: Run) -> String {
+        self.deck_with(tools, run, &Circuit::default())
+    }
+
+    pub(crate) fn deck_with(&self, tools: &Tools, run: Run, circuit: &Circuit) -> String {
         let d = &self.bank.d;
         let x = self.bank.x0();
         let r = d.res.len();
@@ -381,20 +408,41 @@ CC{g} c{g} 0 {c:e} IC={at:e}\nBG{g} {g}x 0 V=v(c{g})\n"
             let _ = writeln!(s, "CM{m} b{m} 0 {:e} IC={:e}", res.cm, x[2 + 2 * m]);
         }
         let _ = writeln!(s, "RL n l {:e}", self.bank.load.r());
-        let _ = writeln!(s, "CL l 0 {:e} IC={:e}", self.bank.load.c, x[1 + 2 * r]);
-        s.push_str(&self.driver());
+        let load_ic = x[1 + 2 * r];
+        if let Some(load) = &circuit.load {
+            s.push_str(&load.elements(self.bank.load.c, load_ic));
+        } else {
+            let _ = writeln!(s, "CL l 0 {:e} IC={:e}", self.bank.load.c, load_ic);
+        }
+        s.push_str(&self.driver_with(circuit.gates.as_ref()));
         s.push_str("VSUS d n 0\n");
         let t0 = run.start() as f64 * t;
-        for q in self.integrals() {
+        let mut integrals = self.integrals();
+        let mut integration_gate = format!("u(time-{t0:e})");
+        if let Some(load) = &circuit.load {
+            integrals.push(load.integral());
+            let start = t0 - 0.75 * t;
             let _ = writeln!(
                 s,
-                "B{0} 0 e{0} I={1:e}*({2})*u(time-{t0:e})\nC{0} e{0} 0 1e-12 IC=0",
+                "Vmeasure measure 0 PWL(0 0 {start:e} 0 {:e} 1)",
+                start + EDGE
+            );
+            integration_gate = "v(measure)".into();
+        }
+        for q in integrals {
+            let _ = writeln!(
+                s,
+                "B{0} 0 e{0} I={1:e}*({2})*{integration_gate}\nC{0} e{0} 0 1e-12 IC=0",
                 q.name,
                 q.scale * 1e-12,
                 q.expr
             );
         }
-        let list = self.vectors().join(" ");
+        let mut vectors = self.vectors();
+        if circuit.load.is_some() {
+            vectors.extend(VECTORS.map(String::from));
+        }
+        let list = vectors.join(" ");
         let _ = writeln!(s, ".save {list}");
         let (h, out) = (t / run.steps as f64, t / SAMPLES as f64);
         let end = run.cycles as f64 * t;

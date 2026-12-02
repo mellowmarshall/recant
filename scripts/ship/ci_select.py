@@ -47,12 +47,22 @@ PLAYBOOK_ONLY_PREFIXES = (
     "scripts/layout/",
     "scripts/spice/",
 )
-SPEC_PREFIXES = (
-    "spec/core/",
-    "spec/lang/",
-    "spec/isa/",
-    "spec/mir/",
-    "spec/engine/",
+SPEC_SEEDS: dict[str, tuple[str, ...]] = {
+    "spec/core/": ("crates/recant-syntax", "crates/recant-mir", "crates/recant-smt"),
+    "spec/lang/": ("crates/recant-syntax",),
+    "spec/isa/": (
+        "crates/recant-emu",
+        "crates/recant-lawgen",
+        "crates/recant-smt",
+        "crates/recant-backend",
+    ),
+    "spec/mir/": ("crates/recant-mir",),
+    "spec/engine/": ("crates/recant-engine", "crates/recant-cli", "crates/recant-viz"),
+}
+TIER3_SOLVER_SEEDS: tuple[str, ...] = (
+    "crates/recant-smt",
+    "crates/recant-cli",
+    "crates/recant-core-model",
 )
 HEADER_RE = re.compile(r"^\s*\[{1,2}\s*(.+?)\s*\]{1,2}\s*$")
 PATH_RE = re.compile(r'\bpath\s*=\s*"([^"]+)"')
@@ -271,6 +281,12 @@ def select_paths(
             selected_dirs.update(s_dirs)
         add_reason(label)
 
+    def select_seeds_or_all(seeds: tuple[str, ...], label: str) -> None:
+        if all(s in manifest_dirs for s in seeds):
+            select_closure(list(seeds), label)
+        else:
+            select_all(label)
+
     for p in sorted(set(changed)):
         if p in PLAYBOOK_ONLY_FILES or p.startswith(PLAYBOOK_ONLY_PREFIXES):
             continue
@@ -282,7 +298,10 @@ def select_paths(
         elif p.startswith("scripts/ship/"):
             if p.endswith(".md"):
                 continue
-            select_all("scripts/ship")
+            if p == "scripts/ship/tier3-solver.sh":
+                select_seeds_or_all(TIER3_SOLVER_SEEDS, p)
+            else:
+                select_all("scripts/ship")
         elif p.startswith("scripts/smt/"):
             select_closure(["crates/recant-smt"], "scripts/smt")
         elif p in ("energy.lock", "config/energy.budgets"):
@@ -298,8 +317,10 @@ def select_paths(
                 ],
                 p,
             )
-        elif p.startswith(SPEC_PREFIXES):
-            select_all(p.split("/", 2)[0] + "/" + p.split("/", 2)[1])
+        elif (
+            spec_prefix := next((sp for sp in SPEC_SEEDS if p.startswith(sp)), None)
+        ) is not None:
+            select_seeds_or_all(SPEC_SEEDS[spec_prefix], spec_prefix.rstrip("/"))
         elif p.startswith("crates/"):
             if has_workspace_dep:
                 select_all("workspace-dep-fallback")

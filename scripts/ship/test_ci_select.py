@@ -254,6 +254,53 @@ class CiSelectPureTests(unittest.TestCase):
         self.assertIn("recant-smt", sel_lib["packages"])
         self.assertIn("recant-spice", sel_lib["packages"])
 
+    def test_spec_and_tier3_solver_scope_to_seed_closures(self) -> None:
+        manifests = dict(self.manifests)
+        manifests["crates/recant-engine"] = '[package]\nname = "recant-engine"\n'
+        manifests["crates/recant-viz"] = '[package]\nname = "recant-viz"\n'
+        manifests["crates/recant-syntax"] = '[package]\nname = "recant-syntax"\n'
+        manifests["crates/recant-core-model"] = '[package]\nname = "recant-core-model"\n'
+        manifests["crates/recant-layout"] = '[package]\nname = "recant-layout"\n'
+        rs = dict(self.rs_sources)
+        rs["crates/recant-engine/src/lib.rs"] = "#[test]\nfn e() {}\n"
+        rs["crates/recant-viz/src/lib.rs"] = "#[test]\nfn v() {}\n"
+        rs["crates/recant-syntax/src/lib.rs"] = "#[test]\nfn sy() {}\n"
+        rs["crates/recant-core-model/src/lib.rs"] = "#[test]\nfn cm() {}\n"
+        rs["crates/recant-layout/src/lib.rs"] = "#[test]\nfn la() {}\n"
+
+        eng = ci_select.select_paths(
+            ["spec/engine/APPS.md", "crates/recant-engine/src/lib.rs"],
+            manifests,
+            rs,
+        )
+        self.assertEqual(eng["packages"], ["recant-cli", "recant-engine", "recant-viz"])
+        self.assertNotIn("recant-smt", eng["packages"])
+        self.assertNotIn("recant-layout", eng["packages"])
+
+        t3 = ci_select.select_paths(
+            ["scripts/ship/tier3-solver.sh", "spec/lang/README.md"],
+            manifests,
+            rs,
+        )
+        self.assertEqual(
+            t3["packages"],
+            ["recant-cli", "recant-core-model", "recant-smt", "recant-syntax"],
+        )
+        self.assertNotIn("recant-layout", t3["packages"])
+        self.assertNotIn("recant-spice", t3["packages"])
+
+        # Missing seed manifest must fail closed to packages=None.
+        missing = ci_select.select_paths(
+            ["scripts/ship/tier3-solver.sh"], self.manifests, self.rs_sources
+        )
+        self.assertIsNone(missing["packages"])
+        self.assertEqual(missing["suites"], ["tier1", "tier2", "tier3"])
+
+        # Other scripts/ship files still select all packages.
+        steps = ci_select.select_paths(["scripts/ship/ship-steps.sh"], manifests, rs)
+        self.assertIsNone(steps["packages"])
+        self.assertEqual(steps["suites"], ["tier1", "tier2", "tier3"])
+
 
 class CiSelectRepoTests(unittest.TestCase):
     def test_self_diff_against_head_is_empty(self) -> None:

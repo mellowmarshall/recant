@@ -11,4 +11,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_placed_latch_routes_in_four_rows",
         &[(Route, 33_000_000)],
     ),
+    (
+        "tier2_two_level_and_places_two_columns",
+        &[(Route, 23_000_000)],
+    ),
 ];

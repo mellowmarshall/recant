@@ -232,7 +232,7 @@ pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
 mod tests {
     use super::*;
     use crate::gates::Gate;
-    use crate::kernels::{ADDER, AND4, KERNELS, MUX4, XOR4};
+    use crate::kernels::{ADDER, AND4, KERNELS, MUX4, TOFFOLI4, XOR4};
     use crate::netlist::of_kernel;
     use crate::report::{plan, waves};
     use recant_spice::lal2_chain_text;
@@ -266,8 +266,8 @@ mod tests {
         let stages = c.signals.iter().filter(|x| x.kind != Kind::Driven).count();
         assert_eq!(halves(&net, &s).len(), stages);
         assert_eq!((c.signals.len() - stages, s.depth()), (32, 7));
-        // the 4 sum bits and the 4 bits of b again
-        assert_eq!(c.loads.len(), 8);
+        // the 4 sum bits and bits 1–3 of b again (bit 0's is b itself)
+        assert_eq!(c.loads.len(), 7);
         // a Bennett copy missing: a reverse gate reads its live input
         let mut bad = c.clone();
         let x = bad
@@ -325,5 +325,79 @@ mod tests {
             assert_eq!(t, text, "{}", k.name);
             assert_eq!(lal2_chain_text::parse(&t), Ok(c));
         }
+    }
+
+    /// The Toffoli kernel (#1083) on the real lowering: checked against
+    /// the interpreter, forward and reverse, on all 4096 inputs; an AND
+    /// and an XOR a bit, both forward; each bit's `a` and `b` entering at
+    /// level 0, its AND at level 1 with `c` entering there, its XOR of
+    /// `c` and the AND at level 2, and the end copies at levels 2 and 3,
+    /// no signal read across bits; its text without the test bench's
+    /// loads is the slice's fixture `kernels/toffoli4.chain`.
+    #[test]
+    fn the_toffoli_kernel_is_an_and_then_an_xor_a_bit() {
+        let k = TOFFOLI4;
+        let (m, net) = of_kernel(&k).unwrap();
+        net.verify(&m, &(k.every)()).unwrap();
+        let p = plan(&k).unwrap();
+        let gates: Vec<(Op, Half)> = (net.graph.nodes.iter())
+            .zip(&p.sched.live)
+            .filter_map(|(n, live)| match &n.gate {
+                Gate::Op { op, .. } if *live => Some((*op, n.half)),
+                _ => None,
+            })
+            .collect();
+        let mut want = [(Op::And, Half::Forward); 8];
+        want[4..].fill((Op::Xor, Half::Forward));
+        let mut got = gates.clone();
+        got.sort_by_key(|g| g.0 == Op::Xor);
+        assert_eq!(got, want);
+        let w = waves(&(k.vectors)(), 0, (k.vectors)().len(), &p.sched);
+        let mut c = chain(&p.net, &p.sched, &w);
+        c.check().unwrap();
+        assert_eq!(p.sched.depth(), 3);
+        let bit = |n: &str| {
+            let n = n.trim_start_matches('~');
+            (c.signals.iter())
+                .find(|x| x.name == n)
+                .map(|x| (x.name.clone(), x.level))
+                .unwrap()
+        };
+        let mut rows = 0;
+        for x in &c.signals {
+            let Kind::Stage { op, fwd, .. } = &x.kind else {
+                continue;
+            };
+            let ins: Vec<(String, isize)> = fwd.iter().map(|f| bit(f)).collect();
+            match op {
+                Op::And => {
+                    assert_eq!(x.level, 1, "{}", x.name);
+                    assert!(ins.iter().all(|i| i.1 == 0), "{}: {ins:?}", x.name);
+                }
+                Op::Xor => {
+                    assert_eq!(x.level, 2, "{}", x.name);
+                    let and = ins.iter().find(|i| i.0.starts_with('g')).unwrap();
+                    let cin = ins.iter().find(|i| i.0.starts_with("c_")).unwrap();
+                    assert_eq!((and.1, cin.1), (1, 1), "{}", x.name);
+                    rows += 1;
+                }
+                _ => panic!("{}: {op:?}", x.name),
+            }
+        }
+        assert_eq!(rows, 4);
+        let at = |l: isize, kind: bool| {
+            (c.signals.iter())
+                .filter(|x| x.level == l && (x.kind == Kind::Driven) == kind)
+                .count()
+        };
+        assert_eq!(
+            [at(0, true), at(1, true), at(2, true), at(3, true)],
+            [8, 4, 8, 8]
+        );
+        assert_eq!((c.signals.len(), c.loads.len()), (36, 4));
+        c.loads.clear();
+        let t = lal2_chain_text::write(&c).unwrap();
+        assert_eq!(t, include_str!("../kernels/toffoli4.chain"));
+        assert_eq!(lal2_chain_text::parse(&t), Ok(c));
     }
 }

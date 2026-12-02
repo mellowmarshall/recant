@@ -212,7 +212,7 @@ mod tests {
             let st = crate::slice_stage::stages(&c).expect("stages");
             assert!(st.iter().all(|s| s.op == op), "{op:?}");
             let cell = schematic(&r, op, Flavor::Sram);
-            let flat = crate::slice::flat(&cell, &st, Flavor::Sram);
+            let flat = crate::slice::flat(&[(op, &cell)], &st, Flavor::Sram);
             assert_eq!(flat.fets.len(), fets, "{op:?}");
             let b = c.build(&pair(&r, Flavor::Sram), None);
             let untap = |x: &str| {

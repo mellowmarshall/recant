@@ -4,7 +4,9 @@
 //! `kernels/<name>.chain` (its bit 0 alone, one cell, first): the AND
 //! kernel of #1013 (`d ^= a & b`, 4 AND stage cells, 184 FETs), and the
 //! XOR and mux kernels of #1055 (`d ^= a ^ b` and `d ^= (s & a) | (~s &
-//! b)`, 4 stage cells of 96 FETs each): KLayout 0.30.13 DRC (the ORFS ASAP7
+//! b)`, 4 stage cells of 96 FETs each), and the two-level Toffoli kernel
+//! of #1083 (`c ^= a & b`: an AND then a flipped XOR a row, 142 FETs a
+//! row): KLayout 0.30.13 DRC (the ORFS ASAP7
 //! deck: no violation at all, the tap columns meeting `ACTIVE.LUP.1`) and
 //! flat LVS on the power-clock grid, the grid's Elmore check, both mutants
 //! (two phase taps swapped: LVS fails; the grid's R dropped: the Elmore
@@ -18,7 +20,7 @@ use recant_layout::ladder;
 use recant_layout::rules::Rules;
 use recant_layout::slice::{self, LEVELS, Slice};
 use recant_layout::slice_deck::grid_nets;
-use recant_layout::{gds, slice_report};
+use recant_layout::{gds, slice_report, slice_stage};
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::lal2_chain::{Chain, Kind};
 use recant_spice::lal2_chain_text;
@@ -36,14 +38,15 @@ fn dir(name: &str) -> PathBuf {
 const AND4: &str = include_str!("../../../recant-netlist/kernels/and4.chain");
 const XOR4: &str = include_str!("../../../recant-netlist/kernels/xor4.chain");
 const MUX4: &str = include_str!("../../../recant-netlist/kernels/mux4.chain");
+const TOFFOLI4: &str = include_str!("../../../recant-netlist/kernels/toffoli4.chain");
 
-/// A one-gate kernel's chain (its text form `text`) with its first `bits`
-/// stages and the drivers they read.
+/// A kernel's chain (its text form `text`) with the stages of its first
+/// `bits` bit rows and the drivers they read.
 fn kernel(text: &str, bits: usize) -> Chain {
     let mut c = lal2_chain_text::parse(text).expect("chain");
+    let rows = slice_stage::stages(&c).expect("rows");
     let stages: Vec<_> = (c.signals.iter())
-        .filter(|s| matches!(s.kind, Kind::Stage { .. }))
-        .take(bits)
+        .filter(|s| rows.iter().any(|x| x.name == s.name && x.bit < bits))
         .cloned()
         .collect();
     let read = |n: &str| {
@@ -78,8 +81,14 @@ fn flow(name: &str, chain: &Chain, fets: usize, grid: usize, swap: usize) {
     let tools = Tools::locate(&t).expect("tools");
     let r = Rules::asap7();
     let s = Slice::new(&r, chain, Flavor::Sram).expect("slice");
-    let (w, rows) = (s.cell.layout.width / r.cpp, s.cell.rows);
-    eprintln!("{name}: {} cells of {w} CPP x {rows} rows", s.stages.len());
+    let w: Vec<i64> = (s.cols.x.windows(2))
+        .map(|x| (x[1] - x[0]) / r.cpp)
+        .collect();
+    let rows = s.cols.cell(1).rows;
+    eprintln!(
+        "{name}: {} cells in columns of {w:?} CPP x {rows} rows",
+        s.stages.len()
+    );
     let d = dir(name);
     let rep = slice_report::run(&tools, &t, chain, &s, &d).expect("flow");
     eprintln!("{}", rep.text());
@@ -183,4 +192,41 @@ fn mux_stage_cell_is_clean_and_matches_at_10_mhz() {
 #[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
 fn mux_kernel_slice_is_clean_and_matches_at_10_mhz() {
     flow("mux4", &kernel(MUX4, 4), 4 * 96, 6, 3);
+}
+
+/// The Toffoli kernel's first `bits` rows, each row's XOR `c ^ (a & b)`
+/// in every wave and every bit seeing all 8 `(a, b, c)` over the run (the
+/// waveform the runs track, `used` ≤ 1).
+fn toffoli(bits: usize) -> Chain {
+    let c = kernel(TOFFOLI4, bits);
+    let v = |n: &str| c.get(n).expect("signal").values.clone();
+    let rows = slice_stage::stages(&c).expect("rows");
+    for st in rows.iter().filter(|s| s.level == 2) {
+        let and = &rows[rows.iter().position(|x| x.name == st.name).expect("row") - 1];
+        let (a, b) = (v(&and.fwd[0]), v(&and.fwd[1]));
+        let cin = st.fwd.iter().find(|f| **f != and.name).expect("c");
+        let (cv, out) = (v(cin), v(&st.name));
+        let mut seen = Vec::new();
+        for w in 0..out.len() {
+            let [a, b, cv, out] = [a[w], b[w], cv[w], out[w]].map(|x| x.expect("value"));
+            assert_eq!(out, cv ^ (a && b), "{} wave {w}", st.name);
+            seen.push((a, b, cv));
+        }
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), 8, "{}", st.name);
+    }
+    c
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn toffoli_row_is_clean_and_matches_at_10_mhz() {
+    flow("toffoli1", &toffoli(1), 46 + 96, 10, 0);
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh) and the ASAP7 SPICE tools"]
+fn toffoli_kernel_slice_is_clean_and_matches_at_10_mhz() {
+    flow("toffoli4", &toffoli(4), 4 * (46 + 96), 10, 3 * 2);
 }

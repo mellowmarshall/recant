@@ -7,7 +7,9 @@
 //! earlier node is that node (issue #1013): the reverse half's
 //! recomputation of a forward value is the forward value itself, so its
 //! uncompute `x ⊕ x` folds to 0 (`d ^= a & b` from `d = 0` undoes to
-//! wiring, not to an XOR of two ANDs).
+//! wiring, not to an XOR of two ANDs). Likewise an XOR of an XOR and
+//! one of its inputs is the other input (issue #1083): `(c ⊕ t) ⊕ t`
+//! folds to `c`, so `c ^= a & b` with `c` an input undoes to wiring too.
 //!
 //! **Select.** The OR of two ANDs on complementary selects, `(s ∧ x) ∨
 //! (¬s ∧ y)`, is the mux `s ? x : y` (issue #1055), one gate where the
@@ -142,11 +144,30 @@ impl Graph {
             }
             _ if a == b => Bit::Const(false),
             _ if a == !b => Bit::Const(true),
+            _ if let Some(x) = self.cancel(a, b).or(self.cancel(b, a)) => x,
             _ => self.push(Gate::Op {
                 op: Op::Xor,
                 ins: vec![a, b],
             }),
         }
+    }
+
+    /// `a ⊕ b` when `a` is an XOR (or its complement) one of whose
+    /// inputs is `b` (or its complement): the other input, complemented
+    /// as the two differ.
+    fn cancel(&self, a: Bit, b: Bit) -> Option<Bit> {
+        let (Bit::Node { id, inv }, Bit::Node { id: k, inv: kb }) = (a, b) else {
+            return None;
+        };
+        let Gate::Op { op: Op::Xor, ins } = &self.nodes[id].gate else {
+            return None;
+        };
+        (0..2).find_map(|i| match (ins[i], ins[1 - i]) {
+            (Bit::Node { id: u, inv: iu }, other) if u == k => {
+                Some(if inv != (kb != iu) { !other } else { other })
+            }
+            _ => None,
+        })
     }
 
     /// `a ∧ b`.
@@ -351,5 +372,37 @@ mod tests {
         assert_ne!(g.xor(a, b), x);
         assert_eq!(g.nodes.len(), n + 3);
         assert_eq!(g.nodes[n].half, Half::Reverse);
+    }
+
+    /// An XOR of an XOR and one of its inputs, in either order and either
+    /// polarity, is the other input with no new node, and agrees with the
+    /// XOR on every value; an XOR with a third input stays a gate.
+    #[test]
+    fn an_xor_undoes_its_own_input() {
+        let mut g = Graph::default();
+        let (c, t, u) = (g.input(0, 0), g.input(1, 0), g.input(2, 0));
+        let x = g.xor(c, t);
+        let n = g.nodes.len();
+        let cases = [
+            (x, t, c),
+            (t, x, c),
+            (x, c, t),
+            (!x, t, !c),
+            (x, !t, !c),
+            (!t, !x, c),
+        ];
+        for (a, b, want) in cases {
+            assert_eq!(g.xor(a, b), want, "{a:?} {b:?}");
+        }
+        assert_eq!(g.nodes.len(), n);
+        let y = g.xor(x, u);
+        assert_eq!(g.nodes.len(), n + 1);
+        for v in 0..8u32 {
+            let vals = g.eval(&|var, _| v >> var & 1 == 1);
+            for (a, b, want) in cases {
+                assert_eq!(a.value(&vals) != b.value(&vals), want.value(&vals), "{v}");
+            }
+            assert_eq!(y.value(&vals), (v.count_ones() & 1) == 1, "{v}");
+        }
     }
 }

@@ -14,16 +14,21 @@
 //! ([`internals`]), and a gate's inner node (`<wire>_x`, `<wire>_y`) to
 //! the same node of the stage's gate.
 //!
-//! **Rows.** A bit row is the stages reached from one driven level-0
-//! signal through their first forward inputs, one per level up to the
-//! chain's top level ([`stages`]).
+//! **Rows.** A bit row starts at a stage of level 1 and runs up one
+//! stage a level to the chain's top level: the stage of level `k` is the
+//! one stage that reads the row's stage of level `k − 1` on any of its
+//! forward inputs, and reads no other stage of level `k − 1` (the Toffoli
+//! of #1083: its XOR reads the AND below and `c`, in either order)
+//! ([`stages`]).
 //!
 //! **Refusals.** Only latch-pair [`Op::Buf`], [`Op::And`], [`Op::Xor`]
-//! and [`Op::Mux`] stages are placed, one function a slice: an
-//! [`Op::Select`] stage, a gated stage, a link, a stage whose inputs are
-//! not its function's arity forward and reverse, a slice of two functions,
-//! or a chain whose stages do not make rows of one stage per level is
-//! refused by name.
+//! and [`Op::Mux`] stages are placed, mixed across levels (#1083) but one
+//! function a level (a column of cells of one width): an [`Op::Select`]
+//! stage, a gated stage, a link, a stage whose inputs are not its
+//! function's arity forward and reverse, a level of two functions, or a
+//! chain whose stages do not make rows of one stage per level (a stage
+//! read by none or two of the level above, or reading two of the level
+//! below) is refused by name.
 //!
 //! [`Cell::Latch`]: recant_spice::s2lal::Cell::Latch
 
@@ -148,22 +153,17 @@ pub fn stages(chain: &Chain) -> Result<Vec<Stage>, String> {
     for s in &chain.signals {
         all.extend(stage(s)?);
     }
-    if let Some(x) = all.iter().find(|x| x.op != all[0].op) {
-        return Err(format!(
-            "{}: an Op::{:?} stage among Op::{:?} stages refused: a slice places one function",
-            x.name, x.op, all[0].op
-        ));
-    }
     let top = all.iter().map(|x| x.level).max().unwrap_or(0);
-    let first = |x: &Stage| polarity(&x.fwd[0]).0.to_string();
-    let roots = (chain.signals.iter())
-        .filter(|s| s.kind == Kind::Driven && s.level == 0)
-        .filter(|s| all.iter().any(|x| first(x) == s.name));
+    let reads = |x: &Stage, n: &str| x.fwd.iter().any(|f| polarity(f).0 == n);
     let mut out: Vec<Stage> = Vec::new();
-    for (bit, root) in roots.enumerate() {
-        let mut at = root.name.clone();
-        for level in 1..=top {
-            let next: Vec<&Stage> = all.iter().filter(|x| first(x) == at).collect();
+    for (bit, seed) in all.iter().filter(|x| x.level == 1).enumerate() {
+        out.push(Stage {
+            bit,
+            ..seed.clone()
+        });
+        let mut at = seed.name.clone();
+        for level in 2..=top {
+            let next: Vec<&Stage> = all.iter().filter(|x| reads(x, &at)).collect();
             let [st] = next.as_slice() else {
                 return Err(format!(
                     "{at}: read by {} stages, not one at level {level}",
@@ -173,6 +173,17 @@ pub fn stages(chain: &Chain) -> Result<Vec<Stage>, String> {
             if st.level != level {
                 return Err(format!("{}: level {}, not {level}", st.name, st.level));
             }
+            let below: Vec<&Stage> = (all.iter())
+                .filter(|x| x.level == level - 1 && reads(st, &x.name))
+                .collect();
+            if below.len() != 1 {
+                return Err(format!(
+                    "{}: reads {} stages of level {}, not one",
+                    st.name,
+                    below.len(),
+                    level - 1
+                ));
+            }
             out.push(Stage {
                 bit,
                 ..(*st).clone()
@@ -180,12 +191,22 @@ pub fn stages(chain: &Chain) -> Result<Vec<Stage>, String> {
             at = st.name.clone();
         }
     }
-    if out.len() != all.len() || out.is_empty() {
+    let placed = |x: &Stage| out.iter().filter(|o| o.name == x.name).count();
+    if out.len() != all.len() || out.is_empty() || all.iter().any(|x| placed(x) != 1) {
         return Err(format!(
             "{} stages, not {top} per row of {} rows",
             all.len(),
             out.len() / top.max(1)
         ));
+    }
+    for x in &out {
+        if let Some(o) = out.iter().find(|o| o.level == x.level && o.op != x.op) {
+            return Err(format!(
+                "{}: an Op::{:?} stage at level {} among Op::{:?} stages refused: a level's \
+                 column places one function",
+                o.name, o.op, x.level, x.op
+            ));
+        }
     }
     Ok(out)
 }
@@ -198,7 +219,7 @@ mod tests {
     /// The AND kernel of `recant-netlist` (#1013, its text form): 4 rows
     /// of one AND stage at level 1, each reading its own bit of `a` and
     /// `b` forward and their copies in reverse; its ports' nets; an XOR
-    /// among its ANDs is refused as a second function, and an
+    /// among its ANDs (a level of two functions) is refused, and an
     /// [`Op::Select`] stage by name.
     #[test]
     fn the_and_kernel_makes_four_rows_of_one_stage() {
@@ -235,7 +256,10 @@ mod tests {
             *op = Op::Xor;
         }
         let e = stages(&xor).unwrap_err();
-        assert!(e.contains("g9_") && e.contains("one function"), "{e}");
+        assert!(
+            e.contains("g9_") && e.contains("level 1") && e.contains("one function"),
+            "{e}"
+        );
         let mut sel = c.clone();
         if let Kind::Stage { op, .. } = &mut sel.signals[9].kind {
             *op = Op::Select(1);
@@ -282,5 +306,55 @@ mod tests {
         }
         let e = stages(&two).unwrap_err();
         assert!(e.contains("g21_: 2 forward and 2 reverse"), "{e}");
+    }
+
+    /// The Toffoli kernel of `recant-netlist` (#1083, its text form): 4
+    /// rows of an AND at level 1 and an XOR at level 2, the XOR reading
+    /// `c` on `a` and the row's AND on `b` (its first forward input not
+    /// the stage below), their copies one level up in reverse, on the
+    /// phases a level on; an XOR that reads another row's AND, or two
+    /// ANDs, is refused by name.
+    #[test]
+    fn the_toffoli_kernel_makes_four_rows_of_two_functions() {
+        let text = include_str!("../../recant-netlist/kernels/toffoli4.chain");
+        let c = lal2_chain_text::parse(text).expect("chain");
+        assert_eq!(c.check(), Ok(()));
+        let st = stages(&c).expect("stages");
+        let rows: Vec<(&str, usize, usize, Op)> = (st.iter())
+            .map(|s| (s.name.as_str(), s.bit, s.level, s.op))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("g12_", 0, 1, Op::And),
+                ("g16_", 0, 2, Op::Xor),
+                ("g13_", 1, 1, Op::And),
+                ("g17_", 1, 2, Op::Xor),
+                ("g14_", 2, 1, Op::And),
+                ("g18_", 2, 2, Op::Xor),
+                ("g15_", 3, 1, Op::And),
+                ("g19_", 3, 2, Op::Xor)
+            ]
+        );
+        let ports = ["a1h", "b0h", "r1h", "s0h", "q1h", "ph0", "cl3"];
+        assert_eq!(
+            ports.map(|p| st[1].net(p)),
+            [
+                "c_0_1h", "g12_0h", "c_0l3_1h", "g12l3_0h", "g16_1h", "ph1", "cl4"
+            ]
+        );
+        let xor = |name: &str, fwd: [&str; 2]| {
+            let mut x = c.clone();
+            for s in x.signals.iter_mut().filter(|s| s.name == name) {
+                if let Kind::Stage { fwd: f, .. } = &mut s.kind {
+                    *f = fwd.map(String::from).to_vec();
+                }
+            }
+            stages(&x).unwrap_err()
+        };
+        let e = xor("g17_", ["c_1_", "g12_"]);
+        assert!(e.contains("g12_: read by 2 stages"), "{e}");
+        let e = xor("g16_", ["g13_", "g12_"]);
+        assert!(e.contains("g16_: reads 2 stages of level 1"), "{e}");
     }
 }
